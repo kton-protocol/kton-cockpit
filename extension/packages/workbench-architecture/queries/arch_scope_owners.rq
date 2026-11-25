@@ -1,0 +1,3 @@
+# The key that seeded each scope (its genesis statement).
+PREFIX nk: <https://kton.dev/v/>
+SELECT ?scope ?signer WHERE { ?seed nk:genesis true ; nk:scope ?scope ; nk:signer ?signer }

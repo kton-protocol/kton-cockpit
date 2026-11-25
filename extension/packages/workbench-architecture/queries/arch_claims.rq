@@ -1,0 +1,3 @@
+# How many claims this window can see: one row, one number (n).
+PREFIX nk: <https://kton.dev/v/>
+SELECT (COUNT(?c) AS ?n) WHERE { ?c a nk:Claim }

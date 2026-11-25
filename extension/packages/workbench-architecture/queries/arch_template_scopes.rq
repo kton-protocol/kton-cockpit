@@ -1,0 +1,3 @@
+# Claims per template and scope: where each template was written, with the count (n).
+PREFIX nk: <https://kton.dev/v/>
+SELECT ?t ?scope (COUNT(?c) AS ?n) WHERE { ?c a nk:Claim ; nk:template ?t ; nk:scope ?scope } GROUP BY ?t ?scope
