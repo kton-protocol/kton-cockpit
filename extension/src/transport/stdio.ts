@@ -28,6 +28,7 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { CliTransport, bad, checkAsk, checkSay, checkShow, parseQueries, parseTemplates, type CliTransportOptions } from "./cli.js";
 import { assertUiListing, type UiListing } from "../packages/listing.js";
+import { parseConfigShown, parseFederation, parseIndexRegistries, parseIndexStatus, parseTiers, type ConfigShown, type IndexRegistries, type IndexStatus, type SourceStatus, type Tier } from "./setup.js";
 import { assertSayBatchResult, assertAskResult, assertDoctorReport, assertPublishResult, assertSayResult } from "./schema.js";
 import {
   TransportError,
@@ -433,6 +434,22 @@ export class StdioTransport extends CliTransport {
     const b64 = memberBytes(out.value, hash);
     if (b64 === undefined) throw new TransportError(`ui cat: the answer has no bytes for ${hash}`, 0, "");
     return new Uint8Array(Buffer.from(b64, "base64"));
+  }
+
+  override federationList(): Promise<Outcome<SourceStatus[]>> {
+    return this.outcomeOf("federation/list", undefined, parseFederation);
+  }
+  override trustList(): Promise<Outcome<Tier[]>> {
+    return this.outcomeOf("trust/list", undefined, parseTiers);
+  }
+  override configGet(): Promise<Outcome<ConfigShown>> {
+    return this.outcomeOf("config/get", undefined, parseConfigShown);
+  }
+  override indexStatus(): Promise<Outcome<IndexStatus>> {
+    return this.outcomeOf("index/status", undefined, parseIndexStatus);
+  }
+  override indexRegistries(): Promise<Outcome<IndexRegistries>> {
+    return this.outcomeOf("index/registries", undefined, parseIndexRegistries);
   }
 
   override graph(): ReturnType<CliTransport["graph"]> {

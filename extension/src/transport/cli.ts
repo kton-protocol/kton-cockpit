@@ -20,6 +20,7 @@
 
 import { execFile } from "node:child_process";
 import { assertUiListing, type UiListing } from "../packages/listing.js";
+import { parseConfigShown, parseFederation, parseIndexRegistries, parseIndexStatus, parseTiers, type ConfigShown, type IndexRegistries, type IndexStatus, type SourceStatus, type Tier } from "./setup.js";
 import type {
   AskRequest,
   AskResult,
@@ -244,6 +245,23 @@ export class CliTransport implements Transport {
    */
   graph(): Promise<Outcome<{ records: unknown[]; keys: Record<string, unknown>; names: Record<string, unknown>; packages: Record<string, unknown> }>> {
     return this.outcome(["show", "--json"], checkShow);
+  }
+
+  /** The setup listings, read only: `federation list`, `trust list`, `config`, `index status`, `index registries`, each `--json`. */
+  federationList(): Promise<Outcome<SourceStatus[]>> {
+    return this.outcome(["federation", "list", "--json"], parseFederation);
+  }
+  trustList(): Promise<Outcome<Tier[]>> {
+    return this.outcome(["trust", "list", "--json"], parseTiers);
+  }
+  configGet(): Promise<Outcome<ConfigShown>> {
+    return this.outcome(["config", "--json"], parseConfigShown);
+  }
+  indexStatus(): Promise<Outcome<IndexStatus>> {
+    return this.outcome(["index", "status", "--json"], parseIndexStatus);
+  }
+  indexRegistries(): Promise<Outcome<IndexRegistries>> {
+    return this.outcome(["index", "registries", "--json"], parseIndexRegistries);
   }
 
   /** `cockpit workflow list --json`: the workflow names (stdio has no method for it: the command line answers). */

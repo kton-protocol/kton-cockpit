@@ -106,6 +106,16 @@ function handle(m) {
       return send({ id, result: [{ name: "note", about: "either", fields: { text: { type: "string", required: true } }, hash: `sha256:${"1".repeat(64)}` }] });
     case "ui/cat":
       return send({ id, result: { package: params.package, name: "p", dir: ".kton/packages/p@1", members: params.hashes.map((h) => ({ hash: h, bytes: Buffer.from(`bytes of ${h.slice(7, 15)}`).toString("base64") })) } });
+    case "federation/list":
+      return send({ id, result: [{ name: "peer", kind: "git", url: "https://example.org/peer.git", readAt: "abc123", records: 4, claims: 3, verifiedRecords: 4, verifiedClaims: 2 }] });
+    case "trust/list":
+      return send({ id, result: [{ name: "self", dir: ".kton/trust/self", keys: [{ file: "a.pub", keyId: "deadbeef" }, { file: "b.pub", problem: "not a key" }] }] });
+    case "config/get":
+      return send({ id, result: { path: "/r/.kton/cockpit.config.json", sessionId: "s1", config: { claims: { scopes: { main: "sha256:" + "a".repeat(64) } } } } });
+    case "index/status":
+      return send({ id, result: { kind: "oxigraph", daemon: { url: "http://127.0.0.1:1", container: "c", answering: true, registries: 2 }, building: null } });
+    case "index/registries":
+      return send({ id, result: { kind: "oxigraph", answering: true, registries: [{ id: "r1", records: 5, keys: [], cursor: 0, readBy: [], stale: false }], roots: [{ root: "/r", packages: [{ name: "p", package: "sha256:" + "b".repeat(64), revision: "sha256:" + "c".repeat(64) }] }, { root: "/q", packages: null, problem: "unreadable" }] } });
     case "shutdown":
       return send({ id, result: null });
     case "exit":

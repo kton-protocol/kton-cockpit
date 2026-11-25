@@ -1,0 +1,164 @@
+// The repository's setup as the cockpit lists it, for a frontend that draws it (cockpit serve --stdio:
+// federation/list, trust/list, config/get, index/status, index/registries; the command line's
+// `federation list`, `trust list`, `config`, `index status`, `index registries`, each with --json). Read only.
+// Each answer is shape-checked for the fields the shell reads; unknown fields are ignored.
+import { TransportError } from "./port.js";
+
+/** One configured federation source and what it holds now (`federation list --json`). */
+export interface SourceStatus {
+  readonly name: string;
+  readonly kind: string;
+  readonly url?: string;
+  readonly path?: string;
+  /** the revision the source was last read at */
+  readonly readAt?: string;
+  readonly problem?: string;
+  readonly records: number;
+  readonly claims: number;
+  readonly verifiedRecords: number;
+  readonly verifiedClaims: number;
+}
+
+export interface TierKey {
+  readonly file: string;
+  readonly keyId?: string;
+  readonly problem?: string;
+}
+/** One trust tier, its folder and the keys in it (`trust list --json`). */
+export interface Tier {
+  readonly name: string;
+  readonly dir: string;
+  readonly keys: readonly TierKey[];
+}
+
+/** `config --json`: the configuration file as written (defaults not filled in), where it is, the session id. */
+export interface ConfigShown {
+  readonly path: string;
+  readonly sessionId: string;
+  readonly config: Readonly<Record<string, unknown>>;
+}
+
+export interface IndexBuilding {
+  readonly slot?: string;
+  readonly repo?: string;
+  readonly since?: string;
+  readonly phase?: string;
+}
+/** `index status --json`: the configured index, and its daemon when one runs. */
+export interface IndexStatus {
+  readonly kind: string;
+  readonly url?: string;
+  readonly daemon?: { readonly url: string; readonly answering: boolean; readonly registries?: number };
+  readonly store?: string;
+  readonly warnings: readonly string[];
+  readonly building: readonly IndexBuilding[];
+}
+
+export interface IndexRegistry {
+  readonly id: string;
+  readonly dir?: string;
+  readonly records: number;
+  /** the registry moved since the store read it; absent when its folder is not known */
+  readonly stale?: boolean;
+}
+export interface IndexPackage {
+  readonly name: string;
+  readonly package: string;
+  readonly revision: string;
+}
+export interface IndexRoot {
+  readonly root: string;
+  readonly packages: readonly IndexPackage[];
+  readonly problem?: string;
+}
+/** `index registries --json`: the registries the machine's index holds, and per repository the packages it admits. */
+export interface IndexRegistries {
+  readonly kind: string;
+  readonly answering: boolean;
+  readonly registries: readonly IndexRegistry[];
+  readonly roots: readonly IndexRoot[];
+}
+
+const bad = (what: string, why: string): never => {
+  throw new TransportError(`${what}: ${why}`, 0, "");
+};
+const obj = (v: unknown, what: string): Record<string, unknown> => (typeof v === "object" && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : bad(what, "expected an object"));
+// the cockpit writes null for an empty list in places: nothing to read
+const arr = (v: unknown, what: string): unknown[] => (v === undefined || v === null ? [] : Array.isArray(v) ? v : bad(what, "expected a list"));
+const str = (o: Record<string, unknown>, k: string, what: string): string => (typeof o[k] === "string" ? (o[k] as string) : bad(what, `${k} must be a string`));
+const opt = (o: Record<string, unknown>, k: string, what: string): Record<string, string> => (o[k] === undefined || o[k] === null ? {} : { [k]: str(o, k, what) });
+const num = (o: Record<string, unknown>, k: string, what: string): number => (typeof o[k] === "number" ? (o[k] as number) : bad(what, `${k} must be a number`));
+
+export function parseFederation(v: unknown): SourceStatus[] {
+  return arr(v, "federation list").map((raw, i) => {
+    const w = `federation list[${i}]`;
+    const o = obj(raw, w);
+    return {
+      name: str(o, "name", w),
+      kind: str(o, "kind", w),
+      ...opt(o, "url", w),
+      ...opt(o, "path", w),
+      ...opt(o, "readAt", w),
+      ...opt(o, "problem", w),
+      records: num(o, "records", w),
+      claims: num(o, "claims", w),
+      verifiedRecords: num(o, "verifiedRecords", w),
+      verifiedClaims: num(o, "verifiedClaims", w),
+    };
+  });
+}
+
+export function parseTiers(v: unknown): Tier[] {
+  return arr(v, "trust list").map((raw, i) => {
+    const w = `trust list[${i}]`;
+    const o = obj(raw, w);
+    const keys = arr(o["keys"], `${w}.keys`).map((k, j) => {
+      const ko = obj(k, `${w}.keys[${j}]`);
+      return { file: str(ko, "file", `${w}.keys[${j}]`), ...opt(ko, "keyId", `${w}.keys[${j}]`), ...opt(ko, "problem", `${w}.keys[${j}]`) };
+    });
+    return { name: str(o, "name", w), dir: str(o, "dir", w), keys };
+  });
+}
+
+export function parseConfigShown(v: unknown): ConfigShown {
+  const o = obj(v, "config");
+  return { path: str(o, "path", "config"), sessionId: str(o, "sessionId", "config"), config: obj(o["config"], "config.config") };
+}
+
+export function parseIndexStatus(v: unknown): IndexStatus {
+  const o = obj(v, "index status");
+  const d = o["daemon"] === undefined || o["daemon"] === null ? undefined : obj(o["daemon"], "index status.daemon");
+  const building = arr(o["building"], "index status.building").map((b, i) => {
+    const w = `index status.building[${i}]`;
+    const bo = obj(b, w);
+    return { ...opt(bo, "slot", w), ...opt(bo, "repo", w), ...opt(bo, "since", w), ...opt(bo, "phase", w) };
+  });
+  return {
+    kind: str(o, "kind", "index status"),
+    ...opt(o, "url", "index status"),
+    ...(d ? { daemon: { url: str(d, "url", "index status.daemon"), answering: d["answering"] === true, ...(typeof d["registries"] === "number" ? { registries: d["registries"] } : {}) } } : {}),
+    ...opt(o, "store", "index status"),
+    warnings: arr(o["warnings"], "index status.warnings").map((x, i) => (typeof x === "string" ? x : bad("index status", `warnings[${i}] must be a string`))),
+    building,
+  };
+}
+
+export function parseIndexRegistries(v: unknown): IndexRegistries {
+  const o = obj(v, "index registries");
+  const registries = arr(o["registries"], "index registries.registries").map((r, i) => {
+    const w = `index registries.registries[${i}]`;
+    const ro = obj(r, w);
+    return { id: str(ro, "id", w), ...opt(ro, "dir", w), records: num(ro, "records", w), ...(typeof ro["stale"] === "boolean" ? { stale: ro["stale"] } : {}) };
+  });
+  const roots = arr(o["roots"], "index registries.roots").map((r, i) => {
+    const w = `index registries.roots[${i}]`;
+    const ro = obj(r, w);
+    const packages = arr(ro["packages"], `${w}.packages`).map((p, j) => {
+      const pw = `${w}.packages[${j}]`;
+      const po = obj(p, pw);
+      return { name: str(po, "name", pw), package: str(po, "package", pw), revision: str(po, "revision", pw) };
+    });
+    return { root: str(ro, "root", w), packages, ...opt(ro, "problem", w) };
+  });
+  return { kind: str(o, "kind", "index registries"), answering: o["answering"] === true, registries, roots };
+}

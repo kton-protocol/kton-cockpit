@@ -113,6 +113,11 @@ class FakeTransport implements Transport {
   version(): never { throw new Error("not used"); }
   async uiList(): Promise<Outcome<UiListing>> { return { ok: true, value: { packages: [] } }; }
   uiCat(_pkg: string, _h: string): Promise<Uint8Array> { return Promise.reject(new Error("not used")); }
+  federationList(): never { throw new Error("not used"); }
+  trustList(): never { throw new Error("not used"); }
+  configGet(): never { throw new Error("not used"); }
+  indexStatus(): never { throw new Error("not used"); }
+  indexRegistries(): never { throw new Error("not used"); }
   graph(): never { throw new Error("not used"); }
 }
 

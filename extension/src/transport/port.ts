@@ -225,6 +225,7 @@ export class OperatorConfirmation {
 }
 
 import type { UiListing } from "../packages/listing.js";
+import type { ConfigShown, IndexRegistries, IndexStatus, SourceStatus, Tier } from "./setup.js";
 
 export interface Transport {
   /** `opts.supersede`: the window's ask queue drops a waiting ask of the same key for this one (transport/gate.ts). */
@@ -250,5 +251,11 @@ export interface Transport {
   /** A usable package's member bytes by content hash: `cockpit ui cat <package> <hash>` (v0.5.4). Checked again by the caller. */
   uiCat(pkg: string, hash: string): Promise<Uint8Array>;
   /** graph@1's data: `cockpit show --json` (v0.5.3): records, the trusted ring, names, admitted packages' build keys. */
+  /** The repository's setup, read only (cockpit v0.5.13): federation sources, trust tiers, the configuration file, the index. */
+  federationList(): Promise<Outcome<SourceStatus[]>>;
+  trustList(): Promise<Outcome<Tier[]>>;
+  configGet(): Promise<Outcome<ConfigShown>>;
+  indexStatus(): Promise<Outcome<IndexStatus>>;
+  indexRegistries(): Promise<Outcome<IndexRegistries>>;
   graph(): Promise<Outcome<{ readonly records: readonly unknown[]; readonly keys: Readonly<Record<string, unknown>>; readonly names: Readonly<Record<string, unknown>>; readonly packages: Readonly<Record<string, unknown>> }>>;
 }
