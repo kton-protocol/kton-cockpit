@@ -88,7 +88,7 @@ AKID=$(kid "$HOME/.kton-keys/qa-decider-agent-claims.pub")
 
 # PR 2: the verticle packages (ktonpkg v0.9.7), built with throwaway keys and admitted (claims.allowedPackages)
 node /e2e/build-packages.mjs "$E2E/bin/scope" "$E2E/pkgs" >/dev/null
-for p in kton-web-test workbench-graph hostile-good hostile-tampered hostile-network hostile-pin; do cockpit install "$E2E/pkgs/$p" --allow --json >/dev/null; done
+for p in kton-web-test workbench-graph workbench-architecture hostile-good hostile-tampered hostile-network hostile-pin; do cockpit install "$E2E/pkgs/$p" --allow --json >/dev/null; done
 # S5.3 tampered after admission (the harness, not the shell, touches the package folder): the carried viewer
 # module changes on disk under the same pin. Its member hash is the original file's sha256; the seed records it.
 # The package stays admitted: since v0.5.3 a package that fails its check takes out only itself.
