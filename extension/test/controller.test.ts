@@ -1229,6 +1229,7 @@ test("open by id: a full id, its IRI or 8+ hex digits opens what this window sho
   const decided = await setup({}, d);
   assert.equal(await decided.wb.openById("66666666"), "Agent decided this one: already decided by qa-decider-claims (self) at 2026-11-18T11:00:00Z (b).");
   assert.ok(workbenchCommands(() => wb).some(([id]) => id === CMD.openById), "registered as a command");
+  assert.ok(workbenchCommands(() => wb).some(([id]) => id === CMD.openArchitecture), "the architecture view is a command");
 });
 
 test("the decision page says which template a decision signs and why; with a conditions field the person adds conditions, signed and shown in the dialog", async () => {

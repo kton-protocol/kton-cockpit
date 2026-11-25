@@ -1,0 +1,205 @@
+// The architecture view's composition (src/arch/composition.ts): its shape, that the workbench's own planner accepts it
+// (option names, layout, queries), the counts on its tabs equal its rows, the empty and error states, and that no
+// repository's names are in the code that builds it.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { join } from "node:path";
+import { archComposition, withArch, wiringText, type ArchOptions } from "../src/arch/composition.js";
+import { readArch, type ArchRead } from "../src/arch/load.js";
+import { deriveInventory } from "../src/arch/inventory.js";
+import { BUILTIN, loadBuiltin } from "../src/packages/vendored.js";
+import { planComposition, type Subject } from "../src/composition/slots.js";
+import { fixture, H } from "./arch-fixture.js";
+import type { AskResult, Transport } from "../src/transport/port.js";
+
+const builtin = () => loadBuiltin(join(process.cwd(), "media", "workbench"));
+const ok = <T>(value: T) => ({ ok: true as const, value });
+const sc = (c: string) => `sha256:${c.repeat(64)}`;
+
+function read(over: Partial<ArchRead> = {}): ArchRead {
+  return {
+    config: ok({ path: "/work/repo/.kton/cockpit.config.json", sessionId: "s", config: { claims: { scopes: { main: sc("a"), empty: sc("e") } } } }),
+    registries: ok({ kind: "oxigraph", answering: true, registries: [{ id: "r1", dir: "/work/repo/.kton/registry", records: 5 }, { id: "r2", dir: "/other/registry", records: 2 }], roots: [{ root: "/work/repo", packages: [] }, { root: "/broken", packages: [], problem: "cannot read" }] }),
+    status: ok({ kind: "oxigraph", warnings: [], building: [] }),
+    federation: ok([{ name: "peer", kind: "git", readAt: "abc12345def", records: 3, claims: 2, verifiedRecords: 3, verifiedClaims: 2 }]),
+    version: "cockpit 0.5.13",
+    names: { [`${"1".repeat(16)}`]: "Key One" },
+    total: ok(10),
+    scopes: ok([{ scope: sc("a"), n: 6, last: "2026-11-05T09:30:00Z" }]),
+    templates: ok([{ template: "https://example.org/t/note", n: 4 }]),
+    signers: ok([{ template: "https://example.org/t/note", keyId: "1".repeat(16), n: 4 }]),
+    templateScopes: ok([{ template: "https://example.org/t/note", scope: sc("a"), n: 4 }]),
+    owners: ok(new Map([[sc("a"), "1".repeat(16)]])),
+    predicates: ok([]),
+    ...over,
+  };
+}
+function opts(over: Partial<ArchRead> = {}): ArchOptions {
+  const f = fixture();
+  return { loaded: f.loaded, listing: f.listing, templates: f.templates, queries: f.queries, read: read(over), identity: "qa-person", at: new Date(2026, 10, 25, 9, 5) };
+}
+type Decl = { parts: Array<{ id: string; layout?: { type: string }; blocks?: Array<Record<string, unknown>>; parts?: Array<{ id: string; heading: string; blocks: Array<Record<string, unknown>> }> }> };
+
+test("arch: a head above four tabs; each tab label carries the count of its table's rows", () => {
+  const b = archComposition(opts());
+  const d = b.decl as unknown as Decl;
+  assert.equal(d.parts[0]?.id, "head");
+  assert.equal(d.parts[1]?.layout?.type, "tabs");
+  const tabs = d.parts[1]?.parts ?? [];
+  assert.deepEqual(tabs.map((t) => t.id), ["compositions", "templates", "installed", "data"]);
+  assert.deepEqual(tabs.map((t) => t.heading), [`Compositions · ${b.tables.compositions.rows.length}`, `Templates · ${b.tables.templates.rows.length}`, `Packages · ${b.tables.installed.rows.length}`, `Data · 2`]);
+  assert.deepEqual(b.tables.installed.rows.map((r) => r["state"]), ["admitted", "admitted", "not admitted", "refused 1"]);
+  // the same arrays feed the tiles
+  assert.deepEqual(b.tables.head.rows[0], { admitted: "2", compositions: "2", blocks: "2", templates: "2", scopes: "2", claims: "10" });
+  assert.equal(b.packages.length, 0);
+});
+
+test("arch: the workbench's own planner accepts it, and every table a block reads is a built-in query the window answers", async () => {
+  const o = opts();
+  const b = archComposition(o);
+  const subject: Subject = { kind: "scope", iri: "urn:kton:architecture", id: "architecture" };
+  const asked: string[] = [];
+  const plan = await planComposition({ package: BUILTIN, composition: "architecture" }, withArch(o.loaded, builtin(), b), subject, {}, "qa-person", async (p, n) => {
+    asked.push(`${p}/${n}`);
+    return b.answers[n];
+  });
+  assert.ok(plan.uses.length === 12, "nine tables and three notices");
+  const queries = plan.uses.map((u) => (u as { query?: { package: string; name: string } }).query).filter((q): q is { package: string; name: string } => !!q);
+  assert.ok(queries.length === 9 && queries.every((q) => q.package === BUILTIN && q.name in b.answers), "no block asks the cockpit");
+  assert.ok(new Set(queries.map((q) => q.name)).size === 9);
+  assert.ok(asked.every((q) => q.startsWith(`${BUILTIN}/arch-`)));
+});
+
+test("arch: Scopes: the configured scopes and the ones claims name, most claims first, empty ones last; Q0 above the sum of Q1 adds a row", () => {
+  const b = archComposition(opts());
+  const rows = b.tables.scopes.rows;
+  assert.deepEqual(rows.map((r) => [r["scope"], r["claims"]]), [["main", "6"], ["empty", "0"], ["not in a scope", "4"]]);
+  assert.equal(rows[0]?.["owner"], "Key One");
+  assert.equal(rows[0]?.["last"], "2026-11-05 09:30");
+  assert.equal(rows[1]?.["last"], "-");
+  assert.equal(rows[0]?.["templates"], "note ×4", "a claim's template IRI is shown as the listed template");
+  // Q0 equal to the sum: no such row
+  assert.ok(!archComposition(opts({ total: ok(6) })).tables.scopes.rows.some((r) => r["scope"] === "not in a scope"));
+});
+
+test("arch: a scope claims name that the configuration does not is shown by its 8-hex seed id", () => {
+  const b = archComposition(opts({ scopes: ok([{ scope: sc("c"), n: 1 }]) }));
+  assert.ok(b.tables.scopes.rows.some((r) => r["scope"] === "cccccccc" && r["claims"] === "1"));
+});
+
+test("arch: Templates: claim counts by the claim's template IRI, signed or verified by (top keys), the act that signs it, the declared intent", () => {
+  const t = archComposition(opts()).tables.templates.rows.find((r) => r["template"] === "note");
+  assert.equal(t?.["claims"], "4");
+  assert.equal(t?.["signers"], "Key One ×4");
+  assert.equal(t?.["actLine"], "alpha/main / Approve");
+  assert.equal(t?.["required"], "text");
+  assert.match(String(t?.["declared"]), /signer roles: r/);
+  assert.match(String(t?.["scopes"]), /aaaaaaaa ×4/);
+  const plain = archComposition(opts()).tables.templates.rows.find((r) => r["template"] === "plain");
+  assert.equal(plain?.["actLine"], "", "nothing is marked missing");
+});
+
+test("arch: a section that could not be read says so in its own place; the others keep their rows", () => {
+  const b = archComposition(opts({ scopes: { ok: false, message: "the query timed out" }, templates: { ok: false, message: "boom" } }));
+  const d = b.decl as unknown as Decl;
+  const tabs = d.parts[1]?.parts ?? [];
+  const data = tabs.find((t) => t.id === "data");
+  const warn = data?.blocks.find((x) => x["id"] === "scopes-claims") as { options: { text: string; tone: string } };
+  assert.equal(warn.options.tone, "warning");
+  assert.match(warn.options.text, /Claims per scope could not be read: the query timed out/);
+  assert.ok(tabs.find((t) => t.id === "templates")?.blocks.some((x) => x["id"] === "templates-claims"));
+  assert.equal(b.tables.templates.rows[0]?.["claims"], "", "no count, not a zero");
+  assert.equal(b.tables.compositions.rows.length, 2);
+  assert.equal(b.tables.head.rows[0]?.["claims"], "10");
+});
+
+test("arch: the coverage notice names the registries the cockpit lists, this window's marked, a failing one named; never a guess", () => {
+  const cov = (over: Partial<ArchRead>) => ((archComposition(opts(over)).decl as unknown as Decl).parts[0]?.blocks?.find((x) => x["id"] === "coverage") as { options: { text: string } }).options.text;
+  const text = cov({});
+  assert.match(text, /\/work\/repo\/\.kton\/registry \(this window\)/);
+  assert.match(text, /\/other\/registry(?! \(this window\))/);
+  assert.match(text, /\/broken: could not be read: cannot read/);
+  assert.match(cov({ registries: { ok: false, message: "no index" } }), /Registries: could not be read: no index/);
+  assert.match(cov({ status: ok({ kind: "x", warnings: [], building: [{ phase: "writing the view" }] }) }), /being built/);
+});
+
+test("arch: head: eyebrow with the registry and the cockpit, the time read, the identity marked unverified", () => {
+  const head = (archComposition(opts()).decl as unknown as Decl).parts[0]?.blocks ?? [];
+  const h = head[0] as { options: { eyebrow: string; text: string; lede: string; tone: string } };
+  assert.deepEqual([h.options.tone, h.options.text, h.options.eyebrow, h.options.lede], ["head", "What this cockpit holds", "Architecture · repo · cockpit 0.5.13", "Read 09:05 from 2 registries in this window."]);
+  assert.equal((head.find((x) => x["id"] === "identity") as { options: { text: string } }).options.text, "as qa-person · unverified");
+});
+
+test("arch: empty states say what will appear; a world with nothing installed still plans", async () => {
+  const o: ArchOptions = { ...opts({ total: ok(0), scopes: ok([]), config: ok({ path: "/r/.kton/cockpit.config.json", sessionId: "s", config: {} }), federation: ok([]), templates: ok([]) }), loaded: { packages: {}, entries: [], controls: new Map(), refusals: [], notAdmitted: [], byHash: new Map() }, listing: { packages: [] }, templates: [], queries: [] };
+  const b = archComposition(o);
+  const d = b.decl as unknown as Decl;
+  const text = (id: string) => (d.parts[1]?.parts?.flatMap((t) => t.blocks).find((x) => x["id"] === id) as { options: { emptyText: string } }).options.emptyText;
+  assert.match(text("compositions"), /No admitted package declares a composition yet/);
+  assert.match(text("federations"), /No federated sources in this registry/);
+  assert.match(text("derived"), /once the kton graph \(O10\) is in this registry/);
+  const plan = await planComposition({ package: BUILTIN, composition: "architecture" }, withArch(o.loaded, builtin(), b), { kind: "scope", iri: "urn:kton:architecture", id: "architecture" }, {}, "x", async (_p, n) => b.answers[n]);
+  assert.ok(plan.uses.length > 0);
+});
+
+test("arch: not admitted and refused packages: their row, nothing of their contents anywhere in the tables", () => {
+  const b = archComposition(opts());
+  const all = JSON.stringify([b.tables.compositions, b.tables.blocks, b.tables.templates, b.tables.queries]);
+  assert.ok(!all.includes("gamma") && !all.includes("hostile"));
+  const g = b.tables.installed.rows.find((r) => r["package"] === "gamma");
+  assert.deepEqual([g?.["state"], g?.["contents"], g?.["source"]], ["not admitted", "", ""]);
+  assert.match(String(b.tables.installed.rows.find((r) => r["package"] === "hostile")?.["refused"]), /seal broken/);
+});
+
+test("arch: an admitted package built outside git or by an older cockpit says source unknown, never empty", () => {
+  const b = archComposition(opts());
+  assert.equal(b.tables.installed.rows.find((r) => r["package"] === "beta")?.["source"], "unknown");
+  assert.match(String(b.tables.installed.rows.find((r) => r["package"] === "alpha")?.["source"]), /cccccccc/);
+});
+
+test("arch: wiring text lists part, use, query, act with its template, emits and var reads, nested by depth", () => {
+  const inv = deriveInventory(archFixtureInput());
+  const text = wiringText(inv.compositions.find((c) => c.key === "alpha/main")?.tree ?? []);
+  assert.match(text, /^top \(Top\)\n {2}list: alpha\/grid \(table\) · query alpha\/items · act sign "Approve" -> alpha\/approve signs note · emits pick -> picked · reads var\.picked$/m);
+  assert.match(text, /^ {2}deep\n {4}x: beta\/card \(card\)$/m);
+  assert.match(text, /^side -> beta\/inner$/m);
+});
+const archFixtureInput = () => {
+  const f = fixture();
+  return { listing: f.listing, loaded: f.loaded, templates: f.templates, queries: f.queries };
+};
+
+test("arch: no repository's name is in the code that builds the view (S6.6 for this view)", async () => {
+  const { readFileSync } = await import("node:fs");
+  for (const f of ["composition.ts", "inventory.ts", "queries.ts", "load.ts"]) {
+    const t = readFileSync(join(process.cwd(), "src", "arch", f), "utf8");
+    for (const n of ["qa.", "qm-", "kton-web-test", "hostile", "workbench-graph"]) assert.ok(!t.includes(`"${n}`), `${f} names ${n}`);
+  }
+});
+
+test("readArch: every part is read on its own: a failing query is its own message, the rest are read", async () => {
+  const calls: string[] = [];
+  const answer = (rows: Array<Record<string, string>>): AskResult => ({ query: "sparql", ref: "", raw: "", sparql: { rows } } as unknown as AskResult);
+  const t = {
+    configGet: async () => ok({ path: "/r/.kton/cockpit.config.json", sessionId: "s", config: {} }),
+    indexRegistries: async () => { throw new Error("daemon down"); },
+    indexStatus: async () => ({ ok: false as const, refusal: { code: "x", reason: "no" } }),
+    federationList: async () => ok([]),
+    version: async () => ok({ text: "cockpit 0.5.13" }),
+    graph: async () => ok({ records: [], keys: {}, names: { aa: "Key A", bb: 3 }, packages: {} }),
+    ask: async (req: { sparql?: string }, o?: { supersede?: string }) => {
+      calls.push(o?.supersede ?? "");
+      if (req.sparql?.includes("nk:genesis")) throw new Error("timed out");
+      return ok(answer([{ n: "3" }]));
+    },
+  } as unknown as Transport;
+  const r = await readArch(t);
+  assert.deepEqual([r.registries.ok, r.status.ok, r.owners.ok, r.config.ok, r.total.ok], [false, false, false, true, true]);
+  assert.deepEqual(r.registries.ok ? "" : r.registries.message, "daemon down");
+  assert.deepEqual(r.status.ok ? "" : r.status.message, "the cockpit refused: no");
+  assert.equal(r.total.ok ? r.total.value : -1, 3);
+  assert.deepEqual(r.names, { aa: "Key A" });
+  assert.equal(r.version, "cockpit 0.5.13");
+  assert.deepEqual(calls.sort(), ["arch:arch_claims", "arch:arch_predicates", "arch:arch_scope_owners", "arch:arch_scopes", "arch:arch_template_scopes", "arch:arch_template_signers", "arch:arch_templates"]);
+  void H;
+});

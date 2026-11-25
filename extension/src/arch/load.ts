@@ -1,0 +1,65 @@
+// What the architecture view reads from the cockpit on open and on Refresh: the setup listings and the questions Q0-Q6.
+// Every part is read on its own; one that fails is a message for its own section, never a failure of the others
+// (spec §8). Nothing is cached here. Per spec §12.5 none of these answers is forwarded to hosted content: they feed
+// host-built text only.
+import { ARCH_QUERIES, ARCH_SUPERSEDE, claimTotal, predicateCounts, scopeCounts, scopeOwners, templateCounts, templateScopes, templateSigners, type ScopeCount, type TemplateScope, type TemplateSigner } from "./queries.js";
+import type { Outcome, Transport } from "../transport/port.js";
+import type { ConfigShown, IndexRegistries, IndexStatus, SourceStatus } from "../transport/setup.js";
+
+/** A part read, or why it could not be. */
+export type Loadable<T> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly message: string };
+
+export interface ArchRead {
+  readonly config: Loadable<ConfigShown>;
+  readonly registries: Loadable<IndexRegistries>;
+  readonly status: Loadable<IndexStatus>;
+  readonly federation: Loadable<SourceStatus[]>;
+  readonly version: string;
+  /** key id -> name, from the trust ring (`show/snapshot` names) */
+  readonly names: Readonly<Record<string, string>>;
+  readonly total: Loadable<number>;
+  readonly scopes: Loadable<ScopeCount[]>;
+  readonly templates: Loadable<Array<{ readonly template: string; readonly n: number }>>;
+  readonly signers: Loadable<TemplateSigner[]>;
+  readonly templateScopes: Loadable<TemplateScope[]>;
+  readonly owners: Loadable<Map<string, string>>;
+  readonly predicates: Loadable<Array<{ readonly predicate: string; readonly kind: string; readonly n: number }>>;
+}
+
+const message = (e: unknown): string => (e instanceof Error ? e.message : String(e));
+
+async function part<T>(read: () => Promise<Outcome<T>>): Promise<Loadable<T>> {
+  try {
+    const out = await read();
+    return out.ok ? { ok: true, value: out.value } : { ok: false, message: `the cockpit refused: ${out.refusal.reason}` };
+  } catch (e) {
+    return { ok: false, message: message(e) };
+  }
+}
+
+/** Read everything the view shows that is not the package listing. All parts run at once (the window's queue limits how many are in flight). */
+export async function readArch(t: Transport): Promise<ArchRead> {
+  const ask = <R>(name: keyof typeof ARCH_QUERIES, read: (a: import("../transport/port.js").AskResult) => R): Promise<Loadable<R>> =>
+    part(async () => {
+      const out = await t.ask({ query: "sparql", sparql: ARCH_QUERIES[name] as string, format: "sparql-results+json", timeoutSeconds: 110 }, { supersede: ARCH_SUPERSEDE(name) });
+      return out.ok ? { ok: true as const, value: read(out.value) } : out;
+    });
+  const [config, registries, status, federation, version, graph, total, scopes, templates, signers, tscopes, owners, predicates] = await Promise.all([
+    part(() => t.configGet()),
+    part(() => t.indexRegistries()),
+    part(() => t.indexStatus()),
+    part(() => t.federationList()),
+    t.version().then((v) => (v.ok ? v.value.text : ""), () => ""),
+    part(() => t.graph()),
+    ask("arch_claims", claimTotal),
+    ask("arch_scopes", scopeCounts),
+    ask("arch_templates", templateCounts),
+    ask("arch_template_signers", templateSigners),
+    ask("arch_template_scopes", templateScopes),
+    ask("arch_scope_owners", scopeOwners),
+    ask("arch_predicates", predicateCounts),
+  ]);
+  const names: Record<string, string> = {};
+  if (graph.ok) for (const [k, v] of Object.entries(graph.value.names)) if (typeof v === "string") names[k] = v;
+  return { config, registries, status, federation, version, names, total, scopes, templates, signers, templateScopes: tscopes, owners, predicates };
+}

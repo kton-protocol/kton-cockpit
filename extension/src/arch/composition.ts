@@ -1,0 +1,276 @@
+// The architecture view as one built-in composition (spec §0-5, §8), written here from what the cockpit lists and
+// answers, planned like any package's (`withBuiltin`, as qm-area.ts does): a head above four tabs (Compositions,
+// Templates, Packages, Data), each tab holding `rows` blocks. The rows are not a cockpit query: each block names a
+// built-in query `arch-<table>` that the window answers from the tables built here (PackagesArea.synthesize), so the
+// blocks, their options and their look are the workbench's own. Nothing here names a package, a composition or a
+// template of any repository (S6.6): every name comes from what is listed.
+//
+// Visibility: a package that is not admitted or is refused is a row with its state; claims from keys no tier trusts
+// are not in the answers, so they are not counted. A section that could not be read says so in its own place.
+import { BUILTIN } from "../packages/vendored.js";
+import type { Loaded, MirrorPackage } from "../packages/model.js";
+import type { Term } from "./../composition/host.js";
+import { deriveInventory, type Inventory, type PartNode, type TemplateRow, type UseSite } from "./inventory.js";
+import { isTemplate, topSigners } from "./queries.js";
+import type { ArchRead, Loadable } from "./load.js";
+import { kindOf } from "../ui/queries.js";
+
+/** The built-in queries the view's blocks name (answered by the window, never sent to the cockpit). */
+export const ARCH_TABLES = ["head", "compositions", "blocks", "templates", "queries", "installed", "scopes", "federations", "derived"] as const;
+export type ArchTable = (typeof ARCH_TABLES)[number];
+export const archQuery = (t: ArchTable): string => `arch-${t}`;
+/** The scheme of the targets a row opens (src/arch/reveal.ts): arch:<kind>/<package>/<name>, arch:scope/<id>. */
+export const ARCH_TARGET = "arch:";
+
+export interface ArchTableData {
+  readonly vars: readonly string[];
+  readonly rows: ReadonlyArray<Readonly<Record<string, string>>>;
+}
+export interface ArchBuilt {
+  readonly decl: Record<string, unknown>;
+  readonly params: Record<string, Term>;
+  readonly packages: string[];
+  /** each table as the SPARQL JSON the rows block reads, by built-in query name */
+  readonly answers: Readonly<Record<string, unknown>>;
+  /** the table rows by table, for the tests and the tab labels */
+  readonly tables: Readonly<Record<ArchTable, ArchTableData>>;
+}
+
+const short = (id: string): string => id.replace(/^sha256:/, "").slice(0, 8);
+const day = (s: string | undefined): string => (s ? s.replace("T", " ").slice(0, 16) : "-");
+const plural = (n: number, one: string, many = `${one}s`): string => `${n} ${n === 1 ? one : many}`;
+const nameOf = (names: Readonly<Record<string, string>>, keyId: string): string => names[keyId] ?? (keyId.length > 8 ? short(keyId) : keyId);
+const site = (s: UseSite): string => `${s.composition} › ${s.part} › ${s.use}`;
+
+/** The SPARQL JSON of a table: every value a plain literal. */
+export function sparqlOf(t: ArchTableData): unknown {
+  return { head: { vars: [...t.vars] }, results: { bindings: t.rows.map((r) => Object.fromEntries(t.vars.filter((v) => r[v] !== undefined && r[v] !== "").map((v) => [v, { type: "literal", value: r[v] as string }]))) } };
+}
+
+/** The wiring tree as text, one line per part and use, nested by depth. */
+export function wiringText(tree: readonly PartNode[], depth = 0): string {
+  const pad = "  ".repeat(depth);
+  const lines: string[] = [];
+  for (const p of tree) {
+    lines.push(`${pad}${p.heading ? `${p.id} (${p.heading})` : p.id}${p.nested ? ` -> ${p.nested.package}/${p.nested.name}` : ""}`);
+    for (const u of p.uses) {
+      const bits = [`${u.id || "use"}: ${u.block.package}/${u.block.name}${u.viewer ? ` (${u.viewer})` : ""}${u.every ? " per row" : ""}`];
+      if (u.query) bits.push(`query ${u.query.package}/${u.query.name}`);
+      for (const a of u.acts) bits.push(`act ${a.intent} "${a.label}"${a.control ? ` -> ${a.control.package}/${a.control.name}` : ""}${a.template ? ` signs ${a.template}` : ""}`);
+      for (const [ev, v] of Object.entries(u.emits)) bits.push(`emits ${ev} -> ${v}`);
+      if (u.reads.length) bits.push(`reads ${u.reads.map((r) => `var.${r}`).join(", ")}`);
+      lines.push(`${pad}  ${bits.join(" · ")}`);
+    }
+    if (p.parts.length) lines.push(wiringText(p.parts, depth + 1));
+  }
+  return lines.join("\n");
+}
+
+const sec = <T>(l: Loadable<T>): T | undefined => (l.ok ? l.value : undefined);
+
+function templateRows(inv: Inventory, r: ArchRead): ArchTableData {
+  const counts = sec(r.templates);
+  const signers = sec(r.signers);
+  const where = sec(r.templateScopes);
+  const claimsOf = (t: TemplateRow): number | undefined => (counts ? counts.filter((c) => isTemplate(c.template, t.name)).reduce((a, c) => a + c.n, 0) : undefined);
+  const rows = inv.templates.map((t) => {
+    const first = t.acts[0];
+    const required = t.fields.filter((f) => f.required).map((f) => f.name);
+    const mine = signers ? [...new Set(signers.filter((s) => isTemplate(s.template, t.name)).map((s) => s.template))] : [];
+    const top = mine.flatMap((m) => topSigners(signers ?? [], m)).sort((a, b) => b.n - a.n).slice(0, 5);
+    const written = where ? where.filter((w) => isTemplate(w.template, t.name)) : [];
+    return {
+      template: t.name,
+      package: t.package ?? "",
+      predicate: t.predicate ? kindOf(t.predicate) : "",
+      claims: claimsOf(t) === undefined ? "" : String(claimsOf(t)),
+      required: required.join(", "),
+      actLine: first ? `${first.composition} / ${first.label}${t.acts.length > 1 ? ` +${t.acts.length - 1}` : ""}` : "",
+      fields: t.fields.map((f) => `${f.name}: ${f.type}${f.required ? " (required)" : ""}${f.values ? ` [${f.values.join("|")}]` : ""}`).join("\n"),
+      revision: t.revision ? short(t.revision) : "",
+      controls: t.controls.map((c) => `${c.package}/${c.name} (${c.kind}${c.meaning ? `, ${c.meaning}` : ""})`).join("\n"),
+      acts: t.acts.map((a) => `${site(a)} · ${a.label}`).join("\n"),
+      signers: top.map((s) => `${nameOf(r.names, s.keyId)} ×${s.n}`).join(", "),
+      scopes: written.map((w) => `${short(w.scope)} ×${w.n}`).join(", "),
+      declared: [t.signerRoles ? `signer roles: ${t.signerRoles.map(kindOf).join(", ")}` : "", t.scopes ? `scopes: ${t.scopes.map((s) => short(kindOf(s))).join(", ")}` : t.signerRoles ? "scopes: any" : ""].filter(Boolean).join("\n"),
+      target: `${ARCH_TARGET}template/${t.package ?? ""}/${t.name}`,
+    };
+  });
+  return { vars: ["template", "package", "predicate", "claims", "required", "actLine", "fields", "revision", "controls", "acts", "signers", "scopes", "declared", "target"], rows };
+}
+
+/** The Scopes table (spec §5): the config's scopes and the ones the claims name, most claims first, empty ones last. */
+function scopeRows(r: ArchRead, inv: Inventory): { table: ArchTableData; notInScope: number } {
+  const cfg = sec(r.config)?.config as { claims?: { scopes?: Record<string, string> } } | undefined;
+  const named = new Map<string, string>();
+  for (const [name, id] of Object.entries(cfg?.claims?.scopes ?? {})) if (typeof id === "string") named.set(id.startsWith("sha256:") ? id : `sha256:${id}`, name);
+  const counts = new Map((sec(r.scopes) ?? []).map((s) => [s.scope, s]));
+  const ids = [...new Set([...named.keys(), ...counts.keys()])];
+  const owners = sec(r.owners);
+  const tscopes = sec(r.templateScopes) ?? [];
+  const signers = sec(r.signers);
+  const names = new Set(inv.templates.map((t) => t.name));
+  const rows = ids
+    .map((id) => {
+      const c = counts.get(id);
+      const here = tscopes.filter((w) => w.scope === id).sort((a, b) => b.n - a.n);
+      const label = (t: string): string => [...names].find((n) => isTemplate(t, n)) ?? t;
+      const owner = owners?.get(id);
+      return {
+        n: c?.n ?? 0,
+        row: {
+          scope: named.get(id) ?? short(id),
+          owner: owner ? nameOf(r.names, owner) : "",
+          claims: String(c?.n ?? 0),
+          last: day(c?.last),
+          templates: here.slice(0, 3).map((w) => `${label(w.template)} ×${w.n}`).join(", "),
+          seed: short(id),
+          allTemplates: here.map((w) => `${label(w.template)} ×${w.n}`).join(", "),
+          signers: signers ? "" : "",
+          chain: "",
+          target: `${ARCH_TARGET}scope/${id}`,
+        },
+      };
+    })
+    .sort((a, b) => b.n - a.n || a.row.scope.localeCompare(b.row.scope))
+    .map((x) => x.row);
+  const total = sec(r.total);
+  const sum = [...counts.values()].reduce((a, s) => a + s.n, 0);
+  const notInScope = total !== undefined && sec(r.scopes) !== undefined && total > sum ? total - sum : 0;
+  if (notInScope) rows.push({ scope: "not in a scope", owner: "", claims: String(notInScope), last: "-", templates: "", seed: "", allTemplates: "", signers: "", chain: "", target: "" });
+  return { table: { vars: ["scope", "owner", "claims", "last", "templates", "seed", "allTemplates", "chain", "target"], rows }, notInScope };
+}
+
+const rowsBlock = (id: string, table: ArchTable, options: Record<string, unknown>) => ({ id, use: { package: BUILTIN, block: "rows" }, query: { package: BUILTIN, query: archQuery(table) }, options, empty: "show" });
+const notice = (id: string, text: string, tone?: string, extra: Record<string, unknown> = {}) => ({ id, use: { package: BUILTIN, block: "notice" }, options: { text, ...(tone ? { tone } : {}), ...extra } });
+const part = (id: string, heading: string, blocks: unknown[]) => ({ id, heading, blocks });
+const failed = <T>(id: string, what: string, l: Loadable<T>): unknown | undefined => (l.ok ? undefined : notice(id, `${what} could not be read: ${l.message}`, "warning"));
+
+/** The coverage notice: the registries the cockpit lists, this window's folders marked, a failure named (spec §1, §8). */
+function coverage(r: ArchRead): string {
+  const root = sec(r.config) ? dirOfRepo(sec(r.config)?.path ?? "") : "";
+  if (!r.registries.ok) return `Registries: could not be read: ${r.registries.message}`;
+  const reg = r.registries.value;
+  const here = (d: string): string => (root && d && (d === root || d.startsWith(`${root}/`) || root.startsWith(`${d}/`)) ? " (this window)" : "");
+  const parts = reg.registries.map((x) => `${x.dir ?? short(x.id)}${x.dir ? here(x.dir) : ""}`);
+  const problems = reg.roots.filter((x) => x.problem).map((x) => `${x.root}: could not be read: ${x.problem}`);
+  const rootsHere = reg.roots.map((x) => `${x.root}${here(x.root)}`);
+  return `Covers ${parts.length ? parts.join(", ") : rootsHere.length ? rootsHere.join(", ") : "no registry the index holds"}.${problems.length ? ` ${problems.join(". ")}.` : ""}${r.status.ok && r.status.value.building.length ? " The index is being built: counts may change." : ""}`;
+}
+
+/** The repository folder of a config path (<root>/.kton/cockpit.config.json). */
+const dirOfRepo = (p: string): string => p.replace(/\/\.kton\/[^/]+$/, "");
+
+export interface ArchOptions {
+  readonly loaded: Loaded;
+  readonly listing: import("../packages/listing.js").UiListing;
+  readonly templates: readonly import("../transport/port.js").TemplateInfo[];
+  readonly queries: readonly import("../transport/port.js").QueryInfo[];
+  readonly read: ArchRead;
+  readonly identity: string;
+  readonly at: Date;
+}
+
+/** Build the view: the composition declaration, and every table it shows as the answer of its built-in query. */
+export function archComposition(o: ArchOptions): ArchBuilt {
+  const { read: r } = o;
+  const inv = deriveInventory({ listing: o.listing, loaded: o.loaded, templates: o.templates, queries: o.queries });
+  const tables = {} as Record<ArchTable, ArchTableData>;
+
+  const hhmm = `${String(o.at.getHours()).padStart(2, "0")}:${String(o.at.getMinutes()).padStart(2, "0")}`;
+  const nReg = r.registries.ok ? r.registries.value.registries.length : undefined;
+  const { table: scopes, notInScope } = scopeRows(r, inv);
+  const scopeCount = scopes.rows.length - (notInScope ? 1 : 0);
+  const total = sec(r.total);
+
+  tables.head = { vars: ["admitted", "compositions", "blocks", "templates", "scopes", "claims"], rows: [{ admitted: String(inv.tiles.packages), compositions: String(inv.tiles.compositions), blocks: String(inv.tiles.blocks), templates: String(inv.tiles.templates), scopes: sec(r.config) || sec(r.scopes) ? String(scopeCount) : "", claims: total === undefined ? "" : String(total) }] };
+
+  tables.compositions = {
+    vars: ["composition", "kind", "package", "parts", "uses", "subject", "layout", "params", "vars", "wiring", "hash", "openedFrom", "usedIn", "target"],
+    rows: inv.compositions.map((c) => ({
+      composition: c.name, kind: c.kind, package: c.package, parts: String(c.partCount), uses: String(c.useCount), subject: c.subject, layout: c.layout, params: c.params.join(", "), vars: c.vars.join(", "),
+      wiring: wiringText(c.tree) + (c.truncated ? "\n(deeper parts are not shown)" : ""), hash: short(c.hash), openedFrom: c.openedFrom.join(", "), usedIn: c.usedIn.join(", "), target: `${ARCH_TARGET}composition/${c.package}/${c.name}`,
+    })),
+  };
+  tables.blocks = {
+    vars: ["block", "package", "viewer", "usedBy", "requires", "optional", "options", "emits", "accepts", "pin", "uses", "target"],
+    rows: inv.blocks.map((b) => ({
+      block: b.name, package: b.package, viewer: b.viewer, usedBy: String(b.usedBy.length), requires: b.requires.join(", "), optional: b.optional.join(", "),
+      options: Object.entries(b.options).map(([k, v]) => `${k}: ${v}`).join("\n"), emits: Object.entries(b.emits).map(([k, v]) => `${k}: ${v}`).join(", "), accepts: Object.keys(b.accepts).join(", "),
+      pin: `${b.pin.at} · ${short(b.pin.tree)}`, uses: b.usedBy.map(site).join("\n"), target: `${ARCH_TARGET}block/${b.package}/${b.name}`,
+    })),
+  };
+  tables.templates = templateRows(inv, r);
+  tables.queries = {
+    vars: ["query", "package", "params", "usedBy", "uses", "target"],
+    rows: inv.queries.map((q) => ({ query: q.name, package: q.package ?? "", params: q.parameters.join(", "), usedBy: String(q.usedBy.length), uses: q.usedBy.map(site).join("\n"), target: `${ARCH_TARGET}query/${q.package ?? ""}/${q.name}` })),
+  };
+  tables.installed = {
+    vars: ["package", "version", "state", "contents", "installed", "id", "members", "capabilities", "refused", "uses", "usedBy", "source", "requires", "target"],
+    rows: inv.packages.map((p) => ({
+      package: p.name, version: p.version, state: p.state === "refused" ? `refused ${p.refused.length}` : p.state,
+      contents: p.counts ? `${plural(p.counts.compositions, "composition")} · ${plural(p.counts.blocks, "block")} · ${plural(p.counts.templates, "template")} · ${plural(p.counts.queries, "query", "queries")}` : "",
+      installed: p.dir, id: p.id ? short(p.id) : "", members: p.members ? Object.entries(p.members).map(([k, n]) => `${k} ${n}`).join(", ") : "", capabilities: p.capabilities.join(", "),
+      refused: p.refused.map((x) => `${x.file || "package"}: ${x.code}: ${x.reason}`).join("\n"), uses: p.uses.join(", "), usedBy: p.usedBy.join(", "),
+      source: p.state !== "admitted" ? "" : p.source ? [p.source.repo, short(p.source.commit), p.source.path, p.source.dirty ? "dirty" : ""].filter(Boolean).join(" · ") : "unknown",
+      requires: p.requires ? p.requires.map((q) => `${q.package}${q.at ? ` at ${q.at}` : ""}${q.why ? `: ${q.why}` : ""}`).join("\n") : "", target: `${ARCH_TARGET}package/${p.name}/${p.name}`,
+    })),
+  };
+  tables.scopes = scopes;
+  const fed = sec(r.federation);
+  tables.federations = {
+    vars: ["source", "kind", "scopes", "lastPull", "claims"],
+    rows: (fed ?? []).map((s) => ({ source: s.name, kind: s.kind, scopes: "", lastPull: s.problem ? `could not be read: ${s.problem}` : s.readAt ? short(s.readAt) : "-", claims: `${s.verifiedClaims} of ${s.claims}` })),
+  };
+  const preds = sec(r.predicates);
+  tables.derived = { vars: ["family", "predicate", "claims"], rows: (preds ?? []).map((p) => ({ family: p.kind, predicate: p.predicate, claims: String(p.n) })) };
+
+  const blocksOf = (t: ArchTable, id: string, options: Record<string, unknown>) => rowsBlock(id, t, { ...options });
+  const compositionsPart = part("compositions", `Compositions · ${tables.compositions.rows.length}`, [
+    blocksOf("compositions", "compositions", { title: "Compositions", columns: ["composition", "kind", "package", "parts", "uses"], details: ["subject|Subject", "layout|Layout", "params|Params", "vars|Vars", "wiring|Wiring", "hash|Member hash", "openedFrom|Opened from", "usedIn|Used in"], open: "target", emptyText: "No admitted package declares a composition yet. Packages with ui/compositions/*.json appear here after install and admission." }),
+    blocksOf("blocks", "blocks", { title: "Blocks", columns: ["block", "package", "viewer", "usedBy"], details: ["requires|Requires", "optional|Optional", "options|Options", "emits|Emits", "accepts|Accepts", "pin|Viewer pin", "uses|Used by"], open: "target", emptyText: "No admitted package declares a block yet." }),
+  ]);
+  const templatesPart = part("templates", `Templates · ${tables.templates.rows.length}`, [
+    ...[failed("templates-claims", "Claim counts of the templates", r.templates)].filter((x): x is object => !!x),
+    blocksOf("templates", "templates", { title: "Templates", columns: ["template", "package", "predicate", "claims"], details: ["required|Required fields", "actLine|Signed by act", "fields|Fields", "revision|Revision", "controls|Controls that say it", "acts|Acts that sign it", "signers|Signed or verified by", "scopes|Written into scopes", "declared|Declared"], numeric: ["claims"], open: "target", emptyText: "The cockpit lists no template here. Templates of admitted packages appear after admission." }),
+    blocksOf("queries", "queries", { title: "Queries", columns: ["query", "package", "params", "usedBy"], details: ["uses|Used by"], numeric: ["usedBy"], open: "target", emptyText: "The cockpit lists no package query here." }),
+  ]);
+  const packagesPart = part("installed", `Packages · ${tables.installed.rows.length}`, [
+    blocksOf("installed", "installed", { title: "Packages", columns: ["package", "version", "state", "contents"], details: ["installed|Installed at", "id|Package id", "members|Members", "capabilities|Capabilities its blocks need", "refused|Refused", "uses|Uses", "usedBy|Used by", "source|Source", "requires|Declared requires"], open: "target", emptyText: "No package is installed here. Packages appear after `cockpit install`." }),
+  ]);
+  const dataBlocks: unknown[] = [];
+  const cfgFail = failed("scopes-config", "The configured scopes", r.config);
+  const scopeFail = failed("scopes-claims", "Claims per scope", r.scopes);
+  for (const f of [cfgFail, scopeFail, failed("scopes-total", "The claim total", r.total), failed("scopes-owners", "Scope owners", r.owners)]) if (f) dataBlocks.push(f);
+  dataBlocks.push(blocksOf("scopes", "scopes", { title: "Scopes", columns: ["scope", "owner", "claims", "last"], details: ["templates|Templates written here", "allTemplates|All templates", "seed|Seed"], numeric: ["claims"], open: "target", emptyText: "The cockpit holds no scope here. Scopes declared in the configuration and scopes claims name appear here." }));
+  const fedFail = failed("federations-read", "Federated sources", r.federation);
+  if (fedFail) dataBlocks.push(fedFail);
+  dataBlocks.push(blocksOf("federations", "federations", { title: "Federations", columns: ["source", "kind", "claims", "lastPull"], emptyText: "No federated sources in this registry. Read-only sources added with `cockpit federation add` appear here." }));
+  const predFail = failed("derived-read", "Predicates present", r.predicates);
+  if (predFail) dataBlocks.push(predFail);
+  dataBlocks.push(blocksOf("derived", "derived", { title: "Derived graphs", columns: ["family", "predicate", "claims"], numeric: ["claims"], emptyText: "Build, test, spec and PR records appear here once the kton graph (O10) is in this registry." }));
+  const dataPart = part("data", `Data · ${scopeCount}`, dataBlocks);
+
+  const head = { id: "head", blocks: [
+    notice("head", "What this cockpit holds", "head", { eyebrow: `Architecture · ${sec(r.config) ? dirOfRepo(sec(r.config)?.path ?? "").split("/").pop() || "registry" : "registry"}${r.version ? ` · ${r.version}` : ""}`, lede: `Read ${hhmm} from ${nReg === undefined ? "the registries" : plural(nReg, "registry", "registries")} in this window.` }),
+    rowsBlock("tiles", "head", { card: "yes", columns: ["admitted", "compositions", "blocks", "templates", "scopes", "claims"], labels: ["admitted|Admitted packages", "compositions|Compositions", "blocks|Blocks", "templates|Templates", "scopes|Scopes", "claims|Claims"] }),
+    notice("identity", `as ${o.identity} · unverified`),
+    notice("coverage", coverage(r), "info"),
+  ] };
+  const decl = {
+    composition: "architecture",
+    kind: "view",
+    subject: { kind: "scope" },
+    params: [] as string[],
+    parts: [head, { id: "sections", layout: { type: "tabs" }, parts: [compositionsPart, templatesPart, packagesPart, dataPart] }],
+  };
+  return { decl, params: {}, packages: [], answers: Object.fromEntries(ARCH_TABLES.map((t) => [archQuery(t), sparqlOf(tables[t])])), tables };
+}
+
+/** The packages to plan with: the admitted ones, and the workbench's own with the architecture composition and its built-in queries. */
+export function withArch(loaded: Loaded, builtin: MirrorPackage, built: ArchBuilt): Record<string, MirrorPackage> {
+  const name = String(built.decl["composition"]);
+  const text = JSON.stringify(built.decl);
+  const queries = Object.fromEntries(ARCH_TABLES.map((t) => [archQuery(t), { path: `arch/${t}`, hash: `builtin:${archQuery(t)}`, text: `# answered by the window from what the cockpit listed\nSELECT * WHERE {}` }]));
+  return { ...loaded.packages, [BUILTIN]: { ...builtin, compositions: { [name]: { decl: built.decl, hash: `builtin:${name}`, text } }, queries } };
+}

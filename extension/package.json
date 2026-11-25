@@ -115,6 +115,10 @@
         "title": "kton workbench: open a package's review view for a waiting decision"
       },
       {
+        "command": "ktonWorkbench.openArchitecture",
+        "title": "kton workbench: open the architecture view"
+      },
+      {
         "command": "ktonWorkbench.openById",
         "title": "kton workbench: open by id",
         "icon": "$(search)"

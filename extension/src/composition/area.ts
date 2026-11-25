@@ -15,7 +15,9 @@ import { approvalCounts, areaComposition, BUILTIN, recordComposition, recordTerm
 import { SIGNER_QUERY } from "../identity.js";
 import { withThumbs } from "../ui/artifacts.js";
 import { artifactsOf, changesOptions, citeOptions, differsOptions, requireReviewedOf, reviewedLines, reviewedSha, withChanges, withCitations, withDiffers, type RequireReviewed } from "../ui/annotate.js";
-import type { AreaDecl } from "../packages/listing.js";
+import type { AreaDecl, UiListing } from "../packages/listing.js";
+import { archComposition, withArch } from "../arch/composition.js";
+import { readArch } from "../arch/load.js";
 
 export interface CompositionUi {
   /** Open (or update) a composition panel; returns how to post to its frame. */
@@ -118,8 +120,15 @@ interface OpenPanel {
   refreshAfter?: boolean;
 }
 
+/** The architecture view's subject: the window's own view of the registry, not a record. */
+const ARCH_SUBJECT: Subject = { kind: "scope", iri: "urn:kton:architecture", id: "architecture" };
+
 export class PackagesArea {
   loaded: Loaded | undefined;
+  /** the last good `ui list` answer, as listed (the architecture view also draws what is not loaded) */
+  listing: UiListing | undefined;
+  /** the architecture view's tables, by built-in query name: answered here, never by the cockpit */
+  private synthetic = new Map<string, unknown>();
   error: string | undefined;
   private listingText = "";
   private readonly hosts = new Map<string, OpenPanel>();
@@ -155,6 +164,7 @@ export class PackagesArea {
       const text = JSON.stringify(out.value);
       if (text !== this.listingText || !this.loaded) {
         this.loaded = await loadPackages(out.value, (pkg, h) => this.t.uiCat(pkg, h), this.vendored);
+        this.listing = out.value;
         this.listingText = text;
         const l = await Promise.resolve().then(() => this.t.list()).catch(() => undefined);
         // a name several packages bring is offered as <package>/<name> (by design, kton-cockpit); the listing may name it
@@ -365,12 +375,54 @@ export class PackagesArea {
 
   /** A package's named query: by <package>/<name> when the cockpit offers it so (two packages bring the name). */
   private async named(pkg: string, name: string, terms: Readonly<Record<string, BoundTerm>>, supersede?: string): Promise<unknown> {
+    // the architecture view's own tables (built-in queries of the workbench's package): built from what the cockpit
+    // listed, so there is nothing to ask
+    if (pkg === BUILTIN && this.synthetic.has(name)) return this.synthetic.get(name);
     const owners = this.queryOwners.get(name);
     const q = this.queryNames.has(`${pkg}/${name}`) || (owners !== undefined && owners.size > 1 && owners.has(pkg)) ? `${pkg}/${name}` : name;
     const out = await this.t.ask({ query: "sparql", name: q, ...(Object.keys(terms).length ? { bindTerms: terms } : {}), format: "sparql-results+json", timeoutSeconds: ASK_TIMEOUT_S }, supersede !== undefined ? { supersede } : undefined);
     if (!out.ok) throw new Error(`the cockpit refused ${q}: ${out.refusal.reason}`);
     // the JSON-argument form answers under sparql.results (cockpit v0.5.x); read there, never as "no rows"
     return sparqlResultsOf(out.value);
+  }
+
+  /**
+   * The architecture view (spec: ui-design arch-view): what the cockpit holds now, read only. Reads the setup listings
+   * and the questions on open (nothing is kept between openings), then shows the built-in composition; opening it
+   * again is Refresh.
+   */
+  async openArchitecture(): Promise<CompositionHost | undefined> {
+    const label = "Architecture";
+    if (!this.builtin) {
+      this.ui.error(`${label} cannot be shown: this shell carries no workbench blocks.`);
+      return undefined;
+    }
+    if (!this.loaded || !this.listing) await this.refresh();
+    const loaded = this.loaded;
+    const listing = this.listing;
+    if (!loaded || !listing) {
+      this.ui.error(`${label} cannot be shown: ${this.error ?? "the packages are not read yet"}.`);
+      return undefined;
+    }
+    let built: ReturnType<typeof archComposition>;
+    try {
+      const [l, read] = await Promise.all([this.t.list(), readArch(this.t)]);
+      // templates and queries as the cockpit lists them; a refused listing is an empty one, said in the head's notice
+      built = archComposition({ loaded, listing, templates: l.ok ? l.value.templates : [], queries: l.ok ? l.value.queries : [], read, identity: this.path.identityName(), at: new Date() });
+    } catch (err) {
+      this.ui.error(`${label} cannot be shown: ${(err as Error).message}`);
+      return undefined;
+    }
+    this.synthetic = new Map(Object.entries(built.answers));
+    const packages = withArch(loaded, this.builtin, built);
+    let plan: Plan;
+    try {
+      plan = await planComposition({ package: BUILTIN, composition: String(built.decl["composition"]) }, packages, ARCH_SUBJECT, built.params, this.path.identityName(), (p, n, b) => this.named(p, n, b));
+    } catch (err) {
+      this.ui.error(`${label} cannot be shown: ${(err as Error).message}`);
+      return undefined;
+    }
+    return this.showPlanned(`${PANEL}architecture`, label, BUILTIN, plan, loaded, packages, {});
   }
 
   /** Home: the packages, what they declare, what was refused and why, and the tiles. */

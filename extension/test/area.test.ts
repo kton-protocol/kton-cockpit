@@ -283,3 +283,46 @@ test("requireReviewed through the area: a review row whose approvedCommit is a 7
   approved = full;
   assert.equal((await state()).blocked, undefined);
 });
+
+test("the architecture view opens as one panel from what the cockpit lists; its tables are answered by the window, the cockpit is asked only its questions", async () => {
+  const { loadBuiltin } = await import("../src/packages/vendored.js");
+  const c = cockpit(good("1"));
+  const calls: string[] = [];
+  const asked: string[] = [];
+  const t = {
+    ...c.t,
+    list: async () => ({ ok: true as const, value: { templates: [], queries: [{ name: "items", parameters: [], package: "hostile-good" }], workflows: [] } }),
+    ask: async (req: { sparql?: string }) => {
+      asked.push(req.sparql?.split("\n")[0] ?? "");
+      return { ok: true as const, value: { query: "sparql", ref: "", raw: "", sparql: { rows: [{ n: "2" }] } } };
+    },
+    configGet: async () => ({ ok: true as const, value: { path: "/r/.kton/cockpit.config.json", sessionId: "s", config: {} } }),
+    indexRegistries: async () => ({ ok: true as const, value: { kind: "oxigraph", answering: true, registries: [], roots: [] } }),
+    indexStatus: async () => ({ ok: true as const, value: { kind: "oxigraph", warnings: [], building: [] } }),
+    federationList: async () => ({ ok: true as const, value: [] }),
+    version: async () => ({ ok: true as const, value: { text: "cockpit 0.5.13" } }),
+    graph: async () => ({ ok: true as const, value: { records: [], keys: {}, names: {}, packages: {} } }),
+  } as unknown as Transport;
+  const shown: Array<{ key: string; label: string }> = [];
+  const w = windowUi();
+  const ui: CompositionUi = { ...w.ui, showComposition: (key, label, ...rest) => (shown.push({ key, label }), w.ui.showComposition(key, label, ...rest)) };
+  const area = new PackagesArea(t, ui, actPath().path, new Map(), loadBuiltin(join(process.cwd(), "media", "workbench")));
+  const host = await area.openArchitecture();
+  assert.ok(host instanceof CompositionHost, w.log.errors.join("; "));
+  assert.deepEqual(shown, [{ key: "composition:architecture", label: "Architecture" }]);
+  assert.equal(asked.length, 7, "the seven questions, and nothing for the tables");
+  assert.ok(asked.every((q) => q.startsWith("#")), "each is the text of a package query file");
+  assert.deepEqual(c.state.asked, [], "no named query went to the cockpit");
+  // a table is answered by the window
+  const rows = (await (area as unknown as { named: (p: string, n: string, t: object) => Promise<{ results: { bindings: unknown[] } }> }).named("@workbench", "arch-installed", {})).results.bindings;
+  assert.equal(rows.length, 1);
+  void calls;
+});
+
+test("the architecture view says why it cannot open when this shell carries no workbench blocks", async () => {
+  const c = cockpit(good("1"));
+  const w = windowUi();
+  const area = new PackagesArea(c.t, w.ui, actPath().path);
+  assert.equal(await area.openArchitecture(), undefined);
+  assert.match(w.log.errors[0] ?? "", /carries no workbench blocks/);
+});

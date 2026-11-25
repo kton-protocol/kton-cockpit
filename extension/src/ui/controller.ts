@@ -122,6 +122,7 @@ export const CMD = {
   compose: "ktonWorkbench.compose",
   openSlot: SLOT_CMD,
   openEntry: "ktonWorkbench.openEntry",
+  openArchitecture: "ktonWorkbench.openArchitecture",
   openById: "ktonWorkbench.openById",
   focusHome: "ktonWorkbench.home.focus",
 } as const;
@@ -530,6 +531,7 @@ export class Workbench {
         children: [...areas.entries()].sort().map(([a, n]) => ({ id: `a:${a}`, label: a, description: String(n) })),
       },
       { id: "recorder", label: "Recorder", tooltip: "Recorded runs: opens the kton recorder extension (it stays its own extension)", command: { id: CMD.openRecorder, args: [] } },
+      { id: "architecture", label: "Architecture", tooltip: "What this cockpit holds: compositions, templates, packages and data (read only)", command: { id: CMD.openArchitecture, args: [] } },
       ...this.packages.areaNodes(),
       ...this.packages.viewNodes(),
       ...this.packages.homeNodes(),
@@ -1065,6 +1067,11 @@ export class Workbench {
   /** A slot entry for a subject, from the Home tree or a command (C2.1). */
   async openSlot(key: string, subject: Subject): Promise<void> {
     await this.packages.openSlot(key, subject);
+  }
+
+  /** The architecture view: what this cockpit holds (read only). Opening it again reads everything again. */
+  async openArchitecture(): Promise<void> {
+    await this.packages.openArchitecture();
   }
 
   /** Command palette: kton: ask. */
