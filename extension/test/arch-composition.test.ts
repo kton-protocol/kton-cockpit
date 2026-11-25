@@ -63,7 +63,7 @@ test("arch: the workbench's own planner accepts it, and every table a block read
     asked.push(`${p}/${n}`);
     return b.answers[n];
   });
-  assert.ok(plan.uses.length === 12, "nine tables and three notices");
+  assert.equal(plan.uses.length, 12 + Object.keys(b.diagrams).length, "nine tables, three notices and the diagrams");
   const queries = plan.uses.map((u) => (u as { query?: { package: string; name: string } }).query).filter((q): q is { package: string; name: string } => !!q);
   assert.ok(queries.length === 9 && queries.every((q) => q.package === BUILTIN && q.name in b.answers), "no block asks the cockpit");
   assert.ok(new Set(queries.map((q) => q.name)).size === 9);

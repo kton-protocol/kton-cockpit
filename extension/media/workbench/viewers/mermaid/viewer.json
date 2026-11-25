@@ -1,0 +1,13 @@
+{
+ "viewer": "mermaid",
+ "module": "mermaid.js",
+ "requires": [],
+ "optional": [],
+ "about": "A Mermaid diagram from text the host wrote into an option (source). Drawn in the sandboxed Mermaid frame (ctx.kit.mermaid, htmlLabels false) and shown as <img src=data:image/svg+xml>, so the composition frame keeps its strict CSP. No links in a diagram. The text is never a package file and never a query answer: the host builds it from what it listed.",
+ "accepts": {
+  "source": "literal",
+  "caption": "literal",
+  "alt": "literal"
+ },
+ "emits": {}
+}

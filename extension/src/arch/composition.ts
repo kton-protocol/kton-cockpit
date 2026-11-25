@@ -14,6 +14,7 @@ import { deriveInventory, type Inventory, type PartNode, type TemplateRow, type 
 import { isTemplate, topSigners } from "./queries.js";
 import type { ArchRead, Loadable } from "./load.js";
 import { kindOf } from "../ui/queries.js";
+import { oneGraph, packageGraph, wiringDiagram, type Diagram } from "./diagrams.js";
 
 /** The built-in queries the view's blocks name (answered by the window, never sent to the cockpit). */
 export const ARCH_TABLES = ["head", "compositions", "blocks", "templates", "queries", "installed", "scopes", "federations", "derived"] as const;
@@ -32,6 +33,8 @@ export interface ArchBuilt {
   readonly packages: string[];
   /** each table as the SPARQL JSON the rows block reads, by built-in query name */
   readonly answers: Readonly<Record<string, unknown>>;
+  /** the diagrams drawn under their tables, by block id */
+  readonly diagrams: Readonly<Record<string, Diagram>>;
   /** the table rows by table, for the tests and the tab labels */
   readonly tables: Readonly<Record<ArchTable, ArchTableData>>;
 }
@@ -144,6 +147,10 @@ function scopeRows(r: ArchRead, inv: Inventory): { table: ArchTableData; notInSc
 const rowsBlock = (id: string, table: ArchTable, options: Record<string, unknown>) => ({ id, use: { package: BUILTIN, block: "rows" }, query: { package: BUILTIN, query: archQuery(table) }, options, empty: "show" });
 const notice = (id: string, text: string, tone?: string, extra: Record<string, unknown> = {}) => ({ id, use: { package: BUILTIN, block: "notice" }, options: { text, ...(tone ? { tone } : {}), ...extra } });
 const part = (id: string, heading: string, blocks: unknown[]) => ({ id, heading, blocks });
+/** A diagram under its table: the host-built Mermaid text, as an option of the workbench's `mermaid` block. */
+const diagramBlock = (id: string, d: Diagram, caption: string) => ({ id, use: { package: BUILTIN, block: "mermaid" }, options: { source: d.source, alt: d.alt, caption }, empty: "show" });
+/** Wiring diagrams of compositions, at most this many (the rest are said). */
+export const MAX_WIRING = 12;
 const failed = <T>(id: string, what: string, l: Loadable<T>): unknown | undefined => (l.ok ? undefined : notice(id, `${what} could not be read: ${l.message}`, "warning"));
 
 /** The coverage notice: the registries the cockpit lists, this window's folders marked, a failure named (spec §1, §8). */
@@ -226,9 +233,17 @@ export function archComposition(o: ArchOptions): ArchBuilt {
   tables.derived = { vars: ["family", "predicate", "claims"], rows: (preds ?? []).map((p) => ({ family: p.kind, predicate: p.predicate, claims: String(p.n) })) };
 
   const blocksOf = (t: ArchTable, id: string, options: Record<string, unknown>) => rowsBlock(id, t, { ...options });
+  const diagrams: Record<string, Diagram> = {};
+  const wiring = inv.compositions.flatMap((c) => {
+    const d = wiringDiagram(c);
+    return d ? [{ c, d }] : [];
+  });
+  const wiringBlocks: unknown[] = wiring.slice(0, MAX_WIRING).map(({ c, d }, i) => (diagrams[`wiring-${i + 1}`] = d, diagramBlock(`wiring-${i + 1}`, d, `Wiring of ${c.key}`)));
+  if (wiring.length > MAX_WIRING) wiringBlocks.push(notice("wiring-more", `${wiring.length - MAX_WIRING} more compositions have wiring: see each one's details in the table.`));
   const compositionsPart = part("compositions", `Compositions · ${tables.compositions.rows.length}`, [
     blocksOf("compositions", "compositions", { title: "Compositions", columns: ["composition", "kind", "package", "parts", "uses"], details: ["subject|Subject", "layout|Layout", "params|Params", "vars|Vars", "wiring|Wiring", "hash|Member hash", "openedFrom|Opened from", "usedIn|Used in"], open: "target", emptyText: "No admitted package declares a composition yet. Packages with ui/compositions/*.json appear here after install and admission." }),
     blocksOf("blocks", "blocks", { title: "Blocks", columns: ["block", "package", "viewer", "usedBy"], details: ["requires|Requires", "optional|Optional", "options|Options", "emits|Emits", "accepts|Accepts", "pin|Viewer pin", "uses|Used by"], open: "target", emptyText: "No admitted package declares a block yet." }),
+    ...wiringBlocks,
   ]);
   const templatesPart = part("templates", `Templates · ${tables.templates.rows.length}`, [
     ...[failed("templates-claims", "Claim counts of the templates", r.templates)].filter((x): x is object => !!x),
@@ -237,6 +252,7 @@ export function archComposition(o: ArchOptions): ArchBuilt {
   ]);
   const packagesPart = part("installed", `Packages · ${tables.installed.rows.length}`, [
     blocksOf("installed", "installed", { title: "Packages", columns: ["package", "version", "state", "contents"], details: ["installed|Installed at", "id|Package id", "members|Members", "capabilities|Capabilities its blocks need", "refused|Refused", "uses|Uses", "usedBy|Used by", "source|Source", "requires|Declared requires"], open: "target", emptyText: "No package is installed here. Packages appear after `cockpit install`." }),
+    ...[packageGraph(inv)].flatMap((d) => (d ? ((diagrams["package-graph"] = d), [diagramBlock("package-graph", d, "Packages and the references between them: solid = declared requires, dashed = a composition names another package")]) : [])),
   ]);
   const dataBlocks: unknown[] = [];
   const cfgFail = failed("scopes-config", "The configured scopes", r.config);
@@ -249,6 +265,15 @@ export function archComposition(o: ArchOptions): ArchBuilt {
   const predFail = failed("derived-read", "Predicates present", r.predicates);
   if (predFail) dataBlocks.push(predFail);
   dataBlocks.push(blocksOf("derived", "derived", { title: "Derived graphs", columns: ["family", "predicate", "claims"], numeric: ["claims"], emptyText: "Build, test, spec and PR records appear here once the kton graph (O10) is in this registry." }));
+  const written = (sec(r.templateScopes) ?? []).flatMap((w) => {
+    const t = inv.templates.find((x) => isTemplate(w.template, x.name));
+    return t ? [{ template: t.name, scope: w.scope, n: w.n }] : [];
+  });
+  const one = oneGraph({ inventory: inv, written, sources: fed?.map((x) => x.name) ?? [] });
+  if (one) {
+    diagrams["one-graph"] = one;
+    dataBlocks.push(diagramBlock("one-graph", one, "Packages, templates, scopes and sources: a package declares a template, a template is written into a scope (with the claim count)"));
+  }
   const dataPart = part("data", `Data · ${scopeCount}`, dataBlocks);
 
   const head = { id: "head", blocks: [
@@ -264,7 +289,7 @@ export function archComposition(o: ArchOptions): ArchBuilt {
     params: [] as string[],
     parts: [head, { id: "sections", layout: { type: "tabs" }, parts: [compositionsPart, templatesPart, packagesPart, dataPart] }],
   };
-  return { decl, params: {}, packages: [], answers: Object.fromEntries(ARCH_TABLES.map((t) => [archQuery(t), sparqlOf(tables[t])])), tables };
+  return { decl, params: {}, packages: [], answers: Object.fromEntries(ARCH_TABLES.map((t) => [archQuery(t), sparqlOf(tables[t])])), diagrams, tables };
 }
 
 /** The packages to plan with: the admitted ones, and the workbench's own with the architecture composition and its built-in queries. */
