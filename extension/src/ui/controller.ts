@@ -13,6 +13,7 @@ import { checkIntent } from "../intents.js";
 import { DEFAULT_IDLE, realClock, Scheduler, type IdlePolicy, type PollState } from "../poll.js";
 import { sourceRef, sourceTarget } from "./sources.js";
 import { artifactRef, artifactTarget } from "./artifacts.js";
+import { archTargetOf } from "../arch/reveal.js";
 import { PackagesArea, SLOT_CMD, type ActInto, type BatchItem, type BatchOutcome, type ExpectRevision } from "../composition/area.js";
 import type { AskEach } from "../composition/host.js";
 import type { Subject } from "../composition/slots.js";
@@ -190,6 +191,10 @@ export class Workbench {
           if (r.startsWith("Opened ") || r.startsWith("Shown ")) opened?.(artifactRef(t));
           return r;
         }
+        // the architecture view's rows: a declaration of an admitted package, read-only
+        const arch = archTargetOf(target);
+        if (typeof arch === "string") return `not opened: ${arch}`;
+        if (arch) return this.packages.revealArch(arch, opened);
         return this.openTarget(target);
       },
       identityName: () => this.identity.hintName,

@@ -18,6 +18,7 @@ import { artifactsOf, changesOptions, citeOptions, differsOptions, requireReview
 import type { AreaDecl, UiListing } from "../packages/listing.js";
 import { archComposition, withArch } from "../arch/composition.js";
 import { readArch } from "../arch/load.js";
+import { revealText, type ArchTarget } from "../arch/reveal.js";
 
 export interface CompositionUi {
   /** Open (or update) a composition panel; returns how to post to its frame. */
@@ -31,6 +32,8 @@ export interface CompositionUi {
   info(text: string): void;
   error(text: string): void;
   log(line: string): void;
+  /** Show text read-only beside the view (the architecture view's reveal). */
+  openText?(title: string, text: string, language: string): Promise<string>;
   /**
    * Per-window view state (VS Code workspace state), for a view whose blocks keep their place (viewer.json
    * `keepsState`, e.g. the queue's position and skipped items): read when the panel opens, written on each change.
@@ -423,6 +426,21 @@ export class PackagesArea {
       return undefined;
     }
     return this.showPlanned(`${PANEL}architecture`, label, BUILTIN, plan, loaded, packages, {});
+  }
+
+  /**
+   * open@1 for the architecture view: a declaration of an admitted package, read-only (src/arch/reveal.ts). What was
+   * shown goes into the panel's looked-at list; a refusal says why and shows nothing.
+   */
+  async revealArch(t: ArchTarget, opened?: (ref: string) => void): Promise<string> {
+    if (t.kind === "scope") return "not opened: the claims of a scope are not shown yet";
+    if (!this.loaded) return "not opened: the packages are not read yet";
+    const r = revealText(t, this.loaded, this.listing);
+    if (typeof r === "string") return `not opened: ${r}`;
+    if (!this.ui.openText) return "not opened: this host cannot show text";
+    const said = await this.ui.openText(r.title, r.text, r.language);
+    if (said.startsWith("Opened ")) opened?.(`kton-decl:${r.title}`);
+    return said;
   }
 
   /** Home: the packages, what they declare, what was refused and why, and the tiles. */

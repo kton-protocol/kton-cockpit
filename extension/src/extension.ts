@@ -110,6 +110,9 @@ class Tree implements vscode.TreeDataProvider<TreeNode> {
   }
 }
 
+/** The scheme of a declaration shown read-only. */
+const DECL_SCHEME = "kton-decl";
+
 class VsHost implements UiHost {
   reviewedState(repo: string, head: string, reviewOf: (sha: string) => string | undefined, base?: string) {
     return reviewedState(sourcesDir(), repo, head, reviewOf, sourceAliases(), 50, base);
@@ -119,6 +122,16 @@ class VsHost implements UiHost {
   }
   approvalStaleness(repo: string, approved: string, head: string, paths: readonly string[]) {
     return approvalStaleness(sourcesDir(), repo, approved, head, paths, sourceAliases());
+  }
+  /** Declarations shown read-only (scheme kton-decl): the text by its path, as the shell checked and loaded it. */
+  readonly texts = new Map<string, string>();
+  async openText(title: string, text: string, language: string): Promise<string> {
+    const path = `/${title.replace(/[^A-Za-z0-9._\/@-]/g, "_")}`;
+    this.texts.set(path, text);
+    const doc = await vscode.workspace.openTextDocument(vscode.Uri.from({ scheme: DECL_SCHEME, path }));
+    await vscode.languages.setTextDocumentLanguage(doc, language).then(undefined, () => undefined);
+    await vscode.window.showTextDocument(doc, { preview: true, viewColumn: vscode.ViewColumn.Beside, preserveFocus: true });
+    return `Opened ${title} (read-only)`;
   }
   async openSource(t: SourceTarget): Promise<string> {
     const r = await readAtCommit(sourcesDir(), t, sourceAliases());
@@ -545,6 +558,8 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
         return "bytes" in r ? r.bytes.toString("utf8") : r.why;
       },
     }),
+    // declarations of admitted packages (the architecture view): read-only text
+    vscode.workspace.registerTextDocumentContentProvider(DECL_SCHEME, { provideTextDocumentContent: (uri) => host.texts.get(uri.path) ?? "not shown: this text is no longer held" }),
     // run artifacts: read-only, each read checked against the claim's sha256
     vscode.workspace.registerFileSystemProvider(ART_SCHEME, new ArtifactFs(), { isReadonly: true, isCaseSensitive: true }),
     vscode.window.registerTreeDataProvider("ktonWorkbench.inbox", host.trees.inbox),

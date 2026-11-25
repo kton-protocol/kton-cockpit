@@ -19,7 +19,7 @@ import { kindOf } from "../ui/queries.js";
 export const ARCH_TABLES = ["head", "compositions", "blocks", "templates", "queries", "installed", "scopes", "federations", "derived"] as const;
 export type ArchTable = (typeof ARCH_TABLES)[number];
 export const archQuery = (t: ArchTable): string => `arch-${t}`;
-/** The scheme of the targets a row opens (src/arch/reveal.ts): arch:<kind>/<package>/<name>, arch:scope/<id>. */
+/** The scheme of the targets a row opens (src/arch/reveal.ts): arch:<kind>/<package>/<name>, arch:package/<name>, arch:scope/<id>. */
 export const ARCH_TARGET = "arch:";
 
 export interface ArchTableData {
@@ -213,7 +213,7 @@ export function archComposition(o: ArchOptions): ArchBuilt {
       installed: p.dir, id: p.id ? short(p.id) : "", members: p.members ? Object.entries(p.members).map(([k, n]) => `${k} ${n}`).join(", ") : "", capabilities: p.capabilities.join(", "),
       refused: p.refused.map((x) => `${x.file || "package"}: ${x.code}: ${x.reason}`).join("\n"), uses: p.uses.join(", "), usedBy: p.usedBy.join(", "),
       source: p.state !== "admitted" ? "" : p.source ? [p.source.repo, short(p.source.commit), p.source.path, p.source.dirty ? "dirty" : ""].filter(Boolean).join(" · ") : "unknown",
-      requires: p.requires ? p.requires.map((q) => `${q.package}${q.at ? ` at ${q.at}` : ""}${q.why ? `: ${q.why}` : ""}`).join("\n") : "", target: `${ARCH_TARGET}package/${p.name}/${p.name}`,
+      requires: p.requires ? p.requires.map((q) => `${q.package}${q.at ? ` at ${q.at}` : ""}${q.why ? `: ${q.why}` : ""}`).join("\n") : "", target: `${ARCH_TARGET}package/${p.name}`,
     })),
   };
   tables.scopes = scopes;
