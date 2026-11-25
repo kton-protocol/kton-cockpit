@@ -338,3 +338,16 @@ test("a uri term of the plan arrives in the cockpit's bindTerms as {type: iri}",
   await h.onMessage({ type: "kton:request", id: `${key}#i.1`, cap: "query@1", args: { use: key }, vars: {} });
   assert.deepEqual((calls[0]?.[1] as { terms: unknown }).terms, { S: { type: "iri", value: "https://kton.dev/o/ab" } });
 });
+
+test("fails closed: a query use without ask (an older mirror) that names waiting vars is held back, the cockpit sees nothing", async () => {
+  const par = await varPlan(true);
+  const u = (par.plan.uses as unknown as Record<string, unknown>[])[0] as Record<string, unknown>;
+  delete u["ask"];
+  u["waiting"] = ["pick"];
+  const { backend, calls } = backendLog();
+  const posted: unknown[] = [];
+  const h = new CompositionHost(par.plan, par.l, backend, { post: (m) => posted.push(m), log: () => undefined });
+  await h.onMessage({ type: "kton:request", id: `${par.key}#c.1`, cap: "query@1", args: { use: par.key }, vars: {} });
+  assert.match(JSON.stringify(posted.at(-1)), /waits for pick/);
+  assert.equal(calls.length, 0);
+});
