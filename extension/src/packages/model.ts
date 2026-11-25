@@ -8,7 +8,7 @@
 // declares (emits, accepts), with equal types. A viewer fetched from kton-web (at = a 40-hex commit) must be
 // one this shell vendors at that tree; anything else is refused with the reason.
 import { createHash } from "node:crypto";
-import type { Member, Refusal, UiEntry, UiListing, UiPackage } from "./listing.js";
+import type { Member, Refusal, UiEntry, UiListing, UiPackage, UiReference, UiRequire, UiSource } from "./listing.js";
 
 export interface ViewerTree {
   /** viewer.json */
@@ -62,6 +62,10 @@ export interface MirrorPackage {
   readonly templates: Record<string, { decl: Record<string, unknown> }>;
   readonly viewers: Record<string, LoadedViewer>;
   readonly leaves: Record<string, LeafViewer>;
+  /** from `ui list` (cockpit v0.5.13), as listed: null = not listed for this package, absent = an older cockpit */
+  readonly source?: UiSource | null;
+  readonly requires?: readonly UiRequire[] | null;
+  readonly references?: readonly UiReference[] | null;
 }
 export interface SlotEntry extends UiEntry {
   readonly package: string;
@@ -210,7 +214,7 @@ async function loadOne(p: UiPackage, read: ReadBlob, vendored: ReadonlyMap<strin
   const bytes = await readMembers(p, read);
   const of = (role: string) => p.members.filter((m) => m.role === role);
   const text = (m: Member) => Buffer.from(bytes.get(m) as Uint8Array).toString("utf8");
-  const pkg: MirrorPackage = { name: p.name, id: p.package, revision: p.revision, blocks: {}, compositions: {}, queries: {}, content: {}, controls: {}, templates: {}, viewers: {}, leaves: {} };
+  const pkg: MirrorPackage = { name: p.name, id: p.package, revision: p.revision, blocks: {}, compositions: {}, queries: {}, content: {}, controls: {}, templates: {}, viewers: {}, leaves: {}, ...(p.source !== undefined ? { source: p.source } : {}), ...(p.requires !== undefined ? { requires: p.requires } : {}), ...(p.references !== undefined ? { references: p.references } : {}) };
   for (const m of of("query")) pkg.queries[m.name] = { path: `queries/${m.name}.rq`, hash: m.hash, text: text(m) };
   for (const m of of("template")) pkg.templates[m.name] = { decl: json(bytes.get(m) as Uint8Array, fileOf(m)) };
   for (const m of of("composition")) {

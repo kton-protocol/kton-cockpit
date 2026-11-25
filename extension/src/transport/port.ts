@@ -191,6 +191,12 @@ export interface TemplateInfo {
   /** `say --json`'s hash of the template as say signs with it, and a package template's sealed revision (v0.5.5) */
   readonly hash?: string;
   readonly revision?: string;
+  /**
+   * The template's declared intent (cockpit v0.5.13+, advisory: say neither checks nor enforces it): the role IRIs
+   * who should sign a claim from it, and the scope seed IRIs it is meant for. Absent when it declares none.
+   */
+  readonly signerRoles?: readonly string[];
+  readonly scopes?: readonly string[];
 }
 
 export interface QueryInfo {

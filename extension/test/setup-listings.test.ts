@@ -76,3 +76,18 @@ test("parsers: null lists are empty, a wrong shape is a TransportError naming th
   assert.throws(() => parseIndexRegistries({ kind: "x", roots: [{ packages: [] }] }), /root must be a string/);
   assert.equal(parseIndexStatus({ kind: "none" }).building.length, 0);
 });
+
+test("templates: package, signerRoles and scopes are read when listed, left out when absent or not lists of strings", async () => {
+  const { parseTemplates } = await import("../src/transport/cli.js");
+  const f = { text: { type: "string" } };
+  const [a, b, c] = parseTemplates([
+    { name: "a", about: "claim", fields: f, package: "pk", signerRoles: ["https://example.org/role/x"], scopes: [`https://example.org/scope/${"a".repeat(64)}`] },
+    { name: "b", about: "claim", fields: f },
+    { name: "c", about: "claim", fields: f, signerRoles: "x", scopes: [1] },
+  ]);
+  assert.deepEqual(a?.signerRoles, ["https://example.org/role/x"]);
+  assert.equal(a?.package, "pk");
+  assert.equal(a?.scopes?.length, 1);
+  assert.ok(b && !("signerRoles" in b) && !("scopes" in b));
+  assert.ok(c && !("signerRoles" in c) && !("scopes" in c));
+});

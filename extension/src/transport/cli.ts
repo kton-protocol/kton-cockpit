@@ -383,6 +383,12 @@ export function parseWorkflowNames(v: unknown): string[] {
   return arr.map((w) => (typeof w === "string" ? w : String((w as { name?: unknown }).name ?? ""))).filter((n) => n !== "");
 }
 
+/** An optional list of strings of a template listing; anything else is not read (advisory fields). */
+function strList(o: object, k: "signerRoles" | "scopes"): Partial<Record<typeof k, string[]>> {
+  const v = (o as Record<string, unknown>)[k];
+  return Array.isArray(v) && v.length > 0 && v.every((x) => typeof x === "string") ? { [k]: v as string[] } : {};
+}
+
 export function parseTemplates(v: unknown): TemplateInfo[] {
   const arr = Array.isArray(v) ? v : (v as { templates?: unknown }).templates;
   if (!Array.isArray(arr)) throw new TransportError("template listing: expected a list", 0, "");
@@ -394,7 +400,7 @@ export function parseTemplates(v: unknown): TemplateInfo[] {
     for (const [k, f] of Object.entries(o.fields)) {
       if (typeof f !== "object" || f === null || typeof (f as { type?: unknown }).type !== "string") throw new TransportError(`template listing: ${o.name}.${k} has no type`, 0, "");
     }
-    return { name: o.name, fields: o.fields, ...(typeof o.about === "string" ? { target: o.about } : {}), ...(typeof o.package === "string" ? { package: o.package } : {}), ...(typeof o.predicate === "string" ? { predicate: o.predicate } : {}), ...(typeof (o as { hash?: unknown }).hash === "string" && SHA.test((o as { hash: string }).hash) ? { hash: (o as { hash: string }).hash } : {}), ...(typeof (o as { revision?: unknown }).revision === "string" && SHA.test((o as { revision: string }).revision) ? { revision: (o as { revision: string }).revision } : {}) };
+    return { name: o.name, fields: o.fields, ...(typeof o.about === "string" ? { target: o.about } : {}), ...(typeof o.package === "string" ? { package: o.package } : {}), ...(typeof o.predicate === "string" ? { predicate: o.predicate } : {}), ...(typeof (o as { hash?: unknown }).hash === "string" && SHA.test((o as { hash: string }).hash) ? { hash: (o as { hash: string }).hash } : {}), ...(typeof (o as { revision?: unknown }).revision === "string" && SHA.test((o as { revision: string }).revision) ? { revision: (o as { revision: string }).revision } : {}), ...strList(o, "signerRoles"), ...strList(o, "scopes") };
   });
 }
 

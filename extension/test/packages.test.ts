@@ -264,3 +264,30 @@ test("ui list: a review-view entry's scopes (ktonpkg v0.9.11, the area's shape) 
   assert.throws(() => assertUiListing({ packages: [{ ...pkg, ui: pkg.ui.map((e) => ({ ...e, scopes: { records: 7 } })) }] }), TransportError);
   assert.throws(() => assertUiListing({ packages: [{ ...pkg, ui: pkg.ui.map((e) => ({ ...e, scopes: "qa.review" })) }] }), TransportError);
 });
+
+test("ui list: source, requires and references are read as listed (null stays null, absent stays absent) and reach the loaded package", async () => {
+  const c = "c".repeat(40);
+  const full = assertUiListing({
+    packages: [{
+      ...kwt().pkg,
+      source: { repo: "https://example.org/r.git", commit: c, path: "pkgs/a", dirty: true },
+      requires: [{ package: "base", at: "1", head: `sha256:${"d".repeat(64)}`, why: "queries" }],
+      references: [{ where: "comp/part", what: "block", name: "table", package: "base" }],
+    }],
+  }).packages[0];
+  assert.deepEqual(full?.source, { repo: "https://example.org/r.git", commit: c, path: "pkgs/a", dirty: true });
+  assert.equal(full?.requires?.[0]?.package, "base");
+  assert.equal(full?.references?.[0]?.what, "block");
+  // not listed (not admitted, no git): null, never an empty list
+  const nulls = assertUiListing({ packages: [{ ...kwt().pkg, source: null, requires: null, references: null }] }).packages[0];
+  assert.ok(nulls && nulls.source === null && nulls.requires === null && nulls.references === null);
+  // an older cockpit lists none of them
+  const old = assertUiListing({ packages: [kwt().pkg] }).packages[0];
+  assert.ok(old && !("source" in old) && !("requires" in old) && !("references" in old));
+  assert.throws(() => assertUiListing({ packages: [{ ...kwt().pkg, requires: [{ at: "1" }] }] }), /requires\[0\]\.package/);
+  assert.throws(() => assertUiListing({ packages: [{ ...kwt().pkg, source: { repo: "x" } }] }), /source\.commit/);
+  const f = kwt();
+  const loaded = await loadPackages(assertUiListing({ packages: [{ ...f.pkg, source: null, requires: [{ package: "base" }], references: [] }] }), reader(f));
+  const p = loaded.packages["kton-web-test"];
+  assert.ok(p && p.source === null && p.requires?.[0]?.package === "base" && p.references?.length === 0);
+});
