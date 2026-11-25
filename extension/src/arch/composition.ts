@@ -241,30 +241,30 @@ export function archComposition(o: ArchOptions): ArchBuilt {
   const wiringBlocks: unknown[] = wiring.slice(0, MAX_WIRING).map(({ c, d }, i) => (diagrams[`wiring-${i + 1}`] = d, diagramBlock(`wiring-${i + 1}`, d, `Wiring of ${c.key}`)));
   if (wiring.length > MAX_WIRING) wiringBlocks.push(notice("wiring-more", `${wiring.length - MAX_WIRING} more compositions have wiring: see each one's details in the table.`));
   const compositionsPart = part("compositions", `Compositions · ${tables.compositions.rows.length}`, [
-    blocksOf("compositions", "compositions", { title: "Compositions", columns: ["composition", "kind", "package", "parts", "uses"], details: ["subject|Subject", "layout|Layout", "params|Params", "vars|Vars", "wiring|Wiring", "hash|Member hash", "openedFrom|Opened from", "usedIn|Used in"], open: "target", emptyText: "No admitted package declares a composition yet. Packages with ui/compositions/*.json appear here after install and admission." }),
-    blocksOf("blocks", "blocks", { title: "Blocks", columns: ["block", "package", "viewer", "usedBy"], details: ["requires|Requires", "optional|Optional", "options|Options", "emits|Emits", "accepts|Accepts", "pin|Viewer pin", "uses|Used by"], open: "target", emptyText: "No admitted package declares a block yet." }),
+    blocksOf("compositions", "compositions", { title: "Compositions", cols: ["composition", "kind", "package", "parts"], line2: ["uses|Uses", "subject|Subject", "layout|Layout"], details: ["params|Params", "vars|Vars", "wiring|Wiring", "hash|Member hash", "openedFrom|Opened from", "usedIn|Used in"], openAct: "target", emptyText: "No admitted package declares a composition yet. Packages with ui/compositions/*.json appear here after install and admission." }),
+    blocksOf("blocks", "blocks", { title: "Blocks", cols: ["block", "package", "viewer", "usedBy"], line2: ["requires|Requires", "optional|Optional"], details: ["options|Options", "emits|Emits", "accepts|Accepts", "pin|Viewer pin", "uses|Used by"], openAct: "target", emptyText: "No admitted package declares a block yet." }),
     ...wiringBlocks,
   ]);
   const templatesPart = part("templates", `Templates · ${tables.templates.rows.length}`, [
     ...[failed("templates-claims", "Claim counts of the templates", r.templates)].filter((x): x is object => !!x),
-    blocksOf("templates", "templates", { title: "Templates", columns: ["template", "package", "predicate", "claims"], details: ["required|Required fields", "actLine|Signed by act", "fields|Fields", "revision|Revision", "controls|Controls that say it", "acts|Acts that sign it", "signers|Signed or verified by", "scopes|Written into scopes", "declared|Declared"], numeric: ["claims"], open: "target", emptyText: "The cockpit lists no template here. Templates of admitted packages appear after admission." }),
-    blocksOf("queries", "queries", { title: "Queries", columns: ["query", "package", "params", "usedBy"], details: ["uses|Used by"], numeric: ["usedBy"], open: "target", emptyText: "The cockpit lists no package query here." }),
+    blocksOf("templates", "templates", { title: "Templates", cols: ["template", "package", "predicate", "claims"], line2: ["required|Required fields", "actLine|Signed by act"], details: ["fields|Fields", "revision|Revision", "controls|Controls that say it", "acts|Acts that sign it", "signers|Signed or verified by", "scopes|Written into scopes", "declared|Declared"], numeric: ["claims"], openAct: "target", emptyText: "The cockpit lists no template here. Templates of admitted packages appear after admission." }),
+    blocksOf("queries", "queries", { title: "Queries", cols: ["query", "package", "usedBy"], line2: ["params|Params"], details: ["uses|Used by"], numeric: ["usedBy"], openAct: "target", emptyText: "The cockpit lists no package query here." }),
   ]);
   const packagesPart = part("installed", `Packages · ${tables.installed.rows.length}`, [
-    blocksOf("installed", "installed", { title: "Packages", columns: ["package", "version", "state", "contents"], details: ["installed|Installed at", "id|Package id", "members|Members", "capabilities|Capabilities its blocks need", "refused|Refused", "uses|Uses", "usedBy|Used by", "source|Source", "requires|Declared requires"], open: "target", emptyText: "No package is installed here. Packages appear after `cockpit install`." }),
+    blocksOf("installed", "installed", { title: "Packages", cols: ["package", "version", "state"], line2: ["contents|Contents"], details: ["installed|Installed at", "id|Package id", "members|Members", "capabilities|Capabilities its blocks need", "refused|Refused", "uses|Uses", "usedBy|Used by", "source|Source", "requires|Declared requires"], openAct: "target", emptyText: "No package is installed here. Packages appear after `cockpit install`." }),
     ...[packageGraph(inv)].flatMap((d) => (d ? ((diagrams["package-graph"] = d), [diagramBlock("package-graph", d, "Packages and the references between them: solid = declared requires, dashed = a composition names another package")]) : [])),
   ]);
   const dataBlocks: unknown[] = [];
   const cfgFail = failed("scopes-config", "The configured scopes", r.config);
   const scopeFail = failed("scopes-claims", "Claims per scope", r.scopes);
   for (const f of [cfgFail, scopeFail, failed("scopes-total", "The claim total", r.total), failed("scopes-owners", "Scope owners", r.owners)]) if (f) dataBlocks.push(f);
-  dataBlocks.push(blocksOf("scopes", "scopes", { title: "Scopes", columns: ["scope", "owner", "claims", "last"], details: ["templates|Templates written here", "allTemplates|All templates", "seed|Seed"], numeric: ["claims"], open: "target", emptyText: "The cockpit holds no scope here. Scopes declared in the configuration and scopes claims name appear here." }));
+  dataBlocks.push(blocksOf("scopes", "scopes", { title: "Scopes", cols: ["scope", "owner", "claims", "last"], line2: ["templates|Templates written here"], details: ["allTemplates|All templates", "seed|Seed"], numeric: ["claims"], openAct: "target", emptyText: "The cockpit holds no scope here. Scopes declared in the configuration and scopes claims name appear here." }));
   const fedFail = failed("federations-read", "Federated sources", r.federation);
   if (fedFail) dataBlocks.push(fedFail);
-  dataBlocks.push(blocksOf("federations", "federations", { title: "Federations", columns: ["source", "kind", "claims", "lastPull"], emptyText: "No federated sources in this registry. Read-only sources added with `cockpit federation add` appear here." }));
+  dataBlocks.push(blocksOf("federations", "federations", { title: "Federations", cols: ["source", "kind", "claims", "lastPull"], emptyText: "No federated sources in this registry. Read-only sources added with `cockpit federation add` appear here." }));
   const predFail = failed("derived-read", "Predicates present", r.predicates);
   if (predFail) dataBlocks.push(predFail);
-  dataBlocks.push(blocksOf("derived", "derived", { title: "Derived graphs", columns: ["family", "predicate", "claims"], numeric: ["claims"], emptyText: "Build, test, spec and PR records appear here once the kton graph (O10) is in this registry." }));
+  dataBlocks.push(blocksOf("derived", "derived", { title: "Derived graphs", cols: ["family", "predicate", "claims"], numeric: ["claims"], emptyText: "Build, test, spec and PR records appear here once the kton graph (O10) is in this registry." }));
   const written = (sec(r.templateScopes) ?? []).flatMap((w) => {
     const t = inv.templates.find((x) => isTemplate(w.template, x.name));
     return t ? [{ template: t.name, scope: w.scope, n: w.n }] : [];

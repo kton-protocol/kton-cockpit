@@ -203,3 +203,24 @@ test("readArch: every part is read on its own: a failing query is its own messag
   assert.deepEqual(calls.sort(), ["arch:arch_claims", "arch:arch_predicates", "arch:arch_scope_owners", "arch:arch_scopes", "arch:arch_template_scopes", "arch:arch_template_signers", "arch:arch_templates"]);
   void H;
 });
+
+test("arch: each table uses the rows tiers (cols, line2, details), and each row has an Open act, not a click through an open column", () => {
+  const b = archComposition(opts());
+  const blocks: Array<{ id: string; options: Record<string, unknown> }> = [];
+  const walk = (p: unknown): void => {
+    const x = p as { blocks?: Array<{ id: string; use?: { block?: string }; options?: Record<string, unknown> }>; parts?: unknown[] };
+    for (const bl of x.blocks ?? []) if (bl.use?.block === "rows" && bl.options) blocks.push({ id: bl.id, options: bl.options });
+    for (const c of x.parts ?? []) walk(c);
+  };
+  walk(b.decl);
+  const tables = blocks.filter((x) => x.id !== "tiles");
+  assert.deepEqual(tables.map((x) => x.id), ["compositions", "blocks", "templates", "queries", "installed", "scopes", "federations", "derived"]);
+  for (const t of tables) {
+    assert.ok(Array.isArray(t.options["cols"]) && (t.options["cols"] as string[]).length >= 3 && (t.options["cols"] as string[]).length <= 5, `${t.id}: 3 to 5 columns on line 1`);
+    assert.equal(t.options["columns"], undefined, `${t.id}: no flat column list`);
+    assert.equal(t.options["open"], undefined, `${t.id}: no click through an open column`);
+    assert.equal(t.options["actsAt"], undefined, `${t.id}: the acts column keeps its default side`);
+  }
+  for (const id of ["compositions", "blocks", "templates", "queries", "installed", "scopes"]) assert.equal(tables.find((x) => x.id === id)?.options["openAct"], "target", id);
+  assert.equal(tables.find((x) => x.id === "federations")?.options["openAct"], undefined);
+});
