@@ -16,7 +16,8 @@ import { SIGNER_QUERY } from "../identity.js";
 import { withThumbs } from "../ui/artifacts.js";
 import { artifactsOf, changesOptions, citeOptions, differsOptions, requireReviewedOf, reviewedLines, reviewedSha, withChanges, withCitations, withDiffers, type RequireReviewed } from "../ui/annotate.js";
 import type { AreaDecl, UiListing } from "../packages/listing.js";
-import { archComposition, withArch } from "../arch/composition.js";
+import { archComposition, scopeComposition, withArch, withScope } from "../arch/composition.js";
+import { SCOPE_CLAIMS, SCOPE_FIELDS, claimIri, scopeClaims, scopeHex, sealOf } from "../arch/claims.js";
 import { readArch } from "../arch/load.js";
 import { revealText, type ArchTarget } from "../arch/reveal.js";
 
@@ -416,7 +417,11 @@ export class PackagesArea {
       this.ui.error(`${label} cannot be shown: ${(err as Error).message}`);
       return undefined;
     }
-    this.synthetic = new Map(Object.entries(built.answers));
+    // the tables answer from here; a scope panel's own answer stays while the view is read again
+    for (const [k, v] of Object.entries(built.answers)) this.synthetic.set(k, v);
+    this.scopeLabels = new Map(built.tables.scopes.rows.filter((r) => r["seed"] && r["target"]).map((r) => [String(r["target"]).replace(/^arch:scope\//, ""), String(r["scope"])]));
+    this.archTemplates = built.tables.templates.rows.map((r) => String(r["template"]));
+    this.archNames = built.names;
     const packages = withArch(loaded, this.builtin, built);
     let plan: Plan;
     try {
@@ -433,7 +438,16 @@ export class PackagesArea {
    * shown goes into the panel's looked-at list; a refusal says why and shows nothing.
    */
   async revealArch(t: ArchTarget, opened?: (ref: string) => void): Promise<string> {
-    if (t.kind === "scope") return "not opened: the claims of a scope are not shown yet";
+    if (t.kind === "scope") return this.openScope(t.name ?? "");
+    if (t.kind === "claim") {
+      const text = this.claimJson.get(t.name ?? "");
+      if (text === undefined) return "not opened: this window lists no such claim in a scope panel";
+      if (!this.ui.openText) return "not opened: this host cannot show text";
+      const title = `claim/${(t.name ?? "").slice(0, 8)}`;
+      const said = await this.ui.openText(title, text, "json");
+      if (said.startsWith("Opened ")) opened?.(`kton-decl:${title}`);
+      return said;
+    }
     if (!this.loaded) return "not opened: the packages are not read yet";
     const r = revealText(t, this.loaded, this.listing);
     if (typeof r === "string") return `not opened: ${r}`;
@@ -441,6 +455,58 @@ export class PackagesArea {
     const said = await this.ui.openText(r.title, r.text, r.language);
     if (said.startsWith("Opened ")) opened?.(`kton-decl:${r.title}`);
     return said;
+  }
+
+  /** the labels of the scopes the view listed (seed id -> name), the template names and key names it read: for the scope panel */
+  private scopeLabels = new Map<string, string>();
+  private archTemplates: string[] = [];
+  private archNames: Readonly<Record<string, string>> = {};
+  /** the JSON of each claim a scope panel lists (by 64 hex): what an Open act shows */
+  private claimJson = new Map<string, string>();
+
+  /**
+   * The claims of one scope (the Open of a Scopes row), newest first, with the chain state from the cockpit's seal verdict.
+   * The scope is a label the view listed or a 64-hex seed id; anything else is named, not guessed.
+   */
+  async openScope(input: string): Promise<string> {
+    const hex = scopeHex(input, this.scopeLabels);
+    if (!hex) return `not opened: ${input === "" ? "(no scope)" : input} is not a scope this window can resolve`;
+    if (!this.builtin || !this.loaded) return "not opened: the packages are not read yet";
+    const label = this.scopeLabels.get(`sha256:${hex}`) ?? hex.slice(0, 8);
+    const bind = { SCOPE: { type: "iri" as const, value: claimIri(hex) } };
+    const part = async <T>(read: () => Promise<{ ok: true; value: T } | { ok: false; refusal: { reason: string } }>): Promise<{ ok: true; value: T } | { ok: false; message: string }> => {
+      try {
+        const out = await read();
+        return out.ok ? out : { ok: false, message: `the cockpit refused: ${out.refusal.reason}` };
+      } catch (e) {
+        return { ok: false, message: (e as Error).message };
+      }
+    };
+    const ask = (name: string, sparql: string) => this.t.ask({ query: "sparql", sparql, bindTerms: bind, format: "sparql-results+json", timeoutSeconds: 110 }, { supersede: `arch:${name}:${hex.slice(0, 8)}` });
+    const [claims, fields, seal] = await Promise.all([
+      part(() => ask("scope-claims", SCOPE_CLAIMS)),
+      part(() => ask("scope-fields", SCOPE_FIELDS)),
+      part(() => this.t.ask({ query: "scope", ref: `sha256:${hex}`, format: "sparql-results+json", timeoutSeconds: 110 }, { supersede: `arch:scope-seal:${hex.slice(0, 8)}` })),
+    ]);
+    const table = claims.ok ? scopeClaims(claims.value, fields.ok ? fields.value : undefined, { names: this.archNames, templates: this.archTemplates, scope: `sha256:${hex}` }) : undefined;
+    const built = scopeComposition({
+      label,
+      hex,
+      claims: table ? { ok: true, value: table } : { ok: false, message: claims.ok ? "" : claims.message },
+      seal: seal.ok ? { ok: true, value: sealOf(seal.value) } : seal,
+      names: this.archNames,
+    });
+    if (table) for (const [k, v] of table.json) this.claimJson.set(k, v);
+    this.synthetic.set(built.query, built.answer);
+    const packages = withScope(this.loaded, this.builtin, built);
+    let plan: Plan;
+    try {
+      plan = await planComposition({ package: BUILTIN, composition: built.name }, packages, ARCH_SUBJECT, {}, this.path.identityName(), (p, n, b) => this.named(p, n, b));
+    } catch (err) {
+      return `not opened: the claims of ${label} cannot be shown: ${(err as Error).message}`;
+    }
+    const host = this.showPlanned(`${PANEL}${built.name}`, `Claims · ${label}`, BUILTIN, plan, this.loaded, packages, {});
+    return host ? `Opened the claims of ${label}` : `not opened: the claims of ${label} cannot be shown`;
   }
 
   /** Home: the packages, what they declare, what was refused and why, and the tiles. */

@@ -326,3 +326,46 @@ test("the architecture view says why it cannot open when this shell carries no w
   assert.equal(await area.openArchitecture(), undefined);
   assert.match(w.log.errors[0] ?? "", /carries no workbench blocks/);
 });
+
+test("a scope's claims open as a panel of their own: three asks bind the scope, an Open act shows a claim's JSON, a scope this window cannot resolve is named", async () => {
+  const { loadBuiltin } = await import("../src/packages/vendored.js");
+  const c = cockpit(good("1"));
+  const seed = "a".repeat(64);
+  const claim = "b".repeat(64);
+  const asks: Array<{ query: string; ref?: string; bind?: unknown }> = [];
+  const t = {
+    ...c.t,
+    list: async () => ({ ok: true as const, value: { templates: [], queries: [], workflows: [] } }),
+    ask: async (req: { query: string; sparql?: string; ref?: string; bindTerms?: unknown }) => {
+      asks.push({ query: req.query, ...(req.ref ? { ref: req.ref } : {}), ...(req.bindTerms ? { bind: req.bindTerms } : {}) });
+      if (req.query === "scope") return { ok: true as const, value: { query: "scope", ref: "", raw: "", seal: { complete: true, heads: ["h"], chainLength: 1, writers: [] } } };
+      if (req.sparql?.includes("?p ?o")) return { ok: true as const, value: { query: "sparql", ref: "", raw: "", sparql: { rows: [{ c: `https://kton.dev/o/${claim}`, p: "https://kton.dev/v/lab/value", o: "hi" }] } } };
+      if (req.bindTerms) return { ok: true as const, value: { query: "sparql", ref: "", raw: "", sparql: { rows: [{ c: `https://kton.dev/o/${claim}`, t: "https://example.org/t/note", when: "2026-11-20T09:05:00Z", signers: "", about: "", replaces: "", replacedBy: "" }] } } };
+      return { ok: true as const, value: { query: "sparql", ref: "", raw: "", sparql: { rows: [{ scope: `https://kton.dev/o/${seed}`, n: "1" }] } } };
+    },
+    configGet: async () => ({ ok: true as const, value: { path: "/r/.kton/cockpit.config.json", sessionId: "s", config: { claims: { scopes: { ops: seed } } } } }),
+    indexRegistries: async () => ({ ok: true as const, value: { kind: "oxigraph", answering: true, registries: [], roots: [] } }),
+    indexStatus: async () => ({ ok: true as const, value: { kind: "oxigraph", warnings: [], building: [] } }),
+    federationList: async () => ({ ok: true as const, value: [] }),
+    version: async () => ({ ok: true as const, value: { text: "cockpit 0.5.13" } }),
+    graph: async () => ({ ok: true as const, value: { records: [], keys: {}, names: {}, packages: {} } }),
+  } as unknown as Transport;
+  const shown: Array<{ key: string; label: string }> = [];
+  const texts: Array<{ title: string; text: string }> = [];
+  const w = windowUi();
+  const ui: CompositionUi = { ...w.ui, showComposition: (key, label, ...rest) => (shown.push({ key, label }), w.ui.showComposition(key, label, ...rest)), openText: async (title, text) => (texts.push({ title, text }), `Opened ${title}`) };
+  const area = new PackagesArea(t, ui, actPath().path, new Map(), loadBuiltin(join(process.cwd(), "media", "workbench")));
+  assert.match(await area.revealArch({ kind: "scope", name: "ops" }), /not a scope this window can resolve/, "before the view is read, a label is not known");
+  await area.openArchitecture();
+  asks.length = 0;
+  assert.equal(await area.revealArch({ kind: "scope", name: "ops" }), "Opened the claims of ops");
+  assert.deepEqual(shown.map((s) => s.label), ["Architecture", "Claims · ops"]);
+  assert.deepEqual(asks.map((a) => a.query).sort(), ["scope", "sparql", "sparql"]);
+  assert.equal(asks.find((a) => a.query === "scope")?.ref, `sha256:${seed}`);
+  assert.deepEqual(asks.filter((a) => a.query === "sparql").map((a) => a.bind), [{ SCOPE: { type: "iri", value: `https://kton.dev/o/${seed}` } }, { SCOPE: { type: "iri", value: `https://kton.dev/o/${seed}` } }]);
+  // the Open act: the claim as JSON, read-only; a claim this window did not list is refused
+  assert.equal(await area.revealArch({ kind: "claim", name: claim }), `Opened claim/${claim.slice(0, 8)}`);
+  assert.deepEqual(JSON.parse(texts[0]?.text ?? "{}").fields, { value: "hi" });
+  assert.match(await area.revealArch({ kind: "claim", name: "c".repeat(64) }), /lists no such claim/);
+  assert.match(await area.revealArch({ kind: "scope", name: "../etc" }), /not a scope this window can resolve/);
+});

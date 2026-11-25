@@ -55,6 +55,7 @@
 //   openAct   a column naming what a row opens: each row with a value there has an "Open" act (read-only, through open@1)
 //   actsAt    "last" (default) | "first": the column of the row's acts; it fits its buttons, at most min(14rem, 40%),
 //             the buttons wrap, and it spans both lines of the row
+//   <column>Tip  a column answered beside another is that column's tooltip text (not shown as a column of its own)
 //   a hex value of 16 or more characters (a hash) is shown as its first 8, the full value in the tooltip; a click or
 //   Enter on it copies the full value
 //   requireReviewed "[control:]repo|head|reviews[|base[|when]]" (when: a row column; only rows with a value there): the shell finds the commits a rerun at head would contain since
@@ -567,7 +568,9 @@ function table(rows, cols, { o, esc, value, shortly, click, perRow, rowButtons, 
     // a column with a label beside it (<column>Label) shows the label, the IRI in the tooltip
     const shown = lbl || ((o.short ?? []).includes(c) ? shortId(full) : shortly(full));
     const hex = !lbl && (isLongHex(full) || /^https:\/\/kton\.dev\/o\/[0-9a-f]{64}$/.test(full));
-    const tip = hex ? "" : shown !== full ? ` data-tip="${esc(full)}"` : "";
+    // <column>Tip: the text of the column's tooltip (e.g. who signed or verified), in place of the full value
+    const own = value(r[`${c}Tip`]);
+    const tip = own ? ` data-tip="${esc(own)}"` : hex ? "" : shown !== full ? ` data-tip="${esc(full)}"` : "";
     const marker = o.groupNotes && k1(c) ? noteMarker(esc, value(r[o.groupNotes])) : "";
     // a long hash is shown short, the full value in the tooltip; a click or Enter copies it
     const text = hex ? `<span class="hash" tabindex="0" role="button" title="${esc(full)}" data-copy="${esc(full)}">${esc(shortHex(full))}</span>` : `<span${tip}>${esc(shown)}</span>`;

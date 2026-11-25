@@ -9,13 +9,13 @@
 import type { Loaded } from "../packages/model.js";
 import type { UiListing } from "../packages/listing.js";
 
-export const KINDS = ["package", "composition", "block", "template", "query", "scope"] as const;
+export const KINDS = ["package", "composition", "block", "template", "query", "scope", "claim"] as const;
 export type ArchKind = (typeof KINDS)[number];
 export interface ArchTarget {
   readonly kind: ArchKind;
   /** the package's name (absent for a scope) */
   readonly package?: string;
-  /** the member's name, or the scope's label or seed id */
+  /** the member's name, or the scope's label or seed id, or a claim's 64 hex */
   readonly name?: string;
 }
 
@@ -37,6 +37,7 @@ export function archTargetOf(target: Readonly<Record<string, unknown>>): ArchTar
     if (!m || !(KINDS as readonly string[]).includes(m[1] as string)) return `${uri} is not a target of this view`;
     const kind = m[1] as ArchKind;
     const rest = m[2] as string;
+    if (kind === "claim") return /^[0-9a-f]{64}$/.test(rest) ? { kind, name: rest } : `${uri} is not a claim id`;
     if (kind === "scope" || kind === "package") return rest ? (kind === "scope" ? { kind, name: rest } : { kind, package: rest }) : `${uri} names nothing`;
     const slash = rest.indexOf("/");
     const pkg = slash < 0 ? "" : rest.slice(0, slash);
@@ -63,7 +64,7 @@ const base = (n: string): string => n.slice(n.lastIndexOf("/") + 1);
 
 /** The read-only text of a target, or why it is not opened. A scope is not handled here (it is a claims list). */
 export function revealText(t: ArchTarget, loaded: Loaded, listing: UiListing | undefined): Reveal | string {
-  if (t.kind === "scope") return "the claims of a scope are not shown by this reveal";
+  if (t.kind === "scope" || t.kind === "claim") return `the claims of a ${t.kind === "scope" ? "scope" : "claim"} are not shown as a declaration`;
   const pkgName = t.package ?? "";
   const pkg = own(loaded.packages, pkgName);
   if (!pkg) return `${pkgName === "" ? "(no package)" : pkgName} is not admitted here, so nothing of it is shown`;

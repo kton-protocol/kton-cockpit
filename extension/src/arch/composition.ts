@@ -15,6 +15,7 @@ import { isTemplate, topSigners } from "./queries.js";
 import type { ArchRead, Loadable } from "./load.js";
 import { kindOf } from "../ui/queries.js";
 import { oneGraph, packageGraph, wiringDiagram, type Diagram } from "./diagrams.js";
+import { CLAIMS_READ, CLAIMS_STEP, chainText, type ClaimRow, type ScopeClaims, type ScopeSeal } from "./claims.js";
 
 /** The built-in queries the view's blocks name (answered by the window, never sent to the cockpit). */
 export const ARCH_TABLES = ["head", "compositions", "blocks", "templates", "queries", "installed", "scopes", "federations", "derived"] as const;
@@ -37,6 +38,8 @@ export interface ArchBuilt {
   readonly diagrams: Readonly<Record<string, Diagram>>;
   /** the table rows by table, for the tests and the tab labels */
   readonly tables: Readonly<Record<ArchTable, ArchTableData>>;
+  /** key id -> name, as read (the scope panel names signers with it) */
+  readonly names: Readonly<Record<string, string>>;
 }
 
 const short = (id: string): string => id.replace(/^sha256:/, "").slice(0, 8);
@@ -289,7 +292,7 @@ export function archComposition(o: ArchOptions): ArchBuilt {
     params: [] as string[],
     parts: [head, { id: "sections", layout: { type: "tabs" }, parts: [compositionsPart, templatesPart, packagesPart, dataPart] }],
   };
-  return { decl, params: {}, packages: [], answers: Object.fromEntries(ARCH_TABLES.map((t) => [archQuery(t), sparqlOf(tables[t])])), diagrams, tables };
+  return { decl, params: {}, packages: [], answers: Object.fromEntries(ARCH_TABLES.map((t) => [archQuery(t), sparqlOf(tables[t])])), diagrams, tables, names: r.names };
 }
 
 /** The packages to plan with: the admitted ones, and the workbench's own with the architecture composition and its built-in queries. */
@@ -298,4 +301,71 @@ export function withArch(loaded: Loaded, builtin: MirrorPackage, built: ArchBuil
   const text = JSON.stringify(built.decl);
   const queries = Object.fromEntries(ARCH_TABLES.map((t) => [archQuery(t), { path: `arch/${t}`, hash: `builtin:${archQuery(t)}`, text: `# answered by the window from what the cockpit listed\nSELECT * WHERE {}` }]));
   return { ...loaded.packages, [BUILTIN]: { ...builtin, compositions: { [name]: { decl: built.decl, hash: `builtin:${name}`, text } }, queries } };
+}
+
+export interface ScopeBuilt {
+  readonly decl: Record<string, unknown>;
+  readonly name: string;
+  /** the built-in query the claims block reads, and its answer */
+  readonly query: string;
+  readonly answer: unknown;
+}
+export interface ScopeOptions {
+  readonly label: string;
+  readonly hex: string;
+  /** the claims read, or why they could not be */
+  readonly claims: Loadable<ScopeClaims>;
+  /** the chain state, or why it could not be read (undefined: the cockpit gave none) */
+  readonly seal: Loadable<ScopeSeal | undefined>;
+  readonly names: Readonly<Record<string, string>>;
+}
+
+/**
+ * The claims of one scope (the Open of a Scopes row): a head with the chain state, then the claims newest first:
+ * cols Date, Template, Signer, About; line 2 the claim id and what it replaces or is replaced by; details its fields;
+ * an Open act per row (the claim as JSON, read-only); 50 rows at a time, a ghost button for 50 more.
+ */
+export function scopeComposition(o: ScopeOptions): ScopeBuilt {
+  const query = `arch-claims-${o.hex.slice(0, 16)}`;
+  const table = o.claims.ok ? o.claims.value : { vars: ["date"], rows: [] as ClaimRow[], capped: false };
+  const chain = !o.seal.ok ? notice("chain", `The chain state could not be read: ${o.seal.message}`, "warning") : o.seal.value ? notice("chain", chainText(o.seal.value, o.names), o.seal.value.complete ? "info" : "warning") : notice("chain", "The cockpit gave no chain state for this scope.", "info");
+  const capNote = o.claims.ok && o.claims.value.capped ? [notice("capped", `Only the newest ${CLAIMS_READ} claims are read; older claims of this scope are not listed.`, "info")] : [];
+  const list = !o.claims.ok
+    ? [notice("claims-read", `The claims of this scope could not be read: ${o.claims.message}`, "warning")]
+    : [
+        ...capNote,
+        {
+          id: "claims",
+          use: { package: BUILTIN, block: "rows" },
+          query: { package: BUILTIN, query },
+          options: {
+            title: "Claims",
+            cols: ["date", "template", "signer", "about"],
+            line2: ["claim|Claim", "replaces|replaces", "replacedBy|replaced by"],
+            details: ["fields|Fields"],
+            openAct: "target",
+            chunk: String(CLAIMS_STEP),
+            emptyText: `No claims in this scope yet. Claims signed into ${o.label} appear here, newest first.`,
+          },
+          empty: "show",
+        },
+      ];
+  const decl = {
+    composition: `architecture-scope-${o.hex.slice(0, 16)}`,
+    kind: "view",
+    subject: { kind: "scope" },
+    params: [] as string[],
+    parts: [
+      { id: "head", blocks: [notice("head", o.label, "head", { eyebrow: "Architecture · Scope", lede: `Seed ${short(o.hex)}.` }), chain] },
+      { id: "claims", heading: `Claims · ${table.rows.length}${table.capped ? "+" : ""}`, blocks: list },
+    ],
+  };
+  return { decl, name: String(decl.composition), query, answer: sparqlOf({ vars: table.vars, rows: table.rows }) };
+}
+
+/** The packages to plan the scope panel with: the admitted ones, and the workbench's own with the claims query. */
+export function withScope(loaded: Loaded, builtin: MirrorPackage, built: ScopeBuilt): Record<string, MirrorPackage> {
+  const text = JSON.stringify(built.decl);
+  const queries = { [built.query]: { path: `arch/${built.query}`, hash: `builtin:${built.query}`, text: `# answered by the window from what the cockpit listed\nSELECT * WHERE {}` } };
+  return { ...loaded.packages, [BUILTIN]: { ...builtin, compositions: { [built.name]: { decl: built.decl, hash: `builtin:${built.name}`, text } }, queries } };
 }
