@@ -819,14 +819,14 @@ func (r *Runner) AddClaims(envs []core.Envelope) (int, error) {
 	if errors.Is(err, nregistry.ErrNeedsFullOpen) {
 		full, oerr := nregistry.Open(r.cfg.NektonDir)
 		if oerr != nil {
-			return stored(results), fmt.Errorf("opening the nekton registry: %w", oerr)
+			return stored(results), &AddFailed{Err: fmt.Errorf("opening the nekton registry: %w", oerr), Stored: storedIdx(results)}
 		}
 		var rest []nregistry.AddResult
 		rest, err = full.AddAll(envs[len(results):])
 		results = append(results, rest...)
 	}
 	if err != nil {
-		return stored(results), fmt.Errorf("writing the nekton store after %d of %d claims: %w", len(results), len(envs), err)
+		return stored(results), &AddFailed{Err: fmt.Errorf("writing the nekton store after %d of %d claims: %w", len(results), len(envs), err), Stored: storedIdx(results)}
 	}
 	var refused []AddRefusal
 	for i, res := range results {
@@ -849,6 +849,25 @@ func stored(results []nregistry.AddResult) int {
 	}
 	return n
 }
+
+func storedIdx(results []nregistry.AddResult) []int {
+	var out []int
+	for i, res := range results {
+		if res.Err == nil {
+			out = append(out, i)
+		}
+	}
+	return out
+}
+
+// AddFailed is a failure to write the store partway: the claims at Stored (positions from 0) are in it.
+type AddFailed struct {
+	Err    error
+	Stored []int
+}
+
+func (e *AddFailed) Error() string { return e.Err.Error() }
+func (e *AddFailed) Unwrap() error { return e.Err }
 
 // AddRefusal is one claim the substrate refused, by its position in the batch (from 0).
 type AddRefusal struct {

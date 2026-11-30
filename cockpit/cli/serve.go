@@ -324,14 +324,20 @@ func serveMethods(sess *serveSession) map[string]frontrpc.Handler {
 		return c(cfg.RepoRoot).Publish(ctx, in)
 	})
 	m["say"] = method(sess, func(ctx context.Context, s *ServeInit, cfg *config.Config, in cockpit.SayRequest) (*cockpit.SayResult, error) {
-		if s.As != "" {
-			if in.As != "" && in.As != s.As {
-				return nil, &cockpit.Refusal{Code: "identity.as", Clause: "SPEC §8.7",
-					Reason: fmt.Sprintf("this connection signs as %q, not %q", s.As, in.As)}
-			}
-			in.As = s.As
+		if err := serveAs(s, &in); err != nil {
+			return nil, err
 		}
 		return c(cfg.RepoRoot).Say(ctx, in)
+	})
+	// say/batch: many claims in one write (SPEC §8.9); each claim is checked against the connection's
+	// identity as a say is, and a refusal after storing carries stored, waiting, hanging, refused.
+	m["say/batch"] = method(sess, func(ctx context.Context, s *ServeInit, cfg *config.Config, in cockpit.SayBatchRequest) (*cockpit.SayBatchResult, error) {
+		for i := range in.Claims {
+			if err := serveAs(s, &in.Claims[i]); err != nil {
+				return nil, err
+			}
+		}
+		return c(cfg.RepoRoot).SayBatch(ctx, in)
 	})
 	m["ask"] = method(sess, func(ctx context.Context, _ *ServeInit, cfg *config.Config, in cockpit.AskRequest) (*cockpit.AskResult, error) {
 		return c(cfg.RepoRoot).Ask(ctx, in)
@@ -376,4 +382,17 @@ func serveMethods(sess *serveSession) map[string]frontrpc.Handler {
 		return versionInfo(), nil
 	})
 	return m
+}
+
+// serveAs applies the connection's identity to one say request (SPEC §8.7).
+func serveAs(s *ServeInit, in *cockpit.SayRequest) error {
+	if s.As == "" {
+		return nil
+	}
+	if in.As != "" && in.As != s.As {
+		return &cockpit.Refusal{Code: "identity.as", Clause: "SPEC §8.7",
+			Reason: fmt.Sprintf("this connection signs as %q, not %q", s.As, in.As)}
+	}
+	in.As = s.As
+	return nil
 }

@@ -90,9 +90,10 @@ func TestConfirmSay_RefusesAClaimNoRegistryResolves(t *testing.T) {
 	}
 	_, _, cerr := confirmSay(context.Background(), binaries.New(cfg), res.ClaimID, subj, nil)
 	ref, ok := cerr.(*Refusal)
-	if !ok || ref.Code != "claim.not-registered" || !strings.Contains(ref.Reason, "waits for its predecessor in scope "+scope) ||
-		!strings.Contains(ref.Reason, "no registry of the federation holds it") {
-		t.Fatalf("want claim.not-registered naming the wait, got %v", cerr)
+	if !ok || ref.Code != "claim.unconfirmed" || !strings.Contains(ref.Reason, "waits for its predecessor in scope "+scope) ||
+		!strings.Contains(ref.Reason, "no registry of the federation holds it") ||
+		len(ref.Stored) != 1 || len(ref.Waiting) != 1 {
+		t.Fatalf("want claim.unconfirmed naming the wait, stored and waiting, got %v", cerr)
 	}
 
 	// A claim the registry does not hold at all is refused without a read of the federation.
