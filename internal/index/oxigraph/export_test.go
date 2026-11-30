@@ -95,3 +95,6 @@ func (d *Daemon) Prepare(ctx context.Context, cfg *config.Config, keys []ed25519
 	}
 	return &PreparedView{p.slot, p.named, p.scopes, p.graphs, p.registries, p.kept}, nil
 }
+
+// KernelPositionReads is how many registry positions were read through their own kernel so far, for a test.
+func KernelPositionReads() int64 { return kernelPositionReads.Load() }

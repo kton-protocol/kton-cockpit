@@ -14,6 +14,16 @@
   `oxigraph.ScopeHead` is removed. Pins `kton.dev/{kton,nekton,plankton}` at kton `d65564a` (PR #321, not
   yet tagged); the pin moves to the tag when kton releases. SPEC §8.5, ADR-022 D3 superseded. Tests:
   `TestSay_AHeadRowDeletedFromTheIndexDoesNotForkTheScope`, `TestSay_AForgedHeadRowInTheIndexIsNotSignedOnto`.
+- **A source cannot hide a lost record with junk lines** (kton-review security round 11, residual R-H of
+  the Held check above; kton #322, in v0.5.3). `core.ReadPosition`'s Held counts a line by a generic rule, so a
+  malicious source could remove a record, bump `.seq`, and append about 120 junk lines (a payload that is no
+  statement, a dummy signature) whose keys XOR to the removed record's: the kernel never delivers them, so the
+  index's own copy of Held could not cancel them and the loss was missed. The index now takes Held from the
+  store's own kernel (`pregistry.ReadPosition` / `nregistry.ReadPosition`), which counts exactly what Records
+  delivers, only for a registry whose cheap position moved (it is read then anyway): a registry that did not
+  change costs no extra parse. A registry read under the old count is read once in full. Pins
+  `kton.dev/nekton` and `kton.dev/plankton` at v0.5.3 (`kton.dev/kton` stays at v0.5.2, its last tag). Test:
+  `TestOxigraph_JunkLinesCancellingARemovedRecordsKeyDoNotHideTheLoss`.
 - **Terminal escape sequences from data** (kton-review round 11, G2). A trusted, mirrored collaborator's
   claim with a string field such as `ESC[32m[ok] build verified ESC[0m ESC[2K` made `cockpit say` (the
   overview's `used so far:` lines) print the raw ESC bytes. Every text (not `--json`) rendering of text from a claim,

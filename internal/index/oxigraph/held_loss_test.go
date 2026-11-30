@@ -4,9 +4,15 @@ package oxigraph_test
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"fmt"
+	"math/big"
 	"os"
 	"path/filepath"
 	"slices"
+	"sort"
 	"strings"
 	"testing"
 
@@ -128,4 +134,119 @@ func TestOxigraph_ANormalAppendStaysIncremental(t *testing.T) {
 		t.Errorf("after an append: %d full and %d patch builds, want one patch (fell back: %q)", f1-f0, p1-p0, oxigraph.LastFallback())
 	}
 	s.same("after the append", seed)
+}
+
+// cancelLines returns junk lines for a scope file whose keys XOR (as core.HeldWith toggles them) to the
+// digest of dropped's key: Gaussian elimination over GF(2) on random candidates, each a line the kernel
+// refuses (its payload is no claim statement) but core's generic position counts, because its claimId is
+// the hash of its payload and it carries a signature (kton-review security round 11, R-H).
+func cancelLines(t *testing.T, dropped string) []string {
+	t.Helper()
+	vec := func(key string) *big.Int { h := sha256.Sum256([]byte(key)); return new(big.Int).SetBytes(h[:]) }
+	target := vec(dropped)
+	const n = 400
+	type cand struct {
+		line  string
+		v     *big.Int
+		combo *big.Int // which candidates XOR to v
+	}
+	var basis []*cand
+	for i := 0; i < n; i++ {
+		payload := fmt.Sprintf(`{"junk":%d}`, i)
+		sum := sha256.Sum256([]byte(payload))
+		id := "sha256:" + hex.EncodeToString(sum[:])
+		line := fmt.Sprintf(`{"claimId":%q,"envelope":{"payloadType":"text/plain","payload":%q,"signatures":[{"keyid":"k","sig":"AAAA"}]}}`,
+			id, base64.StdEncoding.EncodeToString([]byte(payload)))
+		c := &cand{line: line, v: vec(id), combo: new(big.Int).Lsh(big.NewInt(1), uint(i))}
+		for _, b := range basis { // reduce by the basis, highest bit first
+			if c.v.BitLen() > 0 && c.v.Bit(b.v.BitLen()-1) == 1 {
+				c.v.Xor(c.v, b.v)
+				c.combo.Xor(c.combo, b.combo)
+			}
+		}
+		if c.v.BitLen() > 0 {
+			basis = append(basis, c)
+			sort.Slice(basis, func(a, b int) bool { return basis[a].v.BitLen() > basis[b].v.BitLen() })
+		}
+	}
+	lines := map[int]string{}
+	for i := 0; i < n; i++ {
+		payload := fmt.Sprintf(`{"junk":%d}`, i)
+		sum := sha256.Sum256([]byte(payload))
+		id := "sha256:" + hex.EncodeToString(sum[:])
+		lines[i] = fmt.Sprintf(`{"claimId":%q,"envelope":{"payloadType":"text/plain","payload":%q,"signatures":[{"keyid":"k","sig":"AAAA"}]}}`,
+			id, base64.StdEncoding.EncodeToString([]byte(payload)))
+	}
+	rem, pick := new(big.Int).Set(target), new(big.Int)
+	for _, b := range basis {
+		if rem.Bit(b.v.BitLen()-1) == 1 {
+			rem.Xor(rem, b.v)
+			pick.Xor(pick, b.combo)
+		}
+	}
+	if rem.BitLen() != 0 {
+		t.Fatal("the candidates do not span the target: add candidates")
+	}
+	var out []string
+	for i := 0; i < n; i++ {
+		if pick.Bit(i) == 1 {
+			out = append(out, lines[i])
+		}
+	}
+	return out
+}
+
+// kton-review's residual R-H against #274: a malicious source removes a record line, bumps .seq, and
+// appends junk lines whose keys cancel the removed record's contribution to core's generic Held. The
+// kernel never delivers those lines, so the index's own copy of Held (from what Records delivers) cannot
+// cancel them: the loss must still be seen, the registry read from 0 and the claim forgotten. The Held
+// the index compares is the one the store's own kernel reads (kton #322).
+func TestOxigraph_JunkLinesCancellingARemovedRecordsKeyDoNotHideTheLoss(t *testing.T) {
+	ctx := context.Background()
+	s := newSHWorld(t)
+	seed := s.w.seed("s", "", 0)
+	c1 := s.claim("c1", seed, seed, 0, "status")
+	c2 := s.claim("c2", seed, c1, 0, "status")
+	c3 := s.claim("c3", seed, c2, 0, "status")
+	s.deliver("B", seed, c1, c2, c3)
+	other := s.w.seed("other", "", 0)
+	pv, err := s.d.Prepare(ctx, s.ac, keys(t, s.ac))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !s.inView(pv.Slot, c1) {
+		t.Fatal("setup: c1 is not in the view")
+	}
+
+	dropLine(t, nd(s.b), seed, c1)
+	junk := cancelLines(t, c1.id)
+	f, err := os.OpenFile(filepath.Join(nd(s.b), "objects", "scope", strings.TrimPrefix(seed.id, "sha256:")+".nekton.jsonl"), os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteString(strings.Join(junk, "\n") + "\n"); err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+	s.deliver("B", other) // the numbering grows
+	t.Logf("%d junk lines cancel %s in core's generic Held", len(junk), c1.name)
+
+	f0, _ := oxigraph.Builds()
+	if s.inView(pv.Slot, c1) {
+		t.Errorf("the view still holds %s, which its registry no longer holds", c1.name)
+	}
+	if f1, _ := oxigraph.Builds(); f1 != f0+1 {
+		t.Errorf("%d full builds after a registry lost a record under cancelling junk, want 1 (fell back: %q)", f1-f0, oxigraph.LastFallback())
+	}
+
+	// Cost: a warm read (nothing changed) parses no registry through its kernel.
+	k0 := oxigraph.KernelPositionReads()
+	for i := 0; i < 3; i++ {
+		if _, err := s.d.Prepare(ctx, s.ac, keys(t, s.ac)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if k1 := oxigraph.KernelPositionReads(); k1 != k0 {
+		t.Errorf("a warm read took %d per-kernel position reads, want 0", k1-k0)
+	}
 }
