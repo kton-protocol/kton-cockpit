@@ -144,6 +144,12 @@ Today a claim deferred in every registry becomes a Claim node in the graph of a 
 
 ### D3. say reads its scope's head from the index
 
+> **Superseded by security round 11 (A1/A2).** `say` no longer reads its head from the index: the
+> index listens unauthenticated on 127.0.0.1, so any local user could delete the head's row (the next
+> claim chains onto the older one and the scope forks) or insert a forged head (a say signs onto it). It
+> reads `registry.ScopeHeads` of the kernel over the scope's files in the own registry and the sources, and
+> the union when that answer is not the whole scope. SPEC §8.5. The text below is the decision as it was.
+
 With `index.kind: oxigraph`, `resolveChain` brings the view up to date (D1: the own registry's last
 records, usually one) and reads the scope's heads from the chain graph: the scope's claims that no other
 claim of the scope names as `nk:prev`, or the seed when it has none; `ChainLength` the count of them;

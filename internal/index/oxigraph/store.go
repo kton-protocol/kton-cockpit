@@ -17,6 +17,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync/atomic"
 
 	"kton.dev/nekton/nanopub"
 	nregistry "kton.dev/nekton/registry"
@@ -266,6 +267,17 @@ func (d *Daemon) apply(ctx context.Context, layer, dir string, trusted []ed25519
 		}
 	}
 
+	// The registry changed, so it is read anyway: its Held is now taken from its own kernel, which counts
+	// exactly the records Records delivers. core.ReadPosition's Held counts by a generic rule and also counts
+	// lines the kernel refuses, so a store writer could plant lines whose keys cancel a removed record's
+	// (kton-review security round 11, residual R-H; kton #322). The generic position stays the cheap change
+	// signal above; this parse of every line happens only here, for a registry whose position moved.
+	kernelPos, err := kernelPosition(layer, dir)
+	if err != nil {
+		return false, err
+	}
+	held := kernelPos.Held
+
 	var last core.Position
 	_ = json.Unmarshal([]byte(s.position), &last)
 	since := s.cursor
@@ -317,7 +329,7 @@ func (d *Daemon) apply(ctx context.Context, layer, dir string, trusted []ed25519
 					}
 					kg[pregistry.HeldKey(rec)] = g
 				}
-				if lost, err := d.lostRecords(ctx, reg, s.held, pos.Held, kg); err != nil {
+				if lost, err := d.lostRecords(ctx, reg, s.held, held, kg); err != nil {
 					return false, err
 				} else if lost {
 					since, recs = 0, r.Records(0)
@@ -338,7 +350,7 @@ func (d *Daemon) apply(ctx context.Context, layer, dir string, trusted []ed25519
 				for _, rec := range recs {
 					kg[nregistry.HeldKey(rec)] = nanopub.RecordBase(rec.ClaimID)
 				}
-				if lost, err := d.lostRecords(ctx, reg, s.held, pos.Held, kg); err != nil {
+				if lost, err := d.lostRecords(ctx, reg, s.held, held, kg); err != nil {
 					return false, err
 				} else if lost {
 					since, recs = 0, r.Records(0)
@@ -456,7 +468,7 @@ func (d *Daemon) apply(ctx context.Context, layer, dir string, trusted []ed25519
 	}
 	fmt.Fprintf(&mark, "<%s> <%scursor> %s .\n<%s> <%sposition> %s .\n", reg, kNS, nqLit(strconv.Itoa(cursor)), reg, kNS, nqLit(now))
 	fmt.Fprintf(&mark, "<%s> <%sarrivals> \"%d\"^^<%s> .\n", reg, kNS, arrivals, xsdInteger)
-	fmt.Fprintf(&mark, "<%s> <%sheld> %s .\n", reg, kNS, nqLit(pos.Held))
+	fmt.Fprintf(&mark, "<%s> <%sheld> %s .\n", reg, kNS, nqLit(held))
 	// What the registry's kernel said of its claims is replaced with the mark, in the same update: a
 	// full read says it for every claim, so what it said before goes; a read from the cursor says it
 	// for the claims it returned and for those that were waiting, each moving from one list to the other.
@@ -480,6 +492,19 @@ DELETE WHERE { GRAPH <%[1]s> { <%[2]s> <%[3]sheld> ?h } } ;
 	return true, nil
 }
 
+// kernelPositionReads counts the reads of a registry's position through its own kernel (every line parsed),
+// so a test can hold that a registry that did not change never costs one.
+var kernelPositionReads atomic.Int64
+
+// kernelPosition reads dir's position through the kernel of its layer: Held counts what Records delivers.
+func kernelPosition(layer, dir string) (core.Position, error) {
+	kernelPositionReads.Add(1)
+	if layer == "plankton" {
+		return pregistry.ReadPosition(dir)
+	}
+	return nregistry.ReadPosition(dir)
+}
+
 // lostRecords reports whether the registry lost records since the index last read it, by the
 // kernel's own loss detector (core.Position.Held, an XOR digest of the record keys the store holds).
 // The index keeps the digest it expects: what it stored at the last read, toggled with HeldWith for
@@ -488,7 +513,8 @@ DELETE WHERE { GRAPH <%[1]s> { <%[2]s> <%[3]sheld> ?h } } ;
 // removed behind the kernel's back (a checkout or merge; the kernel never removes) - even when .seq
 // and maxSeq grew meanwhile - and the registry is read again from 0, which runs forgetDeparted and
 // bumps the generation the patch gate (ADR-022) compares. Held detects loss, not a forger who plants
-// records that cancel it (XOR is linear); the kernel-checked head covers that.
+// records that cancel it (XOR is linear), and held is the kernel's own count, so lines the kernel does not
+// deliver cannot be planted to cancel a loss.
 func (d *Daemon) lostRecords(ctx context.Context, reg, stored, held string, keyGraph map[string]string) (bool, error) {
 	var gs []string
 	for _, g := range keyGraph {

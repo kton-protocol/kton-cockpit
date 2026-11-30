@@ -4,6 +4,26 @@
 
 ### Security
 
+- **`say` no longer takes its scope head from the index** (kton-review security round 11, A1/A2). Since
+  ADR-022 D3 the head came from the oxigraph index's chain graph, which any local user can write to: deleting
+  the head's row (A2) made the next say chain onto the older claim and fork the scope for good (the view is
+  patched, so the deletion persisted); inserting a forged head row (A1) made a say sign onto a claim id nobody
+  said. The head is now read by the kernel, `registry.ScopeHeads`, over the scope's file in the own registry
+  and every federation source (1.2 s against 2.6 s for a union open on an 8000-claim scope over four
+  stores), and by the union when that answer is not the whole scope. The index is not consulted for a head;
+  `oxigraph.ScopeHead` is removed. Pins `kton.dev/{kton,nekton,plankton}` at kton `d65564a` (PR #321, not
+  yet tagged); the pin moves to the tag when kton releases. SPEC §8.5, ADR-022 D3 superseded. Tests:
+  `TestSay_AHeadRowDeletedFromTheIndexDoesNotForkTheScope`, `TestSay_AForgedHeadRowInTheIndexIsNotSignedOnto`.
+- **A source cannot hide a lost record with junk lines** (kton-review security round 11, residual R-H of
+  the Held check above; kton #322, in v0.5.3). `core.ReadPosition`'s Held counts a line by a generic rule, so a
+  malicious source could remove a record, bump `.seq`, and append about 120 junk lines (a payload that is no
+  statement, a dummy signature) whose keys XOR to the removed record's: the kernel never delivers them, so the
+  index's own copy of Held could not cancel them and the loss was missed. The index now takes Held from the
+  store's own kernel (`pregistry.ReadPosition` / `nregistry.ReadPosition`), which counts exactly what Records
+  delivers, only for a registry whose cheap position moved (it is read then anyway): a registry that did not
+  change costs no extra parse. A registry read under the old count is read once in full. Pins
+  `kton.dev/nekton` and `kton.dev/plankton` at v0.5.3 (`kton.dev/kton` stays at v0.5.2, its last tag). Test:
+  `TestOxigraph_JunkLinesCancellingARemovedRecordsKeyDoNotHideTheLoss`.
 - **A say refused after its claim was stored says so in fields** (kton-review security round 11, G1-rev, and
   request 30a474de). `say` and `say --batch` could refuse with an ordinary code (`material`, `anchor`, `union`,
   `store`, `kernel`, `claim.not-registered`) after the claim was stored, so a client could not tell "nothing
