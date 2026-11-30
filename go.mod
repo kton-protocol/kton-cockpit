@@ -5,8 +5,8 @@ go 1.25.0
 require (
 	github.com/google/jsonschema-go v0.4.3
 	github.com/modelcontextprotocol/go-sdk v1.6.1
-	kton.dev/nekton v0.5.3-0.20261130124243-d65564a7850b
-	kton.dev/plankton v0.5.3-0.20261130124243-d65564a7850b
+	kton.dev/nekton v0.5.3
+	kton.dev/plankton v0.5.3
 )
 
 require github.com/gitmick/ktonpkg v0.10.2
@@ -22,7 +22,7 @@ require (
 	github.com/yosida95/uritemplate/v3 v3.0.2 // indirect
 	golang.org/x/oauth2 v0.35.0 // indirect
 	golang.org/x/sys v0.41.0
-	kton.dev/kton v0.5.3-0.20261130124243-d65564a7850b
+	kton.dev/kton v0.5.2
 )
 
 // The kernel CLIs the tests and examples/lib build from this go.mod. Naming them keeps their own
