@@ -22,7 +22,7 @@ require (
 	github.com/yosida95/uritemplate/v3 v3.0.2 // indirect
 	golang.org/x/oauth2 v0.35.0 // indirect
 	golang.org/x/sys v0.41.0
-	kton.dev/kton v0.5.2
+	kton.dev/kton v0.5.3
 )
 
 // The kernel CLIs the tests and examples/lib build from this go.mod. Naming them keeps their own
