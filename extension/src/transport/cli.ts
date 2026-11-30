@@ -39,7 +39,7 @@ import type {
   Transport,
   WorkflowRunRequest,
 } from "./port.js";
-import { OperatorConfirmation, TransportError, TransportNotSent, TransportTimeout } from "./port.js";
+import { BATCH_UNSUPPORTED, OperatorConfirmation, TransportError, TransportNotSent, TransportTimeout } from "./port.js";
 import { assertSayBatchResult, assertSayResult, assertAskResult, assertPublishResult, assertDoctorReport, assertObject } from "./schema.js";
 
 export interface CliTransportOptions {
@@ -73,7 +73,18 @@ export class CliTransport implements Transport {
   /** Every argv the transport ran, newest last. For the local output channel (O7) and tests. */
   readonly calls: string[][] = [];
 
+  /** Whether this cockpit has `say --batch` (v0.5.10): asked once per process, from `version --json`. */
+  private batchKnown?: Promise<boolean>;
+
   constructor(protected readonly opts: CliTransportOptions) {}
+
+  private batchSupported(): Promise<boolean> {
+    this.batchKnown ??= this.version().then(
+      (v) => (v.ok ? cockpitHasBatch(v.value.text) : true),
+      () => true, // the version could not be read: unknown, so the batch is tried (and refused before it writes if it is unknown)
+    );
+    return this.batchKnown;
+  }
 
   private run(args: readonly string[], binary = false, stdin?: string): Promise<RunResult> {
     const argv = [...args];
@@ -164,6 +175,8 @@ export class CliTransport implements Transport {
       const why = checkSay(r);
       if (why) return bad(`claim ${i + 1}: ${why}`);
     }
+    // a cockpit older than v0.5.10 would read '--batch' as a template: nothing is sent, the caller says one by one
+    if (!(await this.batchSupported())) return { ok: false, refusal: { code: BATCH_UNSUPPORTED, reason: "this cockpit has no say --batch (before v0.5.10): the claims are said one by one" } };
     const r = await this.run(["say", "--batch", "-"], false, reqs.map(sayJson).join("\n") + "\n");
     if (r.code === 2) return { ok: false, refusal: parseRefusal(r) };
     if (r.code !== 0) throw new TransportError(firstLine(r.stderr) || `say --batch: exit ${String(r.code)}`, r.code, r.stderr);
@@ -374,6 +387,14 @@ export function bad(reason: string): Promise<{ ok: false; refusal: Refusal }> {
 /** One say request as the cockpit's JSON form (`say '{...}'`, and one line of `say --batch`). */
 export function sayJson(req: SayRequest): string {
   return JSON.stringify({ template: req.template, subject: req.subject, fields: req.fields ?? {}, ...(req.as !== undefined ? { as: req.as } : {}), ...(req.scope !== undefined ? { scope: req.scope } : {}), ...(req.expectHead !== undefined ? { expectHead: req.expectHead } : {}), ...(req.expectTemplate ? { expectTemplate: req.expectTemplate } : {}), ...(req.expectRevision ? { expectRevision: req.expectRevision } : {}), ...(req.expectPredicate ? { expectPredicate: req.expectPredicate } : {}) });
+}
+
+/** "cockpit v0.5.9 abc" -> false; v0.5.10 and later, or a build whose version is not a release number -> true. */
+export function cockpitHasBatch(text: string): boolean {
+  const m = /\bv?(\d+)\.(\d+)\.(\d+)\b/.exec(text);
+  if (!m) return true;
+  const [a, b, c] = [Number(m[1]), Number(m[2]), Number(m[3])];
+  return a > 0 || b > 5 || (b === 5 && c >= 10);
 }
 
 function parseRefusal(r: RunResult): Refusal {
