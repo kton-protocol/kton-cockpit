@@ -38,7 +38,7 @@ import type {
   Transport,
   WorkflowRunRequest,
 } from "./port.js";
-import { BATCH_UNSUPPORTED, OperatorConfirmation, TransportError, TransportNotSent, TransportTimeout } from "./port.js";
+import { BATCH_UNSUPPORTED, OperatorConfirmation, cockpitReportsStored, refusalOf, TransportError, TransportNotSent, TransportTimeout } from "./port.js";
 import { assertSayBatchResult, assertSayResult, assertAskResult, assertPublishResult, assertDoctorReport, assertObject } from "./schema.js";
 
 export interface CliTransportOptions {
@@ -76,6 +76,24 @@ export class CliTransport implements Transport {
   private batchKnown?: Promise<boolean>;
 
   constructor(protected readonly opts: CliTransportOptions) {}
+
+  /** Whether this cockpit sends the stored fields on a refusal (v0.5.16): asked once, from `version --json`. */
+  private storedKnown?: Promise<boolean>;
+
+  /** Whether this cockpit puts `stored` (and the others) on a say refusal that came after the store: then none of them means nothing was stored. */
+  protected reportsStored(): Promise<boolean> {
+    this.storedKnown ??= this.version().then(
+      (v) => (v.ok ? cockpitReportsStored(v.value.text) : false),
+      () => false,
+    );
+    return this.storedKnown;
+  }
+
+  /** A say's refusal says whether this cockpit sends the stored fields; an answer that is not a refusal is as it is. */
+  protected async stamped<T>(out: Outcome<T>): Promise<Outcome<T>> {
+    if (out.ok || out.refusal.stored || out.refusal.waiting || out.refusal.hanging || out.refusal.refused !== undefined) return out;
+    return (await this.reportsStored()) ? { ok: false, refusal: { ...out.refusal, reportsStored: true } } : out;
+  }
 
   private batchSupported(): Promise<boolean> {
     this.batchKnown ??= this.version().then(
@@ -142,9 +160,13 @@ export class CliTransport implements Transport {
     return { ok: true, value: check(parsed) };
   }
 
-  say(req: SayRequest): Promise<Outcome<SayResult>> {
+  async say(req: SayRequest): Promise<Outcome<SayResult>> {
     const why = checkSay(req);
-    if (why) return bad(why);
+    if (why) return bad(why); // never left: nothing to say about the store
+    return this.stamped(await this.sayOnce(req));
+  }
+
+  private sayOnce(req: SayRequest): Promise<Outcome<SayResult>> {
     if (!SHA.test(req.subject)) {
       // an IRI subject (an element, a rule case): the JSON form. Since v0.5.1 the word form takes an IRI subject as it
       // is too, unless a file of that name exists; the JSON form stays the choice (one argv element, every field named)
@@ -176,6 +198,10 @@ export class CliTransport implements Transport {
     }
     // a cockpit older than v0.5.10 would read '--batch' as a template: nothing is sent, the caller says one by one
     if (!(await this.batchSupported())) return { ok: false, refusal: { code: BATCH_UNSUPPORTED, reason: "this cockpit has no say --batch (before v0.5.10): the claims are said one by one" } };
+    return this.stamped(await this.sayBatchSent(reqs));
+  }
+
+  private async sayBatchSent(reqs: readonly SayRequest[]): Promise<Outcome<SayBatchResult>> {
     const r = await this.run(["say", "--batch", "-"], false, reqs.map(sayJson).join("\n") + "\n");
     if (r.code === 2) return { ok: false, refusal: parseRefusal(r) };
     if (r.code !== 0) throw new TransportError(firstLine(r.stderr) || `say --batch: exit ${String(r.code)}`, r.code, r.stderr);
@@ -362,10 +388,8 @@ export function cockpitHasBatch(text: string): boolean {
 
 function parseRefusal(r: RunResult): Refusal {
   try {
-    const v = JSON.parse(r.stdout) as Partial<Refusal>;
-    if (typeof v.code === "string" && typeof v.reason === "string") {
-      return v.clause ? { code: v.code, clause: v.clause, reason: v.reason } : { code: v.code, reason: v.reason };
-    }
+    const ref = refusalOf(JSON.parse(r.stdout));
+    if (ref) return ref;
   } catch {
     /* refusals before v0.5.0: reason on stderr */
   }

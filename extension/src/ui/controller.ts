@@ -7,7 +7,7 @@ import { TransportError, TransportNotSent } from "../transport/port.js";
 import type { WindowIdentity, ShownSigner } from "../identity.js";
 import { hasKey, showSigner, signerKeyId, statusText, statusTooltip, unverifiedWhy } from "../identity.js";
 import type { ControlInfo, SignPlan } from "../sign.js";
-import { BEFORE_STORING, DialogConsent, meaningField, plan, planBatch, sign, signBatch, templateFor, unknownSigned, FOOTER } from "../sign.js";
+import { DialogConsent, meaningField, plan, planBatch, sign, signBatch, storeState, templateFor, unknownSigned, FOOTER } from "../sign.js";
 import type { UiEntry, SlotContext } from "../intents.js";
 import { checkIntent } from "../intents.js";
 import { DEFAULT_IDLE, realClock, Scheduler, type IdlePolicy, type PollState } from "../poll.js";
@@ -792,8 +792,18 @@ export class Workbench {
           }
           if (out.refusal.code === "template.changed") return fail(`Not signed: the template changed since the dialog showed it (${out.refusal.reason})${AGAIN}.`);
           // only a refusal known to come before storing says "Not signed"; the others may have stored and committed it
-          if (!BEFORE_STORING.has(out.refusal.code)) return fail(`${unknownSigned(out.refusal.reason)}.`);
+          if (storeState(out.refusal).kind !== "clean") return fail(`${unknownSigned(out.refusal.reason)}.`);
           return fail(`Not signed: the cockpit refused: ${out.refusal.reason}`);
+        }
+        if (out.value.afterStore) {
+          // the cockpit refused after it stored the claim: it is signed, never retried, never said again
+          const a = out.value.afterStore;
+          const text = `Signed ${out.value.id}, stored although the cockpit then refused (${a.code}: ${a.reason})${a.waiting ? "; it is waiting for what it chains onto" : ""}; do not sign it again`;
+          if (viaDialog) this.host.signOutcome(dialogId, true, text);
+          this.host.info(text);
+          this.host.log(`signed, stored, refused after (${a.code}): ${out.value.id}`);
+          onSigned?.({ id: out.value.id, fields: p.value.fields });
+          break;
         }
         if (out.value.pending) {
           // Signed and stored, not yet committed: the next write commits it. Never sign it again.
@@ -956,7 +966,10 @@ export class Workbench {
     if (r.value.stopped) {
       const st = r.value.stopped;
       const after = plans.length - st.index - 1;
-      const text = st.whole
+      const kept = (n: number, what: string) => (n ? `, ${n} ${what}` : "");
+      const text = st.afterStore
+        ? `Signed ${signed.length} of ${plans.length} (${ids}${kept(r.value.signed.filter((x) => x.waiting).length, "waiting")}${kept(r.value.signed.filter((x) => x.hanging).length, "hanging on a refused claim")}), stored: do not say them again. Claim ${st.index + 1} of ${plans.length} (${plans[st.index]?.subject ?? "?"}): ${st.reason}`
+        : st.whole
         ? st.unknown ? `Unknown whether signed: the ${plans.length} claims were said in one write (${st.reason}). Check the registry before signing again.` : `Not signed: none of the ${plans.length} claims: ${st.reason}`
         : `${signed.length ? `Signed ${signed.length} of ${plans.length} (${ids}). ` : st.unknown ? "" : "Not signed: "}Claim ${st.index + 1} of ${plans.length} (${plans[st.index]?.subject ?? "?"}) ${st.unknown ? `may or may not be signed (${st.reason}); check the registry before signing again` : `was refused: ${st.reason}`}; the ${after} after it ${after === 1 ? "was" : "were"} not tried.`;
       this.host.signOutcome(dialogId, false, text);
@@ -964,7 +977,8 @@ export class Workbench {
       outcome = { result: "failed", signed, why: text };
     } else {
       const pending = r.value.signed.filter((s) => s.pending).length;
-      const text = `Signed ${signed.length} claims${pending ? `, ${pending} not yet committed (the next write commits them)` : ""}: ${ids}`;
+      const waiting = r.value.signed.filter((s) => s.waiting).length;
+      const text = `Signed ${signed.length} claims${pending ? `, ${pending} not yet committed (the next write commits them)` : ""}${waiting ? `, ${waiting} waiting for what they chain onto` : ""}: ${ids}${r.value.afterStore ? `; stored although the cockpit then refused (${r.value.afterStore.code}: ${r.value.afterStore.reason}), do not say them again` : ""}`;
       this.host.signOutcome(dialogId, true, text);
       this.host.info(text);
       outcome = { result: "signed", signed };
