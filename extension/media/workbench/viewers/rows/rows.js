@@ -10,6 +10,7 @@
 //             ?record, the record claim the approval ?claim approves)
 //   card      "yes": the first row as fields, not a table; a long-form answer (?field ?value, one row per field)
 //             as all its rows' fields
+//   tiles     "yes", with card: the fields as number tiles in one row (a label above its value); one row each at 440 px
 //   caption   a line above the rows (a finding source's label)
 //   ruleState rule ids this query checks: each is shown as passed, findings (n) or not run (the query failed)
 //   emptyText what to say when no row is left (default: "No rows.")
@@ -108,7 +109,7 @@ export function mount(el, ctx) {
       ? `<details class="reviewed" data-reviewed${blockedWhy ? " open" : ""}><summary>${blockedWhy ? `<b data-blocked-why>${esc(blockedWhy)}</b>` : esc(o.reviewed[0])}</summary><ul>${o.reviewed.map((l) => `<li>${esc(l)}</li>`).join("")}</ul></details>`
       : "";
   // openAct: a column naming what a row opens; each row with a value there gets an "Open" button (a read-only look, through open@1)
-  const openButton = (r, i) => (o.openAct && value(r[o.openAct]) ? `<button type="button" class="small" data-row-open="${i}" data-testid="row-${i}-open">Open</button> ` : "");
+  const openButton = (r, i) => (o.openAct && value(r[o.openAct]) ? `<button type="button" class="small ghost" data-row-open="${i}" data-testid="row-${i}-open">Open</button> ` : "");
   const rowButtons = (r, i) =>
     openButton(r, i) + (o.target ? rowActButtons(r, i) : openButton(r, i) ? `<span class="kton-muted" data-row-out="${i}"></span>` : "");
   const rowActButtons = (r, i) =>
@@ -213,9 +214,14 @@ export function mount(el, ctx) {
         .join("")}</dl>`;
     } else if (o.card === "yes") {
       const r = rows[0];
-      body = `<dl class="kton-card" data-area-card>${cols
+      const tiles = o.tiles === "yes";
+      const lab = new Map((o.labels ?? []).map((l) => (l.includes("|") ? [l.slice(0, l.indexOf("|")), l.slice(l.indexOf("|") + 1)] : [l, l])));
+      body = `<dl class="kton-card${tiles ? " kton-tiles" : ""}" data-area-card>${cols
         .filter((c) => r[c])
-        .map((c) => `<dt>${esc(c)}</dt><dd data-col="${esc(c)}">${esc(shortly(value(r[c])))}</dd>`)
+        .map((c) => {
+          const pair = `<dt>${esc(tiles ? lab.get(c) ?? c : c)}</dt><dd data-col="${esc(c)}">${esc(shortly(value(r[c])))}</dd>`;
+          return tiles ? `<div>${pair}</div>` : pair;
+        })
         .join("")}</dl>`;
     } else {
       const click = o.pick || o.open;
@@ -562,7 +568,7 @@ function table(rows, cols, { o, esc, value, shortly, click, perRow, rowButtons, 
     if (rg && c === rg.n) return { attrs: ` class="r${measurable(r) ? "" : " muted"}" data-number`, inner: `${esc(value(r[c]))}${lead}` };
     if (o.changesBetween && c === "changes") return { attrs: ' class="ch-cell"', inner: `${changesCell(esc, value(r[c]))}${lead}` };
     if (o.evidence && c === o.evidence) return { attrs: ' class="ev-cell"', inner: `${evidenceCell(esc, value(r[c]), o.traceNote ? value(r[o.traceNote]) : "")}${lead}` };
-    const num = numeric.has(c) || NUM_RE.test(value(r[c]));
+    const num = numeric.has(c);
     const full = value(r[c]);
     const lbl = value(r[`${c}Label`]);
     // a column with a label beside it (<column>Label) shows the label, the IRI in the tooltip

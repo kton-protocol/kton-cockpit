@@ -114,11 +114,16 @@ test("rows fit: the viewer declares the tier options", () => {
 
 test("rows fit: openAct gives each row with a value in that column an Open act, and the row itself is not a click target", async () => {
   const h = await draw({ cols: ["a", "b"], openAct: "claim" });
-  assert.equal((h.match(/<button type="button" class="small" data-row-open="\d+" data-testid="row-\d+-open">Open<\/button>/g) ?? []).length, 2);
+  assert.equal((h.match(/<button type="button" class="small ghost" data-row-open="\d+" data-testid="row-\d+-open">Open<\/button>/g) ?? []).length, 2);
   assert.match(h, /<td data-acts class="acts">/);
   assert.doesNotMatch(h, /kton-clickable|data-target=/);
   assert.doesNotMatch(await draw({ cols: ["a", "b"], openAct: "nosuch" }), /data-row-open/, "a row without a value has no Open");
   assert.doesNotMatch(await draw({ cols: ["a", "b"] }), /data-row-open/, "no option, no Open");
+});
+
+test("rows fit: tiles draw the card's fields as labelled tiles", async () => {
+  const t = await draw({ card: "yes", tiles: "yes", columns: ["a", "b"], labels: ["a|Alpha"] });
+  assert.match(t, /<dl class="kton-card kton-tiles"[^>]*><div><dt>Alpha<\/dt><dd data-col="a">/);
 });
 
 test("rows fit: chunk draws the first n rows and a ghost button names the next step", async () => {

@@ -166,6 +166,10 @@ table tfoot th { font-weight: 600; border-bottom: 0; border-top: 1px solid var(-
 dl.kv, dl.kton-card, .kton-card-fields { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 3px 12px; margin: 8px 0; font-size: 12px; }
 dl.kv dt, dl.kton-card dt, .kton-card-fields dt { color: var(--wb-muted); }
 dl.kv dd, dl.kton-card dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+dl.kton-card.kton-tiles { display: flex; flex-wrap: wrap; gap: 10px 28px; }
+dl.kton-card.kton-tiles > div { min-width: 88px; }
+dl.kton-card.kton-tiles dd { font-size: 20px; line-height: 1.2; font-weight: 600; font-variant-numeric: tabular-nums; }
+@media (max-width: 440px) { dl.kton-card.kton-tiles > div { flex: 1 1 100%; display: flex; justify-content: space-between; align-items: baseline; } dl.kton-card.kton-tiles dd { font-size: 14px; } }
 .kton-figure { margin: 4px 0; }
 .kton-number, .kton-number .kton-value { font-size: 22px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .kton-bar { position: relative; height: 26px; margin: 8px 0; }
