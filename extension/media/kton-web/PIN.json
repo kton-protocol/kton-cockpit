@@ -1,6 +1,6 @@
 {
   "repo": "https://github.com/gitmick/kton-web",
-  "branch": "master",
+  "branch": "main",
   "commit": "bdbb0fb4eef656d0547a1b78e0bd00db8f52c493",
   "license": "Apache-2.0 (LICENSE)",
   "wasm": {
