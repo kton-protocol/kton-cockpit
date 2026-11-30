@@ -15,7 +15,7 @@ import { isTemplate, topSigners } from "./queries.js";
 import type { ArchRead, Loadable } from "./load.js";
 import { kindOf } from "../ui/queries.js";
 import { oneGraph, packageGraph, wiringDiagram, type Diagram } from "./diagrams.js";
-import { CLAIMS_READ, CLAIMS_STEP, chainText, type ClaimRow, type ScopeClaims, type ScopeSeal } from "./claims.js";
+import { CLAIMS_READ, CLAIMS_STEP, chainNotice, nameOf, type ClaimRow, type ScopeClaims, type ScopeSeal } from "./claims.js";
 
 /** The built-in queries the view's blocks name (answered by the window, never sent to the cockpit). */
 export const ARCH_TABLES = ["head", "compositions", "blocks", "templates", "queries", "installed", "scopes", "federations", "derived"] as const;
@@ -45,7 +45,6 @@ export interface ArchBuilt {
 const short = (id: string): string => id.replace(/^sha256:/, "").slice(0, 8);
 const day = (s: string | undefined): string => (s ? s.replace("T", " ").slice(0, 16) : "-");
 const plural = (n: number, one: string, many = `${one}s`): string => `${n} ${n === 1 ? one : many}`;
-const nameOf = (names: Readonly<Record<string, string>>, keyId: string): string => names[keyId] ?? (keyId.length > 8 ? short(keyId) : keyId);
 const site = (s: UseSite): string => `${s.composition} › ${s.part} › ${s.use}`;
 
 /** The SPARQL JSON of a table: every value a plain literal. */
@@ -74,6 +73,15 @@ export function wiringText(tree: readonly PartNode[], depth = 0): string {
 
 const sec = <T>(l: Loadable<T>): T | undefined => (l.ok ? l.value : undefined);
 
+/** The registries that admit a package, named: the roots the index lists for it, else (an admitted package) this window's own. */
+function registryOf(r: ArchRead, pkg: string, admitted: boolean): string {
+  const root = sec(r.config) ? dirOfRepo(sec(r.config)?.path ?? "") : "";
+  const base = (d: string): string => `${d.split("/").pop() || d}${root && (d === root || d.startsWith(`${root}/`)) ? " (this window)" : ""}`;
+  const listed = r.registries.ok ? r.registries.value.roots.filter((x) => x.packages.some((q) => q.name === pkg)).map((x) => base(x.root)) : [];
+  if (listed.length) return [...new Set(listed)].join(", ");
+  return admitted && root ? `${root.split("/").pop() || root} (this window)` : "";
+}
+
 function templateRows(inv: Inventory, r: ArchRead): ArchTableData {
   const counts = sec(r.templates);
   const signers = sec(r.signers);
@@ -98,7 +106,7 @@ function templateRows(inv: Inventory, r: ArchRead): ArchTableData {
       acts: t.acts.map((a) => `${site(a)} · ${a.label}`).join("\n"),
       signers: top.map((s) => `${nameOf(r.names, s.keyId)} ×${s.n}`).join(", "),
       scopes: written.map((w) => `${short(w.scope)} ×${w.n}`).join(", "),
-      declared: [t.signerRoles ? `signer roles: ${t.signerRoles.map(kindOf).join(", ")}` : "", t.scopes ? `scopes: ${t.scopes.map((s) => short(kindOf(s))).join(", ")}` : t.signerRoles ? "scopes: any" : ""].filter(Boolean).join("\n"),
+      declared: [t.listed ? "" : "declared by its package; the cockpit does not list it for signing", t.signerRoles ? `signer roles: ${t.signerRoles.map(kindOf).join(", ")}` : "", t.scopes ? `scopes: ${t.scopes.map((s) => short(kindOf(s))).join(", ")}` : t.signerRoles ? "scopes: any" : ""].filter(Boolean).join("\n"),
       target: `${ARCH_TARGET}template/${t.package ?? ""}/${t.name}`,
     };
   });
@@ -158,20 +166,38 @@ export const MAX_WIRING = 12;
 export const plainWhy = (message: string): string => (/\busage:/i.test(message) ? "this cockpit cannot list this (needs v0.5.13 or later)" : message);
 const failed = <T>(id: string, what: string, l: Loadable<T>): unknown | undefined => (l.ok ? undefined : notice(id, `${what} could not be read: ${plainWhy(l.message)}`, "warning"));
 
-/** The coverage notice: the registries the cockpit lists, this window's folders marked, a failure named (spec §1, §8). */
-function coverage(r: ArchRead): string {
-  const root = sec(r.config) ? dirOfRepo(sec(r.config)?.path ?? "") : "";
-  if (!r.registries.ok) return /\busage:/i.test(r.registries.message) ? "Registries: this cockpit cannot list its registries (needs v0.5.13 or later)." : `Registries: could not be read: ${r.registries.message}`;
-  const reg = r.registries.value;
-  const here = (d: string): string => (root && d && (d === root || d.startsWith(`${root}/`) || root.startsWith(`${d}/`)) ? " (this window)" : "");
-  const parts = reg.registries.map((x) => `${x.dir ?? short(x.id)}${x.dir ? here(x.dir) : ""}`);
-  const problems = reg.roots.filter((x) => x.problem).map((x) => `${x.root}: could not be read: ${x.problem}`);
-  const rootsHere = reg.roots.map((x) => `${x.root}${here(x.root)}`);
-  return `Covers ${parts.length ? parts.join(", ") : rootsHere.length ? rootsHere.join(", ") : "no registry the index holds"}.${problems.length ? ` ${problems.join(". ")}.` : ""}${r.status.ok && r.status.value.building.length ? " The index is being built: counts may change." : ""}`;
-}
-
 /** The repository folder of a config path (<root>/.kton/cockpit.config.json). */
 const dirOfRepo = (p: string): string => p.replace(/\/\.kton\/[^/]+$/, "");
+
+/**
+ * The registries this view covers, named: the ones the index lists (this window's marked) and this window's own
+ * registry, which the cockpit answers from even when the index lists none (its folder is the config's). undefined: nothing
+ * can say (no config, no listing).
+ */
+export function coveredRegistries(r: ArchRead): string[] | undefined {
+  const root = sec(r.config) ? dirOfRepo(sec(r.config)?.path ?? "") : "";
+  const here = (d: string): boolean => !!root && !!d && (d === root || d.startsWith(`${root}/`) || root.startsWith(`${d}/`));
+  const listed = r.registries.ok ? r.registries.value.registries.map((x) => (x.dir ? `${x.dir}${here(x.dir) ? " (this window)" : ""}` : short(x.id))) : [];
+  const roots = r.registries.ok && listed.length === 0 ? r.registries.value.roots.map((x) => `${x.root}${here(x.root) ? " (this window)" : ""}`) : [];
+  const names = [...listed, ...roots];
+  const own = root ? [`${root.split("/").pop() || root} (this window)`] : [];
+  if (root && !names.some((n) => n.endsWith(" (this window)"))) names.unshift(...own);
+  return !root && !r.registries.ok ? undefined : names;
+}
+
+/** The coverage notice: the registries this window reads, this window's own marked, a failure named (spec §1, §8). */
+function coverage(r: ArchRead): string {
+  const names = coveredRegistries(r) ?? [];
+  const tail = (): string => {
+    const problems = r.registries.ok ? r.registries.value.roots.filter((x) => x.problem).map((x) => `${x.root}: could not be read: ${x.problem}`) : [];
+    return `${problems.length ? ` ${problems.join(". ")}.` : ""}${r.status.ok && r.status.value.building.length ? " The index is being built: counts may change." : ""}`;
+  };
+  if (!r.registries.ok) {
+    const why = /\busage:/i.test(r.registries.message) ? "this cockpit cannot list its registries (needs v0.5.13 or later)" : `could not be read: ${r.registries.message}`;
+    return `${names.length ? `Covers ${names.join(", ")}. ` : ""}Registries: ${why}.`;
+  }
+  return `Covers ${names.length ? names.join(", ") : "no registry"}.${tail()}`;
+}
 
 export interface ArchOptions {
   readonly loaded: Loaded;
@@ -190,7 +216,7 @@ export function archComposition(o: ArchOptions): ArchBuilt {
   const tables = {} as Record<ArchTable, ArchTableData>;
 
   const hhmm = `${String(o.at.getHours()).padStart(2, "0")}:${String(o.at.getMinutes()).padStart(2, "0")}`;
-  const nReg = r.registries.ok ? r.registries.value.registries.length : undefined;
+  const nReg = coveredRegistries(r)?.length;
   const { table: scopes, notInScope } = scopeRows(r, inv);
   const scopeCount = scopes.rows.length - (notInScope ? 1 : 0);
   const total = sec(r.total);
@@ -218,14 +244,14 @@ export function archComposition(o: ArchOptions): ArchBuilt {
     rows: inv.queries.map((q) => ({ query: q.name, package: q.package ?? "", params: q.parameters.join(", "), usedBy: String(q.usedBy.length), uses: q.usedBy.map(site).join("\n"), target: `${ARCH_TARGET}query/${q.package ?? ""}/${q.name}` })),
   };
   tables.installed = {
-    vars: ["package", "version", "state", "contents", "installed", "id", "members", "capabilities", "refused", "uses", "usedBy", "source", "requires", "target"],
+    vars: ["package", "version", "registry", "state", "contents", "installed", "id", "members", "capabilities", "refused", "uses", "usedBy", "source", "requires", "target"],
     rows: inv.packages.map((p) => ({
-      package: p.name, version: p.version, state: p.state === "refused" ? `refused ${p.refused.length}` : p.state,
+      package: p.name, version: p.version, registry: registryOf(r, p.name, p.state === "admitted"), state: p.state === "refused" ? `refused ${p.refused.length}` : p.state,
       contents: p.counts ? `${plural(p.counts.compositions, "composition")} · ${plural(p.counts.blocks, "block")} · ${plural(p.counts.templates, "template")} · ${plural(p.counts.queries, "query", "queries")}` : "",
       installed: p.dir, id: p.id ? short(p.id) : "", members: p.members ? Object.entries(p.members).map(([k, n]) => `${k} ${n}`).join(", ") : "", capabilities: p.capabilities.join(", "),
       refused: p.refused.map((x) => `${x.file || "package"}: ${x.code}: ${x.reason}`).join("\n"), uses: p.uses.join(", "), usedBy: p.usedBy.join(", "),
       source: p.state !== "admitted" ? "" : p.source ? [p.source.repo, short(p.source.commit), p.source.path, p.source.dirty ? "dirty" : ""].filter(Boolean).join(" · ") : "unknown",
-      requires: p.requires ? p.requires.map((q) => `${q.package}${q.at ? ` at ${q.at}` : ""}${q.why ? `: ${q.why}` : ""}`).join("\n") : "", target: `${ARCH_TARGET}package/${p.name}`,
+      requires: p.requires ? p.requires.map((q) => `${q.package}${q.at ? ` at ${q.at}` : ""}${q.why ? `: ${q.why}` : ""}`).join("\n") : "", target: p.state === "admitted" ? `${ARCH_TARGET}package/${p.name}` : "",
     })),
   };
   tables.scopes = scopes;
@@ -247,23 +273,23 @@ export function archComposition(o: ArchOptions): ArchBuilt {
   if (wiring.length > MAX_WIRING) wiringBlocks.push(notice("wiring-more", `${wiring.length - MAX_WIRING} more compositions have wiring: see each one's details in the table.`));
   const compositionsPart = part("compositions", `Compositions · ${tables.compositions.rows.length}`, [
     blocksOf("compositions", "compositions", { title: "Compositions", cols: ["composition", "kind", "package", "parts"], line2: ["uses|Uses", "subject|Subject", "layout|Layout"], details: ["params|Params", "vars|Vars", "wiring|Wiring", "hash|Member hash", "openedFrom|Opened from", "usedIn|Used in"], openAct: "target", emptyText: "No admitted package declares a composition yet. Packages with ui/compositions/*.json appear here after install and admission." }),
-    blocksOf("blocks", "blocks", { title: "Blocks", cols: ["block", "package", "viewer", "usedBy"], line2: ["requires|Requires", "optional|Optional"], details: ["options|Options", "emits|Emits", "accepts|Accepts", "pin|Viewer pin", "uses|Used by"], openAct: "target", emptyText: "No admitted package declares a block yet." }),
+    blocksOf("blocks", "blocks", { title: "Blocks", cols: ["block", "package", "viewer", "usedBy"], labels: ["usedBy|used by"], line2: ["requires|Requires", "optional|Optional"], details: ["options|Options", "emits|Emits", "accepts|Accepts", "pin|Viewer pin", "uses|Used by"], openAct: "target", emptyText: "No admitted package declares a block yet." }),
     ...wiringBlocks,
   ]);
   const templatesPart = part("templates", `Templates · ${tables.templates.rows.length}`, [
     ...[failed("templates-claims", "Claim counts of the templates", r.templates)].filter((x): x is object => !!x),
     blocksOf("templates", "templates", { title: "Templates", cols: ["template", "package", "predicate", "claims"], line2: ["required|Required fields", "actLine|Signed by act"], details: ["fields|Fields", "revision|Revision", "controls|Controls that say it", "acts|Acts that sign it", "signers|Signed or verified by", "scopes|Written into scopes", "declared|Declared"], numeric: ["claims"], openAct: "target", emptyText: "The cockpit lists no template here. Templates of admitted packages appear after admission." }),
-    blocksOf("queries", "queries", { title: "Queries", cols: ["query", "package", "usedBy"], line2: ["params|Params"], details: ["uses|Used by"], numeric: ["usedBy"], openAct: "target", emptyText: "The cockpit lists no package query here." }),
+    blocksOf("queries", "queries", { title: "Queries", cols: ["query", "package", "usedBy"], labels: ["usedBy|used by"], line2: ["params|Params"], details: ["uses|Used by"], numeric: ["usedBy"], openAct: "target", emptyText: "The cockpit lists no package query here." }),
   ]);
   const packagesPart = part("installed", `Packages · ${tables.installed.rows.length}`, [
-    blocksOf("installed", "installed", { title: "Packages", cols: ["package", "version", "state"], line2: ["contents|Contents"], details: ["installed|Installed at", "id|Package id", "members|Members", "capabilities|Capabilities its blocks need", "refused|Refused", "uses|Uses", "usedBy|Used by", "source|Source", "requires|Declared requires"], openAct: "target", emptyText: "No package is installed here. Packages appear after `cockpit install`." }),
+    blocksOf("installed", "installed", { title: "Packages", cols: ["package", "version", "state"], line2: ["registry|In", "contents|Contents"], details: ["installed|Installed at", "id|Package id", "members|Members", "capabilities|Capabilities its blocks need", "refused|Refused", "uses|Uses", "usedBy|Used by", "source|Source", "requires|Declared requires"], openAct: "target", emptyText: "No package is installed here. Packages appear after `cockpit install`." }),
     ...[packageGraph(inv)].flatMap((d) => (d ? ((diagrams["package-graph"] = d), [diagramBlock("package-graph", d, "Packages and the references between them: solid = declared requires, dashed = a composition names another package")]) : [])),
   ]);
   const dataBlocks: unknown[] = [];
   const cfgFail = failed("scopes-config", "The configured scopes", r.config);
   const scopeFail = failed("scopes-claims", "Claims per scope", r.scopes);
   for (const f of [cfgFail, scopeFail, failed("scopes-total", "The claim total", r.total), failed("scopes-owners", "Scope owners", r.owners)]) if (f) dataBlocks.push(f);
-  dataBlocks.push(blocksOf("scopes", "scopes", { title: "Scopes", cols: ["scope", "owner", "claims", "last"], line2: ["templates|Templates written here"], details: ["allTemplates|All templates", "seed|Seed"], numeric: ["claims"], openAct: "target", emptyText: "The cockpit holds no scope here. Scopes declared in the configuration and scopes claims name appear here." }));
+  dataBlocks.push(blocksOf("scopes", "scopes", { title: "Scopes", cols: ["scope", "owner", "claims", "last"], details: ["allTemplates|Templates written here", "seed|Seed"], numeric: ["claims"], openAct: "target", emptyText: "The cockpit holds no scope here. Scopes declared in the configuration and scopes claims name appear here." }));
   const fedFail = failed("federations-read", "Federated sources", r.federation);
   if (fedFail) dataBlocks.push(fedFail);
   dataBlocks.push(blocksOf("federations", "federations", { title: "Federations", cols: ["source", "kind", "claims", "lastPull"], emptyText: "No federated sources in this registry. Read-only sources added with `cockpit federation add` appear here." }));
@@ -330,7 +356,7 @@ export interface ScopeOptions {
 export function scopeComposition(o: ScopeOptions): ScopeBuilt {
   const query = `arch-claims-${o.hex.slice(0, 16)}`;
   const table = o.claims.ok ? o.claims.value : { vars: ["date"], rows: [] as ClaimRow[], capped: false };
-  const chain = !o.seal.ok ? notice("chain", `The chain state could not be read: ${o.seal.message}`, "warning") : o.seal.value ? notice("chain", chainText(o.seal.value, o.names), o.seal.value.complete ? "info" : "warning") : notice("chain", "The cockpit gave no chain state for this scope.", "info");
+  const chain = !o.seal.ok ? notice("chain", `The chain state could not be read: ${o.seal.message}`, "warning") : o.seal.value ? ((c) => notice("chain", c.text, o.seal.ok && o.seal.value?.complete ? "info" : "warning", c.more ? { more: c.more } : {}))(chainNotice(o.seal.value, o.names)) : notice("chain", "The cockpit gave no chain state for this scope.", "info");
   const capNote = o.claims.ok && o.claims.value.capped ? [notice("capped", `Only the newest ${CLAIMS_READ} claims are read; older claims of this scope are not listed.`, "info")] : [];
   const list = !o.claims.ok
     ? [notice("claims-read", `The claims of this scope could not be read: ${o.claims.message}`, "warning")]
@@ -341,7 +367,6 @@ export function scopeComposition(o: ScopeOptions): ScopeBuilt {
           use: { package: BUILTIN, block: "rows" },
           query: { package: BUILTIN, query },
           options: {
-            title: "Claims",
             cols: ["date", "template", "signer", "about"],
             line2: ["claim|Claim", "replaces|replaces", "replacedBy|replaced by"],
             details: ["fields|Fields"],

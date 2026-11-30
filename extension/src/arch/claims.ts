@@ -10,7 +10,7 @@ import { isTemplate, keyIdOf } from "./queries.js";
 export const SCOPE_CLAIMS = String.raw`# The claims of one scope, newest first (the scope is bound as SCOPE).
 PREFIX nk: <https://kton.dev/v/>
 PREFIX dct: <http://purl.org/dc/terms/>
-SELECT ?c ?t ?when (GROUP_CONCAT(DISTINCT ?s; separator=" ") AS ?signers) (GROUP_CONCAT(DISTINCT ?a; separator=" ") AS ?about) (GROUP_CONCAT(DISTINCT ?r; separator=" ") AS ?replaces) (GROUP_CONCAT(DISTINCT ?b; separator=" ") AS ?replacedBy)
+SELECT ?c ?t ?when (GROUP_CONCAT(DISTINCT STR(?s); separator=" ") AS ?signers) (GROUP_CONCAT(DISTINCT STR(?a); separator=" ") AS ?about) (GROUP_CONCAT(DISTINCT STR(?r); separator=" ") AS ?replaces) (GROUP_CONCAT(DISTINCT STR(?b); separator=" ") AS ?replacedBy)
 WHERE { ?c a nk:Claim ; nk:scope ?SCOPE . OPTIONAL { ?c nk:template ?t } OPTIONAL { ?c dct:created ?when } OPTIONAL { ?c nk:signer ?s } OPTIONAL { ?c nk:about ?a } OPTIONAL { ?c nk:replaces ?r } OPTIONAL { ?c nk:replacedBy ?b } }
 GROUP BY ?c ?t ?when ORDER BY DESC(?when) LIMIT 501`;
 
@@ -59,14 +59,18 @@ export function sealOf(a: AskResult): ScopeSeal | undefined {
 
 const plural = (n: number, one: string, many = `${one}s`): string => `${n} ${n === 1 ? one : many}`;
 const short = (id: string): string => id.replace(/^sha256:/, "").slice(0, 8);
-const nameOf = (names: Readonly<Record<string, string>>, keyId: string): string => names[keyId] ?? (keyId.length > 8 ? short(keyId) : keyId);
+/** A key's name as the cockpit gives it ("name (tier)") without its tier, which the views say where it matters; a key without a name is its 8 hex, a word like "(unverified)" as given. */
+export const plainName = (name: string): string => name.replace(/ \([a-z-]+\)$/, "");
+export const nameOf = (names: Readonly<Record<string, string>>, keyId: string): string => (names[keyId] !== undefined ? plainName(names[keyId] as string) : /^[0-9a-f]{9,}$/.test(keyId) ? short(keyId) : keyId);
 
-/** The chain state as one sentence (SPEC §9.6): complete or not and why, claims, heads, who wrote, what it cannot see. */
-export function chainText(seal: ScopeSeal, names: Readonly<Record<string, string>>): string {
+/** The chain state (SPEC §9.6): the answer in one line (whole or not, claims, heads), the rest (who wrote, what it cannot see) for a disclosure. */
+export function chainNotice(seal: ScopeSeal, names: Readonly<Record<string, string>>): { readonly text: string; readonly more: string } {
   const heads = seal.heads > 1 ? `${seal.heads} heads (a branch: no head seals the whole)` : plural(seal.heads, "head");
-  const state = seal.complete ? "the chain reaches its seed without a gap" : `not whole${seal.gaps ? `: ${plural(seal.gaps, "gap")}` : ""}${seal.reason ? ` (${seal.reason})` : ""}`;
-  const who = seal.writers.length ? ` Written by ${seal.writers.map((w) => `${nameOf(names, w.keyid)}${w.tier ? ` (${w.tier})` : ""} ×${w.claims}`).join(", ")}.` : "";
-  return `Chain: ${state} · ${plural(seal.chainLength, "claim")} · ${heads}.${who}${seal.limit ? ` ${seal.limit}` : ""}`;
+  const text = seal.complete
+    ? `Chain complete to the seed: ${plural(seal.chainLength, "claim")}, ${heads}, no gap.`
+    : `Chain not whole${seal.gaps ? `, ${plural(seal.gaps, "gap")}` : ""}${seal.reason ? ` (${seal.reason})` : ""}: ${plural(seal.chainLength, "claim")}, ${heads}.`;
+  const who = seal.writers.length ? `Written by ${seal.writers.map((w) => `${nameOf(names, w.keyid)}${w.tier ? ` (${w.tier})` : ""} ×${w.claims}`).join(", ")}.` : "";
+  return { text, more: [who, seal.limit].filter(Boolean).join(" ") };
 }
 
 /** A dateTime as the reader's local `YYYY-MM-DD HH:MM`; a value that is not a date is shown as given, none as "-". */
@@ -76,6 +80,15 @@ export function localMinutes(v: string | undefined): string {
   if (Number.isNaN(d.getTime())) return v;
   const p = (n: number): string => String(n).padStart(2, "0");
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
+/** The date a row shows: `30.11. 12:32` in the reader's current year, `30.11.2025 12:32` before (the full minute is in its tooltip). */
+export function shortMinutes(v: string | undefined, now: Date = new Date()): string {
+  if (!v) return "-";
+  const d = new Date(v);
+  if (Number.isNaN(d.getTime())) return v;
+  const p = (n: number): string => String(n).padStart(2, "0");
+  return `${p(d.getDate())}.${p(d.getMonth() + 1)}.${d.getFullYear() === now.getFullYear() ? "" : d.getFullYear()} ${p(d.getHours())}:${p(d.getMinutes())}`;
 }
 
 const MAX_FIELD = 300;
@@ -124,7 +137,8 @@ export function scopeClaims(claims: AskResult, fields: AskResult | undefined, o:
     const own = byClaim.get(r["c"] as string) ?? [];
     json.set(hex, `${JSON.stringify({ id, scope: o.scope, template: r["t"] ?? null, created: r["when"] ?? null, signers: list(r["signers"]).map(keyIdOf), about: list(r["about"]).map(idOf), replaces, replacedBy, fields: Object.fromEntries(own) }, null, 2)}\n`);
     const row: ClaimRow = {
-      date: localMinutes(r["when"]),
+      date: shortMinutes(r["when"]),
+      dateTip: localMinutes(r["when"]),
       template,
       signer: firstPlus(signerNames),
       signerTip: signerNames.length ? `signed or verified by ${signerNames.join(", ")}` : "",
@@ -138,5 +152,5 @@ export function scopeClaims(claims: AskResult, fields: AskResult | undefined, o:
     };
     return row;
   });
-  return { vars: ["date", "template", "signer", "signerTip", "about", "aboutTip", "claim", "replaces", "replacedBy", "fields", "target"], rows, json, capped };
+  return { vars: ["date", "dateTip", "template", "signer", "signerTip", "about", "aboutTip", "claim", "replaces", "replacedBy", "fields", "target"], rows, json, capped };
 }

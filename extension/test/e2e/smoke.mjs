@@ -1721,6 +1721,19 @@ if (selected("A")) {
     }
   });
 
+  await step("A", 1.5, "the head counts this window's own registry, and Templates agrees with what Packages lists", async () => {
+    const f = await archFrame();
+    const lede = ((await f.locator(".wb-lede").first().textContent()) ?? "").trim();
+    check(/from [1-9]\d* registr/.test(lede), "the head counts the window's registry", "from 1 registry …", lede);
+    const cover = ((await f.locator('[data-area-notice][data-tone="info"]').first().textContent()) ?? "").trim();
+    check(/\(this window\)/.test(cover), "the coverage names it", "Covers … (this window)", cover);
+    const inst = await tab(f, "installed");
+    const contents = (await inst.locator('tbody tr[data-row]').allTextContents()).join(" ");
+    const declared = [...contents.matchAll(/(\d+) templates?/g)].reduce((a, m) => a + Number(m[1]), 0);
+    const tpl = await tab(f, "templates");
+    check(declared === 0 || (await countOf(tpl)) >= 1, "Templates lists templates when admitted packages declare some", "at least 1", await countOf(tpl));
+  });
+
   await step("A", 2, "the claims tile equals the registry's count of claims", async () => {
     const f = await archFrame();
     const rows = await sparql("SELECT (COUNT(?c) AS ?n) WHERE { ?c a nk:Claim }");
@@ -1779,7 +1792,9 @@ if (selected("A")) {
       check(Number(await g.locator("table[data-area-table]").first().getAttribute("data-count")) === Math.min(n, 100), "100 claims after the step", Math.min(n, 100), await g.locator("table[data-area-table]").first().getAttribute("data-count"));
     }
     const chain = ((await g.locator('[data-area-notice][data-tone="info"], [data-area-notice][data-tone="warning"]').first().textContent()) ?? "").trim();
-    check(/^Chain: /.test(chain), "the chain state is said from the seal's fields", "Chain: …", chain.slice(0, 120));
+    check(/^Chain (complete|not whole)/.test(chain), "the chain state is said from the seal's fields, the answer first", "Chain complete … / Chain not whole …", chain.slice(0, 120));
+    const signers = await g.locator('table[data-area-table] tbody tr[data-row] td[data-col="signer"]').allTextContents();
+    check(signers.length > 0 && signers.every((x) => x.trim() !== ""), "every listed claim names its signer", "a name on each row", signers.slice(0, 3));
     await shot("a-scope-claims");
     await g.locator('button[data-row-open="0"]').first().click();
     await editorShows(/"fields"/);

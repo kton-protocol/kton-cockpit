@@ -210,6 +210,8 @@ html { scroll-padding-top: calc(var(--wb-top-h, 0px) + 8px); }
 .wb-design section.kton-part { margin: 0; min-width: 0; scroll-margin-top: calc(var(--wb-top-h, 0px) + 8px); }
 .wb-design section.kton-part[data-level="1"] { padding: 22px 0 6px; border-top: 1px solid var(--wb-hairline); margin-top: 18px; }
 .wb-design section.kton-part[data-level="1"].wb-group { padding: 0; }
+/* the part that holds the view's head is the top of the page: no rule and no band above the eyebrow */
+.wb-design section.kton-part[data-level="1"]:has(.wb-head) { border-top: 0; margin-top: 0; padding-top: 0; }
 .wb-design section.wb-group > :is(h1,h2,h3,h4,h5,h6):first-child { display: none; }
 .wb-design .kton-cell > section.kton-part { padding: 22px 0 6px; }
 .wb-design .kton-part .kton-part { margin-left: 0; }

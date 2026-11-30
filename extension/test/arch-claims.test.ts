@@ -1,7 +1,7 @@
 // The claims of one scope: newest first in the rows tiers, the chain state read as fields, the claim JSON an Open act shows.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { CLAIMS_READ, CLAIMS_STEP, SCOPE_CLAIMS, SCOPE_FIELDS, chainText, localMinutes, scopeClaims, scopeHex, sealOf } from "../src/arch/claims.js";
+import { CLAIMS_READ, CLAIMS_STEP, SCOPE_CLAIMS, SCOPE_FIELDS, chainNotice, localMinutes, shortMinutes, scopeClaims, scopeHex, sealOf } from "../src/arch/claims.js";
 import { scopeComposition } from "../src/arch/composition.js";
 import { archTargetOf } from "../src/arch/reveal.js";
 import type { AskResult } from "../src/transport/port.js";
@@ -23,8 +23,9 @@ test("claims: a row reads date, template, signer (first and +n, the tooltip says
   );
   assert.equal(r.rows.length, 2);
   const [a, b] = r.rows as Array<Record<string, string>>;
-  assert.equal(a?.["date"], localMinutes("2026-11-20T09:05:00Z"));
-  assert.match(a?.["date"] ?? "", /^2026-11-\d\d \d\d:\d\d$/);
+  assert.equal(a?.["dateTip"], localMinutes("2026-11-20T09:05:00Z"));
+  assert.match(a?.["dateTip"] ?? "", /^2026-11-\d\d \d\d:\d\d$/);
+  assert.equal(a?.["date"], shortMinutes("2026-11-20T09:05:00Z"), "a short date in the row, the full minute in the tooltip");
   assert.equal(a?.["template"], "describes");
   assert.equal(a?.["signer"], "Ada +2", "first name, then +n");
   assert.equal(a?.["signerTip"], "signed or verified by Ada, Bo, Cy");
@@ -72,13 +73,19 @@ test("claims: a scope is a label the view listed or 64 hex (with or without sha2
 test("claims: the seal is read as fields and said in one sentence: whole or not and why, claims, heads, writers, what it cannot see", () => {
   const seal = sealOf({ query: "scope", ref: "", raw: "RAW TEXT", seal: { complete: false, heads: ["h1", "h2"], chainLength: 7, gaps: 1, reason: "a predecessor is not held here", limit: "A withheld last claim cannot be seen.", seedTier: "peers", writers: [{ keyid: "aaaa1111", tier: "peers", claims: 5 }, { keyid: "dddd4444", claims: 2 }] } } as unknown as AskResult);
   assert.ok(seal);
-  const t = chainText(seal, names);
-  assert.match(t, /^Chain: not whole: 1 gap \(a predecessor is not held here\) · 7 claims · 2 heads \(a branch: no head seals the whole\)\./);
-  assert.match(t, /Written by Ada \(peers\) ×5, dddd4444 ×2\./);
-  assert.match(t, /A withheld last claim cannot be seen\.$/);
-  assert.ok(!t.includes("RAW TEXT"), "never raw");
+  const n = chainNotice(seal, names);
+  assert.equal(n.text, "Chain not whole, 1 gap (a predecessor is not held here): 7 claims, 2 heads (a branch: no head seals the whole).", "the answer first, one line");
+  assert.equal(n.more, "Written by Ada (peers) ×5, dddd4444 ×2. A withheld last claim cannot be seen.");
+  assert.ok(!JSON.stringify(n).includes("RAW TEXT"), "never raw");
   assert.equal(sealOf({ query: "scope", ref: "", raw: "x" } as unknown as AskResult), undefined);
-  assert.match(chainText({ complete: true, heads: 1, chainLength: 1, gaps: 0, reason: "", limit: "", seedTier: "", writers: [] }, names), /^Chain: the chain reaches its seed without a gap · 1 claim · 1 head\.$/);
+  assert.equal(chainNotice({ complete: true, heads: 1, chainLength: 17, gaps: 0, reason: "", limit: "", seedTier: "", writers: [] }, names).text, "Chain complete to the seed: 17 claims, 1 head, no gap.");
+});
+
+test("claims: a name the cockpit gives with its tier is said once (no doubled tier), an unnamed key that is a word stays whole", () => {
+  const seal = sealOf({ query: "scope", ref: "", raw: "", seal: { complete: true, heads: ["h"], chainLength: 2, writers: [{ keyid: "aaaa1111", tier: "self", claims: 1 }, { keyid: "(unverified)", claims: 1 }] } } as unknown as AskResult);
+  assert.equal(chainNotice(seal as NonNullable<typeof seal>, { aaaa1111: "qa-one (self)" }).more, "Written by qa-one (self) ×1, (unverified) ×1.");
+  const r = scopeClaims(ans([{ c: node("a"), t: "t", signers: agent("aaaa1111") }]), undefined, { names: { aaaa1111: "qa-one (self)" }, templates: [], scope: "x" });
+  assert.equal((r.rows[0] as Record<string, string>)["signer"], "qa-one");
 });
 
 test("claims: the panel: a head, the chain state, the claims in the tiers with an Open act and 50 at a time, the empty text as given", () => {
@@ -89,6 +96,7 @@ test("claims: the panel: a head, the chain state, the claims in the tiers with a
   assert.equal(parts[1]?.heading, "Claims · 0");
   const rows = parts[1]?.blocks.find((x) => x.id === "claims")?.options ?? {};
   assert.deepEqual(rows["cols"], ["date", "template", "signer", "about"]);
+  assert.equal(rows["title"], undefined, "one Claims heading: the part's");
   assert.deepEqual(rows["line2"], ["claim|Claim", "replaces|replaces", "replacedBy|replaced by"]);
   assert.deepEqual(rows["details"], ["fields|Fields"]);
   assert.equal(rows["openAct"], "target");
@@ -106,4 +114,11 @@ test("claims: open targets: a claim is 64 hex, anything else is refused with the
   assert.deepEqual(archTargetOf({ uri: `arch:claim/${H("a")}` }), { kind: "claim", name: H("a") });
   assert.match(String(archTargetOf({ uri: "arch:claim/../x" })), /not a claim id/);
   assert.match(String(archTargetOf({ uri: "arch:claim/abc" })), /not a claim id/);
+});
+
+test("claims: signers, subjects and replace links are IRIs, and GROUP_CONCAT over an IRI is an error (the cell is unbound): each goes through STR", () => {
+  const concats = [...SCOPE_CLAIMS.matchAll(/GROUP_CONCAT\(([^;]*);/g)].map((m) => m[1]);
+  assert.deepEqual(concats, ["DISTINCT STR(?s)", "DISTINCT STR(?a)", "DISTINCT STR(?r)", "DISTINCT STR(?b)"]);
+  assert.match(SCOPE_CLAIMS, /nk:signer \?s/);
+  assert.match(SCOPE_CLAIMS, /nk:about \?a/);
 });

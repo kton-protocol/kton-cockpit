@@ -124,3 +124,19 @@ test("inventory: the wiring tree stops at the manifest's depth and says so", () 
   assert.equal(n, MAX_DEPTH);
   assert.equal(main?.truncated, true);
 });
+
+test("inventory: what an admitted package declares is listed even when the cockpit lists none, so the tab, the head and a package's contents count the same", () => {
+  const inv = deriveInventory({ ...fixture(), templates: [], queries: [] });
+  assert.deepEqual(inv.templates.map((t) => [t.name, t.package, t.listed]), [["note", "alpha", false]]);
+  assert.deepEqual(inv.queries.map((q) => [q.name, q.package, q.listed]), [["items", "alpha", false]]);
+  assert.equal(inv.tiles.templates, 1);
+  const alpha = inv.packages.find((p) => p.name === "alpha");
+  assert.deepEqual([alpha?.counts?.templates, alpha?.counts?.queries], [inv.templates.length, inv.queries.length]);
+  // a template or query the cockpit lists is not listed twice
+  const both = deriveInventory(fixture());
+  assert.equal(both.templates.filter((t) => t.name === "note").length, 1);
+  assert.equal(both.templates.find((t) => t.name === "note")?.listed, true);
+  assert.equal(both.queries.filter((q) => q.name === "items").length, 1);
+  // nothing of a package that is not admitted
+  assert.ok(![...inv.templates, ...inv.queries].some((x) => x.package === "gamma" || x.package === "hostile"));
+});

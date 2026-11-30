@@ -121,9 +121,22 @@ test("arch: the coverage notice names the registries the cockpit lists, this win
   assert.match(text, /\/broken: could not be read: cannot read/);
   assert.match(cov({ registries: { ok: false, message: "no index" } }), /Registries: could not be read: no index/);
   const old = cov({ registries: { ok: false, message: "cockpit: usage: cockpit index status [--json]|start|stop|rebuild" } });
-  assert.equal(old, "Registries: this cockpit cannot list its registries (needs v0.5.13 or later).");
+  assert.equal(old, "Covers repo (this window). Registries: this cockpit cannot list its registries (needs v0.5.13 or later).");
   assert.ok(!/usage/i.test(old));
   assert.match(cov({ status: ok({ kind: "x", warnings: [], building: [{ phase: "writing the view" }] }) }), /being built/);
+});
+
+test("arch: the window's own registry is counted and named even when the index lists none; nothing is said of registries the index does not hold", () => {
+  const b = archComposition(opts({ registries: ok({ kind: "oxigraph", answering: true, registries: [], roots: [] }) }));
+  const blocks = (b.decl as unknown as Decl).parts[0]?.blocks ?? [];
+  const lede = (blocks[0] as { options: { lede: string } }).options.lede;
+  assert.equal(lede, "Read 09:05 from 1 registry in this window.");
+  assert.equal((blocks.find((x) => x["id"] === "coverage") as { options: { text: string } }).options.text, "Covers repo (this window).");
+  // no config and no listing: nothing can be named, and the head does not claim a number
+  const none = archComposition(opts({ config: { ok: false, message: "x" }, registries: ok({ kind: "oxigraph", answering: false, registries: [], roots: [] }) }));
+  const nb = (none.decl as unknown as Decl).parts[0]?.blocks ?? [];
+  assert.equal((nb.find((x) => x["id"] === "coverage") as { options: { text: string } }).options.text, "Covers no registry.");
+  assert.match((nb[0] as { options: { lede: string } }).options.lede, /from 0 registries/);
 });
 
 test("arch: head: eyebrow with the registry and the cockpit, the time read, the identity marked unverified", () => {
@@ -226,4 +239,30 @@ test("arch: each table uses the rows tiers (cols, line2, details), and each row 
   }
   for (const id of ["compositions", "blocks", "templates", "queries", "installed", "scopes"]) assert.equal(tables.find((x) => x.id === id)?.options["openAct"], "target", id);
   assert.equal(tables.find((x) => x.id === "federations")?.options["openAct"], undefined);
+});
+
+test("arch: Open is off on a package that is not admitted or refused; its state and refused files stay in the row's details; a package row names its registry", () => {
+  const b = archComposition(opts());
+  const by = (n: string) => b.tables.installed.rows.find((r) => r["package"] === n);
+  assert.equal(by("gamma")?.["target"], "", "no Open for a package that is not admitted");
+  assert.equal(by("hostile")?.["target"], "", "no Open for a refused one");
+  assert.match(String(by("hostile")?.["refused"]), /seal broken/);
+  assert.equal(by("alpha")?.["target"], "arch:package/alpha");
+  assert.equal(by("alpha")?.["registry"], "repo (this window)");
+  assert.equal(by("gamma")?.["registry"], "");
+  const d = b.decl as unknown as Decl;
+  const inst = d.parts[1]?.parts?.find((t) => t.id === "installed")?.blocks.find((x) => x["id"] === "installed") as { options: { line2: string[] } };
+  assert.deepEqual(inst.options.line2, ["registry|In", "contents|Contents"]);
+});
+
+test("arch: Templates and Queries agree with Packages when the cockpit lists none; a template it does not list says so in its details", () => {
+  const f = fixture();
+  const b = archComposition({ ...opts(), templates: [], queries: [] });
+  assert.equal(b.tables.templates.rows.length, 1);
+  assert.match(String(b.tables.templates.rows[0]?.["declared"]), /declared by its package; the cockpit does not list it/);
+  assert.equal(b.tables.head.rows[0]?.["templates"], "1");
+  assert.equal(b.tables.queries.rows.length, 1);
+  const alpha = b.tables.installed.rows.find((r) => r["package"] === "alpha");
+  assert.match(String(alpha?.["contents"]), /1 template · 1 query/);
+  void f;
 });

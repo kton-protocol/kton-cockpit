@@ -109,6 +109,8 @@ export interface TemplateRow {
   /** declared by the template (advisory): absent when it declares none */
   readonly signerRoles?: readonly string[];
   readonly scopes?: readonly string[];
+  /** the cockpit lists it (say/templates); false: an admitted package declares it, the cockpit does not list it */
+  readonly listed: boolean;
 }
 
 export interface QueryRow {
@@ -116,6 +118,8 @@ export interface QueryRow {
   readonly package?: string;
   readonly parameters: readonly string[];
   readonly usedBy: readonly UseSite[];
+  /** the cockpit lists it (ask/questions); false: an admitted package declares it, the cockpit does not list it */
+  readonly listed: boolean;
 }
 
 export interface PackageEdge {
@@ -353,7 +357,24 @@ export function deriveInventory(input: InventoryInput): Inventory {
   blocks.sort((a, b) => a.key.localeCompare(b.key));
 
   // ---- templates: the cockpit's listing, joined to controls and acts by the control's template name ----
-  const templates: TemplateRow[] = input.templates.map((t) => {
+  // plus the templates the admitted packages declare and the cockpit does not list, so the tab, the head and a package's
+  // contents count the same things
+  const declaredTemplates: TemplateInfo[] = pkgs.flatMap((p) =>
+    Object.entries(p.templates)
+      .filter(([n]) => !input.templates.some((t) => (t.package === p.name || t.package === undefined) && (t.name === n || t.name.endsWith(`/${n}`))))
+      .map(([n, { decl }]): TemplateInfo => {
+        const fields = isObj(decl["fields"]) ? decl["fields"] : {};
+        return {
+          name: typeof decl["name"] === "string" && decl["name"] ? decl["name"] : n,
+          package: p.name,
+          ...(typeof decl["target"] === "string" ? { target: decl["target"] } : {}),
+          ...(typeof decl["predicate"] === "string" ? { predicate: decl["predicate"] } : {}),
+          fields: Object.fromEntries(Object.entries(fields).filter(([, f]) => isObj(f)).map(([k, f]) => { const o = f as Record<string, unknown>; return [k, { type: typeof o["type"] === "string" ? o["type"] : "", ...(o["required"] === true ? { required: true } : {}), ...(Array.isArray(o["values"]) ? { values: strs(o["values"]) } : {}) }]; })),
+        };
+      }),
+  );
+  const listedNames = new Set(input.templates.map((t) => t));
+  const templates: TemplateRow[] = [...input.templates, ...declaredTemplates].map((t) => {
     const named = (c: Control): boolean => t.name === c.template || t.name === `${c.package}/${c.template}` || (t.package === c.package && t.name.endsWith(`/${c.template}`));
     const controls = [...loaded.controls.values()].filter(named);
     return {
@@ -368,17 +389,21 @@ export function deriveInventory(input: InventoryInput): Inventory {
       acts: controls.flatMap((c) => actSites.get(keyOf(c)) ?? []),
       ...(t.signerRoles ? { signerRoles: t.signerRoles } : {}),
       ...(t.scopes ? { scopes: t.scopes } : {}),
+      listed: listedNames.has(t),
     };
   });
   templates.sort((a, b) => a.name.localeCompare(b.name));
 
   // ---- queries: the cockpit's listing ("<package>/<name>" or a plain name with its package) ----
-  const queries: QueryRow[] = input.queries.map((q) => {
+  const queryRow = (q: QueryInfo, listed: boolean): QueryRow => {
     const slash = q.name.indexOf("/");
     const pkg = q.package ?? (slash < 0 ? undefined : q.name.slice(0, slash));
     const base = slash < 0 ? q.name : q.name.slice(slash + 1);
-    return { name: q.name, ...(pkg !== undefined ? { package: pkg } : {}), parameters: q.parameters, usedBy: pkg !== undefined ? sites.queries.get(`${pkg}/${base}`) ?? [] : [] };
-  });
+    return { name: q.name, ...(pkg !== undefined ? { package: pkg } : {}), parameters: q.parameters, usedBy: pkg !== undefined ? sites.queries.get(`${pkg}/${base}`) ?? [] : [], listed };
+  };
+  const listedQueries = input.queries.map((q) => queryRow(q, true));
+  const declaredQueries = pkgs.flatMap((p) => Object.keys(p.queries).filter((n) => !input.queries.some((q) => (q.package === p.name || q.name.startsWith(`${p.name}/`)) && (q.name === n || q.name.endsWith(`/${n}`)))).map((n) => queryRow({ name: n, parameters: [], package: p.name }, false)));
+  const queries: QueryRow[] = [...listedQueries, ...declaredQueries];
   queries.sort((a, b) => a.name.localeCompare(b.name));
 
   // ---- packages and the package graph ----
