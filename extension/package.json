@@ -143,6 +143,17 @@
           "default": true,
           "description": "When the window starts and exactly one decision is waiting that a package's review view applies to, open that review view."
         },
+        "kton.home.guardRules": {
+          "type": "string",
+          "enum": ["onOpen", "off", "always"],
+          "default": "onOpen",
+          "enumDescriptions": [
+            "The guard rules' finding queries run when the Guard rules node on Home is expanded, and again on a Refresh while it is open; never on the poll.",
+            "The guard rules' queries never run; the node says so.",
+            "The guard rules' queries run after every poll."
+          ],
+          "description": "When the guard rules' finding queries run. Each run asks the cockpit one query per rule, one after another, and stops at the first timeout; it never starts while a view's queries are waiting."
+        },
         "kton.poll.seconds": {
           "type": "number",
           "default": 30,

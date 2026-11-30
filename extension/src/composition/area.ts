@@ -94,11 +94,14 @@ export const SLOT_CMD = "ktonWorkbench.openSlot";
 export const ENTRY_CMD = "ktonWorkbench.openEntry";
 
 /** A guard rule's state on Home: its finding-source query run, or why it did not run. */
-export type RuleState = { readonly n: number } | { readonly why: string };
+export type RuleState = { readonly n: number } | { readonly why: string; /** the line shown instead of "not run" (a rule not checked, as against one that failed) */ readonly text?: string };
+/** When the guard rules' finding asks run (kton.home.guardRules): when the node is opened, never, or on every poll. */
+export type GuardMode = "onOpen" | "off" | "always";
+export const GUARD_MODES: readonly GuardMode[] = ["onOpen", "off", "always"];
 /** A guard rule's line on Home: passed (0 findings), findings (n), or not run (the detail goes in the tooltip). */
 export function ruleText(s: RuleState | undefined): string {
   if (!s) return "…";
-  if ("why" in s) return "not run";
+  if ("why" in s) return s.text ?? "not run";
   return s.n === 0 ? "passed (0 findings)" : `findings (${s.n})`;
 }
 /** A view's query may run this long in the cockpit (its default 30 s is shorter than a cold build of a federated index). */
@@ -144,6 +147,15 @@ export class PackagesArea {
   private readonly lines = new Map<string, { text: string; tooltip: string; stale: boolean }>();
   /** finding-source entries (guard rules): their state at the last poll, by entry key */
   private readonly rules = new Map<string, RuleState>();
+  /** kton.home.guardRules */
+  guardMode: GuardMode = "onOpen";
+  /** the window's asks in the gate (running or queued): the rules never start while a view's asks are pending */
+  askPending: () => number = () => 0;
+  /** the Guard rules node is expanded */
+  private rulesOpen = false;
+  /** a check was asked for (expand, refresh) and has not completed: a poll retries it */
+  private rulesWanted = false;
+  private rulesRun: Promise<void> | undefined;
 
   constructor(
     private readonly t: Transport,
@@ -200,6 +212,77 @@ export class PackagesArea {
       }
     }
     await this.tiles();
+  }
+
+  /** The Guard rules node was expanded: its finding asks run now (once per expand, never while views are asking). */
+  async expandRules(): Promise<void> {
+    this.rulesOpen = true;
+    if (this.guardMode === "off") return;
+    this.rulesWanted = true;
+    await this.rulesNow();
+  }
+  collapseRules(): void {
+    this.rulesOpen = false;
+  }
+  /**
+   * After a poll: "always" asks every time; "onOpen" only for an expanded node, on an explicit refresh or to retry a
+   * check that was deferred; "off" never. Not awaited by the poll (the asks may take minutes).
+   */
+  rulesDue(explicit: boolean): Promise<void> {
+    if (this.guardMode === "off") return Promise.resolve();
+    if (this.guardMode === "onOpen") {
+      if (!this.rulesOpen) return Promise.resolve();
+      if (explicit) this.rulesWanted = true;
+      if (!this.rulesWanted) return Promise.resolve();
+    }
+    return this.rulesNow();
+  }
+  /** the check in progress, if any (tests, the render after it) */
+  rulesIdle(): Promise<void> {
+    return this.rulesRun ?? Promise.resolve();
+  }
+  private rulesNow(): Promise<void> {
+    this.rulesRun ??= this.checkRules().finally(() => {
+      this.rulesRun = undefined;
+    });
+    return this.rulesRun;
+  }
+
+  /** The finding-source queries one after another: stops at the first timeout, and waits while views' asks are pending. */
+  private async checkRules(): Promise<void> {
+    const todo = (this.loaded?.entries ?? []).filter((e) => e.slot === "finding-source");
+    let stop: { why: string; text: string } | undefined;
+    let deferred = false;
+    for (const e of todo) {
+      const k = entryKey(e);
+      if (stop) {
+        this.rules.set(k, stop);
+        continue;
+      }
+      if (!e.query) {
+        this.rules.set(k, { why: "the entry names no query" });
+        continue;
+      }
+      if (this.askPending() > 0) {
+        deferred = true;
+        stop = { why: "not checked: the views' asks are running; checked again later", text: "not checked (views are asking)" };
+        this.rules.set(k, stop);
+        continue;
+      }
+      try {
+        const terms = Object.fromEntries(Object.entries(this.closedSet(e, undefined)).map(([k2, v]) => [k2, { type: "literal" as const, value: v }]));
+        const r = (await this.named(e.package, e.query, terms)) as { results?: { bindings?: unknown[] } };
+        const b = r.results?.bindings;
+        this.rules.set(k, Array.isArray(b) ? { n: b.length } : { why: "the answer has no rows (no data)" });
+      } catch (err) {
+        const m = (err as Error).message;
+        if (/timeout|timed out/i.test(m)) {
+          stop = { why: `${m}; the remaining rules were not asked`, text: "not checked (timed out)" };
+          this.rules.set(k, stop);
+        } else this.rules.set(k, { why: m });
+      }
+    }
+    this.rulesWanted = deferred;
   }
 
   /** Why an open panel no longer matches the loaded packages, or undefined. */
@@ -326,22 +409,6 @@ export class PackagesArea {
   private async tiles(): Promise<void> {
     this.numbers.clear();
     this.lines.clear();
-    this.rules.clear();
-    for (const e of this.loaded?.entries ?? []) {
-      if (e.slot !== "finding-source") continue;
-      if (!e.query) {
-        this.rules.set(entryKey(e), { why: "the entry names no query" });
-        continue;
-      }
-      try {
-        const terms = Object.fromEntries(Object.entries(this.closedSet(e, undefined)).map(([k, v]) => [k, { type: "literal" as const, value: v }]));
-        const r = (await this.named(e.package, e.query, terms)) as { results?: { bindings?: unknown[] } };
-        const b = r.results?.bindings;
-        this.rules.set(entryKey(e), Array.isArray(b) ? { n: b.length } : { why: "the answer has no rows (no data)" });
-      } catch (err) {
-        this.rules.set(entryKey(e), { why: (err as Error).message });
-      }
-    }
     for (const e of this.loaded?.entries ?? []) {
       if ((e.slot !== "home-tile" && e.slot !== "status-item") || !e.query) continue;
       try {
@@ -529,11 +596,13 @@ export class PackagesArea {
       ? [{
           id: "rules",
           label: "Guard rules",
-          description: String(findings.length),
+          description: this.guardMode === "off" ? `${findings.length} · off` : String(findings.length),
+          collapsed: true,
           children: findings.map((e) => {
             const s = this.rules.get(entryKey(e));
             const why = s && "why" in s ? `\nNot run: ${s.why}` : "";
-            return { id: `rule:${entryKey(e)}`, label: e.label, description: ruleText(s), tooltip: `${e.label}\n${e.package} · query ${e.query ?? "(none)"}${s && "n" in s ? `\n${s.n} finding(s) at the last poll` : ""}${why}` };
+            const unchecked = this.guardMode === "off" ? "not checked (kton.home.guardRules is off)" : "not checked (expand to check)";
+            return { id: `rule:${entryKey(e)}`, label: e.label, description: s ? ruleText(s) : unchecked, tooltip: `${e.label}\n${e.package} · query ${e.query ?? "(none)"}${s && "n" in s ? `\n${s.n} finding(s) at the last poll` : ""}${why}` };
           }),
         }]
       : [];

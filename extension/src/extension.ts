@@ -3,6 +3,7 @@
 // extension (its own `kton.` commands and `kton` view container) can run beside it.
 
 import { SupportWriter } from "./support/view-now.js";
+import { GUARD_MODES, type GuardMode } from "./composition/area.js";
 import { AskGate, gated } from "./transport/gate.js";
 import { indexStatusText } from "./ui/index-status.js";
 import * as vscode from "vscode";
@@ -96,7 +97,7 @@ class Tree implements vscode.TreeDataProvider<TreeNode> {
     return [...(n ? (n.children ?? []) : this.nodes)];
   }
   getTreeItem(n: TreeNode): vscode.TreeItem {
-    const it = new vscode.TreeItem(n.label, n.children && n.children.length ? vscode.TreeItemCollapsibleState.Expanded : vscode.TreeItemCollapsibleState.None);
+    const it = new vscode.TreeItem(n.label, n.children && n.children.length ? (n.collapsed ? vscode.TreeItemCollapsibleState.Collapsed : vscode.TreeItemCollapsibleState.Expanded) : vscode.TreeItemCollapsibleState.None);
     it.id = n.id;
     if (n.description !== undefined) it.description = n.description;
     if (n.tooltip !== undefined) it.tooltip = n.tooltip;
@@ -518,6 +519,8 @@ async function build(host: VsHost): Promise<void> {
     pollSeconds: Math.max(1, cfg.get<number>("poll.seconds") ?? 30),
     idle: idlePolicy(cfg.get<number>("poll.idleAfterMinutes") ?? 5, cfg.get<number>("poll.pauseAfterMinutes") ?? 30),
     // once per window: a rebuild after a changed setting does not open it again
+    guardRules: guardRulesSetting(cfg.get<string>("home.guardRules")),
+    askPending: () => gate.pending,
     openOnStart: firstBuild && (cfg.get<boolean>("home.openOnStart") ?? true),
     cockpitLabel: executable.split(/[\\/]/).pop() ?? executable,
     surfaces,
@@ -528,6 +531,9 @@ async function build(host: VsHost): Promise<void> {
   await wb.start(host.openPanels());
   // the idle backoff: a window without the focus slows its polls, then stops them (a tab left open polls for nobody)
   wb.setFocused(vscode.window.state.focused);
+}
+function guardRulesSetting(v: string | undefined): GuardMode {
+  return GUARD_MODES.find((m) => m === v) ?? "onOpen";
 }
 /** the window's first workbench (kton.home.openOnStart applies to it only) */
 let firstBuild = true;
@@ -548,7 +554,13 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
     host.out.appendLine(`the Mermaid frame is not served: ${(e as Error).message}`);
   }
   ctx.subscriptions.push(
-    vscode.window.registerTreeDataProvider("ktonWorkbench.home", host.trees.home),
+    // the Guard rules node asks its rules when it is expanded (kton.home.guardRules)
+    (() => {
+      const v = vscode.window.createTreeView("ktonWorkbench.home", { treeDataProvider: host.trees.home });
+      v.onDidExpandElement((e) => void wb?.nodeToggled(e.element.id, true));
+      v.onDidCollapseElement((e) => void wb?.nodeToggled(e.element.id, false));
+      return v;
+    })(),
     // evidence on demand: files as they were at a commit, from the local mirrors, read-only (no worktree)
     vscode.workspace.registerTextDocumentContentProvider(SRC_SCHEME, {
       provideTextDocumentContent: async (uri) => {

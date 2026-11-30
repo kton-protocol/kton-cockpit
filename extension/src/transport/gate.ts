@@ -78,6 +78,10 @@ export class AskGate {
   get isCold(): boolean {
     return this.cold;
   }
+  /** the asks running or waiting now (a guard rule's asks start only when none is) */
+  get pending(): number {
+    return this.inFlight + this.waiting.length;
+  }
   get queued(): number {
     return this.waiting.length;
   }

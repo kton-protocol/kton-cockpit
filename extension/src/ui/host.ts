@@ -11,6 +11,8 @@ export interface TreeNode {
   readonly command?: { readonly id: string; readonly args: readonly unknown[] };
   /** Shown but not usable (e.g. a later fold-in); the tooltip says why. */
   readonly disabled?: boolean;
+  /** Starts folded (a node whose opening does work); the others with children start open. */
+  readonly collapsed?: boolean;
 }
 
 export type StatusId = "identity" | "mode" | "poll" | "decisions" | "surface" | "slots" | "index";

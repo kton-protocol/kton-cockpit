@@ -1375,6 +1375,8 @@ if (seed.w?.proposal && selected("W")) {
     await views();
     const home = (await page.locator(".monaco-list-row").allTextContents()).join("\n");
     check(/Guard rules/.test(home), "the guard rules are listed on Home", "Guard rules", home.slice(0, 300));
+    // the rules' queries run when the node is expanded (kton.home.guardRules, default onOpen), never on the poll
+    await row("Guard rules").click();
     await row("Failed unit has an artifact").getByText("findings (1)").waitFor({ timeout: 60000 });
     await row("Item stamp names a source").getByText("passed (0 findings)").waitFor({ timeout: 60000 });
     check(!/not rendered/.test((await page.locator(".monaco-list-row").allTextContents()).join("\n")), "no rule is cut off as 'not rendered'");

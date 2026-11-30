@@ -72,6 +72,10 @@ export interface WorkbenchConfig {
   readonly builtinPackage?: MirrorPackage;
   /** A locked registry (S7.4): how often and how far apart a `say` is retried. */
   readonly lockRetry: { readonly attempts: number; readonly delayMs: number };
+  /** kton.home.guardRules: when the guard rules' finding asks run (default onOpen) */
+  readonly guardRules?: import("../composition/area.js").GuardMode;
+  /** the window's asks running or queued (the gate), so the guard rules never start behind a view's asks */
+  readonly askPending?: () => number;
   /** kton.home.openOnStart: after the first good poll, open the review view of the one waiting decision that has one */
   readonly openOnStart?: boolean;
   /**
@@ -199,6 +203,8 @@ export class Workbench {
       },
       identityName: () => this.identity.hintName,
     }, cfg.vendoredViewers, cfg.builtinPackage);
+    if (cfg.guardRules) this.packages.guardMode = cfg.guardRules;
+    if (cfg.askPending) this.packages.askPending = cfg.askPending;
     this.surface = cfg.surfaces.some((s) => s.name === cfg.initialSurface) ? (cfg.initialSurface as string) : ALL;
   }
 
@@ -305,10 +311,26 @@ export class Workbench {
   /** One poll: templates, proposals, decision claims, messages, answers and lanes; then the views. */
   /** The user's Refresh: the poll job now, through the scheduler, so it never runs beside a poll. */
   refreshNow(): Promise<void> {
+    this.manual = true;
     return this.scheduler.runNow("inbox");
   }
 
+  /** The Guard rules node of Home was expanded or folded: expanding asks its rules (once, in the background of the poll). */
+  async nodeToggled(id: string, expanded: boolean): Promise<void> {
+    if (id !== "rules") return;
+    if (!expanded) return this.packages.collapseRules();
+    const run = this.packages.expandRules();
+    this.render();
+    await run;
+    this.render();
+  }
+
+  /** the user asked for this poll (Refresh): an expanded Guard rules node is checked again */
+  private manual = false;
+
   async refresh(): Promise<void> {
+    const explicit = this.manual;
+    this.manual = false;
     try {
       // one poll's cockpit calls run side by side: the listing, the queries and the packages (ui list, which never
       // throws: its errors are shown in the Packages node), so a poll takes as long as its slowest call
@@ -326,6 +348,8 @@ export class Workbench {
       const relay = (r: Row) => relayed(r, this.cfg.relayKeys ?? []);
       Object.assign(this, { templates: tpl.value, proposals: proposals.map(relay), decides, messages: messages.map(relay), answers, lanes });
       await packages;
+      // the guard rules' asks can take minutes: after the poll, in the background, and the views drawn again after them
+      void this.packages.rulesDue(explicit).then(() => this.render(), () => undefined);
       const st = this.packages.statusText();
       if (st) this.host.setStatus("slots", st, this.packages.statusTooltip());
     } catch (e) {
