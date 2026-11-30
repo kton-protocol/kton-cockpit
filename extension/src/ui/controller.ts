@@ -816,11 +816,12 @@ export class Workbench {
         return fail(`Unknown whether signed: ${describe(e)}. Check the registry before signing again.`);
       }
     }
-    await this.pollAfterOwnWrite();
-    return "signed";
     } finally {
+      // released when the say is over: the poll after it (which can take long) must not hold the next signature
       if (viaDialog) this.signBusy = false;
     }
+    await this.pollAfterOwnWrite();
+    return "signed";
   }
 
   /**
@@ -926,6 +927,8 @@ export class Workbench {
       return { result: "failed", signed: [], why: text };
     }
     this.signBusy = true;
+    let signed: { index: number; id: string; fields: Readonly<Record<string, string>> }[] = [];
+    let outcome: BatchOutcome;
     try {
     const consent = DialogConsent.fromBatchDialog(b.value);
     const attempts = this.cfg.lockRetry.attempts;
@@ -947,10 +950,9 @@ export class Workbench {
       this.host.error(text);
       return { result: "failed", signed: [], why: text };
     }
-    const signed = r.value.signed.map((s) => ({ index: s.index, id: s.id, fields: plans[s.index]?.fields ?? {} }));
+    signed = r.value.signed.map((s) => ({ index: s.index, id: s.id, fields: plans[s.index]?.fields ?? {} }));
     for (const s of signed) into?.signedEach?.(s.index, { id: s.id, fields: s.fields });
     const ids = signed.map((s) => s.id.slice(0, 15)).join(", ");
-    let outcome: BatchOutcome;
     if (r.value.stopped) {
       const st = r.value.stopped;
       const after = plans.length - st.index - 1;
@@ -967,11 +969,11 @@ export class Workbench {
       this.host.info(text);
       outcome = { result: "signed", signed };
     }
-    if (signed.length) await this.pollAfterOwnWrite();
-    return outcome;
     } finally {
       this.signBusy = false;
     }
+    if (signed.length) await this.pollAfterOwnWrite();
+    return outcome;
   }
 
   /** The default of an enum field the shell asks (option defaults): it must be one of the field's values; else it is ignored, with a warning in the output channel. */

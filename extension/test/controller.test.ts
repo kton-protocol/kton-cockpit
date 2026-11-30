@@ -652,6 +652,26 @@ test("A2: two dialogs open: each outcome lands in its own dialog; a second signa
   assert.equal(h.outcomes.at(-1)?.id, h.dialogs.at(-1)?.id);
 });
 
+test("A2: the slot is free once the say is over: a slow poll after a signature does not refuse the next one", async () => {
+  const { t, h, wb } = await setup();
+  h.confirmAnswer = true;
+  let release!: () => void;
+  const slow = new Promise<void>((r) => (release = r));
+  const runNow = wb.scheduler.runNow.bind(wb.scheduler);
+  wb.scheduler.runNow = async (name: string) => {
+    await slow;
+    return runNow(name);
+  };
+  const first = wb.onDecisionIntent({ msg: P1 }, decisionIntent("a"));
+  for (let i = 0; i < 100 && t.says.length < 1; i++) await new Promise((r) => setTimeout(r, 1));
+  assert.equal(t.says.length, 1, "the first say is done, its poll is still running");
+  const second = await Promise.race([wb.onDecisionIntent({ msg: P1 }, decisionIntent("b")), new Promise((r) => setTimeout(() => r("timeout"), 2000))]);
+  assert.ok(!h.errors.some((e) => /another signature is in progress/.test(e)), "the second is not refused as busy");
+  assert.notEqual(second, "failed");
+  release();
+  await first;
+});
+
 test("S7.4: an error that mentions a lock is NOT retried (the claim may be signed); the registry decides", async () => {
   const { t, h, wb } = await setup();
   t.sayErrors = [new TransportError("git commit failed: index.lock exists", 1, "fatal: Unable to create '.git/index.lock': File exists.\n")];
