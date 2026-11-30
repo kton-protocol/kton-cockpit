@@ -144,6 +144,9 @@ test("transport: the fields are parsed into the refusal; v0.5.16 is where a cock
   assert.equal(refusalOf({ code: 1 }), undefined);
   assert.equal(cockpitReportsStored("cockpit v0.5.15 abc"), false);
   assert.equal(cockpitReportsStored("cockpit v0.5.16 abc"), true);
+  // version --json is one line; its kernels carry their own versions, which never count
+  assert.equal(cockpitReportsStored(JSON.stringify({ cockpit: "main-b33cc05", kernels: [{ name: "kton-rdf", version: "v0.9.4" }] })), false);
+  assert.equal(cockpitReportsStored(JSON.stringify({ cockpit: "v0.5.16", kernels: [{ name: "kton-rdf", version: "v0.9.4" }] })), true);
   assert.equal(cockpitReportsStored("cockpit v0.6.0"), true);
   assert.equal(cockpitReportsStored("cockpit dev"), false);
   // a build from a branch names its revision, and the kernel lines below carry newer numbers: still an older cockpit
