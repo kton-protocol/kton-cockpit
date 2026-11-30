@@ -8,13 +8,13 @@ import { idOf, kindOf, rowsOf, type Row } from "../ui/queries.js";
 /** Q0: arch_claims.rq */
 export const Q0 = String.raw`# How many claims this window can see: one row, one number (n).
 PREFIX nk: <https://kton.dev/v/>
-SELECT (COUNT(?c) AS ?n) WHERE { ?c a nk:Claim }`;
+SELECT (COUNT(?c) AS ?n) WHERE { ?c a nk:Claim . FILTER NOT EXISTS { ?c nk:genesis true } }`;
 
 /** Q1: arch_scopes.rq */
 export const Q1 = String.raw`# Claims per scope: the scope, how many claims chain into it (n) and the newest creation time (last).
 PREFIX nk: <https://kton.dev/v/>
 PREFIX dct: <http://purl.org/dc/terms/>
-SELECT ?scope (COUNT(?c) AS ?n) (MAX(?t) AS ?last) WHERE { ?c a nk:Claim ; nk:scope ?scope . OPTIONAL { ?c dct:created ?t } } GROUP BY ?scope`;
+SELECT ?scope (COUNT(?c) AS ?n) (MAX(?t) AS ?last) WHERE { ?c a nk:Claim ; nk:scope ?scope . OPTIONAL { ?c dct:created ?t } FILTER NOT EXISTS { ?c nk:genesis true } } GROUP BY ?scope`;
 
 /** Q2: arch_templates.rq */
 export const Q2 = String.raw`# Claims per template: the template (t) and how many claims use it (n).
@@ -39,7 +39,7 @@ SELECT ?scope ?signer WHERE { ?seed nk:genesis true ; nk:scope ?scope ; nk:signe
 /** Q6: arch_predicates.rq */
 export const Q6 = String.raw`# Claim predicates present in this window, with the number of claims (n).
 PREFIX nk: <https://kton.dev/v/>
-SELECT ?p (COUNT(?c) AS ?n) WHERE { ?c a nk:Claim ; nk:predicate ?p } GROUP BY ?p`;
+SELECT ?p (COUNT(?c) AS ?n) WHERE { ?c a nk:Claim ; nk:predicate ?p . FILTER NOT EXISTS { ?c nk:genesis true } } GROUP BY ?p`;
 
 /** The queries by the name of the package file they equal (for the equality test and the MCP tool names). */
 export const ARCH_QUERIES: Readonly<Record<string, string>> = { arch_claims: Q0, arch_scopes: Q1, arch_templates: Q2, arch_template_signers: Q3, arch_template_scopes: Q4, arch_scope_owners: Q5, arch_predicates: Q6 };

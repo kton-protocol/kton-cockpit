@@ -11,7 +11,7 @@ export const SCOPE_CLAIMS = String.raw`# The claims of one scope, newest first (
 PREFIX nk: <https://kton.dev/v/>
 PREFIX dct: <http://purl.org/dc/terms/>
 SELECT ?c ?t ?when (GROUP_CONCAT(DISTINCT STR(?s); separator=" ") AS ?signers) (GROUP_CONCAT(DISTINCT STR(?a); separator=" ") AS ?about) (GROUP_CONCAT(DISTINCT STR(?r); separator=" ") AS ?replaces) (GROUP_CONCAT(DISTINCT STR(?b); separator=" ") AS ?replacedBy)
-WHERE { ?c a nk:Claim ; nk:scope ?SCOPE . OPTIONAL { ?c nk:template ?t } OPTIONAL { ?c dct:created ?when } OPTIONAL { ?c nk:signer ?s } OPTIONAL { ?c nk:about ?a } OPTIONAL { ?c nk:replaces ?r } OPTIONAL { ?c nk:replacedBy ?b } }
+WHERE { ?c a nk:Claim ; nk:scope ?SCOPE . FILTER NOT EXISTS { ?c nk:genesis true } OPTIONAL { ?c nk:template ?t } OPTIONAL { ?c dct:created ?when } OPTIONAL { ?c nk:signer ?s } OPTIONAL { ?c nk:about ?a } OPTIONAL { ?c nk:replaces ?r } OPTIONAL { ?c nk:replacedBy ?b } }
 GROUP BY ?c ?t ?when ORDER BY DESC(?when) LIMIT 501`;
 
 /** The fields of those claims: every predicate of a claim's node that is not one of the columns above. */

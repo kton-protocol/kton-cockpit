@@ -346,7 +346,7 @@ await step("S5", 6, "a home tile shows its named query's number as the real cock
   let shown = "";
   let want = "";
   while (Date.now() < end) {
-    want = (await sparql("SELECT (COUNT(?c) AS ?n) WHERE { ?c a nk:Claim }"))[0]?.n ?? "";
+    want = (await sparql("SELECT (COUNT(?c) AS ?n) WHERE { ?c a nk:Claim . FILTER NOT EXISTS { ?c nk:genesis true } }"))[0]?.n ?? "";
     shown = ((await tile.textContent()) ?? "").replace("Claims in view", "").trim();
     if (shown === want) break;
     await page.waitForTimeout(1000);
@@ -1738,7 +1738,7 @@ if (selected("A")) {
 
   await step("A", 2, "the claims tile equals the registry's count of claims", async () => {
     const f = await archFrame();
-    const rows = await sparql("SELECT (COUNT(?c) AS ?n) WHERE { ?c a nk:Claim }");
+    const rows = await sparql("SELECT (COUNT(?c) AS ?n) WHERE { ?c a nk:Claim . FILTER NOT EXISTS { ?c nk:genesis true } }");
     const tile = f.locator('dl.kton-card [data-col="claims"]').first();
     await tile.waitFor({ timeout: 60000 });
     check(((await tile.textContent()) ?? "").trim() === rows[0].n, "the tile says how many claims the window can see", rows[0].n, ((await tile.textContent()) ?? "").trim());
@@ -1772,7 +1772,7 @@ if (selected("A")) {
     await runCommand("kton workbench: open the architecture view");
     const f = await archFrame();
     const panel = await tab(f, "data");
-    const scopes = await sparql("SELECT ?s (COUNT(?c) AS ?n) WHERE { ?c a nk:Claim ; nk:scope ?s } GROUP BY ?s ORDER BY DESC(?n)");
+    const scopes = await sparql("SELECT ?s (COUNT(?c) AS ?n) WHERE { ?c a nk:Claim ; nk:scope ?s . FILTER NOT EXISTS { ?c nk:genesis true } } GROUP BY ?s ORDER BY DESC(?n)");
     if (!scopes.length) {
       check(/No claims in this scope yet|holds no scope/.test((await panel.textContent()) ?? ""), "no scope: the table says so", "an empty text", ((await panel.textContent()) ?? "").slice(0, 200));
       return;

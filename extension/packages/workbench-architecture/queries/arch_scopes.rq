@@ -1,4 +1,4 @@
 # Claims per scope: the scope, how many claims chain into it (n) and the newest creation time (last).
 PREFIX nk: <https://kton.dev/v/>
 PREFIX dct: <http://purl.org/dc/terms/>
-SELECT ?scope (COUNT(?c) AS ?n) (MAX(?t) AS ?last) WHERE { ?c a nk:Claim ; nk:scope ?scope . OPTIONAL { ?c dct:created ?t } } GROUP BY ?scope
+SELECT ?scope (COUNT(?c) AS ?n) (MAX(?t) AS ?last) WHERE { ?c a nk:Claim ; nk:scope ?scope . OPTIONAL { ?c dct:created ?t } FILTER NOT EXISTS { ?c nk:genesis true } } GROUP BY ?scope

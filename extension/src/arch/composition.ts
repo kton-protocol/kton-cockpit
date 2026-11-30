@@ -185,6 +185,9 @@ export function coveredRegistries(r: ArchRead): string[] | undefined {
   return !root && !r.registries.ok ? undefined : names;
 }
 
+/** Said with the coverage: the counts are of claims whose chain resolves, so a registry's raw record count can be higher. */
+const COUNT_NOTE = " Counts are claims whose chain resolves, so they can be below a registry's raw record count.";
+
 /** The coverage notice: the registries this window reads, this window's own marked, a failure named (spec §1, §8). */
 function coverage(r: ArchRead): string {
   const names = coveredRegistries(r) ?? [];
@@ -194,9 +197,9 @@ function coverage(r: ArchRead): string {
   };
   if (!r.registries.ok) {
     const why = /\busage:/i.test(r.registries.message) ? "this cockpit cannot list its registries (needs v0.5.13 or later)" : `could not be read: ${r.registries.message}`;
-    return `${names.length ? `Covers ${names.join(", ")}. ` : ""}Registries: ${why}.`;
+    return `${names.length ? `Covers ${names.join(", ")}. ` : ""}Registries: ${why}.${COUNT_NOTE}`;
   }
-  return `Covers ${names.length ? names.join(", ") : "no registry"}.${tail()}`;
+  return `Covers ${names.length ? names.join(", ") : "no registry"}.${tail()}${COUNT_NOTE}`;
 }
 
 export interface ArchOptions {

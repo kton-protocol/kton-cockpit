@@ -121,7 +121,7 @@ test("arch: the coverage notice names the registries the cockpit lists, this win
   assert.match(text, /\/broken: could not be read: cannot read/);
   assert.match(cov({ registries: { ok: false, message: "no index" } }), /Registries: could not be read: no index/);
   const old = cov({ registries: { ok: false, message: "cockpit: usage: cockpit index status [--json]|start|stop|rebuild" } });
-  assert.equal(old, "Covers repo (this window). Registries: this cockpit cannot list its registries (needs v0.5.13 or later).");
+  assert.equal(old, "Covers repo (this window). Registries: this cockpit cannot list its registries (needs v0.5.13 or later). Counts are claims whose chain resolves, so they can be below a registry's raw record count.");
   assert.ok(!/usage/i.test(old));
   assert.match(cov({ status: ok({ kind: "x", warnings: [], building: [{ phase: "writing the view" }] }) }), /being built/);
 });
@@ -131,11 +131,11 @@ test("arch: the window's own registry is counted and named even when the index l
   const blocks = (b.decl as unknown as Decl).parts[0]?.blocks ?? [];
   const lede = (blocks[0] as { options: { lede: string } }).options.lede;
   assert.equal(lede, "Read 09:05 from 1 registry in this window.");
-  assert.equal((blocks.find((x) => x["id"] === "coverage") as { options: { text: string } }).options.text, "Covers repo (this window).");
+  assert.equal((blocks.find((x) => x["id"] === "coverage") as { options: { text: string } }).options.text, "Covers repo (this window). Counts are claims whose chain resolves, so they can be below a registry's raw record count.");
   // no config and no listing: nothing can be named, and the head does not claim a number
   const none = archComposition(opts({ config: { ok: false, message: "x" }, registries: ok({ kind: "oxigraph", answering: false, registries: [], roots: [] }) }));
   const nb = (none.decl as unknown as Decl).parts[0]?.blocks ?? [];
-  assert.equal((nb.find((x) => x["id"] === "coverage") as { options: { text: string } }).options.text, "Covers no registry.");
+  assert.equal((nb.find((x) => x["id"] === "coverage") as { options: { text: string } }).options.text, "Covers no registry. Counts are claims whose chain resolves, so they can be below a registry's raw record count.");
   assert.match((nb[0] as { options: { lede: string } }).options.lede, /from 0 registries/);
 });
 
@@ -205,7 +205,7 @@ test("readArch: every part is read on its own: a failing query is its own messag
     graph: async () => ok({ records: [], keys: {}, names: { aa: "Key A", bb: 3 }, packages: {} }),
     ask: async (req: { sparql?: string }, o?: { supersede?: string }) => {
       calls.push(o?.supersede ?? "");
-      if (req.sparql?.includes("nk:genesis")) throw new Error("timed out");
+      if (req.sparql?.includes("?seed nk:genesis")) throw new Error("timed out");
       return ok(answer([{ n: "3" }]));
     },
   } as unknown as Transport;
