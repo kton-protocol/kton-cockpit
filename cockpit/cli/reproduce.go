@@ -45,14 +45,14 @@ func runReproduce(ctx context.Context, args []string) error {
 	if asJSON {
 		return printJSON(out)
 	}
-	fmt.Printf("reproduced %s: %d rows, result %s\n", out.Run, out.Rows, out.Result)
+	fmt.Printf("reproduced %s: %d rows, result %s\n", graphicOnly(out.Run), out.Rows, graphicOnly(out.Result))
 	if out.Signed {
-		fmt.Printf("  signed as %s\n", out.FotonID)
+		fmt.Printf("  signed as %s\n", graphicOnly(out.FotonID))
 	} else {
-		fmt.Printf("  not signed: %s\n", out.NotSigned)
+		fmt.Printf("  not signed: %s\n", graphicOnly(out.NotSigned))
 	}
 	for _, n := range out.Notes {
-		fmt.Printf("  note: %s\n", n)
+		fmt.Printf("  note: %s\n", graphicOnly(n))
 	}
 	return nil
 }

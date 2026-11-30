@@ -122,7 +122,7 @@ func Main() {
 		if jsonMode {
 			printFailure(&cockpit.Refusal{Code: "error", Reason: reason})
 		}
-		fmt.Fprintln(os.Stderr, "cockpit:", reason)
+		fmt.Fprintln(os.Stderr, "cockpit:", graphicLines(reason))
 		os.Exit(1)
 	}
 }
@@ -553,18 +553,18 @@ func runDoctor(ctx context.Context, args []string) error {
 		return printDoctorJSON(ctx, cfg)
 	}
 
-	fmt.Printf("repo root:      %s\n", cfg.RepoRoot)
+	fmt.Printf("repo root:      %s\n", graphicOnly(cfg.RepoRoot))
 	if cfg.Raw.Repo.IsLocal() {
-		fmt.Printf("bound to:       %s (local mode — verified that this config is where it says it is)\n", cfg.Raw.Repo.Root)
+		fmt.Printf("bound to:       %s (local mode — verified that this config is where it says it is)\n", graphicOnly(cfg.Raw.Repo.Root))
 	} else {
-		fmt.Printf("bound to:       %s/%s (verified against origin remote)\n", cfg.Raw.Repo.Owner, cfg.Raw.Repo.Name)
+		fmt.Printf("bound to:       %s/%s (verified against origin remote)\n", graphicOnly(cfg.Raw.Repo.Owner), graphicOnly(cfg.Raw.Repo.Name))
 	}
 	fmt.Printf("plankton_dir:   %s\n", checkMadePath(cfg.PlanktonDir))
 	fmt.Printf("nekton_dir:     %s\n", checkMadePath(cfg.NektonDir))
 	fmt.Printf("templates_dir:  %s\n", checkPath(cfg.TemplatesDir))
 	fmt.Printf("plankton key:   %s\n", checkKeyPath(cfg.PlanktonKey))
 	fmt.Printf("nekton key:     %s\n", checkKeyPath(cfg.NektonKey))
-	fmt.Printf("allowed templates: %v\n", cfg.Raw.Claims.AllowedTemplates)
+	fmt.Printf("allowed templates: %s\n", graphicOnly(fmt.Sprint(cfg.Raw.Claims.AllowedTemplates)))
 	// Reported with the live chain rather than as the configured id: the id being well-formed says
 	// nothing about the shape a claim would join. Nothing here stops writing — completeness is
 	// judged when a seal is relied upon, not when a claim is made — but an operator should see a
@@ -584,11 +584,11 @@ func runDoctor(ctx context.Context, args []string) error {
 			id := scopes[name]
 			head, err := run.Head(ctx, id)
 			if err != nil {
-				fmt.Printf("%-15s %-12s %s  [UNREADABLE: %v]\n", label, name, id, err)
+				fmt.Printf("%-15s %-12s %s  [UNREADABLE: %s]\n", label, graphicOnly(name), graphicOnly(id), graphicOnly(err.Error()))
 				continue
 			}
-			fmt.Printf("%-15s %-12s %s\n", label, name, id)
-			fmt.Printf("                %-12s tip %s  (%d chained)\n", "", head.Heads[0], head.ChainLength)
+			fmt.Printf("%-15s %-12s %s\n", label, graphicOnly(name), graphicOnly(id))
+			fmt.Printf("                %-12s tip %s  (%d chained)\n", "", graphicOnly(head.Heads[0]), head.ChainLength)
 			if head.Branched {
 				fmt.Printf("                %-12s BRANCHED into %d heads: each seals only its own branch, and a\n"+
 					"                %-12s claim carries one prev, so nothing rejoins them. `cockpit_ask`\n"+
@@ -603,7 +603,7 @@ func runDoctor(ctx context.Context, args []string) error {
 	} else {
 		fmt.Printf("claim scopes:   none configured — every claim stands on its own\n")
 	}
-	fmt.Printf("trust tiers:    %v\n", cfg.Raw.Trust.Tiers)
+	fmt.Printf("trust tiers:    %s\n", graphicOnly(fmt.Sprint(cfg.Raw.Trust.Tiers)))
 
 	// Last, and read out of this binary rather than off disk: the kernel is linked in, so which
 	// build will run is not a question an operator can answer wrongly and not one a check can
@@ -621,7 +621,7 @@ func runDoctor(ctx context.Context, args []string) error {
 			}
 			where = "replaced by " + where
 		}
-		fmt.Printf("                %-20s %s\n", mod.Path, where)
+		fmt.Printf("                %-20s %s\n", graphicOnly(mod.Path), graphicOnly(where))
 	}
 
 	mode := cfg.Raw.Repo.ModeOrDefault()
@@ -642,12 +642,12 @@ func runDoctor(ctx context.Context, args []string) error {
 	if cfg.Raw.Anchor.Enabled {
 		where := "the public Sigstore Rekor log"
 		if cfg.Raw.Anchor.RekorURL != "" {
-			where = cfg.Raw.Anchor.RekorURL + " (key pinned)"
+			where = graphicOnly(cfg.Raw.Anchor.RekorURL) + " (key pinned)"
 		}
 		fmt.Printf("anchor:         every record is witnessed in %s\n", where)
 		fmt.Printf("                the WHOLE envelope is submitted, so the command, every input/output path\n")
 		fmt.Printf("                and hash, and the locators (which name %s/%s) become public\n",
-			cfg.Raw.Repo.Owner, cfg.Raw.Repo.Name)
+			graphicOnly(cfg.Raw.Repo.Owner), graphicOnly(cfg.Raw.Repo.Name))
 		fmt.Printf("                and stay public. File contents do not — only their hashes.\n")
 	} else {
 		fmt.Printf("anchor:         off — records are signed, but nothing independent attests WHEN they existed\n")
@@ -671,9 +671,9 @@ func runDoctor(ctx context.Context, args []string) error {
 			if m.Reason != "" {
 				verdict += " (" + string(m.Reason) + ")"
 			}
-			fmt.Printf("%-15s %s → %s\n", label, m.Scheme, verdict)
+			fmt.Printf("%-15s %s → %s\n", label, graphicOnly(m.Scheme), graphicOnly(verdict))
 			if m.Detail != "" {
-				fmt.Printf("                %s\n", m.Detail)
+				fmt.Printf("                %s\n", graphicOnly(m.Detail))
 			}
 		}
 	} else {
@@ -682,7 +682,7 @@ func runDoctor(ctx context.Context, args []string) error {
 
 	if cfg.Raw.Union.Publish {
 		fmt.Printf("union:          published to %s on every record (viewable online without `cockpit show`)\n",
-			cfg.Raw.Union.DirOrDefault())
+			graphicOnly(cfg.Raw.Union.DirOrDefault()))
 	} else {
 		fmt.Printf("union:          not published — the graph is reachable via `cockpit show` only\n")
 	}
@@ -694,7 +694,7 @@ func runDoctor(ctx context.Context, args []string) error {
 		}
 		return printReadiness(ctx, cfg)
 	}
-	fmt.Printf("execution:      %s in %s\n", cfg.Raw.Execution.EngineOrDefault(), cfg.Raw.Execution.Image)
+	fmt.Printf("execution:      %s in %s\n", graphicOnly(cfg.Raw.Execution.EngineOrDefault()), graphicOnly(cfg.Raw.Execution.Image))
 	ver, verr := container.Version(ctx, cfg)
 	if verr != nil {
 		_ = printReadiness(ctx, cfg) // still said: the steps are as true as before; the engine error wins
@@ -711,9 +711,9 @@ func runDoctor(ctx context.Context, args []string) error {
 
 func checkPath(p string) string {
 	if pathState(p) != stateOK {
-		return p + "  [MISSING]"
+		return graphicOnly(p) + "  [MISSING]"
 	}
-	return p + "  [ok]"
+	return graphicOnly(p) + "  [ok]"
 }
 
 // checkKeyPath is checkPath plus the one thing a private signing key has that an ordinary path does
@@ -736,15 +736,15 @@ func keyModeExposed(perm os.FileMode) bool { return perm&0o077 != 0 }
 func checkKeyPath(p string) string {
 	fi, err := os.Stat(p)
 	if err != nil {
-		return p + "  [MISSING]"
+		return graphicOnly(p) + "  [MISSING]"
 	}
 	if perm := fi.Mode().Perm(); keyModeExposed(perm) {
 		return fmt.Sprintf("%s  [READABLE BY OTHERS: mode %v]\n"+
 			"                this is a PRIVATE signing key. Either the filesystem does not enforce\n"+
 			"                modes (a Windows drive mounted into WSL, FAT/exFAT, some network mounts)\n"+
-			"                or the mode was widened. Anyone who can read it can sign as this repo.", p, perm)
+			"                or the mode was widened. Anyone who can read it can sign as this repo.", graphicOnly(p), perm)
 	}
-	return p + "  [ok]  (" + keyForm(p) + ")"
+	return graphicOnly(p) + "  [ok]  (" + keyForm(p) + ")"
 }
 
 // linkedKernels reports the kton modules compiled into this binary, in the order they are listed
@@ -815,7 +815,7 @@ func exitIfRefused(err error) {
 		if jsonMode {
 			printFailure(r)
 		}
-		fmt.Fprintln(os.Stderr, r.Reason)
+		fmt.Fprintln(os.Stderr, graphicLines(r.Reason))
 		os.Exit(2)
 	}
 }

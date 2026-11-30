@@ -246,9 +246,12 @@ kernel's loader and decides where a passphrase comes from; it parses no key of i
 - **Refused as `identity.locked`** when a key is encrypted and no source gave a passphrase, or the one
   given is wrong. The reason names the key file, its keyid (read from the public half) and the ways to
   unlock it. It is refused before anything is signed, read under the claims lock or written: a `say`,
-  a `publish` (before its command runs), an `install`, a `scope seed` and a `scope seal` open their keys
-  first, and a `say --batch` opens every key it signs with before signing any claim, so a wrong
-  passphrase writes none of its claims.
+  a `publish` and a `run` (before its command runs), a `workflow run` (before the package's view, the
+  jobs journal or a staged file is written), an `install` (before the package folder, the configuration
+  or a record is written), a `reproduce` (before it stores a byte), a `scope seed` and a `scope seal`
+  open their keys first, and a `say --batch` opens every key it signs with before signing any claim, so
+  a wrong passphrase writes none of its claims. For each of these the repository, outside `.git`, and
+  its HEAD are as they were.
 - **Per process.** A command run by a person is asked once per key: a key unlocked once in that process
   is not asked again in it. The servers keep no unlocked key past one call.
 - **Never written.** A passphrase is held as bytes and appears in no file, log, jobs journal,
@@ -263,13 +266,27 @@ kernel's loader and decides where a passphrase comes from; it parses no key of i
 > `TestKeys_BatchWithAnEncryptedKeyAndAWrongPassphraseWritesNone`, `TestKeys_ThePassphraseIsWrittenNowhere`,
 > `TestKeys_PublishOpensTheEncryptedFotonKeyFirst`, `TestKeys_ChildrenNeverSeeThePassphraseAndItIsLoggedNowhere`,
 > `TestKeys_WithoutATerminalOrVariableAnEncryptedKeyIsLockedAndAWrongOneRefused`,
-> `TestKeys_DoctorSaysPlainOrEncryptedWithoutAskingForAPassphrase`, `TestKeys_KeygenEncryptWritesAKeySSHKeygenReads`.
+> `TestKeys_DoctorSaysPlainOrEncryptedWithoutAskingForAPassphrase`, `TestKeys_KeygenEncryptWritesAKeySSHKeygenReads`,
+> `TestKeys_WrongPassphraseWorkflowRunWritesNothing`, `TestKeys_WrongPassphraseRunWritesNothing`,
+> `TestKeys_WrongPassphraseInstallWritesNothing`, `TestKeys_WrongPassphraseScopeSeedAndSealWriteNothing`,
+> `TestReproduce_AWrongPassphraseWritesNothing`.
 
 ## 6 The surface
 
 A cockpit MUST expose exactly three verbs: `publish`, `say`, `ask`. It MUST NOT expose a fourth, and
 MUST NOT expose the configuration, the signing keys, the registry, or a general command channel
 through any of them.
+
+Text that a command prints for a person (not `--json`) and that came from data (a claim's field, a
+template, package or registry name, a path read from a file, a refusal's reason) MUST be written with
+every control, line or paragraph separator and bidi control as a visible escape (`\x1b`, `\n`,
+`\u202e`), so a value cannot move the cursor, recolour the screen, start a line the cockpit did not
+write or reorder what is read. The renderer's own newlines and tabs are kept; `--json` is unchanged,
+JSON escaping the characters itself (kton-review round 11, G2).
+
+> **Checked by:** `TestGraphicOnly_EscapesEveryControlSeparatorAndBidiRune`,
+> `TestTerminal_ClaimStringFieldsAreEscapedInSayAndAskText`, `TestTerminal_DoctorEscapesNamesFromTheRepository`,
+> `TestFormatInstall_EscapesTextFromThePackage`.
 
 A cockpit MAY offer those three verbs over more than one transport — this one offers them as
 subcommands, over MCP, and over the frontend protocol (§12.5). Where it does, every transport MUST reach the same implementation: a guard

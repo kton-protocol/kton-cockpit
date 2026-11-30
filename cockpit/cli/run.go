@@ -255,17 +255,17 @@ func runExecute(ctx context.Context, slug string) error {
 	if out.Stdout != "" {
 		fmt.Println(indent(strings.TrimRight(out.Stdout, "\n"), "  | "))
 	}
-	fmt.Printf("\nfoton   %s\n", out.FotonID)
-	fmt.Printf("ran in  %s\n", out.ExecutedIn)
+	fmt.Printf("\nfoton   %s\n", graphicOnly(out.FotonID))
+	fmt.Printf("ran in  %s\n", graphicOnly(out.ExecutedIn))
 	fmt.Printf("outputs %d\n", len(out.OutputHashes))
 	for _, p := range sortedKeys(out.OutputHashes) {
-		fmt.Printf("  %-52s %s\n", p, out.OutputHashes[p][:23]+"…")
+		fmt.Printf("  %-52s %s\n", graphicOnly(p), out.OutputHashes[p][:23]+"…")
 	}
 	if len(out.UndeclaredChanges) > 0 {
 		fmt.Printf("\nthe run also changed %d file(s) outside %s/out — not recorded as outputs:\n",
 			len(out.UndeclaredChanges), rel)
 		for _, p := range out.UndeclaredChanges {
-			fmt.Printf("  %s\n", p)
+			fmt.Printf("  %s\n", graphicOnly(p))
 		}
 	}
 	reproductionReport(ctx, cfg, rel, out)
@@ -455,9 +455,9 @@ func runStep(ctx context.Context, args []string) error {
 		return emitJSON(out)
 	}
 	fmt.Printf("ran  %s  in %s\n", strings.Join(cmd, " "), dir)
-	fmt.Printf("  foton    %s\n", out.FotonID)
+	fmt.Printf("  foton    %s\n", graphicOnly(out.FotonID))
 	for _, p := range sortedKeys(out.OutputHashes) {
-		fmt.Printf("  output   %s\n", p)
+		fmt.Printf("  output   %s\n", graphicOnly(p))
 	}
 	if out.CoSigned {
 		fmt.Printf("  note     this work was already a record here; your signature was added to it\n")

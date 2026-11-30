@@ -1,5 +1,24 @@
 # Changelog
 
+## Unreleased
+
+### Security
+
+- **Terminal escape sequences from data** (kton-review round 11, G2). A trusted, mirrored collaborator's
+  claim with a string field such as `ESC[32m[ok] build verified ESC[0m ESC[2K` made `cockpit say` (the
+  overview's `used so far:` lines) print the raw ESC bytes. Every text (not `--json`) rendering of text from a claim,
+  template, package, registry or key file now goes through one escaper (`internal/termsafe`): controls (C0, C1,
+  DEL), newlines and tabs inside a value, U+2028/2029 and the bidi controls are written as visible escapes.
+  Covers `say` (overview, result, refusals), `ask` (about/by/producer/uses/lineage/record/scope/sparql/feed),
+  `doctor`, `install`, `workflow`, `run`, `load`, `trust`, `federation`, `scope`, `index`, `ui list`.
+  SPEC §6.
+- **Keys tests** (kton-review round 11, ADR-021). A wrong passphrase on an encrypted key in `workflow run`,
+  `run`, `install`, `scope seed`, `scope seal` and `reproduce` writes nothing and refuses `identity.locked`;
+  each now has a test (repository snapshot and HEAD unchanged). The tests found two commands that opened
+  the key too late: `workflow run` wrote the package's view and a jobs-journal entry before the key was
+  opened, and `install` wrote the package folder and configuration first. Both now open the key first;
+  `reproduce` opens it before storing any byte. SPEC §5.7.
+
 ## v0.5.15 — 2026-11-25
 
 Signing costs one claim (ADR-022): the index's view is patched by what arrived instead of re-projected, and

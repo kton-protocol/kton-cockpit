@@ -50,10 +50,10 @@ func runLoad(ctx context.Context, args []string) error {
 			fmt.Println("nothing is loaded for this repository")
 		}
 		for _, g := range l.Loaded {
-			fmt.Printf("%s  %d triples  %s  from %s  (%s)\n", g.Hash, g.Triples, g.MediaType, g.From, g.Loaded)
+			fmt.Printf("%s  %d triples  %s  from %s  (%s)\n", graphicOnly(g.Hash), g.Triples, graphicOnly(g.MediaType), graphicOnly(g.From), graphicOnly(g.Loaded))
 		}
 		for _, m := range l.Missing {
-			fmt.Printf("%s  NOT LOADED: on this checkout's load list, from %s, but %s\n", m.Hash, m.From, m.Why)
+			fmt.Printf("%s  NOT LOADED: on this checkout's load list, from %s, but %s\n", graphicOnly(m.Hash), graphicOnly(m.From), graphicOnly(m.Why))
 		}
 		return nil
 	case drop != "":
@@ -76,7 +76,7 @@ func runLoad(ctx context.Context, args []string) error {
 		return printJSON(out)
 	}
 	for _, g := range out.Loaded {
-		fmt.Printf("loaded %s  %d triples  as %s  from %s\n  query it as GRAPH <%s> { ... }\n", g.Hash, g.Triples, g.MediaType, g.From, g.Graph)
+		fmt.Printf("loaded %s  %d triples  as %s  from %s\n  query it as GRAPH <%s> { ... }\n", graphicOnly(g.Hash), g.Triples, graphicOnly(g.MediaType), graphicOnly(g.From), graphicOnly(g.Graph))
 	}
 	return nil
 }

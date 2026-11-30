@@ -101,18 +101,18 @@ func trustAdd(ctx context.Context, args []string) error {
 	dst := cfg.TierDir(tier)
 	type write struct{ to, hex string }
 	var writes []write
-	fmt.Printf("%s, read at %s:\n", src, where)
+	fmt.Printf("%s, read at %s:\n", graphicOnly(src), graphicOnly(where))
 	for _, k := range keys {
 		if own[k.hex] {
-			fmt.Printf("  %-28s %s  this repository's own key — skipped\n", k.name, shortID(k.keyID))
+			fmt.Printf("  %-28s %s  this repository's own key — skipped\n", graphicOnly(k.name), shortID(k.keyID))
 			continue
 		}
 		if t, ok := inTier[k.hex]; ok {
-			fmt.Printf("  %-28s %s  already trusted in tier %s — skipped\n", k.name, shortID(k.keyID), t)
+			fmt.Printf("  %-28s %s  already trusted in tier %s — skipped\n", graphicOnly(k.name), shortID(k.keyID), t)
 			continue
 		}
 		if have[k.hex] {
-			fmt.Printf("  %-28s keyid %s  (already in tier %s)\n", k.name, shortID(k.keyID), tier)
+			fmt.Printf("  %-28s keyid %s  (already in tier %s)\n", graphicOnly(k.name), shortID(k.keyID), tier)
 			continue
 		}
 		// Two parties both calling theirs session-1.pub must not land on one file: a name taken by
@@ -125,7 +125,7 @@ func trustAdd(ctx context.Context, args []string) error {
 		}
 		writes = append(writes, write{to, k.hex})
 		have[k.hex] = true
-		fmt.Printf("  %-28s keyid %s  → %s  (new)\n", k.name, shortID(k.keyID), config.Rel("keys/"+tier+"/"+file))
+		fmt.Printf("  %-28s keyid %s  → %s  (new)\n", graphicOnly(k.name), shortID(k.keyID), graphicOnly(config.Rel("keys/"+tier+"/"+file)))
 	}
 	if len(writes) == 0 {
 		fmt.Println("nothing to add")
@@ -269,16 +269,16 @@ func trustList(ctx context.Context, asJSON bool) error {
 		return printJSON(tiers)
 	}
 	for _, t := range tiers {
-		fmt.Printf("%s  (%s/)\n", t.Name, t.Dir)
+		fmt.Printf("%s  (%s/)\n", graphicOnly(t.Name), graphicOnly(t.Dir))
 		if len(t.Keys) == 0 {
 			fmt.Println("  (no keys — nothing counts in this tier)")
 		}
 		for _, k := range t.Keys {
 			if k.Problem != "" {
-				fmt.Printf("  %-40s %s\n", k.File, strings.ToUpper(k.Problem))
+				fmt.Printf("  %-40s %s\n", graphicOnly(k.File), graphicOnly(strings.ToUpper(k.Problem)))
 				continue
 			}
-			fmt.Printf("  %-40s keyid %s\n", k.File, shortID(k.KeyID))
+			fmt.Printf("  %-40s keyid %s\n", graphicOnly(k.File), shortID(k.KeyID))
 		}
 	}
 	return nil

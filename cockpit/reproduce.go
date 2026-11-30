@@ -196,6 +196,11 @@ func (c *Cockpit) Reproduce(ctx context.Context, in ReproduceRequest) (*Reproduc
 		out.NotSigned = strings.Join(why, "; ") + ": reproducible, not signed; sign-anyway signs it"
 		return out, nil
 	}
+	// The key that signs it is opened before the first byte is stored: a locked one refuses the
+	// reproduction with nothing written (ADR-021 section 4).
+	if err := unlockKeys(binaries.New(cfg), cfg.PlanktonKey); err != nil {
+		return nil, err
+	}
 	store, err := blobstore.Open(cfg.BlobsDir)
 	if err != nil {
 		return nil, refuse("io", "", "%v", err)

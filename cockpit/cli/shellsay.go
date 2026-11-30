@@ -33,7 +33,7 @@ func sayOverview(ctx context.Context, cfg *config.Config) {
 		fmt.Println("  no templates allowed here (claims.allowedTemplates with files in the template directory, or claims.allowedPackages)")
 	}
 	for _, t := range ts {
-		fmt.Printf("  %-14s about %s\n", t.Name, targetWords[orDefault(t.Target, "foton")])
+		fmt.Printf("  %-14s about %s\n", graphicOnly(t.Name), graphicOnly(targetWords[orDefault(t.Target, "foton")]))
 		if t.Name == "reproduces" {
 			fmt.Println("                 cockpit say reproduces work/<slug>   — a run made with run new --from sha256:…;")
 			fmt.Println("                 the cockpit compares the bytes and sets level and reproducedBy itself")
@@ -46,16 +46,16 @@ func sayOverview(ctx context.Context, cfg *config.Config) {
 				req = " (required)"
 			}
 			if name == identityField {
-				fmt.Printf("                 %s=<%s>  filled in: %s (your identity)\n", name, f.Type, cfg.Identity.SessionID)
+				fmt.Printf("                 %s=<%s>  filled in: %s (your identity)\n", graphicOnly(name), graphicOnly(f.Type), graphicOnly(cfg.Identity.SessionID))
 				continue
 			}
 			vals := ""
 			if len(f.Values) > 0 {
-				vals = " one of " + strings.Join(f.Values, "|")
+				vals = " one of " + graphicList(f.Values, "|")
 			}
-			fmt.Printf("                 %s=<%s>%s%s\n", name, f.Type, vals, req)
+			fmt.Printf("                 %s=<%s>%s%s\n", graphicOnly(name), graphicOnly(f.Type), vals, req)
 			if used := usedValues(ctx, cfg, t.Name, name); len(used) > 0 {
-				fmt.Printf("                   used so far: %s\n", strings.Join(used, " · "))
+				fmt.Printf("                   used so far: %s\n", graphicList(used, " · "))
 			}
 		}
 	}
@@ -250,7 +250,7 @@ func shellSay(ctx context.Context, args []string) error {
 			// Nothing was signed: the cockpit declines the claim as it stands, which is a refusal.
 			reason := err.Error()
 			if used := usedValues(ctx, cfg, in.Template, "step"); len(used) > 0 && in.Fields["step"] == "" {
-				reason += "\n  steps used here so far: " + strings.Join(used, " · ")
+				reason += "\n  steps used here so far: " + graphicList(used, " · ")
 			}
 			return &cockpit.Refusal{Code: "argument", Clause: "SPEC §8.1", Reason: reason}
 		}
@@ -267,13 +267,13 @@ func shellSay(ctx context.Context, args []string) error {
 	if asJSON {
 		return printJSON(out)
 	}
-	fmt.Printf("claim    %s\n", out.ClaimID)
-	fmt.Printf("says     %s about %s\n", in.Template, in.Subject)
+	fmt.Printf("claim    %s\n", graphicOnly(out.ClaimID))
+	fmt.Printf("says     %s about %s\n", graphicOnly(in.Template), graphicOnly(in.Subject))
 	if out.Level != "" {
-		fmt.Printf("level    %s (measured here, not stated)\n", out.Level)
+		fmt.Printf("level    %s (measured here, not stated)\n", graphicOnly(out.Level))
 	}
 	if out.Pending != nil {
-		fmt.Printf("pending  %s: %s\n", out.Pending.Code, out.Pending.Reason)
+		fmt.Printf("pending  %s: %s\n", graphicOnly(out.Pending.Code), graphicLines(out.Pending.Reason))
 	}
 	return nil
 }
@@ -342,7 +342,7 @@ func reproducesFromRun(ctx context.Context, cfg *config.Config, ref string, in *
 		for _, m := range my.Outputs {
 			if o.Hash == m.Hash {
 				in.Subject, in.SubjectOutputHash, in.ReproducedOutput, in.ReproducedFotonID = theirs, o.Hash, m.Path, mine
-				fmt.Printf("(%s reproduces %s: %s has the bytes of its %s)\n", rel, short16(theirs), m.Path, o.Path)
+				fmt.Printf("(%s reproduces %s: %s has the bytes of its %s)\n", graphicOnly(rel), graphicOnly(short16(theirs)), graphicOnly(m.Path), graphicOnly(o.Path))
 				return nil
 			}
 		}

@@ -107,7 +107,7 @@ func federationAdd(ctx context.Context, args []string) error {
 		os.WriteFile(cfgPath, before, 0o644)
 		return fmt.Errorf("%v\n(.kton/cockpit.config.json is unchanged)", err)
 	}
-	fmt.Printf("source %s added (%s)\n", name, block["kind"])
+	fmt.Printf("source %s added (%s)\n", graphicOnly(name), graphicOnly(fmt.Sprint(block["kind"])))
 	describeSource(ctx, fresh, name)
 	fmt.Println("\ncommit .kton/cockpit.config.json to keep it; `cockpit federation pull` reads newer records")
 	return nil
@@ -186,7 +186,7 @@ func printSynced(s Synced) {
 			state += "; " + s.Note
 		}
 	}
-	fmt.Printf("%-12s %s\n", s.Name, state)
+	fmt.Printf("%-12s %s\n", graphicOnly(s.Name), graphicOnly(state))
 }
 
 func pullSourcesTo(ctx context.Context, cfg *config.Config, args []string, emit func(Synced)) (int, error) {
@@ -243,7 +243,7 @@ func federationRemove(ctx context.Context, args []string) error {
 	if cache, err := binaries.SourceCache(cfg, args[0]); err == nil {
 		os.RemoveAll(cache)
 	}
-	fmt.Printf("source %s removed; its records are no longer read here\n", args[0])
+	fmt.Printf("source %s removed; its records are no longer read here\n", graphicOnly(args[0]))
 	return nil
 }
 
@@ -311,19 +311,19 @@ func sourceStatus(ctx context.Context, cfg *config.Config, name string) SourceSt
 
 func describeSource(ctx context.Context, cfg *config.Config, name string) {
 	st := sourceStatus(ctx, cfg, name)
-	fmt.Printf("%-12s %s %s", name, st.Kind, orDefault(st.URL, st.Path))
+	fmt.Printf("%-12s %s %s", graphicOnly(name), graphicOnly(st.Kind), graphicOnly(orDefault(st.URL, st.Path)))
 	if st.Path != "" && st.Kind == "git" {
-		fmt.Printf(" (under %s)", st.Path)
+		fmt.Printf(" (under %s)", graphicOnly(st.Path))
 	}
 	fmt.Println()
 	if st.ReadAt != "" {
-		fmt.Printf("             read at %s\n", st.ReadAt)
+		fmt.Printf("             read at %s\n", graphicOnly(st.ReadAt))
 	}
 	if strings.HasPrefix(st.Problem, "no source kind") {
 		return
 	}
 	if st.Problem != "" {
-		fmt.Printf("             cannot be read: %s\n", st.Problem)
+		fmt.Printf("             cannot be read: %s\n", graphicOnly(st.Problem))
 		return
 	}
 	fmt.Printf("             %d record(s), %d claim(s); your trust tiers verify %d and %d\n", st.Records, st.Claims, st.VerifiedRecords, st.VerifiedClaims)
