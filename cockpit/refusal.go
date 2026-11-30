@@ -3,6 +3,7 @@ package cockpit
 import (
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/kton-protocol/kton-cockpit/internal/binaries"
 	"github.com/kton-protocol/kton-cockpit/internal/gitops"
@@ -34,13 +35,58 @@ import (
 //	filter.invalid            an ask filter names something that does not exist (SPEC §9.2)
 //	scope                     a scope could not be read or judged (SPEC §9.6)
 //	identity.locked           the signing key is encrypted and no passphrase was given, or it was wrong (ADR-021)
-//	claim.not-registered      a signed claim did not appear when queried back
+//	claim.not-registered      a signed claim is not in this repository's registry when queried back
+//	claim.unconfirmed         the registry holds the claim, but the federation could not confirm it (SPEC §8.5)
 //	material, anchor, union   attaching evidence, anchoring or publishing the union failed
 //	kernel, store, io         a kernel call, the backend's commit/push, or the file system failed
+//
+// Stored, Waiting, Hanging and Refused are set only by a refusal that came AFTER a claim was stored
+// (SPEC §6): a refusal with none of them set means nothing was stored, and a caller may say again.
+// With one set, the claim is in this repository's registry, and saying it again would make a
+// duplicate or a fork.
 type Refusal struct {
 	Code   string `json:"code"`
 	Clause string `json:"clause,omitempty"`
 	Reason string `json:"reason"`
+	// Stored are the ids of the claims that ARE stored in this repository's registry.
+	Stored []string `json:"stored,omitempty"`
+	// Waiting are the stored claims the registry holds waiting (deferred): the predecessor or seed
+	// they chain onto is not resolvable here now. Known only where the refusal read the registry.
+	Waiting []string `json:"waiting,omitempty"`
+	// Hanging (a batch) are the stored claims that chain onto a claim the substrate refused.
+	Hanging []string `json:"hanging,omitempty"`
+	// Refused (a batch) is the claim, by its position from 1, the substrate refused while storing.
+	Refused string `json:"refused,omitempty"`
+}
+
+// refuseStored is refuse for a refusal after the claims were stored: it sets Stored and says them in
+// the reason too, so a text reader (the command line, an MCP tool error) sees what is stored.
+func refuseStored(stored, waiting []string, code, clause, format string, args ...any) error {
+	err := refuse(code, clause, format, args...)
+	var r *Refusal
+	if errors.As(err, &r) {
+		r.markStored(stored, waiting)
+	}
+	return err
+}
+
+// markStored sets the stored fields and appends them to the reason (ids are hashes, safe to print).
+func (r *Refusal) markStored(stored, waiting []string) {
+	r.Stored, r.Waiting = stored, waiting
+	r.noteStored()
+}
+
+func (r *Refusal) noteStored() {
+	if len(r.Stored) == 0 {
+		return
+	}
+	r.Reason += "; stored in this repository's registry (do not say again): " + strings.Join(r.Stored, ", ")
+	if len(r.Waiting) > 0 {
+		r.Reason += "; waiting: " + strings.Join(r.Waiting, ", ")
+	}
+	if len(r.Hanging) > 0 {
+		r.Reason += "; hanging: " + strings.Join(r.Hanging, ", ")
+	}
 }
 
 // Error is the reason alone, exactly as a person reads it.

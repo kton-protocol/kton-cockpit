@@ -15,8 +15,12 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/kton-protocol/kton-cockpit/internal/anchor"
+	"github.com/kton-protocol/kton-cockpit/internal/config"
 	"github.com/kton-protocol/kton-cockpit/internal/frontrpc"
 	"github.com/kton-protocol/kton-cockpit/internal/testrepo"
+	"kton.dev/kton/sigstore"
+	"kton.dev/plankton/core"
 )
 
 // serveClient talks to serve() over pipes, as an editor extension talks to `cockpit serve --stdio`.
@@ -191,7 +195,7 @@ func TestServe_InitializeNamesTheWorkspaceFirst(t *testing.T) {
 	if init.Protocol != ServeProtocol || init.Root == "" || init.Cockpit.Cockpit == "" {
 		t.Errorf("initialize: %+v", init)
 	}
-	for _, m := range []string{"publish", "say", "ask", "say/templates", "ask/questions", "ui/list", "ui/cat", "show/snapshot", "doctor", "version"} {
+	for _, m := range []string{"publish", "say", "say/batch", "ask", "say/templates", "ask/questions", "ui/list", "ui/cat", "show/snapshot", "doctor", "version"} {
 		if !contains(init.Methods, m) {
 			t.Errorf("initialize does not list %s: %v", m, init.Methods)
 		}
@@ -493,5 +497,58 @@ func TestServe_EventsNameWhatWasSaidAndResumeFromTheirCursor(t *testing.T) {
 	}
 	if !has[later] || has[id] {
 		t.Errorf("resumed from the cursor: want the claim said since and not the one before it, got %v", ev2.IDs)
+	}
+}
+
+// say/batch over serve (SPEC §12.5): the claims are answered in order, a refusal before the store is the
+// CLI's refusal without stored fields, and one after it names what is stored.
+func TestServe_SayBatchAnswersInOrderAndRefusesWithStoredFields(t *testing.T) {
+	r := testrepo.New(t)
+	r.Use(t)
+	c := startServe(t)
+	c.ok("initialize", map[string]any{"root": r.Root})
+	one := func(step string) map[string]any {
+		return map[string]any{"template": "working-on", "subject": "urn:example:x",
+			"fields": map[string]string{"step": step, "by-session": "s"}}
+	}
+	var res struct {
+		Claims []struct {
+			ClaimID string `json:"claimId"`
+		} `json:"claims"`
+	}
+	if err := json.Unmarshal(c.ok("say/batch", map[string]any{"claims": []any{one("a"), one("b")}}), &res); err != nil || len(res.Claims) != 2 ||
+		!strings.HasPrefix(res.Claims[0].ClaimID, "sha256:") || res.Claims[0].ClaimID == res.Claims[1].ClaimID {
+		t.Fatalf("say/batch: %v %+v", err, res)
+	}
+	by := c.ok("ask", map[string]any{"query": "by", "axis": "predicate", "ref": "https://kton.dev/v/working-on"})
+	for _, cl := range res.Claims {
+		if !strings.Contains(string(by), cl.ClaimID) {
+			t.Errorf("the batch's claim %s is not asked back", cl.ClaimID)
+		}
+	}
+
+	bad := map[string]any{"template": "not-allowed", "subject": "urn:example:x"}
+	rep := c.call("say/batch", map[string]any{"claims": []any{one("c"), bad}})
+	if rep.Error == nil || rep.Error.Code != serveCodeRefusal || rep.refusalCode() != "template.not-allowed" || strings.Contains(string(rep.Error.Data), `"stored"`) {
+		t.Errorf("a batch refused before storing: want template.not-allowed with no stored field, got %+v", rep)
+	}
+
+	// After the store: anchoring fails, and the refusal names the stored claims.
+	raw := testrepo.DefaultConfig()
+	raw.Anchor = config.Anchor{Enabled: true}
+	r.WriteConfig(t, raw)
+	t.Cleanup(anchor.Use(func(context.Context, *config.Config, core.Envelope, []byte) (*sigstore.Entry, error) {
+		return nil, io.ErrUnexpectedEOF
+	}))
+	rep = c.call("say/batch", map[string]any{"claims": []any{one("d"), one("e")}})
+	var d struct {
+		Code   string   `json:"code"`
+		Stored []string `json:"stored"`
+	}
+	if rep.Error != nil {
+		_ = json.Unmarshal(rep.Error.Data, &d)
+	}
+	if d.Code != "anchor" || len(d.Stored) != 2 {
+		t.Errorf("a batch refused after storing: want anchor with 2 stored ids, got %+v", rep)
 	}
 }

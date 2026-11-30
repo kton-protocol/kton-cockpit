@@ -56,7 +56,9 @@ func (c *Cockpit) SayBatch(ctx context.Context, in SayBatchRequest) (*SayBatchRe
 	at := func(i int, err error) error {
 		var ref *Refusal
 		if errors.As(err, &ref) {
-			return &Refusal{Code: ref.Code, Clause: ref.Clause, Reason: fmt.Sprintf("claim %d: %s", i+1, ref.Reason)}
+			cp := *ref
+			cp.Reason = fmt.Sprintf("claim %d: %s", i+1, ref.Reason)
+			return &cp
 		}
 		return refuse("kernel", "", "claim %d: %v", i+1, err)
 	}
@@ -183,6 +185,10 @@ func (c *Cockpit) SayBatch(ctx context.Context, in SayBatchRequest) (*SayBatchRe
 
 	// Nothing is stored before this point. The store is append-only: a refusal from here on leaves the
 	// claims before it stored, and says how many.
+	ids := make([]string, len(out.Claims))
+	for i := range out.Claims {
+		ids[i] = out.Claims[i].ClaimID
+	}
 	n, err := r.AddClaims(envs)
 	release()
 	var refused *binaries.AddRefused
@@ -191,20 +197,32 @@ func (c *Cockpit) SayBatch(ctx context.Context, in SayBatchRequest) (*SayBatchRe
 		for k, p := range preps {
 			scopeOf[k] = p.in.Scope
 		}
-		return nil, batchRefusal(refused, scopeOf)
+		return nil, batchRefusal(refused, scopeOf, ids)
 	} else if err != nil {
+		var failed *binaries.AddFailed
+		var some []string
+		if errors.As(err, &failed) {
+			for _, k := range failed.Stored {
+				some = append(some, ids[k])
+			}
+		}
+		if len(some) > 0 {
+			return nil, refuseStored(some, nil, "kernel", "", "%v (%d claim(s) are stored, not committed)", err, n)
+		}
 		return nil, refuse("kernel", "", "%v (%d claim(s) are stored, not committed)", err, n)
 	}
+	// From here on every claim is stored, and a refusal says so (SPEC §8.9).
+	stored := ids
 	// Each claim carries what one say's claim carries: the configured evidence, and its anchor when the
 	// repository anchors (kton-review A1 on #188), so no form of say is laxer than another (SPEC §6).
 	for i := range out.Claims {
 		if err := material.Attach(ctx, cfg, r, out.Claims[i].ClaimID, material.Claim); err != nil {
-			return nil, at(i, refuse("material", "SPEC §11", "%v", err))
+			return nil, at(i, refuseStored(stored, nil, "material", "SPEC §11", "%v", err))
 		}
 		if cfg.Raw.Anchor.Enabled {
 			e, err := anchor.Record(ctx, cfg, out.Claims[i].ClaimID, anchor.Claim)
 			if err != nil {
-				return nil, at(i, refuse("anchor", "", "the claim was registered but anchoring it failed: %v", err))
+				return nil, at(i, refuseStored(stored, nil, "anchor", "", "the claim was registered but anchoring it failed: %v", err))
 			}
 			out.Claims[i].RekorLogIndex, out.Claims[i].RekorUUID = e.LogIndex, e.UUID
 		}
@@ -233,14 +251,14 @@ func (c *Cockpit) SayBatch(ctx context.Context, in SayBatchRequest) (*SayBatchRe
 	if cfg.Raw.Union.Publish {
 		written, uerr := show.WriteUnion(ctx, cfg)
 		if uerr != nil {
-			return nil, refuse("union", "", "the claims were registered but publishing the union failed: %v", uerr)
+			return nil, refuseStored(stored, nil, "union", "", "the claims were registered but publishing the union failed: %v", uerr)
 		}
 		registryPaths = append(registryPaths, written...)
 	}
 	_, perr := persistStrict(ctx, cfg, registryPaths, fmt.Sprintf("claims: %d said in one batch", len(envs)))
 	pending, err := pendingIfBusy(perr, fmt.Sprintf("the %d claims", len(envs)))
 	if err != nil {
-		return nil, refuse(storeCode(err), "", "git commit/push of the claim registry failed: %v", err)
+		return nil, refuseStored(stored, nil, storeCode(err), "", "git commit/push of the claim registry failed: %v", err)
 	}
 	out.Pending = pending
 
@@ -248,7 +266,7 @@ func (c *Cockpit) SayBatch(ctx context.Context, in SayBatchRequest) (*SayBatchRe
 	// registry, where they were written, opened once (T12).
 	own, err := binaries.OpenNektonSource(cfg.NektonDir)
 	if err != nil {
-		return nil, refuse("kernel", "", "the claims were recorded but this repository's claim registry cannot be read back: %v", err)
+		return nil, refuseStored(stored, nil, "kernel", "", "the claims were recorded but this repository's claim registry cannot be read back: %v", err)
 	}
 	bySubject := map[string]map[string]bool{}
 	waiting := map[int]string{} // claims the own registry holds deferred, by position, and the scope each waits in
@@ -258,7 +276,7 @@ func (c *Cockpit) SayBatch(ctx context.Context, in SayBatchRequest) (*SayBatchRe
 		if bySubject[subj] == nil {
 			claims, err := binaries.ClaimsAbout(own, subj)
 			if err != nil {
-				return nil, refuse("kernel", "", "the claims were recorded but the confirmation query (nekton about) failed: %v", err)
+				return nil, refuseStored(stored, nil, "kernel", "", "the claims were recorded but the confirmation query (nekton about) failed: %v", err)
 			}
 			bySubject[subj] = map[string]bool{}
 			for _, cl := range claims {
@@ -276,7 +294,8 @@ func (c *Cockpit) SayBatch(ctx context.Context, in SayBatchRequest) (*SayBatchRe
 			waitingIDs = append(waitingIDs, out.Claims[i].ClaimID)
 			continue
 		}
-		return nil, refuse("claim.not-registered", "", "claim %d (%s) was signed but nekton does not report it about %s, and the registry does not hold it deferred either — it did not register",
+		return nil, refuseStored(slices.DeleteFunc(slices.Clone(stored), func(id string) bool { return id == out.Claims[i].ClaimID }), nil,
+			"claim.not-registered", "", "claim %d (%s) was signed but nekton does not report it about %s, and the registry does not hold it deferred either — it did not register",
 			i+1, out.Claims[i].ClaimID, subj)
 	}
 	if len(waitingIDs) > 0 {
@@ -293,7 +312,7 @@ func (c *Cockpit) SayBatch(ctx context.Context, in SayBatchRequest) (*SayBatchRe
 				if uerr != nil {
 					why = fmt.Sprintf("the federation could not be read: %v", uerr)
 				}
-				return nil, refuse("claim.not-registered", "", "claim %d (%s) was signed and is held in this repository's registry, but it waits for its predecessor in scope %s and %s — it is not registered",
+				return nil, refuseStored(stored, waitingIDs, "claim.unconfirmed", "SPEC §8.5", "claim %d (%s) was signed and is stored in this repository's registry, but it waits for its predecessor in scope %s and %s — it is not confirmed; it resolves once the federation is readable again",
 					i+1, id, scope, why)
 			}
 			out.Claims[i].WaitingOn = scope
@@ -317,15 +336,18 @@ func cloneSets(m map[string]string) map[string]string {
 // names the refused claims, the ones left hanging, and the ones stored and whole, and says to say the
 // refused and the hanging ones again as a new batch, from the scope's current head (kton-review C1 on
 // #189).
-func batchRefusal(refused *binaries.AddRefused, scopeOf []string) error {
+func batchRefusal(refused *binaries.AddRefused, scopeOf, ids []string) error {
 	isRefused := map[int]bool{}
 	for _, x := range refused.Refused {
 		isRefused[x.Index] = true
 	}
 	broken := map[string]bool{} // scopes with a refused claim so far
-	var bad, hanging []string
+	var bad, hanging, hangingIDs, storedIDs []string
 	whole := 0
 	for i, scope := range scopeOf {
+		if !isRefused[i] {
+			storedIDs = append(storedIDs, ids[i])
+		}
 		switch {
 		case isRefused[i]:
 			bad = append(bad, fmt.Sprint(i+1))
@@ -334,6 +356,7 @@ func batchRefusal(refused *binaries.AddRefused, scopeOf []string) error {
 			}
 		case scope != "" && broken[scope]:
 			hanging = append(hanging, fmt.Sprint(i+1))
+			hangingIDs = append(hangingIDs, ids[i])
 		default:
 			whole++
 		}
@@ -348,5 +371,11 @@ func batchRefusal(refused *binaries.AddRefused, scopeOf []string) error {
 	} else {
 		reason += ". Say the refused claims again"
 	}
-	return refuse("kernel", "SPEC §8.9", "%s", reason)
+	err := refuse("kernel", "SPEC §8.9", "%s", reason)
+	var ref *Refusal
+	if errors.As(err, &ref) {
+		ref.Hanging, ref.Refused = hangingIDs, strings.Join(bad, ", ")
+		ref.markStored(storedIDs, nil)
+	}
+	return err
 }

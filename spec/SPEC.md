@@ -324,6 +324,18 @@ argument, stdout MUST be one JSON document whatever happens:
   `index status`, `sync` and `run list` MUST have a `--json` form;
 - a refusal MUST be `{code, clause, reason}` on stdout with exit 2, and any other error the same
   object with code `error` and exit 1; the reason is on stderr as well;
+- **a refusal that came after a claim was stored MUST say so in fields, not only in prose.** `say` and
+  `say --batch` store a claim before they attach evidence (§11), anchor, publish the union, commit and
+  confirm, and any of those can refuse with an ordinary code. The refusal then carries, each omitted when
+  empty: `stored` (the ids of the claims that ARE stored in this repository's registry), `waiting` (the
+  stored claims the registry holds waiting: the predecessor or seed they chain onto is not resolvable
+  here now; set where the refusal read the registry), `hanging` (a batch: stored, but chaining onto a
+  claim the store refused) and `refused` (a batch: the positions, from 1, of the claims the substrate
+  refused while storing). **A refusal with none of them set means nothing was stored**: a caller may say
+  again. With `stored` set, a caller MUST NOT say the same claim again: that makes a duplicate or a fork.
+  The ids are in the reason too, so a text reader (the command line's stderr, an MCP tool error) sees
+  them; the codes `claim.unconfirmed` (§8.5), `material`, `anchor`, `union`, `store`, `store.busy` and
+  `kernel` after the store set them (§8.5, §8.9). Checked by `TestSay_AnAnchorFailureAfterStoringNamesTheStoredClaim`.
 - a note for the person, such as what a file or a run folder resolved to, MUST go to stderr.
 
 `doctor --json` names who the checkout signs as in `fields.identity`: the session name, the key
@@ -802,10 +814,15 @@ source) is held deferred by this repository's own registry, which waits for it. 
 in the own registry first; only when the own registry holds it deferred does it read the union of the own
 registry and every source's, in place and without a copy, and a claim the union resolves is registered. The
 answer then names the scope it waits in (`waitingOn`) and says so in `confirmation`. A claim neither
-registry resolves is refused (`claim.not-registered`), naming what it waits for.
+registry resolves it is refused as **`claim.unconfirmed`**, naming what it waits for, with `stored` and
+`waiting` set to the claim's id: the own registry holds it, so it is stored and resolves once the federation
+(a source that vanished between storing and confirming, a predecessor not yet fetched) is readable again, and
+it MUST NOT be said again. `claim.not-registered` is only for a claim the own registry holds neither resolved
+nor deferred: the claim is not stored, and no stored field is set.
 A batch confirms the same way, per claim, and opens the union at most once for all the claims that wait.
 
-> **Checked by:** `TestSay_ConfirmsAClaimThatChainsOntoAFederationSource`,
+> **Checked by:** `TestSay_AFederationSourceLostBetweenStoreAndConfirmIsUnconfirmedNotUnregistered`,
+> `TestSayBatch_AFederationSourceLostBeforeConfirmIsUnconfirmed`, `TestSay_ConfirmsAClaimThatChainsOntoAFederationSource`,
 > `TestSayBatch_ConfirmsClaimsThatChainOntoAFederationSource`, `TestConfirmSay_RefusesAClaimNoRegistryResolves`, `TestSay_AnOrdinarySayDoesNotReadTheFederation`.
 
 **A caller MAY name the head it saw (`expectHead`).** The claim is then chained onto exactly that
@@ -955,7 +972,17 @@ others are stored. A later claim of the same scope is stored but chains onto the
 hangs: the refusal MUST name it as such, not as stored, and say to say the refused and the hanging claims
 again as a new batch from the scope's current head.
 
-> **Checked by:** `TestSayBatch_ManyClaimsInOneWriteChainInOrder`,
+**Every refusal after the first claim is stored carries the stored fields (§6).** From the store on, the
+refusal (the substrate's, evidence, anchor, union, commit, the read-back, `claim.unconfirmed`) sets `stored`
+to the ids of all claims the registry holds, `waiting` to those held deferred where it read them, and, for
+the substrate's refusal, `hanging` (the later claims of a scope that chain onto a refused one) and `refused`
+(the refused positions). A `claim.not-registered` names the claims stored other than the unregistered one.
+A refusal before the store (a bad claim, `scope.unknown`, `scope.moved`, an unlocked key) carries none and
+writes nothing.
+
+> **Checked by:** `TestSayBatch_AnAnchorFailureAfterStoringListsAllStoredClaims`,
+> `TestSayBatch_ARefusalBeforeStoringCarriesNoStoredField`, `TestServe_SayBatchAnswersInOrderAndRefusesWithStoredFields`,
+> `TestSayBatch_ManyClaimsInOneWriteChainInOrder`,
 > `TestSayBatch_OneBadClaimRefusesTheBatchAndWritesNothing`,
 > `TestSayBatch_ReplacePreviousAndExpectHeadWithinTheBatch`, `TestSayBatch_AnchorsEveryClaimWhereTheRepositoryAnchors`,
 > `TestSayBatch_AStoreRefusalNamesTheClaimsLeftHanging`, `TestShellSay_BatchFromAFile`.
@@ -1789,6 +1816,9 @@ answer, runs in the folder `initialize` named. The binding guard runs again on e
 The methods reach the same implementation as the command line:
 - `publish`, `say` and `ask` take the request types of the Go API, MCP and the JSON argument, and answer
   their result types;
+- `say/batch` takes `{claims: [...]}` (the Go API's `SayBatchRequest`, §8.9) and answers `{claims, pending?}`;
+  each claim is checked against the connection's identity as a `say` is, an encrypted key is `identity.locked`
+  as for `say`, and a refusal after storing carries `stored`, `waiting`, `hanging`, `refused` (§6);
 - `say/templates`, `ask/questions`, `ui/list`, `doctor` and `version` answer what the command line prints
   under `--json`; so do `federation/list`, `trust/list`, `config/get`, `index/status` and
   `index/registries` (`federation list`, `trust list`, `config`, `index status`, `index registries`),
@@ -1842,7 +1872,7 @@ new request (one sent after it is error `-32600`) and answers once every request
 answered; `exit` and the end of the input end the connection after the same wait. `$/cancelRequest`
 cancels a running request, which is answered with error `-32800`. A number id matches by its value (`1`
 and `1.0`); a string id is another id (`"1"` is not `1`), as JSON-RPC keeps them. A refusal MUST be answered as error `-32001` whose `data` is the command line's JSON refusal,
-`{code, clause, reason}`; any other failure as error `-32000` with `data.code` `error`. An unknown method is
+`{code, clause, reason}` and, after a claim was stored, `stored`, `waiting`, `hanging`, `refused` (§6); any other failure as error `-32000` with `data.code` `error`. An unknown method is
 error `-32601`, and params with a field the method does not take are error `-32602`.
 
 A workflow run is a job in the checkout's jobs journal (`.kton/local/jobs/<writer>.jsonl`, ADR-016: local,
