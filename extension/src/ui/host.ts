@@ -55,12 +55,12 @@ export interface UiHost {
    * closing the dialog never sign.
    */
   /** `view`: the plan and the shown signer, for the structured dialog; the detail is the same plan as text. */
-  signDialog(title: string, detail: string, person: string, view?: import("./pages.js").SignView): Promise<boolean>;
+  signDialog(dialogId: string, title: string, detail: string, person: string, view?: import("./pages.js").SignView): Promise<boolean>;
   /**
-   * What became of the signature the last sign dialog asked for, shown in that dialog (S7.3: a timeout
+   * What became of the signature the sign dialog `dialogId` asked for, shown in that dialog only (S7.3: a timeout
    * shows as failed there, and the registry decides whether a claim exists).
    */
-  signOutcome(ok: boolean, text: string): void;
+  signOutcome(dialogId: string, ok: boolean, text: string): void;
   /** Close a panel shown with showPanel (a sent compose form). */
   closePanel(key: string): void;
   /** `preselect`: the item the quick pick starts on (an item of `items`); Enter takes it */
