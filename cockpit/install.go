@@ -13,6 +13,7 @@ import (
 	"github.com/kton-protocol/kton-cockpit/internal/binaries"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
 	"github.com/kton-protocol/kton-cockpit/internal/packages"
+	"github.com/kton-protocol/kton-cockpit/internal/termsafe"
 )
 
 // Installing is where the two nektons meet. The package is its author's nekton; what this
@@ -65,6 +66,11 @@ func (c *Cockpit) Install(ctx context.Context, in InstallRequest) (*InstallResul
 	cfg, err := config.Load(ctx, c.dir())
 	if err != nil {
 		return nil, refuse("binding", "SPEC §5", "%v", err)
+	}
+	// The key that signs the installed claim is opened before anything is written: a locked one (no
+	// passphrase, or a wrong one) refuses the install with the repository as it was (ADR-021 section 4).
+	if err := unlockKeys(binaries.New(cfg), cfg.NektonKey); err != nil {
+		return nil, err
 	}
 	// An install writes the package folder, the configuration, the package's records, its scope's seed
 	// and the claim that it was installed. It holds the claims lock throughout, so two installs at once
@@ -233,26 +239,27 @@ func (c *Cockpit) sayIn(ctx context.Context, cfg *config.Config, r *binaries.Run
 // FormatInstall is the human-readable report of an installation, the same for `cockpit install` and
 // a module's install command.
 func FormatInstall(out *InstallResult) string {
+	g := termsafe.Graphic
 	short := func(id string) string {
 		id = strings.TrimPrefix(id, "sha256:")
 		if len(id) > 12 {
-			return id[:12]
+			return g(id[:12])
 		}
-		return id
+		return g(id)
 	}
 	var b strings.Builder
 	state := "installed"
 	if out.AlreadyInstalled {
 		state = "already installed"
 	}
-	fmt.Fprintf(&b, "%s %s, revision %s  →  %s\n", state, out.Name, out.Label, out.Dir)
-	fmt.Fprintf(&b, "  package   %s\n", out.Package)
-	fmt.Fprintf(&b, "  profile   %s\n", strings.TrimPrefix(out.Profile, "https://kton.dev/profile/"))
+	fmt.Fprintf(&b, "%s %s, revision %s  →  %s\n", state, g(out.Name), g(out.Label), g(out.Dir))
+	fmt.Fprintf(&b, "  package   %s\n", g(out.Package))
+	fmt.Fprintf(&b, "  profile   %s\n", g(strings.TrimPrefix(out.Profile, "https://kton.dev/profile/")))
 	fmt.Fprintf(&b, "  sealed    %s (head %s)\n", short(out.Seal), short(out.Head))
 	if out.Ray != "" {
-		fmt.Fprintf(&b, "  ray       %s\n", out.Ray)
+		fmt.Fprintf(&b, "  ray       %s\n", g(out.Ray))
 	}
-	fmt.Fprintf(&b, "  scope     %s@%s (%s)\n", out.Name, out.Label, short(out.Scope))
+	fmt.Fprintf(&b, "  scope     %s@%s (%s)\n", g(out.Name), g(out.Label), short(out.Scope))
 	if out.ClaimID != "" {
 		fmt.Fprintf(&b, "  recorded  installed, claim %s\n", short(out.ClaimID))
 	}
@@ -266,7 +273,7 @@ func FormatInstall(out *InstallResult) string {
 		fmt.Fprintf(&b, "  allowed   %s\n", allowed)
 	}
 	if out.Note != "" {
-		fmt.Fprintf(&b, "\n  note: %s\n", out.Note)
+		fmt.Fprintf(&b, "\n  note: %s\n", g(out.Note))
 	}
 	return b.String()
 }

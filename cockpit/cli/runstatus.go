@@ -98,9 +98,9 @@ func runStatus(ctx context.Context, asJSON bool) error {
 		case r.HasOutputs:
 			record = "outputs, no record"
 		}
-		fmt.Printf("%-24s %-26s %s\n", r.Slug, record, orDefault(strings.Join(r.Claims, ", "), "—"))
+		fmt.Printf("%-24s %-26s %s\n", graphicOnly(r.Slug), record, orDefault(graphicList(r.Claims, ", "), "—"))
 		if r.Reproduces != "" {
-			state := "not claimed yet: cockpit say reproduces " + r.Dir
+			state := "not claimed yet: cockpit say reproduces " + graphicOnly(r.Dir)
 			if r.Claimed {
 				state = "claimed"
 			}

@@ -196,10 +196,10 @@ func scopeSeal(ctx context.Context, args []string) error {
 		return fmt.Errorf("the seal was recorded but committing it failed: %w", err)
 	}
 
-	fmt.Printf("sealed %q at %s\n", args[0], childHead.Heads[0])
+	fmt.Printf("sealed %q at %s\n", args[0], graphicOnly(childHead.Heads[0]))
 	fmt.Printf("  %d claim(s) are now fixed: a chain rewound behind this head no longer matches what\n"+
 		"  the parent carries.\n", childHead.ChainLength)
-	fmt.Printf("  recorded in parent %s as %s\n", seed.Parent, claimID)
+	fmt.Printf("  recorded in parent %s as %s\n", graphicOnly(seed.Parent), graphicOnly(claimID))
 	return nil
 }
 
@@ -281,7 +281,7 @@ func scopeRead(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	fmt.Println(verdict.Line())
+	fmt.Println(graphicOnly(verdict.Line()))
 	fmt.Printf("\nnothing was ingested: this file was read where it lies and the copy is gone.\n")
 	return nil
 }
