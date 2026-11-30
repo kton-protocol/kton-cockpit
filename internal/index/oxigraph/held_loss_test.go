@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/kton-protocol/kton-cockpit/internal/binaries"
 	"github.com/kton-protocol/kton-cockpit/internal/index/oxigraph"
 )
 
@@ -95,9 +96,9 @@ func TestOxigraph_ARecordRemovedWhileTheNumberingGrowsIsForgotten(t *testing.T) 
 			}
 			s.same("after", seed)
 			if head {
-				h, err := oxigraph.ScopeHead(ctx, s.d, s.ac, ks, seed.id)
-				if err != nil {
-					t.Fatal(err)
+				h, ok := binaries.New(s.ac).KernelHead(ctx, seed.id)
+				if !ok {
+					t.Fatal("the kernel head does not answer")
 				}
 				if !slices.Equal(h.Heads, []string{c1.id}) {
 					t.Errorf("the scope's head is %v, want %s (the dropped claim is gone)", h.Heads, c1.id)

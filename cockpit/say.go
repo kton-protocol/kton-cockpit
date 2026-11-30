@@ -13,7 +13,6 @@ import (
 	"github.com/kton-protocol/kton-cockpit/internal/anchor"
 	"github.com/kton-protocol/kton-cockpit/internal/binaries"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
-	"github.com/kton-protocol/kton-cockpit/internal/index/oxigraph"
 	"github.com/kton-protocol/kton-cockpit/internal/material"
 	"github.com/kton-protocol/kton-cockpit/internal/show"
 )
@@ -239,9 +238,9 @@ func (c *Cockpit) Say(ctx context.Context, in SayRequest) (*SayResult, error) {
 	}
 	defer releaseClaims()
 	tr.mark("the claims lock")
-	chain, head, viaIndex, cerr := resolveChain(ctx, r, cfg, in.Scope)
-	if viaIndex {
-		tr.mark("the scope's head (index)")
+	chain, head, viaKernel, cerr := resolveChain(ctx, r, cfg, in.Scope)
+	if viaKernel {
+		tr.mark("the scope's head (kernel, scope files)")
 	} else {
 		tr.mark("the scope's head (reads the union)")
 	}
@@ -515,7 +514,7 @@ func resolveChain(ctx context.Context, r *binaries.Runner, cfg *config.Config, n
 		return nil, nil, false, fmt.Sprintf("no claim scope named %q in this repo's config; it has: %s",
 			name, strings.Join(configured, ", "))
 	}
-	head, viaIndex, err := scopeHead(ctx, r, cfg, scope)
+	head, viaKernel, err := scopeHead(ctx, r, scope)
 	if err != nil {
 		return nil, nil, false, fmt.Sprintf(
 			"claims.scope names %s, but this repo's nekton registry cannot report its head: %v\n"+
@@ -528,22 +527,17 @@ func resolveChain(ctx context.Context, r *binaries.Runner, cfg *config.Config, n
 	// question, and it is answered where seals are — on the read path, not here.
 	heads := append([]string(nil), head.Heads...)
 	sort.Strings(heads)
-	return &binaries.Chain{Scope: scope, Prev: heads[0]}, head, viaIndex, ""
+	return &binaries.Chain{Scope: scope, Prev: heads[0]}, head, viaKernel, ""
 }
 
-// scopeHead reads the scope's head: from the index's chain graph when the configuration has an oxigraph
-// index whose daemon is up (after it has brought every registry of the view up to date), otherwise, and
-// on any error of the index, from the union of the registries. The index never refuses a say and never
-// starts a daemon for one: whatever it cannot answer, the union does.
-func scopeHead(ctx context.Context, r *binaries.Runner, cfg *config.Config, scope string) (*binaries.ScopeHead, bool, error) {
-	if cfg.Raw.Index.Kind == "oxigraph" {
-		if d := oxigraph.Up(ctx, cfg); d != nil {
-			if keys, err := trustedKeys(cfg); err == nil {
-				if head, err := oxigraph.ScopeHead(ctx, d, cfg, keys, scope); err == nil {
-					return head, true, nil
-				}
-			}
-		}
+// scopeHead reads the scope's head from the kernel: registry.ScopeHeads over the scope's file in the own
+// registry and in every federation source. Where the kernel's answer is not the whole scope (an error, no
+// seed held, an unreadable line) it reads the union, which is the same answer the slow way. The index is
+// never consulted: it is a derived view that any local user may write to, and what a say signs onto must
+// not depend on it (security round 11, A1/A2; ADR-022 D3 superseded).
+func scopeHead(ctx context.Context, r *binaries.Runner, scope string) (*binaries.ScopeHead, bool, error) {
+	if head, ok := r.KernelHead(ctx, scope); ok {
+		return head, true, nil
 	}
 	head, err := r.Head(ctx, scope)
 	return head, false, err

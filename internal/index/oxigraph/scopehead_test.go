@@ -149,31 +149,32 @@ func (s *shWorld) union() *nregistry.Registry {
 	return u
 }
 
-// same holds the index's head of scope against the union's.
+// same holds what a say chains onto (binaries.Runner.KernelHead: the kernel's scope files across the own
+// registry and the sources) against the union's head of scope.
 func (s *shWorld) same(label string, scope *pitem) {
 	s.t.Helper()
-	ks := keys(s.t, s.ac)
 	u := s.union()
 	heads, length, ok := u.Heads(scope.id)
-	got, err := oxigraph.ScopeHead(context.Background(), s.d, s.ac, ks, scope.id)
+	got, gok := binaries.New(s.ac).KernelHead(context.Background(), scope.id)
 	if !ok {
-		if err == nil {
-			s.t.Errorf("%s: the union has no such scope, the index answered %+v", label, got)
+		if gok {
+			s.t.Errorf("%s: the union has no such scope, the kernel head answered %+v", label, got)
 		}
 		return
 	}
-	if err != nil {
-		s.t.Fatalf("%s: %v", label, err)
+	if !gok {
+		s.t.Fatalf("%s: the kernel head did not answer for a scope the union holds", label)
 	}
 	if !slices.Equal(got.Heads, heads) || got.ChainLength != length || got.Unresolved != u.Unresolved(scope.id) || got.Branched != (len(heads) > 1) {
-		s.t.Errorf("%s: index heads %v length %d unresolved %d branched %v; union heads %v length %d unresolved %d",
+		s.t.Errorf("%s: kernel heads %v length %d unresolved %d branched %v; union heads %v length %d unresolved %d",
 			label, got.Heads, got.ChainLength, got.Unresolved, got.Branched, heads, length, u.Unresolved(scope.id))
 	}
 }
 
-// The head the index reads from its chain graph is the head the kernel reads from the union of the
-// registries (ADR-022 D3), in each arrangement of a scope's records the two could differ on.
-func TestOxigraph_TheIndexHeadIsTheUnionsHead(t *testing.T) {
+// The head a say reads from the kernel's scope files (registry.ScopeHeads) is the head the kernel reads
+// from the union of the registries, in each arrangement of a scope's records the two could differ on
+// (security round 11, A1/A2: the index no longer decides it).
+func TestOxigraph_TheKernelScopeHeadIsTheUnionsHead(t *testing.T) {
 	type scenario struct {
 		name  string
 		build func(s *shWorld) *pitem // delivers the records, returns the scope's seed
@@ -268,9 +269,9 @@ func TestOxigraph_ThePercentEncodedClaimIsInTheChainAndInTheProjection(t *testin
 	c1 := s.claim("c1", seed, seed, 0, "status")
 	c2 := s.flatClaim("c2", seed, c1, 0)
 	s.deliver("A", seed, c1, c2)
-	got, err := oxigraph.ScopeHead(context.Background(), s.d, s.ac, keys(t, s.ac), seed.id)
-	if err != nil {
-		t.Fatal(err)
+	got, ok := binaries.New(s.ac).KernelHead(context.Background(), seed.id)
+	if !ok {
+		t.Fatal("the kernel head does not answer")
 	}
 	if want := []string{c2.id}; !slices.Equal(got.Heads, want) || got.ChainLength != 2 {
 		t.Fatalf("heads %v length %d, want %v and 2", got.Heads, got.ChainLength, want)
@@ -299,9 +300,9 @@ func TestOxigraph_ThePercentEncodedClaimIsInTheChainAndInTheProjection(t *testin
 }
 
 // Random arrangements: the claims of three scopes (branches, untrusted keys, a flat claim with a percent-encoded predicate) reach two
-// registries in random order and the view is read at random steps; at each the index's head of every
+// registries in random order and the view is read at random steps; at each the kernel's scope head of every
 // scope is the union's.
-func TestOxigraph_TheIndexHeadFollowsTheUnionThroughDeliveries(t *testing.T) {
+func TestOxigraph_TheKernelScopeHeadFollowsTheUnionThroughDeliveries(t *testing.T) {
 	for seed := uint64(1); seed <= 3; seed++ {
 		t.Run(fmt.Sprint("seed", seed), func(t *testing.T) {
 			rnd := rand.New(rand.NewPCG(seed, seed*7+1))

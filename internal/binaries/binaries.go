@@ -1424,6 +1424,39 @@ func (r *Runner) Head(ctx context.Context, scopeID string) (*ScopeHead, error) {
 	}, nil
 }
 
+// KernelHead reads a scope's head from the kernel's own scope files (registry.ScopeHeads): the scope's
+// one file in the own claim registry and in every federation source that exists, which is what the union
+// answers for the scope without opening the rest of the stores. It is what a say chains onto and what
+// signs: the index is a derived view any local user can write to, so it never decides a head (security
+// round 11, A1/A2).
+//
+// ok is false when the answer is not to be relied on: the kernel reported an error, no store holds the
+// scope's seed, a line of the scope's files did not parse (not the whole scope), or there is no head.
+// The caller then reads the union with Head.
+func (r *Runner) KernelHead(ctx context.Context, scopeID string) (head *ScopeHead, ok bool) {
+	inputs, err := Inputs(ctx, r.cfg)
+	if err != nil {
+		return nil, false
+	}
+	var dirs []string
+	for _, in := range inputs {
+		if Exists(in.NektonDir) {
+			dirs = append(dirs, in.NektonDir)
+		}
+	}
+	if len(dirs) == 0 {
+		return nil, false
+	}
+	h, err := nregistry.ScopeHeads(scopeID, dirs...)
+	if err != nil || !h.Known || h.Unreadable > 0 || len(h.Heads) == 0 {
+		return nil, false
+	}
+	return &ScopeHead{
+		Scope: scopeID, Heads: h.Heads, ChainLength: h.ChainLen,
+		Branched: len(h.Heads) > 1, Unresolved: h.Unresolved,
+	}, true
+}
+
 // ScopeChain returns every claim this registry holds that names scopeID, in the order the registry
 // received them.
 //

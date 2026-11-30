@@ -4,6 +4,16 @@
 
 ### Security
 
+- **`say` no longer takes its scope head from the index** (kton-review security round 11, A1/A2). Since
+  ADR-022 D3 the head came from the oxigraph index's chain graph, which any local user can write to: deleting
+  the head's row (A2) made the next say chain onto the older claim and fork the scope for good (the view is
+  patched, so the deletion persisted); inserting a forged head row (A1) made a say sign onto a claim id nobody
+  said. The head is now read by the kernel, `registry.ScopeHeads`, over the scope's file in the own registry
+  and every federation source (1.2 s against 2.6 s for a union open on an 8000-claim scope over four
+  stores), and by the union when that answer is not the whole scope. The index is not consulted for a head;
+  `oxigraph.ScopeHead` is removed. Pins `kton.dev/{kton,nekton,plankton}` at kton `d65564a` (PR #321, not
+  yet tagged); the pin moves to the tag when kton releases. SPEC §8.5, ADR-022 D3 superseded. Tests:
+  `TestSay_AHeadRowDeletedFromTheIndexDoesNotForkTheScope`, `TestSay_AForgedHeadRowInTheIndexIsNotSignedOnto`.
 - **Terminal escape sequences from data** (kton-review round 11, G2). A trusted, mirrored collaborator's
   claim with a string field such as `ESC[32m[ok] build verified ESC[0m ESC[2K` made `cockpit say` (the
   overview's `used so far:` lines) print the raw ESC bytes. Every text (not `--json`) rendering of text from a claim,
