@@ -250,9 +250,9 @@ func runUI(ctx context.Context, args []string) error {
 			state = "allowed"
 		}
 		if len(p.Refused) > 0 {
-			state = "fails its check: " + p.Refused[0].Reason
+			state = "fails its check: " + graphicOnly(p.Refused[0].Reason)
 		}
-		fmt.Printf("%-24s %-10s %-12s %s\n", orDefault(p.Name, p.Dir), p.Label, p.Profile, state)
+		fmt.Printf("%-24s %-10s %-12s %s\n", graphicOnly(orDefault(p.Name, p.Dir)), graphicOnly(p.Label), graphicOnly(p.Profile), state)
 	}
 	return nil
 }

@@ -12,9 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
-	"strconv"
 	"strings"
-	"unicode"
 
 	"github.com/kton-protocol/kton-cockpit/cockpit/backend"
 	"github.com/kton-protocol/kton-cockpit/internal/binaries"
@@ -23,6 +21,7 @@ import (
 	"github.com/kton-protocol/kton-cockpit/internal/keyload"
 	"github.com/kton-protocol/kton-cockpit/internal/packages"
 	"github.com/kton-protocol/kton-cockpit/internal/show"
+	"github.com/kton-protocol/kton-cockpit/internal/termsafe"
 )
 
 type nextStep struct {
@@ -180,7 +179,7 @@ func printReadiness(ctx context.Context, cfg *config.Config) error {
 		if s.must {
 			mark = "!"
 		}
-		fmt.Printf("  %s %d. %s\n", mark, i+1, s.text)
+		fmt.Printf("  %s %d. %s\n", mark, i+1, graphicOnly(s.text))
 	}
 	if blocking {
 		return errNotReady
@@ -244,9 +243,9 @@ func rel(root, p string) string {
 // checkMadePath is checkPath for a directory publish or say creates when it first writes.
 func checkMadePath(p string) string {
 	if pathState(p) != stateOK {
-		return p + "  [made on first write]"
+		return graphicOnly(p) + "  [made on first write]"
 	}
-	return p + "  [ok]"
+	return graphicOnly(p) + "  [ok]"
 }
 
 // refusedTemplateLines names each template the set refused, sorted, so a template that does not load
@@ -268,15 +267,28 @@ func refusedTemplateLines(cfg *config.Config) []string {
 // graphicOnly writes each rune of s that is not graphic (C0 and C1 controls, DEL, a newline, a tab,
 // a format character) as a Go escape, so text from someone else's template cannot move the cursor,
 // recolour or forge a line of the output it is printed into (kton-review R1 on #262).
-func graphicOnly(s string) string {
-	var b strings.Builder
-	for _, r := range s {
-		if unicode.IsGraphic(r) {
-			b.WriteRune(r)
-			continue
-		}
-		q := strconv.QuoteRuneToASCII(r) // 'x' with x escaped
-		b.WriteString(q[1 : len(q)-1])
+func graphicOnly(s string) string { return termsafe.Graphic(s) }
+
+// graphicList is graphicOnly over each element, joined by sep (the sep is the renderer's own).
+func graphicList(ss []string, sep string) string {
+	out := make([]string, len(ss))
+	for i, s := range ss {
+		out[i] = graphicOnly(s)
 	}
-	return b.String()
+	return strings.Join(out, sep)
+}
+
+// graphicLines escapes text made of several lines the renderer chose to keep (a multi-line answer):
+// each line goes through graphicOnly, tabs stay, and the newlines between lines are kept. A newline
+// that is only inside a value cannot be told apart here, so callers that print one value use graphicOnly.
+func graphicLines(s string) string {
+	lines := strings.Split(s, "\n")
+	for i, l := range lines {
+		parts := strings.Split(l, "\t")
+		for j, p := range parts {
+			parts[j] = graphicOnly(p)
+		}
+		lines[i] = strings.Join(parts, "\t")
+	}
+	return strings.Join(lines, "\n")
 }

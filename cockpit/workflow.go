@@ -360,6 +360,15 @@ func (c *Cockpit) WorkflowRun(ctx context.Context, in WorkflowRunRequest) (res *
 	if err := checkOrigin(in.Origin); err != nil {
 		return nil, err
 	}
+	// The signing keys first: a locked one (no passphrase, or a wrong one) refuses the run here, before
+	// the package's view, the jobs journal or a staged file records that it began (ADR-021 section 4).
+	signing := []string{cfg.PlanktonKey}
+	if in.Check {
+		signing = append(signing, cfg.NektonKey)
+	}
+	if err := unlockKeys(binaries.New(cfg), signing...); err != nil {
+		return nil, err
+	}
 	inst, b, err := installedWorkflow(cfg, in.Name)
 	if err != nil {
 		return nil, err

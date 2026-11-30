@@ -70,24 +70,24 @@ func shellPublish(ctx context.Context, args []string) error {
 	if out.Stdout != "" {
 		fmt.Println(indent(strings.TrimRight(out.Stdout, "\n"), "  | "))
 	}
-	fmt.Printf("record   %s\n", out.FotonID)
+	fmt.Printf("record   %s\n", graphicOnly(out.FotonID))
 	if out.Pending != nil {
-		fmt.Printf("pending  %s: %s\n", out.Pending.Code, out.Pending.Reason)
+		fmt.Printf("pending  %s: %s\n", graphicOnly(out.Pending.Code), graphicLines(out.Pending.Reason))
 	}
 	if out.ExecutedIn != "" {
-		fmt.Printf("ran in   %s\n", out.ExecutedIn)
+		fmt.Printf("ran in   %s\n", graphicOnly(out.ExecutedIn))
 	} else {
 		fmt.Printf("ran      by you — recorded, not run here (no image pinned: cockpit pin <image>)\n")
 	}
 	for _, p := range sortedKeys(out.OutputHashes) {
-		fmt.Printf("  out  %-48s %s\n", p, short16(out.OutputHashes[p]))
+		fmt.Printf("  out  %-48s %s\n", graphicOnly(p), graphicOnly(short16(out.OutputHashes[p])))
 	}
 	for _, p := range out.UndeclaredChanges {
-		fmt.Printf("  also changed, not recorded: %s\n", p)
+		fmt.Printf("  also changed, not recorded: %s\n", graphicOnly(p))
 	}
 	switch {
 	case out.ShareRejected:
-		fmt.Printf("durable here; sharing was refused: %s\n", firstLine(out.ShareReason))
+		fmt.Printf("durable here; sharing was refused: %s\n", graphicOnly(firstLine(out.ShareReason)))
 		fmt.Println("  if someone shared meanwhile, cockpit sync takes theirs in and shares this")
 	case out.Shared:
 		fmt.Printf("persisted and shared (%s)\n", shortSHA(out.Revision))

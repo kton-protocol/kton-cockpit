@@ -327,11 +327,11 @@ func shellSparql(ctx context.Context, args []string) error {
 	if a.Boolean != nil {
 		fmt.Println(*a.Boolean)
 	} else {
-		fmt.Println(strings.Join(a.Vars, "\t"))
+		fmt.Println(graphicList(a.Vars, "\t"))
 		for _, row := range a.Rows {
 			vals := make([]string, len(a.Vars))
 			for i, v := range a.Vars {
-				vals[i] = row[v]
+				vals[i] = graphicOnly(row[v])
 			}
 			fmt.Println(strings.Join(vals, "\t"))
 		}
@@ -339,7 +339,7 @@ func shellSparql(ctx context.Context, args []string) error {
 			fmt.Printf("(cut at %d rows; --limit raises it)\n", a.Limit)
 		}
 	}
-	fmt.Printf("(%s)\n", a.Via)
+	fmt.Printf("(%s)\n", graphicOnly(a.Via))
 	return nil
 }
 
@@ -369,7 +369,7 @@ func printAnswer(ctx context.Context, cfg *config.Config, out *cockpit.AskResult
 	}
 	r := binaries.New(cfg)
 	if out.ResolvedFrom != "" {
-		fmt.Printf("(%s → its bytes %s)\n", out.ResolvedFrom, short16(out.Ref))
+		fmt.Printf("(%s → its bytes %s)\n", graphicOnly(out.ResolvedFrom), graphicOnly(short16(out.Ref)))
 	}
 
 	switch out.Query {
@@ -377,20 +377,20 @@ func printAnswer(ctx context.Context, cfg *config.Config, out *cockpit.AskResult
 		for _, id := range out.Included {
 			rec, err := r.FotonByID(ctx, id)
 			if err != nil {
-				fmt.Printf("%s  [%s]\n", id, tier[id])
+				fmt.Printf("%s  [%s]\n", graphicOnly(id), graphicOnly(tier[id]))
 				continue
 			}
-			fmt.Printf("record   %s\n", id)
-			fmt.Printf("signed   %s (tier %s)\n", shortID(rec.SignerKeyID), tier[id])
-			fmt.Printf("command  %s\n", rec.Cmd)
+			fmt.Printf("record   %s\n", graphicOnly(id))
+			fmt.Printf("signed   %s (tier %s)\n", graphicOnly(shortID(rec.SignerKeyID)), graphicOnly(tier[id]))
+			fmt.Printf("command  %s\n", graphicOnly(rec.Cmd))
 			if rec.EnvRef != "" {
-				fmt.Printf("ran in   %s\n", rec.EnvRef)
+				fmt.Printf("ran in   %s\n", graphicOnly(rec.EnvRef))
 			}
 			for _, f := range rec.Inputs {
-				fmt.Printf("  in   %-48s %s\n", f.Path, short16(f.Hash))
+				fmt.Printf("  in   %-48s %s\n", graphicOnly(f.Path), graphicOnly(short16(f.Hash)))
 			}
 			for _, f := range rec.Outputs {
-				fmt.Printf("  out  %-48s %s\n", f.Path, short16(f.Hash))
+				fmt.Printf("  out  %-48s %s\n", graphicOnly(f.Path), graphicOnly(short16(f.Hash)))
 			}
 		}
 	case "producer", "uses", "lineage":
@@ -399,12 +399,12 @@ func printAnswer(ctx context.Context, cfg *config.Config, out *cockpit.AskResult
 			if rec, err := r.FotonByID(ctx, f.ID); err == nil {
 				cmd = rec.Cmd
 			}
-			fmt.Printf("%s  %-8s %s\n", short16(f.ID), tier[f.ID], cmd)
+			fmt.Printf("%s  %-8s %s\n", graphicOnly(short16(f.ID)), graphicOnly(tier[f.ID]), graphicOnly(cmd))
 		}
 	case "reproductions":
 		fmt.Printf("↻%d — %d independent verified signer(s) produced these bytes\n", out.VerifiedSigners, out.VerifiedSigners)
 		for _, f := range out.Fotons {
-			fmt.Printf("  %s  %s\n", short16(f.ID), tier[f.ID])
+			fmt.Printf("  %s  %s\n", graphicOnly(short16(f.ID)), graphicOnly(tier[f.ID]))
 		}
 	case "about", "by":
 		names := map[string]string{}
@@ -416,14 +416,14 @@ func printAnswer(ctx context.Context, cfg *config.Config, out *cockpit.AskResult
 			if what == "" {
 				what = c.Predicate
 			}
-			fmt.Printf("%s  %-8s %-12s about %s  %s", short16(c.ID), tier[c.ID], what, short16(c.Subject), fieldsLine(c.Object))
+			fmt.Printf("%s  %-8s %-12s about %s  %s", graphicOnly(short16(c.ID)), graphicOnly(tier[c.ID]), graphicOnly(what), graphicOnly(short16(c.Subject)), fieldsLine(c.Object))
 			if c.When != "" {
-				fmt.Printf("  (%s)", c.When)
+				fmt.Printf("  (%s)", graphicOnly(c.When))
 			}
 			fmt.Println()
 		}
 	default:
-		fmt.Println(out.Raw)
+		fmt.Println(graphicLines(out.Raw))
 	}
 	if len(out.Included) == 0 && out.Query != "scope" {
 		fmt.Println("nothing verified answers this")
@@ -487,7 +487,7 @@ func fieldsLine(obj any) string {
 	m, ok := obj.(map[string]any)
 	if !ok {
 		b, _ := json.Marshal(obj)
-		return string(b)
+		return graphicOnly(string(b))
 	}
 	keys := make([]string, 0, len(m))
 	for k := range m {
@@ -503,7 +503,7 @@ func fieldsLine(obj any) string {
 		if strings.ContainsAny(v, " \t") {
 			v = strconv.Quote(v)
 		}
-		parts = append(parts, k+"="+v)
+		parts = append(parts, graphicOnly(k)+"="+graphicOnly(v))
 	}
 	return strings.Join(parts, " ")
 }
@@ -549,7 +549,7 @@ func shellFeed(ctx context.Context, args []string) error {
 		for _, s := range r.Signers {
 			by = append(by, s.Name+" ("+s.Tier+")")
 		}
-		fmt.Printf("%s  %-5s  %s  %s\n", r.ID, r.Kind, r.Registry, strings.Join(by, ", "))
+		fmt.Printf("%s  %-5s  %s  %s\n", graphicOnly(r.ID), graphicOnly(r.Kind), graphicOnly(r.Registry), graphicList(by, ", "))
 	}
 	if f.Untrusted > 0 {
 		fmt.Printf("(%d not verified by a key in your trust tiers: counted, not shown)\n", f.Untrusted)
@@ -557,6 +557,6 @@ func shellFeed(ctx context.Context, args []string) error {
 	if f.More {
 		fmt.Println("(more after this page)")
 	}
-	fmt.Println("cursor:", f.Cursor)
+	fmt.Println("cursor:", graphicOnly(f.Cursor))
 	return nil
 }

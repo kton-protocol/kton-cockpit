@@ -207,14 +207,14 @@ func runIndex(ctx context.Context, args []string) error {
 		case d == nil:
 			fmt.Println("daemon: not started")
 		case !d.Answering:
-			fmt.Printf("daemon: not answering at %s (container %s) — the next query starts it again\n", d.URL, d.Container)
+			fmt.Printf("daemon: not answering at %s (container %s) — the next query starts it again\n", graphicOnly(d.URL), graphicOnly(d.Container))
 		default:
-			fmt.Printf("daemon: %s, container %s\n  image  %s\n  schema %d\n  memory %s\n  registries %d\n", d.URL, d.Container, d.Image, d.Schema, d.Memory, d.Registries)
+			fmt.Printf("daemon: %s, container %s\n  image  %s\n  schema %d\n  memory %s\n  registries %d\n", graphicOnly(d.URL), graphicOnly(d.Container), graphicOnly(d.Image), d.Schema, graphicOnly(d.Memory), d.Registries)
 			for _, w := range st.Warnings {
-				fmt.Printf("  ! %s\n", w)
+				fmt.Printf("  ! %s\n", graphicOnly(w))
 			}
 		}
-		fmt.Printf("store: %s\n", st.Store)
+		fmt.Printf("store: %s\n", graphicOnly(st.Store))
 		for _, b := range st.Building {
 			fmt.Printf("building: view %s since %s (%s), %s\n", b.Slot, b.Since.Local().Format("15:04:05"), time.Since(b.Since).Round(time.Second), b.Phase)
 		}
@@ -266,19 +266,19 @@ func printIndexRegistries(l IndexRegistries) {
 		if r.Stale != nil && *r.Stale {
 			state = "  stale: read again at the next query"
 		}
-		fmt.Printf("%s\n  %d record(s), %d key(s), cursor %d%s\n", where, r.Records, len(r.Keys), r.Cursor, state)
+		fmt.Printf("%s\n  %d record(s), %d key(s), cursor %d%s\n", graphicOnly(where), r.Records, len(r.Keys), r.Cursor, state)
 		for _, by := range r.ReadBy {
-			fmt.Printf("  read for %s, last %s\n", by.Root, by.LastRead)
+			fmt.Printf("  read for %s, last %s\n", graphicOnly(by.Root), graphicOnly(by.LastRead))
 		}
 	}
 	for _, root := range l.Roots {
 		if root.Problem != "" {
-			fmt.Printf("\n%s: %s\n", root.Root, root.Problem)
+			fmt.Printf("\n%s: %s\n", graphicOnly(root.Root), graphicOnly(root.Problem))
 			continue
 		}
-		fmt.Printf("\n%s admits %d package(s)\n", root.Root, len(root.Packages))
+		fmt.Printf("\n%s admits %d package(s)\n", graphicOnly(root.Root), len(root.Packages))
 		for _, p := range root.Packages {
-			fmt.Printf("  %s  %s\n", p.Name, shortID(p.Revision))
+			fmt.Printf("  %s  %s\n", graphicOnly(p.Name), graphicOnly(shortID(p.Revision)))
 		}
 	}
 }

@@ -81,7 +81,7 @@ func runNewFromFoton(ctx context.Context, slug, id string) error {
 		if err := os.WriteFile(to, b, 0o644); err != nil {
 			return err
 		}
-		fmt.Printf("  %-40s %s  (%s)\n", in.to, in.Hash[:19]+"…", from)
+		fmt.Printf("  %-40s %s  (%s)\n", graphicOnly(in.to), in.Hash[:19]+"…", graphicOnly(from))
 	}
 	if body != "" {
 		if err := os.WriteFile(filepath.Join(dst, script), []byte(body), 0o644); err != nil {
@@ -99,10 +99,10 @@ func runNewFromFoton(ctx context.Context, slug, id string) error {
 	made = true
 
 	fmt.Printf("\n%s/%s — every input matches the hash %s records\n", runsRel(cfg), slug, short16(id))
-	fmt.Printf("  %-11s %s\n", script, rec.Cmd)
+	fmt.Printf("  %-11s %s\n", script, graphicOnly(rec.Cmd))
 	if rec.EnvRef != "" && rec.EnvRef != cfg.Raw.Execution.Image {
-		fmt.Printf("\n  it ran in   %s\n  you pin     %s\n", rec.EnvRef, orNone(cfg.Raw.Execution.Image))
-		fmt.Printf("  to run where it ran:  cockpit pin %s\n", strings.TrimPrefix(rec.EnvRef, "oci://"))
+		fmt.Printf("\n  it ran in   %s\n  you pin     %s\n", graphicOnly(rec.EnvRef), graphicOnly(orNone(cfg.Raw.Execution.Image)))
+		fmt.Printf("  to run where it ran:  cockpit pin %s\n", graphicOnly(strings.TrimPrefix(rec.EnvRef, "oci://")))
 	}
 	fmt.Printf("\n  then:  cockpit run %s\n", slug)
 	return nil
@@ -227,7 +227,7 @@ func reproductionReport(ctx context.Context, cfg *config.Config, rel string, out
 	}
 	rec, err := binaries.New(cfg).FotonByID(ctx, theirID)
 	if err != nil {
-		fmt.Printf("\ncannot compare with %s: %v\n", short16(theirID), err)
+		fmt.Printf("\ncannot compare with %s: %s\n", short16(theirID), graphicOnly(err.Error()))
 		return
 	}
 	mine := map[string]string{} // hash -> my path
@@ -249,7 +249,7 @@ func reproductionReport(ctx context.Context, cfg *config.Config, rel string, out
 		return
 	}
 	fmt.Printf("\nnot the same bytes as %s: %d of its %d output(s) differ (%s)\n",
-		short16(theirID), len(differ), len(rec.Outputs), strings.Join(differ, ", "))
+		short16(theirID), len(differ), len(rec.Outputs), graphicList(differ, ", "))
 }
 
 func reproducesOf(runMD string) string {

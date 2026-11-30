@@ -495,3 +495,40 @@ func TestQueryRun_RelativeIRIsResolveAsInTheIndex(t *testing.T) {
 		t.Errorf("a relative IRI resolves alike: index %v, run %v", idx.Sparql.Rows, run.Sparql.Rows)
 	}
 }
+
+// ADR-021: a reproduction that would sign, with the foton key encrypted and a wrong passphrase, is
+// refused identity.locked before it stores anything, and the repository is as it was.
+func TestReproduce_AWrongPassphraseWritesNothing(t *testing.T) {
+	r := testrepo.New(t)
+	study := r.SeedScope(t, "study")
+	raw := testrepo.DefaultConfig()
+	raw.Claims.AllowedTemplates = append(raw.Claims.AllowedTemplates, "describes")
+	raw.Claims.Scopes = map[string]string{"study": study}
+	raw.Query.Image = oxigraphImage
+	r.WriteConfig(t, raw)
+	r.Use(t)
+	ctx := context.Background()
+	if res, _, err := Say(ctx, nil, SayRequest{Subject: "urn:example:x", Template: "describes", Scope: "study",
+		Fields: map[string]string{"value": "zero"}}); err != nil || res.IsError {
+		t.Fatalf("say: %v %s", err, errText(res))
+	}
+	a, err := New(Start{}).Ask(ctx, AskRequest{Query: "sparql", Reproducible: true, Sparql: `PREFIX nk: <https://kton.dev/v/>
+SELECT ?c WHERE { ?c nk:about ?s }`})
+	if err != nil || a.Sparql.Run == nil {
+		t.Fatalf("a query run: %v %+v", err, a.Sparql)
+	}
+	encryptInPlace(t, r.Key(testrepo.SessionID), testPass)
+	before := snapshot(t, r)
+	passphraseIs(t, "not the passphrase")
+	_, err = New(Start{}).Reproduce(ctx, ReproduceRequest{Run: a.Sparql.Run.FotonID})
+	if ref := refusalOf(t, err); ref.Code != "identity.locked" || !strings.Contains(ref.Reason, "wrong passphrase") {
+		t.Fatalf("want identity.locked / wrong passphrase, got %s: %s", ref.Code, ref.Reason)
+	}
+	if snapshot(t, r) != before {
+		t.Error("a refused reproduction changed the repository")
+	}
+	passphraseIs(t, testPass)
+	if _, err := New(Start{}).Reproduce(ctx, ReproduceRequest{Run: a.Sparql.Run.FotonID}); err != nil {
+		t.Errorf("with the right passphrase the same reproduction signs: %v", err)
+	}
+}
