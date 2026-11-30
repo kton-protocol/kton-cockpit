@@ -80,10 +80,11 @@ func (s *shWorld) claim(name string, scope, prev *pitem, key int, tmpl string) *
 	return s.w.claim(name, a)
 }
 
-// flatPredicate is the predicate of a flat claim the projection rewrites: nanopub percent-encodes the space.
+// flatPredicate is the predicate of a flat claim (no template). The kernel since v0.5.3 refuses a predicate that is no IRI as
+// written (a raw space), so it carries the escape itself; the projection keeps it as is.
 // A template with such a predicate is refused by the kernel (v0.5.1), a flat claim (nekton claim <spec>, no
 // template) is signed as written, and a claim like it can arrive from any federation source.
-const flatPredicate = "https://example.org/a b"
+const flatPredicate = "https://example.org/a%20b"
 
 // flatClaim is a scoped claim authored without a template: a spec with the predicate as given, chained
 // under scope after prev.
