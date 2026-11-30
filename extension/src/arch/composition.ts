@@ -154,12 +154,14 @@ const part = (id: string, heading: string, blocks: unknown[]) => ({ id, heading,
 const diagramBlock = (id: string, d: Diagram, caption: string) => ({ id, use: { package: BUILTIN, block: "mermaid" }, options: { source: d.source, alt: d.alt, caption }, empty: "show" });
 /** Wiring diagrams of compositions, at most this many (the rest are said). */
 export const MAX_WIRING = 12;
-const failed = <T>(id: string, what: string, l: Loadable<T>): unknown | undefined => (l.ok ? undefined : notice(id, `${what} could not be read: ${l.message}`, "warning"));
+/** A cockpit's refusal as a sentence: its usage text (an older cockpit that does not know the subcommand or flag) is never shown. */
+export const plainWhy = (message: string): string => (/\busage:/i.test(message) ? "this cockpit cannot list this (needs v0.5.13 or later)" : message);
+const failed = <T>(id: string, what: string, l: Loadable<T>): unknown | undefined => (l.ok ? undefined : notice(id, `${what} could not be read: ${plainWhy(l.message)}`, "warning"));
 
 /** The coverage notice: the registries the cockpit lists, this window's folders marked, a failure named (spec §1, §8). */
 function coverage(r: ArchRead): string {
   const root = sec(r.config) ? dirOfRepo(sec(r.config)?.path ?? "") : "";
-  if (!r.registries.ok) return `Registries: could not be read: ${r.registries.message}`;
+  if (!r.registries.ok) return /\busage:/i.test(r.registries.message) ? "Registries: this cockpit cannot list its registries (needs v0.5.13 or later)." : `Registries: could not be read: ${r.registries.message}`;
   const reg = r.registries.value;
   const here = (d: string): string => (root && d && (d === root || d.startsWith(`${root}/`) || root.startsWith(`${d}/`)) ? " (this window)" : "");
   const parts = reg.registries.map((x) => `${x.dir ?? short(x.id)}${x.dir ? here(x.dir) : ""}`);
@@ -277,11 +279,11 @@ export function archComposition(o: ArchOptions): ArchBuilt {
     diagrams["one-graph"] = one;
     dataBlocks.push(diagramBlock("one-graph", one, "Packages, templates, scopes and sources: a package declares a template, a template is written into a scope (with the claim count)"));
   }
-  const dataPart = part("data", `Data · ${scopeCount}`, dataBlocks);
+  const dataPart = part("data", `Data · ${scopes.rows.length}`, dataBlocks);
 
   const head = { id: "head", blocks: [
     notice("head", "What this cockpit holds", "head", { eyebrow: `Architecture · ${sec(r.config) ? dirOfRepo(sec(r.config)?.path ?? "").split("/").pop() || "registry" : "registry"}${r.version ? ` · ${r.version}` : ""}`, lede: `Read ${hhmm} from ${nReg === undefined ? "the registries" : plural(nReg, "registry", "registries")} in this window.` }),
-    rowsBlock("tiles", "head", { card: "yes", columns: ["admitted", "compositions", "blocks", "templates", "scopes", "claims"], labels: ["admitted|Admitted packages", "compositions|Compositions", "blocks|Blocks", "templates|Templates", "scopes|Scopes", "claims|Claims"] }),
+    rowsBlock("tiles", "head", { card: "yes", tiles: "yes", columns: ["admitted", "compositions", "blocks", "templates", "scopes", "claims"], labels: ["admitted|Admitted packages", "compositions|Compositions", "blocks|Blocks", "templates|Templates", "scopes|Scopes", "claims|Claims"] }),
     notice("identity", `as ${o.identity} · unverified`),
     notice("coverage", coverage(r), "info"),
   ] };

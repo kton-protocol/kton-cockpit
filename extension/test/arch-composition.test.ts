@@ -47,7 +47,7 @@ test("arch: a head above four tabs; each tab label carries the count of its tabl
   assert.equal(d.parts[1]?.layout?.type, "tabs");
   const tabs = d.parts[1]?.parts ?? [];
   assert.deepEqual(tabs.map((t) => t.id), ["compositions", "templates", "installed", "data"]);
-  assert.deepEqual(tabs.map((t) => t.heading), [`Compositions · ${b.tables.compositions.rows.length}`, `Templates · ${b.tables.templates.rows.length}`, `Packages · ${b.tables.installed.rows.length}`, `Data · 2`]);
+  assert.deepEqual(tabs.map((t) => t.heading), [`Compositions · ${b.tables.compositions.rows.length}`, `Templates · ${b.tables.templates.rows.length}`, `Packages · ${b.tables.installed.rows.length}`, `Data · ${b.tables.scopes.rows.length}`]);
   assert.deepEqual(b.tables.installed.rows.map((r) => r["state"]), ["admitted", "admitted", "not admitted", "refused 1"]);
   // the same arrays feed the tiles
   assert.deepEqual(b.tables.head.rows[0], { admitted: "2", compositions: "2", blocks: "2", templates: "2", scopes: "2", claims: "10" });
@@ -120,6 +120,9 @@ test("arch: the coverage notice names the registries the cockpit lists, this win
   assert.match(text, /\/other\/registry(?! \(this window\))/);
   assert.match(text, /\/broken: could not be read: cannot read/);
   assert.match(cov({ registries: { ok: false, message: "no index" } }), /Registries: could not be read: no index/);
+  const old = cov({ registries: { ok: false, message: "cockpit: usage: cockpit index status [--json]|start|stop|rebuild" } });
+  assert.equal(old, "Registries: this cockpit cannot list its registries (needs v0.5.13 or later).");
+  assert.ok(!/usage/i.test(old));
   assert.match(cov({ status: ok({ kind: "x", warnings: [], building: [{ phase: "writing the view" }] }) }), /being built/);
 });
 
