@@ -1716,7 +1716,10 @@ key (kton#232), with one attribution graph per key that verifies it; no trust ti
 it reads into the store what changed in each registry of the union, by the kernel's position (kton#233):
 an equal position reads nothing, otherwise the records since its cursor, or all of them when the epoch
 changed, when records arrived unnumbered, or when the query trusts a key the registry was not yet
-attributed under; a read only adds until it is done, so a concurrent answer never lacks a record the registry
+attributed under, or when the kernel's `Held` digest of the record keys the registry holds differs from the
+index's own (what it stored at the last read, plus the keys that read brought): a registry that lost a record
+behind the kernel's back (a checkout or merge) is read again from 0, even when its numbering grew meanwhile
+(`Held` detects loss, not a forger who cancels it; `TestOxigraph_ARecordRemovedWhileTheNumberingGrowsIsForgotten`, `-tags docker`); a read only adds until it is done, so a concurrent answer never lacks a record the registry
 held. Attribution is kept per registry, as its own copy of a record carries it. A query's dataset is chosen
 per query: the default graph holds every plankton record of the union and its attribution to the keys the
 configuration trusts; the named graphs hold the claims such a

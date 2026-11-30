@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+### Security
+
+- **The oxigraph index forgets a record a registry lost, also when its numbering grew** (kton-review security
+  round 11, finding B / patchview P1). A record line removed from a source registry together with a higher
+  `.seq` kept the read incremental, so the dropped claim stayed in the patched view, the registry's generation
+  did not move, and a say onto a dropped scope head was refused. The index now keeps the kernel's
+  `core.Position.Held` digest per registry and reads from 0 when it differs from what it expects (loss, not
+  forgery; the kernel-checked head covers that). A registry read before this change is read once in full.
+  Test: `TestOxigraph_ARecordRemovedWhileTheNumberingGrowsIsForgotten`.
+
 ## v0.5.15 — 2026-11-25
 
 Signing costs one claim (ADR-022): the index's view is patched by what arrived instead of re-projected, and
