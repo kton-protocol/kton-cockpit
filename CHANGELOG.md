@@ -10,7 +10,7 @@
   written" from "stored" without parsing prose, reported nothing signed and said it again: a duplicate or a
   fork. The refusal now carries `stored` (ids in this repository's registry), `waiting`, and in a batch
   `hanging` and `refused`, in the JSON refusal, over `serve`, and in the reason text (so MCP's tool error names
-  them); none set means nothing was stored (SPEC §6, §8.5, §8.9). A confirm that cannot read a federation
+  them); none set means nothing was stored (SPEC §6, SPEC §8.5, SPEC §8.9). A confirm that cannot read a federation
   source for a claim the own registry holds is the new `claim.unconfirmed` (stored, waiting), no longer
   `claim.not-registered`, which is now only for a claim the own registry does not hold.
   Tests: `TestSay_AnAnchorFailureAfterStoringNamesTheStoredClaim`,
