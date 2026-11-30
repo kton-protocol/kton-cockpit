@@ -2,13 +2,15 @@
 
 ## v0.5.16 — 2026-11-30
 
-A security release: kton-review's round 11 on v0.5.15 (A1, A2, B, P1, R-H, G1-rev, G2 and the keys tests),
-every finding closed and re-checked by kton-review with its own proofs of concept. `say` takes a scope's
+A security release: kton-review's round 11 on v0.5.15. The cockpit's findings (A1, A2, B, P1, R-H, G1-rev, G2
+and the keys tests) are closed and re-checked by kton-review with its own proofs of concept; round 11's two
+findings in the VS Code extension (batch signing's outcome after a commit and in which dialog) are open with
+ui-shell. `say` takes a scope's
 head from the kernel's scope files, never from the index, which any local user can write over its loopback
 port (a token on the index endpoint follows with cockpit-runtime's image). The index detects a registry that
 lost records through the store's own kernel. A refusal after storing says what was stored. Text from claims
-and packages is escaped on the terminal. `serve` gains `say/batch`. kton v0.5.3. Reviewed by kton-review
-(#274, #275, #276, #279).
+and packages is escaped on the terminal. `serve` gains `say/batch`. kton v0.5.3. The extension's composition host on ktonpkg v0.10.0 (#268) and its
+batch signing in one say (#273, ui-shell's). Reviewed by kton-review (#268, #273, #274, #275, #276, #279).
 
 ### Migrating from v0.5.15
 
