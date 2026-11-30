@@ -991,11 +991,11 @@ await step("S7", 2, "ask answers non-JSON: an error, and the last good data stay
 
 const p4Person = async () => (await decidesAbout(P.P4)).filter((d) => d.s === PERSON);
 
-await step("S7", 5, "say refused (exit 2, JSON refusal): Not signed with the reason; no claim", async () => {
+await step("S7", 5, "say refused (exit 2, JSON refusal): a code not known to precede storing is unknown whether signed (read the registry); no claim", async () => {
   faults("say-refuse");
   const d = await chooseOnPanel("Decided by an agent key only", "b");
   await signInDialog(d);
-  await toast(/Not signed: the cockpit refused: the template decides is not allowed here/).waitFor({ timeout: PT(15000) });
+  await toast(/Unknown whether signed: the template decides is not allowed here; read the registry before saying again/).waitFor({ timeout: PT(15000) });
   await d.locator('[data-testid="sign-outcome"][data-state="failed"]').waitFor();
   check((await p4Person()).length === 0, "no claim", 0, (await p4Person()).length);
   await shot("s7-refusal");

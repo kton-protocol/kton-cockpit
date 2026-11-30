@@ -254,8 +254,17 @@ export interface BatchRetry {
  * planBatch, so a failure of one is the cockpit's (its refusal, a lost connection), and then the plans after it are not
  * signed. The first failure ends the run: those signed before it stay signed and are returned with it.
  */
-/** Batch refusal codes the cockpit gives only in the check phase, before any claim is stored (cockpit/saybatch.go). */
-const BEFORE_STORING: ReadonlySet<string> = new Set(["argument", "binding", "verb.disabled", "vocabulary", "scope.unknown", "scope.moved", "template.changed", BATCH_UNSUPPORTED, "store.busy"]);
+/**
+ * Refusal codes the cockpit (and this shell, before it calls) gives only before any claim is stored (cockpit/saybatch.go).
+ * One list for every sign path (single say, per-claim fallback, one-write batch): any other refusal (store, anchor, union,
+ * kernel, material, ...) can come after the claim was stored and committed locally, so it is "unknown whether signed".
+ */
+export const BEFORE_STORING: ReadonlySet<string> = new Set(["argument", "binding", "verb.disabled", "vocabulary", "scope.unknown", "scope.moved", "template.changed", BATCH_UNSUPPORTED, "store.busy", "dialog.required", "dialog.mismatch"]);
+
+/** The one text for a refusal that may have come after the claim was stored. */
+export function unknownSigned(reason: string): string {
+  return `Unknown whether signed: ${reason}; read the registry before saying again`;
+}
 
 export async function signBatch(t: Transport, b: BatchPlan, consent: DialogConsent | undefined, retry?: BatchRetry): Promise<Outcome<BatchResult>> {
   if (b.plans.some((p) => p.keyRole === "person" || p.needsDialog)) {
@@ -317,7 +326,9 @@ export async function signBatch(t: Transport, b: BatchPlan, consent: DialogConse
         await wait(retry.delayMs);
         continue;
       }
-      return { ok: true, value: { signed, stopped: { index, code: out.refusal.code, reason: out.refusal.reason, unknown: false } } };
+      // the same allow-list as above: a refusal not known to precede storing is unknown, and ends the run at this claim
+      const before = BEFORE_STORING.has(out.refusal.code);
+      return { ok: true, value: { signed, stopped: { index, code: out.refusal.code, reason: before ? out.refusal.reason : `${out.refusal.reason}; read the registry before saying again`, unknown: !before } } };
     }
   }
   return { ok: true, value: { signed } };

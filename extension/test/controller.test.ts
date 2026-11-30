@@ -131,8 +131,8 @@ class FakeHost implements UiHost {
   trees: Record<string, readonly TreeNode[]> = {};
   panels: Array<{ key: string; html: string; onMessage?: (m: unknown) => void }> = [];
   closed: string[] = [];
-  dialogs: Array<{ title: string; detail: string }> = [];
-  outcomes: Array<{ ok: boolean; text: string }> = [];
+  dialogs: Array<{ id: string; title: string; detail: string }> = [];
+  outcomes: Array<{ id?: string; ok: boolean; text: string }> = [];
   confirmAnswer = false;
   picks: string[] = [];
   inputs: string[] = [];
@@ -159,8 +159,9 @@ class FakeHost implements UiHost {
     this.compositions.push(c);
     return { post: (m: unknown) => void c.posted.push(m) };
   }
-  async signDialog(title: string, detail: string): Promise<boolean> { this.dialogs.push({ title, detail }); return this.confirmAnswer; }
-  signOutcome(ok: boolean, text: string): void { this.outcomes.push({ ok, text }); }
+  signGate?: Promise<void>;
+  async signDialog(id: string, title: string, detail: string): Promise<boolean> { this.dialogs.push({ id, title, detail }); if (this.signGate) await this.signGate; return this.confirmAnswer; }
+  signOutcome(id: string, ok: boolean, text: string): void { this.outcomes.push({ id, ok, text }); }
   async openWindow(folder: string): Promise<void> { this.windows.push(folder); }
   externalFails?: string;
   async runExternal(ext: string, cmd: string): Promise<boolean> { if (!this.installed.has(ext)) return false; if (this.externalFails) throw new Error(this.externalFails); this.external.push(cmd); return true; }
@@ -344,7 +345,7 @@ test("S3.4/S3.5/S4.1: a decision is signed only after the dialog, with the perso
   assert.equal(await wb.onDecisionIntent(row, decisionIntent("b")), "signed");
   assert.equal(t.says[0]?.as, "qa-decider");
   assert.deepEqual(t.says[0]?.fields, { answers: sha("1"), outcome: "https://schema.org/AcceptAction", choice: "b" });
-  assert.deepEqual(h.outcomes.at(-1), { ok: true, text: `Signed ${sha("9")}` });
+  assert.deepEqual({ ...h.outcomes.at(-1), id: undefined }, { id: undefined, ok: true, text: `Signed ${sha("9")}` });
 });
 
 test("S3.7/S4.1: a/b on the Home card open the same dialog (never one click) and sign with the person key", async () => {
@@ -495,7 +496,7 @@ function faultyCockpit(mode: "refuse" | "garbage"): string {
 
 for (const [label, exe, expect] of [
   ["S7.1 missing cockpit", "/nonexistent/cockpit", /Not signed: cannot run \/nonexistent\/cockpit.*kton\.cockpit\.path/],
-  ["S7.5 a refusal", "refuse", /Not signed: the cockpit refused: the template decides is not allowed here/],
+  ["S7.5 a refusal", "refuse", /Unknown whether signed: the template decides is not allowed here; read the registry before saying again/],
   ["S7.6 malformed JSON", "garbage", /Unknown whether signed: say: the answer is not JSON\. Check the registry before signing again/],
 ] as const) {
   test(`${label}: a clear message, shown in the dialog too, and nothing signed`, async () => {
@@ -581,7 +582,7 @@ test("S7.8: a say answered with pending store.busy is signed, shown as not yet c
   assert.ok(!h.errors.some((e) => /Not signed/.test(e)), "never told 'not signed' about a signed claim");
 });
 
-for (const code of ["store", "template.not-allowed"]) {
+for (const code of ["store", "anchor", "template.not-allowed"]) {
   test(`S7.4: a refusal with code ${code} is never retried (it may come after the claim was signed); say is called once`, async () => {
     const { t, h, wb } = await setup();
     t.sayOutcomes = [{ ok: false, refusal: { code, reason: `refused: ${code}` } }];
@@ -589,9 +590,72 @@ for (const code of ["store", "template.not-allowed"]) {
     assert.equal(await wb.onDecisionIntent({ msg: P1 }, decisionIntent("b")), "failed");
     assert.equal(t.sayCalls, 1, "exactly one say: only store.busy is retried");
     assert.ok(!h.statusHistory.some((s) => s.startsWith("registry locked")), "no retry shown");
-    assert.match(h.errors.at(-1) ?? "", new RegExp(`Not signed: the cockpit refused: refused: ${code.replace(".", "\\.")}`));
+    assert.match(h.errors.at(-1) ?? "", new RegExp(`^Unknown whether signed: refused: ${code.replace(".", "\\.")}; read the registry before saying again`));
+    assert.ok(!h.errors.some((e) => /Not signed/.test(e)), "a refusal that may follow the store is never 'Not signed'");
+    assert.match(h.outcomes.at(-1)?.text ?? "", /^Unknown whether signed/);
   });
 }
+
+test("A1: a refusal known to come before storing (argument) is 'Not signed'", async () => {
+  const { t, h, wb } = await setup();
+  t.sayOutcomes = [{ ok: false, refusal: { code: "argument", reason: "bad argument" } }];
+  h.confirmAnswer = true;
+  assert.equal(await wb.onDecisionIntent({ msg: P1 }, decisionIntent("b")), "failed");
+  assert.match(h.errors.at(-1) ?? "", /^Not signed: the cockpit refused: bad argument/);
+});
+
+for (const code of ["store", "anchor"]) {
+  test(`A1: per-claim fallback: a ${code} refusal at claim 2 stops there, claim 1 is signed and claim 2 is unknown, claim 3 is not tried`, async () => {
+    const t = new FakeTransport();
+    t.templateList = [...TEMPLATES, RANK_TPL];
+    t.sayOutcomes = [{ ok: true, value: { claimId: sha("1"), confirmation: "x" } }, { ok: false, refusal: { code, reason: `push rejected (${code})` } }];
+    const { h, wb } = await setup({}, t);
+    h.confirmAnswer = true;
+    const r = await wb.signBatchAct(rankControl, [rankItem(1, "a"), rankItem(2, "b"), rankItem(3, "c")], "Rank 3");
+    assert.equal(r.result, "failed");
+    assert.deepEqual(r.signed.map((s) => s.index), [0]);
+    assert.equal(t.sayCalls, 2, "never retried, the third not tried");
+    const text = h.errors.at(-1) ?? "";
+    assert.match(text, /Signed 1 of 3[^]*Claim 2 of 3[^]*may or may not be signed \(push rejected[^]*check the registry before signing again/);
+    assert.ok(!/^Not signed/.test(text) && !/was refused/.test(text));
+  });
+}
+
+test("A1: per-claim fallback: an unknown refusal at claim 1 does not say 'Not signed'", async () => {
+  const t = new FakeTransport();
+  t.templateList = [...TEMPLATES, RANK_TPL];
+  t.sayOutcomes = [{ ok: false, refusal: { code: "store", reason: "push rejected" } }];
+  const { h, wb } = await setup({}, t);
+  h.confirmAnswer = true;
+  await wb.signBatchAct(rankControl, [rankItem(1, "a"), rankItem(2, "b")], "Rank 2");
+  assert.match(h.errors.at(-1) ?? "", /^Claim 1 of 2[^]*may or may not be signed/);
+});
+
+test("A2: two dialogs open: each outcome lands in its own dialog; a second signature while one is in progress is refused in its own dialog", async () => {
+  const { t, h, wb } = await setup();
+  h.confirmAnswer = true;
+  let open!: () => void;
+  h.signGate = new Promise<void>((r) => (open = r));
+  const a = wb.onDecisionIntent({ msg: P1 }, decisionIntent("a"));
+  const b = wb.onDecisionIntent({ msg: P1 }, decisionIntent("b"));
+  for (let i = 0; i < 50 && h.dialogs.length < 2; i++) await new Promise((r) => setTimeout(r, 1));
+  assert.equal(h.dialogs.length, 2);
+  assert.notEqual(h.dialogs[0]?.id, h.dialogs[1]?.id);
+  open();
+  const [ra, rb] = await Promise.all([a, b]);
+  assert.deepEqual([ra as string, rb as string].sort(), ["failed", "signed"]);
+  assert.equal(t.says.length, 1, "one signature only");
+  const idOf = (r: string) => h.dialogs[[ra as string, rb as string].indexOf(r)]?.id;
+  const okOut = h.outcomes.filter((o) => o.ok);
+  const badOut = h.outcomes.filter((o) => !o.ok);
+  assert.deepEqual(okOut.map((o) => o.id), [idOf("signed")]);
+  assert.deepEqual(badOut.map((o) => o.id), [idOf("failed")]);
+  assert.match(badOut[0]?.text ?? "", /another signature is in progress/);
+  // the slot is free again
+  delete h.signGate;
+  assert.equal(await wb.onDecisionIntent({ msg: P1 }, decisionIntent("b")), "signed");
+  assert.equal(h.outcomes.at(-1)?.id, h.dialogs.at(-1)?.id);
+});
 
 test("S7.4: an error that mentions a lock is NOT retried (the claim may be signed); the registry decides", async () => {
   const { t, h, wb } = await setup();
@@ -776,8 +840,8 @@ test("H8: an act that ends after the frame reloaded (the dialog took its column)
   const { h, wb } = await setup({}, withTestPackage());
   const c = await openTestShell(h, wb);
   let release: (v: boolean) => void = () => undefined;
-  h.signDialog = (title: string, detail: string) => {
-    h.dialogs.push({ title, detail });
+  h.signDialog = (id: string, title: string, detail: string) => {
+    h.dialogs.push({ id, title, detail });
     return new Promise<boolean>((r) => (release = r));
   };
   c.onMessage({ type: "kton:intent", intent: { id: "s#old.1", kind: "sign", from: "acts#probe", about: sha("1"), control: { package: "kton-web-test", name: "test-decision" } } });
@@ -882,8 +946,8 @@ function qmCockpit() {
 test("R1/Y1: approves means approves-for-release in the dialog and rejects-release after the upgrade: say refuses template.changed, no claim, sign again", async () => {
   const { t } = qmCockpit();
   const { h, wb } = await setup({}, t);
-  h.signDialog = async (title: string, detail: string) => {
-    h.dialogs.push({ title, detail });
+  h.signDialog = async (id: string, title: string, detail: string) => {
+    h.dialogs.push({ id, title, detail });
     t.templateList = [...TEMPLATES, QM_V2]; // qm v2 installed while the dialog is open
     return true;
   };
