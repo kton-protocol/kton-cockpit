@@ -1696,6 +1696,8 @@ if (selected("A")) {
   }
   const countOf = async (panel) => Number((await panel.locator("table[data-area-table]").first().getAttribute("data-count").catch(() => "0")) ?? "0");
   const labelNumber = async (f, id) => Number((((await f.locator(`[role="tab"][data-tab="${id}"]`).textContent()) ?? "").match(/·\s*(\d+)/) ?? [])[1]);
+  /** The read-only text editor shows this (a tab's label is the file's last segment, so the text is what is waited for). */
+  const editorShows = (re, timeout = 30000) => page.waitForFunction((src) => new RegExp(src).test([...document.querySelectorAll(".monaco-editor .view-lines")].map((e) => e.textContent ?? "").join("\n")), re.source, { timeout });
   const editorText = async () => ((await page.locator(".monaco-editor .view-lines").first().textContent()) ?? "").replace(/ /g, " ");
 
   await page.goto(URL);
@@ -1732,9 +1734,10 @@ if (selected("A")) {
     const panel = await tab(f, "installed");
     const names = await panel.locator('tbody tr[data-row] td[data-col="package"]').allTextContents();
     check(names.some((n) => n.includes("hostile-good")) && names.some((n) => n.includes("workbench-architecture")), "admitted packages are rows", "hostile-good, workbench-architecture", names);
-    const i = names.findIndex((n) => n.includes("hostile-good"));
+    // a package that is not admitted shows nothing of its members (the visibility rule), so Open is checked on an admitted one
+    const i = names.findIndex((n) => n.includes("workbench-architecture"));
     await panel.locator(`button[data-row-open="${i}"]`).click();
-    await page.locator(".tab", { hasText: "hostile-good/package" }).first().waitFor({ timeout: 30000 });
+    await editorShows(/"members"/);
     const text = await editorText();
     check(/"members"/.test(text) && /"requires"/.test(text), "the package's members and requires are shown", '"members", "requires"', text.slice(0, 200));
     await page.locator(".tab", { hasText: "Architecture" }).first().click();
@@ -1754,7 +1757,7 @@ if (selected("A")) {
     await runCommand("kton workbench: open the architecture view");
     const f = await archFrame();
     const panel = await tab(f, "data");
-    const scopes = await sparql("SELECT ?s (COUNT(?c) AS ?n) WHERE { ?c nk:scope ?s } GROUP BY ?s ORDER BY DESC(?n)");
+    const scopes = await sparql("SELECT ?s (COUNT(?c) AS ?n) WHERE { ?c a nk:Claim ; nk:scope ?s } GROUP BY ?s ORDER BY DESC(?n)");
     if (!scopes.length) {
       check(/No claims in this scope yet|holds no scope/.test((await panel.textContent()) ?? ""), "no scope: the table says so", "an empty text", ((await panel.textContent()) ?? "").slice(0, 200));
       return;
@@ -1779,7 +1782,7 @@ if (selected("A")) {
     check(/^Chain: /.test(chain), "the chain state is said from the seal's fields", "Chain: …", chain.slice(0, 120));
     await shot("a-scope-claims");
     await g.locator('button[data-row-open="0"]').first().click();
-    await page.locator(".tab", { hasText: "claim/" }).first().waitFor({ timeout: 30000 });
+    await editorShows(/"fields"/);
     check(/"fields"/.test(await editorText()), "the claim's JSON is shown", '"fields"', (await editorText()).slice(0, 200));
     await closeEditors();
   });
@@ -1791,11 +1794,12 @@ if (selected("A")) {
       { jsonrpc: "2.0", id: 2, method: "tools/list" },
       { jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "ask_arch_scopes", arguments: {} } },
     ].map((m) => JSON.stringify(m)).join("\n");
-    const r = await cockpit(["mcp", "--vocabulary"], `${rpc}\n`, { repo: "repo" });
+    // the server answers a request while its input is open: the sidecar closes it when the last answer (id 3) has come
+    const r = await cockpit(["mcp", "--vocabulary"], `${rpc}\n`, { repo: "repo", until: '"id":\\s*3[,}]' });
     const replies = r.stdout.split("\n").filter((l) => l.startsWith("{")).map((l) => JSON.parse(l));
     const tools = (replies.find((m) => m.id === 2)?.result?.tools ?? []).map((t) => t.name);
-    const mine = tools.filter((n) => /arch_/.test(n));
-    check(mine.length === 7, "the seven questions are tools", 7, mine);
+    const mine = tools.filter((n) => /^ask_arch_/.test(n));
+    check(mine.length === 7, "the seven questions are tools (ask_<query name>)", 7, { code: r.code, mine, stderr: r.stderr.slice(0, 300), stdout: r.stdout.slice(0, 300) });
     const call = replies.find((m) => m.id === 3)?.result;
     check(!!call && !call.isError, "one of them answers", "no error", JSON.stringify(call).slice(0, 200));
   });
