@@ -12,6 +12,7 @@ import (
 	"github.com/kton-protocol/kton-cockpit/internal/binaries"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
 	"kton.dev/kton/sigstore"
+	"slices"
 	"strings"
 	"testing"
 
@@ -197,6 +198,7 @@ func TestSayBatch_AStoreRefusalNamesTheClaimsLeftHanging(t *testing.T) {
 		t.Fatal(err)
 	}
 	var envs []core.Envelope
+	var ids []string
 	prev := scope
 	for i := 0; i < 3; i++ {
 		env, id, err := signer.Sign(ctx, "urn:example:item", "working-on",
@@ -206,6 +208,7 @@ func TestSayBatch_AStoreRefusalNamesTheClaimsLeftHanging(t *testing.T) {
 			t.Fatal(err)
 		}
 		envs, prev = append(envs, env), id
+		ids = append(ids, id)
 	}
 	envs[1].Signatures = nil
 
@@ -214,14 +217,18 @@ func TestSayBatch_AStoreRefusalNamesTheClaimsLeftHanging(t *testing.T) {
 	if !errors.As(err, &refused) || len(refused.Refused) != 1 || refused.Refused[0].Index != 1 {
 		t.Fatalf("want the store to refuse claim 2 alone, got %v", err)
 	}
-	msg := batchRefusal(refused, []string{"review", "review", "review"}).Error()
+	bad := asRefusal(t, batchRefusal(refused, []string{"review", "review", "review"}, ids))
+	if !slices.Equal(bad.Stored, []string{ids[0], ids[2]}) || !slices.Equal(bad.Hanging, []string{ids[2]}) || bad.Refused != "2" {
+		t.Errorf("want stored [1 3], hanging [3], refused 2: %+v", bad)
+	}
+	msg := bad.Error()
 	for _, want := range []string{"refused claim(s) 2", "claim(s) 3 are stored but chain onto a refused claim and hang", "1 claim(s) are stored and whole", "from the scope's current head"} {
 		if !strings.Contains(msg, want) {
 			t.Errorf("the refusal does not say %q:\n%s", want, msg)
 		}
 	}
 	// Another scope, or no scope, does not hang on it.
-	msg = batchRefusal(refused, []string{"review", "review", "other"}).Error()
+	msg = batchRefusal(refused, []string{"review", "review", "other"}, ids).Error()
 	if strings.Contains(msg, "hang") || !strings.Contains(msg, "2 claim(s) are stored and whole") {
 		t.Errorf("a claim of another scope does not hang on the refused one:\n%s", msg)
 	}

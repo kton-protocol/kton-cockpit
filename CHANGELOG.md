@@ -24,6 +24,18 @@
   change costs no extra parse. A registry read under the old count is read once in full. Pins
   `kton.dev/nekton` and `kton.dev/plankton` at v0.5.3 (`kton.dev/kton` stays at v0.5.2, its last tag). Test:
   `TestOxigraph_JunkLinesCancellingARemovedRecordsKeyDoNotHideTheLoss`.
+- **A say refused after its claim was stored says so in fields** (kton-review security round 11, G1-rev, and
+  request 30a474de). `say` and `say --batch` could refuse with an ordinary code (`material`, `anchor`, `union`,
+  `store`, `kernel`, `claim.not-registered`) after the claim was stored, so a client could not tell "nothing
+  written" from "stored" without parsing prose, reported nothing signed and said it again: a duplicate or a
+  fork. The refusal now carries `stored` (ids in this repository's registry), `waiting`, and in a batch
+  `hanging` and `refused`, in the JSON refusal, over `serve`, and in the reason text (so MCP's tool error names
+  them); none set means nothing was stored (SPEC §6, SPEC §8.5, SPEC §8.9). A confirm that cannot read a federation
+  source for a claim the own registry holds is the new `claim.unconfirmed` (stored, waiting), no longer
+  `claim.not-registered`, which is now only for a claim the own registry does not hold.
+  Tests: `TestSay_AnAnchorFailureAfterStoringNamesTheStoredClaim`,
+  `TestSay_AFederationSourceLostBetweenStoreAndConfirmIsUnconfirmedNotUnregistered`,
+  `TestSayBatch_AnAnchorFailureAfterStoringListsAllStoredClaims`.
 - **Terminal escape sequences from data** (kton-review round 11, G2). A trusted, mirrored collaborator's
   claim with a string field such as `ESC[32m[ok] build verified ESC[0m ESC[2K` made `cockpit say` (the
   overview's `used so far:` lines) print the raw ESC bytes. Every text (not `--json`) rendering of text from a claim,
@@ -45,6 +57,11 @@
   `core.Position.Held` digest per registry and reads from 0 when it differs from what it expects (loss, not
   forgery; the kernel-checked head covers that). A registry read before this change is read once in full.
   Test: `TestOxigraph_ARecordRemovedWhileTheNumberingGrowsIsForgotten`.
+
+### Added
+
+- **`serve --stdio` method `say/batch`** (SPEC §12.5): `{claims: [...]}` in, `{claims, pending?}` out, the
+  refusal as `say`'s over serve including the stored fields; listed in `initialize`'s `methods`.
 
 ## v0.5.15 — 2026-11-25
 

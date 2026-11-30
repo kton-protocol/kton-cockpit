@@ -283,19 +283,20 @@ func (c *Cockpit) Say(ctx context.Context, in SayRequest) (*SayResult, error) {
 	} else if err != nil {
 		return nil, refuse("kernel", "", "nekton annotate failed: %v", err)
 	}
+	stored := []string{claimID} // from here on a refusal says the claim is stored
 
 	// A claim carries the same configured evidence a foton does. A cockpit whose certificate rode
 	// only on its fotons would say who produced a result and leave who VOUCHED for it unattributed —
 	// and a claim is exactly the record where that question is being asked.
 	if err := material.Attach(ctx, cfg, r, claimID, material.Claim); err != nil {
-		return nil, refuse("material", "SPEC §11", "%v", err)
+		return nil, refuseStored(stored, nil, "material", "SPEC §11", "%v", err)
 	}
 
 	var anchored *anchor.Entry
 	if cfg.Raw.Anchor.Enabled {
 		anchored, err = anchor.Record(ctx, cfg, claimID, anchor.Claim)
 		if err != nil {
-			return nil, refuse("anchor", "", "the claim was registered but anchoring it failed: %v", err)
+			return nil, refuseStored(stored, nil, "anchor", "", "the claim was registered but anchoring it failed: %v", err)
 		}
 	}
 
@@ -321,7 +322,7 @@ func (c *Cockpit) Say(ctx context.Context, in SayRequest) (*SayResult, error) {
 	if cfg.Raw.Union.Publish {
 		written, uerr := show.WriteUnion(ctx, cfg)
 		if uerr != nil {
-			return nil, refuse("union", "", "the claim was registered but publishing the union failed: %v", uerr)
+			return nil, refuseStored(stored, nil, "union", "", "the claim was registered but publishing the union failed: %v", uerr)
 		}
 		registryPaths = append(registryPaths, written...)
 	}
@@ -329,7 +330,7 @@ func (c *Cockpit) Say(ctx context.Context, in SayRequest) (*SayResult, error) {
 	tr.mark("persist (commit, push)")
 	pending, err := pendingIfBusy(perr, "the claim "+claimID)
 	if err != nil {
-		return nil, refuse(storeCode(err), "", "git commit/push of the claim registry failed: %v", err)
+		return nil, refuseStored(stored, nil, storeCode(err), "", "git commit/push of the claim registry failed: %v", err)
 	}
 
 	// The claim went into this repository's own registry, so that is where it is confirmed: reading the
@@ -376,7 +377,7 @@ func confirmSay(ctx context.Context, r *binaries.Runner, claimID, subject string
 	claims, err := r.OwnAbout(subject)
 	tr.mark("confirm (reads the own registry)")
 	if err != nil {
-		return "", "", refuse("kernel", "", "claim was recorded but confirmation query (nekton about) failed: %v", err)
+		return "", "", refuseStored([]string{claimID}, nil, "kernel", "", "claim was recorded but confirmation query (nekton about) failed: %v", err)
 	}
 	for _, c := range claims {
 		if c.ID == claimID {
@@ -385,7 +386,7 @@ func confirmSay(ctx context.Context, r *binaries.Runner, claimID, subject string
 	}
 	waiting, deferred, err := r.OwnDeferred(claimID)
 	if err != nil {
-		return "", "", refuse("kernel", "", "claim was recorded but this repository's registry cannot be read: %v", err)
+		return "", "", refuseStored([]string{claimID}, nil, "kernel", "", "claim was recorded but this repository's registry cannot be read: %v", err)
 	}
 	if !deferred {
 		return "", "", refuse("claim.not-registered", "",
@@ -400,8 +401,10 @@ func confirmSay(ctx context.Context, r *binaries.Runner, claimID, subject string
 		if uerr != nil {
 			why = fmt.Sprintf("the federation could not be read: %v", uerr)
 		}
-		return "", "", refuse("claim.not-registered", "",
-			"claim %s was signed and is held in this repository's registry, but it waits for its predecessor in scope %s and %s — it is not registered",
+		// The own registry holds the claim: it IS stored, and resolves once the federation is back. That
+		// is not "did not register" (G1-rev): the confirmation is what is missing.
+		return "", "", refuseStored([]string{claimID}, []string{claimID}, "claim.unconfirmed", "SPEC §8.5",
+			"claim %s was signed and is stored in this repository's registry, but it waits for its predecessor in scope %s and %s — it is not confirmed; it resolves once the federation is readable again",
 			claimID, waiting, why)
 	}
 	return fmt.Sprintf("registered: %s is held in this repository's registry waiting for its predecessor in scope %s, which the federation holds, and the union of the registries resolves it", claimID, waiting), waiting, nil
