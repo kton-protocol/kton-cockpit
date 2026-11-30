@@ -53,11 +53,17 @@ export function cockpitVersionText(text: string): string {
   return text.split(/\r?\n/, 1)[0] ?? "";
 }
 
+/** [major, minor, patch] when the cockpit's own version starts with one ("v0.5.16", "v0.5.16+ktonpkg-…"); a branch build ("main-b33cc05+ktonpkg-v0.9.13") has none. */
+export function cockpitRelease(text: string): [number, number, number] | undefined {
+  const m = /^v?(\d+)\.(\d+)\.(\d+)(?![\d.])/.exec(cockpitVersionText(text).trim().replace(/^cockpit\s+/, ""));
+  return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : undefined;
+}
+
 export function cockpitReportsStored(text: string): boolean {
   // the cockpit's own version is on the first line ("cockpit v0.5.16"); later lines name the kernels and the Go toolchain, whose numbers say nothing about this cockpit
-  const m = /\bv?(\d+)\.(\d+)\.(\d+)\b/.exec(cockpitVersionText(text));
-  if (!m) return false;
-  const [a, b, c] = [Number(m[1]), Number(m[2]), Number(m[3])];
+  const r = cockpitRelease(text);
+  if (!r) return false;
+  const [a, b, c] = r;
   return a > 0 || b > 5 || (b === 5 && c >= 16);
 }
 

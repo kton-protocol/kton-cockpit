@@ -39,7 +39,7 @@ import type {
   Transport,
   WorkflowRunRequest,
 } from "./port.js";
-import { BATCH_UNSUPPORTED, OperatorConfirmation, cockpitReportsStored, cockpitVersionText, refusalOf, TransportError, TransportNotSent, TransportTimeout } from "./port.js";
+import { BATCH_UNSUPPORTED, OperatorConfirmation, cockpitRelease, cockpitReportsStored, refusalOf, TransportError, TransportNotSent, TransportTimeout } from "./port.js";
 import { assertSayBatchResult, assertSayResult, assertAskResult, assertPublishResult, assertDoctorReport, assertObject } from "./schema.js";
 
 export interface CliTransportOptions {
@@ -417,9 +417,9 @@ export function sayJson(req: SayRequest): string {
 
 /** "cockpit v0.5.9 abc" -> false; v0.5.10 and later, or a build whose version is not a release number -> true. */
 export function cockpitHasBatch(text: string): boolean {
-  const m = /\bv?(\d+)\.(\d+)\.(\d+)\b/.exec(cockpitVersionText(text)); // the cockpit's own version, never a kernel's
-  if (!m) return true;
-  const [a, b, c] = [Number(m[1]), Number(m[2]), Number(m[3])];
+  const r = cockpitRelease(text); // the cockpit's own release, never a kernel's or a linked package's
+  if (!r) return true;
+  const [a, b, c] = r;
   return a > 0 || b > 5 || (b === 5 && c >= 10);
 }
 

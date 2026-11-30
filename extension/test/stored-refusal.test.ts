@@ -147,6 +147,10 @@ test("transport: the fields are parsed into the refusal; v0.5.16 is where a cock
   // version --json is one line; its kernels carry their own versions, which never count
   assert.equal(cockpitReportsStored(JSON.stringify({ cockpit: "main-b33cc05", kernels: [{ name: "kton-rdf", version: "v0.9.4" }] })), false);
   assert.equal(cockpitReportsStored(JSON.stringify({ cockpit: "v0.5.16", kernels: [{ name: "kton-rdf", version: "v0.9.4" }] })), true);
+  // the cockpit field of a branch build names a linked package's version; that is not the cockpit's release
+  assert.equal(cockpitReportsStored(JSON.stringify({ cockpit: "main-b33cc05+ktonpkg-v0.9.13", kernels: [{ path: "kton.dev/kton", version: "v0.4.2" }] })), false);
+  assert.equal(cockpitReportsStored("cockpit main-b33cc05+ktonpkg-v0.9.13\n  go1.25.14\n  kton.dev/kton        v0.4.2"), false);
+  assert.equal(cockpitReportsStored(JSON.stringify({ cockpit: "v0.5.16+ktonpkg-v0.10.0" })), true);
   assert.equal(cockpitReportsStored("cockpit v0.6.0"), true);
   assert.equal(cockpitReportsStored("cockpit dev"), false);
   // a build from a branch names its revision, and the kernel lines below carry newer numbers: still an older cockpit
