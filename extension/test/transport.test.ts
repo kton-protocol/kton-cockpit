@@ -4,8 +4,8 @@ import { fakeCockpit, probe, CLAIM, SUBJECT } from "./helpers.js";
 import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { CliTransport } from "../src/transport/cli.js";
-import { OperatorConfirmation, TransportError, TransportTimeout } from "../src/transport/port.js";
+import { CliTransport, cockpitHasBatch } from "../src/transport/cli.js";
+import { BATCH_UNSUPPORTED, OperatorConfirmation, TransportError, TransportTimeout } from "../src/transport/port.js";
 
 test("say uses the flag form with a sha256 subject and returns the claim id", async () => {
   const { transport, argvLog } = fakeCockpit([{ argv0: "say", stdout: JSON.stringify({ claimId: CLAIM, confirmation: "ok" }) }]);
@@ -239,7 +239,7 @@ test("say --batch: one request per line on stdin, the claims answered in order, 
   assert.ok(out.ok);
   assert.deepEqual(out.value.claims.map((c) => c.claimId), ids);
   assert.equal(out.value.pending?.code, "store.busy");
-  assert.deepEqual(argvLog(), [["say", "--batch", "-"]], "one call");
+  assert.deepEqual(argvLog().filter((a) => a[0] === "say"), [["say", "--batch", "-"]], "one batch call");
   const lines = stdinSeen().trimEnd().split("\n").map((l) => JSON.parse(l) as Record<string, unknown>);
   assert.equal(lines.length, 3);
   assert.deepEqual(lines[1], { template: "approves", subject: `sha256:${"5".repeat(64)}`, fields: { note: "n1" }, as: "person-a", expectTemplate: `sha256:${"e".repeat(64)}` });
@@ -260,4 +260,24 @@ test("say --batch: a refusal (exit 2, JSON) is a refusal that names the claim; a
   await assert.rejects(() => junk.transport.sayBatch?.([req]) as Promise<unknown>, TransportError);
   const died = fakeCockpit([{ argv0: "say", exit: 1, stderr: "cockpit: git commit failed\n" }]);
   await assert.rejects(() => died.transport.sayBatch?.([req]) as Promise<unknown>, TransportError);
+});
+
+test("say --batch on an old cockpit: the version is read once, the batch is BATCH_UNSUPPORTED and nothing is sent; a new one gets one batch", async () => {
+  const req = { template: "approves", subject: SUBJECT, fields: {} };
+  const ver = (cockpit: string) => ({ argv0: "version", argv1: "--json", stdout: JSON.stringify({ cockpit, revision: "abc", modified: false, go: "go1.25", kernels: [] }) });
+  const old = fakeCockpit([ver("v0.5.9")]);
+  for (let i = 0; i < 2; i++) {
+    const out = await old.transport.sayBatch?.([req, req]);
+    assert.ok(out && !out.ok && out.refusal.code === BATCH_UNSUPPORTED);
+  }
+  assert.deepEqual(old.argvLog(), [["version", "--json"]], "one version call, no say");
+  const ids = [CLAIM, CLAIM];
+  const fresh = fakeCockpit([ver("v0.5.10"), { argv0: "say", argv1: "--batch", stdout: JSON.stringify({ claims: ids.map((claimId) => ({ claimId, confirmation: "one commit" })) }) }]);
+  const out = await fresh.transport.sayBatch?.([req, req]);
+  assert.ok(out?.ok);
+  assert.deepEqual(fresh.argvLog(), [["version", "--json"], ["say", "--batch", "-"]]);
+  assert.equal(cockpitHasBatch("cockpit v0.5.9 abc"), false);
+  assert.equal(cockpitHasBatch("cockpit v0.5.10"), true);
+  assert.equal(cockpitHasBatch("cockpit v0.6.0"), true);
+  assert.equal(cockpitHasBatch("cockpit (devel)"), true);
 });
