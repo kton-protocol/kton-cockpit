@@ -146,4 +146,8 @@ test("transport: the fields are parsed into the refusal; v0.5.16 is where a cock
   assert.equal(cockpitReportsStored("cockpit v0.5.16 abc"), true);
   assert.equal(cockpitReportsStored("cockpit v0.6.0"), true);
   assert.equal(cockpitReportsStored("cockpit dev"), false);
+  // a build from a branch names its revision, and the kernel lines below carry newer numbers: still an older cockpit
+  assert.equal(cockpitReportsStored("cockpit main-b33cc05\n  built from b33cc05\n  go1.24.0\n  kton-rdf             v0.9.3\n"), false);
+  assert.equal(cockpitReportsStored("cockpit (devel)\n  kton-rdf             v1.2.3\n"), false);
+  assert.equal(cockpitReportsStored("cockpit v0.5.16\n  kton-rdf             v0.1.0\n"), true);
 });

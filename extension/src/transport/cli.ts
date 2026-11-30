@@ -380,7 +380,7 @@ export function sayJson(req: SayRequest): string {
 
 /** "cockpit v0.5.9 abc" -> false; v0.5.10 and later, or a build whose version is not a release number -> true. */
 export function cockpitHasBatch(text: string): boolean {
-  const m = /\bv?(\d+)\.(\d+)\.(\d+)\b/.exec(text);
+  const m = /\bv?(\d+)\.(\d+)\.(\d+)\b/.exec(text.split(/\r?\n/, 1)[0] ?? ""); // the first line is the cockpit's own; the kernels follow
   if (!m) return true;
   const [a, b, c] = [Number(m[1]), Number(m[2]), Number(m[3])];
   return a > 0 || b > 5 || (b === 5 && c >= 10);

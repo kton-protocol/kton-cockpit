@@ -43,7 +43,8 @@ export function refusalOf(v: unknown): Refusal | undefined {
 
 /** Whether a cockpit of this version text sends the stored fields on a refusal: v0.5.16 and later; a version not read: no (the older rule then holds). */
 export function cockpitReportsStored(text: string): boolean {
-  const m = /\bv?(\d+)\.(\d+)\.(\d+)\b/.exec(text);
+  // the cockpit's own version is on the first line ("cockpit v0.5.16"); later lines name the kernels and the Go toolchain, whose numbers say nothing about this cockpit
+  const m = /\bv?(\d+)\.(\d+)\.(\d+)\b/.exec(text.split(/\r?\n/, 1)[0] ?? "");
   if (!m) return false;
   const [a, b, c] = [Number(m[1]), Number(m[2]), Number(m[3])];
   return a > 0 || b > 5 || (b === 5 && c >= 16);
