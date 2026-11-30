@@ -18,6 +18,13 @@
   the key too late: `workflow run` wrote the package's view and a jobs-journal entry before the key was
   opened, and `install` wrote the package folder and configuration first. Both now open the key first;
   `reproduce` opens it before storing any byte. SPEC §5.7.
+- **The oxigraph index forgets a record a registry lost, also when its numbering grew** (kton-review security
+  round 11, finding B / patchview P1). A record line removed from a source registry together with a higher
+  `.seq` kept the read incremental, so the dropped claim stayed in the patched view, the registry's generation
+  did not move, and a say onto a dropped scope head was refused. The index now keeps the kernel's
+  `core.Position.Held` digest per registry and reads from 0 when it differs from what it expects (loss, not
+  forgery; the kernel-checked head covers that). A registry read before this change is read once in full.
+  Test: `TestOxigraph_ARecordRemovedWhileTheNumberingGrowsIsForgotten`.
 
 ## v0.5.15 — 2026-11-25
 

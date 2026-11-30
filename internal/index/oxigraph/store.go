@@ -18,7 +18,11 @@ import (
 	"strconv"
 	"strings"
 
+	"kton.dev/nekton/nanopub"
+	nregistry "kton.dev/nekton/registry"
 	"kton.dev/plankton/core"
+	"kton.dev/plankton/rdf"
+	pregistry "kton.dev/plankton/registry"
 
 	"github.com/kton-protocol/kton-cockpit/internal/binaries"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
@@ -194,11 +198,12 @@ type regState struct {
 	arrivals int             // the registry's own counter of what arrived (ADR-022)
 	numbered bool            // arrivals was written: a registry read before ADR-022 is read again
 	keys     map[string]bool // public keys, hex
+	held     string          // core.Position.Held the index expects of the registry; "" when none was written
 }
 
 func (d *Daemon) state(ctx context.Context, reg string) (regState, error) {
-	q := fmt.Sprintf(`SELECT ?p ?o WHERE { GRAPH <%s> { <%s> ?p ?o FILTER(?p IN (<%sposition>, <%scursor>, <%skey>, <%sarrivals>)) } }`,
-		indexGraph, reg, kNS, kNS, kNS, kNS)
+	q := fmt.Sprintf(`SELECT ?p ?o WHERE { GRAPH <%s> { <%s> ?p ?o FILTER(?p IN (<%sposition>, <%scursor>, <%skey>, <%sarrivals>, <%sheld>)) } }`,
+		indexGraph, reg, kNS, kNS, kNS, kNS, kNS)
 	rows, err := d.selectCSV(ctx, url.Values{"query": {q}})
 	if err != nil {
 		return regState{}, err
@@ -212,6 +217,8 @@ func (d *Daemon) state(ctx context.Context, reg string) (regState, error) {
 			s.cursor, _ = strconv.Atoi(r["o"])
 		case kNS + "key":
 			s.keys[r["o"]] = true
+		case kNS + "held":
+			s.held = r["o"]
 		case kNS + "arrivals":
 			s.arrivals, _ = strconv.Atoi(r["o"])
 			s.numbered = true
@@ -266,7 +273,8 @@ func (d *Daemon) apply(ctx context.Context, layer, dir string, trusted []ed25519
 	for k := range want {
 		newKey = newKey || !s.keys[k]
 	}
-	if s.position == "" || !s.numbered || last.Epoch != pos.Epoch || (last.Objects != pos.Objects && last.MaxSeq == pos.MaxSeq) || newKey {
+	// A registry read before the index kept its Held digest is read from 0 once (s.held == "").
+	if s.position == "" || !s.numbered || s.held == "" || last.Epoch != pos.Epoch || (last.Objects != pos.Objects && last.MaxSeq == pos.MaxSeq) || newKey {
 		since = 0
 	}
 	var keys []ed25519.PublicKey
@@ -299,7 +307,23 @@ func (d *Daemon) apply(ctx context.Context, layer, dir string, trusted []ed25519
 			if err != nil {
 				return false, err
 			}
-			if ps, err = projectPlankton(r, r.Records(since), keys); err != nil {
+			recs := r.Records(since)
+			if since > 0 {
+				kg := map[string]string{}
+				for _, rec := range recs {
+					g := ""
+					if rec.FotonID != "" {
+						g = rdf.RecordGraph(rec.FotonID)
+					}
+					kg[pregistry.HeldKey(rec)] = g
+				}
+				if lost, err := d.lostRecords(ctx, reg, s.held, pos.Held, kg); err != nil {
+					return false, err
+				} else if lost {
+					since, recs = 0, r.Records(0)
+				}
+			}
+			if ps, err = projectPlankton(r, recs, keys); err != nil {
 				return false, err
 			}
 			cursor = min(r.MaxSeq(), pos.MaxSeq)
@@ -309,6 +333,17 @@ func (d *Daemon) apply(ctx context.Context, layer, dir string, trusted []ed25519
 				return false, err
 			}
 			recs := r.Records(since)
+			if since > 0 {
+				kg := map[string]string{}
+				for _, rec := range recs {
+					kg[nregistry.HeldKey(rec)] = nanopub.RecordBase(rec.ClaimID)
+				}
+				if lost, err := d.lostRecords(ctx, reg, s.held, pos.Held, kg); err != nil {
+					return false, err
+				} else if lost {
+					since, recs = 0, r.Records(0)
+				}
+			}
 			ps = projectNekton(recs, keys)
 			cursor = min(r.MaxSeq(), pos.MaxSeq)
 			chain = chainRecords(recs)
@@ -421,6 +456,7 @@ func (d *Daemon) apply(ctx context.Context, layer, dir string, trusted []ed25519
 	}
 	fmt.Fprintf(&mark, "<%s> <%scursor> %s .\n<%s> <%sposition> %s .\n", reg, kNS, nqLit(strconv.Itoa(cursor)), reg, kNS, nqLit(now))
 	fmt.Fprintf(&mark, "<%s> <%sarrivals> \"%d\"^^<%s> .\n", reg, kNS, arrivals, xsdInteger)
+	fmt.Fprintf(&mark, "<%s> <%sheld> %s .\n", reg, kNS, nqLit(pos.Held))
 	// What the registry's kernel said of its claims is replaced with the mark, in the same update: a
 	// full read says it for every claim, so what it said before goes; a read from the cursor says it
 	// for the claims it returned and for those that were waiting, each moving from one list to the other.
@@ -436,11 +472,41 @@ func (d *Daemon) apply(ctx context.Context, layer, dir string, trusted []ed25519
 DELETE WHERE { GRAPH <%[1]s> { <%[2]s> <%[3]scursor> ?b } } ;
 DELETE WHERE { GRAPH <%[1]s> { <%[2]s> <%[3]skey> ?c } } ;
 DELETE WHERE { GRAPH <%[1]s> { <%[2]s> <%[3]sarrivals> ?d } } ;
+DELETE WHERE { GRAPH <%[1]s> { <%[2]s> <%[3]sheld> ?h } } ;
 %[5]sINSERT DATA { GRAPH <%[1]s> { %[4]s } }`, indexGraph, reg, kNS, mark.String(), kernel.String())
 	if _, err := d.post(ctx, "/update", "", url.Values{"update": {done}}); err != nil {
 		return false, fmt.Errorf("marking %s read: %w", reg, err)
 	}
 	return true, nil
+}
+
+// lostRecords reports whether the registry lost records since the index last read it, by the
+// kernel's own loss detector (core.Position.Held, an XOR digest of the record keys the store holds).
+// The index keeps the digest it expects: what it stored at the last read, toggled with HeldWith for
+// every key the incremental read brings that the registry did not hold before (keyGraph: key -> the
+// record graph, "" when unknown, which counts as new). If the store's Held differs, something was
+// removed behind the kernel's back (a checkout or merge; the kernel never removes) - even when .seq
+// and maxSeq grew meanwhile - and the registry is read again from 0, which runs forgetDeparted and
+// bumps the generation the patch gate (ADR-022) compares. Held detects loss, not a forger who plants
+// records that cancel it (XOR is linear); the kernel-checked head covers that.
+func (d *Daemon) lostRecords(ctx context.Context, reg, stored, held string, keyGraph map[string]string) (bool, error) {
+	var gs []string
+	for _, g := range keyGraph {
+		if g != "" {
+			gs = append(gs, g)
+		}
+	}
+	fresh, err := d.unseen(ctx, reg, "holds", gs)
+	if err != nil {
+		return false, err
+	}
+	expected := stored
+	for k, g := range keyGraph { // XOR: the order does not matter
+		if g == "" || fresh[g] {
+			expected = core.HeldWith(expected, k)
+		}
+	}
+	return expected != held, nil
 }
 
 // forgetDeparted removes, after a full read, what reg listed and no longer holds: records that left
