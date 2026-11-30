@@ -44,7 +44,11 @@ co-signed-genesis owner attack). Any other close is shown and has no effect. The
 the index learns of a close without reading the closed scope. A close in a parent the reader does not hold
 is never seen: the scope stays loaded, which fails towards more data.
 
-A close is **final**: a closed scope is loaded on demand, never reopened. A close is **void** unless the
+A closed scope is **reopened** by a signed claim with predicate `reopenedAt` (beside `closedAt`), subject the
+seed, chained into the parent after the close, by the same authority as a close (MH 30.11.:
+"signed reopen should exist"). Of a scope's valid closes and reopens in the parent, the latest in the
+parent's chain decides. `cockpit scope reopen <scope>` writes it. A reopened scope is loaded as an open one;
+closing it again is a new close. A close is **void** unless the
 scope, read by the kernel across the view's registries (`registry.ScopeHeads`, kton #321, one file per
 store), has exactly the head the close names, nothing unresolved and nothing unreadable:
 `Heads == [named head]`, `Unresolved == 0`, `Unreadable == 0`. That catches a record written after
@@ -111,21 +115,23 @@ changes what is loaded, never what verifies.
   one refusal code (`scope.closed`), one flag (`--with-closed`).
 - The lanes registry's day scopes (Part 3) are closed the same way.
 
-## Questions for MH
+## MH's decisions
 
-- Q1: who may close: proposed now (kton-review C1) the `close` tier, plus a lead pinned per scope in
-  configuration; a key that only signed the seed cannot close.
-- Q2: closing is final, loaded on demand, never reopened (proposed), or a signed reopen.
+- Q1, decided by MH (30.11.): "me or lead closes". MH through the `close` tier; the lead as pinned per scope
+  in configuration (kton-review C1: a key that only signed the seed cannot close).
+- Q2, decided by MH (30.11.): a signed reopen exists (`reopenedAt`, same authority; the latest valid close or
+  reopen in the parent decides).
 
 ## Plan (for kton-review)
 
-1. kton: `closedAt` in the vocabulary; the excluding read with a per-excluded-file `Held` (D2, C2).
+1. kton: `closedAt` and `reopenedAt` in the vocabulary; the excluding read with a per-excluded-file `Held` (D2, C2).
 2. Close and stub: `scope close`, validity (D1), the index skips closed scopes, stubs, void closes, D4's
-   refusals and `closed` lists, `scope list --closed`. Tests (kton-review's list in its plan review): closed
+   refusals and `closed` lists, `scope list --closed`, `scope reopen`. Tests (kton-review's list in its plan review): closed
    scope absent from view and store; stub present; a record after the close, a branch at the closing head,
    an unresolved or unreadable record each void it; a close by a key that co-signed the seed but is neither
    in the `close` tier nor the pinned lead has no effect; a query naming a closed scope refuses; a query run
-   records excluded scopes or refuses; counts carry `closed`.
+   records excluded scopes or refuses; counts carry `closed`; a reopen by the same authority loads the
+   scope again, one by another key has no effect, and the latest valid close or reopen decides.
 3. On demand: `index.withClosed` (slot), `ask --with-closed` (container). Tests: loaded scope verifies and
    answers as before; the daemon's store does not hold a scope loaded for one query.
 4. Federation and union: `ReadDirs`/union and serve listings leave closed scopes out.
