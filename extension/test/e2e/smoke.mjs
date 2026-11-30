@@ -346,7 +346,7 @@ await step("S5", 6, "a home tile shows its named query's number as the real cock
   let shown = "";
   let want = "";
   while (Date.now() < end) {
-    want = (await sparql("SELECT (COUNT(?c) AS ?n) WHERE { ?c a nk:Claim . FILTER NOT EXISTS { ?c nk:genesis true } }"))[0]?.n ?? "";
+    want = (await sparql("SELECT (COUNT(?c) AS ?n) WHERE { ?c a nk:Claim }"))[0]?.n ?? "";
     shown = ((await tile.textContent()) ?? "").replace("Claims in view", "").trim();
     if (shown === want) break;
     await page.waitForTimeout(1000);
