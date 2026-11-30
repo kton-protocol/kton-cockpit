@@ -239,6 +239,25 @@ export class CliTransport implements Transport {
   }
 
   /**
+   * `cockpit ui cat <package> <sha256:hash>... --json`: {members: [{hash, bytes}]}, bytes base64 (standard), in the
+   * order asked; one process for all of them. Every hash is read before anything is written: one that is no member
+   * refuses the whole call.
+   */
+  async uiCatMany(pkg: string, hashes: readonly string[]): Promise<Map<string, Uint8Array>> {
+    checkCatMany(pkg, hashes);
+    const r = await this.run(["ui", "cat", pkg, ...hashes, "--json"]);
+    if (r.code === 2) throw catRefusal(pkg, parseRefusal(r), r.stderr, hashes.length === 1 ? hashes[0] : undefined);
+    if (r.code !== 0) throw new TransportError(firstLine(r.stderr) || `ui cat: exit ${String(r.code)}`, r.code, r.stderr);
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(r.stdout);
+    } catch {
+      throw new TransportError("ui cat: the answer is not JSON", r.code, r.stderr);
+    }
+    return decodeMembers(parsed, hashes);
+  }
+
+  /**
    * graph@1's data: `cockpit show --json` (v0.5.3), the snapshot a viewer fetches: every record with the ring to
    * verify them (union, keys, names) and the admitted packages' build keys, labelled ({keyid: {key, packages:
    * [{package, id, dir}]}}: a label, never trust). Shape-checked; packages is passed on unchanged.
@@ -427,4 +446,29 @@ export function checkShow(v: unknown): { records: unknown[]; keys: Record<string
     if (typeof pk !== "object" || pk === null || typeof pk.key !== "string" || !Array.isArray(pk.packages)) throw new TransportError(`show: packages.${k} is not {key, packages: [...]}`, 0, "");
   }
   return { records: o["union"] as unknown[], keys, names, packages };
+}
+
+/** The checks every ui cat call makes before anything runs. */
+export function checkCatMany(pkg: string, hashes: readonly string[]): void {
+  if (pkg === "" || pkg.startsWith("-")) throw new TransportError(`${JSON.stringify(pkg)} is not a package`, 0, "");
+  if (hashes.length === 0) throw new TransportError("ui cat: no member hash", 0, "");
+  for (const h of hashes) if (!/^sha256:[0-9a-f]{64}$/.test(h)) throw new TransportError(`${JSON.stringify(h)} is not sha256:<hex>`, 0, "");
+}
+
+/** A refused ui cat as an error that says what is wrong. */
+export function catRefusal(pkg: string, why: { code: string; reason: string }, stderr: string, hash?: string): TransportError {
+  const what = why.code === "ui.package" ? `package ${pkg} is not usable here (not admitted, failing its check or not installed)` : why.code === "ui.member" ? (hash ? `package ${pkg} has no member ${hash}` : `package ${pkg} has no such member`) : "refused";
+  return new TransportError(`ui cat: ${what}: ${why.reason}`, 2, stderr);
+}
+
+/** The members of a `ui cat --json` answer ({members: [{hash, bytes}]}, base64) by hash; every hash asked must be in it. */
+export function decodeMembers(v: unknown, hashes: readonly string[]): Map<string, Uint8Array> {
+  const ms = (v as { members?: unknown } | null)?.members;
+  if (!Array.isArray(ms)) throw new TransportError("ui cat: the answer has no members", 0, "");
+  const out = new Map<string, Uint8Array>();
+  for (const m of ms as Array<{ hash?: unknown; bytes?: unknown }>) {
+    if (typeof m?.hash === "string" && typeof m.bytes === "string") out.set(m.hash, new Uint8Array(Buffer.from(m.bytes, "base64")));
+  }
+  for (const h of hashes) if (!out.has(h)) throw new TransportError(`ui cat: the answer has no bytes for ${h}`, 0, "");
+  return out;
 }

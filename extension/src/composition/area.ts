@@ -3,7 +3,7 @@
 // with a CompositionHost each. Pure: VS Code is behind CompositionUi.
 import type { Transport } from "../transport/port.js";
 import type { Control, LeafViewer, Loaded, LoadedViewer, MirrorPackage, SlotEntry, ViewerTree } from "../packages/model.js";
-import { loadPackages } from "../packages/model.js";
+import { BlobCache, loadPackages } from "../packages/model.js";
 import type { TreeNode } from "../ui/host.js";
 import { sparqlResultsOf } from "../ui/queries.js";
 import { supportView } from "../support/view-now.js";
@@ -138,6 +138,8 @@ export class PackagesArea {
   private synthetic = new Map<string, unknown>();
   error: string | undefined;
   private listingText = "";
+  /** verified member bytes by content hash, kept across polls (content-addressed: never stale) */
+  private readonly blobs = new BlobCache();
   private readonly hosts = new Map<string, OpenPanel>();
   /** the last ui list poll failed: the panels keep the last good packages and are marked stale */
   private stale = false;
@@ -179,7 +181,8 @@ export class PackagesArea {
       if (!out.ok) throw new Error(`the cockpit refused ui list: ${out.refusal.reason}`);
       const text = JSON.stringify(out.value);
       if (text !== this.listingText || !this.loaded) {
-        this.loaded = await loadPackages(out.value, (pkg, h) => this.t.uiCat(pkg, h), this.vendored);
+        const many = this.t.uiCatMany?.bind(this.t);
+        this.loaded = await loadPackages(out.value, (pkg, h) => this.t.uiCat(pkg, h), this.vendored, { ...(many ? { many } : {}), cache: this.blobs });
         this.listing = out.value;
         this.listingText = text;
         const l = await Promise.resolve().then(() => this.t.list()).catch(() => undefined);

@@ -94,6 +94,44 @@ export interface PackageFile {
 /** A member's bytes by package (its id) and content hash: `cockpit ui cat`. */
 export type ReadBlob = (pkg: string, hash: string) => Promise<Uint8Array>;
 
+/** Several members of one package, by hash (`ui cat <package> <hash>... --json`). */
+export type ReadMany = (pkg: string, hashes: readonly string[]) => Promise<Map<string, Uint8Array>>;
+/** How a package's members are read: in one call per package, and kept by hash across loads. */
+export interface Blobs {
+  readonly many?: ReadMany;
+  readonly cache?: BlobCache;
+}
+/** How many members one batch call asks for (the command line stays short). */
+export const BATCH_SIZE = 100;
+/** The most bytes the cache of members keeps. */
+export const CACHE_BYTES = 64 * 1024 * 1024;
+
+/**
+ * Verified member bytes by content hash, kept across polls. Content-addressed: the same hash is the same bytes, so an
+ * entry is never stale; only bytes that passed the hash check go in. Bounded: the oldest entries leave first.
+ */
+export class BlobCache {
+  private readonly m = new Map<string, Uint8Array>();
+  private bytes = 0;
+  constructor(private readonly cap = CACHE_BYTES) {}
+  get(hash: string): Uint8Array | undefined {
+    return this.m.get(hash);
+  }
+  set(hash: string, b: Uint8Array): void {
+    if (b.length > this.cap || this.m.has(hash)) return;
+    this.m.set(hash, b);
+    this.bytes += b.length;
+    for (const [k, v] of this.m) {
+      if (this.bytes <= this.cap) break;
+      this.m.delete(k);
+      this.bytes -= v.length;
+    }
+  }
+  get size(): number {
+    return this.m.size;
+  }
+}
+
 const sha = (b: Uint8Array) => createHash("sha256").update(b).digest("hex");
 const KTON_WEB_COMMIT = /^[0-9a-f]{40}$/;
 const TYPES: Record<string, string> = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp", pdf: "application/pdf", md: "text/markdown", json: "application/json", svg: "image/svg+xml", txt: "text/plain", mmd: "text/vnd.mermaid" };
@@ -171,14 +209,45 @@ export const READ_WIDTH = 8;
  * time; the first refusal (unreadable or tampered) stops the batch: no member is read after it. The multi-member
  * `ui cat` (cockpit #176) replaces `fetch` below and keeps the checks: one place to change.
  */
-async function readMembers(p: UiPackage, read: ReadBlob): Promise<Map<Member, Uint8Array>> {
+async function readMembers(p: UiPackage, read: ReadBlob, many?: ReadMany, cache?: BlobCache): Promise<Map<Member, Uint8Array>> {
   const bytes = new Map<Member, Uint8Array>();
   const check = (m: Member, b: Uint8Array) => {
     // re-verify at load: the bytes must still be the bytes the package was admitted with
     if (`sha256:${sha(b)}` !== m.hash) throw new Refuse("package.tampered", fileOf(m), `${fileOf(m)} changed after admission: its bytes no longer hash to ${m.hash}`);
     bytes.set(m, b);
+    cache?.set(m.hash, b);
   };
+  if (many) {
+    // one call per package (BATCH_SIZE hashes at most), only for what the cache does not hold; the first refusal stops
+    const missing: Member[] = [];
+    for (const mem of p.members) {
+      const hit = cache?.get(mem.hash);
+      if (hit) bytes.set(mem, hit);
+      else missing.push(mem);
+    }
+    const hashes = [...new Set(missing.map((x) => x.hash))];
+    for (let i = 0; i < hashes.length; i += BATCH_SIZE) {
+      const chunk = hashes.slice(i, i + BATCH_SIZE);
+      const first = missing.find((x) => x.hash === chunk[0]) as Member;
+      let got: Map<string, Uint8Array>;
+      try {
+        got = await many(p.package, chunk);
+      } catch (e) {
+        throw new Refuse("package.unreadable", fileOf(first), `${fileOf(first)} cannot be read: ${(e as Error).message}`);
+      }
+      for (const mem of missing) {
+        const b = got.get(mem.hash);
+        if (chunk.includes(mem.hash)) {
+          if (!b) throw new Refuse("package.unreadable", fileOf(mem), `${fileOf(mem)} cannot be read: the answer has no bytes for ${mem.hash}`);
+          check(mem, b);
+        }
+      }
+    }
+    return bytes;
+  }
   const fetch = async (m: Member): Promise<Uint8Array> => {
+    const hit = cache?.get(m.hash);
+    if (hit) return hit;
     try {
       return await read(p.package, m.hash);
     } catch (e) {
@@ -201,7 +270,7 @@ async function readMembers(p: UiPackage, read: ReadBlob): Promise<Map<Member, Ui
   return bytes;
 }
 
-async function loadOne(p: UiPackage, read: ReadBlob, vendored: ReadonlyMap<string, ViewerTree>, byHash: Map<string, { pkg: string; hash: string; type: string }>): Promise<{ pkg: MirrorPackage; controls: Control[] }> {
+async function loadOne(p: UiPackage, read: ReadBlob, vendored: ReadonlyMap<string, ViewerTree>, byHash: Map<string, { pkg: string; hash: string; type: string }>, blobs: Blobs = {}): Promise<{ pkg: MirrorPackage; controls: Control[] }> {
   if (p.members.length === 0) throw new Refuse("package.members", "", "the cockpit lists no members for this package (ui list gives members only for a usable package, cockpit v0.5.4 or later): nothing can be loaded");
   // names first, before anything is read: a member name that is not a plain path refuses the package (names become
   // paths: viewer files, content, <role dir>/<name>.json, queries/<name>.rq). Exactly one exemption: cockpit lists a
@@ -211,7 +280,7 @@ async function loadOne(p: UiPackage, read: ReadBlob, vendored: ReadonlyMap<strin
     const why = nameProblem(m.name);
     if (why) throw new Refuse(m.role === "viewer-file" ? "viewer.file" : "member.name", "", `member ${JSON.stringify(m.name)} (${m.role}) ${why}: the package is not loaded`);
   }
-  const bytes = await readMembers(p, read);
+  const bytes = await readMembers(p, read, blobs.many, blobs.cache);
   const of = (role: string) => p.members.filter((m) => m.role === role);
   const text = (m: Member) => Buffer.from(bytes.get(m) as Uint8Array).toString("utf8");
   const pkg: MirrorPackage = { name: p.name, id: p.package, revision: p.revision, blocks: {}, compositions: {}, queries: {}, content: {}, controls: {}, templates: {}, viewers: {}, leaves: {}, ...(p.source !== undefined ? { source: p.source } : {}), ...(p.requires !== undefined ? { requires: p.requires } : {}), ...(p.references !== undefined ? { references: p.references } : {}) };
@@ -301,7 +370,7 @@ async function loadOne(p: UiPackage, read: ReadBlob, vendored: ReadonlyMap<strin
 }
 
 /** Load every admitted package of a listing. Never throws for a package: its refusal is listed instead. */
-export async function loadPackages(listing: UiListing, read: ReadBlob, vendored: ReadonlyMap<string, ViewerTree> = new Map()): Promise<Loaded> {
+export async function loadPackages(listing: UiListing, read: ReadBlob, vendored: ReadonlyMap<string, ViewerTree> = new Map(), blobs: Blobs = {}): Promise<Loaded> {
   const packages: Record<string, MirrorPackage> = {};
   const entries: SlotEntry[] = [];
   const controls = new Map<string, Control>();
@@ -320,7 +389,7 @@ export async function loadPackages(listing: UiListing, read: ReadBlob, vendored:
     }
     try {
       const own = new Map<string, { pkg: string; hash: string; type: string }>();
-      const { pkg, controls: cs } = await loadOne(p, read, vendored, own);
+      const { pkg, controls: cs } = await loadOne(p, read, vendored, own, blobs);
       packages[p.name] = pkg;
       for (const c of cs) controls.set(`${c.package}/${c.name}`, c);
       // keyed by (hash, package): a second package with the same bytes does not take the first one's place

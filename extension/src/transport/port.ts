@@ -256,6 +256,12 @@ export interface Transport {
   uiList(): Promise<Outcome<UiListing>>;
   /** A usable package's member bytes by content hash: `cockpit ui cat <package> <hash>` (v0.5.4). Checked again by the caller. */
   uiCat(pkg: string, hash: string): Promise<Uint8Array>;
+  /**
+   * Several members of one package in one call: `cockpit ui cat <package> <hash>... --json` (v0.5.14+), or `ui/cat` with
+   * {package, hashes}. Bytes by hash; the caller checks them again. Optional: without it the caller reads one by one.
+   * It runs as background work in the ask gate: it never holds the slots ahead of a view's ask.
+   */
+  uiCatMany?(pkg: string, hashes: readonly string[]): Promise<Map<string, Uint8Array>>;
   /** graph@1's data: `cockpit show --json` (v0.5.3): records, the trusted ring, names, admitted packages' build keys. */
   /** The repository's setup, read only (cockpit v0.5.13): federation sources, trust tiers, the configuration file, the index. */
   federationList(): Promise<Outcome<SourceStatus[]>>;
