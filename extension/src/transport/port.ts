@@ -7,6 +7,46 @@ export interface Refusal {
   readonly code: string;
   readonly clause?: string;
   readonly reason: string;
+  /**
+   * A refusal AFTER a claim was stored (cockpit v0.5.16, SPEC §6): `stored` are the ids of the claims in the cockpit's
+   * registry (never say them again), `waiting` the stored ones it holds waiting, `hanging` (a batch) the stored ones
+   * chained onto a refused claim, `refused` (a batch) the positions from 1 of the claims the store refused, as the
+   * cockpit writes them ("2, 3"). A refusal with none of them, from a cockpit that sends them, stored nothing.
+   */
+  readonly stored?: readonly string[];
+  readonly waiting?: readonly string[];
+  readonly hanging?: readonly string[];
+  readonly refused?: string;
+  /** Set by the transport on a say's refusal: this cockpit sends the stored fields, so their absence means nothing was stored. */
+  readonly reportsStored?: boolean;
+}
+
+const idList = (v: unknown): string[] | undefined => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : undefined);
+
+/** The refusal object the cockpit sent ({code, clause, reason} and, after a store, the stored fields), or undefined if it is none. */
+export function refusalOf(v: unknown): Refusal | undefined {
+  if (!v || typeof v !== "object") return undefined;
+  const o = v as Record<string, unknown>;
+  if (typeof o["code"] !== "string" || typeof o["reason"] !== "string") return undefined;
+  const refused = typeof o["refused"] === "string" ? o["refused"] : Array.isArray(o["refused"]) ? o["refused"].map(String).join(", ") : undefined;
+  const [stored, waiting, hanging] = [idList(o["stored"]), idList(o["waiting"]), idList(o["hanging"])];
+  return {
+    code: o["code"],
+    ...(typeof o["clause"] === "string" && o["clause"] ? { clause: o["clause"] } : {}),
+    reason: o["reason"],
+    ...(stored ? { stored } : {}),
+    ...(waiting ? { waiting } : {}),
+    ...(hanging ? { hanging } : {}),
+    ...(refused !== undefined ? { refused } : {}),
+  };
+}
+
+/** Whether a cockpit of this version text sends the stored fields on a refusal: v0.5.16 and later; a version not read: no (the older rule then holds). */
+export function cockpitReportsStored(text: string): boolean {
+  const m = /\bv?(\d+)\.(\d+)\.(\d+)\b/.exec(text);
+  if (!m) return false;
+  const [a, b, c] = [Number(m[1]), Number(m[2]), Number(m[3])];
+  return a > 0 || b > 5 || (b === 5 && c >= 16);
 }
 
 /** An answer is either a value or a refusal. A crash (exit 1, unparseable output) is thrown instead. */

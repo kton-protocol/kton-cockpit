@@ -596,6 +596,17 @@ for (const code of ["store", "anchor", "template.not-allowed"]) {
   });
 }
 
+test("S7.9: a refusal that carries stored ids is a signature: told as signed and stored, never 'Not signed', never retried", async () => {
+  const { t, h, wb } = await setup();
+  t.sayOutcomes = [{ ok: false, refusal: { code: "store.busy", reason: "busy after the store", stored: [sha("7")], waiting: [sha("7")] } }];
+  h.confirmAnswer = true;
+  assert.equal(await wb.onDecisionIntent({ msg: P1 }, decisionIntent("b")), "signed");
+  assert.equal(t.sayCalls, 1);
+  assert.match(h.outcomes.at(-1)?.text ?? "", /^Signed sha256:7+, stored although the cockpit then refused \(store\.busy: busy after the store\); it is waiting for what it chains onto; do not sign it again/);
+  assert.equal(h.outcomes.at(-1)?.ok, true);
+  assert.ok(!h.errors.some((e) => /Not signed|Unknown whether/.test(e)));
+});
+
 test("A1: a refusal known to come before storing (argument) is 'Not signed'", async () => {
   const { t, h, wb } = await setup();
   t.sayOutcomes = [{ ok: false, refusal: { code: "argument", reason: "bad argument" } }];
