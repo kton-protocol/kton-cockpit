@@ -680,11 +680,10 @@ func nqLit(s string) string {
 }
 
 func (d *Daemon) post(ctx context.Context, path, accept string, form url.Values) ([]byte, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, d.URL+path, strings.NewReader(form.Encode()))
+	req, err := d.newRequest(ctx, http.MethodPost, path, "application/x-www-form-urlencoded", strings.NewReader(form.Encode()))
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	if accept != "" {
 		req.Header.Set("Accept", accept)
 	}
@@ -692,11 +691,10 @@ func (d *Daemon) post(ctx context.Context, path, accept string, form url.Values)
 }
 
 func (d *Daemon) load(ctx context.Context, mediaType, data string) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, d.URL+"/store", strings.NewReader(data))
+	req, err := d.newRequest(ctx, http.MethodPost, "/store", mediaType, strings.NewReader(data))
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Content-Type", mediaType)
 	_, err = do(req)
 	return err
 }
@@ -710,6 +708,9 @@ func do(req *http.Request) ([]byte, error) {
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
 		return nil, err
+	}
+	if resp.StatusCode == http.StatusUnauthorized {
+		return nil, fmt.Errorf("%s %s: %s: the index daemon wants the bearer token in the index directory's %s file, and this one was refused (cockpit index stop, then the next query starts a daemon with a fresh one)", req.Method, req.URL.Path, resp.Status, TokenFile)
 	}
 	if resp.StatusCode >= 300 {
 		return nil, fmt.Errorf("%s %s: %s: %s", req.Method, req.URL.Path, resp.Status, strings.TrimSpace(string(body)))

@@ -100,11 +100,10 @@ func (d *Daemon) LoadGraph(ctx context.Context, cfg *config.Config, hexHash stri
 		if held > 0 {
 			return nil, fmt.Errorf("%w: %w: %s names a graph the index holds that is no load (a record's)", ErrLoadRefused, ErrClash, g)
 		}
-		req, err := http.NewRequestWithContext(ctx, http.MethodPut, d.URL+"/store?graph="+url.QueryEscape(g), bytes.NewReader(data))
+		req, err := d.newRequest(ctx, http.MethodPut, "/store?graph="+url.QueryEscape(g), mediaType, bytes.NewReader(data))
 		if err != nil {
 			return nil, err
 		}
-		req.Header.Set("Content-Type", mediaType)
 		if _, err := do(req); err != nil {
 			_, _ = d.request(ctx, "/update", "", "update", "DROP SILENT GRAPH <"+g+">")
 			return nil, fmt.Errorf("%w: the engine could not read it as %s: %v", ErrLoadRefused, mediaType, err)

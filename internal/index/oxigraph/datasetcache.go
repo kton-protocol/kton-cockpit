@@ -300,11 +300,10 @@ func (d *Daemon) stage(ctx context.Context, g string, qs []Quad) error {
 		if b.Len() == 0 {
 			return nil
 		}
-		req, err := http.NewRequestWithContext(ctx, http.MethodPost, d.URL+"/store?graph="+url.QueryEscape(g), bytes.NewReader(b.Bytes()))
+		req, err := d.newRequest(ctx, http.MethodPost, "/store?graph="+url.QueryEscape(g), "application/n-triples", bytes.NewReader(b.Bytes()))
 		if err != nil {
 			return err
 		}
-		req.Header.Set("Content-Type", "application/n-triples")
 		_, err = do(req)
 		b.Reset()
 		return err
@@ -328,11 +327,10 @@ func (d *Daemon) stage(ctx context.Context, g string, qs []Quad) error {
 // update sends one SPARQL update as the request body, which a large one needs: a form would
 // encode every byte of it again.
 func (d *Daemon) update(ctx context.Context, body []byte) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, d.URL+"/update", bytes.NewReader(body))
+	req, err := d.newRequest(ctx, http.MethodPost, "/update", "application/sparql-update", bytes.NewReader(body))
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Content-Type", "application/sparql-update")
 	_, err = do(req)
 	return err
 }
