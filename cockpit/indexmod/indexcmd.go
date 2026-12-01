@@ -308,12 +308,10 @@ func printJSON(v any) error {
 	return enc.Encode(v)
 }
 
-// indexWord is one of the daemon's commands, run as runIndex runs it: sub names it, args follow.
 func indexWord(sub string) func(ctx context.Context, args []string) error {
 	return func(ctx context.Context, args []string) error { return runIndex(ctx, append([]string{sub}, args...)) }
 }
 
-// answerOf is a command's answer as data, for `cockpit serve`.
 func asAnswer[T any](f func(context.Context, *config.Config) (T, error)) func(context.Context, string) (any, error) {
 	return func(ctx context.Context, dir string) (any, error) {
 		cfg, err := config.Load(ctx, dir)
@@ -324,9 +322,8 @@ func asAnswer[T any](f func(context.Context, *config.Config) (T, error)) func(co
 	}
 }
 
-// notes are what `cockpit doctor` says about the index: a daemon near its memory limit stops
-// answering (userinterface, 21.11.: a window federating twelve registries at 2 GiB of 2 GiB), and the
-// machine's shared index, what it runs with and where that came from (cockpit-runtime, 20.11.).
+// notes are what `cockpit doctor` says about the index: a daemon near its memory limit stops answering
+// (userinterface, 21.11.), and the machine's shared index (cockpit-runtime, 20.11.).
 func notes(ctx context.Context, dir string) []string {
 	cfg, err := config.Load(ctx, dir)
 	if err != nil || cfg.Raw.Index.Kind != "oxigraph" {

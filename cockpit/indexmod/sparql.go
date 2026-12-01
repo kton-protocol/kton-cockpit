@@ -176,11 +176,10 @@ func valuesClause(bind map[string]string, terms map[string]cockpit.BoundTerm) (s
 // does not use a variable binds that variable to its one value and changes nothing else.
 //
 // Braces and keywords are found outside comments, strings and IRIs (index.Scan), and a group is told
-// from an expression's brace (EXISTS in a SELECT expression) by the parentheses around it. A query
-// Scan cannot read to the end is left to the check that refuses it.
+// from an expression's brace (EXISTS in a SELECT expression) by the parentheses around it.
 func bindIntoWhere(q, clause string) (string, error) {
 	r, toks, _ := index.Scan(q)
-	var at []int
+	var at []int // a query Scan cannot read to the end is left to the check that refuses it
 	// A SELECT's group is the first brace at the depth of its keyword: braces inside its expressions'
 	// parentheses (EXISTS { }) are deeper (kton-review E1 on #190). A sub-select can sit in another
 	// sub-select's expression, so the open ones are a stack of depths.

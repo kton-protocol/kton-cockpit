@@ -161,8 +161,7 @@ func (c *Cockpit) StartEvents(ctx context.Context, since string) (EventsStart, e
 		if err != nil {
 			return EventsStart{}, err
 		}
-		// Read without building and without starting the daemon: a connection's initialize stays
-		// quick, and a daemon that is not up holds no view to start from (kton-review R1 on #261).
+		// Only read, never built: a connection's initialize stays quick (kton-review R1 on #261).
 		if _, view, err = ix.View(ctx, cfg, false); err != nil {
 			view = nil
 		}

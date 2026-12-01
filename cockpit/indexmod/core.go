@@ -15,8 +15,7 @@ import (
 	"github.com/kton-protocol/kton-cockpit/internal/index/oxigraph"
 )
 
-// What the core gives a module.
-var (
+var ( // what the core gives a module
 	refuse     = cockpit.Refuse
 	persist    = cockpit.Persist
 	storeCode  = cockpit.StoreCode

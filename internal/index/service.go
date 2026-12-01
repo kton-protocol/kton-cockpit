@@ -50,19 +50,17 @@ func CheckFreeQuery(q string) (string, error) {
 	return form, err
 }
 
-// Tok is one token of a query, read the way a SPARQL parser tokenizes it: a name or keyword (Word), a
-// variable (?x), a prefixed name (ex:x), or one punctuation character. Strings, IRIs and comments are
-// not tokens, so nothing inside them is ever mistaken for one.
+// Tok is one token of a query: a name or keyword (Word), a variable (?x), a prefixed name (ex:x) or one
+// punctuation character. Strings, IRIs and comments are not tokens.
 type Tok struct {
 	Text         string // as written; a variable keeps its ? or $
 	Pos          int    // the rune index in the query once codepoint escapes are applied
-	Paren, Brace int    // the parentheses and braces open where it stands (a closing one, after it)
+	Paren, Brace int    // the parentheses and braces open before it
 	Word         bool   // a name or keyword: not a variable, a prefixed name or punctuation
 }
 
-// Scan tokenizes q. It returns the query as scanned (codepoint escapes applied, which SPARQL does
-// before parsing, SPARQL 1.1 section 19.2) and the tokens up to the first thing it cannot read, with the
-// error, so a caller that must answer in order can use what came before it.
+// Scan tokenizes q, after the codepoint escapes SPARQL applies before parsing (SPARQL 1.1, section 19.2),
+// and returns it with the tokens up to the first thing it cannot read, and that error.
 func Scan(q string) ([]rune, []Tok, error) {
 	q, err := unescapeCodepoints(q)
 	if err != nil {
@@ -114,18 +112,16 @@ func Scan(q string) ([]rune, []Tok, error) {
 		case unicode.IsSpace(c):
 			i++
 		default:
-			switch c {
-			case ')':
-				paren--
-			case '}':
-				brace--
-			}
 			add(string(c), i, false)
 			switch c {
 			case '(':
 				paren++
+			case ')':
+				paren--
 			case '{':
 				brace++
+			case '}':
+				brace--
 			}
 			i++
 		}

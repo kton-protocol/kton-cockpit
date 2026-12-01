@@ -3,7 +3,6 @@ package cli
 import (
 	"context"
 	"fmt"
-	"os"
 	"strings"
 
 	"github.com/kton-protocol/kton-cockpit/cockpit"
@@ -14,19 +13,19 @@ import (
 // Operator commands are CLI only; nothing here is on MCP.
 func runModule(ctx context.Context, m module.Module, args []string) error {
 	if len(args) == 0 || args[0] == "help" || args[0] == "--help" || args[0] == "-h" {
-		if len(args) == 0 { // a mistake, so the help goes where a script does not read it as the answer
-			fmt.Fprint(os.Stderr, moduleHelp(m))
-			return fmt.Errorf("usage: cockpit %s <command> …", m.Name)
+		if len(args) == 0 { // a mistake: the help goes with the error, not to stdout, where a script reads the answer
+			return fmt.Errorf("usage: cockpit %s <command> …\n%s", m.Name, moduleHelp(m))
 		}
 		fmt.Print(moduleHelp(m))
 		return nil
 	}
 	c, ok := m.Command(args[0])
 	if !ok {
-		fmt.Fprint(os.Stderr, moduleHelp(m))
-		return fmt.Errorf("the %s module has no command %q", m.Name, args[0])
+		return fmt.Errorf("the %s module has no command %q\n%s", m.Name, args[0], moduleHelp(m))
 	}
-	return runCommand(ctx, c, args[1:])
+	err := c.Run(ctx, args[1:])
+	exitIfRefused(err) // a module's refusal exits as the core's do
+	return err
 }
 
 // runModuleWord runs a word of the core's own that the module m brings: `cockpit index …`, and `load` and
@@ -39,18 +38,10 @@ func runModuleWord(ctx context.Context, m, word string, args []string) error {
 		exitIfRefused(err)
 		return err
 	}
-	if word == m {
-		return runModule(ctx, mod, args)
+	if word != m {
+		args = append([]string{word}, args...)
 	}
-	c, _ := mod.Command(word)
-	return runCommand(ctx, c, args)
-}
-
-// runCommand runs a module's command; its refusal exits as the core's do.
-func runCommand(ctx context.Context, c module.Command, args []string) error {
-	err := c.Run(ctx, args)
-	exitIfRefused(err)
-	return err
+	return runModule(ctx, mod, args)
 }
 
 func moduleHelp(m module.Module) string {

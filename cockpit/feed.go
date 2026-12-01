@@ -59,8 +59,7 @@ const feedLimit = 1000
 // feedPos is where the cursor stands in one registry: its numbering, the last seq read, and the
 // stamp of its object files then (core.Position.Objects), since records not numbered yet change the
 // stamp before they change the numbering.
-// feedMaxLimit is the most records a feed page holds.
-const feedMaxLimit = 10000
+const feedMaxLimit = 10000 // the most records a feed page holds
 
 type feedPos struct {
 	Epoch   string `json:"e"`

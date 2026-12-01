@@ -28,8 +28,7 @@ type ViewState interface {
 	Since(prev ViewState) ViewChanges
 }
 
-// ViewChanges is the graphs that changed or came, the graphs that went, or All when the two views
-// cannot be compared graph by graph.
+// ViewChanges: the graphs that changed or came, those that went, or All when the views cannot be compared.
 type ViewChanges struct {
 	Graphs, Removed []string
 	All             bool
@@ -65,9 +64,8 @@ func ModuleAbsent(what string) error {
 	return &Refusal{Code: "module.absent", Clause: "ADR-012", Reason: fmt.Sprintf("%s needs the index module, which this binary does not link: import github.com/kton-protocol/kton-cockpit/cockpit/defaults (or cockpit/indexmod) in the binary that embeds the cockpit", what)}
 }
 
-// What the core gives a module: the configuration of the repository c serves (refused as a binding
-// when unreadable), the refusal every module uses, the backend's persist, the store's refusal code and
-// whether a filter narrows anything.
+// What the core gives a module: the configuration of the repository c serves, the refusal every module
+// uses, the backend's persist, the store's refusal code, and whether a filter narrows anything.
 func (c *Cockpit) Config(ctx context.Context) (*config.Config, error) {
 	cfg, err := config.Load(ctx, c.dir())
 	if err != nil {

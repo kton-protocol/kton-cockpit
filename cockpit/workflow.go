@@ -17,6 +17,7 @@ import (
 
 	"github.com/gitmick/ktonpkg"
 	"github.com/gitmick/ktonpkg/scope"
+	"kton.dev/plankton/core"
 	pregistry "kton.dev/plankton/registry"
 
 	"github.com/kton-protocol/kton-cockpit/internal/binaries"
@@ -172,7 +173,11 @@ func (c *Cockpit) WorkflowExtract(ctx context.Context, in WorkflowExtractRequest
 	if err != nil {
 		return nil, refuse("kernel", "", "%v", err)
 	}
-	pub, err := loadPublic(strings.TrimSuffix(cfg.PlanktonKey, ".key") + ".pub")
+	pubHex, err := os.ReadFile(strings.TrimSuffix(cfg.PlanktonKey, ".key") + ".pub")
+	var pub ed25519.PublicKey
+	if err == nil {
+		pub, err = core.ParsePublicKeyHex(strings.TrimSpace(string(pubHex)))
+	}
 	if err != nil {
 		return nil, refuse("identity", "", "%v", err)
 	}
@@ -891,16 +896,4 @@ func picksMatchProposal(prop *ktonpkg.Proposal, picks []Pick, given string) erro
 			"the candidates and their numbers are not the ones of proposal %s (another --cut, or the records moved): propose again, with the --cut you mean, and pick from that list", given)
 	}
 	return nil
-}
-
-func loadPublic(path string) (ed25519.PublicKey, error) {
-	b, err := os.ReadFile(path)
-	if err != nil {
-		return nil, err
-	}
-	raw, err := hex.DecodeString(strings.TrimSpace(string(b)))
-	if err != nil || len(raw) != ed25519.PublicKeySize {
-		return nil, fmt.Errorf("%s is not a public key", path)
-	}
-	return ed25519.PublicKey(raw), nil
 }

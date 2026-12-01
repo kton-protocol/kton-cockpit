@@ -370,8 +370,7 @@ func serveMethods(sess *serveSession) map[string]frontrpc.Handler {
 	m["config/get"] = method(sess, func(_ context.Context, _ *ServeInit, cfg *config.Config, _ none) (ConfigShown, error) {
 		return configShown(cfg)
 	})
-	// What a module answers as data (index/status, index/registries). Without the module they refuse
-	// module.absent, so a frontend learns why there is nothing to draw.
+	// What a module answers as data; without the index module its two methods refuse module.absent.
 	for _, name := range []string{"index/status", "index/registries"} {
 		m[name] = method(sess, func(context.Context, *ServeInit, *config.Config, none) (any, error) {
 			return nil, cockpit.ModuleAbsent("serve " + name)
@@ -380,9 +379,8 @@ func serveMethods(sess *serveSession) map[string]frontrpc.Handler {
 	for _, mod := range module.All() {
 		for _, c := range mod.Commands {
 			if c.Answer != nil {
-				answer := c.Answer
 				m[mod.Name+"/"+c.Name] = method(sess, func(ctx context.Context, _ *ServeInit, cfg *config.Config, _ none) (any, error) {
-					return answer(ctx, cfg.RepoRoot)
+					return c.Answer(ctx, cfg.RepoRoot)
 				})
 			}
 		}

@@ -35,9 +35,8 @@ type Command struct {
 	Name  string
 	Usage string // one line: the arguments and what it does
 	Run   func(ctx context.Context, args []string) error
-	// Answer, when set, is the command's answer as data for the repository at dir, which `cockpit serve`
-	// offers as the method <module>/<name> and prints as JSON with --json. Nil: the command answers only
-	// by running.
+	// Answer, when set, is the command's answer as data for the repository at dir: `cockpit serve` offers
+	// it as the method <module>/<name>.
 	Answer func(ctx context.Context, dir string) (any, error)
 }
 
@@ -56,8 +55,7 @@ type Module struct {
 	// Guard decides whether a request at the door may be answered (ADR-019 section 4); nil: the module
 	// guards nothing. Decide asks every module's guard.
 	Guard func(ctx context.Context, r Request) Decision
-	// Notes are lines `cockpit doctor` says about what the module brings, for the repository at dir; nil:
-	// none.
+	// Notes are lines `cockpit doctor` says about the module, for the repository at dir.
 	Notes func(ctx context.Context, dir string) []string
 }
 
