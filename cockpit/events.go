@@ -123,6 +123,7 @@ type EventsStart struct {
 	Cursor string
 	fresh  bool
 	view   ViewState
+	polls  []func(emit func(string, any)) // the modules' pollers, primed when the start was fixed
 }
 
 // StartEvents fixes where a connection's events begin. since is a cursor an earlier connection's
@@ -135,7 +136,7 @@ func (c *Cockpit) StartEvents(ctx context.Context, since string) (EventsStart, e
 		if err := c.CheckEventsCursor(ctx, since); err != nil {
 			return EventsStart{}, err
 		}
-		return EventsStart{Cursor: since}, nil
+		return EventsStart{Cursor: since, polls: c.primedPolls()}, nil
 	}
 	cfg, err := config.Load(ctx, c.dir())
 	if err != nil {
@@ -156,7 +157,22 @@ func (c *Cockpit) StartEvents(ctx context.Context, since string) (EventsStart, e
 	if err != nil {
 		return EventsStart{}, err
 	}
-	return EventsStart{Cursor: cur, fresh: true, view: view}, nil
+	return EventsStart{Cursor: cur, fresh: true, view: view, polls: c.primedPolls()}, nil
+}
+
+// primedPolls are the modules' event pollers, each read once so that what they hold now sends nothing.
+// StartEvents primes them before initialize answers, so a run queued right after it is new to them and
+// its runStarted is sent (a poller primed later, in Watch, could take the run for one it already held).
+func (c *Cockpit) primedPolls() []func(emit func(string, any)) {
+	var polls []func(emit func(string, any))
+	for _, m := range module.All() {
+		if m.Events != nil {
+			p := m.Events(c.dir())
+			p(func(string, any) {})
+			polls = append(polls, p)
+		}
+	}
+	return polls
 }
 
 // Watch sends the events of the repository c serves to emit, every interval, until ctx ends, from
@@ -167,12 +183,10 @@ func (c *Cockpit) Watch(ctx context.Context, start EventsStart, interval time.Du
 		return err
 	}
 	w := &watcher{cfg: cfg, emit: emit, labels: map[string]string{}, cursor: start.Cursor}
-	for _, m := range module.All() {
-		if m.Events != nil {
-			w.polls = append(w.polls, m.Events(c.dir()))
-		}
+	w.polls = start.polls
+	if w.polls == nil { // a start made without StartEvents
+		w.polls = c.primedPolls()
 	}
-	w.poll() // what the modules hold now: nothing sent for it
 	if start.fresh {
 		// The view as it was when the start was fixed: the first indexMoved names what changed after. A
 		// connection resuming from an earlier cursor has none, since the view may already hold what came
