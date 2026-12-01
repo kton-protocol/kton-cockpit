@@ -1,4 +1,4 @@
-package cockpit
+package workflowmod
 
 import (
 	"context"
@@ -13,6 +13,7 @@ import (
 
 	"github.com/gitmick/ktonpkg/scope"
 
+	"github.com/kton-protocol/kton-cockpit/cockpit"
 	"github.com/kton-protocol/kton-cockpit/internal/binaries"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
 	"github.com/kton-protocol/kton-cockpit/internal/testrepo"
@@ -125,9 +126,9 @@ func TestTemplateSet_MatchesWhatTheCoreOfferedBeforeTheProvider(t *testing.T) {
 		"other": `{"name":"other","target":"either","predicate":"https://beta.test/other","fields":{"note":{"type":"string"}}}`,
 		"bad":   `{"name":"bad","target":"either","predicate":"nope:x","fields":{"note":{"type":"string"}}}`,
 	})
-	c := New(Start{})
+	c := cockpit.New(cockpit.Start{})
 	for _, p := range []string{alpha, beta} {
-		if _, err := c.Install(context.Background(), InstallRequest{Path: p, Allow: true}); err != nil {
+		if _, err := Install(context.Background(), c, InstallRequest{Path: p, Allow: true}); err != nil {
 			t.Fatal(err)
 		}
 	}

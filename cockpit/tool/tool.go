@@ -17,6 +17,7 @@ import (
 
 	"github.com/kton-protocol/kton-cockpit/cockpit"
 	"github.com/kton-protocol/kton-cockpit/cockpit/module"
+	"github.com/kton-protocol/kton-cockpit/cockpit/workflowmod"
 )
 
 // Name is the module's name: `cockpit tool …`.
@@ -58,12 +59,12 @@ func runInstall(ctx context.Context, args []string) error {
 		enc.SetIndent("", "  ")
 		return enc.Encode(out)
 	}
-	fmt.Print(cockpit.FormatInstall(out))
+	fmt.Print(workflowmod.FormatInstall(out))
 	return nil
 }
 
 // Install installs a tool package through the core's install, as the module that claims the tool
 // profile.
-func Install(ctx context.Context, c *cockpit.Cockpit, dir string) (*cockpit.InstallResult, error) {
-	return c.Install(ctx, cockpit.InstallRequest{Path: dir, Via: Name})
+func Install(ctx context.Context, c *cockpit.Cockpit, dir string) (*workflowmod.InstallResult, error) {
+	return workflowmod.Install(ctx, c, workflowmod.InstallRequest{Path: dir, Via: Name})
 }

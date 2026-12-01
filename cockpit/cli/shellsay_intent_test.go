@@ -14,6 +14,7 @@ import (
 	"github.com/gitmick/ktonpkg/scope"
 
 	"github.com/kton-protocol/kton-cockpit/cockpit"
+	"github.com/kton-protocol/kton-cockpit/cockpit/workflowmod"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
 	"github.com/kton-protocol/kton-cockpit/internal/testrepo"
 )
@@ -44,7 +45,7 @@ func TestShellSay_ListsATemplatesSignerRolesAndScopesOnlyWhenDeclared(t *testing
 	pkg := filepath.Join(t.TempDir(), "intent")
 	_, _, err = scope.BuildTemplates(pkg, "intent", "v1", src, "", key, scope.Options{})
 	must(err)
-	_, err = cockpit.New(cockpit.Start{}).Install(context.Background(), cockpit.InstallRequest{Path: pkg, Allow: true})
+	_, err = workflowmod.Install(context.Background(), cockpit.New(cockpit.Start{}), workflowmod.InstallRequest{Path: pkg, Allow: true})
 	must(err)
 
 	cfg, err := config.Load(context.Background(), ".")
@@ -104,7 +105,7 @@ func TestShellSay_ListsCURIERolesResolved(t *testing.T) {
 	pkg := filepath.Join(t.TempDir(), "roles")
 	_, _, err = scope.BuildTemplates(pkg, "roles", "v1", src, "", key, scope.Options{})
 	must(err)
-	_, err = cockpit.New(cockpit.Start{}).Install(context.Background(), cockpit.InstallRequest{Path: pkg, Allow: true})
+	_, err = workflowmod.Install(context.Background(), cockpit.New(cockpit.Start{}), workflowmod.InstallRequest{Path: pkg, Allow: true})
 	must(err)
 
 	r.Write(t, ".kton/templates/signs.json", `{"name": "signs", "target": "either", "predicate": "https://example.org/ln/signs",

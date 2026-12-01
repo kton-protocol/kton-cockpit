@@ -33,6 +33,7 @@ func TestRegister_RefusesWhatWouldBeAmbiguous(t *testing.T) {
 		"empty name":      {Name: ""},
 		"command twice":   {Name: "beta", Commands: []Command{{Name: "a", Run: noop}, {Name: "a", Run: noop}}},
 		"command no run":  {Name: "beta", Commands: []Command{{Name: "a"}}},
+		"core method":     {Name: "beta", Methods: map[string]Method{"say": {}}},
 		"profile claimed": {Name: "beta", Profiles: []string{"https://kton.dev/profile/x"}},
 		"stray word":      {Name: "beta", Words: fstest.MapFS{"notes.txt": {Data: []byte("x")}}},
 		"wrong suffix":    {Name: "beta", Words: fstest.MapFS{"queries/q.sparql": {Data: []byte("x")}}},

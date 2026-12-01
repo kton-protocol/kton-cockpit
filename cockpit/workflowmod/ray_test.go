@@ -66,7 +66,7 @@ func TestRay_TheProposalOffersWhatTheRunsShowAndDecidesNothing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p := out.Proposal
+	p := out.Proposal.(*ktonpkg.Proposal)
 	if p == nil || len(p.Runs) != 2 || len(p.Steps) != 2 || len(p.Conflicts) != 0 {
 		t.Fatalf("2 runs, 2 steps, no conflicts expected, got %+v", p)
 	}
@@ -115,7 +115,7 @@ func TestRay_PublishWritesThePackageAndRecordsWhereItCameFrom(t *testing.T) {
 	}
 	out, err := c.Publish(ctx, cockpit.PublishRequest{Kind: "ray", Ray: &cockpit.RayPublish{
 		Refs: ends, Dir: "packages/zaehlen",
-		Choice: rayChoice(prop.Proposal, referenceRun(t, prop.Proposal, ends[0])),
+		Choice: rayChoice(prop.Proposal.(*ktonpkg.Proposal), referenceRun(t, prop.Proposal.(*ktonpkg.Proposal), ends[0])),
 	}})
 	if err != nil {
 		t.Fatal(err)
@@ -158,9 +158,9 @@ func TestRay_PublishRefusesWhatWasNotOffered(t *testing.T) {
 	r, c, ends := rayRepo(t)
 	ctx := context.Background()
 	prop, _ := c.Ask(ctx, cockpit.AskRequest{Query: "ray", Refs: ends})
-	ref := referenceRun(t, prop.Proposal, ends[0])
+	ref := referenceRun(t, prop.Proposal.(*ktonpkg.Proposal), ends[0])
 
-	bad := rayChoice(prop.Proposal, ref)
+	bad := rayChoice(prop.Proposal.(*ktonpkg.Proposal), ref)
 	bad.Params = []ktonpkg.ParamChoice{{Name: "n", Step: "prep", Position: 1}}
 	_, err := c.Publish(ctx, cockpit.PublishRequest{Kind: "ray", Ray: &cockpit.RayPublish{Refs: ends, Dir: "packages/a", Choice: bad}})
 	if ref := refusalOf(t, err); ref.Code != "ray.choice" {
@@ -172,7 +172,7 @@ func TestRay_PublishRefusesWhatWasNotOffered(t *testing.T) {
 
 	r.Write(t, "packages/b/x", "da\n")
 	_, err = c.Publish(ctx, cockpit.PublishRequest{Kind: "ray", Ray: &cockpit.RayPublish{Refs: ends, Dir: "packages/b",
-		Choice: rayChoice(prop.Proposal, ref)}})
+		Choice: rayChoice(prop.Proposal.(*ktonpkg.Proposal), ref)}})
 	if ref := refusalOf(t, err); ref.Code != "ray.exists" {
 		t.Fatalf("an existing directory must be refused as ray.exists, got %q", ref.Code)
 	}
@@ -218,7 +218,7 @@ func TestRay_ABusyCommitLeavesNoFolderAndTheSameExtractWorksAgain(t *testing.T) 
 	}
 	req := cockpit.PublishRequest{Kind: "ray", Ray: &cockpit.RayPublish{
 		Refs: ends, Dir: "packages/zaehlen",
-		Choice: rayChoice(prop.Proposal, referenceRun(t, prop.Proposal, ends[0])),
+		Choice: rayChoice(prop.Proposal.(*ktonpkg.Proposal), referenceRun(t, prop.Proposal.(*ktonpkg.Proposal), ends[0])),
 	}}
 	restore := gitops.SetLockWaitForTest(300 * time.Millisecond)
 	lock := filepath.Join(r.Root, ".git", "index.lock")
@@ -256,7 +256,7 @@ func TestRay_AFailedCommitLeavesNothingForTheNextWriteToCommit(t *testing.T) {
 	}
 	if _, err := c.Publish(ctx, cockpit.PublishRequest{Kind: "ray", Ray: &cockpit.RayPublish{
 		Refs: ends, Dir: "packages/zaehlen",
-		Choice: rayChoice(prop.Proposal, referenceRun(t, prop.Proposal, ends[0])),
+		Choice: rayChoice(prop.Proposal.(*ktonpkg.Proposal), referenceRun(t, prop.Proposal.(*ktonpkg.Proposal), ends[0])),
 	}}); err == nil {
 		t.Fatal("the extract committed through a failing hook")
 	}

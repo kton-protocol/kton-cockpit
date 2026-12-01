@@ -13,6 +13,7 @@ import (
 	"github.com/gitmick/ktonpkg/scope"
 
 	"github.com/kton-protocol/kton-cockpit/cockpit"
+	"github.com/kton-protocol/kton-cockpit/cockpit/workflowmod"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
 	"github.com/kton-protocol/kton-cockpit/internal/testrepo"
 )
@@ -37,7 +38,7 @@ func TestVocabulary_AClashOrAFailingPackageTakesOutOnlyItself(t *testing.T) {
 		if _, _, err := scope.BuildTemplates(dir, name, "v1", filepath.Join(src, "templates"), "", key, scope.Options{}); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := c.Install(ctx, cockpit.InstallRequest{Path: dir, Allow: true}); err != nil {
+		if _, err := workflowmod.Install(ctx, c, workflowmod.InstallRequest{Path: dir, Allow: true}); err != nil {
 			t.Fatalf("install %s: %v", name, err)
 		}
 	}
@@ -103,7 +104,7 @@ func buildPkg(t *testing.T, dir, name, label string, key ed25519.PrivateKey, tem
 	if _, _, err := scope.BuildTemplates(dir, name, label, filepath.Join(src, "templates"), "", key, scope.Options{}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := cockpit.New(cockpit.Start{}).Install(context.Background(), cockpit.InstallRequest{Path: dir, Allow: true}); err != nil {
+	if _, err := workflowmod.Install(context.Background(), cockpit.New(cockpit.Start{}), workflowmod.InstallRequest{Path: dir, Allow: true}); err != nil {
 		t.Fatalf("install %s@%s: %v", name, label, err)
 	}
 }
@@ -172,7 +173,7 @@ func TestVocabulary_QualifiedNamesCannotBeSpoofed(t *testing.T) {
 	if _, err := rev.Seal(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := cockpit.New(cockpit.Start{}).Install(ctx, cockpit.InstallRequest{Path: dir, Allow: true}); err != nil {
+	if _, err := workflowmod.Install(ctx, cockpit.New(cockpit.Start{}), workflowmod.InstallRequest{Path: dir, Allow: true}); err != nil {
 		t.Fatalf("install area@v2: %v", err)
 	}
 	for _, d := range []string{"area@v1", "area@v2"} {
@@ -204,7 +205,7 @@ func TestDoctor_APackageTemplateIsNotReportedMissing(t *testing.T) {
 	if _, _, err := scope.BuildTemplates(dir, "training", "v1", filepath.Join(src, "templates"), "", key, scope.Options{}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := c.Install(ctx, cockpit.InstallRequest{Path: dir, Allow: true}); err != nil {
+	if _, err := workflowmod.Install(ctx, c, workflowmod.InstallRequest{Path: dir, Allow: true}); err != nil {
 		t.Fatalf("install: %v", err)
 	}
 	raw := r.Config(t).Raw
@@ -260,7 +261,7 @@ func TestSay_TheListingIsWhatSayOffers(t *testing.T) {
 		if _, _, err := scope.BuildTemplates(dir, name, "v1", filepath.Join(src, "templates"), "", key, scope.Options{}); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := c.Install(ctx, cockpit.InstallRequest{Path: dir, Allow: true}); err != nil {
+		if _, err := workflowmod.Install(ctx, c, workflowmod.InstallRequest{Path: dir, Allow: true}); err != nil {
 			t.Fatalf("install %s: %v", name, err)
 		}
 	}
@@ -320,7 +321,7 @@ func TestSay_TheCeilingIsByOriginAndTheListingFollowsIt(t *testing.T) {
 	if _, _, err := scope.BuildTemplates(dir, "train", "v1", filepath.Join(src, "templates"), "", key, scope.Options{}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := c.Install(ctx, cockpit.InstallRequest{Path: dir, Allow: true}); err != nil {
+	if _, err := workflowmod.Install(ctx, c, workflowmod.InstallRequest{Path: dir, Allow: true}); err != nil {
 		t.Fatalf("install: %v", err)
 	}
 

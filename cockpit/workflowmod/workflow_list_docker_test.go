@@ -46,7 +46,7 @@ SELECT ?run ?by WHERE { GRAPH ?g { ?run prov:wasAttributedTo ?by } }`), 0o644))
 		t.Fatal(err)
 	}
 	c := cockpit.New(cockpit.Start{})
-	if _, err := c.Install(ctx, cockpit.InstallRequest{Path: pkg, Allow: true}); err != nil {
+	if _, err := Install(ctx, c, InstallRequest{Path: pkg, Allow: true}); err != nil {
 		t.Fatal(err)
 	}
 	pub := publishOne(t, r)

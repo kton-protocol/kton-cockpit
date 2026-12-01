@@ -12,6 +12,7 @@ import (
 	"github.com/gitmick/ktonpkg/scope"
 
 	"github.com/kton-protocol/kton-cockpit/cockpit"
+	"github.com/kton-protocol/kton-cockpit/cockpit/workflowmod"
 	"github.com/kton-protocol/kton-cockpit/internal/testrepo"
 )
 
@@ -52,7 +53,7 @@ func TestSay_ExpectTemplateAndRevisionRefuseATemplateThatChanged(t *testing.T) {
 	if _, err := rev.Seal(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := cockpit.New(cockpit.Start{}).Install(context.Background(), cockpit.InstallRequest{Path: dir, Allow: true}); err != nil {
+	if _, err := workflowmod.Install(context.Background(), cockpit.New(cockpit.Start{}), workflowmod.InstallRequest{Path: dir, Allow: true}); err != nil {
 		t.Fatal(err)
 	}
 

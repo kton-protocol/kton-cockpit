@@ -26,6 +26,7 @@ import (
 	"fmt"
 	"io/fs"
 	"path"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -86,6 +87,13 @@ var Reserved = []string{
 	"trust", "federation", "sync", "config", "install", "workflow", "shim", "ui", "help",
 }
 
+// ReservedMethods are the methods `cockpit serve` answers itself. A module's Methods cannot take one of
+// them, or serve would let it replace the core's (cli's TestServe_EveryCoreMethodIsReserved keeps the list whole).
+var ReservedMethods = []string{
+	"initialize", "shutdown", "exit", "publish", "say", "say/batch", "ask", "say/templates", "ask/questions",
+	"ui/list", "ui/cat", "show/snapshot", "federation/list", "trust/list", "config/get", "doctor", "version",
+}
+
 var (
 	mu      sync.RWMutex
 	modules = map[string]Module{}
@@ -123,6 +131,11 @@ func register(m Module) error {
 			return fmt.Errorf("module %q: the command %q is declared twice", m.Name, c.Name)
 		}
 		seen[c.Name] = true
+	}
+	for name := range m.Methods {
+		if slices.Contains(ReservedMethods, name) {
+			return fmt.Errorf("module %q: the method %q is the core's", m.Name, name)
+		}
 	}
 	for _, p := range m.Profiles {
 		for _, other := range modules {

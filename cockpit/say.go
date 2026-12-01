@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/kton-protocol/kton-cockpit/internal/recordhook"
+	"os"
 	"slices"
 	"sort"
 	"strings"
@@ -184,6 +185,9 @@ func prepareSay(ctx context.Context, cfg *config.Config, r *binaries.Runner, in 
 	if in.Template == "reproduces" {
 		via, viaFrom, verr := reproductionVia(ctx, cfg, r, in)
 		if verr != nil {
+			if r := (*Refusal)(nil); errors.As(verr, &r) {
+				return nil, verr // module.absent, as it is
+			}
 			return nil, Refuse("reproduction.normalizer", "SPEC §8.2", "%v", verr)
 		}
 		in.Via = via
@@ -422,7 +426,7 @@ func reproductionVia(ctx context.Context, cfg *config.Config, r *binaries.Runner
 		return in.Via, "call", nil
 	}
 	if class := subjectEnvironment(ctx, r, in); class != "" {
-		pot, from, err := spectrumNormalizer(cfg, class)
+		pot, from, err := environmentNormalizer(ctx, cfg, class)
 		if err != nil {
 			return "", "", err
 		}
@@ -434,6 +438,20 @@ func reproductionVia(ctx context.Context, cfg *config.Config, r *binaries.Runner
 		return n, "reproduction.normalizer", nil
 	}
 	return "", "", nil
+}
+
+// environmentNormalizer asks the packages module for the normaliser of an environment class. Without the
+// module, an installed package could carry it, so a repository that has installed any refuses
+// module.absent rather than silently change the reproduction level; one that has not falls back.
+func environmentNormalizer(ctx context.Context, cfg *config.Config, class string) (string, string, error) {
+	pk, err := linkedPkgs.get("say with an environment class")
+	if err != nil {
+		if _, serr := os.Stat(cfg.PackagesDir); serr == nil {
+			return "", "", err
+		}
+		return "", "", nil
+	}
+	return pk.Normalizer(ctx, cfg, class)
 }
 
 // determineReproductionLevel runs the reproduction precondition itself (never trusting a
@@ -474,6 +492,21 @@ func determineReproductionLevel(ctx context.Context, cfg *config.Config, r *bina
 		return "", fmt.Sprintf("this repo's policy requires L0; this reproduction only reached %s", achieved)
 	}
 	return achieved, ""
+}
+
+// SayIn writes a claim from an allowed template into a scope of this repository, through the same path
+// say takes for its chain. The caller holds the claims lock (binaries.Runner.LockClaims).
+func SayIn(ctx context.Context, cfg *config.Config, r *binaries.Runner, subject, template string,
+	fields map[string]string, scopeName string) (string, error) {
+	chain, _, _, cerr := resolveChain(ctx, r, cfg, scopeName)
+	if cerr != "" {
+		return "", Refuse("scope.unknown", "", "%s", cerr)
+	}
+	id, err := r.Annotate(ctx, subject, template, fields, cfg.NektonKey, chain)
+	if err != nil {
+		return "", Refuse("kernel", "", "nekton annotate failed: %v", err)
+	}
+	return id, nil
 }
 
 // resolveChain places this claim after the last statement of the configured scope that this
