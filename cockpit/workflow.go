@@ -17,6 +17,7 @@ import (
 
 	"github.com/gitmick/ktonpkg"
 	"github.com/gitmick/ktonpkg/scope"
+	"kton.dev/plankton/core"
 	pregistry "kton.dev/plankton/registry"
 
 	"github.com/kton-protocol/kton-cockpit/internal/binaries"
@@ -172,7 +173,11 @@ func (c *Cockpit) WorkflowExtract(ctx context.Context, in WorkflowExtractRequest
 	if err != nil {
 		return nil, refuse("kernel", "", "%v", err)
 	}
-	pub, err := loadPublic(strings.TrimSuffix(cfg.PlanktonKey, ".key") + ".pub")
+	pubHex, err := os.ReadFile(strings.TrimSuffix(cfg.PlanktonKey, ".key") + ".pub")
+	var pub ed25519.PublicKey
+	if err == nil {
+		pub, err = core.ParsePublicKeyHex(strings.TrimSpace(string(pubHex)))
+	}
 	if err != nil {
 		return nil, refuse("identity", "", "%v", err)
 	}
@@ -246,11 +251,22 @@ func (c *Cockpit) WorkflowList(ctx context.Context) (*WorkflowListResult, error)
 	if err != nil {
 		return nil, refuse("binding", "SPEC §5", "%v", err)
 	}
-	a, err := runQuery(ctx, cfg, "workflows")
+	ix, err := linkedIndex("workflow list")
 	if err != nil {
 		return nil, err
 	}
-	return &WorkflowListResult{Query: a.from, Workflows: a.rows, Index: a.via}, nil
+	res, err := ix.Sparql(ctx, cfg, AskRequest{Query: "sparql", Name: "workflows", Dataset: "nanopub", Limit: feedMaxLimit})
+	if err != nil {
+		return nil, err
+	}
+	var rows []map[string]string
+	for _, row := range res.Sparql.Rows {
+		for k, v := range row {
+			row[k] = strings.Replace(v, "https://kton.dev/o/", "sha256:", 1) // a content node as the id it is
+		}
+		rows = append(rows, row)
+	}
+	return &WorkflowListResult{Query: res.Sparql.From, Workflows: rows, Index: strings.TrimPrefix(res.Sparql.Via, "a container for this query")}, nil
 }
 
 // ---- show ------------------------------------------------------------------------------------------

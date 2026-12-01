@@ -4,10 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"sort"
 	"strings"
 	"testing"
 
-	"github.com/kton-protocol/kton-cockpit/internal/index/oxigraph"
+	"github.com/kton-protocol/kton-cockpit/internal/config"
 	"github.com/kton-protocol/kton-cockpit/internal/testrepo"
 )
 
@@ -23,7 +24,7 @@ func TestEvents_AnIndexMovedOwedIsSentOnceTheIndexIsBack(t *testing.T) {
 	down := true
 	w := &watcher{cfg: r.Config(t), cursor: since, labels: map[string]string{},
 		emit: func(m string, _ any) { got = append(got, m) },
-		update: func(context.Context) (string, *oxigraph.ViewState, error) {
+		update: func(context.Context) (string, ViewState, error) {
 			if down {
 				return "", nil, errors.New("the index is restarting")
 			}
@@ -77,18 +78,20 @@ func TestEvents_IndexMovedNamesTheGraphsThatChanged(t *testing.T) {
 	since, err := c.EventsCursor(ctx)
 	noErr(t, err)
 	var moved []IndexMovedEvent
-	var state *oxigraph.ViewState
+	var state ViewState
+	linkedIdx = fakeIndex{}
+	t.Cleanup(func() { linkedIdx = nil })
 	w := &watcher{cfg: r.Config(t), cursor: since, labels: map[string]string{},
 		emit: func(m string, p any) {
 			if m == EventIndexMoved {
 				moved = append(moved, p.(IndexMovedEvent))
 			}
 		},
-		update: func(context.Context) (string, *oxigraph.ViewState, error) { return "slot", state, nil }}
-	state = &oxigraph.ViewState{Slot: "slot", Key: "k1", Graphs: map[string]string{"v": "1", "rest": "1", "gone": "1"}}
+		update: func(context.Context) (string, ViewState, error) { return "slot", state, nil }}
+	state = fakeView{"k1", map[string]string{"v": "1", "rest": "1", "gone": "1"}}
 	sayValue(t, "urn:example:x", "describes", "one")
 	noErr(t, w.tick(ctx))
-	state = &oxigraph.ViewState{Slot: "slot", Key: "k2", Graphs: map[string]string{"v": "1", "rest": "2", "unscoped": "1"}}
+	state = fakeView{"k2", map[string]string{"v": "1", "rest": "2", "unscoped": "1"}}
 	sayValue(t, "urn:example:x", "describes", "two")
 	noErr(t, w.tick(ctx))
 	state = nil
@@ -109,3 +112,43 @@ func TestEvents_IndexMovedNamesTheGraphsThatChanged(t *testing.T) {
 		t.Errorf("no state: the event names no graphs, as before: %s", b)
 	}
 }
+
+// fakeView is a view as the core compares it: by the hash of each graph.
+type fakeView struct {
+	key    string
+	graphs map[string]string
+}
+
+func (v fakeView) Key() string { return v.key }
+
+func (v fakeView) Since(prev ViewState) ViewChanges {
+	old, ok := prev.(fakeView)
+	if !ok {
+		return ViewChanges{Graphs: []string{}, Removed: []string{}, All: true}
+	}
+	c := ViewChanges{Graphs: []string{}, Removed: []string{}}
+	for g, h := range v.graphs {
+		if old.graphs[g] != h {
+			c.Graphs = append(c.Graphs, g)
+		}
+	}
+	for g := range old.graphs {
+		if _, still := v.graphs[g]; !still {
+			c.Removed = append(c.Removed, g)
+		}
+	}
+	sort.Strings(c.Graphs)
+	sort.Strings(c.Removed)
+	return c
+}
+
+// fakeIndex is the index port with nothing behind it but the scope graph's name.
+type fakeIndex struct{}
+
+func (fakeIndex) Sparql(context.Context, *config.Config, AskRequest) (*AskResult, error) {
+	return nil, errors.New("no sparql")
+}
+func (fakeIndex) View(context.Context, *config.Config, bool) (string, ViewState, error) {
+	return "", nil, nil
+}
+func (fakeIndex) ScopeGraph(slot, seed string) string { return slot + "/" + seed }

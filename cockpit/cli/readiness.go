@@ -15,9 +15,9 @@ import (
 	"strings"
 
 	"github.com/kton-protocol/kton-cockpit/cockpit/backend"
+	"github.com/kton-protocol/kton-cockpit/cockpit/module"
 	"github.com/kton-protocol/kton-cockpit/internal/binaries"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
-	"github.com/kton-protocol/kton-cockpit/internal/index/oxigraph"
 	"github.com/kton-protocol/kton-cockpit/internal/keyload"
 	"github.com/kton-protocol/kton-cockpit/internal/packages"
 	"github.com/kton-protocol/kton-cockpit/internal/show"
@@ -123,26 +123,16 @@ func readiness(ctx context.Context, cfg *config.Config) []nextStep {
 	if !cfg.Raw.Execution.Enabled() {
 		steps = append(steps, nextStep{false, "optional: `cockpit pin <image>` runs every publish in a digest-pinned container, so the environment is observed, not asserted"})
 	}
-	// An index daemon near its memory limit stops answering (userinterface, 21.11.: a window federating
-	// twelve registries at 2 GiB of 2 GiB): said before it does.
-	if cfg.Raw.Index.Kind == "oxigraph" {
-		if p, limit, ok := oxigraph.MemoryInUse(ctx, cfg); ok && p >= 85 {
-			steps = append(steps, nextStep{false, fmt.Sprintf("the index daemon uses %.0f%% of its %s of memory: raise index.memory (or the machine's index memory file), then cockpit index stop; the next query starts it with more", p, limit)})
-		}
+	// What a module says about itself (the index daemon near its memory limit, the machine's shared
+	// index); an index.kind the binary has no module for is said too.
+	if _, ok := module.Lookup("index"); !ok && cfg.Raw.Index.Kind == "oxigraph" {
+		steps = append(steps, nextStep{false, "index.kind is oxigraph and this binary does not link the index module: import cockpit/defaults (or cockpit/indexmod) in the binary that embeds the cockpit"})
 	}
-
-	// The machine's shared index: what it runs with and where that came from, and a memory file that is
-	// not used (cockpit-runtime, 20.11.).
-	if cfg.Raw.Index.Kind == "oxigraph" && oxigraph.SharedIndex(cfg) {
-		running, from, problem := oxigraph.SharedMemory(cfg)
-		if problem != "" {
-			steps = append(steps, nextStep{false, problem})
-		}
-		if running != "" {
-			if from == "" {
-				from = "not recorded: started by an older cockpit"
+	for _, m := range module.All() {
+		if m.Notes != nil {
+			for _, n := range m.Notes(ctx, cfg.RepoRoot) {
+				steps = append(steps, nextStep{false, n})
 			}
-			steps = append(steps, nextStep{false, fmt.Sprintf("the machine's shared index runs with %s of memory (from %s)", running, from)})
 		}
 	}
 

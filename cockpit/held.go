@@ -3,8 +3,8 @@ package cockpit
 import (
 	"context"
 
+	"github.com/kton-protocol/kton-cockpit/internal/binaries"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
-	"github.com/kton-protocol/kton-cockpit/internal/index"
 )
 
 // Open returns a Cockpit for a process that answers many calls, such as a local service (mignon's
@@ -25,15 +25,15 @@ func Open(ctx context.Context, s Start) (*Cockpit, error) {
 // Close drops the union an Open Cockpit holds. A Cockpit from New holds nothing.
 func (c *Cockpit) Close() error {
 	if c != nil && c.held {
-		index.Forget(c.root)
+		binaries.ForgetHeld(c.root)
 	}
 	return nil
 }
 
 // reader is the read side for one call: the memory index at least when the Cockpit is held.
-func (c *Cockpit) reader(cfg *config.Config) index.Reader {
+func (c *Cockpit) reader(cfg *config.Config) binaries.Reader {
 	if c != nil && c.held {
-		return index.OpenHeld(cfg)
+		return binaries.OpenHeldReader(cfg)
 	}
-	return index.Open(cfg)
+	return binaries.OpenReader(cfg)
 }
