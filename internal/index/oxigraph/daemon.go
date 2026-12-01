@@ -25,6 +25,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/kton-protocol/kton-cockpit/internal/config"
@@ -58,6 +59,23 @@ type lock struct {
 
 // startWait is how long a started daemon has to answer.
 const startWait = 3 * time.Minute
+
+// walThreshold is how much write-ahead log a store may hold when the daemon starts on it. The daemon is
+// stopped with `rm -f` and oxigraph ignores SIGTERM, so the log of a large build is never flushed, and
+// the next start replays all of it before the daemon answers (20k claims: 1.16 GB of log, 58-68 s). One
+// `optimize` on the stopped store flushes it first (37 s, once; the start after it takes 0.9 s).
+// A variable so a test can lower it.
+var walThreshold int64 = 256 << 20
+
+// optimizeRuns counts the optimizes started, for a test.
+var optimizeRuns atomic.Int64
+
+// optimizeWait is the longest an optimize of a stopped store may take before the start goes on without it.
+var optimizeWait = 10 * time.Minute
+
+// optimizeCommand is what the one-off container runs on the stopped store; a test swaps in one that
+// outlives optimizeWait, to see the container removed after a timeout.
+var optimizeCommand = []string{"optimize", "--location", "/data"}
 
 // MemoryFile is the floor every start of the daemon in an index directory takes: one line, a limit in
 // the engine's notation (4g, 512m). A repository's index.memory above it still raises it.
@@ -298,6 +316,7 @@ func start(ctx context.Context, cfg *config.Config, dir, image string) (*Daemon,
 	name := containerName(dir)
 	memory, memoryFrom, _ := Wanted(cfg, dir)
 	_ = exec.CommandContext(ctx, engine, "rm", "-f", name).Run() // a stopped one of ours
+	optimizeStore(ctx, engine, image, store, name+"-optimize", memory)
 	// Loopback only, no capabilities, as the user who owns the cache, with a memory ceiling so one
 	// unbounded query cannot take the machine down. The engine brings it back after a crash or a
 	// reboot (every lane's reads depend on it); stop removes it, so it stays stopped then.
@@ -333,6 +352,54 @@ func start(ctx context.Context, cfg *config.Config, dir, image string) (*Daemon,
 	}
 	b, _ := json.MarshalIndent(lock{Container: name, URL: d.URL, Image: image, Schema: Schema, Memory: memory, MemoryFrom: memoryFrom}, "", "  ")
 	return d, os.WriteFile(filepath.Join(dir, "daemon.json"), b, 0o644)
+}
+
+// walSize is the total size of the write-ahead logs (RocksDB's *.log files at the store's root).
+func walSize(store string) int64 {
+	logs, _ := filepath.Glob(filepath.Join(store, "*.log"))
+	var n int64
+	for _, f := range logs {
+		if fi, err := os.Stat(f); err == nil {
+			n += fi.Size()
+		}
+	}
+	return n
+}
+
+// optimizeStore flushes a stopped store's write-ahead log into its tables when the log is large, so the
+// daemon does not replay it at start. It runs only on the start path, under the daemon lock and after the
+// container of this store was removed, so nothing holds the store. A failure costs only what the start
+// would have cost anyway: it is reported in one line and the daemon starts on the store as it is.
+func optimizeStore(ctx context.Context, engine, image, store, name, memory string) {
+	wal := walSize(store)
+	if wal <= walThreshold {
+		return
+	}
+	optimizeRuns.Add(1)
+	// A named container, so that one left behind (a timeout kills only the engine's CLI, not the
+	// container, which goes on holding the store's lock) is removed before serve opens the store
+	// (cockpit-runtime F2 on #282).
+	remove := func() { _ = exec.Command(engine, "rm", "-f", name).Run() }
+	remove()
+	fmt.Fprintf(os.Stderr, "cockpit: flushing %.1f GB of the index store's write-ahead log before start…\n", float64(wal)/(1<<30))
+	began := time.Now()
+	ctx, cancel := context.WithTimeout(ctx, optimizeWait)
+	defer cancel()
+	// The same memory as the daemon: a replay of several GB, unbounded, would take it from every lane
+	// on a shared host (cockpit-runtime F1 on #282).
+	args := []string{"run", "--rm", "--name", name,
+		"--memory", memory, "--network", "none",
+		"--user", fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid()),
+		"--cap-drop=ALL", "--security-opt=no-new-privileges",
+		"--volume", store + ":/data", image}
+	out, err := exec.CommandContext(ctx, engine, append(args, optimizeCommand...)...).CombinedOutput()
+	if err != nil {
+		remove()
+		fmt.Fprintf(os.Stderr, "cockpit: flushing the index store before start failed (%v: %s); starting it as it is\n",
+			err, strings.TrimSpace(string(out)))
+		return
+	}
+	fmt.Fprintf(os.Stderr, "cockpit: flushed the index store's write-ahead log in %s\n", time.Since(began).Round(time.Second))
 }
 
 // Stop stops the machine's daemon. Its store stays; the next start serves it again.

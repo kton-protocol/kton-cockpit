@@ -98,3 +98,33 @@ func (d *Daemon) Prepare(ctx context.Context, cfg *config.Config, keys []ed25519
 
 // KernelPositionReads is how many registry positions were read through their own kernel so far, for a test.
 func KernelPositionReads() int64 { return kernelPositionReads.Load() }
+
+// SetWALThreshold sets the log size above which a start flushes the store first, for a test; it returns the undo.
+func SetWALThreshold(n int64) func() {
+	was := walThreshold
+	walThreshold = n
+	return func() { walThreshold = was }
+}
+
+// OptimizeRuns is how many optimizes the starts ran, for a test.
+func OptimizeRuns() int64 { return optimizeRuns.Load() }
+
+// WALSize is the store's write-ahead log in bytes, for a test.
+func WALSize(store string) int64 { return walSize(store) }
+
+// SetOptimizeWait sets how long an optimize at start may take, for a test of the timeout; it returns the undo.
+func SetOptimizeWait(d time.Duration) func() {
+	was := optimizeWait
+	optimizeWait = d
+	return func() { optimizeWait = was }
+}
+
+// OptimizeContainer is the name of the one-off optimize container of the daemon in dir.
+func OptimizeContainer(dir string) string { return containerName(dir) + "-optimize" }
+
+// SetOptimizeCommand swaps the command the optimize container runs; it returns the undo.
+func SetOptimizeCommand(cmd ...string) func() {
+	was := optimizeCommand
+	optimizeCommand = cmd
+	return func() { optimizeCommand = was }
+}
