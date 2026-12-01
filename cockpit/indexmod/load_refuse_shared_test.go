@@ -1,4 +1,4 @@
-package cockpit
+package indexmod
 
 import (
 	"context"
@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/kton-protocol/kton-cockpit/cockpit"
 
 	"github.com/kton-protocol/kton-cockpit/internal/testrepo"
 )
@@ -47,8 +49,8 @@ func TestLoad_TheSharedIndexTakesABoundedLoad(t *testing.T) {
 			r.Use(t)
 			r.Write(t, "rdf/a.ttl", "<https://example.org/a> <https://example.org/b> \"0123456789012345678901234567890123456789\" .\n")
 			r.Write(t, "rdf/b.ttl", "<https://example.org/c> <https://example.org/d> \"e\" .\n")
-			_, err := New(Start{}).Load(context.Background(), LoadRequest{Files: []string{"rdf/a.ttl", "rdf/b.ttl"}})
-			var ref *Refusal
+			_, err := Load(context.Background(), cockpit.New(cockpit.Start{}), LoadRequest{Files: []string{"rdf/a.ttl", "rdf/b.ttl"}})
+			var ref *cockpit.Refusal
 			if !errors.As(err, &ref) || ref.Code != "derived.shared-too-large" {
 				t.Errorf("two files over the shared limit together: want derived.shared-too-large, got %v", err)
 			}

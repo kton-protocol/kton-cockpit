@@ -1,8 +1,10 @@
-package cockpit
+package indexmod
 
 import (
 	"strings"
 	"testing"
+
+	"github.com/kton-protocol/kton-cockpit/cockpit"
 )
 
 // A binding goes first into the outermost group, so a FILTER in that group sees it, and into the group
@@ -63,7 +65,7 @@ func TestBind_GoesFirstIntoTheWhereClause(t *testing.T) {
 // RDF term. Anything that is not one term is refused, never written into the query (SPEC §9.9;
 // userinterface's PR 2: refine and params bind IRIs and integers).
 func TestBind_TypedTermsAreOneTermEach(t *testing.T) {
-	for want, term := range map[string]BoundTerm{
+	for want, term := range map[string]cockpit.BoundTerm{
 		`<https://kton.dev/o/abc>`:                                            {Type: "iri", Value: "https://kton.dev/o/abc"},
 		`<urn:qms:doc:SOP-12>`:                                                {Type: "iri", Value: "urn:qms:doc:SOP-12"},
 		`<https://x.org/a%20b>`:                                               {Type: "iri", Value: "https://x.org/a%20b"},
@@ -74,12 +76,12 @@ func TestBind_TypedTermsAreOneTermEach(t *testing.T) {
 		`"x \" y"^^<https://example.org/t>`:                                   {Type: "literal", Value: `x " y`, Datatype: "https://example.org/t"},
 		`"plain"`:                                                             {Type: "literal", Value: "plain"},
 	} {
-		clause, err := valuesClause(nil, map[string]BoundTerm{"V": term})
+		clause, err := valuesClause(nil, map[string]cockpit.BoundTerm{"V": term})
 		if err != nil || !strings.Contains(clause, "{ ("+want+") }") {
 			t.Errorf("%+v: want %s, got %q %v", term, want, clause, err)
 		}
 	}
-	for name, term := range map[string]BoundTerm{
+	for name, term := range map[string]cockpit.BoundTerm{
 		"an IRI that closes the term":    {Type: "iri", Value: "https://x.org/> } ; DROP"},
 		"an IRI with a space":            {Type: "iri", Value: "https://x.org/a b"},
 		"an IRI with a brace":            {Type: "iri", Value: "https://x.org/}"},
@@ -96,11 +98,11 @@ func TestBind_TypedTermsAreOneTermEach(t *testing.T) {
 		"a no-break space":               {Type: "iri", Value: "https://x.org/a\u00a0b"},
 		"a second fragment":              {Type: "iri", Value: "https://x.org/a#b#c"},
 	} {
-		if clause, err := valuesClause(nil, map[string]BoundTerm{"V": term}); err == nil {
+		if clause, err := valuesClause(nil, map[string]cockpit.BoundTerm{"V": term}); err == nil {
 			t.Errorf("%s: want refused, got %q", name, clause)
 		}
 	}
-	if _, err := valuesClause(map[string]string{"V": "a"}, map[string]BoundTerm{"V": {Type: "iri", Value: "https://x.org/"}}); err == nil {
+	if _, err := valuesClause(map[string]string{"V": "a"}, map[string]cockpit.BoundTerm{"V": {Type: "iri", Value: "https://x.org/"}}); err == nil {
 		t.Error("a variable bound in bind and bindTerms must be refused")
 	}
 }
@@ -110,16 +112,16 @@ func TestBind_TypedTermsAreOneTermEach(t *testing.T) {
 // (kton-review B3 on ADR-018).
 func TestBind_AKtonIDIsTheNodeItNames(t *testing.T) {
 	hex := strings.Repeat("Ab", 32)
-	got, err := BoundTerm{Type: "iri", Value: "sha256:" + hex}.sparqlTerm()
+	got, err := sparqlTerm(cockpit.BoundTerm{Type: "iri", Value: "sha256:" + hex})
 	if err != nil || got != "<https://kton.dev/o/"+strings.ToLower(hex)+">" {
 		t.Errorf("a kton id: %q %v", got, err)
 	}
 	for _, bad := range []string{"sha256:abc", "SHA256:" + hex + "0"} {
-		if got, err := (BoundTerm{Type: "iri", Value: bad}).sparqlTerm(); err == nil {
+		if got, err := sparqlTerm(cockpit.BoundTerm{Type: "iri", Value: bad}); err == nil {
 			t.Errorf("%q: want a refusal, got %q", bad, got)
 		}
 	}
-	if got, err := (BoundTerm{Type: "iri", Value: "https://example.org/x"}).sparqlTerm(); err != nil || got != "<https://example.org/x>" {
+	if got, err := sparqlTerm(cockpit.BoundTerm{Type: "iri", Value: "https://example.org/x"}); err != nil || got != "<https://example.org/x>" {
 		t.Errorf("any other IRI stays as written: %q %v", got, err)
 	}
 }

@@ -1,6 +1,6 @@
 //go:build docker
 
-package cockpit
+package indexmod
 
 import (
 	"context"
@@ -14,6 +14,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/kton-protocol/kton-cockpit/cockpit"
 
 	"kton.dev/plankton/blobstore"
 	"kton.dev/plankton/core"
@@ -42,9 +44,9 @@ func TestReproduce_QueryRun(t *testing.T) {
 	r.WriteConfig(t, cfg.Raw)
 	r.Use(t)
 	ctx := context.Background()
-	say := func(v string) SayResult {
+	say := func(v string) cockpit.SayResult {
 		t.Helper()
-		res, out, err := Say(ctx, nil, SayRequest{Subject: "urn:example:x", Template: "describes", Scope: "study",
+		res, out, err := Say(ctx, nil, cockpit.SayRequest{Subject: "urn:example:x", Template: "describes", Scope: "study",
 			Fields: map[string]string{"value": v}})
 		if err != nil || res.IsError {
 			t.Fatalf("say: %v %s", err, errText(res))
@@ -55,7 +57,7 @@ func TestReproduce_QueryRun(t *testing.T) {
 	say("one")
 	q := `PREFIX nk: <https://kton.dev/v/>
 SELECT ?c ?v WHERE { ?c nk:about ?s OPTIONAL { ?c <https://kton.dev/v/lab/value> ?v } }`
-	a, err := New(Start{}).Ask(ctx, AskRequest{Query: "sparql", Sparql: q, Reproducible: true})
+	a, err := cockpit.New(cockpit.Start{}).Ask(ctx, cockpit.AskRequest{Query: "sparql", Sparql: q, Reproducible: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -79,7 +81,7 @@ SELECT ?c ?v WHERE { ?c nk:about ?s OPTIONAL { ?c <https://kton.dev/v/lab/value>
 	r.WriteConfig(t, raw)
 
 	// It rests on a key not trusted here: reproducible, not signed (kton-review R1 on #229).
-	out, err := New(Start{}).Reproduce(ctx, ReproduceRequest{Run: run.FotonID})
+	out, err := Reproduce(ctx, cockpit.New(cockpit.Start{}), ReproduceRequest{Run: run.FotonID})
 	if err != nil {
 		t.Fatalf("reproduce: %v", err)
 	}
@@ -87,7 +89,7 @@ SELECT ?c ?v WHERE { ?c nk:about ?s OPTIONAL { ?c <https://kton.dev/v/lab/value>
 		t.Errorf("a match resting on a key not trusted here is reproducible and not signed: %+v", out)
 	}
 	notes := strings.Join(out.Notes, "\n")
-	out, err = New(Start{}).Reproduce(ctx, ReproduceRequest{Run: run.FotonID, SignAnyway: true})
+	out, err = Reproduce(ctx, cockpit.New(cockpit.Start{}), ReproduceRequest{Run: run.FotonID, SignAnyway: true})
 	if err != nil {
 		t.Fatalf("reproduce, signing anyway: %v", err)
 	}
@@ -113,10 +115,10 @@ SELECT ?c ?v WHERE { ?c nk:about ?s OPTIONAL { ?c <https://kton.dev/v/lab/value>
 	testrepo.TrustPub(t, cfg, "self", "other", string(ob))
 	r.WriteIdentity(t, config.Identity{SessionID: testrepo.SessionID, PlanktonKey: filepath.Join(keys, "other.key"),
 		NektonKey: r.Key(testrepo.SessionID + "-claims")})
-	if _, err := New(Start{}).Reproduce(ctx, ReproduceRequest{Run: run.FotonID, SignAnyway: true}); err != nil {
+	if _, err := Reproduce(ctx, cockpit.New(cockpit.Start{}), ReproduceRequest{Run: run.FotonID, SignAnyway: true}); err != nil {
 		t.Fatalf("reproduce by another key: %v", err)
 	}
-	res, err := New(Start{}).Ask(ctx, AskRequest{Query: "reproductions", Ref: run.Result})
+	res, err := cockpit.New(cockpit.Start{}).Ask(ctx, cockpit.AskRequest{Query: "reproductions", Ref: run.Result})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -141,13 +143,13 @@ SELECT ?c ?v WHERE { ?c nk:about ?s OPTIONAL { ?c <https://kton.dev/v/lab/value>
 	if err := os.Remove(filepath.Join(r.Config(t).BlobsDir, h[:2], h)); err != nil {
 		t.Fatal(err)
 	}
-	_, err = New(Start{}).Reproduce(ctx, ReproduceRequest{Run: run.FotonID})
-	var ref *Refusal
+	_, err = Reproduce(ctx, cockpit.New(cockpit.Start{}), ReproduceRequest{Run: run.FotonID})
+	var ref *cockpit.Refusal
 	if !errors.As(err, &ref) || ref.Code != "reproduce.missing" || !strings.Contains(ref.Reason, m.Registries[0].Claims) {
 		t.Errorf("a pinned byte that is gone: want reproduce.missing naming it, got %v", err)
 	}
 	// Not a query run: refused as such.
-	if _, err := New(Start{}).Reproduce(ctx, ReproduceRequest{Run: "sha256:" + strings.Repeat("0", 64)}); !errors.As(err, &ref) || ref.Code != "reproduce.missing" {
+	if _, err := Reproduce(ctx, cockpit.New(cockpit.Start{}), ReproduceRequest{Run: "sha256:" + strings.Repeat("0", 64)}); !errors.As(err, &ref) || ref.Code != "reproduce.missing" {
 		t.Errorf("an id in no registry: want reproduce.missing, got %v", err)
 	}
 }
@@ -165,12 +167,12 @@ func TestReproduce_ARunOnKeysNotTrustedHereIsNotSigned(t *testing.T) {
 	theirs.WriteConfig(t, raw)
 	theirs.Use(t)
 	for _, v := range []string{"a", "b"} {
-		if _, err := New(Start{}).Say(ctx, SayRequest{Subject: "urn:example:x", Template: "describes", Fields: map[string]string{"value": v}}); err != nil {
+		if _, err := cockpit.New(cockpit.Start{}).Say(ctx, cockpit.SayRequest{Subject: "urn:example:x", Template: "describes", Fields: map[string]string{"value": v}}); err != nil {
 			t.Fatal(err)
 		}
 	}
 	q := `SELECT ?c ?v WHERE { ?c <https://kton.dev/v/lab/value> ?v }`
-	a, err := New(Start{}).Ask(ctx, AskRequest{Query: "sparql", Sparql: q, Reproducible: true})
+	a, err := cockpit.New(cockpit.Start{}).Ask(ctx, cockpit.AskRequest{Query: "sparql", Sparql: q, Reproducible: true})
 	if err != nil || a.Sparql.Run == nil || len(a.Sparql.Rows) != 2 {
 		t.Fatalf("their run: %v %+v", err, a)
 	}
@@ -187,7 +189,7 @@ func TestReproduce_ARunOnKeysNotTrustedHereIsNotSigned(t *testing.T) {
 	oraw.Federation.Sources = []source.Spec{spec}
 	ours.WriteConfig(t, oraw)
 	ours.Use(t)
-	out, err := New(Start{}).Reproduce(ctx, ReproduceRequest{Run: theirRun.FotonID})
+	out, err := Reproduce(ctx, cockpit.New(cockpit.Start{}), ReproduceRequest{Run: theirRun.FotonID})
 	if err != nil {
 		t.Fatalf("reproduce their run here: %v", err)
 	}
@@ -197,29 +199,29 @@ func TestReproduce_ARunOnKeysNotTrustedHereIsNotSigned(t *testing.T) {
 	if !strings.Contains(strings.Join(out.Notes, "\n"), "signed by no key trusted here") {
 		t.Errorf("the note names the run's signer as not trusted here: %v", out.Notes)
 	}
-	res, err := New(Start{}).Ask(ctx, AskRequest{Query: "reproductions", Ref: theirRun.Result})
+	res, err := cockpit.New(cockpit.Start{}).Ask(ctx, cockpit.AskRequest{Query: "reproductions", Ref: theirRun.Result})
 	if err == nil && res.VerifiedSigners > 1 {
 		t.Errorf("nothing was co-signed: %d signers", res.VerifiedSigners)
 	}
 
 	// Our own run over the union, then the source taken out: its pinned records are in no registry
 	// read, and the reproduction is refused, naming the first.
-	a, err = New(Start{}).Ask(ctx, AskRequest{Query: "sparql", Sparql: q, Reproducible: true})
+	a, err = cockpit.New(cockpit.Start{}).Ask(ctx, cockpit.AskRequest{Query: "sparql", Sparql: q, Reproducible: true})
 	if err != nil || a.Sparql.Run == nil {
 		t.Fatalf("our run over the union: %v %+v", err, a)
 	}
 	ourRun := a.Sparql.Run
 	// The engine is never pulled: absent, refused, named.
 	enginePresent = func(context.Context, *config.Config, string) bool { return false }
-	_, err = New(Start{}).Reproduce(ctx, ReproduceRequest{Run: ourRun.FotonID})
+	_, err = Reproduce(ctx, cockpit.New(cockpit.Start{}), ReproduceRequest{Run: ourRun.FotonID})
 	enginePresent = imagePresent
-	var ref *Refusal
+	var ref *cockpit.Refusal
 	if !errors.As(err, &ref) || ref.Code != "reproduce.unsupported" || !strings.Contains(ref.Reason, oxigraphImage) {
 		t.Errorf("an engine not on the machine: want reproduce.unsupported naming it, got %v", err)
 	}
 	oraw.Federation.Sources = nil
 	ours.WriteConfig(t, oraw)
-	_, err = New(Start{}).Reproduce(ctx, ReproduceRequest{Run: ourRun.FotonID})
+	_, err = Reproduce(ctx, cockpit.New(cockpit.Start{}), ReproduceRequest{Run: ourRun.FotonID})
 	if !errors.As(err, &ref) || ref.Code != "query.not-reproducible" || !strings.Contains(ref.Reason, "sha256:") {
 		t.Errorf("pinned records in no registry read: want query.not-reproducible naming the first, got %v", err)
 	}
@@ -236,7 +238,7 @@ func TestReproduce_ARunByAnUntrustedSignerIsNotSigned(t *testing.T) {
 	raw.Query.Image = oxigraphImage
 	r.WriteConfig(t, raw)
 	r.Use(t)
-	if _, err := New(Start{}).Say(ctx, SayRequest{Subject: "urn:example:x", Template: "describes", Fields: map[string]string{"value": "a"}}); err != nil {
+	if _, err := cockpit.New(cockpit.Start{}).Say(ctx, cockpit.SayRequest{Subject: "urn:example:x", Template: "describes", Fields: map[string]string{"value": "a"}}); err != nil {
 		t.Fatal(err)
 	}
 	// The run is signed by a key in no tier here; the trust it pins is this repository's own.
@@ -245,7 +247,7 @@ func TestReproduce_ARunByAnUntrustedSignerIsNotSigned(t *testing.T) {
 	}
 	r.WriteIdentity(t, config.Identity{SessionID: testrepo.SessionID, PlanktonKey: filepath.Join(r.Keys, "unknown.key"),
 		NektonKey: r.Key(testrepo.SessionID + "-claims")})
-	a, err := New(Start{}).Ask(ctx, AskRequest{Query: "sparql", Reproducible: true,
+	a, err := cockpit.New(cockpit.Start{}).Ask(ctx, cockpit.AskRequest{Query: "sparql", Reproducible: true,
 		Sparql: `SELECT ?c ?v WHERE { ?c <https://kton.dev/v/lab/value> ?v }`})
 	if err != nil || a.Sparql.Run == nil {
 		t.Fatalf("the run: %v %+v", err, a)
@@ -253,14 +255,14 @@ func TestReproduce_ARunByAnUntrustedSignerIsNotSigned(t *testing.T) {
 	run := a.Sparql.Run
 	r.WriteIdentity(t, config.Identity{SessionID: testrepo.SessionID, PlanktonKey: r.Key(testrepo.SessionID),
 		NektonKey: r.Key(testrepo.SessionID + "-claims")})
-	out, err := New(Start{}).Reproduce(ctx, ReproduceRequest{Run: run.FotonID})
+	out, err := Reproduce(ctx, cockpit.New(cockpit.Start{}), ReproduceRequest{Run: run.FotonID})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !out.Reproducible || out.Signed || !strings.Contains(out.NotSigned, "signed by no key trusted here") || strings.Contains(out.NotSigned, "rests on") {
 		t.Errorf("a run by an untrusted signer over trusted pins: reproducible, not signed, for its signer: %+v", out)
 	}
-	out, err = New(Start{}).Reproduce(ctx, ReproduceRequest{Run: run.FotonID, SignAnyway: true})
+	out, err = Reproduce(ctx, cockpit.New(cockpit.Start{}), ReproduceRequest{Run: run.FotonID, SignAnyway: true})
 	if err != nil || !out.Signed || out.FotonID != run.FotonID {
 		t.Errorf("signed when asked: %+v %v", out, err)
 	}
@@ -273,14 +275,14 @@ func TestReproduce_ARunByAnUntrustedSignerIsNotSigned(t *testing.T) {
 func TestQueryRun_ALoadedFileIsAnInput(t *testing.T) {
 	r := loadingRepo(t)
 	ctx := context.Background()
-	c := New(Start{})
+	c := cockpit.New(cockpit.Start{})
 	r.Write(t, "rdf/coverage.ttl", turtle)
-	if _, err := c.Load(ctx, LoadRequest{Files: []string{"rdf/coverage.ttl"}}); err != nil {
+	if _, err := Load(ctx, c, LoadRequest{Files: []string{"rdf/coverage.ttl"}}); err != nil {
 		t.Fatal(err)
 	}
 	h := core.HashBytes([]byte(turtle))
 	q := `SELECT ?e ?o WHERE { GRAPH ?g { ?e <https://example.org/outcome> ?o } }`
-	a, err := c.Ask(ctx, AskRequest{Query: "sparql", Sparql: q, Reproducible: true})
+	a, err := c.Ask(ctx, cockpit.AskRequest{Query: "sparql", Sparql: q, Reproducible: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -308,7 +310,7 @@ func TestQueryRun_ALoadedFileIsAnInput(t *testing.T) {
 		t.Errorf("a run that read loaded files is manifest version 3, which a cockpit reading only 2 refuses: %d", m.Version)
 	}
 	// --graph names the loaded file by its hash: it is pinned, and named in the manifest.
-	if n, err := c.Ask(ctx, AskRequest{Query: "sparql", Sparql: q, Reproducible: true, Graphs: []string{h}}); err != nil || n.Sparql.LoadedGraphs != 1 || len(n.Sparql.Rows) != 2 {
+	if n, err := c.Ask(ctx, cockpit.AskRequest{Query: "sparql", Sparql: q, Reproducible: true, Graphs: []string{h}}); err != nil || n.Sparql.LoadedGraphs != 1 || len(n.Sparql.Rows) != 2 {
 		t.Errorf("--graph %s: the loaded graph read: %+v %v", h, n, err)
 	}
 	// The reproducer's own limits apply to the pinned bytes (kton-review L1 on #235).
@@ -318,25 +320,25 @@ func TestQueryRun_ALoadedFileIsAnInput(t *testing.T) {
 	raw.Index.Derived.Enabled = true
 	raw.Index.Derived.MaxBytes = 10
 	r.WriteConfig(t, raw)
-	if _, err := c.Reproduce(ctx, ReproduceRequest{Run: run.FotonID}); codeOf(err) != "derived.refused" || !strings.Contains(err.Error(), h) {
+	if _, err := Reproduce(ctx, c, ReproduceRequest{Run: run.FotonID}); codeOf(err) != "derived.refused" || !strings.Contains(err.Error(), h) {
 		t.Errorf("pinned bytes over the reproducer's maxBytes: want derived.refused naming %s, got %v", h, err)
 	}
 	raw.Index.Derived.MaxBytes = 0
 	raw.Index.Derived.MaxTriples = 1
 	r.WriteConfig(t, raw)
-	if _, err := c.Reproduce(ctx, ReproduceRequest{Run: run.FotonID}); codeOf(err) != "derived.refused" || !strings.Contains(err.Error(), "maxTriples") {
+	if _, err := Reproduce(ctx, c, ReproduceRequest{Run: run.FotonID}); codeOf(err) != "derived.refused" || !strings.Contains(err.Error(), "maxTriples") {
 		t.Errorf("pinned graphs over the reproducer's maxTriples: want derived.refused, got %v", err)
 	}
 	raw.Index.Derived.MaxTriples = 0
 	r.WriteConfig(t, raw)
 	// The file on disk changes: the reproduction reads the pinned bytes.
 	r.Write(t, "rdf/coverage.ttl", turtle+"<https://example.org/element3> <https://example.org/outcome> \"Gap\" .\n")
-	out, err := c.Reproduce(ctx, ReproduceRequest{Run: run.FotonID})
+	out, err := Reproduce(ctx, c, ReproduceRequest{Run: run.FotonID})
 	if err != nil || out.Result != run.Result || out.Rows != 2 {
 		t.Errorf("reproduced from the stored bytes: %+v %v", out, err)
 	}
 	// A new run over the changed file: refused, named, not run over bytes no store holds.
-	_, err = c.Ask(ctx, AskRequest{Query: "sparql", Sparql: q, Reproducible: true})
+	_, err = c.Ask(ctx, cockpit.AskRequest{Query: "sparql", Sparql: q, Reproducible: true})
 	if err == nil || !strings.Contains(err.Error(), h) {
 		t.Errorf("a loaded file changed since its load: want a refusal naming %s, got %v", h, err)
 	}
@@ -345,8 +347,8 @@ func TestQueryRun_ALoadedFileIsAnInput(t *testing.T) {
 	if err := os.Remove(filepath.Join(cfg.BlobsDir, hx[:2], hx)); err != nil {
 		t.Fatal(err)
 	}
-	_, err = c.Reproduce(ctx, ReproduceRequest{Run: run.FotonID})
-	var ref *Refusal
+	_, err = Reproduce(ctx, c, ReproduceRequest{Run: run.FotonID})
+	var ref *cockpit.Refusal
 	if !errors.As(err, &ref) || ref.Code != "reproduce.missing" || !strings.Contains(ref.Reason, h) {
 		t.Errorf("the loaded bytes gone: want reproduce.missing naming %s, got %v", h, err)
 	}
@@ -367,15 +369,15 @@ func TestQueryRun_GraphNarrowsTheRun(t *testing.T) {
 	raw.Query.Image = oxigraphImage
 	r.WriteConfig(t, raw)
 	r.Use(t)
-	c := New(Start{})
+	c := cockpit.New(cockpit.Start{})
 	for _, x := range []struct{ scope, v string }{{"study-a", "in-a"}, {"study-b", "in-b"}, {"", "unscoped"}} {
-		if _, err := c.Say(ctx, SayRequest{Subject: "urn:example:x", Template: "describes", Scope: x.scope, Fields: map[string]string{"value": x.v}}); err != nil {
+		if _, err := c.Say(ctx, cockpit.SayRequest{Subject: "urn:example:x", Template: "describes", Scope: x.scope, Fields: map[string]string{"value": x.v}}); err != nil {
 			t.Fatal(err)
 		}
 	}
 	q := `SELECT ?v WHERE { ?c <https://kton.dev/v/lab/value> ?v }`
 	for _, g := range []string{"study-a", a} {
-		ans, err := c.Ask(ctx, AskRequest{Query: "sparql", Sparql: q, Reproducible: true, Graphs: []string{g}})
+		ans, err := c.Ask(ctx, cockpit.AskRequest{Query: "sparql", Sparql: q, Reproducible: true, Graphs: []string{g}})
 		if err != nil {
 			t.Fatalf("--graph %s: %v", g, err)
 		}
@@ -398,17 +400,17 @@ func TestQueryRun_GraphNarrowsTheRun(t *testing.T) {
 		if len(m.Graphs) != 1 || m.Graphs[0] != a || len(m.Scopes) != 1 || m.Scopes[a] == nil {
 			t.Errorf("the manifest names the graph narrowed to, and pins that scope alone: graphs %v, scopes %v", m.Graphs, m.Scopes)
 		}
-		if out, err := c.Reproduce(ctx, ReproduceRequest{Run: ans.Sparql.Run.FotonID}); err != nil || out.Result != ans.Sparql.Run.Result {
+		if out, err := Reproduce(ctx, c, ReproduceRequest{Run: ans.Sparql.Run.FotonID}); err != nil || out.Result != ans.Sparql.Run.Result {
 			t.Errorf("the narrowed run reproduces: %+v %v", out, err)
 		}
 	}
-	var ref *Refusal
+	var ref *cockpit.Refusal
 	for _, bad := range [][]string{{"no-such-scope"}, {"sha256:" + strings.Repeat("0", 64)}} {
-		if _, err := c.Ask(ctx, AskRequest{Query: "sparql", Sparql: q, Reproducible: true, Graphs: bad}); !errors.As(err, &ref) || ref.Code != "argument" {
+		if _, err := c.Ask(ctx, cockpit.AskRequest{Query: "sparql", Sparql: q, Reproducible: true, Graphs: bad}); !errors.As(err, &ref) || ref.Code != "argument" {
 			t.Errorf("--graph %v: want refused, got %v", bad, err)
 		}
 	}
-	if _, err := c.Ask(ctx, AskRequest{Query: "sparql", Sparql: q, Graphs: []string{"study-a"}}); !errors.As(err, &ref) || ref.Code != "argument" {
+	if _, err := c.Ask(ctx, cockpit.AskRequest{Query: "sparql", Sparql: q, Graphs: []string{"study-a"}}); !errors.As(err, &ref) || ref.Code != "argument" {
 		t.Errorf("graphs without a query run: want refused, got %v", err)
 	}
 }
@@ -430,7 +432,7 @@ func TestQueryRun_ALoadedFileALoadWouldRefuseIsRefused(t *testing.T) {
 	if err := rememberLoad(r.Config(t), loadEntry{Hash: h, From: "rdf/bomb.rdf", MediaType: "application/rdf+xml"}); err != nil {
 		t.Fatal(err)
 	}
-	_, err := New(Start{}).Ask(ctx, AskRequest{Query: "sparql", Reproducible: true,
+	_, err := cockpit.New(cockpit.Start{}).Ask(ctx, cockpit.AskRequest{Query: "sparql", Reproducible: true,
 		Sparql: `SELECT ?o WHERE { GRAPH ?g { ?s ?p ?o } }`})
 	if codeOf(err) != "derived.refused" || !strings.Contains(err.Error(), h) {
 		t.Errorf("an entity file on the load list: want derived.refused naming %s, got %v", h, err)
@@ -449,7 +451,7 @@ func TestQueryRun_ALoadedFileALoadWouldRefuseIsRefused(t *testing.T) {
 	if err := rememberLoad(r.Config(t), loadEntry{Hash: h16, From: "rdf/bomb16.rdf", MediaType: "application/rdf+xml"}); err != nil {
 		t.Fatal(err)
 	}
-	_, err = New(Start{}).Ask(ctx, AskRequest{Query: "sparql", Reproducible: true,
+	_, err = cockpit.New(cockpit.Start{}).Ask(ctx, cockpit.AskRequest{Query: "sparql", Reproducible: true,
 		Sparql: `SELECT ?o WHERE { GRAPH ?g { ?s ?p ?o } }`})
 	if codeOf(err) != "derived.refused" || !strings.Contains(err.Error(), "UTF-8") {
 		t.Errorf("a UTF-16 entity file: want derived.refused by the check (not UTF-8), got %v", err)
@@ -464,7 +466,7 @@ func TestQueryRun_ALoadedFileALoadWouldRefuseIsRefused(t *testing.T) {
 	if err := rememberLoad(r.Config(t), loadEntry{Hash: hn, From: "rdf/bomb16n.rdf", MediaType: "application/rdf+xml"}); err != nil {
 		t.Fatal(err)
 	}
-	_, err = New(Start{}).Ask(ctx, AskRequest{Query: "sparql", Reproducible: true,
+	_, err = cockpit.New(cockpit.Start{}).Ask(ctx, cockpit.AskRequest{Query: "sparql", Reproducible: true,
 		Sparql: `SELECT ?o WHERE { GRAPH ?g { ?s ?p ?o } }`})
 	if codeOf(err) != "derived.refused" || !strings.Contains(err.Error(), "NUL") {
 		t.Errorf("a UTF-16 entity file without a BOM: want derived.refused by the check, got %v", err)
@@ -476,18 +478,18 @@ func TestQueryRun_ALoadedFileALoadWouldRefuseIsRefused(t *testing.T) {
 func TestQueryRun_RelativeIRIsResolveAsInTheIndex(t *testing.T) {
 	r := loadingRepo(t)
 	ctx := context.Background()
-	c := New(Start{})
+	c := cockpit.New(cockpit.Start{})
 	ttl := "<item1> <https://example.org/outcome> \"Covered\" .\n"
 	r.Write(t, "rdf/rel.ttl", ttl)
-	if _, err := c.Load(ctx, LoadRequest{Files: []string{"rdf/rel.ttl"}}); err != nil {
+	if _, err := Load(ctx, c, LoadRequest{Files: []string{"rdf/rel.ttl"}}); err != nil {
 		t.Fatal(err)
 	}
 	q := `SELECT ?s WHERE { GRAPH ?g { ?s <https://example.org/outcome> ?o } }`
-	idx, err := c.Ask(ctx, AskRequest{Query: "sparql", Sparql: q})
+	idx, err := c.Ask(ctx, cockpit.AskRequest{Query: "sparql", Sparql: q})
 	if err != nil {
 		t.Fatal(err)
 	}
-	run, err := c.Ask(ctx, AskRequest{Query: "sparql", Sparql: q, Reproducible: true})
+	run, err := c.Ask(ctx, cockpit.AskRequest{Query: "sparql", Sparql: q, Reproducible: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -508,11 +510,11 @@ func TestReproduce_AWrongPassphraseWritesNothing(t *testing.T) {
 	r.WriteConfig(t, raw)
 	r.Use(t)
 	ctx := context.Background()
-	if res, _, err := Say(ctx, nil, SayRequest{Subject: "urn:example:x", Template: "describes", Scope: "study",
+	if res, _, err := Say(ctx, nil, cockpit.SayRequest{Subject: "urn:example:x", Template: "describes", Scope: "study",
 		Fields: map[string]string{"value": "zero"}}); err != nil || res.IsError {
 		t.Fatalf("say: %v %s", err, errText(res))
 	}
-	a, err := New(Start{}).Ask(ctx, AskRequest{Query: "sparql", Reproducible: true, Sparql: `PREFIX nk: <https://kton.dev/v/>
+	a, err := cockpit.New(cockpit.Start{}).Ask(ctx, cockpit.AskRequest{Query: "sparql", Reproducible: true, Sparql: `PREFIX nk: <https://kton.dev/v/>
 SELECT ?c WHERE { ?c nk:about ?s }`})
 	if err != nil || a.Sparql.Run == nil {
 		t.Fatalf("a query run: %v %+v", err, a.Sparql)
@@ -520,7 +522,7 @@ SELECT ?c WHERE { ?c nk:about ?s }`})
 	encryptInPlace(t, r.Key(testrepo.SessionID), testPass)
 	before := snapshot(t, r)
 	passphraseIs(t, "not the passphrase")
-	_, err = New(Start{}).Reproduce(ctx, ReproduceRequest{Run: a.Sparql.Run.FotonID})
+	_, err = Reproduce(ctx, cockpit.New(cockpit.Start{}), ReproduceRequest{Run: a.Sparql.Run.FotonID})
 	if ref := refusalOf(t, err); ref.Code != "identity.locked" || !strings.Contains(ref.Reason, "wrong passphrase") {
 		t.Fatalf("want identity.locked / wrong passphrase, got %s: %s", ref.Code, ref.Reason)
 	}
@@ -528,7 +530,7 @@ SELECT ?c WHERE { ?c nk:about ?s }`})
 		t.Error("a refused reproduction changed the repository")
 	}
 	passphraseIs(t, testPass)
-	if _, err := New(Start{}).Reproduce(ctx, ReproduceRequest{Run: a.Sparql.Run.FotonID}); err != nil {
+	if _, err := Reproduce(ctx, cockpit.New(cockpit.Start{}), ReproduceRequest{Run: a.Sparql.Run.FotonID}); err != nil {
 		t.Errorf("with the right passphrase the same reproduction signs: %v", err)
 	}
 }

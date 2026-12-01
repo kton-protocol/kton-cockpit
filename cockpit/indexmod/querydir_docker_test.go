@@ -1,6 +1,6 @@
 //go:build docker
 
-package cockpit
+package indexmod
 
 import (
 	"os"

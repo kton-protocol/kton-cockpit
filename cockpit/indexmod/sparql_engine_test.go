@@ -1,8 +1,10 @@
-package cockpit
+package indexmod
 
 import (
 	"context"
 	"testing"
+
+	"github.com/kton-protocol/kton-cockpit/cockpit"
 
 	"github.com/kton-protocol/kton-cockpit/internal/testrepo"
 )
@@ -11,8 +13,8 @@ import (
 func TestSparql_ChecksTheQueryAndNeedsAnEngine(t *testing.T) {
 	r := testrepo.New(t)
 	r.Use(t)
-	c := New(Start{})
-	_, err := c.Ask(context.Background(), AskRequest{Query: "sparql", Sparql: `ASK { ?s ?p ?o }`})
+	c := cockpit.New(cockpit.Start{})
+	_, err := c.Ask(context.Background(), cockpit.AskRequest{Query: "sparql", Sparql: `ASK { ?s ?p ?o }`})
 	if got := refusalCode(t, err); got != "query.not-configured" {
 		t.Fatalf("no engine: refused as %s, want query.not-configured", got)
 	}
@@ -24,7 +26,7 @@ func TestSparql_ChecksTheQueryAndNeedsAnEngine(t *testing.T) {
 		`SELECT * FROM <https://kton.dev/o/00> { ?s ?p ?o }`,
 		`SELECT * { SERVICE <http://127.0.0.1:7878/query> { ?s ?p ?o } }`,
 	} {
-		_, err := c.Ask(context.Background(), AskRequest{Query: "sparql", Sparql: q})
+		_, err := c.Ask(context.Background(), cockpit.AskRequest{Query: "sparql", Sparql: q})
 		if got := refusalCode(t, err); got != "query.refused" {
 			t.Errorf("%s: refused as %s, want query.refused", q, got)
 		}

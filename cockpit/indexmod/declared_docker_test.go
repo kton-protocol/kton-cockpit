@@ -1,12 +1,13 @@
 //go:build docker
 
-package cockpit
+package indexmod
 
 import (
 	"context"
 	"strings"
 	"testing"
 
+	"github.com/kton-protocol/kton-cockpit/cockpit"
 	"github.com/kton-protocol/kton-cockpit/internal/binaries"
 	"github.com/kton-protocol/kton-cockpit/internal/testrepo"
 )
@@ -17,12 +18,12 @@ func TestContainer_ADeclaredStepIsNotRun(t *testing.T) {
 	r := executingRepo(t, false)
 	r.Write(t, "data/in.csv", "id\n1\n")
 	r.Write(t, "data/out.csv", "id\n2\n")
-	req := PublishRequest{Inputs: []string{"data/in.csv"}, Outputs: []string{"data/out.csv"}, Cmd: "exit 3"}
-	if _, err := New(Start{}).Publish(context.Background(), req); err == nil {
+	req := cockpit.PublishRequest{Inputs: []string{"data/in.csv"}, Outputs: []string{"data/out.csv"}, Cmd: "exit 3"}
+	if _, err := cockpit.New(cockpit.Start{}).Publish(context.Background(), req); err == nil {
 		t.Fatal("observed, the command runs and fails")
 	}
 	req.Declared = "hand"
-	out, err := New(Start{}).Publish(context.Background(), req)
+	out, err := cockpit.New(cockpit.Start{}).Publish(context.Background(), req)
 	if err != nil || out.FotonID == "" {
 		t.Errorf("declared, the step is recorded without running: %v", err)
 	}
@@ -34,7 +35,7 @@ func TestContainer_ADeclaredStepRecordsNoImageItDidNotRunIn(t *testing.T) {
 	r := executingRepo(t, false)
 	r.Write(t, "data/in.csv", "id\n1\n")
 	r.Write(t, "data/out.csv", "id\n2\n")
-	out, err := New(Start{}).Publish(context.Background(), PublishRequest{Inputs: []string{"data/in.csv"},
+	out, err := cockpit.New(cockpit.Start{}).Publish(context.Background(), cockpit.PublishRequest{Inputs: []string{"data/in.csv"},
 		Outputs: []string{"data/out.csv"}, Cmd: "exit 3", Declared: "hand"})
 	if err != nil {
 		t.Fatal(err)
@@ -61,14 +62,14 @@ func TestSparql_ADeclaredStepCarriesNkDeclared(t *testing.T) {
 	r.Write(t, "data/out.csv", "id\n2\n")
 	ids := map[string]string{}
 	for _, d := range []string{"hand", ""} {
-		out, err := New(Start{}).Publish(ctx, PublishRequest{Inputs: []string{"data/in.csv"}, Outputs: []string{"data/out.csv"},
+		out, err := cockpit.New(cockpit.Start{}).Publish(ctx, cockpit.PublishRequest{Inputs: []string{"data/in.csv"}, Outputs: []string{"data/out.csv"},
 			Cmd: "python make.py", Declared: d})
 		if err != nil {
 			t.Fatal(err)
 		}
 		ids[d] = out.FotonID
 	}
-	a, err := New(Start{}).Ask(ctx, AskRequest{Query: "sparql",
+	a, err := cockpit.New(cockpit.Start{}).Ask(ctx, cockpit.AskRequest{Query: "sparql",
 		Sparql: `SELECT ?s ?d WHERE { ?s <https://kton.dev/v/declared> ?d }`})
 	if err != nil {
 		t.Fatal(err)

@@ -1,6 +1,6 @@
 //go:build docker
 
-package cockpit
+package indexmod
 
 import (
 	"context"
@@ -9,6 +9,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/kton-protocol/kton-cockpit/cockpit"
 
 	"github.com/gitmick/ktonpkg/scope"
 
@@ -51,11 +53,11 @@ SELECT ?msg WHERE { ?msg nk:predicate <https://example.org/ln/requests> ; <https
 		t.Fatal(err)
 	}
 
-	c := New(Start{})
-	if _, err := c.Ask(ctx, AskRequest{Query: "sparql", Name: "open"}); err == nil {
+	c := cockpit.New(cockpit.Start{})
+	if _, err := c.Ask(ctx, cockpit.AskRequest{Query: "sparql", Name: "open"}); err == nil {
 		t.Fatal("before the package is allowed, its query must be unknown")
 	}
-	inst, err := c.Install(ctx, InstallRequest{Path: pkg, Allow: true})
+	inst, err := c.Install(ctx, cockpit.InstallRequest{Path: pkg, Allow: true})
 	if err != nil || !inst.Allowed {
 		t.Fatalf("install --allow: %+v %v", inst, err)
 	}
@@ -63,14 +65,14 @@ SELECT ?msg WHERE { ?msg nk:predicate <https://example.org/ln/requests> ; <https
 	subject := publishOne(t, r).FotonID
 	said := map[string]string{}
 	for _, lane := range []string{"kton-cockpit", "kton"} {
-		res, err := c.Say(ctx, SayRequest{Subject: subject, Template: "requests", Fields: map[string]string{"lane": lane}})
+		res, err := c.Say(ctx, cockpit.SayRequest{Subject: subject, Template: "requests", Fields: map[string]string{"lane": lane}})
 		if err != nil {
 			t.Fatalf("say with the package's template: %v", err)
 		}
 		said[lane] = res.ClaimID
 	}
 
-	out, err := c.Ask(ctx, AskRequest{Query: "sparql", Name: "open", Bind: map[string]string{"LANE": "kton-cockpit"}})
+	out, err := c.Ask(ctx, cockpit.AskRequest{Query: "sparql", Name: "open", Bind: map[string]string{"LANE": "kton-cockpit"}})
 	if err != nil {
 		t.Fatalf("ask sparql --name open: %v", err)
 	}
@@ -79,19 +81,19 @@ SELECT ?msg WHERE { ?msg nk:predicate <https://example.org/ln/requests> ; <https
 	}
 
 	// A bound value is a literal, never query text.
-	out, err = c.Ask(ctx, AskRequest{Query: "sparql", Name: "open", Bind: map[string]string{"LANE": `x" } UNION { ?msg ?p ?o } #`}})
+	out, err = c.Ask(ctx, cockpit.AskRequest{Query: "sparql", Name: "open", Bind: map[string]string{"LANE": `x" } UNION { ?msg ?p ?o } #`}})
 	if err != nil || len(out.Sparql.Rows) != 0 {
 		t.Fatalf("a value that looks like SPARQL must match nothing: %+v %v", out, err)
 	}
-	out, err = c.Ask(ctx, AskRequest{Query: "sparql", Name: "not-to", Bind: map[string]string{"NOT": "kton-cockpit"}})
+	out, err = c.Ask(ctx, cockpit.AskRequest{Query: "sparql", Name: "not-to", Bind: map[string]string{"NOT": "kton-cockpit"}})
 	if err != nil || len(out.Sparql.Rows) != 1 || out.Sparql.Rows[0]["msg"] != "https://kton.dev/o/"+hexOf(said["kton"]) {
 		t.Fatalf("a FILTER must see the bound value: want only the request for kton: %+v %v", out, err)
 	}
-	out, err = c.Ask(ctx, AskRequest{Query: "sparql", Name: "in-sub", Bind: map[string]string{"SUBLANE": "kton"}})
+	out, err = c.Ask(ctx, cockpit.AskRequest{Query: "sparql", Name: "in-sub", Bind: map[string]string{"SUBLANE": "kton"}})
 	if err != nil || len(out.Sparql.Rows) != 1 || out.Sparql.Rows[0]["msg"] != "https://kton.dev/o/"+hexOf(said["kton"]) {
 		t.Fatalf("a sub-select must see the bound value: want only the request for kton: %+v %v", out, err)
 	}
-	if _, err := c.Ask(ctx, AskRequest{Query: "sparql", Name: "open", Bind: map[string]string{"LANE x": "y"}}); err == nil {
+	if _, err := c.Ask(ctx, cockpit.AskRequest{Query: "sparql", Name: "open", Bind: map[string]string{"LANE x": "y"}}); err == nil {
 		t.Fatal("a binding to something that is not a variable name must be refused")
 	}
 }

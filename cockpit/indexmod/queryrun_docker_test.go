@@ -1,6 +1,6 @@
 //go:build docker
 
-package cockpit
+package indexmod
 
 import (
 	"context"
@@ -8,6 +8,8 @@ import (
 	"errors"
 	"strings"
 	"testing"
+
+	"github.com/kton-protocol/kton-cockpit/cockpit"
 
 	"kton.dev/plankton/blobstore"
 
@@ -29,9 +31,9 @@ func TestQueryRun_IsARecordWithItsManifest(t *testing.T) {
 	r.WriteConfig(t, raw)
 	r.Use(t)
 	ctx := context.Background()
-	var said SayResult
+	var said cockpit.SayResult
 	for _, v := range []string{"zero", "one"} {
-		res, out, err := Say(ctx, nil, SayRequest{Subject: "urn:example:x", Template: "describes", Scope: "study",
+		res, out, err := Say(ctx, nil, cockpit.SayRequest{Subject: "urn:example:x", Template: "describes", Scope: "study",
 			Fields: map[string]string{"value": v}})
 		if err != nil || res.IsError {
 			t.Fatalf("say: %v %s", err, errText(res))
@@ -40,9 +42,9 @@ func TestQueryRun_IsARecordWithItsManifest(t *testing.T) {
 	}
 	q := `PREFIX nk: <https://kton.dev/v/>
 SELECT ?c ?v WHERE { ?c nk:about ?s ; <https://kton.dev/v/lab/value> ?v }`
-	ask := func() *SparqlAnswer {
+	ask := func() *cockpit.SparqlAnswer {
 		t.Helper()
-		a, err := New(Start{}).Ask(ctx, AskRequest{Query: "sparql", Sparql: q, Reproducible: true})
+		a, err := cockpit.New(cockpit.Start{}).Ask(ctx, cockpit.AskRequest{Query: "sparql", Sparql: q, Reproducible: true})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -52,7 +54,7 @@ SELECT ?c ?v WHERE { ?c nk:about ?s ; <https://kton.dev/v/lab/value> ?v }`
 	// (kton-review Q1 on #225).
 	afterPin = func() {
 		afterPin = nil
-		if res, _, err := Say(ctx, nil, SayRequest{Subject: "urn:example:x", Template: "describes", Scope: "study",
+		if res, _, err := Say(ctx, nil, cockpit.SayRequest{Subject: "urn:example:x", Template: "describes", Scope: "study",
 			Fields: map[string]string{"value": "two"}}); err != nil || res.IsError {
 			t.Errorf("say during the run: %v %s", err, errText(res))
 		}
@@ -101,9 +103,9 @@ SELECT ?c ?v WHERE { ?c nk:about ?s ; <https://kton.dev/v/lab/value> ?v }`
 		t.Errorf("a second run: want three rows in another record: %d rows, %+v", len(again.Rows), again.Run)
 	}
 
-	_, err = New(Start{}).Ask(ctx, AskRequest{Query: "sparql", Reproducible: true,
+	_, err = cockpit.New(cockpit.Start{}).Ask(ctx, cockpit.AskRequest{Query: "sparql", Reproducible: true,
 		Sparql: `SELECT ?t WHERE { BIND(NOW() AS ?t) }`})
-	var ref *Refusal
+	var ref *cockpit.Refusal
 	if !errors.As(err, &ref) || ref.Code != "query.not-reproducible" {
 		t.Errorf("NOW() in a query run: want query.not-reproducible, got %v", err)
 	}

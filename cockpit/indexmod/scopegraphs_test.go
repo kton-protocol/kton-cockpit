@@ -1,6 +1,6 @@
 //go:build docker
 
-package cockpit
+package indexmod
 
 import (
 	"context"
@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/kton-protocol/kton-cockpit/cockpit"
 
 	"github.com/kton-protocol/kton-cockpit/cockpit/source"
 	"github.com/kton-protocol/kton-cockpit/internal/index/oxigraph"
@@ -44,7 +46,7 @@ func scopeGraphsIn(t *testing.T, kind string) {
 	step := publishOne(t, r).FotonID
 	say := func(scope, value string) string {
 		t.Helper()
-		res, out, err := Say(ctx, nil, SayRequest{Subject: step, Template: "describes", Scope: scope,
+		res, out, err := Say(ctx, nil, cockpit.SayRequest{Subject: step, Template: "describes", Scope: scope,
 			Fields: map[string]string{"value": value}})
 		if err != nil || res.IsError {
 			t.Fatalf("say in %q: %v %s", scope, err, errText(res))
@@ -123,7 +125,7 @@ func TestScopeGraphs_ARebuiltViewReplacesItsScopeGraphs(t *testing.T) {
 	r.Use(t)
 	t.Cleanup(func() { oxigraph.Stop(context.Background(), r.Config(t)) })
 	step := publishOne(t, r).FotonID
-	if res, _, err := Say(ctx, nil, SayRequest{Subject: step, Template: "describes", Scope: "study",
+	if res, _, err := Say(ctx, nil, cockpit.SayRequest{Subject: step, Template: "describes", Scope: "study",
 		Fields: map[string]string{"value": "one"}}); err != nil || res.IsError {
 		t.Fatalf("say: %v %s", err, errText(res))
 	}
@@ -156,7 +158,7 @@ func scopeSourcesIn(t *testing.T, kind string) {
 	ctx := context.Background()
 	say := func(subject, scope, value string) {
 		t.Helper()
-		if res, _, err := Say(ctx, nil, SayRequest{Subject: subject, Template: "describes", Scope: scope,
+		if res, _, err := Say(ctx, nil, cockpit.SayRequest{Subject: subject, Template: "describes", Scope: scope,
 			Fields: map[string]string{"value": value}}); err != nil || res.IsError {
 			t.Fatalf("say in %q: %v %s", scope, err, errText(res))
 		}

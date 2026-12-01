@@ -1,6 +1,6 @@
 //go:build docker
 
-package cockpit
+package indexmod
 
 import (
 	"context"
@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/kton-protocol/kton-cockpit/cockpit"
 
 	"kton.dev/plankton/core"
 
@@ -38,7 +40,7 @@ func loadingRepo(t *testing.T) *testrepo.Repo {
 }
 
 func codeOf(err error) string {
-	var ref *Refusal
+	var ref *cockpit.Refusal
 	if errors.As(err, &ref) {
 		return ref.Code
 	}
@@ -55,20 +57,20 @@ ex:element2 ex:outcome "Gap" .
 func TestLoad_AFileIsAGraphNamedByItsHash(t *testing.T) {
 	r := loadingRepo(t)
 	ctx := context.Background()
-	c := New(Start{})
+	c := cockpit.New(cockpit.Start{})
 	r.Write(t, "rdf/coverage.ttl", turtle)
 	hex := strings.TrimPrefix(core.HashBytes([]byte(turtle)), "sha256:")
 
-	out, err := c.Load(ctx, LoadRequest{Files: []string{"rdf/coverage.ttl"}})
+	out, err := Load(ctx, c, LoadRequest{Files: []string{"rdf/coverage.ttl"}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(out.Loaded) != 1 || out.Loaded[0].Graph != "https://kton.dev/o/"+hex || out.Loaded[0].Triples != 2 || out.Loaded[0].MediaType != "text/turtle" {
 		t.Fatalf("load: %+v", out)
 	}
-	ask := func(q string) *SparqlAnswer {
+	ask := func(q string) *cockpit.SparqlAnswer {
 		t.Helper()
-		a, err := c.Ask(ctx, AskRequest{Query: "sparql", Sparql: q})
+		a, err := c.Ask(ctx, cockpit.AskRequest{Query: "sparql", Sparql: q})
 		if err != nil {
 			t.Fatalf("%s: %v", q, err)
 		}
@@ -81,20 +83,20 @@ func TestLoad_AFileIsAGraphNamedByItsHash(t *testing.T) {
 	if a := ask(`SELECT ?e WHERE { ?e <https://example.org/outcome> ?o }`); len(a.Rows) != 0 {
 		t.Errorf("a loaded fact must not be in the claim view (the default graph): %+v", a.Rows)
 	}
-	l, err := c.LoadedGraphs(ctx)
+	l, err := LoadedGraphs(ctx, c)
 	if err != nil || len(l.Loaded) != 1 || l.Loaded[0].From != "rdf/coverage.ttl" {
 		t.Errorf("list: %+v %v", l, err)
 	}
-	if _, err := c.Load(ctx, LoadRequest{Files: []string{"rdf/coverage.ttl"}}); err != nil {
+	if _, err := Load(ctx, c, LoadRequest{Files: []string{"rdf/coverage.ttl"}}); err != nil {
 		t.Errorf("loading the same file again: %v", err)
 	}
-	if err := c.DropLoaded(ctx, "sha256:"+hex); err != nil {
+	if err := DropLoaded(ctx, c, "sha256:"+hex); err != nil {
 		t.Fatal(err)
 	}
 	if a := ask(`SELECT ?g WHERE { GRAPH ?g { ?s ?p ?o } }`); len(a.Rows) != 0 {
 		t.Errorf("after drop the graph is still seen: %+v", a.Rows)
 	}
-	if l, _ := c.LoadedGraphs(ctx); len(l.Loaded) != 0 || len(l.Missing) != 0 {
+	if l, _ := LoadedGraphs(ctx, c); len(l.Loaded) != 0 || len(l.Missing) != 0 {
 		t.Errorf("after drop the list still names it: %+v", l)
 	}
 }
@@ -104,7 +106,7 @@ func TestLoad_AFileIsAGraphNamedByItsHash(t *testing.T) {
 func TestLoad_Refuses(t *testing.T) {
 	r := loadingRepo(t)
 	ctx := context.Background()
-	c := New(Start{})
+	c := cockpit.New(cockpit.Start{})
 	r.Write(t, "rdf/a.ttl", turtle)
 	r.Write(t, "rdf/a.txt", turtle)
 	r.Write(t, "rdf/bomb.rdf", `<?xml version="1.0"?><!DOCTYPE r [<!ENTITY a "aaaa">]><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"/>`)
@@ -120,19 +122,19 @@ func TestLoad_Refuses(t *testing.T) {
 		{LoadRequest{Files: []string{"rdf/bomb.rdf"}}, "derived.refused"},
 		{LoadRequest{Files: []string{"rdf/broken.ttl"}}, "derived.refused"},
 	} {
-		if _, err := c.Load(ctx, c2.in); codeOf(err) != c2.code {
+		if _, err := Load(ctx, c, c2.in); codeOf(err) != c2.code {
 			t.Errorf("%+v: want %s, got %v", c2.in, c2.code, err)
 		}
 	}
 	raw := r.Config(t).Raw
 	raw.Index.Derived.MaxBytes = 10
 	r.WriteConfig(t, raw)
-	if _, err := c.Load(ctx, LoadRequest{Files: []string{"rdf/a.ttl"}}); codeOf(err) != "derived.too-large" {
+	if _, err := Load(ctx, c, LoadRequest{Files: []string{"rdf/a.ttl"}}); codeOf(err) != "derived.too-large" {
 		t.Errorf("past maxBytes: %v", err)
 	}
 	raw.Index.Derived = config.Derived{}
 	r.WriteConfig(t, raw)
-	if _, err := c.Load(ctx, LoadRequest{Files: []string{"rdf/a.ttl"}}); codeOf(err) != "derived.disabled" {
+	if _, err := Load(ctx, c, LoadRequest{Files: []string{"rdf/a.ttl"}}); codeOf(err) != "derived.disabled" {
 		t.Errorf("loading off: %v", err)
 	}
 }
@@ -142,10 +144,10 @@ func TestLoad_Refuses(t *testing.T) {
 func TestLoad_TheIndexLoadsAgainFromTheLoadList(t *testing.T) {
 	r := loadingRepo(t)
 	ctx := context.Background()
-	c := New(Start{})
+	c := cockpit.New(cockpit.Start{})
 	r.Write(t, "rdf/a.ttl", turtle)
 	r.Write(t, "rdf/b.ttl", "<https://example.org/x> <https://example.org/y> \"z\" .\n")
-	if _, err := c.Load(ctx, LoadRequest{Files: []string{"rdf/a.ttl", "rdf/b.ttl"}}); err != nil {
+	if _, err := Load(ctx, c, LoadRequest{Files: []string{"rdf/a.ttl", "rdf/b.ttl"}}); err != nil {
 		t.Fatal(err)
 	}
 	d, err := oxigraph.Ensure(ctx, r.Config(t))
@@ -155,7 +157,7 @@ func TestLoad_TheIndexLoadsAgainFromTheLoadList(t *testing.T) {
 	if err := d.Clear(ctx); err != nil {
 		t.Fatal(err)
 	}
-	q := AskRequest{Query: "sparql", Sparql: `SELECT ?g WHERE { GRAPH ?g { ?s ?p ?o } } GROUP BY ?g`}
+	q := cockpit.AskRequest{Query: "sparql", Sparql: `SELECT ?g WHERE { GRAPH ?g { ?s ?p ?o } } GROUP BY ?g`}
 	a, err := c.Ask(ctx, q)
 	if err != nil || len(a.Sparql.Rows) != 2 || a.Sparql.LoadMissing != 0 {
 		t.Fatalf("after a clear, both graphs are loaded again: %+v %v", a, err)
@@ -166,7 +168,7 @@ func TestLoad_TheIndexLoadsAgainFromTheLoadList(t *testing.T) {
 	if err != nil || len(a.Sparql.Rows) != 1 || a.Sparql.LoadMissing != 1 {
 		t.Errorf("a file that is gone: want one graph and one missing, got %+v %v", a.Sparql, err)
 	}
-	if l, _ := c.LoadedGraphs(ctx); len(l.Missing) != 1 || l.Missing[0].From != "rdf/b.ttl" {
+	if l, _ := LoadedGraphs(ctx, c); len(l.Missing) != 1 || l.Missing[0].From != "rdf/b.ttl" {
 		t.Errorf("the list names the missing file: %+v", l)
 	}
 }
@@ -176,15 +178,15 @@ func TestLoad_TheIndexLoadsAgainFromTheLoadList(t *testing.T) {
 func TestLoad_AFileCannotNameItsOwnProducer(t *testing.T) {
 	r := loadingRepo(t)
 	ctx := context.Background()
-	c := New(Start{})
+	c := cockpit.New(cockpit.Start{})
 	// A file cannot name its own hash (the hash covers the line), so it names a producer for another
 	// file IRI; what matters is that such triples stay in the file's own graph.
 	claim := "<https://kton.dev/o/" + strings.Repeat("0", 64) + "> <http://www.w3.org/ns/prov#wasGeneratedBy> <https://example.org/fake-foton> .\n"
 	r.Write(t, "rdf/self.nt", claim)
-	if _, err := c.Load(ctx, LoadRequest{Files: []string{"rdf/self.nt"}}); err != nil {
+	if _, err := Load(ctx, c, LoadRequest{Files: []string{"rdf/self.nt"}}); err != nil {
 		t.Fatal(err)
 	}
-	a, err := c.Ask(ctx, AskRequest{Query: "sparql", Sparql: `PREFIX prov: <http://www.w3.org/ns/prov#> SELECT ?f WHERE { ?file prov:wasGeneratedBy ?f }`})
+	a, err := c.Ask(ctx, cockpit.AskRequest{Query: "sparql", Sparql: `PREFIX prov: <http://www.w3.org/ns/prov#> SELECT ?f WHERE { ?file prov:wasGeneratedBy ?f }`})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -210,32 +212,32 @@ func TestLoad_AGraphTwoRepositoriesLoadedStaysUntilBothDropIt(t *testing.T) {
 	a.Write(t, "rdf/x.ttl", turtle)
 	b.Write(t, "rdf/x.ttl", turtle)
 	hash := core.HashBytes([]byte(turtle))
-	ca, cb := New(Start{Dir: a.Root}), New(Start{Dir: b.Root})
+	ca, cb := cockpit.New(cockpit.Start{Dir: a.Root}), cockpit.New(cockpit.Start{Dir: b.Root})
 	t.Setenv("COCKPIT_REPO_DIR", "") // each cockpit by its own Start.Dir
-	graphs := func(c *Cockpit) int {
+	graphs := func(c *cockpit.Cockpit) int {
 		t.Helper()
-		ans, err := c.Ask(ctx, AskRequest{Query: "sparql", Sparql: `SELECT DISTINCT ?g WHERE { GRAPH ?g { ?s ?p ?o } }`})
+		ans, err := c.Ask(ctx, cockpit.AskRequest{Query: "sparql", Sparql: `SELECT DISTINCT ?g WHERE { GRAPH ?g { ?s ?p ?o } }`})
 		if err != nil {
 			t.Fatal(err)
 		}
 		return len(ans.Sparql.Rows)
 	}
-	if _, err := ca.Load(ctx, LoadRequest{Files: []string{"rdf/x.ttl"}}); err != nil {
+	if _, err := Load(ctx, ca, LoadRequest{Files: []string{"rdf/x.ttl"}}); err != nil {
 		t.Fatal(err)
 	}
 	if n := graphs(cb); n != 0 {
 		t.Fatalf("a repository sees another's loads: %d", n)
 	}
-	if _, err := cb.Load(ctx, LoadRequest{Files: []string{"rdf/x.ttl"}}); err != nil {
+	if _, err := Load(ctx, cb, LoadRequest{Files: []string{"rdf/x.ttl"}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := ca.DropLoaded(ctx, hash); err != nil {
+	if err := DropLoaded(ctx, ca, hash); err != nil {
 		t.Fatal(err)
 	}
 	if graphs(ca) != 0 || graphs(cb) != 1 {
 		t.Errorf("after a's drop: a sees %d, b sees %d; want 0 and 1", graphs(ca), graphs(cb))
 	}
-	if err := cb.DropLoaded(ctx, hash); err != nil {
+	if err := DropLoaded(ctx, cb, hash); err != nil {
 		t.Fatal(err)
 	}
 	d, err := oxigraph.Ensure(ctx, b.Config(t))
@@ -253,8 +255,8 @@ func TestLoad_AGraphTwoRepositoriesLoadedStaysUntilBothDropIt(t *testing.T) {
 func TestLoad_AFileThatHashesToARecordIsRefused(t *testing.T) {
 	r := loadingRepo(t)
 	ctx := context.Background()
-	c := New(Start{})
-	said, err := c.Say(ctx, SayRequest{Subject: "urn:example:x", Template: "working-on",
+	c := cockpit.New(cockpit.Start{})
+	said, err := c.Say(ctx, cockpit.SayRequest{Subject: "urn:example:x", Template: "working-on",
 		Fields: map[string]string{"step": "analysis", "by-session": testrepo.SessionID}})
 	if err != nil {
 		t.Fatal(err)
@@ -271,11 +273,11 @@ func TestLoad_AFileThatHashesToARecordIsRefused(t *testing.T) {
 		t.Fatalf("the payload does not hash to the claim id; the test cannot build its file")
 	}
 	r.Write(t, "rdf/record.jsonld", string(payload))
-	if _, err := c.Load(ctx, LoadRequest{Files: []string{"rdf/record.jsonld"}}); codeOf(err) != "derived.clash" {
+	if _, err := Load(ctx, c, LoadRequest{Files: []string{"rdf/record.jsonld"}}); codeOf(err) != "derived.clash" {
 		t.Errorf("a file with a record's hash: want derived.clash, got %v", err)
 	}
 	r.Write(t, "rdf/empty.jsonld", "{}")
-	if _, err := c.Load(ctx, LoadRequest{Files: []string{"rdf/empty.jsonld"}}); codeOf(err) != "derived.refused" {
+	if _, err := Load(ctx, c, LoadRequest{Files: []string{"rdf/empty.jsonld"}}); codeOf(err) != "derived.refused" {
 		t.Errorf("a load with no triples: want derived.refused, got %v", err)
 	}
 }
@@ -285,7 +287,7 @@ func TestLoad_AFileThatHashesToARecordIsRefused(t *testing.T) {
 func TestLoad_APathIsCheckedWhereItLeads(t *testing.T) {
 	r := loadingRepo(t)
 	ctx := context.Background()
-	c := New(Start{})
+	c := cockpit.New(cockpit.Start{})
 	outside := filepath.Join(t.TempDir(), "outside.ttl")
 	must(t, os.WriteFile(outside, []byte(turtle), 0o644))
 	must(t, os.MkdirAll(filepath.Join(r.Root, "rdf"), 0o755))
@@ -295,7 +297,7 @@ func TestLoad_APathIsCheckedWhereItLeads(t *testing.T) {
 	must(t, os.Symlink(filepath.Join(r.Root, ".kton", "local", "x.ttl"), filepath.Join(r.Root, "rdf", "local.ttl")))
 	r.Write(t, "rdf/k.key", turtle)
 	for _, f := range []string{"rdf/out.ttl", "rdf/local.ttl", "rdf/k.key"} {
-		if _, err := c.Load(ctx, LoadRequest{Files: []string{f}, As: "text/turtle"}); codeOf(err) != "path.denied" {
+		if _, err := Load(ctx, c, LoadRequest{Files: []string{f}, As: "text/turtle"}); codeOf(err) != "path.denied" {
 			t.Errorf("%s: want path.denied, got %v", f, err)
 		}
 	}
@@ -306,16 +308,16 @@ func TestLoad_APathIsCheckedWhereItLeads(t *testing.T) {
 func TestLoad_TheTripleLimitAndAChangedFile(t *testing.T) {
 	r := loadingRepo(t)
 	ctx := context.Background()
-	c := New(Start{})
+	c := cockpit.New(cockpit.Start{})
 	raw := r.Config(t).Raw
 	raw.Index.Derived.MaxTriples = 3
 	r.Write(t, "rdf/two.ttl", turtle)
 	r.Write(t, "rdf/also-two.ttl", "<https://example.org/a> <https://example.org/b> 1, 2 .\n")
 	r.WriteConfig(t, raw)
-	if _, err := c.Load(ctx, LoadRequest{Files: []string{"rdf/two.ttl"}}); err != nil {
+	if _, err := Load(ctx, c, LoadRequest{Files: []string{"rdf/two.ttl"}}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := c.Load(ctx, LoadRequest{Files: []string{"rdf/also-two.ttl"}}); codeOf(err) != "derived.refused" {
+	if _, err := Load(ctx, c, LoadRequest{Files: []string{"rdf/also-two.ttl"}}); codeOf(err) != "derived.refused" {
 		t.Errorf("past maxTriples: want derived.refused, got %v", err)
 	}
 
@@ -323,7 +325,7 @@ func TestLoad_TheTripleLimitAndAChangedFile(t *testing.T) {
 	d, err := oxigraph.Ensure(ctx, r.Config(t))
 	must(t, err)
 	must(t, d.Clear(ctx))
-	a, err := c.Ask(ctx, AskRequest{Query: "sparql", Sparql: `SELECT ?s WHERE { GRAPH ?g { ?s ?p ?o } }`})
+	a, err := c.Ask(ctx, cockpit.AskRequest{Query: "sparql", Sparql: `SELECT ?s WHERE { GRAPH ?g { ?s ?p ?o } }`})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -341,11 +343,11 @@ func TestLoad_ALoadedGraphIsDescribedForAQuery(t *testing.T) {
 	r.Write(t, "data/in.csv", "id\n1\n")
 	r.Write(t, "make.sh", "printf '%s\\n' '"+strings.TrimSpace(turtle)+"' > rdf/sidefx.ttl\n")
 	r.Write(t, "rdf/sidefx.ttl", turtle)
-	if res, _, err := Publish(ctx, nil, PublishRequest{Inputs: []string{"data/in.csv", "make.sh"},
+	if res, _, err := Publish(ctx, nil, cockpit.PublishRequest{Inputs: []string{"data/in.csv", "make.sh"},
 		Outputs: []string{"rdf/sidefx.ttl"}, Cmd: "sh make.sh"}); err != nil || res.IsError {
 		t.Fatalf("publish: %v %s", err, errText(res))
 	}
-	if _, err := New(Start{}).Load(ctx, LoadRequest{Files: []string{"rdf/sidefx.ttl"}, Label: "sidefx"}); err != nil {
+	if _, err := Load(ctx, cockpit.New(cockpit.Start{}), LoadRequest{Files: []string{"rdf/sidefx.ttl"}, Label: "sidefx"}); err != nil {
 		t.Fatalf("load: %v", err)
 	}
 	describedIn := func(t *testing.T) []map[string]string {
@@ -378,7 +380,7 @@ SELECT ?g ?path ?label ?when WHERE { ?g a nk:LoadedGraph ; nk:loadedAt ?when .
 	// Another repository on the same machine sees its own loads only.
 	other := loadingRepo(t)
 	other.Write(t, "rdf/other.ttl", "<https://example.org/a> <https://example.org/b> \"c\" .\n")
-	if _, err := New(Start{}).Load(ctx, LoadRequest{Files: []string{"rdf/other.ttl"}}); err != nil {
+	if _, err := Load(ctx, cockpit.New(cockpit.Start{}), LoadRequest{Files: []string{"rdf/other.ttl"}}); err != nil {
 		t.Fatalf("load in the other repository: %v", err)
 	}
 	if rows := describedIn(t); len(rows) != 1 || rows[0]["path"] != "" || rows[0]["label"] != "" {
@@ -394,7 +396,7 @@ func TestLoad_AnUntrustedStepNamesNoPath(t *testing.T) {
 	theirs.Use(t)
 	theirs.Write(t, "data/in.csv", "id\n1\n")
 	theirs.Write(t, "rdf/elsewhere.ttl", turtle)
-	if res, _, err := Publish(ctx, nil, PublishRequest{Inputs: []string{"data/in.csv"}, Outputs: []string{"rdf/elsewhere.ttl"},
+	if res, _, err := Publish(ctx, nil, cockpit.PublishRequest{Inputs: []string{"data/in.csv"}, Outputs: []string{"rdf/elsewhere.ttl"},
 		Cmd: "cp data/in.csv /dev/null"}); err != nil || res.IsError {
 		t.Fatalf("their publish: %v %s", err, errText(res))
 	}
@@ -407,7 +409,7 @@ func TestLoad_AnUntrustedStepNamesNoPath(t *testing.T) {
 	raw.Federation.Sources = []source.Spec{spec} // their key is in no tier
 	r.WriteConfig(t, raw)
 	r.Write(t, "rdf/coverage.ttl", turtle)
-	if _, err := New(Start{}).Load(ctx, LoadRequest{Files: []string{"rdf/coverage.ttl"}}); err != nil {
+	if _, err := Load(ctx, cockpit.New(cockpit.Start{}), LoadRequest{Files: []string{"rdf/coverage.ttl"}}); err != nil {
 		t.Fatalf("load: %v", err)
 	}
 	a := sparqlAsk(t, `PREFIX nk: <https://kton.dev/v/>
@@ -425,7 +427,7 @@ func TestLoad_AnOwnIndexIsNotBoundByTheSharedLimit(t *testing.T) {
 	raw.Index.Derived.MaxBytesShared = &limit
 	r.WriteConfig(t, raw)
 	r.Write(t, "rdf/a.ttl", turtle)
-	if _, err := New(Start{}).Load(context.Background(), LoadRequest{Files: []string{"rdf/a.ttl"}}); err != nil {
+	if _, err := Load(context.Background(), cockpit.New(cockpit.Start{}), LoadRequest{Files: []string{"rdf/a.ttl"}}); err != nil {
 		t.Errorf("an own index: want the load, got %v", err)
 	}
 }
@@ -436,9 +438,9 @@ func TestLoad_AnOwnIndexIsNotBoundByTheSharedLimit(t *testing.T) {
 func TestLoad_AChangedFileIsNotHashedBeforeEveryQuery(t *testing.T) {
 	r := loadingRepo(t)
 	ctx := context.Background()
-	c := New(Start{})
+	c := cockpit.New(cockpit.Start{})
 	r.Write(t, "rdf/a.ttl", turtle)
-	if _, err := c.Load(ctx, LoadRequest{Files: []string{"rdf/a.ttl"}}); err != nil {
+	if _, err := Load(ctx, c, LoadRequest{Files: []string{"rdf/a.ttl"}}); err != nil {
 		t.Fatal(err)
 	}
 	d, err := oxigraph.Ensure(ctx, r.Config(t))
@@ -446,8 +448,8 @@ func TestLoad_AChangedFileIsNotHashedBeforeEveryQuery(t *testing.T) {
 	path := filepath.Join(r.Root, "rdf/a.ttl")
 	changed := strings.Replace(turtle, "Covered", "Coverd!", 1) // the same length
 	must(t, os.WriteFile(path, []byte(changed), 0o644))
-	q := AskRequest{Query: "sparql", Sparql: `SELECT ?g WHERE { GRAPH ?g { ?s ?p ?o } } GROUP BY ?g`}
-	ask := func() *SparqlAnswer {
+	q := cockpit.AskRequest{Query: "sparql", Sparql: `SELECT ?g WHERE { GRAPH ?g { ?s ?p ?o } } GROUP BY ?g`}
+	ask := func() *cockpit.SparqlAnswer {
 		t.Helper()
 		must(t, d.Clear(ctx))
 		a, err := c.Ask(ctx, q)

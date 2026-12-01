@@ -1,6 +1,6 @@
 //go:build docker
 
-package cockpit
+package indexmod
 
 import (
 	"context"
@@ -14,6 +14,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/kton-protocol/kton-cockpit/cockpit"
 
 	"kton.dev/plankton/core"
 
@@ -46,7 +48,7 @@ func newSparqlFixture(t *testing.T) *sparqlFixture {
 	theirs.Write(t, "data/in.csv", "id,value\n1,42\n")
 	theirs.Write(t, "data/analyse.py", "print('deterministic')\n")
 	theirs.Write(t, "data/out.csv", "id,result\n1,84\n")
-	res, pub, err := Publish(ctx, nil, PublishRequest{Inputs: []string{"data/in.csv", "data/analyse.py"},
+	res, pub, err := Publish(ctx, nil, cockpit.PublishRequest{Inputs: []string{"data/in.csv", "data/analyse.py"},
 		Outputs: []string{"data/out.csv"}, Cmd: "python data/analyse.py data/in.csv > data/out.csv # again"})
 	if err != nil || res.IsError {
 		t.Fatalf("their publish: %v %s", err, errText(res))
@@ -87,7 +89,7 @@ func newSparqlFixture(t *testing.T) *sparqlFixture {
 		time.Sleep(50 * time.Millisecond)
 	}
 	f.newer = hexOf(sayValue(t, mine.FotonID, "describes", "dropped rows without a visit date, and duplicates"))
-	res, said, err := Say(ctx, nil, SayRequest{Subject: mine.FotonID, Template: "working-on", Scope: "study",
+	res, said, err := Say(ctx, nil, cockpit.SayRequest{Subject: mine.FotonID, Template: "working-on", Scope: "study",
 		Fields: map[string]string{"step": "analysis", "by-session": testrepo.SessionID}})
 	if err != nil || res.IsError {
 		t.Fatalf("say in scope: %v %s", err, errText(res))
@@ -98,7 +100,9 @@ func newSparqlFixture(t *testing.T) *sparqlFixture {
 		sum := sha256.Sum256([]byte(name))
 		*content = hex.EncodeToString(sum[:])
 	}
-	pk, err := loadPublic(filepath.Join(ours.Root, ".kton", "keys", "self", testrepo.SessionID+"-claims.pub"))
+	pubHex, err := os.ReadFile(filepath.Join(ours.Root, ".kton", "keys", "self", testrepo.SessionID+"-claims.pub"))
+	must(t, err)
+	pk, err := core.ParsePublicKeyHex(strings.TrimSpace(string(pubHex)))
 	must(t, err)
 	f.keyid = core.KeyIDHex(pk)
 	return f
@@ -119,14 +123,14 @@ func docExamples(t *testing.T) map[string]string {
 	return out
 }
 
-func sparqlAsk(t *testing.T, q string) *SparqlAnswer {
+func sparqlAsk(t *testing.T, q string) *cockpit.SparqlAnswer {
 	t.Helper()
 	return sparqlAskIn(t, q, "")
 }
 
-func sparqlAskIn(t *testing.T, q, dataset string) *SparqlAnswer {
+func sparqlAskIn(t *testing.T, q, dataset string) *cockpit.SparqlAnswer {
 	t.Helper()
-	res, out, err := Ask(context.Background(), nil, AskRequest{Query: "sparql", Sparql: q, Dataset: dataset})
+	res, out, err := Ask(context.Background(), nil, cockpit.AskRequest{Query: "sparql", Sparql: q, Dataset: dataset})
 	if err != nil || res.IsError {
 		t.Fatalf("%s\n%v %s", q, err, errText(res))
 	}
@@ -144,7 +148,7 @@ SELECT ?step ?when ?text WHERE {
 }
 ORDER BY DESC(?when)
 LIMIT 1`
-	res, out, err := Ask(context.Background(), nil, AskRequest{Query: "sparql", Sparql: q, Format: SparqlFormatStandard})
+	res, out, err := Ask(context.Background(), nil, cockpit.AskRequest{Query: "sparql", Sparql: q, Format: cockpit.SparqlFormatStandard})
 	if err != nil || res.IsError {
 		t.Fatalf("%v %s", err, errText(res))
 	}
@@ -163,16 +167,16 @@ LIMIT 1`
 		t.Errorf("not the standard document: %s", doc)
 	}
 
-	_, out, err = Ask(context.Background(), nil, AskRequest{Query: "sparql", Sparql: "ASK { ?s ?p ?o }", Format: SparqlFormatStandard})
+	_, out, err = Ask(context.Background(), nil, cockpit.AskRequest{Query: "sparql", Sparql: "ASK { ?s ?p ?o }", Format: cockpit.SparqlFormatStandard})
 	if err != nil || out.Sparql.Results == nil || out.Sparql.Results.Boolean == nil || out.Sparql.Results.Results != nil {
 		t.Errorf("an ASK: want a boolean and no bindings: %+v %v", out, err)
 	}
-	if res, _, _ := Ask(context.Background(), nil, AskRequest{Query: "sparql", Sparql: q, Format: "csv"}); res == nil || !res.IsError {
+	if res, _, _ := Ask(context.Background(), nil, cockpit.AskRequest{Query: "sparql", Sparql: q, Format: "csv"}); res == nil || !res.IsError {
 		t.Error("format csv: want a refusal")
 	}
 }
 
-func column(a *SparqlAnswer, v string) map[string]bool {
+func column(a *cockpit.SparqlAnswer, v string) map[string]bool {
 	out := map[string]bool{}
 	for _, r := range a.Rows {
 		out[r[v]] = true
@@ -190,19 +194,19 @@ func TestSparql_TheExamplesAnswerOverAFixture(t *testing.T) {
 	o := func(h string) string { return "https://kton.dev/o/" + h }
 	agent := "https://kton.dev/agent/" + f.keyid
 
-	type check func(t *testing.T, a *SparqlAnswer)
+	type check func(t *testing.T, a *cockpit.SparqlAnswer)
 	cases := []struct {
 		heading string
 		fill    map[string]string
 		check   check
 	}{
-		{"Every step that used a file, and who signed it", map[string]string{"FILE": f.in}, func(t *testing.T, a *SparqlAnswer) {
+		{"Every step that used a file, and who signed it", map[string]string{"FILE": f.in}, func(t *testing.T, a *cockpit.SparqlAnswer) {
 			steps, signers := column(a, "step"), column(a, "signer")
 			if len(a.Rows) != 2 || !steps[o(f.step)] || !steps[o(f.theirStep)] || len(signers) != 2 || signers[""] {
 				t.Errorf("want both steps, each signed by its own trusted key: %v", a.Rows)
 			}
 		}},
-		{"The descriptions and rationales of a step", map[string]string{"STEP": f.step}, func(t *testing.T, a *SparqlAnswer) {
+		{"The descriptions and rationales of a step", map[string]string{"STEP": f.step}, func(t *testing.T, a *cockpit.SparqlAnswer) {
 			got := map[string]int{}
 			for _, r := range a.Rows {
 				got[r["kind"]+": "+r["text"]]++
@@ -216,60 +220,60 @@ func TestSparql_TheExamplesAnswerOverAFixture(t *testing.T) {
 				t.Errorf("want both descriptions and the rationale, from the claim nodes: %v", a.Rows)
 			}
 		}},
-		{"The latest description of a step", map[string]string{"STEP": f.step}, func(t *testing.T, a *SparqlAnswer) {
+		{"The latest description of a step", map[string]string{"STEP": f.step}, func(t *testing.T, a *cockpit.SparqlAnswer) {
 			if len(a.Rows) != 1 || a.Rows[0]["text"] != "dropped rows without a visit date, and duplicates" || a.Rows[0]["by"] == "" {
 				t.Errorf("want the newer description alone, with its signer's name: %v", a.Rows)
 			}
 		}},
-		{"What one signer said in a time window", map[string]string{"KEYID": f.keyid}, func(t *testing.T, a *SparqlAnswer) {
+		{"What one signer said in a time window", map[string]string{"KEYID": f.keyid}, func(t *testing.T, a *cockpit.SparqlAnswer) {
 			claims := column(a, "claim")
 			if !claims[o(f.described)] || !claims[o(f.rationale)] || !claims[o(f.scoped)] {
 				t.Errorf("want our claims: %v", a.Rows)
 			}
 		}},
-		{"The claims in a scope, by its name", nil, func(t *testing.T, a *SparqlAnswer) {
+		{"The claims in a scope, by its name", nil, func(t *testing.T, a *cockpit.SparqlAnswer) {
 			if len(a.Rows) != 1 || a.Rows[0]["claim"] != o(f.scoped) || a.Rows[0]["subject"] != o(f.step) ||
 				a.Rows[0]["predicate"] != "https://kton.dev/v/working-on" || a.Rows[0]["position"] != "1" {
 				t.Errorf("want the one claim chained in the study, first after its seed: %v", a.Rows)
 			}
 		}},
-		{"The claims of one scope, read from its graph", map[string]string{"SCOPE": f.study}, func(t *testing.T, a *SparqlAnswer) {
+		{"The claims of one scope, read from its graph", map[string]string{"SCOPE": f.study}, func(t *testing.T, a *cockpit.SparqlAnswer) {
 			if len(a.Rows) != 1 || a.Rows[0]["claim"] != o(f.scoped) || a.Rows[0]["subject"] != o(f.step) ||
 				a.Rows[0]["predicate"] != "https://kton.dev/v/working-on" {
 				t.Errorf("want the one claim of the study, from its graph: %v", a.Rows)
 			}
 		}},
-		{"The latest claim per subject in a scope", nil, func(t *testing.T, a *SparqlAnswer) {
+		{"The latest claim per subject in a scope", nil, func(t *testing.T, a *cockpit.SparqlAnswer) {
 			if len(a.Rows) != 1 || a.Rows[0]["claim"] != o(f.scoped) || a.Rows[0]["subject"] != o(f.step) ||
 				a.Rows[0]["pred"] != "https://kton.dev/v/working-on" {
 				t.Errorf("want the one claim of the study as its step's latest: %v", a.Rows)
 			}
 		}},
-		{"The descriptions of a step, in the nanopublication graphs", map[string]string{"STEP": f.step}, func(t *testing.T, a *SparqlAnswer) {
+		{"The descriptions of a step, in the nanopublication graphs", map[string]string{"STEP": f.step}, func(t *testing.T, a *cockpit.SparqlAnswer) {
 			texts := column(a, "text")
 			if a.Dataset != "nanopub" || len(a.Rows) != 2 || !texts["dropped rows without a visit date"] ||
 				!texts["dropped rows without a visit date, and duplicates"] {
 				t.Errorf("want both descriptions from the nanopublication graphs: %+v", a)
 			}
 		}},
-		{"Files that two independent signers produced", nil, func(t *testing.T, a *SparqlAnswer) {
+		{"Files that two independent signers produced", nil, func(t *testing.T, a *cockpit.SparqlAnswer) {
 			if len(a.Rows) != 1 || a.Rows[0]["file"] != o(f.out) || a.Rows[0]["path"] != "data/out.csv" {
 				t.Errorf("want out.csv: %v", a.Rows)
 			}
 		}},
-		{"Steps that ran a script, by its path", nil, func(t *testing.T, a *SparqlAnswer) {
+		{"Steps that ran a script, by its path", nil, func(t *testing.T, a *cockpit.SparqlAnswer) {
 			steps := column(a, "step")
 			if len(steps) != 2 || !steps[o(f.step)] || !steps[o(f.theirStep)] {
 				t.Errorf("want both steps: %v", a.Rows)
 			}
 		}},
-		{"Everything a file was derived from", map[string]string{"FILE": f.out}, func(t *testing.T, a *SparqlAnswer) {
+		{"Everything a file was derived from", map[string]string{"FILE": f.out}, func(t *testing.T, a *cockpit.SparqlAnswer) {
 			paths := column(a, "path")
 			if len(column(a, "source")) != 2 || !paths["data/in.csv"] || !paths["data/analyse.py"] {
 				t.Errorf("want in.csv and analyse.py: %v", a.Rows)
 			}
 		}},
-		{"Did a key you trust produce this file?", map[string]string{"FILE": f.out}, func(t *testing.T, a *SparqlAnswer) {
+		{"Did a key you trust produce this file?", map[string]string{"FILE": f.out}, func(t *testing.T, a *cockpit.SparqlAnswer) {
 			if a.Form != "ASK" || a.Boolean == nil || !*a.Boolean {
 				t.Errorf("want true: %+v", a)
 			}
@@ -342,7 +346,7 @@ func TestSparql_TheLatestPerSubjectIsPerTemplate(t *testing.T) {
 	step := publishOne(t, r).FotonID
 	say := func(template string, fields map[string]string) string {
 		t.Helper()
-		res, out, err := Say(ctx, nil, SayRequest{Subject: step, Template: template, Scope: "study", Fields: fields})
+		res, out, err := Say(ctx, nil, cockpit.SayRequest{Subject: step, Template: template, Scope: "study", Fields: fields})
 		if err != nil || res.IsError {
 			t.Fatalf("say %s: %v %s", template, err, errText(res))
 		}

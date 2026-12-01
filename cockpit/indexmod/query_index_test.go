@@ -1,6 +1,6 @@
 //go:build docker
 
-package cockpit
+package indexmod
 
 import (
 	"context"
@@ -11,7 +11,11 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/kton-protocol/kton-cockpit/cockpit"
+
+	"github.com/kton-protocol/kton-cockpit/internal/binaries"
 	"github.com/kton-protocol/kton-cockpit/internal/container"
 	"github.com/kton-protocol/kton-cockpit/internal/index/oxigraph"
 	"github.com/kton-protocol/kton-cockpit/internal/testrepo"
@@ -27,14 +31,14 @@ func TestQuery_TheIndexAnswersAsAContainerForTheQueryDoes(t *testing.T) {
 	r := testrepo.New(t)
 	r.Use(t)
 	pub := publishOne(t, r)
-	if res, _, err := Say(ctx, nil, SayRequest{Subject: pub.FotonID, Template: "working-on",
+	if res, _, err := Say(ctx, nil, cockpit.SayRequest{Subject: pub.FotonID, Template: "working-on",
 		Fields: map[string]string{"step": "checking", "by-session": testrepo.SessionID}}); err != nil || res.IsError {
 		t.Fatalf("say: %v %+v", err, errText(res))
 	}
 	cfg := r.Config(t)
 	cfg.Raw.Query.Image = oxigraphImage
 	cfg.Raw.Index.Kind = "oxigraph"
-	keys, err := trustedKeys(cfg)
+	keys, err := binaries.TrustKeys(cfg, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -51,7 +55,7 @@ func TestQuery_TheIndexAnswersAsAContainerForTheQueryDoes(t *testing.T) {
 		`PREFIX prov: <http://www.w3.org/ns/prov#> SELECT ?g ?a ?k WHERE { GRAPH ?g { ?a prov:wasAttributedTo ?k } }`,
 	} {
 		dir := t.TempDir()
-		if _, err := projectRegistries(ctx, cfg, keys, oxigraph.DatasetNanopub, dir); err != nil {
+		if _, err := projectUnion(ctx, cfg, keys, nil, nil, oxigraph.DatasetNanopub, dir); err != nil {
 			t.Fatal(err)
 		}
 		must(t, os.WriteFile(filepath.Join(dir, "query.rq"), []byte(q), 0o644))
@@ -66,7 +70,7 @@ func TestQuery_TheIndexAnswersAsAContainerForTheQueryDoes(t *testing.T) {
 			t.Fatal(err)
 		}
 		want := rowsOf(t, res)
-		a, err := oxigraph.Query(ctx, d, cfg, keys, q)
+		a, err := oxigraph.Free(ctx, d, cfg, keys, q, oxigraph.DatasetNanopub, time.Minute)
 		if err != nil {
 			t.Fatal(err)
 		}
