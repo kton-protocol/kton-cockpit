@@ -1,5 +1,6 @@
 // Package defaults registers the reference modules of the cockpit: the git (github) and local
-// backends and the pinned-container executor.
+// backends, the pinned-container executor and the packages module (the templates of the installed
+// packages).
 //
 // A binary imports it for its side effect to get the reference modules:
 //
@@ -13,4 +14,5 @@ import (
 	_ "github.com/kton-protocol/kton-cockpit/cockpit/backend/github"
 	_ "github.com/kton-protocol/kton-cockpit/cockpit/backend/local"
 	_ "github.com/kton-protocol/kton-cockpit/cockpit/executor/container"
+	_ "github.com/kton-protocol/kton-cockpit/cockpit/packagesmod"
 )
