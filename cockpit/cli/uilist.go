@@ -51,12 +51,8 @@ type UIPackage struct {
 	Collisions []UICollision `json:"collisions,omitempty"`
 }
 
-// UICollision is one name an allowed package shares with another allowed package.
-type UICollision struct {
-	With string `json:"with"` // the other package, name@label
-	Kind string `json:"kind"` // template or query
-	Name string `json:"name"`
-}
+// UICollision is one name an allowed package shares with another allowed package (packages.CollisionsByPackage).
+type UICollision = packages.PackageCollision
 
 // UIReference is one place a package's compositions name another package (ktonpkg
 // Revision.PackageReferences): where (the composition, then the part ids), what (block, query,
@@ -114,17 +110,9 @@ func uiListing(cfg *config.Config) (UIListing, error) {
 			whyNot[r.Dir] = r.Reason
 		}
 	}
-	collisions := map[string][]UICollision{} // by package id
+	var collisions map[string][]UICollision // by package id
 	if voc, err := packages.Allowed(cfg.RepoRoot, cfg.Raw.Claims.AllowedPackages, cfg.Raw.Claims.AllowedModules); err == nil {
-		for _, c := range voc.Collisions {
-			for _, a := range c.Sources {
-				for _, b := range c.Sources {
-					if a.Package != b.Package {
-						collisions[a.Package] = append(collisions[a.Package], UICollision{With: b.Display(), Kind: c.Kind, Name: c.Name})
-					}
-				}
-			}
-		}
+		collisions = packages.CollisionsByPackage(voc)
 	}
 	for _, e := range entries {
 		p := UIPackage{Dir: e.Dir, Refused: []UIRefusal{}}

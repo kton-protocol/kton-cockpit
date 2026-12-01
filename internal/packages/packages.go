@@ -540,3 +540,31 @@ func (v *Vocabulary) addModules(names []string) error {
 	}
 	return nil
 }
+
+// PackageCollision is one name an allowed package shares with another allowed package: neither is
+// offered under the plain name, each as <package>/<name>.
+type PackageCollision struct {
+	With string `json:"with"` // the other package, name@label
+	Kind string `json:"kind"` // template or query
+	Name string `json:"name"`
+}
+
+// CollisionsByPackage lists, per package id, the names it shares with each other package of voc: what a
+// listing of packages shows beside each one (ui list; kton-review on #293, PRINCIPLES.md 3: the listing
+// only attaches it).
+func CollisionsByPackage(voc *Vocabulary) map[string][]PackageCollision {
+	out := map[string][]PackageCollision{}
+	if voc == nil {
+		return out
+	}
+	for _, c := range voc.Collisions {
+		for _, a := range c.Sources {
+			for _, b := range c.Sources {
+				if a.Package != b.Package {
+					out[a.Package] = append(out[a.Package], PackageCollision{With: b.Display(), Kind: c.Kind, Name: c.Name})
+				}
+			}
+		}
+	}
+	return out
+}
