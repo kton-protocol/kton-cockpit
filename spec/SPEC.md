@@ -212,7 +212,7 @@ which the cockpit MUST NOT read or write.
 - **`trust add`, `trust list` and `trust remove` are a Go API first** — `cockpit.TrustAdd`, `TrustList` and
   `TrustRemove` on `*Cockpit` — with the command line on top: it parses, calls and prints (PRINCIPLES.md,
   principle 3). Tier `self` is refused for both add and remove (`trust.self`), removing a tier that is not
-  configured is `trust.unknown`; `TrustAdd` without `Yes` writes nothing.
+  configured is `trust.unknown`, a tier name the configuration would refuse is `trust.name` before any key is written; `TrustAdd` without `Yes` writes nothing.
 - **Publish never writes `.kton/`**, and a container run sees it masked (§10.2).
 
 > **Checked by:** `TestLayout_TheReservedNamesCoverTheLayout`, `TestPersist_NeverTakesKtonLocal`,
@@ -1571,13 +1571,16 @@ control stream that includes itself MUST be refused, and one included many times
 link a run leaves MUST NOT be followed when its outputs are read or written back, on every platform the
 cockpit builds for (on Windows, which has no `O_NOFOLLOW`, a link found before the open is refused).
 
+The dispatcher is an optional module, package `cockpit/toolshim`; the core package `cockpit` does not import it
+(PRINCIPLES.md, principle 1).
+
 > **Checked by:** `TestOpenFile_RefusesALinkAtTheName`, `TestShim_ACallThatCouldLeaveTheStagingDirectoryIsRefused`,
 > `TestShim_AMissRunsInTheToolsImageAndTheSameCallIsAHit`, `TestShim_ARunThatLeavesALinkIsNotReadOrRecorded`,
 > `TestShim_ASecretOrAFailureIsNotRecorded`, `TestShim_ACallIsKeyedRelativeToItsBase`,
 > `TestShim_AnOutputAboveTheCallsDirectoryIsWritten`, `TestShim_FilesUnderTheStreamsDirectoryNeverComeBack`,
 > `TestShim_ARunThatLeavesTooMuchIsNotRead`, `TestCollect_ARepeatedIncludeIsReadOnce`,
 > `TestCollect_NonmemTakesTheControlStreamAndWhatItReads`.
-> `TestLoopbackOnly`, `TestLoopbackDoors_RefuseOtherPages`.
+> `TestLoopbackOnly`, `TestLoopbackDoors_RefuseOtherPages`, `TestTheCoreGainsNoOptionalModule`.
 
 ## 11 Carried evidence *(optional)*
 
@@ -1870,6 +1873,24 @@ user's repository roots to whoever runs it.
 
 > **Checked by:** `TestOxigraph_ListsItsRegistriesAndWhoReadsThem` (`-tags docker`),
 > `TestServe_ListingsAreTheCommandLinesJSON`.
+
+The index is a cache ([PRINCIPLES.md](PRINCIPLES.md), principle 6), so it MAY forget a registry no view reads any
+more. A registry is evicted when it is not among the registries of the build or configuration that sweeps and
+no repository read it within `evictAfter` (seven days; a read is the note above). A registry with no read
+note, one read before notes were kept, is first marked `urn:kton:unreadSince` and kept; it is evicted once
+that mark is older than `evictAfter` and no read note has appeared, so an absent note never means "evict
+now". Eviction removes the record graphs and attribution graphs no other registry holds, the registry's own
+triples in `urn:kton:index` and the chain links of claims no other registry holds, and takes the key mark
+off every view that listed it, so such a view is built whole and the registry read from 0 at its next
+query. It MUST NOT touch `urn:kton:observed:*`, loaded graphs (§12.6), the views, or a graph another
+registry still holds. A build sweeps after it finishes, at most once an hour per index directory and never
+on a warm query, and never while another build runs. The same sweep drops a view (the graphs of one set of
+registries, trusted keys and templates, with its mark and kept file) that no repository read within `evictAfter`,
+by the read notes kept per view, with the same first-sight mark for a view without a note; it never drops
+the view of the build that sweeps (for `index sweep`, the view the current configuration and trusted keys name) or one that
+is being built. `cockpit index sweep [--older <duration>]` sweeps now and prints what it evicted.
+
+> **Checked by:** `TestEvict_*` in `internal/index/oxigraph` (`-tags docker`).
 
 A build of a view SHOULD say so while it runs: `index status --json` lists this repository's builds
 (`building`: slot, since, phase), and a build whose process ended is not listed, so a frontend waiting on

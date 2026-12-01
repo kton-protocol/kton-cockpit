@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/kton-protocol/kton-cockpit/cockpit"
+	"github.com/kton-protocol/kton-cockpit/cockpit/toolshim"
 	"github.com/kton-protocol/kton-cockpit/internal/httpguard"
 	"github.com/kton-protocol/kton-cockpit/internal/keyload"
 )
@@ -47,7 +48,7 @@ func runShim(ctx context.Context, args []string) error {
 	}
 	defer c.Close()
 	fmt.Fprintf(os.Stderr, "cockpit: tool shims answered at %s\n", ln.Addr())
-	h := c.CallHandler()
+	h := toolshim.New(c).Handler()
 	if args[1] == "--listen" {
 		// A browser on this machine reaches a TCP loopback port too: no rebinding Host, no other page's
 		// Origin (kton-review on #236). A unix socket no page reaches.

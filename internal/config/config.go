@@ -1063,6 +1063,10 @@ func validateTrustTiers(raw *Raw) error {
 
 var tierName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]*$`)
 
+// IsTierName says whether name may name a trust tier: the rule a configuration's trust.tiers is loaded
+// with, for a caller that is about to write a tier's folder before the configuration names it.
+func IsTierName(name string) bool { return tierName.MatchString(name) }
+
 // checkTrustTierContents refuses a tier folder holding a private key, by its extension or by its
 // contents. A public and a private ed25519 key are the same shape on disk, 64 hex characters, and
 // keys.json for viewers is built from the tier folders, so a private key there would be served to
