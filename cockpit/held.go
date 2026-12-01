@@ -16,7 +16,7 @@ func Open(ctx context.Context, s Start) (*Cockpit, error) {
 	c := &Cockpit{start: s, held: true}
 	cfg, err := config.Load(ctx, c.dir())
 	if err != nil {
-		return nil, refuse("binding", "SPEC §5", "%v", err)
+		return nil, Refuse("binding", "SPEC §5", "%v", err)
 	}
 	c.root = cfg.RepoRoot
 	return c, nil

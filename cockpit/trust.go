@@ -131,15 +131,15 @@ type TrustAddResult struct {
 func (c *Cockpit) TrustAdd(ctx context.Context, req TrustAddRequest) (*TrustAddResult, error) {
 	tier, src := req.Tier, req.Source
 	if tier == "" || src == "" {
-		return nil, refuse("argument", "", "trust add needs a tier and a source")
+		return nil, Refuse("argument", "", "trust add needs a tier and a source")
 	}
 	if tier == "self" {
-		return nil, refuse("trust.self", "SPEC §5.2", "tier self is this repository's own keys (keygen puts them there); name the peer's tier for what it is")
+		return nil, Refuse("trust.self", "SPEC §5.2", "tier self is this repository's own keys (keygen puts them there); name the peer's tier for what it is")
 	}
 	// The keys are written before the configuration names the tier, so the configuration's rule for a
 	// tier name applies first: a name with a separator or a dot-dot would write outside .kton/keys.
 	if !config.IsTierName(tier) {
-		return nil, refuse("trust.name", "SPEC §5.2", "%q is not a tier name (letters, digits, '_', '-'); a tier is the folder .kton/keys/<tier>/", tier)
+		return nil, Refuse("trust.name", "SPEC §5.2", "%q is not a tier name (letters, digits, '_', '-'); a tier is the folder .kton/keys/<tier>/", tier)
 	}
 	cfg, err := config.Load(ctx, c.dir())
 	if err != nil {
@@ -238,10 +238,10 @@ func (c *Cockpit) TrustRemove(ctx context.Context, tier string) (*TrustRemoveRes
 		return nil, err
 	}
 	if !slices.Contains(cfg.Raw.Trust.Tiers, tier) {
-		return nil, refuse("trust.unknown", "", "no tier %q", tier)
+		return nil, Refuse("trust.unknown", "", "no tier %q", tier)
 	}
 	if tier == "self" {
-		return nil, refuse("trust.self", "SPEC §5.2", "tier self holds this repository's own keys; without it its own records do not verify here")
+		return nil, Refuse("trust.self", "SPEC §5.2", "tier self holds this repository's own keys; without it its own records do not verify here")
 	}
 	tiers := slices.DeleteFunc(slices.Clone(cfg.Raw.Trust.Tiers), func(t string) bool { return t == tier })
 	if err := config.EditFile(config.ConfigPath(cfg.RepoRoot), config.Set([]string{"trust", "tiers"}, tiers)); err != nil {

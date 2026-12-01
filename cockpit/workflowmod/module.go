@@ -1,9 +1,6 @@
-// Package workflowmod is the packages module: the workflows of installed packages (propose, extract, list,
-// show, run, trace), rays read out of verified runs, and the jobs journal of the runs it starts. The core
-// never imports it (PRINCIPLES.md principle 1); a binary that wants it imports this package, which
-// cockpit/defaults does, and its init registers it with the core. Without it, ask {query: ray},
-// publish {kind: ray}, `cockpit workflow` and serve's workflow/run, run/list and run/status refuse
-// module.absent, and a cockpit still reads and writes plankton and nekton.
+// Package workflowmod is the packages module: workflows, rays and the jobs journal of the runs it starts.
+// The core never imports it (PRINCIPLES.md principle 1); cockpit/defaults does, and without it what needs it
+// refuses module.absent (SPEC §9.7).
 package workflowmod
 
 import (
@@ -15,21 +12,13 @@ import (
 	_ "github.com/kton-protocol/kton-cockpit/cockpit/packagesmod"
 )
 
-var ( // what the core gives a module
-	refuse     = cockpit.Refuse
-	persist    = cockpit.Persist
-	storeCode  = cockpit.StoreCode
-	unlockKeys = cockpit.UnlockKeys
-)
-
-// pkgs is the module as the core's port.
 type pkgs struct{}
 
 func init() {
 	cockpit.RegisterPackages(pkgs{})
 	module.Register(module.Module{
 		Name:     "packages",
-		Commands: []module.Command{{Name: "workflow", Usage: "propose|extract|list|show|run|runs|status|trace …   workflows from runs that happened, and runs from installed workflows", Run: runWorkflow}},
+		Commands: []module.Command{{Name: "workflow", Usage: "propose|extract|list|show|run|runs|status|trace …   workflows from runs, and runs from installed workflows", Run: runWorkflow}},
 		OneShot:  true,
 		Methods:  methods(),
 		Events:   runEvents,

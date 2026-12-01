@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"sync"
 
-	"github.com/kton-protocol/kton-cockpit/cockpit/backend"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
 )
 
@@ -34,7 +33,7 @@ type ViewChanges struct {
 	All             bool
 }
 
-// port is where one module makes itself known to the core, from its init; a second one panics.
+// port is where a module registers itself from init; a second one panics.
 type port[T any] struct {
 	mu     sync.Mutex
 	v      T
@@ -78,20 +77,12 @@ func ModuleAbsent(module, what string) error {
 	return &Refusal{Code: "module.absent", Clause: d[1], Reason: fmt.Sprintf("%s needs the %s module, which this binary does not link: import github.com/kton-protocol/kton-cockpit/cockpit/defaults (or cockpit/%s) in the binary that embeds the cockpit", what, module, d[0])}
 }
 
-// What the core gives a module: the configuration of the repository c serves, the refusal every module
-// uses, the backend's persist, the store's refusal code, and whether a filter narrows anything.
+// Config is the configuration of the repository c serves, for a module. A module also gets Refuse, Persist,
+// StoreCode, UnlockKeys, PersistStrict and (*AskFilter).Active.
 func (c *Cockpit) Config(ctx context.Context) (*config.Config, error) {
 	cfg, err := config.Load(ctx, c.dir())
 	if err != nil {
-		return nil, refuse("binding", "SPEC §5", "%v", err)
+		return nil, Refuse("binding", "SPEC §5", "%v", err)
 	}
 	return cfg, nil
 }
-
-func Persist(ctx context.Context, cfg *config.Config, paths []string, message string) (backend.Revision, error) {
-	return persist(ctx, cfg, paths, message)
-}
-
-func StoreCode(err error) string { return storeCode(err) }
-
-func (f *AskFilter) Active() bool { return f.active() }

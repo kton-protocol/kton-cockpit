@@ -16,8 +16,8 @@ import (
 func TestRefuse_AMissingModuleIsModuleAbsent(t *testing.T) {
 	absent := &binaries.ModuleAbsentError{Module: "packages"}
 	for name, err := range map[string]error{
-		"as say refuses it": refuse("vocabulary", "SPEC §8.1", "%v", absent),
-		"wrapped":           refuse("kernel", "", "reading the templates: %v", fmt.Errorf("set: %w", absent)),
+		"as say refuses it": Refuse("vocabulary", "SPEC §8.1", "%v", absent),
+		"wrapped":           Refuse("kernel", "", "reading the templates: %v", fmt.Errorf("set: %w", absent)),
 	} {
 		var r *Refusal
 		if !errors.As(err, &r) || r.Code != "module.absent" || r.Clause != "SPEC §8.1" {

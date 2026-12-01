@@ -232,7 +232,7 @@ func (c *Cockpit) CheckEventsCursor(ctx context.Context, since string) error {
 	_, err = askFeed(ctx, cfg, AskRequest{Query: "feed", Cursor: since, Limit: 1})
 	var ref *Refusal
 	if errors.As(err, &ref) && ref.Code == "argument" {
-		return refuse("events.cursor", "SPEC §12.5", "since is not a cursor this cockpit's events handed out")
+		return Refuse("events.cursor", "SPEC §12.5", "since is not a cursor this cockpit's events handed out")
 	}
 	return err
 }

@@ -8,7 +8,6 @@ import (
 	"github.com/kton-protocol/kton-cockpit/internal/cliargs"
 )
 
-// runInstall is `cockpit install <package-dir> [--allow] [--json]`.
 func runInstall(ctx context.Context, args []string) error {
 	a, err := cliargs.Parse(args, "--allow")
 	if err != nil || len(a.Pos) != 1 {

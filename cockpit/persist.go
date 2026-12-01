@@ -17,7 +17,7 @@ import (
 // Nothing under .kton/local/ is ever persisted, by any backend: it is this checkout's own (identity,
 // tool-shim streams that may hold licensed outputs, the jobs journal), and the refusal does not rest
 // on .gitignore (ADR-016, kton-review L1). Nor is .kton/ as a whole, which would include it.
-func persist(ctx context.Context, cfg *config.Config, paths []string, message string) (backend.Revision, error) {
+func Persist(ctx context.Context, cfg *config.Config, paths []string, message string) (backend.Revision, error) {
 	for _, p := range paths {
 		if err := shareable(p); err != nil {
 			return backend.Revision{}, err
@@ -56,8 +56,8 @@ func locators(cfg *config.Config, rev backend.Revision, paths []string) []string
 // persistStrict is persist for the writes that have always treated a rejected push as a failure:
 // a claim or a scope that did not reach the shared place is reported, as it was before backends.
 // Only publish carries on, because it has a record and possibly a container run to keep.
-func persistStrict(ctx context.Context, cfg *config.Config, paths []string, message string) (backend.Revision, error) {
-	rev, err := persist(ctx, cfg, paths, message)
+func PersistStrict(ctx context.Context, cfg *config.Config, paths []string, message string) (backend.Revision, error) {
+	rev, err := Persist(ctx, cfg, paths, message)
 	if err == nil && rev.Rejected {
 		short := rev.ID
 		if len(short) > 8 {
@@ -66,10 +66,4 @@ func persistStrict(ctx context.Context, cfg *config.Config, paths []string, mess
 		return rev, fmt.Errorf("committed as %s, but the push was rejected: %s", short, rev.Reason)
 	}
 	return rev, err
-}
-
-// PersistStrict is for the operator commands (cmd/cockpit scope): the same durability rule the verbs
-// apply to claims, through the same backend.
-func PersistStrict(ctx context.Context, cfg *config.Config, paths []string, message string) (backend.Revision, error) {
-	return persistStrict(ctx, cfg, paths, message)
 }

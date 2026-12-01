@@ -14,9 +14,7 @@ type runID struct {
 	ID string `json:"id"`
 }
 
-// What serve answers for the module (SPEC §12.5): workflow/run answers the run's id at once and runs it in
-// the background, for as long as the connection lasts; run/list and run/status read the checkout's jobs
-// journal.
+// serve's workflow/run, run/list and run/status (SPEC §12.5).
 func methods() map[string]module.Method {
 	at := func(dir string) *cockpit.Cockpit { return cockpit.New(cockpit.Start{Dir: dir}) }
 	return map[string]module.Method{

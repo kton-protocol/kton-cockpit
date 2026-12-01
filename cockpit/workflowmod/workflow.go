@@ -87,7 +87,7 @@ func WorkflowExtract(ctx context.Context, c *cockpit.Cockpit, in WorkflowExtract
 		return nil, err
 	}
 	if in.Choice.Name == "" {
-		return nil, refuse("argument", "", "a workflow needs a name")
+		return nil, cockpit.Refuse("argument", "", "a workflow needs a name")
 	}
 	label := in.Label
 	if label == "" {
@@ -96,11 +96,11 @@ func WorkflowExtract(ctx context.Context, c *cockpit.Cockpit, in WorkflowExtract
 	rel := path.Join(packages.Dir, in.Choice.Name)
 	abs := filepath.Join(cfg.RepoRoot, filepath.FromSlash(rel))
 	if _, err := os.Stat(abs); err == nil {
-		return nil, refuse("workflow.exists", "", "%s already exists — a package is written new; a further revision is a separate step", rel)
+		return nil, cockpit.Refuse("workflow.exists", "", "%s already exists — a package is written new; a further revision is a separate step", rel)
 	}
 
 	r := binaries.New(cfg)
-	if err := unlockKeys(r, cfg.NektonKey); err != nil {
+	if err := cockpit.UnlockKeys(r, cfg.NektonKey); err != nil {
 		return nil, err
 	}
 	execs, where, _, err := rayExecutions(ctx, cfg, r, in.Refs, &cockpit.AskFilter{}, in.Cut)
@@ -109,7 +109,7 @@ func WorkflowExtract(ctx context.Context, c *cockpit.Cockpit, in WorkflowExtract
 	}
 	prop, err := ktonpkg.Propose(execs)
 	if err != nil {
-		return nil, refuse("ray.propose", "SPEC §9.7", "%v", err)
+		return nil, cockpit.Refuse("ray.propose", "SPEC §9.7", "%v", err)
 	}
 	// The reference may be named by a run of the proposal, or — what a person knows — by one of
 	// the results given: the run that ended in it.
@@ -131,7 +131,7 @@ func WorkflowExtract(ctx context.Context, c *cockpit.Cockpit, in WorkflowExtract
 		}
 	}
 	if run == "" {
-		return nil, refuse("ray.choice", "SPEC §7.6",
+		return nil, cockpit.Refuse("ray.choice", "SPEC §7.6",
 			"the reference %q is neither a run of the proposal nor one of the results given", in.Choice.Reference)
 	}
 	in.Choice.Reference = run
@@ -139,7 +139,7 @@ func WorkflowExtract(ctx context.Context, c *cockpit.Cockpit, in WorkflowExtract
 		return nil, err
 	}
 	if err := resolvePicks(prop, in.Picks, &in.Choice); err != nil {
-		return nil, refuse("ray.choice", "SPEC §7.6", "%v", err)
+		return nil, cockpit.Refuse("ray.choice", "SPEC §7.6", "%v", err)
 	}
 	fetch := func(hash string) ([]byte, error) {
 		p, ok := where[hash]
@@ -150,29 +150,29 @@ func WorkflowExtract(ctx context.Context, c *cockpit.Cockpit, in WorkflowExtract
 	}
 	tmp, err := os.MkdirTemp("", "workflow-extract-")
 	if err != nil {
-		return nil, refuse("io", "", "%v", err)
+		return nil, cockpit.Refuse("io", "", "%v", err)
 	}
 	defer os.RemoveAll(tmp)
 	b, err := ktonpkg.Extract(prop, execs, in.Choice, fetch, filepath.Join(tmp, "bundle"))
 	if err != nil {
-		return nil, refuse("ray.choice", "SPEC §7.6", "%v", err)
+		return nil, cockpit.Refuse("ray.choice", "SPEC §7.6", "%v", err)
 	}
 
 	key, err := keyload.Load(cfg.NektonKey)
 	if err != nil {
-		return nil, refuse("identity", "", "%v", err)
+		return nil, cockpit.Refuse("identity", "", "%v", err)
 	}
 	pkg, rev, err := scope.FromBundle(b, abs, label, key, scope.Options{OnlyMeasured: true})
 	if err != nil {
 		_ = os.RemoveAll(abs)
-		return nil, refuse("workflow.package", "", "%v", err)
+		return nil, cockpit.Refuse("workflow.package", "", "%v", err)
 	}
 
 	// The reference run, step by step, as reference runs of the package: its executions ARE the
 	// evidence of what the workflow produces on its test data.
 	reg, err := pregistry.Open(cfg.PlanktonDir)
 	if err != nil {
-		return nil, refuse("kernel", "", "%v", err)
+		return nil, cockpit.Refuse("kernel", "", "%v", err)
 	}
 	pubHex, err := os.ReadFile(strings.TrimSuffix(cfg.PlanktonKey, ".key") + ".pub")
 	var pub ed25519.PublicKey
@@ -180,7 +180,7 @@ func WorkflowExtract(ctx context.Context, c *cockpit.Cockpit, in WorkflowExtract
 		pub, err = core.ParsePublicKeyHex(strings.TrimSpace(string(pubHex)))
 	}
 	if err != nil {
-		return nil, refuse("identity", "", "%v", err)
+		return nil, cockpit.Refuse("identity", "", "%v", err)
 	}
 	out := &WorkflowExtractResult{Dir: rel, Package: pkg.ID, Revision: rev.ID}
 	for _, st := range prop.Steps {
@@ -190,34 +190,34 @@ func WorkflowExtract(ctx context.Context, c *cockpit.Cockpit, in WorkflowExtract
 		}
 		env, ok := reg.Envelope(id)
 		if !ok {
-			return nil, refuse("kernel", "", "the execution %s of step %s is not in this registry", id, st.ID)
+			return nil, cockpit.Refuse("kernel", "", "the execution %s of step %s is not in this registry", id, st.ID)
 		}
 		f, _ := reg.Foton(id)
 		bytesOf := map[string][]byte{}
 		for _, o := range f.Outputs {
 			body, err := cockpit.ReadRecorded(cfg.RepoRoot, o.Path, o.Hash)
 			if err != nil {
-				return nil, refuse("io", "", "the output %s of step %s: %v", o.Path, st.ID, err)
+				return nil, cockpit.Refuse("io", "", "the output %s of step %s: %v", o.Path, st.ID, err)
 			}
 			bytesOf[o.Path] = body
 		}
 		if _, err := rev.AddRun(env, pub, scope.RunReference, map[string]any{"step": st.ID}, bytesOf); err != nil {
 			_ = os.RemoveAll(abs)
-			return nil, refuse("workflow.package", "", "step %s: %v", st.ID, err)
+			return nil, cockpit.Refuse("workflow.package", "", "step %s: %v", st.ID, err)
 		}
 		out.References = append(out.References, id)
 	}
 	if out.Ray, err = rev.RayID(); err != nil {
-		return nil, refuse("workflow.package", "", "%v", err)
+		return nil, cockpit.Refuse("workflow.package", "", "%v", err)
 	}
 	if out.Seal, err = rev.Seal(); err != nil {
-		return nil, refuse("workflow.package", "", "%v", err)
+		return nil, cockpit.Refuse("workflow.package", "", "%v", err)
 	}
 	if _, err := rev.WriteView(); err != nil {
-		return nil, refuse("workflow.package", "", "%v", err)
+		return nil, cockpit.Refuse("workflow.package", "", "%v", err)
 	}
 	if probs := pkg.Verify(); len(probs) > 0 {
-		return nil, refuse("workflow.package", "", "the package fails its own check: %s", probs[0])
+		return nil, cockpit.Refuse("workflow.package", "", "the package fails its own check: %s", probs[0])
 	}
 	for _, h := range in.Choice.Holes {
 		out.Holes = append(out.Holes, h.Name)
@@ -225,12 +225,12 @@ func WorkflowExtract(ctx context.Context, c *cockpit.Cockpit, in WorkflowExtract
 	for _, p := range in.Choice.Params {
 		out.Params = append(out.Params, p.Name)
 	}
-	revn, err := persist(ctx, cfg, []string{rel}, "workflow: "+in.Choice.Name)
+	revn, err := cockpit.Persist(ctx, cfg, []string{rel}, "workflow: "+in.Choice.Name)
 	if err != nil {
 		// Nothing is committed yet (the package's own seal is inside the folder): the folder goes, so
 		// the same extract can be tried again (kton-review R1 on #158).
 		_ = os.RemoveAll(abs)
-		return nil, refuse(storeCode(err), "", "committing the package failed, and it was not kept: %v", err)
+		return nil, cockpit.Refuse(cockpit.StoreCode(err), "", "committing the package failed, and it was not kept: %v", err)
 	}
 	out.Persisted = revn.ID
 	return out, nil
@@ -394,7 +394,7 @@ func WorkflowRun(ctx context.Context, c *cockpit.Cockpit, in WorkflowRunRequest)
 	if in.Check {
 		signing = append(signing, cfg.NektonKey)
 	}
-	if err := unlockKeys(binaries.New(cfg), signing...); err != nil {
+	if err := cockpit.UnlockKeys(binaries.New(cfg), signing...); err != nil {
 		return nil, err
 	}
 	inst, b, err := installedWorkflow(cfg, in.Name)
@@ -402,12 +402,12 @@ func WorkflowRun(ctx context.Context, c *cockpit.Cockpit, in WorkflowRunRequest)
 		return nil, err
 	}
 	if in.Check && len(in.Bindings) > 0 {
-		return nil, refuse("argument", "", "check runs the workflow on its own test data; bindings would make it a different run")
+		return nil, cockpit.Refuse("argument", "", "check runs the workflow on its own test data; bindings would make it a different run")
 	}
 	refs := map[string]string{}
 	if in.Check {
 		if refs, err = referenceRuns(inst.Revision); err != nil {
-			return nil, refuse("workflow.package", "", "%v", err)
+			return nil, cockpit.Refuse("workflow.package", "", "%v", err)
 		}
 	}
 	work := in.Dir
@@ -439,10 +439,10 @@ func WorkflowRun(ctx context.Context, c *cockpit.Cockpit, in WorkflowRunRequest)
 	plan, err := b.Plan(work, bindings, ktonpkg.PlanOptions{NoDefaults: !in.Check})
 	if err != nil {
 		if m, ok := err.(*ktonpkg.MissingError); ok {
-			return nil, refuse("workflow.unbound", "", "required holes not bound: %s — bind them with --bind NAME=VALUE, "+
+			return nil, cockpit.Refuse("workflow.unbound", "", "required holes not bound: %s — bind them with --bind NAME=VALUE, "+
 				"or run --check to run on the package's test data", strings.Join(m.Holes, ", "))
 		}
-		return nil, refuse("workflow.plan", "", "%v", err)
+		return nil, cockpit.Refuse("workflow.plan", "", "%v", err)
 	}
 	out := &WorkflowRunResult{Name: inst.Package.Name, Dir: work, Bindings: plan.Bindings,
 		InReferenceDir: in.Check && in.Dir == "" && work == referenceDir(cfg, refs)}
@@ -450,7 +450,7 @@ func WorkflowRun(ctx context.Context, c *cockpit.Cockpit, in WorkflowRunRequest)
 	// image its configuration pins, so a different one is refused rather than substituted.
 	for _, st := range plan.Steps {
 		if st.Image != "" && "oci://"+strings.TrimPrefix(st.Image, "oci://") != cfg.Raw.Execution.Image {
-			return nil, refuse("workflow.image", "SPEC §7.5", "step %s runs in %s, and this repository runs steps in %q — "+
+			return nil, cockpit.Refuse("workflow.image", "SPEC §7.5", "step %s runs in %s, and this repository runs steps in %q — "+
 				"set execution.image to that image to run it", st.ID, st.Image, cfg.Raw.Execution.Image)
 		}
 	}
@@ -462,7 +462,7 @@ func WorkflowRun(ctx context.Context, c *cockpit.Cockpit, in WorkflowRunRequest)
 	journal := jobs.Dir(cfg.LocalDir)
 	ray := &jobs.Ray{Package: inst.Package.Name, Revision: inst.Revision.Label}
 	if err := jobs.Append(journal, JobsWriter, jobs.Line{ID: out.RunID, Kind: jobs.KindWorkflow, Ray: ray, Origin: in.Origin, State: jobs.Running}); err != nil {
-		return nil, refuse("io", "", "the jobs journal: %v", err)
+		return nil, cockpit.Refuse("io", "", "the jobs journal: %v", err)
 	}
 	defer func() {
 		end := jobs.Line{ID: out.RunID, Kind: jobs.KindWorkflow, State: jobs.Succeeded}
@@ -480,11 +480,11 @@ func WorkflowRun(ctx context.Context, c *cockpit.Cockpit, in WorkflowRunRequest)
 	for _, st := range plan.Steps {
 		// Here and not before the loop: a folder handed over from an earlier step exists only now.
 		if err := expandDirSlots(cfg.RepoRoot, b.Ray.Step(st.ID), &st, plan.Bindings); err != nil {
-			return nil, refuse("io", "", "step %s: %v", st.ID, err)
+			return nil, cockpit.Refuse("io", "", "step %s: %v", st.ID, err)
 		}
 		for _, sg := range st.Stage {
 			if err := copyRepoFile(cfg.RepoRoot, sg.From, sg.To); err != nil {
-				return nil, refuse("io", "", "step %s: %v", st.ID, err)
+				return nil, cockpit.Refuse("io", "", "step %s: %v", st.ID, err)
 			}
 		}
 		pub, err := c.Publish(ctx, cockpit.PublishRequest{Cmd: st.Cmd, Inputs: st.Inputs, Outputs: st.Outputs})
@@ -626,30 +626,30 @@ func referenceRuns(rev *scope.Revision) (map[string]string, error) {
 // with paths relative to the repository so a plan's staging reads from inside it.
 func installedWorkflow(cfg *config.Config, name string) (*packages.Installed, *ktonpkg.Bundle, error) {
 	if name == "" {
-		return nil, nil, refuse("argument", "", "which workflow? `cockpit workflow list` shows the installed ones")
+		return nil, nil, cockpit.Refuse("argument", "", "which workflow? `cockpit workflow list` shows the installed ones")
 	}
 	in, err := packages.Find(cfg.RepoRoot, name)
 	if err != nil {
-		return nil, nil, refuse("workflow.unknown", "", "%v", err)
+		return nil, nil, cockpit.Refuse("workflow.unknown", "", "%v", err)
 	}
 	// A verticle may carry a ray too (ktonpkg v0.3.0): its steps are the verticle's work, run the
 	// same way. Whether it has one is checked below.
 	if prof, _ := in.Revision.Profile(); prof != scope.ProfileWorkflow && prof != scope.ProfileVerticle {
-		return nil, nil, refuse("workflow.unknown", "", "%s is a %s package, not a workflow", name, prof)
+		return nil, nil, cockpit.Refuse("workflow.unknown", "", "%s is a %s package, not a workflow", name, prof)
 	}
 	view := path.Join(in.Dir, scope.FilesDir, in.Revision.Label)
 	if _, err := os.Stat(filepath.Join(cfg.RepoRoot, filepath.FromSlash(view), "kton")); err != nil {
 		if _, err := in.Revision.WriteView(); err != nil {
-			return nil, nil, refuse("workflow.package", "", "%v", err)
+			return nil, nil, cockpit.Refuse("workflow.package", "", "%v", err)
 		}
 	}
 	b, err := ktonpkg.Open(filepath.Join(cfg.RepoRoot, filepath.FromSlash(view)))
 	if err != nil {
-		return nil, nil, refuse("workflow.package", "", "%v", err)
+		return nil, nil, cockpit.Refuse("workflow.package", "", "%v", err)
 	}
 	b.Dir = view
 	if b.Ray == nil {
-		return nil, nil, refuse("workflow.package", "", "%s carries no ray", name)
+		return nil, nil, cockpit.Refuse("workflow.package", "", "%s carries no ray", name)
 	}
 	return in, b, nil
 }
@@ -708,7 +708,7 @@ func WorkflowTrace(ctx context.Context, c *cockpit.Cockpit, ref string) (*Workfl
 	if !strings.HasPrefix(ref, "sha256:") {
 		h, _, herr := cockpit.HashLocalFile(ctx, cfg, r, ref)
 		if herr != nil || h == "" {
-			return nil, refuse("argument", "", "%s is neither a hash nor a file in this repo", ref)
+			return nil, cockpit.Refuse("argument", "", "%s is neither a hash nor a file in this repo", ref)
 		}
 		hash = h
 	}
@@ -735,7 +735,7 @@ func WorkflowTrace(ctx context.Context, c *cockpit.Cockpit, ref string) (*Workfl
 	for _, id := range lin.Included {
 		rec, err := r.FotonByID(ctx, id)
 		if err != nil {
-			return nil, refuse("kernel", "", "%v", err)
+			return nil, cockpit.Refuse("kernel", "", "%v", err)
 		}
 		ts := TraceStep{Cmd: rec.Cmd, FotonID: id, Tiers: []string{tier[id]}, Reference: refOf[id]}
 		if all, err := verify.Tiers(ctx, r, cfg, id, verify.Foton); err == nil && len(all) > 0 {
@@ -886,10 +886,10 @@ func picksMatchProposal(prop *ktonpkg.Proposal, picks []Pick, given string) erro
 	// proposal's, and pasting it would bind the wrong candidate again (kton-review on #289).
 	switch {
 	case given == "":
-		return refuse("proposal.unpinned", "SPEC §9.7",
+		return cockpit.Refuse("proposal.unpinned", "SPEC §9.7",
 			"numbered picks need the proposal they were read from: give the --proposal fingerprint propose printed for that list (propose again, with the same --cut, if you do not have it)")
 	case given != proposalFingerprint(prop):
-		return refuse("proposal.changed", "SPEC §9.7",
+		return cockpit.Refuse("proposal.changed", "SPEC §9.7",
 			"the candidates and their numbers are not the ones of proposal %s (another --cut, or the records moved): propose again, with the --cut you mean, and pick from that list", given)
 	}
 	return nil

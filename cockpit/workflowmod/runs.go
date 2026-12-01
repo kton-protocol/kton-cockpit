@@ -20,11 +20,11 @@ func checkOrigin(o json.RawMessage) error {
 		return nil
 	}
 	if len(o) > maxOrigin {
-		return refuse("argument", "SPEC §12.5", "origin is %d bytes; at most %d", len(o), maxOrigin)
+		return cockpit.Refuse("argument", "SPEC §12.5", "origin is %d bytes; at most %d", len(o), maxOrigin)
 	}
 	var m map[string]any
 	if json.Unmarshal(o, &m) != nil {
-		return refuse("argument", "SPEC §12.5", "origin is one JSON object")
+		return cockpit.Refuse("argument", "SPEC §12.5", "origin is one JSON object")
 	}
 	return nil
 }
@@ -48,7 +48,7 @@ func ListRuns(ctx context.Context, c *cockpit.Cockpit, in RunListRequest) (*RunL
 		return nil, err
 	}
 	if err := jobs.CheckActFilter(in.Origin); err != nil {
-		return nil, refuse("argument", "SPEC §12.5", "%v", err)
+		return nil, cockpit.Refuse("argument", "SPEC §12.5", "%v", err)
 	}
 	limit := in.Limit
 	if limit <= 0 {
@@ -56,7 +56,7 @@ func ListRuns(ctx context.Context, c *cockpit.Cockpit, in RunListRequest) (*RunL
 	}
 	all, err := jobs.Runs(jobs.Dir(cfg.LocalDir))
 	if err != nil {
-		return nil, refuse("io", "", "the jobs journal: %v", err)
+		return nil, cockpit.Refuse("io", "", "the jobs journal: %v", err)
 	}
 	out := &RunList{Runs: []jobs.Run{}}
 	for _, r := range all {
@@ -78,14 +78,14 @@ func RunStatus(ctx context.Context, c *cockpit.Cockpit, id string) (*jobs.Run, e
 	}
 	all, err := jobs.Runs(jobs.Dir(cfg.LocalDir))
 	if err != nil {
-		return nil, refuse("io", "", "the jobs journal: %v", err)
+		return nil, cockpit.Refuse("io", "", "the jobs journal: %v", err)
 	}
 	for _, r := range all {
 		if r.ID == id {
 			return &r, nil
 		}
 	}
-	return nil, refuse("run.unknown", "SPEC §12.5", "no run %q in this checkout's jobs journal", id)
+	return nil, cockpit.Refuse("run.unknown", "SPEC §12.5", "no run %q in this checkout's jobs journal", id)
 }
 
 // QueueRun records a run as queued before it starts, so its id is answered at once and run/status
@@ -100,7 +100,7 @@ func QueueRun(ctx context.Context, c *cockpit.Cockpit, in WorkflowRunRequest) (s
 	}
 	id := jobs.NewID()
 	if err := jobs.Append(jobs.Dir(cfg.LocalDir), JobsWriter, jobs.Line{ID: id, Kind: jobs.KindWorkflow, Origin: in.Origin, State: jobs.Queued}); err != nil {
-		return "", refuse("io", "", "the jobs journal: %v", err)
+		return "", cockpit.Refuse("io", "", "the jobs journal: %v", err)
 	}
 	return id, nil
 }

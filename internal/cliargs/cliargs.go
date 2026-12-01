@@ -1,4 +1,4 @@
-// Package cliargs is what the command line's commands share to read their arguments and print an answer.
+// Package cliargs reads the arguments of a command and prints its answer: --name value pairs, bare flags.
 package cliargs
 
 import (
@@ -14,8 +14,7 @@ type Args struct {
 	Flags map[string]bool
 }
 
-// Parse splits positional arguments from --name value pairs and bare --flags. boolFlags names
-// the flags that take no value.
+// Parse splits positional arguments from --name value pairs; boolFlags (and --json) take no value.
 func Parse(args []string, boolFlags ...string) (Args, error) {
 	a := Args{Multi: map[string][]string{}, Flags: map[string]bool{}}
 	isBool := map[string]bool{"--json": true}
@@ -23,16 +22,14 @@ func Parse(args []string, boolFlags ...string) (Args, error) {
 		isBool[b] = true
 	}
 	for i := 0; i < len(args); i++ {
-		x := args[i]
-		switch {
+		switch x := args[i]; {
 		case isBool[x]:
 			a.Flags[x] = true
 		case strings.HasPrefix(x, "--"):
-			if i+1 >= len(args) {
+			if i++; i >= len(args) {
 				return a, fmt.Errorf("%s needs a value", x)
 			}
-			a.Multi[x] = append(a.Multi[x], args[i+1])
-			i++
+			a.Multi[x] = append(a.Multi[x], args[i])
 		default:
 			a.Pos = append(a.Pos, x)
 		}
@@ -41,10 +38,11 @@ func Parse(args []string, boolFlags ...string) (Args, error) {
 }
 
 func (a Args) One(name string) string {
-	if v := a.Multi[name]; len(v) > 0 {
-		return v[len(v)-1]
+	v := a.Multi[name]
+	if len(v) == 0 {
+		return ""
 	}
-	return ""
+	return v[len(v)-1]
 }
 
 func EmitJSON(v any) error {
@@ -56,8 +54,5 @@ func EmitJSON(v any) error {
 
 func Short(id string) string {
 	id = strings.TrimPrefix(id, "sha256:")
-	if len(id) > 12 {
-		return id[:12]
-	}
-	return id
+	return id[:min(12, len(id))]
 }

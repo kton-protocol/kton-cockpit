@@ -116,13 +116,11 @@ type serveSession struct {
 	// ctx ends with the connection; notify sends a notification on it (the events).
 	ctx    context.Context
 	notify func(method string, params any)
-	// work is what modules run in the background for this connection (Go): when the connection ends it is
-	// cancelled, waited for, and what did not end is marked so by its atEnd (kton-review J1 on #218).
+	// work is what modules run for this connection (Go), cancelled and waited for at its end (kton-review J1 on #218).
 	work  sync.WaitGroup
 	atEnd []func()
 }
 
-// Go runs work for as long as the connection lasts, and atEnd when the connection ends (module.Session).
 func (s *serveSession) Go(work func(context.Context), atEnd func()) {
 	s.mu.Lock()
 	s.atEnd = append(s.atEnd, atEnd)
@@ -159,8 +157,7 @@ func serve(ctx context.Context, r interface{ Read([]byte) (int, error) }, w inte
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel() // ends the events once the connection is done
 	sess := &serveSession{ctx: ctx, notify: func(m string, p any) { _ = srv.Notify(m, p) }}
-	// The process ends with the connection: background work is cancelled, waited for (at most 10 s),
-	// and what still has not ended is recorded as cancelled by its atEnd, never left queued or running.
+	// The process ends with the connection: work is cancelled, waited for (at most 10 s), then its atEnd runs.
 	defer func() {
 		cancel()
 		done := make(chan struct{})
@@ -209,7 +206,6 @@ func method[P any, R any](sess *serveSession, fn func(ctx context.Context, sess 
 	})
 }
 
-// methodOf is method for params of a type known at run time: params is the pointer decoded into.
 func methodOf(sess *serveSession, params func() any, fn func(ctx context.Context, sess *ServeInit, cfg *config.Config, p any) (any, error)) frontrpc.Handler {
 	return func(ctx context.Context, raw json.RawMessage) (any, error) {
 		in, root, timeout, ok := sess.get()

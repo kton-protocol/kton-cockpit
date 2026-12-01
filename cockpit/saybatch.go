@@ -40,19 +40,19 @@ const maxBatch = 100000
 func (c *Cockpit) SayBatch(ctx context.Context, in SayBatchRequest) (*SayBatchResult, error) {
 	cfg, err := config.Load(ctx, c.dir())
 	if err != nil {
-		return nil, refuse("binding", "SPEC §5", "%v", err)
+		return nil, Refuse("binding", "SPEC §5", "%v", err)
 	}
 	if !cfg.Raw.Verbs.Say {
-		return nil, refuse("verb.disabled", "SPEC §6", "say is disabled by this repo's cockpit.config.json")
+		return nil, Refuse("verb.disabled", "SPEC §6", "say is disabled by this repo's cockpit.config.json")
 	}
 	if err := recordhook.Preflight(cfg); err != nil {
 		return nil, ModuleAbsentRefusal(err)
 	}
 	switch {
 	case len(in.Claims) == 0:
-		return nil, refuse("argument", "SPEC §8.9", "a batch needs at least one claim")
+		return nil, Refuse("argument", "SPEC §8.9", "a batch needs at least one claim")
 	case len(in.Claims) > maxBatch:
-		return nil, refuse("argument", "SPEC §8.9", "a batch holds at most %d claims, this one %d: split it", maxBatch, len(in.Claims))
+		return nil, Refuse("argument", "SPEC §8.9", "a batch holds at most %d claims, this one %d: split it", maxBatch, len(in.Claims))
 	}
 	r := binaries.New(cfg)
 	at := func(i int, err error) error {
@@ -62,14 +62,14 @@ func (c *Cockpit) SayBatch(ctx context.Context, in SayBatchRequest) (*SayBatchRe
 			cp.Reason = fmt.Sprintf("claim %d: %s", i+1, ref.Reason)
 			return &cp
 		}
-		return refuse("kernel", "", "claim %d: %v", i+1, err)
+		return Refuse("kernel", "", "claim %d: %v", i+1, err)
 	}
 
 	// Every claim checked before anything is signed or read under the lock.
 	preps := make([]*preparedSay, len(in.Claims))
 	for i, one := range in.Claims {
 		if one.Template == "reproduces" {
-			return nil, at(i, refuse("argument", "SPEC §8.9", "reproduces runs a reproduction per claim and is said one at a time"))
+			return nil, at(i, Refuse("argument", "SPEC §8.9", "reproduces runs a reproduction per claim and is said one at a time"))
 		}
 		p, err := prepareSay(ctx, cfg, r, one)
 		if err != nil {
@@ -85,17 +85,17 @@ func (c *Cockpit) SayBatch(ctx context.Context, in SayBatchRequest) (*SayBatchRe
 			signKeys = append(signKeys, p.signKey)
 		}
 	}
-	if err := unlockKeys(r, signKeys...); err != nil {
+	if err := UnlockKeys(r, signKeys...); err != nil {
 		return nil, err
 	}
 	signer, err := r.NewClaimSigner()
 	if err != nil {
-		return nil, refuse("vocabulary", "SPEC §8.1", "%v", err)
+		return nil, Refuse("vocabulary", "SPEC §8.1", "%v", err)
 	}
 
 	unlock, err := r.LockClaims()
 	if err != nil {
-		return nil, refuse("store", "", "%v", err)
+		return nil, Refuse("store", "", "%v", err)
 	}
 	locked := true
 	release := func() {
@@ -125,7 +125,7 @@ func (c *Cockpit) SayBatch(ctx context.Context, in SayBatchRequest) (*SayBatchRe
 			if st == nil {
 				ch, head, _, cerr := resolveChain(ctx, r, cfg, p.in.Scope)
 				if cerr != "" {
-					return nil, at(i, refuse("scope.unknown", "", "%s", cerr))
+					return nil, at(i, Refuse("scope.unknown", "", "%s", cerr))
 				}
 				st = &scopeState{chain: ch, head: head, length: head.ChainLength}
 				scopes[p.in.Scope] = st
@@ -136,19 +136,19 @@ func (c *Cockpit) SayBatch(ctx context.Context, in SayBatchRequest) (*SayBatchRe
 				// claim of the batch before it, which is then the scope's only head.
 				switch {
 				case !ok:
-					return nil, at(i, refuse("argument", "SPEC §8.5", "expectHead is a claim id (sha256:<hex>), not %q", p.in.ExpectHead))
+					return nil, at(i, Refuse("argument", "SPEC §8.5", "expectHead is a claim id (sha256:<hex>), not %q", p.in.ExpectHead))
 				case !st.said && !slices.Contains(st.head.Heads, want):
-					return nil, at(i, refuse("scope.moved", "SPEC §8.5", "the head of scope %s is no longer %s but %s: read what was written since, then say again",
+					return nil, at(i, Refuse("scope.moved", "SPEC §8.5", "the head of scope %s is no longer %s but %s: read what was written since, then say again",
 						p.in.Scope, want, strings.Join(st.head.Heads, ", ")))
 				case st.said && want != st.chain.Prev:
-					return nil, at(i, refuse("scope.moved", "SPEC §8.5", "in this batch the head of scope %s is %s, the claim before, not %s",
+					return nil, at(i, Refuse("scope.moved", "SPEC §8.5", "in this batch the head of scope %s is %s, the claim before, not %s",
 						p.in.Scope, st.chain.Prev, want))
 				}
 				st.chain.Prev = want
 			}
 			chain = &binaries.Chain{Scope: st.chain.Scope, Prev: st.chain.Prev}
 		} else if p.in.ExpectHead != "" {
-			return nil, at(i, refuse("argument", "SPEC §8.5", "expectHead needs scope: it is a head of the scope the claim joins"))
+			return nil, at(i, Refuse("argument", "SPEC §8.5", "expectHead needs scope: it is a head of the scope the claim joins"))
 		}
 
 		sets := p.sets
@@ -157,7 +157,7 @@ func (c *Cockpit) SayBatch(ctx context.Context, in SayBatchRequest) (*SayBatchRe
 			prev := ownInBatch[key]
 			if prev == "" {
 				if prev, err = previousOwn(ctx, cfg, r, p.in.Template, p.in.Subject, p.signKey); err != nil {
-					return nil, at(i, refuse("kernel", "", "finding the claim this one replaces: %v", err))
+					return nil, at(i, Refuse("kernel", "", "finding the claim this one replaces: %v", err))
 				}
 			}
 			if prev != "" {
@@ -169,9 +169,9 @@ func (c *Cockpit) SayBatch(ctx context.Context, in SayBatchRequest) (*SayBatchRe
 		env, id, err := signer.Sign(ctx, p.in.Subject, p.in.Template, sets, p.signKey, chain, p.expect)
 		var changed *binaries.TemplateChanged
 		if errors.As(err, &changed) {
-			return nil, at(i, refuse("template.changed", "SPEC §8", "%s", changed.Reason))
+			return nil, at(i, Refuse("template.changed", "SPEC §8", "%s", changed.Reason))
 		} else if col := (*binaries.TemplateCollision)(nil); errors.As(err, &col) {
-			return nil, at(i, refuse("template.collision", "SPEC §8.1", "%s", col.Reason))
+			return nil, at(i, Refuse("template.collision", "SPEC §8.1", "%s", col.Reason))
 		} else if err != nil {
 			return nil, at(i, err)
 		}
@@ -213,7 +213,7 @@ func (c *Cockpit) SayBatch(ctx context.Context, in SayBatchRequest) (*SayBatchRe
 		if len(some) > 0 {
 			return nil, refuseStored(some, nil, "kernel", "", "%v (%d claim(s) are stored, not committed)", err, n)
 		}
-		return nil, refuse("kernel", "", "%v (%d claim(s) are stored, not committed)", err, n)
+		return nil, Refuse("kernel", "", "%v (%d claim(s) are stored, not committed)", err, n)
 	}
 	// From here on every claim is stored, and a refusal says so (SPEC §8.9).
 	stored := ids
@@ -257,10 +257,10 @@ func (c *Cockpit) SayBatch(ctx context.Context, in SayBatchRequest) (*SayBatchRe
 		}
 		registryPaths = append(registryPaths, written...)
 	}
-	_, perr := persistStrict(ctx, cfg, registryPaths, fmt.Sprintf("claims: %d said in one batch", len(envs)))
+	_, perr := PersistStrict(ctx, cfg, registryPaths, fmt.Sprintf("claims: %d said in one batch", len(envs)))
 	pending, err := PendingIfBusy(perr, fmt.Sprintf("the %d claims", len(envs)))
 	if err != nil {
-		return nil, refuseStored(stored, nil, storeCode(err), "", "git commit/push of the claim registry failed: %v", err)
+		return nil, refuseStored(stored, nil, StoreCode(err), "", "git commit/push of the claim registry failed: %v", err)
 	}
 	out.Pending = pending
 
@@ -373,7 +373,7 @@ func batchRefusal(refused *binaries.AddRefused, scopeOf, ids []string) error {
 	} else {
 		reason += ". Say the refused claims again"
 	}
-	err := refuse("kernel", "SPEC §8.9", "%s", reason)
+	err := Refuse("kernel", "SPEC §8.9", "%s", reason)
 	var ref *Refusal
 	if errors.As(err, &ref) {
 		ref.Hanging, ref.Refused = hangingIDs, strings.Join(bad, ", ")

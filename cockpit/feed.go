@@ -70,17 +70,17 @@ type feedPos struct {
 func askFeed(ctx context.Context, cfg *config.Config, in AskRequest) (*AskResult, error) {
 	switch {
 	case in.Ref != "" || len(in.Refs) > 0 || in.Sparql != "":
-		return nil, refuse("argument", "SPEC §9.10", "query feed takes a cursor, not ref or sparql")
-	case in.Filter.active():
-		return nil, refuse("filter.invalid", "SPEC §9.10", "query feed takes no filter: it is every trusted record after the cursor")
+		return nil, Refuse("argument", "SPEC §9.10", "query feed takes a cursor, not ref or sparql")
+	case in.Filter.Active():
+		return nil, Refuse("filter.invalid", "SPEC §9.10", "query feed takes no filter: it is every trusted record after the cursor")
 	case in.Limit < 0 || in.Limit > FeedMaxLimit:
-		return nil, refuse("argument", "SPEC §9.10", "limit must be from 1 to %d, not %d", FeedMaxLimit, in.Limit)
+		return nil, Refuse("argument", "SPEC §9.10", "limit must be from 1 to %d, not %d", FeedMaxLimit, in.Limit)
 	}
 	cur := map[string]feedPos{}
 	if in.Cursor != "" {
 		b, err := base64.RawURLEncoding.DecodeString(in.Cursor)
 		if err != nil || json.Unmarshal(b, &cur) != nil {
-			return nil, refuse("argument", "SPEC §9.10", "cursor is not one this cockpit handed out")
+			return nil, Refuse("argument", "SPEC §9.10", "cursor is not one this cockpit handed out")
 		}
 	}
 	limit := in.Limit

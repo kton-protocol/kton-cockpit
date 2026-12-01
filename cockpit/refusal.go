@@ -66,7 +66,7 @@ type Refusal struct {
 // refuseStored is refuse for a refusal after the claims were stored: it sets Stored and says them in
 // the reason too, so a text reader (the command line, an MCP tool error) sees what is stored.
 func refuseStored(stored, waiting []string, code, clause, format string, args ...any) error {
-	err := refuse(code, clause, format, args...)
+	err := Refuse(code, clause, format, args...)
 	var r *Refusal
 	if errors.As(err, &r) {
 		r.markStored(stored, waiting)
@@ -96,13 +96,9 @@ func (r *Refusal) noteStored() {
 // Error is the reason alone, exactly as a person reads it.
 func (r *Refusal) Error() string { return r.Reason }
 
-// Refuse is the refusal a module returns: the same shape and the same locked-key and module.absent
-// mapping the core uses for its own.
+// Refuse is the refusal the core and its modules return: a locked key is identity.locked and a missing
+// module module.absent wherever it surfaced.
 func Refuse(code, clause, format string, args ...any) error {
-	return refuse(code, clause, format, args...)
-}
-
-func refuse(code, clause, format string, args ...any) error {
 	// A key that is locked is identity.locked wherever it surfaced, whatever the call that wanted it
 	// meant to report (a kernel call, a scope's seed): the caller names no code for it, and the
 	// program that reads codes needs one answer (ADR-021).
@@ -145,12 +141,9 @@ func ModuleAbsentRefusal(err error) *Refusal {
 	return nil
 }
 
-// unlockKeys opens the signing keys a call will need before it takes a lock, starts a child or writes
+// UnlockKeys opens the signing keys a call will need before it takes a lock, starts a child or writes
 // anything: a person is asked once, at the start, and a missing or wrong passphrase refuses the call
 // before any step has run (ADR-021 section 4). The keys stay open in r for the rest of the call.
-func unlockKeys(r *binaries.Runner, paths ...string) error { return UnlockKeys(r, paths...) }
-
-// UnlockKeys is unlockKeys for the command line's own signers (a scope's seed and seal).
 func UnlockKeys(r *binaries.Runner, paths ...string) error {
 	for _, p := range paths {
 		if p == "" {
@@ -169,7 +162,7 @@ func UnlockKeys(r *binaries.Runner, paths ...string) error {
 
 // storeCode is the refusal code for a failed write to the store: store.busy when another git held
 // the repository's lock past the wait, so a caller can try again, else store (SPEC §12.1).
-func storeCode(err error) string {
+func StoreCode(err error) string {
 	if errors.Is(err, gitops.ErrBusy) {
 		return "store.busy"
 	}
