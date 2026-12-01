@@ -504,7 +504,7 @@ async function build(host: VsHost): Promise<void> {
   };
   // After the first view's asks: the doctor report again. A key id that it settles differently from the kept one rebuilds the workbench once.
   let startKey: Promise<string> | undefined;
-  const keyOnce = (): Promise<string> => (startKey ??= readStartupKey(background));
+  const keyOnce = (): Promise<string> => (startKey ??= readStartupKey(background, folder));
   let doctorDone: Promise<void> | undefined;
   const doctorSettled = (): Promise<void> => (doctorDone ??= refreshDoctor());
   const refreshDoctor = async (): Promise<void> => {
@@ -520,6 +520,12 @@ async function build(host: VsHost): Promise<void> {
       void build(host);
     } catch (e) {
       host.log(`the doctor report could not be read at start: ${(e as Error).message}`);
+      // the window's keys were checked against another start's report: drop it and build without one, so
+      // 'checked by the doctor' only ever means this start's doctor (a signature waiting for this read stops)
+      if (doctor !== undefined && mine === generation) {
+        doctorKept.clear();
+        void build(host);
+      }
     }
   };
   const queries = await loadQueries(cfg.get<string>("queries.dir") || `${folder}/.kton/queries`);
