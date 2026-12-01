@@ -25,16 +25,9 @@ import (
 	"kton.dev/plankton/core"
 
 	"github.com/kton-protocol/kton-cockpit/cockpit/backend"
-	"github.com/kton-protocol/kton-cockpit/internal/dirfiles"
-	// The reference implementation ships with the cockpit (ADR-008): every binary that reads a
-	// configuration knows git and local mode. Extensions register further modes the same way.
-	_ "github.com/kton-protocol/kton-cockpit/cockpit/backend/github"
-	_ "github.com/kton-protocol/kton-cockpit/cockpit/backend/local"
 	"github.com/kton-protocol/kton-cockpit/cockpit/executor"
-
-	// The reference executor ships the same way: every binary can run in a pinned container.
-	_ "github.com/kton-protocol/kton-cockpit/cockpit/executor/container"
 	"github.com/kton-protocol/kton-cockpit/cockpit/source"
+	"github.com/kton-protocol/kton-cockpit/internal/dirfiles"
 )
 
 // Mode names how this cockpit is bound to a location, and therefore what the anti-wrong-folder
