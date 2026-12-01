@@ -59,6 +59,9 @@ const feedLimit = 1000
 // feedPos is where the cursor stands in one registry: its numbering, the last seq read, and the
 // stamp of its object files then (core.Position.Objects), since records not numbered yet change the
 // stamp before they change the numbering.
+// feedMaxLimit is the most records a feed page holds.
+const feedMaxLimit = 10000
+
 type feedPos struct {
 	Epoch   string `json:"e"`
 	Seq     int    `json:"s"`
@@ -71,8 +74,8 @@ func askFeed(ctx context.Context, cfg *config.Config, in AskRequest) (*AskResult
 		return nil, refuse("argument", "SPEC §9.10", "query feed takes a cursor, not ref or sparql")
 	case in.Filter.active():
 		return nil, refuse("filter.invalid", "SPEC §9.10", "query feed takes no filter: it is every trusted record after the cursor")
-	case in.Limit < 0 || in.Limit > sparqlMaxLimit:
-		return nil, refuse("argument", "SPEC §9.10", "limit must be from 1 to %d, not %d", sparqlMaxLimit, in.Limit)
+	case in.Limit < 0 || in.Limit > feedMaxLimit:
+		return nil, refuse("argument", "SPEC §9.10", "limit must be from 1 to %d, not %d", feedMaxLimit, in.Limit)
 	}
 	cur := map[string]feedPos{}
 	if in.Cursor != "" {

@@ -223,7 +223,11 @@ func (c *Cockpit) Ask(ctx context.Context, in AskRequest) (*AskResult, error) {
 		return nil, refuse("verb.disabled", "SPEC §6", "ask is disabled by this repo's cockpit.config.json")
 	}
 	if in.Query == "sparql" {
-		return askSparql(ctx, cfg, in)
+		ix, err := linkedIndex("ask sparql")
+		if err != nil {
+			return nil, err
+		}
+		return ix.Sparql(ctx, cfg, in)
 	}
 	if in.Query == "feed" {
 		return askFeed(ctx, cfg, in)

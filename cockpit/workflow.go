@@ -246,11 +246,22 @@ func (c *Cockpit) WorkflowList(ctx context.Context) (*WorkflowListResult, error)
 	if err != nil {
 		return nil, refuse("binding", "SPEC §5", "%v", err)
 	}
-	a, err := runQuery(ctx, cfg, "workflows")
+	ix, err := linkedIndex("workflow list")
 	if err != nil {
 		return nil, err
 	}
-	return &WorkflowListResult{Query: a.from, Workflows: a.rows, Index: a.via}, nil
+	res, err := ix.Sparql(ctx, cfg, AskRequest{Query: "sparql", Name: "workflows", Dataset: "nanopub", Limit: feedMaxLimit})
+	if err != nil {
+		return nil, err
+	}
+	var rows []map[string]string
+	for _, row := range res.Sparql.Rows {
+		for k, v := range row {
+			row[k] = strings.Replace(v, "https://kton.dev/o/", "sha256:", 1) // a content node as the id it is
+		}
+		rows = append(rows, row)
+	}
+	return &WorkflowListResult{Query: res.Sparql.From, Workflows: rows, Index: strings.TrimPrefix(res.Sparql.Via, "a container for this query")}, nil
 }
 
 // ---- show ------------------------------------------------------------------------------------------
@@ -880,4 +891,16 @@ func picksMatchProposal(prop *ktonpkg.Proposal, picks []Pick, given string) erro
 			"the candidates and their numbers are not the ones of proposal %s (another --cut, or the records moved): propose again, with the --cut you mean, and pick from that list", given)
 	}
 	return nil
+}
+
+func loadPublic(path string) (ed25519.PublicKey, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	raw, err := hex.DecodeString(strings.TrimSpace(string(b)))
+	if err != nil || len(raw) != ed25519.PublicKeySize {
+		return nil, fmt.Errorf("%s is not a public key", path)
+	}
+	return ed25519.PublicKey(raw), nil
 }

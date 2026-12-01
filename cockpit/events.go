@@ -15,7 +15,6 @@ import (
 
 	"github.com/kton-protocol/kton-cockpit/internal/binaries"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
-	"github.com/kton-protocol/kton-cockpit/internal/index/oxigraph"
 	"github.com/kton-protocol/kton-cockpit/internal/jobs"
 )
 
@@ -137,7 +136,7 @@ func (c *Cockpit) EventsCursor(ctx context.Context) (string, error) {
 type EventsStart struct {
 	Cursor string
 	fresh  bool
-	view   *oxigraph.ViewState
+	view   ViewState
 }
 
 // StartEvents fixes where a connection's events begin. since is a cursor an earlier connection's
@@ -156,7 +155,18 @@ func (c *Cockpit) StartEvents(ctx context.Context, since string) (EventsStart, e
 	if err != nil {
 		return EventsStart{}, err
 	}
-	view := viewBaseline(ctx, cfg)
+	var view ViewState
+	if cfg.Raw.Index.Kind == "oxigraph" {
+		ix, err := linkedIndex("serve events over index.kind oxigraph")
+		if err != nil {
+			return EventsStart{}, err
+		}
+		// Read without building and without starting the daemon: a connection's initialize stays
+		// quick, and a daemon that is not up holds no view to start from (kton-review R1 on #261).
+		if _, view, err = ix.View(ctx, cfg, false); err != nil {
+			view = nil
+		}
+	}
 	cur, err := c.EventsCursor(ctx)
 	if err != nil {
 		return EventsStart{}, err
@@ -208,10 +218,10 @@ type watcher struct {
 	scopes     map[string]bool
 	// update brings the index up to date and names the view, with its state where there is an index
 	// whose view could be read; current, unless a test replaces it.
-	update func(context.Context) (string, *oxigraph.ViewState, error)
+	update func(context.Context) (string, ViewState, error)
 	// view is the view's state the last indexMoved went out at (or the watch started at); nil when
 	// unknown, and then the next indexMoved says all.
-	view *oxigraph.ViewState
+	view ViewState
 	// runs are the jobs journal's runs by id, with the state last sent; nil until first read.
 	runs map[string]string
 }
@@ -354,14 +364,13 @@ func (w *watcher) indexMoved(ctx context.Context, more bool) error {
 		return err // still owed: the next tick tries again
 	}
 	ev := IndexMovedEvent{Slot: slot, Scopes: []IndexScope{}}
+	var ix Index
 	if state != nil {
-		ev.Key = state.Key
-		var c oxigraph.ViewChanges
-		if w.view == nil {
-			c = state.Diff(oxigraph.ViewState{})
-		} else {
-			c = state.Diff(*w.view)
+		if ix, err = linkedIndex("index events"); err != nil {
+			return err
 		}
+		ev.Key = state.Key()
+		c := state.Since(w.view)
 		ev.Graphs, ev.Removed, ev.All = &c.Graphs, &c.Removed, c.All
 	}
 	w.view = state
@@ -369,7 +378,7 @@ func (w *watcher) indexMoved(ctx context.Context, more bool) error {
 		for seed := range w.scopes {
 			sc := IndexScope{Seed: seed, Label: w.labels[seed]}
 			if state != nil {
-				sc.Graph = oxigraph.ScopeGraph(slot, seed)
+				sc.Graph = ix.ScopeGraph(slot, seed)
 			}
 			ev.Scopes = append(ev.Scopes, sc)
 		}
@@ -441,51 +450,13 @@ func (w *watcher) head(name string) string {
 // the view and its state; without an index each query reads the registries as they are, the slot is ""
 // and there is no state. A view that could not be read after the update gives no state either: the
 // event then says only that something changed.
-func (w *watcher) current(ctx context.Context) (string, *oxigraph.ViewState, error) {
+func (w *watcher) current(ctx context.Context) (string, ViewState, error) {
 	if w.cfg.Raw.Index.Kind != "oxigraph" {
 		return "", nil, nil
 	}
-	d, err := oxigraph.Ensure(ctx, w.cfg)
+	ix, err := linkedIndex("serve events over index.kind oxigraph")
 	if err != nil {
 		return "", nil, err
 	}
-	keys, err := trustedKeys(w.cfg)
-	if err != nil {
-		return "", nil, err
-	}
-	a, err := oxigraph.Free(ctx, d, w.cfg, keys, "ASK { }", oxigraph.DatasetClaims, time.Minute)
-	if err != nil {
-		return "", nil, err
-	}
-	st, err := d.ReadViewState(ctx, a.Slot)
-	if err != nil {
-		return a.Slot, nil, nil
-	}
-	return a.Slot, &st, nil
-}
-
-// viewBaseline is the view as it stands, read without building it, so the first indexMoved names only
-// what changed after. Without an index, or a view, there is none. It never starts the daemon: a
-// connection's initialize stays quick, and a daemon that is not up holds no view to start from
-// (kton-review R1 on #261).
-func viewBaseline(ctx context.Context, cfg *config.Config) *oxigraph.ViewState {
-	if cfg.Raw.Index.Kind != "oxigraph" {
-		return nil
-	}
-	d := oxigraph.Up(ctx, cfg)
-	if d == nil {
-		return nil
-	}
-	keys, err := trustedKeys(cfg)
-	if err != nil {
-		return nil
-	}
-	slot, err := oxigraph.SlotFor(ctx, cfg, keys)
-	if err != nil {
-		return nil
-	}
-	if st, err := d.ReadViewState(ctx, slot); err == nil && st.Graphs != nil {
-		return &st
-	}
-	return nil
+	return ix.View(ctx, w.cfg, true)
 }
