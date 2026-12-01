@@ -312,7 +312,7 @@ func start(ctx context.Context, cfg *config.Config, dir, image string) (*Daemon,
 	name := containerName(dir)
 	memory, memoryFrom, _ := Wanted(cfg, dir)
 	_ = exec.CommandContext(ctx, engine, "rm", "-f", name).Run() // a stopped one of ours
-	optimizeStore(ctx, engine, image, store)
+	optimizeStore(ctx, engine, image, store, name+"-optimize", memory)
 	// Loopback only, no capabilities, as the user who owns the cache, with a memory ceiling so one
 	// unbounded query cannot take the machine down. The engine brings it back after a crash or a
 	// reboot (every lane's reads depend on it); stop removes it, so it stays stopped then.
@@ -366,20 +366,31 @@ func walSize(store string) int64 {
 // daemon does not replay it at start. It runs only on the start path, under the daemon lock and after the
 // container of this store was removed, so nothing holds the store. A failure costs only what the start
 // would have cost anyway: it is reported in one line and the daemon starts on the store as it is.
-func optimizeStore(ctx context.Context, engine, image, store string) {
-	if walSize(store) <= walThreshold {
+func optimizeStore(ctx context.Context, engine, image, store, name, memory string) {
+	wal := walSize(store)
+	if wal <= walThreshold {
 		return
 	}
 	optimizeRuns.Add(1)
+	// A named container, so that one left behind (a timeout kills only the engine's CLI, not the
+	// container, which goes on holding the store's lock) is removed before serve opens the store
+	// (cockpit-runtime F2 on #282).
+	remove := func() { _ = exec.Command(engine, "rm", "-f", name).Run() }
+	remove()
+	fmt.Fprintf(os.Stderr, "cockpit: flushing %.1f GB of the index store's write-ahead log before start…\n", float64(wal)/(1<<30))
 	began := time.Now()
 	ctx, cancel := context.WithTimeout(ctx, optimizeWait)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, engine, "run", "--rm",
+	// The same memory as the daemon: a replay of several GB, unbounded, would take it from every lane
+	// on a shared host (cockpit-runtime F1 on #282).
+	out, err := exec.CommandContext(ctx, engine, "run", "--rm", "--name", name,
+		"--memory", memory,
 		"--user", fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid()),
 		"--cap-drop=ALL", "--security-opt=no-new-privileges",
 		"--volume", store+":/data",
 		image, "optimize", "--location", "/data").CombinedOutput()
 	if err != nil {
+		remove()
 		fmt.Fprintf(os.Stderr, "cockpit: flushing the index store before start failed (%v: %s); starting it as it is\n",
 			err, strings.TrimSpace(string(out)))
 		return
