@@ -20,9 +20,11 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -259,7 +261,7 @@ func runExecute(ctx context.Context, slug string) error {
 	fmt.Printf("\nfoton   %s\n", graphicOnly(out.FotonID))
 	fmt.Printf("ran in  %s\n", graphicOnly(out.ExecutedIn))
 	fmt.Printf("outputs %d\n", len(out.OutputHashes))
-	for _, p := range sortedKeys(out.OutputHashes) {
+	for _, p := range slices.Sorted(maps.Keys(out.OutputHashes)) {
 		fmt.Printf("  %-52s %s\n", graphicOnly(p), out.OutputHashes[p][:23]+"…")
 	}
 	if len(out.UndeclaredChanges) > 0 {
@@ -371,15 +373,6 @@ func filesUnderDir(repoRoot, dir string) ([]string, error) {
 	return out, err
 }
 
-func sortedKeys(m map[string]string) []string {
-	k := make([]string, 0, len(m))
-	for s := range m {
-		k = append(k, s)
-	}
-	sort.Strings(k)
-	return k
-}
-
 func indent(s, p string) string {
 	return p + strings.ReplaceAll(s, "\n", "\n"+p)
 }
@@ -457,7 +450,7 @@ func runStep(ctx context.Context, args []string) error {
 	}
 	fmt.Printf("ran  %s  in %s\n", strings.Join(cmd, " "), dir)
 	fmt.Printf("  foton    %s\n", graphicOnly(out.FotonID))
-	for _, p := range sortedKeys(out.OutputHashes) {
+	for _, p := range slices.Sorted(maps.Keys(out.OutputHashes)) {
 		fmt.Printf("  output   %s\n", graphicOnly(p))
 	}
 	if out.CoSigned {

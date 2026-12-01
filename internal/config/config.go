@@ -14,6 +14,7 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -392,16 +393,6 @@ type Execution struct {
 func (r Raw) CommitEnabled() bool { return !r.Repo.IsLocal() && r.Persist.CommitEnabled() }
 func (r Raw) ShareEnabled() bool  { return r.CommitEnabled() && r.Persist.ShareEnabled() }
 
-// PinnedEnvRef is the exact execution environment to record in a foton. When the cockpit runs the
-// command itself, that is by definition the image it ran it in — the config cannot disagree,
-// because validateExecution refuses a config where the two differ.
-func (r Raw) PinnedEnvRef() string {
-	if r.Execution.Enabled() {
-		return r.Execution.Image
-	}
-	return r.Environment.EnvRef
-}
-
 // Enabled reports whether this repo runs published commands rather than recording them.
 func (e Execution) Enabled() bool { return e.Image != "" }
 
@@ -412,10 +403,6 @@ func (e Execution) EngineOrDefault() string {
 	}
 	return e.Engine
 }
-
-// ImageRef strips the oci:// scheme, which pins the reference in a foton but is not what a
-// container runtime accepts on its command line.
-func (e Execution) ImageRef() string { return strings.TrimPrefix(e.Image, "oci://") }
 
 type Reproduction struct {
 	// RequiredLevel is the level a `reproduces` claim must reach before it is written at all.
@@ -1335,11 +1322,7 @@ var contentHashRe = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 // configures no such name. The second return is the configured names, so a refusal can say what
 // was available rather than only that the ask was wrong.
 func (c *Config) ScopeID(name string) (string, []string, bool) {
-	names := make([]string, 0, len(c.Raw.Claims.Scopes))
-	for n := range c.Raw.Claims.Scopes {
-		names = append(names, n)
-	}
-	sort.Strings(names)
+	names := slices.Sorted(maps.Keys(c.Raw.Claims.Scopes))
 	id, ok := c.Raw.Claims.Scopes[name]
 	return id, names, ok
 }

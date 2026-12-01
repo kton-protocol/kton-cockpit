@@ -12,11 +12,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"os"
 	"runtime/debug"
 	"slices"
-	"sort"
 	"strings"
 
 	"github.com/kton-protocol/kton-cockpit/cockpit"
@@ -563,11 +563,7 @@ func runDoctor(ctx context.Context, args []string) error {
 	// judged when a seal is relied upon, not when a claim is made — but an operator should see a
 	// branch or a gap before someone relies on it.
 	if scopes := cfg.Raw.Claims.Scopes; len(scopes) > 0 {
-		names := make([]string, 0, len(scopes))
-		for n := range scopes {
-			names = append(names, n)
-		}
-		sort.Strings(names)
+		names := slices.Sorted(maps.Keys(scopes))
 		run := binaries.New(cfg)
 		for i, name := range names {
 			label := "claim scopes:"
@@ -834,7 +830,7 @@ func printResult(out any, field string) error {
 		// Said rather than printed as empty: a field that is not there and a field that is there
 		// and empty are different answers, and a script that cannot tell them apart will read the
 		// first as the second.
-		return fmt.Errorf("this answer has no field %q; it has %s", field, strings.Join(sortedFields(m), ", "))
+		return fmt.Errorf("this answer has no field %q; it has %s", field, strings.Join(slices.Sorted(maps.Keys(m)), ", "))
 	}
 	var s string
 	if err := json.Unmarshal(v, &s); err == nil {
@@ -849,15 +845,6 @@ func printResult(out any, field string) error {
 	}
 	fmt.Println(buf.String())
 	return nil
-}
-
-func sortedFields(m map[string]json.RawMessage) []string {
-	out := make([]string, 0, len(m))
-	for k := range m {
-		out = append(out, k)
-	}
-	sort.Strings(out)
-	return out
 }
 
 // verbArgs splits `<json> [--field NAME]` into its two parts.

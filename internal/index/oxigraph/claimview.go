@@ -7,11 +7,14 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"github.com/kton-protocol/kton-cockpit/internal/vocab"
+	"maps"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/kton-protocol/kton-cockpit/internal/vocab"
 
 	ntemplate "kton.dev/nekton/template"
 )
@@ -352,11 +355,7 @@ func projectClaimsSpans(trusted []Quad, links map[string]chainLink, positions ma
 	var out []Quad
 	var shared []int // indexes of quads about something other than the claim
 	agents := map[string]bool{}
-	hexes := make([]string, 0, len(claims))
-	for h := range claims {
-		hexes = append(hexes, h)
-	}
-	sort.Strings(hexes)
+	hexes := slices.Sorted(maps.Keys(claims))
 	for _, h := range hexes {
 		c := claims[h]
 		if len(c.signers) == 0 {
@@ -483,11 +482,7 @@ func projectClaimsSpans(trusted []Quad, links map[string]chainLink, positions ma
 		spans[h] = claimSpan{start, len(out), append([]int(nil), shared...)}
 		shared = shared[:0]
 	}
-	kids := make([]string, 0, len(agents))
-	for kid := range agents {
-		kids = append(kids, kid)
-	}
-	sort.Strings(kids)
+	kids := slices.Sorted(maps.Keys(agents))
 	for _, kid := range kids {
 		if s, ok := vc.Signers[kid]; ok {
 			out = append(out, triple(agentNS+kid, rdfsLbl, lit(s.Name)), triple(agentNS+kid, nkNS+"tier", lit(s.Tier)))

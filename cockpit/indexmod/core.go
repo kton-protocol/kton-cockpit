@@ -44,10 +44,6 @@ func init() {
 // ix is the module as the core's port.
 type ix struct{}
 
-func (ix) Sparql(ctx context.Context, cfg *config.Config, in cockpit.AskRequest) (*cockpit.AskResult, error) {
-	return askSparql(ctx, cfg, in)
-}
-
 func (ix) ScopeGraph(slot, seed string) string { return oxigraph.ScopeGraph(slot, seed) }
 
 // View brings the view up to date (build), or reads it as it stands without starting the daemon, so a

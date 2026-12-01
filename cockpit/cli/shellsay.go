@@ -15,8 +15,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -44,7 +46,7 @@ func sayOverview(ctx context.Context, cfg *config.Config) {
 			fmt.Println("                 the cockpit compares the bytes and sets level and reproducedBy itself")
 			continue
 		}
-		for _, name := range sortedFieldNames(t) {
+		for _, name := range slices.Sorted(maps.Keys(t.Fields)) {
 			f := t.Fields[name]
 			req := ""
 			if f.Required {
@@ -291,7 +293,7 @@ func checkFields(cfg *config.Config, template string, given map[string]string) e
 			continue
 		}
 		var missing, unknown []string
-		for _, name := range sortedFieldNames(t) {
+		for _, name := range slices.Sorted(maps.Keys(t.Fields)) {
 			if _, ok := given[name]; !ok && t.Fields[name].Required {
 				missing = append(missing, name+"=<"+t.Fields[name].Type+">")
 			}
@@ -304,7 +306,7 @@ func checkFields(cfg *config.Config, template string, given map[string]string) e
 		sort.Strings(unknown)
 		switch {
 		case len(unknown) > 0:
-			return fmt.Errorf("template %s has no field %s (it has: %s)", template, strings.Join(unknown, ", "), strings.Join(sortedFieldNames(t), ", "))
+			return fmt.Errorf("template %s has no field %s (it has: %s)", template, strings.Join(unknown, ", "), strings.Join(slices.Sorted(maps.Keys(t.Fields)), ", "))
 		case len(missing) > 0:
 			return fmt.Errorf("template %s also needs %s", template, strings.Join(missing, " "))
 		}
@@ -353,15 +355,6 @@ func reproducesFromRun(ctx context.Context, cfg *config.Config, ref string, in *
 		}
 	}
 	return fmt.Errorf("%s did not produce the bytes %s records — nothing to claim", rel, short16(theirs))
-}
-
-func sortedFieldNames(t templateInfo) []string {
-	names := make([]string, 0, len(t.Fields))
-	for n := range t.Fields {
-		names = append(names, n)
-	}
-	sort.Strings(names)
-	return names
 }
 
 func orDefault(s, d string) string {

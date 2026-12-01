@@ -35,7 +35,7 @@ func datasetLine(q string) string {
 	return oxigraph.DatasetClaims
 }
 
-func askSparql(ctx context.Context, cfg *config.Config, in cockpit.AskRequest) (*cockpit.AskResult, error) {
+func (ix) Sparql(ctx context.Context, cfg *config.Config, in cockpit.AskRequest) (*cockpit.AskResult, error) {
 	from := ""
 	if in.Name != "" {
 		if in.Sparql != "" {

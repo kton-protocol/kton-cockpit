@@ -9,8 +9,10 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -242,11 +244,7 @@ func checkMadePath(p string) string {
 // is said where its author looks (doctor, say's overview), not only left out (kton-review N3 on #260).
 func refusedTemplateLines(cfg *config.Config) []string {
 	refused := binaries.New(cfg).RefusedTemplates()
-	names := make([]string, 0, len(refused))
-	for n := range refused {
-		names = append(names, n)
-	}
-	sort.Strings(names)
+	names := slices.Sorted(maps.Keys(refused))
 	out := make([]string, 0, len(names))
 	for _, n := range names {
 		out = append(out, fmt.Sprintf("the template %s is refused, say cannot use it: %s", graphicOnly(n), graphicOnly(refused[n])))

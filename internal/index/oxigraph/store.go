@@ -8,16 +8,19 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"github.com/kton-protocol/kton-cockpit/internal/flock"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"sync/atomic"
+
+	"github.com/kton-protocol/kton-cockpit/internal/flock"
 
 	"kton.dev/nekton/nanopub"
 	nregistry "kton.dev/nekton/registry"
@@ -153,7 +156,7 @@ func (d *Daemon) prepare(ctx context.Context, cfg *config.Config, keys []ed25519
 		return nil, fmt.Errorf("writing the index's view of the trusted records: %w", err)
 	}
 	ds := &prepared{def: []string{viewIRI(slot)}, claims: []string{viewIRI(slot), claimsIRI(slot)},
-		named: named, scopes: sortedKeys(graphs), graphs: describeGraphs(meta), slot: slot, registries: len(regs), kept: kept}
+		named: named, scopes: slices.Sorted(maps.Keys(graphs)), graphs: describeGraphs(meta), slot: slot, registries: len(regs), kept: kept}
 	d.keepDataset(slot, key, ds)
 	_ = d.noteRead(ctx, slot, cfg.RepoRoot, inputs, readClock())
 	ds.swept = d.sweepAfterBuild(ctx, slot, regs)
@@ -369,7 +372,7 @@ func (d *Daemon) apply(ctx context.Context, layer, dir string, trusted []ed25519
 	var newHeld, newAttests []string
 	for _, p := range ps {
 		newHeld = append(newHeld, p.graph)
-		for _, kid := range sortedKeys(p.attr) {
+		for _, kid := range slices.Sorted(maps.Keys(p.attr)) {
 			newAttests = append(newAttests, p.attributionGraph(kid))
 		}
 	}
@@ -395,7 +398,7 @@ func (d *Daemon) apply(ctx context.Context, layer, dir string, trusted []ed25519
 		m("<"+p.graph+">", "layer", nqLit(p.layer))
 		heldNow[p.graph] = true
 		arrive(p.graph, fresh)
-		for _, kid := range sortedKeys(p.attr) {
+		for _, kid := range slices.Sorted(maps.Keys(p.attr)) {
 			recs.Write(p.attr[kid])
 			g := p.attributionGraph(kid)
 			// Attribution belongs to the registry that holds the signature: another registry's copy

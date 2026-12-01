@@ -10,8 +10,10 @@ package packages
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -333,11 +335,7 @@ func contains(in Installed, rev string) bool {
 // declaredNameProblem says why a package's templates cannot be offered: one declaring a name other
 // than the one it is filed under, or a name with '/'.
 func declaredNameProblem(ts map[string][]byte) string {
-	names := make([]string, 0, len(ts))
-	for n := range ts {
-		names = append(names, n)
-	}
-	sort.Strings(names)
+	names := slices.Sorted(maps.Keys(ts))
 	for _, file := range names {
 		var t struct {
 			Name string `json:"name"`
