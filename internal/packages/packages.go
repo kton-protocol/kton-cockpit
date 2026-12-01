@@ -18,6 +18,7 @@ import (
 	"github.com/gitmick/ktonpkg/scope"
 
 	"github.com/kton-protocol/kton-cockpit/cockpit/module"
+	"github.com/kton-protocol/kton-cockpit/internal/vocab"
 )
 
 // Dir is where installed packages live, relative to the repository root.
@@ -310,23 +311,6 @@ type Refused struct {
 	Reason string
 }
 
-// Renamed gives a template's JSON the name it is offered under: the kernel's template set keys a
-// template by the name it declares, so a qualified name must be the declared one. A body that is not
-// a JSON object is returned as it is, and the kernel reports it.
-func Renamed(body []byte, name string) []byte {
-	var m map[string]json.RawMessage
-	if json.Unmarshal(body, &m) != nil {
-		return body
-	}
-	n, _ := json.Marshal(name)
-	m["name"] = n
-	out, err := json.Marshal(m)
-	if err != nil {
-		return body
-	}
-	return out
-}
-
 // Allowed reads the templates and queries of the installed packages named in allowed. A package
 // that fails its structural check contributes nothing and is reported: a vocabulary taken from a
 // package whose signatures or bytes do not hold would be words nobody stands behind. Two allowed
@@ -437,7 +421,7 @@ func Allowed(repoRoot string, allowed, modules []string) (*Vocabulary, error) {
 				q := o.src.Name + "/" + name
 				body := o.body
 				if kind == "template" {
-					body = Renamed(body, q)
+					body = vocab.Renamed(body, q)
 				}
 				dst[q] = body
 				v.From[kind+":"+q] = o.src

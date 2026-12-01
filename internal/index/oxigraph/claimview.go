@@ -7,7 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"github.com/kton-protocol/kton-cockpit/internal/packages"
+	"github.com/kton-protocol/kton-cockpit/internal/vocab"
 	"regexp"
 	"sort"
 	"strconv"
@@ -78,7 +78,7 @@ type ViewConfig struct {
 	Templates ntemplate.Set
 	// Aliases are a package template's own package aliases, by template name: they resolve that
 	// template's fields, and the repository's (the set's) only what they leave as it is (SPEC §9.11).
-	Aliases map[string]packages.Aliases
+	Aliases map[string]vocab.Aliases
 	// AliasFile is the bytes of the repository's alias file (.kton/aliases.json), nil when there is
 	// none. The set does not give its terms back (only its prefixes), so the fingerprint hashes the
 	// file itself: a term changes what a signed value resolves to without changing any field name.
@@ -134,7 +134,7 @@ func (vc ViewConfig) Fingerprint() string {
 		P  map[string]string
 		TA map[string][]string
 		F  string
-		A  map[string]packages.Aliases
+		A  map[string]vocab.Aliases
 	}{viewVersion, vc.Signers, ts, terms, vc.Templates.Prefixes(), vc.Templates.TemplateAliases(),
 		fmt.Sprintf("%x", sha256.Sum256(vc.AliasFile)), vc.Aliases})
 	h := sha256.Sum256(b)
