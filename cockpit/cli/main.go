@@ -23,9 +23,11 @@ import (
 	"github.com/kton-protocol/kton-cockpit/cockpit/backend"
 	"github.com/kton-protocol/kton-cockpit/cockpit/module"
 	"github.com/kton-protocol/kton-cockpit/internal/binaries"
+	"github.com/kton-protocol/kton-cockpit/internal/closed"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
 	"github.com/kton-protocol/kton-cockpit/internal/container"
 	"github.com/kton-protocol/kton-cockpit/internal/httpguard"
+	"github.com/kton-protocol/kton-cockpit/internal/index"
 	"github.com/kton-protocol/kton-cockpit/internal/keyload"
 	"github.com/kton-protocol/kton-cockpit/internal/material"
 	"github.com/kton-protocol/kton-cockpit/internal/mcpsurface"
@@ -213,7 +215,7 @@ usage:
   cockpit run --dir DIR --in [NAME=]FILE... -- COMMAND...
                    run one step in DIR (inputs copied in), record what it wrote there
 %s  cockpit run      also run folders: new / <slug> / list — clone inputs, execute, record
-  cockpit scope    seed / seal / read a nekton scope
+  cockpit scope    seed / seal / read / close / reopen / list --closed (ADR-023) a nekton scope
   cockpit pin      pin the image publish and run execute in, by digest (pin <image>)
   cockpit trust    add <tier> <peer checkout|git URL|source name> / list / remove <tier>
   cockpit federation  add <name> <git-URL|checkout> / list / pull / remove — read other registries
@@ -604,6 +606,25 @@ func runDoctor(ctx context.Context, args []string) error {
 		fmt.Printf("claim scopes:   none configured — every claim stands on its own\n")
 	}
 	fmt.Printf("trust tiers:    %s\n", graphicOnly(fmt.Sprint(cfg.Raw.Trust.Tiers)))
+	// A close that is void names a scope somebody wrote into after it was closed: the scope is loaded
+	// again, and the operator should hear of it here as well as in `scope list --closed` (ADR-023 D1).
+	if closed.Possible(cfg) {
+		if set, err := closed.Compute(ctx, cfg, index.Open(cfg)); err != nil {
+			fmt.Printf("closed scopes:  [UNREADABLE: %s]\n", graphicOnly(err.Error()))
+		} else if len(set.Scopes) > 0 {
+			for i, c := range set.Scopes {
+				label := "closed scopes:"
+				if i > 0 {
+					label = ""
+				}
+				line := fmt.Sprintf("%s (%s) %s", c.Label, c.Seed, c.State)
+				if c.Why != "" {
+					line += ": " + c.Why
+				}
+				fmt.Printf("%-15s %s\n", label, graphicOnly(line))
+			}
+		}
+	}
 
 	// Last, and read out of this binary rather than off disk: the kernel is linked in, so which
 	// build will run is not a question an operator can answer wrongly and not one a check can

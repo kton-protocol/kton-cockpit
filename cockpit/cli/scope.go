@@ -1,7 +1,7 @@
 package cli
 
-// scope.go is the operator's side of scopes: opening one, sealing it into its parent, and checking
-// one somebody sent you.
+// scope.go is the operator's side of scopes: opening one, sealing it into its parent, closing and
+// reopening it (scopeclose.go), and checking one somebody sent you.
 //
 // None of it is a verb. A session chains claims into a scope the configuration already names; it
 // cannot open one, cannot seal one, and cannot reach a registry other than its own. These three
@@ -29,7 +29,7 @@ import (
 
 func runScope(ctx context.Context, args []string) error {
 	if len(args) == 0 {
-		return fmt.Errorf("usage: cockpit scope <seed|seal|read> ...")
+		return fmt.Errorf("usage: cockpit scope <seed|seal|read|close|reopen|list> ...")
 	}
 	switch args[0] {
 	case "seed":
@@ -38,8 +38,14 @@ func runScope(ctx context.Context, args []string) error {
 		return scopeSeal(ctx, args[1:])
 	case "read":
 		return scopeRead(ctx, args[1:])
+	case "close":
+		return scopeClose(ctx, args[1:], true)
+	case "reopen":
+		return scopeClose(ctx, args[1:], false)
+	case "list":
+		return scopeList(ctx, args[1:])
 	default:
-		return fmt.Errorf("unknown scope command %q (seed, seal, read)", args[0])
+		return fmt.Errorf("unknown scope command %q (seed, seal, read, close, reopen, list)", args[0])
 	}
 }
 
