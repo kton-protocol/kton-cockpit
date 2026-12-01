@@ -104,3 +104,16 @@ test("list: the loading line sits in the sticky bar under the banner, never over
   assert.match(css, /body > \.wb-index \{ position: sticky; top: 0; z-index: 30; \}/, "alone on the body only until the bar exists");
   assert.doesNotMatch(css, /^\.wb-index \{[^}]*position: sticky/m, "never a second sticky layer over the banner");
 });
+
+test("list: a clicked section lands right under the bar: one offset (html scroll-padding), never a section scroll-margin on top of it", () => {
+  const css = readFileSync(join(process.cwd(), "media", "workbench", "design", "workbench.css"), "utf8");
+  assert.match(css, /html \{ scroll-padding-top: calc\(var\(--wb-top-h, 0px\) \+ 8px\); \}/);
+  assert.doesNotMatch(css, /scroll-margin-top/, "a second offset would put the section a bar height lower, and the nav would mark the one before it");
+});
+
+test("list: narrow tiles are one row each, the label left and the figure right, the figure never broken", () => {
+  const css = readFileSync(join(process.cwd(), "media", "workbench", "design", "workbench.css"), "utf8");
+  const narrow = css.slice(css.indexOf("@container view (max-width: 440px)"));
+  assert.match(narrow, /\.tiles \.tile \.n \{[^}]*grid-column: 2;[^}]*white-space: nowrap;/);
+  assert.match(narrow, /\.tiles \.tile \.scope, \.tiles \.tile \.l, \.tiles \.tile \.s \{ grid-column: 1; \}/);
+});
