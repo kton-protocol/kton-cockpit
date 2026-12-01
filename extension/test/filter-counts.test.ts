@@ -47,7 +47,8 @@ test("filter: filter: segments from choices, the default checked, a change emits
 test("filter: nav counts: the cards' count, else the tables' rows summed, else none", async () => {
   const { navCount } = await media("design/nav.js");
   assert.equal(navCount("4", ["9"]), "4");
-  assert.equal(navCount(undefined, ["3", "4"]), "7");
+  assert.equal(navCount(undefined, ["3", "4"]), "3", "the main table only: the first one with a count, never the sum");
+  assert.equal(navCount(undefined, ["", "5", "2"]), "5", "a table without a count is passed over");
   assert.equal(navCount(undefined, ["0"]), "0");
   assert.equal(navCount(undefined, []), undefined);
   assert.equal(navCount(undefined, ["x"]), undefined);

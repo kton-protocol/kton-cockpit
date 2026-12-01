@@ -61,7 +61,7 @@
 //             60 px; two buttons stack, two lines at most, more sit two to a line), at most 14rem; the buttons never
 //             break inside a word, and the column spans both lines of the row
 //   ellipsis  a column kept on one line: it takes the width the other cells leave, a longer value is cut with an
-//             ellipsis, and its full text is the tooltip (the column's own <column>Tip when the answer has one). A
+//             ellipsis (in line 2 too, where the item is cut at the block's width), and its full text is the tooltip (the column's own <column>Tip when the answer has one). A
 //             comma list names several columns. In a table that has other columns, this is the one that grows.
 //   <column>Tip  a column answered beside another is that column's tooltip text (not shown as a column of its own)
 //   a hex value of 16 or more characters (a hash) is shown as its first 8, the full value in the tooltip; a click or
@@ -625,7 +625,7 @@ function table(rows, cols, { o, esc, value, shortly, click, perRow, rowButtons, 
   const line2Of = (r) =>
     T.line2
       .filter((d) => value(r[d.col]))
-      .map((d) => `<span class="l2i" data-col="${esc(d.col)}"><span class="l2l">${esc(d.label ?? label(d.col))}</span> ${part(r, d.col, false).inner}</span>`)
+      .map((d) => `<span class="l2i" data-col="${esc(d.col)}"${ell.has(d.col) ? " data-ell" : ""}><span class="l2l">${esc(d.label ?? label(d.col))}</span> ${part(r, d.col, false).inner}</span>`)
       .join("");
   const inlineActs = perRow && o.actsIn !== "details";
   const width = line1.length + (inlineActs ? 1 : 0);

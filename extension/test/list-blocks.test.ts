@@ -69,6 +69,21 @@ test("list: ellipsis: the named column's cell is marked, its full text is the to
   assert.match(css, /td\[data-ell\] \{[^}]*max-width: 0;[^}]*overflow: hidden; text-overflow: ellipsis/);
 });
 
+test("list: ellipsis: a column shown on line 2 is marked too, with its full text as the tooltip", async () => {
+  const data = [{ a: "A", b: "b1", c: "A long note that must not wrap onto a third line" }];
+  const h = await rows({ ellipsis: "c", cols: ["a", "b"], line2: ["c|Note"] }, data, ["a", "b", "c"]);
+  assert.match(h, /<span class="l2i" data-col="c" data-ell><span class="l2l">Note<\/span> <span data-tip="A long note that must not wrap onto a third line">/);
+  assert.doesNotMatch(await rows({ cols: ["a", "b"], line2: ["c|Note"] }, data, ["a", "b", "c"]), /l2i"[^>]*data-ell/, "no option: not marked");
+  const css = readFileSync(join(process.cwd(), "media", "workbench", "design", "workbench.css"), "utf8");
+  assert.match(css, /\.l2i\[data-ell\] \{[^}]*overflow: hidden; text-overflow: ellipsis/);
+});
+
+test("frame css: the banner is one line with an ellipsis; below 440 px only the banner and loading line are sticky", () => {
+  const css = readFileSync(join(process.cwd(), "media", "workbench", "design", "workbench.css"), "utf8");
+  assert.match(css, /\.wb-banner \{[^}]*white-space: nowrap; overflow: hidden; text-overflow: ellipsis/);
+  assert.match(css, /@media \(max-width: 439\.98px\) \{[^}]*#wb-top\.wb-sticky \{ display: contents; \}[^}]*#wb-top > \.wb-banner \{ position: sticky/);
+});
+
 test("list: groupCount hide: the header names no count; groupSum stays", async () => {
   const data = [{ g: "mine", a: "x", n: "2" }, { g: "mine", a: "y", n: "3" }];
   const on = await rows({ group: "g" }, data, ["g", "a", "n"]);
