@@ -1,5 +1,7 @@
 # AGENTS.md
 
+**Read [PRINCIPLES.md](PRINCIPLES.md) first.** It overrides everything below, every ADR and the SPEC.
+
 This is the source repository for **kton-cockpit**: a command-line tool with exactly
 three verbs — `publish` (veröffentlichen), `say` (sagen), `ask` (fragen) — for doing work in a
 [kton](https://kton.dev) federation and leaving a record of it that somebody else can check.
