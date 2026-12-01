@@ -342,6 +342,11 @@ func (r *Runner) KeyID(ctx context.Context, pubkeyPath string) (string, error) {
 	return core.KeyIDHex(pub), nil
 }
 
+// SignerKeyID is the keyid of the public half that sits beside a private key file.
+func (r *Runner) SignerKeyID(ctx context.Context, signKey string) (string, error) {
+	return r.KeyID(ctx, pubHalfOf(signKey))
+}
+
 // Records returns every record this repo's plankton and nekton registries hold, in that order.
 //
 // It replaces reading them over `kton serve`'s /sync, which #83 removed with the observation that
@@ -1476,6 +1481,27 @@ func (r *Runner) KernelHead(ctx context.Context, scopeID string) (head *ScopeHea
 	}, true
 }
 
+// ScopeState is the kernel's whole answer about a scope over the registries this repository reads
+// (registry.ScopeHeads over the own registry and every federation source that exists), unfiltered: a
+// close is judged by exactly its heads, what is unresolved and what is unreadable, so none of them may
+// be folded into "not ok" as KernelHead does. Only the scope's own file is read in each registry.
+func (r *Runner) ScopeState(ctx context.Context, scopeID string) (nregistry.ScopeHead, error) {
+	inputs, err := Inputs(ctx, r.cfg)
+	if err != nil {
+		return nregistry.ScopeHead{}, err
+	}
+	var dirs []string
+	for _, in := range inputs {
+		if Exists(in.NektonDir) {
+			dirs = append(dirs, in.NektonDir)
+		}
+	}
+	if len(dirs) == 0 {
+		return nregistry.ScopeHead{}, fmt.Errorf("no nekton registry exists to read scope %s from", scopeID)
+	}
+	return nregistry.ScopeHeads(scopeID, dirs...)
+}
+
 // ScopeChain returns every claim this registry holds that names scopeID, in the order the registry
 // received them.
 //
@@ -1617,21 +1643,50 @@ const SealPredicate = "https://kton.dev/v/sealedAt"
 // gap SPEC §9.6 otherwise has to state as a limit — tail truncation is undetectable IN-BAND, and a seal
 // is the out-of-band record that detects it.
 func (r *Runner) SealScope(ctx context.Context, childScope, childHead, parentScope, parentHead, signKey string) (string, error) {
+	return r.chainIntoParent(ctx, "seal", SealPredicate, childScope, childHead, parentScope, parentHead, signKey)
+}
+
+// ClosePredicate and ReopenPredicate are the terms a close and a reopen use (ADR-023 D1), beside
+// sealedAt and for the same reason: the closed scope's seed is the subject, and a close's object is the
+// head the scope was at when it was closed. A reopen names no head, it only withdraws the close.
+const (
+	ClosePredicate  = "https://kton.dev/v/closedAt"
+	ReopenPredicate = "https://kton.dev/v/reopenedAt"
+)
+
+// CloseScope records that a scope is closed at head, as a claim chained into its parent. Like a seal it
+// is written without a template, so it is reachable only from an operator subcommand and never from the
+// claim ceiling a session writes against; whether it counts is the reader's judgment (internal/closed).
+func (r *Runner) CloseScope(ctx context.Context, childScope, childHead, parentScope, parentHead, signKey string) (string, error) {
+	return r.chainIntoParent(ctx, "close", ClosePredicate, childScope, childHead, parentScope, parentHead, signKey)
+}
+
+// ReopenScope records that a closed scope is open again, as a claim chained into its parent after the
+// close it withdraws.
+func (r *Runner) ReopenScope(ctx context.Context, childScope, parentScope, parentHead, signKey string) (string, error) {
+	return r.chainIntoParent(ctx, "reopen", ReopenPredicate, childScope, "", parentScope, parentHead, signKey)
+}
+
+// chainIntoParent signs a claim about a child scope (its seed is the subject; object, when given, is a
+// head of the child) and chains it into the parent scope after parentHead. what names it in an error.
+func (r *Runner) chainIntoParent(ctx context.Context, what, predicate, childScope, object, parentScope, parentHead, signKey string) (string, error) {
 	defer r.wrote()
 	keyid, err := r.KeyID(ctx, pubHalfOf(signKey))
 	if err != nil {
-		return "", fmt.Errorf("reading the keyid to seal under: %w", err)
+		return "", fmt.Errorf("reading the keyid to %s under: %w", what, err)
 	}
 	// Built as a spec rather than through a template, deliberately: a template is what the claim
-	// ceiling is expressed in, and a seal a session could forge would be worth nothing.
+	// ceiling is expressed in, and a claim a session could forge would be worth nothing.
 	spec := nclaim.Spec{
 		Subject:   []nclaim.SubjectSpec{{Hash: childScope}},
-		Predicate: SealPredicate,
-		Object:    map[string]any{"hash": childHead},
+		Predicate: predicate,
 		By:        "key:" + keyid,
 		When:      time.Now().UTC().Format(time.RFC3339),
 		Scope:     parentScope,
 		Prev:      parentHead,
+	}
+	if object != "" {
+		spec.Object = map[string]any{"hash": object}
 	}
 	priv, err := r.SigningKey(signKey)
 	if err != nil {
@@ -1639,14 +1694,14 @@ func (r *Runner) SealScope(ctx context.Context, childScope, childHead, parentSco
 	}
 	env, id, err := nclaim.SignWith(spec, priv)
 	if err != nil {
-		return "", fmt.Errorf("signing the seal: %w", err)
+		return "", fmt.Errorf("signing the %s: %w", what, err)
 	}
 	reg, err := nregistry.Open(r.cfg.NektonDir)
 	if err != nil {
 		return "", fmt.Errorf("opening the nekton registry: %w", err)
 	}
 	if _, _, err := reg.Add(env); err != nil {
-		return "", fmt.Errorf("the seal was signed but the registry refused it: %w", err)
+		return "", fmt.Errorf("the %s was signed but the registry refused it: %w", what, err)
 	}
 	return id, nil
 }
