@@ -74,10 +74,6 @@ func (c *Cockpit) Config(ctx context.Context) (*config.Config, error) {
 	return cfg, nil
 }
 
-func Refuse(code, clause, format string, args ...any) error {
-	return refuse(code, clause, format, args...)
-}
-
 func Persist(ctx context.Context, cfg *config.Config, paths []string, message string) (backend.Revision, error) {
 	return persist(ctx, cfg, paths, message)
 }
