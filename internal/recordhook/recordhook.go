@@ -4,6 +4,7 @@ package recordhook
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/kton-protocol/kton-cockpit/internal/binaries"
@@ -32,6 +33,16 @@ type Failure struct {
 }
 
 func (f *Failure) Error() string { return f.Err.Error() }
+
+// FailureOf is err as a Failure: a hook's own, or one named after the hook for a plain error, so a hook
+// registered later that returns any error still refuses rather than crashing after the record was stored.
+func FailureOf(name string, err error) *Failure {
+	var f *Failure
+	if errors.As(err, &f) {
+		return f
+	}
+	return &Failure{Code: name, Err: err}
+}
 
 // The modules, in the order their hooks run.
 const (
@@ -79,7 +90,7 @@ func Run(ctx context.Context, cfg *config.Config, r *binaries.Runner, id string,
 		if h := hooks[name]; h == nil {
 			continue
 		} else if out, err := h(ctx, cfg, r, id, kind); err != nil {
-			return res, err
+			return res, FailureOf(name, err)
 		} else if out != nil {
 			res = *out
 		}
