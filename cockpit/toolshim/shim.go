@@ -1,4 +1,7 @@
-package cockpit
+// Package toolshim is the dispatcher of the tool shims (ADR-014), an optional module: the core
+// (package cockpit) does not import it, nor internal/toolcall. A binary links it for `cockpit shim`.
+// It uses the core only through its exported API.
+package toolshim
 
 // shim.go is the dispatcher of a tool shim (ADR-014): a call from a calling environment that is
 // answered from a record of the same call, or run in the tool's own pinned image and recorded.
@@ -21,6 +24,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/kton-protocol/kton-cockpit/cockpit"
 	"github.com/kton-protocol/kton-cockpit/cockpit/executor"
 	"github.com/kton-protocol/kton-cockpit/internal/binaries"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
@@ -28,6 +32,12 @@ import (
 	"github.com/kton-protocol/kton-cockpit/internal/toolcall"
 	"kton.dev/plankton/core"
 )
+
+// Dispatcher answers tool calls for one cockpit.
+type Dispatcher struct{ c *cockpit.Cockpit }
+
+// New is the dispatcher of the repository c works in.
+func New(c *cockpit.Cockpit) *Dispatcher { return &Dispatcher{c: c} }
 
 // ToolCall is one call of a tool, as a shim hands it over.
 type ToolCall struct {
@@ -76,24 +86,24 @@ const (
 // Call answers one tool call: from this repository's own record of the same call when there is
 // one, or by running the tool in its configured image on exactly the staged inputs and recording
 // that run.
-func (c *Cockpit) Call(ctx context.Context, in ToolCall) (*ToolResult, error) {
-	cfg, err := config.Load(ctx, c.dir())
+func (d *Dispatcher) Call(ctx context.Context, in ToolCall) (*ToolResult, error) {
+	cfg, err := config.Load(ctx, d.c.Dir())
 	if err != nil {
-		return nil, refuse("binding", "SPEC §5", "%v", err)
+		return nil, cockpit.Refuse("binding", "SPEC §5", "%v", err)
 	}
 	sh, ok := cfg.Raw.Shims[in.Tool]
 	if !ok {
-		return nil, refuse("shim.unknown", "ADR-014", "%q is not a tool this repository's shims configure", in.Tool)
+		return nil, cockpit.Refuse("shim.unknown", "ADR-014", "%q is not a tool this repository's shims configure", in.Tool)
 	}
 	if in.Collector != sh.Collector {
-		return nil, refuse("shim.collector", "ADR-014", "the shim collected with %q, but %s is configured with %q",
+		return nil, cockpit.Refuse("shim.collector", "ADR-014", "the shim collected with %q, but %s is configured with %q",
 			in.Collector, in.Tool, sh.Collector)
 	}
 	if err := checkCall(in); err != nil {
-		return nil, refuse("shim.path", "ADR-014, section 8", "%v", err)
+		return nil, cockpit.Refuse("shim.path", "ADR-014, section 8", "%v", err)
 	}
 	rebased, base := rebase(in)
-	res, err := c.call(ctx, cfg, sh, rebased)
+	res, err := d.call(ctx, cfg, sh, rebased)
 	if res != nil && base != "" {
 		for i := range res.Files {
 			res.Files[i].Path = path.Join(base, res.Files[i].Path)
@@ -150,7 +160,7 @@ func rebase(in ToolCall) (ToolCall, string) {
 	return out, prefix
 }
 
-func (c *Cockpit) call(ctx context.Context, cfg *config.Config, sh config.Shim, in ToolCall) (*ToolResult, error) {
+func (d *Dispatcher) call(ctx context.Context, cfg *config.Config, sh config.Shim, in ToolCall) (*ToolResult, error) {
 
 	stage, err := os.MkdirTemp("", "cockpit-shim-")
 	if err != nil {
@@ -171,7 +181,7 @@ func (c *Cockpit) call(ctx context.Context, cfg *config.Config, sh config.Shim, 
 		args[i] = a
 	}
 	r := binaries.New(cfg)
-	if err := unlockKeys(r, cfg.PlanktonKey); err != nil {
+	if err := cockpit.UnlockKeys(r, cfg.PlanktonKey); err != nil {
 		return nil, err
 	}
 	rec := binaries.AuthorInput{

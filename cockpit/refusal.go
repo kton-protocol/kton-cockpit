@@ -95,6 +95,12 @@ func (r *Refusal) noteStored() {
 // Error is the reason alone, exactly as a person reads it.
 func (r *Refusal) Error() string { return r.Reason }
 
+// Refuse is the refusal a module returns: the same shape and the same locked-key and module.absent
+// mapping the core uses for its own.
+func Refuse(code, clause, format string, args ...any) error {
+	return refuse(code, clause, format, args...)
+}
+
 func refuse(code, clause, format string, args ...any) error {
 	// A key that is locked is identity.locked wherever it surfaced, whatever the call that wanted it
 	// meant to report (a kernel call, a scope's seed): the caller names no code for it, and the
