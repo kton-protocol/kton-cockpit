@@ -13,8 +13,8 @@ const seed = JSON.parse(readFileSync(`${WORK}/seed.json`, "utf8"));
 const P = seed.proposals;
 const iriOf = (id) => `https://kton.dev/o/${id.slice(7)}`;
 const results = [];
-// POLL_SECONDS (run.sh, default 2): the window's poll; waits that depend on a poll grow with it
-const POLL_S = Number(process.env.POLL_SECONDS || 2);
+// POLL_SECONDS (run.sh, default 30): the window's poll; waits that depend on a poll grow with it
+const POLL_S = Number(process.env.POLL_SECONDS || 30);
 const PT = (ms) => ms + 2 * POLL_S * 1000;
 let current = null;
 const started = new Date();

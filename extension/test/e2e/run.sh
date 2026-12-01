@@ -16,7 +16,7 @@ set -eu
 # Bounds (a test window must not take its host down): every container of the run gets --memory TEST_MEMORY, the
 # window's also --cpus CS_CPUS; POLL_SECONDS is the window's poll (the steps' waits grow with it); INDEX_MEMORY is the
 # index.memory a seed may give a registry it configures.
-TEST_MEMORY="${TEST_MEMORY:-4g}"; CS_CPUS="${CS_CPUS:-2}"; POLL_SECONDS="${POLL_SECONDS:-2}"; INDEX_MEMORY="${INDEX_MEMORY:-4g}"
+TEST_MEMORY="${TEST_MEMORY:-4g}"; CS_CPUS="${CS_CPUS:-2}"; POLL_SECONDS="${POLL_SECONDS:-30}"; INDEX_MEMORY="${INDEX_MEMORY:-4g}"
 WORK="$1"; COCKPIT="$2"
 HERE=$(cd "$(dirname "$0")" && pwd)
 VOCAB="${3:-$HERE/vocabulary}"
