@@ -801,6 +801,15 @@ answer names its id and says not to seed it again.
 
 > **Checked by:** `TestScopeSeed_ANameIsOpenedOnce`.
 
+`scope seed`, `scope seal` and `scope read` are a Go API first — `cockpit.ScopeSeed`, `ScopeSeal` and
+`ScopeRead` on `*Cockpit` — with the command line on top: it parses, calls them and prints (PRINCIPLES.md,
+principle 3). A refusal they make carries a code (`scope.name`, `scope.exists`, `scope.unknown`,
+`scope.noparent`, `scope.parentmissing`, `scope.empty`, `scope.notscope`); a seal's warnings come back in
+the result instead of being printed.
+
+> **Checked by:** `TestScopeSeed_OpensOnceAndDoesNotEditTheConfig`, `TestScopeSeal_RatchetsAndRefusesWhereThereIsNoParent`,
+> `TestScopeRead_JudgesAForeignFileWithoutIngestingIt`, `TestScopeRead_Refusals`, `TestCLI_ThinFilesDoNotHoldLogic`.
+
 The tip MUST be read from the substrate on every claim, never remembered between them. A cockpit
 that cached it would hold mutable state about a chain it does not own, and would be stale the moment
 another writer's claim arrived.

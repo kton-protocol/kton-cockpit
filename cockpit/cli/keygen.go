@@ -135,7 +135,7 @@ func runKeygen(ctx context.Context, args []string) error {
 		return berr
 	}
 	if !slices.Contains(cfg.Raw.Trust.Tiers, "self") {
-		if err := editConfig(config.ConfigPath(cfg.RepoRoot), set([]string{"trust", "tiers"}, append(slices.Clone(cfg.Raw.Trust.Tiers), "self"))); err != nil {
+		if err := config.EditFile(config.ConfigPath(cfg.RepoRoot), config.Set([]string{"trust", "tiers"}, append(slices.Clone(cfg.Raw.Trust.Tiers), "self"))); err != nil {
 			return err
 		}
 	}
