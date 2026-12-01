@@ -199,19 +199,30 @@ which the cockpit MUST NOT read or write.
 - **Private keys are never in a repository.** The identity (`.kton/local/identity.json`) names keys
   outside it (by default `~/.kton-keys`). A cockpit MUST refuse an identity that names a key inside
   the repository, and `keygen` MUST refuse to write one there. A checkout without an identity can
-  still ask; the verbs that sign say what is missing.
+  still ask; the verbs that sign say what is missing. `keygen` is a Go API first — `cockpit.Keygen`, which
+  needs no repository and writes a private key through the kernel's `core.WriteKeyFile` (it refuses to
+  overwrite one) — with the command line on top: it parses, calls and prints (PRINCIPLES.md, principle 3).
+  Its refusals carry codes (`keygen.name`, `keygen.ring`, `keygen.pubkey`).
 - **A tier is its folder.** `trust.tiers` names the tiers; a tier's keys are the `*.pub` files in
   `.kton/keys/<tier>/` and nothing else, never a package's `keys/`. A private key in a tier folder, by
   its extension or by its contents, MUST be refused, since the folders are shared and served. The folder
   is read by listing it: the repository's path is never a pattern, so a checkout at `…/repo*` does not
   read `…/repoEVIL`'s keys, and one whose path holds `\` or `[` does not lose its own. The same holds
   wherever the cockpit lists files by name (key rings, package keys, run journals, query leftovers).
+- **`trust add`, `trust list` and `trust remove` are a Go API first** — `cockpit.TrustAdd`, `TrustList` and
+  `TrustRemove` on `*Cockpit` — with the command line on top: it parses, calls and prints (PRINCIPLES.md,
+  principle 3). Tier `self` is refused for both add and remove (`trust.self`), removing a tier that is not
+  configured is `trust.unknown`, a tier name the configuration would refuse is `trust.name` before any key is written; `TrustAdd` without `Yes` writes nothing.
 - **Publish never writes `.kton/`**, and a container run sees it masked (§10.2).
 
 > **Checked by:** `TestLayout_TheReservedNamesCoverTheLayout`, `TestPersist_NeverTakesKtonLocal`,
 > `TestSync_RefusesWhileKtonLocalIsTracked`, `TestIdentity_AKeyInsideTheRepositoryIsRefused`,
-> `TestKeygen_RefusesAKeyFolderInsideTheRepository`, `TestConfig_RefusesSettingsThatWouldDiscloseOrOverwrite`,
+> `TestKeygen_RefusesAKeyFolderInsideTheRepository`,
+> `TestKeygen_RefusesARingInsideTheRepository`, `TestKeygen_RefusesToOverwriteAnExistingKey`,
+> `TestKeygen_EncryptedIsReadBySSHKeygen`, `TestConfig_RefusesSettingsThatWouldDiscloseOrOverwrite`,
 > `TestFixture_CommitsThePublicKeysAndNeverThePrivateOnes`, `TestTrustAdd_TakesThePeersOwnKeysOnly`,
+> `TestTrust_AddPreviewsThenWritesThenLists`, `TestTrust_Refusals`, `TestTrust_RemoveDropsTheTierAndKeepsTheFolder`,
+> `TestCLI_ThinFilesDoNotHoldLogic`,
 > `TestValidatePublishPath_RejectsTheKtonFolder`, `TestContainer_TheTrustBaseIsNotInTheRoom` (`-tags docker`),
 > `TestConfig_ATiersKeysAreItsFolderNotAPattern`, `TestDirfiles_NamedListsOneDirectoryByPrefixAndSuffix`.
 
@@ -698,7 +709,15 @@ The configuration MAY also admit installed packages (`claims.allowedPackages`; `
 name (§9.9). A package that fails its structural check MUST contribute nothing, and the other admitted
 packages MUST keep working. A name two admitted sources bring MUST NOT be resolved by order: it is
 offered only qualified, as `<package>/<name>`, for each of them, and `doctor` says so, as it says which
-admitted package contributes nothing and why. Since the qualifier is a package's own name, two admitted
+admitted package contributes nothing and why. The collision MUST be named wherever a person meets it,
+not left to read as a missing name: `say` of the plain template name refuses `template.collision`, and a
+named query (`ask sparql --name`, a workflow query) refuses `query.collision`, each naming the name and both
+packages (as `<name>@<label>`) and saying that one must be removed from `claims.allowedPackages`; `doctor` and
+`say`'s overview list each collision; `ui list --json` carries `collisions: [{with, kind, name}]` on each
+colliding package (absent when none) and its text form says so; and `install --allow` of a package that
+collides with an already admitted one still installs but prints a warning naming the collision. Which of
+the two wins is the configuration's explicit choice, not install order. Checked by
+`TestVocabulary_ACollisionIsNamedByTheRefusal` and `TestCollision_IsNamedWhereAPersonLooks`. Since the qualifier is a package's own name, two admitted
 packages of one name MUST both be refused, so a qualified name never means another key's package. A
 template MUST declare the name it is filed under, without `/`, or its package is refused; of one package
 installed in several revisions, the latest counts. A qualified template's `nk:template` in the query
@@ -1561,7 +1580,7 @@ The dispatcher is an optional module, package `cockpit/toolshim`; the core packa
 > `TestShim_AnOutputAboveTheCallsDirectoryIsWritten`, `TestShim_FilesUnderTheStreamsDirectoryNeverComeBack`,
 > `TestShim_ARunThatLeavesTooMuchIsNotRead`, `TestCollect_ARepeatedIncludeIsReadOnce`,
 > `TestCollect_NonmemTakesTheControlStreamAndWhatItReads`.
-> `TestLoopbackOnly`, `TestLoopbackDoors_RefuseOtherPages`, `TestTheCoreImportsNoOptionalModule`.
+> `TestLoopbackOnly`, `TestLoopbackDoors_RefuseOtherPages`, `TestTheCoreGainsNoOptionalModule`.
 
 ## 11 Carried evidence *(optional)*
 
@@ -1845,6 +1864,24 @@ user's repository roots to whoever runs it.
 
 > **Checked by:** `TestOxigraph_ListsItsRegistriesAndWhoReadsThem` (`-tags docker`),
 > `TestServe_ListingsAreTheCommandLinesJSON`.
+
+The index is a cache ([PRINCIPLES.md](PRINCIPLES.md), principle 6), so it MAY forget a registry no view reads any
+more. A registry is evicted when it is not among the registries of the build or configuration that sweeps and
+no repository read it within `evictAfter` (seven days; a read is the note above). A registry with no read
+note, one read before notes were kept, is first marked `urn:kton:unreadSince` and kept; it is evicted once
+that mark is older than `evictAfter` and no read note has appeared, so an absent note never means "evict
+now". Eviction removes the record graphs and attribution graphs no other registry holds, the registry's own
+triples in `urn:kton:index` and the chain links of claims no other registry holds, and takes the key mark
+off every view that listed it, so such a view is built whole and the registry read from 0 at its next
+query. It MUST NOT touch `urn:kton:observed:*`, loaded graphs (§12.6), the views, or a graph another
+registry still holds. A build sweeps after it finishes, at most once an hour per index directory and never
+on a warm query, and never while another build runs. The same sweep drops a view (the graphs of one set of
+registries, trusted keys and templates, with its mark and kept file) that no repository read within `evictAfter`,
+by the read notes kept per view, with the same first-sight mark for a view without a note; it never drops
+the view of the build that sweeps (for `index sweep`, the view the current configuration and trusted keys name) or one that
+is being built. `cockpit index sweep [--older <duration>]` sweeps now and prints what it evicted.
+
+> **Checked by:** `TestEvict_*` in `internal/index/oxigraph` (`-tags docker`).
 
 A build of a view SHOULD say so while it runs: `index status --json` lists this repository's builds
 (`building`: slot, since, phase), and a build whose process ended is not listed, so a frontend waiting on

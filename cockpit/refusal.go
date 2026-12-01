@@ -30,6 +30,8 @@ import (
 //	output-dir.not-empty      outputDir held files before the run (SPEC §10)
 //	corpus.uncorroborated     a basis lacks the reproductions this repository requires (SPEC §8.4)
 //	template.not-allowed      the claim template is outside the configured ceiling (SPEC §8.1)
+//	template.collision        two allowed packages bring the template name; neither is offered under it (SPEC §8.1)
+//	query.collision           two allowed packages bring the query name; neither is offered under it (SPEC §8.1)
 //	reproduction.not-met      the reproduction precondition failed (SPEC §8.2)
 //	scope.unknown             the claim scope is not configured or not ingested
 //	filter.invalid            an ask filter names something that does not exist (SPEC §9.2)
