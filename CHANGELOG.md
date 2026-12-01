@@ -34,6 +34,18 @@
 
 ### Changed
 
+- Go API (breaking): **the index is a module, `cockpit/indexmod`** (linked by `cockpit/defaults`), and the core
+  package `cockpit` no longer depends on `internal/index` or `internal/index/oxigraph`. `Load`,
+  `LoadedGraphs`, `DropLoaded` and `Reproduce` are no longer methods of `*Cockpit`: they are
+  `indexmod.Load(ctx, c, req)`, `indexmod.LoadedGraphs(ctx, c)`, `indexmod.DropLoaded(ctx, c, ref)` and
+  `indexmod.Reproduce(ctx, c, req)`, with `LoadRequest`, `LoadResult`, `LoadList`, `ReproduceRequest` and
+  `ReproduceResult` in `indexmod`. The JSON they print and `ask`'s answer are unchanged. A binary that does not
+  link the module refuses `ask sparql` (free, named, reproducible), `workflow list`, `cockpit load`,
+  `cockpit reproduce`, `cockpit index …`, serve's `index/status` and `index/registries`, and serve events over
+  `index.kind: oxigraph` as `module.absent`; every other `ask`, `say` and `publish` answers as before. The
+  reader moved to `binaries.OpenReader`, `OpenHeldReader`, `AnsweredBy` and `ForgetHeld`. `cockpit index` and
+  `cockpit load`/`reproduce` print the module's usage. `ask sparql` has one tokenizer, and `workflow list`
+  asks through `ask sparql --name workflows`. See [PRINCIPLES.md](PRINCIPLES.md), principles 1 and 6.
 - Go API: `keygen` and `trust` are Go first. `cockpit.Keygen` (needs no repository; takes the passphrase
   source as a function, so no terminal is needed) writes a private key through the kernel's
   `core.WriteKeyFile`, which refuses to overwrite one and reports a filesystem that does not enforce the mode;
