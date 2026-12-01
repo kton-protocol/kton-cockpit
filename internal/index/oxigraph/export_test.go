@@ -143,3 +143,10 @@ func SetSweepEvery(d time.Duration) func() {
 
 // Sweeps is how many times a build asked whether to sweep and how many sweeps ran, for a test.
 func Sweeps() (considered, ran int64) { return sweepsConsidered.Load(), sweepRuns.Load() }
+
+// SetEvictHook sets what runs between an eviction's selection and its updates; it returns the undo.
+func SetEvictHook(f func(reg string)) func() {
+	was := evictHook
+	evictHook = f
+	return func() { evictHook = was }
+}

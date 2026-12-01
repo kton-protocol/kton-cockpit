@@ -471,3 +471,26 @@ func TestEvict_AViewOfASmallerConfigurationIsDroppedWhenASourceIsAdded(t *testin
 		t.Errorf("the current view stays and answers: %+v", a.Rows)
 	}
 }
+
+// F1: what an eviction drops is decided inside the update that drops it. A registry that comes to hold one of
+// the evicted registry's records after the selection and before the update keeps it.
+func TestEvict_ARecordAnotherRegistryComesToHoldMeanwhileSurvives(t *testing.T) {
+	w := newEvWorld(t, false)
+	w.ask()
+	g := recordGraph(w.bid)
+	if w.graphTriples(g) == 0 {
+		t.Fatal("setup: B's record is in the store")
+	}
+	defer oxigraph.SetEvictHook(func(string) {
+		w.update(fmt.Sprintf(`INSERT DATA { GRAPH <urn:kton:index> { <urn:kton:reg:0000000000000000000000ff> <urn:kton:holds> <%s> } }`, g))
+	})()
+	w.withSource(false)
+	w.at = w.t0.Add(8 * 24 * time.Hour)
+	w.ask()
+	if w.bHeld() != 0 {
+		t.Fatal("B was not evicted")
+	}
+	if w.graphTriples(g) == 0 {
+		t.Error("a record another registry came to hold during the eviction was dropped")
+	}
+}

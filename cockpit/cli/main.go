@@ -219,7 +219,7 @@ usage:
   cockpit federation  add <name> <git-URL|checkout> / list / pull / remove — read other registries
   cockpit sync     take in what others shared, share what is here, then pull the federation sources
   cockpit config   show the configuration, or set one value (config persist.share off)
-  cockpit index    status / registries / sweep / start / stop / rebuild — the machine's index daemon (index.kind oxigraph)
+  cockpit index    status / registries / start / stop / rebuild — the machine's index daemon (index.kind oxigraph)
   cockpit shim     serve --socket PATH | --listen 127.0.0.1:PORT — answer the tool shims (ADR-014)
 %s  cockpit keygen   make a signing identity (keys/<name>.key + .pub, and the claims pair); --encrypt protects the keys with a passphrase
   cockpit version  what this binary is, and which kernel is compiled into it

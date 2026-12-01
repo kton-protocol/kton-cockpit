@@ -4,17 +4,14 @@
 
 ### Added
 
-- **The oxigraph index forgets registries no view reads any more.** Removing a source from `federation.sources`
-  never removed its registry from the index (measured on ai1: two dry-run registries held 45,589 records, 43 %
-  of one user's index; the shared daemon held 38 unread registries), and `index rebuild` also drops loaded
-  graphs and observations. A build now sweeps, at most once an hour per index directory, registries that are
-  not in its inputs and that no repository read for 7 days (a registry with no read note is marked unread
-  first and evicted a week later). `cockpit index sweep [--older <duration>]` sweeps on demand and prints what
-  it evicted. The sweep also drops views no repository read for 7 days (removing a source leaves the old
-  configuration's view, most of the store's triples, behind otherwise). Loaded graphs, `urn:kton:observed:*`, views and graphs another registry holds are never touched.
-  SPEC §12.4; [PRINCIPLES.md](PRINCIPLES.md), principle 6.
-
-
+- **The oxigraph index forgets registries and views no repository reads any more.** Removing a source from
+  `federation.sources` never removed its registry from the index (measured on ai1: two dry-run registries held
+  45,589 records, 43 % of one user's index; the shared daemon held 38 unread registries), nor the old
+  configuration's view, and `index rebuild` also drops loaded graphs and observations. A build now sweeps, at
+  most once an hour per index directory, the registries not in its inputs and the views other than its own that
+  no repository read for 7 days (one with no read note is marked unread first and dropped a week later). It is
+  automatic and inside the index: no command. Loaded graphs, `urn:kton:observed:*` and graphs another registry
+  holds are never touched. SPEC §12.4; [PRINCIPLES.md](PRINCIPLES.md), principle 6.
 - **`workflow propose|extract --cut EXECUTION`** (Go: `AskRequest.Cut`, `WorkflowExtractRequest.Cut`): leaves an
   execution out of the ray, with what reaches the endpoints only through it, so a fixed input that happens to carry
   an earlier output's bytes is an input, not a traced step (qualification, after #286; SPEC §9.7).
@@ -28,7 +25,6 @@
 - **`version --json` lists `features`** (`say.batch`, `say.stored-fields`; Go: `cockpit.Features()`), so a
   frontend checks what a cockpit can do instead of its release number, which a build from main does not have
   (ui-shell, #285). The text form prints one `features:` line.
-
 ### Fixed
 
 - **`workflow extract` finds the files of a step published with `--base`** (qualification): a record's paths are
@@ -215,7 +211,6 @@ Reviewed by kton-review (#259-#267, #269, #270; cockpit-runtime #257).
   CURIE role resolves through the package's own alias file instead of getting the template refused
   (kton-review F1, F2 on #260).
 
-
 ### Fixed
 
 - **`say` confirms a claim chained onto a predecessor only a federation source holds** instead of refusing
@@ -276,7 +271,6 @@ kton-review's G1 on #254), reviewed by kton-review.
 
 - Nothing to do. A checkout whose path holds `*`, `?`, `[` or `\` now trusts exactly the keys in its own
   tier folders: run `cockpit trust list` there once to see them.
-
 
 ### Fixed
 
@@ -359,7 +353,6 @@ The code reviewed by kton-review (#242's help text after its merge); #237 is ADR
   every guard and fails closed (a guard that panics, times out or does not answer refuses; every guard must
   allow). Nothing calls it yet, and without a guard module nothing changes.
 
-
 ### Fixed
 
 - **A say no longer reads the union to confirm itself** (userinterface's T12 trace): the claim is confirmed in
@@ -408,7 +401,6 @@ The code reviewed by kton-review; ADR-019 by userinterface and qm.
 - **kton v0.4.3** (plankton, nekton, kton; #231): a declared step carries `nk:declared` (`"hand"`,
   `"heuristic:<name>"`) in a query; a step its signer did not declare carries none (kton#292).
 
-
 ### Fixed
 
 - **A short id is refused in every field of a say** (#230), not only as the subject (userinterface, dry run 1): a
@@ -436,7 +428,6 @@ kton-review.
   (`SAMPLE`, `GROUP_CONCAT`, a `LIMIT` without a total order), blank nodes, results over the limit.
   `cockpit reproduce` follows in part 2.
 
-
 ### Fixed
 
 - **A say no longer rebuilds the whole view** (#226): the view is replaced graph by graph, only the graphs
@@ -450,7 +441,6 @@ kton-review.
 
 A patch release: large federated views fit into the index again, and steps declared afterwards say so; each
 reviewed by kton-review.
-
 
 ### Fixed
 
@@ -511,7 +501,6 @@ record; each reviewed by kton-review (#195, #203, #205-#215). Tracks kton v0.4.2
   signers), `events/sourcePulled` and `events/indexMoved` (after the index holds them; the view and the
   scopes that changed). The cursor is the feed's, so a restarted `serve` resumes where it was.
 
-
 ### Fixed
 
 - **A federation source with a record or a store line it cannot load fails the union**, naming the source
@@ -545,7 +534,6 @@ ktonpkg v0.9.11.
   index loads it again after a rebuild. A query's named graphs are exactly this repository's loaded graphs; a
   load never takes a record's graph name (`derived.clash`). `--list`, `--drop <sha256>`.
 - **ktonpkg v0.9.11:** ui entries carry their `scopes` (`records`).
-
 
 ### Fixed
 
@@ -591,7 +579,6 @@ kton-review. Tracks kton v0.4.1 and ktonpkg v0.9.9. Nothing to migrate from v0.5
 - **`bind` and `bindTerms` reach sub-selects** (SPEC §9.9): the `VALUES` clause goes first into every sub-select's
   group too; a brace inside a `SELECT`'s expressions (`EXISTS { }`) is not taken for its group.
 - **kton v0.4.1**: nekton, plankton and kton pinned to the tags (`Registry.AddAll`, the Windows `.seq` retry).
-
 
 ### Fixed
 
@@ -661,7 +648,6 @@ kton-review. Tracks kton v0.4.0 and ktonpkg v0.9.7. Nothing to migrate from v0.5
 - **The view aliases a nested object's fields** as it does a top-level field's (SPEC §9.11); view version 5.
 - **ktonpkg v0.9.7**: package check reasons are in English.
 
-
 ### Fixed
 
 - **A bound IRI has at most one fragment** (SPEC §9.9): `--bind-iri` and `bindTerms` refuse a second `#`.
@@ -697,7 +683,6 @@ v0.4.0 and ktonpkg v0.9.5. Nothing to migrate from v0.5.2.
 - **ktonpkg v0.9.5** (composition layout, area approvals/history).
 - **`@` is reserved for install scopes** (SPEC §9.6): `cockpit scope seed` refuses a name with `@`.
 
-
 ### Fixed
 
 - **A write commits only its own staged files** (SPEC §12.1): a write whose commit fails unstages its
@@ -725,7 +710,6 @@ the advisory CI job. Tracks kton v0.4.0 and ktonpkg v0.9.1. Nothing to migrate f
 - **Every claim key in `doctor --json`** (SPEC §6): `fields.identity.keys` lists the checkout's own
   claim key and each key of the keyring, with its key id from the seed, whether the `.pub` beside it
   matches, and its trust tier.
-
 
 ### Fixed
 
@@ -756,7 +740,6 @@ ktonpkg v0.8.0. Nothing to migrate from v0.5.0.
   refuses a package of a profile a module handles and names the module's command
   (code `package.module`). The first module is `tool`, a skeleton for tool packages:
   `cockpit tool install <dir>`.
-
 
 ### Fixed
 
@@ -816,7 +799,6 @@ and a 0.4 store layout is not read.
   checkout signs as (`fields.identity`: name, key ids, tier). Asked by userinterface for the QM
   Workbench shell.
 - **`iri` fields are IRIs in the view** for `urn:`, `tag:`, `did:`, `mailto:` and a resolved CURIE.
-
 
 ### Fixed
 
@@ -891,7 +873,6 @@ Work merged between v0.4.2 and the v0.5.0 changes above.
 
 Fixes found by kton-coordination on `lanes/` with v0.4.1. Tracks kton v0.3.0 and ktonpkg v0.2.0.
 
-
 ### Fixed
 
 - **A reused run directory starts its folder slots empty.** Files of the last run's folder passed for
@@ -946,7 +927,6 @@ has everything.
   - A run may leave at most `maxOutputBytes` (1 GiB by default).
 - **`internal/toolcall`**: argv normalisation, the content store and the collectors, shared by
   `kton-call` and the shim.
-
 
 ### Fixed
 
@@ -1016,7 +996,6 @@ queries).
   (`kton_ask`, `kton_sparql`, show/select/copy, `~` in paths), notes kept by ktonwatch, a story's
   way along real variable uses, a guided tour through the pmx corpus and an explore repository.
 
-
 ### Fixed
 
 - A record fetched from a federated source carries its signed locators again: `run --from` and
@@ -1067,7 +1046,6 @@ of a default build until kton 0.3.0 is tagged.
   that record it, with an editor extension.
 - **New verbs are allowed (ADR-009)** when they have CLI, MCP and Go implementations, sit under the
   configuration ceiling, are specified and tested. None has been added.
-
 
 ### Fixed
 

@@ -1853,11 +1853,11 @@ triples in `urn:kton:index` and the chain links of claims no other registry hold
 off every view that listed it, so such a view is built whole and the registry read from 0 at its next
 query. It MUST NOT touch `urn:kton:observed:*`, loaded graphs (§12.6), the views, or a graph another
 registry still holds. A build sweeps after it finishes, at most once an hour per index directory and never
-on a warm query, and never while another build runs. The same sweep drops a view (the graphs of one set of
+on a warm query, and never while another build runs. It is automatic and has no command. The same sweep drops a view (the graphs of one set of
 registries, trusted keys and templates, with its mark and kept file) that no repository read within `evictAfter`,
 by the read notes kept per view, with the same first-sight mark for a view without a note; it never drops
-the view of the build that sweeps (for `index sweep`, the view the current configuration and trusted keys name) or one that
-is being built. `cockpit index sweep [--older <duration>]` sweeps now and prints what it evicted.
+the view of the build that sweeps or one that
+is being built.
 
 > **Checked by:** `TestEvict_*` in `internal/index/oxigraph` (`-tags docker`).
 

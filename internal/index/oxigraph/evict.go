@@ -125,9 +125,13 @@ func (d *Daemon) sweepAfterBuild(ctx context.Context, slot string, protect []str
 	if !due() { // another process swept while this one took the lock
 		return nil
 	}
+	began := time.Now()
 	rep, err := d.sweep(ctx, []string{slot}, protect, evictAfter)
 	if err != nil || rep == nil || rep.Skipped != "" {
 		return nil
+	}
+	if len(rep.Evicted)+len(rep.Views) > 0 {
+		fmt.Fprintf(os.Stderr, "index: swept %d registries, %d views in %.1f s\n", len(rep.Evicted), len(rep.Views), time.Since(began).Seconds())
 	}
 	_ = os.WriteFile(sweepMarker(d.Dir), []byte(now.UTC().Format(time.RFC3339Nano)), 0o644)
 	return rep
@@ -281,6 +285,10 @@ func (d *Daemon) updateSweep(ctx context.Context, u string) error {
 	return err
 }
 
+// evictHook is called between an eviction's selection of the records to drop and the updates that drop them,
+// for a test.
+var evictHook func(reg string)
+
 // evict removes one registry, under the lock a read of it takes. ok is false when somebody reads it now.
 func (d *Daemon) evict(ctx context.Context, reg string) (ev EvictedRegistry, ok bool, err error) {
 	regID := strings.TrimPrefix(reg, kNS+"reg:")
@@ -309,9 +317,10 @@ func (d *Daemon) evict(ctx context.Context, reg string) (ev EvictedRegistry, ok 
 		_ = os.Remove(filepath.Join(d.datasetDir(), slot+".json"))
 	}
 
-	// 2. Record graphs no other registry holds.
-	rows, err = sel(fmt.Sprintf(`SELECT ?g ?layer WHERE { GRAPH <%[1]s> { <%[2]s> <%[3]sholds> ?g . OPTIONAL { ?g <%[3]slayer> ?layer }
-  FILTER NOT EXISTS { ?o <%[3]sholds> ?g FILTER(?o != <%[2]s>) } } }`, indexGraph, reg, kNS))
+	// 2. Record graphs no other registry holds. What is dropped is decided inside the update that drops it:
+	// a registry that comes to hold the record between the selection and the update (evictHook) keeps it.
+	// The selection only says what to try; one update request is one transaction.
+	rows, err = sel(fmt.Sprintf(`SELECT ?g ?layer WHERE { GRAPH <%[1]s> { <%[2]s> <%[3]sholds> ?g . OPTIONAL { ?g <%[3]slayer> ?layer } } }`, indexGraph, reg, kNS))
 	if err != nil {
 		return ev, false, err
 	}
@@ -321,32 +330,42 @@ func (d *Daemon) evict(ctx context.Context, reg string) (ev EvictedRegistry, ok 
 			recs = append(recs, r)
 		}
 	}
-	for i := 0; i < len(recs); i += 300 {
-		var u strings.Builder
-		for _, r := range recs[i:min(i+300, len(recs))] {
+	if evictHook != nil {
+		evictHook(reg)
+	}
+	for i := 0; i < len(recs); i += 100 {
+		var vals, claims strings.Builder
+		for _, r := range recs[i:min(i+100, len(recs))] {
 			g := r["g"]
-			drop := []string{g}
+			graphs := []string{g}
 			if r["layer"] != "plankton" {
-				drop = append(drop, g+"#Head", g+"#assertion", g+"#provenance", g+"#pubinfo")
+				graphs = append(graphs, g+"#Head", g+"#assertion", g+"#provenance", g+"#pubinfo")
 			}
-			for _, x := range drop {
-				fmt.Fprintf(&u, "DROP SILENT GRAPH <%s> ;\n", x)
+			for _, x := range graphs {
+				fmt.Fprintf(&vals, " (<%s> <%s>)", x, g)
 			}
-			fmt.Fprintf(&u, "DELETE WHERE { GRAPH <%s> { <%s> ?p ?o } } ;\n", indexGraph, g)
-			fmt.Fprintf(&u, "DELETE WHERE { GRAPH <%s> { <%s> <%sholds> <%s> } } ;\n", indexGraph, reg, kNS, g)
 			if hex, ok := strings.CutPrefix(g, "https://kton.dev/np/"); ok && r["layer"] == "nekton" {
-				fmt.Fprintf(&u, "DELETE WHERE { GRAPH <%s> { <%s%s> ?p ?o } } ;\n", linksGraph, oNS, strings.TrimSuffix(hex, "."))
+				fmt.Fprintf(&claims, " (<%s%s> <%s>)", oNS, strings.TrimSuffix(hex, "."), g)
 			}
 		}
-		if err := d.updateSweep(ctx, strings.TrimSuffix(u.String(), " ;\n")); err != nil {
+		notHeld := fmt.Sprintf(`FILTER NOT EXISTS { GRAPH <%s> { ?other <%sholds> ?base FILTER(?other != <%s>) } }`, indexGraph, kNS, reg)
+		// This registry's own holds go with the batch, whoever else holds the record.
+		u := fmt.Sprintf(`DELETE { GRAPH ?g { ?s ?p ?o } } WHERE { VALUES (?g ?base) {%[1]s } %[2]s GRAPH ?g { ?s ?p ?o } } ;
+DELETE { GRAPH <%[3]s> { ?base ?p ?o } } WHERE { VALUES (?g ?base) {%[1]s } %[2]s GRAPH <%[3]s> { ?base ?p ?o } } ;
+DELETE { GRAPH <%[3]s> { <%[4]s> <%[5]sholds> ?base } } WHERE { VALUES (?g ?base) {%[1]s } GRAPH <%[3]s> { <%[4]s> <%[5]sholds> ?base } }`,
+			vals.String(), notHeld, indexGraph, reg, kNS)
+		if claims.Len() > 0 {
+			u += fmt.Sprintf(` ;
+DELETE { GRAPH <%[1]s> { ?c ?p ?o } } WHERE { VALUES (?c ?base) {%[2]s } %[3]s GRAPH <%[1]s> { ?c ?p ?o } }`, linksGraph, claims.String(), notHeld)
+		}
+		if err := d.updateSweep(ctx, u); err != nil {
 			return ev, false, err
 		}
 	}
 	ev.Records = len(recs)
 
-	// 3. Attribution graphs no other registry attests.
-	rows, err = sel(fmt.Sprintf(`SELECT ?ag WHERE { GRAPH <%[1]s> { <%[2]s> <%[3]sattests> ?ag
-  FILTER NOT EXISTS { ?o <%[3]sattests> ?ag FILTER(?o != <%[2]s>) } } }`, indexGraph, reg, kNS))
+	// 3. Attribution graphs no other registry attests, decided inside the update as above.
+	rows, err = sel(fmt.Sprintf(`SELECT ?ag WHERE { GRAPH <%[1]s> { <%[2]s> <%[3]sattests> ?ag } }`, indexGraph, reg, kNS))
 	if err != nil {
 		return ev, false, err
 	}
@@ -356,21 +375,24 @@ func (d *Daemon) evict(ctx context.Context, reg string) (ev EvictedRegistry, ok 
 			ags = append(ags, r["ag"])
 		}
 	}
-	for i := 0; i < len(ags); i += 300 {
-		var u strings.Builder
-		for _, g := range ags[i:min(i+300, len(ags))] {
-			fmt.Fprintf(&u, "DROP SILENT GRAPH <%s> ;\nDELETE WHERE { GRAPH <%s> { <%s> ?p ?o } } ;\n", g, indexGraph, g)
-			fmt.Fprintf(&u, "DELETE WHERE { GRAPH <%s> { <%s> <%sattests> <%s> } } ;\n", indexGraph, reg, kNS, g)
+	for i := 0; i < len(ags); i += 100 {
+		var vals strings.Builder
+		for _, g := range ags[i:min(i+100, len(ags))] {
+			fmt.Fprintf(&vals, " (<%s> <%s>)", g, g)
 		}
-		if err := d.updateSweep(ctx, strings.TrimSuffix(u.String(), " ;\n")); err != nil {
+		notAttested := fmt.Sprintf(`FILTER NOT EXISTS { GRAPH <%s> { ?other <%sattests> ?base FILTER(?other != <%s>) } }`, indexGraph, kNS, reg)
+		u := fmt.Sprintf(`DELETE { GRAPH ?g { ?s ?p ?o } } WHERE { VALUES (?g ?base) {%[1]s } %[2]s GRAPH ?g { ?s ?p ?o } } ;
+DELETE { GRAPH <%[3]s> { ?base ?p ?o } } WHERE { VALUES (?g ?base) {%[1]s } %[2]s GRAPH <%[3]s> { ?base ?p ?o } } ;
+DELETE { GRAPH <%[3]s> { <%[4]s> <%[5]sattests> ?base } } WHERE { VALUES (?g ?base) {%[1]s } GRAPH <%[3]s> { <%[4]s> <%[5]sattests> ?base } }`,
+			vals.String(), notAttested, indexGraph, reg, kNS)
+		if err := d.updateSweep(ctx, u); err != nil {
 			return ev, false, err
 		}
 	}
 	ev.Attributions = len(ags)
 
-	// 4. Links of claims no other registry resolves or defers.
-	rows, err = sel(fmt.Sprintf(`SELECT DISTINCT ?c WHERE { GRAPH <%[1]s> { { <%[2]s> <%[3]sresolves> ?c } UNION { <%[2]s> <%[3]sdefers> ?c }
-  FILTER NOT EXISTS { { ?o <%[3]sresolves> ?c } UNION { ?o <%[3]sdefers> ?c } FILTER(?o != <%[2]s>) } } }`, indexGraph, reg, kNS))
+	// 4. Links of claims no other registry resolves or defers, decided inside the update.
+	rows, err = sel(fmt.Sprintf(`SELECT DISTINCT ?c WHERE { GRAPH <%[1]s> { { <%[2]s> <%[3]sresolves> ?c } UNION { <%[2]s> <%[3]sdefers> ?c } } }`, indexGraph, reg, kNS))
 	if err != nil {
 		return ev, false, err
 	}
@@ -380,13 +402,16 @@ func (d *Daemon) evict(ctx context.Context, reg string) (ev EvictedRegistry, ok 
 			cs = append(cs, r["c"])
 		}
 	}
-	for i := 0; i < len(cs); i += 300 {
-		var u strings.Builder
-		for _, c := range cs[i:min(i+300, len(cs))] {
-			fmt.Fprintf(&u, "DELETE WHERE { GRAPH <%s> { <%s> ?p ?o } } ;\n", linksGraph, c)
-			fmt.Fprintf(&u, "DELETE WHERE { GRAPH <%s> { <%s> <%ssettled:%s> ?n } } ;\n", indexGraph, c, kNS, regID)
+	for i := 0; i < len(cs); i += 100 {
+		var vals strings.Builder
+		for _, c := range cs[i:min(i+100, len(cs))] {
+			fmt.Fprintf(&vals, " <%s>", c)
 		}
-		if err := d.updateSweep(ctx, strings.TrimSuffix(u.String(), " ;\n")); err != nil {
+		none := fmt.Sprintf(`FILTER NOT EXISTS { GRAPH <%s> { { ?other <%sresolves> ?c } UNION { ?other <%sdefers> ?c } FILTER(?other != <%s>) } }`, indexGraph, kNS, kNS, reg)
+		u := fmt.Sprintf(`DELETE { GRAPH <%[1]s> { ?c ?p ?o } } WHERE { VALUES ?c {%[2]s } %[3]s GRAPH <%[1]s> { ?c ?p ?o } } ;
+DELETE { GRAPH <%[4]s> { ?c <%[5]ssettled:%[6]s> ?n } } WHERE { VALUES ?c {%[2]s } GRAPH <%[4]s> { ?c <%[5]ssettled:%[6]s> ?n } }`,
+			linksGraph, vals.String(), none, indexGraph, kNS, regID)
+		if err := d.updateSweep(ctx, u); err != nil {
 			return ev, false, err
 		}
 	}
@@ -473,6 +498,28 @@ func (d *Daemon) sweepViews(ctx context.Context, rep *SweepReport, protect []str
 	return nil
 }
 
+// dropChunk is how many triples one update takes out of a big graph. DROP GRAPH of a view's scope graph (tens of
+// thousands of claims) is one transaction that holds all of its deletions at once: dropping a view with 20k
+// claims peaked at 2.19 GiB of the daemon's memory (cockpit-runtime), which a daemon under index.memory is
+// killed for. Chunks of this size are separate transactions.
+const dropChunk = 20000
+
+// dropChunked empties graph g in transactions of dropChunk triples.
+func (d *Daemon) dropChunked(ctx context.Context, g string) error {
+	for {
+		if err := d.updateSweep(ctx, fmt.Sprintf(`DELETE { GRAPH <%[1]s> { ?s ?p ?o } } WHERE { { SELECT ?s ?p ?o WHERE { GRAPH <%[1]s> { ?s ?p ?o } } LIMIT %[2]d } }`, g, dropChunk)); err != nil {
+			return err
+		}
+		n, err := d.count(ctx, fmt.Sprintf(`SELECT (COUNT(*) AS ?n) WHERE { { SELECT * WHERE { GRAPH <%s> { ?s ?p ?o } } LIMIT 1 } }`, g))
+		if err != nil {
+			return err
+		}
+		if n == 0 { // the emptied graph's name goes too
+			return d.updateSweep(ctx, "DROP SILENT GRAPH <"+g+">")
+		}
+	}
+}
+
 // dropView removes every graph of slot's view, its mark, its kept file and its notes, under the slot's lock
 // (the one a build of it holds); a view being built is left.
 func (d *Daemon) dropView(ctx context.Context, slot string) (int, bool, error) {
@@ -489,16 +536,17 @@ func (d *Daemon) dropView(ctx context.Context, slot string) (int, bool, error) {
 	if err != nil {
 		return 0, false, err
 	}
-	var u strings.Builder
 	n := 0
 	for _, r := range rows {
 		if iriOK(r["g"]) {
-			fmt.Fprintf(&u, "DROP SILENT GRAPH <%s> ;\n", r["g"])
+			if err := d.dropChunked(ctx, r["g"]); err != nil {
+				return 0, false, err
+			}
 			n++
 		}
 	}
 	// The mark goes after the view: a view without graphs but with its mark would be kept as it is.
-	if err := d.updateSweep(ctx, u.String()+fmt.Sprintf("DROP SILENT GRAPH <%s>", markIRI(slot))); err != nil {
+	if err := d.updateSweep(ctx, fmt.Sprintf("DROP SILENT GRAPH <%s>", markIRI(slot))); err != nil {
 		return 0, false, err
 	}
 	_ = os.Remove(filepath.Join(d.datasetDir(), slot+".json"))

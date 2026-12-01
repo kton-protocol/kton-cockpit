@@ -233,12 +233,3 @@ func loadPublic(path string) (ed25519.PublicKey, error) {
 	}
 	return ed25519.PublicKey(raw), nil
 }
-
-// IndexSlot names the view of the oxigraph index that cfg's queries read under the trusted keys of its tiers.
-func IndexSlot(ctx context.Context, cfg *config.Config) (string, error) {
-	keys, err := trustedKeys(cfg)
-	if err != nil {
-		return "", err
-	}
-	return oxigraph.SlotFor(ctx, cfg, keys)
-}
