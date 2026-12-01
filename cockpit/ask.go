@@ -58,6 +58,11 @@ type AskRequest struct {
 	// Refs are several endpoints at once, for query "ray": the results of the runs to extract a
 	// potential from. Only several runs show which values varied.
 	Refs []string `json:"refs,omitempty" jsonschema:"for query ray: the endpoints of several runs (hashes or files)"`
+	// Cut, for query "ray", leaves the named executions (foton ids, or a unique prefix) out of the
+	// ray, and everything that reaches the endpoints only through them: their outputs reach the rest as
+	// plain inputs, fixed or holes. A file a step reads may carry the same bytes as an earlier, unrelated
+	// output, and the lineage cannot tell the two apart; the caller can (qualification, after #286).
+	Cut []string `json:"cut,omitempty" jsonschema:"for query ray: foton ids (or unique prefixes) of executions to leave out of the ray, with what reaches the endpoints only through them"`
 	// Axis is required for query "by" and ignored otherwise: nekton indexes claims under three
 	// separate axes and has no combined search, so there is no defensible default to pick here.
 	Axis   string     `json:"axis,omitempty" jsonschema:"for query \"by\" only: which index to search — signer, predicate, or object"`
@@ -205,6 +210,9 @@ type AskResult struct {
 }
 
 func (c *Cockpit) Ask(ctx context.Context, in AskRequest) (*AskResult, error) {
+	if len(in.Cut) > 0 && in.Query != "ray" {
+		return nil, refuse("argument", "SPEC §9.7", "cut applies to query ray only, not %q", in.Query)
+	}
 	cfg, err := config.Load(ctx, c.dir())
 	if err != nil {
 		return nil, refuse("binding", "SPEC §5", "%v", err)

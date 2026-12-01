@@ -129,9 +129,9 @@ func runWorkflow(ctx context.Context, args []string) error {
 func workflowPropose(ctx context.Context, c *cockpit.Cockpit, args []string) error {
 	a, err := parseArgs(args)
 	if err != nil || len(a.pos) == 0 {
-		return fmt.Errorf("usage: cockpit workflow propose <result>... [--json]")
+		return fmt.Errorf("usage: cockpit workflow propose <result>... [--cut EXECUTION]... [--json]")
 	}
-	out, err := c.WorkflowPropose(ctx, a.pos)
+	out, err := c.WorkflowPropose(ctx, a.pos, a.multi["--cut"]...)
 	exitIfRefused(err)
 	if err != nil {
 		return err
@@ -195,7 +195,8 @@ func distinct(m map[string]string) int {
 func workflowExtract(ctx context.Context, c *cockpit.Cockpit, args []string) error {
 	a, err := parseArgs(args)
 	usage := fmt.Errorf("usage: cockpit workflow extract <result>... --name NAME --reference RESULT " +
-		"[--hole NAME=N]... [--param NAME=N]... [--json]   (N: the numbers propose prints)")
+		"[--hole NAME=N]... [--param NAME=N]... [--cut EXECUTION]... [--json]   (N: the numbers propose prints; " +
+		"--cut as given to propose)")
 	if err != nil || len(a.pos) == 0 || a.one("--name") == "" || a.one("--reference") == "" {
 		return usage
 	}
@@ -226,7 +227,7 @@ func workflowExtract(ctx context.Context, c *cockpit.Cockpit, args []string) err
 			}
 		}
 	}
-	out, err := c.WorkflowExtract(ctx, cockpit.WorkflowExtractRequest{Refs: a.pos, Choice: ch, Picks: picks})
+	out, err := c.WorkflowExtract(ctx, cockpit.WorkflowExtractRequest{Refs: a.pos, Choice: ch, Picks: picks, Cut: a.multi["--cut"]})
 	exitIfRefused(err)
 	if err != nil {
 		return err

@@ -4,6 +4,12 @@
 
 ### Added
 
+- **`workflow propose|extract --cut EXECUTION`** (Go: `AskRequest.Cut`, `WorkflowExtractRequest.Cut`): leaves an
+  execution out of the ray, with what reaches the endpoints only through it, so a fixed input that happens to carry
+  an earlier output's bytes is an input, not a traced step (qualification, after #286; SPEC §9.7).
+
+### Added
+
 - **`version --json` lists `features`** (`say.batch`, `say.stored-fields`; Go: `cockpit.Features()`), so a
   frontend checks what a cockpit can do instead of its release number, which a build from main does not have
   (ui-shell, #285). The text form prints one `features:` line.

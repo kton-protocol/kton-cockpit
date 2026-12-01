@@ -1228,9 +1228,16 @@ more endpoints: runs, steps, wiring, file candidates and parameter candidates. I
 - With `execution.entrypoint` configured, a recorded command line MUST start with that word, which
   is dropped, and the image from the record's `envRef` comes first. This is the form a package
   carries. A command line that does not start with it is refused, not rewritten.
+- The lineage links an input to an earlier output by its bytes alone, and cannot tell a fixed file that
+  happens to carry those bytes from one that came out of that step. `cut` (`workflow propose|extract --cut
+  EXECUTION`, a foton id or unique prefix) leaves the named executions out of the ray, with every execution
+  that reaches the endpoints only through them; their outputs then reach the rest as plain inputs, fixed or
+  holes. A cut that names no execution of the ray, or several, is refused; `cut` beside another query is
+  refused; extract must be given the cuts propose was given.
 
 > **Checked by:** `TestRay_TheProposalOffersWhatTheRunsShowAndDecidesNothing`,
-> `TestRay_TheAdapterTranslatesOnlyTheNamedEntrypoint`.
+> `TestRay_TheAdapterTranslatesOnlyTheNamedEntrypoint`, `TestCutLineage_LeavesOutTheCutProducerAndWhatOnlyItLeadsTo`,
+> `TestAsk_CutBesideAnotherQueryIsRefused`.
 
 ### 9.8 Federated sources *(optional)*
 

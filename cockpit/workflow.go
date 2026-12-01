@@ -39,8 +39,9 @@ import (
 // ---- propose ---------------------------------------------------------------------------------------
 
 // WorkflowPropose is ask {query: "ray"} under its own name.
-func (c *Cockpit) WorkflowPropose(ctx context.Context, refs []string) (*AskResult, error) {
-	return c.Ask(ctx, AskRequest{Query: "ray", Refs: refs})
+// cut leaves executions out of the ray (AskRequest.Cut).
+func (c *Cockpit) WorkflowPropose(ctx context.Context, refs []string, cut ...string) (*AskResult, error) {
+	return c.Ask(ctx, AskRequest{Query: "ray", Refs: refs, Cut: cut})
 }
 
 // ---- extract ---------------------------------------------------------------------------------------
@@ -49,6 +50,8 @@ func (c *Cockpit) WorkflowPropose(ctx context.Context, refs []string) (*AskResul
 type WorkflowExtractRequest struct {
 	Refs   []string       `json:"refs"`
 	Choice ktonpkg.Choice `json:"choice"`
+	// Cut leaves executions out of the ray, as propose's cut does: extract must cut what propose cut.
+	Cut []string `json:"cut,omitempty"`
 	// Picks choose holes and parameters by the numbers propose printed; they add to Choice.
 	Picks []Pick `json:"picks,omitempty"`
 	// Label is the revision; "1" when empty.
@@ -93,7 +96,7 @@ func (c *Cockpit) WorkflowExtract(ctx context.Context, in WorkflowExtractRequest
 	if err := unlockKeys(r, cfg.NektonKey); err != nil {
 		return nil, err
 	}
-	execs, where, _, err := rayExecutions(ctx, cfg, r, in.Refs, &AskFilter{})
+	execs, where, _, err := rayExecutions(ctx, cfg, r, in.Refs, &AskFilter{}, in.Cut)
 	if err != nil {
 		return nil, err
 	}
