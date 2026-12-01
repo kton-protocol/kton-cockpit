@@ -103,7 +103,16 @@ export interface WorkbenchConfig {
    * cockpit does not know it). Read once, in the background lane, after the first poll. Without one, `auto` shows the node.
    */
   readonly architectureSupported?: () => Promise<boolean>;
-  readonly startup?: { readonly templates: CachedRead<TemplateInfo[]>; readonly background: Transport };
+  readonly startup?: {
+    readonly templates: CachedRead<TemplateInfo[]>;
+    readonly background: Transport;
+    /** The start's cache key, read once per window build (default: read here). */
+    readonly key?: () => Promise<string>;
+    /** The background doctor read of this start; a signature waits for it. */
+    readonly doctorSettled?: () => Promise<void>;
+    /** True once the window was built again (the doctor report settled a key id differently): this workbench's keys are old. */
+    readonly superseded?: () => boolean;
+  };
 }
 
 export const DEFAULT_CONFIG: WorkbenchConfig = {
@@ -365,9 +374,21 @@ export class Workbench {
 
   /** The background read of the template list; a signature waits for it (a plan is made against the cockpit's own list). */
   private tplPending: Promise<void> | undefined;
+  private templatesReady(): Promise<void> | undefined {
+    if (this.cfg.startup && !this.tplPending) this.tplPending = this.refreshKeptTemplates(this.cfg.startup);
+    return this.tplPending;
+  }
+  /** Before a signature: the start's background reads (templates, doctor) are awaited. True when the window was built again meanwhile. */
+  private async startupStale(): Promise<boolean> {
+    const s = this.cfg.startup;
+    if (!s) return false;
+    await Promise.all([this.templatesReady(), s.doctorSettled?.()]);
+    return s.superseded?.() === true;
+  }
+  private static readonly REBUILT = "the window read its keys again and was rebuilt; sign again there";
   private async refreshKeptTemplates(s: NonNullable<WorkbenchConfig["startup"]>): Promise<void> {
     try {
-      const key = await readStartupKey(s.background);
+      const key = await (s.key ? s.key() : readStartupKey(s.background));
       const r = await s.templates.refresh(key, async () => {
         const out = await s.background.templates();
         if (!out.ok) throw new Error(`the cockpit refused its template listing: ${out.refusal.reason}`);
@@ -427,7 +448,7 @@ export class Workbench {
     this.render();
     // after the first view's asks, in the background lane: what the window kept from its last start is read again
     this.probeArchitecture();
-    if (this.cfg.startup && !this.tplPending) this.tplPending = this.refreshKeptTemplates(this.cfg.startup);
+    void this.templatesReady();
     this.noteClaims();
     if (this.cfg.openOnStart && !this.startOpened) {
       this.startOpened = true;
@@ -822,7 +843,10 @@ export class Workbench {
    * registry decides whether a claim exists (S7.3); "Not signed" only when it never reached the cockpit.
    */
   private async signThroughDialog(intent: { kind: "sign"; about: string; fields: Readonly<Record<string, string>>; scope?: string; opened?: readonly string[]; checks?: SignPlan["checks"] }, control: ControlInfo, title: string, expect?: ExpectRevision, onSigned?: (s: { id: string; fields: Readonly<Record<string, string>> }) => void): Promise<SignResult> {
-    await this.tplPending;
+    if (await this.startupStale()) {
+      this.host.error(`Not signed: ${Workbench.REBUILT}`);
+      return "failed";
+    }
     const cannot = this.cannotSign(control.kind);
     if (cannot) {
       this.host.error(`Not signed: ${cannot}`);
@@ -902,7 +926,6 @@ export class Workbench {
    * dialog. Same path as every other signature (signThroughDialog), so the dialog has one call site.
    */
   async signAct(c: Control, about: string, fields: Readonly<Record<string, string>>, title: string, expect?: ExpectRevision, into?: ActInto): Promise<SignResult> {
-    await this.tplPending;
     const control: ControlInfo = { package: c.package, name: c.name, template: c.template, kind: c.kind, ...(c.meaning !== undefined ? { meaning: c.meaning } : {}), ...(c.title ? { title: c.title } : {}) };
     // the evidence this view session opened is offered for a template's lookedAt (after what the frame proposed), and
     // listed in the dialog; it is kept nowhere else and counted nowhere
@@ -956,11 +979,11 @@ export class Workbench {
    * record has no dialog to batch. The first failure while signing ends the run; what was signed before it is reported.
    */
   async signBatchAct(c: Control, items: readonly BatchItem[], title: string, expect?: ExpectRevision, into?: ActInto): Promise<BatchOutcome> {
-    await this.tplPending;
     const none = (why: string): BatchOutcome => {
       this.host.error(`Not signed: ${why}`);
       return { result: "failed", signed: [], why };
     };
+    if (await this.startupStale()) return none(Workbench.REBUILT);
     if (c.kind !== "decision") return none(`${c.package}/${c.name} is a record control: a record needs no dialog, so there is nothing to batch`);
     const cannot = this.cannotSign("decision");
     if (cannot) return none(cannot);

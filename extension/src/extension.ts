@@ -505,16 +505,21 @@ async function build(host: VsHost): Promise<void> {
     agent: { role: "agent", keyName: agentKey, keyId: ak.ok ? ak.keyId : "" },
   };
   // After the first view's asks: the doctor report again. A key id that it settles differently from the kept one rebuilds the workbench once.
+  let startKey: Promise<string> | undefined;
+  const keyOnce = (): Promise<string> => (startKey ??= readStartupKey(background));
+  let doctorDone: Promise<void> | undefined;
+  const doctorSettled = (): Promise<void> => (doctorDone ??= refreshDoctor());
   const refreshDoctor = async (): Promise<void> => {
     try {
-      const key = await readStartupKey(background);
+      const key = await keyOnce();
       const r = await doctorKept.refresh(key, () => background.doctor());
       if (!r.changed || mine !== generation) return;
       const [pk2, ak2] = await Promise.all([claimKeyId(hint, personKey, r.value), claimKeyId(hint, agentKey, r.value)]);
       const same = (a: typeof pk, b: typeof pk): boolean => a.ok === b.ok && (!a.ok || !b.ok || a.keyId === b.keyId);
       if (same(pk, pk2) && same(ak, ak2)) return;
       host.log("the doctor report settles a key id differently from the kept one: the workbench is built again");
-      await build(host);
+      // not awaited: a signature waiting for this read sees the new generation at once and stops (controller startupStale)
+      void build(host);
     } catch (e) {
       host.log(`the doctor report could not be read at start: ${(e as Error).message}`);
     }
@@ -533,7 +538,7 @@ async function build(host: VsHost): Promise<void> {
     testKeys: cfg.get<boolean>("identity.testKeys") ?? true,
     vendoredViewers: vendored,
     ...(builtin ? { builtinPackage: builtin } : {}),
-    startup: { templates: templatesKept, background },
+    startup: { templates: templatesKept, background, key: keyOnce, doctorSettled, superseded: () => mine !== generation },
     homeArchitecture: ((v) => (v === "on" || v === "off" ? v : "auto"))(cfg.get<string>("home.architecture")),
     // `index registries --json`: an unknown command or a nonzero exit (a refusal, a throw) means the cockpit lacks it
     architectureSupported: () => background.indexRegistries().then((o) => o.ok, () => false),
@@ -550,7 +555,7 @@ async function build(host: VsHost): Promise<void> {
   });
   firstBuild = false;
   await wb.start(host.openPanels());
-  void refreshDoctor();
+  void doctorSettled();
   // the idle backoff: a window without the focus slows its polls, then stops them (a tab left open polls for nobody)
   wb.setFocused(vscode.window.state.focused);
 }

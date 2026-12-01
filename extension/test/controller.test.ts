@@ -1625,3 +1625,29 @@ test("home architecture: on shows it without a probe, off never shows it, and a 
   assert.equal(off.probes, 0);
   assert.ok((await homeNodes(undefined)).ids.includes("architecture"));
 });
+
+test("startup: a signature waits for the start's background doctor read; a window built again meanwhile signs nothing ('Not signed', nothing said)", async () => {
+  const store = new Map<string, unknown>();
+  const kept = { get: (k: string) => store.get(k), set: (k: string, v: unknown) => void store.set(k, v) };
+  const t = new FakeTransport();
+  t.templateList = [...TEMPLATES, RANK_TPL];
+  let release!: () => void;
+  const doctor = new Promise<void>((r) => (release = r));
+  let rebuilt = false;
+  let says = 0;
+  const say = t.say.bind(t);
+  t.say = async (r) => { says++; return say(r); };
+  const { h, wb } = await setup({ startup: { templates: new CachedRead<TemplateInfo[]>(kept, "slot"), background: t, key: async () => "k", doctorSettled: () => doctor, superseded: () => rebuilt } }, t);
+  h.confirmAnswer = true;
+  let done = false;
+  const out = wb.signBatchAct(rankControl, [rankItem(1, "a")], "Rank 1").then((o) => { done = true; return o; });
+  for (let i = 0; i < 10; i++) await new Promise((r) => setImmediate(r));
+  assert.equal(done, false, "the signature waits for the doctor read");
+  assert.equal(says, 0);
+  rebuilt = true;
+  release();
+  const o = await out;
+  assert.equal(o.result, "failed");
+  assert.equal(says, 0, "nothing said by the superseded window");
+  assert.match(h.errors.at(-1) ?? "", /^Not signed: the window read its keys again/);
+});
