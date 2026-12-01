@@ -1,4 +1,4 @@
-package cockpit
+package workflowmod
 
 import (
 	"context"
@@ -12,27 +12,28 @@ import (
 
 	"github.com/gitmick/ktonpkg/scope"
 
+	"github.com/kton-protocol/kton-cockpit/cockpit"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
 	"github.com/kton-protocol/kton-cockpit/internal/testrepo"
 )
 
 // buildCollidingPackage builds and installs (allowing it, or not) a vocabulary package that brings the
 // template "triage-rule" and the query "open", the names two packages share in these tests.
-func buildCollidingPackage(t *testing.T, c *Cockpit, name, label string, allow bool) *InstallResult {
+func buildCollidingPackage(t *testing.T, c *cockpit.Cockpit, name, label string, allow bool) *InstallResult {
 	t.Helper()
 	src := t.TempDir()
-	noErr(t, os.MkdirAll(filepath.Join(src, "templates"), 0o755))
-	noErr(t, os.MkdirAll(filepath.Join(src, "queries"), 0o755))
-	noErr(t, os.WriteFile(filepath.Join(src, "templates", "triage-rule.json"), []byte(`{"name": "triage-rule", "target": "either",
+	must(t, os.MkdirAll(filepath.Join(src, "templates"), 0o755))
+	must(t, os.MkdirAll(filepath.Join(src, "queries"), 0o755))
+	must(t, os.WriteFile(filepath.Join(src, "templates", "triage-rule.json"), []byte(`{"name": "triage-rule", "target": "either",
   "predicate": "https://example.org/`+name+`/triage-rule", "fields": {"note": {"type": "string"}}}`), 0o644))
-	noErr(t, os.WriteFile(filepath.Join(src, "queries", "open.rq"), []byte("SELECT ?s WHERE { ?s ?p ?o }"), 0o644))
+	must(t, os.WriteFile(filepath.Join(src, "queries", "open.rq"), []byte("SELECT ?s WHERE { ?s ?p ?o }"), 0o644))
 	_, key, err := ed25519.GenerateKey(rand.Reader)
-	noErr(t, err)
+	must(t, err)
 	dir := filepath.Join(t.TempDir(), name)
 	if _, _, err := scope.BuildTemplates(dir, name, label, filepath.Join(src, "templates"), filepath.Join(src, "queries"), key, scope.Options{}); err != nil {
 		t.Fatal(err)
 	}
-	out, err := c.Install(context.Background(), InstallRequest{Path: dir, Allow: allow})
+	out, err := Install(context.Background(), c, InstallRequest{Path: dir, Allow: allow})
 	if err != nil {
 		t.Fatalf("install %s: %v", name, err)
 	}
@@ -40,7 +41,7 @@ func buildCollidingPackage(t *testing.T, c *Cockpit, name, label string, allow b
 }
 
 func collisionCode(err error) string {
-	var r *Refusal
+	var r *cockpit.Refusal
 	if errors.As(err, &r) {
 		return r.Code
 	}
@@ -57,7 +58,7 @@ func TestVocabulary_ACollisionIsNamedByTheRefusal(t *testing.T) {
 	raw.Query.Image = "oci://example.invalid/sparql@sha256:0000000000000000000000000000000000000000000000000000000000000000"
 	r.WriteConfig(t, raw)
 	r.Use(t)
-	c := New(Start{})
+	c := cockpit.New(cockpit.Start{})
 
 	first := buildCollidingPackage(t, c, "dryrun1.triage", "rul2", true)
 	if len(first.Warnings) != 0 {
@@ -76,17 +77,17 @@ func TestVocabulary_ACollisionIsNamedByTheRefusal(t *testing.T) {
 		t.Errorf("the install report does not print the warning:\n%s", FormatInstall(second))
 	}
 
-	_, err := c.Say(ctx, SayRequest{Subject: "urn:example:x", Template: "triage-rule", Fields: map[string]string{"note": "x"}})
+	_, err := c.Say(ctx, cockpit.SayRequest{Subject: "urn:example:x", Template: "triage-rule", Fields: map[string]string{"note": "x"}})
 	if collisionCode(err) != "template.collision" || !strings.Contains(err.Error(), "dryrun1.triage@rul2") || !strings.Contains(err.Error(), "dryrun2.triage@642dc76") {
 		t.Fatalf("say with the colliding name: want template.collision naming both, got %v", err)
 	}
 
 	cfg, err := config.Load(ctx, ".")
-	noErr(t, err)
+	must(t, err)
 
 	// A name nobody brings is still unknown, and removing one package from the configuration makes the
 	// other's names work again.
-	_, err = c.Say(ctx, SayRequest{Subject: "urn:example:x", Template: "nobody-brings-this", Fields: map[string]string{"note": "x"}})
+	_, err = c.Say(ctx, cockpit.SayRequest{Subject: "urn:example:x", Template: "nobody-brings-this", Fields: map[string]string{"note": "x"}})
 	if collisionCode(err) == "template.collision" {
 		t.Errorf("an unknown name is not a collision: %v", err)
 	}
@@ -97,7 +98,7 @@ func TestVocabulary_ACollisionIsNamedByTheRefusal(t *testing.T) {
 	raw = cfg.Raw
 	raw.Claims.AllowedPackages = cfg2[:1]
 	r.WriteConfig(t, raw)
-	if _, err := c.Say(ctx, SayRequest{Subject: "urn:example:x", Template: "triage-rule", Fields: map[string]string{"note": "x"}}); err != nil {
+	if _, err := c.Say(ctx, cockpit.SayRequest{Subject: "urn:example:x", Template: "triage-rule", Fields: map[string]string{"note": "x"}}); err != nil {
 		t.Errorf("with one package removed, its template works: %v", err)
 	}
 }

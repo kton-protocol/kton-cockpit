@@ -77,7 +77,7 @@ func verticleRepo(t *testing.T, image, execImage string) *testrepo.Repo {
 	if _, _, err := scope.BuildVerticle(pkg, "greet", "1", src, key, scope.Options{}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := cockpit.New(cockpit.Start{}).Install(context.Background(), cockpit.InstallRequest{Path: pkg, Allow: true}); err != nil {
+	if _, err := workflowmod.Install(context.Background(), cockpit.New(cockpit.Start{}), workflowmod.InstallRequest{Path: pkg, Allow: true}); err != nil {
 		t.Fatal(err)
 	}
 	r.Write(t, "data/ada.txt", "Ada")

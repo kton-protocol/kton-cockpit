@@ -52,10 +52,7 @@ var optionalModules = []string{
 
 // stillInTheCore lists the optional modules ./cockpit still depends on. It only shrinks: a refactor step
 // that frees the core of a module deletes its line here, and no change may add one.
-var stillInTheCore = map[string]bool{
-	"github.com/gitmick/ktonpkg":                              true,
-	"github.com/kton-protocol/kton-cockpit/internal/packages": true,
-}
+var stillInTheCore = map[string]bool{}
 
 // TestTheCoreGainsNoOptionalModule is the ratchet towards a core without optional modules: ./cockpit may
 // depend on no optional module outside stillInTheCore, and a module the core no longer needs must leave

@@ -65,7 +65,7 @@ func workflowPropose(ctx context.Context, c *cockpit.Cockpit, args []string) err
 	if a.Flags["--json"] {
 		return cliargs.EmitJSON(out)
 	}
-	p := out.Proposal
+	p := out.Proposal.(*ktonpkg.Proposal)
 	fmt.Printf("%d run(s) behind %s\n", len(p.Runs), termsafe.GraphicList(a.Pos, ", "))
 	for _, r := range p.Runs {
 		var ends []string

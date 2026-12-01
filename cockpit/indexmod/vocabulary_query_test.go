@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/kton-protocol/kton-cockpit/cockpit"
+	"github.com/kton-protocol/kton-cockpit/cockpit/workflowmod"
 
 	"github.com/gitmick/ktonpkg/scope"
 
@@ -57,7 +58,7 @@ SELECT ?msg WHERE { ?msg nk:predicate <https://example.org/ln/requests> ; <https
 	if _, err := c.Ask(ctx, cockpit.AskRequest{Query: "sparql", Name: "open"}); err == nil {
 		t.Fatal("before the package is allowed, its query must be unknown")
 	}
-	inst, err := c.Install(ctx, cockpit.InstallRequest{Path: pkg, Allow: true})
+	inst, err := workflowmod.Install(ctx, c, workflowmod.InstallRequest{Path: pkg, Allow: true})
 	if err != nil || !inst.Allowed {
 		t.Fatalf("install --allow: %+v %v", inst, err)
 	}

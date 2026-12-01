@@ -1,12 +1,8 @@
 package cockpit
 
 import (
-	"encoding/json"
-	"os"
-	"path/filepath"
-
+	"github.com/kton-protocol/kton-cockpit/internal/binaries"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
-	"github.com/kton-protocol/kton-cockpit/internal/packages"
 )
 
 // IdentityField names who is speaking. A claim is signed, so the signature already says it; asking
@@ -33,24 +29,14 @@ func FillIdentity(cfg *config.Config, template, as string, fields map[string]str
 	return true
 }
 
-// templateDeclares reports whether the allowed template name has a field called field: from the
-// template directory first, then from an admitted package, as AllowsTemplate admits them.
+// templateDeclares reports whether the template name of the set say signs with has a field called field:
+// the repository's own and an admitted package's, as binaries.Runner.Templates offers them.
 func templateDeclares(cfg *config.Config, name, field string) bool {
-	var b []byte
-	if cfg.AllowsTemplate(name) {
-		b, _ = os.ReadFile(filepath.Join(cfg.TemplatesDir, name+".json"))
-	}
-	if b == nil {
-		if voc, err := packages.Allowed(cfg.RepoRoot, cfg.Raw.Claims.AllowedPackages, cfg.Raw.Claims.AllowedModules); err == nil {
-			b = voc.Templates[name]
-		}
-	}
-	var t struct {
-		Fields map[string]json.RawMessage `json:"fields"`
-	}
-	if b == nil || json.Unmarshal(b, &t) != nil {
+	set, err := binaries.New(cfg).Templates()
+	if err != nil {
 		return false
 	}
-	_, ok := t.Fields[field]
-	return ok
+	t, ok := set.Get(name)
+	_, has := t.Fields[field]
+	return ok && has
 }

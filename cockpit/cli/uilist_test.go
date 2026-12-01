@@ -14,6 +14,7 @@ import (
 	"github.com/gitmick/ktonpkg/scope"
 
 	"github.com/kton-protocol/kton-cockpit/cockpit"
+	"github.com/kton-protocol/kton-cockpit/cockpit/workflowmod"
 	"github.com/kton-protocol/kton-cockpit/internal/testrepo"
 )
 
@@ -37,10 +38,10 @@ func TestUIList_ListsInstalledPackagesWithWhatFailsTheirCheck(t *testing.T) {
 		}
 		return dir
 	}
-	if _, err := c.Install(ctx, cockpit.InstallRequest{Path: build("admitted"), Allow: true}); err != nil {
+	if _, err := workflowmod.Install(ctx, c, workflowmod.InstallRequest{Path: build("admitted"), Allow: true}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := c.Install(ctx, cockpit.InstallRequest{Path: build("plain")}); err != nil {
+	if _, err := workflowmod.Install(ctx, c, workflowmod.InstallRequest{Path: build("plain")}); err != nil {
 		t.Fatal(err)
 	}
 	// A package directory whose store is not a package: listed, refused, not hidden.
@@ -86,7 +87,7 @@ func TestUIList_ListsAVerticlesUIBlocksAndCompositions(t *testing.T) {
 	if _, _, err := scope.BuildVerticle(dir, "review", "v1", good, key, scope.Options{}); err != nil {
 		t.Fatalf("building ktonpkg's good verticle: %v", err)
 	}
-	if _, err := cockpit.New(cockpit.Start{}).Install(context.Background(), cockpit.InstallRequest{Path: dir, Allow: true}); err != nil {
+	if _, err := workflowmod.Install(context.Background(), cockpit.New(cockpit.Start{}), workflowmod.InstallRequest{Path: dir, Allow: true}); err != nil {
 		t.Fatalf("install: %v", err)
 	}
 	stdout, stderr, code := r.CockpitSplit(t, "ui", "list", "--json")
@@ -134,7 +135,7 @@ func TestUICat_ServesAMembersBytesAndNothingElse(t *testing.T) {
 	if _, _, err := scope.BuildVerticle(dir, "review", "v1", good, key, scope.Options{}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := cockpit.New(cockpit.Start{}).Install(context.Background(), cockpit.InstallRequest{Path: dir, Allow: true}); err != nil {
+	if _, err := workflowmod.Install(context.Background(), cockpit.New(cockpit.Start{}), workflowmod.InstallRequest{Path: dir, Allow: true}); err != nil {
 		t.Fatal(err)
 	}
 	stdout, stderr, code := r.CockpitSplit(t, "ui", "list", "--json")
@@ -195,7 +196,7 @@ func TestUICat_OnlyUsablePackagesAndByNameDirOrID(t *testing.T) {
 		if _, _, err := scope.BuildTemplates(dir, name, label, filepath.Join(src, "templates"), "", key, scope.Options{}); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := c.Install(ctx, cockpit.InstallRequest{Path: dir, Allow: allow}); err != nil {
+		if _, err := workflowmod.Install(ctx, c, workflowmod.InstallRequest{Path: dir, Allow: allow}); err != nil {
 			t.Fatal(err)
 		}
 		return dir
@@ -359,7 +360,7 @@ func TestUIList_APackageWithAClimbingMemberNameIsRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 	const h = "sha256:41b20806979a13f9037e99c61a755ce56f9dc5f3e1933605dc68b68170cb0a64" // the climbing member
-	if _, err := cockpit.New(cockpit.Start{}).Install(context.Background(), cockpit.InstallRequest{Path: fixture, Allow: true}); err == nil {
+	if _, err := workflowmod.Install(context.Background(), cockpit.New(cockpit.Start{}), workflowmod.InstallRequest{Path: fixture, Allow: true}); err == nil {
 		t.Error("install admits a package with a climbing member name")
 	}
 	if err := os.CopyFS(filepath.Join(r.Root, ".kton", "packages", "words@v1"), os.DirFS(fixture)); err != nil {
@@ -458,7 +459,7 @@ func TestUIList_NamesSourceRequiresAndReferences(t *testing.T) {
 		if _, _, err := scope.BuildVerticle(dir, v.name, "v1", src, key, scope.Options{Source: source}); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := c.Install(context.Background(), cockpit.InstallRequest{Path: dir, Allow: v.allow}); err != nil {
+		if _, err := workflowmod.Install(context.Background(), c, workflowmod.InstallRequest{Path: dir, Allow: v.allow}); err != nil {
 			t.Fatal(err)
 		}
 	}

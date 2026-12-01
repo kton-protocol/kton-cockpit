@@ -13,6 +13,7 @@ import (
 
 	"github.com/kton-protocol/kton-cockpit/cockpit"
 	"github.com/kton-protocol/kton-cockpit/cockpit/tool"
+	"github.com/kton-protocol/kton-cockpit/cockpit/workflowmod"
 	"github.com/kton-protocol/kton-cockpit/internal/testrepo"
 )
 
@@ -26,7 +27,7 @@ func TestInstall_HandsToolPackagesToTheModule(t *testing.T) {
 	c := cockpit.New(cockpit.Start{})
 	dir := sealed(t, "nonmem", scope.ProfileTool)
 
-	_, err := c.Install(ctx, cockpit.InstallRequest{Path: dir})
+	_, err := workflowmod.Install(ctx, c, workflowmod.InstallRequest{Path: dir})
 	var ref *cockpit.Refusal
 	if !errors.As(err, &ref) || ref.Code != "package.module" || !strings.Contains(ref.Reason, "cockpit tool install") {
 		t.Fatalf("plain install of a tool package: want refusal package.module naming cockpit tool install, got %v", err)
@@ -43,7 +44,7 @@ func TestInstall_HandsToolPackagesToTheModule(t *testing.T) {
 	if _, err := tool.Install(ctx, c, other); !errors.As(err, &ref) || ref.Code != "package.module" {
 		t.Errorf("the tool module took a templates package: %v", err)
 	}
-	if _, err := c.Install(ctx, cockpit.InstallRequest{Path: other}); err != nil {
+	if _, err := workflowmod.Install(ctx, c, workflowmod.InstallRequest{Path: other}); err != nil {
 		t.Errorf("plain install of a templates package: %v", err)
 	}
 }

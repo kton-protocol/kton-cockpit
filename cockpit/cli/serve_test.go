@@ -11,10 +11,12 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
 
+	"github.com/kton-protocol/kton-cockpit/cockpit/module"
 	"github.com/kton-protocol/kton-cockpit/internal/anchor"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
 	"github.com/kton-protocol/kton-cockpit/internal/frontrpc"
@@ -550,5 +552,24 @@ func TestServe_SayBatchAnswersInOrderAndRefusesWithStoredFields(t *testing.T) {
 	}
 	if d.Code != "anchor" || len(d.Stored) != 2 {
 		t.Errorf("a batch refused after storing: want anchor with 2 stored ids, got %+v", rep)
+	}
+}
+
+// A module's methods cannot take a name the core serves (module.ReservedMethods), so the list must name
+// every method serve answers that no module brings.
+func TestServe_EveryCoreMethodIsReserved(t *testing.T) {
+	brought := map[string]bool{"index/status": true, "index/registries": true, "workflow/run": true, "run/list": true, "run/status": true}
+	for _, m := range module.All() {
+		for name := range m.Methods {
+			brought[name] = true
+		}
+		for _, c := range m.Commands {
+			brought[m.Name+"/"+c.Name] = true
+		}
+	}
+	for name := range serveMethods(&serveSession{}) {
+		if !brought[name] && !slices.Contains(module.ReservedMethods, name) {
+			t.Errorf("serve answers %q, which a module could replace: add it to module.ReservedMethods", name)
+		}
 	}
 }

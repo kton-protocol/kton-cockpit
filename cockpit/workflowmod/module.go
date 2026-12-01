@@ -10,18 +10,22 @@ import (
 	"github.com/kton-protocol/kton-cockpit/cockpit"
 	"github.com/kton-protocol/kton-cockpit/cockpit/module"
 	_ "github.com/kton-protocol/kton-cockpit/cockpit/packagesmod"
+	"github.com/kton-protocol/kton-cockpit/internal/show"
 )
 
 type pkgs struct{}
 
 func init() {
 	cockpit.RegisterPackages(pkgs{})
+	show.Packages = packageLabels
 	module.Register(module.Module{
-		Name:     "packages",
-		Commands: []module.Command{{Name: "workflow", Usage: "propose|extract|list|show|run|runs|status|trace …   workflows from runs, and runs from installed workflows", Run: runWorkflow}},
-		OneShot:  true,
-		Methods:  methods(),
-		Events:   runEvents,
+		Name: "packages",
+		Commands: []module.Command{
+			{Name: "install", Usage: "<package-dir> [--allow] [--json]   install a package in the scope format", Run: runInstall},
+			{Name: "workflow", Usage: "propose|extract|list|show|run|runs|status|trace …   workflows from runs, and runs from installed workflows", Run: runWorkflow}},
+		OneShot: true,
+		Methods: methods(),
+		Events:  runEvents,
 		ShowWorkflow: func(ctx context.Context, dir, name string) (json.RawMessage, error) {
 			out, err := WorkflowShow(ctx, cockpit.New(cockpit.Start{Dir: dir}), name)
 			if err != nil {

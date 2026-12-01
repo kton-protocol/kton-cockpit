@@ -24,7 +24,8 @@ func withoutPackages(t *testing.T, r *testrepo.Repo) {
 	for _, m := range []string{"anchormod", "backend/github", "backend/local", "executor/container", "indexmod", "materialmod", "packagesmod"} {
 		src += "\t_ \"" + mod + "cockpit/" + m + "\"\n"
 	}
-	src += "\t_ \"" + mod + "cockpit/tool\"\n)\n\nfunc main() { cli.Main() }\n"
+	// not cockpit/tool: it installs through the packages module (workflowmod.Install), so it brings it
+	src += ")\n\nfunc main() { cli.Main() }\n"
 	dir := t.TempDir()
 	main := filepath.Join(dir, "main.go")
 	overlay := filepath.Join(dir, "overlay.json")
@@ -52,6 +53,12 @@ func TestServe_WithoutThePackagesModuleItsMethodsRefuseModuleAbsent(t *testing.T
 	out, code := r.Cockpit(t, "workflow", "list")
 	if code != 2 || !strings.Contains(out, "packages module") {
 		t.Errorf("workflow list: want exit 2 naming the packages module, got %d: %s", code, out)
+	}
+	if out, code := r.Cockpit(t, "install", t.TempDir()); code != 2 || !strings.Contains(out, "packages module") {
+		t.Errorf("install: want exit 2 naming the packages module, got %d: %s", code, out)
+	}
+	if out, code := r.Cockpit(t, "show", "--json"); code != 0 || !strings.Contains(out, `"packages": {}`) {
+		t.Errorf("show --json: want exit 0 and no package labels, got %d: %s", code, out)
 	}
 	if _, code := r.Cockpit(t, "ask", `{"query":"ray","refs":["data/x"]}`); code != 2 {
 		t.Errorf("ask ray: want exit 2 (module.absent), got %d", code)

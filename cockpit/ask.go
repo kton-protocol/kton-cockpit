@@ -189,8 +189,8 @@ type AskResult struct {
 	// hash is the question the substrate actually answers; the path is how you asked it.
 	ResolvedFrom string `json:"resolvedFrom,omitempty"`
 	// Proposal is the answer to query "ray": runs, steps, and the candidates to choose from — what
-	// ktonpkg.Propose observed, with nothing decided (ADR-006).
-	Proposal *rayProposal `json:"proposal,omitempty"`
+	// ktonpkg.Propose observed, with nothing decided (ADR-006). The packages module makes it, a *ktonpkg.Proposal.
+	Proposal any `json:"proposal,omitempty"`
 	// ProposalFingerprint names the numbered candidate list of Proposal: extract's numbered picks must
 	// be given it, so a number always means the candidate this proposal printed (kton-review C1 on #289).
 	ProposalFingerprint string `json:"proposalFingerprint,omitempty"`
@@ -198,8 +198,8 @@ type AskResult struct {
 	// so a person can tell the runs apart by what they produced rather than by run-1, run-2.
 	Endpoints map[string]string `json:"endpoints,omitempty"`
 	// Executions are the verified records the proposal was made from, as the adapter read them.
-	Executions    []rayExecution `json:"executions,omitempty"`
-	FilterApplied string         `json:"filterApplied"`
+	Executions    any    `json:"executions,omitempty"`
+	FilterApplied string `json:"filterApplied"`
 	// Sparql is the answer to query "sparql": its variables and rows, or an ASK's boolean.
 	Sparql *SparqlAnswer `json:"sparql,omitempty"`
 	// Feed is the answer to query "feed": trusted records after the cursor, each with its signer,
