@@ -128,3 +128,32 @@ func SetOptimizeCommand(cmd ...string) func() {
 	optimizeCommand = cmd
 	return func() { optimizeCommand = was }
 }
+
+// SetEvictAfter and SetSweepEvery set how long a registry may stay unread and how often a build sweeps; they return the undo.
+func SetEvictAfter(d time.Duration) func() {
+	was := evictAfter
+	evictAfter = d
+	return func() { evictAfter = was }
+}
+func SetSweepEvery(d time.Duration) func() {
+	was := sweepEvery
+	sweepEvery = d
+	return func() { sweepEvery = was }
+}
+
+// Sweeps is how many times a build asked whether to sweep and how many sweeps ran, for a test.
+func Sweeps() (considered, ran int64) { return sweepsConsidered.Load(), sweepRuns.Load() }
+
+// SetEvictHook sets what runs between an eviction's selection and its updates; it returns the undo.
+func SetEvictHook(f func(reg string)) func() {
+	was := evictHook
+	evictHook = f
+	return func() { evictHook = was }
+}
+
+// SetApplyHook sets what runs in apply between the holds and the quads; it returns the undo.
+func SetApplyHook(f func(reg string)) func() {
+	was := applyHook
+	applyHook = f
+	return func() { applyHook = was }
+}

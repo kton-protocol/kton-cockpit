@@ -4,6 +4,14 @@
 
 ### Added
 
+- **The oxigraph index forgets registries and views no repository reads any more.** Removing a source from
+  `federation.sources` never removed its registry from the index (measured on ai1: two dry-run registries held
+  45,589 records, 43 % of one user's index; the shared daemon held 38 unread registries), nor the old
+  configuration's view, and `index rebuild` also drops loaded graphs and observations. A build now sweeps, at
+  most once an hour per index directory, the registries not in its inputs and the views other than its own that
+  no repository read for 7 days (one with no read note is marked unread first and dropped a week later). `cockpit index sweep [--older <duration>]`
+  does it on demand and prints what it evicted. Loaded graphs, `urn:kton:observed:*` and graphs another registry
+  holds are never touched. SPEC §12.4; [PRINCIPLES.md](PRINCIPLES.md), principle 6.
 - **`workflow propose|extract --cut EXECUTION`** (Go: `AskRequest.Cut`, `WorkflowExtractRequest.Cut`): leaves an
   execution out of the ray, with what reaches the endpoints only through it, so a fixed input that happens to carry
   an earlier output's bytes is an input, not a traced step (qualification, after #286; SPEC §9.7).

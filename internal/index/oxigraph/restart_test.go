@@ -19,6 +19,7 @@ import (
 // rather than starting another.
 func TestOxigraph_ADaemonTheEngineRestartedIsFoundAgain(t *testing.T) {
 	ctx := context.Background()
+	t.Setenv(oxigraph.TestDaemonEnv, "") // this test is about the production restart policy
 	t.Setenv("COCKPIT_INDEX_DIR", t.TempDir())
 	r := testrepo.New(t)
 	cfg := indexed(t, r)
@@ -158,5 +159,28 @@ func TestOxigraph_AnOptimizeThatTimesOutLeavesNoContainer(t *testing.T) {
 	}
 	if a := query(t, d, cfg, attributed); !holds(a, "a", f) {
 		t.Fatalf("want f still there after a cut-off optimize: %+v", a)
+	}
+}
+
+// The daemons these tests start are never brought back by the engine and carry the test label, so a killed
+// run leaves nothing in a restart loop and the next run can find what it left.
+func TestOxigraph_ATestDaemonIsLabelledAndNotRestarted(t *testing.T) {
+	ctx := context.Background()
+	t.Setenv("COCKPIT_INDEX_DIR", t.TempDir())
+	cfg := indexed(t, testrepo.New(t))
+	if _, err := oxigraph.Ensure(ctx, cfg); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { oxigraph.Stop(context.Background(), cfg) })
+	_, l, _ := oxigraph.Running(ctx)
+	if l == nil {
+		t.Fatal("want a lock")
+	}
+	out, err := exec.Command("docker", "inspect", "--format", `{{.HostConfig.RestartPolicy.Name}} {{index .Config.Labels "kton.test"}}`, l.Container).Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.TrimSpace(string(out)); got != "no 1" {
+		t.Errorf("restart policy and label: %q, want \"no 1\"", got)
 	}
 }
