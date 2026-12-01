@@ -4,6 +4,17 @@
 
 ### Changed
 
+- **Install, spectrums and package labels are in the packages module** (`cockpit/workflowmod`): the core package no
+  longer depends on `ktonpkg` or `internal/packages`. Go API break, moved and not changed: `(*Cockpit).Install` is
+  `workflowmod.Install(ctx, c, …)`, with `InstallRequest`, `InstallResult` and `FormatInstall`; `cockpit/tool` installs
+  through it, so a binary with the tool module links the packages module. `cockpit install` is a command of the
+  module (`cockpit packages install` too). `AskResult.Proposal` and `.Executions` and `RayPublish.Choice` are `any`
+  (JSON unchanged; the module decodes `choice` strictly), `RayPublish` and `RayResult` move into `publish.go`,
+  `SayIn` is exported for modules. `show.Packages` answers through the hook `show.PackageLabels` that the module sets.
+  Without the module `cockpit install` refuses `module.absent`, `show --json` has `"packages": {}`, and `say` for a
+  run with an environment class refuses `module.absent` when `.kton/packages` exists, else uses
+  `reproduction.normalizer`. The identity field of a template is read from the template set, not from the packages.
+  A module's serve method named like a core one (`say`, `ask`, …) is refused at registration (`module.ReservedMethods`).
 - **Workflows, rays and the jobs journal are a module** (`cockpit/workflowmod`, the packages module, linked by
   `cockpit/defaults`): the core package no longer depends on `internal/jobs`. Go API break, moved and not
   changed: `(*Cockpit).WorkflowPropose|Extract|List|Show|Run|Trace` are `workflowmod.WorkflowPropose|…(ctx, c, …)`;

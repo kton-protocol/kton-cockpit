@@ -1257,8 +1257,19 @@ principle 1). A binary that does not link it MUST refuse `ask` with `query: "ray
 a binary gets it, MUST still answer every other `ask`, `say` and `publish`, and serves no run events and no
 workflow tools.
 
+The same module brings `cockpit install`, the spectrum an environment class names (§7.5) and the labels of the
+build keys of admitted packages (`show --json`, §12.3). Without it `cockpit install` is refused as
+`module.absent`, `show --json` answers `"packages": {}`, and `say` with `reproduces` for a run that names an
+environment class MUST refuse `module.absent` when the repository has installed packages (one could carry the
+class's normaliser, and the reproduction level must not change silently); a repository without any falls back to
+`reproduction.normalizer` and `viaFrom` says so. A module's serve methods MUST NOT take a name the core serves
+(`module.ReservedMethods`): registering one is refused, as a command named like a core command is.
+
 > **Checked by:** `TestPackagesAbsent_RaysRefuseModuleAbsent`, `TestPackagesAbsent_RecordsAreStillReadAndWritten`,
-> `TestServe_WithoutThePackagesModuleItsMethodsRefuseModuleAbsent`, `TestTheCoreGainsNoOptionalModule`.
+> `TestPackagesAbsent_SayFallsBackToTheConfiguredNormalizerWhenNothingIsInstalled`,
+> `TestPackagesAbsent_SayRefusesWhereInstalledPackagesCouldCarryTheNormalizer`,
+> `TestServe_WithoutThePackagesModuleItsMethodsRefuseModuleAbsent`, `TestRegister_RefusesWhatWouldBeAmbiguous`,
+> `TestServe_EveryCoreMethodIsReserved`, `TestTheCoreGainsNoOptionalModule`.
 
 - Executions MUST be selected by the same path as `lineage`. Only records that verify against a
   configured trust tier, and pass the filter, reach the proposal; that includes federated records.
