@@ -59,7 +59,23 @@ export function cockpitRelease(text: string): [number, number, number] | undefin
   return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : undefined;
 }
 
+/**
+ * The cockpit's own feature list from `version --json` ("features", cockpit #287), or undefined when it sends none (an
+ * older cockpit, or plain text): then the release number decides. A list that is present is the whole answer.
+ */
+export function cockpitFeatures(text: string): readonly string[] | undefined {
+  try {
+    const j = JSON.parse(text) as { features?: unknown };
+    if (j && typeof j === "object" && Array.isArray(j.features)) return j.features.filter((f): f is string => typeof f === "string");
+  } catch {
+    // plain text: no feature list
+  }
+  return undefined;
+}
+
 export function cockpitReportsStored(text: string): boolean {
+  const f = cockpitFeatures(text);
+  if (f) return f.includes("say.stored-fields");
   // the cockpit's own version is on the first line ("cockpit v0.5.16"); later lines name the kernels and the Go toolchain, whose numbers say nothing about this cockpit
   const r = cockpitRelease(text);
   if (!r) return false;
