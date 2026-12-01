@@ -18,4 +18,5 @@ import (
 	_ "github.com/kton-protocol/kton-cockpit/cockpit/indexmod"
 	_ "github.com/kton-protocol/kton-cockpit/cockpit/materialmod"
 	_ "github.com/kton-protocol/kton-cockpit/cockpit/packagesmod"
+	_ "github.com/kton-protocol/kton-cockpit/cockpit/workflowmod"
 )

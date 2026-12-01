@@ -17,7 +17,6 @@ import (
 	"github.com/kton-protocol/kton-cockpit/cockpit/module"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
 	"github.com/kton-protocol/kton-cockpit/internal/frontrpc"
-	"github.com/kton-protocol/kton-cockpit/internal/jobs"
 	"github.com/kton-protocol/kton-cockpit/internal/keyload"
 )
 
@@ -117,11 +116,20 @@ type serveSession struct {
 	// ctx ends with the connection; notify sends a notification on it (the events).
 	ctx    context.Context
 	notify func(method string, params any)
-	// runs are the background runs this connection started, by id with the repository they run in:
-	// when the connection ends they are cancelled, waited for, and what did not end is marked so
-	// (kton-review J1 on #218).
-	runs   sync.WaitGroup
-	runIDs map[string]string
+	// work is what modules run for this connection (Go), cancelled and waited for at its end (kton-review J1 on #218).
+	work  sync.WaitGroup
+	atEnd []func()
+}
+
+func (s *serveSession) Go(work func(context.Context), atEnd func()) {
+	s.mu.Lock()
+	s.atEnd = append(s.atEnd, atEnd)
+	s.mu.Unlock()
+	s.work.Add(1)
+	go func() {
+		defer s.work.Done()
+		work(s.ctx)
+	}()
 }
 
 func (s *serveSession) get() (*ServeInit, string, time.Duration, bool) {
@@ -148,21 +156,20 @@ func serve(ctx context.Context, r interface{ Read([]byte) (int, error) }, w inte
 	srv.MapError = serveError
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel() // ends the events once the connection is done
-	sess := &serveSession{ctx: ctx, notify: func(m string, p any) { _ = srv.Notify(m, p) }, runIDs: map[string]string{}}
-	// The process ends with the connection: a background run is cancelled, waited for (at most 10 s),
-	// and one that still has not ended is recorded as cancelled, never left queued or running.
+	sess := &serveSession{ctx: ctx, notify: func(m string, p any) { _ = srv.Notify(m, p) }}
+	// The process ends with the connection: work is cancelled, waited for (at most 10 s), then its atEnd runs.
 	defer func() {
 		cancel()
 		done := make(chan struct{})
-		go func() { sess.runs.Wait(); close(done) }()
+		go func() { sess.work.Wait(); close(done) }()
 		select {
 		case <-done:
 		case <-time.After(10 * time.Second):
 		}
 		sess.mu.Lock()
 		defer sess.mu.Unlock()
-		for id, root := range sess.runIDs {
-			_ = cockpit.New(cockpit.Start{Dir: root}).EndRun(context.Background(), id, jobs.Cancelled, "the serve connection ended")
+		for _, f := range sess.atEnd {
+			f()
 		}
 	}()
 	// shutdown takes no new request and answers once every request it accepted before is answered;
@@ -194,14 +201,20 @@ func serveError(err error) *frontrpc.Error {
 // method adapts a function of typed params to a handler: params decoded strictly, the session
 // initialized, the configuration loaded (the binding guard) and the timeout applied.
 func method[P any, R any](sess *serveSession, fn func(ctx context.Context, sess *ServeInit, cfg *config.Config, p P) (R, error)) frontrpc.Handler {
+	return methodOf(sess, func() any { return new(P) }, func(ctx context.Context, in *ServeInit, cfg *config.Config, p any) (any, error) {
+		return fn(ctx, in, cfg, *p.(*P))
+	})
+}
+
+func methodOf(sess *serveSession, params func() any, fn func(ctx context.Context, sess *ServeInit, cfg *config.Config, p any) (any, error)) frontrpc.Handler {
 	return func(ctx context.Context, raw json.RawMessage) (any, error) {
 		in, root, timeout, ok := sess.get()
 		if !ok {
 			return nil, &frontrpc.Error{Code: serveCodeNotInitialized, Message: "initialize first: it names the workspace folder this connection serves"}
 		}
-		var p P
+		p := params()
 		if len(raw) > 0 && string(raw) != "null" {
-			if err := strictJSON(raw, &p); err != nil {
+			if err := strictJSON(raw, p); err != nil {
 				return nil, &frontrpc.Error{Code: frontrpc.CodeInvalidParams, Message: err.Error()}
 			}
 		}
@@ -286,40 +299,6 @@ func serveMethods(sess *serveSession) map[string]frontrpc.Handler {
 		return ServeInitResult{Protocol: ServeProtocol, Cockpit: versionInfo(), Root: root, RepoRoot: cfg.RepoRoot, As: in.As, Methods: names}, nil
 	}
 
-	// Runs (SPEC §12.5): workflow/run answers the run's id at once and runs it in the background, for as
-	// long as the connection lasts; run/list and run/status read the checkout's jobs journal.
-	m["workflow/run"] = method(sess, func(ctx context.Context, _ *ServeInit, cfg *config.Config, in cockpit.WorkflowRunRequest) (map[string]string, error) {
-		cc := c(cfg.RepoRoot)
-		id, err := cc.QueueRun(ctx, in)
-		if err != nil {
-			return nil, err
-		}
-		in.RunID = id
-		sess.mu.Lock()
-		sess.runIDs[id] = cfg.RepoRoot
-		sess.mu.Unlock()
-		sess.runs.Add(1)
-		go func() {
-			defer sess.runs.Done()
-			if _, err := cc.WorkflowRun(sess.ctx, in); err != nil {
-				state := jobs.Failed
-				if sess.ctx.Err() != nil {
-					state = jobs.Cancelled
-				}
-				_ = cc.EndRun(context.Background(), id, state, err.Error())
-			}
-		}()
-		return map[string]string{"runId": id}, nil
-	})
-	m["run/list"] = method(sess, func(ctx context.Context, _ *ServeInit, cfg *config.Config, in cockpit.RunListRequest) (*cockpit.RunList, error) {
-		return c(cfg.RepoRoot).RunList(ctx, in)
-	})
-	m["run/status"] = method(sess, func(ctx context.Context, _ *ServeInit, cfg *config.Config, in struct {
-		ID string `json:"id"`
-	}) (*jobs.Run, error) {
-		return c(cfg.RepoRoot).RunStatus(ctx, in.ID)
-	})
-
 	// The verbs, with the same request and result types as the Go API, MCP and the JSON argument.
 	m["publish"] = method(sess, func(ctx context.Context, _ *ServeInit, cfg *config.Config, in cockpit.PublishRequest) (*cockpit.PublishResult, error) {
 		return c(cfg.RepoRoot).Publish(ctx, in)
@@ -370,13 +349,19 @@ func serveMethods(sess *serveSession) map[string]frontrpc.Handler {
 	m["config/get"] = method(sess, func(_ context.Context, _ *ServeInit, cfg *config.Config, _ none) (ConfigShown, error) {
 		return configShown(cfg)
 	})
-	// What a module answers as data; without the index module its two methods refuse module.absent.
-	for _, name := range []string{"index/status", "index/registries"} {
-		m[name] = method(sess, func(context.Context, *ServeInit, *config.Config, none) (any, error) {
-			return nil, cockpit.ModuleAbsent("serve " + name)
+	// What a module answers; without the module its methods refuse module.absent.
+	for name, mod := range map[string]string{"index/status": "index", "index/registries": "index",
+		"workflow/run": "packages", "run/list": "packages", "run/status": "packages"} {
+		m[name] = method(sess, func(context.Context, *ServeInit, *config.Config, any) (any, error) {
+			return nil, cockpit.ModuleAbsent(mod, "serve "+name)
 		})
 	}
 	for _, mod := range module.All() {
+		for name, mt := range mod.Methods {
+			m[name] = methodOf(sess, mt.Params, func(ctx context.Context, _ *ServeInit, cfg *config.Config, p any) (any, error) {
+				return mt.Call(ctx, sess, cfg.RepoRoot, p)
+			})
+		}
 		for _, c := range mod.Commands {
 			if c.Answer != nil {
 				m[mod.Name+"/"+c.Name] = method(sess, func(ctx context.Context, _ *ServeInit, cfg *config.Config, _ none) (any, error) {

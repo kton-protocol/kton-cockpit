@@ -27,18 +27,18 @@ func TestReadRecorded_FindsAFileUnderTheBaseItWasPublishedIn(t *testing.T) {
 	write("top.txt", "top")
 	hash := core.HashBytes([]byte(`{"a":1}`))
 
-	got, err := readRecorded(root, "S00/config-items.json", hash)
+	got, err := ReadRecorded(root, "S00/config-items.json", hash)
 	if err != nil || string(got) != `{"a":1}` {
 		t.Fatalf("want the bytes under the base, got %q, %v", got, err)
 	}
-	if got, err := readRecorded(root, "top.txt", core.HashBytes([]byte("top"))); err != nil || string(got) != "top" {
+	if got, err := ReadRecorded(root, "top.txt", core.HashBytes([]byte("top"))); err != nil || string(got) != "top" {
 		t.Fatalf("want a file at the root as before, got %q, %v", got, err)
 	}
-	_, err = readRecorded(root, "S00/config-items.json", core.HashBytes([]byte("nowhere")))
+	_, err = ReadRecorded(root, "S00/config-items.json", core.HashBytes([]byte("nowhere")))
 	if err == nil || !strings.Contains(err.Error(), "--base") {
 		t.Fatalf("want a refusal that names the base, got %v", err)
 	}
-	if _, err := readRecorded(root, "S00/config-items.json", core.HashBytes([]byte(`{"a":2}`))); err != nil {
+	if _, err := ReadRecorded(root, "S00/config-items.json", core.HashBytes([]byte(`{"a":2}`))); err != nil {
 		t.Fatalf("the other file is found by its own hash: %v", err)
 	}
 }

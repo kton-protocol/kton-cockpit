@@ -62,7 +62,7 @@ func keyAs(cfg *config.Config, name string) (string, string) {
 // (SPEC §12.5), not first at its first say.
 func CheckIdentity(cfg *config.Config, name string) error {
 	if _, why := keyAs(cfg, name); why != "" {
-		return refuse("identity.as", "SPEC §8.7", "%s", why)
+		return Refuse("identity.as", "SPEC §8.7", "%s", why)
 	}
 	return nil
 }

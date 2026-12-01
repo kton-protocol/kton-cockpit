@@ -157,10 +157,10 @@ type PublishResult struct {
 func (c *Cockpit) Publish(ctx context.Context, in PublishRequest) (*PublishResult, error) {
 	cfg, err := config.Load(ctx, c.dir())
 	if err != nil {
-		return nil, refuse("binding", "SPEC §5", "%v", err)
+		return nil, Refuse("binding", "SPEC §5", "%v", err)
 	}
 	if !cfg.Raw.Verbs.Publish {
-		return nil, refuse("verb.disabled", "SPEC §6", "publish is disabled by this repo's cockpit.config.json")
+		return nil, Refuse("verb.disabled", "SPEC §6", "publish is disabled by this repo's cockpit.config.json")
 	}
 	if err := recordhook.Preflight(cfg); err != nil {
 		return nil, ModuleAbsentRefusal(err)
@@ -168,32 +168,36 @@ func (c *Cockpit) Publish(ctx context.Context, in PublishRequest) (*PublishResul
 	switch in.Kind {
 	case "", "foton":
 	case "ray":
-		return c.publishRay(ctx, cfg, in)
+		pk, err := linkedPkgs.get("publish ray")
+		if err != nil {
+			return nil, err
+		}
+		return pk.PublishRay(ctx, cfg, in)
 	default:
-		return nil, refuse("argument", "", "unknown kind %q (must be foton or ray)", in.Kind)
+		return nil, Refuse("argument", "", "unknown kind %q (must be foton or ray)", in.Kind)
 	}
 	switch {
 	case in.OutputDir != "" && len(in.Outputs) > 0:
-		return nil, refuse("argument", "", "publish takes either outputs or outputDir, not both")
+		return nil, Refuse("argument", "", "publish takes either outputs or outputDir, not both")
 	case in.Declared != "" && !declaredForm.MatchString(in.Declared):
-		return nil, refuse("argument", "SPEC §7", "declared is hand or heuristic:<name>, not %q", in.Declared)
+		return nil, Refuse("argument", "SPEC §7", "declared is hand or heuristic:<name>, not %q", in.Declared)
 	case in.Declared != "" && (in.OutputDir != "" || in.OutputsIn != ""):
-		return nil, refuse("argument", "SPEC §7", "a declared step names its outputs: outputDir and outputsIn need a run, and a declared step is not run")
+		return nil, Refuse("argument", "SPEC §7", "a declared step names its outputs: outputDir and outputsIn need a run, and a declared step is not run")
 	case in.OutputDir != "" && !cfg.Raw.Execution.Enabled():
-		return nil, refuse("execution.not-configured", "SPEC §10",
+		return nil, Refuse("execution.not-configured", "SPEC §10",
 			"outputDir needs this repo to run the command (execution.image is not configured) — "+
 				"without that the cockpit never sees the run and cannot know what it produced")
 	case in.OutputDir == "" && in.OutputsIn == "" && len(in.Outputs) == 0:
-		return nil, refuse("argument", "", "publish requires at least one output path, or outputDir, or outputsIn")
+		return nil, Refuse("argument", "", "publish requires at least one output path, or outputDir, or outputsIn")
 	}
 	if in.Cmd == "" {
-		return nil, refuse("argument", "", "publish requires cmd (the command that produced the outputs)")
+		return nil, Refuse("argument", "", "publish requires cmd (the command that produced the outputs)")
 	}
 	// From here on every path is repo-relative, as persisting, locating and the path checks need;
 	// only the record (and the answer) see them relative to base again.
 	base, err := resolveBase(cfg, &in)
 	if err != nil {
-		return nil, refuse("base", "SPEC §7.8", "%v", err)
+		return nil, Refuse("base", "SPEC §7.8", "%v", err)
 	}
 
 	envRef, envErr := resolveEnvRef(cfg, in.EnvRef)
@@ -208,17 +212,17 @@ func (c *Cockpit) Publish(ctx context.Context, in PublishRequest) (*PublishResul
 		}
 	}
 	if envErr != "" {
-		return nil, refuse("env-ref", "SPEC §7.5", "%s", envErr)
+		return nil, Refuse("env-ref", "SPEC §7.5", "%s", envErr)
 	}
 	class, classErr := resolveEnvironment(cfg, in.Environment)
 	if classErr != "" {
-		return nil, refuse("environment", "SPEC §7.5", "%s", classErr)
+		return nil, Refuse("environment", "SPEC §7.5", "%s", classErr)
 	}
 
 	r := binaries.New(cfg)
 	// The foton key is opened before the command runs: a passphrase asked after a long run, or refused
 	// after it, would cost the run (ADR-021 section 4).
-	if err := unlockKeys(r, cfg.PlanktonKey); err != nil {
+	if err := UnlockKeys(r, cfg.PlanktonKey); err != nil {
 		return nil, err
 	}
 	allPaths := append(append([]string{}, in.Inputs...), in.Outputs...)
@@ -234,12 +238,12 @@ func (c *Cockpit) Publish(ctx context.Context, in PublishRequest) (*PublishResul
 	// command has had the chance to act on it.
 	var denied []string
 	for _, p := range allPaths {
-		if verr := validatePublishPath(cfg, p); verr != nil {
+		if verr := ValidatePublishPath(cfg, p); verr != nil {
 			denied = append(denied, verr.Error())
 		}
 	}
 	if len(denied) > 0 {
-		return nil, refuse("path.denied", "SPEC §7.3", "publish refused %d path(s):\n%s", len(denied), strings.Join(denied, "\n"))
+		return nil, Refuse("path.denied", "SPEC §7.3", "publish refused %d path(s):\n%s", len(denied), strings.Join(denied, "\n"))
 	}
 
 	// When this repo runs rather than records, the command executes BEFORE anything is committed:
@@ -248,19 +252,19 @@ func (c *Cockpit) Publish(ctx context.Context, in PublishRequest) (*PublishResul
 	var ran *container.Result
 	var undeclared []string
 	if in.OutputsIn != "" && (in.OutputDir != "" || len(in.Outputs) > 0) {
-		return nil, refuse("argument", "", "publish takes outputs, outputDir or outputsIn — one of them")
+		return nil, Refuse("argument", "", "publish takes outputs, outputDir or outputsIn — one of them")
 	}
 	if in.OutputsIn != "" && !cfg.Raw.Execution.Enabled() {
-		return nil, refuse("execution.not-configured", "SPEC §10",
+		return nil, Refuse("execution.not-configured", "SPEC §10",
 			"outputsIn needs the cockpit to run the command (execution.image): only the party that runs it sees what it wrote")
 	}
 	if in.OutputDir != "" {
 		existing, derr := filesUnder(cfg.RepoRoot, in.OutputDir)
 		if derr != nil {
-			return nil, refuse("io", "", "outputDir %s: %v", in.OutputDir, derr)
+			return nil, Refuse("io", "", "outputDir %s: %v", in.OutputDir, derr)
 		}
 		if len(existing) > 0 {
-			return nil, refuse("output-dir.not-empty", "SPEC §10",
+			return nil, Refuse("output-dir.not-empty", "SPEC §10",
 				"outputDir %s is not empty (%d file(s), e.g. %s) — empty it first.\n"+
 					"A file left there by an earlier run would become an output of THIS record, and "+
 					"output paths and hashes are part of a foton's identity, so the same work would "+
@@ -274,12 +278,12 @@ func (c *Cockpit) Publish(ctx context.Context, in PublishRequest) (*PublishResul
 		// it has no idea what the command touched.
 		before, serr := container.TakeSnapshot(cfg.RepoRoot)
 		if serr != nil {
-			return nil, refuse("io", "", "could not read the working tree before the run: %v", serr)
+			return nil, Refuse("io", "", "could not read the working tree before the run: %v", serr)
 		}
 
 		ran, err = container.Run(ctx, cfg, inBase(base, in.Cmd))
 		if err != nil {
-			return nil, refuse("execution.failed", "SPEC §10", "%v", err)
+			return nil, Refuse("execution.failed", "SPEC §10", "%v", err)
 		}
 		// The tree after the run, with what the executor reports the command deleted counted as gone.
 		afterRun := func() (container.Snapshot, error) {
@@ -289,10 +293,10 @@ func (c *Cockpit) Publish(ctx context.Context, in PublishRequest) (*PublishResul
 		if in.OutputDir != "" {
 			produced, derr := filesUnder(cfg.RepoRoot, in.OutputDir)
 			if derr != nil {
-				return nil, refuse("io", "", "reading outputDir %s after the run: %v", in.OutputDir, derr)
+				return nil, Refuse("io", "", "reading outputDir %s after the run: %v", in.OutputDir, derr)
 			}
 			if len(produced) == 0 {
-				return nil, refuse("execution.no-output", "SPEC §10",
+				return nil, Refuse("execution.no-output", "SPEC §10",
 					"the command succeeded in %s but wrote nothing to %s — a record of a run that "+
 						"produced no output asserts work with no result",
 					cfg.Raw.Execution.Image, in.OutputDir)
@@ -302,7 +306,7 @@ func (c *Cockpit) Publish(ctx context.Context, in PublishRequest) (*PublishResul
 		if in.OutputsIn != "" {
 			after, serr := afterRun()
 			if serr != nil {
-				return nil, refuse("io", "", "could not read the working tree after the run: %v", serr)
+				return nil, Refuse("io", "", "could not read the working tree after the run: %v", serr)
 			}
 			prefix := strings.TrimSuffix(filepath.ToSlash(in.OutputsIn), "/") + "/"
 			for _, p := range before.ChangedSince(after, in.Inputs) {
@@ -311,14 +315,14 @@ func (c *Cockpit) Publish(ctx context.Context, in PublishRequest) (*PublishResul
 				}
 			}
 			if len(in.Outputs) == 0 {
-				return nil, refuse("execution.no-output", "SPEC §10",
+				return nil, Refuse("execution.no-output", "SPEC §10",
 					"the command succeeded in %s but created or changed nothing in %s besides its inputs",
 					cfg.Raw.Execution.Image, in.OutputsIn)
 			}
 		}
 		for _, o := range in.Outputs {
 			if _, statErr := os.Stat(filepath.Join(cfg.RepoRoot, o)); statErr != nil {
-				return nil, refuse("execution.no-output", "SPEC §10",
+				return nil, Refuse("execution.no-output", "SPEC §10",
 					"the command succeeded in %s but produced no %s — publish declares outputs that must exist afterwards",
 					cfg.Raw.Execution.Image, o)
 			}
@@ -326,7 +330,7 @@ func (c *Cockpit) Publish(ctx context.Context, in PublishRequest) (*PublishResul
 
 		after, serr := afterRun()
 		if serr != nil {
-			return nil, refuse("io", "", "could not read the working tree after the run: %v", serr)
+			return nil, Refuse("io", "", "could not read the working tree after the run: %v", serr)
 		}
 		undeclared = before.ChangedSince(after, append(append([]string{}, in.Inputs...), in.Outputs...))
 	}
@@ -337,8 +341,8 @@ func (c *Cockpit) Publish(ctx context.Context, in PublishRequest) (*PublishResul
 	// path check every named path passed.
 	if in.OutputDir != "" || in.OutputsIn != "" {
 		for _, o := range in.Outputs {
-			if verr := validatePublishPath(cfg, o); verr != nil {
-				return nil, refuse("path.denied", "SPEC §7.3", "the run wrote %v", verr)
+			if verr := ValidatePublishPath(cfg, o); verr != nil {
+				return nil, Refuse("path.denied", "SPEC §7.3", "the run wrote %v", verr)
 			}
 			allPaths = append(allPaths, o)
 		}
@@ -349,7 +353,7 @@ func (c *Cockpit) Publish(ctx context.Context, in PublishRequest) (*PublishResul
 	// failed this after committing would leave the basis recorded and the conclusion refused.
 	if len(in.Corpus) > 0 && cfg.Raw.Reproduction.MinReproductions > 0 {
 		if msg := checkCorpusCorroboration(ctx, cfg, r, in.Corpus); msg != "" {
-			return nil, refuse("corpus.uncorroborated", "SPEC §8.4", "%s", msg)
+			return nil, Refuse("corpus.uncorroborated", "SPEC §8.4", "%s", msg)
 		}
 	}
 
@@ -358,11 +362,11 @@ func (c *Cockpit) Publish(ctx context.Context, in PublishRequest) (*PublishResul
 		corpusPath = filepath.Join(base, "corpus", fmt.Sprintf("%s-%d.json", cfg.Identity.SessionID, time.Now().UnixNano()))
 		abs := filepath.Join(cfg.RepoRoot, corpusPath)
 		if err := os.MkdirAll(filepath.Dir(abs), 0o755); err != nil {
-			return nil, refuse("io", "", "could not create corpus manifest dir: %v", err)
+			return nil, Refuse("io", "", "could not create corpus manifest dir: %v", err)
 		}
 		b, _ := json.MarshalIndent(map[string]any{"corpus": in.Corpus}, "", "  ")
 		if err := os.WriteFile(abs, b, 0o644); err != nil {
-			return nil, refuse("io", "", "could not write corpus manifest: %v", err)
+			return nil, Refuse("io", "", "could not write corpus manifest: %v", err)
 		}
 		allPaths = append(allPaths, corpusPath)
 	}
@@ -370,9 +374,9 @@ func (c *Cockpit) Publish(ctx context.Context, in PublishRequest) (*PublishResul
 	// A rejected push is NOT a failed publish. The commit is made, its sha is real, and the
 	// permalinks built from it will resolve the moment somebody pushes — so the record is still
 	// worth writing, and throwing it away also throws away the container run that produced it.
-	rev, err := persist(ctx, cfg, allPaths, "publish: "+in.Cmd)
+	rev, err := Persist(ctx, cfg, allPaths, "publish: "+in.Cmd)
 	if err != nil {
-		return nil, refuse(storeCode(err), "", "git commit of inputs+outputs failed: %v", err)
+		return nil, Refuse(StoreCode(err), "", "git commit of inputs+outputs failed: %v", err)
 	}
 	shareRejected, shareReason := rev.Rejected, rev.Reason
 
@@ -396,7 +400,7 @@ func (c *Cockpit) Publish(ctx context.Context, in PublishRequest) (*PublishResul
 		Declared:    in.Declared,
 	})
 	if err != nil {
-		return nil, refuse("kernel", "", "plankton author failed: %v", err)
+		return nil, Refuse("kernel", "", "plankton author failed: %v", err)
 	}
 	fotonID := authored.ID
 
@@ -404,7 +408,7 @@ func (c *Cockpit) Publish(ctx context.Context, in PublishRequest) (*PublishResul
 	for _, o := range in.Outputs {
 		h, err := r.Hash(ctx, o)
 		if err != nil {
-			return nil, refuse("kernel", "", "plankton hash %s failed: %v", o, err)
+			return nil, Refuse("kernel", "", "plankton hash %s failed: %v", o, err)
 		}
 		outputHashes[underBase(base, []string{o})[0]] = h
 	}
@@ -420,7 +424,7 @@ func (c *Cockpit) Publish(ctx context.Context, in PublishRequest) (*PublishResul
 	anchored, err := recordhook.Run(ctx, cfg, r, fotonID, recordhook.Foton)
 	if err != nil {
 		f := recordhook.FailureOf("hook", err)
-		return nil, refuse(f.Code, f.Clause, "%v", err)
+		return nil, Refuse(f.Code, f.Clause, "%v", err)
 	}
 
 	// The union is regenerated AFTER the foton is in the registry and committed in the same commit
@@ -429,7 +433,7 @@ func (c *Cockpit) Publish(ctx context.Context, in PublishRequest) (*PublishResul
 	if cfg.Raw.Union.Publish {
 		written, uerr := show.WriteUnion(ctx, cfg)
 		if uerr != nil {
-			return nil, refuse("union", "", "the foton was registered but publishing the union failed: %v", uerr)
+			return nil, Refuse("union", "", "the foton was registered but publishing the union failed: %v", uerr)
 		}
 		registryPaths = append(registryPaths, written...)
 	}
@@ -441,10 +445,10 @@ func (c *Cockpit) Publish(ctx context.Context, in PublishRequest) (*PublishResul
 	// disagreed with it. The foton's OWN embedded --located permalinks stay anchored to the first
 	// commit — unavoidable, since authoring happens between the two — but the bytes are identical
 	// in both, so they resolve either way.
-	finalRev, perr := persist(ctx, cfg, registryPaths, "foton: "+in.Cmd)
-	pending, err := pendingIfBusy(perr, "the record "+fotonID)
+	finalRev, perr := Persist(ctx, cfg, registryPaths, "foton: "+in.Cmd)
+	pending, err := PendingIfBusy(perr, "the record "+fotonID)
 	if err != nil {
-		return nil, refuse(storeCode(err), "", "git commit/push of the registry failed: %v", err)
+		return nil, Refuse(StoreCode(err), "", "git commit/push of the registry failed: %v", err)
 	}
 	if finalRev.Rejected {
 		shareRejected, shareReason = true, finalRev.Reason
@@ -582,7 +586,7 @@ func checkCorpusCorroboration(ctx context.Context, cfg *config.Config, r *binari
 	return ""
 }
 
-// validatePublishPath rejects a repo-relative path publish must never commit/push: an absolute or
+// ValidatePublishPath rejects a repo-relative path publish must never commit/push: an absolute or
 // ..-escaping path, anything that could be parsed as a git command-line flag rather than a literal
 // path, anything inside this repo's configured keys_dir, anything the backend keeps for itself (.git), this repo's own
 // cockpit.config.json, or anything with a .key extension regardless of location (a floor of
@@ -597,7 +601,7 @@ func checkCorpusCorroboration(ctx context.Context, cfg *config.Config, r *binari
 // publishing that sails through untouched — closing that requires inspecting file content, a
 // fundamentally different mechanism than a denylist. This fix closes the path-based hole Michael
 // described; content-based exfiltration is a separate, unaddressed risk.
-func validatePublishPath(cfg *config.Config, p string) error {
+func ValidatePublishPath(cfg *config.Config, p string) error {
 	if p == "" {
 		return fmt.Errorf("empty path is not a valid publish path")
 	}
@@ -727,7 +731,7 @@ func resolveBase(cfg *config.Config, in *PublishRequest) (string, error) {
 	if fi, err := os.Stat(filepath.Join(cfg.RepoRoot, b)); err != nil || !fi.IsDir() {
 		return "", fmt.Errorf("base %q is not a directory in this repository", in.Base)
 	}
-	if err := validatePublishPath(cfg, b); err != nil {
+	if err := ValidatePublishPath(cfg, b); err != nil {
 		return "", err
 	}
 	join := func(p string) (string, error) {

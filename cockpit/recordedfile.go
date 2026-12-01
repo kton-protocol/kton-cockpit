@@ -11,12 +11,12 @@ import (
 	"kton.dev/plankton/core"
 )
 
-// readRecorded reads the bytes a record names by its path and hash. A record's paths are relative to
+// ReadRecorded reads the bytes a record names by its path and hash. A record's paths are relative to
 // the directory the work ran in: the repository root, or the base a publish was given, which is not
 // part of the record (SPEC §7.8: the same call elsewhere has the same action key). So the file is
 // looked for at root/rel first and, failing that, at any <dir>/rel in the repository; only a file
 // whose content has the recorded hash is taken, so a path never stands in for the bytes.
-func readRecorded(root, rel, hash string) ([]byte, error) {
+func ReadRecorded(root, rel, hash string) ([]byte, error) {
 	rel = filepath.ToSlash(filepath.Clean(filepath.FromSlash(rel)))
 	if b, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel))); err == nil && core.HashBytes(b) == hash {
 		return b, nil

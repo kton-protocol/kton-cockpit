@@ -11,9 +11,11 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/gitmick/ktonpkg"
 	"github.com/gitmick/ktonpkg/scope"
 	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/kton-protocol/kton-cockpit/cockpit"
+	"github.com/kton-protocol/kton-cockpit/cockpit/module"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
 	"github.com/kton-protocol/kton-cockpit/internal/mcpsurface"
 	"github.com/kton-protocol/kton-cockpit/internal/packages"
@@ -307,11 +309,42 @@ func vocabularyTools(cfg *config.Config, c *cockpit.Cockpit, o mcpOptions) ([]vo
 	return out, nil
 }
 
+// workflowRunner is the module that runs installed workflows (cockpit/workflowmod), when the binary links one.
+func workflowRunner() (module.Module, bool) {
+	for _, m := range module.All() {
+		if m.RunWorkflow != nil {
+			return m, true
+		}
+	}
+	return module.Module{}, false
+}
+
+func runWorkflowTool(ctx context.Context, name, dir string, bindings map[string]string) (any, error) {
+	m, _ := workflowRunner()
+	return m.RunWorkflow(ctx, ".", name, dir, bindings)
+}
+
+// workflowShown is what a module's ShowWorkflow says: the steps and holes of an installed workflow.
+type workflowShown struct {
+	Name, Label string
+	Steps       []struct{ ID string }
+	Holes       []ktonpkg.Hole
+}
+
+func showWorkflow(ctx context.Context, name string) (show workflowShown, err error) {
+	m, _ := workflowRunner()
+	b, err := m.ShowWorkflow(ctx, ".", name)
+	if err == nil {
+		err = json.Unmarshal(b, &show)
+	}
+	return show, err
+}
+
 // runTools are the tools of the installed workflow packages: run_<name> binds the arguments to
 // the ray's holes and runs it as WorkflowRun does, each step a recorded foton in the image the
 // configuration pins. A required hole is a required argument; nothing falls back to the package's
 // test data, as with workflow run.
-func runTools(ctx context.Context, cfg *config.Config, c *cockpit.Cockpit) ([]vocabTool, error) {
+func runTools(ctx context.Context, cfg *config.Config) ([]vocabTool, error) {
 	all, err := packages.List(cfg.RepoRoot)
 	if err != nil {
 		return nil, err
@@ -327,7 +360,7 @@ func runTools(ctx context.Context, cfg *config.Config, c *cockpit.Cockpit) ([]vo
 			continue // a verticle without steps has nothing to run
 		}
 		seen[in.Package.Name] = true
-		show, err := c.WorkflowShow(ctx, in.Package.Name)
+		show, err := showWorkflow(ctx, in.Package.Name)
 		if err != nil {
 			return nil, err
 		}
@@ -358,15 +391,15 @@ func runTools(ctx context.Context, cfg *config.Config, c *cockpit.Cockpit) ([]vo
 				Description: fmt.Sprintf("Run the workflow %s (%s): steps %s, each recorded as a foton in the image this "+
 					"repository pins; returns each step's outputs with their hashes and foton id.", name, show.Label, strings.Join(steps, " → "))},
 			call: func(ctx context.Context, args map[string]any) (any, error) {
-				req := cockpit.WorkflowRunRequest{Name: name, Bindings: map[string]string{}}
+				dir, bindings := "", map[string]string{}
 				for k, v := range args {
 					if k == "dir" {
-						req.Dir = fmt.Sprint(v)
+						dir = fmt.Sprint(v)
 						continue
 					}
-					req.Bindings[k] = fmt.Sprint(v)
+					bindings[k] = fmt.Sprint(v)
 				}
-				return c.WorkflowRun(ctx, req)
+				return runWorkflowTool(ctx, name, dir, bindings)
 			},
 		})
 	}
@@ -383,6 +416,7 @@ func declaredTools(cfg *config.Config, c *cockpit.Cockpit, o mcpOptions) (tools 
 	if err != nil {
 		return nil, nil, err
 	}
+	_, linked := workflowRunner()
 	names := make([]string, 0, len(voc.MCPTools))
 	for n := range voc.MCPTools {
 		names = append(names, n)
@@ -429,7 +463,7 @@ func declaredTools(cfg *config.Config, c *cockpit.Cockpit, o mcpOptions) (tools 
 				}
 				return res.Sparql, nil
 			}
-		case t.Ray != "" && o.runs:
+		case t.Ray != "" && o.runs && linked:
 			pkg := src.Name
 			var lead []string // the holes a caller must fill: what a run is about
 			for hole, field := range bind {
@@ -438,14 +472,13 @@ func declaredTools(cfg *config.Config, c *cockpit.Cockpit, o mcpOptions) (tools 
 				}
 			}
 			call = func(ctx context.Context, args map[string]any) (any, error) {
-				req := cockpit.WorkflowRunRequest{Name: pkg, Bindings: map[string]string{}}
+				bindings := map[string]string{}
 				for hole, field := range bind {
 					if a, ok := args[field]; ok && fmt.Sprint(a) != "" {
-						req.Bindings[hole] = fmt.Sprint(a)
+						bindings[hole] = fmt.Sprint(a)
 					}
 				}
-				req.Dir = runDir(pkg, req.Bindings, lead)
-				return c.WorkflowRun(ctx, req)
+				return runWorkflowTool(ctx, pkg, runDir(pkg, bindings, lead), bindings)
 			}
 		case t.Control != "":
 			notes = append(notes, fmt.Sprintf("the MCP tool %s of %s binds the control %s; controls are not served yet", name, src.Name, t.Control))

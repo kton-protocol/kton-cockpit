@@ -122,19 +122,19 @@ type preparedSay struct {
 // precondition for reproduces.
 func prepareSay(ctx context.Context, cfg *config.Config, r *binaries.Runner, in SayRequest) (*preparedSay, error) {
 	if ok, verr := templateAllowed(cfg, in.Template); verr != nil {
-		return nil, refuse("vocabulary", "SPEC §8.1", "%v", verr)
+		return nil, Refuse("vocabulary", "SPEC §8.1", "%v", verr)
 	} else if !ok {
 		if c := r.TemplateCollisionOf(in.Template); c != nil {
-			return nil, refuse("template.collision", "SPEC §8.1", "%s", c.Reason)
+			return nil, Refuse("template.collision", "SPEC §8.1", "%s", c.Reason)
 		}
-		return nil, refuse("template.not-allowed", "SPEC §8.1", "template %q is not in this repo's allowed claim templates", in.Template)
+		return nil, Refuse("template.not-allowed", "SPEC §8.1", "template %q is not in this repo's allowed claim templates", in.Template)
 	}
 	if in.Subject == "" {
-		return nil, refuse("argument", "", "say requires subject (the foton id or hash the claim is about)")
+		return nil, Refuse("argument", "", "say requires subject (the foton id or hash the claim is about)")
 	}
 	subject, resolvedFrom, why := resolveSubject(cfg, in.Subject)
 	if why != "" {
-		return nil, refuse("argument", "SPEC §8", "%s%s", why, fullIDHint(ctx, cfg, in.Subject))
+		return nil, Refuse("argument", "SPEC §8", "%s%s", why, fullIDHint(ctx, cfg, in.Subject))
 	}
 	// A value that starts as an id and is not a whole one is refused in every field, whatever its type: a
 	// string field would otherwise sign the short form as text, a decision about nothing ask can find
@@ -146,7 +146,7 @@ func prepareSay(ctx context.Context, cfg *config.Config, r *binaries.Runner, in 
 	sort.Strings(fields)
 	for _, k := range fields {
 		if v := strings.TrimSpace(in.Fields[k]); isPartialID(v) {
-			return nil, refuse("argument", "SPEC §8", "field %s = %q is not a whole id (sha256: and 64 hex digits)%s", k, v, fullIDHint(ctx, cfg, v))
+			return nil, Refuse("argument", "SPEC §8", "field %s = %q is not a whole id (sha256: and 64 hex digits)%s", k, v, fullIDHint(ctx, cfg, v))
 		}
 	}
 	in.Subject = subject
@@ -156,19 +156,19 @@ func prepareSay(ctx context.Context, cfg *config.Config, r *binaries.Runner, in 
 	if in.As != "" {
 		k, why := keyAs(cfg, in.As)
 		if why != "" {
-			return nil, refuse("identity.as", "SPEC §8.7", "%s", why)
+			return nil, Refuse("identity.as", "SPEC §8.7", "%s", why)
 		}
 		signKey = k
 	}
 	p.signKey = signKey
 
 	if why := binaries.MisplacedAliases(cfg); why != "" {
-		return nil, refuse("vocabulary", "SPEC §5.6", "%s", why)
+		return nil, Refuse("vocabulary", "SPEC §5.6", "%s", why)
 	}
 	if in.ExpectTemplate != "" {
 		h, ok := core.NormalizeContentHash(in.ExpectTemplate)
 		if !ok {
-			return nil, refuse("argument", "SPEC §8", "expectTemplate is a content hash (sha256:<hex>), not %q", in.ExpectTemplate)
+			return nil, Refuse("argument", "SPEC §8", "expectTemplate is a content hash (sha256:<hex>), not %q", in.ExpectTemplate)
 		}
 		p.expect.Template = h
 	}
@@ -184,12 +184,12 @@ func prepareSay(ctx context.Context, cfg *config.Config, r *binaries.Runner, in 
 	if in.Template == "reproduces" {
 		via, viaFrom, verr := reproductionVia(ctx, cfg, r, in)
 		if verr != nil {
-			return nil, refuse("reproduction.normalizer", "SPEC §8.2", "%v", verr)
+			return nil, Refuse("reproduction.normalizer", "SPEC §8.2", "%v", verr)
 		}
 		in.Via = via
 		level, err := determineReproductionLevel(ctx, cfg, r, in)
 		if err != "" {
-			return nil, refuse("reproduction.not-met", "SPEC §8.2", "%s", err)
+			return nil, Refuse("reproduction.not-met", "SPEC §8.2", "%s", err)
 		}
 		p.via, p.viaFrom = via, viaFrom
 		sets = map[string]string{"level": level, "reproducedBy": in.ReproducedFotonID}
@@ -202,10 +202,10 @@ func prepareSay(ctx context.Context, cfg *config.Config, r *binaries.Runner, in 
 func (c *Cockpit) Say(ctx context.Context, in SayRequest) (*SayResult, error) {
 	cfg, err := config.Load(ctx, c.dir())
 	if err != nil {
-		return nil, refuse("binding", "SPEC §5", "%v", err)
+		return nil, Refuse("binding", "SPEC §5", "%v", err)
 	}
 	if !cfg.Raw.Verbs.Say {
-		return nil, refuse("verb.disabled", "SPEC §6", "say is disabled by this repo's cockpit.config.json")
+		return nil, Refuse("verb.disabled", "SPEC §6", "say is disabled by this repo's cockpit.config.json")
 	}
 	if err := recordhook.Preflight(cfg); err != nil {
 		return nil, ModuleAbsentRefusal(err)
@@ -224,7 +224,7 @@ func (c *Cockpit) Say(ctx context.Context, in SayRequest) (*SayResult, error) {
 
 	// An encrypted key is opened here, before the claims lock: a person asked for a passphrase must not
 	// hold every other say of the repository, and a wrong one refuses before anything is read or written.
-	if err := unlockKeys(r, signKey); err != nil {
+	if err := UnlockKeys(r, signKey); err != nil {
 		return nil, err
 	}
 
@@ -232,7 +232,7 @@ func (c *Cockpit) Say(ctx context.Context, in SayRequest) (*SayResult, error) {
 	// no other claim is said in this repository, so two at once never take the same head.
 	unlockClaims, lerr := r.LockClaims()
 	if lerr != nil {
-		return nil, refuse("store", "", "%v", lerr)
+		return nil, Refuse("store", "", "%v", lerr)
 	}
 	claimsLocked := true
 	releaseClaims := func() {
@@ -250,17 +250,17 @@ func (c *Cockpit) Say(ctx context.Context, in SayRequest) (*SayResult, error) {
 		tr.mark("the scope's head (reads the union)")
 	}
 	if cerr != "" {
-		return nil, refuse("scope.unknown", "", "%s", cerr)
+		return nil, Refuse("scope.unknown", "", "%s", cerr)
 	}
 	if in.ExpectHead != "" {
 		want, ok := core.NormalizeContentHash(in.ExpectHead)
 		switch {
 		case chain == nil:
-			return nil, refuse("argument", "SPEC §8.5", "expectHead needs scope: it is a head of the scope the claim joins")
+			return nil, Refuse("argument", "SPEC §8.5", "expectHead needs scope: it is a head of the scope the claim joins")
 		case !ok:
-			return nil, refuse("argument", "SPEC §8.5", "expectHead is a claim id (sha256:<hex>), not %q", in.ExpectHead)
+			return nil, Refuse("argument", "SPEC §8.5", "expectHead is a claim id (sha256:<hex>), not %q", in.ExpectHead)
 		case !slices.Contains(head.Heads, want):
-			return nil, refuse("scope.moved", "SPEC §8.5", "the head of scope %s is no longer %s but %s: read what was written since, then say again",
+			return nil, Refuse("scope.moved", "SPEC §8.5", "the head of scope %s is no longer %s but %s: read what was written since, then say again",
 				in.Scope, want, strings.Join(head.Heads, ", "))
 		}
 		chain.Prev = want
@@ -272,7 +272,7 @@ func (c *Cockpit) Say(ctx context.Context, in SayRequest) (*SayResult, error) {
 	if in.Template != "reproduces" && sets["replaces"] == "" {
 		prev, perr := previousOwn(ctx, cfg, r, in.Template, in.Subject, signKey)
 		if perr != nil {
-			return nil, refuse("kernel", "", "finding the claim this one replaces: %v", perr)
+			return nil, Refuse("kernel", "", "finding the claim this one replaces: %v", perr)
 		}
 		if prev != "" {
 			sets["replaces"], replacedPrev = prev, prev
@@ -284,11 +284,11 @@ func (c *Cockpit) Say(ctx context.Context, in SayRequest) (*SayResult, error) {
 	tr.mark("sign and store")
 	var changed *binaries.TemplateChanged
 	if errors.As(err, &changed) {
-		return nil, refuse("template.changed", "SPEC §8", "%s", changed.Reason)
+		return nil, Refuse("template.changed", "SPEC §8", "%s", changed.Reason)
 	} else if col := (*binaries.TemplateCollision)(nil); errors.As(err, &col) {
-		return nil, refuse("template.collision", "SPEC §8.1", "%s", col.Reason)
+		return nil, Refuse("template.collision", "SPEC §8.1", "%s", col.Reason)
 	} else if err != nil {
-		return nil, refuse("kernel", "", "nekton annotate failed: %v", err)
+		return nil, Refuse("kernel", "", "nekton annotate failed: %v", err)
 	}
 	stored := []string{claimID} // from here on a refusal says the claim is stored
 
@@ -329,11 +329,11 @@ func (c *Cockpit) Say(ctx context.Context, in SayRequest) (*SayResult, error) {
 		}
 		registryPaths = append(registryPaths, written...)
 	}
-	_, perr := persistStrict(ctx, cfg, registryPaths, "claim: "+in.Template+" on "+in.Subject)
+	_, perr := PersistStrict(ctx, cfg, registryPaths, "claim: "+in.Template+" on "+in.Subject)
 	tr.mark("persist (commit, push)")
-	pending, err := pendingIfBusy(perr, "the claim "+claimID)
+	pending, err := PendingIfBusy(perr, "the claim "+claimID)
 	if err != nil {
-		return nil, refuseStored(stored, nil, storeCode(err), "", "git commit/push of the claim registry failed: %v", err)
+		return nil, refuseStored(stored, nil, StoreCode(err), "", "git commit/push of the claim registry failed: %v", err)
 	}
 
 	// The claim went into this repository's own registry, so that is where it is confirmed: reading the
@@ -392,7 +392,7 @@ func confirmSay(ctx context.Context, r *binaries.Runner, claimID, subject string
 		return "", "", refuseStored([]string{claimID}, nil, "kernel", "", "claim was recorded but this repository's registry cannot be read: %v", err)
 	}
 	if !deferred {
-		return "", "", refuse("claim.not-registered", "",
+		return "", "", Refuse("claim.not-registered", "",
 			"claim %s was signed but is not among the %d claim(s) this repository's registry holds about %s, and the registry does not hold it deferred either — it did not register",
 			claimID, len(claims), subject)
 	}

@@ -1,4 +1,4 @@
-package cockpit
+package workflowmod
 
 import (
 	"os"

@@ -1,4 +1,4 @@
-package cockpit
+package workflowmod
 
 import (
 	"context"
@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/gitmick/ktonpkg"
+	"github.com/kton-protocol/kton-cockpit/cockpit"
 	"github.com/kton-protocol/kton-cockpit/internal/binaries"
 	"github.com/kton-protocol/kton-cockpit/internal/testrepo"
 )
@@ -19,14 +20,14 @@ import (
 // A two-step pipeline, run twice, recorded the way a session would record it: prep copies the
 // data through, count takes its first N lines. The runs differ in their data and in N — so the
 // proposal must offer the data as a file candidate and N as the one parameter candidate.
-func pipelineRun(t *testing.T, r *testrepo.Repo, c *Cockpit, run string, data []string, n int) string {
+func pipelineRun(t *testing.T, r *testrepo.Repo, c *cockpit.Cockpit, run string, data []string, n int) string {
 	t.Helper()
 	ctx := context.Background()
 	prep, count := "work/"+run+"/prep", "work/"+run+"/count"
 	r.Write(t, prep+"/prep.sh", "cp data.csv daten.txt\n")
 	r.Write(t, prep+"/data.csv", strings.Join(data, "\n")+"\n")
 	r.Write(t, prep+"/daten.txt", strings.Join(data, "\n")+"\n")
-	if _, err := c.Publish(ctx, PublishRequest{
+	if _, err := c.Publish(ctx, cockpit.PublishRequest{
 		Cmd:     "cd " + prep + " && sh prep.sh",
 		Inputs:  []string{prep + "/prep.sh", prep + "/data.csv"},
 		Outputs: []string{prep + "/daten.txt"},
@@ -36,7 +37,7 @@ func pipelineRun(t *testing.T, r *testrepo.Repo, c *Cockpit, run string, data []
 	r.Write(t, count+"/count.sh", "head -n \"$1\" daten.txt > gezaehlt.txt\n")
 	r.Write(t, count+"/daten.txt", strings.Join(data, "\n")+"\n")
 	r.Write(t, count+"/gezaehlt.txt", strings.Join(data[:n], "\n")+"\n")
-	out, err := c.Publish(ctx, PublishRequest{
+	out, err := c.Publish(ctx, cockpit.PublishRequest{
 		Cmd:     fmt.Sprintf("cd %s && sh count.sh %d", count, n),
 		Inputs:  []string{count + "/count.sh", count + "/daten.txt"},
 		Outputs: []string{count + "/gezaehlt.txt"},
@@ -47,13 +48,13 @@ func pipelineRun(t *testing.T, r *testrepo.Repo, c *Cockpit, run string, data []
 	return out.OutputHashes[count+"/gezaehlt.txt"]
 }
 
-func rayRepo(t *testing.T) (*testrepo.Repo, *Cockpit, []string) {
+func rayRepo(t *testing.T) (*testrepo.Repo, *cockpit.Cockpit, []string) {
 	t.Helper()
 	r := testrepo.New(t)
 	raw := r.Config(t).Raw
 	raw.Claims.AllowedTemplates = append(raw.Claims.AllowedTemplates, "derived-from")
 	r.WriteConfig(t, raw)
-	c := New(Start{Dir: r.Root})
+	c := cockpit.New(cockpit.Start{Dir: r.Root})
 	e1 := pipelineRun(t, r, c, "r1", []string{"a", "b", "c", "d"}, 3)
 	e2 := pipelineRun(t, r, c, "r2", []string{"x", "y"}, 1)
 	return r, c, []string{e1, e2}
@@ -61,7 +62,7 @@ func rayRepo(t *testing.T) (*testrepo.Repo, *Cockpit, []string) {
 
 func TestRay_TheProposalOffersWhatTheRunsShowAndDecidesNothing(t *testing.T) {
 	_, c, ends := rayRepo(t)
-	out, err := c.Ask(context.Background(), AskRequest{Query: "ray", Refs: ends})
+	out, err := c.Ask(context.Background(), cockpit.AskRequest{Query: "ray", Refs: ends})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,11 +109,11 @@ func referenceRun(t *testing.T, p *ktonpkg.Proposal, endpoint string) string {
 func TestRay_PublishWritesThePackageAndRecordsWhereItCameFrom(t *testing.T) {
 	r, c, ends := rayRepo(t)
 	ctx := context.Background()
-	prop, err := c.Ask(ctx, AskRequest{Query: "ray", Refs: ends})
+	prop, err := c.Ask(ctx, cockpit.AskRequest{Query: "ray", Refs: ends})
 	if err != nil {
 		t.Fatal(err)
 	}
-	out, err := c.Publish(ctx, PublishRequest{Kind: "ray", Ray: &RayPublish{
+	out, err := c.Publish(ctx, cockpit.PublishRequest{Kind: "ray", Ray: &cockpit.RayPublish{
 		Refs: ends, Dir: "packages/zaehlen",
 		Choice: rayChoice(prop.Proposal, referenceRun(t, prop.Proposal, ends[0])),
 	}})
@@ -138,7 +139,7 @@ func TestRay_PublishWritesThePackageAndRecordsWhereItCameFrom(t *testing.T) {
 	if !r.OriginContains(t, out.Revision) {
 		t.Fatal("the package and its claim were not pushed")
 	}
-	about, err := c.Ask(ctx, AskRequest{Query: "about", Ref: out.Ray.RayID})
+	about, err := c.Ask(ctx, cockpit.AskRequest{Query: "about", Ref: out.Ray.RayID})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -156,12 +157,12 @@ func TestRay_PublishWritesThePackageAndRecordsWhereItCameFrom(t *testing.T) {
 func TestRay_PublishRefusesWhatWasNotOffered(t *testing.T) {
 	r, c, ends := rayRepo(t)
 	ctx := context.Background()
-	prop, _ := c.Ask(ctx, AskRequest{Query: "ray", Refs: ends})
+	prop, _ := c.Ask(ctx, cockpit.AskRequest{Query: "ray", Refs: ends})
 	ref := referenceRun(t, prop.Proposal, ends[0])
 
 	bad := rayChoice(prop.Proposal, ref)
 	bad.Params = []ktonpkg.ParamChoice{{Name: "n", Step: "prep", Position: 1}}
-	_, err := c.Publish(ctx, PublishRequest{Kind: "ray", Ray: &RayPublish{Refs: ends, Dir: "packages/a", Choice: bad}})
+	_, err := c.Publish(ctx, cockpit.PublishRequest{Kind: "ray", Ray: &cockpit.RayPublish{Refs: ends, Dir: "packages/a", Choice: bad}})
 	if ref := refusalOf(t, err); ref.Code != "ray.choice" {
 		t.Fatalf("a parameter nobody's runs varied must be refused as ray.choice, got %q: %s", ref.Code, ref.Reason)
 	}
@@ -170,7 +171,7 @@ func TestRay_PublishRefusesWhatWasNotOffered(t *testing.T) {
 	}
 
 	r.Write(t, "packages/b/x", "da\n")
-	_, err = c.Publish(ctx, PublishRequest{Kind: "ray", Ray: &RayPublish{Refs: ends, Dir: "packages/b",
+	_, err = c.Publish(ctx, cockpit.PublishRequest{Kind: "ray", Ray: &cockpit.RayPublish{Refs: ends, Dir: "packages/b",
 		Choice: rayChoice(prop.Proposal, ref)}})
 	if ref := refusalOf(t, err); ref.Code != "ray.exists" {
 		t.Fatalf("an existing directory must be refused as ray.exists, got %q", ref.Code)
@@ -179,8 +180,8 @@ func TestRay_PublishRefusesWhatWasNotOffered(t *testing.T) {
 
 func TestRay_PublishNeedsTheTemplateAdmitted(t *testing.T) {
 	r := testrepo.New(t)
-	c := New(Start{Dir: r.Root})
-	_, err := c.Publish(context.Background(), PublishRequest{Kind: "ray", Ray: &RayPublish{
+	c := cockpit.New(cockpit.Start{Dir: r.Root})
+	_, err := c.Publish(context.Background(), cockpit.PublishRequest{Kind: "ray", Ray: &cockpit.RayPublish{
 		Refs: []string{unknownHash}, Dir: "packages/x", Choice: ktonpkg.Choice{Name: "x"}}})
 	if ref := refusalOf(t, err); ref.Code != "template.not-allowed" {
 		t.Fatalf("without derived-from admitted, a ray must be refused, got %q", ref.Code)
@@ -211,11 +212,11 @@ func TestRay_TheAdapterTranslatesOnlyTheNamedEntrypoint(t *testing.T) {
 func TestRay_ABusyCommitLeavesNoFolderAndTheSameExtractWorksAgain(t *testing.T) {
 	r, c, ends := rayRepo(t)
 	ctx := context.Background()
-	prop, err := c.Ask(ctx, AskRequest{Query: "ray", Refs: ends})
+	prop, err := c.Ask(ctx, cockpit.AskRequest{Query: "ray", Refs: ends})
 	if err != nil {
 		t.Fatal(err)
 	}
-	req := PublishRequest{Kind: "ray", Ray: &RayPublish{
+	req := cockpit.PublishRequest{Kind: "ray", Ray: &cockpit.RayPublish{
 		Refs: ends, Dir: "packages/zaehlen",
 		Choice: rayChoice(prop.Proposal, referenceRun(t, prop.Proposal, ends[0])),
 	}}
@@ -244,7 +245,7 @@ func TestRay_ABusyCommitLeavesNoFolderAndTheSameExtractWorksAgain(t *testing.T) 
 func TestRay_AFailedCommitLeavesNothingForTheNextWriteToCommit(t *testing.T) {
 	r, c, ends := rayRepo(t)
 	ctx := context.Background()
-	prop, err := c.Ask(ctx, AskRequest{Query: "ray", Refs: ends})
+	prop, err := c.Ask(ctx, cockpit.AskRequest{Query: "ray", Refs: ends})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -253,7 +254,7 @@ func TestRay_AFailedCommitLeavesNothingForTheNextWriteToCommit(t *testing.T) {
 	if err := os.WriteFile(hook, []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := c.Publish(ctx, PublishRequest{Kind: "ray", Ray: &RayPublish{
+	if _, err := c.Publish(ctx, cockpit.PublishRequest{Kind: "ray", Ray: &cockpit.RayPublish{
 		Refs: ends, Dir: "packages/zaehlen",
 		Choice: rayChoice(prop.Proposal, referenceRun(t, prop.Proposal, ends[0])),
 	}}); err == nil {
@@ -267,7 +268,7 @@ func TestRay_AFailedCommitLeavesNothingForTheNextWriteToCommit(t *testing.T) {
 		t.Fatalf("a failed write left files staged:\n%s", staged)
 	}
 	os.Remove(hook)
-	if _, err := c.Say(ctx, SayRequest{Subject: ends[0], Template: "working-on", Fields: map[string]string{"step": "x"}}); err != nil {
+	if _, err := c.Say(ctx, cockpit.SayRequest{Subject: ends[0], Template: "working-on", Fields: map[string]string{"step": "x"}}); err != nil {
 		t.Fatal(err)
 	}
 	for _, f := range strings.Fields(git("show", "--name-only", "--format=", "HEAD")) {

@@ -1,4 +1,4 @@
-package cockpit
+package workflowmod
 
 import (
 	"context"
@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/gitmick/ktonpkg"
+	"github.com/kton-protocol/kton-cockpit/cockpit"
 	"github.com/kton-protocol/kton-cockpit/internal/binaries"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
 )
@@ -23,29 +24,6 @@ import (
 // the configured trust tiers, by the same path `ask lineage` takes. There is also the adapter from
 // a recorded foton to a backend-neutral execution.
 
-// RayPublish is the ray half of a publish request.
-type RayPublish struct {
-	// Refs are the endpoints: the results of the runs to extract from, as hashes or files. One run
-	// yields a potential whose holes can only be files. Only several runs show which place on a
-	// command line varied, and so which parameters there are to choose from.
-	Refs []string `json:"refs" jsonschema:"the endpoints of the runs to extract from: output hashes or repo-relative files"`
-	// Choice is what a person chose from the proposal. Nothing becomes a hole or a parameter
-	// unless it is named here.
-	Choice ktonpkg.Choice `json:"choice" jsonschema:"what was chosen from the proposal of ask {query: ray}: name, reference run, holes, params, requires"`
-	// Dir is where the package is written, repo-relative. It must not exist yet.
-	Dir string `json:"dir" jsonschema:"repo-relative directory for the package; must not exist yet"`
-}
-
-// RayResult reports a published ray.
-type RayResult struct {
-	Dir         string   `json:"dir"`
-	RayID       string   `json:"rayId"`
-	BundleID    string   `json:"bundleId"`
-	DerivedFrom []string `json:"derivedFrom"`
-	// ClaimID is the signed prov:wasDerivedFrom claim from the ray to the executions it came from.
-	ClaimID string `json:"claimId"`
-}
-
 // rayTemplate is the claim template a published ray is recorded under. It is not built in: the
 // operator admits it in claims.allowedTemplates like any other, so the ceiling stays the
 // configuration (SPEC §8.1).
@@ -55,9 +33,9 @@ const rayTemplate = "derived-from"
 // executions. It uses `ask lineage`'s own path, so a record that does not verify, or that the
 // filter excludes, never reaches the proposal.
 func rayExecutions(ctx context.Context, cfg *config.Config, r binaries.Reader, refs []string,
-	filter *AskFilter, cut []string) ([]ktonpkg.Execution, map[string]string, []string, error) {
+	filter *cockpit.AskFilter, cut []string) ([]ktonpkg.Execution, map[string]string, []string, error) {
 	if len(refs) == 0 {
-		return nil, nil, nil, refuse("argument", "", "a ray needs at least one endpoint (refs)")
+		return nil, nil, nil, cockpit.Refuse("argument", "", "a ray needs at least one endpoint (refs)")
 	}
 	seen := map[string]bool{}
 	var ids []string
@@ -65,22 +43,22 @@ func rayExecutions(ctx context.Context, cfg *config.Config, r binaries.Reader, r
 	for _, ref := range refs {
 		hash := ref
 		if !strings.HasPrefix(ref, "sha256:") {
-			h, _, err := hashLocalFile(ctx, cfg, r, ref)
+			h, _, err := cockpit.HashLocalFile(ctx, cfg, r, ref)
 			if err != nil {
-				return nil, nil, nil, refuse("argument", "", "%v", err)
+				return nil, nil, nil, cockpit.Refuse("argument", "", "%v", err)
 			}
 			if h == "" {
-				return nil, nil, nil, refuse("argument", "", "%s is neither a hash nor a file in this repo", ref)
+				return nil, nil, nil, cockpit.Refuse("argument", "", "%s is neither a hash nor a file in this repo", ref)
 			}
 			hash = h
 		}
 		endpoints[hash] = true
-		out, err := askLineage(ctx, cfg, r, AskRequest{Query: "lineage", Ref: hash}, filter)
+		out, err := cockpit.AskLineage(ctx, cfg, r, cockpit.AskRequest{Query: "lineage", Ref: hash}, filter)
 		if err != nil {
 			return nil, nil, nil, err
 		}
 		if len(out.Included) == 0 {
-			return nil, nil, nil, refuse("ray.empty", "SPEC §9.7",
+			return nil, nil, nil, cockpit.Refuse("ray.empty", "SPEC §9.7",
 				"nothing verified leads to %s — a ray is extracted only from records that verify against a configured trust tier", ref)
 		}
 		for _, id := range out.Included {
@@ -96,14 +74,14 @@ func rayExecutions(ctx context.Context, cfg *config.Config, r binaries.Reader, r
 	for _, id := range ids {
 		rec, err := r.FotonByID(ctx, id)
 		if err != nil {
-			return nil, nil, nil, refuse("kernel", "", "%v", err)
+			return nil, nil, nil, cockpit.Refuse("kernel", "", "%v", err)
 		}
 		recs[id] = rec
 	}
 	if len(cut) > 0 {
 		var err error
 		if ids, err = cutLineage(ids, recs, endpoints, cut); err != nil {
-			return nil, nil, nil, refuse("argument", "SPEC §9.7", "%v", err)
+			return nil, nil, nil, cockpit.Refuse("argument", "SPEC §9.7", "%v", err)
 		}
 	}
 
@@ -113,7 +91,7 @@ func rayExecutions(ctx context.Context, cfg *config.Config, r binaries.Reader, r
 		rec := recs[id]
 		e, err := executionOf(rec, cfg.Raw.Execution.Entrypoint)
 		if err != nil {
-			return nil, nil, nil, refuse("ray.adapter", "SPEC §9.7", "%v", err)
+			return nil, nil, nil, cockpit.Refuse("ray.adapter", "SPEC §9.7", "%v", err)
 		}
 		for _, f := range append(append([]binaries.FotonFile{}, rec.Inputs...), rec.Outputs...) {
 			where[f.Hash] = f.Path
@@ -181,8 +159,8 @@ func executionOf(rec *binaries.FotonDetail, entrypoint string) (ktonpkg.Executio
 	return e, nil
 }
 
-// askRay proposes a ray from the executions behind the endpoints. It decides nothing.
-func askRay(ctx context.Context, cfg *config.Config, r binaries.Reader, in AskRequest, filter *AskFilter) (*AskResult, error) {
+// Ray proposes a ray from the executions behind the endpoints. It decides nothing.
+func (pkgs) Ray(ctx context.Context, cfg *config.Config, r binaries.Reader, in cockpit.AskRequest, filter *cockpit.AskFilter) (*cockpit.AskResult, error) {
 	refs := in.Refs
 	if len(refs) == 0 && in.Ref != "" {
 		refs = []string{in.Ref}
@@ -193,7 +171,7 @@ func askRay(ctx context.Context, cfg *config.Config, r binaries.Reader, in AskRe
 	}
 	p, err := ktonpkg.Propose(execs)
 	if err != nil {
-		return nil, refuse("ray.propose", "SPEC §9.7", "%v", err)
+		return nil, cockpit.Refuse("ray.propose", "SPEC §9.7", "%v", err)
 	}
 	endpoints := map[string]string{}
 	for _, ru := range p.Runs {
@@ -201,44 +179,44 @@ func askRay(ctx context.Context, cfg *config.Config, r binaries.Reader, in AskRe
 			endpoints[e] = where[e]
 		}
 	}
-	return &AskResult{Query: in.Query, Ref: strings.Join(refs, ", "), FilterApplied: filter.describe(),
+	return &cockpit.AskResult{Query: in.Query, Ref: strings.Join(refs, ", "), FilterApplied: filter.Describe(),
 		Included: ids, Proposal: p, ProposalFingerprint: proposalFingerprint(p), Executions: execs, Endpoints: endpoints,
 		Raw: fmt.Sprintf("%d run(s), %d step(s), %d file candidate(s), %d parameter candidate(s), %d conflict(s); proposal %s",
 			len(p.Runs), len(p.Steps), len(p.Files), len(p.Params), len(p.Conflicts), proposalFingerprint(p))}, nil
 }
 
-// publishRay writes the chosen potential as a package into the repository and records where it
+// PublishRay writes the chosen potential as a package into the repository and records where it
 // came from. The proposal is computed again here rather than taken from the caller: a proposal
 // passed in could name candidates that do not exist, and a person may choose only what the
 // executions actually offer.
-func (c *Cockpit) publishRay(ctx context.Context, cfg *config.Config, in PublishRequest) (*PublishResult, error) {
+func (pkgs) PublishRay(ctx context.Context, cfg *config.Config, in cockpit.PublishRequest) (*cockpit.PublishResult, error) {
 	rp := in.Ray
 	if rp == nil {
-		return nil, refuse("argument", "", `publish {kind: "ray"} needs ray: {refs, choice, dir}`)
+		return nil, cockpit.Refuse("argument", "", `publish {kind: "ray"} needs ray: {refs, choice, dir}`)
 	}
-	if !allowsTemplate(cfg, rayTemplate) {
-		return nil, refuse("template.not-allowed", "SPEC §8.1",
+	if !cockpit.AllowsTemplate(cfg, rayTemplate) {
+		return nil, cockpit.Refuse("template.not-allowed", "SPEC §8.1",
 			"a published ray is recorded as a %q claim, and this repo does not allow that template", rayTemplate)
 	}
-	if err := validatePublishPath(cfg, rp.Dir); err != nil {
-		return nil, refuse("path.denied", "SPEC §7.3", "%v", err)
+	if err := cockpit.ValidatePublishPath(cfg, rp.Dir); err != nil {
+		return nil, cockpit.Refuse("path.denied", "SPEC §7.3", "%v", err)
 	}
 	abs := filepath.Join(cfg.RepoRoot, filepath.FromSlash(rp.Dir))
 	if _, err := os.Stat(abs); err == nil {
-		return nil, refuse("ray.exists", "SPEC §7.6", "%s already exists — an extracted package is written new, never over an old one", rp.Dir)
+		return nil, cockpit.Refuse("ray.exists", "SPEC §7.6", "%s already exists — an extracted package is written new, never over an old one", rp.Dir)
 	}
 
 	r := binaries.New(cfg)
-	if err := unlockKeys(r, cfg.NektonKey); err != nil {
+	if err := cockpit.UnlockKeys(r, cfg.NektonKey); err != nil {
 		return nil, err
 	}
-	execs, where, _, err := rayExecutions(ctx, cfg, r, rp.Refs, &AskFilter{}, nil)
+	execs, where, _, err := rayExecutions(ctx, cfg, r, rp.Refs, &cockpit.AskFilter{}, nil)
 	if err != nil {
 		return nil, err
 	}
 	p, err := ktonpkg.Propose(execs)
 	if err != nil {
-		return nil, refuse("ray.propose", "SPEC §9.7", "%v", err)
+		return nil, cockpit.Refuse("ray.propose", "SPEC §9.7", "%v", err)
 	}
 	fetch := func(hash string) ([]byte, error) {
 		rel, ok := where[hash]
@@ -250,24 +228,24 @@ func (c *Cockpit) publishRay(ctx context.Context, cfg *config.Config, in Publish
 	b, err := ktonpkg.Extract(p, execs, rp.Choice, fetch, abs)
 	if err != nil {
 		_ = os.RemoveAll(abs)
-		return nil, refuse("ray.choice", "SPEC §7.6", "%v", err)
+		return nil, cockpit.Refuse("ray.choice", "SPEC §7.6", "%v", err)
 	}
 	rayID, err := b.Ray.ID()
 	if err != nil {
-		return nil, refuse("ray.extract", "", "%v", err)
+		return nil, cockpit.Refuse("ray.extract", "", "%v", err)
 	}
 	bundleID, err := b.ID()
 	if err != nil {
-		return nil, refuse("ray.extract", "", "%v", err)
+		return nil, cockpit.Refuse("ray.extract", "", "%v", err)
 	}
 	derived := ktonpkg.DerivedFrom(p, rp.Choice.Reference)
 
-	rev, err := persist(ctx, cfg, []string{rp.Dir}, "ray: "+rp.Choice.Name)
+	rev, err := cockpit.Persist(ctx, cfg, []string{rp.Dir}, "ray: "+rp.Choice.Name)
 	if err != nil {
 		// Nothing is committed or signed yet: the package folder goes, so the same extract can be
 		// tried again rather than meeting ray.exists (kton-review R1 on #158).
 		_ = os.RemoveAll(abs)
-		return nil, refuse(storeCode(err), "", "committing the package failed, and it was not kept: %v", err)
+		return nil, cockpit.Refuse(cockpit.StoreCode(err), "", "committing the package failed, and it was not kept: %v", err)
 	}
 	shareRejected, sha := rev.Rejected, rev.ID
 
@@ -278,25 +256,25 @@ func (c *Cockpit) publishRay(ctx context.Context, cfg *config.Config, in Publish
 		"dir":       rp.Dir,
 	}, cfg.NektonKey, nil)
 	if err != nil {
-		return nil, refuse("kernel", "", "the package is written but recording where it came from failed: %v", err)
+		return nil, cockpit.Refuse("kernel", "", "the package is written but recording where it came from failed: %v", err)
 	}
-	finalRev, perr := persist(ctx, cfg, []string{config.Rel("nekton")}, "claim: "+rayTemplate+" on "+rayID)
-	pending, err := pendingIfBusy(perr, "the claim "+claimID)
+	finalRev, perr := cockpit.Persist(ctx, cfg, []string{config.Rel("nekton")}, "claim: "+rayTemplate+" on "+rayID)
+	pending, err := cockpit.PendingIfBusy(perr, "the claim "+claimID)
 	if err != nil {
-		return nil, refuse(storeCode(err), "", "committing the claim failed: %v", err)
+		return nil, cockpit.Refuse(cockpit.StoreCode(err), "", "committing the claim failed: %v", err)
 	}
 	shareRejected = shareRejected || finalRev.Rejected
 	finalSHA := finalRev.ID
 	if finalSHA == "" {
 		finalSHA = sha
 	}
-	return &PublishResult{
+	return &cockpit.PublishResult{
 		Revision:      finalSHA,
 		Persisted:     cfg.Raw.CommitEnabled() && pending == nil,
 		Shared:        cfg.Raw.ShareEnabled() && !shareRejected && pending == nil,
 		ShareRejected: shareRejected,
 		Pending:       pending,
-		Ray: &RayResult{Dir: rp.Dir, RayID: rayID, BundleID: bundleID, DerivedFrom: derived,
+		Ray: &cockpit.RayResult{Dir: rp.Dir, RayID: rayID, BundleID: bundleID, DerivedFrom: derived,
 			ClaimID: claimID},
 	}, nil
 }

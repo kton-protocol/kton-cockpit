@@ -38,11 +38,6 @@ func (r Record) ID() string {
 	return r.ClaimID
 }
 
-type recordsJSON struct {
-	Max     int      `json:"max"`
-	Records []Record `json:"records"`
-}
-
 // FotonRecord is one foton as the lineage queries report it.
 type FotonRecord struct {
 	ID      string `json:"id"`
@@ -110,21 +105,6 @@ type reproductionsJSON struct {
 		KeyID    string `json:"keyid"`
 		Verified bool   `json:"verified"`
 	} `json:"producers"`
-}
-
-func parseRecordsJSON(out string) ([]Record, error) {
-	var w recordsJSON
-	if err := json.Unmarshal([]byte(strings.TrimSpace(out)), &w); err != nil {
-		return nil, fmt.Errorf("could not read the records: %w", err)
-	}
-	for _, rec := range w.Records {
-		// A record with no envelope is not a record anything can verify, and silently passing it on
-		// would put it in a union a viewer then draws without being able to check it.
-		if len(rec.Envelope) == 0 {
-			return nil, fmt.Errorf("record %s came back without an envelope", rec.ID())
-		}
-	}
-	return w.Records, nil
 }
 
 func parseReproductionsJSON(out string) (*ReproductionsResult, error) {

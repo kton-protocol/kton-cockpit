@@ -22,6 +22,7 @@ package module
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io/fs"
 	"path"
@@ -57,6 +58,26 @@ type Module struct {
 	Guard func(ctx context.Context, r Request) Decision
 	// Notes are lines `cockpit doctor` says about the module, for the repository at dir.
 	Notes func(ctx context.Context, dir string) []string
+	// Methods are the methods `cockpit serve` answers besides the core's ("run/list"), for the repository at dir.
+	Methods map[string]Method
+	// Events is the module's source of serve events for the repository at dir: its first call emits nothing.
+	Events func(dir string) func(emit func(method string, params any))
+	// ShowWorkflow and RunWorkflow serve an installed workflow as an MCP tool (--runs): its steps and holes
+	// as JSON, and a run in workdir ("": the default).
+	ShowWorkflow func(ctx context.Context, dir, name string) (json.RawMessage, error)
+	RunWorkflow  func(ctx context.Context, dir, name, workdir string, bindings map[string]string) (any, error)
+}
+
+// Method is a serve method: params are decoded strictly into Params().
+type Method struct {
+	Params func() any
+	Call   func(ctx context.Context, c Connection, dir string, params any) (any, error)
+}
+
+// Connection is the serve connection a method runs in: Go runs work for as long as it lasts, and atEnd
+// when it ends, 10 s after work was told to stop.
+type Connection interface {
+	Go(work func(ctx context.Context), atEnd func())
 }
 
 // Reserved are the core's own commands. A module cannot take one of them as its name.

@@ -663,13 +663,6 @@ func (r *Runner) Reproduces(ctx context.Context, refHash, candHash, via string) 
 	return &ReproducesResult{Matched: got.Matches, Level: got.Level, Via: got.Via}, nil
 }
 
-func errOr(primary, fallback error) error {
-	if primary != nil {
-		return primary
-	}
-	return fallback
-}
-
 // --- nekton ---
 
 // Annotate builds a claim from a template, signs it, ingests it, and returns its id. Callers
