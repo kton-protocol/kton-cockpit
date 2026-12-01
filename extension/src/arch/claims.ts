@@ -64,16 +64,15 @@ export const plainName = (name: string): string => name.replace(/ \([a-z-]+\)$/,
 export const nameOf = (names: Readonly<Record<string, string>>, keyId: string): string => (names[keyId] !== undefined ? plainName(names[keyId] as string) : /^[0-9a-f]{9,}$/.test(keyId) ? short(keyId) : keyId);
 
 /**
- * The chain state (SPEC §9.6): the answer in one line (whole or not, heads), the rest (who wrote, what it cannot see) for a disclosure.
- * It names no number of claims: the chain counts every claim signed into the scope, also those of keys this repository does not trust,
+ * The chain state (SPEC §9.6): the answer in one line (whole or not), the rest (who wrote, what it cannot see) for a disclosure.
+ * It names no number of claims and no heads (a head can be a claim of an untrusted key): the chain counts every claim signed into the scope, also those of keys this repository does not trust,
  * which the views leave out; what a reader cannot see is never counted or marked, so the only count is the list's own. For the same
  * reason the writers named are the keys with a trust tier (an untrusted key has none).
  */
 export function chainNotice(seal: ScopeSeal, names: Readonly<Record<string, string>>): { readonly text: string; readonly more: string } {
-  const heads = seal.heads > 1 ? `${seal.heads} heads (a branch: no head seals the whole)` : plural(seal.heads, "head");
   const text = seal.complete
-    ? `Chain complete to the seed: ${heads}, no gap.`
-    : `Chain not whole${seal.gaps ? `, ${plural(seal.gaps, "gap")}` : ""}${seal.reason ? ` (${seal.reason})` : ""}: ${heads}.`;
+    ? "Chain complete to the seed, no gap."
+    : `Chain not whole${seal.gaps ? `, ${plural(seal.gaps, "gap")}` : ""}${seal.reason ? ` (${seal.reason})` : ""}.`;
   const seen = seal.writers.filter((w) => w.tier);
   const who = seen.length ? `Written by ${seen.map((w) => `${nameOf(names, w.keyid)} (${w.tier}) ×${w.claims}`).join(", ")}.` : "";
   return { text, more: [who, seal.limit].filter(Boolean).join(" ") };
