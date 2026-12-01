@@ -13,7 +13,7 @@ is the same. Nothing spawns a kernel process any more — a participant repo nee
 at all, and one binary is the whole install.
 
 The core imports no backend and no executor. A binary imports `cockpit/defaults` to get the reference modules; an
-embedder registers the ones it wants (see [PRINCIPLES.md](../kton-coordination/drafts/kton-cockpit-PRINCIPLES.md), principle 1).
+embedder registers the ones it wants (see [PRINCIPLES.md](PRINCIPLES.md), principle 1).
 
 Two decisions with consequences beyond their clause are written up in
 [`docs/decisions/`](docs/decisions/): running a command in a pinned container (ADR-003) and running

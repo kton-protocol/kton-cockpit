@@ -11,7 +11,7 @@
 //
 // The package carries no backend and no executor: a program that embeds it (New, Open) registers the ones
 // it wants, for example by importing cockpit/defaults for the reference modules (git, local, container).
-// See kton-coordination/drafts/kton-cockpit-PRINCIPLES.md, principle 1.
+// See PRINCIPLES.md at the repository root, principle 1.
 package cockpit
 
 import (

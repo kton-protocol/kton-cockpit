@@ -9,7 +9,7 @@
 // PRINCIPLES.md, principle 1: a plain reader and writer of plankton and nekton does not pull in
 // what it does not need). The core never imports this package.
 //
-// PRINCIPLES.md: /mnt/c/dev/workstreams/active/kton-coordination/drafts/kton-cockpit-PRINCIPLES.md
+// See PRINCIPLES.md at the repository root.
 package defaults
 
 import (

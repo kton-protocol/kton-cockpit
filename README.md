@@ -35,7 +35,7 @@ configuration, never to how the call arrived.
 
 A Go program that embeds the cockpit (`cockpit.New`, `cockpit.Open`) registers the backends and executors it
 wants, for example by importing `cockpit/defaults` for the reference modules; the core does not carry them
-(see [PRINCIPLES.md](../kton-coordination/drafts/kton-cockpit-PRINCIPLES.md), principle 1).
+(see [PRINCIPLES.md](PRINCIPLES.md), principle 1).
 
 What the cockpit guarantees — and, as importantly, what it does not — is written up clause by
 clause in [`spec/SPEC.md`](spec/SPEC.md). Every normative statement there names the test that
