@@ -141,17 +141,20 @@
         "ktonWorkgroup.coordination": {
           "type": "string",
           "default": "/mnt/c/dev/workstreams/active/kton-coordination",
-          "description": "The coordination folder: kw, surfaces.json, WORKGROUP.md and the lanes registry (lanes/)."
+          "description": "The coordination folder: kw, surfaces.json, WORKGROUP.md and the lanes registry (lanes/).",
+          "scope": "machine"
         },
         "ktonWorkgroup.ktonwatch": {
           "type": "string",
           "default": "http://127.0.0.1:8378",
-          "description": "ktonwatch, whose /v1/watch tells the view about new messages."
+          "description": "ktonwatch, whose /v1/watch tells the view about new messages.",
+          "scope": "machine"
         },
         "ktonWorkgroup.tokenFile": {
           "type": "string",
           "default": "~/.config/kton/mcp-token",
-          "description": "ktonwatch's bearer token."
+          "description": "ktonwatch's bearer token.",
+          "scope": "machine"
         },
         "ktonWorkgroup.bringForward": {
           "type": "array",

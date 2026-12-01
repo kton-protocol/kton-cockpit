@@ -78,4 +78,8 @@ assert.deepStrictEqual(m.decideArgs({ id: 'x1' }, 'modify', 'push tomorrow'), ['
   assert.strictEqual(m.termKey(sf, 'cockpit-verticleformat'), 'kton/cockpit-verticleformat', 'a lane on ai1 gets its own');
   assert.strictEqual(m.termKey(sf, 'unknown'), 'kton');
 }
+for (const u of ['http://127.0.0.1:8378/v1/watch', 'http://localhost:8378/', 'http://[::1]:8378/', 'http://127.1.2.3/'])
+  assert.ok(m.loopbackUrl(u), `${u} is the loopback`);
+for (const u of ['http://example.org:8378/', 'http://127.0.0.1.evil.example/', 'http://10.0.0.1:8378/', 'not a url', 'http://0.0.0.0:8378/'])
+  assert.ok(!m.loopbackUrl(u), `${u} is not the loopback`);
 console.log('model ok');

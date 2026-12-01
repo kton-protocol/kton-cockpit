@@ -397,7 +397,9 @@ function watch(tree, onNews, ctx) {
       setTimeout(connect, wait);
       wait = Math.min(wait * 2, 30000);
     };
-    req = http.get(u, { headers: { Authorization: `Bearer ${token}`, Accept: 'text/event-stream' } }, (res) => {
+    // the token goes to this machine's ktonwatch only, never to a host a setting names (kton-review on #288)
+    const headers = { Accept: 'text/event-stream', ...(token && m.loopbackUrl(u.href) ? { Authorization: `Bearer ${token}` } : {}) };
+    req = http.get(u, { headers }, (res) => {
       if (res.statusCode !== 200) { res.resume(); retry(); return; }
       const sse = new m.SSE((name, data) => {
         if (name === 'cursor') {
