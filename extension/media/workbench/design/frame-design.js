@@ -13,7 +13,7 @@
 //   - a signature of this view is confirmed at once in the sticky bar: "Signed: <what> (claim <short id>)".
 // It reads the plan from the host's kton:set (the same message the frame renders) and re-runs after each change.
 import { chipFor, sectionStamps, fullHash } from "./stamps.js";
-import { shownSection } from "./nav.js";
+import { shownSection, navCount } from "./nav.js";
 import { answerStore, indexBannerText, PREV_STRIP, signedText, staleText, updatingText } from "./refresh.js";
 
 const root = document.getElementById("kton-root");
@@ -126,17 +126,32 @@ function copyOf(body) {
 
 // ---- what the window waits for: a slim banner at the top while the index is built, asks wait, or failed
 let indexState = null;
+// the loading line sits in the sticky bar right under the run banner, so it never covers it (also when scrolled);
+// before the bar exists it stands on top of the body
+function placeIndex(p) {
+  const bar = document.getElementById("wb-top");
+  if (!bar) {
+    if (p.parentElement !== document.body) document.body.prepend(p);
+    return;
+  }
+  const banner = bar.querySelector(":scope > .wb-banner");
+  const at = banner ? banner.nextSibling : bar.firstChild;
+  if (p.parentElement !== bar || p.previousSibling !== banner) bar.insertBefore(p, at);
+  document.documentElement.style.setProperty("--wb-top-h", `${bar.offsetHeight}px`);
+}
 function showIndex() {
   const b = indexBannerText(indexState, Date.now());
   let p = document.getElementById("wb-index");
   if (!b) {
+    const bar = p?.parentElement;
     p?.remove();
+    if (bar?.id === "wb-top") document.documentElement.style.setProperty("--wb-top-h", `${bar.offsetHeight}px`);
     return;
   }
   if (!p) {
     p = el("div", { id: "wb-index", class: "wb-index", role: "status", "data-testid": "index-banner" });
-    document.body.prepend(p);
   }
+  placeIndex(p);
   p.dataset.kind = b.kind;
   p.textContent = b.text;
   if (b.kind === "failed") {
@@ -194,6 +209,8 @@ function decorate() {
       document.body.insertBefore(bar, document.body.firstChild);
     }
     if (banner && !bar.querySelector(".wb-banner")) bar.prepend(banner.cloneNode(true));
+    const idx = document.getElementById("wb-index");
+    if (idx) placeIndex(idx);
     if (banner) banner.closest("section.kton-part")?.classList.add("wb-banner-part");
     const navParts = top.flatMap((p) => {
       if (p.classList.contains("wb-banner-part")) return [];
@@ -223,7 +240,8 @@ function decorate() {
       }
       for (const a of nav.querySelectorAll("a")) {
         const p = root.querySelector(`section.kton-part[data-part="${CSS.escape(a.dataset.nav)}"]`);
-        const n = p?.querySelector("[data-cards-count]")?.dataset.cardsCount;
+        // cards count their cards; rows count their rows (all the part's tables, a table in the part's tabs included)
+        const n = navCount(p?.querySelector("[data-cards-count]")?.dataset.cardsCount, p ? [...p.querySelectorAll("table[data-area-table][data-count]")].map((t) => t.dataset.count) : []);
         let badge = a.querySelector(".badge");
         if (n && Number(n) > 0) {
           if (!badge) a.append((badge = el("span", { class: "badge count" })));
