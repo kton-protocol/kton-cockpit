@@ -423,7 +423,8 @@ func (c *Cockpit) Publish(ctx context.Context, in PublishRequest) (*PublishResul
 	// material and anchor modules register (hooks.go).
 	anchored, err := recordhook.Run(ctx, cfg, r, fotonID, recordhook.Foton)
 	if err != nil {
-		return nil, refuse(err.(*recordhook.Failure).Code, err.(*recordhook.Failure).Clause, "%v", err)
+		f := recordhook.FailureOf("hook", err)
+		return nil, refuse(f.Code, f.Clause, "%v", err)
 	}
 
 	// The union is regenerated AFTER the foton is in the registry and committed in the same commit

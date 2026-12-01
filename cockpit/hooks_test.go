@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/kton-protocol/kton-cockpit/internal/binaries"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
 	"github.com/kton-protocol/kton-cockpit/internal/recordhook"
 )
@@ -68,4 +69,26 @@ func TestRecordHooks_WhereTheConfigurationAsksForAMissingModuleIsModuleAbsent(t 
 func without() func() {
 	m, a := recordhook.Register(recordhook.Material, nil), recordhook.Register(recordhook.Anchor, nil)
 	return func() { recordhook.Register(recordhook.Material, m); recordhook.Register(recordhook.Anchor, a) }
+}
+
+// A hook that returns a plain error, not a recordhook.Failure, refuses after the claim is stored and
+// names what was stored; it never crashes serve or MCP (kton-review F1 on #305).
+func TestRecordHooks_AHookWithAPlainErrorRefusesWithTheStoredFields(t *testing.T) {
+	r, scope := scopedRepo(t)
+	defer without()()
+	prev := recordhook.Register(recordhook.Anchor, func(context.Context, *config.Config, *binaries.Runner, string, recordhook.Kind) (*recordhook.Result, error) {
+		return nil, errors.New("plain")
+	})
+	defer recordhook.Register(recordhook.Anchor, prev)
+	_, err := New(Start{}).Say(context.Background(), working("review", 1))
+	var ref *Refusal
+	if !errors.As(err, &ref) || ref.Code != recordhook.Anchor {
+		t.Fatalf("want a refusal coded %q, got %v", recordhook.Anchor, err)
+	}
+	if ref.Stored == nil {
+		t.Errorf("the claim was stored before the hook ran; the refusal must say so: %+v", ref)
+	}
+	if _, length, _ := r.ScopeHead(t, scope); length != 1 {
+		t.Errorf("scope length %d, want the stored claim", length)
+	}
 }

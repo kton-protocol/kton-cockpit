@@ -299,7 +299,7 @@ func (c *Cockpit) Say(ctx context.Context, in SayRequest) (*SayResult, error) {
 	// register (hooks.go).
 	anchored, err := recordhook.Run(ctx, cfg, r, claimID, recordhook.Claim)
 	if err != nil {
-		f := err.(*recordhook.Failure)
+		f := recordhook.FailureOf("hook", err)
 		return nil, refuseStored(stored, nil, f.Code, f.Clause, "%v", err)
 	}
 

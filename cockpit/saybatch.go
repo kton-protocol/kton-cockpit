@@ -222,7 +222,7 @@ func (c *Cockpit) SayBatch(ctx context.Context, in SayBatchRequest) (*SayBatchRe
 	for i := range out.Claims {
 		e, err := recordhook.Run(ctx, cfg, r, out.Claims[i].ClaimID, recordhook.Claim)
 		if err != nil {
-			f := err.(*recordhook.Failure)
+			f := recordhook.FailureOf("hook", err)
 			return nil, at(i, refuseStored(stored, nil, f.Code, f.Clause, "%v", err))
 		}
 		if e.RekorUUID != "" {

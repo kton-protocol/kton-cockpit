@@ -186,7 +186,7 @@ uploads the VSIX. There is no linter configured, so CI checks types only.
 `npm run test:integration` runs the transport against a real `cockpit` binary and registry. It
 needs `COCKPIT_IT_BIN` and `COCKPIT_IT_REPO`, and fails without them: it is not part of `npm test`.
 
-### The e2e (local, opt-in)
+### The e2e
 
 `test/e2e/run.sh` runs the PR gate flows in a real editor:
 
@@ -214,7 +214,9 @@ $ test/e2e/run.sh /tmp/wb-e2e-$$ /tmp/wb-cockpit/cockpit   # a fresh, absolute w
 
 **Run it only on a dedicated, throwaway machine or runner.** The cockpit starts its SPARQL engine
 through docker, so the code-server and sidecar containers get the host's docker socket. Access to
-the docker socket is root on the host. For that reason the e2e is not a CI job here.
+the docker socket is root on the host. CI runs it as the job "the VS Code extension, end to end" on
+GitHub's hosted runner (a throwaway VM per job), on every change to Go code or `extension/`, with the
+cockpit built from the same checkout. Never on a shared machine or a self-hosted runner.
 
 ## The gate for a PR
 
@@ -222,7 +224,7 @@ Before a PR to `extension/` is merged:
 
 - the unit tests pass (`npm test`, no skips);
 - the VSIX builds;
-- the e2e passes locally for the flows the PR touches.
+- the e2e job passes (CI runs it on every change to Go code or `extension/`).
 
 The PR description lists its run.
 
