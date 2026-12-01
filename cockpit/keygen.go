@@ -95,13 +95,13 @@ func Keygen(ctx context.Context, req KeygenRequest) (*KeygenResult, error) {
 	if name == "" || strings.HasPrefix(name, "-") {
 		// A leading dash is a flag someone tried, not a name: `keygen --help` used to write
 		// keys/--help.key.
-		return nil, refuse("keygen.name", "", "a key needs a name, and a name does not start with a dash: %q", name)
+		return nil, Refuse("keygen.name", "", "a key needs a name, and a name does not start with a dash: %q", name)
 	}
 	if filepath.Base(name) != name {
-		return nil, refuse("keygen.name", "", "a key name is a name, not a path: %q", name)
+		return nil, Refuse("keygen.name", "", "a key name is a name, not a path: %q", name)
 	}
 	if req.Encrypt && req.Passphrase == nil {
-		return nil, refuse("argument", "", "an encrypted key needs a passphrase source")
+		return nil, Refuse("argument", "", "an encrypted key needs a passphrase source")
 	}
 	dir := req.Dir
 	if dir == "" {
@@ -117,7 +117,7 @@ func Keygen(ctx context.Context, req KeygenRequest) (*KeygenResult, error) {
 		ring = KeysDir()
 	}
 	if bound && config.InsideDir(cfg.RepoRoot, ring) {
-		return nil, refuse("keygen.ring", "SPEC §5.2", "the key folder %s is inside the repository %s; private keys never are (ADR-016) — set KTON_KEYS elsewhere", ring, cfg.RepoRoot)
+		return nil, Refuse("keygen.ring", "SPEC §5.2", "the key folder %s is inside the repository %s; private keys never are (ADR-016) — set KTON_KEYS elsewhere", ring, cfg.RepoRoot)
 	}
 	if err := os.MkdirAll(ring, 0o700); err != nil {
 		return nil, err
@@ -262,7 +262,7 @@ func publishPublicKeys(root, name, ring, tier string) ([]string, error) {
 		to := filepath.Join(dst, f)
 		rel := config.Rel("keys/" + tier + "/" + f)
 		if have, err := os.ReadFile(to); err == nil && string(have) != string(b) {
-			return nil, refuse("keygen.pubkey", "", "%s exists with a different key — not overwritten", rel)
+			return nil, Refuse("keygen.pubkey", "", "%s exists with a different key — not overwritten", rel)
 		}
 		if err := os.WriteFile(to, b, 0o644); err != nil {
 			return nil, err

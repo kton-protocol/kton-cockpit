@@ -68,11 +68,11 @@ const installedTemplate = "installed"
 func (c *Cockpit) Install(ctx context.Context, in InstallRequest) (*InstallResult, error) {
 	cfg, err := config.Load(ctx, c.dir())
 	if err != nil {
-		return nil, refuse("binding", "SPEC §5", "%v", err)
+		return nil, Refuse("binding", "SPEC §5", "%v", err)
 	}
 	// The key that signs the installed claim is opened before anything is written: a locked one (no
 	// passphrase, or a wrong one) refuses the install with the repository as it was (ADR-021 section 4).
-	if err := unlockKeys(binaries.New(cfg), cfg.NektonKey); err != nil {
+	if err := UnlockKeys(binaries.New(cfg), cfg.NektonKey); err != nil {
 		return nil, err
 	}
 	// An install writes the package folder, the configuration, the package's records, its scope's seed
@@ -81,14 +81,14 @@ func (c *Cockpit) Install(ctx context.Context, in InstallRequest) (*InstallResul
 	// configuration again under it, so neither loses the other's admission (kton-review M2 on #183).
 	unlockClaims, lerr := binaries.New(cfg).LockClaims()
 	if lerr != nil {
-		return nil, refuse("store", "", "%v", lerr)
+		return nil, Refuse("store", "", "%v", lerr)
 	}
 	defer unlockClaims()
 	if cfg, err = config.Load(ctx, c.dir()); err != nil {
-		return nil, refuse("binding", "SPEC §5", "%v", err)
+		return nil, Refuse("binding", "SPEC §5", "%v", err)
 	}
 	if in.Path == "" {
-		return nil, refuse("argument", "", "install needs the package directory")
+		return nil, Refuse("argument", "", "install needs the package directory")
 	}
 	src := in.Path
 	if !filepath.IsAbs(src) {
@@ -96,30 +96,30 @@ func (c *Cockpit) Install(ctx context.Context, in InstallRequest) (*InstallResul
 	}
 	p, err := scope.Open(src)
 	if err != nil {
-		return nil, refuse("package.unreadable", "", "%s is not a package in the scope format: %v", in.Path, err)
+		return nil, Refuse("package.unreadable", "", "%s is not a package in the scope format: %v", in.Path, err)
 	}
 	if probs := p.Verify(); len(probs) > 0 {
-		return nil, refuse("package.invalid", "", "the package fails its structural check (%d finding(s)), first: %s", len(probs), probs[0])
+		return nil, Refuse("package.invalid", "", "the package fails its structural check (%d finding(s)), first: %s", len(probs), probs[0])
 	}
 	rev, seal, err := p.Sealed()
 	if err != nil {
-		return nil, refuse("package.unsealed", "", "%v — only a sealed revision can be installed, since nothing else fixes what was installed", err)
+		return nil, Refuse("package.unsealed", "", "%v — only a sealed revision can be installed, since nothing else fixes what was installed", err)
 	}
 	// An act on another package's control is checked against the owner installed here (ktonpkg v0.9.13):
 	// the owner is installed first, at the revision the act pins, and no later revision of it beside
 	// (that one would be the one in use). Admission is not required here: it is the frontend's ceiling.
 	if installed, err := packages.Installations(cfg.RepoRoot); err != nil {
-		return nil, refuse("io", "", "reading the installed packages: %v", err)
+		return nil, Refuse("io", "", "reading the installed packages: %v", err)
 	} else if probs := packages.ForeignControlProblems(rev, packages.Latest(installed), installed); len(probs) > 0 {
-		return nil, refuse("package.foreign", "", "%s acts on another package's control that is not installed as it pins (%d finding(s)), first: %s",
+		return nil, Refuse("package.foreign", "", "%s acts on another package's control that is not installed as it pins (%d finding(s)), first: %s",
 			p.Name, len(probs), probs[0])
 	}
 	profile, _ := rev.Profile()
 	if m, ok := module.ForProfile(profile); ok && in.Via != m.Name {
-		return nil, refuse("package.module", "", "%s is a %s package, which the %s module installs: cockpit %s install %s",
+		return nil, Refuse("package.module", "", "%s is a %s package, which the %s module installs: cockpit %s install %s",
 			p.Name, strings.TrimPrefix(profile, "https://kton.dev/profile/"), m.Name, m.Name, in.Path)
 	} else if !ok && in.Via != "" {
-		return nil, refuse("package.module", "", "the %s module does not install %s packages; use cockpit install",
+		return nil, Refuse("package.module", "", "the %s module does not install %s packages; use cockpit install",
 			in.Via, strings.TrimPrefix(profile, "https://kton.dev/profile/"))
 	}
 	out := &InstallResult{Package: p.ID, Name: p.Name, Label: rev.Label, Revision: rev.ID, Profile: profile,
@@ -133,19 +133,19 @@ func (c *Cockpit) Install(ctx context.Context, in InstallRequest) (*InstallResul
 	dst := filepath.Join(cfg.RepoRoot, filepath.FromSlash(out.Dir))
 	if have, err := scope.Open(dst); err == nil {
 		if have.ID != p.ID {
-			return nil, refuse("package.conflict", "", "%s is already taken by a different package (%s); this one is %s",
+			return nil, Refuse("package.conflict", "", "%s is already taken by a different package (%s); this one is %s",
 				out.Dir, have.ID, p.ID)
 		}
 		out.AlreadyInstalled = true
 	} else if _, statErr := os.Stat(dst); statErr == nil {
-		return nil, refuse("package.conflict", "", "%s exists and is not a package", out.Dir)
+		return nil, Refuse("package.conflict", "", "%s exists and is not a package", out.Dir)
 	} else if err := os.CopyFS(dst, os.DirFS(src)); err != nil {
-		return nil, refuse("io", "", "copying the package: %v", err)
+		return nil, Refuse("io", "", "copying the package: %v", err)
 	}
 
 	if in.Allow && !out.Allowed {
 		if _, err := config.AllowPackage(cfg.RepoRoot, p.ID); err != nil {
-			return nil, refuse("config", "", "adding %s to claims.allowedPackages: %v", p.ID, err)
+			return nil, Refuse("config", "", "adding %s to claims.allowedPackages: %v", p.ID, err)
 		}
 		cfg.Raw.Claims.AllowedPackages = append(cfg.Raw.Claims.AllowedPackages, p.ID)
 		out.Allowed, out.AllowedNow = true, true
@@ -154,24 +154,24 @@ func (c *Cockpit) Install(ctx context.Context, in InstallRequest) (*InstallResul
 	// The records go into this repository's registries from the copy, which is what stays here.
 	kept, err := scope.Open(dst)
 	if err != nil {
-		return nil, refuse("io", "", "%v", err)
+		return nil, Refuse("io", "", "%v", err)
 	}
 	r := binaries.New(cfg)
-	if err := unlockKeys(r, cfg.NektonKey); err != nil {
+	if err := UnlockKeys(r, cfg.NektonKey); err != nil {
 		return nil, err
 	}
 	if _, err := kept.Install(rev.Label, cfg.PlanktonDir, cfg.NektonDir); err != nil {
-		return nil, refuse("kernel", "", "taking the package's records into this registry: %v", err)
+		return nil, Refuse("kernel", "", "taking the package's records into this registry: %v", err)
 	}
 
 	scopeName := p.Name + "@" + rev.Label
 	scopeID, err := r.OwnScope(ctx, scopeName, cfg.NektonKey)
 	if err != nil {
-		return nil, refuse("scope.ambiguous", "", "%v", err)
+		return nil, Refuse("scope.ambiguous", "", "%v", err)
 	}
 	if scopeID == "" {
 		if scopeID, err = r.SeedScope(ctx, scopeName, cfg.NektonKey, ""); err != nil {
-			return nil, refuse("kernel", "", "opening the scope %s: %v", scopeName, err)
+			return nil, Refuse("kernel", "", "opening the scope %s: %v", scopeName, err)
 		}
 	}
 	out.Scope = scopeID
@@ -186,7 +186,7 @@ func (c *Cockpit) Install(ctx context.Context, in InstallRequest) (*InstallResul
 	}
 	if recorded != "" {
 		out.ClaimID = recorded // installed before and said so; saying it again would only repeat it
-	} else if allowsTemplate(cfg, installedTemplate) {
+	} else if AllowsTemplate(cfg, installedTemplate) {
 		said, err := c.sayIn(ctx, cfg, r, out.Revision, installedTemplate, map[string]string{
 			"package": out.Package, "seal": out.Seal, "head": out.Head, "ray": rayOrPackage(out),
 			"name": out.Name, "label": out.Label,
@@ -221,9 +221,9 @@ func (c *Cockpit) Install(ctx context.Context, in InstallRequest) (*InstallResul
 	if out.AllowedNow {
 		paths = append(paths, config.Rel(config.ConfigFile))
 	}
-	if _, err := persist(ctx, cfg, paths,
+	if _, err := Persist(ctx, cfg, paths,
 		"install: "+scopeName); err != nil {
-		return nil, refuse(storeCode(err), "", "committing the installation failed: %v", err)
+		return nil, Refuse(StoreCode(err), "", "committing the installation failed: %v", err)
 	}
 	return out, nil
 }
@@ -243,11 +243,11 @@ func (c *Cockpit) sayIn(ctx context.Context, cfg *config.Config, r *binaries.Run
 	fields map[string]string, scopeName string) (string, error) {
 	chain, _, _, cerr := resolveChain(ctx, r, cfg, scopeName)
 	if cerr != "" {
-		return "", refuse("scope.unknown", "", "%s", cerr)
+		return "", Refuse("scope.unknown", "", "%s", cerr)
 	}
 	id, err := r.Annotate(ctx, subject, template, fields, cfg.NektonKey, chain)
 	if err != nil {
-		return "", refuse("kernel", "", "nekton annotate failed: %v", err)
+		return "", Refuse("kernel", "", "nekton annotate failed: %v", err)
 	}
 	return id, nil
 }

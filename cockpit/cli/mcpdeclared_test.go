@@ -14,6 +14,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/kton-protocol/kton-cockpit/cockpit"
+	"github.com/kton-protocol/kton-cockpit/cockpit/workflowmod"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
 	"github.com/kton-protocol/kton-cockpit/internal/testrepo"
 )
@@ -128,8 +129,8 @@ func TestMCP_AVerticlesDeclaredToolsAreServed(t *testing.T) {
 // anything runs, rather than run somewhere else (SPEC §7.5).
 func TestWorkflowRun_AStepInAnotherImageIsRefused(t *testing.T) {
 	r := verticleRepo(t, "oci://example.org/other@sha256:"+strings.Repeat("a", 64), "oci://example.org/mine@sha256:"+strings.Repeat("b", 64))
-	_, err := cockpit.New(cockpit.Start{}).WorkflowRun(context.Background(),
-		cockpit.WorkflowRunRequest{Name: "greet", Bindings: map[string]string{"name": "data/ada.txt"}})
+	_, err := workflowmod.WorkflowRun(context.Background(), cockpit.New(cockpit.Start{}),
+		workflowmod.WorkflowRunRequest{Name: "greet", Bindings: map[string]string{"name": "data/ada.txt"}})
 	if err == nil || !strings.Contains(err.Error(), "execution.image") {
 		t.Fatalf("want refused, naming execution.image: %v", err)
 	}

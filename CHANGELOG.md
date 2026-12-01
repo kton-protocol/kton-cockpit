@@ -4,6 +4,22 @@
 
 ### Changed
 
+- **Workflows, rays and the jobs journal are a module** (`cockpit/workflowmod`, the packages module, linked by
+  `cockpit/defaults`): the core package no longer depends on `internal/jobs`. Go API break, moved and not
+  changed: `(*Cockpit).WorkflowPropose|Extract|List|Show|Run|Trace` are `workflowmod.WorkflowPropose|…(ctx, c, …)`;
+  `(*Cockpit).RunList` is `workflowmod.ListRuns`, `RunStatus|QueueRun|EndRun` are `workflowmod.RunStatus|QueueRun|EndRun(ctx, c, …)`;
+  the types `WorkflowExtractRequest|Result`, `WorkflowListResult`, `WorkflowShowResult`, `WorkflowStep`,
+  `WorkflowRunRequest|Result`, `WorkflowRunStep`, `TraceStep`, `WorkflowTraceResult`, `Candidate`, `Candidates()`,
+  `Pick`, `RunListRequest`, `RunList`, `JobsWriter`, `RunEvent` and `EventRunStarted|State|Finished` too. `ModuleAbsent`
+  takes the module (`ModuleAbsent("index", what)`); `AskLineage`, `HashLocalFile`, `ReadRecorded`, `ValidatePublishPath`,
+  `PendingIfBusy`, `AllowsTemplate`, `LinkedIndex`, `FeedMaxLimit` and `(*AskFilter).Describe` are exported for modules,
+  and `module.Module` gains `Methods`, `Events`, `ShowWorkflow` and `RunWorkflow`. The core's own
+  helpers are the exported names modules use: `Refuse`, `Persist`, `PersistStrict`, `StoreCode`, `UnlockKeys` and
+  `(*AskFilter).Active` (the lower-case forms and their forwarding wrappers are gone). `internal/binaries` loses the
+  unused `errOr` and `parseRecordsJSON`. A binary that does not link the module refuses `ask`
+  `ray`, `publish` `ray`, `cockpit workflow` and serve's `workflow/run`, `run/list`, `run/status` as `module.absent`
+  and serves no run events and no `run_*` tools; with `cockpit/defaults` CLI output, `--json`, serve JSON and the MCP
+  tool list are unchanged, except that `cockpit help` lists the packages module.
 - **The tool-shim dispatcher is a module** (`cockpit/toolshim`): `cockpit.Call` and `Cockpit.CallHandler` become
   `toolshim.New(c).Call` and `.Handler()`; the core package no longer depends on `internal/toolcall`. `Cockpit.Dir()`
   and `cockpit.Refuse` are exported for modules. CLI output and JSON are unchanged.

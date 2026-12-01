@@ -34,7 +34,7 @@ func runModule(ctx context.Context, m module.Module, args []string) error {
 func runModuleWord(ctx context.Context, m, word string, args []string) error {
 	mod, ok := module.Lookup(m)
 	if !ok {
-		err := cockpit.ModuleAbsent("cockpit " + word)
+		err := cockpit.ModuleAbsent(m, "cockpit "+word)
 		exitIfRefused(err)
 		return err
 	}

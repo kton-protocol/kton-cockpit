@@ -95,15 +95,15 @@ type AskFilter struct {
 // A NON-ZERO threshold counts, not a positive one: a negative value narrows nothing but is still
 // something the caller wrote, and treating it as an absent filter would skip the validation that
 // tells them it is meaningless.
-func (f *AskFilter) active() bool {
+func (f *AskFilter) Active() bool {
 	return f != nil && (f.TrustTier != "" || f.Signer != "" || f.Level != "" || f.Scope != "" || f.MinReproductions != 0)
 }
 
-// describe says what was applied, because requirement 2 of the governing brief is that the active
+// Describe says what was applied, because requirement 2 of the governing brief is that the active
 // filter travels with the answer: "no trustworthy cleanup" and "no cleanup" are different findings,
 // and a reader who cannot see which filter ran cannot tell them apart.
-func (f *AskFilter) describe() string {
-	if !f.active() {
+func (f *AskFilter) Describe() string {
+	if !f.Active() {
 		return "none — every record verified against a configured trust tier is included; unverified records are always excluded"
 	}
 	var parts []string
@@ -213,17 +213,17 @@ type AskResult struct {
 
 func (c *Cockpit) Ask(ctx context.Context, in AskRequest) (*AskResult, error) {
 	if len(in.Cut) > 0 && in.Query != "ray" {
-		return nil, refuse("argument", "SPEC §9.7", "cut applies to query ray only, not %q", in.Query)
+		return nil, Refuse("argument", "SPEC §9.7", "cut applies to query ray only, not %q", in.Query)
 	}
 	cfg, err := config.Load(ctx, c.dir())
 	if err != nil {
-		return nil, refuse("binding", "SPEC §5", "%v", err)
+		return nil, Refuse("binding", "SPEC §5", "%v", err)
 	}
 	if !cfg.Raw.Verbs.Ask {
-		return nil, refuse("verb.disabled", "SPEC §6", "ask is disabled by this repo's cockpit.config.json")
+		return nil, Refuse("verb.disabled", "SPEC §6", "ask is disabled by this repo's cockpit.config.json")
 	}
 	if in.Query == "sparql" {
-		ix, err := linkedIndex("ask sparql")
+		ix, err := LinkedIndex("ask sparql")
 		if err != nil {
 			return nil, err
 		}
@@ -233,7 +233,7 @@ func (c *Cockpit) Ask(ctx context.Context, in AskRequest) (*AskResult, error) {
 		return askFeed(ctx, cfg, in)
 	}
 	if in.Ref == "" && len(in.Refs) == 0 {
-		return nil, refuse("argument", "", "ask requires ref (the hash, subject, or value to query)")
+		return nil, Refuse("argument", "", "ask requires ref (the hash, subject, or value to query)")
 	}
 
 	r := c.reader(cfg)
@@ -246,17 +246,17 @@ func (c *Cockpit) Ask(ctx context.Context, in AskRequest) (*AskResult, error) {
 	// used this file" when the truth was "that is not how you ask".
 	resolvedFrom := ""
 	if wantsContentHash(in.Query) && !strings.HasPrefix(in.Ref, "sha256:") {
-		hash, path, herr := hashLocalFile(ctx, cfg, r, in.Ref)
+		hash, path, herr := HashLocalFile(ctx, cfg, r, in.Ref)
 		switch {
 		case herr != nil:
-			return nil, refuse("argument", "", "%v", herr)
+			return nil, Refuse("argument", "", "%v", herr)
 		case hash != "":
 			resolvedFrom, in.Ref = path, hash
 		}
 	}
 
 	if msg := validateFilter(ctx, cfg, r, in.Filter); msg != "" {
-		return nil, refuse("filter.invalid", "SPEC §9.2", "%s", msg)
+		return nil, Refuse("filter.invalid", "SPEC §9.2", "%s", msg)
 	}
 	filter := in.Filter
 	if filter == nil {
@@ -281,16 +281,20 @@ func dispatchAsk(ctx context.Context, cfg *config.Config, r binaries.Reader, in 
 	case "about", "by":
 		return askClaims(ctx, cfg, r, in, filter)
 	case "producer", "uses", "lineage", "reproductions":
-		return askLineage(ctx, cfg, r, in, filter)
+		return AskLineage(ctx, cfg, r, in, filter)
 	case "record":
 		return askRecord(ctx, cfg, r, in, filter)
 	case "ray":
-		return askRay(ctx, cfg, r, in, filter)
+		pk, err := linkedPkgs.get("ask ray")
+		if err != nil {
+			return nil, err
+		}
+		return pk.Ray(ctx, cfg, r, in, filter)
 	case "scope":
 		// The one query that asks about a STRUCTURE rather than about a record, and the only place
 		// this cockpit reaches a verdict about completeness — which kton §7.4 assigns to a consumer
 		// and evaluates "when the seal is relied upon". Relying on it is a read.
-		out := AskResult{Query: in.Query, Ref: in.Ref, FilterApplied: filter.describe()}
+		out := AskResult{Query: in.Query, Ref: in.Ref, FilterApplied: filter.Describe()}
 		// A name this repository configures stands for its id, as it does for say.
 		id := in.Ref
 		if named, _, ok := cfg.ScopeID(in.Ref); ok && !strings.HasPrefix(in.Ref, "sha256:") {
@@ -298,13 +302,13 @@ func dispatchAsk(ctx context.Context, cfg *config.Config, r binaries.Reader, in 
 		}
 		verdict, msg := askScope(ctx, cfg, r, id, &out)
 		if msg != "" {
-			return nil, refuse("scope", "SPEC §9.6", "%s", msg)
+			return nil, Refuse("scope", "SPEC §9.6", "%s", msg)
 		}
 		out.Seal = verdict
 		out.Raw = verdict.Line()
 		return &out, nil
 	default:
-		return nil, refuse("argument", "", "unknown query %q (must be one of: record, producer, uses, lineage, reproductions, about, by, scope, ray, sparql, feed)", in.Query)
+		return nil, Refuse("argument", "", "unknown query %q (must be one of: record, producer, uses, lineage, reproductions, about, by, scope, ray, sparql, feed)", in.Query)
 	}
 }
 
@@ -321,15 +325,15 @@ func askClaims(ctx context.Context, cfg *config.Config, r binaries.Reader, in As
 		claims, err = r.About(ctx, in.Ref)
 	case "by":
 		if in.Axis == "" {
-			return nil, refuse("argument", "", "query \"by\" requires axis (signer, predicate, or object) — nekton indexes claims under three separate axes and has no combined search")
+			return nil, Refuse("argument", "", "query \"by\" requires axis (signer, predicate, or object) — nekton indexes claims under three separate axes and has no combined search")
 		}
 		if !binaries.ValidByAxis(in.Axis) {
-			return nil, refuse("argument", "", "unknown axis %q for query \"by\" (must be one of: signer, predicate, object)", in.Axis)
+			return nil, Refuse("argument", "", "unknown axis %q for query \"by\" (must be one of: signer, predicate, object)", in.Axis)
 		}
 		claims, err = r.By(ctx, binaries.ByAxis(in.Axis), in.Ref)
 	}
 	if err != nil {
-		return nil, refuse("kernel", "", "query failed: %v", err)
+		return nil, Refuse("kernel", "", "query failed: %v", err)
 	}
 
 	records := make([]RecordVerification, 0, len(claims))
@@ -341,7 +345,7 @@ func askClaims(ctx context.Context, cfg *config.Config, r binaries.Reader, in As
 	for _, c := range claims {
 		tier, verifyingKey, verr := verify.ResolveTier(ctx, r, cfg, c.ID, verify.Claim)
 		if verr != nil {
-			return nil, refuse("kernel", "", "verifying %s failed: %v", c.ID, verr)
+			return nil, Refuse("kernel", "", "verifying %s failed: %v", c.ID, verr)
 		}
 		verified := tier != verify.Untrusted
 		records = append(records, RecordVerification{ID: c.ID, Tier: tier, Verified: verified})
@@ -352,7 +356,7 @@ func askClaims(ctx context.Context, cfg *config.Config, r binaries.Reader, in As
 		}
 		mats, merr := recordhook.Describe(ctx, cfg, r, c.ID, recordhook.Claim, verifyingKey)
 		if merr != nil {
-			return nil, refuse("kernel", "", "reading the verification material on %s failed: %v", c.ID, merr)
+			return nil, Refuse("kernel", "", "reading the verification material on %s failed: %v", c.ID, merr)
 		}
 		records[len(records)-1].Material = mats
 		included = append(included, c.ID)
@@ -368,11 +372,11 @@ func askClaims(ctx context.Context, cfg *config.Config, r binaries.Reader, in As
 		Included:      included,
 		Excluded:      excluded,
 		Claims:        includedClaims,
-		FilterApplied: filter.describe(),
+		FilterApplied: filter.Describe(),
 	}, nil
 }
 
-// askLineage serves the plankton queries. Every foton the query names is verified by id, and only
+// AskLineage serves the plankton queries. Every foton the query names is verified by id, and only
 // fotons that verify into a configured trust tier (and, if a filter was given, into that tier) are
 // assembled into the answer — the rest are accounted for in Records/Excluded, never rendered.
 //
@@ -380,7 +384,7 @@ func askClaims(ctx context.Context, cfg *config.Config, r binaries.Reader, in As
 // That worked only while a record's own id happened to be the first hash on its line — an
 // assumption no doc guaranteed and no test upstream protected. kton #57 gave these four queries a
 // --json mode where the id is a named field, so the assumption is gone rather than defended.
-func askLineage(ctx context.Context, cfg *config.Config, r binaries.Reader, in AskRequest, filter *AskFilter) (*AskResult, error) {
+func AskLineage(ctx context.Context, cfg *config.Config, r binaries.Reader, in AskRequest, filter *AskFilter) (*AskResult, error) {
 	if in.Query == "reproductions" {
 		return askReproductions(ctx, cfg, r, in, filter)
 	}
@@ -396,20 +400,20 @@ func askLineage(ctx context.Context, cfg *config.Config, r binaries.Reader, in A
 		res, err = r.Lineage(ctx, in.Ref)
 	}
 	if err != nil {
-		return nil, refuse("kernel", "", "query failed: %v", err)
+		return nil, Refuse("kernel", "", "query failed: %v", err)
 	}
 
 	keyidOf, kerr := keyidsByPath(ctx, cfg, r)
 	if kerr != nil {
-		return nil, refuse("kernel", "", "resolving this repo's configured keys failed: %v", kerr)
+		return nil, Refuse("kernel", "", "resolving this repo's configured keys failed: %v", kerr)
 	}
 
-	out := AskResult{Query: in.Query, Ref: in.Ref, FilterApplied: filter.describe()}
+	out := AskResult{Query: in.Query, Ref: in.Ref, FilterApplied: filter.Describe()}
 	var lines []string
 	for _, rec := range res.Records {
 		included, verr := siftFoton(ctx, cfg, r, rec.ID, filter, keyidOf, &out)
 		if verr != "" {
-			return nil, refuse("kernel", "", "%s", verr)
+			return nil, Refuse("kernel", "", "%s", verr)
 		}
 		if included {
 			out.Fotons = append(out.Fotons, rec)
@@ -427,20 +431,20 @@ func askLineage(ctx context.Context, cfg *config.Config, r binaries.Reader, in A
 func askReproductions(ctx context.Context, cfg *config.Config, r binaries.Reader, in AskRequest, filter *AskFilter) (*AskResult, error) {
 	res, err := r.Reproductions(ctx, in.Ref, filter.TrustTier)
 	if err != nil {
-		return nil, refuse("kernel", "", "query failed: %v", err)
+		return nil, Refuse("kernel", "", "query failed: %v", err)
 	}
 
 	keyidOf, kerr := keyidsByPath(ctx, cfg, r)
 	if kerr != nil {
-		return nil, refuse("kernel", "", "resolving this repo's configured keys failed: %v", kerr)
+		return nil, Refuse("kernel", "", "resolving this repo's configured keys failed: %v", kerr)
 	}
 
-	out := AskResult{Query: in.Query, Ref: in.Ref, FilterApplied: filter.describe()}
+	out := AskResult{Query: in.Query, Ref: in.Ref, FilterApplied: filter.Describe()}
 	var lines []string
 	for _, p := range res.Producers {
 		included, verr := siftFoton(ctx, cfg, r, p.ID, filter, keyidOf, &out)
 		if verr != "" {
-			return nil, refuse("kernel", "", "%s", verr)
+			return nil, Refuse("kernel", "", "%s", verr)
 		}
 		if included {
 			out.Fotons = append(out.Fotons, binaries.FotonRecord{ID: p.ID})
@@ -457,7 +461,7 @@ func askReproductions(ctx context.Context, cfg *config.Config, r binaries.Reader
 			"below the requested threshold: %d verified independent producer(s), %d asked for.\n",
 			res.DistinctSigners, filter.MinReproductions)
 		out.Raw = summaryPrefix
-		out.FilterApplied = filter.describe()
+		out.FilterApplied = filter.Describe()
 		return &out, nil
 	}
 	summary := fmt.Sprintf("reproductions: %d distinct verified signer(s) produced %s (%d producer foton(s))",
@@ -514,7 +518,7 @@ func joinWithWarning(lines []string, warning string) string {
 // validateFilter refuses a filter naming something this repo does not have. The second return value
 // is a non-empty error message.
 func validateFilter(ctx context.Context, cfg *config.Config, r binaries.Reader, f *AskFilter) string {
-	if !f.active() {
+	if !f.Active() {
 		return ""
 	}
 	if f.TrustTier != "" {
@@ -642,20 +646,20 @@ func carriesSignature(c binaries.ClaimAxis, keyid string) bool {
 // configuration names it — a keyid is not a person, and the trust tiers are the only place that
 // says whose key is whose.
 func askRecord(ctx context.Context, cfg *config.Config, r binaries.Reader, in AskRequest, filter *AskFilter) (*AskResult, error) {
-	out := AskResult{Query: in.Query, Ref: in.Ref, FilterApplied: filter.describe()}
+	out := AskResult{Query: in.Query, Ref: in.Ref, FilterApplied: filter.Describe()}
 	rec, err := r.FotonByID(ctx, in.Ref)
 	if err != nil {
 		if !strings.HasPrefix(in.Ref, "sha256:") {
-			return nil, refuse("argument", "",
+			return nil, Refuse("argument", "",
 				"%v\n\nThis query takes the foton id a publish returned (sha256:…), not a path. "+
 					"To go the other way — from bytes to the run that made them — use producer.", err)
 		}
-		return nil, refuse("kernel", "", "%v", err)
+		return nil, Refuse("kernel", "", "%v", err)
 	}
 
 	tier, _, verr := verify.ResolveTier(ctx, r, cfg, rec.ID, verify.Foton)
 	if verr != nil {
-		return nil, refuse("kernel", "", "verifying %s: %v", rec.ID, verr)
+		return nil, Refuse("kernel", "", "verifying %s: %v", rec.ID, verr)
 	}
 	verified := tier != verify.Untrusted
 	out.Records = []RecordVerification{{ID: rec.ID, Tier: string(tier), Verified: verified}}
@@ -743,12 +747,12 @@ func wantsContentHash(query string) bool {
 	return false
 }
 
-// hashLocalFile turns a path into the hash of what is in it, or returns "" when ref is not a path
+// HashLocalFile turns a path into the hash of what is in it, or returns "" when ref is not a path
 // this can resolve — `about` legitimately takes URIs, so not-a-file is not always an error.
 //
 // Repo-relative first, then as given. That order matters: inside a participant repo the paths
 // people say out loud are repo-relative, and they are also what the records name.
-func hashLocalFile(ctx context.Context, cfg *config.Config, r binaries.Reader, ref string) (hash, resolved string, err error) {
+func HashLocalFile(ctx context.Context, cfg *config.Config, r binaries.Reader, ref string) (hash, resolved string, err error) {
 	// The same resolver as say's subject, without its containment: ask signs nothing, so asking
 	// about a file outside the repository is a lookup. Only a regular file is read, and the read
 	// never blocks (kton-review S2 on #148).

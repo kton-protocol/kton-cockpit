@@ -89,7 +89,7 @@ func Main() {
 	case "install":
 		err = runInstall(ctx, os.Args[2:])
 	case "workflow":
-		err = runWorkflow(ctx, os.Args[2:])
+		err = runModuleWord(ctx, "packages", "workflow", os.Args[2:])
 	case "shim":
 		err = runShim(ctx, os.Args[2:])
 	case "ui":
@@ -334,8 +334,8 @@ func mcpServer(ctx context.Context, o mcpOptions) (*mcp.Server, error) {
 				return nil, err
 			}
 		}
-		if o.runs {
-			runs, err := runTools(ctx, cfg, c)
+		if _, ok := workflowRunner(); o.runs && ok {
+			runs, err := runTools(ctx, cfg)
 			if err != nil {
 				return nil, err
 			}

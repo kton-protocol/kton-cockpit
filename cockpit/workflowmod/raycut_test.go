@@ -1,4 +1,4 @@
-package cockpit
+package workflowmod
 
 import (
 	"context"
@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/kton-protocol/kton-cockpit/cockpit"
 	"github.com/kton-protocol/kton-cockpit/internal/binaries"
 )
 
@@ -54,7 +55,7 @@ func TestCutLineage_LeavesOutTheCutProducerAndWhatOnlyItLeadsTo(t *testing.T) {
 
 // cut is for query ray only: beside another query it is refused, never ignored.
 func TestAsk_CutBesideAnotherQueryIsRefused(t *testing.T) {
-	_, err := New(Start{}).Ask(context.Background(), AskRequest{Query: "lineage", Ref: "sha256:" + strings.Repeat("a", 64), Cut: []string{"x"}})
+	_, err := cockpit.New(cockpit.Start{}).Ask(context.Background(), cockpit.AskRequest{Query: "lineage", Ref: "sha256:" + strings.Repeat("a", 64), Cut: []string{"x"}})
 	if err == nil || !strings.Contains(err.Error(), "cut applies to query ray only") {
 		t.Fatalf("got %v", err)
 	}

@@ -59,12 +59,12 @@ type ScopeSeedResult struct {
 func (c *Cockpit) ScopeSeed(ctx context.Context, req ScopeSeedRequest) (*ScopeSeedResult, error) {
 	name := req.Name
 	if name == "" {
-		return nil, refuse("scope.name", "SPEC §8.5", "a scope needs a name")
+		return nil, Refuse("scope.name", "SPEC §8.5", "a scope needs a name")
 	}
 	// '@' is reserved for the scopes install opens, <package>@<label>, so a records scope can never
 	// share a name with an installed package's (userinterface, S6).
 	if strings.Contains(name, "@") {
-		return nil, refuse("scope.name", "SPEC §8.5", "%q: '@' is reserved for installed packages' scopes (<package>@<label>); name a records scope without it", name)
+		return nil, Refuse("scope.name", "SPEC §8.5", "%q: '@' is reserved for installed packages' scopes (<package>@<label>); name a records scope without it", name)
 	}
 	cfg, err := config.Load(ctx, c.dir())
 	if err != nil {
@@ -79,7 +79,7 @@ func (c *Cockpit) ScopeSeed(ctx context.Context, req ScopeSeedRequest) (*ScopeSe
 	// install then refuse to write under. Checked and seeded under the claims lock, so two seeds at once
 	// cannot both pass the check (qm-dev-provenance, 20.11.).
 	r := binaries.New(cfg)
-	if err := unlockKeys(r, cfg.NektonKey); err != nil {
+	if err := UnlockKeys(r, cfg.NektonKey); err != nil {
 		return nil, err
 	}
 	unlock, err := r.LockClaims()
@@ -93,7 +93,7 @@ func (c *Cockpit) ScopeSeed(ctx context.Context, req ScopeSeedRequest) (*ScopeSe
 	}
 	if existing != "" {
 		unlock()
-		return nil, refuse("scope.exists", "SPEC §8.5",
+		return nil, Refuse("scope.exists", "SPEC §8.5",
 			"this repository opened scope %q already: %s. Configure that one; a second seed of the name would make it mean two scopes", name, existing)
 	}
 	id, err := r.SeedScope(ctx, name, cfg.NektonKey, parentID)
@@ -149,12 +149,12 @@ func (c *Cockpit) ScopeSeal(ctx context.Context, req ScopeSealRequest) (*ScopeSe
 	name := req.Name
 	child, configured, ok := cfg.ScopeID(name)
 	if !ok {
-		return nil, refuse("scope.unknown", "SPEC §8.5", "no claim scope named %q in this repo's config; it has: %s",
+		return nil, Refuse("scope.unknown", "SPEC §8.5", "no claim scope named %q in this repo's config; it has: %s",
 			name, strings.Join(configured, ", "))
 	}
 
 	r := binaries.New(cfg)
-	if err := unlockKeys(r, cfg.NektonKey); err != nil {
+	if err := UnlockKeys(r, cfg.NektonKey); err != nil {
 		return nil, err
 	}
 	// From reading the two heads until the seal is stored, as say (kton-review M1 on #183).
@@ -175,7 +175,7 @@ func (c *Cockpit) ScopeSeal(ctx context.Context, req ScopeSealRequest) (*ScopeSe
 		return nil, err
 	}
 	if seed.Parent == "" {
-		return nil, refuse("scope.noparent", "SPEC §8.5", "scope %q (%s) names no parent, so there is nowhere to record its head.\n"+
+		return nil, Refuse("scope.noparent", "SPEC §8.5", "scope %q (%s) names no parent, so there is nowhere to record its head.\n"+
 			"  A seed covers its parent, so this cannot be added afterwards — the scope would have to be\n"+
 			"  opened again with --parent, and its existing claims belong to the old one", name, child)
 	}
@@ -185,7 +185,7 @@ func (c *Cockpit) ScopeSeal(ctx context.Context, req ScopeSealRequest) (*ScopeSe
 	}
 	parentHead, err := r.Head(ctx, seed.Parent)
 	if errors.Is(err, binaries.ErrNoSuchScope) {
-		return nil, refuse("scope.parentmissing", "SPEC §8.5", "scope %q names parent %s, which this registry does not hold", name, seed.Parent)
+		return nil, Refuse("scope.parentmissing", "SPEC §8.5", "scope %q names parent %s, which this registry does not hold", name, seed.Parent)
 	}
 	if err != nil {
 		return nil, err // reading the parent failed: an error, not a refusal (kton-review on #290)
@@ -238,7 +238,7 @@ type ScopeReadResult struct {
 // scope.notscope (records, but none is a scope seed).
 func (c *Cockpit) ScopeRead(ctx context.Context, req ScopeReadRequest) (*ScopeReadResult, error) {
 	if (req.File == "") == (req.Data == nil) {
-		return nil, refuse("argument", "", "scope read takes a file or its data, not neither and not both")
+		return nil, Refuse("argument", "", "scope read takes a file or its data, not neither and not both")
 	}
 	cfg, err := config.Load(ctx, c.dir())
 	if err != nil {
@@ -257,7 +257,7 @@ func (c *Cockpit) ScopeRead(ctx context.Context, req ScopeReadRequest) (*ScopeRe
 	// The seed is a record in the file and its claim id IS the scope id, so the file says who it is.
 	ids := claimIDsIn(received)
 	if len(ids) == 0 {
-		return nil, refuse("scope.empty", "SPEC §9.6", "%s holds no readable records; a scope file is one JSON record per line", label)
+		return nil, Refuse("scope.empty", "SPEC §9.6", "%s holds no readable records; a scope file is one JSON record per line", label)
 	}
 
 	dir, err := os.MkdirTemp("", "cockpit-received-")
@@ -297,7 +297,7 @@ func (c *Cockpit) ScopeRead(ctx context.Context, req ScopeReadRequest) (*ScopeRe
 		}
 	}
 	if scopeID == "" {
-		return nil, refuse("scope.notscope", "SPEC §9.6", "%s holds %d record(s) but none of them is a scope seed, so this is not a scope file",
+		return nil, Refuse("scope.notscope", "SPEC §9.6", "%s holds %d record(s) but none of them is a scope seed, so this is not a scope file",
 			label, len(ids))
 	}
 
@@ -322,7 +322,7 @@ func resolveScopeRef(cfg *config.Config, ref string) (string, error) {
 	}
 	id, configured, ok := cfg.ScopeID(ref)
 	if !ok {
-		return "", refuse("scope.unknown", "SPEC §8.5", "no claim scope named %q in this repo's config; it has: %s",
+		return "", Refuse("scope.unknown", "SPEC §8.5", "no claim scope named %q in this repo's config; it has: %s",
 			ref, strings.Join(configured, ", "))
 	}
 	return id, nil

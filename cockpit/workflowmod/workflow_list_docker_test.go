@@ -1,6 +1,6 @@
 //go:build docker
 
-package indexmod
+package workflowmod
 
 import (
 	"context"
@@ -14,9 +14,12 @@ import (
 	"github.com/gitmick/ktonpkg/scope"
 
 	"github.com/kton-protocol/kton-cockpit/cockpit"
+	_ "github.com/kton-protocol/kton-cockpit/cockpit/indexmod"
 	"github.com/kton-protocol/kton-cockpit/internal/index/oxigraph"
 	"github.com/kton-protocol/kton-cockpit/internal/testrepo"
 )
+
+const oxigraphImage = "oci://ghcr.io/oxigraph/oxigraph@sha256:7532c1f9aa5f28c0dc6a4243198f7f6144017fab7429bf6c164a89fec9411767"
 
 // workflow list asks the allowed vocabulary's query "workflows" through ask sparql, over the kernel's
 // projection (the nanopub dataset), on the daemon: the row names the published record by its id.
@@ -48,7 +51,7 @@ SELECT ?run ?by WHERE { GRAPH ?g { ?run prov:wasAttributedTo ?by } }`), 0o644))
 	}
 	pub := publishOne(t, r)
 
-	out, err := c.WorkflowList(ctx)
+	out, err := WorkflowList(ctx, c)
 	if err != nil {
 		t.Fatalf("workflow list: %v", err)
 	}

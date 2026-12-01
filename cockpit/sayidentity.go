@@ -34,7 +34,7 @@ func FillIdentity(cfg *config.Config, template, as string, fields map[string]str
 }
 
 // templateDeclares reports whether the allowed template name has a field called field: from the
-// template directory first, then from an admitted package, as allowsTemplate admits them.
+// template directory first, then from an admitted package, as AllowsTemplate admits them.
 func templateDeclares(cfg *config.Config, name, field string) bool {
 	var b []byte
 	if cfg.AllowsTemplate(name) {

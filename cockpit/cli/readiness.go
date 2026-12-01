@@ -259,14 +259,7 @@ func refusedTemplateLines(cfg *config.Config) []string {
 // recolour or forge a line of the output it is printed into (kton-review R1 on #262).
 func graphicOnly(s string) string { return termsafe.Graphic(s) }
 
-// graphicList is graphicOnly over each element, joined by sep (the sep is the renderer's own).
-func graphicList(ss []string, sep string) string {
-	out := make([]string, len(ss))
-	for i, s := range ss {
-		out[i] = graphicOnly(s)
-	}
-	return strings.Join(out, sep)
-}
+var graphicList = termsafe.GraphicList
 
 // graphicLines escapes text made of several lines the renderer chose to keep (a multi-line answer):
 // each line goes through graphicOnly, tabs stay, and the newlines between lines are kept. A newline
