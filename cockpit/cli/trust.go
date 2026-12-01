@@ -145,7 +145,7 @@ func trustAdd(ctx context.Context, args []string) error {
 	}
 	if !slices.Contains(cfg.Raw.Trust.Tiers, tier) {
 		tiers := append(slices.Clone(cfg.Raw.Trust.Tiers), tier)
-		if err := editConfig(config.ConfigPath(cfg.RepoRoot), set([]string{"trust", "tiers"}, tiers)); err != nil {
+		if err := config.EditFile(config.ConfigPath(cfg.RepoRoot), config.Set([]string{"trust", "tiers"}, tiers)); err != nil {
 			return err
 		}
 	}
@@ -300,7 +300,7 @@ func trustRemove(ctx context.Context, args []string) error {
 		return fmt.Errorf("tier self holds this repository's own keys; without it its own records do not verify here")
 	}
 	tiers := slices.DeleteFunc(slices.Clone(cfg.Raw.Trust.Tiers), func(t string) bool { return t == tier })
-	if err := editConfig(config.ConfigPath(cfg.RepoRoot), set([]string{"trust", "tiers"}, tiers)); err != nil {
+	if err := config.EditFile(config.ConfigPath(cfg.RepoRoot), config.Set([]string{"trust", "tiers"}, tiers)); err != nil {
 		return err
 	}
 	fmt.Printf("tier %s removed; records only its keys signed no longer count here. %s/ stays in place.\n", tier, config.Rel("keys/"+tier))

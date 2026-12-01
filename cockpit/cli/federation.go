@@ -94,7 +94,7 @@ func federationAdd(ctx context.Context, args []string) error {
 	}
 	nb, _ := json.Marshal(block)
 	specs = append(specs, nb)
-	if err := editConfig(cfgPath, set([]string{"federation", "sources"}, specs)); err != nil {
+	if err := config.EditFile(cfgPath, config.Set([]string{"federation", "sources"}, specs)); err != nil {
 		return err
 	}
 	// Read once now: a source that cannot be read is said here, and the configuration is put back,
@@ -237,7 +237,7 @@ func federationRemove(ctx context.Context, args []string) error {
 	if keep == nil {
 		keep = []json.RawMessage{}
 	}
-	if err := editConfig(config.ConfigPath(cfg.RepoRoot), set([]string{"federation", "sources"}, keep)); err != nil {
+	if err := config.EditFile(config.ConfigPath(cfg.RepoRoot), config.Set([]string{"federation", "sources"}, keep)); err != nil {
 		return err
 	}
 	if cache, err := binaries.SourceCache(cfg, args[0]); err == nil {
