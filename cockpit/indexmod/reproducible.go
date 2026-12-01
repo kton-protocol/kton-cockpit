@@ -1,8 +1,10 @@
-package cockpit
+package indexmod
 
 import (
 	"fmt"
 	"strings"
+
+	"github.com/kton-protocol/kton-cockpit/internal/index"
 )
 
 // A query run (ADR-020) must give the same rows wherever and whenever it is evaluated over its pinned
@@ -82,55 +84,18 @@ type queryWord struct {
 	depth int    // { } groups open
 }
 
-// queryWords are the words of a query outside its strings, IRIs and comments.
+// queryWords are the words of a query outside its strings, IRIs and comments (index.Scan), lower case.
 func queryWords(q string) []queryWord {
-	var out []queryWord
-	depth := 0
-	for i := 0; i < len(q); {
-		c := q[i]
-		switch {
-		case c == '#':
-			for i < len(q) && q[i] != '\n' && q[i] != '\r' {
-				i++
-			}
-		case c == '<':
-			if m := iriRef.FindString(q[i:]); m != "" {
-				i += len(m)
-			} else {
-				out = append(out, queryWord{"<", depth})
-				i++
-			}
-		case c == '"' || c == '\'':
-			i = skipString(q, i)
-		case c == '{':
-			depth++
-			i++
-		case c == '}':
-			depth--
-			i++
-		case c == '?' || c == '$' || isWordByte(c):
-			j := i + 1
-			for j < len(q) && isWordByte(q[j]) {
-				j++
-			}
-			w := strings.ToLower(q[i:j])
-			if c == '$' {
-				w = "?" + w[1:]
-			}
-			out = append(out, queryWord{w, depth})
-			i = j
-		case c == ' ' || c == '\t' || c == '\n' || c == '\r':
-			i++
-		default:
-			out = append(out, queryWord{string(c), depth})
-			i++
+	_, toks, _ := index.Scan(q)
+	out := make([]queryWord, len(toks))
+	for i, t := range toks {
+		w := strings.ToLower(t.Text)
+		if strings.HasPrefix(w, "$") {
+			w = "?" + w[1:]
 		}
+		out[i] = queryWord{w, t.Brace}
 	}
 	return out
-}
-
-func isWordByte(b byte) bool {
-	return b == '_' || b == ':' || b == '-' || (b >= '0' && b <= '9') || (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')
 }
 
 // topProjection is the top-level SELECT's variables (AS ?x counts as ?x), or star.

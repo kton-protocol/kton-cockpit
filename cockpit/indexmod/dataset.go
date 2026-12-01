@@ -1,10 +1,8 @@
-package cockpit
+package indexmod
 
 import (
 	"context"
 	"crypto/ed25519"
-	"encoding/hex"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -21,12 +19,6 @@ import (
 // dataset.go is what a SPARQL query reads (oxigraph.Dataset) and how it is evaluated in a container
 // started for it alone: for the vocabulary queries (query.go) and a query of one's own (sparql.go).
 
-// inContainer evaluates q in a container started for it alone, over the dataset projected for keys,
-// and returns the engine's answer in format. A timeout above zero bounds the evaluation.
-func inContainer(ctx context.Context, cfg *config.Config, keys []ed25519.PublicKey, q []byte, format, dataset string, timeout time.Duration) (string, []oxigraph.ClaimGraph, error) {
-	return inContainerOver(ctx, cfg, keys, nil, nil, q, format, dataset, timeout)
-}
-
 // evalPin is what a query run evaluates with in place of the repository's present (ADR-020): the
 // engine, the view's signers and vocabulary, and the registries each claim came from. The first run
 // and every reproduction evaluate with the same pin, so the repository's state cannot make them differ.
@@ -37,9 +29,10 @@ type evalPin struct {
 	loaded  []loadedBytes // each into the graph its hash names (ADR-017)
 }
 
-// inContainerOver is inContainer over union u, or over cfg's union as it is when u is nil, evaluated
-// with pin, or with cfg's present when pin is nil.
-func inContainerOver(ctx context.Context, cfg *config.Config, keys []ed25519.PublicKey, u *binaries.Union, pin *evalPin, q []byte, format, dataset string, timeout time.Duration) (string, []oxigraph.ClaimGraph, error) {
+// inContainer evaluates q in a container started for it alone, over the dataset projected for keys from
+// union u (cfg's union as it is when u is nil) and evaluated with pin (cfg's present when pin is nil), and
+// returns the engine's answer in format. A timeout above zero bounds the evaluation.
+func inContainer(ctx context.Context, cfg *config.Config, keys []ed25519.PublicKey, u *binaries.Union, pin *evalPin, q []byte, format, dataset string, timeout time.Duration) (string, []oxigraph.ClaimGraph, error) {
 	image := cfg.Raw.Query.Image
 	if pin != nil {
 		image = pin.image
@@ -158,14 +151,10 @@ func inContainerOver(ctx context.Context, cfg *config.Config, keys []ed25519.Pub
 	return res, graphs, nil
 }
 
-// projectRegistries writes the dataset a query reads (oxigraph.Dataset): default.nt, the default
-// graph, and named.nq, the claims a trusted key signed; or for the query projection claims.nt, the
-// claims as nodes (oxigraph.ClaimDataset). The daemon selects and builds the same.
-func projectRegistries(rctx context.Context, cfg *config.Config, keys []ed25519.PublicKey, dataset, dir string) ([]oxigraph.ClaimGraph, error) {
-	return projectUnion(rctx, cfg, keys, nil, nil, dataset, dir)
-}
-
-// projectUnion is projectRegistries over u, or over cfg's union as it is when u is nil.
+// projectUnion writes the dataset a query reads (oxigraph.Dataset): default.nt, the default graph, and
+// named.nq, the claims a trusted key signed; or for the query projection claims.nt, the claims as nodes
+// (oxigraph.ClaimDataset). The daemon selects and builds the same. It reads u, or cfg's union as it is when
+// u is nil.
 func projectUnion(rctx context.Context, cfg *config.Config, keys []ed25519.PublicKey, u *binaries.Union, pin *evalPin, dataset, dir string) ([]oxigraph.ClaimGraph, error) {
 	if u == nil {
 		var err error
@@ -208,28 +197,4 @@ func projectUnion(rctx context.Context, cfg *config.Config, keys []ed25519.Publi
 		return graphs, os.WriteFile(filepath.Join(dir, "claims.nt"), claims, 0o644)
 	}
 	return nil, os.WriteFile(filepath.Join(dir, "named.nq"), named, 0o644)
-}
-
-func trustedKeys(cfg *config.Config) ([]ed25519.PublicKey, error) {
-	var keys []ed25519.PublicKey
-	for path := range cfg.TierPubkeys() {
-		k, err := loadPublic(path)
-		if err != nil {
-			return nil, err
-		}
-		keys = append(keys, k)
-	}
-	return keys, nil
-}
-
-func loadPublic(path string) (ed25519.PublicKey, error) {
-	b, err := os.ReadFile(path)
-	if err != nil {
-		return nil, err
-	}
-	raw, err := hex.DecodeString(strings.TrimSpace(string(b)))
-	if err != nil || len(raw) != ed25519.PublicKeySize {
-		return nil, fmt.Errorf("%s is not a public key", path)
-	}
-	return ed25519.PublicKey(raw), nil
 }

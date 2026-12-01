@@ -1,4 +1,4 @@
-package cockpit
+package indexmod
 
 import (
 	"bytes"
@@ -11,6 +11,8 @@ import (
 	"sort"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/kton-protocol/kton-cockpit/cockpit"
 
 	"kton.dev/plankton/core"
 
@@ -117,10 +119,10 @@ func loadIndex(ctx context.Context, cfg *config.Config) (*oxigraph.Daemon, error
 
 // Load reads each file, checks its bytes against its hash and the limits, and loads it into the
 // index. Every file is read and checked before any is loaded.
-func (c *Cockpit) Load(ctx context.Context, in LoadRequest) (*LoadResult, error) {
-	cfg, err := config.Load(ctx, c.dir())
+func Load(ctx context.Context, c *cockpit.Cockpit, in LoadRequest) (*LoadResult, error) {
+	cfg, err := c.Config(ctx)
 	if err != nil {
-		return nil, refuse("binding", "SPEC §5", "%v", err)
+		return nil, err
 	}
 	if len(in.Files) == 0 {
 		return nil, refuse("argument", "SPEC §12.6", "load needs at least one file or sha256")
@@ -397,10 +399,10 @@ type LoadMissing struct {
 
 // LoadedGraphs lists what was loaded for this repository, after loading again what the load list
 // names and the index lacks.
-func (c *Cockpit) LoadedGraphs(ctx context.Context) (*LoadList, error) {
-	cfg, err := config.Load(ctx, c.dir())
+func LoadedGraphs(ctx context.Context, c *cockpit.Cockpit) (*LoadList, error) {
+	cfg, err := c.Config(ctx)
 	if err != nil {
-		return nil, refuse("binding", "SPEC §5", "%v", err)
+		return nil, err
 	}
 	d, err := loadIndex(ctx, cfg)
 	if err != nil {
@@ -438,10 +440,10 @@ func (c *Cockpit) LoadedGraphs(ctx context.Context) (*LoadList, error) {
 }
 
 // DropLoaded takes a loaded graph out of this repository's queries.
-func (c *Cockpit) DropLoaded(ctx context.Context, ref string) error {
-	cfg, err := config.Load(ctx, c.dir())
+func DropLoaded(ctx context.Context, c *cockpit.Cockpit, ref string) error {
+	cfg, err := c.Config(ctx)
 	if err != nil {
-		return refuse("binding", "SPEC §5", "%v", err)
+		return err
 	}
 	h, ok := core.NormalizeContentHash(ref)
 	if !ok {

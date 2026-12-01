@@ -1,4 +1,4 @@
-package cockpit
+package indexmod
 
 import (
 	"bytes"
@@ -12,6 +12,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/kton-protocol/kton-cockpit/cockpit"
 
 	"kton.dev/plankton/blobstore"
 	"kton.dev/plankton/core"
@@ -59,10 +61,10 @@ type ReproduceResult struct {
 }
 
 // Reproduce reproduces the query run in.Run and, when its result matches, signs it.
-func (c *Cockpit) Reproduce(ctx context.Context, in ReproduceRequest) (*ReproduceResult, error) {
-	cfg, err := config.Load(ctx, c.dir())
+func Reproduce(ctx context.Context, c *cockpit.Cockpit, in ReproduceRequest) (*ReproduceResult, error) {
+	cfg, err := c.Config(ctx)
 	if err != nil {
-		return nil, refuse("binding", "SPEC §5", "%v", err)
+		return nil, err
 	}
 	if in.Run == "" {
 		return nil, refuse("argument", "ADR-020", "reproduce needs the query run's id")

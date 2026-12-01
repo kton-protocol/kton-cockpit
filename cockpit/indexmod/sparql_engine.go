@@ -1,4 +1,4 @@
-package cockpit
+package indexmod
 
 import (
 	"context"
@@ -7,6 +7,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/kton-protocol/kton-cockpit/cockpit"
+
+	"github.com/kton-protocol/kton-cockpit/internal/binaries"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
 	"github.com/kton-protocol/kton-cockpit/internal/index"
 	"github.com/kton-protocol/kton-cockpit/internal/index/oxigraph"
@@ -15,7 +18,7 @@ import (
 // runSparql evaluates a free query where a vocabulary query is evaluated (query.go): on the index
 // daemon when index.kind is oxigraph, otherwise in a container for this query alone. Both read the
 // same dataset, so the rows do not depend on where it ran.
-func runSparql(ctx context.Context, cfg *config.Config, q, dataset string, timeout time.Duration) (*SparqlAnswer, error) {
+func runSparql(ctx context.Context, cfg *config.Config, q, dataset string, timeout time.Duration) (*answer, error) {
 	if cfg.Raw.Query.Image == "" && cfg.Raw.Index.URL == "" {
 		return nil, refuse("query.not-configured", "SPEC §9.9", "no SPARQL engine configured (query.image in cockpit.config.json)")
 	}
@@ -23,7 +26,7 @@ func runSparql(ctx context.Context, cfg *config.Config, q, dataset string, timeo
 	if err != nil {
 		return nil, refuse("query.refused", "SPEC §9.9", "%v", err)
 	}
-	keys, err := trustedKeys(cfg)
+	keys, err := binaries.TrustKeys(cfg, "")
 	if err != nil {
 		return nil, refuse("trust", "", "%v", err)
 	}
@@ -59,11 +62,11 @@ func runSparql(ctx context.Context, cfg *config.Config, q, dataset string, timeo
 		}
 		via += "; not the index: " + err.Error()
 	}
-	body, graphs, err := inContainer(ctx, cfg, keys, []byte(q), "json", dataset, timeout)
+	body, graphs, err := inContainer(ctx, cfg, keys, nil, nil, []byte(q), "json", dataset, timeout)
 	if err != nil {
 		// Both ways failed: say why the index was not used too, or only the second failure is seen
 		// (userinterface, 21.11.: a container error hid that the index could not be started).
-		var ref *Refusal
+		var ref *cockpit.Refusal
 		if strings.Contains(via, "not the index") && errors.As(err, &ref) {
 			ref.Reason += " (" + strings.TrimPrefix(via, "a container for this query; ") + ")"
 		}
@@ -78,6 +81,6 @@ func runSparql(ctx context.Context, cfg *config.Config, q, dataset string, timeo
 	return ans, nil
 }
 
-func answerOf(form string, r *oxigraph.Results, via string) *SparqlAnswer {
-	return &SparqlAnswer{Form: form, Vars: r.Vars, Rows: r.Rows, Boolean: r.Boolean, Via: via, terms: r.Terms}
+func answerOf(form string, r *oxigraph.Results, via string) *answer {
+	return &answer{SparqlAnswer: cockpit.SparqlAnswer{Form: form, Vars: r.Vars, Rows: r.Rows, Boolean: r.Boolean, Via: via}, terms: r.Terms}
 }
