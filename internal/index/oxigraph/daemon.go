@@ -304,6 +304,14 @@ func Up(ctx context.Context, cfg *config.Config) *Daemon {
 	return d
 }
 
+const (
+	// TestDaemonEnv, set in a test binary, makes the daemons it starts restart=no and labelled TestLabel, so a
+	// killed test run leaves none the engine keeps bringing back (kunden found three from 25.11. in a restart
+	// loop). Production never sets it.
+	TestDaemonEnv = "KTON_TEST_DAEMON"
+	TestLabel     = "kton.test=1"
+)
+
 func start(ctx context.Context, cfg *config.Config, dir, image string) (*Daemon, error) {
 	if image == "" {
 		return nil, fmt.Errorf("no Oxigraph image to start (query.image), and no index.url")
@@ -320,13 +328,18 @@ func start(ctx context.Context, cfg *config.Config, dir, image string) (*Daemon,
 	// Loopback only, no capabilities, as the user who owns the cache, with a memory ceiling so one
 	// unbounded query cannot take the machine down. The engine brings it back after a crash or a
 	// reboot (every lane's reads depend on it); stop removes it, so it stays stopped then.
-	args := []string{"run", "-d", "--name", name, "--restart", "unless-stopped",
-		"--publish", "127.0.0.1::7878",
+	restart, labels := "unless-stopped", []string(nil)
+	if os.Getenv(TestDaemonEnv) != "" { // a test's daemon: never brought back by the engine, and findable by its label
+		restart, labels = "no", []string{"--label", TestLabel}
+	}
+	args := []string{"run", "-d", "--name", name, "--restart", restart}
+	args = append(args, labels...)
+	args = append(args, "--publish", "127.0.0.1::7878",
 		"--user", fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid()),
 		"--cap-drop=ALL", "--security-opt=no-new-privileges",
 		"--memory", memory,
 		"--volume", store + ":/data",
-		image, "serve", "--location", "/data", "--bind", "0.0.0.0:7878"}
+		image, "serve", "--location", "/data", "--bind", "0.0.0.0:7878")
 	if out, err := exec.CommandContext(ctx, engine, args...).CombinedOutput(); err != nil {
 		return nil, fmt.Errorf("starting the index daemon: %v\n%s", err, bytes.TrimSpace(out))
 	}
