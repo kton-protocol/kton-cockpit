@@ -16,7 +16,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"os"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -73,11 +75,7 @@ func askListing(cfg *config.Config) []Question {
 	if err != nil {
 		return out
 	}
-	names := make([]string, 0, len(voc.Queries))
-	for n := range voc.Queries {
-		names = append(names, n)
-	}
-	sort.Strings(names)
+	names := slices.Sorted(maps.Keys(voc.Queries))
 	for _, n := range names {
 		params, about := queryParams(string(voc.Queries[n]))
 		out = append(out, Question{Name: n, Arg: "--name " + n, What: about, Package: voc.From["query:"+n].Name, Params: params})
@@ -489,11 +487,7 @@ func fieldsLine(obj any) string {
 		b, _ := json.Marshal(obj)
 		return graphicOnly(string(b))
 	}
-	keys := make([]string, 0, len(m))
-	for k := range m {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
+	keys := slices.Sorted(maps.Keys(m))
 	parts := make([]string, 0, len(keys))
 	for _, k := range keys {
 		v := fmt.Sprint(m[k])

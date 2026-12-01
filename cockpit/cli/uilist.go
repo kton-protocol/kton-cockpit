@@ -10,10 +10,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
+	"os"
+	"slices"
+
 	"github.com/gitmick/ktonpkg/scope"
 	"github.com/kton-protocol/kton-cockpit/cockpit"
-	"os"
-	"sort"
 
 	"github.com/kton-protocol/kton-cockpit/internal/config"
 	"github.com/kton-protocol/kton-cockpit/internal/packages"
@@ -205,11 +207,7 @@ func declared[T any](m map[string]T, key string, err error) []map[string]any {
 	if err != nil {
 		return nil
 	}
-	names := make([]string, 0, len(m))
-	for n := range m {
-		names = append(names, n)
-	}
-	sort.Strings(names)
+	names := slices.Sorted(maps.Keys(m))
 	out := []map[string]any{}
 	for _, n := range names {
 		b, _ := json.Marshal(m[n])

@@ -20,9 +20,11 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -372,12 +374,7 @@ func filesUnderDir(repoRoot, dir string) ([]string, error) {
 }
 
 func sortedKeys(m map[string]string) []string {
-	k := make([]string, 0, len(m))
-	for s := range m {
-		k = append(k, s)
-	}
-	sort.Strings(k)
-	return k
+	return slices.Sorted(maps.Keys(m))
 }
 
 func indent(s, p string) string {

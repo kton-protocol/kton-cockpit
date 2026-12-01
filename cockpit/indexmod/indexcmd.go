@@ -13,8 +13,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/url"
 	"os"
+	"slices"
 	"sort"
 	"time"
 
@@ -74,11 +76,7 @@ func indexRegistries(ctx context.Context, cfg *config.Config) (IndexRegistries, 
 			roots[by.Root] = true
 		}
 	}
-	names := make([]string, 0, len(roots))
-	for r := range roots {
-		names = append(names, r)
-	}
-	sort.Strings(names)
+	names := slices.Sorted(maps.Keys(roots))
 	for _, root := range names {
 		out.Roots = append(out.Roots, indexRoot(ctx, cfg, root))
 	}

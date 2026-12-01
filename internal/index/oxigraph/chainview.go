@@ -3,7 +3,9 @@ package oxigraph
 import (
 	"context"
 	"fmt"
+	"maps"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -293,11 +295,7 @@ func (d *Daemon) chainOf(ctx context.Context, regs, nektonDirs []string) (*chain
 // (ADR-022 D2). It is the index's own bookkeeping and in no query's dataset.
 func (ci *chainInfo) quads() []Quad {
 	var out []Quad
-	hexes := make([]string, 0, len(ci.links))
-	for h := range ci.links {
-		hexes = append(hexes, h)
-	}
-	sort.Strings(hexes)
+	hexes := slices.Sorted(maps.Keys(ci.links))
 	for _, h := range hexes {
 		n, l := oNS+h, ci.links[h]
 		if l[0] != "" {
@@ -313,11 +311,7 @@ func (ci *chainInfo) quads() []Quad {
 			out = append(out, triple(n, nkNS+"position", typed(strconv.Itoa(p), xsdInteger)))
 		}
 	}
-	scopes := make([]string, 0, len(ci.unresolved))
-	for s := range ci.unresolved {
-		scopes = append(scopes, s)
-	}
-	sort.Strings(scopes)
+	scopes := slices.Sorted(maps.Keys(ci.unresolved))
 	for _, s := range scopes {
 		out = append(out, triple(oNS+s, kNS+"unresolved", typed(strconv.Itoa(ci.unresolved[s]), xsdInteger)))
 	}

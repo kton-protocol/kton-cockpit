@@ -9,10 +9,12 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -166,13 +168,13 @@ func (d *Daemon) makeView(ctx context.Context, slot, key string, def []string, c
 		return err
 	}
 	var changed, removed []string
-	for _, g := range sortedKeys(upload) {
+	for _, g := range slices.Sorted(maps.Keys(upload)) {
 		if !incremental || oldHashes[g] != hashes[g] {
 			changed = append(changed, g)
 		}
 	}
 	if incremental {
-		for _, g := range sortedKeys(oldHashes) {
+		for _, g := range slices.Sorted(maps.Keys(oldHashes)) {
 			if _, still := upload[g]; !still {
 				removed = append(removed, g)
 			}
@@ -247,7 +249,7 @@ func (d *Daemon) makeView(ctx context.Context, slot, key string, def []string, c
 	}
 	u.WriteString("DROP SILENT GRAPH " + m + " ;\nINSERT DATA { GRAPH " + m + " { " + v + " <" + kNS + "key> " + strconv.Quote(key) +
 		" ; <" + kNS + "defHash> " + strconv.Quote(defHash) + " .\n")
-	for _, g := range sortedKeys(hashes) {
+	for _, g := range slices.Sorted(maps.Keys(hashes)) {
 		u.WriteString("<" + g + "> <" + kNS + "hash> " + strconv.Quote(hashes[g]) + " .\n")
 	}
 	u.WriteString(built.markTriples(slot))
@@ -374,15 +376,6 @@ func (d *Daemon) claimGraphs(ctx context.Context, slot string) ([]string, error)
 		out = append(out, row["g"])
 	}
 	return out, nil
-}
-
-func sortedKeys[V any](m map[string]V) []string {
-	out := make([]string, 0, len(m))
-	for k := range m {
-		out = append(out, k)
-	}
-	sort.Strings(out)
-	return out
 }
 
 // sweepStaging drops slot's staging graphs: what a build staged and never put in place.

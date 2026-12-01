@@ -4,11 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/kton-protocol/kton-cockpit/internal/recordhook"
+	"maps"
 	"os"
 	"slices"
 	"sort"
 	"strings"
+
+	"github.com/kton-protocol/kton-cockpit/internal/recordhook"
 
 	"kton.dev/plankton/core"
 
@@ -140,11 +142,7 @@ func prepareSay(ctx context.Context, cfg *config.Config, r *binaries.Runner, in 
 	// A value that starts as an id and is not a whole one is refused in every field, whatever its type: a
 	// string field would otherwise sign the short form as text, a decision about nothing ask can find
 	// (userinterface, dry run 1 finding 6b3b60e3).
-	fields := make([]string, 0, len(in.Fields))
-	for k := range in.Fields {
-		fields = append(fields, k)
-	}
-	sort.Strings(fields)
+	fields := slices.Sorted(maps.Keys(in.Fields))
 	for _, k := range fields {
 		if v := strings.TrimSpace(in.Fields[k]); isPartialID(v) {
 			return nil, Refuse("argument", "SPEC §8", "field %s = %q is not a whole id (sha256: and 64 hex digits)%s", k, v, fullIDHint(ctx, cfg, v))

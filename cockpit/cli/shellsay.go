@@ -15,8 +15,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -356,12 +358,7 @@ func reproducesFromRun(ctx context.Context, cfg *config.Config, ref string, in *
 }
 
 func sortedFieldNames(t templateInfo) []string {
-	names := make([]string, 0, len(t.Fields))
-	for n := range t.Fields {
-		names = append(names, n)
-	}
-	sort.Strings(names)
-	return names
+	return slices.Sorted(maps.Keys(t.Fields))
 }
 
 func orDefault(s, d string) string {

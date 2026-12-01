@@ -14,6 +14,7 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -1335,11 +1336,7 @@ var contentHashRe = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 // configures no such name. The second return is the configured names, so a refusal can say what
 // was available rather than only that the ask was wrong.
 func (c *Config) ScopeID(name string) (string, []string, bool) {
-	names := make([]string, 0, len(c.Raw.Claims.Scopes))
-	for n := range c.Raw.Claims.Scopes {
-		names = append(names, n)
-	}
-	sort.Strings(names)
+	names := slices.Sorted(maps.Keys(c.Raw.Claims.Scopes))
 	id, ok := c.Raw.Claims.Scopes[name]
 	return id, names, ok
 }
