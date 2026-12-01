@@ -141,6 +141,27 @@ test("design: source chips: once per part, the round's label, the scope where no
   assert.equal(perRun.blocks.runs, "mixed");
 });
 
+test("design: the active section is the one whose top is at or just above the sticky bar's bottom edge", async () => {
+  const { shownSection, stickyHeight } = await media("design/nav.js");
+  const ids = ["a", "b", "c"];
+  // sections' tops relative to the viewport for a scroll position, the sections starting at 0, 600 and 1200 on the page
+  const parts = (scroll: number) => ids.map((id, i) => ({ id, top: i * 600 - scroll, bottom: i * 600 - scroll + 600 }));
+  const wide = stickyHeight({ bar: 96, banner: 24, index: 0 }, false) + 8; // banner + nav
+  const narrow = stickyHeight({ bar: 96, banner: 24, index: 0 }, true) + 8; // banner only
+  assert.equal(wide, 104);
+  assert.equal(narrow, 32);
+  // a link click scrolls the section to the line (to the pixel, or a fraction over): that section is active, not the one before
+  assert.equal(shownSection(parts(600 - wide), { line: wide, viewH: 900 }), "b");
+  assert.equal(shownSection(parts(600 - wide - 0.4), { line: wide, viewH: 900 }), "b", "a fraction of a pixel under the line");
+  assert.equal(shownSection(parts(600 - wide + 0.6), { line: wide, viewH: 900 }), "b", "within a pixel above the line");
+  assert.equal(shownSection(parts(600 - wide - 3), { line: wide, viewH: 900 }), "a", "a few pixels short: still the section before");
+  // below 440 px the nav is not sticky: the line is the banner's, and the same scroll position names the section there
+  assert.equal(shownSection(parts(600 - narrow), { line: narrow, viewH: 900 }), "b");
+  assert.equal(shownSection(parts(600 - wide), { line: narrow, viewH: 900 }), "a", "measured against the narrow line, the section is not reached yet");
+  assert.equal(stickyHeight({ bar: 96, banner: 24, index: 20 }, true), 44, "the loading line sticks under the banner");
+  assert.equal(stickyHeight(undefined, true), 0);
+});
+
 test("design: the section nav highlights the section on screen, not the last link clicked", async () => {
   const { shownSection } = await media("design/nav.js");
   // the decision view's nav, scrolled so that Rule cases' head has passed the sticky bar (line 80); Evidence is above it
