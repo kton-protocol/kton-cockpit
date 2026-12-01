@@ -1,5 +1,6 @@
 // The VS Code layer's behaviour, without VS Code: the controller against a fake transport and host.
 // Test names start with the flow step of the shell flows (S1–S10) they stand for, where there is one.
+import { CachedRead } from "../src/startup-cache.js";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Workbench, DEFAULT_CONFIG, claimSubject } from "../src/ui/controller.js";
@@ -1662,4 +1663,86 @@ test("R4: the poll's answers changing between two polls (claims from outside) re
   h.confirmAnswer = true;
   await wb.signBatchAct(rankControl, [rankItem(1, "a")], "Rank 1");
   assert.equal(asked, 1, "the window's own signature does not refresh the views again");
+});
+
+test("startup: the first poll does not ask for the template list; the kept list is used at once and the background lane reads it again", async () => {
+  const kept = new Map<string, unknown>([["slot", { key: "v1\nr1", value: [{ name: "kept-one", fields: {} }] }]]);
+  const store = { get: (k: string) => kept.get(k), set: (k: string, v: unknown) => void kept.set(k, v) };
+  const t = new FakeTransport();
+  let asked = 0;
+  t.templates = async () => { asked++; return { ok: true, value: [] }; };
+  const bg = new FakeTransport();
+  let bgAsked = 0;
+  bg.templates = async () => { bgAsked++; return { ok: true, value: [{ name: "fresh-one", fields: {} }] }; };
+  bg.version = (async () => ({ ok: true, value: { text: "v1" } })) as unknown as FakeTransport["version"];
+  bg.indexRegistries = (async () => ({ ok: true, value: { kind: "registries", answering: true, registries: [{ id: "r1", records: 1 }], roots: [] } })) as unknown as FakeTransport["indexRegistries"];
+  const { wb } = await setup({ startup: { templates: new CachedRead<TemplateInfo[]>(store, "slot"), background: bg } }, t);
+  assert.equal(asked, 0, "the poll did not ask");
+  assert.deepEqual((wb as unknown as { templates: TemplateInfo[] }).templates.map((x) => x.name), ["kept-one"], "the kept list served the first poll");
+  for (let i = 0; i < 20 && bgAsked === 0; i++) await new Promise((r) => setImmediate(r));
+  await new Promise((r) => setImmediate(r));
+  assert.equal(bgAsked, 1, "read once, in the background");
+  assert.deepEqual((wb as unknown as { templates: TemplateInfo[] }).templates.map((x) => x.name), ["fresh-one"], "the read replaced the kept list");
+  assert.deepEqual((kept.get("slot") as { value: TemplateInfo[] }).value.map((x) => x.name), ["fresh-one"], "and the kept value");
+  await wb.refresh();
+  assert.equal(asked, 0, "later polls do not ask for it either");
+});
+
+/** the ids of Home's top-level nodes after a window with this architecture setting and probe has polled */
+async function homeNodes(mode: "auto" | "on" | "off" | undefined, probe?: () => Promise<boolean>): Promise<{ ids: string[]; probes: number }> {
+  let probes = 0;
+  const { h, wb } = await setup({ ...(mode ? { homeArchitecture: mode } : {}), ...(probe ? { architectureSupported: () => { probes++; return probe(); } } : {}) });
+  for (let i = 0; i < 10; i++) await new Promise((r) => setImmediate(r));
+  await wb.refresh();
+  return { ids: (h.trees["home"] ?? []).map((n) => n.id), probes };
+}
+
+test("home architecture: auto shows the entry when the cockpit answers index registries, probed once", async () => {
+  const r = await homeNodes("auto", async () => true);
+  assert.ok(r.ids.includes("architecture"));
+  assert.equal(r.probes, 1, "once, though the window polled twice");
+});
+
+test("home architecture: auto without support has no entry at all (not a disabled one), whether the probe says no or fails", async () => {
+  for (const probe of [async () => false, async () => { throw new Error("unknown command"); }]) {
+    const r = await homeNodes("auto", probe);
+    assert.ok(!r.ids.includes("architecture"));
+    assert.equal(r.probes, 1);
+  }
+});
+
+test("home architecture: on shows it without a probe, off never shows it, and a window without a probe (auto) shows it", async () => {
+  const on = await homeNodes("on", async () => false);
+  assert.ok(on.ids.includes("architecture"));
+  assert.equal(on.probes, 0);
+  const off = await homeNodes("off", async () => true);
+  assert.ok(!off.ids.includes("architecture"));
+  assert.equal(off.probes, 0);
+  assert.ok((await homeNodes(undefined)).ids.includes("architecture"));
+});
+
+test("startup: a signature waits for the start's background doctor read; a window built again meanwhile signs nothing ('Not signed', nothing said)", async () => {
+  const store = new Map<string, unknown>();
+  const kept = { get: (k: string) => store.get(k), set: (k: string, v: unknown) => void store.set(k, v) };
+  const t = new FakeTransport();
+  t.templateList = [...TEMPLATES, RANK_TPL];
+  let release!: () => void;
+  const doctor = new Promise<void>((r) => (release = r));
+  let rebuilt = false;
+  let says = 0;
+  const say = t.say.bind(t);
+  t.say = async (r) => { says++; return say(r); };
+  const { h, wb } = await setup({ startup: { templates: new CachedRead<TemplateInfo[]>(kept, "slot"), background: t, key: async () => "k", doctorSettled: () => doctor, superseded: () => rebuilt } }, t);
+  h.confirmAnswer = true;
+  let done = false;
+  const out = wb.signBatchAct(rankControl, [rankItem(1, "a")], "Rank 1").then((o) => { done = true; return o; });
+  for (let i = 0; i < 10; i++) await new Promise((r) => setImmediate(r));
+  assert.equal(done, false, "the signature waits for the doctor read");
+  assert.equal(says, 0);
+  rebuilt = true;
+  release();
+  const o = await out;
+  assert.equal(o.result, "failed");
+  assert.equal(says, 0, "nothing said by the superseded window");
+  assert.match(h.errors.at(-1) ?? "", /^Not signed: the window read its keys again/);
 });

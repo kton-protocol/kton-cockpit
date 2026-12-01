@@ -63,11 +63,15 @@ const short = (id: string): string => id.replace(/^sha256:/, "").slice(0, 8);
 export const plainName = (name: string): string => name.replace(/ \([a-z-]+\)$/, "");
 export const nameOf = (names: Readonly<Record<string, string>>, keyId: string): string => (names[keyId] !== undefined ? plainName(names[keyId] as string) : /^[0-9a-f]{9,}$/.test(keyId) ? short(keyId) : keyId);
 
-/** The chain state (SPEC §9.6): the answer in one line (whole or not, claims, heads), the rest (who wrote, what it cannot see) for a disclosure. */
+/**
+ * The chain state (SPEC §9.6): the answer in one line (whole or not, claims, heads), the rest (who wrote, what it cannot see) for a disclosure.
+ * `chainLength` counts the claims under the seed, not the seed (zero is a scope with its seed only), and the claim list hides the seed: a
+ * whole chain says its claims and the seed apart. A chain that is not whole may lack the seed, so it only says the claims.
+ */
 export function chainNotice(seal: ScopeSeal, names: Readonly<Record<string, string>>): { readonly text: string; readonly more: string } {
   const heads = seal.heads > 1 ? `${seal.heads} heads (a branch: no head seals the whole)` : plural(seal.heads, "head");
   const text = seal.complete
-    ? `Chain complete to the seed: ${plural(seal.chainLength, "claim")}, ${heads}, no gap.`
+    ? `Chain complete: ${seal.chainLength === 0 ? "the seed alone" : `${plural(seal.chainLength, "claim")} and the seed`}, ${heads}, no gap.`
     : `Chain not whole${seal.gaps ? `, ${plural(seal.gaps, "gap")}` : ""}${seal.reason ? ` (${seal.reason})` : ""}: ${plural(seal.chainLength, "claim")}, ${heads}.`;
   const who = seal.writers.length ? `Written by ${seal.writers.map((w) => `${nameOf(names, w.keyid)}${w.tier ? ` (${w.tier})` : ""} ×${w.claims}`).join(", ")}.` : "";
   return { text, more: [who, seal.limit].filter(Boolean).join(" ") };

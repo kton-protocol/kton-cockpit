@@ -1722,6 +1722,26 @@ if (selected("A")) {
     }
   });
 
+  await step("A", 1.2, "with the sidebar open at 400 px (an editor pane of about 180 px), the head and each tab fit without scrolling sideways", async () => {
+    const size = page.viewportSize();
+    try {
+      // the sidebar stays as it is (open): nothing is closed or joined here, unlike fitAt's 400 px pass
+      await page.setViewportSize({ width: 400, height: 900 });
+      await page.waitForTimeout(800);
+      const f = await archFrame();
+      for (const id of ["head", "compositions", "templates", "installed", "data"]) {
+        if (id !== "head") await tab(f, id);
+        else await f.locator('[role="tab"]').first().scrollIntoViewIfNeeded().catch(() => {});
+        await page.waitForTimeout(500);
+        const r = await sideways();
+        check(r.checked > 0 && r.wide.length === 0, `${id}: nothing scrolls sideways with the sidebar open at 400 px`, 0, r.checked ? r.wide : "no block found");
+      }
+    } finally {
+      await page.setViewportSize(size);
+      await page.waitForTimeout(500);
+    }
+  });
+
   await step("A", 1.5, "the head counts this window's own registry, and Templates agrees with what Packages lists", async () => {
     const f = await archFrame();
     const lede = ((await f.locator(".wb-lede").first().textContent()) ?? "").trim();

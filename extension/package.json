@@ -154,6 +154,17 @@
           ],
           "description": "When the guard rules' finding queries run. Each run asks the cockpit one query per rule, one after another, and stops at the first timeout; it never starts while a view's queries are waiting."
         },
+        "kton.home.architecture": {
+          "type": "string",
+          "enum": ["auto", "on", "off"],
+          "default": "auto",
+          "enumDescriptions": [
+            "Home lists the architecture view only when this cockpit answers `index registries --json`, which only that view uses. An older cockpit does not know it: the entry is then not there.",
+            "Home always lists the architecture view.",
+            "Home never lists the architecture view (the command stays in the palette)."
+          ],
+          "description": "Whether the Home view lists the architecture entry. With auto, the cockpit is asked once, in the background after the first view, whether it can answer what the view reads."
+        },
         "kton.poll.seconds": {
           "type": "number",
           "default": 30,

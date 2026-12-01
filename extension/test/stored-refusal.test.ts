@@ -158,3 +158,23 @@ test("transport: the fields are parsed into the refusal; v0.5.16 is where a cock
   assert.equal(cockpitReportsStored("cockpit (devel)\n  kton-rdf             v1.2.3\n"), false);
   assert.equal(cockpitReportsStored("cockpit v0.5.16\n  kton-rdf             v0.1.0\n"), true);
 });
+
+test("the cockpit's own feature list (version --json 'features') decides when present: a devel build that sends it reads the stored fields and has the batch", async () => {
+  const { cockpitFeatures } = await import("../src/transport/port.js");
+  const { cockpitHasBatch } = await import("../src/transport/cli.js");
+  const devel = (features?: unknown) => JSON.stringify({ cockpit: "(devel)", kernels: [{ path: "kton.dev/kton", version: "v0.9.9" }], ...(features !== undefined ? { features } : {}) });
+  assert.deepEqual(cockpitFeatures(devel(["say.batch", "say.stored-fields"])), ["say.batch", "say.stored-fields"]);
+  assert.equal(cockpitReportsStored(devel(["say.batch", "say.stored-fields"])), true);
+  assert.equal(cockpitHasBatch(devel(["say.batch", "say.stored-fields"])), true);
+  // a list that is present is the whole answer, even for a release number that would say otherwise
+  assert.equal(cockpitReportsStored(JSON.stringify({ cockpit: "v0.6.0", features: ["say.batch"] })), false);
+  assert.equal(cockpitHasBatch(JSON.stringify({ cockpit: "v0.6.0", features: [] })), false);
+  // no list: the release decides as before (a devel build: no stored fields, batch assumed)
+  assert.equal(cockpitFeatures(devel()), undefined);
+  assert.equal(cockpitReportsStored(devel()), false);
+  assert.equal(cockpitHasBatch(devel()), true);
+  assert.equal(cockpitFeatures("cockpit v0.5.16"), undefined);
+  assert.equal(cockpitReportsStored("cockpit v0.5.16"), true);
+  // a malformed list is no list of features: non-strings are dropped
+  assert.equal(cockpitReportsStored(devel([1, null, "say.stored-fields"])), true);
+});
