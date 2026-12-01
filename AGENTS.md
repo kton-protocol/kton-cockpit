@@ -14,8 +14,10 @@ kernels: it imports plankton AND nekton and reimplements nothing" — and the de
 is the same. Nothing spawns a kernel process any more — a participant repo needs no kernel binaries
 at all, and one binary is the whole install.
 
-The core imports no backend and no executor. A binary imports `cockpit/defaults` to get the reference modules; an
-embedder registers the ones it wants (see [PRINCIPLES.md](PRINCIPLES.md), principle 1).
+The core imports no backend, no executor and no kton packages. A binary imports `cockpit/defaults` to get the
+reference modules (the git and local backends, the container executor, and `cockpit/packagesmod`, which brings
+the templates of installed packages through `internal/vocab`'s `TemplateProvider`); an embedder registers the
+ones it wants (see [PRINCIPLES.md](PRINCIPLES.md), principles 1 and 4).
 
 Two decisions with consequences beyond their clause are written up in
 [`docs/decisions/`](docs/decisions/): running a command in a pinned container (ADR-003) and running

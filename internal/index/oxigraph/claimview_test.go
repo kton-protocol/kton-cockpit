@@ -1,7 +1,7 @@
 package oxigraph
 
 import (
-	"github.com/kton-protocol/kton-cockpit/internal/packages"
+	"github.com/kton-protocol/kton-cockpit/internal/vocab"
 	"math/rand"
 	"strings"
 	"testing"
@@ -348,7 +348,7 @@ func TestClaimView_APackagesFieldsResolveThroughItsOwnAliasesOnly(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	vc := ViewConfig{Templates: set, Aliases: map[string]packages.Aliases{
+	vc := ViewConfig{Templates: set, Aliases: map[string]vocab.Aliases{
 		"one": {Prefixes: map[string]string{"q": "https://ex.org/one/"}, Terms: map[string]string{"outcome": "q:outcome", "role": "q:role", "level": "q:level"}},
 		"two": {Terms: map[string]string{"outcome": "https://ex.org/two/outcome"}},
 	}}
@@ -395,7 +395,7 @@ func TestClaimView_APackagesFieldsResolveThroughItsOwnAliasesOnly(t *testing.T) 
 		t.Errorf("a field two levels down is not under the package's term: %v", got)
 	}
 	other := vc
-	other.Aliases = map[string]packages.Aliases{"one": vc.Aliases["two"], "two": vc.Aliases["one"]}
+	other.Aliases = map[string]vocab.Aliases{"one": vc.Aliases["two"], "two": vc.Aliases["one"]}
 	if vc.Fingerprint() == other.Fingerprint() {
 		t.Error("the fingerprint does not change when a package's aliases do")
 	}
@@ -468,7 +468,7 @@ func TestViewConfig_FingerprintCoversTheAliasTables(t *testing.T) {
 			t.Fatal(err)
 		}
 		return ViewConfig{Templates: set, AliasFile: file,
-			Aliases: map[string]packages.Aliases{"reviewed": {Prefixes: map[string]string{"p": pkg}}}}
+			Aliases: map[string]vocab.Aliases{"reviewed": {Prefixes: map[string]string{"p": pkg}}}}
 	}
 	base := build("https://ex.org/q/", "q:x", "https://ex.org/p/")
 	for i := 0; i < 20; i++ { // map order must not matter

@@ -701,7 +701,16 @@ MUST NOT be in use otherwise. A module the configuration names but the binary do
 refused by name. A name that a module and an admitted package both bring MUST be refused, as two
 packages bringing it are.
 
-> **Checked by:** `TestSay_ModuleWordsAreAdmittedByName`, `TestWords_ByKindAndName`.
+The templates of installed packages (and of linked modules) come to the core from the packages module,
+when the binary links it (`cockpit/defaults` does, `cockpit/packagesmod` is the module); the core itself
+reads only the repository's own templates (`PRINCIPLES.md`, principles 1 and 4). A configuration that
+admits packages or modules (`claims.allowedPackages`, `claims.allowedModules`) in a binary that links no
+such module MUST be refused as `module.absent`, naming the module and how a binary gets it; a
+configuration that admits none needs no module.
+
+> **Checked by:** `TestSay_ModuleWordsAreAdmittedByName`, `TestWords_ByKindAndName`,
+> `TestTemplates_AdmittedPackagesWithNoProviderIsModuleAbsent`, `TestRefuse_AMissingModuleIsModuleAbsent`,
+> `TestTemplates_NothingAdmittedNeedsNoProvider`.
 
 A template MUST name its predicate by full IRI, never by a CURIE. An alias file resolves a prefix
 before the claim is built, so the signed record carries the full IRI either way — which means two
@@ -1410,6 +1419,11 @@ only the union of the registries settles (its seed in one federation source, the
 
 > **Checked by:** `TestOxigraph_ClaimWhoseChainIsHeldElsewhere`, `TestOxigraph_AFullyResolvedChainBuildsAsBefore`,
 > `TestOxigraph_AClaimThatSettlesLaterIsRecordedAsResolved` (`-tags docker`).
+
+An admitted package's templates reach the template set through the packages module (§8.1): the core
+merges what the module offers after the repository's own templates, by the rules below, and the merged set,
+its origins and its template hashes are the same as when the core read the packages itself
+(`TestTemplateSet_MatchesWhatTheCoreOfferedBeforeTheProvider`, `TestTemplates_TheCoreMergesWhatTheProviderOffers`).
 
 A template's aliases are the repository's alias file (`aliases.json`) for the repository's own
 templates. An admitted package's own alias file (its prefixes and terms) resolves that package's

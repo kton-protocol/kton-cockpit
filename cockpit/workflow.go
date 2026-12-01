@@ -133,7 +133,7 @@ func (c *Cockpit) WorkflowExtract(ctx context.Context, in WorkflowExtractRequest
 		if !ok {
 			return nil, fmt.Errorf("no file with this hash among the selected records")
 		}
-		return os.ReadFile(filepath.Join(cfg.RepoRoot, filepath.FromSlash(p)))
+		return readRecorded(cfg.RepoRoot, p, hash)
 	}
 	tmp, err := os.MkdirTemp("", "workflow-extract-")
 	if err != nil {
@@ -178,7 +178,7 @@ func (c *Cockpit) WorkflowExtract(ctx context.Context, in WorkflowExtractRequest
 		f, _ := reg.Foton(id)
 		bytesOf := map[string][]byte{}
 		for _, o := range f.Outputs {
-			body, err := os.ReadFile(filepath.Join(cfg.RepoRoot, filepath.FromSlash(o.Path)))
+			body, err := readRecorded(cfg.RepoRoot, o.Path, o.Hash)
 			if err != nil {
 				return nil, refuse("io", "", "the output %s of step %s: %v", o.Path, st.ID, err)
 			}

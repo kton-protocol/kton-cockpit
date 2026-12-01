@@ -133,10 +133,10 @@ test("the composition page: a host-owned CSP with no 'unsafe-inline' and connect
   assert.match(html, /<script type="module" nonce="N0nce" src="https:\/\/webview\.example\/frame\.js">/);
 });
 
-test("vendored kton-web: every file matches its pin (PIN.json, commit 57d2482), the licences included", async () => {
+test("vendored kton-web: every file matches its pin (PIN.json, commit bdbb0fb), the licences included", async () => {
   const mod = (await import(pathToFileURL(join(process.cwd(), "scripts", "vendor-kton-web.mjs")).href)) as { check: () => string[]; COMMIT: string };
   assert.deepEqual(mod.check(), []);
-  assert.equal(mod.COMMIT, "57d2482");
+  assert.equal(mod.COMMIT, "bdbb0fb");
 });
 
 // ---- graph@1: the graph viewer as a leaf (its own frame) in a record-view slot
@@ -337,4 +337,17 @@ test("a uri term of the plan arrives in the cockpit's bindTerms as {type: iri}",
   const h = new CompositionHost(plan, l, backend, { post: () => undefined, log: () => undefined });
   await h.onMessage({ type: "kton:request", id: `${key}#i.1`, cap: "query@1", args: { use: key }, vars: {} });
   assert.deepEqual((calls[0]?.[1] as { terms: unknown }).terms, { S: { type: "iri", value: "https://kton.dev/o/ab" } });
+});
+
+test("fails closed: a query use without ask (an older mirror) that names waiting vars is held back, the cockpit sees nothing", async () => {
+  const par = await varPlan(true);
+  const u = (par.plan.uses as unknown as Record<string, unknown>[])[0] as Record<string, unknown>;
+  delete u["ask"];
+  u["waiting"] = ["pick"];
+  const { backend, calls } = backendLog();
+  const posted: unknown[] = [];
+  const h = new CompositionHost(par.plan, par.l, backend, { post: (m) => posted.push(m), log: () => undefined });
+  await h.onMessage({ type: "kton:request", id: `${par.key}#c.1`, cap: "query@1", args: { use: par.key }, vars: {} });
+  assert.match(JSON.stringify(posted.at(-1)), /waits for pick/);
+  assert.equal(calls.length, 0);
 });

@@ -1,13 +1,13 @@
 // The workbench controller (PR 1: Home, Inbox and thread, Decision, Lanes, the sign dialog; C1).
 // It wires the core (transport, identity, sign, intents, poll) to a UiHost. No VS Code here.
 
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import type { TemplateInfo, Transport } from "../transport/port.js";
 import { TransportError, TransportNotSent } from "../transport/port.js";
 import type { WindowIdentity, ShownSigner } from "../identity.js";
 import { hasKey, showSigner, signerKeyId, statusText, statusTooltip, unverifiedWhy } from "../identity.js";
 import type { ControlInfo, SignPlan } from "../sign.js";
-import { DialogConsent, meaningField, plan, planBatch, sign, signBatch, templateFor, FOOTER } from "../sign.js";
+import { DialogConsent, meaningField, plan, planBatch, sign, signBatch, storeState, templateFor, unknownSigned, FOOTER } from "../sign.js";
 import type { UiEntry, SlotContext } from "../intents.js";
 import { checkIntent } from "../intents.js";
 import { DEFAULT_IDLE, realClock, Scheduler, type IdlePolicy, type PollState } from "../poll.js";
@@ -111,6 +111,8 @@ const DECISION_ENTRY: UiEntry = { package: "workbench", name: "decision", slot: 
 const THREAD_ENTRY: UiEntry = { package: "workbench", name: "thread", slot: "thread", control: "answer", intents: ["sign"] };
 
 /** What a refusal before say asks of the person: nothing was signed, the changed thing must be seen again. */
+/** one signature at a time: the second dialog is refused with this */
+const ANOTHER_SIGNATURE = "another signature is in progress; sign this one again when it is done.";
 const AGAIN = ". Nothing was signed: open it again and sign again";
 
 export const CMD = {
@@ -392,6 +394,8 @@ export class Workbench {
    */
   private ownWrite = false;
   /** The poll right after this window's own signature: its answers change, and that is no claim from outside. */
+  /** a signature after its dialog is being made: the one slot, so outcomes cannot cross */
+  private signBusy = false;
   private async pollAfterOwnWrite(): Promise<void> {
     this.ownWrite = true;
     try {
@@ -780,10 +784,12 @@ export class Workbench {
       return "failed";
     }
     let consent: DialogConsent | undefined;
+    let dialogId = "";
     const viaDialog = p.value.keyRole === "person" || p.value.needsDialog;
     if (viaDialog) {
       const who = await this.signer(p.value.keyRole);
-      const yes = await this.host.signDialog(title, signDialogDetail(p.value, who), `${this.identity.hintName} (${this.identity.person.keyName})`, { plan: p.value, signer: who });
+      dialogId = randomUUID();
+      const yes = await this.host.signDialog(dialogId, title, signDialogDetail(p.value, who), `${this.identity.hintName} (${this.identity.person.keyName})`, { plan: p.value, signer: who });
       if (!yes) {
         this.host.log(`not signed: the dialog was closed (${p.value.template} about ${p.value.subject})`);
         this.host.info("Not signed.");
@@ -792,10 +798,16 @@ export class Workbench {
       consent = DialogConsent.fromDialog(p.value);
     }
     const fail = (text: string): SignResult => {
-      if (viaDialog) this.host.signOutcome(false, text);
+      if (viaDialog) this.host.signOutcome(dialogId, false, text);
       this.host.error(text);
       return "failed";
     };
+    // one signature at a time: a second one is refused (its dialog says so), never mixed with the first
+    if (viaDialog) {
+      if (this.signBusy) return fail(`Not signed: ${ANOTHER_SIGNATURE}`);
+      this.signBusy = true;
+    }
+    try {
     // what the person saw is what say signs: the expectations (template hash, revision, predicate) go with the say
     // request, and say refuses template.changed when the template it would sign with is another (SPEC §8.5)
     for (let attempt = 1; ; attempt++) {
@@ -810,18 +822,30 @@ export class Workbench {
             continue;
           }
           if (out.refusal.code === "template.changed") return fail(`Not signed: the template changed since the dialog showed it (${out.refusal.reason})${AGAIN}.`);
+          // only a refusal known to come before storing says "Not signed"; the others may have stored and committed it
+          if (storeState(out.refusal).kind !== "clean") return fail(`${unknownSigned(out.refusal.reason)}.`);
           return fail(`Not signed: the cockpit refused: ${out.refusal.reason}`);
+        }
+        if (out.value.afterStore) {
+          // the cockpit refused after it stored the claim: it is signed, never retried, never said again
+          const a = out.value.afterStore;
+          const text = `Signed ${out.value.id}, stored although the cockpit then refused (${a.code}: ${a.reason})${a.waiting ? "; it is waiting for what it chains onto" : ""}; do not sign it again`;
+          if (viaDialog) this.host.signOutcome(dialogId, true, text);
+          this.host.info(text);
+          this.host.log(`signed, stored, refused after (${a.code}): ${out.value.id}`);
+          onSigned?.({ id: out.value.id, fields: p.value.fields });
+          break;
         }
         if (out.value.pending) {
           // Signed and stored, not yet committed: the next write commits it. Never sign it again.
           const text = `Signed ${out.value.id}, not yet committed (${out.value.pending.reason || out.value.pending.code}); the next write commits it`;
-          if (viaDialog) this.host.signOutcome(true, text);
+          if (viaDialog) this.host.signOutcome(dialogId, true, text);
           this.host.info(text);
           this.host.log(`signed, pending ${out.value.pending.code}: ${out.value.id}`);
           onSigned?.({ id: out.value.id, fields: p.value.fields });
           break;
         }
-        if (viaDialog) this.host.signOutcome(true, `Signed ${out.value.id}`);
+        if (viaDialog) this.host.signOutcome(dialogId, true, `Signed ${out.value.id}`);
         this.host.info(`Signed ${out.value.id}`);
         onSigned?.({ id: out.value.id, fields: p.value.fields });
         break;
@@ -832,6 +856,10 @@ export class Workbench {
         if (e instanceof TransportNotSent) return fail(`Not signed: ${describe(e)}`);
         return fail(`Unknown whether signed: ${describe(e)}. Check the registry before signing again.`);
       }
+    }
+    } finally {
+      // released when the say is over: the poll after it (which can take long) must not hold the next signature
+      if (viaDialog) this.signBusy = false;
     }
     await this.pollAfterOwnWrite();
     return "signed";
@@ -926,12 +954,23 @@ export class Workbench {
     const b = planBatch(plans);
     if (!b.ok) return none(b.refusal.reason);
     const who = await this.signer("person");
-    const yes = await this.host.signDialog(title, signBatchDetail(plans, who), `${this.identity.hintName} (${this.identity.person.keyName})`, { batch: plans, signer: who });
+    const dialogId = randomUUID();
+    const yes = await this.host.signDialog(dialogId, title, signBatchDetail(plans, who), `${this.identity.hintName} (${this.identity.person.keyName})`, { batch: plans, signer: who });
     if (!yes) {
       this.host.log(`not signed: the dialog was closed (${plans.length} claims of ${control.package}/${control.name})`);
       this.host.info("Not signed.");
       return { result: "cancelled", signed: [] };
     }
+    if (this.signBusy) {
+      const text = `Not signed: ${ANOTHER_SIGNATURE}`;
+      this.host.signOutcome(dialogId, false, text);
+      this.host.error(text);
+      return { result: "failed", signed: [], why: text };
+    }
+    this.signBusy = true;
+    let signed: { index: number; id: string; fields: Readonly<Record<string, string>> }[] = [];
+    let outcome: BatchOutcome;
+    try {
     const consent = DialogConsent.fromBatchDialog(b.value);
     const attempts = this.cfg.lockRetry.attempts;
     let r;
@@ -942,35 +981,41 @@ export class Workbench {
       } });
     } catch (e) {
       const text = `Unknown whether signed: ${describe(e)}. Check the registry before signing again.`;
-      this.host.signOutcome(false, text);
+      this.host.signOutcome(dialogId, false, text);
       this.host.error(text);
       return { result: "failed", signed: [], why: text };
     }
     if (!r.ok) {
       const text = `Not signed: ${r.refusal.reason}`;
-      this.host.signOutcome(false, text);
+      this.host.signOutcome(dialogId, false, text);
       this.host.error(text);
       return { result: "failed", signed: [], why: text };
     }
-    const signed = r.value.signed.map((s) => ({ index: s.index, id: s.id, fields: plans[s.index]?.fields ?? {} }));
+    signed = r.value.signed.map((s) => ({ index: s.index, id: s.id, fields: plans[s.index]?.fields ?? {} }));
     for (const s of signed) into?.signedEach?.(s.index, { id: s.id, fields: s.fields });
     const ids = signed.map((s) => s.id.slice(0, 15)).join(", ");
-    let outcome: BatchOutcome;
     if (r.value.stopped) {
       const st = r.value.stopped;
       const after = plans.length - st.index - 1;
-      const text = st.whole
+      const kept = (n: number, what: string) => (n ? `, ${n} ${what}` : "");
+      const text = st.afterStore
+        ? `Signed ${signed.length} of ${plans.length} (${ids}${kept(r.value.signed.filter((x) => x.waiting).length, "waiting")}${kept(r.value.signed.filter((x) => x.hanging).length, "hanging on a refused claim")}), stored: do not say them again. Claim ${st.index + 1} of ${plans.length} (${plans[st.index]?.subject ?? "?"}): ${st.reason}`
+        : st.whole
         ? st.unknown ? `Unknown whether signed: the ${plans.length} claims were said in one write (${st.reason}). Check the registry before signing again.` : `Not signed: none of the ${plans.length} claims: ${st.reason}`
-        : `${signed.length ? `Signed ${signed.length} of ${plans.length} (${ids}). ` : "Not signed: "}Claim ${st.index + 1} of ${plans.length} (${plans[st.index]?.subject ?? "?"}) ${st.unknown ? `may or may not be signed (${st.reason}); check the registry before signing again` : `was refused: ${st.reason}`}; the ${after} after it ${after === 1 ? "was" : "were"} not tried.`;
-      this.host.signOutcome(false, text);
+        : `${signed.length ? `Signed ${signed.length} of ${plans.length} (${ids}). ` : st.unknown ? "" : "Not signed: "}Claim ${st.index + 1} of ${plans.length} (${plans[st.index]?.subject ?? "?"}) ${st.unknown ? `may or may not be signed (${st.reason}); check the registry before signing again` : `was refused: ${st.reason}`}; the ${after} after it ${after === 1 ? "was" : "were"} not tried.`;
+      this.host.signOutcome(dialogId, false, text);
       this.host.error(text);
       outcome = { result: "failed", signed, why: text };
     } else {
       const pending = r.value.signed.filter((s) => s.pending).length;
-      const text = `Signed ${signed.length} claims${pending ? `, ${pending} not yet committed (the next write commits them)` : ""}: ${ids}`;
-      this.host.signOutcome(true, text);
+      const waiting = r.value.signed.filter((s) => s.waiting).length;
+      const text = `Signed ${signed.length} claims${pending ? `, ${pending} not yet committed (the next write commits them)` : ""}${waiting ? `, ${waiting} waiting for what they chain onto` : ""}: ${ids}${r.value.afterStore ? `; stored although the cockpit then refused (${r.value.afterStore.code}: ${r.value.afterStore.reason}), do not say them again` : ""}`;
+      this.host.signOutcome(dialogId, true, text);
       this.host.info(text);
       outcome = { result: "signed", signed };
+    }
+    } finally {
+      this.signBusy = false;
     }
     if (signed.length) await this.pollAfterOwnWrite();
     return outcome;
