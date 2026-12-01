@@ -32,15 +32,7 @@ import (
 
 	"github.com/kton-protocol/kton-cockpit/internal/binaries"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
-)
-
-// Kind selects which substrate holds the record, which decides both the pubkey to anchor under and
-// the registry the resulting evidence is attached to.
-type Kind int
-
-const (
-	Foton Kind = iota
-	Claim
+	"github.com/kton-protocol/kton-cockpit/internal/recordhook"
 )
 
 // Entry is what Rekor answered, as far as this cockpit reports it. The full entry is stored beside
@@ -78,7 +70,7 @@ func Use(s Submitter) (restore func()) {
 // record, which the kernel keeps as opaque bytes and never evaluates, exactly as it stores a DSSE
 // signature without checking it on ingest. Verification is this cockpit's business, and it already
 // happened: every check below refuses rather than reports.
-func Record(ctx context.Context, cfg *config.Config, recordID string, kind Kind) (*Entry, error) {
+func Record(ctx context.Context, cfg *config.Config, recordID string, kind recordhook.Kind) (*Entry, error) {
 	r := binaries.New(cfg)
 	raw, err := r.EnvelopeFor(ctx, recordID)
 	if err != nil {
@@ -92,7 +84,7 @@ func Record(ctx context.Context, cfg *config.Config, recordID string, kind Kind)
 	// The signing key's own public half: the anchor is submitted under the identity that signed the
 	// record, so Rekor's entry binds to that verifier and not to some other key this repo holds.
 	keyPath := cfg.PlanktonKey + ".pub"
-	if kind == Claim {
+	if kind == recordhook.Claim {
 		keyPath = cfg.NektonKey + ".pub"
 	}
 	hexKey, err := os.ReadFile(trimKeySuffix(keyPath))
@@ -130,7 +122,7 @@ func Record(ctx context.Context, cfg *config.Config, recordID string, kind Kind)
 		return nil, err
 	}
 	attach := r.AttachFoton
-	if kind == Claim {
+	if kind == recordhook.Claim {
 		attach = r.AttachClaim
 	}
 	if err := attach(ctx, recordID, "rekor-entry", "application/json", entryPath); err != nil {
@@ -208,4 +200,17 @@ func trustedRekorPub(cfg *config.Config) (*ecdsa.PublicKey, error) {
 func trimKeySuffix(p string) string {
 	return filepath.Join(filepath.Dir(p),
 		strings.TrimSuffix(filepath.Base(p), ".key.pub")+".pub")
+}
+
+// Hook is the record hook of the anchor module: it anchors a written record where the configuration asks.
+func Hook(ctx context.Context, cfg *config.Config, _ *binaries.Runner, id string, kind recordhook.Kind) (*recordhook.Result, error) {
+	if !cfg.Raw.Anchor.Enabled {
+		return nil, nil
+	}
+	e, err := Record(ctx, cfg, id, kind)
+	if err != nil {
+		noun := map[recordhook.Kind]string{recordhook.Foton: "foton", recordhook.Claim: "claim"}[kind]
+		return nil, &recordhook.Failure{Code: "anchor", Err: fmt.Errorf("the %s was registered but anchoring it failed: %w", noun, err)}
+	}
+	return &recordhook.Result{RekorLogIndex: e.LogIndex, RekorUUID: e.UUID}, nil
 }

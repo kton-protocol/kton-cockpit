@@ -7,6 +7,7 @@ import (
 	"crypto/x509/pkix"
 	"encoding/base64"
 	"encoding/pem"
+	"github.com/kton-protocol/kton-cockpit/internal/recordhook"
 	"math/big"
 	"strings"
 	"testing"
@@ -66,8 +67,8 @@ func TestEvaluate_CertificateBoundToSigningKeyAndChainingToAConfiguredRoot(t *te
 	roots.AddCert(caCert)
 
 	got := evaluate(stored("x509-cert", leafDER), signerPub, roots)
-	if got.Verdict != Verified {
-		t.Fatalf("want %q, got %q (%s)", Verified, got.Verdict, got.Detail)
+	if got.Verdict != recordhook.Verified {
+		t.Fatalf("want %q, got %q (%s)", recordhook.Verified, got.Verdict, got.Detail)
 	}
 	if got.CheckedBy == "" {
 		t.Error("a verified verdict must name what produced it; checkedBy is empty")
@@ -92,13 +93,13 @@ func TestEvaluate_CertificateForAnotherKeyIsFailed(t *testing.T) {
 	roots.AddCert(caCert)
 
 	got := evaluate(stored("x509-cert", leafDER), signerPub, roots)
-	if got.Verdict != Failed {
-		t.Fatalf("a certificate for a different key must be %q, got %q (%s)", Failed, got.Verdict, got.Detail)
+	if got.Verdict != recordhook.Failed {
+		t.Fatalf("a certificate for a different key must be %q, got %q (%s)", recordhook.Failed, got.Verdict, got.Detail)
 	}
 	// The reason separates this from damaged bytes: this one is a file wired to the wrong record and
 	// is fixed by editing the config, not by investigating an attack.
-	if got.Reason != NotBound {
-		t.Errorf("want reason %q, got %q — a caller cannot tell a misconfiguration from bitrot", NotBound, got.Reason)
+	if got.Reason != recordhook.NotBound {
+		t.Errorf("want reason %q, got %q — a caller cannot tell a misconfiguration from bitrot", recordhook.NotBound, got.Reason)
 	}
 }
 
@@ -115,11 +116,11 @@ func TestEvaluate_ExpiredCertificateIsFailed(t *testing.T) {
 	roots.AddCert(caCert)
 
 	got := evaluate(stored("x509-cert", leafDER), signerPub, roots)
-	if got.Verdict != Failed {
-		t.Fatalf("an expired certificate must be %q, got %q (%s)", Failed, got.Verdict, got.Detail)
+	if got.Verdict != recordhook.Failed {
+		t.Fatalf("an expired certificate must be %q, got %q (%s)", recordhook.Failed, got.Verdict, got.Detail)
 	}
-	if got.Reason != Chain {
-		t.Errorf("want reason %q for a certificate nothing configured vouches for, got %q", Chain, got.Reason)
+	if got.Reason != recordhook.Chain {
+		t.Errorf("want reason %q for a certificate nothing configured vouches for, got %q", recordhook.Chain, got.Reason)
 	}
 }
 
@@ -130,8 +131,8 @@ func TestEvaluate_NoConfiguredRootsIsCarriedNotVerified(t *testing.T) {
 	_, der := mkCert(t, "Jane Researcher", signerPub, nil, signerKey, time.Now().Add(time.Hour))
 
 	got := evaluate(stored("x509-cert", der), signerPub, nil)
-	if got.Verdict != Carried {
-		t.Fatalf("want %q with no configured roots, got %q (%s)", Carried, got.Verdict, got.Detail)
+	if got.Verdict != recordhook.Carried {
+		t.Fatalf("want %q with no configured roots, got %q (%s)", recordhook.Carried, got.Verdict, got.Detail)
 	}
 	if !strings.Contains(got.Detail, "x509Roots") {
 		t.Errorf("the detail must say WHY nothing was checked: %q", got.Detail)
@@ -151,8 +152,8 @@ func TestEvaluate_PEMAndDERAreBothAccepted(t *testing.T) {
 	roots.AddCert(caCert)
 
 	for name, raw := range map[string][]byte{"DER": der, "PEM": asPEM} {
-		if got := evaluate(stored("x509-cert", raw), signerPub, roots); got.Verdict != Verified {
-			t.Errorf("%s: want %q, got %q (%s)", name, Verified, got.Verdict, got.Detail)
+		if got := evaluate(stored("x509-cert", raw), signerPub, roots); got.Verdict != recordhook.Verified {
+			t.Errorf("%s: want %q, got %q (%s)", name, recordhook.Verified, got.Verdict, got.Detail)
 		}
 	}
 }
@@ -169,7 +170,7 @@ func TestEvaluate_RecognisesTheArtifactNotTheSchemeToken(t *testing.T) {
 	roots.AddCert(caCert)
 
 	got := evaluate(stored("acme-internal-badge-v3", der), signerPub, roots)
-	if got.Verdict != Verified {
+	if got.Verdict != recordhook.Verified {
 		t.Fatalf("an unlisted scheme carrying a real certificate must still be checked; got %q (%s)", got.Verdict, got.Detail)
 	}
 }
@@ -179,8 +180,8 @@ func TestEvaluate_RecognisesTheArtifactNotTheSchemeToken(t *testing.T) {
 func TestEvaluate_UnreadableEvidenceIsCarriedAndSaysSo(t *testing.T) {
 	signerPub, _, _ := ed25519.GenerateKey(rand.Reader)
 	got := evaluate(stored("jades", []byte(`{"protected":"eyJhbGciOiJFUzI1NiJ9"}`)), signerPub, nil)
-	if got.Verdict != Carried {
-		t.Fatalf("want %q, got %q", Carried, got.Verdict)
+	if got.Verdict != recordhook.Carried {
+		t.Fatalf("want %q, got %q", recordhook.Carried, got.Verdict)
 	}
 	if !strings.Contains(got.Detail, "jades") {
 		t.Errorf("the detail must name the scheme nothing could read: %q", got.Detail)
@@ -195,8 +196,8 @@ func TestEvaluate_UnreadableEvidenceIsCarriedAndSaysSo(t *testing.T) {
 func TestEvaluate_RekorEntrySaysItWasVerifiedWhenAttached(t *testing.T) {
 	signerPub, _, _ := ed25519.GenerateKey(rand.Reader)
 	got := evaluate(stored("rekor-entry", []byte(`{"logIndex":1,"uuid":"abc"}`)), signerPub, nil)
-	if got.Verdict != Carried {
-		t.Fatalf("want %q (it is not re-checked on read), got %q", Carried, got.Verdict)
+	if got.Verdict != recordhook.Carried {
+		t.Fatalf("want %q (it is not re-checked on read), got %q", recordhook.Carried, got.Verdict)
 	}
 	if !strings.Contains(got.Detail, "kton anchor") {
 		t.Errorf("the detail must say it WAS verified when attached: %q", got.Detail)
@@ -212,11 +213,11 @@ func TestEvaluate_RekorEntrySaysItWasVerifiedWhenAttached(t *testing.T) {
 func TestEvaluate_CorruptBase64IsFailed(t *testing.T) {
 	signerPub, _, _ := ed25519.GenerateKey(rand.Reader)
 	got := evaluate(binaries.StoredMaterial{Scheme: "rfc3161", Material: "not!base64!"}, signerPub, nil)
-	if got.Verdict != Failed {
-		t.Fatalf("want %q for undecodable material, got %q", Failed, got.Verdict)
+	if got.Verdict != recordhook.Failed {
+		t.Fatalf("want %q for undecodable material, got %q", recordhook.Failed, got.Verdict)
 	}
-	if got.Reason != Unreadable {
-		t.Errorf("want reason %q for damaged bytes, got %q", Unreadable, got.Reason)
+	if got.Reason != recordhook.Unreadable {
+		t.Errorf("want reason %q for damaged bytes, got %q", recordhook.Unreadable, got.Reason)
 	}
 }
 
@@ -241,7 +242,7 @@ func TestEvaluate_EveryFailureNamesWhichOne(t *testing.T) {
 	}
 	for name, in := range cases {
 		got := evaluate(in, signerPub, roots)
-		if got.Verdict != Failed {
+		if got.Verdict != recordhook.Failed {
 			t.Fatalf("%s: expected a failure to assert a reason about, got %q", name, got.Verdict)
 		}
 		if got.Reason == "" {
@@ -260,7 +261,7 @@ func TestEvaluate_OnlyFailuresCarryAReason(t *testing.T) {
 	roots := x509.NewCertPool()
 	roots.AddCert(caCert)
 
-	for name, got := range map[string]Report{
+	for name, got := range map[string]recordhook.Report{
 		"verified": evaluate(stored("x509-cert", der), signerPub, roots),
 		"carried":  evaluate(stored("jades", []byte(`{"protected":"eyJ9"}`)), signerPub, roots),
 	} {
@@ -278,8 +279,8 @@ func TestEvaluate_NoVerifyingKeyMeansNoBinding(t *testing.T) {
 	_, der := mkCert(t, "Jane Researcher", pub, nil, key, time.Now().Add(time.Hour))
 
 	got := evaluate(stored("x509-cert", der), nil, x509.NewCertPool())
-	if got.Verdict != Carried {
-		t.Fatalf("want %q, got %q (%s)", Carried, got.Verdict, got.Detail)
+	if got.Verdict != recordhook.Carried {
+		t.Fatalf("want %q, got %q (%s)", recordhook.Carried, got.Verdict, got.Detail)
 	}
 	if !strings.Contains(got.Detail, "not bound") {
 		t.Errorf("the detail must say the certificate was not bound to anything: %q", got.Detail)

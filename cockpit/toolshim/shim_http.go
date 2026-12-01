@@ -13,7 +13,7 @@ const maxCallBytes = 1 << 30
 // Handler serves Call over HTTP for the tool shims of a calling environment (ADR-014): POST a
 // ToolCall as JSON, get a ToolResult back. It offers Call and nothing else, so whoever mounts it
 // into a container hands that container no other verb (ADR-014, section 1). The listener, and any token on it,
-// belong to whoever mounts the handler: `cockpit shim serve` here, ktonwatch's /v1/call there.
+// belong to whoever mounts the handler: `cockpit shim serve` (the only mount in this repository).
 func (d *Dispatcher) Handler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		if req.Method != http.MethodPost {
