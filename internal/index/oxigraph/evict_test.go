@@ -494,3 +494,36 @@ func TestEvict_ARecordAnotherRegistryComesToHoldMeanwhileSurvives(t *testing.T) 
 		t.Error("a record another registry came to hold during the eviction was dropped")
 	}
 }
+
+// F1, the other half: a registry read writes what it holds before the quads of it, so an eviction that runs
+// between the two either finds the hold (and keeps the graph) or runs before it (and the quads then come back).
+// The order is what is held here: at the point between the two writes the holds are in the store and the quads
+// of the record are not yet.
+func TestEvict_ARegistryReadWritesItsHoldsBeforeTheQuads(t *testing.T) {
+	t.Setenv("COCKPIT_INDEX_DIR", t.TempDir())
+	r := testrepo.New(t)
+	cfg := indexed(t, r)
+	d, err := oxigraph.Ensure(context.Background(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { oxigraph.Stop(context.Background(), cfg) })
+	id := author(t, r, cfg, "one")
+	g := recordGraph(id)
+	var held, quads int64 = -1, -1
+	defer oxigraph.SetApplyHook(func(string) {
+		if held > 0 { // the first registry with the record
+			return
+		}
+		h, _ := d.Count(context.Background(), `SELECT (COUNT(*) AS ?n) WHERE { GRAPH <urn:kton:index> { ?r <urn:kton:holds> <`+g+`> } }`)
+		q, _ := d.Count(context.Background(), `SELECT (COUNT(*) AS ?n) WHERE { GRAPH <`+g+`> { ?s ?p ?o } }`)
+		held, quads = h, q
+	})()
+	query(t, d, cfg, activities)
+	if held != 1 || quads != 0 {
+		t.Errorf("between the two writes: %d hold(s) and %d quad(s) of the record; want the hold written first (1, 0)", held, quads)
+	}
+	if n, _ := d.Count(context.Background(), `SELECT (COUNT(*) AS ?n) WHERE { GRAPH <`+g+`> { ?s ?p ?o } }`); n == 0 {
+		t.Error("the quads were never written")
+	}
+}

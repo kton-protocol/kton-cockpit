@@ -150,3 +150,10 @@ func SetEvictHook(f func(reg string)) func() {
 	evictHook = f
 	return func() { evictHook = was }
 }
+
+// SetApplyHook sets what runs in apply between the holds and the quads; it returns the undo.
+func SetApplyHook(f func(reg string)) func() {
+	was := applyHook
+	applyHook = f
+	return func() { applyHook = was }
+}

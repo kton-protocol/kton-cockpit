@@ -439,14 +439,24 @@ func (d *Daemon) apply(ctx context.Context, layer, dir string, trusted []ed25519
 	if links != "" {
 		meta.WriteString(links)
 	}
-	if recs.Len() > 0 {
-		if err := d.load(ctx, "application/n-quads", recs.String()); err != nil {
-			return false, fmt.Errorf("loading records: %w", err)
-		}
-	}
+	// What the registry holds is written before the quads of what it holds. A sweep that evicts another
+	// registry drops a record's graphs only where no other registry holds the record, decided in the same
+	// update (evict.go): with the holds first, either the sweep runs before them and the quads written after
+	// bring the graph back, or it runs after and finds the hold and keeps the graph. Written the other way
+	// round, a sweep between the quads and the holds drops quads that are then claimed held. Nothing here is
+	// read before the position is marked (below), and a crash between the two loads leaves the position as it
+	// was, so the next read writes the quads again.
 	if meta.Len() > 0 {
 		if err := d.load(ctx, "application/n-quads", meta.String()); err != nil {
 			return false, fmt.Errorf("recording what was loaded: %w", err)
+		}
+	}
+	if applyHook != nil {
+		applyHook(reg)
+	}
+	if recs.Len() > 0 {
+		if err := d.load(ctx, "application/n-quads", recs.String()); err != nil {
+			return false, fmt.Errorf("loading records: %w", err)
 		}
 	}
 	if since == 0 {
@@ -496,6 +506,9 @@ DELETE WHERE { GRAPH <%[1]s> { <%[2]s> <%[3]sheld> ?h } } ;
 	}
 	return true, nil
 }
+
+// applyHook runs in apply between what a registry holds and the quads of it being written, for a test.
+var applyHook func(reg string)
 
 // kernelPositionReads counts the reads of a registry's position through its own kernel (every line parsed),
 // so a test can hold that a registry that did not change never costs one.
