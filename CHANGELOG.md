@@ -13,7 +13,10 @@
   `Pick`, `RunListRequest`, `RunList`, `JobsWriter`, `RunEvent` and `EventRunStarted|State|Finished` too. `ModuleAbsent`
   takes the module (`ModuleAbsent("index", what)`); `AskLineage`, `HashLocalFile`, `ReadRecorded`, `ValidatePublishPath`,
   `PendingIfBusy`, `AllowsTemplate`, `LinkedIndex`, `FeedMaxLimit` and `(*AskFilter).Describe` are exported for modules,
-  and `module.Module` gains `Methods`, `Events` and `Tools`. A binary that does not link the module refuses `ask`
+  and `module.Module` gains `Methods`, `Events`, `ShowWorkflow` and `RunWorkflow`. The core's own
+  helpers are the exported names modules use: `Refuse`, `Persist`, `PersistStrict`, `StoreCode`, `UnlockKeys` and
+  `(*AskFilter).Active` (the lower-case forms and their forwarding wrappers are gone). `internal/binaries` loses the
+  unused `errOr` and `parseRecordsJSON`. A binary that does not link the module refuses `ask`
   `ray`, `publish` `ray`, `cockpit workflow` and serve's `workflow/run`, `run/list`, `run/status` as `module.absent`
   and serves no run events and no `run_*` tools; with `cockpit/defaults` CLI output, `--json`, serve JSON and the MCP
   tool list are unchanged, except that `cockpit help` lists the packages module.
