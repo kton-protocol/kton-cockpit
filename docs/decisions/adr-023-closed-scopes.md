@@ -3,7 +3,7 @@ title: "Closed scopes: sealed by a signed claim, left out of the index, loadable
 type: "decision"
 project: "kton-cockpit"
 date: 2026-11-30
-status: "proposed"
+status: "accepted"
 tags: [architecture, index, scopes, federation, performance]
 ---
 
@@ -11,7 +11,7 @@ tags: [architecture, index, scopes, federation, performance]
 
 ## Status
 
-Proposed 2026-11-30 for MH's go. kton-review agreed the plan with conditions C1-C4, folded in below
+Accepted by MH (01.12.: "go for ADR-023 closed scopes, build it now"), proposed 2026-11-30. kton-review agreed the plan with conditions C1-C4, folded in below
 (reviews/2026-11-30-cockpit-adr023-closed-scopes-plan.md). Asked by MH (30.11., via kton-coordination
 dec51ab0; PLAN-scope-rotation.md Part 1).
 
