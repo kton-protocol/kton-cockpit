@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Changed
+
+- **The tool-shim dispatcher is a module** (`cockpit/toolshim`): `cockpit.Call` and `Cockpit.CallHandler` become
+  `toolshim.New(c).Call` and `.Handler()`; the core package no longer depends on `internal/toolcall`. `Cockpit.Dir()`
+  and `cockpit.Refuse` are exported for modules. CLI output and JSON are unchanged.
+
 ### Added
 
 - **The oxigraph index forgets registries and views no repository reads any more.** Removing a source from

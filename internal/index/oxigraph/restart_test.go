@@ -109,9 +109,15 @@ func TestOxigraph_AStartFlushesALargeWriteAheadLog(t *testing.T) {
 	if a := query(t, d, cfg, attributed); !holds(a, "a", f) {
 		t.Fatalf("want f still there after the flush: %+v", a)
 	}
-	// Nothing new was written: the next start has nothing to flush.
+	// Nothing new was written: the next start has nothing to flush. An idle open writes a little log of
+	// its own (sometimes above 1 KiB: cockpit-runtime saw 1 failure in 3), so this half measures against
+	// 1 MiB, far above what an idle open writes and far below the real threshold.
 	if err := oxigraph.Stop(ctx, cfg); err != nil {
 		t.Fatal(err)
+	}
+	defer oxigraph.SetWALThreshold(1 << 20)()
+	if n := oxigraph.WALSize(store); n > 1<<20 {
+		t.Fatalf("an idle serve wrote %d bytes of log; the threshold for this half is too low", n)
 	}
 	if _, err := oxigraph.Ensure(ctx, cfg); err != nil {
 		t.Fatal(err)
