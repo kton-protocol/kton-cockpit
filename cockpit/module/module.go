@@ -64,9 +64,10 @@ type Module struct {
 	// Events is the module's source of serve events for the repository at dir: its first call takes the
 	// state as it is and emits nothing, each later one emits what changed since.
 	Events func(dir string) func(emit func(method string, params any))
-	// Tools are the MCP tools of the module that run code in the repository at dir: `cockpit mcp` serves
-	// them only when the operator asked for --runs (SPEC §6.2).
-	Tools func(ctx context.Context, dir string) ([]Tool, error)
+	// ShowWorkflow and RunWorkflow are what `cockpit mcp --runs` needs to serve an installed workflow as
+	// a tool: its steps and holes as JSON, and a run in working directory workdir ("": the default).
+	ShowWorkflow func(ctx context.Context, dir, name string) (json.RawMessage, error)
+	RunWorkflow  func(ctx context.Context, dir, name, workdir string, bindings map[string]string) (any, error)
 }
 
 // Method is a serve method a module answers.
@@ -80,14 +81,6 @@ type Method struct {
 // 10 s to finish, so a run that did not end can be recorded as ended.
 type Connection interface {
 	Go(work func(ctx context.Context), atEnd func())
-}
-
-// Tool is one MCP tool of a module: Input is its JSON Schema, Ray the package a declared tool runs, for
-// the derived run tool of that package is left out then.
-type Tool struct {
-	Name, Description, Ray string
-	Input                  json.RawMessage
-	Call                   func(ctx context.Context, args map[string]any) (any, error)
 }
 
 // Reserved are the core's own commands. A module cannot take one of them as its name.

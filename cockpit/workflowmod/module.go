@@ -7,6 +7,9 @@
 package workflowmod
 
 import (
+	"context"
+	"encoding/json"
+
 	"github.com/kton-protocol/kton-cockpit/cockpit"
 	"github.com/kton-protocol/kton-cockpit/cockpit/module"
 	_ "github.com/kton-protocol/kton-cockpit/cockpit/packagesmod"
@@ -30,6 +33,15 @@ func init() {
 		OneShot:  true,
 		Methods:  methods(),
 		Events:   runEvents,
-		Tools:    tools,
+		ShowWorkflow: func(ctx context.Context, dir, name string) (json.RawMessage, error) {
+			out, err := WorkflowShow(ctx, cockpit.New(cockpit.Start{Dir: dir}), name)
+			if err != nil {
+				return nil, err
+			}
+			return json.Marshal(out)
+		},
+		RunWorkflow: func(ctx context.Context, dir, name, workdir string, bindings map[string]string) (any, error) {
+			return WorkflowRun(ctx, cockpit.New(cockpit.Start{Dir: dir}), WorkflowRunRequest{Name: name, Dir: workdir, Bindings: bindings})
+		},
 	})
 }
