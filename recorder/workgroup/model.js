@@ -203,4 +203,9 @@ function loopbackUrl(u) {
   return h === 'localhost' || h === '::1' || /^127(\.\d{1,3}){3}$/.test(h);
 }
 
-module.exports = { loopbackUrl, termKey, wrap, freshDecisions, sessionOf, decideArgs, machineWarning, machineLine, lanesOn, parseKwList, laneIndex, openByLane, sender, fresh, SSE, surfaceSessions, surfaceOfFolder, openFor, doorbell };
+// watchHeaders are the headers of the watch request: the bearer token only for a loopback URL.
+function watchHeaders(url, token) {
+  return { Accept: 'text/event-stream', ...(token && loopbackUrl(url) ? { Authorization: `Bearer ${token}` } : {}) };
+}
+
+module.exports = { watchHeaders, loopbackUrl, termKey, wrap, freshDecisions, sessionOf, decideArgs, machineWarning, machineLine, lanesOn, parseKwList, laneIndex, openByLane, sender, fresh, SSE, surfaceSessions, surfaceOfFolder, openFor, doorbell };

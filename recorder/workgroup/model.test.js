@@ -82,4 +82,7 @@ for (const u of ['http://127.0.0.1:8378/v1/watch', 'http://localhost:8378/', 'ht
   assert.ok(m.loopbackUrl(u), `${u} is the loopback`);
 for (const u of ['http://example.org:8378/', 'http://127.0.0.1.evil.example/', 'http://10.0.0.1:8378/', 'not a url', 'http://0.0.0.0:8378/'])
   assert.ok(!m.loopbackUrl(u), `${u} is not the loopback`);
+assert.deepStrictEqual(m.watchHeaders('http://127.0.0.1:8378/v1/watch', 't0k'), { Accept: 'text/event-stream', Authorization: 'Bearer t0k' });
+assert.deepStrictEqual(m.watchHeaders('http://example.org:8378/v1/watch', 't0k'), { Accept: 'text/event-stream' }, 'no token off the loopback');
+assert.deepStrictEqual(m.watchHeaders('http://127.0.0.1:8378/v1/watch', ''), { Accept: 'text/event-stream' }, 'no empty bearer');
 console.log('model ok');
