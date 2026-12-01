@@ -58,9 +58,12 @@ type QueryManifest struct {
 	Loaded []PinnedLoad `json:"loaded,omitempty"`
 	// Graphs are the scope seeds and loaded files the run was narrowed to (--graph), resolved; absent: every
 	// one. Unscoped claims and the steps are inputs either way.
-	Graphs      []string `json:"graphs,omitempty"`
-	ViewVersion int      `json:"viewVersion"`
-	Engine      string   `json:"engine"`
+	Graphs []string `json:"graphs,omitempty"`
+	// Closed are the closed scopes the run did not read (ADR-023 D4), each with the close that left it out:
+	// the run's verdict says what it was not over. Absent: none were closed.
+	Closed      []PinnedClosed `json:"closed,omitempty"`
+	ViewVersion int            `json:"viewVersion"`
+	Engine      string         `json:"engine"`
 }
 
 // manifestVersion is the manifest this cockpit writes and reproduces. Version 1 (v0.5.10) pinned the
@@ -68,8 +71,18 @@ type QueryManifest struct {
 // be rebuilt exactly; it is refused, named.
 const manifestVersion = 2
 
-// manifestNewest is the newest manifest this cockpit reproduces: 3 adds loaded files and graphs.
-const manifestNewest = 3
+// manifestNewest is the newest manifest this cockpit reproduces: 3 adds loaded files and graphs, 4 the
+// closed scopes a run did not read.
+const manifestNewest = 4
+
+// PinnedClosed is a closed scope a query run left out: its seed and name, the close that closed it and
+// the head that close names.
+type PinnedClosed struct {
+	Seed  string `json:"seed"`
+	Label string `json:"label,omitempty"`
+	Close string `json:"close"`
+	Head  string `json:"head,omitempty"`
+}
 
 // PinnedRegistry is one registry the run read: the sorted ids of its records and claims, each list in
 // the content store.
@@ -166,7 +179,7 @@ func (m *QueryManifest) trustKeys() ([]ed25519.PublicKey, error) {
 }
 
 // queryRun evaluates q as a query run and records it.
-func queryRun(ctx context.Context, cfg *config.Config, q, dataset string, bindings map[string]string, graphs []string, timeout time.Duration) (*SparqlAnswer, *QueryRun, error) {
+func queryRun(ctx context.Context, cfg *config.Config, q, dataset string, bindings map[string]string, graphs []string, withoutClosed bool, timeout time.Duration) (*SparqlAnswer, *QueryRun, error) {
 	form, err := index.CheckFreeQuery(q)
 	if err != nil {
 		return nil, nil, refuse("query.invalid", "SPEC §9.9", "%v", err)
@@ -182,7 +195,16 @@ func queryRun(ctx context.Context, cfg *config.Config, q, dataset string, bindin
 	}
 	// Pinned first, then evaluated over exactly the pins: a claim signed meanwhile, or a source that moves,
 	// is in neither the rows nor the manifest (kton-review Q1 on #225; ADR-020 A2).
-	manifest, blobs, pinned, err := pinDataset(ctx, cfg, dataset, bindings, graphs)
+	left, err := closedFor(ctx, cfg)
+	if err != nil {
+		return nil, nil, err
+	}
+	// A query that reads GRAPH ?g reads every scope graph there is, so a verdict from it over less than
+	// all of them must be asked for by name: it is recorded, not silent (ADR-023 D4, kton-review C4).
+	if len(left) > 0 && !withoutClosed && readsEveryScopeGraph(q) {
+		return nil, nil, refuseClosed("this query run (GRAPH ?g reads every scope graph)", closedScopesOf(left)...)
+	}
+	manifest, blobs, pinned, err := pinDataset(ctx, cfg, dataset, bindings, graphs, left)
 	var ref *Refusal
 	if errors.As(err, &ref) {
 		return nil, nil, err
@@ -214,6 +236,7 @@ func queryRun(ctx context.Context, cfg *config.Config, q, dataset string, bindin
 	}
 	ans := answerOf(form, res, "a container for this query run")
 	ans.LoadedGraphs = len(manifest.Loaded)
+	ans.closed = closedRefs(left)
 	return ans, run, nil
 }
 
@@ -355,7 +378,7 @@ type pinnedSet struct {
 // pinDataset is the manifest of what a query over cfg's union reads now, the blobs it names, and the
 // ids it pinned. A scope's tips are taken over every claim on disk, which can only widen the pin, never
 // narrow it (kton-review N4 on #225).
-func pinDataset(ctx context.Context, cfg *config.Config, dataset string, bindings map[string]string, graphs []string) (*QueryManifest, [][]byte, *pinnedSet, error) {
+func pinDataset(ctx context.Context, cfg *config.Config, dataset string, bindings map[string]string, graphs []string, left []oxigraph.ClosedScope) (*QueryManifest, [][]byte, *pinnedSet, error) {
 	m := &QueryManifest{Version: manifestVersion, Dataset: dataset, Bindings: bindings, Scopes: map[string][]string{},
 		ViewVersion: oxigraph.ViewVersion(), Engine: cfg.Raw.Query.Image}
 	var blobs [][]byte
@@ -378,6 +401,20 @@ func pinDataset(ctx context.Context, cfg *config.Config, dataset string, binding
 	scopes, loads, err := narrowTo(cfg, graphs, list)
 	if err != nil {
 		return nil, nil, nil, err
+	}
+	// A closed scope is not pinned: its records are in no id the run reads, so a reproduction, which builds
+	// its dataset from the ids, leaves it out as well. What was left out is in the manifest.
+	hidden := map[string]bool{}
+	for _, c := range left {
+		hidden[strings.ToLower(strings.TrimPrefix(c.Seed, "sha256:"))] = true
+		m.Closed = append(m.Closed, PinnedClosed{Seed: c.Seed, Label: c.Label, Close: c.Close, Head: c.Head})
+	}
+	for s := range scopes {
+		for _, c := range left {
+			if strings.EqualFold(c.Seed, s) {
+				return nil, nil, nil, refuseClosed("--graph", closedScopesOf([]oxigraph.ClosedScope{c})...)
+			}
+		}
 	}
 	seeds := map[string]bool{}
 	prev := map[string]bool{}
@@ -408,6 +445,9 @@ func pinDataset(ctx context.Context, cfg *config.Config, dataset string, binding
 				}
 				if scopes != nil && in != "" && !scopes[in] {
 					continue // narrowed out (--graph)
+				}
+				if in != "" && hidden[strings.TrimPrefix(in, "sha256:")] {
+					continue // a closed scope's claim, seed included (ADR-023)
 				}
 				claims = append(claims, r.ClaimID)
 				// A seed names its scope by name in the same field; it opens the chain, and is no member of it.
@@ -495,6 +535,11 @@ func pinDataset(ctx context.Context, cfg *config.Config, dataset string, binding
 	// evaluate it without them and call the difference a mismatch (kton-review L2 on #235).
 	if len(m.Loaded) > 0 || len(m.Graphs) > 0 {
 		m.Version = 3
+	}
+	// A run that did not read closed scopes is version 4: an older cockpit would not name them.
+	if len(m.Closed) > 0 {
+		sort.Slice(m.Closed, func(i, j int) bool { return m.Closed[i].Seed < m.Closed[j].Seed })
+		m.Version = 4
 	}
 	if usable, _, err := packages.Usable(cfg.RepoRoot, cfg.Raw.Claims.AllowedPackages); err == nil {
 		for _, in := range usable {

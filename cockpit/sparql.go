@@ -45,6 +45,9 @@ type SparqlAnswer struct {
 	// RepeatedLabels are the names more than one of them carries: read by name, such a scope reads all
 	// of them.
 	ClaimGraphs []oxigraph.ClaimGraph `json:"claimGraphs,omitempty"`
+	// closed are the scopes the answer was computed without (ADR-023), for the answer's own closed list.
+	closed []oxigraph.ClosedRef
+
 	// Run is the record a reproducible query left (ADR-020): its foton, its manifest, its result.
 	Run            *QueryRun `json:"run,omitempty"`
 	RepeatedLabels []string  `json:"repeatedLabels,omitempty"`
@@ -162,6 +165,8 @@ func askSparql(ctx context.Context, cfg *config.Config, in AskRequest) (*AskResu
 		return nil, refuse("argument", "SPEC §9.9", "dataset is %q (the default) or %q, not %q", oxigraph.DatasetClaims, oxigraph.DatasetNanopub, in.Dataset)
 	case len(in.Graphs) > 0 && !in.Reproducible:
 		return nil, refuse("argument", "ADR-020", "graphs narrows a query run: ask with reproducible")
+	case in.WithoutClosed && !in.Reproducible:
+		return nil, refuse("argument", "ADR-023", "withoutClosed acknowledges what a query run leaves out: ask with reproducible")
 	case in.TimeoutSeconds < 0 || time.Duration(in.TimeoutSeconds)*time.Second > sparqlMaxTimeout:
 		return nil, refuse("argument", "SPEC §9.9", "timeoutSeconds must be from 1 to %d, not %d", int(sparqlMaxTimeout/time.Second), in.TimeoutSeconds)
 	}
@@ -192,7 +197,7 @@ func askSparql(ctx context.Context, cfg *config.Config, in AskRequest) (*AskResu
 				bound[k] = t
 			}
 		}
-		ans, run, err = queryRun(ctx, cfg, in.Sparql, dataset, bound, in.Graphs, timeout)
+		ans, run, err = queryRun(ctx, cfg, in.Sparql, dataset, bound, in.Graphs, in.WithoutClosed, timeout)
 		if err == nil && len(ans.Rows) > limit {
 			return nil, refuse("query.not-reproducible", "ADR-020", "the query run's answer has %d rows, more than the limit %d: no part of an answer passes for all of it; raise limit or narrow the query", len(ans.Rows), limit)
 		}
@@ -210,7 +215,7 @@ func askSparql(ctx context.Context, cfg *config.Config, in AskRequest) (*AskResu
 	if in.Format == SparqlFormatStandard {
 		ans.Results = ans.standard()
 	}
-	return &AskResult{Query: in.Query, Sparql: ans,
+	return &AskResult{Query: in.Query, Sparql: ans, Closed: ans.closed,
 		FilterApplied: "none — the query narrows itself; a record is attributed only where a key in your trust tiers verifies it, and only claims such a key signed are in it"}, nil
 }
 

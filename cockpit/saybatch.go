@@ -125,6 +125,9 @@ func (c *Cockpit) SayBatch(ctx context.Context, in SayBatchRequest) (*SayBatchRe
 				if cerr != "" {
 					return nil, at(i, refuse("scope.unknown", "", "%s", cerr))
 				}
+				if err := refuseSayIntoClosed(ctx, cfg, r, ch.Scope); err != nil {
+					return nil, at(i, err)
+				}
 				st = &scopeState{chain: ch, head: head, length: head.ChainLength}
 				scopes[p.in.Scope] = st
 			}

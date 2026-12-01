@@ -13,6 +13,7 @@ import (
 	"github.com/kton-protocol/kton-cockpit/internal/binaries"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
 	"github.com/kton-protocol/kton-cockpit/internal/index"
+	"github.com/kton-protocol/kton-cockpit/internal/index/oxigraph"
 	"github.com/kton-protocol/kton-cockpit/internal/material"
 	"github.com/kton-protocol/kton-cockpit/internal/repofile"
 	"kton.dev/plankton/core"
@@ -41,8 +42,11 @@ type AskRequest struct {
 	Reproducible bool `json:"reproducible,omitempty" jsonschema:"for query sparql: run it as a reproducible query run (ADR-020), recorded with everything it read"`
 	// Graphs narrow a query run to these scopes (by name or seed) and loaded files (by hash); unscoped
 	// claims and the steps stay in (ADR-020, section 1).
-	Graphs    []string             `json:"graphs,omitempty" jsonschema:"for a reproducible sparql query: narrow the run to these scopes (by name or seed id) and loaded files (by sha256); unscoped claims and the steps stay in"`
-	BindTerms map[string]BoundTerm `json:"bindTerms,omitempty" jsonschema:"for query sparql: values for the query's variables as typed terms, e.g. {\"STEP\": {\"type\": \"iri\", \"value\": \"https://kton.dev/o/…\"}, \"N\": {\"type\": \"literal\", \"value\": \"12\", \"datatype\": \"xsd:integer\"}}"`
+	// WithoutClosed acknowledges that a query run's query reads every scope graph (GRAPH ?g) while closed
+	// scopes are left out (ADR-023 D4): the run goes ahead without them, and says so in its record.
+	WithoutClosed bool                 `json:"withoutClosed,omitempty" jsonschema:"for a reproducible sparql query that reads GRAPH ?g over every scope graph while scopes are closed: run it without them, recorded in the run (without it the run is refused)"`
+	Graphs        []string             `json:"graphs,omitempty" jsonschema:"for a reproducible sparql query: narrow the run to these scopes (by name or seed id) and loaded files (by sha256); unscoped claims and the steps stay in"`
+	BindTerms     map[string]BoundTerm `json:"bindTerms,omitempty" jsonschema:"for query sparql: values for the query's variables as typed terms, e.g. {\"STEP\": {\"type\": \"iri\", \"value\": \"https://kton.dev/o/…\"}, \"N\": {\"type\": \"literal\", \"value\": \"12\", \"datatype\": \"xsd:integer\"}}"`
 	// Limit and TimeoutSeconds bound a sparql answer; the defaults are sparqlLimit and sparqlTimeout.
 	Limit          int `json:"limit,omitempty" jsonschema:"for query sparql: the most rows to return; for query feed: the most records (default 1000, at most 10000)"`
 	TimeoutSeconds int `json:"timeoutSeconds,omitempty" jsonschema:"for query sparql: how long the query may run (default 30, at most 120)"`
@@ -198,6 +202,9 @@ type AskResult struct {
 	// Feed is the answer to query "feed": trusted records after the cursor, each with its signer,
 	// and the next cursor.
 	Feed *FeedPage `json:"feed,omitempty"`
+	// Closed are the closed scopes (ADR-023) the view this answer was computed over leaves out: a count
+	// or a list is never to be read as complete when scopes were not loaded. Absent: none were left out.
+	Closed []oxigraph.ClosedRef `json:"closed,omitempty"`
 	// Index says the answer was read through a derived index (index.kind, ADR-012): which kind,
 	// whether the registries were the ones it held from an earlier call, and since when. Absent
 	// when they were opened for this call.
@@ -223,6 +230,9 @@ func (c *Cockpit) Ask(ctx context.Context, in AskRequest) (*AskResult, error) {
 	}
 
 	r := c.reader(cfg)
+	if err := refuseNamedClosed(ctx, cfg, r, in); err != nil {
+		return nil, err
+	}
 
 	// A file you have is a question you can ask. The substrate indexes bytes, so every lineage
 	// query wants a content hash — but the thing in front of somebody is a file, and hashing it by

@@ -226,6 +226,8 @@ func shellSparql(ctx context.Context, args []string) error {
 			standard, in.Format = true, cockpit.SparqlFormatStandard
 		case "--reproducible":
 			in.Reproducible = true // a query run (ADR-020)
+		case "--without-closed":
+			in.WithoutClosed = true // a run over GRAPH ?g without the closed scopes (ADR-023 D4)
 		case "--graph":
 			if i+1 >= len(args) {
 				return fmt.Errorf("--graph needs a scope name, a seed id or a loaded file's sha256")
@@ -287,13 +289,13 @@ func shellSparql(ctx context.Context, args []string) error {
 			}
 		default:
 			if strings.HasPrefix(a, "--") {
-				return fmt.Errorf("unknown flag %s — usage: cockpit ask sparql <query.rq|-|--name QUERY> [--bind VAR=VALUE]... [--bind-iri VAR=IRI]... [--bind-typed VAR=VALUE^^DATATYPE]... [--limit N] [--timeout S] [--reproducible [--graph SCOPE|sha256]...] [--json|--results-json]", a)
+				return fmt.Errorf("unknown flag %s — usage: cockpit ask sparql <query.rq|-|--name QUERY> [--bind VAR=VALUE]... [--bind-iri VAR=IRI]... [--bind-typed VAR=VALUE^^DATATYPE]... [--limit N] [--timeout S] [--reproducible [--graph SCOPE|sha256]... [--without-closed]] [--json|--results-json]", a)
 			}
 			pos = append(pos, a)
 		}
 	}
 	if len(pos) != 1 && !(in.Name != "" && len(pos) == 0) {
-		return fmt.Errorf("usage: cockpit ask sparql <query.rq|-|--name QUERY> [--bind VAR=VALUE]... [--bind-iri VAR=IRI]... [--bind-typed VAR=VALUE^^DATATYPE]... [--limit N] [--timeout S] [--reproducible [--graph SCOPE|sha256]...] [--json|--results-json]")
+		return fmt.Errorf("usage: cockpit ask sparql <query.rq|-|--name QUERY> [--bind VAR=VALUE]... [--bind-iri VAR=IRI]... [--bind-typed VAR=VALUE^^DATATYPE]... [--limit N] [--timeout S] [--reproducible [--graph SCOPE|sha256]... [--without-closed]] [--json|--results-json]")
 	}
 	if in.Name == "" {
 		var q []byte
@@ -318,6 +320,9 @@ func shellSparql(ctx context.Context, args []string) error {
 		if out.Sparql.Truncated {
 			fmt.Fprintf(os.Stderr, "(cut at %d rows; --limit raises it)\n", out.Sparql.Limit)
 		}
+		if line := cockpit.ClosedLine(out.Closed); line != "" {
+			fmt.Fprintln(os.Stderr, "("+graphicOnly(line)+")") // stdout is the standard JSON alone
+		}
 		return printJSON(out.Sparql.Results)
 	}
 	if asJSON {
@@ -340,6 +345,9 @@ func shellSparql(ctx context.Context, args []string) error {
 		}
 	}
 	fmt.Printf("(%s)\n", graphicOnly(a.Via))
+	if line := cockpit.ClosedLine(out.Closed); line != "" {
+		fmt.Printf("(%s)\n", graphicOnly(line))
+	}
 	return nil
 }
 

@@ -247,6 +247,12 @@ func (c *Cockpit) Say(ctx context.Context, in SayRequest) (*SayResult, error) {
 	if cerr != "" {
 		return nil, refuse("scope.unknown", "", "%s", cerr)
 	}
+	if chain != nil {
+		if err := refuseSayIntoClosed(ctx, cfg, r, chain.Scope); err != nil {
+			return nil, err
+		}
+		tr.mark("the scope is not closed")
+	}
 	if in.ExpectHead != "" {
 		want, ok := core.NormalizeContentHash(in.ExpectHead)
 		switch {

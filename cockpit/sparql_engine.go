@@ -38,6 +38,10 @@ func runSparql(ctx context.Context, cfg *config.Config, q, dataset string, timeo
 				}
 			}
 			a, err := oxigraph.Free(ctx, d, cfg, keys, q, dataset, timeout)
+			var closedErr *oxigraph.ClosedError
+			if errors.As(err, &closedErr) {
+				return nil, refuseClosed("this query", closedScopesOf(closedErr.Scopes)...)
+			}
 			if err != nil {
 				code := "query.failed"
 				if errors.Is(err, oxigraph.ErrTimeout) {
@@ -52,6 +56,7 @@ func runSparql(ctx context.Context, cfg *config.Config, q, dataset string, timeo
 			ans := answerOf(form, &a.Results, fmt.Sprintf("index oxigraph, %d registries (%s)", a.Registries, kept))
 			ans.LoadedGraphs, ans.LoadMissing = a.Loaded, missing
 			ans.setGraphs(a.Graphs)
+			ans.closed = closedRefs(a.Closed)
 			return ans, nil
 		}
 		if cfg.Raw.Query.Image == "" {
@@ -59,7 +64,17 @@ func runSparql(ctx context.Context, cfg *config.Config, q, dataset string, timeo
 		}
 		via += "; not the index: " + err.Error()
 	}
-	body, graphs, err := inContainer(ctx, cfg, keys, []byte(q), "json", dataset, timeout)
+	// Decided once for the projection and for the answer, and checked against what the query names.
+	left, err := closedFor(ctx, cfg)
+	if err != nil {
+		return nil, err
+	}
+	if dataset != oxigraph.DatasetNanopub {
+		if bad := oxigraph.NamesClosedGraph("query", left, q); len(bad) > 0 {
+			return nil, refuseClosed("this query", closedScopesOf(bad)...)
+		}
+	}
+	body, graphs, err := inContainer(withLeftOut(ctx, left), cfg, keys, []byte(q), "json", dataset, timeout)
 	if err != nil {
 		// Both ways failed: say why the index was not used too, or only the second failure is seen
 		// (userinterface, 21.11.: a container error hid that the index could not be started).
@@ -75,6 +90,7 @@ func runSparql(ctx context.Context, cfg *config.Config, q, dataset string, timeo
 	}
 	ans := answerOf(form, res, via)
 	ans.setGraphs(graphs)
+	ans.closed = closedRefs(left)
 	return ans, nil
 }
 
