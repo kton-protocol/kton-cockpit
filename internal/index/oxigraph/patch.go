@@ -5,9 +5,11 @@ import (
 	"crypto/ed25519"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -141,7 +143,7 @@ func iriList(prefix string, xs []string) string {
 	return b.String()
 }
 
-func setList(s map[string]bool) []string { return sortedKeys(s) }
+func setList(s map[string]bool) []string { return slices.Sorted(maps.Keys(s)) }
 
 // chainRow is a claim's place in its chain as the chain graph (or the links graph) says.
 type chainRow struct {
@@ -345,7 +347,7 @@ func (e edits) settle() {
 }
 
 func sortedLines(m map[string]Quad) string {
-	ks := sortedKeys(m)
+	ks := slices.Sorted(maps.Keys(m))
 	return strings.Join(ks, " .\n") + func() string {
 		if len(ks) > 0 {
 			return " .\n"
@@ -471,7 +473,7 @@ func (d *Daemon) patchView(ctx context.Context, in patchIn) (ds *prepared, ok bo
 	for _, r := range in.regs {
 		regOf[strings.TrimPrefix(r, kNS+"reg:")] = r
 	}
-	if err := inChunks(sortedKeys(delta), func(part []string) error {
+	if err := inChunks(slices.Sorted(maps.Keys(delta)), func(part []string) error {
 		var vs strings.Builder
 		for _, g := range part {
 			vs.WriteString(" <" + g + ">")
@@ -495,7 +497,7 @@ func (d *Daemon) patchView(ctx context.Context, in patchIn) (ds *prepared, ok bo
 	var defAdd []string // graphs the view's record graph takes
 	nektonNew, nektonAny := map[string]bool{}, map[string]bool{}
 	attrNew := map[string]bool{} // claims gaining a trusted attribution
-	for _, g := range sortedKeys(delta) {
+	for _, g := range slices.Sorted(maps.Keys(delta)) {
 		row := delta[g]
 		if row.rec == "" { // a record graph
 			if strings.HasPrefix(g, npNS) {
@@ -880,7 +882,7 @@ func (d *Daemon) patchView(ctx context.Context, in patchIn) (ds *prepared, ok bo
 			}
 		}
 	}
-	for _, sg := range sortedKeys(oldNodes) {
+	for _, sg := range slices.Sorted(maps.Keys(oldNodes)) {
 		subs := oldNodes[sg]
 		if err := inChunks(subs, func(part []string) error {
 			var vs strings.Builder
@@ -984,7 +986,7 @@ func (d *Daemon) patchView(ctx context.Context, in patchIn) (ds *prepared, ok bo
 		affected[h] = true
 	}
 	described := map[string]ClaimGraph{}
-	for _, g := range sortedKeys(affected) {
+	for _, g := range slices.Sorted(maps.Keys(affected)) {
 		if g == "" {
 			continue
 		}
@@ -1093,7 +1095,7 @@ func (d *Daemon) patchView(ctx context.Context, in patchIn) (ds *prepared, ok bo
 		oldHash[r["g"].Value] = r["h"].Value
 	}
 	newHash := map[string]string{}
-	for _, g := range sortedKeys(e) {
+	for _, g := range slices.Sorted(maps.Keys(e)) {
 		x := e[g]
 		mirror := g != chainG
 		write := func(verb string, set map[string]Quad) {
@@ -1116,7 +1118,7 @@ func (d *Daemon) patchView(ctx context.Context, in patchIn) (ds *prepared, ok bo
 	for _, r := range in.regs {
 		u.WriteString("DELETE WHERE { GRAPH " + m + " { <" + r + "> <" + kNS + "builtAt> ?x } } ;\n")
 	}
-	for _, g := range sortedKeys(newHash) {
+	for _, g := range slices.Sorted(maps.Keys(newHash)) {
 		u.WriteString("DELETE WHERE { GRAPH " + m + " { <" + g + "> <" + kNS + "hash> ?x } } ;\n")
 	}
 	u.WriteString("INSERT DATA { GRAPH " + m + " { " + v + " <" + kNS + "key> " + strconv.Quote(in.key) +
@@ -1124,7 +1126,7 @@ func (d *Daemon) patchView(ctx context.Context, in patchIn) (ds *prepared, ok bo
 	for _, r := range in.regs {
 		fmt.Fprintf(&u, "<%s> <%sbuiltAt> \"%d\"^^<%s> .\n", r, kNS, in.built.arrivals[r], xsdInteger)
 	}
-	for _, g := range sortedKeys(newHash) {
+	for _, g := range slices.Sorted(maps.Keys(newHash)) {
 		u.WriteString("<" + g + "> <" + kNS + "hash> " + strconv.Quote(newHash[g]) + " .\n")
 	}
 	u.WriteString("} }")
@@ -1172,7 +1174,7 @@ func (d *Daemon) patchView(ctx context.Context, in patchIn) (ds *prepared, ok bo
 		list = append(list, graphs[k])
 	}
 	ds = &prepared{def: []string{viewIRI(slot)}, claims: []string{viewIRI(slot), claimsIRI(slot)},
-		named: sortedKeys(named), scopes: sortedKeys(scopes), graphs: list, slot: slot, registries: len(in.regs)}
+		named: slices.Sorted(maps.Keys(named)), scopes: slices.Sorted(maps.Keys(scopes)), graphs: list, slot: slot, registries: len(in.regs)}
 	return ds, true, nil
 }
 

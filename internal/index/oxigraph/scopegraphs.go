@@ -1,6 +1,8 @@
 package oxigraph
 
 import (
+	"maps"
+	"slices"
 	"sort"
 	"strconv"
 )
@@ -42,11 +44,7 @@ func scopeGraphs(slot string, view []Quad, sources map[string][]string) (graphs 
 			count[q.G]-- // the scope's seed is in its graph, but is not one of its claims
 		}
 	}
-	keys := make([]string, 0, len(count))
-	for k := range count {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
+	keys := slices.Sorted(maps.Keys(count))
 	for _, k := range keys {
 		if k == Unscoped {
 			g := unscopedIRI(slot)

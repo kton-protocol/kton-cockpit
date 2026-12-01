@@ -4,9 +4,11 @@ import (
 	"context"
 	"crypto/ed25519"
 	"fmt"
+	"maps"
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"kton.dev/plankton/core"
@@ -132,7 +134,7 @@ func (d *Daemon) quadsOf(ctx context.Context, graphs []string) ([]Quad, error) {
 // NQuads writes graphs as N-Quads, each quad in the graph it is filed under.
 func NQuads(graphs map[string][]Quad) []byte {
 	var b strings.Builder
-	for _, g := range sortedKeys(graphs) {
+	for _, g := range slices.Sorted(maps.Keys(graphs)) {
 		for _, q := range graphs[g] {
 			b.WriteString(ntTerm(q.S) + " " + ntTerm(q.P) + " " + ntTerm(q.O) + " <" + g + "> .\n")
 		}

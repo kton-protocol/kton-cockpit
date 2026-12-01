@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"path"
 	"path/filepath"
 	"regexp"
@@ -188,11 +189,7 @@ func vocabularyTools(cfg *config.Config, c *cockpit.Cockpit, o mcpOptions) ([]vo
 	var out []vocabTool
 	used := map[string]bool{}
 
-	names := make([]string, 0, len(voc.Queries))
-	for n := range voc.Queries {
-		names = append(names, n)
-	}
-	sort.Strings(names)
+	names := slices.Sorted(maps.Keys(voc.Queries))
 	for _, name := range names {
 		params, about := queryParams(string(voc.Queries[name]))
 		props := map[string]*jsonschema.Schema{
@@ -417,11 +414,7 @@ func declaredTools(cfg *config.Config, c *cockpit.Cockpit, o mcpOptions) (tools 
 		return nil, nil, err
 	}
 	_, linked := workflowRunner()
-	names := make([]string, 0, len(voc.MCPTools))
-	for n := range voc.MCPTools {
-		names = append(names, n)
-	}
-	sort.Strings(names)
+	names := slices.Sorted(maps.Keys(voc.MCPTools))
 	for _, name := range names {
 		t := voc.MCPTools[name]
 		src := voc.From["mcp:"+name]
@@ -503,11 +496,7 @@ func declaredTools(cfg *config.Config, c *cockpit.Cockpit, o mcpOptions) (tools 
 // each other's files, and the same source lands in the same place, where the same work is the same
 // record. A folder of resources beside the source does not name the run: several sources share one.
 func runDir(pkg string, bindings map[string]string, lead []string) string {
-	holes := make([]string, 0, len(bindings))
-	for h := range bindings {
-		holes = append(holes, h)
-	}
-	sort.Strings(holes)
+	holes := slices.Sorted(maps.Keys(bindings))
 	sort.Strings(lead)
 	holes = append(slices.Clone(lead), holes...)
 	for _, h := range holes {
@@ -523,11 +512,7 @@ func runDir(pkg string, bindings map[string]string, lead []string) string {
 }
 
 func fmtBind(m map[string]string) string {
-	keys := make([]string, 0, len(m))
-	for k := range m {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
+	keys := slices.Sorted(maps.Keys(m))
 	for i, k := range keys {
 		keys[i] = k + "=" + m[k]
 	}
