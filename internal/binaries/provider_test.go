@@ -148,6 +148,7 @@ func TestRowsOf_AnswersAsKtonpkgDoes(t *testing.T) {
 	for _, body := range []string{
 		`{"name":"x"}`, `{"claims":""}`, `{"claims":"rows"}`, `{"claims":"versions"}`, `{"claims":"bogus"}`,
 		`{"claims":"ROWS"}`, `{"claims":7}`, `{"claims":null}`, `[]`, `not json`, ``, `{"claims":"rows"`,
+		`{"Claims":"rows"}`, `{"CLAIMS":"rows"}`, `{"claims":"versions","Claims":"rows"}`,
 	} {
 		c, err := scope.TemplateClaims([]byte(body))
 		want := err == nil && c == scope.ClaimsRows

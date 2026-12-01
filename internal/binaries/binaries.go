@@ -992,10 +992,15 @@ func (r *Runner) provided() (vocab.Provided, error) {
 // section 5). Anything else, an unreadable body included, is not rows: the kernel reports a body it
 // cannot read.
 func rowsOf(body []byte) bool {
-	var c struct {
-		Claims string `json:"claims"`
+	// The exact key, read from a map as ktonpkg reads it: a struct field would also take "Claims" or
+	// "CLAIMS" (Go matches struct keys case-insensitively), and a template every ktonpkg host reads as
+	// versions would be rows here (kton-review C1 on #284).
+	var m map[string]json.RawMessage
+	if json.Unmarshal(body, &m) != nil {
+		return false
 	}
-	return json.Unmarshal(body, &c) == nil && c.Claims == "rows"
+	var c string
+	return json.Unmarshal(m["claims"], &c) == nil && c == "rows"
 }
 
 // TemplateClashes are the package templates left out because an earlier source declares their
