@@ -3,6 +3,8 @@ package packages
 import (
 	"testing"
 
+	"github.com/kton-protocol/kton-cockpit/internal/vocab"
+
 	"kton.dev/nekton/template"
 )
 
@@ -30,7 +32,7 @@ func TestAliasesResolveMirrorsTheKernel(t *testing.T) {
 		t.Errorf("ex:a://b resolves to %q, want %q (a CURIE of the prefix ex)", got, want)
 	}
 	for _, x := range []string{"://x", "1a://x"} {
-		if isAbsoluteIRI(x) {
+		if vocab.IsAbsoluteIRI(x) {
 			t.Errorf("%q is not an absolute IRI", x)
 		}
 	}

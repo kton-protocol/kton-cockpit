@@ -3,13 +3,15 @@ title: "Closed scopes: sealed by a signed claim, left out of the index, loadable
 type: "decision"
 project: "kton-cockpit"
 date: 2026-11-30
-status: "accepted"
+status: "parked (01.12.): invents closedAt before the kernel has it; finished dry-run sources leave the federations instead; see PRINCIPLES.md 5"
 tags: [architecture, index, scopes, federation, performance]
 ---
 
 # ADR-023: Closed scopes
 
 ## Status
+
+Parked (01.12.): invents closedAt before the kernel has it; finished dry-run sources leave the federations instead; see [PRINCIPLES.md](../../PRINCIPLES.md) 5. Do not build on it; the branch `cockpit/closed-scopes` is kept, unmerged.
 
 Accepted by MH (01.12.: "go for ADR-023 closed scopes, build it now"), proposed 2026-11-30. kton-review agreed the plan with conditions C1-C4, folded in below
 (reviews/2026-11-30-cockpit-adr023-closed-scopes-plan.md). Asked by MH (30.11., via kton-coordination
