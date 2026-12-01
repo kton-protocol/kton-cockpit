@@ -320,4 +320,3 @@ func (ci *chainInfo) quads() []Quad {
 
 // The view's chain graph is no longer what a say reads its head from: the kernel's scope files are
 // (security round 11, A1/A2), because this graph lives in a daemon any local user can write to.
-

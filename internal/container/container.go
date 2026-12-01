@@ -22,7 +22,20 @@ import (
 	"github.com/kton-protocol/kton-cockpit/internal/config"
 )
 
-// hidden lists what a published command must find empty: the parts of the repository the cockpit's
+// Result is what one run produced.
+type Result struct {
+	Stdout string
+	Stderr string
+	// Image is the reference actually handed to the runtime. Publishing pins this same value, which
+	// is the whole point: there is one string, so what ran and what is recorded cannot diverge.
+	Image string
+	// Removed are the paths the executor reports the command deleted (executor.Result.Removed).
+	Removed []string
+}
+
+// Step is the step the configuration describes for cmd.
+//
+// Hide, in Step, lists what a published command must find empty: the parts of the repository the cockpit's
 // own trust rests on. The executor empties them (executor/container mounts fresh tmpfs over them).
 //
 // The mount is the whole repository, and the defaults put the trust base inside it: keys_dir,
@@ -46,35 +59,16 @@ import (
 // kton is under .kton/, so masking that one folder hides the registries, the public keys, the
 // configuration and the checkout's local state together; private keys and binaries live outside the
 // repository altogether.
-func hidden(cfg *config.Config) (dirs, files []string) {
-	dirs = append([]string{config.Dir}, cfg.Raw.Private()...)
-	return dirs, nil
-}
-
-// Result is what one run produced.
-type Result struct {
-	Stdout string
-	Stderr string
-	// Image is the reference actually handed to the runtime. Publishing pins this same value, which
-	// is the whole point: there is one string, so what ran and what is recorded cannot diverge.
-	Image string
-	// Removed are the paths the executor reports the command deleted (executor.Result.Removed).
-	Removed []string
-}
-
-// Step is the step the configuration describes for cmd.
 func Step(cfg *config.Config, cmd string) executor.Step {
 	ex := cfg.Raw.Execution
-	dirs, files := hidden(cfg)
 	return executor.Step{
-		Root:      cfg.RepoRoot,
-		Image:     ex.Image,
-		Engine:    ex.Engine,
-		Network:   ex.Network,
-		Hide:      dirs,
-		HideFiles: files,
-		Cmd:       cmd,
-		Options:   ex.Options,
+		Root:    cfg.RepoRoot,
+		Image:   ex.Image,
+		Engine:  ex.Engine,
+		Network: ex.Network,
+		Hide:    append([]string{config.Dir}, cfg.Raw.Private()...),
+		Cmd:     cmd,
+		Options: ex.Options,
 	}
 }
 
