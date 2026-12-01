@@ -869,14 +869,15 @@ func picksMatchProposal(prop *ktonpkg.Proposal, picks []Pick, given string) erro
 	if len(picks) == 0 {
 		return nil
 	}
-	fp := proposalFingerprint(prop)
+	// Neither refusal names the fingerprint extract computed: after a forgotten --cut it is the wrong
+	// proposal's, and pasting it would bind the wrong candidate again (kton-review on #289).
 	switch {
 	case given == "":
 		return refuse("proposal.unpinned", "SPEC §9.7",
-			"numbered picks need the proposal they were read from: give --proposal %s (as propose printed it)", fp)
-	case given != fp:
+			"numbered picks need the proposal they were read from: give the --proposal fingerprint propose printed for that list (propose again, with the same --cut, if you do not have it)")
+	case given != proposalFingerprint(prop):
 		return refuse("proposal.changed", "SPEC §9.7",
-			"the proposal is %s now, not %s: the candidates and their numbers differ (another --cut, or the records moved); propose again and pick from that list", fp, given)
+			"the candidates and their numbers are not the ones of proposal %s (another --cut, or the records moved): propose again, with the --cut you mean, and pick from that list", given)
 	}
 	return nil
 }
