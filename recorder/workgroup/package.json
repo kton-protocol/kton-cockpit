@@ -2,7 +2,7 @@
   "name": "kton-workgroup",
   "displayName": "kton workgroup",
   "description": "The workgroup's surfaces and their background sessions in tmux: open one in a terminal, send it back, start it, see its open messages, get told when a lane gets one, open a surface's own conversation as a Claude tab in its own window, where it hears about messages to its own area, and answer the decisions waiting for MH.",
-  "version": "0.5.1",
+  "version": "0.5.2",
   "publisher": "kton",
   "license": "MIT",
   "engines": {
@@ -75,6 +75,16 @@
       {
         "command": "ktonWorkgroup.feed",
         "title": "kton workgroup: Open the feed (WORKGROUP.md)"
+      },
+      {
+        "command": "ktonWorkgroup.status",
+        "title": "kton workgroup: Status",
+        "icon": "$(pulse)"
+      },
+      {
+        "command": "ktonWorkgroup.status.refresh",
+        "title": "Refresh the status",
+        "icon": "$(refresh)"
       }
     ],
     "menus": {
@@ -87,6 +97,11 @@
         {
           "command": "ktonWorkgroup.decisions.refresh",
           "when": "view == ktonWorkgroup.decisions",
+          "group": "navigation"
+        },
+        {
+          "command": "ktonWorkgroup.status",
+          "when": "view == ktonWorkgroup.surfaces",
           "group": "navigation"
         }
       ],
@@ -111,6 +126,13 @@
           "when": "view == ktonWorkgroup.surfaces && viewItem =~ /^(surface|lane)-/ && viewItem =~ /-startable/",
           "group": "inline@3"
         }
+      ],
+      "editor/title": [
+        {
+          "command": "ktonWorkgroup.status.refresh",
+          "when": "resourceScheme == kton-status",
+          "group": "navigation"
+        }
       ]
     },
     "configuration": {
@@ -119,17 +141,20 @@
         "ktonWorkgroup.coordination": {
           "type": "string",
           "default": "/mnt/c/dev/workstreams/active/kton-coordination",
-          "description": "The coordination folder: kw, surfaces.json, WORKGROUP.md and the lanes registry (lanes/)."
+          "description": "The coordination folder: kw, surfaces.json, WORKGROUP.md and the lanes registry (lanes/).",
+          "scope": "machine"
         },
         "ktonWorkgroup.ktonwatch": {
           "type": "string",
           "default": "http://127.0.0.1:8378",
-          "description": "ktonwatch, whose /v1/watch tells the view about new messages."
+          "description": "ktonwatch, whose /v1/watch tells the view about new messages.",
+          "scope": "machine"
         },
         "ktonWorkgroup.tokenFile": {
           "type": "string",
           "default": "~/.config/kton/mcp-token",
-          "description": "ktonwatch's bearer token."
+          "description": "ktonwatch's bearer token.",
+          "scope": "machine"
         },
         "ktonWorkgroup.bringForward": {
           "type": "array",

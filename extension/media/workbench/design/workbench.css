@@ -446,7 +446,7 @@ tr.grp .grp-notes { font-weight: 400; font-size: 11px; margin-top: 4px; }
 tr.grp .grp-notes ol { margin: 2px 0 0; padding-left: 18px; color: var(--wb-muted); }
 .kton-block-body button.chip { font-size: 11px; line-height: 16px; padding: 1px 7px; border-radius: 9px; border: 1px solid var(--wb-hairline); background: transparent; color: var(--wb-muted); cursor: help; }
 h3[data-block-title] { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: baseline; }
-table.t td:not([data-number]):not(:first-child) { min-width: 7em; }
+table.t:not(.kton-table) td:not([data-number]):not(:first-child) { min-width: 7em; }
 td.ev-cell .kton-stamp { margin-top: 4px; }
 
 /* Never a blank block after a signature: the last content stays, marked, until the fresh answer is drawn. */
@@ -488,3 +488,17 @@ ul.rule-lines li { padding: 4px 0; border-bottom: 1px solid var(--wb-hairline); 
 .pill, .badge, .chip { max-width: 100%; }
 .verdicts .pill, .legend span, .est-sub { white-space: normal; }
 .wb-nav a { white-space: normal; max-width: 100%; min-width: 0; overflow-wrap: anywhere; }
+
+/* a pane of a few hundred px or less (the sidebar open on a small window): no fixed width keeps a view from fitting */
+.wb-eyebrow span, .wb-title, .wb-lede, .hash, .kton-tablist [role="tab"] { overflow-wrap: anywhere; min-width: 0; max-width: 100%; }
+.kton-tablist [role="tab"] { white-space: normal; text-align: left; }
+dl.kton-card.kton-tiles > div { min-width: min(88px, 100%); }
+@container view (max-width: 360px) {
+  dl.kv, dl.kton-card, .kton-card-fields, dl.det-dl, .tbl-wrap.narrow dl.det-dl { grid-template-columns: minmax(0, 1fr); }
+  dl.kton-card.kton-tiles { gap: 6px 12px; }
+  dl.kton-card.kton-tiles > div { flex: 1 1 100%; display: flex; justify-content: space-between; align-items: baseline; min-width: 0; }
+  table.kton-table td, table.kton-table th, table.kton-table td[data-col]:first-child { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+  .l2g { min-width: 0; }
+  .l2i { overflow-wrap: anywhere; }
+  .wb-design .kton-layout-columns:not(.kton-narrow) > .kton-cell + .kton-cell { padding-left: 0; margin-left: 0; border-left: 0; }
+}

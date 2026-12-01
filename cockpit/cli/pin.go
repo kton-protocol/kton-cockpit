@@ -49,7 +49,7 @@ func runPin(ctx context.Context, args []string) error {
 		fmt.Printf("already pinned: %s\n", pinned)
 		return nil
 	}
-	if err := editConfig(config.ConfigPath(cfg.RepoRoot), set([]string{"execution", "image"}, pinned)); err != nil {
+	if err := config.EditFile(config.ConfigPath(cfg.RepoRoot), config.Set([]string{"execution", "image"}, pinned)); err != nil {
 		return err
 	}
 	if cfg.Raw.Execution.Image != "" {

@@ -2,7 +2,7 @@
 // It wires the core (transport, identity, sign, intents, poll) to a UiHost. No VS Code here.
 
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import type { TemplateInfo, Transport } from "../transport/port.js";
+import type { Outcome, TemplateInfo, Transport } from "../transport/port.js";
 import { TransportError, TransportNotSent } from "../transport/port.js";
 import type { WindowIdentity, ShownSigner } from "../identity.js";
 import { hasKey, showSigner, signerKeyId, statusText, statusTooltip, unverifiedWhy } from "../identity.js";
@@ -23,6 +23,7 @@ import type { Queries, Row } from "./queries.js";
 import { idOf, kindOf, rowsOf } from "./queries.js";
 import { composePage, decisionPage, parseOptions, resultsPage, signBatchDetail, signDialogDetail, signerLabel, threadPage } from "./pages.js";
 import type { Surface } from "./surfaces.js";
+import { CachedRead, readStartupKey } from "../startup-cache.js";
 import { ALL, areasByLane, surfaceAreas, surfaceFolder } from "./surfaces.js";
 
 export interface WorkbenchConfig {
@@ -91,6 +92,27 @@ export interface WorkbenchConfig {
   readonly relayKeys?: readonly string[];
   /** kton.identity.testKeys: the window's keys are test keys (status "TEST MODE"; the keys are shown as "test"). */
   readonly testKeys?: boolean;
+  /**
+   * The template list is not asked in the first poll: the kept list (the last start's) is used at once and a read in the
+   * background lane of the ask gate, after the first view, replaces it (src/startup-cache.ts). Without this, the poll asks.
+   */
+  /** kton.home.architecture: Home's 'architecture' node shows only where it works (auto), always (on) or never (off). */
+  readonly homeArchitecture?: "auto" | "on" | "off";
+  /**
+   * With `auto`: whether this cockpit answers `index registries --json`, which only the architecture view uses (an older
+   * cockpit does not know it). Read once, in the background lane, after the first poll. Without one, `auto` shows the node.
+   */
+  readonly architectureSupported?: () => Promise<boolean>;
+  readonly startup?: {
+    readonly templates: CachedRead<TemplateInfo[]>;
+    readonly background: Transport;
+    /** The start's cache key, read once per window build (default: read here). */
+    readonly key?: () => Promise<string>;
+    /** The background doctor read of this start; a signature waits for it. */
+    readonly doctorSettled?: () => Promise<void>;
+    /** True once the window was built again (the doctor report settled a key id differently): this workbench's keys are old. */
+    readonly superseded?: () => boolean;
+  };
 }
 
 export const DEFAULT_CONFIG: WorkbenchConfig = {
@@ -327,6 +349,60 @@ export class Workbench {
     this.render();
   }
 
+  /** Whether Home lists 'architecture': a node that cannot work is absent, never shown disabled. */
+  private archSupported: boolean | undefined;
+  private archProbe: Promise<void> | undefined;
+  private architectureShown(): boolean {
+    const mode = this.cfg.homeArchitecture ?? "auto";
+    if (mode !== "auto") return mode === "on";
+    return this.cfg.architectureSupported ? this.archSupported === true : true;
+  }
+  private probeArchitecture(): void {
+    const probe = this.cfg.architectureSupported;
+    if (!probe || (this.cfg.homeArchitecture ?? "auto") !== "auto" || this.archProbe) return;
+    this.archProbe = probe().then(
+      (ok) => ok,
+      () => false,
+    ).then((ok) => {
+      this.archSupported = ok;
+      if (ok) this.render();
+    });
+  }
+
+  /** The kept template list as a poll's answer: the last start's list, or none yet (a read in the background lane follows the first poll). */
+  private keptTemplates(): Promise<Outcome<TemplateInfo[]>> {
+    return Promise.resolve({ ok: true as const, value: this.templates.length ? this.templates : this.cfg.startup?.templates.get() ?? [] });
+  }
+
+  /** The background read of the template list; a signature waits for it (a plan is made against the cockpit's own list). */
+  private tplPending: Promise<void> | undefined;
+  private templatesReady(): Promise<void> | undefined {
+    if (this.cfg.startup && !this.tplPending) this.tplPending = this.refreshKeptTemplates(this.cfg.startup);
+    return this.tplPending;
+  }
+  /** Before a signature: the start's background reads (templates, doctor) are awaited. True when the window was built again meanwhile. */
+  private async startupStale(): Promise<boolean> {
+    const s = this.cfg.startup;
+    if (!s) return false;
+    await Promise.all([this.templatesReady(), s.doctorSettled?.()]);
+    return s.superseded?.() === true;
+  }
+  private static readonly REBUILT = "the window read its keys again and was rebuilt; sign again there";
+  private async refreshKeptTemplates(s: NonNullable<WorkbenchConfig["startup"]>): Promise<void> {
+    try {
+      const key = await (s.key ? s.key() : readStartupKey(s.background));
+      const r = await s.templates.refresh(key, async () => {
+        const out = await s.background.templates();
+        if (!out.ok) throw new Error(`the cockpit refused its template listing: ${out.refusal.reason}`);
+        return out.value;
+      });
+      this.templates = r.value;
+      if (r.changed) this.render();
+    } catch (e) {
+      this.host.log(`the template list could not be read at start: ${describe(e)}`);
+    }
+  }
+
   /** the user asked for this poll (Refresh): an expanded Guard rules node is checked again */
   private manual = false;
 
@@ -338,7 +414,7 @@ export class Workbench {
       // throws: its errors are shown in the Packages node), so a poll takes as long as its slowest call
       const packages = this.packages.refresh();
       const [tpl, proposals, decides, messages, answers, lanes] = await Promise.all([
-        this.t.templates(),
+        this.cfg.startup ? this.keptTemplates() : this.t.templates(),
         this.rows(this.cfg.queries.proposals),
         this.named(this.cfg.queries.decides),
         this.rows(this.cfg.queries.messages),
@@ -372,6 +448,9 @@ export class Workbench {
     this.stale = false;
     this.goodAt = new Date();
     this.render();
+    // after the first view's asks, in the background lane: what the window kept from its last start is read again
+    this.probeArchitecture();
+    void this.templatesReady();
     this.noteClaims();
     if (this.cfg.openOnStart && !this.startOpened) {
       this.startOpened = true;
@@ -564,7 +643,7 @@ export class Workbench {
         children: [...areas.entries()].sort().map(([a, n]) => ({ id: `a:${a}`, label: a, description: String(n) })),
       },
       { id: "recorder", label: "Recorder", tooltip: "Recorded runs: opens the kton recorder extension (it stays its own extension)", command: { id: CMD.openRecorder, args: [] } },
-      { id: "architecture", label: "Architecture", tooltip: "What this cockpit holds: compositions, templates, packages and data (read only)", command: { id: CMD.openArchitecture, args: [] } },
+      ...(this.architectureShown() ? [{ id: "architecture", label: "Architecture", tooltip: "What this cockpit holds: compositions, templates, packages and data (read only)", command: { id: CMD.openArchitecture, args: [] } }] : []),
       ...this.packages.areaNodes(),
       ...this.packages.viewNodes(),
       ...this.packages.homeNodes(),
@@ -768,6 +847,10 @@ export class Workbench {
    * registry decides whether a claim exists (S7.3); "Not signed" only when it never reached the cockpit.
    */
   private async signThroughDialog(intent: { kind: "sign"; about: string; fields: Readonly<Record<string, string>>; scope?: string; opened?: readonly string[]; checks?: SignPlan["checks"] }, control: ControlInfo, title: string, expect?: ExpectRevision, onSigned?: (s: { id: string; fields: Readonly<Record<string, string>> }) => void): Promise<SignResult> {
+    if (await this.startupStale()) {
+      this.host.error(`Not signed: ${Workbench.REBUILT}`);
+      return "failed";
+    }
     const cannot = this.cannotSign(control.kind);
     if (cannot) {
       this.host.error(`Not signed: ${cannot}`);
@@ -928,6 +1011,7 @@ export class Workbench {
       this.host.error(`Not signed: ${why}`);
       return { result: "failed", signed: [], why };
     };
+    if (await this.startupStale()) return none(Workbench.REBUILT);
     if (c.kind !== "decision") return none(`${c.package}/${c.name} is a record control: a record needs no dialog, so there is nothing to batch`);
     const cannot = this.cannotSign("decision");
     if (cannot) return none(cannot);

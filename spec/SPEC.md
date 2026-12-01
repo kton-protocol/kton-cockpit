@@ -322,6 +322,16 @@ A program that drives the binary reads stdout. Under `--json`, and for a verb ca
 argument, stdout MUST be one JSON document whatever happens:
 - the listings (`say --json`, `ask --json`), `version`, `trust list`, `federation list`, `config`,
   `index status`, `sync` and `run list` MUST have a `--json` form;
+- `version --json` MUST list `features`, stable words for what this cockpit can do (`say.batch`,
+  `say.stored-fields`), so a frontend checks a feature rather than a release number, which a build from main
+  does not have (it reports `(devel)`); a feature, once listed, stays listed while its behaviour holds;
+  a feature's word is tied to its behaviour, so each is held by the tests of that behaviour, not only by the list:
+  `say.batch` by the batch tests of §8.9, `say.stored-fields` by the stored-field tests of §6 (kton-review on #287).
+  > **Checked by:** `TestVersion_TheJSONListsTheFeatures`; `say.batch`: `TestSayBatch_ManyClaimsInOneWriteChainInOrder`,
+  > `TestSayBatch_OneBadClaimRefusesTheBatchAndWritesNothing`, `TestServe_SayBatchAnswersInOrderAndRefusesWithStoredFields`;
+  > `say.stored-fields`: `TestSay_AnAnchorFailureAfterStoringNamesTheStoredClaim`,
+  > `TestSayBatch_AnAnchorFailureAfterStoringListsAllStoredClaims`, `TestSayBatch_AStoreRefusalNamesTheClaimsLeftHanging`,
+  > `TestSayBatch_ARefusalBeforeStoringCarriesNoStoredField`.
 - a refusal MUST be `{code, clause, reason}` on stdout with exit 2, and any other error the same
   object with code `error` and exit 1; the reason is on stderr as well;
 - **a refusal that came after a claim was stored MUST say so in fields, not only in prose.** `say` and
@@ -791,6 +801,15 @@ answer names its id and says not to seed it again.
 
 > **Checked by:** `TestScopeSeed_ANameIsOpenedOnce`.
 
+`scope seed`, `scope seal` and `scope read` are a Go API first — `cockpit.ScopeSeed`, `ScopeSeal` and
+`ScopeRead` on `*Cockpit` — with the command line on top: it parses, calls them and prints (PRINCIPLES.md,
+principle 3). A refusal they make carries a code (`scope.name`, `scope.exists`, `scope.unknown`,
+`scope.noparent`, `scope.parentmissing`, `scope.empty`, `scope.notscope`); a seal's warnings come back in
+the result instead of being printed.
+
+> **Checked by:** `TestScopeSeed_OpensOnceAndDoesNotEditTheConfig`, `TestScopeSeal_RatchetsAndRefusesWhereThereIsNoParent`,
+> `TestScopeRead_JudgesAForeignFileWithoutIngestingIt`, `TestScopeRead_Refusals`, `TestCLI_ThinFilesDoNotHoldLogic`.
+
 The tip MUST be read from the substrate on every claim, never remembered between them. A cockpit
 that cached it would hold mutable state about a chain it does not own, and would be stale the moment
 another writer's claim arrived.
@@ -1218,9 +1237,20 @@ more endpoints: runs, steps, wiring, file candidates and parameter candidates. I
 - With `execution.entrypoint` configured, a recorded command line MUST start with that word, which
   is dropped, and the image from the record's `envRef` comes first. This is the form a package
   carries. A command line that does not start with it is refused, not rewritten.
+- The lineage links an input to an earlier output by its bytes alone, and cannot tell a fixed file that
+  happens to carry those bytes from one that came out of that step. `cut` (`workflow propose|extract --cut
+  EXECUTION`, a foton id or unique prefix) leaves the named executions out of the ray, with every execution
+  that reaches the endpoints only through them; their outputs then reach the rest as plain inputs, fixed or
+  holes. A cut that names no execution of the ray, or several, is refused; `cut` beside another query is
+  refused; extract must be given the cuts propose was given.
+- A pick by number names a candidate of one proposal. propose prints that proposal's fingerprint (its
+  numbered candidate list), and extract MUST be given it with numbered picks: without it the picks are refused
+  (`proposal.unpinned`), against another proposal (another cut, records that moved) too (`proposal.changed`), so a
+  number never binds another candidate.
 
 > **Checked by:** `TestRay_TheProposalOffersWhatTheRunsShowAndDecidesNothing`,
-> `TestRay_TheAdapterTranslatesOnlyTheNamedEntrypoint`.
+> `TestRay_TheAdapterTranslatesOnlyTheNamedEntrypoint`, `TestCutLineage_LeavesOutTheCutProducerAndWhatOnlyItLeadsTo`,
+> `TestAsk_CutBesideAnotherQueryIsRefused`, `TestPicks_NeedTheFingerprintOfTheProposalTheyWereReadFrom`.
 
 ### 9.8 Federated sources *(optional)*
 

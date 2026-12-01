@@ -64,7 +64,7 @@ func runConfig(ctx context.Context, args []string) error {
 		return nil
 	case 1:
 		b, _ := os.ReadFile(cfgPath)
-		v, ok := getPath(b, strings.Split(args[0], "."))
+		v, ok := config.GetPath(b, strings.Split(args[0], "."))
 		if !ok {
 			fmt.Printf("not set — the default applies (cockpit config shows it)\n")
 			return nil
@@ -90,11 +90,11 @@ func runConfig(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	edit := set(path, parseValue(raw))
+	edit := config.Set(path, parseValue(raw))
 	if raw == "--unset" {
-		edit = func(b []byte) ([]byte, error) { return unsetPath(b, path) }
+		edit = config.Unset(path)
 	}
-	if err := editConfig(cfgPath, edit); err != nil {
+	if err := config.EditFile(cfgPath, edit); err != nil {
 		return err
 	}
 	if _, err := config.Load(ctx, "."); err != nil {
@@ -102,7 +102,7 @@ func runConfig(ctx context.Context, args []string) error {
 		return fmt.Errorf("%v\n(.kton/cockpit.config.json is unchanged)", strings.TrimPrefix(err.Error(), "cockpit: "))
 	}
 	b, _ := os.ReadFile(cfgPath)
-	if v, ok := getPath(b, path); ok {
+	if v, ok := config.GetPath(b, path); ok {
 		fmt.Printf("%s = %s\n", key, v)
 	} else {
 		fmt.Printf("%s unset\n", key)
@@ -154,48 +154,6 @@ func parseValue(s string) any {
 		return v
 	}
 	return s
-}
-
-func getPath(doc []byte, path []string) (json.RawMessage, bool) {
-	cur := json.RawMessage(doc)
-	for _, k := range path {
-		o, err := parseObject(cur)
-		if err != nil {
-			return nil, false
-		}
-		found := false
-		for _, m := range o {
-			if m.key == k {
-				cur, found = m.val, true
-			}
-		}
-		if !found {
-			return nil, false
-		}
-	}
-	return cur, true
-}
-
-func unsetPath(doc []byte, path []string) ([]byte, error) {
-	o, err := parseObject(doc)
-	if err != nil {
-		return nil, err
-	}
-	for i := range o {
-		if o[i].key != path[0] {
-			continue
-		}
-		if len(path) == 1 {
-			return append(o[:i:i], o[i+1:]...).marshal()
-		}
-		v, err := unsetPath(o[i].val, path[1:])
-		if err != nil {
-			return nil, err
-		}
-		o[i].val = v
-		return o.marshal()
-	}
-	return doc, nil
 }
 
 func configOverview(cfg *config.Config, cfgPath string) {

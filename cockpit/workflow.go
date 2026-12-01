@@ -3,6 +3,8 @@ package cockpit
 import (
 	"context"
 	"crypto/ed25519"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -39,8 +41,9 @@ import (
 // ---- propose ---------------------------------------------------------------------------------------
 
 // WorkflowPropose is ask {query: "ray"} under its own name.
-func (c *Cockpit) WorkflowPropose(ctx context.Context, refs []string) (*AskResult, error) {
-	return c.Ask(ctx, AskRequest{Query: "ray", Refs: refs})
+// cut leaves executions out of the ray (AskRequest.Cut).
+func (c *Cockpit) WorkflowPropose(ctx context.Context, refs []string, cut ...string) (*AskResult, error) {
+	return c.Ask(ctx, AskRequest{Query: "ray", Refs: refs, Cut: cut})
 }
 
 // ---- extract ---------------------------------------------------------------------------------------
@@ -49,6 +52,11 @@ func (c *Cockpit) WorkflowPropose(ctx context.Context, refs []string) (*AskResul
 type WorkflowExtractRequest struct {
 	Refs   []string       `json:"refs"`
 	Choice ktonpkg.Choice `json:"choice"`
+	// Cut leaves executions out of the ray, as propose's cut does: extract must cut what propose cut.
+	Cut []string `json:"cut,omitempty"`
+	// Proposal is the fingerprint propose printed. Numbered picks require it, and a proposal that differs
+	// (another cut, another registry state) is refused, so a number never binds another candidate.
+	Proposal string `json:"proposal,omitempty"`
 	// Picks choose holes and parameters by the numbers propose printed; they add to Choice.
 	Picks []Pick `json:"picks,omitempty"`
 	// Label is the revision; "1" when empty.
@@ -93,7 +101,7 @@ func (c *Cockpit) WorkflowExtract(ctx context.Context, in WorkflowExtractRequest
 	if err := unlockKeys(r, cfg.NektonKey); err != nil {
 		return nil, err
 	}
-	execs, where, _, err := rayExecutions(ctx, cfg, r, in.Refs, &AskFilter{})
+	execs, where, _, err := rayExecutions(ctx, cfg, r, in.Refs, &AskFilter{}, in.Cut)
 	if err != nil {
 		return nil, err
 	}
@@ -125,6 +133,9 @@ func (c *Cockpit) WorkflowExtract(ctx context.Context, in WorkflowExtractRequest
 			"the reference %q is neither a run of the proposal nor one of the results given", in.Choice.Reference)
 	}
 	in.Choice.Reference = run
+	if err := picksMatchProposal(prop, in.Picks, in.Proposal); err != nil {
+		return nil, err
+	}
 	if err := resolvePicks(prop, in.Picks, &in.Choice); err != nil {
 		return nil, refuse("ray.choice", "SPEC §7.6", "%v", err)
 	}
@@ -839,6 +850,34 @@ func resolvePicks(p *ktonpkg.Proposal, picks []Pick, ch *ktonpkg.Choice) error {
 		default:
 			return fmt.Errorf("--param %s=%d: candidate %d is a file — use --hole", pk.Name, pk.Number, pk.Number)
 		}
+	}
+	return nil
+}
+
+// proposalFingerprint names a proposal's numbered candidate list: the numbers of extract's picks refer to
+// it, so the same list gives the same fingerprint and any change in it another one.
+func proposalFingerprint(p *ktonpkg.Proposal) string {
+	b, _ := json.Marshal(Candidates(p))
+	h := sha256.Sum256(b)
+	return hex.EncodeToString(h[:8])
+}
+
+// picksMatchProposal holds numbered picks to the proposal they were read from: without its fingerprint
+// they are refused (proposal.unpinned), and against another proposal too (proposal.changed), since the
+// same number would name another candidate there (kton-review C1 on #289).
+func picksMatchProposal(prop *ktonpkg.Proposal, picks []Pick, given string) error {
+	if len(picks) == 0 {
+		return nil
+	}
+	// Neither refusal names the fingerprint extract computed: after a forgotten --cut it is the wrong
+	// proposal's, and pasting it would bind the wrong candidate again (kton-review on #289).
+	switch {
+	case given == "":
+		return refuse("proposal.unpinned", "SPEC §9.7",
+			"numbered picks need the proposal they were read from: give the --proposal fingerprint propose printed for that list (propose again, with the same --cut, if you do not have it)")
+	case given != proposalFingerprint(prop):
+		return refuse("proposal.changed", "SPEC §9.7",
+			"the candidates and their numbers are not the ones of proposal %s (another --cut, or the records moved): propose again, with the --cut you mean, and pick from that list", given)
 	}
 	return nil
 }

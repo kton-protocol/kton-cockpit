@@ -56,12 +56,13 @@ const rayTemplate = "derived-from"
 // executions. It uses `ask lineage`'s own path, so a record that does not verify, or that the
 // filter excludes, never reaches the proposal.
 func rayExecutions(ctx context.Context, cfg *config.Config, r index.Reader, refs []string,
-	filter *AskFilter) ([]ktonpkg.Execution, map[string]string, []string, error) {
+	filter *AskFilter, cut []string) ([]ktonpkg.Execution, map[string]string, []string, error) {
 	if len(refs) == 0 {
 		return nil, nil, nil, refuse("argument", "", "a ray needs at least one endpoint (refs)")
 	}
 	seen := map[string]bool{}
 	var ids []string
+	endpoints := map[string]bool{}
 	for _, ref := range refs {
 		hash := ref
 		if !strings.HasPrefix(ref, "sha256:") {
@@ -74,6 +75,7 @@ func rayExecutions(ctx context.Context, cfg *config.Config, r index.Reader, refs
 			}
 			hash = h
 		}
+		endpoints[hash] = true
 		out, err := askLineage(ctx, cfg, r, AskRequest{Query: "lineage", Ref: hash}, filter)
 		if err != nil {
 			return nil, nil, nil, err
@@ -91,13 +93,25 @@ func rayExecutions(ctx context.Context, cfg *config.Config, r index.Reader, refs
 	}
 	sort.Strings(ids)
 
-	where := map[string]string{} // hash → repo-relative path, to fetch the bytes from
-	var execs []ktonpkg.Execution
+	recs := map[string]*binaries.FotonDetail{}
 	for _, id := range ids {
 		rec, err := r.FotonByID(ctx, id)
 		if err != nil {
 			return nil, nil, nil, refuse("kernel", "", "%v", err)
 		}
+		recs[id] = rec
+	}
+	if len(cut) > 0 {
+		var err error
+		if ids, err = cutLineage(ids, recs, endpoints, cut); err != nil {
+			return nil, nil, nil, refuse("argument", "SPEC §9.7", "%v", err)
+		}
+	}
+
+	where := map[string]string{} // hash → repo-relative path, to fetch the bytes from
+	var execs []ktonpkg.Execution
+	for _, id := range ids {
+		rec := recs[id]
 		e, err := executionOf(rec, cfg.Raw.Execution.Entrypoint)
 		if err != nil {
 			return nil, nil, nil, refuse("ray.adapter", "SPEC §9.7", "%v", err)
@@ -174,7 +188,7 @@ func askRay(ctx context.Context, cfg *config.Config, r index.Reader, in AskReque
 	if len(refs) == 0 && in.Ref != "" {
 		refs = []string{in.Ref}
 	}
-	execs, where, ids, err := rayExecutions(ctx, cfg, r, refs, filter)
+	execs, where, ids, err := rayExecutions(ctx, cfg, r, refs, filter, in.Cut)
 	if err != nil {
 		return nil, err
 	}
@@ -189,9 +203,9 @@ func askRay(ctx context.Context, cfg *config.Config, r index.Reader, in AskReque
 		}
 	}
 	return &AskResult{Query: in.Query, Ref: strings.Join(refs, ", "), FilterApplied: filter.describe(),
-		Included: ids, Proposal: p, Executions: execs, Endpoints: endpoints,
-		Raw: fmt.Sprintf("%d run(s), %d step(s), %d file candidate(s), %d parameter candidate(s), %d conflict(s)",
-			len(p.Runs), len(p.Steps), len(p.Files), len(p.Params), len(p.Conflicts))}, nil
+		Included: ids, Proposal: p, ProposalFingerprint: proposalFingerprint(p), Executions: execs, Endpoints: endpoints,
+		Raw: fmt.Sprintf("%d run(s), %d step(s), %d file candidate(s), %d parameter candidate(s), %d conflict(s); proposal %s",
+			len(p.Runs), len(p.Steps), len(p.Files), len(p.Params), len(p.Conflicts), proposalFingerprint(p))}, nil
 }
 
 // publishRay writes the chosen potential as a package into the repository and records where it
@@ -219,7 +233,7 @@ func (c *Cockpit) publishRay(ctx context.Context, cfg *config.Config, in Publish
 	if err := unlockKeys(r, cfg.NektonKey); err != nil {
 		return nil, err
 	}
-	execs, where, _, err := rayExecutions(ctx, cfg, r, rp.Refs, &AskFilter{})
+	execs, where, _, err := rayExecutions(ctx, cfg, r, rp.Refs, &AskFilter{}, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -286,4 +300,62 @@ func (c *Cockpit) publishRay(ctx context.Context, cfg *config.Config, in Publish
 		Ray: &RayResult{Dir: rp.Dir, RayID: rayID, BundleID: bundleID, DerivedFrom: derived,
 			ClaimID: claimID},
 	}, nil
+}
+
+// cutLineage leaves the cut executions out of ids, and every execution that reaches the endpoints only
+// through them: what remains is what the endpoints' bytes lead back to without passing a cut one. A cut
+// names a foton id or a unique prefix of one among ids; one that names none, or several, is refused.
+func cutLineage(ids []string, recs map[string]*binaries.FotonDetail, endpoints map[string]bool, cut []string) ([]string, error) {
+	gone := map[string]bool{}
+	for _, c := range cut {
+		c = strings.TrimSpace(c)
+		var hit []string
+		for _, id := range ids {
+			if id == c || strings.HasPrefix(id, c) || strings.HasPrefix(strings.TrimPrefix(id, "sha256:"), c) {
+				hit = append(hit, id)
+			}
+		}
+		switch len(hit) {
+		case 0:
+			return nil, fmt.Errorf("cut %s names no execution of this ray", c)
+		case 1:
+			gone[hit[0]] = true
+		default:
+			return nil, fmt.Errorf("cut %s names %d executions of this ray: give more of the id", c, len(hit))
+		}
+	}
+	// Walk back from the endpoints by bytes: an execution stays when one of its outputs is an endpoint
+	// or an input of an execution that stays, and it is not cut.
+	wanted := map[string]bool{}
+	for h := range endpoints {
+		wanted[h] = true
+	}
+	keep := map[string]bool{}
+	for changed := true; changed; {
+		changed = false
+		for _, id := range ids {
+			if keep[id] || gone[id] {
+				continue
+			}
+			for _, o := range recs[id].Outputs {
+				if wanted[o.Hash] {
+					keep[id], changed = true, true
+					for _, in := range recs[id].Inputs {
+						wanted[in.Hash] = true
+					}
+					break
+				}
+			}
+		}
+	}
+	var out []string
+	for _, id := range ids {
+		if keep[id] {
+			out = append(out, id)
+		}
+	}
+	if len(out) == 0 {
+		return nil, fmt.Errorf("the cut leaves nothing that leads to the endpoints")
+	}
+	return out, nil
 }
