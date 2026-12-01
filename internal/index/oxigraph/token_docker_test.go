@@ -44,6 +44,12 @@ func TestOxigraph_TheDaemonGetsTheTokenAndTheClientSendsIt(t *testing.T) {
 	if strings.Contains(string(out), strings.TrimSpace(string(first))) {
 		t.Fatal("the token itself is in the container's configuration")
 	}
+	if l.Guarded == nil || *l.Guarded {
+		t.Fatalf("the pinned upstream image ignores the token, so the daemon is not guarded: %v", l.Guarded)
+	}
+	if n := oxigraph.UnguardedNote(); n != "index unguarded (its image ignores the token)" {
+		t.Fatalf("doctor's note: %q", n)
+	}
 	if n, err := d.Registries(ctx); err != nil || n != 0 {
 		t.Fatalf("a request with the header: %d %v", n, err)
 	}
@@ -105,6 +111,12 @@ func TestOxigraph_AGuardedImageAnswers401WithoutTheTokenAnd200With(t *testing.T)
 	t.Cleanup(func() { oxigraph.Stop(context.Background(), cfg) })
 	if _, err := d.Registries(ctx); err != nil {
 		t.Fatalf("with the token: %v", err)
+	}
+	if _, l, _ := oxigraph.Running(ctx); l == nil || l.Guarded == nil || !*l.Guarded {
+		t.Fatalf("the lock should say guarded: %+v", l)
+	}
+	if n := oxigraph.UnguardedNote(); n != "" {
+		t.Fatalf("a guarded daemon is not accused: %q", n)
 	}
 	for _, path := range []string{"/query?query=ASK%7B%7D"} {
 		resp, err := http.Get(d.URL + path)

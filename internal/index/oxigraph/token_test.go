@@ -197,3 +197,42 @@ func TestToken_AGuardsEarly401IsNotAReadyDaemon(t *testing.T) {
 		t.Fatalf("no token: %v", err)
 	}
 }
+
+// Started with a token is not guarded: guarded is what the daemon answers to a request without one.
+func TestToken_GuardedIsWhatTheDaemonAnswersWithoutTheHeader(t *testing.T) {
+	for _, c := range []struct {
+		code int
+		want bool
+	}{{http.StatusUnauthorized, true}, {http.StatusForbidden, true}, {http.StatusOK, false}} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Header.Get("Authorization") != "" {
+				t.Error("the probe must go out without the header")
+			}
+			w.WriteHeader(c.code)
+		}))
+		d := &Daemon{URL: srv.URL, token: "t"}
+		if got := d.refusesWithoutToken(context.Background()); got != c.want {
+			t.Errorf("answer %d: guarded %v, want %v", c.code, got, c.want)
+		}
+		srv.Close()
+	}
+}
+
+func TestToken_DoctorSaysUnguardedOnlyForADaemonThatServedWithoutIt(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("COCKPIT_INDEX_DIR", dir)
+	for _, c := range []struct {
+		lock string
+		want bool
+	}{
+		{`{"url":"http://x","token":true,"guarded":false}`, true},
+		{`{"url":"http://x","token":true,"guarded":true}`, false},
+		{`{"url":"http://x","token":true}`, false}, // started before the check: unknown, not accused
+		{`{"url":"http://x"}`, false},
+	} {
+		os.WriteFile(filepath.Join(dir, "daemon.json"), []byte(c.lock), 0o644)
+		if got := UnguardedNote() != ""; got != c.want {
+			t.Errorf("%s: note %v, want %v", c.lock, got, c.want)
+		}
+	}
+}

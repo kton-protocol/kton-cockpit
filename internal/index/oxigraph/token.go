@@ -7,10 +7,12 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"time"
 
 	"github.com/kton-protocol/kton-cockpit/internal/nofollow"
 )
@@ -126,4 +128,33 @@ func (d *Daemon) newRequest(ctx context.Context, method, path, contentType strin
 		req.Header.Set("Authorization", "Bearer "+d.token)
 	}
 	return req, nil
+}
+
+// refusesWithoutToken asks the daemon one query without the header and says whether it was refused
+// (401 or 403): whether the image enforces the token, not merely whether one was handed to it. It is
+// the only request that goes out bare, on purpose, and so does not use newRequest.
+func (d *Daemon) refusesWithoutToken(ctx context.Context) bool {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, d.URL+"/query?query="+url.QueryEscape("ASK {}"), nil)
+	if err != nil {
+		return false
+	}
+	resp, err := (&http.Client{Timeout: 10 * time.Second}).Do(req)
+	if err != nil {
+		return false
+	}
+	resp.Body.Close()
+	return resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden
+}
+
+// UnguardedNote is what doctor says of the machine's daemon when it was started with a token but its
+// image ignores it ("" otherwise, and for a daemon started before the check).
+func UnguardedNote() string {
+	dir, err := Dir()
+	if err != nil {
+		return ""
+	}
+	if l, ok := readLock(dir); ok && l.Token && l.Guarded != nil && !*l.Guarded {
+		return "index unguarded (its image ignores the token)"
+	}
+	return ""
 }

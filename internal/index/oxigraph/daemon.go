@@ -60,6 +60,10 @@ type lock struct {
 	// Token says the daemon was started with the index directory's token file. A lock without it
 	// belongs to a daemon an older cockpit started, which takes every request.
 	Token bool `json:"token,omitempty"`
+	// Guarded is what the daemon answered, once it ran, to a request without the token: refused (true)
+	// or served (false, an image that ignores the token). Nil in a lock written before it was checked.
+	// Token says a token was sent; Guarded says it is needed.
+	Guarded *bool `json:"guarded,omitempty"`
 }
 
 // startWait is how long a started daemon has to answer.
@@ -387,7 +391,8 @@ func start(ctx context.Context, cfg *config.Config, dir, image string) (*Daemon,
 	if err := d.schema(ctx, true); err != nil {
 		return nil, err
 	}
-	b, _ := json.MarshalIndent(lock{Container: name, URL: d.URL, Image: image, Schema: Schema, Memory: memory, MemoryFrom: memoryFrom, Token: true}, "", "  ")
+	guarded := d.refusesWithoutToken(ctx)
+	b, _ := json.MarshalIndent(lock{Container: name, URL: d.URL, Image: image, Schema: Schema, Memory: memory, MemoryFrom: memoryFrom, Token: true, Guarded: &guarded}, "", "  ")
 	return d, os.WriteFile(filepath.Join(dir, "daemon.json"), b, 0o644)
 }
 
