@@ -212,7 +212,7 @@ which the cockpit MUST NOT read or write.
 - **`trust add`, `trust list` and `trust remove` are a Go API first** — `cockpit.TrustAdd`, `TrustList` and
   `TrustRemove` on `*Cockpit` — with the command line on top: it parses, calls and prints (PRINCIPLES.md,
   principle 3). Tier `self` is refused for both add and remove (`trust.self`), removing a tier that is not
-  configured is `trust.unknown`; `TrustAdd` without `Yes` writes nothing.
+  configured is `trust.unknown`, a tier name the configuration would refuse is `trust.name` before any key is written; `TrustAdd` without `Yes` writes nothing.
 - **Publish never writes `.kton/`**, and a container run sees it masked (§10.2).
 
 > **Checked by:** `TestLayout_TheReservedNamesCoverTheLayout`, `TestPersist_NeverTakesKtonLocal`,
