@@ -59,6 +59,9 @@ func TestOxigraph_TheDaemonGetsTheTokenAndTheClientSendsIt(t *testing.T) {
 // A daemon an older cockpit started (its lock says nothing of a token, there is no token file) is
 // adopted as it is.
 func TestOxigraph_ADaemonWithoutATokenFromAnOlderCockpitIsAdopted(t *testing.T) {
+	if guardedSuite() {
+		t.Skip("a daemon an older cockpit started took every request; the guarded image refuses a header-less client by design")
+	}
 	ctx := context.Background()
 	dir := t.TempDir()
 	t.Setenv("COCKPIT_INDEX_DIR", dir)

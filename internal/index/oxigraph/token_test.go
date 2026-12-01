@@ -9,7 +9,9 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/kton-protocol/kton-cockpit/internal/config"
 )
@@ -163,4 +165,35 @@ func (d *Daemon) requestMarked(ctx context.Context) ([]byte, error) {
 	}
 	req.Header.Set("X-Test-Bare", "1")
 	return do(req)
+}
+
+// A guard answers 401 at once, before the engine behind it is up: with a token in hand that is not "up".
+// relocate takes a restarted daemon for ready only when the token is accepted.
+func TestToken_AGuardsEarly401IsNotAReadyDaemon(t *testing.T) {
+	var n atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if n.Add(1) <= 3 {
+			http.Error(w, "starting", http.StatusUnauthorized)
+			return
+		}
+		w.Write([]byte("ok"))
+	}))
+	defer srv.Close()
+	d := &Daemon{URL: srv.URL, token: "t"}
+	ctx := context.Background()
+	if err := d.ping(ctx); err == nil || !strings.Contains(err.Error(), TokenFile) {
+		t.Fatalf("a 401 to the token is an error naming the file: %v", err)
+	}
+	n.Store(0)
+	if !d.waitUp(ctx, 5*time.Second, 5*time.Millisecond) {
+		t.Fatal("it should come up once the guard lets the token through")
+	}
+	if got := n.Load(); got != 4 {
+		t.Fatalf("it waited for the 200: %d requests", got)
+	}
+	// Without a token there is nothing to be refused for: any answer below 500 shows a server is there.
+	n.Store(0)
+	if err := (&Daemon{URL: srv.URL}).ping(ctx); err != nil {
+		t.Fatalf("no token: %v", err)
+	}
 }

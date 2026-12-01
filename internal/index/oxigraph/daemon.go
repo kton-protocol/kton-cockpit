@@ -256,11 +256,9 @@ func relocate(ctx context.Context, cfg *config.Config, dir string, l *lock, toke
 		return false
 	}
 	// Just restarted, it may not answer yet: a few seconds, not start's 30.
-	d := &Daemon{URL: "http://" + addr, Dir: dir}
-	for deadline := time.Now().Add(5 * time.Second); d.ping(ctx) != nil; time.Sleep(200 * time.Millisecond) {
-		if time.Now().After(deadline) {
-			return false
-		}
+	d := &Daemon{URL: "http://" + addr, Dir: dir, token: token}
+	if !d.waitUp(ctx, 5*time.Second, 200*time.Millisecond) {
+		return false
 	}
 	if d.URL == l.URL {
 		return true
@@ -268,6 +266,16 @@ func relocate(ctx context.Context, cfg *config.Config, dir string, l *lock, toke
 	l.URL = d.URL
 	b, _ := json.MarshalIndent(l, "", "  ")
 	return os.WriteFile(filepath.Join(dir, "daemon.json"), b, 0o644) == nil
+}
+
+// waitUp polls ping until it answers or within has passed.
+func (d *Daemon) waitUp(ctx context.Context, within, every time.Duration) bool {
+	for deadline := time.Now().Add(within); d.ping(ctx) != nil; time.Sleep(every) {
+		if time.Now().After(deadline) {
+			return false
+		}
+	}
+	return true
 }
 
 // Running returns the machine's daemon if one is up, without starting one.
@@ -545,6 +553,19 @@ func (d *Daemon) ping(ctx context.Context) error {
 		return err
 	}
 	resp.Body.Close()
+	// With a token, up means a 2xx: a guard answers 401 at once, before the engine behind it is up, and
+	// a restarted daemon taken for ready that early fails its next request (cockpit-runtime, F1 on #308).
+	// A 401 to the token itself is a wrong token, not a daemon that is up. Without one there is nothing
+	// to be refused for, and anything below 500 shows a server is there.
+	if d.token != "" {
+		switch {
+		case resp.StatusCode == http.StatusUnauthorized:
+			return fmt.Errorf("%s refused the token in the index directory's %s file (%s)", d.URL, TokenFile, resp.Status)
+		case resp.StatusCode >= 300:
+			return fmt.Errorf("%s answers %s", d.URL, resp.Status)
+		}
+		return nil
+	}
 	if resp.StatusCode >= 500 {
 		return fmt.Errorf("%s answers %s", d.URL, resp.Status)
 	}

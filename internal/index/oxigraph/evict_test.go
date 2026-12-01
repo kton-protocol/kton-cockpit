@@ -6,7 +6,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"net/http"
 	"net/url"
 	"os"
 	"os/exec"
@@ -101,13 +100,8 @@ func (w *evWorld) graphTriples(g string) int64 {
 
 func (w *evWorld) update(u string) {
 	w.t.Helper()
-	resp, err := http.PostForm(w.d.URL+"/update", url.Values{"update": {u}})
-	if err != nil {
-		w.t.Fatal(err)
-	}
-	resp.Body.Close()
-	if resp.StatusCode >= 300 {
-		w.t.Fatalf("update: %s", resp.Status)
+	if _, err := w.d.Post(context.Background(), "/update", "", url.Values{"update": {u}}); err != nil {
+		w.t.Fatalf("update: %v", err)
 	}
 }
 
