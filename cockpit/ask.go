@@ -13,7 +13,7 @@ import (
 	"github.com/kton-protocol/kton-cockpit/internal/binaries"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
 	"github.com/kton-protocol/kton-cockpit/internal/index"
-	"github.com/kton-protocol/kton-cockpit/internal/material"
+	"github.com/kton-protocol/kton-cockpit/internal/recordhook"
 	"github.com/kton-protocol/kton-cockpit/internal/repofile"
 	"kton.dev/plankton/core"
 
@@ -139,7 +139,7 @@ type RecordVerification struct {
 	//
 	// It is a read per record, so it is gathered only where it can be reported. Empty means nothing
 	// is attached — which is the normal case and says nothing bad about the record.
-	Material []material.Report `json:"material,omitempty"`
+	Material []MaterialReport `json:"material,omitempty"`
 	// Locators are where this record's files can be fetched, each signed by a producer this repo
 	// trusts (kton §6.6.1: a foton/v1 record carries none itself). Same redaction as Material.
 	Locators []verify.Locator `json:"locators,omitempty"`
@@ -347,7 +347,7 @@ func askClaims(ctx context.Context, cfg *config.Config, r index.Reader, in AskRe
 			excluded = append(excluded, c.ID)
 			continue
 		}
-		mats, merr := material.Describe(ctx, cfg, r, c.ID, material.Claim, verifyingKey)
+		mats, merr := recordhook.Describe(ctx, cfg, r, c.ID, recordhook.Claim, verifyingKey)
 		if merr != nil {
 			return nil, refuse("kernel", "", "reading the verification material on %s failed: %v", c.ID, merr)
 		}
@@ -484,7 +484,7 @@ func siftFoton(ctx context.Context, cfg *config.Config, r index.Reader, id strin
 		out.Excluded = append(out.Excluded, id)
 		return false, ""
 	}
-	mats, merr := material.Describe(ctx, cfg, r, id, material.Foton, verifyingKey)
+	mats, merr := recordhook.Describe(ctx, cfg, r, id, recordhook.Foton, verifyingKey)
 	if merr != nil {
 		return false, fmt.Sprintf("reading the verification material on %s failed: %v", id, merr)
 	}

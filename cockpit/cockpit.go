@@ -16,7 +16,7 @@ package cockpit
 
 import (
 	"github.com/kton-protocol/kton-cockpit/internal/binaries"
-	"github.com/kton-protocol/kton-cockpit/internal/material"
+	"github.com/kton-protocol/kton-cockpit/internal/recordhook"
 )
 
 // Cockpit knows only where it starts — never the configuration. Every call re-resolves the
@@ -61,5 +61,5 @@ type (
 	// FotonDetail is what one run did, as the record query returns it.
 	FotonDetail = binaries.FotonDetail
 	// MaterialReport is one item of evidence attached to a record, with whether it was evaluated.
-	MaterialReport = material.Report
+	MaterialReport = recordhook.Report
 )

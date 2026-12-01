@@ -4,16 +4,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/kton-protocol/kton-cockpit/internal/recordhook"
 	"slices"
 	"sort"
 	"strings"
 
 	"kton.dev/plankton/core"
 
-	"github.com/kton-protocol/kton-cockpit/internal/anchor"
 	"github.com/kton-protocol/kton-cockpit/internal/binaries"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
-	"github.com/kton-protocol/kton-cockpit/internal/material"
 	"github.com/kton-protocol/kton-cockpit/internal/show"
 )
 
@@ -208,6 +207,9 @@ func (c *Cockpit) Say(ctx context.Context, in SayRequest) (*SayResult, error) {
 	if !cfg.Raw.Verbs.Say {
 		return nil, refuse("verb.disabled", "SPEC §6", "say is disabled by this repo's cockpit.config.json")
 	}
+	if err := recordhook.Preflight(cfg); err != nil {
+		return nil, ModuleAbsentRefusal(err)
+	}
 	r := binaries.New(cfg)
 	tr := newTrace("say")
 	defer tr.end()
@@ -293,16 +295,12 @@ func (c *Cockpit) Say(ctx context.Context, in SayRequest) (*SayResult, error) {
 	// A claim carries the same configured evidence a foton does. A cockpit whose certificate rode
 	// only on its fotons would say who produced a result and leave who VOUCHED for it unattributed —
 	// and a claim is exactly the record where that question is being asked.
-	if err := material.Attach(ctx, cfg, r, claimID, material.Claim); err != nil {
-		return nil, refuseStored(stored, nil, "material", "SPEC §11", "%v", err)
-	}
-
-	var anchored *anchor.Entry
-	if cfg.Raw.Anchor.Enabled {
-		anchored, err = anchor.Record(ctx, cfg, claimID, anchor.Claim)
-		if err != nil {
-			return nil, refuseStored(stored, nil, "anchor", "", "the claim was registered but anchoring it failed: %v", err)
-		}
+	// The anchor, when the repository anchors, follows it. Both are hooks the material and anchor modules
+	// register (hooks.go).
+	anchored, err := recordhook.Run(ctx, cfg, r, claimID, recordhook.Claim)
+	if err != nil {
+		f := err.(*recordhook.Failure)
+		return nil, refuseStored(stored, nil, f.Code, f.Clause, "%v", err)
 	}
 
 	registryPaths := []string{config.Rel("nekton")}
@@ -358,8 +356,8 @@ func (c *Cockpit) Say(ctx context.Context, in SayRequest) (*SayResult, error) {
 		Kept:         kept,
 	}
 	out.Via, out.ViaFrom = reproducedVia, reproducedViaFrom
-	if anchored != nil {
-		out.RekorLogIndex, out.RekorUUID = anchored.LogIndex, anchored.UUID
+	if anchored.RekorUUID != "" {
+		out.RekorLogIndex, out.RekorUUID = anchored.RekorLogIndex, anchored.RekorUUID
 	}
 	if chain != nil {
 		out.Chain = &ChainPosition{

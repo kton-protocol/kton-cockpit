@@ -36,73 +36,8 @@ import (
 	"github.com/kton-protocol/kton-cockpit/internal/binaries"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
 	"github.com/kton-protocol/kton-cockpit/internal/index"
+	"github.com/kton-protocol/kton-cockpit/internal/recordhook"
 )
-
-// Kind selects which substrate holds the record, and so which binary stores and returns its
-// evidence. It mirrors anchor.Kind and verify.Kind rather than sharing one, because a single
-// shared enum would make every one of those packages import whichever package defined it.
-type Kind int
-
-const (
-	Foton Kind = iota
-	Claim
-)
-
-// Verdict is what this cockpit is prepared to say about one piece of evidence.
-type Verdict string
-
-const (
-	// Verified: this cockpit checked the evidence and it holds.
-	Verified Verdict = "verified"
-	// Carried: the evidence travels with the record and nothing here evaluated it. Not a
-	// suspicion and not a defect — most evidence is for a consumer other than this one.
-	Carried Verdict = "carried"
-	// Failed: this cockpit checked the evidence and it does NOT hold. Reported, never silently
-	// dropped and never used to exclude the record on its own: whose word counts is a trust
-	// decision, and trust here is `cockpit.config.json` plus a reader, not this package.
-	Failed Verdict = "failed"
-)
-
-// Reason says WHICH failure, and exists because "failed" alone collapses two findings that demand
-// opposite responses: bytes that are damaged or forged, and a perfectly good certificate wired to
-// the wrong record. Reading that difference out of the prose in Detail would be keying on a
-// sentence, which is the mistake this project removed from say.go's reproduction level.
-//
-// It is a separate axis from Verdict on purpose. Verdict answers "did we check it and did it hold",
-// and for all three of these the answer is the same no; a fourth verdict would make that one axis
-// mean two things.
-type Reason string
-
-const (
-	// NotBound: the certificate parses and may be entirely valid, but it belongs to a different key
-	// than the one that verified this record. Almost always a misconfigured file — the operator
-	// pointed material.attach at the wrong certificate — and almost never an attack, since a forged
-	// binding is what the check makes impossible rather than what it detects.
-	NotBound Reason = "not-bound"
-	// Unreadable: the bytes cannot be decoded or parsed as what they are filed as. Damage or
-	// tampering, not configuration. Worth investigating rather than editing.
-	Unreadable Reason = "unreadable"
-	// Chain: bound to the right key, but nothing this repository configured vouches for it —
-	// expired, or issued by an unknown root. Renew it, or add the root.
-	Chain Reason = "chain"
-)
-
-// Report is one piece of attached evidence, as this cockpit describes it.
-type Report struct {
-	Scheme    string  `json:"scheme"`
-	MediaType string  `json:"mediaType"`
-	Bytes     int     `json:"bytes"`
-	Verdict   Verdict `json:"verdict"`
-	// Reason is set only on a Failed verdict and names which failure it is, so a caller can act on
-	// it without parsing Detail. See Reason.
-	Reason Reason `json:"reason,omitempty"`
-	// CheckedBy names what produced the verdict, so "verified" is never an unattributed claim. It is
-	// a fixed string written in this package, never a value from the configuration — a
-	// configurable one would be a self-asserted label, which is what kton §7.2 says about `by`.
-	CheckedBy string `json:"checkedBy,omitempty"`
-	// Detail says what was found — the certificate's subject, or why nothing could be checked.
-	Detail string `json:"detail,omitempty"`
-}
 
 // A Report is produced HERE, for THIS query, and is never written anywhere. Nothing in this package
 // stores a verdict: Attach writes the configured bytes and only those, so what a peer receives when
@@ -121,11 +56,11 @@ type Report struct {
 // material binds to a content address, so a record whose evidence failed to attach is complete and
 // valid — it simply carries less than intended, and a caller must be able to tell that from a
 // record that was never written.
-func Attach(ctx context.Context, cfg *config.Config, r *binaries.Runner, recordID string, kind Kind) error {
+func Attach(ctx context.Context, cfg *config.Config, r *binaries.Runner, recordID string, kind recordhook.Kind) error {
 	for _, a := range cfg.Attachments() {
 		var err error
 		switch kind {
-		case Claim:
+		case recordhook.Claim:
 			err = r.AttachClaim(ctx, recordID, a.Scheme, a.MediaType, a.File)
 		default:
 			err = r.AttachFoton(ctx, recordID, a.Scheme, a.MediaType, a.File)
@@ -150,11 +85,11 @@ const locatorScheme = "kton-locator/v1"
 // binding to a declared identity would reintroduce exactly the "declared, not verified" hole the
 // verify package exists to close. An empty path means the record verified against no configured
 // key, and then no certificate can be bound and every item reports as carried.
-func Describe(ctx context.Context, cfg *config.Config, r index.Reader, recordID string, kind Kind, verifyingKeyPath string) ([]Report, error) {
+func Describe(ctx context.Context, cfg *config.Config, r index.Reader, recordID string, kind recordhook.Kind, verifyingKeyPath string) ([]recordhook.Report, error) {
 	var stored []binaries.StoredMaterial
 	var err error
 	switch kind {
-	case Claim:
+	case recordhook.Claim:
 		stored, err = r.MaterialForClaim(ctx, recordID)
 	default:
 		stored, err = r.MaterialForFoton(ctx, recordID)
@@ -169,7 +104,7 @@ func Describe(ctx context.Context, cfg *config.Config, r index.Reader, recordID 
 	signer := signingKey(verifyingKeyPath)
 	roots := cfg.X509Roots()
 
-	out := make([]Report, 0, len(stored))
+	out := make([]recordhook.Report, 0, len(stored))
 	for _, s := range stored {
 		// Locators ride the material channel (kton §8.1) but are not evidence about who signed or
 		// when; ask reports them on their own, verified against the tiers (verify.Locators).
@@ -189,16 +124,16 @@ func Describe(ctx context.Context, cfg *config.Config, r index.Reader, recordID 
 // The order matters: try to recognise the artifact first, and fall back to the token only for a
 // note. A certificate filed under a house-specific scheme name is still a certificate and is still
 // checked; a scheme this cockpit knows the name of but cannot parse is still only carried.
-func evaluate(s binaries.StoredMaterial, signer ed25519.PublicKey, roots *x509.CertPool) Report {
-	rep := Report{Scheme: s.Scheme, MediaType: s.MediaType, Verdict: Carried}
+func evaluate(s binaries.StoredMaterial, signer ed25519.PublicKey, roots *x509.CertPool) recordhook.Report {
+	rep := recordhook.Report{Scheme: s.Scheme, MediaType: s.MediaType, Verdict: recordhook.Carried}
 
 	raw, err := base64.StdEncoding.DecodeString(s.Material)
 	if err != nil {
 		// Stored material that will not even base64-decode is corrupt, and saying so is the point:
 		// kton §8.1 guarantees material never affects a record's validity, so the record stands — but the
 		// evidence is unusable and a reader must not read silence as absence.
-		rep.Verdict = Failed
-		rep.Reason = Unreadable
+		rep.Verdict = recordhook.Failed
+		rep.Reason = recordhook.Unreadable
 		rep.CheckedBy = "base64 decode"
 		rep.Detail = "the stored bytes are not valid base64, so this evidence cannot be read at all"
 		return rep
@@ -244,7 +179,7 @@ func parseCertificate(raw []byte) (*x509.Certificate, bool) {
 // Both must hold for VERIFIED. A binding failure is FAILED — the evidence was checked and is not
 // about this record. No configured root is CARRIED, not failed: nothing was checked, and a repo
 // that has declared no trust anchor has not made a judgement to report.
-func checkCertificate(rep Report, cert *x509.Certificate, signer ed25519.PublicKey, roots *x509.CertPool) Report {
+func checkCertificate(rep recordhook.Report, cert *x509.Certificate, signer ed25519.PublicKey, roots *x509.CertPool) recordhook.Report {
 	subject := cert.Subject.String()
 
 	if signer == nil {
@@ -253,8 +188,8 @@ func checkCertificate(rep Report, cert *x509.Certificate, signer ed25519.PublicK
 	}
 	certKey, isEd := cert.PublicKey.(ed25519.PublicKey)
 	if !isEd || !certKey.Equal(signer) {
-		rep.Verdict = Failed
-		rep.Reason = NotBound
+		rep.Verdict = recordhook.Failed
+		rep.Reason = recordhook.NotBound
 		rep.CheckedBy = "key binding"
 		rep.Detail = fmt.Sprintf(
 			"certificate for %q does not belong to the key that signed this record — it may be a valid "+
@@ -275,14 +210,14 @@ func checkCertificate(rep Report, cert *x509.Certificate, signer ed25519.PublicK
 		KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageAny},
 	})
 	if err != nil {
-		rep.Verdict = Failed
-		rep.Reason = Chain
+		rep.Verdict = recordhook.Failed
+		rep.Reason = recordhook.Chain
 		rep.CheckedBy = "crypto/x509 chain verify against material.x509Roots"
 		rep.Detail = fmt.Sprintf("certificate for %q belongs to the signing key but does not verify: %v", subject, err)
 		return rep
 	}
 
-	rep.Verdict = Verified
+	rep.Verdict = recordhook.Verified
 	rep.CheckedBy = "crypto/x509 chain verify against material.x509Roots, plus key binding"
 	rep.Detail = fmt.Sprintf("%s, issued by %s, valid until %s (%d chain(s))",
 		subject, cert.Issuer.String(), cert.NotAfter.UTC().Format(time.RFC3339), len(chains))
@@ -337,19 +272,19 @@ func signingKey(path string) ed25519.PublicKey {
 //
 // Both signing keys are tried, because a certificate is normally issued for one of them and the
 // other will legitimately not match: the strongest answer across the two is the one reported.
-func Preflight(cfg *config.Config) []Report {
+func Preflight(cfg *config.Config) []recordhook.Report {
 	signers := []ed25519.PublicKey{
 		signingKey(pubHalf(cfg.PlanktonKey)),
 		signingKey(pubHalf(cfg.NektonKey)),
 	}
 	roots := cfg.X509Roots()
 
-	out := make([]Report, 0, len(cfg.Raw.Material.Attach))
+	out := make([]recordhook.Report, 0, len(cfg.Raw.Material.Attach))
 	for _, a := range cfg.Attachments() {
 		b, err := os.ReadFile(a.File)
 		if err != nil {
-			out = append(out, Report{
-				Scheme: a.Scheme, MediaType: a.MediaType, Verdict: Failed, Reason: Unreadable,
+			out = append(out, recordhook.Report{
+				Scheme: a.Scheme, MediaType: a.MediaType, Verdict: recordhook.Failed, Reason: recordhook.Unreadable,
 				CheckedBy: "reading the configured file",
 				Detail:    fmt.Sprintf("%s cannot be read: %v", a.File, err),
 			})
@@ -367,9 +302,9 @@ func Preflight(cfg *config.Config) []Report {
 // best reports the strongest verdict any of this repo's signing keys produces. A certificate issued
 // for the plankton key does not belong to the nekton key, and reporting that as FAILED because the
 // other key was tried second would be an artefact of iteration order rather than a finding.
-func best(s binaries.StoredMaterial, signers []ed25519.PublicKey, roots *x509.CertPool) Report {
-	rank := map[Verdict]int{Failed: 0, Carried: 1, Verified: 2}
-	var top Report
+func best(s binaries.StoredMaterial, signers []ed25519.PublicKey, roots *x509.CertPool) recordhook.Report {
+	rank := map[recordhook.Verdict]int{recordhook.Failed: 0, recordhook.Carried: 1, recordhook.Verified: 2}
+	var top recordhook.Report
 	for i, signer := range signers {
 		got := evaluate(s, signer, roots)
 		if i == 0 || rank[got.Verdict] > rank[top.Verdict] {
@@ -383,4 +318,12 @@ func best(s binaries.StoredMaterial, signers []ed25519.PublicKey, roots *x509.Ce
 // `x.pub` side by side.
 func pubHalf(privateKeyPath string) string {
 	return strings.TrimSuffix(privateKeyPath, ".key") + ".pub"
+}
+
+// Hook is the record hook of the material module: it attaches the configured evidence to a written record.
+func Hook(ctx context.Context, cfg *config.Config, r *binaries.Runner, id string, kind recordhook.Kind) (*recordhook.Result, error) {
+	if err := Attach(ctx, cfg, r, id, kind); err != nil {
+		return nil, &recordhook.Failure{Code: "material", Clause: "SPEC §11", Err: err}
+	}
+	return nil, nil
 }

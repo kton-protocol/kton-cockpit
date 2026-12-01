@@ -34,6 +34,11 @@
 
 ### Changed
 
+- **Evidence and anchoring are modules** (`cockpit/materialmod`, `cockpit/anchormod`, in `cockpit/defaults`): the core
+  calls them through `cockpit.RegisterAfterRecord` and `RegisterMaterialDescriber` and no longer imports
+  `internal/material` or `internal/anchor`. A configuration with `material.attach` or `anchor.enabled` in a binary
+  that links neither is refused as `module.absent` before anything is written. Results and JSON are unchanged
+  (SPEC §11).
 - Go API: `keygen` and `trust` are Go first. `cockpit.Keygen` (needs no repository; takes the passphrase
   source as a function, so no terminal is needed) writes a private key through the kernel's
   `core.WriteKeyFile`, which refuses to overwrite one and reports a filesystem that does not enforce the mode;

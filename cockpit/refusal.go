@@ -8,6 +8,7 @@ import (
 	"github.com/kton-protocol/kton-cockpit/internal/binaries"
 	"github.com/kton-protocol/kton-cockpit/internal/gitops"
 	"github.com/kton-protocol/kton-cockpit/internal/keyload"
+	"github.com/kton-protocol/kton-cockpit/internal/recordhook"
 )
 
 // Refusal is the cockpit declining to act, with a reason. It is returned as an error.
@@ -130,6 +131,10 @@ func ModuleAbsentRefusal(err error) *Refusal {
 	var a *binaries.ModuleAbsentError
 	if errors.As(err, &a) {
 		return &Refusal{Code: "module.absent", Clause: "SPEC §8.1", Reason: a.Error()}
+	}
+	var m *recordhook.Failure
+	if errors.As(err, &m) && m.Code == "module.absent" {
+		return &Refusal{Code: "module.absent", Clause: m.Clause, Reason: m.Error()}
 	}
 	return nil
 }

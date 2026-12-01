@@ -11,11 +11,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/kton-protocol/kton-cockpit/internal/anchor"
 	"github.com/kton-protocol/kton-cockpit/internal/binaries"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
 	"github.com/kton-protocol/kton-cockpit/internal/container"
-	"github.com/kton-protocol/kton-cockpit/internal/material"
+	"github.com/kton-protocol/kton-cockpit/internal/recordhook"
 	"github.com/kton-protocol/kton-cockpit/internal/show"
 )
 
@@ -162,6 +161,9 @@ func (c *Cockpit) Publish(ctx context.Context, in PublishRequest) (*PublishResul
 	}
 	if !cfg.Raw.Verbs.Publish {
 		return nil, refuse("verb.disabled", "SPEC §6", "publish is disabled by this repo's cockpit.config.json")
+	}
+	if err := recordhook.Preflight(cfg); err != nil {
+		return nil, ModuleAbsentRefusal(err)
 	}
 	switch in.Kind {
 	case "", "foton":
@@ -411,18 +413,13 @@ func (c *Cockpit) Publish(ctx context.Context, in PublishRequest) (*PublishResul
 	// is: material binds to the record's content address and is stored beside it, so a record and
 	// the evidence about it belong in one commit. A later commit could be missing from a partial
 	// share, and the record would then arrive stripped of what was meant to travel with it.
-	if err := material.Attach(ctx, cfg, r, fotonID, material.Foton); err != nil {
-		return nil, refuse("material", "SPEC §11", "%v", err)
-	}
-
-	// Anchored before the registry commit, so the proof travels with the record it witnesses rather
-	// than in a later commit that could be missing from a partial share.
-	var anchored *anchor.Entry
-	if cfg.Raw.Anchor.Enabled {
-		anchored, err = anchor.Record(ctx, cfg, fotonID, anchor.Foton)
-		if err != nil {
-			return nil, refuse("anchor", "", "the foton was registered but anchoring it failed: %v", err)
-		}
+	//
+	// The anchor is recorded before the registry commit, so the proof travels with the record it witnesses
+	// rather than in a later commit that could be missing from a partial share. Both are hooks the
+	// material and anchor modules register (hooks.go).
+	anchored, err := recordhook.Run(ctx, cfg, r, fotonID, recordhook.Foton)
+	if err != nil {
+		return nil, refuse(err.(*recordhook.Failure).Code, err.(*recordhook.Failure).Clause, "%v", err)
 	}
 
 	// The union is regenerated AFTER the foton is in the registry and committed in the same commit
@@ -480,8 +477,8 @@ func (c *Cockpit) Publish(ctx context.Context, in PublishRequest) (*PublishResul
 		Base:           base,
 	}
 	out.UndeclaredChanges = undeclared
-	if anchored != nil {
-		out.RekorLogIndex, out.RekorUUID = anchored.LogIndex, anchored.UUID
+	if anchored.RekorUUID != "" {
+		out.RekorLogIndex, out.RekorUUID = anchored.RekorLogIndex, anchored.RekorUUID
 	}
 	if ran != nil {
 		out.ExecutedIn = ran.Image
