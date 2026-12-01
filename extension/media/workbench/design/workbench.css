@@ -428,6 +428,12 @@ table.kton-table td.acts { width: auto; }
 .acts-stack { display: flex; flex-wrap: wrap; gap: 4px; align-items: flex-start; }
 .acts-stack [data-row-out] { flex-basis: 100%; }
 td.acts button.small { white-space: normal; text-align: left; }
+/* the acts column is as wide as its buttons (the block sets it); two buttons stack, more sit two to a line */
+th.acts-h { padding-left: 4px; padding-right: 4px; }
+td.acts { padding-left: 4px; padding-right: 4px; }
+/* ellipsis: the cell takes the width the others leave, on one line; the full text is the tooltip */
+table.kton-table td[data-ell], table.kton-table td[data-ell] > span { white-space: nowrap; }
+table.kton-table td[data-ell] { width: 100%; max-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; overflow-wrap: normal; }
 /* a button never breaks inside a word (the table's overflow-wrap is inherited); it wraps between buttons */
 .acts .btn, td.acts button, .acts-stack button { overflow-wrap: normal; word-break: normal; }
 button.disc { display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; padding: 0; margin: 0 4px 0 -4px; vertical-align: middle; background: none; border: 0; color: var(--wb-muted); cursor: pointer; border-radius: var(--wb-radius); }
@@ -476,7 +482,9 @@ ul.rule-lines { list-style: none; padding: 0; margin: 6px 0; }
 ul.rule-lines li { padding: 4px 0; border-bottom: 1px solid var(--wb-hairline); font-size: 12px; }
 
 /* the window's wait for the cockpit */
-.wb-index { position: sticky; top: 0; z-index: 30; margin: 0 0 8px; padding: 4px 10px; font-size: 12px; border-left: 3px solid var(--wb-focus); background: var(--wb-surface); }
+.wb-index { margin: 0 0 8px; padding: 4px 10px; font-size: 12px; border-left: 3px solid var(--wb-focus); background: var(--wb-surface); }
+body > .wb-index { position: sticky; top: 0; z-index: 30; }
+#wb-top > .wb-index { margin: 0; }
 .wb-index[data-kind="failed"] { border-left-color: var(--wb-error); color: var(--wb-error); }
 .wb-index button { margin-left: 8px; }
 
@@ -502,3 +510,9 @@ dl.kton-card.kton-tiles > div { min-width: min(88px, 100%); }
   .l2i { overflow-wrap: anywhere; }
   .wb-design .kton-layout-columns:not(.kton-narrow) > .kton-cell + .kton-cell { padding-left: 0; margin-left: 0; border-left: 0; }
 }
+/* evidence: the "for" line holds an unbreakable id: it wraps anywhere, never wider than the block */
+[data-evidence-for], [data-evidence-for] .mono { overflow-wrap: anywhere; min-width: 0; max-width: 100%; }
+/* filter: a one-choice segmented control that sets a variable; the row of it wraps */
+.kton-filter { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; }
+.kton-filter .seg { margin: 0; }
+.kton-filter .seg legend { float: left; margin: 0 8px 0 0; padding: 0; line-height: 1.8; }
