@@ -109,7 +109,7 @@ fi
 # load the window's asks were waiting for (the index restarted every ~35 s while the sidecar asked; the seed's warm-up
 # never reached the window's index). The seed gets the docker socket too, so its warm-up asks build that same index.
 docker run --memory "$TEST_MEMORY" --rm --network host -u "$UIDGID" --group-add "$DOCKER_GID" -v /var/run/docker.sock:/var/run/docker.sock $DOCKER_MOUNT -v "$WORK:$WORK" -v "$HERE/seed.sh:/seed.sh:ro" $EXTRA_MOUNT $EXTRA_SEED_ARGS -e INDEX_MEMORY="$INDEX_MEMORY" \
-  -v "$COCKPIT:/usr/local/bin/cockpit:ro" -v "$VOCAB:/vocab:ro" -v "$HERE/vocabulary-package:/vocab-package:ro" -v "$HERE:/e2e:ro" \
+  -v "$COCKPIT:/usr/local/bin/cockpit:ro" -v "$VOCAB:/vocab:ro" -v "$HERE/vocabulary-package:/vocab-package:ro" -v "$HERE:/e2e:ro" -v "$HERE/../../packages/workbench-architecture:/e2e-arch:ro" -e ARCH_QUERIES=/e2e-arch/queries \
   "$NODE_IMAGE" sh /seed.sh "$WORK" /vocab /vocab-package
 
 # S7: one stand-in that answers through the real cockpit unless $WORK/faults/mode says otherwise.

@@ -31,6 +31,7 @@
    "set": "literal"
   },
   "card": "literal",
+  "tiles": "literal",
   "caption": "literal",
   "ruleState": {
    "set": "literal"
@@ -97,7 +98,9 @@
   "defaults": {
    "set": "literal"
   },
-  "actsAt": "literal"
+  "actsAt": "literal",
+  "openAct": "literal",
+  "chunk": "literal"
  },
  "emits": {
   "select": {

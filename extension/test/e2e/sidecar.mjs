@@ -15,7 +15,7 @@ let stop = false;
 // the registry to run in: the lanes one (repo), or another of this run's registries by its folder name (repo-s6: the
 // QM areas' packages bring field aliases that would rename the lanes vocabulary's fields, since the view reads one
 // alias file per registry; repo-w: flow W's views; and any repo-* a seed of EXTRA_FLOWS made)
-function run({ argv, stdin, repo }) {
+function run({ argv, stdin, repo, until }) {
   const dir = typeof repo === "string" && /^repo-[a-z0-9-]+$/.test(repo) && existsSync(join(WORK, repo)) ? repo : "repo";
   // the first ask after a say waits for one cold build of the registry's view (with federated sources, longer while
   // the window asks at the same time): the sidecar's own asks get 600 s; the window's timeouts stay as they are
@@ -24,7 +24,17 @@ function run({ argv, stdin, repo }) {
     const child = execFile("cockpit", argv, { cwd: join(WORK, dir), env, shell: false, timeout, maxBuffer: 32 * 1024 * 1024 }, (err, stdout, stderr) => {
       resolve({ code: err ? (typeof err.code === "number" ? err.code : 1) : 0, stdout: String(stdout), stderr: err && err.killed ? `killed after ${timeout / 1000} s (${err.signal})` : String(stderr) });
     });
-    if (stdin !== undefined) child.stdin.end(stdin);
+    if (stdin === undefined) return;
+    // until: a regular expression; stdin stays open until the answer says it (an MCP server stops reading at the end of
+    // its input, and so before it has answered what it was just sent), or until the process ends
+    if (typeof until !== "string") return void child.stdin.end(stdin);
+    const re = new RegExp(until);
+    let seen = "";
+    child.stdin.write(stdin);
+    child.stdout.on("data", (d) => {
+      seen += d;
+      if (re.test(seen)) child.stdin.end();
+    });
   });
 }
 

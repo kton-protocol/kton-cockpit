@@ -264,3 +264,70 @@ test("ui list: a review-view entry's scopes (ktonpkg v0.9.11, the area's shape) 
   assert.throws(() => assertUiListing({ packages: [{ ...pkg, ui: pkg.ui.map((e) => ({ ...e, scopes: { records: 7 } })) }] }), TransportError);
   assert.throws(() => assertUiListing({ packages: [{ ...pkg, ui: pkg.ui.map((e) => ({ ...e, scopes: "qa.review" })) }] }), TransportError);
 });
+
+test("ui list: source, requires and references are read as listed (null stays null, absent stays absent) and reach the loaded package", async () => {
+  const c = "c".repeat(40);
+  const full = assertUiListing({
+    packages: [{
+      ...kwt().pkg,
+      source: { repo: "https://example.org/r.git", commit: c, path: "pkgs/a", dirty: true },
+      requires: [{ package: "base", at: "1", head: `sha256:${"d".repeat(64)}`, why: "queries" }],
+      references: [{ where: "comp/part", what: "block", name: "table", package: "base" }],
+    }],
+  }).packages[0];
+  assert.deepEqual(full?.source, { repo: "https://example.org/r.git", commit: c, path: "pkgs/a", dirty: true });
+  assert.equal(full?.requires?.[0]?.package, "base");
+  assert.equal(full?.references?.[0]?.what, "block");
+  // not listed (not admitted, no git): null, never an empty list
+  const nulls = assertUiListing({ packages: [{ ...kwt().pkg, source: null, requires: null, references: null }] }).packages[0];
+  assert.ok(nulls && nulls.source === null && nulls.requires === null && nulls.references === null);
+  // an older cockpit lists none of them
+  const old = assertUiListing({ packages: [kwt().pkg] }).packages[0];
+  assert.ok(old && !("source" in old) && !("requires" in old) && !("references" in old));
+  assert.throws(() => assertUiListing({ packages: [{ ...kwt().pkg, requires: [{ at: "1" }] }] }), /requires\[0\]\.package/);
+  assert.throws(() => assertUiListing({ packages: [{ ...kwt().pkg, source: { repo: "x" } }] }), /source\.commit/);
+  const f = kwt();
+  const loaded = await loadPackages(assertUiListing({ packages: [{ ...f.pkg, source: null, requires: [{ package: "base" }], references: [] }] }), reader(f));
+  const p = loaded.packages["kton-web-test"];
+  assert.ok(p && p.source === null && p.requires?.[0]?.package === "base" && p.references?.length === 0);
+});
+
+test("members load with one batch call per package, all hashes; the second load reads from the cache", async () => {
+  const { BlobCache } = await import("../src/packages/model.js");
+  const a = kwt(), b = good();
+  const read = reader(a, b);
+  const calls: Array<{ pkg: string; hashes: string[] }> = [];
+  const many = async (pkg: string, hashes: readonly string[]) => (calls.push({ pkg, hashes: [...hashes] }), new Map(await Promise.all(hashes.map(async (h) => [h, await read(pkg, h)] as const))));
+  const single = async () => { throw new Error("a single ui cat ran"); };
+  const cache = new BlobCache();
+  const listing = { packages: [a.pkg, b.pkg] };
+  const l1 = await loadPackages(listing, single, new Map(), { many, cache });
+  assert.deepEqual(Object.keys(l1.packages).sort(), ["hostile-good", "kton-web-test"]);
+  assert.equal(calls.length, 2, "one call per package");
+  assert.deepEqual(calls.map((c) => c.pkg), [a.pkg.package, b.pkg.package]);
+  assert.deepEqual(calls[0]?.hashes.sort(), [...new Set(a.pkg.members.map((m) => m.hash))].sort(), "all its hashes");
+  await loadPackages(listing, single, new Map(), { many, cache });
+  assert.equal(calls.length, 2, "the second load asks for nothing: every member is in the cache");
+});
+
+test("a batch of more than BATCH_SIZE hashes is chunked; bytes that do not hash to their member refuse the package and are not cached", async () => {
+  const { BlobCache, BATCH_SIZE } = await import("../src/packages/model.js");
+  const f = good();
+  const read = reader(f);
+  const members = Array.from({ length: BATCH_SIZE + 5 }, (_, i) => {
+    const b = Buffer.from(`file ${String(i)}`);
+    const h = `sha256:${createHash("sha256").update(b).digest("hex")}`;
+    f.blobs.set(h, b);
+    return { role: "content", name: `content/f${String(i)}.txt`, hash: h };
+  });
+  const big = { ...f.pkg, members: [...f.pkg.members, ...members] };
+  const sizes: number[] = [];
+  const many = async (pkg: string, hashes: readonly string[]) => (sizes.push(hashes.length), new Map(await Promise.all(hashes.map(async (h) => [h, await read(pkg, h)] as const))));
+  await loadPackages({ packages: [big] }, async () => { throw new Error("single"); }, new Map(), { many, cache: new BlobCache() });
+  assert.ok(sizes.length >= 2 && sizes.every((n) => n <= BATCH_SIZE), `chunks ${sizes.join(",")}`);
+  const cache = new BlobCache();
+  const bad = async (_p: string, hashes: readonly string[]) => new Map(hashes.map((h) => [h, new Uint8Array([1, 2, 3])] as const));
+  const l = await loadPackages({ packages: [f.pkg] }, async () => { throw new Error("single"); }, new Map(), { many: bad, cache });
+  assert.equal(l.refusals[0]?.code, "package.tampered");
+  assert.equal(cache.size, 0);
+});

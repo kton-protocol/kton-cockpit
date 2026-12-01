@@ -27,6 +27,9 @@ export interface GateState {
 export class AskGate {
   private inFlight = 0;
   private readonly waiting: Array<{ go: () => void; drop: (e: Error) => void; key?: string }> = [];
+  /** background work (loading package members): starts only when no ask waits, and at most one runs at a time */
+  private readonly background: Array<() => void> = [];
+  private backgroundRunning = 0;
   private cold = true;
   /** counts markCold (each write): a read warms the index only when none came while it ran */
   private generation = 0;
@@ -78,6 +81,10 @@ export class AskGate {
   get isCold(): boolean {
     return this.cold;
   }
+  /** the asks running or waiting now (a guard rule's asks start only when none is) */
+  get pending(): number {
+    return this.inFlight - this.backgroundRunning + this.waiting.length;
+  }
   get queued(): number {
     return this.waiting.length;
   }
@@ -87,7 +94,7 @@ export class AskGate {
    * dropped (rejected with Superseded): a reader moving fast through items asks once for where it stopped, not for
    * every item it passed.
    */
-  async run<T>(fn: () => Promise<T>, supersede?: string): Promise<T> {
+  async run<T>(fn: () => Promise<T>, supersede?: string, background = false): Promise<T> {
     if (supersede !== undefined) {
       for (let i = this.waiting.length - 1; i >= 0; i--) {
         const w = this.waiting[i];
@@ -99,7 +106,17 @@ export class AskGate {
       }
     }
     // the slot is taken synchronously (now, or by release() for a waiting ask): never more than the limit at once
-    if (this.inFlight < this.limit() && this.waiting.length === 0) this.inFlight++;
+    if (background) {
+      // lower priority: runs when no ask waits and a slot is free, takes one slot at most (the other stays for the views' asks)
+      if (this.canStartBackground()) {
+        this.inFlight++;
+        this.backgroundRunning++;
+      } else {
+        const p = new Promise<void>((go) => this.background.push(go));
+        this.emit();
+        await p;
+      }
+    } else if (this.inFlight < this.limit() && this.waiting.length === 0) this.inFlight++;
     else {
       const p = new Promise<void>((go, drop) => this.waiting.push({ go, drop, ...(supersede !== undefined ? { key: supersede } : {}) }));
       this.emit();
@@ -130,6 +147,7 @@ export class AskGate {
       throw e;
     } finally {
       this.inFlight--;
+      if (background) this.backgroundRunning--;
       if (ok && started === this.generation) {
         if (this.cold) this.readyAt = this.now();
         this.cold = false;
@@ -162,6 +180,14 @@ export class AskGate {
       this.inFlight++;
       (this.waiting.shift() as { go: () => void }).go();
     }
+    while (this.background.length && this.canStartBackground()) {
+      this.inFlight++;
+      this.backgroundRunning++;
+      (this.background.shift() as () => void)();
+    }
+  }
+  private canStartBackground(): boolean {
+    return this.backgroundRunning === 0 && this.waiting.length === 0 && this.inFlight < this.limit();
   }
 }
 
@@ -193,14 +219,18 @@ export class Superseded extends Error {
 }
 
 /** The Transport methods that go through the queue; every method of Transport is in READS or WRITES (test/gate.test.ts). */
-export const READS = ["ask", "templates", "list", "doctor", "version", "uiList", "uiCat", "graph"] as const;
+export const READS = ["ask", "templates", "list", "doctor", "version", "uiList", "uiCat", "uiCatMany", "graph", "federationList", "trustList", "configGet", "indexStatus", "indexRegistries"] as const;
 /** The Transport methods that pass the queue and mark the index cold. */
 export const WRITES = ["say", "sayBatch", "publish", "install", "workflowRun"] as const;
 
 /** The transport with its reads through the gate; its writes pass and mark the index cold. */
 export function gated(t: Transport, gate: AskGate): Transport {
   const out: Record<string, unknown> = {};
-  for (const m of READS) out[m] = (...a: unknown[]) => gate.run(() => (t[m] as (...x: unknown[]) => Promise<unknown>).apply(t, a), m === "ask" ? (a[1] as { supersede?: string } | undefined)?.supersede : undefined);
+  for (const m of READS) {
+    // uiCatMany is optional (a transport may have none) and is background work: after the views' asks
+    if (typeof t[m] !== "function") continue;
+    out[m] = (...a: unknown[]) => gate.run(() => (t[m] as (...x: unknown[]) => Promise<unknown>).apply(t, a), m === "ask" ? (a[1] as { supersede?: string } | undefined)?.supersede : undefined, m === "uiCatMany");
+  }
   for (const m of WRITES) {
     // sayBatch is optional: a transport that has none stays without one, so callers can ask whether it is offered
     if (typeof t[m] !== "function") continue;

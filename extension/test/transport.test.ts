@@ -261,3 +261,18 @@ test("say --batch: a refusal (exit 2, JSON) is a refusal that names the claim; a
   const died = fakeCockpit([{ argv0: "say", exit: 1, stderr: "cockpit: git commit failed\n" }]);
   await assert.rejects(() => died.transport.sayBatch?.([req]) as Promise<unknown>, TransportError);
 });
+
+test("ui cat with several members: one argv `ui cat <package> <hash>... --json`, the members' bytes by hash", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "uicatm-"));
+  const bin = join(dir, "cockpit");
+  const h1 = `sha256:${"a".repeat(64)}`, h2 = `sha256:${"b".repeat(64)}`;
+  writeFileSync(bin, `#!/bin/sh\necho "$@" > "$0.argv"\nprintf '{"package":"p","members":[{"hash":"${h1}","bytes":"YQBi"},{"hash":"${h2}","bytes":"eg=="}]}'\n`);
+  chmodSync(bin, 0o755);
+  const t = new CliTransport({ executable: bin, cwd: dir });
+  const m = await t.uiCatMany("pkg-a", [h1, h2]);
+  assert.equal(readFileSync(`${bin}.argv`, "utf8").trim(), `ui cat pkg-a ${h1} ${h2} --json`);
+  assert.deepEqual([...(m.get(h1) as Uint8Array)], [97, 0, 98]);
+  assert.deepEqual([...(m.get(h2) as Uint8Array)], [122]);
+  await assert.rejects(t.uiCatMany("pkg-a", []), /no member hash/);
+  await assert.rejects(t.uiCatMany("pkg-a", ["sha256:x"]), /not sha256/);
+});

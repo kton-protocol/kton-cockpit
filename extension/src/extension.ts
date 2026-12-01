@@ -3,6 +3,7 @@
 // extension (its own `kton.` commands and `kton` view container) can run beside it.
 
 import { SupportWriter } from "./support/view-now.js";
+import { GUARD_MODES, type GuardMode } from "./composition/area.js";
 import { AskGate, gated } from "./transport/gate.js";
 import { indexStatusText } from "./ui/index-status.js";
 import * as vscode from "vscode";
@@ -96,7 +97,7 @@ class Tree implements vscode.TreeDataProvider<TreeNode> {
     return [...(n ? (n.children ?? []) : this.nodes)];
   }
   getTreeItem(n: TreeNode): vscode.TreeItem {
-    const it = new vscode.TreeItem(n.label, n.children && n.children.length ? vscode.TreeItemCollapsibleState.Expanded : vscode.TreeItemCollapsibleState.None);
+    const it = new vscode.TreeItem(n.label, n.children && n.children.length ? (n.collapsed ? vscode.TreeItemCollapsibleState.Collapsed : vscode.TreeItemCollapsibleState.Expanded) : vscode.TreeItemCollapsibleState.None);
     it.id = n.id;
     if (n.description !== undefined) it.description = n.description;
     if (n.tooltip !== undefined) it.tooltip = n.tooltip;
@@ -110,6 +111,9 @@ class Tree implements vscode.TreeDataProvider<TreeNode> {
   }
 }
 
+/** The scheme of a declaration shown read-only. */
+const DECL_SCHEME = "kton-decl";
+
 class VsHost implements UiHost {
   reviewedState(repo: string, head: string, reviewOf: (sha: string) => string | undefined, base?: string) {
     return reviewedState(sourcesDir(), repo, head, reviewOf, sourceAliases(), 50, base);
@@ -119,6 +123,16 @@ class VsHost implements UiHost {
   }
   approvalStaleness(repo: string, approved: string, head: string, paths: readonly string[]) {
     return approvalStaleness(sourcesDir(), repo, approved, head, paths, sourceAliases());
+  }
+  /** Declarations shown read-only (scheme kton-decl): the text by its path, as the shell checked and loaded it. */
+  readonly texts = new Map<string, string>();
+  async openText(title: string, text: string, language: string): Promise<string> {
+    const path = `/${title.replace(/[^A-Za-z0-9._\/@-]/g, "_")}`;
+    this.texts.set(path, text);
+    const doc = await vscode.workspace.openTextDocument(vscode.Uri.from({ scheme: DECL_SCHEME, path }));
+    await vscode.languages.setTextDocumentLanguage(doc, language).then(undefined, () => undefined);
+    await vscode.window.showTextDocument(doc, { preview: true, viewColumn: vscode.ViewColumn.Beside, preserveFocus: true });
+    return `Opened ${title} (read-only)`;
   }
   async openSource(t: SourceTarget): Promise<string> {
     const r = await readAtCommit(sourcesDir(), t, sourceAliases());
@@ -505,6 +519,8 @@ async function build(host: VsHost): Promise<void> {
     pollSeconds: Math.max(1, cfg.get<number>("poll.seconds") ?? 30),
     idle: idlePolicy(cfg.get<number>("poll.idleAfterMinutes") ?? 5, cfg.get<number>("poll.pauseAfterMinutes") ?? 30),
     // once per window: a rebuild after a changed setting does not open it again
+    guardRules: guardRulesSetting(cfg.get<string>("home.guardRules")),
+    askPending: () => gate.pending,
     openOnStart: firstBuild && (cfg.get<boolean>("home.openOnStart") ?? true),
     cockpitLabel: executable.split(/[\\/]/).pop() ?? executable,
     surfaces,
@@ -515,6 +531,9 @@ async function build(host: VsHost): Promise<void> {
   await wb.start(host.openPanels());
   // the idle backoff: a window without the focus slows its polls, then stops them (a tab left open polls for nobody)
   wb.setFocused(vscode.window.state.focused);
+}
+function guardRulesSetting(v: string | undefined): GuardMode {
+  return GUARD_MODES.find((m) => m === v) ?? "onOpen";
 }
 /** the window's first workbench (kton.home.openOnStart applies to it only) */
 let firstBuild = true;
@@ -535,7 +554,13 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
     host.out.appendLine(`the Mermaid frame is not served: ${(e as Error).message}`);
   }
   ctx.subscriptions.push(
-    vscode.window.registerTreeDataProvider("ktonWorkbench.home", host.trees.home),
+    // the Guard rules node asks its rules when it is expanded (kton.home.guardRules)
+    (() => {
+      const v = vscode.window.createTreeView("ktonWorkbench.home", { treeDataProvider: host.trees.home });
+      v.onDidExpandElement((e) => void wb?.nodeToggled(e.element.id, true));
+      v.onDidCollapseElement((e) => void wb?.nodeToggled(e.element.id, false));
+      return v;
+    })(),
     // evidence on demand: files as they were at a commit, from the local mirrors, read-only (no worktree)
     vscode.workspace.registerTextDocumentContentProvider(SRC_SCHEME, {
       provideTextDocumentContent: async (uri) => {
@@ -545,6 +570,8 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
         return "bytes" in r ? r.bytes.toString("utf8") : r.why;
       },
     }),
+    // declarations of admitted packages (the architecture view): read-only text
+    vscode.workspace.registerTextDocumentContentProvider(DECL_SCHEME, { provideTextDocumentContent: (uri) => host.texts.get(uri.path) ?? "not shown: this text is no longer held" }),
     // run artifacts: read-only, each read checked against the claim's sha256
     vscode.workspace.registerFileSystemProvider(ART_SCHEME, new ArtifactFs(), { isReadonly: true, isCaseSensitive: true }),
     vscode.window.registerTreeDataProvider("ktonWorkbench.inbox", host.trees.inbox),

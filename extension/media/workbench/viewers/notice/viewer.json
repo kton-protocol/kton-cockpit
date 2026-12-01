@@ -15,7 +15,8 @@
   },
   "after": "literal",
   "nav": "literal",
-  "chipTip": "literal"
+  "chipTip": "literal",
+  "more": "literal"
  },
  "emits": {}
 }

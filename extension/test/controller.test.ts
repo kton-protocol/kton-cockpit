@@ -113,6 +113,11 @@ class FakeTransport implements Transport {
   version(): never { throw new Error("not used"); }
   async uiList(): Promise<Outcome<UiListing>> { return { ok: true, value: { packages: [] } }; }
   uiCat(_pkg: string, _h: string): Promise<Uint8Array> { return Promise.reject(new Error("not used")); }
+  federationList(): never { throw new Error("not used"); }
+  trustList(): never { throw new Error("not used"); }
+  configGet(): never { throw new Error("not used"); }
+  indexStatus(): never { throw new Error("not used"); }
+  indexRegistries(): never { throw new Error("not used"); }
   graph(): never { throw new Error("not used"); }
 }
 
@@ -1113,7 +1118,8 @@ test("first screen 4: guard rules (finding-source) on Home: passed (0 findings),
   const sparqlOf = (n: number) => ({ ok: true as const, value: { query: "sparql", ref: "", raw: "", sparql: { results: { head: { vars: ["rule", "focus"] }, results: { bindings: Array.from({ length: n }, (_x, i) => ({ rule: { type: "literal", value: "x" }, focus: { type: "literal", value: `f${i}` } })) } } } } });
   const ask = t.ask.bind(t);
   t.ask = async (req) => (req.name === "r-error" ? { ok: false, refusal: { code: "query.timeout", reason: "the query took over 30 s" } } : req.name === "r-pass" ? sparqlOf(0) : req.name === "r-find" ? sparqlOf(2) : ask(req));
-  const { h } = await setup({}, t);
+  const { h, wb } = await setup({}, t);
+  await wb.nodeToggled("rules", true);
   const rules = (h.trees["home"] ?? []).find((n) => n.label === "Guard rules");
   const lines = (rules?.children ?? []).map((n) => `${n.label} | ${n.description}`);
   assert.deepEqual(lines, [
@@ -1124,6 +1130,100 @@ test("first screen 4: guard rules (finding-source) on Home: passed (0 findings),
   assert.match(rules?.children?.[2]?.tooltip ?? "", /Not run: .*took over 30 s/);
   const pk = (h.trees["home"] ?? []).find((n) => n.label === "Packages");
   assert.ok(!(pk?.children ?? []).some((n) => /not rendered/.test(n.description ?? "") && /reviewer-not-author|ranked-before-assigned|evidence-vs-reach/.test(n.label)), "no rule is listed as a cut-off 'not rendered'");
+});
+
+/** a package with n guard rules; the rules' asks are counted, the others answer as the fake does */
+function ruleWindow(n: number, answer: (name: string) => { ok: boolean; [k: string]: unknown } = () => ({ ok: true, value: { query: "sparql", ref: "", raw: "", sparql: { results: { head: { vars: ["rule"] }, results: { bindings: [] } } } } })) {
+  const t = withTestPackage();
+  const f = t.fixtures[0] as ReturnType<typeof listed>;
+  const names = Array.from({ length: n }, (_x, i) => `r-${i}`);
+  t.fixtures = [{ ...f, pkg: { ...f.pkg, ui: [...f.pkg.ui, ...names.map((q, i) => ({ file: `ui/r${i}.json`, slot: "finding-source", label: `rule ${i}`, query: q }))] } }];
+  const asked: string[] = [];
+  const ask = t.ask.bind(t);
+  t.ask = (async (req: { name: string }) => {
+    if (!names.includes(req.name)) return ask(req as never);
+    asked.push(req.name);
+    return answer(req.name);
+  }) as typeof t.ask;
+  return { t, asked };
+}
+const homeRules = (h: FakeHost) => ((h.trees["home"] ?? []).find((n) => n.label === "Guard rules")?.children ?? []).map((n) => n.description);
+
+test("guard rules: by default (onOpen) a poll does not ask them; expanding asks each once; a poll after it does not ask again", async () => {
+  const { t, asked } = ruleWindow(3);
+  const { h, wb } = await setup({}, t);
+  await wb.refresh();
+  await wb.packages.rulesIdle();
+  assert.deepEqual(asked, [], "the polls asked no rule");
+  assert.deepEqual(homeRules(h), Array(3).fill("not checked (expand to check)"));
+  assert.equal((h.trees["home"] ?? []).find((n) => n.label === "Guard rules")?.collapsed, true);
+  await wb.nodeToggled("rules", true);
+  assert.deepEqual(asked, ["r-0", "r-1", "r-2"], "once each");
+  assert.deepEqual(homeRules(h), Array(3).fill("passed (0 findings)"));
+  await wb.refresh();
+  await wb.packages.rulesIdle();
+  assert.equal(asked.length, 3, "a poll does not ask them again, even open");
+  await wb.refreshNow();
+  await wb.packages.rulesIdle();
+  assert.equal(asked.length, 6, "an explicit refresh with the node open asks again");
+  await wb.nodeToggled("rules", false);
+  await wb.refreshNow();
+  await wb.packages.rulesIdle();
+  assert.equal(asked.length, 6, "folded: no ask");
+});
+
+test("guard rules: after the first timeout the rest are not checked (timed out) and are not asked", async () => {
+  const { t, asked } = ruleWindow(4, (n) => (n === "r-1" ? { ok: false, refusal: { code: "query.timeout", reason: "the call timed out after 110 s" } } : { ok: true, value: { query: "sparql", ref: "", raw: "", sparql: { results: { head: { vars: ["rule"] }, results: { bindings: [] } } } } }));
+  const { h, wb } = await setup({}, t);
+  await wb.nodeToggled("rules", true);
+  assert.deepEqual(asked, ["r-0", "r-1"]);
+  assert.deepEqual(homeRules(h), ["passed (0 findings)", "not checked (timed out)", "not checked (timed out)", "not checked (timed out)"]);
+});
+
+test("guard rules: off never asks and says so; always asks after each poll", async () => {
+  const off = ruleWindow(2);
+  const a = await setup({ guardRules: "off" }, off.t);
+  await a.wb.nodeToggled("rules", true);
+  await a.wb.refreshNow();
+  await a.wb.packages.rulesIdle();
+  assert.deepEqual(off.asked, []);
+  assert.deepEqual(homeRules(a.h), Array(2).fill("not checked (kton.home.guardRules is off)"));
+  const always = ruleWindow(2);
+  const b = await setup({ guardRules: "always" }, always.t);
+  await b.wb.packages.rulesIdle();
+  assert.deepEqual(always.asked, ["r-0", "r-1"], "the first poll asked");
+  await b.wb.refresh();
+  await b.wb.packages.rulesIdle();
+  assert.equal(always.asked.length, 4, "each poll asks");
+});
+
+test("guard rules: not started while view asks are pending in the gate; checked once they are done", async () => {
+  const { t, asked } = ruleWindow(2);
+  let pending = 1;
+  const { h, wb } = await setup({ askPending: () => pending }, t);
+  await wb.nodeToggled("rules", true);
+  assert.deepEqual(asked, [], "deferred");
+  assert.deepEqual(homeRules(h), Array(2).fill("not checked (views are asking)"));
+  pending = 0;
+  await wb.refresh();
+  await wb.packages.rulesIdle();
+  assert.deepEqual(asked, ["r-0", "r-1"], "the poll retried the deferred check");
+  await wb.refresh();
+  await wb.packages.rulesIdle();
+  assert.equal(asked.length, 2, "and only that");
+});
+
+test("the gate counts the asks running and waiting (pending)", async () => {
+  const { AskGate } = await import("../src/transport/gate.js");
+  const g = new AskGate(1);
+  assert.equal(g.pending, 0);
+  let release: () => void = () => undefined;
+  const a = g.run(() => new Promise<void>((r) => { release = r; }));
+  const b = g.run(async () => undefined);
+  assert.equal(g.pending, 2);
+  release();
+  await Promise.all([a, b]);
+  assert.equal(g.pending, 0);
 });
 
 test("first screen 5 + 6: the identity item's tooltip says why the keys are not verified; the recorder row is short with a tooltip", async () => {
@@ -1224,6 +1324,7 @@ test("open by id: a full id, its IRI or 8+ hex digits opens what this window sho
   const decided = await setup({}, d);
   assert.equal(await decided.wb.openById("66666666"), "Agent decided this one: already decided by qa-decider-claims (self) at 2026-11-18T11:00:00Z (b).");
   assert.ok(workbenchCommands(() => wb).some(([id]) => id === CMD.openById), "registered as a command");
+  assert.ok(workbenchCommands(() => wb).some(([id]) => id === CMD.openArchitecture), "the architecture view is a command");
 });
 
 test("the decision page says which template a decision signs and why; with a conditions field the person adds conditions, signed and shown in the dialog", async () => {

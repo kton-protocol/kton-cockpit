@@ -56,6 +56,29 @@ export interface Refusal {
   readonly code: string;
   readonly reason: string;
 }
+/** Where a package's revision was built from (ktonpkg Revision.Source): a git commit, optionally a path in it. */
+export interface UiSource {
+  readonly repo?: string;
+  readonly commit: string;
+  readonly path?: string;
+  readonly dirty?: boolean;
+}
+/** A package a package declares it needs (requires.json): solid edges of the architecture view. */
+export interface UiRequire {
+  readonly package: string;
+  readonly at?: string;
+  readonly head?: string;
+  readonly why?: string;
+}
+/** A place a package's compositions name another package: dashed edges. */
+export interface UiReference {
+  readonly where: string;
+  readonly what: string;
+  readonly name: string;
+  readonly package: string;
+  readonly at?: string;
+  readonly head?: string;
+}
 export interface UiPackage {
   readonly name: string;
   readonly package: string;
@@ -68,6 +91,14 @@ export interface UiPackage {
   readonly compositions: readonly Readonly<Record<string, unknown>>[];
   readonly refused: readonly Refusal[];
   readonly members: readonly Member[];
+  /**
+   * cockpit v0.5.13 (G7): listed under the same rule as the declarations. null = not listed (the package is not
+   * admitted, fails its check, or has none: a revision from before the field, or a folder outside git for `source`);
+   * absent = a cockpit that does not list them. Never read as "empty".
+   */
+  readonly source?: UiSource | null;
+  readonly requires?: readonly UiRequire[] | null;
+  readonly references?: readonly UiReference[] | null;
 }
 export interface UiListing {
   readonly packages: readonly UiPackage[];
@@ -112,6 +143,29 @@ function areaOf(v: unknown, w: string): AreaDecl {
   return out;
 }
 
+const optStr = (o: Record<string, unknown>, k: string, w: string): Record<string, string> => (o[k] === undefined ? {} : { [k]: str(o, k, w) as string });
+/** `source`, `requires`, `references`: absent stays absent, null stays null, a list or object is shape-checked. */
+function sourceOf(v: unknown, w: string): UiSource | null | undefined {
+  if (v === undefined || v === null) return v;
+  const o = obj(v, w);
+  return { ...optStr(o, "repo", w), commit: str(o, "commit", w) as string, ...optStr(o, "path", w), ...(typeof o["dirty"] === "boolean" ? { dirty: o["dirty"] } : {}) };
+}
+function requiresOf(v: unknown, w: string): UiRequire[] | null | undefined {
+  if (v === undefined || v === null) return v;
+  return list(v, w).map((r, i) => {
+    const o = obj(r, `${w}[${i}]`);
+    return { package: str(o, "package", `${w}[${i}]`) as string, ...optStr(o, "at", `${w}[${i}]`), ...optStr(o, "head", `${w}[${i}]`), ...optStr(o, "why", `${w}[${i}]`) };
+  });
+}
+function referencesOf(v: unknown, w: string): UiReference[] | null | undefined {
+  if (v === undefined || v === null) return v;
+  return list(v, w).map((r, i) => {
+    const o = obj(r, `${w}[${i}]`);
+    const x = `${w}[${i}]`;
+    return { where: str(o, "where", x) as string, what: str(o, "what", x) as string, name: str(o, "name", x) as string, package: str(o, "package", x) as string, ...optStr(o, "at", x), ...optStr(o, "head", x) };
+  });
+}
+
 /** The shape check for every field the shell reads (review check 5). Unknown fields are kept, not read. */
 export function assertUiListing(v: unknown): UiListing {
   const top = obj(v, "the answer");
@@ -151,6 +205,9 @@ export function assertUiListing(v: unknown): UiListing {
       // a member name that is not a plain path refuses its package at load (model.ts), not the whole listing
       return m;
     });
+    const source = sourceOf(p["source"], `${what}.source`);
+    const requires = requiresOf(p["requires"], `${what}.requires`);
+    const references = referencesOf(p["references"], `${what}.references`);
     return {
       name: str(p, "name", what, failed) ?? "",
       package: str(p, "package", what, failed) ?? "",
@@ -163,6 +220,9 @@ export function assertUiListing(v: unknown): UiListing {
       compositions: list(p["compositions"], `${what}.compositions`).map((c, j) => obj(c, `${what}.compositions[${j}]`)),
       refused,
       members,
+      ...(source !== undefined ? { source } : {}),
+      ...(requires !== undefined ? { requires } : {}),
+      ...(references !== undefined ? { references } : {}),
     } satisfies UiPackage;
   });
   return { packages };

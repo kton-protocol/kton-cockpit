@@ -307,6 +307,8 @@ function decorate() {
       const panel = document.getElementById(t.getAttribute("aria-controls"));
       const n = panel?.querySelector("[data-count]")?.dataset.count;
       let s = t.querySelector(".wb-count");
+      // a label that already ends in its count ("Packages · 8", set by the view that knows it before the tab is built) is not counted twice
+      if (!s && /·\s*\d+\s*$/.test(t.textContent ?? "")) continue;
       if (n !== undefined) {
         if (!s) t.append(" ", (s = el("span", { class: "wb-count muted" })));
         s.textContent = n;

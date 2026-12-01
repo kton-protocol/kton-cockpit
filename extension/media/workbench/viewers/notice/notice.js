@@ -8,6 +8,7 @@
 //            heading) | head (the view's head: eyebrow, text as the title, lede) | sub (the part's one-line subtitle:
 //            the frame moves it under the part's heading) | empty (a dashed box: text bold, how, chips, after) | info |
 //            warning (a callout)
+//   more     (info | warning) the rest of the text, behind a "Details" disclosure under the line
 //   eyebrow, lede  (head); nav  (sub: the part's short label in the section nav); how, chips, after  (empty)
 export function mount(el, ctx) {
   const esc = ctx.kit.esc;
@@ -27,7 +28,7 @@ export function mount(el, ctx) {
     const chips = (o.chips ?? []).length ? `<div class="wb-dash-chips">${o.chips.map((c) => `<span>${esc(c)}</span>`).join("")}</div>` : "";
     el.innerHTML = `<div class="kton-notice empty" data-area-notice data-tone="empty">${ICON_INFO}<div><b>${esc(o.text ?? "")}</b>${o.how ? `<p>${esc(o.how)}</p>` : ""}${chips}${o.after ? `<p>${esc(o.after)}</p>` : ""}</div></div>`;
   } else if (tone === "info" || tone === "warning") {
-    el.innerHTML = `<div class="kton-notice callout${tone === "info" ? " info" : ""}" data-area-notice data-tone="${tone}">${tone === "info" ? ICON_INFO : ICON_WARN}<p>${esc(o.text ?? "")}${stamp ? ` ${stamp}` : ""}</p></div>`;
+    el.innerHTML = `<div class="kton-notice callout${tone === "info" ? " info" : ""}" data-area-notice data-tone="${tone}">${tone === "info" ? ICON_INFO : ICON_WARN}${o.more ? `<div><p>${esc(o.text ?? "")}${stamp ? ` ${stamp}` : ""}</p><details data-notice-more><summary>Details</summary><p>${esc(o.more)}</p></details></div>` : `<p>${esc(o.text ?? "")}${stamp ? ` ${stamp}` : ""}</p>`}</div>`;
   } else {
     el.innerHTML = `<p class="kton-notice" data-area-notice>${esc(o.text ?? "")}${stamp ? ` ${stamp}` : ""}</p>`;
   }

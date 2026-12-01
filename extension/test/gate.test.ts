@@ -95,7 +95,7 @@ test("gate: a newer ask of the same key drops the older one still waiting; one r
 
 test("gated: every method of Transport is a read through the queue or a write that marks it cold; none bypasses the queue", async () => {
   // a Record over keyof Transport: a method added to Transport later does not compile here until it is listed
-  const methods: Record<keyof Transport, true> = { ask: true, say: true, sayBatch: true, publish: true, workflowRun: true, install: true, templates: true, list: true, doctor: true, version: true, uiList: true, uiCat: true, graph: true };
+  const methods: Record<keyof Transport, true> = { ask: true, say: true, sayBatch: true, publish: true, workflowRun: true, install: true, templates: true, list: true, doctor: true, version: true, uiList: true, uiCat: true, uiCatMany: true, graph: true, federationList: true, trustList: true, configGet: true, indexStatus: true, indexRegistries: true };
   // and at the type level: no key of Transport is outside READS and WRITES
   type Gated = (typeof READS)[number] | (typeof WRITES)[number];
   const none: [Exclude<keyof Transport, Gated>] extends [never] ? true : false = true;
@@ -149,4 +149,34 @@ test("gate: a missing cockpit executable and a missing file are failures of thei
   const d = new AskGate();
   await d.run(async () => ({ ok: false as const, refusal: { code: "x", reason: "dial unix /run/x.sock: connect: no such file or directory" } }));
   assert.equal(d.state().lastError?.unreachable, true, "a socket that is gone: down");
+});
+
+test("gate: background work (package members) runs with one slot at most, and a view's ask queued meanwhile goes before the rest", async () => {
+  const g = new AskGate();
+  await g.run(async () => 0); // warm
+  const order: string[] = [];
+  const hold = Array.from({ length: 3 }, () => deferred<void>());
+  const bg = hold.map((d, i) => g.run(async () => { order.push(`m${String(i)}`); await d.promise; }, undefined, true));
+  await tick();
+  assert.deepEqual(order, ["m0"], "one background batch at a time, the other slot stays free");
+  assert.equal(g.pending, 0, "background work is not pending for the views");
+  // a view ask takes the free slot at once
+  const v1 = g.run(async () => { order.push("v1"); return 1; });
+  await v1;
+  assert.deepEqual(order, ["m0", "v1"]);
+  // two view asks while the batch runs and the slot is taken: they run before the next batch
+  const gv = deferred<void>();
+  const v2 = g.run(async () => { order.push("v2"); await gv.promise; });
+  const v3 = g.run(async () => { order.push("v3"); });
+  await tick();
+  assert.equal(g.pending > 0, true);
+  hold[0]?.resolve();
+  await tick();
+  assert.deepEqual(order, ["m0", "v1", "v2", "v3", "m1"], "the queued view ask ran before the next member batch");
+  gv.resolve();
+  hold[1]?.resolve();
+  await tick();
+  hold[2]?.resolve();
+  await Promise.all([v2, v3, ...bg]);
+  assert.deepEqual(order.slice(5), ["m2"]);
 });

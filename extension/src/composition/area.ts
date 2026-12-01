@@ -3,7 +3,7 @@
 // with a CompositionHost each. Pure: VS Code is behind CompositionUi.
 import type { Transport } from "../transport/port.js";
 import type { Control, LeafViewer, Loaded, LoadedViewer, MirrorPackage, SlotEntry, ViewerTree } from "../packages/model.js";
-import { loadPackages } from "../packages/model.js";
+import { BlobCache, loadPackages } from "../packages/model.js";
 import type { TreeNode } from "../ui/host.js";
 import { sparqlResultsOf } from "../ui/queries.js";
 import { supportView } from "../support/view-now.js";
@@ -15,7 +15,11 @@ import { approvalCounts, areaComposition, BUILTIN, recordComposition, recordTerm
 import { SIGNER_QUERY } from "../identity.js";
 import { withThumbs } from "../ui/artifacts.js";
 import { artifactsOf, changesOptions, citeOptions, differsOptions, requireReviewedOf, reviewedLines, reviewedSha, withChanges, withCitations, withDiffers, type RequireReviewed } from "../ui/annotate.js";
-import type { AreaDecl } from "../packages/listing.js";
+import type { AreaDecl, UiListing } from "../packages/listing.js";
+import { archComposition, scopeComposition, withArch, withScope } from "../arch/composition.js";
+import { SCOPE_CLAIMS, SCOPE_FIELDS, claimIri, scopeClaims, scopeHex, sealOf } from "../arch/claims.js";
+import { readArch } from "../arch/load.js";
+import { revealText, type ArchTarget } from "../arch/reveal.js";
 
 export interface CompositionUi {
   /** Open (or update) a composition panel; returns how to post to its frame. */
@@ -29,6 +33,8 @@ export interface CompositionUi {
   info(text: string): void;
   error(text: string): void;
   log(line: string): void;
+  /** Show text read-only beside the view (the architecture view's reveal). */
+  openText?(title: string, text: string, language: string): Promise<string>;
   /**
    * Per-window view state (VS Code workspace state), for a view whose blocks keep their place (viewer.json
    * `keepsState`, e.g. the queue's position and skipped items): read when the panel opens, written on each change.
@@ -88,11 +94,14 @@ export const SLOT_CMD = "ktonWorkbench.openSlot";
 export const ENTRY_CMD = "ktonWorkbench.openEntry";
 
 /** A guard rule's state on Home: its finding-source query run, or why it did not run. */
-export type RuleState = { readonly n: number } | { readonly why: string };
+export type RuleState = { readonly n: number } | { readonly why: string; /** the line shown instead of "not run" (a rule not checked, as against one that failed) */ readonly text?: string };
+/** When the guard rules' finding asks run (kton.home.guardRules): when the node is opened, never, or on every poll. */
+export type GuardMode = "onOpen" | "off" | "always";
+export const GUARD_MODES: readonly GuardMode[] = ["onOpen", "off", "always"];
 /** A guard rule's line on Home: passed (0 findings), findings (n), or not run (the detail goes in the tooltip). */
 export function ruleText(s: RuleState | undefined): string {
   if (!s) return "…";
-  if ("why" in s) return "not run";
+  if ("why" in s) return s.text ?? "not run";
   return s.n === 0 ? "passed (0 findings)" : `findings (${s.n})`;
 }
 /** A view's query may run this long in the cockpit (its default 30 s is shorter than a cold build of a federated index). */
@@ -118,10 +127,19 @@ interface OpenPanel {
   refreshAfter?: boolean;
 }
 
+/** The architecture view's subject: the window's own view of the registry, not a record. */
+const ARCH_SUBJECT: Subject = { kind: "scope", iri: "urn:kton:architecture", id: "architecture" };
+
 export class PackagesArea {
   loaded: Loaded | undefined;
+  /** the last good `ui list` answer, as listed (the architecture view also draws what is not loaded) */
+  listing: UiListing | undefined;
+  /** the architecture view's tables, by built-in query name: answered here, never by the cockpit */
+  private synthetic = new Map<string, unknown>();
   error: string | undefined;
   private listingText = "";
+  /** verified member bytes by content hash, kept across polls (content-addressed: never stale) */
+  private readonly blobs = new BlobCache();
   private readonly hosts = new Map<string, OpenPanel>();
   /** the last ui list poll failed: the panels keep the last good packages and are marked stale */
   private stale = false;
@@ -131,6 +149,15 @@ export class PackagesArea {
   private readonly lines = new Map<string, { text: string; tooltip: string; stale: boolean }>();
   /** finding-source entries (guard rules): their state at the last poll, by entry key */
   private readonly rules = new Map<string, RuleState>();
+  /** kton.home.guardRules */
+  guardMode: GuardMode = "onOpen";
+  /** the window's asks in the gate (running or queued): the rules never start while a view's asks are pending */
+  askPending: () => number = () => 0;
+  /** the Guard rules node is expanded */
+  private rulesOpen = false;
+  /** a check was asked for (expand, refresh) and has not completed: a poll retries it */
+  private rulesWanted = false;
+  private rulesRun: Promise<void> | undefined;
 
   constructor(
     private readonly t: Transport,
@@ -154,7 +181,9 @@ export class PackagesArea {
       if (!out.ok) throw new Error(`the cockpit refused ui list: ${out.refusal.reason}`);
       const text = JSON.stringify(out.value);
       if (text !== this.listingText || !this.loaded) {
-        this.loaded = await loadPackages(out.value, (pkg, h) => this.t.uiCat(pkg, h), this.vendored);
+        const many = this.t.uiCatMany?.bind(this.t);
+        this.loaded = await loadPackages(out.value, (pkg, h) => this.t.uiCat(pkg, h), this.vendored, { ...(many ? { many } : {}), cache: this.blobs });
+        this.listing = out.value;
         this.listingText = text;
         const l = await Promise.resolve().then(() => this.t.list()).catch(() => undefined);
         // a name several packages bring is offered as <package>/<name> (by design, kton-cockpit); the listing may name it
@@ -186,6 +215,77 @@ export class PackagesArea {
       }
     }
     await this.tiles();
+  }
+
+  /** The Guard rules node was expanded: its finding asks run now (once per expand, never while views are asking). */
+  async expandRules(): Promise<void> {
+    this.rulesOpen = true;
+    if (this.guardMode === "off") return;
+    this.rulesWanted = true;
+    await this.rulesNow();
+  }
+  collapseRules(): void {
+    this.rulesOpen = false;
+  }
+  /**
+   * After a poll: "always" asks every time; "onOpen" only for an expanded node, on an explicit refresh or to retry a
+   * check that was deferred; "off" never. Not awaited by the poll (the asks may take minutes).
+   */
+  rulesDue(explicit: boolean): Promise<void> {
+    if (this.guardMode === "off") return Promise.resolve();
+    if (this.guardMode === "onOpen") {
+      if (!this.rulesOpen) return Promise.resolve();
+      if (explicit) this.rulesWanted = true;
+      if (!this.rulesWanted) return Promise.resolve();
+    }
+    return this.rulesNow();
+  }
+  /** the check in progress, if any (tests, the render after it) */
+  rulesIdle(): Promise<void> {
+    return this.rulesRun ?? Promise.resolve();
+  }
+  private rulesNow(): Promise<void> {
+    this.rulesRun ??= this.checkRules().finally(() => {
+      this.rulesRun = undefined;
+    });
+    return this.rulesRun;
+  }
+
+  /** The finding-source queries one after another: stops at the first timeout, and waits while views' asks are pending. */
+  private async checkRules(): Promise<void> {
+    const todo = (this.loaded?.entries ?? []).filter((e) => e.slot === "finding-source");
+    let stop: { why: string; text: string } | undefined;
+    let deferred = false;
+    for (const e of todo) {
+      const k = entryKey(e);
+      if (stop) {
+        this.rules.set(k, stop);
+        continue;
+      }
+      if (!e.query) {
+        this.rules.set(k, { why: "the entry names no query" });
+        continue;
+      }
+      if (this.askPending() > 0) {
+        deferred = true;
+        stop = { why: "not checked: the views' asks are running; checked again later", text: "not checked (views are asking)" };
+        this.rules.set(k, stop);
+        continue;
+      }
+      try {
+        const terms = Object.fromEntries(Object.entries(this.closedSet(e, undefined)).map(([k2, v]) => [k2, { type: "literal" as const, value: v }]));
+        const r = (await this.named(e.package, e.query, terms)) as { results?: { bindings?: unknown[] } };
+        const b = r.results?.bindings;
+        this.rules.set(k, Array.isArray(b) ? { n: b.length } : { why: "the answer has no rows (no data)" });
+      } catch (err) {
+        const m = (err as Error).message;
+        if (/timeout|timed out/i.test(m)) {
+          stop = { why: `${m}; the remaining rules were not asked`, text: "not checked (timed out)" };
+          this.rules.set(k, stop);
+        } else this.rules.set(k, { why: m });
+      }
+    }
+    this.rulesWanted = deferred;
   }
 
   /** Why an open panel no longer matches the loaded packages, or undefined. */
@@ -312,22 +412,6 @@ export class PackagesArea {
   private async tiles(): Promise<void> {
     this.numbers.clear();
     this.lines.clear();
-    this.rules.clear();
-    for (const e of this.loaded?.entries ?? []) {
-      if (e.slot !== "finding-source") continue;
-      if (!e.query) {
-        this.rules.set(entryKey(e), { why: "the entry names no query" });
-        continue;
-      }
-      try {
-        const terms = Object.fromEntries(Object.entries(this.closedSet(e, undefined)).map(([k, v]) => [k, { type: "literal" as const, value: v }]));
-        const r = (await this.named(e.package, e.query, terms)) as { results?: { bindings?: unknown[] } };
-        const b = r.results?.bindings;
-        this.rules.set(entryKey(e), Array.isArray(b) ? { n: b.length } : { why: "the answer has no rows (no data)" });
-      } catch (err) {
-        this.rules.set(entryKey(e), { why: (err as Error).message });
-      }
-    }
     for (const e of this.loaded?.entries ?? []) {
       if ((e.slot !== "home-tile" && e.slot !== "status-item") || !e.query) continue;
       try {
@@ -365,12 +449,134 @@ export class PackagesArea {
 
   /** A package's named query: by <package>/<name> when the cockpit offers it so (two packages bring the name). */
   private async named(pkg: string, name: string, terms: Readonly<Record<string, BoundTerm>>, supersede?: string): Promise<unknown> {
+    // the architecture view's own tables (built-in queries of the workbench's package): built from what the cockpit
+    // listed, so there is nothing to ask
+    if (pkg === BUILTIN && this.synthetic.has(name)) return this.synthetic.get(name);
     const owners = this.queryOwners.get(name);
     const q = this.queryNames.has(`${pkg}/${name}`) || (owners !== undefined && owners.size > 1 && owners.has(pkg)) ? `${pkg}/${name}` : name;
     const out = await this.t.ask({ query: "sparql", name: q, ...(Object.keys(terms).length ? { bindTerms: terms } : {}), format: "sparql-results+json", timeoutSeconds: ASK_TIMEOUT_S }, supersede !== undefined ? { supersede } : undefined);
     if (!out.ok) throw new Error(`the cockpit refused ${q}: ${out.refusal.reason}`);
     // the JSON-argument form answers under sparql.results (cockpit v0.5.x); read there, never as "no rows"
     return sparqlResultsOf(out.value);
+  }
+
+  /**
+   * The architecture view (spec: ui-design arch-view): what the cockpit holds now, read only. Reads the setup listings
+   * and the questions on open (nothing is kept between openings), then shows the built-in composition; opening it
+   * again is Refresh.
+   */
+  async openArchitecture(): Promise<CompositionHost | undefined> {
+    const label = "Architecture";
+    if (!this.builtin) {
+      this.ui.error(`${label} cannot be shown: this shell carries no workbench blocks.`);
+      return undefined;
+    }
+    if (!this.loaded || !this.listing) await this.refresh();
+    const loaded = this.loaded;
+    const listing = this.listing;
+    if (!loaded || !listing) {
+      this.ui.error(`${label} cannot be shown: ${this.error ?? "the packages are not read yet"}.`);
+      return undefined;
+    }
+    let built: ReturnType<typeof archComposition>;
+    try {
+      const [l, read] = await Promise.all([this.t.list(), readArch(this.t)]);
+      // templates and queries as the cockpit lists them; a refused listing is an empty one, said in the head's notice
+      built = archComposition({ loaded, listing, templates: l.ok ? l.value.templates : [], queries: l.ok ? l.value.queries : [], read, identity: this.path.identityName(), at: new Date() });
+    } catch (err) {
+      this.ui.error(`${label} cannot be shown: ${(err as Error).message}`);
+      return undefined;
+    }
+    // the tables answer from here; a scope panel's own answer stays while the view is read again
+    for (const [k, v] of Object.entries(built.answers)) this.synthetic.set(k, v);
+    this.scopeLabels = new Map(built.tables.scopes.rows.filter((r) => r["seed"] && r["target"]).map((r) => [String(r["target"]).replace(/^arch:scope\//, ""), String(r["scope"])]));
+    this.archTemplates = built.tables.templates.rows.map((r) => String(r["template"]));
+    this.archNames = built.names;
+    const packages = withArch(loaded, this.builtin, built);
+    let plan: Plan;
+    try {
+      plan = await planComposition({ package: BUILTIN, composition: String(built.decl["composition"]) }, packages, ARCH_SUBJECT, built.params, this.path.identityName(), (p, n, b) => this.named(p, n, b));
+    } catch (err) {
+      this.ui.error(`${label} cannot be shown: ${(err as Error).message}`);
+      return undefined;
+    }
+    return this.showPlanned(`${PANEL}architecture`, label, BUILTIN, plan, loaded, packages, {});
+  }
+
+  /**
+   * open@1 for the architecture view: a declaration of an admitted package, read-only (src/arch/reveal.ts). What was
+   * shown goes into the panel's looked-at list; a refusal says why and shows nothing.
+   */
+  async revealArch(t: ArchTarget, opened?: (ref: string) => void): Promise<string> {
+    if (t.kind === "scope") return this.openScope(t.name ?? "");
+    if (t.kind === "claim") {
+      const text = this.claimJson.get(t.name ?? "");
+      if (text === undefined) return "not opened: this window lists no such claim in a scope panel";
+      if (!this.ui.openText) return "not opened: this host cannot show text";
+      const title = `claim/${(t.name ?? "").slice(0, 8)}`;
+      const said = await this.ui.openText(title, text, "json");
+      if (said.startsWith("Opened ")) opened?.(`kton-decl:${title}`);
+      return said;
+    }
+    if (!this.loaded) return "not opened: the packages are not read yet";
+    const r = revealText(t, this.loaded, this.listing);
+    if (typeof r === "string") return `not opened: ${r}`;
+    if (!this.ui.openText) return "not opened: this host cannot show text";
+    const said = await this.ui.openText(r.title, r.text, r.language);
+    if (said.startsWith("Opened ")) opened?.(`kton-decl:${r.title}`);
+    return said;
+  }
+
+  /** the labels of the scopes the view listed (seed id -> name), the template names and key names it read: for the scope panel */
+  private scopeLabels = new Map<string, string>();
+  private archTemplates: string[] = [];
+  private archNames: Readonly<Record<string, string>> = {};
+  /** the JSON of each claim a scope panel lists (by 64 hex): what an Open act shows */
+  private claimJson = new Map<string, string>();
+
+  /**
+   * The claims of one scope (the Open of a Scopes row), newest first, with the chain state from the cockpit's seal verdict.
+   * The scope is a label the view listed or a 64-hex seed id; anything else is named, not guessed.
+   */
+  async openScope(input: string): Promise<string> {
+    const hex = scopeHex(input, this.scopeLabels);
+    if (!hex) return `not opened: ${input === "" ? "(no scope)" : input} is not a scope this window can resolve`;
+    if (!this.builtin || !this.loaded) return "not opened: the packages are not read yet";
+    const label = this.scopeLabels.get(`sha256:${hex}`) ?? hex.slice(0, 8);
+    const bind = { SCOPE: { type: "iri" as const, value: claimIri(hex) } };
+    const part = async <T>(read: () => Promise<{ ok: true; value: T } | { ok: false; refusal: { reason: string } }>): Promise<{ ok: true; value: T } | { ok: false; message: string }> => {
+      try {
+        const out = await read();
+        return out.ok ? out : { ok: false, message: `the cockpit refused: ${out.refusal.reason}` };
+      } catch (e) {
+        return { ok: false, message: (e as Error).message };
+      }
+    };
+    const ask = (name: string, sparql: string) => this.t.ask({ query: "sparql", sparql, bindTerms: bind, format: "sparql-results+json", timeoutSeconds: 110 }, { supersede: `arch:${name}:${hex.slice(0, 8)}` });
+    const [claims, fields, seal] = await Promise.all([
+      part(() => ask("scope-claims", SCOPE_CLAIMS)),
+      part(() => ask("scope-fields", SCOPE_FIELDS)),
+      part(() => this.t.ask({ query: "scope", ref: `sha256:${hex}`, format: "sparql-results+json", timeoutSeconds: 110 }, { supersede: `arch:scope-seal:${hex.slice(0, 8)}` })),
+    ]);
+    const table = claims.ok ? scopeClaims(claims.value, fields.ok ? fields.value : undefined, { names: this.archNames, templates: this.archTemplates, scope: `sha256:${hex}` }) : undefined;
+    const built = scopeComposition({
+      label,
+      hex,
+      claims: table ? { ok: true, value: table } : { ok: false, message: claims.ok ? "" : claims.message },
+      seal: seal.ok ? { ok: true, value: sealOf(seal.value) } : seal,
+      names: this.archNames,
+    });
+    if (table) for (const [k, v] of table.json) this.claimJson.set(k, v);
+    this.synthetic.set(built.query, built.answer);
+    const packages = withScope(this.loaded, this.builtin, built);
+    let plan: Plan;
+    try {
+      plan = await planComposition({ package: BUILTIN, composition: built.name }, packages, ARCH_SUBJECT, {}, this.path.identityName(), (p, n, b) => this.named(p, n, b));
+    } catch (err) {
+      return `not opened: the claims of ${label} cannot be shown: ${(err as Error).message}`;
+    }
+    const host = this.showPlanned(`${PANEL}${built.name}`, `Claims · ${label}`, BUILTIN, plan, this.loaded, packages, {});
+    return host ? `Opened the claims of ${label}` : `not opened: the claims of ${label} cannot be shown`;
   }
 
   /** Home: the packages, what they declare, what was refused and why, and the tiles. */
@@ -393,11 +599,13 @@ export class PackagesArea {
       ? [{
           id: "rules",
           label: "Guard rules",
-          description: String(findings.length),
+          description: this.guardMode === "off" ? `${findings.length} · off` : String(findings.length),
+          collapsed: true,
           children: findings.map((e) => {
             const s = this.rules.get(entryKey(e));
             const why = s && "why" in s ? `\nNot run: ${s.why}` : "";
-            return { id: `rule:${entryKey(e)}`, label: e.label, description: ruleText(s), tooltip: `${e.label}\n${e.package} · query ${e.query ?? "(none)"}${s && "n" in s ? `\n${s.n} finding(s) at the last poll` : ""}${why}` };
+            const unchecked = this.guardMode === "off" ? "not checked (kton.home.guardRules is off)" : "not checked (expand to check)";
+            return { id: `rule:${entryKey(e)}`, label: e.label, description: s ? ruleText(s) : unchecked, tooltip: `${e.label}\n${e.package} · query ${e.query ?? "(none)"}${s && "n" in s ? `\n${s.n} finding(s) at the last poll` : ""}${why}` };
           }),
         }]
       : [];

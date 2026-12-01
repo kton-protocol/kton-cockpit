@@ -1,0 +1,3 @@
+# Keys that signed or verified claims of each template: a claim counts under every trusted key that verifies it.
+PREFIX nk: <https://kton.dev/v/>
+SELECT ?t ?s (COUNT(DISTINCT ?c) AS ?n) WHERE { ?c a nk:Claim ; nk:template ?t ; nk:signer ?s } GROUP BY ?t ?s ORDER BY DESC(?n)

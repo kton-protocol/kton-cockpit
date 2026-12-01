@@ -26,8 +26,9 @@
 // - What the protocol has no method for (workflow run and list, install) goes to the command line.
 // No events yet (part 2): the shell still polls.
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
-import { CliTransport, bad, checkAsk, checkSay, checkShow, parseQueries, parseTemplates, type CliTransportOptions } from "./cli.js";
+import { CliTransport, bad, catRefusal, checkCatMany, decodeMembers, checkAsk, checkSay, checkShow, parseQueries, parseTemplates, type CliTransportOptions } from "./cli.js";
 import { assertUiListing, type UiListing } from "../packages/listing.js";
+import { parseConfigShown, parseFederation, parseIndexRegistries, parseIndexStatus, parseTiers, type ConfigShown, type IndexRegistries, type IndexStatus, type SourceStatus, type Tier } from "./setup.js";
 import { assertSayBatchResult, assertAskResult, assertDoctorReport, assertPublishResult, assertSayResult } from "./schema.js";
 import {
   TransportError,
@@ -433,6 +434,30 @@ export class StdioTransport extends CliTransport {
     const b64 = memberBytes(out.value, hash);
     if (b64 === undefined) throw new TransportError(`ui cat: the answer has no bytes for ${hash}`, 0, "");
     return new Uint8Array(Buffer.from(b64, "base64"));
+  }
+
+  /** `ui/cat` with several hashes ({package, hashes}): one request for the package's members. */
+  override async uiCatMany(pkg: string, hashes: readonly string[]): Promise<Map<string, Uint8Array>> {
+    checkCatMany(pkg, hashes);
+    const out = await this.outcomeOf("ui/cat", { package: pkg, hashes: [...hashes] }, (v) => v);
+    if (!out.ok) throw catRefusal(pkg, out.refusal, "", hashes.length === 1 ? hashes[0] : undefined);
+    return decodeMembers(out.value, hashes);
+  }
+
+  override federationList(): Promise<Outcome<SourceStatus[]>> {
+    return this.outcomeOf("federation/list", undefined, parseFederation);
+  }
+  override trustList(): Promise<Outcome<Tier[]>> {
+    return this.outcomeOf("trust/list", undefined, parseTiers);
+  }
+  override configGet(): Promise<Outcome<ConfigShown>> {
+    return this.outcomeOf("config/get", undefined, parseConfigShown);
+  }
+  override indexStatus(): Promise<Outcome<IndexStatus>> {
+    return this.outcomeOf("index/status", undefined, parseIndexStatus);
+  }
+  override indexRegistries(): Promise<Outcome<IndexRegistries>> {
+    return this.outcomeOf("index/registries", undefined, parseIndexRegistries);
   }
 
   override graph(): ReturnType<CliTransport["graph"]> {

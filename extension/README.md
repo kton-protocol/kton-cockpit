@@ -130,6 +130,12 @@ The admitted packages' ui declarations (C2) come from `cockpit ui list --json`:
   them back when the webview reloads.
 - **Diagrams.** Mermaid runs only in a sandboxed frame, served from 127.0.0.1 on a random port (exactly its
   three pinned files) and named in the composition frame's `frame-src`; the diagram is shown as an `<img>`.
+- **The architecture view.** The command "kton workbench: open the architecture view" shows what this
+  cockpit holds, read only: a head with counts, then four tabs (Compositions, Templates, Packages, Data).
+  Each table has an Open act per row (a package, composition, block, template or query as the text the
+  cockpit checked; a scope as its claims, newest first, 50 at a time, with the chain state). Nothing is kept
+  between openings: opening it again reads everything again. The questions it asks are the queries of
+  `packages/workbench-architecture`, which an operator can install to serve them to agents as tools.
 
 ## QM areas (C3)
 

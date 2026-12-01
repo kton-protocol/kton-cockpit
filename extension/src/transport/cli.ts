@@ -20,6 +20,7 @@
 
 import { execFile } from "node:child_process";
 import { assertUiListing, type UiListing } from "../packages/listing.js";
+import { parseConfigShown, parseFederation, parseIndexRegistries, parseIndexStatus, parseTiers, type ConfigShown, type IndexRegistries, type IndexStatus, type SourceStatus, type Tier } from "./setup.js";
 import type {
   AskRequest,
   AskResult,
@@ -238,12 +239,48 @@ export class CliTransport implements Transport {
   }
 
   /**
+   * `cockpit ui cat <package> <sha256:hash>... --json`: {members: [{hash, bytes}]}, bytes base64 (standard), in the
+   * order asked; one process for all of them. Every hash is read before anything is written: one that is no member
+   * refuses the whole call.
+   */
+  async uiCatMany(pkg: string, hashes: readonly string[]): Promise<Map<string, Uint8Array>> {
+    checkCatMany(pkg, hashes);
+    const r = await this.run(["ui", "cat", pkg, ...hashes, "--json"]);
+    if (r.code === 2) throw catRefusal(pkg, parseRefusal(r), r.stderr, hashes.length === 1 ? hashes[0] : undefined);
+    if (r.code !== 0) throw new TransportError(firstLine(r.stderr) || `ui cat: exit ${String(r.code)}`, r.code, r.stderr);
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(r.stdout);
+    } catch {
+      throw new TransportError("ui cat: the answer is not JSON", r.code, r.stderr);
+    }
+    return decodeMembers(parsed, hashes);
+  }
+
+  /**
    * graph@1's data: `cockpit show --json` (v0.5.3), the snapshot a viewer fetches: every record with the ring to
    * verify them (union, keys, names) and the admitted packages' build keys, labelled ({keyid: {key, packages:
    * [{package, id, dir}]}}: a label, never trust). Shape-checked; packages is passed on unchanged.
    */
   graph(): Promise<Outcome<{ records: unknown[]; keys: Record<string, unknown>; names: Record<string, unknown>; packages: Record<string, unknown> }>> {
     return this.outcome(["show", "--json"], checkShow);
+  }
+
+  /** The setup listings, read only: `federation list`, `trust list`, `config`, `index status`, `index registries`, each `--json`. */
+  federationList(): Promise<Outcome<SourceStatus[]>> {
+    return this.outcome(["federation", "list", "--json"], parseFederation);
+  }
+  trustList(): Promise<Outcome<Tier[]>> {
+    return this.outcome(["trust", "list", "--json"], parseTiers);
+  }
+  configGet(): Promise<Outcome<ConfigShown>> {
+    return this.outcome(["config", "--json"], parseConfigShown);
+  }
+  indexStatus(): Promise<Outcome<IndexStatus>> {
+    return this.outcome(["index", "status", "--json"], parseIndexStatus);
+  }
+  indexRegistries(): Promise<Outcome<IndexRegistries>> {
+    return this.outcome(["index", "registries", "--json"], parseIndexRegistries);
   }
 
   /** `cockpit workflow list --json`: the workflow names (stdio has no method for it: the command line answers). */
@@ -365,6 +402,12 @@ export function parseWorkflowNames(v: unknown): string[] {
   return arr.map((w) => (typeof w === "string" ? w : String((w as { name?: unknown }).name ?? ""))).filter((n) => n !== "");
 }
 
+/** An optional list of strings of a template listing; anything else is not read (advisory fields). */
+function strList(o: object, k: "signerRoles" | "scopes"): Partial<Record<typeof k, string[]>> {
+  const v = (o as Record<string, unknown>)[k];
+  return Array.isArray(v) && v.length > 0 && v.every((x) => typeof x === "string") ? { [k]: v as string[] } : {};
+}
+
 export function parseTemplates(v: unknown): TemplateInfo[] {
   const arr = Array.isArray(v) ? v : (v as { templates?: unknown }).templates;
   if (!Array.isArray(arr)) throw new TransportError("template listing: expected a list", 0, "");
@@ -376,7 +419,7 @@ export function parseTemplates(v: unknown): TemplateInfo[] {
     for (const [k, f] of Object.entries(o.fields)) {
       if (typeof f !== "object" || f === null || typeof (f as { type?: unknown }).type !== "string") throw new TransportError(`template listing: ${o.name}.${k} has no type`, 0, "");
     }
-    return { name: o.name, fields: o.fields, ...(typeof o.about === "string" ? { target: o.about } : {}), ...(typeof o.package === "string" ? { package: o.package } : {}), ...(typeof o.predicate === "string" ? { predicate: o.predicate } : {}), ...(typeof (o as { hash?: unknown }).hash === "string" && SHA.test((o as { hash: string }).hash) ? { hash: (o as { hash: string }).hash } : {}), ...(typeof (o as { revision?: unknown }).revision === "string" && SHA.test((o as { revision: string }).revision) ? { revision: (o as { revision: string }).revision } : {}) };
+    return { name: o.name, fields: o.fields, ...(typeof o.about === "string" ? { target: o.about } : {}), ...(typeof o.package === "string" ? { package: o.package } : {}), ...(typeof o.predicate === "string" ? { predicate: o.predicate } : {}), ...(typeof (o as { hash?: unknown }).hash === "string" && SHA.test((o as { hash: string }).hash) ? { hash: (o as { hash: string }).hash } : {}), ...(typeof (o as { revision?: unknown }).revision === "string" && SHA.test((o as { revision: string }).revision) ? { revision: (o as { revision: string }).revision } : {}), ...strList(o, "signerRoles"), ...strList(o, "scopes") };
   });
 }
 
@@ -403,4 +446,29 @@ export function checkShow(v: unknown): { records: unknown[]; keys: Record<string
     if (typeof pk !== "object" || pk === null || typeof pk.key !== "string" || !Array.isArray(pk.packages)) throw new TransportError(`show: packages.${k} is not {key, packages: [...]}`, 0, "");
   }
   return { records: o["union"] as unknown[], keys, names, packages };
+}
+
+/** The checks every ui cat call makes before anything runs. */
+export function checkCatMany(pkg: string, hashes: readonly string[]): void {
+  if (pkg === "" || pkg.startsWith("-")) throw new TransportError(`${JSON.stringify(pkg)} is not a package`, 0, "");
+  if (hashes.length === 0) throw new TransportError("ui cat: no member hash", 0, "");
+  for (const h of hashes) if (!/^sha256:[0-9a-f]{64}$/.test(h)) throw new TransportError(`${JSON.stringify(h)} is not sha256:<hex>`, 0, "");
+}
+
+/** A refused ui cat as an error that says what is wrong. */
+export function catRefusal(pkg: string, why: { code: string; reason: string }, stderr: string, hash?: string): TransportError {
+  const what = why.code === "ui.package" ? `package ${pkg} is not usable here (not admitted, failing its check or not installed)` : why.code === "ui.member" ? (hash ? `package ${pkg} has no member ${hash}` : `package ${pkg} has no such member`) : "refused";
+  return new TransportError(`ui cat: ${what}: ${why.reason}`, 2, stderr);
+}
+
+/** The members of a `ui cat --json` answer ({members: [{hash, bytes}]}, base64) by hash; every hash asked must be in it. */
+export function decodeMembers(v: unknown, hashes: readonly string[]): Map<string, Uint8Array> {
+  const ms = (v as { members?: unknown } | null)?.members;
+  if (!Array.isArray(ms)) throw new TransportError("ui cat: the answer has no members", 0, "");
+  const out = new Map<string, Uint8Array>();
+  for (const m of ms as Array<{ hash?: unknown; bytes?: unknown }>) {
+    if (typeof m?.hash === "string" && typeof m.bytes === "string") out.set(m.hash, new Uint8Array(Buffer.from(m.bytes, "base64")));
+  }
+  for (const h of hashes) if (!out.has(h)) throw new TransportError(`ui cat: the answer has no bytes for ${h}`, 0, "");
+  return out;
 }

@@ -28,7 +28,7 @@ page.on("request", (r) => {
 });
 // The surfaces the flows open (their shots): nothing on them scrolls sideways, at the full width and at 400 px
 // (DESIGN principle 8). SHOTS_DIR=<dir> (run.sh mounts it): a PNG of each of them at both widths, named after the shot.
-const SURFACES = new Set(["s5-review-view", "c2-grid", "c2-tabs", "c2-split", "s5-graph-leaf", "s3-decision", "s6-areas", "s6-record", "s6-history", "s6-findings", "s6-record-bound", "s6-approvals", "s6-area-two", "s6-governing-draft", "w-first-screen", "w-view", "w-evidence", "w-evidence-runs", "w-units-rerun", "w-decides", "w-decides-dialog", "x-history"]);
+const SURFACES = new Set(["s5-review-view", "c2-grid", "c2-tabs", "c2-split", "s5-graph-leaf", "s3-decision", "s6-areas", "s6-record", "s6-history", "s6-findings", "s6-record-bound", "s6-approvals", "s6-area-two", "s6-governing-draft", "w-first-screen", "w-view", "w-evidence", "w-evidence-runs", "w-units-rerun", "w-decides", "w-decides-dialog", "x-history", "a-compositions", "a-templates", "a-installed", "a-data", "a-scope-claims"]);
 // Gaps that are not the shell's: each names what may be wide and why. The run prints them as GAP lines.
 const KNOWN_GAPS = {
   "s5-graph-leaf@400": { only: /^vscode-light \+\d+px$/, why: "the vendored graph viewer has no layout below its own minimum width; the page clips it (no scrollbar); a narrow layout is requested from the viewer's owner" },
@@ -1375,6 +1375,8 @@ if (seed.w?.proposal && selected("W")) {
     await views();
     const home = (await page.locator(".monaco-list-row").allTextContents()).join("\n");
     check(/Guard rules/.test(home), "the guard rules are listed on Home", "Guard rules", home.slice(0, 300));
+    // the rules' queries run when the node is expanded (kton.home.guardRules, default onOpen), never on the poll
+    await row("Guard rules").click();
     await row("Failed unit has an artifact").getByText("findings (1)").waitFor({ timeout: 60000 });
     await row("Item stamp names a source").getByText("passed (0 findings)").waitFor({ timeout: 60000 });
     check(!/not rendered/.test((await page.locator(".monaco-list-row").allTextContents()).join("\n")), "no rule is cut off as 'not rendered'");
@@ -1679,6 +1681,144 @@ if (seed.w?.proposal && selected("W")) {
     check(true, "the cited screenshot opens, hash checked");
     await shot("x-history");
     await closeEditors();
+  });
+}
+
+// ---- A: the architecture view (what this cockpit holds, read only): its four tabs, the rows' Open acts, the claims of a
+// scope, and the questions as MCP tools. Expectations are asked from the registry through the sidecar. Neutral names only.
+if (selected("A")) {
+  const archFrame = (timeout = 90000) => frameWithSel('[data-composition="@workbench/architecture"]', timeout);
+  const scopeFrame = (timeout = 90000) => frameWithSel('[data-composition^="@workbench/architecture-scope-"]', timeout);
+  /** A tab of the view: opened, with its first table (the one its label counts). */
+  async function tab(f, id) {
+    await f.locator(`[role="tab"][data-tab="${id}"]`).click();
+    const panel = f.locator('[role="tabpanel"]:not([hidden])').first();
+    await panel.locator("[data-area-loading]").waitFor({ state: "detached", timeout: 120000 }).catch(() => {});
+    return panel;
+  }
+  const countOf = async (panel) => Number((await panel.locator("table[data-area-table]").first().getAttribute("data-count").catch(() => "0")) ?? "0");
+  const labelNumber = async (f, id) => Number((((await f.locator(`[role="tab"][data-tab="${id}"]`).textContent()) ?? "").match(/·\s*(\d+)/) ?? [])[1]);
+  /** The read-only text editor shows this (a tab's label is the file's last segment, so the text is what is waited for). */
+  const editorShows = (re, timeout = 30000) => page.waitForFunction((src) => new RegExp(src).test([...document.querySelectorAll(".monaco-editor .view-lines")].map((e) => e.textContent ?? "").join("\n")), re.source, { timeout });
+  const editorText = async () => ((await page.locator(".monaco-editor .view-lines").first().textContent()) ?? "").replace(/ /g, " ");
+
+  await page.goto(URL);
+  await page.locator(".monaco-workbench").waitFor({ timeout: 90000 });
+  await views();
+  await warm("repo");
+
+  await step("A", 1, "the command opens the view: the head, four tabs, and each tab's label counts the rows of its first table", async () => {
+    await closeEditors();
+    await runCommand("kton workbench: open the architecture view");
+    const f = await archFrame();
+    await f.locator('[role="tab"][data-tab="data"]').waitFor({ timeout: 90000 });
+    const ids = await f.locator('[role="tab"]').evaluateAll((bs) => bs.map((b) => b.dataset.tab));
+    check(JSON.stringify(ids) === JSON.stringify(["compositions", "templates", "installed", "data"]), "four tabs, in this order", ["compositions", "templates", "installed", "data"], ids);
+    for (const id of ids) {
+      const panel = await tab(f, id);
+      const n = await countOf(panel);
+      const label = await labelNumber(f, id);
+      check(n === label, `${id}: the label's number is the first table's row count`, label, n);
+      await shot(`a-${id}`);
+    }
+  });
+
+  await step("A", 1.5, "the head counts this window's own registry, and Templates agrees with what Packages lists", async () => {
+    const f = await archFrame();
+    const lede = ((await f.locator(".wb-lede").first().textContent()) ?? "").trim();
+    check(/from [1-9]\d* registr/.test(lede), "the head counts the window's registry", "from 1 registry …", lede);
+    const cover = ((await f.locator('[data-area-notice][data-tone="info"]').first().textContent()) ?? "").trim();
+    check(/\(this window\)/.test(cover), "the coverage names it", "Covers … (this window)", cover);
+    const inst = await tab(f, "installed");
+    const contents = (await inst.locator('tbody tr[data-row]').allTextContents()).join(" ");
+    const declared = [...contents.matchAll(/(\d+) templates?/g)].reduce((a, m) => a + Number(m[1]), 0);
+    const tpl = await tab(f, "templates");
+    check(declared === 0 || (await countOf(tpl)) >= 1, "Templates lists templates when admitted packages declare some", "at least 1", await countOf(tpl));
+  });
+
+  await step("A", 2, "the claims tile equals the registry's count of claims", async () => {
+    const f = await archFrame();
+    const rows = await sparql("SELECT (COUNT(?c) AS ?n) WHERE { ?c a nk:Claim . FILTER NOT EXISTS { ?c nk:genesis true } }");
+    const tile = f.locator('dl.kton-card [data-col="claims"]').first();
+    await tile.waitFor({ timeout: 60000 });
+    check(((await tile.textContent()) ?? "").trim() === rows[0].n, "the tile says how many claims the window can see", rows[0].n, ((await tile.textContent()) ?? "").trim());
+  });
+
+  await step("A", 3, "Open on a package row shows what the cockpit holds of it, read only; a package that is not admitted shows no counts", async () => {
+    const f = await archFrame();
+    const panel = await tab(f, "installed");
+    const names = await panel.locator('tbody tr[data-row] td[data-col="package"]').allTextContents();
+    check(names.some((n) => n.includes("hostile-good")) && names.some((n) => n.includes("workbench-architecture")), "admitted packages are rows", "hostile-good, workbench-architecture", names);
+    // a package that is not admitted shows nothing of its members (the visibility rule), so Open is checked on an admitted one
+    const i = names.findIndex((n) => n.includes("workbench-architecture"));
+    await panel.locator(`button[data-row-open="${i}"]`).click();
+    await editorShows(/"members"/);
+    const text = await editorText();
+    check(/"members"/.test(text) && /"requires"/.test(text), "the package's members and requires are shown", '"members", "requires"', text.slice(0, 200));
+    await page.locator(".tab", { hasText: "Architecture" }).first().click();
+    // a refused package is a row with its state and reason, and its name is in no other tab's tables
+    const again = await tab(await archFrame(), "installed");
+    const state = await again.locator('tbody tr[data-row]', { hasText: "hostile-pin" }).first().locator('td[data-col="state"]').textContent().catch(() => "");
+    check(/^refused|not admitted/.test((state ?? "").trim()), "the package the shell refuses is a row with its state", "refused …", state);
+    for (const other of ["compositions", "templates"]) {
+      const p = await tab(await archFrame(), other);
+      check(!((await p.textContent()) ?? "").includes("hostile-pin"), `${other}: nothing of the refused package`, false, true);
+    }
+    await closeEditors();
+  });
+
+  await step("A", 4, "a scope's Open shows its claims newest first with the chain state; the claim's Open act shows its JSON, read only", async () => {
+    await closeEditors();
+    await runCommand("kton workbench: open the architecture view");
+    const f = await archFrame();
+    const panel = await tab(f, "data");
+    const scopes = await sparql("SELECT ?s (COUNT(?c) AS ?n) WHERE { ?c a nk:Claim ; nk:scope ?s . FILTER NOT EXISTS { ?c nk:genesis true } } GROUP BY ?s ORDER BY DESC(?n)");
+    if (!scopes.length) {
+      check(/No claims in this scope yet|holds no scope/.test((await panel.textContent()) ?? ""), "no scope: the table says so", "an empty text", ((await panel.textContent()) ?? "").slice(0, 200));
+      return;
+    }
+    const first = panel.locator('tbody tr[data-row="0"]');
+    await first.locator('button[data-row-open="0"]').click();
+    const g = await scopeFrame();
+    const table = g.locator("table[data-area-table]").first();
+    await table.waitFor({ timeout: 120000 });
+    const heads = await table.locator("thead th[data-head]").evaluateAll((hs) => hs.map((h) => h.dataset.head));
+    check(JSON.stringify(heads) === JSON.stringify(["date", "template", "signer", "about"]), "line 1 reads Date, Template, Signer, About", ["date", "template", "signer", "about"], heads);
+    const n = Number(scopes[0].n);
+    const shown = Number(await table.getAttribute("data-count"));
+    check(shown === Math.min(n, 50), "the first 50 claims (or all, when fewer)", Math.min(n, 50), shown);
+    if (n > 50) {
+      const more = g.locator("button[data-more]");
+      check(((await more.textContent()) ?? "") === `Show ${Math.min(50, n - 50)} more`, "the ghost button names the step", `Show ${Math.min(50, n - 50)} more`, await more.textContent());
+      await more.click();
+      check(Number(await g.locator("table[data-area-table]").first().getAttribute("data-count")) === Math.min(n, 100), "100 claims after the step", Math.min(n, 100), await g.locator("table[data-area-table]").first().getAttribute("data-count"));
+    }
+    const chain = ((await g.locator('[data-area-notice][data-tone="info"], [data-area-notice][data-tone="warning"]').first().textContent()) ?? "").trim();
+    check(/^Chain (complete|not whole)/.test(chain), "the chain state is said from the seal's fields, the answer first", "Chain complete … / Chain not whole …", chain.slice(0, 120));
+    const signers = await g.locator('table[data-area-table] tbody tr[data-row] td[data-col="signer"]').allTextContents();
+    check(signers.length > 0 && signers.every((x) => x.trim() !== ""), "every listed claim names its signer", "a name on each row", signers.slice(0, 3));
+    await shot("a-scope-claims");
+    await g.locator('button[data-row-open="0"]').first().click();
+    await editorShows(/"fields"/);
+    check(/"fields"/.test(await editorText()), "the claim's JSON is shown", '"fields"', (await editorText()).slice(0, 200));
+    await closeEditors();
+  });
+
+  await step("A", 5, "the questions are tools: `cockpit mcp --vocabulary` lists the architecture package's questions and answers one", async () => {
+    const rpc = [
+      { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "e2e", version: "1" } } },
+      { jsonrpc: "2.0", method: "notifications/initialized" },
+      { jsonrpc: "2.0", id: 2, method: "tools/list" },
+      { jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "ask_arch_scopes", arguments: {} } },
+    ].map((m) => JSON.stringify(m)).join("\n");
+    // the server answers a request while its input is open: the sidecar closes it when the last answer (id 3) has come
+    const r = await cockpit(["mcp", "--vocabulary"], `${rpc}\n`, { repo: "repo", until: '"id":\\s*3[,}]' });
+    const replies = r.stdout.split("\n").filter((l) => l.startsWith("{")).map((l) => JSON.parse(l));
+    const tools = (replies.find((m) => m.id === 2)?.result?.tools ?? []).map((t) => t.name);
+    const mine = tools.filter((n) => /^ask_arch_/.test(n));
+    check(mine.length === 7, "the seven questions are tools (ask_<query name>)", 7, { code: r.code, mine, stderr: r.stderr.slice(0, 300), stdout: r.stdout.slice(0, 300) });
+    const call = replies.find((m) => m.id === 3)?.result;
+    check(!!call && !call.isError, "one of them answers", "no error", JSON.stringify(call).slice(0, 200));
   });
 }
 

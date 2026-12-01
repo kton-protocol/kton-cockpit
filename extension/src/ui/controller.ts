@@ -13,6 +13,7 @@ import { checkIntent } from "../intents.js";
 import { DEFAULT_IDLE, realClock, Scheduler, type IdlePolicy, type PollState } from "../poll.js";
 import { sourceRef, sourceTarget } from "./sources.js";
 import { artifactRef, artifactTarget } from "./artifacts.js";
+import { archTargetOf } from "../arch/reveal.js";
 import { PackagesArea, SLOT_CMD, type ActInto, type BatchItem, type BatchOutcome, type ExpectRevision } from "../composition/area.js";
 import type { AskEach } from "../composition/host.js";
 import type { Subject } from "../composition/slots.js";
@@ -71,6 +72,10 @@ export interface WorkbenchConfig {
   readonly builtinPackage?: MirrorPackage;
   /** A locked registry (S7.4): how often and how far apart a `say` is retried. */
   readonly lockRetry: { readonly attempts: number; readonly delayMs: number };
+  /** kton.home.guardRules: when the guard rules' finding asks run (default onOpen) */
+  readonly guardRules?: import("../composition/area.js").GuardMode;
+  /** the window's asks running or queued (the gate), so the guard rules never start behind a view's asks */
+  readonly askPending?: () => number;
   /** kton.home.openOnStart: after the first good poll, open the review view of the one waiting decision that has one */
   readonly openOnStart?: boolean;
   /**
@@ -122,6 +127,7 @@ export const CMD = {
   compose: "ktonWorkbench.compose",
   openSlot: SLOT_CMD,
   openEntry: "ktonWorkbench.openEntry",
+  openArchitecture: "ktonWorkbench.openArchitecture",
   openById: "ktonWorkbench.openById",
   focusHome: "ktonWorkbench.home.focus",
 } as const;
@@ -189,10 +195,16 @@ export class Workbench {
           if (r.startsWith("Opened ") || r.startsWith("Shown ")) opened?.(artifactRef(t));
           return r;
         }
+        // the architecture view's rows: a declaration of an admitted package, read-only
+        const arch = archTargetOf(target);
+        if (typeof arch === "string") return `not opened: ${arch}`;
+        if (arch) return this.packages.revealArch(arch, opened);
         return this.openTarget(target);
       },
       identityName: () => this.identity.hintName,
     }, cfg.vendoredViewers, cfg.builtinPackage);
+    if (cfg.guardRules) this.packages.guardMode = cfg.guardRules;
+    if (cfg.askPending) this.packages.askPending = cfg.askPending;
     this.surface = cfg.surfaces.some((s) => s.name === cfg.initialSurface) ? (cfg.initialSurface as string) : ALL;
   }
 
@@ -299,10 +311,26 @@ export class Workbench {
   /** One poll: templates, proposals, decision claims, messages, answers and lanes; then the views. */
   /** The user's Refresh: the poll job now, through the scheduler, so it never runs beside a poll. */
   refreshNow(): Promise<void> {
+    this.manual = true;
     return this.scheduler.runNow("inbox");
   }
 
+  /** The Guard rules node of Home was expanded or folded: expanding asks its rules (once, in the background of the poll). */
+  async nodeToggled(id: string, expanded: boolean): Promise<void> {
+    if (id !== "rules") return;
+    if (!expanded) return this.packages.collapseRules();
+    const run = this.packages.expandRules();
+    this.render();
+    await run;
+    this.render();
+  }
+
+  /** the user asked for this poll (Refresh): an expanded Guard rules node is checked again */
+  private manual = false;
+
   async refresh(): Promise<void> {
+    const explicit = this.manual;
+    this.manual = false;
     try {
       // one poll's cockpit calls run side by side: the listing, the queries and the packages (ui list, which never
       // throws: its errors are shown in the Packages node), so a poll takes as long as its slowest call
@@ -320,6 +348,8 @@ export class Workbench {
       const relay = (r: Row) => relayed(r, this.cfg.relayKeys ?? []);
       Object.assign(this, { templates: tpl.value, proposals: proposals.map(relay), decides, messages: messages.map(relay), answers, lanes });
       await packages;
+      // the guard rules' asks can take minutes: after the poll, in the background, and the views drawn again after them
+      void this.packages.rulesDue(explicit).then(() => this.render(), () => undefined);
       const st = this.packages.statusText();
       if (st) this.host.setStatus("slots", st, this.packages.statusTooltip());
     } catch (e) {
@@ -530,6 +560,7 @@ export class Workbench {
         children: [...areas.entries()].sort().map(([a, n]) => ({ id: `a:${a}`, label: a, description: String(n) })),
       },
       { id: "recorder", label: "Recorder", tooltip: "Recorded runs: opens the kton recorder extension (it stays its own extension)", command: { id: CMD.openRecorder, args: [] } },
+      { id: "architecture", label: "Architecture", tooltip: "What this cockpit holds: compositions, templates, packages and data (read only)", command: { id: CMD.openArchitecture, args: [] } },
       ...this.packages.areaNodes(),
       ...this.packages.viewNodes(),
       ...this.packages.homeNodes(),
@@ -1065,6 +1096,11 @@ export class Workbench {
   /** A slot entry for a subject, from the Home tree or a command (C2.1). */
   async openSlot(key: string, subject: Subject): Promise<void> {
     await this.packages.openSlot(key, subject);
+  }
+
+  /** The architecture view: what this cockpit holds (read only). Opening it again reads everything again. */
+  async openArchitecture(): Promise<void> {
+    await this.packages.openArchitecture();
   }
 
   /** Command palette: kton: ask. */

@@ -111,3 +111,38 @@ test("rows fit: the viewer declares the tier options", () => {
   const acc = JSON.parse(readFileSync(join(process.cwd(), "media", "workbench", "viewers", "rows", "viewer.json"), "utf8")).accepts as Record<string, unknown>;
   for (const k of ["cols", "line2", "details", "actsAt"]) assert.ok(k in acc, k);
 });
+
+test("rows fit: openAct gives each row with a value in that column an Open act, and the row itself is not a click target", async () => {
+  const h = await draw({ cols: ["a", "b"], openAct: "claim" });
+  assert.equal((h.match(/<button type="button" class="small ghost" data-row-open="\d+" data-testid="row-\d+-open">Open<\/button>/g) ?? []).length, 2);
+  assert.match(h, /<td data-acts class="acts">/);
+  assert.doesNotMatch(h, /kton-clickable|data-target=/);
+  assert.doesNotMatch(await draw({ cols: ["a", "b"], openAct: "nosuch" }), /data-row-open/, "a row without a value has no Open");
+  assert.doesNotMatch(await draw({ cols: ["a", "b"] }), /data-row-open/, "no option, no Open");
+});
+
+test("rows fit: tiles draw the card's fields as labelled tiles", async () => {
+  const t = await draw({ card: "yes", tiles: "yes", columns: ["a", "b"], labels: ["a|Alpha"] });
+  assert.match(t, /<dl class="kton-card kton-tiles"[^>]*><div><dt>Alpha<\/dt><dd data-col="a">/);
+});
+
+test("rows fit: chunk draws the first n rows and a ghost button names the next step", async () => {
+  const m = await media("viewers/rows/rows.js");
+  const rows = (n: number) => Array.from({ length: n }, (_, i) => ({ a: { value: `a${i + 1}` } }));
+  const html = async (n: number, chunk: number): Promise<string> => {
+    const el: Any = { innerHTML: "", clientWidth: 0, querySelectorAll: () => [], querySelector: () => null };
+    m.mount(el, { use: { options: { chunk }, acts: [] }, kit: { esc }, request: async () => ({ head: { vars: ["a"] }, results: { bindings: rows(n) } }), intent: async () => ({}), setState: () => {} });
+    await new Promise((r) => setTimeout(r, 10));
+    return el.innerHTML as string;
+  };
+  const h = await html(120, 50);
+  assert.equal((h.match(/<tr data-row=/g) ?? []).length, 50);
+  assert.match(h, /<button type="button" class="ghost small" data-more>Show 50 more<\/button> <span class="kton-muted">50 of 120 shown<\/span>/);
+  assert.match(await html(60, 50), /data-more>Show 10 more</, "the last step names what is left");
+  assert.doesNotMatch(await html(50, 50), /data-more/, "no button when everything is shown");
+});
+
+test("rows fit: the viewer declares openAct and chunk", () => {
+  const acc = JSON.parse(readFileSync(join(process.cwd(), "media", "workbench", "viewers", "rows", "viewer.json"), "utf8")).accepts as Record<string, unknown>;
+  for (const k of ["openAct", "chunk"]) assert.ok(k in acc, k);
+});

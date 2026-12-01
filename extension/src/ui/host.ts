@@ -11,6 +11,8 @@ export interface TreeNode {
   readonly command?: { readonly id: string; readonly args: readonly unknown[] };
   /** Shown but not usable (e.g. a later fold-in); the tooltip says why. */
   readonly disabled?: boolean;
+  /** Starts folded (a node whose opening does work); the others with children start open. */
+  readonly collapsed?: boolean;
 }
 
 export type StatusId = "identity" | "mode" | "poll" | "decisions" | "surface" | "slots" | "index";
@@ -39,6 +41,8 @@ export interface UiHost {
   openPanels(): string[];
   /** Open a file as it was at a commit, read-only (kton-src), at its line; says what was opened or why not. */
   openSource?(t: import("./sources.js").SourceTarget): Promise<string>;
+  /** Show text read-only beside the view (a declaration of an admitted package, a query): says what was opened. */
+  openText?(title: string, text: string, language: string): Promise<string>;
   /** Whether an approval on one commit holds at another (read-only git over the mirrors, kton.sources.dir). */
   approvalStaleness?(repo: string, approved: string, head: string, paths: readonly string[]): Promise<import("./sources.js").Staleness>;
   /** The commits between two commits that touched a test file or a helper it imports (read-only git over the mirrors). */

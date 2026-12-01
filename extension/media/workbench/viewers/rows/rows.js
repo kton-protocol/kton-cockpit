@@ -10,6 +10,7 @@
 //             ?record, the record claim the approval ?claim approves)
 //   card      "yes": the first row as fields, not a table; a long-form answer (?field ?value, one row per field)
 //             as all its rows' fields
+//   tiles     "yes", with card: the fields as number tiles in one row (a label above its value); one row each at 440 px
 //   caption   a line above the rows (a finding source's label)
 //   ruleState rule ids this query checks: each is shown as passed, findings (n) or not run (the query failed)
 //   emptyText what to say when no row is left (default: "No rows.")
@@ -51,8 +52,11 @@
 //             holding a definition list; with actsIn "details" the row's acts go there too. No tier option: the
 //             shown columns beyond the 4th. A column is in one tier only (cols, then line2, then details).
 //             Below 560 px the cols beyond the first 2 move into line2. Nothing scrolls sideways.
+//   chunk     a number: draw the first n rows, then a ghost button "Show n more" for the next n
+//   openAct   a column naming what a row opens: each row with a value there has an "Open" act (read-only, through open@1)
 //   actsAt    "last" (default) | "first": the column of the row's acts; it fits its buttons, at most min(14rem, 40%),
 //             the buttons wrap, and it spans both lines of the row
+//   <column>Tip  a column answered beside another is that column's tooltip text (not shown as a column of its own)
 //   a hex value of 16 or more characters (a hash) is shown as its first 8, the full value in the tooltip; a click or
 //   Enter on it copies the full value
 //   requireReviewed "[control:]repo|head|reviews[|base[|when]]" (when: a row column; only rows with a value there): the shell finds the commits a rerun at head would contain since
@@ -95,7 +99,7 @@ export function mount(el, ctx) {
   });
   const choicesOf = (a) => choices.map((c, ci) => ({ c, ci })).filter(({ c }) => c.control === undefined || c.control === a.control?.name);
   const proposes = (o.propose ?? []).map((p) => [p.slice(0, p.indexOf("=")), p.slice(p.indexOf("=") + 1)]).filter(([f]) => f);
-  const perRow = !!o.target && acts.length > 0;
+  const perRow = (!!o.target && acts.length > 0) || !!o.openAct;
   // requireReviewed (the shell's option): an act whose rerun contains a commit without a review is drawn disabled, with why
   const [blockedCtl, blockedWhy] = typeof o.blocked === "string" && o.blocked.includes("|") ? [o.blocked.slice(0, o.blocked.indexOf("|")), o.blocked.slice(o.blocked.indexOf("|") + 1)] : [undefined, undefined];
   // with blockedWhen (the rule's `when` column), only a row with a value there is under the rule
@@ -104,7 +108,11 @@ export function mount(el, ctx) {
     Array.isArray(o.reviewed) && o.reviewed.length
       ? `<details class="reviewed" data-reviewed${blockedWhy ? " open" : ""}><summary>${blockedWhy ? `<b data-blocked-why>${esc(blockedWhy)}</b>` : esc(o.reviewed[0])}</summary><ul>${o.reviewed.map((l) => `<li>${esc(l)}</li>`).join("")}</ul></details>`
       : "";
+  // openAct: a column naming what a row opens; each row with a value there gets an "Open" button (a read-only look, through open@1)
+  const openButton = (r, i) => (o.openAct && value(r[o.openAct]) ? `<button type="button" class="small ghost" data-row-open="${i}" data-testid="row-${i}-open">Open</button> ` : "");
   const rowButtons = (r, i) =>
+    openButton(r, i) + (o.target ? rowActButtons(r, i) : openButton(r, i) ? `<span class="kton-muted" data-row-out="${i}"></span>` : "");
+  const rowActButtons = (r, i) =>
     value(r[o.target])
       ? acts
           .flatMap((a, ai) => {
@@ -118,6 +126,18 @@ export function mount(el, ctx) {
           .join(" ") + ` <span class="kton-muted" data-row-out="${i}"></span>`
       : "";
   const wireRowActs = (rows) => {
+    for (const b of el.querySelectorAll("button[data-row-open]")) {
+      b.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        const row = rows[Number(b.dataset.rowOpen)];
+        const out = el.querySelector(`[data-row-out="${b.dataset.rowOpen}"]`);
+        b.disabled = true;
+        ctx.intent({ kind: "open", uri: value(row[o.openAct]) }).then((res) => {
+          b.disabled = false;
+          if (out) out.textContent = res?.refused ? `Not opened: ${res.refused.why ?? res.refused}` : res?.result?.message ?? "";
+        });
+      });
+    }
     for (const b of el.querySelectorAll("button[data-row-act]")) {
       b.addEventListener("click", (ev) => {
         ev.stopPropagation();
@@ -176,6 +196,8 @@ export function mount(el, ctx) {
   // narrow: the block is under 560 px wide (a resize observer redraws when that changes); open: the rows whose details are open
   let narrow = false;
   const openRows = new Set();
+  const chunkN = Math.max(0, Math.trunc(Number(o.chunk) || 0));
+  let shownN = chunkN;
   let lastDraw = null;
   const measure = () => (el.clientWidth > 0 ? el.clientWidth < NARROW_PX : narrow);
   const draw = (vars, rows) => {
@@ -192,15 +214,24 @@ export function mount(el, ctx) {
         .join("")}</dl>`;
     } else if (o.card === "yes") {
       const r = rows[0];
-      body = `<dl class="kton-card" data-area-card>${cols
+      const tiles = o.tiles === "yes";
+      const lab = new Map((o.labels ?? []).map((l) => (l.includes("|") ? [l.slice(0, l.indexOf("|")), l.slice(l.indexOf("|") + 1)] : [l, l])));
+      body = `<dl class="kton-card${tiles ? " kton-tiles" : ""}" data-area-card>${cols
         .filter((c) => r[c])
-        .map((c) => `<dt>${esc(c)}</dt><dd data-col="${esc(c)}">${esc(shortly(value(r[c])))}</dd>`)
+        .map((c) => {
+          const pair = `<dt>${esc(tiles ? lab.get(c) ?? c : c)}</dt><dd data-col="${esc(c)}">${esc(shortly(value(r[c])))}</dd>`;
+          return tiles ? `<div>${pair}</div>` : pair;
+        })
         .join("")}</dl>`;
     } else {
       const click = o.pick || o.open;
+      // chunk: only the first n rows are drawn; a ghost button names the step ("Show 50 more") and draws the next n
+      const all = rows.length;
+      if (chunkN && !o.group) rows = rows.slice(0, shownN);
       const t = table(rows, cols, { o, esc, value, shortly, click, perRow, rowButtons, vars, narrow, open: openRows });
       body = t.html;
       rows = t.rows; // grouped: the drawn order, which data-row indexes
+      if (chunkN && !o.group && all > rows.length) body += `<div class="kton-pager" data-more-wrap><button type="button" class="ghost small" data-more>Show ${Math.min(chunkN, all - rows.length)} more</button> <span class="kton-muted">${rows.length} of ${all} shown</span></div>`;
     }
     const choices = Object.entries(refine)
       .filter(([, spec]) => Array.isArray(spec.values))
@@ -233,6 +264,10 @@ export function mount(el, ctx) {
         });
       });
     }
+    el.querySelector("button[data-more]")?.addEventListener("click", () => {
+      shownN += chunkN;
+      if (lastDraw) draw(lastDraw[0], lastDraw[1]);
+    });
     for (const b of el.querySelectorAll("button[data-disc]")) {
       b.addEventListener("click", (ev) => {
         ev.stopPropagation();
@@ -533,13 +568,15 @@ function table(rows, cols, { o, esc, value, shortly, click, perRow, rowButtons, 
     if (rg && c === rg.n) return { attrs: ` class="r${measurable(r) ? "" : " muted"}" data-number`, inner: `${esc(value(r[c]))}${lead}` };
     if (o.changesBetween && c === "changes") return { attrs: ' class="ch-cell"', inner: `${changesCell(esc, value(r[c]))}${lead}` };
     if (o.evidence && c === o.evidence) return { attrs: ' class="ev-cell"', inner: `${evidenceCell(esc, value(r[c]), o.traceNote ? value(r[o.traceNote]) : "")}${lead}` };
-    const num = numeric.has(c) || NUM_RE.test(value(r[c]));
+    const num = numeric.has(c);
     const full = value(r[c]);
     const lbl = value(r[`${c}Label`]);
     // a column with a label beside it (<column>Label) shows the label, the IRI in the tooltip
     const shown = lbl || ((o.short ?? []).includes(c) ? shortId(full) : shortly(full));
     const hex = !lbl && (isLongHex(full) || /^https:\/\/kton\.dev\/o\/[0-9a-f]{64}$/.test(full));
-    const tip = hex ? "" : shown !== full ? ` data-tip="${esc(full)}"` : "";
+    // <column>Tip: the text of the column's tooltip (e.g. who signed or verified), in place of the full value
+    const own = value(r[`${c}Tip`]);
+    const tip = own ? ` data-tip="${esc(own)}"` : hex ? "" : shown !== full ? ` data-tip="${esc(full)}"` : "";
     const marker = o.groupNotes && k1(c) ? noteMarker(esc, value(r[o.groupNotes])) : "";
     // a long hash is shown short, the full value in the tooltip; a click or Enter copies it
     const text = hex ? `<span class="hash" tabindex="0" role="button" title="${esc(full)}" data-copy="${esc(full)}">${esc(shortHex(full))}</span>` : `<span${tip}>${esc(shown)}</span>`;

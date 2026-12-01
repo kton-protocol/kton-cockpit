@@ -279,3 +279,16 @@ test("stdio: without say/batch among the initialized methods it is not offered: 
     t.dispose();
   }
 });
+
+test("stdio: ui/cat with several hashes is one request", async () => {
+  const { t, sent } = transport();
+  try {
+    const hs = ["d", "e", "f"].map((c) => `sha256:${c.repeat(64)}`);
+    const m = await t.uiCatMany(`sha256:${"9".repeat(64)}`, hs);
+    assert.deepEqual(hs.map((h) => Buffer.from(m.get(h) as Uint8Array).toString()), ["d", "e", "f"].map((c) => `bytes of ${c.repeat(8)}`));
+    assert.equal(sent().filter((x) => x.method === "ui/cat").length, 1);
+    assert.deepEqual(sent().find((x) => x.method === "ui/cat")?.params?.["hashes"], hs);
+  } finally {
+    t.dispose();
+  }
+});

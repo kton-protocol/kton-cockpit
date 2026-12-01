@@ -10,6 +10,8 @@
 //       hostile-pin       good, pinning a kton-web viewer at a commit with a tree no one has (refused at load)
 //   - s6/: the S6 packages (PR 3): qa.area-one and qa.area-two (two QM areas), qa.register (the document
 //     register), qa.rules (findings). qa.rules-suppliers, which qa.area-two names, is not built (S6.13).
+//   - ../../packages/workbench-architecture/: the architecture view's package (flow A), the seven questions as
+//     queries, built in the templates profile like the vocabulary package (build-vocabulary-package.sh).
 //   (flow W's packages, packages/views/qa.owner and packages/workbench/qa.decide, are built by seed-workbench.sh.)
 //
 //   node build-packages.mjs <scope CLI> <out dir>
@@ -49,6 +51,14 @@ function build(name, label, src) {
   console.log(`${name}@${label} ${j.package}`);
 }
 
+/** A package of queries only (the scope CLI's templates profile). */
+function buildQueries(name, label, queries) {
+  const r = execFileSync(scope, ["templates", join(out, name), name, label, "--queries", queries, "--key", join(keys, `${name}.key`)], { encoding: "utf8" });
+  const j = JSON.parse(r);
+  if (j.problems?.length) throw new Error(`${name}: ${j.problems.join("; ")}`);
+  console.log(`${name}@${label} ${j.package}`);
+}
+
 function hostile(name, variant) {
   const src = mkdtempSync(join(tmpdir(), `${name}-`));
   cpSync(join(SRC, "hostile", "good"), src, { recursive: true });
@@ -74,6 +84,8 @@ try {
   build("kton-web-test", "test", join(SRC, "kton-web-test"));
   // a record-view entry with kton-web's graph viewer as a leaf, pinned at the vendored commit and tree
   build("workbench-graph", "1", join(SRC, "workbench-graph"));
+  // the architecture view's package (flow A): the questions the view asks, served to agents as tools
+  buildQueries("workbench-architecture", "1", process.env.ARCH_QUERIES ?? join(HERE, "..", "..", "packages", "workbench-architecture", "queries"));
   hostile("hostile-good", "good");
   hostile("hostile-tampered", "good");
   hostile("hostile-network", "network");
