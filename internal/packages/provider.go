@@ -61,5 +61,8 @@ func (Provider) Templates(_ context.Context, sel vocab.Selection) (vocab.Provide
 		out.Notes = append(out.Notes, "the package "+r.Name+" contributes nothing: "+r.Reason)
 	}
 	out.Notes = append(out.Notes, voc.Clashes...)
+	for _, c := range voc.Collisions {
+		out.Collisions = append(out.Collisions, vocab.Collision{Kind: c.Kind, Name: c.Name, Packages: c.Packages(), Reason: c.Reason()})
+	}
 	return out, nil
 }

@@ -133,6 +133,9 @@ func askSparql(ctx context.Context, cfg *config.Config, in AskRequest) (*AskResu
 		}
 		q, ok := voc.Queries[in.Name]
 		if !ok {
+			if c, hit := voc.Collision("query", in.Name); hit {
+				return nil, refuse("query.collision", "SPEC §9.9", "%s", c.Reason())
+			}
 			return nil, refuse("query.unknown", "SPEC §9.9", "no allowed package brings the query %q — install a vocabulary package and name it in claims.allowedPackages", in.Name)
 		}
 		src := voc.From["query:"+in.Name]

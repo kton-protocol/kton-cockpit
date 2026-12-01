@@ -27,6 +27,14 @@
   (ui-shell, #285). The text form prints one `features:` line.
 ### Fixed
 
+- **Two allowed packages bringing the same template or query name are named, not silently dropped.** Neither
+  was offered under the plain name (each remains `<package>/<name>`; which wins is the configuration's choice,
+  not install order), and nothing said why: `say` answered "no template" and `ask` "no allowed package brings
+  the query". `say` now refuses `template.collision` and a named query `query.collision`, each naming the name
+  and both packages and saying to remove one from `claims.allowedPackages`; `doctor` and `say`'s overview list
+  each collision; `ui list --json` marks each colliding package with `collisions: [{with, kind, name}]`;
+  `install --allow` of a colliding package still installs and prints a warning (`warnings` in `--json`).
+  Package names in these lines are shown with graphic characters only.
 - **`workflow extract` finds the files of a step published with `--base`** (qualification): a record's paths are
   relative to the base its publish ran in, which the record does not carry, so extract looked for them at the
   repository root and refused. It now takes a file at the recorded path or, failing that, at any `<dir>/<path>` in
@@ -34,6 +42,16 @@
 
 ### Changed
 
+- Go API: `keygen` and `trust` are Go first. `cockpit.Keygen` (needs no repository; takes the passphrase
+  source as a function, so no terminal is needed) writes a private key through the kernel's
+  `core.WriteKeyFile`, which refuses to overwrite one and reports a filesystem that does not enforce the mode;
+  `TrustAdd`, `TrustList` and `TrustRemove` are methods on `*Cockpit` (serve's `trust/list` calls the same
+  code). `KeysDir`, `Identities` and `BindIdentity` moved from the command line to package `cockpit`. The
+  command line only parses, calls and prints, and a test keeps logic out of `cockpit/cli/keygen.go` and
+  `trust.go`. Rule declines now carry codes and exit 2 where they exited 1: `keygen.name` (a name that is a path),
+  `keygen.ring`, `keygen.pubkey`, `trust.self`, `trust.unknown`. Fixed on the way: `keygen --encrypt` with no
+  repository found dereferenced a nil configuration. Step 4 asks kton for an exported key-generation function.
+  See [PRINCIPLES.md](PRINCIPLES.md), principle 3.
 - Go API: `scope seed`, `scope seal` and `scope read` are methods on `*Cockpit` (`ScopeSeed`, `ScopeSeal`,
   `ScopeRead`, with request and result structs); the command line only parses, calls and prints, and a seal's
   warnings are returned in `ScopeSealResult.Warnings` rather than printed. Their refusals now carry codes
