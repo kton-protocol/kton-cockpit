@@ -12,13 +12,14 @@ import (
 	"kton.dev/plankton/core"
 
 	"github.com/kton-protocol/kton-cockpit/internal/binaries"
+	"github.com/kton-protocol/kton-cockpit/internal/closed"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
 )
 
 // ViewConfigFor is what cfg adds to the kernel's projection: the name and tier of each trusted key,
 // and the repository's templates.
 func ViewConfigFor(cfg *config.Config) (ViewConfig, error) {
-	vc := ViewConfig{Signers: map[string]Signer{}}
+	vc := ViewConfig{Signers: map[string]Signer{}, Closing: closed.ConfigDigest(cfg)}
 	for path, tier := range cfg.TierPubkeys() {
 		b, err := os.ReadFile(path)
 		if err != nil {
@@ -56,10 +57,20 @@ func ViewConfigFor(cfg *config.Config) (ViewConfig, error) {
 }
 
 // ClaimDataset is the query projection of the claims for a container started for one query: the
-// same ClaimView the daemon builds, from the same kernel projection, as N-Triples.
-func ClaimDataset(u *binaries.Union, keys []ed25519.PublicKey, vc ViewConfig, sources map[string][]string) (claims, scopes []byte, graphs []ClaimGraph, err error) {
+// same ClaimView the daemon builds, from the same kernel projection, as N-Triples. The scopes in left
+// (closed scopes, ADR-023) are left out and stubbed, as the daemon's view does.
+func ClaimDataset(u *binaries.Union, keys []ed25519.PublicKey, vc ViewConfig, sources map[string][]string, left []ClosedScope) (claims, scopes []byte, graphs []ClaimGraph, err error) {
 	var trusted, structure []Quad
-	for _, p := range projectNekton(u.Nekton.Records(0), keys) {
+	ps := projectNekton(u.Nekton.Records(0), keys)
+	hide := map[string]bool{}
+	if seeds := closedSeeds(left); len(seeds) > 0 {
+		for _, c := range chainRecords(u.Nekton.Records(0)) {
+			if seeds[strings.ToLower(c.scope)] {
+				hide[strings.ToLower(c.hex)] = true
+			}
+		}
+	}
+	for _, p := range ps {
 		own, err := ParseNQuads(p.own)
 		if err != nil {
 			return nil, nil, nil, err
@@ -69,7 +80,7 @@ func ClaimDataset(u *binaries.Union, keys []ed25519.PublicKey, vc ViewConfig, so
 				structure = append(structure, q)
 			}
 		}
-		if len(p.attr) == 0 {
+		if len(p.attr) == 0 || hide[strings.ToLower(strings.TrimPrefix(p.id, "sha256:"))] {
 			continue
 		}
 		trusted = append(trusted, own...)
@@ -88,7 +99,9 @@ func ClaimDataset(u *binaries.Union, keys []ed25519.PublicKey, vc ViewConfig, so
 	resolved := func(h string) bool { _, ok := u.Nekton.Claim("sha256:" + h); return ok }
 	view := projectClaims(trusted, links, positionsOf(links, resolved), resolved, vc)
 	split, meta := scopeGraphs("query", view, sources)
-	return NTriples(append(view, meta...)), NQuads(split), describeGraphs(meta), nil
+	described := describeGraphs(meta)
+	meta = append(meta, stubQuads("query", left, sources)...)
+	return NTriples(append(view, meta...)), NQuads(split), described, nil
 }
 
 // claimView builds the query projection from the store: the quads of the trusted claims' graphs

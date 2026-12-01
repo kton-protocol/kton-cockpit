@@ -383,7 +383,8 @@ type patchIn struct {
 	inputs    []binaries.Input
 	keys      []ed25519.PublicKey
 	vc        ViewConfig
-	built     builtInfo // the registries' counters as they are now
+	built     builtInfo     // the registries' counters as they are now
+	closed    []ClosedScope // the scopes the view leaves out; the view being patched left out these too
 }
 
 func (in patchIn) nektonRegs() []string {
@@ -544,6 +545,16 @@ func (d *Daemon) patchView(ctx context.Context, in patchIn) (ds *prepared, ok bo
 	links, err := d.rowsIn(ctx, linksGraph, h0)
 	if err != nil {
 		return nil, false, err
+	}
+	// The fingerprint says the view being patched left out the scopes this one does, so no record of one
+	// arrives here unless the close was voided, which changes the set. A record of a closed scope is
+	// never patched in all the same: the view is built whole, which leaves it out.
+	if hide := closedSeeds(in.closed); len(hide) > 0 {
+		for _, h := range h0 {
+			if hide[strings.ToLower(links[h].scope)] || hide[strings.ToLower(h)] {
+				return nil, false, nil
+			}
+		}
 	}
 	kRes, err := d.kernelResolved(ctx, nektonRegs, h0)
 	if err != nil {

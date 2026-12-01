@@ -86,6 +86,9 @@ type ViewConfig struct {
 	// Rows are the templates whose claims are rows, not versions: each such claim's node says nk:row
 	// true, so a "latest per subject" query leaves it out (ADR-018, section 5).
 	Rows map[string]bool
+	// Closing is what the configuration pins as to who may close a scope beyond the tiers' keys
+	// (closed.ConfigDigest): it decides which scopes a view leaves out, so it is part of the fingerprint.
+	Closing string
 }
 
 // resolve is x as the template named tmpl means it: through its package's own aliases when they
@@ -99,7 +102,7 @@ func (vc ViewConfig) resolve(tmpl, x string) string {
 
 // viewVersion changes whenever ClaimView builds something else from the same quads: a view kept
 // from an older build is then built again rather than answered from.
-const viewVersion = 12 // 4: view vocabulary 1; 5: nested fields through the aliases; 6: package aliases; 7: no aliases for an unknown template; 8: scope graphs (ADR-018); 9: nk:row, nk:source, graphs kept; 10: what a claim asserts about something else in no scope graph; 11: nk:declared on a declared step (kton v0.4.3); 12: a claim is a node only when its chain resolves in the view's registries (ADR-022), and the chain graph
+const viewVersion = 13 // 13: closed scopes are left out and stubbed (ADR-023); 4: view vocabulary 1; 5: nested fields through the aliases; 6: package aliases; 7: no aliases for an unknown template; 8: scope graphs (ADR-018); 9: nk:row, nk:source, graphs kept; 10: what a claim asserts about something else in no scope graph; 11: nk:declared on a declared step (kton v0.4.3); 12: a claim is a node only when its chain resolves in the view's registries (ADR-022), and the chain graph
 
 // Fingerprint changes whenever the view a ViewConfig builds would.
 func (vc ViewConfig) Fingerprint() string {
@@ -135,8 +138,9 @@ func (vc ViewConfig) Fingerprint() string {
 		TA map[string][]string
 		F  string
 		A  map[string]packages.Aliases
+		C  string
 	}{viewVersion, vc.Signers, ts, terms, vc.Templates.Prefixes(), vc.Templates.TemplateAliases(),
-		fmt.Sprintf("%x", sha256.Sum256(vc.AliasFile)), vc.Aliases})
+		fmt.Sprintf("%x", sha256.Sum256(vc.AliasFile)), vc.Aliases, vc.Closing})
 	h := sha256.Sum256(b)
 	return hex.EncodeToString(h[:8])
 }

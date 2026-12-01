@@ -103,7 +103,7 @@ func TestOxigraph_AttributionIsTheRegistrysOwn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	def, _, err := oxigraph.Dataset(u, bk)
+	def, _, err := oxigraph.Dataset(u, bk, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

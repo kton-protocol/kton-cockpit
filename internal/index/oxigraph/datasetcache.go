@@ -86,6 +86,7 @@ type keptFile struct {
 	Scopes     []string
 	Graphs     []ClaimGraph
 	Registries int
+	Closed     []ClosedScope
 }
 
 func (d *Daemon) keptDataset(ctx context.Context, slot, key string) (*prepared, bool) {
@@ -101,7 +102,7 @@ func (d *Daemon) keptDataset(ctx context.Context, slot, key string) (*prepared, 
 		return nil, false
 	}
 	return &prepared{def: []string{viewIRI(slot)}, claims: []string{viewIRI(slot), claimsIRI(slot)},
-		named: k.Named, scopes: k.Scopes, graphs: k.Graphs, slot: slot, registries: k.Registries, kept: true}, true
+		named: k.Named, scopes: k.Scopes, graphs: k.Graphs, slot: slot, registries: k.Registries, kept: true, closed: k.Closed}, true
 }
 
 // viewIs tells whether slot's view holds the dataset key names; another process may have replaced it.
@@ -341,7 +342,7 @@ func (d *Daemon) keepDataset(slot, key string, p *prepared) {
 	if d.Dir == "" || key == "" {
 		return
 	}
-	b, _ := json.Marshal(keptFile{key, p.named, p.scopes, p.graphs, p.registries})
+	b, _ := json.Marshal(keptFile{key, p.named, p.scopes, p.graphs, p.registries, p.closed})
 	if os.MkdirAll(d.datasetDir(), 0o755) != nil {
 		return
 	}

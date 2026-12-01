@@ -96,7 +96,9 @@ func projectNekton(recs []nregistry.Record, keys []ed25519.PublicKey) []projecte
 
 // Dataset is what a container started for one query loads: the default graph as N-Triples and the
 // named graphs as N-Quads, read from the union under the trusted keys.
-func Dataset(u *binaries.Union, keys []ed25519.PublicKey) (defaultNT, namedNQ []byte, err error) {
+//
+// The claims of the scopes in left (closed scopes, ADR-023) are not in it.
+func Dataset(u *binaries.Union, keys []ed25519.PublicKey, left []ClosedScope) (defaultNT, namedNQ []byte, err error) {
 	ps, err := projectPlankton(u.Plankton, u.Plankton.Records(0), keys)
 	if err != nil {
 		return nil, nil, err
@@ -108,8 +110,17 @@ func Dataset(u *binaries.Union, keys []ed25519.PublicKey) (defaultNT, namedNQ []
 			def.Write(intoDefault(a))
 		}
 	}
-	for _, p := range projectNekton(u.Nekton.Records(0), keys) {
-		if len(p.attr) == 0 {
+	recs := u.Nekton.Records(0)
+	hide := map[string]bool{}
+	if seeds := closedSeeds(left); len(seeds) > 0 {
+		for _, c := range chainRecords(recs) {
+			if seeds[strings.ToLower(c.scope)] {
+				hide[strings.ToLower(c.hex)] = true
+			}
+		}
+	}
+	for _, p := range projectNekton(recs, keys) {
+		if len(p.attr) == 0 || hide[strings.ToLower(strings.TrimPrefix(p.id, "sha256:"))] {
 			continue
 		}
 		named.Write(p.own)

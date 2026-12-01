@@ -95,6 +95,8 @@ type prepared struct {
 	slot       string       // the view: one per set of registries, trusted keys and templates
 	registries int
 	kept       bool
+	// closed are the scopes the view leaves out and stubs (ADR-023).
+	closed []ClosedScope
 }
 
 // prepare reads into the store whatever changed in the registries of cfg's union and chooses the
@@ -140,11 +142,22 @@ func (d *Daemon) prepare(ctx context.Context, cfg *config.Config, keys []ed25519
 	if err != nil {
 		return nil, err
 	}
-	built := builtInfo{regs: regs, arrivals: arrivals, generation: gens, fingerprint: vc.Fingerprint()}
-	patchedIn := patchIn{slot: slot, key: key, regs: regs, inputs: inputs, keys: keys, vc: vc, built: built}
+	// Which scopes are closed is decided from the registries as they are now, after they were read into
+	// the store. A view is patched only against the same set: the digest is part of what it is built under.
+	leftOut, err := d.closedScopes(ctx, cfg, regs)
+	if err != nil {
+		return nil, err
+	}
+	fingerprint := vc.Fingerprint()
+	if dig := closedDigest(leftOut); dig != "" {
+		fingerprint += "+closed:" + dig
+	}
+	built := builtInfo{regs: regs, arrivals: arrivals, generation: gens, fingerprint: fingerprint}
+	patchedIn := patchIn{slot: slot, key: key, regs: regs, inputs: inputs, keys: keys, vc: vc, built: built, closed: leftOut}
 	if ds, ok, err := d.patchView(ctx, patchedIn); err == nil && ok {
 		patchBuilds.Add(1)
 		ds.kept = false
+		ds.closed = leftOut
 		d.keepDataset(slot, key, ds)
 		_ = d.noteRead(ctx, slot, cfg.RepoRoot, inputs, readClock())
 		return ds, nil
@@ -158,6 +171,12 @@ func (d *Daemon) prepare(ctx context.Context, cfg *config.Config, keys []ed25519
 	if err != nil {
 		return nil, err
 	}
+	// A closed scope's claims are in no graph of the view, whichever dataset a query reads.
+	hidden, err := d.claimsOf(ctx, closedSeeds(leftOut))
+	if err != nil {
+		return nil, fmt.Errorf("finding the claims of the closed scopes: %w", err)
+	}
+	named = dropGraphsOf(named, hidden)
 	building.phase("projecting the claims")
 	ci, err := d.chainOf(ctx, regs, nektonDirs)
 	if err != nil {
@@ -172,12 +191,14 @@ func (d *Daemon) prepare(ctx context.Context, cfg *config.Config, keys []ed25519
 		return nil, err
 	}
 	graphs, meta := scopeGraphs(slot, view, sources)
+	described := describeGraphs(meta) // the graphs a query reads: a closed scope's stub is not one
+	meta = append(meta, stubQuads(slot, leftOut, sources)...)
 	building.phase("writing the view")
 	if err := d.makeView(ctx, slot, key, def, append(view, meta...), graphs, ci.quads(), built); err != nil {
 		return nil, fmt.Errorf("writing the index's view of the trusted records: %w", err)
 	}
 	ds := &prepared{def: []string{viewIRI(slot)}, claims: []string{viewIRI(slot), claimsIRI(slot)},
-		named: named, scopes: sortedKeys(graphs), graphs: describeGraphs(meta), slot: slot, registries: len(regs), kept: kept}
+		named: named, scopes: sortedKeys(graphs), graphs: described, slot: slot, registries: len(regs), kept: kept, closed: leftOut}
 	d.keepDataset(slot, key, ds)
 	_ = d.noteRead(ctx, slot, cfg.RepoRoot, inputs, readClock())
 	return ds, nil

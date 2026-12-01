@@ -44,6 +44,8 @@ type FreeAnswer struct {
 	Graphs []ClaimGraph
 	// Slot names the view the query read: one per set of registries, trusted keys and templates.
 	Slot string
+	// Closed are the scopes the view left out (ADR-023): the answer is not over them.
+	Closed []ClosedScope
 }
 
 // ErrTimeout is a free query cut off at its timeout.
@@ -66,6 +68,13 @@ func Free(ctx context.Context, d *Daemon, cfg *config.Config, keys []ed25519.Pub
 	ds, err := d.prepare(ctx, cfg, keys)
 	if err != nil {
 		return nil, err
+	}
+	// A query that names a closed scope's claim graph asks for what the view does not hold; the answer
+	// from what it does hold would read as "that scope says nothing" (ADR-023 D4).
+	if dataset != DatasetNanopub {
+		if bad := NamesClosedGraph(ds.slot, ds.closed, query); len(bad) > 0 {
+			return nil, &ClosedError{Scopes: bad}
+		}
 	}
 	qctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
@@ -101,7 +110,7 @@ func Free(ctx context.Context, d *Daemon, cfg *config.Config, keys []ed25519.Pub
 	if err != nil {
 		return nil, err
 	}
-	ans := &FreeAnswer{Results: *res, Registries: ds.registries, Kept: ds.kept, Loaded: loaded, Slot: ds.slot}
+	ans := &FreeAnswer{Results: *res, Registries: ds.registries, Kept: ds.kept, Loaded: loaded, Slot: ds.slot, Closed: ds.closed}
 	if dataset != DatasetNanopub {
 		ans.Graphs = ds.graphs
 	}

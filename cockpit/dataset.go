@@ -173,7 +173,16 @@ func projectUnion(rctx context.Context, cfg *config.Config, keys []ed25519.Publi
 			return nil, err
 		}
 	}
-	def, named, err := oxigraph.Dataset(u, keys)
+	// The live read leaves closed scopes out (ADR-023); a pinned one is built from the ids it pinned, which
+	// were pinned without them, so there is nothing more to leave out.
+	var left []oxigraph.ClosedScope
+	if pin == nil {
+		var err error
+		if left, err = closedFor(rctx, cfg); err != nil {
+			return nil, err
+		}
+	}
+	def, named, err := oxigraph.Dataset(u, keys, left)
 	if err != nil {
 		return nil, err
 	}
@@ -198,7 +207,7 @@ func projectUnion(rctx context.Context, cfg *config.Config, keys []ed25519.Publi
 				return nil, err
 			}
 		}
-		claims, scopes, graphs, err := oxigraph.ClaimDataset(u, keys, vc, sources)
+		claims, scopes, graphs, err := oxigraph.ClaimDataset(u, keys, vc, sources, left)
 		if err != nil {
 			return nil, err
 		}
