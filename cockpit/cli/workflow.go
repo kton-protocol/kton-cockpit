@@ -129,9 +129,9 @@ func runWorkflow(ctx context.Context, args []string) error {
 func workflowPropose(ctx context.Context, c *cockpit.Cockpit, args []string) error {
 	a, err := parseArgs(args)
 	if err != nil || len(a.pos) == 0 {
-		return fmt.Errorf("usage: cockpit workflow propose <result>... [--json]")
+		return fmt.Errorf("usage: cockpit workflow propose <result>... [--cut EXECUTION]... [--json]")
 	}
-	out, err := c.WorkflowPropose(ctx, a.pos)
+	out, err := c.WorkflowPropose(ctx, a.pos, a.multi["--cut"]...)
 	exitIfRefused(err)
 	if err != nil {
 		return err
@@ -155,7 +155,8 @@ func workflowPropose(ctx context.Context, c *cockpit.Cockpit, args []string) err
 	for _, s := range p.Steps {
 		fmt.Printf("  %-18s %s\n", graphicOnly(s.ID), graphicOnly(s.CommandFile))
 	}
-	fmt.Printf("\ncandidates — choose with --hole NAME=N (files) and --param NAME=N (command-line places)\n")
+	fmt.Printf("\ncandidates of proposal %s — choose with --hole NAME=N (files) and --param NAME=N (command-line places),\n"+
+		"  and give extract --proposal %s, so the numbers mean these\n", out.ProposalFingerprint, out.ProposalFingerprint)
 	for _, c := range cockpit.Candidates(p) {
 		var vals []string
 		for run, v := range c.Values {
@@ -195,7 +196,8 @@ func distinct(m map[string]string) int {
 func workflowExtract(ctx context.Context, c *cockpit.Cockpit, args []string) error {
 	a, err := parseArgs(args)
 	usage := fmt.Errorf("usage: cockpit workflow extract <result>... --name NAME --reference RESULT " +
-		"[--hole NAME=N]... [--param NAME=N]... [--json]   (N: the numbers propose prints)")
+		"[--hole NAME=N]... [--param NAME=N]... --proposal FINGERPRINT [--cut EXECUTION]... [--json]   " +
+		"(N: the numbers propose prints, under the fingerprint it prints; --cut as given to propose)")
 	if err != nil || len(a.pos) == 0 || a.one("--name") == "" || a.one("--reference") == "" {
 		return usage
 	}
@@ -226,7 +228,8 @@ func workflowExtract(ctx context.Context, c *cockpit.Cockpit, args []string) err
 			}
 		}
 	}
-	out, err := c.WorkflowExtract(ctx, cockpit.WorkflowExtractRequest{Refs: a.pos, Choice: ch, Picks: picks})
+	out, err := c.WorkflowExtract(ctx, cockpit.WorkflowExtractRequest{Refs: a.pos, Choice: ch, Picks: picks,
+		Cut: a.multi["--cut"], Proposal: a.one("--proposal")})
 	exitIfRefused(err)
 	if err != nil {
 		return err

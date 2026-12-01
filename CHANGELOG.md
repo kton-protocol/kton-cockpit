@@ -4,6 +4,16 @@
 
 ### Added
 
+- **`workflow propose|extract --cut EXECUTION`** (Go: `AskRequest.Cut`, `WorkflowExtractRequest.Cut`): leaves an
+  execution out of the ray, with what reaches the endpoints only through it, so a fixed input that happens to carry
+  an earlier output's bytes is an input, not a traced step (qualification, after #286; SPEC §9.7).
+- **Numbered picks are held to their proposal**: propose prints a fingerprint, extract's `--hole NAME=N` and
+  `--param NAME=N` need `--proposal FINGERPRINT` and are refused (`proposal.changed`) against another proposal,
+  e.g. one without the `--cut` propose was given (kton-review C1 on #289). Scripts that pass numbered picks add
+  `--proposal`.
+
+### Added
+
 - **`version --json` lists `features`** (`say.batch`, `say.stored-fields`; Go: `cockpit.Features()`), so a
   frontend checks what a cockpit can do instead of its release number, which a build from main does not have
   (ui-shell, #285). The text form prints one `features:` line.
