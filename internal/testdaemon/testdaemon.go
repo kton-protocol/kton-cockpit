@@ -33,7 +33,12 @@ func RemoveOrphans() {
 		// mounts are read one per line: run together, the store's and the token's paths named a path that
 		// never exists, and a live daemon of another test binary running in parallel was removed under its
 		// readers (EOF, connection reset).
-		sources := strings.Fields(string(src))
+		var sources []string
+		for _, l := range strings.Split(string(src), "\n") {
+			if l = strings.TrimSpace(l); l != "" {
+				sources = append(sources, l)
+			}
+		}
 		if len(sources) == 0 {
 			continue
 		}
