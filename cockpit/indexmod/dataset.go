@@ -198,3 +198,12 @@ func projectUnion(rctx context.Context, cfg *config.Config, keys []ed25519.Publi
 	}
 	return nil, os.WriteFile(filepath.Join(dir, "named.nq"), named, 0o644)
 }
+
+// IndexSlot names the view of the oxigraph index that cfg's queries read under the trusted keys of its tiers.
+func IndexSlot(ctx context.Context, cfg *config.Config) (string, error) {
+	keys, err := binaries.TrustKeys(cfg, "")
+	if err != nil {
+		return "", err
+	}
+	return oxigraph.SlotFor(ctx, cfg, keys)
+}
