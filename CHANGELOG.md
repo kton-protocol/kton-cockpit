@@ -37,6 +37,13 @@
 
 ### Added
 
+- **Security: the index daemon takes requests only with the index directory's token when the image enforces it.**
+  The index directory holds a `token` file (0600, 32 random bytes), mounted into the daemon
+  (`QMS_SPARQL_TOKEN_FILE`) and sent as `Authorization: Bearer` on every request; a daemon started by an older
+  cockpit is used as it is until `cockpit index stop`. The start asks the daemon one query without the token and
+  records whether it was refused (`guarded` in `daemon.json`, `daemon.guarded` in `index status --json`, an added
+  field); `doctor` says `index unguarded (its image ignores the token)` when it was not. SPEC §12.4.
+
 - **The oxigraph index forgets registries and views no repository reads any more.** Removing a source from
   `federation.sources` never removed its registry from the index (measured on ai1: two dry-run registries held
   45,589 records, 43 % of one user's index; the shared daemon held 38 unread registries), nor the old

@@ -173,3 +173,8 @@ func SetApplyHook(f func(reg string)) func() {
 	applyHook = f
 	return func() { applyHook = was }
 }
+
+// Post sends a form to the daemon as the client does, with its token, for a test.
+func (d *Daemon) Post(ctx context.Context, path, accept string, form url.Values) ([]byte, error) {
+	return d.post(ctx, path, accept, form)
+}

@@ -132,6 +132,9 @@ type IndexDaemon struct {
 	Schema     int    `json:"schema,omitempty"`
 	Memory     string `json:"memory,omitempty"`
 	Registries int    `json:"registries,omitempty"`
+	// Guarded: the image refused a request without the token when it started (additive; absent when
+	// the daemon was started before this was checked).
+	Guarded *bool `json:"guarded,omitempty"`
 }
 
 func indexStatus(ctx context.Context, cfg *config.Config) (IndexStatus, error) {
@@ -152,6 +155,7 @@ func indexStatus(ctx context.Context, cfg *config.Config) (IndexStatus, error) {
 			return st, err
 		}
 		st.Daemon.Answering = true
+		st.Daemon.Guarded = l.Guarded
 		st.Daemon.Image, st.Daemon.Schema, st.Daemon.Memory, st.Daemon.Registries = l.Image, l.Schema, l.MemoryOrDefault(), n
 		if want := cfg.Raw.Index.MemoryOrDefault(); config.MemoryAbove(want, l.MemoryOrDefault()) {
 			st.Warnings = append(st.Warnings, fmt.Sprintf("this configuration asks for %s (index.memory): the next query restarts it with that, on the same store", want))
@@ -324,6 +328,9 @@ func notes(ctx context.Context, dir string) []string {
 	var out []string
 	if p, limit, ok := oxigraph.MemoryInUse(ctx, cfg); ok && p >= 85 {
 		out = append(out, fmt.Sprintf("the index daemon uses %.0f%% of its %s of memory: raise index.memory (or the machine's index memory file), then cockpit index stop; the next query starts it with more", p, limit))
+	}
+	if n := oxigraph.UnguardedNote(); n != "" {
+		out = append(out, n)
 	}
 	if oxigraph.SharedIndex(cfg) {
 		running, from, problem := oxigraph.SharedMemory(cfg)
