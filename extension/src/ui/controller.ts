@@ -96,6 +96,13 @@ export interface WorkbenchConfig {
    * The template list is not asked in the first poll: the kept list (the last start's) is used at once and a read in the
    * background lane of the ask gate, after the first view, replaces it (src/startup-cache.ts). Without this, the poll asks.
    */
+  /** kton.home.architecture: Home's 'architecture' node shows only where it works (auto), always (on) or never (off). */
+  readonly homeArchitecture?: "auto" | "on" | "off";
+  /**
+   * With `auto`: whether this cockpit answers `index registries --json`, which only the architecture view uses (an older
+   * cockpit does not know it). Read once, in the background lane, after the first poll. Without one, `auto` shows the node.
+   */
+  readonly architectureSupported?: () => Promise<boolean>;
   readonly startup?: { readonly templates: CachedRead<TemplateInfo[]>; readonly background: Transport };
 }
 
@@ -331,6 +338,26 @@ export class Workbench {
     this.render();
   }
 
+  /** Whether Home lists 'architecture': a node that cannot work is absent, never shown disabled. */
+  private archSupported: boolean | undefined;
+  private archProbe: Promise<void> | undefined;
+  private architectureShown(): boolean {
+    const mode = this.cfg.homeArchitecture ?? "auto";
+    if (mode !== "auto") return mode === "on";
+    return this.cfg.architectureSupported ? this.archSupported === true : true;
+  }
+  private probeArchitecture(): void {
+    const probe = this.cfg.architectureSupported;
+    if (!probe || (this.cfg.homeArchitecture ?? "auto") !== "auto" || this.archProbe) return;
+    this.archProbe = probe().then(
+      (ok) => ok,
+      () => false,
+    ).then((ok) => {
+      this.archSupported = ok;
+      if (ok) this.render();
+    });
+  }
+
   /** The kept template list as a poll's answer: the last start's list, or none yet (a read in the background lane follows the first poll). */
   private keptTemplates(): Promise<Outcome<TemplateInfo[]>> {
     return Promise.resolve({ ok: true as const, value: this.templates.length ? this.templates : this.cfg.startup?.templates.get() ?? [] });
@@ -399,6 +426,7 @@ export class Workbench {
     this.goodAt = new Date();
     this.render();
     // after the first view's asks, in the background lane: what the window kept from its last start is read again
+    this.probeArchitecture();
     if (this.cfg.startup && !this.tplPending) this.tplPending = this.refreshKeptTemplates(this.cfg.startup);
     this.noteClaims();
     if (this.cfg.openOnStart && !this.startOpened) {
@@ -590,7 +618,7 @@ export class Workbench {
         children: [...areas.entries()].sort().map(([a, n]) => ({ id: `a:${a}`, label: a, description: String(n) })),
       },
       { id: "recorder", label: "Recorder", tooltip: "Recorded runs: opens the kton recorder extension (it stays its own extension)", command: { id: CMD.openRecorder, args: [] } },
-      { id: "architecture", label: "Architecture", tooltip: "What this cockpit holds: compositions, templates, packages and data (read only)", command: { id: CMD.openArchitecture, args: [] } },
+      ...(this.architectureShown() ? [{ id: "architecture", label: "Architecture", tooltip: "What this cockpit holds: compositions, templates, packages and data (read only)", command: { id: CMD.openArchitecture, args: [] } }] : []),
       ...this.packages.areaNodes(),
       ...this.packages.viewNodes(),
       ...this.packages.homeNodes(),
