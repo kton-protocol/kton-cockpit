@@ -17,7 +17,7 @@ func Setup() {
 	RemoveOrphans()
 }
 
-// RemoveOrphans removes labelled test daemons whose bind-mounted store directory no longer exists.
+// RemoveOrphans removes labelled test daemons whose bind-mounted store directory certainly no longer exists.
 func RemoveOrphans() {
 	out, err := exec.Command("docker", "ps", "-a", "--filter", "label="+oxigraph.TestLabel, "--format", "{{.Names}}").Output()
 	if err != nil {
@@ -28,10 +28,14 @@ func RemoveOrphans() {
 		if err != nil {
 			continue
 		}
-		if dir := strings.TrimSpace(string(src)); dir != "" {
-			if _, err := os.Stat(dir); err == nil {
-				continue
-			}
+		// Only a store that is certainly gone makes a daemon an orphan: a directory this user cannot
+		// stat (another user's live test on a shared machine) or a daemon without a mount stays.
+		dir := strings.TrimSpace(string(src))
+		if dir == "" {
+			continue
+		}
+		if _, err := os.Stat(dir); !os.IsNotExist(err) {
+			continue
 		}
 		_ = exec.Command("docker", "rm", "-f", name).Run()
 	}
