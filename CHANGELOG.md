@@ -8,6 +8,12 @@
   container executor. An embedder of `cockpit.New` / `cockpit.Open` registers the backends it wants, for
   example by importing the new `cockpit/defaults`. The binaries (`cockpit`, `ktonwatch`) import it and are
   unchanged. See [PRINCIPLES.md](PRINCIPLES.md), principle 1.
+- Go API: the core (`internal/binaries`, the oxigraph index, `internal/config`) no longer reaches ktonpkg or
+  `internal/packages`: it reads the repository's own templates and asks a registered `vocab.TemplateProvider`
+  for the rest. An embedder that wants the templates of installed packages registers the packages module,
+  `cockpit/packagesmod`, for example through `cockpit/defaults`; the binaries import it and are unchanged. A
+  configuration that admits packages or modules in a binary without the module is refused as `module.absent`
+  (SPEC §8.1). See [PRINCIPLES.md](PRINCIPLES.md), principles 1 and 4.
 
 ## v0.5.16 — 2026-11-30
 
