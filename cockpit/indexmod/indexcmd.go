@@ -11,14 +11,15 @@ package indexmod
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
+	"maps"
 	"net/url"
-	"os"
+	"slices"
 	"sort"
 	"time"
 
 	"github.com/kton-protocol/kton-cockpit/internal/binaries"
+	"github.com/kton-protocol/kton-cockpit/internal/cliargs"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
 	"github.com/kton-protocol/kton-cockpit/internal/index/oxigraph"
 	"github.com/kton-protocol/kton-cockpit/internal/packages"
@@ -74,11 +75,7 @@ func indexRegistries(ctx context.Context, cfg *config.Config) (IndexRegistries, 
 			roots[by.Root] = true
 		}
 	}
-	names := make([]string, 0, len(roots))
-	for r := range roots {
-		names = append(names, r)
-	}
-	sort.Strings(names)
+	names := slices.Sorted(maps.Keys(roots))
 	for _, root := range names {
 		out.Roots = append(out.Roots, indexRoot(ctx, cfg, root))
 	}
@@ -305,12 +302,7 @@ func redact(u string) string {
 	return p.String()
 }
 
-func printJSON(v any) error {
-	enc := json.NewEncoder(os.Stdout)
-	enc.SetIndent("", "  ")
-	enc.SetEscapeHTML(false)
-	return enc.Encode(v)
-}
+var printJSON = cliargs.EmitJSON
 
 func indexWord(sub string) func(ctx context.Context, args []string) error {
 	return func(ctx context.Context, args []string) error { return runIndex(ctx, append([]string{sub}, args...)) }
