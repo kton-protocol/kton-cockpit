@@ -22,9 +22,9 @@ import (
 	"kton.dev/plankton/core"
 
 	"github.com/kton-protocol/kton-cockpit/cockpit/source"
+	"github.com/kton-protocol/kton-cockpit/cockpit/testrepo"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
 	"github.com/kton-protocol/kton-cockpit/internal/index/oxigraph"
-	"github.com/kton-protocol/kton-cockpit/internal/testrepo"
 )
 
 // ADR-022 D1.5, the guard: a view patched by what arrived equals, as sets of triples, a full build of the

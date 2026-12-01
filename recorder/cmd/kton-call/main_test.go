@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/kton-protocol/kton-cockpit/internal/toolcall"
+	"github.com/kton-protocol/kton-cockpit/cockpit/toolcall"
 	"github.com/kton-protocol/kton-cockpit/recorder/watch"
 )
 

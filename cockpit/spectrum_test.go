@@ -7,9 +7,9 @@ import (
 
 	"kton.dev/plankton/core"
 
+	"github.com/kton-protocol/kton-cockpit/cockpit/testrepo"
 	"github.com/kton-protocol/kton-cockpit/internal/binaries"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
-	"github.com/kton-protocol/kton-cockpit/internal/testrepo"
 )
 
 const nonmemImage = "oci://example.org/nonmem@sha256:4444444444444444444444444444444444444444444444444444444444444444"

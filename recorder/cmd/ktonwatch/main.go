@@ -26,7 +26,7 @@ import (
 	"time"
 
 	_ "github.com/kton-protocol/kton-cockpit/cockpit/defaults"
-	"github.com/kton-protocol/kton-cockpit/internal/toolcall"
+	"github.com/kton-protocol/kton-cockpit/cockpit/toolcall"
 	"github.com/kton-protocol/kton-cockpit/recorder/ktonmcp"
 	v1 "github.com/kton-protocol/kton-cockpit/recorder/v1"
 	"github.com/kton-protocol/kton-cockpit/recorder/watch"

@@ -13,8 +13,8 @@ import (
 
 	"kton.dev/plankton/blobstore"
 
+	"github.com/kton-protocol/kton-cockpit/cockpit/testrepo"
 	"github.com/kton-protocol/kton-cockpit/internal/binaries"
-	"github.com/kton-protocol/kton-cockpit/internal/testrepo"
 )
 
 // A reproducible query is a query run (ADR-020): recorded as a query/sparql foton whose query,

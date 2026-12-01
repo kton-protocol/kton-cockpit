@@ -11,10 +11,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kton-protocol/kton-cockpit/cockpit/testrepo"
 	"github.com/kton-protocol/kton-cockpit/internal/binaries"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
 	"github.com/kton-protocol/kton-cockpit/internal/index/oxigraph"
-	"github.com/kton-protocol/kton-cockpit/internal/testrepo"
 )
 
 // A view goes up in many graph-store requests (here 64 bytes each, so every claim is a request of its

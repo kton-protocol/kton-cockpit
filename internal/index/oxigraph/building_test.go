@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kton-protocol/kton-cockpit/cockpit/testrepo"
 	"github.com/kton-protocol/kton-cockpit/internal/index/oxigraph"
-	"github.com/kton-protocol/kton-cockpit/internal/testrepo"
 )
 
 // While an ask builds the view, the index says so for that repository; once the ask has its answer, no

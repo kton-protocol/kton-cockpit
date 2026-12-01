@@ -6,7 +6,7 @@ import (
 
 	"github.com/kton-protocol/kton-cockpit/cockpit"
 
-	"github.com/kton-protocol/kton-cockpit/internal/testrepo"
+	"github.com/kton-protocol/kton-cockpit/cockpit/testrepo"
 )
 
 // A query is checked before an engine is looked for, and without one nothing is answered.

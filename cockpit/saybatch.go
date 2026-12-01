@@ -10,9 +10,9 @@ import (
 
 	"kton.dev/plankton/core"
 
+	"github.com/kton-protocol/kton-cockpit/cockpit/show"
 	"github.com/kton-protocol/kton-cockpit/internal/binaries"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
-	"github.com/kton-protocol/kton-cockpit/internal/show"
 )
 
 // SayBatchRequest is many claims said in one write (SPEC §8.9). Each is a SayRequest, with the same

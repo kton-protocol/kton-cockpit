@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/kton-protocol/kton-cockpit/internal/toolcall"
+	"github.com/kton-protocol/kton-cockpit/cockpit/toolcall"
 )
 
 // The story of a file: everything that happened in the sessions that led to it, from their

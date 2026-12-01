@@ -8,7 +8,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/kton-protocol/kton-cockpit/internal/testrepo"
+	"github.com/kton-protocol/kton-cockpit/cockpit/testrepo"
 )
 
 // doctorOut runs doctor with args and returns what it printed and the error it ended with.

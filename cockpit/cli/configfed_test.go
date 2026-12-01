@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/kton-protocol/kton-cockpit/cockpit/testrepo"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
-	"github.com/kton-protocol/kton-cockpit/internal/testrepo"
 )
 
 // One value is set without opening the JSON; a value the configuration refuses is put back.

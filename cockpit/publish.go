@@ -11,11 +11,12 @@ import (
 	"strings"
 	"time"
 
+	"github.com/kton-protocol/kton-cockpit/cockpit/show"
 	"github.com/kton-protocol/kton-cockpit/internal/binaries"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
 	"github.com/kton-protocol/kton-cockpit/internal/container"
 	"github.com/kton-protocol/kton-cockpit/internal/recordhook"
-	"github.com/kton-protocol/kton-cockpit/internal/show"
+
 	"kton.dev/plankton/core"
 )
 

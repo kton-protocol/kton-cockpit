@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/kton-protocol/kton-cockpit/internal/testrepo"
+	"github.com/kton-protocol/kton-cockpit/cockpit/testrepo"
 )
 
 // keyringKey writes <name>-claims.key and .pub into ring and returns the public half in hex.

@@ -16,10 +16,10 @@ import (
 	"kton.dev/plankton/keys"
 
 	"github.com/kton-protocol/kton-cockpit/cockpit"
+	"github.com/kton-protocol/kton-cockpit/cockpit/mcpsurface"
+	"github.com/kton-protocol/kton-cockpit/cockpit/testrepo"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
 	"github.com/kton-protocol/kton-cockpit/internal/keyload"
-	"github.com/kton-protocol/kton-cockpit/internal/mcpsurface"
-	"github.com/kton-protocol/kton-cockpit/internal/testrepo"
 )
 
 // The tests drive the verbs in the MCP handler shape, as the core's own tests do: a result flagged

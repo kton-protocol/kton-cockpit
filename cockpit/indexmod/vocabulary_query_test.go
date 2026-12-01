@@ -15,7 +15,7 @@ import (
 
 	"github.com/gitmick/ktonpkg/scope"
 
-	"github.com/kton-protocol/kton-cockpit/internal/testrepo"
+	"github.com/kton-protocol/kton-cockpit/cockpit/testrepo"
 )
 
 // A vocabulary package brings words and questions: once installed and allowed, say signs with its

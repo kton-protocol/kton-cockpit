@@ -181,7 +181,7 @@ go vet ./...
 go test ./...
 ```
 
-`go test ./...` needs no fixtures and no pre-existing repo. `internal/testrepo` builds a complete
+`go test ./...` needs no fixtures and no pre-existing repo. `cockpit/testrepo` builds a complete
 participant repo from nothing for each test — git init, a real github.com `origin` (so the
 anti-wrong-folder guard runs unmodified; only the remote's *push* url points at a local bare repo,
 so commits and pushes complete offline), the `.kton/` layout (ADR-016), signing identities from the

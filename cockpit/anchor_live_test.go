@@ -25,8 +25,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kton-protocol/kton-cockpit/cockpit/testrepo"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
-	"github.com/kton-protocol/kton-cockpit/internal/testrepo"
 )
 
 func TestAnchorLive_TheEntryTheCockpitReportsIsInThePublicLog(t *testing.T) {

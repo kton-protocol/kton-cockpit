@@ -9,7 +9,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/kton-protocol/kton-cockpit/internal/testrepo"
+	"github.com/kton-protocol/kton-cockpit/cockpit/testrepo"
 )
 
 // Several say processes on one working tree each commit their claim exactly once and succeed:

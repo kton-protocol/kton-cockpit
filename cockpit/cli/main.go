@@ -21,15 +21,15 @@ import (
 
 	"github.com/kton-protocol/kton-cockpit/cockpit"
 	"github.com/kton-protocol/kton-cockpit/cockpit/backend"
+	"github.com/kton-protocol/kton-cockpit/cockpit/mcpsurface"
 	"github.com/kton-protocol/kton-cockpit/cockpit/module"
+	"github.com/kton-protocol/kton-cockpit/cockpit/show"
 	"github.com/kton-protocol/kton-cockpit/internal/binaries"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
 	"github.com/kton-protocol/kton-cockpit/internal/container"
 	"github.com/kton-protocol/kton-cockpit/internal/httpguard"
 	"github.com/kton-protocol/kton-cockpit/internal/keyload"
 	"github.com/kton-protocol/kton-cockpit/internal/material"
-	"github.com/kton-protocol/kton-cockpit/internal/mcpsurface"
-	"github.com/kton-protocol/kton-cockpit/internal/show"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"kton.dev/plankton/keys"
 )

@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/kton-protocol/kton-cockpit/internal/testrepo"
+	"github.com/kton-protocol/kton-cockpit/cockpit/testrepo"
 )
 
 // A short id is refused loudly wherever say takes one, never signed and never dropped (userinterface,

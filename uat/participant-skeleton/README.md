@@ -9,7 +9,7 @@ way that predicts: that template vendors kton **0.1** binaries, which reject
 cockpit now requires. A UAT run from it would have driven the cockpit against a kernel missing
 every flag it depends on.
 
-Both `uat/setup.sh` and the Go test fixture (`internal/testrepo`) build participants from these
+Both `uat/setup.sh` and the Go test fixture (`cockpit/testrepo`) build participants from these
 files, so the claim templates and the key hygiene below have one definition, not two.
 
 ## What is here, and what is not

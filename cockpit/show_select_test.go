@@ -8,8 +8,8 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/kton-protocol/kton-cockpit/internal/show"
-	"github.com/kton-protocol/kton-cockpit/internal/testrepo"
+	"github.com/kton-protocol/kton-cockpit/cockpit/show"
+	"github.com/kton-protocol/kton-cockpit/cockpit/testrepo"
 )
 
 // chainServer publishes in.csv → s1.csv → s2.csv → s3.csv as three fotons, claims about the middle

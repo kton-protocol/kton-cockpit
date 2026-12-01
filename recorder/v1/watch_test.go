@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/kton-protocol/kton-cockpit/cockpit"
-	"github.com/kton-protocol/kton-cockpit/internal/testrepo"
+	"github.com/kton-protocol/kton-cockpit/cockpit/testrepo"
 )
 
 type event struct {

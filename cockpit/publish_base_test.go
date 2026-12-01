@@ -8,9 +8,9 @@ import (
 	"testing"
 
 	"github.com/kton-protocol/kton-cockpit/cockpit/executor"
+	"github.com/kton-protocol/kton-cockpit/cockpit/testrepo"
 	"github.com/kton-protocol/kton-cockpit/internal/binaries"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
-	"github.com/kton-protocol/kton-cockpit/internal/testrepo"
 )
 
 // call writes one tool call's files into dir: what it read and what it wrote.

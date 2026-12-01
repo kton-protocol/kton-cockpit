@@ -6,7 +6,7 @@ import (
 	"github.com/kton-protocol/kton-cockpit/cockpit/backend"
 	"github.com/kton-protocol/kton-cockpit/cockpit/backend/backendtest"
 	"github.com/kton-protocol/kton-cockpit/cockpit/backend/local"
-	"github.com/kton-protocol/kton-cockpit/internal/testrepo"
+	"github.com/kton-protocol/kton-cockpit/cockpit/testrepo"
 )
 
 type fixture struct{ repos map[string]*testrepo.Repo }

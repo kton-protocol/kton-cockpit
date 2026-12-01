@@ -9,7 +9,7 @@ import (
 
 	"github.com/kton-protocol/kton-cockpit/cockpit"
 
-	"github.com/kton-protocol/kton-cockpit/internal/testrepo"
+	"github.com/kton-protocol/kton-cockpit/cockpit/testrepo"
 )
 
 // A load into the machine's shared index, all its files together, is bounded (16 MiB unless

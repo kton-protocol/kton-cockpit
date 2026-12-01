@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/kton-protocol/kton-cockpit/internal/testrepo"
+	"github.com/kton-protocol/kton-cockpit/cockpit/testrepo"
 )
 
 // `cockpit ask sparql` reads its query from a file and goes to the same handler as the JSON form:

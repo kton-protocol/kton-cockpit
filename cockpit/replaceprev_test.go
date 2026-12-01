@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kton-protocol/kton-cockpit/internal/testrepo"
+	"github.com/kton-protocol/kton-cockpit/cockpit/testrepo"
 )
 
 // A template with "replace": "previous" has say fill replaces with this signer's own newest claim of

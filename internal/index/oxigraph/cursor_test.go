@@ -10,8 +10,8 @@ import (
 	"sort"
 	"testing"
 
+	"github.com/kton-protocol/kton-cockpit/cockpit/testrepo"
 	"github.com/kton-protocol/kton-cockpit/internal/index/oxigraph"
-	"github.com/kton-protocol/kton-cockpit/internal/testrepo"
 )
 
 // The index reads registries read-only, and a read-only open numbers merged records in memory only.

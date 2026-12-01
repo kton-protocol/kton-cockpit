@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/kton-protocol/kton-cockpit/internal/testrepo"
+	"github.com/kton-protocol/kton-cockpit/cockpit/testrepo"
 )
 
 func wantScopeRefusal(t *testing.T, err error, code string) *Refusal {

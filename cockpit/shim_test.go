@@ -3,7 +3,7 @@ package cockpit
 import (
 	"context"
 
-	"github.com/kton-protocol/kton-cockpit/internal/mcpsurface"
+	"github.com/kton-protocol/kton-cockpit/cockpit/mcpsurface"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 

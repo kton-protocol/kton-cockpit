@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kton-protocol/kton-cockpit/internal/testrepo"
+	"github.com/kton-protocol/kton-cockpit/cockpit/testrepo"
 )
 
 func freePort(t *testing.T) string {

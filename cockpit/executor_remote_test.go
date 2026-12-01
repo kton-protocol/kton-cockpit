@@ -11,8 +11,8 @@ import (
 	"testing"
 
 	"github.com/kton-protocol/kton-cockpit/cockpit/executor"
+	"github.com/kton-protocol/kton-cockpit/cockpit/testrepo"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
-	"github.com/kton-protocol/kton-cockpit/internal/testrepo"
 )
 
 // remote stands in for an executor that runs elsewhere (improve's run server): it writes the

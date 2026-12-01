@@ -15,8 +15,8 @@ import (
 	"github.com/gitmick/ktonpkg/scope"
 
 	"github.com/kton-protocol/kton-cockpit/cockpit"
+	"github.com/kton-protocol/kton-cockpit/cockpit/testrepo"
 	"github.com/kton-protocol/kton-cockpit/cockpit/workflowmod"
-	"github.com/kton-protocol/kton-cockpit/internal/testrepo"
 )
 
 // goodVerticle copies ktonpkg's good verticle to a directory of its own and applies edit to it.

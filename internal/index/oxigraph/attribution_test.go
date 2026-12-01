@@ -16,9 +16,9 @@ import (
 	"kton.dev/plankton/core"
 	pregistry "kton.dev/plankton/registry"
 
+	"github.com/kton-protocol/kton-cockpit/cockpit/testrepo"
 	"github.com/kton-protocol/kton-cockpit/internal/binaries"
 	"github.com/kton-protocol/kton-cockpit/internal/index/oxigraph"
-	"github.com/kton-protocol/kton-cockpit/internal/testrepo"
 )
 
 // Attribution belongs to the registry that holds the signature. bob pulled alice's record before

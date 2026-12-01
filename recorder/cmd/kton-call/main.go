@@ -35,7 +35,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/kton-protocol/kton-cockpit/internal/toolcall"
+	"github.com/kton-protocol/kton-cockpit/cockpit/toolcall"
 	"github.com/kton-protocol/kton-cockpit/recorder/watch"
 	"kton.dev/plankton/keys"
 )
