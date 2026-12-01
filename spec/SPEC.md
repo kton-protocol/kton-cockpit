@@ -1760,6 +1760,8 @@ reading them, following symlinks), leaving out only the store's bookkeeping, whi
 > `TestMemory_AnswersAsNoneAfterAnyChange`, `TestMemory_AnUnknownKindIsRefusedAtLoad`,
 > `TestIndex_AnAnswerSaysItCameFromTheMemoryIndex`.
 
+A start of the daemon on a store whose write-ahead log exceeds 256 MiB first flushes it with the image's `optimize` (the daemon is stopped without a flush, and replaying the log delays the next start by a minute or more); if that fails the daemon starts on the store as it is (`TestOxigraph_AStartFlushesALargeWriteAheadLog`, `-tags docker`).
+
 `oxigraph` reads records as `memory` does and evaluates vocabulary queries on one Oxigraph per machine,
 which the first such query starts. The engine restarts it after a crash or a reboot (`unless-stopped`;
 `cockpit index stop` removes it), and the next query uses it where it answers now, on its store, rather than

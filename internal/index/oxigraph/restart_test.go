@@ -5,6 +5,7 @@ package oxigraph_test
 import (
 	"context"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -63,5 +64,57 @@ func TestOxigraph_ADaemonTheEngineRestartedIsFoundAgain(t *testing.T) {
 	}
 	if a := query(t, d2, cfg, attributed); !holds(a, "a", f) || !a.Kept {
 		t.Fatalf("want f without reading in again: %+v", a)
+	}
+}
+
+// The daemon is stopped with rm -f, which leaves its write-ahead log unflushed, and the next start would
+// replay all of it before answering. A start on a store whose log is above the threshold flushes it first;
+// one on a store without new data does not.
+func TestOxigraph_AStartFlushesALargeWriteAheadLog(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	t.Setenv("COCKPIT_INDEX_DIR", dir)
+	defer oxigraph.SetWALThreshold(1 << 10)()
+	r := testrepo.New(t)
+	cfg := indexed(t, r)
+	d, err := oxigraph.Ensure(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { oxigraph.Stop(context.Background(), cfg) })
+	f := author(t, r, cfg, "one")
+	if a := query(t, d, cfg, attributed); !holds(a, "a", f) {
+		t.Fatalf("want f read in: %+v", a)
+	}
+	store := filepath.Join(dir, "store")
+	if err := oxigraph.Stop(ctx, cfg); err != nil {
+		t.Fatal(err)
+	}
+	if n := oxigraph.WALSize(store); n <= 1<<10 {
+		t.Fatalf("want a write-ahead log above the threshold after the build, got %d bytes", n)
+	}
+	before := oxigraph.OptimizeRuns()
+	d, err = oxigraph.Ensure(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := oxigraph.OptimizeRuns() - before; got != 1 {
+		t.Fatalf("want the start to optimize once, ran %d", got)
+	}
+	if n := oxigraph.WALSize(store); n > 1<<10 {
+		t.Fatalf("want the log flushed below the threshold, got %d bytes", n)
+	}
+	if a := query(t, d, cfg, attributed); !holds(a, "a", f) {
+		t.Fatalf("want f still there after the flush: %+v", a)
+	}
+	// Nothing new was written: the next start has nothing to flush.
+	if err := oxigraph.Stop(ctx, cfg); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := oxigraph.Ensure(ctx, cfg); err != nil {
+		t.Fatal(err)
+	}
+	if got := oxigraph.OptimizeRuns() - before; got != 1 {
+		t.Fatalf("want no second optimize, ran %d in all", got)
 	}
 }
