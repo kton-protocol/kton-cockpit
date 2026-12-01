@@ -37,3 +37,31 @@ func TestTheCoreDoesNotImportReferenceModules(t *testing.T) {
 		}
 	}
 }
+
+// TestTheCoreImportsNoOptionalModule guards PRINCIPLES.md principle 1 for the optional modules that
+// were taken out of the core: package cockpit must not depend on them again. A module is linked by
+// a binary (cockpit/defaults, cockpit/cli), never by the core.
+func TestTheCoreImportsNoOptionalModule(t *testing.T) {
+	if _, err := exec.LookPath("go"); err != nil {
+		if os.Getenv("CI") != "" {
+			t.Fatal("go is not on PATH under CI: the import guard cannot run")
+		}
+		t.Skip("go is not on PATH")
+	}
+	const mod = "github.com/kton-protocol/kton-cockpit/"
+	out, err := exec.Command("go", "list", "-deps", "-f", "{{.ImportPath}}", mod+"cockpit").CombinedOutput()
+	if err != nil {
+		t.Fatalf("go list cockpit: %v\n%s", err, out)
+	}
+	deps := strings.Fields(string(out))
+	if len(deps) == 0 {
+		t.Fatal("go list cockpit returned no packages")
+	}
+	for _, d := range deps {
+		for _, bad := range []string{"internal/toolcall", "cockpit/toolshim"} {
+			if d == mod+bad {
+				t.Errorf("cockpit depends on %s; an optional module is linked by a binary, not by the core", bad)
+			}
+		}
+	}
+}

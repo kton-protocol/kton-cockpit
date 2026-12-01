@@ -1552,13 +1552,16 @@ control stream that includes itself MUST be refused, and one included many times
 link a run leaves MUST NOT be followed when its outputs are read or written back, on every platform the
 cockpit builds for (on Windows, which has no `O_NOFOLLOW`, a link found before the open is refused).
 
+The dispatcher is an optional module, package `cockpit/toolshim`; the core package `cockpit` does not import it
+(PRINCIPLES.md, principle 1).
+
 > **Checked by:** `TestOpenFile_RefusesALinkAtTheName`, `TestShim_ACallThatCouldLeaveTheStagingDirectoryIsRefused`,
 > `TestShim_AMissRunsInTheToolsImageAndTheSameCallIsAHit`, `TestShim_ARunThatLeavesALinkIsNotReadOrRecorded`,
 > `TestShim_ASecretOrAFailureIsNotRecorded`, `TestShim_ACallIsKeyedRelativeToItsBase`,
 > `TestShim_AnOutputAboveTheCallsDirectoryIsWritten`, `TestShim_FilesUnderTheStreamsDirectoryNeverComeBack`,
 > `TestShim_ARunThatLeavesTooMuchIsNotRead`, `TestCollect_ARepeatedIncludeIsReadOnce`,
 > `TestCollect_NonmemTakesTheControlStreamAndWhatItReads`.
-> `TestLoopbackOnly`, `TestLoopbackDoors_RefuseOtherPages`.
+> `TestLoopbackOnly`, `TestLoopbackDoors_RefuseOtherPages`, `TestTheCoreImportsNoOptionalModule`.
 
 ## 11 Carried evidence *(optional)*
 

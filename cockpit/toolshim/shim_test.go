@@ -1,8 +1,9 @@
-package cockpit
+package toolshim
 
 import (
 	"context"
 	"errors"
+	"github.com/kton-protocol/kton-cockpit/cockpit"
 	"slices"
 	"testing"
 
@@ -12,14 +13,14 @@ import (
 )
 
 // shimRepo is a repository with one shim configured; image is never run by these tests.
-func shimRepo(t *testing.T, shims map[string]config.Shim) *Cockpit {
+func shimRepo(t *testing.T, shims map[string]config.Shim) *Dispatcher {
 	t.Helper()
 	r := testrepo.New(t)
 	raw := testrepo.DefaultConfig()
 	raw.Shims = shims
 	r.WriteConfig(t, raw)
 	r.Use(t)
-	return New(Start{})
+	return New(cockpit.New(cockpit.Start{}))
 }
 
 const shimImage = "oci://alpine@sha256:d9e853e87e55526f6b2917df91a2115c36dd7c696a35be12163d44e6e2a4b6bc"
@@ -45,7 +46,7 @@ func TestShim_ACallThatCouldLeaveTheStagingDirectoryIsRefused(t *testing.T) {
 	} {
 		call.Tool, call.Collector = "cp", "files"
 		_, err := c.Call(context.Background(), call)
-		var ref *Refusal
+		var ref *cockpit.Refusal
 		if !errors.As(err, &ref) || ref.Code != "shim.path" {
 			t.Errorf("%s: want refusal shim.path, got %v", name, err)
 		}
@@ -59,7 +60,7 @@ func TestShim_ACallThatCouldLeaveTheStagingDirectoryIsRefused(t *testing.T) {
 }
 
 func isRefusal(err error, code string) bool {
-	var ref *Refusal
+	var ref *cockpit.Refusal
 	return errors.As(err, &ref) && ref.Code == code
 }
 

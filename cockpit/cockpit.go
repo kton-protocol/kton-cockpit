@@ -15,6 +15,10 @@
 package cockpit
 
 import (
+	"os"
+	"path/filepath"
+	"strings"
+
 	"github.com/kton-protocol/kton-cockpit/internal/binaries"
 	"github.com/kton-protocol/kton-cockpit/internal/material"
 )
@@ -51,6 +55,9 @@ func (c *Cockpit) dir() string {
 	return c.start.Dir
 }
 
+// Dir is the directory the cockpit works in (Start.Dir; "." when empty).
+func (c *Cockpit) Dir() string { return c.dir() }
+
 // The records an answer carries are the kernel's own shapes. They are named here so a caller
 // outside this module can name them too.
 type (
@@ -63,3 +70,12 @@ type (
 	// MaterialReport is one item of evidence attached to a record, with whether it was evaluated.
 	MaterialReport = material.Report
 )
+
+func expandHome(p string) string {
+	if rest, ok := strings.CutPrefix(p, "~/"); ok {
+		if home, err := os.UserHomeDir(); err == nil {
+			return filepath.Join(home, rest)
+		}
+	}
+	return p
+}
