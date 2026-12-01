@@ -117,6 +117,37 @@ type TemplateChanged struct{ Reason string }
 
 func (e *TemplateChanged) Error() string { return e.Reason }
 
+// TemplateCollision is the refusal when a template name is brought by two allowed packages: neither is
+// offered under the plain name, and the reason names both.
+type TemplateCollision struct{ Reason string }
+
+func (e *TemplateCollision) Error() string { return e.Reason }
+
+// TemplateCollisionOf is the collision on a template name, nil when no two sources bring it.
+func (r *Runner) TemplateCollisionOf(name string) *TemplateCollision {
+	for _, c := range r.TemplateCollisions() {
+		if c.Name == name {
+			return &TemplateCollision{c.Reason}
+		}
+	}
+	return nil
+}
+
+// TemplateCollisions are the template names two allowed sources bring, for say's overview and doctor.
+func (r *Runner) TemplateCollisions() []vocab.Collision {
+	p, err := r.provided()
+	if err != nil {
+		return nil
+	}
+	var out []vocab.Collision
+	for _, c := range p.Collisions {
+		if c.Kind == "template" {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
 func New(cfg *config.Config) *Runner {
 	return &Runner{cfg: cfg, opener: Fresh}
 }
@@ -727,6 +758,9 @@ func (s *ClaimSigner) Sign(ctx context.Context, subject, tmplName string, sets m
 			if strings.HasPrefix(c, "the template "+tmplName+" of the package ") {
 				return core.Envelope{}, "", fmt.Errorf("the template %q is not offered: %s", tmplName, strings.TrimPrefix(c, "the template "+tmplName+" "))
 			}
+		}
+		if c := s.r.TemplateCollisionOf(tmplName); c != nil {
+			return core.Envelope{}, "", c
 		}
 		return core.Envelope{}, "", fmt.Errorf("no template %q in %s or in an allowed package", tmplName, s.r.cfg.TemplatesDir)
 	}
