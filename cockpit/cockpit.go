@@ -8,6 +8,10 @@
 // A call either returns its result, or refuses with a *Refusal — the cockpit declining, with a
 // stable code and a reason — or fails with any other error. A refusal is an answer, not a crash:
 // the command line exits 2 for one and 1 for the other.
+//
+// The package carries no backend and no executor: a program that embeds it (New, Open) registers the ones
+// it wants, for example by importing cockpit/defaults for the reference modules (git, local, container).
+// See kton-coordination/drafts/kton-cockpit-PRINCIPLES.md, principle 1.
 package cockpit
 
 import (
