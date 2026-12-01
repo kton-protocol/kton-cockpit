@@ -44,11 +44,17 @@ func TestOxigraph_TheDaemonGetsTheTokenAndTheClientSendsIt(t *testing.T) {
 	if strings.Contains(string(out), strings.TrimSpace(string(first))) {
 		t.Fatal("the token itself is in the container's configuration")
 	}
-	if l.Guarded == nil || *l.Guarded {
-		t.Fatalf("the pinned upstream image ignores the token, so the daemon is not guarded: %v", l.Guarded)
+	// The pinned upstream image ignores the token; the guarded image (the suite's image when
+	// KTON_GUARDED_INDEX_IMAGE is set) enforces it.
+	if want := guardedSuite(); l.Guarded == nil || *l.Guarded != want {
+		t.Fatalf("guarded: want %v for this image, got %v", want, l.Guarded)
 	}
-	if n := oxigraph.UnguardedNote(); n != "index unguarded (its image ignores the token)" {
-		t.Fatalf("doctor's note: %q", n)
+	want := "index unguarded (its image ignores the token)"
+	if guardedSuite() {
+		want = ""
+	}
+	if n := oxigraph.UnguardedNote(); n != want {
+		t.Fatalf("doctor's note: %q, want %q", n, want)
 	}
 	if n, err := d.Registries(ctx); err != nil || n != 0 {
 		t.Fatalf("a request with the header: %d %v", n, err)
