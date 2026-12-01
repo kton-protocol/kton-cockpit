@@ -1454,6 +1454,10 @@ type ScopeHead struct {
 // The tip comes from the substrate on every call and is never remembered here. A cockpit that
 // cached it would be keeping mutable state about the chain (kton §13 forbids that), and would
 // chain onto a stale tip the moment a mirror brought in a peer's claim.
+// ErrNoSuchScope is a scope no registry of the union holds a seed for: a fact about the records, as
+// opposed to a failure to read them.
+var ErrNoSuchScope = errors.New("no such scope")
+
 func (r *Runner) Head(ctx context.Context, scopeID string) (*ScopeHead, error) {
 	reg, err := r.scopes(ctx)
 	if err != nil {
@@ -1461,7 +1465,7 @@ func (r *Runner) Head(ctx context.Context, scopeID string) (*ScopeHead, error) {
 	}
 	heads, chainLen, ok := reg.Heads(scopeID)
 	if !ok {
-		return nil, fmt.Errorf("no such scope %s (no seed for it in this repository or its federation sources)", scopeID)
+		return nil, fmt.Errorf("%w %s (no seed for it in this repository or its federation sources)", ErrNoSuchScope, scopeID)
 	}
 	if len(heads) == 0 {
 		return nil, fmt.Errorf("the registry reported scope %s with no head at all; refusing to guess one", scopeID)

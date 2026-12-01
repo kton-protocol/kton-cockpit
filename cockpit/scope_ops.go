@@ -17,6 +17,7 @@ package cockpit
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -183,8 +184,11 @@ func (c *Cockpit) ScopeSeal(ctx context.Context, req ScopeSealRequest) (*ScopeSe
 		return nil, err
 	}
 	parentHead, err := r.Head(ctx, seed.Parent)
+	if errors.Is(err, binaries.ErrNoSuchScope) {
+		return nil, refuse("scope.parentmissing", "SPEC §8.5", "scope %q names parent %s, which this registry does not hold", name, seed.Parent)
+	}
 	if err != nil {
-		return nil, refuse("scope.parentmissing", "SPEC §8.5", "scope %q names parent %s, which this registry does not hold: %v", name, seed.Parent, err)
+		return nil, err // reading the parent failed: an error, not a refusal (kton-review on #290)
 	}
 	res := &ScopeSealResult{Name: name, Parent: seed.Parent}
 	if len(childHead.Heads) > 1 {
