@@ -112,7 +112,7 @@ func newSparqlFixture(t *testing.T) *sparqlFixture {
 // above each.
 func docExamples(t *testing.T) map[string]string {
 	t.Helper()
-	b, err := os.ReadFile(filepath.Join("..", "docs", "sparql.md"))
+	b, err := os.ReadFile(filepath.Join("..", "..", "docs", "sparql.md"))
 	must(t, err)
 	doc := string(b)
 	doc = doc[strings.Index(doc, "## Examples"):]
