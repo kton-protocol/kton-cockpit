@@ -532,6 +532,9 @@ async function build(host: VsHost): Promise<void> {
     vendoredViewers: vendored,
     ...(builtin ? { builtinPackage: builtin } : {}),
     startup: { templates: templatesKept, background },
+    homeArchitecture: ((v) => (v === "on" || v === "off" ? v : "auto"))(cfg.get<string>("home.architecture")),
+    // `index registries --json`: an unknown command or a nonzero exit (a refusal, a throw) means the cockpit lacks it
+    architectureSupported: () => background.indexRegistries().then((o) => o.ok, () => false),
     pollSeconds: Math.max(1, cfg.get<number>("poll.seconds") ?? 30),
     idle: idlePolicy(cfg.get<number>("poll.idleAfterMinutes") ?? 5, cfg.get<number>("poll.pauseAfterMinutes") ?? 30),
     // once per window: a rebuild after a changed setting does not open it again

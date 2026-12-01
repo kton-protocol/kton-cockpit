@@ -1687,3 +1687,36 @@ test("startup: the first poll does not ask for the template list; the kept list 
   await wb.refresh();
   assert.equal(asked, 0, "later polls do not ask for it either");
 });
+
+/** the ids of Home's top-level nodes after a window with this architecture setting and probe has polled */
+async function homeNodes(mode: "auto" | "on" | "off" | undefined, probe?: () => Promise<boolean>): Promise<{ ids: string[]; probes: number }> {
+  let probes = 0;
+  const { h, wb } = await setup({ ...(mode ? { homeArchitecture: mode } : {}), ...(probe ? { architectureSupported: () => { probes++; return probe(); } } : {}) });
+  for (let i = 0; i < 10; i++) await new Promise((r) => setImmediate(r));
+  await wb.refresh();
+  return { ids: (h.trees["home"] ?? []).map((n) => n.id), probes };
+}
+
+test("home architecture: auto shows the entry when the cockpit answers index registries, probed once", async () => {
+  const r = await homeNodes("auto", async () => true);
+  assert.ok(r.ids.includes("architecture"));
+  assert.equal(r.probes, 1, "once, though the window polled twice");
+});
+
+test("home architecture: auto without support has no entry at all (not a disabled one), whether the probe says no or fails", async () => {
+  for (const probe of [async () => false, async () => { throw new Error("unknown command"); }]) {
+    const r = await homeNodes("auto", probe);
+    assert.ok(!r.ids.includes("architecture"));
+    assert.equal(r.probes, 1);
+  }
+});
+
+test("home architecture: on shows it without a probe, off never shows it, and a window without a probe (auto) shows it", async () => {
+  const on = await homeNodes("on", async () => false);
+  assert.ok(on.ids.includes("architecture"));
+  assert.equal(on.probes, 0);
+  const off = await homeNodes("off", async () => true);
+  assert.ok(!off.ids.includes("architecture"));
+  assert.equal(off.probes, 0);
+  assert.ok((await homeNodes(undefined)).ids.includes("architecture"));
+});
