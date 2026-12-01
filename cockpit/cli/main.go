@@ -962,6 +962,7 @@ func runVersion(args []string) error {
 		}
 		fmt.Printf("  %-20s %s\n", k.Path, where)
 	}
+	fmt.Printf("  features: %s\n", strings.Join(v.Features, " "))
 	return nil
 }
 
@@ -973,6 +974,9 @@ type Build struct {
 	Module   string        `json:"module,omitempty"`
 	Go       string        `json:"go,omitempty"`
 	Kernels  []KernelBuild `json:"kernels"`
+	// Features are what this cockpit can do, as stable words (cockpit.Features): a frontend checks a
+	// feature, not the release number, which a build from main does not have.
+	Features []string `json:"features"`
 }
 
 // KernelBuild is one linked kernel module: its version, or what replaced it.
@@ -983,7 +987,7 @@ type KernelBuild struct {
 }
 
 func versionInfo() Build {
-	v := Build{Cockpit: Version, Kernels: []KernelBuild{}}
+	v := Build{Cockpit: Version, Kernels: []KernelBuild{}, Features: cockpit.Features()}
 	if info, ok := debug.ReadBuildInfo(); ok {
 		v.Revision = buildSetting(info, "vcs.revision")
 		v.Modified = v.Revision != "" && buildSetting(info, "vcs.modified") == "true"
