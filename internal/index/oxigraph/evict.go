@@ -21,12 +21,22 @@ package oxigraph
 // still holds. A view that lists an evicted registry loses its key mark and its kept file, so the next
 // query that wants it builds it whole, and the registry, its state gone, is read from 0.
 
+// The same sweep forgets a view (a slot: one set of registries, trusted keys and templates) that no
+// repository read within evictAfter, by the readFor notes a build or a warm query writes for it
+// (<urn:kton:view:slot> urn:kton:readFor ...). Removing a source from a configuration makes a new slot and
+// leaves the old one's view, which is most of a store's triples, for good. A view with no note is marked
+// unreadSince first, as a registry is. Its graphs (the view, its claims, rest, chain, every scope graph
+// and staging leftovers), its mark and its kept file go, under the lock its builds take; never the view of
+// the build that sweeps, and never one that is being built. The record graphs a view names are the
+// registries', not the view's, and stay.
+
 import (
 	"context"
 	"fmt"
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -57,9 +67,18 @@ type EvictedRegistry struct {
 	Attributions int    `json:"attributions"`  // attribution graphs dropped
 }
 
+// EvictedView is a view slot dropped, with the graphs it held.
+type EvictedView struct {
+	Slot   string `json:"slot"`
+	Graphs int    `json:"graphs"`
+}
+
 // SweepReport is what one sweep did.
 type SweepReport struct {
 	Evicted []EvictedRegistry `json:"evicted"`
+	// Views are the view slots dropped, and ViewsNoted those without a note that were marked and kept.
+	Views      []EvictedView `json:"views"`
+	ViewsNoted int           `json:"viewsNoted"`
 	// Noted counts the registries without a read note that were marked unreadSince and kept.
 	Noted int `json:"noted"`
 	// Skipped says why nothing was swept: another build was running.
@@ -74,7 +93,7 @@ func (r *SweepReport) String() string {
 	for _, e := range r.Evicted {
 		rec += e.Records
 	}
-	return fmt.Sprintf("index sweep: %d registries evicted (%d records), %d marked unread", len(r.Evicted), rec, r.Noted)
+	return fmt.Sprintf("index sweep: %d registries evicted (%d records), %d views dropped, %d marked unread", len(r.Evicted), rec, len(r.Views), r.Noted+r.ViewsNoted)
 }
 
 func sweepMarker(dir string) string { return filepath.Join(dir, "sweep") }
@@ -106,7 +125,7 @@ func (d *Daemon) sweepAfterBuild(ctx context.Context, slot string, protect []str
 	if !due() { // another process swept while this one took the lock
 		return nil
 	}
-	rep, err := d.sweep(ctx, slot, protect, evictAfter)
+	rep, err := d.sweep(ctx, []string{slot}, protect, evictAfter)
 	if err != nil || rep == nil || rep.Skipped != "" {
 		return nil
 	}
@@ -129,7 +148,7 @@ func (d *Daemon) Sweep(ctx context.Context, protect []string, older time.Duratio
 		return nil, err
 	}
 	defer unlock()
-	rep, err := d.sweep(ctx, "", ids, older)
+	rep, err := d.sweep(ctx, nil, ids, older)
 	if err == nil && rep.Skipped == "" {
 		_ = os.WriteFile(sweepMarker(d.Dir), []byte(readClock().UTC().Format(time.RFC3339Nano)), 0o644)
 	}
@@ -138,13 +157,13 @@ func (d *Daemon) Sweep(ctx context.Context, protect []string, older time.Duratio
 
 func iriOK(s string) bool { return s != "" && !strings.ContainsAny(s, "<>\"{}|\\^`\n\r\t ") }
 
-func (d *Daemon) sweep(ctx context.Context, slot string, protect []string, older time.Duration) (*SweepReport, error) {
+func (d *Daemon) sweep(ctx context.Context, slots, protect []string, older time.Duration) (*SweepReport, error) {
 	sweepRuns.Add(1)
-	rep := &SweepReport{Evicted: []EvictedRegistry{}}
+	rep := &SweepReport{Evicted: []EvictedRegistry{}, Views: []EvictedView{}}
 	// A build of another view may have read a registry and not yet taken its records: while one runs,
 	// nothing is evicted.
 	for _, b := range BuildsRunning(d.Dir, "") {
-		if b.Slot != slot || b.PID != os.Getpid() {
+		if !slices.Contains(slots, b.Slot) || b.PID != os.Getpid() {
 			rep.Skipped = "a build is running"
 			return rep, nil
 		}
@@ -238,6 +257,9 @@ func (d *Daemon) sweep(ctx context.Context, slot string, protect []string, older
 		if err := d.load(ctx, "application/n-quads", mark.String()); err != nil {
 			return nil, err
 		}
+	}
+	if err := d.sweepViews(ctx, rep, slots, keep, now, older); err != nil {
+		return rep, err
 	}
 	for _, r := range todo {
 		ev, ok, err := d.evict(ctx, r)
@@ -380,4 +402,125 @@ DELETE WHERE { GRAPH <%[1]s> { <%[2]s> ?p ?o } }`, indexGraph, reg, kNS, regID)
 		return ev, false, err
 	}
 	return ev, true, nil
+}
+
+// sweepViews drops the views that no repository read within older and that are not slots. A view without a
+// note is marked unreadSince and kept.
+func (d *Daemon) sweepViews(ctx context.Context, rep *SweepReport, protect []string, keep map[string]bool, now time.Time, older time.Duration) error {
+	rows, err := d.selectCSV(ctx, mapForm(fmt.Sprintf(`SELECT DISTINCT ?m WHERE { GRAPH ?m { { ?v <%[1]skey> ?x } UNION { ?v <%[1]sdefHash> ?x } UNION { ?v <%[1]sfingerprint> ?x } } }`, kNS)))
+	if err != nil {
+		return err
+	}
+	var slots []string
+	for _, r := range rows {
+		if slot, ok := strings.CutPrefix(r["m"], kNS+"view-of:"); ok && iriOK(slot) && !slices.Contains(protect, slot) {
+			slots = append(slots, slot)
+		}
+	}
+	if len(slots) == 0 {
+		return nil
+	}
+	// A view whose registries are all ones the caller reads is a view of the caller's configuration
+	// (under some trusted keys): it stays, whoever read it last.
+	if len(keep) > 0 {
+		if rows, err = d.selectCSV(ctx, mapForm(fmt.Sprintf(`SELECT ?m ?r WHERE { GRAPH ?m { ?r <%sbuiltAt> ?x } }`, kNS))); err != nil {
+			return err
+		}
+		regs, outside := map[string]bool{}, map[string]bool{}
+		for _, r := range rows {
+			regs[r["m"]] = true
+			if !keep[r["r"]] {
+				outside[r["m"]] = true
+			}
+		}
+		slots = slices.DeleteFunc(slots, func(slot string) bool { m := markIRI(slot); return regs[m] && !outside[m] })
+		if len(slots) == 0 {
+			return nil
+		}
+	}
+	last, unread := map[string]time.Time{}, map[string]time.Time{}
+	bad := map[string]bool{}
+	if rows, err = d.selectCSV(ctx, mapForm(fmt.Sprintf(`SELECT ?v ?at WHERE { GRAPH <%[1]s> { ?v <%[2]sreadFor> ?n . ?n <%[2]slastRead> ?at FILTER(STRSTARTS(STR(?v), "%[2]sview:")) } }`, indexGraph, kNS))); err != nil {
+		return err
+	}
+	for _, r := range rows {
+		if t, err := time.Parse("2006-01-02T15:04Z", r["at"]); err != nil {
+			bad[r["v"]] = true
+		} else if t.After(last[r["v"]]) {
+			last[r["v"]] = t
+		}
+	}
+	if rows, err = d.selectCSV(ctx, mapForm(fmt.Sprintf(`SELECT ?v ?t WHERE { GRAPH <%[1]s> { ?v <%[2]sunreadSince> ?t FILTER(STRSTARTS(STR(?v), "%[2]sview:")) } }`, indexGraph, kNS))); err != nil {
+		return err
+	}
+	for _, r := range rows {
+		if t, err := time.Parse(time.RFC3339, r["t"]); err == nil {
+			unread[r["v"]] = t
+		} else {
+			bad[r["v"]] = true
+		}
+	}
+	var mark strings.Builder
+	for _, slot := range slots {
+		v := viewIRI(slot)
+		if bad[v] {
+			continue
+		}
+		t, ok := last[v]
+		if !ok {
+			if t, ok = unread[v]; !ok {
+				fmt.Fprintf(&mark, "<%s> <%sunreadSince> %s <%s> .\n", v, kNS, nqLit(now.UTC().Format(time.RFC3339)), indexGraph)
+				rep.ViewsNoted++
+				continue
+			}
+		}
+		if now.Before(t.Add(older)) {
+			continue
+		}
+		n, ok, err := d.dropView(ctx, slot)
+		if err != nil {
+			return err
+		}
+		if ok {
+			rep.Views = append(rep.Views, EvictedView{Slot: slot, Graphs: n})
+		}
+	}
+	if mark.Len() > 0 {
+		return d.load(ctx, "application/n-quads", mark.String())
+	}
+	return nil
+}
+
+// dropView removes every graph of slot's view, its mark, its kept file and its notes, under the slot's lock
+// (the one a build of it holds); a view being built is left.
+func (d *Daemon) dropView(ctx context.Context, slot string) (int, bool, error) {
+	if err := os.MkdirAll(d.datasetDir(), 0o755); err != nil {
+		return 0, false, err
+	}
+	unlock, held, err := flock.TryLock(filepath.Join(d.datasetDir(), slot+".lock"))
+	if err != nil || held {
+		return 0, false, err
+	}
+	defer unlock()
+	v := viewIRI(slot)
+	rows, err := d.selectCSV(ctx, mapForm(fmt.Sprintf(`SELECT DISTINCT ?g WHERE { GRAPH ?g { } FILTER(?g = <%[1]s> || STRSTARTS(STR(?g), "%[1]s:")) }`, v)))
+	if err != nil {
+		return 0, false, err
+	}
+	var u strings.Builder
+	n := 0
+	for _, r := range rows {
+		if iriOK(r["g"]) {
+			fmt.Fprintf(&u, "DROP SILENT GRAPH <%s> ;\n", r["g"])
+			n++
+		}
+	}
+	// The mark goes after the view: a view without graphs but with its mark would be kept as it is.
+	if err := d.updateSweep(ctx, u.String()+fmt.Sprintf("DROP SILENT GRAPH <%s>", markIRI(slot))); err != nil {
+		return 0, false, err
+	}
+	_ = os.Remove(filepath.Join(d.datasetDir(), slot+".json"))
+	err = d.updateSweep(ctx, fmt.Sprintf(`DELETE { GRAPH <%[1]s> { ?n ?p ?o } } WHERE { GRAPH <%[1]s> { <%[2]s> <%[3]sreadFor> ?n . ?n ?p ?o } } ;
+DELETE WHERE { GRAPH <%[1]s> { <%[2]s> ?p ?o } }`, indexGraph, v, kNS))
+	return n, true, err
 }

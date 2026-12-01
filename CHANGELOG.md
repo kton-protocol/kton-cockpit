@@ -10,7 +10,8 @@
   graphs and observations. A build now sweeps, at most once an hour per index directory, registries that are
   not in its inputs and that no repository read for 7 days (a registry with no read note is marked unread
   first and evicted a week later). `cockpit index sweep [--older <duration>]` sweeps on demand and prints what
-  it evicted. Loaded graphs, `urn:kton:observed:*`, views and graphs another registry holds are never touched.
+  it evicted. The sweep also drops views no repository read for 7 days (removing a source leaves the old
+  configuration's view, most of the store's triples, behind otherwise). Loaded graphs, `urn:kton:observed:*`, views and graphs another registry holds are never touched.
   SPEC §12.4; [PRINCIPLES.md](PRINCIPLES.md), principle 6.
 
 ### Fixed

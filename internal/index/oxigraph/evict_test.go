@@ -338,3 +338,110 @@ func ownDirs(t *testing.T, w *evWorld) []string {
 }
 
 var _ = os.Getpid
+
+func (w *evWorld) slot() string {
+	w.t.Helper()
+	p, err := w.d.Prepare(context.Background(), w.ac, keys(w.t, w.ac))
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	return p.Slot
+}
+
+func (w *evWorld) allTriples() int64 {
+	w.t.Helper()
+	n, err := w.d.Count(context.Background(), `SELECT (COUNT(*) AS ?n) WHERE { GRAPH ?g { ?s ?p ?o } }`)
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	return n
+}
+
+// viewPresent says whether the slot's view, claims graph or mark still hold anything.
+func (w *evWorld) viewPresent(slot string) bool {
+	return w.graphTriples(oxigraph.ViewIRI(slot)) > 0 || w.graphTriples(oxigraph.ViewIRI(slot)+":claims") > 0 ||
+		w.graphTriples("urn:kton:view-of:"+slot) > 0
+}
+
+func (w *evWorld) sweepAt(at time.Time) {
+	w.t.Helper()
+	w.at = at
+	if _, err := w.d.Sweep(context.Background(), ownDirs(w.t, w), 7*24*time.Hour); err != nil {
+		w.t.Fatal(err)
+	}
+}
+
+// A view whose configuration changed (a source removed) and that no root read for longer than evictAfter is
+// dropped whole, with its mark and notes, while the current view stays and answers.
+func TestEvict_AViewNoRootReadsAnyMoreIsDropped(t *testing.T) {
+	w := newEvWorld(t, false)
+	own := author(t, w.a, w.ac, "aone")
+	old := w.slot()
+	w.ask()
+	if !w.viewPresent(old) {
+		t.Fatal("setup: the old view is in the store")
+	}
+	before := w.allTriples()
+	w.withSource(false)
+	w.at = w.t0.Add(8 * 24 * time.Hour)
+	a := w.ask()
+	cur := w.slot()
+	if cur == old {
+		t.Fatal("setup: removing a source must change the slot")
+	}
+	if w.viewPresent(old) {
+		t.Errorf("the old view is still in the store")
+	}
+	if n, _ := w.d.Count(context.Background(), `SELECT (COUNT(*) AS ?n) WHERE { GRAPH <urn:kton:index> { <`+oxigraph.ViewIRI(old)+`> ?p ?o } }`); n != 0 {
+		t.Errorf("the old view's notes remain (%d)", n)
+	}
+	if !w.viewPresent(cur) || !holds(a, "a", own) {
+		t.Errorf("the current view must stay and answer: %+v", a.Rows)
+	}
+	if again := w.ask(); !again.Kept || !holds(again, "a", own) {
+		t.Errorf("the current view is kept and answers the same: kept=%v", again.Kept)
+	}
+	if after := w.allTriples(); after >= before {
+		t.Errorf("triples %d -> %d: the old view's did not go", before, after)
+	}
+	// An explicit sweep of everything older than 0s still leaves the view of the configuration it runs in.
+	if _, err := w.d.Sweep(context.Background(), ownDirs(t, w), 0); err != nil {
+		t.Fatal(err)
+	}
+	if !w.viewPresent(cur) {
+		t.Error("`index sweep --older 0s` dropped the view of the configuration it ran in")
+	}
+}
+
+// A view another root read within evictAfter stays, and one with no note is marked first.
+func TestEvict_AViewReadRecentlyStaysAndOneWithoutANoteIsMarked(t *testing.T) {
+	w := newEvWorld(t, false)
+	old := w.slot()
+	w.ask()
+	v := oxigraph.ViewIRI(old)
+	w.update(fmt.Sprintf(`INSERT DATA { GRAPH <urn:kton:index> { <%[1]s> <urn:kton:readFor> <urn:kton:read:other> . <urn:kton:read:other> <urn:kton:root> "/other/checkout" ; <urn:kton:lastRead> "%[2]s" } }`,
+		v, w.t0.Add(5*24*time.Hour).UTC().Format("2006-01-02T15:04Z")))
+	w.withSource(false)
+	w.sweepAt(w.t0.Add(8 * 24 * time.Hour))
+	if !w.viewPresent(old) {
+		t.Fatal("a view another root read 3 days ago was dropped")
+	}
+
+	// Without any note (a view from before notes were kept): marked, kept, dropped a week later.
+	w.update(fmt.Sprintf(`DELETE { GRAPH <urn:kton:index> { ?n ?p ?o } } WHERE { GRAPH <urn:kton:index> { <%[1]s> <urn:kton:readFor> ?n . ?n ?p ?o } } ; DELETE WHERE { GRAPH <urn:kton:index> { <%[1]s> <urn:kton:readFor> ?n } }`, v))
+	w.sweepAt(w.t0.Add(20 * 24 * time.Hour))
+	if !w.viewPresent(old) {
+		t.Fatal("a view with no note was dropped on first sight")
+	}
+	if rows, _ := w.d.IndexRows(context.Background(), `SELECT ?t WHERE { GRAPH <urn:kton:index> { <`+v+`> <urn:kton:unreadSince> ?t } }`); len(rows) != 1 {
+		t.Fatalf("no unreadSince on the view: %v", rows)
+	}
+	w.sweepAt(w.t0.Add(26 * 24 * time.Hour))
+	if !w.viewPresent(old) {
+		t.Fatal("dropped after 6 days of the mark")
+	}
+	w.sweepAt(w.t0.Add(28 * 24 * time.Hour))
+	if w.viewPresent(old) {
+		t.Error("not dropped a week after the mark")
+	}
+}

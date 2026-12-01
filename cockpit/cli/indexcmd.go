@@ -347,6 +347,10 @@ func runIndexSweep(ctx context.Context, args []string) error {
 		}
 		fmt.Printf("evicted %s: %d record(s), %d attribution(s)\n", graphicOnly(where), e.Records, e.Attributions)
 	}
-	fmt.Printf("%d registr(ies) evicted; %d without a read note marked unread (evicted once unread for %s)\n", len(rep.Evicted), rep.Noted, older)
+	for _, v := range rep.Views {
+		fmt.Printf("dropped view %s: %d graph(s)\n", graphicOnly(v.Slot), v.Graphs)
+	}
+	fmt.Printf("%d registr(ies) evicted, %d view(s) dropped; %d without a read note marked unread (evicted once unread for %s)\n",
+		len(rep.Evicted), len(rep.Views), rep.Noted+rep.ViewsNoted, older)
 	return nil
 }

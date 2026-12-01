@@ -94,6 +94,12 @@ func (d *Daemon) noteRead(ctx context.Context, slot, root string, inputs []binar
 	if ins.Len() == 0 {
 		return nil
 	}
+	// The view's own note, for the sweep that forgets views nobody reads (evict.go): the same node
+	// shape, its subject the view.
+	vnode := readIRI(viewIRI(slot), root)
+	fmt.Fprintf(&del, "DELETE WHERE { GRAPH <%s> { <%s> <%slastRead> ?t } } ;\n", indexGraph, vnode, kNS)
+	fmt.Fprintf(&ins, "<%s> <%sreadFor> <%s> .\n<%s> <%sroot> %s .\n<%s> <%slastRead> %s .\n",
+		viewIRI(slot), kNS, vnode, vnode, kNS, nqLit(root), vnode, kNS, nqLit(minute))
 	update := del.String() + fmt.Sprintf("INSERT DATA { GRAPH <%s> { %s } }", indexGraph, ins.String())
 	if _, err := d.post(ctx, "/update", "", url.Values{"update": {update}}); err != nil {
 		return err
