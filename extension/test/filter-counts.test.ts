@@ -83,3 +83,19 @@ test("filter: the evidence 'for' line wraps anywhere", () => {
   const css = readFileSync(join(process.cwd(), "media", "workbench", "design", "workbench.css"), "utf8");
   assert.match(css, /\[data-evidence-for\][^{]*\{[^}]*overflow-wrap: anywhere/);
 });
+
+test("filter: follow-ups: the pager position stays on one line, key and value stack when narrow, an empty Lanes view says why, a diagram waits in a skeleton", async () => {
+  const css = readFileSync(join(process.cwd(), "media", "workbench", "design", "workbench.css"), "utf8");
+  assert.match(css, /\.pager \.pos \{[^}]*white-space: nowrap/);
+  assert.match(css, /@container view \(max-width: 559px\) \{\s+dl\.kv, dl\.kton-card:not\(\.kton-tiles\) \{ grid-template-columns: minmax\(0, 1fr\)/);
+  assert.match(css, /\.tbl-wrap\.narrow dl\.det-dl \{ grid-template-columns: minmax\(0, 1fr\)/);
+  const pkg = JSON.parse(readFileSync(join(process.cwd(), "package.json"), "utf8"));
+  const w = pkg.contributes.viewsWelcome.find((x: Any) => x.view === "ktonWorkbench.lanes");
+  assert.match(w.contents, /^No lanes/);
+  assert.ok(pkg.contributes.views.ktonWorkbench.some((v: Any) => v.id === w.view), "the welcome names a view this shell has");
+  const m = await media("viewers/mermaid/mermaid.js");
+  const el: Any = { innerHTML: "", dataset: {}, classList: { add() {}, remove() {} } };
+  m.mount(el, { use: { options: { source: "graph TD; a-->b" } }, kit: { esc, mermaid: () => new Promise(() => {}) } });
+  assert.match(el.innerHTML, /class="wb-skel lines"[^>]*aria-busy="true"/);
+  assert.doesNotMatch(el.innerHTML, /drawing…/);
+});

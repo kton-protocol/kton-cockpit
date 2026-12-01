@@ -63,6 +63,12 @@
         }
       ]
     },
+    "viewsWelcome": [
+      {
+        "view": "ktonWorkbench.lanes",
+        "contents": "No lanes to show yet. Lanes appear here when the registry lists the workstreams you work in."
+      }
+    ],
     "commands": [
       {
         "command": "ktonWorkbench.refresh",
