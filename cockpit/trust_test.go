@@ -134,3 +134,22 @@ func TestTrust_RemoveDropsTheTierAndKeepsTheFolder(t *testing.T) {
 		t.Error("the tier's folder was touched")
 	}
 }
+
+// A tier name the configuration would refuse is refused before any key is written: the folder
+// .kton/keys/<tier>/ is made before the configuration names the tier (kton-review on #297).
+func TestTrust_AnInvalidTierNameWritesNothing(t *testing.T) {
+	r := testrepo.New(t)
+	r.Use(t)
+	c := New(Start{})
+	outside := filepath.Join(r.Root, "x")
+	for _, tier := range []string{"../../x", "../x", "a/b", ".hidden", "a b"} {
+		_, err := c.TrustAdd(context.Background(), TrustAddRequest{Tier: tier, Source: trustPeer(t, "p"), Yes: true})
+		wantScopeRefusal(t, err, "trust.name")
+	}
+	if _, err := os.Stat(outside); !os.IsNotExist(err) {
+		t.Fatalf("a refused tier name wrote %s", outside)
+	}
+	if _, err := os.Stat(filepath.Join(r.Root, ".kton", "x")); !os.IsNotExist(err) {
+		t.Fatal("a refused tier name wrote under .kton")
+	}
+}

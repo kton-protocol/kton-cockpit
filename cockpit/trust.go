@@ -136,6 +136,11 @@ func (c *Cockpit) TrustAdd(ctx context.Context, req TrustAddRequest) (*TrustAddR
 	if tier == "self" {
 		return nil, refuse("trust.self", "SPEC §5.2", "tier self is this repository's own keys (keygen puts them there); name the peer's tier for what it is")
 	}
+	// The keys are written before the configuration names the tier, so the configuration's rule for a
+	// tier name applies first: a name with a separator or a dot-dot would write outside .kton/keys.
+	if !config.IsTierName(tier) {
+		return nil, refuse("trust.name", "SPEC §5.2", "%q is not a tier name (letters, digits, '_', '-'); a tier is the folder .kton/keys/<tier>/", tier)
+	}
 	cfg, err := config.Load(ctx, c.dir())
 	if err != nil {
 		return nil, err
