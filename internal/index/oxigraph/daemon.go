@@ -71,7 +71,11 @@ var walThreshold int64 = 256 << 20
 var optimizeRuns atomic.Int64
 
 // optimizeWait is the longest an optimize of a stopped store may take before the start goes on without it.
-const optimizeWait = 10 * time.Minute
+var optimizeWait = 10 * time.Minute
+
+// optimizeCommand is what the one-off container runs on the stopped store; a test swaps in one that
+// outlives optimizeWait, to see the container removed after a timeout.
+var optimizeCommand = []string{"optimize", "--location", "/data"}
 
 // MemoryFile is the floor every start of the daemon in an index directory takes: one line, a limit in
 // the engine's notation (4g, 512m). A repository's index.memory above it still raises it.
@@ -383,12 +387,12 @@ func optimizeStore(ctx context.Context, engine, image, store, name, memory strin
 	defer cancel()
 	// The same memory as the daemon: a replay of several GB, unbounded, would take it from every lane
 	// on a shared host (cockpit-runtime F1 on #282).
-	out, err := exec.CommandContext(ctx, engine, "run", "--rm", "--name", name,
-		"--memory", memory,
+	args := []string{"run", "--rm", "--name", name,
+		"--memory", memory, "--network", "none",
 		"--user", fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid()),
 		"--cap-drop=ALL", "--security-opt=no-new-privileges",
-		"--volume", store+":/data",
-		image, "optimize", "--location", "/data").CombinedOutput()
+		"--volume", store + ":/data", image}
+	out, err := exec.CommandContext(ctx, engine, append(args, optimizeCommand...)...).CombinedOutput()
 	if err != nil {
 		remove()
 		fmt.Fprintf(os.Stderr, "cockpit: flushing the index store before start failed (%v: %s); starting it as it is\n",

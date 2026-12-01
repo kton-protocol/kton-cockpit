@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/kton-protocol/kton-cockpit/internal/index/oxigraph"
 	"github.com/kton-protocol/kton-cockpit/internal/testrepo"
@@ -116,5 +117,46 @@ func TestOxigraph_AStartFlushesALargeWriteAheadLog(t *testing.T) {
 	}
 	if got := oxigraph.OptimizeRuns() - before; got != 1 {
 		t.Fatalf("want no second optimize, ran %d in all", got)
+	}
+}
+
+// An optimize cut off by its timeout leaves no container behind holding the store, and the daemon starts
+// anyway, replaying the log as before (kton-review and cockpit-runtime F2 on #282).
+func TestOxigraph_AnOptimizeThatTimesOutLeavesNoContainer(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	t.Setenv("COCKPIT_INDEX_DIR", dir)
+	defer oxigraph.SetWALThreshold(1 << 10)()
+	r := testrepo.New(t)
+	cfg := indexed(t, r)
+	d, err := oxigraph.Ensure(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { oxigraph.Stop(context.Background(), cfg) })
+	f := author(t, r, cfg, "one")
+	if a := query(t, d, cfg, attributed); !holds(a, "a", f) {
+		t.Fatalf("want f read in: %+v", a)
+	}
+	if err := oxigraph.Stop(ctx, cfg); err != nil {
+		t.Fatal(err)
+	}
+	// A command that outlives the timeout: the image's own server, which never exits by itself. A
+	// timeout then kills only the engine's client, and the container goes on holding the store.
+	defer oxigraph.SetOptimizeCommand("serve", "--location", "/data", "--bind", "127.0.0.1:7878")()
+	defer oxigraph.SetOptimizeWait(3 * time.Second)()
+	if d, err = oxigraph.Ensure(ctx, cfg); err != nil {
+		t.Fatalf("the daemon must start even when its optimize times out: %v", err)
+	}
+	out, err := exec.Command(cfg.Raw.Execution.EngineOrDefault(), "ps", "-a", "--filter",
+		"name=^"+oxigraph.OptimizeContainer(dir)+"$", "--format", "{{.Names}}").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if left := strings.TrimSpace(string(out)); left != "" {
+		t.Fatalf("an optimize container is left behind holding the store: %s", left)
+	}
+	if a := query(t, d, cfg, attributed); !holds(a, "a", f) {
+		t.Fatalf("want f still there after a cut-off optimize: %+v", a)
 	}
 }
