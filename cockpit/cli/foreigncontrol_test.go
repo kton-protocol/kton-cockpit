@@ -15,6 +15,7 @@ import (
 	"github.com/gitmick/ktonpkg/scope"
 
 	"github.com/kton-protocol/kton-cockpit/cockpit"
+	"github.com/kton-protocol/kton-cockpit/cockpit/workflowmod"
 	"github.com/kton-protocol/kton-cockpit/internal/testrepo"
 )
 
@@ -91,14 +92,14 @@ func TestForeignControl_TheOwnerMustBeInstalledAsPinned(t *testing.T) {
 		return dir
 	}
 	install := func(dir string) error {
-		_, err := cockpit.New(cockpit.Start{}).Install(ctx, cockpit.InstallRequest{Path: dir, Allow: true})
+		_, err := workflowmod.Install(ctx, cockpit.New(cockpit.Start{}), workflowmod.InstallRequest{Path: dir, Allow: true})
 		return err
 	}
 
 	if err := install(view(head)); err == nil || !strings.Contains(err.Error(), `the package "runs" is not installed`) {
 		t.Fatalf("the view before its owner: want a refusal naming the owner, got %v", err)
 	}
-	if _, err := cockpit.New(cockpit.Start{}).Install(ctx, cockpit.InstallRequest{Path: owner}); err != nil {
+	if _, err := workflowmod.Install(ctx, cockpit.New(cockpit.Start{}), workflowmod.InstallRequest{Path: owner}); err != nil {
 		t.Fatalf("the owner, installed but not yet admitted: %v", err)
 	}
 	other := "sha256:" + strings.Repeat("e", 64)
@@ -188,7 +189,7 @@ func TestForeignControl_ARefusedOwnerRefusesItsViewsToo(t *testing.T) {
 	r.Use(t)
 	install := func(dir string) {
 		t.Helper()
-		if _, err := cockpit.New(cockpit.Start{}).Install(context.Background(), cockpit.InstallRequest{Path: dir, Allow: true}); err != nil {
+		if _, err := workflowmod.Install(context.Background(), cockpit.New(cockpit.Start{}), workflowmod.InstallRequest{Path: dir, Allow: true}); err != nil {
 			t.Fatalf("install %s: %v", dir, err)
 		}
 	}

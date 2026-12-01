@@ -1,4 +1,4 @@
-package cli
+package workflowmod
 
 import (
 	"context"
@@ -13,14 +13,13 @@ func runInstall(ctx context.Context, args []string) error {
 	if err != nil || len(a.Pos) != 1 {
 		return fmt.Errorf("usage: cockpit install <package-dir> [--allow] [--json]")
 	}
-	out, err := cockpit.New(cockpit.Start{}).Install(ctx, cockpit.InstallRequest{Path: a.Pos[0], Allow: a.Flags["--allow"]})
-	exitIfRefused(err)
+	out, err := Install(ctx, cockpit.New(cockpit.Start{}), InstallRequest{Path: a.Pos[0], Allow: a.Flags["--allow"]})
 	if err != nil {
 		return err
 	}
 	if a.Flags["--json"] {
 		return cliargs.EmitJSON(out)
 	}
-	fmt.Print(cockpit.FormatInstall(out))
+	fmt.Print(FormatInstall(out))
 	return nil
 }

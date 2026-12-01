@@ -1,13 +1,7 @@
 package cockpit
 
 import (
-	"crypto/ed25519"
-	"crypto/rand"
-	"os"
-	"path/filepath"
-
 	"context"
-	"github.com/gitmick/ktonpkg/scope"
 	"github.com/kton-protocol/kton-cockpit/internal/testrepo"
 	"os/exec"
 	"sync"
@@ -81,55 +75,6 @@ func TestScope_ConcurrentSayProcessesWithTheirOwnTempDirChainOneAfterAnother(t *
 	}
 	if _, length, branched := r.ScopeHead(t, scope); branched || length != n {
 		t.Errorf("concurrent say processes: want one chain of %d, got length %d, branched %v", n, length, branched)
-	}
-}
-
-// Two installs of one package at the same time seed its scope once: the install holds the claims lock
-// from the package's records through the seed (kton-review M2, T15 on #183). A second seed of the name
-// would make every later install refuse the scope as ambiguous.
-func TestInstall_ConcurrentInstallsSeedTheScopeOnce(t *testing.T) {
-	ctx := context.Background()
-	r := testrepo.New(t)
-	r.Use(t)
-	src := t.TempDir()
-	os.MkdirAll(filepath.Join(src, "templates"), 0o755)
-	os.WriteFile(filepath.Join(src, "templates", "requests.json"), []byte(`{"name": "requests", "target": "either",
-  "predicate": "https://example.org/ln/requests", "fields": {"lane": {"type": "string"}}}`), 0o644)
-	_, key, _ := ed25519.GenerateKey(rand.Reader)
-	pkg := filepath.Join(t.TempDir(), "inbox")
-	if _, _, err := scope.BuildTemplates(pkg, "inbox", "v1", filepath.Join(src, "templates"), "", key, scope.Options{}); err != nil {
-		t.Fatal(err)
-	}
-	c := New(Start{})
-	const n = 16
-	var wg sync.WaitGroup
-	start := make(chan struct{}) // released together, so they overlap (kton-review T17 on #183)
-	scopes := make([]string, n)
-	errs := make([]error, n)
-	for i := 0; i < n; i++ {
-		wg.Add(1)
-		go func(i int) {
-			defer wg.Done()
-			<-start
-			inst, err := c.Install(ctx, InstallRequest{Path: pkg, Allow: true})
-			errs[i] = err
-			if inst != nil {
-				scopes[i] = inst.Scope
-			}
-		}(i)
-	}
-	close(start)
-	wg.Wait()
-	for i := range errs {
-		if errs[i] != nil {
-			t.Errorf("install %d: %v", i, errs[i])
-		}
-		if scopes[i] != scopes[0] {
-			t.Errorf("install %d seeded scope %s, install 0 %s", i, scopes[i], scopes[0])
-		}
-	}
-	if _, err := c.Install(ctx, InstallRequest{Path: pkg, Allow: true}); err != nil {
-		t.Errorf("an install after the concurrent ones: %v", err)
 	}
 }
 

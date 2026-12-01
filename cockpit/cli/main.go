@@ -86,10 +86,8 @@ func Main() {
 		err = runSync(ctx, os.Args[2:])
 	case "config":
 		err = runConfig(ctx, os.Args[2:])
-	case "install":
-		err = runInstall(ctx, os.Args[2:])
-	case "workflow":
-		err = runModuleWord(ctx, "packages", "workflow", os.Args[2:])
+	case "install", "workflow":
+		err = runModuleWord(ctx, "packages", os.Args[1], os.Args[2:])
 	case "shim":
 		err = runShim(ctx, os.Args[2:])
 	case "ui":

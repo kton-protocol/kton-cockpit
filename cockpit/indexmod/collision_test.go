@@ -13,6 +13,7 @@ import (
 	"github.com/gitmick/ktonpkg/scope"
 
 	"github.com/kton-protocol/kton-cockpit/cockpit"
+	"github.com/kton-protocol/kton-cockpit/cockpit/workflowmod"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
 	"github.com/kton-protocol/kton-cockpit/internal/testrepo"
 )
@@ -35,7 +36,7 @@ func buildQueryPackage(t *testing.T, c *cockpit.Cockpit, name, label string) {
 	if _, _, err := scope.BuildTemplates(dir, name, label, "", src, key, scope.Options{}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := c.Install(context.Background(), cockpit.InstallRequest{Path: dir, Allow: true}); err != nil {
+	if _, err := workflowmod.Install(context.Background(), c, workflowmod.InstallRequest{Path: dir, Allow: true}); err != nil {
 		t.Fatalf("install %s: %v", name, err)
 	}
 }

@@ -1,7 +1,9 @@
 package workflowmod
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path"
@@ -179,10 +181,26 @@ func (pkgs) Ray(ctx context.Context, cfg *config.Config, r binaries.Reader, in c
 			endpoints[e] = where[e]
 		}
 	}
-	return &cockpit.AskResult{Query: in.Query, Ref: strings.Join(refs, ", "), FilterApplied: filter.Describe(),
-		Included: ids, Proposal: p, ProposalFingerprint: proposalFingerprint(p), Executions: execs, Endpoints: endpoints,
+	out := &cockpit.AskResult{Query: in.Query, Ref: strings.Join(refs, ", "), FilterApplied: filter.Describe(),
+		Included: ids, Proposal: p, ProposalFingerprint: proposalFingerprint(p), Endpoints: endpoints,
 		Raw: fmt.Sprintf("%d run(s), %d step(s), %d file candidate(s), %d parameter candidate(s), %d conflict(s); proposal %s",
-			len(p.Runs), len(p.Steps), len(p.Files), len(p.Params), len(p.Conflicts), proposalFingerprint(p))}, nil
+			len(p.Runs), len(p.Steps), len(p.Files), len(p.Params), len(p.Conflicts), proposalFingerprint(p))}
+	if len(execs) > 0 {
+		out.Executions = execs
+	}
+	return out, nil
+}
+
+// choiceOf is the choice of a ray publish as ktonpkg reads it: decoded strictly, whether it came as a ktonpkg.Choice or as JSON.
+func choiceOf(v any) (ktonpkg.Choice, error) {
+	var ch ktonpkg.Choice
+	b, err := json.Marshal(v)
+	if err != nil {
+		return ch, err
+	}
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.DisallowUnknownFields()
+	return ch, dec.Decode(&ch)
 }
 
 // PublishRay writes the chosen potential as a package into the repository and records where it
@@ -210,6 +228,10 @@ func (pkgs) PublishRay(ctx context.Context, cfg *config.Config, in cockpit.Publi
 	if err := cockpit.UnlockKeys(r, cfg.NektonKey); err != nil {
 		return nil, err
 	}
+	choice, err := choiceOf(rp.Choice)
+	if err != nil {
+		return nil, cockpit.Refuse("argument", "", "ray.choice: %v", err)
+	}
 	execs, where, _, err := rayExecutions(ctx, cfg, r, rp.Refs, &cockpit.AskFilter{}, nil)
 	if err != nil {
 		return nil, err
@@ -225,7 +247,7 @@ func (pkgs) PublishRay(ctx context.Context, cfg *config.Config, in cockpit.Publi
 		}
 		return os.ReadFile(filepath.Join(cfg.RepoRoot, filepath.FromSlash(rel)))
 	}
-	b, err := ktonpkg.Extract(p, execs, rp.Choice, fetch, abs)
+	b, err := ktonpkg.Extract(p, execs, choice, fetch, abs)
 	if err != nil {
 		_ = os.RemoveAll(abs)
 		return nil, cockpit.Refuse("ray.choice", "SPEC §7.6", "%v", err)
@@ -238,9 +260,9 @@ func (pkgs) PublishRay(ctx context.Context, cfg *config.Config, in cockpit.Publi
 	if err != nil {
 		return nil, cockpit.Refuse("ray.extract", "", "%v", err)
 	}
-	derived := ktonpkg.DerivedFrom(p, rp.Choice.Reference)
+	derived := ktonpkg.DerivedFrom(p, choice.Reference)
 
-	rev, err := cockpit.Persist(ctx, cfg, []string{rp.Dir}, "ray: "+rp.Choice.Name)
+	rev, err := cockpit.Persist(ctx, cfg, []string{rp.Dir}, "ray: "+choice.Name)
 	if err != nil {
 		// Nothing is committed or signed yet: the package folder goes, so the same extract can be
 		// tried again rather than meeting ray.exists (kton-review R1 on #158).
@@ -252,7 +274,7 @@ func (pkgs) PublishRay(ctx context.Context, cfg *config.Config, in cockpit.Publi
 	claimID, err := r.Annotate(ctx, rayID, rayTemplate, map[string]string{
 		"bundle":    bundleID,
 		"sources":   strings.Join(derived, " "),
-		"reference": rp.Choice.Reference,
+		"reference": choice.Reference,
 		"dir":       rp.Dir,
 	}, cfg.NektonKey, nil)
 	if err != nil {
