@@ -34,6 +34,16 @@
 
 ### Changed
 
+- Go API: `keygen` and `trust` are Go first. `cockpit.Keygen` (needs no repository; takes the passphrase
+  source as a function, so no terminal is needed) writes a private key through the kernel's
+  `core.WriteKeyFile`, which refuses to overwrite one and reports a filesystem that does not enforce the mode;
+  `TrustAdd`, `TrustList` and `TrustRemove` are methods on `*Cockpit` (serve's `trust/list` calls the same
+  code). `KeysDir`, `Identities` and `BindIdentity` moved from the command line to package `cockpit`. The
+  command line only parses, calls and prints, and a test keeps logic out of `cockpit/cli/keygen.go` and
+  `trust.go`. Rule declines now carry codes and exit 2 where they exited 1: `keygen.name` (a name that is a path),
+  `keygen.ring`, `keygen.pubkey`, `trust.self`, `trust.unknown`. Fixed on the way: `keygen --encrypt` with no
+  repository found dereferenced a nil configuration. Step 4 asks kton for an exported key-generation function.
+  See [PRINCIPLES.md](PRINCIPLES.md), principle 3.
 - Go API: `scope seed`, `scope seal` and `scope read` are methods on `*Cockpit` (`ScopeSeed`, `ScopeSeal`,
   `ScopeRead`, with request and result structs); the command line only parses, calls and prints, and a seal's
   warnings are returned in `ScopeSealResult.Warnings` rather than printed. Their refusals now carry codes

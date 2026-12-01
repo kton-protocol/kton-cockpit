@@ -364,7 +364,7 @@ func serveMethods(sess *serveSession) map[string]frontrpc.Handler {
 		return federationListing(ctx, cfg), nil
 	})
 	m["trust/list"] = method(sess, func(_ context.Context, _ *ServeInit, cfg *config.Config, _ none) ([]Tier, error) {
-		return trustTiers(cfg), nil
+		return cockpit.TrustTiersOf(cfg), nil
 	})
 	m["config/get"] = method(sess, func(_ context.Context, _ *ServeInit, cfg *config.Config, _ none) (ConfigShown, error) {
 		return configShown(cfg)

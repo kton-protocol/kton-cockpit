@@ -12,7 +12,7 @@ import (
 // files have been moved onto the Go API, so they must not grow the logic back: no kernel runner, no
 // source kinds, no key generation, no file writing, no editing of the configuration. The list grows
 // as the other commands move.
-var thinFiles = []string{"scope.go"}
+var thinFiles = []string{"scope.go", "keygen.go", "trust.go"}
 
 var thinForbiddenImports = []string{
 	"github.com/kton-protocol/kton-cockpit/internal/binaries",

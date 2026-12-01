@@ -199,19 +199,30 @@ which the cockpit MUST NOT read or write.
 - **Private keys are never in a repository.** The identity (`.kton/local/identity.json`) names keys
   outside it (by default `~/.kton-keys`). A cockpit MUST refuse an identity that names a key inside
   the repository, and `keygen` MUST refuse to write one there. A checkout without an identity can
-  still ask; the verbs that sign say what is missing.
+  still ask; the verbs that sign say what is missing. `keygen` is a Go API first — `cockpit.Keygen`, which
+  needs no repository and writes a private key through the kernel's `core.WriteKeyFile` (it refuses to
+  overwrite one) — with the command line on top: it parses, calls and prints (PRINCIPLES.md, principle 3).
+  Its refusals carry codes (`keygen.name`, `keygen.ring`, `keygen.pubkey`).
 - **A tier is its folder.** `trust.tiers` names the tiers; a tier's keys are the `*.pub` files in
   `.kton/keys/<tier>/` and nothing else, never a package's `keys/`. A private key in a tier folder, by
   its extension or by its contents, MUST be refused, since the folders are shared and served. The folder
   is read by listing it: the repository's path is never a pattern, so a checkout at `…/repo*` does not
   read `…/repoEVIL`'s keys, and one whose path holds `\` or `[` does not lose its own. The same holds
   wherever the cockpit lists files by name (key rings, package keys, run journals, query leftovers).
+- **`trust add`, `trust list` and `trust remove` are a Go API first** — `cockpit.TrustAdd`, `TrustList` and
+  `TrustRemove` on `*Cockpit` — with the command line on top: it parses, calls and prints (PRINCIPLES.md,
+  principle 3). Tier `self` is refused for both add and remove (`trust.self`), removing a tier that is not
+  configured is `trust.unknown`; `TrustAdd` without `Yes` writes nothing.
 - **Publish never writes `.kton/`**, and a container run sees it masked (§10.2).
 
 > **Checked by:** `TestLayout_TheReservedNamesCoverTheLayout`, `TestPersist_NeverTakesKtonLocal`,
 > `TestSync_RefusesWhileKtonLocalIsTracked`, `TestIdentity_AKeyInsideTheRepositoryIsRefused`,
-> `TestKeygen_RefusesAKeyFolderInsideTheRepository`, `TestConfig_RefusesSettingsThatWouldDiscloseOrOverwrite`,
+> `TestKeygen_RefusesAKeyFolderInsideTheRepository`,
+> `TestKeygen_RefusesARingInsideTheRepository`, `TestKeygen_RefusesToOverwriteAnExistingKey`,
+> `TestKeygen_EncryptedIsReadBySSHKeygen`, `TestConfig_RefusesSettingsThatWouldDiscloseOrOverwrite`,
 > `TestFixture_CommitsThePublicKeysAndNeverThePrivateOnes`, `TestTrustAdd_TakesThePeersOwnKeysOnly`,
+> `TestTrust_AddPreviewsThenWritesThenLists`, `TestTrust_Refusals`, `TestTrust_RemoveDropsTheTierAndKeepsTheFolder`,
+> `TestCLI_ThinFilesDoNotHoldLogic`,
 > `TestValidatePublishPath_RejectsTheKtonFolder`, `TestContainer_TheTrustBaseIsNotInTheRoom` (`-tags docker`),
 > `TestConfig_ATiersKeysAreItsFolderNotAPattern`, `TestDirfiles_NamedListsOneDirectoryByPrefixAndSuffix`.
 
