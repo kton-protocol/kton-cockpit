@@ -24,17 +24,26 @@ func RemoveOrphans() {
 		return
 	}
 	for _, name := range strings.Fields(string(out)) {
-		src, err := exec.Command("docker", "inspect", "--format", "{{range .Mounts}}{{.Source}}{{end}}", name).Output()
+		src, err := exec.Command("docker", "inspect", "--format", `{{range .Mounts}}{{.Source}}{{"\n"}}{{end}}`, name).Output()
 		if err != nil {
 			continue
 		}
-		// Only a store that is certainly gone makes a daemon an orphan: a directory this user cannot
-		// stat (another user's live test on a shared machine) or a daemon without a mount stays.
-		dir := strings.TrimSpace(string(src))
-		if dir == "" {
+		// Only a daemon all of whose mounts are certainly gone is an orphan: a directory this user cannot
+		// stat (another user's live test on a shared machine) or a daemon without a mount stays. The
+		// mounts are read one per line: run together, the store's and the token's paths named a path that
+		// never exists, and a live daemon of another test binary running in parallel was removed under its
+		// readers (EOF, connection reset).
+		sources := strings.Fields(string(src))
+		if len(sources) == 0 {
 			continue
 		}
-		if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		gone := true
+		for _, dir := range sources {
+			if _, err := os.Stat(dir); !os.IsNotExist(err) {
+				gone = false
+			}
+		}
+		if !gone {
 			continue
 		}
 		_ = exec.Command("docker", "rm", "-f", name).Run()
