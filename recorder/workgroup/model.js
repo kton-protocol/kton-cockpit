@@ -195,4 +195,17 @@ function termKey(s, lane) {
   return l && l.host ? `${s.name}/${lane}` : s.name;
 }
 
-module.exports = { termKey, wrap, freshDecisions, sessionOf, decideArgs, machineWarning, machineLine, lanesOn, parseKwList, laneIndex, openByLane, sender, fresh, SSE, surfaceSessions, surfaceOfFolder, openFor, doorbell };
+// loopbackUrl says whether a URL names this machine's loopback (localhost, 127.0.0.0/8, ::1): the only place the
+// watch sends its bearer token to (kton-review on #288).
+function loopbackUrl(u) {
+  let h;
+  try { h = new URL(u).hostname.replace(/^\[|\]$/g, '').toLowerCase(); } catch (e) { return false; }
+  return h === 'localhost' || h === '::1' || /^127(\.\d{1,3}){3}$/.test(h);
+}
+
+// watchHeaders are the headers of the watch request: the bearer token only for a loopback URL.
+function watchHeaders(url, token) {
+  return { Accept: 'text/event-stream', ...(token && loopbackUrl(url) ? { Authorization: `Bearer ${token}` } : {}) };
+}
+
+module.exports = { watchHeaders, loopbackUrl, termKey, wrap, freshDecisions, sessionOf, decideArgs, machineWarning, machineLine, lanesOn, parseKwList, laneIndex, openByLane, sender, fresh, SSE, surfaceSessions, surfaceOfFolder, openFor, doorbell };
