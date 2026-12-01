@@ -1,0 +1,340 @@
+//go:build docker
+
+package oxigraph_test
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/kton-protocol/kton-cockpit/cockpit/source"
+	"github.com/kton-protocol/kton-cockpit/internal/binaries"
+	"github.com/kton-protocol/kton-cockpit/internal/config"
+	"github.com/kton-protocol/kton-cockpit/internal/index/oxigraph"
+	"github.com/kton-protocol/kton-cockpit/internal/testrepo"
+)
+
+// evWorld is repository A with repository B as a federation source, one index, and a clock the tests move.
+type evWorld struct {
+	t     *testing.T
+	a, b  *testrepo.Repo
+	ac    *config.Config
+	spec  source.Spec
+	d     *oxigraph.Daemon
+	at    time.Time
+	bregs []string // B's registries in the index
+	bid   string   // B's own record, held by no other registry
+	t0    time.Time
+}
+
+func newEvWorld(t *testing.T, shareA bool) *evWorld {
+	t.Helper()
+	ctx := context.Background()
+	t.Setenv("COCKPIT_INDEX_DIR", t.TempDir())
+	w := &evWorld{t: t, a: testrepo.New(t), b: testrepo.New(t)}
+	w.ac = indexed(t, w.a)
+	bc := indexed(t, w.b)
+	w.bid = author(t, w.b, bc, "bonly")
+	if shareA { // B also holds A's record: the same fotons, so the same record graphs
+		author(t, w.a, w.ac, "shared")
+		src := filepath.Join(w.a.Root, config.Dir, "plankton")
+		if out, err := exec.Command("cp", "-r", src+"/.", filepath.Join(w.b.Root, config.Dir, "plankton")).CombinedOutput(); err != nil {
+			t.Fatalf("%v: %s", err, out)
+		}
+	}
+	sb, _ := json.Marshal(map[string]string{"name": "b", "kind": "dir", "path": w.b.Root})
+	if err := json.Unmarshal(sb, &w.spec); err != nil {
+		t.Fatal(err)
+	}
+	w.withSource(true)
+	var err error
+	if w.d, err = oxigraph.Ensure(ctx, w.ac); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { oxigraph.Stop(context.Background(), w.ac) })
+	w.t0 = time.Now().Truncate(time.Minute)
+	w.at = w.t0
+	t.Cleanup(oxigraph.SetReadClock(func() time.Time { return w.at }))
+	t.Cleanup(oxigraph.SetSweepEvery(0))
+	in, err := binaries.Inputs(ctx, w.ac)
+	if err != nil || len(in) != 2 {
+		t.Fatalf("inputs: %v %v", in, err)
+	}
+	w.bregs = []string{oxigraph.RegIRI(in[1].PlanktonDir), oxigraph.RegIRI(in[1].NektonDir)}
+	return w
+}
+
+func (w *evWorld) withSource(on bool) {
+	w.ac.Raw.Federation.Sources = nil
+	if on {
+		w.ac.Raw.Federation.Sources = append(w.ac.Raw.Federation.Sources, w.spec)
+	}
+}
+
+func (w *evWorld) ask() *oxigraph.Answer { w.t.Helper(); return query(w.t, w.d, w.ac, activities) }
+
+func (w *evWorld) triples(subject string) int64 {
+	w.t.Helper()
+	n, err := w.d.Count(context.Background(), `SELECT (COUNT(*) AS ?n) WHERE { GRAPH <urn:kton:index> { <`+subject+`> ?p ?o } }`)
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	return n
+}
+
+func (w *evWorld) graphTriples(g string) int64 {
+	w.t.Helper()
+	n, err := w.d.Count(context.Background(), `SELECT (COUNT(*) AS ?n) WHERE { GRAPH <`+g+`> { ?s ?p ?o } }`)
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	return n
+}
+
+func (w *evWorld) update(u string) {
+	w.t.Helper()
+	resp, err := http.PostForm(w.d.URL+"/update", url.Values{"update": {u}})
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode >= 300 {
+		w.t.Fatalf("update: %s", resp.Status)
+	}
+}
+
+func recordGraph(id string) string { return "https://kton.dev/o/" + strings.TrimPrefix(id, "sha256:") }
+
+func (w *evWorld) bHeld() int64 {
+	var n int64
+	for _, r := range w.bregs {
+		n += w.triples(r)
+	}
+	return n
+}
+
+// A source removed from the configuration and not read for longer than evictAfter is forgotten at the
+// next build: its records leave the store, its triples leave the index. Observations and loaded graphs stay.
+func TestEvict_ARegistryNoViewReadsAnyMoreLeavesTheStore(t *testing.T) {
+	w := newEvWorld(t, false)
+	w.ac.Raw.Index.Derived.Enabled = true
+	ctx := context.Background()
+	if a := w.ask(); !holds(a, "a", w.bid) {
+		t.Fatalf("B's record is read in: %+v", a.Rows)
+	}
+	w.update(`INSERT DATA { GRAPH <urn:kton:observed:x> { <urn:x:s> <urn:x:p> "seen" } }`)
+	w.ask()
+	if _, err := w.d.LoadGraph(ctx, w.ac, strings.TrimPrefix("0a0b"+strings.Repeat("c", 60), "sha256:"), []byte("<https://x.org/s> <https://x.org/p> \"1\" .\n"), "application/n-triples", "rdf/x.nt", oxigraph.Description{}); err != nil {
+		t.Fatal(err)
+	}
+	loaded := "https://kton.dev/o/0a0b" + strings.Repeat("c", 60)
+	recsBefore := records(t, w.d)
+	if w.bHeld() == 0 || w.graphTriples(recordGraph(w.bid)) == 0 {
+		t.Fatal("B is in the index")
+	}
+
+	w.withSource(false)
+	w.at = w.t0.Add(8 * 24 * time.Hour)
+	if a := w.ask(); holds(a, "a", w.bid) {
+		t.Fatalf("B left the configuration: its record is not in the answer")
+	}
+	if n := w.bHeld(); n != 0 {
+		t.Errorf("B's registries still have %d triples in the index", n)
+	}
+	if n := w.graphTriples(recordGraph(w.bid)); n != 0 {
+		t.Errorf("B's record graph is still in the store (%d triples)", n)
+	}
+	if got := records(t, w.d); got != recsBefore-1 {
+		t.Errorf("record graphs: %d, want %d (B's one gone)", got, recsBefore-1)
+	}
+	if w.graphTriples("urn:kton:observed:x") != 1 {
+		t.Error("an observation was touched")
+	}
+	if w.graphTriples(loaded) != 1 {
+		t.Error("a loaded graph was touched")
+	}
+	regs, _ := w.d.RegistryList(ctx)
+	for _, r := range regs {
+		for _, b := range w.bregs {
+			if r.ID == b {
+				t.Errorf("RegistryList still lists %+v", r)
+			}
+		}
+	}
+}
+
+// A record graph the evicted registry shares with a registry still read stays, and still answers.
+func TestEvict_ASharedRecordStays(t *testing.T) {
+	w := newEvWorld(t, true)
+	w.ask()
+	shared := `SELECT ?g (COUNT(?r) AS ?n) WHERE { GRAPH <urn:kton:index> { ?r <urn:kton:holds> ?g } } GROUP BY ?g HAVING (COUNT(?r) > 1)`
+	rows, err := w.d.IndexRows(context.Background(), shared)
+	if err != nil || len(rows) == 0 {
+		t.Fatalf("a record graph two registries hold: %v %v", rows, err)
+	}
+	var common []string
+	for _, r := range rows {
+		common = append(common, r["g"])
+	}
+	w.withSource(false)
+	w.at = w.t0.Add(8 * 24 * time.Hour)
+	w.ask()
+	if w.bHeld() != 0 {
+		t.Fatal("B was not evicted")
+	}
+	for _, g := range common {
+		if w.graphTriples(g) == 0 {
+			t.Errorf("shared record graph %s was dropped", g)
+		}
+	}
+	if w.graphTriples(recordGraph(w.bid)) != 0 {
+		t.Error("B's own record stays")
+	}
+	if a := w.ask(); len(a.Rows) == 0 {
+		t.Errorf("A's records answer: %+v", a.Rows)
+	}
+}
+
+// A registry another checkout read within evictAfter stays.
+func TestEvict_ARegistryAnotherRootReadRecentlyStays(t *testing.T) {
+	w := newEvWorld(t, false)
+	w.ask()
+	other := testrepo.New(t)
+	oc := indexed(t, other)
+	oc.Raw.Federation.Sources = append(oc.Raw.Federation.Sources, w.spec)
+	w.at = w.t0.Add(5 * 24 * time.Hour)
+	query(t, w.d, oc, activities)
+	w.withSource(false)
+	w.at = w.t0.Add(8 * 24 * time.Hour) // 8 days since A's read, 3 since the other root's
+	w.ask()
+	if w.bHeld() == 0 || w.graphTriples(recordGraph(w.bid)) == 0 {
+		t.Error("a registry the other root read 3 days ago was evicted")
+	}
+}
+
+// An evicted registry read again (its source added back) is read in full and the answer is right.
+func TestEvict_AnEvictedRegistryIsReadAgainInFull(t *testing.T) {
+	w := newEvWorld(t, false)
+	w.ask()
+	w.ask()
+	if a := w.ask(); !a.Kept {
+		t.Fatal("setup: a warm query")
+	}
+	// A third view that lists B stays marked until B goes: another root with B as its source.
+	w.withSource(false)
+	w.at = w.t0.Add(8 * 24 * time.Hour)
+	w.ask()
+	if w.bHeld() != 0 {
+		t.Fatal("B was not evicted")
+	}
+	w.withSource(true)
+	w.at = w.t0.Add(8*24*time.Hour + time.Minute)
+	full, _ := oxigraph.Builds()
+	a := w.ask()
+	if a.Kept || !holds(a, "a", w.bid) {
+		t.Errorf("the view that listed B is built again, with B's record: kept=%v rows=%d", a.Kept, len(a.Rows))
+	}
+	if f2, _ := oxigraph.Builds(); f2 == full {
+		t.Error("the view that listed an evicted registry was patched or kept, not built whole")
+	}
+	if w.bHeld() == 0 || w.graphTriples(recordGraph(w.bid)) == 0 {
+		t.Error("B was not read in again")
+	}
+}
+
+// Warm queries never sweep.
+func TestEvict_AWarmQueryDoesNotSweep(t *testing.T) {
+	w := newEvWorld(t, false)
+	w.ask()
+	w.ask()
+	w.ask()
+	before, _ := oxigraph.Sweeps()
+	for i := 0; i < 3; i++ {
+		if a := w.ask(); !a.Kept {
+			t.Fatal("setup: not warm")
+		}
+	}
+	if after, _ := oxigraph.Sweeps(); after != before {
+		t.Errorf("warm queries asked for a sweep %d time(s)", after-before)
+	}
+}
+
+// A registry with no read note (read before the notes were kept) is marked unread, kept, and evicted once
+// the mark is older than evictAfter and nothing read it meanwhile.
+func TestEvict_ARegistryWithoutANoteIsMarkedFirst(t *testing.T) {
+	forget := func(w *evWorld) {
+		for _, r := range w.bregs {
+			w.update(fmt.Sprintf(`DELETE { GRAPH <urn:kton:index> { ?n ?p ?o } } WHERE { GRAPH <urn:kton:index> { <%s> <urn:kton:readFor> ?n . ?n ?p ?o } } ; DELETE WHERE { GRAPH <urn:kton:index> { <%s> <urn:kton:readFor> ?n } }`, r, r))
+		}
+	}
+	t.Run("evicted a week after the mark", func(t *testing.T) {
+		w := newEvWorld(t, false)
+		w.ask()
+		forget(w)
+		w.withSource(false)
+		w.at = w.t0.Add(10 * 24 * time.Hour) // far later than any note would say, and none exists
+		w.ask()
+		if w.bHeld() == 0 || w.graphTriples(recordGraph(w.bid)) == 0 {
+			t.Fatal("a registry with no note was evicted on first sight")
+		}
+		if n, _ := w.d.IndexRows(context.Background(), `SELECT ?t WHERE { GRAPH <urn:kton:index> { <`+w.bregs[0]+`> <urn:kton:unreadSince> ?t } }`); len(n) != 1 {
+			t.Fatalf("no unreadSince written: %v", n)
+		}
+		w.at = w.t0.Add(10*24*time.Hour + 6*24*time.Hour)
+		if _, err := w.d.Sweep(context.Background(), ownDirs(t, w), 7*24*time.Hour); err != nil {
+			t.Fatal(err)
+		}
+		if w.bHeld() == 0 {
+			t.Fatal("evicted after 6 days of the mark")
+		}
+		w.at = w.t0.Add(10*24*time.Hour + 8*24*time.Hour)
+		if _, err := w.d.Sweep(context.Background(), ownDirs(t, w), 7*24*time.Hour); err != nil {
+			t.Fatal(err)
+		}
+		if w.bHeld() != 0 || w.graphTriples(recordGraph(w.bid)) != 0 {
+			t.Error("not evicted a week after the mark")
+		}
+	})
+	t.Run("read in between stays", func(t *testing.T) {
+		w := newEvWorld(t, false)
+		w.ask()
+		forget(w)
+		w.withSource(false)
+		w.at = w.t0.Add(10 * 24 * time.Hour)
+		w.ask() // mark
+		w.withSource(true)
+		w.at = w.t0.Add(12 * 24 * time.Hour)
+		w.ask() // read again: a note appears
+		w.withSource(false)
+		w.at = w.t0.Add(18 * 24 * time.Hour) // 8 days after the mark, 6 after the read
+		if _, err := w.d.Sweep(context.Background(), ownDirs(t, w), 7*24*time.Hour); err != nil {
+			t.Fatal(err)
+		}
+		if w.bHeld() == 0 || w.graphTriples(recordGraph(w.bid)) == 0 {
+			t.Error("a registry read since its mark was evicted")
+		}
+	})
+}
+
+func ownDirs(t *testing.T, w *evWorld) []string {
+	t.Helper()
+	in, err := binaries.Inputs(context.Background(), w.ac)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	for _, i := range in {
+		out = append(out, i.PlanktonDir, i.NektonDir)
+	}
+	return out
+}
+
+var _ = os.Getpid

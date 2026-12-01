@@ -63,6 +63,8 @@ type Answer struct {
 	Rows       []map[string]string
 	Registries int  // registries the query read
 	Kept       bool // every one of them was current; nothing was read into the store for this query
+	// Swept is what the sweep that ended this query's build did (evict.go); nil when none ran.
+	Swept *SweepReport
 }
 
 // Query answers a SPARQL SELECT over the union of cfg, under keys, reading into the store first
@@ -80,7 +82,7 @@ func Query(ctx context.Context, d *Daemon, cfg *config.Config, keys []ed25519.Pu
 	if err != nil {
 		return nil, err
 	}
-	return &Answer{Rows: rows, Registries: ds.registries, Kept: ds.kept}, nil
+	return &Answer{Rows: rows, Registries: ds.registries, Kept: ds.kept, Swept: ds.swept}, nil
 }
 
 // prepared is the dataset of one query: its graphs, and how the registries behind them were read.
@@ -95,6 +97,7 @@ type prepared struct {
 	slot       string       // the view: one per set of registries, trusted keys and templates
 	registries int
 	kept       bool
+	swept      *SweepReport
 }
 
 // prepare reads into the store whatever changed in the registries of cfg's union and chooses the
@@ -147,6 +150,7 @@ func (d *Daemon) prepare(ctx context.Context, cfg *config.Config, keys []ed25519
 		ds.kept = false
 		d.keepDataset(slot, key, ds)
 		_ = d.noteRead(ctx, slot, cfg.RepoRoot, inputs, readClock())
+		ds.swept = d.sweepAfterBuild(ctx, slot, regs)
 		return ds, nil
 	} else if err != nil {
 		lastFallback.Store(err.Error())
@@ -180,6 +184,7 @@ func (d *Daemon) prepare(ctx context.Context, cfg *config.Config, keys []ed25519
 		named: named, scopes: sortedKeys(graphs), graphs: describeGraphs(meta), slot: slot, registries: len(regs), kept: kept}
 	d.keepDataset(slot, key, ds)
 	_ = d.noteRead(ctx, slot, cfg.RepoRoot, inputs, readClock())
+	ds.swept = d.sweepAfterBuild(ctx, slot, regs)
 	return ds, nil
 }
 

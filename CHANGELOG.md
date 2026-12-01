@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### Added
+
+- **The oxigraph index forgets registries no view reads any more.** Removing a source from `federation.sources`
+  never removed its registry from the index (measured on ai1: two dry-run registries held 45,589 records, 43 %
+  of one user's index; the shared daemon held 38 unread registries), and `index rebuild` also drops loaded
+  graphs and observations. A build now sweeps, at most once an hour per index directory, registries that are
+  not in its inputs and that no repository read for 7 days (a registry with no read note is marked unread
+  first and evicted a week later). `cockpit index sweep [--older <duration>]` sweeps on demand and prints what
+  it evicted. Loaded graphs, `urn:kton:observed:*`, views and graphs another registry holds are never touched.
+  SPEC §12.4; [PRINCIPLES.md](PRINCIPLES.md), principle 6.
+
 ### Changed
 
 - **The index daemon's start flushes a large write-ahead log first.** The daemon is stopped with `rm -f` and
