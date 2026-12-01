@@ -37,7 +37,7 @@ const RESERVED_VARS = ["subject", "part", "row", "identity", "composition"];
 export const WIRABLE_INTENTS = ["open", "reveal", "navigate", "select", "focus"];
 export const NEVER_WIRABLE = ["sign", "record", "run", "post"];
 /** kton v0.4.0 content IRI of a hash: the one coercion (hash → iri). */
-export const contentIri = (hash) => `https://kton.dev/o/${String(hash).replace(/^sha256:/, "").toLowerCase()}`;
+export const contentIri = (hash) => `https://kton.dev/o/${String(hash).replace(/^sha256:/i, "").toLowerCase()}`;
 
 /** A type as a comparable key: "iri" | "literal" | "integer" | "hash" | "set<literal>"; null if not a type. */
 export function typeKey(t) {
@@ -582,7 +582,8 @@ export function bindSource(st, src, scope, cctx) {
       if (!s.scope) fail("unbound-var", `${src} is not known for this subject`);
       if (!/^(sha256:)?[0-9a-f]{64}$/i.test(s.scope)) fail("unbound-var", `${src}: ${s.scope} is not a scope id (sha256:<64 hex>)`);
       // an act field keeps the id itself (it goes into a signed claim): `id`, read by bindAct
-      return { type: "uri", value: contentIri(s.scope), id: /^sha256:/i.test(s.scope) ? s.scope : `sha256:${s.scope}` };
+      // kton ids are lower-case hex: the caller's case must not reach a signed claim
+      return { type: "uri", value: contentIri(s.scope), id: `sha256:${s.scope.replace(/^sha256:/i, "").toLowerCase()}` };
     case "subject.id":
     case "subject.claim":
     case "subject.class":

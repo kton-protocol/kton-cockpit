@@ -351,7 +351,8 @@ export function useFor(plan: Plan, cap: string, args: Readonly<Record<string, un
     u = (bindVars(plan, (vars ?? {}) as Record<string, unknown>) as Plan).uses.find((x) => x.key === args["use"]) as PlanUse;
     // ktonpkg v0.10.0 (Compose): only a query PARAM that is still waiting holds the ask (the mirror's ask is null then);
     // a var read by an option waits on its own, and a param that has a value never blocks
-    if (cap === "query@1" && u.query && u.ask === null) throw new Refused(`${u.key} waits for ${(u.waiting ?? []).join(", ")}`);
+    // fails closed: a plan without ask (an older mirror) whose use names waiting vars is held back too
+    if (cap === "query@1" && u.query && (u.ask === null || (u.ask === undefined && (u.waiting?.length ?? 0) > 0))) throw new Refused(`${u.key} waits for ${(u.waiting ?? []).join(", ")}`);
   }
   if (!u.requires.includes(cap) && !u.optional.includes(cap)) throw new Refused(`${u.block} does not declare ${cap}`);
   let params: Record<string, Term> = { ...(u.params ?? {}) };

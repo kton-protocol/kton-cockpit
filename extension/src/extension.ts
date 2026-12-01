@@ -351,11 +351,9 @@ class VsHost implements UiHost {
     const panel = p;
     return { post: (m) => void panel.webview.postMessage(m) };
   }
-  /** The open sign dialog after its Sign was pressed: it shows "Signing…" and then the outcome. */
-  private signing: vscode.WebviewPanel | undefined;
-  signDialog(title: string, detail: string, person: string, view?: Parameters<UiHost["signDialog"]>[3]): Promise<boolean> {
-    this.signing?.dispose();
-    this.signing = undefined;
+  /** The sign dialogs after their Sign was pressed, by dialog id: each shows "Signing…" and then its own outcome. */
+  private readonly signing = new Map<string, vscode.WebviewPanel>();
+  signDialog(dialogId: string, title: string, detail: string, person: string, view?: Parameters<UiHost["signDialog"]>[4]): Promise<boolean> {
     return new Promise((resolve) => {
       const panel = vscode.window.createWebviewPanel("ktonWorkbench.sign", title, vscode.ViewColumn.Active, { enableScripts: true, localResourceRoots: [] });
       let done = false;
@@ -365,7 +363,7 @@ class VsHost implements UiHost {
         done = true;
         if (o?.type === "sign" && o.confirmed === true) {
           // Signed only after this: the panel stays to show the outcome (S7.3).
-          this.signing = panel;
+          this.signing.set(dialogId, panel);
           resolve(true);
         } else {
           resolve(false);
@@ -373,7 +371,7 @@ class VsHost implements UiHost {
         }
       });
       panel.onDidDispose(() => {
-        if (this.signing === panel) this.signing = undefined;
+        if (this.signing.get(dialogId) === panel) this.signing.delete(dialogId);
         if (!done) {
           done = true;
           resolve(false);
@@ -382,8 +380,8 @@ class VsHost implements UiHost {
       panel.webview.html = signDialogPage(title, detail, person, randomBytes(16).toString("base64url"), view);
     });
   }
-  signOutcome(ok: boolean, text: string): void {
-    void this.signing?.webview.postMessage({ type: "outcome", ok, text });
+  signOutcome(dialogId: string, ok: boolean, text: string): void {
+    void this.signing.get(dialogId)?.webview.postMessage({ type: "outcome", ok, text });
   }
   closePanel(key: string): void {
     this.panels.get(key)?.dispose();

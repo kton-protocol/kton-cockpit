@@ -385,7 +385,8 @@ let SOURCES=[];
 // (not stored), so a reload - or the next slide - shows everything that was delivered again.
 const SRC_OFF=new Set();
 function regUrls(u){ const b=u.replace(/[^/]*$/,""); return {union:u, keys:b+"keys.json", names:b+"names.json", attested:b+"attested.json"}; }
-async function fetchSrc(reg){ const recs=JSON.parse(await (await fetch(reg.union)).text());
+async function fetchSrc(reg){ const r=await fetch(reg.union); if(!r.ok) throw new Error("HTTP "+r.status);
+  const recs=REG.recordsFromText(await r.text()).records;   // a union.json, or a scope's .nekton.jsonl handed in as a source of its own
   let keys={},names={},attested=[]; try{ keys=JSON.parse(await (await fetch(reg.keys)).text()); }catch{}
   try{ names=JSON.parse(await (await fetch(reg.names)).text()); }catch{}
   try{ attested=JSON.parse(await (await fetch(reg.attested)).text()); }catch{}  // absent -> nothing attested (safe)
@@ -747,7 +748,7 @@ function showStats(){ const t=G.summary.totals;
   const untrusted=G._untrusted||0, pkg=G._pkgSigned||0, failed=Math.max(0,(t.unverified||0)-untrusted-pkg);
   // the registries this picture is spliced from, each its own source (by hash, nothing merged beforehand)
   const srcs=Object.entries(SRCSTAT).filter(([,v])=>/records/.test(v));
-  const regName=u=>{ const m=String(u).match(/([^/]+)\/[^/]*$/); return m?m[1]:u; };
+  const regName=u=>{ if(/\/unscoped\.nekton\.jsonl$/.test(u)) return "unscoped"; const n=String(u).match(/([^/]+)\/objects\/(?:scope\/|sha256\/)?[^/]*\.(?:nekton\.jsonl|json)$/); if(n&&!/\/union\.json$/.test(u)) return n[1]; const m=String(u).match(/([^/]+)\/[^/]*$/); return m?m[1]:u; };
   $("#stats").innerHTML=(srcs.length>1?`<span title="${esc(srcs.map(([u,v])=>regName(u)+": "+v).join("\n"))}"><b>${srcs.length}</b> registries <span style="opacity:.75">(${esc(srcs.map(([u])=>regName(u)).join(" + "))})</span>, spliced by hash</span>`:``)+`<span><b>${(G._parts||[]).filter(Boolean).length||t.participants}</b> participants</span><span><b>${t.fotons}</b> fotons</span><span><b>${t.claims}</b> claims</span><span class="ok"><b>${t.verified}</b>/${t.fotons+t.claims} verified</span>`+(pkg?`<span class="warn" title="signed by the build key of a package this cockpit admitted: not a trust tier. ${G._pkgChecked||0} of them checked here against the package's key (packages.json); the rest named only"><b>${pkg}</b> signed by an admitted package${G._pkgChecked?` (${G._pkgChecked===pkg?"all":G._pkgChecked} checked)`:``}</span>`:``)+(untrusted?`<span class="warn" title="signed by a key outside the trust tiers this host gave the viewer (keys.json): not checked here, not a failed signature"><b>${untrusted}</b> signer not in the trusted keys</span>`:``)+(failed?`<span class="bad" title="the signer's key is in keys.json and the signature does not check"><b>${failed}</b> unverified</span>`:``)
     +(G.summary.origins?`<span title="steps joined by file hash: seen by the recorder and signed / signed only / recorded only (not signed)"><b>${G.summary.origins.both}</b> recorded+signed · <b>${G.summary.origins.signed}</b> signed only · <b>${G.summary.origins.recorded+(G.summary.origins.hidden||0)}</b> recorded only</span>`+(G.summary.origins.hidden||recordedShown()&&prof().graph.recorded==="hide"?` <a href="#" id="togrec" title="steps the recorder saw that no signed record has">${recordedShown()?"hide them":"show them"}</a>`:``):``)
     +(STORE?`<span title="a portion of the store, chosen by the store and verified here - expand a node to grow it">portion: <b>${STORE.byId.size}</b> records${STORE.more?` · <span class="rc" data-storemore="1" title="some selections were cut at the page size">load more (${STORE.more} cut)</span>`:``}</span>`:``);

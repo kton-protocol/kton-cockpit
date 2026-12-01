@@ -222,22 +222,29 @@ export class DialogConsent {
  * Sign. A plan that signs with the person key (or is marked as needing the dialog) without the dialog's
  * consent for this very plan is refused before the cockpit is called.
  */
-export async function sign(t: Transport, p: SignPlan, consent: DialogConsent | undefined): Promise<Outcome<{ readonly id: string; readonly pending?: { readonly code: string; readonly reason: string } }>> {
+export async function sign(t: Transport, p: SignPlan, consent: DialogConsent | undefined): Promise<Outcome<{ readonly id: string; readonly pending?: { readonly code: string; readonly reason: string }; /** the cockpit refused after it stored the claim: signed, never say it again */ readonly afterStore?: StoredSay }>> {
   if (p.keyRole === "person" || p.needsDialog) {
     if (!(consent instanceof DialogConsent)) return refuse("dialog.required", "a decision is signed through the sign dialog, never in one click");
     if (consent.digest !== p.digest) return refuse("dialog.mismatch", "the dialog showed something else than what would be signed");
   }
   const out = await t.say(sayRequestOf(p));
-  if (!out.ok) return out;
+  if (!out.ok) {
+    const st = storeState(out.refusal);
+    const id = st.kind === "stored" ? st.stored[0] : undefined;
+    if (st.kind === "stored" && id !== undefined) return { ok: true, value: { id, afterStore: { code: out.refusal.code, reason: out.refusal.reason, waiting: st.waiting.includes(id) } } };
+    return out;
+  }
   return { ok: true, value: { id: out.value.claimId, ...(out.value.pending ? { pending: out.value.pending } : {}) } };
 }
 
 /** What a batch signed, and where it stopped (if it did). */
 export interface BatchResult {
   /** the claims signed, in order (index: the plan's place in the batch, 0-based) */
-  readonly signed: ReadonlyArray<{ readonly index: number; readonly id: string; readonly pending?: { readonly code: string; readonly reason: string } }>;
+  readonly signed: ReadonlyArray<{ readonly index: number; readonly id: string; readonly pending?: { readonly code: string; readonly reason: string }; /** stored, waiting for what it chains onto */ readonly waiting?: true; /** stored, chained onto a claim the store refused */ readonly hanging?: true }>;
+  /** every claim signed was stored although the cockpit then refused (anchor, union, commit, confirm ...): signed, never said again */
+  readonly afterStore?: { readonly code: string; readonly reason: string };
   /** the first plan that was not signed, and why; the plans after it were not tried */
-  readonly stopped?: { readonly index: number; readonly code: string; readonly reason: string; /** the say may have reached the cockpit: whether it signed is for the registry to say */ readonly unknown: boolean; /** the whole batch was written in one say: all or none, so `index` is 0 and nothing before it was signed */ readonly whole?: boolean };
+  readonly stopped?: { readonly index: number; readonly code: string; readonly reason: string; /** the say may have reached the cockpit: whether it signed is for the registry to say */ readonly unknown: boolean; /** the whole batch was written in one say: all or none, so `index` is 0 and nothing before it was signed */ readonly whole?: boolean; /** the claims in `signed` were stored although this one was refused: they stay, and are not said again */ readonly afterStore?: true };
 }
 
 export interface BatchRetry {
@@ -254,8 +261,52 @@ export interface BatchRetry {
  * planBatch, so a failure of one is the cockpit's (its refusal, a lost connection), and then the plans after it are not
  * signed. The first failure ends the run: those signed before it stay signed and are returned with it.
  */
-/** Batch refusal codes the cockpit gives only in the check phase, before any claim is stored (cockpit/saybatch.go). */
-const BEFORE_STORING: ReadonlySet<string> = new Set(["argument", "binding", "verb.disabled", "vocabulary", "scope.unknown", "scope.moved", "template.changed", BATCH_UNSUPPORTED, "store.busy"]);
+/**
+ * Refusal codes the cockpit (and this shell, before it calls) gives only before any claim is stored (cockpit/saybatch.go).
+ * One list for every sign path (single say, per-claim fallback, one-write batch): any other refusal (store, anchor, union,
+ * kernel, material, ...) can come after the claim was stored and committed locally, so it is "unknown whether signed".
+ */
+export const BEFORE_STORING: ReadonlySet<string> = new Set(["argument", "binding", "verb.disabled", "vocabulary", "scope.unknown", "scope.moved", "template.changed", BATCH_UNSUPPORTED, "store.busy", "dialog.required", "dialog.mismatch"]);
+
+/** The one text for a refusal that may have come after the claim was stored. */
+export function unknownSigned(reason: string): string {
+  return `Unknown whether signed: ${reason}; read the registry before saying again`;
+}
+
+/**
+ * What a say refusal tells about the store (cockpit v0.5.16, SPEC §6). `stored`: the claims named are in the registry, said
+ * again they would be a duplicate or a fork. `clean`: nothing was written. `unknown`: it may have been.
+ * The rule: stored fields present (any of stored, waiting, hanging, refused) are the cockpit's word; a cockpit that sends
+ * them (the transport stamps `reportsStored`: version >= 0.5.16, or serve lists say/batch) and sent none wrote nothing;
+ * an older cockpit sends none, so BEFORE_STORING decides as before. `claim.unconfirmed` is always stored, waiting.
+ */
+export type StoreState =
+  | { readonly kind: "stored"; readonly stored: readonly string[]; readonly waiting: readonly string[]; readonly hanging: readonly string[]; /** 0-based positions the store refused */ readonly refused: readonly number[] }
+  | { readonly kind: "clean" }
+  | { readonly kind: "unknown" };
+
+export function storeState(r: Refusal): StoreState {
+  const fielded = r.stored !== undefined || r.waiting !== undefined || r.hanging !== undefined || r.refused !== undefined;
+  const stored = r.stored ?? [];
+  if (fielded || r.code === "claim.unconfirmed") {
+    if (stored.length > 0) {
+      const refused = (r.refused ?? "").split(/[\s,]+/).filter(Boolean).map((x) => Number(x) - 1).filter((n) => Number.isInteger(n) && n >= 0);
+      const waiting = r.code === "claim.unconfirmed" && !r.waiting?.length ? stored : (r.waiting ?? []);
+      return { kind: "stored", stored, waiting, hanging: r.hanging ?? [], refused };
+    }
+    // only refused positions named (the store refused every claim): nothing is stored; anything else without a stored id is not understood
+    return (r.waiting?.length ?? 0) === 0 && (r.hanging?.length ?? 0) === 0 && r.code !== "claim.unconfirmed" ? { kind: "clean" } : { kind: "unknown" };
+  }
+  if (r.reportsStored === true) return { kind: "clean" };
+  return BEFORE_STORING.has(r.code) ? { kind: "clean" } : { kind: "unknown" };
+}
+
+/** A say that the cockpit refused after storing it: signed, stored, never said again. */
+export interface StoredSay {
+  readonly code: string;
+  readonly reason: string;
+  readonly waiting: boolean;
+}
 
 export async function signBatch(t: Transport, b: BatchPlan, consent: DialogConsent | undefined, retry?: BatchRetry): Promise<Outcome<BatchResult>> {
   if (b.plans.some((p) => p.keyRole === "person" || p.needsDialog)) {
@@ -286,14 +337,16 @@ export async function signBatch(t: Transport, b: BatchPlan, consent: DialogConse
         return { ok: true, value: { signed: claims.map((c, index) => { const pending = c.pending ?? out.value.pending; return { index, id: c.claimId, ...(pending ? { pending } : {}) }; }) } };
       }
       if (out.refusal.code === BATCH_UNSUPPORTED) break; // nothing was sent: one by one, as before
-      if (out.refusal.code === "store.busy" && retry && attempt < retry.attempts) {
+      const st = storeState(out.refusal);
+      if (st.kind === "stored") return { ok: true, value: storedBatch(b.plans.length, st, out.refusal) };
+      if (out.refusal.code === "store.busy" && st.kind === "clean" && retry && attempt < retry.attempts) {
         retry.onRetry?.(0, attempt, out.refusal.reason);
         await wait(retry.delayMs);
         continue;
       }
-      // only a code that is always before the first claim is stored means "nothing signed"; any other refusal (anchor,
-      // union, kernel, material, store, ...) can come after claims were stored, so it is unknown and never said again
-      const before = BEFORE_STORING.has(out.refusal.code);
+      // only a refusal known to come before storing means "nothing signed"; any other (anchor, union, kernel, material,
+      // store, ...) can come after claims were stored, so it is unknown and never said again
+      const before = st.kind === "clean";
       return { ok: true, value: { signed: [], stopped: { index: 0, code: out.refusal.code, reason: before ? out.refusal.reason : `${out.refusal.reason}; read the registry before saying again`, unknown: !before, whole: true } } };
     }
   }
@@ -311,16 +364,47 @@ export async function signBatch(t: Transport, b: BatchPlan, consent: DialogConse
         signed.push({ index, id: out.value.claimId, ...(out.value.pending ? { pending: out.value.pending } : {}) });
         break;
       }
+      const st = storeState(out.refusal);
+      if (st.kind === "stored" && st.stored[0] !== undefined) {
+        // stored although refused afterwards: signed, and the run ends here (the cockpit's store is not in a state to go on)
+        const id = st.stored[0];
+        signed.push({ index, id, ...(st.waiting.includes(id) ? { waiting: true as const } : {}) });
+        const rest = index + 1 < b.plans.length;
+        const why = `claim ${index + 1} was stored, the cockpit then refused (${out.refusal.code}): ${out.refusal.reason}`;
+        return { ok: true, value: rest ? { signed, stopped: { index: index + 1, code: out.refusal.code, reason: why, unknown: false, afterStore: true } } : { signed, afterStore: { code: out.refusal.code, reason: out.refusal.reason } } };
+      }
       // store.busy: the registry was busy and nothing was signed by this say: again
-      if (out.refusal.code === "store.busy" && retry && attempt < retry.attempts) {
+      if (out.refusal.code === "store.busy" && st.kind === "clean" && retry && attempt < retry.attempts) {
         retry.onRetry?.(index, attempt, out.refusal.reason);
         await wait(retry.delayMs);
         continue;
       }
-      return { ok: true, value: { signed, stopped: { index, code: out.refusal.code, reason: out.refusal.reason, unknown: false } } };
+      // the same allow-list as above: a refusal not known to precede storing is unknown, and ends the run at this claim
+      const before = st.kind === "clean";
+      return { ok: true, value: { signed, stopped: { index, code: out.refusal.code, reason: before ? out.refusal.reason : `${out.refusal.reason}; read the registry before saying again`, unknown: !before } } };
     }
   }
   return { ok: true, value: { signed } };
+}
+
+/**
+ * A batch refused after the store: the claims named `stored` are signed, in the order of the plans without the positions the
+ * store refused (SPEC §8.9); waiting and hanging ones keep that wording. The positions follow only when the count says so.
+ */
+function storedBatch(n: number, st: Extract<StoreState, { kind: "stored" }>, r: Refusal): BatchResult {
+  const refused = new Set(st.refused.filter((i) => i < n));
+  const at = [...Array(n).keys()].filter((i) => !refused.has(i));
+  if (at.length !== st.stored.length) {
+    // the positions of the stored claims are not told: unknown which, but they are stored, and never said again
+    return { signed: [], stopped: { index: 0, code: r.code, reason: `${r.reason}; read the registry before saying again`, unknown: true, whole: true } };
+  }
+  const signed = at.map((index, k) => {
+    const id = st.stored[k] as string;
+    return { index, id, ...(st.waiting.includes(id) ? { waiting: true as const } : {}), ...(st.hanging.includes(id) ? { hanging: true as const } : {}) };
+  });
+  const first = [...refused].sort((a, b) => a - b)[0];
+  if (first === undefined) return { signed, afterStore: { code: r.code, reason: r.reason } };
+  return { signed, stopped: { index: first, code: r.code, reason: r.reason, unknown: false, afterStore: true } };
 }
 
 function refuse(code: string, reason: string): { ok: false; refusal: Refusal } {

@@ -41,3 +41,6 @@ since the source, each to match ktonpkg (userinterface's PR 2 findings 3-5, test
 
 When ktonpkg v0.10.0 ships `compose`/`Fill`/`ValidateState`, this folder is replaced by that release's
 binding.
+- plan.js: `subject.scope` hands an act field its id as `sha256:` + lower-case hex, whatever case the caller
+  gave (kton-cockpit review N1 of #268): kton ids are lower-case, and the id goes into a signed claim.
+  `contentIri` also takes the `sha256:` prefix in any case. ktonpkg binds no act field from `subject.scope`.

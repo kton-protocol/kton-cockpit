@@ -31,7 +31,6 @@ page.on("request", (r) => {
 const SURFACES = new Set(["s5-review-view", "c2-grid", "c2-tabs", "c2-split", "s5-graph-leaf", "s3-decision", "s6-areas", "s6-record", "s6-history", "s6-findings", "s6-record-bound", "s6-approvals", "s6-area-two", "s6-governing-draft", "w-first-screen", "w-view", "w-evidence", "w-evidence-runs", "w-units-rerun", "w-decides", "w-decides-dialog", "x-history", "a-compositions", "a-templates", "a-installed", "a-data", "a-scope-claims"]);
 // Gaps that are not the shell's: each names what may be wide and why. The run prints them as GAP lines.
 const KNOWN_GAPS = {
-  "s5-graph-leaf@400": { only: /^vscode-light \+\d+px$/, why: "the vendored graph viewer has no layout below its own minimum width; the page clips it (no scrollbar); a narrow layout is requested from the viewer's owner" },
 };
 /** Every block, table wrap, nav and the page of every webview on screen: scrollWidth <= clientWidth. Returns {checked, wide: [..]}. */
 async function sideways() {
@@ -992,11 +991,11 @@ await step("S7", 2, "ask answers non-JSON: an error, and the last good data stay
 
 const p4Person = async () => (await decidesAbout(P.P4)).filter((d) => d.s === PERSON);
 
-await step("S7", 5, "say refused (exit 2, JSON refusal): Not signed with the reason; no claim", async () => {
+await step("S7", 5, "say refused (exit 2, JSON refusal): a code not known to precede storing is unknown whether signed (read the registry); no claim", async () => {
   faults("say-refuse");
   const d = await chooseOnPanel("Decided by an agent key only", "b");
   await signInDialog(d);
-  await toast(/Not signed: the cockpit refused: the template decides is not allowed here/).waitFor({ timeout: PT(15000) });
+  await toast(/Unknown whether signed: the template decides is not allowed here; read the registry before saying again/).waitFor({ timeout: PT(15000) });
   await d.locator('[data-testid="sign-outcome"][data-state="failed"]').waitFor();
   check((await p4Person()).length === 0, "no claim", 0, (await p4Person()).length);
   await shot("s7-refusal");

@@ -46,6 +46,7 @@ import {
   type SayResult,
   type SayBatchResult,
   BATCH_UNSUPPORTED,
+  refusalOf,
   type TemplateInfo,
 } from "./port.js";
 
@@ -335,8 +336,7 @@ export class StdioConnection {
       clearTimeout(p.timer);
       if (!msg.error) p.resolve(msg.result);
       else if (msg.error.code === -32001 && typeof msg.error.data?.code === "string" && typeof msg.error.data.reason === "string") {
-        const r = msg.error.data;
-        p.reject(new Refused(typeof r.clause === "string" && r.clause ? { code: r.code as string, clause: r.clause, reason: r.reason as string } : { code: r.code as string, reason: r.reason as string }));
+        p.reject(new Refused(refusalOf(msg.error.data) as Refusal));
       } else p.reject(new TransportError(`cockpit serve --stdio: ${msg.error.message ?? "error"} (${String(msg.error.code)})`, msg.error.code ?? null, this.stderr));
     }
   }
@@ -378,10 +378,15 @@ export class StdioTransport extends CliTransport {
     return this.outcomeOf("ask", req, assertAskResult);
   }
 
-  override say(req: SayRequest): Promise<Outcome<SayResult>> {
+  /** serve's `say/batch` came with the stored fields on a refusal (v0.5.16): a cockpit that lists it sends them. */
+  protected override async reportsStored(): Promise<boolean> {
+    return this.connection().serves("say/batch");
+  }
+
+  override async say(req: SayRequest): Promise<Outcome<SayResult>> {
     const why = checkSay(req);
     if (why) return bad(why);
-    return this.outcomeOf("say", req, assertSayResult);
+    return this.stamped(await this.outcomeOf("say", req, assertSayResult));
   }
 
   /**
@@ -399,7 +404,7 @@ export class StdioTransport extends CliTransport {
     const unsupported: Outcome<SayBatchResult> = { ok: false, refusal: { code: BATCH_UNSUPPORTED, reason: "this cockpit's serve --stdio has no say/batch: the claims are said one by one" } };
     if (!(await this.connection().serves("say/batch"))) return unsupported;
     try {
-      return await this.outcomeOf("say/batch", { claims: reqs }, (v) => assertSayBatchResult(v, reqs.length));
+      return await this.stamped(await this.outcomeOf("say/batch", { claims: reqs }, (v) => assertSayBatchResult(v, reqs.length)));
     } catch (e) {
       if (e instanceof TransportError && e.exitCode === -32601) return unsupported; // method not found: it did not run
       throw e;
