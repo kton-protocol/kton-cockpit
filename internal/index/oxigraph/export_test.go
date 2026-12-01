@@ -128,3 +128,19 @@ func SetOptimizeCommand(cmd ...string) func() {
 	optimizeCommand = cmd
 	return func() { optimizeCommand = was }
 }
+
+// Answer is a query's rows and how the store was read for it, for a test.
+type Answer struct {
+	Rows       []map[string]string
+	Registries int  // registries the query read
+	Kept       bool // every one of them was current; nothing was read into the store for this query
+}
+
+// Query answers a SELECT over the kernel's projection, as a free query in the nanopub dataset does.
+func Query(ctx context.Context, d *Daemon, cfg *config.Config, keys []ed25519.PublicKey, query string) (*Answer, error) {
+	a, err := Free(ctx, d, cfg, keys, query, DatasetNanopub, time.Minute)
+	if err != nil {
+		return nil, err
+	}
+	return &Answer{Rows: a.Rows, Registries: a.Registries, Kept: a.Kept}, nil
+}

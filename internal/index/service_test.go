@@ -21,7 +21,7 @@ func TestCheckQuery_RefusesServiceAndOnlyService(t *testing.T) {
 		`SELECT * { FILTER(?a < 3) SERVICE <http://x/> { ?s ?p ?o } }`,
 	}
 	for _, q := range refused {
-		if err := index.CheckQuery(q); !errors.Is(err, index.ErrService) {
+		if err := checkService(q); !errors.Is(err, index.ErrService) {
 			t.Errorf("not refused (%v): %s", err, q)
 		}
 	}
@@ -39,12 +39,12 @@ SERVICE'''' }`,
 		`SELECT * { ?s a ?servicePoint }`,
 	}
 	for _, q := range allowed {
-		if err := index.CheckQuery(q); err != nil {
+		if err := checkService(q); err != nil {
 			t.Errorf("refused (%v): %s", err, q)
 		}
 	}
 	for _, q := range []string{`SELECT * { ?s ?p "open }`, `SELECT * { ?s ?p """open }`, `SELECT * { \u00 }`} {
-		if err := index.CheckQuery(q); err == nil {
+		if err := checkService(q); err == nil {
 			t.Errorf("a query that cannot be read to its end was accepted: %s", q)
 		}
 	}
@@ -83,4 +83,9 @@ func TestCheckFreeQuery_TakesSelectAndAskOverTheCockpitsDataset(t *testing.T) {
 	if _, err := index.CheckFreeQuery(`SELECT * FROM <http://x/> { }`); !errors.Is(err, index.ErrFrom) {
 		t.Errorf("FROM refused for the wrong reason: %v", err)
 	}
+}
+
+func checkService(q string) error {
+	_, err := index.CheckFreeQuery(q)
+	return err
 }

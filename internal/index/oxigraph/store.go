@@ -27,7 +27,6 @@ import (
 
 	"github.com/kton-protocol/kton-cockpit/internal/binaries"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
-	"github.com/kton-protocol/kton-cockpit/internal/index"
 )
 
 // The store holds every record once, in the kernel's own graphs (project.go), whichever
@@ -57,31 +56,6 @@ const (
 	indexGraph = "urn:kton:index"
 	kNS        = "urn:kton:"
 )
-
-// Answer is a query's rows and how the store was read for it.
-type Answer struct {
-	Rows       []map[string]string
-	Registries int  // registries the query read
-	Kept       bool // every one of them was current; nothing was read into the store for this query
-}
-
-// Query answers a SPARQL SELECT over the union of cfg, under keys, reading into the store first
-// whatever changed in its registries.
-func Query(ctx context.Context, d *Daemon, cfg *config.Config, keys []ed25519.PublicKey, query string) (*Answer, error) {
-	// The dataset of the request is the only wall between repositories; SERVICE goes around it.
-	if err := index.CheckQuery(query); err != nil {
-		return nil, err
-	}
-	ds, err := d.prepare(ctx, cfg, keys)
-	if err != nil {
-		return nil, err
-	}
-	rows, err := d.selectOn(ctx, ds.def, ds.named, query)
-	if err != nil {
-		return nil, err
-	}
-	return &Answer{Rows: rows, Registries: ds.registries, Kept: ds.kept}, nil
-}
 
 // prepared is the dataset of one query: its graphs, and how the registries behind them were read.
 type prepared struct {
@@ -637,11 +611,6 @@ func (d *Daemon) dataset(ctx context.Context, regs []string, trusted map[string]
 	sort.Strings(named)
 	sort.Strings(pubinfo)
 	return def, named, pubinfo, nil
-}
-
-// selectOn runs query with exactly def as its default graph and named as its named graphs.
-func (d *Daemon) selectOn(ctx context.Context, def, named []string, query string) ([]map[string]string, error) {
-	return d.selectCSV(ctx, datasetForm(def, named, query))
 }
 
 // datasetForm is a protocol request for query over the dataset of def and named.
