@@ -601,36 +601,6 @@ func TrustKeys(cfg *config.Config, tier string) ([]ed25519.PublicKey, error) {
 	return keys, nil
 }
 
-// trustKeysDir materializes every pubkey configured across this repo's trust tiers into a fresh
-// flat directory of *.pub files — the shape `--trust-keys <dir>` expects (raw hex Ed25519, one key
-// per *.pub file, loaded non-recursively). Callers must invoke the returned cleanup once done.
-func trustKeysDir(cfg *config.Config, tier string) (dir string, cleanup func(), err error) {
-	dir, err = os.MkdirTemp("", "cockpit-trust-keys-")
-	if err != nil {
-		return "", func() {}, err
-	}
-	cleanup = func() { os.RemoveAll(dir) }
-
-	i := 0
-	for pubkeyPath, keyTier := range cfg.TierPubkeys() {
-		if tier != "" && keyTier != tier {
-			continue
-		}
-		b, rerr := os.ReadFile(pubkeyPath)
-		if rerr != nil {
-			cleanup()
-			return "", func() {}, fmt.Errorf("reading trusted pubkey %s: %w", pubkeyPath, rerr)
-		}
-		dest := filepath.Join(dir, fmt.Sprintf("%d.pub", i))
-		if werr := os.WriteFile(dest, b, 0o644); werr != nil {
-			cleanup()
-			return "", func() {}, fmt.Errorf("writing trusted pubkey to %s: %w", dest, werr)
-		}
-		i++
-	}
-	return dir, cleanup, nil
-}
-
 // ReproducesResult is plankton's verdict on two sets of output bytes.
 type ReproducesResult struct {
 	// Level is "L0" (identical bytes) or "L1" (equal after the shared normalizer), and empty when
@@ -910,10 +880,6 @@ func (e *AddRefused) Error() string {
 	first := e.Refused[0]
 	return fmt.Sprintf("the registry refused %d claim(s), the first at position %d: %v", len(e.Refused), first.Index+1, first.Err)
 }
-
-// templates loads this repo's template set. An alias file is optional and this cockpit ships none:
-// its templates name predicates by full IRI, so there is no prefix to resolve (SPEC §8.1).
-func (r *Runner) templates() (ntemplate.Set, error) { return r.Templates() }
 
 // Templates is this repo's template set: its template directory, the allowed packages' templates, and
 // the alias file at the repository root.
@@ -1765,12 +1731,6 @@ func pubHalfOf(privateKeyPath string) string {
 	return strings.TrimSuffix(privateKeyPath, ".key") + ".pub"
 }
 
-// trimKeySuffix turns keys/x.key into keys/x.pub — the config names the private half, and the
-// public half sits beside it under the same stem.
-func trimKeySuffix(privateKeyPath string) string {
-	return strings.TrimSuffix(privateKeyPath, ".key") + ".pub"
-}
-
 // FotonFile is one file a record names, with the locator it carries.
 type FotonFile struct {
 	Path string   `json:"path,omitempty"`
@@ -1875,16 +1835,6 @@ func (r *Runner) HashFile(ctx context.Context, absPath string) (string, error) {
 		return "", err
 	}
 	return core.HashBytes(b), nil
-}
-
-// TemplateNames lists the templates this repository can use: its own directory and the allowed
-// installed packages.
-func (r *Runner) TemplateNames() ([]string, error) {
-	set, err := r.templates()
-	if err != nil {
-		return nil, err
-	}
-	return set.Names(), nil
 }
 
 // OwnScope finds a scope this repository opened itself, by name: a seed with that name, signed by

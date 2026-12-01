@@ -16,13 +16,16 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"os"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 
 	"github.com/kton-protocol/kton-cockpit/cockpit"
 	"github.com/kton-protocol/kton-cockpit/internal/binaries"
+	"github.com/kton-protocol/kton-cockpit/internal/cliargs"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
 	"github.com/kton-protocol/kton-cockpit/internal/packages"
 )
@@ -73,11 +76,7 @@ func askListing(cfg *config.Config) []Question {
 	if err != nil {
 		return out
 	}
-	names := make([]string, 0, len(voc.Queries))
-	for n := range voc.Queries {
-		names = append(names, n)
-	}
-	sort.Strings(names)
+	names := slices.Sorted(maps.Keys(voc.Queries))
 	for _, n := range names {
 		params, about := queryParams(string(voc.Queries[n]))
 		out = append(out, Question{Name: n, Arg: "--name " + n, What: about, Package: voc.From["query:"+n].Name, Params: params})
@@ -343,12 +342,7 @@ func shellSparql(ctx context.Context, args []string) error {
 	return nil
 }
 
-func printJSON(v any) error {
-	enc := json.NewEncoder(os.Stdout)
-	enc.SetIndent("", "  ")
-	enc.SetEscapeHTML(false)
-	return enc.Encode(v)
-}
+var printJSON = cliargs.EmitJSON
 
 // predicateOf maps a template name to its predicate, so `ask by predicate working-on` works.
 func predicateOf(cfg *config.Config, name string) string {
@@ -489,11 +483,7 @@ func fieldsLine(obj any) string {
 		b, _ := json.Marshal(obj)
 		return graphicOnly(string(b))
 	}
-	keys := make([]string, 0, len(m))
-	for k := range m {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
+	keys := slices.Sorted(maps.Keys(m))
 	parts := make([]string, 0, len(keys))
 	for _, k := range keys {
 		v := fmt.Sprint(m[k])

@@ -9,6 +9,8 @@ package cli
 import (
 	"context"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 
 	"github.com/kton-protocol/kton-cockpit/cockpit"
@@ -82,7 +84,7 @@ func shellPublish(ctx context.Context, args []string) error {
 	} else {
 		fmt.Printf("ran      by you — recorded, not run here (no image pinned: cockpit pin <image>)\n")
 	}
-	for _, p := range sortedKeys(out.OutputHashes) {
+	for _, p := range slices.Sorted(maps.Keys(out.OutputHashes)) {
 		fmt.Printf("  out  %-48s %s\n", graphicOnly(p), graphicOnly(short16(out.OutputHashes[p])))
 	}
 	for _, p := range out.UndeclaredChanges {
