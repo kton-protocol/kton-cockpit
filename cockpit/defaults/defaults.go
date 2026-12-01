@@ -5,11 +5,8 @@
 //
 //	import _ "github.com/kton-protocol/kton-cockpit/cockpit/defaults"
 //
-// An embedder does not have to: it registers the backends and executors it wants, or none (see
-// PRINCIPLES.md, principle 1: a plain reader and writer of plankton and nekton does not pull in
-// what it does not need). The core never imports this package.
-//
-// See PRINCIPLES.md at the repository root.
+// An embedder does not have to: it registers the backends and executors it wants, or none. The core
+// never imports this package. See PRINCIPLES.md at the repository root, principle 1.
 package defaults
 
 import (
