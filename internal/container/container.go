@@ -51,10 +51,6 @@ func hidden(cfg *config.Config) (dirs, files []string) {
 	return dirs, nil
 }
 
-// stdoutLimit caps what a run hands back. Generous for a status line, far too small to be a way of
-// moving a file's contents into the answer.
-const stdoutLimit = 64 << 10
-
 // cappedBuffer keeps the first limit bytes and discards the rest, reporting that it did so. It
 // never fails the write: a command is not wrong for printing a lot, it just does not get to put all
 // of it in the answer.
