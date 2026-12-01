@@ -92,35 +92,3 @@ type ReproductionsResult struct {
 	Producers        []ReproductionProducer `json:"producers"`
 	Warning          string                 `json:"-"`
 }
-
-// wire shapes, named as plankton prints them.
-type reproductionsJSON struct {
-	Output            string `json:"output"`
-	DistinctSigners   int    `json:"distinctSigners"`
-	ProducerFotons    int    `json:"producerFotons"`
-	ExcludedUntrusted int    `json:"excludedUntrusted"`
-	Trust             string `json:"trust"`
-	Producers         []struct {
-		FotonID  string `json:"fotonId"`
-		KeyID    string `json:"keyid"`
-		Verified bool   `json:"verified"`
-	} `json:"producers"`
-}
-
-func parseReproductionsJSON(out string) (*ReproductionsResult, error) {
-	var w reproductionsJSON
-	if err := json.Unmarshal([]byte(strings.TrimSpace(out)), &w); err != nil {
-		return nil, fmt.Errorf("could not read plankton's --json output: %w", err)
-	}
-	res := &ReproductionsResult{
-		Output:            w.Output,
-		DistinctSigners:   w.DistinctSigners,
-		ProducerFotons:    w.ProducerFotons,
-		ExcludedUntrusted: w.ExcludedUntrusted,
-		Trust:             w.Trust,
-	}
-	for _, p := range w.Producers {
-		res.Producers = append(res.Producers, ReproductionProducer{ID: p.FotonID, KeyID: p.KeyID, Verified: p.Verified})
-	}
-	return res, nil
-}
