@@ -2,15 +2,19 @@ package oxigraph
 
 import (
 	"context"
+	"crypto/ed25519"
 	"fmt"
 	"net/url"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
 
+	nregistry "kton.dev/nekton/registry"
+
+	"github.com/kton-protocol/kton-cockpit/internal/binaries"
 	"github.com/kton-protocol/kton-cockpit/internal/closed"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
-	"github.com/kton-protocol/kton-cockpit/internal/index"
 )
 
 // ADR-023. A closed scope is left out of a view: its claims are no nodes, in no scope graph, not in the
@@ -186,49 +190,186 @@ func (d *Daemon) claimsOf(ctx context.Context, seeds map[string]bool) (map[strin
 	return out, err
 }
 
-// holdsCloseClaims says whether any of regs holds a claim that closes or reopens a scope. The registries'
-// own kernel is asked about closes only when one is there, so a view of registries that close nothing
-// costs nothing for it.
-func (d *Daemon) holdsCloseClaims(ctx context.Context, regs []string) (bool, error) {
+// closeClaims are the claims, held and resolved by some registry of regs, that close or reopen a scope.
+func (d *Daemon) closeClaims(ctx context.Context, regs []string) ([]string, error) {
 	rows, err := d.selectCSV(ctx, url.Values{"query": {fmt.Sprintf(
 		`SELECT DISTINCT ?a WHERE { VALUES ?p { <%sclosedAt> <%sreopenedAt> } GRAPH ?a { ?s ?p ?o } }`, nkNS, nkNS)}})
-	if err != nil {
-		return false, err
+	if err != nil || len(rows) == 0 {
+		return nil, err
 	}
+	var all []string
+	for _, r := range rows {
+		if h := graphHex(r["a"]); h != "" {
+			all = append(all, h)
+		}
+	}
+	sort.Strings(all)
+	held := map[string]bool{}
+	err = inChunks(all, func(part []string) error {
+		got, err := d.selectCSV(ctx, url.Values{"query": {fmt.Sprintf(`SELECT DISTINCT ?c WHERE { GRAPH <%s> {
+  VALUES ?r { %s } VALUES ?c { %s } ?r <%sresolves> ?c } }`, indexGraph, regList(regs), iriList(oNS, part), kNS)}})
+		for _, r := range got {
+			held[strings.TrimPrefix(r["c"], oNS)] = true
+		}
+		return err
+	})
+	var out []string
+	for _, h := range all {
+		if held[h] {
+			out = append(out, h)
+		}
+	}
+	return out, err
+}
+
+func regList(regs []string) string {
 	vals := make([]string, len(regs))
 	for i, r := range regs {
 		vals[i] = "<" + r + ">"
 	}
-	for _, r := range rows {
-		base := strings.TrimSuffix(r["a"], npAssert)
-		body, err := d.post(ctx, "/query", "application/sparql-results+json", url.Values{"query": {fmt.Sprintf(
-			`ASK { GRAPH <%s> { VALUES ?r { %s } ?r <%sholds> <%s> } }`, indexGraph, strings.Join(vals, " "), kNS, base)}})
-		if err != nil {
-			return false, err
-		}
-		res, err := ParseResults(body)
-		if err != nil {
-			return false, err
-		}
-		if res.Boolean != nil && *res.Boolean {
-			return true, nil
-		}
-	}
-	return false, nil
+	return strings.Join(vals, " ")
 }
 
-// closedScopes are the scopes the registries behind regs hold validly closed (ADR-023). The kernel is
-// opened only when the store says some registry holds a close or a reopen and this configuration lets any
-// key close; otherwise nothing is closed and nothing is read.
-func (d *Daemon) closedScopes(ctx context.Context, cfg *config.Config, regs []string) ([]ClosedScope, error) {
+// gatherCloses reads the closes and reopens of hexes from the store: what each claim says in its
+// nanopublication, which keys of the tiers verified it (the kernel's verdict, written when the record was
+// read), and where it stands in the parent's chain. It opens no registry.
+func (d *Daemon) gatherCloses(ctx context.Context, regs, hexes []string, vc ViewConfig) ([]closed.Candidate, error) {
+	by := map[string]*closed.Candidate{}
+	for _, h := range hexes {
+		by[h] = &closed.Candidate{ID: "sha256:" + h}
+	}
+	err := inChunks(hexes, func(part []string) error {
+		bases := func(suffix string) string {
+			var vs []string
+			for _, h := range part {
+				vs = append(vs, "<"+npNS+h+"."+suffix+">")
+			}
+			return strings.Join(vs, " ")
+		}
+		rows, err := d.selectCSV(ctx, url.Values{"query": {fmt.Sprintf(`SELECT ?a ?s ?p WHERE { VALUES ?a { %s }
+  GRAPH ?a { ?s ?p ?o FILTER(?p IN (<%sclosedAt>, <%sreopenedAt>)) } }`, bases(npAssert), nkNS, nkNS)}})
+		if err != nil {
+			return err
+		}
+		for _, r := range rows {
+			if c := by[graphHex(r["a"])]; c != nil {
+				c.Subject, c.Closes = strings.TrimPrefix(r["s"], oNS), r["p"] == nkNS+"closedAt"
+			}
+		}
+		if rows, err = d.selectCSV(ctx, url.Values{"query": {fmt.Sprintf(`SELECT ?a ?head WHERE { VALUES ?a { %s }
+  GRAPH ?a { ?x <%shash> ?head } }`, bases(npAssert), labNS)}}); err != nil {
+			return err
+		}
+		for _, r := range rows {
+			if c := by[graphHex(r["a"])]; c != nil {
+				c.Head = "sha256:" + strings.TrimPrefix(r["head"], oNS)
+			}
+		}
+		if rows, err = d.selectCSV(ctx, url.Values{"query": {fmt.Sprintf(`SELECT ?g ?p ?o WHERE { VALUES ?g { %s }
+  GRAPH ?g { ?np ?p ?o FILTER(?p IN (<%sscope>, <%s>)) } }`, bases(npPub), nkNS, dctTime)}}); err != nil {
+			return err
+		}
+		for _, r := range rows {
+			c := by[graphHex(r["g"])]
+			switch {
+			case c == nil:
+			case r["p"] == nkNS+"scope":
+				c.Scope = strings.TrimPrefix(r["o"], oNS)
+			default:
+				c.When = r["o"]
+			}
+		}
+		// Who verified it: the attribution graphs the registries wrote when they read the record, one per key
+		// of the tiers whose signature the kernel verified.
+		var rec []string
+		for _, h := range part {
+			rec = append(rec, "<"+npNS+h+".>")
+		}
+		if rows, err = d.selectCSV(ctx, url.Values{"query": {fmt.Sprintf(`SELECT DISTINCT ?b ?kid WHERE { GRAPH <%s> {
+  VALUES ?r { %s } VALUES ?b { %s } ?r <%sattests> ?ag . ?ag <%sof> ?b ; <%skeyid> ?kid } }`, indexGraph, regList(regs), strings.Join(rec, " "), kNS, kNS, kNS)}}); err != nil {
+			return err
+		}
+		for _, r := range rows {
+			if c := by[graphHex(r["b"])]; c != nil {
+				sg := vc.Signers[r["kid"]]
+				c.Signers = append(c.Signers, closed.Signer{KeyID: r["kid"], Tier: sg.Tier, Name: sg.Name})
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	// The order in the parent's chain: a claim ranks by how many of the others it descends from.
+	err = inChunks(hexes, func(part []string) error {
+		rows, err := d.selectCSV(ctx, url.Values{"query": {fmt.Sprintf(`SELECT ?b ?a WHERE { GRAPH <%s> {
+  VALUES ?b { %s } VALUES ?a { %s } ?b <%sprev>+ ?a } }`, linksGraph, iriList(oNS, part), iriList(oNS, hexes), nkNS)}})
+		if err != nil {
+			return err
+		}
+		for _, r := range rows {
+			if c := by[strings.TrimPrefix(r["b"], oNS)]; c != nil {
+				c.Rank++
+			}
+		}
+		return nil
+	})
+	var out []closed.Candidate
+	for _, h := range hexes {
+		c := by[h]
+		if c.Subject == "" {
+			continue
+		}
+		out = append(out, *c)
+	}
+	return out, err
+}
+
+// seedOf reads what the seed of a scope says of it from the store: its name and its parent, when some
+// registry holds the seed.
+func (d *Daemon) seedOf(ctx context.Context, regs []string, hex string) (closed.SeedInfo, bool) {
+	held, err := d.selectCSV(ctx, url.Values{"query": {fmt.Sprintf(`SELECT ?r WHERE { GRAPH <%s> { VALUES ?r { %s } ?r <%sholds> <%s%s.> } }`,
+		indexGraph, regList(regs), kNS, npNS, hex)}})
+	if err != nil || len(held) == 0 {
+		return closed.SeedInfo{}, false
+	}
+	rows, err := d.selectCSV(ctx, url.Values{"query": {fmt.Sprintf(`SELECT ?p ?o WHERE { VALUES ?g { <%s%s.%s> }
+  GRAPH ?g { ?s ?p ?o FILTER(?p IN (<%s>, <%sparent>)) } }`, npNS, hex, npAssert, rdfsLbl, nkNS)}})
+	if err != nil {
+		return closed.SeedInfo{}, false
+	}
+	var si closed.SeedInfo
+	for _, r := range rows {
+		if r["p"] == rdfsLbl {
+			si.Label = r["o"]
+		} else if h := claimHex(r["o"]); h != "" {
+			si.Parent = "sha256:" + strings.ToLower(h)
+		}
+	}
+	return si, true
+}
+
+// closedScopes are the scopes the registries behind regs hold validly closed (ADR-023), decided from the
+// store: the close and reopen claims, their verified signers and their order are records the index holds
+// already, so a rebuild opens no union. Only a scope some valid close still names has its own files read,
+// by the kernel (registry.ScopeHeads), to see whether the close is void. Nothing is read when this
+// configuration lets no key close or no registry holds a close.
+func (d *Daemon) closedScopes(ctx context.Context, cfg *config.Config, vc ViewConfig, regs []string) ([]ClosedScope, error) {
 	if !closed.Possible(cfg) {
 		return nil, nil
 	}
-	held, err := d.holdsCloseClaims(ctx, regs)
-	if err != nil || !held {
+	hexes, err := d.closeClaims(ctx, regs)
+	if err != nil || len(hexes) == 0 {
 		return nil, err
 	}
-	set, err := closed.Compute(ctx, cfg, index.Open(cfg))
+	cands, err := d.gatherCloses(ctx, regs, hexes, vc)
+	if err != nil {
+		return nil, fmt.Errorf("reading the closes from the store: %w", err)
+	}
+	run := binaries.New(cfg)
+	set, err := closed.Judge(cfg, cands,
+		func(hex string) (closed.SeedInfo, bool) { return d.seedOf(ctx, regs, hex) },
+		func(hex string) (nregistry.ScopeHead, error) { return run.ScopeState(ctx, "sha256:"+hex) })
 	if err != nil {
 		return nil, fmt.Errorf("deciding which scopes are closed: %w", err)
 	}
@@ -262,4 +403,27 @@ func (e *ClosedError) Error() string {
 	}
 	return "the query names the claim graph of a closed scope: " + strings.Join(names, ", ") +
 		". A closed scope is not loaded (ADR-023); loading it for a query is `--with-closed`, which is not available yet"
+}
+
+// ClosedInView says whether the view of cfg under keys that d holds has a stub for the scope seed: it is
+// closed there. It reads the view as it stands and builds nothing, so it costs one small query, and it
+// answers false for a view that was never built.
+//
+// It is for a convenience, never a decision: the store is writable by any local user, so a forged stub
+// can at worst refuse a say, and a missing one lets a say through, which voids the close in the open.
+func ClosedInView(ctx context.Context, d *Daemon, cfg *config.Config, keys []ed25519.PublicKey, seed string) (bool, error) {
+	slot, err := SlotFor(ctx, cfg, keys)
+	if err != nil {
+		return false, err
+	}
+	body, err := d.post(ctx, "/query", "application/sparql-results+json", url.Values{"query": {fmt.Sprintf(
+		`ASK { GRAPH <%s> { <%s> <%sclosed> true } }`, restIRI(slot), scopeGraphIRI(slot, closed.Hex(seed)), nkNS)}})
+	if err != nil {
+		return false, err
+	}
+	res, err := ParseResults(body)
+	if err != nil {
+		return false, err
+	}
+	return res.Boolean != nil && *res.Boolean, nil
 }

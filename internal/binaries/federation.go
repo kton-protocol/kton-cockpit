@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/kton-protocol/kton-cockpit/cockpit/source"
@@ -278,8 +279,16 @@ func (f OpenerFunc) Open(ctx context.Context, cfg *config.Config) (*Union, error
 // Fresh opens the union from the registries, holding nothing afterwards.
 var Fresh Opener = OpenerFunc(OpenUnion)
 
+// unionOpens counts the unions opened in this process, so a test can hold that a path that must not read
+// the whole federation (a say, an index rebuild) did not.
+var unionOpens atomic.Int64
+
+// UnionOpens is how many unions OpenUnion opened so far.
+func UnionOpens() int64 { return unionOpens.Load() }
+
 // OpenUnion opens what ReadDirs names.
 func OpenUnion(ctx context.Context, cfg *config.Config) (*Union, error) {
+	unionOpens.Add(1)
 	pdir, ndir, err := ReadDirs(ctx, cfg)
 	if err != nil {
 		return nil, err

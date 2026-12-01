@@ -26,6 +26,7 @@ import (
 	"sort"
 	"strings"
 
+	nregistry "kton.dev/nekton/registry"
 	"kton.dev/plankton/core"
 
 	"github.com/kton-protocol/kton-cockpit/internal/binaries"
@@ -179,8 +180,17 @@ func Compute(ctx context.Context, cfg *config.Config, r index.Reader) (*Set, err
 
 // Read is Compute without the shortcut: it reads the closes there are and judges each, including those
 // no key this configuration lets close can have signed, which come back InvalidSigner.
+//
+// It reads the union through r, which an operator command can afford. What an index builds a view from
+// goes through Judge with candidates it gathered from its own store instead, so that a rebuild never
+// opens the union.
 func Read(ctx context.Context, cfg *config.Config, r index.Reader) (*Set, error) {
-	byScope := map[string][]candidate{}
+	var cands []Candidate
+	chains := map[string]map[string]string{} // a parent's claims, id -> prev
+	signers, err := verify.SignersOf(cfg)
+	if err != nil {
+		return nil, err
+	}
 	for _, p := range []struct {
 		predicate string
 		closes    bool
@@ -190,76 +200,112 @@ func Read(ctx context.Context, cfg *config.Config, r index.Reader) (*Set, error)
 			return nil, fmt.Errorf("reading the claims that %s: %w", map[bool]string{true: "close scopes", false: "reopen scopes"}[p.closes], err)
 		}
 		for _, c := range claims {
-			byScope[Hex(c.Subject)] = append(byScope[Hex(c.Subject)], candidate{c: c, closes: p.closes})
-		}
-	}
-	if len(byScope) == 0 {
-		return &Set{}, nil
-	}
-	signers, err := verify.SignersOf(cfg)
-	if err != nil {
-		return nil, err
-	}
-	run := binaries.New(cfg)
-	chains := map[string]map[string]string{} // a parent's claims, id -> prev
-	var out []Scope
-	for _, seed := range sortedKeys(byScope) {
-		cs := byScope[seed]
-		sd, err := r.Seed(ctx, "sha256:"+seed)
-		if err != nil {
-			continue // names no scope this repository holds the seed of: nothing to close
-		}
-		lead := leadKeyID(cfg, "sha256:"+seed)
-		var valid []candidate
-		var invalid []candidate
-		for _, c := range cs {
-			c.event = Event{ID: c.c.ID, When: c.c.When, Head: headOf(c.c.Object), Position: -1}
-			var chosen *verify.Signer
-			for _, s := range signers(c.c.Envelope) {
-				s := s
-				if s.Tier == config.CloseTier || (lead != "" && s.KeyID == lead) {
-					chosen = &s
-					break
-				}
+			cand := Candidate{ID: c.ID, Subject: c.Subject, Scope: c.Scope, Closes: p.closes, Head: headOf(c.Object), When: c.When}
+			for _, s := range signers(c.Envelope) {
+				cand.Signers = append(cand.Signers, Signer{KeyID: s.KeyID, Tier: s.Tier, Name: nameOf(s.Path)})
 			}
-			switch {
-			case chosen == nil:
-				c.event.Signer, c.event.SignerName = firstSigner(signers(c.c.Envelope))
-				c.why = "signed by no key of the close tier and not by this scope's pinned lead"
-				invalid = append(invalid, c)
-			case Hex(c.c.Scope) != Hex(sd.Parent):
-				c.event.Signer, c.event.SignerName = chosen.KeyID, nameOf(chosen.Path)
-				c.why = "not chained into the scope's parent"
-				invalid = append(invalid, c)
-			default:
-				c.event.Signer, c.event.SignerName = chosen.KeyID, nameOf(chosen.Path)
-				valid = append(valid, c)
-			}
-		}
-		if len(valid) > 0 {
-			parent := Hex(sd.Parent)
-			chain, ok := chains[parent]
-			if !ok {
-				recs, err := r.ScopeChain(ctx, "sha256:"+parent)
+			chain, ok := chains[Hex(c.Scope)]
+			if !ok && Hex(c.Scope) != "" {
+				recs, err := r.ScopeChain(ctx, "sha256:"+Hex(c.Scope))
 				if err != nil {
-					return nil, fmt.Errorf("reading the chain of %s, where the closes of %s are: %w", sd.Parent, "sha256:"+seed, err)
+					return nil, fmt.Errorf("reading the chain of %s, where a close is: %w", c.Scope, err)
 				}
 				chain = map[string]string{}
 				for _, rec := range recs {
 					chain[rec.ID] = rec.Prev
 				}
-				chains[parent] = chain
+				chains[Hex(c.Scope)] = chain
 			}
-			for i := range valid {
-				valid[i].event.Position = positionIn(chain, valid[i].c.ID)
+			cand.Rank = positionIn(chain, c.ID)
+			cands = append(cands, cand)
+		}
+	}
+	run := binaries.New(cfg)
+	return Judge(cfg, cands, func(seed string) (SeedInfo, bool) {
+		sd, err := r.Seed(ctx, "sha256:"+seed)
+		if err != nil {
+			return SeedInfo{}, false
+		}
+		return SeedInfo{Label: sd.Name, Parent: sd.Parent}, true
+	}, func(seed string) (nregistry.ScopeHead, error) { return run.ScopeState(ctx, "sha256:"+seed) })
+}
+
+// Signer is a key that verified a close or reopen, with the tier this repository holds it in and the name
+// of its key file.
+type Signer struct{ KeyID, Tier, Name string }
+
+// Candidate is a claim that closes or reopens a scope, as a reader gathered it: the union through the
+// kernel's reads, or the index's store, where the kernel's verdicts on each record are written down.
+type Candidate struct {
+	// ID is the claim, Subject the seed it is about, Scope the scope it is chained into, Head the head a
+	// close names and When the time it states.
+	ID, Subject, Scope, Head, When string
+	// Closes is true for a close, false for a reopen.
+	Closes bool
+	// Signers are the keys of this repository's tiers that verified it.
+	Signers []Signer
+	// Rank orders a scope's claims by their place in the parent's chain: a later claim ranks higher. -1:
+	// the chain does not lead to the claim.
+	Rank int
+}
+
+// SeedInfo is what a seed says of its scope.
+type SeedInfo struct{ Label, Parent string }
+
+// Judge decides which scopes the candidates close. seed says what a scope's seed names (false: no registry
+// holds it); state is the kernel's reading of one scope's own files (registry.ScopeHeads), called only for a
+// scope some valid close still names, so a repository with no closes reads no scope at all.
+func Judge(cfg *config.Config, cands []Candidate, seed func(hex string) (SeedInfo, bool), state func(hex string) (nregistry.ScopeHead, error)) (*Set, error) {
+	byScope := map[string][]Candidate{}
+	for _, c := range cands {
+		byScope[Hex(c.Subject)] = append(byScope[Hex(c.Subject)], c)
+	}
+	var out []Scope
+	for _, hx := range sortedKeys(byScope) {
+		sd, ok := seed(hx)
+		if !ok {
+			continue // names no scope this repository holds the seed of: nothing to close
+		}
+		lead := leadKeyID(cfg, "sha256:"+hx)
+		type judged struct {
+			Candidate
+			event Event
+			why   string
+		}
+		var valid, invalid []judged
+		for _, c := range byScope[hx] {
+			j := judged{Candidate: c, event: Event{ID: c.ID, When: c.When, Head: c.Head, Position: c.Rank}}
+			var chosen *Signer
+			for i := range c.Signers {
+				if c.Signers[i].Tier == config.CloseTier || (lead != "" && c.Signers[i].KeyID == lead) {
+					chosen = &c.Signers[i]
+					break
+				}
 			}
-			sort.SliceStable(valid, func(i, j int) bool { return valid[i].event.Position < valid[j].event.Position })
+			switch {
+			case chosen == nil:
+				if len(c.Signers) > 0 {
+					j.event.Signer, j.event.SignerName = c.Signers[0].KeyID, c.Signers[0].Name
+				}
+				j.why = "signed by no key of the close tier and not by this scope's pinned lead"
+				invalid = append(invalid, j)
+			case Hex(c.Scope) != Hex(sd.Parent):
+				j.event.Signer, j.event.SignerName = chosen.KeyID, chosen.Name
+				j.why = "not chained into the scope's parent"
+				invalid = append(invalid, j)
+			default:
+				j.event.Signer, j.event.SignerName = chosen.KeyID, chosen.Name
+				valid = append(valid, j)
+			}
+		}
+		if len(valid) > 0 {
+			sort.SliceStable(valid, func(i, j int) bool { return valid[i].Rank < valid[j].Rank })
 			latest := valid[len(valid)-1]
-			if !latest.closes {
+			if !latest.Closes {
 				continue // reopened: an open scope like any other
 			}
-			sc := Scope{Seed: "sha256:" + seed, Label: sd.Name, Parent: sd.Parent, Close: latest.event, State: Valid}
-			st, err := run.ScopeState(ctx, "sha256:"+seed)
+			sc := Scope{Seed: "sha256:" + hx, Label: sd.Label, Parent: sd.Parent, Close: latest.event, State: Valid}
+			st, err := state(hx)
 			switch {
 			case err != nil:
 				return nil, fmt.Errorf("reading scope %s to check its close: %w", sc.Seed, err)
@@ -280,10 +326,10 @@ func Read(ctx context.Context, cfg *config.Config, r index.Reader) (*Set, error)
 		}
 		// No valid claim names it: shown as the latest close that was refused, so the operator sees it.
 		for i := len(invalid) - 1; i >= 0; i-- {
-			if invalid[i].closes {
+			if invalid[i].Closes {
 				c := invalid[i]
-				sc := Scope{Seed: "sha256:" + seed, Label: sd.Name, Parent: sd.Parent, Close: c.event, State: InvalidSigner, Why: c.why}
-				if st, err := run.ScopeState(ctx, "sha256:"+seed); err == nil {
+				sc := Scope{Seed: "sha256:" + hx, Label: sd.Label, Parent: sd.Parent, Close: c.event, State: InvalidSigner, Why: c.why}
+				if st, err := state(hx); err == nil {
 					sc.Records = st.ChainLen
 				}
 				out = append(out, sc)
@@ -292,13 +338,6 @@ func Read(ctx context.Context, cfg *config.Config, r index.Reader) (*Set, error)
 		}
 	}
 	return &Set{Scopes: out}, nil
-}
-
-type candidate struct {
-	c      binaries.ClaimAxis
-	closes bool
-	event  Event
-	why    string
 }
 
 // positionIn is a claim's place in a chain given as id -> prev: the seed is 0 and is not a key of it, so
@@ -331,13 +370,6 @@ func headOf(obj any) string {
 		}
 	}
 	return ""
-}
-
-func firstSigner(ss []verify.Signer) (keyid, name string) {
-	if len(ss) == 0 {
-		return "", ""
-	}
-	return ss[0].KeyID, nameOf(ss[0].Path)
 }
 
 func nameOf(path string) string { return strings.TrimSuffix(filepath.Base(path), ".pub") }

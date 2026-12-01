@@ -75,18 +75,28 @@ func refuseNamedClosed(ctx context.Context, cfg *config.Config, r index.Reader, 
 // refuseSayIntoClosed refuses a claim into a closed scope, before anything is signed: a record chained
 // into a closed scope after its close voids the close, which would load the scope again for every reader
 // because of one claim.
-func refuseSayIntoClosed(ctx context.Context, cfg *config.Config, r index.Reader, scopeID string) error {
+//
+// It is a convenience against doing that by accident, so it costs nothing: it asks the index, when one is
+// running (never starting it), whether the scope has a stub in this repository's view, and does nothing when
+// no index answers. It never opens the registries' union. A say into a closed scope that gets through (no
+// index, or a stub somebody deleted) voids the close in the open, and says's head still comes from the
+// kernel alone.
+func refuseSayIntoClosed(ctx context.Context, cfg *config.Config, scopeID string) error {
 	if scopeID == "" || !closed.Possible(cfg) {
 		return nil
 	}
-	set, err := closed.Compute(ctx, cfg, r)
+	d := oxigraph.Up(ctx, cfg)
+	if d == nil {
+		return nil
+	}
+	keys, err := trustedKeys(cfg)
 	if err != nil {
-		return refuse("kernel", "ADR-023", "deciding whether the scope is closed: %v", err)
+		return nil
 	}
-	if c := set.Find(cfg, scopeID); c != nil {
-		return refuse("scope.closed", "ADR-023 D4", "scope %s is closed (%s): a claim chained into it now would void its close. Reopen it first with `cockpit scope reopen`", c.Seed, c.Close.ID)
+	if isClosed, err := oxigraph.ClosedInView(ctx, d, cfg, keys, scopeID); err != nil || !isClosed {
+		return nil
 	}
-	return nil
+	return refuse("scope.closed", "ADR-023 D4", "scope %s is closed: a claim chained into it now would void its close. Reopen it first with `cockpit scope reopen`", scopeID)
 }
 
 // leftOutKey carries the scopes a read already decided to leave out, so the container projection and the

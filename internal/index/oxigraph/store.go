@@ -144,7 +144,7 @@ func (d *Daemon) prepare(ctx context.Context, cfg *config.Config, keys []ed25519
 	}
 	// Which scopes are closed is decided from the registries as they are now, after they were read into
 	// the store. A view is patched only against the same set: the digest is part of what it is built under.
-	leftOut, err := d.closedScopes(ctx, cfg, regs)
+	leftOut, err := d.closedScopes(ctx, cfg, vc, regs)
 	if err != nil {
 		return nil, err
 	}

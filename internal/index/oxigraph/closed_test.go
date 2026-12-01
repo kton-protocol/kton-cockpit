@@ -180,6 +180,46 @@ func TestClosedView_APatchNeverTakesAClosedScopeIn(t *testing.T) {
 	}
 }
 
+// What a close costs the readers it exists for (ADR-023, SPEED): a rebuild of a view with a valid close
+// decides the closed set from the store and opens no union, and a say checks the view's stubs and opens
+// none either, beyond what a say opens without any close.
+func TestClosedView_ARebuildAndASayOpenNoUnionBecauseOfAClose(t *testing.T) {
+	v := newClosedView(t)
+	// What a say opens by itself, with nothing closed.
+	u0 := binaries.UnionOpens()
+	v.say(t, "open", "baseline")
+	perSay := binaries.UnionOpens() - u0
+	v.count(t, oxigraph.DatasetClaims, workingOn)
+
+	v.r.ScopeClose(t, "dryrun")
+	u1 := binaries.UnionOpens()
+	if n := v.count(t, oxigraph.DatasetClaims, workingOn); n != "3" {
+		t.Fatalf("want the open scope's 3 claims, got %s", n)
+	}
+	if got := binaries.UnionOpens() - u1; got != 0 {
+		t.Errorf("a rebuild of a view with a valid close opened %d union(s); it must read the closed set from the store", got)
+	}
+	u2 := binaries.UnionOpens()
+	v.say(t, "open", "after-the-close")
+	if got := binaries.UnionOpens() - u2; got > perSay {
+		t.Errorf("a say opened %d union(s) with a close in place, %d without: the closed check must not open one", got, perSay)
+	}
+	u3 := binaries.UnionOpens()
+	if n := v.count(t, oxigraph.DatasetClaims, workingOn); n != "4" {
+		t.Fatalf("after the say: want 4 claims, got %s", n)
+	}
+	if got := binaries.UnionOpens() - u3; got != 0 {
+		t.Errorf("the next read after a say opened %d union(s)", got)
+	}
+	// And the say into the closed scope is still refused, from the view's stub.
+	_, err := cockpit.New(cockpit.Start{}).Say(context.Background(), cockpit.SayRequest{Subject: "urn:example:x", Template: "working-on", Scope: "dryrun",
+		Fields: map[string]string{"step": "late", "by-session": testrepo.SessionID}})
+	var ref *cockpit.Refusal
+	if !errors.As(err, &ref) || ref.Code != "scope.closed" {
+		t.Errorf("a say into the closed scope: want scope.closed, got %v", err)
+	}
+}
+
 // A closed scope's records reaching a registry the view reads is no delta a patch may take: the view is
 // built whole, which leaves the scope out as before.
 func TestClosedView_AClosedScopesRecordsInAnotherRegistryAreNeverPatchedIn(t *testing.T) {
