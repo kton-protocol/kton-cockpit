@@ -34,6 +34,7 @@ import (
 //	scope.unknown             the claim scope is not configured or not ingested
 //	filter.invalid            an ask filter names something that does not exist (SPEC §9.2)
 //	scope                     a scope could not be read or judged (SPEC §9.6)
+//	module.absent             the configuration admits packages or modules and this binary links no module that brings their templates (SPEC §8.1)
 //	identity.locked           the signing key is encrypted and no passphrase was given, or it was wrong (ADR-021)
 //	claim.not-registered      a signed claim is not in this repository's registry when queried back
 //	claim.unconfirmed         the registry holds the claim, but the federation could not confirm it (SPEC §8.5)
@@ -101,6 +102,9 @@ func refuse(code, clause, format string, args ...any) error {
 			if r := LockedRefusal(err); r != nil {
 				return r
 			}
+			if r := ModuleAbsentRefusal(err); r != nil {
+				return r
+			}
 		}
 	}
 	return &Refusal{Code: code, Clause: clause, Reason: fmt.Sprintf(format, args...)}
@@ -113,6 +117,17 @@ func LockedRefusal(err error) *Refusal {
 	var l *keyload.LockedError
 	if errors.As(err, &l) {
 		return &Refusal{Code: "identity.locked", Clause: "ADR-021", Reason: l.Error()}
+	}
+	return nil
+}
+
+// ModuleAbsentRefusal is the module.absent refusal for an error that says the configuration admits packages
+// or modules while this binary links no module that brings their templates, nil for any other error. A
+// binary gets the packages module by importing cockpit/defaults (SPEC §8.1).
+func ModuleAbsentRefusal(err error) *Refusal {
+	var a *binaries.ModuleAbsentError
+	if errors.As(err, &a) {
+		return &Refusal{Code: "module.absent", Clause: "SPEC §8.1", Reason: a.Error()}
 	}
 	return nil
 }

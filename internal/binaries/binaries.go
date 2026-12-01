@@ -17,10 +17,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/gitmick/ktonpkg/scope"
 	"os"
 	"path/filepath"
-	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -29,7 +27,7 @@ import (
 
 	"github.com/kton-protocol/kton-cockpit/internal/config"
 	"github.com/kton-protocol/kton-cockpit/internal/keyload"
-	"github.com/kton-protocol/kton-cockpit/internal/packages"
+	"github.com/kton-protocol/kton-cockpit/internal/vocab"
 	nclaim "kton.dev/nekton/claim"
 	nregistry "kton.dev/nekton/registry"
 	ntemplate "kton.dev/nekton/template"
@@ -675,7 +673,7 @@ type Expect struct{ Template, Revision, Predicate string }
 type ClaimSigner struct {
 	r       *Runner
 	set     ntemplate.Set
-	own     map[string]packages.Aliases
+	own     map[string]vocab.Aliases
 	clashes []string
 	origins map[string]TemplateOrigin
 	keys    map[string]signingKey
@@ -901,7 +899,7 @@ func (r *Runner) Templates() (ntemplate.Set, error) {
 // through, by template name (SPEC §9.11). The repository's alias file is the set's; a package's own
 // aliases resolve only that package's templates: its predicate and context before they reach the set,
 // its fields in the view and its iri values at say. No package alias enters the set (kton-review A1).
-func (r *Runner) TemplatesAndAliases() (ntemplate.Set, map[string]packages.Aliases, error) {
+func (r *Runner) TemplatesAndAliases() (ntemplate.Set, map[string]vocab.Aliases, error) {
 	set, own, _, _, err := r.templatesFull()
 	return set, own, err
 }
@@ -945,12 +943,59 @@ func (r *Runner) TemplateAllowed(name string) (bool, error) {
 	if r.cfg.AllowsTemplate(name) {
 		return true, nil
 	}
-	voc, verr := packages.Allowed(r.cfg.RepoRoot, r.cfg.Raw.Claims.AllowedPackages, r.cfg.Raw.Claims.AllowedModules)
+	provided, verr := r.provided()
 	if verr != nil {
 		return false, verr
 	}
-	_, ok := voc.Templates[name]
-	return ok, nil
+	for _, t := range provided.Templates {
+		if t.Name == name {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// lookupProvider is vocab.Lookup; a test replaces it to link no provider, or a fake one.
+var lookupProvider = vocab.Lookup
+
+// providerModule is the name of the module that brings package templates (vocab.TemplateProvider).
+const providerModule = "packages"
+
+// ModuleAbsentError is the configuration admitting what only a module the binary does not link can bring
+// (claims.allowedPackages or claims.allowedModules, with no template provider registered). The cockpit
+// reports it as the refusal module.absent.
+type ModuleAbsentError struct{ Module string }
+
+func (e *ModuleAbsentError) Error() string {
+	return fmt.Sprintf("claims.allowedPackages or claims.allowedModules is set, but this binary does not link the %s module, "+
+		"which brings their templates: import github.com/kton-protocol/kton-cockpit/cockpit/defaults (or the module, "+
+		"cockpit/packagesmod) in the binary that embeds the cockpit", e.Module)
+}
+
+// provided asks the registered template provider for the templates the configuration admits beyond the
+// repository's own. Nothing admitted, nothing asked: the core reads the repository's directory alone. A
+// configuration that admits something no linked module can bring is a ModuleAbsentError, not a silent
+// shortfall.
+func (r *Runner) provided() (vocab.Provided, error) {
+	sel := vocab.Selection{RepoRoot: r.cfg.RepoRoot, Packages: r.cfg.Raw.Claims.AllowedPackages, Modules: r.cfg.Raw.Claims.AllowedModules}
+	if !sel.Configured() {
+		return vocab.Provided{}, nil
+	}
+	p, ok := lookupProvider(providerModule)
+	if !ok {
+		return vocab.Provided{}, &ModuleAbsentError{Module: providerModule}
+	}
+	return p.Templates(context.Background(), sel)
+}
+
+// rowsOf says a template's JSON declares its claims are rows, not versions ("claims": "rows", ADR-018
+// section 5). Anything else, an unreadable body included, is not rows: the kernel reports a body it
+// cannot read.
+func rowsOf(body []byte) bool {
+	var c struct {
+		Claims string `json:"claims"`
+	}
+	return json.Unmarshal(body, &c) == nil && c.Claims == "rows"
 }
 
 // TemplateClashes are the package templates left out because an earlier source declares their
@@ -971,7 +1016,7 @@ func (r *Runner) RefusedTemplates() map[string]string {
 	return set.Refused()
 }
 
-func (r *Runner) templatesFull() (ntemplate.Set, map[string]packages.Aliases, []string, map[string]TemplateOrigin, error) {
+func (r *Runner) templatesFull() (ntemplate.Set, map[string]vocab.Aliases, []string, map[string]TemplateOrigin, error) {
 	if why := MisplacedAliases(r.cfg); why != "" {
 		return ntemplate.Set{}, nil, nil, nil, fmt.Errorf("%s", why)
 	}
@@ -1001,7 +1046,7 @@ func (r *Runner) templatesFull() (ntemplate.Set, map[string]packages.Aliases, []
 	} else if !os.IsNotExist(err) {
 		return ntemplate.Set{}, nil, nil, nil, fmt.Errorf("template directory %s: %w", r.cfg.TemplatesDir, err)
 	}
-	voc, err := packages.Allowed(r.cfg.RepoRoot, r.cfg.Raw.Claims.AllowedPackages, r.cfg.Raw.Claims.AllowedModules)
+	provided, err := r.provided()
 	if err != nil {
 		return ntemplate.Set{}, nil, nil, nil, err
 	}
@@ -1011,7 +1056,8 @@ func (r *Runner) templatesFull() (ntemplate.Set, map[string]packages.Aliases, []
 	// One predicate, one template: the view finds a claim's template, and so the aliases its fields
 	// resolve through, by predicate, so a second source declaring a predicate would change how the
 	// first's claims read (kton-review P1 on #175). The repository's own templates come first, then
-	// the packages in the order they were admitted (claims.allowedPackages), each one's templates by
+	// the provider's templates in the order it gives them (the packages module: the packages in the order
+	// they were admitted, claims.allowedPackages, each one's templates by
 	// name; a package template whose predicate an earlier one declares is not offered, and doctor
 	// names it.
 	origins := map[string]TemplateOrigin{}
@@ -1024,31 +1070,11 @@ func (r *Runner) templatesFull() (ntemplate.Set, map[string]packages.Aliases, []
 			}
 		}
 	}
-	rank := map[string]int{}
-	for i, id := range r.cfg.Raw.Claims.AllowedPackages {
-		if _, seen := rank[id]; !seen {
-			rank[id] = i
-		}
-	}
-	names := make([]string, 0, len(voc.Templates))
-	for name := range voc.Templates {
-		names = append(names, name)
-	}
-	sort.Slice(names, func(i, j int) bool {
-		ri, rj := rank[voc.From["template:"+names[i]].Package], rank[voc.From["template:"+names[j]].Package]
-		if ri != rj {
-			return ri < rj
-		}
-		return names[i] < names[j]
-	})
 	var clashes []string
-	own := map[string]packages.Aliases{}
-	for _, name := range names {
-		b := voc.Templates[name]
-		src := voc.From["template:"+name]
+	own := map[string]vocab.Aliases{}
+	for _, pt := range provided.Templates {
+		name, b, src, al := pt.Name, pt.Body, pt.Origin, pt.Aliases
 		origin := TemplateOrigin{Package: src.Package, PackageName: src.Name, Revision: src.Revision}
-		al := voc.Aliases[src.Name]
-		b = packages.ResolvedTemplate(b, al)
 		var decl struct {
 			Predicate string `json:"predicate"`
 		}
@@ -1061,8 +1087,8 @@ func (r *Runner) templatesFull() (ntemplate.Set, map[string]packages.Aliases, []
 			claimed[p] = "the template " + name + " of the package " + src.Name
 		}
 		if _, local := raw[name]; local && !strings.Contains(name, "/") {
-			name = voc.From["template:"+name].Name + "/" + name
-			b = packages.Renamed(b, name)
+			name = src.Name + "/" + name
+			b = vocab.Renamed(b, name)
 		}
 		raw["package:"+name] = b
 		origins[name] = origin
@@ -1094,9 +1120,7 @@ func (r *Runner) templatesFull() (ntemplate.Set, map[string]packages.Aliases, []
 		if b, ok := raw["package:"+name]; ok {
 			body = b
 		}
-		if c, err := scope.TemplateClaims(body); err == nil && c == scope.ClaimsRows {
-			o.Rows = true
-		}
+		o.Rows = rowsOf(body)
 		origins[name] = o
 	}
 	// Reported rather than absorbed: a file in the template directory that is not a template is
