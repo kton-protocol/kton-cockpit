@@ -1589,6 +1589,15 @@ existed by a given time, or anything a scheme this cockpit has never heard of ex
 stores such evidence as opaque bytes under a scheme token the kernel never interprets, and leaves
 deciding what any of it is worth to a cockpit. This clause is that decision.
 
+Carrying and anchoring are optional modules (`cockpit/materialmod`, `cockpit/anchormod`, both in `cockpit/defaults`): the core
+calls them through hooks and does not import them (PRINCIPLES.md, principle 1). A configuration that asks for
+`material.attach` or `anchor.enabled`, or for roots to evaluate evidence against, in a binary that does not link the
+module MUST be refused as `module.absent` before anything is written, never skipped.
+
+> **Checked by:** `TestRecordHooks_WithoutTheModulesSayWorksWhereNothingIsAsked`,
+> `TestRecordHooks_WhereTheConfigurationAsksForAMissingModuleIsModuleAbsent`,
+> `TestRecordHooks_DescribeNeedsTheMaterialModuleOnlyWhereMaterialIsConfigured`.
+
 ### 11.1 Carrying
 
 A cockpit MUST attach every piece of evidence its configuration declares to every record it writes,

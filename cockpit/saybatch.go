@@ -4,15 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/kton-protocol/kton-cockpit/internal/recordhook"
 	"slices"
 	"strings"
 
 	"kton.dev/plankton/core"
 
-	"github.com/kton-protocol/kton-cockpit/internal/anchor"
 	"github.com/kton-protocol/kton-cockpit/internal/binaries"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
-	"github.com/kton-protocol/kton-cockpit/internal/material"
 	"github.com/kton-protocol/kton-cockpit/internal/show"
 )
 
@@ -45,6 +44,9 @@ func (c *Cockpit) SayBatch(ctx context.Context, in SayBatchRequest) (*SayBatchRe
 	}
 	if !cfg.Raw.Verbs.Say {
 		return nil, refuse("verb.disabled", "SPEC §6", "say is disabled by this repo's cockpit.config.json")
+	}
+	if err := recordhook.Preflight(cfg); err != nil {
+		return nil, ModuleAbsentRefusal(err)
 	}
 	switch {
 	case len(in.Claims) == 0:
@@ -218,15 +220,13 @@ func (c *Cockpit) SayBatch(ctx context.Context, in SayBatchRequest) (*SayBatchRe
 	// Each claim carries what one say's claim carries: the configured evidence, and its anchor when the
 	// repository anchors (kton-review A1 on #188), so no form of say is laxer than another (SPEC §6).
 	for i := range out.Claims {
-		if err := material.Attach(ctx, cfg, r, out.Claims[i].ClaimID, material.Claim); err != nil {
-			return nil, at(i, refuseStored(stored, nil, "material", "SPEC §11", "%v", err))
+		e, err := recordhook.Run(ctx, cfg, r, out.Claims[i].ClaimID, recordhook.Claim)
+		if err != nil {
+			f := recordhook.FailureOf("hook", err)
+			return nil, at(i, refuseStored(stored, nil, f.Code, f.Clause, "%v", err))
 		}
-		if cfg.Raw.Anchor.Enabled {
-			e, err := anchor.Record(ctx, cfg, out.Claims[i].ClaimID, anchor.Claim)
-			if err != nil {
-				return nil, at(i, refuseStored(stored, nil, "anchor", "", "the claim was registered but anchoring it failed: %v", err))
-			}
-			out.Claims[i].RekorLogIndex, out.Claims[i].RekorUUID = e.LogIndex, e.UUID
+		if e.RekorUUID != "" {
+			out.Claims[i].RekorLogIndex, out.Claims[i].RekorUUID = e.RekorLogIndex, e.RekorUUID
 		}
 	}
 

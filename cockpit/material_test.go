@@ -11,6 +11,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
+	"github.com/kton-protocol/kton-cockpit/internal/recordhook"
 	"math/big"
 	"os"
 	"os/exec"
@@ -109,8 +110,8 @@ func TestMaterial_ACertificateForTheSigningKeyIsAttachedAndReportedVerified(t *t
 		t.Fatalf("expected exactly the one configured attachment on the record, got %d: %+v", len(rec.Material), rec.Material)
 	}
 	m := rec.Material[0]
-	if m.Verdict != material.Verified {
-		t.Fatalf("want %q, got %q (%s)", material.Verified, m.Verdict, m.Detail)
+	if m.Verdict != recordhook.Verified {
+		t.Fatalf("want %q, got %q (%s)", recordhook.Verified, m.Verdict, m.Detail)
 	}
 	if !strings.Contains(m.Detail, "Jane Researcher") {
 		t.Errorf("ask does not report WHO the certificate identifies: %q", m.Detail)
@@ -139,8 +140,8 @@ func TestMaterial_AnUnknownSchemeIsCarriedNotRejected(t *testing.T) {
 	if len(rec.Material) != 1 {
 		t.Fatalf("the unlisted scheme was not attached at all: %+v", rec.Material)
 	}
-	if got := rec.Material[0].Verdict; got != material.Carried {
-		t.Fatalf("want %q for evidence nothing can read, got %q (%s)", material.Carried, got, rec.Material[0].Detail)
+	if got := rec.Material[0].Verdict; got != recordhook.Carried {
+		t.Fatalf("want %q for evidence nothing can read, got %q (%s)", recordhook.Carried, got, rec.Material[0].Detail)
 	}
 	if rec.Material[0].Scheme != "acme-internal-badge-v3" {
 		t.Errorf("the scheme token was not preserved: %+v", rec.Material[0])
@@ -167,8 +168,8 @@ func TestMaterial_ACertificateForSomebodyElseIsReportedFailed(t *testing.T) {
 	if len(rec.Material) != 1 {
 		t.Fatalf("expected one attachment, got %d", len(rec.Material))
 	}
-	if got := rec.Material[0].Verdict; got != material.Failed {
-		t.Fatalf("want %q for a certificate belonging to another key, got %q (%s)", material.Failed, got, rec.Material[0].Detail)
+	if got := rec.Material[0].Verdict; got != recordhook.Failed {
+		t.Fatalf("want %q for a certificate belonging to another key, got %q (%s)", recordhook.Failed, got, rec.Material[0].Detail)
 	}
 }
 
@@ -231,7 +232,7 @@ func TestMaterial_ClaimsCarryItToo(t *testing.T) {
 		if rec.ID != sayOut.ClaimID {
 			continue
 		}
-		if len(rec.Material) != 1 || rec.Material[0].Verdict != material.Verified {
+		if len(rec.Material) != 1 || rec.Material[0].Verdict != recordhook.Verified {
 			t.Fatalf("the claim does not carry the configured certificate as verified: %+v", rec.Material)
 		}
 		return
@@ -335,8 +336,8 @@ func TestMaterial_PreflightReportsTheVerdictBeforeAnythingIsPublished(t *testing
 		r.WriteConfig(t, raw)
 
 		got := material.Preflight(r.Config(t))
-		if len(got) != 1 || got[0].Verdict != material.Verified {
-			t.Fatalf("want one %q report, got %+v", material.Verified, got)
+		if len(got) != 1 || got[0].Verdict != recordhook.Verified {
+			t.Fatalf("want one %q report, got %+v", recordhook.Verified, got)
 		}
 	})
 
@@ -350,8 +351,8 @@ func TestMaterial_PreflightReportsTheVerdictBeforeAnythingIsPublished(t *testing
 		r.WriteConfig(t, raw)
 
 		got := material.Preflight(r.Config(t))
-		if len(got) != 1 || got[0].Verdict != material.Carried {
-			t.Fatalf("want one %q report, got %+v", material.Carried, got)
+		if len(got) != 1 || got[0].Verdict != recordhook.Carried {
+			t.Fatalf("want one %q report, got %+v", recordhook.Carried, got)
 		}
 		if !strings.Contains(got[0].Detail, "x509Roots") {
 			t.Errorf("the operator is not told what to configure: %q", got[0].Detail)
@@ -379,8 +380,8 @@ func TestMaterial_PreflightReportsTheVerdictBeforeAnythingIsPublished(t *testing
 		r.WriteConfig(t, cfgRaw)
 
 		got := material.Preflight(r.Config(t))
-		if len(got) != 1 || got[0].Verdict != material.Verified {
-			t.Fatalf("want one %q report for the claim key's certificate, got %+v", material.Verified, got)
+		if len(got) != 1 || got[0].Verdict != recordhook.Verified {
+			t.Fatalf("want one %q report for the claim key's certificate, got %+v", recordhook.Verified, got)
 		}
 	})
 }
@@ -408,7 +409,7 @@ func TestMaterial_TheVerdictIsNeverStored(t *testing.T) {
 	// The control: this repo does report it as verified, so the assertion below is about what
 	// TRAVELS rather than about a verdict that was never reached.
 	if got := askFotonRecord(t, pub.OutputHashes["data/out.csv"], pub.FotonID); len(got.Material) != 1 ||
-		got.Material[0].Verdict != material.Verified {
+		got.Material[0].Verdict != recordhook.Verified {
 		t.Fatalf("control: this repo should report the certificate verified, got %+v", got.Material)
 	}
 

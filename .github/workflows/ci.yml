@@ -153,9 +153,8 @@ jobs:
     name: the VS Code extension
     # extension/ is a TypeScript project of its own (its own package.json and lockfile), so it runs
     # only when extension/** changed, and on the schedule and on request. The filter is a step and
-    # not a workflow-level `paths:`: that would gate the Go jobs above as well. The e2e
-    # (extension/test/e2e/run.sh) is not here: it needs the host's docker socket, which is root on the
-    # host, so it runs locally or on a dedicated throwaway runner (extension/README.md).
+    # not a workflow-level `paths:`: that would gate the Go jobs above as well. The e2e is the job
+    # below.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -218,6 +217,74 @@ jobs:
           name: kton-workbench-vsix
           path: cockpit/extension/out/kton-workbench.vsix
           if-no-files-found: error
+
+  extension-e2e:
+    name: the VS Code extension, end to end
+    # extension/test/e2e/run.sh in a real editor against the cockpit built from this checkout, so a change
+    # to the core cannot break the window unnoticed (MH 01.12.). It runs on every change to Go code or
+    # extension/, not only on extension changes. The run gives its containers the docker socket, which is
+    # root on the host, so it runs only here, on GitHub's hosted runner: a throwaway VM per job. Never on a
+    # shared machine and never on a self-hosted runner (the repository is public). The job reads nothing
+    # secret and its token can only read.
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: cockpit
+          fetch-depth: 0
+
+      - name: did Go code or extension/ change?
+        id: changed
+        working-directory: cockpit
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          case "$EVENT" in schedule|workflow_dispatch) echo "run=true" >> "$GITHUB_OUTPUT"; exit 0;; esac
+          if [ -z "$BASE" ] || ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then echo "run=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          if git diff --quiet "$BASE" HEAD -- '*.go' go.mod go.sum extension/ .github/workflows/ci.yml; then
+            echo "no Go code, extension/ or this workflow changed since $BASE"; echo "run=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/setup-node@v4
+        if: steps.changed.outputs.run == 'true'
+        with:
+          node-version-file: cockpit/extension/.nvmrc
+          cache: npm
+          cache-dependency-path: cockpit/extension/package-lock.json
+
+      - name: vsce package
+        if: steps.changed.outputs.run == 'true'
+        working-directory: cockpit/extension
+        run: |
+          npm ci
+          npm run package
+
+      # The cockpit of this checkout, built the way the script documents (a pinned Go image, from git HEAD).
+      - name: build the cockpit
+        if: steps.changed.outputs.run == 'true'
+        working-directory: cockpit/extension
+        run: test/e2e/build-cockpit.sh "$RUNNER_TEMP/cockpit-bin/cockpit"
+
+      # The window's poll as in the extension owner's gates (ui-shell): one poll on this runner takes longer
+      # than run.sh's local default of 2 s, and the poll-bound waits grow with it.
+      - name: test/e2e/run.sh
+        if: steps.changed.outputs.run == 'true'
+        working-directory: cockpit/extension
+        env:
+          POLL_SECONDS: "30"
+        run: test/e2e/run.sh "$RUNNER_TEMP/e2e-work" "$RUNNER_TEMP/cockpit-bin/cockpit"
+
+      # Screenshots, smoke-results.json and run.json (only PNG and JSON are written there).
+      - uses: actions/upload-artifact@v4
+        if: always() && steps.changed.outputs.run == 'true'
+        with:
+          name: extension-e2e-out
+          path: cockpit/extension/test/e2e/out/
+          if-no-files-found: ignore
 
   kernel-main:
     name: against kton main (advisory)
