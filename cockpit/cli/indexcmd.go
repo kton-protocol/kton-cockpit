@@ -6,6 +6,7 @@ package cli
 //	cockpit index start     start it now rather than at the first query
 //	cockpit index stop      stop it; its store stays
 //	cockpit index rebuild   empty it; every registry is read again at the next query that reads it
+//	cockpit index sweep [--older <duration>]  forget the registries no view reads any more (evict.go)
 //	cockpit index registries  which registries it holds, how current, and which repositories read them
 
 import (
@@ -15,6 +16,8 @@ import (
 	"sort"
 	"time"
 
+	"github.com/kton-protocol/kton-cockpit/cockpit"
+	"github.com/kton-protocol/kton-cockpit/internal/binaries"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
 	"github.com/kton-protocol/kton-cockpit/internal/index/oxigraph"
 	"github.com/kton-protocol/kton-cockpit/internal/packages"
@@ -166,9 +169,12 @@ func indexStatus(ctx context.Context, cfg *config.Config) (IndexStatus, error) {
 }
 
 func runIndex(ctx context.Context, args []string) error {
+	if len(args) > 0 && args[0] == "sweep" {
+		return runIndexSweep(ctx, args[1:])
+	}
 	asJSON := len(args) == 2 && (args[0] == "status" || args[0] == "registries") && args[1] == "--json"
 	if len(args) != 1 && !asJSON {
-		return fmt.Errorf("usage: cockpit index status [--json]|registries [--json]|start|stop|rebuild")
+		return fmt.Errorf("usage: cockpit index status [--json]|registries [--json]|sweep [--older <duration>]|start|stop|rebuild")
 	}
 	cfg, err := config.Load(ctx, ".")
 	if err != nil {
@@ -291,4 +297,65 @@ func redact(u string) string {
 	}
 	p.User = nil
 	return p.String()
+}
+
+// runIndexSweep is `cockpit index sweep [--older <duration>]`: oxigraph.Sweep, printed. The registries of
+// this repository's configuration are never evicted.
+func runIndexSweep(ctx context.Context, args []string) error {
+	older := 7 * 24 * time.Hour
+	switch {
+	case len(args) == 0:
+	case len(args) == 2 && args[0] == "--older":
+		var err error
+		if older, err = time.ParseDuration(args[1]); err != nil || older < 0 {
+			return fmt.Errorf("--older takes a duration such as 168h or 0s: %q", args[1])
+		}
+	default:
+		return fmt.Errorf("usage: cockpit index sweep [--older <duration>]")
+	}
+	cfg, err := config.Load(ctx, ".")
+	if err != nil {
+		return err
+	}
+	var d *oxigraph.Daemon
+	if cfg.Raw.Index.URL != "" {
+		return fmt.Errorf("index.url names a daemon this cockpit did not start; sweep it where it runs")
+	}
+	if d, _, err = oxigraph.Running(ctx); err != nil || d == nil {
+		fmt.Println("no index daemon answers: nothing to sweep (cockpit index status)")
+		return err
+	}
+	inputs, err := binaries.Inputs(ctx, cfg)
+	if err != nil {
+		return err
+	}
+	var protect []string
+	for _, in := range inputs {
+		protect = append(protect, in.PlanktonDir, in.NektonDir)
+	}
+	slot, err := cockpit.IndexSlot(ctx, cfg)
+	if err != nil {
+		return err
+	}
+	rep, err := d.Sweep(ctx, protect, []string{slot}, older)
+	if err != nil {
+		return err
+	}
+	if rep.Skipped != "" {
+		fmt.Printf("nothing swept: %s\n", rep.Skipped)
+		return nil
+	}
+	for _, e := range rep.Evicted {
+		where := e.Dir
+		if where == "" {
+			where = e.ID + " (directory not noted)"
+		}
+		fmt.Printf("evicted %s: %d record(s), %d attribution(s)\n", graphicOnly(where), e.Records, e.Attributions)
+	}
+	for _, v := range rep.Views {
+		fmt.Printf("dropped view %s: %d graph(s)\n", graphicOnly(v.Slot), v.Graphs)
+	}
+	fmt.Printf("%d registr(ies) evicted, %d view(s) dropped; %d without a read note marked unread (evicted once unread for %s)\n",
+		len(rep.Evicted), len(rep.Views), rep.Noted+rep.ViewsNoted, older)
+	return nil
 }

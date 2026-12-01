@@ -338,7 +338,7 @@ func start(ctx context.Context, cfg *config.Config, dir, image string) (*Daemon,
 		"--user", fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid()),
 		"--cap-drop=ALL", "--security-opt=no-new-privileges",
 		"--memory", memory,
-		"--volume", store + ":/data",
+		"--volume", store+":/data",
 		image, "serve", "--location", "/data", "--bind", "0.0.0.0:7878")
 	if out, err := exec.CommandContext(ctx, engine, args...).CombinedOutput(); err != nil {
 		return nil, fmt.Errorf("starting the index daemon: %v\n%s", err, bytes.TrimSpace(out))
