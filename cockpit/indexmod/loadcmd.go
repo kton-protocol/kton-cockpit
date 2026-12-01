@@ -1,16 +1,18 @@
-package cli
+package indexmod
 
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	"github.com/kton-protocol/kton-cockpit/cockpit"
+	"github.com/kton-protocol/kton-cockpit/internal/termsafe"
 )
 
 // runLoad is `cockpit load` (ADR-017, SPEC §12.6): a file's RDF into the index, as a graph named by its
 // hash, for this repository's queries. An operator command: it signs nothing.
 func runLoad(ctx context.Context, args []string) error {
-	asJSON := hasFlag(args, "--json")
+	asJSON := slices.Contains(args, "--json")
 	var files []string
 	var as, drop, label string
 	list := false
@@ -39,7 +41,7 @@ func runLoad(ctx context.Context, args []string) error {
 	c := cockpit.New(cockpit.Start{})
 	switch {
 	case list:
-		l, err := c.LoadedGraphs(ctx)
+		l, err := LoadedGraphs(ctx, c)
 		if err != nil {
 			return err
 		}
@@ -50,14 +52,14 @@ func runLoad(ctx context.Context, args []string) error {
 			fmt.Println("nothing is loaded for this repository")
 		}
 		for _, g := range l.Loaded {
-			fmt.Printf("%s  %d triples  %s  from %s  (%s)\n", graphicOnly(g.Hash), g.Triples, graphicOnly(g.MediaType), graphicOnly(g.From), graphicOnly(g.Loaded))
+			fmt.Printf("%s  %d triples  %s  from %s  (%s)\n", termsafe.Graphic(g.Hash), g.Triples, termsafe.Graphic(g.MediaType), termsafe.Graphic(g.From), termsafe.Graphic(g.Loaded))
 		}
 		for _, m := range l.Missing {
-			fmt.Printf("%s  NOT LOADED: on this checkout's load list, from %s, but %s\n", graphicOnly(m.Hash), graphicOnly(m.From), graphicOnly(m.Why))
+			fmt.Printf("%s  NOT LOADED: on this checkout's load list, from %s, but %s\n", termsafe.Graphic(m.Hash), termsafe.Graphic(m.From), termsafe.Graphic(m.Why))
 		}
 		return nil
 	case drop != "":
-		if err := c.DropLoaded(ctx, drop); err != nil {
+		if err := DropLoaded(ctx, c, drop); err != nil {
 			return err
 		}
 		if asJSON {
@@ -68,7 +70,7 @@ func runLoad(ctx context.Context, args []string) error {
 	case len(files) == 0:
 		return fmt.Errorf("usage: cockpit load <file|sha256:hex>... [--as TYPE] [--label NAME] [--json] | cockpit load --list [--json] | cockpit load --drop <sha256:hex>")
 	}
-	out, err := c.Load(ctx, cockpit.LoadRequest{Files: files, As: as, Label: label})
+	out, err := Load(ctx, c, LoadRequest{Files: files, As: as, Label: label})
 	if err != nil {
 		return err
 	}
@@ -76,7 +78,7 @@ func runLoad(ctx context.Context, args []string) error {
 		return printJSON(out)
 	}
 	for _, g := range out.Loaded {
-		fmt.Printf("loaded %s  %d triples  as %s  from %s\n  query it as GRAPH <%s> { ... }\n", graphicOnly(g.Hash), g.Triples, graphicOnly(g.MediaType), graphicOnly(g.From), graphicOnly(g.Graph))
+		fmt.Printf("loaded %s  %d triples  as %s  from %s\n  query it as GRAPH <%s> { ... }\n", termsafe.Graphic(g.Hash), g.Triples, termsafe.Graphic(g.MediaType), termsafe.Graphic(g.From), termsafe.Graphic(g.Graph))
 	}
 	return nil
 }

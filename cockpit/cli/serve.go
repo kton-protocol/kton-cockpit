@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/kton-protocol/kton-cockpit/cockpit"
+	"github.com/kton-protocol/kton-cockpit/cockpit/module"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
 	"github.com/kton-protocol/kton-cockpit/internal/frontrpc"
 	"github.com/kton-protocol/kton-cockpit/internal/jobs"
@@ -369,12 +370,23 @@ func serveMethods(sess *serveSession) map[string]frontrpc.Handler {
 	m["config/get"] = method(sess, func(_ context.Context, _ *ServeInit, cfg *config.Config, _ none) (ConfigShown, error) {
 		return configShown(cfg)
 	})
-	m["index/status"] = method(sess, func(ctx context.Context, _ *ServeInit, cfg *config.Config, _ none) (IndexStatus, error) {
-		return indexStatus(ctx, cfg)
-	})
-	m["index/registries"] = method(sess, func(ctx context.Context, _ *ServeInit, cfg *config.Config, _ none) (IndexRegistries, error) {
-		return indexRegistries(ctx, cfg)
-	})
+	// What a module answers as data (index/status, index/registries). Without the module they refuse
+	// module.absent, so a frontend learns why there is nothing to draw.
+	for _, name := range []string{"index/status", "index/registries"} {
+		m[name] = method(sess, func(context.Context, *ServeInit, *config.Config, none) (any, error) {
+			return nil, cockpit.ModuleAbsent("serve " + name)
+		})
+	}
+	for _, mod := range module.All() {
+		for _, c := range mod.Commands {
+			if c.Answer != nil {
+				answer := c.Answer
+				m[mod.Name+"/"+c.Name] = method(sess, func(ctx context.Context, _ *ServeInit, cfg *config.Config, _ none) (any, error) {
+					return answer(ctx, cfg.RepoRoot)
+				})
+			}
+		}
+	}
 	m["doctor"] = method(sess, func(ctx context.Context, _ *ServeInit, cfg *config.Config, _ none) (doctorReport, error) {
 		return doctorReportOf(ctx, cfg), nil
 	})

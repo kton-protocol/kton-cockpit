@@ -1,4 +1,4 @@
-package cli
+package indexmod
 
 // indexcmd.go is `cockpit index`: the machine's index daemon (ADR-012), an operator's business.
 //
@@ -10,14 +10,17 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/url"
+	"os"
 	"sort"
 	"time"
 
 	"github.com/kton-protocol/kton-cockpit/internal/config"
 	"github.com/kton-protocol/kton-cockpit/internal/index/oxigraph"
 	"github.com/kton-protocol/kton-cockpit/internal/packages"
+	"github.com/kton-protocol/kton-cockpit/internal/termsafe"
 )
 
 // IndexRegistries is `index registries --json`: every registry the machine's index holds, and for each
@@ -207,14 +210,14 @@ func runIndex(ctx context.Context, args []string) error {
 		case d == nil:
 			fmt.Println("daemon: not started")
 		case !d.Answering:
-			fmt.Printf("daemon: not answering at %s (container %s) — the next query starts it again\n", graphicOnly(d.URL), graphicOnly(d.Container))
+			fmt.Printf("daemon: not answering at %s (container %s) — the next query starts it again\n", termsafe.Graphic(d.URL), termsafe.Graphic(d.Container))
 		default:
-			fmt.Printf("daemon: %s, container %s\n  image  %s\n  schema %d\n  memory %s\n  registries %d\n", graphicOnly(d.URL), graphicOnly(d.Container), graphicOnly(d.Image), d.Schema, graphicOnly(d.Memory), d.Registries)
+			fmt.Printf("daemon: %s, container %s\n  image  %s\n  schema %d\n  memory %s\n  registries %d\n", termsafe.Graphic(d.URL), termsafe.Graphic(d.Container), termsafe.Graphic(d.Image), d.Schema, termsafe.Graphic(d.Memory), d.Registries)
 			for _, w := range st.Warnings {
-				fmt.Printf("  ! %s\n", graphicOnly(w))
+				fmt.Printf("  ! %s\n", termsafe.Graphic(w))
 			}
 		}
-		fmt.Printf("store: %s\n", graphicOnly(st.Store))
+		fmt.Printf("store: %s\n", termsafe.Graphic(st.Store))
 		for _, b := range st.Building {
 			fmt.Printf("building: view %s since %s (%s), %s\n", b.Slot, b.Since.Local().Format("15:04:05"), time.Since(b.Since).Round(time.Second), b.Phase)
 		}
@@ -266,19 +269,19 @@ func printIndexRegistries(l IndexRegistries) {
 		if r.Stale != nil && *r.Stale {
 			state = "  stale: read again at the next query"
 		}
-		fmt.Printf("%s\n  %d record(s), %d key(s), cursor %d%s\n", graphicOnly(where), r.Records, len(r.Keys), r.Cursor, state)
+		fmt.Printf("%s\n  %d record(s), %d key(s), cursor %d%s\n", termsafe.Graphic(where), r.Records, len(r.Keys), r.Cursor, state)
 		for _, by := range r.ReadBy {
-			fmt.Printf("  read for %s, last %s\n", graphicOnly(by.Root), graphicOnly(by.LastRead))
+			fmt.Printf("  read for %s, last %s\n", termsafe.Graphic(by.Root), termsafe.Graphic(by.LastRead))
 		}
 	}
 	for _, root := range l.Roots {
 		if root.Problem != "" {
-			fmt.Printf("\n%s: %s\n", graphicOnly(root.Root), graphicOnly(root.Problem))
+			fmt.Printf("\n%s: %s\n", termsafe.Graphic(root.Root), termsafe.Graphic(root.Problem))
 			continue
 		}
-		fmt.Printf("\n%s admits %d package(s)\n", graphicOnly(root.Root), len(root.Packages))
+		fmt.Printf("\n%s admits %d package(s)\n", termsafe.Graphic(root.Root), len(root.Packages))
 		for _, p := range root.Packages {
-			fmt.Printf("  %s  %s\n", graphicOnly(p.Name), graphicOnly(shortID(p.Revision)))
+			fmt.Printf("  %s  %s\n", termsafe.Graphic(p.Name), termsafe.Graphic(p.Revision[:min(16, len(p.Revision))]))
 		}
 	}
 }
@@ -291,4 +294,54 @@ func redact(u string) string {
 	}
 	p.User = nil
 	return p.String()
+}
+
+func printJSON(v any) error {
+	enc := json.NewEncoder(os.Stdout)
+	enc.SetIndent("", "  ")
+	enc.SetEscapeHTML(false)
+	return enc.Encode(v)
+}
+
+// indexWord is one of the daemon's commands, run as runIndex runs it: sub names it, args follow.
+func indexWord(sub string) func(ctx context.Context, args []string) error {
+	return func(ctx context.Context, args []string) error { return runIndex(ctx, append([]string{sub}, args...)) }
+}
+
+// answerOf is a command's answer as data, for `cockpit serve`.
+func asAnswer[T any](f func(context.Context, *config.Config) (T, error)) func(context.Context, string) (any, error) {
+	return func(ctx context.Context, dir string) (any, error) {
+		cfg, err := config.Load(ctx, dir)
+		if err != nil {
+			return nil, err
+		}
+		return f(ctx, cfg)
+	}
+}
+
+// notes are what `cockpit doctor` says about the index: a daemon near its memory limit stops
+// answering (userinterface, 21.11.: a window federating twelve registries at 2 GiB of 2 GiB), and the
+// machine's shared index, what it runs with and where that came from (cockpit-runtime, 20.11.).
+func notes(ctx context.Context, dir string) []string {
+	cfg, err := config.Load(ctx, dir)
+	if err != nil || cfg.Raw.Index.Kind != "oxigraph" {
+		return nil
+	}
+	var out []string
+	if p, limit, ok := oxigraph.MemoryInUse(ctx, cfg); ok && p >= 85 {
+		out = append(out, fmt.Sprintf("the index daemon uses %.0f%% of its %s of memory: raise index.memory (or the machine's index memory file), then cockpit index stop; the next query starts it with more", p, limit))
+	}
+	if oxigraph.SharedIndex(cfg) {
+		running, from, problem := oxigraph.SharedMemory(cfg)
+		if problem != "" {
+			out = append(out, problem)
+		}
+		if running != "" {
+			if from == "" {
+				from = "not recorded: started by an older cockpit"
+			}
+			out = append(out, fmt.Sprintf("the machine's shared index runs with %s of memory (from %s)", running, from))
+		}
+	}
+	return out
 }

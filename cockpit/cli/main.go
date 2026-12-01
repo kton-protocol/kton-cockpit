@@ -60,10 +60,6 @@ func Main() {
 		err = runMCP(ctx, os.Args[2:])
 	case "serve":
 		err = runServe(ctx, os.Args[2:])
-	case "load":
-		err = runLoad(ctx, os.Args[2:])
-	case "reproduce":
-		err = runReproduce(ctx, os.Args[2:])
 	case "init":
 		err = runInit(ctx)
 	case "show":
@@ -90,8 +86,6 @@ func Main() {
 		err = runSync(ctx, os.Args[2:])
 	case "config":
 		err = runConfig(ctx, os.Args[2:])
-	case "index":
-		err = runIndex(ctx, os.Args[2:])
 	case "install":
 		err = runInstall(ctx, os.Args[2:])
 	case "workflow":
@@ -103,6 +97,8 @@ func Main() {
 	case "help", "-h", "--help":
 		usage()
 		return
+	case "index", "load", "reproduce":
+		err = runModuleWord(ctx, "index", os.Args[1], os.Args[2:])
 	default:
 		m, ok := module.Lookup(os.Args[1])
 		if !ok {
@@ -219,7 +215,6 @@ usage:
   cockpit federation  add <name> <git-URL|checkout> / list / pull / remove — read other registries
   cockpit sync     take in what others shared, share what is here, then pull the federation sources
   cockpit config   show the configuration, or set one value (config persist.share off)
-  cockpit index    status / registries / start / stop / rebuild — the machine's index daemon (index.kind oxigraph)
   cockpit shim     serve --socket PATH | --listen 127.0.0.1:PORT — answer the tool shims (ADR-014)
 %s  cockpit keygen   make a signing identity (keys/<name>.key + .pub, and the claims pair); --encrypt protects the keys with a passphrase
   cockpit version  what this binary is, and which kernel is compiled into it
