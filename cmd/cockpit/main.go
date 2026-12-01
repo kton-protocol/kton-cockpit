@@ -5,6 +5,7 @@ package main
 
 import (
 	"github.com/kton-protocol/kton-cockpit/cockpit/cli"
+	_ "github.com/kton-protocol/kton-cockpit/cockpit/defaults"
 	_ "github.com/kton-protocol/kton-cockpit/cockpit/tool"
 	"kton.dev/plankton/keys"
 )

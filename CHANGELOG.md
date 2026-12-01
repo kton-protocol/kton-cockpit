@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- Go API: `internal/config` and so the core no longer import the reference backends (git, local) or the
+  container executor. An embedder of `cockpit.New` / `cockpit.Open` registers the backends it wants, for
+  example by importing the new `cockpit/defaults`. The binaries (`cockpit`, `ktonwatch`) import it and are
+  unchanged. See [PRINCIPLES.md](PRINCIPLES.md), principle 1.
+
 ## v0.5.16 — 2026-11-30
 
 A security release: kton-review's round 11 on v0.5.15. The cockpit's findings (A1, A2, B, P1, R-H, G1-rev, G2
