@@ -321,14 +321,3 @@ func (ci *chainInfo) quads() []Quad {
 // The view's chain graph is no longer what a say reads its head from: the kernel's scope files are
 // (security round 11, A1/A2), because this graph lives in a daemon any local user can write to.
 
-func isHex(s string) bool {
-	if len(s) != 64 {
-		return false
-	}
-	for _, c := range s {
-		if !strings.ContainsRune("0123456789abcdef", c) {
-			return false
-		}
-	}
-	return true
-}

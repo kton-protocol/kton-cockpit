@@ -1765,12 +1765,6 @@ func pubHalfOf(privateKeyPath string) string {
 	return strings.TrimSuffix(privateKeyPath, ".key") + ".pub"
 }
 
-// trimKeySuffix turns keys/x.key into keys/x.pub — the config names the private half, and the
-// public half sits beside it under the same stem.
-func trimKeySuffix(privateKeyPath string) string {
-	return strings.TrimSuffix(privateKeyPath, ".key") + ".pub"
-}
-
 // FotonFile is one file a record names, with the locator it carries.
 type FotonFile struct {
 	Path string   `json:"path,omitempty"`
