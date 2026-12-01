@@ -1,9 +1,10 @@
 //go:build docker
 
-package cockpit
+package toolshim
 
 import (
 	"context"
+	_ "github.com/kton-protocol/kton-cockpit/cockpit/defaults"
 	"os"
 	"path/filepath"
 	"strings"

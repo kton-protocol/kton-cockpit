@@ -56,7 +56,6 @@ var stillInTheCore = map[string]bool{
 	"github.com/gitmick/ktonpkg":                              true,
 	"github.com/kton-protocol/kton-cockpit/internal/index":    true,
 	"github.com/kton-protocol/kton-cockpit/internal/jobs":     true,
-	"github.com/kton-protocol/kton-cockpit/internal/toolcall": true,
 	"github.com/kton-protocol/kton-cockpit/internal/anchor":   true,
 	"github.com/kton-protocol/kton-cockpit/internal/material": true,
 	"github.com/kton-protocol/kton-cockpit/internal/packages": true,
