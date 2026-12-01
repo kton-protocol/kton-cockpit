@@ -322,6 +322,10 @@ A program that drives the binary reads stdout. Under `--json`, and for a verb ca
 argument, stdout MUST be one JSON document whatever happens:
 - the listings (`say --json`, `ask --json`), `version`, `trust list`, `federation list`, `config`,
   `index status`, `sync` and `run list` MUST have a `--json` form;
+- `version --json` MUST list `features`, stable words for what this cockpit can do (`say.batch`,
+  `say.stored-fields`), so a frontend checks a feature rather than a release number, which a build from main
+  does not have (it reports `(devel)`); a feature, once listed, stays listed while its behaviour holds;
+  > **Checked by:** `TestVersion_TheJSONListsTheFeatures`.
 - a refusal MUST be `{code, clause, reason}` on stdout with exit 2, and any other error the same
   object with code `error` and exit 1; the reason is on stderr as well;
 - **a refusal that came after a claim was stored MUST say so in fields, not only in prose.** `say` and

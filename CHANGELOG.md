@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Added
+
+- **`version --json` lists `features`** (`say.batch`, `say.stored-fields`; Go: `cockpit.Features()`), so a
+  frontend checks what a cockpit can do instead of its release number, which a build from main does not have
+  (ui-shell, #285). The text form prints one `features:` line.
+
 ### Changed
 
 - **The index daemon's start flushes a large write-ahead log first.** The daemon is stopped with `rm -f` and
