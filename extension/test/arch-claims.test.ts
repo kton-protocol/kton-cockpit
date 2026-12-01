@@ -78,7 +78,10 @@ test("claims: the seal is read as fields and said in one sentence: whole or not 
   assert.equal(n.more, "Written by Ada (peers) ×5, dddd4444 ×2. A withheld last claim cannot be seen.");
   assert.ok(!JSON.stringify(n).includes("RAW TEXT"), "never raw");
   assert.equal(sealOf({ query: "scope", ref: "", raw: "x" } as unknown as AskResult), undefined);
-  assert.equal(chainNotice({ complete: true, heads: 1, chainLength: 17, gaps: 0, reason: "", limit: "", seedTier: "", writers: [] }, names).text, "Chain complete to the seed: 17 claims, 1 head, no gap.");
+  const whole = (chainLength: number) => chainNotice({ complete: true, heads: 1, chainLength, gaps: 0, reason: "", limit: "", seedTier: "", writers: [] }, names).text;
+  assert.equal(whole(17), "Chain complete: 17 claims and the seed, 1 head, no gap.", "the claims are counted without the seed, which is named apart");
+  assert.equal(whole(1), "Chain complete: 1 claim and the seed, 1 head, no gap.");
+  assert.equal(whole(0), "Chain complete: the seed alone, 1 head, no gap.");
 });
 
 test("claims: a name the cockpit gives with its tier is said once (no doubled tier), an unnamed key that is a word stays whole", () => {
