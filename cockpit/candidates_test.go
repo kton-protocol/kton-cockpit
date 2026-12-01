@@ -36,3 +36,29 @@ func TestCandidates_NumbersArePicksAndTheKindIsChecked(t *testing.T) {
 		t.Fatal("a number past the candidates was taken")
 	}
 }
+
+// A number means the candidate of the proposal it was read from: with a cut the list is another one,
+// so numbered picks need that proposal's fingerprint, and another proposal's is refused (kton-review
+// C1 on #289: without the cut, candidate 1 was another file and was bound with no error).
+func TestPicks_NeedTheFingerprintOfTheProposalTheyWereReadFrom(t *testing.T) {
+	withCut := &ktonpkg.Proposal{Files: []ktonpkg.FileCandidate{{Step: "render", Slot: "prep/raw.csv"}}}
+	withoutCut := &ktonpkg.Proposal{Files: []ktonpkg.FileCandidate{
+		{Step: "before", Slot: "before/seed.txt"}, {Step: "render", Slot: "prep/raw.csv"}}}
+	picks := []Pick{{Name: "data", Kind: "hole", Number: 1}}
+	fp := proposalFingerprint(withCut)
+	if fp == proposalFingerprint(withoutCut) {
+		t.Fatal("two different candidate lists share a fingerprint")
+	}
+	if err := picksMatchProposal(withCut, picks, fp); err != nil {
+		t.Fatalf("the proposal's own fingerprint: %v", err)
+	}
+	if err := picksMatchProposal(withoutCut, picks, fp); err == nil || !strings.Contains(err.Error(), "propose again") {
+		t.Fatalf("a pick read from another proposal must be refused, got %v", err)
+	}
+	if err := picksMatchProposal(withCut, picks, ""); err == nil || !strings.Contains(err.Error(), "--proposal") {
+		t.Fatalf("numbered picks without a fingerprint must be refused, got %v", err)
+	}
+	if err := picksMatchProposal(withoutCut, nil, ""); err != nil {
+		t.Fatalf("no numbered picks need no fingerprint: %v", err)
+	}
+}

@@ -192,6 +192,9 @@ type AskResult struct {
 	// Proposal is the answer to query "ray": runs, steps, and the candidates to choose from — what
 	// ktonpkg.Propose observed, with nothing decided (ADR-006).
 	Proposal *rayProposal `json:"proposal,omitempty"`
+	// ProposalFingerprint names the numbered candidate list of Proposal: extract's numbered picks must
+	// be given it, so a number always means the candidate this proposal printed (kton-review C1 on #289).
+	ProposalFingerprint string `json:"proposalFingerprint,omitempty"`
 	// Endpoints names the files behind the proposal's run endpoints (hash -> repo-relative path),
 	// so a person can tell the runs apart by what they produced rather than by run-1, run-2.
 	Endpoints map[string]string `json:"endpoints,omitempty"`

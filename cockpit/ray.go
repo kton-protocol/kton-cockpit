@@ -203,9 +203,9 @@ func askRay(ctx context.Context, cfg *config.Config, r index.Reader, in AskReque
 		}
 	}
 	return &AskResult{Query: in.Query, Ref: strings.Join(refs, ", "), FilterApplied: filter.describe(),
-		Included: ids, Proposal: p, Executions: execs, Endpoints: endpoints,
-		Raw: fmt.Sprintf("%d run(s), %d step(s), %d file candidate(s), %d parameter candidate(s), %d conflict(s)",
-			len(p.Runs), len(p.Steps), len(p.Files), len(p.Params), len(p.Conflicts))}, nil
+		Included: ids, Proposal: p, ProposalFingerprint: proposalFingerprint(p), Executions: execs, Endpoints: endpoints,
+		Raw: fmt.Sprintf("%d run(s), %d step(s), %d file candidate(s), %d parameter candidate(s), %d conflict(s); proposal %s",
+			len(p.Runs), len(p.Steps), len(p.Files), len(p.Params), len(p.Conflicts), proposalFingerprint(p))}, nil
 }
 
 // publishRay writes the chosen potential as a package into the repository and records where it

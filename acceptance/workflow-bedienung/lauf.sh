@@ -115,8 +115,9 @@ done
 abschnitt "2 A: den Workflow herausziehen, die Raute als Referenz mitpacken"
 E1=work/lauf-1/zusammenführung/ergebnis.txt; E2=work/lauf-2/zusammenführung/ergebnis.txt
 aufruf A "Was bieten die Läufe an?" "./bin/cockpit workflow propose $E1 $E2"
+FP=$(cd "$A" && ./bin/cockpit workflow propose $E1 $E2 --json | sed -n 's/.*"proposalFingerprint": *"\([0-9a-f]*\)".*/\1/p' | head -1)
 aufruf A "Herausziehen: Lauf 1 als Referenz, dataset als Loch, anzahl als Parameter" \
-  "./bin/cockpit workflow extract $E1 $E2 --name raute --reference $E1 --hole dataset=1 --param anzahl=2"
+  "./bin/cockpit workflow extract $E1 $E2 --name raute --reference $E1 --hole dataset=1 --param anzahl=2 --proposal $FP"
 
 # ===================================================================================================
 abschnitt "3 B: installieren"

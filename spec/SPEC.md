@@ -1234,10 +1234,14 @@ more endpoints: runs, steps, wiring, file candidates and parameter candidates. I
   that reaches the endpoints only through them; their outputs then reach the rest as plain inputs, fixed or
   holes. A cut that names no execution of the ray, or several, is refused; `cut` beside another query is
   refused; extract must be given the cuts propose was given.
+- A pick by number names a candidate of one proposal. propose prints that proposal's fingerprint (its
+  numbered candidate list), and extract MUST be given it with numbered picks: without it the picks are refused
+  (`proposal.unpinned`), against another proposal (another cut, records that moved) too (`proposal.changed`), so a
+  number never binds another candidate.
 
 > **Checked by:** `TestRay_TheProposalOffersWhatTheRunsShowAndDecidesNothing`,
 > `TestRay_TheAdapterTranslatesOnlyTheNamedEntrypoint`, `TestCutLineage_LeavesOutTheCutProducerAndWhatOnlyItLeadsTo`,
-> `TestAsk_CutBesideAnotherQueryIsRefused`.
+> `TestAsk_CutBesideAnotherQueryIsRefused`, `TestPicks_NeedTheFingerprintOfTheProposalTheyWereReadFrom`.
 
 ### 9.8 Federated sources *(optional)*
 
