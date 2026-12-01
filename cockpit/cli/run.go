@@ -258,6 +258,9 @@ func runExecute(ctx context.Context, slug string) error {
 	if out.Stdout != "" {
 		fmt.Println(indent(strings.TrimRight(out.Stdout, "\n"), "  | "))
 	}
+	if out.StdoutTruncated {
+		fmt.Println("stdout truncated at 64 KiB")
+	}
 	fmt.Printf("\nfoton   %s\n", graphicOnly(out.FotonID))
 	fmt.Printf("ran in  %s\n", graphicOnly(out.ExecutedIn))
 	fmt.Printf("outputs %d\n", len(out.OutputHashes))

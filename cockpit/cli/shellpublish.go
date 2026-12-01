@@ -72,6 +72,9 @@ func shellPublish(ctx context.Context, args []string) error {
 	if out.Stdout != "" {
 		fmt.Println(indent(strings.TrimRight(out.Stdout, "\n"), "  | "))
 	}
+	if out.StdoutTruncated {
+		fmt.Println("stdout truncated at 64 KiB")
+	}
 	fmt.Printf("record   %s\n", graphicOnly(out.FotonID))
 	if out.Pending != nil {
 		fmt.Printf("pending  %s: %s\n", graphicOnly(out.Pending.Code), graphicLines(out.Pending.Reason))
