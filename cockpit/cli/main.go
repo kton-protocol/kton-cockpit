@@ -19,6 +19,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/kton-protocol/kton-cockpit/cockpit"
 	"github.com/kton-protocol/kton-cockpit/cockpit/backend"
 	"github.com/kton-protocol/kton-cockpit/cockpit/module"
@@ -89,7 +90,7 @@ func Main() {
 	case "install":
 		err = runInstall(ctx, os.Args[2:])
 	case "workflow":
-		err = runWorkflow(ctx, os.Args[2:])
+		err = runModuleWord(ctx, "packages", "workflow", os.Args[2:])
 	case "shim":
 		err = runShim(ctx, os.Args[2:])
 	case "ui":
@@ -335,21 +336,29 @@ func mcpServer(ctx context.Context, o mcpOptions) (*mcp.Server, error) {
 			}
 		}
 		if o.runs {
-			runs, err := runTools(ctx, cfg, c)
-			if err != nil {
-				return nil, err
+			for _, m := range module.All() {
+				if m.Tools == nil {
+					continue
+				}
+				mts, err := m.Tools(ctx, ".")
+				if err != nil {
+					return nil, err
+				}
+				for _, mt := range mts {
+					if slices.ContainsFunc(tools, func(t vocabTool) bool { return t.tool.Name == mt.Name }) {
+						return nil, fmt.Errorf("mcp: a package declares the tool %s, which this server already has", mt.Name)
+					}
+					var schema jsonschema.Schema
+					if err := json.Unmarshal(mt.Input, &schema); err != nil {
+						return nil, err
+					}
+					tools = append(tools, vocabTool{tool: &mcp.Tool{Name: mt.Name, Description: mt.Description, InputSchema: &schema}, call: mt.Call})
+				}
 			}
-			tools = append(tools, runs...)
 		}
 		declared, notes, err := declaredTools(cfg, c, o)
 		if err != nil {
 			return nil, err
-		}
-		// A package that declares its ray's tool is served by that declaration, not twice.
-		for _, d := range declared {
-			if d.ray != "" {
-				tools = slices.DeleteFunc(tools, func(t vocabTool) bool { return t.tool.Name == toolName("run", d.ray) })
-			}
 		}
 		for _, n := range notes {
 			fmt.Fprintln(os.Stderr, "cockpit mcp:", n)

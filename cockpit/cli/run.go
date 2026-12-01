@@ -27,6 +27,7 @@ import (
 	"strings"
 
 	"github.com/kton-protocol/kton-cockpit/cockpit"
+	"github.com/kton-protocol/kton-cockpit/internal/cliargs"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
 )
 
@@ -452,7 +453,7 @@ func runStep(ctx context.Context, args []string) error {
 		return perr
 	}
 	if jsonOut {
-		return emitJSON(out)
+		return cliargs.EmitJSON(out)
 	}
 	fmt.Printf("ran  %s  in %s\n", strings.Join(cmd, " "), dir)
 	fmt.Printf("  foton    %s\n", graphicOnly(out.FotonID))

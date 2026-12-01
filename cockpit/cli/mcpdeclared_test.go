@@ -14,6 +14,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/kton-protocol/kton-cockpit/cockpit"
+	"github.com/kton-protocol/kton-cockpit/cockpit/workflowmod"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
 	"github.com/kton-protocol/kton-cockpit/internal/testrepo"
 )
@@ -128,23 +129,12 @@ func TestMCP_AVerticlesDeclaredToolsAreServed(t *testing.T) {
 // anything runs, rather than run somewhere else (SPEC §7.5).
 func TestWorkflowRun_AStepInAnotherImageIsRefused(t *testing.T) {
 	r := verticleRepo(t, "oci://example.org/other@sha256:"+strings.Repeat("a", 64), "oci://example.org/mine@sha256:"+strings.Repeat("b", 64))
-	_, err := cockpit.New(cockpit.Start{}).WorkflowRun(context.Background(),
-		cockpit.WorkflowRunRequest{Name: "greet", Bindings: map[string]string{"name": "data/ada.txt"}})
+	_, err := workflowmod.WorkflowRun(context.Background(), cockpit.New(cockpit.Start{}),
+		workflowmod.WorkflowRunRequest{Name: "greet", Bindings: map[string]string{"name": "data/ada.txt"}})
 	if err == nil || !strings.Contains(err.Error(), "execution.image") {
 		t.Fatalf("want refused, naming execution.image: %v", err)
 	}
 	if _, statErr := os.Stat(filepath.Join(r.Root, "work", "greet")); statErr == nil {
 		t.Error("nothing should have been staged")
-	}
-}
-
-// A run is named after what a caller must give, not after a folder that happens to sort first.
-func TestRunDir_NamesARunAfterItsRequiredInput(t *testing.T) {
-	b := map[string]string{"resources": "docs/shared", "source": "docs/one.md"}
-	if got := runDir("render", b, []string{"source"}); got != "work/render/one" {
-		t.Errorf("want work/render/one, got %s", got)
-	}
-	if got := runDir("render", map[string]string{"source": "docs/two.md"}, nil); got != "work/render/two" {
-		t.Errorf("want work/render/two, got %s", got)
 	}
 }

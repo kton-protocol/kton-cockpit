@@ -1249,6 +1249,17 @@ before a test caught it. Both were readings of a projection rather than of the t
 `ask` with `query: "ray"` returns what `ktonpkg.Propose` observes in the executions behind one or
 more endpoints: runs, steps, wiring, file candidates and parameter candidates. It decides nothing.
 
+Rays, `workflow …` (propose, extract, list, show, run, runs, status, trace), the jobs journal of the runs it
+starts (§12.5: `workflow/run`, `run/list`, `run/status`, `events/run*`) and the MCP tools that run an installed
+workflow come from the packages module (`cockpit/workflowmod`, linked by `cockpit/defaults`; `PRINCIPLES.md`,
+principle 1). A binary that does not link it MUST refuse `ask` with `query: "ray"`, `publish` with `kind: "ray"`,
+`cockpit workflow` and those three serve methods as `module.absent` (clause ADR-015), naming the module and how
+a binary gets it, MUST still answer every other `ask`, `say` and `publish`, and serves no run events and no
+workflow tools.
+
+> **Checked by:** `TestPackagesAbsent_RaysRefuseModuleAbsent`, `TestPackagesAbsent_RecordsAreStillReadAndWritten`,
+> `TestServe_WithoutThePackagesModuleItsMethodsRefuseModuleAbsent`, `TestTheCoreGainsNoOptionalModule`.
+
 - Executions MUST be selected by the same path as `lineage`. Only records that verify against a
   configured trust tier, and pass the filter, reach the proposal; that includes federated records.
 - A parameter candidate MUST come only from runs of the same step that differ at the same position
