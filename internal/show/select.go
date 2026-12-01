@@ -18,7 +18,6 @@ import (
 	"strconv"
 
 	"github.com/kton-protocol/kton-cockpit/internal/binaries"
-	"github.com/kton-protocol/kton-cockpit/internal/index"
 	"kton.dev/plankton/core"
 )
 
@@ -113,7 +112,7 @@ func (s *Server) serveSelect(w http.ResponseWriter, req *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	sel, err := s.Select(req.Context(), index.Open(s.cfg), sr)
+	sel, err := s.Select(req.Context(), binaries.OpenReader(s.cfg), sr)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -123,7 +122,7 @@ func (s *Server) serveSelect(w http.ResponseWriter, req *http.Request) {
 
 // Select gathers the ids of a selection in a stable order, cuts the requested page, and fetches
 // those records' envelopes.
-func (s *Server) Select(ctx context.Context, r index.Reader, sr *selectRequest) (*Selection, error) {
+func (s *Server) Select(ctx context.Context, r binaries.Reader, sr *selectRequest) (*Selection, error) {
 	keys, names, err := s.ring(ctx)
 	if err != nil {
 		return nil, err
@@ -187,7 +186,7 @@ type item struct {
 // more than its offset, its limit and one to know whether there is more.
 type gather struct {
 	ctx   context.Context
-	r     index.Reader
+	r     binaries.Reader
 	seen  map[string]bool
 	order []item
 	want  int

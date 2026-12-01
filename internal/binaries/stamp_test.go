@@ -1,4 +1,4 @@
-package index_test
+package binaries_test
 
 import (
 	"os"
@@ -8,7 +8,6 @@ import (
 
 	"github.com/kton-protocol/kton-cockpit/cockpit/source"
 	"github.com/kton-protocol/kton-cockpit/internal/binaries"
-	"github.com/kton-protocol/kton-cockpit/internal/index"
 )
 
 // The stamp moves with every file a store reads, whatever its name and wherever a link points, and
@@ -36,7 +35,7 @@ func TestStamp_MovesWithWhatTheStoreReadsNotWithItsBookkeeping(t *testing.T) {
 	in := []binaries.Input{{Name: "(own)", Registry: source.Registry{PlanktonDir: filepath.Join(root, "plankton"), NektonDir: nk}}}
 	stamp := func() string {
 		t.Helper()
-		s, err := index.Stamp(in)
+		s, err := binaries.Stamp(in)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -83,7 +82,7 @@ func TestStamp_ALinkLoopEnds(t *testing.T) {
 	if err := os.Symlink(filepath.Join(root, "nekton"), filepath.Join(root, "nekton", "objects", "up")); err != nil {
 		t.Skipf("no symlinks here: %v", err)
 	}
-	if _, err := index.Stamp([]binaries.Input{{Registry: source.Registry{NektonDir: filepath.Join(root, "nekton")}}}); err != nil {
+	if _, err := binaries.Stamp([]binaries.Input{{Registry: source.Registry{NektonDir: filepath.Join(root, "nekton")}}}); err != nil {
 		t.Fatal(err)
 	}
 }

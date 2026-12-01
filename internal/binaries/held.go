@@ -1,4 +1,4 @@
-package index
+package binaries
 
 import (
 	"context"
@@ -7,7 +7,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/kton-protocol/kton-cockpit/internal/binaries"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
 )
 
@@ -30,7 +29,7 @@ type memory struct {
 
 type heldEntry struct {
 	stamp  string
-	union  *binaries.Union
+	union  *Union
 	opened time.Time
 }
 
@@ -45,7 +44,7 @@ type memOpener struct {
 	kept bool
 }
 
-func (o *memOpener) Open(ctx context.Context, cfg *config.Config) (*binaries.Union, error) {
+func (o *memOpener) Open(ctx context.Context, cfg *config.Config) (*Union, error) {
 	e, kept, err := o.m.open(ctx, cfg)
 	if err != nil {
 		return nil, err
@@ -55,7 +54,7 @@ func (o *memOpener) Open(ctx context.Context, cfg *config.Config) (*binaries.Uni
 }
 
 func (m *memory) open(ctx context.Context, cfg *config.Config) (*heldEntry, bool, error) {
-	inputs, err := binaries.Inputs(ctx, cfg)
+	inputs, err := Inputs(ctx, cfg)
 	if err != nil {
 		return nil, false, err
 	}
@@ -71,7 +70,7 @@ func (m *memory) open(ctx context.Context, cfg *config.Config) (*heldEntry, bool
 	if e := m.held[key]; e != nil && e.stamp == stamp {
 		return e, true, nil
 	}
-	u, err := binaries.OpenUnion(ctx, cfg)
+	u, err := OpenUnion(ctx, cfg)
 	if err != nil {
 		delete(m.held, key)
 		return nil, false, err
@@ -85,8 +84,8 @@ func (m *memory) open(ctx context.Context, cfg *config.Config) (*heldEntry, bool
 	return e, false, nil
 }
 
-// Forget drops every union held for the repository at root.
-func Forget(root string) {
+// ForgetHeld drops every union held for the repository at root.
+func ForgetHeld(root string) {
 	mem.mu.Lock()
 	defer mem.mu.Unlock()
 	for k := range mem.held {
@@ -95,9 +94,6 @@ func Forget(root string) {
 		}
 	}
 }
-
-// Stamp is binaries.Stamp: the union cache and this index notice a change by the same rule.
-func Stamp(inputs []binaries.Input) (string, error) { return binaries.Stamp(inputs) }
 
 // Answered says where an answer came from (ADR-012: an answer states whether it came from a derived
 // index). It is nil for "none", whose answers are read from the registries and say nothing new.
@@ -110,7 +106,7 @@ type Answered struct {
 
 // memReader is a Runner whose union comes from the memory index.
 type memReader struct {
-	*binaries.Runner
+	*Runner
 	o *memOpener
 }
 

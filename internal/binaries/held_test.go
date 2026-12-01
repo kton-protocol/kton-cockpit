@@ -1,4 +1,4 @@
-package index_test
+package binaries_test
 
 import (
 	"context"
@@ -10,7 +10,6 @@ import (
 	"github.com/kton-protocol/kton-cockpit/cockpit/source"
 	"github.com/kton-protocol/kton-cockpit/internal/binaries"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
-	"github.com/kton-protocol/kton-cockpit/internal/index"
 	"github.com/kton-protocol/kton-cockpit/internal/testrepo"
 )
 
@@ -43,7 +42,7 @@ func author(t *testing.T, r *testrepo.Repo, cfg *config.Config, name string) str
 	return a.ID
 }
 
-func ids(t *testing.T, r index.Reader) []string {
+func ids(t *testing.T, r binaries.Reader) []string {
 	t.Helper()
 	recs, err := r.Records(context.Background())
 	if err != nil {
@@ -64,28 +63,28 @@ func TestMemory_KeepsTheUnionAcrossCallsWhileNothingChanged(t *testing.T) {
 	_, ours, theirs, tc := pair(t, "memory")
 	id := author(t, theirs, tc, "a")
 
-	first := index.Open(ours)
+	first := binaries.OpenReader(ours)
 	if _, err := first.FotonByID(ctx, id); err != nil {
 		t.Fatal(err)
 	}
-	if a := index.From(first); a == nil || a.Kind != "memory" || a.Kept {
+	if a := binaries.AnsweredBy(first); a == nil || a.Kind != "memory" || a.Kept {
 		t.Fatalf("the first call opens the union: %+v", a)
 	}
 	// Opening a registry for the first time can write to it (the kernel persists its numbering),
 	// which the next call sees as a change. From then on nothing changes.
-	settle := index.Open(ours)
+	settle := binaries.OpenReader(ours)
 	if _, err := settle.FotonByID(ctx, id); err != nil {
 		t.Fatal(err)
 	}
-	a := index.From(settle)
-	second := index.Open(ours)
+	a := binaries.AnsweredBy(settle)
+	second := binaries.OpenReader(ours)
 	if _, err := second.FotonByID(ctx, id); err != nil {
 		t.Fatal(err)
 	}
-	if b := index.From(second); b == nil || !b.Kept || b.Opened != a.Opened {
+	if b := binaries.AnsweredBy(second); b == nil || !b.Kept || b.Opened != a.Opened {
 		t.Fatalf("a later call with nothing changed keeps it: %+v, first %+v", b, a)
 	}
-	if index.From(index.Open(withKind(ours, "none"))) != nil {
+	if binaries.AnsweredBy(binaries.OpenReader(withKind(ours, "none"))) != nil {
 		t.Fatal(`"none" holds nothing and says nothing about an index`)
 	}
 }
@@ -97,7 +96,7 @@ func TestMemory_AnswersAsNoneAfterAnyChange(t *testing.T) {
 	author(t, theirs, tc, "a")
 	same := func(when string) {
 		t.Helper()
-		m, n := index.Open(ours), index.Open(withKind(ours, "none"))
+		m, n := binaries.OpenReader(ours), binaries.OpenReader(withKind(ours, "none"))
 		got, want := ids(t, m), ids(t, n)
 		if len(got) != len(want) {
 			t.Fatalf("%s: memory read %v, none %v", when, got, want)
