@@ -1,5 +1,7 @@
 # AGENTS.md
 
+**Read [PRINCIPLES.md](PRINCIPLES.md) first.** It overrides everything below, every ADR and the SPEC.
+
 This is the source repository for **kton-cockpit**: a command-line tool with exactly
 three verbs — `publish` (veröffentlichen), `say` (sagen), `ask` (fragen) — for doing work in a
 [kton](https://kton.dev) federation and leaving a record of it that somebody else can check.
@@ -11,6 +13,9 @@ plankton/nekton kernel logic: it LINKS the kernels as Go libraries and calls the
 kernels: it imports plankton AND nekton and reimplements nothing" — and the dependency direction
 is the same. Nothing spawns a kernel process any more — a participant repo needs no kernel binaries
 at all, and one binary is the whole install.
+
+The core imports no backend and no executor. A binary imports `cockpit/defaults` to get the reference modules; an
+embedder registers the ones it wants (see [PRINCIPLES.md](PRINCIPLES.md), principle 1).
 
 Two decisions with consequences beyond their clause are written up in
 [`docs/decisions/`](docs/decisions/): running a command in a pinned container (ADR-003) and running
