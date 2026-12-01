@@ -3,7 +3,6 @@
 package container
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"os"
@@ -57,19 +56,20 @@ func (Executor) Run(ctx context.Context, s executor.Step) (executor.Result, erro
 
 	engine := Engine(s)
 	c := exec.CommandContext(ctx, engine, args...)
-	var out, errBuf bytes.Buffer
+	var out, errBuf executor.Capture
 	c.Stdout = &out
 	c.Stderr = &errBuf
 
 	if err := c.Run(); err != nil {
 		return executor.Result{}, fmt.Errorf(
-			"the command failed inside %s (%s): %w\n--- stderr ---\n%s\n--- stdout ---\n%s",
-			s.Image, engine, err, strings.TrimSpace(errBuf.String()), strings.TrimSpace(out.String()))
+			"the command failed inside %s (%s): %w\n--- stderr ---\n%s\n--- stdout ---\n%s%s",
+			s.Image, engine, err, strings.TrimSpace(errBuf.String()), strings.TrimSpace(out.String()), cutNote(&out, &errBuf))
 	}
 	return executor.Result{
-		Stdout: strings.TrimSpace(out.String()),
-		Stderr: strings.TrimSpace(errBuf.String()),
-		Image:  s.Image,
+		Stdout:          strings.TrimSpace(out.String()),
+		Stderr:          strings.TrimSpace(errBuf.String()),
+		StdoutTruncated: out.Truncated(), StderrTruncated: errBuf.Truncated(),
+		Image: s.Image,
 	}, nil
 }
 
@@ -92,4 +92,12 @@ func maskArgs(s executor.Step) []string {
 		args = append(args, "--volume", "/dev/null:"+path.Join(workdir, filepath.ToSlash(rel))+":ro")
 	}
 	return args
+}
+
+// cutNote says in a failure text that what it quotes was cut at the limit.
+func cutNote(out, errBuf *executor.Capture) string {
+	if !out.Truncated() && !errBuf.Truncated() {
+		return ""
+	}
+	return fmt.Sprintf("\n[output cut at %d bytes per stream]", executor.OutputLimit)
 }

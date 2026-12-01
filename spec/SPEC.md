@@ -497,6 +497,13 @@ says how many it left out (`excludedDeclared`).
 > `TestPublish_ADeclaredStepSaysSoInItsRecord`, `TestReproductions_ADeclaredStepIsNoReproduction`,
 > `TestContainer_ADeclaredStepIsNotRun`, `TestContainer_ADeclaredStepRecordsNoImageItDidNotRunIn` (`-tags docker`).
 
+Where the cockpit runs the command (§10), each of its stdout and stderr is read to the end but only the first
+64 KiB (`executor.OutputLimit`) is kept, whatever the executor; the answer's `stdout` is that part and
+`stdoutTruncated` says it was cut. Stdout is not part of the record, so the record is unchanged.
+
+> **Checked by:** `TestCapture_ARealChildPrintingMoreThanTheLimitIsBounded`,
+> `TestExecutor_StdoutIsBoundedInTheAnswer`, `TestContainer_OutputPastTheLimitIsBounded` (`-tags docker`).
+
 ### 7.2 What is proven and what is attested
 
 The output hashes are computed by the substrate from the bytes on disk and MAY be relied upon.

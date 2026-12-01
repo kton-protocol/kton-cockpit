@@ -339,3 +339,43 @@ func readFile(t *testing.T, path string) string {
 	}
 	return string(b)
 }
+
+// What a run prints is bounded in the answer: a mebibyte on stdout and on stderr gives the first
+// 64 KiB and the flag; a short run is unchanged and unflagged. The command is not failed for it.
+func TestContainer_OutputPastTheLimitIsBounded(t *testing.T) {
+	r := executingRepo(t, false)
+	r.Write(t, "data/in.csv", "x\n")
+	run := func(cmd string) PublishResult {
+		t.Helper()
+		result, out, err := Publish(context.Background(), nil, PublishRequest{
+			Inputs: []string{"data/in.csv"}, Outputs: []string{"data/out.csv"}, Cmd: cmd,
+		})
+		if err != nil || result.IsError {
+			t.Fatalf("publish: %v %s", err, errText(result))
+		}
+		return out
+	}
+	big := run("head -c 1048576 /dev/zero | tr '\\0' x; head -c 1048576 /dev/zero | tr '\\0' y >&2; echo done > data/out.csv")
+	if !big.StdoutTruncated || len(big.Stdout) != 64<<10 {
+		t.Fatalf("stdout: %d bytes, truncated %v", len(big.Stdout), big.StdoutTruncated)
+	}
+	small := run("echo hello; echo done > data/out.csv")
+	if small.StdoutTruncated || small.Stdout != "hello" {
+		t.Fatalf("a short run changed: %q truncated %v", small.Stdout, small.StdoutTruncated)
+	}
+}
+
+// A failing run's text is bounded too, and says so.
+func TestContainer_AFailedRunsOutputIsBounded(t *testing.T) {
+	executingRepo(t, false).Write(t, "data/in.csv", "x\n")
+	result, _, err := Publish(context.Background(), nil, PublishRequest{
+		Inputs: []string{"data/in.csv"}, Outputs: []string{"data/out.csv"},
+		Cmd: "head -c 1048576 /dev/zero | tr '\\0' y >&2; exit 3",
+	})
+	if err == nil && !result.IsError {
+		t.Fatal("a failed run published")
+	}
+	if msg := errText(result); len(msg) > 70<<10 || !strings.Contains(msg, "output cut at 65536") {
+		t.Fatalf("%d bytes, no cut note", len(msg))
+	}
+}

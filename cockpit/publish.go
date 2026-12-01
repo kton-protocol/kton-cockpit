@@ -108,6 +108,9 @@ type PublishResult struct {
 	NetworkAllowed bool `json:"networkAllowed,omitempty"`
 	// Stdout is what the command printed, when the cockpit ran it.
 	Stdout string `json:"stdout,omitempty"`
+	// StdoutTruncated: the command printed more than the executor's limit (64 KiB) and Stdout holds
+	// only the first part. Not part of the record; the record never held stdout.
+	StdoutTruncated bool `json:"stdoutTruncated,omitempty"`
 	// UnionPublished reports that this repo's aggregate was regenerated and committed alongside the
 	// record, so the graph is reachable online without running `cockpit show`.
 	UnionPublished bool `json:"unionPublished,omitempty"`
@@ -488,7 +491,7 @@ func (c *Cockpit) Publish(ctx context.Context, in PublishRequest) (*PublishResul
 	if ran != nil {
 		out.ExecutedIn = ran.Image
 		out.NetworkAllowed = cfg.Raw.Execution.Network
-		out.Stdout = ran.Stdout
+		out.Stdout, out.StdoutTruncated = ran.Stdout, ran.StdoutTruncated
 	}
 	return &out, nil
 }

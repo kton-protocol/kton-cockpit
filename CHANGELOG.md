@@ -67,6 +67,14 @@
   (ui-shell, #285). The text form prints one `features:` line.
 ### Fixed
 
+- **A published command's stdout and stderr are capped at 64 KiB each** (security, kton-review): the container
+  executor buffered both without bound, and stdout went into publish's answer, so a command could fill the
+  memory of `cockpit` or `serve` or carry file contents out in the answer. The 64 KiB cap of 03.09. was
+  tested alone and never wired in. Now `executor.Capture` reads past the limit and discards (the command never
+  blocks), the core bounds any executor's result, and `publish` answers `stdoutTruncated` (text: `stdout
+  truncated at 64 KiB`). Go API, additive: `executor.OutputLimit`, `Result.StdoutTruncated|StderrTruncated`,
+  `Result.Bounded`. The record is unchanged: stdout was never in it.
+
 - **Two allowed packages bringing the same template or query name are named, not silently dropped.** Neither
   was offered under the plain name (each remains `<package>/<name>`; which wins is the configuration's choice,
   not install order), and nothing said why: `say` answered "no template" and `ask` "no allowed package brings
