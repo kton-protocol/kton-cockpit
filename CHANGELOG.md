@@ -4,6 +4,13 @@
 
 ### Changed
 
+- Go API: `scope seed`, `scope seal` and `scope read` are methods on `*Cockpit` (`ScopeSeed`, `ScopeSeal`,
+  `ScopeRead`, with request and result structs); the command line only parses, calls and prints, and a seal's
+  warnings are returned in `ScopeSealResult.Warnings` rather than printed. Their refusals now carry codes
+  (`scope.name`, `scope.unknown`, `scope.noparent`, `scope.parentmissing`, `scope.empty`, `scope.notscope`;
+  `scope.exists` as before), so those cases exit 2 where they exited 1. The configuration edit helpers moved
+  from the command line to `internal/config` (`EditFile`, `Set`, `Unset`, `SetPath`, `UnsetPath`, `GetPath`).
+  A test keeps logic out of `cockpit/cli/scope.go`. See [PRINCIPLES.md](PRINCIPLES.md), principle 3.
 - **The index daemon's start flushes a large write-ahead log first.** The daemon is stopped with `rm -f` and
   oxigraph ignores SIGTERM, so a large build left its log (20k-claim fixture: 1.16 GB of log, 21 MB of tables)
   to be replayed at every start: 58-68 s before the daemon answered. A start on a store whose `*.log` files
