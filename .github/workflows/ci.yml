@@ -24,16 +24,19 @@ on:
 permissions:
   contents: read
 
+# Every action is pinned by commit SHA (the tag it was resolved from in the comment): the repository is
+# public and one job holds the runner's docker socket (kton-review on #300).
+
 jobs:
   test:
     name: against the kernel go.mod requires
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           path: cockpit
 
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version-file: cockpit/go.mod
 
@@ -81,10 +84,10 @@ jobs:
     # are the slow part (nix fetching R's closure on a cold runner).
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           path: cockpit
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version-file: cockpit/go.mod
 
@@ -92,7 +95,7 @@ jobs:
       # That rule is right and it puts the burden here — a runner that lacks R or nix is a runner
       # this workflow has to equip, not a reason to soften the rule. 10 needs R, 11 and 12 need nix
       # and docker, and 10 also reaches data.wien.gv.at for the open data it pins.
-      - uses: cachix/install-nix-action@v27
+      - uses: cachix/install-nix-action@ba0dd844c9180cbf77aa72a116d6fbc515d0e87b # v27
         with:
           extra_nix_config: |
             experimental-features = nix-command flakes
@@ -115,10 +118,10 @@ jobs:
     name: the container path
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           path: cockpit
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version-file: cockpit/go.mod
 
@@ -135,10 +138,10 @@ jobs:
     # `cockpit` — the walkthrough a person at a shell follows. It pins and pulls a public image.
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           path: cockpit
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version-file: cockpit/go.mod
       - name: uat/cli.sh
@@ -157,7 +160,7 @@ jobs:
     # below.
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           path: cockpit
           fetch-depth: 0
@@ -178,7 +181,7 @@ jobs:
             echo "run=true" >> "$GITHUB_OUTPUT"
           fi
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         if: steps.changed.outputs.run == 'true'
         with:
           node-version-file: cockpit/extension/.nvmrc
@@ -211,7 +214,7 @@ jobs:
         working-directory: cockpit/extension
         run: npm run package
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: steps.changed.outputs.run == 'true'
         with:
           name: kton-workbench-vsix
@@ -229,7 +232,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           path: cockpit
           fetch-depth: 0
@@ -249,7 +252,7 @@ jobs:
             echo "run=true" >> "$GITHUB_OUTPUT"
           fi
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         if: steps.changed.outputs.run == 'true'
         with:
           node-version-file: cockpit/extension/.nvmrc
@@ -279,7 +282,7 @@ jobs:
         run: test/e2e/run.sh "$RUNNER_TEMP/e2e-work" "$RUNNER_TEMP/cockpit-bin/cockpit"
 
       # Screenshots, smoke-results.json and run.json (only PNG and JSON are written there).
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always() && steps.changed.outputs.run == 'true'
         with:
           name: extension-e2e-out
@@ -293,10 +296,10 @@ jobs:
     # this branch — and the job above, on the version go.mod requires, is what gates anything.
     continue-on-error: true
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           path: cockpit
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version-file: cockpit/go.mod
 
