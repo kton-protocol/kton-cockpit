@@ -51,42 +51,6 @@ func hidden(cfg *config.Config) (dirs, files []string) {
 	return dirs, nil
 }
 
-// cappedBuffer keeps the first limit bytes and discards the rest, reporting that it did so. It
-// never fails the write: a command is not wrong for printing a lot, it just does not get to put all
-// of it in the answer.
-type cappedBuffer struct {
-	bytes.Buffer
-	limit     int
-	truncated bool
-}
-
-func (b *cappedBuffer) Write(p []byte) (int, error) {
-	// The count returned is what was HANDED IN, never what was kept. io.Copy treats a short write as
-	// io.ErrShortWrite, so reporting the truncated length would abort the command's own output
-	// stream — and a run would fail for having printed too much, which is not a failure.
-	n := len(p)
-	room := b.limit - b.Buffer.Len()
-	if room <= 0 {
-		b.truncated = true
-		return n, nil
-	}
-	if len(p) > room {
-		b.truncated = true
-		p = p[:room]
-	}
-	if _, err := b.Buffer.Write(p); err != nil {
-		return 0, err
-	}
-	return n, nil
-}
-
-func (b *cappedBuffer) String() string {
-	if b.truncated {
-		return b.Buffer.String() + fmt.Sprintf("\n[truncated at %d bytes]", b.limit)
-	}
-	return b.Buffer.String()
-}
-
 // Result is what one run produced.
 type Result struct {
 	Stdout string

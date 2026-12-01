@@ -881,10 +881,6 @@ func (e *AddRefused) Error() string {
 	return fmt.Sprintf("the registry refused %d claim(s), the first at position %d: %v", len(e.Refused), first.Index+1, first.Err)
 }
 
-// templates loads this repo's template set. An alias file is optional and this cockpit ships none:
-// its templates name predicates by full IRI, so there is no prefix to resolve (SPEC §8.1).
-func (r *Runner) templates() (ntemplate.Set, error) { return r.Templates() }
-
 // Templates is this repo's template set: its template directory, the allowed packages' templates, and
 // the alias file at the repository root.
 func (r *Runner) Templates() (ntemplate.Set, error) {
