@@ -709,7 +709,15 @@ The configuration MAY also admit installed packages (`claims.allowedPackages`; `
 name (§9.9). A package that fails its structural check MUST contribute nothing, and the other admitted
 packages MUST keep working. A name two admitted sources bring MUST NOT be resolved by order: it is
 offered only qualified, as `<package>/<name>`, for each of them, and `doctor` says so, as it says which
-admitted package contributes nothing and why. Since the qualifier is a package's own name, two admitted
+admitted package contributes nothing and why. The collision MUST be named wherever a person meets it,
+not left to read as a missing name: `say` of the plain template name refuses `template.collision`, and a
+named query (`ask sparql --name`, a workflow query) refuses `query.collision`, each naming the name and both
+packages (as `<name>@<label>`) and saying that one must be removed from `claims.allowedPackages`; `doctor` and
+`say`'s overview list each collision; `ui list --json` carries `collisions: [{with, kind, name}]` on each
+colliding package (absent when none) and its text form says so; and `install --allow` of a package that
+collides with an already admitted one still installs but prints a warning naming the collision. Which of
+the two wins is the configuration's explicit choice, not install order. Checked by
+`TestVocabulary_ACollisionIsNamedByTheRefusal` and `TestCollision_IsNamedWhereAPersonLooks`. Since the qualifier is a package's own name, two admitted
 packages of one name MUST both be refused, so a qualified name never means another key's package. A
 template MUST declare the name it is filed under, without `/`, or its package is refused; of one package
 installed in several revisions, the latest counts. A qualified template's `nk:template` in the query

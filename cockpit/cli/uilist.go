@@ -46,7 +46,13 @@ type UIPackage struct {
 	Requires   []scope.PackageRequire `json:"requires"`
 	References []UIReference          `json:"references"`
 	Refused    []UIRefusal            `json:"refused"`
+	// Collisions are the template and query names this allowed package brings that another allowed
+	// package brings too: neither is offered under the plain name (each as <package>/<name>).
+	Collisions []UICollision `json:"collisions,omitempty"`
 }
+
+// UICollision is one name an allowed package shares with another allowed package (packages.CollisionsByPackage).
+type UICollision = packages.PackageCollision
 
 // UIReference is one place a package's compositions name another package (ktonpkg
 // Revision.PackageReferences): where (the composition, then the part ids), what (block, query,
@@ -104,6 +110,10 @@ func uiListing(cfg *config.Config) (UIListing, error) {
 			whyNot[r.Dir] = r.Reason
 		}
 	}
+	var collisions map[string][]UICollision // by package id
+	if voc, err := packages.Allowed(cfg.RepoRoot, cfg.Raw.Claims.AllowedPackages, cfg.Raw.Claims.AllowedModules); err == nil {
+		collisions = packages.CollisionsByPackage(voc)
+	}
 	for _, e := range entries {
 		p := UIPackage{Dir: e.Dir, Refused: []UIRefusal{}}
 		if e.Err != nil {
@@ -114,6 +124,9 @@ func uiListing(cfg *config.Config) (UIListing, error) {
 		p.Name, p.Package, p.Profile = e.Package.Name, e.Package.ID, e.Profile
 		p.Revision, p.Label = e.Revision.ID, e.Revision.Label
 		p.Allowed = admitted[e.Package.ID]
+		if p.Allowed {
+			p.Collisions = collisions[e.Package.ID]
+		}
 		for _, why := range e.Package.Verify() {
 			p.Refused = append(p.Refused, UIRefusal{Code: "package.check", Reason: why})
 		}
@@ -253,6 +266,9 @@ func runUI(ctx context.Context, args []string) error {
 			state = "fails its check: " + graphicOnly(p.Refused[0].Reason)
 		}
 		fmt.Printf("%-24s %-10s %-12s %s\n", graphicOnly(orDefault(p.Name, p.Dir)), graphicOnly(p.Label), graphicOnly(p.Profile), state)
+		for _, c := range p.Collisions {
+			fmt.Printf("  collides with %s on the %s %s: neither is offered under that name\n", graphicOnly(c.With), c.Kind, graphicOnly(c.Name))
+		}
 	}
 	return nil
 }

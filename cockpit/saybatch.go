@@ -168,6 +168,8 @@ func (c *Cockpit) SayBatch(ctx context.Context, in SayBatchRequest) (*SayBatchRe
 		var changed *binaries.TemplateChanged
 		if errors.As(err, &changed) {
 			return nil, at(i, refuse("template.changed", "SPEC §8", "%s", changed.Reason))
+		} else if col := (*binaries.TemplateCollision)(nil); errors.As(err, &col) {
+			return nil, at(i, refuse("template.collision", "SPEC §8.1", "%s", col.Reason))
 		} else if err != nil {
 			return nil, at(i, err)
 		}

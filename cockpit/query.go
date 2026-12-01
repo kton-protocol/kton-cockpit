@@ -38,6 +38,9 @@ func runQuery(ctx context.Context, cfg *config.Config, name string) (*queryAnswe
 	}
 	q, ok := voc.Queries[name]
 	if !ok {
+		if c, hit := voc.Collision("query", name); hit {
+			return nil, refuse("query.collision", "", "%s", c.Reason())
+		}
 		return nil, refuse("query.unknown", "", "no allowed package brings the query %q — install a vocabulary package and name it in claims.allowedPackages", name)
 	}
 	src := voc.From["query:"+name]

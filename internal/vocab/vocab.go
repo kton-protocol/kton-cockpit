@@ -116,6 +116,18 @@ type Provided struct {
 	// Notes are sources the provider left out and why (refused packages, names two sources bring), for
 	// doctor.
 	Notes []string
+	// Collisions are the template names two or more sources bring, none offered under the plain name.
+	Collisions []Collision
+}
+
+// Collision is a name that several sources bring: Packages name them, for a refusal that says why the
+// plain name is not offered.
+type Collision struct {
+	Kind     string
+	Name     string
+	Packages []string
+	// Reason is the sentence a refusal gives.
+	Reason string
 }
 
 // TemplateProvider adds templates to the repository's own. It never replaces or removes one: the core

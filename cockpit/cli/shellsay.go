@@ -32,6 +32,11 @@ func sayOverview(ctx context.Context, cfg *config.Config) {
 	if len(ts) == 0 {
 		fmt.Println("  no templates allowed here (claims.allowedTemplates with files in the template directory, or claims.allowedPackages)")
 	}
+	// A name two allowed packages bring is not offered, and the overview says so instead of leaving it
+	// out without a word.
+	for _, c := range binaries.New(cfg).TemplateCollisions() {
+		fmt.Printf("  not offered: %s\n", graphicOnly(c.Reason))
+	}
 	for _, t := range ts {
 		fmt.Printf("  %-14s about %s\n", graphicOnly(t.Name), graphicOnly(targetWords[orDefault(t.Target, "foton")]))
 		if t.Name == "reproduces" {
