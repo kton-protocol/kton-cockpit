@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Fixed
+
+- **`workflow extract` finds the files of a step published with `--base`** (qualification): a record's paths are
+  relative to the base its publish ran in, which the record does not carry, so extract looked for them at the
+  repository root and refused. It now takes a file at the recorded path or, failing that, at any `<dir>/<path>` in
+  the repository whose content has the recorded hash; only the hash decides.
+
 ### Changed
 
 - **The index daemon's start flushes a large write-ahead log first.** The daemon is stopped with `rm -f` and
