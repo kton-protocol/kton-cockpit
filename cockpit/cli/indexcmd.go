@@ -16,6 +16,7 @@ import (
 	"sort"
 	"time"
 
+	"github.com/kton-protocol/kton-cockpit/cockpit"
 	"github.com/kton-protocol/kton-cockpit/internal/binaries"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
 	"github.com/kton-protocol/kton-cockpit/internal/index/oxigraph"
@@ -332,7 +333,11 @@ func runIndexSweep(ctx context.Context, args []string) error {
 	for _, in := range inputs {
 		protect = append(protect, in.PlanktonDir, in.NektonDir)
 	}
-	rep, err := d.Sweep(ctx, protect, older)
+	slot, err := cockpit.IndexSlot(ctx, cfg)
+	if err != nil {
+		return err
+	}
+	rep, err := d.Sweep(ctx, protect, []string{slot}, older)
 	if err != nil {
 		return err
 	}

@@ -289,14 +289,14 @@ func TestEvict_ARegistryWithoutANoteIsMarkedFirst(t *testing.T) {
 			t.Fatalf("no unreadSince written: %v", n)
 		}
 		w.at = w.t0.Add(10*24*time.Hour + 6*24*time.Hour)
-		if _, err := w.d.Sweep(context.Background(), ownDirs(t, w), 7*24*time.Hour); err != nil {
+		if _, err := w.d.Sweep(context.Background(), ownDirs(t, w), nil, 7*24*time.Hour); err != nil {
 			t.Fatal(err)
 		}
 		if w.bHeld() == 0 {
 			t.Fatal("evicted after 6 days of the mark")
 		}
 		w.at = w.t0.Add(10*24*time.Hour + 8*24*time.Hour)
-		if _, err := w.d.Sweep(context.Background(), ownDirs(t, w), 7*24*time.Hour); err != nil {
+		if _, err := w.d.Sweep(context.Background(), ownDirs(t, w), nil, 7*24*time.Hour); err != nil {
 			t.Fatal(err)
 		}
 		if w.bHeld() != 0 || w.graphTriples(recordGraph(w.bid)) != 0 {
@@ -315,7 +315,7 @@ func TestEvict_ARegistryWithoutANoteIsMarkedFirst(t *testing.T) {
 		w.ask() // read again: a note appears
 		w.withSource(false)
 		w.at = w.t0.Add(18 * 24 * time.Hour) // 8 days after the mark, 6 after the read
-		if _, err := w.d.Sweep(context.Background(), ownDirs(t, w), 7*24*time.Hour); err != nil {
+		if _, err := w.d.Sweep(context.Background(), ownDirs(t, w), nil, 7*24*time.Hour); err != nil {
 			t.Fatal(err)
 		}
 		if w.bHeld() == 0 || w.graphTriples(recordGraph(w.bid)) == 0 {
@@ -366,7 +366,7 @@ func (w *evWorld) viewPresent(slot string) bool {
 func (w *evWorld) sweepAt(at time.Time) {
 	w.t.Helper()
 	w.at = at
-	if _, err := w.d.Sweep(context.Background(), ownDirs(w.t, w), 7*24*time.Hour); err != nil {
+	if _, err := w.d.Sweep(context.Background(), ownDirs(w.t, w), nil, 7*24*time.Hour); err != nil {
 		w.t.Fatal(err)
 	}
 }
@@ -405,7 +405,10 @@ func TestEvict_AViewNoRootReadsAnyMoreIsDropped(t *testing.T) {
 		t.Errorf("triples %d -> %d: the old view's did not go", before, after)
 	}
 	// An explicit sweep of everything older than 0s still leaves the view of the configuration it runs in.
-	if _, err := w.d.Sweep(context.Background(), ownDirs(t, w), 0); err != nil {
+	if got, err := oxigraph.SlotFor(context.Background(), w.ac, keys(t, w.ac)); err != nil || got != cur {
+		t.Fatalf("SlotFor = %q, %v; want %q", got, err, cur)
+	}
+	if _, err := w.d.Sweep(context.Background(), ownDirs(t, w), []string{cur}, 0); err != nil {
 		t.Fatal(err)
 	}
 	if !w.viewPresent(cur) {
@@ -443,5 +446,28 @@ func TestEvict_AViewReadRecentlyStaysAndOneWithoutANoteIsMarked(t *testing.T) {
 	w.sweepAt(w.t0.Add(28 * 24 * time.Hour))
 	if w.viewPresent(old) {
 		t.Error("not dropped a week after the mark")
+	}
+}
+
+// A source ADDED makes a new slot whose registries include the old one's: the old view, unread for longer than
+// evictAfter, is dropped all the same, and the current one stays and answers.
+func TestEvict_AViewOfASmallerConfigurationIsDroppedWhenASourceIsAdded(t *testing.T) {
+	w := newEvWorld(t, false)
+	own := author(t, w.a, w.ac, "aone")
+	w.withSource(false)
+	old := w.slot()
+	w.ask()
+	w.withSource(true)
+	w.at = w.t0.Add(8 * 24 * time.Hour)
+	a := w.ask()
+	cur := w.slot()
+	if cur == old {
+		t.Fatal("setup: adding a source must change the slot")
+	}
+	if w.viewPresent(old) {
+		t.Error("the old, smaller view is still in the store")
+	}
+	if !w.viewPresent(cur) || !holds(a, "a", own) || !holds(a, "a", w.bid) {
+		t.Errorf("the current view stays and answers: %+v", a.Rows)
 	}
 }

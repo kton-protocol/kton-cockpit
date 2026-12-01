@@ -1826,7 +1826,7 @@ registry still holds. A build sweeps after it finishes, at most once an hour per
 on a warm query, and never while another build runs. The same sweep drops a view (the graphs of one set of
 registries, trusted keys and templates, with its mark and kept file) that no repository read within `evictAfter`,
 by the read notes kept per view, with the same first-sight mark for a view without a note; it never drops
-the view of the build that sweeps, a view of a configuration whose registries the sweep protects, or one that
+the view of the build that sweeps (for `index sweep`, the view the current configuration and trusted keys name) or one that
 is being built. `cockpit index sweep [--older <duration>]` sweeps now and prints what it evicted.
 
 > **Checked by:** `TestEvict_*` in `internal/index/oxigraph` (`-tags docker`).

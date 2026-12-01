@@ -135,7 +135,7 @@ func (d *Daemon) sweepAfterBuild(ctx context.Context, slot string, protect []str
 
 // Sweep forgets the registries that are not in protect and that no repository read within older (see the
 // top of this file), whenever it is called. protect are the registry directories the caller reads now.
-func (d *Daemon) Sweep(ctx context.Context, protect []string, older time.Duration) (*SweepReport, error) {
+func (d *Daemon) Sweep(ctx context.Context, protect, protectSlots []string, older time.Duration) (*SweepReport, error) {
 	if d.Dir == "" {
 		return nil, fmt.Errorf("this index is not one the cockpit keeps (index.url): sweep it where it runs")
 	}
@@ -148,7 +148,7 @@ func (d *Daemon) Sweep(ctx context.Context, protect []string, older time.Duratio
 		return nil, err
 	}
 	defer unlock()
-	rep, err := d.sweep(ctx, nil, ids, older)
+	rep, err := d.sweep(ctx, protectSlots, ids, older)
 	if err == nil && rep.Skipped == "" {
 		_ = os.WriteFile(sweepMarker(d.Dir), []byte(readClock().UTC().Format(time.RFC3339Nano)), 0o644)
 	}
@@ -258,7 +258,7 @@ func (d *Daemon) sweep(ctx context.Context, slots, protect []string, older time.
 			return nil, err
 		}
 	}
-	if err := d.sweepViews(ctx, rep, slots, keep, now, older); err != nil {
+	if err := d.sweepViews(ctx, rep, slots, now, older); err != nil {
 		return rep, err
 	}
 	for _, r := range todo {
@@ -406,7 +406,7 @@ DELETE WHERE { GRAPH <%[1]s> { <%[2]s> ?p ?o } }`, indexGraph, reg, kNS, regID)
 
 // sweepViews drops the views that no repository read within older and that are not slots. A view without a
 // note is marked unreadSince and kept.
-func (d *Daemon) sweepViews(ctx context.Context, rep *SweepReport, protect []string, keep map[string]bool, now time.Time, older time.Duration) error {
+func (d *Daemon) sweepViews(ctx context.Context, rep *SweepReport, protect []string, now time.Time, older time.Duration) error {
 	rows, err := d.selectCSV(ctx, mapForm(fmt.Sprintf(`SELECT DISTINCT ?m WHERE { GRAPH ?m { { ?v <%[1]skey> ?x } UNION { ?v <%[1]sdefHash> ?x } UNION { ?v <%[1]sfingerprint> ?x } } }`, kNS)))
 	if err != nil {
 		return err
@@ -419,24 +419,6 @@ func (d *Daemon) sweepViews(ctx context.Context, rep *SweepReport, protect []str
 	}
 	if len(slots) == 0 {
 		return nil
-	}
-	// A view whose registries are all ones the caller reads is a view of the caller's configuration
-	// (under some trusted keys): it stays, whoever read it last.
-	if len(keep) > 0 {
-		if rows, err = d.selectCSV(ctx, mapForm(fmt.Sprintf(`SELECT ?m ?r WHERE { GRAPH ?m { ?r <%sbuiltAt> ?x } }`, kNS))); err != nil {
-			return err
-		}
-		regs, outside := map[string]bool{}, map[string]bool{}
-		for _, r := range rows {
-			regs[r["m"]] = true
-			if !keep[r["r"]] {
-				outside[r["m"]] = true
-			}
-		}
-		slots = slices.DeleteFunc(slots, func(slot string) bool { m := markIRI(slot); return regs[m] && !outside[m] })
-		if len(slots) == 0 {
-			return nil
-		}
 	}
 	last, unread := map[string]time.Time{}, map[string]time.Time{}
 	bad := map[string]bool{}
