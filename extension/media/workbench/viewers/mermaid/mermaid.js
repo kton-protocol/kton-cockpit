@@ -15,7 +15,7 @@ export function mount(el, ctx) {
     el.dataset.drawn = "false";
     return { set() {}, destroy() {} };
   }
-  el.innerHTML = '<span class="kton-muted">drawing…</span>';
+  el.innerHTML = '<div class="wb-skel lines" data-area-loading aria-busy="true" role="status"><span class="sr-only">Drawing…</span><i></i><i></i><i></i></div>';
   ctx.kit.mermaid(source).then(
     (r) => {
       const size = r.width ? ` width="${r.width}" height="${r.height}"` : "";

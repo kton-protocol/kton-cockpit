@@ -345,7 +345,8 @@ table td[data-col]:first-child { min-width: 9em; }
 .seg input:checked + span { background: var(--wb-btn2-bg); color: var(--wb-btn2-fg); font-weight: 600; box-shadow: inset 0 -2px 0 var(--wb-focus); }
 .seg input:focus-visible + span { outline: 1px solid var(--wb-focus); outline-offset: -2px; }
 .pager { display: flex; align-items: center; gap: 4px; margin-bottom: 8px; font-size: 12px; }
-.pager .pos { margin: 0 6px; font-variant-numeric: tabular-nums; }
+.pager { flex-wrap: wrap; }
+.pager .pos { margin: 0 6px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .dots { display: flex; gap: 4px; margin-left: 4px; }
 .kton-block-body .dots button { width: 8px; height: 8px; border-radius: 50%; padding: 0; border: 1px solid var(--wb-muted); background: transparent; }
 .kton-block-body .dots button[aria-current="true"] { background: var(--wb-fg); border-color: var(--wb-fg); }
@@ -444,7 +445,8 @@ span.disc.ph { display: inline-block; width: 14px; }
 tr.det > td { background: var(--wb-surface); }
 tr.det[hidden] { display: none; }
 dl.det-dl { grid-template-columns: max-content minmax(0, 1fr) max-content minmax(0, 1fr); margin: 2px 0; }
-.tbl-wrap.narrow dl.det-dl { grid-template-columns: max-content minmax(0, 1fr); }
+.tbl-wrap.narrow dl.det-dl { grid-template-columns: minmax(0, 1fr); gap: 0; }
+.tbl-wrap.narrow dl.det-dl dd { margin: 0 0 4px; }
 tr.det .actions { margin-top: 6px; }
 .hash { font-family: var(--wb-mono); cursor: copy; border-bottom: 1px dotted var(--wb-muted); }
 .note-marker { margin-left: 6px; cursor: help; }
@@ -516,3 +518,9 @@ dl.kton-card.kton-tiles > div { min-width: min(88px, 100%); }
 .kton-filter { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; }
 .kton-filter .seg { margin: 0; }
 .kton-filter .seg legend { float: left; margin: 0 8px 0 0; padding: 0; line-height: 1.8; }
+/* key and value stack under 560 px: a word never breaks for the key's column */
+@container view (max-width: 559px) {
+  dl.kv, dl.kton-card:not(.kton-tiles) { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  dl.kv dd, dl.kton-card:not(.kton-tiles) dd { margin: 0 0 4px; }
+  dl.det-dl { grid-template-columns: minmax(0, 1fr); }
+}
