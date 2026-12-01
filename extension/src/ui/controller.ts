@@ -2,7 +2,7 @@
 // It wires the core (transport, identity, sign, intents, poll) to a UiHost. No VS Code here.
 
 import { createHash, randomBytes } from "node:crypto";
-import type { TemplateInfo, Transport } from "../transport/port.js";
+import type { Outcome, TemplateInfo, Transport } from "../transport/port.js";
 import { TransportError, TransportNotSent } from "../transport/port.js";
 import type { WindowIdentity, ShownSigner } from "../identity.js";
 import { hasKey, showSigner, signerKeyId, statusText, statusTooltip, unverifiedWhy } from "../identity.js";
@@ -23,6 +23,7 @@ import type { Queries, Row } from "./queries.js";
 import { idOf, kindOf, rowsOf } from "./queries.js";
 import { composePage, decisionPage, parseOptions, resultsPage, signBatchDetail, signDialogDetail, signerLabel, threadPage } from "./pages.js";
 import type { Surface } from "./surfaces.js";
+import { CachedRead, readStartupKey } from "../startup-cache.js";
 import { ALL, areasByLane, surfaceAreas, surfaceFolder } from "./surfaces.js";
 
 export interface WorkbenchConfig {
@@ -91,6 +92,11 @@ export interface WorkbenchConfig {
   readonly relayKeys?: readonly string[];
   /** kton.identity.testKeys: the window's keys are test keys (status "TEST MODE"; the keys are shown as "test"). */
   readonly testKeys?: boolean;
+  /**
+   * The template list is not asked in the first poll: the kept list (the last start's) is used at once and a read in the
+   * background lane of the ask gate, after the first view, replaces it (src/startup-cache.ts). Without this, the poll asks.
+   */
+  readonly startup?: { readonly templates: CachedRead<TemplateInfo[]>; readonly background: Transport };
 }
 
 export const DEFAULT_CONFIG: WorkbenchConfig = {
@@ -325,6 +331,28 @@ export class Workbench {
     this.render();
   }
 
+  /** The kept template list as a poll's answer: the last start's list, or none yet (a read in the background lane follows the first poll). */
+  private keptTemplates(): Promise<Outcome<TemplateInfo[]>> {
+    return Promise.resolve({ ok: true as const, value: this.templates.length ? this.templates : this.cfg.startup?.templates.get() ?? [] });
+  }
+
+  /** The background read of the template list; a signature waits for it (a plan is made against the cockpit's own list). */
+  private tplPending: Promise<void> | undefined;
+  private async refreshKeptTemplates(s: NonNullable<WorkbenchConfig["startup"]>): Promise<void> {
+    try {
+      const key = await readStartupKey(s.background);
+      const r = await s.templates.refresh(key, async () => {
+        const out = await s.background.templates();
+        if (!out.ok) throw new Error(`the cockpit refused its template listing: ${out.refusal.reason}`);
+        return out.value;
+      });
+      this.templates = r.value;
+      if (r.changed) this.render();
+    } catch (e) {
+      this.host.log(`the template list could not be read at start: ${describe(e)}`);
+    }
+  }
+
   /** the user asked for this poll (Refresh): an expanded Guard rules node is checked again */
   private manual = false;
 
@@ -336,7 +364,7 @@ export class Workbench {
       // throws: its errors are shown in the Packages node), so a poll takes as long as its slowest call
       const packages = this.packages.refresh();
       const [tpl, proposals, decides, messages, answers, lanes] = await Promise.all([
-        this.t.templates(),
+        this.cfg.startup ? this.keptTemplates() : this.t.templates(),
         this.rows(this.cfg.queries.proposals),
         this.named(this.cfg.queries.decides),
         this.rows(this.cfg.queries.messages),
@@ -370,6 +398,8 @@ export class Workbench {
     this.stale = false;
     this.goodAt = new Date();
     this.render();
+    // after the first view's asks, in the background lane: what the window kept from its last start is read again
+    if (this.cfg.startup && !this.tplPending) this.tplPending = this.refreshKeptTemplates(this.cfg.startup);
     this.noteClaims();
     if (this.cfg.openOnStart && !this.startOpened) {
       this.startOpened = true;
@@ -764,6 +794,7 @@ export class Workbench {
    * registry decides whether a claim exists (S7.3); "Not signed" only when it never reached the cockpit.
    */
   private async signThroughDialog(intent: { kind: "sign"; about: string; fields: Readonly<Record<string, string>>; scope?: string; opened?: readonly string[]; checks?: SignPlan["checks"] }, control: ControlInfo, title: string, expect?: ExpectRevision, onSigned?: (s: { id: string; fields: Readonly<Record<string, string>> }) => void): Promise<SignResult> {
+    await this.tplPending;
     const cannot = this.cannotSign(control.kind);
     if (cannot) {
       this.host.error(`Not signed: ${cannot}`);
@@ -843,6 +874,7 @@ export class Workbench {
    * dialog. Same path as every other signature (signThroughDialog), so the dialog has one call site.
    */
   async signAct(c: Control, about: string, fields: Readonly<Record<string, string>>, title: string, expect?: ExpectRevision, into?: ActInto): Promise<SignResult> {
+    await this.tplPending;
     const control: ControlInfo = { package: c.package, name: c.name, template: c.template, kind: c.kind, ...(c.meaning !== undefined ? { meaning: c.meaning } : {}), ...(c.title ? { title: c.title } : {}) };
     // the evidence this view session opened is offered for a template's lookedAt (after what the frame proposed), and
     // listed in the dialog; it is kept nowhere else and counted nowhere
@@ -896,6 +928,7 @@ export class Workbench {
    * record has no dialog to batch. The first failure while signing ends the run; what was signed before it is reported.
    */
   async signBatchAct(c: Control, items: readonly BatchItem[], title: string, expect?: ExpectRevision, into?: ActInto): Promise<BatchOutcome> {
+    await this.tplPending;
     const none = (why: string): BatchOutcome => {
       this.host.error(`Not signed: ${why}`);
       return { result: "failed", signed: [], why };
