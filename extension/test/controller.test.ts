@@ -1,5 +1,6 @@
 // The VS Code layer's behaviour, without VS Code: the controller against a fake transport and host.
 // Test names start with the flow step of the shell flows (S1–S10) they stand for, where there is one.
+import { CachedRead } from "../src/startup-cache.js";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Workbench, DEFAULT_CONFIG, claimSubject } from "../src/ui/controller.js";
@@ -1662,4 +1663,27 @@ test("R4: the poll's answers changing between two polls (claims from outside) re
   h.confirmAnswer = true;
   await wb.signBatchAct(rankControl, [rankItem(1, "a")], "Rank 1");
   assert.equal(asked, 1, "the window's own signature does not refresh the views again");
+});
+
+test("startup: the first poll does not ask for the template list; the kept list is used at once and the background lane reads it again", async () => {
+  const kept = new Map<string, unknown>([["slot", { key: "v1\nr1", value: [{ name: "kept-one", fields: {} }] }]]);
+  const store = { get: (k: string) => kept.get(k), set: (k: string, v: unknown) => void kept.set(k, v) };
+  const t = new FakeTransport();
+  let asked = 0;
+  t.templates = async () => { asked++; return { ok: true, value: [] }; };
+  const bg = new FakeTransport();
+  let bgAsked = 0;
+  bg.templates = async () => { bgAsked++; return { ok: true, value: [{ name: "fresh-one", fields: {} }] }; };
+  bg.version = (async () => ({ ok: true, value: { text: "v1" } })) as unknown as FakeTransport["version"];
+  bg.indexRegistries = (async () => ({ ok: true, value: { kind: "registries", answering: true, registries: [{ id: "r1", records: 1 }], roots: [] } })) as unknown as FakeTransport["indexRegistries"];
+  const { wb } = await setup({ startup: { templates: new CachedRead<TemplateInfo[]>(store, "slot"), background: bg } }, t);
+  assert.equal(asked, 0, "the poll did not ask");
+  assert.deepEqual((wb as unknown as { templates: TemplateInfo[] }).templates.map((x) => x.name), ["kept-one"], "the kept list served the first poll");
+  for (let i = 0; i < 20 && bgAsked === 0; i++) await new Promise((r) => setImmediate(r));
+  await new Promise((r) => setImmediate(r));
+  assert.equal(bgAsked, 1, "read once, in the background");
+  assert.deepEqual((wb as unknown as { templates: TemplateInfo[] }).templates.map((x) => x.name), ["fresh-one"], "the read replaced the kept list");
+  assert.deepEqual((kept.get("slot") as { value: TemplateInfo[] }).value.map((x) => x.name), ["fresh-one"], "and the kept value");
+  await wb.refresh();
+  assert.equal(asked, 0, "later polls do not ask for it either");
 });

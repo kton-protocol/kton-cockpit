@@ -224,12 +224,12 @@ export const READS = ["ask", "templates", "list", "doctor", "version", "uiList",
 export const WRITES = ["say", "sayBatch", "publish", "install", "workflowRun"] as const;
 
 /** The transport with its reads through the gate; its writes pass and mark the index cold. */
-export function gated(t: Transport, gate: AskGate): Transport {
+export function gated(t: Transport, gate: AskGate, allBackground = false): Transport {
   const out: Record<string, unknown> = {};
   for (const m of READS) {
     // uiCatMany is optional (a transport may have none) and is background work: after the views' asks
     if (typeof t[m] !== "function") continue;
-    out[m] = (...a: unknown[]) => gate.run(() => (t[m] as (...x: unknown[]) => Promise<unknown>).apply(t, a), m === "ask" ? (a[1] as { supersede?: string } | undefined)?.supersede : undefined, m === "uiCatMany");
+    out[m] = (...a: unknown[]) => gate.run(() => (t[m] as (...x: unknown[]) => Promise<unknown>).apply(t, a), m === "ask" ? (a[1] as { supersede?: string } | undefined)?.supersede : undefined, allBackground || m === "uiCatMany");
   }
   for (const m of WRITES) {
     // sayBatch is optional: a transport that has none stays without one, so callers can ask whether it is offered
@@ -244,3 +244,6 @@ export function gated(t: Transport, gate: AskGate): Transport {
   }
   return out as unknown as Transport;
 }
+
+/** The same transport with every read in the gate's background lane: the window's startup reads (version, doctor, templates) that no view waits for. */
+export const gatedBackground = (t: Transport, gate: AskGate): Transport => gated(t, gate, true);

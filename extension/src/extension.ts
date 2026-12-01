@@ -4,7 +4,8 @@
 
 import { SupportWriter } from "./support/view-now.js";
 import { GUARD_MODES, type GuardMode } from "./composition/area.js";
-import { AskGate, gated } from "./transport/gate.js";
+import { AskGate, gated, gatedBackground } from "./transport/gate.js";
+import { CachedRead, readStartupKey } from "./startup-cache.js";
 import { indexStatusText } from "./ui/index-status.js";
 import * as vscode from "vscode";
 import { randomBytes } from "node:crypto";
@@ -71,7 +72,7 @@ import { CliTransport } from "./transport/cli.js";
 import { idlePolicy } from "./poll.js";
 import { StdioTransport } from "./transport/stdio.js";
 import { claimKeyId, readIdentityHint, type WindowIdentity } from "./identity.js";
-import type { DoctorReport } from "./transport/port.js";
+import type { DoctorReport, TemplateInfo } from "./transport/port.js";
 import { loadQueries } from "./ui/queries.js";
 import { loadSurfaces } from "./ui/surfaces.js";
 import { CMD, DEFAULT_CONFIG, Workbench } from "./ui/controller.js";
@@ -466,7 +467,10 @@ async function build(host: VsHost): Promise<void> {
   const opts = { executable, cwd: folder, timeoutMs: timeout * 1000 };
   // one ask queue per window: at most 2 reads of the cockpit at a time, a cold index awaited by one (transport/gate.ts)
   const gate = new AskGate();
-  const transport = gated(cfg.get<string>("cockpit.transport") === "stdio" ? (stdio = new StdioTransport(opts)) : new CliTransport(opts), gate);
+  const raw = cfg.get<string>("cockpit.transport") === "stdio" ? (stdio = new StdioTransport(opts)) : new CliTransport(opts);
+  const transport = gated(raw, gate);
+  // the reads no view waits for (version, doctor, the template list) go in the gate's background lane
+  const background = gatedBackground(raw, gate);
   // what the window waits for: the status bar and a banner in every view
   host.watchIndex(gate);
   if (stdio) {
@@ -483,12 +487,10 @@ async function build(host: VsHost): Promise<void> {
   }
   // Each key's id from its public half in the keyring (never a label), checked against doctor's answer
   // when doctor speaks for the same key. Without a person key id only person tiers count as persons.
-  let doctor: DoctorReport | undefined;
-  try {
-    doctor = await transport.doctor();
-  } catch {
-    doctor = undefined;
-  }
+  // The doctor report is the one the last start kept (none at the first start); it is read again in the background after the first view.
+  const doctorKept = new CachedRead<DoctorReport>(host.memo, "kton.startup.doctor");
+  const templatesKept = new CachedRead<TemplateInfo[]>(host.memo, "kton.startup.templates");
+  const doctor: DoctorReport | undefined = doctorKept.get();
   const [pk, ak] = await Promise.all([claimKeyId(hint, personKey, doctor), claimKeyId(hint, agentKey, doctor)]);
   for (const [role, name, r] of [["person", personKey, pk], ["agent", agentKey, ak]] as const) {
     if (!name) continue;
@@ -499,6 +501,21 @@ async function build(host: VsHost): Promise<void> {
     hintName: hint?.sessionId ?? "",
     person: { role: "person", keyName: personKey, keyId: pk.ok ? pk.keyId : "" },
     agent: { role: "agent", keyName: agentKey, keyId: ak.ok ? ak.keyId : "" },
+  };
+  // After the first view's asks: the doctor report again. A key id that it settles differently from the kept one rebuilds the workbench once.
+  const refreshDoctor = async (): Promise<void> => {
+    try {
+      const key = await readStartupKey(background);
+      const r = await doctorKept.refresh(key, () => background.doctor());
+      if (!r.changed || mine !== generation) return;
+      const [pk2, ak2] = await Promise.all([claimKeyId(hint, personKey, r.value), claimKeyId(hint, agentKey, r.value)]);
+      const same = (a: typeof pk, b: typeof pk): boolean => a.ok === b.ok && (!a.ok || !b.ok || a.keyId === b.keyId);
+      if (same(pk, pk2) && same(ak, ak2)) return;
+      host.log("the doctor report settles a key id differently from the kept one: the workbench is built again");
+      await build(host);
+    } catch (e) {
+      host.log(`the doctor report could not be read at start: ${(e as Error).message}`);
+    }
   };
   const queries = await loadQueries(cfg.get<string>("queries.dir") || `${folder}/.kton/queries`);
   const surfaces = await loadSurfaces(cfg.get<string>("surfaces.file") || undefined);
@@ -514,6 +531,7 @@ async function build(host: VsHost): Promise<void> {
     testKeys: cfg.get<boolean>("identity.testKeys") ?? true,
     vendoredViewers: vendored,
     ...(builtin ? { builtinPackage: builtin } : {}),
+    startup: { templates: templatesKept, background },
     pollSeconds: Math.max(1, cfg.get<number>("poll.seconds") ?? 30),
     idle: idlePolicy(cfg.get<number>("poll.idleAfterMinutes") ?? 5, cfg.get<number>("poll.pauseAfterMinutes") ?? 30),
     // once per window: a rebuild after a changed setting does not open it again
@@ -527,6 +545,7 @@ async function build(host: VsHost): Promise<void> {
   });
   firstBuild = false;
   await wb.start(host.openPanels());
+  void refreshDoctor();
   // the idle backoff: a window without the focus slows its polls, then stops them (a tab left open polls for nobody)
   wb.setFocused(vscode.window.state.focused);
 }

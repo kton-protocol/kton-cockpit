@@ -1,0 +1,53 @@
+// What a window reads at start that no view waits for (the cockpit's doctor report, its template list) is kept in
+// the window's workspace state, keyed by the cockpit's version text and the registries it reads. A start uses the
+// kept value at once and reads it again in the background; a changed key drops it.
+import type { Transport } from "./transport/port.js";
+
+/** Where the values are kept (VS Code's workspaceState behind the host's memo). */
+export interface Store {
+  get(key: string): unknown;
+  set(key: string, value: unknown): void;
+}
+
+interface Kept<T> {
+  readonly key: string;
+  readonly value: T;
+}
+
+export class CachedRead<T> {
+  constructor(private readonly store: Store, private readonly slot: string) {}
+
+  private kept(): Kept<T> | undefined {
+    const v = this.store.get(this.slot) as Partial<Kept<T>> | undefined;
+    return v && typeof v === "object" && typeof v.key === "string" && v.value !== undefined ? (v as Kept<T>) : undefined;
+  }
+
+  /** The kept value, whatever its key was: the key of this start is only known after a read of the cockpit. */
+  get(): T | undefined {
+    return this.kept()?.value;
+  }
+
+  /**
+   * Read the value again for `key`. A kept value of another key is dropped first, so a read that fails leaves none of
+   * the old cockpit's. `changed`: the new value differs from the one kept before (a start that used it must use this one).
+   */
+  async refresh(key: string, read: () => Promise<T>): Promise<{ readonly value: T; readonly changed: boolean }> {
+    const before = this.kept();
+    if (before && before.key !== key) this.store.set(this.slot, undefined);
+    const value = await read();
+    this.store.set(this.slot, { key, value });
+    return { value, changed: !before || JSON.stringify(before.value) !== JSON.stringify(value) };
+  }
+}
+
+/** The key of a start's cached reads: the cockpit's version text and the set of registries it reads (an older cockpit that cannot list them: none). */
+export function startupKey(version: string, registries: readonly string[]): string {
+  return `${version.trim()}\n${[...new Set(registries)].sort().join("\n")}`;
+}
+
+/** The key as the cockpit answers it now; every read runs in the transport given (the background lane). */
+export async function readStartupKey(t: Transport): Promise<string> {
+  const v = await t.version().then((o) => (o.ok ? o.value.text : ""), () => "");
+  const r = await t.indexRegistries().then((o) => (o.ok ? o.value.registries.map((x) => x.id) : []), () => []);
+  return startupKey(v, r);
+}
