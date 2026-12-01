@@ -88,6 +88,25 @@ func TestTheCoreGainsNoOptionalModule(t *testing.T) {
 			}
 		}
 	}
+	// What else in this repository the core reaches must be on coreMayReach: a module the core is already
+	// free of (the reference backends and executor, cockpit/defaults, cockpit/packagesmod, the recorder) or
+	// a new one no list names yet fails here (kton-review R1 on #294).
+	const repo = "github.com/kton-protocol/kton-cockpit/"
+	for _, d := range deps {
+		if !strings.HasPrefix(d, repo) {
+			continue
+		}
+		p := strings.TrimPrefix(d, repo)
+		optional := false
+		for _, m := range optionalModules {
+			if d == m || strings.HasPrefix(d, m+"/") {
+				optional = true
+			}
+		}
+		if !optional && !coreMayReach[p] {
+			t.Errorf("./cockpit reaches %s, which is not on coreMayReach: the core may not depend on another module", p)
+		}
+	}
 	for _, m := range optionalModules {
 		switch {
 		case in[m] && !stillInTheCore[m]:
@@ -96,4 +115,28 @@ func TestTheCoreGainsNoOptionalModule(t *testing.T) {
 			t.Errorf("./cockpit no longer depends on %s: delete it from stillInTheCore so it cannot come back", m)
 		}
 	}
+}
+
+// coreMayReach is every package of this repository, other than the optional modules above, that ./cockpit
+// may depend on: the core and its ports. Adding one is a decision a review sees.
+var coreMayReach = map[string]bool{
+	"cockpit":            true,
+	"cockpit/backend":    true,
+	"cockpit/executor":   true,
+	"cockpit/module":     true,
+	"cockpit/source":     true,
+	"internal/binaries":  true,
+	"internal/config":    true,
+	"internal/container": true,
+	"internal/dirfiles":  true,
+	"internal/flock":     true,
+	"internal/gitops":    true,
+	"internal/keyload":   true,
+	"internal/nofollow":  true,
+	"internal/repofile":  true,
+	"internal/scope":     true,
+	"internal/show":      true,
+	"internal/termsafe":  true,
+	"internal/verify":    true,
+	"internal/vocab":     true,
 }
