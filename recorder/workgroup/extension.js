@@ -264,6 +264,7 @@ class Tree {
     if (!el) {
       const items = this.surfaces.map((s) => ({ kind: 'surface', s }));
       items.push({ kind: 'feed' });
+      items.push({ kind: 'status' });
       if (this.watch !== 'live') items.push({ kind: 'watch' });
       return items;
     }
@@ -273,6 +274,12 @@ class Tree {
 
   getTreeItem(el) {
     const n = (lane) => (this.open[lane] || []).length;
+    if (el.kind === 'status') {
+      const it = new vscode.TreeItem('Status (tools/status.sh)');
+      it.iconPath = new vscode.ThemeIcon('pulse');
+      it.command = { command: 'ktonWorkgroup.status', title: 'Show the status' };
+      return it;
+    }
     if (el.kind === 'feed') {
       const it = new vscode.TreeItem('Feed (WORKGROUP.md)');
       it.iconPath = new vscode.ThemeIcon('list-flat');
@@ -328,6 +335,24 @@ async function openSurface(tree, name) {
   const uri = f && f.uri.scheme !== 'file' ? f.uri.with({ path: t.dir }) : vscode.Uri.file(t.dir);
   await vscode.commands.executeCommand('vscode.openFolder', uri, { forceNewWindow: true });
 }
+
+// The status page: the output of <coordination>/tools/status.sh, read-only, in an editor tab.
+const STATUS_URI = vscode.Uri.parse('kton-status:/status.txt');
+const status = {
+  changed: new vscode.EventEmitter(),
+  get onDidChange() { return this.changed.event; },
+  refresh() { this.changed.fire(STATUS_URI); },
+  provideTextDocumentContent() {
+    const script = path.join(coord(), 'tools', 'status.sh');
+    return vscode.window.withProgress({ location: vscode.ProgressLocation.Window, title: 'kton status' }, () =>
+      new Promise((resolve) => {
+        cp.execFile('sh', [script], { cwd: coord(), timeout: 180000, maxBuffer: 4 * 1024 * 1024 }, (err, out, errOut) => {
+          const tail = err ? `\n(status.sh: ${err.killed ? 'stopped after 180 s' : err.message.split('\n')[0]})\n` : '';
+          resolve(`${String(out)}${errOut ? `\n${String(errOut)}` : ''}${tail}`);
+        });
+      }));
+  },
+};
 
 // openTerminal brings a surface (or one of its lanes) to the foreground: a terminal attached to
 // its tmux session through kw, with the lane's window selected. Several terminals on one surface
@@ -496,6 +521,16 @@ function activate(ctx) {
       const r = await kw('front', d.lane);
       if (!r.ok) vscode.window.showErrorMessage(`kw front ${d.lane}: ${r.err.trim()}`);
     }),
+    vscode.workspace.registerTextDocumentContentProvider(STATUS_URI.scheme, status),
+    // Status: kton-coordination's tools/status.sh, run as it is from the coordination folder (MH 01.12.; no logic
+    // of it here, PRINCIPLES.md 3). Opening it again, or Refresh in its tab, runs the script again.
+    vscode.commands.registerCommand('ktonWorkgroup.status', async () => {
+      const open = vscode.workspace.textDocuments.some((d) => d.uri.toString() === STATUS_URI.toString());
+      if (open) status.refresh();
+      const doc = await vscode.workspace.openTextDocument(STATUS_URI);
+      await vscode.window.showTextDocument(doc, { preview: false });
+    }),
+    vscode.commands.registerCommand('ktonWorkgroup.status.refresh', () => status.refresh()),
     vscode.commands.registerCommand('ktonWorkgroup.feed', () =>
       vscode.window.showTextDocument(vscode.Uri.file(path.join(coord(), 'WORKGROUP.md')))),
     vscode.window.onDidCloseTerminal((t) => {
