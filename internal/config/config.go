@@ -164,6 +164,14 @@ type Claims struct {
 	// its own — which stays the common case.
 	Scopes map[string]string `json:"scopes,omitempty"`
 
+	// Leads pin, per scope, the one key besides the `close` tier's that may close or reopen it
+	// (ADR-023 D1), by the scope's configured name or its seed id. The value is a public key file
+	// (repo-relative or absolute) or a keyid. A close is never valid because its signer signed the
+	// seed: a second signature on a seed in any federated registry would make any key a seed signer
+	// (kton-review C1). The lead must be a key one of this repository's trust tiers holds, as every
+	// signature that counts here is; a lead outside the tiers closes nothing.
+	Leads map[string]string `json:"leads,omitempty"`
+
 	// AllowedPackages are the installed packages whose templates and queries this cockpit uses, by
 	// package id (the hash of the package's seed). The operator names packages, not every template:
 	// a vocabulary package brings its templates with it, and admitting the package admits them.
@@ -927,6 +935,11 @@ func validate(raw *Raw) error {
 					"`nekton seed <name> --sign <key> --add --print-id` prints one", name, id)
 		}
 	}
+	for scope, key := range raw.Claims.Leads {
+		if scope == "" || strings.TrimSpace(key) == "" {
+			return fmt.Errorf("claims.leads names a scope and a key (a public key file or a keyid), got %q: %q", scope, key)
+		}
+	}
 	if raw.Repo.IsLocal() && raw.Persist.Commit != nil && *raw.Persist.Commit {
 		return fmt.Errorf("persist.commit is true but repo.mode is %q — local mode keeps nothing to commit to", ModeLocal)
 	}
@@ -1188,6 +1201,11 @@ func (c *Config) TierPubkeys() map[string]string {
 	}
 	return out
 }
+
+// CloseTier is the trust tier whose keys may close and reopen any scope (ADR-023 D1). The tier is the
+// operator's to configure like any other: this is only its name, so a repository that lists no tier of it
+// has no key that closes a scope except a lead pinned in claims.leads.
+const CloseTier = "close"
 
 // TierDir is the folder of a tier's public keys.
 func (c *Config) TierDir(tier string) string { return filepath.Join(c.KeysDir, tier) }

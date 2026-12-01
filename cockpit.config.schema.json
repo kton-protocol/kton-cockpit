@@ -79,6 +79,11 @@
           "items": { "type": "string", "pattern": "^[a-z][a-z0-9-]*$" },
           "description": "Linked modules whose templates and SPARQL queries this cockpit uses, by module name (ADR-015 section 1), for example \"jobs\". A module's words are compiled into the binary and are the same in every repository; naming the module admits them, as naming a package in allowedPackages admits its own. A module named here that the binary does not link is an error."
         },
+        "leads": {
+          "type": "object",
+          "additionalProperties": { "type": "string", "minLength": 1 },
+          "description": "Per scope, the key besides the `close` trust tier's that may close or reopen it (ADR-023), by the scope's configured name (a key of claims.scopes) or its seed id (sha256:<hex>). The value is a public key file (repo-relative or absolute) or a keyid. A key that only signed the scope's seed may not close it: a second signature on a seed in any federated registry would make any key a seed signer. The lead must be a key one of the trust tiers holds, as every signature that counts here is."
+        },
         "scopes": {
           "type": "object",
           "additionalProperties": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
