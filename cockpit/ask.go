@@ -99,10 +99,10 @@ func (f *AskFilter) active() bool {
 	return f != nil && (f.TrustTier != "" || f.Signer != "" || f.Level != "" || f.Scope != "" || f.MinReproductions != 0)
 }
 
-// describe says what was applied, because requirement 2 of the governing brief is that the active
+// Describe says what was applied, because requirement 2 of the governing brief is that the active
 // filter travels with the answer: "no trustworthy cleanup" and "no cleanup" are different findings,
 // and a reader who cannot see which filter ran cannot tell them apart.
-func (f *AskFilter) describe() string {
+func (f *AskFilter) Describe() string {
 	if !f.active() {
 		return "none — every record verified against a configured trust tier is included; unverified records are always excluded"
 	}
@@ -223,7 +223,7 @@ func (c *Cockpit) Ask(ctx context.Context, in AskRequest) (*AskResult, error) {
 		return nil, refuse("verb.disabled", "SPEC §6", "ask is disabled by this repo's cockpit.config.json")
 	}
 	if in.Query == "sparql" {
-		ix, err := linkedIndex("ask sparql")
+		ix, err := LinkedIndex("ask sparql")
 		if err != nil {
 			return nil, err
 		}
@@ -246,7 +246,7 @@ func (c *Cockpit) Ask(ctx context.Context, in AskRequest) (*AskResult, error) {
 	// used this file" when the truth was "that is not how you ask".
 	resolvedFrom := ""
 	if wantsContentHash(in.Query) && !strings.HasPrefix(in.Ref, "sha256:") {
-		hash, path, herr := hashLocalFile(ctx, cfg, r, in.Ref)
+		hash, path, herr := HashLocalFile(ctx, cfg, r, in.Ref)
 		switch {
 		case herr != nil:
 			return nil, refuse("argument", "", "%v", herr)
@@ -281,16 +281,20 @@ func dispatchAsk(ctx context.Context, cfg *config.Config, r binaries.Reader, in 
 	case "about", "by":
 		return askClaims(ctx, cfg, r, in, filter)
 	case "producer", "uses", "lineage", "reproductions":
-		return askLineage(ctx, cfg, r, in, filter)
+		return AskLineage(ctx, cfg, r, in, filter)
 	case "record":
 		return askRecord(ctx, cfg, r, in, filter)
 	case "ray":
-		return askRay(ctx, cfg, r, in, filter)
+		pk, err := linkedPkgs.get("ask ray")
+		if err != nil {
+			return nil, err
+		}
+		return pk.Ray(ctx, cfg, r, in, filter)
 	case "scope":
 		// The one query that asks about a STRUCTURE rather than about a record, and the only place
 		// this cockpit reaches a verdict about completeness — which kton §7.4 assigns to a consumer
 		// and evaluates "when the seal is relied upon". Relying on it is a read.
-		out := AskResult{Query: in.Query, Ref: in.Ref, FilterApplied: filter.describe()}
+		out := AskResult{Query: in.Query, Ref: in.Ref, FilterApplied: filter.Describe()}
 		// A name this repository configures stands for its id, as it does for say.
 		id := in.Ref
 		if named, _, ok := cfg.ScopeID(in.Ref); ok && !strings.HasPrefix(in.Ref, "sha256:") {
@@ -368,11 +372,11 @@ func askClaims(ctx context.Context, cfg *config.Config, r binaries.Reader, in As
 		Included:      included,
 		Excluded:      excluded,
 		Claims:        includedClaims,
-		FilterApplied: filter.describe(),
+		FilterApplied: filter.Describe(),
 	}, nil
 }
 
-// askLineage serves the plankton queries. Every foton the query names is verified by id, and only
+// AskLineage serves the plankton queries. Every foton the query names is verified by id, and only
 // fotons that verify into a configured trust tier (and, if a filter was given, into that tier) are
 // assembled into the answer — the rest are accounted for in Records/Excluded, never rendered.
 //
@@ -380,7 +384,7 @@ func askClaims(ctx context.Context, cfg *config.Config, r binaries.Reader, in As
 // That worked only while a record's own id happened to be the first hash on its line — an
 // assumption no doc guaranteed and no test upstream protected. kton #57 gave these four queries a
 // --json mode where the id is a named field, so the assumption is gone rather than defended.
-func askLineage(ctx context.Context, cfg *config.Config, r binaries.Reader, in AskRequest, filter *AskFilter) (*AskResult, error) {
+func AskLineage(ctx context.Context, cfg *config.Config, r binaries.Reader, in AskRequest, filter *AskFilter) (*AskResult, error) {
 	if in.Query == "reproductions" {
 		return askReproductions(ctx, cfg, r, in, filter)
 	}
@@ -404,7 +408,7 @@ func askLineage(ctx context.Context, cfg *config.Config, r binaries.Reader, in A
 		return nil, refuse("kernel", "", "resolving this repo's configured keys failed: %v", kerr)
 	}
 
-	out := AskResult{Query: in.Query, Ref: in.Ref, FilterApplied: filter.describe()}
+	out := AskResult{Query: in.Query, Ref: in.Ref, FilterApplied: filter.Describe()}
 	var lines []string
 	for _, rec := range res.Records {
 		included, verr := siftFoton(ctx, cfg, r, rec.ID, filter, keyidOf, &out)
@@ -435,7 +439,7 @@ func askReproductions(ctx context.Context, cfg *config.Config, r binaries.Reader
 		return nil, refuse("kernel", "", "resolving this repo's configured keys failed: %v", kerr)
 	}
 
-	out := AskResult{Query: in.Query, Ref: in.Ref, FilterApplied: filter.describe()}
+	out := AskResult{Query: in.Query, Ref: in.Ref, FilterApplied: filter.Describe()}
 	var lines []string
 	for _, p := range res.Producers {
 		included, verr := siftFoton(ctx, cfg, r, p.ID, filter, keyidOf, &out)
@@ -457,7 +461,7 @@ func askReproductions(ctx context.Context, cfg *config.Config, r binaries.Reader
 			"below the requested threshold: %d verified independent producer(s), %d asked for.\n",
 			res.DistinctSigners, filter.MinReproductions)
 		out.Raw = summaryPrefix
-		out.FilterApplied = filter.describe()
+		out.FilterApplied = filter.Describe()
 		return &out, nil
 	}
 	summary := fmt.Sprintf("reproductions: %d distinct verified signer(s) produced %s (%d producer foton(s))",
@@ -642,7 +646,7 @@ func carriesSignature(c binaries.ClaimAxis, keyid string) bool {
 // configuration names it — a keyid is not a person, and the trust tiers are the only place that
 // says whose key is whose.
 func askRecord(ctx context.Context, cfg *config.Config, r binaries.Reader, in AskRequest, filter *AskFilter) (*AskResult, error) {
-	out := AskResult{Query: in.Query, Ref: in.Ref, FilterApplied: filter.describe()}
+	out := AskResult{Query: in.Query, Ref: in.Ref, FilterApplied: filter.Describe()}
 	rec, err := r.FotonByID(ctx, in.Ref)
 	if err != nil {
 		if !strings.HasPrefix(in.Ref, "sha256:") {
@@ -743,12 +747,12 @@ func wantsContentHash(query string) bool {
 	return false
 }
 
-// hashLocalFile turns a path into the hash of what is in it, or returns "" when ref is not a path
+// HashLocalFile turns a path into the hash of what is in it, or returns "" when ref is not a path
 // this can resolve — `about` legitimately takes URIs, so not-a-file is not always an error.
 //
 // Repo-relative first, then as given. That order matters: inside a participant repo the paths
 // people say out loud are repo-relative, and they are also what the records name.
-func hashLocalFile(ctx context.Context, cfg *config.Config, r binaries.Reader, ref string) (hash, resolved string, err error) {
+func HashLocalFile(ctx context.Context, cfg *config.Config, r binaries.Reader, ref string) (hash, resolved string, err error) {
 	// The same resolver as say's subject, without its containment: ask signs nothing, so asking
 	// about a file outside the repository is a lookup. Only a regular file is read, and the read
 	// never blocks (kton-review S2 on #148).

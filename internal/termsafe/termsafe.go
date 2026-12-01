@@ -27,3 +27,12 @@ func Graphic(s string) string {
 	}
 	return b.String()
 }
+
+// GraphicList is Graphic over each element, joined by sep (the sep is the renderer's own).
+func GraphicList(ss []string, sep string) string {
+	out := make([]string, len(ss))
+	for i, s := range ss {
+		out[i] = Graphic(s)
+	}
+	return strings.Join(out, sep)
+}

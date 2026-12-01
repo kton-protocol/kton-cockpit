@@ -79,8 +79,8 @@ func TestEvents_IndexMovedNamesTheGraphsThatChanged(t *testing.T) {
 	noErr(t, err)
 	var moved []IndexMovedEvent
 	var state ViewState
-	linkedIdx = fakeIndex{}
-	t.Cleanup(func() { linkedIdx = nil })
+	linkedIdx.v, linkedIdx.set = fakeIndex{}, true
+	t.Cleanup(func() { linkedIdx.v, linkedIdx.set = nil, false })
 	w := &watcher{cfg: r.Config(t), cursor: since, labels: map[string]string{},
 		emit: func(m string, p any) {
 			if m == EventIndexMoved {

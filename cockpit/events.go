@@ -13,9 +13,9 @@ import (
 	nclaim "kton.dev/nekton/claim"
 	"kton.dev/plankton/core"
 
+	"github.com/kton-protocol/kton-cockpit/cockpit/module"
 	"github.com/kton-protocol/kton-cockpit/internal/binaries"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
-	"github.com/kton-protocol/kton-cockpit/internal/jobs"
 )
 
 // Events a frontend gets over serve --stdio when it asks for them (SPEC §12.5): what changed in the
@@ -27,21 +27,7 @@ const (
 	EventSaid         = "events/said"
 	EventSourcePulled = "events/sourcePulled"
 	EventIndexMoved   = "events/indexMoved"
-	EventRunStarted   = "events/runStarted"
-	EventRunState     = "events/runState"
-	EventRunFinished  = "events/runFinished"
 )
-
-// RunEvent is a run of the checkout's jobs journal that started, changed state or ended, whoever runs
-// it (serve, the command line, the machine's jobs runner).
-type RunEvent struct {
-	ID     string          `json:"id"`
-	Kind   string          `json:"kind"`
-	Ray    *jobs.Ray       `json:"ray,omitempty"`
-	Origin json.RawMessage `json:"origin,omitempty"`
-	State  string          `json:"state"`
-	Error  string          `json:"error,omitempty"`
-}
 
 // PublishedEvent names the steps new in this repository's own registry.
 type PublishedEvent struct {
@@ -157,7 +143,7 @@ func (c *Cockpit) StartEvents(ctx context.Context, since string) (EventsStart, e
 	}
 	var view ViewState
 	if cfg.Raw.Index.Kind == "oxigraph" {
-		ix, err := linkedIndex("serve events over index.kind oxigraph")
+		ix, err := LinkedIndex("serve events over index.kind oxigraph")
 		if err != nil {
 			return EventsStart{}, err
 		}
@@ -181,7 +167,12 @@ func (c *Cockpit) Watch(ctx context.Context, start EventsStart, interval time.Du
 		return err
 	}
 	w := &watcher{cfg: cfg, emit: emit, labels: map[string]string{}, cursor: start.Cursor}
-	w.runEvents() // the journal as it is now: nothing sent for it
+	for _, m := range module.All() {
+		if m.Events != nil {
+			w.polls = append(w.polls, m.Events(c.dir()))
+		}
+	}
+	w.poll() // what the modules hold now: nothing sent for it
 	if start.fresh {
 		// The view as it was when the start was fixed: the first indexMoved names what changed after. A
 		// connection resuming from an earlier cursor has none, since the view may already hold what came
@@ -221,39 +212,13 @@ type watcher struct {
 	// view is the view's state the last indexMoved went out at (or the watch started at); nil when
 	// unknown, and then the next indexMoved says all.
 	view ViewState
-	// runs are the jobs journal's runs by id, with the state last sent; nil until first read.
-	runs map[string]string
+	// polls are the modules' event sources (module.Module.Events), each looked at every tick.
+	polls []func(emit func(string, any))
 }
 
-// runEvents sends what changed in the jobs journal since the last look. The first look takes the
-// journal as it is and sends nothing: events name what happens after a connection starts watching.
-func (w *watcher) runEvents() {
-	all, err := jobs.Runs(jobs.Dir(w.cfg.LocalDir))
-	if err != nil {
-		return
-	}
-	first := w.runs == nil
-	if first {
-		w.runs = map[string]string{}
-	}
-	// Oldest first, so a run's started comes before another's finished in the order they happened.
-	for i := len(all) - 1; i >= 0; i-- {
-		r := all[i]
-		was, seen := w.runs[r.ID]
-		w.runs[r.ID] = r.State
-		if first || was == r.State {
-			continue
-		}
-		ev := RunEvent{ID: r.ID, Kind: r.Kind, Ray: r.Ray, Origin: r.Origin, State: r.State, Error: r.Error}
-		if !seen {
-			w.emit(EventRunStarted, ev)
-		}
-		switch {
-		case jobs.Terminal(r.State):
-			w.emit(EventRunFinished, ev)
-		case seen:
-			w.emit(EventRunState, ev)
-		}
+func (w *watcher) poll() {
+	for _, p := range w.polls {
+		p(w.emit)
 	}
 }
 
@@ -281,7 +246,7 @@ func (w *watcher) page(ctx context.Context) (*FeedPage, error) {
 }
 
 func (w *watcher) tick(ctx context.Context) error {
-	w.runEvents()
+	w.poll()
 	page, err := w.page(ctx)
 	if err != nil {
 		return err
@@ -365,7 +330,7 @@ func (w *watcher) indexMoved(ctx context.Context, more bool) error {
 	ev := IndexMovedEvent{Slot: slot, Scopes: []IndexScope{}}
 	var ix Index
 	if state != nil {
-		if ix, err = linkedIndex("index events"); err != nil {
+		if ix, err = LinkedIndex("index events"); err != nil {
 			return err
 		}
 		ev.Key = state.Key()
@@ -453,7 +418,7 @@ func (w *watcher) current(ctx context.Context) (string, ViewState, error) {
 	if w.cfg.Raw.Index.Kind != "oxigraph" {
 		return "", nil, nil
 	}
-	ix, err := linkedIndex("serve events over index.kind oxigraph")
+	ix, err := LinkedIndex("serve events over index.kind oxigraph")
 	if err != nil {
 		return "", nil, err
 	}

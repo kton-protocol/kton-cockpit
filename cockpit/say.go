@@ -331,7 +331,7 @@ func (c *Cockpit) Say(ctx context.Context, in SayRequest) (*SayResult, error) {
 	}
 	_, perr := persistStrict(ctx, cfg, registryPaths, "claim: "+in.Template+" on "+in.Subject)
 	tr.mark("persist (commit, push)")
-	pending, err := pendingIfBusy(perr, "the claim "+claimID)
+	pending, err := PendingIfBusy(perr, "the claim "+claimID)
 	if err != nil {
 		return nil, refuseStored(stored, nil, storeCode(err), "", "git commit/push of the claim registry failed: %v", err)
 	}

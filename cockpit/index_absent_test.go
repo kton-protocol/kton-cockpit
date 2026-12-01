@@ -37,9 +37,6 @@ func TestIndexAbsent_WhatNeedsTheIndexRefusesModuleAbsent(t *testing.T) {
 			t.Errorf("ask sparql (%s): want module.absent, got %v", name, err)
 		}
 	}
-	if _, err := c.WorkflowList(ctx); absentCode(err) != "module.absent" {
-		t.Errorf("workflow list: want module.absent, got %v", err)
-	}
 	// A watch that follows an oxigraph view cannot start without the module that holds it.
 	raw.Index.Kind = "oxigraph"
 	r.WriteConfig(t, raw)

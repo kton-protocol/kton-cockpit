@@ -10,9 +10,24 @@ package mcpsurface
 
 import (
 	"context"
+	"regexp"
+	"sort"
 
+	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
+
+// ToolName is name as an MCP tool name: letters, digits and underscores.
+func ToolName(prefix, name string) string {
+	return prefix + "_" + regexp.MustCompile(`[^A-Za-z0-9_]`).ReplaceAllString(name, "_")
+}
+
+// ObjectSchema is the input schema of a tool that takes exactly the properties given.
+func ObjectSchema(props map[string]*jsonschema.Schema, required []string) *jsonschema.Schema {
+	sort.Strings(required)
+	return &jsonschema.Schema{Type: "object", Properties: props, Required: required,
+		AdditionalProperties: &jsonschema.Schema{Not: &jsonschema.Schema{}}}
+}
 
 // Handler adapts one cockpit method to the MCP SDK's tool-handler shape.
 func Handler[In, Out any](fn func(context.Context, In) (*Out, error)) func(context.Context, *mcp.CallToolRequest, In) (*mcp.CallToolResult, Out, error) {

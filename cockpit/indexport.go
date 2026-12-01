@@ -34,34 +34,48 @@ type ViewChanges struct {
 	All             bool
 }
 
-var (
-	indexMu   sync.Mutex
-	linkedIdx Index
-)
-
-// RegisterIndex is how the index module makes itself known, from its init; a second one panics.
-func RegisterIndex(ix Index) {
-	indexMu.Lock()
-	defer indexMu.Unlock()
-	if linkedIdx != nil {
-		panic("cockpit: a second index module was registered")
-	}
-	linkedIdx = ix
+// port is where one module makes itself known to the core, from its init; a second one panics.
+type port[T any] struct {
+	mu     sync.Mutex
+	v      T
+	set    bool
+	module string
 }
 
-// linkedIndex is the index module this binary links, or the module.absent refusal naming what asked.
-func linkedIndex(what string) (Index, error) {
-	indexMu.Lock()
-	defer indexMu.Unlock()
-	if linkedIdx == nil {
-		return nil, ModuleAbsent(what)
+func (p *port[T]) register(v T) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.set {
+		panic("cockpit: a second " + p.module + " module was registered")
 	}
-	return linkedIdx, nil
+	p.v, p.set = v, true
 }
 
-// ModuleAbsent refuses what needs the index module in a binary that does not link it.
-func ModuleAbsent(what string) error {
-	return &Refusal{Code: "module.absent", Clause: "ADR-012", Reason: fmt.Sprintf("%s needs the index module, which this binary does not link: import github.com/kton-protocol/kton-cockpit/cockpit/defaults (or cockpit/indexmod) in the binary that embeds the cockpit", what)}
+// get is the module this binary links, or the module.absent refusal naming what asked.
+func (p *port[T]) get(what string) (T, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if !p.set {
+		return p.v, ModuleAbsent(p.module, what)
+	}
+	return p.v, nil
+}
+
+var linkedIdx = port[Index]{module: "index"}
+
+// RegisterIndex is how the index module makes itself known.
+func RegisterIndex(ix Index) { linkedIdx.register(ix) }
+
+// LinkedIndex is the index module this binary links, or the module.absent refusal naming what asked.
+func LinkedIndex(what string) (Index, error) { return linkedIdx.get(what) }
+
+// moduleDirs name the package and the ADR clause of the modules a binary may leave out.
+var moduleDirs = map[string][2]string{"index": {"indexmod", "ADR-012"}, "packages": {"workflowmod", "ADR-015"}}
+
+// ModuleAbsent refuses what needs a module (index, packages) in a binary that does not link it.
+func ModuleAbsent(module, what string) error {
+	d := moduleDirs[module]
+	return &Refusal{Code: "module.absent", Clause: d[1], Reason: fmt.Sprintf("%s needs the %s module, which this binary does not link: import github.com/kton-protocol/kton-cockpit/cockpit/defaults (or cockpit/%s) in the binary that embeds the cockpit", what, module, d[0])}
 }
 
 // What the core gives a module: the configuration of the repository c serves, the refusal every module

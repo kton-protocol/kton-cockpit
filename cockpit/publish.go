@@ -168,7 +168,11 @@ func (c *Cockpit) Publish(ctx context.Context, in PublishRequest) (*PublishResul
 	switch in.Kind {
 	case "", "foton":
 	case "ray":
-		return c.publishRay(ctx, cfg, in)
+		pk, err := linkedPkgs.get("publish ray")
+		if err != nil {
+			return nil, err
+		}
+		return pk.PublishRay(ctx, cfg, in)
 	default:
 		return nil, refuse("argument", "", "unknown kind %q (must be foton or ray)", in.Kind)
 	}
@@ -234,7 +238,7 @@ func (c *Cockpit) Publish(ctx context.Context, in PublishRequest) (*PublishResul
 	// command has had the chance to act on it.
 	var denied []string
 	for _, p := range allPaths {
-		if verr := validatePublishPath(cfg, p); verr != nil {
+		if verr := ValidatePublishPath(cfg, p); verr != nil {
 			denied = append(denied, verr.Error())
 		}
 	}
@@ -337,7 +341,7 @@ func (c *Cockpit) Publish(ctx context.Context, in PublishRequest) (*PublishResul
 	// path check every named path passed.
 	if in.OutputDir != "" || in.OutputsIn != "" {
 		for _, o := range in.Outputs {
-			if verr := validatePublishPath(cfg, o); verr != nil {
+			if verr := ValidatePublishPath(cfg, o); verr != nil {
 				return nil, refuse("path.denied", "SPEC §7.3", "the run wrote %v", verr)
 			}
 			allPaths = append(allPaths, o)
@@ -441,7 +445,7 @@ func (c *Cockpit) Publish(ctx context.Context, in PublishRequest) (*PublishResul
 	// commit — unavoidable, since authoring happens between the two — but the bytes are identical
 	// in both, so they resolve either way.
 	finalRev, perr := persist(ctx, cfg, registryPaths, "foton: "+in.Cmd)
-	pending, err := pendingIfBusy(perr, "the record "+fotonID)
+	pending, err := PendingIfBusy(perr, "the record "+fotonID)
 	if err != nil {
 		return nil, refuse(storeCode(err), "", "git commit/push of the registry failed: %v", err)
 	}
@@ -581,7 +585,7 @@ func checkCorpusCorroboration(ctx context.Context, cfg *config.Config, r *binari
 	return ""
 }
 
-// validatePublishPath rejects a repo-relative path publish must never commit/push: an absolute or
+// ValidatePublishPath rejects a repo-relative path publish must never commit/push: an absolute or
 // ..-escaping path, anything that could be parsed as a git command-line flag rather than a literal
 // path, anything inside this repo's configured keys_dir, anything the backend keeps for itself (.git), this repo's own
 // cockpit.config.json, or anything with a .key extension regardless of location (a floor of
@@ -596,7 +600,7 @@ func checkCorpusCorroboration(ctx context.Context, cfg *config.Config, r *binari
 // publishing that sails through untouched — closing that requires inspecting file content, a
 // fundamentally different mechanism than a denylist. This fix closes the path-based hole Michael
 // described; content-based exfiltration is a separate, unaddressed risk.
-func validatePublishPath(cfg *config.Config, p string) error {
+func ValidatePublishPath(cfg *config.Config, p string) error {
 	if p == "" {
 		return fmt.Errorf("empty path is not a valid publish path")
 	}
@@ -726,7 +730,7 @@ func resolveBase(cfg *config.Config, in *PublishRequest) (string, error) {
 	if fi, err := os.Stat(filepath.Join(cfg.RepoRoot, b)); err != nil || !fi.IsDir() {
 		return "", fmt.Errorf("base %q is not a directory in this repository", in.Base)
 	}
-	if err := validatePublishPath(cfg, b); err != nil {
+	if err := ValidatePublishPath(cfg, b); err != nil {
 		return "", err
 	}
 	join := func(p string) (string, error) {

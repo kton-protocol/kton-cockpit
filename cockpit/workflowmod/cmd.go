@@ -1,9 +1,8 @@
-package cli
+package workflowmod
 
-// workflow.go is the command line for installing packages and working with workflows. Each command
-// prints for a person by default and the full answer with --json.
+// cmd.go is the command line for working with workflows. Each command prints for a person by default and
+// the full answer with --json.
 //
-//	cockpit install <package-dir> [--allow]
 //	cockpit workflow propose <result>...
 //	cockpit workflow extract <result>... --name NAME --reference RESULT [--hole NAME=N]... [--param NAME=N]...
 //	cockpit workflow list
@@ -15,7 +14,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
 	"sort"
 	"strconv"
 	"strings"
@@ -23,80 +21,9 @@ import (
 	"github.com/gitmick/ktonpkg"
 
 	"github.com/kton-protocol/kton-cockpit/cockpit"
+	"github.com/kton-protocol/kton-cockpit/internal/cliargs"
+	"github.com/kton-protocol/kton-cockpit/internal/termsafe"
 )
-
-type cliArgs struct {
-	pos   []string
-	multi map[string][]string
-	flags map[string]bool
-}
-
-// parseArgs splits positional arguments from --name value pairs and bare --flags. boolFlags names
-// the flags that take no value.
-func parseArgs(args []string, boolFlags ...string) (cliArgs, error) {
-	a := cliArgs{multi: map[string][]string{}, flags: map[string]bool{}}
-	isBool := map[string]bool{"--json": true}
-	for _, b := range boolFlags {
-		isBool[b] = true
-	}
-	for i := 0; i < len(args); i++ {
-		x := args[i]
-		switch {
-		case isBool[x]:
-			a.flags[x] = true
-		case strings.HasPrefix(x, "--"):
-			if i+1 >= len(args) {
-				return a, fmt.Errorf("%s needs a value", x)
-			}
-			a.multi[x] = append(a.multi[x], args[i+1])
-			i++
-		default:
-			a.pos = append(a.pos, x)
-		}
-	}
-	return a, nil
-}
-
-func (a cliArgs) one(name string) string {
-	if v := a.multi[name]; len(v) > 0 {
-		return v[len(v)-1]
-	}
-	return ""
-}
-
-func emitJSON(v any) error {
-	enc := json.NewEncoder(os.Stdout)
-	enc.SetIndent("", "  ")
-	enc.SetEscapeHTML(false)
-	return enc.Encode(v)
-}
-
-func short(id string) string {
-	id = strings.TrimPrefix(id, "sha256:")
-	if len(id) > 12 {
-		return id[:12]
-	}
-	return id
-}
-
-// ---- install ---------------------------------------------------------------------------------------
-
-func runInstall(ctx context.Context, args []string) error {
-	a, err := parseArgs(args, "--allow")
-	if err != nil || len(a.pos) != 1 {
-		return fmt.Errorf("usage: cockpit install <package-dir> [--allow] [--json]")
-	}
-	out, err := cockpit.New(cockpit.Start{}).Install(ctx, cockpit.InstallRequest{Path: a.pos[0], Allow: a.flags["--allow"]})
-	exitIfRefused(err)
-	if err != nil {
-		return err
-	}
-	if a.flags["--json"] {
-		return emitJSON(out)
-	}
-	fmt.Print(cockpit.FormatInstall(out))
-	return nil
-}
 
 // ---- workflow --------------------------------------------------------------------------------------
 
@@ -127,20 +54,19 @@ func runWorkflow(ctx context.Context, args []string) error {
 }
 
 func workflowPropose(ctx context.Context, c *cockpit.Cockpit, args []string) error {
-	a, err := parseArgs(args)
-	if err != nil || len(a.pos) == 0 {
+	a, err := cliargs.Parse(args)
+	if err != nil || len(a.Pos) == 0 {
 		return fmt.Errorf("usage: cockpit workflow propose <result>... [--cut EXECUTION]... [--json]")
 	}
-	out, err := c.WorkflowPropose(ctx, a.pos, a.multi["--cut"]...)
-	exitIfRefused(err)
+	out, err := WorkflowPropose(ctx, c, a.Pos, a.Multi["--cut"]...)
 	if err != nil {
 		return err
 	}
-	if a.flags["--json"] {
-		return emitJSON(out)
+	if a.Flags["--json"] {
+		return cliargs.EmitJSON(out)
 	}
 	p := out.Proposal
-	fmt.Printf("%d run(s) behind %s\n", len(p.Runs), graphicList(a.pos, ", "))
+	fmt.Printf("%d run(s) behind %s\n", len(p.Runs), termsafe.GraphicList(a.Pos, ", "))
 	for _, r := range p.Runs {
 		var ends []string
 		for _, e := range r.Endpoints {
@@ -148,20 +74,20 @@ func workflowPropose(ctx context.Context, c *cockpit.Cockpit, args []string) err
 				ends = append(ends, f)
 			}
 		}
-		fmt.Printf("  %s  ends in %s  (%d executions)\n", graphicOnly(r.ID), graphicList(ends, ", "), len(r.Executions))
+		fmt.Printf("  %s  ends in %s  (%d executions)\n", termsafe.Graphic(r.ID), termsafe.GraphicList(ends, ", "), len(r.Executions))
 	}
 	fmt.Printf("  (--reference takes a run or the result it ended in)\n")
 	fmt.Printf("\nsteps\n")
 	for _, s := range p.Steps {
-		fmt.Printf("  %-18s %s\n", graphicOnly(s.ID), graphicOnly(s.CommandFile))
+		fmt.Printf("  %-18s %s\n", termsafe.Graphic(s.ID), termsafe.Graphic(s.CommandFile))
 	}
 	fmt.Printf("\ncandidates of proposal %s — choose with --hole NAME=N (files) and --param NAME=N (command-line places),\n"+
 		"  and give extract --proposal %s, so the numbers mean these\n", out.ProposalFingerprint, out.ProposalFingerprint)
-	for _, c := range cockpit.Candidates(p) {
+	for _, c := range Candidates(p) {
 		var vals []string
 		for run, v := range c.Values {
 			if c.Kind == "file" {
-				v = short(v)
+				v = cliargs.Short(v)
 			}
 			vals = append(vals, run+": "+v)
 		}
@@ -174,12 +100,12 @@ func workflowPropose(ctx context.Context, c *cockpit.Cockpit, args []string) err
 		if c.Kind == "param" {
 			where = fmt.Sprintf("%s, argument %d", c.Step, c.Position)
 		}
-		fmt.Printf("  [%d] %-5s %-28s %s%s\n", c.N, c.Kind, graphicOnly(where), graphicList(vals, ", "), vary)
+		fmt.Printf("  [%d] %-5s %-28s %s%s\n", c.N, c.Kind, termsafe.Graphic(where), termsafe.GraphicList(vals, ", "), vary)
 	}
 	if len(p.Conflicts) > 0 {
 		fmt.Printf("\nconflicts (extract will refuse)\n")
 		for _, x := range p.Conflicts {
-			fmt.Printf("  %s\n", graphicOnly(x))
+			fmt.Printf("  %s\n", termsafe.Graphic(x))
 		}
 	}
 	return nil
@@ -194,23 +120,23 @@ func distinct(m map[string]string) int {
 }
 
 func workflowExtract(ctx context.Context, c *cockpit.Cockpit, args []string) error {
-	a, err := parseArgs(args)
+	a, err := cliargs.Parse(args)
 	usage := fmt.Errorf("usage: cockpit workflow extract <result>... --name NAME --reference RESULT " +
 		"[--hole NAME=N]... [--param NAME=N]... --proposal FINGERPRINT [--cut EXECUTION]... [--json]   " +
 		"(N: the numbers propose prints, under the fingerprint it prints; --cut as given to propose)")
-	if err != nil || len(a.pos) == 0 || a.one("--name") == "" || a.one("--reference") == "" {
+	if err != nil || len(a.Pos) == 0 || a.One("--name") == "" || a.One("--reference") == "" {
 		return usage
 	}
-	ch := ktonpkg.Choice{Name: a.one("--name"), Reference: a.one("--reference")}
-	var picks []cockpit.Pick
+	ch := ktonpkg.Choice{Name: a.One("--name"), Reference: a.One("--reference")}
+	var picks []Pick
 	for kind, flag := range map[string]string{"hole": "--hole", "param": "--param"} {
-		for _, v := range a.multi[flag] {
+		for _, v := range a.Multi[flag] {
 			name, where, ok := strings.Cut(v, "=")
 			if !ok {
 				return fmt.Errorf("%s wants NAME=N (a number from propose), got %q", flag, v)
 			}
 			if n, err := strconv.Atoi(where); err == nil {
-				picks = append(picks, cockpit.Pick{Name: name, Kind: kind, Number: n})
+				picks = append(picks, Pick{Name: name, Kind: kind, Number: n})
 				continue
 			}
 			step, rest, ok := strings.Cut(where, "/")
@@ -228,80 +154,77 @@ func workflowExtract(ctx context.Context, c *cockpit.Cockpit, args []string) err
 			}
 		}
 	}
-	out, err := c.WorkflowExtract(ctx, cockpit.WorkflowExtractRequest{Refs: a.pos, Choice: ch, Picks: picks,
-		Cut: a.multi["--cut"], Proposal: a.one("--proposal")})
-	exitIfRefused(err)
+	out, err := WorkflowExtract(ctx, c, WorkflowExtractRequest{Refs: a.Pos, Choice: ch, Picks: picks,
+		Cut: a.Multi["--cut"], Proposal: a.One("--proposal")})
 	if err != nil {
 		return err
 	}
-	if a.flags["--json"] {
-		return emitJSON(out)
+	if a.Flags["--json"] {
+		return cliargs.EmitJSON(out)
 	}
-	fmt.Printf("extracted %s  →  %s\n", graphicOnly(ch.Name), graphicOnly(out.Dir))
-	fmt.Printf("  package     %s\n", graphicOnly(out.Package))
-	fmt.Printf("  ray         %s\n", graphicOnly(out.Ray))
-	fmt.Printf("  holes       %s\n", graphicList(out.Holes, ", "))
-	fmt.Printf("  parameters  %s\n", graphicList(out.Params, ", "))
-	fmt.Printf("  reference   %d run(s) of %s packed with it\n", len(out.References), graphicOnly(ch.Reference))
-	fmt.Printf("  sealed      %s\n", graphicOnly(short(out.Seal)))
+	fmt.Printf("extracted %s  →  %s\n", termsafe.Graphic(ch.Name), termsafe.Graphic(out.Dir))
+	fmt.Printf("  package     %s\n", termsafe.Graphic(out.Package))
+	fmt.Printf("  ray         %s\n", termsafe.Graphic(out.Ray))
+	fmt.Printf("  holes       %s\n", termsafe.GraphicList(out.Holes, ", "))
+	fmt.Printf("  parameters  %s\n", termsafe.GraphicList(out.Params, ", "))
+	fmt.Printf("  reference   %d run(s) of %s packed with it\n", len(out.References), termsafe.Graphic(ch.Reference))
+	fmt.Printf("  sealed      %s\n", termsafe.Graphic(cliargs.Short(out.Seal)))
 	return nil
 }
 
 func workflowList(ctx context.Context, c *cockpit.Cockpit, args []string) error {
-	a, err := parseArgs(args)
-	if err != nil || len(a.pos) != 0 {
+	a, err := cliargs.Parse(args)
+	if err != nil || len(a.Pos) != 0 {
 		return fmt.Errorf("usage: cockpit workflow list [--json]")
 	}
-	out, err := c.WorkflowList(ctx)
-	exitIfRefused(err)
+	out, err := WorkflowList(ctx, c)
 	if err != nil {
 		return err
 	}
-	if a.flags["--json"] {
-		return emitJSON(out)
+	if a.Flags["--json"] {
+		return cliargs.EmitJSON(out)
 	}
 	if len(out.Workflows) == 0 {
 		fmt.Println("no workflows installed")
 		return nil
 	}
-	fmt.Printf("%d workflow(s) installed  (query from %s)\n", len(out.Workflows), graphicOnly(out.Query))
+	fmt.Printf("%d workflow(s) installed  (query from %s)\n", len(out.Workflows), termsafe.Graphic(out.Query))
 	if out.Index != "" {
-		fmt.Printf("read through %s\n", graphicOnly(out.Index))
+		fmt.Printf("read through %s\n", termsafe.Graphic(out.Index))
 	}
 	fmt.Println()
 	for _, w := range out.Workflows {
-		fmt.Printf("  %-16s revision %-4s ray %s  sealed %s\n", graphicOnly(w["name"]), graphicOnly(w["label"]), graphicOnly(short(w["ray"])), graphicOnly(short(w["seal"])))
+		fmt.Printf("  %-16s revision %-4s ray %s  sealed %s\n", termsafe.Graphic(w["name"]), termsafe.Graphic(w["label"]), termsafe.Graphic(cliargs.Short(w["ray"])), termsafe.Graphic(cliargs.Short(w["seal"])))
 	}
 	return nil
 }
 
 func workflowShow(ctx context.Context, c *cockpit.Cockpit, args []string) error {
-	a, err := parseArgs(args)
-	if err != nil || len(a.pos) != 1 {
+	a, err := cliargs.Parse(args)
+	if err != nil || len(a.Pos) != 1 {
 		return fmt.Errorf("usage: cockpit workflow show <name> [--json]")
 	}
-	out, err := c.WorkflowShow(ctx, a.pos[0])
-	exitIfRefused(err)
+	out, err := WorkflowShow(ctx, c, a.Pos[0])
 	if err != nil {
 		return err
 	}
-	if a.flags["--json"] {
-		return emitJSON(out)
+	if a.Flags["--json"] {
+		return cliargs.EmitJSON(out)
 	}
-	fmt.Printf("%s, revision %s  (%s)\n", graphicOnly(out.Name), graphicOnly(out.Label), graphicOnly(out.Dir))
-	fmt.Printf("  ray     %s\n  sealed  %s\n\n", graphicOnly(out.Ray), graphicOnly(short(out.Seal)))
+	fmt.Printf("%s, revision %s  (%s)\n", termsafe.Graphic(out.Name), termsafe.Graphic(out.Label), termsafe.Graphic(out.Dir))
+	fmt.Printf("  ray     %s\n  sealed  %s\n\n", termsafe.Graphic(out.Ray), termsafe.Graphic(cliargs.Short(out.Seal)))
 	fmt.Println("steps")
 	for i, s := range out.Steps {
-		fmt.Printf("  %d. %-16s %s\n", i+1, graphicOnly(s.ID), graphicOnly(s.Command))
+		fmt.Printf("  %d. %-16s %s\n", i+1, termsafe.Graphic(s.ID), termsafe.Graphic(s.Command))
 		if s.Label != "" && s.Label != s.ID {
-			fmt.Printf("     %s\n", graphicOnly(s.Label))
+			fmt.Printf("     %s\n", termsafe.Graphic(s.Label))
 		}
 		if s.Rationale != "" {
-			fmt.Printf("     why: %s\n", graphicOnly(s.Rationale))
+			fmt.Printf("     why: %s\n", termsafe.Graphic(s.Rationale))
 		}
-		fmt.Printf("     in:  %s\n", graphicList(s.Inputs, ", "))
+		fmt.Printf("     in:  %s\n", termsafe.GraphicList(s.Inputs, ", "))
 		if r := out.References[s.ID]; len(r) > 0 {
-			fmt.Printf("     out: %s  (reference packed)\n", graphicList(r, ", "))
+			fmt.Printf("     out: %s  (reference packed)\n", termsafe.GraphicList(r, ", "))
 		}
 	}
 	fmt.Println("\nholes (--bind NAME=VALUE)")
@@ -312,50 +235,49 @@ func workflowShow(ctx context.Context, c *cockpit.Cockpit, args []string) error 
 		}
 		def := ""
 		if h.Default != "" {
-			def = "  test data: " + graphicOnly(h.Default)
+			def = "  test data: " + termsafe.Graphic(h.Default)
 		}
-		fmt.Printf("  %-12s %-6s %s%s\n", graphicOnly(h.Name), graphicOnly(h.Type), req, def)
+		fmt.Printf("  %-12s %-6s %s%s\n", termsafe.Graphic(h.Name), termsafe.Graphic(h.Type), req, def)
 	}
 	return nil
 }
 
 func workflowRun(ctx context.Context, c *cockpit.Cockpit, args []string) error {
-	a, err := parseArgs(args, "--check")
-	if err != nil || len(a.pos) != 1 {
+	a, err := cliargs.Parse(args, "--check")
+	if err != nil || len(a.Pos) != 1 {
 		return fmt.Errorf("usage: cockpit workflow run <name> [--check] [--bind NAME=VALUE]... [--dir DIR] [--origin JSON] [--json]")
 	}
-	req := cockpit.WorkflowRunRequest{Name: a.pos[0], Check: a.flags["--check"], Dir: a.one("--dir"),
+	req := WorkflowRunRequest{Name: a.Pos[0], Check: a.Flags["--check"], Dir: a.One("--dir"),
 		Bindings: map[string]string{}}
-	if o := a.one("--origin"); o != "" {
+	if o := a.One("--origin"); o != "" {
 		req.Origin = json.RawMessage(o)
 	}
-	for _, b := range a.multi["--bind"] {
+	for _, b := range a.Multi["--bind"] {
 		k, v, ok := strings.Cut(b, "=")
 		if !ok {
 			return fmt.Errorf("--bind wants NAME=VALUE, got %q", b)
 		}
 		req.Bindings[k] = v
 	}
-	out, err := c.WorkflowRun(ctx, req)
-	exitIfRefused(err)
+	out, err := WorkflowRun(ctx, c, req)
 	if err != nil {
 		return err
 	}
-	if a.flags["--json"] {
-		return emitJSON(out)
+	if a.Flags["--json"] {
+		return cliargs.EmitJSON(out)
 	}
 	var bs []string
 	for k, v := range out.Bindings {
 		bs = append(bs, k+"="+v)
 	}
 	sort.Strings(bs)
-	fmt.Printf("ran %s in %s  (%s), run %s\n", graphicOnly(out.Name), graphicOnly(out.Dir), graphicList(bs, ", "), graphicOnly(out.RunID))
+	fmt.Printf("ran %s in %s  (%s), run %s\n", termsafe.Graphic(out.Name), termsafe.Graphic(out.Dir), termsafe.GraphicList(bs, ", "), termsafe.Graphic(out.RunID))
 	if out.InReferenceDir {
 		fmt.Printf("  %s is where the reference ran: paths are part of a record's identity, so only there\n"+
-			"  is the same work the same record — and your run signs the reference instead of standing beside it\n", graphicOnly(out.Dir))
+			"  is the same work the same record — and your run signs the reference instead of standing beside it\n", termsafe.Graphic(out.Dir))
 	}
 	for _, s := range out.Steps {
-		line := fmt.Sprintf("  %-16s foton %s", graphicOnly(s.ID), graphicOnly(short(s.FotonID)))
+		line := fmt.Sprintf("  %-16s foton %s", termsafe.Graphic(s.ID), termsafe.Graphic(cliargs.Short(s.FotonID)))
 		if req.Check {
 			switch {
 			case s.Level != "" && s.SameRecord:
@@ -372,25 +294,24 @@ func workflowRun(ctx context.Context, c *cockpit.Cockpit, args []string) error {
 }
 
 func workflowTrace(ctx context.Context, c *cockpit.Cockpit, args []string) error {
-	a, err := parseArgs(args)
-	if err != nil || len(a.pos) != 1 {
+	a, err := cliargs.Parse(args)
+	if err != nil || len(a.Pos) != 1 {
 		return fmt.Errorf("usage: cockpit workflow trace <result> [--json]")
 	}
-	out, err := c.WorkflowTrace(ctx, a.pos[0])
-	exitIfRefused(err)
+	out, err := WorkflowTrace(ctx, c, a.Pos[0])
 	if err != nil {
 		return err
 	}
-	if a.flags["--json"] {
-		return emitJSON(out)
+	if a.Flags["--json"] {
+		return cliargs.EmitJSON(out)
 	}
-	fmt.Printf("%s comes from %d step(s), each verified against this repo's trust tiers:\n", graphicOnly(out.Ref), len(out.Steps))
+	fmt.Printf("%s comes from %d step(s), each verified against this repo's trust tiers:\n", termsafe.Graphic(out.Ref), len(out.Steps))
 	for i, s := range out.Steps {
-		fmt.Printf("\n  %d. %-16s %s   (foton %s, signed by %s)\n", i+1, graphicOnly(s.Step), graphicOnly(s.Cmd), graphicOnly(short(s.FotonID)), graphicList(s.Tiers, " + "))
-		fmt.Printf("     in:  %s\n", graphicList(s.Inputs, ", "))
-		fmt.Printf("     out: %s\n", graphicList(s.Outputs, ", "))
+		fmt.Printf("\n  %d. %-16s %s   (foton %s, signed by %s)\n", i+1, termsafe.Graphic(s.Step), termsafe.Graphic(s.Cmd), termsafe.Graphic(cliargs.Short(s.FotonID)), termsafe.GraphicList(s.Tiers, " + "))
+		fmt.Printf("     in:  %s\n", termsafe.GraphicList(s.Inputs, ", "))
+		fmt.Printf("     out: %s\n", termsafe.GraphicList(s.Outputs, ", "))
 		if s.Reference != "" {
-			fmt.Printf("     this is the reference run of %s\n", graphicOnly(s.Reference))
+			fmt.Printf("     this is the reference run of %s\n", termsafe.Graphic(s.Reference))
 		}
 	}
 	return nil
@@ -399,23 +320,22 @@ func workflowTrace(ctx context.Context, c *cockpit.Cockpit, args []string) error
 // workflowRuns lists the runs of the checkout's jobs journal (SPEC §12.5): `cockpit workflow runs
 // [--origin JSON] [--limit N] [--json]`.
 func workflowRuns(ctx context.Context, c *cockpit.Cockpit, args []string) error {
-	a, err := parseArgs(args)
-	if err != nil || len(a.pos) != 0 {
+	a, err := cliargs.Parse(args)
+	if err != nil || len(a.Pos) != 0 {
 		return fmt.Errorf("usage: cockpit workflow runs [--origin JSON] [--limit N] [--json]")
 	}
-	req := cockpit.RunListRequest{Origin: json.RawMessage(a.one("--origin"))}
-	if n := a.one("--limit"); n != "" {
+	req := RunListRequest{Origin: json.RawMessage(a.One("--origin"))}
+	if n := a.One("--limit"); n != "" {
 		if req.Limit, err = strconv.Atoi(n); err != nil {
 			return fmt.Errorf("--limit wants a number, got %q", n)
 		}
 	}
-	out, err := c.RunList(ctx, req)
-	exitIfRefused(err)
+	out, err := ListRuns(ctx, c, req)
 	if err != nil {
 		return err
 	}
-	if a.flags["--json"] {
-		return emitJSON(out)
+	if a.Flags["--json"] {
+		return cliargs.EmitJSON(out)
 	}
 	if len(out.Runs) == 0 {
 		fmt.Println("no runs in this checkout's jobs journal")
@@ -425,35 +345,34 @@ func workflowRuns(ctx context.Context, c *cockpit.Cockpit, args []string) error 
 		if r.Ray != nil {
 			what = r.Ray.Package + "@" + r.Ray.Revision
 		}
-		fmt.Printf("%s  %-9s  %s  %s\n", graphicOnly(r.ID), graphicOnly(r.State), graphicOnly(what), graphicOnly(r.Start))
+		fmt.Printf("%s  %-9s  %s  %s\n", termsafe.Graphic(r.ID), termsafe.Graphic(r.State), termsafe.Graphic(what), termsafe.Graphic(r.Start))
 	}
 	return nil
 }
 
 // workflowStatus is one run: `cockpit workflow status <run-id> [--json]`.
 func workflowStatus(ctx context.Context, c *cockpit.Cockpit, args []string) error {
-	a, err := parseArgs(args)
-	if err != nil || len(a.pos) != 1 {
+	a, err := cliargs.Parse(args)
+	if err != nil || len(a.Pos) != 1 {
 		return fmt.Errorf("usage: cockpit workflow status <run-id> [--json]")
 	}
-	r, err := c.RunStatus(ctx, a.pos[0])
-	exitIfRefused(err)
+	r, err := RunStatus(ctx, c, a.Pos[0])
 	if err != nil {
 		return err
 	}
-	if a.flags["--json"] {
-		return emitJSON(r)
+	if a.Flags["--json"] {
+		return cliargs.EmitJSON(r)
 	}
-	fmt.Printf("%s  %s  started %s", graphicOnly(r.ID), graphicOnly(r.State), graphicOnly(r.Start))
+	fmt.Printf("%s  %s  started %s", termsafe.Graphic(r.ID), termsafe.Graphic(r.State), termsafe.Graphic(r.Start))
 	if r.End != "" {
-		fmt.Printf(", ended %s", graphicOnly(r.End))
+		fmt.Printf(", ended %s", termsafe.Graphic(r.End))
 	}
 	fmt.Println()
 	if r.Error != "" {
-		fmt.Println("  " + graphicOnly(r.Error))
+		fmt.Println("  " + termsafe.Graphic(r.Error))
 	}
 	for _, s := range r.Steps {
-		fmt.Println("  step " + graphicOnly(s))
+		fmt.Println("  step " + termsafe.Graphic(s))
 	}
 	return nil
 }

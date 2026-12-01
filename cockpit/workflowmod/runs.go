@@ -1,10 +1,10 @@
-package cockpit
+package workflowmod
 
 import (
 	"context"
 	"encoding/json"
 
-	"github.com/kton-protocol/kton-cockpit/internal/config"
+	"github.com/kton-protocol/kton-cockpit/cockpit"
 	"github.com/kton-protocol/kton-cockpit/internal/jobs"
 )
 
@@ -41,11 +41,11 @@ type RunList struct {
 	Runs []jobs.Run `json:"runs"`
 }
 
-// RunList lists the runs of this checkout, newest first.
-func (c *Cockpit) RunList(ctx context.Context, in RunListRequest) (*RunList, error) {
-	cfg, err := config.Load(ctx, c.dir())
+// ListRuns lists the runs of this checkout, newest first.
+func ListRuns(ctx context.Context, c *cockpit.Cockpit, in RunListRequest) (*RunList, error) {
+	cfg, err := c.Config(ctx)
 	if err != nil {
-		return nil, refuse("binding", "SPEC §5", "%v", err)
+		return nil, err
 	}
 	if err := jobs.CheckActFilter(in.Origin); err != nil {
 		return nil, refuse("argument", "SPEC §12.5", "%v", err)
@@ -71,10 +71,10 @@ func (c *Cockpit) RunList(ctx context.Context, in RunListRequest) (*RunList, err
 }
 
 // RunStatus is one run by its id.
-func (c *Cockpit) RunStatus(ctx context.Context, id string) (*jobs.Run, error) {
-	cfg, err := config.Load(ctx, c.dir())
+func RunStatus(ctx context.Context, c *cockpit.Cockpit, id string) (*jobs.Run, error) {
+	cfg, err := c.Config(ctx)
 	if err != nil {
-		return nil, refuse("binding", "SPEC §5", "%v", err)
+		return nil, err
 	}
 	all, err := jobs.Runs(jobs.Dir(cfg.LocalDir))
 	if err != nil {
@@ -90,10 +90,10 @@ func (c *Cockpit) RunStatus(ctx context.Context, id string) (*jobs.Run, error) {
 
 // QueueRun records a run as queued before it starts, so its id is answered at once and run/status
 // sees it (serve's workflow/run).
-func (c *Cockpit) QueueRun(ctx context.Context, in WorkflowRunRequest) (string, error) {
-	cfg, err := config.Load(ctx, c.dir())
+func QueueRun(ctx context.Context, c *cockpit.Cockpit, in WorkflowRunRequest) (string, error) {
+	cfg, err := c.Config(ctx)
 	if err != nil {
-		return "", refuse("binding", "SPEC §5", "%v", err)
+		return "", err
 	}
 	if err := checkOrigin(in.Origin); err != nil {
 		return "", err
@@ -107,12 +107,12 @@ func (c *Cockpit) QueueRun(ctx context.Context, in WorkflowRunRequest) (string, 
 
 // EndRun records state for a run that has not ended yet (queued or running), with why: a run refused
 // before it ran, or one whose connection ended under it. A run that ended is left as it ended.
-func (c *Cockpit) EndRun(ctx context.Context, id, state, why string) error {
-	r, err := c.RunStatus(ctx, id)
+func EndRun(ctx context.Context, c *cockpit.Cockpit, id, state, why string) error {
+	r, err := RunStatus(ctx, c, id)
 	if err != nil || jobs.Terminal(r.State) {
 		return err
 	}
-	cfg, err := config.Load(ctx, c.dir())
+	cfg, err := c.Config(ctx)
 	if err != nil {
 		return err
 	}

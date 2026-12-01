@@ -184,8 +184,8 @@ type Pending struct {
 	Reason string `json:"reason"`
 }
 
-// pendingIfBusy turns a store.busy after signing into Pending; any other error stays an error.
-func pendingIfBusy(err error, what string) (*Pending, error) {
+// PendingIfBusy turns a store.busy after signing into Pending; any other error stays an error.
+func PendingIfBusy(err error, what string) (*Pending, error) {
 	if err == nil || !errors.Is(err, gitops.ErrBusy) {
 		return nil, err
 	}

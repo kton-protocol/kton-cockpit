@@ -186,7 +186,7 @@ func (c *Cockpit) Install(ctx context.Context, in InstallRequest) (*InstallResul
 	}
 	if recorded != "" {
 		out.ClaimID = recorded // installed before and said so; saying it again would only repeat it
-	} else if allowsTemplate(cfg, installedTemplate) {
+	} else if AllowsTemplate(cfg, installedTemplate) {
 		said, err := c.sayIn(ctx, cfg, r, out.Revision, installedTemplate, map[string]string{
 			"package": out.Package, "seal": out.Seal, "head": out.Head, "ray": rayOrPackage(out),
 			"name": out.Name, "label": out.Label,
