@@ -8,8 +8,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/http"
 	"net/url"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -24,7 +24,19 @@ import (
 )
 
 // The Oxigraph image the daemon runs, pinned by digest like every image the cockpit starts.
-const image = "oci://ghcr.io/oxigraph/oxigraph@sha256:7532c1f9aa5f28c0dc6a4243198f7f6144017fab7429bf6c164a89fec9411767"
+const pinnedImage = "oci://ghcr.io/oxigraph/oxigraph@sha256:7532c1f9aa5f28c0dc6a4243198f7f6144017fab7429bf6c164a89fec9411767"
+
+// image is the pinned upstream Oxigraph, or the guarded qms-sparql when KTON_GUARDED_INDEX_IMAGE names it:
+// the whole suite then runs against the image that enforces the token.
+var image = func() string {
+	if g := os.Getenv("KTON_GUARDED_INDEX_IMAGE"); g != "" {
+		return g
+	}
+	return pinnedImage
+}()
+
+// guardedSuite is true when the suite runs on the guarded image.
+func guardedSuite() bool { return os.Getenv("KTON_GUARDED_INDEX_IMAGE") != "" }
 
 const (
 	activities = `PREFIX prov: <http://www.w3.org/ns/prov#> SELECT ?a WHERE { ?a a prov:Activity }`
@@ -84,18 +96,17 @@ func holds(a *oxigraph.Answer, col, id string) bool {
 // records counts the distinct record graphs the store holds.
 func records(t *testing.T, d *oxigraph.Daemon) int {
 	t.Helper()
-	body, err := http.PostForm(d.URL+"/query", url.Values{"query": {
+	raw, err := d.Post(context.Background(), "/query", "application/sparql-results+json", url.Values{"query": {
 		`SELECT (COUNT(DISTINCT ?r) AS ?n) WHERE { GRAPH <urn:kton:index> { ?r <urn:kton:layer> ?l } }`}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer body.Body.Close()
 	var r struct {
 		Results struct {
 			Bindings []map[string]struct{ Value string } `json:"bindings"`
 		} `json:"results"`
 	}
-	if err := json.NewDecoder(body.Body).Decode(&r); err != nil || len(r.Results.Bindings) != 1 {
+	if err := json.Unmarshal(raw, &r); err != nil || len(r.Results.Bindings) != 1 {
 		t.Fatalf("counting records: %v", err)
 	}
 	var n int
@@ -223,11 +234,9 @@ func TestOxigraph_RecordsAreStoredOnceAndTrustIsChosenPerQuery(t *testing.T) {
 	// A store a cockpit of another schema wrote (phase 2's views) is emptied before it is used.
 	update := func(u string) {
 		t.Helper()
-		resp, err := http.PostForm(d.URL+"/update", url.Values{"update": {u}})
-		if err != nil || resp.StatusCode >= 300 {
-			t.Fatalf("%s: %v %v", u, err, resp.Status)
+		if _, err := d.Post(ctx, "/update", "", url.Values{"update": {u}}); err != nil {
+			t.Fatalf("%s: %v", u, err)
 		}
-		resp.Body.Close()
 	}
 	update(`DELETE WHERE { GRAPH <urn:kton:index> { <urn:kton:index> <urn:kton:schema> ?s } }`)
 	update(`INSERT DATA { GRAPH <urn:kton:view:x:plankton> { <urn:a> <urn:b> <urn:c> } }`)
