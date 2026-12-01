@@ -27,8 +27,12 @@ import (
 	"kton.dev/plankton/core"
 
 	"github.com/kton-protocol/kton-cockpit/internal/anchor"
-	// Test support only: tests load git and local configurations, so they get the reference modules.
-	_ "github.com/kton-protocol/kton-cockpit/cockpit/defaults"
+	// Test support only: tests load git and local configurations, so they get the reference modules,
+	// but not the index module, which imports the cockpit: a test that wants it imports it itself.
+	_ "github.com/kton-protocol/kton-cockpit/cockpit/backend/github"
+	_ "github.com/kton-protocol/kton-cockpit/cockpit/backend/local"
+	_ "github.com/kton-protocol/kton-cockpit/cockpit/executor/container"
+	_ "github.com/kton-protocol/kton-cockpit/cockpit/packagesmod"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
 )
 

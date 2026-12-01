@@ -29,7 +29,7 @@ func TestTheCoreDoesNotImportReferenceModules(t *testing.T) {
 			t.Fatalf("go list %s returned no packages", pkg)
 		}
 		for _, d := range deps {
-			for _, bad := range []string{"cockpit/backend/github", "cockpit/backend/local", "cockpit/executor/container", "cockpit/defaults"} {
+			for _, bad := range []string{"cockpit/backend/github", "cockpit/backend/local", "cockpit/executor/container", "cockpit/defaults", "cockpit/indexmod", "internal/index", "internal/index/oxigraph"} {
 				if d == mod+bad {
 					t.Errorf("%s depends on %s; only binaries import the reference modules", pkg, bad)
 				}
@@ -54,7 +54,6 @@ var optionalModules = []string{
 // that frees the core of a module deletes its line here, and no change may add one.
 var stillInTheCore = map[string]bool{
 	"github.com/gitmick/ktonpkg":                              true,
-	"github.com/kton-protocol/kton-cockpit/internal/index":    true,
 	"github.com/kton-protocol/kton-cockpit/internal/jobs":     true,
 	"github.com/kton-protocol/kton-cockpit/internal/packages": true,
 }

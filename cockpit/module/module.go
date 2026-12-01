@@ -35,6 +35,9 @@ type Command struct {
 	Name  string
 	Usage string // one line: the arguments and what it does
 	Run   func(ctx context.Context, args []string) error
+	// Answer, when set, is the command's answer as data for the repository at dir: `cockpit serve` offers
+	// it as the method <module>/<name>.
+	Answer func(ctx context.Context, dir string) (any, error)
 }
 
 // Module is what a module registers.
@@ -52,12 +55,14 @@ type Module struct {
 	// Guard decides whether a request at the door may be answered (ADR-019 section 4); nil: the module
 	// guards nothing. Decide asks every module's guard.
 	Guard func(ctx context.Context, r Request) Decision
+	// Notes are lines `cockpit doctor` says about the module, for the repository at dir.
+	Notes func(ctx context.Context, dir string) []string
 }
 
 // Reserved are the core's own commands. A module cannot take one of them as its name.
 var Reserved = []string{
 	"mcp", "init", "show", "doctor", "scope", "publish", "say", "ask", "version", "run", "keygen", "pin",
-	"trust", "federation", "sync", "config", "index", "install", "workflow", "shim", "ui", "help",
+	"trust", "federation", "sync", "config", "install", "workflow", "shim", "ui", "help",
 }
 
 var (

@@ -145,7 +145,7 @@ func indexedFirstTwo(t *testing.T) (ours *testrepo.Repo, pub PublishResult, scop
 	pub = publishOne(t, ours)
 	first, _ = sayTraced(t, pub.FotonID)
 	second, _ = sayTraced(t, pub.FotonID)
-	keys, err := trustedKeys(cfg)
+	keys, err := binaries.TrustKeys(cfg, "")
 	if err != nil {
 		t.Fatal(err)
 	}

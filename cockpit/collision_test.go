@@ -83,14 +83,6 @@ func TestVocabulary_ACollisionIsNamedByTheRefusal(t *testing.T) {
 
 	cfg, err := config.Load(ctx, ".")
 	noErr(t, err)
-	_, err = runQuery(ctx, cfg, "open")
-	if collisionCode(err) != "query.collision" || !strings.Contains(err.Error(), "dryrun1.triage@rul2") || !strings.Contains(err.Error(), "dryrun2.triage@642dc76") {
-		t.Fatalf("a named query two packages bring: want query.collision naming both, got %v", err)
-	}
-	_, err = c.Ask(ctx, AskRequest{Query: "sparql", Name: "open"})
-	if collisionCode(err) != "query.collision" {
-		t.Fatalf("ask sparql --name: want query.collision, got %v", err)
-	}
 
 	// A name nobody brings is still unknown, and removing one package from the configuration makes the
 	// other's names work again.
@@ -107,10 +99,5 @@ func TestVocabulary_ACollisionIsNamedByTheRefusal(t *testing.T) {
 	r.WriteConfig(t, raw)
 	if _, err := c.Say(ctx, SayRequest{Subject: "urn:example:x", Template: "triage-rule", Fields: map[string]string{"note": "x"}}); err != nil {
 		t.Errorf("with one package removed, its template works: %v", err)
-	}
-	cfg, err = config.Load(ctx, ".")
-	noErr(t, err)
-	if _, err := runQuery(ctx, cfg, "open"); collisionCode(err) == "query.collision" || collisionCode(err) == "query.unknown" {
-		t.Errorf("with one package removed, its query is known: %v", err)
 	}
 }

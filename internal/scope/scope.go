@@ -27,7 +27,6 @@ import (
 
 	"github.com/kton-protocol/kton-cockpit/internal/binaries"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
-	"github.com/kton-protocol/kton-cockpit/internal/index"
 	"github.com/kton-protocol/kton-cockpit/internal/verify"
 )
 
@@ -124,7 +123,7 @@ type ClaimVerification struct {
 }
 
 // Describe verifies a scope's seal and reports who wrote into it.
-func Describe(ctx context.Context, cfg *config.Config, r index.Reader, scopeID string) (*Verdict, []ClaimVerification, error) {
+func Describe(ctx context.Context, cfg *config.Config, r binaries.Reader, scopeID string) (*Verdict, []ClaimVerification, error) {
 	seed, err := r.Seed(ctx, scopeID)
 	if err != nil {
 		return nil, nil, fmt.Errorf("no readable scope seed at %s: %w", scopeID, err)
@@ -221,7 +220,7 @@ func Describe(ctx context.Context, cfg *config.Config, r index.Reader, scopeID s
 
 // seedTierOf verifies a seed through its envelope, as Describe verifies a claim: against this
 // repository's tiers, wherever the seed was read from.
-func seedTierOf(ctx context.Context, cfg *config.Config, r index.Reader, dir string, seed *binaries.ScopeSeed) (string, error) {
+func seedTierOf(ctx context.Context, cfg *config.Config, r binaries.Reader, dir string, seed *binaries.ScopeSeed) (string, error) {
 	envPath := filepath.Join(dir, "seed-"+strings.TrimPrefix(seed.ID, "sha256:")+".dsse.json")
 	if err := os.WriteFile(envPath, seed.Envelope, 0o600); err != nil {
 		return "", err
@@ -235,7 +234,7 @@ func seedTierOf(ctx context.Context, cfg *config.Config, r index.Reader, dir str
 
 // ancestors walks the parent chain from parent upward. Each step is a seed read over the union and
 // verified here; what an unverified seed says, including its parent, is not followed.
-func ancestors(ctx context.Context, cfg *config.Config, r index.Reader, dir, from, parent string) ([]Ancestor, error) {
+func ancestors(ctx context.Context, cfg *config.Config, r binaries.Reader, dir, from, parent string) ([]Ancestor, error) {
 	var out []Ancestor
 	seen := map[string]bool{from: true}
 	for parent != "" && !seen[parent] && len(out) < maxContext {

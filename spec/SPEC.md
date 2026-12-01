@@ -1818,6 +1818,15 @@ package's, never as trusted.
 
 ### 12.4 A derived index *(optional)*
 
+The index, `ask`'s `sparql` (§9.9), `cockpit load` (§12.6), `cockpit reproduce`, `workflow list`, the index
+events and `cockpit index …` come from the index module (`cockpit/indexmod`, linked by `cockpit/defaults`;
+`PRINCIPLES.md`, principles 1 and 6). A binary that does not link it MUST refuse each of them as
+`module.absent` (clause ADR-012), naming the module and how a binary gets it, and MUST still answer every
+other `ask`, `say` and `publish` by reading and writing the registries.
+
+> **Checked by:** `TestIndexAbsent_WhatNeedsTheIndexRefusesModuleAbsent`,
+> `TestIndexAbsent_RecordsAreStillReadAndWritten`, `TestTheCoreGainsNoOptionalModule`.
+
 A cockpit MAY keep what it read between calls (`index.kind`, ADR-012). Such an index is derived: it
 MUST answer exactly as reading the registries would, it MUST be rebuildable from them alone, and it
 MUST NOT hold a trust tier. Tiers come from the calling repository's configuration at answer time.

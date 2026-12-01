@@ -14,29 +14,18 @@ import (
 // anywhere else it sends the query out. No vocabulary query needs it.
 var ErrService = fmt.Errorf("the query calls another endpoint (SERVICE), which the cockpit does not run")
 
-// CheckQuery refuses a query that uses SERVICE. It reads the query the way a SPARQL parser
-// tokenizes it (the SPARQL 1.1 grammar, section 19), so a keyword is found where the grammar has
-// one and nowhere else: not inside a string, an IRI or a comment, not as a variable (?service) or
-// part of a prefixed name (ex:SERVICE), in any case and after codepoint escapes (\u0053ERVICE) are
-// applied. A query it cannot read to the end (an unterminated string, a malformed escape) is
-// refused too, since what it would mean cannot be checked.
-func CheckQuery(q string) error {
-	return keywords(q, func(word string) error {
-		if strings.EqualFold(word, "SERVICE") {
-			return ErrService
-		}
-		return nil
-	})
-}
-
 // ErrFrom refuses a query that names its own dataset. The dataset is the cockpit's to choose
 // (SPEC §12.4): the daemon overrides FROM with the one of the request, a container for one query would
 // honour it, so the same query would answer differently by where it ran.
 var ErrFrom = fmt.Errorf("the query names its own dataset (FROM), which the cockpit chooses: leave FROM out, and use GRAPH for the claims")
 
-// CheckFreeQuery checks a query someone wrote rather than one an allowed package brings (ask's
-// sparql): what CheckQuery refuses, a FROM clause, and anything but a SELECT or an ASK. It returns
-// the query form, "SELECT" or "ASK".
+// CheckFreeQuery checks a query before it runs (ask's sparql): it refuses SERVICE, a FROM clause, and
+// anything but a SELECT or an ASK, and returns the query form, "SELECT" or "ASK". It reads the query the
+// way a SPARQL parser tokenizes it (the SPARQL 1.1 grammar, section 19), so a keyword is found where the
+// grammar has one and nowhere else: not inside a string, an IRI or a comment, not as a variable
+// (?service) or part of a prefixed name (ex:SERVICE), in any case and after codepoint escapes
+// (\u0053ERVICE) are applied. A query it cannot read to the end (an unterminated string, a malformed
+// escape) is refused too, since what it would mean cannot be checked.
 func CheckFreeQuery(q string) (string, error) {
 	form := ""
 	err := keywords(q, func(word string) error {
@@ -61,16 +50,28 @@ func CheckFreeQuery(q string) (string, error) {
 	return form, err
 }
 
-// keywords calls fn with every word of the query the grammar could read as a keyword, in order.
-func keywords(q string, fn func(word string) error) error {
+// Tok is one token of a query: a name or keyword (Word), a variable (?x), a prefixed name (ex:x) or one
+// punctuation character. Strings, IRIs and comments are not tokens.
+type Tok struct {
+	Text         string // as written; a variable keeps its ? or $
+	Pos          int    // the rune index in the query once codepoint escapes are applied
+	Paren, Brace int    // the parentheses and braces open before it
+	Word         bool   // a name or keyword: not a variable, a prefixed name or punctuation
+}
+
+// Scan tokenizes q, after the codepoint escapes SPARQL applies before parsing (SPARQL 1.1, section 19.2),
+// and returns it with the tokens up to the first thing it cannot read, and that error.
+func Scan(q string) ([]rune, []Tok, error) {
 	q, err := unescapeCodepoints(q)
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
 	r := []rune(q)
+	var toks []Tok
+	paren, brace := 0, 0
+	add := func(text string, pos int, word bool) { toks = append(toks, Tok{text, pos, paren, brace, word}) }
 	for i := 0; i < len(r); {
-		c := r[i]
-		switch {
+		switch c := r[i]; {
 		case c == '#':
 			for i < len(r) && r[i] != '\n' && r[i] != '\r' {
 				i++
@@ -78,16 +79,23 @@ func keywords(q string, fn func(word string) error) error {
 		case c == '"' || c == '\'':
 			n, err := skipString(r, i)
 			if err != nil {
-				return err
+				return r, toks, err
 			}
 			i = n
 		case c == '<':
-			i = skipIRI(r, i) // or the operator <, which skipIRI leaves at one rune
-		case c == '?' || c == '$':
-			i++
-			for i < len(r) && nameRune(r[i]) {
+			if n := skipIRI(r, i); n > i+1 {
+				i = n
+			} else { // the operator <
+				add("<", i, false)
 				i++
 			}
+		case c == '?' || c == '$':
+			j := i + 1
+			for j < len(r) && nameRune(r[j]) {
+				j++
+			}
+			add(string(r[i:j]), i, false)
+			i = j
 		case nameRune(c) || c == ':':
 			start := i
 			for i < len(r) && (nameRune(r[i]) || r[i] == ':' || r[i] == '.' || r[i] == '%' || r[i] == '\\') {
@@ -99,16 +107,39 @@ func keywords(q string, fn func(word string) error) error {
 			for i > start+1 && r[i-1] == '.' { // a name never ends in a dot; that dot ends the triple
 				i--
 			}
-			if word := string(r[start:i]); !strings.Contains(word, ":") {
-				if err := fn(word); err != nil {
-					return err
-				}
-			}
+			word := string(r[start:i])
+			add(word, start, !strings.Contains(word, ":"))
+		case unicode.IsSpace(c):
+			i++
 		default:
+			add(string(c), i, false)
+			switch c {
+			case '(':
+				paren++
+			case ')':
+				paren--
+			case '{':
+				brace++
+			case '}':
+				brace--
+			}
 			i++
 		}
 	}
-	return nil
+	return r, toks, nil
+}
+
+// keywords calls fn with every word of the query the grammar could read as a keyword, in order.
+func keywords(q string, fn func(word string) error) error {
+	_, toks, err := Scan(q)
+	for _, t := range toks {
+		if t.Word {
+			if err := fn(t.Text); err != nil {
+				return err
+			}
+		}
+	}
+	return err
 }
 
 func nameRune(c rune) bool {

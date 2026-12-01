@@ -8,7 +8,6 @@ import (
 
 	"github.com/kton-protocol/kton-cockpit/internal/binaries"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
-	"github.com/kton-protocol/kton-cockpit/internal/index"
 )
 
 type Kind int
@@ -64,7 +63,7 @@ func Preflight(cfg *config.Config) error {
 
 // Describe evaluates the evidence attached to a record; the material module replaces this default, which is
 // module.absent where evidence or roots are configured.
-var Describe = func(_ context.Context, cfg *config.Config, _ index.Reader, _ string, _ Kind, _ string) ([]Report, error) {
+var Describe = func(_ context.Context, cfg *config.Config, _ binaries.Reader, _ string, _ Kind, _ string) ([]Report, error) {
 	if len(cfg.Raw.Material.Attach) > 0 || len(cfg.Raw.Material.X509Roots) > 0 {
 		return nil, absent(Material, "material is configured")
 	}

@@ -112,3 +112,30 @@ func TestServe_InitializeStartsNoIndexDaemon(t *testing.T) {
 		t.Errorf("initialize started the index daemon: %+v", l)
 	}
 }
+
+// With the index module linked and a daemon up, serve's index/status and index/registries are what the
+// command line's --json prints, field for field (the module's Command.Answer is the one source).
+func TestServe_IndexMethodsAreTheCommandLinesJSONWithADaemonUp(t *testing.T) {
+	t.Setenv("COCKPIT_INDEX_DIR", t.TempDir())
+	r := testrepo.New(t)
+	raw := testrepo.DefaultConfig()
+	raw.Query.Image = oxigraphImage
+	raw.Index.Kind = "oxigraph"
+	r.WriteConfig(t, raw)
+	r.Use(t)
+	t.Cleanup(func() { oxigraph.Stop(context.Background(), r.Config(t)) })
+	r.Cockpit(t, "index", "start")
+	c := startServeBinary(t, r)
+	c.ok("initialize", map[string]any{"root": r.Root})
+	cli := func(args ...string) []byte {
+		t.Helper()
+		stdout, _, _ := r.CockpitSplit(t, args...)
+		return []byte(stdout)
+	}
+	status := c.ok("index/status", nil)
+	if !strings.Contains(string(status), `"answering": true`) && !strings.Contains(string(status), `"answering":true`) {
+		t.Fatalf("the daemon should be up: %s", status)
+	}
+	sameJSON(t, "index/status", status, cli("index", "status", "--json"))
+	sameJSON(t, "index/registries", c.ok("index/registries", nil), cli("index", "registries", "--json"))
+}
