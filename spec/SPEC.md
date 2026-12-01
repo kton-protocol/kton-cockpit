@@ -985,7 +985,7 @@ refusal (the substrate's, evidence, anchor, union, commit, the read-back, `claim
 to the ids of all claims the registry holds, `waiting` to those held deferred where it read them, and, for
 the substrate's refusal, `hanging` (the later claims of a scope that chain onto a refused one) and `refused`
 (the refused positions). A `claim.not-registered` names the claims stored other than the unregistered one.
-A refusal before the store (a bad claim, `scope.unknown`, `scope.moved`, an unlocked key) carries none and
+A refusal before the store (a bad claim, `scope.unknown`, `scope.moved`, `scope.closed`, an unlocked key) carries none and
 writes nothing.
 
 > **Checked by:** `TestSayBatch_AnAnchorFailureAfterStoringListsAllStoredClaims`,
@@ -1437,6 +1437,65 @@ period.
 > `TestClaimView_ANestedObjectsFieldsGoThroughTheAliases`, `TestClaimView_APackagesFieldsResolveThroughItsOwnAliasesOnly`,
 > `TestAliases_APackagesOwnAliasesResolveOnlyItsOwnTemplates`, `TestAliases_ASecondPackageWithTheSamePredicateDoesNotChangeTheFirsts`,
 > `TestSparql_TheExamplesAnswerOverAFixture` (`-tags docker`).
+
+### 9.12 Closed scopes *(optional)*
+
+A scope that is finished can be **closed**, so a view of the registries need not carry it (ADR-023). A close
+is a claim, and whether it counts is the reader's judgment, made from the kernel's reads and this
+repository's own configuration; the cockpit adds no chain or signature logic of its own.
+
+- **A close** is a claim with predicate `https://kton.dev/v/closedAt`, subject the closed scope's seed and
+  object the scope's head at closing, chained into the scope's **parent**. `cockpit scope close <scope>`
+  writes it, `cockpit scope reopen <scope>` writes the withdrawal (`https://kton.dev/v/reopenedAt`, subject
+  the seed). Like a seal (§9.6), neither is reachable from the claim surface and both are written without a
+  template. `scope close` MUST refuse a scope whose heads are not exactly one or that has an unresolved or an
+  unreadable record, and MUST NOT sign a close that its own key could never make valid.
+- **Who may close.** A close or reopen is **valid** only if a key of this repository's `close` trust tier
+  verified it, or the key pinned as that scope's lead in `claims.leads` (by the scope's configured name or
+  its seed id; a public key file or a keyid). A key that merely signed the seed is **not** enough: a second
+  signature on a seed in any federated registry makes any key a seed signer. The lead MUST also be a key
+  one of the trust tiers holds, as every signature that counts. A claim in any other scope than the seed's
+  parent says nothing. An invalid close is shown (`scope list --closed`) and has no effect; the scope stays
+  loaded. Of a scope's valid closes and reopens the latest in the parent's chain decides.
+- **Void.** A valid close is **void** unless the kernel, reading the scope's own file in every registry the
+  repository reads (`registry.ScopeHeads`), reports exactly the head the close names, nothing unresolved and
+  nothing unreadable. A record that came after the close, one merged in from another registry, a branch, an
+  unresolved or an unreadable line each void it, and the scope is loaded again. `doctor` names a void close.
+- **A view leaves a closed scope out.** The index's view and the dataset a container is started with hold no
+  claim of it: no node, nothing in the scope graphs or the nanopublication dataset, nothing counted. The
+  records are still read into the store (the kernel has no read that skips a scope's file yet), so the
+  saving is in the view and the memory a query uses, not in the read. In its place the rest graph holds a
+  **stub**: `?g a nk:ClaimGraph ; nk:scope <seed> ; nk:closed true ; nk:closedBy <agent> ; nk:closedAt <time> ;
+  nk:closedHead <head> ; nk:claims <n>`, with the label, parent and sources an open scope's graph metadata
+  has. `n` is the number of claims the kernel admits in the scope, the seed not counted. The set of closed
+  scopes is part of what a view is built under: a close, a reopen or a void is a full build, and a patch
+  never takes a closed scope's record in.
+- **Never less data silently (D4).** A query that names a closed scope (an `about`, `by` or `scope` ref, a
+  filter's scope, a name this repository configures or the label of one, or `GRAPH` of its claim graph in
+  a free query) MUST be refused `scope.closed`, naming the scope and how to load it; loading (`--with-closed`,
+  `index.withClosed`) is not in this release and the refusal says so. `say` into a closed scope MUST be
+  refused `scope.closed` before anything is signed, as a claim into it would void the close. Every answer
+  of a view that left closed scopes out carries `closed: [{seed, label}]` in `--json` (the answer's top
+  level) and one line of text. A **query run** (§9.9, ADR-020) does not pin a closed scope's records, lists
+  each scope it left out in its manifest's `closed` (seed, label, the close, its head; manifest version 4),
+  and is refused `scope.closed` when its query reads `GRAPH ?g` over every scope graph, unless
+  `--without-closed` (`withoutClosed`) says it goes without them.
+- **`scope list --closed [--json]`** lists every scope some close names: seed, label, the close's signer
+  (keyid and key name), time and head, the parent, the record count and the verdict (`valid`,
+  `invalid signer`, `void`, with why).
+
+Closing changes what is loaded and never what verifies: a closed scope that is read verifies as before.
+
+> **Checked by:** `TestClosed_ACloseByTheCloseTierLeavesTheScopeOut`, `TestClosed_AKeyThatCoSignedTheSeedMayNotClose`,
+> `TestClosed_APinnedLeadMayClose`, `TestClosed_AReopenByAnotherKeyHasNoEffect`,
+> `TestClosed_ACloseNotChainedIntoTheParentHasNoEffect`, `TestClosed_WhatComesAfterTheCloseVoidsIt`,
+> `TestClosed_ARecordFromAFederationSourceVoidsIt`, `TestClosed_ScopeCloseRefusesWhatItCannotName`,
+> `TestClosed_SayIntoAClosedScopeIsRefusedAndStoresNothing`, `TestClosed_AskThatNamesAClosedScopeIsRefused`,
+> `TestClosed_ScopeListNamesWhoWhenWhereAndWhetherItCounts`, `TestClosedView_ALeftOutScopeIsAStubAndComesBackWithTheReopen`,
+> `TestClosedView_APatchNeverTakesAClosedScopeIn`, `TestClosedView_AClosedScopesRecordsInAnotherRegistryAreNeverPatchedIn`,
+> `TestClosedView_AVoidCloseLoadsTheScopeAgain`, `TestClosedView_ACloseByAnotherKeyHasNoEffect`,
+> `TestClosedView_AQueryNamingAClosedGraphIsRefused`, `TestClosed_AnAnswerOverAViewThatLeftScopesOutSaysWhich`,
+> `TestClosed_AQueryNamingAClosedScopesGraphIsRefused`, `TestClosed_AQueryRunRecordsWhatItDidNotRead`.
 
 ## 10 Execution *(optional)*
 

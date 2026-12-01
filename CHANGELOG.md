@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **Closed scopes (ADR-023, step 2; SPEC §9.12).** `cockpit scope close <scope>` and `scope reopen <scope>` write a
+  `closedAt` / `reopenedAt` claim into the scope's parent, and `scope list --closed [--json]` lists what the
+  registries close, with who, when, at which head and whether it counts. A close is valid only when signed by a key
+  of the `close` trust tier or by the lead pinned for the scope in the new `claims.leads` (a key that merely signed
+  the seed is not enough), the latest valid close or reopen in the parent decides, and a close is void when the scope
+  has any other head than the one it names, an unresolved or an unreadable record. The index's view and the dataset
+  of a container leave a closed scope's claims out and keep a stub (`nk:closed true`, signer, time, head, claim
+  count) in its place; the records are still read into the store, so memory and query cost fall and read cost does
+  not (the kernel's read that skips a scope is a later step, as are `--with-closed` and `index.withClosed`).
+  `scope.closed` refuses a query that names a closed scope and a `say` into one; answers over a view with closed
+  scopes left out carry `closed: [{seed, label}]`; a query run records them in its manifest (version 4) and, when its
+  query reads `GRAPH ?g`, needs `--without-closed`. `doctor` names a void close.
+
 ## v0.5.16 — 2026-11-30
 
 A security release: kton-review's round 11 on v0.5.15. The cockpit's findings (A1, A2, B, P1, R-H, G1-rev, G2
