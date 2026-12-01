@@ -59,7 +59,7 @@ func TestVocabulary_AClashOrAFailingPackageTakesOutOnlyItself(t *testing.T) {
 			t.Errorf("say %s: %v", tmpl, err)
 		}
 	}
-	if out, _ := r.Cockpit(t, "doctor"); !strings.Contains(out, `"approves" is brought by area-one and area-two`) {
+	if out, _ := r.Cockpit(t, "doctor"); !strings.Contains(out, `"approves" is brought by area-one@v1 and area-two@v1`) {
 		t.Errorf("doctor does not name the clash:\n%s", out)
 	}
 

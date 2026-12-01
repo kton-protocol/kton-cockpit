@@ -125,6 +125,9 @@ func prepareSay(ctx context.Context, cfg *config.Config, r *binaries.Runner, in 
 	if ok, verr := templateAllowed(cfg, in.Template); verr != nil {
 		return nil, refuse("vocabulary", "SPEC §8.1", "%v", verr)
 	} else if !ok {
+		if c := r.TemplateCollisionOf(in.Template); c != nil {
+			return nil, refuse("template.collision", "SPEC §8.1", "%s", c.Reason)
+		}
 		return nil, refuse("template.not-allowed", "SPEC §8.1", "template %q is not in this repo's allowed claim templates", in.Template)
 	}
 	if in.Subject == "" {
@@ -280,6 +283,8 @@ func (c *Cockpit) Say(ctx context.Context, in SayRequest) (*SayResult, error) {
 	var changed *binaries.TemplateChanged
 	if errors.As(err, &changed) {
 		return nil, refuse("template.changed", "SPEC §8", "%s", changed.Reason)
+	} else if col := (*binaries.TemplateCollision)(nil); errors.As(err, &col) {
+		return nil, refuse("template.collision", "SPEC §8.1", "%s", col.Reason)
 	} else if err != nil {
 		return nil, refuse("kernel", "", "nekton annotate failed: %v", err)
 	}

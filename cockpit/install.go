@@ -57,6 +57,9 @@ type InstallResult struct {
 	// AllowedNow means this call added the package to claims.allowedPackages (--allow).
 	AllowedNow bool   `json:"allowedNow,omitempty"`
 	Note       string `json:"note,omitempty"`
+	// Warnings are what the install did not stop: an allowed package that brings a template or query
+	// name another allowed package brings, so neither is offered under the plain name.
+	Warnings []string `json:"warnings,omitempty"`
 }
 
 const installedTemplate = "installed"
@@ -201,6 +204,19 @@ func (c *Cockpit) Install(ctx context.Context, in InstallRequest) (*InstallResul
 			"run install again with --allow, or add %s to claims.allowedPackages", out.Package)
 	}
 
+	if out.Allowed {
+		if voc, err := packages.Allowed(cfg.RepoRoot, cfg.Raw.Claims.AllowedPackages, cfg.Raw.Claims.AllowedModules); err == nil {
+			for _, c := range voc.Collisions {
+				for _, s := range c.Sources {
+					if s.Package == out.Package {
+						out.Warnings = append(out.Warnings, c.Reason())
+						break
+					}
+				}
+			}
+		}
+	}
+
 	paths := []string{out.Dir, config.Rel("plankton"), config.Rel("nekton")}
 	if out.AllowedNow {
 		paths = append(paths, config.Rel(config.ConfigFile))
@@ -271,6 +287,9 @@ func FormatInstall(out *InstallResult) string {
 			allowed = "yes — its templates and queries are in use"
 		}
 		fmt.Fprintf(&b, "  allowed   %s\n", allowed)
+	}
+	for _, w := range out.Warnings {
+		fmt.Fprintf(&b, "\n  warning: %s\n", g(w))
 	}
 	if out.Note != "" {
 		fmt.Fprintf(&b, "\n  note: %s\n", g(out.Note))

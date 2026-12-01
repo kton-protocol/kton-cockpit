@@ -9,6 +9,14 @@
   (ui-shell, #285). The text form prints one `features:` line.
 ### Fixed
 
+- **Two allowed packages bringing the same template or query name are named, not silently dropped.** Neither
+  was offered under the plain name (each remains `<package>/<name>`; which wins is the configuration's choice,
+  not install order), and nothing said why: `say` answered "no template" and `ask` "no allowed package brings
+  the query". `say` now refuses `template.collision` and a named query `query.collision`, each naming the name
+  and both packages and saying to remove one from `claims.allowedPackages`; `doctor` and `say`'s overview list
+  each collision; `ui list --json` marks each colliding package with `collisions: [{with, kind, name}]`;
+  `install --allow` of a colliding package still installs and prints a warning (`warnings` in `--json`).
+  Package names in these lines are shown with graphic characters only.
 - **`workflow extract` finds the files of a step published with `--base`** (qualification): a record's paths are
   relative to the base its publish ran in, which the record does not carry, so extract looked for them at the
   repository root and refused. It now takes a file at the recorded path or, failing that, at any `<dir>/<path>` in

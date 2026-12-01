@@ -18,6 +18,7 @@ import (
 	"github.com/gitmick/ktonpkg/scope"
 
 	"github.com/kton-protocol/kton-cockpit/cockpit/module"
+	"github.com/kton-protocol/kton-cockpit/internal/termsafe"
 	"github.com/kton-protocol/kton-cockpit/internal/vocab"
 )
 
@@ -147,6 +148,53 @@ type Vocabulary struct {
 	Refused []Refused
 	// Clashes are the names two sources bring, each offered only as <package>/<name>.
 	Clashes []string
+	// Collisions are the same, structured: the packages (or modules) that bring one template or query
+	// name, for the refusals that name them and for ui list and install.
+	Collisions []Collision
+}
+
+// Collision is a template or query name that two or more allowed sources bring. None of them is
+// offered under the plain name (which one wins is the configuration's choice, not install order);
+// each is still offered as <package>/<name>.
+type Collision struct {
+	Kind    string // "template" or "query"
+	Name    string
+	Sources []Source
+}
+
+// Display is how a source is named where a person reads it: name@label for an installed package, the
+// module's name for a module. Graphic characters only: a package declares its own name.
+func (s Source) Display() string {
+	if base := filepath.Base(s.Dir); strings.Contains(base, "@") {
+		return termsafe.Graphic(base)
+	}
+	return termsafe.Graphic(s.Name)
+}
+
+// Packages are the sources' display names, sorted.
+func (c Collision) Packages() []string {
+	var who []string
+	for _, s := range c.Sources {
+		who = append(who, s.Display())
+	}
+	sort.Strings(who)
+	return who
+}
+
+// Reason is the refusal text for a person who used the plain name.
+func (c Collision) Reason() string {
+	return fmt.Sprintf("%s %s is brought by %s; neither is offered under that name: remove one from claims.allowedPackages (each is still offered as <package>/%s)",
+		c.Kind, termsafe.Graphic(c.Name), strings.Join(c.Packages(), " and "), termsafe.Graphic(c.Name))
+}
+
+// Collision returns the collision on a template or query name, if there is one.
+func (v *Vocabulary) Collision(kind, name string) (Collision, bool) {
+	for _, c := range v.Collisions {
+		if c.Kind == kind && c.Name == name {
+			return c, true
+		}
+	}
+	return Collision{}, false
 }
 
 // Usable are the admitted installed packages a vocabulary or a frontend may use, and the admitted ones
@@ -416,7 +464,7 @@ func Allowed(repoRoot string, allowed, modules []string) (*Vocabulary, error) {
 				v.From[kind+":"+name] = offs[0].src
 				continue
 			}
-			var who []string
+			col := Collision{Kind: kind, Name: name}
 			for _, o := range offs {
 				q := o.src.Name + "/" + name
 				body := o.body
@@ -425,13 +473,14 @@ func Allowed(repoRoot string, allowed, modules []string) (*Vocabulary, error) {
 				}
 				dst[q] = body
 				v.From[kind+":"+q] = o.src
-				who = append(who, o.src.Name)
+				col.Sources = append(col.Sources, o.src)
 			}
 			if module {
-				who = append(who, v.From[kind+":"+name].Name)
+				col.Sources = append(col.Sources, v.From[kind+":"+name])
 			}
-			sort.Strings(who)
-			v.Clashes = append(v.Clashes, fmt.Sprintf("the %s %q is brought by %s: use <package>/%s", kind, name, strings.Join(who, " and "), name))
+			v.Collisions = append(v.Collisions, col)
+			v.Clashes = append(v.Clashes, fmt.Sprintf("the %s %q is brought by %s: neither is offered as %q; use <package>/%s, or remove one from claims.allowedPackages",
+				kind, name, strings.Join(col.Packages(), " and "), name, name))
 		}
 	}
 	for name, ts := range tools {
@@ -448,6 +497,13 @@ func Allowed(repoRoot string, allowed, modules []string) (*Vocabulary, error) {
 		v.From["mcp:"+name] = ts[0].src
 	}
 	sort.Strings(v.Clashes)
+	sort.Slice(v.Collisions, func(i, j int) bool {
+		a, b := v.Collisions[i], v.Collisions[j]
+		if a.Kind != b.Kind {
+			return a.Kind < b.Kind
+		}
+		return a.Name < b.Name
+	})
 	return v, nil
 }
 
