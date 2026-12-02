@@ -881,7 +881,10 @@ await step("S3", 6, "the decided proposal leaves Home", async () => {
 
 await step("S3", 7, "a/b on the Home card open the same dialog (never one click); signing b records b", async () => {
   await closeEditors();
-  await clickRow("b · System B");
+  // The click opens a modal dialog, so it is not clickRow's checked retry: a second click would land under the
+  // modal. The tree is let settle, then clicked once (kton-review on #339).
+  await settledRows();
+  await row("b · System B").click();
   const d = await dialog();
   await d.getByText(`About: ${P.P2}`).first().waitFor();
   check((await decidesAbout(P.P2)).length === 0, "the click alone signed nothing");
