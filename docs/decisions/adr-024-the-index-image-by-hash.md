@@ -3,7 +3,7 @@ title: "The guarded index image is a kton tool package built with Nix, and the c
 type: "decision"
 project: "kton-cockpit"
 date: 2026-12-02
-status: "proposed"
+status: "accepted"
 tags: [architecture, index, oxigraph, security, environment, nix]
 ---
 
@@ -11,9 +11,9 @@ tags: [architecture, index, oxigraph, security, environment, nix]
 
 ## Status
 
-Proposed 2026-12-02. Asked by MH (02.12.): "use first kton package to build an image, ideally build it with
+Accepted by MH (02.12.: "yes"), proposed 2026-12-02. Asked by MH (02.12.): "use first kton package to build an image, ideally build it with
 nix and have a spectrum, therefore tests … as nix have a hash ident build we can use and reference. and just
-reference by hash", and "I cannot make kton things to depend on scinteco things". Needs MH's accept.
+reference by hash", and "I cannot make kton things to depend on scinteco things". The reuse of cockpit-runtime's guard source is discussed with kton-coordination (MH 02.12.).
 
 ## Context
 
