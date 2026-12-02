@@ -401,7 +401,11 @@ func runIndexSweep(ctx context.Context, args []string) error {
 		fmt.Printf("evicted %s: %d record(s), %d attribution(s)\n", termsafe.Graphic(where), e.Records, e.Attributions)
 	}
 	for _, v := range rep.Views {
-		fmt.Printf("dropped view %s: %d graph(s)\n", termsafe.Graphic(v.Slot), v.Graphs)
+		why := ""
+		if v.Superseded {
+			why = " (superseded: no repository reads through it any more)"
+		}
+		fmt.Printf("dropped view %s: %d graph(s)%s\n", termsafe.Graphic(v.Slot), v.Graphs, why)
 	}
 	fmt.Printf("%d registr(ies) evicted, %d view(s) dropped; %d without a read note marked unread (evicted once unread for %s)\n",
 		len(rep.Evicted), len(rep.Views), rep.Noted+rep.ViewsNoted, older)

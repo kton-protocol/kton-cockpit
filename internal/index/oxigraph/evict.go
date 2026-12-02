@@ -28,7 +28,8 @@ package oxigraph
 // unreadSince first, as a registry is. Its graphs (the view, its claims, rest, chain, every scope graph
 // and staging leftovers), its mark and its kept file go, under the lock its builds take; never the view of
 // the build that sweeps, and never one that is being built. The record graphs a view names are the
-// registries', not the view's, and stay.
+// registries', not the view's, and stay. A view no repository reads through any more (superseded.go) goes
+// sooner: right after the query that moved its last root off it, and at every sweep whatever its age.
 
 import (
 	"context"
@@ -71,6 +72,9 @@ type EvictedRegistry struct {
 type EvictedView struct {
 	Slot   string `json:"slot"`
 	Graphs int    `json:"graphs"`
+	// Superseded says it went because no repository reads through it any more (superseded.go), not
+	// because nobody read it within the sweep's age.
+	Superseded bool `json:"superseded,omitempty"`
 }
 
 // SweepReport is what one sweep did.
@@ -467,9 +471,26 @@ func (d *Daemon) sweepViews(ctx context.Context, rep *SweepReport, protect []str
 			bad[r["v"]] = true
 		}
 	}
+	// A superseded view goes whatever its age (superseded.go).
+	gone := map[string]bool{}
+	if dropSuperseded {
+		if gone, err = d.supersededViews(ctx); err != nil {
+			return err
+		}
+	}
 	var mark strings.Builder
 	for _, slot := range slots {
 		v := viewIRI(slot)
+		if gone[slot] {
+			n, ok, err := d.dropView(ctx, slot, d.isSuperseded)
+			if err != nil {
+				return err
+			}
+			if ok {
+				rep.Views = append(rep.Views, EvictedView{Slot: slot, Graphs: n, Superseded: true})
+			}
+			continue
+		}
 		if bad[v] {
 			continue
 		}
@@ -484,7 +505,7 @@ func (d *Daemon) sweepViews(ctx context.Context, rep *SweepReport, protect []str
 		if now.Before(t.Add(older)) {
 			continue
 		}
-		n, ok, err := d.dropView(ctx, slot)
+		n, ok, err := d.dropView(ctx, slot, nil)
 		if err != nil {
 			return err
 		}
@@ -520,17 +541,29 @@ func (d *Daemon) dropChunked(ctx context.Context, g string) error {
 	}
 }
 
-// dropView removes every graph of slot's view, its mark, its kept file and its notes, under the slot's lock
-// (the one a build of it holds); a view being built is left.
-func (d *Daemon) dropView(ctx context.Context, slot string) (int, bool, error) {
+// dropView removes every graph of slot's view, its mark, its kept file and its notes, under the lock a query
+// holds while it reads the view (superseded.go) and the slot's lock (the one a build of it holds); a view a
+// query reads or that is being built is left. still, when given, is asked under both locks whether the view
+// is still to go.
+func (d *Daemon) dropView(ctx context.Context, slot string, still func(context.Context, string) (bool, error)) (int, bool, error) {
 	if err := os.MkdirAll(d.datasetDir(), 0o755); err != nil {
 		return 0, false, err
 	}
+	unread, held, err := flock.TryLock(d.readersLock(slot))
+	if err != nil || held {
+		return 0, false, err
+	}
+	defer unread()
 	unlock, held, err := flock.TryLock(filepath.Join(d.datasetDir(), slot+".lock"))
 	if err != nil || held {
 		return 0, false, err
 	}
 	defer unlock()
+	if still != nil {
+		if ok, err := still(ctx, slot); err != nil || !ok {
+			return 0, false, err
+		}
+	}
 	v := viewIRI(slot)
 	rows, err := d.selectCSV(ctx, mapForm(fmt.Sprintf(`SELECT DISTINCT ?g WHERE { GRAPH ?g { } FILTER(?g = <%[1]s> || STRSTARTS(STR(?g), "%[1]s:")) }`, v)))
 	if err != nil {
@@ -550,7 +583,10 @@ func (d *Daemon) dropView(ctx context.Context, slot string) (int, bool, error) {
 		return 0, false, err
 	}
 	_ = os.Remove(filepath.Join(d.datasetDir(), slot+".json"))
+	// A root whose current view this was (one nobody read for evictAfter) loses its node; its marker still
+	// names the view, so its next move finds it.
 	err = d.updateSweep(ctx, fmt.Sprintf(`DELETE { GRAPH <%[1]s> { ?n ?p ?o } } WHERE { GRAPH <%[1]s> { <%[2]s> <%[3]sreadFor> ?n . ?n ?p ?o } } ;
-DELETE WHERE { GRAPH <%[1]s> { <%[2]s> ?p ?o } }`, indexGraph, v, kNS))
+DELETE WHERE { GRAPH <%[1]s> { <%[2]s> ?p ?o } } ;
+DELETE { GRAPH <%[1]s> { ?r ?p ?o } } WHERE { GRAPH <%[1]s> { ?r <%[3]scurrent> <%[2]s> . ?r ?p ?o } }`, indexGraph, v, kNS))
 	return n, true, err
 }

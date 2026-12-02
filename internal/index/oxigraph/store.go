@@ -73,6 +73,10 @@ type prepared struct {
 	registries int
 	kept       bool
 	swept      *SweepReport
+	// release lets go of the view once the query that reads it is done; superseded is the view the
+	// repository read through before this one, "" when the same (superseded.go). done does both.
+	release    func()
+	superseded string
 }
 
 // prepare reads into the store whatever changed in the registries of cfg's union and chooses the
@@ -90,6 +94,26 @@ func (d *Daemon) prepare(ctx context.Context, cfg *config.Config, keys []ed25519
 		return nil, err
 	}
 	slot, key := datasetKey(inputs, keys, vc.Fingerprint())
+	// The view is held from here until the query that reads it is done (superseded.go): no drop takes it
+	// meanwhile, whoever's view it was.
+	release, err := d.holdView(slot)
+	if err != nil {
+		return nil, err
+	}
+	ds, err := d.prepareView(ctx, cfg, keys, inputs, vc, slot, key)
+	if err != nil {
+		release()
+		return nil, err
+	}
+	ds.release = release
+	// The view is built and current: the repository reads through it now, and the one it read through
+	// before, if another, is superseded for it.
+	ds.superseded, _ = d.noteCurrent(ctx, slot, cfg.RepoRoot)
+	return ds, nil
+}
+
+// prepareView is prepare once slot is held.
+func (d *Daemon) prepareView(ctx context.Context, cfg *config.Config, keys []ed25519.PublicKey, inputs []binaries.Input, vc ViewConfig, slot, key string) (*prepared, error) {
 	if ds, ok := d.keptDataset(ctx, slot, key); ok {
 		_ = d.noteRead(ctx, slot, cfg.RepoRoot, inputs, readClock())
 		return ds, nil
