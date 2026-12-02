@@ -10,6 +10,7 @@ import (
 
 	"github.com/kton-protocol/kton-cockpit/cockpit"
 
+	"github.com/kton-protocol/kton-cockpit/internal/binaries"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
 	"github.com/kton-protocol/kton-cockpit/internal/index"
 	"github.com/kton-protocol/kton-cockpit/internal/index/oxigraph"
@@ -127,7 +128,7 @@ func (ix) Sparql(ctx context.Context, cfg *config.Config, in cockpit.AskRequest)
 	if in.Format == cockpit.SparqlFormatStandard {
 		ans.Results = ans.standard()
 	}
-	return &cockpit.AskResult{Query: in.Query, Sparql: &ans.SparqlAnswer,
+	return &cockpit.AskResult{Query: in.Query, Sparql: &ans.SparqlAnswer, Index: ans.index,
 		FilterApplied: "none — the query narrows itself; a record is attributed only where a key in your trust tiers verifies it, and only claims such a key signed are in it"}, nil
 }
 
@@ -217,6 +218,9 @@ func bindIntoWhere(q, clause string) (string, error) {
 type answer struct {
 	cockpit.SparqlAnswer
 	terms []map[string]oxigraph.Term
+	// index is the answer's index section when it has something to say beyond Via: the shared graphs its view
+	// refused (ADR-025 D2.7).
+	index *binaries.Answered
 }
 
 func (a *answer) setGraphs(graphs []oxigraph.ClaimGraph) {

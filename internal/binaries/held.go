@@ -101,7 +101,10 @@ type Answered struct {
 	Kind string `json:"kind"`
 	// Kept is true when the union was the one held from an earlier call, unchanged since Opened.
 	Kept   bool   `json:"kept"`
-	Opened string `json:"opened"`
+	Opened string `json:"opened,omitempty"`
+	// Refused names the shared scope graphs of the oxigraph index this answer's view did not adopt, because a
+	// signer in them is not one of the configuration's trusted keys (ADR-025 D2.4, D2.7): it projected its own.
+	Refused []string `json:"refused,omitempty"`
 }
 
 // memReader is a Runner whose union comes from the memory index.
