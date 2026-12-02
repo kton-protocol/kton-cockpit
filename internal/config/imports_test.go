@@ -121,6 +121,7 @@ var coreMayReach = map[string]bool{
 	"internal/config":     true,
 	"internal/container":  true,
 	"internal/dirfiles":   true,
+	"internal/filestamp":  true,
 	"internal/flock":      true,
 	"internal/gitops":     true,
 	"internal/keyload":    true,

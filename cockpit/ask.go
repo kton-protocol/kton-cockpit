@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -14,8 +13,6 @@ import (
 	"github.com/kton-protocol/kton-cockpit/internal/config"
 	"github.com/kton-protocol/kton-cockpit/internal/recordhook"
 	"github.com/kton-protocol/kton-cockpit/internal/repofile"
-	"kton.dev/plankton/core"
-
 	"github.com/kton-protocol/kton-cockpit/internal/verify"
 )
 
@@ -585,12 +582,14 @@ func (f *AskFilter) keepsFoton(tier, verifiedBy string) bool {
 // answer cannot change while a call is running.
 func keyidsByPath(ctx context.Context, cfg *config.Config, r binaries.Reader) (map[string]string, error) {
 	out := map[string]string{}
-	for path := range cfg.TierPubkeys() {
-		kid, err := r.KeyID(ctx, path)
-		if err != nil {
-			return nil, err
+	for _, k := range cfg.TrustedKeys() {
+		if k.ReadErr != nil {
+			return nil, k.ReadErr
 		}
-		out[path] = kid
+		if k.ParseErr != nil {
+			return nil, fmt.Errorf("%s is not a public key: %w", k.Path, k.ParseErr)
+		}
+		out[k.Path] = k.KeyID
 	}
 	return out, nil
 }
@@ -681,20 +680,10 @@ func signerName(cfg *config.Config, keyID string) string {
 	if keyID == "" {
 		return ""
 	}
-	for _, tier := range cfg.Raw.Trust.Tiers {
-		for _, p := range cfg.TierKeys(tier) {
-			b, err := os.ReadFile(p)
-			if err != nil {
-				continue
-			}
-			pub, perr := core.ParsePublicKeyHex(strings.TrimSpace(string(b)))
-			if perr != nil {
-				continue
-			}
-			if core.KeyIDHex(pub) == keyID {
-				name := strings.TrimSuffix(filepath.Base(p), ".pub")
-				return name + " (" + tier + ")"
-			}
+	for _, k := range cfg.TrustedKeys() {
+		if k.Pub != nil && k.KeyID == keyID {
+			name := strings.TrimSuffix(filepath.Base(k.Path), ".pub")
+			return name + " (" + k.Tier + ")"
 		}
 	}
 	return ""

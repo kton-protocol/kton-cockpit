@@ -4,6 +4,18 @@
 
 ### Changed
 
+- **Performance: trust-tier keys are read once, and a package's check is not repeated while the package is
+  unchanged** (scale test 02.12., finding 11). Same answers. `(*config.Config).TrustedKeys` (and `TrustedKeysOf`)
+  reads and parses the key files of the trust tiers and keeps them, process-wide, while each tier's key files are
+  unchanged (name, size, modification and change time, `internal/filestamp`); the verifier, `ask`'s signer names and
+  filters, `trust list|add`, readiness, the run manifest, `show` and the package labels use it instead of reading the
+  files each. `packages.Verify` is a package's structural check remembered by the position of its directory (every
+  file's path, size, modification and change time): `Allowed`/`Usable` (three times per `ask sparql --name`), `ui
+  list` and the package labels check an unchanged package once per process; a changed, replaced or tampered package
+  is checked again, a failed check is never remembered, and a directory with a symbolic link is checked every time.
+  A file written within the last two seconds is not cached (git's "racily clean" rule: file times have a coarse tick).
+  The core reaches the new `internal/filestamp` (on `coreMayReach`).
+  Measured: 200 keys in two tiers 5.9 → 1.6 ms per read (ext4); `Allowed` over a 20-template package 300 → 150 ms.
 - **Install, spectrums and package labels are in the packages module** (`cockpit/workflowmod`): the core package no
   longer depends on `ktonpkg` or `internal/packages`. Go API break, moved and not changed: `(*Cockpit).Install` is
   `workflowmod.Install(ctx, c, …)`, with `InstallRequest`, `InstallResult` and `FormatInstall`; `cockpit/tool` installs

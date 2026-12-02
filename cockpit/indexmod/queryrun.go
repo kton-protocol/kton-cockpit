@@ -436,16 +436,14 @@ func pinDataset(ctx context.Context, cfg *config.Config, dataset string, binding
 	for s := range m.Scopes {
 		sort.Strings(m.Scopes[s])
 	}
-	for path, tier := range cfg.TierPubkeys() {
-		b, err := os.ReadFile(path)
-		if err != nil {
-			return nil, nil, nil, err
+	for _, k := range cfg.TrustedKeys() {
+		if k.ReadErr != nil {
+			return nil, nil, nil, k.ReadErr
 		}
-		pub, err := core.ParsePublicKeyHex(strings.TrimSpace(string(b)))
-		if err != nil {
-			return nil, nil, nil, err
+		if k.ParseErr != nil {
+			return nil, nil, nil, k.ParseErr
 		}
-		m.Trust = append(m.Trust, PinnedKey{Key: hex.EncodeToString(pub), Tier: tier})
+		m.Trust = append(m.Trust, PinnedKey{Key: hex.EncodeToString(k.Pub), Tier: k.Tier})
 	}
 	sort.Slice(m.Trust, func(i, j int) bool { return m.Trust[i].Key < m.Trust[j].Key })
 	if pinned.view, err = currentView(cfg); err != nil {

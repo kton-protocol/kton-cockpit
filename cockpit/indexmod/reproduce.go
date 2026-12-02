@@ -340,11 +340,9 @@ func mustHex(s string) []byte {
 // holds.
 func untrustedPins(cfg *config.Config, m *QueryManifest) []string {
 	now := map[string]bool{}
-	for path := range cfg.TierPubkeys() {
-		if b, err := os.ReadFile(path); err == nil {
-			if pub, err := core.ParsePublicKeyHex(strings.TrimSpace(string(b))); err == nil {
-				now[hex.EncodeToString(pub)] = true
-			}
+	for _, k := range cfg.TrustedKeys() {
+		if k.Pub != nil {
+			now[hex.EncodeToString(k.Pub)] = true
 		}
 	}
 	var out []string
