@@ -42,7 +42,8 @@
   record is conditional and never counts as a reproduction. Go: `PublishRequest.Conditions` and
   `binaries.AuthorInput.Conditions` (`[]core.Condition`), `cockpit.ParseCondition`; MCP: `cockpit_publish` takes
   `conditions` as a list of `{kind, ref}`. Handed to the kernel in canonical order, an empty list as none; the kernel's
-  refusals (no kind, duplicates) are surfaced as `kernel`. `PublishResult.conditions` (an added field) names them; a
+  refusals (no kind, duplicates) are surfaced as `kernel`. `PublishResult.conditions` (an added field) names them as
+  the recorded foton holds them (`binaries.Authored.Conditions`); a
   ray with conditions is refused. `Runner.ActionKey` covers them. SPEC §7.1.
 - **Security: the index daemon takes requests only with the index directory's token when the image enforces it.**
   The index directory holds a `token` file (0600, 32 random bytes), mounted into the daemon

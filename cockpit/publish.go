@@ -96,16 +96,6 @@ func ParseCondition(arg string) (core.Condition, error) {
 	return core.Condition{Kind: kind, Ref: ref}, nil
 }
 
-// canonicalConditions is conditions in the order the record lists them, nil for none.
-func canonicalConditions(cs []core.Condition) []core.Condition {
-	if len(cs) == 0 {
-		return nil
-	}
-	out := append([]core.Condition(nil), cs...)
-	core.SortConditions(out)
-	return out
-}
-
 // declaredForm is what Declared may say.
 var declaredForm = regexp.MustCompile(`^(hand|heuristic:[A-Za-z0-9][A-Za-z0-9._-]*)$`)
 
@@ -125,7 +115,7 @@ type PublishResult struct {
 	// Environment reports which execution environment this foton pinned, if any.
 	Environment string `json:"environment,omitempty"`
 	EnvRef      string `json:"envRef,omitempty"`
-	// Conditions are the foton's protocol.conditions in the canonical order it records them; empty for an
+	// Conditions are the recorded foton's protocol.conditions, as the registry holds them; empty for an
 	// unconditional foton.
 	Conditions []core.Condition `json:"conditions,omitempty"`
 	// ExecutedIn names the image the cockpit ran the command in, when this repo is configured to
@@ -509,7 +499,7 @@ func (c *Cockpit) Publish(ctx context.Context, in PublishRequest) (*PublishResul
 		Locators:       permalinks,
 		Environment:    class,
 		EnvRef:         envRef,
-		Conditions:     canonicalConditions(in.Conditions),
+		Conditions:     authored.Conditions,
 		Persisted:      cfg.Raw.CommitEnabled() && pending == nil,
 		Shared:         cfg.Raw.ShareEnabled() && !shareRejected && pending == nil,
 		ShareRejected:  shareRejected,

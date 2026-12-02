@@ -211,6 +211,9 @@ type Authored struct {
 	// CoSigned means the registry already held this foton and the call added this repo's signature
 	// to the stored record instead of a record of its own (its locators are kept, ours are not).
 	CoSigned bool
+	// Conditions are the protocol.conditions of the record the registry holds under ID, as the kernel
+	// stored them; nil for an unconditional foton.
+	Conditions []core.Condition
 }
 
 // spec is the foton Author signs for in: the files hashed, the descriptor built.
@@ -366,7 +369,11 @@ func (r *Runner) Author(ctx context.Context, in AuthorInput) (Authored, error) {
 			return Authored{}, err
 		}
 	}
-	return Authored{ID: id, CoSigned: coSigned}, nil
+	out := Authored{ID: id, CoSigned: coSigned}
+	if f, ok := reg.Foton(id); ok {
+		out.Conditions = f.Protocol.Conditions
+	}
+	return out, nil
 }
 
 // KeyID returns the keyid a signature carries for this public key, as the substrate derives it —

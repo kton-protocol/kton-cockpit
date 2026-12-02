@@ -503,13 +503,15 @@ A result that depended on state the record cannot pin (a host, a database, the n
 v1 --condition` does (kton SPEC §6.2), and adds no rule of its own: it hands the kernel the conditions in canonical
 order, an empty list as none (the kernel refuses `[]`), and surfaces the kernel's refusal (a condition without a
 kind, a duplicate) as `kernel`. They are covered, so a conditional record is another foton with another action key
-than the same call without them, and kton counts it as no reproduction. The answer names them (`conditions`). A ray
+than the same call without them, and kton counts it as no reproduction. The answer names them (`conditions`) as the
+recorded foton holds them. A ray
 takes none.
 
 > **Checked by:** `TestPublish_AConditionIsCoveredInTheFoton`, `TestPublish_AnEmptyConditionListIsNoCondition`,
 > `TestPublish_TheKernelRefusesADuplicateCondition`, `TestParseCondition_ReadsKindOrKindEqualsRef`,
 > `TestMCPWire_PublishTakesConditions`, `TestShellPublish_TakesRepeatedConditions`,
-> `TestRun_TakesConditionsAndRefusesOneWithoutAKind`.
+> `TestRun_TakesConditionsAndRefusesOneWithoutAKind`, `TestRun_AStepRecordsItsConditions`,
+> `TestRun_ARunFolderRecordsItsConditions` (`-tags docker`).
 
 Where the cockpit runs the command (§10), each of its stdout and stderr is read to the end but only the first
 64 KiB (`executor.OutputLimit`) is kept, whatever the executor; the answer's `stdout` is that part and
