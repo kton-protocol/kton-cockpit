@@ -426,8 +426,8 @@ func (h *harness) trustedOnly(label, name string, v *oxigraph.PreparedView, ks [
 	}
 }
 
-// sound holds the soundness of ADR-025 D2.1 across every view and step: each public identity a view lists has the
-// one content every other listing of it had.
+// sound holds the soundness of ADR-025 D2.1 across every view and step: each identity a view lists has the one
+// content every other listing of it had.
 func (h *harness) sound(label, slot string, ls map[string]oxigraph.Listing) {
 	h.t.Helper()
 	if h.contents == nil {
@@ -446,10 +446,12 @@ func (h *harness) sound(label, slot string, ls map[string]oxigraph.Listing) {
 		}
 		sort.Strings(lines)
 		c := strings.Join(lines, "\n")
-		if was, ok := h.contents[l.Public]; ok && was != c {
-			h.fail("%s: scope %s's identity %s was listed with other content before (unsound)", label, sc, l.Public)
+		// A graph of the reader's own (a replacement from another scope, Q8) has the slot in its identity: its
+		// content also depends on those replacements, which the public identity does not name.
+		if was, ok := h.contents[l.Identity]; ok && was != c {
+			h.fail("%s: scope %s's identity %s was listed with other content before (unsound)", label, sc, l.Identity)
 		}
-		h.contents[l.Public] = c
+		h.contents[l.Identity] = c
 	}
 }
 

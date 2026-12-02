@@ -114,7 +114,7 @@ func TestOxigraph_ARenamedKeyFileIsOneLabelUpdate(t *testing.T) {
 	if len(rows) != 1 || rows[0] != kid+" renamed/peers" {
 		t.Errorf("after a say: %v", rows)
 	}
-	labels, err := d.GraphQuads(ctx, oxigraph.LabelsIRI(slot))
+	labels, err := labelTriples(ctx, d, slot)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -158,7 +158,7 @@ func TestOxigraph_LabelsOnlyForSignersInTheView(t *testing.T) {
 	if len(rows) != 1 || !strings.HasSuffix(rows[0], " "+testrepo.SessionID+"-claims/self") {
 		t.Fatalf("the signers of the claim nodes: %v", rows)
 	}
-	labels, err := d.GraphQuads(ctx, oxigraph.LabelsIRI(slot))
+	labels, err := labelTriples(ctx, d, slot)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -179,4 +179,17 @@ SELECT ?a ?n WHERE { ?a rdfs:label ?n FILTER(STRSTARTS(STR(?a), "https://kton.de
 	if len(all.Rows) != 1 {
 		t.Errorf("a claims query sees labels of keys that sign no claim node: %v", all.Rows)
 	}
+}
+
+// labelTriples are the label triples of slot's reader graph: those of a signer's node. The graph also holds the
+// metadata of the scope graphs the view lists (ADR-025 D2.2).
+func labelTriples(ctx context.Context, d *oxigraph.Daemon, slot string) ([]oxigraph.Quad, error) {
+	qs, err := d.GraphQuads(ctx, oxigraph.LabelsIRI(slot))
+	var out []oxigraph.Quad
+	for _, q := range qs {
+		if strings.HasPrefix(q.S.Value, "https://kton.dev/agent/") {
+			out = append(out, q)
+		}
+	}
+	return out, err
 }
