@@ -285,3 +285,11 @@ func SetAfterViewWritten(f func(slot string)) func() {
 	afterViewWritten = f
 	return func() { afterViewWritten = was }
 }
+
+// SetApplyMarkHook runs f in apply just before its last update (what the kernel said, the position); it returns
+// the undo.
+func SetApplyMarkHook(f func(reg string)) func() {
+	was := applyMarkHook
+	applyMarkHook = f
+	return func() { applyMarkHook = was }
+}

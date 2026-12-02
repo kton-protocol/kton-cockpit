@@ -1961,7 +1961,9 @@ deletion. A build or patch MUST then check its view before any query reads it, o
 warm query: the claim nodes (`a nk:Claim`) of the union and of its claim graphs are counted, and a difference
 (a node the union lost, a node in two graphs, a node in the union alone) unmarks the view, which is built
 again whole; a view that still differs fails the query (`ErrPartialView`, naming both counts and
-`cockpit index rebuild`) rather than answer partially.
+`cockpit index rebuild`) rather than answer partially. The check holds the union against the view's own graphs
+only: it cannot see records the store lacks (a registry marked current without what it holds), since both
+counts then come out short alike; only the epoch below closes that.
 
 > **Checked by:** `TestOxigraph_AnIncrementalUnionIsTheUnionOfItsGraphs`, `TestOxigraph_APartialViewIsRebuiltOrRefused`,
 > `TestOxigraph_APatchedViewIsAFullBuild`, `TestOxigraph_AViewAfterASourceLeftIsAFullBuild` (`-tags docker`).
@@ -1969,11 +1971,12 @@ again whole; a view that still differs fails the query (`ErrPartialView`, naming
 `cockpit index rebuild` (and a store emptied for another schema) MUST lose nothing for a query that reads the
 store meanwhile. The store carries an epoch (`urn:kton:epoch` in `urn:kton:index`), replaced in the same
 update that empties it; a build reads it before it reads any registry, and writes a registry's position,
-cursor and keys, and a view's mark, only in an update conditional on that epoch still standing. A read or a
+cursor and keys, what its kernel said (resolved, waiting, and the claims settled under its arrival counter),
+and a view's mark, only in an update conditional on that epoch still standing. A read or a
 build the store was emptied under so leaves no registry current and no view marked: the build is done again
 from the start, its registries read in full. A rebuild takes no lock a query takes; a warm query reads no epoch.
 
-> **Checked by:** `TestOxigraph_ARebuildDuringAReadLosesNothing` (`-tags docker`).
+> **Checked by:** `TestOxigraph_ARebuildDuringAReadLosesNothing`, `TestOxigraph_ARebuildBeforeTheKernelsWordLeavesNoSettledNumber` (`-tags docker`).
 
 `index registries` lists what the daemon holds, per registry: its `id`, `dir`, `records`, the `keys` it was
 attributed under (keyids), `position`, `cursor`, whether it is `stale` (moved since it was read), and
