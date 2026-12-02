@@ -96,9 +96,13 @@ A story can be corrected and completed before it is published (MH 20./21.11.):
 
 ## What is tested
 
+The recorder is a Go module of its own (`recorder/go.mod`, refactor step 6). It requires kton-cockpit
+through `cockpit/…` only and builds it from this checkout (`replace … => ../`), so `go test ./...` at the
+repository root no longer covers it.
+
 ```sh
-go test ./recorder/...        # shim (needs gcc), watcher, service, API, and a draft accepted by
-                              # `cockpit publish` at the command line in a real participant repo
+(cd recorder && go test ./...)   # shim (needs gcc), watcher, service, API, and a draft accepted by
+                                 # `cockpit publish` at the command line in a real participant repo
 sh recorder/demo/run_demo.sh
 sh recorder/demo/run_r_demo.sh   # needs R
 ```
