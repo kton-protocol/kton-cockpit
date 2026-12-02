@@ -348,3 +348,54 @@ func TestFederation_ACorruptObjectInASourceFailsTheUnion(t *testing.T) {
 		t.Fatalf("want the union refused naming source a, got %v", err)
 	}
 }
+
+// A signed line whose stored claimId names the waiting claim but whose envelope derives another claim (a
+// planted id) is refused, not counted as waiting: the union counts a line as waiting by the id its envelope
+// derives, never by the stored field (kton-review N2 on #328).
+func TestFederation_APlantedIdBesideAWaitingClaimFailsTheUnion(t *testing.T) {
+	a, id, store := waitingClaim(t)
+	other := New(t)
+	oc := other.Config(t)
+	if _, err := binaries.New(oc).Annotate(context.Background(), "urn:example:planted", "working-on",
+		map[string]string{"step": "p", "by-session": SessionID}, oc.NektonKey, nil); err != nil {
+		t.Fatal(err)
+	}
+	var planted map[string]any
+	filepath.WalkDir(oc.NektonDir, func(p string, d os.DirEntry, err error) error {
+		if err != nil || planted != nil || !strings.HasSuffix(p, ".nekton.jsonl") {
+			return nil
+		}
+		b, _ := os.ReadFile(p)
+		for _, line := range strings.Split(strings.TrimSpace(string(b)), "\n") {
+			var l map[string]any
+			if json.Unmarshal([]byte(line), &l) == nil && l["envelope"] != nil {
+				planted = l
+				return nil
+			}
+		}
+		return nil
+	})
+	if planted == nil {
+		t.Fatal("no signed claim line to plant")
+	}
+	if planted["claimId"] == id {
+		t.Fatal("the planted claim is the waiting one")
+	}
+	planted["claimId"] = id
+	b := mirror(t, a)
+	rel, err := filepath.Rel(a.Root, store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, _ := json.Marshal(planted)
+	f, err := os.OpenFile(filepath.Join(b, rel), os.O_APPEND|os.O_WRONLY, 0o644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.Write(append(out, '\n'))
+	f.Close()
+	_, err = unionOf(t, map[string]string{"a": a.Root, "b": b})
+	if err == nil || !strings.Contains(err.Error(), "source b") || !strings.Contains(err.Error(), "refused") {
+		t.Fatalf("want the union refused naming source b, got %v", err)
+	}
+}
