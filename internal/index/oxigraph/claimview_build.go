@@ -11,7 +11,6 @@ import (
 	"slices"
 	"strings"
 
-	"kton.dev/plankton/core"
 
 	"github.com/kton-protocol/kton-cockpit/internal/binaries"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
@@ -21,16 +20,14 @@ import (
 // and the repository's templates.
 func ViewConfigFor(cfg *config.Config) (ViewConfig, error) {
 	vc := ViewConfig{Signers: map[string]Signer{}}
-	for path, tier := range cfg.TierPubkeys() {
-		b, err := os.ReadFile(path)
-		if err != nil {
-			return vc, fmt.Errorf("trust tier %q names %s, which cannot be read: %w", tier, path, err)
+	for _, k := range cfg.TrustedKeys() {
+		if k.ReadErr != nil {
+			return vc, fmt.Errorf("trust tier %q names %s, which cannot be read: %w", k.Tier, k.Path, k.ReadErr)
 		}
-		pub, err := core.ParsePublicKeyHex(strings.TrimSpace(string(b)))
-		if err != nil {
-			return vc, fmt.Errorf("trust tier %q names %s, which is not a public key: %w", tier, path, err)
+		if k.ParseErr != nil {
+			return vc, fmt.Errorf("trust tier %q names %s, which is not a public key: %w", k.Tier, k.Path, k.ParseErr)
 		}
-		vc.Signers[core.KeyIDHex(pub)] = Signer{Name: strings.TrimSuffix(filepath.Base(path), ".pub"), Tier: tier}
+		vc.Signers[k.KeyID] = Signer{Name: strings.TrimSuffix(filepath.Base(k.Path), ".pub"), Tier: k.Tier}
 	}
 	set, own, err := binaries.New(cfg).TemplatesAndAliases()
 	if err != nil {
