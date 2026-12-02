@@ -4,9 +4,9 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/kton-protocol/kton-cockpit/cockpit"
 	"github.com/kton-protocol/kton-cockpit/cockpit/backend"
 	"github.com/kton-protocol/kton-cockpit/cockpit/show"
-	"github.com/kton-protocol/kton-cockpit/internal/config"
 	"github.com/kton-protocol/kton-cockpit/recorder/watch"
 )
 
@@ -16,7 +16,7 @@ import (
 //
 //	/kton/reg/<id>/data/union.json, keys.json, names.json, attested.json, select
 //
-// It is cockpit show's data handler (internal/show), mounted, not copied: the cockpit reads the
+// It is cockpit show's data handler (cockpit/show), mounted, not copied: the cockpit reads the
 // records through its index over the repository and its federation sources, and hands out the
 // repository's trust tiers. Trust stays with the viewer, which verifies every record against them.
 //
@@ -38,7 +38,7 @@ func registries(sv *watch.Service) http.Handler {
 				return
 			}
 		}
-		cfg, err := config.Load(r.Context(), repo)
+		cfg, err := cockpit.New(cockpit.Start{Dir: repo}).Config(r.Context())
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
