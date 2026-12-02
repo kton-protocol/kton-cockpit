@@ -107,7 +107,10 @@ type kernelSaid struct {
 // write adds to u the updates that record what the kernel said: each claim it holds with its chain
 // resolved is resolved and no longer deferred, each held waiting the reverse. A full read has already
 // cleared both lists, so it only inserts.
-func (k kernelSaid) write(u *strings.Builder, reg string, full bool) {
+//
+// The insertions land only while the store's epoch is epoch (epoch.go): what a kernel said in a store emptied
+// since is not written into the new one, where the registry is read again in full.
+func (k kernelSaid) write(u *strings.Builder, reg string, full bool, epoch string) {
 	var ins strings.Builder
 	for _, h := range k.resolves {
 		fmt.Fprintf(&ins, "<%s> <%sresolves> <%s%s> .\n", reg, kNS, oNS, h)
@@ -122,7 +125,7 @@ func (k kernelSaid) write(u *strings.Builder, reg string, full bool) {
 		}
 	}
 	if ins.Len() > 0 {
-		fmt.Fprintf(u, "INSERT DATA { GRAPH <%s> { %s } } ;\n", indexGraph, ins.String())
+		u.WriteString(whileEpoch(epoch, indexGraph, ins.String()) + " ;\n")
 	}
 }
 

@@ -637,9 +637,11 @@ func (d *Daemon) apply(ctx context.Context, layer, dir string, trusted []ed25519
 	if since == 0 {
 		fmt.Fprintf(&kernel, "DELETE WHERE { GRAPH <%s> { <%s> <%sresolves> ?c } } ;\nDELETE WHERE { GRAPH <%s> { <%s> <%sdefers> ?c } } ;\n", indexGraph, reg, kNS, indexGraph, reg, kNS)
 	}
-	said.write(&kernel, reg, since == 0)
+	said.write(&kernel, reg, since == 0, epoch)
 	if settled.Len() > 0 {
-		fmt.Fprintf(&kernel, "INSERT DATA { GRAPH <%s> { %s } } ;\n", indexGraph, settled.String())
+		// Numbered from this registry's counter as this store has it: in a store emptied since, the counter
+		// starts again, and a number from before would stand beside it (cockpit-runtime N2 on #338).
+		kernel.WriteString(whileEpoch(epoch, indexGraph, settled.String()) + " ;\n")
 	}
 	done := fmt.Sprintf(`DELETE WHERE { GRAPH <%[1]s> { <%[2]s> <%[3]sposition> ?a } } ;
 DELETE WHERE { GRAPH <%[1]s> { <%[2]s> <%[3]scursor> ?b } } ;
@@ -648,6 +650,9 @@ DELETE WHERE { GRAPH <%[1]s> { <%[2]s> <%[3]sarrivals> ?d } } ;
 DELETE WHERE { GRAPH <%[1]s> { <%[2]s> <%[3]sheld> ?h } } ;
 DELETE WHERE { GRAPH <%[1]s> { <%[2]s> <%[3]sstat> ?st } } ;
 %[5]s%[6]s`, indexGraph, reg, kNS, mark.String(), kernel.String(), whileEpoch(epoch, indexGraph, mark.String()))
+	if applyMarkHook != nil {
+		applyMarkHook(reg)
+	}
 	if _, err := d.post(ctx, "/update", "", url.Values{"update": {done}}); err != nil {
 		return false, fmt.Errorf("marking %s read: %w", reg, err)
 	}
@@ -673,6 +678,10 @@ INSERT DATA { GRAPH <%[1]s> { <%[2]s> <%[3]sstat> %[4]s } }`, indexGraph, reg, k
 
 // statNotes counts the Stats noteStat wrote, for a test.
 var statNotes atomic.Int64
+
+// applyMarkHook runs in apply just before the update that writes what the kernel said and the position, for a
+// test.
+var applyMarkHook func(reg string)
 
 // applyHook runs in apply between what a registry holds and the quads of it being written, for a test.
 var applyHook func(reg string)

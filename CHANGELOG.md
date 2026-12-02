@@ -65,11 +65,15 @@
   emptied the store between a query's write of what a registry holds and its write of the records and the
   registry's position: the registry was then current with nothing held, and every view lacked its claims
   until the next rebuild; a view built over the emptied store was marked and kept the same way. The store now
-  carries an epoch that a rebuild replaces in the same update that empties it; a registry's position and a
-  view's mark are written only while the epoch the build began under stands, and a build the store was
+  carries an epoch that a rebuild replaces in the same update that empties it; a registry's position, what its
+  kernel said (resolved, waiting, settled under its arrival counter) and a view's mark are written only while
+  the epoch the build began under stands, and a build the store was
   emptied under is done again with its registries read in full. A rebuild still waits for no query; a warm
   query is unchanged, a build reads the epoch twice. `TestOxigraph_ARebuildDuringAReadLosesNothing` fails on
-  the previous code (0 of 8 claims for the query the rebuild landed in and after it). SPEC §12.4.
+  the previous code (0 of 8 claims for the query the rebuild landed in and after it), and
+  `TestOxigraph_ARebuildBeforeTheKernelsWordLeavesNoSettledNumber` on a settled number from the old counter.
+  The view self-check below does not see this kind of loss (union and graphs come out short alike); the epoch
+  closes it. SPEC §12.4.
 - **An index view's union of the claims no longer relies on its graphs being disjoint, and a build checks it.**
   When a view was replaced graph by graph, a changed or removed graph took every triple it held out of the
   union, including one another graph of the view still held; a patch did the same with what it deleted. Now a
