@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/kton-protocol/kton-cockpit/cockpit/testrepo"
+	"github.com/kton-protocol/kton-cockpit/internal/config"
 	"github.com/kton-protocol/kton-cockpit/internal/index/oxigraph"
 )
 
@@ -50,9 +51,97 @@ func TestOxigraph_AJoinOfOneRegistryIsAPatch(t *testing.T) {
 	h := &harness{t: t, ctx: context.Background(), d: f.d, cfg: f.ac, ks: keys(t, f.ac)}
 	h.step("built", "full")
 	f.joiner("joined")
+	checks, partial := oxigraph.ViewChecks(), oxigraph.PartialViews()
 	h.step("one registry joins", "join")
+	// The self-check after a build (viewWhole) runs on the seeded and patched view too, and finds it whole.
+	if oxigraph.ViewChecks() == checks || oxigraph.PartialViews() != partial {
+		t.Errorf("the self-check after the join: %d checks, %d partial views", oxigraph.ViewChecks()-checks, oxigraph.PartialViews()-partial)
+	}
 	f.move(0, "after")
 	h.step("a source moves after the join", "patch")
+}
+
+// A rebuild (Clear) landing after a slot is seeded from its predecessor and before the patch writes its mark:
+// the seeded mark was copied under the build's epoch and the patch's mark is written under it too, so neither
+// lands in the emptied store; the query builds again (epoch.go) and its view is a full build's.
+func TestOxigraph_ARebuildBetweenTheSeedAndThePatchBuildsAgain(t *testing.T) {
+	f := joinFederation(t, 3, 2)
+	h := &harness{t: t, ctx: context.Background(), d: f.d, cfg: f.ac, ks: keys(t, f.ac)}
+	h.step("built", "full")
+	f.joiner("joined")
+	calls := 0
+	undo := oxigraph.SetAfterSeed(func(string) {
+		if calls++; calls == 1 {
+			if err := f.d.Clear(context.Background()); err != nil {
+				t.Error(err)
+			}
+		}
+	})
+	h.step("one registry joins and the store is emptied after the seed", "")
+	undo()
+	if calls == 0 {
+		t.Fatal("the join was not seeded")
+	}
+	h.step("nothing since", "patch")
+	f.move(0, "after")
+	h.step("a source moves after", "patch")
+}
+
+// moveClaim gives B a claim in a scope of its own and copies B's nekton registry into source i.
+func (f *federation) moveClaim(i int, name string) {
+	f.t.Helper()
+	seed := f.b.SeedScope(f.t, name)
+	f.b.ChainClaimDirectly(f.t, "urn:x:"+name, seed, seed, name)
+	src := filepath.Join(f.b.Root, config.Dir, "nekton")
+	if out, err := exec.Command("cp", "-r", src+"/.", filepath.Join(f.roots[i], config.Dir, "nekton")).CombinedOutput(); err != nil {
+		f.t.Fatalf("%v: %s", err, out)
+	}
+}
+
+// kton-review N1 on #336: the predecessor patched by another root between the seed's reading of its kept file
+// and its copy, with what this build counted already (so no other gate refuses it). The seeded mark then
+// carries the predecessor's new key and the kept file the old one, which lacks the new claim's graphs, and
+// patchView's kept.Key != mark.key check builds the view whole. Without that check the join is patched from a
+// kept file that does not match its graphs, and only #338's self-check catches the view that is not whole.
+func TestOxigraph_APredecessorPatchedDuringTheSeedIsBuiltWhole(t *testing.T) {
+	f := joinFederation(t, 3, 2)
+	ctx := context.Background()
+	h := &harness{t: t, ctx: ctx, d: f.d, cfg: f.ac, ks: keys(t, f.ac)}
+	h.step("built", "full")
+	other := sameRoot(f.ac, f.ac.RepoRoot+"-other") // reads the predecessor's slot too
+	if _, err := f.d.Prepare(ctx, other, h.ks); err != nil {
+		t.Fatal(err)
+	}
+	pre := sameRoot(other, other.RepoRoot)
+	f.moveClaim(0, "meanwhile") // read in by this query, projected into the predecessor by the other root
+	f.joiner("joined")
+	calls := 0
+	undo := oxigraph.SetBeforeSeedCopy(func(string) {
+		if calls++; calls != 1 {
+			return
+		}
+		if _, err := f.d.Prepare(ctx, pre, h.ks); err != nil {
+			t.Error(err)
+		}
+	})
+	full, _ := oxigraph.Builds()
+	seeds, partial := oxigraph.JoinSeeds(), oxigraph.PartialViews()
+	if _, err := f.d.Prepare(ctx, f.ac, h.ks); err != nil {
+		t.Fatal(err)
+	}
+	undo()
+	// The kept.Key check refuses the patch before anything is written; without it the patched view is not
+	// whole, and only the self-check (viewWhole) catches it.
+	if n := oxigraph.PartialViews() - partial; n != 0 {
+		t.Errorf("the self-check found %d partial views: the seed was patched over a kept file that is not its graphs' (fell back: %q)", n, oxigraph.LastFallback())
+	}
+	if calls != 1 || oxigraph.JoinSeeds() != seeds+1 {
+		t.Fatalf("the seed did not run as staged: %d hook calls, %d seeds", calls, oxigraph.JoinSeeds()-seeds)
+	}
+	if f2, _ := oxigraph.Builds(); f2 != full+1 {
+		t.Errorf("%d full builds, want the one the kept.Key check forces (fell back: %q)", f2-full, oxigraph.LastFallback())
+	}
+	h.step("and the next query", "patch")
 }
 
 // A key file renamed in the same change that brings new records: the patch that takes the records writes the

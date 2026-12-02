@@ -296,3 +296,17 @@ func SetApplyMarkHook(f func(reg string)) func() {
 
 // JoinSeeds is how many views were seeded from their root's predecessor so far (ADR-025 D3), for a test.
 func JoinSeeds() int64 { return joinSeeds.Load() }
+
+// SetAfterSeed runs f once a slot is seeded from its predecessor, before its patch (ADR-025 D3); it returns the undo.
+func SetAfterSeed(f func(slot string)) func() {
+	was := afterSeed
+	afterSeed = f
+	return func() { afterSeed = was }
+}
+
+// SetBeforeSeedCopy runs f between reading the predecessor's kept file and copying it; it returns the undo.
+func SetBeforeSeedCopy(f func(pred string)) func() {
+	was := beforeSeedCopy
+	beforeSeedCopy = f
+	return func() { beforeSeedCopy = was }
+}

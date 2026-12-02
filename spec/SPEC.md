@@ -2039,11 +2039,13 @@ build of its inputs. A view is built whole when there is no predecessor, when th
 view version differ, when a key or a registry was removed (a swap, adding one and removing another in one
 change, included), when a source was renamed or moved in the order, and when a registry lost records. The
 predecessor stays while it is copied and goes, when superseded, only after the query on the new view has
-noted that view as current. A changed name or tier that arrives with new records is written in the same
+noted that view as current. The copied mark and the patch's mark are written only under the store epoch the
+build read, and a view seeded from a predecessor that changed between its kept file and the copy is built whole. A changed name or tier that arrives with new records is written in the same
 update as the records, so that query's answer names the signers by the new names.
 
 > **Checked by:** `TestOxigraph_APatchedViewIsAFullBuild`, `TestOxigraph_APatchedViewNeedsEachNeighbourAndEachArrival`,
 > `TestOxigraph_AJoinOfOneRegistryIsAPatch`, `TestOxigraph_ARenameAndANewClaimInOneQueryGiveTheNewName`,
+> `TestOxigraph_ARebuildBetweenTheSeedAndThePatchBuildsAgain`, `TestOxigraph_APredecessorPatchedDuringTheSeedIsBuiltWhole`,
 > `TestOxigraph_ARegistryThatLostRecordsIsBuiltWholeNotPatched` (`-tags docker`), `TestJoin_OnlyAGrowthIsAPatch`.
 
 A build of a view SHOULD say so while it runs: `index status --json` lists this repository's builds

@@ -37,6 +37,12 @@ import (
 // joinSeeds counts the views seeded from a predecessor, for a test that a join took that path.
 var joinSeeds atomic.Int64
 
+// beforeSeedCopy runs between reading the predecessor's kept file and copying it, for a test.
+var beforeSeedCopy func(pred string)
+
+// afterSeed runs once a slot is seeded and before its patch, for a test (a rebuild landing in between).
+var afterSeed func(slot string)
+
 // trustsLine is the trusted key ids a view is built under, sorted, as its mark keeps them.
 func trustsLine(ids map[string]bool) string { return strings.Join(slices.Sorted(maps.Keys(ids)), " ") }
 
@@ -112,6 +118,8 @@ func joinDelta(m viewMark, in patchIn) (newKeys []string, ok bool) {
 			return nil, false
 		}
 	}
+	// Redundant for a view that names its inputs (the was/still comparison above refuses a registry that left),
+	// kept for one marked before ADR-025 D3, which names only its builtAt (kton-review N2 on #336).
 	for r := range m.builtAt {
 		if !regs[r] {
 			return nil, false // a registry left
@@ -159,9 +167,18 @@ func (d *Daemon) seedFromPredecessor(ctx context.Context, in patchIn) (bool, err
 	if _, ok := joinDelta(pm, in); !ok {
 		return false, nil
 	}
+	// The predecessor may be patched by another root between here and the copy below (this holds its readers'
+	// lock, not its build lock, which a root moving the other way could hold while waiting for in.slot's). The
+	// copy is one update, so it takes the predecessor's graphs and mark as one state, while kept is the file read
+	// here: a patch in between leaves the seeded mark's key other than kept.Key, and patchView's
+	// `kept.Key != mark.key` check then builds the view whole. That check is what makes this race safe; it
+	// must stay (kton-review N1 on #336, TestOxigraph_APredecessorPatchedDuringTheSeedIsBuiltWhole).
 	kept, ok := d.readKept(pred)
 	if !ok || kept.Key != pm.key {
 		return false, nil
+	}
+	if beforeSeedCopy != nil {
+		beforeSeedCopy(pred)
 	}
 	from, to := viewIRI(pred), viewIRI(in.slot)
 	graphsOf := func(prefix string) ([]string, error) {
@@ -204,7 +221,11 @@ func (d *Daemon) seedFromPredecessor(ctx context.Context, in patchIn) (bool, err
 	// The union mirrors the rest graph: its metadata triples are renamed there too.
 	fmt.Fprintf(&u, "DELETE { GRAPH <%[1]s> { ?s ?p ?o } } WHERE { GRAPH <%[2]s> { ?s ?p ?o FILTER(isIRI(?s) && STRSTARTS(STR(?s), \"%[3]s\")) } } ;\n", claimsIRI(in.slot), restIRI(pred), from)
 	fmt.Fprintf(&u, "INSERT { GRAPH <%[1]s> { ?t ?p ?o } GRAPH <%[2]s> { ?t ?p ?o } } WHERE { GRAPH <%[3]s> { ?s ?p ?o } %[4]s } ;\n", restIRI(in.slot), claimsIRI(in.slot), restIRI(pred), renamed)
-	fmt.Fprintf(&u, "INSERT { GRAPH <%[1]s> { ?t ?p ?o } } WHERE { GRAPH <%[2]s> { ?s ?p ?o } %[3]s }", markIRI(in.slot), markIRI(pred), renamed)
+	// The mark is copied only while the store is the one this build read (epoch.go): over a store emptied since,
+	// the seeded slot stays without a mark, is no predecessor's copy, and is built whole. The patch writes its
+	// own mark under the same epoch (in.built.epoch), so a rebuild between the seed and the patch's mark leaves
+	// no slot marked under a dead epoch either way.
+	fmt.Fprintf(&u, "INSERT { GRAPH <%[1]s> { ?t ?p ?o } } WHERE { %[4]sGRAPH <%[2]s> { ?s ?p ?o } %[3]s }", markIRI(in.slot), markIRI(pred), renamed, epochPattern(in.built.epoch))
 	if err := d.update(ctx, []byte(u.String())); err != nil {
 		return false, err
 	}
@@ -222,5 +243,16 @@ func (d *Daemon) seedFromPredecessor(ctx context.Context, in patchIn) (bool, err
 		return false, err
 	}
 	joinSeeds.Add(1)
+	if afterSeed != nil {
+		afterSeed(in.slot)
+	}
 	return true, nil
+}
+
+// epochPattern is the graph pattern that holds while the store's epoch is e, "" for no epoch (a test's view).
+func epochPattern(e string) string {
+	if e == "" {
+		return ""
+	}
+	return fmt.Sprintf("GRAPH <%s> { <%s> <%s> %q } ", indexGraph, indexGraph, epochPred, e)
 }
