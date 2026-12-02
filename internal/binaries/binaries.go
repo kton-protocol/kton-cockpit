@@ -604,19 +604,17 @@ func tierNote(tier string) string {
 // configuration wearing the appearance of a working one (SPEC §9.1).
 func TrustKeys(cfg *config.Config, tier string) ([]ed25519.PublicKey, error) {
 	var keys []ed25519.PublicKey
-	for path, t := range cfg.TierPubkeys() {
-		if tier != "" && t != tier {
+	for _, k := range cfg.TrustedKeys() {
+		if tier != "" && k.Tier != tier {
 			continue
 		}
-		raw, err := os.ReadFile(path)
-		if err != nil {
-			return nil, fmt.Errorf("trust tier %q names %s, which cannot be read: %w", t, path, err)
+		if k.ReadErr != nil {
+			return nil, fmt.Errorf("trust tier %q names %s, which cannot be read: %w", k.Tier, k.Path, k.ReadErr)
 		}
-		pub, err := core.ParsePublicKeyHex(strings.TrimSpace(string(raw)))
-		if err != nil {
-			return nil, fmt.Errorf("trust tier %q names %s, which is not a public key: %w", t, path, err)
+		if k.ParseErr != nil {
+			return nil, fmt.Errorf("trust tier %q names %s, which is not a public key: %w", k.Tier, k.Path, k.ParseErr)
 		}
-		keys = append(keys, pub)
+		keys = append(keys, append(ed25519.PublicKey(nil), k.Pub...)) // the cache's slice is shared
 	}
 	return keys, nil
 }

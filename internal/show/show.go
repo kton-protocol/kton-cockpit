@@ -176,23 +176,20 @@ func (s *Server) serveNames(w http.ResponseWriter, req *http.Request) {
 	writeJSON(w, names)
 }
 
-// ring reads every configured trust-tier pubkey and keys it by keyid. The keyid comes from
-// `plankton keyid`, not from a hash computed here: deriving an identifier the substrate also
-// derives is exactly the reimplementation this cockpit does not do.
+// ring reads every configured trust-tier pubkey and keys it by keyid. The keyid is the kernel's
+// (core.KeyIDHex, through config.TrustedKeys), not a hash computed here: deriving an identifier the
+// substrate also derives is exactly the reimplementation this cockpit does not do.
 func (s *Server) ring(ctx context.Context) (keys, names map[string]string, err error) {
-	r := binaries.New(s.cfg)
 	keys, names = map[string]string{}, map[string]string{}
-	for path, tier := range s.cfg.TierPubkeys() {
-		b, rerr := os.ReadFile(path)
-		if rerr != nil {
-			return nil, nil, fmt.Errorf("reading trusted pubkey %s: %w", path, rerr)
+	for _, k := range s.cfg.TrustedKeys() {
+		if k.ReadErr != nil {
+			return nil, nil, fmt.Errorf("reading trusted pubkey %s: %w", k.Path, k.ReadErr)
 		}
-		kid, kerr := r.KeyID(ctx, path)
-		if kerr != nil {
-			return nil, nil, kerr
+		if k.ParseErr != nil {
+			return nil, nil, fmt.Errorf("%s is not a public key: %w", k.Path, k.ParseErr)
 		}
-		keys[kid] = strings.TrimSpace(string(b))
-		names[kid] = fmt.Sprintf("%s (%s)", strings.TrimSuffix(filepath.Base(path), ".pub"), tier)
+		keys[k.KeyID] = k.Hex
+		names[k.KeyID] = fmt.Sprintf("%s (%s)", strings.TrimSuffix(filepath.Base(k.Path), ".pub"), k.Tier)
 	}
 	return keys, names, nil
 }

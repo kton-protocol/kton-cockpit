@@ -129,7 +129,7 @@ func uiListing(cfg *config.Config) (UIListing, error) {
 		if p.Allowed {
 			p.Collisions = collisions[e.Package.ID]
 		}
-		for _, why := range e.Package.Verify() {
+		for _, why := range packages.Verify(e.Package) {
 			p.Refused = append(p.Refused, UIRefusal{Code: "package.check", Reason: why})
 		}
 		if p.Allowed && len(p.Refused) == 0 && !isUsable[e.Dir] {

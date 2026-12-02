@@ -21,7 +21,6 @@ import (
 	"fmt"
 	"os"
 	"sort"
-	"strings"
 
 	"github.com/kton-protocol/kton-cockpit/internal/binaries"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
@@ -127,17 +126,15 @@ type tierKey struct{ tier, path string }
 func tierKeys(cfg *config.Config) ([]ed25519.PublicKey, map[string]tierKey, error) {
 	var keys []ed25519.PublicKey
 	byKeyID := map[string]tierKey{}
-	for path, tier := range cfg.TierPubkeys() {
-		raw, err := os.ReadFile(path)
-		if err != nil {
-			return nil, nil, fmt.Errorf("trust tier %q names %s, which cannot be read: %w", tier, path, err)
+	for _, k := range cfg.TrustedKeys() {
+		if k.ReadErr != nil {
+			return nil, nil, fmt.Errorf("trust tier %q names %s, which cannot be read: %w", k.Tier, k.Path, k.ReadErr)
 		}
-		pub, err := core.ParsePublicKeyHex(strings.TrimSpace(string(raw)))
-		if err != nil {
-			return nil, nil, fmt.Errorf("trust tier %q names %s, which is not a public key: %w", tier, path, err)
+		if k.ParseErr != nil {
+			return nil, nil, fmt.Errorf("trust tier %q names %s, which is not a public key: %w", k.Tier, k.Path, k.ParseErr)
 		}
-		keys = append(keys, pub)
-		byKeyID[core.KeyIDHex(pub)] = tierKey{tier: tier, path: path}
+		keys = append(keys, k.Pub)
+		byKeyID[k.KeyID] = tierKey{tier: k.Tier, path: k.Path}
 	}
 	return keys, byKeyID, nil
 }
