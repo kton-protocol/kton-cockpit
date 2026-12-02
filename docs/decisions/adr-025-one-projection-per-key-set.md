@@ -25,7 +25,7 @@ names/tiers out of the fingerprint; one projection per key set, scope graphs key
 template fingerprint, registries keyed by content not path; changes ADR-013 and ADR-022) and a design for 4
 (patch instead of full build when a key or registry is new to a slot)". The numbers are kton-coordination's
 scale test (`kton-coordination/PLAN-lanes-on-kton.md`, "Scale test", findings 11–15, and "General cockpit
-optimisations" 4–7). Amends ADR-013 §1, §2 and §3, ADR-022 D1 and D1.4, and ADR-018 §1 and §3 (section 5
+optimisations" 4–7). Amends ADR-013 section 1, section 2 and section 3, ADR-022 D1 and D1.4, and ADR-018 section 1 and section 3 (section 5
 below quotes each sentence that changes). Optimisation 7 (evict superseded slots promptly) is being built
 separately (`cockpit/evict-superseded-slots`). This ADR depends on it but does not specify it.
 
@@ -111,13 +111,13 @@ ADR-022 D1.2, the graph of scope S in a reader's view is a function of:
 
 1. **the claims of S that resolve** in the reader's registries. In ADR-022's chain graph, a resolved claim's
    prev is resolved too (its chain reaches the seed), so this set is closed under `prev` and equals the
-   ancestors of **S's heads in that reader**. Positions follow from it (prev's position + 1, ADR-013 §4), and
+   ancestors of **S's heads in that reader**. Positions follow from it (prev's position + 1, ADR-013 section 4), and
    so does the count;
 2. **which trusted keys verify each of those claims** in the reader's registries: `nk:signer`, and
    `nk:replacedBy` within S, which A5 makes depend on signer sets;
 3. **the templates, aliases and row templates** (the fingerprint without `Signers`) and `viewVersion`;
 4. **replacements from other scopes.** `nk:replacedBy` lives in the replaced claim's graph even when the
-   replacing claim is in another scope (ADR-018 §1). In qm data this never happens (ADR-018), and lanes
+   replacing claim is in another scope (ADR-018 section 1). In qm data this never happens (ADR-018), and lanes
    use `answers`, not `replaces`.
 
 The graph does **not** depend on the registry paths, on keys that verify nothing in S, on signer names or
@@ -141,7 +141,7 @@ data), only for the keys that verify at least one claim node in the reader's vie
 (D2.4). Names and tiers no longer reach anything that is shared.
 
 **How a query sees it.** The label graph is listed as one more default graph of the claims dataset, beside
-the records graph and the union (`datasetForm`, `store.go:745-762`). ADR-018 §4a already does this for the
+the records graph and the union (`datasetForm`, `store.go:745-762`). ADR-018 section 4a already does this for the
 repository's loaded-graph descriptions. A query that joins `nk:signer ?a . ?a rdfs:label ?n` sees the same
 triples in the same default graph, so its rows do not change.
 
@@ -218,7 +218,7 @@ I(S, reader) = sha256( viewVersion, templateFingerprint,           # D1: without
 
 | graph | name | identity | in a query |
 |---|---|---|---|
-| scope graph (claim nodes, as ADR-018 §1) | `urn:kton:sg:<n>` | `I(S, reader)` | named graph |
+| scope graph (claim nodes, as ADR-018 section 1) | `urn:kton:sg:<n>` | `I(S, reader)` | named graph |
 | its side graph: what S's claims assert about other subjects (`viewVersion` 10's "other") | `urn:kton:sg:<n>:side` | same | only through the union |
 | unscoped claims | `urn:kton:sg:<n>` | `I(unscoped, reader)` without heads | named graph |
 | **union of the claims** | `urn:kton:view:<slot>:claims` | per reader | default graph |
@@ -229,7 +229,7 @@ I(S, reader) = sha256( viewVersion, templateFingerprint,           # D1: without
 
 A shared graph's name is opaque (`<n>` is a counter or a random id). The identity is in a bookkeeping graph,
 `urn:kton:shared`: `<urn:kton:sg:n> urn:kton:identity "<I>" ; urn:kton:builtBy "<cockpit version>"`.
-Names are opaque because a graph may be patched in place (D2.5). ADR-018 §3 already says a query never
+Names are opaque because a graph may be patched in place (D2.5). ADR-018 section 3 already says a query never
 derives a graph's IRI, it finds it by the metadata, so the name change does not reach any query.
 `ScopeGraph(slot, seed)` (`viewstate.go`, used by `cockpit/events.go:359`) reads the reader's mark instead
 of concatenating.
@@ -407,7 +407,7 @@ neighbour rows. A revert check per row is required: drop the row and the propert
 
 ## 5 Amendments to earlier ADRs (the sentences that change)
 
-**ADR-013 §1** — "A query projection is derived from it, per configuration. A configuration is the registries of
+**ADR-013 section 1** — "A query projection is derived from it, per configuration. A configuration is the registries of
 a union plus a set of trusted keys (the "view" of PR #48). Only what that key set may see goes in. A
 configuration that trusts other keys reads another view."
 → *A query projection is derived from it per scope, under the trusted keys that verify something in that
@@ -415,7 +415,7 @@ scope, and assembled per configuration. Only what the configuration's key set ma
 configuration that trusts other keys lists other graphs, and a scope two configurations see alike is projected
 once.*
 
-**ADR-013 §2** — "A query against the query projection names **one view**: its graphs (`urn:kton:view:<id>` with the
+**ADR-013 section 2** — "A query against the query projection names **one view**: its graphs (`urn:kton:view:<id>` with the
 records, `…:claims` with the claim nodes), always as the default graph, and no named graphs."
 → *… names one reader's assembly: its records graph, its union of the claims and its reader graph (labels and
 graph metadata) as the default graph, and the scope graphs it lists as named graphs (ADR-018).*
@@ -423,7 +423,7 @@ graph metadata) as the default graph, and the scope graphs it lists as named gra
 → *A shared graph is written by whichever reader derives its identity, and only while no other reader lists it
 (ADR-025 D2.5). A reader's own graphs carry its slot.*
 
-**ADR-013 §3, "Signers have names"** — the triples `<…agent/<keyid>> rdfs:label "<name>"; nk:tier "<tier>"` are
+**ADR-013 section 3, "Signers have names"** — the triples `<…agent/<keyid>> rdfs:label "<name>"; nk:tier "<tier>"` are
 unchanged. Where they live changes: the reader graph, not the claim projection.
 **ADR-013 "As built"** — "The view is built when its dataset key changes (positions, trusted keys, or the
 configuration's signer names and templates)" → *… (positions, trusted keys, or templates). A change of signer
@@ -441,9 +441,9 @@ the slot or key already); …" → *A full build remains where there is no prede
 fingerprint or `viewVersion` changed, where a key or registry was removed, and where a registry lost records.
 A key or registry that joins is a delta (ADR-025 D3).*
 
-**ADR-018 §1** — "**one graph per scope:** `urn:kton:view:<slot>:scope:<hex>`" → *one graph per scope and
-identity, `urn:kton:sg:<n>`, shared by the readers whose identity for it is equal.* **§3** — "A graph's IRI
-carries the view's slot, so a query does not derive it" → *A graph's IRI is opaque …*. The rest of §3
+**ADR-018 section 1** — "**one graph per scope:** `urn:kton:view:<slot>:scope:<hex>`" → *one graph per scope and
+identity, `urn:kton:sg:<n>`, shared by the readers whose identity for it is equal.* **section 3** — "A graph's IRI
+carries the view's slot, so a query does not derive it" → *A graph's IRI is opaque …*. The rest of section 3
 (found by its metadata) is exactly what makes this change invisible to queries.
 
 **SPEC §12.4** — the eviction paragraph ("drops a view (the graphs of one set of registries, trusted keys and
