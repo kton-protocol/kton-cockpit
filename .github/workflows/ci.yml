@@ -255,7 +255,7 @@ jobs:
     name: the VS Code extension, end to end
     # extension/test/e2e/run.sh in a real editor against the cockpit built from this checkout, so a change
     # to the core cannot break the window unnoticed (MH 01.12.). It runs on every change to Go code or
-    # extension/, not only on extension changes. The run gives its containers the docker socket, which is
+    # extension/, not only on extension changes; recorder/ is excluded, since the binary it builds holds none of it. The run gives its containers the docker socket, which is
     # root on the host, so it runs only here, on GitHub's hosted runner: a throwaway VM per job. Never on a
     # shared machine and never on a self-hosted runner (the repository is public). The job reads nothing
     # secret and its token can only read.
@@ -276,8 +276,10 @@ jobs:
         run: |
           case "$EVENT" in schedule|workflow_dispatch) echo "run=true" >> "$GITHUB_OUTPUT"; exit 0;; esac
           if [ -z "$BASE" ] || ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then echo "run=true" >> "$GITHUB_OUTPUT"; exit 0; fi
-          if git diff --quiet "$BASE" HEAD -- '*.go' go.mod go.sum extension/ .github/workflows/ci.yml; then
-            echo "no Go code, extension/ or this workflow changed since $BASE"; echo "run=false" >> "$GITHUB_OUTPUT"
+          # recorder/ is its own module and not in the cockpit binary this job builds (go list -deps
+          # ./cmd/cockpit names none of it), so a change only there cannot reach the window.
+          if git diff --quiet "$BASE" HEAD -- '*.go' go.mod go.sum extension/ .github/workflows/ci.yml ':!recorder/'; then
+            echo "no Go code outside recorder/, extension/ or this workflow changed since $BASE"; echo "run=false" >> "$GITHUB_OUTPUT"
           else
             echo "run=true" >> "$GITHUB_OUTPUT"
           fi
