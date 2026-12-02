@@ -115,6 +115,7 @@ func (d *Daemon) noteRead(ctx context.Context, slot, root string, inputs []binar
 // registry now, and which repositories' queries read it. It only reads.
 func (d *Daemon) RegistryList(ctx context.Context) ([]Registry, error) {
 	by := map[string]*Registry{}
+	stats := map[string]string{} // the Stat stored per registry, not listed
 	get := func(id string) *Registry {
 		if !strings.HasPrefix(id, kNS+"reg:") {
 			return nil
@@ -126,7 +127,7 @@ func (d *Daemon) RegistryList(ctx context.Context) ([]Registry, error) {
 		}
 		return r
 	}
-	q := fmt.Sprintf(`SELECT ?r ?p ?o WHERE { GRAPH <%[1]s> { ?r ?p ?o FILTER(?p IN (<%[2]sposition>, <%[2]scursor>, <%[2]skey>, <%[2]sdir>)) } }`, indexGraph, kNS)
+	q := fmt.Sprintf(`SELECT ?r ?p ?o WHERE { GRAPH <%[1]s> { ?r ?p ?o FILTER(?p IN (<%[2]sposition>, <%[2]scursor>, <%[2]skey>, <%[2]sdir>, <%[2]sstat>)) } }`, indexGraph, kNS)
 	rows, err := d.selectCSV(ctx, url.Values{"query": {q}})
 	if err != nil {
 		return nil, err
@@ -143,6 +144,8 @@ func (d *Daemon) RegistryList(ctx context.Context) ([]Registry, error) {
 			r.Cursor, _ = strconv.Atoi(row["o"])
 		case kNS + "dir":
 			r.Dir = row["o"]
+		case kNS + "stat":
+			stats[r.ID] = row["o"]
 		case kNS + "key":
 			if b, err := hex.DecodeString(row["o"]); err == nil && len(b) == ed25519.PublicKeySize {
 				r.Keys = append(r.Keys, core.KeyIDHex(ed25519.PublicKey(b)))
@@ -174,10 +177,15 @@ func (d *Daemon) RegistryList(ctx context.Context) ([]Registry, error) {
 		sort.Slice(r.ReadBy, func(i, j int) bool { return r.ReadBy[i].Root < r.ReadBy[j].Root })
 		if r.Dir != "" {
 			stale := true
-			// Moved as a query decides it (store.go, unmoved): by the Stat alone, nothing parsed.
-			var stored core.Position
-			if st, err := binaries.ReadStat(r.Dir); err == nil && json.Unmarshal(r.Position, &stored) == nil {
-				stale = st != binaries.StatOf(stored)
+			// Moved as a query decides it (store.go, unmoved): by the Stat stored beside the position, nothing
+			// parsed; a registry read before the index kept Stats is compared by its full position, as before.
+			if stat := stats[r.ID]; stat != "" {
+				if st, err := binaries.ReadStat(r.Dir); err == nil && !st.Racy {
+					stale = st.String() != stat
+				}
+			} else if pos, err := core.ReadPosition(r.Dir); err == nil {
+				b, _ := json.Marshal(pos)
+				stale = string(b) != string(r.Position)
 			}
 			r.Stale = &stale
 		}

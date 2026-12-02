@@ -367,7 +367,7 @@ func heldPlanktonSource(dir string) (*pregistry.Registry, error) {
 	heldSources.Lock()
 	h, ok := heldSources.m[dir]
 	heldSources.Unlock()
-	if ok && h.pos == pos {
+	if ok && h.pos == pos && !pos.Racy {
 		return h.reg, nil
 	}
 	reg, err := OpenPlanktonSource(dir)

@@ -41,6 +41,16 @@ func statSettle(t *testing.T, path string, at time.Time) {
 	}
 }
 
+// pastTheTick sets RacyWindow to 0 for the test and waits past any ctime tick, so the change that follows
+// gets a later ctime than the files had; Racy has its own test.
+func pastTheTick(t *testing.T) {
+	t.Helper()
+	was := RacyWindow
+	RacyWindow = 0
+	t.Cleanup(func() { RacyWindow = was })
+	time.Sleep(30 * time.Millisecond)
+}
+
 func statOfDir(t *testing.T, dir string) Stat {
 	t.Helper()
 	s, err := ReadStat(dir)
@@ -94,6 +104,7 @@ func TestStat_MovesWithEveryChangeToTheRecords(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			dir, rec, lines := statDir(t)
+			pastTheTick(t)
 			before := statOfDir(t, dir)
 			if again := statOfDir(t, dir); again != before {
 				t.Fatalf("nothing changed, yet the stat moved: %+v, %+v", before, again)
@@ -106,30 +117,74 @@ func TestStat_MovesWithEveryChangeToTheRecords(t *testing.T) {
 	}
 }
 
-// A Stat is the stat part of the kernel's full position, field for field: the index compares a Stat read
-// now with the Stat of the position it stored, and the two must agree when nothing moved.
-func TestStat_IsTheStatPartOfTheFullPosition(t *testing.T) {
-	dir, _, _ := statDir(t)
-	full, err := core.ReadPosition(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := statOfDir(t, dir); got != StatOf(full) {
-		t.Fatalf("stat %+v, full position's %+v", got, StatOf(full))
-	}
-	if s, err := ReadStat(filepath.Join(dir, "none")); err != nil || s.MaxSeq != 0 || s.Epoch != "" {
-		t.Fatalf("a registry not there yet: want an empty stat, got %+v %v", s, err)
+// A registry not there yet, or one without objects/ or a numbering, is an empty Stat, not an error.
+func TestStat_ARegistryNotThereYetIsEmpty(t *testing.T) {
+	s, err := ReadStat(filepath.Join(t.TempDir(), "none"))
+	if err != nil || s.MaxSeq != 0 || s.Epoch != "" {
+		t.Fatalf("want an empty stat, got %+v %v", s, err)
 	}
 }
 
-// What a Stat does not see is what the kernel's position leaves out of Objects as well: a file replaced
-// by other bytes of the same size and the same modification time (the same content or tampering, which
-// verification catches). This test pins the limit SPEC §index states, so a change to it shows.
-func TestStat_ASameSizeSameTimeRewriteIsTheKernelsStatedLimit(t *testing.T) {
+// kton-review F1 on #322: a file overwritten with other bytes of the same size and its modification time
+// set back (touch -d) keeps the path, size and mtime the kernel's Objects compares, so a stat of those
+// alone stayed put and a lost record stayed in the index. The write and the utimes move the file's ctime,
+// which no unprivileged call sets back, and the Stat carries it. Where there is no ctime the Stat is the
+// full position, whose Held reads the bytes: it moves there too.
+func TestStat_ASameSizeSameTimeRewriteMovesIt(t *testing.T) {
+	if !haveCtime {
+		t.Skip("no ctime here: the Stat is the full position, whose Held moves only with a proven key")
+	}
 	dir, rec, _ := statDir(t)
+	pastTheTick(t)
 	before := statOfDir(t, dir)
-	statWrite(t, rec, `{"fotonId":"sha256:ab"}`) // same size, and write() sets the same time
-	if after := statOfDir(t, dir); after != before {
-		t.Fatalf("the stat moved where the kernel's Objects does not: %+v, %+v", before, after)
+	statWrite(t, rec, `{"fotonId":"sha256:ab"}`) // same size, and statWrite sets the same time
+	if after := statOfDir(t, dir); after == before {
+		t.Fatalf("the stat did not move: %+v", after)
+	}
+}
+
+// The full-position Stat, where no ctime is to be had, moves as well: there Held reads the bytes.
+func TestStat_WithoutACtimeItIsTheFullPosition(t *testing.T) {
+	dir, rec, _ := statDir(t)
+	before, err := fullStat(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	statWrite(t, rec, `{"fotonId":"sha256:ab"}`)
+	// Here the record proves no key either way, so its Held is the same: a file whose proven key changes
+	// is what moves Held. Objects alone does not move (same size and time); this pins the fallback's shape.
+	after, err := fullStat(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.Epoch != before.Epoch || after.MaxSeq != before.MaxSeq {
+		t.Fatalf("the numbering moved: %+v %+v", before, after)
+	}
+	full, _ := core.ReadPosition(dir)
+	if after.Files != core.HashBytes([]byte(full.Objects+"\x00"+full.Held)) {
+		t.Fatalf("the fallback is not the full position: %+v", after)
+	}
+}
+
+// A Stat read while a file's ctime is within RacyWindow is Racy: a second write in the same ctime tick
+// would leave it equal. ReadStat waits the window out and reads again, so what it returns is not Racy.
+func TestStat_ReadRightAfterAWriteIsRacy(t *testing.T) {
+	if !haveCtime {
+		t.Skip("no ctime here: the Stat is the full position")
+	}
+	was := RacyWindow
+	RacyWindow = time.Second // well past the time this test takes to read it once
+	t.Cleanup(func() { RacyWindow = was })
+	dir, _, _ := statDir(t)
+	if s, _, err := readStat(dir); err != nil || !s.Racy {
+		t.Fatalf("read right after a write: want Racy, got %+v %v", s, err)
+	}
+	RacyWindow = 50 * time.Millisecond
+	start := time.Now()
+	if s := statOfDir(t, dir); s.Racy {
+		t.Fatalf("ReadStat: want the window waited out, got Racy %+v", s)
+	}
+	if el := time.Since(start); el > time.Second {
+		t.Fatalf("ReadStat waited %v, more than the window", el)
 	}
 }

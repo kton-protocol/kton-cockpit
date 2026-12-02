@@ -202,8 +202,8 @@ func (d *Daemon) RegStates(ctx context.Context, regs []string) (batched, single 
 	batched, single = map[string]string{}, map[string]string{}
 	for _, reg := range regs {
 		batched[reg] = fmt.Sprintf("%+v", all[reg])
-		q := fmt.Sprintf(`SELECT ?p ?o WHERE { GRAPH <%s> { <%s> ?p ?o FILTER(?p IN (<%sposition>, <%scursor>, <%skey>, <%sarrivals>, <%sheld>)) } }`,
-			indexGraph, reg, kNS, kNS, kNS, kNS, kNS)
+		q := fmt.Sprintf(`SELECT ?p ?o WHERE { GRAPH <%s> { <%s> ?p ?o FILTER(?p IN (<%sposition>, <%scursor>, <%skey>, <%sarrivals>, <%sheld>, <%sstat>)) } }`,
+			indexGraph, reg, kNS, kNS, kNS, kNS, kNS, kNS)
 		rows, err := d.selectCSV(ctx, url.Values{"query": {q}})
 		if err != nil {
 			return nil, nil, err
@@ -219,6 +219,8 @@ func (d *Daemon) RegStates(ctx context.Context, regs []string) (batched, single 
 				s.keys[r["o"]] = true
 			case kNS + "held":
 				s.held = r["o"]
+			case kNS + "stat":
+				s.stat = r["o"]
 			case kNS + "arrivals":
 				s.arrivals, _ = strconv.Atoi(r["o"])
 				s.numbered = true
@@ -228,3 +230,6 @@ func (d *Daemon) RegStates(ctx context.Context, regs []string) (batched, single 
 	}
 	return batched, single, nil
 }
+
+// StatNotes is how many Stats were written for registries found current by their position, for a test.
+func StatNotes() int64 { return statNotes.Load() }

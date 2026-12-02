@@ -1907,13 +1907,17 @@ attributed under, or when the kernel's `Held` digest of the record keys the regi
 index's own (what it stored at the last read, plus the keys that read brought): a registry that lost a record
 behind the kernel's back (a checkout or merge) is read again from 0, even when its numbering grew meanwhile
 (`Held` detects loss, not a forger who cancels it; `TestOxigraph_ARecordRemovedWhileTheNumberingGrowsIsForgotten`, `-tags docker`); a read only adds until it is done, so a concurrent answer never lacks a record the registry
-held. Whether a position is equal is decided by its stat part alone: the numbering and the path, size and
-modification time of every object file (`ReadPositionWith` counting no keys), so a registry that did not
-move costs a stat of its files and no record is parsed; the full position, `Held` included, is read through
-the kernel only for a registry whose stat part moved, and only that is stored. A file replaced by other bytes
-of the same size and modification time is not seen, as the kernel's position does not see it either
-(`TestStat_MovesWithEveryChangeToTheRecords`, `TestStat_IsTheStatPartOfTheFullPosition`,
-`TestStat_ASameSizeSameTimeRewriteIsTheKernelsStatedLimit`). What the index holds of the registries is asked
+held. Whether a registry moved is decided first by a stat of its files, which parses no record: its numbering
+and the path, size, modification time and status-change time (ctime) of every object file, stored beside
+the position when the index last found the registry current. A write to a file moves its ctime, which,
+unlike the modification time, cannot be set back, so a line overwritten with bytes of the same length and
+its modification time reset is still a move (kton-review F1 on #322,
+`TestOxigraph_ALineOverwrittenWithItsSizeAndTimeKeptIsStillALoss`, `-tags docker`). A stat read while a
+file's ctime is within 50 ms of it is read again once that has passed (a second write in the same ctime
+tick would leave it equal; one still that recent is neither trusted nor stored), and where the platform gives no ctime the stat is the full position. A registry whose
+stat moved, or that has none stored, is read as above: its full position, `Held` through its kernel, and
+only that position is stored as the position (`TestStat_MovesWithEveryChangeToTheRecords`,
+`TestStat_ASameSizeSameTimeRewriteMovesIt`, `TestStat_ReadRightAfterAWriteIsRacy`). What the index holds of the registries is asked
 in one request for all of them, and a query writes nothing for a registry that did not move
 (`TestOxigraph_OneStateRequestForAllRegistriesAndNoWritesForTheUnmoved`,
 `TestOxigraph_TheBatchedStateIsThePerRegistryState`, `-tags docker`). Attribution is kept per registry, as its own copy of a record carries it. A query's dataset is chosen
