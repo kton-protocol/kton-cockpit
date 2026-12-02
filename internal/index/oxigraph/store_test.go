@@ -16,17 +16,18 @@ import (
 	"testing"
 
 	"github.com/kton-protocol/kton-cockpit/cockpit/source"
+	"github.com/kton-protocol/kton-cockpit/cockpit/testrepo"
 	"github.com/kton-protocol/kton-cockpit/internal/binaries"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
 	"github.com/kton-protocol/kton-cockpit/internal/index"
 	"github.com/kton-protocol/kton-cockpit/internal/index/oxigraph"
-	"github.com/kton-protocol/kton-cockpit/internal/testrepo"
 )
 
 // The Oxigraph image the daemon runs, pinned by digest like every image the cockpit starts.
 const pinnedImage = "oci://ghcr.io/oxigraph/oxigraph@sha256:7532c1f9aa5f28c0dc6a4243198f7f6144017fab7429bf6c164a89fec9411767"
 
-// image is the pinned upstream Oxigraph, or the guarded qms-sparql when KTON_GUARDED_INDEX_IMAGE names it:
+// image is the pinned upstream Oxigraph, or a guarded image when KTON_GUARDED_INDEX_IMAGE names it:
+// set it in the oci:// form with a digest (oci://<registry>/<image>@sha256:…), or the fixtures refuse it as not pinned;
 // the whole suite then runs against the image that enforces the token.
 var image = func() string {
 	if g := os.Getenv("KTON_GUARDED_INDEX_IMAGE"); g != "" {

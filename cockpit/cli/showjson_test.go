@@ -12,7 +12,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/kton-protocol/kton-cockpit/internal/testrepo"
+	"github.com/kton-protocol/kton-cockpit/cockpit/testrepo"
 )
 
 // show --json prints the snapshot a viewer fetches (union, keys, names) as one JSON document on

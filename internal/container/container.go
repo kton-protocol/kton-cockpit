@@ -26,6 +26,9 @@ import (
 type Result struct {
 	Stdout string
 	Stderr string
+	// StdoutTruncated and StderrTruncated: the stream passed executor.OutputLimit and only its first
+	// bytes are kept.
+	StdoutTruncated, StderrTruncated bool
 	// Image is the reference actually handed to the runtime. Publishing pins this same value, which
 	// is the whole point: there is one string, so what ran and what is recorded cannot diverge.
 	Image string
@@ -99,7 +102,10 @@ func Run(ctx context.Context, cfg *config.Config, cmd string) (*Result, error) {
 			return nil, fmt.Errorf("executor %q reported a removed path outside the repository: %q", ex.Executor, p)
 		}
 	}
-	return &Result{Stdout: res.Stdout, Stderr: res.Stderr, Image: res.Image, Removed: res.Removed}, nil
+	// An executor of another module may not have capped; the answer is bounded here whatever it did.
+	res = res.Bounded()
+	return &Result{Stdout: res.Stdout, Stderr: res.Stderr, StdoutTruncated: res.StdoutTruncated,
+		StderrTruncated: res.StderrTruncated, Image: res.Image, Removed: res.Removed}, nil
 }
 
 // Version reports what the configured engine says about itself, for doctor.

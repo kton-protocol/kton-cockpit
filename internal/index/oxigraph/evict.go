@@ -14,7 +14,7 @@ package oxigraph
 //     evictAfter and no note has appeared meanwhile. A missing note never means "evict now".
 //
 // What goes: the registry's attribution graphs no other registry attests, the record graphs no other
-// registry holds, its own triples in urn:kton:index (holds, attests, position, cursor, keys, held,
+// registry holds, its own triples in urn:kton:index (holds, attests, position, stat, cursor, keys, held,
 // arrivals, generation, resolves, defers, dir, readFor notes), the arrival numbers it gave, and the
 // links (urn:kton:links) of claims no other registry resolves or defers. What never goes: urn:kton:observed:*,
 // the graphs `cockpit load` keeps (loaded.go), the views and their graphs, and anything another registry

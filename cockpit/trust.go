@@ -61,14 +61,15 @@ func TrustTiersOf(cfg *config.Config) []TrustTier {
 	out := []TrustTier{}
 	for _, t := range names {
 		tier := TrustTier{Name: t, Dir: config.Rel("keys/" + t), Keys: []TrustTierKey{}}
-		for _, p := range cfg.TierKeys(t) {
-			k := TrustTierKey{File: filepath.Base(p)}
-			if b, err := os.ReadFile(p); err != nil {
+		for _, tk := range cfg.TrustedKeysOf(t) {
+			k := TrustTierKey{File: filepath.Base(tk.Path)}
+			switch {
+			case tk.ReadErr != nil:
 				k.Problem = "unreadable"
-			} else if pub, err := core.ParsePublicKeyHex(strings.TrimSpace(string(b))); err != nil {
+			case tk.ParseErr != nil:
 				k.Problem = "not a public key"
-			} else {
-				k.KeyID = core.KeyIDHex(pub)
+			default:
+				k.KeyID = tk.KeyID
 			}
 			tier.Keys = append(tier.Keys, k)
 		}
@@ -159,14 +160,12 @@ func (c *Cockpit) TrustAdd(ctx context.Context, req TrustAddRequest) (*TrustAddR
 	// make which tier a record counts in depend on lookup order.
 	inTier := map[string]string{}
 	have := map[string]bool{} // the keys this tier's folder holds already
-	for _, t := range cfg.Raw.Trust.Tiers {
-		for _, p := range cfg.TierKeys(t) {
-			if b, err := os.ReadFile(p); err == nil {
-				if t == tier {
-					have[strings.TrimSpace(string(b))] = true
-				} else {
-					inTier[strings.TrimSpace(string(b))] = t
-				}
+	for _, k := range cfg.TrustedKeys() {
+		if k.ReadErr == nil {
+			if k.Tier == tier {
+				have[k.Hex] = true
+			} else {
+				inTier[k.Hex] = k.Tier
 			}
 		}
 	}

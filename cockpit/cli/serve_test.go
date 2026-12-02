@@ -17,10 +17,10 @@ import (
 	"testing"
 
 	"github.com/kton-protocol/kton-cockpit/cockpit/module"
+	"github.com/kton-protocol/kton-cockpit/cockpit/testrepo"
 	"github.com/kton-protocol/kton-cockpit/internal/anchor"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
 	"github.com/kton-protocol/kton-cockpit/internal/frontrpc"
-	"github.com/kton-protocol/kton-cockpit/internal/testrepo"
 	"kton.dev/kton/sigstore"
 	"kton.dev/plankton/core"
 )

@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/kton-protocol/kton-cockpit/cockpit/testrepo"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
-	"github.com/kton-protocol/kton-cockpit/internal/testrepo"
 )
 
 // When the index cannot be brought up to date, the indexMoved the events owe is sent at the next tick

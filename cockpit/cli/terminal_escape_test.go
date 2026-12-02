@@ -5,7 +5,7 @@ import (
 	"testing"
 	"unicode"
 
-	"github.com/kton-protocol/kton-cockpit/internal/testrepo"
+	"github.com/kton-protocol/kton-cockpit/cockpit/testrepo"
 )
 
 // kton-review round 11 G2: text that came from data (a claim's string field, a template or package

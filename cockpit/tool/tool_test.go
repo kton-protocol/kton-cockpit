@@ -12,9 +12,9 @@ import (
 	"github.com/gitmick/ktonpkg/scope"
 
 	"github.com/kton-protocol/kton-cockpit/cockpit"
+	"github.com/kton-protocol/kton-cockpit/cockpit/testrepo"
 	"github.com/kton-protocol/kton-cockpit/cockpit/tool"
 	"github.com/kton-protocol/kton-cockpit/cockpit/workflowmod"
-	"github.com/kton-protocol/kton-cockpit/internal/testrepo"
 )
 
 // With the tool module linked, `cockpit install` hands a tool package to it: plain install refuses

@@ -16,9 +16,9 @@ import (
 	"github.com/gitmick/ktonpkg/scope"
 	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/kton-protocol/kton-cockpit/cockpit"
+	"github.com/kton-protocol/kton-cockpit/cockpit/mcpsurface"
 	"github.com/kton-protocol/kton-cockpit/cockpit/module"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
-	"github.com/kton-protocol/kton-cockpit/internal/mcpsurface"
 	"github.com/kton-protocol/kton-cockpit/internal/packages"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )

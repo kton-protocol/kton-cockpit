@@ -15,6 +15,7 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/kton-protocol/kton-cockpit/internal/binaries"
 	"github.com/kton-protocol/kton-cockpit/internal/index/oxigraph"
@@ -248,5 +249,71 @@ func TestOxigraph_JunkLinesCancellingARemovedRecordsKeyDoNotHideTheLoss(t *testi
 	}
 	if k1 := oxigraph.KernelPositionReads(); k1 != k0 {
 		t.Errorf("a warm read took %d per-kernel position reads, want 0", k1-k0)
+	}
+}
+
+// kton-review F1 on #322 (their reproduction, adapted): a claim's line overwritten in place with bytes of
+// the same length and its modification time set back (touch -d, no privilege needed) leaves the path,
+// size and modification time of every object file as they were, which is all the kernel's Objects
+// compares. The index's stat still moves (the overwrite and the utimes both move the file's ctime), so
+// the registry is read, the kernel's Held finds the loss, and the view no longer holds the claim.
+func TestOxigraph_ALineOverwrittenWithItsSizeAndTimeKeptIsStillALoss(t *testing.T) {
+	ctx := context.Background()
+	s := newSHWorld(t)
+	seed := s.w.seed("s", "", 0)
+	c1 := s.claim("c1", seed, seed, 0, "status")
+	c2 := s.claim("c2", seed, c1, 0, "status")
+	s.deliver("B", seed, c1, c2)
+	// A short racy window, waited out before each ask, so the index keeps a Stat and compares by it: the
+	// ctime, not the window, has to find the overwrite.
+	was := binaries.RacyWindow
+	binaries.RacyWindow = 100 * time.Millisecond
+	t.Cleanup(func() { binaries.RacyWindow = was })
+	settle := func() { time.Sleep(200 * time.Millisecond) }
+	settle()
+	pv, err := s.d.Prepare(ctx, s.ac, keys(t, s.ac))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !s.inView(pv.Slot, c1) {
+		t.Fatal("setup: c1 is not in the view")
+	}
+	reads := oxigraph.KernelPositionReads()
+	if s.inView(pv.Slot, c1); oxigraph.KernelPositionReads() != reads {
+		t.Fatal("setup: nothing moved, yet a registry was read: the index does not compare by its Stat")
+	}
+
+	p := filepath.Join(nd(s.b), "objects", "scope", strings.TrimPrefix(seed.id, "sha256:")+".nekton.jsonl")
+	before, err := os.Stat(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(string(b), "\n")
+	hit := false
+	for i, l := range lines {
+		if strings.Contains(l, c1.id) {
+			lines[i], hit = strings.Repeat(" ", len(l)), true
+		}
+	}
+	if !hit {
+		t.Fatalf("no line of c1 in %s", p)
+	}
+	if err := os.WriteFile(p, []byte(strings.Join(lines, "\n")), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(p, before.ModTime(), before.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+	if after, _ := os.Stat(p); after.Size() != before.Size() || !after.ModTime().Equal(before.ModTime()) {
+		t.Fatalf("setup: size or modification time moved: %v %v -> %v %v", before.Size(), before.ModTime(), after.Size(), after.ModTime())
+	}
+	settle()
+
+	if s.inView(pv.Slot, c1) {
+		t.Error("the view still holds c1, whose line its registry no longer holds")
 	}
 }

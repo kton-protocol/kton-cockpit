@@ -20,9 +20,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kton-protocol/kton-cockpit/cockpit/testrepo"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
 	"github.com/kton-protocol/kton-cockpit/internal/material"
-	"github.com/kton-protocol/kton-cockpit/internal/testrepo"
 )
 
 // These cover the whole carried-evidence path against the real kernel: a certificate issued for the

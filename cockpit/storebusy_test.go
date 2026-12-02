@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kton-protocol/kton-cockpit/cockpit/testrepo"
 	"github.com/kton-protocol/kton-cockpit/internal/gitops"
-	"github.com/kton-protocol/kton-cockpit/internal/testrepo"
 )
 
 // A say whose claim is signed and stored before its commit meets git's lock is not refused: the

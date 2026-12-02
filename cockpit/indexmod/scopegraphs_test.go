@@ -13,8 +13,8 @@ import (
 	"github.com/kton-protocol/kton-cockpit/cockpit"
 
 	"github.com/kton-protocol/kton-cockpit/cockpit/source"
+	"github.com/kton-protocol/kton-cockpit/cockpit/testrepo"
 	"github.com/kton-protocol/kton-cockpit/internal/index/oxigraph"
-	"github.com/kton-protocol/kton-cockpit/internal/testrepo"
 )
 
 // Each scope's claims are also in a named graph of their own, described in the default graph; the

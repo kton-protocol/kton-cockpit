@@ -13,8 +13,8 @@ import (
 
 	"github.com/gitmick/ktonpkg"
 	"github.com/kton-protocol/kton-cockpit/cockpit"
+	"github.com/kton-protocol/kton-cockpit/cockpit/testrepo"
 	"github.com/kton-protocol/kton-cockpit/internal/binaries"
-	"github.com/kton-protocol/kton-cockpit/internal/testrepo"
 )
 
 // A two-step pipeline, run twice, recorded the way a session would record it: prep copies the

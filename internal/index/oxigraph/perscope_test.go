@@ -9,8 +9,8 @@ import (
 	"time"
 
 	"github.com/kton-protocol/kton-cockpit/cockpit"
+	"github.com/kton-protocol/kton-cockpit/cockpit/testrepo"
 	"github.com/kton-protocol/kton-cockpit/internal/index/oxigraph"
-	"github.com/kton-protocol/kton-cockpit/internal/testrepo"
 )
 
 // A view is replaced graph by graph: after one claim in one scope, the rebuild uploads that scope's graph

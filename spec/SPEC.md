@@ -497,6 +497,29 @@ says how many it left out (`excludedDeclared`).
 > `TestPublish_ADeclaredStepSaysSoInItsRecord`, `TestReproductions_ADeclaredStepIsNoReproduction`,
 > `TestContainer_ADeclaredStepIsNotRun`, `TestContainer_ADeclaredStepRecordsNoImageItDidNotRunIn` (`-tags docker`).
 
+A result that depended on state the record cannot pin (a host, a database, the network) says so with
+`conditions`, a list of `{kind, ref}` (`--condition KIND[=REF]`, repeatable, on `publish` and on both forms of
+`run`). The cockpit MUST write them as the foton's `protocol.conditions` exactly as `plankton author --statement
+v1 --condition` does (kton SPEC §6.2), and adds no rule of its own: it hands the kernel the conditions in canonical
+order, an empty list as none (the kernel refuses `[]`), and surfaces the kernel's refusal (a condition without a
+kind, a duplicate) as `kernel`. They are covered, so a conditional record is another foton with another action key
+than the same call without them, and kton counts it as no reproduction. The answer names them (`conditions`) as the
+recorded foton holds them. A ray
+takes none.
+
+> **Checked by:** `TestPublish_AConditionIsCoveredInTheFoton`, `TestPublish_AnEmptyConditionListIsNoCondition`,
+> `TestPublish_TheKernelRefusesADuplicateCondition`, `TestParseCondition_ReadsKindOrKindEqualsRef`,
+> `TestMCPWire_PublishTakesConditions`, `TestShellPublish_TakesRepeatedConditions`,
+> `TestRun_TakesConditionsAndRefusesOneWithoutAKind`, `TestRun_AStepRecordsItsConditions`,
+> `TestRun_ARunFolderRecordsItsConditions` (`-tags docker`).
+
+Where the cockpit runs the command (§10), each of its stdout and stderr is read to the end but only the first
+64 KiB (`executor.OutputLimit`) is kept, whatever the executor; the answer's `stdout` is that part and
+`stdoutTruncated` says it was cut. Stdout is not part of the record, so the record is unchanged.
+
+> **Checked by:** `TestCapture_ARealChildPrintingMoreThanTheLimitIsBounded`,
+> `TestExecutor_StdoutIsBoundedInTheAnswer`, `TestContainer_OutputPastTheLimitIsBounded` (`-tags docker`).
+
 ### 7.2 What is proven and what is attested
 
 The output hashes are computed by the substrate from the bytes on disk and MAY be relied upon.
@@ -1870,9 +1893,9 @@ A start of the daemon on a store whose write-ahead log exceeds 256 MiB first flu
 
 The daemon takes requests from the cockpits of its index directory only *when its image enforces the token*. The directory holds a token file
 (`token`, beside `daemon.json`): 32 random bytes as hex, mode 0600, created at the first start and reused
-after. The daemon is started with it mounted read-only and named in `QMS_SPARQL_TOKEN_FILE`, and every request
+after. The daemon is started with it mounted read-only at `/run/kton-index/token` and named in `KTON_INDEX_TOKEN_FILE`, and every request
 the client makes (query, update, store, ping) carries `Authorization: Bearer <token>`; an image that enforces
-it (qms-sparql) answers 401 to any other local account, and one that does not (upstream Oxigraph) ignores it.
+it (a guard in front of the engine) answers 401 to any other local account, and one that does not (upstream Oxigraph) ignores it.
 A token file that is a symbolic link, wider than 0600 or empty is not used: a start replaces it (the old
 daemon is removed first), and a daemon started with a token whose file is unusable is started again on its
 store. A daemon an older cockpit started (its `daemon.json` has no `token`) is used as it is, with no header,
@@ -1900,7 +1923,20 @@ attributed under, or when the kernel's `Held` digest of the record keys the regi
 index's own (what it stored at the last read, plus the keys that read brought): a registry that lost a record
 behind the kernel's back (a checkout or merge) is read again from 0, even when its numbering grew meanwhile
 (`Held` detects loss, not a forger who cancels it; `TestOxigraph_ARecordRemovedWhileTheNumberingGrowsIsForgotten`, `-tags docker`); a read only adds until it is done, so a concurrent answer never lacks a record the registry
-held. Attribution is kept per registry, as its own copy of a record carries it. A query's dataset is chosen
+held. Whether a registry moved is decided first by a stat of its files, which parses no record: its numbering
+and the path, size, modification time and status-change time (ctime) of every object file, stored beside
+the position when the index last found the registry current. A write to a file moves its ctime, which,
+unlike the modification time, cannot be set back, so a line overwritten with bytes of the same length and
+its modification time reset is still a move (kton-review F1 on #322,
+`TestOxigraph_ALineOverwrittenWithItsSizeAndTimeKeptIsStillALoss`, `-tags docker`). A stat read while a
+file's ctime is within 50 ms of it is read again once that has passed (a second write in the same ctime
+tick would leave it equal; one still that recent is neither trusted nor stored), and where the platform gives no ctime the stat is the full position. A registry whose
+stat moved, or that has none stored, is read as above: its full position, `Held` through its kernel, and
+only that position is stored as the position (`TestStat_MovesWithEveryChangeToTheRecords`,
+`TestStat_ASameSizeSameTimeRewriteMovesIt`, `TestStat_ReadRightAfterAWriteIsRacy`). What the index holds of the registries is asked
+in one request for all of them, and a query writes nothing for a registry that did not move
+(`TestOxigraph_OneStateRequestForAllRegistriesAndNoWritesForTheUnmoved`,
+`TestOxigraph_TheBatchedStateIsThePerRegistryState`, `-tags docker`). Attribution is kept per registry, as its own copy of a record carries it. A query's dataset is chosen
 per query: the default graph holds every plankton record of the union and its attribution to the keys the
 configuration trusts; the named graphs hold the claims such a
 key signed, and that attribution. So what one configuration trusts never reaches another's answer, and the

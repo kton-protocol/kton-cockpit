@@ -24,7 +24,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/kton-protocol/kton-cockpit/internal/mcpsurface"
+	"github.com/kton-protocol/kton-cockpit/cockpit/mcpsurface"
 	"github.com/kton-protocol/kton-cockpit/recorder/watch"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )

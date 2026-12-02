@@ -7,9 +7,9 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/kton-protocol/kton-cockpit/cockpit/testrepo"
+	"github.com/kton-protocol/kton-cockpit/cockpit/toolcall"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
-	"github.com/kton-protocol/kton-cockpit/internal/testrepo"
-	"github.com/kton-protocol/kton-cockpit/internal/toolcall"
 )
 
 // shimRepo is a repository with one shim configured; image is never run by these tests.

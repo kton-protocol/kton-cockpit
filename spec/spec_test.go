@@ -7,8 +7,8 @@
 package spec_test
 
 import (
+	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -114,13 +114,33 @@ func TestSpec_EveryNormativeSectionSaysHowItIsChecked(t *testing.T) {
 
 func declaredTests(t *testing.T, root string) map[string]bool {
 	t.Helper()
-	out, err := exec.Command("grep", "-rhoE", `^func Test[A-Za-z0-9_]+\(`, root).Output()
+	// Only Go test files, read in Go: a grep over the whole checkout failed (exit 2) when a docker test
+	// running beside it made or removed a file it could not read.
+	have := map[string]bool{}
+	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			if d != nil && d.IsDir() && p != root {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		if d.IsDir() && (d.Name() == ".git" || d.Name() == "node_modules") {
+			return fs.SkipDir
+		}
+		if d.IsDir() || !strings.HasSuffix(p, "_test.go") {
+			return nil
+		}
+		b, err := os.ReadFile(p)
+		if err != nil {
+			return nil
+		}
+		for _, m := range declRe.FindAllStringSubmatch(string(b), -1) {
+			have[m[1]] = true
+		}
+		return nil
+	})
 	if err != nil {
 		t.Fatalf("listing declared tests: %v", err)
-	}
-	have := map[string]bool{}
-	for _, m := range declRe.FindAllStringSubmatch(string(out), -1) {
-		have[m[1]] = true
 	}
 	if len(have) == 0 {
 		t.Fatal("no test declarations found at all, so this check would pass vacuously")

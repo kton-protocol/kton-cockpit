@@ -13,8 +13,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/kton-protocol/kton-cockpit/cockpit/testrepo"
 	"github.com/kton-protocol/kton-cockpit/internal/keyload"
-	"github.com/kton-protocol/kton-cockpit/internal/testrepo"
 	"kton.dev/plankton/core"
 	"kton.dev/plankton/keys"
 )

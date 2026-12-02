@@ -11,8 +11,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/kton-protocol/kton-cockpit/cockpit/testrepo"
 	"github.com/kton-protocol/kton-cockpit/internal/index/oxigraph"
-	"github.com/kton-protocol/kton-cockpit/internal/testrepo"
 )
 
 // The daemon is started with the index directory's token mounted and named, and the cockpit sends it:
@@ -38,17 +38,23 @@ func TestOxigraph_TheDaemonGetsTheTokenAndTheClientSendsIt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(out), "QMS_SPARQL_TOKEN_FILE=/run/qms-sparql/token") || !strings.Contains(string(out), ":/run/qms-sparql/token:ro") {
+	if !strings.Contains(string(out), "KTON_INDEX_TOKEN_FILE=/run/kton-index/token") || !strings.Contains(string(out), ":/run/kton-index/token:ro") {
 		t.Fatalf("token mount and variable: %s", out)
 	}
 	if strings.Contains(string(out), strings.TrimSpace(string(first))) {
 		t.Fatal("the token itself is in the container's configuration")
 	}
-	if l.Guarded == nil || *l.Guarded {
-		t.Fatalf("the pinned upstream image ignores the token, so the daemon is not guarded: %v", l.Guarded)
+	// The pinned upstream image ignores the token; the guarded image (the suite's image when
+	// KTON_GUARDED_INDEX_IMAGE is set) enforces it.
+	if want := guardedSuite(); l.Guarded == nil || *l.Guarded != want {
+		t.Fatalf("guarded: want %v for this image, got %v", want, l.Guarded)
 	}
-	if n := oxigraph.UnguardedNote(); n != "index unguarded (its image ignores the token)" {
-		t.Fatalf("doctor's note: %q", n)
+	want := "index unguarded (its image ignores the token)"
+	if guardedSuite() {
+		want = ""
+	}
+	if n := oxigraph.UnguardedNote(); n != want {
+		t.Fatalf("doctor's note: %q, want %q", n, want)
 	}
 	if n, err := d.Registries(ctx); err != nil || n != 0 {
 		t.Fatalf("a request with the header: %d %v", n, err)
@@ -91,12 +97,12 @@ func TestOxigraph_ADaemonWithoutATokenFromAnOlderCockpitIsAdopted(t *testing.T) 
 	}
 }
 
-// qms-sparql 0.5.11-2 refuses a request without the token. Not pushed yet: this runs when
-// KTON_GUARDED_INDEX_IMAGE names it (by digest), and says it did not otherwise.
+// A guarded image refuses a request without the token. This runs when KTON_GUARDED_INDEX_IMAGE
+// names one (by digest), and says it did not otherwise.
 func TestOxigraph_AGuardedImageAnswers401WithoutTheTokenAnd200With(t *testing.T) {
 	img := os.Getenv("KTON_GUARDED_INDEX_IMAGE")
 	if img == "" {
-		t.Skip("KTON_GUARDED_INDEX_IMAGE (qms-sparql 0.5.11-2 by digest) is not set: the guarded image is not pushed yet")
+		t.Skip("KTON_GUARDED_INDEX_IMAGE (a guarded index image, by digest) is not set")
 	}
 	ctx := context.Background()
 	dir := t.TempDir()

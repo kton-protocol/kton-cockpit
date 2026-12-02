@@ -14,9 +14,9 @@ import (
 
 	"kton.dev/plankton/core"
 
+	"github.com/kton-protocol/kton-cockpit/cockpit/show"
 	"github.com/kton-protocol/kton-cockpit/internal/binaries"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
-	"github.com/kton-protocol/kton-cockpit/internal/show"
 )
 
 // SayRequest is cockpit_say's argument shape — the "sagen" verb: bind a claim, from an allowed

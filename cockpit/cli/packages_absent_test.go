@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/kton-protocol/kton-cockpit/internal/testrepo"
+	"github.com/kton-protocol/kton-cockpit/cockpit/testrepo"
 )
 
 // withoutPackages builds the cockpit as cmd/cockpit is, but without the packages module (cockpit/workflowmod),

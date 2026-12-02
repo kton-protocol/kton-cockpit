@@ -14,7 +14,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/kton-protocol/kton-cockpit/internal/toolcall"
+	"github.com/kton-protocol/kton-cockpit/cockpit/toolcall"
 	"github.com/kton-protocol/kton-cockpit/recorder/internal/dirfiles"
 )
 

@@ -19,14 +19,14 @@ import (
 
 // TokenFile is the bearer token of an index directory's daemon, beside daemon.json: 32 random bytes
 // as hex, mode 0600. The daemon is started with it mounted read-only and, when its image enforces
-// it (qms-sparql guards serve with QMS_SPARQL_TOKEN_FILE), answers only requests that carry it; any
+// it (a guard that reads the file KTON_INDEX_TOKEN_FILE names), answers only requests that carry it; any
 // local account could otherwise write the store over the loopback port and falsify an answer. The
 // upstream Oxigraph image ignores it.
 const TokenFile = "token"
 
 const (
-	tokenMount = "/run/qms-sparql/token"
-	tokenEnv   = "QMS_SPARQL_TOKEN_FILE"
+	tokenMount = "/run/kton-index/token"
+	tokenEnv   = "KTON_INDEX_TOKEN_FILE"
 )
 
 // readToken reads dir's token file, refusing one that is a link or readable by anyone but its owner.

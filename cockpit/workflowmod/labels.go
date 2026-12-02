@@ -12,11 +12,11 @@ import (
 	"github.com/gitmick/ktonpkg/scope"
 	"kton.dev/plankton/core"
 
+	"github.com/kton-protocol/kton-cockpit/cockpit/show"
 	"github.com/kton-protocol/kton-cockpit/internal/binaries"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
 	"github.com/kton-protocol/kton-cockpit/internal/dirfiles"
 	"github.com/kton-protocol/kton-cockpit/internal/packages"
-	"github.com/kton-protocol/kton-cockpit/internal/show"
 )
 
 // packageLabels maps each key an admitted package's seal verifies under to the package, and names the
@@ -31,11 +31,9 @@ func packageLabels(cfg *config.Config) (labels map[string]show.PackageKey, colli
 		admitted[id] = true
 	}
 	ring := map[string]bool{}
-	for p := range cfg.TierPubkeys() {
-		if b, err := os.ReadFile(p); err == nil {
-			if pub, err := core.ParsePublicKeyHex(strings.TrimSpace(string(b))); err == nil {
-				ring[core.KeyIDHex(pub)] = true
-			}
+	for _, k := range cfg.TrustedKeys() {
+		if k.Pub != nil {
+			ring[k.KeyID] = true
 		}
 	}
 	entries, err := packages.ListEach(cfg.RepoRoot)
@@ -43,7 +41,7 @@ func packageLabels(cfg *config.Config) (labels map[string]show.PackageKey, colli
 		return nil, nil, err
 	}
 	for _, e := range entries {
-		if e.Err != nil || !admitted[e.Package.ID] || len(e.Package.Verify()) > 0 {
+		if e.Err != nil || !admitted[e.Package.ID] || len(packages.Verify(e.Package)) > 0 {
 			continue
 		}
 		dir := filepath.Join(cfg.RepoRoot, filepath.FromSlash(e.Dir))

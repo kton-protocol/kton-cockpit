@@ -12,6 +12,7 @@
 package executor
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -58,6 +59,10 @@ type Step struct {
 type Result struct {
 	Stdout string
 	Stderr string
+	// StdoutTruncated and StderrTruncated say the stream passed OutputLimit and Stdout or Stderr
+	// holds only its first OutputLimit bytes. An executor reads past the limit and discards, so the
+	// command never blocks on a full pipe.
+	StdoutTruncated, StderrTruncated bool
 	// Image is the reference the run actually used. The core pins this same value into the foton,
 	// so what ran and what is recorded cannot diverge.
 	Image string
@@ -66,6 +71,48 @@ type Result struct {
 	// it. Only what the command deleted belongs here, never what was not copied back.
 	Removed []string
 }
+
+// OutputLimit is how many bytes of each of stdout and stderr a run hands back. Generous for a status
+// line, far too small to be a way of moving a file's contents into the answer, or of filling the
+// memory of the process that runs the command.
+const OutputLimit = 64 << 10
+
+// Bounded returns the result with each stream cut to OutputLimit and flagged when it was. The core
+// applies it to every executor, so one that did not cap while reading still cannot widen the answer.
+func (r Result) Bounded() Result {
+	if len(r.Stdout) > OutputLimit {
+		r.Stdout, r.StdoutTruncated = r.Stdout[:OutputLimit], true
+	}
+	if len(r.Stderr) > OutputLimit {
+		r.Stderr, r.StderrTruncated = r.Stderr[:OutputLimit], true
+	}
+	return r
+}
+
+// Capture is an io.Writer that keeps the first OutputLimit bytes and discards the rest. It never
+// fails or short-writes: a command is not wrong for printing a lot, and a short write would make
+// io.Copy abort the stream, or the child block on a pipe nobody drains.
+type Capture struct {
+	buf       bytes.Buffer
+	truncated bool
+}
+
+func (c *Capture) Write(p []byte) (int, error) {
+	n := len(p)
+	room := OutputLimit - c.buf.Len()
+	if len(p) > room {
+		c.truncated = true
+		p = p[:room]
+	}
+	c.buf.Write(p)
+	return n, nil
+}
+
+// String is what was kept.
+func (c *Capture) String() string { return c.buf.String() }
+
+// Truncated reports that more than OutputLimit bytes were written.
+func (c *Capture) Truncated() bool { return c.truncated }
 
 // A Validator checks an executor's options block when the configuration is loaded, so a bad block
 // is refused before anything runs. Optional.

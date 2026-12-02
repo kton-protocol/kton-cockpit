@@ -6,7 +6,7 @@ import (
 	"testing"
 
 	"github.com/kton-protocol/kton-cockpit/cockpit"
-	"github.com/kton-protocol/kton-cockpit/internal/testrepo"
+	"github.com/kton-protocol/kton-cockpit/cockpit/testrepo"
 )
 
 func refusalOf(t *testing.T, err error) *cockpit.Refusal {

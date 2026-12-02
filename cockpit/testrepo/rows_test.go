@@ -3,8 +3,8 @@ package testrepo_test
 import (
 	"testing"
 
+	"github.com/kton-protocol/kton-cockpit/cockpit/testrepo"
 	"github.com/kton-protocol/kton-cockpit/internal/binaries"
-	"github.com/kton-protocol/kton-cockpit/internal/testrepo"
 )
 
 // A template that says "claims": "rows" is one of the row templates; one without it is not (ADR-018,

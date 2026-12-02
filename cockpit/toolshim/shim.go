@@ -1,5 +1,5 @@
 // Package toolshim is the dispatcher of the tool shims (ADR-014), an optional module: the core
-// (package cockpit) does not import it, nor internal/toolcall. A binary links it for `cockpit shim`.
+// (package cockpit) does not import it, nor cockpit/toolcall. A binary links it for `cockpit shim`.
 // It uses the core only through its exported API.
 package toolshim
 
@@ -26,10 +26,10 @@ import (
 
 	"github.com/kton-protocol/kton-cockpit/cockpit"
 	"github.com/kton-protocol/kton-cockpit/cockpit/executor"
+	"github.com/kton-protocol/kton-cockpit/cockpit/toolcall"
 	"github.com/kton-protocol/kton-cockpit/internal/binaries"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
 	"github.com/kton-protocol/kton-cockpit/internal/nofollow"
-	"github.com/kton-protocol/kton-cockpit/internal/toolcall"
 	"kton.dev/plankton/core"
 )
 

@@ -22,8 +22,8 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/kton-protocol/kton-cockpit/cockpit/toolcall"
 	"github.com/kton-protocol/kton-cockpit/internal/nofollow"
-	"github.com/kton-protocol/kton-cockpit/internal/toolcall"
 	"kton.dev/plankton/keys"
 )
 

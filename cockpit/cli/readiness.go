@@ -18,11 +18,11 @@ import (
 
 	"github.com/kton-protocol/kton-cockpit/cockpit/backend"
 	"github.com/kton-protocol/kton-cockpit/cockpit/module"
+	"github.com/kton-protocol/kton-cockpit/cockpit/show"
 	"github.com/kton-protocol/kton-cockpit/internal/binaries"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
 	"github.com/kton-protocol/kton-cockpit/internal/keyload"
 	"github.com/kton-protocol/kton-cockpit/internal/packages"
-	"github.com/kton-protocol/kton-cockpit/internal/show"
 	"github.com/kton-protocol/kton-cockpit/internal/termsafe"
 )
 
@@ -37,9 +37,9 @@ func readiness(ctx context.Context, cfg *config.Config) []nextStep {
 	// The signing keys, and whether the repository trusts their public halves. Compared by key,
 	// not by file name: a tier entry pointing at a copy is as good as one pointing at the original.
 	trusted := map[string]bool{}
-	for p := range cfg.TierPubkeys() {
-		if b, err := os.ReadFile(p); err == nil {
-			trusted[strings.TrimSpace(string(b))] = true
+	for _, k := range cfg.TrustedKeys() {
+		if k.ReadErr == nil {
+			trusted[k.Hex] = true
 		}
 	}
 	if cfg.Identity.SessionID == "" {

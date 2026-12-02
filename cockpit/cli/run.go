@@ -31,6 +31,7 @@ import (
 	"github.com/kton-protocol/kton-cockpit/cockpit"
 	"github.com/kton-protocol/kton-cockpit/internal/cliargs"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
+	"kton.dev/plankton/core"
 )
 
 // runsRel is where run folders live, relative to the repo root: runs.dir, by default work/ (ADR-016
@@ -59,8 +60,9 @@ var entrypoints = []struct {
 
 func runRun(ctx context.Context, args []string) error {
 	if len(args) == 0 {
-		return fmt.Errorf("usage:\n  cockpit run --dir DIR --in [NAME=]FILE... -- COMMAND...\n" +
-			"  cockpit run new <slug> --from <dir>\n  cockpit run <slug>\n  cockpit run list")
+		return fmt.Errorf("usage:\n  cockpit run --dir DIR --in [NAME=]FILE... [--condition KIND[=REF]]... -- COMMAND...\n" +
+			"  cockpit run new <slug> --from <dir>\n  cockpit run <slug> [--condition KIND[=REF]]...\n  cockpit run list\n" +
+			"  --condition: the result depended on state the record cannot pin (e.g. host=vm-1); repeatable")
 	}
 	if strings.HasPrefix(args[0], "--") {
 		return runStep(ctx, args)
@@ -71,8 +73,32 @@ func runRun(ctx context.Context, args []string) error {
 	case "list":
 		return runStatus(ctx, hasFlag(args[1:], "--json"))
 	default:
-		return runExecute(ctx, args[0])
+		conditions, err := conditionFlags(args[1:])
+		if err != nil {
+			return err
+		}
+		return runExecute(ctx, args[0], conditions)
 	}
+}
+
+// conditionFlags reads `--condition KIND[=REF]`, repeated, and nothing else.
+func conditionFlags(args []string) ([]core.Condition, error) {
+	var out []core.Condition
+	for i := 0; i < len(args); i++ {
+		if args[i] != "--condition" {
+			return nil, fmt.Errorf("unexpected %q — cockpit run <slug> takes only --condition KIND[=REF]", args[i])
+		}
+		if i+1 >= len(args) {
+			return nil, fmt.Errorf("--condition needs KIND or KIND=REF")
+		}
+		c, err := cockpit.ParseCondition(args[i+1])
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, c)
+		i++
+	}
+	return out, nil
 }
 
 func runNew(ctx context.Context, args []string) error {
@@ -196,7 +222,7 @@ func runNew(ctx context.Context, args []string) error {
 	return nil
 }
 
-func runExecute(ctx context.Context, slug string) error {
+func runExecute(ctx context.Context, slug string, conditions []core.Condition) error {
 	cfg, err := config.Load(ctx, ".")
 	if err != nil {
 		return err
@@ -246,9 +272,10 @@ func runExecute(ctx context.Context, slug string) error {
 	out, perr := cockpit.New(cockpit.Start{}).Publish(ctx, cockpit.PublishRequest{
 		// Run in the folder, as `run --dir` does: a script reads inputs/ and writes out/ relative
 		// to itself, so the same script works in a clone under another slug.
-		Cmd:       "cd " + rel + " && " + cmdOf(entry),
-		Inputs:    inputs,
-		OutputDir: rel + "/out",
+		Cmd:        "cd " + rel + " && " + cmdOf(entry),
+		Inputs:     inputs,
+		OutputDir:  rel + "/out",
+		Conditions: conditions,
 	})
 	exitIfRefused(perr)
 	if perr != nil {
@@ -257,6 +284,9 @@ func runExecute(ctx context.Context, slug string) error {
 
 	if out.Stdout != "" {
 		fmt.Println(indent(strings.TrimRight(out.Stdout, "\n"), "  | "))
+	}
+	if out.StdoutTruncated {
+		fmt.Println("stdout truncated at 64 KiB")
 	}
 	fmt.Printf("\nfoton   %s\n", graphicOnly(out.FotonID))
 	fmt.Printf("ran in  %s\n", graphicOnly(out.ExecutedIn))
@@ -386,6 +416,7 @@ func runStep(ctx context.Context, args []string) error {
 	var dir string
 	var ins []string
 	var cmd []string
+	var conditions []core.Condition
 	jsonOut := false
 	for i := 0; i < len(args); i++ {
 		switch args[i] {
@@ -401,6 +432,16 @@ func runStep(ctx context.Context, args []string) error {
 			}
 			ins = append(ins, args[i+1])
 			i++
+		case "--condition":
+			if i+1 >= len(args) {
+				return fmt.Errorf("--condition needs KIND or KIND=REF")
+			}
+			c, err := cockpit.ParseCondition(args[i+1])
+			if err != nil {
+				return err
+			}
+			conditions = append(conditions, c)
+			i++
 		case "--json":
 			jsonOut = true
 		case "--":
@@ -411,7 +452,7 @@ func runStep(ctx context.Context, args []string) error {
 		}
 	}
 	if dir == "" || len(cmd) == 0 {
-		return fmt.Errorf("usage: cockpit run --dir DIR --in [NAME=]FILE... -- COMMAND...")
+		return fmt.Errorf("usage: cockpit run --dir DIR --in [NAME=]FILE... [--condition KIND[=REF]]... -- COMMAND...")
 	}
 	cfg, err := config.Load(ctx, ".")
 	if err != nil {
@@ -437,9 +478,10 @@ func runStep(ctx context.Context, args []string) error {
 	}
 	sort.Strings(inputs)
 	out, perr := cockpit.New(cockpit.Start{}).Publish(ctx, cockpit.PublishRequest{
-		Cmd:       "cd " + dir + " && " + strings.Join(cmd, " "),
-		Inputs:    inputs,
-		OutputsIn: dir,
+		Cmd:        "cd " + dir + " && " + strings.Join(cmd, " "),
+		Inputs:     inputs,
+		OutputsIn:  dir,
+		Conditions: conditions,
 	})
 	exitIfRefused(perr)
 	if perr != nil {

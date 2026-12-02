@@ -2,7 +2,7 @@ package cockpit
 
 import (
 	"context"
-	"github.com/kton-protocol/kton-cockpit/internal/testrepo"
+	"github.com/kton-protocol/kton-cockpit/cockpit/testrepo"
 	"os/exec"
 	"sync"
 	"testing"

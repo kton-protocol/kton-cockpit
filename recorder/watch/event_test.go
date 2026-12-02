@@ -3,7 +3,7 @@ package watch
 import (
 	"testing"
 
-	"github.com/kton-protocol/kton-cockpit/internal/toolcall"
+	"github.com/kton-protocol/kton-cockpit/cockpit/toolcall"
 )
 
 // Review S2: v2 escapes a backslash, TAB, LF and CR in path and extra; v1 is read as written.

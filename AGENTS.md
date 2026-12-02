@@ -50,7 +50,7 @@ the first question anyone asks of it. Which kton is inside it needs no stamp: Go
 required kernel modules' versions in the build info, and `cockpit version` prints them.
 
 ```bash
-go build -ldflags "-X github.com/kton-protocol/kton-cockpit/cockpit/cli.Version=v0.5.16" -o bin/cockpit ./cmd/cockpit
+go build -ldflags "-X github.com/kton-protocol/kton-cockpit/cockpit/cli.Version=v0.5.17" -o bin/cockpit ./cmd/cockpit
 cockpit version
 ```
 
@@ -181,7 +181,7 @@ go vet ./...
 go test ./...
 ```
 
-`go test ./...` needs no fixtures and no pre-existing repo. `internal/testrepo` builds a complete
+`go test ./...` needs no fixtures and no pre-existing repo. `cockpit/testrepo` builds a complete
 participant repo from nothing for each test — git init, a real github.com `origin` (so the
 anti-wrong-folder guard runs unmodified; only the remote's *push* url points at a local bare repo,
 so commits and pushes complete offline), the `.kton/` layout (ADR-016), signing identities from the

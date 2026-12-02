@@ -10,7 +10,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/kton-protocol/kton-cockpit/internal/toolcall"
+	"github.com/kton-protocol/kton-cockpit/cockpit/toolcall"
 )
 
 // Session is one event log: one R session, one Positron kernel, one Claude session.

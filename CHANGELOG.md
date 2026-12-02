@@ -1,9 +1,123 @@
 # Changelog
 
-## Unreleased
+## v0.5.17 — 2026-12-02
+
+A performance release, the one exception to the release freeze (MH, 02.12.), measured by MH's scale test
+(4×10 on 05fd5ff): `ask` median 2.39 → 2.05 s on the PC and 2.00 → 1.15 s on ai1, `say` about 1.0 → 0.5 s,
+a round 27 → 18 s (PC) and 12 → 7 s (ai1), no errors. The index tells an unmoved registry by a stat that
+includes each file's ctime and asks for all registries in one query (#322); trust-tier keys are read once and
+a package's check is remembered by its directory's stamp (#323). Also: `publish` and `run` take
+`--condition` (#321); the cockpit sends the index daemon a bearer token (named `KTON_INDEX_TOKEN_FILE`, #308,
+#319), which no published image enforces yet; the index forgets what no repository reads (#292); a published command's output is capped (#316); evidence,
+anchoring, workflows, the tool shim and the packages module are optional modules the core no longer imports
+(PRINCIPLES.md). kton v0.5.3. Reviewed by kton-review.
+
+### Migrating from v0.5.16
+
+- **Every registry is read into the index once more** on the first ask after the upgrade (its stat is not
+  stored yet); after that an unmoved registry is skipped by its stat. On a system without ctime (Windows) a
+  registry is read as before.
+- **Go API:** install, workflows, rays, the jobs journal, evidence, anchoring and the tool-shim dispatcher moved
+  into modules (see Changed); `cockpit/defaults` links them into the default binary.
+- **The index token** is mounted at `/run/kton-index/token` and named in `KTON_INDEX_TOKEN_FILE`; upstream
+  Oxigraph ignores it, and `doctor` says `index unguarded (its image ignores the token)`.
+- **No image that enforces the token is published yet** (ADR-024): until one is pinned in `query.image`, any
+  local account can still write the index over its port, and `doctor` says `index unguarded`.
+
+### Added
+
+- **`publish` and `run` take `--condition KIND[=REF]`** (repeatable; MH, 02.12.): written as the foton's
+  `protocol.conditions` exactly as `plankton author --statement v1 --condition` writes it (kton SPEC §6.2), so the
+  record is conditional and never counts as a reproduction. Go: `PublishRequest.Conditions` and
+  `binaries.AuthorInput.Conditions` (`[]core.Condition`), `cockpit.ParseCondition`; MCP: `cockpit_publish` takes
+  `conditions` as a list of `{kind, ref}`. Handed to the kernel in canonical order, an empty list as none; the kernel's
+  refusals (no kind, duplicates) are surfaced as `kernel`. `PublishResult.conditions` (an added field) names them as
+  the recorded foton holds them (`binaries.Authored.Conditions`); a
+  ray with conditions is refused. `Runner.ActionKey` covers them. SPEC §7.1.
+- **Security: the index daemon takes requests only with the index directory's token when the image enforces it.**
+  The index directory holds a `token` file (0600, 32 random bytes), mounted into the daemon
+  (`/run/kton-index/token`, named in `KTON_INDEX_TOKEN_FILE`) and sent as `Authorization: Bearer` on every request; a daemon started by an older
+  cockpit is used as it is until `cockpit index stop`. The start asks the daemon one query without the token and
+  records whether it was refused (`guarded` in `daemon.json`, `daemon.guarded` in `index status --json`, an added
+  field); `doctor` says `index unguarded (its image ignores the token)` when it was not. SPEC §12.4.
+
+- **The oxigraph index forgets registries and views no repository reads any more.** Removing a source from
+  `federation.sources` never removed its registry from the index (measured on ai1: two dry-run registries held
+  45,589 records, 43 % of one user's index; the shared daemon held 38 unread registries), nor the old
+  configuration's view, and `index rebuild` also drops loaded graphs and observations. A build now sweeps, at
+  most once an hour per index directory, the registries not in its inputs and the views other than its own that
+  no repository read for 7 days (one with no read note is marked unread first and dropped a week later). `cockpit index sweep [--older <duration>]`
+  does it on demand and prints what it evicted. Loaded graphs, `urn:kton:observed:*` and graphs another registry
+  holds are never touched. SPEC §12.4; [PRINCIPLES.md](PRINCIPLES.md), principle 6.
+- **`workflow propose|extract --cut EXECUTION`** (Go: `AskRequest.Cut`, `WorkflowExtractRequest.Cut`): leaves an
+  execution out of the ray, with what reaches the endpoints only through it, so a fixed input that happens to carry
+  an earlier output's bytes is an input, not a traced step (qualification, after #286; SPEC §9.7).
+- **Numbered picks are held to their proposal**: propose prints a fingerprint, extract's `--hole NAME=N` and
+  `--param NAME=N` need `--proposal FINGERPRINT` and are refused (`proposal.changed`) against another proposal,
+  e.g. one without the `--cut` propose was given (kton-review C1 on #289). Scripts that pass numbered picks add
+  `--proposal`.
+
+- **`version --json` lists `features`** (`say.batch`, `say.stored-fields`; Go: `cockpit.Features()`), so a
+  frontend checks what a cockpit can do instead of its release number, which a build from main does not have
+  (ui-shell, #285). The text form prints one `features:` line.
+
+### Fixed
+
+- **A published command's stdout and stderr are capped at 64 KiB each** (security, kton-review): the container
+  executor buffered both without bound, and stdout went into publish's answer, so a command could fill the
+  memory of `cockpit` or `serve` or carry file contents out in the answer. The 64 KiB cap of 03.09. was
+  tested alone and never wired in. Now `executor.Capture` reads past the limit and discards (the command never
+  blocks), the core bounds any executor's result, and `publish` answers `stdoutTruncated` (text: `stdout
+  truncated at 64 KiB`). Go API, additive: `executor.OutputLimit`, `Result.StdoutTruncated|StderrTruncated`,
+  `Result.Bounded`. The record is unchanged: stdout was never in it.
+
+- **Two allowed packages bringing the same template or query name are named, not silently dropped.** Neither
+  was offered under the plain name (each remains `<package>/<name>`; which wins is the configuration's choice,
+  not install order), and nothing said why: `say` answered "no template" and `ask` "no allowed package brings
+  the query". `say` now refuses `template.collision` and a named query `query.collision`, each naming the name
+  and both packages and saying to remove one from `claims.allowedPackages`; `doctor` and `say`'s overview list
+  each collision; `ui list --json` marks each colliding package with `collisions: [{with, kind, name}]`;
+  `install --allow` of a colliding package still installs and prints a warning (`warnings` in `--json`).
+  Package names in these lines are shown with graphic characters only.
+- **`workflow extract` finds the files of a step published with `--base`** (qualification): a record's paths are
+  relative to the base its publish ran in, which the record does not carry, so extract looked for them at the
+  repository root and refused. It now takes a file at the recorded path or, failing that, at any `<dir>/<path>` in
+  the repository whose content has the recorded hash; only the hash decides.
 
 ### Changed
+- **For the recorder's own Go module (refactor step 6):** `internal/toolcall`, `internal/mcpsurface`, `internal/show` and
+  `internal/testrepo` move unchanged to `cockpit/toolcall`, `cockpit/mcpsurface`, `cockpit/show` and `cockpit/testrepo`,
+  so another module can import them (the recorder: the Action-Key and CAS format, the MCP handler, cockpit show's data
+  handler, the test fixture). Import paths only; no behaviour change.
 
+- **The index tells an unmoved registry by a stat, and asks for all registries at once** (performance; the
+  answers are the same). Deciding whether a registry moved, for the kept dataset and before reading it in, no
+  longer parses every record of every source on every `ask`: it compares the registry's numbering and a stat
+  of its object files (`binaries.ReadStat`: path, size, modification time and ctime) with the stat the index
+  stored beside the position (`urn:kton:stat`), and reads the full position through the kernel only for a
+  registry that moved or has no stat yet (an index from before: once per registry, then the stat is stored).
+  The ctime catches a line overwritten with the same length and its mtime reset (kton-review F1 on #322); a
+  stat read within 50 ms of a file's ctime is read again after it (one still that recent is neither trusted
+  nor stored), and without a ctime (Windows)
+  the stat is the full position, as before. What the index holds of the registries is one request for all of
+  them (`VALUES`, 500 per request) instead of one per registry, and a patched view's mark rewrites `builtAt`
+  only for the registries that brought something. `ask feed`, the held material sources and
+  `index registries` (`stale`) use the same stat.
+  Measured (`TestScale_NoChangeAskTiming`, `KTON_INDEX_SCALE=1`): 102 registries, warm ask 119 ms → 24 ms, one
+  source moved 433 ms → 80 ms; 202 registries with 100 records each, 526 ms → 63 ms and 1.29 s → 0.25 s.
+
+- **Performance: trust-tier keys are read once, and a package's check is not repeated while the package is
+  unchanged** (scale test 02.12., finding 11). Same answers. `(*config.Config).TrustedKeys` (and `TrustedKeysOf`)
+  reads and parses the key files of the trust tiers and keeps them, process-wide, while each tier's key files are
+  unchanged (name, size, modification and change time, `internal/filestamp`); the verifier, `ask`'s signer names and
+  filters, `trust list|add`, readiness, the run manifest, `show` and the package labels use it instead of reading the
+  files each. `packages.Verify` is a package's structural check remembered by the position of its directory (every
+  file's path, size, modification and change time): `Allowed`/`Usable` (three times per `ask sparql --name`), `ui
+  list` and the package labels check an unchanged package once per process; a changed, replaced or tampered package
+  is checked again, a failed check is never remembered, and a directory with a symbolic link is checked every time.
+  A file written within the last two seconds is not cached (git's "racily clean" rule: file times have a coarse tick).
+  The core reaches the new `internal/filestamp` (on `coreMayReach`).
+  Measured: 200 keys in two tiers 5.9 → 1.6 ms per read (ext4); `Allowed` over a 20-template package 300 → 150 ms.
 - **Install, spectrums and package labels are in the packages module** (`cockpit/workflowmod`): the core package no
   longer depends on `ktonpkg` or `internal/packages`. Go API break, moved and not changed: `(*Cockpit).Install` is
   `workflowmod.Install(ctx, c, …)`, with `InstallRequest`, `InstallResult` and `FormatInstall`; `cockpit/tool` installs
@@ -34,53 +148,6 @@
 - **The tool-shim dispatcher is a module** (`cockpit/toolshim`): `cockpit.Call` and `Cockpit.CallHandler` become
   `toolshim.New(c).Call` and `.Handler()`; the core package no longer depends on `internal/toolcall`. `Cockpit.Dir()`
   and `cockpit.Refuse` are exported for modules. CLI output and JSON are unchanged.
-
-### Added
-
-- **Security: the index daemon takes requests only with the index directory's token when the image enforces it.**
-  The index directory holds a `token` file (0600, 32 random bytes), mounted into the daemon
-  (`QMS_SPARQL_TOKEN_FILE`) and sent as `Authorization: Bearer` on every request; a daemon started by an older
-  cockpit is used as it is until `cockpit index stop`. The start asks the daemon one query without the token and
-  records whether it was refused (`guarded` in `daemon.json`, `daemon.guarded` in `index status --json`, an added
-  field); `doctor` says `index unguarded (its image ignores the token)` when it was not. SPEC §12.4.
-
-- **The oxigraph index forgets registries and views no repository reads any more.** Removing a source from
-  `federation.sources` never removed its registry from the index (measured on ai1: two dry-run registries held
-  45,589 records, 43 % of one user's index; the shared daemon held 38 unread registries), nor the old
-  configuration's view, and `index rebuild` also drops loaded graphs and observations. A build now sweeps, at
-  most once an hour per index directory, the registries not in its inputs and the views other than its own that
-  no repository read for 7 days (one with no read note is marked unread first and dropped a week later). `cockpit index sweep [--older <duration>]`
-  does it on demand and prints what it evicted. Loaded graphs, `urn:kton:observed:*` and graphs another registry
-  holds are never touched. SPEC §12.4; [PRINCIPLES.md](PRINCIPLES.md), principle 6.
-- **`workflow propose|extract --cut EXECUTION`** (Go: `AskRequest.Cut`, `WorkflowExtractRequest.Cut`): leaves an
-  execution out of the ray, with what reaches the endpoints only through it, so a fixed input that happens to carry
-  an earlier output's bytes is an input, not a traced step (qualification, after #286; SPEC §9.7).
-- **Numbered picks are held to their proposal**: propose prints a fingerprint, extract's `--hole NAME=N` and
-  `--param NAME=N` need `--proposal FINGERPRINT` and are refused (`proposal.changed`) against another proposal,
-  e.g. one without the `--cut` propose was given (kton-review C1 on #289). Scripts that pass numbered picks add
-  `--proposal`.
-
-### Added
-
-- **`version --json` lists `features`** (`say.batch`, `say.stored-fields`; Go: `cockpit.Features()`), so a
-  frontend checks what a cockpit can do instead of its release number, which a build from main does not have
-  (ui-shell, #285). The text form prints one `features:` line.
-### Fixed
-
-- **Two allowed packages bringing the same template or query name are named, not silently dropped.** Neither
-  was offered under the plain name (each remains `<package>/<name>`; which wins is the configuration's choice,
-  not install order), and nothing said why: `say` answered "no template" and `ask` "no allowed package brings
-  the query". `say` now refuses `template.collision` and a named query `query.collision`, each naming the name
-  and both packages and saying to remove one from `claims.allowedPackages`; `doctor` and `say`'s overview list
-  each collision; `ui list --json` marks each colliding package with `collisions: [{with, kind, name}]`;
-  `install --allow` of a colliding package still installs and prints a warning (`warnings` in `--json`).
-  Package names in these lines are shown with graphic characters only.
-- **`workflow extract` finds the files of a step published with `--base`** (qualification): a record's paths are
-  relative to the base its publish ran in, which the record does not carry, so extract looked for them at the
-  repository root and refused. It now takes a file at the recorded path or, failing that, at any `<dir>/<path>` in
-  the repository whose content has the recorded hash; only the hash decides.
-
-### Changed
 
 - Go API (breaking): **the index is a module, `cockpit/indexmod`** (linked by `cockpit/defaults`), and the core
   package `cockpit` no longer depends on `internal/index` or `internal/index/oxigraph`. `Load`,
@@ -132,6 +199,7 @@
   `cockpit/packagesmod`, for example through `cockpit/defaults`; the binaries import it and are unchanged. A
   configuration that admits packages or modules in a binary without the module is refused as `module.absent`
   (SPEC §8.1). See [PRINCIPLES.md](PRINCIPLES.md), principles 1 and 4.
+
 
 ## v0.5.16 — 2026-11-30
 

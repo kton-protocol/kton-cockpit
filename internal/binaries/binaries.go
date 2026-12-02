@@ -191,6 +191,11 @@ type AuthorInput struct {
 	// Dir, when set, is the absolute directory Inputs and Outputs are read under instead of the
 	// repository: a tool call's staging directory.
 	Dir string
+	// Conditions mark the foton conditional (kton SPEC §6.2): protocol.conditions, as `plankton author
+	// --condition` writes it. They are handed to the kernel in canonical order (core.SortConditions);
+	// its rules (foton/v1 only, a kind on each, no duplicates) are the kernel's, applied when it signs.
+	// Empty means unconditional: an empty list is passed as none, since the kernel refuses `[]`.
+	Conditions []core.Condition
 }
 
 // Author builds the foton descriptor, signs it, and ingests it. Returns the foton id.
@@ -206,6 +211,9 @@ type Authored struct {
 	// CoSigned means the registry already held this foton and the call added this repo's signature
 	// to the stored record instead of a record of its own (its locators are kept, ours are not).
 	CoSigned bool
+	// Conditions are the protocol.conditions of the record the registry holds under ID, as the kernel
+	// stored them; nil for an unconditional foton.
+	Conditions []core.Condition
 }
 
 // spec is the foton Author signs for in: the files hashed, the descriptor built.
@@ -266,9 +274,14 @@ func (r *Runner) spec(in AuthorInput) (ffoton.Spec, []ffoton.FileSpec, []ffoton.
 	if in.EnvRef != "" && !envCarried(in) {
 		desc["envRef"] = in.EnvRef
 	}
+	var conditions []core.Condition
+	if len(in.Conditions) > 0 {
+		conditions = append([]core.Condition(nil), in.Conditions...)
+		core.SortConditions(conditions)
+	}
 	spec := ffoton.Spec{
 		Predicate: "foton", Inputs: inputs, Outputs: outputs,
-		Protocol: &ffoton.ProtocolSpec{Kind: kind, Descriptor: desc},
+		Protocol: &ffoton.ProtocolSpec{Kind: kind, Descriptor: desc, Conditions: conditions},
 	}
 	withStatement(&spec)
 
@@ -286,7 +299,10 @@ func (r *Runner) ActionKey(in AuthorInput) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	f := core.Foton{Protocol: core.Protocol{Kind: spec.Protocol.Kind, Ref: ref, Descriptor: spec.Protocol.Descriptor}}
+	// Conditions are part of the action key (kton §6.2): a conditional call never shares one with the
+	// unconditional one.
+	f := core.Foton{Protocol: core.Protocol{Kind: spec.Protocol.Kind, Ref: ref,
+		Descriptor: spec.Protocol.Descriptor, Conditions: spec.Protocol.Conditions}}
 	for _, i := range spec.Inputs {
 		f.Inputs = append(f.Inputs, core.FileRef{Path: i.Path, Hash: i.Hash})
 	}
@@ -353,7 +369,11 @@ func (r *Runner) Author(ctx context.Context, in AuthorInput) (Authored, error) {
 			return Authored{}, err
 		}
 	}
-	return Authored{ID: id, CoSigned: coSigned}, nil
+	out := Authored{ID: id, CoSigned: coSigned}
+	if f, ok := reg.Foton(id); ok {
+		out.Conditions = f.Protocol.Conditions
+	}
+	return out, nil
 }
 
 // KeyID returns the keyid a signature carries for this public key, as the substrate derives it —
@@ -584,19 +604,17 @@ func tierNote(tier string) string {
 // configuration wearing the appearance of a working one (SPEC §9.1).
 func TrustKeys(cfg *config.Config, tier string) ([]ed25519.PublicKey, error) {
 	var keys []ed25519.PublicKey
-	for path, t := range cfg.TierPubkeys() {
-		if tier != "" && t != tier {
+	for _, k := range cfg.TrustedKeys() {
+		if tier != "" && k.Tier != tier {
 			continue
 		}
-		raw, err := os.ReadFile(path)
-		if err != nil {
-			return nil, fmt.Errorf("trust tier %q names %s, which cannot be read: %w", t, path, err)
+		if k.ReadErr != nil {
+			return nil, fmt.Errorf("trust tier %q names %s, which cannot be read: %w", k.Tier, k.Path, k.ReadErr)
 		}
-		pub, err := core.ParsePublicKeyHex(strings.TrimSpace(string(raw)))
-		if err != nil {
-			return nil, fmt.Errorf("trust tier %q names %s, which is not a public key: %w", t, path, err)
+		if k.ParseErr != nil {
+			return nil, fmt.Errorf("trust tier %q names %s, which is not a public key: %w", k.Tier, k.Path, k.ParseErr)
 		}
-		keys = append(keys, pub)
+		keys = append(keys, append(ed25519.PublicKey(nil), k.Pub...)) // the cache's slice is shared
 	}
 	return keys, nil
 }

@@ -15,8 +15,8 @@ import (
 
 	"github.com/kton-protocol/kton-cockpit/cockpit"
 	_ "github.com/kton-protocol/kton-cockpit/cockpit/indexmod"
+	"github.com/kton-protocol/kton-cockpit/cockpit/testrepo"
 	"github.com/kton-protocol/kton-cockpit/internal/index/oxigraph"
-	"github.com/kton-protocol/kton-cockpit/internal/testrepo"
 )
 
 const oxigraphImage = "oci://ghcr.io/oxigraph/oxigraph@sha256:7532c1f9aa5f28c0dc6a4243198f7f6144017fab7429bf6c164a89fec9411767"
