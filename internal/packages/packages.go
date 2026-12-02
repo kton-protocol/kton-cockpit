@@ -285,7 +285,7 @@ func Usable(repoRoot string, allowed []string) (usable []Installed, refused []Re
 	}
 	var checked []Installed
 	for _, in := range usable {
-		if probs := in.Package.Verify(); len(probs) > 0 {
+		if probs := Verify(in.Package); len(probs) > 0 {
 			refused = append(refused, Refused{Source: source(in), Reason: "fails its check: " + probs[0]})
 			continue
 		}
