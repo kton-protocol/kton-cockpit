@@ -1357,7 +1357,7 @@ way a repo backend is registered (§5.5).
 > `TestFederation_ARecordAddWouldRefuseFailsTheUnion`, `TestFederation_TheUnionIsReadInPlace`,
 > `TestFederation_AClaimWaitingInTwoSourcesDoesNotFailTheUnion`, `TestFederation_ACoSignedWaitingClaimDoesNotFailTheUnion`,
 > `TestFederation_ARefusedLineBesideAWaitingClaimFailsTheUnion`, `TestFederation_APlantedIdBesideAWaitingClaimFailsTheUnion`, `TestFederation_ACorruptObjectInASourceFailsTheUnion`,
-> `TestFederation_APullAndAUnionReadTakeTurns`.
+> `TestFederation_APullAndAUnionReadTakeTurns`, `TestFederation_APullWaitsForUnionResolves`, `TestFeed_APullWaitsForTheFeed`.
 
 ### 9.9 A query of one's own *(optional)*
 
