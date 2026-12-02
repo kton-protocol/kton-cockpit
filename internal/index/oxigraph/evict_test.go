@@ -232,12 +232,15 @@ func TestEvict_AnEvictedRegistryIsReadAgainInFull(t *testing.T) {
 	w.withSource(true)
 	w.at = w.t0.Add(8*24*time.Hour + time.Minute)
 	full, _ := oxigraph.Builds()
+	seeds := oxigraph.JoinSeeds()
 	a := w.ask()
 	if a.Kept || !holds(a, "a", w.bid) {
 		t.Errorf("the view that listed B is built again, with B's record: kept=%v rows=%d", a.Kept, len(a.Rows))
 	}
-	if f2, _ := oxigraph.Builds(); f2 == full {
-		t.Error("the view that listed an evicted registry was patched or kept, not built whole")
+	// Built whole, or seeded from the root's current view, which never listed B, and patched with B read from
+	// 0 (ADR-025 D3); never patched from its own unmarked graphs or kept.
+	if f2, _ := oxigraph.Builds(); f2 == full && oxigraph.JoinSeeds() == seeds {
+		t.Error("the view that listed an evicted registry was patched from its own graphs or kept")
 	}
 	if w.bHeld() == 0 || w.graphTriples(recordGraph(w.bid)) == 0 {
 		t.Error("B was not read in again")

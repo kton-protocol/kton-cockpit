@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	crand "crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"math/rand/v2"
@@ -188,6 +189,12 @@ func buildWorld(t *testing.T, rnd *rand.Rand) *world {
 	w.cosign("u2co", u2, 0)                               // ... that a trusted key signs too: it becomes visible
 	w.cosign("a1co", a1, 1)
 	say("u3", "", 0, "status", "urn:example:u", u1.id)
+	// For a key that joins trust (ADR-025 D3): the third key's claims, a trusted claim replacing one of them,
+	// one of them replacing a trusted claim, and its co-signature of a trusted claim another replaces.
+	v1 := say("v1", "", 2, "status", "urn:example:v", "")
+	say("v2", "", 0, "status", "urn:example:v", v1.id)
+	say("v3", "", 2, "status", "urn:example:u", u1.id)
+	w.cosign("a2k3", a2, 2)
 
 	// A random tail: more claims in random scopes (a branch when it chains to an earlier one), replacements,
 	// co-signatures, another seed under a scope.
@@ -258,6 +265,17 @@ type harness struct {
 	cfg *config.Config
 	ks  []ed25519.PublicKey
 	log []string
+	// readers, when set, are the repositories whose views each step holds against a full build; without,
+	// the one reader is cfg under ks.
+	readers []*reader
+}
+
+// reader is one repository root reading the store: its configuration (federation and trust folder) and the
+// keys it trusts, read again at every step so that a key file added to its trust folder shows.
+type reader struct {
+	name string
+	cfg  *config.Config
+	ks   func() []ed25519.PublicKey
 }
 
 func (h *harness) note(s string) { h.log = append(h.log, s) }
@@ -267,44 +285,63 @@ func (h *harness) fail(format string, a ...any) {
 	h.t.Fatalf("%s\nsteps so far:\n  %s", fmt.Sprintf(format, a...), strings.Join(h.log, "\n  "))
 }
 
-// step brings the view up to date and holds it against a full build of the same registries, built into a
-// fresh slot (a trusted key nobody signed with makes another slot, and reads every registry whole).
-// want says which path the view should take: "patch" (no full build), "full" (one, and no patch).
-func (h *harness) step(label, want string) {
+// step brings each reader's view up to date and holds it against a full build of the same registries, built
+// into a fresh slot (a trusted key nobody signed with makes another slot, and reads every registry whole).
+// wants says which path each reader's view should take, the last one for the readers after it: "patch" (no
+// full build), "join" (seeded from the root's predecessor and patched, ADR-025 D3), "full" (one, no patch).
+func (h *harness) step(label string, wants ...string) {
 	h.t.Helper()
-	h.note(label + " -> " + want)
-	f0, p0 := oxigraph.Builds()
-	got, err := h.d.Prepare(h.ctx, h.cfg, h.ks)
-	if err != nil {
-		h.fail("%s: %v", label, err)
+	h.note(label + " -> " + strings.Join(wants, "/"))
+	readers := h.readers
+	if len(readers) == 0 {
+		readers = []*reader{{name: "A", cfg: h.cfg, ks: func() []ed25519.PublicKey { return h.ks }}}
 	}
-	f1, p1 := oxigraph.Builds()
-	if os.Getenv("COCKPIT_PROP_DEBUG") != "" {
-		h.t.Logf("%s: slot %s full %d patch %d fallback %q", label, got.Slot[:6], f1-f0, p1-p0, oxigraph.LastFallback())
-	}
-	switch want {
-	case "patch":
-		if f1 != f0 {
-			h.fail("%s: a full build (%q), want the patch path", label, oxigraph.LastFallback())
+	for i, r := range readers {
+		want := wants[min(i, len(wants)-1)]
+		f0, p0 := oxigraph.Builds()
+		s0 := oxigraph.JoinSeeds()
+		ks := r.ks()
+		got, err := h.d.Prepare(h.ctx, r.cfg, ks)
+		if err != nil {
+			h.fail("%s: reader %s: %v", label, r.name, err)
 		}
-	case "full":
-		if f1 != f0+1 || p1 != p0 {
-			h.fail("%s: %d full and %d patch builds, want one full", label, f1-f0, p1-p0)
+		f1, p1 := oxigraph.Builds()
+		s1 := oxigraph.JoinSeeds()
+		if os.Getenv("COCKPIT_PROP_DEBUG") != "" {
+			h.t.Logf("%s: reader %s: slot %s full %d patch %d seeds %d fallback %q", label, r.name, got.Slot[:6], f1-f0, p1-p0, s1-s0, oxigraph.LastFallback())
 		}
+		switch want {
+		case "patch":
+			if f1 != f0 || s1 != s0 {
+				h.fail("%s: reader %s: %d full builds and %d seeds (%q), want the patch path", label, r.name, f1-f0, s1-s0, oxigraph.LastFallback())
+			}
+		case "join":
+			if f1 != f0 || p1 != p0+1 || s1 != s0+1 {
+				h.fail("%s: reader %s: %d full builds, %d patches, %d seeds (%q), want one patch seeded from the predecessor", label, r.name, f1-f0, p1-p0, s1-s0, oxigraph.LastFallback())
+			}
+		case "full":
+			if f1 != f0+1 || p1 != p0 {
+				h.fail("%s: reader %s: %d full and %d patch builds, want one full", label, r.name, f1-f0, p1-p0)
+			}
+		}
+		pub, _, _ := ed25519.GenerateKey(crand.Reader)
+		// Under another root: a fresh slot read by this repository's root would supersede the view under test,
+		// which would then be dropped (superseded.go). The reference root's own predecessor trusted another
+		// fresh key, which is a swap: a full build (ADR-025 D3.2).
+		ref := *r.cfg
+		ref.RepoRoot += "-reference"
+		fresh, err := h.d.Prepare(h.ctx, &ref, append(append([]ed25519.PublicKey{}, ks...), pub))
+		if err != nil {
+			h.fail("%s: reader %s: the full build: %v", label, r.name, err)
+		}
+		if f2, _ := oxigraph.Builds(); f2 != f1+1 {
+			h.fail("%s: reader %s: the reference was not built whole", label, r.name)
+		}
+		if fresh.Slot == got.Slot {
+			h.fail("%s: reader %s: the full build is in the same slot", label, r.name)
+		}
+		h.same(label+" (reader "+r.name+")", got, fresh)
 	}
-	pub, _, _ := ed25519.GenerateKey(crand.Reader)
-	// Under another root: a fresh slot read by this repository's root would supersede the view under test,
-	// which would then be dropped (superseded.go).
-	ref := *h.cfg
-	ref.RepoRoot += "-reference"
-	fresh, err := h.d.Prepare(h.ctx, &ref, append(append([]ed25519.PublicKey{}, h.ks...), pub))
-	if err != nil {
-		h.fail("%s: the full build: %v", label, err)
-	}
-	if fresh.Slot == got.Slot {
-		h.fail("%s: the full build is in the same slot", label)
-	}
-	h.same(label, got, fresh)
 }
 
 func (h *harness) same(label string, a, b *oxigraph.PreparedView) {
@@ -452,12 +489,50 @@ func TestOxigraph_APatchedViewNeedsEachNeighbourAndEachArrival(t *testing.T) {
 			[][]string{{"a1@A", "a2@B", "r1@C"}, {"s1@A"}, {"r2@B", "r3@B"}}},
 		{"a claim of an untrusted key that a trusted key signs too becomes visible, old as its record is",
 			[][]string{{"s3@A", "c1@A"}, {"u2@B", "u1@A"}, {"u2co@C"}, {"u3@A"}}},
+		// ADR-025 D3: a registry or a key that joins is a patch from the root's predecessor view.
+		{"a registry that joins brings its own scope and the seed a held claim waits for",
+			[][]string{{"a1@A", "a2@A", "s1@D", "s2@D", "b1@D"}, {"+D"}, {"r1@D", "r2@A"}}},
+		{"a registry that joins co-signs a held claim and replaces claims of another registry",
+			[][]string{{"s1@A", "a1@A", "a2@A", "u1@B"}, {"a1co@D", "r1@D", "r2@D", "u3@D"}, {"+D"}}},
+		{"a key that joins brings its claims, its co-signature and replacements both ways",
+			[][]string{{"s1@A", "a1@A", "a2@A", "r2@A", "u1@A", "u3@B", "v1@A", "v2@B", "v3@C", "s3@A", "c1@A", "u2@B"},
+				{"a2k3@C"}, {"trust:k3"}, {"untrust:k3", "trust:fresh"}}},
+		{"a key another reader trusted first: its attestations arrived before the view was built",
+			[][]string{{"s1@B", "a1@B", "a2@B", "v1@B", "u1@B", "v3@B", "s3@B", "c1@B"}, {"trust:k3@A2"}, {"a2k3@B", "r2@A"}, {"trust:k3"}}},
+		{"a second reader joins two registries at once, the first one",
+			[][]string{{"s1@C", "a1@C", "s2@D", "b1@B", "a2@D"}, {"+C@A2", "+D@A2", "+D"}, {"r1@C", "r2@D"}}},
+		{"a swap of a registry is a full build",
+			[][]string{{"s1@B", "a1@C", "s2@D"}, {"-C", "+D"}, {"b1@D"}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) { propertyRun(t, 1, tc.steps, false) })
 	}
 }
 
-// propertyRun delivers a random world step by step; with toggle, source C leaves and rejoins the federation at
+// dirSource is a federation source of kind dir at root.
+func dirSource(t *testing.T, name, root string) source.Spec {
+	t.Helper()
+	var spec source.Spec
+	sb, _ := json.Marshal(map[string]string{"name": name, "kind": "dir", "path": root})
+	if err := json.Unmarshal(sb, &spec); err != nil {
+		t.Fatal(err)
+	}
+	return spec
+}
+
+func withoutSource(cfg *config.Config, name string) {
+	var keep []source.Spec
+	for _, s := range cfg.Raw.Federation.Sources {
+		if s.Name != name {
+			keep = append(keep, s)
+		}
+	}
+	cfg.Raw.Federation.Sources = keep
+}
+
+// The paths a step's view may take, in the order a step's changes can only raise them.
+var pathRank = map[string]int{"patch": 0, "join": 1, "full": 2}
+
+// propertyRun delivers a random world step by step; with toggle, source C leaves and rejoins A's federation at
 // random steps.
 func propertyRun(t *testing.T, seed uint64, script [][]string, toggle bool) {
 	ctx := context.Background()
@@ -465,18 +540,25 @@ func propertyRun(t *testing.T, seed uint64, script [][]string, toggle bool) {
 	rnd := rand.New(rand.NewPCG(seed, seed*7+1))
 	w := buildWorld(t, rnd)
 
-	a, b, c := testrepo.New(t), testrepo.New(t), testrepo.New(t)
-	// A trusts the world's two keys and the plankton keys of B and C.
+	// A, B and C as before; D is a registry that joins A's federation later (ADR-025 D3), E one that a swap
+	// brings.
+	a, b, c, dd, e := testrepo.New(t), testrepo.New(t), testrepo.New(t), testrepo.New(t), testrepo.New(t)
+	// A trusts the world's two keys and the plankton keys of B, C and D.
 	self := filepath.Join(a.Root, config.Dir, "keys", "self")
-	for name, key := range map[string]string{"w1": w.keys[0], "w2": w.keys[1]} {
-		if err := os.WriteFile(filepath.Join(self, name+".pub"), []byte(hexPub(t, key)+"\n"), 0o644); err != nil {
+	trust := func(name, hexKey string) {
+		if err := os.WriteFile(filepath.Join(self, name+".pub"), []byte(hexKey+"\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
-	for name, r := range map[string]*testrepo.Repo{"pb": b, "pc": c} {
-		if err := os.WriteFile(filepath.Join(self, name+".pub"), []byte(hexPub(t, r.Key(testrepo.SessionID))+"\n"), 0o644); err != nil {
+	untrust := func(name string) {
+		if err := os.Remove(filepath.Join(self, name+".pub")); err != nil {
 			t.Fatal(err)
 		}
+	}
+	trust("w1", hexPub(t, w.keys[0]))
+	trust("w2", hexPub(t, w.keys[1]))
+	for name, r := range map[string]*testrepo.Repo{"pb": b, "pc": c, "pd": dd} {
+		trust(name, hexPub(t, r.Key(testrepo.SessionID)))
 	}
 	tmplA := filepath.Join(a.Root, config.Dir, "templates")
 	writeStatus := func(typ string) {
@@ -487,61 +569,119 @@ func propertyRun(t *testing.T, seed uint64, script [][]string, toggle bool) {
 		}
 	}
 	writeStatus("string")
-	ac, bc, cc := indexed(t, a), indexed(t, b), indexed(t, c)
-	var cSource source.Spec
-	for _, x := range []struct {
-		name string
-		r    *testrepo.Repo
-	}{{"b", b}, {"c", c}} {
-		var spec source.Spec
-		sb, _ := json.Marshal(map[string]string{"name": x.name, "kind": "dir", "path": x.r.Root})
-		if err := json.Unmarshal(sb, &spec); err != nil {
-			t.Fatal(err)
-		}
-		ac.Raw.Federation.Sources = append(ac.Raw.Federation.Sources, spec)
-		cSource = spec
-	}
+	ac, bc, cc, dc := indexed(t, a), indexed(t, b), indexed(t, c), indexed(t, dd)
+	ac.Raw.Federation.Sources = append(ac.Raw.Federation.Sources, dirSource(t, "b", b.Root), dirSource(t, "c", c.Root))
 	d, err := oxigraph.Ensure(ctx, ac)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { oxigraph.Stop(context.Background(), ac) })
-	h := &harness{t: t, ctx: ctx, d: d, cfg: ac, ks: keys(t, ac)}
-	dirs := []string{ac.NektonDir, bc.NektonDir, cc.NektonDir}
-	names := []string{"A", "B", "C"}
-	repos := []*testrepo.Repo{a, b, c}
-	cfgs := []*config.Config{ac, bc, cc}
+	// A second reader of the same store (ADR-025 D3.3): another root, with A's trust folder less the world's
+	// second key, reading only B at first.
+	a2 := sameRoot(ac, ac.RepoRoot+"-r2")
+	a2.Raw.Federation.Sources = []source.Spec{dirSource(t, "b", b.Root)}
+	w2 := hexPub(t, w.keys[1])
+	var a2extra []ed25519.PublicKey // keys A2 trusts besides its folder's
+	a2k3 := false
+	h := &harness{t: t, ctx: ctx, d: d, readers: []*reader{
+		{name: "A", cfg: ac, ks: func() []ed25519.PublicKey { return keys(t, ac) }},
+		{name: "A2", cfg: a2, ks: func() []ed25519.PublicKey {
+			var out []ed25519.PublicKey
+			for _, k := range keys(t, a2) {
+				if hex.EncodeToString(k) != w2 {
+					out = append(out, k)
+				}
+			}
+			return append(out, a2extra...)
+		}},
+	}}
+	dirs := []string{ac.NektonDir, bc.NektonDir, cc.NektonDir, dc.NektonDir}
+	names := []string{"A", "B", "C", "D"}
+	repos := []*testrepo.Repo{a, b, c, dd}
+	cfgs := []*config.Config{ac, bc, cc, dc}
 	t.Logf("seed %d: %d records in the world", seed, len(w.items))
 
-	// Every record reaches at least one registry, some reach two (a record reaching a second registry is
-	// nothing new to the view); the order is random.
-	var queue []delivery
-	for _, it := range w.items {
-		first := rnd.IntN(3)
-		queue = append(queue, delivery{it, first})
-		// A seed reaches two registries always (a scope's source names every registry that holds its seed).
-		if rnd.IntN(3) == 0 || it.isSeed {
-			queue = append(queue, delivery{it, (first + 1 + rnd.IntN(2)) % 3})
+	// change applies one change of the readers' inputs and raises want, each reader's expected path:
+	//   +D, -C, +E       a source joins or leaves A's federation
+	//   +C@A2, +D@A2     a source joins A2's
+	//   trust:k3         the world's third key joins the shared trust folder (both readers)
+	//   trust:k3@A2      it joins A2's trust alone: the registries A2 reads are attributed under it, so a
+	//                    later join of the key to A finds attestations that arrived before A's view was built
+	//   untrust:k3, untrust:w2, trust:fresh
+	want := []string{"patch", "patch"}
+	raise := func(i int, p string) {
+		if pathRank[p] > pathRank[want[i]] {
+			want[i] = p
 		}
 	}
-	rnd.Shuffle(len(queue), func(i, j int) { queue[i], queue[j] = queue[j], queue[i] })
-	// A registry that holds a record twice (a co-signature before its claim reaches the same registry) is the
-	// kernel's to merge; delivering a record to a registry twice is not done.
-	seen := map[string]bool{}
-	var plan []delivery
-	for _, dv := range queue {
-		k := dv.item.name + "@" + strconv.Itoa(dv.reg)
-		if !seen[k] {
-			seen[k] = true
-			plan = append(plan, dv)
+	change := func(op string) bool {
+		switch op {
+		case "+D":
+			ac.Raw.Federation.Sources = append(ac.Raw.Federation.Sources, dirSource(t, "d", dd.Root))
+			raise(0, "join")
+		case "+E":
+			ac.Raw.Federation.Sources = append(ac.Raw.Federation.Sources, dirSource(t, "e", e.Root))
+			raise(0, "join")
+		case "-C":
+			withoutSource(ac, "c")
+			raise(0, "full")
+		case "+C@A2":
+			a2.Raw.Federation.Sources = append(a2.Raw.Federation.Sources, dirSource(t, "c", c.Root))
+			raise(1, "join")
+		case "+D@A2":
+			a2.Raw.Federation.Sources = append(a2.Raw.Federation.Sources, dirSource(t, "d", dd.Root))
+			raise(1, "join")
+		case "trust:k3":
+			trust("w3", hexPub(t, w.keys[2]))
+			raise(0, "join")
+			if !a2k3 {
+				raise(1, "join")
+			}
+			a2k3 = true
+		case "trust:k3@A2":
+			b, err := hex.DecodeString(hexPub(t, w.keys[2]))
+			if err != nil {
+				t.Fatal(err)
+			}
+			a2extra = append(a2extra, ed25519.PublicKey(b))
+			a2k3 = true
+			raise(1, "join")
+		case "untrust:k3":
+			untrust("w3")
+			a2extra, a2k3 = nil, false
+			raise(0, "full")
+			raise(1, "full")
+		case "untrust:w2":
+			untrust("w2")
+			raise(0, "full") // A2 never trusted it: only a name less for its labels
+		case "trust:fresh":
+			pub, _, _ := ed25519.GenerateKey(crand.Reader)
+			trust("fresh", hex.EncodeToString(pub))
+			raise(0, "join")
+			raise(1, "join")
+		default:
+			return false
 		}
+		return true
+	}
+	stepAll := func(label string) {
+		t.Helper()
+		if toggle && label != "the empty federation" {
+			want[0] = "" // a federation that changed is built or patched over the view it had before
+		}
+		h.step(label, want...)
+		want = []string{"patch", "patch"}
 	}
 
-	h.step("the empty federation", "full")
+	want = []string{"full", "full"}
+	stepAll("the empty federation")
 	if script != nil {
-		at := map[string]int{"A": 0, "B": 1, "C": 2}
+		at := map[string]int{"A": 0, "B": 1, "C": 2, "D": 3}
 		for _, group := range script {
 			for _, dv := range group {
+				if change(dv) {
+					continue
+				}
 				name, reg, _ := strings.Cut(dv, "@")
 				it := w.byName[name]
 				if it == nil {
@@ -559,11 +699,40 @@ func propertyRun(t *testing.T, seed uint64, script [][]string, toggle bool) {
 					t.Fatalf("delivering %s: %v", dv, err)
 				}
 			}
-			h.step(strings.Join(group, " "), "patch")
+			stepAll(strings.Join(group, " "))
 		}
 		return
 	}
+
+	// Every record reaches at least one registry, some reach two (a record reaching a second registry is
+	// nothing new to the view); the order is random.
+	var queue []delivery
+	for _, it := range w.items {
+		first := rnd.IntN(4)
+		queue = append(queue, delivery{it, first})
+		// A seed reaches two registries always (a scope's source names every registry that holds its seed).
+		if rnd.IntN(3) == 0 || it.isSeed {
+			queue = append(queue, delivery{it, (first + 1 + rnd.IntN(3)) % 4})
+		}
+	}
+	rnd.Shuffle(len(queue), func(i, j int) { queue[i], queue[j] = queue[j], queue[i] })
+	// A registry that holds a record twice (a co-signature before its claim reaches the same registry) is the
+	// kernel's to merge; delivering a record to a registry twice is not done.
+	seen := map[string]bool{}
+	var plan []delivery
+	for _, dv := range queue {
+		k := dv.item.name + "@" + strconv.Itoa(dv.reg)
+		if !seen[k] {
+			seen[k] = true
+			plan = append(plan, dv)
+		}
+	}
+
 	templateAt := rnd.IntN(len(plan)/2) + len(plan)/4
+	joinAt := rnd.IntN(len(plan)/2) + len(plan)/4
+	trustAt := rnd.IntN(len(plan)/2) + len(plan)/4
+	trustA2At := rnd.IntN(len(plan)/2) + len(plan)/4
+	joined, trusted, trustedA2 := false, false, false
 	plankton := map[int]bool{rnd.IntN(len(plan)): true, rnd.IntN(len(plan)): true}
 	typ := "string"
 	for i := 0; i < len(plan); {
@@ -585,26 +754,46 @@ func propertyRun(t *testing.T, seed uint64, script [][]string, toggle bool) {
 			}
 		}
 		if toggle && rnd.IntN(3) == 0 {
-			srcs := ac.Raw.Federation.Sources
-			if len(srcs) == 2 {
-				ac.Raw.Federation.Sources = srcs[:1:1]
+			has := false
+			for _, s := range ac.Raw.Federation.Sources {
+				has = has || s.Name == "c"
+			}
+			if has {
+				withoutSource(ac, "c")
 				label = append(label, "C leaves")
 			} else {
-				ac.Raw.Federation.Sources = append(srcs, cSource)
+				ac.Raw.Federation.Sources = append(ac.Raw.Federation.Sources, dirSource(t, "c", c.Root))
 				label = append(label, "C rejoins")
 			}
 		}
-		want := "patch"
-		if toggle {
-			want = "" // a federation that changed is built or patched over the view it had before
+		// A registry joins each reader's federation, with what it holds by now (ADR-025 D3).
+		if !joined && i >= joinAt {
+			joined = true
+			for _, op := range []string{"+D", "+C@A2", "+D@A2"} {
+				change(op)
+				label = append(label, op)
+			}
 		}
-		h.step(strings.Join(label, " "), want)
+		// The world's third key joins trust, with its claims already held: A2's first, or the shared folder.
+		if !trustedA2 && !trusted && i >= trustA2At {
+			trustedA2 = true
+			change("trust:k3@A2")
+			label = append(label, "trust:k3@A2")
+		}
+		if !trusted && i >= trustAt {
+			trusted = true
+			change("trust:k3")
+			label = append(label, "trust:k3")
+		}
+		stepAll(strings.Join(label, " "))
 		if i >= templateAt && typ == "string" {
 			// A change the view's fingerprint covers (a template field's type: the values read as integers):
 			// the view is built whole. (The alias-only change is #265's fingerprint fix, not on this branch.)
 			typ = "integer"
 			writeStatus(typ)
-			h.step("a template field type changes", "full")
+			raise(0, "full")
+			raise(1, "full")
+			stepAll("a template field type changes")
 		}
 	}
 	// A change in the alias file alone (a prefix no field name shows): the fingerprint covers the alias tables
@@ -612,6 +801,18 @@ func propertyRun(t *testing.T, seed uint64, script [][]string, toggle bool) {
 	if err := os.WriteFile(filepath.Join(a.Root, config.Dir, "aliases.json"), []byte(`{"prefixes":{"q":"https://example.org/q/"}}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	h.step("an alias-only change", "full")
-	h.step("the last step again", "patch")
+	raise(0, "full")
+	raise(1, "full")
+	stepAll("an alias-only change")
+	stepAll("the last step again")
+	// A swap (one source added and another removed in one change) and a key swap are full builds (D3.2); a
+	// source that joins alone after them is a patch again.
+	change("-C")
+	change("+E")
+	stepAll("a swap of a source: -C +E")
+	change("untrust:k3")
+	change("trust:fresh")
+	stepAll("a swap of a key: untrust:k3 trust:fresh")
+	change("untrust:w2")
+	stepAll("a key leaves A's trust")
 }

@@ -293,3 +293,6 @@ func SetApplyMarkHook(f func(reg string)) func() {
 	applyMarkHook = f
 	return func() { applyMarkHook = was }
 }
+
+// JoinSeeds is how many views were seeded from their root's predecessor so far (ADR-025 D3), for a test.
+func JoinSeeds() int64 { return joinSeeds.Load() }

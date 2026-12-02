@@ -175,8 +175,9 @@ func (d *Daemon) prepareView(ctx context.Context, cfg *config.Config, keys []ed2
 	if err != nil {
 		return nil, err
 	}
-	built := builtInfo{regs: regs, arrivals: arrivals, generation: gens, fingerprint: vc.Fingerprint(), labels: labelsDigest(vc.Signers), epoch: epoch}
-	patchedIn := patchIn{slot: slot, key: key, regs: regs, inputs: inputs, keys: keys, vc: vc, built: built}
+	built := builtInfo{regs: regs, arrivals: arrivals, generation: gens, fingerprint: vc.Fingerprint(), labels: labelsDigest(vc.Signers), epoch: epoch,
+		trusts: trustsLine(trustedIDs(keys)), inputs: inputsLine(inputs)}
+	patchedIn := patchIn{slot: slot, key: key, root: cfg.RepoRoot, regs: regs, inputs: inputs, keys: keys, vc: vc, built: built}
 	// A view is held against what it promises once it is built or patched (viewWhole): one that does not hold
 	// it is built again, whole, once; one that still does not fails the query rather than answer partially.
 	rebuilt := false
@@ -190,7 +191,9 @@ func (d *Daemon) prepareView(ctx context.Context, cfg *config.Config, keys []ed2
 				return nil, err
 			}
 			patchBuilds.Add(1)
-			ds.kept = false
+			// Kept says nothing was read into the store for this query: a patch of what arrived never is; a
+			// view seeded from the root's predecessor is when its registries were current (ADR-025 D3).
+			ds.kept = ds.kept && kept
 			d.keepDataset(slot, key, ds)
 			_ = d.noteRead(ctx, slot, cfg.RepoRoot, inputs, readClock())
 			ds.swept = d.sweepAfterBuild(ctx, slot, regs)

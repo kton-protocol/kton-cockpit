@@ -1,0 +1,226 @@
+package oxigraph
+
+// join.go is ADR-025 D3: when a reader's inputs grow by a registry or a trusted key, its new view (a new
+// slot: the slot names the registries and the keys) is its predecessor's view plus a delta, not a full build.
+// The predecessor is the view the same repository root reads through now (superseded.go's urn:kton:current).
+//
+// Without D2 the new slot is seeded from the predecessor inside the store: each of its graphs is copied
+// under the new slot's name in one update, and the few triples that name a graph of the view (the scope
+// graphs' metadata in the rest graph and the union, and the mark) are renamed on the way. The seed carries
+// the predecessor's mark, so until the patch that follows it the new slot is the predecessor's view under
+// another name: its key is the predecessor's, which no query of the new slot asks for. patchView then
+// brings it up to the new inputs by ADR-022's delta, which reads a registry the mark does not name from 0
+// and every attestation by a key the mark does not trust, and writes the new key last.
+//
+// The predecessor is held against a drop while it is copied (holdView). It stays for any other root that
+// reads through it; for this root it becomes superseded once the query on the new view has noted that view
+// as current, and done drops it after the answer (superseded.go): never before the patched view is current.
+//
+// What still forces a full build (D3.2) is what joinDelta refuses: no predecessor, another template
+// fingerprint or viewVersion, a key or a registry that left (a swap, which adds one and removes another in
+// the same change, included), a source renamed or reordered, a registry whose generation moved.
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync/atomic"
+
+	"github.com/kton-protocol/kton-cockpit/internal/binaries"
+)
+
+// joinSeeds counts the views seeded from a predecessor, for a test that a join took that path.
+var joinSeeds atomic.Int64
+
+// trustsLine is the trusted key ids a view is built under, sorted, as its mark keeps them.
+func trustsLine(ids map[string]bool) string { return strings.Join(slices.Sorted(maps.Keys(ids)), " ") }
+
+// inputsLine is the inputs a view is built from, in the order they are joined, as its mark keeps them:
+// each input's name and its two registries. A predecessor's inputs must be these with some left out.
+func inputsLine(inputs []binaries.Input) string {
+	rows := make([][3]string, 0, len(inputs))
+	for _, in := range inputs {
+		rows = append(rows, [3]string{in.Name, regIRI(in.PlanktonDir), regIRI(in.NektonDir)})
+	}
+	b, _ := json.Marshal(rows)
+	return string(b)
+}
+
+// joinDelta tells whether a view marked m can be brought to in by a patch, and which trusted keys in has
+// that m does not (ADR-025 D3.1). It refuses (D3.2) another fingerprint, a key or a registry that left, an
+// input renamed or moved in the order, and a registry that lost records or went back.
+func joinDelta(m viewMark, in patchIn) (newKeys []string, ok bool) {
+	if m.key == "" || m.fingerprint == "" || m.fingerprint != in.built.fingerprint {
+		return nil, false
+	}
+	// A view marked before ADR-025 D3 names neither its keys nor its inputs: it is patched only from its own
+	// slot, whose registries and keys are the slot's.
+	legacy := m.inputs == ""
+	wasRegs := map[string]bool{}
+	if !legacy {
+		now := map[string]bool{}
+		for _, k := range strings.Fields(in.built.trusts) {
+			now[k] = true
+		}
+		had := map[string]bool{}
+		for _, k := range strings.Fields(m.trusts) {
+			if !now[k] {
+				return nil, false // a key left trust
+			}
+			had[k] = true
+		}
+		for _, k := range strings.Fields(in.built.trusts) {
+			if !had[k] {
+				newKeys = append(newKeys, k)
+			}
+		}
+		var was, is [][3]string
+		if json.Unmarshal([]byte(m.inputs), &was) != nil || json.Unmarshal([]byte(in.built.inputs), &is) != nil {
+			return nil, false
+		}
+		kept := map[string]bool{}
+		for _, r := range was {
+			kept[r[2]] = true
+			wasRegs[r[1]], wasRegs[r[2]] = true, true
+		}
+		var still [][3]string
+		for _, r := range is {
+			if kept[r[2]] {
+				still = append(still, r)
+			}
+		}
+		// Every input the view was built from is still there, under the same name and in the same order:
+		// otherwise a source left, or the scopes' nk:source lists would need another order.
+		if !slices.Equal(was, still) {
+			return nil, false
+		}
+	}
+	regs := map[string]bool{}
+	for _, r := range in.regs {
+		regs[r] = true
+		at, hasAt := m.builtAt[r]
+		gen, hasGen := m.builtGen[r]
+		if !hasAt && !hasGen && !legacy && !wasRegs[r] {
+			continue // a registry that joined: read from 0
+		}
+		if !hasAt || !hasGen || gen != in.built.generation[r] || at > in.built.arrivals[r] {
+			return nil, false
+		}
+	}
+	for r := range m.builtAt {
+		if !regs[r] {
+			return nil, false // a registry left
+		}
+	}
+	return newKeys, true
+}
+
+// currentView is the slot root reads through now, as noteCurrent noted it; "" when none is known.
+func (d *Daemon) currentView(ctx context.Context, root string) (string, error) {
+	if d.Dir == "" || root == "" {
+		return "", nil
+	}
+	rows, err := d.selectCSV(ctx, mapForm(fmt.Sprintf(`SELECT ?v WHERE { GRAPH <%s> { <%s> <%scurrent> ?v } }`, indexGraph, readerIRI(root), kNS)))
+	if err != nil {
+		return "", err
+	}
+	for _, row := range rows {
+		if s, ok := strings.CutPrefix(row["v"], kNS+"view:"); ok && iriOK(s) {
+			return s, nil
+		}
+	}
+	return "", nil
+}
+
+// seedFromPredecessor copies the view in.root reads through now into in.slot, when a patch can bring it to
+// in (joinDelta). It reports whether it did; the caller holds in.slot's lock, and in.slot has no view.
+func (d *Daemon) seedFromPredecessor(ctx context.Context, in patchIn) (bool, error) {
+	pred, err := d.currentView(ctx, in.root)
+	if err != nil || pred == "" || pred == in.slot {
+		return false, err
+	}
+	release, err := d.holdView(pred)
+	if err != nil {
+		return false, err
+	}
+	defer release()
+	pm, err := d.readMark(ctx, pred)
+	if err != nil {
+		return false, err
+	}
+	if pm.inputs == "" {
+		return false, nil
+	}
+	if _, ok := joinDelta(pm, in); !ok {
+		return false, nil
+	}
+	kept, ok := d.readKept(pred)
+	if !ok || kept.Key != pm.key {
+		return false, nil
+	}
+	from, to := viewIRI(pred), viewIRI(in.slot)
+	graphsOf := func(prefix string) ([]string, error) {
+		rows, err := d.selectCSV(ctx, mapForm(fmt.Sprintf(`SELECT DISTINCT ?g WHERE { GRAPH ?g { } FILTER(STRSTARTS(STR(?g), "%s:")) }`, prefix)))
+		if err != nil {
+			return nil, err
+		}
+		var out []string
+		for _, r := range rows {
+			if iriOK(r["g"]) {
+				out = append(out, r["g"])
+			}
+		}
+		slices.Sort(out)
+		return out, nil
+	}
+	old, err := graphsOf(from)
+	if err != nil {
+		return false, err
+	}
+	leftover, err := graphsOf(to)
+	if err != nil {
+		return false, err
+	}
+	rename := func(g string) string { return to + strings.TrimPrefix(g, from) }
+	// A subject that names a graph of the predecessor names the same graph of the new slot.
+	renamed := fmt.Sprintf(`BIND(IF(isIRI(?s) && STRSTARTS(STR(?s), "%[1]s"), IRI(CONCAT("%[2]s", STRAFTER(STR(?s), "%[1]s"))), ?s) AS ?t)`, from, to)
+	var u strings.Builder
+	for _, g := range leftover {
+		u.WriteString("DROP SILENT GRAPH <" + g + "> ;\n")
+	}
+	u.WriteString("DROP SILENT GRAPH <" + to + "> ;\nDROP SILENT GRAPH <" + markIRI(in.slot) + "> ;\n")
+	u.WriteString("ADD SILENT <" + from + "> TO <" + to + "> ;\n")
+	for _, g := range old {
+		if strings.Contains(g, ":staging:") || g == restIRI(pred) {
+			continue
+		}
+		u.WriteString("ADD SILENT <" + g + "> TO <" + rename(g) + "> ;\n")
+	}
+	// The union mirrors the rest graph: its metadata triples are renamed there too.
+	fmt.Fprintf(&u, "DELETE { GRAPH <%[1]s> { ?s ?p ?o } } WHERE { GRAPH <%[2]s> { ?s ?p ?o FILTER(isIRI(?s) && STRSTARTS(STR(?s), \"%[3]s\")) } } ;\n", claimsIRI(in.slot), restIRI(pred), from)
+	fmt.Fprintf(&u, "INSERT { GRAPH <%[1]s> { ?t ?p ?o } GRAPH <%[2]s> { ?t ?p ?o } } WHERE { GRAPH <%[3]s> { ?s ?p ?o } %[4]s } ;\n", restIRI(in.slot), claimsIRI(in.slot), restIRI(pred), renamed)
+	fmt.Fprintf(&u, "INSERT { GRAPH <%[1]s> { ?t ?p ?o } } WHERE { GRAPH <%[2]s> { ?s ?p ?o } %[3]s }", markIRI(in.slot), markIRI(pred), renamed)
+	if err := d.update(ctx, []byte(u.String())); err != nil {
+		return false, err
+	}
+	scopes := make([]string, len(kept.Scopes))
+	for i, g := range kept.Scopes {
+		scopes[i] = rename(g)
+	}
+	kept.Scopes = scopes
+	b, _ := json.Marshal(kept)
+	tmp := filepath.Join(d.datasetDir(), in.slot+".seed.tmp")
+	if err := os.WriteFile(tmp, b, 0o644); err != nil {
+		return false, err
+	}
+	if err := os.Rename(tmp, filepath.Join(d.datasetDir(), in.slot+".json")); err != nil {
+		return false, err
+	}
+	joinSeeds.Add(1)
+	return true, nil
+}

@@ -4,6 +4,18 @@
 
 ### Changed
 
+- **A registry or a key that joins is a patch, not a full build of the index view** (ADR-025 D3, optimisation
+  4). When a repository's federation gains a source or its trust gains a key, its new view is seeded from the
+  view it read through until then, copied inside the store, and patched by the delta: the joining registry read
+  from 0, every attestation by the joining key that the view's registries hold, the claims waiting on what
+  arrived, and the replacements a new signature changes on either side. The view equals a full build, held by
+  the property test with joins, key joins, swaps and a second reader. A removal, a swap (one added and one
+  removed in one change), a template change and a registry that lost records still build the view whole. The
+  predecessor is dropped (optimisation 7) only after the new view is current. Measured: the first ask after one
+  registry joins a federation of 50 small sources (102 registries, 40 records each, `TestScale_JoinAskTiming`),
+  median of three 0.99 s → 0.72 s on the PC (main: a full build per join; now a patch). A renamed key file that arrives with new records is
+  written in the same update as the records (kton-review N1 on #332). The view's mark now names its trusted
+  keys and inputs, so a view built before this is no predecessor: its next join is a full build once. SPEC §12.4.
 - **A superseded index view goes right away** (MH, 02.12., optimisation 7): when a repository's federation or
   trust changes, the view it read through before is dropped right after the query that moved it, unless
   another repository still reads through it or a query is still reading it; `cockpit index sweep` drops every
