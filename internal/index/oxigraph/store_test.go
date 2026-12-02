@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -26,18 +25,8 @@ import (
 // The Oxigraph image the daemon runs, pinned by digest like every image the cockpit starts.
 const pinnedImage = "oci://ghcr.io/oxigraph/oxigraph@sha256:7532c1f9aa5f28c0dc6a4243198f7f6144017fab7429bf6c164a89fec9411767"
 
-// image is the pinned upstream Oxigraph, or a guarded image when KTON_GUARDED_INDEX_IMAGE names it:
-// set it in the oci:// form with a digest (oci://<registry>/<image>@sha256:…), or the fixtures refuse it as not pinned;
-// the whole suite then runs against the image that enforces the token.
-var image = func() string {
-	if g := os.Getenv("KTON_GUARDED_INDEX_IMAGE"); g != "" {
-		return g
-	}
-	return pinnedImage
-}()
-
-// guardedSuite is true when the suite runs on the guarded image.
-func guardedSuite() bool { return os.Getenv("KTON_GUARDED_INDEX_IMAGE") != "" }
+// image is the image the suite's daemons run.
+const image = pinnedImage
 
 const (
 	activities = `PREFIX prov: <http://www.w3.org/ns/prov#> SELECT ?a WHERE { ?a a prov:Activity }`

@@ -15,9 +15,6 @@ import (
 // A configuration that names its index by URL keeps its view as a started daemon does: the second
 // query finds it current instead of building it again (qm-dev-provenance, 20.11.: 25-37 s per ask).
 func TestOxigraph_AnIndexByURLKeepsItsView(t *testing.T) {
-	if guardedSuite() {
-		t.Skip("index.url names a daemon without this cockpit's token (its url-<hash> directory holds none): the guarded image refuses it by design")
-	}
 	ctx := context.Background()
 	idx := t.TempDir()
 	t.Setenv("COCKPIT_INDEX_DIR", idx)

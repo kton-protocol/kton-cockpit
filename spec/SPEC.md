@@ -1900,25 +1900,9 @@ reading them, following symlinks), leaving out only the store's bookkeeping, whi
 
 A start of the daemon on a store whose write-ahead log exceeds 256 MiB first flushes it with the image's `optimize` (the daemon is stopped without a flush, and replaying the log delays the next start by a minute or more); if that fails the daemon starts on the store as it is (`TestOxigraph_AStartFlushesALargeWriteAheadLog`, `-tags docker`).
 
-The daemon takes requests from the cockpits of its index directory only *when its image enforces the token*. The directory holds a token file
-(`token`, beside `daemon.json`): 32 random bytes as hex, mode 0600, created at the first start and reused
-after. The daemon is started with it mounted read-only at `/run/kton-index/token` and named in `KTON_INDEX_TOKEN_FILE`, and every request
-the client makes (query, update, store, ping) carries `Authorization: Bearer <token>`; an image that enforces
-it (a guard in front of the engine) answers 401 to any other local account, and one that does not (upstream Oxigraph) ignores it.
-A token file that is a symbolic link, wider than 0600 or empty is not used: a start replaces it (the old
-daemon is removed first), and a daemon started with a token whose file is unusable is started again on its
-store. A daemon an older cockpit started (its `daemon.json` has no `token`) is used as it is, with no header,
-until `cockpit index stop`. Starting a daemon with a token does not make it guarded: after it answers, the
-cockpit asks it one query without the header, and `daemon.json` records `guarded: true` only if that was refused
-(401 or 403) and `guarded: false` if it was served (an image that ignores the token). `cockpit index status --json`
-carries `daemon.guarded` (additive; absent for a daemon started before the check), and `doctor` says
-`index unguarded (its image ignores the token)` for `false`. The token is never printed or logged; errors name the file.
-
-> **Checked by:** `TestToken_EveryRequestCarriesTheBearerHeader`, `TestToken_CreatedOnceReusedAndPrivate`,
-> `TestToken_WiderModeOrALinkIsNotUsedAndIsReplacedAtStart`, `TestToken_AdoptedDaemonWithoutTokenKeepsWorking`, `TestToken_GuardedIsWhatTheDaemonAnswersWithoutTheHeader`,
-> `TestToken_DoctorSaysUnguardedOnlyForADaemonThatServedWithoutIt`,
-> `TestOxigraph_TheDaemonGetsTheTokenAndTheClientSendsIt`, `TestOxigraph_ADaemonWithoutATokenFromAnOlderCockpitIsAdopted`
-> (`-tags docker`), and with `KTON_GUARDED_INDEX_IMAGE` set `TestOxigraph_AGuardedImageAnswers401WithoutTheTokenAnd200With`.
+A daemon a v0.5.17 cockpit started (its `daemon.json` also has `token` and `guarded`) is used as it is, and the
+next start removes the index directory's `token` file (`TestOxigraph_ADaemonFromV0517WithATokenIsUsedAsItIs`;
+`TestOxigraph_AStartRemovesTheTokenFileOfV0517`, `-tags docker`).
 
 `oxigraph` reads records as `memory` does and evaluates vocabulary queries on one Oxigraph per machine,
 which the first such query starts. The engine restarts it after a crash or a reboot (`unless-stopped`;
