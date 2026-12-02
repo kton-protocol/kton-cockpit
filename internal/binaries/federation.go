@@ -346,8 +346,7 @@ func OpenPlanktonSource(dir string) (*pregistry.Registry, error) {
 }
 
 // A registry opened only for its material is kept for the process, by directory, under the position
-// it was opened at (core.ReadPosition: its numbering and a stat of every object file, nothing
-// opened). A process that answers many calls — the MCP server, a held Cockpit — opens each source
+// it was opened at (its Stat: its numbering and a stat of every object file, no record opened). A process that answers many calls — the MCP server, a held Cockpit — opens each source
 // once until it moves, instead of every source on every question about a foton. A read-only
 // registry is never changed after Open, so the one kept can be read by several calls at once.
 var heldSources = struct {
@@ -356,19 +355,19 @@ var heldSources = struct {
 }{m: map[string]heldSource{}}
 
 type heldSource struct {
-	pos core.Position
+	pos Stat
 	reg *pregistry.Registry
 }
 
 func heldPlanktonSource(dir string) (*pregistry.Registry, error) {
-	pos, err := core.ReadPosition(dir)
+	pos, err := ReadStat(dir)
 	if err != nil {
 		return OpenPlanktonSource(dir)
 	}
 	heldSources.Lock()
 	h, ok := heldSources.m[dir]
 	heldSources.Unlock()
-	if ok && h.pos == pos {
+	if ok && h.pos == pos && !pos.Racy {
 		return h.reg, nil
 	}
 	reg, err := OpenPlanktonSource(dir)

@@ -57,7 +57,7 @@ type FeedSigner struct {
 const feedLimit = 1000
 
 // feedPos is where the cursor stands in one registry: its numbering, the last seq read, and the
-// stamp of its object files then (core.Position.Objects), since records not numbered yet change the
+// stamp of its object files then (binaries.Stat.Files), since records not numbered yet change the
 // stamp before they change the numbering.
 const FeedMaxLimit = 10000 // the most records a feed page holds
 
@@ -107,7 +107,7 @@ func askFeed(ctx context.Context, cfg *config.Config, in AskRequest) (*AskResult
 		}
 		for _, layer := range []struct{ kind, dir string }{{"foton", input.PlanktonDir}, {"claim", input.NektonDir}} {
 			key := feedKey(layer.kind, layer.dir)
-			pos, err := core.ReadPosition(layer.dir)
+			pos, err := binaries.ReadStat(layer.dir) // the numbering and a stat of the files: nothing parsed
 			if err != nil || pos.Epoch == "" {
 				continue // no registry, or nothing numbered yet
 			}
@@ -115,7 +115,7 @@ func askFeed(ctx context.Context, cfg *config.Config, in AskRequest) (*AskResult
 			if from.Epoch != pos.Epoch {
 				from = feedPos{Epoch: pos.Epoch}
 			}
-			if page.More || (cur[key].Epoch == pos.Epoch && cur[key].Objects == pos.Objects) {
+			if page.More || (!pos.Racy && cur[key].Epoch == pos.Epoch && cur[key].Objects == pos.Files) {
 				next[key] = cur[key]
 				continue
 			}
@@ -144,9 +144,10 @@ func askFeed(ctx context.Context, cfg *config.Config, in AskRequest) (*AskResult
 					Signers: signers, Envelope: env})
 			}
 			// The stamp goes into the cursor only once the registry was read to its end; a page that
-			// stopped inside it has to be read on from there.
-			if whole {
-				from.Objects = pos.Objects
+			// stopped inside it has to be read on from there. A Racy stamp is not kept (binaries.Stat): a write
+			// in the same ctime tick would leave it equal.
+			if whole && !pos.Racy {
+				from.Objects = pos.Files
 			}
 			next[key] = from
 		}

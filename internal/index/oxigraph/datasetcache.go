@@ -29,7 +29,8 @@ import (
 // A query's dataset (the graphs a configuration's trusted keys may see) changes only when a
 // registry moves or the keys change. It is kept on disk under exactly that, so a query against
 // registries that did not move is the query alone: no reading in, no asking the store what it holds.
-// The positions are read from the registries' own files, which is what reading in compares too.
+// The positions are read from the registries' own files, by their Stat (binaries.Stat: the numbering
+// and a stat of every object file, ctime included, no record parsed), which is what reading in compares too.
 
 // A query's default graph is one view graph per configuration, not the records' graphs listed one
 // by one: the engine joins over a union of a few thousand default graphs graph by graph, which on a
@@ -46,13 +47,20 @@ func datasetKey(inputs []binaries.Input, keys []ed25519.PublicKey, view string) 
 	for _, in := range inputs {
 		for _, dir := range []string{in.PlanktonDir, in.NektonDir} {
 			regs = append(regs, regIRI(dir))
-			pos, err := core.ReadPosition(dir)
+			st, err := binaries.ReadStat(dir)
 			if err != nil {
 				unread = true
 				continue
 			}
-			b, _ := json.Marshal(pos)
-			parts = append(parts, regIRI(dir)+"="+string(b))
+			part := st.String()
+			if st.Racy {
+				// A Racy Stat may stay equal across a write (binaries.Stat), so the key it gives must never
+				// match one kept: a key of its own, once. The view is still built or patched and marked with it.
+				nonce := make([]byte, 8)
+				_, _ = rand.Read(nonce)
+				part += "racy:" + hex.EncodeToString(nonce)
+			}
+			parts = append(parts, regIRI(dir)+"="+part)
 		}
 	}
 	ids := make([]string, 0, len(keys))
