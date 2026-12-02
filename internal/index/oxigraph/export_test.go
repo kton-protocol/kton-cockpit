@@ -71,13 +71,13 @@ func (d *Daemon) GraphQuads(ctx context.Context, g string) ([]Quad, error) {
 func QuadKey(q Quad) string { return quadKey(q) }
 
 // ViewGraphs names the graphs of slot's view a test compares: the record graph, the union of the claims,
-// the rest, the chain graph and every scope graph its metadata names.
+// the rest, the chain graph, the label graph and every scope graph its metadata names.
 func (d *Daemon) ViewGraphs(ctx context.Context, slot string) ([]string, error) {
 	gs, err := d.claimGraphs(ctx, slot)
 	if err != nil {
 		return nil, err
 	}
-	return append([]string{viewIRI(slot), claimsIRI(slot), restIRI(slot), chainIRI(slot)}, gs...), nil
+	return append([]string{viewIRI(slot), claimsIRI(slot), restIRI(slot), chainIRI(slot), labelsIRI(slot)}, gs...), nil
 }
 
 // PreparedView is what prepare answered for a view, for a test.
@@ -251,3 +251,12 @@ func SetDropSuperseded(on bool) func() {
 
 // ContainerName is the name of the daemon's container for the index directory dir.
 func ContainerName(dir string) string { return containerName(dir) }
+
+// LabelsIRI names slot's label graph, for a test.
+func LabelsIRI(slot string) string { return labelsIRI(slot) }
+
+// ClaimsIRI names the union of slot's claims, for a test.
+func ClaimsIRI(slot string) string { return claimsIRI(slot) }
+
+// Relabels is how many label graphs were rewritten for other names or tiers so far, for a test.
+func Relabels() int64 { return relabels.Load() }

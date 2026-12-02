@@ -15,8 +15,8 @@ import (
 	"github.com/kton-protocol/kton-cockpit/internal/config"
 )
 
-// ViewConfigFor is what cfg adds to the kernel's projection: the name and tier of each trusted key,
-// and the repository's templates.
+// ViewConfigFor is what cfg adds to the kernel's projection: the name and tier of each trusted key
+// (for the view's label graph, ADR-025 D1), and the repository's templates.
 func ViewConfigFor(cfg *config.Config) (ViewConfig, error) {
 	vc := ViewConfig{Signers: map[string]Signer{}}
 	for _, k := range cfg.TrustedKeys() {
@@ -86,7 +86,9 @@ func ClaimDataset(u *binaries.Union, keys []ed25519.PublicKey, vc ViewConfig, so
 	resolved := func(h string) bool { _, ok := u.Nekton.Claim("sha256:" + h); return ok }
 	view := projectClaims(trusted, links, positionsOf(links, resolved), resolved, vc)
 	split, meta := scopeGraphs("query", view, sources)
-	return NTriples(append(view, meta...)), NQuads(split), describeGraphs(meta), nil
+	// The signers' names and tiers are in the default graph, as the daemon lists its label graph there
+	// (ADR-025 D1): the same triples, so a container answers as the daemon does.
+	return NTriples(append(append(view, meta...), signerLabels(view, vc.Signers)...)), NQuads(split), describeGraphs(meta), nil
 }
 
 // claimView builds the query projection from the store: the quads of the trusted claims' graphs
