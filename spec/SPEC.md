@@ -1941,7 +1941,7 @@ MUST be pinned by digest; a running daemon from another image or store schema is
 written under another schema is emptied first.
 
 In `oxigraph`, the names and tiers a claims query reads (`rdfs:label` and `nk:tier` of a signer, §9.11) are written from
-the calling configuration into a label graph of the view (`urn:kton:view:<slot>:labels`), listed as one more
+the calling configuration into the view's reader graph (`urn:kton:view:<slot>:labels`), listed as one more
 default graph beside the records and the union of the claims, and only for the keys that sign a claim node of
 the view; they are in no other graph of the view and not in what decides whether it is current (ADR-025 D1).
 A renamed key file or a key moved to another tier MUST change the next answer and MUST NOT build or patch
@@ -1953,11 +1953,11 @@ triples into its default graph, so both answer alike.
 > `TestQuery_TheIndexAnswersAsAContainerForTheQueryDoes` (`-tags docker`).
 
 A view's union of the claims (`urn:kton:view:<slot>:claims`, what a query over the claims reads) MUST hold
-exactly what its claim graphs and its rest hold (the chain and label graphs are not in it), however the view got there: built whole, replaced graph by
-graph (a graph whose content did not change stays), or patched by what arrived (ADR-022). An incremental edit
-MUST equal a full build whether or not two graphs share a triple: what a changed or removed graph gave up
-leaves the union only where no graph of the view still holds it, and what came is added after every
-deletion. A build or patch MUST then check its view before any query reads it, once per build and never on a
+exactly what the scope graphs it lists and their side graphs hold (the chain and reader graphs are not in it), however
+the view got there: assembled whole, or patched by what arrived (ADR-022), its scope graphs adopted, derived or kept
+(ADR-025 D2). An incremental edit MUST equal a full build whether or not two graphs share a triple: what a graph gave
+up, or what a graph the view no longer lists held, leaves the union only where no graph the view lists after the edit
+still holds it, and what came is added after every deletion. A build or patch MUST then check its view before any query reads it, once per build and never on a
 warm query: the claim nodes (`a nk:Claim`) of the union and of its claim graphs are counted, and a difference
 (a node the union lost, a node in two graphs, a node in the union alone) unmarks the view, which is built
 again whole; a view that still differs fails the query (`ErrPartialView`, naming both counts and
@@ -1966,7 +1966,38 @@ only: it cannot see records the store lacks (a registry marked current without w
 counts then come out short alike; only the epoch below closes that.
 
 > **Checked by:** `TestOxigraph_AnIncrementalUnionIsTheUnionOfItsGraphs`, `TestOxigraph_APartialViewIsRebuiltOrRefused`,
-> `TestOxigraph_APatchedViewIsAFullBuild`, `TestOxigraph_AViewAfterASourceLeftIsAFullBuild` (`-tags docker`).
+> `TestOxigraph_APatchedViewIsAFullBuild`, `TestOxigraph_AViewAfterASourceLeftIsAFullBuild`,
+> `TestShared_ARepeatedOtherQuadStaysInTheUnion` (`-tags docker`).
+
+A view does not own its scope graphs: it lists shared ones (ADR-025 D2). A scope graph (`urn:kton:sg:<n>`, its name
+opaque and found by its metadata, never derived) holds one scope's claim nodes, its side graph (`…:side`) what those
+claims assert about something else; the view's reader graph holds their metadata (`nk:ClaimGraph`, `nk:scope`,
+`nk:claims`, label, `nk:parent`, `nk:source`) beside the labels, and the records graph, the union, the chain graph
+and the mark stay the view's own. A reader computes each scope graph's identity from the projection's fingerprint
+(the view version and templates, not the signers' names), the index directory, the cockpit build, the scope's seed,
+its heads among the claims that resolve in the reader's registries, and, per registry, a digest of the attributions
+by each trusted key of the scope's claims that the registry attests (`urn:kton:att:…` in `urn:kton:index`, written
+when a registry is read). No registry path is in it. Equal identities MUST mean equal graphs: a reader lists a graph
+registered under the identity it computed (adopt), else derives it from the graph it lists (patched in place only
+while no other reader's mark lists it, on a copy otherwise), else builds it; every listed graph MUST equal what a
+full build of the reader's own inputs puts there, and every `nk:signer` in it MUST be one of the reader's trusted
+keys. A graph whose scope receives a replacement from another scope, or that a reader derives on a copy at
+`shareMaxClaims` (2000) claims or more, carries the reader's slot in its identity and is its own; a later claim in
+another scope that replaces a claim of a scope touches that scope. Before adopting, a reader asks whether a graph has
+a signer outside its trusted keys; on yes it builds its own and names the graph in the answer's `index` section
+(`refused`). Graphs are shared on every daemon of store schema 3, with no mode, and only between readers that keep
+their bookkeeping in one index directory (an `index.url` daemon's readers keep theirs apart). A reader takes its
+view's lock, then the identity locks of what it adopts, derives or releases in sorted order, and holds them until
+its mark lists the result. A shared graph no reader's mark lists any more is unregistered by the update in which its
+last reader lets it go, and emptied right after; a view that is dropped lets its graphs go the same way.
+
+> **Checked by:** `TestShared_TwoReadersDeriveOnceAndAdopt`, `TestShared_InPlaceOnlyWhenNoOtherReaderListsIt`,
+> `TestShared_AReaderNeverListsAGraphWithAnUntrustedSigner`, `TestShared_TheSignerCheckRefusesAGraphWithAnUntrustedSigner`,
+> `TestShared_ALaterCrossScopeReplacementTouchesItsTarget`, `TestShared_AnAdoptedGraphIsNotPatchedBeforeTheMarkListsIt`,
+> `TestShared_EveryDaemonShares`, `TestOxigraph_APatchedViewIsAFullBuild` (three readers, each held against a full build
+> of its own with nothing shared, every identity with one content), `TestSparql_TheExamplesAnswerOverAFixture` (a copy of
+> the checkout, its registries at other paths, lists the same graphs and answers every example alike) (`-tags docker`),
+> `TestViewState_ScopeGraphIsTheListedGraph`.
 
 `cockpit index rebuild` (and a store emptied for another schema) MUST lose nothing for a query that reads the
 store meanwhile. The store carries an epoch (`urn:kton:epoch` in `urn:kton:index`), replaced in the same
@@ -2004,7 +2035,8 @@ off every view that listed it, so such a view is built whole (or seeded from its
 that view never listed the registry, ADR-025 D3) and the registry read from 0 at its next query. It MUST NOT touch `urn:kton:observed:*`, loaded graphs (§12.6), the views, or a graph another
 registry still holds. A build sweeps after it finishes, at most once an hour per index directory and never
 on a warm query, and never while another build runs. The same sweep drops a view (the graphs of one set of
-registries, trusted keys and templates, with its mark and kept file) that no repository read within `evictAfter`,
+registries, trusted keys and templates, with its mark and kept file, and the shared scope graphs it listed that no
+other view lists) that no repository read within `evictAfter`,
 by the read notes kept per view, with the same first-sight mark for a view without a note; it never drops
 the view of the build that sweeps (for `index sweep`, the view the current configuration and trusted keys name) or one that
 is being built. `cockpit index sweep [--older <duration>]` sweeps now and prints what it evicted.
@@ -2031,7 +2063,8 @@ sweep. Answers are the same: a dropped view is built again by the next query tha
 A view is brought up to date by what arrived since it was built (ADR-022), and a view whose inputs only grew
 is too (ADR-025 D3): when a registry joins a repository's federation or a key joins its trust, the new view is
 its predecessor's (the view the same repository root reads through now) plus a delta, not a full build. The
-predecessor's graphs are copied into the new view inside the store, then patched in one update: a registry
+predecessor's own graphs (records, union, chain, reader graph) are copied into the new view inside the store and its
+mark lists the same shared scope graphs (ADR-025 D2), then the view is patched in one update: a registry
 that joined is read as a delta from 0, a key that joined brings every attestation by it that one of the view's
 registries holds with its record, a claim waiting on what arrived is admitted, and the claims a new signature
 touches and the claims replacing them are projected again. The new view MUST equal, as sets of triples, a full
