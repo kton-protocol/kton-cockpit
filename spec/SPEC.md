@@ -1345,12 +1345,19 @@ way a repo backend is registered (§5.5).
 - A kind that is not available in the build MUST be refused when the configuration is loaded.
 - Readers of one repository MUST be able to run at once — an editor, a watcher and a script are
   separate processes. A union is opened in memory by each reader and written nowhere, so readers do not
-  wait for each other to read; fetching a source into its cache takes turns under a lock.
+  wait for each other to read. Fetching or pulling a source into its cache takes the cache's lock
+  exclusively, and a union read holds it shared while it opens the cache in place, so no read sees a
+  source half pulled.
+- A claim that waits for its seed or prev is not a refused record, however many lines hold it (a
+  co-signature, two sources mirroring it).
 
 > **Checked by:** `TestFederation_ReadsTheUnionOfOwnAndSources`, `TestFederation_UnknownKindIsRefusedAtLoad`,
 > `TestFederation_ReadingASourceLeavesItAsItWas`, `TestFederation_ConcurrentReadersAllAnswerWhileTheSourceChanges`,
 > `TestFederation_ALineASourceCannotParseFailsTheUnion`, `TestFederation_ARecordASourceCannotLoadFailsTheUnion`,
-> `TestFederation_ARecordAddWouldRefuseFailsTheUnion`, `TestFederation_TheUnionIsReadInPlace`.
+> `TestFederation_ARecordAddWouldRefuseFailsTheUnion`, `TestFederation_TheUnionIsReadInPlace`,
+> `TestFederation_AClaimWaitingInTwoSourcesDoesNotFailTheUnion`, `TestFederation_ACoSignedWaitingClaimDoesNotFailTheUnion`,
+> `TestFederation_ARefusedLineBesideAWaitingClaimFailsTheUnion`, `TestFederation_ACorruptObjectInASourceFailsTheUnion`,
+> `TestFederation_APullAndAUnionReadTakeTurns`.
 
 ### 9.9 A query of one's own *(optional)*
 

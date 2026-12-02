@@ -14,22 +14,23 @@
 - **A federated read no longer copies every source into the cache.** The union of the own registry and every
   federation source is the kernels' `OpenUnion` (kton.dev/plankton and kton.dev/nekton `registry.OpenUnion`),
   read in place and read-only; the `union-<stamp>` copies under the user cache, their sweep and the
-  `union.lock` are gone, and fetching a source takes turns under `fetch.lock`. A source holding a record the
-  union does not take is still named: plankton's `Degraded` and Add's own `CheckAdmissible`, nekton's
-  `Unreadable` and `Dropped` beyond `Deferred`, then each input alone to name it. Measured over 50 sources
-  (2,250 records): a cold read (the first after a change) 3.3 s → 0.6 s, and the cache 14 MB → 0.2 MB.
+  `union.lock` are gone. Fetching and `federation pull` / `sync` take the sources' `fetch.lock` exclusively,
+  and a union read holds it shared while the kernels open the clones (`flock.Shared`), so a read never sees a
+  clone half reset. A source holding a record the union does not take is still named: plankton's `Degraded`
+  and Add's own `CheckAdmissible`, nekton's `Unreadable` and the lines `Dropped` beyond those of claims the
+  kernel holds waiting (`DeferredClaim` of the id each signed line's envelope derives), then each input alone
+  to name it. A waiting claim held on several lines (co-signed, or mirrored by two sources) is not refused.
+  Measured over 50 sources (2,250 records): a cold read (the first after a change) 3.3 s → 0.6 s, and the
+  cache 14 MB → 0.2 MB.
   A pinned query run (ADR-020) still builds its filtered copy (`binaries.PinnedUnion`) until kton's
   `OpenUnionKeep` is released. SPEC §9.8.
 - **Go API:** `binaries.ReadDirs` is removed (there are no union directories any more); `binaries.OpenUnion`
-  is the read side.
+  is the read side. `binaries.LockSources` is what a fetch or pull holds; a union read holds the same lock with `flock.Shared`.
 
 ### Migrating
 
 - **Old `union-*` directories** under `<user cache>/kton-cockpit/<repo hash>/` can be deleted; this cockpit no
   longer reads or removes them (only an older cockpit sweeps them, after an hour unread).
-- A nekton store holding a claim that waits for a seed or prev no registry of the union holds, in more than one
-  line (co-signed, or held by two sources), now fails the union like a refused line: the kernel counts both in
-  `Dropped` and does not tell them apart.
 
 ## v0.5.17 — 2026-12-02
 

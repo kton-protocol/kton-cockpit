@@ -15,6 +15,7 @@ import (
 	"github.com/kton-protocol/kton-cockpit/cockpit/source"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
 	"github.com/kton-protocol/kton-cockpit/internal/flock"
+	nclaim "kton.dev/nekton/claim"
 	nregistry "kton.dev/nekton/registry"
 	"kton.dev/plankton/core"
 	pregistry "kton.dev/plankton/registry"
@@ -135,11 +136,10 @@ func Inputs(ctx context.Context, cfg *config.Config) ([]Input, error) {
 		return nil, err
 	}
 	// Two cockpits reading one repository — an editor and a watcher, or fifteen asks at once — take
-	// turns fetching: a first fetch clones into the cache. Reading what was fetched needs no lock, since
-	// nothing a read does writes there.
-	unlock, err := flock.Lock(filepath.Join(base, "fetch.lock"))
+	// turns fetching: a first fetch clones into the cache.
+	unlock, err := LockSources(cfg)
 	if err != nil {
-		return nil, fmt.Errorf("locking the source cache: %w", err)
+		return nil, err
 	}
 	defer unlock()
 	for _, s := range srcs {
@@ -163,6 +163,28 @@ func Inputs(ctx context.Context, cfg *config.Config) ([]Input, error) {
 	}
 	return out, nil
 }
+
+// LockSources holds the sources' cache for a writer until the returned function is called: a fetch, or a
+// pull, which resets a clone and rewrites its store files. A union read holds it shared (readSources) while
+// the kernels open the clones in place, so a read never sees a store half rewritten.
+func LockSources(cfg *config.Config) (func(), error) { return lockSources(cfg, flock.Lock) }
+
+func readSources(cfg *config.Config) (func(), error) { return lockSources(cfg, flock.Shared) }
+
+func lockSources(cfg *config.Config, lock func(string) (func(), error)) (func(), error) {
+	base, err := cacheDir(cfg)
+	if err != nil {
+		return nil, err
+	}
+	unlock, err := lock(filepath.Join(base, "fetch.lock"))
+	if err != nil {
+		return nil, fmt.Errorf("locking the source cache: %w", err)
+	}
+	return unlock, nil
+}
+
+// unionOpening is called while OpenUnion holds the sources shared (a test's hook).
+var unionOpening = func() {}
 
 // cacheDir is outside the repository: what a source fetched is derived, and a repository holds nothing
 // the cockpit derived on its own.
@@ -224,6 +246,12 @@ func OpenUnion(ctx context.Context, cfg *config.Config) (*Union, error) {
 	if err != nil {
 		return nil, err
 	}
+	unlock, err := readSources(cfg)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
+	unionOpening()
 	var pdirs, ndirs []string
 	for _, in := range inputs {
 		if Exists(in.PlanktonDir) {
@@ -253,13 +281,24 @@ func OpenUnion(ctx context.Context, cfg *config.Config) (*Union, error) {
 	if u.Nekton, err = nregistry.OpenUnion(ndirs...); err != nil {
 		return nil, fmt.Errorf("opening the nekton union: %w", err)
 	}
-	if err := whole(u.Plankton, u.Nekton); err != nil {
+	if err := whole(u.Plankton, u.Nekton, func() (raw []nregistry.Record) {
+		for _, d := range ndirs {
+			if n, err := OpenNektonSource(d); err == nil {
+				raw = append(raw, n.RawRecords()...)
+			}
+		}
+		return raw
+	}); err != nil {
 		// The kernels count what they left out of a union, not where it was; each input alone, as the
 		// kernel reads it, names the one that holds it.
 		for _, in := range inputs {
 			p, _ := OpenPlanktonSource(in.PlanktonDir)
 			n, _ := OpenNektonSource(in.NektonDir)
-			if err := whole(p, n); err != nil {
+			var raw func() []nregistry.Record
+			if n != nil {
+				raw = n.RawRecords
+			}
+			if err := whole(p, n, raw); err != nil {
 				return nil, fmt.Errorf("source %s: %w", in.Name, err)
 			}
 		}
@@ -269,8 +308,8 @@ func OpenUnion(ctx context.Context, cfg *config.Config) (*Union, error) {
 }
 
 // whole says why p and n, as the kernels opened them, are not every record their stores hold. A nil
-// registry is no layer.
-func whole(p *pregistry.Registry, n *nregistry.Registry) error {
+// registry is no layer; raw gives every line of the stores n was opened from.
+func whole(p *pregistry.Registry, n *nregistry.Registry, raw func() []nregistry.Record) error {
 	if p != nil {
 		if d := p.Degraded(); d > 0 {
 			return fmt.Errorf("its plankton registry skipped %d record(s) on load", d)
@@ -289,11 +328,26 @@ func whole(p *pregistry.Registry, n *nregistry.Registry) error {
 		if u := n.Unreadable(); u > 0 {
 			return fmt.Errorf("its nekton store has %d line(s) that do not parse: this read is incomplete", u)
 		}
-		// Dropped counts what was refused and every line still waiting for its seed or prev; Deferred
-		// counts the waiting claims. More dropped than waiting is a line the kernel refused (kton-review
-		// F1 on #198) — or a second line of a claim that waits, which the kernel does not tell apart.
+		// Dropped counts the lines the kernel refused (kton-review F1 on #198) and every line of a claim
+		// still waiting for its seed or prev; Deferred counts the waiting claims, not their lines. A claim
+		// held by two sources, or co-signed, waits on two lines, so only when more is dropped than
+		// waits are the waiting lines counted: a signed line whose envelope derives (never its stored
+		// id, which a planted line could fake) a claim the kernel holds waiting.
 		if d := n.Dropped() - n.Deferred(); d > 0 {
-			return fmt.Errorf("its nekton store has %d line(s) the kernel refused to read", d)
+			waiting := 0
+			for _, rec := range raw() {
+				if !rec.Envelope.HasSignature() {
+					continue
+				}
+				if _, payload, err := nclaim.ParseEnvelope(rec.Envelope); err == nil {
+					if _, _, ok := n.DeferredClaim(nclaim.ClaimID(payload)); ok {
+						waiting++
+					}
+				}
+			}
+			if d := n.Dropped() - waiting; d > 0 {
+				return fmt.Errorf("its nekton store has %d line(s) the kernel refused to read", d)
+			}
 		}
 	}
 	return nil

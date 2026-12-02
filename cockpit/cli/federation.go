@@ -191,6 +191,12 @@ func printSynced(s Synced) {
 
 func pullSourcesTo(ctx context.Context, cfg *config.Config, args []string, emit func(Synced)) (int, error) {
 	n := 0
+	// A pull resets a clone that union reads open in place: it waits for them, and they for it.
+	unlock, err := binaries.LockSources(cfg)
+	if err != nil {
+		return 0, err
+	}
+	defer unlock()
 	for _, s := range cfg.Raw.Federation.Sources {
 		if len(args) > 0 && s.Name != args[0] {
 			continue
