@@ -2,6 +2,8 @@ package oxigraph
 
 import (
 	"crypto/ed25519"
+	"fmt"
+	"strconv"
 
 	"context"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
@@ -177,4 +179,52 @@ func SetApplyHook(f func(reg string)) func() {
 // Post sends a form to the daemon as the client does, with its token, for a test.
 func (d *Daemon) Post(ctx context.Context, path, accept string, form url.Values) ([]byte, error) {
 	return d.post(ctx, path, accept, form)
+}
+
+// StateRequests is how many state requests were sent so far, for a test.
+func StateRequests() int64 { return stateRequests.Load() }
+
+// SetStateChunk sets how many registries one state request names, for a test; it returns the undo.
+func SetStateChunk(n int) func() {
+	was := stateChunk
+	stateChunk = n
+	return func() { stateChunk = was }
+}
+
+// RegStates is what the index holds of each of regs, asked as a query asks it (batched) and asked one
+// registry at a time with the query each registry was asked with before the batch, for a test that the
+// two agree.
+func (d *Daemon) RegStates(ctx context.Context, regs []string) (batched, single map[string]string, err error) {
+	all, err := d.states(ctx, regs)
+	if err != nil {
+		return nil, nil, err
+	}
+	batched, single = map[string]string{}, map[string]string{}
+	for _, reg := range regs {
+		batched[reg] = fmt.Sprintf("%+v", all[reg])
+		q := fmt.Sprintf(`SELECT ?p ?o WHERE { GRAPH <%s> { <%s> ?p ?o FILTER(?p IN (<%sposition>, <%scursor>, <%skey>, <%sarrivals>, <%sheld>)) } }`,
+			indexGraph, reg, kNS, kNS, kNS, kNS, kNS)
+		rows, err := d.selectCSV(ctx, url.Values{"query": {q}})
+		if err != nil {
+			return nil, nil, err
+		}
+		s := regState{keys: map[string]bool{}}
+		for _, r := range rows {
+			switch r["p"] {
+			case kNS + "position":
+				s.position = r["o"]
+			case kNS + "cursor":
+				s.cursor, _ = strconv.Atoi(r["o"])
+			case kNS + "key":
+				s.keys[r["o"]] = true
+			case kNS + "held":
+				s.held = r["o"]
+			case kNS + "arrivals":
+				s.arrivals, _ = strconv.Atoi(r["o"])
+				s.numbered = true
+			}
+		}
+		single[reg] = fmt.Sprintf("%+v", s)
+	}
+	return batched, single, nil
 }

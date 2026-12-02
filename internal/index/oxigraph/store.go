@@ -100,17 +100,32 @@ func (d *Daemon) prepare(ctx context.Context, cfg *config.Config, keys []ed25519
 		duringBuild()
 	}
 	kept := true
+	type layerDir struct{ layer, dir string }
 	var regs, nektonDirs []string
+	var dirs []layerDir
 	for _, in := range inputs {
 		nektonDirs = append(nektonDirs, in.NektonDir)
-		for _, r := range []struct{ layer, dir string }{{"plankton", in.PlanktonDir}, {"nekton", in.NektonDir}} {
-			changed, err := d.apply(ctx, r.layer, r.dir, keys)
-			if err != nil {
-				return nil, fmt.Errorf("reading %s registry %s into the index: %w", r.layer, r.dir, err)
-			}
-			kept = kept && !changed
+		for _, r := range []layerDir{{"plankton", in.PlanktonDir}, {"nekton", in.NektonDir}} {
+			dirs = append(dirs, r)
 			regs = append(regs, regIRI(r.dir))
 		}
+	}
+	// What the index holds of every registry, in one request; a registry whose Stat did not move since the
+	// position stored there is current, and nothing of it is opened or parsed.
+	states, err := d.states(ctx, regs)
+	if err != nil {
+		return nil, err
+	}
+	for i, r := range dirs {
+		s := states[regs[i]]
+		if unmoved(r.dir, s, keys) {
+			continue
+		}
+		changed, err := d.apply(ctx, r.layer, r.dir, keys, s)
+		if err != nil {
+			return nil, fmt.Errorf("reading %s registry %s into the index: %w", r.layer, r.dir, err)
+		}
+		kept = kept && !changed
 	}
 	// What each registry had brought when this build read it: the numbers the view is marked with, read
 	// before the records so that a record landing meanwhile is in the next delta, never lost.
@@ -182,34 +197,92 @@ type regState struct {
 	held     string          // core.Position.Held the index expects of the registry; "" when none was written
 }
 
+// stateChunk is how many registries one state request names: well within what a query carries.
+var stateChunk = 500
+
+// stateRequests counts the requests states sent, for a test that a query asks once for all its registries.
+var stateRequests atomic.Int64
+
+// states is what the index holds of each of regs, in one request (or one per stateChunk registries).
+// A registry the index never read has the zero state, with an empty key set.
+func (d *Daemon) states(ctx context.Context, regs []string) (map[string]regState, error) {
+	out := make(map[string]regState, len(regs))
+	for _, r := range regs {
+		out[r] = regState{keys: map[string]bool{}}
+	}
+	uniq := slices.Sorted(maps.Keys(out))
+	for i := 0; i < len(uniq); i += stateChunk {
+		chunk := uniq[i:min(i+stateChunk, len(uniq))]
+		vals := make([]string, len(chunk))
+		for j, r := range chunk {
+			vals[j] = "<" + r + ">"
+		}
+		q := fmt.Sprintf(`SELECT ?r ?p ?o WHERE { GRAPH <%s> { VALUES ?r { %s } ?r ?p ?o FILTER(?p IN (<%sposition>, <%scursor>, <%skey>, <%sarrivals>, <%sheld>)) } }`,
+			indexGraph, strings.Join(vals, " "), kNS, kNS, kNS, kNS, kNS)
+		stateRequests.Add(1)
+		rows, err := d.selectCSV(ctx, url.Values{"query": {q}})
+		if err != nil {
+			return nil, err
+		}
+		for _, r := range rows {
+			s, ok := out[r["r"]]
+			if !ok {
+				continue
+			}
+			switch r["p"] {
+			case kNS + "position":
+				s.position = r["o"]
+			case kNS + "cursor":
+				s.cursor, _ = strconv.Atoi(r["o"])
+			case kNS + "key":
+				s.keys[r["o"]] = true
+			case kNS + "held":
+				s.held = r["o"]
+			case kNS + "arrivals":
+				s.arrivals, _ = strconv.Atoi(r["o"])
+				s.numbered = true
+			}
+			out[r["r"]] = s
+		}
+	}
+	return out, nil
+}
+
+// state is what the index holds of one registry.
 func (d *Daemon) state(ctx context.Context, reg string) (regState, error) {
-	q := fmt.Sprintf(`SELECT ?p ?o WHERE { GRAPH <%s> { <%s> ?p ?o FILTER(?p IN (<%sposition>, <%scursor>, <%skey>, <%sarrivals>, <%sheld>)) } }`,
-		indexGraph, reg, kNS, kNS, kNS, kNS, kNS)
-	rows, err := d.selectCSV(ctx, url.Values{"query": {q}})
+	m, err := d.states(ctx, []string{reg})
 	if err != nil {
 		return regState{}, err
 	}
-	s := regState{keys: map[string]bool{}}
-	for _, r := range rows {
-		switch r["p"] {
-		case kNS + "position":
-			s.position = r["o"]
-		case kNS + "cursor":
-			s.cursor, _ = strconv.Atoi(r["o"])
-		case kNS + "key":
-			s.keys[r["o"]] = true
-		case kNS + "held":
-			s.held = r["o"]
-		case kNS + "arrivals":
-			s.arrivals, _ = strconv.Atoi(r["o"])
-			s.numbered = true
-		}
-	}
-	return s, nil
+	return m[reg], nil
 }
 
-// apply brings one registry up to date and reports whether anything was read.
-func (d *Daemon) apply(ctx context.Context, layer, dir string, trusted []ed25519.PublicKey) (bool, error) {
+// unmoved says whether the registry in dir is current in the index without reading it: its Stat now is the
+// Stat of the position the index stored (binaries.Stat says why every change to its records moves it), the
+// index numbered what it brought, and every trusted key was attributed already. It never decides the
+// opposite: a registry it does not call unmoved goes to apply, which reads its full position through the
+// kernel and decides there. A Stat is only compared, never stored: the position the index keeps, and the
+// Held it checks loss against, are read in full on that path, as before.
+func unmoved(dir string, s regState, trusted []ed25519.PublicKey) bool {
+	if s.position == "" || !s.numbered {
+		return false
+	}
+	for _, k := range trusted {
+		if !s.keys[hex.EncodeToString(k)] {
+			return false
+		}
+	}
+	var stored core.Position
+	if json.Unmarshal([]byte(s.position), &stored) != nil {
+		return false
+	}
+	st, err := binaries.ReadStat(dir)
+	return err == nil && st == binaries.StatOf(stored)
+}
+
+// apply brings one registry up to date and reports whether anything was read. s is the registry's state
+// as prepare read it for all of them; apply reads it again under the registry's lock.
+func (d *Daemon) apply(ctx context.Context, layer, dir string, trusted []ed25519.PublicKey, s regState) (bool, error) {
 	reg := regIRI(dir)
 	pos, err := core.ReadPosition(dir) // before the records, as kton#233 asks
 	if err != nil {
@@ -232,9 +305,8 @@ func (d *Daemon) apply(ctx context.Context, layer, dir string, trusted []ed25519
 		}
 		return true
 	}
-	s, err := d.state(ctx, reg)
-	if err != nil || current(s) {
-		return false, err
+	if current(s) {
+		return false, nil
 	}
 	if d.Dir != "" { // two cockpits reading the same registry take turns; the second finds it current
 		unlock, err := flock.Lock(filepath.Join(d.Dir, strings.TrimPrefix(reg, kNS+"reg:")+".lock"))

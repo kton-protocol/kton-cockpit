@@ -4,6 +4,16 @@
 
 ### Changed
 
+- **The index tells an unmoved registry by a stat, and asks for all registries at once** (performance; the
+  answers are the same). Deciding whether a registry moved, for the kept dataset and before reading it in, no
+  longer parses every record of every source on every `ask`: it compares the registry's numbering and a stat
+  of its object files (`binaries.ReadStat`, the kernel's `ReadPositionWith` counting no keys) with the
+  position the index stored, and reads the full position through the kernel only for a registry that moved.
+  What the index holds of the registries is one request for all of them (`VALUES`, 500 per request) instead
+  of one per registry, and a patched view's mark rewrites `builtAt` only for the registries that brought
+  something. `ask feed`, the held material sources and `index registries` (`stale`) use the same stat.
+  Measured (`TestScale_NoChangeAskTiming`, `KTON_INDEX_SCALE=1`): 102 registries, warm ask 119 ms → 24 ms, one
+  source moved 433 ms → 80 ms; 202 registries with 100 records each, 526 ms → 65 ms and 1.29 s → 0.21 s.
 - **Install, spectrums and package labels are in the packages module** (`cockpit/workflowmod`): the core package no
   longer depends on `ktonpkg` or `internal/packages`. Go API break, moved and not changed: `(*Cockpit).Install` is
   `workflowmod.Install(ctx, c, …)`, with `InstallRequest`, `InstallResult` and `FormatInstall`; `cockpit/tool` installs

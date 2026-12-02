@@ -107,7 +107,7 @@ func askFeed(ctx context.Context, cfg *config.Config, in AskRequest) (*AskResult
 		}
 		for _, layer := range []struct{ kind, dir string }{{"foton", input.PlanktonDir}, {"claim", input.NektonDir}} {
 			key := feedKey(layer.kind, layer.dir)
-			pos, err := core.ReadPosition(layer.dir)
+			pos, err := binaries.ReadStat(layer.dir) // the numbering and a stat of the files: nothing parsed
 			if err != nil || pos.Epoch == "" {
 				continue // no registry, or nothing numbered yet
 			}

@@ -1115,7 +1115,16 @@ func (d *Daemon) patchView(ctx context.Context, in patchIn) (ds *prepared, ok bo
 	}
 	u.WriteString("DELETE WHERE { GRAPH " + m + " { " + v + " <" + kNS + "key> ?x } } ;\n")
 	u.WriteString("DELETE WHERE { GRAPH " + m + " { " + v + " <" + kNS + "defHash> ?x } } ;\n")
+	// Only the registries that brought something get a new builtAt: the others' stands (their generation is
+	// what the gate above required, so builtGen stands too), and a patch over a few moved registries of a
+	// large union does not rewrite a line per registry.
+	var moved []string
 	for _, r := range in.regs {
+		if mark.builtAt[r] != in.built.arrivals[r] {
+			moved = append(moved, r)
+		}
+	}
+	for _, r := range moved {
 		u.WriteString("DELETE WHERE { GRAPH " + m + " { <" + r + "> <" + kNS + "builtAt> ?x } } ;\n")
 	}
 	for _, g := range slices.Sorted(maps.Keys(newHash)) {
@@ -1123,7 +1132,7 @@ func (d *Daemon) patchView(ctx context.Context, in patchIn) (ds *prepared, ok bo
 	}
 	u.WriteString("INSERT DATA { GRAPH " + m + " { " + v + " <" + kNS + "key> " + strconv.Quote(in.key) +
 		" ; <" + kNS + "defHash> " + strconv.Quote(defHash) + " .\n")
-	for _, r := range in.regs {
+	for _, r := range moved {
 		fmt.Fprintf(&u, "<%s> <%sbuiltAt> \"%d\"^^<%s> .\n", r, kNS, in.built.arrivals[r], xsdInteger)
 	}
 	for _, g := range slices.Sorted(maps.Keys(newHash)) {

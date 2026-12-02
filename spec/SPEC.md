@@ -1907,7 +1907,16 @@ attributed under, or when the kernel's `Held` digest of the record keys the regi
 index's own (what it stored at the last read, plus the keys that read brought): a registry that lost a record
 behind the kernel's back (a checkout or merge) is read again from 0, even when its numbering grew meanwhile
 (`Held` detects loss, not a forger who cancels it; `TestOxigraph_ARecordRemovedWhileTheNumberingGrowsIsForgotten`, `-tags docker`); a read only adds until it is done, so a concurrent answer never lacks a record the registry
-held. Attribution is kept per registry, as its own copy of a record carries it. A query's dataset is chosen
+held. Whether a position is equal is decided by its stat part alone: the numbering and the path, size and
+modification time of every object file (`ReadPositionWith` counting no keys), so a registry that did not
+move costs a stat of its files and no record is parsed; the full position, `Held` included, is read through
+the kernel only for a registry whose stat part moved, and only that is stored. A file replaced by other bytes
+of the same size and modification time is not seen, as the kernel's position does not see it either
+(`TestStat_MovesWithEveryChangeToTheRecords`, `TestStat_IsTheStatPartOfTheFullPosition`,
+`TestStat_ASameSizeSameTimeRewriteIsTheKernelsStatedLimit`). What the index holds of the registries is asked
+in one request for all of them, and a query writes nothing for a registry that did not move
+(`TestOxigraph_OneStateRequestForAllRegistriesAndNoWritesForTheUnmoved`,
+`TestOxigraph_TheBatchedStateIsThePerRegistryState`, `-tags docker`). Attribution is kept per registry, as its own copy of a record carries it. A query's dataset is chosen
 per query: the default graph holds every plankton record of the union and its attribution to the keys the
 configuration trusts; the named graphs hold the claims such a
 key signed, and that attribution. So what one configuration trusts never reaches another's answer, and the

@@ -174,9 +174,10 @@ func (d *Daemon) RegistryList(ctx context.Context) ([]Registry, error) {
 		sort.Slice(r.ReadBy, func(i, j int) bool { return r.ReadBy[i].Root < r.ReadBy[j].Root })
 		if r.Dir != "" {
 			stale := true
-			if pos, err := core.ReadPosition(r.Dir); err == nil {
-				b, _ := json.Marshal(pos)
-				stale = string(b) != string(r.Position)
+			// Moved as a query decides it (store.go, unmoved): by the Stat alone, nothing parsed.
+			var stored core.Position
+			if st, err := binaries.ReadStat(r.Dir); err == nil && json.Unmarshal(r.Position, &stored) == nil {
+				stale = st != binaries.StatOf(stored)
 			}
 			r.Stale = &stale
 		}
