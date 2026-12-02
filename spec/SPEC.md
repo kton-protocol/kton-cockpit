@@ -1902,7 +1902,8 @@ A start of the daemon on a store whose write-ahead log exceeds 256 MiB first flu
 
 A daemon a v0.5.17 cockpit started (its `daemon.json` also has `token` and `guarded`) is used as it is, and the
 next start removes the index directory's `token` file (`TestOxigraph_ADaemonFromV0517WithATokenIsUsedAsItIs`;
-`TestOxigraph_AStartRemovesTheTokenFileOfV0517`, `-tags docker`).
+`TestOxigraph_AStartRemovesTheTokenFileOfV0517`, `-tags docker`). A daemon that answers 401 or 403 to the
+cockpit's check is not up, and is started again on its store (`TestOxigraph_ADaemonThatRefusesEveryRequestIsNotUp`).
 
 `oxigraph` reads records as `memory` does and evaluates vocabulary queries on one Oxigraph per machine,
 which the first such query starts. The engine restarts it after a crash or a reboot (`unless-stopped`;

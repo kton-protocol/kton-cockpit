@@ -553,8 +553,10 @@ func (d *Daemon) ping(ctx context.Context) error {
 		return err
 	}
 	resp.Body.Close()
-	// Anything below 500 shows a server is there.
-	if resp.StatusCode >= 500 {
+	// Anything below 500 shows a server is there, except a refusal: a daemon a v0.5.17 cockpit started on an
+	// image that wanted its token answers 401 or 403 to every request now, so it counts as not up and is
+	// started again on its store (cockpit-runtime N1 on #335).
+	if resp.StatusCode >= 500 || resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
 		return fmt.Errorf("%s answers %s", d.URL, resp.Status)
 	}
 	return nil

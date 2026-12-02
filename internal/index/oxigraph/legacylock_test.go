@@ -53,3 +53,21 @@ func TestOxigraph_ADaemonFromV0517WithATokenIsUsedAsItIs(t *testing.T) {
 		t.Fatalf("the token file is mounted into the adopted daemon and stays until the next start: %v", err)
 	}
 }
+
+// A daemon that refuses every request (401 or 403, as one a v0.5.17 cockpit started on an image that wanted
+// its token does now) is not up, so it is started again on its store rather than adopted and failing every
+// request (cockpit-runtime N1 on #335).
+func TestOxigraph_ADaemonThatRefusesEveryRequestIsNotUp(t *testing.T) {
+	for _, code := range []int{http.StatusUnauthorized, http.StatusForbidden} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(code) }))
+		if err := (&Daemon{URL: srv.URL}).ping(context.Background()); err == nil {
+			t.Errorf("a daemon answering %d counted as up", code)
+		}
+		srv.Close()
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNotFound) }))
+	defer srv.Close()
+	if err := (&Daemon{URL: srv.URL}).ping(context.Background()); err != nil {
+		t.Errorf("a daemon answering 404 is a server that is there: %v", err)
+	}
+}
