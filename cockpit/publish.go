@@ -16,6 +16,7 @@ import (
 	"github.com/kton-protocol/kton-cockpit/internal/container"
 	"github.com/kton-protocol/kton-cockpit/internal/recordhook"
 	"github.com/kton-protocol/kton-cockpit/internal/show"
+	"kton.dev/plankton/core"
 )
 
 // PublishRequest is cockpit_publish's argument shape — the "veröffentlichen" verb. The caller supplies
@@ -77,6 +78,32 @@ type PublishRequest struct {
 	// alone does not say it was observed (MH, 21.11.; kton-review K1 on kton #292).
 	// A declared step is recorded, never run.
 	Declared string `json:"declared,omitempty" jsonschema:"optional: hand, or heuristic:<name>, for a step declared afterwards rather than recorded as it ran"`
+	// Conditions mark the result conditional (kton SPEC §6.2): it depended on state the record cannot pin
+	// (a host, a database, the network), so it is verifiable by hash but never counts as a reproduction.
+	// They are written as the foton's protocol.conditions exactly as `plankton author --condition` writes
+	// them; the kernel's rules apply and the cockpit adds none. Covered: part of the record's identity and
+	// action key. An empty list is no conditions.
+	Conditions []core.Condition `json:"conditions,omitempty" jsonschema:"optional: what this result depended on that the record cannot pin, each {kind, ref?} (e.g. {kind: host, ref: <the VM>}); marks the foton conditional (kton SPEC §6.2)"`
+}
+
+// ParseCondition reads one condition as `plankton author --condition` does: KIND or KIND=REF, split
+// at the first "=", and a kind is required.
+func ParseCondition(arg string) (core.Condition, error) {
+	kind, ref, _ := strings.Cut(arg, "=")
+	if kind == "" {
+		return core.Condition{}, fmt.Errorf("--condition wants KIND or KIND=REF (e.g. database=prod-db), got %q", arg)
+	}
+	return core.Condition{Kind: kind, Ref: ref}, nil
+}
+
+// canonicalConditions is conditions in the order the record lists them, nil for none.
+func canonicalConditions(cs []core.Condition) []core.Condition {
+	if len(cs) == 0 {
+		return nil
+	}
+	out := append([]core.Condition(nil), cs...)
+	core.SortConditions(out)
+	return out
 }
 
 // declaredForm is what Declared may say.
@@ -98,6 +125,9 @@ type PublishResult struct {
 	// Environment reports which execution environment this foton pinned, if any.
 	Environment string `json:"environment,omitempty"`
 	EnvRef      string `json:"envRef,omitempty"`
+	// Conditions are the foton's protocol.conditions in the canonical order it records them; empty for an
+	// unconditional foton.
+	Conditions []core.Condition `json:"conditions,omitempty"`
 	// ExecutedIn names the image the cockpit ran the command in, when this repo is configured to
 	// run rather than record. Empty means the command was run elsewhere and only recorded here —
 	// in which case envRef, if set, is the operator's assertion rather than an observation.
@@ -171,6 +201,9 @@ func (c *Cockpit) Publish(ctx context.Context, in PublishRequest) (*PublishResul
 	switch in.Kind {
 	case "", "foton":
 	case "ray":
+		if len(in.Conditions) > 0 {
+			return nil, Refuse("argument", "SPEC §7", "conditions mark a foton (kton SPEC §6.2), not a ray")
+		}
 		pk, err := linkedPkgs.get("publish ray")
 		if err != nil {
 			return nil, err
@@ -401,6 +434,7 @@ func (c *Cockpit) Publish(ctx context.Context, in PublishRequest) (*PublishResul
 		Environment: class,
 		EnvRef:      envRef,
 		Declared:    in.Declared,
+		Conditions:  in.Conditions,
 	})
 	if err != nil {
 		return nil, Refuse("kernel", "", "plankton author failed: %v", err)
@@ -475,6 +509,7 @@ func (c *Cockpit) Publish(ctx context.Context, in PublishRequest) (*PublishResul
 		Locators:       permalinks,
 		Environment:    class,
 		EnvRef:         envRef,
+		Conditions:     canonicalConditions(in.Conditions),
 		Persisted:      cfg.Raw.CommitEnabled() && pending == nil,
 		Shared:         cfg.Raw.ShareEnabled() && !shareRejected && pending == nil,
 		ShareRejected:  shareRejected,

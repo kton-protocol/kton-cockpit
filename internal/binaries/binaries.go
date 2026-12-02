@@ -191,6 +191,11 @@ type AuthorInput struct {
 	// Dir, when set, is the absolute directory Inputs and Outputs are read under instead of the
 	// repository: a tool call's staging directory.
 	Dir string
+	// Conditions mark the foton conditional (kton SPEC §6.2): protocol.conditions, as `plankton author
+	// --condition` writes it. They are handed to the kernel in canonical order (core.SortConditions);
+	// its rules (foton/v1 only, a kind on each, no duplicates) are the kernel's, applied when it signs.
+	// Empty means unconditional: an empty list is passed as none, since the kernel refuses `[]`.
+	Conditions []core.Condition
 }
 
 // Author builds the foton descriptor, signs it, and ingests it. Returns the foton id.
@@ -266,9 +271,14 @@ func (r *Runner) spec(in AuthorInput) (ffoton.Spec, []ffoton.FileSpec, []ffoton.
 	if in.EnvRef != "" && !envCarried(in) {
 		desc["envRef"] = in.EnvRef
 	}
+	var conditions []core.Condition
+	if len(in.Conditions) > 0 {
+		conditions = append([]core.Condition(nil), in.Conditions...)
+		core.SortConditions(conditions)
+	}
 	spec := ffoton.Spec{
 		Predicate: "foton", Inputs: inputs, Outputs: outputs,
-		Protocol: &ffoton.ProtocolSpec{Kind: kind, Descriptor: desc},
+		Protocol: &ffoton.ProtocolSpec{Kind: kind, Descriptor: desc, Conditions: conditions},
 	}
 	withStatement(&spec)
 
@@ -286,7 +296,10 @@ func (r *Runner) ActionKey(in AuthorInput) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	f := core.Foton{Protocol: core.Protocol{Kind: spec.Protocol.Kind, Ref: ref, Descriptor: spec.Protocol.Descriptor}}
+	// Conditions are part of the action key (kton §6.2): a conditional call never shares one with the
+	// unconditional one.
+	f := core.Foton{Protocol: core.Protocol{Kind: spec.Protocol.Kind, Ref: ref,
+		Descriptor: spec.Protocol.Descriptor, Conditions: spec.Protocol.Conditions}}
 	for _, i := range spec.Inputs {
 		f.Inputs = append(f.Inputs, core.FileRef{Path: i.Path, Hash: i.Hash})
 	}
