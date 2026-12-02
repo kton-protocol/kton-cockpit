@@ -46,6 +46,7 @@ type builtInfo struct {
 	arrivals, generation map[string]int
 	fingerprint          string
 	labels               string // labelsDigest of the names and tiers the label graph is written from (ADR-025 D1)
+	epoch                string // the store's epoch the build read the registries under (epoch.go); "" for none
 }
 
 // counters reads, for each registry, how many records it has brought (the arrival counter) and how many
@@ -1156,15 +1157,17 @@ func (d *Daemon) patchView(ctx context.Context, in patchIn) (ds *prepared, ok bo
 	for _, g := range slices.Sorted(maps.Keys(newHash)) {
 		u.WriteString("DELETE WHERE { GRAPH " + m + " { <" + g + "> <" + kNS + "hash> ?x } } ;\n")
 	}
-	u.WriteString("INSERT DATA { GRAPH " + m + " { " + v + " <" + kNS + "key> " + strconv.Quote(in.key) +
-		" ; <" + kNS + "defHash> " + strconv.Quote(defHash) + " .\n")
+	// The mark only while the store is the one this patch read (epoch.go): over a store emptied meanwhile the
+	// view stays without its key, and the next build replaces it whole.
+	var marked strings.Builder
+	marked.WriteString(v + " <" + kNS + "key> " + strconv.Quote(in.key) + " ; <" + kNS + "defHash> " + strconv.Quote(defHash) + " .\n")
 	for _, r := range moved {
-		fmt.Fprintf(&u, "<%s> <%sbuiltAt> \"%d\"^^<%s> .\n", r, kNS, in.built.arrivals[r], xsdInteger)
+		fmt.Fprintf(&marked, "<%s> <%sbuiltAt> \"%d\"^^<%s> .\n", r, kNS, in.built.arrivals[r], xsdInteger)
 	}
 	for _, g := range slices.Sorted(maps.Keys(newHash)) {
-		u.WriteString("<" + g + "> <" + kNS + "hash> " + strconv.Quote(newHash[g]) + " .\n")
+		marked.WriteString("<" + g + "> <" + kNS + "hash> " + strconv.Quote(newHash[g]) + " .\n")
 	}
-	u.WriteString("} }")
+	u.WriteString(whileEpoch(in.built.epoch, markIRI(slot), marked.String()))
 	if err := d.update(ctx, []byte(u.String())); err != nil {
 		return nil, false, err
 	}

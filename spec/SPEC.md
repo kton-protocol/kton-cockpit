@@ -1966,6 +1966,15 @@ again whole; a view that still differs fails the query (`ErrPartialView`, naming
 > **Checked by:** `TestOxigraph_AnIncrementalUnionIsTheUnionOfItsGraphs`, `TestOxigraph_APartialViewIsRebuiltOrRefused`,
 > `TestOxigraph_APatchedViewIsAFullBuild`, `TestOxigraph_AViewAfterASourceLeftIsAFullBuild` (`-tags docker`).
 
+`cockpit index rebuild` (and a store emptied for another schema) MUST lose nothing for a query that reads the
+store meanwhile. The store carries an epoch (`urn:kton:epoch` in `urn:kton:index`), replaced in the same
+update that empties it; a build reads it before it reads any registry, and writes a registry's position,
+cursor and keys, and a view's mark, only in an update conditional on that epoch still standing. A read or a
+build the store was emptied under so leaves no registry current and no view marked: the build is done again
+from the start, its registries read in full. A rebuild takes no lock a query takes; a warm query reads no epoch.
+
+> **Checked by:** `TestOxigraph_ARebuildDuringAReadLosesNothing` (`-tags docker`).
+
 `index registries` lists what the daemon holds, per registry: its `id`, `dir`, `records`, the `keys` it was
 attributed under (keyids), `position`, `cursor`, whether it is `stale` (moved since it was read), and
 `readBy`, the repository roots whose queries read it with the minute one last did (`lastRead`); and, per

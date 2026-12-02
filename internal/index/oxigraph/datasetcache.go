@@ -301,13 +301,15 @@ func (d *Daemon) makeView(ctx context.Context, slot, key string, def []string, c
 			u.WriteString("ADD <" + g + "> TO " + c + " ;\n")
 		}
 	}
-	u.WriteString("DROP SILENT GRAPH " + m + " ;\nINSERT DATA { GRAPH " + m + " { " + v + " <" + kNS + "key> " + strconv.Quote(key) +
-		" ; <" + kNS + "defHash> " + strconv.Quote(defHash) + " .\n")
+	// The mark only while the store is the one this build read (epoch.go): a view built over a store emptied
+	// meanwhile is left unmarked, so it is neither kept nor patched, and the next build replaces it whole.
+	var mark strings.Builder
+	mark.WriteString(v + " <" + kNS + "key> " + strconv.Quote(key) + " ; <" + kNS + "defHash> " + strconv.Quote(defHash) + " .\n")
 	for _, g := range slices.Sorted(maps.Keys(hashes)) {
-		u.WriteString("<" + g + "> <" + kNS + "hash> " + strconv.Quote(hashes[g]) + " .\n")
+		mark.WriteString("<" + g + "> <" + kNS + "hash> " + strconv.Quote(hashes[g]) + " .\n")
 	}
-	u.WriteString(built.markTriples(slot))
-	u.WriteString("} }")
+	mark.WriteString(built.markTriples(slot))
+	u.WriteString("DROP SILENT GRAPH " + m + " ;\n" + whileEpoch(built.epoch, markIRI(slot), mark.String()))
 	err = d.update(ctx, u.Bytes())
 	return err
 }

@@ -487,7 +487,7 @@ func (d *Daemon) schema(ctx context.Context, wipe bool) error {
 		if !wipe {
 			return fmt.Errorf("%w: the store at %s was written under schema %q", ErrMismatch, d.URL, have)
 		}
-		if _, err := d.request(ctx, "/update", "", "update", "DROP ALL"); err != nil {
+		if _, err := d.request(ctx, "/update", "", "update", "DROP ALL ;\n"+newEpoch()); err != nil {
 			return err
 		}
 	}
@@ -517,7 +517,9 @@ func (d *Daemon) Registries(ctx context.Context) (int, error) {
 // next query that reads it.
 func (d *Daemon) Clear(ctx context.Context) error {
 	d.forgetDatasets()
-	if _, err := d.request(ctx, "/update", "", "update", "DROP ALL"); err != nil {
+	// The new epoch in the same update as the emptying (epoch.go): a query that read the store before cannot
+	// mark anything current in it after.
+	if _, err := d.request(ctx, "/update", "", "update", "DROP ALL ;\n"+newEpoch()); err != nil {
 		return err
 	}
 	return d.schema(ctx, true)
