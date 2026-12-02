@@ -3,7 +3,7 @@ title: "One projection per key set: signer labels per reader, scope graphs share
 type: "decision"
 project: "kton-cockpit"
 date: 2026-12-02
-status: "proposed"
+status: "accepted"
 tags: [architecture, index, oxigraph, query, performance, trust, scale]
 ---
 
@@ -11,7 +11,16 @@ tags: [architecture, index, oxigraph, query, performance, trust, scale]
 
 ## Status
 
-Proposed 2026-12-02, for MH's decision. Asked by MH (02.12.): "an ADR proposal for optimisations 5+6 (signer
+**Accepted by MH (2026-12-02)**, with these answers to section 7:
+- **Q1 (a):** the order is 5 → 4 → measure → 6.
+- **Q2 (b):** the design is accepted, and D1 and D3 are built. D2 is built only if MH's remeasure after
+  D1 + D3 + opt. 7 still shows the first ask above ~1.5 s median at the real lane count.
+- **Q5 (a), not the (b) kton-review recommended:** shared graphs are used on an unguarded daemon too, with
+  D2.4's signer check and a `doctor` line. MH: "kton enforces no security, keys make things checkable; D2's
+  speed must not wait on the guarded image".
+- **Q3, Q4, Q6, Q7, Q8:** (a) each, as recommended.
+
+Proposed 2026-12-02. Asked by MH (02.12.): "an ADR proposal for optimisations 5+6 (signer
 names/tiers out of the fingerprint; one projection per key set, scope graphs keyed by scope + key-set digest +
 template fingerprint, registries keyed by content not path; changes ADR-013 and ADR-022) and a design for 4
 (patch instead of full build when a key or registry is new to a slot)". The numbers are kton-coordination's
@@ -25,7 +34,7 @@ This version folds in its points:
 - R1: a later cross-scope replacement touches its target scope (D2.1, D2.3, D3.3);
 - R2: identity locks are held until the mark (D2.5);
 - R3: the sweep locks and looks again (D2.6);
-- Q5: D2 runs only on a guarded daemon (D2.7);
+- Q5: D2 runs only on a guarded daemon (D2.7). MH decided otherwise (Q5 (a)); the analysis is kept in Risks;
 - a swap is a full build (D3.2);
 - repeated "other" quads in the union (D2.2);
 - the ai1 wipe is announced (Migration).
@@ -322,36 +331,25 @@ it in step 3 and pay only steps 2 and 4.
 - **Memory then scales with the distinct identities live on the machine plus a union per reader**, not with a
   full view per reader.
 
-#### D2.7 Sharing only on a guarded daemon
+#### D2.7 A shared machine: sharing does not depend on `guarded` (MH, Q5)
 
-**D2 applies only when the daemon is guarded.** On an unguarded daemon, each reader builds its own graphs,
-as today: the per-reader layout of ADR-018 §1 and ADR-022, with D1 and D3. The decision is made per prepare,
-and the cockpit reads it from `daemon.json`. Only `guarded: true` enables sharing. That value is written only
-after the daemon refused a request without the token (SPEC §12.4). `guarded: false`, and an absent value (a
-daemon started before the check, or one adopted from an older cockpit), both mean per reader. The two
-layouts never mix within one daemon: `guarded` is fixed for a daemon's lifetime, and a restart under another
-image empties the store anyway (Schema 3 records the mode). `doctor` and `index status --json` say which
-layout is in use (`sharing: true|false`).
+**D2 shares graphs whether or not the daemon is guarded.** MH, 02.12.: "kton enforces no security, keys make
+things checkable; D2's speed must not wait on the guarded image". Once D2 is built (Q2), every Schema 3 daemon
+uses the shared layout. `daemon.json`'s `guarded` decides only what `doctor` says:
 
-Why (kton-review, Q5):
+- **On an unguarded daemon** (`guarded: false`, or absent for a daemon started before the check), `doctor`
+  replaces today's `index unguarded (its image ignores the token)` with
+  `index unguarded: shared graphs can be written by any local account`. The same text goes into
+  `index status --json` as `daemon.warning`.
+- **On every daemon,** D2.4's signer check runs at assembly over the graphs a reader newly lists. A listed
+  graph with an `nk:signer` outside the reader's trusted keys is not adopted. The reader builds its own graph
+  and names the refused graph in the answer's `index` section.
 
-- **The surface is wider than a forged graph.** Any local account can write the port of an unguarded index.
-  That is true of every slot's view today (ADR-022 D3's note, security round 11), but sharing adds two
-  things. The account can write the `urn:kton:shared` identity rows as well as graphs. And anyone can compute
-  an identity's inputs: heads, attestation digests and the template fingerprint all come from public records.
-  So one pre-placed graph, under an identity a reader will compute, is adopted by **every** reader that
-  computes it.
-- **D2.4's signer ASK does not close it.** It checks only newly listed graphs, and only for untrusted
-  signers. A forged field value under a trusted signer passes.
-- **It matters in practice.** The lanes read their orders through `ask`, so a forged shared graph would
-  steer every lane on the machine at once.
-- **Little is lost by waiting.** Until ADR-024's image is pinned (its A2 is open), building per reader costs
-  only speed. D2's gain is smallest at the ~20 readers the lane cleanup leaves.
-
-Even on a guarded daemon, the index decides nothing: `say` reads its heads from the kernel (SPEC §8.5), and
-an index answer is a cache answer (principle 6). `builtBy` names the cockpit version that built each shared
-graph, so a graph from another version's projection is never adopted. Graphs are shared only within one index
-directory, which means one daemon and one token.
+What holds either way: the index decides nothing. `say` reads its heads from the kernel (SPEC §8.5), and an
+index answer is a cache answer (principle 6) that anyone holding the keys can check against the signed
+records. `builtBy` names the cockpit version that built each shared graph, so a graph from another version's
+projection is never adopted. Graphs are shared only within one index directory, which means one daemon. What
+remains open on an unguarded daemon is kton-review's analysis, recorded under Risks and accepted by MH.
 
 ### D3. A patch, not a full build, when a key or registry joins (opt. 4)
 
@@ -495,8 +493,17 @@ unchanged: the tier is written per reader from its configuration, as `nk:tier` i
   gets the property test with several readers, the soundness assertion and the reader-side signer ASK. Input
   4 (cross-scope replacements) is excluded from sharing for this reason, and a replacement that arrives later
   counts its target scope as touched (R1).
-- **A forged shared graph is adopted by every reader.** For that reason D2 is enabled only on a guarded daemon
-  (D2.7). Until ADR-024's image is pinned, D2 is built and tested but in practice runs per reader.
+- **A forged shared graph is adopted by every reader** (kton-review, design review of #326). **Accepted by MH
+  (Q5 (a), D2.7).** On an unguarded daemon:
+  - any local account can write the `urn:kton:shared` identity rows as well as graphs;
+  - anyone can compute an identity's inputs (heads, attestation digests and the template fingerprint all come
+    from public records), so one pre-placed graph is adopted by every reader that computes that identity;
+  - D2.4's signer check covers only newly listed graphs and only untrusted signers, so a forged field value
+    under a trusted signer passes;
+  - the lanes read their orders through `ask`, so a forged graph would reach every lane on the machine at once.
+
+  What limits it: the index decides nothing, the records stay checkable by their keys, `doctor` names the
+  exposure, and ADR-024's guarded image closes the port when it is pinned.
 - **Copy-on-write of a large shared scope.** A one-claim change copies the scope once per machine. For a
   30k-claim scope read by several checkouts that could cost more than today's per-reader patch. The size
   threshold (M3) falls back to a graph per reader, so the worst case is today's behaviour.
@@ -522,28 +529,35 @@ unchanged: the tier is written per reader from its configuration, as `nk:tier` i
   each reader's own registry is ahead of its read checkout while it works, so this rarely applies.
 - **Do only 4 + 5 + 7.** This fixes the join spikes (finding 13) and memory (finding 14), but not finding
   12's per-reader growth in normal rounds. It may be enough at the lane cleanup's size (MH 02.12.: ~25 lanes,
-  ~18 running). At 20 readers on ai1 the first ask was 1.2–1.3 s. This is why Q2 asks whether D2 is built
-  now or after measurement.
+  ~18 running). At 20 readers on ai1 the first ask was 1.2–1.3 s. This is why D2 waits for a remeasure (Q2 (b),
+  decided).
 
-### Implementation order: separate PRs, 5 → 4 → (measure) → 6
+### Implementation order: separate PRs, 5 → 4 → measure → 6 (decided, Q1 (a) and Q2 (b))
+
+PR A and PR B are built. PR C and PR D are built only if the remeasure in step 3 still shows the first ask
+above ~1.5 s median at the real lane count (Q2).
 
 1. **PR A: D1 (opt. 5).** Small. D2 needs it, since shared graphs must carry nothing per reader. It stands
    alone (renames stop rebuilding). Tests: D1's list.
-2. **PR B: D3 without D2 (opt. 4).** It removes the worst measured number (52 s p95) with no layout change and
+2. **PR B: D3 without D2 (opt. 4), after opt. 7's PR.** It removes the worst measured number (52 s p95) with no layout change and
    no ADR-013 change. Its delta semantics (a new key's attributions, a new registry from 0, admitted waiters)
    are exactly what D2's "derive I′ from I" needs, so they are built once and proven once. Only the seeding
    copy is replaced later. Tests: D3.3.
 3. **Measurements M1–M3** on lanes-size and 100k fixtures (`scope_graphs_bench.py`, as ADR-018 did): the
    default graph as a list of a few hundred graphs, store-side copy speed, and the copy-on-write threshold.
-   Then the harness at 6×15 with A + B + opt. 7.
-4. **PR C: D2.1/D2.3 (identities, `a(reg,S,k)` in `apply`, adopt/derive/build, the per-reader union edited in
+   Then MH's remeasure with the harness at the real lane count, with A + B + opt. 7. This step decides
+   whether 4 and 5 are built.
+4. **PR C (conditional, Q2): D2.1/D2.3 (identities, `a(reg,S,k)` in `apply`, adopt/derive/build, the per-reader union edited in
    the store), Schema 3.** Tests: the multi-reader property test, soundness, the signer ASK,
    `TestShared_TwoReadersDeriveOnceAndAdopt`, `TestShared_InPlaceOnlyWhenNoOtherReaderListsIt`,
    `TestShared_AReaderNeverListsAGraphWithAnUntrustedSigner`, `TestShared_ALaterCrossScopeReplacementTouchesItsTarget`
    (R1), `TestShared_AnAdoptedGraphIsNotPatchedBeforeTheMarkListsIt` (R2),
-   `TestShared_ARepeatedOtherQuadStaysInTheUnion`, `TestShared_OnlyAGuardedDaemonShares` (`guarded: false`
-   and absent both build per reader), and the e2e vocabulary queries with equal rows.
-5. **PR D: D2.6, eviction of shared graphs** (after opt. 7's PR): `TestEvict_ASharedGraphNoReaderListsIsDropped`,
+   `TestShared_ARepeatedOtherQuadStaysInTheUnion`, `TestShared_AnUnguardedDaemonSharesAndDoctorSaysSo` (the
+   shared layout on `guarded: false`; `doctor` prints `index unguarded: shared graphs can be written by any
+   local account`), `TestShared_TheSignerCheckRefusesAGraphWithAnUntrustedSigner` (a pre-placed graph under a
+   computed identity, with an untrusted `nk:signer`, is not adopted, and the reader builds its own), and the
+   e2e vocabulary queries with equal rows.
+5. **PR D (conditional, with PR C): D2.6, eviction of shared graphs** (after opt. 7's PR): `TestEvict_ASharedGraphNoReaderListsIsDropped`,
    `TestEvict_ASharedGraphAnotherReaderListsStays`, `TestEvict_ASweepRacingAnAdoptionKeepsTheGraph` (R3), and
    a sweep racing a derive.
 
@@ -551,38 +565,36 @@ The other order, 5 → 6 → 4, would make 4 nearly free (a join only adds ident
 spikes until the largest and riskiest PR lands, and it would have to prove the new-key delta inside that PR
 anyway.
 
-## 7 Open questions for MH
+## 7 Questions for MH (decided 2026-12-02)
 
-- **Q1. Order.** (a) 5 → 4 → measure → 6. (b) 5 → 6 → 4. **Recommended: (a)**, for the reasons just above.
+- **Q1. Order.** (a) 5 → 4 → measure → 6. (b) 5 → 6 → 4. **Recommended: (a)**, for the reasons just above. **Decided: (a).**
 - **Q2. Build D2 now, or after the measurement?** (a) Accept D1–D3 now and build all of it. (b) Accept the
   design now, build D1 and D3, and build D2 only if the harness after A + B + opt. 7 still shows the first
-  ask above ~1.5 s median at the lane count actually running. (c) Defer D2's decision. **Recommended: (b).**
+  ask above ~1.5 s median at the lane count actually running. (c) Defer D2's decision. **Recommended: (b). Decided: (b):** MH remeasures after D1 + D3 + opt. 7.
   The lane cleanup brings the real load near the 20-reader numbers, where D2's gain is smallest. Its risk
   (D2's soundness) is the largest of the three.
 - **Q3. The per-reader union.** (a) Stored per reader, edited in the store (D2.2). (b) Replaced by listing the
   shared graphs as the default graph, if M1 shows ≤ 1.5× at lanes size. (c) Shared by an identity of its
-  member list. **Recommended: (a), switching to (b) only on M1's numbers.** (c) rarely shares in the lanes.
+  member list. **Recommended: (a), switching to (b) only on M1's numbers.** (c) rarely shares in the lanes. **Decided: (a).**
 - **Q4. Labels for which keys.** (a) Only keys that verify a claim node in the reader's view, as today, so
   answers stay byte-equal. (b) Every trusted key. This is simpler, but a query listing agents gains rows, and
   steps' signers that sign no claim gain labels. **Recommended: (a)**, with (b) as a later, announced change
-  if wanted.
+  if wanted. **Decided: (a).**
 - **Q5. Shared graphs on an unguarded daemon.** (a) Share anyway, with D2.4's check and a `doctor` line.
   (b) Share only when `daemon.json` says `guarded: true`, and build per reader otherwise (D2.7).
-  **Recommended: (b)**, changed from (a) after kton-review's design review. On an unguarded daemon a local
-  account can write the identity rows as well as the graphs, and anyone can compute the identity inputs, so
-  one pre-placed graph is adopted by every reader. The signer ASK checks only newly listed graphs and only
-  for untrusted signers. The lanes read their orders through `ask`. Until ADR-024's image is pinned, building
-  per reader costs only speed.
+  kton-review recommended (b) (its analysis is under Risks). **Decided: (a)** (MH): "kton enforces no
+  security, keys make things checkable; D2's speed must not wait on the guarded image". D2.7 says what this
+  means for `doctor` and the signer check.
 - **Q6. Scope of the patch and the migration.** (a) Joins patch, removals rebuild, and the Schema 3 upgrade
   rebuilds once with no side-by-side layouts. (b) Removals patch too. (c) Keep both layouts for a release.
   **Recommended: (a).** Removals are rare, the index is a cache, and two layouts would double every test.
-  ("No side-by-side" is about store schemas. Within Schema 3, a daemon is either shared or per reader, fixed
-  by `guarded` for its lifetime: D2.7.)
+  **Decided: (a).** ("No side-by-side" is about store schemas. Until D2 is built, every daemon is per reader.
+  Once it is built, every Schema 3 daemon is shared, guarded or not: D2.7.)
 - **Q7. Registry identity by content at the read level too.** (a) Content only in derived graphs (D2.1); paths
   stay the reading bookkeeping, and two clones of one registry are each read once. (b) Ask kton for a position
   digest that covers signatures, so the index can read a clone once and share its bookkeeping
   (principle 5: the kernel's answer, not ours). **Recommended: (a) now, and file (b) with kton as a request
-  if the harness shows duplicate reads matter.**
+  if the harness shows duplicate reads matter.** **Decided: (a).**
 - **Q8. Scopes with a replacement from another scope.** (a) Not shared, as in D2.1. (b) Shared, with the
   incoming replacements in the identity. **Recommended: (a)** until a data set has them. It is correct, and
-  it is simpler to prove.
+  it is simpler to prove. **Decided: (a).**
