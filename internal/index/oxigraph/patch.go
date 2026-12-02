@@ -33,6 +33,12 @@ import (
 // configuration (its fingerprint), registries that only grew (the generation of each is what it was), and,
 // since ADR-025 D3, registries and trusted keys that joined (join.go: a new slot is seeded from the root's
 // current view first). Anything else, and any error on the way, is a full build.
+//
+// ADR-025 D2.3: the patch computes, for each scope the delta touches, the identity of its graph; a scope whose
+// identity moved adopts a graph another reader derived under it, or is derived here from the reader's own graph
+// (in place while no other reader lists it, else on a copy), or is built when the reader had none. The projection
+// runs only when some scope is derived or built. The union of the claims is edited inside the store by what the
+// listed graphs gave up and took, in the update that writes the reader's mark.
 
 // Counters of how views were made, for a test that a step took the path it should.
 var (
@@ -732,245 +738,557 @@ func (d *Daemon) patchView(ctx context.Context, in patchIn) (ds *prepared, ok bo
 		}
 	}
 
-	// The neighbours (ADR-022 D1.2): the claims a touched claim replaces, whose nk:replacedBy it may
-	// change, and every claim that replaces a claim whose node is taken, which its nk:replacedBy needs.
-	graphsOf := func(set map[string]*recGraphs, hs map[string]bool) []string {
-		var gs []string
-		for h := range hs {
-			if x := set[recGraphOf(h)]; x != nil && len(x.attr) > 0 {
-				gs = append(gs, x.named()...)
-			}
-		}
-		sort.Strings(gs)
-		return gs
-	}
-	tq, err := d.quadsOf(ctx, graphsOf(recs, tn))
+	// ADR-025 D2: the scopes the delta touches (D2.3 step 2). A scope is touched when a claim of it arrived, was
+	// admitted or settled, or gained an attestation by a trusted key (its identity's rows moved), and when a node
+	// of the delta names one of its claims in replaces from another scope (kton-review R1).
+	old, err := d.readListings(ctx, slot)
 	if err != nil {
 		return nil, false, err
 	}
-	out := map[string]bool{} // the claims whose nodes the patch takes
-	for h := range tn {
-		out[h] = true
-	}
-	for _, x := range replacesIn(tq) {
-		out[x] = true
-	}
-	in2 := map[string]bool{}
-	for h := range out {
-		in2[h] = true
-	}
-	if len(out) > 0 {
-		var xs []string
-		for _, h := range setList(out) {
-			xs = append(xs, oNS+h)
-		}
-		if err := inChunks(xs, func(part []string) error {
-			var vs strings.Builder
-			for _, x := range part {
-				vs.WriteString(" <" + x + ">")
-			}
-			rows, err := d.selectCSV(ctx, url.Values{"query": {fmt.Sprintf(`SELECT DISTINCT ?r WHERE { GRAPH <%s> { VALUES ?x {%s } ?r <%sreplaces> ?x } }`, claimsIRI(slot), vs.String(), nkNS)}})
-			if err != nil {
-				return err
-			}
-			for _, r := range rows {
-				in2[strings.TrimPrefix(r["r"], oNS)] = true
-			}
-			return nil
-		}); err != nil {
-			return nil, false, err
+	touchHex := map[string]bool{}
+	for _, set := range []map[string]bool{nektonAny, settled, admitted} {
+		for h := range set {
+			touchHex[h] = true
 		}
 	}
-	// Whoever the input names, with its record read now when it was not read above.
-	var extra []string
-	for h := range in2 {
-		if recs[recGraphOf(h)] == nil {
-			extra = append(extra, recGraphOf(h))
+	for _, row := range delta {
+		if strings.HasPrefix(row.rec, npNS) && trusted[row.kid] {
+			touchHex[claimHex(row.rec)] = true
 		}
 	}
-	if len(extra) > 0 {
-		more, err := d.recordsOf(ctx, in.regs, trusted, extra)
-		if err != nil {
-			return nil, false, err
-		}
-		for g, x := range more {
-			recs[g] = x
+	rx, err := d.replacesOf(ctx, setList(tn), false)
+	if err != nil {
+		return nil, false, err
+	}
+	var newPairs []replacePair
+	storedRows, err := d.selectCSV(ctx, url.Values{"query": {fmt.Sprintf(`SELECT ?x ?t WHERE { GRAPH <%s> { ?x <%s> ?t } }`, chainIRI(slot), replacedFromP)}})
+	if err != nil {
+		return nil, false, err
+	}
+	var pairs []replacePair
+	xs := map[string]bool{}
+	for _, r := range storedRows {
+		p := replacePair{x: strings.TrimPrefix(r["x"], oNS), from: scopeFromIRI(r["t"])}
+		pairs = append(pairs, p)
+		xs[p.x] = true
+	}
+	missing := map[string]bool{}
+	for h := range touchHex {
+		missing[h] = true
+	}
+	for _, p := range rx {
+		missing[p[0]], missing[p[1]], xs[p[1]] = true, true, true
+	}
+	for h := range xs {
+		missing[h] = true
+	}
+	for h := range missing {
+		if _, ok := links[h]; ok {
+			delete(missing, h)
 		}
 	}
-	ci := map[string]bool{} // the input claims that are resolved and have a trusted signature
-	for h := range in2 {
-		if x := recs[recGraphOf(h)]; x != nil && len(x.attr) > 0 {
-			ci[h] = true
-		}
-	}
-	// A claim's own record may be resolved only through the chain graph (an old one).
-	need = map[string]bool{}
-	for h := range ci {
-		if _, ok := chain[h]; !ok {
-			need[h] = true
-		}
-	}
-	if len(need) > 0 {
-		more, err := d.rowsIn(ctx, chainIRI(slot), setList(need))
+	if len(missing) > 0 {
+		more, err := d.rowsIn(ctx, linksGraph, setList(missing))
 		if err != nil {
 			return nil, false, err
 		}
 		for h, r := range more {
-			chain[h] = r
+			links[h] = r
 		}
-		kr, err := d.kernelResolved(ctx, nektonRegs, setList(need))
-		if err != nil {
+	}
+	// A claim's scope as its envelope states it (the links graph); a claim with none is unscoped.
+	scopeOf := func(h string) string {
+		if s := links[h].scope; s != "" {
+			return s
+		}
+		return Unscoped
+	}
+	for _, p := range rx {
+		np := replacePair{x: p[1], from: scopeOf(p[0])}
+		newPairs = append(newPairs, np)
+		pairs = append(pairs, np)
+	}
+	// Whether a replaced claim resolves in the view: admitted now, in the chain graph, or held resolved by a kernel.
+	inChainX, kx := map[string]chainRow{}, map[string]bool{}
+	if len(xs) > 0 {
+		if inChainX, err = d.rowsIn(ctx, chainIRI(slot), setList(xs)); err != nil {
 			return nil, false, err
 		}
-		for h := range kr {
-			kRes[h] = true
+		if kx, err = d.kernelResolved(ctx, nektonRegs, setList(xs)); err != nil {
+			return nil, false, err
 		}
 	}
-	for h := range ci {
-		if !resolved(h) {
-			delete(ci, h)
-			delete(out, h)
+	resolvedX := func(h string) bool { return admitted[h] || inChainX[h].any || kx[h] || resolved(h) }
+	cross := crossScopes(pairs, scopeOf, resolvedX)
+	touched := map[string]bool{}
+	for h := range touchHex {
+		touched[scopeOf(h)] = true
+	}
+	for _, p := range newPairs {
+		if resolvedX(p.x) && scopeOf(p.x) != p.from {
+			touched[scopeOf(p.x)] = true
 		}
 	}
-	quads, err := d.quadsOf(ctx, graphsOf(recs, ci))
+	seedsIn := map[string]bool{}
+	for h := range nektonAny {
+		if links[h].genesis {
+			seedsIn[h] = true
+		}
+	}
+
+	// The identities of the touched scopes (D2.1): heads from the chain graph and what this patch admits, the
+	// attestation rows of the reader's registries under its trusted keys.
+	headSet := map[string]map[string]bool{}
+	var scoped []string
+	for s := range touched {
+		if s != Unscoped {
+			scoped = append(scoped, oNS+s)
+			headSet[s] = map[string]bool{}
+		}
+	}
+	if err := inChunks(slices.Sorted(slices.Values(scoped)), func(part []string) error {
+		rows, err := d.selectCSV(ctx, url.Values{"query": {fmt.Sprintf(`SELECT ?s ?c WHERE { GRAPH <%[1]s> { VALUES ?s {%[2]s } ?c <%[3]sscope> ?s FILTER NOT EXISTS { ?d <%[3]sprev> ?c } } }`,
+			chainIRI(slot), iriList("", part), nkNS)}})
+		if err != nil {
+			return err
+		}
+		for _, r := range rows {
+			if hs := headSet[strings.TrimPrefix(r["s"], oNS)]; hs != nil {
+				hs[strings.TrimPrefix(r["c"], oNS)] = true
+			}
+		}
+		return nil
+	}); err != nil {
+		return nil, false, err
+	}
+	for a := range admitted {
+		if hs := headSet[links[a].scope]; hs != nil {
+			hs[a] = true
+		}
+	}
+	for a := range admitted {
+		if hs := headSet[links[a].scope]; hs != nil && links[a].prev != "" {
+			delete(hs, links[a].prev)
+		}
+	}
+	touchedList := slices.Sorted(maps.Keys(touched))
+	att, err := d.attestRows(ctx, nektonRegs, touchedList, trusted)
 	if err != nil {
 		return nil, false, err
 	}
-	pl := map[string]chainLink{}
-	pp := map[string]int{}
-	for h := range ci {
-		if admitted[h] {
-			pl[h] = chainLink{links[h].scope, links[h].prev}
-			pp[h] = posOf[h]
-		} else if r := chain[h]; r.any {
-			pl[h] = chainLink{r.scope, r.prev}
-			pp[h] = r.pos
+	// The reader graph's metadata of the graphs the touched scopes list now: carried over by a derive, and the
+	// claim count the copy threshold reads.
+	labelsG := labelsIRI(slot)
+	oldMeta := map[string][]Quad{}
+	var oldGraphs []string
+	for s := range touched {
+		if g := old[s].graph; g != "" {
+			oldGraphs = append(oldGraphs, g)
 		}
 	}
-	view, spans := projectClaimsSpans(quads, pl, pp, func(h string) bool { return ci[h] }, in.vc)
+	for s := range seedsIn {
+		if g := old[s].graph; g != "" {
+			oldGraphs = append(oldGraphs, g)
+		}
+	}
+	if err := inChunks(slices.Compact(slices.Sorted(slices.Values(oldGraphs))), func(part []string) error {
+		rows, err := d.selectTerms(ctx, fmt.Sprintf(`SELECT ?g ?p ?o WHERE { GRAPH <%s> { VALUES ?g {%s } ?g ?p ?o } }`, labelsG, iriValues(part)))
+		if err != nil {
+			return err
+		}
+		for _, r := range rows {
+			oldMeta[r["g"].Value] = append(oldMeta[r["g"].Value], Quad{S: r["g"], P: r["p"], O: r["o"]})
+		}
+		return nil
+	}); err != nil {
+		return nil, false, err
+	}
+	claimsIn := func(g string) int {
+		for _, q := range oldMeta[g] {
+			if q.P.Value == nkNS+"claims" {
+				n, _ := strconv.Atoi(q.O.Value)
+				return n
+			}
+		}
+		return 0
+	}
+	plans := map[string]*scopePlan{}
+	var ids []string
+	for _, s := range touchedList {
+		o := old[s]
+		if len(att[s]) == 0 && o.graph == "" {
+			continue // no trusted key verifies a claim of it here: no node, no graph
+		}
+		var hs []string
+		if s != Unscoped {
+			hs = slices.Sorted(maps.Keys(headSet[s]))
+		}
+		pub := identityOf(d.domain(), in.built.fingerprint, s, hs, att[s], "")
+		p := &scopePlan{scope: s, old: o, public: pub, identity: pub}
+		large := o.graph != "" && claimsIn(o.graph) >= shareMaxClaims
+		if p.private = cross[s] || o.private || large || shareNothing || len(att[s]) == 0; p.private {
+			p.identity = identityOf(d.domain(), in.built.fingerprint, s, hs, att[s], slot)
+		}
+		if o.graph != "" && p.identity == o.identity {
+			continue // its graph stays as it is
+		}
+		plans[s] = p
+		ids = append(ids, p.identity, o.identity)
+	}
 
-	// What each claim whose node is taken was before the patch.
-	had := map[string]bool{}
-	if len(out) > 0 {
-		var xs []string
-		for _, h := range setList(out) {
-			xs = append(xs, oNS+h)
+	// D2.3 step 3 under the identity locks (D2.5), held until the mark lists what is adopted or derived.
+	unlockIDs, err := d.lockIdentities(ids)
+	if err != nil {
+		return nil, false, err
+	}
+	defer unlockIDs()
+	var want, oldListed []string
+	for _, p := range plans {
+		if !p.private {
+			want = append(want, p.identity)
 		}
-		if err := inChunks(xs, func(part []string) error {
-			var vs strings.Builder
-			for _, x := range part {
-				vs.WriteString(" <" + x + ">")
-			}
-			rows, err := d.selectCSV(ctx, url.Values{"query": {fmt.Sprintf(`SELECT DISTINCT ?c WHERE { GRAPH <%s> { VALUES ?c {%s } ?c a <%sClaim> } }`, claimsIRI(slot), vs.String(), nkNS)}})
-			if err != nil {
-				return err
-			}
-			for _, r := range rows {
-				had[strings.TrimPrefix(r["c"], oNS)] = true
-			}
-			return nil
-		}); err != nil {
-			return nil, false, err
+		if p.old.graph != "" {
+			oldListed = append(oldListed, p.old.graph)
 		}
 	}
-
-	e := edits{}
-	graphOfScope := func(g string) string {
-		if g == Unscoped {
-			return unscopedIRI(slot)
-		}
-		return scopeGraphIRI(slot, g)
+	reg, err := d.registered(ctx, want)
+	if err != nil {
+		return nil, false, err
 	}
-	born := map[string]string{} // claims that get a node now, by the scope graph they are in
-	oldNodes := map[string][]string{}
-	sharedIdx := map[int]bool{}
-	for _, sp := range spans {
-		for _, i := range sp.shared {
-			sharedIdx[i] = true
-		}
+	var cands []string
+	for _, gs := range reg {
+		cands = append(cands, gs...)
 	}
-	var restIns []Quad
-	for _, h := range setList(out) {
-		sp, ok := spans[h]
-		if !ok {
+	signersOf, err := d.signersIn(ctx, slices.Sorted(slices.Values(cands)))
+	if err != nil {
+		return nil, false, err
+	}
+	elsewhere, err := d.listedElsewhere(ctx, slot, oldListed)
+	if err != nil {
+		return nil, false, err
+	}
+	var refused []string
+	derive := false
+	for _, s := range slices.Sorted(maps.Keys(plans)) {
+		p := plans[s]
+		for _, g := range reg[p.identity] {
+			if untrustedSigner(signersOf[g], trusted) != "" {
+				refused = append(refused, g)
+				continue
+			}
+			p.action, p.graph = planAdopt, g
+			break
+		}
+		if p.graph != "" {
 			continue
 		}
-		g := ""
-		for i := sp.start; i < sp.end; i++ {
-			if !sharedIdx[i] {
-				g = view[i].G
-				break
-			}
+		derive = true
+		switch {
+		case p.old.graph == "":
+			p.action, p.graph = planBuild, newSharedIRI()
+		case elsewhere[p.old.graph]:
+			p.action, p.graph = planCopy, newSharedIRI()
+		default:
+			p.action, p.graph = planInPlace, p.old.graph
 		}
-		sg := graphOfScope(g)
-		isBorn := !had[h]
-		if isBorn {
-			born[h] = g
-		} else {
-			oldNodes[sg] = append(oldNodes[sg], oNS+h)
-		}
-		for i := sp.start; i < sp.end; i++ {
-			q := view[i]
-			switch {
-			case sharedIdx[i]:
-				if isBorn {
-					restIns = append(restIns, q)
-				}
-			case q.S.Value == oNS+h:
-				e.insert(sg, q)
-			case isBorn:
-				e.insert(sg, q)
-			}
-		}
+		p.edit = &graphEdit{del: map[string]Quad{}, ins: map[string]Quad{}}
+		p.side = map[string]Quad{}
 	}
-	for _, sg := range slices.Sorted(maps.Keys(oldNodes)) {
-		subs := oldNodes[sg]
-		if err := inChunks(subs, func(part []string) error {
-			var vs strings.Builder
-			for _, x := range part {
-				vs.WriteString(" <" + x + ">")
+	refusedGraphs.Add(int64(len(refused)))
+
+	e := edits{}
+	var view []Quad
+	spans := map[string]claimSpan{}
+	born := map[string]string{} // claims that get a node now, by the scope they are in
+	if derive {
+		// The neighbours (ADR-022 D1.2): the claims a touched claim replaces, whose nk:replacedBy it may
+		// change, and every claim that replaces a claim whose node is taken, which its nk:replacedBy needs.
+		graphsOf := func(set map[string]*recGraphs, hs map[string]bool) []string {
+			var gs []string
+			for h := range hs {
+				if x := set[recGraphOf(h)]; x != nil && len(x.attr) > 0 {
+					gs = append(gs, x.named()...)
+				}
 			}
-			rows, err := d.selectTerms(ctx, fmt.Sprintf(`SELECT ?s ?p ?o WHERE { GRAPH <%s> { VALUES ?s {%s } ?s ?p ?o } }`, sg, vs.String()))
-			if err != nil {
-				return err
-			}
-			for _, r := range rows {
-				e.remove(sg, Quad{S: r["s"], P: r["p"], O: r["o"]})
-			}
-			return nil
-		}); err != nil {
+			sort.Strings(gs)
+			return gs
+		}
+		tq, err := d.quadsOf(ctx, graphsOf(recs, tn))
+		if err != nil {
 			return nil, false, err
 		}
+		out := map[string]bool{} // the claims whose nodes the patch takes
+		for h := range tn {
+			out[h] = true
+		}
+		for _, x := range replacesIn(tq) {
+			out[x] = true
+		}
+		in2 := map[string]bool{}
+		for h := range out {
+			in2[h] = true
+		}
+		if len(out) > 0 {
+			var xs []string
+			for _, h := range setList(out) {
+				xs = append(xs, oNS+h)
+			}
+			if err := inChunks(xs, func(part []string) error {
+				var vs strings.Builder
+				for _, x := range part {
+					vs.WriteString(" <" + x + ">")
+				}
+				rows, err := d.selectCSV(ctx, url.Values{"query": {fmt.Sprintf(`SELECT DISTINCT ?r WHERE { GRAPH <%s> { VALUES ?x {%s } ?r <%sreplaces> ?x } }`, claimsIRI(slot), vs.String(), nkNS)}})
+				if err != nil {
+					return err
+				}
+				for _, r := range rows {
+					in2[strings.TrimPrefix(r["r"], oNS)] = true
+				}
+				return nil
+			}); err != nil {
+				return nil, false, err
+			}
+		}
+		// Whoever the input names, with its record read now when it was not read above.
+		var extra []string
+		for h := range in2 {
+			if recs[recGraphOf(h)] == nil {
+				extra = append(extra, recGraphOf(h))
+			}
+		}
+		if len(extra) > 0 {
+			more, err := d.recordsOf(ctx, in.regs, trusted, extra)
+			if err != nil {
+				return nil, false, err
+			}
+			for g, x := range more {
+				recs[g] = x
+			}
+		}
+		ci := map[string]bool{} // the input claims that are resolved and have a trusted signature
+		for h := range in2 {
+			if x := recs[recGraphOf(h)]; x != nil && len(x.attr) > 0 {
+				ci[h] = true
+			}
+		}
+		// A claim's own record may be resolved only through the chain graph (an old one).
+		need := map[string]bool{}
+		for h := range ci {
+			if _, ok := chain[h]; !ok {
+				need[h] = true
+			}
+		}
+		if len(need) > 0 {
+			more, err := d.rowsIn(ctx, chainIRI(slot), setList(need))
+			if err != nil {
+				return nil, false, err
+			}
+			for h, r := range more {
+				chain[h] = r
+			}
+			kr, err := d.kernelResolved(ctx, nektonRegs, setList(need))
+			if err != nil {
+				return nil, false, err
+			}
+			for h := range kr {
+				kRes[h] = true
+			}
+		}
+		for h := range ci {
+			if !resolved(h) {
+				delete(ci, h)
+				delete(out, h)
+			}
+		}
+		quads, err := d.quadsOf(ctx, graphsOf(recs, ci))
+		if err != nil {
+			return nil, false, err
+		}
+		pl := map[string]chainLink{}
+		pp := map[string]int{}
+		for h := range ci {
+			if admitted[h] {
+				pl[h] = chainLink{links[h].scope, links[h].prev}
+				pp[h] = posOf[h]
+			} else if r := chain[h]; r.any {
+				pl[h] = chainLink{r.scope, r.prev}
+				pp[h] = r.pos
+			}
+		}
+		view, spans = projectClaimsSpans(quads, pl, pp, func(h string) bool { return ci[h] }, in.vc)
+
+		// What each claim whose node is taken was before the patch.
+		had := map[string]bool{}
+		if len(out) > 0 {
+			var xs []string
+			for _, h := range setList(out) {
+				xs = append(xs, oNS+h)
+			}
+			if err := inChunks(xs, func(part []string) error {
+				var vs strings.Builder
+				for _, x := range part {
+					vs.WriteString(" <" + x + ">")
+				}
+				rows, err := d.selectCSV(ctx, url.Values{"query": {fmt.Sprintf(`SELECT DISTINCT ?c WHERE { GRAPH <%s> { VALUES ?c {%s } ?c a <%sClaim> } }`, claimsIRI(slot), vs.String(), nkNS)}})
+				if err != nil {
+					return err
+				}
+				for _, r := range rows {
+					had[strings.TrimPrefix(r["c"], oNS)] = true
+				}
+				return nil
+			}); err != nil {
+				return nil, false, err
+			}
+		}
+
+		// Each derived scope's edit, read against the graph the reader lists for it now. A node of a scope whose
+		// identity did not move cannot change (the identity is sound): one that does fails the patch, which the
+		// full build then does.
+		oldNodes := map[string][]string{}
+		sharedIdx := map[int]bool{}
+		for _, sp := range spans {
+			for _, i := range sp.shared {
+				sharedIdx[i] = true
+			}
+		}
+		stray := map[string]*scopePlan{}
+		target := func(g string) *scopePlan {
+			if p := plans[g]; p != nil {
+				return p
+			}
+			if stray[g] == nil {
+				stray[g] = &scopePlan{scope: g, old: old[g], edit: &graphEdit{del: map[string]Quad{}, ins: map[string]Quad{}}, side: map[string]Quad{}}
+			}
+			return stray[g]
+		}
+		for _, h := range setList(out) {
+			sp, ok := spans[h]
+			if !ok {
+				continue
+			}
+			g := ""
+			for i := sp.start; i < sp.end; i++ {
+				if !sharedIdx[i] {
+					g = view[i].G
+					break
+				}
+			}
+			p := target(g)
+			isBorn := !had[h]
+			if isBorn {
+				born[h] = g
+			} else {
+				oldNodes[g] = append(oldNodes[g], oNS+h)
+			}
+			if p.edit == nil {
+				continue // adopted: another reader derived it
+			}
+			for i := sp.start; i < sp.end; i++ {
+				q := view[i]
+				q.G = ""
+				switch {
+				case sharedIdx[i]:
+					if isBorn {
+						p.side[quadKey(q)] = q
+					}
+				case q.S.Value == oNS+h, isBorn:
+					p.edit.ins[quadKey(q)] = q
+				}
+			}
+		}
+		for _, s := range slices.Sorted(maps.Keys(oldNodes)) {
+			p := target(s)
+			if p.edit == nil || p.old.graph == "" {
+				continue
+			}
+			if err := inChunks(oldNodes[s], func(part []string) error {
+				rows, err := d.selectTerms(ctx, fmt.Sprintf(`SELECT ?s ?p ?o WHERE { GRAPH <%s> { VALUES ?s {%s } ?s ?p ?o } }`, p.old.graph, iriValues(part)))
+				if err != nil {
+					return err
+				}
+				for _, r := range rows {
+					q := Quad{S: r["s"], P: r["p"], O: r["o"]}
+					p.edit.del[quadKey(q)] = q
+				}
+				return nil
+			}); err != nil {
+				return nil, false, err
+			}
+		}
+		for _, p := range append(slices.Collect(maps.Values(plans)), slices.Collect(maps.Values(stray))...) {
+			if p.edit != nil {
+				for k := range p.edit.del {
+					if _, both := p.edit.ins[k]; both {
+						delete(p.edit.del, k)
+						delete(p.edit.ins, k)
+					}
+				}
+			}
+		}
+		// A node of a scope whose identity did not move must come out of its projection as it is (the identity
+		// is sound); one that does not fails the patch, and the view is built whole.
+		for _, sc := range slices.Sorted(maps.Keys(stray)) {
+			if x := stray[sc].edit; len(x.del)+len(x.ins)+len(stray[sc].side) > 0 {
+				return nil, false, fmt.Errorf("the patch changes scope %s, whose identity did not move", sc)
+			}
+		}
 	}
+	for _, s := range slices.Sorted(maps.Keys(plans)) {
+		if p := plans[s]; p.action == planBuild && len(p.edit.ins) == 0 {
+			delete(plans, s) // no node after all: nothing to list
+		}
+	}
+	for _, p := range plans {
+		switch p.action {
+		case planAdopt:
+			adopted.Add(1)
+		case planInPlace:
+			derivedInPlace.Add(1)
+		case planCopy:
+			derivedCopies.Add(1)
+		case planBuild:
+			builtScopes.Add(1)
+		}
+	}
+
 	// A key that signs its first claim node of the view gets its name and tier in the label graph (ADR-025
-	// D1), as the configuration gives them now. A label graph written from other names or tiers (a rename, a
-	// key that joined) is rewritten whole in the patch's own update, so the answer to the query that brought
-	// the new records already carries the new names (kton-review N1 on #332). Under the patch gate a claim
-	// node never loses a signer (no key leaves, no registry loses records), so the keys that sign a node
-	// afterwards are those that signed one before and those the patch writes.
-	labelsG := labelsIRI(slot)
+	// D1), as the configuration gives them now; an adopted graph's signers too. A label graph written from other
+	// names or tiers (a rename, a key that joined) is rewritten in the patch's own update, so the answer to the
+	// query that brought the new records already carries the new names (kton-review N1 on #332). Under the patch
+	// gate a claim node never loses a signer (no key leaves, no registry loses records), so the keys that sign a
+	// node afterwards are those that signed one before and those the patch writes.
 	relabelAll := mark.labels != in.built.labels
-	var allLabels []Quad
+	newKids := map[string]bool{}
+	for _, q := range view {
+		if q.P.Value == nkNS+"signer" && q.G != "" {
+			if kid, ok := strings.CutPrefix(q.O.Value, agentNS); ok {
+				newKids[kid] = true
+			}
+		}
+	}
+	for _, p := range plans {
+		if p.action == planAdopt {
+			for _, k := range signersOf[p.graph] {
+				newKids[k] = true
+			}
+		}
+	}
 	if relabelAll {
 		rows, err := d.selectTerms(ctx, fmt.Sprintf(`SELECT DISTINCT ?a WHERE { GRAPH <%s> { ?c a <%sClaim> ; <%ssigner> ?a } }`, claimsIRI(slot), nkNS, nkNS))
 		if err != nil {
 			return nil, false, err
 		}
-		kids := map[string]bool{}
 		for _, r := range rows {
 			if kid, ok := strings.CutPrefix(r["a"].Value, agentNS); ok {
-				kids[kid] = true
+				newKids[kid] = true
 			}
 		}
-		for _, q := range view {
-			if q.P.Value == nkNS+"signer" && q.G != "" {
-				if kid, ok := strings.CutPrefix(q.O.Value, agentNS); ok {
-					kids[kid] = true
-				}
-			}
+		if err := d.labelEdits(ctx, slot, e, labelsFor(setList(newKids), in.vc.Signers)); err != nil {
+			return nil, false, err
 		}
-		allLabels = labelsFor(setList(kids), in.vc.Signers)
-	} else if labels := signerLabels(view, in.vc.Signers); len(labels) > 0 {
+	} else if labels := labelsFor(setList(newKids), in.vc.Signers); len(labels) > 0 {
 		have, err := d.presentIn(ctx, labelsG, labels)
 		if err != nil {
 			return nil, false, err
@@ -981,20 +1299,9 @@ func (d *Daemon) patchView(ctx context.Context, in patchIn) (ds *prepared, ok bo
 			}
 		}
 	}
-	restG := restIRI(slot)
-	if len(restIns) > 0 {
-		have, err := d.presentIn(ctx, restG, restIns)
-		if err != nil {
-			return nil, false, err
-		}
-		for _, q := range restIns {
-			if !have[quadKey(q)] {
-				e.insert(restG, q)
-			}
-		}
-	}
 
-	// The chain graph: each admitted claim's place, and the claims still waiting, by scope.
+	// The chain graph: each admitted claim's place, the claims still waiting, by scope, and what the delta's nodes
+	// replace (kton-review R1).
 	chainG := chainIRI(slot)
 	for _, h := range setList(admitted) {
 		l, n := links[h], oNS+h
@@ -1008,6 +1315,9 @@ func (d *Daemon) patchView(ctx context.Context, in patchIn) (ds *prepared, ok bo
 		if p := posOf[h]; p >= 0 {
 			e.insert(chainG, triple(n, nkNS+"position", typed(strconv.Itoa(p), xsdInteger)))
 		}
+	}
+	for _, q := range pairTriples(newPairs) {
+		e.insert(chainG, q)
 	}
 	remaining := map[string]int{}
 	for _, h := range deferOnly {
@@ -1026,27 +1336,18 @@ func (d *Daemon) patchView(ctx context.Context, in patchIn) (ds *prepared, ok bo
 		e.insert(chainG, triple(oNS+s, kNS+"unresolved", typed(strconv.Itoa(n), xsdInteger)))
 	}
 
-	// Scope metadata (in the rest graph): the count of a scope that took claims, a new seed's label and
-	// parent, and the sources of every scope whose seed a registry brought (a second registry's copy
-	// of a seed adds its name).
-	seedsIn := map[string]bool{}
-	for h := range nektonAny {
-		if links[h].genesis {
-			seedsIn[h] = true
-		}
-	}
-	affected := map[string]bool{}
+	// Scope metadata (in the reader graph): of every graph a touched scope lists now, and the sources of every
+	// scope whose seed a registry brought (a second registry's copy of a seed adds its name).
 	bornCount := map[string]int{}
 	newLabel, newParent := map[string]Term{}, map[string]Term{}
 	for h, g := range born {
-		affected[g] = true
 		if g != h { // a scope's seed is in its graph and is not one of its claims
 			bornCount[g]++
 		}
 		sp := spans[h]
 		for i := sp.start; i < sp.end; i++ {
 			q := view[i]
-			if sharedIdx[i] || q.S.Value != oNS+h || g != h {
+			if q.S.Value != oNS+h || g != h {
 				continue
 			}
 			switch q.P.Value {
@@ -1057,99 +1358,80 @@ func (d *Daemon) patchView(ctx context.Context, in patchIn) (ds *prepared, ok bo
 			}
 		}
 	}
-	for h := range seedsIn {
-		affected[h] = true
+	adoptedGraphs := map[string]string{}
+	for _, p := range plans {
+		if p.action == planAdopt {
+			adoptedGraphs[p.graph] = p.scope
+		}
+	}
+	stored, err := d.describeStored(ctx, adoptedGraphs)
+	if err != nil {
+		return nil, false, err
+	}
+	metaScopes := map[string]bool{}
+	for s := range plans {
+		metaScopes[s] = true
+	}
+	for s := range seedsIn {
+		if old[s].graph != "" {
+			metaScopes[s] = true
+		}
+	}
+	var seedsOf []string
+	for s := range metaScopes {
+		if s != Unscoped {
+			seedsOf = append(seedsOf, s)
+		}
+	}
+	sourcesNow, err := d.sourcesOf(ctx, in, slices.Sorted(slices.Values(seedsOf)))
+	if err != nil {
+		return nil, false, err
 	}
 	described := map[string]ClaimGraph{}
-	for _, g := range slices.Sorted(maps.Keys(affected)) {
-		if g == "" {
-			continue
-		}
-		mg := graphOfScope(g)
-		old, err := d.selectTerms(ctx, fmt.Sprintf(`SELECT ?p ?o WHERE { GRAPH <%s> { <%s> ?p ?o } }`, restG, mg))
-		if err != nil {
-			return nil, false, err
-		}
-		var oldQ []Quad
-		for _, r := range old {
-			oldQ = append(oldQ, Quad{S: iri(mg), P: r["p"], O: r["o"]})
-		}
-		exists := len(oldQ) > 0
-		if !exists {
-			// A scope with no node yet has no graph and no metadata (a seed alone is a node).
-			hasNode := false
-			for _, bg := range born {
-				hasNode = hasNode || bg == g
-			}
-			if !hasNode {
-				continue
-			}
-		}
-		claims := 0
-		var label, parent *Term
-		var srcs []string
-		for _, q := range oldQ {
-			switch q.P.Value {
-			case nkNS + "claims":
-				claims, _ = strconv.Atoi(q.O.Value)
-			case rdfsLbl:
-				t := q.O
-				label = &t
-			case nkNS + "parent":
-				t := q.O
-				parent = &t
-			case nkNS + "source":
-				srcs = append(srcs, q.O.Value)
-			}
-		}
-		claims += bornCount[g]
-		if t, ok := newLabel[g]; ok {
-			label = &t
-		}
-		if t, ok := newParent[g]; ok {
-			parent = &t
-		}
-		if g != Unscoped { // always, in the order of the inputs, as a full build names them
-			if srcs, err = d.sourcesOf(ctx, in, g); err != nil {
-				return nil, false, err
-			}
-		}
-		var want []Quad
-		want = append(want, triple(mg, rdfType, iri(nkNS+"ClaimGraph")))
-		if g == Unscoped {
-			want = append(want, triple(mg, nkNS+"unscoped", typed("true", xsdNS+"boolean")))
+	for _, s := range slices.Sorted(maps.Keys(metaScopes)) {
+		p, g := plans[s], old[s].graph
+		var m storedMeta
+		if p != nil && p.action == planAdopt {
+			m = stored[p.graph]
 		} else {
-			want = append(want, triple(mg, nkNS+"scope", iri(oNS+g)))
-		}
-		want = append(want, triple(mg, nkNS+"claims", typed(strconv.Itoa(claims), xsdNS+"integer")))
-		if label != nil {
-			want = append(want, triple(mg, rdfsLbl, *label))
-		}
-		if parent != nil {
-			want = append(want, triple(mg, nkNS+"parent", *parent))
-		}
-		for _, s := range srcs {
-			want = append(want, triple(mg, nkNS+"source", lit(s)))
-		}
-		have := map[string]bool{}
-		for _, q := range want {
-			have[quadKey(q)] = true
-		}
-		for _, q := range oldQ {
-			if !have[quadKey(q)] {
-				e.remove(restG, q)
+			for _, q := range oldMeta[g] {
+				t := q.O
+				switch q.P.Value {
+				case nkNS + "claims":
+					m.claims, _ = strconv.Atoi(q.O.Value)
+				case rdfsLbl:
+					m.label = &t
+				case nkNS + "parent":
+					m.parent = &t
+				}
+			}
+			m.claims += bornCount[s]
+			if t, ok := newLabel[s]; ok {
+				m.label = &t
+			}
+			if t, ok := newParent[s]; ok {
+				m.parent = &t
 			}
 		}
-		for _, q := range want {
-			e.insert(restG, q)
+		if p != nil {
+			g = p.graph
 		}
-		described[mg] = describeGraphs(want)[0]
+		// Always, in the order of the inputs, as a full build names them.
+		want := metaQuads(g, s, m.claims, m.label, m.parent, sourcesNow[s])
+		for _, q := range oldMeta[old[s].graph] {
+			e.remove(labelsG, q)
+		}
+		for _, q := range want {
+			e.insert(labelsG, q)
+		}
+		described[g] = describeGraphs(want)[0]
 	}
 	e.settle()
 
-	// One update: the plankton records into the view's record graph, each graph's edit (mirrored into the
-	// union of the claims), and the mark with the states the graphs have now.
-	v, c, m := "<"+viewIRI(slot)+">", "<"+claimsIRI(slot)+">", "<"+markIRI(slot)+">"
+	// One update: the plankton records into the view's record graph, each scope graph's derive and its
+	// registration, the union of the claims edited by what the graphs it lists gave up and took, the chain and
+	// reader graphs, and the mark with the graphs it lists and the states they have now.
+	v, m := "<"+viewIRI(slot)+">", "<"+markIRI(slot)+">"
 	var u strings.Builder
 	defHash := mark.defHash
 	if len(defAdd) > 0 {
@@ -1161,6 +1443,62 @@ func (d *Daemon) patchView(ctx context.Context, in patchIn) (ds *prepared, ok bo
 		u.WriteString(" } GRAPH ?g { ?s ?p ?o } } ;\n")
 		defHash = core.HashBytes([]byte(mark.defHash + "\n" + strings.Join(defAdd, "\n")))
 	}
+	listedAfter := map[string]bool{}
+	for s, l := range old {
+		if plans[s] == nil {
+			listedAfter[l.graph] = true
+		}
+	}
+	var regs strings.Builder
+	unionDel, unionIns := map[string]Quad{}, map[string]Quad{}
+	var scanOut, scanIn, gone []string
+	for _, s := range slices.Sorted(maps.Keys(plans)) {
+		p := plans[s]
+		listedAfter[p.graph] = true
+		g := "<" + p.graph + ">"
+		switch p.action {
+		case planAdopt:
+			if p.old.graph != "" {
+				scanOut = append(scanOut, p.old.graph, sideIRI(p.old.graph))
+			}
+			scanIn = append(scanIn, p.graph, sideIRI(p.graph))
+		case planCopy:
+			u.WriteString("ADD SILENT <" + p.old.graph + "> TO " + g + " ;\nADD SILENT <" + sideIRI(p.old.graph) + "> TO <" + sideIRI(p.graph) + "> ;\n")
+		case planInPlace:
+			u.WriteString("DELETE WHERE { GRAPH <" + sharedGraph + "> { " + g + " ?p ?o } } ;\n")
+		}
+		if p.edit != nil {
+			if len(p.edit.del) > 0 {
+				u.WriteString("DELETE DATA { GRAPH " + g + " {\n" + sortedLines(p.edit.del) + "} } ;\n")
+			}
+			if len(p.edit.ins) > 0 {
+				u.WriteString("INSERT DATA { GRAPH " + g + " {\n" + sortedLines(p.edit.ins) + "} } ;\n")
+			}
+			if len(p.side) > 0 {
+				u.WriteString("INSERT DATA { GRAPH <" + sideIRI(p.graph) + "> {\n" + sortedLines(p.side) + "} } ;\n")
+			}
+			maps.Copy(unionDel, p.edit.del)
+			maps.Copy(unionIns, p.edit.ins)
+			maps.Copy(unionIns, p.side)
+			regs.WriteString(registration(p.graph, s, p.identity))
+		}
+		if p.old.graph != "" && p.old.graph != p.graph && !elsewhere[p.old.graph] {
+			// Released, and no other mark lists it: it is unregistered here and emptied once this update is in.
+			gone = append(gone, p.old.graph)
+			u.WriteString("DELETE WHERE { GRAPH <" + sharedGraph + "> { <" + p.old.graph + "> ?p ?o } } ;\n")
+		}
+	}
+	if regs.Len() > 0 {
+		// Registered only while the store is the one this patch read (epoch.go): a derive written into a store
+		// emptied meanwhile is partial, and nobody may adopt it.
+		u.WriteString(whileEpoch(in.built.epoch, sharedGraph, regs.String()) + " ;\n")
+	}
+	var listed []string
+	for g := range listedAfter {
+		listed = append(listed, g, sideIRI(g))
+	}
+	slices.Sort(listed)
+	unionEdit(&u, slot, unionDel, unionIns, scanOut, scanIn, listed)
 	oldHash := map[string]string{}
 	hashRows, err := d.selectTerms(ctx, "SELECT ?g ?h WHERE { GRAPH "+m+" { ?g <"+kNS+"hash> ?h } }")
 	if err != nil {
@@ -1170,44 +1508,18 @@ func (d *Daemon) patchView(ctx context.Context, in patchIn) (ds *prepared, ok bo
 		oldHash[r["g"].Value] = r["h"].Value
 	}
 	newHash := map[string]string{}
-	// The union of the claims follows the graphs' edits once they are all made: what a graph gave up leaves the
-	// union only where no graph of the view holds it any more, and what a graph took comes in after every
-	// deletion, so a triple that moved from one graph to another, or that two graphs share, stays (as in
-	// makeView: the union never relies on the graphs being disjoint).
-	unionDel, unionIns := map[string]Quad{}, map[string]Quad{}
 	for _, g := range slices.Sorted(maps.Keys(e)) {
 		x := e[g]
-		write := func(verb string, set map[string]Quad) {
-			if len(set) == 0 {
-				return
-			}
-			u.WriteString(verb + " DATA { GRAPH <" + g + "> {\n" + sortedLines(set) + "} } ;\n")
+		if len(x.del) > 0 {
+			u.WriteString("DELETE DATA { GRAPH <" + g + "> {\n" + sortedLines(x.del) + "} } ;\n")
 		}
-		write("DELETE", x.del)
-		write("INSERT", x.ins)
-		if inUnion(slot, g) {
-			maps.Copy(unionDel, x.del)
-			maps.Copy(unionIns, x.ins)
+		if len(x.ins) > 0 {
+			u.WriteString("INSERT DATA { GRAPH <" + g + "> {\n" + sortedLines(x.ins) + "} } ;\n")
 		}
 		newHash[g] = nextState(oldHash[g], x)
 	}
-	if len(unionDel) > 0 {
-		u.WriteString("DELETE { GRAPH " + c + " { ?s ?p ?o } } WHERE { VALUES (?s ?p ?o) {\n")
-		for _, k := range slices.Sorted(maps.Keys(unionDel)) {
-			u.WriteString("(" + k + ")\n")
-		}
-		u.WriteString("} " + heldElsewhere(slot) + " } ;\n")
-	}
-	if len(unionIns) > 0 {
-		u.WriteString("INSERT DATA { GRAPH " + c + " {\n" + sortedLines(unionIns) + "} } ;\n")
-	}
 	if relabelAll {
-		u.WriteString("DROP SILENT GRAPH <" + labelsG + "> ;\n")
-		if len(allLabels) > 0 {
-			u.WriteString("INSERT DATA { GRAPH <" + labelsG + "> {\n" + string(NTriples(allLabels)) + "} } ;\n")
-		}
 		u.WriteString("DELETE WHERE { GRAPH " + m + " { " + v + " <" + kNS + "labels> ?x } } ;\n")
-		u.WriteString("DELETE WHERE { GRAPH " + m + " { <" + labelsG + "> <" + kNS + "hash> ?x } } ;\n")
 	}
 	// A view seeded from its predecessor names the predecessor's keys and inputs until here (ADR-025 D3).
 	reinputs := mark.trusts != in.built.trusts || mark.inputs != in.built.inputs
@@ -1236,6 +1548,11 @@ func (d *Daemon) patchView(ctx context.Context, in patchIn) (ds *prepared, ok bo
 	for _, g := range slices.Sorted(maps.Keys(newHash)) {
 		u.WriteString("DELETE WHERE { GRAPH " + m + " { <" + g + "> <" + kNS + "hash> ?x } } ;\n")
 	}
+	for _, s := range slices.Sorted(maps.Keys(plans)) {
+		if g := plans[s].old.graph; g != "" {
+			u.WriteString("DELETE WHERE { GRAPH " + m + " { <" + g + "> ?p ?x } } ;\n")
+		}
+	}
 	// The mark only while the store is the one this patch read (epoch.go): over a store emptied meanwhile the
 	// view stays without its key, and the next build replaces it whole.
 	var marked strings.Builder
@@ -1248,7 +1565,6 @@ func (d *Daemon) patchView(ctx context.Context, in patchIn) (ds *prepared, ok bo
 	}
 	if relabelAll {
 		marked.WriteString(v + " <" + kNS + "labels> " + strconv.Quote(in.built.labels) + " .\n")
-		marked.WriteString("<" + labelsG + "> <" + kNS + "hash> " + strconv.Quote(core.HashBytes(NTriples(allLabels))) + " .\n")
 	}
 	if reinputs {
 		marked.WriteString(v + " <" + kNS + "trusts> " + nqLit(in.built.trusts) + " .\n" + v + " <" + kNS + "inputs> " + nqLit(in.built.inputs) + " .\n")
@@ -1256,10 +1572,17 @@ func (d *Daemon) patchView(ctx context.Context, in patchIn) (ds *prepared, ok bo
 	for _, g := range slices.Sorted(maps.Keys(newHash)) {
 		marked.WriteString("<" + g + "> <" + kNS + "hash> " + strconv.Quote(newHash[g]) + " .\n")
 	}
+	for _, s := range slices.Sorted(maps.Keys(plans)) {
+		marked.WriteString(listingTriples(plans[s].graph, s, plans[s].listing()))
+	}
 	u.WriteString(whileEpoch(in.built.epoch, markIRI(slot), marked.String()))
+	if afterIdentityLocks != nil {
+		afterIdentityLocks(slot)
+	}
 	if err := d.update(ctx, []byte(u.String())); err != nil {
 		return nil, false, err
 	}
+	d.dropShared(ctx, gone)
 	if relabelAll {
 		relabels.Add(1)
 	}
@@ -1276,10 +1599,13 @@ func (d *Daemon) patchView(ctx context.Context, in patchIn) (ds *prepared, ok bo
 	for _, g := range kept.Scopes {
 		scopes[g] = true
 	}
-	for g := range e {
-		if g != restG && g != chainG && g != labelsG {
-			scopes[g] = true
+	for _, p := range plans {
+		if p.old.graph != "" {
+			delete(scopes, p.old.graph)
 		}
+	}
+	for _, p := range plans {
+		scopes[p.graph] = true
 	}
 	graphs := map[string]ClaimGraph{}
 	var order []string
@@ -1304,7 +1630,8 @@ func (d *Daemon) patchView(ctx context.Context, in patchIn) (ds *prepared, ok bo
 		list = append(list, graphs[k])
 	}
 	ds = &prepared{def: []string{viewIRI(slot)}, claims: claimsDefault(slot),
-		named: slices.Sorted(maps.Keys(named)), scopes: slices.Sorted(maps.Keys(scopes)), graphs: list, slot: slot, registries: len(in.regs), kept: seeded}
+		named: slices.Sorted(maps.Keys(named)), scopes: slices.Sorted(maps.Keys(scopes)), graphs: list, slot: slot, registries: len(in.regs), kept: seeded,
+		refused: refused}
 	return ds, true, nil
 }
 
@@ -1335,27 +1662,52 @@ func replacesIn(qs []Quad) []string {
 	return out
 }
 
-// sourcesOf names, in the order the inputs are joined, the inputs whose nekton registry holds the seed
-// of scope g, as binaries.ClaimSources does from the registries' records.
-func (d *Daemon) sourcesOf(ctx context.Context, in patchIn, seed string) ([]string, error) {
-	base := nanopub.RecordBase("sha256:" + seed)
-	var names []string
-	for _, input := range in.inputs {
-		rows, err := d.selectCSV(ctx, url.Values{"query": {fmt.Sprintf(`SELECT ?r WHERE { GRAPH <%s> { <%s> <%sholds> <%s> . BIND(1 AS ?r) } }`,
-			indexGraph, regIRI(input.NektonDir), kNS, base)}})
-		if err != nil {
-			return nil, err
-		}
-		if len(rows) == 0 {
-			continue
-		}
-		name := input.Name
-		if name == binaries.Own {
-			name = "own"
-		}
-		if len(names) == 0 || names[len(names)-1] != name {
-			names = append(names, name)
-		}
+// sourcesOf names, per seed of seeds, in the order the inputs are joined, the inputs whose nekton registry holds
+// it, as binaries.ClaimSources does from the registries' records: one request for every seed and input.
+func (d *Daemon) sourcesOf(ctx context.Context, in patchIn, seeds []string) (map[string][]string, error) {
+	out := map[string][]string{}
+	if len(seeds) == 0 {
+		return out, nil
 	}
-	return names, nil
+	var regs, bases []string
+	for _, input := range in.inputs {
+		regs = append(regs, regIRI(input.NektonDir))
+	}
+	baseOf := map[string]string{}
+	for _, s := range seeds {
+		b := nanopub.RecordBase("sha256:" + s)
+		bases = append(bases, b)
+		baseOf[b] = s
+	}
+	held := map[[2]string]bool{}
+	if err := inChunks(bases, func(part []string) error {
+		rows, err := d.selectCSV(ctx, url.Values{"query": {fmt.Sprintf(`SELECT ?r ?b WHERE { GRAPH <%s> { VALUES ?r {%s } VALUES ?b {%s } ?r <%sholds> ?b } }`,
+			indexGraph, iriValues(regs), iriValues(part), kNS)}})
+		if err != nil {
+			return err
+		}
+		for _, r := range rows {
+			held[[2]string{r["r"], baseOf[r["b"]]}] = true
+		}
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	for _, s := range seeds {
+		var names []string
+		for _, input := range in.inputs {
+			if !held[[2]string{regIRI(input.NektonDir), s}] {
+				continue
+			}
+			name := input.Name
+			if name == binaries.Own {
+				name = "own"
+			}
+			if len(names) == 0 || names[len(names)-1] != name {
+				names = append(names, name)
+			}
+		}
+		out[s] = names
+	}
+	return out, nil
 }

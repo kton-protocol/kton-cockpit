@@ -4,14 +4,13 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
-
-	"kton.dev/plankton/core"
 
 	"github.com/kton-protocol/kton-cockpit/internal/flock"
 )
@@ -69,22 +68,52 @@ func (d *Daemon) relabel(ctx context.Context, slot string, vc ViewConfig) error 
 	return d.writeLabels(ctx, slot, labelsDigest(vc.Signers), labelsFor(slices.Sorted(maps.Keys(kids)), vc.Signers))
 }
 
-// writeLabels replaces slot's label graph with labels, and its mark's digest and hash of it, in one update:
-// a query sees the old names or the new ones, never none. The caller holds the slot's lock.
+// writeLabels replaces slot's label triples with labels, and its mark's digest and hash of the reader graph, in
+// one update: a query sees the old names or the new ones, never none. The scope graphs' metadata in the same graph
+// stays. The caller holds the slot's lock.
 func (d *Daemon) writeLabels(ctx context.Context, slot, digest string, labels []Quad) error {
-	g, m, v := "<"+labelsIRI(slot)+">", "<"+markIRI(slot)+">", "<"+viewIRI(slot)+">"
+	e := edits{}
+	if err := d.labelEdits(ctx, slot, e, labels); err != nil {
+		return err
+	}
+	e.settle()
+	g, m, v := labelsIRI(slot), "<"+markIRI(slot)+">", "<"+viewIRI(slot)+">"
+	rows, err := d.selectCSV(ctx, url.Values{"query": {"SELECT ?h WHERE { GRAPH " + m + " { <" + g + "> <" + kNS + "hash> ?h } }"}})
+	if err != nil {
+		return err
+	}
+	oldHash := ""
+	if len(rows) > 0 {
+		oldHash = rows[0]["h"]
+	}
+	x := e.of(g)
 	var u strings.Builder
-	u.WriteString("DROP SILENT GRAPH " + g + " ;\n")
-	if len(labels) > 0 {
-		u.WriteString("INSERT DATA { GRAPH " + g + " {\n")
-		for _, q := range labels {
-			u.WriteString(ntTerm(q.S) + " " + ntTerm(q.P) + " " + ntTerm(q.O) + " .\n")
-		}
-		u.WriteString("} } ;\n")
+	if len(x.del) > 0 {
+		u.WriteString("DELETE DATA { GRAPH <" + g + "> {\n" + sortedLines(x.del) + "} } ;\n")
+	}
+	if len(x.ins) > 0 {
+		u.WriteString("INSERT DATA { GRAPH <" + g + "> {\n" + sortedLines(x.ins) + "} } ;\n")
 	}
 	u.WriteString("DELETE WHERE { GRAPH " + m + " { " + v + " <" + kNS + "labels> ?x } } ;\n")
-	u.WriteString("DELETE WHERE { GRAPH " + m + " { " + g + " <" + kNS + "hash> ?x } } ;\n")
-	u.WriteString("INSERT DATA { GRAPH " + m + " { " + v + " <" + kNS + "labels> " + strconv.Quote(digest) + " .\n" +
-		g + " <" + kNS + "hash> " + strconv.Quote(core.HashBytes(NTriples(labels))) + " . } }")
+	u.WriteString("DELETE WHERE { GRAPH " + m + " { <" + g + "> <" + kNS + "hash> ?x } } ;\n")
+	u.WriteString("INSERT DATA { GRAPH " + m + " { " + v + " <" + kNS + "labels> " + strconv.Quote(digest) + " .\n<" +
+		g + "> <" + kNS + "hash> " + strconv.Quote(nextState(oldHash, x)) + " . } }")
 	return d.update(ctx, []byte(u.String()))
+}
+
+// labelEdits replaces, in e, slot's label triples (those of a signer's node) with labels; the graph's other
+// triples (the scope graphs' metadata, ADR-025 D2.2) stay.
+func (d *Daemon) labelEdits(ctx context.Context, slot string, e edits, labels []Quad) error {
+	g := labelsIRI(slot)
+	rows, err := d.selectTerms(ctx, fmt.Sprintf(`SELECT ?s ?p ?o WHERE { GRAPH <%s> { ?s ?p ?o FILTER(STRSTARTS(STR(?s), %q)) } }`, g, agentNS))
+	if err != nil {
+		return err
+	}
+	for _, r := range rows {
+		e.remove(g, Quad{S: r["s"], P: r["p"], O: r["o"]})
+	}
+	for _, q := range labels {
+		e.insert(g, q)
+	}
+	return nil
 }

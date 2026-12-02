@@ -69,15 +69,24 @@ func TestServe_IndexMovedComesOnceTheIndexHoldsTheClaim(t *testing.T) {
 	if moved.All || moved.Graphs == nil || moved.Removed == nil || moved.Key == first.Key || moved.Slot != first.Slot {
 		t.Fatalf("second indexMoved: want this view's new key and its graphs, not all: %s", p)
 	}
-	unscoped := false
+	// A scope graph's name is opaque (ADR-025 D2.2): the view's state says which graph it lists for which scope.
+	d := oxigraph.Up(context.Background(), r.Config(t))
+	if d == nil {
+		t.Fatal("the index daemon is not up")
+	}
+	st, err := d.ReadViewState(context.Background(), moved.Slot)
+	must(t, err)
+	unscopedG, unscoped := st.Scopes[oxigraph.UnscopedScope], false
 	for _, g := range *moved.Graphs {
-		unscoped = unscoped || g == "urn:kton:view:"+moved.Slot+":unscoped"
-		if strings.Contains(g, ":scope:") {
-			t.Errorf("a claim with no scope rewrote a scope's graph %s: %s", g, p)
+		unscoped = unscoped || g == unscopedG
+		for seed, sg := range st.Scopes {
+			if g == sg && seed != oxigraph.UnscopedScope {
+				t.Errorf("a claim with no scope rewrote a scope's graph %s: %s", g, p)
+			}
 		}
 	}
-	if !unscoped {
-		t.Errorf("the unscoped claims' graph changed and is named: %s", p)
+	if unscopedG == "" || !unscoped {
+		t.Errorf("the unscoped claims' graph %q changed and is named: %s", unscopedG, p)
 	}
 
 	// A new connection without a cursor of its own, on the view that exists now: its first indexMoved

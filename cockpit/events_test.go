@@ -121,6 +121,8 @@ type fakeView struct {
 
 func (v fakeView) Key() string { return v.key }
 
+func (v fakeView) ScopeGraph(seed string) string { return v.key + "/" + seed }
+
 func (v fakeView) Since(prev ViewState) ViewChanges {
 	old, ok := prev.(fakeView)
 	if !ok {
@@ -151,4 +153,3 @@ func (fakeIndex) Sparql(context.Context, *config.Config, AskRequest) (*AskResult
 func (fakeIndex) View(context.Context, *config.Config, bool) (string, ViewState, error) {
 	return "", nil, nil
 }
-func (fakeIndex) ScopeGraph(slot, seed string) string { return slot + "/" + seed }

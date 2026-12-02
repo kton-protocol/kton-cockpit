@@ -1,0 +1,581 @@
+package oxigraph
+
+// shared.go is ADR-025 D2: one projection per key set. A reader (a configuration: its slot) no longer owns its
+// scope graphs. It lists shared ones, named urn:kton:sg:<n>, each with a side graph (<n>:side) holding what the
+// scope's claims assert about something else, and owns only what is small or its own: the records graph, the union
+// of the claims it lists (stored, edited inside the store), the reader graph (labels and the scope graphs'
+// metadata), the chain graph and the mark.
+//
+// A scope graph's identity (D2.1) is computed by the reader from the projection's fingerprint, the scope's seed,
+// its heads among the claims that resolve in the reader's registries, and the attestation digests of the scope's
+// claims by the reader's trusted keys (attest.go). Equal identities mean equal graphs (the soundness the property
+// test holds); a graph that receives a replacement from another scope (Q8), or whose scope outgrew the copy
+// threshold, gets the reader's slot in its identity, so no other reader ever matches it.
+//
+//	urn:kton:shared:   <urn:kton:sg:n> urn:kton:identity "I" ; urn:kton:builtBy "<build>" ; urn:kton:scope <seed> .
+//	a reader's mark:   <urn:kton:sg:n> urn:kton:lists <seed> ; urn:kton:identity "I" ; urn:kton:public "P" [; urn:kton:private true] .
+//
+// A graph is registered in the update that writes it whole, so a registered graph is complete. Graphs other
+// readers list are never changed (copy on write); a reader patches a graph in place only while no other mark lists
+// it, checked under the graph's identity lock (D2.5). Identity locks are taken after the slot lock, in sorted order,
+// and held until the reader's mark lists what it adopted or derived (kton-review R2).
+//
+// Until the sweep of PR D (D2.6) exists, a shared graph is dropped by the reader that releases it: when its mark
+// stops listing a graph no other mark lists, the same update unregisters it and the graph is emptied right after;
+// a dropped reader (superseded or evicted, evict.go) releases its graphs the same way. The store therefore holds
+// the graphs some mark lists, and nothing a live reader gave up. What a crash between the update and the emptying
+// leaves (an unregistered graph no mark lists) is nobody's and is what PR D's sweep collects.
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"maps"
+	"net/url"
+	"os"
+	"path/filepath"
+	"runtime/debug"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+
+	"github.com/kton-protocol/kton-cockpit/internal/flock"
+)
+
+const (
+	sharedGraph   = kNS + "shared"
+	sgPrefix      = kNS + "sg:"
+	unscopedScope = kNS + "unscoped"
+	listsP        = kNS + "lists"
+	identityP     = kNS + "identity"
+	publicP       = kNS + "public"
+	privateP      = kNS + "private"
+	builtByP      = kNS + "builtBy"
+	replacedFromP = kNS + "replacedFrom"
+)
+
+// UnscopedScope is what a view's state names the graph of the claims with no scope by (ViewState.Scopes).
+const UnscopedScope = unscopedScope
+
+// shareMaxClaims is the copy threshold (ADR-025 D2.3, M3): a scope graph with this many claims or more is not
+// copied on write for other readers to adopt. The reader that has to derive it while another lists it copies it
+// once into a graph of its own (its identity carries the reader's slot) and patches that in place from then on,
+// as every reader patched its own scope graph before D2. Below it, the copy is shared.
+var shareMaxClaims = 2000
+
+// shareNothing makes every scope graph the reader's own, as above the threshold: a full build per reader, for the
+// reference a test holds an assembled view against, and for the scale measurement's baseline.
+var shareNothing bool
+
+// Counters of what assemblies did, for a test that a path was taken: scope graphs adopted from another reader,
+// derived from the reader's own (in place or on a copy), built with no predecessor, and refused by the signer
+// check (D2.4).
+var adopted, derivedInPlace, derivedCopies, builtScopes, refusedGraphs atomic.Int64
+
+// afterIdentityLocks runs once a reader holds its identity locks and has decided what to adopt or derive, before
+// the update that writes its mark, for a test (kton-review R2).
+var afterIdentityLocks func(slot string)
+
+// buildID names the build that projects: a graph another build projected is never adopted (D2.7, builtBy).
+var buildID = sync.OnceValue(func() string {
+	parts := []string{"cockpit"}
+	if info, ok := debug.ReadBuildInfo(); ok {
+		parts = append(parts, info.Main.Path, info.Main.Version)
+		for _, s := range info.Settings {
+			if s.Key == "vcs.revision" || s.Key == "vcs.modified" {
+				parts = append(parts, s.Key+"="+s.Value)
+			}
+		}
+		for _, m := range info.Deps {
+			if strings.HasPrefix(m.Path, "kton.dev/") {
+				v := m.Version
+				if m.Replace != nil {
+					v = m.Replace.Path + "@" + m.Replace.Version
+				}
+				parts = append(parts, m.Path+"@"+v)
+			}
+		}
+	}
+	return strings.Join(parts, " ")
+})
+
+// domain names the index directory d's locks are kept in: two cockpits that reach one store through different
+// directories (the machine's, and the bookkeeping kept for an index.url) take no lock of each other's, so neither
+// adopts the other's graphs.
+func (d *Daemon) domain() string {
+	if d.Dir == "" {
+		return ""
+	}
+	dir := d.Dir
+	if abs, err := filepath.Abs(dir); err == nil {
+		dir = abs
+	}
+	if real, err := filepath.EvalSymlinks(dir); err == nil {
+		dir = real
+	}
+	h := sha256.Sum256([]byte(filepath.Clean(dir)))
+	return hex.EncodeToString(h[:12])
+}
+
+func newSharedIRI() string {
+	b := make([]byte, 12)
+	_, _ = rand.Read(b)
+	return sgPrefix + hex.EncodeToString(b)
+}
+
+func sideIRI(g string) string { return g + ":side" }
+
+// scopeIRI is the IRI a mark and the shared bookkeeping name a scope by: its seed's node, or urn:kton:unscoped.
+func scopeIRI(s string) string {
+	if s == Unscoped {
+		return unscopedScope
+	}
+	return oNS + s
+}
+
+func scopeFromIRI(x string) string {
+	if x == unscopedScope {
+		return Unscoped
+	}
+	return strings.TrimPrefix(x, oNS)
+}
+
+// identityOf is I(S, reader) of ADR-025 D2.1: the index directory whose locks the readers take (domain: graphs are
+// shared only within one, D2.7), the build, the projection's fingerprint (viewVersion, templates, aliases; not the
+// signers' names), the scope, its heads (sorted claim hexes; none for the unscoped claims) and its attestation rows
+// ("keyid=digest", sorted, deduplicated). slot, when not "", makes it the reader's own.
+func identityOf(domain, fingerprint, scope string, heads, att []string, slot string) string {
+	parts := []string{"sg/1", domain, buildID(), fingerprint, scope, "heads"}
+	parts = append(parts, slices.Sorted(slices.Values(heads))...)
+	parts = append(parts, "att")
+	parts = append(parts, att...)
+	if slot != "" {
+		parts = append(parts, "slot", slot)
+	}
+	b, _ := json.Marshal(parts)
+	h := sha256.Sum256(b)
+	return hex.EncodeToString(h[:])
+}
+
+// listing is what a reader's mark says of one scope it lists.
+type listing struct {
+	graph, identity, public string
+	private                 bool
+}
+
+// readListings are the scope graphs slot's mark lists, by scope.
+func (d *Daemon) readListings(ctx context.Context, slot string) (map[string]listing, error) {
+	rows, err := d.selectCSV(ctx, url.Values{"query": {fmt.Sprintf(`SELECT ?g ?p ?o WHERE { GRAPH <%s> { ?g ?p ?o FILTER(?p IN (<%s>, <%s>, <%s>, <%s>)) } }`,
+		markIRI(slot), listsP, identityP, publicP, privateP)}})
+	if err != nil {
+		return nil, err
+	}
+	byGraph := map[string]*listing{}
+	scopeOf := map[string]string{}
+	for _, r := range rows {
+		l := byGraph[r["g"]]
+		if l == nil {
+			l = &listing{graph: r["g"]}
+			byGraph[r["g"]] = l
+		}
+		switch r["p"] {
+		case listsP:
+			scopeOf[r["g"]] = scopeFromIRI(r["o"])
+		case identityP:
+			l.identity = r["o"]
+		case publicP:
+			l.public = r["o"]
+		case privateP:
+			l.private = r["o"] == "true"
+		}
+	}
+	out := map[string]listing{}
+	for g, s := range scopeOf {
+		out[s] = *byGraph[g]
+	}
+	return out, nil
+}
+
+// listingTriples are the mark's lines for graph g listed for scope s.
+func listingTriples(g, s string, l listing) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "<%s> <%s> <%s> .\n<%s> <%s> %s .\n<%s> <%s> %s .\n", g, listsP, scopeIRI(s), g, identityP, nqLit(l.identity), g, publicP, nqLit(l.public))
+	if l.private {
+		fmt.Fprintf(&b, "<%s> <%s> \"true\" .\n", g, privateP)
+	}
+	return b.String()
+}
+
+// registration is the shared bookkeeping's lines for graph g of scope s under identity id.
+func registration(g, s, id string) string {
+	return fmt.Sprintf("<%s> <%s> %s .\n<%s> <%s> %s .\n<%s> <%sscope> <%s> .\n", g, identityP, nqLit(id), g, builtByP, nqLit(buildID()), g, kNS, scopeIRI(s))
+}
+
+// stripe is the lock an identity is held under: one file per sha256 prefix byte, so the lock files stay 256
+// whatever the number of identities a machine has seen. Holding a stripe holds every identity in it.
+func stripe(id string) string {
+	h := sha256.Sum256([]byte(id))
+	return hex.EncodeToString(h[:1])
+}
+
+// lockIdentities takes the locks of ids in sorted order (D2.5); the caller holds its slot's lock already.
+func (d *Daemon) lockIdentities(ids []string) (func(), error) {
+	if d.Dir == "" {
+		return func() {}, nil
+	}
+	set := map[string]bool{}
+	for _, id := range ids {
+		if id != "" {
+			set[stripe(id)] = true
+		}
+	}
+	if err := os.MkdirAll(d.datasetDir(), 0o755); err != nil {
+		return nil, err
+	}
+	var unlocks []func()
+	release := func() {
+		for i := len(unlocks) - 1; i >= 0; i-- {
+			unlocks[i]()
+		}
+	}
+	for _, s := range slices.Sorted(maps.Keys(set)) {
+		u, err := flock.Lock(filepath.Join(d.datasetDir(), "sg-"+s+".lock"))
+		if err != nil {
+			release()
+			return nil, err
+		}
+		unlocks = append(unlocks, u)
+	}
+	return release, nil
+}
+
+func iriValues(xs []string) string {
+	var b strings.Builder
+	for _, x := range xs {
+		b.WriteString(" <" + x + ">")
+	}
+	return b.String()
+}
+
+// registered are the graphs registered under each of ids.
+func (d *Daemon) registered(ctx context.Context, ids []string) (map[string][]string, error) {
+	out := map[string][]string{}
+	err := inChunks(slices.Compact(slices.Sorted(slices.Values(ids))), func(part []string) error {
+		lits := make([]string, len(part))
+		for i, id := range part {
+			lits[i] = nqLit(id)
+		}
+		rows, err := d.selectCSV(ctx, url.Values{"query": {fmt.Sprintf(`SELECT ?g ?i WHERE { GRAPH <%s> { VALUES ?i { %s } ?g <%s> ?i } }`,
+			sharedGraph, strings.Join(lits, " "), identityP)}})
+		if err != nil {
+			return err
+		}
+		for _, r := range rows {
+			if strings.HasPrefix(r["g"], sgPrefix) && iriOK(r["g"]) {
+				out[r["i"]] = append(out[r["i"]], r["g"])
+			}
+		}
+		return nil
+	})
+	for _, gs := range out {
+		slices.Sort(gs)
+	}
+	return out, err
+}
+
+// signersIn are the keys that sign a claim node in each of graphs.
+func (d *Daemon) signersIn(ctx context.Context, graphs []string) (map[string][]string, error) {
+	out := map[string][]string{}
+	err := inChunks(graphs, func(part []string) error {
+		rows, err := d.selectCSV(ctx, url.Values{"query": {fmt.Sprintf(`SELECT DISTINCT ?g ?a WHERE { VALUES ?g {%s } GRAPH ?g { ?c <%ssigner> ?a } }`, iriValues(part), nkNS)}})
+		if err != nil {
+			return err
+		}
+		for _, r := range rows {
+			out[r["g"]] = append(out[r["g"]], strings.TrimPrefix(r["a"], agentNS))
+		}
+		return nil
+	})
+	return out, err
+}
+
+// untrustedSigner is the first of kids trusted does not hold, "" for none.
+func untrustedSigner(kids []string, trusted map[string]bool) string {
+	for _, k := range kids {
+		if !trusted[k] {
+			return k
+		}
+	}
+	return ""
+}
+
+// listedElsewhere are those of graphs some mark other than slot's lists.
+func (d *Daemon) listedElsewhere(ctx context.Context, slot string, graphs []string) (map[string]bool, error) {
+	out := map[string]bool{}
+	err := inChunks(graphs, func(part []string) error {
+		rows, err := d.selectCSV(ctx, url.Values{"query": {fmt.Sprintf(`SELECT DISTINCT ?g WHERE { VALUES ?g {%s } GRAPH ?m { ?g <%s> ?s } FILTER(?m != <%s>) }`,
+			iriValues(part), listsP, markIRI(slot))}})
+		if err != nil {
+			return err
+		}
+		for _, r := range rows {
+			out[r["g"]] = true
+		}
+		return nil
+	})
+	return out, err
+}
+
+// storedMeta is what a stored scope graph says of itself, for its metadata: how many claims it holds (its seed is
+// not one), and its seed's name and parent.
+type storedMeta struct {
+	claims        int
+	label, parent *Term
+}
+
+// describeStored reads storedMeta of graphs (graph -> its scope).
+func (d *Daemon) describeStored(ctx context.Context, graphs map[string]string) (map[string]storedMeta, error) {
+	out := map[string]storedMeta{}
+	gs := slices.Sorted(maps.Keys(graphs))
+	err := inChunks(gs, func(part []string) error {
+		rows, err := d.selectCSV(ctx, url.Values{"query": {fmt.Sprintf(`SELECT ?g (COUNT(DISTINCT ?c) AS ?n) WHERE { VALUES ?g {%s } GRAPH ?g { ?c a <%sClaim> } } GROUP BY ?g`, iriValues(part), nkNS)}})
+		if err != nil {
+			return err
+		}
+		for _, r := range rows {
+			m := out[r["g"]]
+			m.claims, _ = strconv.Atoi(r["n"])
+			out[r["g"]] = m
+		}
+		var vs strings.Builder
+		for _, g := range part {
+			if s := graphs[g]; s != Unscoped {
+				vs.WriteString(" (<" + g + "> <" + oNS + s + ">)")
+			}
+		}
+		if vs.Len() == 0 {
+			return nil
+		}
+		terms, err := d.selectTerms(ctx, fmt.Sprintf(`SELECT ?g ?p ?o WHERE { VALUES (?g ?s) {%s } GRAPH ?g { ?s ?p ?o FILTER(?p IN (<%sgenesis>, <%s>, <%sparent>)) } }`,
+			vs.String(), nkNS, rdfsLbl, nkNS))
+		if err != nil {
+			return err
+		}
+		for _, r := range terms {
+			g := r["g"].Value
+			m := out[g]
+			o := r["o"]
+			switch r["p"].Value {
+			case nkNS + "genesis":
+				m.claims-- // the scope's seed is in its graph, but is not one of its claims
+			case rdfsLbl:
+				m.label = &o
+			case nkNS + "parent":
+				m.parent = &o
+			}
+			out[g] = m
+		}
+		return nil
+	})
+	return out, err
+}
+
+// metaQuads is a scope graph's metadata in the reader graph (ADR-018 section 3), in the order a build writes it.
+func metaQuads(g, scope string, claims int, label, parent *Term, sources []string) []Quad {
+	out := []Quad{triple(g, rdfType, iri(nkNS+"ClaimGraph"))}
+	if scope == Unscoped {
+		out = append(out, triple(g, nkNS+"unscoped", typed("true", xsdNS+"boolean")))
+	} else {
+		out = append(out, triple(g, nkNS+"scope", iri(oNS+scope)))
+	}
+	out = append(out, triple(g, nkNS+"claims", typed(strconv.Itoa(claims), xsdNS+"integer")))
+	if label != nil {
+		out = append(out, triple(g, rdfsLbl, *label))
+	}
+	if parent != nil {
+		out = append(out, triple(g, nkNS+"parent", *parent))
+	}
+	for _, s := range sources {
+		out = append(out, triple(g, nkNS+"source", lit(s)))
+	}
+	return out
+}
+
+// replacePair says claim x is named in replaces by a claim node of scope from, in the reader's view.
+type replacePair struct{ x, from string }
+
+// replacesOf reads, from the assertion graphs of claims hexes (every claim in the store when all), the claims each
+// names in its replaces field: (replacing hex, replaced hex lower case).
+func (d *Daemon) replacesOf(ctx context.Context, hexes []string, all bool) ([][2]string, error) {
+	var out [][2]string
+	read := func(values string) error {
+		rows, err := d.selectCSV(ctx, url.Values{"query": {fmt.Sprintf(`SELECT ?g ?s ?o WHERE { %sGRAPH ?g { ?s <%sreplaces> ?o } FILTER(STRSTARTS(STR(?g), %q) && STRENDS(STR(?g), %q)) }`,
+			values, nkNS, npNS, npAssert)}})
+		if err != nil {
+			return err
+		}
+		for _, r := range rows {
+			h := claimHex(r["g"])
+			if r["s"] != npNS+h+".#o" {
+				continue
+			}
+			if x := strings.ToLower(claimHex(r["o"])); x != "" {
+				out = append(out, [2]string{h, x})
+			}
+		}
+		return nil
+	}
+	if all {
+		return out, read("")
+	}
+	var gs []string
+	for _, h := range hexes {
+		gs = append(gs, npNS+h+"."+npAssert)
+	}
+	err := inChunks(gs, func(part []string) error { return read("VALUES ?g {" + iriValues(part) + " } ") })
+	return out, err
+}
+
+// pairTriples are the chain graph's lines for pairs: the reader's own record of which claims a node of which
+// scope replaces, so that a later arrival in the replaced claim's scope finds it (kton-review R1).
+func pairTriples(pairs []replacePair) []Quad {
+	var out []Quad
+	for _, p := range pairs {
+		out = append(out, triple(oNS+p.x, replacedFromP, iri(scopeIRI(p.from))))
+	}
+	return out
+}
+
+// crossScopes are the scopes some pair replaces into from another scope (ADR-025 Q8): their graphs are the reader's
+// own. scopeOf and resolved say where a replaced claim stands in the reader's view; one that does not resolve is
+// no node, and receives nothing until it is (its arrival touches its scope, and the pair is read again then).
+func crossScopes(pairs []replacePair, scopeOf func(string) string, resolved func(string) bool) map[string]bool {
+	out := map[string]bool{}
+	for _, p := range pairs {
+		if resolved(p.x) {
+			if s := scopeOf(p.x); s != p.from {
+				out[s] = true
+			}
+		}
+	}
+	return out
+}
+
+// dropShared empties graphs a reader released that no mark lists and the registry no longer names, with their
+// side graphs, in chunks (dropChunked). It never fails a query: what it cannot drop now stays for PR D's sweep.
+func (d *Daemon) dropShared(ctx context.Context, graphs []string) {
+	for _, g := range graphs {
+		if !strings.HasPrefix(g, sgPrefix) || !iriOK(g) {
+			continue
+		}
+		_ = d.dropChunked(ctx, g)
+		_ = d.dropChunked(ctx, sideIRI(g))
+		sharedDrops.Add(1)
+	}
+}
+
+// sharedDrops counts the shared graphs dropped by the reader that released them, for a test.
+var sharedDrops atomic.Int64
+
+// releaseListed lets go of the shared graphs a dropped reader listed (listings, read before its mark went): each
+// that no other mark lists is unregistered and emptied, under its identity lock.
+func (d *Daemon) releaseListed(ctx context.Context, slot string, listed map[string]listing) error {
+	if len(listed) == 0 {
+		return nil
+	}
+	var ids, gs []string
+	for _, l := range listed {
+		ids = append(ids, l.identity)
+		gs = append(gs, l.graph)
+	}
+	unlock, err := d.lockIdentities(ids)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	elsewhere, err := d.listedElsewhere(ctx, slot, gs)
+	if err != nil {
+		return err
+	}
+	var gone []string
+	var u strings.Builder
+	for _, g := range slices.Sorted(slices.Values(gs)) {
+		if !elsewhere[g] {
+			gone = append(gone, g)
+			fmt.Fprintf(&u, "DELETE WHERE { GRAPH <%s> { <%s> ?p ?o } } ;\n", sharedGraph, g)
+		}
+	}
+	if len(gone) == 0 {
+		return nil
+	}
+	if err := d.update(ctx, []byte(strings.TrimSuffix(u.String(), " ;\n"))); err != nil {
+		return err
+	}
+	d.dropShared(ctx, gone)
+	return nil
+}
+
+// headsIn are the heads of each scope (hex) among the claims a chain lists: those no other claim of the scope names
+// as its predecessor. links maps every resolved claim to its (scope, prev).
+func headsIn(links map[string]chainLink) map[string][]string {
+	members := map[string][]string{}
+	prev := map[string]bool{}
+	for h, l := range links {
+		if l[0] == "" {
+			continue
+		}
+		members[l[0]] = append(members[l[0]], h)
+		if l[1] != "" {
+			prev[l[1]] = true
+		}
+	}
+	out := map[string][]string{}
+	for s, hs := range members {
+		for _, h := range hs {
+			if !prev[h] {
+				out[s] = append(out[s], h)
+			}
+		}
+		slices.Sort(out[s])
+	}
+	return out
+}
+
+// unionEdit writes into u the edit of slot's union for moving from what the listed graphs held to what they hold
+// after: del (triples some graph gave up) leaves the union unless a graph listed after holds it, add comes in after
+// every deletion. scans are graphs whose triples leave or come whole (an adopted graph and the one it replaces),
+// read inside the store; listed is every graph the reader lists after, side graphs included.
+func unionEdit(u *strings.Builder, slot string, del, add map[string]Quad, scanOut, scanIn, listed []string) {
+	c := "<" + claimsIRI(slot) + ">"
+	held := "FILTER NOT EXISTS { GRAPH ?h { ?s ?p ?o } FILTER(?h IN (" + strings.Join(func() []string {
+		out := make([]string, len(listed))
+		for i, g := range listed {
+			out[i] = "<" + g + ">"
+		}
+		if len(out) == 0 {
+			out = []string{"<" + kNS + "none>"}
+		}
+		return out
+	}(), ", ") + ")) }"
+	if len(del) > 0 {
+		u.WriteString("DELETE { GRAPH " + c + " { ?s ?p ?o } } WHERE { VALUES (?s ?p ?o) {\n")
+		for _, k := range slices.Sorted(maps.Keys(del)) {
+			u.WriteString("(" + k + ")\n")
+		}
+		u.WriteString("} " + held + " } ;\n")
+	}
+	if len(scanOut) > 0 {
+		u.WriteString("DELETE { GRAPH " + c + " { ?s ?p ?o } } WHERE { VALUES ?g {" + iriValues(scanOut) + " } GRAPH ?g { ?s ?p ?o } " + held + " } ;\n")
+	}
+	if len(add) > 0 {
+		u.WriteString("INSERT DATA { GRAPH " + c + " {\n" + sortedLines(add) + "} } ;\n")
+	}
+	if len(scanIn) > 0 {
+		u.WriteString("INSERT { GRAPH " + c + " { ?s ?p ?o } } WHERE { VALUES ?g {" + iriValues(scanIn) + " } GRAPH ?g { ?s ?p ?o } } ;\n")
+	}
+}

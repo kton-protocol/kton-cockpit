@@ -342,11 +342,7 @@ func (w *watcher) indexMoved(ctx context.Context, more bool) error {
 		return err // still owed: the next tick tries again
 	}
 	ev := IndexMovedEvent{Slot: slot, Scopes: []IndexScope{}}
-	var ix Index
 	if state != nil {
-		if ix, err = LinkedIndex("index events"); err != nil {
-			return err
-		}
 		ev.Key = state.Key()
 		c := state.Since(w.view)
 		ev.Graphs, ev.Removed, ev.All = &c.Graphs, &c.Removed, c.All
@@ -356,7 +352,7 @@ func (w *watcher) indexMoved(ctx context.Context, more bool) error {
 		for seed := range w.scopes {
 			sc := IndexScope{Seed: seed, Label: w.labels[seed]}
 			if state != nil {
-				sc.Graph = ix.ScopeGraph(slot, seed)
+				sc.Graph = state.ScopeGraph(seed)
 			}
 			ev.Scopes = append(ev.Scopes, sc)
 		}

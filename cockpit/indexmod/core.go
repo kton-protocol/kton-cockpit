@@ -44,8 +44,6 @@ func init() {
 // ix is the module as the core's port.
 type ix struct{}
 
-func (ix) ScopeGraph(slot, seed string) string { return oxigraph.ScopeGraph(slot, seed) }
-
 // View brings the view up to date (build), or reads it as it stands without starting the daemon, so a
 // connection's initialize stays quick (kton-review R1 on #261). A view that could not be read gives the
 // slot and no state: the event then says only that something changed.

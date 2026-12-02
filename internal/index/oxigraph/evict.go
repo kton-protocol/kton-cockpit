@@ -25,8 +25,9 @@ package oxigraph
 // repository read within evictAfter, by the readFor notes a build or a warm query writes for it
 // (<urn:kton:view:slot> urn:kton:readFor ...). Removing a source from a configuration makes a new slot and
 // leaves the old one's view, which is most of a store's triples, for good. A view with no note is marked
-// unreadSince first, as a registry is. Its graphs (the view, its claims, rest, chain, every scope graph
-// and staging leftovers), its mark and its kept file go, under the lock its builds take; never the view of
+// unreadSince first, as a registry is. Its graphs (the view, its claims, chain and reader graph, and staging
+// leftovers), its mark and its kept file go, under the lock its builds take, and the shared scope graphs it listed
+// that no other reader lists (ADR-025 D2); never the view of
 // the build that sweeps, and never one that is being built. The record graphs a view names are the
 // registries', not the view's, and stay. A view no repository reads through any more (superseded.go) goes
 // sooner: right after the query that moved its last root off it, and at every sweep whatever its age.
@@ -579,11 +580,20 @@ func (d *Daemon) dropView(ctx context.Context, slot string, still func(context.C
 			n++
 		}
 	}
+	// The shared scope graphs it lists (ADR-025 D2) are released after its mark goes: those no other mark lists
+	// are unregistered and emptied (shared.go).
+	listed, err := d.readListings(ctx, slot)
+	if err != nil {
+		return 0, false, err
+	}
 	// The mark goes after the view: a view without graphs but with its mark would be kept as it is.
 	if err := d.updateSweep(ctx, fmt.Sprintf("DROP SILENT GRAPH <%s>", markIRI(slot))); err != nil {
 		return 0, false, err
 	}
 	_ = os.Remove(filepath.Join(d.datasetDir(), slot+".json"))
+	if err := d.releaseListed(ctx, slot, listed); err != nil {
+		return 0, false, err
+	}
 	// A root whose current view this was (one nobody read for evictAfter) loses its node; its marker still
 	// names the view, so its next move finds it.
 	err = d.updateSweep(ctx, fmt.Sprintf(`DELETE { GRAPH <%[1]s> { ?n ?p ?o } } WHERE { GRAPH <%[1]s> { <%[2]s> <%[3]sreadFor> ?n . ?n ?p ?o } } ;

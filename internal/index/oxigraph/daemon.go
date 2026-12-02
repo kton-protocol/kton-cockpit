@@ -33,8 +33,9 @@ import (
 
 // Schema is the layout of what the cockpit writes into the store (graph names, what urn:kton:index
 // says). A daemon started under another schema is not used, and a store written under another is
-// emptied before use: its graphs would be read wrongly. 2: records stored once (ADR-012 phase 3).
-const Schema = 2
+// emptied before use: its graphs would be read wrongly. 2: records stored once (ADR-012 phase 3). 3: scope
+// graphs shared by identity, the attestation digests per registry, scope and key (ADR-025 D2).
+const Schema = 3
 
 // Daemon is a reachable Oxigraph.
 type Daemon struct {

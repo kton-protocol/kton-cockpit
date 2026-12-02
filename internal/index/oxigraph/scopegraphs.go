@@ -10,8 +10,9 @@ import (
 // Unscoped marks, in the claim projection, the claims that no signed scope holds (ADR-018, section 1).
 const Unscoped = "-"
 
-// scopeGraphIRI names the graph of one scope's claims in a view; unscopedIRI the graph of the claims
-// with no scope (ADR-018).
+// scopeGraphIRI names the graph of one scope's claims in a container's dataset for one query; unscopedIRI the
+// graph of the claims with no scope (ADR-018). The daemon's scope graphs are shared and named opaquely
+// (shared.go, ADR-025 D2.2): a query finds a graph by its metadata, never by its name.
 func scopeGraphIRI(slot, hex string) string { return kNS + "view:" + slot + ":scope:" + hex }
 func unscopedIRI(slot string) string        { return kNS + "view:" + slot + ":unscoped" }
 

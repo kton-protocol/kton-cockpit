@@ -4,9 +4,10 @@ package oxigraph
 // slot: the slot names the registries and the keys) is its predecessor's view plus a delta, not a full build.
 // The predecessor is the view the same repository root reads through now (superseded.go's urn:kton:current).
 //
-// Without D2 the new slot is seeded from the predecessor inside the store: each of its graphs is copied
-// under the new slot's name in one update, and the few triples that name a graph of the view (the scope
-// graphs' metadata in the rest graph and the union, and the mark) are renamed on the way. The seed carries
+// The new slot is seeded from the predecessor inside the store: each of the predecessor's own graphs (records,
+// union, chain, reader graph) is copied under the new slot's name in one update, and its mark with the subjects
+// that name them renamed. The shared scope graphs are not copied: the seeded mark lists the same ones (ADR-025 D2,
+// D3.1 "with D2, nothing is seeded" but the reader's own graphs, which have no identity to adopt). The seed carries
 // the predecessor's mark, so until the patch that follows it the new slot is the predecessor's view under
 // another name: its key is the predecessor's, which no query of the new slot asks for. patchView then
 // brings it up to the new inputs by ADR-022's delta, which reads a registry the mark does not name from 0
@@ -195,6 +196,23 @@ func (d *Daemon) seedFromPredecessor(ctx context.Context, in patchIn) (bool, err
 		slices.Sort(out)
 		return out, nil
 	}
+	// The seed lists the predecessor's shared scope graphs (ADR-025 D2): from the copy on, the predecessor sees
+	// them listed elsewhere and patches them only on a copy. Their identity locks are held across the copy, so a
+	// patch of the predecessor that found them listed by nobody has written its own mark before the copy reads it
+	// (the kept-key check below then builds the new view whole), or finds this one's listing after it.
+	listed, err := d.readListings(ctx, pred)
+	if err != nil {
+		return false, err
+	}
+	var ids []string
+	for _, l := range listed {
+		ids = append(ids, l.identity)
+	}
+	unlockIDs, err := d.lockIdentities(ids)
+	if err != nil {
+		return false, err
+	}
+	defer unlockIDs()
 	old, err := graphsOf(from)
 	if err != nil {
 		return false, err
@@ -213,14 +231,11 @@ func (d *Daemon) seedFromPredecessor(ctx context.Context, in patchIn) (bool, err
 	u.WriteString("DROP SILENT GRAPH <" + to + "> ;\nDROP SILENT GRAPH <" + markIRI(in.slot) + "> ;\n")
 	u.WriteString("ADD SILENT <" + from + "> TO <" + to + "> ;\n")
 	for _, g := range old {
-		if strings.Contains(g, ":staging:") || g == restIRI(pred) {
+		if strings.Contains(g, ":staging:") {
 			continue
 		}
 		u.WriteString("ADD SILENT <" + g + "> TO <" + rename(g) + "> ;\n")
 	}
-	// The union mirrors the rest graph: its metadata triples are renamed there too.
-	fmt.Fprintf(&u, "DELETE { GRAPH <%[1]s> { ?s ?p ?o } } WHERE { GRAPH <%[2]s> { ?s ?p ?o FILTER(isIRI(?s) && STRSTARTS(STR(?s), \"%[3]s\")) } } ;\n", claimsIRI(in.slot), restIRI(pred), from)
-	fmt.Fprintf(&u, "INSERT { GRAPH <%[1]s> { ?t ?p ?o } GRAPH <%[2]s> { ?t ?p ?o } } WHERE { GRAPH <%[3]s> { ?s ?p ?o } %[4]s } ;\n", restIRI(in.slot), claimsIRI(in.slot), restIRI(pred), renamed)
 	// The mark is copied only while the store is the one this build read (epoch.go): over a store emptied since,
 	// the seeded slot stays without a mark, is no predecessor's copy, and is built whole. The patch writes its
 	// own mark under the same epoch (in.built.epoch), so a rebuild between the seed and the patch's mark leaves
@@ -229,11 +244,6 @@ func (d *Daemon) seedFromPredecessor(ctx context.Context, in patchIn) (bool, err
 	if err := d.update(ctx, []byte(u.String())); err != nil {
 		return false, err
 	}
-	scopes := make([]string, len(kept.Scopes))
-	for i, g := range kept.Scopes {
-		scopes[i] = rename(g)
-	}
-	kept.Scopes = scopes
 	b, _ := json.Marshal(kept)
 	tmp := filepath.Join(d.datasetDir(), in.slot+".seed.tmp")
 	if err := os.WriteFile(tmp, b, 0o644); err != nil {

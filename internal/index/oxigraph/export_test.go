@@ -6,9 +6,11 @@ import (
 	"strconv"
 
 	"context"
-	"github.com/kton-protocol/kton-cockpit/internal/config"
 	"net/url"
+	"strings"
 	"time"
+
+	"github.com/kton-protocol/kton-cockpit/internal/config"
 )
 
 // SetStageChunk sets how much one graph-store request carries, for a test; it returns the undo.
@@ -70,14 +72,114 @@ func (d *Daemon) GraphQuads(ctx context.Context, g string) ([]Quad, error) {
 // QuadKey identifies a triple as the patch compares them, for a test.
 func QuadKey(q Quad) string { return quadKey(q) }
 
-// ViewGraphs names the graphs of slot's view a test compares: the record graph, the union of the claims,
-// the rest, the chain graph, the label graph and every scope graph its metadata names.
-func (d *Daemon) ViewGraphs(ctx context.Context, slot string) ([]string, error) {
-	gs, err := d.claimGraphs(ctx, slot)
+// ViewGraphs names the graphs of slot's view a test compares, by names that hold across slots and across shared
+// graphs' opaque names (ADR-025 D2): records, claims (the union), chain, reader (labels and the scope graphs'
+// metadata), and scope:<seed hex> and side:<seed hex> for each scope graph it lists ("-" for the unscoped claims).
+func (d *Daemon) ViewGraphs(ctx context.Context, slot string) (map[string]string, error) {
+	ls, err := d.readListings(ctx, slot)
 	if err != nil {
 		return nil, err
 	}
-	return append([]string{viewIRI(slot), claimsIRI(slot), restIRI(slot), chainIRI(slot), labelsIRI(slot)}, gs...), nil
+	out := map[string]string{"records": viewIRI(slot), "claims": claimsIRI(slot), "chain": chainIRI(slot), "reader": labelsIRI(slot)}
+	for s, l := range ls {
+		out["scope:"+s], out["side:"+s] = l.graph, sideIRI(l.graph)
+	}
+	return out, nil
+}
+
+// Canonical rewrites text that names slot's graphs (the reader graph's metadata, a kept dataset's scopes) into the
+// names ViewGraphs gives them.
+func (d *Daemon) Canonical(ctx context.Context, slot string) (func(string) string, error) {
+	ls, err := d.readListings(ctx, slot)
+	if err != nil {
+		return nil, err
+	}
+	var pairs []string
+	for s, l := range ls {
+		pairs = append(pairs, sideIRI(l.graph), "side:"+s, l.graph, "scope:"+s)
+	}
+	pairs = append(pairs, slot, "SLOT")
+	r := strings.NewReplacer(pairs...)
+	return r.Replace, nil
+}
+
+// Listing is what a reader's mark says of one scope graph it lists, for a test.
+type Listing struct {
+	Graph, Identity, Public string
+	Private                 bool
+}
+
+// Listings are the scope graphs slot's mark lists, by scope ("-" for the unscoped claims), for a test.
+func (d *Daemon) Listings(ctx context.Context, slot string) (map[string]Listing, error) {
+	ls, err := d.readListings(ctx, slot)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]Listing{}
+	for s, l := range ls {
+		out[s] = Listing{l.graph, l.identity, l.public, l.private}
+	}
+	return out, nil
+}
+
+// SignersIn are the keys that sign a claim node in each of graphs, for a test.
+func (d *Daemon) SignersIn(ctx context.Context, graphs []string) (map[string][]string, error) {
+	return d.signersIn(ctx, graphs)
+}
+
+// SideIRI names a scope graph's side graph, for a test.
+func SideIRI(g string) string { return sideIRI(g) }
+
+// SharedIRI is the shared graphs' bookkeeping graph, for a test.
+const SharedIRI = sharedGraph
+
+// SharedCounts are how many scope graphs assemblies adopted, derived in place, derived on a copy, built with no
+// predecessor, and refused by the signer check so far, for a test.
+func SharedCounts() (adopt, inPlace, copies, built, refused int64) {
+	return adopted.Load(), derivedInPlace.Load(), derivedCopies.Load(), builtScopes.Load(), refusedGraphs.Load()
+}
+
+// SharedDrops is how many shared graphs their last reader dropped so far, for a test.
+func SharedDrops() int64 { return sharedDrops.Load() }
+
+// SetShareNothing makes every scope graph its reader's own (no adoption: a full build per reader), for a reference
+// build and a measurement's baseline; it returns the undo.
+func SetShareNothing(on bool) func() {
+	was := shareNothing
+	shareNothing = on
+	return func() { shareNothing = was }
+}
+
+// SetShareMaxClaims sets the copy threshold; it returns the undo.
+func SetShareMaxClaims(n int) func() {
+	was := shareMaxClaims
+	shareMaxClaims = n
+	return func() { shareMaxClaims = was }
+}
+
+// SetAfterIdentityLocks runs f once a reader holds its identity locks and decided, before its mark is written; it
+// returns the undo.
+func SetAfterIdentityLocks(f func(slot string)) func() {
+	was := afterIdentityLocks
+	afterIdentityLocks = f
+	return func() { afterIdentityLocks = was }
+}
+
+// EditUnion edits slot's union as an assembly does (unionEdit), for a test of the union's rule.
+func (d *Daemon) EditUnion(ctx context.Context, slot string, del, add []Quad, scanOut, scanIn, listed []string) error {
+	dm, am := map[string]Quad{}, map[string]Quad{}
+	for _, q := range del {
+		dm[quadKey(q)] = q
+	}
+	for _, q := range add {
+		am[quadKey(q)] = q
+	}
+	var u strings.Builder
+	unionEdit(&u, slot, dm, am, scanOut, scanIn, listed)
+	if u.Len() == 0 {
+		return nil
+	}
+	return d.update(ctx, []byte(strings.TrimSuffix(u.String(), " ;\n")))
 }
 
 // PreparedView is what prepare answered for a view, for a test.
@@ -87,6 +189,8 @@ type PreparedView struct {
 	Graphs         []ClaimGraph
 	Registries     int
 	KeptWholeQuery bool
+	// Refused are the shared graphs the build did not adopt for an untrusted signer (ADR-025 D2.4).
+	Refused []string
 }
 
 // Prepare brings cfg's view under keys up to date and says what it holds, for a test.
@@ -96,7 +200,7 @@ func (d *Daemon) Prepare(ctx context.Context, cfg *config.Config, keys []ed25519
 		return nil, err
 	}
 	d.done(ctx, p)
-	return &PreparedView{p.slot, p.named, p.scopes, p.graphs, p.registries, p.kept}, nil
+	return &PreparedView{p.slot, p.named, p.scopes, p.graphs, p.registries, p.kept, p.refused}, nil
 }
 
 // KernelPositionReads is how many registry positions were read through their own kernel so far, for a test.
@@ -260,15 +364,6 @@ func ClaimsIRI(slot string) string { return claimsIRI(slot) }
 
 // Relabels is how many label graphs were rewritten for other names or tiers so far, for a test.
 func Relabels() int64 { return relabels.Load() }
-
-// MakeViewOf writes slot's view from scopes alone (no records, no rest, no chain, no labels), as a build does, for a test
-// of the union of the claims.
-func (d *Daemon) MakeViewOf(ctx context.Context, slot, key string, scopes map[string][]Quad) error {
-	return d.makeView(ctx, slot, key, nil, nil, scopes, nil, nil, builtInfo{})
-}
-
-// ScopeGraphIRI names a scope's graph in slot's view.
-func ScopeGraphIRI(slot, hex string) string { return scopeGraphIRI(slot, hex) }
 
 // CheckView counts slot's claim nodes in its union and in scopes, as the self-check after a build does.
 func (d *Daemon) CheckView(ctx context.Context, slot string, scopes []string) (union, graphs int, err error) {
