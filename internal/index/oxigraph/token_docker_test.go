@@ -97,12 +97,12 @@ func TestOxigraph_ADaemonWithoutATokenFromAnOlderCockpitIsAdopted(t *testing.T) 
 	}
 }
 
-// qms-sparql 0.5.11-2 refuses a request without the token. Not pushed yet: this runs when
-// KTON_GUARDED_INDEX_IMAGE names it (by digest), and says it did not otherwise.
+// qms-sparql 0.5.11-2 refuses a request without the token. This runs when KTON_GUARDED_INDEX_IMAGE
+// names it (by digest), as the container-path CI job does, and says it did not otherwise.
 func TestOxigraph_AGuardedImageAnswers401WithoutTheTokenAnd200With(t *testing.T) {
 	img := os.Getenv("KTON_GUARDED_INDEX_IMAGE")
 	if img == "" {
-		t.Skip("KTON_GUARDED_INDEX_IMAGE (qms-sparql 0.5.11-2 by digest) is not set: the guarded image is not pushed yet")
+		t.Skip("KTON_GUARDED_INDEX_IMAGE (qms-sparql 0.5.11-2 by digest) is not set")
 	}
 	ctx := context.Background()
 	dir := t.TempDir()

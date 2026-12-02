@@ -18,7 +18,10 @@ answer as a SPARQL 1.1 Query Results JSON document, where every value keeps its 
 `bnode`), datatype and language. `cockpit ask sparql query.rq --results-json` prints that document
 alone, for a tool that reads it.
 
-It needs a SPARQL engine: `query.image`, or `index.kind: oxigraph`. The projection below is kton's
+It needs a SPARQL engine: `query.image`, or `index.kind: oxigraph`. For `index.kind: oxigraph` on a machine with
+other accounts, use an image that enforces the index token, so only the cockpits of your index directory
+reach the daemon: qms-sparql 0.5.11-2, `oci://docker.io/scinteco/qms-sparql@sha256:e6020ffd2e3b8ed610a5fb20be4a8812fb580c0d54e9a59dc0ff258a23780fe6`. Upstream Oxigraph ignores the token, and
+`cockpit doctor` then says `index unguarded (its image ignores the token)`. The projection below is kton's
 K8, released in kton 0.3.0.
 
 ## What is in the dataset

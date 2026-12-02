@@ -130,6 +130,10 @@ jobs:
       # is a failure and not a skip, because you asked.
       - name: go test -tags docker
         working-directory: cockpit
+        # The guarded index image (qms-sparql 0.5.11-2, by digest): with it set, the token test checks
+        # that the daemon refuses a request without the token, not only that the client sends it.
+        env:
+          KTON_GUARDED_INDEX_IMAGE: oci://docker.io/scinteco/qms-sparql@sha256:e6020ffd2e3b8ed610a5fb20be4a8812fb580c0d54e9a59dc0ff258a23780fe6
         run: go test -tags docker ./...
 
   cli:
