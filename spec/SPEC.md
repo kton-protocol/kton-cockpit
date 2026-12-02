@@ -497,6 +497,22 @@ says how many it left out (`excludedDeclared`).
 > `TestPublish_ADeclaredStepSaysSoInItsRecord`, `TestReproductions_ADeclaredStepIsNoReproduction`,
 > `TestContainer_ADeclaredStepIsNotRun`, `TestContainer_ADeclaredStepRecordsNoImageItDidNotRunIn` (`-tags docker`).
 
+A result that depended on state the record cannot pin (a host, a database, the network) says so with
+`conditions`, a list of `{kind, ref}` (`--condition KIND[=REF]`, repeatable, on `publish` and on both forms of
+`run`). The cockpit MUST write them as the foton's `protocol.conditions` exactly as `plankton author --statement
+v1 --condition` does (kton SPEC §6.2), and adds no rule of its own: it hands the kernel the conditions in canonical
+order, an empty list as none (the kernel refuses `[]`), and surfaces the kernel's refusal (a condition without a
+kind, a duplicate) as `kernel`. They are covered, so a conditional record is another foton with another action key
+than the same call without them, and kton counts it as no reproduction. The answer names them (`conditions`) as the
+recorded foton holds them. A ray
+takes none.
+
+> **Checked by:** `TestPublish_AConditionIsCoveredInTheFoton`, `TestPublish_AnEmptyConditionListIsNoCondition`,
+> `TestPublish_TheKernelRefusesADuplicateCondition`, `TestParseCondition_ReadsKindOrKindEqualsRef`,
+> `TestMCPWire_PublishTakesConditions`, `TestShellPublish_TakesRepeatedConditions`,
+> `TestRun_TakesConditionsAndRefusesOneWithoutAKind`, `TestRun_AStepRecordsItsConditions`,
+> `TestRun_ARunFolderRecordsItsConditions` (`-tags docker`).
+
 Where the cockpit runs the command (§10), each of its stdout and stderr is read to the end but only the first
 64 KiB (`executor.OutputLimit`) is kept, whatever the executor; the answer's `stdout` is that part and
 `stdoutTruncated` says it was cut. Stdout is not part of the record, so the record is unchanged.
