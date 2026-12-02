@@ -59,6 +59,10 @@
 
 ### Fixed
 
+- **The feed and a say's union check read the sources only while no pull rewrites them** (kton-review, follow-up
+  on #328): `ask feed` and `UnionResolves` open the sources' clones in place, like a union read, and now hold
+  the sources shared while they do; a `federation pull` waits for them, and they wait for a pull under way.
+
 - **`cockpit index rebuild` while other queries read the index no longer leaves it partial** (cockpit-runtime
   on ai1, 02.12.: after an index rebuild at 06:10Z while lanes asked, views answered about a fifth of their
   claims, `index registries` showed every cursor complete, and only a second rebuild helped). The rebuild

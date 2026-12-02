@@ -169,7 +169,22 @@ func Inputs(ctx context.Context, cfg *config.Config) ([]Input, error) {
 // the kernels open the clones in place, so a read never sees a store half rewritten.
 func LockSources(cfg *config.Config) (func(), error) { return lockSources(cfg, flock.Lock) }
 
-func readSources(cfg *config.Config) (func(), error) { return lockSources(cfg, flock.Shared) }
+func readSources(cfg *config.Config) (func(), error) {
+	unlock, err := lockSources(cfg, flock.Shared)
+	if err == nil && SourcesHeld != nil {
+		SourcesHeld()
+	}
+	return unlock, err
+}
+
+// ReadSources holds the sources' cache for a reader until the returned function is called: any reader that
+// opens the clones in place (the feed, UnionResolves) holds it shared, so a pull's reset never shows it a store
+// half rewritten (kton-review, follow-up on #328).
+func ReadSources(cfg *config.Config) (func(), error) { return readSources(cfg) }
+
+// SourcesHeld, when set, is called each time a reader has taken the sources shared: a test's hook, so a test can
+// hold a reader inside and see a pull wait (as UnionResolveReads counts for a test).
+var SourcesHeld func()
 
 func lockSources(cfg *config.Config, lock func(string) (func(), error)) (func(), error) {
 	base, err := cacheDir(cfg)

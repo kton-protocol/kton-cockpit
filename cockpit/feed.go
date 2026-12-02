@@ -95,6 +95,12 @@ func askFeed(ctx context.Context, cfg *config.Config, in AskRequest) (*AskResult
 	if err != nil {
 		return nil, err
 	}
+	// The sources' clones are read in place: a pull, which resets them, waits until the feed is done.
+	unlock, err := binaries.ReadSources(cfg)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
 	page := &FeedPage{Records: []FeedRecord{}}
 	next := map[string]feedPos{}
 	for k, v := range cur {

@@ -1234,6 +1234,11 @@ func (r *Runner) UnionResolves(ctx context.Context, claimIDs ...string) (map[str
 	if err != nil {
 		return nil, err
 	}
+	unlock, err := readSources(r.cfg)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
 	var dirs []string
 	for _, in := range inputs {
 		if Exists(in.NektonDir) {
