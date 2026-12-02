@@ -279,6 +279,9 @@ func (h *harness) step(label, want string) {
 		h.fail("%s: %v", label, err)
 	}
 	f1, p1 := oxigraph.Builds()
+	if os.Getenv("COCKPIT_PROP_DEBUG") != "" {
+		h.t.Logf("%s: slot %s full %d patch %d fallback %q", label, got.Slot[:6], f1-f0, p1-p0, oxigraph.LastFallback())
+	}
 	switch want {
 	case "patch":
 		if f1 != f0 {
@@ -404,7 +407,30 @@ func TestOxigraph_APatchedViewIsAFullBuild(t *testing.T) {
 		seeds = append(seeds, now%1000003, (now/7)%1000003)
 	}
 	for _, seed := range seeds {
-		t.Run("seed"+strconv.FormatUint(seed, 10), func(t *testing.T) { propertyRun(t, seed, nil) })
+		t.Run("seed"+strconv.FormatUint(seed, 10), func(t *testing.T) { propertyRun(t, seed, nil, false) })
+	}
+}
+
+// A source leaves the federation and comes back, at random steps, while records keep arriving in every
+// registry, its own included: the view of each federation is then patched or rebuilt over the view it had when
+// it last read through that set of sources, and still equals a full build (cockpit-runtime, 02.12.: a view
+// rebuilt after a source left held a fifth of its claims).
+func TestOxigraph_AViewAfterASourceLeftIsAFullBuild(t *testing.T) {
+	seeds := []uint64{1, 2}
+	if s := os.Getenv("COCKPIT_PROP_SEED"); s != "" {
+		n, _ := strconv.ParseUint(s, 10, 64)
+		seeds = []uint64{n}
+	} else {
+		seeds = append(seeds, uint64(time.Now().UnixNano())%1000003)
+	}
+	for _, seed := range seeds {
+		t.Run("seed"+strconv.FormatUint(seed, 10), func(t *testing.T) { propertyRun(t, seed, nil, true) })
+		// As before a superseded view was dropped right away (v0.5.16, where the report came from): the view the
+		// federation had before the source joined is still there when it leaves, and is brought up to date.
+		t.Run("kept/seed"+strconv.FormatUint(seed, 10), func(t *testing.T) {
+			defer oxigraph.SetDropSuperseded(false)()
+			propertyRun(t, seed, nil, true)
+		})
 	}
 }
 
@@ -427,11 +453,13 @@ func TestOxigraph_APatchedViewNeedsEachNeighbourAndEachArrival(t *testing.T) {
 		{"a claim of an untrusted key that a trusted key signs too becomes visible, old as its record is",
 			[][]string{{"s3@A", "c1@A"}, {"u2@B", "u1@A"}, {"u2co@C"}, {"u3@A"}}},
 	} {
-		t.Run(tc.name, func(t *testing.T) { propertyRun(t, 1, tc.steps) })
+		t.Run(tc.name, func(t *testing.T) { propertyRun(t, 1, tc.steps, false) })
 	}
 }
 
-func propertyRun(t *testing.T, seed uint64, script [][]string) {
+// propertyRun delivers a random world step by step; with toggle, source C leaves and rejoins the federation at
+// random steps.
+func propertyRun(t *testing.T, seed uint64, script [][]string, toggle bool) {
 	ctx := context.Background()
 	t.Setenv("COCKPIT_INDEX_DIR", t.TempDir())
 	rnd := rand.New(rand.NewPCG(seed, seed*7+1))
@@ -460,13 +488,18 @@ func propertyRun(t *testing.T, seed uint64, script [][]string) {
 	}
 	writeStatus("string")
 	ac, bc, cc := indexed(t, a), indexed(t, b), indexed(t, c)
-	for name, r := range map[string]*testrepo.Repo{"b": b, "c": c} {
+	var cSource source.Spec
+	for _, x := range []struct {
+		name string
+		r    *testrepo.Repo
+	}{{"b", b}, {"c", c}} {
 		var spec source.Spec
-		sb, _ := json.Marshal(map[string]string{"name": name, "kind": "dir", "path": r.Root})
+		sb, _ := json.Marshal(map[string]string{"name": x.name, "kind": "dir", "path": x.r.Root})
 		if err := json.Unmarshal(sb, &spec); err != nil {
 			t.Fatal(err)
 		}
 		ac.Raw.Federation.Sources = append(ac.Raw.Federation.Sources, spec)
+		cSource = spec
 	}
 	d, err := oxigraph.Ensure(ctx, ac)
 	if err != nil {
@@ -551,7 +584,21 @@ func propertyRun(t *testing.T, seed uint64, script [][]string) {
 				label = append(label, "plankton@"+names[dv.reg])
 			}
 		}
-		h.step(strings.Join(label, " "), "patch")
+		if toggle && rnd.IntN(3) == 0 {
+			srcs := ac.Raw.Federation.Sources
+			if len(srcs) == 2 {
+				ac.Raw.Federation.Sources = srcs[:1:1]
+				label = append(label, "C leaves")
+			} else {
+				ac.Raw.Federation.Sources = append(srcs, cSource)
+				label = append(label, "C rejoins")
+			}
+		}
+		want := "patch"
+		if toggle {
+			want = "" // a federation that changed is built or patched over the view it had before
+		}
+		h.step(strings.Join(label, " "), want)
 		if i >= templateAt && typ == "string" {
 			// A change the view's fingerprint covers (a template field's type: the values read as integers):
 			// the view is built whole. (The alias-only change is #265's fingerprint fix, not on this branch.)

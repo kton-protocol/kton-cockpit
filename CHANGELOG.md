@@ -57,6 +57,31 @@
   **Migration:** the view version is 13, so every index view is built once more on its first query after
   the upgrade; nothing else changes.
 
+### Fixed
+
+- **`cockpit index rebuild` while other queries read the index no longer leaves it partial** (cockpit-runtime
+  on ai1, 02.12.: after an index rebuild at 06:10Z while lanes asked, views answered about a fifth of their
+  claims, `index registries` showed every cursor complete, and only a second rebuild helped). The rebuild
+  emptied the store between a query's write of what a registry holds and its write of the records and the
+  registry's position: the registry was then current with nothing held, and every view lacked its claims
+  until the next rebuild; a view built over the emptied store was marked and kept the same way. The store now
+  carries an epoch that a rebuild replaces in the same update that empties it; a registry's position and a
+  view's mark are written only while the epoch the build began under stands, and a build the store was
+  emptied under is done again with its registries read in full. A rebuild still waits for no query; a warm
+  query is unchanged, a build reads the epoch twice. `TestOxigraph_ARebuildDuringAReadLosesNothing` fails on
+  the previous code (0 of 8 claims for the query the rebuild landed in and after it). SPEC §12.4.
+- **An index view's union of the claims no longer relies on its graphs being disjoint, and a build checks it.**
+  When a view was replaced graph by graph, a changed or removed graph took every triple it held out of the
+  union, including one another graph of the view still held; a patch did the same with what it deleted. Now a
+  triple leaves the union only where no graph of the view holds it any more, and what comes is added after
+  every deletion; a view replaced whole also drops every graph of its slot, not only those its metadata names.
+  After every build or patch (never on a warm query) the claim nodes of the union are counted against those of
+  its claim graphs: a difference rebuilds the view whole once, and a view that still differs fails the query
+  (`ErrPartialView`) instead of answering partially. The builds keep the graphs disjoint, so this was not the
+  ai1 loss (a federation whose source leaves and rejoins patches to the full build, 36 seeds); the edit and the
+  check are tested by planted sharing and planted loss. The check costs two counts, about 40 ms for 30,000
+  claims in 300 graphs on a fresh store. SPEC §12.4.
+
 ## v0.5.17 — 2026-12-02
 
 A performance release, the one exception to the release freeze (MH, 02.12.), measured by MH's scale test

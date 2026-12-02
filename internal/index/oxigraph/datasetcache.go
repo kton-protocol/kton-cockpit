@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"net/http"
@@ -245,26 +246,38 @@ func (d *Daemon) makeView(ctx context.Context, slot, key string, def []string, c
 	}
 	var u bytes.Buffer
 	if !incremental {
-		// The scope graphs of the view being replaced are named in its metadata; they go with it.
+		// The scope graphs of the view being replaced go with it: those its metadata names, and any other
+		// graph of the slot's (a view replaced whole may be one whose union lost its metadata), but the
+		// staging graphs this build just filled.
 		old, err := d.claimGraphs(ctx, slot)
 		if err != nil {
 			return err
 		}
+		others, err := d.slotGraphs(ctx, slot)
+		if err != nil {
+			return err
+		}
+		old = append(old, others...)
 		for _, g := range old {
 			u.WriteString("DROP SILENT GRAPH <" + g + "> ;\n")
 		}
 		u.WriteString("DROP SILENT GRAPH <" + restIRI(slot) + "> ;\nDROP SILENT GRAPH <" + chainIRI(slot) + "> ;\nDROP SILENT GRAPH <" + labelsIRI(slot) + "> ;\nDROP SILENT GRAPH " + c + " ;\n")
 	} else {
-		// What a changed or removed graph held leaves the union before the graph goes. The graphs hold
-		// disjoint triples: a scope graph only its own claims' triples (a claim is in one scope), and what
-		// claims assert about something else, which several may assert alike, is in the rest with the
-		// metadata (kton-review N1 on #226). The label graph is not in the union at all (ADR-025 D1).
+		// What a changed or removed graph held leaves the union before the graph goes, unless another graph
+		// of the view still holds it. The builds keep the graphs disjoint (a scope graph holds only its own
+		// claims' triples, and what claims assert about something else is in the rest with the metadata:
+		// kton-review N1 on #226), but the union does not rely on it: a triple two graphs share and one of
+		// them gave up would leave the union while the other keeps it, and the view would answer less than its
+		// graphs hold (cockpit-runtime, 02.12.). Each graph is dropped right after, so of several changed graphs
+		// sharing a triple the last one takes it out, and the changed graphs' new content is added below, after
+		// every deletion. A staging graph holds a changed graph's new content: it protects what is added anyway.
+		// The label graph is not in the union at all (ADR-025 D1).
 		for _, g := range append(append([]string{}, removed...), changed...) {
 			if _, had := oldHashes[g]; !had {
 				continue
 			}
 			if inUnion(slot, g) {
-				u.WriteString("DELETE { GRAPH " + c + " { ?s ?p ?o } } WHERE { GRAPH <" + g + "> { ?s ?p ?o } } ;\n")
+				u.WriteString("DELETE { GRAPH " + c + " { ?s ?p ?o } } WHERE { GRAPH <" + g + "> { ?s ?p ?o } " + heldElsewhere(slot, g) + " } ;\n")
 			}
 			u.WriteString("DROP SILENT GRAPH <" + g + "> ;\n")
 		}
@@ -288,15 +301,31 @@ func (d *Daemon) makeView(ctx context.Context, slot, key string, def []string, c
 			u.WriteString("ADD <" + g + "> TO " + c + " ;\n")
 		}
 	}
-	u.WriteString("DROP SILENT GRAPH " + m + " ;\nINSERT DATA { GRAPH " + m + " { " + v + " <" + kNS + "key> " + strconv.Quote(key) +
-		" ; <" + kNS + "defHash> " + strconv.Quote(defHash) + " .\n")
+	// The mark only while the store is the one this build read (epoch.go): a view built over a store emptied
+	// meanwhile is left unmarked, so it is neither kept nor patched, and the next build replaces it whole.
+	var mark strings.Builder
+	mark.WriteString(v + " <" + kNS + "key> " + strconv.Quote(key) + " ; <" + kNS + "defHash> " + strconv.Quote(defHash) + " .\n")
 	for _, g := range slices.Sorted(maps.Keys(hashes)) {
-		u.WriteString("<" + g + "> <" + kNS + "hash> " + strconv.Quote(hashes[g]) + " .\n")
+		mark.WriteString("<" + g + "> <" + kNS + "hash> " + strconv.Quote(hashes[g]) + " .\n")
 	}
-	u.WriteString(built.markTriples(slot))
-	u.WriteString("} }")
+	mark.WriteString(built.markTriples(slot))
+	u.WriteString("DROP SILENT GRAPH " + m + " ;\n" + whileEpoch(built.epoch, markIRI(slot), mark.String()))
 	err = d.update(ctx, u.Bytes())
 	return err
+}
+
+// heldElsewhere is the filter that keeps a triple ?s ?p ?o in the union of slot's claims while a graph of the
+// view holds it: any graph named view:<slot>:… but the union itself, the chain graph and the label graph (never
+// part of the union) and the graphs except names. The triple is bound, so the engine looks it up by its terms in every graph at
+// once (one index seek per triple), not graph by graph: no list of the view's graphs, whatever their number.
+func heldElsewhere(slot string, except ...string) string {
+	var f strings.Builder
+	f.WriteString("FILTER NOT EXISTS { GRAPH ?h { ?s ?p ?o } FILTER(?h != <" + claimsIRI(slot) + "> && ?h != <" + chainIRI(slot) + "> && ?h != <" + labelsIRI(slot) + ">")
+	for _, g := range except {
+		f.WriteString(" && ?h != <" + g + ">")
+	}
+	f.WriteString(" && STRSTARTS(STR(?h), " + strconv.Quote(kNS+"view:"+slot+":") + ")) }")
+	return f.String()
 }
 
 // viewHashes are the hashes of slot's view's graphs and of its record list, as the mark graph keeps
@@ -417,6 +446,24 @@ func (d *Daemon) claimGraphs(ctx context.Context, slot string) ([]string, error)
 	return out, nil
 }
 
+// slotGraphs are the graphs named view:<slot>:… that are no staging graph.
+func (d *Daemon) slotGraphs(ctx context.Context, slot string) ([]string, error) {
+	q := `SELECT DISTINCT ?g WHERE { GRAPH ?g { } FILTER(STRSTARTS(STR(?g), "` + kNS + "view:" + slot + `:") && !CONTAINS(STR(?g), ":staging:")) }`
+	body, err := d.post(ctx, "/query", "application/sparql-results+json", url.Values{"query": {q}})
+	if err != nil {
+		return nil, err
+	}
+	r, err := ParseResults(body)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, row := range r.Rows {
+		out = append(out, row["g"])
+	}
+	return out, nil
+}
+
 // sweepStaging drops slot's staging graphs: what a build staged and never put in place.
 func (d *Daemon) sweepStaging(ctx context.Context, slot string) error {
 	q := `SELECT DISTINCT ?g WHERE { GRAPH ?g { } FILTER(STRSTARTS(STR(?g), "` + kNS + "view:" + slot + `:") && CONTAINS(STR(?g), ":staging:")) }`
@@ -434,4 +481,76 @@ func (d *Daemon) sweepStaging(ctx context.Context, slot string) error {
 		}
 	}
 	return nil
+}
+
+// ErrPartialView is a view whose union of the claims does not hold what its claim graphs hold, even when
+// built whole: the index would answer partially, and a query fails instead (PRINCIPLES.md, principle 6).
+var ErrPartialView = errors.New("the index's view is not whole")
+
+// viewChecks counts the self-checks run, for a test that a warm query runs none.
+var viewChecks atomic.Int64
+
+// checkView holds what slot's view promises against what it holds, once per build or patch: every claim
+// node of its claim graphs (scopes) is a node of its union of the claims, which a query reads, and the
+// union has no other. Two counts of the claims' rdf:type, one in the union and one over the claim graphs by
+// name: each a seek into the graph's own index, whatever else the store holds (about 20 ms for 10,000 claims
+// in 100 graphs; one query counting both took five times as long). A node the union lost, a node in two
+// graphs, and a node left in the union with no graph all show as a difference.
+func (d *Daemon) checkView(ctx context.Context, slot string, scopes []string) (union, graphs int, err error) {
+	viewChecks.Add(1)
+	typed := "{ ?s a <" + nkNS + "Claim> }"
+	n, err := d.count(ctx, "SELECT (COUNT(*) AS ?n) WHERE { GRAPH <"+claimsIRI(slot)+"> "+typed+" }")
+	if err != nil || len(scopes) == 0 {
+		return int(n), 0, err
+	}
+	var q strings.Builder
+	q.WriteString("SELECT (COUNT(*) AS ?n) WHERE { VALUES ?g {")
+	for _, g := range scopes {
+		q.WriteString(" <" + g + ">")
+	}
+	q.WriteString(" } GRAPH ?g " + typed + " }")
+	m, err := d.count(ctx, q.String())
+	return int(n), int(m), err
+}
+
+// partialViews counts the views the self-check found not whole, for a test.
+var partialViews atomic.Int64
+
+// viewWhole is checkView's verdict on the view slot's build just marked with key: nil for a whole view; for
+// another, the view is unmarked, so the next build replaces it whole, and the error wraps ErrPartialView. It
+// counts under the slot's lock, which every build and patch takes, so no other build changes the view between
+// the two counts; a view another build has marked since (another key) is that build's to check.
+func (d *Daemon) viewWhole(ctx context.Context, slot, key string, scopes []string) error {
+	if d.Dir != "" {
+		unlock, err := flock.Lock(filepath.Join(d.datasetDir(), slot+".lock"))
+		if err != nil {
+			return err
+		}
+		defer unlock()
+		if _, ok := d.viewLabels(ctx, slot, key); !ok {
+			return nil
+		}
+	}
+	union, graphs, err := d.checkView(ctx, slot, scopes)
+	if err != nil {
+		return fmt.Errorf("checking the index's view: %w", err)
+	}
+	if union == graphs {
+		return nil
+	}
+	partialViews.Add(1)
+	if err := d.unmark(ctx, slot); err != nil {
+		return err
+	}
+	return fmt.Errorf("%w: its union of the claims holds %d claim nodes, its claim graphs %d", ErrPartialView, union, graphs)
+}
+
+// unmark takes slot's view's key and record-list hash out of its mark: the view is then neither kept nor
+// patched, and the next makeView replaces it whole. The rest of the mark stays, so a sweep still finds it.
+func (d *Daemon) unmark(ctx context.Context, slot string) error {
+	if d.Dir != "" {
+		_ = os.Remove(filepath.Join(d.datasetDir(), slot+".json"))
+	}
+	m, v := markIRI(slot), viewIRI(slot)
+	return d.update(ctx, []byte("DELETE WHERE { GRAPH <"+m+"> { <"+v+"> <"+kNS+"key> ?k } } ;\nDELETE WHERE { GRAPH <"+m+"> { <"+v+"> <"+kNS+"defHash> ?h } }"))
 }

@@ -7,6 +7,7 @@ import (
 	"encoding/csv"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -79,6 +80,9 @@ type prepared struct {
 	superseded string
 }
 
+// afterViewWritten runs after each patch or makeView of a build, before its self-check, for a test.
+var afterViewWritten func(slot string)
+
 // prepare reads into the store whatever changed in the registries of cfg's union and chooses the
 // dataset a query under keys reads.
 // duringBuild runs once a build has marked itself, for a test.
@@ -100,7 +104,11 @@ func (d *Daemon) prepare(ctx context.Context, cfg *config.Config, keys []ed25519
 	if err != nil {
 		return nil, err
 	}
+	// A build the store was emptied under is done again (epoch.go): its registries are then read in full.
 	ds, err := d.prepareView(ctx, cfg, keys, inputs, vc, slot, key)
+	for try := 0; errors.Is(err, errEpochMoved) && try < 2; try++ {
+		ds, err = d.prepareView(ctx, cfg, keys, inputs, vc, slot, key)
+	}
 	if err != nil {
 		release()
 		return nil, err
@@ -138,6 +146,12 @@ func (d *Daemon) prepareView(ctx context.Context, cfg *config.Config, keys []ed2
 			regs = append(regs, regIRI(r.dir))
 		}
 	}
+	// The store's epoch, before anything of it is read (epoch.go): what this build marks current, it marks
+	// only in the store it read.
+	epoch, err := d.epoch(ctx)
+	if err != nil {
+		return nil, err
+	}
 	// What the index holds of every registry, in one request; a registry whose Stat did not move since the
 	// position stored there is current, and nothing of it is opened or parsed.
 	states, err := d.states(ctx, regs)
@@ -149,7 +163,7 @@ func (d *Daemon) prepareView(ctx context.Context, cfg *config.Config, keys []ed2
 		if unmoved(r.dir, s, keys) {
 			continue
 		}
-		changed, err := d.apply(ctx, r.layer, r.dir, keys, s)
+		changed, err := d.apply(ctx, r.layer, r.dir, keys, s, epoch)
 		if err != nil {
 			return nil, fmt.Errorf("reading %s registry %s into the index: %w", r.layer, r.dir, err)
 		}
@@ -161,15 +175,32 @@ func (d *Daemon) prepareView(ctx context.Context, cfg *config.Config, keys []ed2
 	if err != nil {
 		return nil, err
 	}
-	built := builtInfo{regs: regs, arrivals: arrivals, generation: gens, fingerprint: vc.Fingerprint(), labels: labelsDigest(vc.Signers)}
+	built := builtInfo{regs: regs, arrivals: arrivals, generation: gens, fingerprint: vc.Fingerprint(), labels: labelsDigest(vc.Signers), epoch: epoch}
 	patchedIn := patchIn{slot: slot, key: key, regs: regs, inputs: inputs, keys: keys, vc: vc, built: built}
+	// A view is held against what it promises once it is built or patched (viewWhole): one that does not hold
+	// it is built again, whole, once; one that still does not fails the query rather than answer partially.
+	rebuilt := false
 	if ds, ok, err := d.patchView(ctx, patchedIn); err == nil && ok {
-		patchBuilds.Add(1)
-		ds.kept = false
-		d.keepDataset(slot, key, ds)
-		_ = d.noteRead(ctx, slot, cfg.RepoRoot, inputs, readClock())
-		ds.swept = d.sweepAfterBuild(ctx, slot, regs)
-		return ds, nil
+		if afterViewWritten != nil {
+			afterViewWritten(slot)
+		}
+		werr := d.viewWhole(ctx, slot, key, ds.scopes)
+		if werr == nil {
+			if err := d.sameEpoch(ctx, epoch); err != nil {
+				return nil, err
+			}
+			patchBuilds.Add(1)
+			ds.kept = false
+			d.keepDataset(slot, key, ds)
+			_ = d.noteRead(ctx, slot, cfg.RepoRoot, inputs, readClock())
+			ds.swept = d.sweepAfterBuild(ctx, slot, regs)
+			return ds, nil
+		}
+		if !errors.Is(werr, ErrPartialView) {
+			return nil, werr
+		}
+		rebuilt = true
+		lastFallback.Store(werr.Error())
 	} else if err != nil {
 		lastFallback.Store(err.Error())
 	} else {
@@ -195,8 +226,27 @@ func (d *Daemon) prepareView(ctx context.Context, cfg *config.Config, keys []ed2
 	}
 	graphs, meta := scopeGraphs(slot, view, sources)
 	building.phase("writing the view")
-	if err := d.makeView(ctx, slot, key, def, append(view, meta...), graphs, ci.quads(), signerLabels(view, vc.Signers), built); err != nil {
-		return nil, fmt.Errorf("writing the index's view of the trusted records: %w", err)
+	for {
+		if err := d.makeView(ctx, slot, key, def, append(view, meta...), graphs, ci.quads(), signerLabels(view, vc.Signers), built); err != nil {
+			return nil, fmt.Errorf("writing the index's view of the trusted records: %w", err)
+		}
+		if afterViewWritten != nil {
+			afterViewWritten(slot)
+		}
+		werr := d.viewWhole(ctx, slot, key, slices.Sorted(maps.Keys(graphs)))
+		if werr == nil {
+			break
+		}
+		if !errors.Is(werr, ErrPartialView) {
+			return nil, werr
+		}
+		if rebuilt {
+			return nil, fmt.Errorf("%w, built whole again; `cockpit index rebuild` empties the index, and index.kind none reads the registries without it", werr)
+		}
+		rebuilt = true // unmarked: the next makeView replaces the view whole
+	}
+	if err := d.sameEpoch(ctx, epoch); err != nil {
+		return nil, err
 	}
 	ds := &prepared{def: []string{viewIRI(slot)}, claims: claimsDefault(slot),
 		named: named, scopes: slices.Sorted(maps.Keys(graphs)), graphs: describeGraphs(meta), slot: slot, registries: len(regs), kept: kept}
@@ -311,7 +361,11 @@ func unmoved(dir string, s regState, trusted []ed25519.PublicKey) bool {
 
 // apply brings one registry up to date and reports whether anything was read. s is the registry's state
 // as prepare read it for all of them; apply reads it again under the registry's lock.
-func (d *Daemon) apply(ctx context.Context, layer, dir string, trusted []ed25519.PublicKey, s regState) (bool, error) {
+//
+// epoch is the store's epoch the query read before any registry (epoch.go): the position, cursor and keys are
+// written only while it stands, so a read the store was emptied under leaves the registry unread, never
+// current with what the emptying took.
+func (d *Daemon) apply(ctx context.Context, layer, dir string, trusted []ed25519.PublicKey, s regState, epoch string) (bool, error) {
 	reg := regIRI(dir)
 	// The Stat first, then the position, then the records (kton#233): what is stored was true no later than
 	// what was read after it, so a change in between shows as a move next time, never as current.
@@ -593,7 +647,7 @@ DELETE WHERE { GRAPH <%[1]s> { <%[2]s> <%[3]skey> ?c } } ;
 DELETE WHERE { GRAPH <%[1]s> { <%[2]s> <%[3]sarrivals> ?d } } ;
 DELETE WHERE { GRAPH <%[1]s> { <%[2]s> <%[3]sheld> ?h } } ;
 DELETE WHERE { GRAPH <%[1]s> { <%[2]s> <%[3]sstat> ?st } } ;
-%[5]sINSERT DATA { GRAPH <%[1]s> { %[4]s } }`, indexGraph, reg, kNS, mark.String(), kernel.String())
+%[5]s%[6]s`, indexGraph, reg, kNS, mark.String(), kernel.String(), whileEpoch(epoch, indexGraph, mark.String()))
 	if _, err := d.post(ctx, "/update", "", url.Values{"update": {done}}); err != nil {
 		return false, fmt.Errorf("marking %s read: %w", reg, err)
 	}
