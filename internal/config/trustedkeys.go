@@ -68,13 +68,13 @@ var (
 )
 
 // tierStamp fingerprints a tier folder's key files without reading them; ok is false when one of them
-// cannot be stamped or was written too recently for its stamp to show the next write
+// cannot be stamped, has no change time (filestamp.File.Sound: Windows reads every time), or was written too recently for its stamp to show the next write
 // (filestamp.Settled), and then nothing is cached.
 func tierStamp(paths []string) (string, bool) {
 	var b strings.Builder
 	for _, p := range paths {
 		st, err := filestamp.Stat(p)
-		if err != nil || !st.Settled() {
+		if err != nil || !st.Sound() || !st.Settled() {
 			return "", false
 		}
 		b.WriteString(p)

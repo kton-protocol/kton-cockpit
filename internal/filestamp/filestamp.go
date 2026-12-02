@@ -32,6 +32,15 @@ type File struct {
 	Mode    fs.FileMode
 }
 
+// changeTime is the system's change time of a file, 0 where it keeps none. A variable so a test can take
+// it away, as on Windows.
+var changeTime = sysChangeTime
+
+// Sound reports whether f can show every rewrite: it has a change time. Without one (Windows), bytes
+// rewritten to the same size with the modification time set back keep the stamp, so a cache must not
+// trust it and checks every time, as without a cache (kton-review F1 on #323).
+func (f File) Sound() bool { return f.Change != 0 }
+
 // Settle is how long after its last write a file's stamp is not trusted to change on the next write.
 // Tests that count cache hits on files they have just written set it to 0 and restore it.
 var Settle = 2 * time.Second
@@ -72,7 +81,8 @@ func (f File) write(h hash.Hash) {
 
 // Tree stamps every entry under root, root included: its relative path and its stamp. ok is false when
 // the tree cannot be stamped soundly — an entry cannot be read, one is a symbolic link, whose target can
-// change without anything under root changing, or one has not settled — and then the stamp must not be
+// change without anything under root changing, one has no change time (File.Sound), or one has not
+// settled — and then the stamp must not be
 // used as a cache key.
 func Tree(root string) (stamp string, ok bool) {
 	h := sha256.New()
@@ -88,7 +98,7 @@ func Tree(root string) (stamp string, ok bool) {
 			return err
 		}
 		st := Of(fi)
-		if !st.Settled() {
+		if !st.Sound() || !st.Settled() {
 			return errUnsound
 		}
 		rel, _ := filepath.Rel(root, path)
@@ -107,6 +117,8 @@ func Tree(root string) (stamp string, ok bool) {
 
 type unsound struct{}
 
-func (unsound) Error() string { return "a symbolic link or a file not yet settled" }
+func (unsound) Error() string {
+	return "a symbolic link, a file without a change time, or one not yet settled"
+}
 
 var errUnsound error = unsound{}

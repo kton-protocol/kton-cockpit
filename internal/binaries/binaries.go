@@ -614,7 +614,7 @@ func TrustKeys(cfg *config.Config, tier string) ([]ed25519.PublicKey, error) {
 		if k.ParseErr != nil {
 			return nil, fmt.Errorf("trust tier %q names %s, which is not a public key: %w", k.Tier, k.Path, k.ParseErr)
 		}
-		keys = append(keys, k.Pub)
+		keys = append(keys, append(ed25519.PublicKey(nil), k.Pub...)) // the cache's slice is shared
 	}
 	return keys, nil
 }
