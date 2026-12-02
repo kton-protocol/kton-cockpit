@@ -13,8 +13,8 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/kton-protocol/kton-cockpit/cockpit/testrepo"
 	"github.com/kton-protocol/kton-cockpit/internal/index/oxigraph"
-	"github.com/kton-protocol/kton-cockpit/internal/testrepo"
 )
 
 // A reader does not wait for the lock. While other queries read the registry again from 0 (records

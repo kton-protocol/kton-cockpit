@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/kton-protocol/kton-cockpit/internal/testrepo"
+	"github.com/kton-protocol/kton-cockpit/cockpit/testrepo"
 )
 
 // These drive the package the way a caller in another program does: a Cockpit value, a request,

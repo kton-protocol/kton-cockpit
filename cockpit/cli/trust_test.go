@@ -13,8 +13,8 @@ import (
 	"testing"
 
 	"github.com/kton-protocol/kton-cockpit/cockpit/source"
+	"github.com/kton-protocol/kton-cockpit/cockpit/testrepo"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
-	"github.com/kton-protocol/kton-cockpit/internal/testrepo"
 )
 
 // peerCheckout is a peer's repository on disk publishing one public key, named as the peer named it.

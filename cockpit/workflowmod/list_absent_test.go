@@ -8,7 +8,7 @@ import (
 	"testing"
 
 	"github.com/kton-protocol/kton-cockpit/cockpit"
-	"github.com/kton-protocol/kton-cockpit/internal/testrepo"
+	"github.com/kton-protocol/kton-cockpit/cockpit/testrepo"
 )
 
 // This test binary links no index module: workflow list needs one and refuses module.absent (ADR-012).

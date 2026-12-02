@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/kton-protocol/kton-cockpit/internal/testrepo"
+	"github.com/kton-protocol/kton-cockpit/cockpit/testrepo"
 )
 
 // A say request's subject is a record or claim id, an IRI, or a file in the repository, which stands

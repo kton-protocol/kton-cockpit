@@ -15,8 +15,8 @@ import (
 	nregistry "kton.dev/nekton/registry"
 
 	"github.com/kton-protocol/kton-cockpit/cockpit/source"
+	"github.com/kton-protocol/kton-cockpit/cockpit/testrepo"
 	"github.com/kton-protocol/kton-cockpit/internal/index/oxigraph"
-	"github.com/kton-protocol/kton-cockpit/internal/testrepo"
 )
 
 // A claim whose scope seed, or whose chain predecessor, is held only in ANOTHER registry of the same

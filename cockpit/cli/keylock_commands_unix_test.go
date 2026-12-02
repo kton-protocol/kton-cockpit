@@ -16,7 +16,7 @@ import (
 
 	"github.com/gitmick/ktonpkg/scope"
 
-	"github.com/kton-protocol/kton-cockpit/internal/testrepo"
+	"github.com/kton-protocol/kton-cockpit/cockpit/testrepo"
 	"kton.dev/plankton/keys"
 )
 

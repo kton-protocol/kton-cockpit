@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/kton-protocol/kton-cockpit/internal/testrepo"
+	"github.com/kton-protocol/kton-cockpit/cockpit/testrepo"
 )
 
 // The whole point of a draft: what the viewer proposes is accepted by `cockpit publish` typed

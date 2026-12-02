@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/kton-protocol/kton-cockpit/internal/testrepo"
+	"github.com/kton-protocol/kton-cockpit/cockpit/testrepo"
 )
 
 // Nothing under .kton/local/ is persisted by any backend, and neither is .kton/ as a whole, which

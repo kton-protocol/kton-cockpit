@@ -8,8 +8,8 @@ import (
 	"testing"
 
 	"github.com/kton-protocol/kton-cockpit/cockpit"
+	"github.com/kton-protocol/kton-cockpit/cockpit/testrepo"
 	"github.com/kton-protocol/kton-cockpit/internal/binaries"
-	"github.com/kton-protocol/kton-cockpit/internal/testrepo"
 )
 
 // Where the cockpit runs every command (execution.image), a declared step is still not run: it is

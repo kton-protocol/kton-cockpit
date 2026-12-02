@@ -7,8 +7,8 @@ import (
 	"time"
 
 	"github.com/kton-protocol/kton-cockpit/cockpit"
+	"github.com/kton-protocol/kton-cockpit/cockpit/testrepo"
 	"github.com/kton-protocol/kton-cockpit/internal/jobs"
-	"github.com/kton-protocol/kton-cockpit/internal/testrepo"
 )
 
 // A run queued after the start of a connection's events was fixed, but before the watch took its

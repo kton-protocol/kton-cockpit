@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/kton-protocol/kton-cockpit/internal/testrepo"
+	"github.com/kton-protocol/kton-cockpit/cockpit/testrepo"
 )
 
 // This package does not link the packages module (cockpit/workflowmod imports the cockpit, so a test here

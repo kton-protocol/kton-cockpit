@@ -12,11 +12,11 @@ import (
 	"github.com/gitmick/ktonpkg/scope"
 	"kton.dev/plankton/core"
 
+	"github.com/kton-protocol/kton-cockpit/cockpit/show"
 	"github.com/kton-protocol/kton-cockpit/internal/binaries"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
 	"github.com/kton-protocol/kton-cockpit/internal/dirfiles"
 	"github.com/kton-protocol/kton-cockpit/internal/packages"
-	"github.com/kton-protocol/kton-cockpit/internal/show"
 )
 
 // packageLabels maps each key an admitted package's seal verifies under to the package, and names the

@@ -7,7 +7,7 @@ import (
 
 	"github.com/kton-protocol/kton-cockpit/cockpit"
 
-	"github.com/kton-protocol/kton-cockpit/internal/testrepo"
+	"github.com/kton-protocol/kton-cockpit/cockpit/testrepo"
 )
 
 func refusalCode(t *testing.T, err error) string {

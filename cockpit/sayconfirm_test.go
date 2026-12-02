@@ -9,7 +9,7 @@ import (
 	"testing"
 
 	"github.com/kton-protocol/kton-cockpit/cockpit/source"
-	"github.com/kton-protocol/kton-cockpit/internal/testrepo"
+	"github.com/kton-protocol/kton-cockpit/cockpit/testrepo"
 )
 
 // A say is confirmed in this repository's own registry, where it wrote the claim, not by reading the union:

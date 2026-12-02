@@ -11,9 +11,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/kton-protocol/kton-cockpit/cockpit/show"
+	"github.com/kton-protocol/kton-cockpit/cockpit/testrepo"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
-	"github.com/kton-protocol/kton-cockpit/internal/show"
-	"github.com/kton-protocol/kton-cockpit/internal/testrepo"
 )
 
 // showServer starts the data server over a fixture that already holds a foton and a claim.

@@ -8,13 +8,13 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/kton-protocol/kton-cockpit/cockpit/testrepo"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
-	"github.com/kton-protocol/kton-cockpit/internal/testrepo"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 // These drive the real tool handlers against a real participant repo with a real registry — one
-// built from nothing by internal/testrepo on every run, so there is no hand-made clone to go
+// built from nothing by cockpit/testrepo on every run, so there is no hand-made clone to go
 // stale. Records are genuinely signed by keys the real binaries generated, and commits genuinely
 // push (to a local bare remote), so the assertions below are about what actually happened rather
 // than about a fixture's shape.

@@ -14,8 +14,8 @@ import (
 	"github.com/gitmick/ktonpkg/scope"
 
 	"github.com/kton-protocol/kton-cockpit/cockpit"
+	"github.com/kton-protocol/kton-cockpit/cockpit/testrepo"
 	"github.com/kton-protocol/kton-cockpit/cockpit/workflowmod"
-	"github.com/kton-protocol/kton-cockpit/internal/testrepo"
 )
 
 // ui list --json lists every installed package for a frontend: name, revision, profile, whether

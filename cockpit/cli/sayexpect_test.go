@@ -12,8 +12,8 @@ import (
 	"github.com/gitmick/ktonpkg/scope"
 
 	"github.com/kton-protocol/kton-cockpit/cockpit"
+	"github.com/kton-protocol/kton-cockpit/cockpit/testrepo"
 	"github.com/kton-protocol/kton-cockpit/cockpit/workflowmod"
-	"github.com/kton-protocol/kton-cockpit/internal/testrepo"
 )
 
 // say --expect-template and --expect-revision hold a consent to the template a person was shown: when

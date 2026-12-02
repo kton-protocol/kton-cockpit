@@ -18,11 +18,11 @@ import (
 
 	"github.com/kton-protocol/kton-cockpit/cockpit/backend"
 	"github.com/kton-protocol/kton-cockpit/cockpit/module"
+	"github.com/kton-protocol/kton-cockpit/cockpit/show"
 	"github.com/kton-protocol/kton-cockpit/internal/binaries"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
 	"github.com/kton-protocol/kton-cockpit/internal/keyload"
 	"github.com/kton-protocol/kton-cockpit/internal/packages"
-	"github.com/kton-protocol/kton-cockpit/internal/show"
 	"github.com/kton-protocol/kton-cockpit/internal/termsafe"
 )
 

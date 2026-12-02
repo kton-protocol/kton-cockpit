@@ -85,6 +85,10 @@ anchoring, workflows, the tool shim and the packages module are optional modules
   the repository whose content has the recorded hash; only the hash decides.
 
 ### Changed
+- **For the recorder's own Go module (refactor step 6):** `internal/toolcall`, `internal/mcpsurface`, `internal/show` and
+  `internal/testrepo` move unchanged to `cockpit/toolcall`, `cockpit/mcpsurface`, `cockpit/show` and `cockpit/testrepo`,
+  so another module can import them (the recorder: the Action-Key and CAS format, the MCP handler, cockpit show's data
+  handler, the test fixture). Import paths only; no behaviour change.
 
 - **The index tells an unmoved registry by a stat, and asks for all registries at once** (performance; the
   answers are the same). Deciding whether a registry moved, for the kept dataset and before reading it in, no

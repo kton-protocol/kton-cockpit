@@ -10,8 +10,8 @@ import (
 	"kton.dev/plankton/blobstore"
 	"kton.dev/plankton/core"
 
+	"github.com/kton-protocol/kton-cockpit/cockpit/testrepo"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
-	"github.com/kton-protocol/kton-cockpit/internal/testrepo"
 )
 
 // A say keeps the bytes of the files it signs about, so the signed version opens after the working copy

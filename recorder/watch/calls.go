@@ -11,7 +11,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/kton-protocol/kton-cockpit/internal/toolcall"
+	"github.com/kton-protocol/kton-cockpit/cockpit/toolcall"
 )
 
 // Calls: a step cut at the tools it started. A tool call (nmfe75, PsN's execute or vpc, bbi,

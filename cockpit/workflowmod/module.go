@@ -10,7 +10,7 @@ import (
 	"github.com/kton-protocol/kton-cockpit/cockpit"
 	"github.com/kton-protocol/kton-cockpit/cockpit/module"
 	_ "github.com/kton-protocol/kton-cockpit/cockpit/packagesmod"
-	"github.com/kton-protocol/kton-cockpit/internal/show"
+	"github.com/kton-protocol/kton-cockpit/cockpit/show"
 )
 
 type pkgs struct{}

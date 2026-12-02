@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/kton-protocol/kton-cockpit/internal/toolcall"
+	"github.com/kton-protocol/kton-cockpit/cockpit/toolcall"
 )
 
 // File-first questions over a whole project (all sessions):

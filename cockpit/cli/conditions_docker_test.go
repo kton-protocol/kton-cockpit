@@ -9,8 +9,8 @@ import (
 	"regexp"
 	"testing"
 
+	"github.com/kton-protocol/kton-cockpit/cockpit/testrepo"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
-	"github.com/kton-protocol/kton-cockpit/internal/testrepo"
 	"kton.dev/plankton/core"
 )
 

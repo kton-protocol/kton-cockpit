@@ -134,7 +134,7 @@ func cockpitRoot(t *testing.T) string {
 	if !ok {
 		t.Fatal("could not determine this source file's path")
 	}
-	return filepath.Dir(filepath.Dir(filepath.Dir(file))) // internal/testrepo/binaries.go -> root
+	return filepath.Dir(filepath.Dir(filepath.Dir(file))) // cockpit/testrepo/binaries.go -> root
 }
 
 func exists(p string) bool {
