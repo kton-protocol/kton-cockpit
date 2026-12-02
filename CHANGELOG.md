@@ -7,8 +7,8 @@ A performance release, the one exception to the release freeze (MH, 02.12.), mea
 a round 27 → 18 s (PC) and 12 → 7 s (ai1), no errors. The index tells an unmoved registry by a stat that
 includes each file's ctime and asks for all registries in one query (#322); trust-tier keys are read once and
 a package's check is remembered by its directory's stamp (#323). Also: `publish` and `run` take
-`--condition` (#321); the index daemon gets a bearer token (named `KTON_INDEX_TOKEN_FILE`, #308, #319); the
-index forgets what no repository reads (#304); a published command's output is capped (#316); evidence,
+`--condition` (#321); the cockpit sends the index daemon a bearer token (named `KTON_INDEX_TOKEN_FILE`, #308,
+#319), which no published image enforces yet; the index forgets what no repository reads (#292); a published command's output is capped (#316); evidence,
 anchoring, workflows, the tool shim and the packages module are optional modules the core no longer imports
 (PRINCIPLES.md). kton v0.5.3. Reviewed by kton-review.
 
@@ -21,6 +21,8 @@ anchoring, workflows, the tool shim and the packages module are optional modules
   into modules (see Changed); `cockpit/defaults` links them into the default binary.
 - **The index token** is mounted at `/run/kton-index/token` and named in `KTON_INDEX_TOKEN_FILE`; upstream
   Oxigraph ignores it, and `doctor` says `index unguarded (its image ignores the token)`.
+- **No image that enforces the token is published yet** (ADR-024): until one is pinned in `query.image`, any
+  local account can still write the index over its port, and `doctor` says `index unguarded`.
 
 ### Added
 
