@@ -20,6 +20,16 @@ optimisations" 4–7). Amends ADR-013 §1, §2 and §3, ADR-022 D1 and D1.4, and
 below quotes each sentence that changes). Optimisation 7 (evict superseded slots promptly) is being built
 separately (`cockpit/evict-superseded-slots`). This ADR depends on it but does not specify it.
 
+kton-review's design review of #326 (at `d19888e`) found D1 and D3 sound and agreed with Q1 (a) and Q2 (b).
+This version folds in its points:
+- R1: a later cross-scope replacement touches its target scope (D2.1, D2.3, D3.3);
+- R2: identity locks are held until the mark (D2.5);
+- R3: the sweep locks and looks again (D2.6);
+- Q5: D2 runs only on a guarded daemon (D2.7);
+- a swap is a full build (D3.2);
+- repeated "other" quads in the union (D2.2);
+- the ai1 wipe is announced (Migration).
+
 PRINCIPLES.md takes precedence over this ADR. The parts it touches: 6 (the index is a cache: every layout
 here can be rebuilt from the registries and decides nothing), 5 (chain resolution and heads stay the
 kernel's answer, as ADR-022 reads them), 4 (no vocabulary is added: labels and tiers are what
@@ -185,6 +195,10 @@ I(S, reader) = sha256( viewVersion, templateFingerprint,           # D1: without
   only costs a projection that could have been shared. The property test checks the soundness direction.
 - **A graph that receives an `nk:replacedBy` from another scope** (input 4 above) is not shared. Its identity
   also includes the reader's slot. This is rare, it is correct, and it does not hold up the common case (Q8).
+  Such a replacement can arrive later than S's own claims: a new claim in scope T names a claim of S in
+  `replaces`. S's content then changes for the readers that trust T's signer, although nothing arrived in S.
+  D2.3 step 2 therefore counts S as touched (kton-review R1), and S leaves sharing for that reader in the same
+  update that writes the mark.
 - **No path anywhere.** `regIRI` (a path) stays the *location* key for reading: the cursor, the Stat and the
   lock are properties of a directory. Nothing derived for a query is keyed on it. This is how "registries
   keyed by content, not path" is meant here. The kernel position is not a content identity: `MaxSeq` numbers
@@ -217,9 +231,13 @@ per request. It is no longer *projected* per reader, though. It is edited **insi
 shared graphs that changed: for each scope whose identity moved from I to I′,
 `DELETE { GRAPH U {?s ?p ?o} } WHERE { GRAPH g(I) {?s ?p ?o} FILTER NOT EXISTS { GRAPH g(I′) {?s ?p ?o} } }`
 and the converse INSERT, together with the side graphs, in one update with the reader graph and the mark.
-That is no Go projection and no read-back of quads, only a store-side copy of what changed. A triple that
-another member graph of the same reader still holds is not deleted (the "other" quads can repeat across
-claims). The property test covers it. Measurement M1 (before the build) checks the alternative: list a few
+That is no Go projection and no read-back of quads, only a store-side copy of what changed. The sketch's
+`FILTER NOT EXISTS` checks only g(I′). That is not enough, because the "other" quads (what a claim asserts
+about something else) can repeat across claims of different scopes. So the DELETE also checks every other
+graph and side graph the reader lists (its mark lists them, so the check is one `VALUES ?m { … }` pattern).
+A triple that another member still holds stays in the union. `TestShared_ARepeatedOtherQuadStaysInTheUnion`:
+two scopes assert the same triple; one scope moves and the triple leaves its side graph; the triple stays in
+the union. The property test covers this as well (kton-review). Measurement M1 (before the build) checks the alternative: list a few
 hundred scope graphs as the default graph at lanes size. If that is within 1.5× of the stored union for the
 shipped queries, the per-reader union can go (Q3).
 
@@ -228,9 +246,12 @@ shipped queries, the per-reader union can go (Q3).
 `prepare`, after `apply` as today:
 
 1. Read the reader's mark: for each scope, the graph it lists and that graph's identity.
-2. For the scopes the delta touched, and only those (ADR-022's delta: arrivals past `builtAt`), compute
-   `I(S, reader)` from the chain graph's heads and the `a(reg, S, k)` rows. Both come from one batched request
-   (as `states` does, `store.go:209-252`).
+2. For the scopes the delta touched, and only those, compute `I(S, reader)` from the chain graph's heads and
+   the `a(reg, S, k)` rows. Both come from one batched request (as `states` does, `store.go:209-252`). A scope
+   is touched when:
+   - a delta claim is in it (ADR-022's delta: arrivals past `builtAt`), or
+   - a delta claim names one of its claims in `replaces` and has a trusted signer (kton-review R1). Such a
+     scope, when it is not the replacing claim's own scope, leaves sharing for this reader (D2.1).
 3. For each touched scope whose identity changed:
    - **adopt**: a complete graph with identity I′ exists in `urn:kton:shared`, so the reader lists it;
    - **derive**: otherwise, take I′'s lock and look again. Then patch the reader's current graph for S (ADR-022
@@ -265,8 +286,13 @@ it in step 3 and pay only steps 2 and 4.
 #### D2.5 Concurrency
 
 - **Locks.** There are two locks: the reader's slot lock (as today, `datasetcache.go:139`) and one flock per
-  identity (`datasets/sg-<I>.lock`), taken only to derive or build that identity. Identity locks are taken in
-  sorted order, after the slot lock, so two readers cannot deadlock.
+  identity (`datasets/sg-<I>.lock`). Identity locks are taken in sorted order, after the slot lock, so two
+  readers cannot deadlock.
+- **Identity locks are held until the mark lists the graph** (kton-review R2). A reader takes the lock of every
+  graph it adopts, derives or keeps in step 3, and holds it until step 4's update has written its mark.
+  Otherwise another reader could find the graph unlisted between the adoption and that mark, and patch it in
+  place under the adopting reader. Once the mark lists the graph, the "no other reader lists it" check of
+  the next bullet sees the reference.
 - **Two readers need the same new identity.** The first derives it. The second waits on the lock, looks
   again, and adopts it.
 - **One reader patches a graph in place while another reads it.** This cannot happen. A graph is patched in
@@ -285,28 +311,47 @@ it in step 3 and pay only steps 2 and 4.
   another build runs, never the graphs of the build that sweeps (SPEC §12.4). A graph is written together with
   its identity and the building reader's mark in one update, so the sweep never sees a graph that is complete
   but not yet listed.
+- **The sweep takes the identity lock and looks again** (kton-review R3). An unlisted graph can still be
+  adopted, for example by a reader whose identity for it came back. So before dropping a graph, the sweep
+  takes that graph's identity lock and checks again that no mark lists it. An adopting reader holds the same
+  lock until its mark is written (D2.5), so the sweep finds the graph listed and keeps it.
+  `TestEvict_ASweepRacingAnAdoptionKeepsTheGraph`.
 - **A reader** (its union, records graph, reader graph, chain graph and mark) is evicted by the existing view
   rules (`sweepViews`, `evict.go:434`; unread for `evictAfter`, or superseded with opt. 7). That releases its
   references.
 - **Memory then scales with the distinct identities live on the machine plus a union per reader**, not with a
   full view per reader.
 
-#### D2.7 A shared machine
+#### D2.7 Sharing only on a guarded daemon
 
-Until a guarded image exists (ADR-024), any local account can write the index port. That is true of every
-slot's view today (ADR-022 D3's note, security round 11). Sharing does not add a write path, but it widens
-what one forged write reaches: every reader that lists the graph. What limits the damage:
+**D2 applies only when the daemon is guarded.** On an unguarded daemon, each reader builds its own graphs,
+as today: the per-reader layout of ADR-018 §1 and ADR-022, with D1 and D3. The decision is made per prepare,
+and the cockpit reads it from `daemon.json`. Only `guarded: true` enables sharing. That value is written only
+after the daemon refused a request without the token (SPEC §12.4). `guarded: false`, and an absent value (a
+daemon started before the check, or one adopted from an older cockpit), both mean per reader. The two
+layouts never mix within one daemon: `guarded` is fixed for a daemon's lifetime, and a restart under another
+image empties the store anyway (Schema 3 records the mode). `doctor` and `index status --json` say which
+layout is in use (`sharing: true|false`).
 
-- the index decides nothing. `say` reads its heads from the kernel (SPEC §8.5), and an index answer is a cache
-  answer (principle 6);
-- the reader-side signer check of D2.4 catches the obvious forgery (an untrusted signer injected into a
-  shared graph). It does not catch a forged field value;
-- `builtBy` names the cockpit version that built each shared graph, so a graph built by another version's
-  projection is never adopted (`viewVersion` is part of the identity anyway);
-- graphs are shared only within one index directory (one daemon, one token). Across users, that is what
-  `COCKPIT_INDEX_DIR` already shares;
-- `doctor` says `index unguarded` already (SPEC §12.4). It adds "shared graphs on an unguarded index"
-  (Q5 asks whether sharing should wait for the guarded image).
+Why (kton-review, Q5):
+
+- **The surface is wider than a forged graph.** Any local account can write the port of an unguarded index.
+  That is true of every slot's view today (ADR-022 D3's note, security round 11), but sharing adds two
+  things. The account can write the `urn:kton:shared` identity rows as well as graphs. And anyone can compute
+  an identity's inputs: heads, attestation digests and the template fingerprint all come from public records.
+  So one pre-placed graph, under an identity a reader will compute, is adopted by **every** reader that
+  computes it.
+- **D2.4's signer ASK does not close it.** It checks only newly listed graphs, and only for untrusted
+  signers. A forged field value under a trusted signer passes.
+- **It matters in practice.** The lanes read their orders through `ask`, so a forged shared graph would
+  steer every lane on the machine at once.
+- **Little is lost by waiting.** Until ADR-024's image is pinned (its A2 is open), building per reader costs
+  only speed. D2's gain is smallest at the ~20 readers the lane cleanup leaves.
+
+Even on a guarded daemon, the index decides nothing: `say` reads its heads from the kernel (SPEC §8.5), and
+an index answer is a cache answer (principle 6). `builtBy` names the cockpit version that built each shared
+graph, so a graph from another version's projection is never adopted. Graphs are shared only within one index
+directory, which means one daemon and one token.
 
 ### D3. A patch, not a full build, when a key or registry joins (opt. 4)
 
@@ -337,7 +382,9 @@ changes only the identities of scopes it signed in. The reader re-assembles (D2.
 
 - no predecessor (a first build), or a predecessor built under another `viewVersion` or template fingerprint;
 - a key **removed** from trust, or a registry **removed** from the union. This could be a patch too (claims
-  losing their last trusted signer leave), but it is rare and is not asked for here (Q6);
+  losing their last trusted signer leave), but it is rare and is not asked for here (Q6). A **swap**, where
+  one key or registry is added and another removed in the same configuration change, contains a removal, so
+  it is a full build too (kton-review);
 - a registry whose generation moved (it lost records: `forgetDeparted`, ADR-022 D1.4's safety net);
 - any error on the patch path (as today: `lastFallback`).
 
@@ -346,8 +393,10 @@ changes only the identities of scopes it signed in. The reader re-assembles (D2.
 `TestOxigraph_APatchedViewIsAFullBuild` (`patch_property_test.go:393`) gains steps: **join** (a new registry
 with its own scope, a seed some held claim waits for, a co-sign of an existing claim, a claim replacing one in
 another registry); **trust k** (k has claims already held, co-signs, replacements in both directions with
-trusted keys); and, with D2, **a second and a third reader** with overlapping registries and key sets. After
-every step, for every reader:
+trusted keys); with D2, **a second and a third reader** with overlapping registries and key sets; **a
+cross-scope replacement**, where a later claim in T replaces a claim in S, S has had no arrival, and only
+the readers trusting T's signer see S change (kton-review R1); and a **swap**, which must take the full build.
+After every step, for every reader:
 
 - its patched or assembled view equals a full build of its inputs, graph by graph, as sets of triples. The
   union, the records graph, the reader graph and the scope graphs it lists are all compared;
@@ -414,6 +463,10 @@ unchanged: the tier is written per reader from its configuration, as `nk:tier` i
   0.8–1.2 s. A rebuild from an empty store reads every registry, which is the cost of the first rounds of a
   run (the 42 s of 10×20 on v0.5.16 is the upper bound seen). **No two layouts side by side.** Cockpits on one
   machine upgrade together, or the older one gets `ErrMismatch` and is told to `index stop` (Q6).
+  **Announce the wipe before the release.** On ai1, the lanes' daemon and the persona daemons hold indexes
+  built by v0.5.17. Tell the people who run them (through kton-coordination) that the first query of the
+  Schema 3 cockpit empties the store and rebuilds it once. The first round after the upgrade then costs a
+  rebuild, not a normal ask.
 - **D3:** no format change. The gate accepts more cases.
 
 ### Expected gain, against the measured numbers
@@ -440,7 +493,10 @@ unchanged: the tier is written per reader from its configuration, as `nk:tier` i
 
 - **Identity is wrong (unsound) → a reader lists another reader's content.** This is the central risk. It
   gets the property test with several readers, the soundness assertion and the reader-side signer ASK. Input
-  4 (cross-scope replacements) is excluded from sharing for this reason.
+  4 (cross-scope replacements) is excluded from sharing for this reason, and a replacement that arrives later
+  counts its target scope as touched (R1).
+- **A forged shared graph is adopted by every reader.** For that reason D2 is enabled only on a guarded daemon
+  (D2.7). Until ADR-024's image is pinned, D2 is built and tested but in practice runs per reader.
 - **Copy-on-write of a large shared scope.** A one-claim change copies the scope once per machine. For a
   30k-claim scope read by several checkouts that could cost more than today's per-reader patch. The size
   threshold (M3) falls back to a graph per reader, so the worst case is today's behaviour.
@@ -483,9 +539,13 @@ unchanged: the tier is written per reader from its configuration, as `nk:tier` i
 4. **PR C: D2.1/D2.3 (identities, `a(reg,S,k)` in `apply`, adopt/derive/build, the per-reader union edited in
    the store), Schema 3.** Tests: the multi-reader property test, soundness, the signer ASK,
    `TestShared_TwoReadersDeriveOnceAndAdopt`, `TestShared_InPlaceOnlyWhenNoOtherReaderListsIt`,
-   `TestShared_AReaderNeverListsAGraphWithAnUntrustedSigner`, and the e2e vocabulary queries with equal rows.
+   `TestShared_AReaderNeverListsAGraphWithAnUntrustedSigner`, `TestShared_ALaterCrossScopeReplacementTouchesItsTarget`
+   (R1), `TestShared_AnAdoptedGraphIsNotPatchedBeforeTheMarkListsIt` (R2),
+   `TestShared_ARepeatedOtherQuadStaysInTheUnion`, `TestShared_OnlyAGuardedDaemonShares` (`guarded: false`
+   and absent both build per reader), and the e2e vocabulary queries with equal rows.
 5. **PR D: D2.6, eviction of shared graphs** (after opt. 7's PR): `TestEvict_ASharedGraphNoReaderListsIsDropped`,
-   `TestEvict_ASharedGraphAnotherReaderListsStays`, and a sweep racing a derive.
+   `TestEvict_ASharedGraphAnotherReaderListsStays`, `TestEvict_ASweepRacingAnAdoptionKeepsTheGraph` (R3), and
+   a sweep racing a derive.
 
 The other order, 5 → 6 → 4, would make 4 nearly free (a join only adds identities). But it keeps the 52 s join
 spikes until the largest and riskiest PR lands, and it would have to prove the new-key delta inside that PR
@@ -507,12 +567,17 @@ anyway.
   steps' signers that sign no claim gain labels. **Recommended: (a)**, with (b) as a later, announced change
   if wanted.
 - **Q5. Shared graphs on an unguarded daemon.** (a) Share anyway, with D2.4's check and a `doctor` line.
-  Every view is already writable by any local account. (b) Share only when `daemon.guarded` is true, and
-  build per reader otherwise. **Recommended: (a)** while the index decides nothing. Choose (b) if MH wants
-  sharing tied to ADR-024's image.
+  (b) Share only when `daemon.json` says `guarded: true`, and build per reader otherwise (D2.7).
+  **Recommended: (b)**, changed from (a) after kton-review's design review. On an unguarded daemon a local
+  account can write the identity rows as well as the graphs, and anyone can compute the identity inputs, so
+  one pre-placed graph is adopted by every reader. The signer ASK checks only newly listed graphs and only
+  for untrusted signers. The lanes read their orders through `ask`. Until ADR-024's image is pinned, building
+  per reader costs only speed.
 - **Q6. Scope of the patch and the migration.** (a) Joins patch, removals rebuild, and the Schema 3 upgrade
   rebuilds once with no side-by-side layouts. (b) Removals patch too. (c) Keep both layouts for a release.
   **Recommended: (a).** Removals are rare, the index is a cache, and two layouts would double every test.
+  ("No side-by-side" is about store schemas. Within Schema 3, a daemon is either shared or per reader, fixed
+  by `guarded` for its lifetime: D2.7.)
 - **Q7. Registry identity by content at the read level too.** (a) Content only in derived graphs (D2.1); paths
   stay the reading bookkeeping, and two clones of one registry are each read once. (b) Ask kton for a position
   digest that covers signatures, so the index can read a clone once and share its bookkeeping
