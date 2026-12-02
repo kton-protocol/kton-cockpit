@@ -15,7 +15,7 @@ import (
 	"time"
 
 	"github.com/kton-protocol/kton-cockpit/cockpit/toolcall"
-	"github.com/kton-protocol/kton-cockpit/internal/dirfiles"
+	"github.com/kton-protocol/kton-cockpit/recorder/internal/dirfiles"
 )
 
 // Service follows every log in a trace directory, one session per *.tsv, and keeps the

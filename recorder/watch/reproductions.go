@@ -7,7 +7,7 @@ import (
 	"sort"
 	"time"
 
-	"github.com/kton-protocol/kton-cockpit/internal/dirfiles"
+	"github.com/kton-protocol/kton-cockpit/recorder/internal/dirfiles"
 )
 
 // Reproductions: the Positron extension runs a file's recipe in an empty directory and writes
