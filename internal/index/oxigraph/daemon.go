@@ -17,6 +17,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/kton-protocol/kton-cockpit/internal/flock"
+	"io"
 	"net/http"
 	"net/url"
 	"os"
@@ -40,9 +41,6 @@ type Daemon struct {
 	URL string // the SPARQL server root, e.g. http://127.0.0.1:40123
 	// Dir is the index directory (lock, store), empty for one given by index.url.
 	Dir string
-	// token is the bearer token every request carries (token.go); empty for a daemon started
-	// without one.
-	token string
 }
 
 // lock is what a started daemon leaves in the index directory, so the next cockpit finds it and
@@ -57,13 +55,8 @@ type lock struct {
 	// MemoryFrom says where that limit came from: the index directory's memory file, the starting
 	// repository's index.memory, or the default.
 	MemoryFrom string `json:"memoryFrom,omitempty"`
-	// Token says the daemon was started with the index directory's token file. A lock without it
-	// belongs to a daemon an older cockpit started, which takes every request.
-	Token bool `json:"token,omitempty"`
-	// Guarded is what the daemon answered, once it ran, to a request without the token: refused (true)
-	// or served (false, an image that ignores the token). Nil in a lock written before it was checked.
-	// Token says a token was sent; Guarded says it is needed.
-	Guarded *bool `json:"guarded,omitempty"`
+	// A lock written by v0.5.17 also has "token" and "guarded"; they are ignored, and its daemon is used
+	// as it is.
 }
 
 // startWait is how long a started daemon has to answer.
@@ -206,7 +199,6 @@ func Ensure(ctx context.Context, cfg *config.Config) (*Daemon, error) {
 			h := sha256.Sum256([]byte(d.URL))
 			d.Dir = filepath.Join(dir, "url-"+hex.EncodeToString(h[:8]))
 		}
-		d.token = urlToken(d.Dir)
 		if err := d.ping(ctx); err != nil {
 			return nil, fmt.Errorf("index.url %s: %w", u, err)
 		}
@@ -225,13 +217,11 @@ func Ensure(ctx context.Context, cfg *config.Config) (*Daemon, error) {
 
 	image := strings.TrimPrefix(cfg.Raw.Query.Image, "oci://")
 	if l, ok := readLock(dir); ok {
-		d, tokenErr := fromLock(l, dir)
-		if d.ping(ctx) != nil && relocate(ctx, cfg, dir, &l, d.token) {
+		d := &Daemon{URL: l.URL, Dir: dir}
+		if d.ping(ctx) != nil && relocate(ctx, cfg, dir, &l) {
 			d.URL = l.URL // the engine restarted it, perhaps on another port
 		}
-		// A daemon started with a token whose file is gone or unusable can be reached by nobody:
-		// it is started again below (the store stays), with a fresh token.
-		if tokenErr == nil && d.ping(ctx) == nil {
+		if d.ping(ctx) == nil {
 			if l.Image != image || l.Schema != Schema {
 				return nil, fmt.Errorf("%w (%s, schema %d; this configuration wants %s, schema %d): "+
 					"cockpit index stop, then the next query starts the right one", ErrMismatch, l.Image, l.Schema, image, Schema)
@@ -250,7 +240,7 @@ func Ensure(ctx context.Context, cfg *config.Config) (*Daemon, error) {
 // relocate finds a daemon the engine restarted by itself (after a crash or a reboot: it runs with
 // --restart unless-stopped) at the port it has now, which the engine chose anew, and records it in
 // the lock. It reports whether the daemon answers there.
-func relocate(ctx context.Context, cfg *config.Config, dir string, l *lock, token string) bool {
+func relocate(ctx context.Context, cfg *config.Config, dir string, l *lock) bool {
 	out, err := exec.CommandContext(ctx, cfg.Raw.Execution.EngineOrDefault(), "port", l.Container, "7878/tcp").Output()
 	if err != nil {
 		return false
@@ -260,7 +250,7 @@ func relocate(ctx context.Context, cfg *config.Config, dir string, l *lock, toke
 		return false
 	}
 	// Just restarted, it may not answer yet: a few seconds, not start's 30.
-	d := &Daemon{URL: "http://" + addr, Dir: dir, token: token}
+	d := &Daemon{URL: "http://" + addr, Dir: dir}
 	if !d.waitUp(ctx, 5*time.Second, 200*time.Millisecond) {
 		return false
 	}
@@ -292,7 +282,7 @@ func Running(ctx context.Context) (*Daemon, *lock, error) {
 	if !ok {
 		return nil, nil, nil
 	}
-	d, _ := fromLock(l, dir) // a token that cannot be read is answered by the daemon's 401, which names the file
+	d := &Daemon{URL: l.URL, Dir: dir}
 	if d.ping(ctx) != nil {
 		return nil, &l, nil
 	}
@@ -309,7 +299,6 @@ func Up(ctx context.Context, cfg *config.Config) *Daemon {
 			h := sha256.Sum256([]byte(d.URL))
 			d.Dir = filepath.Join(dir, "url-"+hex.EncodeToString(h[:8]))
 		}
-		d.token = urlToken(d.Dir)
 		if d.ping(ctx) != nil {
 			return nil
 		}
@@ -345,11 +334,8 @@ func start(ctx context.Context, cfg *config.Config, dir, image string) (*Daemon,
 	name := containerName(dir)
 	memory, memoryFrom, _ := Wanted(cfg, dir)
 	_ = exec.CommandContext(ctx, engine, "rm", "-f", name).Run() // a stopped one of ours
-	// After the old daemon is gone, so a token that is replaced never belongs to one still running.
-	token, err := ensureToken(dir)
-	if err != nil {
-		return nil, err
-	}
+	// The token file a v0.5.17 cockpit mounted into its daemon, removed only now that the daemon is gone.
+	_ = os.Remove(filepath.Join(dir, "token"))
 	optimizeStore(ctx, engine, image, store, name+"-optimize", memory)
 	// Loopback only, no capabilities, as the user who owns the cache, with a memory ceiling so one
 	// unbounded query cannot take the machine down. The engine brings it back after a crash or a
@@ -365,8 +351,6 @@ func start(ctx context.Context, cfg *config.Config, dir, image string) (*Daemon,
 		"--cap-drop=ALL", "--security-opt=no-new-privileges",
 		"--memory", memory,
 		"--volume", store+":/data",
-		"--volume", filepath.Join(dir, TokenFile)+":"+tokenMount+":ro",
-		"--env", tokenEnv+"="+tokenMount,
 		image, "serve", "--location", "/data", "--bind", "0.0.0.0:7878")
 	if out, err := exec.CommandContext(ctx, engine, args...).CombinedOutput(); err != nil {
 		return nil, fmt.Errorf("starting the index daemon: %v\n%s", err, bytes.TrimSpace(out))
@@ -376,7 +360,7 @@ func start(ctx context.Context, cfg *config.Config, dir, image string) (*Daemon,
 		return nil, fmt.Errorf("reading the index daemon's port: %w", err)
 	}
 	addr := strings.TrimSpace(strings.SplitN(string(out), "\n", 2)[0])
-	d := &Daemon{URL: "http://" + addr, Dir: dir, token: token}
+	d := &Daemon{URL: "http://" + addr, Dir: dir}
 	// A daemon opening a large store takes a while before it answers (userinterface, 21.11.: past 30 s for
 	// a window federating twelve registries); a query waits for it rather than fail.
 	deadline := time.Now().Add(startWait)
@@ -391,8 +375,7 @@ func start(ctx context.Context, cfg *config.Config, dir, image string) (*Daemon,
 	if err := d.schema(ctx, true); err != nil {
 		return nil, err
 	}
-	guarded := d.refusesWithoutToken(ctx)
-	b, _ := json.MarshalIndent(lock{Container: name, URL: d.URL, Image: image, Schema: Schema, Memory: memory, MemoryFrom: memoryFrom, Token: true, Guarded: &guarded}, "", "  ")
+	b, _ := json.MarshalIndent(lock{Container: name, URL: d.URL, Image: image, Schema: Schema, Memory: memory, MemoryFrom: memoryFrom}, "", "  ")
 	return d, os.WriteFile(filepath.Join(dir, "daemon.json"), b, 0o644)
 }
 
@@ -540,6 +523,18 @@ func (d *Daemon) Clear(ctx context.Context) error {
 	return d.schema(ctx, true)
 }
 
+// newRequest is the one place a request to the daemon is made.
+func (d *Daemon) newRequest(ctx context.Context, method, path, contentType string, body io.Reader) (*http.Request, error) {
+	req, err := http.NewRequestWithContext(ctx, method, d.URL+path, body)
+	if err != nil {
+		return nil, err
+	}
+	if contentType != "" {
+		req.Header.Set("Content-Type", contentType)
+	}
+	return req, nil
+}
+
 func (d *Daemon) request(ctx context.Context, path, accept, field, value string) ([]byte, error) {
 	return d.post(ctx, path, accept, url.Values{field: {value}})
 }
@@ -558,20 +553,10 @@ func (d *Daemon) ping(ctx context.Context) error {
 		return err
 	}
 	resp.Body.Close()
-	// With a token, up means a 2xx: a guard answers 401 at once, before the engine behind it is up, and
-	// a restarted daemon taken for ready that early fails its next request (cockpit-runtime, F1 on #308).
-	// A 401 to the token itself is a wrong token, not a daemon that is up. Without one there is nothing
-	// to be refused for, and anything below 500 shows a server is there.
-	if d.token != "" {
-		switch {
-		case resp.StatusCode == http.StatusUnauthorized:
-			return fmt.Errorf("%s refused the token in the index directory's %s file (%s)", d.URL, TokenFile, resp.Status)
-		case resp.StatusCode >= 300:
-			return fmt.Errorf("%s answers %s", d.URL, resp.Status)
-		}
-		return nil
-	}
-	if resp.StatusCode >= 500 {
+	// Anything below 500 shows a server is there, except a refusal: a daemon a v0.5.17 cockpit started on an
+	// image that wanted its token answers 401 or 403 to every request now, so it counts as not up and is
+	// started again on its store (cockpit-runtime N1 on #335).
+	if resp.StatusCode >= 500 || resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
 		return fmt.Errorf("%s answers %s", d.URL, resp.Status)
 	}
 	return nil

@@ -27,8 +27,22 @@
 - **Go API:** `binaries.ReadDirs` is removed (there are no union directories any more); `binaries.OpenUnion`
   is the read side. `binaries.LockSources` is what a fetch or pull holds; a union read holds the same lock with `flock.Shared`.
 
+### Removed
+
+- **The index token (#308, #319) is removed** (MH 02.12.: no security infrastructure in kton or the cockpit;
+  "It is better to have no security at all than to pretend to have security. For secure multi-user setups,
+  use improve, or create the fences yourself."). The cockpit writes no `token` file, mounts nothing at
+  `/run/kton-index/token`, sets no `KTON_INDEX_TOKEN_FILE`, sends no `Authorization` header to the index
+  daemon and no longer probes it without one. `daemon.json` has no `token`/`guarded`, `doctor` has no
+  `index unguarded` line, and SPEC §12.4 loses the paragraph.
+- **JSON / Go API:** `cockpit index status --json` no longer has `daemon.guarded` (it was an added field);
+  `indexmod.IndexDaemon.Guarded`, `oxigraph.TokenFile` and `oxigraph.UnguardedNote` are removed.
+
 ### Migrating
 
+- **A daemon v0.5.17 started is used as it is** (its `daemon.json`'s `token` and `guarded` are ignored, and
+  upstream Oxigraph never read the header). The next start of the daemon (`cockpit index stop`, a memory or
+  image change) removes the index directory's `token` file and starts it without the mount.
 - **Old `union-*` directories** under `<user cache>/kton-cockpit/<repo hash>/` can be deleted; this cockpit no
   longer reads or removes them (only an older cockpit sweeps them, after an hour unread).
 

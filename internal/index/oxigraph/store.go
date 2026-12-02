@@ -850,9 +850,6 @@ func do(req *http.Request) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if resp.StatusCode == http.StatusUnauthorized {
-		return nil, fmt.Errorf("%s %s: %s: the index daemon wants the bearer token in the index directory's %s file, and this one was refused (cockpit index stop, then the next query starts a daemon with a fresh one)", req.Method, req.URL.Path, resp.Status, TokenFile)
-	}
 	if resp.StatusCode >= 300 {
 		return nil, fmt.Errorf("%s %s: %s: %s", req.Method, req.URL.Path, resp.Status, strings.TrimSpace(string(body)))
 	}
