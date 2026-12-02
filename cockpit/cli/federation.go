@@ -101,7 +101,7 @@ func federationAdd(ctx context.Context, args []string) error {
 	// rather than every ask failing from now on.
 	fresh, err := config.Load(ctx, ".")
 	if err == nil {
-		_, _, err = binaries.ReadDirs(ctx, fresh)
+		_, err = binaries.OpenUnion(ctx, fresh)
 	}
 	if err != nil {
 		os.WriteFile(cfgPath, before, 0o644)

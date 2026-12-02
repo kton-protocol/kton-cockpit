@@ -2,6 +2,9 @@ package testrepo
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -129,4 +132,71 @@ func TestFederation_ALineASourceCannotParseFailsTheUnion(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "source theirs") || !strings.Contains(err.Error(), "do not parse") {
 		t.Errorf("a source with a line that does not parse: want the union refused naming the source, got %v", err)
 	}
+}
+
+// The read path of the kernel indexes a signed record that is not a foton, which Add refuses
+// (registry.CheckAdmissible). A source holding one fails the union naming the source, as the copy the
+// union used to be failed on its Add.
+func TestFederation_ARecordAddWouldRefuseFailsTheUnion(t *testing.T) {
+	ctx := context.Background()
+	theirs := New(t)
+	tc := theirs.Config(t)
+	if _, err := binaries.New(tc).Author(ctx, work(t, theirs)); err != nil {
+		t.Fatal(err)
+	}
+	payload := []byte(`{"_type":"https://in-toto.io/Statement/v1","predicate":{},"predicateType":"https://example.org/not-a-foton","subject":[]}`)
+	env := map[string]any{"payloadType": "application/vnd.in-toto+json",
+		"payload":    base64.StdEncoding.EncodeToString(payload),
+		"signatures": []map[string]string{{"keyid": "k", "sig": "c2ln"}}}
+	b, _ := json.Marshal(map[string]any{"envelope": env})
+	sum := sha256.Sum256(payload)
+	obj := filepath.Join(tc.PlanktonDir, "objects", "sha256", hex.EncodeToString(sum[:])+".json")
+	if err := os.WriteFile(obj, b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	ours := New(t)
+	oc := ours.Config(t)
+	withSource(t, oc, "theirs", tc.RepoRoot)
+	_, err := binaries.OpenUnion(ctx, oc)
+	if err == nil || !strings.Contains(err.Error(), "source theirs") {
+		t.Errorf("a source with a record Add refuses: want the union refused naming the source, got %v", err)
+	}
+}
+
+// The union is the kernels' union of the registries where they are: a read copies nothing into the cache
+// and writes nothing into the own registry or a source.
+func TestFederation_TheUnionIsReadInPlace(t *testing.T) {
+	ctx := context.Background()
+	cache := t.TempDir()
+	t.Setenv("XDG_CACHE_HOME", cache)
+	theirs := New(t)
+	tc := theirs.Config(t)
+	a, err := binaries.New(tc).Author(ctx, work(t, theirs))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ours := New(t)
+	oc := ours.Config(t)
+	if _, err := binaries.New(oc).Annotate(ctx, "urn:example:x", "working-on",
+		map[string]string{"step": "a", "by-session": SessionID}, oc.NektonKey, nil); err != nil {
+		t.Fatal(err)
+	}
+	withSource(t, oc, "theirs", tc.RepoRoot)
+	own, src := files(t, filepath.Join(ours.Root, ".kton")), files(t, filepath.Join(theirs.Root, ".kton"))
+	if d, err := binaries.New(oc).FotonByID(ctx, a.ID); err != nil || d.ID != a.ID {
+		t.Fatalf("the source's record is not read through the union: %v", err)
+	}
+	if after := files(t, filepath.Join(ours.Root, ".kton")); after != own {
+		t.Fatalf("reading the union wrote into the own registry:\nbefore\n%s\nafter\n%s", own, after)
+	}
+	if after := files(t, filepath.Join(theirs.Root, ".kton")); after != src {
+		t.Fatalf("reading the union wrote into the source:\nbefore\n%s\nafter\n%s", src, after)
+	}
+	filepath.WalkDir(cache, func(p string, d os.DirEntry, err error) error {
+		if err == nil && strings.HasPrefix(d.Name(), "union") {
+			t.Errorf("a read left a union copy in the cache: %s", p)
+		}
+		return nil
+	})
 }

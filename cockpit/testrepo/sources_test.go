@@ -76,7 +76,7 @@ func TestFederation_ReadingASourceLeavesItAsItWas(t *testing.T) {
 	if err != nil || d.ID != a.ID {
 		t.Fatalf("bob does not read alice's record through the source: %v", err)
 	}
-	if _, _, err := binaries.ReadDirs(ctx, bc); err != nil {
+	if _, err := binaries.OpenUnion(ctx, bc); err != nil {
 		t.Fatal(err)
 	}
 	if after := files(t, clone); after != before {
@@ -84,7 +84,7 @@ func TestFederation_ReadingASourceLeavesItAsItWas(t *testing.T) {
 	}
 
 	withSource(t, bc, "typo", filepath.Join(t.TempDir(), "no-such-repo"))
-	if _, _, err := binaries.ReadDirs(ctx, bc); err == nil || !strings.Contains(err.Error(), "no registry") {
+	if _, err := binaries.OpenUnion(ctx, bc); err == nil || !strings.Contains(err.Error(), "no registry") {
 		t.Fatalf("a source with no registry was read as an empty one: %v", err)
 	}
 	// The index reads the same inputs, so it refuses the same source (kton-review V2 on PR #11).
@@ -105,7 +105,7 @@ func TestFederation_AnOwnRegistryNotYetWrittenIsEmptyNotRefused(t *testing.T) {
 		}
 	}
 	withSource(t, bc, "alice", alice.Root)
-	if _, _, err := binaries.ReadDirs(ctx, bc); err != nil {
+	if _, err := binaries.OpenUnion(ctx, bc); err != nil {
 		t.Fatalf("a union over an own registry not yet written was refused: %v", err)
 	}
 }

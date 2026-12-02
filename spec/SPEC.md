@@ -1325,12 +1325,14 @@ holding `.kton/plankton` and `.kton/nekton`, §5.6) and `git`; an extension MAY 
 way a repo backend is registered (§5.5).
 
 - `ask`, the served and published union (§12.2) and search MUST read the union of the own registry
-  and every source, joined by record id. Writes MUST go to the own registry only; a source is never
-  written to, and nothing is copied from a source into the own registry. Reading a source MUST NOT
-  change it either: it is opened read-only, so no numbering is persisted into it and no registry is
-  created where it has none. A source with no registry at all MUST be refused, not read as an empty one.
-- Every record entering the union MUST pass the registry's own checks. A source holding a record that
-  does not, one whose registry reports skipped records, or one whose store has a line that does not parse
+  and every source, joined by record id: the kernels' union (`OpenUnion`), read in place. Writes MUST go
+  to the own registry only; a source is never written to, and nothing is copied from a source, neither
+  into the own registry nor into a cache. Reading a registry of the union MUST NOT change it either: each
+  is opened read-only, so no numbering is persisted into it and no registry is created where it has none.
+  A source with no registry at all MUST be refused, not read as an empty one.
+- Every record entering the union MUST pass the registry's own checks (the checks the kernel's union read
+  applies, and plankton's `CheckAdmissible`, which Add applies). A source holding a record that does not,
+  one whose registry reports skipped or refused records, or one whose store has a line that does not parse
   (kton v0.4.2 `Unreadable`), MUST be named in the failure; a partial union MUST NOT pass for a whole one.
 - A source MAY yield more than one registry — a place holding several participants side by side
   (a site and the packages installed in it, each with its own records). Each is read as it is; none
@@ -1342,13 +1344,13 @@ way a repo backend is registered (§5.5).
   To read a source's own terms, admit its package (`claims.allowedPackages`, §8.1).
 - A kind that is not available in the build MUST be refused when the configuration is loaded.
 - Readers of one repository MUST be able to run at once — an editor, a watcher and a script are
-  separate processes. A union, once built, MUST NOT change under a reader: it is kept under the
-  stamp of the registries it was built from, built aside and moved into place, and fetching and
-  building take turns under a lock.
+  separate processes. A union is opened in memory by each reader and written nowhere, so readers do not
+  wait for each other to read; fetching a source into its cache takes turns under a lock.
 
 > **Checked by:** `TestFederation_ReadsTheUnionOfOwnAndSources`, `TestFederation_UnknownKindIsRefusedAtLoad`,
 > `TestFederation_ReadingASourceLeavesItAsItWas`, `TestFederation_ConcurrentReadersAllAnswerWhileTheSourceChanges`,
-> `TestFederation_ALineASourceCannotParseFailsTheUnion`.
+> `TestFederation_ALineASourceCannotParseFailsTheUnion`, `TestFederation_ARecordASourceCannotLoadFailsTheUnion`,
+> `TestFederation_ARecordAddWouldRefuseFailsTheUnion`, `TestFederation_TheUnionIsReadInPlace`.
 
 ### 9.9 A query of one's own *(optional)*
 

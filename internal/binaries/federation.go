@@ -11,7 +11,6 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/kton-protocol/kton-cockpit/cockpit/source"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
@@ -21,93 +20,13 @@ import (
 	pregistry "kton.dev/plankton/registry"
 )
 
-// ReadDirs are the registries a READ goes to: this repository's own, or — when the configuration
-// names federated sources — the union of it and every source, joined by record id.
-//
-// Writes never come here. A publish, a claim, a seal goes to the own registry, which changes the
-// stamp the union is kept under, so the next read builds a new one and a record written a moment
-// ago is never missing from what is read next. Every record entering the union passes the registry's own checks on Add; a source that
-// holds one that does not is named, not skipped — a partial union must not pass for a whole one.
-// Trust does not widen: the configured tiers stay the ceiling for every answer.
-func ReadDirs(ctx context.Context, cfg *config.Config) (planktonDir, nektonDir string, err error) {
-	srcs := cfg.Raw.Federation.Sources
-	if len(srcs) == 0 {
-		return cfg.PlanktonDir, cfg.NektonDir, nil
-	}
-	base, err := cacheDir(cfg)
-	if err != nil {
-		return "", "", err
-	}
-	// Two cockpits reading one repository — an editor and a watcher, or fifteen asks at once — take
-	// turns fetching sources and building, and a union once built is never touched again: it lives
-	// under the stamp of what it was built from, so a reader holding one keeps reading it while the
-	// next one is built beside it.
-	if err := os.MkdirAll(base, 0o755); err != nil {
-		return "", "", err
-	}
-	unlock, err := flock.Lock(filepath.Join(base, "union.lock"))
-	if err != nil {
-		return "", "", fmt.Errorf("locking the union cache: %w", err)
-	}
-	defer unlock()
-	inputs, err := Inputs(ctx, cfg)
-	if err != nil {
-		return "", "", err
-	}
-	stamp, err := Stamp(inputs)
-	if err != nil {
-		return "", "", err
-	}
-	union := filepath.Join(base, "union-"+stamp[:32])
-	defer sweepUnions(base, union)
-	if _, err := os.Stat(union); err == nil {
-		now := time.Now()
-		_ = os.Chtimes(union, now, now) // in use: the sweep goes by when a union was last read
-		return filepath.Join(union, "plankton"), filepath.Join(union, "nekton"), nil
-	}
-	build, err := os.MkdirTemp(base, "union-build-")
-	if err != nil {
-		return "", "", err
-	}
-	if err := buildUnion(build, inputs); err != nil {
-		os.RemoveAll(build)
-		return "", "", err
-	}
-	if err := os.Rename(build, union); err != nil {
-		os.RemoveAll(build)
-		return "", "", err
-	}
-	return filepath.Join(union, "plankton"), filepath.Join(union, "nekton"), nil
-}
-
-// unionTTL is how long a union nobody has read is kept once it is no longer the current one.
-const unionTTL = time.Hour
-
-// sweepUnions removes unions and abandoned builds nobody has read for unionTTL, except current,
-// and the single union directory older cockpits rebuilt in place.
-func sweepUnions(base, current string) {
-	_ = os.RemoveAll(filepath.Join(base, "union"))
-	ents, err := os.ReadDir(base)
-	if err != nil {
-		return
-	}
-	for _, e := range ents {
-		p := filepath.Join(base, e.Name())
-		if !e.IsDir() || p == current || !strings.HasPrefix(e.Name(), "union-") {
-			continue
-		}
-		if fi, err := e.Info(); err == nil && time.Since(fi.ModTime()) > unionTTL {
-			_ = os.RemoveAll(p)
-		}
-	}
-}
-
-// buildUnion joins inputs into fresh registries under dir.
-func buildUnion(dir string, inputs []Input) error { return buildFiltered(dir, inputs, nil) }
-
 // PinnedUnion builds, under dir, a union of inputs that holds only the records and claims keep names:
 // the dataset a query run pinned (ADR-020). Registries only grow, so the pinned ids are the state they
 // were in when pinned, whatever was added since.
+//
+// It is the one union still COPIED: the kernel's OpenUnion takes no filter yet (kton's OpenUnionKeep is
+// waited for, MH: the first kton tag after the freeze). Every record copied passes the registry's own
+// checks on Add; a source that holds one that does not is named, not skipped.
 func PinnedUnion(dir string, inputs []Input, keep func(id string) bool) (*Union, error) {
 	if err := buildFiltered(dir, inputs, keep); err != nil {
 		return nil, err
@@ -123,7 +42,7 @@ func PinnedUnion(dir string, inputs []Input, keep func(id string) bool) (*Union,
 	return &Union{Plankton: preg, Nekton: nreg}, nil
 }
 
-// buildFiltered is buildUnion, taking only what keep names when keep is given.
+// buildFiltered joins into fresh registries under dir what keep names of inputs.
 func buildFiltered(dir string, inputs []Input, keep func(id string) bool) error {
 	pdir, ndir := filepath.Join(dir, "plankton"), filepath.Join(dir, "nekton")
 	preg, err := pregistry.Open(pdir)
@@ -140,7 +59,7 @@ func buildFiltered(dir string, inputs []Input, keep func(id string) bool) error 
 				return fmt.Errorf("source %s: its plankton registry skipped %d record(s) on load", name, n)
 			}
 			for _, rec := range p.Records(0) {
-				if keep != nil && !keep(rec.FotonID) {
+				if !keep(rec.FotonID) {
 					continue
 				}
 				if _, _, err := preg.Add(rec.Envelope); err != nil {
@@ -164,19 +83,12 @@ func buildFiltered(dir string, inputs []Input, keep func(id string) bool) error 
 			// out what it refuses, and a source missing a record would make a clean-looking union that is
 			// not the source (kton-review F1 on #198). It is also what the kernel offers federation for: a
 			// record whose parent another source holds still transfers (registry.RawRecords).
-			recs := n.RawRecords()
-			if keep != nil {
-				kept := recs[:0:0]
-				for _, rec := range recs {
-					if keep(rec.ClaimID) {
-						kept = append(kept, rec)
-					}
+			var recs []nregistry.Record
+			var envs []core.Envelope
+			for _, rec := range n.RawRecords() {
+				if keep(rec.ClaimID) {
+					recs, envs = append(recs, rec), append(envs, rec.Envelope)
 				}
-				recs = kept
-			}
-			envs := make([]core.Envelope, len(recs))
-			for i, rec := range recs {
-				envs[i] = rec.Envelope
 			}
 			results, err := nreg.AddAll(envs)
 			if err != nil {
@@ -222,6 +134,14 @@ func Inputs(ctx context.Context, cfg *config.Config) ([]Input, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Two cockpits reading one repository — an editor and a watcher, or fifteen asks at once — take
+	// turns fetching: a first fetch clones into the cache. Reading what was fetched needs no lock, since
+	// nothing a read does writes there.
+	unlock, err := flock.Lock(filepath.Join(base, "fetch.lock"))
+	if err != nil {
+		return nil, fmt.Errorf("locking the source cache: %w", err)
+	}
+	defer unlock()
 	for _, s := range srcs {
 		k, _ := source.Lookup(s.Kind) // validated at load
 		cache := filepath.Join(base, "sources", s.Name)
@@ -244,8 +164,8 @@ func Inputs(ctx context.Context, cfg *config.Config) ([]Input, error) {
 	return out, nil
 }
 
-// cacheDir is outside the repository: the union is derived, and a repository holds nothing the
-// cockpit derived on its own.
+// cacheDir is outside the repository: what a source fetched is derived, and a repository holds nothing
+// the cockpit derived on its own.
 func cacheDir(cfg *config.Config) (string, error) {
 	root, err := os.UserCacheDir()
 	if err != nil {
@@ -256,8 +176,9 @@ func cacheDir(cfg *config.Config) (string, error) {
 	return d, os.MkdirAll(d, 0o755)
 }
 
-// Union is the read side, opened: the registries ReadDirs names, as the kernel loaded them. Reads
-// only — a write goes to the own registry, never to a union.
+// Union is the read side, opened: this repository's own registries, or — when the configuration names
+// federated sources — the union of them and every source's, as the kernels opened them. Reads only — a
+// write goes to the own registry, never to a union.
 type Union struct {
 	Plankton *pregistry.Registry
 	Nekton   *nregistry.Registry
@@ -278,34 +199,104 @@ func (f OpenerFunc) Open(ctx context.Context, cfg *config.Config) (*Union, error
 // Fresh opens the union from the registries, holding nothing afterwards.
 var Fresh Opener = OpenerFunc(OpenUnion)
 
-// OpenUnion opens what ReadDirs names.
+// OpenUnion opens what a read goes to: the own registries, or, with federated sources, the kernels' union
+// of the own registries and every source's (OpenUnion of their directories), read in place and joined by
+// record id. Nothing is copied, so a record written a moment ago is in the next union opened.
+//
+// The kernels open every directory of a union read-only: nothing is numbered on disk or created, in a
+// source or in the own registry. Every record entering the union passes the kernel's checks on the
+// way in (plankton: Add's own CheckAdmissible; nekton: the admission and chain checks Add runs); a
+// source that holds one the union does not take is named, not skipped — a partial union must not pass
+// for a whole one. Trust does not widen: the configured tiers stay the ceiling for every answer.
 func OpenUnion(ctx context.Context, cfg *config.Config) (*Union, error) {
-	pdir, ndir, err := ReadDirs(ctx, cfg)
-	if err != nil {
-		return nil, err
-	}
-	if len(cfg.Raw.Federation.Sources) > 0 {
-		// A union is shared by every reader of this repository, so it is read the way a source is:
-		// opening it writably would have the kernel persist its numbering into it under the others.
-		preg, err := OpenPlanktonSource(pdir)
+	if len(cfg.Raw.Federation.Sources) == 0 {
+		preg, err := pregistry.Open(cfg.PlanktonDir)
 		if err != nil {
-			return nil, fmt.Errorf("opening the plankton union: %w", err)
+			return nil, fmt.Errorf("opening the plankton registry: %w", err)
 		}
-		nreg, err := OpenNektonSource(ndir)
+		nreg, err := nregistry.Open(cfg.NektonDir)
 		if err != nil {
-			return nil, fmt.Errorf("opening the nekton union: %w", err)
+			return nil, fmt.Errorf("opening the nekton registry: %w", err)
 		}
 		return &Union{Plankton: preg, Nekton: nreg}, nil
 	}
-	preg, err := pregistry.Open(pdir)
+	inputs, err := Inputs(ctx, cfg)
 	if err != nil {
-		return nil, fmt.Errorf("opening the plankton registry: %w", err)
+		return nil, err
 	}
-	nreg, err := nregistry.Open(ndir)
-	if err != nil {
-		return nil, fmt.Errorf("opening the nekton registry: %w", err)
+	var pdirs, ndirs []string
+	for _, in := range inputs {
+		if Exists(in.PlanktonDir) {
+			pdirs = append(pdirs, in.PlanktonDir)
+		}
+		if Exists(in.NektonDir) {
+			ndirs = append(ndirs, in.NektonDir)
+		}
 	}
-	return &Union{Plankton: preg, Nekton: nreg}, nil
+	if len(ndirs) == 0 {
+		// The kernel's nekton union needs one directory; no input holds claims yet (the own registry
+		// before its first say, sources of fotons only), so it reads an empty one.
+		base, err := cacheDir(cfg)
+		if err != nil {
+			return nil, err
+		}
+		empty := filepath.Join(base, "no-claims")
+		if err := os.MkdirAll(empty, 0o755); err != nil {
+			return nil, err
+		}
+		ndirs = []string{empty}
+	}
+	u := &Union{}
+	if u.Plankton, err = pregistry.OpenUnion(pdirs...); err != nil {
+		return nil, fmt.Errorf("opening the plankton union: %w", err)
+	}
+	if u.Nekton, err = nregistry.OpenUnion(ndirs...); err != nil {
+		return nil, fmt.Errorf("opening the nekton union: %w", err)
+	}
+	if err := whole(u.Plankton, u.Nekton); err != nil {
+		// The kernels count what they left out of a union, not where it was; each input alone, as the
+		// kernel reads it, names the one that holds it.
+		for _, in := range inputs {
+			p, _ := OpenPlanktonSource(in.PlanktonDir)
+			n, _ := OpenNektonSource(in.NektonDir)
+			if err := whole(p, n); err != nil {
+				return nil, fmt.Errorf("source %s: %w", in.Name, err)
+			}
+		}
+		return nil, fmt.Errorf("the union of the sources: %w", err)
+	}
+	return u, nil
+}
+
+// whole says why p and n, as the kernels opened them, are not every record their stores hold. A nil
+// registry is no layer.
+func whole(p *pregistry.Registry, n *nregistry.Registry) error {
+	if p != nil {
+		if d := p.Degraded(); d > 0 {
+			return fmt.Errorf("its plankton registry skipped %d record(s) on load", d)
+		}
+		// The read path indexes a record Add would refuse (one that is not a foton); Add's own check
+		// says which.
+		for _, rec := range p.Records(0) {
+			if err := pregistry.CheckAdmissible(rec.Envelope); err != nil {
+				return fmt.Errorf("plankton %s: %w", rec.FotonID, err)
+			}
+		}
+	}
+	if n != nil {
+		// A store line that does not parse (half a line, a torn write) is in neither the records nor
+		// Dropped: the union would look whole without it (kton-review F2 on #200; kton v0.4.2).
+		if u := n.Unreadable(); u > 0 {
+			return fmt.Errorf("its nekton store has %d line(s) that do not parse: this read is incomplete", u)
+		}
+		// Dropped counts what was refused and every line still waiting for its seed or prev; Deferred
+		// counts the waiting claims. More dropped than waiting is a line the kernel refused (kton-review
+		// F1 on #198) — or a second line of a claim that waits, which the kernel does not tell apart.
+		if d := n.Dropped() - n.Deferred(); d > 0 {
+			return fmt.Errorf("its nekton store has %d line(s) the kernel refused to read", d)
+		}
+	}
+	return nil
 }
 
 type heldUnion struct {
@@ -333,8 +324,8 @@ func (r *Runner) wrote() { r.held, r.ownP, r.ownN = nil, nil, nil }
 // Reading a registry the cockpit does not own must not change it. The kernel's Open is the writer's:
 // it numbers the store and persists that (.seq, a fresh epoch), and creates a directory that is not
 // there, so a read would write into a federation source and a mistyped path would become an empty
-// registry. A source is read with the kernel's read-only open (OpenUnion of one directory), which
-// numbers in memory only and never creates anything. (kton-review W1 on PR #10.)
+// registry. A source is read with the kernel's read-only open (OpenUnion), which numbers in memory only
+// and never creates anything. (kton-review W1 on PR #10.)
 
 // OpenPlanktonSource opens a plankton registry read-only. A directory that is not there is
 // os.ErrNotExist: an empty layer, not one to create.
@@ -376,7 +367,7 @@ func heldPlanktonSource(dir string) (*pregistry.Registry, error) {
 	}
 	heldSources.Lock()
 	// Kept under the position read BEFORE opening: a write landing in between leaves a position
-	// older than what was opened, and the next call opens again (as the union cache does).
+	// older than what was opened, and the next call opens again (as the held union does).
 	heldSources.m[dir] = heldSource{pos, reg}
 	heldSources.Unlock()
 	return reg, nil
