@@ -7,6 +7,7 @@ import (
 	"encoding/csv"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -78,6 +79,9 @@ type prepared struct {
 	release    func()
 	superseded string
 }
+
+// afterViewWritten runs after each patch or makeView of a build, before its self-check, for a test.
+var afterViewWritten func(slot string)
 
 // prepare reads into the store whatever changed in the registries of cfg's union and chooses the
 // dataset a query under keys reads.
@@ -163,13 +167,27 @@ func (d *Daemon) prepareView(ctx context.Context, cfg *config.Config, keys []ed2
 	}
 	built := builtInfo{regs: regs, arrivals: arrivals, generation: gens, fingerprint: vc.Fingerprint(), labels: labelsDigest(vc.Signers)}
 	patchedIn := patchIn{slot: slot, key: key, regs: regs, inputs: inputs, keys: keys, vc: vc, built: built}
+	// A view is held against what it promises once it is built or patched (viewWhole): one that does not hold
+	// it is built again, whole, once; one that still does not fails the query rather than answer partially.
+	rebuilt := false
 	if ds, ok, err := d.patchView(ctx, patchedIn); err == nil && ok {
-		patchBuilds.Add(1)
-		ds.kept = false
-		d.keepDataset(slot, key, ds)
-		_ = d.noteRead(ctx, slot, cfg.RepoRoot, inputs, readClock())
-		ds.swept = d.sweepAfterBuild(ctx, slot, regs)
-		return ds, nil
+		if afterViewWritten != nil {
+			afterViewWritten(slot)
+		}
+		werr := d.viewWhole(ctx, slot, key, ds.scopes)
+		if werr == nil {
+			patchBuilds.Add(1)
+			ds.kept = false
+			d.keepDataset(slot, key, ds)
+			_ = d.noteRead(ctx, slot, cfg.RepoRoot, inputs, readClock())
+			ds.swept = d.sweepAfterBuild(ctx, slot, regs)
+			return ds, nil
+		}
+		if !errors.Is(werr, ErrPartialView) {
+			return nil, werr
+		}
+		rebuilt = true
+		lastFallback.Store(werr.Error())
 	} else if err != nil {
 		lastFallback.Store(err.Error())
 	} else {
@@ -195,8 +213,24 @@ func (d *Daemon) prepareView(ctx context.Context, cfg *config.Config, keys []ed2
 	}
 	graphs, meta := scopeGraphs(slot, view, sources)
 	building.phase("writing the view")
-	if err := d.makeView(ctx, slot, key, def, append(view, meta...), graphs, ci.quads(), signerLabels(view, vc.Signers), built); err != nil {
-		return nil, fmt.Errorf("writing the index's view of the trusted records: %w", err)
+	for {
+		if err := d.makeView(ctx, slot, key, def, append(view, meta...), graphs, ci.quads(), signerLabels(view, vc.Signers), built); err != nil {
+			return nil, fmt.Errorf("writing the index's view of the trusted records: %w", err)
+		}
+		if afterViewWritten != nil {
+			afterViewWritten(slot)
+		}
+		werr := d.viewWhole(ctx, slot, key, slices.Sorted(maps.Keys(graphs)))
+		if werr == nil {
+			break
+		}
+		if !errors.Is(werr, ErrPartialView) {
+			return nil, werr
+		}
+		if rebuilt {
+			return nil, fmt.Errorf("%w, built whole again; `cockpit index rebuild` empties the index, and index.kind none reads the registries without it", werr)
+		}
+		rebuilt = true // unmarked: the next makeView replaces the view whole
 	}
 	ds := &prepared{def: []string{viewIRI(slot)}, claims: claimsDefault(slot),
 		named: named, scopes: slices.Sorted(maps.Keys(graphs)), graphs: describeGraphs(meta), slot: slot, registries: len(regs), kept: kept}

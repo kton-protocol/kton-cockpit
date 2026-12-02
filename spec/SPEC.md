@@ -1952,6 +1952,20 @@ triples into its default graph, so both answer alike.
 > `TestOxigraph_ARenamedKeyFileIsOneLabelUpdate`, `TestOxigraph_LabelsOnlyForSignersInTheView`,
 > `TestQuery_TheIndexAnswersAsAContainerForTheQueryDoes` (`-tags docker`).
 
+A view's union of the claims (`urn:kton:view:<slot>:claims`, what a query over the claims reads) MUST hold
+exactly what its claim graphs and its rest hold (the chain and label graphs are not in it), however the view got there: built whole, replaced graph by
+graph (a graph whose content did not change stays), or patched by what arrived (ADR-022). An incremental edit
+MUST equal a full build whether or not two graphs share a triple: what a changed or removed graph gave up
+leaves the union only where no graph of the view still holds it, and what came is added after every
+deletion. A build or patch MUST then check its view before any query reads it, once per build and never on a
+warm query: the claim nodes (`a nk:Claim`) of the union and of its claim graphs are counted, and a difference
+(a node the union lost, a node in two graphs, a node in the union alone) unmarks the view, which is built
+again whole; a view that still differs fails the query (`ErrPartialView`, naming both counts and
+`cockpit index rebuild`) rather than answer partially.
+
+> **Checked by:** `TestOxigraph_AnIncrementalUnionIsTheUnionOfItsGraphs`, `TestOxigraph_APartialViewIsRebuiltOrRefused`,
+> `TestOxigraph_APatchedViewIsAFullBuild`, `TestOxigraph_AViewAfterASourceLeftIsAFullBuild` (`-tags docker`).
+
 `index registries` lists what the daemon holds, per registry: its `id`, `dir`, `records`, the `keys` it was
 attributed under (keyids), `position`, `cursor`, whether it is `stale` (moved since it was read), and
 `readBy`, the repository roots whose queries read it with the minute one last did (`lastRead`); and, per

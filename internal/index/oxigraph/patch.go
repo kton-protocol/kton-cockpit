@@ -1108,23 +1108,36 @@ func (d *Daemon) patchView(ctx context.Context, in patchIn) (ds *prepared, ok bo
 		oldHash[r["g"].Value] = r["h"].Value
 	}
 	newHash := map[string]string{}
+	// The union of the claims follows the graphs' edits once they are all made: what a graph gave up leaves the
+	// union only where no graph of the view holds it any more, and what a graph took comes in after every
+	// deletion, so a triple that moved from one graph to another, or that two graphs share, stays (as in
+	// makeView: the union never relies on the graphs being disjoint).
+	unionDel, unionIns := map[string]Quad{}, map[string]Quad{}
 	for _, g := range slices.Sorted(maps.Keys(e)) {
 		x := e[g]
-		mirror := inUnion(slot, g)
 		write := func(verb string, set map[string]Quad) {
 			if len(set) == 0 {
 				return
 			}
-			body := sortedLines(set)
-			u.WriteString(verb + " DATA { GRAPH <" + g + "> {\n" + body + "}\n")
-			if mirror {
-				u.WriteString("GRAPH " + c + " {\n" + body + "}\n")
-			}
-			u.WriteString("} ;\n")
+			u.WriteString(verb + " DATA { GRAPH <" + g + "> {\n" + sortedLines(set) + "} } ;\n")
 		}
 		write("DELETE", x.del)
 		write("INSERT", x.ins)
+		if inUnion(slot, g) {
+			maps.Copy(unionDel, x.del)
+			maps.Copy(unionIns, x.ins)
+		}
 		newHash[g] = nextState(oldHash[g], x)
+	}
+	if len(unionDel) > 0 {
+		u.WriteString("DELETE { GRAPH " + c + " { ?s ?p ?o } } WHERE { VALUES (?s ?p ?o) {\n")
+		for _, k := range slices.Sorted(maps.Keys(unionDel)) {
+			u.WriteString("(" + k + ")\n")
+		}
+		u.WriteString("} " + heldElsewhere(slot) + " } ;\n")
+	}
+	if len(unionIns) > 0 {
+		u.WriteString("INSERT DATA { GRAPH " + c + " {\n" + sortedLines(unionIns) + "} } ;\n")
 	}
 	u.WriteString("DELETE WHERE { GRAPH " + m + " { " + v + " <" + kNS + "key> ?x } } ;\n")
 	u.WriteString("DELETE WHERE { GRAPH " + m + " { " + v + " <" + kNS + "defHash> ?x } } ;\n")

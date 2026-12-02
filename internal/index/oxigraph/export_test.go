@@ -260,3 +260,28 @@ func ClaimsIRI(slot string) string { return claimsIRI(slot) }
 
 // Relabels is how many label graphs were rewritten for other names or tiers so far, for a test.
 func Relabels() int64 { return relabels.Load() }
+
+// MakeViewOf writes slot's view from scopes alone (no records, no rest, no chain, no labels), as a build does, for a test
+// of the union of the claims.
+func (d *Daemon) MakeViewOf(ctx context.Context, slot, key string, scopes map[string][]Quad) error {
+	return d.makeView(ctx, slot, key, nil, nil, scopes, nil, nil, builtInfo{})
+}
+
+// ScopeGraphIRI names a scope's graph in slot's view.
+func ScopeGraphIRI(slot, hex string) string { return scopeGraphIRI(slot, hex) }
+
+// CheckView counts slot's claim nodes in its union and in scopes, as the self-check after a build does.
+func (d *Daemon) CheckView(ctx context.Context, slot string, scopes []string) (union, graphs int, err error) {
+	return d.checkView(ctx, slot, scopes)
+}
+
+// PartialViews counts the views the self-check found not whole; ViewChecks the checks run.
+func PartialViews() int64 { return partialViews.Load() }
+func ViewChecks() int64   { return viewChecks.Load() }
+
+// SetAfterViewWritten runs f after each patch or makeView of a build, before its self-check; it returns the undo.
+func SetAfterViewWritten(f func(slot string)) func() {
+	was := afterViewWritten
+	afterViewWritten = f
+	return func() { afterViewWritten = was }
+}

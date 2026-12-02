@@ -57,6 +57,22 @@
   **Migration:** the view version is 13, so every index view is built once more on its first query after
   the upgrade; nothing else changes.
 
+### Fixed
+
+- **An index view's union of the claims no longer relies on its graphs being disjoint, and a build checks it**
+  (cockpit-runtime, 02.12.: after a source left a federation, a rebuilt view answered about a fifth of its
+  claims, whose chain triples stayed while their bodies were gone). When a view is replaced graph by graph, a
+  changed or removed graph took every triple it held out of the union, including one another graph of the view
+  still held; a patch did the same with what it deleted. Now a triple leaves the union only where no graph of
+  the view holds it any more, and what comes is added after every deletion; a view replaced whole also drops
+  every graph of its slot, not only those its metadata names. After every build or patch (never on a warm
+  query) the claim nodes of the union are counted against those of its claim graphs: a difference rebuilds the
+  view whole once, and a view that still differs fails the query (`ErrPartialView`) instead of answering
+  partially. The builds keep the graphs disjoint, so the reported loss is not reproduced on main by a
+  federation whose source leaves and rejoins (`TestOxigraph_AViewAfterASourceLeftIsAFullBuild`, 36 seeds);
+  the edit and the check are tested by planted sharing and planted loss. The check costs two counts, about
+  40 ms for 30,000 claims in 300 graphs on a fresh store. SPEC §12.4.
+
 ## v0.5.17 — 2026-12-02
 
 A performance release, the one exception to the release freeze (MH, 02.12.), measured by MH's scale test
