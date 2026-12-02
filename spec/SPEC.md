@@ -1325,12 +1325,14 @@ holding `.kton/plankton` and `.kton/nekton`, §5.6) and `git`; an extension MAY 
 way a repo backend is registered (§5.5).
 
 - `ask`, the served and published union (§12.2) and search MUST read the union of the own registry
-  and every source, joined by record id. Writes MUST go to the own registry only; a source is never
-  written to, and nothing is copied from a source into the own registry. Reading a source MUST NOT
-  change it either: it is opened read-only, so no numbering is persisted into it and no registry is
-  created where it has none. A source with no registry at all MUST be refused, not read as an empty one.
-- Every record entering the union MUST pass the registry's own checks. A source holding a record that
-  does not, one whose registry reports skipped records, or one whose store has a line that does not parse
+  and every source, joined by record id: the kernels' union (`OpenUnion`), read in place. Writes MUST go
+  to the own registry only; a source is never written to, and nothing is copied from a source, neither
+  into the own registry nor into a cache. Reading a registry of the union MUST NOT change it either: each
+  is opened read-only, so no numbering is persisted into it and no registry is created where it has none.
+  A source with no registry at all MUST be refused, not read as an empty one.
+- Every record entering the union MUST pass the registry's own checks (the checks the kernel's union read
+  applies, and plankton's `CheckAdmissible`, which Add applies). A source holding a record that does not,
+  one whose registry reports skipped or refused records, or one whose store has a line that does not parse
   (kton v0.4.2 `Unreadable`), MUST be named in the failure; a partial union MUST NOT pass for a whole one.
 - A source MAY yield more than one registry — a place holding several participants side by side
   (a site and the packages installed in it, each with its own records). Each is read as it is; none
@@ -1342,13 +1344,20 @@ way a repo backend is registered (§5.5).
   To read a source's own terms, admit its package (`claims.allowedPackages`, §8.1).
 - A kind that is not available in the build MUST be refused when the configuration is loaded.
 - Readers of one repository MUST be able to run at once — an editor, a watcher and a script are
-  separate processes. A union, once built, MUST NOT change under a reader: it is kept under the
-  stamp of the registries it was built from, built aside and moved into place, and fetching and
-  building take turns under a lock.
+  separate processes. A union is opened in memory by each reader and written nowhere, so readers do not
+  wait for each other to read. Fetching or pulling a source into its cache takes the cache's lock
+  exclusively, and a union read holds it shared while it opens the cache in place, so no read sees a
+  source half pulled.
+- A claim that waits for its seed or prev is not a refused record, however many lines hold it (a
+  co-signature, two sources mirroring it).
 
 > **Checked by:** `TestFederation_ReadsTheUnionOfOwnAndSources`, `TestFederation_UnknownKindIsRefusedAtLoad`,
 > `TestFederation_ReadingASourceLeavesItAsItWas`, `TestFederation_ConcurrentReadersAllAnswerWhileTheSourceChanges`,
-> `TestFederation_ALineASourceCannotParseFailsTheUnion`.
+> `TestFederation_ALineASourceCannotParseFailsTheUnion`, `TestFederation_ARecordASourceCannotLoadFailsTheUnion`,
+> `TestFederation_ARecordAddWouldRefuseFailsTheUnion`, `TestFederation_TheUnionIsReadInPlace`,
+> `TestFederation_AClaimWaitingInTwoSourcesDoesNotFailTheUnion`, `TestFederation_ACoSignedWaitingClaimDoesNotFailTheUnion`,
+> `TestFederation_ARefusedLineBesideAWaitingClaimFailsTheUnion`, `TestFederation_ACorruptObjectInASourceFailsTheUnion`,
+> `TestFederation_APullAndAUnionReadTakeTurns`.
 
 ### 9.9 A query of one's own *(optional)*
 
@@ -1491,7 +1500,7 @@ with every other store that names records by hash. Nanopub's Trusty URIs belong 
 | `nk:about` | what the claim is about, one or more (kton #254); a claim is a subject like any other |
 | `nk:template` | the template's name |
 | `nk:predicate` | the claim's predicate IRI |
-| `nk:signer` | `https://kton.dev/agent/<keyid>`, a trusted key that verifies it; the agent has `rdfs:label` (its name) and `nk:tier` (the asker's tier for it) |
+| `nk:signer` | `https://kton.dev/agent/<keyid>`, a trusted key that verifies it; the agent has `rdfs:label` (its name) and `nk:tier` (the asker's tier for it), in the default graph (§12.4: the index keeps them in a label graph of the view, not in the projection) |
 | `dct:created` | the signed time, `xsd:dateTime` |
 | `nk:scope` | the scope's seed |
 | `nk:prev` | the claim before it in the scope's chain |
@@ -1946,6 +1955,18 @@ dataset of the request is the only wall between repositories, so a query that ca
 MUST be pinned by digest; a running daemon from another image or store schema is not used, and a store
 written under another schema is emptied first.
 
+In `oxigraph`, the names and tiers a claims query reads (`rdfs:label` and `nk:tier` of a signer, §9.11) are written from
+the calling configuration into a label graph of the view (`urn:kton:view:<slot>:labels`), listed as one more
+default graph beside the records and the union of the claims, and only for the keys that sign a claim node of
+the view; they are in no other graph of the view and not in what decides whether it is current (ADR-025 D1).
+A renamed key file or a key moved to another tier MUST change the next answer and MUST NOT build or patch
+the view: the label graph is replaced in one update. A query in a container (§9.9, ADR-020) writes the same
+triples into its default graph, so both answer alike.
+
+> **Checked by:** `TestClaimView_NamesAndTiersAreNotInTheFingerprint`, `TestClaimView_LabelsOnlyForSignersOfAClaimNode`,
+> `TestOxigraph_ARenamedKeyFileIsOneLabelUpdate`, `TestOxigraph_LabelsOnlyForSignersInTheView`,
+> `TestQuery_TheIndexAnswersAsAContainerForTheQueryDoes` (`-tags docker`).
+
 `index registries` lists what the daemon holds, per registry: its `id`, `dir`, `records`, the `keys` it was
 attributed under (keyids), `position`, `cursor`, whether it is `stale` (moved since it was read), and
 `readBy`, the repository roots whose queries read it with the minute one last did (`lastRead`); and, per
@@ -1977,7 +1998,24 @@ by the read notes kept per view, with the same first-sight mark for a view witho
 the view of the build that sweeps (for `index sweep`, the view the current configuration and trusted keys name) or one that
 is being built. `cockpit index sweep [--older <duration>]` sweeps now and prints what it evicted.
 
-> **Checked by:** `TestEvict_*` in `internal/index/oxigraph` (`-tags docker`).
+A view is **superseded** when no repository reads through it any more. Every query notes which view its
+repository root reads through now (`<urn:kton:reader:…> urn:kton:root "<root>" ; urn:kton:current <view>` in
+`urn:kton:index`), replaced when the root's federation or trust changes or a source joins or leaves. A view is
+superseded when it carries read notes, no root's current view is it, and every root that noted reading it has
+gone on: its current view is another, or, for a root that read before current views were noted, it read another
+view in a later minute. A superseded view SHOULD be dropped right after the query that moved its last root off
+it, and `index sweep` MUST drop every superseded view whatever its age (reported as `superseded`); the
+`evictAfter` rule above stays for views and registries no repository reads. A view another root still reads
+through MUST stay. A query holds its view's readers' lock (shared) from before it asks whether its view is
+kept until its answer is read, and a view is dropped only under that lock taken exclusively, after asking again
+whether it is superseded; so a drop never takes a view a query is reading, and such a view stays for the next
+sweep. Answers are the same: a dropped view is built again by the next query that wants it. A pinned query run
+(ADR-020) never reads a view of this index.
+
+> **Checked by:** `TestEvict_*` in `internal/index/oxigraph` (`-tags docker`),
+> `TestSuperseded_AViewItsRootMovedOffIsDroppedRightAway`, `TestSuperseded_AViewAnotherRootStillReadsStays`,
+> `TestSuperseded_AViewAQueryStillReadsStaysUntilTheSweep`, `TestSuperseded_AViewOfARootWithoutACurrentNoteNeedsALaterRead`,
+> `TestSuperseded_ConcurrentReadersOfTheOldSlotAnswerTheSame` (`-tags docker`).
 
 A build of a view SHOULD say so while it runs: `index status --json` lists this repository's builds
 (`building`: slot, since, phase), and a build whose process ended is not listed, so a frontend waiting on
@@ -2033,7 +2071,7 @@ notifications (no id), of what changed in the registries this repository reads, 
   changed (`{seed, label, graph?}`; in an event without `graphs`, an empty list means everything; in one
   with `graphs`, `graphs`, `removed` and `all` say what changed and `scopes` only names). With the index it also names the
   view's dataset `key` as it now stands, and `graphs` and `removed`: the view's graphs (its record graph
-  `urn:kton:view:<slot>`, its rest `…:rest` (signer labels and the claim graphs' metadata, which a query over a scope's claims also reads), its claim graphs `…:scope:<hex>` and `…:unscoped`, which a
+  `urn:kton:view:<slot>`, its rest `…:rest` (what claims assert about something else and the claim graphs' metadata, which a query over a scope's claims also reads), its label graph `…:labels` (the signers' names and tiers, §12.4), its claim graphs `…:scope:<hex>` and `…:unscoped`, which a
   scope's `graph` names) whose content changed or that came, and that went, since the connection's last
   `indexMoved`, compared by the hash the view keeps of each graph, whoever built it (ADR-022: a view patched by what
   arrived keeps, for a graph the patch changed, the hash of its state before and of the triples the patch deleted and

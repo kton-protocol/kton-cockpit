@@ -71,13 +71,13 @@ func (d *Daemon) GraphQuads(ctx context.Context, g string) ([]Quad, error) {
 func QuadKey(q Quad) string { return quadKey(q) }
 
 // ViewGraphs names the graphs of slot's view a test compares: the record graph, the union of the claims,
-// the rest, the chain graph and every scope graph its metadata names.
+// the rest, the chain graph, the label graph and every scope graph its metadata names.
 func (d *Daemon) ViewGraphs(ctx context.Context, slot string) ([]string, error) {
 	gs, err := d.claimGraphs(ctx, slot)
 	if err != nil {
 		return nil, err
 	}
-	return append([]string{viewIRI(slot), claimsIRI(slot), restIRI(slot), chainIRI(slot)}, gs...), nil
+	return append([]string{viewIRI(slot), claimsIRI(slot), restIRI(slot), chainIRI(slot), labelsIRI(slot)}, gs...), nil
 }
 
 // PreparedView is what prepare answered for a view, for a test.
@@ -95,6 +95,7 @@ func (d *Daemon) Prepare(ctx context.Context, cfg *config.Config, keys []ed25519
 	if err != nil {
 		return nil, err
 	}
+	d.done(ctx, p)
 	return &PreparedView{p.slot, p.named, p.scopes, p.graphs, p.registries, p.kept}, nil
 }
 
@@ -233,3 +234,29 @@ func (d *Daemon) RegStates(ctx context.Context, regs []string) (batched, single 
 
 // StatNotes is how many Stats were written for registries found current by their position, for a test.
 func StatNotes() int64 { return statNotes.Load() }
+
+// SupersededDrops is how many views were dropped as superseded right after a query, for a test.
+func SupersededDrops() int64 { return supersededDrops.Load() }
+
+// HoldView holds slot's view as a query reading it does, for a test; it returns the release.
+func (d *Daemon) HoldView(slot string) (func(), error) { return d.holdView(slot) }
+
+// SetDropSuperseded turns the drop of a superseded view right after a query off or on, for a measurement of
+// what the store held before it; it returns the undo.
+func SetDropSuperseded(on bool) func() {
+	was := dropSuperseded
+	dropSuperseded = on
+	return func() { dropSuperseded = was }
+}
+
+// ContainerName is the name of the daemon's container for the index directory dir.
+func ContainerName(dir string) string { return containerName(dir) }
+
+// LabelsIRI names slot's label graph, for a test.
+func LabelsIRI(slot string) string { return labelsIRI(slot) }
+
+// ClaimsIRI names the union of slot's claims, for a test.
+func ClaimsIRI(slot string) string { return claimsIRI(slot) }
+
+// Relabels is how many label graphs were rewritten for other names or tiers so far, for a test.
+func Relabels() int64 { return relabels.Load() }

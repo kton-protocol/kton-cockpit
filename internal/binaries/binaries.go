@@ -1225,8 +1225,9 @@ func (r *Runner) OwnDeferred(claimID string) (waitingOn string, deferred bool, e
 var UnionResolveReads atomic.Int64
 
 // UnionResolves says which of the claims are resolved in the kernel's union of the own claim registry and every
-// federation source's, opened in place and read-only, once for all of them. Nothing is copied (unlike the union
-// cache a read builds): a say needs this answer only for claims waiting for a predecessor a source holds.
+// federation source's, opened in place and read-only, once for all of them, without the plankton side and
+// the checks a read's union makes: a say needs this answer only for claims waiting for a predecessor a
+// source holds.
 func (r *Runner) UnionResolves(ctx context.Context, claimIDs ...string) (map[string]bool, error) {
 	UnionResolveReads.Add(1)
 	inputs, err := Inputs(ctx, r.cfg)

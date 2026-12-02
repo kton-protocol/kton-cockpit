@@ -22,6 +22,21 @@ func Lock(path string) (func(), error) {
 	return func() { syscall.Flock(int(f.Fd()), syscall.LOCK_UN); f.Close() }, nil
 }
 
+// Shared holds a shared lock on path until the returned function is called: any number of holders at once,
+// none while somebody holds it with Lock or TryLock. A query holds its view's this way, so a view is dropped
+// only when no query reads it.
+func Shared(path string) (func(), error) {
+	f, err := open(path)
+	if err != nil {
+		return nil, err
+	}
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_SH); err != nil {
+		f.Close()
+		return nil, err
+	}
+	return func() { syscall.Flock(int(f.Fd()), syscall.LOCK_UN); f.Close() }, nil
+}
+
 // TryLock takes the lock on path if no one holds it, without waiting: held is false when another
 // process holds it. A build's marker uses it to tell a running build from one that was killed.
 func TryLock(path string) (unlock func(), held bool, err error) {

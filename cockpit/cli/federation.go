@@ -101,7 +101,7 @@ func federationAdd(ctx context.Context, args []string) error {
 	// rather than every ask failing from now on.
 	fresh, err := config.Load(ctx, ".")
 	if err == nil {
-		_, _, err = binaries.ReadDirs(ctx, fresh)
+		_, err = binaries.OpenUnion(ctx, fresh)
 	}
 	if err != nil {
 		os.WriteFile(cfgPath, before, 0o644)
@@ -191,6 +191,12 @@ func printSynced(s Synced) {
 
 func pullSourcesTo(ctx context.Context, cfg *config.Config, args []string, emit func(Synced)) (int, error) {
 	n := 0
+	// A pull resets a clone that union reads open in place: it waits for them, and they for it.
+	unlock, err := binaries.LockSources(cfg)
+	if err != nil {
+		return 0, err
+	}
+	defer unlock()
 	for _, s := range cfg.Raw.Federation.Sources {
 		if len(args) > 0 && s.Name != args[0] {
 			continue

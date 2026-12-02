@@ -73,6 +73,10 @@ type prepared struct {
 	registries int
 	kept       bool
 	swept      *SweepReport
+	// release lets go of the view once the query that reads it is done; superseded is the view the
+	// repository read through before this one, "" when the same (superseded.go). done does both.
+	release    func()
+	superseded string
 }
 
 // prepare reads into the store whatever changed in the registries of cfg's union and chooses the
@@ -90,7 +94,31 @@ func (d *Daemon) prepare(ctx context.Context, cfg *config.Config, keys []ed25519
 		return nil, err
 	}
 	slot, key := datasetKey(inputs, keys, vc.Fingerprint())
-	if ds, ok := d.keptDataset(ctx, slot, key); ok {
+	// The view is held from here until the query that reads it is done (superseded.go): no drop takes it
+	// meanwhile, whoever's view it was.
+	release, err := d.holdView(slot)
+	if err != nil {
+		return nil, err
+	}
+	ds, err := d.prepareView(ctx, cfg, keys, inputs, vc, slot, key)
+	if err != nil {
+		release()
+		return nil, err
+	}
+	ds.release = release
+	// The view is built and current: the repository reads through it now, and the one it read through
+	// before, if another, is superseded for it.
+	ds.superseded, _ = d.noteCurrent(ctx, slot, cfg.RepoRoot)
+	return ds, nil
+}
+
+// prepareView is prepare once slot is held.
+func (d *Daemon) prepareView(ctx context.Context, cfg *config.Config, keys []ed25519.PublicKey, inputs []binaries.Input, vc ViewConfig, slot, key string) (*prepared, error) {
+	if ds, labels, ok := d.keptDataset(ctx, slot, key); ok {
+		// A rename or a changed tier is one small update of the label graph, not a build (ADR-025 D1).
+		if err := d.ensureLabels(ctx, slot, key, labels, vc); err != nil {
+			return nil, fmt.Errorf("writing the signers' names and tiers: %w", err)
+		}
 		_ = d.noteRead(ctx, slot, cfg.RepoRoot, inputs, readClock())
 		return ds, nil
 	}
@@ -133,7 +161,7 @@ func (d *Daemon) prepare(ctx context.Context, cfg *config.Config, keys []ed25519
 	if err != nil {
 		return nil, err
 	}
-	built := builtInfo{regs: regs, arrivals: arrivals, generation: gens, fingerprint: vc.Fingerprint()}
+	built := builtInfo{regs: regs, arrivals: arrivals, generation: gens, fingerprint: vc.Fingerprint(), labels: labelsDigest(vc.Signers)}
 	patchedIn := patchIn{slot: slot, key: key, regs: regs, inputs: inputs, keys: keys, vc: vc, built: built}
 	if ds, ok, err := d.patchView(ctx, patchedIn); err == nil && ok {
 		patchBuilds.Add(1)
@@ -167,10 +195,10 @@ func (d *Daemon) prepare(ctx context.Context, cfg *config.Config, keys []ed25519
 	}
 	graphs, meta := scopeGraphs(slot, view, sources)
 	building.phase("writing the view")
-	if err := d.makeView(ctx, slot, key, def, append(view, meta...), graphs, ci.quads(), built); err != nil {
+	if err := d.makeView(ctx, slot, key, def, append(view, meta...), graphs, ci.quads(), signerLabels(view, vc.Signers), built); err != nil {
 		return nil, fmt.Errorf("writing the index's view of the trusted records: %w", err)
 	}
-	ds := &prepared{def: []string{viewIRI(slot)}, claims: []string{viewIRI(slot), claimsIRI(slot)},
+	ds := &prepared{def: []string{viewIRI(slot)}, claims: claimsDefault(slot),
 		named: named, scopes: slices.Sorted(maps.Keys(graphs)), graphs: describeGraphs(meta), slot: slot, registries: len(regs), kept: kept}
 	d.keepDataset(slot, key, ds)
 	_ = d.noteRead(ctx, slot, cfg.RepoRoot, inputs, readClock())
