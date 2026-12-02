@@ -67,6 +67,7 @@ func Free(ctx context.Context, d *Daemon, cfg *config.Config, keys []ed25519.Pub
 	if err != nil {
 		return nil, err
 	}
+	defer d.done(ctx, ds)
 	qctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	form := datasetForm(ds.def, ds.named, query)

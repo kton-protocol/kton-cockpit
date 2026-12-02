@@ -95,6 +95,7 @@ func (d *Daemon) Prepare(ctx context.Context, cfg *config.Config, keys []ed25519
 	if err != nil {
 		return nil, err
 	}
+	d.done(ctx, p)
 	return &PreparedView{p.slot, p.named, p.scopes, p.graphs, p.registries, p.kept}, nil
 }
 
@@ -233,3 +234,20 @@ func (d *Daemon) RegStates(ctx context.Context, regs []string) (batched, single 
 
 // StatNotes is how many Stats were written for registries found current by their position, for a test.
 func StatNotes() int64 { return statNotes.Load() }
+
+// SupersededDrops is how many views were dropped as superseded right after a query, for a test.
+func SupersededDrops() int64 { return supersededDrops.Load() }
+
+// HoldView holds slot's view as a query reading it does, for a test; it returns the release.
+func (d *Daemon) HoldView(slot string) (func(), error) { return d.holdView(slot) }
+
+// SetDropSuperseded turns the drop of a superseded view right after a query off or on, for a measurement of
+// what the store held before it; it returns the undo.
+func SetDropSuperseded(on bool) func() {
+	was := dropSuperseded
+	dropSuperseded = on
+	return func() { dropSuperseded = was }
+}
+
+// ContainerName is the name of the daemon's container for the index directory dir.
+func ContainerName(dir string) string { return containerName(dir) }

@@ -290,7 +290,11 @@ func (h *harness) step(label, want string) {
 		}
 	}
 	pub, _, _ := ed25519.GenerateKey(crand.Reader)
-	fresh, err := h.d.Prepare(h.ctx, h.cfg, append(append([]ed25519.PublicKey{}, h.ks...), pub))
+	// Under another root: a fresh slot read by this repository's root would supersede the view under test,
+	// which would then be dropped (superseded.go).
+	ref := *h.cfg
+	ref.RepoRoot += "-reference"
+	fresh, err := h.d.Prepare(h.ctx, &ref, append(append([]ed25519.PublicKey{}, h.ks...), pub))
 	if err != nil {
 		h.fail("%s: the full build: %v", label, err)
 	}

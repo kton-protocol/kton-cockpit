@@ -1977,7 +1977,24 @@ by the read notes kept per view, with the same first-sight mark for a view witho
 the view of the build that sweeps (for `index sweep`, the view the current configuration and trusted keys name) or one that
 is being built. `cockpit index sweep [--older <duration>]` sweeps now and prints what it evicted.
 
-> **Checked by:** `TestEvict_*` in `internal/index/oxigraph` (`-tags docker`).
+A view is **superseded** when no repository reads through it any more. Every query notes which view its
+repository root reads through now (`<urn:kton:reader:…> urn:kton:root "<root>" ; urn:kton:current <view>` in
+`urn:kton:index`), replaced when the root's federation or trust changes or a source joins or leaves. A view is
+superseded when it carries read notes, no root's current view is it, and every root that noted reading it has
+gone on: its current view is another, or, for a root that read before current views were noted, it read another
+view in a later minute. A superseded view SHOULD be dropped right after the query that moved its last root off
+it, and `index sweep` MUST drop every superseded view whatever its age (reported as `superseded`); the
+`evictAfter` rule above stays for views and registries no repository reads. A view another root still reads
+through MUST stay. A query holds its view's readers' lock (shared) from before it asks whether its view is
+kept until its answer is read, and a view is dropped only under that lock taken exclusively, after asking again
+whether it is superseded; so a drop never takes a view a query is reading, and such a view stays for the next
+sweep. Answers are the same: a dropped view is built again by the next query that wants it. A pinned query run
+(ADR-020) never reads a view of this index.
+
+> **Checked by:** `TestEvict_*` in `internal/index/oxigraph` (`-tags docker`),
+> `TestSuperseded_AViewItsRootMovedOffIsDroppedRightAway`, `TestSuperseded_AViewAnotherRootStillReadsStays`,
+> `TestSuperseded_AViewAQueryStillReadsStaysUntilTheSweep`, `TestSuperseded_AViewOfARootWithoutACurrentNoteNeedsALaterRead`,
+> `TestSuperseded_ConcurrentReadersOfTheOldSlotAnswerTheSame` (`-tags docker`).
 
 A build of a view SHOULD say so while it runs: `index status --json` lists this repository's builds
 (`building`: slot, since, phase), and a build whose process ended is not listed, so a frontend waiting on

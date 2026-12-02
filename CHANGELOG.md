@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- **A superseded index view goes right away** (MH, 02.12., optimisation 7): when a repository's federation or
+  trust changes, the view it read through before is dropped right after the query that moved it, unless
+  another repository still reads through it or a query is still reading it; `cockpit index sweep` drops every
+  superseded view whatever its age. Before, such a view stayed for `evictAfter` (seven days). The store holds
+  one view per repository instead of one per configuration it ever had (20 roots switching once: 11067 →
+  7927 quads, 482 → 442 graphs). Same answers. The daemon's memory in that measurement follows its unflushed
+  write log, which the drops do not shrink; a restart's flush does.
+
 ## v0.5.17 — 2026-12-02
 
 A performance release, the one exception to the release freeze (MH, 02.12.), measured by MH's scale test
