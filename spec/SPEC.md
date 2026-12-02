@@ -2000,8 +2000,8 @@ note, one read before notes were kept, is first marked `urn:kton:unreadSince` an
 that mark is older than `evictAfter` and no read note has appeared, so an absent note never means "evict
 now". Eviction removes the record graphs and attribution graphs no other registry holds, the registry's own
 triples in `urn:kton:index` and the chain links of claims no other registry holds, and takes the key mark
-off every view that listed it, so such a view is built whole and the registry read from 0 at its next
-query. It MUST NOT touch `urn:kton:observed:*`, loaded graphs (§12.6), the views, or a graph another
+off every view that listed it, so such a view is built whole (or seeded from its root's current view when
+that view never listed the registry, ADR-025 D3) and the registry read from 0 at its next query. It MUST NOT touch `urn:kton:observed:*`, loaded graphs (§12.6), the views, or a graph another
 registry still holds. A build sweeps after it finishes, at most once an hour per index directory and never
 on a warm query, and never while another build runs. The same sweep drops a view (the graphs of one set of
 registries, trusted keys and templates, with its mark and kept file) that no repository read within `evictAfter`,
@@ -2027,6 +2027,26 @@ sweep. Answers are the same: a dropped view is built again by the next query tha
 > `TestSuperseded_AViewItsRootMovedOffIsDroppedRightAway`, `TestSuperseded_AViewAnotherRootStillReadsStays`,
 > `TestSuperseded_AViewAQueryStillReadsStaysUntilTheSweep`, `TestSuperseded_AViewOfARootWithoutACurrentNoteNeedsALaterRead`,
 > `TestSuperseded_ConcurrentReadersOfTheOldSlotAnswerTheSame` (`-tags docker`).
+
+A view is brought up to date by what arrived since it was built (ADR-022), and a view whose inputs only grew
+is too (ADR-025 D3): when a registry joins a repository's federation or a key joins its trust, the new view is
+its predecessor's (the view the same repository root reads through now) plus a delta, not a full build. The
+predecessor's graphs are copied into the new view inside the store, then patched in one update: a registry
+that joined is read as a delta from 0, a key that joined brings every attestation by it that one of the view's
+registries holds with its record, a claim waiting on what arrived is admitted, and the claims a new signature
+touches and the claims replacing them are projected again. The new view MUST equal, as sets of triples, a full
+build of its inputs. A view is built whole when there is no predecessor, when the templates' fingerprint or the
+view version differ, when a key or a registry was removed (a swap, adding one and removing another in one
+change, included), when a source was renamed or moved in the order, and when a registry lost records. The
+predecessor stays while it is copied and goes, when superseded, only after the query on the new view has
+noted that view as current. The copied mark and the patch's mark are written only under the store epoch the
+build read, and a view seeded from a predecessor that changed between its kept file and the copy is built whole. A changed name or tier that arrives with new records is written in the same
+update as the records, so that query's answer names the signers by the new names.
+
+> **Checked by:** `TestOxigraph_APatchedViewIsAFullBuild`, `TestOxigraph_APatchedViewNeedsEachNeighbourAndEachArrival`,
+> `TestOxigraph_AJoinOfOneRegistryIsAPatch`, `TestOxigraph_ARenameAndANewClaimInOneQueryGiveTheNewName`,
+> `TestOxigraph_ARebuildBetweenTheSeedAndThePatchBuildsAgain`, `TestOxigraph_APredecessorPatchedDuringTheSeedIsBuiltWhole`,
+> `TestOxigraph_ARegistryThatLostRecordsIsBuiltWholeNotPatched` (`-tags docker`), `TestJoin_OnlyAGrowthIsAPatch`.
 
 A build of a view SHOULD say so while it runs: `index status --json` lists this repository's builds
 (`building`: slot, since, phase), and a build whose process ended is not listed, so a frontend waiting on

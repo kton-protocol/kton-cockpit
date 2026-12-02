@@ -29,9 +29,10 @@ import (
 // run on the delta and its neighbours, and a property test holds the patched view equal, as sets of
 // triples, to a full build of the same registries.
 //
-// A view is patched only when it was built from exactly the inputs it is read at now: the same view
-// configuration (its fingerprint), the same trusted keys (the slot), and registries that only grew (the
-// generation of each is what it was). Anything else, and any error on the way, is a full build.
+// A view is patched only when the inputs it is read at now grew from those it was built from: the same view
+// configuration (its fingerprint), registries that only grew (the generation of each is what it was), and,
+// since ADR-025 D3, registries and trusted keys that joined (join.go: a new slot is seeded from the root's
+// current view first). Anything else, and any error on the way, is a full build.
 
 // Counters of how views were made, for a test that a step took the path it should.
 var (
@@ -47,6 +48,7 @@ type builtInfo struct {
 	fingerprint          string
 	labels               string // labelsDigest of the names and tiers the label graph is written from (ADR-025 D1)
 	epoch                string // the store's epoch the build read the registries under (epoch.go); "" for none
+	trusts, inputs       string // trustsLine and inputsLine: what a successor's patch grows from (ADR-025 D3)
 }
 
 // counters reads, for each registry, how many records it has brought (the arrival counter) and how many
@@ -76,6 +78,7 @@ func (d *Daemon) counters(ctx context.Context, regs []string) (arrivals, gens ma
 // viewMark is what slot's mark graph says of its view.
 type viewMark struct {
 	key, defHash, fingerprint, labels string
+	trusts, inputs                    string // "" for inputs: a view marked before ADR-025 D3
 	builtAt, builtGen                 map[string]int
 }
 
@@ -96,6 +99,10 @@ func (d *Daemon) readMark(ctx context.Context, slot string) (viewMark, error) {
 			m.fingerprint = o
 		case s == viewIRI(slot) && p == kNS+"labels":
 			m.labels = o
+		case s == viewIRI(slot) && p == kNS+"trusts":
+			m.trusts = o
+		case s == viewIRI(slot) && p == kNS+"inputs":
+			m.inputs = o
 		case p == kNS+"builtAt":
 			m.builtAt[s], _ = strconv.Atoi(o)
 		case p == kNS+"builtGen":
@@ -109,6 +116,7 @@ func (d *Daemon) readMark(ctx context.Context, slot string) (viewMark, error) {
 func (b builtInfo) markTriples(slot string) string {
 	var s strings.Builder
 	fmt.Fprintf(&s, "<%s> <%sfingerprint> %s .\n<%s> <%slabels> %s .\n", viewIRI(slot), kNS, strconv.Quote(b.fingerprint), viewIRI(slot), kNS, strconv.Quote(b.labels))
+	fmt.Fprintf(&s, "<%s> <%strusts> %s .\n<%s> <%sinputs> %s .\n", viewIRI(slot), kNS, nqLit(b.trusts), viewIRI(slot), kNS, nqLit(b.inputs))
 	for _, r := range b.regs {
 		fmt.Fprintf(&s, "<%s> <%sbuiltAt> \"%d\"^^<%s> .\n<%s> <%sbuiltGen> \"%d\"^^<%s> .\n",
 			r, kNS, b.arrivals[r], xsdInteger, r, kNS, b.generation[r], xsdInteger)
@@ -385,6 +393,7 @@ func (d *Daemon) readKept(slot string) (keptFile, bool) {
 // patchIn is what prepare knows once the registries are read.
 type patchIn struct {
 	slot, key string
+	root      string   // the repository root that reads it: its current view is the predecessor (ADR-025 D3)
 	regs      []string // every registry of the slot
 	inputs    []binaries.Input
 	keys      []ed25519.PublicKey
@@ -434,15 +443,20 @@ func (d *Daemon) patchView(ctx context.Context, in patchIn) (ds *prepared, ok bo
 		}
 		return nil, false, nil
 	}
-	if mark.key == "" || mark.fingerprint == "" || mark.fingerprint != in.built.fingerprint {
-		return nil, false, nil
-	}
-	for _, r := range in.regs {
-		at, hasAt := mark.builtAt[r]
-		gen, hasGen := mark.builtGen[r]
-		if !hasAt || !hasGen || gen != in.built.generation[r] || at > in.built.arrivals[r] {
-			return nil, false, nil
+	seeded := false
+	if mark.key == "" {
+		// A slot with no view: when the root's current view can grow into it, it is seeded from that view
+		// and patched (ADR-025 D3); otherwise it is built whole.
+		if seeded, err = d.seedFromPredecessor(ctx, in); err != nil || !seeded {
+			return nil, false, err
 		}
+		if mark, err = d.readMark(ctx, slot); err != nil {
+			return nil, false, err
+		}
+	}
+	newKeys, ok := joinDelta(mark, in)
+	if !ok {
+		return nil, false, nil
 	}
 	kept, haveKept := d.readKept(slot)
 	if !haveKept || kept.Key != mark.key || mark.defHash == "" {
@@ -473,6 +487,28 @@ func (d *Daemon) patchView(ctx context.Context, in patchIn) (ds *prepared, ok bo
 		}
 		for _, row := range rows {
 			settled[strings.TrimPrefix(row["c"].Value, oNS)] = true
+		}
+	}
+	// A key the view did not trust brings every attestation by it that one of the view's registries holds
+	// with its record, however long ago that arrived (ADR-025 D3.1).
+	keyNew := map[string]bool{}
+	if len(newKeys) > 0 {
+		rv := make([]string, len(in.regs))
+		for i, r := range in.regs {
+			rv[i] = "<" + r + ">"
+		}
+		kv := make([]string, len(newKeys))
+		for i, k := range newKeys {
+			kv[i] = nqLit(k)
+		}
+		rows, err := d.selectTerms(ctx, fmt.Sprintf(`SELECT DISTINCT ?g ?rec ?kid WHERE { GRAPH <%s> { VALUES ?reg { %s } VALUES ?kid { %s }
+  ?reg <%sattests> ?g . ?g <%skeyid> ?kid ; <%sof> ?rec . ?reg <%sholds> ?rec } }`, indexGraph, strings.Join(rv, " "), strings.Join(kv, " "), kNS, kNS, kNS, kNS))
+		if err != nil {
+			return nil, false, err
+		}
+		for _, row := range rows {
+			delta[row["g"].Value] = deltaRow{"", row["rec"].Value, row["kid"].Value}
+			keyNew[row["g"].Value] = true
 		}
 	}
 	// New to the view: a graph a registry brought that no registry of the view had brought when it was
@@ -520,7 +556,7 @@ func (d *Daemon) patchView(ctx context.Context, in patchIn) (ds *prepared, ok bo
 			}
 			continue
 		}
-		if !trusted[row.kid] || !isNew[g] {
+		if !trusted[row.kid] || !(isNew[g] || keyNew[g]) {
 			continue
 		}
 		if strings.HasPrefix(row.rec, npNS) {
@@ -907,9 +943,34 @@ func (d *Daemon) patchView(ctx context.Context, in patchIn) (ds *prepared, ok bo
 		}
 	}
 	// A key that signs its first claim node of the view gets its name and tier in the label graph (ADR-025
-	// D1), as the configuration gives them now; a label graph written from other names is rewritten below.
+	// D1), as the configuration gives them now. A label graph written from other names or tiers (a rename, a
+	// key that joined) is rewritten whole in the patch's own update, so the answer to the query that brought
+	// the new records already carries the new names (kton-review N1 on #332). Under the patch gate a claim
+	// node never loses a signer (no key leaves, no registry loses records), so the keys that sign a node
+	// afterwards are those that signed one before and those the patch writes.
 	labelsG := labelsIRI(slot)
-	if labels := signerLabels(view, in.vc.Signers); len(labels) > 0 {
+	relabelAll := mark.labels != in.built.labels
+	var allLabels []Quad
+	if relabelAll {
+		rows, err := d.selectTerms(ctx, fmt.Sprintf(`SELECT DISTINCT ?a WHERE { GRAPH <%s> { ?c a <%sClaim> ; <%ssigner> ?a } }`, claimsIRI(slot), nkNS, nkNS))
+		if err != nil {
+			return nil, false, err
+		}
+		kids := map[string]bool{}
+		for _, r := range rows {
+			if kid, ok := strings.CutPrefix(r["a"].Value, agentNS); ok {
+				kids[kid] = true
+			}
+		}
+		for _, q := range view {
+			if q.P.Value == nkNS+"signer" && q.G != "" {
+				if kid, ok := strings.CutPrefix(q.O.Value, agentNS); ok {
+					kids[kid] = true
+				}
+			}
+		}
+		allLabels = labelsFor(setList(kids), in.vc.Signers)
+	} else if labels := signerLabels(view, in.vc.Signers); len(labels) > 0 {
 		have, err := d.presentIn(ctx, labelsG, labels)
 		if err != nil {
 			return nil, false, err
@@ -1140,15 +1201,33 @@ func (d *Daemon) patchView(ctx context.Context, in patchIn) (ds *prepared, ok bo
 	if len(unionIns) > 0 {
 		u.WriteString("INSERT DATA { GRAPH " + c + " {\n" + sortedLines(unionIns) + "} } ;\n")
 	}
+	if relabelAll {
+		u.WriteString("DROP SILENT GRAPH <" + labelsG + "> ;\n")
+		if len(allLabels) > 0 {
+			u.WriteString("INSERT DATA { GRAPH <" + labelsG + "> {\n" + string(NTriples(allLabels)) + "} } ;\n")
+		}
+		u.WriteString("DELETE WHERE { GRAPH " + m + " { " + v + " <" + kNS + "labels> ?x } } ;\n")
+		u.WriteString("DELETE WHERE { GRAPH " + m + " { <" + labelsG + "> <" + kNS + "hash> ?x } } ;\n")
+	}
+	// A view seeded from its predecessor names the predecessor's keys and inputs until here (ADR-025 D3).
+	reinputs := mark.trusts != in.built.trusts || mark.inputs != in.built.inputs
+	if reinputs {
+		u.WriteString("DELETE WHERE { GRAPH " + m + " { " + v + " <" + kNS + "trusts> ?x } } ;\n")
+		u.WriteString("DELETE WHERE { GRAPH " + m + " { " + v + " <" + kNS + "inputs> ?x } } ;\n")
+	}
 	u.WriteString("DELETE WHERE { GRAPH " + m + " { " + v + " <" + kNS + "key> ?x } } ;\n")
 	u.WriteString("DELETE WHERE { GRAPH " + m + " { " + v + " <" + kNS + "defHash> ?x } } ;\n")
 	// Only the registries that brought something get a new builtAt: the others' stands (their generation is
 	// what the gate above required, so builtGen stands too), and a patch over a few moved registries of a
 	// large union does not rewrite a line per registry.
-	var moved []string
+	// A registry that joined gets both, as from 0 (ADR-025 D3).
+	var moved, joined []string
 	for _, r := range in.regs {
-		if mark.builtAt[r] != in.built.arrivals[r] {
+		if at, has := mark.builtAt[r]; !has || at != in.built.arrivals[r] {
 			moved = append(moved, r)
+		}
+		if _, has := mark.builtGen[r]; !has {
+			joined = append(joined, r)
 		}
 	}
 	for _, r := range moved {
@@ -1164,6 +1243,16 @@ func (d *Daemon) patchView(ctx context.Context, in patchIn) (ds *prepared, ok bo
 	for _, r := range moved {
 		fmt.Fprintf(&marked, "<%s> <%sbuiltAt> \"%d\"^^<%s> .\n", r, kNS, in.built.arrivals[r], xsdInteger)
 	}
+	for _, r := range joined {
+		fmt.Fprintf(&marked, "<%s> <%sbuiltGen> \"%d\"^^<%s> .\n", r, kNS, in.built.generation[r], xsdInteger)
+	}
+	if relabelAll {
+		marked.WriteString(v + " <" + kNS + "labels> " + strconv.Quote(in.built.labels) + " .\n")
+		marked.WriteString("<" + labelsG + "> <" + kNS + "hash> " + strconv.Quote(core.HashBytes(NTriples(allLabels))) + " .\n")
+	}
+	if reinputs {
+		marked.WriteString(v + " <" + kNS + "trusts> " + nqLit(in.built.trusts) + " .\n" + v + " <" + kNS + "inputs> " + nqLit(in.built.inputs) + " .\n")
+	}
 	for _, g := range slices.Sorted(maps.Keys(newHash)) {
 		marked.WriteString("<" + g + "> <" + kNS + "hash> " + strconv.Quote(newHash[g]) + " .\n")
 	}
@@ -1171,10 +1260,8 @@ func (d *Daemon) patchView(ctx context.Context, in patchIn) (ds *prepared, ok bo
 	if err := d.update(ctx, []byte(u.String())); err != nil {
 		return nil, false, err
 	}
-	if mark.labels != in.built.labels {
-		if err := d.relabel(ctx, slot, in.vc); err != nil {
-			return nil, false, err
-		}
+	if relabelAll {
+		relabels.Add(1)
 	}
 
 	// The dataset as kept: the nanopublication graphs and scope graphs it names, and what describes them.
@@ -1217,7 +1304,7 @@ func (d *Daemon) patchView(ctx context.Context, in patchIn) (ds *prepared, ok bo
 		list = append(list, graphs[k])
 	}
 	ds = &prepared{def: []string{viewIRI(slot)}, claims: claimsDefault(slot),
-		named: slices.Sorted(maps.Keys(named)), scopes: slices.Sorted(maps.Keys(scopes)), graphs: list, slot: slot, registries: len(in.regs)}
+		named: slices.Sorted(maps.Keys(named)), scopes: slices.Sorted(maps.Keys(scopes)), graphs: list, slot: slot, registries: len(in.regs), kept: seeded}
 	return ds, true, nil
 }
 
