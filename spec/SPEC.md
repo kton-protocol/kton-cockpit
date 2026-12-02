@@ -1877,9 +1877,9 @@ A start of the daemon on a store whose write-ahead log exceeds 256 MiB first flu
 
 The daemon takes requests from the cockpits of its index directory only *when its image enforces the token*. The directory holds a token file
 (`token`, beside `daemon.json`): 32 random bytes as hex, mode 0600, created at the first start and reused
-after. The daemon is started with it mounted read-only and named in `QMS_SPARQL_TOKEN_FILE`, and every request
+after. The daemon is started with it mounted read-only at `/run/kton-index/token` and named in `KTON_INDEX_TOKEN_FILE`, and every request
 the client makes (query, update, store, ping) carries `Authorization: Bearer <token>`; an image that enforces
-it (qms-sparql) answers 401 to any other local account, and one that does not (upstream Oxigraph) ignores it.
+it (a guard in front of the engine) answers 401 to any other local account, and one that does not (upstream Oxigraph) ignores it.
 A token file that is a symbolic link, wider than 0600 or empty is not used: a start replaces it (the old
 daemon is removed first), and a daemon started with a token whose file is unusable is started again on its
 store. A daemon an older cockpit started (its `daemon.json` has no `token`) is used as it is, with no header,

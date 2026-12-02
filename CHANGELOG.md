@@ -39,7 +39,7 @@
 
 - **Security: the index daemon takes requests only with the index directory's token when the image enforces it.**
   The index directory holds a `token` file (0600, 32 random bytes), mounted into the daemon
-  (`QMS_SPARQL_TOKEN_FILE`) and sent as `Authorization: Bearer` on every request; a daemon started by an older
+  (`/run/kton-index/token`, named in `KTON_INDEX_TOKEN_FILE`) and sent as `Authorization: Bearer` on every request; a daemon started by an older
   cockpit is used as it is until `cockpit index stop`. The start asks the daemon one query without the token and
   records whether it was refused (`guarded` in `daemon.json`, `daemon.guarded` in `index status --json`, an added
   field); `doctor` says `index unguarded (its image ignores the token)` when it was not. SPEC §12.4.
