@@ -276,9 +276,14 @@ func TestShared_AReaderNeverListsAGraphWithAnUntrustedSigner(t *testing.T) {
 	s.deliver(s1, a1, a1co)
 	both, first := s.keys(0, 1), s.keys(0)
 	r1, r2, r3 := s.reader("r1"), s.reader("r2"), s.reader("r3")
+	c0 := s.counts()
 	v1 := s.prepare(r1, both)
 	v2 := s.prepare(r2, first)
 	v3 := s.prepare(r3, withKey(t, both))
+	// The identity keeps them apart, not the signer check after it (D2.4 checks twice; this is the first).
+	if c := s.counts(); c[4] != c0[4] {
+		t.Fatalf("a reader had to refuse %d graphs: their identities did not keep the readers apart", c[4]-c0[4])
+	}
 	g1, g2, g3 := s.listing(v1, s1).Graph, s.listing(v2, s1).Graph, s.listing(v3, s1).Graph
 	if g1 == "" || g2 == "" || g1 == g2 {
 		t.Fatalf("the readers trusting the co-signer and the one that does not list %q and %q, want two graphs", g1, g2)
