@@ -15,7 +15,7 @@ package oxigraph
 //
 // What goes: the registry's attribution graphs no other registry attests, the record graphs no other
 // registry holds, its own triples in urn:kton:index (holds, attests, position, stat, cursor, keys, held,
-// arrivals, generation, resolves, defers, dir, readFor notes), the arrival numbers it gave, and the
+// arrivals, generation, resolves, defers, dir, readFor notes, its attestation digests), the arrival numbers it gave, and the
 // links (urn:kton:links) of claims no other registry resolves or defers. What never goes: urn:kton:observed:*,
 // the graphs `cockpit load` keeps (loaded.go), the views and their graphs, and anything another registry
 // still holds. A view that lists an evicted registry loses its key mark and its kept file, so the next
@@ -424,9 +424,10 @@ DELETE { GRAPH <%[4]s> { ?c <%[5]ssettled:%[6]s> ?n } } WHERE { VALUES ?c {%[2]s
 	// registry also holds. Its position and cursor go last: an eviction that stopped before this still
 	// lists the registry, and the next sweep finishes it.
 	fin := fmt.Sprintf(`DELETE { GRAPH <%[1]s> { ?n ?p ?o } } WHERE { GRAPH <%[1]s> { <%[2]s> <%[3]sreadFor> ?n . ?n ?p ?o } } ;
+DELETE { GRAPH <%[1]s> { ?n ?p ?o } } WHERE { GRAPH <%[1]s> { ?n <%[5]s> <%[2]s> ; ?p ?o } } ;
 DELETE WHERE { GRAPH <%[1]s> { ?g <%[3]sarrived:%[4]s> ?n } } ;
 DELETE WHERE { GRAPH <%[1]s> { ?c <%[3]ssettled:%[4]s> ?n } } ;
-DELETE WHERE { GRAPH <%[1]s> { <%[2]s> ?p ?o } }`, indexGraph, reg, kNS, regID)
+DELETE WHERE { GRAPH <%[1]s> { <%[2]s> ?p ?o } }`, indexGraph, reg, kNS, regID, aRegP)
 	if err := d.updateSweep(ctx, fin); err != nil {
 		return ev, false, err
 	}

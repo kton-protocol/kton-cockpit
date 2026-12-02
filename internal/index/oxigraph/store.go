@@ -555,6 +555,18 @@ func (d *Daemon) apply(ctx context.Context, layer, dir string, trusted []ed25519
 	if err != nil {
 		return false, err
 	}
+	// The registry's attestation digests per scope and key (ADR-025 D2.1), before arrive takes the fresh graphs
+	// out of freshAttest: a full read writes every row again, a read from the cursor adds what it brought first.
+	var attDel, attIns string
+	if layer == "nekton" {
+		var only map[string]bool
+		if since > 0 {
+			only = maps.Clone(freshAttest)
+		}
+		if attDel, attIns, err = d.attestUpdate(ctx, reg, since == 0, attestDigests(ps, chain, only)); err != nil {
+			return false, err
+		}
+	}
 	arrivals := s.arrivals
 	arrive := func(g string, isNew map[string]bool) {
 		if isNew[g] {
@@ -630,6 +642,7 @@ func (d *Daemon) apply(ctx context.Context, layer, dir string, trusted []ed25519
 	fmt.Fprintf(&mark, "<%s> <%scursor> %s .\n<%s> <%sposition> %s .\n", reg, kNS, nqLit(strconv.Itoa(cursor)), reg, kNS, nqLit(now))
 	fmt.Fprintf(&mark, "<%s> <%sarrivals> \"%d\"^^<%s> .\n", reg, kNS, arrivals, xsdInteger)
 	fmt.Fprintf(&mark, "<%s> <%sheld> %s .\n", reg, kNS, nqLit(held))
+	mark.WriteString(attIns)
 	if stat != "" {
 		fmt.Fprintf(&mark, "<%s> <%sstat> %s .\n", reg, kNS, nqLit(stat))
 	}
@@ -637,6 +650,7 @@ func (d *Daemon) apply(ctx context.Context, layer, dir string, trusted []ed25519
 	// full read says it for every claim, so what it said before goes; a read from the cursor says it
 	// for the claims it returned and for those that were waiting, each moving from one list to the other.
 	var kernel strings.Builder
+	kernel.WriteString(attDel)
 	if since == 0 {
 		fmt.Fprintf(&kernel, "DELETE WHERE { GRAPH <%s> { <%s> <%sresolves> ?c } } ;\nDELETE WHERE { GRAPH <%s> { <%s> <%sdefers> ?c } } ;\n", indexGraph, reg, kNS, indexGraph, reg, kNS)
 	}
