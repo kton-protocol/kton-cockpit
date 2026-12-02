@@ -78,6 +78,36 @@ jobs:
           grep -E "^(ok|FAIL)" /tmp/test.log
           echo "no skips"
 
+      # recorder/ is a Go module of its own (refactor step 6): the root's ./... no longer reaches it, so
+      # the same four checks run in it. It replaces the cockpit with ../, so this tests it against this
+      # checkout's cockpit.
+      - name: recorder, gofmt
+        working-directory: cockpit/recorder
+        run: |
+          unformatted=$(gofmt -l $(go list -f '{{.Dir}}' ./...))
+          [ -z "$unformatted" ] || { echo "not gofmt'd:"; echo "$unformatted"; exit 1; }
+
+      - name: recorder, go vet
+        working-directory: cockpit/recorder
+        run: go vet ./...
+
+      - name: recorder, builds for Windows and macOS
+        working-directory: cockpit/recorder
+        run: GOOS=windows go vet ./... && GOOS=darwin go build ./...
+
+      - name: recorder, go test, and no skips in it
+        working-directory: cockpit/recorder
+        run: |
+          if ! go test -count=1 -v ./... > /tmp/recorder-test.log 2>&1; then
+            awk '/^=== RUN/{buf=""} {buf=buf $0 "\n"} /^ *--- FAIL/{printf "%s", buf; buf=""} /^(FAIL|panic:)/{print}' /tmp/recorder-test.log | head -300
+            tail -30 /tmp/recorder-test.log; exit 1
+          fi
+          if grep -q "^--- SKIP" /tmp/recorder-test.log; then
+            echo "the recorder's suite skipped something:"; grep -A2 "^--- SKIP" /tmp/recorder-test.log; exit 1
+          fi
+          grep -E "^(ok|FAIL)" /tmp/recorder-test.log
+          echo "no skips"
+
   examples:
     name: the examples
     # Its own job, beside the suite rather than after it: the two share nothing, and the examples
