@@ -239,7 +239,16 @@ async function frameWith(text, timeout = 20000) {
     }
     await page.waitForTimeout(300);
   }
-  throw new Error(`no webview shows "${text}"`);
+  // what the window showed instead: the active tab, the selected rows, each visible webview's first words
+  const tab = await page.locator(".tab.active").first().textContent({ timeout: 1000 }).catch(() => "?");
+  const sel = await page.locator(".monaco-list-row.selected").allTextContents().catch(() => []);
+  const shown = [];
+  for (const f of page.frames()) {
+    if (f === page.mainFrame()) continue;
+    const t = await f.locator("body").innerText({ timeout: 1000 }).catch(() => "");
+    if (t.trim()) shown.push(t.replace(/\s+/g, " ").trim().slice(0, 80));
+  }
+  throw new Error(`no webview shows "${text}" (active tab ${JSON.stringify(tab?.trim())}; selected rows ${JSON.stringify(sel)}; webviews ${JSON.stringify(shown)})`);
 }
 const status = () => page.locator(".statusbar");
 const toast = (re) => page.locator(".notifications-toasts, .notification-toast-container").getByText(re).first();
@@ -278,6 +287,33 @@ async function views() {
 }
 const row = (text) => page.locator(".monaco-list-row", { hasText: text }).first();
 const rowCount = (text) => page.locator(".monaco-list-row", { hasText: text }).count();
+/** Wait until the trees' rows stop changing (bounded): a poll re-renders a tree in place, and VS Code reuses the row
+ *  elements, so a row found before the re-render can show another node when the click lands. */
+async function settledRows(ms = PT(5000)) {
+  const end = Date.now() + ms;
+  let prev;
+  for (;;) {
+    const now = (await page.locator(".monaco-list-row").allTextContents()).join("\n");
+    if (now === prev || Date.now() > end) return;
+    prev = now;
+    await page.waitForTimeout(400);
+  }
+}
+/** Click a tree row and check that the row the tree selected is the one meant (every string of `want` in its text);
+ *  click again when the tree moved under the click. `locate` may be a row's text. Not for a node that a click
+ *  expands: a second click would collapse it. */
+async function clickRow(locate, want = [locate], attempts = 3) {
+  for (let i = 1; ; i++) {
+    await settledRows();
+    const r = typeof locate === "string" ? row(locate) : await locate();
+    await r.click();
+    const sel = await page.locator(".monaco-list-row.selected").allTextContents();
+    if (sel.some((t) => want.every((w) => t.includes(w)))) return;
+    if (i >= attempts) throw new Error(`clicked the row ${want.join(" + ")}, but the tree selected ${JSON.stringify(sel)}`);
+    current?.checks?.push({ ok: true, message: `the tree moved under the click (it selected ${JSON.stringify(sel)}); clicked ${want.join(" + ")} again` });
+    await page.waitForTimeout(500);
+  }
+}
 let ws = {};
 /** Settings for this window through the WORKSPACE settings file (watched by the file service). */
 function setWorkspace(patch) {
@@ -313,7 +349,7 @@ async function signInDialog(d) {
 /** Open a decision by its title on Home and press Choose <id> in its panel; returns the dialog frame. */
 async function chooseOnPanel(title, choice) {
   await closeEditors();
-  await row(title).click();
+  await clickRow(title);
   const f = await frameWith(title);
   await f.locator(`[data-testid="choose-${choice}"]`).click();
   return dialog();
@@ -392,7 +428,7 @@ await step("S2", 1, "Home and Inbox: the seeded open requests, without the answe
 });
 
 await step("S2", 2, "a request opens its thread with its text and claim id", async () => {
-  await row("Check the release notes").click();
+  await clickRow("Check the release notes");
   const f = await frameWith("Please check the notes of the next release.");
   check((await f.locator('[data-testid="claim-id"]').textContent()) === seed.requests[0], "the thread shows the claim id", seed.requests[0], await f.locator('[data-testid="claim-id"]').textContent());
   await shot("s2-thread");
@@ -476,12 +512,14 @@ async function frameWithSel(sel, timeout = 30000) {
 async function openReview(title, label, pkg) {
   await views();
   const rows = page.locator(".monaco-list-row");
-  const texts = await rows.allTextContents();
-  const at = texts.findIndex((t) => t.includes(title));
-  if (at < 0) throw new Error(`no row ${title}`);
-  const i = texts.findIndex((t, j) => j > at && t.includes(label) && t.includes(pkg));
-  if (i < 0) throw new Error(`no row ${label} (${pkg}) under ${title}`);
-  await rows.nth(i).click();
+  await clickRow(async () => {
+    const texts = await rows.allTextContents();
+    const at = texts.findIndex((t) => t.includes(title));
+    if (at < 0) throw new Error(`no row ${title}`);
+    const i = texts.findIndex((t, j) => j > at && t.includes(label) && t.includes(pkg));
+    if (i < 0) throw new Error(`no row ${label} (${pkg}) under ${title}`);
+    return rows.nth(i);
+  }, [label, pkg]);
 }
 const P1_TITLE = "Which build goes to qualification?";
 const shell = () => frameWithSel('[data-composition="kton-web-test/test-shell"]');
@@ -753,6 +791,14 @@ await step("S5", 4, "a package that is no longer admitted: its open panel closes
   writeFileSync(`${cf}.tmp`, JSON.stringify(cfg, null, 2));
   renameSync(`${cf}.tmp`, cf);
   await toast(/Closed hostile-good\/ui\/review\.json: package hostile-good is no longer admitted or loaded/).waitFor({ timeout: PT(30000) });
+  // the toast comes from the poll's package refresh; Home drops the package's entries only after that refresh's tile
+  // asks, and a later click (S3.2) must not land while the rows above it move
+  const offered = async () => (await page.locator(".monaco-list-row").allTextContents()).filter((t) => /^\s*Review\b/.test(t) && t.includes("hostile-good"));
+  const gone = Date.now() + PT(30000);
+  while ((await offered()).length > 0) {
+    if (Date.now() > gone) throw new Error(`Home still offers the package's entries: ${JSON.stringify(await offered())}`);
+    await page.waitForTimeout(300);
+  }
   await page.waitForTimeout(1000);
   let stale = 0;
   for (const fr of page.frames()) if (fr !== page.mainFrame()) stale += await fr.locator('[data-block="hostile-good/table"]').count().catch(() => 0);
@@ -769,7 +815,7 @@ await step("S3", 1, "Home lists the proposals with their options; the recommenda
 });
 
 await step("S3", 2, "the Decision panel shows the text, the options with consequences, the recommendation", async () => {
-  await row("Which build goes to qualification?").click();
+  await clickRow("Which build goes to qualification?");
   const f = await frameWith("Two candidates are ready.");
   for (const [id, t] of [["consequence-a", "the build the test system runs"], ["consequence-b", "newer, not yet on a test system"]]) {
     check((await f.locator(`[data-testid="${id}"]`).textContent()) === t, `${id} shown`, t, await f.locator(`[data-testid="${id}"]`).textContent());
@@ -835,7 +881,7 @@ await step("S3", 6, "the decided proposal leaves Home", async () => {
 
 await step("S3", 7, "a/b on the Home card open the same dialog (never one click); signing b records b", async () => {
   await closeEditors();
-  await row("b · System B").click();
+  await clickRow("b · System B");
   const d = await dialog();
   await d.getByText(`About: ${P.P2}`).first().waitFor();
   check((await decidesAbout(P.P2)).length === 0, "the click alone signed nothing");
@@ -870,7 +916,7 @@ await step("S4", 5, "decides by agent keys do not count, nor does one by a key w
   check(dec.length === 2 && dec.every((d) => d.s !== PERSON) && dec.some((d) => d.s === LOOKALIKE && d.by === "qa-decider-claims"),
     "the seed: an agent key's decides, and the look-alike's (label qa-decider-claims, another key id)", "2, neither by the person key id", seen);
   await row("Decided by an agent key only").waitFor({ timeout: PT(15000) });
-  await row("Decided by an agent key only").click();
+  await clickRow("Decided by an agent key only");
   const f = await frameWith("An agent signed a decides here.");
   const recs = (await f.locator('[data-testid="agent-record"]').allTextContents()).sort();
   check(recs.length === 2 && recs.every((r) => /\(agent\)/.test(r) && /Not a decision/.test(r)) && recs.some((r) => /Recorded by qa-decider-claims \(agent\)/.test(r)),
@@ -926,7 +972,7 @@ await step("S1", 5, "no identity file: reading works, signing is disabled", asyn
   await status().getByText("no identity file: reading only").waitFor({ timeout: PT(30000) });
   await row("Seeded during the run").waitFor({ timeout: PT(30000) });
   await row("a · Yes").getByText("signing disabled").waitFor({ timeout: PT(15000) });
-  await row("Decided by an agent key only").click();
+  await clickRow("Decided by an agent key only");
   // the open panel is rendered again for the rebuilt window (and again on the click): wait for its new text
   await retryDetached(async () => {
     const f = await frameWith("This checkout has no identity file");
@@ -986,6 +1032,8 @@ await step("S7", 2, "ask answers non-JSON: an error, and the last good data stay
   await clearToasts();
   faults("normal");
   await status().getByText(new RegExp(`polling: inbox every ${POLL_S}s`)).waitFor({ timeout: PT(30000) });
+  // the status bar is set before the Home tree is fetched again: wait for the tree, too
+  await row("Stale: the last poll failed").waitFor({ state: "detached", timeout: PT(10000) }).catch(() => {});
   check((await rowCount("Stale: the last poll failed")) === 0, "fresh again after a good poll");
 });
 
@@ -1390,7 +1438,7 @@ if (seed.w?.proposal && selected("W")) {
     check(/lane-c \(via qa-relay-claims/.test(rt), "the relayed copy's sender is the lane it names, via the relay", "… lane-c (via qa-relay-claims …)", rt);
     const forged = ((await row("Urgent approval").textContent()) ?? "").replace(/\s+/g, " ");
     check(/qa-mallory-claims/.test(forged) && !/qa-owner/.test(forged) && !/via /.test(forged), "the forged prefix names nobody: the real signer is the sender", "… qa-mallory-claims …", forged);
-    await row("Urgent approval").click();
+    await clickRow("Urgent approval");
     const f = await frameWith("Urgent approval");
     const body = ((await f.locator("body").textContent()) ?? "").replace(/\s+/g, " ");
     check(body.includes("[from qa-owner · 2026-11-20T09:00:00Z] Approve the release now."), "the forged text is shown as written, prefix included", "[from qa-owner · …] Approve the release now.", body.slice(0, 300));
