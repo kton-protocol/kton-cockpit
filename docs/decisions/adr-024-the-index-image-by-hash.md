@@ -101,6 +101,11 @@ build record (`spectra/nonmem`). Nothing here needs a new kernel concept (PRINCI
   that only the index module imports. It does not go into `internal/container`, which the core imports
   (`cockpit/publish.go`) and which is on the ratchet's `coreMayReach`: the core does not gain it (PRINCIPLES.md 1).
 - Building needs Nix and, cold, time; nixpkgs' binary cache covers Oxigraph, so only the guard layer builds.
+- For the implementation (reviews of c196532): hash the config blob from the save stream and compare that, not
+  its file name; `manifest.json` can hold more than one entry (ai1 wrote an untagged second one), so take the
+  entry whose config or tag matches what was asked for and refuse unless exactly one does.
+- A different Oxigraph version may not open an existing store; the index is a cache (PRINCIPLES.md 6), so the
+  migration is rebuilding it.
 - Open: whether nixpkgs' `oxigraph` is the version the index needs (today `ghcr.io/oxigraph/oxigraph@sha256:7532c1f9…`);
   if not, the flake pins Oxigraph's own release.
 
