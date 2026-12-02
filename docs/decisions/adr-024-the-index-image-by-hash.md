@@ -1,0 +1,92 @@
+---
+title: "The guarded index image is a kton tool package built with Nix, and the cockpit pins it by its image id"
+type: "decision"
+project: "kton-cockpit"
+date: 2026-12-02
+status: "proposed"
+tags: [architecture, index, oxigraph, security, environment, nix]
+---
+
+# ADR-024: The guarded index image, by hash
+
+## Status
+
+Proposed 2026-12-02. Asked by MH (02.12.): "use first kton package to build an image, ideally build it with
+nix and have a spectrum, therefore tests … as nix have a hash ident build we can use and reference. and just
+reference by hash", and "I cannot make kton things to depend on scinteco things". Needs MH's accept.
+
+## Context
+
+The index daemon takes a bearer token (SPEC §12.4, #308). Upstream Oxigraph ignores it, so only an image with a
+guard in front of the engine makes the token mean anything. The only guarded image so far is
+`scinteco/qms-sparql`: private, and a scinteco product, which kton must not depend on. #318, which pinned it,
+is closed; #319 gives the token neutral names (`KTON_INDEX_TOKEN_FILE`, `/run/kton-index/token`).
+
+Every image the cockpit runs is pinned today as `oci://<registry>/<name>@sha256:<manifest digest>` (ADR-003).
+A manifest digest exists only once an image is pushed to a registry, and it depends on how the layers were
+compressed for that push. An image built with Nix and loaded locally has no manifest digest. It does have an
+**image id**: the digest of its config, which names its layers by their uncompressed digests. The image id is the
+same whether the image was pulled or built and loaded, and a reproducible build gives the same one again.
+
+The ktonpkg lane confirmed (02.12.) that the image id is the right identity: two identical Nix builds give the
+same one (`r@4.5.1`, builds A and B), `docker run` accepts it locally without a registry, while a manifest digest
+depends on how layers were compressed for a push, and a Nix store path is input-addressed (it names the
+derivation's inputs, not the bytes). They also pointed out that ktonpkg's own `r@4.5.1` already writes
+`oci://docker.io/kton/r@sha256:<image id>`: that looks like a pullable registry reference but is not one, since
+nothing is pushed and the hex is a config digest. It works only because the image is loaded from a tar and the
+signed build record binds the id.
+
+The kernel already has the shape for this (plankton SPEC §6.5): an environment is carried as
+`EnvData := [{ kind, ref, locators? }]`, `nix` is one of its kinds, and a spectrum (Clause 10) defines an
+environment class by reference runs. ktonpkg already builds `tool` packages with a spectrum and a Nix flake as
+build record (`spectra/nonmem`). Nothing here needs a new kernel concept (PRINCIPLES.md 5).
+
+## Decision
+
+1. **The guarded index image is a kton tool package** (`kton-package/1`, kind `tool`), owned by this lane
+   (`index-code`), with the format and its tooling from the ktonpkg lane:
+   - **build:** a Nix flake with its lock: `dockerTools` around nixpkgs' `oxigraph` and a small guard written
+     for kton (Apache-2.0) that answers 401 to any request without the token the file `KTON_INDEX_TOKEN_FILE`
+     names. cockpit-runtime offered its guard source (stdlib Go, four tests, reviewed) for reuse; taking it into
+     a kton repository under Apache-2.0 needs MH's ok, otherwise the guard is written anew. The image also holds
+     `sh` and a minimal HTTP client (busybox `wget`) for the member frame: test tooling inside the image under test.
+   - **spectrum** (members as ktonpkg's `tool` frame runs them: a command file in the package image, network
+     none, writing a transcript of status line, relevant headers and body): a query with the token answers 200
+     and the result; one without answers 401; an update without the token, then a query with it, answers 401 and
+     an unchanged result. Counter member (measured, not part of fulfilment): the unguarded `oxigraph` binary in
+     the same image serves without the token. A normaliser in the pinned busybox drops Date, Server and timing
+     headers and orders the result bindings, as the NONMEM normaliser does.
+   - the signed build record carries the image id, the tar's sha256 and the store path as outputs.
+   - CI builds it twice and fails if the two image ids differ, then runs the oxigraph suite against it with
+     `KTON_GUARDED_INDEX_IMAGE`.
+
+2. **The cockpit may pin an image by its image id**, as the kernel's `{kind, ref, locators}`:
+   `query.image` (and the other image settings, one rule) accepts, besides today's `oci://…@sha256:`, an explicit
+   form whose `ref` is the image id and whose `locators` say where to get it: a registry reference to pull, the
+   tar by its sha256, or a flake to build and `docker load`. ktonpkg accepts the same form beside `oci://`
+   (the ktonpkg lane proposes that change once this is decided), so no pin pretends to be a registry reference. Whatever was fetched, the cockpit runs it only if its image id equals the pin;
+   otherwise it refuses, naming both ids. The daemon's `daemon.json` records the image id it was started from.
+
+3. **Where to get it** is a locator, not identity: the flake for anyone with Nix; for machines without Nix
+   (Windows, Mac), the same image pushed to a public kton registry (`ghcr.io/kton-protocol/…`), checked against
+   the same image id. Pushing needs MH (outside the repo).
+
+## Consequences
+
+- kton names no scinteco image; qms-sparql can still be used by a deployment that pins it, and must read
+  `KTON_INDEX_TOKEN_FILE` to stay guarded.
+- A pin no longer depends on a registry: the hash identifies the image, the locators only fetch it.
+- The cockpit gains a fetch path (build or pull, then compare the image id), in `internal/container`, used by
+  the index module only; the core does not import it (PRINCIPLES.md 1).
+- Building needs Nix and, cold, time; nixpkgs' binary cache covers Oxigraph, so only the guard layer builds.
+- Open: whether nixpkgs' `oxigraph` is the version the index needs (today `ghcr.io/oxigraph/oxigraph@sha256:7532c1f9…`);
+  if not, the flake pins Oxigraph's own release.
+
+## Alternatives
+
+- **Keep only registry digests and push the Nix-built image to ghcr:** works without a cockpit change, but the pin
+  stays a registry's hash; a rebuild can't be checked against it unless the push is byte-reproducible.
+- **Pin the tool package id and resolve the image through it:** strongest link to the spectrum, but the index
+  module would then depend on the packages module to start its daemon.
+- **A guard inside the cockpit** (the cockpit proxies the engine): no image to build, but the daemon would again
+  answer anyone on the loopback port unless the engine itself is hidden, which upstream Oxigraph can't do.
