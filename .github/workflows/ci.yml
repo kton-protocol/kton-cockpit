@@ -130,11 +130,16 @@ jobs:
       # is a failure and not a skip, because you asked.
       - name: go test -tags docker
         working-directory: cockpit
-        # The guarded index image (qms-sparql 0.5.11-2, by digest): with it set, the token test checks
-        # that the daemon refuses a request without the token, not only that the client sends it.
+        run: go test -tags docker ./...
+
+      # The oxigraph package again, on the guarded index image (qms-sparql 0.5.11-2, by digest): the
+      # daemon must refuse a request without the token. The whole package, not one test: it runs some
+      # tests only on an unguarded image, and #308's relocate bug showed only in the whole suite.
+      - name: go test -tags docker, the index on the guarded image
+        working-directory: cockpit
         env:
           KTON_GUARDED_INDEX_IMAGE: oci://docker.io/scinteco/qms-sparql@sha256:e6020ffd2e3b8ed610a5fb20be4a8812fb580c0d54e9a59dc0ff258a23780fe6
-        run: go test -tags docker ./...
+        run: go test -tags docker ./internal/index/oxigraph/
 
   cli:
     name: the command line, end to end
