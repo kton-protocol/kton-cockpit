@@ -77,7 +77,9 @@ type Signer struct{ Name, Tier string }
 // ViewConfig is what a configuration adds to the kernel's projection: who its trusted keys are, and
 // its templates, whose aliases give a field its term and whose field types give a value its type.
 type ViewConfig struct {
-	Signers   map[string]Signer // by keyid
+	// Signers names and tiers the trusted keys, by keyid. They label the signers in the view's label
+	// graph, not in the projection, and are not in its fingerprint (ADR-025 D1).
+	Signers   map[string]Signer
 	Templates ntemplate.Set
 	// Aliases are a package template's own package aliases, by template name: they resolve that
 	// template's fields, and the repository's (the set's) only what they leave as it is (SPEC §9.11).
@@ -102,9 +104,11 @@ func (vc ViewConfig) resolve(tmpl, x string) string {
 
 // viewVersion changes whenever ClaimView builds something else from the same quads: a view kept
 // from an older build is then built again rather than answered from.
-const viewVersion = 12 // 4: view vocabulary 1; 5: nested fields through the aliases; 6: package aliases; 7: no aliases for an unknown template; 8: scope graphs (ADR-018); 9: nk:row, nk:source, graphs kept; 10: what a claim asserts about something else in no scope graph; 11: nk:declared on a declared step (kton v0.4.3); 12: a claim is a node only when its chain resolves in the view's registries (ADR-022), and the chain graph
+const viewVersion = 13 // 4: view vocabulary 1; 5: nested fields through the aliases; 6: package aliases; 7: no aliases for an unknown template; 8: scope graphs (ADR-018); 9: nk:row, nk:source, graphs kept; 10: what a claim asserts about something else in no scope graph; 11: nk:declared on a declared step (kton v0.4.3); 12: a claim is a node only when its chain resolves in the view's registries (ADR-022), and the chain graph; 13: signer names and tiers in a label graph of their own, out of the projection and the fingerprint (ADR-025 D1)
 
-// Fingerprint changes whenever the view a ViewConfig builds would.
+// Fingerprint changes whenever the view a ViewConfig builds would. The signers' names and tiers are not
+// in it: they are written into the view's label graph, not into the projection, and a rename or a changed
+// tier rewrites that graph alone (ADR-025 D1). Which keys are trusted is in the slot, not here.
 func (vc ViewConfig) Fingerprint() string {
 	type tmpl struct {
 		Pred   string
@@ -131,14 +135,13 @@ func (vc ViewConfig) Fingerprint() string {
 	// them. A package's own tables are marshalled whole (map keys are sorted: deterministic).
 	b, _ := json.Marshal(struct {
 		V  int
-		S  map[string]Signer
 		T  []tmpl
 		R  map[string]string
 		P  map[string]string
 		TA map[string][]string
 		F  string
 		A  map[string]vocab.Aliases
-	}{viewVersion, vc.Signers, ts, terms, vc.Templates.Prefixes(), vc.Templates.TemplateAliases(),
+	}{viewVersion, ts, terms, vc.Templates.Prefixes(), vc.Templates.TemplateAliases(),
 		fmt.Sprintf("%x", sha256.Sum256(vc.AliasFile)), vc.Aliases})
 	h := sha256.Sum256(b)
 	return hex.EncodeToString(h[:8])
@@ -163,9 +166,49 @@ type claimNode struct {
 // attribution graphs of trusted keys, as the kernel projects them), in the default graph. structure
 // is the publication info of every claim of the union, trusted or not: a chain's positions count
 // every claim in it, while only trusted claims are shown and only they replace one another.
+// The signers' names and tiers come with it, as a query's default graph holds them (signerLabels).
 func ClaimView(trusted, structure []Quad, vc ViewConfig) []Quad {
 	links := linksOf(structure)
-	return projectClaims(trusted, links, positionsOf(links, nil), nil, vc)
+	view := projectClaims(trusted, links, positionsOf(links, nil), nil, vc)
+	return append(view, signerLabels(view, vc.Signers)...)
+}
+
+// signerLabels are the name and tier the configuration gives each key that signs a claim node of view
+// (ADR-013 section 3, "Signers have names"): <agent/<keyid>> rdfs:label "<key file name>" ; nk:tier
+// "<tier>", ordered by key id. They are not part of the projection: the daemon keeps them in a label graph
+// of the view's own, listed as one more default graph of a claims query, and a container writes them into
+// its default graph beside the projection (ADR-025 D1). A key that signs no claim node has none.
+func signerLabels(view []Quad, signers map[string]Signer) []Quad {
+	agents := map[string]bool{}
+	for _, q := range view {
+		if q.P.Value == nkNS+"signer" && q.G != "" {
+			if kid, ok := strings.CutPrefix(q.O.Value, agentNS); ok {
+				agents[kid] = true
+			}
+		}
+	}
+	return labelsFor(slices.Sorted(maps.Keys(agents)), signers)
+}
+
+// labelsFor are the label triples of kids, in their order, for those signers names.
+func labelsFor(kids []string, signers map[string]Signer) []Quad {
+	var out []Quad
+	for _, kid := range kids {
+		if s, ok := signers[kid]; ok {
+			out = append(out, triple(agentNS+kid, rdfsLbl, lit(s.Name)), triple(agentNS+kid, nkNS+"tier", lit(s.Tier)))
+		}
+	}
+	return out
+}
+
+// labelsDigest names the names and tiers signers gives: a view's label graph was written from the
+// configuration its mark names by this digest, and is rewritten when it differs (ADR-025 D1).
+func labelsDigest(signers map[string]Signer) string {
+	parts := []string{"labels/1"}
+	for _, kid := range slices.Sorted(maps.Keys(signers)) {
+		parts = append(parts, kid, signers[kid].Name, signers[kid].Tier)
+	}
+	return digest(parts)
 }
 
 // chainLink is a claim's place in its chain as the record names it: the hex of its scope's seed and of
@@ -228,7 +271,7 @@ func positionsOf(links map[string]chainLink, resolved func(string) bool) map[str
 // projectClaims is the projection ClaimView and the daemon's build share, from the chain the caller
 // settled: links and positions say where each claim stands, and resolved (nil: all of them) says
 // which claims have a chain the registries resolved. A claim that is not resolved is no node, brings
-// no nested nodes, shared quads or signer label, and is no one's replacement (ADR-022: its record
+// no nested nodes or shared quads, and is no one's replacement (ADR-022: its record
 // graph stays in the store and in the nanopublication dataset, which are data like any imported graph).
 func projectClaims(trusted []Quad, links map[string]chainLink, positions map[string]int, resolved func(string) bool, vc ViewConfig) []Quad {
 	out, _ := projectClaimsSpans(trusted, links, positions, resolved, vc)
@@ -354,7 +397,6 @@ func projectClaimsSpans(trusted []Quad, links map[string]chainLink, positions ma
 
 	var out []Quad
 	var shared []int // indexes of quads about something other than the claim
-	agents := map[string]bool{}
 	hexes := slices.Sorted(maps.Keys(claims))
 	for _, h := range hexes {
 		c := claims[h]
@@ -462,10 +504,9 @@ func projectClaimsSpans(trusted []Quad, links map[string]chainLink, positions ma
 		sort.Strings(c.signers)
 		for _, kid := range c.signers {
 			out = append(out, triple(n, nkNS+"signer", iri(agentNS+kid)))
-			agents[kid] = true
 		}
 		// The graph this claim belongs to (ADR-018): its signed scope; a seed's, its own; none, the
-		// unscoped graph. Signer labels below belong to no scope and stay in the union only.
+		// unscoped graph. Signer names and tiers are not in the projection at all (signerLabels).
 		g := c.scope
 		if g == "" && c.genesis {
 			g = h
@@ -481,12 +522,6 @@ func projectClaimsSpans(trusted []Quad, links map[string]chainLink, positions ma
 		}
 		spans[h] = claimSpan{start, len(out), append([]int(nil), shared...)}
 		shared = shared[:0]
-	}
-	kids := slices.Sorted(maps.Keys(agents))
-	for _, kid := range kids {
-		if s, ok := vc.Signers[kid]; ok {
-			out = append(out, triple(agentNS+kid, rdfsLbl, lit(s.Name)), triple(agentNS+kid, nkNS+"tier", lit(s.Tier)))
-		}
 	}
 	return out, spans
 }

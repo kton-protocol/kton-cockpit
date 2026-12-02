@@ -84,9 +84,25 @@ func digest(parts []string) string {
 func viewIRI(slot string) string   { return kNS + "view:" + slot }
 func claimsIRI(slot string) string { return kNS + "view:" + slot + ":claims" }
 
-// restIRI is a view's claims that belong to no scope: signer labels and the claim graphs' metadata.
+// restIRI is a view's claims that belong to no scope: what claims assert about something else and the
+// claim graphs' metadata.
 func restIRI(slot string) string { return kNS + "view:" + slot + ":rest" }
-func markIRI(slot string) string { return kNS + "view-of:" + slot }
+
+// labelsIRI is a view's label graph: the name and tier its configuration gives each key that signs a claim
+// node of the view (ADR-025 D1). It is listed as one more default graph of a claims query and is not part
+// of the union of the claims, so a rename or a changed tier rewrites it alone.
+func labelsIRI(slot string) string { return kNS + "view:" + slot + ":labels" }
+
+// claimsDefault is the default graph of a claims query of slot's view: the records, the union of the
+// claims, and the signers' labels.
+func claimsDefault(slot string) []string {
+	return []string{viewIRI(slot), claimsIRI(slot), labelsIRI(slot)}
+}
+
+// inUnion tells whether graph g of slot's view is mirrored into the union of its claims: every graph but
+// the chain graph (the index's bookkeeping) and the label graph (listed beside the union).
+func inUnion(slot, g string) bool { return g != chainIRI(slot) && g != labelsIRI(slot) }
+func markIRI(slot string) string  { return kNS + "view-of:" + slot }
 
 func (d *Daemon) datasetDir() string { return filepath.Join(d.Dir, "datasets") }
 
@@ -98,31 +114,42 @@ type keptFile struct {
 	Registries int
 }
 
-func (d *Daemon) keptDataset(ctx context.Context, slot, key string) (*prepared, bool) {
+// keptDataset is slot's dataset as kept under key, when the view still holds it; labels is the digest of
+// the names and tiers its label graph was written from (labelsDigest), "" for none.
+func (d *Daemon) keptDataset(ctx context.Context, slot, key string) (ds *prepared, labels string, ok bool) {
 	if d.Dir == "" || key == "" {
-		return nil, false
+		return nil, "", false
 	}
 	b, err := os.ReadFile(filepath.Join(d.datasetDir(), slot+".json"))
 	if err != nil {
-		return nil, false
+		return nil, "", false
 	}
 	var k keptFile
-	if json.Unmarshal(b, &k) != nil || k.Key != key || !d.viewIs(ctx, slot, key) {
-		return nil, false
+	if json.Unmarshal(b, &k) != nil || k.Key != key {
+		return nil, "", false
 	}
-	return &prepared{def: []string{viewIRI(slot)}, claims: []string{viewIRI(slot), claimsIRI(slot)},
-		named: k.Named, scopes: k.Scopes, graphs: k.Graphs, slot: slot, registries: k.Registries, kept: true}, true
+	if labels, ok = d.viewLabels(ctx, slot, key); !ok {
+		return nil, "", false
+	}
+	return &prepared{def: []string{viewIRI(slot)}, claims: claimsDefault(slot),
+		named: k.Named, scopes: k.Scopes, graphs: k.Graphs, slot: slot, registries: k.Registries, kept: true}, labels, true
 }
 
-// viewIs tells whether slot's view holds the dataset key names; another process may have replaced it.
-func (d *Daemon) viewIs(ctx context.Context, slot, key string) bool {
-	q := "ASK { GRAPH <" + markIRI(slot) + "> { <" + viewIRI(slot) + "> <" + kNS + "key> " + strconv.Quote(key) + " } }"
+// viewLabels tells whether slot's view holds the dataset key names (another process may have replaced it)
+// and reads, in the same request, the digest of the names and tiers its label graph was written from ("" for
+// none).
+func (d *Daemon) viewLabels(ctx context.Context, slot, key string) (labels string, ok bool) {
+	q := "SELECT ?l WHERE { GRAPH <" + markIRI(slot) + "> { <" + viewIRI(slot) + "> <" + kNS + "key> " + strconv.Quote(key) +
+		" OPTIONAL { <" + viewIRI(slot) + "> <" + kNS + "labels> ?l } } }"
 	body, err := d.post(ctx, "/query", "application/sparql-results+json", url.Values{"query": {q}})
 	if err != nil {
-		return false
+		return "", false
 	}
 	r, err := ParseResults(body)
-	return err == nil && r.Boolean != nil && *r.Boolean
+	if err != nil || len(r.Rows) == 0 {
+		return "", false
+	}
+	return r.Rows[0]["l"], true
 }
 
 // makeView copies the graphs of def into slot's view, writes the query projection of its claims
@@ -131,7 +158,9 @@ func (d *Daemon) viewIs(ctx context.Context, slot, key string) bool {
 // takes turns per slot, and a builder that waited finds the view already made under its key. chain is
 // the view's chain graph (ADR-022): the index's own bookkeeping, kept like a scope graph but never part
 // of the union of the claims, whose nodes carry the same triples.
-func (d *Daemon) makeView(ctx context.Context, slot, key string, def []string, claims []Quad, scopes map[string][]Quad, chain []Quad, built builtInfo) (err error) {
+//
+// labels is the view's label graph (ADR-025 D1), written from the configuration built.labels names.
+func (d *Daemon) makeView(ctx context.Context, slot, key string, def []string, claims []Quad, scopes map[string][]Quad, chain, labels []Quad, built builtInfo) (err error) {
 	if d.Dir != "" {
 		if err := os.MkdirAll(d.datasetDir(), 0o755); err != nil {
 			return err
@@ -141,7 +170,11 @@ func (d *Daemon) makeView(ctx context.Context, slot, key string, def []string, c
 			return err
 		}
 		defer unlock()
-		if d.viewIs(ctx, slot, key) {
+		if have, ok := d.viewLabels(ctx, slot, key); ok {
+			// Another builder made it meanwhile, perhaps under other names (ADR-025 D1).
+			if have != built.labels {
+				return d.writeLabels(ctx, slot, built.labels, labels)
+			}
 			return nil
 		}
 		// What a build killed before its last update staged is swept first, only under the slot lock:
@@ -162,7 +195,7 @@ func (d *Daemon) makeView(ctx context.Context, slot, key string, def []string, c
 			rest = append(rest, q)
 		}
 	}
-	upload := map[string][]Quad{restIRI(slot): rest, chainIRI(slot): chain}
+	upload := map[string][]Quad{restIRI(slot): rest, chainIRI(slot): chain, labelsIRI(slot): labels}
 	for g, qs := range scopes {
 		upload[g] = qs
 	}
@@ -220,17 +253,17 @@ func (d *Daemon) makeView(ctx context.Context, slot, key string, def []string, c
 		for _, g := range old {
 			u.WriteString("DROP SILENT GRAPH <" + g + "> ;\n")
 		}
-		u.WriteString("DROP SILENT GRAPH <" + restIRI(slot) + "> ;\nDROP SILENT GRAPH <" + chainIRI(slot) + "> ;\nDROP SILENT GRAPH " + c + " ;\n")
+		u.WriteString("DROP SILENT GRAPH <" + restIRI(slot) + "> ;\nDROP SILENT GRAPH <" + chainIRI(slot) + "> ;\nDROP SILENT GRAPH <" + labelsIRI(slot) + "> ;\nDROP SILENT GRAPH " + c + " ;\n")
 	} else {
 		// What a changed or removed graph held leaves the union before the graph goes. The graphs hold
 		// disjoint triples: a scope graph only its own claims' triples (a claim is in one scope), and what
 		// claims assert about something else, which several may assert alike, is in the rest with the
-		// signer labels and the metadata (kton-review N1 on #226).
+		// metadata (kton-review N1 on #226). The label graph is not in the union at all (ADR-025 D1).
 		for _, g := range append(append([]string{}, removed...), changed...) {
 			if _, had := oldHashes[g]; !had {
 				continue
 			}
-			if g != chainIRI(slot) {
+			if inUnion(slot, g) {
 				u.WriteString("DELETE { GRAPH " + c + " { ?s ?p ?o } } WHERE { GRAPH <" + g + "> { ?s ?p ?o } } ;\n")
 			}
 			u.WriteString("DROP SILENT GRAPH <" + g + "> ;\n")
@@ -251,7 +284,7 @@ func (d *Daemon) makeView(ctx context.Context, slot, key string, def []string, c
 	// so a claim's triples are sent once.
 	for _, g := range changed {
 		u.WriteString("MOVE SILENT <" + staging(g) + "> TO <" + g + "> ;\n")
-		if g != chainIRI(slot) {
+		if inUnion(slot, g) {
 			u.WriteString("ADD <" + g + "> TO " + c + " ;\n")
 		}
 	}

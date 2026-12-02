@@ -486,3 +486,78 @@ func TestViewConfig_FingerprintCoversTheAliasTables(t *testing.T) {
 		}
 	}
 }
+
+// Names and tiers are what a configuration says of its keys, not part of the projection: two
+// configurations that trust the same keys under other names or tiers build the same view and share its
+// fingerprint, and the projection itself carries no label; the labels follow it (ADR-025 D1).
+func TestClaimView_NamesAndTiersAreNotInTheFingerprint(t *testing.T) {
+	set, err := ntemplate.New(map[string][]byte{
+		"decided": []byte(`{"name":"decided","target":"either","predicate":"https://example.org/q/decided","fields":{"outcome":{"type":"string"}}}`),
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := ViewConfig{Templates: set, Signers: map[string]Signer{"k1": {Name: "alice", Tier: "self"}}}
+	b := ViewConfig{Templates: set, Signers: map[string]Signer{"k1": {Name: "alice-renamed", Tier: "peers"}}}
+	none := ViewConfig{Templates: set}
+	if a.Fingerprint() != b.Fingerprint() || a.Fingerprint() != none.Fingerprint() {
+		t.Errorf("a rename or a changed tier changes the fingerprint: %s %s %s", a.Fingerprint(), b.Fingerprint(), none.Fingerprint())
+	}
+	if labelsDigest(a.Signers) == labelsDigest(b.Signers) {
+		t.Error("the label digest does not change with a name and a tier")
+	}
+	other, err := ntemplate.New(map[string][]byte{
+		"decided": []byte(`{"name":"decided","target":"either","predicate":"https://example.org/q/decided","fields":{"outcome":{"type":"integer"}}}`),
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if (ViewConfig{Templates: other, Signers: a.Signers}).Fingerprint() == a.Fingerprint() {
+		t.Error("the fingerprint no longer covers the templates")
+	}
+
+	all, pub := claimQuads("aa", oNS+"f00d", "https://example.org/q/decided", map[string]string{"outcome": "ok"}, "2026-03-04T10:00:00Z", "", "", "k1")
+	links := linksOf(pub)
+	projection := projectClaims(all, links, positionsOf(links, nil), nil, a)
+	if got := values(projection, agentNS+"k1", rdfsLbl); len(got) != 0 {
+		t.Errorf("the projection carries a signer's name: %v", got)
+	}
+	if got := values(projection, agentNS+"k1", nkNS+"tier"); len(got) != 0 {
+		t.Errorf("the projection carries a signer's tier: %v", got)
+	}
+	if string(NTriples(projection)) != string(NTriples(projectClaims(all, links, positionsOf(links, nil), nil, b))) {
+		t.Error("two configurations that differ only in names and tiers project differently")
+	}
+	for vc, want := range map[*ViewConfig][2]string{&a: {"alice", "self"}, &b: {"alice-renamed", "peers"}} {
+		view := ClaimView(all, pub, *vc)
+		if got := values(view, agentNS+"k1", rdfsLbl); len(got) != 1 || got[0] != want[0] {
+			t.Errorf("the signer's name: %v, want %s", got, want[0])
+		}
+		if got := values(view, agentNS+"k1", nkNS+"tier"); len(got) != 1 || got[0] != want[1] {
+			t.Errorf("the signer's tier: %v, want %s", got, want[1])
+		}
+	}
+}
+
+// A key gets a label only when it signs a claim node: a trusted key that signed nothing, or only a claim
+// whose chain does not resolve, has none (ADR-025 Q4 (a): answers stay byte-equal).
+func TestClaimView_LabelsOnlyForSignersOfAClaimNode(t *testing.T) {
+	all, pub := claimQuads("aa", oNS+"f00d", "https://example.org/q/decided", map[string]string{"outcome": "ok"}, "2026-03-04T10:00:00Z", "", "", "k1")
+	waiting, waitingPub := claimQuads("bb", oNS+"f00d", "https://example.org/q/decided", map[string]string{"outcome": "no"}, "2026-03-04T10:00:00Z", "cc", "cc", "k3")
+	vc := ViewConfig{Signers: map[string]Signer{"k1": {Name: "alice", Tier: "self"}, "k2": {Name: "bob", Tier: "peers"}, "k3": {Name: "carol", Tier: "peers"}}}
+	links := linksOf(append(pub, waitingPub...))
+	resolved := func(h string) bool { return h == "aa" }
+	view := projectClaims(append(all, waiting...), links, positionsOf(links, resolved), resolved, vc)
+	labels := signerLabels(view, vc.Signers)
+	if got := values(labels, agentNS+"k1", rdfsLbl); len(got) != 1 || got[0] != "alice" {
+		t.Errorf("the signer of a claim node: %v", got)
+	}
+	for _, kid := range []string{"k2", "k3"} {
+		if got := values(labels, agentNS+kid, rdfsLbl); len(got) != 0 {
+			t.Errorf("%s signs no claim node and has a label: %v", kid, got)
+		}
+	}
+	if len(labels) != 2 {
+		t.Errorf("want one name and one tier, got %d triples", len(labels))
+	}
+}

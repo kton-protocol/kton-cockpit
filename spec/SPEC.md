@@ -1500,7 +1500,7 @@ with every other store that names records by hash. Nanopub's Trusty URIs belong 
 | `nk:about` | what the claim is about, one or more (kton #254); a claim is a subject like any other |
 | `nk:template` | the template's name |
 | `nk:predicate` | the claim's predicate IRI |
-| `nk:signer` | `https://kton.dev/agent/<keyid>`, a trusted key that verifies it; the agent has `rdfs:label` (its name) and `nk:tier` (the asker's tier for it) |
+| `nk:signer` | `https://kton.dev/agent/<keyid>`, a trusted key that verifies it; the agent has `rdfs:label` (its name) and `nk:tier` (the asker's tier for it), in the default graph (§12.4: the index keeps them in a label graph of the view, not in the projection) |
 | `dct:created` | the signed time, `xsd:dateTime` |
 | `nk:scope` | the scope's seed |
 | `nk:prev` | the claim before it in the scope's chain |
@@ -1955,6 +1955,18 @@ dataset of the request is the only wall between repositories, so a query that ca
 MUST be pinned by digest; a running daemon from another image or store schema is not used, and a store
 written under another schema is emptied first.
 
+In `oxigraph`, the names and tiers a claims query reads (`rdfs:label` and `nk:tier` of a signer, §9.11) are written from
+the calling configuration into a label graph of the view (`urn:kton:view:<slot>:labels`), listed as one more
+default graph beside the records and the union of the claims, and only for the keys that sign a claim node of
+the view; they are in no other graph of the view and not in what decides whether it is current (ADR-025 D1).
+A renamed key file or a key moved to another tier MUST change the next answer and MUST NOT build or patch
+the view: the label graph is replaced in one update. A query in a container (§9.9, ADR-020) writes the same
+triples into its default graph, so both answer alike.
+
+> **Checked by:** `TestClaimView_NamesAndTiersAreNotInTheFingerprint`, `TestClaimView_LabelsOnlyForSignersOfAClaimNode`,
+> `TestOxigraph_ARenamedKeyFileIsOneLabelUpdate`, `TestOxigraph_LabelsOnlyForSignersInTheView`,
+> `TestQuery_TheIndexAnswersAsAContainerForTheQueryDoes` (`-tags docker`).
+
 `index registries` lists what the daemon holds, per registry: its `id`, `dir`, `records`, the `keys` it was
 attributed under (keyids), `position`, `cursor`, whether it is `stale` (moved since it was read), and
 `readBy`, the repository roots whose queries read it with the minute one last did (`lastRead`); and, per
@@ -2059,7 +2071,7 @@ notifications (no id), of what changed in the registries this repository reads, 
   changed (`{seed, label, graph?}`; in an event without `graphs`, an empty list means everything; in one
   with `graphs`, `graphs`, `removed` and `all` say what changed and `scopes` only names). With the index it also names the
   view's dataset `key` as it now stands, and `graphs` and `removed`: the view's graphs (its record graph
-  `urn:kton:view:<slot>`, its rest `…:rest` (signer labels and the claim graphs' metadata, which a query over a scope's claims also reads), its claim graphs `…:scope:<hex>` and `…:unscoped`, which a
+  `urn:kton:view:<slot>`, its rest `…:rest` (what claims assert about something else and the claim graphs' metadata, which a query over a scope's claims also reads), its label graph `…:labels` (the signers' names and tiers, §12.4), its claim graphs `…:scope:<hex>` and `…:unscoped`, which a
   scope's `graph` names) whose content changed or that came, and that went, since the connection's last
   `indexMoved`, compared by the hash the view keeps of each graph, whoever built it (ADR-022: a view patched by what
   arrived keeps, for a graph the patch changed, the hash of its state before and of the triples the patch deleted and

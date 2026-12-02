@@ -45,6 +45,7 @@ type builtInfo struct {
 	regs                 []string
 	arrivals, generation map[string]int
 	fingerprint          string
+	labels               string // labelsDigest of the names and tiers the label graph is written from (ADR-025 D1)
 }
 
 // counters reads, for each registry, how many records it has brought (the arrival counter) and how many
@@ -73,8 +74,8 @@ func (d *Daemon) counters(ctx context.Context, regs []string) (arrivals, gens ma
 
 // viewMark is what slot's mark graph says of its view.
 type viewMark struct {
-	key, defHash, fingerprint string
-	builtAt, builtGen         map[string]int
+	key, defHash, fingerprint, labels string
+	builtAt, builtGen                 map[string]int
 }
 
 func (d *Daemon) readMark(ctx context.Context, slot string) (viewMark, error) {
@@ -92,6 +93,8 @@ func (d *Daemon) readMark(ctx context.Context, slot string) (viewMark, error) {
 			m.defHash = o
 		case s == viewIRI(slot) && p == kNS+"fingerprint":
 			m.fingerprint = o
+		case s == viewIRI(slot) && p == kNS+"labels":
+			m.labels = o
 		case p == kNS+"builtAt":
 			m.builtAt[s], _ = strconv.Atoi(o)
 		case p == kNS+"builtGen":
@@ -104,7 +107,7 @@ func (d *Daemon) readMark(ctx context.Context, slot string) (viewMark, error) {
 // markTriples are the lines a mark carries for a view built at b (beside its key and hashes).
 func (b builtInfo) markTriples(slot string) string {
 	var s strings.Builder
-	fmt.Fprintf(&s, "<%s> <%sfingerprint> %s .\n", viewIRI(slot), kNS, strconv.Quote(b.fingerprint))
+	fmt.Fprintf(&s, "<%s> <%sfingerprint> %s .\n<%s> <%slabels> %s .\n", viewIRI(slot), kNS, strconv.Quote(b.fingerprint), viewIRI(slot), kNS, strconv.Quote(b.labels))
 	for _, r := range b.regs {
 		fmt.Fprintf(&s, "<%s> <%sbuiltAt> \"%d\"^^<%s> .\n<%s> <%sbuiltGen> \"%d\"^^<%s> .\n",
 			r, kNS, b.arrivals[r], xsdInteger, r, kNS, b.generation[r], xsdInteger)
@@ -420,7 +423,12 @@ func (d *Daemon) patchView(ctx context.Context, in patchIn) (ds *prepared, ok bo
 		return nil, false, err
 	}
 	if mark.key == in.key { // another process patched it while this one waited for the lock
-		if ds, ok := d.keptDataset(ctx, slot, in.key); ok {
+		if ds, labels, ok := d.keptDataset(ctx, slot, in.key); ok {
+			if labels != in.built.labels {
+				if err := d.relabel(ctx, slot, in.vc); err != nil {
+					return nil, false, err
+				}
+			}
 			return ds, true, nil
 		}
 		return nil, false, nil
@@ -838,10 +846,6 @@ func (d *Daemon) patchView(ctx context.Context, in patchIn) (ds *prepared, ok bo
 	}
 	born := map[string]string{} // claims that get a node now, by the scope graph they are in
 	oldNodes := map[string][]string{}
-	maxEnd := 0
-	for _, sp := range spans {
-		maxEnd = max(maxEnd, sp.end)
-	}
 	sharedIdx := map[int]bool{}
 	for _, sp := range spans {
 		for _, i := range sp.shared {
@@ -901,9 +905,18 @@ func (d *Daemon) patchView(ctx context.Context, in patchIn) (ds *prepared, ok bo
 			return nil, false, err
 		}
 	}
-	for i := maxEnd; i < len(view); i++ { // signer labels
-		if view[i].G == "" {
-			restIns = append(restIns, view[i])
+	// A key that signs its first claim node of the view gets its name and tier in the label graph (ADR-025
+	// D1), as the configuration gives them now; a label graph written from other names is rewritten below.
+	labelsG := labelsIRI(slot)
+	if labels := signerLabels(view, in.vc.Signers); len(labels) > 0 {
+		have, err := d.presentIn(ctx, labelsG, labels)
+		if err != nil {
+			return nil, false, err
+		}
+		for _, q := range labels {
+			if !have[quadKey(q)] {
+				e.insert(labelsG, q)
+			}
 		}
 	}
 	restG := restIRI(slot)
@@ -1097,7 +1110,7 @@ func (d *Daemon) patchView(ctx context.Context, in patchIn) (ds *prepared, ok bo
 	newHash := map[string]string{}
 	for _, g := range slices.Sorted(maps.Keys(e)) {
 		x := e[g]
-		mirror := g != chainG
+		mirror := inUnion(slot, g)
 		write := func(verb string, set map[string]Quad) {
 			if len(set) == 0 {
 				return
@@ -1142,6 +1155,11 @@ func (d *Daemon) patchView(ctx context.Context, in patchIn) (ds *prepared, ok bo
 	if err := d.update(ctx, []byte(u.String())); err != nil {
 		return nil, false, err
 	}
+	if mark.labels != in.built.labels {
+		if err := d.relabel(ctx, slot, in.vc); err != nil {
+			return nil, false, err
+		}
+	}
 
 	// The dataset as kept: the nanopublication graphs and scope graphs it names, and what describes them.
 	named := map[string]bool{}
@@ -1156,7 +1174,7 @@ func (d *Daemon) patchView(ctx context.Context, in patchIn) (ds *prepared, ok bo
 		scopes[g] = true
 	}
 	for g := range e {
-		if g != restG && g != chainG {
+		if g != restG && g != chainG && g != labelsG {
 			scopes[g] = true
 		}
 	}
@@ -1182,7 +1200,7 @@ func (d *Daemon) patchView(ctx context.Context, in patchIn) (ds *prepared, ok bo
 		}
 		list = append(list, graphs[k])
 	}
-	ds = &prepared{def: []string{viewIRI(slot)}, claims: []string{viewIRI(slot), claimsIRI(slot)},
+	ds = &prepared{def: []string{viewIRI(slot)}, claims: claimsDefault(slot),
 		named: slices.Sorted(maps.Keys(named)), scopes: slices.Sorted(maps.Keys(scopes)), graphs: list, slot: slot, registries: len(in.regs)}
 	return ds, true, nil
 }

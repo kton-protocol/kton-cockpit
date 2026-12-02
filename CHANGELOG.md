@@ -32,6 +32,17 @@
 - **Old `union-*` directories** under `<user cache>/kton-cockpit/<repo hash>/` can be deleted; this cockpit no
   longer reads or removes them (only an older cockpit sweeps them, after an hour unread).
 
+- **Renaming a trusted key file or moving a key to another tier no longer rebuilds the index view**
+  (ADR-025 D1, optimisation 5). The signers' names and tiers (`rdfs:label`, `nk:tier` of
+  `https://kton.dev/agent/<keyid>`) left the claim projection, the union of the claims and the view's
+  fingerprint: each view keeps them in a label graph of its own, `urn:kton:view:<slot>:labels`, written from
+  the configuration for the keys that sign a claim node of the view, and listed as one more default graph of a
+  claims query. A rename or a changed tier is now one small update of that graph, and the next answer shows
+  it. Same rows for every query: a container started for one query writes the same triples into its default
+  graph. `indexMoved` names the label graph when the names change; the rest graph no longer holds labels.
+  **Migration:** the view version is 13, so every index view is built once more on its first query after
+  the upgrade; nothing else changes.
+
 ## v0.5.17 — 2026-12-02
 
 A performance release, the one exception to the release freeze (MH, 02.12.), measured by MH's scale test
