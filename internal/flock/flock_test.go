@@ -78,3 +78,44 @@ func TestFlock_EveryLockHoldsTheFileAtThePath(t *testing.T) {
 		u()
 	}
 }
+
+// A lock file removed and written anew while a waiter waits on it: the waiter ends on the new file, which a later
+// drop sees held (kton-review N1 on #343; the removed-file case alone passes through the not-exist branch).
+func TestFlock_AWaiterOnAReplacedLockFileHoldsTheNewOne(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "readers", "v.lock")
+	unlock, err := flock.Lock(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := make(chan func())
+	go func() {
+		u, err := flock.Shared(p)
+		if err != nil {
+			t.Error(err)
+		}
+		got <- u
+	}()
+	time.Sleep(200 * time.Millisecond) // the waiter has opened the file and waits on it
+	if err := os.Remove(p); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, nil, 0o644); err != nil { // a new file at the path; nobody holds it
+		t.Fatal(err)
+	}
+	unlock()
+	var waiter func()
+	select {
+	case waiter = <-got:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the waiter never got the lock")
+	}
+	defer waiter()
+	u, held, err := flock.TryLock(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !held {
+		u()
+		t.Fatal("a drop took the lock while the waiter holds it: the waiter holds the replaced file")
+	}
+}

@@ -2062,14 +2062,14 @@ written after that is no candidate (a graph is written in the update that lists 
 adopted after that read; an adopter holds the graph's identity lock from before it reads the registry until its mark
 lists the graph, so the sweep marks a registered graph only under that lock, and only inside an update that looks
 again that no mark lists it and that the store's epoch is the one the sweep read. A view's readers' lock file goes
-with the view, removed while the drop holds it exclusively, and the sweep removes the lock files of views that went
+with the view (not on Windows, where a held file cannot be removed and the lock file stays, harmlessly), removed while the drop holds it exclusively, and the sweep removes the lock files of views that went
 before, except one somebody holds: a lock is kept only while its file is still the one at its path, so a query that
 waited on a removed file takes the one made there next, which a later drop sees.
 
 > **Checked by:** `TestEvict_ASharedGraphNoReaderListsIsDropped`, `TestEvict_ASharedGraphAnotherReaderListsStays`,
 > `TestEvict_ASweepRacingAnAdoptionKeepsTheGraph`, `TestEvict_ASweepUnderAnotherEpochLeavesTheGraphs`,
 > `TestOxigraph_APatchedViewIsAFullBuild` (random sweeps between the steps) (`-tags docker`),
-> `TestFlock_AWaiterOnARemovedLockFileHoldsTheOneAtThePath`.
+> `TestFlock_AWaiterOnARemovedLockFileHoldsTheOneAtThePath`, `TestFlock_AWaiterOnAReplacedLockFileHoldsTheNewOne`.
 
 A view is **superseded** when no repository reads through it any more. Every query notes which view its
 repository root reads through now (`<urn:kton:reader:…> urn:kton:root "<root>" ; urn:kton:current <view>` in
