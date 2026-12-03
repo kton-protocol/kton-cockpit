@@ -1944,7 +1944,8 @@ sent again either. A restart that fails leaves the daemon down, as a crash would
 `index sweep` prints the flush, and its report carries it (`flushed`: the log flushed, in bytes, and the seconds the
 daemon was away).
 
-> **Checked by:** `TestOxigraph_ASweepFlushesALargeWriteAheadLog`, `TestOxigraph_ABuildFlushesALargeWriteAheadLogBeforeItWrites`, `TestFlushAbove_FollowsTheMemoryLimit`,
+> **Checked by:** `TestOxigraph_ASweepFlushesALargeWriteAheadLog`, `TestOxigraph_ABuildFlushesALargeWriteAheadLogBeforeItWrites`,
+> `TestOxigraph_ABuildDoesNotFlushWhatItsOwnAskLoadedBeforeIt`, `TestFlushAbove_FollowsTheMemoryLimit`,
 > `TestOxigraph_QueriesDuringAFlushAreAnswered` (`-tags docker`),
 > `TestAfterRestart_ResendsADroppedRequestButNotOneUnderTheLock`, `TestAfterRestart_AWriteDroppedAfterSendingIsNotSentAgain`,
 > `TestOxigraph_ABuildWhoseWriteWasDroppedIsDoneAgain`, `TestOxigraph_BuildsDuringAFlushAreAnswered` (`-tags docker`),
