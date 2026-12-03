@@ -314,8 +314,9 @@ func (h *Host) run(name string, s Session, resume bool) error {
 		return fmt.Errorf("session.tmux: %s", strings.TrimSpace(out))
 	}
 	// a person who detaches gets the wakes that waited for them delivered (P4's gap)
-	flush := fmt.Sprintf(`run-shell -b "%s session flush %s --home %s"`, shellQuote(h.exe()), name, shellQuote(h.Home))
-	h.tmux("set-hook", "-t", "="+name, "client-detached", flush)
+	if flush, ok := detachHook(h.exe(), name, h.Home); ok {
+		h.tmux("set-hook", "-t", "="+name, "client-detached", flush)
+	}
 	return nil
 }
 
@@ -517,5 +518,19 @@ func (h *Host) Fresh(name, text string) (string, error) {
 
 var plainName = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 
-// shellQuote quotes s for sh inside tmux's run-shell (which is itself in double quotes).
-func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
+// detachHook is the tmux command that flushes a session's kept wakes when a person detaches. tmux expands
+// $VAR inside its double quotes (kton-review on #358), so the command is in tmux single quotes, which expand
+// nothing, and its words are in sh double quotes. A path with a single quote can't be written that way: then
+// there is no hook, and the kept wakes wait for the session's next turn.
+func detachHook(exe, name, home string) (string, bool) {
+	if strings.Contains(exe, "'") || strings.Contains(home, "'") {
+		return "", false
+	}
+	return "run-shell -b '" + shDQ(exe) + " session flush " + name + " --home " + shDQ(home) + "'", true
+}
+
+// shDQ quotes s for sh in double quotes.
+func shDQ(s string) string {
+	r := strings.NewReplacer(`\`, `\\`, `"`, `\"`, `$`, `\$`, "`", "\\`")
+	return `"` + r.Replace(s) + `"`
+}

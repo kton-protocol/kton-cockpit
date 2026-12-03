@@ -347,3 +347,48 @@ func TestPlainNamesAndFlatWakes(t *testing.T) {
 		t.Fatalf("newline not flattened: %q", b)
 	}
 }
+
+// The detach hook passes paths with $, " and ` through tmux and sh unchanged (kton-review on #358).
+func TestDetachHookQuoting(t *testing.T) {
+	h := host(t, fake{})
+	started(t, h)
+	odd := filepath.Join(t.TempDir(), `a $HOME "b" `+"`c`")
+	if err := os.MkdirAll(odd, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join(t.TempDir(), "args")
+	exe := filepath.Join(odd, "rec")
+	os.WriteFile(exe, []byte("#!/bin/sh\nfor a in \"$@\"; do printf '%s\\n' \"$a\"; done > '"+out+"'\n"), 0o755)
+	cmd, ok := detachHook(exe, "a", odd)
+	if !ok {
+		t.Fatal("no hook")
+	}
+	src := filepath.Join(t.TempDir(), "src.tmux")
+	os.WriteFile(src, []byte(strings.Replace(cmd, "run-shell -b", "run-shell", 1)+"\n"), 0o644)
+	if o, err := h.tmux("source-file", src); err != nil {
+		t.Fatalf("source-file: %v %s", err, o)
+	}
+	b, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := string(b), "session\nflush\na\n--home\n"+odd+"\n"; got != want {
+		t.Fatalf("args %q, want %q", got, want)
+	}
+	if _, ok := detachHook(exe, "a", "/x/it's"); ok {
+		t.Fatal("a path with a single quote must get no hook")
+	}
+}
+
+// Flush keeps the wakes again when delivering them fails.
+func TestFlushKeepsWakesOnError(t *testing.T) {
+	h := host(t, fake{})
+	h.keep("ghost", "kept", "busy")
+	writeJSON(h.markerPath("ghost"), &Marker{Owner: "terminal", PID: os.Getpid(), Pane: "%0", Since: now()})
+	if _, err := h.Flush("ghost"); err == nil {
+		t.Fatal("no error for a session the config doesn't have")
+	}
+	if p := h.pending("ghost"); len(p) != 1 || p[0].Text != "kept" {
+		t.Fatalf("pending after a failed flush: %+v", p)
+	}
+}
