@@ -26,12 +26,14 @@ action (A1.3).
 One rule per person's session, in a scope that `listen.rules` names, with `session` in `claims.allowedModules`:
 
 ```
-cockpit say listen-rule <scope seed> on=posts on-field=to=<person key label> action=session.wake hole=<session> value=id --scope rules
+cockpit say listen-rule urn:kton:session:<session> on=posts on-field=to=<person key label> action=session.wake hole=<session> value=id --scope rules
 ```
 
-The same with `on=hands` and `on=test-result` (qualification's package). `hole` is the session's name in the
-person's session module instance (fixed; the claim's value is not used). The wake types only the instance's
-`look` line from its config.json, e.g. "new messages for you on your threads; read query addressed, then thread";
+The rule is about the session it wakes (SPEC §12.7: a rule is about what it runs), so each session's rules have
+their own subject and a replacement shares it. The same with `on=hands` and `on=test-result` (qualification's
+package). `hole` is the session's name in the person's session module instance (fixed; the claim's value is not
+used). The wake types only the instance's `look` line from its config.json, e.g. "new messages for you on your
+threads; read query addressed, then thread";
 the session then reads `addressed` (bind TO) and `thread`. One look waits per session: later matches join it. A
 session that isn't running keeps it for its next start.
 

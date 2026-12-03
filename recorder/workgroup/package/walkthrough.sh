@@ -42,8 +42,8 @@ cat > "$KTON_SESSION_HOME/config.json" <<EOF
  "sessions": {"christof": {"dir": "$W/christof-session", "id": "00000000-0000-4000-8000-000000000001"}}}
 EOF
 
-# the rule: posts addressed to christof-claims wake the session christof
-"$B" say listen-rule "$persona" on=posts on-field=to=christof-claims action=session.wake hole=christof value=id --scope rules >/dev/null
+# the rule, about the session it wakes (SPEC 12.7: a rule is about what it runs; a replacement shares it)
+"$B" say listen-rule urn:kton:session:christof on=posts on-field=to=christof-claims action=session.wake hole=christof value=id --scope rules >/dev/null
 echo "--- rules"; "$B" listen rules
 
 # a thread and two posts: one to Christof, one to someone else
