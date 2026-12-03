@@ -472,3 +472,14 @@ func (d *Daemon) DropView(ctx context.Context, slot string) (bool, error) {
 	_, ok, err := d.dropView(ctx, slot, nil)
 	return ok, err
 }
+
+// SetFlushThreshold sets the log size above which a sweep restarts the daemon flushed, for a test; it returns the undo.
+func SetFlushThreshold(n int64) func() {
+	was := flushThreshold
+	flushThreshold = n
+	return func() { flushThreshold = was }
+}
+
+// FlushRuns is how many restarts a flush did, and Resent how many requests were sent once more after one.
+func FlushRuns() int64 { return flushRuns.Load() }
+func Resent() int64    { return resent.Load() }

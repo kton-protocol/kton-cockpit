@@ -193,7 +193,7 @@ func (d *Daemon) stage(ctx context.Context, g string, qs []Quad) error {
 		if err != nil {
 			return err
 		}
-		_, err = do(req)
+		_, err = d.do(req)
 		b.Reset()
 		return err
 	}
@@ -220,7 +220,7 @@ func (d *Daemon) update(ctx context.Context, body []byte) error {
 	if err != nil {
 		return err
 	}
-	_, err = do(req)
+	_, err = d.do(req)
 	return err
 }
 

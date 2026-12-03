@@ -961,7 +961,7 @@ func (d *Daemon) post(ctx context.Context, path, accept string, form url.Values)
 	if accept != "" {
 		req.Header.Set("Accept", accept)
 	}
-	return do(req)
+	return d.do(req)
 }
 
 func (d *Daemon) load(ctx context.Context, mediaType, data string) error {
@@ -969,12 +969,19 @@ func (d *Daemon) load(ctx context.Context, mediaType, data string) error {
 	if err != nil {
 		return err
 	}
-	_, err = do(req)
+	_, err = d.do(req)
 	return err
 }
 
-func do(req *http.Request) ([]byte, error) {
+// do sends req. A request the daemon dropped because a flush restarted it (flush.go) is sent once more when
+// the restart is done.
+func (d *Daemon) do(req *http.Request) ([]byte, error) {
 	resp, err := client.Do(req)
+	if err != nil {
+		if again := d.afterRestart(req, err); again != nil {
+			resp, err = client.Do(again)
+		}
+	}
 	if err != nil {
 		return nil, err
 	}
