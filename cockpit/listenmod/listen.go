@@ -8,7 +8,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"path"
+	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
@@ -48,7 +50,10 @@ type words struct {
 	// ranAction says listen-ran can link an action's call: it takes either target and declares action and
 	// joined (ADR-026 A1.3).
 	ranAction bool
-	note      string
+	// ranResult and ranResultNote say listen-ran declares the fields result and result-note, so it can
+	// name a workflow's result claim, or say why there is none (ADR-026 A2).
+	ranResult, ranResultNote bool
+	note                     string
 }
 
 func wordsOf(cfg *config.Config) words {
@@ -74,6 +79,8 @@ func wordsOf(cfg *config.Config) words {
 			states = slices.Contains(state.Values, "succeeded") && slices.Contains(state.Values, "queued") && slices.Contains(state.Values, "failed")
 		}
 		w.ranAction = action && joined && states && (t.Target == "" || t.Target == "either")
+		_, w.ranResult = t.Fields["result"]
+		_, w.ranResultNote = t.Fields["result-note"]
 	}
 	t, ok := set.Get(RuleTemplate)
 	switch {
@@ -168,6 +175,15 @@ func readRules(ctx context.Context, c *cockpit.Cockpit, cfg *config.Config, scop
 		why      string
 	}
 	var all []read
+	results := map[string]*workflowmod.Result{} // per workflow: the result it declares, nil for none
+	resultOf := func(name string) *workflowmod.Result {
+		if r, ok := results[name]; ok {
+			return r
+		}
+		r, _ := workflowmod.ResultOf(cfg, name) // a workflow not installed, or unreadable, fails its run
+		results[name] = r
+		return r
+	}
 	for _, cl := range res.Claims {
 		if !slices.Contains(scopes, normID(cl.Scope)) {
 			continue
@@ -203,6 +219,11 @@ func readRules(ctx context.Context, c *cockpit.Cockpit, cfg *config.Config, scop
 		}
 		if rd.why == "" && r.Action != "" {
 			rd.why = actionProblem(cfg, w, r.Action)
+		}
+		// A rule on the result its own workflow declares would run it again on every result, without end
+		// (ADR-026 A2).
+		if res := resultOf(r.Workflow); rd.why == "" && r.Workflow != "" && res != nil && sameTemplate(w, r.On, res.Template) {
+			rd.why = fmt.Sprintf("on names %s, the result the workflow %s declares: its every run would run it again", res.Template, r.Workflow)
 		}
 		all = append(all, rd)
 	}
@@ -267,6 +288,19 @@ func actionProblem(cfg *config.Config, w words, name string) string {
 	return ""
 }
 
+// sameTemplate says whether on, a template name or a predicate, names the template tmpl.
+func sameTemplate(w words, on, tmpl string) bool {
+	if on == tmpl {
+		return true
+	}
+	for pred, name := range w.byPred {
+		if name == tmpl {
+			return on == pred || w.resolve(on) == pred
+		}
+	}
+	return false
+}
+
 func knownValue(v string) bool {
 	return v == "id" || v == "about" || (strings.HasPrefix(v, "field:") && len(v) > len("field:"))
 }
@@ -303,6 +337,10 @@ type Ran struct {
 	// the run recorded no step.
 	Linked    string `json:"linked,omitempty"`
 	LinkError string `json:"linkError,omitempty"`
+	// Result is the claim the listener said from the workflow's declared result after a run that
+	// succeeded, and ResultError why it said none when the workflow declares one (ADR-026 A2).
+	Result      string `json:"result,omitempty"`
+	ResultError string `json:"resultError,omitempty"`
 }
 
 // Skipped is a match a pass did not run, and why.
@@ -465,7 +503,7 @@ func (l *Listener) scan(ctx context.Context, cfg *config.Config, w words, cursor
 					out.Skipped = append(out.Skipped, Skipped{rule.ID, s.id, "the claim has no " + rule.Value})
 					continue
 				}
-				ran, skip, before := l.fire(ctx, cfg, rule, s, value)
+				ran, skip, before := l.fire(ctx, cfg, w, rule, s, value)
 				switch {
 				case before:
 					out.RanBefore++
@@ -577,7 +615,7 @@ type origin struct {
 }
 
 // fire runs a rule's workflow for a claim, once: it returns the run, or why it did not run.
-func (l *Listener) fire(ctx context.Context, cfg *config.Config, r Rule, s said, value string) (ran *Ran, skip string, before bool) {
+func (l *Listener) fire(ctx context.Context, cfg *config.Config, w words, r Rule, s said, value string) (ran *Ran, skip string, before bool) {
 	o, _ := json.Marshal(origin{Kind: "listen", Rule: r.ID, Claim: s.id})
 	journal := jobs.Dir(cfg.LocalDir)
 	if first := firstRun(journal, o); first != nil {
@@ -609,10 +647,20 @@ func (l *Listener) fire(ctx context.Context, cfg *config.Config, r Rule, s said,
 		}
 		_ = workflowmod.EndRun(context.Background(), l.c, id, state, err.Error())
 	}
+	// A run that succeeded says the result its workflow declares, about the claim (ADR-026 A2).
+	if ran.State == "succeeded" {
+		ran.Result, ran.ResultError = l.sayResult(ctx, cfg, r.Workflow, s.id, res)
+	}
 	// The signed link from the run's last step to the rule and the claim (ADR-026 section 4).
 	if last := l.lastStep(context.Background(), res, id); last != "" {
-		said, serr := l.c.Say(ctx, cockpit.SayRequest{Subject: last, Template: RanTemplate, Fields: map[string]string{
-			"rule": r.ID, "claim": s.id, "workflow": r.Workflow, "state": ran.State}})
+		fields := map[string]string{"rule": r.ID, "claim": s.id, "workflow": r.Workflow, "state": ran.State}
+		if ran.Result != "" && w.ranResult {
+			fields["result"] = ran.Result
+		}
+		if ran.ResultError != "" && w.ranResultNote {
+			fields["result-note"] = ran.ResultError
+		}
+		said, serr := l.c.Say(ctx, cockpit.SayRequest{Subject: last, Template: RanTemplate, Fields: fields})
 		if serr != nil {
 			ran.LinkError = serr.Error()
 		} else {
@@ -620,6 +668,49 @@ func (l *Listener) fire(ctx context.Context, cfg *config.Config, r Rule, s said,
 		}
 	}
 	return ran, "", false
+}
+
+// sayResult says the result a workflow declares after a run of it that succeeded: one claim of the
+// declared template, about the claim that started the run, with the fields of the last step's declared
+// output, through Say like any claim (ADR-026 A2). It answers the claim's id, or why there is none; a
+// workflow that declares no result answers neither.
+func (l *Listener) sayResult(ctx context.Context, cfg *config.Config, workflow, claim string, res *workflowmod.WorkflowRunResult) (string, string) {
+	decl, err := workflowmod.ResultOf(cfg, workflow)
+	switch {
+	case err != nil:
+		return "", "no result: " + err.Error()
+	case decl == nil:
+		return "", ""
+	case res == nil || len(res.Steps) == 0:
+		return "", "no result: the run recorded no step"
+	}
+	file, hash, err := decl.ResultFile(res.Steps[len(res.Steps)-1])
+	if err != nil {
+		return "", "no result: " + err.Error()
+	}
+	body, err := os.ReadFile(filepath.Join(cfg.RepoRoot, filepath.FromSlash(file)))
+	if err != nil {
+		return "", "no result: " + err.Error()
+	}
+	// The fields are the bytes the step recorded, not what the folder holds by now.
+	if got := core.HashBytes(body); got != hash {
+		return "", fmt.Sprintf("no result: %s is no longer the output its step recorded (%s, recorded %s)", file, got, hash)
+	}
+	var obj map[string]any
+	if err := json.Unmarshal(body, &obj); err != nil || obj == nil {
+		return "", fmt.Sprintf("no result: %s is not one JSON object of field values", file)
+	}
+	fields := map[string]string{}
+	for k := range obj {
+		if v, ok := fieldString(obj, k); ok {
+			fields[k] = v
+		}
+	}
+	said, err := l.c.Say(ctx, cockpit.SayRequest{Subject: claim, Template: decl.Template, Fields: fields})
+	if err != nil {
+		return "", "no result: say " + decl.Template + ": " + err.Error()
+	}
+	return said.ClaimID, ""
 }
 
 // call runs a rule's action for a claim (ADR-026 A1.3): one journal line of kind action with the rule's

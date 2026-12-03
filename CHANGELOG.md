@@ -19,6 +19,18 @@
   follows a workflow rule and an action rule with it. The cockpit itself still brings no template, and any
   package may bring its own.
 
+- **A workflow's result, said by the listener (ADR-026 amendment A2, MH 03.12., asked by qualification).** An
+  installed workflow may declare a result in its package's member `content/listen-result.json`:
+  `{"template": "<template>", "output": "<file of its last step>"}`. After a run that succeeded, the listener reads
+  that output (as its step recorded it) as one JSON object of field values and says one claim of the template about
+  the claim that started the run, through `Say`; its `listen-ran` names it (`result`), or says why there is none
+  (`result-note`: output missing or changed, the say refused). A failed run says no result. A rule may fire on a
+  result (a wake to the requester, another workflow); a rule on its own workflow's result does not count and
+  `listen rules` says why. `workflow show` prints the declaration. Go: `workflowmod.Result`, `WorkflowResult`,
+  `ResultOf`; the pass's `Ran.Result` / `Ran.ResultError`. SPEC §12.7. listen@1 gains revision 2
+  (`sha256:7fd6fd989c6cf9ed1aabf25f19c83e51478996fa2280d3e2e4522afdebd73330`): `listen-ran` declares `result` and
+  `result-note`; `examples/13-listen`'s greet declares a result and the example checks it.
+
 ### Fixed
 
 - **`cockpit listen rules` names the action a rule calls** (cockpit-runtime, workgroup@1 walkthrough): a rule that

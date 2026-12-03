@@ -239,6 +239,10 @@ func workflowShow(ctx context.Context, c *cockpit.Cockpit, args []string) error 
 		}
 		fmt.Printf("  %-12s %-6s %s%s\n", termsafe.Graphic(h.Name), termsafe.Graphic(h.Type), req, def)
 	}
+	if out.Result != nil {
+		fmt.Printf("\nresult (a listener says it after a run that succeeded)\n  %s from the last step's %s\n",
+			termsafe.Graphic(out.Result.Template), termsafe.Graphic(out.Result.Output))
+	}
 	return nil
 }
 

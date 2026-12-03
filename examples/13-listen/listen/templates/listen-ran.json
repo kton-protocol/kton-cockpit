@@ -8,6 +8,8 @@
     "workflow": {"type": "string"},
     "action": {"type": "string"},
     "joined": {"type": "string"},
+    "result": {"type": "ref"},
+    "result-note": {"type": "string"},
     "state": {"type": "enum", "values": ["succeeded", "queued", "failed"], "required": true}
   }
 }
