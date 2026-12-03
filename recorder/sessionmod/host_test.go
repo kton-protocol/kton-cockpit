@@ -373,7 +373,7 @@ func TestRuleWakeJoinsAndQueues(t *testing.T) {
 		t.Fatal(err)
 	}
 	j2, err := h.RuleWake("a")
-	if err != nil || j2 != j1 {
+	if err != nil || j2 != j1 || len(j1) != 36 {
 		t.Fatalf("second call: %q %v, want joined %q", j2, err, j1)
 	}
 	if p := h.pending("a"); len(p) != 1 || p[0].Text != "new messages for you" {
@@ -408,9 +408,9 @@ func TestStopHookFlushesKept(t *testing.T) {
 	}
 }
 
-// Flush starts a session that isn't running (a rule's wake for a stopped session), and keeps the wakes again
-// when no turn can begin yet.
-func TestFlushStartsStopped(t *testing.T) {
+// Flush keeps the wakes of a session that isn't running for its next start: no wake starts a session a person
+// stopped (kton-review on #361).
+func TestFlushKeepsForStopped(t *testing.T) {
 	h := host(t, fake{})
 	h.sleep = func(float64) {}
 	h.Adopt("a", t.TempDir(), "s1")
@@ -419,11 +419,48 @@ func TestFlushStartsStopped(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, up := h.pane("a"); !up {
-		t.Fatalf("not started: %s", r)
+	if _, _, up := h.pane("a"); up {
+		t.Fatalf("flush started a stopped session: %s", r)
 	}
 	if p := h.pending("a"); len(p) != 1 || p[0].Text != "look" {
 		t.Fatalf("pending: %+v (%s)", p, r)
+	}
+}
+
+// F1 (kton-review on #361): a wake typed that did not arrive is not typed again at every Stop. The real order:
+// the flush types the look, the turn it starts takes the pending wakes at UserPromptSubmit, the arrival check
+// fails and keeps it, and the turn's Stop must not start another flush.
+func TestNotArrivedIsNotRetypedEachTurn(t *testing.T) {
+	h := host(t, fake{deaf: true})
+	pane, pid := started(t, h)
+	var spawned [][]string
+	h.spawn = func(args ...string) error { spawned = append(spawned, args); return nil }
+	h.keep("a", "look", whyRule)
+	for turn := 0; turn < 3; turn++ {
+		inTurn := false
+		h.sleep = func(float64) {
+			if !inTurn {
+				inTurn = true
+				hook(t, h, pid, pane, "UserPromptSubmit")
+			}
+		}
+		if m := h.marker("a"); m.Busy {
+			m.Busy = false
+			writeJSON(h.markerPath("a"), m)
+		}
+		h.Flush("a")
+		h.sleep = func(float64) {}
+		hook(t, h, pid, pane, "Stop")
+	}
+	if len(spawned) != 0 {
+		t.Fatalf("a wake that did not arrive was retyped from Stop hooks: %q", spawned)
+	}
+	if p := h.pending("a"); len(p) != 1 || p[0].Why != "typed but did not arrive" {
+		t.Fatalf("pending: %+v", p)
+	}
+	// it goes as context at the next prompt
+	if out := hook(t, h, pid, pane, "UserPromptSubmit"); !strings.Contains(out, "look") {
+		t.Fatalf("not handed over at the next prompt: %q", out)
 	}
 }
 

@@ -27,14 +27,14 @@ func init() {
 			{Name: "start", Usage: "<name> [--fresh] [--home H]: run it in its own tmux session, resuming its conversation", Run: cmdStart},
 			{Name: "attach", Usage: "<name> [--print] [--home H]: show it in this terminal (--print: the command line, JSON)", Run: cmdAttach},
 			{Name: "wake", Usage: "<name> <text> [--home H]: type text if it is idle and nobody is attached, else keep it for its next turn", Run: cmdWake},
-			{Name: "flush", Usage: "<name> [--after S] [--home H]: deliver the kept wakes as one, if it can take them now (starting it if it isn't running); --after waits S seconds first", Run: cmdFlush},
+			{Name: "flush", Usage: "<name> [--after S] [--home H]: deliver the kept wakes as one, if it can take them now (a stopped one keeps them); --after waits S seconds first", Run: cmdFlush},
 			{Name: "stop", Usage: "<name> [--home H]: end it (a person's word only; never protected, busy, with typed input or background tasks)", Run: cmdStop},
 			{Name: "fresh", Usage: "<name> [text] [--home H]: start it over with a new conversation (the old id is kept)", Run: cmdFresh},
 			{Name: "handover", Usage: "<name> [--wait-pid P] [--home H]: continue it in tmux unless a live process holds it", Run: cmdHandover},
 			{Name: "hook", Usage: "[--home H]: the program's hook (event JSON on stdin)", Run: cmdHook},
 		},
 		Actions: map[string]module.RuleAction{"wake": {
-			Usage: "hole <session>: wake that session with config.json's look line (queued; one per session at a time)",
+			Usage: "hole <session> (fixed; the claim's value is not used): wake that session with config.json's look line (queued; one per session at a time; a stopped session keeps it for its next start)",
 			Run:   ruleWake,
 		}},
 	})

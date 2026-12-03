@@ -45,8 +45,10 @@ func (h *Host) Hook(ev HookEvent, out io.Writer) error {
 			if err := writeJSON(h.markerPath(name), m); err != nil {
 				return err
 			}
-			if len(h.pending(name)) > 0 { // wakes kept during the turn, once its prompt is back
-				return h.background("flush", name, "--after", "3")
+			for _, p := range h.pending(name) { // wakes that waited for the turn, once its prompt is back
+				if retypable(p) {
+					return h.background("flush", name, "--after", "3")
+				}
 			}
 		}
 		return nil
