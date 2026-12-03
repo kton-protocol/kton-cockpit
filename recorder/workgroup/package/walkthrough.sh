@@ -1,14 +1,15 @@
 #!/bin/bash
-# workgroup@1 walkthrough: a post on a thread, addressed to a person, wakes that person's session through the
-# listener's action port (ADR-026 A1) and the session module's session.wake.
+# Owner-wake walkthrough: a post on a thread, addressed to a person, wakes that person's session through the
+# listener's action port (ADR-026 A1) and the session module's session.wake. The listener's words come from
+# kton-cockpit's neutral listen@1 (examples/13-listen/listen@1).
 #
-#   walkthrough.sh <cockpit with sessionmod> <threads@1 dir> <workgroup@1 dir> <work dir>
+#   walkthrough.sh <cockpit with sessionmod> <threads@1 dir> <listen@1 dir> <work dir>
 #
 # One checkout (Christof's). The session "christof" is configured but not running, so the wake keeps the look
 # for its next start (a stopped session is never started by a rule): the pending file is what is checked.
 # Nothing starts a program. Needs docker for the index.
 set -euo pipefail
-B=$1 THREADS=$2 WG=$3 W=$4
+B=$1 THREADS=$2 LISTEN=$3 W=$4
 IMG='oci://ghcr.io/oxigraph/oxigraph@sha256:7532c1f9aa5f28c0dc6a4243198f7f6144017fab7429bf6c164a89fec9411767'
 mkdir -p "$W"
 W=$(cd "$W" && pwd)
@@ -29,7 +30,7 @@ EOF
 cfg "c['repo']={'mode':'local','root':'$R'}; c.setdefault('index',{})['kind']='oxigraph'; c.setdefault('query',{})['image']='$IMG'"
 "$B" keygen christof-claims >/dev/null
 "$B" install "$THREADS" --allow >/dev/null
-"$B" install "$WG" --allow >/dev/null
+"$B" install "$LISTEN" --allow >/dev/null
 id() { grep -o 'sha256:[0-9a-f]\{64\}' | head -1; }
 persona=$("$B" scope seed persona-christof 2>&1 | id)
 rules=$("$B" scope seed rules 2>&1 | id)
