@@ -234,7 +234,7 @@ func TestListen_AWorkflowRuleNeedsAHole(t *testing.T) {
 
 // kton-cockpit's own listen@1 (examples/13-listen) brings what the listener needs for both kinds of rule: a
 // workflow rule and an action rule count, are read under its predicates, and each match is linked by its
-// listen-ran (SPEC §12.7, ADR-026 A1).
+// listen-ran (SPEC §12.7, ADR-026 A1), which can name a result (A2).
 func TestListen_TheShippedListenPackageServesBothKinds(t *testing.T) {
 	const pred = "https://kton.dev/v/listen/"
 	pkg, err := filepath.Abs(filepath.Join("..", "..", "examples", "13-listen", "listen@1"))
@@ -258,6 +258,10 @@ func TestListen_TheShippedListenPackageServesBothKinds(t *testing.T) {
 	rules, err := Rules(context.Background(), f.c)
 	if err != nil || len(rules.Rules) != 2 || len(rules.Ignored) != 0 || rules.Predicate != pred+RuleTemplate {
 		t.Fatalf("want both rules followed, under listen@1's predicate: %+v %v", rules, err)
+	}
+	// Its revision 2 lets listen-ran name a workflow's result, or say why there is none (ADR-026 A2).
+	if w := wordsOf(f.r.Config(t)); !w.ranResult || !w.ranResultNote {
+		t.Errorf("want listen@1's listen-ran to declare result and result-note: %+v", w)
 	}
 	start := f.now(t)
 	claim := f.describe(t, "x")

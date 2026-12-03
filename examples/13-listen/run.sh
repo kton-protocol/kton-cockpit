@@ -35,14 +35,17 @@ echo ""
 echo "== listen@1: the listener's two words, a package like any other =="
 INSPECT=$(bin/scope inspect "$HERE/listen@1")
 echo "$INSPECT"
-require "the package listen, sealed, with no structural finding" \
-  test "$(J 'd["name"] + " " + str(len(d["seals"])) + " " + str(d["problems"])' <<<"$INSPECT")" = "listen 1 None"
-# A template in a package is a blob named by its hash: the shipped package brings exactly the sources.
+# Two revisions, each sealed: 1, and 2 (listen-ran's result and result-note, ADR-026 A2).
+require "the package listen, both revisions sealed, with no structural finding" \
+  test "$(J 'd["name"] + " " + str(len(d["seals"])) + " " + str(d["problems"])' <<<"$INSPECT")" = "listen 2 None"
+# A template in a package is a blob named by its hash: the latest revision brings exactly the sources.
+LATEST=$(J '"\n".join(c for c in d["revisions"][-1]["claims"] if "role:template" in c)' <<<"$INSPECT")
 for t in "$HERE"/listen/templates/*.json; do
   h=$(sha256sum "$t" | cut -d" " -f1)
   require "listen@1 brings $(basename "$t") as written in listen/templates/" test -f "$HERE/listen@1/blobs/${h:0:2}/$h"
+  require "in its latest revision" grep -q "isPartOf sha256:${h:0:12}" <<<"$LATEST"
 done
-require "and nothing else: two templates" test "$(find "$HERE/listen@1/blobs" -type f | wc -l)" = "2"
+require "and nothing else: two templates in it" test "$(wc -l <<<"$LATEST")" = "2"
 
 echo ""
 echo "== greet@1: a one-step workflow with one hole =="
@@ -52,13 +55,20 @@ cat > "$WORK/greet-src/ray.json" <<'EOF'
  "steps": [{"id": "greet", "protocol": {"image": "oci://IMAGE", "command": {"args": "sh\n<command-file>"}},
             "inputs": [{"slot": "greet.sh", "path": "steps/greet.sh", "variable": "command-file"},
                        {"slot": "name.txt", "from": "hole:name"}],
-            "outputs": ["greeting.txt"]}],
+            "outputs": ["greeting.txt", "result.json"]}],
  "holes": [{"name": "name", "step": "greet", "slot": "name.txt", "type": "file", "required": true,
             "default": "testdata/name.txt"}]}
 EOF
 sed -i "s|IMAGE|$IMAGE|" "$WORK/greet-src/ray.json"
 printf 'printf "hello %%s\\n" "$(cat name.txt)" > greeting.txt\n' > "$WORK/greet-src/steps/greet.sh"
+printf 'printf "{\\"greeting\\": \\"hello %%s\\"}" "$(cat name.txt)" > result.json\n' >> "$WORK/greet-src/steps/greet.sh"
 printf 'test\n' > "$WORK/greet-src/testdata/name.txt"
+# greet declares a result (ADR-026 A2): after a run that succeeded, the listener says a claim of the template
+# greeted, which greet brings, about the claim that started the run, with the fields of its step's result.json.
+mkdir -p "$WORK/greet-src/templates" "$WORK/greet-src/content"
+echo '{"name": "greeted", "target": "either", "predicate": "https://kton.dev/v/example/greeted",
+ "fields": {"greeting": {"type": "string", "required": true}}}' > "$WORK/greet-src/templates/greeted.json"
+echo '{"template": "greeted", "output": "result.json"}' > "$WORK/greet-src/content/listen-result.json"
 bin/scope verticle "$WORK/pkg/greet" greet 1 --src "$WORK/greet-src" --key "$EXKEYS/greet.pkey" >/dev/null
 
 echo ""
@@ -105,6 +115,8 @@ DIR=$(JL 'd["ran"][0]["dir"]' <<<"$PASS")
 LINK=$(JL 'd["ran"][0]["linked"]' <<<"$PASS")
 require "the description filled the hole: greeting.txt says hello Ada" \
   test "$(cat "$DIR/greet/greeting.txt")" = "hello Ada"
+RESULT=$(JL 'd["ran"][0].get("result", "")' <<<"$PASS")
+require "the run said greet's declared result" test -n "$RESULT"
 
 echo ""
 echo "== the link: listen-ran, about the run's step =="
@@ -117,16 +129,29 @@ for c in json.load(sys.stdin).get("claims") or []:
     if c["id"] == sys.argv[1]:
         print("  " + c["id"] + " about the step " + c["subject"] + "\n  predicate " + c["predicate"])
         print("  " + json.dumps(c["object"]))' "$LINK" <<<"$ABOUT"
-require "listen-ran names the rule, the claim, the workflow and the state, under listen@1's predicate" \
+require "listen-ran names the rule, the claim, the workflow, the state and the result, under listen@1's predicate" \
   python3 -c '
 import json, sys
 link, rule, claim = sys.argv[1:4]
 for c in json.load(sys.stdin).get("claims") or []:
     o = c.get("object") or {}
     if c["id"] == link and c.get("predicate") == "https://kton.dev/v/listen/listen-ran" \
-       and o.get("rule") == rule and o.get("claim") == claim and o.get("workflow") == "greet" and o.get("state") == "succeeded":
+       and o.get("rule") == rule and o.get("claim") == claim and o.get("workflow") == "greet" and o.get("state") == "succeeded" \
+       and o.get("result") == sys.argv[4]:
         sys.exit(0)
-sys.exit(1)' "$LINK" "$RULE_ID" "$CLAIM" <<<"$ABOUT"
+sys.exit(1)' "$LINK" "$RULE_ID" "$CLAIM" "$RESULT" <<<"$ABOUT"
+
+echo ""
+echo "== the result: greeted, about the claim that started the run =="
+ABOUT_CLAIM=$(cockpit ask "{\"query\":\"about\",\"ref\":\"$CLAIM\"}")
+require "greeted says hello Ada, about the describes claim" \
+  python3 -c '
+import json, sys
+for c in json.load(sys.stdin).get("claims") or []:
+    if c["id"] == sys.argv[1] and c.get("predicate") == "https://kton.dev/v/example/greeted" \
+       and (c.get("object") or {}).get("greeting") == "hello Ada":
+        print("  " + c["id"] + " " + json.dumps(c["object"])); sys.exit(0)
+sys.exit(1)' "$RESULT" <<<"$ABOUT_CLAIM"
 
 echo ""
 echo "== negative controls =="
