@@ -871,9 +871,6 @@ func validate(raw *Raw) error {
 			return fmt.Errorf("runs.dir: %w", err)
 		}
 	}
-	if len(raw.Listen.Rules) > 0 && !slices.Contains(raw.Claims.AllowedModules, "listen") {
-		return fmt.Errorf("listen.rules needs claims.allowedModules to name listen: the listener says listen-ran to link each run to its rule")
-	}
 	for _, sc := range raw.Listen.Rules {
 		if _, named := raw.Claims.Scopes[sc]; !named && !contentHashRe.MatchString(sc) {
 			return fmt.Errorf("listen.rules: %q is neither a scope named in claims.scopes nor a scope id (sha256:<64 hex>)", sc)

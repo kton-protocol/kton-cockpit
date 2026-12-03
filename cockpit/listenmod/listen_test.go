@@ -15,6 +15,8 @@ import (
 	nclaim "kton.dev/nekton/claim"
 	nregistry "kton.dev/nekton/registry"
 
+	"github.com/gitmick/ktonpkg/scope"
+
 	"github.com/kton-protocol/kton-cockpit/cockpit"
 	"github.com/kton-protocol/kton-cockpit/cockpit/source"
 	"github.com/kton-protocol/kton-cockpit/cockpit/testrepo"
@@ -41,11 +43,11 @@ func newFixture(t *testing.T) *fixture {
 	f.scope = r.SeedScope(t, "rules")
 	raw := r.Config(t).Raw
 	raw.Claims.AllowedTemplates = append(raw.Claims.AllowedTemplates, "describes")
-	raw.Claims.AllowedModules = []string{"listen"}
 	raw.Claims.Scopes = map[string]string{"rules": f.scope}
 	raw.Listen.Rules = []string{"rules"}
 	r.WriteConfig(t, raw)
 	r.Use(t)
+	installWords(t, f.c, true)
 	r.Write(t, "data/in.txt", "in\n")
 	r.Write(t, "data/out.txt", "out\n")
 	pub, err := f.c.Publish(context.Background(), cockpit.PublishRequest{Cmd: "cp data/in.txt data/out.txt",
@@ -70,6 +72,44 @@ func newFixture(t *testing.T) *fixture {
 	}
 	t.Cleanup(func() { runWorkflow = was })
 	return f
+}
+
+// The two templates the listener reads come from a package, with whatever predicates it gives them.
+const (
+	rulePred = "https://example.org/listening/rule"
+	ranPred  = "https://example.org/listening/ran"
+)
+
+// installWords installs and allows a package that brings listen-rule and, with ran, listen-ran.
+func installWords(t *testing.T, c *cockpit.Cockpit, ran bool) {
+	t.Helper()
+	src := t.TempDir()
+	write := func(name, body string) {
+		if err := os.WriteFile(filepath.Join(src, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("listen-rule.json", `{"name": "listen-rule", "target": "either", "predicate": "`+rulePred+`", "fields": {
+  "on": {"type": "string", "required": true}, "on-field": {"type": "string"}, "on-signer": {"type": "string"},
+  "workflow": {"type": "string", "required": true}, "hole": {"type": "string", "required": true},
+  "value": {"type": "string", "required": true}, "state": {"type": "enum", "values": ["on", "off"]},
+  "replaces": {"type": "ref"}}}`)
+	if ran {
+		write("listen-ran.json", `{"name": "listen-ran", "target": "foton", "predicate": "`+ranPred+`", "fields": {
+  "rule": {"type": "ref", "required": true}, "claim": {"type": "ref", "required": true},
+  "workflow": {"type": "string", "required": true}, "state": {"type": "enum", "values": ["succeeded", "failed"], "required": true}}}`)
+	}
+	_, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pkg := filepath.Join(t.TempDir(), "listening")
+	if _, _, err := scope.BuildTemplates(pkg, "listening", "v1", src, t.TempDir(), key, scope.Options{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := workflowmod.Install(context.Background(), c, workflowmod.InstallRequest{Path: pkg, Allow: true}); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // rule says a listen-rule into the scope rules, about the workflow it runs.
@@ -104,7 +144,7 @@ func (f *fixture) now(t *testing.T) string {
 
 func (f *fixture) pass(t *testing.T, cursor string) *PassResult {
 	t.Helper()
-	res, err := New(f.c).Pass(context.Background(), cursor)
+	res, err := New(f.c, cursor).Pass(context.Background(), cursor)
 	if err != nil {
 		t.Fatalf("pass: %v", err)
 	}
@@ -129,7 +169,7 @@ func TestListen_OffUntilConfigured(t *testing.T) {
 	raw.Listen.Rules = nil
 	f.r.WriteConfig(t, raw)
 	f.describe(t, "x")
-	_, err := New(f.c).Pass(context.Background(), "")
+	_, err := New(f.c, "").Pass(context.Background(), "")
 	if code := refusal(t, err); code != "listen.off" {
 		t.Errorf("pass: want listen.off, got %s", code)
 	}
@@ -142,13 +182,6 @@ func TestListen_OffUntilConfigured(t *testing.T) {
 	if len(f.runs) != 0 {
 		t.Errorf("nothing runs while off: %v", f.runs)
 	}
-	raw.Listen.Rules = []string{"rules"}
-	raw.Claims.AllowedModules = nil
-	f.r.WriteConfig(t, raw)
-	if _, err := f.c.Config(context.Background()); err == nil || !strings.Contains(err.Error(), "allowedModules") {
-		t.Errorf("listen.rules without the module allowed (no listen-ran could be said): want refused at load, got %v", err)
-	}
-	raw.Claims.AllowedModules = []string{"listen"}
 	raw.Listen.Rules = []string{"no-such-scope"}
 	f.r.WriteConfig(t, raw)
 	if _, err := f.c.Config(context.Background()); err == nil || !strings.Contains(err.Error(), "listen.rules") {
@@ -201,7 +234,7 @@ func TestListen_AMatchRunsTheWorkflowWithTheHoleFilled(t *testing.T) {
 	}
 	links := 0
 	for _, cl := range about.Claims {
-		if o, _ := cl.Object.(map[string]any); cl.Predicate == "https://kton.dev/v/listen-ran" && o["claim"] == claim && o["state"] == "succeeded" {
+		if o, _ := cl.Object.(map[string]any); cl.Predicate == ranPred && o["claim"] == claim && o["state"] == "succeeded" {
 			links++
 		}
 	}
@@ -223,8 +256,8 @@ func TestListen_EachMatchRunsOnce(t *testing.T) {
 	}
 	for _, from := range []string{start, ""} {
 		res := f.pass(t, from)
-		if len(res.Ran) != 0 || len(res.Skipped) != 1 || !strings.Contains(res.Skipped[0].Why, "ran before") {
-			t.Errorf("read again from %q: want it skipped as ran before: %+v", from, res)
+		if len(res.Ran) != 0 || len(res.Skipped) != 0 || res.RanBefore != 1 {
+			t.Errorf("read again from %q: want it counted as ran before: %+v", from, res)
 		}
 	}
 	if len(f.runs) != 1 {
@@ -305,7 +338,7 @@ func TestListen_AnUntrustedRuleDoesNothing(t *testing.T) {
 	}
 	env, stranger, err := nclaim.SignWith(nclaim.Spec{
 		Subject:   []nclaim.SubjectSpec{{URI: "urn:example:workflow:greet"}},
-		Predicate: RulePredicate,
+		Predicate: rulePred,
 		Object:    map[string]any{"on": "describes", "workflow": "greet", "hole": "name", "value": "id"},
 		By:        "key:stranger", When: time.Now().UTC().Format(time.RFC3339),
 		Scope: f.scope, Prev: head,
@@ -503,4 +536,99 @@ func TestListen_ASourceThatJoinedRunsNothingOfItsPast(t *testing.T) {
 	if again := f.pass(t, res.Cursor); len(again.Ran) != 1 {
 		t.Errorf("want their new claim run: %+v", again)
 	}
+}
+
+// The module brings no template: without a package that brings listen-rule there are no rules, and Rules,
+// a pass and listen rules say why. A package that brings listen-rule but no listen-ran is refused before
+// anything runs, since no run could be linked to its rule (MH 03.12., ADR-026 section 2).
+func TestListen_TheRuleTemplateComesFromAPackage(t *testing.T) {
+	r := testrepo.New(t)
+	c := cockpit.New(cockpit.Start{Dir: r.Root})
+	seed := r.SeedScope(t, "rules")
+	raw := r.Config(t).Raw
+	raw.Claims.AllowedTemplates = append(raw.Claims.AllowedTemplates, "describes")
+	raw.Claims.Scopes = map[string]string{"rules": seed}
+	raw.Listen.Rules = []string{"rules"}
+	r.WriteConfig(t, raw)
+	r.Use(t)
+	if _, err := c.Say(context.Background(), cockpit.SayRequest{Subject: "urn:example:workflow:greet", Template: RuleTemplate,
+		Scope: "rules", Fields: map[string]string{"on": "describes", "workflow": "greet", "hole": "name", "value": "id"}}); err == nil {
+		t.Fatal("the module offered listen-rule itself")
+	}
+	rules, err := Rules(context.Background(), c)
+	if err != nil || len(rules.Rules) != 0 || !strings.Contains(rules.Note, "no template listen-rule") {
+		t.Fatalf("no package: want no rules and a note saying why: %+v %v", rules, err)
+	}
+	res, err := New(c, "").Pass(context.Background(), "")
+	if err != nil || len(res.Ran) != 0 || !strings.Contains(res.Note, "no template listen-rule") {
+		t.Fatalf("no package: want a pass that runs nothing and says why: %+v %v", res, err)
+	}
+
+	installWords(t, c, false)
+	if _, err := c.Say(context.Background(), cockpit.SayRequest{Subject: "urn:example:workflow:greet", Template: RuleTemplate,
+		Scope: "rules", Fields: map[string]string{"on": "describes", "workflow": "greet", "hole": "name", "value": "id"}}); err != nil {
+		t.Fatal(err)
+	}
+	if rules, err := Rules(context.Background(), c); err != nil || len(rules.Rules) != 1 || rules.Predicate != rulePred {
+		t.Fatalf("the package's listen-rule: want the rule, read under the package's predicate: %+v %v", rules, err)
+	}
+	if _, err := New(c, "").Pass(context.Background(), ""); err == nil || refusal(t, err) != "listen.template" {
+		t.Errorf("no listen-ran: want listen.template before anything runs, got %v", err)
+	}
+}
+
+// A listener starts at the beginning by default: a claim said before it started runs, and a listener
+// started again runs it no second time (the jobs journal). A rule that appears while it listens applies
+// from where the listener started too; with --since, a claim before that cursor never runs (MH 03.12.).
+func TestListen_StartsAtTheBeginning(t *testing.T) {
+	f := newFixture(t)
+	first := f.rule(t, map[string]string{"on": "describes", "workflow": "greet", "hole": "name", "value": "id"})
+	old := f.describe(t, "said before the listener started")
+	var passes []*PassResult
+	report := func(res *PassResult, err error) {
+		if err != nil {
+			t.Fatal(err)
+		}
+		passes = append(passes, res)
+	}
+	if err := Listen(context.Background(), f.c, ListenRequest{Once: true}, report); err != nil {
+		t.Fatal(err)
+	}
+	if len(passes) != 1 || len(passes[0].Ran) != 1 || passes[0].Ran[0].Claim != old {
+		t.Fatalf("from the beginning: want the old claim run: %+v", passes)
+	}
+	if err := Listen(context.Background(), f.c, ListenRequest{Once: true}, report); err != nil {
+		t.Fatal(err)
+	}
+	if len(passes[1].Ran) != 0 || passes[1].RanBefore != 1 || len(f.runs) != 1 {
+		t.Fatalf("started again: want nothing run, one counted as ran before: %+v", passes[1])
+	}
+
+	// A rule said while the listener runs catches up from the listener's start: the old claim runs for it.
+	l := New(f.c, "")
+	cur := l.mustPass(t, "").Cursor
+	second := f.rule(t, map[string]string{"on": "describes", "workflow": "other", "hole": "name", "value": "id"})
+	res := l.mustPass(t, cur)
+	if len(res.Ran) != 1 || res.Ran[0].Rule != second || res.Ran[0].Claim != old {
+		t.Fatalf("a new rule: want it run on the claim from before: %+v", res)
+	}
+	_ = first
+
+	// From --since, a claim before the cursor runs for no rule, not even one said later.
+	since := f.now(t)
+	ls := New(f.c, since)
+	cur = ls.mustPass(t, since).Cursor
+	f.rule(t, map[string]string{"on": "describes", "workflow": "third", "hole": "name", "value": "id"})
+	if res := ls.mustPass(t, cur); len(res.Ran) != 0 {
+		t.Fatalf("since a cursor: want nothing from before it run: %+v", res)
+	}
+}
+
+func (l *Listener) mustPass(t *testing.T, cursor string) *PassResult {
+	t.Helper()
+	res, err := l.Pass(context.Background(), cursor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return res
 }

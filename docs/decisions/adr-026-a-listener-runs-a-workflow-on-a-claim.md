@@ -3,7 +3,7 @@ title: "A listener: a signed rule runs an installed workflow when a matching cla
 type: "decision"
 project: "kton-cockpit"
 date: 2026-12-03
-status: "proposed"
+status: "accepted"
 tags: [architecture, modules, events, workflows]
 ---
 
@@ -11,7 +11,13 @@ tags: [architecture, modules, events, workflows]
 
 ## Status
 
-Proposed 2026-12-03. Ordered by MH (03.12.): build a listener, as an optional module, that runs an installed
+**Accepted by MH (2026-12-03), with two changes** (signed decision, answering `sha256:fa6b66450a…`, option b):
+- **(i)** the `listen-rule` template comes from a kton package, not from the module. The module brings no
+  template; `listen-ran` comes from the package too (section 2).
+- **(ii)** a listener starts at the beginning by default, not at "now" (section 3).
+- **(iii)** stands: a failed run is not retried (section 6).
+
+The text below is the decision as accepted. Proposed 2026-12-03 (#349). Ordered by MH (03.12.): build a listener, as an optional module, that runs an installed
 workflow when an event matches a rule and fills one of the workflow's holes from a value of the event, the way a
 verticle's MCP `bind` fills a ray's holes (SPEC §6.2). MH's decisions it follows (kton-coordination
 `WORKGROUP.md`, 03.12.):
@@ -49,8 +55,16 @@ listen …` refuses with `listen.off` and nothing runs (ADR-009's ceiling).
 
 ### 2 A rule is a signed claim
 
-A rule is a claim of the template `listen-rule`, which the module brings as its words (ADR-015 section 1): it is
-offered to `say` only when `claims.allowedModules` names `listen`. Its fields:
+A rule is a claim of the template named `listen-rule`. **The module brings no template** (MH, 03.12.): an
+installed package brings `listen-rule` and `listen-ran`, admitted as any package's templates are
+(`claims.allowedPackages`), under whatever predicates it gives them. The listener finds the predicate by the
+template's name in this repository's templates, reads the rules under it, and knows its own links by
+`listen-ran`'s. Without such a package there are no rules: `cockpit listen rules`, `listenmod.Rules` and every
+pass's line say so in a `note` ("no template listen-rule is offered here: install and allow a package that
+brings it"), and nothing runs. That is not a refusal: the listener is configured and waits for its words. A
+`listen-rule` that lacks one of the fields `on`, `workflow`, `hole`, `value` is named in the note the same way.
+Where rules count but the package brings no `listen-ran`, a pass refuses with `listen.template` before anything
+runs, since no run could be linked to its rule. The fields a `listen-rule` declares:
 
 | field | | |
 |---|---|---|
@@ -78,7 +92,7 @@ lanes, orders or any consumer.
 ### 3 How the listener follows claims
 
 `cockpit listen run` reads `ask feed` (SPEC §9.10) every interval (default 2 s, `--interval`), from `--since
-CURSOR` or, without it, from now. Each pass looks at the trusted claims after the cursor, own and federated
+CURSOR` or, without it, **from the feed's beginning** (MH, 03.12.). Each pass looks at the trusted claims after the cursor, own and federated
 alike, and prints one JSON line: its cursor, what it ran and what it skipped. A caller that wants to resume
 after a restart keeps the last cursor and passes it again; the cockpit keeps none. `--once` makes one pass and
 ends.
@@ -92,7 +106,16 @@ arrived in such a registry in the same pass is skipped with them; running it is 
 for a failed run (section 6). A cursor of `""` (the feed's beginning) is not a renumbering: it runs what it
 reads, which is how a caller asks for old claims on purpose.
 
-The rules are read when the listener starts and again in a pass that brings a claim of the rule template.
+**Starting at the beginning.** A rule applies to every matching claim after where the listener started: from
+the beginning, that is every trusted claim the feed holds. A first start therefore runs each old matching claim
+once, which is what MH asked for. It does not misfire on a restart: a listener started again from the
+beginning finds every run it made in the jobs journal (section 5), runs nothing twice, and counts those
+matches in its line (`ranBefore`) rather than listing each. A rule that appears while the listener runs applies
+from the listener's start too: the rules are read when the listener starts and again in a pass that brings a
+claim of the rule template, and a pass that finds a rule no earlier scan from the start has read with reads
+from the start again (the journal again makes the older rules run nothing). With `--since`, the start is that
+cursor: a claim before it runs for no rule, not even for one said later. A registry the feed names `reread`
+runs nothing as above; from the beginning (cursor `""`) the feed names none.
 
 The listener runs on its own, not inside `serve`: a serve connection belongs to a frontend and ends with it, and
 a workflow it started would end with it too.
@@ -107,7 +130,7 @@ rule id's first 12>`, so two rules running one workflow on one claim do not shar
 recorded run, signed with this checkout's key, as for any workflow run.
 
 **The link from a run to its rule and claim is signed.** A run that recorded at least one step ends with one
-claim the listener says, of the module's template `listen-ran`, about the run's last step: `rule` and `claim`
+claim the listener says, of the package's template `listen-ran`, about the run's last step: `rule` and `claim`
 (the two ids, `ref` fields), `workflow`, and `state` (`succeeded` or `failed`). So whoever reads the run's
 records can check which rule and which claim started it, whatever value filled the hole. This is the only
 claim the listener says, and it says it only about a run that a counted rule and a trusted claim started; it
@@ -130,7 +153,9 @@ run nothing twice.
 
 This fits SPEC §13 ("no authoritative state of its own"): the jobs journal is the checkout's log of what it ran,
 which exists already for `workflow run`; the listener only reads it. No answer of publish, say or ask depends on
-it. Deleting it means only that claims read again from an older cursor run again.
+it. Deleting it means that claims read again run again; since a listener starts at the beginning by default, a
+listener started after the journal is deleted runs every matching claim once more. `listen-ran` claims say what
+ran, so whoever wants to avoid that reads them first.
 
 ### 6 Failure
 
@@ -149,7 +174,8 @@ it. Deleting it means only that claims read again from an older cursor run again
 
 ### 7 Surfaces
 
-- Go: `listenmod.Rules`, `listenmod.New(c).Pass` (one pass from a cursor) and `listenmod.Listen` (passes until the
+- Go: `listenmod.Rules`, `listenmod.New(c, from).Pass` (one pass from a cursor, for a listener that started at
+  `from`) and `listenmod.Listen` (passes until the
   context ends). The command line only parses and prints.
 - Command line: `cockpit listen run [--since CURSOR] [--interval D] [--once]` and `cockpit listen rules
   [--json]`.
@@ -174,12 +200,10 @@ it. Deleting it means only that claims read again from an older cursor run again
   installed workflows, with values from claims that key's rule selects. That is a statement of what
   configuring the listener means, not a guard: the operator chooses the scopes and the tiers.
 - The core gains one field: the feed names the registries it read again from their start (`reread`). The
-  module brings two templates (`listen-rule`, `listen-ran`) and two commands, and reads through `Ask` and the
-  jobs journal. It runs through workflowmod, which it imports, and says through `Say`.
+  module brings two commands and no template (a package brings `listen-rule` and `listen-ran`), and reads
+  through `Ask` and the jobs journal. It runs through workflowmod, which it imports, and says through `Say`.
 
 ## Open questions
 
-None for MH. The choices made here that could have gone the other way: the rule template comes from the
-module's words rather than a package (it is the listener's own vocabulary and is admitted like a package's); the
-listener starts at "now" rather than at the beginning (a new rule does not run on every old claim); a failed run
-is not retried.
+None. MH decided the three choices the proposal named (see Status): the templates come from a package, the
+listener starts at the beginning, and a failed run is not retried.

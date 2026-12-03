@@ -7,13 +7,16 @@
 - **A listener: a claim runs an installed workflow** (MH, 03.12.; ADR-026, SPEC §12.7). The optional module
   `listen` (linked in `cockpit/defaults`, off until `listen.rules` names scopes) follows the feed and, when a
   trusted claim matches a rule, runs the rule's installed workflow as `workflow run` does, with one hole filled
-  from the claim: its id, its `about`, or a field. A rule is a signed claim of the module's template `listen-rule`
-  (admitted with `claims.allowedModules: ["listen"]`) in a `listen.rules` scope, read with the reader's trust;
-  a rule no trusted key signed does nothing. Each rule runs once per claim (the jobs journal's origin), a failed
+  from the claim: its id, its `about`, or a field. A rule is a signed claim of the template `listen-rule` in a
+  `listen.rules` scope, read with the reader's trust; a rule no trusted key signed does nothing. The module brings
+  no template (MH, 03.12.): an installed, allowed package brings `listen-rule` and `listen-ran`, under its own
+  predicates; without one there are no rules, and `listen rules` and each pass say why (`note`). Each rule runs once per claim (the jobs journal's origin), a failed
   run is not retried, and a run that recorded a step ends with one signed `listen-ran` claim linking its last step
-  to the rule and the claim (a `listen-ran` itself never runs anything, and `listen.rules` needs
-  `claims.allowedModules` to name `listen`). `cockpit listen run [--since CURSOR] [--interval D] [--once]` prints one JSON line per
-  pass with the cursor to resume from; `cockpit listen rules` (and serve's `listen/rules`) lists the rules in force
+  to the rule and the claim (a `listen-ran` itself never runs anything). `cockpit listen run [--since CURSOR]
+  [--interval D] [--once]` starts at the beginning unless `--since` says otherwise (MH, 03.12.), so a claim said
+  before the listener started runs too, once: what the jobs journal holds is counted (`ranBefore`), not run again,
+  and a rule said later applies from the listener's start as well. It prints one JSON line per pass with the
+  cursor to resume from; `cockpit listen rules` (and serve's `listen/rules`) lists the rules in force
   and why others are not. Go: `listenmod.Rules`, `Listener.Pass`, `listenmod.Listen`.
 - **`ask feed` names a registry it read from its start** (`reread`, SPEC §9.10): one whose numbering changed
   since the cursor, or a source that joined the federation since, on every page until it is read to its end, so
