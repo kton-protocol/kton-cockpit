@@ -40,8 +40,8 @@
   patched view still equals a full build (`TestOxigraph_APatchedViewIsAFullBuild` and
   `TestOxigraph_AViewAfterASourceLeftIsAFullBuild` over seeds 1-200), and
   `TestOxigraph_APatchReadsWhatEveryMovedRegistryBrought` (one, two and 200 registries per request) and three more
-  steps of `TestOxigraph_AnIncrementalUnionIsTheUnionOfItsGraphs` fail if the cheaper path drops a change (SPEC
-  §12.4). Locally a round's patch requests went from 13.3 to 3.6 s summed over the readers (2612 -> 572 requests),
+  steps of `TestOxigraph_AnIncrementalUnionIsTheUnionOfItsGraphs` fail if the cheaper path drops a change
+  (SPEC §12.4). Locally a round's patch requests went from 13.3 to 3.6 s summed over the readers (2612 -> 572 requests),
   the join round's from 30.5 to 10.1 s. lanes-scale u6x15 (join, restart), main 2a9da20 -> this, "patch the view"
   median (p95) s: ai1 rounds 2-3 1.14-1.88 -> 0.56-1.30, join 4.82 (14.66) -> 3.51 (14.08), after the restart
   2.19 -> 0.92; PC rounds 2-3 0.94-1.25 -> 0.51-0.73, join 3.61 -> 2.50. First ask median: ai1 rounds 2-3 1.63-2.52
