@@ -18,6 +18,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"strings"
 
 	"github.com/kton-protocol/kton-cockpit/cockpit"
 )
@@ -51,7 +52,16 @@ func scopeSeed(ctx context.Context, args []string) error {
 				return fmt.Errorf("--parent expects the name of a scope this repo configures, or a scope id")
 			}
 			req.Parent = args[i]
+		case "--as":
+			i++
+			if i >= len(args) {
+				return fmt.Errorf("--as expects a key name of identity.keyring (<name>-claims.key)")
+			}
+			req.As = args[i]
 		default:
+			if strings.HasPrefix(args[i], "-") {
+				return fmt.Errorf("unknown flag %q; usage: cockpit scope seed <name> [--parent <configured-name|scope-id>] [--as <key>]", args[i])
+			}
 			if req.Name != "" {
 				return fmt.Errorf("seed takes one name, got %q and %q", req.Name, args[i])
 			}
@@ -59,13 +69,14 @@ func scopeSeed(ctx context.Context, args []string) error {
 		}
 	}
 	if req.Name == "" {
-		return fmt.Errorf("usage: cockpit scope seed <name> [--parent <configured-name|scope-id>]")
+		return fmt.Errorf("usage: cockpit scope seed <name> [--parent <configured-name|scope-id>] [--as <key>]")
 	}
 	res, err := cockpit.New(cockpit.Start{}).ScopeSeed(ctx, req)
 	if err != nil { // also when it is opened but committing failed: the error says not to seed it again
 		return err
 	}
 	fmt.Printf("opened scope %q\n  %s\n", res.Name, res.ID)
+	fmt.Printf("  signed by %s (keyid %s)\n", graphicOnly(res.Key), shortKeyID(res.KeyID))
 	if res.Parent != "" {
 		fmt.Printf("  under parent %s — `cockpit scope seal %s` records its head there\n", res.Parent, res.Name)
 	} else {
@@ -113,4 +124,11 @@ func scopeRead(ctx context.Context, args []string) error {
 	fmt.Println(graphicOnly(res.Line))
 	fmt.Printf("\nnothing was ingested: this file was read where it lies and the copy is gone.\n")
 	return nil
+}
+
+func shortKeyID(id string) string {
+	if len(id) > 16 {
+		return id[:16]
+	}
+	return id
 }

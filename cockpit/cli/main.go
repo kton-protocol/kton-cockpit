@@ -166,9 +166,12 @@ func usage() { fmt.Fprint(os.Stderr, usageText()) }
 
 // helpFor answers `cockpit <command> --help` with that command's lines of the usage, before the
 // command runs: `init --help` used to scaffold the current directory, `mcp --help` to start the
-// server. The verbs answer --help with their fields themselves (verbhelp.go).
+// server. The verbs answer --help with their fields themselves (verbhelp.go). A --help or -h anywhere
+// after the command, up to a `--`, asks for it too: `scope seed --help` used to sign a genesis claim for a
+// scope named "--help" (userinterface da39fdd8). What follows `--` is a command's own argument
+// (`run ... -- tool --help`) and is left alone.
 func helpFor(args []string) (string, bool) {
-	if len(args) != 2 || (args[1] != "--help" && args[1] != "-h") {
+	if len(args) < 2 || !asksHelp(args[1:]) {
 		return "", false
 	}
 	switch args[0] {
@@ -193,6 +196,19 @@ func helpFor(args []string) (string, bool) {
 	return b.String(), true
 }
 
+// asksHelp reports whether args carry --help or -h before a `--`.
+func asksHelp(args []string) bool {
+	for _, a := range args {
+		if a == "--" {
+			return false
+		}
+		if a == "--help" || a == "-h" {
+			return true
+		}
+	}
+	return false
+}
+
 func usageText() string {
 	return fmt.Sprintf(`cockpit - kton-cockpit
 
@@ -207,7 +223,7 @@ usage:
   cockpit run --dir DIR --in [NAME=]FILE... -- COMMAND...
                    run one step in DIR (inputs copied in), record what it wrote there
 %s  cockpit run      also run folders: new / <slug> / list — clone inputs, execute, record
-  cockpit scope    seed / seal / read a nekton scope
+  cockpit scope    seed <name> [--parent P] [--as KEY] / seal <name> / read <file> — a nekton scope
   cockpit pin      pin the image publish and run execute in, by digest (pin <image>)
   cockpit trust    add <tier> <peer checkout|git URL|source name> / list / remove <tier>
   cockpit federation  add <name> <git-URL|checkout> / list / pull / remove — read other registries

@@ -33,6 +33,12 @@
 
 ### Fixed
 
+- **`cockpit scope seed --help` prints usage instead of signing a scope named `--help`** (userinterface
+  da39fdd8). `--help`/`-h` anywhere after a command, up to `--`, prints its usage and runs nothing; a scope
+  name starting with `-` is refused (`scope.name`), in the Go API too.
+- **`scope seed --as <key>` and the signing key in its answer** (userinterface d7df2da7): seed signs with a
+  keyring key like `say --as`, and prints `signed by <key> (keyid …)`; `ScopeSeedResult` gains `key` and
+  `keyId`.
 - **`cockpit listen rules` names the action a rule calls** (cockpit-runtime, workgroup@1 walkthrough): a rule that
   names a module action (ADR-026 A1) printed as `run , hole …`, with the empty workflow name; it now reads
   `call <module>.<name>, hole … <- …`. A workflow rule reads as before; `--json` is unchanged.

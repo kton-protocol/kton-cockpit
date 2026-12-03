@@ -843,6 +843,14 @@ answer names its id and says not to seed it again.
 
 > **Checked by:** `TestScopeSeed_ANameIsOpenedOnce`.
 
+`scope seed` MUST refuse a name that starts with `-` (`scope.name`): it reads as a flag, and a seed cannot
+be taken back. `--help` or `-h` anywhere after a command, up to a `--`, prints that command's usage and runs
+nothing. `scope seed --as <key>` signs the seed with that key of `identity.keyring`, under the same rules
+as `say --as` (§8.7, `identity.as`), and the answer names the key that signed it, by name and keyid.
+
+> **Checked by:** `TestScopeSeed_HelpAndFlagLikeNamesSignNothing`, `TestScopeSeed_NamesTheSigningKey`,
+> `TestScopeSeed_RefusesAFlagNameAndSignsAsTheNamedKey`, `TestCommandHelp_AnswersBeforeTheCommandRuns`.
+
 `scope seed`, `scope seal` and `scope read` are a Go API first — `cockpit.ScopeSeed`, `ScopeSeal` and
 `ScopeRead` on `*Cockpit` — with the command line on top: it parses, calls them and prints (PRINCIPLES.md,
 principle 3). A refusal they make carries a code (`scope.name`, `scope.exists`, `scope.unknown`,
