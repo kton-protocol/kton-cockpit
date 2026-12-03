@@ -177,23 +177,35 @@ func (d *Daemon) prepareView(ctx context.Context, cfg *config.Config, keys []ed2
 		return nil, err
 	}
 	tr.Mark("position check (index states)")
+	// A registry another reader is reading (its lock held) is not waited for in turn: this reader goes on with
+	// the next and comes back to it once it has been through the others (convoy.go). Readers that start
+	// together, walking the same registries in the same order, so spread over them instead of queueing behind
+	// the first: each registry is read once, by whoever took it, and the others find it current.
+	var moved []int
 	for i, r := range dirs {
-		s := states[regs[i]]
-		if unmoved(r.dir, s, keys) {
-			continue
+		if !unmoved(r.dir, states[regs[i]], keys) {
+			moved = append(moved, i)
 		}
-		var t0 time.Time
-		if tr != nil {
-			t0 = time.Now()
-		}
-		changed, err := d.apply(ctx, r.layer, r.dir, keys, s, epoch)
-		if err != nil {
-			return nil, fmt.Errorf("reading %s registry %s into the index: %w", r.layer, r.dir, err)
-		}
-		if tr != nil {
-			tr.Detail(sourceName(r.layer, r.dir, changed), time.Since(t0))
-		}
-		kept = kept && !changed
+	}
+	err = d.applyAll(ctx, len(moved), func(j int) string { return regs[moved[j]] }, states,
+		func(j int, s regState, wait bool) (bool, bool, error) {
+			r := dirs[moved[j]]
+			var t0 time.Time
+			if tr != nil {
+				t0 = time.Now()
+			}
+			changed, skipped, err := d.apply(ctx, r.layer, r.dir, keys, s, epoch, wait)
+			if err != nil {
+				return false, false, fmt.Errorf("reading %s registry %s into the index: %w", r.layer, r.dir, err)
+			}
+			if tr != nil && !skipped {
+				tr.Detail(sourceName(r.layer, r.dir, changed), time.Since(t0))
+			}
+			kept = kept && !changed
+			return changed, skipped, nil
+		})
+	if err != nil {
+		return nil, err
 	}
 	tr.Mark("delta projection (moved sources)")
 	// What each registry had brought when this build read it: the numbers the view is marked with, read
@@ -409,18 +421,19 @@ func unmoved(dir string, s regState, trusted []ed25519.PublicKey) bool {
 }
 
 // apply brings one registry up to date and reports whether anything was read. s is the registry's state
-// as prepare read it for all of them; apply reads it again under the registry's lock.
+// as prepare read it for all of them; apply reads it again under the registry's lock. Unless wait, a registry
+// whose lock another reader holds is left as it is and reported skipped (convoy.go).
 //
 // epoch is the store's epoch the query read before any registry (epoch.go): the position, cursor and keys are
 // written only while it stands, so a read the store was emptied under leaves the registry unread, never
 // current with what the emptying took.
-func (d *Daemon) apply(ctx context.Context, layer, dir string, trusted []ed25519.PublicKey, s regState, epoch string) (bool, error) {
+func (d *Daemon) apply(ctx context.Context, layer, dir string, trusted []ed25519.PublicKey, s regState, epoch string, wait bool) (changed, skipped bool, err error) {
 	reg := regIRI(dir)
 	// The Stat first, then the position, then the records (kton#233): what is stored was true no later than
 	// what was read after it, so a change in between shows as a move next time, never as current.
 	st, err := binaries.ReadStat(dir)
 	if err != nil {
-		return false, err
+		return false, false, err
 	}
 	stat := st.String()
 	if st.Racy {
@@ -428,7 +441,7 @@ func (d *Daemon) apply(ctx context.Context, layer, dir string, trusted []ed25519
 	}
 	pos, err := core.ReadPosition(dir)
 	if err != nil {
-		return false, err
+		return false, false, err
 	}
 	pb, _ := json.Marshal(pos)
 	now := string(pb)
@@ -448,7 +461,7 @@ func (d *Daemon) apply(ctx context.Context, layer, dir string, trusted []ed25519
 		return true
 	}
 	if current(s) {
-		return false, d.noteStat(ctx, reg, s, stat)
+		return false, false, d.noteStat(ctx, reg, s, stat)
 	}
 	if d.Dir != "" { // two cockpits reading the same registry take turns; the second finds it current
 		tr := trace.From(ctx)
@@ -456,19 +469,29 @@ func (d *Daemon) apply(ctx context.Context, layer, dir string, trusted []ed25519
 		if tr != nil {
 			t0 = time.Now()
 		}
-		unlock, err := flock.Lock(filepath.Join(d.Dir, strings.TrimPrefix(reg, kNS+"reg:")+".lock"))
-		if err != nil {
-			return false, err
+		lock := filepath.Join(d.Dir, strings.TrimPrefix(reg, kNS+"reg:")+".lock")
+		var unlock func()
+		if wait {
+			if unlock, err = flock.Lock(lock); err != nil {
+				return false, false, err
+			}
+			if tr != nil {
+				tr.Detail("waited for "+sourceName(layer, dir, true), time.Since(t0))
+			}
+		} else {
+			var held bool
+			if unlock, held, err = flock.TryLock(lock); err != nil {
+				return false, false, err
+			} else if held {
+				return false, true, nil
+			}
 		}
 		defer unlock()
-		if tr != nil {
-			tr.Detail("waited for "+sourceName(layer, dir, true), time.Since(t0))
-		}
 		if s, err = d.state(ctx, reg); err != nil {
-			return false, err
+			return false, false, err
 		}
 		if current(s) {
-			return false, d.noteStat(ctx, reg, s, stat)
+			return false, false, d.noteStat(ctx, reg, s, stat)
 		}
 	}
 
@@ -479,20 +502,27 @@ func (d *Daemon) apply(ctx context.Context, layer, dir string, trusted []ed25519
 	// signal above; this parse of every line happens only here, for a registry whose position moved.
 	kernelPos, err := kernelPosition(layer, dir)
 	if err != nil {
-		return false, err
+		return false, false, err
 	}
 	held := kernelPos.Held
 
 	var last core.Position
 	_ = json.Unmarshal([]byte(s.position), &last)
 	since := s.cursor
-	newKey := false
-	for k := range want {
-		newKey = newKey || !s.keys[k]
+	var added []ed25519.PublicKey // trusted keys the registry was not attributed under yet
+	for _, k := range trusted {
+		if !s.keys[hex.EncodeToString(k)] {
+			added = append(added, k)
+		}
 	}
-	// A registry read before the index kept its Held digest is read from 0 once (s.held == "").
-	if s.position == "" || !s.numbered || s.held == "" || last.Epoch != pos.Epoch || (last.Objects != pos.Objects && last.MaxSeq == pos.MaxSeq) || newKey {
+	// A registry read before the index kept its Held digest is read from 0 once (s.held == ""). A key added is
+	// no reason to: what it signed before the cursor is attributed to it alone (keyjoin.go).
+	if s.position == "" || !s.numbered || s.held == "" || last.Epoch != pos.Epoch || (last.Objects != pos.Objects && last.MaxSeq == pos.MaxSeq) ||
+		(rereadOnNewKey && len(added) > 0) {
 		since = 0
+	}
+	if since == 0 && s.cursor > 0 {
+		rereads.Add(1)
 	}
 	var keys []ed25519.PublicKey
 	all := map[string]bool{}
@@ -516,13 +546,17 @@ func (d *Daemon) apply(ctx context.Context, layer, dir string, trusted []ed25519
 	var chain []chainRecord   // every record the registry returned, for the chain links (nekton)
 	var said kernelSaid       // what its kernel says of those records and of those it held waiting before
 	var waitedBefore []string // the claims it held waiting at the last read
+	// What the keys added signed before the cursor: their attribution graphs alone (keyjoin.go), and, for
+	// claims, the chain records that file them under their scopes.
+	var byKey []projected
+	var byKeyChain []chainRecord
 	cursor := 0
 	if _, err := os.Stat(dir); err == nil {
 		switch layer {
 		case "plankton":
 			r, err := binaries.OpenPlanktonSource(dir)
 			if err != nil {
-				return false, err
+				return false, false, err
 			}
 			recs := r.Records(since)
 			if since > 0 {
@@ -535,19 +569,26 @@ func (d *Daemon) apply(ctx context.Context, layer, dir string, trusted []ed25519
 					kg[pregistry.HeldKey(rec)] = g
 				}
 				if lost, err := d.lostRecords(ctx, reg, s.held, held, kg); err != nil {
-					return false, err
+					return false, false, err
 				} else if lost {
 					since, recs = 0, r.Records(0)
 				}
 			}
 			if ps, err = projectPlankton(r, recs, keys); err != nil {
-				return false, err
+				return false, false, err
+			}
+			if since > 0 && len(added) > 0 {
+				signed, err := addedAttributionPlankton(r, r.Records(0), added)
+				if err != nil {
+					return false, false, err
+				}
+				byKey = signed
 			}
 			cursor = min(r.MaxSeq(), pos.MaxSeq)
 		default:
 			r, err := binaries.OpenNektonSource(dir)
 			if err != nil {
-				return false, err
+				return false, false, err
 			}
 			recs := r.Records(since)
 			if since > 0 {
@@ -556,12 +597,15 @@ func (d *Daemon) apply(ctx context.Context, layer, dir string, trusted []ed25519
 					kg[nregistry.HeldKey(rec)] = nanopub.RecordBase(rec.ClaimID)
 				}
 				if lost, err := d.lostRecords(ctx, reg, s.held, held, kg); err != nil {
-					return false, err
+					return false, false, err
 				} else if lost {
 					since, recs = 0, r.Records(0)
 				}
 			}
 			ps = projectNekton(recs, keys)
+			if since > 0 && len(added) > 0 {
+				byKey, byKeyChain = addedAttributionNekton(r.Records(0), added)
+			}
 			cursor = min(r.MaxSeq(), pos.MaxSeq)
 			chain = chainRecords(recs)
 			ids := make([]string, len(chain))
@@ -572,7 +616,7 @@ func (d *Daemon) apply(ctx context.Context, layer, dir string, trusted []ed25519
 			// had while it waited), so what this registry held waiting at the last read is asked by id.
 			waitedBefore, err = d.previouslyDeferred(ctx, reg)
 			if err != nil {
-				return false, err
+				return false, false, err
 			}
 			if since > 0 {
 				ids = append(ids, waitedBefore...)
@@ -580,7 +624,7 @@ func (d *Daemon) apply(ctx context.Context, layer, dir string, trusted []ed25519
 			said = askKernel(r, ids)
 		}
 	} else if !os.IsNotExist(err) {
-		return false, err
+		return false, false, err
 	}
 
 	// Readers do not wait for the lock, and a full read can run while the position stays what it was
@@ -601,13 +645,21 @@ func (d *Daemon) apply(ctx context.Context, layer, dir string, trusted []ed25519
 			newAttests = append(newAttests, p.attributionGraph(kid))
 		}
 	}
+	for _, p := range byKey {
+		for _, kid := range slices.Sorted(maps.Keys(p.attr)) {
+			newAttests = append(newAttests, p.attributionGraph(kid))
+		}
+	}
+	if since > 0 && len(added) > 0 {
+		keyJoinReads.Add(1)
+	}
 	fresh, err := d.unseen(ctx, reg, "holds", newHeld)
 	if err != nil {
-		return false, err
+		return false, false, err
 	}
 	freshAttest, err := d.unseen(ctx, reg, "attests", newAttests)
 	if err != nil {
-		return false, err
+		return false, false, err
 	}
 	// The registry's attestation digests per scope and key (ADR-025 D2.1), before arrive takes the fresh graphs
 	// out of freshAttest: a full read writes every row again, a read from the cursor adds what it brought first.
@@ -617,8 +669,8 @@ func (d *Daemon) apply(ctx context.Context, layer, dir string, trusted []ed25519
 		if since > 0 {
 			only = maps.Clone(freshAttest)
 		}
-		if attDel, attIns, err = d.attestUpdate(ctx, reg, since == 0, attestDigests(ps, chain, only)); err != nil {
-			return false, err
+		if attDel, attIns, err = d.attestUpdate(ctx, reg, since == 0, attestDigests(slices.Concat(ps, byKey), slices.Concat(chain, byKeyChain), only)); err != nil {
+			return false, false, err
 		}
 	}
 	arrivals := s.arrivals
@@ -647,6 +699,19 @@ func (d *Daemon) apply(ctx context.Context, layer, dir string, trusted []ed25519
 			arrive(g, freshAttest)
 		}
 	}
+	// What a key added signed before the cursor: its attribution, filed as a full read files it; the record
+	// itself, held already, is not written again.
+	for _, p := range byKey {
+		for _, kid := range slices.Sorted(maps.Keys(p.attr)) {
+			recs.Write(p.attr[kid])
+			g := p.attributionGraph(kid)
+			m("<"+reg+">", "attests", "<"+g+">")
+			m("<"+g+">", "of", "<"+p.graph+">")
+			m("<"+g+">", "keyid", nqLit(kid))
+			attestsNow[g] = true
+			arrive(g, freshAttest)
+		}
+	}
 	links := linkNQuads(chain)
 	if links != "" {
 		meta.WriteString(links)
@@ -660,7 +725,7 @@ func (d *Daemon) apply(ctx context.Context, layer, dir string, trusted []ed25519
 	// was, so the next read writes the quads again.
 	if meta.Len() > 0 {
 		if err := d.load(ctx, "application/n-quads", meta.String()); err != nil {
-			return false, fmt.Errorf("recording what was loaded: %w", err)
+			return false, false, fmt.Errorf("recording what was loaded: %w", err)
 		}
 	}
 	if applyHook != nil {
@@ -668,12 +733,12 @@ func (d *Daemon) apply(ctx context.Context, layer, dir string, trusted []ed25519
 	}
 	if recs.Len() > 0 {
 		if err := d.load(ctx, "application/n-quads", recs.String()); err != nil {
-			return false, fmt.Errorf("loading records: %w", err)
+			return false, false, fmt.Errorf("loading records: %w", err)
 		}
 	}
 	if since == 0 {
 		if err := d.forgetDeparted(ctx, reg, heldNow, attestsNow, trustedIDs(keys)); err != nil {
-			return false, err
+			return false, false, err
 		}
 	}
 	var mark strings.Builder
@@ -725,9 +790,9 @@ DELETE WHERE { GRAPH <%[1]s> { <%[2]s> <%[3]sstat> ?st } } ;
 		applyMarkHook(reg)
 	}
 	if _, err := d.post(ctx, "/update", "", url.Values{"update": {done}}); err != nil {
-		return false, fmt.Errorf("marking %s read: %w", reg, err)
+		return false, false, fmt.Errorf("marking %s read: %w", reg, err)
 	}
-	return true, nil
+	return true, false, nil
 }
 
 // noteStat stores stat as reg's Stat when apply found reg current by its full position and the Stat stored

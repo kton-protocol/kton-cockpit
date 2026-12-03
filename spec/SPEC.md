@@ -1940,12 +1940,18 @@ starting another (`TestOxigraph_ADaemonTheEngineRestartedIsFoundAgain`, `-tags d
 key (kton#232), with one attribution graph per key that verifies it; no trust tier is stored. Before a query
 it reads into the store what changed in each registry of the union, by the kernel's position (kton#233):
 an equal position reads nothing, otherwise the records since its cursor, or all of them when the epoch
-changed, when records arrived unnumbered, or when the query trusts a key the registry was not yet
-attributed under, or when the kernel's `Held` digest of the record keys the registry holds differs from the
+changed, when records arrived unnumbered, or when the kernel's `Held` digest of the record keys the registry holds differs from the
 index's own (what it stored at the last read, plus the keys that read brought): a registry that lost a record
 behind the kernel's back (a checkout or merge) is read again from 0, even when its numbering grew meanwhile
 (`Held` detects loss, not a forger who cancels it; `TestOxigraph_ARecordRemovedWhileTheNumberingGrowsIsForgotten`, `-tags docker`); a read only adds until it is done, so a concurrent answer never lacks a record the registry
-held. Whether a registry moved is decided first by a stat of its files, which parses no record: its numbering
+held. A query that trusts a key the registry was not yet attributed under reads from the cursor as for a move
+and adds, of the records before it, only the attribution graphs of the keys added, for the records they signed;
+the store then holds what a read from 0 under the same keys writes
+(`TestKeyJoin_ANewKeyAttributesWhatItSignedWithoutARereadFromZero`, `-tags docker`). A registry is read under
+its own lock, one cockpit at a time; a query MUST NOT wait for a registry another holds while others of its union
+are free: it reads those first and comes back to the held one, which another cockpit has then usually made
+current, and waits only when every registry it has left is held
+(`TestConvoy_ABuildGoesOnPastAHeldRegistry`, `-tags docker`). Whether a registry moved is decided first by a stat of its files, which parses no record: its numbering
 and the path, size, modification time and status-change time (ctime) of every object file, stored beside
 the position when the index last found the registry current. A write to a file moves its ctime, which,
 unlike the modification time, cannot be set back, so a line overwritten with bytes of the same length and
