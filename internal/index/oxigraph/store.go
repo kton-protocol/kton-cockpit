@@ -1059,6 +1059,9 @@ func (d *Daemon) load(ctx context.Context, mediaType, data string) error {
 // the first and the last of them). A write that is not sent again fails as errDropped once the restart is
 // done, so the build that is done again from the start does not meet the daemon still away.
 func (d *Daemon) do(req *http.Request) ([]byte, error) {
+	if requestHook != nil {
+		defer requestHook(req, time.Now())
+	}
 	if dropWrite != nil && req.URL.Path != "/query" && dropWrite() {
 		return nil, fmt.Errorf("%w: dropped by a test", errDropped)
 	}
@@ -1079,6 +1082,10 @@ func (d *Daemon) do(req *http.Request) ([]byte, error) {
 	}
 	return body, nil
 }
+
+// requestHook, when a test sets it, sees every request the daemon was sent and when it was sent; it is called
+// once the answer is read.
+var requestHook func(req *http.Request, sent time.Time)
 
 type httpStatus struct {
 	code int

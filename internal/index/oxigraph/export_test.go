@@ -7,8 +7,10 @@ import (
 	"sync/atomic"
 
 	"context"
+	"net/http"
 	"net/url"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -533,4 +535,50 @@ func SetRereadOnNewKey(on bool) func() {
 	old := rereadOnNewKey
 	rereadOnNewKey = on
 	return func() { rereadOnNewKey = old }
+}
+
+// Request is one request the daemon was sent, for a test that profiles where a build spends its time: its path,
+// the size of what was sent, how long until its answer was read, and the functions of this package on the way to
+// it (innermost first, "name:line"), without the request plumbing.
+type Request struct {
+	Path   string
+	Size   int64
+	Took   time.Duration
+	Frames []string
+}
+
+// SetRequestHook calls f with every request the daemon is sent; it returns the undo.
+func SetRequestHook(f func(Request)) func() {
+	requestHook = func(req *http.Request, sent time.Time) {
+		took := time.Since(sent)
+		pcs := make([]uintptr, 40)
+		n := runtime.Callers(3, pcs)
+		fr := runtime.CallersFrames(pcs[:n])
+		var frames []string
+		for {
+			x, more := fr.Next()
+			name := x.Function
+			if i := strings.LastIndex(name, "/oxigraph."); i >= 0 {
+				name = name[i+len("/oxigraph."):]
+				switch name {
+				case "(*Daemon).do", "(*Daemon).post", "(*Daemon).selectCSV", "(*Daemon).selectTerms", "(*Daemon).update":
+				default:
+					frames = append(frames, name+":"+strconv.Itoa(x.Line))
+				}
+			}
+			if !more {
+				break
+			}
+		}
+		f(Request{Path: req.URL.Path, Size: req.ContentLength, Took: took, Frames: frames})
+	}
+	return func() { requestHook = nil }
+}
+
+// SetArrivedChunk sets how many moved registries one request of a patch reads the arrivals of, for a test; it
+// returns the undo.
+func SetArrivedChunk(n int) func() {
+	was := arrivedChunk
+	arrivedChunk = n
+	return func() { arrivedChunk = was }
 }

@@ -45,6 +45,27 @@
 
 ### Changed
 
+- **A cheaper "patch the view"** (MH 03.12., ask speed fix (a); PLAN findings 32-35). Profiled with the new
+  `TestScale_PatchProfile` (30 lanes, each reading every other, a request hook naming each daemon request's call
+  site), a patch spent most of its time on two SELECTs per moved registry, sent one after the other (1800 of 2612
+  requests in a round, 7.0 of 13.3 s summed over the readers), and on its one update, whose cost was its number of
+  statements: four per listed scope and one per moved registry and graph hash. Now what every moved registry brought
+  is read in one request (one more for the claims a kernel settled); the union and the mark are edited with one
+  statement per kind of change, the graphs named in `VALUES`; a scope graph adopted in place of another writes into
+  the union only what its predecessor did not hold instead of the whole graph again; the listings, reader graph and
+  graph hashes come from the mark the patch reads anyway; reads that do not depend on each other go out together;
+  and a seed from the predecessor lists the store's graph names once instead of twice. Answers are unchanged: the
+  patched view still equals a full build (`TestOxigraph_APatchedViewIsAFullBuild` and
+  `TestOxigraph_AViewAfterASourceLeftIsAFullBuild` over seeds 1-200), and
+  `TestOxigraph_APatchReadsWhatEveryMovedRegistryBrought` (one, two and 200 registries per request) and three more
+  steps of `TestOxigraph_AnIncrementalUnionIsTheUnionOfItsGraphs` fail if the cheaper path drops a change
+  (SPEC §12.4). Locally a round's patch requests went from 13.3 to 3.6 s summed over the readers (2612 -> 572 requests),
+  the join round's from 30.5 to 10.1 s. lanes-scale u6x15 (join, restart), main 2a9da20 -> this, "patch the view"
+  median (p95) s: ai1 rounds 2-3 1.14-1.88 -> 0.56-1.30, join 4.82 (14.66) -> 3.51 (14.08), after the restart
+  2.19 -> 0.92; PC rounds 2-3 0.94-1.25 -> 0.51-0.73, join 3.61 -> 2.50. First ask median: ai1 rounds 2-3 1.63-2.52
+  -> 1.15-1.92 s, join 6.15 -> 4.97 s; PC 1.80-2.05 -> 1.31-1.63 s, join 5.84 -> 4.43 s. The p95 tails are flush
+  restarts (finding 26) and the join round's seed and update, which still copy and rewrite in proportion to the view.
+
 - **A cold index read no longer waits for the daemon's write-ahead-log flush** (cockpit-runtime df51959f). Since
   #346 the sweep after every build restarted the daemon with `optimize` once its log passed 512 MiB, and a cold build
   always writes more than that (0.7-3.1 GB), so the reader that built waited for the flush of its own writes: the whole

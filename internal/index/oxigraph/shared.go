@@ -903,27 +903,45 @@ func unionEdit(u *strings.Builder, slot string, del, add map[string]Quad, moved 
 		}
 		u.WriteString("} " + held + " } ;\n")
 	}
-	for _, g := range byEdit {
-		u.WriteString("DELETE { GRAPH " + c + " { ?s ?p ?o } } WHERE { GRAPH <" + delIRI(g) + "> { ?s ?p ?o } " + held + " } ;\n")
-	}
-	for _, m := range moved {
-		// The successor is the same scope's next state: most of what the predecessor held it holds too, and the
-		// anti-join on it leaves the few triples that went for the costlier check against every listed graph.
-		succ := ""
-		if m[1] != "" {
-			succ = "MINUS { GRAPH <" + m[1] + "> { ?s ?p ?o } } "
+	// One statement for every graph of a kind, not one per graph: a patch over the scopes of a round lists most of
+	// them, and the statements of an update cost the store each (PLAN finding 33). The graphs are bound from
+	// VALUES, so the store reads each by its name.
+	if len(byEdit) > 0 {
+		var dels []string
+		for _, g := range byEdit {
+			dels = append(dels, delIRI(g))
 		}
-		u.WriteString("DELETE { GRAPH " + c + " { ?s ?p ?o } } WHERE { GRAPH <" + m[0] + "> { ?s ?p ?o } " + succ + held + " } ;\n")
+		u.WriteString("DELETE { GRAPH " + c + " { ?s ?p ?o } } WHERE { VALUES ?e {" + iriValues(dels) + " } GRAPH ?e { ?s ?p ?o } " + held + " } ;\n")
+	}
+	none := kNS + "none"
+	pairs := func() string {
+		var b strings.Builder
+		for _, m := range moved {
+			succ := m[1]
+			if succ == "" {
+				succ = none
+			}
+			b.WriteString(" (<" + m[0] + "> <" + succ + ">)")
+		}
+		return b.String()
+	}()
+	if len(moved) > 0 {
+		// What the predecessor holds and its successor does not leaves, unless another graph listed after holds it.
+		u.WriteString("DELETE { GRAPH " + c + " { ?s ?p ?o } } WHERE { VALUES (?was ?now) {" + pairs + " } GRAPH ?was { ?s ?p ?o } FILTER NOT EXISTS { GRAPH ?now { ?s ?p ?o } } " + held + " } ;\n")
 	}
 	if len(add) > 0 {
 		u.WriteString("INSERT DATA { GRAPH " + c + " {\n" + sortedLines(add) + "} } ;\n")
 	}
-	for _, m := range moved {
-		if m[1] != "" {
-			u.WriteString("ADD SILENT <" + m[1] + "> TO " + c + " ;\n")
-		}
+	if len(moved) > 0 {
+		// The union holds each predecessor whole (it is listed until this update) and kept what the successor shares
+		// with it: only what the successor holds and its predecessor did not is written, not the whole graph again.
+		u.WriteString("INSERT { GRAPH " + c + " { ?s ?p ?o } } WHERE { VALUES (?was ?now) {" + pairs + " } GRAPH ?now { ?s ?p ?o } FILTER NOT EXISTS { GRAPH ?was { ?s ?p ?o } } } ;\n")
 	}
-	for _, g := range byEdit {
-		u.WriteString("ADD SILENT <" + insIRI(g) + "> TO " + c + " ;\nADD SILENT <" + sideInsIRI(g) + "> TO " + c + " ;\n")
+	if len(byEdit) > 0 {
+		var ins []string
+		for _, g := range byEdit {
+			ins = append(ins, insIRI(g), sideInsIRI(g))
+		}
+		u.WriteString("INSERT { GRAPH " + c + " { ?s ?p ?o } } WHERE { VALUES ?e {" + iriValues(ins) + " } GRAPH ?e { ?s ?p ?o } } ;\n")
 	}
 }
