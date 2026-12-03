@@ -24,6 +24,9 @@ type Adapter interface {
 	// Idle says, from the pane's text, that the program waits at its prompt with nothing typed and no turn
 	// running. False when the adapter can't tell.
 	Idle(screen string) bool
+	// Dialog says, from the pane's text, that the program waits at a dialog a person must answer (folder
+	// trust, a feedback draft, a confirmation): no wake can go in until it is answered.
+	Dialog(screen string) bool
 	// KeepsTasks says, from the pane's text after Exit, that the program asks whether to stop background
 	// tasks: then the session is left running.
 	KeepsTasks(screen string) bool

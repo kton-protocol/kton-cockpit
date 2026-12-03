@@ -56,12 +56,16 @@ func (f fake) Exit() [][]string {
 
 // InputEmpty: the last line of the pane (the input line) holds no typed text.
 func (f fake) InputEmpty(screen string) bool {
+	if f.shows != nil && (*f.shows == "typed" || *f.shows == "dialog") { // a dialog draws its choice with ❯
+		return false
+	}
 	lines := strings.Split(strings.TrimRight(screen, "\n"), "\n")
 	return !strings.Contains(lines[len(lines)-1], "TYPED")
 }
 func (f fake) KeepsTasks(string) bool { return f.keeps }
 func (f fake) Working(string) bool    { return f.shows != nil && *f.shows == "working" }
 func (f fake) Idle(string) bool       { return f.shows != nil && *f.shows == "idle" }
+func (f fake) Dialog(string) bool     { return f.shows != nil && *f.shows == "dialog" }
 
 func host(t *testing.T, f fake) *Host {
 	t.Helper()
@@ -713,5 +717,124 @@ func TestArrivalUsesTheProgramsTranscript(t *testing.T) {
 	}
 	if p := h.pending("a"); len(p) != 0 {
 		t.Fatalf("kept although it arrived: %+v", p)
+	}
+}
+
+// MH 03.12. (workbench MVP, a): one state word per session, and "prompt" when it waits at a dialog.
+func TestListState(t *testing.T) {
+	shows := ""
+	h := host(t, fake{shows: &shows})
+	if err := h.Adopt("a", t.TempDir(), ""); err != nil {
+		t.Fatal(err)
+	}
+	if st, _ := h.Who("a"); st.State != "stopped" || st.Waiting {
+		t.Fatalf("stopped: %+v", st)
+	}
+	h.keep("a", "look", whyRule)
+	if st, _ := h.Who("a"); !st.Waiting || st.Pending != 1 {
+		t.Fatalf("waiting: %+v", st)
+	}
+	h.take("a")
+	pane, pid, _ := func() (string, int, bool) { h.Start("a", false); return h.pane("a") }()
+	hook(t, h, pid, pane, "SessionStart")
+	for _, c := range []struct{ shows, want string }{
+		{"", "idle"}, {"working", "busy"}, {"dialog", "prompt"},
+	} {
+		shows = c.shows
+		if st, _ := h.Who("a"); st.State != c.want {
+			t.Fatalf("screen %q: state %q, want %q", c.shows, st.State, c.want)
+		}
+	}
+}
+
+func TestClaudeDialog(t *testing.T) {
+	var a ClaudeAdapter
+	for _, d := range []string{
+		" Is this a directory you trust?\n ❯ No, exit\n   Yes, add it\n Enter to confirm · Esc to cancel\n",
+		"  You have 1 unsent feedback draft\n  Enter to review & send · Esc to discard and exit\n",
+		"Do you trust the files in this folder?\n\n❯ 1. Yes, proceed\n  2. No, exit\n\nEnter to confirm · Esc to cancel\n",
+	} {
+		if !a.Dialog(d) {
+			t.Fatalf("not a dialog: %q", d)
+		}
+	}
+	if a.Dialog("done\n───\n❯ \n───\n  ⏵⏵ auto mode on (shift+tab to cycle)\n") {
+		t.Fatal("an idle prompt is a dialog")
+	}
+}
+
+// kton-review on #378: no turn, but the wake's text still in the input line (its Enter swallowed). One Enter
+// sends it; no Escape, no second typing.
+func TestUnsentTextGetsOneEnter(t *testing.T) {
+	shows := ""
+	h := host(t, fake{deaf: true, shows: &shows})
+	started(t, h)
+	n := 0
+	h.sleep = func(float64) { // first try: the text stays in the input; the Enter of the retry starts a turn
+		n++
+		switch {
+		case n == 2:
+			shows = "typed"
+		case n == 60:
+			shows = "working"
+		}
+	}
+	if r, _ := h.Wake("a", "look"); r != typedUnconfirmed {
+		t.Fatalf("wake = %q", r)
+	}
+	if strings.Count(h.screen("a"), "look") != 1 || strings.Contains(h.screen("a"), "^[") {
+		t.Fatalf("typed twice or Escape pressed:\n%s", h.screen("a"))
+	}
+	if len(h.pending("a")) != 0 {
+		t.Fatalf("kept: %+v", h.pending("a"))
+	}
+}
+
+// Still unsent after that Enter: kept as not sent, which no flush types again.
+func TestStillUnsentIsKeptNotRetyped(t *testing.T) {
+	shows := ""
+	h := host(t, fake{deaf: true, shows: &shows})
+	started(t, h)
+	h.sleep = func(float64) { shows = "typed" }
+	if r, _ := h.Wake("a", "look"); r != "queued: "+whyNotSent {
+		t.Fatalf("wake = %q", r)
+	}
+	p := h.pending("a")
+	if len(p) != 1 || retypable(p[0]) {
+		t.Fatalf("pending: %+v", p)
+	}
+	if strings.Count(h.screen("a"), "look") != 1 {
+		t.Fatalf("typed twice:\n%s", h.screen("a"))
+	}
+}
+
+// kton-review F1 on #380: a dialog draws its choice with ❯ and looks like typed input; Enter would answer it
+// for the person. A session at a dialog is typed nothing and pressed nothing; the wake waits (retypable).
+func TestDialogGetsNothingTypedOrPressed(t *testing.T) {
+	shows := "dialog"
+	h := host(t, fake{deaf: true, shows: &shows})
+	started(t, h)
+	if r, _ := h.Wake("a", "look"); r != "queued: "+whyDialog {
+		t.Fatalf("wake = %q", r)
+	}
+	if strings.Contains(h.screen("a"), "look") {
+		t.Fatalf("typed into a dialog:\n%s", h.screen("a"))
+	}
+	if p := h.pending("a"); len(p) != 1 || !retypable(p[0]) {
+		t.Fatalf("pending: %+v", p)
+	}
+}
+
+// A dialog that appears after the first try: the retry presses nothing.
+func TestRetryPressesNothingIntoADialog(t *testing.T) {
+	shows := ""
+	h := host(t, fake{deaf: true, shows: &shows})
+	started(t, h)
+	h.sleep = func(float64) { shows = "dialog" }
+	if r, _ := h.Wake("a", "look"); r != "queued: "+whyDialog {
+		t.Fatalf("wake = %q", r)
+	}
+	if strings.Count(h.screen("a"), "look") != 1 || strings.Contains(h.screen("a"), "^[") {
+		t.Fatalf("typed twice or Escape:\n%s", h.screen("a"))
 	}
 }
