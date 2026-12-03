@@ -77,6 +77,9 @@ var shareNothing bool
 // check (D2.4).
 var adopted, derivedInPlace, derivedCopies, builtScopes, refusedGraphs atomic.Int64
 
+// adoptedByEdit counts the adoptions whose union edit was the copy's recorded edit (ADR-025 M2), for a test.
+var adoptedByEdit atomic.Int64
+
 // afterIdentityLocks runs once a reader holds its identity locks and has decided what to adopt or derive, before
 // the update that writes its mark, for a test (kton-review R2).
 var afterIdentityLocks func(slot string)
@@ -491,11 +494,75 @@ func crossScopes(pairs []replacePair, scopeOf func(string) string, resolved func
 	return out
 }
 
-// dropShared empties graphs a reader released that no mark lists and the registry no longer names, with their
-// side graphs, in chunks (dropChunked). It never fails a query: what it cannot drop now stays for PR D's sweep.
-func (d *Daemon) dropShared(ctx context.Context, graphs []string) {
-	for _, g := range graphs {
+// A released graph is not emptied by the update that releases it: a query of a reader that listed it may have
+// prepared its view before and not yet asked (kton-review F1 on #342), and its dataset names the graph. Every
+// reader that stops listing a graph says so (urn:kton:releasedBy <its view> in urn:kton:shared); its last reader
+// unregisters it (nobody adopts it from then on, and no mark lists it) and marks it urn:kton:dropPending. It is
+// emptied by dropPending once no query of any reader that released it is in flight: each such reader's readers'
+// lock (superseded.go), which a query holds shared from before it prepares until its answer is read, can be taken
+// exclusively. dropPending runs after a query that released a graph has let its own view go, when a dropped view
+// lets its graphs go, and at every sweep, so what stays pending is what a query was reading when it was released,
+// until the next release or sweep after that query ends.
+
+const (
+	releasedByP  = kNS + "releasedBy"
+	dropPendingP = kNS + "dropPending"
+)
+
+// releasedBy is the shared bookkeeping's line saying slot's view no longer lists g.
+func releasedBy(g, slot string) string {
+	return fmt.Sprintf("<%s> <%s> <%s> .\n", g, releasedByP, viewIRI(slot))
+}
+
+// unregisterPending is the update that takes g out of the registry (no reader adopts it any more) and marks it
+// to be emptied, keeping who released it.
+func unregisterPending(g string) string {
+	return fmt.Sprintf("DELETE { GRAPH <%[1]s> { <%[2]s> ?p ?o } } WHERE { GRAPH <%[1]s> { <%[2]s> ?p ?o FILTER(?p != <%[3]s>) } } ;\nINSERT DATA { GRAPH <%[1]s> { <%[2]s> <%[4]s> \"true\" } } ;\n",
+		sharedGraph, g, releasedByP, dropPendingP)
+}
+
+// inFlight tells whether a query of a reader that released g (other than skip, whose lock the caller holds) may
+// still be reading it: one whose readers' lock cannot be taken now. Taken locks are let go at once: a query that
+// starts after cannot reach g, which its reader no longer lists.
+func (d *Daemon) inFlight(ctx context.Context, g, skip string) (bool, error) {
+	if d.Dir == "" {
+		return false, nil
+	}
+	rows, err := d.selectCSV(ctx, url.Values{"query": {fmt.Sprintf(`SELECT ?v WHERE { GRAPH <%s> { <%s> <%s> ?v } }`, sharedGraph, g, releasedByP)}})
+	if err != nil {
+		return true, err
+	}
+	for _, r := range rows {
+		slot, ok := strings.CutPrefix(r["v"], kNS+"view:")
+		if !ok || !iriOK(slot) || slot == skip {
+			continue
+		}
+		unlock, held, err := flock.TryLock(d.readersLock(slot))
+		if err != nil || held {
+			return true, err
+		}
+		unlock()
+	}
+	return false, nil
+}
+
+// dropPending empties the graphs pending a drop that no query is reading any more, with their side graphs and the
+// edit they were derived by (dropChunked), and forgets them. skip is a view whose readers' lock the caller holds
+// exclusively. It never fails a query: what it cannot empty now stays for the next try.
+func (d *Daemon) dropPending(ctx context.Context, skip string) {
+	rows, err := d.selectCSV(ctx, url.Values{"query": {fmt.Sprintf(`SELECT ?g WHERE { GRAPH <%s> { ?g <%s> ?x } }`, sharedGraph, dropPendingP)}})
+	if err != nil {
+		return
+	}
+	for _, r := range rows {
+		g := r["g"]
 		if !strings.HasPrefix(g, sgPrefix) || !iriOK(g) {
+			continue
+		}
+		if busy, err := d.inFlight(ctx, g, skip); err != nil || busy {
+			continue
+		}
+		if again, err := d.listedElsewhere(ctx, "", []string{g}); err != nil || again[g] {
 			continue
 		}
 		_ = d.dropChunked(ctx, g)
@@ -503,15 +570,17 @@ func (d *Daemon) dropShared(ctx context.Context, graphs []string) {
 		for _, x := range []string{delIRI(g), insIRI(g), sideInsIRI(g)} {
 			_ = d.updateSweep(ctx, "DROP SILENT GRAPH <"+x+">")
 		}
+		_ = d.updateSweep(ctx, fmt.Sprintf("DELETE WHERE { GRAPH <%s> { <%s> ?p ?o } }", sharedGraph, g))
 		sharedDrops.Add(1)
 	}
 }
 
-// sharedDrops counts the shared graphs dropped by the reader that released them, for a test.
+// sharedDrops counts the shared graphs emptied once their last reader let them go, for a test.
 var sharedDrops atomic.Int64
 
 // releaseListed lets go of the shared graphs a dropped reader listed (listings, read before its mark went): each
-// that no other mark lists is unregistered and emptied, under its identity lock.
+// that no other mark lists is unregistered and emptied once no query reads it. The caller holds slot's readers'
+// lock exclusively.
 func (d *Daemon) releaseListed(ctx context.Context, slot string, listed map[string]listing) error {
 	if len(listed) == 0 {
 		return nil
@@ -530,21 +599,18 @@ func (d *Daemon) releaseListed(ctx context.Context, slot string, listed map[stri
 	if err != nil {
 		return err
 	}
-	var gone []string
-	var u strings.Builder
+	var u, rel strings.Builder
 	for _, g := range slices.Sorted(slices.Values(gs)) {
+		rel.WriteString(releasedBy(g, slot))
 		if !elsewhere[g] {
-			gone = append(gone, g)
-			fmt.Fprintf(&u, "DELETE WHERE { GRAPH <%s> { <%s> ?p ?o } } ;\n", sharedGraph, g)
+			u.WriteString(unregisterPending(g))
 		}
 	}
-	if len(gone) == 0 {
-		return nil
-	}
-	if err := d.update(ctx, []byte(strings.TrimSuffix(u.String(), " ;\n"))); err != nil {
+	u.WriteString("INSERT DATA { GRAPH <" + sharedGraph + "> { " + rel.String() + " } }")
+	if err := d.update(ctx, []byte(u.String())); err != nil {
 		return err
 	}
-	d.dropShared(ctx, gone)
+	d.dropPending(ctx, slot)
 	return nil
 }
 

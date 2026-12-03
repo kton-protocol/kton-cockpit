@@ -127,6 +127,14 @@ func (d *Daemon) SignersIn(ctx context.Context, graphs []string) (map[string][]s
 	return d.signersIn(ctx, graphs)
 }
 
+// DelIRI and InsIRI name the graphs a copy keeps its edit in (what it deleted from and inserted into its source),
+// for a test.
+func DelIRI(g string) string { return delIRI(g) }
+func InsIRI(g string) string { return insIRI(g) }
+
+// AdoptedByEdit is how many adoptions edited the union by the copy's recorded edit so far, for a test.
+func AdoptedByEdit() int64 { return adoptedByEdit.Load() }
+
 // SideIRI names a scope graph's side graph, for a test.
 func SideIRI(g string) string { return sideIRI(g) }
 
@@ -166,7 +174,7 @@ func SetAfterIdentityLocks(f func(slot string)) func() {
 }
 
 // EditUnion edits slot's union as an assembly does (unionEdit), for a test of the union's rule.
-func (d *Daemon) EditUnion(ctx context.Context, slot string, del, add []Quad, moved [][2]string, listed []string) error {
+func (d *Daemon) EditUnion(ctx context.Context, slot string, del, add []Quad, moved [][2]string, byEdit, listed []string) error {
 	dm, am := map[string]Quad{}, map[string]Quad{}
 	for _, q := range del {
 		dm[quadKey(q)] = q
@@ -175,7 +183,7 @@ func (d *Daemon) EditUnion(ctx context.Context, slot string, del, add []Quad, mo
 		am[quadKey(q)] = q
 	}
 	var u strings.Builder
-	unionEdit(&u, slot, dm, am, moved, nil, listed)
+	unionEdit(&u, slot, dm, am, moved, byEdit, listed)
 	if u.Len() == 0 {
 		return nil
 	}
@@ -405,3 +413,29 @@ func SetBeforeSeedCopy(f func(pred string)) func() {
 	beforeSeedCopy = f
 	return func() { beforeSeedCopy = was }
 }
+
+// HeldView is a query that has prepared its view and not yet read its answer, for a test of what may change under
+// it: Ask runs a query over the claims dataset prepare chose, as Free does; Done ends the query as Free does.
+type HeldView struct {
+	d  *Daemon
+	ds *prepared
+}
+
+// HoldPrepared prepares cfg's view under keys as a query does and holds it until Done.
+func (d *Daemon) HoldPrepared(ctx context.Context, cfg *config.Config, keys []ed25519.PublicKey) (*HeldView, error) {
+	ds, err := d.prepare(ctx, cfg, keys)
+	if err != nil {
+		return nil, err
+	}
+	return &HeldView{d, ds}, nil
+}
+
+func (h *HeldView) Ask(ctx context.Context, q string) (*Results, error) {
+	body, err := h.d.post(ctx, "/query", "application/sparql-results+json", datasetForm(h.ds.claims, h.ds.scopes, q))
+	if err != nil {
+		return nil, err
+	}
+	return ParseResults(body)
+}
+
+func (h *HeldView) Done(ctx context.Context) { h.d.done(ctx, h.ds) }

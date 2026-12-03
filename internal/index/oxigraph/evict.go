@@ -438,6 +438,8 @@ DELETE WHERE { GRAPH <%[1]s> { <%[2]s> ?p ?o } }`, indexGraph, reg, kNS, regID, 
 // sweepViews drops the views that no repository read within older and that are not slots. A view without a
 // note is marked unreadSince and kept.
 func (d *Daemon) sweepViews(ctx context.Context, rep *SweepReport, protect []string, now time.Time, older time.Duration) error {
+	// Shared graphs their last reader let go while a query still read them (shared.go).
+	d.dropPending(ctx, "")
 	rows, err := d.selectCSV(ctx, mapForm(fmt.Sprintf(`SELECT DISTINCT ?m WHERE { GRAPH ?m { { ?v <%[1]skey> ?x } UNION { ?v <%[1]sdefHash> ?x } UNION { ?v <%[1]sfingerprint> ?x } } }`, kNS)))
 	if err != nil {
 		return err

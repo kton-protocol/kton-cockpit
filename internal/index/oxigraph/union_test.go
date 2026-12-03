@@ -45,6 +45,9 @@ type unionWorld struct {
 	content map[string][]oxigraph.Quad
 	// lastEdit is how long the last step's union edit took, the graphs' writes not counted.
 	lastEdit time.Duration
+	// byEdit moves a changed graph to a fresh one that keeps the edit from its predecessor, and edits the union by
+	// that edit (an adoption of a graph another reader derived on a copy, ADR-025 M2).
+	byEdit bool
 }
 
 func (w *unionWorld) write(g string, qs []oxigraph.Quad) {
@@ -70,6 +73,7 @@ func (w *unionWorld) step(next map[string][]oxigraph.Quad, inPlace map[string]bo
 	}
 	var del, add []oxigraph.Quad
 	var moved [][2]string
+	var byEdit []string
 	for k, g := range w.phys {
 		if _, still := next[k]; !still {
 			moved = append(moved, [2]string{g, ""})
@@ -92,6 +96,26 @@ func (w *unionWorld) step(next map[string][]oxigraph.Quad, inPlace map[string]bo
 				}
 			}
 			w.write(g, qs)
+		case had && w.byEdit:
+			was, now := set(w.content[k]), set(qs)
+			var gave, took []oxigraph.Quad
+			for key, q := range was {
+				if _, ok := now[key]; !ok {
+					gave = append(gave, q)
+				}
+			}
+			for key, q := range now {
+				if _, ok := was[key]; !ok {
+					took = append(took, q)
+				}
+			}
+			w.n++
+			g = fmt.Sprintf("urn:kton:sg:uniontest%d", w.n)
+			w.write(g, qs)
+			w.write(oxigraph.DelIRI(g), gave)
+			w.write(oxigraph.InsIRI(g), took)
+			w.phys[k] = g
+			byEdit = append(byEdit, g)
 		default:
 			was := "urn:kton:none"
 			if had {
@@ -110,7 +134,7 @@ func (w *unionWorld) step(next map[string][]oxigraph.Quad, inPlace map[string]bo
 		listed = append(listed, g, oxigraph.SideIRI(g))
 	}
 	began := time.Now()
-	if err := w.d.EditUnion(w.ctx, w.slot, del, add, moved, listed); err != nil {
+	if err := w.d.EditUnion(w.ctx, w.slot, del, add, moved, byEdit, listed); err != nil {
 		w.t.Fatal(err)
 	}
 	w.lastEdit = time.Since(began)
@@ -143,8 +167,17 @@ func TestOxigraph_AnIncrementalUnionIsTheUnionOfItsGraphs(t *testing.T) {
 		{"the other comes back with it", map[string][]oxigraph.Quad{"a": {q("a"), shared}, "b": {q("b"), shared}}},
 		{"both give it up at once", map[string][]oxigraph.Quad{"a": {q("a3")}, "b": {q("b3")}}},
 	}
-	for mi, mode := range []map[string]bool{{}, {"a": true, "b": true}, {"a": true}} {
-		w := &unionWorld{t: t, ctx: ctx, d: d, slot: fmt.Sprintf("union%dtest", mi), phys: map[string]string{}, content: map[string][]oxigraph.Quad{}}
+	// Modes: every changed graph moves to a fresh one read whole; both edited in place; one in place; every changed
+	// graph adopted by its recorded edit (the repeated triple is in an edit's deletions while the other graph
+	// keeps it); and one by edit, the other in place.
+	modes := []struct {
+		inPlace map[string]bool
+		byEdit  bool
+	}{{map[string]bool{}, false}, {map[string]bool{"a": true, "b": true}, false}, {map[string]bool{"a": true}, false},
+		{map[string]bool{}, true}, {map[string]bool{"b": true}, true}}
+	for mi, md := range modes {
+		mode := md.inPlace
+		w := &unionWorld{t: t, ctx: ctx, d: d, slot: fmt.Sprintf("union%dtest", mi), phys: map[string]string{}, content: map[string][]oxigraph.Quad{}, byEdit: md.byEdit}
 		for _, st := range steps {
 			w.step(st.scopes, mode)
 			want := map[string]bool{}
@@ -159,7 +192,7 @@ func TestOxigraph_AnIncrementalUnionIsTheUnionOfItsGraphs(t *testing.T) {
 			}
 			sort.Strings(wl)
 			if got := unionSet(t, ctx, d, oxigraph.ClaimsIRI(w.slot)); strings.Join(got, "\n") != strings.Join(wl, "\n") {
-				t.Fatalf("in place %v: %s: the union holds\n  %s\nits graphs\n  %s", mode, st.name, strings.Join(got, "\n  "), strings.Join(wl, "\n  "))
+				t.Fatalf("in place %v, by edit %v: %s: the union holds\n  %s\nits graphs\n  %s", mode, md.byEdit, st.name, strings.Join(got, "\n  "), strings.Join(wl, "\n  "))
 			}
 		}
 	}

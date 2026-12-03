@@ -384,7 +384,7 @@ func (d *Daemon) buildWhole(ctx context.Context, in patchIn, def, named []string
 		u.WriteString("ADD SILENT <" + p.graph + "> TO " + c + " ;\nADD SILENT <" + sideIRI(p.graph) + "> TO " + c + " ;\n")
 	}
 	// What the reader listed before and no longer does: unregistered here when no other mark lists it, and emptied
-	// once this update is in.
+	// once no query reads it (dropPending).
 	var released []string
 	for s, l := range old {
 		if p := plans[s]; p == nil || p.graph != l.graph {
@@ -398,11 +398,19 @@ func (d *Daemon) buildWhole(ctx context.Context, in patchIn, def, named []string
 		return nil, err
 	}
 	var gone []string
+	var rel strings.Builder
 	for _, g := range released {
-		if !elsewhere[g] && !slices.Contains(listed, g) {
-			gone = append(gone, g)
-			u.WriteString("DELETE WHERE { GRAPH <" + sharedGraph + "> { <" + g + "> ?p ?o } } ;\n")
+		if slices.Contains(listed, g) {
+			continue
 		}
+		rel.WriteString(releasedBy(g, slot))
+		if !elsewhere[g] {
+			gone = append(gone, g)
+			u.WriteString(unregisterPending(g))
+		}
+	}
+	if rel.Len() > 0 {
+		u.WriteString("INSERT DATA { GRAPH <" + sharedGraph + "> { " + rel.String() + " } } ;\n")
 	}
 	defHash := core.HashBytes([]byte(strings.Join(def, "\n")))
 	var mark strings.Builder
@@ -421,9 +429,8 @@ func (d *Daemon) buildWhole(ctx context.Context, in patchIn, def, named []string
 	if err = d.update(ctx, u.Bytes()); err != nil {
 		return nil, err
 	}
-	d.dropShared(ctx, gone)
 	return &prepared{def: []string{viewIRI(slot)}, claims: claimsDefault(slot), named: named, scopes: slices.Sorted(slices.Values(listed)),
-		graphs: describeGraphs(meta), slot: slot, registries: len(in.regs), refused: refused}, nil
+		graphs: describeGraphs(meta), slot: slot, registries: len(in.regs), refused: refused, pending: len(gone) > 0}, nil
 }
 
 // metaOfContent is storedMeta of a scope graph's content.

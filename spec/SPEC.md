@@ -1989,12 +1989,16 @@ a signer outside its trusted keys; on yes it builds its own and names the graph 
 their bookkeeping in one index directory (an `index.url` daemon's readers keep theirs apart). A reader takes its
 view's lock, then the identity locks of what it adopts, derives or releases in sorted order, and holds them until
 its mark lists the result. A shared graph no reader's mark lists any more is unregistered by the update in which its
-last reader lets it go, and emptied right after; a view that is dropped lets its graphs go the same way.
+last reader lets it go (nobody adopts it from then on); a view that is dropped lets its graphs go the same way. A
+query that prepared its view before MUST still read every graph its dataset names: such a graph is emptied only once
+no query of any reader that listed it is in flight (each reader's readers' lock taken exclusively), after the
+releasing query's answer, at the next release or at a sweep; and a graph a reader released is patched in place by
+another only under the same condition, else on a copy.
 
 > **Checked by:** `TestShared_TwoReadersDeriveOnceAndAdopt`, `TestShared_InPlaceOnlyWhenNoOtherReaderListsIt`,
 > `TestShared_AReaderNeverListsAGraphWithAnUntrustedSigner`, `TestShared_TheSignerCheckRefusesAGraphWithAnUntrustedSigner`,
 > `TestShared_ALaterCrossScopeReplacementTouchesItsTarget`, `TestShared_AnAdoptedGraphIsNotPatchedBeforeTheMarkListsIt`,
-> `TestShared_EveryDaemonShares`, `TestOxigraph_APatchedViewIsAFullBuild` (three readers, each held against a full build
+> `TestShared_EveryDaemonShares`, `TestShared_AQueryInFlightKeepsTheGraphsItsViewListed`, `TestOxigraph_APatchedViewIsAFullBuild` (three readers, each held against a full build
 > of its own with nothing shared, every identity with one content), `TestSparql_TheExamplesAnswerOverAFixture` (a copy of
 > the checkout, its registries at other paths, lists the same graphs and answers every example alike) (`-tags docker`),
 > `TestViewState_ScopeGraphIsTheListedGraph`.

@@ -19,7 +19,8 @@
   replacement touches its target (kton-review R1). Before adopting, a reader checks that no `nk:signer` in the graph is
   outside its trusted keys; a graph that fails is not adopted, the reader builds its own, and `ask`'s `index` section
   names it (`refused`). Every daemon of store schema 3 shares; there is no mode and no `doctor` line. A shared graph
-  goes when its last reader lets it go (the eviction sweep of D2.6 is a later PR). The property test holds three
+  goes when its last reader lets it go and no query that prepared before still reads it (the eviction sweep of D2.6
+  is a later PR). The property test holds three
   readers, one adopting from another, each against a full build of its own with nothing shared, and every identity
   with one content. SPEC §12.4.
 - **Go API:** `cockpit.ViewState` gains `ScopeGraph(seed)` and `cockpit.Index` loses it (a scope graph's name is read

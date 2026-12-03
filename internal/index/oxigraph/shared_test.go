@@ -509,12 +509,16 @@ func TestShared_ARepeatedOtherQuadStaysInTheUnion(t *testing.T) {
 	}
 	check("r1", r1, both)
 	check("r2", r2, k2)
-	// A claim in the first scope: r1 derives it on a copy, r2 adopts the copy, reading the old graph and its side
-	// graph out of its union and the new ones in.
+	// A claim in the first scope: r1 derives it on a copy, r2 adopts the copy and edits its union by the copy's
+	// recorded edit (ADR-025 M2), the name staying through both side graphs.
 	c := s.w.claim("c", claimArgs{tmpl: "status", subject: "urn:example:c", scope: sa.id, prev: sa.id, state: "1", key: 0})
 	s.deliver(c)
 	check("r1 after the claim", r1, both)
+	byEdit := oxigraph.AdoptedByEdit()
 	v2 := check("r2 after the claim", r2, k2)
+	if oxigraph.AdoptedByEdit() != byEdit+1 {
+		t.Errorf("r2 adopted the copy %d times by its recorded edit, want once (ADR-025 M2)", oxigraph.AdoptedByEdit()-byEdit)
+	}
 	s.same("r2 after the claim", r2, k2, v2)
 	// r2 stops trusting the first seed's key: the first scope leaves its view, the name stays through the second.
 	k1only := withKey(t, s.keys(1))
@@ -653,5 +657,64 @@ func TestScale_SharedProjection(t *testing.T) {
 			}
 			round("one claim per source")
 		})
+	}
+}
+
+// kton-review F1 on #342: a query that has prepared its view and not yet asked keeps every graph its dataset names,
+// whatever other queries of its reader or of others release meanwhile: a released graph is emptied only once no
+// query of a reader that listed it is in flight.
+func TestShared_AQueryInFlightKeepsTheGraphsItsViewListed(t *testing.T) {
+	s := newSharedWorld(t)
+	s1 := s.w.seed("s1", "", 0)
+	a1 := s.w.claim("a1", claimArgs{tmpl: "status", subject: "urn:example:s1", scope: s1.id, prev: s1.id, state: "1"})
+	s.deliver(s1, a1)
+	k := s.keys(0)
+	k2 := withKey(t, k)
+	r1, r2 := s.reader("r1"), s.reader("r2")
+	s.prepare(r1, k)
+	s.prepare(r2, k2)
+	count := `SELECT (COUNT(*) AS ?n) WHERE { GRAPH ?g { ?s ?p ?o } }`
+	ask := func(h *oxigraph.HeldView) string {
+		t.Helper()
+		r, err := h.Ask(s.ctx, count)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r.Rows[0]["n"]
+	}
+	// Ask A of r2 prepares and holds, and so does ask C of r1.
+	a, err := s.d.HoldPrepared(s.ctx, r2, k2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := s.d.HoldPrepared(s.ctx, r1, k)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, beforeC := ask(a), ask(c)
+	if before == "0" {
+		t.Fatal("setup: ask A reads no scope graph")
+	}
+	// a2 arrives: r1 derives on a copy (r2 lists the graph), then r2 adopts the copy and lets the old graph go.
+	a2 := s.w.claim("a2", claimArgs{tmpl: "status", subject: "urn:example:s1", scope: s1.id, prev: a1.id, state: "2"})
+	s.deliver(a2)
+	s.prepare(r1, k)
+	s.prepare(r2, k2)
+	if got := ask(a); got != before {
+		t.Errorf("ask A of r2, in flight: %s triples in its named graphs, %s when it prepared", got, before)
+	}
+	if got := ask(c); got != beforeC {
+		t.Errorf("ask C of r1, in flight: %s triples in its named graphs, %s when it prepared", got, beforeC)
+	}
+	drops := oxigraph.SharedDrops()
+	a.Done(s.ctx)
+	c.Done(s.ctx)
+	// Once the queries are done, the next release (or a sweep) empties it: nothing it held stays behind.
+	a3 := s.w.claim("a3", claimArgs{tmpl: "status", subject: "urn:example:s1", scope: s1.id, prev: a2.id, state: "3"})
+	s.deliver(a3)
+	s.prepare(r1, k)
+	s.prepare(r2, k2)
+	if oxigraph.SharedDrops() < drops+2 {
+		t.Errorf("after the queries ended, %d graphs were emptied, want the one they held and the one this round released", oxigraph.SharedDrops()-drops)
 	}
 }

@@ -78,6 +78,9 @@ type prepared struct {
 	// repository read through before this one, "" when the same (superseded.go). done does both.
 	release    func()
 	superseded string
+	// pending says this build let a shared graph go that no reader lists any more: done empties it once no query
+	// reads it (shared.go, dropPending).
+	pending bool
 	// refused are the shared graphs this build did not adopt: a signer in them is not one of its trusted keys
 	// (ADR-025 D2.4); it built its own instead.
 	refused []string

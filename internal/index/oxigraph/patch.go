@@ -983,10 +983,18 @@ func (d *Daemon) patchView(ctx context.Context, in patchIn) (ds *prepared, ok bo
 			continue
 		}
 		derive = true
+		// A graph is patched in place only while no other mark lists it and no query of a reader that listed it
+		// before is still reading it (kton-review F1 on #342).
+		busy := false
+		if p.old.graph != "" && !elsewhere[p.old.graph] {
+			if busy, err = d.inFlight(ctx, p.old.graph, slot); err != nil {
+				return nil, false, err
+			}
+		}
 		switch {
 		case p.old.graph == "":
 			p.action, p.graph = planBuild, newSharedIRI()
-		case elsewhere[p.old.graph]:
+		case elsewhere[p.old.graph] || busy:
 			p.action, p.graph = planCopy, newSharedIRI()
 		default:
 			p.action, p.graph = planInPlace, p.old.graph
@@ -1472,6 +1480,7 @@ func (d *Daemon) patchView(ctx context.Context, in patchIn) (ds *prepared, ok bo
 			switch {
 			case p.old.graph != "" && from[p.graph] == p.old.graph:
 				byEdit = append(byEdit, p.graph) // derived on a copy of the graph this reader lists
+				adoptedByEdit.Add(1)
 			case p.old.graph != "":
 				movedGraphs = append(movedGraphs, [2]string{p.old.graph, p.graph}, [2]string{sideIRI(p.old.graph), sideIRI(p.graph)})
 			default:
@@ -1508,10 +1517,14 @@ func (d *Daemon) patchView(ctx context.Context, in patchIn) (ds *prepared, ok bo
 			maps.Copy(unionIns, p.side)
 			regs.WriteString(registration(p.graph, s, p.identity))
 		}
-		if p.old.graph != "" && p.old.graph != p.graph && !elsewhere[p.old.graph] {
-			// Released, and no other mark lists it: it is unregistered here and emptied once this update is in.
-			gone = append(gone, p.old.graph)
-			u.WriteString("DELETE WHERE { GRAPH <" + sharedGraph + "> { <" + p.old.graph + "> ?p ?o } } ;\n")
+		if p.old.graph != "" && p.old.graph != p.graph {
+			// Released. A query of this reader that prepared before may still read it; when no other mark lists it,
+			// it is unregistered here and emptied once no such query is in flight (dropPending).
+			regs.WriteString(releasedBy(p.old.graph, slot))
+			if !elsewhere[p.old.graph] {
+				gone = append(gone, p.old.graph)
+				u.WriteString(unregisterPending(p.old.graph))
+			}
 		}
 	}
 	if regs.Len() > 0 {
@@ -1608,7 +1621,6 @@ func (d *Daemon) patchView(ctx context.Context, in patchIn) (ds *prepared, ok bo
 	if err := d.update(ctx, []byte(u.String())); err != nil {
 		return nil, false, err
 	}
-	d.dropShared(ctx, gone)
 	if relabelAll {
 		relabels.Add(1)
 	}
@@ -1657,7 +1669,7 @@ func (d *Daemon) patchView(ctx context.Context, in patchIn) (ds *prepared, ok bo
 	}
 	ds = &prepared{def: []string{viewIRI(slot)}, claims: claimsDefault(slot),
 		named: slices.Sorted(maps.Keys(named)), scopes: slices.Sorted(maps.Keys(scopes)), graphs: list, slot: slot, registries: len(in.regs), kept: seeded,
-		refused: refused}
+		refused: refused, pending: len(gone) > 0}
 	return ds, true, nil
 }
 

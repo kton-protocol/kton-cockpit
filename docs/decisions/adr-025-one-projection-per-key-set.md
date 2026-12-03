@@ -582,9 +582,13 @@ D2.1–D2.5 and D2.7 as decided, with store schema 3. Where the build had to cho
 - **R1's record:** what a node of the reader's view replaces is kept in its chain graph (`<claim>
   urn:kton:replacedFrom <scope>`), so a replaced claim that arrives later finds its scope's graph is the reader's own.
 - **Until PR D:** a shared graph is unregistered by the update in which its last reader lets it go (after checking
-  under its identity lock that no other mark lists it) and emptied right after; a dropped reader (superseded or
-  evicted) lets its graphs go the same way. What a crash between that update and the emptying leaves (a graph
-  nobody lists or registered) is what D2.6's sweep is for.
+  under its identity lock that no other mark lists it) and marked `urn:kton:dropPending`; every reader that lets a
+  graph go records itself (`urn:kton:releasedBy`). A query that prepared before may still name the graph in its
+  dataset (kton-review F1 on #342), so the graph is emptied only when the readers' lock of every view that released
+  it can be taken: after the releasing query's answer, at the next release anywhere, at a dropped view and at every
+  sweep. A released graph is patched in place by its remaining reader only under the same condition, else on a
+  copy. What stays pending is what a query was reading when it was released, until the next release or sweep after
+  that query ends; what a crash leaves (a graph nobody lists, registered or pending) is what D2.6's sweep is for.
 
 ## 7 Questions for MH (decided 2026-12-02)
 
