@@ -64,7 +64,9 @@ pass's line say so in a `note` ("no template listen-rule is offered here: instal
 brings it"), and nothing runs. That is not a refusal: the listener is configured and waits for its words. A
 `listen-rule` that lacks one of the fields `on`, `workflow`, `hole`, `value` is named in the note the same way.
 Where rules count but the package brings no `listen-ran`, a pass refuses with `listen.template` before anything
-runs, since no run could be linked to its rule. The fields a `listen-rule` declares:
+runs, since no run could be linked to its rule. kton-cockpit ships one such package as an example, kton-neutral:
+listen@1 ([`examples/13-listen`](../../examples/13-listen/), predicates `https://kton.dev/v/listen/listen-rule` and
+`https://kton.dev/v/listen/listen-ran`); any package may bring its own instead. The fields a `listen-rule` declares:
 
 | field | | |
 |---|---|---|

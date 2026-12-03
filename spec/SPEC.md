@@ -2350,7 +2350,9 @@ templates, fields, workflows and holes, and no consumer's vocabulary.
   `field:NAME`), and MAY declare `on-field` (NAME=VALUE), `on-signer`, `state` and `replaces`. Where no such
   template is offered, or it lacks one of those fields, there MUST be no rules, and `listen rules`, the Go
   function `Rules` and every pass MUST say why (`note`) rather than refuse. Where rules count but no template
-  `listen-ran` is offered, a pass MUST refuse with `listen.template` before anything runs. A rule SHOULD be about the workflow it runs (a
+  `listen-ran` is offered, a pass MUST refuse with `listen.template` before anything runs. (kton-cockpit ships
+  one such package, kton-neutral, as an example: listen@1 in `examples/13-listen`, predicates under
+  `https://kton.dev/v/listen/`; it is not built in, and any package may bring the two templates instead.) A rule SHOULD be about the workflow it runs (a
   URI the operator chooses for it), since a replacement must share what it is about. A rule MUST count only
   when a key of the trust tiers verifies it and it stands in a scope `listen.rules` names; a rule no trusted
   key signed MUST NOT run anything. A rule MUST stop when replaced as §9.11 defines `nk:replacedBy` (every
@@ -2409,6 +2411,7 @@ templates, fields, workflows and holes, and no consumer's vocabulary.
 > `TestListen_AnActionRuleNeedsTheModuleAllowed`, `TestModule_AnActionNeedsAPlainNameAndRun`,
 > `TestListen_AnActionNeedsAListenRanThatCanLinkIt`, `TestListen_TwoListenersCallAnActionOnce`,
 > `TestListen_AnActionsUnknownAnswerFails`, `TestListen_AWorkflowRuleNeedsAHole`,
+> `TestListen_TheShippedListenPackageServesBothKinds`, `examples/13-listen`,
 > `TestListen_AClaimRunsARealWorkflow` (`-tags docker`).
 
 ## 13 What a cockpit does not do
