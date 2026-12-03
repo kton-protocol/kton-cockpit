@@ -8,7 +8,6 @@
 // declares (emits, accepts), with equal types. A viewer fetched from kton-web (at = a 40-hex commit) must be
 // one this shell vendors at that tree; anything else is refused with the reason.
 import { createHash } from "node:crypto";
-import { sameHostAct, withHostActs, type HostActDecl } from "../host-actions.js";
 import type { Member, Refusal, UiEntry, UiListing, UiPackage, UiReference, UiRequire, UiSource } from "./listing.js";
 
 export interface ViewerTree {
@@ -67,8 +66,6 @@ export interface MirrorPackage {
   readonly source?: UiSource | null;
   readonly requires?: readonly UiRequire[] | null;
   readonly references?: readonly UiReference[] | null;
-  /** the host acts its compositions declare, by id (host-actions.ts); the window config maps "<package>/<id>" */
-  readonly hostActs?: Readonly<Record<string, HostActDecl>>;
 }
 export interface SlotEntry extends UiEntry {
   readonly package: string;
@@ -289,25 +286,11 @@ async function loadOne(p: UiPackage, read: ReadBlob, vendored: ReadonlyMap<strin
   const pkg: MirrorPackage = { name: p.name, id: p.package, revision: p.revision, blocks: {}, compositions: {}, queries: {}, content: {}, controls: {}, templates: {}, viewers: {}, leaves: {}, ...(p.source !== undefined ? { source: p.source } : {}), ...(p.requires !== undefined ? { requires: p.requires } : {}), ...(p.references !== undefined ? { references: p.references } : {}) };
   for (const m of of("query")) pkg.queries[m.name] = { path: `queries/${m.name}.rq`, hash: m.hash, text: text(m) };
   for (const m of of("template")) pkg.templates[m.name] = { decl: json(bytes.get(m) as Uint8Array, fileOf(m)) };
-  const hostActs: Record<string, HostActDecl> = {};
   for (const m of of("composition")) {
     // the composition's hash as ui list names it must be the member whose bytes were read
     const listed = p.compositions.find((c) => c["name"] === m.name)?.["hash"];
     if (listed !== undefined && listed !== m.hash) throw new Refuse("composition.hash", fileOf(m), `${fileOf(m)}: ui list names hash ${String(listed)}, the member is ${m.hash}`);
-    // host acts go through the plan library as marker acts and come back on the plan (host-actions.ts): an invalid one refuses the package
-    let host: ReturnType<typeof withHostActs>;
-    try {
-      host = withHostActs({ composition: m.name, ...json(bytes.get(m) as Uint8Array, fileOf(m)) }, p.name, fileOf(m));
-    } catch (e) {
-      if (e instanceof Refuse) throw e;
-      throw new Refuse("host-act", fileOf(m), (e as Error).message);
-    }
-    for (const [id, a] of Object.entries(host.acts)) {
-      const had = hostActs[id];
-      if (had && !sameHostAct(had, a)) throw new Refuse("host-act", fileOf(m), `${fileOf(m)}: host act ${JSON.stringify(id)} is declared differently in two compositions`);
-      hostActs[id] = a;
-    }
-    pkg.compositions[m.name] = { decl: withForeignControls(host.decl, p.name, fileOf(m)), hash: m.hash, text: text(m) };
+    pkg.compositions[m.name] = { decl: withForeignControls({ composition: m.name, ...json(bytes.get(m) as Uint8Array, fileOf(m)) }, p.name, fileOf(m)), hash: m.hash, text: text(m) };
   }
   for (const m of of("content")) {
     const type = typeOfPath(m.name);
@@ -383,7 +366,7 @@ async function loadOne(p: UiPackage, read: ReadBlob, vendored: ReadonlyMap<strin
     pkg.viewers[name] = { decl: tree.decl, tree: tree.tree, module: `${dir}/${module}`, dir, files: tree.files };
     pkg.blocks[m.name] = { decl: { ...decl, viewer: { viewer: name, at: pin.at, tree: pin.tree } }, hash: m.hash };
   }
-  return { pkg: Object.keys(hostActs).length ? { ...pkg, hostActs } : pkg, controls };
+  return { pkg, controls };
 }
 
 /** Load every admitted package of a listing. Never throws for a package: its refusal is listed instead. */

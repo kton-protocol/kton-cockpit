@@ -18,7 +18,7 @@ export const CONFIRM_MS = 5000;
 
 export type HostKind = "plain" | "terminal";
 
-/** A host act as a package declares it (compositions: acts {intent: "host", …}). */
+/** A host act as the plan carries it (the plan library checks the declaration: id, kind plain|terminal, holes, confirm, when). */
 export interface HostActDecl {
   readonly id: string;
   readonly label: string;
@@ -28,48 +28,6 @@ export interface HostActDecl {
   readonly confirm?: boolean;
   readonly when?: { readonly column: string; readonly in: readonly string[] };
 }
-
-const NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
-const ID = /^[A-Za-z0-9][A-Za-z0-9_.-]*$/;
-
-/** The one marker a host act carries through the vendored plan library, which knows no such intent (see model.ts). */
-export const HOST_RAY = "host:";
-export const hostRay = (pkg: string, id: string): string => `${HOST_RAY}${pkg}/${id}`;
-export function parseHostRay(ray: unknown): { pkg: string; id: string } | undefined {
-  if (typeof ray !== "string" || !ray.startsWith(HOST_RAY)) return undefined;
-  const at = ray.indexOf("/", HOST_RAY.length);
-  return at < 0 ? undefined : { pkg: ray.slice(HOST_RAY.length, at), id: ray.slice(at + 1) };
-}
-
-/**
- * A package's host act, checked. An unknown kind (or any other malformed field) is refused: the error names the
- * file and the act. `file` is the composition file, for the message.
- */
-export function parseHostAct(raw: unknown, file: string): HostActDecl {
-  const o = raw as Record<string, unknown> | null;
-  const at = `${file}: host act ${typeof o?.["id"] === "string" ? JSON.stringify(o["id"]) : "?"}`;
-  if (!o || typeof o !== "object" || Array.isArray(o)) throw new Error(`${file}: a host act is an object`);
-  if (typeof o["id"] !== "string" || !ID.test(o["id"])) throw new Error(`${at}: id must be a plain name`);
-  if (typeof o["label"] !== "string" || o["label"] === "") throw new Error(`${at}: label must be a non-empty string`);
-  if (o["kind"] !== "plain" && o["kind"] !== "terminal") throw new Error(`${at}: kind ${JSON.stringify(o["kind"])} is not plain or terminal`);
-  const holes = o["holes"] ?? {};
-  if (typeof holes !== "object" || holes === null || Array.isArray(holes)) throw new Error(`${at}: holes must be an object`);
-  for (const [k, v] of Object.entries(holes)) {
-    if (!NAME.test(k)) throw new Error(`${at}: hole name ${JSON.stringify(k)} is not a plain name`);
-    if (typeof v !== "string") throw new Error(`${at}: hole ${k} must be "row.<column>" or a literal string`);
-  }
-  if (o["confirm"] !== undefined && typeof o["confirm"] !== "boolean") throw new Error(`${at}: confirm must be a boolean`);
-  let when: HostActDecl["when"];
-  if (o["when"] !== undefined) {
-    const w = o["when"] as Record<string, unknown> | null;
-    if (!w || typeof w !== "object" || typeof w["column"] !== "string" || !Array.isArray(w["in"]) || !w["in"].every((x) => typeof x === "string")) throw new Error(`${at}: when must be {column, in: [strings]}`);
-    when = { column: w["column"], in: w["in"] as string[] };
-  }
-  return { id: o["id"], label: o["label"], kind: o["kind"], holes: holes as Record<string, string>, ...(o["confirm"] === true ? { confirm: true } : {}), ...(when ? { when } : {}) };
-}
-
-/** Two declarations of one id are the same act. */
-export const sameHostAct = (a: HostActDecl, b: HostActDecl): boolean => JSON.stringify(a) === JSON.stringify(b);
 
 // ---- the window config
 
@@ -218,63 +176,4 @@ export interface HostBackend {
   terminal(name: string, cmd: HostCommand): "opened" | "shown";
   /** called when the config file changed and was read again */
   onChange(cb: () => void): void;
-}
-
-// ---- through the plan library
-
-/**
- * The vendored plan library knows the intents open, run, record and sign, so a composition's host acts go through it
- * as a `run` act that carries only a marker ray (hostRay); `restoreHostActs` puts the declared act back on the plan's
- * use. `decl` is a composition declaration; its blocks' `acts` (in parts, nested parts and eachPart) are read.
- * An invalid act (an unknown kind) is an error naming the file; one id on several uses is allowed only as the
- * identical act.
- */
-export function withHostActs(decl: Record<string, unknown>, self: string, file: string): { decl: Record<string, unknown>; acts: Record<string, HostActDecl> } {
-  const acts: Record<string, HostActDecl> = {};
-  const act = (a: unknown): unknown => {
-    if (!a || typeof a !== "object" || Array.isArray(a) || (a as Record<string, unknown>)["intent"] !== "host") return a;
-    const h = parseHostAct(a, file);
-    const had = acts[h.id];
-    if (had && !sameHostAct(had, h)) throw new Error(`${file}: host act ${JSON.stringify(h.id)} is declared twice and differs`);
-    acts[h.id] = h;
-    return { intent: "run", label: h.label, ray: hostRay(self, h.id) };
-  };
-  const use = (u: unknown): unknown => {
-    if (!u || typeof u !== "object" || Array.isArray(u)) return u;
-    const x = u as Record<string, unknown>;
-    return Array.isArray(x["acts"]) ? { ...x, acts: x["acts"].map(act) } : u;
-  };
-  const part = (pt: unknown): unknown => {
-    if (!pt || typeof pt !== "object" || Array.isArray(pt)) return pt;
-    const x = pt as Record<string, unknown>;
-    return { ...x, ...(Array.isArray(x["blocks"]) ? { blocks: x["blocks"].map(use) } : {}), ...(Array.isArray(x["parts"]) ? { parts: x["parts"].map(part) } : {}) };
-  };
-  const out = { ...decl, ...(Array.isArray(decl["parts"]) ? { parts: decl["parts"].map(part) } : {}), ...(Array.isArray(decl["eachPart"]) ? { eachPart: decl["eachPart"].map(use) } : {}) };
-  return { decl: out, acts };
-}
-
-/** A host act on a plan's use: the declaration, and the package that declared it (the window config maps `<package>/<id>`). */
-export interface PlanHostAct extends HostActDecl {
-  readonly intent: "host";
-  readonly package: string;
-  readonly fields: Readonly<Record<string, string>>;
-}
-
-/** Put each marker act of a plan back as the host act its package declared. */
-export function restoreHostActs<P extends { uses: ReadonlyArray<{ acts?: ReadonlyArray<{ intent: string; ray?: string }> }> }>(plan: P, declared: (pkg: string) => Readonly<Record<string, HostActDecl>> | undefined): P {
-  if (!plan.uses.some((u) => (u.acts ?? []).some((a) => a.intent === "run" && parseHostRay(a.ray)))) return plan;
-  return {
-    ...plan,
-    uses: plan.uses.map((u) => {
-      if (!(u.acts ?? []).some((a) => a.intent === "run" && parseHostRay(a.ray))) return u;
-      return {
-        ...u,
-        acts: (u.acts ?? []).map((a) => {
-          const r = a.intent === "run" ? parseHostRay(a.ray) : undefined;
-          const d = r ? declared(r.pkg)?.[r.id] : undefined;
-          return r && d ? ({ ...d, intent: "host", package: r.pkg, fields: {} } satisfies PlanHostAct) : a;
-        }),
-      };
-    }),
-  };
 }

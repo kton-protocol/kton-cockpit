@@ -24,18 +24,25 @@
 
 import { queryKey, termText, varsOf } from "./sparql.js";
 
-export const DATA_CAPS = ["query@1", "product@1", "graph@1", "content@1"];
+export const DATA_CAPS = ["query@1", "product@1", "graph@1", "content@1", "host@1"];
 export const ACT_CAPS = ["open@1", "run@1", "record@1", "sign@1", "communication@1"];
 export const CAPABILITIES = [...DATA_CAPS, ...ACT_CAPS];
 export const MAX_DEPTH = 8;
 export const KINDS = ["view", "report", "deck", "page"];
-const INTENTS = ["open", "run", "record", "sign"];
+const INTENTS = ["open", "run", "record", "sign", "host"];
 const REFINE_TYPES = ["iri", "literal", "integer"];
 export const VAR_BASES = ["iri", "literal", "integer", "hash"];
 const RESERVED_VARS = ["subject", "part", "row", "identity", "composition"];
 /** Events a composition may wire (ktonpkg 5b): state changes and these intents. Acts never. */
 export const WIRABLE_INTENTS = ["open", "reveal", "navigate", "select", "focus"];
-export const NEVER_WIRABLE = ["sign", "record", "run", "post"];
+export const NEVER_WIRABLE = ["sign", "record", "run", "post", "host"];
+// Host sources and host acts, as ktonpkg draft #14 (fe8750c) admits them: a package names ids and
+// shapes only, the window's own config maps what they run, and plan passes them through. plan runs nothing.
+export const HOST_FORMATS = ["rows", "text"];
+export const HOST_READS = ["open", "focus", "afterAct", "refresh"];
+export const MIN_HOST_INTERVAL = 10;
+export const HOST_ACT_KINDS = ["plain", "terminal"];
+export const HOST_PLACES = ["sidebar"];
 /** kton v0.4.0 content IRI of a hash: the one coercion (hash → iri). */
 export const contentIri = (hash) => `https://kton.dev/o/${String(hash).replace(/^sha256:/i, "").toLowerCase()}`;
 
@@ -72,6 +79,157 @@ const fail = (code, msg) => {
   throw new PlanError(code, msg);
 };
 
+const isObj = (x) => x !== null && typeof x === "object" && !Array.isArray(x);
+/** ktonpkg decodes strictly: a field it does not know is refused (`unknown field "x"`). */
+function strict(obj, allowed, what) {
+  if (!isObj(obj)) fail("declaration", `${what} is an object`);
+  for (const k of Object.keys(obj)) if (!allowed.includes(k)) fail("declaration", `${what}: unknown field "${k}"`);
+}
+const isStrList = (x) => Array.isArray(x) && x.every((v) => typeof v === "string");
+/** Key-order-free equality of two decoded declarations (ktonpkg compares the decoded structs). */
+const canonical = (x) => (Array.isArray(x) ? `[${x.map(canonical).join(",")}]` : isObj(x) ? `{${Object.keys(x).sort().map((k) => `${JSON.stringify(k)}:${canonical(x[k])}`).join(",")}}` : JSON.stringify(x));
+
+/**
+ * A host source's problems (ktonpkg hostSourceProblems): ui/host/<id>.json is {id?, format, columns?, read?}.
+ * A rows source declares its columns, a text source has none; read is open|focus|afterAct|refresh or
+ * {interval: N >= 10}. A command never: the window maps <package>/<id>. Unknown fields are refused.
+ */
+export function hostSourceProblems(id, s) {
+  const out = [];
+  if (!isObj(s)) return ["is not an object"];
+  for (const k of Object.keys(s)) if (!["id", "format", "columns", "read"].includes(k)) out.push(`unknown field "${k}"`);
+  if (s.id !== undefined && s.id !== "" && s.id !== id) out.push(`says it is ${JSON.stringify(s.id)}`);
+  if (/[/ ]/.test(id)) out.push(`the id ${JSON.stringify(id)} has a / or a space: the window maps <package>/<id>`);
+  if (s.columns !== undefined && !isStrList(s.columns)) out.push("columns is a list of names");
+  const cols = isStrList(s.columns) ? s.columns : [];
+  if (s.format === "rows") {
+    if (!cols.length) out.push("a rows source declares its columns");
+    const seen = new Set();
+    for (const c of cols) {
+      if (c === "" || seen.has(c)) out.push(`column ${JSON.stringify(c)} is empty or named twice`);
+      seen.add(c);
+    }
+  } else if (s.format === "text") {
+    if (cols.length) out.push("a text source has no columns");
+  } else out.push(`format ${JSON.stringify(s.format)} is not one of ${HOST_FORMATS.join(", ")}`);
+  if (s.read !== undefined && !Array.isArray(s.read)) out.push("read is a list");
+  (Array.isArray(s.read) ? s.read : []).forEach((w, i) => {
+    if (typeof w === "string") {
+      if (!HOST_READS.includes(w)) out.push(`read[${i}] ${JSON.stringify(w)} is not one of ${HOST_READS.join(", ")} or {"interval": N}`);
+      return;
+    }
+    const ok = isObj(w) && Object.keys(w).every((k) => k === "interval") && Number.isInteger(w.interval) && w.interval >= MIN_HOST_INTERVAL;
+    if (!ok) out.push(`read[${i}] is not one of ${HOST_READS.join(", ")} or {"interval": N} with N >= ${MIN_HOST_INTERVAL}`);
+  });
+  return out;
+}
+
+/** What a use's rows are, for host acts and trees: {isHost, rows, columns} (ktonpkg hostRows). */
+function hostRowsOf(st, pkg, u) {
+  if (u.source === undefined) return { isHost: false, rows: false, columns: null };
+  const s = st.packages[pkg]?.hosts?.[u.source?.host]?.decl;
+  if (!s) return { isHost: true, rows: false, columns: null };
+  return { isHost: true, rows: s.format === "rows", columns: s.columns ?? [] };
+}
+
+/** A use's host source (ktonpkg useSourceProblems): {host: <id>}, declared, alone, and its block names host@1. */
+function checkUseSource(st, u, cctx, key, blockDecl, viewerDecl) {
+  strict(u.source, ["host"], `${key}: source`);
+  const id = u.source.host;
+  if (typeof id !== "string" || !id) fail("declaration", `${key}: source names no host source`);
+  const hs = st.packages[cctx.pkg]?.hosts?.[id];
+  if (!hs) fail("unknown-ref", `${key}: the host source ${JSON.stringify(id)} is not in the package (ui/host/${id}.json)`);
+  // ktonpkg checks the block's requires/optional; a kton-web test block takes its capabilities from its
+  // viewer.json (tests/tools/pin.mjs), so the viewer's count too
+  const named = [...(blockDecl.requires ?? []), ...(blockDecl.optional ?? []), ...(viewerDecl.requires ?? []), ...(viewerDecl.optional ?? [])];
+  if (!named.includes("host@1")) fail("capability", `${key}: the block does not name host@1, the capability a host source needs`);
+  const d = hs.decl;
+  return { package: cctx.pkg, id, format: d.format, ...(d.columns?.length ? { columns: [...d.columns] } : {}), ...(d.read?.length ? { read: d.read } : {}) };
+}
+
+/** A host act (ktonpkg hostActProblems + act): passed through with its package; the window maps <package>/<id>. */
+function bindHostAct(st, a, cctx, key, rowsInfo) {
+  const where = `${key}: host act ${a.id ?? ""}`.trim();
+  if (a.control !== undefined || a.ray !== undefined || a.from !== undefined || (a.fields !== undefined && Object.keys(a.fields).length)) fail("declaration", `${where}: a host act names no control, ray, from or fields: the window maps what it runs`);
+  strict(a, ["intent", "label", "id", "kind", "holes", "confirm", "when", "fields"], where);
+  if (typeof a.id !== "string" || !a.id) fail("declaration", `${key}: a host act needs an id`);
+  if (/[/ ]/.test(a.id)) fail("declaration", `${key}: the id ${JSON.stringify(a.id)} has a / or a space: the window maps <package>/<id>`);
+  if (typeof a.label !== "string" || !a.label) fail("declaration", `${where}: a host act needs a label`);
+  if (!HOST_ACT_KINDS.includes(a.kind)) fail("declaration", `${where}: kind ${JSON.stringify(a.kind)} is not one of ${HOST_ACT_KINDS.join(", ")}`);
+  if (a.confirm !== undefined && typeof a.confirm !== "boolean") fail("declaration", `${where}: confirm is true or false`);
+  if (a.holes !== undefined && (!isObj(a.holes) || !Object.values(a.holes).every((v) => typeof v === "string"))) fail("declaration", `${where}: holes map a name to row.<column> or a literal`);
+  const column = (what, c) => {
+    if (typeof c !== "string" || !c) fail("declaration", `${where}: ${what} names no column`);
+    if (!rowsInfo.hasRows) fail("declaration", `${where}: ${what} reads the column ${JSON.stringify(c)}, but the use has no rows`);
+    if (rowsInfo.isHost && rowsInfo.rows && !rowsInfo.columns.includes(c)) fail("declaration", `${where}: ${what}: ${JSON.stringify(c)} is not a column of the host source ${JSON.stringify(rowsInfo.source)}`);
+  };
+  for (const k of Object.keys(a.holes ?? {}).sort()) if (a.holes[k].startsWith("row.")) column(`hole ${k}`, a.holes[k].slice(4));
+  if (a.when !== undefined) {
+    strict(a.when, ["column", "in"], `${where}: when`);
+    column("when", a.when.column);
+    if (!isStrList(a.when.in) || !a.when.in.length) fail("declaration", `${where}: when lists no values`);
+  }
+  // one id may be declared on several uses only as the same act: the window maps <package>/<id> to one command
+  const seen = ((st.hostActs ??= {})[cctx.pkg] ??= {});
+  const { fields: _f, ...decl } = a;
+  const c = canonical(decl);
+  if (seen[a.id] !== undefined && seen[a.id] !== c) fail("declaration", `${where}: the host act ${JSON.stringify(a.id)} is declared differently elsewhere in the package`);
+  seen[a.id] = c;
+  return {
+    intent: "host", label: a.label, package: cctx.pkg, id: a.id, kind: a.kind,
+    ...(a.holes && Object.keys(a.holes).length ? { holes: { ...a.holes } } : {}),
+    ...(a.confirm ? { confirm: true } : {}),
+    ...(a.when ? { when: { column: a.when.column, in: [...a.when.in] } } : {}),
+  };
+}
+
+/** A composition's placement (ktonpkg compositionOptionsProblems): only a view, only the sidebar, with a tree. */
+function checkOptions(st, id, decl, parts) {
+  const o = decl.options;
+  if (o === undefined) return null;
+  strict(o, ["place", "tree"], `${id}: options`);
+  if (o.place === undefined || o.place === "") {
+    if (o.tree !== undefined) fail("options", `${id}: a tree without a place: a tree is how a placed composition shows`);
+    return null;
+  }
+  if (!HOST_PLACES.includes(o.place)) fail("options", `${id}: place ${JSON.stringify(o.place)} is not one of ${HOST_PLACES.join(", ")}`);
+  if (decl.kind !== "view") fail("options", `${id}: place on a ${decl.kind}: only a view is placed`);
+  if (o.tree === undefined) fail("options", `${id}: place ${o.place} needs a tree`);
+  const t = o.tree;
+  strict(t, ["label", "description", "tooltip", "parent", "badge"], `${id}: tree`);
+  const sourced = [];
+  const walk = (ps) => ps.forEach((p) => { for (const u of p.blocks ?? []) if (u.source !== undefined || u.query !== undefined) sourced.push(u); walk(p.parts ?? []); });
+  walk(parts);
+  if (sourced.length !== 1) fail("options", `${id}: a tree shows the rows of one use with a source; the composition has ${sourced.length}`);
+  const r = hostRowsOf(st, decl.__pkg, sourced[0]);
+  // ktonpkg lists every problem; the mirror stops at the first, so name the unknown source before the tree
+  if (r.isHost && r.columns === null) fail("unknown-ref", `${id}: the host source ${JSON.stringify(sourced[0].source?.host)} is not in the package (ui/host/${sourced[0].source?.host}.json)`);
+  if (r.isHost && !r.rows) fail("options", `${id}: a tree needs rows; the host source ${JSON.stringify(sourced[0].source.host)} is not a rows source`);
+  const column = (what, col, required) => {
+    if (col === undefined || col === "") {
+      if (required) fail("options", `${id}: tree ${what} names no column`);
+      return;
+    }
+    if (typeof col !== "string") fail("options", `${id}: tree ${what} is a column name`);
+    if (r.isHost && !r.columns.includes(col)) fail("options", `${id}: tree ${what}: ${JSON.stringify(col)} is not a column of the host source ${JSON.stringify(sourced[0].source.host)}`);
+  };
+  column("label", t.label, true);
+  column("description", t.description, false);
+  column("parent", t.parent, false);
+  if (t.tooltip !== undefined && !Array.isArray(t.tooltip)) fail("options", `${id}: tree tooltip is a list of columns`);
+  for (const c of t.tooltip ?? []) column("tooltip", c, true);
+  if (t.badge !== undefined) {
+    strict(t.badge, ["count", "where"], `${id}: tree badge`);
+    if (t.badge.count !== "rows") fail("options", `${id}: tree badge counts ${JSON.stringify(t.badge.count)}; it counts rows`);
+    if (t.badge.where !== undefined) {
+      strict(t.badge.where, ["column", "in"], `${id}: tree badge where`);
+      column("badge where", t.badge.where.column, true);
+      if (!isStrList(t.badge.where.in) || !t.badge.where.in.length) fail("options", `${id}: tree badge where lists no values`);
+    }
+  }
+  return JSON.parse(JSON.stringify(o));
+}
+
 /** Resolve "name" (same package) or {package, <kind>: name}; queries may also be {input, query}. */
 function resolve(st, fromPkg, ref, kind) {
   const field = { compositions: "composition", blocks: "block", queries: "query" }[kind];
@@ -105,7 +263,7 @@ export function plan(root, subject, inputs = {}, results = {}, packages, opts = 
   const top = st.compositions[0];
   const out = {
     plan: "plan-v1",
-    root: { package: top.package, composition: top.name, hash: top.hash, kind: top.kind },
+    root: { package: top.package, composition: top.name, hash: top.hash, kind: top.kind, ...(top.options ? { options: top.options } : {}) },
     subject,
     inputs: Object.fromEntries(Object.entries(inputs).map(([k, b]) => [k, { name: b.name, manifest: b.manifest?.hash ?? null, class: b.manifest?.class ?? null }])),
     compositions: st.compositions,
@@ -239,7 +397,8 @@ function expandComposition(st, fromPkg, ref, bound, ctx) {
   // a nested composition publishes its own vars as events: emits {event: own var}
   for (const [ev, v] of Object.entries(decl.emits ?? {})) if (!vars[v]) fail("emits", `${id}: emits ${ev} names var ${v}, which it does not declare`);
   const layout = checkLayout(id, decl.layout, parts, decl.kind);
-  st.compositions.push({ key: compKey, package: c.package, name: c.name, hash: c.entry.hash, kind: decl.kind, parent: ctx.parentSection === null ? null : ctx.parentComp ?? "", params: bound, ...(layout ? { layout } : {}) });
+  const options = checkOptions(st, id, { ...decl, __pkg: c.package }, parts);
+  st.compositions.push({ key: compKey, package: c.package, name: c.name, hash: c.entry.hash, kind: decl.kind, parent: ctx.parentSection === null ? null : ctx.parentComp ?? "", params: bound, ...(layout ? { layout } : {}), ...(options ? { options } : {}) });
   const cctx = { pkg: c.package, id, decl, params: bound, compKey, hash: c.entry.hash, kind: decl.kind, chain: [...ctx.chain, id], depth: ctx.depth, subject: ctx.subject, vars };
   const outer = st.declaredInputs;
   st.declaredInputs = decl.inputs ?? [];
@@ -450,13 +609,14 @@ export function typedTerm(type, value, what = "value") {
   return { type: "literal", value };
 }
 
-function expandUse(st, u, cctx, section, scope, idx, origin, input) {
+function expandUse(st, u, cctx, section, scope, idx, origin, input, fromEvery = false) {
   if (u.block !== undefined && u.use === undefined) fail("declaration", `${section.key}: a use names its block with "use"; "block" is a declaration's name`);
   const id = u.id ?? idx;
+  if (u.source !== undefined && (u.query !== undefined || u.every !== undefined || u.file !== undefined)) fail("declaration", `${section.key}#${id}: a use reads a host source or a query, an every or a file, not both`);
   if (u.every !== undefined) {
     const rows = everyRows(st, u.every, cctx, scope);
     if (!rows) return;
-    rows.forEach((r, i) => expandUse(st, { ...u, every: undefined, id: `${id}.${i + 1}` }, cctx, section, { ...scope, row: r }, idx, origin, input));
+    rows.forEach((r, i) => expandUse(st, { ...u, every: undefined, id: `${id}.${i + 1}` }, cctx, section, { ...scope, row: r }, idx, origin, input, true));
     return;
   }
   const b = resolve(st, cctx.pkg, u.use, "blocks");
@@ -512,6 +672,10 @@ function expandUse(st, u, cctx, section, scope, idx, origin, input) {
     if (bq.optional) entry.queryOptional = bq.optional;
     requires.add("query@1");
   } else if (u.params !== undefined || u.refine !== undefined || u.optional !== undefined) fail("declaration", `${key}: params, refine and optional belong to a query; this use has none`);
+  if (u.source !== undefined) {
+    entry.host = checkUseSource(st, u, cctx, key, decl, viewer.decl);
+    requires.add("host@1");
+  }
   if (u.product !== undefined) {
     if (typeof u.product.path !== "string" || !/^sha256:[0-9a-f]{64}$/.test(u.product.hash ?? "")) fail("declaration", `${key}: product is {path, hash: sha256:…}`);
     entry.product = { path: u.product.path, hash: u.product.hash };
@@ -520,7 +684,11 @@ function expandUse(st, u, cctx, section, scope, idx, origin, input) {
   for (const cap of [...requires, ...(viewer.decl.optional ?? [])]) if (!CAPABILITIES.includes(cap)) fail("capability", `viewer ${pin.viewer}: unknown capability ${cap}`);
   entry.requires = [...requires].sort();
   entry.optional = viewer.decl.optional ?? [];
-  if (u.acts !== undefined) entry.acts = u.acts.map((a) => bindAct(st, a, cctx, scope, key));
+  if (u.acts !== undefined) {
+    const hr = hostRowsOf(st, cctx.pkg, u);
+    const rowsInfo = { ...hr, source: u.source?.host, hasRows: hr.rows || u.query !== undefined || fromEvery };
+    entry.acts = u.acts.map((a) => (a?.intent === "host" ? bindHostAct(st, a, cctx, key, rowsInfo) : bindAct(st, a, cctx, scope, key)));
+  }
   // emits {event: var}: the event is declared by the block (with its type) and by the viewer (with its source);
   // the var is declared here with the same type; acts that sign or write are never wirable (ktonpkg 5b)
   const emits = {};
@@ -548,6 +716,7 @@ function expandUse(st, u, cctx, section, scope, idx, origin, input) {
 
 function bindAct(st, a, cctx, scope, key) {
   if (!INTENTS.includes(a.intent)) fail("declaration", `${key}: act ${a.intent} is not one of ${INTENTS.join("|")}`);
+  if (a.id !== undefined || a.kind !== undefined || a.holes !== undefined || a.confirm !== undefined || a.when !== undefined) fail("declaration", `${key}: act ${a.intent}: id, kind, holes, confirm and when are a host act's`);
   const fields = {};
   for (const [k, src] of Object.entries(a.fields ?? {})) { const t = bindSource(st, src, scope, cctx); fields[k] = t.id ?? t.value; }
   const out = { intent: a.intent, label: a.label ?? a.intent, fields };

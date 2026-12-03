@@ -5,10 +5,10 @@
 ktonpkg's member list and install checks). `core/compose.js` uses only `bindVars`, `checkValue` and
 `varValuesOf`; the test shell (`tests/shell/`) plans with `plan` and loads packages with `loadPackages`.
 
-**Source:** userinterface's `qm-workbench/composition-proto/core/` (round 5, 19.11.2026): plan.js
+**Source:** the composition prototype's `core/` (round 5, 19.11.2026): plan.js
 ed00b89d…, packages.js bc11e05c…, sparql.js c6238589…. Since 19.11. kton-web carries the mirror, because
 the renderer that binds through it lives here and hosts vendor both from one kton-web commit. Changes
-since the source, each to match ktonpkg (userinterface's PR 2 findings 3-5, tests/mirror.test.mjs):
+since the source, each to match ktonpkg (the prototype's review, findings 3-5; tests/mirror.test.mjs):
 
 - plan.js: the closed set has `subject.kind`, `subject.type`, `subject.path`, `subject.scope` (C2.1);
   `subject.type` binds as an IRI when it is an absolute http(s) IRI, otherwise as a literal (no aliases.json here).
@@ -35,8 +35,8 @@ since the source, each to match ktonpkg (userinterface's PR 2 findings 3-5, test
 
 | file | sha256 |
 |---|---|
-| plan.js | b7b184e515b0272f8317283519ef0ae8c60db6837c7e854e90a72a3f73a501a8 |
-| packages.js | 28d0e4f12edb7a5613736ef5e51af8197c2e013e483dbbd577c728dd94f8e2f1 |
+| plan.js | 2a1929f0ed53c5fc88fea6aec3639c5d9c5bcd99484f532cba569f8a62f1aa39 |
+| packages.js | 06c211e684e3e4fdc4dca78d13e08dd9086b3018ac4feebde7d69b76a27df368 |
 | sparql.js | 16d88eff8eb7ff42dff074ad37a38b2127c2a82235b9216b9ffbb7d6830b4f28 |
 
 When ktonpkg v0.10.0 ships `compose`/`Fill`/`ValidateState`, this folder is replaced by that release's
@@ -44,3 +44,26 @@ binding.
 - plan.js: `subject.scope` hands an act field its id as `sha256:` + lower-case hex, whatever case the caller
   gave (kton-cockpit review N1 of #268): kton ids are lower-case, and the id goes into a signed claim.
   `contentIri` also takes the `sha256:` prefix in any case. ktonpkg binds no act field from `subject.scope`.
+- plan.js, packages.js: host sources, host acts and the side-bar placement as ktonpkg draft #14 (fe8750c,
+  scope/host.go) admits them for the workbench. A package names ids and shapes
+  only; the window's own config maps what they run, and plan runs nothing.
+  - `ui/host/<id>.json` (role `host-source`): `{id?, format: rows|text, columns?, read?}`, decoded strictly; a
+    rows source declares its columns, a text source has none; `read` is open|focus|afterAct|refresh or
+    `{interval: N}` with N >= 10. Checked when the package loads.
+  - a use's `source: {host: <id>}` reads a host source instead of a query, an every or a file; its block (or,
+    in kton-web's test packages, its viewer) names `host@1` in requires or optional. The plan carries
+    `uses[].host` = `{package, id, format, columns?, read?}` and adds `host@1` to the use's requires.
+  - an act with intent `host`: `{id, label, kind: plain|terminal, holes?, confirm?, when?: {column, in}}`, and
+    no control, ray, from or fields. A `row.<column>` hole and `when` need rows (a host rows source, a query
+    or an every) and, on a host rows source, one of its columns. One id is declared the same way everywhere
+    in the package. The plan carries it as `{intent: "host", label, package, id, kind, holes?, confirm?, when?}`.
+    `id`, `kind`, `holes`, `confirm` and `when` on any other act are refused.
+  - a composition's `options: {place: "sidebar", tree: {label, description?, tooltip?, parent?, badge?: {count:
+    "rows", where?}}}`: only on a view, and the tree reads the columns of its one use with a source. The plan
+    carries it on `compositions[]` and on `root`.
+  - `host` is never wirable, and a block may not emit an act.
+  - `host@1` follows ktonpkg's name: it clashes with verticle-core's `host@1`, so ktonpkg
+    may rename it before #14 lands, and this mirror will follow.
+  The mirror stops at the first problem where ktonpkg lists them all; for an unknown host source under a
+  tree it names the unknown source first. Tests: tests/mirror-host.test.mjs on tests/packages/kton-web-host,
+  ported from ktonpkg's host_test.go.
