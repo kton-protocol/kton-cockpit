@@ -56,6 +56,9 @@ func (f fake) Exit() [][]string {
 
 // InputEmpty: the last line of the pane (the input line) holds no typed text.
 func (f fake) InputEmpty(screen string) bool {
+	if f.shows != nil && *f.shows == "typed" {
+		return false
+	}
 	lines := strings.Split(strings.TrimRight(screen, "\n"), "\n")
 	return !strings.Contains(lines[len(lines)-1], "TYPED")
 }
@@ -756,5 +759,50 @@ func TestClaudeDialog(t *testing.T) {
 	}
 	if a.Dialog("done\n───\n❯ \n───\n  ⏵⏵ auto mode on (shift+tab to cycle)\n") {
 		t.Fatal("an idle prompt is a dialog")
+	}
+}
+
+// kton-review on #378: no turn, but the wake's text still in the input line (its Enter swallowed). One Enter
+// sends it; no Escape, no second typing.
+func TestUnsentTextGetsOneEnter(t *testing.T) {
+	shows := ""
+	h := host(t, fake{deaf: true, shows: &shows})
+	started(t, h)
+	n := 0
+	h.sleep = func(float64) { // first try: the text stays in the input; the Enter of the retry starts a turn
+		n++
+		switch {
+		case n == 2:
+			shows = "typed"
+		case n == 60:
+			shows = "working"
+		}
+	}
+	if r, _ := h.Wake("a", "look"); r != typedUnconfirmed {
+		t.Fatalf("wake = %q", r)
+	}
+	if strings.Count(h.screen("a"), "look") != 1 || strings.Contains(h.screen("a"), "^[") {
+		t.Fatalf("typed twice or Escape pressed:\n%s", h.screen("a"))
+	}
+	if len(h.pending("a")) != 0 {
+		t.Fatalf("kept: %+v", h.pending("a"))
+	}
+}
+
+// Still unsent after that Enter: kept as not sent, which no flush types again.
+func TestStillUnsentIsKeptNotRetyped(t *testing.T) {
+	shows := ""
+	h := host(t, fake{deaf: true, shows: &shows})
+	started(t, h)
+	h.sleep = func(float64) { shows = "typed" }
+	if r, _ := h.Wake("a", "look"); r != "queued: "+whyNotSent {
+		t.Fatalf("wake = %q", r)
+	}
+	p := h.pending("a")
+	if len(p) != 1 || retypable(p[0]) {
+		t.Fatalf("pending: %+v", p)
+	}
+	if strings.Count(h.screen("a"), "look") != 1 {
+		t.Fatalf("typed twice:\n%s", h.screen("a"))
 	}
 }

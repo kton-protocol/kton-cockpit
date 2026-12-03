@@ -540,13 +540,24 @@ func (h *Host) wake(name, text string, joins []string) (string, error) {
 			size = st.Size()
 		}
 		if try > 0 {
-			// Escape clears a dialog that swallowed the first try (P3), but in a turn it interrupts it: a turn
-			// that started meanwhile (ours or another's) has the text queued or already taken
-			// Either way the typed text goes in: it started that turn, or Claude Code holds it as queued
-			// input and sends it when the turn ends. Kept as busy it would be typed a second time (kton-review
-			// P1 on #376), so it counts as delivered without proof of arrival.
-			if scr := h.screen(name); h.Adapter.Working(scr) || !h.Adapter.InputEmpty(scr) {
+			// Escape clears a dialog that swallowed the first try (P3), but in a turn it interrupts it. A turn
+			// running now started with our text, or Claude Code holds the text as queued input and sends it
+			// when the turn ends: delivered without proof of arrival (kton-review P1 on #376).
+			scr := h.screen(name)
+			if h.Adapter.Working(scr) {
 				return typedUnconfirmed, nil
+			}
+			// No turn, but the text sits in the input line (its Enter was swallowed): send it, never Escape
+			// it away, and never type it a second time (kton-review on #378).
+			if !h.Adapter.InputEmpty(scr) {
+				h.keys(name, "Enter")
+				if h.arrived(path, text, size) {
+					return "arrived", nil
+				}
+				if h.Adapter.Working(h.screen(name)) {
+					return typedUnconfirmed, nil
+				}
+				return keep(whyNotSent)
 			}
 			h.keys(name, "Escape")
 			h.wait(0.5)
@@ -563,6 +574,10 @@ func (h *Host) wake(name, text string, joins []string) (string, error) {
 
 // typedUnconfirmed: the wake was typed and a turn is running, but its text was not seen in the transcript.
 const typedUnconfirmed = "typed, turn started"
+
+// whyNotSent keeps a wake whose text stays in the input line after one more Enter: it is not typed again (the
+// line already holds it), and the session's next prompt carries it as context.
+const whyNotSent = "typed but not sent"
 
 // arrived waits up to 25 s for the start of text to appear in the transcript after offset.
 func (h *Host) arrived(path, text string, offset int64) bool {
