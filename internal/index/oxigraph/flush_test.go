@@ -4,6 +4,7 @@ package oxigraph_test
 
 import (
 	"context"
+	"fmt"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/kton-protocol/kton-cockpit/cockpit/testrepo"
+	"github.com/kton-protocol/kton-cockpit/internal/binaries"
 	"github.com/kton-protocol/kton-cockpit/internal/index/oxigraph"
 )
 
@@ -157,6 +159,97 @@ func TestOxigraph_QueriesDuringAFlushAreAnswered(t *testing.T) {
 	}
 	if oxigraph.Resent()-resentBefore == 0 {
 		t.Fatalf("want a query dropped by the restart and sent again (%d answered)", answered.Load())
+	}
+}
+
+// Builds in flight while a flush restarts the daemon are answered too: a write the restart dropped is not sent
+// again, and the build it was part of is done again from the start.
+func TestOxigraph_BuildsDuringAFlushAreAnswered(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	t.Setenv("COCKPIT_INDEX_DIR", dir)
+	r := testrepo.New(t)
+	cfg := indexed(t, r)
+	d, err := oxigraph.Ensure(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { oxigraph.Stop(context.Background(), cfg) })
+	f := author(t, r, cfg, "one")
+	if a := query(t, d, cfg, attributed); !holds(a, "a", f) {
+		t.Fatalf("want f read in: %+v", a)
+	}
+	ks := keys(t, cfg)
+	defer oxigraph.SetFlushThreshold(1 << 40)() // only the sweep below flushes
+	var stop atomic.Bool
+	var builds, failed atomic.Int64
+	var firstErr atomic.Value
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for i := 0; !stop.Load(); i++ {
+			name := fmt.Sprintf("b%d", i)
+			r.Write(t, "data/"+name+".in", name+"\n")
+			r.Write(t, "data/"+name+".out", name+" done\n")
+			a, err := binaries.New(cfg).Author(ctx, binaries.AuthorInput{Inputs: []string{"data/" + name + ".in"},
+				Outputs: []string{"data/" + name + ".out"}, Cmd: "do " + name, SignKey: cfg.PlanktonKey})
+			if err != nil {
+				failed.Add(1)
+				firstErr.CompareAndSwap(nil, err.Error())
+				return
+			}
+			ans, err := oxigraph.Query(ctx, d, cfg, ks, attributed)
+			switch {
+			case err != nil:
+				failed.Add(1)
+				firstErr.CompareAndSwap(nil, err.Error())
+			case !holds(ans, "a", a.ID):
+				failed.Add(1)
+				firstErr.CompareAndSwap(nil, "a new record is missing from the answer")
+			default:
+				builds.Add(1)
+			}
+		}
+	}()
+	time.Sleep(time.Second)
+	oxigraph.SetFlushThreshold(1 << 10)
+	rep, err := d.Sweep(ctx, nil, nil, time.Hour)
+	oxigraph.SetFlushThreshold(1 << 40)
+	time.Sleep(2 * time.Second)
+	stop.Store(true)
+	<-done
+	if err != nil || rep.Flushed == nil {
+		t.Fatalf("want a flush: %+v, %v", rep, err)
+	}
+	if n := failed.Load(); n > 0 {
+		t.Fatalf("%d builds failed across the flush (%d answered): %v", n, builds.Load(), firstErr.Load())
+	}
+}
+
+// A build whose write was dropped is done again from the start, and its query is answered.
+func TestOxigraph_ABuildWhoseWriteWasDroppedIsDoneAgain(t *testing.T) {
+	ctx := context.Background()
+	t.Setenv("COCKPIT_INDEX_DIR", t.TempDir())
+	r := testrepo.New(t)
+	cfg := indexed(t, r)
+	d, err := oxigraph.Ensure(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { oxigraph.Stop(context.Background(), cfg) })
+	f := author(t, r, cfg, "one")
+	dropped, undo := oxigraph.DropWrites(1)
+	defer undo()
+	if a := query(t, d, cfg, attributed); !holds(a, "a", f) {
+		t.Fatalf("want f answered after the build was done again: %+v", a)
+	}
+	if dropped() != 1 {
+		t.Fatalf("want one write dropped, got %d", dropped())
+	}
+	undo()
+	g := author(t, r, cfg, "two")
+	if a := query(t, d, cfg, attributed); !holds(a, "a", f) || !holds(a, "a", g) {
+		t.Fatalf("want f and g after: %+v", a)
 	}
 }
 

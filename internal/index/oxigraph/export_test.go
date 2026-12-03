@@ -4,6 +4,7 @@ import (
 	"crypto/ed25519"
 	"fmt"
 	"strconv"
+	"sync/atomic"
 
 	"context"
 	"net/url"
@@ -483,3 +484,18 @@ func SetFlushThreshold(n int64) func() {
 // FlushRuns is how many restarts a flush did, and Resent how many requests were sent once more after one.
 func FlushRuns() int64 { return flushRuns.Load() }
 func Resent() int64    { return resent.Load() }
+
+// DropWrites makes the next n writes to the daemon fail as a flush's restart drops them, for a test; it returns
+// how many were dropped so far and the undo.
+func DropWrites(n int64) (func() int64, func()) {
+	var left, dropped atomic.Int64
+	left.Store(n)
+	dropWrite = func() bool {
+		if left.Add(-1) < 0 {
+			return false
+		}
+		dropped.Add(1)
+		return true
+	}
+	return dropped.Load, func() { dropWrite = nil }
+}

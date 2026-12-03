@@ -12,9 +12,13 @@ package oxigraph
 // memory. Nothing in the store changes, so no view, mark or epoch moves and nothing is read again.
 //
 // A request in flight when the daemon goes, or sent while it is gone, fails at the connection. It waits for the
-// daemon lock, so for the restart to be done, and is sent once more (Daemon.do): a query reads the same store,
-// and an update is either in the store or not, and sending it again writes the same triples. A request that is
-// itself made under the daemon lock (a start's schema check) is not sent again: it would wait for itself.
+// daemon lock, so for the restart to be done, and is sent once more (Daemon.do) only when it cannot have changed
+// the store: it never reached the daemon, or it is a query. A write dropped after it was sent is NOT sent again:
+// it may have been applied, and some updates do something else the second time (a MOVE empties its target, a
+// rebuild's DROP ALL empties the store under the epoch it set; kton-review F1 on #346). It fails with
+// errDropped, and a build that meets it is done again from the start, as a build the store was emptied under is
+// (prepare): a build leaves no mark until it is whole. A request that is itself made under the daemon lock (a
+// start's schema check) is not sent again: it would wait for itself.
 
 import (
 	"context"
@@ -37,6 +41,13 @@ import (
 // about 15 s per 200 MB during which every query waits; 512 MiB keeps the daemon well under its 2 GB default
 // without stopping the lanes every few minutes in a join. A variable so a test can lower it.
 var flushThreshold int64 = 512 << 20
+
+// errDropped is a write the daemon dropped after it was sent, while a flush restarted it: it may or may not be in
+// the store, so it is not sent again; the build it was part of is done again from the start.
+var errDropped = errors.New("the index daemon dropped this write after it was sent (a flush may have restarted it)")
+
+// dropWrite, set by a test, says the write about to be sent is dropped as a restart would drop it.
+var dropWrite func() bool
 
 // flushRuns counts the restarts a flush did, and resent the requests sent once more after one, for a test.
 var flushRuns, resent atomic.Int64

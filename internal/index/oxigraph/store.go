@@ -116,9 +116,10 @@ func (d *Daemon) prepare(ctx context.Context, cfg *config.Config, keys []ed25519
 		return nil, err
 	}
 	tr.Mark("hold the view (readers' lock)")
-	// A build the store was emptied under is done again (epoch.go): its registries are then read in full.
+	// A build the store was emptied under is done again (epoch.go): its registries are then read in full. So is
+	// one whose write a flush's restart dropped (flush.go): nothing of it is marked current.
 	ds, err := d.prepareView(ctx, cfg, keys, inputs, vc, slot, key)
-	for try := 0; errors.Is(err, errEpochMoved) && try < 2; try++ {
+	for try := 0; (errors.Is(err, errEpochMoved) || errors.Is(err, errDropped)) && try < 2; try++ {
 		ds, err = d.prepareView(ctx, cfg, keys, inputs, vc, slot, key)
 	}
 	if err != nil {
@@ -976,10 +977,15 @@ func (d *Daemon) load(ctx context.Context, mediaType, data string) error {
 // do sends req. A request the daemon dropped because a flush restarted it (flush.go) is sent once more when
 // the restart is done.
 func (d *Daemon) do(req *http.Request) ([]byte, error) {
+	if dropWrite != nil && req.URL.Path != "/query" && dropWrite() {
+		return nil, fmt.Errorf("%w: dropped by a test", errDropped)
+	}
 	resp, err := client.Do(req)
 	if err != nil {
 		if again := d.afterRestart(req, err); again != nil {
 			resp, err = client.Do(again)
+		} else if req.URL.Path != "/query" && req.Context().Err() == nil {
+			err = fmt.Errorf("%w: %w", errDropped, err)
 		}
 	}
 	if err != nil {
