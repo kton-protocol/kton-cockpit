@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+
+	"github.com/kton-protocol/kton-cockpit/cockpit/source"
 )
 
 func feedAsk(t *testing.T, in AskRequest) *FeedPage {
@@ -126,5 +128,35 @@ func TestFeed_ARenumberedRegistryIsNamedReread(t *testing.T) {
 	}
 	if after := feedAsk(t, AskRequest{Cursor: second.Cursor}); len(after.Reread) != 0 || len(after.Records) != 0 {
 		t.Fatalf("read to its end: not named again: %+v", after)
+	}
+	// A new record makes the registry read again, from where it was, and it is no longer named (N1 on #350).
+	sayValue(t, f1, "describes", "three")
+	if after := feedAsk(t, AskRequest{Cursor: second.Cursor}); len(after.Reread) != 0 || len(after.Records) != 1 {
+		t.Fatalf("a new record after the full read: want it alone, not named reread: %+v", after)
+	}
+}
+
+// A source the cursor does not know (it joined the federation since) is read from its start and named
+// reread; the own registry the cursor does not know held nothing then and is not (ADR-026 section 3).
+func TestFeed_ASourceThatJoinedIsNamedReread(t *testing.T) {
+	theirs := describesRepo(t)
+	f1 := publishOne(t, theirs).FotonID
+	sayValue(t, f1, "describes", "theirs")
+	ours := describesRepo(t)
+	start := feedAsk(t, AskRequest{}).Cursor
+	raw := ours.Config(t).Raw
+	b, _ := json.Marshal(map[string]string{"name": "theirs", "kind": "dir", "path": theirs.Root})
+	var spec source.Spec
+	if err := json.Unmarshal(b, &spec); err != nil {
+		t.Fatal(err)
+	}
+	raw.Federation.Sources = []source.Spec{spec}
+	ours.WriteConfig(t, raw)
+	p := feedAsk(t, AskRequest{Cursor: start})
+	if !slices.Contains(p.Reread, "theirs") || slices.Contains(p.Reread, "own") {
+		t.Fatalf("want the joined source named reread, the own registry not: %+v", p.Reread)
+	}
+	if again := feedAsk(t, AskRequest{Cursor: p.Cursor}); len(again.Reread) != 0 {
+		t.Errorf("read to its end: not named again: %+v", again.Reread)
 	}
 }

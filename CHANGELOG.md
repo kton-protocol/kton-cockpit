@@ -11,12 +11,13 @@
   (admitted with `claims.allowedModules: ["listen"]`) in a `listen.rules` scope, read with the reader's trust;
   a rule no trusted key signed does nothing. Each rule runs once per claim (the jobs journal's origin), a failed
   run is not retried, and a run that recorded a step ends with one signed `listen-ran` claim linking its last step
-  to the rule and the claim. `cockpit listen run [--since CURSOR] [--interval D] [--once]` prints one JSON line per
+  to the rule and the claim (a `listen-ran` itself never runs anything, and `listen.rules` needs
+  `claims.allowedModules` to name `listen`). `cockpit listen run [--since CURSOR] [--interval D] [--once]` prints one JSON line per
   pass with the cursor to resume from; `cockpit listen rules` (and serve's `listen/rules`) lists the rules in force
   and why others are not. Go: `listenmod.Rules`, `Listener.Pass`, `listenmod.Listen`.
-- **`ask feed` names a registry it read again from its start** (`reread`, SPEC §9.10): one whose numbering
-  changed since the cursor, on every page until it is read to its end, so a follower can tell old records from
-  new ones. The listener runs nothing from such a registry in that pass.
+- **`ask feed` names a registry it read from its start** (`reread`, SPEC §9.10): one whose numbering changed
+  since the cursor, or a source that joined the federation since, on every page until it is read to its end, so
+  a follower can tell old records from new ones. The listener runs nothing from such a registry in that pass.
 - **`COCKPIT_TRACE=1` traces an `ask`** as it traces a `say` (MH, 03.12.): `trace ask: <phase> <s>s` on stderr for
   opening the configuration, resolving the query, opening the index, the position check (the view's key from a
   stat per source, the kept view, the index's states of the registries), the delta projection with a line

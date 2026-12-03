@@ -35,8 +35,9 @@ type FeedPage struct {
 	// Cursor is where the next call starts; More says this page stopped at the limit.
 	Cursor string `json:"cursor"`
 	More   bool   `json:"more,omitempty"`
-	// Reread names the registries (own, or a source's name) whose numbering changed since the cursor and
-	// that were read again from their start: their records after the cursor include ones read before.
+	// Reread names the registries (own, or a source's name) read from their start although the cursor was
+	// not the beginning: one whose numbering changed since the cursor, or a source the cursor did not know.
+	// Their records after the cursor include old ones.
 	Reread []string `json:"reread,omitempty"`
 }
 
@@ -123,11 +124,13 @@ func askFeed(ctx context.Context, cfg *config.Config, in AskRequest) (*AskResult
 				continue // no registry, or nothing numbered yet
 			}
 			from := cur[key]
-			// A registry renumbered since the cursor is read again from its start, and stays named as such
-			// (Reread) until a page has read it to its end.
+			// A registry renumbered since the cursor, or a source the cursor does not know (one that joined
+			// the federation since, or held nothing then), is read from its start: its records after the
+			// cursor include old ones. It stays named as such (Reread) until a page has read it to its end.
+			// The own registry unknown to a cursor held nothing then, so all of it is new.
 			rereading := from.Reread
 			if from.Epoch != pos.Epoch {
-				rereading = rereading || from.Epoch != ""
+				rereading = rereading || from.Epoch != "" || (in.Cursor != "" && name != "own")
 				from = feedPos{Epoch: pos.Epoch}
 			}
 			from.Reread = rereading

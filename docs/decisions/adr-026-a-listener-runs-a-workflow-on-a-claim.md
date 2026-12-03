@@ -83,8 +83,9 @@ alike, and prints one JSON line: its cursor, what it ran and what it skipped. A 
 after a restart keeps the last cursor and passes it again; the cockpit keeps none. `--once` makes one pass and
 ends.
 
-A registry whose numbering changed since the cursor (a source cloned again or reset) is read by the feed from
-its start (SPEC §9.10), so its old claims come back after the cursor, and none of them has a journal line. The
+A registry whose numbering changed since the cursor (a source cloned again or reset), and a source that joined
+the federation after the cursor, are read by the feed from their start (SPEC §9.10), so their old claims come
+after the cursor, and none of them has a journal line. The
 feed names such registries in its answer (`reread`), and a pass **runs nothing** from a registry the feed read
 again from its start: it reports each of its matching claims as skipped, with that reason. A claim that
 arrived in such a registry in the same pass is skipped with them; running it is then someone's decision, as

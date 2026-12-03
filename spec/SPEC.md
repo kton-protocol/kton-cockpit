@@ -1476,15 +1476,17 @@ without reading the registry's files.
   give nothing again; one whose numbering changed MUST be read from its start. Records beyond the
   limit (default 1000, at most 10000) MUST be left to the next page, and the answer MUST say so
   (`more`); across pages a record of a registry MUST come once.
-- A registry read from its start because its numbering changed since the cursor MUST be named in the
-  answer (`reread`: `own`, or the source's name), on every page until it has been read to its end, so a
-  follower can tell that its records after the cursor include ones it read before. A cursor of `""` is no
-  renumbering and names none.
+- A registry read from its start although the cursor was not the beginning MUST be named in the answer
+  (`reread`: `own`, or the source's name), on every page until it has been read to its end, so a follower
+  can tell that its records after the cursor include old ones: one whose numbering changed since the cursor,
+  and a source the cursor does not know (it joined the federation since, or held nothing then). The own
+  registry unknown to a cursor held nothing then, and is not named. A cursor of `""` names none.
 - `ref`, `sparql` and `filter` MUST be refused beside it, and so MUST a cursor this cockpit did not
   hand out.
 
 > **Checked by:** `TestFeed_TheRecordsAfterACursorWithTheirSigner`, `TestFeed_RefusesWhatItDoesNotTake`,
-> `TestSignersOf_EveryTrustedKeyThatVerifiesARecord`, `TestFeed_ARenumberedRegistryIsNamedReread`.
+> `TestSignersOf_EveryTrustedKeyThatVerifiesARecord`, `TestFeed_ARenumberedRegistryIsNamedReread`,
+> `TestFeed_ASourceThatJoinedIsNamedReread`.
 
 ### 9.11 The query view's vocabulary
 
@@ -2294,7 +2296,8 @@ templates, fields, workflows and holes, and no consumer's vocabulary.
 
 - It MUST do nothing until `listen.rules` names at least one scope (a name in `claims.scopes` or a scope id):
   `listen run`, `listen rules` and their Go functions MUST refuse with `listen.off`. An entry that is neither
-  MUST be refused when the configuration loads.
+  MUST be refused when the configuration loads, and so MUST `listen.rules` when `claims.allowedModules` does
+  not name `listen` (the listener could not say the `listen-ran` that links a run to its rule).
 - A rule is a claim of the module's template `listen-rule` (`on`, optional `on-field` NAME=VALUE and
   `on-signer`, `workflow`, `hole`, `value` = `id` | `about` | `field:NAME`, optional `state` and `replaces`),
   offered to `say` when `claims.allowedModules` names `listen`. A rule SHOULD be about the workflow it runs (a
@@ -2302,7 +2305,9 @@ templates, fields, workflows and holes, and no consumer's vocabulary.
   when a key of the trust tiers verifies it and it stands in a scope `listen.rules` names; a rule no trusted
   key signed MUST NOT run anything. A rule MUST stop when replaced as §9.11 defines `nk:replacedBy` (every
   signer of it signed the replacing rule, and both are about the same thing), and a rule with `state off`
-  MUST NOT run anything. A rule that does not read MUST be listed by `listen rules` with why.
+  MUST NOT run anything. A claim of the template `listen-ran` MUST NOT run anything, and a rule whose `on`
+  names it MUST NOT count: the listener would run on the link of its own run, without end. A rule that does
+  not read MUST be listed by `listen rules` with why.
 - `listen run` MUST follow the feed (§9.10) from `--since` or, without it, from now, and print one JSON line
   per pass with the cursor to resume from; the cockpit MUST NOT keep the cursor. A claim matches a rule when
   `on` is its template (as this repository's templates name its predicate) or its predicate, `on-field`'s
@@ -2315,13 +2320,16 @@ templates, fields, workflows and holes, and no consumer's vocabulary.
   claim}`, and a run of that origin already in the jobs journal MUST be skipped; of two listeners that queued
   it, only the oldest run (by the time of its first line, then its id) MUST go on. A failed run MUST end failed
   in the journal and MUST NOT be retried.
-- A match from a registry the feed names `reread` MUST NOT run in that pass; it MUST be reported skipped.
+- A match from a registry the feed names `reread` (renumbered, or a source that joined after the cursor) MUST
+  NOT run in that pass; it MUST be reported skipped. A source's claims that arrive after it was read to its
+  end run as any other.
 
 > **Checked by:** `TestListen_OffUntilConfigured`, `TestListen_AMatchRunsTheWorkflowWithTheHoleFilled`,
 > `TestListen_EachMatchRunsOnce`, `TestListen_TheFirstRunOfAnOriginIsOrderedAcrossWriters`,
 > `TestListen_OnFieldAndOnSignerNarrowTheMatch`, `TestListen_AnUntrustedRuleDoesNothing`,
 > `TestListen_ReplacedOffAndUnreadableRules`, `TestListen_AFailedRunIsReportedAndNotRetried`,
-> `TestListen_ARenumberedRegistryRunsNothing`, `TestListen_AClaimRunsARealWorkflow` (`-tags docker`).
+> `TestListen_ARenumberedRegistryRunsNothing`, `TestListen_ItsOwnLinksRunNothing`,
+> `TestListen_ASourceThatJoinedRunsNothingOfItsPast`, `TestListen_AClaimRunsARealWorkflow` (`-tags docker`).
 
 ## 13 What a cockpit does not do
 

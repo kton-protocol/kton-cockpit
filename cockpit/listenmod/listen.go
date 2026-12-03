@@ -31,6 +31,7 @@ const (
 	RuleTemplate  = "listen-rule"
 	RanTemplate   = "listen-ran"
 	RulePredicate = "https://kton.dev/v/listen-rule"
+	RanPredicate  = "https://kton.dev/v/listen-ran"
 )
 
 // The clause every refusal of this module names.
@@ -110,6 +111,8 @@ func Rules(ctx context.Context, c *cockpit.Cockpit) (*RulesResult, error) {
 			continue // not trusted here: never read (Ask returns only trusted claims; this is the same answer)
 		case r.On == "" || r.Workflow == "" || r.Hole == "" || r.Value == "":
 			rd.why = "a required field (on, workflow, hole, value) is empty"
+		case r.On == RanTemplate || r.On == RanPredicate:
+			rd.why = "on names the listener's own " + RanTemplate + ", which never runs anything"
 		case !knownValue(r.Value):
 			rd.why = fmt.Sprintf("value %q is none of id, about, field:NAME", r.Value)
 		case r.OnField != "" && !strings.Contains(r.OnField, "="):
@@ -152,6 +155,10 @@ func Rules(ctx context.Context, c *cockpit.Cockpit) (*RulesResult, error) {
 func ruleScopes(cfg *config.Config) ([]string, error) {
 	if len(cfg.Raw.Listen.Rules) == 0 {
 		return nil, cockpit.Refuse("listen.off", clause, "the listener is off: listen.rules names no scope to read rules from")
+	}
+	if !slices.Contains(cfg.Raw.Claims.AllowedModules, "listen") {
+		return nil, cockpit.Refuse("listen.off", clause, "listen.rules is set, but claims.allowedModules does not name listen: "+
+			"the listener could not say the %s that links a run to its rule", RanTemplate)
 	}
 	var out []string
 	for _, s := range cfg.Raw.Listen.Rules {
@@ -265,6 +272,9 @@ func (l *Listener) Pass(ctx context.Context, cursor string) (*PassResult, error)
 			if s.predicate == RulePredicate {
 				newRule = true
 			}
+			if s.predicate == RanPredicate {
+				continue // the listener's own links: a rule on them would feed itself (SPEC §12.7)
+			}
 			claims = append(claims, s)
 		}
 		if newRule {
@@ -279,7 +289,7 @@ func (l *Listener) Pass(ctx context.Context, cursor string) (*PassResult, error)
 				}
 				if slices.Contains(page.Reread, s.registry) {
 					out.Skipped = append(out.Skipped, Skipped{rule.ID, s.id, "the registry " + s.registry +
-						" was renumbered and read again from its start; nothing of it runs in this pass"})
+						" was read from its start (renumbered, or a source the cursor did not know); nothing of it runs in this pass"})
 					continue
 				}
 				value, ok := valueOf(rule.Value, s)

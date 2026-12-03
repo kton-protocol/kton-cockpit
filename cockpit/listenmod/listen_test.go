@@ -16,6 +16,7 @@ import (
 	nregistry "kton.dev/nekton/registry"
 
 	"github.com/kton-protocol/kton-cockpit/cockpit"
+	"github.com/kton-protocol/kton-cockpit/cockpit/source"
 	"github.com/kton-protocol/kton-cockpit/cockpit/testrepo"
 	"github.com/kton-protocol/kton-cockpit/cockpit/workflowmod"
 	"github.com/kton-protocol/kton-cockpit/internal/jobs"
@@ -141,6 +142,13 @@ func TestListen_OffUntilConfigured(t *testing.T) {
 	if len(f.runs) != 0 {
 		t.Errorf("nothing runs while off: %v", f.runs)
 	}
+	raw.Listen.Rules = []string{"rules"}
+	raw.Claims.AllowedModules = nil
+	f.r.WriteConfig(t, raw)
+	if _, err := f.c.Config(context.Background()); err == nil || !strings.Contains(err.Error(), "allowedModules") {
+		t.Errorf("listen.rules without the module allowed (no listen-ran could be said): want refused at load, got %v", err)
+	}
+	raw.Claims.AllowedModules = []string{"listen"}
 	raw.Listen.Rules = []string{"no-such-scope"}
 	f.r.WriteConfig(t, raw)
 	if _, err := f.c.Config(context.Background()); err == nil || !strings.Contains(err.Error(), "listen.rules") {
@@ -417,5 +425,82 @@ func TestListen_ARenumberedRegistryRunsNothing(t *testing.T) {
 	}
 	if len(f.runs) != 0 {
 		t.Errorf("nothing runs: %v", f.runs)
+	}
+}
+
+// The listener's own listen-ran claims never run anything: a rule on them would run on the link of its own
+// run, once per pass, without end (kton-review F1 on #350). listen rules says why it is not followed.
+func TestListen_ItsOwnLinksRunNothing(t *testing.T) {
+	f := newFixture(t)
+	cur := f.now(t)
+	f.rule(t, map[string]string{"on": "describes", "workflow": "greet", "hole": "name", "value": "id"})
+	self := f.rule(t, map[string]string{"on": RanTemplate, "workflow": "echo", "hole": "name", "value": "id"})
+	f.describe(t, "start")
+	for i := 0; i < 4; i++ {
+		cur = f.pass(t, cur).Cursor
+	}
+	if len(f.runs) != 1 || f.runs[0].Name != "greet" {
+		t.Fatalf("want the one run of the describes rule, none on its link: %+v", f.runs)
+	}
+	rules, err := Rules(context.Background(), f.c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, i := range rules.Ignored {
+		if i.ID == self && strings.Contains(i.Why, RanTemplate) {
+			return
+		}
+	}
+	t.Errorf("want the rule on listen-ran listed as not followed, with why: %+v", rules)
+}
+
+// A source that joins the federation after the cursor is read from its start: its old claims run nothing,
+// and each match is reported skipped (kton-review F3 on #350, SPEC §12.7).
+func TestListen_ASourceThatJoinedRunsNothingOfItsPast(t *testing.T) {
+	f := newFixture(t)
+	f.rule(t, map[string]string{"on": "describes", "workflow": "greet", "hole": "name", "value": "id"})
+	theirs := testrepo.New(t)
+	raw := theirs.Config(t).Raw
+	raw.Claims.AllowedTemplates = append(raw.Claims.AllowedTemplates, "describes")
+	theirs.WriteConfig(t, raw)
+	// COCKPIT_REPO_DIR names the repository a cockpit works in, whatever its Start says.
+	theirSay := func(value string) {
+		t.Helper()
+		theirs.Use(t)
+		defer f.r.Use(t)
+		if _, err := cockpit.New(cockpit.Start{}).Say(context.Background(), cockpit.SayRequest{Subject: f.step,
+			Template: "describes", Fields: map[string]string{"value": value}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	theirSay("old, from theirs")
+	// Their key is trusted here, so their claim would match.
+	pubs, _ := filepath.Glob(filepath.Join(theirs.Root, ".kton", "keys", "self", "*.pub"))
+	for _, p := range pubs {
+		b, err := os.ReadFile(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(f.r.Root, ".kton", "keys", "self", "theirs-"+filepath.Base(p)), b, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	start := f.now(t)
+	ours := f.r.Config(t).Raw
+	b, _ := json.Marshal(map[string]string{"name": "theirs", "kind": "dir", "path": theirs.Root})
+	var spec source.Spec
+	if err := json.Unmarshal(b, &spec); err != nil {
+		t.Fatal(err)
+	}
+	ours.Federation.Sources = []source.Spec{spec}
+	f.r.WriteConfig(t, ours)
+	res := f.pass(t, start)
+	if len(res.Ran) != 0 || len(f.runs) != 0 || len(res.Skipped) != 1 || !strings.Contains(res.Skipped[0].Why, "theirs") {
+		t.Fatalf("want their old claim skipped, nothing run: %+v", res)
+	}
+	// Once read to its end, the source's new claims run.
+	theirSay("new, from theirs")
+	if again := f.pass(t, res.Cursor); len(again.Ran) != 1 {
+		t.Errorf("want their new claim run: %+v", again)
 	}
 }
