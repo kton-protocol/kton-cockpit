@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"kton.dev/plankton/core"
@@ -34,6 +35,9 @@ type FeedPage struct {
 	// Cursor is where the next call starts; More says this page stopped at the limit.
 	Cursor string `json:"cursor"`
 	More   bool   `json:"more,omitempty"`
+	// Reread names the registries (own, or a source's name) whose numbering changed since the cursor and
+	// that were read again from their start: their records after the cursor include ones read before.
+	Reread []string `json:"reread,omitempty"`
 }
 
 // FeedRecord is one record of the union and its verdict. A record two registries of the union hold
@@ -65,6 +69,7 @@ type feedPos struct {
 	Epoch   string `json:"e"`
 	Seq     int    `json:"s"`
 	Objects string `json:"o,omitempty"`
+	Reread  bool   `json:"r,omitempty"` // read again from its start, not yet to its end
 }
 
 func askFeed(ctx context.Context, cfg *config.Config, in AskRequest) (*AskResult, error) {
@@ -118,12 +123,20 @@ func askFeed(ctx context.Context, cfg *config.Config, in AskRequest) (*AskResult
 				continue // no registry, or nothing numbered yet
 			}
 			from := cur[key]
+			// A registry renumbered since the cursor is read again from its start, and stays named as such
+			// (Reread) until a page has read it to its end.
+			rereading := from.Reread
 			if from.Epoch != pos.Epoch {
+				rereading = rereading || from.Epoch != ""
 				from = feedPos{Epoch: pos.Epoch}
 			}
+			from.Reread = rereading
 			if page.More || (!pos.Racy && cur[key].Epoch == pos.Epoch && cur[key].Objects == pos.Files) {
 				next[key] = cur[key]
 				continue
+			}
+			if rereading && !slices.Contains(page.Reread, name) {
+				page.Reread = append(page.Reread, name)
 			}
 			recs, err := feed(layer.kind, layer.dir, from.Seq)
 			if err != nil {
@@ -154,6 +167,9 @@ func askFeed(ctx context.Context, cfg *config.Config, in AskRequest) (*AskResult
 			// in the same ctime tick would leave it equal.
 			if whole && !pos.Racy {
 				from.Objects = pos.Files
+			}
+			if whole {
+				from.Reread = false
 			}
 			next[key] = from
 		}

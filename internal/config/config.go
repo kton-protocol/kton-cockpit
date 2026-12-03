@@ -200,6 +200,12 @@ type Runs struct {
 	Dir string `json:"dir,omitempty"`
 }
 
+// Listen configures the listener module (ADR-026): the scopes its rules are read from, each a name in
+// claims.scopes or a scope id. Empty means off.
+type Listen struct {
+	Rules []string `json:"rules,omitempty"`
+}
+
 // DefaultRunsDir is where runs go when runs.dir is not set.
 const DefaultRunsDir = "work"
 
@@ -439,6 +445,8 @@ type Raw struct {
 	Federation   Federation   `json:"federation,omitempty"`
 	Index        Index        `json:"index,omitempty"`
 	Runs         Runs         `json:"runs,omitempty"`
+	// Listen is where the listener module reads its rules (ADR-026); absent, the listener is off.
+	Listen Listen `json:"listen,omitempty"`
 	// Shims are the tools a tool shim may call, by the name the shim is installed under (ADR-014).
 	Shims map[string]Shim `json:"shims,omitempty"`
 }
@@ -861,6 +869,11 @@ func validate(raw *Raw) error {
 	if raw.Runs.Dir != "" {
 		if err := validateRepoRelativeDir(raw.Runs.Dir, raw.Private()); err != nil {
 			return fmt.Errorf("runs.dir: %w", err)
+		}
+	}
+	for _, sc := range raw.Listen.Rules {
+		if _, named := raw.Claims.Scopes[sc]; !named && !contentHashRe.MatchString(sc) {
+			return fmt.Errorf("listen.rules: %q is neither a scope named in claims.scopes nor a scope id (sha256:<64 hex>)", sc)
 		}
 	}
 	if err := validateTrustTiers(raw); err != nil {

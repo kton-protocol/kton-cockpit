@@ -107,6 +107,19 @@
         "dir": { "type": "string", "minLength": 1, "description": "Repo-relative; default work/. Never inside .kton/ or a folder the backend keeps for itself." }
       }
     },
+    "listen": {
+      "type": "object",
+      "description": "The listener module (ADR-026, SPEC §12.7): when a trusted claim matches a rule, it runs an installed workflow with one hole filled from the claim. Rules are claims of the template listen-rule (admitted with claims.allowedModules: [\"listen\"]); only rules in these scopes count. Absent or empty: the listener is off.",
+      "additionalProperties": false,
+      "properties": {
+        "rules": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "type": "string", "minLength": 1 },
+          "description": "The scopes whose rule claims count, each a name in claims.scopes or a scope id (sha256:<64 hex>)."
+        }
+      }
+    },
     "environment": {
       "type": "object",
       "description": "Default execution environment for this repo's fotons, for repos whose environment nobody names per call. cockpit_publish takes an `envRef` argument that wins over this, because a session can work across many containers and no configured value would be right for all of them. Omit the block entirely to publish unpinned fotons unless a call names one.",

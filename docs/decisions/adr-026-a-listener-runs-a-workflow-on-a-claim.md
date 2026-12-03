@@ -148,7 +148,7 @@ it. Deleting it means only that claims read again from an older cursor run again
 
 ### 7 Surfaces
 
-- Go: `listenmod.Rules`, `listenmod.Pass` (one pass from a cursor) and `listenmod.Listen` (passes until the
+- Go: `listenmod.Rules`, `listenmod.New(c).Pass` (one pass from a cursor) and `listenmod.Listen` (passes until the
   context ends). The command line only parses and prints.
 - Command line: `cockpit listen run [--since CURSOR] [--interval D] [--once]` and `cockpit listen rules
   [--json]`.

@@ -2,6 +2,10 @@ package cockpit
 
 import (
 	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"slices"
 	"testing"
 )
 
@@ -83,5 +87,44 @@ func TestFeed_RefusesWhatItDoesNotTake(t *testing.T) {
 		if res, _, _ := Ask(context.Background(), nil, in); res == nil || !res.IsError {
 			t.Errorf("%s: want a refusal", name)
 		}
+	}
+}
+
+// A registry whose numbering changed since the cursor is read again from its start, and the page names
+// it (reread) until it has been read to its end, so a reader can tell records it saw before from new ones
+// by where they came from (ADR-026 section 3). A cursor from the beginning names nothing.
+func TestFeed_ARenumberedRegistryIsNamedReread(t *testing.T) {
+	r := describesRepo(t)
+	f1 := publishOne(t, r).FotonID
+	sayValue(t, f1, "describes", "one")
+	sayValue(t, f1, "describes", "two")
+	p := feedAsk(t, AskRequest{})
+	if len(p.Reread) != 0 {
+		t.Fatalf("from the beginning: nothing is read again: %+v", p.Reread)
+	}
+	seq := filepath.Join(r.Config(t).NektonDir, ".seq")
+	b, err := os.ReadFile(seq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m map[string]any
+	if err := json.Unmarshal(b, &m); err != nil {
+		t.Fatal(err)
+	}
+	m["epoch"] = "renumbered-by-the-test"
+	b, _ = json.Marshal(m)
+	if err := os.WriteFile(seq, b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	first := feedAsk(t, AskRequest{Cursor: p.Cursor, Limit: 1})
+	if !slices.Contains(first.Reread, "own") || len(first.Records) != 1 || !first.More {
+		t.Fatalf("renumbered: want own named reread, one record, more: %+v", first)
+	}
+	second := feedAsk(t, AskRequest{Cursor: first.Cursor})
+	if !slices.Contains(second.Reread, "own") || len(second.Records) != 1 || second.More {
+		t.Fatalf("the rest of the renumbered registry: still named reread: %+v", second)
+	}
+	if after := feedAsk(t, AskRequest{Cursor: second.Cursor}); len(after.Reread) != 0 || len(after.Records) != 0 {
+		t.Fatalf("read to its end: not named again: %+v", after)
 	}
 }
