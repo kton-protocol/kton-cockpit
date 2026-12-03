@@ -4,7 +4,7 @@
 
 ### Added
 
-- **A listen-rule may run a module's action** (ADR-026 amendment A1, proposed for MH; MH picked D1 (a), 03.12.).
+- **A listen-rule may run a module's action** (ADR-026 amendment A1, accepted by MH 03.12.).
   `module.Module.Actions` registers `module.RuleAction`s; a rule names exactly one of `workflow` or `action`
   (`<module>.<name>`), and an action counts only when its module is linked and in `claims.allowedModules`. The
   call has the rule's origin in the jobs journal (kind `action`), runs once per rule and claim, is not retried

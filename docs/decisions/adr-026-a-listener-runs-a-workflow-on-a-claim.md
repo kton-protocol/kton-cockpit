@@ -213,9 +213,9 @@ ran, so whoever wants to avoid that reads them first.
 None. MH decided the three choices the proposal named (see Status): the templates come from a package, the
 listener starts at the beginning, and a failed run is not retried.
 
-## Amendment A1: a rule may run a module's action *(proposed for MH)*
+## Amendment A1: a rule may run a module's action
 
-**Status: proposed for MH (2026-12-03).** MH picked D1 (a) on 03.12. (signed in scope lanes, asked by
+**Status: accepted by MH (2026-12-03)**, as written (signed decision, answering `sha256:b5f70fc4…`, option a). MH: there will be a gate on actions later, built with the QM integration; it is not part of A1. Proposed 2026-12-03. MH picked D1 (a) on 03.12. (signed in scope lanes, asked by
 cockpit-runtime, answering `sha256:9f464487…`): a `listen-rule` may name a module's action, such as a session
 module's wake, instead of a workflow. This amendment says how. It changes nothing above for a rule that names a
 workflow. kton-review's points on cockpit-runtime's plan (P2–P4, N2) are folded in.

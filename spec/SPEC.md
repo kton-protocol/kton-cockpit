@@ -2371,7 +2371,7 @@ templates, fields, workflows and holes, and no consumer's vocabulary.
   beginning MUST run such a match like any other, once: from the beginning every claim runs once, whatever
   registry it came from.
 
-- *(ADR-026 amendment A1, proposed for MH)* A rule MAY name a module's action (`action`: `<module>.<name>`,
+- *(ADR-026 amendment A1, accepted by MH 03.12.)* A rule MAY name a module's action (`action`: `<module>.<name>`,
   `module.Module.Actions`) instead of a workflow, and MUST name exactly one of the two; a rule that names a
   workflow MUST name its hole. A rule naming an action MUST count only when a linked module brings the action,
   `claims.allowedModules` names that module, and the template `listen-ran` takes either target, declares
