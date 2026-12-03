@@ -5,7 +5,7 @@
 import { SupportWriter } from "./support/view-now.js";
 import { GUARD_MODES, type GuardMode } from "./composition/area.js";
 import { AskGate, gated, gatedBackground } from "./transport/gate.js";
-import { CachedRead, readStartupKey } from "./startup-cache.js";
+import { CachedRead, readStartupKey, settleDoctor } from "./startup-cache.js";
 import { indexStatusText } from "./ui/index-status.js";
 import * as vscode from "vscode";
 import { randomBytes } from "node:crypto";
@@ -507,27 +507,22 @@ async function build(host: VsHost): Promise<void> {
   const keyOnce = (): Promise<string> => (startKey ??= readStartupKey(background, folder));
   let doctorDone: Promise<void> | undefined;
   const doctorSettled = (): Promise<void> => (doctorDone ??= refreshDoctor());
-  const refreshDoctor = async (): Promise<void> => {
-    try {
-      const key = await keyOnce();
-      const r = await doctorKept.refresh(key, () => background.doctor());
-      if (!r.changed || mine !== generation) return;
-      const [pk2, ak2] = await Promise.all([claimKeyId(hint, personKey, r.value), claimKeyId(hint, agentKey, r.value)]);
-      const same = (a: typeof pk, b: typeof pk): boolean => a.ok === b.ok && (!a.ok || !b.ok || a.keyId === b.keyId);
-      if (same(pk, pk2) && same(ak, ak2)) return;
-      host.log("the doctor report settles a key id differently from the kept one: the workbench is built again");
+  type Keys = readonly [typeof pk, typeof ak];
+  const refreshDoctor = (): Promise<void> =>
+    settleDoctor<DoctorReport, Keys>({
+      kept: doctorKept,
+      usedKept: doctor !== undefined,
+      key: keyOnce,
+      read: () => background.doctor(),
+      keysNow: [pk, ak],
+      keysOf: async (r) => [await claimKeyId(hint, personKey, r), await claimKeyId(hint, agentKey, r)] as const,
+      same: (a, b) => a.every((x, i) => { const y = b[i] as typeof x; return x.ok === y.ok && (!x.ok || !y.ok || x.keyId === y.keyId); }),
+      current: () => mine === generation,
       // not awaited: a signature waiting for this read sees the new generation at once and stops (controller startupStale)
-      void build(host);
-    } catch (e) {
-      host.log(`the doctor report could not be read at start: ${(e as Error).message}`);
-      // the window's keys were checked against another start's report: drop it and build without one, so
-      // 'checked by the doctor' only ever means this start's doctor (a signature waiting for this read stops)
-      if (doctor !== undefined && mine === generation) {
-        doctorKept.clear();
-        void build(host);
-      }
-    }
-  };
+      rebuild: () => void build(host),
+      log: (l) => host.log(l),
+    });
+
   const queries = await loadQueries(cfg.get<string>("queries.dir") || `${folder}/.kton/queries`);
   const surfaces = await loadSurfaces(cfg.get<string>("surfaces.file") || undefined);
   const pattern = cfg.get<string>("surfaces.folderPattern");
