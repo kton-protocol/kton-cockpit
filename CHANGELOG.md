@@ -13,7 +13,7 @@
   between two calls is what the next one reads) and opens the own registry once, after the store, for both
   the keeping of every claim's files and the read-back (SPEC §8.9). Refusals and answers are unchanged.
   Measured with the new `TestScale_SayGrowth` (PC, git mode, a package template said into a lane scope, one
-  process per call; `COCKPIT_SAY_SCALE=1`): a batch of 200 at 200 / 1,000 / 5,000 claims of history took
+  process per call; `go test -tags scale`, `COCKPIT_SAY_SCALE=1`): a batch of 200 at 200 / 1,000 / 5,000 claims of history took
   17.7 / 41.0 / 160.7 s and now takes 0.41 / 0.77 / 2.68 s (11.3 s at 20,000): +29.8 s per 1,000 claims of
   history before, +0.55 s after, so a batch costs one say plus ~2 ms a claim. One say with the history in
   its own scope: 0.28 / 0.83 / 3.50 s before, 0.21 / 0.61 / 2.59 s after (10.5 s at 20,000; +0.67 → +0.52 s

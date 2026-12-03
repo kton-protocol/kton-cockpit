@@ -1066,6 +1066,7 @@ writes nothing.
 
 > **Checked by:** `TestSay_ResolvesTheTemplatesAndOpensTheOwnRegistryOncePerCall`,
 > `TestSay_ATemplateChangedBetweenCallsIsSeenByTheNext`, `TestSay_APackageChangedBetweenCallsIsSeenByTheNext`,
+> `TestSay_AClaimStoredDeferredKeepsItsFiles`, `TestOwnClaims_AWriteDropsTheOpenedRegistry`,
 > `TestSayBatch_AnAnchorFailureAfterStoringListsAllStoredClaims`,
 > `TestSayBatch_ARefusalBeforeStoringCarriesNoStoredField`, `TestServe_SayBatchAnswersInOrderAndRefusesWithStoredFields`,
 > `TestSayBatch_ManyClaimsInOneWriteChainInOrder`,

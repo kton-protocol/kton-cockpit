@@ -2,6 +2,7 @@ package cockpit
 
 import (
 	"context"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -83,5 +84,59 @@ func TestSay_ATemplateChangedBetweenCallsIsSeenByTheNext(t *testing.T) {
 	req.Fields["ticket"] = "T-1"
 	if _, err := c.Say(ctx, req); err != nil {
 		t.Errorf("a say that gives the new field: %v", err)
+	}
+}
+
+// A write through the Runner drops the own registry it opened: the next read opens the store again and
+// sees the claim just written (kton-review's nit on #362).
+func TestOwnClaims_AWriteDropsTheOpenedRegistry(t *testing.T) {
+	r := testrepo.New(t)
+	r.Use(t)
+	b := binaries.New(r.Config(t))
+	if _, err := b.OwnClaims(); err != nil {
+		t.Fatal(err)
+	}
+	id, err := b.Annotate(context.Background(), "urn:example:item", "working-on",
+		map[string]string{"step": "one", "by-session": testrepo.SessionID}, r.Config(t).NektonKey, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	own, err := b.OwnClaims()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := own.Claim(id); !ok {
+		t.Fatalf("the own registry read after a write does not hold the claim written: %s", id)
+	}
+}
+
+// A claim the own registry holds deferred (its predecessor is a federation source's) keeps its files like
+// any other: the keeping finds it among the deferred claims of the one open (kton-review's nit on #362).
+func TestSay_AClaimStoredDeferredKeepsItsFiles(t *testing.T) {
+	ours, _, scope, _ := sourceHeldScope(t)
+	ours.Write(t, "data/report.txt", "results\n")
+	if out, err := exec.Command("git", "-C", ours.Root, "add", "--", "data/report.txt").CombinedOutput(); err != nil {
+		t.Fatalf("git add: %v %s", err, out)
+	}
+	ctx := context.Background()
+	res, err := New(Start{}).Say(ctx, SayRequest{Subject: "data/report.txt", Template: "working-on", Scope: "review",
+		Fields: map[string]string{"step": "mine", "by-session": "s"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.WaitingOn != scope || len(res.Kept) != 1 || res.Kept[0].Where == "no" {
+		t.Fatalf("a deferred say: want its subject kept, got waitingOn %q kept %+v", res.WaitingOn, res.Kept)
+	}
+	ours.Write(t, "data/other.txt", "more\n")
+	if out, err := exec.Command("git", "-C", ours.Root, "add", "--", "data/other.txt").CombinedOutput(); err != nil {
+		t.Fatalf("git add: %v %s", err, out)
+	}
+	batch, err := New(Start{}).SayBatch(ctx, SayBatchRequest{Claims: []SayRequest{{Subject: "data/other.txt", Template: "working-on",
+		Scope: "review", Fields: map[string]string{"step": "mine too", "by-session": "s"}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c := batch.Claims[0]; c.WaitingOn != scope || len(c.Kept) != 1 || c.Kept[0].Where == "no" {
+		t.Fatalf("a deferred claim of a batch: want its subject kept, got %+v", c)
 	}
 }
