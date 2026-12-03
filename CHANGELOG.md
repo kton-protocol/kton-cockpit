@@ -16,15 +16,16 @@
 ### Changed
 
 - **The index daemon's memory is flushed back when its write-ahead log passes 512 MiB** (MH 03.12., finding 17 of
-  the lanes measurement). A running Oxigraph never flushes its write-ahead log, and its memory follows the log, not
-  the store (1.6-2.0 GB after a join of ~93 lanes; 0.1 GB after a restart). The sweep, after every build (whether
-  or not its hourly eviction is due) and on `cockpit index sweep`, now restarts the daemon the cockpit started when
-  the log is above 512 MiB: under the daemon lock, the container goes, the image's `optimize` flushes the log, and
-  the daemon starts again on the same store, port, image and memory limit. Nothing in the store changes. A request
-  the daemon drops meanwhile waits for the restart and is sent once more when it cannot have changed the store (it
-  never reached the daemon, or it is a query), so queries in flight are answered (a little later); a write dropped
-  after it was sent fails, and the next query builds again (kton-review F1). `index sweep` prints the flush and its report gains `flushed`; `daemon.json` records the engine
-  that started the daemon. No configuration. SPEC §12.4.
+  the lanes measurement). A running Oxigraph never flushes its write-ahead log, and its memory follows the log,
+  not the store (1.6-2.0 GB after a join of ~93 lanes; 0.1 GB after a restart). The sweep, after every build
+  (whether or not its hourly eviction is due) and on `cockpit index sweep`, now restarts the daemon the cockpit
+  started when the log is above 512 MiB: under the daemon lock, the container goes, the image's `optimize` flushes
+  the log, and the daemon starts again on the same store, port, image and memory limit. Nothing in the store
+  changes. A request the daemon drops meanwhile waits for the restart and is sent once more when it cannot have
+  changed the store (it never reached the daemon, or it is a query), so queries in flight are answered (a little
+  later); a write dropped after it was sent fails, and the next query builds again (kton-review F1). `index sweep`
+  prints the flush and its report gains `flushed`; `daemon.json` records the engine that started the daemon. No
+  configuration. SPEC §12.4.
 
 ## v0.5.18 — 2026-12-03
 
