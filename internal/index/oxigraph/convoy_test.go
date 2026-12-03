@@ -235,3 +235,55 @@ func TestScale_ConvoyJoin(t *testing.T) {
 		})
 	}
 }
+
+// kton-review N1 on #355: a key joins while two of its registries bring new records it signed. Those records come
+// through both the read from the cursor and the key's attribution, and each attribution graph counts once in the
+// digests: the store equals a read from 0 under the same keys.
+func TestKeyJoin_AKeyJoiningWhileItsRegistriesMoveCountsEachGraphOnce(t *testing.T) {
+	ctx := context.Background()
+	f := newFederation(t, 3, 2)
+	h := &harness{t: t, ctx: ctx, d: f.d, cfg: f.ac, ks: keys(t, f.ac)}
+	h.step("built", "full")
+	f.move(0, "after-a")
+	f.moveClaim(1, "afterclaim")
+	f.trustB()
+	h.ks = keys(t, f.ac)
+	h.step("B's keys trusted while two registries moved", "")
+	got := storeOf(t, f)
+	if err := f.d.Clear(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if want := storeOf(t, f); !slices.Equal(got, want) {
+		t.Errorf("the store holds\n%s\nreading every registry from 0 writes\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+// A registry whose attestation digests were written before each graph counted once (no urn:kton:digested) is read
+// from 0 once, which writes its rows again: a read from the cursor only XORs in what is new and would keep a row
+// that lost a graph.
+func TestKeyJoin_DigestsWrittenBeforeAreWrittenAgain(t *testing.T) {
+	ctx := context.Background()
+	f := newFederation(t, 3, 2)
+	f.trustB()
+	query(t, f.d, f.ac, claims)
+	// What an older read left: a digest row that lost a graph, and no mark.
+	u := `DELETE { GRAPH <urn:kton:index> { ?n <urn:kton:aDigest> ?d } } INSERT { GRAPH <urn:kton:index> { ?n <urn:kton:aDigest> "` +
+		strings.Repeat("ab", 32) + `" } } WHERE { GRAPH <urn:kton:index> { ?n <urn:kton:aDigest> ?d } } ;
+DELETE WHERE { GRAPH <urn:kton:index> { ?r <urn:kton:digested> ?x } }`
+	if _, err := f.d.Post(ctx, "/update", "", map[string][]string{"update": {u}}); err != nil {
+		t.Fatal(err)
+	}
+	_, r0, _ := oxigraph.ConvoyCounts()
+	f.move(0, "after") // a new view, so the query goes through the registries
+	query(t, f.d, f.ac, claims)
+	if _, r1, _ := oxigraph.ConvoyCounts(); r1 == r0 {
+		t.Error("no registry was read from 0 again for its digests")
+	}
+	got := storeOf(t, f)
+	if err := f.d.Clear(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if want := storeOf(t, f); !slices.Equal(got, want) {
+		t.Errorf("the digests were not written again:\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}

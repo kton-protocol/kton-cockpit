@@ -338,6 +338,7 @@ type regState struct {
 	cursor   int
 	arrivals int             // the registry's own counter of what arrived (ADR-022)
 	numbered bool            // arrivals was written: a registry read before ADR-022 is read again
+	digested bool            // its attestation digests count each graph once (attest.go): one written before is read again
 	keys     map[string]bool // public keys, hex
 	held     string          // core.Position.Held the index expects of the registry; "" when none was written
 	stat     string          // binaries.Stat read before position, as String; "" when none was written
@@ -363,8 +364,8 @@ func (d *Daemon) states(ctx context.Context, regs []string) (map[string]regState
 		for j, r := range chunk {
 			vals[j] = "<" + r + ">"
 		}
-		q := fmt.Sprintf(`SELECT ?r ?p ?o WHERE { GRAPH <%s> { VALUES ?r { %s } ?r ?p ?o FILTER(?p IN (<%sposition>, <%scursor>, <%skey>, <%sarrivals>, <%sheld>, <%sstat>)) } }`,
-			indexGraph, strings.Join(vals, " "), kNS, kNS, kNS, kNS, kNS, kNS)
+		q := fmt.Sprintf(`SELECT ?r ?p ?o WHERE { GRAPH <%s> { VALUES ?r { %s } ?r ?p ?o FILTER(?p IN (<%sposition>, <%scursor>, <%skey>, <%sarrivals>, <%sheld>, <%sstat>, <%s>)) } }`,
+			indexGraph, strings.Join(vals, " "), kNS, kNS, kNS, kNS, kNS, kNS, digestedP)
 		stateRequests.Add(1)
 		rows, err := d.selectCSV(ctx, url.Values{"query": {q}})
 		if err != nil {
@@ -386,6 +387,8 @@ func (d *Daemon) states(ctx context.Context, regs []string) (map[string]regState
 				s.held = r["o"]
 			case kNS + "stat":
 				s.stat = r["o"]
+			case digestedP:
+				s.digested = true
 			case kNS + "arrivals":
 				s.arrivals, _ = strconv.Atoi(r["o"])
 				s.numbered = true
@@ -414,7 +417,7 @@ func (d *Daemon) state(ctx context.Context, reg string) (regState, error) {
 // checks loss against, are read in full on that path. An index written before the Stat has none, so each
 // registry goes to apply once, which finds it current by its position and writes its Stat.
 func unmoved(dir string, s regState, trusted []ed25519.PublicKey) bool {
-	if s.position == "" || !s.numbered || s.stat == "" {
+	if s.position == "" || !s.numbered || !s.digested || s.stat == "" {
 		return false
 	}
 	for _, k := range trusted {
@@ -456,7 +459,7 @@ func (d *Daemon) apply(ctx context.Context, layer, dir string, trusted []ed25519
 		want[hex.EncodeToString(k)] = true
 	}
 	current := func(s regState) bool {
-		if s.position != now || !s.numbered {
+		if s.position != now || !s.numbered || !s.digested {
 			return false
 		}
 		for k := range want {
@@ -523,7 +526,7 @@ func (d *Daemon) apply(ctx context.Context, layer, dir string, trusted []ed25519
 	}
 	// A registry read before the index kept its Held digest is read from 0 once (s.held == ""). A key added is
 	// no reason to: what it signed before the cursor is attributed to it alone (keyjoin.go).
-	if s.position == "" || !s.numbered || s.held == "" || last.Epoch != pos.Epoch || (last.Objects != pos.Objects && last.MaxSeq == pos.MaxSeq) ||
+	if s.position == "" || !s.numbered || !s.digested || s.held == "" || last.Epoch != pos.Epoch || (last.Objects != pos.Objects && last.MaxSeq == pos.MaxSeq) ||
 		(rereadOnNewKey && len(added) > 0) {
 		since = 0
 	}
@@ -767,6 +770,7 @@ func (d *Daemon) apply(ctx context.Context, layer, dir string, trusted []ed25519
 	fmt.Fprintf(&mark, "<%s> <%scursor> %s .\n<%s> <%sposition> %s .\n", reg, kNS, nqLit(strconv.Itoa(cursor)), reg, kNS, nqLit(now))
 	fmt.Fprintf(&mark, "<%s> <%sarrivals> \"%d\"^^<%s> .\n", reg, kNS, arrivals, xsdInteger)
 	fmt.Fprintf(&mark, "<%s> <%sheld> %s .\n", reg, kNS, nqLit(held))
+	fmt.Fprintf(&mark, "<%s> <%s> \"1\" .\n", reg, digestedP)
 	mark.WriteString(attIns)
 	if stat != "" {
 		fmt.Fprintf(&mark, "<%s> <%sstat> %s .\n", reg, kNS, nqLit(stat))
@@ -791,6 +795,7 @@ DELETE WHERE { GRAPH <%[1]s> { <%[2]s> <%[3]skey> ?c } } ;
 DELETE WHERE { GRAPH <%[1]s> { <%[2]s> <%[3]sarrivals> ?d } } ;
 DELETE WHERE { GRAPH <%[1]s> { <%[2]s> <%[3]sheld> ?h } } ;
 DELETE WHERE { GRAPH <%[1]s> { <%[2]s> <%[3]sstat> ?st } } ;
+DELETE WHERE { GRAPH <%[1]s> { <%[2]s> <%[3]sdigested> ?dg } } ;
 %[5]s%[6]s`, indexGraph, reg, kNS, mark.String(), kernel.String(), whileEpoch(epoch, indexGraph, mark.String()))
 	if applyMarkHook != nil {
 		applyMarkHook(reg)

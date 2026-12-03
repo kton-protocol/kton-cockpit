@@ -35,6 +35,11 @@ const (
 	aScopeP   = kNS + "aScope"
 	aKeyP     = kNS + "aKey"
 	aDigestP  = kNS + "aDigest"
+	// digestedP marks a registry whose rows were written counting each attribution graph once. Rows written before
+	// (a read from 0 XORed a graph twice when two feed lines of one claim carried the same key's signature) are not
+	// corrected by a read from the cursor, which only XORs in what is new; a registry without the mark is read from 0
+	// once, which writes its rows again.
+	digestedP = kNS + "digested"
 )
 
 // attKey is one row's (scope, keyid).

@@ -321,8 +321,8 @@ func (d *Daemon) RegStates(ctx context.Context, regs []string) (batched, single 
 	batched, single = map[string]string{}, map[string]string{}
 	for _, reg := range regs {
 		batched[reg] = fmt.Sprintf("%+v", all[reg])
-		q := fmt.Sprintf(`SELECT ?p ?o WHERE { GRAPH <%s> { <%s> ?p ?o FILTER(?p IN (<%sposition>, <%scursor>, <%skey>, <%sarrivals>, <%sheld>, <%sstat>)) } }`,
-			indexGraph, reg, kNS, kNS, kNS, kNS, kNS, kNS)
+		q := fmt.Sprintf(`SELECT ?p ?o WHERE { GRAPH <%s> { <%s> ?p ?o FILTER(?p IN (<%sposition>, <%scursor>, <%skey>, <%sarrivals>, <%sheld>, <%sstat>, <%s>)) } }`,
+			indexGraph, reg, kNS, kNS, kNS, kNS, kNS, kNS, digestedP)
 		rows, err := d.selectCSV(ctx, url.Values{"query": {q}})
 		if err != nil {
 			return nil, nil, err
@@ -343,6 +343,8 @@ func (d *Daemon) RegStates(ctx context.Context, regs []string) (batched, single 
 			case kNS + "arrivals":
 				s.arrivals, _ = strconv.Atoi(r["o"])
 				s.numbered = true
+			case digestedP:
+				s.digested = true
 			}
 		}
 		single[reg] = fmt.Sprintf("%+v", s)
