@@ -1045,30 +1045,48 @@ func (d *Daemon) load(ctx context.Context, mediaType, data string) error {
 	return err
 }
 
-// do sends req. A request the daemon dropped because a flush restarted it (flush.go) is sent once more when
-// the restart is done.
+// do sends req and reads its answer. A request the daemon dropped because a flush restarted it (flush.go) is
+// sent once more when the restart is done, if it cannot have changed the store (afterRestart); an answer cut
+// off while it was read counts as dropped too (a query's rows stream: the restart can kill the daemon between
+// the first and the last of them). A write that is not sent again fails as errDropped once the restart is
+// done, so the build that is done again from the start does not meet the daemon still away.
 func (d *Daemon) do(req *http.Request) ([]byte, error) {
 	if dropWrite != nil && req.URL.Path != "/query" && dropWrite() {
 		return nil, fmt.Errorf("%w: dropped by a test", errDropped)
 	}
-	resp, err := client.Do(req)
+	body, status, err := send(req)
 	if err != nil {
 		if again := d.afterRestart(req, err); again != nil {
-			resp, err = client.Do(again)
+			body, status, err = send(again)
 		} else if req.URL.Path != "/query" && req.Context().Err() == nil {
+			d.waitForRestart(req.Context())
 			err = fmt.Errorf("%w: %w", errDropped, err)
 		}
 	}
 	if err != nil {
 		return nil, err
 	}
+	if status.code >= 300 {
+		return nil, fmt.Errorf("%s %s: %s: %s", req.Method, req.URL.Path, status.text, strings.TrimSpace(string(body)))
+	}
+	return body, nil
+}
+
+type httpStatus struct {
+	code int
+	text string
+}
+
+// send sends req and reads its whole answer: an error is one of either.
+func send(req *http.Request) ([]byte, httpStatus, error) {
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, httpStatus{}, err
+	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return nil, err
+		return nil, httpStatus{}, fmt.Errorf("%s %s: reading the answer: %w", req.Method, req.URL.Path, err)
 	}
-	if resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("%s %s: %s: %s", req.Method, req.URL.Path, resp.Status, strings.TrimSpace(string(body)))
-	}
-	return body, nil
+	return body, httpStatus{resp.StatusCode, resp.Status}, nil
 }

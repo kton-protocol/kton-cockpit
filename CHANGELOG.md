@@ -34,6 +34,12 @@
 
 ### Fixed
 
+- **An ask no longer fails when a WAL flush restarts the index daemon under it** (finding 27 of the lanes
+  measurement: 1–3 first asks per run failed in the join round with `unexpected EOF`). A query whose answer was cut
+  off while it was read, because the restart killed the daemon between its first and last rows, now counts as a
+  dropped query: it waits for the restart and is sent again, as a query refused at the connection already was. A
+  write dropped by the restart fails only once the restart is done, so the build that is done again from the start
+  no longer meets the daemon still away (SPEC §12.4).
 - **`ask feed` pages no longer lose records** of a registry that holds scoped and unscoped claims: the kernel
   hands a registry's records in the order it holds them, not by position, and a page that stopped inside it
   kept a position past records still to come. The feed now gives a registry's records in the order of their
