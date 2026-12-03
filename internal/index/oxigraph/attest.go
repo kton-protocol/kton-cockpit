@@ -45,8 +45,8 @@ func attNode(reg string, k attKey) string {
 }
 
 // attestDigests are the XOR digests, per (scope, key), of the attribution graphs of the nekton records ps, each
-// filed under its claim's scope as chain states it (a seed is its own scope; a claim with none is Unscoped). only,
-// when not nil, keeps the attribution graphs it names.
+// filed under its claim's scope as chain states it (a seed is its own scope; a claim with none is Unscoped), each
+// graph once however many of ps carry it. only, when not nil, keeps the attribution graphs it names.
 func attestDigests(ps []projected, chain []chainRecord, only map[string]bool) map[attKey][32]byte {
 	scope := map[string]string{}
 	for _, c := range chain {
@@ -55,6 +55,7 @@ func attestDigests(ps []projected, chain []chainRecord, only map[string]bool) ma
 		}
 	}
 	out := map[attKey][32]byte{}
+	counted := map[string]bool{} // a claim's co-signature is a line of its own: each attribution graph counts once
 	for _, p := range ps {
 		if p.layer != "nekton" {
 			continue
@@ -66,9 +67,10 @@ func attestDigests(ps []projected, chain []chainRecord, only map[string]bool) ma
 		}
 		for kid := range p.attr {
 			g := p.attributionGraph(kid)
-			if only != nil && !only[g] {
+			if (only != nil && !only[g]) || counted[g] {
 				continue
 			}
+			counted[g] = true
 			k := attKey{s, kid}
 			out[k] = xorSum(out[k], sha256.Sum256([]byte(g)))
 		}

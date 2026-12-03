@@ -41,6 +41,18 @@
 
 ### Changed
 
+- **Readers no longer queue behind one another on the registries, and a newly trusted key no longer reads a
+  registry from 0** (MH 03.12., d43c83f7 (a); findings 21-22 of the lanes measurement: the join round's tail and
+  ai1's cold round 1 were lock waits, readers walking the same registries in the same order). A build reads a
+  moved registry only if nobody else holds its lock; a held one is left for later, its state asked again once the
+  others are done, and waited for only when everything left is held. A key the registry was not attributed under
+  reads from the cursor and adds, of the records before it, only the attribution graphs of what the key signed (the
+  same graphs, arrivals and attestation digests a read from 0 writes; the records' own quads are not loaded again).
+  Local scale test (`TestScale_ConvoyJoin`, 20 readers with their own repositories, 82 registries, docker, one
+  machine, two runs): cold round median 7.6 → 3.6 s and 3.1 → 2.1 s, the round in which a key and a registry join
+  6.0 → 4.1 s and 3.3 → 1.7 s; 80 registries read from 0 again → 0. SPEC §12.4. A registry's attestation digest (ADR-025 D2.1) now counts each
+  attribution graph once: a claim's co-signature is a line of its own in the feed, and a read from 0 that met the
+  same claim and key on two lines XORed the graph out again.
 - **The index daemon's memory is flushed back when its write-ahead log passes 512 MiB** (MH 03.12., finding 17 of
   the lanes measurement). A running Oxigraph never flushes its write-ahead log, and its memory follows the log,
   not the store (1.6-2.0 GB after a join of ~93 lanes; 0.1 GB after a restart). The sweep, after every build

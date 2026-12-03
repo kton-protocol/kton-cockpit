@@ -8,6 +8,7 @@ import (
 
 	"context"
 	"net/url"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -505,4 +506,29 @@ func DropWrites(n int64) (func() int64, func()) {
 		return true
 	}
 	return dropped.Load, func() { dropWrite = nil }
+}
+
+// RegLock is the lock a reader takes to read the registry in dir into the store (convoy.go).
+func (d *Daemon) RegLock(dir string) string {
+	return filepath.Join(d.Dir, strings.TrimPrefix(regIRI(dir), kNS+"reg:")+".lock")
+}
+
+// ConvoyCounts are the registries builds left for later because another reader held them, the registries read
+// from 0 again, and those brought up to a new key by attribution alone.
+func ConvoyCounts() (skips, rereadsN, keyJoins int64) {
+	return convoySkips.Load(), rereads.Load(), keyJoinReads.Load()
+}
+
+// SetWaitInTurn makes builds wait for every registry's lock in turn, as before convoy.go.
+func SetWaitInTurn(on bool) func() {
+	old := waitInTurn
+	waitInTurn = on
+	return func() { waitInTurn = old }
+}
+
+// SetRereadOnNewKey makes a key added read a registry from 0, as before keyjoin.go.
+func SetRereadOnNewKey(on bool) func() {
+	old := rereadOnNewKey
+	rereadOnNewKey = on
+	return func() { rereadOnNewKey = old }
 }
