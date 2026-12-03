@@ -8,7 +8,6 @@ import (
 	"os/exec"
 	"strconv"
 	"strings"
-	"syscall"
 )
 
 // HookEvent is what the program's hook passes on stdin (Claude Code's field names).
@@ -80,7 +79,7 @@ func (h *Host) Hook(ev HookEvent, out io.Writer) error {
 		// also starts and ends empty sessions on its own, so only one with a turn in it is handed over.
 		if owner == "panel" && ev.Reason != "clear" && hasTurn(ev.Transcript) {
 			cmd := exec.Command(h.exe(), "session", "handover", name, "--wait-pid", strconv.Itoa(pid), "--home", h.Home)
-			cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+			detach(cmd)
 			return cmd.Start()
 		}
 	}

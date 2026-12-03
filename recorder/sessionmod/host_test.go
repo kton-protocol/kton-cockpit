@@ -38,7 +38,7 @@ func (f fake) KeepsTasks(screen string) bool { return false }
 func host(t *testing.T, f fake) *Host {
 	t.Helper()
 	if _, err := exec.LookPath("tmux"); err != nil {
-		t.Skip("no tmux")
+		t.Fatal("the session module runs tmux: install tmux to run its tests")
 	}
 	home := t.TempDir()
 	f.home = home
