@@ -177,6 +177,72 @@ func TestOxigraph_ABuildDoesNotFlushWhatItsOwnAskLoadedBeforeIt(t *testing.T) {
 	}
 }
 
+// Above the 2g default the log a build judges against the daemon's memory limit (flushAbove) is still the one its ask
+// found at Ensure: a 4g daemon whose log was over flushThreshold but under flushAbove when the ask opened the index
+// does not flush when the ask's own load takes it past flushAbove before the build (kton-review on #374: #365's M2,
+// flushIfLarge judging the log there now, is caught only here; at 2g flushBeforeBuild returns early).
+func TestOxigraph_ABuildAt4gDoesNotFlushWhatItsOwnAskLoadedBeforeIt(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	t.Setenv("COCKPIT_INDEX_DIR", dir)
+	r := testrepo.New(t)
+	cfg := indexed(t, r)
+	cfg.Raw.Index.Derived.Enabled = true
+	cfg.Raw.Index.Memory = "4g"
+	d, err := oxigraph.Ensure(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { oxigraph.Stop(context.Background(), cfg) })
+	store := filepath.Join(dir, "store")
+	defer oxigraph.SetFlushThreshold(1 << 40)()
+	before := oxigraph.FlushRuns()
+	f := author(t, r, cfg, "one")
+	if a := query(t, d, cfg, attributed); !holds(a, "a", f) {
+		t.Fatalf("want f read in: %+v", a)
+	}
+	// The next ask opens the index on that log: over the threshold, but at 4g (flushAbove: twice the threshold)
+	// not over the log a 4g daemon flushes above.
+	opened := oxigraph.WALSize(store)
+	threshold := opened * 3 / 4
+	oxigraph.SetFlushThreshold(threshold)
+	if d, err = oxigraph.Ensure(ctx, cfg); err != nil {
+		t.Fatal(err)
+	}
+	// The ask loads a graph before its build, and so takes the log past twice the threshold itself.
+	var nt strings.Builder
+	for i := 0; i < 2000; i++ {
+		fmt.Fprintf(&nt, "<https://x.org/s%d> <https://x.org/p> \"%d\" .\n", i, i)
+	}
+	for i := 0; oxigraph.WALSize(store) <= 2*threshold; i++ {
+		if i == 20 {
+			t.Fatalf("want the loads to take the log past %d bytes, got %d", 2*threshold, oxigraph.WALSize(store))
+		}
+		hash := fmt.Sprintf("%064x", i+1)
+		if _, err := d.LoadGraph(ctx, cfg, hash, []byte(nt.String()), "application/n-triples", "rdf/x.nt", oxigraph.Description{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	g := author(t, r, cfg, "two")
+	if a := query(t, d, cfg, attributed); !holds(a, "a", f) || !holds(a, "a", g) {
+		t.Fatalf("want f and g: %+v", a)
+	}
+	if n := oxigraph.FlushRuns() - before; n != 0 {
+		t.Fatalf("want the 4g build answered without flushing what its own ask loaded, got %d restarts", n)
+	}
+	// The next ask finds that log, past what a 4g daemon flushes above, and its build flushes it before it writes.
+	if d, err = oxigraph.Ensure(ctx, cfg); err != nil {
+		t.Fatal(err)
+	}
+	h := author(t, r, cfg, "three")
+	if a := query(t, d, cfg, attributed); !holds(a, "a", h) {
+		t.Fatalf("want h: %+v", a)
+	}
+	if n := oxigraph.FlushRuns() - before; n != 1 {
+		t.Fatalf("want the next ask's 4g build to flush before it writes, got %d restarts", n)
+	}
+}
+
 // Queries in flight while a flush restarts the daemon, in this process and with no lock of their own, are not
 // lost: a request the daemon dropped waits for the restart and is sent again.
 func TestOxigraph_QueriesDuringAFlushAreAnswered(t *testing.T) {

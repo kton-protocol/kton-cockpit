@@ -1945,7 +1945,8 @@ sent again either. A restart that fails leaves the daemon down, as a crash would
 daemon was away).
 
 > **Checked by:** `TestOxigraph_ASweepFlushesALargeWriteAheadLog`, `TestOxigraph_ABuildFlushesALargeWriteAheadLogBeforeItWrites`,
-> `TestOxigraph_ABuildDoesNotFlushWhatItsOwnAskLoadedBeforeIt`, `TestFlushAbove_FollowsTheMemoryLimit`,
+> `TestOxigraph_ABuildDoesNotFlushWhatItsOwnAskLoadedBeforeIt`, `TestOxigraph_ABuildAt4gDoesNotFlushWhatItsOwnAskLoadedBeforeIt`,
+> `TestFlushAbove_FollowsTheMemoryLimit`,
 > `TestOxigraph_QueriesDuringAFlushAreAnswered` (`-tags docker`),
 > `TestAfterRestart_ResendsADroppedRequestButNotOneUnderTheLock`, `TestAfterRestart_AWriteDroppedAfterSendingIsNotSentAgain`,
 > `TestOxigraph_ABuildWhoseWriteWasDroppedIsDoneAgain`, `TestOxigraph_BuildsDuringAFlushAreAnswered` (`-tags docker`),
