@@ -632,14 +632,39 @@ func TestRetryNeverInterruptsATurn(t *testing.T) {
 	h := host(t, fake{deaf: true, shows: &shows})
 	started(t, h)
 	h.sleep = func(float64) { shows = "working" } // the first try's text started a turn
-	if r, _ := h.Wake("a", "look"); r != "queued: "+whyBusy {
+	if r, _ := h.Wake("a", "look"); r != typedUnconfirmed {
 		t.Fatalf("wake = %q", r)
 	}
 	if strings.Contains(h.screen("a"), "^[") {
 		t.Fatalf("Escape was pressed into the turn:\n%s", h.screen("a"))
 	}
-	if p := h.pending("a"); len(p) != 1 || p[0].Why != whyBusy || !retypable(p[0]) {
-		t.Fatalf("pending: %+v", p)
+	// kton-review P1 on #376: not kept, so no later flush types it a second time
+	if p := h.pending("a"); len(p) != 0 {
+		t.Fatalf("kept for a second typing: %+v", p)
+	}
+}
+
+// A kept wake flushed into a turn that starts without visible arrival is recorded, not kept again.
+func TestFlushRecordsTypedUnconfirmed(t *testing.T) {
+	shows := ""
+	h := host(t, fake{deaf: true, shows: &shows})
+	started(t, h)
+	h.Config.Look = "look"
+	h.spawn = func(...string) error { return nil } // the flush runs here, not in the background
+	id, err := h.RuleWake("a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.sleep = func(float64) { shows = "working" }
+	if r, _ := h.Flush("a"); r != typedUnconfirmed {
+		t.Fatalf("flush = %q", r)
+	}
+	if p := h.pending("a"); len(p) != 0 {
+		t.Fatalf("kept: %+v", p)
+	}
+	w, err := h.Wakes(id)
+	if err != nil || len(w) != 1 || w[0].How != "typed, unconfirmed" {
+		t.Fatalf("trace %+v, %v", w, err)
 	}
 }
 
