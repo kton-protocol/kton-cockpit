@@ -19,7 +19,32 @@
   follows a workflow rule and an action rule with it. The cockpit itself still brings no template, and any
   package may bring its own.
 
+### Fixed
+
+- **`cockpit listen rules` names the action a rule calls** (cockpit-runtime, workgroup@1 walkthrough): a rule that
+  names a module action (ADR-026 A1) printed as `run , hole …`, with the empty workflow name; it now reads
+  `call <module>.<name>, hole … <- …`. A workflow rule reads as before; `--json` is unchanged.
+
 ### Changed
+
+- **A cold index read no longer waits for the daemon's write-ahead-log flush** (cockpit-runtime df51959f). Since
+  #346 the sweep after every build restarted the daemon with `optimize` once its log passed 512 MiB, and a cold build
+  always writes more than that (0.7-3.1 GB), so the reader that built waited for the flush of its own writes: the whole
+  v0.5.15 -> v0.5.19 cold-read regression on ai1. The build phases themselves are unchanged (same records uploaded,
+  same log, the assembling update within a second). Now a build flushes, before it writes, only the log its ask found
+  when it opened the index (what the asks before it left), so no ask waits for the flush of what it wrote itself (its
+  build, or the graphs a derived index loads again: 1.8 GB for dryrun1-coverage), and a kept view never waits; the
+  threshold grows with the daemon's memory limit above the 2g default (1 GiB at 4g, 1.5 GiB at 6g) and is unchanged
+  at 2g. `cockpit index sweep` flushes as before (SPEC §12.4). Cold read in a fresh HOME on ai1, today's data,
+  v0.5.15 / v0.5.19 / now: kton-coordination lanes 17.3 / 19.3 / 17.3 s; dryrun2-items 30.4 / 41.3 / 25.4 s;
+  dryrun2-spec-lines 79.8 / 147.1 / 82.1 s; dryrun2-assign-items (4g) 101.2 / 125.8 / 102.2 s; dryrun1-coverage
+  (6g) 110.4 / 133.4 / 112.3 s; the persona window workbench-dryrun1-mh (12 registries) 158.6 / 275.7 / 148.9 s.
+  The smaller stores v0.5.19 showed were its flushed log, not store schema 3. dryrun2-assign-items (35k records,
+  up 45 % since 01.12.) does not build at 2g with v0.5.15 either: its one assembling update writes ~1.2 GB of log in
+  one transaction on top of 1.5 GB; it needs `index.memory` above 2g. The lanes scale run (u6x15, join, restart)
+  flushes as often and as long as before (PC 2, ai1 4 flushes of 9-26 s), now paid by the next ask that builds
+  instead of the one that crossed the threshold, with the daemon under 1 GB throughout (after the join ai1 762 MiB,
+  PC 423 MiB; v0.5.19 627 / 457 MiB).
 
 - **A `say --batch` no longer pays the history once per claim, and a `say` reads its vocabulary and its
   own registry once** (coordination fc81aa89, MH 03.12.). Per call, a say resolved the template set (the

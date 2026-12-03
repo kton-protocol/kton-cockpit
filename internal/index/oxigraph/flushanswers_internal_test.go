@@ -81,7 +81,7 @@ func TestOxigraph_LargeAnswersDuringAFlushAreAnswered(t *testing.T) {
 	time.Sleep(2 * time.Second)
 	was := flushThreshold
 	flushThreshold = 0
-	f := d.flushIfLarge(ctx)
+	f := d.flushIfLarge(ctx, -1)
 	flushDone := time.Now()
 	flushThreshold = was
 	time.Sleep(2 * time.Second)

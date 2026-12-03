@@ -1917,9 +1917,12 @@ reading them, following symlinks), leaving out only the store's bookkeeping, whi
 A start of the daemon on a store whose write-ahead log exceeds 256 MiB first flushes it with the image's `optimize` (the daemon is stopped without a flush, and replaying the log delays the next start by a minute or more); if that fails the daemon starts on the store as it is (`TestOxigraph_AStartFlushesALargeWriteAheadLog`, `-tags docker`).
 
 A running daemon never flushes its write-ahead log, and its memory grows with the log, not with what the store
-holds (1.6-2.0 GB after a join of ~93 lanes, 0.1 GB after a restart). So the sweep (after every build, whether or not
-its eviction is due or another build runs, and `cockpit index sweep`) restarts the daemon it started when the store's write-ahead log
-exceeds 512 MiB: under the daemon lock that every start takes, the container goes, `optimize` flushes the log, and
+holds (1.6-2.0 GB after a join of ~93 lanes, 0.1 GB after a restart). So every build (whole or patch), before it
+writes, whether or not the sweep's eviction is due or another build runs, when the log was over the threshold already as
+its ask opened the index (what the asks before it left), and `cockpit index sweep`, when it is now, restart the daemon the cockpit started; the threshold is a write-ahead log of
+512 MiB at a memory limit of 2 GB or less, and as much more as the limit is larger (1 GiB at 4g: the daemon's
+memory grows to about twice its log, and the limit is what it has to stay under). Not the end of a build: no ask waits for the flush of what it wrote itself (its build, or the graphs a derived index
+loads again; a flush takes about as long as the writing it flushes), and a query whose view is kept never waits for one. The restart: under the daemon lock that every start takes, the container goes, `optimize` flushes the log, and
 the daemon starts again on the same store, port, image and memory limit. Nothing in the store changes, so no view,
 mark or epoch moves. It is not done for `index.url`, for a daemon that does not answer, or while another cockpit
 holds the daemon lock. A request the daemon drops meanwhile (the connection fails, not its own deadline) MUST wait
@@ -1933,7 +1936,7 @@ sent again either. A restart that fails leaves the daemon down, as a crash would
 `index sweep` prints the flush, and its report carries it (`flushed`: the log flushed, in bytes, and the seconds the
 daemon was away).
 
-> **Checked by:** `TestOxigraph_ASweepFlushesALargeWriteAheadLog`, `TestOxigraph_ABuildFlushesALargeWriteAheadLog`,
+> **Checked by:** `TestOxigraph_ASweepFlushesALargeWriteAheadLog`, `TestOxigraph_ABuildFlushesALargeWriteAheadLogBeforeItWrites`, `TestFlushAbove_FollowsTheMemoryLimit`,
 > `TestOxigraph_QueriesDuringAFlushAreAnswered` (`-tags docker`),
 > `TestAfterRestart_ResendsADroppedRequestButNotOneUnderTheLock`, `TestAfterRestart_AWriteDroppedAfterSendingIsNotSentAgain`,
 > `TestOxigraph_ABuildWhoseWriteWasDroppedIsDoneAgain`, `TestOxigraph_BuildsDuringAFlushAreAnswered` (`-tags docker`),

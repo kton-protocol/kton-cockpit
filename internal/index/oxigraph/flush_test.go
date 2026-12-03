@@ -75,13 +75,14 @@ func TestOxigraph_ASweepFlushesALargeWriteAheadLog(t *testing.T) {
 	}
 }
 
-// The sweep a build ends with looks at the log every time, not once an hour like its eviction: the build that
-// pushed it over the threshold restarts the daemon flushed, and its own query is answered after.
-func TestOxigraph_ABuildFlushesALargeWriteAheadLog(t *testing.T) {
+// The build that pushed the log over the threshold is answered without waiting for a flush (cockpit-runtime
+// df51959f: the flush after a cold build doubled it), and so is a query whose view is kept; the build of the next
+// ask, which finds that log when it opens the index, flushes before it writes, every time, not once an hour like
+// the sweep's eviction.
+func TestOxigraph_ABuildFlushesALargeWriteAheadLogBeforeItWrites(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
 	t.Setenv("COCKPIT_INDEX_DIR", dir)
-	defer oxigraph.SetFlushThreshold(1 << 10)()
 	r := testrepo.New(t)
 	cfg := indexed(t, r)
 	d, err := oxigraph.Ensure(ctx, cfg)
@@ -89,17 +90,39 @@ func TestOxigraph_ABuildFlushesALargeWriteAheadLog(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { oxigraph.Stop(context.Background(), cfg) })
+	store := filepath.Join(dir, "store")
+	defer oxigraph.SetFlushThreshold(oxigraph.WALSize(store) + 1)()
 	before := oxigraph.FlushRuns()
 	f := author(t, r, cfg, "one")
 	if a := query(t, d, cfg, attributed); !holds(a, "a", f) {
 		t.Fatalf("want f read in: %+v", a)
 	}
+	if n := oxigraph.FlushRuns() - before; n != 0 {
+		t.Fatalf("want the first build answered without a flush, got %d restarts", n)
+	}
+	oxigraph.SetFlushThreshold(1 << 10)
+	if wal := oxigraph.WALSize(store); wal <= 1<<10 {
+		t.Fatalf("want the build to leave a log above the threshold, got %d bytes", wal)
+	}
+	// The next asks open the index again (Ensure, as every ask does) and find the log the first one left.
+	if d, err = oxigraph.Ensure(ctx, cfg); err != nil {
+		t.Fatal(err)
+	}
+	if a := query(t, d, cfg, attributed); !holds(a, "a", f) || !a.Kept {
+		t.Fatalf("want f answered from the kept view: %+v", a)
+	}
+	if n := oxigraph.FlushRuns() - before; n != 0 {
+		t.Fatalf("want a kept view answered without a flush, got %d restarts", n)
+	}
 	g := author(t, r, cfg, "two") // a second build within the hour: its eviction is not due, its flush is
 	if a := query(t, d, cfg, attributed); !holds(a, "a", f) || !holds(a, "a", g) {
 		t.Fatalf("want f and g: %+v", a)
 	}
-	if n := oxigraph.FlushRuns() - before; n != 2 {
-		t.Fatalf("want each build to flush, got %d restarts", n)
+	if n := oxigraph.FlushRuns() - before; n != 1 {
+		t.Fatalf("want the second build to flush before it writes, got %d restarts", n)
+	}
+	if wal := oxigraph.WALSize(store); wal <= 0 {
+		t.Fatalf("want the second build's own writes in a log after the flush, got %d bytes", wal)
 	}
 }
 

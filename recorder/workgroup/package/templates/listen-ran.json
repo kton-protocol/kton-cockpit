@@ -1,0 +1,13 @@
+{
+  "name": "listen-ran",
+  "target": "either",
+  "predicate": "https://scinteco.com/ns/workgroup/listen-ran",
+  "fields": {
+    "rule": {"type": "ref", "required": true},
+    "claim": {"type": "ref", "required": true},
+    "workflow": {"type": "string"},
+    "action": {"type": "string"},
+    "joined": {"type": "string"},
+    "state": {"type": "enum", "values": ["succeeded", "queued", "failed"], "required": true}
+  }
+}

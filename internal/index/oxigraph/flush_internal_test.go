@@ -156,3 +156,16 @@ func TestDo_ADroppedWriteWaitsForTheRestart(t *testing.T) {
 		t.Fatalf("want it dropped after the restart, got %v", err)
 	}
 }
+
+// The log a daemon flushes above follows its memory limit: the threshold at 2g and below, twice it at 4g.
+func TestFlushAbove_FollowsTheMemoryLimit(t *testing.T) {
+	for _, c := range []struct {
+		memory string
+		want   int64
+	}{{"2g", flushThreshold}, {"512m", flushThreshold}, {"", flushThreshold}, {"bogus", flushThreshold},
+		{"4g", 2 * flushThreshold}, {"6g", 3 * flushThreshold}, {"4096m", 2 * flushThreshold}} {
+		if got := flushAbove(c.memory); got != c.want {
+			t.Errorf("flushAbove(%q) = %d, want %d", c.memory, got, c.want)
+		}
+	}
+}

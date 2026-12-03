@@ -152,6 +152,9 @@ func (d *Daemon) prepareView(ctx context.Context, cfg *config.Config, keys []ed2
 		tr.Mark("labels, note the read (kept view)")
 		return ds, nil
 	}
+	if f := d.flushBeforeBuild(ctx); f != nil {
+		tr.Mark("flush the write-ahead log before a build")
+	}
 	building := markBuilding(d.Dir, slot, cfg.RepoRoot)
 	defer building.done()
 	if duringBuild != nil {
