@@ -24,15 +24,24 @@ type fake struct {
 	exit          [][]string // keys that end it; nil = C-d
 	deaf          bool       // the program reads but never writes its transcript
 	shows         *string    // what the screen says: "working", "idle" or "" (can't tell)
+	elsewhere     bool       // Transcript names a wrong path (the caller's HOME is not the program's)
 }
+
+// real is where the program writes its transcript; the hook reports it.
+func (f fake) real(s Session) string { return filepath.Join(f.home, "t-"+s.ID+".txt") }
 
 func (f fake) Command(s Session, resume bool) []string {
 	if f.deaf {
 		return []string{"sh", "-c", `while IFS= read -r l; do :; done`}
 	}
-	return []string{"sh", "-c", `while IFS= read -r l; do printf '%s\n' "$l" >> "$0"; done`, f.Transcript(s)}
+	return []string{"sh", "-c", `while IFS= read -r l; do printf '%s\n' "$l" >> "$0"; done`, f.real(s)}
 }
-func (f fake) Transcript(s Session) string   { return filepath.Join(f.home, "t-"+s.ID+".txt") }
+func (f fake) Transcript(s Session) string {
+	if f.elsewhere {
+		return filepath.Join(f.home, "other-home", "t-"+s.ID+".txt")
+	}
+	return f.real(s)
+}
 func (f fake) Conversations(string) []string { return f.conversations }
 func (f fake) Trusted(string) bool           { return !f.untrusted }
 func (f fake) Trust(string) error            { return nil }
@@ -98,7 +107,11 @@ func hook(t *testing.T, h *Host, pid int, pane, event string) string {
 	h.pid = func() int { return pid }
 	t.Setenv("TMUX_PANE", pane)
 	var out bytes.Buffer
-	if err := h.Hook(HookEvent{Event: event, SessionID: h.Config.Sessions["a"].ID}, &out); err != nil {
+	ev := HookEvent{Event: event, SessionID: h.Config.Sessions["a"].ID}
+	if f, ok := h.Adapter.(fake); ok {
+		ev.Transcript = f.real(*h.Config.Sessions["a"])
+	}
+	if err := h.Hook(ev, &out); err != nil {
 		t.Fatal(err)
 	}
 	return out.String()
@@ -661,5 +674,19 @@ func TestClaudeWorkingIdle(t *testing.T) {
 	}
 	if a.Working(dialog) || a.Idle(dialog) {
 		t.Fatal("a dialog is neither working nor idle")
+	}
+}
+
+// Persona stalls (03.12.): the listener runs under the window's HOME, so the adapter's transcript path was not
+// the program's; the arrival check never saw the wake, and the retry pressed Escape into the turn the wake had
+// started. The path the program reported to its hook is used.
+func TestArrivalUsesTheProgramsTranscript(t *testing.T) {
+	h := host(t, fake{elsewhere: true})
+	started(t, h)
+	if r, _ := h.Wake("a", "look"); r != "arrived" {
+		t.Fatalf("wake = %q", r)
+	}
+	if p := h.pending("a"); len(p) != 0 {
+		t.Fatalf("kept although it arrived: %+v", p)
 	}
 }

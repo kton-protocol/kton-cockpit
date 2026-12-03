@@ -38,6 +38,9 @@ func (h *Host) Hook(ev HookEvent, out io.Writer) error {
 	}
 	m := h.marker(name)
 	mine := m != nil && m.PID == pid
+	if mine && ev.Transcript != "" {
+		m.Transcript = ev.Transcript // a marker from before this field learns it at the next hook
+	}
 	switch ev.Event {
 	case "Stop":
 		if mine {
@@ -70,7 +73,7 @@ func (h *Host) Hook(ev HookEvent, out io.Writer) error {
 					"Do nothing until the other side is closed.", m.Owner, m.PID))
 			}
 		}
-		nm := &Marker{Owner: owner, PID: pid, Pane: os.Getenv("TMUX_PANE"), Busy: ev.Event == "UserPromptSubmit", Since: now()}
+		nm := &Marker{Owner: owner, PID: pid, Pane: os.Getenv("TMUX_PANE"), Busy: ev.Event == "UserPromptSubmit", Since: now(), Transcript: ev.Transcript}
 		if err := writeJSON(h.markerPath(name), nm); err != nil {
 			return err
 		}

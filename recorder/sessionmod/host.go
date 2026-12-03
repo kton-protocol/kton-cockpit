@@ -150,6 +150,9 @@ type Marker struct {
 	Pane  string `json:"pane,omitempty"` // the tmux pane, when it runs in tmux
 	Busy  bool   `json:"busy"`
 	Since string `json:"since"`
+	// Transcript is the transcript path the program itself reported to its hook. A wake checks arrival there:
+	// the caller's HOME (a listener runs under a window's HOME) need not be the program's.
+	Transcript string `json:"transcript,omitempty"`
 }
 
 func (h *Host) markerPath(name string) string { return filepath.Join(h.Home, "state", name+".json") }
@@ -507,6 +510,9 @@ func (h *Host) wake(name, text string, joins []string) (string, error) {
 	}
 	defer unlock()
 	path := h.Adapter.Transcript(*s)
+	if m.Transcript != "" {
+		path = m.Transcript
+	}
 	for try := 0; try < 2; try++ {
 		var size int64
 		if st, err := os.Stat(path); err == nil {
