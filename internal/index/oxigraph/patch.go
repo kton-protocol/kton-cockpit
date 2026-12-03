@@ -1451,21 +1451,47 @@ func (d *Daemon) patchView(ctx context.Context, in patchIn) (ds *prepared, ok bo
 	}
 	var regs strings.Builder
 	unionDel, unionIns := map[string]Quad{}, map[string]Quad{}
-	var scanOut, scanIn, gone []string
+	var movedGraphs [][2]string
+	var byEdit, gone []string
+	var adoptedList []string
+	for _, p := range plans {
+		if p.action == planAdopt {
+			adoptedList = append(adoptedList, p.graph)
+		}
+	}
+	from, err := d.derivedFrom(ctx, adoptedList)
+	if err != nil {
+		return nil, false, err
+	}
 	for _, s := range slices.Sorted(maps.Keys(plans)) {
 		p := plans[s]
 		listedAfter[p.graph] = true
 		g := "<" + p.graph + ">"
 		switch p.action {
 		case planAdopt:
-			if p.old.graph != "" {
-				scanOut = append(scanOut, p.old.graph, sideIRI(p.old.graph))
+			switch {
+			case p.old.graph != "" && from[p.graph] == p.old.graph:
+				byEdit = append(byEdit, p.graph) // derived on a copy of the graph this reader lists
+			case p.old.graph != "":
+				movedGraphs = append(movedGraphs, [2]string{p.old.graph, p.graph}, [2]string{sideIRI(p.old.graph), sideIRI(p.graph)})
+			default:
+				movedGraphs = append(movedGraphs, [2]string{kNS + "none", p.graph}, [2]string{kNS + "none", sideIRI(p.graph)})
 			}
-			scanIn = append(scanIn, p.graph, sideIRI(p.graph))
 		case planCopy:
 			u.WriteString("ADD SILENT <" + p.old.graph + "> TO " + g + " ;\nADD SILENT <" + sideIRI(p.old.graph) + "> TO <" + sideIRI(p.graph) + "> ;\n")
+			// The edit is kept beside the copy, for the readers that list its source and adopt it.
+			for x, set := range map[string]map[string]Quad{delIRI(p.graph): p.edit.del, insIRI(p.graph): p.edit.ins, sideInsIRI(p.graph): p.side} {
+				if len(set) > 0 {
+					u.WriteString("INSERT DATA { GRAPH <" + x + "> {\n" + sortedLines(set) + "} } ;\n")
+				}
+			}
+			regs.WriteString("<" + p.graph + "> <" + derivedFromP + "> <" + p.old.graph + "> .\n")
 		case planInPlace:
+			// Its content moves on: an edit recorded from a source no longer leads to it.
 			u.WriteString("DELETE WHERE { GRAPH <" + sharedGraph + "> { " + g + " ?p ?o } } ;\n")
+			for _, x := range []string{delIRI(p.graph), insIRI(p.graph), sideInsIRI(p.graph)} {
+				u.WriteString("DROP SILENT GRAPH <" + x + "> ;\n")
+			}
 		}
 		if p.edit != nil {
 			if len(p.edit.del) > 0 {
@@ -1498,7 +1524,7 @@ func (d *Daemon) patchView(ctx context.Context, in patchIn) (ds *prepared, ok bo
 		listed = append(listed, g, sideIRI(g))
 	}
 	slices.Sort(listed)
-	unionEdit(&u, slot, unionDel, unionIns, scanOut, scanIn, listed)
+	unionEdit(&u, slot, unionDel, unionIns, movedGraphs, byEdit, listed)
 	oldHash := map[string]string{}
 	hashRows, err := d.selectTerms(ctx, "SELECT ?g ?h WHERE { GRAPH "+m+" { ?g <"+kNS+"hash> ?h } }")
 	if err != nil {

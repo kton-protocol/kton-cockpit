@@ -69,10 +69,10 @@ func (w *unionWorld) step(next map[string][]oxigraph.Quad, inPlace map[string]bo
 		return m
 	}
 	var del, add []oxigraph.Quad
-	var out, in []string
+	var moved [][2]string
 	for k, g := range w.phys {
 		if _, still := next[k]; !still {
-			out = append(out, g)
+			moved = append(moved, [2]string{g, ""})
 			delete(w.phys, k)
 		}
 	}
@@ -93,14 +93,15 @@ func (w *unionWorld) step(next map[string][]oxigraph.Quad, inPlace map[string]bo
 			}
 			w.write(g, qs)
 		default:
+			was := "urn:kton:none"
 			if had {
-				out = append(out, g)
+				was = g
 			}
 			w.n++
 			g = fmt.Sprintf("urn:kton:sg:uniontest%d", w.n)
 			w.write(g, qs)
 			w.phys[k] = g
-			in = append(in, g)
+			moved = append(moved, [2]string{was, g})
 		}
 		w.content[k] = qs
 	}
@@ -109,7 +110,7 @@ func (w *unionWorld) step(next map[string][]oxigraph.Quad, inPlace map[string]bo
 		listed = append(listed, g, oxigraph.SideIRI(g))
 	}
 	began := time.Now()
-	if err := w.d.EditUnion(w.ctx, w.slot, del, add, out, in, listed); err != nil {
+	if err := w.d.EditUnion(w.ctx, w.slot, del, add, moved, listed); err != nil {
 		w.t.Fatal(err)
 	}
 	w.lastEdit = time.Since(began)

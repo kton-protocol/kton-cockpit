@@ -573,6 +573,12 @@ D2.1–D2.5 and D2.7 as decided, with store schema 3. Where the build had to cho
 - **The signer check is a SELECT over the candidates**, not an ASK, so the reader knows which graph it refused; it
   runs over every graph a reader is about to adopt (registered under its identity), and the answer's `index`
   section names the refused ones.
+- **An adoption edits the union by the deriver's edit (M2).** Measured, an adoption that reads the old and the new
+  graph whole inside the store costs 15-50 µs per triple moved (`TestScale_UnionEdit`: 150 graphs of 1000 triples,
+  33 s). A graph derived on a copy therefore keeps the edit it was made by (`<g>:del`, `<g>:ins`, `<g>:sins`, and
+  `urn:kton:derivedFrom` in `urn:kton:shared`); a reader that lists the source and adopts the copy edits its union
+  by that edit, as an in-place derive does. Only an adoption from another source (rare: a reader that lagged two
+  states) reads both graphs, with the successor as an anti-join first.
 - **R1's record:** what a node of the reader's view replaces is kept in its chain graph (`<claim>
   urn:kton:replacedFrom <scope>`), so a replaced claim that arrives later finds its scope's graph is the reader's own.
 - **Until PR D:** a shared graph is unregistered by the update in which its last reader lets it go (after checking

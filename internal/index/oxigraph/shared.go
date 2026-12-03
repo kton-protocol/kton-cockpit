@@ -130,6 +130,15 @@ func newSharedIRI() string {
 
 func sideIRI(g string) string { return g + ":side" }
 
+// A graph derived on a copy keeps the edit that made it from its source (urn:kton:derivedFrom in the shared
+// bookkeeping): what it deleted (delIRI), inserted (insIRI) and added to the side graph (sideInsIRI). A reader that
+// adopts it while listing that source edits its union by the edit, not by the two graphs whole.
+func delIRI(g string) string     { return g + ":del" }
+func insIRI(g string) string     { return g + ":ins" }
+func sideInsIRI(g string) string { return g + ":sins" }
+
+const derivedFromP = kNS + "derivedFrom"
+
 // scopeIRI is the IRI a mark and the shared bookkeeping name a scope by: its seed's node, or urn:kton:unscoped.
 func scopeIRI(s string) string {
 	if s == Unscoped {
@@ -285,6 +294,22 @@ func (d *Daemon) registered(ctx context.Context, ids []string) (map[string][]str
 	for _, gs := range out {
 		slices.Sort(gs)
 	}
+	return out, err
+}
+
+// derivedFrom is, for each of graphs derived on a copy, the graph it was derived from.
+func (d *Daemon) derivedFrom(ctx context.Context, graphs []string) (map[string]string, error) {
+	out := map[string]string{}
+	err := inChunks(graphs, func(part []string) error {
+		rows, err := d.selectCSV(ctx, url.Values{"query": {fmt.Sprintf(`SELECT ?g ?f WHERE { GRAPH <%s> { VALUES ?g {%s } ?g <%s> ?f } }`, sharedGraph, iriValues(part), derivedFromP)}})
+		if err != nil {
+			return err
+		}
+		for _, r := range rows {
+			out[r["g"]] = r["f"]
+		}
+		return nil
+	})
 	return out, err
 }
 
@@ -475,6 +500,9 @@ func (d *Daemon) dropShared(ctx context.Context, graphs []string) {
 		}
 		_ = d.dropChunked(ctx, g)
 		_ = d.dropChunked(ctx, sideIRI(g))
+		for _, x := range []string{delIRI(g), insIRI(g), sideInsIRI(g)} {
+			_ = d.updateSweep(ctx, "DROP SILENT GRAPH <"+x+">")
+		}
 		sharedDrops.Add(1)
 	}
 }
@@ -548,9 +576,14 @@ func headsIn(links map[string]chainLink) map[string][]string {
 
 // unionEdit writes into u the edit of slot's union for moving from what the listed graphs held to what they hold
 // after: del (triples some graph gave up) leaves the union unless a graph listed after holds it, add comes in after
-// every deletion. scans are graphs whose triples leave or come whole (an adopted graph and the one it replaces),
-// read inside the store; listed is every graph the reader lists after, side graphs included.
-func unionEdit(u *strings.Builder, slot string, del, add map[string]Quad, scanOut, scanIn, listed []string) {
+// every deletion. moved are graphs whose triples leave whole (an adopted graph's predecessor, [0]) for a graph that
+// comes in whole ([1], "" for none), both read inside the store: what the successor holds as well never leaves, the
+// rest leaves unless another graph listed after holds it, and the successor is added to the union as a whole graph.
+// listed is every graph the reader lists after, side graphs included.
+//
+// byEdit are adopted graphs whose recorded edit leads from the graph the reader listed to them: the union takes
+// that edit, read inside the store, as an in-place derive's.
+func unionEdit(u *strings.Builder, slot string, del, add map[string]Quad, moved [][2]string, byEdit, listed []string) {
 	c := "<" + claimsIRI(slot) + ">"
 	held := "FILTER NOT EXISTS { GRAPH ?h { ?s ?p ?o } FILTER(?h IN (" + strings.Join(func() []string {
 		out := make([]string, len(listed))
@@ -569,13 +602,27 @@ func unionEdit(u *strings.Builder, slot string, del, add map[string]Quad, scanOu
 		}
 		u.WriteString("} " + held + " } ;\n")
 	}
-	if len(scanOut) > 0 {
-		u.WriteString("DELETE { GRAPH " + c + " { ?s ?p ?o } } WHERE { VALUES ?g {" + iriValues(scanOut) + " } GRAPH ?g { ?s ?p ?o } " + held + " } ;\n")
+	for _, g := range byEdit {
+		u.WriteString("DELETE { GRAPH " + c + " { ?s ?p ?o } } WHERE { GRAPH <" + delIRI(g) + "> { ?s ?p ?o } " + held + " } ;\n")
+	}
+	for _, m := range moved {
+		// The successor is the same scope's next state: most of what the predecessor held it holds too, and the
+		// anti-join on it leaves the few triples that went for the costlier check against every listed graph.
+		succ := ""
+		if m[1] != "" {
+			succ = "MINUS { GRAPH <" + m[1] + "> { ?s ?p ?o } } "
+		}
+		u.WriteString("DELETE { GRAPH " + c + " { ?s ?p ?o } } WHERE { GRAPH <" + m[0] + "> { ?s ?p ?o } " + succ + held + " } ;\n")
 	}
 	if len(add) > 0 {
 		u.WriteString("INSERT DATA { GRAPH " + c + " {\n" + sortedLines(add) + "} } ;\n")
 	}
-	if len(scanIn) > 0 {
-		u.WriteString("INSERT { GRAPH " + c + " { ?s ?p ?o } } WHERE { VALUES ?g {" + iriValues(scanIn) + " } GRAPH ?g { ?s ?p ?o } } ;\n")
+	for _, m := range moved {
+		if m[1] != "" {
+			u.WriteString("ADD SILENT <" + m[1] + "> TO " + c + " ;\n")
+		}
+	}
+	for _, g := range byEdit {
+		u.WriteString("ADD SILENT <" + insIRI(g) + "> TO " + c + " ;\nADD SILENT <" + sideInsIRI(g) + "> TO " + c + " ;\n")
 	}
 }

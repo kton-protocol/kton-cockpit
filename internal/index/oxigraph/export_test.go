@@ -166,7 +166,7 @@ func SetAfterIdentityLocks(f func(slot string)) func() {
 }
 
 // EditUnion edits slot's union as an assembly does (unionEdit), for a test of the union's rule.
-func (d *Daemon) EditUnion(ctx context.Context, slot string, del, add []Quad, scanOut, scanIn, listed []string) error {
+func (d *Daemon) EditUnion(ctx context.Context, slot string, del, add []Quad, moved [][2]string, listed []string) error {
 	dm, am := map[string]Quad{}, map[string]Quad{}
 	for _, q := range del {
 		dm[quadKey(q)] = q
@@ -175,7 +175,7 @@ func (d *Daemon) EditUnion(ctx context.Context, slot string, del, add []Quad, sc
 		am[quadKey(q)] = q
 	}
 	var u strings.Builder
-	unionEdit(&u, slot, dm, am, scanOut, scanIn, listed)
+	unionEdit(&u, slot, dm, am, moved, nil, listed)
 	if u.Len() == 0 {
 		return nil
 	}

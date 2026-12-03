@@ -101,7 +101,9 @@ func (s *sharedWorld) deliver(items ...*pitem) {
 }
 
 // reader is a repository root reading a's registry.
-func (s *sharedWorld) reader(name string) *config.Config { return sameRoot(s.ac, s.ac.RepoRoot+"-"+name) }
+func (s *sharedWorld) reader(name string) *config.Config {
+	return sameRoot(s.ac, s.ac.RepoRoot+"-"+name)
+}
 
 func (s *sharedWorld) prepare(cfg *config.Config, ks []ed25519.PublicKey) *oxigraph.PreparedView {
 	s.t.Helper()
@@ -608,8 +610,10 @@ func TestScale_SharedProjection(t *testing.T) {
 				}
 			}
 			cfgs := make([]*config.Config, readers)
+			ks := make([][]ed25519.PublicKey, readers)
 			k := s.keys(0)
 			for r := range cfgs {
+				ks[r] = withKey(t, k) // one key set in effect, a slot per reader (as each lane's checkout has)
 				c := s.reader("reader" + strconv.Itoa(r))
 				for i, src := range srcs {
 					c.Raw.Federation.Sources = append(c.Raw.Federation.Sources, dirSource(t, "s"+strconv.Itoa(i), src.Root))
@@ -619,9 +623,9 @@ func TestScale_SharedProjection(t *testing.T) {
 			round := func(label string) {
 				q0, c0 := oxigraph.QuadGraphsRead(), s.counts()
 				var times []time.Duration
-				for _, c := range cfgs {
+				for r, c := range cfgs {
 					began := time.Now()
-					s.prepare(c, k)
+					s.prepare(c, ks[r])
 					times = append(times, time.Since(began))
 				}
 				c1 := s.counts()
