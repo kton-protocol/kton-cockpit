@@ -19,6 +19,11 @@ type Adapter interface {
 	Exit() [][]string
 	// InputEmpty says, from the pane's text, that nothing is typed or queued in the program's input.
 	InputEmpty(screen string) bool
+	// Working says, from the pane's text, that the program is in a turn (it can be interrupted now).
+	Working(screen string) bool
+	// Idle says, from the pane's text, that the program waits at its prompt with nothing typed and no turn
+	// running. False when the adapter can't tell.
+	Idle(screen string) bool
 	// KeepsTasks says, from the pane's text after Exit, that the program asks whether to stop background
 	// tasks: then the session is left running.
 	KeepsTasks(screen string) bool
