@@ -1,0 +1,268 @@
+// Change events (SPEC §12.5): what the cockpit says moved, which graphs a view reads, and which views ask again.
+// Pure code, no I/O. Graph IRIs are opaque names the cockpit hands out: this module never builds a scope's graph
+// name, it learns it from the events. The graphs it does name are the view's own (`urn:kton:view:<slot>` and its
+// `:rest` and `:labels`), which the contract fixes.
+
+/** A scope an `events/indexMoved` names; `graph` is its graph in the view, where the view is known. */
+export interface MovedScope {
+  readonly seed: string;
+  readonly label?: string;
+  readonly graph?: string;
+}
+
+/** `events/indexMoved` as the window reads it. `graphs` and `removed` are absent when the event cannot name them. */
+export interface IndexMoved {
+  readonly slot: string;
+  readonly key?: string;
+  readonly graphs?: readonly string[];
+  readonly removed?: readonly string[];
+  readonly all: boolean;
+  readonly scopes: readonly MovedScope[];
+}
+
+const strings = (v: unknown): string[] | undefined => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : undefined);
+
+/** The notification's params, or undefined when they are not an indexMoved (no slot): such a notification is ignored. */
+export function parseIndexMoved(params: unknown): IndexMoved | undefined {
+  if (typeof params !== "object" || params === null) return undefined;
+  const o = params as Record<string, unknown>;
+  if (typeof o["slot"] !== "string") return undefined;
+  const graphs = strings(o["graphs"]);
+  const removed = strings(o["removed"]);
+  const scopes: MovedScope[] = [];
+  if (Array.isArray(o["scopes"])) {
+    for (const s of o["scopes"]) {
+      if (typeof s !== "object" || s === null) continue;
+      const x = s as Record<string, unknown>;
+      if (typeof x["seed"] !== "string") continue;
+      scopes.push({ seed: x["seed"], ...(typeof x["label"] === "string" && x["label"] ? { label: x["label"] } : {}), ...(typeof x["graph"] === "string" && x["graph"] ? { graph: x["graph"] } : {}) });
+    }
+  }
+  return {
+    slot: o["slot"],
+    ...(typeof o["key"] === "string" && o["key"] ? { key: o["key"] } : {}),
+    ...(graphs ? { graphs } : {}),
+    ...(removed ? { removed } : {}),
+    all: o["all"] === true,
+    scopes,
+  };
+}
+
+/** What a view reads, as far as its declaration and its queries say. */
+export interface ReadSet {
+  /** a query on the default graph (with no scope declared), `GRAPH ?var` or a dataset clause: every graph */
+  readonly everything: boolean;
+  /** the graphs its queries name (`GRAPH <iri>`) */
+  readonly graphs: ReadonlySet<string>;
+  /** the labels of the scopes it declares: their graphs, and the view's rest, record and label graphs */
+  readonly scopes: ReadonlySet<string>;
+}
+
+/** The read set of a view with no queries and no scope: it reads nothing the cockpit's graphs hold. */
+export const NOTHING: ReadSet = { everything: false, graphs: new Set(), scopes: new Set() };
+
+/**
+ * Query text with comments dropped and string literals replaced by "" (so a `#`, a brace or the word GRAPH inside a
+ * string means nothing). IRIs in angle brackets are kept whole.
+ */
+function cleaned(q: string): string {
+  let out = "";
+  for (let i = 0; i < q.length; ) {
+    const c = q[i] as string;
+    if (c === "#") {
+      while (i < q.length && q[i] !== "\n") i++;
+    } else if (c === '"' || c === "'") {
+      const long = q.startsWith(c.repeat(3), i);
+      const end = long ? c.repeat(3) : c;
+      i += end.length;
+      while (i < q.length && !q.startsWith(end, i)) i += q[i] === "\\" ? 2 : 1;
+      i += end.length;
+      out += '""';
+    } else if (c === "<" && /^<[^\s<>"{}|^`\\]*>/.test(q.slice(i, i + 2048))) {
+      const m = /^<[^\s<>"{}|^`\\]*>/.exec(q.slice(i, i + 2048)) as RegExpExecArray;
+      out += m[0];
+      i += m[0].length;
+    } else {
+      out += c;
+      i++;
+    }
+  }
+  return out;
+}
+
+/** The index just past the bracket that closes the one at `open` (`{` or `(`), or -1. */
+function closing(s: string, open: number): number {
+  const o = s[open];
+  const c = o === "{" ? "}" : ")";
+  let depth = 0;
+  for (let i = open; i < s.length; i++) {
+    const ch = s[i];
+    if (ch === "<") {
+      const m = /^<[^\s<>"{}|^`\\]*>/.exec(s.slice(i, i + 2048));
+      if (m) i += m[0].length - 1;
+    } else if (ch === o) depth++;
+    else if (ch === c && --depth === 0) return i + 1;
+  }
+  return -1;
+}
+
+/** What one query reads: the graphs it names, whether it reads the default graph, whether it cannot be bounded at all. */
+export interface QueryReads {
+  /** `GRAPH <iri>` names */
+  readonly graphs: readonly string[];
+  /** a pattern outside every GRAPH block: the default graph */
+  readonly defaultGraph: boolean;
+  /** `GRAPH ?var`, a FROM clause, a GRAPH named by a prefix, a query form that is not SELECT or ASK, or a shape not understood: any graph */
+  readonly unbounded: boolean;
+}
+
+/**
+ * The graphs one query reads. Doubt means unbounded: a view asking too often is slow, a view that never asks is wrong.
+ * After the GRAPH blocks are cut out, FILTER, BIND and VALUES are taken out too; any pattern left is on the default
+ * graph (a FILTER with EXISTS is one, and is unbounded).
+ */
+export function queryReads(query: string): QueryReads {
+  const unbounded: QueryReads = { graphs: [], defaultGraph: true, unbounded: true };
+  let q = cleaned(query);
+  q = q.replace(/\b(?:PREFIX\s+[^\s<]*\s*<[^>]*>|BASE\s*<[^>]*>)/gi, " ");
+  if (!/^\s*(?:SELECT|ASK)\b/i.test(q) || /\bFROM\b/i.test(q)) return unbounded;
+  if (!/\bGRAPH\b/i.test(q)) return { graphs: [], defaultGraph: true, unbounded: false };
+  const graphs: string[] = [];
+  // the GRAPH blocks: each names an IRI and is cut out whole; a subselect's blocks inside it are named too
+  for (;;) {
+    const m = /\bGRAPH\s*([^\s{]*)\s*\{/i.exec(q);
+    if (!m) break;
+    const open = m.index + m[0].length - 1;
+    const end = closing(q, open);
+    if (end < 0) return unbounded;
+    for (const g of [m[1] as string, ...[...q.slice(open, end).matchAll(/\bGRAPH\s*([^\s{]*)\s*\{/gi)].map((x) => x[1] as string)]) {
+      const iri = /^<([^<>]+)>$/.exec(g);
+      if (!iri) return unbounded;
+      graphs.push(iri[1] as string);
+    }
+    q = q.slice(0, m.index) + " " + q.slice(end);
+  }
+  if (/\bGRAPH\b/i.test(q)) return unbounded;
+  // what is left must be structure only
+  q = q.replace(/\bSELECT\b[^{]*/gi, " ").replace(/\bASK\b/gi, " ");
+  for (const kw of ["FILTER", "BIND"]) {
+    for (;;) {
+      const m = new RegExp(`\\b${kw}\\b`, "i").exec(q);
+      if (!m) break;
+      const open = q.indexOf("(", m.index);
+      if (open < 0 || q.slice(m.index + kw.length, open).trim() !== "") return { graphs, defaultGraph: true, unbounded: true };
+      const end = closing(q, open);
+      if (end < 0 || /\bEXISTS\b/i.test(q.slice(open, end))) return { graphs, defaultGraph: true, unbounded: true };
+      q = q.slice(0, m.index) + " " + q.slice(end);
+    }
+  }
+  for (;;) {
+    const m = /\bVALUES\b[^{]*\{/i.exec(q);
+    if (!m) break;
+    const end = closing(q, m.index + m[0].length - 1);
+    if (end < 0) return { graphs, defaultGraph: true, unbounded: true };
+    q = q.slice(0, m.index) + " " + q.slice(end);
+  }
+  // solution modifiers after the last brace
+  const last = q.lastIndexOf("}");
+  if (last >= 0) q = q.slice(0, last + 1);
+  q = q.replace(/\b(?:WHERE|OPTIONAL|UNION|MINUS|DISTINCT|REDUCED)\b/gi, " ").replace(/[{}.;\s]/g, "");
+  return { graphs, defaultGraph: q !== "", unbounded: false };
+}
+
+/**
+ * The read set of a view: its declared scopes (labels) and the text of every query it asks. A view that declares
+ * scopes is bounded to them and its rest: its queries' default graph is theirs. One that declares none, and reads the
+ * default graph, reads everything.
+ */
+export function readSetOf(input: { readonly scopes?: readonly string[]; readonly queries: readonly string[] }): ReadSet {
+  const scopes = new Set((input.scopes ?? []).filter((s) => s !== ""));
+  const graphs = new Set<string>();
+  let everything = false;
+  for (const text of input.queries) {
+    const r = queryReads(text);
+    if (r.unbounded || (r.defaultGraph && scopes.size === 0)) everything = true;
+    for (const g of r.graphs) graphs.add(g);
+  }
+  return { everything, graphs, scopes };
+}
+
+/** `urn:kton:view:<slot>:scope:<hex>`, `…:unscoped`: the graphs of claims, which a scope label may stand for. */
+const CLAIM_GRAPH = /^urn:kton:view:.+:(?:scope:[0-9a-f]+|unscoped)$/;
+
+/**
+ * Which scope graphs the window has learned, from the events' `scopes[{label, graph}]`: label -> graph, and the reverse.
+ * A graph name is opaque and changes on adoption (ADR-025), so what is learned later replaces what was learned before.
+ */
+export class Learned {
+  private readonly byLabel = new Map<string, string>();
+  private readonly byGraph = new Map<string, string>();
+
+  learn(ev: IndexMoved): void {
+    for (const s of ev.scopes) {
+      if (!s.label || !s.graph) continue;
+      const old = this.byLabel.get(s.label);
+      if (old !== undefined && old !== s.graph) this.byGraph.delete(old);
+      this.byLabel.set(s.label, s.graph);
+      this.byGraph.set(s.graph, s.label);
+    }
+  }
+  graphOf(label: string): string | undefined {
+    return this.byLabel.get(label);
+  }
+  labelOf(graph: string): string | undefined {
+    return this.byGraph.get(graph);
+  }
+}
+
+/** How an event reads: every view (`all`, or an event with no graphs naming no scope), named graphs, or only that something moved. */
+export type Kind = "all" | "graphs" | "legacy";
+export function kindOf(ev: IndexMoved): Kind {
+  if (ev.all) return "all";
+  if (ev.graphs === undefined) return ev.scopes.length === 0 ? "all" : "legacy";
+  return "graphs";
+}
+
+/**
+ * Whether a view with this read set asks again for the event. `learned` has seen the event already (learn it first).
+ *  - `all`: yes. An event with no graphs: yes for a view declaring one of the scopes it names (by label), no for one
+ *    that does not; the caller keeps the poll for it ("legacy"), which compares the answers.
+ *  - graphs: the view reads a graph named in `graphs` or `removed`: a graph its queries name, a declared scope's graph,
+ *    or, when it declares scopes, its rest, record and label graphs. A declared scope whose graph is not known yet
+ *    meets any claim graph the window knows no other scope for.
+ */
+export function reads(set: ReadSet, ev: IndexMoved, learned: Learned): boolean {
+  const kind = kindOf(ev);
+  if (kind === "all") return true;
+  if (set.everything) return true;
+  if (kind === "legacy") return ev.scopes.some((s) => s.label !== undefined && set.scopes.has(s.label));
+  const changed = [...(ev.graphs ?? []), ...(ev.removed ?? [])];
+  if (changed.length === 0) return false;
+  const base = `urn:kton:view:${ev.slot}`;
+  const own = new Set([base, `${base}:rest`, `${base}:labels`]);
+  const unresolved = [...set.scopes].filter((l) => learned.graphOf(l) === undefined);
+  for (const g of changed) {
+    if (set.graphs.has(g)) return true;
+    if (set.scopes.size > 0) {
+      if (own.has(g)) return true;
+      const label = learned.labelOf(g);
+      if (label !== undefined && set.scopes.has(label)) return true;
+      if (label === undefined && unresolved.length > 0 && CLAIM_GRAPH.test(g)) return true;
+    }
+  }
+  return false;
+}
+
+/** Remembers the last keys seen, so an event delivered twice (a reconnect, a resend) asks nothing twice. */
+export class Dedupe {
+  private readonly seen: string[] = [];
+  constructor(private readonly max = 64) {}
+  /** true when the key is new (and now remembered); an event without a key is always new */
+  fresh(key: string | undefined): boolean {
+    if (key === undefined) return true;
+    if (this.seen.includes(key)) return false;
+    this.seen.push(key);
+    if (this.seen.length > this.max) this.seen.shift();
+    return true;
+  }
+}
