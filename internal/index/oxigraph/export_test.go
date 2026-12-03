@@ -370,7 +370,9 @@ func ContainerName(dir string) string { return containerName(dir) }
 
 // ReaderGraph is the generation of slot's reader graph (labels and the scope graphs' metadata) its mark names, for a
 // test.
-func (d *Daemon) ReaderGraph(ctx context.Context, slot string) (string, error) { return d.readerGraph(ctx, slot) }
+func (d *Daemon) ReaderGraph(ctx context.Context, slot string) (string, error) {
+	return d.readerGraph(ctx, slot)
+}
 
 // ClaimsIRI names the union of slot's claims, for a test.
 func ClaimsIRI(slot string) string { return claimsIRI(slot) }
