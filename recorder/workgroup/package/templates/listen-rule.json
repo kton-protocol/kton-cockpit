@@ -1,0 +1,16 @@
+{
+  "name": "listen-rule",
+  "target": "either",
+  "predicate": "https://scinteco.com/ns/workgroup/listen-rule",
+  "fields": {
+    "on": {"type": "string", "required": true},
+    "on-field": {"type": "string"},
+    "on-signer": {"type": "string"},
+    "workflow": {"type": "string"},
+    "action": {"type": "string"},
+    "hole": {"type": "string"},
+    "value": {"type": "string", "required": true},
+    "state": {"type": "enum", "values": ["on", "off"]},
+    "replaces": {"type": "ref"}
+  }
+}
