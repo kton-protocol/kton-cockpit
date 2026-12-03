@@ -35,6 +35,9 @@ type ScopeSeedRequest struct {
 	Name string
 	// Parent is empty, a name this repository configures, or a scope id (sha256:...).
 	Parent string
+	// As signs the seed with this key of identity.keyring (<name>-claims.key), as say --as does
+	// (SPEC §8.7); empty signs with the checkout's nekton key.
+	As string
 }
 
 // ScopeSeedResult is the scope that was opened. The configuration is NOT edited: ConfigLine is what
@@ -48,11 +51,15 @@ type ScopeSeedResult struct {
 	Parent string `json:"parent,omitempty"`
 	// ConfigLine is the member to add under .kton/cockpit.config.json so claims may name the scope.
 	ConfigLine string `json:"configLine"`
+	// Key names the key that signed the seed: its file name without .key, and its keyid
+	// (userinterface d7df2da7: a person must see which key signed the seed).
+	Key   string `json:"key"`
+	KeyID string `json:"keyId"`
 }
 
 // ScopeSeed opens a scope of Name, once per name and key.
 //
-// Refusals: scope.name (empty, or contains '@'), scope.unknown (Parent names no configured scope),
+// Refusals: scope.name (empty, starts with '-', or contains '@'), identity.as (As names no usable key), scope.unknown (Parent names no configured scope),
 // scope.exists (this repository opened the name already; SPEC §8.5). When the seed is in the store but
 // committing or sharing it failed, the result is returned with the id AND an error that says so: the
 // scope is opened and is not to be seeded again.
@@ -60,6 +67,11 @@ func (c *Cockpit) ScopeSeed(ctx context.Context, req ScopeSeedRequest) (*ScopeSe
 	name := req.Name
 	if name == "" {
 		return nil, Refuse("scope.name", "SPEC §8.5", "a scope needs a name")
+	}
+	// A name is never a flag: `scope seed --help` once signed a genesis claim for a scope named "--help"
+	// (userinterface da39fdd8), and a seed cannot be taken back.
+	if strings.HasPrefix(name, "-") {
+		return nil, Refuse("scope.name", "SPEC §8.5", "%q: a scope name cannot start with '-' (it reads as a flag)", name)
 	}
 	// '@' is reserved for the scopes install opens, <package>@<label>, so a records scope can never
 	// share a name with an installed package's (userinterface, S6).
@@ -78,15 +90,27 @@ func (c *Cockpit) ScopeSeed(ctx context.Context, req ScopeSeedRequest) (*ScopeSe
 	// One scope per name and key: a second seed would make the name mean two scopes, which say and
 	// install then refuse to write under. Checked and seeded under the claims lock, so two seeds at once
 	// cannot both pass the check (qm-dev-provenance, 20.11.).
+	signKey := cfg.NektonKey
+	if req.As != "" {
+		k, why := keyAs(cfg, req.As)
+		if why != "" {
+			return nil, Refuse("identity.as", "SPEC §8.7", "%s", why)
+		}
+		signKey = k
+	}
 	r := binaries.New(cfg)
-	if err := UnlockKeys(r, cfg.NektonKey); err != nil {
+	keyID, err := r.KeyID(ctx, strings.TrimSuffix(signKey, ".key")+".pub")
+	if err != nil {
+		return nil, err
+	}
+	if err := UnlockKeys(r, signKey); err != nil {
 		return nil, err
 	}
 	unlock, err := r.LockClaims()
 	if err != nil {
 		return nil, err
 	}
-	existing, err := r.OwnScope(ctx, name, cfg.NektonKey)
+	existing, err := r.OwnScope(ctx, name, signKey)
 	if err != nil {
 		unlock()
 		return nil, err
@@ -96,7 +120,7 @@ func (c *Cockpit) ScopeSeed(ctx context.Context, req ScopeSeedRequest) (*ScopeSe
 		return nil, Refuse("scope.exists", "SPEC §8.5",
 			"this repository opened scope %q already: %s. Configure that one; a second seed of the name would make it mean two scopes", name, existing)
 	}
-	id, err := r.SeedScope(ctx, name, cfg.NektonKey, parentID)
+	id, err := r.SeedScope(ctx, name, signKey, parentID)
 	unlock()
 	if err != nil {
 		return nil, err
@@ -104,6 +128,7 @@ func (c *Cockpit) ScopeSeed(ctx context.Context, req ScopeSeedRequest) (*ScopeSe
 	res := &ScopeSeedResult{
 		Name: name, ID: id, Parent: parentID,
 		ConfigLine: fmt.Sprintf("\"claims\": { \"scopes\": { %q: %q } }", name, id),
+		Key:        strings.TrimSuffix(filepath.Base(signKey), ".key"), KeyID: keyID,
 	}
 	if _, err := PersistStrict(ctx, cfg, []string{config.Rel("nekton")}, "scope: seed "+name); err != nil {
 		return res, fmt.Errorf("the scope %q is opened and in the store (%s), but committing or sharing it failed: %w. Do not seed it again: configure this id, and the next write commits it", name, id, err)
