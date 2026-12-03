@@ -60,7 +60,8 @@ export interface WorkbenchConfig {
   readonly pollSeconds: number;
   /**
    * Where the cockpit's change events come from (the stdio transport, SPEC §12.5), when the window asks for them. With
-   * them the poll is held and runs when an event comes; without them, or when the cockpit has none, it polls as before.
+   * them the index-driven reads wait for an event; the timed tick keeps the rest (see Workbench.refresh). Without them,
+   * or when the cockpit has none, the tick reads everything as before.
    */
   readonly events?: EventsSource;
   /** kton.poll.idleAfterMinutes / pauseAfterMinutes: the window unfocused this long slows its polls to every 5 min, then stops them */
@@ -259,16 +260,19 @@ export class Workbench {
   }
 
   private stopped = false;
-  /** the cockpit's change events arrive on this connection now: the poll is held (SPEC §12.5) */
+  /** the cockpit's change events arrive on this connection now: the timed tick no longer re-reads the index (SPEC §12.5) */
   private live = false;
   private readonly learned = new Learned();
   private readonly seenEvents = new Dedupe();
+  /** the run an event started (or an event's re-read of the inbox): it reads the index's queries even while events are live */
+  private eventRun = false;
   /** the poll an event with no graphs started: it compares the answers and re-asks the views, as a timed poll does */
   private legacyRun = false;
 
   /**
    * Hear the change events. A cockpit with none (the command line, a serve without events, a failed start) leaves the
-   * poll as it was. With them the poll is held while the connection delivers, and runs again at once when it ends.
+   * poll as it was. With them the timed tick stops re-reading the index while the connection delivers, and reads it
+   * again from the next tick when it ends.
    */
   private async listen(src: EventsSource): Promise<void> {
     try {
@@ -281,7 +285,6 @@ export class Workbench {
   private setLive(live: boolean): void {
     if (this.stopped || this.live === live) return;
     this.live = live;
-    this.scheduler.hold("inbox", live);
     if (this.goodAt !== undefined || this.lastError !== undefined) this.render();
   }
 
@@ -299,8 +302,10 @@ export class Workbench {
       this.host.log(`the index moved (${ev.all ? "everything" : `${(ev.graphs?.length ?? 0) + (ev.removed?.length ?? 0)} graphs`}): ${n} open view${n === 1 ? "" : "s"} ask again`);
     }
     this.legacyRun = legacy;
+    this.eventRun = true;
     void this.scheduler.runNow("inbox").finally(() => {
       this.legacyRun = false;
+      this.eventRun = false;
     });
   }
 
@@ -460,25 +465,44 @@ export class Workbench {
   /** the user asked for this poll (Refresh): an expanded Guard rules node is checked again */
   private manual = false;
 
+  /**
+   * One tick (the timer's, an event's, or the user's Refresh). With the cockpit's change events live the tick splits:
+   *  - event-driven (read when an event comes, on Refresh, after this window's own signature, at start and after an
+   *    error, never on the timer alone): the inbox's queries (proposals, decisions, messages, answers, lanes), and the
+   *    open views' queries (PackagesArea.claimsMoved);
+   *  - timed (every tick, as without events): the template list, `ui list` (package admission, panels opened or closed,
+   *    stale marks), the home tiles and status items, the guard rules' states, and the status line. None of them is a
+   *    graph of the index, so no event would announce a change in them.
+   * Without events every read runs on every tick.
+   */
   async refresh(): Promise<void> {
     const explicit = this.manual;
     this.manual = false;
+    const indexRead = !this.live || explicit || this.eventRun || this.ownWrite || this.goodAt === undefined || this.lastError !== undefined;
     try {
       // one poll's cockpit calls run side by side: the listing, the queries and the packages (ui list, which never
       // throws: its errors are shown in the Packages node), so a poll takes as long as its slowest call
       const packages = this.packages.refresh();
-      const [tpl, proposals, decides, messages, answers, lanes] = await Promise.all([
+      const [tpl, index] = await Promise.all([
         this.cfg.startup ? this.keptTemplates() : this.t.templates(),
-        this.rows(this.cfg.queries.proposals),
-        this.named(this.cfg.queries.decides),
-        this.rows(this.cfg.queries.messages),
-        this.named(this.cfg.queries.answers),
-        this.queries.has(this.cfg.queries.lanes) ? this.rows(this.cfg.queries.lanes) : Promise.resolve([]),
+        indexRead
+          ? Promise.all([
+              this.rows(this.cfg.queries.proposals),
+              this.named(this.cfg.queries.decides),
+              this.rows(this.cfg.queries.messages),
+              this.named(this.cfg.queries.answers),
+              this.queries.has(this.cfg.queries.lanes) ? this.rows(this.cfg.queries.lanes) : Promise.resolve([]),
+            ])
+          : Promise.resolve(undefined),
       ]);
       if (!tpl.ok) throw new Error(`the cockpit refused its template listing: ${tpl.refusal.reason}`);
       // a copy re-signed by a configured relay names its sender in its text: shown as the sender; nobody else's text is
       const relay = (r: Row) => relayed(r, this.cfg.relayKeys ?? []);
-      Object.assign(this, { templates: tpl.value, proposals: proposals.map(relay), decides, messages: messages.map(relay), answers, lanes });
+      Object.assign(this, { templates: tpl.value });
+      if (index) {
+        const [proposals, decides, messages, answers, lanes] = index;
+        Object.assign(this, { proposals: proposals.map(relay), decides, messages: messages.map(relay), answers, lanes });
+      }
       await packages;
       // the guard rules' asks can take minutes: after the poll, in the background, and the views drawn again after them
       void this.packages.rulesDue(explicit).then(() => this.render(), () => undefined);

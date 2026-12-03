@@ -1786,19 +1786,44 @@ async function withEvents(offer: boolean, t = new FakeTransport()) {
 }
 const addDecide = (t: FakeTransport, n: string) => (t.answers["N decides"] = [...(t.answers["N decides"] ?? []), { d: iri(n), answers: P1, outcome: "https://schema.org/RejectAction", choice: "b", s: agentIri(AKID), by: "x", byTier: "agent", when: "2026-11-18T12:00:00Z" }]);
 
-test("events: with events live the status says events, the poll's timer is off, and an event asks the views that read what it names (not the digest way)", async () => {
+/** fire the poll's timer once, as the clock would, and let the tick finish */
+async function tick(rc: ReturnType<typeof recordingClock>): Promise<void> {
+  for (const [k, x] of [...rc.timers]) {
+    rc.timers.delete(k);
+    x.fn();
+  }
+  for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r));
+}
+
+test("events: with events live the timed tick reads what is not in the index and not the inbox's queries; an event reads those and asks the views that read what it names", async () => {
   const { t, h, wb, rc, ev, asked } = await withEvents(true);
   assert.ok(ev.listening, "the window asked for the events");
   assert.match(h.status.get("poll") ?? "", /^poll 30 s · 1 open$/, "polling until the connection says it delivers");
   assert.ok([...rc.timers.values()].some((x) => x.ms === 30_000), "the poll's timer runs");
   ev.live(true);
-  assert.equal(rc.timers.size, 0, "held: the poll's timer is cleared");
   assert.match(h.status.get("poll") ?? "", /^events · 1 open$/);
-  await wb.refresh();
-  assert.equal(rc.timers.size, 0, "held: a poll that ran does not set its timer again");
+  let lists = 0;
+  let tpls = 0;
+  const uiList = t.uiList.bind(t);
+  const templates = t.templates.bind(t);
+  t.uiList = () => (lists++, uiList());
+  t.templates = () => (tpls++, templates());
+  // the timed tick: ui list and the template list are read, the inbox's queries are not
+  const before = t.asked.length;
+  addDecide(t, "5");
+  await tick(rc);
+  assert.equal(lists, 1, "ui list stays timed");
+  assert.equal(tpls, 1, "the template list stays timed");
+  assert.equal(t.asked.length, before, "no inbox query on the timer while events are live");
+  assert.ok([...rc.timers.values()].some((x) => x.ms === 30_000), "the timer goes on");
+  assert.equal(asked.changed, 0);
+  // an event reads the inbox again, and asks the views that read what it names
   addDecide(t, "7");
   ev.moved({ key: "k1", graphs: ["urn:kton:view:s1:rest"] });
   await new Promise((r) => setImmediate(r));
+  await new Promise((r) => setImmediate(r));
+  assert.ok(t.asked.length > before, "the event re-reads the inbox");
+  assert.equal(lists, 2, "and the tick it starts reads the rest too");
   assert.deepEqual(asked.moved, ["k1"], "the views ask by what the event names");
   assert.equal(asked.changed, 0, "the answers' digest does not re-ask the views while events come");
   assert.ok(h.logs.some((l) => /the index moved \(1 graphs\): 1 open view ask again/.test(l)));
@@ -1825,11 +1850,13 @@ test("events: an event with no graphs is the old meaning: the poll compares the 
   assert.equal(asked.changed, 1, "the poll saw the answers change");
 });
 
-test("events: the connection ending runs the poll again at once; the next start holds it again", async () => {
-  const { h, rc, ev } = await withEvents(true);
+test("events: the connection ending brings the inbox's queries back to every tick; the next start takes them off again", async () => {
+  const { t, h, rc, ev } = await withEvents(true);
   ev.live(true);
   ev.live(false);
-  assert.deepEqual([...rc.timers.values()].map((x) => x.ms), [0], "the poll runs now, then at its interval");
+  const before = t.asked.length;
+  await tick(rc);
+  assert.ok(t.asked.length > before, "polling as before");
   assert.match(h.status.get("poll") ?? "", /^poll 30 s/);
   ev.live(true);
   assert.match(h.status.get("poll") ?? "", /^events/);

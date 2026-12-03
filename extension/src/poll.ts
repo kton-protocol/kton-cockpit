@@ -1,6 +1,6 @@
 // One polling scheduler (contract C1.6). Polling is done by code, never by an LLM; the interval is
 // settable (test hooks); jobs never overlap themselves; the status bar shows what runs. Regular and
-// long work moves to cockpit-runtime's jobs module (ADR-017); a window whose cockpit sends change events holds its poll (hold) and runs it when an event comes.
+// long work moves to cockpit-runtime's jobs module (ADR-017); with change events the timed tick keeps what is not in the index (see Workbench.refresh).
 
 export interface Clock {
   now(): number;
@@ -40,8 +40,6 @@ interface Job {
   delayMs: number;
   /** stopped while the window is away (past pauseAfterMs); the focus starts it again */
   paused?: boolean;
-  /** its timer chain is off (hold): something else says when to run, runNow still runs it */
-  held?: boolean;
 }
 
 /** A poll whose last run took longer than its interval waits twice as long next time, up to this (5 min). */
@@ -117,7 +115,6 @@ export class Scheduler {
     this.tell();
     if (was === undefined) return;
     for (const job of this.jobs.values()) {
-      if (job.held) continue;
       if (job.paused || this.clock.now() - was >= this.idle.idleAfterMs) {
         job.paused = false;
         job.gen++;
@@ -150,24 +147,6 @@ export class Scheduler {
     this.schedule(job, intervalMs);
   }
 
-  /**
-   * Switch a poll's own timer off (held: change events say when to run it) or on again (it runs at once, then at its
-   * interval). runNow works either way. A tick running now does not schedule the next one while held.
-   */
-  hold(name: string, held: boolean): void {
-    const job = this.jobs.get(name);
-    if (!job || !!job.held === held) return;
-    job.held = held;
-    job.gen++;
-    if (job.handle !== undefined) this.clock.clearTimeout(job.handle);
-    job.handle = undefined;
-    if (!held) {
-      job.paused = false;
-      job.delayMs = job.intervalMs;
-      this.schedule(job, 0);
-    }
-  }
-
   /** Run one poll now (the user's Refresh). Skipped while it is already running. */
   async runNow(name: string): Promise<void> {
     const job = this.jobs.get(name);
@@ -192,7 +171,7 @@ export class Scheduler {
   }
 
   private schedule(job: Job, delay: number): void {
-    if (this.stopped || job.held) return;
+    if (this.stopped) return;
     const gen = job.gen;
     job.handle = this.clock.setTimeout(() => {
       const st = this.tell();
