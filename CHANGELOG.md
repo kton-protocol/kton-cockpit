@@ -27,7 +27,9 @@
   (`result-note`: output missing or changed, the say refused). A failed run says no result. A rule may fire on a
   result (a wake to the requester, another workflow); a rule on its own workflow's result does not count and
   `listen rules` says why. `workflow show` prints the declaration. Go: `workflowmod.Result`, `WorkflowResult`,
-  `ResultOf`; the pass's `Ran.Result` / `Ran.ResultError`. SPEC §12.7.
+  `ResultOf`; the pass's `Ran.Result` / `Ran.ResultError`. SPEC §12.7. listen@1 gains revision 2
+  (`sha256:7fd6fd989c6cf9ed1aabf25f19c83e51478996fa2280d3e2e4522afdebd73330`): `listen-ran` declares `result` and
+  `result-note`; `examples/13-listen`'s greet declares a result and the example checks it.
 
 ### Fixed
 

@@ -361,7 +361,8 @@ with this checkout's nekton key. Then it says `listen-ran` as before and names t
   its field `result-note`, as does the pass's line (`resultError`). Nothing is retried (section 6).
 - `listen-ran` names the result (`result`) and why there is none (`result-note`) when its template declares
   those fields; a `listen-ran` template without them still links the run, and only the pass's line says what
-  happened to the result. listen@1 revision 2 declares both.
+  happened to the result. listen@1 revision 2 (examples/13-listen) declares both, and the example shows a
+  workflow with a result.
 
 ### A2.4 Rules on a result
 
