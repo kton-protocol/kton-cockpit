@@ -31,6 +31,7 @@ func init() {
 			{Name: "stop", Usage: "<name> [--home H]: end it (a person's word only; never protected, busy, with typed input or background tasks)", Run: cmdStop},
 			{Name: "fresh", Usage: "<name> [text] [--home H]: start it over with a new conversation (the old id is kept)", Run: cmdFresh},
 			{Name: "handover", Usage: "<name> [--wait-pid P] [--home H]: continue it in tmux unless a live process holds it", Run: cmdHandover},
+			{Name: "wakes", Usage: "[<wake id>] [--home H]: the wakes with an id (a listen-ran's joined): which session, kept or delivered, when and how (JSON)", Run: cmdWakes},
 			{Name: "hook", Usage: "[--home H]: the program's hook (event JSON on stdin)", Run: cmdHook},
 		},
 		Actions: map[string]module.RuleAction{"wake": {
@@ -287,6 +288,25 @@ func cmdHandover(_ context.Context, args []string) error {
 		return err
 	}
 	return h.Handover(pos[0], o.waitPID)
+}
+
+func cmdWakes(_ context.Context, args []string) error {
+	h, _, pos, err := parse("wakes", args)
+	if err != nil {
+		return err
+	}
+	id := ""
+	if len(pos) > 0 {
+		id = pos[0]
+	}
+	w, err := h.Wakes(id)
+	if err != nil {
+		return err
+	}
+	if w == nil {
+		w = []WakeState{}
+	}
+	return printJSON(w)
 }
 
 // cmdHook never fails the program's turn: an error is printed to stderr and the hook ends 0.

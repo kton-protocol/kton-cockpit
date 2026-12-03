@@ -98,6 +98,7 @@ func (h *Host) deliver(name, event string, out io.Writer) error {
 	if len(p) == 0 {
 		return nil
 	}
+	h.delivered(name, wakeIDs(p), "context")
 	var b strings.Builder
 	b.WriteString("While you were busy or someone else was at this session, these wake-ups arrived:\n")
 	for _, x := range p {
