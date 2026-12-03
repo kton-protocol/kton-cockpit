@@ -1,5 +1,28 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- **A `say --batch` no longer pays the history once per claim, and a `say` reads its vocabulary and its
+  own registry once** (coordination fc81aa89, MH 03.12.). Per call, a say resolved the template set (the
+  admitted packages through `packages.Allowed`, with ktonpkg's chain checks) four times and opened this
+  repository's whole claim registry twice after storing; a batch resolved the template set once per claim
+  and opened the whole own registry once per claim to keep its files. Now one call resolves the template
+  set once (on its `binaries.Runner`, which lives for that call only, so a template or package changed
+  between two calls is what the next one reads) and opens the own registry once, after the store, for both
+  the keeping of every claim's files and the read-back (SPEC §8.9). Refusals and answers are unchanged.
+  Measured with the new `TestScale_SayGrowth` (PC, git mode, a package template said into a lane scope, one
+  process per call; `COCKPIT_SAY_SCALE=1`): a batch of 200 at 200 / 1,000 / 5,000 claims of history took
+  17.7 / 41.0 / 160.7 s and now takes 0.41 / 0.77 / 2.68 s (11.3 s at 20,000): +29.8 s per 1,000 claims of
+  history before, +0.55 s after, so a batch costs one say plus ~2 ms a claim. One say with the history in
+  its own scope: 0.28 / 0.83 / 3.50 s before, 0.21 / 0.61 / 2.59 s after (10.5 s at 20,000; +0.67 → +0.52 s
+  per 1,000). With the history in an earlier scope (scope rotation): 0.25 / 0.68 / 1.74 s before, 0.20 /
+  0.36 / 1.04 s after (3.3 s at 20,000; +0.31 → +0.16 s per 1,000). What still grows per call is the
+  kernel's: `ScopeHeads` and the write registry each settle the whole scope file (3.6 s and 2.9 s at
+  20,000 claims in one scope), the read-back opens the whole own registry, and git hashes the grown files;
+  not re-verifying what was verified is asked of kton and ktonpkg (coordination 262604f4).
+
 ## v0.5.19 — 2026-12-03
 
 A performance release (MH, 03.12., the third exception to the release freeze), measured by MH's company test T4

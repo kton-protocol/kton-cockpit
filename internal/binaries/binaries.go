@@ -52,6 +52,9 @@ type Runner struct {
 	// material of many records opens each once. wrote drops them with the union.
 	ownP *pregistry.Registry
 	ownN *nregistry.Registry
+	// ownClaims is the own claim registry opened read-only (OwnClaims): a say reads back what it stored
+	// through one open per call, not one per step or per claim of a batch. wrote drops it.
+	ownClaims *nregistry.Registry
 	// ExpectTemplate and ExpectRevision bind Annotate to the template a caller saw: the sha256 of its
 	// bytes, and the package revision it came from. Checked against the set Annotate signs with, so
 	// nothing can change between the check and the signature (SPEC §8).
@@ -60,6 +63,36 @@ type Runner struct {
 	// passphrase and a key derivation) is read once per call, and dropped with the Runner.
 	signingMu sync.Mutex
 	signing   map[string]ed25519.PrivateKey
+	// vocab is the template set as this Runner first resolved it: the repository's templates, the
+	// admitted packages' (packages.Allowed, with their checks) and the aliases. A say resolves it once
+	// per call, not once per step or per claim of a batch (coordination fc81aa89); a Runner lives for
+	// one call, so a change to a template or a package is seen by the next call.
+	vocabMu sync.Mutex
+	vocab   *resolvedVocab
+	// offered is the template provider's answer, asked once per Runner for the same reason.
+	offeredMu sync.Mutex
+	offered   *offeredVocab
+}
+
+type offeredVocab struct {
+	p   vocab.Provided
+	err error
+}
+
+// TemplateResolutions counts the template sets Runners resolved, so a test can hold a say and a batch to
+// one per call (coordination fc81aa89).
+var TemplateResolutions atomic.Int64
+
+// OwnClaimOpens counts the opens of the own claim registry OwnClaims made, for the same tests.
+var OwnClaimOpens atomic.Int64
+
+// resolvedVocab is one resolution of templatesFull.
+type resolvedVocab struct {
+	set     ntemplate.Set
+	own     map[string]vocab.Aliases
+	clashes []string
+	origins map[string]TemplateOrigin
+	err     error
 }
 
 // TemplatesWithOrigins is TemplatesAndAliases with where each template came from, for a listing a
@@ -988,6 +1021,17 @@ func (e *ModuleAbsentError) Error() string {
 // configuration that admits something no linked module can bring is a ModuleAbsentError, not a silent
 // shortfall.
 func (r *Runner) provided() (vocab.Provided, error) {
+	r.offeredMu.Lock()
+	defer r.offeredMu.Unlock()
+	if r.offered == nil {
+		p, err := r.provide()
+		r.offered = &offeredVocab{p, err}
+	}
+	return r.offered.p, r.offered.err
+}
+
+// provide asks the provider; provided keeps its answer for the Runner's call.
+func (r *Runner) provide() (vocab.Provided, error) {
 	sel := vocab.Selection{RepoRoot: r.cfg.RepoRoot, Packages: r.cfg.Raw.Claims.AllowedPackages, Modules: r.cfg.Raw.Claims.AllowedModules}
 	if !sel.Configured() {
 		return vocab.Provided{}, nil
@@ -1033,6 +1077,21 @@ func (r *Runner) RefusedTemplates() map[string]string {
 }
 
 func (r *Runner) templatesFull() (ntemplate.Set, map[string]vocab.Aliases, []string, map[string]TemplateOrigin, error) {
+	r.vocabMu.Lock()
+	defer r.vocabMu.Unlock()
+	if r.vocab == nil {
+		TemplateResolutions.Add(1)
+		v := &resolvedVocab{}
+		v.set, v.own, v.clashes, v.origins, v.err = r.resolveTemplates()
+		r.vocab = v
+	}
+	v := r.vocab
+	return v.set, v.own, v.clashes, v.origins, v.err
+}
+
+// resolveTemplates reads the template set: the repository's template directory, the admitted packages'
+// templates and the alias files. templatesFull keeps its answer for the rest of the Runner's call.
+func (r *Runner) resolveTemplates() (ntemplate.Set, map[string]vocab.Aliases, []string, map[string]TemplateOrigin, error) {
 	if why := MisplacedAliases(r.cfg); why != "" {
 		return ntemplate.Set{}, nil, nil, nil, fmt.Errorf("%s", why)
 	}
@@ -1202,17 +1261,34 @@ func (r *Runner) About(ctx context.Context, subject string) ([]ClaimAxis, error)
 // wrote is there, and confirming it does not need every federation source fetched and joined (16 of 20 s
 // of a say in a 4-source registry, userinterface's T12 trace).
 func (r *Runner) OwnAbout(subject string) ([]ClaimAxis, error) {
-	reg, err := OpenNektonSource(r.cfg.NektonDir)
+	reg, err := r.OwnClaims()
 	if err != nil {
 		return nil, err
 	}
 	return ClaimsAbout(reg, subject)
 }
 
+// OwnClaims is this repository's own claim registry as it is on disk, opened read-only (OpenNektonSource)
+// the first time a call asks for it and held for the rest of the call: a say's keeping and its read-back,
+// and every claim of a batch, read one open. A write through this Runner drops it (wrote), so a read after
+// a write opens the store again. A failure to open is not held: the next read tries again.
+func (r *Runner) OwnClaims() (*nregistry.Registry, error) {
+	if r.ownClaims != nil {
+		return r.ownClaims, nil
+	}
+	OwnClaimOpens.Add(1)
+	reg, err := OpenNektonSource(r.cfg.NektonDir)
+	if err != nil {
+		return nil, err
+	}
+	r.ownClaims = reg
+	return reg, nil
+}
+
 // OwnDeferred says whether this repository's own registry holds the claim deferred: stored, but waiting for a
 // predecessor it does not hold, so it stays out of About. waitingOn is the scope it waits in.
 func (r *Runner) OwnDeferred(claimID string) (waitingOn string, deferred bool, err error) {
-	reg, err := OpenNektonSource(r.cfg.NektonDir)
+	reg, err := r.OwnClaims()
 	if err != nil {
 		return "", false, err
 	}

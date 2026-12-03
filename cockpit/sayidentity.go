@@ -15,7 +15,12 @@ const IdentityField = "by-session"
 // FillIdentity sets fields[IdentityField] when template declares it and it is empty, and reports
 // whether it did.
 func FillIdentity(cfg *config.Config, template, as string, fields map[string]string) bool {
-	if fields == nil || fields[IdentityField] != "" || !templateDeclares(cfg, template, IdentityField) {
+	return fillIdentity(binaries.New(cfg), cfg, template, as, fields)
+}
+
+// fillIdentity is FillIdentity over the template set of the call's Runner, which say resolves once.
+func fillIdentity(r *binaries.Runner, cfg *config.Config, template, as string, fields map[string]string) bool {
+	if fields == nil || fields[IdentityField] != "" || !templateDeclares(r, template, IdentityField) {
 		return false
 	}
 	who := cfg.Identity.SessionID
@@ -31,8 +36,8 @@ func FillIdentity(cfg *config.Config, template, as string, fields map[string]str
 
 // templateDeclares reports whether the template name of the set say signs with has a field called field:
 // the repository's own and an admitted package's, as binaries.Runner.Templates offers them.
-func templateDeclares(cfg *config.Config, name, field string) bool {
-	set, err := binaries.New(cfg).Templates()
+func templateDeclares(r *binaries.Runner, name, field string) bool {
+	set, err := r.Templates()
 	if err != nil {
 		return false
 	}

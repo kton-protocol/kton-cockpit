@@ -125,7 +125,8 @@ type preparedSay struct {
 // subject, the identity, the vocabulary, the expectations, the fields, and the reproduction
 // precondition for reproduces.
 func prepareSay(ctx context.Context, cfg *config.Config, r *binaries.Runner, in SayRequest) (*preparedSay, error) {
-	if ok, verr := templateAllowed(cfg, in.Template); verr != nil {
+	// The Runner's template set: resolved once for the call, the ceiling and the signature read the same set.
+	if ok, verr := r.TemplateAllowed(in.Template); verr != nil {
 		return nil, Refuse("vocabulary", "SPEC §8.1", "%v", verr)
 	} else if !ok {
 		if c := r.TemplateCollisionOf(in.Template); c != nil {
@@ -178,7 +179,7 @@ func prepareSay(ctx context.Context, cfg *config.Config, r *binaries.Runner, in 
 		sets[k] = v
 	}
 	if in.Template != "reproduces" {
-		FillIdentity(cfg, in.Template, in.As, sets)
+		fillIdentity(r, cfg, in.Template, in.As, sets)
 	}
 
 	if in.Template == "reproduces" {
@@ -321,7 +322,11 @@ func (c *Cockpit) Say(ctx context.Context, in SayRequest) (*SayResult, error) {
 	if beforeKeep != nil {
 		beforeKeep()
 	}
-	kept, keptShared := keepSigned(ctx, cfg, keepPaths, keepWant, signedHashes(cfg, claimID))
+	// The own registry is opened once here, after the claim and its evidence are stored, and the read-back
+	// below (confirmSay) reads the same open: one open of the store per say, not one per step.
+	own, _ := r.OwnClaims()
+	kept, keptShared := keepSigned(ctx, cfg, keepPaths, keepWant, signedHashes(own, claimID))
+	tr.Mark("keep the files (opens the own registry)")
 	if keptShared {
 		registryPaths = append(registryPaths, config.Rel("blobs"))
 	}

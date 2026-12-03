@@ -1041,6 +1041,12 @@ say many claims in one write. Each claim takes the request and the checks of one
 - **`replace: previous` sees the earlier claims of the same batch.**
 - **The claims are stored through one open of the store, committed once, and confirmed once** (SPEC §8.3),
   and answered in the order asked, each with its chain position.
+- **What a batch reads, it reads once for all its claims, not once per claim:** the template set (the
+  repository's templates and the admitted packages', with their checks), each scope's head, the union for
+  `replace: previous`, and, after the store, this repository's own claim registry, through which every
+  claim's files are kept and every claim is confirmed. One `say` reads each of them once as well. A call
+  holds none of it for the next: a template, package or configuration changed between two calls is what
+  the second reads (coordination fc81aa89).
 - **Each claim carries what one `say`'s claim carries:** the configured evidence (§11) and, where the
   repository anchors, its own anchor, reported per claim. No form of `say` is laxer than another (SPEC §6).
 - `reproduces` runs a reproduction per claim and MUST NOT be in a batch.
@@ -1058,7 +1064,9 @@ the substrate's refusal, `hanging` (the later claims of a scope that chain onto 
 A refusal before the store (a bad claim, `scope.unknown`, `scope.moved`, an unlocked key) carries none and
 writes nothing.
 
-> **Checked by:** `TestSayBatch_AnAnchorFailureAfterStoringListsAllStoredClaims`,
+> **Checked by:** `TestSay_ResolvesTheTemplatesAndOpensTheOwnRegistryOncePerCall`,
+> `TestSay_ATemplateChangedBetweenCallsIsSeenByTheNext`, `TestSay_APackageChangedBetweenCallsIsSeenByTheNext`,
+> `TestSayBatch_AnAnchorFailureAfterStoringListsAllStoredClaims`,
 > `TestSayBatch_ARefusalBeforeStoringCarriesNoStoredField`, `TestServe_SayBatchAnswersInOrderAndRefusesWithStoredFields`,
 > `TestSayBatch_ManyClaimsInOneWriteChainInOrder`,
 > `TestSayBatch_OneBadClaimRefusesTheBatchAndWritesNothing`,
