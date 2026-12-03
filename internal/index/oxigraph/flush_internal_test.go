@@ -2,6 +2,7 @@ package oxigraph
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -72,8 +73,8 @@ func TestAfterRestart_AWriteDroppedAfterSendingIsNotSentAgain(t *testing.T) {
 	defer srv.Close()
 	d := &Daemon{URL: srv.URL, Dir: t.TempDir()}
 	ctx := context.Background()
-	if _, err := d.post(ctx, "/update", "", url.Values{"update": {"MOVE SILENT <urn:g> TO <urn:t>"}}); err == nil {
-		t.Fatal("want the dropped update to fail")
+	if _, err := d.post(ctx, "/update", "", url.Values{"update": {"MOVE SILENT <urn:g> TO <urn:t>"}}); !errors.Is(err, errDropped) {
+		t.Fatalf("want the dropped update to fail as dropped (its build is done again), got %v", err)
 	}
 	if _, err := d.post(ctx, "/query", "text/csv", url.Values{"query": {"ASK {}"}}); err != nil {
 		t.Fatalf("want the dropped query sent again and answered: %v", err)

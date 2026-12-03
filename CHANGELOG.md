@@ -37,9 +37,9 @@
   the log, and the daemon starts again on the same store, port, image and memory limit. Nothing in the store
   changes. A request the daemon drops meanwhile waits for the restart and is sent once more when it cannot have
   changed the store (it never reached the daemon, or it is a query), so queries in flight are answered (a little
-  later); a write dropped after it was sent fails, and the next query builds again (kton-review F1). `index sweep`
-  prints the flush and its report gains `flushed`; `daemon.json` records the engine that started the daemon. No
-  configuration. SPEC §12.4.
+  later); a write dropped after it was sent is not sent again, and the build it was part of is done again from the
+  start (kton-review F1). `index sweep` prints the flush and its report gains `flushed`; `daemon.json` records the
+  engine that started the daemon. No configuration. SPEC §12.4.
 
 ## v0.5.18 — 2026-12-03
 
