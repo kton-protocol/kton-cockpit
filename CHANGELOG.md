@@ -13,7 +13,7 @@ when its write-ahead log passes 512 MiB (#346, #351: 1.97 GB → 391 MiB after a
 fails while that flush restarts the daemon (#356). Added: a listener that runs an installed workflow or a module's
 action on a matching claim (ADR-026 with amendment A1, accepted by MH; #349, #350, #352, #353), `COCKPIT_TRACE` for
 `ask` (#348). Fixed: a scope graph replaced into from other scopes (#354) and `ask feed` paging (#352). The
-recorder's own module gains a session module (cockpit-runtime #358), linked only in `recorder/cmd/cockpit`. Not
+recorder's own module gains a session module (cockpit-runtime #358, #359), linked only in `recorder/cmd/cockpit`. Not
 solved: the join round's "patch the view" tail and the PC's cold-round p95 (49 s in T4). kton v0.5.3. Reviewed by
 kton-review.
 
@@ -23,9 +23,9 @@ kton-review.
   carries `urn:kton:digested`, and one without it has its attestation digests written again (#357). The store
   schema (3) and the view version (13) are unchanged, so a daemon v0.5.18 started is used as it is; no
   `cockpit index stop` is needed. On ai1 the first round after the install costs that read once.
-- **The listener is off until configured.** It needs `listen.rules` (scopes), `listen` in `claims.allowedModules`,
-  and an installed, allowed package that brings the templates `listen-rule` and `listen-ran`; a rule naming an
-  action needs that action's module in `claims.allowedModules` too.
+- **The listener is off until configured.** It needs `listen.rules` (scopes) and an installed, allowed package
+  that brings the templates `listen-rule` and `listen-ran`; a rule naming an action needs that action's module in
+  `claims.allowedModules`.
 
 ### Added
 
