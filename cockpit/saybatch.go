@@ -231,6 +231,10 @@ func (c *Cockpit) SayBatch(ctx context.Context, in SayBatchRequest) (*SayBatchRe
 	}
 
 	registryPaths := []string{config.Rel("nekton")}
+	// The own registry, opened once for the whole batch after its claims and their evidence are stored: the
+	// keeping of every claim's files and the read-back below read this one open (coordination fc81aa89: it
+	// was opened once per claim).
+	own, ownErr := r.OwnClaims()
 	// Each claim's files kept with it, as say keeps one's (B11).
 	if set, err := r.Templates(); err == nil {
 		anyShared := false
@@ -242,7 +246,7 @@ func (c *Cockpit) SayBatch(ctx context.Context, in SayBatchRequest) (*SayBatchRe
 				want[p.resolvedFrom] = p.in.Subject
 			}
 			paths = append(paths, fileFieldPaths(set, p.in.Template, p.sets)...)
-			kept, shared := keepSigned(ctx, cfg, paths, want, signedHashes(cfg, out.Claims[i].ClaimID))
+			kept, shared := keepSigned(ctx, cfg, paths, want, signedHashes(own, out.Claims[i].ClaimID))
 			out.Claims[i].Kept = kept
 			anyShared = anyShared || shared
 		}
@@ -266,9 +270,11 @@ func (c *Cockpit) SayBatch(ctx context.Context, in SayBatchRequest) (*SayBatchRe
 
 	// Confirmed by querying them back, once per subject, as say does for one: in this repository's own
 	// registry, where they were written, opened once (T12).
-	own, err := binaries.OpenNektonSource(cfg.NektonDir)
-	if err != nil {
-		return nil, refuseStored(stored, nil, "kernel", "", "the claims were recorded but this repository's claim registry cannot be read back: %v", err)
+	if ownErr != nil {
+		// Tried once more: a store that could not be opened before the commit is read back now or refused.
+		if own, ownErr = r.OwnClaims(); ownErr != nil {
+			return nil, refuseStored(stored, nil, "kernel", "", "the claims were recorded but this repository's claim registry cannot be read back: %v", ownErr)
+		}
 	}
 	bySubject := map[string]map[string]bool{}
 	waiting := map[int]string{} // claims the own registry holds deferred, by position, and the scope each waits in

@@ -12,11 +12,11 @@ import (
 	"strings"
 
 	nclaim "kton.dev/nekton/claim"
+	nregistry "kton.dev/nekton/registry"
 	ntemplate "kton.dev/nekton/template"
 	"kton.dev/plankton/blobstore"
 	"kton.dev/plankton/core"
 
-	"github.com/kton-protocol/kton-cockpit/internal/binaries"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
 )
 
@@ -130,29 +130,31 @@ func looksLikePrivateKey(b []byte) bool {
 var bareSeed = regexp.MustCompile(`^[0-9a-fA-F]{64}$`)
 
 // signedHashes are the sha256 values the stored claim id carries anywhere in its statement: its subjects,
-// file fields and evidence.
-func signedHashes(cfg *config.Config, id string) map[string]bool {
+// file fields and evidence. own is the own claim registry as the call opened it after storing (nil when it
+// could not be opened: then nothing is signed, and nothing kept); the claim is looked up by id, resolved or
+// held deferred, so a batch reads one open and not the whole store per claim.
+func signedHashes(own *nregistry.Registry, id string) map[string]bool {
 	out := map[string]bool{}
-	reg, err := binaries.OpenNektonSource(cfg.NektonDir)
+	if own == nil {
+		return out
+	}
+	rec, ok := own.Claim(id)
+	if !ok {
+		if rec, _, ok = own.DeferredClaim(id); !ok {
+			return out
+		}
+	}
+	st, _, err := nclaim.ParseEnvelope(rec.Envelope)
 	if err != nil {
 		return out
 	}
-	for _, r := range reg.RawRecords() {
-		if !strings.EqualFold(r.ClaimID, id) {
-			continue
-		}
-		st, _, err := nclaim.ParseEnvelope(r.Envelope)
-		if err != nil {
-			return out
-		}
-		js, _ := json.Marshal(st)
-		for _, h := range anyHash.FindAllString(strings.ToLower(string(js)), -1) {
-			out[h] = true
-		}
-		for _, sub := range st.Subject {
-			if d := sub.Digest["sha256"]; d != "" {
-				out["sha256:"+strings.ToLower(d)] = true
-			}
+	js, _ := json.Marshal(st)
+	for _, h := range anyHash.FindAllString(strings.ToLower(string(js)), -1) {
+		out[h] = true
+	}
+	for _, sub := range st.Subject {
+		if d := sub.Digest["sha256"]; d != "" {
+			out["sha256:"+strings.ToLower(d)] = true
 		}
 	}
 	return out
