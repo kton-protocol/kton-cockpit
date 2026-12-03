@@ -164,9 +164,10 @@ func (a ClaudeAdapter) Idle(screen string) bool {
 	return !a.Working(screen) && strings.Contains(plain(screen), "❯") && a.InputEmpty(screen)
 }
 
-// dialogKeys is the key line of Claude Code's dialogs: "Enter to confirm · Esc to cancel", "Enter to review &
-// send · Esc to discard and exit".
-var dialogKeys = regexp.MustCompile(`(?i)enter to [^\n·]+·\s*esc to (cancel|discard|exit|go back)`)
+// dialogKeys is the key line of Claude Code's dialogs, in either order: "Enter to confirm · Esc to cancel",
+// "Enter to review & send · Esc to discard and exit", "Esc to exit · To add it, press ↓ to Yes, then Enter".
+var dialogKeys = regexp.MustCompile(`(?i)enter to [^\n·]+·\s*esc to (cancel|discard|exit|go back)|` +
+	`esc to (cancel|discard|exit|go back)[^\n]*·[^\n]*\benter\b`)
 
 // Dialog: the key line of a dialog and no turn running.
 func (a ClaudeAdapter) Dialog(screen string) bool {

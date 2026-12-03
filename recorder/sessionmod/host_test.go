@@ -753,13 +753,21 @@ func TestClaudeDialog(t *testing.T) {
 		" Is this a directory you trust?\n ❯ No, exit\n   Yes, add it\n Enter to confirm · Esc to cancel\n",
 		"  You have 1 unsent feedback draft\n  Enter to review & send · Esc to discard and exit\n",
 		"Do you trust the files in this folder?\n\n❯ 1. Yes, proceed\n  2. No, exit\n\nEnter to confirm · Esc to cancel\n",
+		// seen on ai1 03.12. (an --add-dir trust prompt at resume)
+		" ❯ No, exit\n   Yes, add it\n Esc to exit · To add it, press ↓ to Yes, then Enter (your text is kept)\n",
 	} {
 		if !a.Dialog(d) {
 			t.Fatalf("not a dialog: %q", d)
 		}
 	}
-	if a.Dialog("done\n───\n❯ \n───\n  ⏵⏵ auto mode on (shift+tab to cycle)\n") {
-		t.Fatal("an idle prompt is a dialog")
+	for _, n := range []string{
+		"done\n───\n❯ \n───\n  ⏵⏵ auto mode on (shift+tab to cycle)\n",
+		"● Reading\n❯ \n  ⏵⏵ auto mode on · esc to interrupt\n",
+		"❯ press enter to send\n  ⏵⏵ auto mode on (shift+tab to cycle)\n",
+	} {
+		if a.Dialog(n) {
+			t.Fatalf("not a dialog, read as one: %q", n)
+		}
 	}
 }
 
