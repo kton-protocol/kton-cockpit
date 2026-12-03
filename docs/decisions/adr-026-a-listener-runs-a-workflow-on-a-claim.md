@@ -65,9 +65,12 @@ offered to `say` only when `claims.allowedModules` names `listen`. Its fields:
 
 A rule is read like any claim, with the reader's trust: it counts only when a key of the trust tiers verifies
 it and it stands in a scope `listen.rules` names. A rule signed by an untrusted key is never read, so it does
-nothing. A rule that a later counted rule `replaces` stops; a rule with `state off` does nothing, so replacing
-a rule with an `off` one withdraws it. The listener checks nothing more: who may write into a scope is the
-scope's business, and the cockpit builds no further guard (MH 02.12.).
+nothing. A rule is replaced by the same rule that makes a claim replaced everywhere else (`nk:replacedBy`,
+SPEC §9.11): a trusted rule names it in `replaces`, every signer of the replaced rule also signed the replacing
+one, and the two share an `about`. So key B's rule cannot replace key A's; the listener decides nothing about
+replacement on its own. A replaced rule stops; a rule with `state off` does nothing, so replacing a rule with
+an `off` one withdraws it. The listener checks nothing more: who may write into a scope is the scope's
+business, and the cockpit builds no further guard (MH 02.12.).
 
 The template is generic: it knows templates, fields, workflows and holes. Nothing in it or in the module names
 lanes, orders or any consumer.
@@ -80,6 +83,14 @@ alike, and prints one JSON line: its cursor, what it ran and what it skipped. A 
 after a restart keeps the last cursor and passes it again; the cockpit keeps none. `--once` makes one pass and
 ends.
 
+A registry whose numbering changed since the cursor (a source cloned again or reset) is read by the feed from
+its start (SPEC §9.10), so its old claims come back after the cursor, and none of them has a journal line. The
+feed names such registries in its answer (`reread`), and a pass **runs nothing** from a registry the feed read
+again from its start: it reports each of its matching claims as skipped, with that reason. A claim that
+arrived in such a registry in the same pass is skipped with them; running it is then someone's decision, as
+for a failed run (section 6). A cursor of `""` (the feed's beginning) is not a renumbering: it runs what it
+reads, which is how a caller asks for old claims on purpose.
+
 The rules are read when the listener starts and again in a pass that brings a claim of the rule template.
 
 The listener runs on its own, not inside `serve`: a serve connection belongs to a frontend and ends with it, and
@@ -90,9 +101,19 @@ a workflow it started would end with it too.
 For each claim after the cursor, in the feed's order, and each counted rule it matches (`on`, `on-field`,
 `on-signer`), the listener runs the rule's workflow as `workflow run` does (workflowmod's `WorkflowRun`): the
 hole bound to the value, every other hole as `workflow run` leaves it (an optional hole takes its default, a
-required one left open refuses the run), in `<runs.dir>/<workflow>/<the claim id's first 12 hex digits>`. Every
-step is a recorded run. The listener itself says and publishes nothing: what enters kton is the run's records,
-signed with this checkout's key, as for any workflow run.
+required one left open refuses the run), in `<runs.dir>/<workflow>/<the claim id's first 12 hex digits>-<the
+rule id's first 12>`, so two rules running one workflow on one claim do not share a folder. Every step is a
+recorded run, signed with this checkout's key, as for any workflow run.
+
+**The link from a run to its rule and claim is signed.** A run that recorded at least one step ends with one
+claim the listener says, of the module's template `listen-ran`, about the run's last step: `rule` and `claim`
+(the two ids, `ref` fields), `workflow`, and `state` (`succeeded` or `failed`). So whoever reads the run's
+records can check which rule and which claim started it, whatever value filled the hole. This is the only
+claim the listener says, and it says it only about a run that a counted rule and a trusted claim started; it
+is unscoped, signed with this checkout's nekton key. A run that recorded no step leaves nothing in kton to
+link, and only its journal line says why. ADR-011's "nothing enters kton automatically" is kept in the sense it
+has there: no module writes on its own. Here the operator configured the listener and a trusted rule asked for
+the run; its steps and this one claim are what that run is.
 
 Runs are one at a time, in the feed's order. A value a claim does not have (`field:NAME` it lacks) runs nothing
 and is reported as skipped.
@@ -102,7 +123,8 @@ and is reported as skipped.
 The run's journal line carries the origin `{"kind": "listen", "rule": <rule id>, "claim": <claim id>}`. Before
 a run the listener reads the jobs journal: a run with that origin means it ran, and it is skipped. Two listeners
 on one checkout that both queue it read the journal again after queueing, and only the oldest run of that
-origin goes on; the other is ended as cancelled. So a pass read again from an older cursor, or two listeners,
+origin goes on, oldest by the time its first line was written and then by its run id (the journal is one
+file per writer, so the order is this one, not a file's); the other is ended as cancelled. So a pass read again from an older cursor, or two listeners,
 run nothing twice.
 
 This fits SPEC §13 ("no authoritative state of its own"): the jobs journal is the checkout's log of what it ran,
@@ -114,6 +136,9 @@ it. Deleting it means only that claims read again from an older cursor run again
 - A run that fails (a step refused, a required hole left open, an unknown workflow or hole) ends failed in the
   journal with its reason, and the pass's line names it. It is **not retried**: once means once. Running it again
   is someone's decision, with `workflow run` by hand, or a new claim.
+- A listener that is stopped in the middle of a run leaves that run's line as it was (running), and the claim
+  is then skipped for good: once means once here too. `workflow status` shows the run; running it again is
+  someone's decision.
 - A pass that cannot read the feed (a registry being written, a source being pulled) is tried again at the next
   interval from the same cursor, so nothing is lost.
 - A rule that does not read (a field missing, a `value` it does not know) is not counted. `cockpit listen rules`
@@ -142,9 +167,14 @@ it. Deleting it means only that claims read again from an older cursor run again
 
 - Test execution and the scale harness can trigger a workflow with a claim. The time from claim to run is one
   interval plus the fetch.
-- A rule is as public and checkable as any claim: who set it, when, in which scope, and what replaced it.
-- The core gains nothing. The module brings one template and two commands and reads through `Ask` and the jobs
-  journal. It runs through workflowmod, which it imports.
+- A rule is as public and checkable as any claim: who set it, when, in which scope, and what replaced it. A run
+  it started is linked to it and to the claim by a signed `listen-ran` claim.
+- Any key of the trust tiers that can write into a scope `listen.rules` names makes this machine run its
+  installed workflows, with values from claims that key's rule selects. That is a statement of what
+  configuring the listener means, not a guard: the operator chooses the scopes and the tiers.
+- The core gains one field: the feed names the registries it read again from their start (`reread`). The
+  module brings two templates (`listen-rule`, `listen-ran`) and two commands, and reads through `Ask` and the
+  jobs journal. It runs through workflowmod, which it imports, and says through `Say`.
 
 ## Open questions
 
