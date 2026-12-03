@@ -20,7 +20,9 @@
   and why others are not. Go: `listenmod.Rules`, `Listener.Pass`, `listenmod.Listen`.
 - **`ask feed` names a registry it read from its start** (`reread`, SPEC §9.10): one whose numbering changed
   since the cursor, or a source that joined the federation since, on every page until it is read to its end, so
-  a follower can tell old records from new ones. The listener runs nothing from such a registry in that pass.
+  a follower can tell old records from new ones. A listener started at a cursor runs nothing from such a
+  registry in that pass.
+
 - **`COCKPIT_TRACE=1` traces an `ask`** as it traces a `say` (MH, 03.12.): `trace ask: <phase> <s>s` on stderr for
   opening the configuration, resolving the query, opening the index, the position check (the view's key from a
   stat per source, the kept view, the index's states of the registries), the delta projection with a line
@@ -29,6 +31,13 @@
   the answer, then the total. Without the variable nothing is printed and nothing is timed. The trace moved to
   `internal/trace`, carried through the context, so the index marks its own phases. For the lanes scale test, to
   choose the next speed fix from where an ask spends its time.
+
+### Fixed
+
+- **`ask feed` pages no longer lose records** of a registry that holds scoped and unscoped claims: the kernel
+  hands a registry's records in the order it holds them, not by position, and a page that stopped inside it
+  kept a position past records still to come. The feed now gives a registry's records in the order of their
+  positions (SPEC §9.10).
 
 ### Changed
 

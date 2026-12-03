@@ -1475,7 +1475,8 @@ without reading the registry's files.
 - The answer MUST carry the cursor to ask from next. Asked from it, a registry that did not move MUST
   give nothing again; one whose numbering changed MUST be read from its start. Records beyond the
   limit (default 1000, at most 10000) MUST be left to the next page, and the answer MUST say so
-  (`more`); across pages a record of a registry MUST come once.
+  (`more`); across pages a record of a registry MUST come once, and a registry's records MUST come in the
+  order of their positions, whatever order the kernel holds them in.
 - A registry read from its start although the cursor was not the beginning MUST be named in the answer
   (`reread`: `own`, or the source's name), on every page until it has been read to its end, so a follower
   can tell that its records after the cursor include old ones: one whose numbering changed since the cursor,
@@ -1486,7 +1487,7 @@ without reading the registry's files.
 
 > **Checked by:** `TestFeed_TheRecordsAfterACursorWithTheirSigner`, `TestFeed_RefusesWhatItDoesNotTake`,
 > `TestSignersOf_EveryTrustedKeyThatVerifiesARecord`, `TestFeed_ARenumberedRegistryIsNamedReread`,
-> `TestFeed_ASourceThatJoinedIsNamedReread`.
+> `TestFeed_ASourceThatJoinedIsNamedReread`, `TestFeed_PagesGiveEveryRecordOnceAcrossScopes`.
 
 ### 9.11 The query view's vocabulary
 
@@ -2337,8 +2338,10 @@ templates, fields, workflows and holes, and no consumer's vocabulary.
   03.12.), and print one JSON line per pass with the cursor to resume from; the cockpit MUST NOT keep the
   cursor. A rule MUST apply to every matching claim after where the listener started, also a rule that
   appears while it listens: a pass that finds a rule no earlier scan read from the start with MUST read from
-  the start again. A match whose run the jobs journal already holds MUST run nothing and MUST be counted
-  (`ranBefore`), not listed, so a listener started again from the beginning runs nothing twice. A claim matches a rule when
+  the start again, with only the rules it has not read with. A match whose run the jobs journal already holds
+  MUST run nothing and MUST be counted (`ranBefore`), not listed, so a listener started again from the
+  beginning runs nothing twice. A replacement is a new rule, so replacing a rule runs its workflow again on
+  every matching claim since the listener's start. A claim matches a rule when
   `on` is its template (as this repository's templates name its predicate) or its predicate, `on-field`'s
   field has that value, and `on-signer` is a keyid or name of a key that verifies it.
 - A match MUST run the workflow as `workflow run` does, the hole bound to the value (the claim's id, its first
@@ -2349,9 +2352,11 @@ templates, fields, workflows and holes, and no consumer's vocabulary.
   claim}`, and a run of that origin already in the jobs journal MUST be skipped; of two listeners that queued
   it, only the oldest run (by the time of its first line, then its id) MUST go on. A failed run MUST end failed
   in the journal and MUST NOT be retried.
-- A match from a registry the feed names `reread` (renumbered, or a source that joined after the cursor) MUST
-  NOT run in that pass; it MUST be reported skipped. A source's claims that arrive after it was read to its
-  end run as any other.
+- A listener that started at a cursor (`--since`) MUST NOT run a match from a registry the feed names
+  `reread` (renumbered, or a source that joined after the cursor) in that pass; it MUST be reported skipped.
+  A source's claims that arrive after it was read to its end run as any other. A listener that started at the
+  beginning MUST run such a match like any other, once: from the beginning every claim runs once, whatever
+  registry it came from.
 
 > **Checked by:** `TestListen_OffUntilConfigured`, `TestListen_AMatchRunsTheWorkflowWithTheHoleFilled`,
 > `TestListen_EachMatchRunsOnce`, `TestListen_TheFirstRunOfAnOriginIsOrderedAcrossWriters`,
@@ -2359,7 +2364,9 @@ templates, fields, workflows and holes, and no consumer's vocabulary.
 > `TestListen_ReplacedOffAndUnreadableRules`, `TestListen_AFailedRunIsReportedAndNotRetried`,
 > `TestListen_ARenumberedRegistryRunsNothing`, `TestListen_ItsOwnLinksRunNothing`,
 > `TestListen_ASourceThatJoinedRunsNothingOfItsPast`, `TestListen_TheRuleTemplateComesFromAPackage`,
-> `TestListen_StartsAtTheBeginning`, `TestListen_AClaimRunsARealWorkflow` (`-tags docker`).
+> `TestListen_StartsAtTheBeginning`, `TestListen_FromTheBeginningAJoinedSourcesPastRunsOnce`,
+> `TestListen_ARuleTemplateWithoutTheFieldsGivesNoRules`, `TestListen_ACatchUpRunsOnlyTheNewRule`,
+> `TestListen_AClaimRunsARealWorkflow` (`-tags docker`).
 
 ## 13 What a cockpit does not do
 

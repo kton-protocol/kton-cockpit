@@ -93,15 +93,20 @@ lanes, orders or any consumer.
 
 `cockpit listen run` reads `ask feed` (SPEC §9.10) every interval (default 2 s, `--interval`), from `--since
 CURSOR` or, without it, **from the feed's beginning** (MH, 03.12.). Each pass looks at the trusted claims after the cursor, own and federated
-alike, and prints one JSON line: its cursor, what it ran and what it skipped. A caller that wants to resume
-after a restart keeps the last cursor and passes it again; the cockpit keeps none. `--once` makes one pass and
-ends.
+alike, and prints one JSON line: its cursor, what it ran and what it skipped. The cockpit keeps no cursor.
+With the default, **a plain restart is the resume**: it reads from the beginning again and the jobs journal
+makes everything that ran run nothing (section 5). `--since CURSOR` is for a listener that should not reach
+further back than a cursor; a rule said later never reaches a claim before it either. `--once` makes one pass
+and ends.
 
 A registry whose numbering changed since the cursor (a source cloned again or reset), and a source that joined
 the federation after the cursor, are read by the feed from their start (SPEC §9.10), so their old claims come
 after the cursor, and none of them has a journal line. The
-feed names such registries in its answer (`reread`), and a pass **runs nothing** from a registry the feed read
-again from its start: it reports each of its matching claims as skipped, with that reason. A claim that
+feed names such registries in its answer (`reread`). A listener that started at a cursor (`--since`) **runs
+nothing** from such a registry in that pass: it reports each of its matching claims as skipped, with that
+reason, since running them would reach before its cursor (a restart with the same cursor skips them again).
+A listener that started at the beginning runs them like any other claim, once: from the beginning every claim
+runs once, whatever registry it came from, and that is what a restart would do anyway (kton-review F1 on #352). A claim that
 arrived in such a registry in the same pass is skipped with them; running it is then someone's decision, as
 for a failed run (section 6). A cursor of `""` (the feed's beginning) is not a renumbering: it runs what it
 reads, which is how a caller asks for old claims on purpose.
@@ -113,9 +118,9 @@ beginning finds every run it made in the jobs journal (section 5), runs nothing 
 matches in its line (`ranBefore`) rather than listing each. A rule that appears while the listener runs applies
 from the listener's start too: the rules are read when the listener starts and again in a pass that brings a
 claim of the rule template, and a pass that finds a rule no earlier scan from the start has read with reads
-from the start again (the journal again makes the older rules run nothing). With `--since`, the start is that
-cursor: a claim before it runs for no rule, not even for one said later. A registry the feed names `reread`
-runs nothing as above; from the beginning (cursor `""`) the feed names none.
+from the start again, with that rule only. With `--since`, the start is that cursor: a claim before it runs
+for no rule, not even for one said later. A replacement is a new rule (a new claim id), so replacing a rule,
+also to change one field, runs its workflow again on every matching claim since the listener's start.
 
 The listener runs on its own, not inside `serve`: a serve connection belongs to a frontend and ends with it, and
 a workflow it started would end with it too.

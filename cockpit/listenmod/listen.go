@@ -294,6 +294,9 @@ func New(c *cockpit.Cockpit, from string) *Listener {
 	return &Listener{c: c, from: from, known: map[string]bool{}}
 }
 
+// feedLimit is the most records a page of the feed holds (0: the feed's default); a test makes pages small.
+var feedLimit = 0
+
 // runWorkflow runs a workflow; a test replaces it.
 var runWorkflow = workflowmod.WorkflowRun
 
@@ -315,6 +318,7 @@ func (l *Listener) Pass(ctx context.Context, cursor string) (*PassResult, error)
 	w := wordsOf(cfg)
 	scopes, _ := ruleScopes(cfg)
 	out := &PassResult{Ran: []Ran{}, Skipped: []Skipped{}}
+	var only map[string]bool // nil: every rule; on a scan again from the start, the rules it has not read with
 	for from := cursor; ; from = l.from {
 		if l.rules == nil {
 			if l.rules, err = readRules(ctx, l.c, cfg, scopes, w); err != nil {
@@ -327,7 +331,7 @@ func (l *Listener) Pass(ctx context.Context, cursor string) (*PassResult, error)
 		for _, r := range l.rules.Rules {
 			before[r.ID] = true
 		}
-		end, err := l.scan(ctx, cfg, w, from, out)
+		end, err := l.scan(ctx, cfg, w, from, only, out)
 		if err != nil {
 			return nil, err
 		}
@@ -337,13 +341,16 @@ func (l *Listener) Pass(ctx context.Context, cursor string) (*PassResult, error)
 				l.known[id] = true
 			}
 		}
-		fresh := false
+		only = nil
 		for _, r := range l.rules.Rules {
 			if !l.known[r.ID] {
-				fresh = true
+				if only == nil {
+					only = map[string]bool{}
+				}
+				only[r.ID] = true
 			}
 		}
-		if !fresh {
+		if only == nil {
 			out.Note = l.rules.Note
 			return out, nil
 		}
@@ -351,9 +358,9 @@ func (l *Listener) Pass(ctx context.Context, cursor string) (*PassResult, error)
 }
 
 // scan reads the feed from cursor to its end and runs what the rules match; it returns the cursor at the end.
-func (l *Listener) scan(ctx context.Context, cfg *config.Config, w words, cursor string, out *PassResult) (string, error) {
+func (l *Listener) scan(ctx context.Context, cfg *config.Config, w words, cursor string, only map[string]bool, out *PassResult) (string, error) {
 	for {
-		res, err := l.c.Ask(ctx, cockpit.AskRequest{Query: "feed", Cursor: cursor})
+		res, err := l.c.Ask(ctx, cockpit.AskRequest{Query: "feed", Cursor: cursor, Limit: feedLimit})
 		if err != nil {
 			return "", err
 		}
@@ -391,10 +398,13 @@ func (l *Listener) scan(ctx context.Context, cfg *config.Config, w words, cursor
 		}
 		for _, s := range claims {
 			for _, rule := range l.rules.Rules {
-				if !matches(rule, s, w.resolve) {
+				if (only != nil && !only[rule.ID]) || !matches(rule, s, w.resolve) {
 					continue
 				}
-				if slices.Contains(page.Reread, s.registry) {
+				// A listener that started at the beginning runs every claim once, whatever registry it came
+				// from: the journal holds what ran. One that started at a cursor runs nothing of a registry read
+				// from its start, since that would reach before the cursor (kton-review F1 on #352).
+				if l.from != "" && slices.Contains(page.Reread, s.registry) {
 					out.Skipped = append(out.Skipped, Skipped{rule.ID, s.id, "the registry " + s.registry +
 						" was read from its start (renumbered, or a source the cursor did not know); nothing of it runs in this pass"})
 					continue

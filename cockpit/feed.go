@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"path/filepath"
 	"slices"
+	"sort"
 	"strings"
 
 	"kton.dev/plankton/core"
@@ -189,9 +190,12 @@ type fedRecord struct {
 	env core.Envelope
 }
 
-// feed is a registry's records after seq, in the kernel's order, read without writing to it.
-func feed(kind, dir string, since int) ([]fedRecord, error) {
-	var out []fedRecord
+// feed is a registry's records after seq, in the order of their positions, read without writing to it. The
+// kernel hands them in the order it holds them (a scope's claims together, then the unscoped ones), which is
+// not the order of their positions; a page that stops inside a registry keeps the last position it read as
+// the cursor, so out of order a page would leave lower positions behind it, never to come.
+func feed(kind, dir string, since int) (out []fedRecord, err error) {
+	defer func() { sort.SliceStable(out, func(i, j int) bool { return out[i].seq < out[j].seq }) }()
 	if kind == "foton" {
 		reg, err := binaries.OpenPlanktonSource(dir)
 		if err != nil {

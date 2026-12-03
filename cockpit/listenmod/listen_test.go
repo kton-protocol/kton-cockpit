@@ -83,17 +83,23 @@ const (
 // installWords installs and allows a package that brings listen-rule and, with ran, listen-ran.
 func installWords(t *testing.T, c *cockpit.Cockpit, ran bool) {
 	t.Helper()
+	installRuleTemplate(t, c, `{"name": "listen-rule", "target": "either", "predicate": "`+rulePred+`", "fields": {
+  "on": {"type": "string", "required": true}, "on-field": {"type": "string"}, "on-signer": {"type": "string"},
+  "workflow": {"type": "string", "required": true}, "hole": {"type": "string", "required": true},
+  "value": {"type": "string", "required": true}, "state": {"type": "enum", "values": ["on", "off"]},
+  "replaces": {"type": "ref"}}}`, ran)
+}
+
+// installRuleTemplate installs and allows a package with this listen-rule and, with ran, listen-ran.
+func installRuleTemplate(t *testing.T, c *cockpit.Cockpit, rule string, ran bool) {
+	t.Helper()
 	src := t.TempDir()
 	write := func(name, body string) {
 		if err := os.WriteFile(filepath.Join(src, name), []byte(body), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
-	write("listen-rule.json", `{"name": "listen-rule", "target": "either", "predicate": "`+rulePred+`", "fields": {
-  "on": {"type": "string", "required": true}, "on-field": {"type": "string"}, "on-signer": {"type": "string"},
-  "workflow": {"type": "string", "required": true}, "hole": {"type": "string", "required": true},
-  "value": {"type": "string", "required": true}, "state": {"type": "enum", "values": ["on", "off"]},
-  "replaces": {"type": "ref"}}}`)
+	write("listen-rule.json", rule)
 	if ran {
 		write("listen-ran.json", `{"name": "listen-ran", "target": "foton", "predicate": "`+ranPred+`", "fields": {
   "rule": {"type": "ref", "required": true}, "claim": {"type": "ref", "required": true},
@@ -631,4 +637,132 @@ func (l *Listener) mustPass(t *testing.T, cursor string) *PassResult {
 		t.Fatal(err)
 	}
 	return res
+}
+
+// A listener that started at the beginning runs a joined source's past, once: the feed names the source
+// reread, but from the beginning every claim runs once whatever its registry, and a restart finds the run in
+// the journal (kton-review F1 on #352; a listener started at a cursor skips it, as the test above shows).
+func TestListen_FromTheBeginningAJoinedSourcesPastRunsOnce(t *testing.T) {
+	f := newFixture(t)
+	f.rule(t, map[string]string{"on": "describes", "workflow": "greet", "hole": "name", "value": "id"})
+	l := New(f.c, "")
+	cur := l.mustPass(t, "").Cursor
+	joinTheirs(t, f, "old, from theirs")
+	res := l.mustPass(t, cur)
+	if len(res.Ran) != 1 || len(res.Skipped) != 0 {
+		t.Fatalf("from the beginning: want the joined source's old claim run: %+v", res)
+	}
+	var again *PassResult
+	if err := Listen(context.Background(), f.c, ListenRequest{Once: true}, func(r *PassResult, err error) { again = r }); err != nil {
+		t.Fatal(err)
+	}
+	if len(again.Ran) != 0 || again.RanBefore != 1 {
+		t.Errorf("started again: want it counted as ran before: %+v", again)
+	}
+}
+
+// joinTheirs makes a second repository whose key this one trusts, says one describes there, and adds it
+// to this repository's federation as "theirs".
+func joinTheirs(t *testing.T, f *fixture, value string) {
+	t.Helper()
+	theirs := testrepo.New(t)
+	raw := theirs.Config(t).Raw
+	raw.Claims.AllowedTemplates = append(raw.Claims.AllowedTemplates, "describes")
+	theirs.WriteConfig(t, raw)
+	theirs.Use(t)
+	if _, err := cockpit.New(cockpit.Start{}).Say(context.Background(), cockpit.SayRequest{Subject: f.step,
+		Template: "describes", Fields: map[string]string{"value": value}}); err != nil {
+		t.Fatal(err)
+	}
+	f.r.Use(t)
+	pubs, _ := filepath.Glob(filepath.Join(theirs.Root, ".kton", "keys", "self", "*.pub"))
+	for _, p := range pubs {
+		b, err := os.ReadFile(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(f.r.Root, ".kton", "keys", "self", "theirs-"+filepath.Base(p)), b, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ours := f.r.Config(t).Raw
+	b, _ := json.Marshal(map[string]string{"name": "theirs", "kind": "dir", "path": theirs.Root})
+	var spec source.Spec
+	if err := json.Unmarshal(b, &spec); err != nil {
+		t.Fatal(err)
+	}
+	ours.Federation.Sources = []source.Spec{spec}
+	f.r.WriteConfig(t, ours)
+}
+
+// A listen-rule a package brings without one of the fields a rule needs gives no rules, and says which.
+func TestListen_ARuleTemplateWithoutTheFieldsGivesNoRules(t *testing.T) {
+	r := testrepo.New(t)
+	c := cockpit.New(cockpit.Start{Dir: r.Root})
+	seed := r.SeedScope(t, "rules")
+	raw := r.Config(t).Raw
+	raw.Claims.Scopes = map[string]string{"rules": seed}
+	raw.Listen.Rules = []string{"rules"}
+	r.WriteConfig(t, raw)
+	r.Use(t)
+	installRuleTemplate(t, c, `{"name": "listen-rule", "target": "either", "predicate": "`+rulePred+`", "fields": {
+  "on": {"type": "string", "required": true}, "workflow": {"type": "string", "required": true},
+  "value": {"type": "string", "required": true}}}`, true)
+	if _, err := c.Say(context.Background(), cockpit.SayRequest{Subject: "urn:example:workflow:greet", Template: RuleTemplate,
+		Scope: "rules", Fields: map[string]string{"on": "describes", "workflow": "greet", "value": "id"}}); err != nil {
+		t.Fatal(err)
+	}
+	rules, err := Rules(context.Background(), c)
+	if err != nil || len(rules.Rules) != 0 || !strings.Contains(rules.Note, "no field hole") {
+		t.Fatalf("want no rules and a note naming the missing field: %+v %v", rules, err)
+	}
+}
+
+// Reading again from the start for a new rule runs only that rule: an older rule's skips are not listed
+// again (kton-review N1 on #352). A rule said while a scan from the start is under way, after some of the
+// claims it matches, still reaches them: only the rules in force when the scan began count as having seen
+// every claim (N4).
+func TestListen_ACatchUpRunsOnlyTheNewRule(t *testing.T) {
+	f := newFixture(t)
+	skipping := f.rule(t, map[string]string{"on": "describes", "workflow": "greet", "hole": "name", "value": "field:nosuch"})
+	f.describe(t, "a")
+	l := New(f.c, "")
+	first := l.mustPass(t, "")
+	if len(first.Skipped) != 1 {
+		t.Fatalf("want the field:nosuch skip: %+v", first)
+	}
+	f.rule(t, map[string]string{"on": "describes", "workflow": "other", "hole": "name", "value": "id"})
+	res := l.mustPass(t, first.Cursor)
+	if len(res.Ran) != 1 {
+		t.Fatalf("want the new rule run on the old claim: %+v", res)
+	}
+	for _, sk := range res.Skipped {
+		if sk.Rule == skipping {
+			t.Errorf("the older rule's skip is listed again: %+v", res.Skipped)
+		}
+	}
+
+	// A rule said during a scan from the start, after the first run of it.
+	g := newFixture(t)
+	g.rule(t, map[string]string{"on": "describes", "workflow": "greet", "hole": "name", "value": "id"})
+	a := g.describe(t, "a")
+	g.describe(t, "b")
+	feedLimit = 1
+	t.Cleanup(func() { feedLimit = 0; beforeQueue = func(json.RawMessage) {} })
+	var late string
+	beforeQueue = func(json.RawMessage) {
+		if late == "" {
+			late = g.rule(t, map[string]string{"on": "describes", "workflow": "late", "hole": "name", "value": "id"})
+		}
+	}
+	res = New(g.c, "").mustPass(t, "")
+	ranOnA := false
+	for _, r := range res.Ran {
+		if r.Rule == late && r.Claim == a {
+			ranOnA = true
+		}
+	}
+	if !ranOnA {
+		t.Errorf("a rule said during the scan: want it run on the claim before it as well: ran %+v skipped %+v before %d late %s", res.Ran, res.Skipped, res.RanBefore, late)
+	}
 }
