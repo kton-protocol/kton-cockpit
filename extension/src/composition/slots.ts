@@ -8,7 +8,6 @@
 // default place (C1.5).
 import { planRounds } from "../../media/kton-web/core/ktonpkg-mirror/plan.js";
 import type { Loaded, MirrorPackage, SlotEntry } from "../packages/model.js";
-import { restoreHostActs } from "../host-actions.js";
 import type { Plan, Term } from "./host.js";
 import { ROW_ONLY, termsOf } from "./host.js";
 import type { BoundTerm } from "../transport/port.js";
@@ -74,11 +73,10 @@ export function compositionOf(e: SlotEntry, loaded: Loaded): { ref: { package: s
 /** Plan a composition of the given packages for a subject, with the root's params (terms). */
 export async function planComposition(ref: { package: string; composition: string }, packages: Readonly<Record<string, MirrorPackage>>, subject: Subject, params: Readonly<Record<string, Term>>, identityName: string, query: (pkg: string, name: string, terms: Record<string, BoundTerm>) => Promise<unknown>): Promise<Plan> {
   const mirrorSubject = { iri: subject.iri, id: subject.id, ...(subject.claim ? { claim: subject.claim } : {}), kind: subject.kind, ...(subject.scope ? { scope: subject.scope } : {}) };
-  const plan = (await planRounds(ref, mirrorSubject, {}, packages, { identity: { name: identityName }, params }, async (n: { query: { package: string; name: string }; params: Record<string, Term> }) => {
+  return (await planRounds(ref, mirrorSubject, {}, packages, { identity: { name: identityName }, params }, async (n: { query: { package: string; name: string }; params: Record<string, Term> }) => {
     const r = (await query(n.query.package, n.query.name, termsOf(n.params))) as { results?: { bindings?: unknown[] } };
     return r.results?.bindings ?? [];
   })) as unknown as Plan;
-  return restoreHostActs(plan, (p) => packages[p]?.hostActs);
 }
 
 /** Plan an entry for a subject: compose rounds answered with named queries through the transport. */
@@ -89,11 +87,10 @@ export async function planEntry(e: SlotEntry, subject: Subject, loaded: Loaded, 
   // a subject without a claim (a view's own place) plans its acts about ROW_ONLY: the JS mirror needs a claim for a
   // sign/record act, ktonpkg does not; the host signs such an act only about a row the block was shown (option target)
   const mirrorSubject = { iri: subject.iri, id: subject.id, claim: subject.claim ?? ROW_ONLY };
-  const plan = (await planRounds(ref, mirrorSubject, {}, packages, { identity: { name: identityName } }, async (n: { query: { package: string; name: string }; params: Record<string, Term> }) => {
+  return (await planRounds(ref, mirrorSubject, {}, packages, { identity: { name: identityName } }, async (n: { query: { package: string; name: string }; params: Record<string, Term> }) => {
     const r = (await query(n.query.package, n.query.name, termsOf(n.params))) as { results?: { bindings?: unknown[] } };
     return r.results?.bindings ?? [];
   })) as unknown as Plan;
-  return restoreHostActs(plan, (p) => packages[p]?.hostActs);
 }
 
 /** A home-tile or status-item: its query's one number, or why there is none (an error tile, C2.1). */

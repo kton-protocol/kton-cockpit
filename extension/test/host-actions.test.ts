@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import {
-  commandFor, displayLine, fillArgv, HOST_CAPABILITY, hostRay, parseHostAct, parseHostConfig, parseHostRay, restoreHostActs, runCommand, shellQuote, terminalName, whenAllows, withHostActs,
+  commandFor, displayLine, fillArgv, HOST_CAPABILITY, parseHostConfig, runCommand, shellQuote, terminalName, whenAllows, type HostActDecl,
   type HostBackend, type HostCommand, type HostConfig, type HostRunResult,
 } from "../src/host-actions.js";
 import { loadBuiltin } from "../src/composition/qm-area.js";
@@ -46,7 +46,7 @@ test("host.json: missing or broken means no host actions, with one log line; a b
 
 test("an id the file does not map is not offered: commandFor says why", () => {
   const cfg = parseHostConfig(JSON.stringify({ actions: { "p/stop": { argv: ["tool", "${name}"] } } })).config;
-  const act = parseHostAct({ id: "attach", label: "Attach", kind: "terminal", holes: { name: "row.name" } }, "f");
+  const act = ({ id: "attach", label: "Attach", kind: "terminal", holes: { name: "row.name" } } as unknown as HostActDecl);
   const r = commandFor(cfg, "p", act, { name: "x" });
   assert.ok("why" in r && /p\/attach is not mapped/.test(r.why));
 });
@@ -69,7 +69,7 @@ test("a hole the act does not fill is an error, never a half-filled line", () =>
 });
 
 test("holes: row.<column> from the clicked row (absent column is empty), anything else a literal", () => {
-  const act = parseHostAct({ id: "a", label: "A", kind: "plain", holes: { name: "row.name", mode: "view", gone: "row.missing" } }, "f");
+  const act = ({ id: "a", label: "A", kind: "plain", holes: { name: "row.name", mode: "view", gone: "row.missing" } } as unknown as HostActDecl);
   const cfg = parseHostConfig(JSON.stringify({ actions: { "p/a": { argv: ["t", "${name}", "${mode}", "${gone}"], env: { E: "1" } } } })).config;
   const r = commandFor(cfg, "p", act, { name: "s 1" });
   assert.ok("command" in r);
@@ -88,35 +88,24 @@ test("display quoting: plain words as they are, anything else in single quotes",
 // ---- when
 
 test("when: the act is for rows whose column has one of the values", () => {
-  const a = parseHostAct({ id: "a", label: "A", kind: "plain", when: { column: "state", in: ["idle", "busy"] } }, "f");
+  const a = ({ id: "a", label: "A", kind: "plain", when: { column: "state", in: ["idle", "busy"] } } as unknown as HostActDecl);
   assert.equal(whenAllows(a, { state: "idle" }), true);
   assert.equal(whenAllows(a, { state: "gone" }), false);
   assert.equal(whenAllows(a, {}), false);
-  assert.equal(whenAllows(parseHostAct({ id: "b", label: "B", kind: "plain" }, "f"), {}), true);
+  assert.equal(whenAllows(({ id: "b", label: "B", kind: "plain" } as unknown as HostActDecl), {}), true);
 });
 
 // ---- the declaration
 
-test("a package act with an unknown kind is refused, naming the file and the act", () => {
-  assert.throws(() => parseHostAct({ id: "x", label: "X", kind: "background" }, "ui/compositions/c.json"), /ui\/compositions\/c\.json: host act "x": kind "background" is not plain or terminal/);
-  assert.throws(() => parseHostAct({ id: "x", label: "X", kind: "plain", holes: { a: 1 } }, "f"), /hole a/);
-  assert.throws(() => parseHostAct({ id: "x", label: "X", kind: "plain", confirm: "yes" }, "f"), /confirm/);
-  assert.throws(() => parseHostAct({ id: "x", label: "X", kind: "plain", when: { column: "c" } }, "f"), /when/);
-});
-
-test("host acts go through the plan library as marker acts and come back as the declared act", () => {
-  const decl = { composition: "c", parts: [{ id: "p", blocks: [{ id: "b", acts: [{ intent: "sign", label: "S", control: "k" }, { intent: "host", id: "stop", label: "Stop", kind: "plain", confirm: true, holes: { name: "row.name" } }] }] }] };
-  const w = withHostActs(decl, "pk", "f");
-  const acts = ((w.decl["parts"] as Any)[0].blocks[0].acts) as Any[];
-  assert.deepEqual(acts[0], { intent: "sign", label: "S", control: "k" });
-  assert.deepEqual(acts[1], { intent: "run", label: "Stop", ray: hostRay("pk", "stop") });
-  assert.deepEqual(parseHostRay(acts[1].ray), { pkg: "pk", id: "stop" });
-  const plan = { uses: [{ acts: [acts[0], acts[1]] }] };
-  const back = restoreHostActs(plan, (p) => (p === "pk" ? w.acts : undefined));
-  assert.deepEqual(back.uses[0]?.acts?.[1], { id: "stop", label: "Stop", kind: "plain", holes: { name: "row.name" }, confirm: true, intent: "host", package: "pk", fields: {} });
-  assert.deepEqual(back.uses[0]?.acts?.[0], acts[0]);
-  assert.throws(() => withHostActs({ parts: [{ blocks: [{ acts: [{ intent: "host", id: "a", label: "A", kind: "plain" }, { intent: "host", id: "a", label: "A2", kind: "plain" }] }] }] }, "pk", "f"), /declared twice and differs/);
-  assert.doesNotThrow(() => withHostActs({ parts: [{ blocks: [{ acts: [{ intent: "host", id: "a", label: "A", kind: "plain" }] }, { acts: [{ intent: "host", id: "a", label: "A", kind: "plain" }] }] }] }, "pk", "f"), "the identical act on two uses");
+test("a package act with an unknown kind is refused when the plan loads, naming the act", async () => {
+  const h = fake(CFG);
+  const w = view(h, (path, b) => (path === "ui/compositions/sessions.json" ? Buffer.from(b.toString().replace('"kind": "plain"', '"kind": "background"')) : b));
+  await w.area.refresh();
+  const e = (w.area.loaded as Loaded).entries.find((x) => x.package === "qa.hostacts");
+  assert.ok(e);
+  const host = await w.area.openSlot(`qa.hostacts/${e.file}`, viewSubject(e));
+  assert.equal(host, undefined);
+  assert.ok(w.errors.some((x) => /host act stop: kind "background" is not one of plain, terminal/.test(x)), w.errors.join("; "));
 });
 
 test("ui list: a package's hostSources are read and kept, and an odd shape never refuses the listing", () => {
@@ -254,8 +243,8 @@ function fake(config: HostConfig) {
 
 const CFG = parseHostConfig(JSON.stringify({ actions: { "qa.hostacts/stop": { argv: ["tool", "stop", "${name}"], env: { E: "1" } }, "qa.hostacts/attach": { argv: ["tool", "attach", "${name}", "${mode}"] } } })).config;
 
-function view(h: ReturnType<typeof fake>) {
-  const fx = [listed(join(PKGS, "views", "qa.hostacts"), "qa.hostacts")];
+function view(h: ReturnType<typeof fake>, edit?: (path: string, b: Buffer) => Buffer) {
+  const fx = [listed(join(PKGS, "views", "qa.hostacts"), "qa.hostacts", "1", edit)];
   const posts: Array<Record<string, unknown>> = [];
   const logs: string[] = [];
   const errors: string[] = [];
