@@ -1,6 +1,31 @@
 # Changelog
 
-## Unreleased
+## v0.5.19 — 2026-12-03
+
+A performance release (MH, 03.12., the third exception to the release freeze), measured by MH's company test T4
+(23 people, 128 sessions, PC + ai1, `experiments/lanes-scale --profile profiles/T4-company-23.json`) on main
+64c71c4 against main 5348b06: the cold first round 259 → 100 s (PC) and 116 → 45 s (ai1), its slowest ask 110 → 50 s
+and 62 → 37 s, and its index errors on ai1 3 → 0; steady rounds unchanged (11–26 s), no ask errors. The lanes scale
+test on main 71f2561: waiting on registry locks p95 ≤ 0.3 s in every round (was up to 17 s on ai1, 65 s on the PC),
+ai1's cold round 1 15.3 → 2.4 s, its join round 16.4 → 7.7 s. Readers no longer queue behind one another on the
+registries and a new key no longer reads a registry from 0 (#355, #357); the index daemon's memory is flushed back
+when its write-ahead log passes 512 MiB (#346, #351: 1.97 GB → 391 MiB after a join on ai1), and an ask no longer
+fails while that flush restarts the daemon (#356). Added: a listener that runs an installed workflow or a module's
+action on a matching claim (ADR-026 with amendment A1, accepted by MH; #349, #350, #352, #353), `COCKPIT_TRACE` for
+`ask` (#348). Fixed: a scope graph replaced into from other scopes (#354) and `ask feed` paging (#352). The
+recorder's own module gains a session module (cockpit-runtime #358), linked only in `recorder/cmd/cockpit`. Not
+solved: the join round's "patch the view" tail and the PC's cold-round p95 (49 s in T4). kton v0.5.3. Reviewed by
+kton-review.
+
+### Migrating from v0.5.18
+
+- **Every registry is read into the index from 0 once** on the first query after the upgrade: a registry's mark now
+  carries `urn:kton:digested`, and one without it has its attestation digests written again (#357). The store
+  schema (3) and the view version (13) are unchanged, so a daemon v0.5.18 started is used as it is; no
+  `cockpit index stop` is needed. On ai1 the first round after the install costs that read once.
+- **The listener is off until configured.** It needs `listen.rules` (scopes), `listen` in `claims.allowedModules`,
+  and an installed, allowed package that brings the templates `listen-rule` and `listen-ran`; a rule naming an
+  action needs that action's module in `claims.allowedModules` too.
 
 ### Added
 
@@ -42,6 +67,13 @@
 
 ### Fixed
 
+- **A co-signature of a claim that replaces into another scope reaches the replaced claim's `nk:replacedBy`**
+  (kton-review on #351: `COCKPIT_PROP_SEED=211594` failed `TestOxigraph_APatchedViewIsAFullBuild` on main). When
+  the replaced claim's signer co-signed a replacer from another scope, the replaced claim gained `nk:replacedBy`
+  in its scope's graph, the reader's own (ADR-025 Q8), while that graph's identity (heads and attestations of its
+  own scope) stayed: the patch refused the view, and the full build it fell back to kept the graph listed under
+  that identity, without the `nk:replacedBy`. The identity of a scope graph replaced into from other scopes now
+  names their heads and attestation digests too, so such a co-signature moves it (SPEC §12.4).
 - **An ask no longer fails when a WAL flush restarts the index daemon under it** (finding 27 of the lanes
   measurement: 1–3 first asks per run failed in the join round with `unexpected EOF`). A query whose answer was cut
   off while it was read, because the restart killed the daemon between its first and last rows, now counts as a
@@ -121,14 +153,6 @@ v0.5.3. Reviewed by kton-review.
   `indexmod.IndexDaemon.Guarded`, `oxigraph.TokenFile` and `oxigraph.UnguardedNote` are removed.
 
 ### Fixed
-
-- **A co-signature of a claim that replaces into another scope reaches the replaced claim's `nk:replacedBy`**
-  (kton-review on #351: `COCKPIT_PROP_SEED=211594` failed `TestOxigraph_APatchedViewIsAFullBuild` on main). When
-  the replaced claim's signer co-signed a replacer from another scope, the replaced claim gained `nk:replacedBy`
-  in its scope's graph, the reader's own (ADR-025 Q8), while that graph's identity (heads and attestations of its
-  own scope) stayed: the patch refused the view, and the full build it fell back to kept the graph listed under
-  that identity, without the `nk:replacedBy`. The identity of a scope graph replaced into from other scopes now
-  names their heads and attestation digests too, so such a co-signature moves it (SPEC §12.4).
 
 - **The feed and a say's union check read the sources only while no pull rewrites them** (kton-review, follow-up
   on #328): `ask feed` and `UnionResolves` open the sources' clones in place, like a union read, and now hold
