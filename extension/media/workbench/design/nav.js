@@ -22,3 +22,13 @@ export function shownSection(parts, { line = 0, viewH = Infinity, atBottom = fal
   for (const p of ps) if (p.top <= line && (!best || p.top > best.top)) best = p;
   return (best ?? ps[0]).id;
 }
+
+/**
+ * The count a nav link shows for a part: the cards' count when it has cards, else its tables' row counts summed
+ * (`counts`: the data-count of each table, in the part), else nothing. Returns a string or undefined.
+ */
+export function navCount(cardsCount, counts = []) {
+  if (cardsCount !== undefined && cardsCount !== null && cardsCount !== "") return String(cardsCount);
+  const n = counts.map(Number).filter((x) => Number.isFinite(x));
+  return n.length ? String(n.reduce((a, b) => a + b, 0)) : undefined;
+}
