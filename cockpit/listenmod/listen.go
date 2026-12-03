@@ -293,9 +293,10 @@ func sameTemplate(w words, on, tmpl string) bool {
 	if on == tmpl {
 		return true
 	}
+	// Every predicate the template goes by: with aliases there may be several (kton-review nit on #368).
 	for pred, name := range w.byPred {
-		if name == tmpl {
-			return on == pred || w.resolve(on) == pred
+		if name == tmpl && (on == pred || w.resolve(on) == pred) {
+			return true
 		}
 	}
 	return false

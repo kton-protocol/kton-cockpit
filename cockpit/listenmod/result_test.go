@@ -40,6 +40,7 @@ const testResult = `{"name": "test-result", "target": "either", "predicate": "` 
 func resultFixture(t *testing.T, ran string, decl string) (*fixture, *string) {
 	t.Helper()
 	f := newFixture(t, ran)
+	f.changeResult = new(bool)
 	raw := f.r.Config(t).Raw
 	raw.Claims.AllowedModules = []string{"fakeact"}
 	f.r.WriteConfig(t, raw)
@@ -58,8 +59,12 @@ func resultFixture(t *testing.T, ran string, decl string) (*fixture, *string) {
 		step := workflowmod.WorkflowRunStep{ID: "greet", FotonID: f.step, Outputs: map[string]string{}}
 		if *body != "" {
 			p := path.Join(in.Dir, "greet", "result.json")
-			f.r.Write(t, p, *body)
 			step.Outputs[p] = core.HashBytes([]byte(*body))
+			if *f.changeResult { // the step recorded body, and the folder holds other bytes by now
+				f.r.Write(t, p, `{"outcome": "failed"}`)
+			} else {
+				f.r.Write(t, p, *body)
+			}
 		}
 		return &workflowmod.WorkflowRunResult{RunID: in.RunID, Name: in.Name, Dir: in.Dir, Bindings: in.Bindings,
 			Steps: []workflowmod.WorkflowRunStep{step}}, nil
@@ -186,15 +191,21 @@ func TestListen_AFailedRunSaysNoResult(t *testing.T) {
 // listen-ran says why (result-note), with no retry (ADR-026 A2).
 func TestListen_AMissingResultIsSaidInListenRan(t *testing.T) {
 	f, body := resultFixture(t, ranWithResult, greetResult)
+	changed := f.changeResult
 	f.rule(t, map[string]string{"on": "describes", "workflow": "greet", "hole": "name", "value": "id"})
 	for _, tc := range []struct{ name, body, why string }{
 		{"no output", "", "recorded no output result.json"},
 		{"not an object", `["passed"]`, "not one JSON object"},
 		{"refused by say", `{"answers": "sha256:00", "outcome": "maybe"}`, "say test-result"},
+		{"changed since recorded", "changed", "no longer the output its step recorded"},
 	} {
 		start := f.now(t)
 		f.describe(t, tc.name)
 		*body = tc.body
+		*changed = tc.name == "changed since recorded"
+		if *changed {
+			*body = `{"answers": "sha256:00", "outcome": "passed"}`
+		}
 		res := f.pass(t, start)
 		if len(res.Ran) != 1 || res.Ran[0].State != "succeeded" || res.Ran[0].Result != "" || !strings.Contains(res.Ran[0].ResultError, tc.why) {
 			t.Fatalf("%s: want a succeeded run without a result, saying why (%s): %+v", tc.name, tc.why, res)
