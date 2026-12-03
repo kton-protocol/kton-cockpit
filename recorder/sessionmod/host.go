@@ -461,7 +461,8 @@ func (h *Host) Handover(name string, waitPID int) error {
 
 // Wake brings text to the session: typed when it runs idle in tmux with nobody watching, otherwise kept for
 // its next turn. A session that doesn't run is started first. The answer is "arrived" (the text is in the
-// transcript) or "queued: <why>"; a wake is never assumed delivered.
+// transcript), "typed, turn started" (typed while a turn began: it starts or follows that turn, unconfirmed),
+// or "queued: <why>".
 func (h *Host) Wake(name, text string) (string, error) { return h.wake(name, text, nil) }
 
 // wake is Wake for kept wakes with these ids: kept again, they keep their ids.
@@ -521,8 +522,11 @@ func (h *Host) wake(name, text string, joins []string) (string, error) {
 		if try > 0 {
 			// Escape clears a dialog that swallowed the first try (P3), but in a turn it interrupts it: a turn
 			// that started meanwhile (ours or another's) has the text queued or already taken
+			// Either way the typed text goes in: it started that turn, or Claude Code holds it as queued
+			// input and sends it when the turn ends. Kept as busy it would be typed a second time (kton-review
+			// P1 on #376), so it counts as delivered without proof of arrival.
 			if scr := h.screen(name); h.Adapter.Working(scr) || !h.Adapter.InputEmpty(scr) {
-				return keep(whyBusy)
+				return typedUnconfirmed, nil
 			}
 			h.keys(name, "Escape")
 			h.wait(0.5)
@@ -536,6 +540,9 @@ func (h *Host) wake(name, text string, joins []string) (string, error) {
 	}
 	return keep("typed but did not arrive")
 }
+
+// typedUnconfirmed: the wake was typed and a turn is running, but its text was not seen in the transcript.
+const typedUnconfirmed = "typed, turn started"
 
 // arrived waits up to 25 s for the start of text to appear in the transcript after offset.
 func (h *Host) arrived(path, text string, offset int64) bool {
@@ -579,8 +586,11 @@ func (h *Host) Flush(name string) (string, error) {
 			h.keepPending(name, x)
 		}
 	}
-	if r == "arrived" {
+	switch r {
+	case "arrived":
 		h.delivered(name, wakeIDs(p), "typed")
+	case typedUnconfirmed:
+		h.delivered(name, wakeIDs(p), "typed, unconfirmed")
 	}
 	return r, err
 }
