@@ -2,7 +2,8 @@
 // It wires the core (transport, identity, sign, intents, poll) to a UiHost. No VS Code here.
 
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import type { Outcome, TemplateInfo, Transport } from "../transport/port.js";
+import type { EventsSource, Outcome, TemplateInfo, Transport } from "../transport/port.js";
+import { Dedupe, Learned, kindOf as eventKind, type IndexMoved } from "../events.js";
 import { TransportError, TransportNotSent } from "../transport/port.js";
 import type { WindowIdentity, ShownSigner } from "../identity.js";
 import { hasKey, showSigner, signerKeyId, statusText, statusTooltip, unverifiedWhy } from "../identity.js";
@@ -57,6 +58,11 @@ export interface WorkbenchConfig {
    */
   readonly personTiers: readonly string[];
   readonly pollSeconds: number;
+  /**
+   * Where the cockpit's change events come from (the stdio transport, SPEC §12.5), when the window asks for them. With
+   * them the poll is held and runs when an event comes; without them, or when the cockpit has none, it polls as before.
+   */
+  readonly events?: EventsSource;
   /** kton.poll.idleAfterMinutes / pauseAfterMinutes: the window unfocused this long slows its polls to every 5 min, then stops them */
   readonly idle?: IdlePolicy;
   readonly surfaces: readonly Surface[];
@@ -244,10 +250,58 @@ export class Workbench {
     else this.host.setStatus("mode", "", "");
     this.showSurface();
     this.scheduler.add("inbox", this.cfg.pollSeconds * 1000, () => this.refresh());
+    if (this.cfg.events) void this.listen(this.cfg.events);
   }
 
   stop(): void {
+    this.stopped = true;
     this.scheduler.stop();
+  }
+
+  private stopped = false;
+  /** the cockpit's change events arrive on this connection now: the poll is held (SPEC §12.5) */
+  private live = false;
+  private readonly learned = new Learned();
+  private readonly seenEvents = new Dedupe();
+  /** the poll an event with no graphs started: it compares the answers and re-asks the views, as a timed poll does */
+  private legacyRun = false;
+
+  /**
+   * Hear the change events. A cockpit with none (the command line, a serve without events, a failed start) leaves the
+   * poll as it was. With them the poll is held while the connection delivers, and runs again at once when it ends.
+   */
+  private async listen(src: EventsSource): Promise<void> {
+    try {
+      await src.events({ moved: (ev) => this.moved(ev), state: (live) => this.setLive(live) });
+    } catch {
+      // the connection did not start: the poll goes on, and the window's own requests report why
+    }
+  }
+
+  private setLive(live: boolean): void {
+    if (this.stopped || this.live === live) return;
+    this.live = live;
+    this.scheduler.hold("inbox", live);
+    if (this.goodAt !== undefined || this.lastError !== undefined) this.render();
+  }
+
+  /**
+   * An index change (events/indexMoved). Only the open views that read a graph it names ask again (src/events.ts); the
+   * inbox is read again (its own queries read everything). An event that names no graph is the old meaning: something
+   * changed, and the poll compares the answers and re-asks the views. One key is heard once.
+   */
+  private moved(ev: IndexMoved): void {
+    if (this.stopped || !this.seenEvents.fresh(ev.key)) return;
+    this.learned.learn(ev);
+    const legacy = eventKind(ev) === "legacy";
+    if (!legacy) {
+      const n = this.packages.claimsMoved(ev, this.learned);
+      this.host.log(`the index moved (${ev.all ? "everything" : `${(ev.graphs?.length ?? 0) + (ev.removed?.length ?? 0)} graphs`}): ${n} open view${n === 1 ? "" : "s"} ask again`);
+    }
+    this.legacyRun = legacy;
+    void this.scheduler.runNow("inbox").finally(() => {
+      this.legacyRun = false;
+    });
   }
 
   /**
@@ -488,7 +542,8 @@ export class Workbench {
     const now = createHash("sha256").update(JSON.stringify([this.proposals, this.decides, this.messages, this.answers, this.lanes])).digest("hex");
     const before = this.seen;
     this.seen = now;
-    if (before === undefined || before === now || this.ownWrite) return;
+    // with events the views ask by what an event names; the answers' digest is the poll's way, and only an event that names no graph uses it
+    if (before === undefined || before === now || this.ownWrite || (this.live && !this.legacyRun)) return;
     const n = this.packages.claimsChanged();
     if (n) this.host.log(`the index has new claims: ${n} open view${n === 1 ? "" : "s"} ask again`);
   }
@@ -555,8 +610,8 @@ export class Workbench {
     else if (!this.stale) {
       this.host.setStatus(
         "poll",
-        `polling: inbox every ${this.cfg.pollSeconds}s · ${open.length} open${this.cfg.cockpitLabel ? ` · ${this.cfg.cockpitLabel}` : ""}`,
-        "Polled by code, never by an LLM. One scheduler.",
+        `${this.live ? "events" : `poll ${this.cfg.pollSeconds} s`} · ${open.length} open${this.cfg.cockpitLabel ? ` · ${this.cfg.cockpitLabel}` : ""}`,
+        this.live ? "The cockpit tells the window when the index moved: a view asks again only when a graph it reads changed. Code, never an LLM." : "Polled by code, never by an LLM. One scheduler.",
       );
     }
     // proposals are not inbox messages: the decisions waiting have their own item, which shows them on Home

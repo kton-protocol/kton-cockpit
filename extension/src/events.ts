@@ -225,8 +225,8 @@ export function kindOf(ev: IndexMoved): Kind {
 
 /**
  * Whether a view with this read set asks again for the event. `learned` has seen the event already (learn it first).
- *  - `all`: yes. An event with no graphs: yes for a view declaring one of the scopes it names (by label), no for one
- *    that does not; the caller keeps the poll for it ("legacy"), which compares the answers.
+ *  - `all`: yes. An event with no graphs and naming scopes ("legacy", the old meaning): no view can tell from it; the
+ *    caller keeps the poll for it, which compares the answers.
  *  - graphs: the view reads a graph named in `graphs` or `removed`: a graph its queries name, a declared scope's graph,
  *    or, when it declares scopes, its rest, record and label graphs. A declared scope whose graph is not known yet
  *    meets any claim graph the window knows no other scope for.
@@ -235,7 +235,7 @@ export function reads(set: ReadSet, ev: IndexMoved, learned: Learned): boolean {
   const kind = kindOf(ev);
   if (kind === "all") return true;
   if (set.everything) return true;
-  if (kind === "legacy") return ev.scopes.some((s) => s.label !== undefined && set.scopes.has(s.label));
+  if (kind === "legacy") return false;
   const changed = [...(ev.graphs ?? []), ...(ev.removed ?? [])];
   if (changed.length === 0) return false;
   const base = `urn:kton:view:${ev.slot}`;

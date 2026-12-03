@@ -196,7 +196,7 @@ test("S1.1: status bar shows both keys, \"test\" (unverified: test keys, no iden
   assert.equal(s, "person key qa-decider · agent key qa-decider-agent · test");
   assert.ok(!/qa-requestor/.test(s), "no name comes from a claim's signer");
   assert.equal(h.status.get("mode"), "TEST MODE");
-  assert.match(h.status.get("poll") ?? "", /^polling: inbox every 30s · 1 open$/);
+  assert.match(h.status.get("poll") ?? "", /^poll 30 s · 1 open$/);
   // proposals are not inbox messages: their own item, singular/plural, a click shows Home's Decisions waiting
   assert.equal(h.status.get("decisions"), "2 decisions waiting");
   assert.equal(h.statusCommand.get("decisions"), "ktonWorkbench.home.focus");
@@ -1503,7 +1503,7 @@ test("idle backoff in the status bar: 'kton: paused while away (since hh:mm)', a
   const hhmm = `${String(t.getHours()).padStart(2, "0")}:${String(t.getMinutes()).padStart(2, "0")}`;
   assert.equal(h.status.get("poll"), `kton: paused while away (since ${hhmm})`);
   wb.setFocused(true);
-  assert.match(h.status.get("poll") ?? "", /^polling: inbox every 30s/);
+  assert.match(h.status.get("poll") ?? "", /^poll 30 s/);
   wb.stop();
 });
 
@@ -1745,4 +1745,126 @@ test("startup: a signature waits for the start's background doctor read; a windo
   assert.equal(o.result, "failed");
   assert.equal(says, 0, "nothing said by the superseded window");
   assert.match(h.errors.at(-1) ?? "", /^Not signed: the window read its keys again/);
+});
+
+// --- change events (SPEC §12.5): the window asks by what an event names; the poll is the fallback ---
+
+/** A clock that records the timers the scheduler sets, so a test sees whether the poll's timer runs. */
+function recordingClock() {
+  const timers = new Map<number, { fn: () => void; ms: number }>();
+  let next = 1;
+  const clock: Clock = { now: () => 0, setTimeout: (fn, ms) => (timers.set(next, { fn, ms }), next++), clearTimeout: (h) => void timers.delete(h as number) };
+  return { clock, timers };
+}
+/** A source of events the test drives: `offer` is what events() answers (false: this cockpit has none). */
+function fakeEvents(offer: boolean) {
+  let l: import("../src/transport/port.js").EventsListener | undefined;
+  return {
+    src: { events: async (x: import("../src/transport/port.js").EventsListener) => ((l = x), offer) },
+    live: (v: boolean) => l?.state?.(v),
+    moved: (ev: Partial<import("../src/events.js").IndexMoved>) => l?.moved({ slot: "s1", all: false, scopes: [], ...ev }),
+    get listening() { return l !== undefined; },
+  };
+}
+async function withEvents(offer: boolean, t = new FakeTransport()) {
+  const h = new FakeHost();
+  const rc = recordingClock();
+  const ev = fakeEvents(offer);
+  const wb = new Workbench(t, h, queries, identity, { ...DEFAULT_CONFIG, surfaces: SURFACES, lockRetry: { attempts: 3, delayMs: 1 }, events: ev.src }, new Scheduler(rc.clock));
+  await wb.start();
+  // the poll's first timer (0 ms) fires: the first poll runs and sets its timer at the interval
+  for (const [k, x] of [...rc.timers]) {
+    rc.timers.delete(k);
+    x.fn();
+  }
+  await new Promise((r) => setImmediate(r));
+  await wb.refresh();
+  const asked = { moved: [] as string[], changed: 0 };
+  wb.packages.claimsMoved = (e) => (asked.moved.push(e.key ?? "?"), 1);
+  wb.packages.claimsChanged = () => ++asked.changed;
+  return { t, h, wb, rc, ev, asked };
+}
+const addDecide = (t: FakeTransport, n: string) => (t.answers["N decides"] = [...(t.answers["N decides"] ?? []), { d: iri(n), answers: P1, outcome: "https://schema.org/RejectAction", choice: "b", s: agentIri(AKID), by: "x", byTier: "agent", when: "2026-11-18T12:00:00Z" }]);
+
+test("events: with events live the status says events, the poll's timer is off, and an event asks the views that read what it names (not the digest way)", async () => {
+  const { t, h, wb, rc, ev, asked } = await withEvents(true);
+  assert.ok(ev.listening, "the window asked for the events");
+  assert.match(h.status.get("poll") ?? "", /^poll 30 s · 1 open$/, "polling until the connection says it delivers");
+  assert.ok([...rc.timers.values()].some((x) => x.ms === 30_000), "the poll's timer runs");
+  ev.live(true);
+  assert.equal(rc.timers.size, 0, "held: the poll's timer is cleared");
+  assert.match(h.status.get("poll") ?? "", /^events · 1 open$/);
+  await wb.refresh();
+  assert.equal(rc.timers.size, 0, "held: a poll that ran does not set its timer again");
+  addDecide(t, "7");
+  ev.moved({ key: "k1", graphs: ["urn:kton:view:s1:rest"] });
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(asked.moved, ["k1"], "the views ask by what the event names");
+  assert.equal(asked.changed, 0, "the answers' digest does not re-ask the views while events come");
+  assert.ok(h.logs.some((l) => /the index moved \(1 graphs\): 1 open view ask again/.test(l)));
+});
+
+test("events: one key is heard once; an event of all asks every view", async () => {
+  const { ev, asked } = await withEvents(true);
+  ev.live(true);
+  ev.moved({ key: "k1", graphs: ["urn:g"] });
+  ev.moved({ key: "k1", graphs: ["urn:g"] });
+  ev.moved({ key: "k2", all: true });
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(asked.moved, ["k1", "k2"]);
+});
+
+test("events: an event with no graphs is the old meaning: the poll compares the answers and re-asks the views", async () => {
+  const { t, ev, wb, asked } = await withEvents(true);
+  ev.live(true);
+  addDecide(t, "7");
+  ev.moved({ key: "k3", scopes: [{ seed: "x", label: "study" }] });
+  await new Promise((r) => setImmediate(r));
+  await wb.scheduler.runNow("inbox");
+  assert.deepEqual(asked.moved, [], "no graph to match");
+  assert.equal(asked.changed, 1, "the poll saw the answers change");
+});
+
+test("events: the connection ending runs the poll again at once; the next start holds it again", async () => {
+  const { h, rc, ev } = await withEvents(true);
+  ev.live(true);
+  ev.live(false);
+  assert.deepEqual([...rc.timers.values()].map((x) => x.ms), [0], "the poll runs now, then at its interval");
+  assert.match(h.status.get("poll") ?? "", /^poll 30 s/);
+  ev.live(true);
+  assert.match(h.status.get("poll") ?? "", /^events/);
+});
+
+test("events: a cockpit without events (events() says false, or a window without a source) polls exactly as before", async () => {
+  const { t, h, wb, rc, asked, ev } = await withEvents(false);
+  assert.match(h.status.get("poll") ?? "", /^poll 30 s · 1 open$/);
+  assert.ok([...rc.timers.values()].some((x) => x.ms === 30_000));
+  addDecide(t, "7");
+  await wb.refresh();
+  assert.equal(asked.changed, 1, "the digest re-asks the views");
+  assert.equal(asked.moved.length, 0);
+  void ev;
+  // no source at all: nothing is asked for
+  const { wb: plain, rc: rc2 } = await (async () => {
+    const rc2 = recordingClock();
+    const wb2 = new Workbench(new FakeTransport(), new FakeHost(), queries, identity, { ...DEFAULT_CONFIG, surfaces: SURFACES }, new Scheduler(rc2.clock));
+    await wb2.start();
+    for (const [k, x] of [...rc2.timers]) {
+      rc2.timers.delete(k);
+      x.fn();
+    }
+    await new Promise((r) => setImmediate(r));
+    return { wb: wb2, rc: rc2 };
+  })();
+  assert.ok([...rc2.timers.values()].some((x) => x.ms === 30_000));
+  plain.stop();
+});
+
+test("events: a source that fails to start leaves the poll", async () => {
+  const h = new FakeHost();
+  const rc = recordingClock();
+  const wb = new Workbench(new FakeTransport(), h, queries, identity, { ...DEFAULT_CONFIG, surfaces: SURFACES, events: { events: () => Promise.reject(new Error("cannot run cockpit")) } }, new Scheduler(rc.clock));
+  await wb.start();
+  await wb.refresh();
+  assert.match(h.status.get("poll") ?? "", /^poll 30 s/);
 });

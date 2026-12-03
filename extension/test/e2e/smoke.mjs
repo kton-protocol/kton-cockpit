@@ -364,7 +364,7 @@ await views();
 await step("S1", 1, "status bar: both keys, test (not verified: test keys), no name from a claim; test mode; one poller; decisions waiting apart from the inbox", async () => {
   await status().getByText("person key qa-decider · agent key qa-decider-agent · test", { exact: true }).waitFor({ timeout: PT(60000) });
   await status().getByText("TEST MODE").waitFor();
-  await status().getByText(new RegExp(`polling: inbox every ${POLL_S}s · 2 open · cockpit-faults$`)).waitFor({ timeout: PT(60000) });
+  await status().getByText(new RegExp(`poll ${POLL_S} s · 2 open · cockpit-faults$`)).waitFor({ timeout: PT(60000) });
   await status().getByText("4 decisions waiting", { exact: true }).waitFor({ timeout: PT(60000) });
   const id = await status().getByText(/person key /).first().textContent();
   check(!/qa-requestor/.test(id), "the identity shows no name from a claim's signer", false, /qa-requestor/.test(id));
@@ -1012,7 +1012,7 @@ await step("S7", 1, "cockpit missing: one clear error with the setting to check;
   await shot("s7-missing");
   await clearToasts();
   setWorkspace({ "kton.cockpit.path": `${WORK}/bin/cockpit-faults` });
-  await status().getByText(new RegExp(`polling: inbox every ${POLL_S}s .* cockpit-faults$`)).waitFor({ timeout: PT(30000) });
+  await status().getByText(new RegExp(`poll ${POLL_S} s .* cockpit-faults$`)).waitFor({ timeout: PT(30000) });
   // the rebuilt window has data again (a fresh workbench has none until its first good poll)
   await row("Seeded during the run").waitFor({ timeout: PT(30000) });
 });
@@ -1021,7 +1021,7 @@ await step("S7", 2, "ask answers non-JSON: an error, and the last good data stay
   // The switch to cockpit-faults in S7.1 rebuilds the window, and the rows seen there may still be the old
   // window's. Wait until the rebuilt window has good data of its own: its status line shows the faults wrapper
   // polling without error, and it stays so for more than two poll intervals.
-  const goodPoll = new RegExp(`polling: inbox every ${POLL_S}s .* cockpit-faults$`);
+  const goodPoll = new RegExp(`poll ${POLL_S} s .* cockpit-faults$`);
   await status().getByText(goodPoll).waitFor({ timeout: PT(30000) });
   await page.waitForTimeout(Math.max(4500, PT(500)));
   await status().getByText(goodPoll).waitFor({ timeout: PT(30000) });
@@ -1034,7 +1034,7 @@ await step("S7", 2, "ask answers non-JSON: an error, and the last good data stay
   await shot("s7-stale");
   await clearToasts();
   faults("normal");
-  await status().getByText(new RegExp(`polling: inbox every ${POLL_S}s`)).waitFor({ timeout: PT(30000) });
+  await status().getByText(new RegExp(`poll ${POLL_S} s`)).waitFor({ timeout: PT(30000) });
   // the status bar is set before the Home tree is fetched again: wait for the tree, too
   await row("Stale: the last poll failed").waitFor({ state: "detached", timeout: PT(10000) }).catch(() => {});
   check((await rowCount("Stale: the last poll failed")) === 0, "fresh again after a good poll");
@@ -1132,7 +1132,7 @@ await step("S7", 9, "the cockpit process is gone during a say: unknown whether s
   check((await decidesAbout(P6)).filter((x) => x.s === PERSON).length === 0, "no claim", 0, (await decidesAbout(P6)).length);
   // the next poll starts the cockpit again (over stdio: a new serve process) and the window is fresh
   await page.waitForTimeout(Math.max(4500, PT(500)));
-  await status().getByText(new RegExp(`polling: inbox every ${POLL_S}s .* cockpit-faults$`)).waitFor({ timeout: PT(30000) });
+  await status().getByText(new RegExp(`poll ${POLL_S} s .* cockpit-faults$`)).waitFor({ timeout: PT(30000) });
   await clearToasts();
 });
 
@@ -1154,7 +1154,7 @@ await step("S7", 10, "the cockpit closes its stdin during a say: unknown whether
   faults("normal");
   check((await decidesAbout(P7)).filter((x) => x.s === PERSON).length === 0, "no claim", 0, (await decidesAbout(P7)).length);
   await page.waitForTimeout(Math.max(4500, PT(500)));
-  await status().getByText(new RegExp(`polling: inbox every ${POLL_S}s .* cockpit-faults$`)).waitFor({ timeout: PT(30000) });
+  await status().getByText(new RegExp(`poll ${POLL_S} s .* cockpit-faults$`)).waitFor({ timeout: PT(30000) });
   await clearToasts();
 });
 

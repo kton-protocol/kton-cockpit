@@ -123,14 +123,14 @@ test("match: a declared scope not learned yet meets any claim graph no other sco
   assert.equal(reads(view, ev({ graphs: ["urn:other:graph"] }), l), false, "not a claim graph");
 });
 
-test("match: no graphs field is the old meaning: scopes name who asks, an empty list means everything", () => {
+test("match: no graphs field is the old meaning: the poll decides, except that an empty scopes list means everything", () => {
   const study = readSetOf({ scopes: ["study"], queries: [] });
   const plan = readSetOf({ scopes: ["plan"], queries: [] });
   const none = readSetOf({ queries: [] });
   const l = new Learned();
   const named = ev({ scopes: [{ seed: "x", label: "study" }] });
   assert.equal(kindOf(named), "legacy");
-  assert.equal(reads(study, named, l), true);
+  assert.equal(reads(study, named, l), false, "no view can tell from it: the poll compares the answers");
   assert.equal(reads(plan, named, l), false);
   const empty = ev({ scopes: [] });
   assert.equal(kindOf(empty), "all");
@@ -152,4 +152,25 @@ test("dedupe: an event with a key already seen is dropped; no key is always new;
   assert.equal(d.fresh("c"), true);
   assert.equal(d.fresh("a"), true, "a left the window of two");
   assert.equal(d.fresh("c"), false);
+});
+
+test("readsOfPlan: the plan's queries, the ones its options name, the approvals' signer query and the entry's scopes", async () => {
+  const { readsOfPlan } = await import("../src/composition/area.js");
+  const pkg = (qs: Record<string, string>) => ({ name: "p", id: "sha256:" + "a".repeat(64), queries: Object.fromEntries(Object.entries(qs).map(([k, text]) => [k, { path: `queries/${k}.rq`, hash: "h", text }])) }) as never;
+  const use = (query: string, options?: Record<string, unknown>) => ({ key: query, block: "b", requires: [], optional: [], query: { package: "p", name: query, hash: "h" }, ...(options ? { options } : {}) });
+  const plan = (uses: unknown[]) => ({ root: { package: "p", composition: "c" }, subject: { iri: "urn:x" }, uses }) as never;
+  const packages = { p: pkg({ one: "SELECT ?s WHERE { GRAPH <urn:g:one> { ?s ?p ?o } }", two: "SELECT ?s WHERE { GRAPH <urn:g:two> { ?s ?p ?o } }", wide: "SELECT ?s WHERE { ?s ?p ?o }" }) };
+  const a = readsOfPlan(plan([use("one")]), packages, [], false);
+  assert.deepEqual([a.everything, [...a.graphs]], [false, ["urn:g:one"]]);
+  // a query the options name is read too (cite, requireReviewed, checkAgainst)
+  const b = readsOfPlan(plan([use("one", { cite: "two", citeColumns: "text" })]), packages, [], false);
+  assert.deepEqual([...b.graphs].sort(), ["urn:g:one", "urn:g:two"]);
+  const c = readsOfPlan(plan([use("one", { checkAgainst: "ctl:wide|k|v|f|kf" })]), packages, [], false);
+  assert.equal(c.everything, true);
+  // a query whose text is not in the package reads everything; so does the approvals' signer query without a scope
+  assert.equal(readsOfPlan(plan([use("missing")]), packages, [], false).everything, true);
+  assert.equal(readsOfPlan(plan([use("one")]), packages, [], true).everything, true);
+  // with scopes declared the default graph is theirs
+  const d = readsOfPlan(plan([use("wide")]), packages, ["study", "plan"], true);
+  assert.deepEqual([d.everything, [...d.scopes]], [false, ["study", "plan"]]);
 });

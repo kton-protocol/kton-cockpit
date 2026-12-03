@@ -467,7 +467,8 @@ async function build(host: VsHost): Promise<void> {
   const opts = { executable, cwd: folder, timeoutMs: timeout * 1000 };
   // one ask queue per window: at most 2 reads of the cockpit at a time, a cold index awaited by one (transport/gate.ts)
   const gate = new AskGate();
-  const raw = cfg.get<string>("cockpit.transport") === "stdio" ? (stdio = new StdioTransport(opts)) : new CliTransport(opts);
+  // change events (SPEC §12.5) on the frontend protocol only; kton.poll.events: false keeps the poll
+  const raw = cfg.get<string>("cockpit.transport") === "stdio" ? (stdio = new StdioTransport({ ...opts, events: cfg.get<boolean>("poll.events") ?? true })) : new CliTransport(opts);
   const transport = gated(raw, gate);
   // the reads no view waits for (version, doctor, the template list) go in the gate's background lane
   const background = gatedBackground(raw, gate);
@@ -547,6 +548,7 @@ async function build(host: VsHost): Promise<void> {
     // `index registries --json`: an unknown command or a nonzero exit (a refusal, a throw) means the cockpit lacks it
     architectureSupported: () => background.indexRegistries().then((o) => o.ok, () => false),
     pollSeconds: Math.max(1, cfg.get<number>("poll.seconds") ?? 30),
+    ...(stdio && (cfg.get<boolean>("poll.events") ?? true) ? { events: stdio } : {}),
     idle: idlePolicy(cfg.get<number>("poll.idleAfterMinutes") ?? 5, cfg.get<number>("poll.pauseAfterMinutes") ?? 30),
     // once per window: a rebuild after a changed setting does not open it again
     guardRules: guardRulesSetting(cfg.get<string>("home.guardRules")),

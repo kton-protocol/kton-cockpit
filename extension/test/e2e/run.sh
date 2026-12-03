@@ -158,6 +158,7 @@ cat > "$WORK/cs/data/User/settings.json" <<EOF
   "kton.identity.agentKey": "qa-decider-agent",
   "kton.identity.personTiers": [],
   "kton.poll.seconds": $POLL_SECONDS,
+  "kton.poll.events": false,
   "kton.surfaces.file": "$WORK/surfaces.json",
   "kton.sources.dir": "$WORK/mirrors",
   "kton.artifacts.dir": "$WORK/artifacts",
