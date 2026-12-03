@@ -76,8 +76,9 @@ func TestOxigraph_ASweepFlushesALargeWriteAheadLog(t *testing.T) {
 }
 
 // The build that pushed the log over the threshold is answered without waiting for a flush (cockpit-runtime
-// df51959f: the flush after a cold build doubled it); the next build flushes before it writes, every time, not once
-// an hour like the sweep's eviction, and a query whose view is kept never waits for one.
+// df51959f: the flush after a cold build doubled it), and so is a query whose view is kept; the build of the next
+// ask, which finds that log when it opens the index, flushes before it writes, every time, not once an hour like
+// the sweep's eviction.
 func TestOxigraph_ABuildFlushesALargeWriteAheadLogBeforeItWrites(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
@@ -102,6 +103,10 @@ func TestOxigraph_ABuildFlushesALargeWriteAheadLogBeforeItWrites(t *testing.T) {
 	oxigraph.SetFlushThreshold(1 << 10)
 	if wal := oxigraph.WALSize(store); wal <= 1<<10 {
 		t.Fatalf("want the build to leave a log above the threshold, got %d bytes", wal)
+	}
+	// The next asks open the index again (Ensure, as every ask does) and find the log the first one left.
+	if d, err = oxigraph.Ensure(ctx, cfg); err != nil {
+		t.Fatal(err)
 	}
 	if a := query(t, d, cfg, attributed); !holds(a, "a", f) || !a.Kept {
 		t.Fatalf("want f answered from the kept view: %+v", a)
@@ -140,7 +145,7 @@ func TestOxigraph_QueriesDuringAFlushAreAnswered(t *testing.T) {
 	}
 	ks := keys(t, cfg)
 	defer oxigraph.SetFlushThreshold(1 << 10)()
-	resentBefore, flushesBefore := oxigraph.Resent(), oxigraph.FlushRuns()
+	resentBefore := oxigraph.Resent()
 	var stop atomic.Bool
 	var answered, failed atomic.Int64
 	var firstErr atomic.Value
@@ -169,9 +174,7 @@ func TestOxigraph_QueriesDuringAFlushAreAnswered(t *testing.T) {
 	time.Sleep(300 * time.Millisecond)
 	stop.Store(true)
 	wg.Wait()
-	// The sweep flushes, or a query whose build came first flushed before it wrote (flushBeforeBuild) and the sweep
-	// found the log small: either way the queries ran across a restart.
-	if err != nil || (rep.Flushed == nil && oxigraph.FlushRuns() == flushesBefore) {
+	if err != nil || rep.Flushed == nil {
 		t.Fatalf("want a flush: %+v, %v", rep, err)
 	}
 	if n := failed.Load(); n > 0 {

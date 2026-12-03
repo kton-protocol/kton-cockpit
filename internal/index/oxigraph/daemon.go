@@ -42,6 +42,9 @@ type Daemon struct {
 	URL string // the SPARQL server root, e.g. http://127.0.0.1:40123
 	// Dir is the index directory (lock, store), empty for one given by index.url.
 	Dir string
+	// walBefore is the store's write-ahead log when this handle was opened (Ensure, once per ask): what the asks
+	// before this one left. A build flushes only that (flushBeforeBuild), never what its own ask wrote.
+	walBefore int64
 }
 
 // lock is what a started daemon leaves in the index directory, so the next cockpit finds it and
@@ -222,7 +225,7 @@ func Ensure(ctx context.Context, cfg *config.Config) (*Daemon, error) {
 
 	image := strings.TrimPrefix(cfg.Raw.Query.Image, "oci://")
 	if l, ok := readLock(dir); ok {
-		d := &Daemon{URL: l.URL, Dir: dir}
+		d := &Daemon{URL: l.URL, Dir: dir, walBefore: walSize(filepath.Join(dir, "store"))}
 		if d.ping(ctx) != nil && relocate(ctx, cfg, dir, &l) {
 			d.URL = l.URL // the engine restarted it, perhaps on another port
 		}
@@ -287,7 +290,7 @@ func Running(ctx context.Context) (*Daemon, *lock, error) {
 	if !ok {
 		return nil, nil, nil
 	}
-	d := &Daemon{URL: l.URL, Dir: dir}
+	d := &Daemon{URL: l.URL, Dir: dir, walBefore: walSize(filepath.Join(dir, "store"))}
 	if d.ping(ctx) != nil {
 		return nil, &l, nil
 	}
@@ -371,7 +374,7 @@ func run(ctx context.Context, engine, dir, image, memory, memoryFrom, hostPort s
 		return nil, fmt.Errorf("reading the index daemon's port: %w", err)
 	}
 	addr := strings.TrimSpace(strings.SplitN(string(out), "\n", 2)[0])
-	d := &Daemon{URL: "http://" + addr, Dir: dir}
+	d := &Daemon{URL: "http://" + addr, Dir: dir, walBefore: walSize(store)}
 	// A daemon opening a large store takes a while before it answers (userinterface, 21.11.: past 30 s for
 	// a window federating twelve registries); a query waits for it rather than fail.
 	deadline := time.Now().Add(startWait)

@@ -1918,10 +1918,11 @@ A start of the daemon on a store whose write-ahead log exceeds 256 MiB first flu
 
 A running daemon never flushes its write-ahead log, and its memory grows with the log, not with what the store
 holds (1.6-2.0 GB after a join of ~93 lanes, 0.1 GB after a restart). So every build (whole or patch), before it
-writes, whether or not the sweep's eviction is due or another build runs, and `cockpit index sweep`, restart the daemon it started when the store's write-ahead log
-exceeds 512 MiB at a memory limit of 2 GB or less, and as much more as the limit is larger (1 GiB at 4g: the daemon's
-memory grows to about twice its log, and the limit is what it has to stay under). Not the end of a build: the query that built is answered without waiting for a restart (a flush
-takes about as long as the build that wrote the log), and a query whose view is kept never waits for one. The restart: under the daemon lock that every start takes, the container goes, `optimize` flushes the log, and
+writes, whether or not the sweep's eviction is due or another build runs, when the log was over the threshold already as
+its ask opened the index (what the asks before it left), and `cockpit index sweep`, when it is now, restart the daemon the cockpit started; the threshold is a write-ahead log of
+512 MiB at a memory limit of 2 GB or less, and as much more as the limit is larger (1 GiB at 4g: the daemon's
+memory grows to about twice its log, and the limit is what it has to stay under). Not the end of a build: no ask waits for the flush of what it wrote itself (its build, or the graphs a derived index
+loads again; a flush takes about as long as the writing it flushes), and a query whose view is kept never waits for one. The restart: under the daemon lock that every start takes, the container goes, `optimize` flushes the log, and
 the daemon starts again on the same store, port, image and memory limit. Nothing in the store changes, so no view,
 mark or epoch moves. It is not done for `index.url`, for a daemon that does not answer, or while another cockpit
 holds the daemon lock. A request the daemon drops meanwhile (the connection fails, not its own deadline) MUST wait

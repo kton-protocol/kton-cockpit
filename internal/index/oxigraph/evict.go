@@ -178,7 +178,7 @@ func (d *Daemon) Sweep(ctx context.Context, protect, protectSlots []string, olde
 		_ = os.WriteFile(sweepMarker(d.Dir), []byte(readClock().UTC().Format(time.RFC3339Nano)), 0o644)
 	}
 	if err == nil {
-		rep.Flushed = d.flushIfLarge(context.WithoutCancel(ctx))
+		rep.Flushed = d.flushIfLarge(context.WithoutCancel(ctx), -1)
 	}
 	return rep, err
 }
