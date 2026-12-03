@@ -1895,3 +1895,27 @@ test("events: a source that fails to start leaves the poll", async () => {
   await wb.refresh();
   assert.match(h.status.get("poll") ?? "", /^poll 30 s/);
 });
+
+test("events: the act's outcome does not wait for the read after the window's own signature (a slow read, even a cold index, never holds the outcome)", async () => {
+  const t = new FakeTransport();
+  t.templateList = [...TEMPLATES, RANK_TPL];
+  const { h, wb } = await setup({}, t);
+  manyClaims(t, 1);
+  h.confirmAnswer = true;
+  // from here every ask waits until released: the read after the signature is slow
+  let release: () => void = () => undefined;
+  const gate = new Promise<void>((r) => (release = r));
+  const ask = t.ask.bind(t);
+  let blocked = 0;
+  t.ask = async (req) => {
+    blocked++;
+    await gate;
+    return ask(req);
+  };
+  const out = await Promise.race([wb.signBatchAct(rankControl, [rankItem(1, "a")], "Rank 1"), new Promise<string>((r) => setTimeout(() => r("waited"), 2000))]);
+  assert.notEqual(out, "waited", "the signature returned while the read after it was still waiting");
+  assert.equal((out as { result: string }).result, "signed");
+  assert.ok(blocked > 0, "the read after the signature did start");
+  release();
+  await wb.settled();
+});

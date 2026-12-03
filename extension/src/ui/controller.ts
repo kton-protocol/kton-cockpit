@@ -553,6 +553,20 @@ export class Workbench {
   /** The poll right after this window's own signature: its answers change, and that is no claim from outside. */
   /** a signature after its dialog is being made: the one slot, so outcomes cannot cross */
   private signBusy = false;
+  /** the poll after the last own signature, still running or done */
+  private ownPoll: Promise<void> = Promise.resolve();
+  /**
+   * The read after this window's own signature starts here and is NOT awaited by the signature: the act's outcome and the
+   * dialog's confirmation come first, whatever the read costs (a cold index can take long, and with change events it
+   * competes with the event's own read for the connection). `settled()` waits for it (tests).
+   */
+  private afterOwnWrite(): void {
+    this.ownPoll = this.pollAfterOwnWrite().catch(() => undefined);
+  }
+  /** Resolves once the read after the last own signature has ended. */
+  settled(): Promise<void> {
+    return this.ownPoll;
+  }
   private async pollAfterOwnWrite(): Promise<void> {
     this.ownWrite = true;
     try {
@@ -1023,7 +1037,7 @@ export class Workbench {
       // released when the say is over: the poll after it (which can take long) must not hold the next signature
       if (viaDialog) this.signBusy = false;
     }
-    await this.pollAfterOwnWrite();
+    this.afterOwnWrite();
     return "signed";
   }
 
@@ -1180,7 +1194,7 @@ export class Workbench {
     } finally {
       this.signBusy = false;
     }
-    if (signed.length) await this.pollAfterOwnWrite();
+    if (signed.length) this.afterOwnWrite();
     return outcome;
   }
 
