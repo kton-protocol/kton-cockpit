@@ -660,6 +660,8 @@ func propertyRun(t *testing.T, seed uint64, script [][]string, toggle bool) {
 	t.Setenv("COCKPIT_INDEX_DIR", t.TempDir())
 	rnd := rand.New(rand.NewPCG(seed, seed*7+1))
 	w := buildWorld(t, rnd)
+	// The sweeps between steps draw from their own source, so a seed's world and steps stay what they were.
+	sweeps := rand.New(rand.NewPCG(seed, seed*13+5))
 
 	// A, B and C as before; D is a registry that joins A's federation later (ADR-025 D3), E one that a swap
 	// brings.
@@ -794,6 +796,15 @@ func propertyRun(t *testing.T, seed uint64, script [][]string, toggle bool) {
 	}
 	stepAll := func(label string) {
 		t.Helper()
+		// A sweep between steps (ADR-025 D2.6) empties only what no view lists: the answers stay those of a full
+		// build. It drops no view a reader reads through (none is unread for a century, none superseded).
+		if sweeps.IntN(2) == 0 {
+			rep, err := d.Sweep(ctx, nil, nil, 100*365*24*time.Hour)
+			if err != nil {
+				h.fail("a sweep before %s: %v", label, err)
+			}
+			h.note(fmt.Sprintf("swept: %d views, %d shared graphs", len(rep.Views), rep.Shared))
+		}
 		if toggle && label != "the empty federation" {
 			want[0] = "" // a federation that changed is built or patched over the view it had before
 		}

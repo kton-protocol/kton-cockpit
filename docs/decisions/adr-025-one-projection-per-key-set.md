@@ -527,7 +527,8 @@ unchanged: the tier is written per reader from its configuration, as `nk:tier` i
 
 PR A and PR B are built. PR C and PR D are built only if the remeasure in step 3 still shows the first ask
 above ~1.5 s median at the real lane count (Q2). The remeasure (02.12., `runs/20261202-2249-u6x15-pc2`: first ask
-5.1 s median on ai1, 8.1 s on the PC) did, and PR C is built; PR D is not yet (see "As built (PR C)" below).
+5.1 s median on ai1, 8.1 s on the PC) did, and PR C is built, and PR D with it (see "As built (PR C)" and "As built
+(PR D)" below).
 
 1. **PR A: D1 (opt. 5).** Small. D2 needs it, since shared graphs must carry nothing per reader. It stands
    alone (renames stop rebuilding). Tests: D1's list.
@@ -598,6 +599,34 @@ D2.1–D2.5 and D2.7 as decided, with store schema 3. Where the build had to cho
   of the claims stays the reader's own and is edited in place, so a query that prepared before its reader's next
   build may read the newer union beside the graphs it listed. That is the mix a query could meet before D2 whenever a
   scope was new to its view.
+
+### As built (PR D)
+
+D2.6 as decided, in the sweep that already drops registries and views (`sweep`, after `sweepViews`), with no second
+mechanism. Where the build had to choose:
+
+- **The sweep marks, `dropPending` empties.** What no mark lists is marked `urn:kton:dropPending`, as its last reader
+  would have, and emptied by PR C's `dropPending` with `dropChunked`. So a graph a query in flight may read stays: a
+  reader that released it is named by `urn:kton:releasedBy` (a graph released by one reader while another listed it,
+  whose other reader then crashed, keeps that name), and a stale reader graph generation is marked as released by its
+  own view.
+- **What it collects:** a scope graph that is in the store or has triples in `urn:kton:shared` and that no mark lists,
+  with its side graph and its edit (a side graph or an edit is collected by its scope graph's name, so one whose scope
+  graph went goes too, and a registration of a graph that is not there is forgotten); and a reader graph generation
+  (`…:labels`, `…:labels:<gen>`) its view's mark does not name, never one of the views of the build that sweeps.
+  `dropPending` now also takes the first generation (`…:labels`), which every first build marked pending and nothing
+  emptied, unless a mark names it as current.
+- **R3:** the sweep reads what is in the store before what the marks list (a graph is written in the update that
+  lists it, so one written later is no candidate). A registered candidate is marked under its identity stripe lock,
+  only while still registered under the identity the sweep read, by an update that looks again inside the store that
+  no mark lists it and that the epoch is the one the sweep read. The look-again is the update's condition, not a
+  separate query.
+- **Readers' lock files go with their view** (kton-review's nit on #329). `flock` now keeps a lock only while its file
+  is still the one at its path, else it takes the lock again on the file there now; so a drop removes the view's
+  readers' lock while holding it exclusively, and a query that waited on the removed file takes the one made at the
+  path next, which a later drop sees. A file that is not there is one nobody holds, so `inFlight` no longer makes it
+  again. The sweep removes the readers' locks of views without a mark that nobody holds. Where an open file cannot be removed
+  (Windows), the removal fails and the file stays, as before.
 
 ## 7 Questions for MH (decided 2026-12-02)
 

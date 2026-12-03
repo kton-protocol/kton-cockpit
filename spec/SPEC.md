@@ -2050,6 +2050,27 @@ by the read notes kept per view, with the same first-sight mark for a view witho
 the view of the build that sweeps (for `index sweep`, the view the current configuration and trusted keys name) or one that
 is being built. `cockpit index sweep [--older <duration>]` sweeps now and prints what it evicted.
 
+The same sweep collects what no view lists any more and nothing else empties (ADR-025 D2.6): what a crash, a store
+emptied under a build, or a view gone without letting its graphs go leaves behind. A shared scope graph that is in the
+store or registered in `urn:kton:shared` and that no view's mark lists goes, with its side graph and the edit it was
+derived by, so a side graph whose scope graph went and a registration of a graph that is not there go too; and a
+reader graph generation its view's mark does not name goes. The sweep MUST NOT empty a graph a mark lists or a query
+in flight may read: it marks such a graph pending as its last reader would have (`urn:kton:dropPending`), and it is
+emptied by the same rule as a graph a reader released (once the readers' lock of every view that released it, and for
+a generation of its own view, can be taken). It reads what is in the store before what the marks list, so a graph
+written after that is no candidate (a graph is written in the update that lists it). A registered graph can still be
+adopted after that read; an adopter holds the graph's identity lock from before it reads the registry until its mark
+lists the graph, so the sweep marks a registered graph only under that lock, and only inside an update that looks
+again that no mark lists it and that the store's epoch is the one the sweep read. A view's readers' lock file goes
+with the view, removed while the drop holds it exclusively, and the sweep removes the lock files of views that went
+before, except one somebody holds: a lock is kept only while its file is still the one at its path, so a query that
+waited on a removed file takes the one made there next, which a later drop sees.
+
+> **Checked by:** `TestEvict_ASharedGraphNoReaderListsIsDropped`, `TestEvict_ASharedGraphAnotherReaderListsStays`,
+> `TestEvict_ASweepRacingAnAdoptionKeepsTheGraph`, `TestEvict_ASweepUnderAnotherEpochLeavesTheGraphs`,
+> `TestOxigraph_APatchedViewIsAFullBuild` (random sweeps between the steps) (`-tags docker`),
+> `TestFlock_AWaiterOnARemovedLockFileHoldsTheOneAtThePath`.
+
 A view is **superseded** when no repository reads through it any more. Every query notes which view its
 repository root reads through now (`<urn:kton:reader:…> urn:kton:root "<root>" ; urn:kton:current <view>` in
 `urn:kton:index`), replaced when the root's federation or trust changes or a source joins or leaves. A view is

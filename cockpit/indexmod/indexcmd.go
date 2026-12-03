@@ -400,7 +400,7 @@ func runIndexSweep(ctx context.Context, args []string) error {
 		}
 		fmt.Printf("dropped view %s: %d graph(s)%s\n", termsafe.Graphic(v.Slot), v.Graphs, why)
 	}
-	fmt.Printf("%d registr(ies) evicted, %d view(s) dropped; %d without a read note marked unread (evicted once unread for %s)\n",
-		len(rep.Evicted), len(rep.Views), rep.Noted+rep.ViewsNoted, older)
+	fmt.Printf("%d registr(ies) evicted, %d view(s) dropped, %d shared graph(s) no view lists emptied; %d without a read note marked unread (evicted once unread for %s)\n",
+		len(rep.Evicted), len(rep.Views), rep.Shared, rep.Noted+rep.ViewsNoted, older)
 	return nil
 }

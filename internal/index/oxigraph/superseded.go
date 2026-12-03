@@ -50,8 +50,9 @@ func readerIRI(root string) string {
 	return kNS + "reader:" + hex.EncodeToString(h[:12])
 }
 
-// readersLock is the lock a query holds shared on the view it reads, and a drop exclusively. It is never
-// removed: a query waiting on a removed file would hold a lock no drop sees.
+// readersLock is the lock a query holds shared on the view it reads, and a drop exclusively. A drop removes it
+// while holding it (dropView), and so does the sweep for a view that is gone: a query that waited on the removed
+// file lets it go and takes the one at the path (flock), so it never holds a lock no drop sees.
 func (d *Daemon) readersLock(slot string) string {
 	return filepath.Join(d.Dir, "readers", slot+".lock")
 }

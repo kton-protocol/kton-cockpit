@@ -20,11 +20,10 @@ package oxigraph
 // it, checked under the graph's identity lock (D2.5). Identity locks are taken after the slot lock, in sorted order,
 // and held until the reader's mark lists what it adopted or derived (kton-review R2).
 //
-// Until the sweep of PR D (D2.6) exists, a shared graph is dropped by the reader that releases it: when its mark
-// stops listing a graph no other mark lists, the same update unregisters it and the graph is emptied right after;
-// a dropped reader (superseded or evicted, evict.go) releases its graphs the same way. The store therefore holds
-// the graphs some mark lists, and nothing a live reader gave up. What a crash between the update and the emptying
-// leaves (an unregistered graph no mark lists) is nobody's and is what PR D's sweep collects.
+// A shared graph is dropped by the reader that releases it: when its mark stops listing a graph no other mark
+// lists, the same update unregisters it and the graph is emptied once no query reads it (dropPending); a dropped
+// reader (superseded or evicted, evict.go) releases its graphs the same way. What a crash, a store emptied under a
+// build, or a view gone without letting its graphs go leaves behind is collected by the sweep (sweepShared, D2.6).
 
 import (
 	"context"
@@ -32,7 +31,9 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"net/url"
 	"os"
@@ -537,6 +538,11 @@ func (d *Daemon) inFlight(ctx context.Context, g, skip string) (bool, error) {
 		if !ok || !iriOK(slot) || slot == skip {
 			continue
 		}
+		// A lock file is removed only by its exclusive holder (dropView), and a holder keeps only the file at its
+		// path (flock): one that is not there nobody holds, and taking it would only make it again.
+		if _, err := os.Stat(d.readersLock(slot)); errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
 		unlock, held, err := flock.TryLock(d.readersLock(slot))
 		if err != nil || held {
 			return true, err
@@ -547,16 +553,16 @@ func (d *Daemon) inFlight(ctx context.Context, g, skip string) (bool, error) {
 }
 
 // dropPending empties the graphs pending a drop that no query is reading any more, with their side graphs and the
-// edit they were derived by (dropChunked), and forgets them. skip is a view whose readers' lock the caller holds
-// exclusively. It never fails a query: what it cannot empty now stays for the next try.
-func (d *Daemon) dropPending(ctx context.Context, skip string) {
+// edit they were derived by (dropChunked), and forgets them; n is how many. skip is a view whose readers' lock the
+// caller holds exclusively. It never fails a query: what it cannot empty now stays for the next try.
+func (d *Daemon) dropPending(ctx context.Context, skip string) (n int) {
 	rows, err := d.selectCSV(ctx, url.Values{"query": {fmt.Sprintf(`SELECT ?g WHERE { GRAPH <%s> { ?g <%s> ?x } }`, sharedGraph, dropPendingP)}})
 	if err != nil {
-		return
+		return 0
 	}
 	for _, r := range rows {
 		g := r["g"]
-		reader := strings.HasPrefix(g, kNS+"view:") && strings.Contains(g, ":labels:") // an old reader graph generation
+		_, reader := readerSlot(g) // an old reader graph generation
 		if !(strings.HasPrefix(g, sgPrefix) || reader) || !iriOK(g) {
 			continue
 		}
@@ -566,6 +572,11 @@ func (d *Daemon) dropPending(ctx context.Context, skip string) {
 		if again, err := d.listedElsewhere(ctx, "", []string{g}); err != nil || again[g] {
 			continue
 		}
+		if reader {
+			if cur, err := d.readerCurrent(ctx, g); err != nil || cur {
+				continue
+			}
+		}
 		_ = d.dropChunked(ctx, g)
 		_ = d.dropChunked(ctx, sideIRI(g))
 		for _, x := range []string{delIRI(g), insIRI(g), sideInsIRI(g)} {
@@ -573,7 +584,198 @@ func (d *Daemon) dropPending(ctx context.Context, skip string) {
 		}
 		_ = d.updateSweep(ctx, fmt.Sprintf("DELETE WHERE { GRAPH <%s> { <%s> ?p ?o } }", sharedGraph, g))
 		sharedDrops.Add(1)
+		n++
 	}
+	return n
+}
+
+// readerSlot is the slot whose reader graph g is (urn:kton:view:<slot>:labels, or a generation of it).
+func readerSlot(g string) (string, bool) {
+	rest, ok := strings.CutPrefix(g, kNS+"view:")
+	if !ok {
+		return "", false
+	}
+	slot, gen, ok := strings.Cut(rest, ":labels")
+	if !ok || slot == "" || strings.Contains(slot, ":") || (gen != "" && (!strings.HasPrefix(gen, ":") || strings.Contains(gen[1:], ":") || gen == ":")) {
+		return "", false
+	}
+	return slot, true
+}
+
+// readerCurrent says whether reader graph g is the generation its view's mark names: the one urn:kton:reader names,
+// or the first one (labelsIRI) of a mark that names none.
+func (d *Daemon) readerCurrent(ctx context.Context, g string) (bool, error) {
+	slot, _ := readerSlot(g)
+	rows, err := d.selectCSV(ctx, url.Values{"query": {fmt.Sprintf(`SELECT ?p ?o WHERE { GRAPH <%s> { <%s> ?p ?o } }`, markIRI(slot), viewIRI(slot))}})
+	if err != nil {
+		return true, err
+	}
+	names := false
+	for _, r := range rows {
+		if r["p"] == readerP {
+			if r["o"] == g {
+				return true, nil
+			}
+			names = true
+		}
+	}
+	return g == labelsIRI(slot) && len(rows) > 0 && !names, nil
+}
+
+// sweepShared is ADR-025 D2.6: it collects what no reader lists and nothing will empty otherwise, which only a crash,
+// a store emptied under a build (epoch.go: the graph is written, its registration and mark are not), or a view gone
+// without letting its graphs go (a crash in dropView between its mark and the release) leaves:
+//   - a scope graph (urn:kton:sg:<n>) that is there or registered in urn:kton:shared, and that no mark lists, with
+//     its side graph and the edit it was derived by; so a side graph or an edit whose scope graph went, and a
+//     registration of a graph that is not there, go too;
+//   - a reader graph generation (urn:kton:view:<slot>:labels[:<gen>]) its view's mark does not name.
+//
+// It does not empty them itself: it marks them pending, as their last reader would have, and dropPending empties
+// them, so that a graph a query in flight reads stays (a reader that released it is named by urn:kton:releasedBy, a
+// generation by its own view) until no such query is in flight. Graphs pending already are dropPending's.
+//
+// What is there is read before what is listed: a graph is written in the update that lists it, so one written after
+// this read is no candidate. A registered graph can still be adopted after that read, by a reader whose identity for
+// it came back (kton-review R3). An adopter holds the graph's identity lock from before it reads the registry until
+// its mark lists the graph (D2.5), so the sweep marks a registered graph only under the same lock, after looking again
+// that no mark lists it. Every mark is also conditional inside the store: on no mark listing the graph (or naming the
+// generation) and on the store's epoch, so a store emptied meanwhile is left alone. protect are the views of the build
+// that sweeps; their generations are never touched. n is how many graphs were emptied.
+func (d *Daemon) sweepShared(ctx context.Context, protect []string) (n int, err error) {
+	epoch, err := d.epoch(ctx)
+	if err != nil {
+		return 0, err
+	}
+	present, err := d.selectCSV(ctx, url.Values{"query": {fmt.Sprintf(`SELECT DISTINCT ?g WHERE { GRAPH ?g { } FILTER(STRSTARTS(STR(?g), %q) || (STRSTARTS(STR(?g), "%sview:") && CONTAINS(STR(?g), ":labels"))) }`, sgPrefix, kNS)}})
+	if err != nil {
+		return 0, err
+	}
+	booked, err := d.selectCSV(ctx, url.Values{"query": {fmt.Sprintf(`SELECT ?g ?p ?o WHERE { GRAPH <%s> { ?g ?p ?o } }`, sharedGraph)}})
+	if err != nil {
+		return 0, err
+	}
+	listedRows, err := d.selectCSV(ctx, url.Values{"query": {fmt.Sprintf(`SELECT DISTINCT ?g WHERE { GRAPH ?m { ?g <%s> ?s } }`, listsP)}})
+	if err != nil {
+		return 0, err
+	}
+	listed := map[string]bool{}
+	for _, r := range listedRows {
+		listed[r["g"]] = true
+	}
+	pending, identity := map[string]bool{}, map[string]string{}
+	graphs, gens := map[string]bool{}, map[string]bool{}
+	for _, r := range booked {
+		g := r["g"]
+		switch r["p"] {
+		case dropPendingP:
+			pending[g] = true
+		case identityP:
+			identity[g] = r["o"]
+		}
+		if b := sgBase(g); b != "" {
+			graphs[b] = true
+		}
+	}
+	for _, r := range present {
+		g := r["g"]
+		if b := sgBase(g); b != "" {
+			graphs[b] = true
+		} else if slot, ok := readerSlot(g); ok && iriOK(g) && !slices.Contains(protect, slot) {
+			gens[g] = true
+		}
+	}
+	readerRows, err := d.selectCSV(ctx, url.Values{"query": {fmt.Sprintf(`SELECT ?r WHERE { GRAPH ?m { ?v <%s> ?r } }`, readerP)}})
+	if err != nil {
+		return 0, err
+	}
+	for _, r := range readerRows {
+		delete(gens, r["r"])
+	}
+	ep := epochPattern(epoch)
+	for _, g := range slices.Sorted(maps.Keys(graphs)) {
+		if listed[g] || pending[g] || !iriOK(g) {
+			continue
+		}
+		ok, err := d.markUnlisted(ctx, g, identity[g], ep)
+		if err != nil {
+			return n, err
+		}
+		if ok {
+			n++
+		}
+	}
+	for _, g := range slices.Sorted(maps.Keys(gens)) {
+		if pending[g] {
+			continue
+		}
+		slot, _ := readerSlot(g)
+		m, v := "<"+markIRI(slot)+">", "<"+viewIRI(slot)+">"
+		// Stale: the mark names another generation, or (the first generation) any, or there is no mark.
+		stale := fmt.Sprintf("FILTER NOT EXISTS { GRAPH %s { %s <%s> <%s> } } ", m, v, readerP, g)
+		if g == labelsIRI(slot) {
+			stale += fmt.Sprintf("FILTER(EXISTS { GRAPH %[1]s { %[2]s <%[3]s> ?x } } || NOT EXISTS { GRAPH %[1]s { %[2]s ?p ?o } }) ", m, v, readerP)
+		}
+		u := fmt.Sprintf(`INSERT { GRAPH <%s> { <%s> <%s> %s . <%s> <%s> "true" } } WHERE { %s%s}`, sharedGraph, g, releasedByP, v, g, dropPendingP, ep, stale)
+		if err := d.updateSweep(ctx, u); err != nil {
+			return n, err
+		}
+		n++
+	}
+	if n == 0 {
+		return 0, nil
+	}
+	return d.dropPending(ctx, ""), nil
+}
+
+// sgBase is the scope graph g is or belongs to (its side graph, its edit), "" when g is none.
+func sgBase(g string) string {
+	rest, ok := strings.CutPrefix(g, sgPrefix)
+	if !ok {
+		return ""
+	}
+	if i := strings.IndexByte(rest, ':'); i >= 0 {
+		rest = rest[:i]
+	}
+	if rest == "" {
+		return ""
+	}
+	return sgPrefix + rest
+}
+
+// sweepHook runs when the sweep holds a registered graph's identity lock, before it looks again, for a test.
+var sweepHook func(g string)
+
+// markUnlisted marks scope graph g pending a drop when no mark lists it, as its last reader would have (D2.6); id is
+// the identity it was registered under when the sweep read it, "" for none. A registered graph is marked only under
+// its identity lock (kton-review R3), and only while it is still registered under id: a reader that adopts it holds
+// that lock until its mark lists it, so the update below, which looks again inside the store, finds it listed.
+func (d *Daemon) markUnlisted(ctx context.Context, g, id, epoch string) (bool, error) {
+	if id != "" {
+		unlock, err := d.lockIdentities([]string{id})
+		if err != nil {
+			return false, err
+		}
+		defer unlock()
+		if sweepHook != nil {
+			sweepHook(g)
+		}
+		now, err := d.selectCSV(ctx, url.Values{"query": {fmt.Sprintf(`SELECT ?i WHERE { GRAPH <%s> { <%s> <%s> ?i } }`, sharedGraph, g, identityP)}})
+		if err != nil {
+			return false, err
+		}
+		for _, r := range now {
+			if r["i"] != id {
+				return false, nil // registered again under another identity meanwhile: the next sweep looks at it
+			}
+		}
+	}
+	unlisted := fmt.Sprintf("FILTER NOT EXISTS { GRAPH ?m { <%s> <%s> ?s } }", g, listsP)
+	u := fmt.Sprintf(`DELETE { GRAPH <%[1]s> { <%[2]s> ?p ?o } } WHERE { %[5]sGRAPH <%[1]s> { <%[2]s> ?p ?o FILTER(?p != <%[3]s>) } %[4]s } ;
+INSERT { GRAPH <%[1]s> { <%[2]s> <%[6]s> "true" } } WHERE { %[5]s%[4]s }`, sharedGraph, g, releasedByP, unlisted, epoch, dropPendingP)
+	if err := d.updateSweep(ctx, u); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // sharedDrops counts the shared graphs emptied once their last reader let them go, for a test.
