@@ -1900,6 +1900,21 @@ reading them, following symlinks), leaving out only the store's bookkeeping, whi
 
 A start of the daemon on a store whose write-ahead log exceeds 256 MiB first flushes it with the image's `optimize` (the daemon is stopped without a flush, and replaying the log delays the next start by a minute or more); if that fails the daemon starts on the store as it is (`TestOxigraph_AStartFlushesALargeWriteAheadLog`, `-tags docker`).
 
+A running daemon never flushes its write-ahead log, and its memory grows with the log, not with what the store
+holds (1.6-2.0 GB after a join of ~93 lanes, 0.1 GB after a restart). So the sweep (after every build, whether or not
+its eviction is due or another build runs, and `cockpit index sweep`) restarts the daemon it started when the store's write-ahead log
+exceeds 512 MiB: under the daemon lock that every start takes, the container goes, `optimize` flushes the log, and
+the daemon starts again on the same store, port, image and memory limit. Nothing in the store changes, so no view,
+mark or epoch moves. It is not done for `index.url`, for a daemon that does not answer, or while another cockpit
+holds the daemon lock. A request the daemon drops meanwhile (the connection fails, not its own deadline) MUST wait
+for the daemon lock and be sent once more, to where the lock says the daemon answers; one made under the daemon lock
+is not. A restart that fails leaves the daemon down, as a crash would, and the next query starts it.
+`index sweep` prints the flush, and its report carries it (`flushed`: the log flushed, in bytes, and the seconds the
+daemon was away).
+
+> **Checked by:** `TestOxigraph_ASweepFlushesALargeWriteAheadLog`, `TestOxigraph_ABuildFlushesALargeWriteAheadLog`,
+> `TestOxigraph_QueriesDuringAFlushAreAnswered` (`-tags docker`).
+
 A daemon a v0.5.17 cockpit started (its `daemon.json` also has `token` and `guarded`, and store schema 2) is
 refused for its schema, and its next start removes the index directory's `token` file
 (`TestOxigraph_ADaemonFromV0517IsRefusedForItsSchema`;

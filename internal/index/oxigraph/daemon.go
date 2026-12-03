@@ -56,6 +56,9 @@ type lock struct {
 	// MemoryFrom says where that limit came from: the index directory's memory file, the starting
 	// repository's index.memory, or the default.
 	MemoryFrom string `json:"memoryFrom,omitempty"`
+	// Engine is the container engine that started it, so a restart that flushes its store (flush.go) uses
+	// the same; empty in a lock written before it was recorded (then the default engine).
+	Engine string `json:"engine,omitempty"`
 	// A lock written by v0.5.17 also has "token" and "guarded"; they are ignored. Its daemon runs store
 	// schema 2 and is refused like any other of another schema (ErrMismatch).
 }
@@ -210,7 +213,8 @@ func Ensure(ctx context.Context, cfg *config.Config) (*Daemon, error) {
 	if err != nil {
 		return nil, err
 	}
-	unlock, err := flock.Lock(filepath.Join(dir, "daemon.lock"))
+	// What this start asks the daemon is made under the lock, and never waits for it again (flush.go).
+	ctx, unlock, _, err := lockDaemon(ctx, dir, false)
 	if err != nil {
 		return nil, err
 	}
@@ -327,17 +331,23 @@ func start(ctx context.Context, cfg *config.Config, dir, image string) (*Daemon,
 	if image == "" {
 		return nil, fmt.Errorf("no Oxigraph image to start (query.image), and no index.url")
 	}
+	memory, memoryFrom, _ := Wanted(cfg, dir)
+	return run(ctx, cfg.Raw.Execution.EngineOrDefault(), dir, image, memory, memoryFrom, "", walThreshold)
+}
+
+// run (re)starts the daemon of dir on its store: whatever container of it there is goes, a write-ahead log
+// above flushAbove is flushed first, and the new one listens on hostPort ("" for one the engine picks). It
+// runs under the daemon lock.
+func run(ctx context.Context, engine, dir, image, memory, memoryFrom, hostPort string, flushAbove int64) (*Daemon, error) {
 	store := filepath.Join(dir, "store")
 	if err := os.MkdirAll(store, 0o755); err != nil {
 		return nil, err
 	}
-	engine := cfg.Raw.Execution.EngineOrDefault()
 	name := containerName(dir)
-	memory, memoryFrom, _ := Wanted(cfg, dir)
 	_ = exec.CommandContext(ctx, engine, "rm", "-f", name).Run() // a stopped one of ours
 	// The token file a v0.5.17 cockpit mounted into its daemon, removed only now that the daemon is gone.
 	_ = os.Remove(filepath.Join(dir, "token"))
-	optimizeStore(ctx, engine, image, store, name+"-optimize", memory)
+	optimizeStore(ctx, engine, image, store, name+"-optimize", memory, flushAbove)
 	// Loopback only, no capabilities, as the user who owns the cache, with a memory ceiling so one
 	// unbounded query cannot take the machine down. The engine brings it back after a crash or a
 	// reboot (every lane's reads depend on it); stop removes it, so it stays stopped then.
@@ -347,7 +357,7 @@ func start(ctx context.Context, cfg *config.Config, dir, image string) (*Daemon,
 	}
 	args := []string{"run", "-d", "--name", name, "--restart", restart}
 	args = append(args, labels...)
-	args = append(args, "--publish", "127.0.0.1::7878",
+	args = append(args, "--publish", "127.0.0.1:"+hostPort+":7878",
 		"--user", fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid()),
 		"--cap-drop=ALL", "--security-opt=no-new-privileges",
 		"--memory", memory,
@@ -376,7 +386,7 @@ func start(ctx context.Context, cfg *config.Config, dir, image string) (*Daemon,
 	if err := d.schema(ctx, true); err != nil {
 		return nil, err
 	}
-	b, _ := json.MarshalIndent(lock{Container: name, URL: d.URL, Image: image, Schema: Schema, Memory: memory, MemoryFrom: memoryFrom}, "", "  ")
+	b, _ := json.MarshalIndent(lock{Container: name, URL: d.URL, Image: image, Schema: Schema, Memory: memory, MemoryFrom: memoryFrom, Engine: engine}, "", "  ")
 	return d, os.WriteFile(filepath.Join(dir, "daemon.json"), b, 0o644)
 }
 
@@ -392,14 +402,14 @@ func walSize(store string) int64 {
 	return n
 }
 
-// optimizeStore flushes a stopped store's write-ahead log into its tables when the log is large, so the
-// daemon does not replay it at start. It runs only on the start path, under the daemon lock and after the
+// optimizeStore flushes a stopped store's write-ahead log into its tables when the log is above above, so the
+// daemon does not replay it at start. It runs only on the start path (a first start, or a flush's restart), under the daemon lock and after the
 // container of this store was removed, so nothing holds the store. A failure costs only what the start
 // would have cost anyway: it is reported in one line and the daemon starts on the store as it is.
-func optimizeStore(ctx context.Context, engine, image, store, name, memory string) {
+func optimizeStore(ctx context.Context, engine, image, store, name, memory string, above int64) (flushed bool) {
 	wal := walSize(store)
-	if wal <= walThreshold {
-		return
+	if wal <= above {
+		return false
 	}
 	optimizeRuns.Add(1)
 	// A named container, so that one left behind (a timeout kills only the engine's CLI, not the
@@ -423,9 +433,10 @@ func optimizeStore(ctx context.Context, engine, image, store, name, memory strin
 		remove()
 		fmt.Fprintf(os.Stderr, "cockpit: flushing the index store before start failed (%v: %s); starting it as it is\n",
 			err, strings.TrimSpace(string(out)))
-		return
+		return false
 	}
 	fmt.Fprintf(os.Stderr, "cockpit: flushed the index store's write-ahead log in %s\n", time.Since(began).Round(time.Second))
+	return true
 }
 
 // Stop stops the machine's daemon. Its store stays; the next start serves it again.

@@ -91,6 +91,9 @@ type SweepReport struct {
 	Shared int `json:"shared"`
 	// Skipped says why nothing was swept: another build was running.
 	Skipped string `json:"skipped,omitempty"`
+	// Flushed is the restart that flushed the store's write-ahead log (flush.go), when its log was above the
+	// threshold; it is done even when Skipped says nothing else was.
+	Flushed *Flushed `json:"flushed,omitempty"`
 }
 
 func (r *SweepReport) String() string {
@@ -101,18 +104,38 @@ func (r *SweepReport) String() string {
 	for _, e := range r.Evicted {
 		rec += e.Records
 	}
-	return fmt.Sprintf("index sweep: %d registries evicted (%d records), %d views dropped, %d shared graphs emptied, %d marked unread", len(r.Evicted), rec, len(r.Views), r.Shared, r.Noted+r.ViewsNoted)
+	s := fmt.Sprintf("index sweep: %d registries evicted (%d records), %d views dropped, %d shared graphs emptied, %d marked unread", len(r.Evicted), rec, len(r.Views), r.Shared, r.Noted+r.ViewsNoted)
+	if r.Flushed != nil {
+		s += fmt.Sprintf(", %.2f GB of write-ahead log flushed (daemon restarted in %.0f s)", float64(r.Flushed.WAL)/(1<<30), r.Flushed.Seconds)
+	}
+	return s
 }
 
 func sweepMarker(dir string) string { return filepath.Join(dir, "sweep") }
 
 // sweepAfterBuild runs the sweep a build ends with, at most once per sweepEvery per index directory.
 // It never fails a query: what it cannot do waits for the next build.
+//
+// After it, due or not, a store whose write-ahead log is above flushThreshold is flushed (flush.go): the check is
+// a stat of the log's files, and the log grows with every build, not once an hour.
 func (d *Daemon) sweepAfterBuild(ctx context.Context, slot string, protect []string) *SweepReport {
 	sweepsConsidered.Add(1)
 	if d.Dir == "" {
 		return nil
 	}
+	rep := d.sweepIfDue(ctx, slot, protect)
+	// Not cut off with the query that built: a flush stopped halfway leaves the daemon down until the next query.
+	if f := d.flushIfLarge(context.WithoutCancel(ctx)); f != nil {
+		if rep == nil {
+			rep = &SweepReport{Evicted: []EvictedRegistry{}, Views: []EvictedView{}}
+		}
+		rep.Flushed = f
+	}
+	return rep
+}
+
+// sweepIfDue is the sweep a build ends with when one is due.
+func (d *Daemon) sweepIfDue(ctx context.Context, slot string, protect []string) *SweepReport {
 	now := readClock()
 	due := func() bool {
 		b, err := os.ReadFile(sweepMarker(d.Dir))
@@ -163,6 +186,9 @@ func (d *Daemon) Sweep(ctx context.Context, protect, protectSlots []string, olde
 	rep, err := d.sweep(ctx, protectSlots, ids, older)
 	if err == nil && rep.Skipped == "" {
 		_ = os.WriteFile(sweepMarker(d.Dir), []byte(readClock().UTC().Format(time.RFC3339Nano)), 0o644)
+	}
+	if err == nil {
+		rep.Flushed = d.flushIfLarge(context.WithoutCancel(ctx))
 	}
 	return rep, err
 }

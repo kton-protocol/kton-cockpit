@@ -382,6 +382,9 @@ func runIndexSweep(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	if f := rep.Flushed; f != nil {
+		fmt.Printf("flushed %.2f GB of the store's write-ahead log: the daemon restarted on it in %.0f s\n", float64(f.WAL)/(1<<30), f.Seconds)
+	}
 	if rep.Skipped != "" {
 		fmt.Printf("nothing swept: %s\n", rep.Skipped)
 		return nil

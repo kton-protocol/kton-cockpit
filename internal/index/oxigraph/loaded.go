@@ -104,7 +104,7 @@ func (d *Daemon) LoadGraph(ctx context.Context, cfg *config.Config, hexHash stri
 		if err != nil {
 			return nil, err
 		}
-		if _, err := do(req); err != nil {
+		if _, err := d.do(req); err != nil {
 			_, _ = d.request(ctx, "/update", "", "update", "DROP SILENT GRAPH <"+g+">")
 			return nil, fmt.Errorf("%w: the engine could not read it as %s: %v", ErrLoadRefused, mediaType, err)
 		}
