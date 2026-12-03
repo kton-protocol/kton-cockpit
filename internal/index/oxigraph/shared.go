@@ -765,7 +765,10 @@ func (d *Daemon) markUnlisted(ctx context.Context, g, id, epoch string) (bool, e
 		}
 		for _, r := range now {
 			if r["i"] != id {
-				return false, nil // registered again under another identity meanwhile: the next sweep looks at it
+				// Registered again under another identity meanwhile: the next sweep looks at it. Defensive: the
+				// update below re-checks inside the store that no mark lists g, which already covers an adoption
+				// racing the sweep (kton-review N2 on #343).
+				return false, nil
 			}
 		}
 	}
