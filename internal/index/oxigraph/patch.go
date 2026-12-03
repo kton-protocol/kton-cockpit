@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"net/url"
@@ -13,6 +14,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 
 	"kton.dev/nekton/nanopub"
@@ -45,6 +47,9 @@ var (
 	fullBuilds, patchBuilds, quadGraphsRead atomic.Int64
 	lastFallback                            atomic.Value // string: why the last patch gave way to a full build
 )
+
+// arrivedChunk is how many moved registries one request of a patch reads the arrivals of.
+var arrivedChunk = 200
 
 // builtInfo is what a view is marked with besides its key: the arrival number and generation of each of
 // its registries at the time it was built, and the fingerprint of the configuration it was built under.
@@ -86,6 +91,11 @@ type viewMark struct {
 	key, defHash, fingerprint, labels string
 	trusts, inputs                    string // "" for inputs: a view marked before ADR-025 D3
 	builtAt, builtGen                 map[string]int
+	// Read from the same graph in the same request, for the patch that holds the slot's lock, so that nothing
+	// else writes the mark between: the scope graphs it lists, its reader graph, and the state hash of each graph.
+	listed map[string]listing
+	reader string
+	hash   map[string]string
 }
 
 func (d *Daemon) readMark(ctx context.Context, slot string) (viewMark, error) {
@@ -93,10 +103,33 @@ func (d *Daemon) readMark(ctx context.Context, slot string) (viewMark, error) {
 	if err != nil {
 		return viewMark{}, err
 	}
-	m := viewMark{builtAt: map[string]int{}, builtGen: map[string]int{}}
+	m := viewMark{builtAt: map[string]int{}, builtGen: map[string]int{}, hash: map[string]string{}, reader: labelsIRI(slot)}
+	byGraph := map[string]*listing{}
+	scopeOf := map[string]string{}
+	lst := func(g string) *listing {
+		if byGraph[g] == nil {
+			byGraph[g] = &listing{graph: g}
+		}
+		return byGraph[g]
+	}
 	for _, r := range rows {
 		s, p, o := r["s"].Value, r["p"].Value, r["o"].Value
 		switch {
+		case p == listsP:
+			lst(s)
+			scopeOf[s] = scopeFromIRI(o)
+		case p == identityP:
+			lst(s).identity = o
+		case p == publicP:
+			lst(s).public = o
+		case p == privateP:
+			lst(s).private = o == "true"
+		case s == viewIRI(slot) && p == readerP:
+			if iriOK(o) {
+				m.reader = o
+			}
+		case p == kNS+"hash":
+			m.hash[s] = o
 		case s == viewIRI(slot) && p == kNS+"key":
 			m.key = o
 		case s == viewIRI(slot) && p == kNS+"defHash":
@@ -114,6 +147,10 @@ func (d *Daemon) readMark(ctx context.Context, slot string) (viewMark, error) {
 		case p == kNS+"builtGen":
 			m.builtGen[s], _ = strconv.Atoi(o)
 		}
+	}
+	m.listed = map[string]listing{}
+	for g, sc := range scopeOf {
+		m.listed[sc] = *byGraph[g]
 	}
 	return m, nil
 }
@@ -140,6 +177,19 @@ func (d *Daemon) selectTerms(ctx context.Context, q string) ([]map[string]Term, 
 		return nil, err
 	}
 	return res.Terms, nil
+}
+
+// together runs fs at once and returns the first error: reads of the store that do not depend on each other, so
+// a patch waits for the slowest of them instead of their sum.
+func together(fs ...func() error) error {
+	errs := make([]error, len(fs))
+	var wg sync.WaitGroup
+	for i, f := range fs {
+		wg.Add(1)
+		go func() { defer wg.Done(); errs[i] = f() }()
+	}
+	wg.Wait()
+	return errors.Join(errs...)
 }
 
 // inChunks calls f with xs in pieces a query can carry.
@@ -267,9 +317,16 @@ func (d *Daemon) recordsOf(ctx context.Context, regs []string, trusted map[strin
 		for _, g := range part {
 			vs.WriteString(" <" + g + ">")
 		}
-		held, err := d.selectCSV(ctx, url.Values{"query": {fmt.Sprintf(`SELECT DISTINCT ?reg ?rec ?layer WHERE { GRAPH <%s> {
+		var held, attested []map[string]string
+		if err := together(func() (err error) {
+			held, err = d.selectCSV(ctx, url.Values{"query": {fmt.Sprintf(`SELECT DISTINCT ?reg ?rec ?layer WHERE { GRAPH <%s> {
   VALUES ?reg { %s } VALUES ?rec {%s } ?reg <%sholds> ?rec . ?rec <%slayer> ?layer } }`, indexGraph, strings.Join(rv, " "), vs.String(), kNS, kNS)}})
-		if err != nil {
+			return
+		}, func() (err error) {
+			attested, err = d.selectCSV(ctx, url.Values{"query": {fmt.Sprintf(`SELECT DISTINCT ?reg ?rec ?ag ?kid WHERE { GRAPH <%s> {
+  VALUES ?reg { %s } VALUES ?rec {%s } ?reg <%sattests> ?ag . ?ag <%sof> ?rec ; <%skeyid> ?kid } }`, indexGraph, strings.Join(rv, " "), vs.String(), kNS, kNS, kNS)}})
+			return
+		}); err != nil {
 			return err
 		}
 		for _, r := range held {
@@ -277,11 +334,6 @@ func (d *Daemon) recordsOf(ctx context.Context, regs []string, trusted map[strin
 				out[r["rec"]] = &recGraphs{layer: r["layer"], graph: r["rec"]}
 			}
 			holds[[2]string{r["reg"], r["rec"]}] = true
-		}
-		attested, err := d.selectCSV(ctx, url.Values{"query": {fmt.Sprintf(`SELECT DISTINCT ?reg ?rec ?ag ?kid WHERE { GRAPH <%s> {
-  VALUES ?reg { %s } VALUES ?rec {%s } ?reg <%sattests> ?ag . ?ag <%sof> ?rec ; <%skeyid> ?kid } }`, indexGraph, strings.Join(rv, " "), vs.String(), kNS, kNS, kNS)}})
-		if err != nil {
-			return err
 		}
 		seen := map[string]bool{}
 		for _, r := range attested {
@@ -469,25 +521,43 @@ func (d *Daemon) patchView(ctx context.Context, in patchIn) (ds *prepared, ok bo
 		return nil, false, nil
 	}
 
-	// What arrived: the graphs each registry numbered past the number the view was built at.
+	// What arrived: the graphs each registry numbered past the number the view was built at. One request for
+	// every registry that moved, not one per registry: a round in which most of a reader's sources moved asked
+	// two per source, which made most of the patch's time (lanes-scale, PLAN finding 32).
 	delta := map[string]deltaRow{}
 	settled := map[string]bool{} // claims a registry's kernel took out of waiting since
+	type arrivedSpan struct {
+		id       string
+		from, to int
+	}
+	var ranges []arrivedSpan
 	for _, r := range in.regs {
 		from, to := mark.builtAt[r], in.built.arrivals[r]
 		if to <= from {
 			continue
 		}
-		rows, err := d.selectTerms(ctx, fmt.Sprintf(`SELECT ?g ?layer ?rec ?kid WHERE { GRAPH <%s> { ?g <%sarrived:%s> ?n FILTER(?n > %d && ?n <= %d)
-  OPTIONAL { ?g <%slayer> ?layer } OPTIONAL { ?g <%sof> ?rec . ?g <%skeyid> ?kid } } }`,
-			indexGraph, kNS, strings.TrimPrefix(r, kNS+"reg:"), from, to, kNS, kNS, kNS))
+		ranges = append(ranges, arrivedSpan{strings.TrimPrefix(r, kNS+"reg:"), from, to})
+	}
+	// Each registry's range is one branch of a union under its own predicate, so the store reads it by that
+	// predicate as the request per registry did.
+	union := func(part []arrivedSpan, pred, subj string) string {
+		bs := make([]string, len(part))
+		for i, x := range part {
+			bs[i] = fmt.Sprintf(`{ %s <%s%s:%s> ?n FILTER(?n > %d && ?n <= %d) }`, subj, kNS, pred, x.id, x.from, x.to)
+		}
+		return strings.Join(bs, " UNION ")
+	}
+	for i := 0; i < len(ranges); i += arrivedChunk {
+		part := ranges[i:min(i+arrivedChunk, len(ranges))]
+		rows, err := d.selectTerms(ctx, fmt.Sprintf(`SELECT ?g ?layer ?rec ?kid WHERE { GRAPH <%s> { %s
+  OPTIONAL { ?g <%slayer> ?layer } OPTIONAL { ?g <%sof> ?rec . ?g <%skeyid> ?kid } } }`, indexGraph, union(part, "arrived", "?g"), kNS, kNS, kNS))
 		if err != nil {
 			return nil, false, err
 		}
 		for _, row := range rows {
 			delta[row["g"].Value] = deltaRow{row["layer"].Value, row["rec"].Value, row["kid"].Value}
 		}
-		rows, err = d.selectTerms(ctx, fmt.Sprintf(`SELECT ?c WHERE { GRAPH <%s> { ?c <%ssettled:%s> ?n FILTER(?n > %d && ?n <= %d) } }`,
-			indexGraph, kNS, strings.TrimPrefix(r, kNS+"reg:"), from, to))
+		rows, err = d.selectTerms(ctx, fmt.Sprintf(`SELECT DISTINCT ?c WHERE { GRAPH <%s> { %s } }`, indexGraph, union(part, "settled", "?c")))
 		if err != nil {
 			return nil, false, err
 		}
@@ -524,23 +594,28 @@ func (d *Daemon) patchView(ctx context.Context, in patchIn) (ds *prepared, ok bo
 	for _, r := range in.regs {
 		regOf[strings.TrimPrefix(r, kNS+"reg:")] = r
 	}
-	if err := inChunks(slices.Sorted(maps.Keys(delta)), func(part []string) error {
-		var vs strings.Builder
-		for _, g := range part {
-			vs.WriteString(" <" + g + ">")
-			isNew[g] = true
-		}
-		rows, err := d.selectTerms(ctx, fmt.Sprintf(`SELECT ?g ?p ?n WHERE { GRAPH <%s> { VALUES ?g {%s } ?g ?p ?n FILTER(STRSTARTS(STR(?p), "%sarrived:")) } }`, indexGraph, vs.String(), kNS))
-		if err != nil {
-			return err
-		}
-		for _, row := range rows {
-			reg, mine := regOf[strings.TrimPrefix(row["p"].Value, kNS+"arrived:")]
-			if n, _ := strconv.Atoi(row["n"].Value); mine && n <= mark.builtAt[reg] {
-				isNew[row["g"].Value] = false
+	// The claims some registry holds waiting are read beside it: they do not depend on the delta.
+	nektonRegs := in.nektonRegs()
+	var wait []string
+	if err := together(func() (err error) { wait, err = d.waiting(ctx, slot, nektonRegs); return }, func() error {
+		return inChunks(slices.Sorted(maps.Keys(delta)), func(part []string) error {
+			var vs strings.Builder
+			for _, g := range part {
+				vs.WriteString(" <" + g + ">")
+				isNew[g] = true
 			}
-		}
-		return nil
+			rows, err := d.selectTerms(ctx, fmt.Sprintf(`SELECT ?g ?p ?n WHERE { GRAPH <%s> { VALUES ?g {%s } ?g ?p ?n FILTER(STRSTARTS(STR(?p), "%sarrived:")) } }`, indexGraph, vs.String(), kNS))
+			if err != nil {
+				return err
+			}
+			for _, row := range rows {
+				reg, mine := regOf[strings.TrimPrefix(row["p"].Value, kNS+"arrived:")]
+				if n, _ := strconv.Atoi(row["n"].Value); mine && n <= mark.builtAt[reg] {
+					isNew[row["g"].Value] = false
+				}
+			}
+			return nil
+		})
 	}); err != nil {
 		return nil, false, err
 	}
@@ -575,11 +650,6 @@ func (d *Daemon) patchView(ctx context.Context, in patchIn) (ds *prepared, ok bo
 	// Which chains resolved. The kernel of each registry said so when it was read; of the claims every
 	// registry holds waiting, the kernel's union of the slot's registries settles those whose seed or
 	// predecessor arrived in the delta (decision 2 of the ADR's build: not on every patch).
-	nektonRegs := in.nektonRegs()
-	wait, err := d.waiting(ctx, slot, nektonRegs)
-	if err != nil {
-		return nil, false, err
-	}
 	hexes0 := map[string]bool{}
 	for _, set := range []map[string]bool{nektonNew, nektonAny, attrNew, settled} {
 		for h := range set {
@@ -590,16 +660,13 @@ func (d *Daemon) patchView(ctx context.Context, in patchIn) (ds *prepared, ok bo
 		hexes0[h] = true
 	}
 	h0 := setList(hexes0)
-	chain, err := d.rowsIn(ctx, chainIRI(slot), h0)
-	if err != nil {
-		return nil, false, err
-	}
-	links, err := d.rowsIn(ctx, linksGraph, h0)
-	if err != nil {
-		return nil, false, err
-	}
-	kRes, err := d.kernelResolved(ctx, nektonRegs, h0)
-	if err != nil {
+	var chain, links map[string]chainRow
+	var kRes map[string]bool
+	if err := together(
+		func() (err error) { chain, err = d.rowsIn(ctx, chainIRI(slot), h0); return },
+		func() (err error) { links, err = d.rowsIn(ctx, linksGraph, h0); return },
+		func() (err error) { kRes, err = d.kernelResolved(ctx, nektonRegs, h0); return },
+	); err != nil {
 		return nil, false, err
 	}
 	// Arrived, for the union's question: in the delta, or held waiting until now and settled by a kernel.
@@ -741,10 +808,7 @@ func (d *Daemon) patchView(ctx context.Context, in patchIn) (ds *prepared, ok bo
 	// ADR-025 D2: the scopes the delta touches (D2.3 step 2). A scope is touched when a claim of it arrived, was
 	// admitted or settled, or gained an attestation by a trusted key (its identity's rows moved), and when a node
 	// of the delta names one of its claims in replaces from another scope (kton-review R1).
-	old, err := d.readListings(ctx, slot)
-	if err != nil {
-		return nil, false, err
-	}
+	old := mark.listed
 	touchHex := map[string]bool{}
 	for _, set := range []map[string]bool{nektonAny, settled, admitted} {
 		for h := range set {
@@ -886,10 +950,7 @@ func (d *Daemon) patchView(ctx context.Context, in patchIn) (ds *prepared, ok bo
 	}
 	// The reader graph's metadata of the graphs the touched scopes list now: carried over by a derive, and the
 	// claim count the copy threshold reads.
-	labelsG, err := d.readerGraph(ctx, slot)
-	if err != nil {
-		return nil, false, err
-	}
+	labelsG := mark.reader
 	oldMeta := map[string][]Quad{}
 	var oldGraphs []string
 	for s := range touched {
@@ -1556,17 +1617,12 @@ func (d *Daemon) patchView(ctx context.Context, in patchIn) (ds *prepared, ok bo
 	}
 	slices.Sort(listed)
 	unionEdit(&u, slot, unionDel, unionIns, movedGraphs, byEdit, listed)
-	oldHash := map[string]string{}
-	hashRows, err := d.selectTerms(ctx, "SELECT ?g ?h WHERE { GRAPH "+m+" { ?g <"+kNS+"hash> ?h } }")
-	if err != nil {
-		return nil, false, err
-	}
-	for _, r := range hashRows {
-		oldHash[r["g"].Value] = r["h"].Value
-	}
+	oldHash := maps.Clone(mark.hash)
 	// A scope that moves to another graph moves the reader graph to a new generation (kton-review F2 on #342): a query
 	// that prepared before keeps the one its dataset names, whose metadata describes the graphs it lists. The old
 	// generation is emptied once no query of this reader reads it (dropPending).
+	var unmarked []string // (subject predicate) pairs whose lines leave the mark
+	unmark := func(s, p string) { unmarked = append(unmarked, " ("+s+" <"+p+">)") }
 	readerNow := labelsG
 	for _, p := range plans {
 		if p.old.graph != "" && p.graph != p.old.graph && readerNow == labelsG {
@@ -1584,8 +1640,8 @@ func (d *Daemon) patchView(ctx context.Context, in patchIn) (ds *prepared, ok bo
 		oldHash[readerNow] = oldHash[labelsG]
 		gone = append(gone, labelsG)
 		u.WriteString("INSERT DATA { GRAPH <" + sharedGraph + "> { " + releasedBy(labelsG, slot) + "<" + labelsG + "> <" + dropPendingP + "> \"true\" . } } ;\n")
-		u.WriteString("DELETE WHERE { GRAPH " + m + " { <" + labelsG + "> <" + kNS + "hash> ?x } } ;\n")
-		u.WriteString("DELETE WHERE { GRAPH " + m + " { " + v + " <" + readerP + "> ?x } } ;\n")
+		unmark("<"+labelsG+">", kNS+"hash")
+		unmark(v, readerP)
 	}
 	newHash := map[string]string{}
 	for _, g := range slices.Sorted(maps.Keys(e)) {
@@ -1599,16 +1655,16 @@ func (d *Daemon) patchView(ctx context.Context, in patchIn) (ds *prepared, ok bo
 		newHash[g] = nextState(oldHash[g], x)
 	}
 	if relabelAll {
-		u.WriteString("DELETE WHERE { GRAPH " + m + " { " + v + " <" + kNS + "labels> ?x } } ;\n")
+		unmark(v, kNS+"labels")
 	}
 	// A view seeded from its predecessor names the predecessor's keys and inputs until here (ADR-025 D3).
 	reinputs := mark.trusts != in.built.trusts || mark.inputs != in.built.inputs
 	if reinputs {
-		u.WriteString("DELETE WHERE { GRAPH " + m + " { " + v + " <" + kNS + "trusts> ?x } } ;\n")
-		u.WriteString("DELETE WHERE { GRAPH " + m + " { " + v + " <" + kNS + "inputs> ?x } } ;\n")
+		unmark(v, kNS+"trusts")
+		unmark(v, kNS+"inputs")
 	}
-	u.WriteString("DELETE WHERE { GRAPH " + m + " { " + v + " <" + kNS + "key> ?x } } ;\n")
-	u.WriteString("DELETE WHERE { GRAPH " + m + " { " + v + " <" + kNS + "defHash> ?x } } ;\n")
+	unmark(v, kNS+"key")
+	unmark(v, kNS+"defHash")
 	// Only the registries that brought something get a new builtAt: the others' stands (their generation is
 	// what the gate above required, so builtGen stands too), and a patch over a few moved registries of a
 	// large union does not rewrite a line per registry.
@@ -1623,15 +1679,24 @@ func (d *Daemon) patchView(ctx context.Context, in patchIn) (ds *prepared, ok bo
 		}
 	}
 	for _, r := range moved {
-		u.WriteString("DELETE WHERE { GRAPH " + m + " { <" + r + "> <" + kNS + "builtAt> ?x } } ;\n")
+		unmark("<"+r+">", kNS+"builtAt")
 	}
 	for _, g := range slices.Sorted(maps.Keys(newHash)) {
-		u.WriteString("DELETE WHERE { GRAPH " + m + " { <" + g + "> <" + kNS + "hash> ?x } } ;\n")
+		unmark("<"+g+">", kNS+"hash")
 	}
+	var unlisted []string
 	for _, s := range slices.Sorted(maps.Keys(plans)) {
 		if g := plans[s].old.graph; g != "" {
-			u.WriteString("DELETE WHERE { GRAPH " + m + " { <" + g + "> ?p ?x } } ;\n")
+			unlisted = append(unlisted, g)
 		}
+	}
+	// What the mark says no longer, in two statements rather than one per line (PLAN finding 33): nothing in this
+	// update reads the mark before the lines that replace them.
+	if len(unmarked) > 0 {
+		u.WriteString("DELETE { GRAPH " + m + " { ?s ?p ?x } } WHERE { VALUES (?s ?p) {" + strings.Join(unmarked, "") + " } GRAPH " + m + " { ?s ?p ?x } } ;\n")
+	}
+	if len(unlisted) > 0 {
+		u.WriteString("DELETE { GRAPH " + m + " { ?s ?p ?x } } WHERE { VALUES ?s {" + iriValues(unlisted) + " } GRAPH " + m + " { ?s ?p ?x } } ;\n")
 	}
 	// The mark only while the store is the one this patch read (epoch.go): over a store emptied meanwhile the
 	// view stays without its key, and the next build replaces it whole.

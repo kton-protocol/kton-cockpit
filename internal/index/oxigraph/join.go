@@ -182,19 +182,25 @@ func (d *Daemon) seedFromPredecessor(ctx context.Context, in patchIn) (bool, err
 		beforeSeedCopy(pred)
 	}
 	from, to := viewIRI(pred), viewIRI(in.slot)
-	graphsOf := func(prefix string) ([]string, error) {
-		rows, err := d.selectCSV(ctx, mapForm(fmt.Sprintf(`SELECT DISTINCT ?g WHERE { GRAPH ?g { } FILTER(STRSTARTS(STR(?g), "%s:")) }`, prefix)))
+	// The graphs of the predecessor and those a seed of the new slot left, in one pass over the store's graph
+	// names, not one each.
+	graphsOf := func(a, b string) (as, bs []string, err error) {
+		rows, err := d.selectCSV(ctx, mapForm(fmt.Sprintf(`SELECT DISTINCT ?g WHERE { GRAPH ?g { } FILTER(STRSTARTS(STR(?g), "%s:") || STRSTARTS(STR(?g), "%s:")) }`, a, b)))
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
-		var out []string
 		for _, r := range rows {
-			if iriOK(r["g"]) {
-				out = append(out, r["g"])
+			switch g := r["g"]; {
+			case !iriOK(g):
+			case strings.HasPrefix(g, a+":"):
+				as = append(as, g)
+			case strings.HasPrefix(g, b+":"):
+				bs = append(bs, g)
 			}
 		}
-		slices.Sort(out)
-		return out, nil
+		slices.Sort(as)
+		slices.Sort(bs)
+		return as, bs, nil
 	}
 	// The seed lists the predecessor's shared scope graphs (ADR-025 D2): from the copy on, the predecessor sees
 	// them listed elsewhere and patches them only on a copy. Their identity locks are held across the copy, so a
@@ -213,11 +219,7 @@ func (d *Daemon) seedFromPredecessor(ctx context.Context, in patchIn) (bool, err
 		return false, err
 	}
 	defer unlockIDs()
-	old, err := graphsOf(from)
-	if err != nil {
-		return false, err
-	}
-	leftover, err := graphsOf(to)
+	old, leftover, err := graphsOf(from, to)
 	if err != nil {
 		return false, err
 	}

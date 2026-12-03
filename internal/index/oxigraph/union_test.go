@@ -166,6 +166,11 @@ func TestOxigraph_AnIncrementalUnionIsTheUnionOfItsGraphs(t *testing.T) {
 		{"the graph that keeps it is removed", map[string][]oxigraph.Quad{"b": {q("b"), shared}}},
 		{"the other comes back with it", map[string][]oxigraph.Quad{"a": {q("a"), shared}, "b": {q("b"), shared}}},
 		{"both give it up at once", map[string][]oxigraph.Quad{"a": {q("a3")}, "b": {q("b3")}}},
+		// A moved graph's successor writes only what its predecessor did not hold (PLAN finding 33): a triple that
+		// passes from one graph to the other in one edit stays, both ways, and one both successors take arrives.
+		{"a triple passes from one graph to the other", map[string][]oxigraph.Quad{"a": {q("a3"), q("b3")}, "b": {q("b4")}}},
+		{"and back, with one both take", map[string][]oxigraph.Quad{"a": {q("a4"), q("new")}, "b": {q("b4"), q("b3"), q("new")}}},
+		{"a third graph comes in with what the others hold", map[string][]oxigraph.Quad{"a": {q("a4"), q("new")}, "b": {q("b4")}, "c": {q("b3"), q("new"), q("c")}}},
 	}
 	// Modes: every changed graph moves to a fresh one read whole; both edited in place; one in place; every changed
 	// graph adopted by its recorded edit (the repeated triple is in an edit's deletions while the other graph

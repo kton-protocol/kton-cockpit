@@ -2157,9 +2157,16 @@ change, included), when a source was renamed or moved in the order, and when a r
 predecessor stays while it is copied and goes, when superseded, only after the query on the new view has
 noted that view as current. The copied mark and the patch's mark are written only under the store epoch the
 build read, and a view seeded from a predecessor that changed between its kept file and the copy is built whole. A changed name or tier that arrives with new records is written in the same
-update as the records, so that query's answer names the signers by the new names.
+update as the records, so that query's answer names the signers by the new names. A patch's cost SHOULD NOT grow
+with requests per registry or statements per graph: what every moved registry brought since the view was built is
+read in one request for all of them (one more for the claims a kernel settled), not one per registry; the patch's
+update edits the union and the mark with one statement per kind of change, the graphs named in it, not one per
+graph or line; and a scope graph adopted in place of another writes into the union only what its predecessor did
+not hold (the union holds the predecessor whole until then). A patch that reads the moved registries in several
+requests or in one MUST give the same view.
 
-> **Checked by:** `TestOxigraph_APatchedViewIsAFullBuild`, `TestOxigraph_APatchedViewNeedsEachNeighbourAndEachArrival`,
+> **Checked by:** `TestOxigraph_APatchReadsWhatEveryMovedRegistryBrought`, `TestOxigraph_AnIncrementalUnionIsTheUnionOfItsGraphs`,
+> `TestOxigraph_APatchedViewIsAFullBuild`, `TestOxigraph_APatchedViewNeedsEachNeighbourAndEachArrival`,
 > `TestOxigraph_AJoinOfOneRegistryIsAPatch`, `TestOxigraph_ARenameAndANewClaimInOneQueryGiveTheNewName`,
 > `TestOxigraph_ARebuildBetweenTheSeedAndThePatchBuildsAgain`, `TestOxigraph_APredecessorPatchedDuringTheSeedIsBuiltWhole`,
 > `TestOxigraph_ARegistryThatLostRecordsIsBuiltWholeNotPatched` (`-tags docker`), `TestJoin_OnlyAGrowthIsAPatch`.
