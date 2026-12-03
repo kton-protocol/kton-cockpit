@@ -17,6 +17,7 @@ import (
 	"github.com/kton-protocol/kton-cockpit/cockpit/show"
 	"github.com/kton-protocol/kton-cockpit/internal/binaries"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
+	"github.com/kton-protocol/kton-cockpit/internal/trace"
 )
 
 // SayRequest is cockpit_say's argument shape — the "sagen" verb: bind a claim, from an allowed
@@ -214,9 +215,9 @@ func (c *Cockpit) Say(ctx context.Context, in SayRequest) (*SayResult, error) {
 	}
 	r := binaries.New(cfg)
 	tr := newTrace("say")
-	defer tr.end()
+	defer tr.End()
 	p, prepErr := prepareSay(ctx, cfg, r, in)
-	tr.mark("prepare (template, subject, fields)")
+	tr.Mark("prepare (template, subject, fields)")
 	if prepErr != nil {
 		return nil, prepErr
 	}
@@ -244,12 +245,12 @@ func (c *Cockpit) Say(ctx context.Context, in SayRequest) (*SayResult, error) {
 		}
 	}
 	defer releaseClaims()
-	tr.mark("the claims lock")
+	tr.Mark("the claims lock")
 	chain, head, viaKernel, cerr := resolveChain(ctx, r, cfg, in.Scope)
 	if viaKernel {
-		tr.mark("the scope's head (kernel, scope files)")
+		tr.Mark("the scope's head (kernel, scope files)")
 	} else {
-		tr.mark("the scope's head (reads the union)")
+		tr.Mark("the scope's head (reads the union)")
 	}
 	if cerr != "" {
 		return nil, Refuse("scope.unknown", "", "%s", cerr)
@@ -280,10 +281,10 @@ func (c *Cockpit) Say(ctx context.Context, in SayRequest) (*SayResult, error) {
 			sets["replaces"], replacedPrev = prev, prev
 		}
 	}
-	tr.mark("the previous claim")
+	tr.Mark("the previous claim")
 	claimID, err := r.Annotate(ctx, in.Subject, in.Template, sets, signKey, chain)
 	releaseClaims()
-	tr.mark("sign and store")
+	tr.Mark("sign and store")
 	var changed *binaries.TemplateChanged
 	if errors.As(err, &changed) {
 		return nil, Refuse("template.changed", "SPEC §8", "%s", changed.Reason)
@@ -332,7 +333,7 @@ func (c *Cockpit) Say(ctx context.Context, in SayRequest) (*SayResult, error) {
 		registryPaths = append(registryPaths, written...)
 	}
 	_, perr := PersistStrict(ctx, cfg, registryPaths, "claim: "+in.Template+" on "+in.Subject)
-	tr.mark("persist (commit, push)")
+	tr.Mark("persist (commit, push)")
 	pending, err := PendingIfBusy(perr, "the claim "+claimID)
 	if err != nil {
 		return nil, refuseStored(stored, nil, StoreCode(err), "", "git commit/push of the claim registry failed: %v", err)
@@ -378,9 +379,9 @@ func (c *Cockpit) Say(ctx context.Context, in SayRequest) (*SayResult, error) {
 // teammate's claim as the scope's head, a seed from a source) is held there deferred and stays out of about,
 // so only then is the union of the own registry and the sources read, in place: it resolves the claim, and
 // the answer says what it waits for.
-func confirmSay(ctx context.Context, r *binaries.Runner, claimID, subject string, tr *trace) (confirmation, waitingOn string, err error) {
+func confirmSay(ctx context.Context, r *binaries.Runner, claimID, subject string, tr *trace.T) (confirmation, waitingOn string, err error) {
 	claims, err := r.OwnAbout(subject)
-	tr.mark("confirm (reads the own registry)")
+	tr.Mark("confirm (reads the own registry)")
 	if err != nil {
 		return "", "", refuseStored([]string{claimID}, nil, "kernel", "", "claim was recorded but confirmation query (nekton about) failed: %v", err)
 	}
@@ -400,7 +401,7 @@ func confirmSay(ctx context.Context, r *binaries.Runner, claimID, subject string
 	}
 	held, uerr := r.UnionResolves(ctx, claimID)
 	resolved := held[claimID]
-	tr.mark("confirm (reads the federation)")
+	tr.Mark("confirm (reads the federation)")
 	if uerr != nil || !resolved {
 		why := "no registry of the federation holds it"
 		if uerr != nil {

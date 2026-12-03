@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **`COCKPIT_TRACE=1` traces an `ask`** as it traces a `say` (MH, 03.12.): `trace ask: <phase> <s>s` on stderr for
+  opening the configuration, resolving the query, opening the index, the position check (the view's key from a
+  stat per source, the kept view, the index's states of the registries), the delta projection with a line
+  `· <layer> <source>` per source read (and `· waited for …` when another cockpit held its lock), the counters,
+  patching or building the view, the sweep after a build, the engine's query, letting the view go and assembling
+  the answer, then the total. Without the variable nothing is printed and nothing is timed. The trace moved to
+  `internal/trace`, carried through the context, so the index marks its own phases. For the lanes scale test, to
+  choose the next speed fix from where an ask spends its time.
+
 ## v0.5.18 — 2026-12-03
 
 A performance release (MH, 03.12.), measured on its build of #342 by the lanes scale test (93 lanes, 6 rounds,

@@ -13,6 +13,7 @@ import (
 	"github.com/kton-protocol/kton-cockpit/internal/config"
 	"github.com/kton-protocol/kton-cockpit/internal/index"
 	"github.com/kton-protocol/kton-cockpit/internal/index/oxigraph"
+	"github.com/kton-protocol/kton-cockpit/internal/trace"
 )
 
 // runSparql evaluates a free query where a vocabulary query is evaluated (query.go): on the index
@@ -30,15 +31,19 @@ func runSparql(ctx context.Context, cfg *config.Config, q, dataset string, timeo
 	if err != nil {
 		return nil, refuse("trust", "", "%v", err)
 	}
+	tr := trace.From(ctx)
+	tr.Mark("check the query, the trusted keys")
 	via := "a container for this query"
 	if cfg.Raw.Index.Kind == "oxigraph" {
 		d, err := oxigraph.Ensure(ctx, cfg)
+		tr.Mark("open the index (daemon)")
 		if err == nil {
 			missing := 0
 			if cfg.Raw.Index.Derived.Enabled {
 				if missing, err = reloadMissing(ctx, cfg, d); err != nil {
 					return nil, refuse("index", "SPEC §12.6", "loading again what this checkout loaded: %v", err)
 				}
+				tr.Mark("load again what this checkout loaded")
 			}
 			a, err := oxigraph.Free(ctx, d, cfg, keys, q, dataset, timeout)
 			if err != nil {
@@ -66,6 +71,7 @@ func runSparql(ctx context.Context, cfg *config.Config, q, dataset string, timeo
 		via += "; not the index: " + err.Error()
 	}
 	body, graphs, err := inContainer(ctx, cfg, keys, nil, nil, []byte(q), "json", dataset, timeout)
+	tr.Mark("query (a container)")
 	if err != nil {
 		// Both ways failed: say why the index was not used too, or only the second failure is seen
 		// (userinterface, 21.11.: a container error hid that the index could not be started).

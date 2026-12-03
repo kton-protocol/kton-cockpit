@@ -10,6 +10,7 @@ import (
 
 	"github.com/kton-protocol/kton-cockpit/internal/config"
 	"github.com/kton-protocol/kton-cockpit/internal/index"
+	"github.com/kton-protocol/kton-cockpit/internal/trace"
 )
 
 // free.go answers a query someone wrote (ask's sparql) rather than one an allowed package brings.
@@ -65,11 +66,15 @@ func Free(ctx context.Context, d *Daemon, cfg *config.Config, keys []ed25519.Pub
 	if _, err := index.CheckFreeQuery(query); err != nil {
 		return nil, err
 	}
+	tr := trace.From(ctx)
 	ds, err := d.prepare(ctx, cfg, keys)
 	if err != nil {
 		return nil, err
 	}
-	defer d.done(ctx, ds)
+	defer func() {
+		d.done(ctx, ds)
+		tr.Mark("let the view go")
+	}()
 	qctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	form := datasetForm(ds.def, ds.named, query)
@@ -93,7 +98,9 @@ func Free(ctx context.Context, d *Daemon, cfg *config.Config, keys []ed25519.Pub
 		named = append(append([]string(nil), ds.scopes...), named...)
 		form = datasetForm(def, named, query)
 	}
+	tr.Mark("the dataset's graphs")
 	body, err := d.post(qctx, "/query", "application/sparql-results+json", form)
+	tr.Mark("query (the engine)")
 	if qctx.Err() == context.DeadlineExceeded {
 		return nil, fmt.Errorf("%w (%s)", ErrTimeout, timeout)
 	}
@@ -104,6 +111,7 @@ func Free(ctx context.Context, d *Daemon, cfg *config.Config, keys []ed25519.Pub
 	if err != nil {
 		return nil, err
 	}
+	tr.Mark("read the engine's answer")
 	ans := &FreeAnswer{Results: *res, Registries: ds.registries, Kept: ds.kept, Loaded: loaded, Slot: ds.slot, Refused: ds.refused}
 	if dataset != DatasetNanopub {
 		ans.Graphs = ds.graphs

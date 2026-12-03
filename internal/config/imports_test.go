@@ -131,6 +131,7 @@ var coreMayReach = map[string]bool{
 	"internal/scope":      true,
 	"cockpit/show":        true,
 	"internal/termsafe":   true,
+	"internal/trace":      true,
 	"internal/verify":     true,
 	"internal/vocab":      true,
 }
