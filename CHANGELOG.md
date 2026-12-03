@@ -1,9 +1,87 @@
 # Changelog
 
-## Unreleased
+## v0.5.18 — 2026-12-03
+
+A performance release (MH, 03.12.), measured on its build of #342 by the lanes scale test (93 lanes, 6 rounds,
+`experiments/lanes-scale/runs/20261203-0240-u6x15-pc2`): the first `ask` of a normal round 1.4–2.1 s median
+(3.2–7.2 s on 733a2b6), delivery 120–128 s (170 s), no errors. The index's scope graphs are shared between the
+readers of a daemon (ADR-025 D2), a registry or key that joins is a patch (D3), signer names left the projection
+(D1), a superseded view goes right away (optimisation 7), and a federated read uses the kernels' `OpenUnion` in
+place instead of copying every source. Fixed: `cockpit index rebuild` while lanes ask no longer leaves the index
+partial (the ai1 loss of 02.12.). Removed: the index token (MH, 02.12., no security infrastructure). Not solved:
+the join round's tail, ai1's cold first round and the daemon's memory after a join (≈1.6–2.0 GB). The store schema
+moves to 3: the index is rebuilt once (see Migrating). kton v0.5.3. Reviewed by kton-review.
+
+### Migrating from v0.5.17
+
+- **The index is rebuilt once: store schema 2 → 3** (ADR-025 D2). The first query of this cockpit against a store a
+  v0.5.17 or earlier cockpit wrote empties it and reads every registry again (a cache, PRINCIPLES.md principle 6); the
+  first round after the upgrade costs that rebuild, not a normal ask. A running daemon an older cockpit started under
+  schema 2 is not used (`ErrMismatch`): `cockpit index stop`, and the next query starts it under schema 3. Cockpits
+  on one machine upgrade together; there are no two layouts side by side. **On ai1, tell the people who run the lanes'
+  daemon and the persona daemons before installing it** (through kton-coordination).
+
+- **A daemon v0.5.17 started is not used** (it runs store schema 2, above). Its next start, after
+  `cockpit index stop`, removes the index directory's `token` file and starts it without the mount.
+- **Old `union-*` directories** under `<user cache>/kton-cockpit/<repo hash>/` can be deleted; this cockpit no
+  longer reads or removes them (only an older cockpit sweeps them, after an hour unread).
+
+### Removed
+
+- **The index token (#308, #319) is removed** (MH 02.12.: no security infrastructure in kton or the cockpit;
+  "It is better to have no security at all than to pretend to have security. For secure multi-user setups,
+  use improve, or create the fences yourself."). The cockpit writes no `token` file, mounts nothing at
+  `/run/kton-index/token`, sets no `KTON_INDEX_TOKEN_FILE`, sends no `Authorization` header to the index
+  daemon and no longer probes it without one. `daemon.json` has no `token`/`guarded`, `doctor` has no
+  `index unguarded` line, and SPEC §12.4 loses the paragraph.
+- **JSON / Go API:** `cockpit index status --json` no longer has `daemon.guarded` (it was an added field);
+  `indexmod.IndexDaemon.Guarded`, `oxigraph.TokenFile` and `oxigraph.UnguardedNote` are removed.
+
+### Fixed
+
+- **The feed and a say's union check read the sources only while no pull rewrites them** (kton-review, follow-up
+  on #328): `ask feed` and `UnionResolves` open the sources' clones in place, like a union read, and now hold
+  the sources shared while they do; a `federation pull` waits for them, and they wait for a pull under way.
+
+- **`cockpit index rebuild` while other queries read the index no longer leaves it partial** (cockpit-runtime
+  on ai1, 02.12.: after an index rebuild at 06:10Z while lanes asked, views answered about a fifth of their
+  claims, `index registries` showed every cursor complete, and only a second rebuild helped). The rebuild
+  emptied the store between a query's write of what a registry holds and its write of the records and the
+  registry's position: the registry was then current with nothing held, and every view lacked its claims
+  until the next rebuild; a view built over the emptied store was marked and kept the same way. The store now
+  carries an epoch that a rebuild replaces in the same update that empties it; a registry's position, what its
+  kernel said (resolved, waiting, settled under its arrival counter) and a view's mark are written only while
+  the epoch the build began under stands, and a build the store was
+  emptied under is done again with its registries read in full. A rebuild still waits for no query; a warm
+  query is unchanged, a build reads the epoch twice. `TestOxigraph_ARebuildDuringAReadLosesNothing` fails on
+  the previous code (0 of 8 claims for the query the rebuild landed in and after it), and
+  `TestOxigraph_ARebuildBeforeTheKernelsWordLeavesNoSettledNumber` on a settled number from the old counter.
+  The view self-check below does not see this kind of loss (union and graphs come out short alike); the epoch
+  closes it. SPEC §12.4.
+- **An index view's union of the claims no longer relies on its graphs being disjoint, and a build checks it.**
+  When a view was replaced graph by graph, a changed or removed graph took every triple it held out of the
+  union, including one another graph of the view still held; a patch did the same with what it deleted. Now a
+  triple leaves the union only where no graph of the view holds it any more, and what comes is added after
+  every deletion; a view replaced whole also drops every graph of its slot, not only those its metadata names.
+  After every build or patch (never on a warm query) the claim nodes of the union are counted against those of
+  its claim graphs: a difference rebuilds the view whole once, and a view that still differs fails the query
+  (`ErrPartialView`) instead of answering partially. The builds keep the graphs disjoint, so this was not the
+  ai1 loss (a federation whose source leaves and rejoins patches to the full build, 36 seeds); the edit and the
+  check are tested by planted sharing and planted loss. The check costs two counts, about 40 ms for 30,000
+  claims in 300 graphs on a fresh store. SPEC §12.4.
 
 ### Changed
 
+- **Renaming a trusted key file or moving a key to another tier no longer rebuilds the index view**
+  (ADR-025 D1, optimisation 5). The signers' names and tiers (`rdfs:label`, `nk:tier` of
+  `https://kton.dev/agent/<keyid>`) left the claim projection, the union of the claims and the view's
+  fingerprint: each view keeps them in a label graph of its own, `urn:kton:view:<slot>:labels`, written from
+  the configuration for the keys that sign a claim node of the view, and listed as one more default graph of a
+  claims query. A rename or a changed tier is now one small update of that graph, and the next answer shows
+  it. Same rows for every query: a container started for one query writes the same triples into its default
+  graph. `indexMoved` names the label graph when the names change; the rest graph no longer holds labels.
+  **Migration:** the view version is 13, so every index view is built once more on its first query after
+  the upgrade; nothing else changes.
 - **The index sweep collects the shared scope graphs no view lists** (ADR-025 D2.6). Besides registries and views,
   the sweep (after a build, at most hourly, and `cockpit index sweep`) now empties what a crash, an index rebuild
   under a build, or a view gone without letting its graphs go leaves behind: a shared scope graph no view's mark lists
@@ -75,76 +153,6 @@
   `OpenUnionKeep` is released. SPEC §9.8.
 - **Go API:** `binaries.ReadDirs` is removed (there are no union directories any more); `binaries.OpenUnion`
   is the read side. `binaries.LockSources` is what a fetch or pull holds; a union read holds the same lock with `flock.Shared`.
-
-### Removed
-
-- **The index token (#308, #319) is removed** (MH 02.12.: no security infrastructure in kton or the cockpit;
-  "It is better to have no security at all than to pretend to have security. For secure multi-user setups,
-  use improve, or create the fences yourself."). The cockpit writes no `token` file, mounts nothing at
-  `/run/kton-index/token`, sets no `KTON_INDEX_TOKEN_FILE`, sends no `Authorization` header to the index
-  daemon and no longer probes it without one. `daemon.json` has no `token`/`guarded`, `doctor` has no
-  `index unguarded` line, and SPEC §12.4 loses the paragraph.
-- **JSON / Go API:** `cockpit index status --json` no longer has `daemon.guarded` (it was an added field);
-  `indexmod.IndexDaemon.Guarded`, `oxigraph.TokenFile` and `oxigraph.UnguardedNote` are removed.
-
-### Migrating
-
-- **The index is rebuilt once: store schema 2 → 3** (ADR-025 D2). The first query of this cockpit against a store a
-  v0.5.17 or earlier cockpit wrote empties it and reads every registry again (a cache, PRINCIPLES.md principle 6); the
-  first round after the upgrade costs that rebuild, not a normal ask. A running daemon an older cockpit started under
-  schema 2 is not used (`ErrMismatch`): `cockpit index stop`, and the next query starts it under schema 3. Cockpits
-  on one machine upgrade together; there are no two layouts side by side. **On ai1, tell the people who run the lanes'
-  daemon and the persona daemons before the release** (through kton-coordination).
-
-- **A daemon v0.5.17 started is used as it is** (its `daemon.json`'s `token` and `guarded` are ignored, and
-  upstream Oxigraph never read the header). The next start of the daemon (`cockpit index stop`, a memory or
-  image change) removes the index directory's `token` file and starts it without the mount.
-- **Old `union-*` directories** under `<user cache>/kton-cockpit/<repo hash>/` can be deleted; this cockpit no
-  longer reads or removes them (only an older cockpit sweeps them, after an hour unread).
-
-- **Renaming a trusted key file or moving a key to another tier no longer rebuilds the index view**
-  (ADR-025 D1, optimisation 5). The signers' names and tiers (`rdfs:label`, `nk:tier` of
-  `https://kton.dev/agent/<keyid>`) left the claim projection, the union of the claims and the view's
-  fingerprint: each view keeps them in a label graph of its own, `urn:kton:view:<slot>:labels`, written from
-  the configuration for the keys that sign a claim node of the view, and listed as one more default graph of a
-  claims query. A rename or a changed tier is now one small update of that graph, and the next answer shows
-  it. Same rows for every query: a container started for one query writes the same triples into its default
-  graph. `indexMoved` names the label graph when the names change; the rest graph no longer holds labels.
-  **Migration:** the view version is 13, so every index view is built once more on its first query after
-  the upgrade; nothing else changes.
-
-### Fixed
-
-- **The feed and a say's union check read the sources only while no pull rewrites them** (kton-review, follow-up
-  on #328): `ask feed` and `UnionResolves` open the sources' clones in place, like a union read, and now hold
-  the sources shared while they do; a `federation pull` waits for them, and they wait for a pull under way.
-
-- **`cockpit index rebuild` while other queries read the index no longer leaves it partial** (cockpit-runtime
-  on ai1, 02.12.: after an index rebuild at 06:10Z while lanes asked, views answered about a fifth of their
-  claims, `index registries` showed every cursor complete, and only a second rebuild helped). The rebuild
-  emptied the store between a query's write of what a registry holds and its write of the records and the
-  registry's position: the registry was then current with nothing held, and every view lacked its claims
-  until the next rebuild; a view built over the emptied store was marked and kept the same way. The store now
-  carries an epoch that a rebuild replaces in the same update that empties it; a registry's position, what its
-  kernel said (resolved, waiting, settled under its arrival counter) and a view's mark are written only while
-  the epoch the build began under stands, and a build the store was
-  emptied under is done again with its registries read in full. A rebuild still waits for no query; a warm
-  query is unchanged, a build reads the epoch twice. `TestOxigraph_ARebuildDuringAReadLosesNothing` fails on
-  the previous code (0 of 8 claims for the query the rebuild landed in and after it), and
-  `TestOxigraph_ARebuildBeforeTheKernelsWordLeavesNoSettledNumber` on a settled number from the old counter.
-  The view self-check below does not see this kind of loss (union and graphs come out short alike); the epoch
-  closes it. SPEC §12.4.
-- **An index view's union of the claims no longer relies on its graphs being disjoint, and a build checks it.**
-  When a view was replaced graph by graph, a changed or removed graph took every triple it held out of the
-  union, including one another graph of the view still held; a patch did the same with what it deleted. Now a
-  triple leaves the union only where no graph of the view holds it any more, and what comes is added after
-  every deletion; a view replaced whole also drops every graph of its slot, not only those its metadata names.
-  After every build or patch (never on a warm query) the claim nodes of the union are counted against those of
-  its claim graphs: a difference rebuilds the view whole once, and a view that still differs fails the query
-  (`ErrPartialView`) instead of answering partially. The builds keep the graphs disjoint, so this was not the
-  ai1 loss (a federation whose source leaves and rejoins patches to the full build, 36 seeds); the edit and the
-  check are tested by planted sharing and planted loss. The check costs two counts, about 40 ms for 30,000
-  claims in 300 graphs on a fresh store. SPEC §12.4.
 
 ## v0.5.17 — 2026-12-02
 
