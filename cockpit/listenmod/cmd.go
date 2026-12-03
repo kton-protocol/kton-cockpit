@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/kton-protocol/kton-cockpit/cockpit"
@@ -52,18 +53,31 @@ func runRules(ctx context.Context, args []string) error {
 	}
 	fmt.Printf("%d rule(s) in force\n", len(out.Rules))
 	for _, r := range out.Rules {
-		g := termsafe.Graphic
-		fmt.Printf("  %s  on %s", cliargs.Short(r.ID), g(r.On))
-		if r.OnField != "" {
-			fmt.Printf(" where %s", g(r.OnField))
-		}
-		if r.OnSigner != "" {
-			fmt.Printf(" signed by %s", g(r.OnSigner))
-		}
-		fmt.Printf(": run %s, hole %s <- %s\n", g(r.Workflow), g(r.Hole), g(r.Value))
+		fmt.Println(ruleLine(r))
 	}
 	for _, i := range out.Ignored {
 		fmt.Printf("  not followed: %s  %s\n", cliargs.Short(i.ID), termsafe.Graphic(i.Why))
 	}
 	return nil
+}
+
+// ruleLine is one rule as `listen rules` prints it: what it follows, then what it does — the workflow it
+// runs, or the module action it calls (ADR-026 A1) — and which hole takes which value of the claim.
+func ruleLine(r Rule) string {
+	g := termsafe.Graphic
+	var b strings.Builder
+	fmt.Fprintf(&b, "  %s  on %s", cliargs.Short(r.ID), g(r.On))
+	if r.OnField != "" {
+		fmt.Fprintf(&b, " where %s", g(r.OnField))
+	}
+	if r.OnSigner != "" {
+		fmt.Fprintf(&b, " signed by %s", g(r.OnSigner))
+	}
+	if r.Action != "" {
+		fmt.Fprintf(&b, ": call %s", g(r.Action))
+	} else {
+		fmt.Fprintf(&b, ": run %s", g(r.Workflow))
+	}
+	fmt.Fprintf(&b, ", hole %s <- %s", g(r.Hole), g(r.Value))
+	return b.String()
 }

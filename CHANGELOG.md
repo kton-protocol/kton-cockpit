@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Fixed
+
+- **`cockpit listen rules` names the action a rule calls** (cockpit-runtime, workgroup@1 walkthrough): a rule that
+  names a module action (ADR-026 A1) printed as `run , hole …`, with the empty workflow name; it now reads
+  `call <module>.<name>, hole … <- …`. A workflow rule reads as before; `--json` is unchanged.
+
 ### Changed
 
 - **A `say --batch` no longer pays the history once per claim, and a `say` reads its vocabulary and its
