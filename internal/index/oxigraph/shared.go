@@ -480,19 +480,48 @@ func pairTriples(pairs []replacePair) []Quad {
 	return out
 }
 
-// crossScopes are the scopes some pair replaces into from another scope (ADR-025 Q8): their graphs are the reader's
-// own. scopeOf and resolved say where a replaced claim stands in the reader's view; one that does not resolve is
-// no node, and receives nothing until it is (its arrival touches its scope, and the pair is read again then).
-func crossScopes(pairs []replacePair, scopeOf func(string) string, resolved func(string) bool) map[string]bool {
-	out := map[string]bool{}
+// crossScopes are the scopes some pair replaces into from another scope (ADR-025 Q8), each with the scopes it is
+// replaced into from: their graphs are the reader's own. scopeOf and resolved say where a replaced claim stands in
+// the reader's view; one that does not resolve is no node, and receives nothing until it is (its arrival touches
+// its scope, and the pair is read again then).
+func crossScopes(pairs []replacePair, scopeOf func(string) string, resolved func(string) bool) map[string][]string {
+	set := map[string]map[string]bool{}
 	for _, p := range pairs {
 		if resolved(p.x) {
 			if s := scopeOf(p.x); s != p.from {
-				out[s] = true
+				if set[s] == nil {
+					set[s] = map[string]bool{}
+				}
+				set[s][p.from] = true
 			}
 		}
 	}
+	out := map[string][]string{}
+	for s, fs := range set {
+		out[s] = slices.Sorted(maps.Keys(fs))
+	}
 	return out
+}
+
+// crossIdentity is the identity of the graph of a scope replaced into from the scopes from (sorted): its own
+// identity id, and each such scope's heads and attestation rows. A replaced claim's nk:replacedBy follows the
+// replacer's signers (claimview.go: every trusted signer of the replaced claim signed the replacement too), and
+// whether the replacer is a node at all, which its scope's heads and rows name and the replaced scope's own do
+// not: a co-signature of a replacer by the replaced claim's signer changes the graph and must move its identity
+// (COCKPIT_PROP_SEED=211594).
+func crossIdentity(id string, from []string, heads, att map[string][]string) string {
+	parts := []string{"sg-cross/1", id}
+	for _, f := range from {
+		parts = append(parts, "from", f, "heads")
+		if f != Unscoped {
+			parts = append(parts, slices.Sorted(slices.Values(heads[f]))...)
+		}
+		parts = append(parts, "att")
+		parts = append(parts, att[f]...)
+	}
+	b, _ := json.Marshal(parts)
+	h := sha256.Sum256(b)
+	return hex.EncodeToString(h[:])
 }
 
 // A released graph is not emptied by the update that releases it: a query of a reader that listed it may have

@@ -390,6 +390,13 @@ func (d *Daemon) CheckView(ctx context.Context, slot string, scopes []string) (u
 func PartialViews() int64 { return partialViews.Load() }
 func ViewChecks() int64   { return viewChecks.Load() }
 
+// SetNoPatch makes every build whole over the view its slot lists already; it returns the undo.
+func SetNoPatch(on bool) func() {
+	was := noPatch
+	noPatch = on
+	return func() { noPatch = was }
+}
+
 // SetAfterViewWritten runs f after each patch or makeView of a build, before its self-check; it returns the undo.
 func SetAfterViewWritten(f func(slot string)) func() {
 	was := afterViewWritten

@@ -150,8 +150,11 @@ func (d *Daemon) buildWhole(ctx context.Context, in patchIn, def, named []string
 		pub := identityOf(d.domain(), in.built.fingerprint, s, hs, att[s], "")
 		p := &scopePlan{scope: s, old: old[s], public: pub, identity: pub}
 		// A scope with no attestation row was read before the rows were written: its graph is the reader's own.
-		if p.private = cross[s] || shareNothing || len(att[s]) == 0; p.private {
+		if p.private = cross[s] != nil || shareNothing || len(att[s]) == 0; p.private {
 			p.identity = identityOf(d.domain(), in.built.fingerprint, s, hs, att[s], slot)
+			if from := cross[s]; from != nil {
+				p.identity = crossIdentity(p.identity, from, heads, att)
+			}
 		}
 		plans[s] = p
 		ids = append(ids, p.identity)

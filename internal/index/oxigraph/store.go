@@ -91,6 +91,10 @@ type prepared struct {
 // afterViewWritten runs after each patch or whole assembly of a build, before its self-check, for a test.
 var afterViewWritten func(slot string)
 
+// noPatch makes every build whole, over the view the slot lists already (as when the kept view is gone), for a
+// test.
+var noPatch bool
+
 // prepare reads into the store whatever changed in the registries of cfg's union and chooses the
 // dataset a query under keys reads.
 // duringBuild runs once a build has marked itself, for a test.
@@ -209,7 +213,9 @@ func (d *Daemon) prepareView(ctx context.Context, cfg *config.Config, keys []ed2
 	// A view is held against what it promises once it is built or patched (viewWhole): one that does not hold
 	// it is built again, whole, once; one that still does not fails the query rather than answer partially.
 	rebuilt := false
-	ds, ok, err = d.patchView(ctx, patchedIn)
+	if !noPatch {
+		ds, ok, err = d.patchView(ctx, patchedIn)
+	}
 	tr.Mark("patch the view")
 	if err == nil && ok {
 		if afterViewWritten != nil {

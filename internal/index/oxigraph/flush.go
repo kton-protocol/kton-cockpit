@@ -43,7 +43,10 @@ import (
 var flushThreshold int64 = 512 << 20
 
 // errDropped is a write the daemon dropped after it was sent, while a flush restarted it: it may or may not be in
-// the store, so it is not sent again; the build it was part of is done again from the start.
+// the store, so it is not sent again; the build it was part of is done again from the start. A write that hit
+// the client's 2-minute timeout (daemon.go) counts as dropped too: it may have been applied all the same, so a
+// slow store can cost up to two more full builds (prepare tries twice more), which is correct, only slow
+// (kton-review's nit on #351).
 var errDropped = errors.New("the index daemon dropped this write after it was sent (a flush may have restarted it)")
 
 // dropWrite, set by a test, says the write about to be sent is dropped as a restart would drop it.

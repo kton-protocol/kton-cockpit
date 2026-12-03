@@ -446,8 +446,9 @@ func (h *harness) sound(label, slot string, ls map[string]oxigraph.Listing) {
 		}
 		sort.Strings(lines)
 		c := strings.Join(lines, "\n")
-		// A graph of the reader's own (a replacement from another scope, Q8) has the slot in its identity: its
-		// content also depends on those replacements, which the public identity does not name.
+		// A graph of the reader's own (a replacement from another scope, Q8) has the slot in its identity, and the
+		// heads and attestations of the scopes it is replaced into from: its content also depends on those
+		// replacements and their signers, which the public identity does not name.
 		if was, ok := h.contents[l.Identity]; ok && was != c {
 			h.fail("%s: scope %s's identity %s was listed with other content before (unsound)", label, sc, l.Identity)
 		}
@@ -627,7 +628,31 @@ func TestOxigraph_APatchedViewNeedsEachNeighbourAndEachArrival(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) { propertyRun(t, 1, tc.steps, false) })
 	}
+	// In another world: seed 211594's.
+	t.Run("a co-signature by the replaced claim's signer of a claim replacing into another scope", func(t *testing.T) {
+		propertyRun(t, 211594, crossCoSign, false)
+	})
 }
+
+// crossCoSign is the order of seed 211594's world (COCKPIT_PROP_SEED=211594 failed on 5348b06) in which t1, a
+// claim of scope s3 by the second key, replaces t0, a claim of scope s2 by the first, and the first key then
+// co-signs t1 (t4co): t0 gains nk:replacedBy t1 in s2's graph, the reader's own (ADR-025 Q8). s2's identity named
+// only its own heads and attestations and stayed: the patch refused the view, and the full build it fell back to
+// kept the graph listed under that identity, without the nk:replacedBy.
+var crossCoSign = [][]string{{"s2@A", "b1@A", "b2@A", "t0@A", "s3@A", "c1@A", "t1@A"}, {"t4co@A"}, {"t3@A"}}
+
+// A full build over the view its slot lists already (as when the kept view is gone) keeps a graph listed under the
+// identity it computes, so a co-signature of a claim replacing into the graph from another scope must move that
+// identity: crossCoSign, every step built whole.
+func TestOxigraph_AWholeBuildKeepsNoGraphAReplacersCoSignatureChanged(t *testing.T) {
+	defer oxigraph.SetNoPatch(true)()
+	allFull = true
+	defer func() { allFull = false }()
+	propertyRun(t, 211594, crossCoSign, false)
+}
+
+// allFull makes every step of a run want a full build.
+var allFull bool
 
 // dirSource is a federation source of kind dir at root.
 func dirSource(t *testing.T, name, root string) source.Spec {
@@ -807,6 +832,9 @@ func propertyRun(t *testing.T, seed uint64, script [][]string, toggle bool) {
 		}
 		if toggle && label != "the empty federation" {
 			want[0] = "" // a federation that changed is built or patched over the view it had before
+		}
+		if allFull {
+			want = []string{"full", "full"}
 		}
 		h.step(label, want...)
 		want = []string{"patch", "patch"}
