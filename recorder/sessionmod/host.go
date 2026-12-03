@@ -297,17 +297,22 @@ func (h *Host) background(args ...string) error {
 
 // State is one session as List and Who show it.
 type State struct {
-	Name     string  `json:"name"`
-	Dir      string  `json:"dir"`
-	ID       string  `json:"id,omitempty"`
-	Running  bool    `json:"running"`
-	Owner    string  `json:"owner,omitempty"`
-	PID      int     `json:"pid,omitempty"`
-	Busy     bool    `json:"busy"`
-	Attached int     `json:"attached"`
-	Pending  int     `json:"pending"`
-	Protect  bool    `json:"protected,omitempty"`
-	Marker   *Marker `json:"-"`
+	Name     string `json:"name"`
+	Dir      string `json:"dir"`
+	ID       string `json:"id,omitempty"`
+	Running  bool   `json:"running"`
+	Owner    string `json:"owner,omitempty"`
+	PID      int    `json:"pid,omitempty"`
+	Busy     bool   `json:"busy"`
+	Attached int    `json:"attached"`
+	Pending  int    `json:"pending"`
+	Protect  bool   `json:"protected,omitempty"`
+	// State is one word for a list or tree: stopped, held (an editor panel has it), prompt (waits at a dialog
+	// a person must answer), attached (a person has its terminal), busy, idle.
+	State string `json:"state"`
+	// Waiting: wakes are kept for it (pending > 0), as a column a badge can test.
+	Waiting bool    `json:"waiting"`
+	Marker  *Marker `json:"-"`
 }
 
 // Who is the state of one session: who runs it, busy or idle, how many terminals watch it.
@@ -328,6 +333,21 @@ func (h *Host) Who(name string) (State, error) {
 	if up {
 		st.Running = true
 		st.Attached = h.clients(name)
+	}
+	st.Waiting = st.Pending > 0
+	switch {
+	case !st.Running:
+		st.State = "stopped"
+	case st.Owner == "panel":
+		st.State = "held"
+	case up && h.Adapter.Dialog(h.screen(name)):
+		st.State = "prompt"
+	case st.Attached > 0:
+		st.State = "attached"
+	case st.Busy:
+		st.State = "busy"
+	default:
+		st.State = "idle"
 	}
 	return st, nil
 }

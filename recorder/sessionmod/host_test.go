@@ -62,6 +62,7 @@ func (f fake) InputEmpty(screen string) bool {
 func (f fake) KeepsTasks(string) bool { return f.keeps }
 func (f fake) Working(string) bool    { return f.shows != nil && *f.shows == "working" }
 func (f fake) Idle(string) bool       { return f.shows != nil && *f.shows == "idle" }
+func (f fake) Dialog(string) bool     { return f.shows != nil && *f.shows == "dialog" }
 
 func host(t *testing.T, f fake) *Host {
 	t.Helper()
@@ -688,5 +689,47 @@ func TestArrivalUsesTheProgramsTranscript(t *testing.T) {
 	}
 	if p := h.pending("a"); len(p) != 0 {
 		t.Fatalf("kept although it arrived: %+v", p)
+	}
+}
+
+// MH 03.12. (workbench MVP, a): one state word per session, and "prompt" when it waits at a dialog.
+func TestListState(t *testing.T) {
+	shows := ""
+	h := host(t, fake{shows: &shows})
+	if err := h.Adopt("a", t.TempDir(), ""); err != nil {
+		t.Fatal(err)
+	}
+	if st, _ := h.Who("a"); st.State != "stopped" || st.Waiting {
+		t.Fatalf("stopped: %+v", st)
+	}
+	h.keep("a", "look", whyRule)
+	if st, _ := h.Who("a"); !st.Waiting || st.Pending != 1 {
+		t.Fatalf("waiting: %+v", st)
+	}
+	h.take("a")
+	pane, pid, _ := func() (string, int, bool) { h.Start("a", false); return h.pane("a") }()
+	hook(t, h, pid, pane, "SessionStart")
+	for _, c := range []struct{ shows, want string }{
+		{"", "idle"}, {"working", "busy"}, {"dialog", "prompt"},
+	} {
+		shows = c.shows
+		if st, _ := h.Who("a"); st.State != c.want {
+			t.Fatalf("screen %q: state %q, want %q", c.shows, st.State, c.want)
+		}
+	}
+}
+
+func TestClaudeDialog(t *testing.T) {
+	var a ClaudeAdapter
+	for _, d := range []string{
+		" Is this a directory you trust?\n ❯ No, exit\n   Yes, add it\n Enter to confirm · Esc to cancel\n",
+		"  You have 1 unsent feedback draft\n  Enter to review & send · Esc to discard and exit\n",
+	} {
+		if !a.Dialog(d) {
+			t.Fatalf("not a dialog: %q", d)
+		}
+	}
+	if a.Dialog("done\n───\n❯ \n───\n  ⏵⏵ auto mode on (shift+tab to cycle)\n") {
+		t.Fatal("an idle prompt is a dialog")
 	}
 }
