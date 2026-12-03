@@ -85,7 +85,7 @@ func installWords(t *testing.T, c *cockpit.Cockpit, ran bool) {
 	t.Helper()
 	installRuleTemplate(t, c, `{"name": "listen-rule", "target": "either", "predicate": "`+rulePred+`", "fields": {
   "on": {"type": "string", "required": true}, "on-field": {"type": "string"}, "on-signer": {"type": "string"},
-  "workflow": {"type": "string", "required": true}, "hole": {"type": "string", "required": true},
+  "workflow": {"type": "string"}, "hole": {"type": "string"}, "action": {"type": "string"},
   "value": {"type": "string", "required": true}, "state": {"type": "enum", "values": ["on", "off"]},
   "replaces": {"type": "ref"}}}`, ran)
 }
@@ -101,9 +101,10 @@ func installRuleTemplate(t *testing.T, c *cockpit.Cockpit, rule string, ran bool
 	}
 	write("listen-rule.json", rule)
 	if ran {
-		write("listen-ran.json", `{"name": "listen-ran", "target": "foton", "predicate": "`+ranPred+`", "fields": {
+		write("listen-ran.json", `{"name": "listen-ran", "target": "either", "predicate": "`+ranPred+`", "fields": {
   "rule": {"type": "ref", "required": true}, "claim": {"type": "ref", "required": true},
-  "workflow": {"type": "string", "required": true}, "state": {"type": "enum", "values": ["succeeded", "failed"], "required": true}}}`)
+  "workflow": {"type": "string"}, "action": {"type": "string"}, "joined": {"type": "string"},
+  "state": {"type": "enum", "values": ["succeeded", "queued", "failed"], "required": true}}}`)
 	}
 	_, key, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -713,7 +714,7 @@ func TestListen_ARuleTemplateWithoutTheFieldsGivesNoRules(t *testing.T) {
 		t.Fatal(err)
 	}
 	rules, err := Rules(context.Background(), c)
-	if err != nil || len(rules.Rules) != 0 || !strings.Contains(rules.Note, "no field hole") {
+	if err != nil || len(rules.Rules) != 0 || !strings.Contains(rules.Note, "workflow and hole, or action") {
 		t.Fatalf("want no rules and a note naming the missing field: %+v %v", rules, err)
 	}
 }

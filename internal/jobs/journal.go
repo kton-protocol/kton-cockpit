@@ -35,6 +35,7 @@ const (
 // Kinds of lines: runs (workflow, poll, command) and the runner's ticks that start no run.
 const (
 	KindWorkflow = "workflow"
+	KindAction   = "action" // a module's action a listen-rule ran (ADR-026 A1)
 	KindPoll     = "poll"
 	KindCommand  = "command"
 	KindTick     = "tick"

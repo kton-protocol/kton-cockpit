@@ -4,6 +4,14 @@
 
 ### Added
 
+- **A listen-rule may run a module's action** (ADR-026 amendment A1, proposed for MH; MH picked D1 (a), 03.12.).
+  `module.Module.Actions` registers `module.RuleAction`s; a rule names exactly one of `workflow` or `action`
+  (`<module>.<name>`), and an action counts only when its module is linked and in `claims.allowedModules`. The
+  call has the rule's origin in the jobs journal (kind `action`), runs once per rule and claim, is not retried
+  when it fails, may answer `queued` (delivered later by the module), and ends with a `listen-ran` about the
+  triggering claim naming the action, the state and what the call joined. A session module's wake is the first
+  intended user (cockpit-runtime). Go: `module.RuleAction`, `module.ActionInput`, `module.ActionResult`,
+  `module.LookupAction`.
 - **A listener: a claim runs an installed workflow** (MH, 03.12.; ADR-026, SPEC §12.7). The optional module
   `listen` (linked in `cockpit/defaults`, off until `listen.rules` names scopes) follows the feed and, when a
   trusted claim matches a rule, runs the rule's installed workflow as `workflow run` does, with one hole filled
