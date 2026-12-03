@@ -80,7 +80,11 @@ func (d *Daemon) ViewGraphs(ctx context.Context, slot string) (map[string]string
 	if err != nil {
 		return nil, err
 	}
-	out := map[string]string{"records": viewIRI(slot), "claims": claimsIRI(slot), "chain": chainIRI(slot), "reader": labelsIRI(slot)}
+	reader, err := d.readerGraph(ctx, slot)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]string{"records": viewIRI(slot), "claims": claimsIRI(slot), "chain": chainIRI(slot), "reader": reader}
 	for s, l := range ls {
 		out["scope:"+s], out["side:"+s] = l.graph, sideIRI(l.graph)
 	}
@@ -364,8 +368,9 @@ func SetDropSuperseded(on bool) func() {
 // ContainerName is the name of the daemon's container for the index directory dir.
 func ContainerName(dir string) string { return containerName(dir) }
 
-// LabelsIRI names slot's label graph, for a test.
-func LabelsIRI(slot string) string { return labelsIRI(slot) }
+// ReaderGraph is the generation of slot's reader graph (labels and the scope graphs' metadata) its mark names, for a
+// test.
+func (d *Daemon) ReaderGraph(ctx context.Context, slot string) (string, error) { return d.readerGraph(ctx, slot) }
 
 // ClaimsIRI names the union of slot's claims, for a test.
 func ClaimsIRI(slot string) string { return claimsIRI(slot) }

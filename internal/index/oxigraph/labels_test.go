@@ -184,7 +184,11 @@ SELECT ?a ?n WHERE { ?a rdfs:label ?n FILTER(STRSTARTS(STR(?a), "https://kton.de
 // labelTriples are the label triples of slot's reader graph: those of a signer's node. The graph also holds the
 // metadata of the scope graphs the view lists (ADR-025 D2.2).
 func labelTriples(ctx context.Context, d *oxigraph.Daemon, slot string) ([]oxigraph.Quad, error) {
-	qs, err := d.GraphQuads(ctx, oxigraph.LabelsIRI(slot))
+	g, err := d.ReaderGraph(ctx, slot)
+	if err != nil {
+		return nil, err
+	}
+	qs, err := d.GraphQuads(ctx, g)
 	var out []oxigraph.Quad
 	for _, q := range qs {
 		if strings.HasPrefix(q.S.Value, "https://kton.dev/agent/") {

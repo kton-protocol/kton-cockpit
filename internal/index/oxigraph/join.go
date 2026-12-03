@@ -230,8 +230,13 @@ func (d *Daemon) seedFromPredecessor(ctx context.Context, in patchIn) (bool, err
 	}
 	u.WriteString("DROP SILENT GRAPH <" + to + "> ;\nDROP SILENT GRAPH <" + markIRI(in.slot) + "> ;\n")
 	u.WriteString("ADD SILENT <" + from + "> TO <" + to + "> ;\n")
+	readerWas, err := d.readerGraph(ctx, pred)
+	if err != nil {
+		return false, err
+	}
 	for _, g := range old {
-		if strings.Contains(g, ":staging:") {
+		// Of the predecessor's reader graph only the generation its mark names (an older one waits to be emptied).
+		if strings.Contains(g, ":staging:") || (strings.HasPrefix(g, labelsIRI(pred)+":") && g != readerWas) {
 			continue
 		}
 		u.WriteString("ADD SILENT <" + g + "> TO <" + rename(g) + "> ;\n")
@@ -240,7 +245,9 @@ func (d *Daemon) seedFromPredecessor(ctx context.Context, in patchIn) (bool, err
 	// the seeded slot stays without a mark, is no predecessor's copy, and is built whole. The patch writes its
 	// own mark under the same epoch (in.built.epoch), so a rebuild between the seed and the patch's mark leaves
 	// no slot marked under a dead epoch either way.
-	fmt.Fprintf(&u, "INSERT { GRAPH <%[1]s> { ?t ?p ?o } } WHERE { %[4]sGRAPH <%[2]s> { ?s ?p ?o } %[3]s }", markIRI(in.slot), markIRI(pred), renamed, epochPattern(in.built.epoch))
+	// An object that names a graph of the predecessor (its reader graph's generation) is renamed too.
+	renamedO := fmt.Sprintf(`BIND(IF(isIRI(?o) && STRSTARTS(STR(?o), "%[1]s"), IRI(CONCAT("%[2]s", STRAFTER(STR(?o), "%[1]s"))), ?o) AS ?w)`, from, to)
+	fmt.Fprintf(&u, "INSERT { GRAPH <%[1]s> { ?t ?p ?w } } WHERE { %[4]sGRAPH <%[2]s> { ?s ?p ?o } %[3]s %[5]s }", markIRI(in.slot), markIRI(pred), renamed, epochPattern(in.built.epoch), renamedO)
 	if err := d.update(ctx, []byte(u.String())); err != nil {
 		return false, err
 	}

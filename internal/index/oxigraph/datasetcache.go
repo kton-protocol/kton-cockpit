@@ -88,10 +88,34 @@ func claimsIRI(slot string) string { return kNS + "view:" + slot + ":claims" }
 // labels alone.
 func labelsIRI(slot string) string { return kNS + "view:" + slot + ":labels" }
 
+// The reader graph has generations (kton-review F2 on #342): a build that moves a scope to another graph writes a
+// new one, <labels>:<gen>, and the mark names the current one (urn:kton:reader). A query that prepared before
+// keeps the generation its dataset names, whose metadata describes the graphs that dataset lists; the old
+// generation is emptied once no query of the reader is in flight (shared.go, dropPending).
+const readerP = kNS + "reader"
+
+func newReaderIRI(slot string) string {
+	b := make([]byte, 6)
+	_, _ = rand.Read(b)
+	return labelsIRI(slot) + ":" + hex.EncodeToString(b)
+}
+
 // claimsDefault is the default graph of a claims query of slot's view: the records, the union of the
-// claims, and the signers' labels.
-func claimsDefault(slot string) []string {
-	return []string{viewIRI(slot), claimsIRI(slot), labelsIRI(slot)}
+// claims, and the reader graph (reader: its current generation).
+func claimsDefault(slot, reader string) []string {
+	return []string{viewIRI(slot), claimsIRI(slot), reader}
+}
+
+// readerGraph is the generation of slot's reader graph its mark names.
+func (d *Daemon) readerGraph(ctx context.Context, slot string) (string, error) {
+	rows, err := d.selectCSV(ctx, url.Values{"query": {"SELECT ?g WHERE { GRAPH <" + markIRI(slot) + "> { <" + viewIRI(slot) + "> <" + readerP + "> ?g } }"}})
+	if err != nil {
+		return "", err
+	}
+	if len(rows) > 0 && iriOK(rows[0]["g"]) {
+		return rows[0]["g"], nil
+	}
+	return labelsIRI(slot), nil
 }
 
 func markIRI(slot string) string { return kNS + "view-of:" + slot }
@@ -120,28 +144,34 @@ func (d *Daemon) keptDataset(ctx context.Context, slot, key string) (ds *prepare
 	if json.Unmarshal(b, &k) != nil || k.Key != key {
 		return nil, "", false
 	}
-	if labels, ok = d.viewLabels(ctx, slot, key); !ok {
+	var reader string
+	if labels, reader, ok = d.viewLabels(ctx, slot, key); !ok {
 		return nil, "", false
 	}
-	return &prepared{def: []string{viewIRI(slot)}, claims: claimsDefault(slot),
+	return &prepared{def: []string{viewIRI(slot)}, claims: claimsDefault(slot, reader),
 		named: k.Named, scopes: k.Scopes, graphs: k.Graphs, slot: slot, registries: k.Registries, kept: true}, labels, true
 }
 
 // viewLabels tells whether slot's view holds the dataset key names (another process may have replaced it)
 // and reads, in the same request, the digest of the names and tiers its label graph was written from ("" for
-// none).
-func (d *Daemon) viewLabels(ctx context.Context, slot, key string) (labels string, ok bool) {
-	q := "SELECT ?l WHERE { GRAPH <" + markIRI(slot) + "> { <" + viewIRI(slot) + "> <" + kNS + "key> " + strconv.Quote(key) +
-		" OPTIONAL { <" + viewIRI(slot) + "> <" + kNS + "labels> ?l } } }"
+// none) and the generation of its reader graph.
+func (d *Daemon) viewLabels(ctx context.Context, slot, key string) (labels, reader string, ok bool) {
+	v := "<" + viewIRI(slot) + ">"
+	q := "SELECT ?l ?r WHERE { GRAPH <" + markIRI(slot) + "> { " + v + " <" + kNS + "key> " + strconv.Quote(key) +
+		" OPTIONAL { " + v + " <" + kNS + "labels> ?l } OPTIONAL { " + v + " <" + readerP + "> ?r } } }"
 	body, err := d.post(ctx, "/query", "application/sparql-results+json", url.Values{"query": {q}})
 	if err != nil {
-		return "", false
+		return "", "", false
 	}
 	r, err := ParseResults(body)
 	if err != nil || len(r.Rows) == 0 {
-		return "", false
+		return "", "", false
 	}
-	return r.Rows[0]["l"], true
+	reader = r.Rows[0]["r"]
+	if reader == "" {
+		reader = labelsIRI(slot)
+	}
+	return r.Rows[0]["l"], reader, true
 }
 
 // stageChunk is how much of a graph one graph-store request carries: well under the engine's body limit.
@@ -292,7 +322,7 @@ func (d *Daemon) viewWhole(ctx context.Context, slot, key string, scopes []strin
 			return err
 		}
 		defer unlock()
-		if _, ok := d.viewLabels(ctx, slot, key); !ok {
+		if _, _, ok := d.viewLabels(ctx, slot, key); !ok {
 			return nil
 		}
 	}

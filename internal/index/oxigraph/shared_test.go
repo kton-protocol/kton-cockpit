@@ -718,3 +718,93 @@ func TestShared_AQueryInFlightKeepsTheGraphsItsViewListed(t *testing.T) {
 		t.Errorf("after the queries ended, %d graphs were emptied, want the one they held and the one this round released", oxigraph.SharedDrops()-drops)
 	}
 }
+
+// kton-review F2 on #342: a query in flight that finds its scope's graph by the graph's metadata (ADR-018 section
+// 3) still finds it after its reader adopted another graph for the scope: the build that moves a scope writes a new
+// generation of the reader graph, and the query reads the one its dataset names.
+func TestShared_AQueryInFlightFindsItsGraphsByTheirMetadata(t *testing.T) {
+	s := newSharedWorld(t)
+	s1 := s.w.seed("s1", "", 0)
+	a1 := s.w.claim("a1", claimArgs{tmpl: "status", subject: "urn:example:s1", scope: s1.id, prev: s1.id, state: "1"})
+	s.deliver(s1, a1)
+	k := s.keys(0)
+	k2 := withKey(t, k)
+	r1, r2 := s.reader("r1"), s.reader("r2")
+	s.prepare(r1, k)
+	s.prepare(r2, k2)
+	byMeta := `PREFIX nk: <https://kton.dev/v/> SELECT (COUNT(*) AS ?n) WHERE { ?g a nk:ClaimGraph ; nk:scope ?s . GRAPH ?g { ?c ?p ?o } }`
+	a, err := s.d.HoldPrepared(s.ctx, r2, k2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Done(s.ctx)
+	n := func() string {
+		t.Helper()
+		r, err := a.Ask(s.ctx, byMeta)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r.Rows[0]["n"]
+	}
+	before := n()
+	if before == "0" {
+		t.Fatal("setup: the query finds no graph by its metadata")
+	}
+	a2 := s.w.claim("a2", claimArgs{tmpl: "status", subject: "urn:example:s1", scope: s1.id, prev: a1.id, state: "2"})
+	s.deliver(a2)
+	s.prepare(r1, k)
+	s.prepare(r2, k2)
+	if got := n(); got != before {
+		t.Errorf("the query in flight finds %s triples in the graphs its metadata names, %s when it prepared", got, before)
+	}
+}
+
+// kton-review N1 on #342: a graph a reader let go while one of its queries still reads it is not patched in place
+// by the reader that lists it now, though no other mark lists it: that reader derives on a copy.
+func TestShared_AGraphAQueryInFlightReadsIsNotPatchedInPlace(t *testing.T) {
+	s := newSharedWorld(t)
+	s1 := s.w.seed("s1", "", 0)
+	a1 := s.w.claim("a1", claimArgs{tmpl: "status", subject: "urn:example:s1", scope: s1.id, prev: s1.id, state: "1"})
+	s.deliver(s1, a1)
+	k, kk := s.keys(0), s.keys(0, 1)
+	r1, r2 := s.reader("r1"), s.reader("r2")
+	v1 := s.prepare(r1, k)
+	v2 := s.prepare(r2, kk) // the second key signs nothing yet: the same identity, the same graph
+	g0 := s.listing(v1, s1).Graph
+	if s.listing(v2, s1).Graph != g0 {
+		t.Fatalf("setup: r2 lists %s, r1 %s", s.listing(v2, s1).Graph, g0)
+	}
+	a, err := s.d.HoldPrepared(s.ctx, r2, kk)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Done(s.ctx)
+	count := `SELECT (COUNT(*) AS ?n) WHERE { GRAPH ?g { ?s ?p ?o } }`
+	ask := func() string {
+		t.Helper()
+		r, err := a.Ask(s.ctx, count)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r.Rows[0]["n"]
+	}
+	before := ask()
+	// The second key co-signs a1: r2's identity for s1 moves, it derives its own graph and lets g0 go.
+	s.deliver(s.w.cosign("a1co", a1, 1))
+	if v2 = s.prepare(r2, kk); s.listing(v2, s1).Graph == g0 {
+		t.Fatal("setup: r2 still lists g0")
+	}
+	// A claim for r1, which alone lists g0 now; ask A of r2 still reads it.
+	a2 := s.w.claim("a2", claimArgs{tmpl: "status", subject: "urn:example:s1", scope: s1.id, prev: a1.id, state: "2"})
+	s.deliver(a2)
+	c0 := s.counts()
+	v1 = s.prepare(r1, k)
+	c1 := s.counts()
+	if c1[1] != c0[1] || c1[2] != c0[2]+1 || s.listing(v1, s1).Graph == g0 {
+		t.Fatalf("r1: %d in place, %d copies; want a copy, a query of r2 still reads g0", c1[1]-c0[1], c1[2]-c0[2])
+	}
+	if got := ask(); got != before {
+		t.Errorf("ask A of r2 reads %s triples, %s when it prepared", got, before)
+	}
+	s.same("r1 on a copy", r1, k, v1)
+}

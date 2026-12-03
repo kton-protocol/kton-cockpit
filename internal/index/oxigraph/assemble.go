@@ -370,7 +370,14 @@ func (d *Daemon) buildWhole(ctx context.Context, in patchIn, def, named []string
 		// emptied meanwhile is no one's, and nobody adopts it.
 		u.WriteString(whileEpoch(in.built.epoch, sharedGraph, reg3.String()) + " ;\n")
 	}
-	for g, qs := range map[string][]Quad{chainIRI(slot): chain, labelsIRI(slot): reader} {
+	// The reader graph is a new generation (kton-review F2 on #342): a query that prepared before keeps the one its
+	// dataset names; that one is emptied once no query of this reader reads it (dropPending).
+	readerWas, err := d.readerGraph(ctx, slot)
+	if err != nil {
+		return nil, err
+	}
+	readerNow := newReaderIRI(slot)
+	for g, qs := range map[string][]Quad{chainIRI(slot): chain, readerNow: reader} {
 		sg, err := put(qs)
 		if err != nil {
 			return nil, fmt.Errorf("staging %s: %w", g, err)
@@ -409,15 +416,16 @@ func (d *Daemon) buildWhole(ctx context.Context, in patchIn, def, named []string
 			u.WriteString(unregisterPending(g))
 		}
 	}
-	if rel.Len() > 0 {
-		u.WriteString("INSERT DATA { GRAPH <" + sharedGraph + "> { " + rel.String() + " } } ;\n")
-	}
+	rel.WriteString(releasedBy(readerWas, slot) + "<" + readerWas + "> <" + dropPendingP + "> \"true\" .\n")
+	gone = append(gone, readerWas)
+	u.WriteString("INSERT DATA { GRAPH <" + sharedGraph + "> { " + rel.String() + " } } ;\n")
 	defHash := core.HashBytes([]byte(strings.Join(def, "\n")))
 	var mark strings.Builder
 	mark.WriteString(v + " <" + kNS + "key> " + strconv.Quote(key) + " ; <" + kNS + "defHash> " + strconv.Quote(defHash) + " .\n")
 	mark.WriteString(in.built.markTriples(slot))
 	mark.WriteString("<" + chainIRI(slot) + "> <" + kNS + "hash> " + strconv.Quote(core.HashBytes(NTriples(chain))) + " .\n")
-	mark.WriteString("<" + labelsIRI(slot) + "> <" + kNS + "hash> " + strconv.Quote(core.HashBytes(NTriples(reader))) + " .\n")
+	mark.WriteString("<" + readerNow + "> <" + kNS + "hash> " + strconv.Quote(core.HashBytes(NTriples(reader))) + " .\n")
+	mark.WriteString(v + " <" + readerP + "> <" + readerNow + "> .\n")
 	for _, s := range slices.Sorted(maps.Keys(plans)) {
 		mark.WriteString(listingTriples(plans[s].graph, s, plans[s].listing()))
 	}
@@ -429,7 +437,7 @@ func (d *Daemon) buildWhole(ctx context.Context, in patchIn, def, named []string
 	if err = d.update(ctx, u.Bytes()); err != nil {
 		return nil, err
 	}
-	return &prepared{def: []string{viewIRI(slot)}, claims: claimsDefault(slot), named: named, scopes: slices.Sorted(slices.Values(listed)),
+	return &prepared{def: []string{viewIRI(slot)}, claims: claimsDefault(slot, readerNow), named: named, scopes: slices.Sorted(slices.Values(listed)),
 		graphs: describeGraphs(meta), slot: slot, registries: len(in.regs), refused: refused, pending: len(gone) > 0}, nil
 }
 

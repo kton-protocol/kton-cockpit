@@ -556,7 +556,8 @@ func (d *Daemon) dropPending(ctx context.Context, skip string) {
 	}
 	for _, r := range rows {
 		g := r["g"]
-		if !strings.HasPrefix(g, sgPrefix) || !iriOK(g) {
+		reader := strings.HasPrefix(g, kNS+"view:") && strings.Contains(g, ":labels:") // an old reader graph generation
+		if !(strings.HasPrefix(g, sgPrefix) || reader) || !iriOK(g) {
 			continue
 		}
 		if busy, err := d.inFlight(ctx, g, skip); err != nil || busy {

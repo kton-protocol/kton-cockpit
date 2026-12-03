@@ -1993,12 +1993,17 @@ last reader lets it go (nobody adopts it from then on); a view that is dropped l
 query that prepared its view before MUST still read every graph its dataset names: such a graph is emptied only once
 no query of any reader that listed it is in flight (each reader's readers' lock taken exclusively), after the
 releasing query's answer, at the next release or at a sweep; and a graph a reader released is patched in place by
-another only under the same condition, else on a copy.
+another only under the same condition, else on a copy. A build that moves a scope to another graph writes a new
+generation of the reader graph (`…:labels:<gen>`, the mark names the current one), so such a query still finds
+each graph it lists by its metadata; the old generation goes by the same rule. The union of the claims is the
+reader's own and is edited in place: a query in flight may read its newer state beside the graphs it listed, as it
+could before the graphs were shared.
 
 > **Checked by:** `TestShared_TwoReadersDeriveOnceAndAdopt`, `TestShared_InPlaceOnlyWhenNoOtherReaderListsIt`,
 > `TestShared_AReaderNeverListsAGraphWithAnUntrustedSigner`, `TestShared_TheSignerCheckRefusesAGraphWithAnUntrustedSigner`,
 > `TestShared_ALaterCrossScopeReplacementTouchesItsTarget`, `TestShared_AnAdoptedGraphIsNotPatchedBeforeTheMarkListsIt`,
-> `TestShared_EveryDaemonShares`, `TestShared_AQueryInFlightKeepsTheGraphsItsViewListed`, `TestOxigraph_APatchedViewIsAFullBuild` (three readers, each held against a full build
+> `TestShared_EveryDaemonShares`, `TestShared_AQueryInFlightKeepsTheGraphsItsViewListed`,
+> `TestShared_AQueryInFlightFindsItsGraphsByTheirMetadata`, `TestShared_AGraphAQueryInFlightReadsIsNotPatchedInPlace`, `TestOxigraph_APatchedViewIsAFullBuild` (three readers, each held against a full build
 > of its own with nothing shared, every identity with one content), `TestSparql_TheExamplesAnswerOverAFixture` (a copy of
 > the checkout, its registries at other paths, lists the same graphs and answers every example alike) (`-tags docker`),
 > `TestViewState_ScopeGraphIsTheListedGraph`.

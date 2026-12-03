@@ -111,7 +111,11 @@ func TestOxigraph_ASayIntoALargeViewIsOnePatch(t *testing.T) {
 	if scopeG == "" || scopeG != before.ScopeGraph("https://kton.dev/o/"+strings.TrimPrefix(seed, "sha256:")) {
 		t.Errorf("the scope's graph: %q before, %q after, want the same graph derived in place", before.ScopeGraph("https://kton.dev/o/"+strings.TrimPrefix(seed, "sha256:")), scopeG)
 	}
-	if !strings.Contains(moved, scopeG) || !strings.Contains(moved, oxigraph.LabelsIRI(first.Slot)) {
+	reader, err := d.ReaderGraph(ctx, first.Slot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(moved, scopeG) || !strings.Contains(moved, reader) {
 		t.Errorf("a say into a scope names its graph and the reader graph (its metadata), got %v", c.Graphs)
 	}
 	if len(c.Graphs) != 2 || len(c.Removed) != 0 {

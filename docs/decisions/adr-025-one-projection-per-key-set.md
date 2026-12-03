@@ -589,6 +589,15 @@ D2.1–D2.5 and D2.7 as decided, with store schema 3. Where the build had to cho
   sweep. A released graph is patched in place by its remaining reader only under the same condition, else on a
   copy. What stays pending is what a query was reading when it was released, until the next release or sweep after
   that query ends; what a crash leaves (a graph nobody lists, registered or pending) is what D2.6's sweep is for.
+- **The reader graph has generations** (kton-review F2 on #342). Its metadata names the scope graphs by their opaque
+  names, so a build that moves a scope to another graph writes a new generation (`urn:kton:view:<slot>:labels:<gen>`,
+  named by the mark's `urn:kton:reader`), and a query that prepared before finds the graphs its dataset lists by their
+  metadata, as ADR-018 section 3 has queries do. The old generation is pending like a released graph. A derive in
+  place and a rename edit the current generation, as before D2.
+- **D2.3 step 4's "never a mix" holds for the graphs a query lists and their metadata, not for the union:** the union
+  of the claims stays the reader's own and is edited in place, so a query that prepared before its reader's next
+  build may read the newer union beside the graphs it listed. That is the mix a query could meet before D2 whenever a
+  scope was new to its view.
 
 ## 7 Questions for MH (decided 2026-12-02)
 

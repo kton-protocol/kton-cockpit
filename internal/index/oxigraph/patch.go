@@ -878,7 +878,10 @@ func (d *Daemon) patchView(ctx context.Context, in patchIn) (ds *prepared, ok bo
 	}
 	// The reader graph's metadata of the graphs the touched scopes list now: carried over by a derive, and the
 	// claim count the copy threshold reads.
-	labelsG := labelsIRI(slot)
+	labelsG, err := d.readerGraph(ctx, slot)
+	if err != nil {
+		return nil, false, err
+	}
 	oldMeta := map[string][]Quad{}
 	var oldGraphs []string
 	for s := range touched {
@@ -1293,7 +1296,7 @@ func (d *Daemon) patchView(ctx context.Context, in patchIn) (ds *prepared, ok bo
 				newKids[kid] = true
 			}
 		}
-		if err := d.labelEdits(ctx, slot, e, labelsFor(setList(newKids), in.vc.Signers)); err != nil {
+		if err := d.labelEdits(ctx, labelsG, e, labelsFor(setList(newKids), in.vc.Signers)); err != nil {
 			return nil, false, err
 		}
 	} else if labels := labelsFor(setList(newKids), in.vc.Signers); len(labels) > 0 {
@@ -1546,6 +1549,29 @@ func (d *Daemon) patchView(ctx context.Context, in patchIn) (ds *prepared, ok bo
 	for _, r := range hashRows {
 		oldHash[r["g"].Value] = r["h"].Value
 	}
+	// A scope that moves to another graph moves the reader graph to a new generation (kton-review F2 on #342): a query
+	// that prepared before keeps the one its dataset names, whose metadata describes the graphs it lists. The old
+	// generation is emptied once no query of this reader reads it (dropPending).
+	readerNow := labelsG
+	for _, p := range plans {
+		if p.old.graph != "" && p.graph != p.old.graph && readerNow == labelsG {
+			readerNow = newReaderIRI(slot)
+		}
+	}
+	if readerNow != labelsG {
+		u.WriteString("ADD SILENT <" + labelsG + "> TO <" + readerNow + "> ;\n")
+		if x := e[labelsG]; x != nil {
+			e[readerNow] = x
+			delete(e, labelsG)
+		} else {
+			e.of(readerNow)
+		}
+		oldHash[readerNow] = oldHash[labelsG]
+		gone = append(gone, labelsG)
+		u.WriteString("INSERT DATA { GRAPH <" + sharedGraph + "> { " + releasedBy(labelsG, slot) + "<" + labelsG + "> <" + dropPendingP + "> \"true\" . } } ;\n")
+		u.WriteString("DELETE WHERE { GRAPH " + m + " { <" + labelsG + "> <" + kNS + "hash> ?x } } ;\n")
+		u.WriteString("DELETE WHERE { GRAPH " + m + " { " + v + " <" + readerP + "> ?x } } ;\n")
+	}
 	newHash := map[string]string{}
 	for _, g := range slices.Sorted(maps.Keys(e)) {
 		x := e[g]
@@ -1614,6 +1640,9 @@ func (d *Daemon) patchView(ctx context.Context, in patchIn) (ds *prepared, ok bo
 	for _, s := range slices.Sorted(maps.Keys(plans)) {
 		marked.WriteString(listingTriples(plans[s].graph, s, plans[s].listing()))
 	}
+	if readerNow != labelsG {
+		marked.WriteString(v + " <" + readerP + "> <" + readerNow + "> .\n")
+	}
 	u.WriteString(whileEpoch(in.built.epoch, markIRI(slot), marked.String()))
 	if afterIdentityLocks != nil {
 		afterIdentityLocks(slot)
@@ -1667,7 +1696,7 @@ func (d *Daemon) patchView(ctx context.Context, in patchIn) (ds *prepared, ok bo
 		}
 		list = append(list, graphs[k])
 	}
-	ds = &prepared{def: []string{viewIRI(slot)}, claims: claimsDefault(slot),
+	ds = &prepared{def: []string{viewIRI(slot)}, claims: claimsDefault(slot, readerNow),
 		named: slices.Sorted(maps.Keys(named)), scopes: slices.Sorted(maps.Keys(scopes)), graphs: list, slot: slot, registries: len(in.regs), kept: seeded,
 		refused: refused, pending: len(gone) > 0}
 	return ds, true, nil

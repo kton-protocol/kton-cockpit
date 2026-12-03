@@ -42,7 +42,7 @@ func (d *Daemon) ensureLabels(ctx context.Context, slot, key, have string, vc Vi
 			return err
 		}
 		defer unlock()
-		now, ok := d.viewLabels(ctx, slot, key)
+		now, _, ok := d.viewLabels(ctx, slot, key)
 		if !ok || now == want {
 			// Replaced by another process meanwhile: under another key the next query builds or patches it.
 			return nil
@@ -72,12 +72,16 @@ func (d *Daemon) relabel(ctx context.Context, slot string, vc ViewConfig) error 
 // one update: a query sees the old names or the new ones, never none. The scope graphs' metadata in the same graph
 // stays. The caller holds the slot's lock.
 func (d *Daemon) writeLabels(ctx context.Context, slot, digest string, labels []Quad) error {
+	g, err := d.readerGraph(ctx, slot)
+	if err != nil {
+		return err
+	}
 	e := edits{}
-	if err := d.labelEdits(ctx, slot, e, labels); err != nil {
+	if err := d.labelEdits(ctx, g, e, labels); err != nil {
 		return err
 	}
 	e.settle()
-	g, m, v := labelsIRI(slot), "<"+markIRI(slot)+">", "<"+viewIRI(slot)+">"
+	m, v := "<"+markIRI(slot)+">", "<"+viewIRI(slot)+">"
 	rows, err := d.selectCSV(ctx, url.Values{"query": {"SELECT ?h WHERE { GRAPH " + m + " { <" + g + "> <" + kNS + "hash> ?h } }"}})
 	if err != nil {
 		return err
@@ -101,10 +105,9 @@ func (d *Daemon) writeLabels(ctx context.Context, slot, digest string, labels []
 	return d.update(ctx, []byte(u.String()))
 }
 
-// labelEdits replaces, in e, slot's label triples (those of a signer's node) with labels; the graph's other
-// triples (the scope graphs' metadata, ADR-025 D2.2) stay.
-func (d *Daemon) labelEdits(ctx context.Context, slot string, e edits, labels []Quad) error {
-	g := labelsIRI(slot)
+// labelEdits replaces, in e, the label triples (those of a signer's node) of reader graph g with labels; the graph's
+// other triples (the scope graphs' metadata, ADR-025 D2.2) stay.
+func (d *Daemon) labelEdits(ctx context.Context, g string, e edits, labels []Quad) error {
 	rows, err := d.selectTerms(ctx, fmt.Sprintf(`SELECT ?s ?p ?o WHERE { GRAPH <%s> { ?s ?p ?o FILTER(STRSTARTS(STR(?s), %q)) } }`, g, agentNS))
 	if err != nil {
 		return err
