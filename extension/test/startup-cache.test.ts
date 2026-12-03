@@ -50,5 +50,24 @@ test("startup cache: the key is the version text and the set of registries, in a
     version: async () => ({ ok: true, value: { text: "cockpit v1" } }),
     indexRegistries: async () => { throw new Error("unknown command"); },
   } as unknown as Transport;
-  assert.equal(await readStartupKey(t), startupKey("cockpit v1", []), "a cockpit that cannot list its registries keys on its version alone");
+  assert.equal(await readStartupKey(t, "/repo"), startupKey("cockpit v1", []), "a cockpit that cannot list its registries keys on its version alone");
+});
+
+test("the key counts only the registries this window's repository reads: other repositories, eviction and an empty cold listing of the shared index do not move it", async () => {
+  const listing = (regs: { id: string; readBy?: string[] }[]) => ({
+    version: async () => ({ ok: true, value: { text: "cockpit v1" } }),
+    indexRegistries: async () => ({ ok: true, value: { kind: "registries", answering: true, registries: regs.map((r) => ({ id: r.id, records: 1, ...(r.readBy ? { readBy: r.readBy } : {}) })), roots: [] } }),
+  }) as unknown as import("../src/transport/port.js").Transport;
+  const mine = await readStartupKey(listing([{ id: "own", readBy: ["/repo/"] }, { id: "other", readBy: ["/elsewhere"] }]), "/repo");
+  assert.equal(mine, startupKey("cockpit v1", ["own"]), "only the registries read for /repo (a trailing slash is the same root)");
+  assert.equal(await readStartupKey(listing([{ id: "own", readBy: ["/repo"] }, { id: "other", readBy: ["/elsewhere"] }, { id: "third", readBy: ["/x"] }]), "/repo"), mine, "another repository's registry does not move the key");
+  assert.equal(await readStartupKey(listing([{ id: "own" }]), "/repo"), startupKey("cockpit v1", []), "an older cockpit without readBy: the version alone");
+});
+
+test("clear drops the kept value", () => {
+  const m = new Map<string, unknown>([["s", { key: "k", value: 1 }]]);
+  const c = new CachedRead<number>({ get: (k) => m.get(k), set: (k, v) => void m.set(k, v) }, "s");
+  assert.equal(c.get(), 1);
+  c.clear();
+  assert.equal(c.get(), undefined);
 });

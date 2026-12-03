@@ -1865,6 +1865,8 @@ if (selected("A")) {
     }
     const chain = ((await g.locator('[data-area-notice][data-tone="info"], [data-area-notice][data-tone="warning"]').first().textContent()) ?? "").trim();
     check(/^Chain (complete|not whole)/.test(chain), "the chain state is said from the seal's fields, the answer first", "Chain complete … / Chain not whole …", chain.slice(0, 120));
+    // the chain counts the outsider's claim (an untrusted key), which the list leaves out: the notice names no count, so the list's is the only one
+    check(!/\d+ claims?\b/.test(chain), "the chain notice counts no claims (the list heading is the one count)", "no claim count", chain.slice(0, 120));
     const signers = await g.locator('table[data-area-table] tbody tr[data-row] td[data-col="signer"]').allTextContents();
     check(signers.length > 0 && signers.every((x) => x.trim() !== ""), "every listed claim names its signer", "a name on each row", signers.slice(0, 3));
     await shot("a-scope-claims");

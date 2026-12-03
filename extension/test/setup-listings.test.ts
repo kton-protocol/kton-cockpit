@@ -91,3 +91,9 @@ test("templates: package, signerRoles and scopes are read when listed, left out 
   assert.ok(b && !("signerRoles" in b) && !("scopes" in b));
   assert.ok(c && !("signerRoles" in c) && !("scopes" in c));
 });
+
+test("index registries: readBy is read as the list of repository roots (absent from older cockpits)", () => {
+  const l = parseIndexRegistries({ kind: "registries", answering: true, registries: [{ id: "a", records: 1, readBy: [{ root: "/r", lastRead: "2026-12-01T10:00Z" }, { nope: 1 }] }, { id: "b", records: 2 }], roots: [] });
+  assert.deepEqual(l.registries[0]?.readBy, ["/r"]);
+  assert.equal(l.registries[1]?.readBy, undefined);
+});

@@ -390,7 +390,7 @@ export class Workbench {
   private static readonly REBUILT = "the window read its keys again and was rebuilt; sign again there";
   private async refreshKeptTemplates(s: NonNullable<WorkbenchConfig["startup"]>): Promise<void> {
     try {
-      const key = await (s.key ? s.key() : readStartupKey(s.background));
+      const key = await (s.key ? s.key() : readStartupKey(s.background, ""));
       const r = await s.templates.refresh(key, async () => {
         const out = await s.background.templates();
         if (!out.ok) throw new Error(`the cockpit refused its template listing: ${out.refusal.reason}`);

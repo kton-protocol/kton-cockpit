@@ -22,6 +22,11 @@ export class CachedRead<T> {
     return v && typeof v === "object" && typeof v.key === "string" && v.value !== undefined ? (v as Kept<T>) : undefined;
   }
 
+  /** Drop the kept value (a start whose fresh read failed must not go on with another start's). */
+  clear(): void {
+    this.store.set(this.slot, undefined);
+  }
+
   /** The kept value, whatever its key was: the key of this start is only known after a read of the cockpit. */
   get(): T | undefined {
     return this.kept()?.value;
@@ -45,9 +50,16 @@ export function startupKey(version: string, registries: readonly string[]): stri
   return `${version.trim()}\n${[...new Set(registries)].sort().join("\n")}`;
 }
 
-/** The key as the cockpit answers it now; every read runs in the transport given (the background lane). */
-export async function readStartupKey(t: Transport): Promise<string> {
+const trimRoot = (p: string): string => p.replace(/[\\/]+$/, "");
+
+/**
+ * The key as the cockpit answers it now; every read runs in the transport given (the background lane). The index is
+ * the machine's: only the registries this window's repository (`root`) reads count, so other repositories' queries,
+ * eviction and rebuilds of the shared index do not change it.
+ */
+export async function readStartupKey(t: Transport, root: string): Promise<string> {
   const v = await t.version().then((o) => (o.ok ? o.value.text : ""), () => "");
-  const r = await t.indexRegistries().then((o) => (o.ok ? o.value.registries.map((x) => x.id) : []), () => []);
+  const mine = trimRoot(root);
+  const r = await t.indexRegistries().then((o) => (o.ok ? o.value.registries.filter((x) => (x.readBy ?? []).some((b) => trimRoot(b) === mine)).map((x) => x.id) : []), () => []);
   return startupKey(v, r);
 }
