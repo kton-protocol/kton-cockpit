@@ -227,10 +227,12 @@ const (
 	whyAttached = "a person is attached"
 	whyHeld     = "held by the "
 	whyRule     = "a listen-rule"
+	whyDialog   = "a dialog waits for a person"
 )
 
 func retypable(p Pending) bool {
-	return p.Why == whyBusy || p.Why == whyAttached || p.Why == whyRule || strings.HasPrefix(p.Why, whyHeld)
+	return p.Why == whyBusy || p.Why == whyAttached || p.Why == whyRule || p.Why == whyDialog ||
+		strings.HasPrefix(p.Why, whyHeld)
 }
 
 func now() string { return time.Now().Format("2006-01-02T15:04:05") }
@@ -517,6 +519,9 @@ func (h *Host) wake(name, text string, joins []string) (string, error) {
 	switch {
 	case m.Owner == "panel" || m.Pane == "":
 		return keep(whyHeld + m.Owner)
+	case h.Adapter.Dialog(h.screen(name)):
+		// a dialog is the person's to answer: nothing is typed or pressed into it (kton-review F1 on #380)
+		return keep(whyDialog)
 	case h.busy(name, m):
 		return keep(whyBusy)
 	case h.clients(name) > 0:
@@ -544,6 +549,11 @@ func (h *Host) wake(name, text string, joins []string) (string, error) {
 			// running now started with our text, or Claude Code holds the text as queued input and sends it
 			// when the turn ends: delivered without proof of arrival (kton-review P1 on #376).
 			scr := h.screen(name)
+			// a dialog draws its choice with ❯, so it looks like typed input: Enter would answer it for the
+			// person, Escape would cancel it. Press nothing; keep the wake until it is answered.
+			if h.Adapter.Dialog(scr) {
+				return keep(whyDialog)
+			}
 			if h.Adapter.Working(scr) {
 				return typedUnconfirmed, nil
 			}

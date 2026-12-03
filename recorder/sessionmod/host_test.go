@@ -56,7 +56,7 @@ func (f fake) Exit() [][]string {
 
 // InputEmpty: the last line of the pane (the input line) holds no typed text.
 func (f fake) InputEmpty(screen string) bool {
-	if f.shows != nil && *f.shows == "typed" {
+	if f.shows != nil && (*f.shows == "typed" || *f.shows == "dialog") { // a dialog draws its choice with ❯
 		return false
 	}
 	lines := strings.Split(strings.TrimRight(screen, "\n"), "\n")
@@ -752,6 +752,7 @@ func TestClaudeDialog(t *testing.T) {
 	for _, d := range []string{
 		" Is this a directory you trust?\n ❯ No, exit\n   Yes, add it\n Enter to confirm · Esc to cancel\n",
 		"  You have 1 unsent feedback draft\n  Enter to review & send · Esc to discard and exit\n",
+		"Do you trust the files in this folder?\n\n❯ 1. Yes, proceed\n  2. No, exit\n\nEnter to confirm · Esc to cancel\n",
 	} {
 		if !a.Dialog(d) {
 			t.Fatalf("not a dialog: %q", d)
@@ -804,5 +805,36 @@ func TestStillUnsentIsKeptNotRetyped(t *testing.T) {
 	}
 	if strings.Count(h.screen("a"), "look") != 1 {
 		t.Fatalf("typed twice:\n%s", h.screen("a"))
+	}
+}
+
+// kton-review F1 on #380: a dialog draws its choice with ❯ and looks like typed input; Enter would answer it
+// for the person. A session at a dialog is typed nothing and pressed nothing; the wake waits (retypable).
+func TestDialogGetsNothingTypedOrPressed(t *testing.T) {
+	shows := "dialog"
+	h := host(t, fake{deaf: true, shows: &shows})
+	started(t, h)
+	if r, _ := h.Wake("a", "look"); r != "queued: "+whyDialog {
+		t.Fatalf("wake = %q", r)
+	}
+	if strings.Contains(h.screen("a"), "look") {
+		t.Fatalf("typed into a dialog:\n%s", h.screen("a"))
+	}
+	if p := h.pending("a"); len(p) != 1 || !retypable(p[0]) {
+		t.Fatalf("pending: %+v", p)
+	}
+}
+
+// A dialog that appears after the first try: the retry presses nothing.
+func TestRetryPressesNothingIntoADialog(t *testing.T) {
+	shows := ""
+	h := host(t, fake{deaf: true, shows: &shows})
+	started(t, h)
+	h.sleep = func(float64) { shows = "dialog" }
+	if r, _ := h.Wake("a", "look"); r != "queued: "+whyDialog {
+		t.Fatalf("wake = %q", r)
+	}
+	if strings.Count(h.screen("a"), "look") != 1 || strings.Contains(h.screen("a"), "^[") {
+		t.Fatalf("typed twice or Escape:\n%s", h.screen("a"))
 	}
 }
