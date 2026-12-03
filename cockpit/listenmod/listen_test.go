@@ -38,6 +38,18 @@ type fixture struct {
 
 func newFixture(t *testing.T, ran ...string) *fixture {
 	t.Helper()
+	return newFixtureWith(t, func(t *testing.T, c *cockpit.Cockpit) {
+		if len(ran) > 0 {
+			installTemplates(t, c, defaultRule, ran[0])
+		} else {
+			installWords(t, c, true)
+		}
+	})
+}
+
+// newFixtureWith is newFixture with the words that install puts in place.
+func newFixtureWith(t *testing.T, install func(*testing.T, *cockpit.Cockpit)) *fixture {
+	t.Helper()
 	r := testrepo.New(t)
 	f := &fixture{r: r, c: cockpit.New(cockpit.Start{Dir: r.Root})}
 	f.scope = r.SeedScope(t, "rules")
@@ -47,11 +59,7 @@ func newFixture(t *testing.T, ran ...string) *fixture {
 	raw.Listen.Rules = []string{"rules"}
 	r.WriteConfig(t, raw)
 	r.Use(t)
-	if len(ran) > 0 {
-		installTemplates(t, f.c, defaultRule, ran[0])
-	} else {
-		installWords(t, f.c, true)
-	}
+	install(t, f.c)
 	r.Write(t, "data/in.txt", "in\n")
 	r.Write(t, "data/out.txt", "out\n")
 	pub, err := f.c.Publish(context.Background(), cockpit.PublishRequest{Cmd: "cp data/in.txt data/out.txt",

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -228,5 +229,61 @@ func TestListen_AWorkflowRuleNeedsAHole(t *testing.T) {
 	}
 	if len(rules.Rules) != 0 || len(rules.Ignored) != 1 || rules.Ignored[0].ID != id || !strings.Contains(rules.Ignored[0].Why, "names its hole") {
 		t.Errorf("want the rule not followed, naming the missing hole: %+v", rules)
+	}
+}
+
+// kton-cockpit's own listen@1 (examples/13-listen) brings what the listener needs for both kinds of rule: a
+// workflow rule and an action rule count, are read under its predicates, and each match is linked by its
+// listen-ran (SPEC §12.7, ADR-026 A1).
+func TestListen_TheShippedListenPackageServesBothKinds(t *testing.T) {
+	const pred = "https://kton.dev/v/listen/"
+	pkg, err := filepath.Abs(filepath.Join("..", "..", "examples", "13-listen", "listen@1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := newFixtureWith(t, func(t *testing.T, c *cockpit.Cockpit) {
+		if _, err := workflowmod.Install(context.Background(), c, workflowmod.InstallRequest{Path: pkg, Allow: true}); err != nil {
+			t.Fatal(err)
+		}
+	})
+	raw := f.r.Config(t).Raw
+	raw.Claims.AllowedModules = []string{"fakeact"}
+	f.r.WriteConfig(t, raw)
+	fakeAction.Lock()
+	fakeAction.calls, fakeAction.answer, fakeAction.fail = nil, module.ActionResult{State: module.ActionQueued, Joined: "j"}, nil
+	fakeAction.Unlock()
+
+	f.rule(t, map[string]string{"on": "describes", "workflow": "greet", "hole": "name", "value": "id"})
+	f.rule(t, map[string]string{"on": "describes", "action": "fakeact.poke", "value": "id"})
+	rules, err := Rules(context.Background(), f.c)
+	if err != nil || len(rules.Rules) != 2 || len(rules.Ignored) != 0 || rules.Predicate != pred+RuleTemplate {
+		t.Fatalf("want both rules followed, under listen@1's predicate: %+v %v", rules, err)
+	}
+	start := f.now(t)
+	claim := f.describe(t, "x")
+	res := f.pass(t, start)
+	if len(res.Ran) != 2 {
+		t.Fatalf("want the workflow run and the action call: %+v", res)
+	}
+	links := map[string]bool{}
+	for _, r := range res.Ran {
+		if r.Linked == "" || r.LinkError != "" {
+			t.Errorf("want each linked: %+v", r)
+		}
+		links[r.Linked] = true
+	}
+	for _, ref := range []string{f.step, claim} {
+		about, err := f.c.Ask(context.Background(), cockpit.AskRequest{Query: "about", Ref: ref})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, cl := range about.Claims {
+			if links[cl.ID] && cl.Predicate == pred+RanTemplate {
+				delete(links, cl.ID)
+			}
+		}
+	}
+	if len(links) != 0 {
+		t.Errorf("want every link a listen-ran under listen@1's predicate: %v not found", links)
 	}
 }

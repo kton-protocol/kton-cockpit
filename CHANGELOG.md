@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+### Added
+
+- **listen@1, a kton-neutral package with the listener's two templates, and `examples/13-listen`**
+  (cockpit-runtime 962b1a4b, kton-review P1 on #363). The listener brings no templates (ADR-026, SPEC §12.7);
+  until now the only package that brought `listen-rule` and `listen-ran` was cockpit-runtime's workgroup@1,
+  under scinteco predicates. listen@1 brings both under `https://kton.dev/v/listen/listen-rule` and
+  `https://kton.dev/v/listen/listen-ran`, with the fields the listener reads, A1's included (`listen-ran`
+  takes either target and declares `action` and `joined`, states `succeeded`, `queued`, `failed`). It is
+  shipped built and sealed in `examples/13-listen/listen@1/` (package
+  `sha256:09d72a545103e3958182a1e9024136f9dc7e23dd660bc232bf2d1e8bc15cc9de`, revision 1
+  `sha256:5d73fe1d2911c1afa14e6a901a1bb7a713766ff52832ee09ba764d1a75174466`), from the sources in
+  `examples/13-listen/listen/templates/`. The example installs and allows it, says a rule, says a matching
+  claim, runs one `listen run --once` (the workflow's step in a pinned image, so it needs docker) and checks
+  the `listen-ran` link; `TestListen_TheShippedListenPackageServesBothKinds` installs the shipped package and
+  follows a workflow rule and an action rule with it. The cockpit itself still brings no template, and any
+  package may bring its own.
+
 ### Changed
 
 - **A `say --batch` no longer pays the history once per claim, and a `say` reads its vocabulary and its

@@ -38,6 +38,7 @@ anything real.
 | [10-cleaning-is-an-argument](10-cleaning-is-an-argument/) | one line decides the answer by centuries, and it is an input (needs R) |
 | [11-environment-reconstructible](11-environment-reconstructible/) | the same numbers twice, and only one record can be re-run by anyone else (needs nix + docker) |
 | [12-the-environment-written-in-r](12-the-environment-written-in-r/) | nobody writes Nix: the environment is declared in R, and the digest follows (needs nix + docker) |
+| [13-listen](13-listen/) | a claim runs a workflow, with listen@1's words from a package and a signed link back (needs docker) |
 
 ## Sources
 
