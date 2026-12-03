@@ -114,14 +114,23 @@ func (d *Daemon) flushIfLarge(ctx context.Context) *Flushed {
 	return &Flushed{WAL: wal - walSize(store), Seconds: time.Since(began).Seconds()}
 }
 
-// afterRestart is req to send once more when err says the daemon dropped it, nil when it is not to be: a
-// request whose own deadline passed (a query that ran away stays cut off), one made under the daemon lock,
-// or one whose body cannot be read again. It waits for the daemon lock first, so a restart in progress is
-// done, and sends it where the daemon answers now.
+// afterRestart is req to send once more when err says the daemon dropped it, nil when it is not to be. Only
+// what cannot have changed the store is sent again: a request that never reached the daemon (the connection
+// was refused: it was gone), and a query. A write dropped after it was sent may have been applied, and two of
+// the index's updates do something else the second time (a MOVE empties its target, a rebuild's DROP ALL
+// empties the store again under the epoch it set; kton-review F1 on #346): it fails as before, and the build
+// it was part of leaves no mark, so the next query builds again. Not sent again either: a request whose own
+// deadline passed (a query that ran away stays cut off), one made under the daemon lock, or one whose body
+// cannot be read again. It waits for the daemon lock first, so a restart in progress is done, and sends it
+// where the daemon answers now.
 func (d *Daemon) afterRestart(req *http.Request, err error) *http.Request {
 	ctx := req.Context()
 	var ne net.Error
 	if d.Dir == "" || ctx.Err() != nil || ctx.Value(underDaemonLock{}) != nil || (errors.As(err, &ne) && ne.Timeout()) {
+		return nil
+	}
+	var op *net.OpError
+	if notSent := errors.As(err, &op) && op.Op == "dial"; !notSent && req.URL.Path != "/query" {
 		return nil
 	}
 	if req.Body != nil && req.Body != http.NoBody && req.GetBody == nil {

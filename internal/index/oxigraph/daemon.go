@@ -402,7 +402,7 @@ func walSize(store string) int64 {
 	return n
 }
 
-// optimizeStore flushes a stopped store's write-ahead log into its tables when the log is above above, so the
+// optimizeStore flushes a stopped store's write-ahead log into its tables when the log is larger than above, so the
 // daemon does not replay it at start. It runs only on the start path (a start, or a flush's restart), under the
 // daemon lock and after the container of this store was removed, so nothing holds the store. A failure costs only what the start
 // would have cost anyway: it is reported in one line and the daemon starts on the store as it is.
