@@ -4,6 +4,15 @@
 
 ### Added
 
+- **`ui list --json` carries a package's host sources, and its host uses, host acts and side-bar options
+  (workbench MVP, MH 03.12.; ui-shell 57405acb).** Each package a frontend may use lists `hostSources`
+  (`ui/host/<id>.json`, ktonpkg `Revision.HostSources`): `[{id, format, columns?, read?}]`, as ktonpkg reads
+  them. A composition's `options` (`place: sidebar`, `tree`), a use's `source: {host}` and an act with
+  `intent: host` (`id`, `kind`, `holes`, `confirm`, `when`) are passed through in `compositions` unchanged.
+  The cockpit runs nothing for them: the command lines are the window's own (`.kton/local/host.json`, read by
+  the shell only). ktonpkg is pinned to its `host-workbench` branch (`fe8750c`, ktonpkg draft #14) until that
+  is tagged. SPEC §6; `TestUIList_PassesHostSourcesAndHostActsThrough`.
+
 - **listen@1, a kton-neutral package with the listener's two templates, and `examples/13-listen`**
   (cockpit-runtime 962b1a4b, kton-review P1 on #363). The listener brings no templates (ADR-026, SPEC §12.7);
   until now the only package that brought `listen-rule` and `listen-ran` was cockpit-runtime's workgroup@1,

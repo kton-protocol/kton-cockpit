@@ -3,7 +3,7 @@ package cli
 // uilist.go is `cockpit ui list`: what the installed packages declare for a frontend, for a shell to
 // read instead of package folders (userinterface's QM Workbench, contract C2.4; serve's ui.list in
 // v0.6.0). The cockpit parses no package format itself: what a package declares comes from ktonpkg
-// (v0.9.0: UIEntries, Blocks and Compositions; its Verify includes a verticle's ui/ problems, which
+// (v0.9.0: UIEntries, Blocks and Compositions; HostSources since the workbench MVP; its Verify includes a verticle's ui/ problems, which
 // are listed under refused with the file they name).
 
 import (
@@ -37,6 +37,12 @@ type UIPackage struct {
 	UI           []map[string]any `json:"ui"`
 	Blocks       []map[string]any `json:"blocks"`
 	Compositions []map[string]any `json:"compositions"`
+	// HostSources are the package's host sources (ui/host/<id>.json, ktonpkg Revision.HostSources):
+	// each ktonpkg's own object ({format, columns, read}) plus its id, under the same rule as the
+	// declarations. The cockpit runs nothing for them: what a host source or a host act runs is mapped
+	// in the window's own config, which the shell alone reads. A composition's options, its uses'
+	// source and its host acts are in compositions, as ktonpkg reads them.
+	HostSources []map[string]any `json:"hostSources"`
 	// Members are the sealed revision's parts, each by role, name and content hash: what ui cat
 	// serves. Null with the declarations, for a package a frontend may not use.
 	Members []UIMember `json:"members"`
@@ -150,6 +156,9 @@ func uiListing(cfg *config.Config) (UIListing, error) {
 		cs, err := r.Compositions()
 		errs = append(errs, err)
 		p.Compositions = declared(cs, "name", err)
+		hs, err := r.HostSources()
+		errs = append(errs, err)
+		p.HostSources = declared(hs, "id", err)
 		ms, err := r.Members()
 		errs = append(errs, err)
 		if err == nil {
@@ -193,7 +202,7 @@ func uiListing(cfg *config.Config) (UIListing, error) {
 		// admitted and passing its check. Otherwise they are null, and refused or allowed says why
 		// (kton-review V1).
 		if !p.Allowed || len(p.Refused) > 0 {
-			p.UI, p.Blocks, p.Compositions, p.Members = nil, nil, nil, nil
+			p.UI, p.Blocks, p.Compositions, p.HostSources, p.Members = nil, nil, nil, nil, nil
 			p.Source, p.Requires, p.References = nil, nil, nil
 		}
 		out.Packages = append(out.Packages, p)

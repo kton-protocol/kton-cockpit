@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
@@ -496,6 +497,125 @@ func TestUIList_NamesSourceRequiresAndReferences(t *testing.T) {
 			if p.Source != nil || p.Requires != nil || p.References != nil {
 				t.Errorf("a package not admitted lists source, requires or references: %+v", p)
 			}
+		}
+	}
+}
+
+// ui list gives each usable package its host sources (ui/host/<id>.json) as ktonpkg reads them, each
+// {id, format, columns, read}, and passes a composition's options (place: sidebar, tree), its uses'
+// source {host} and its host acts (id, kind, holes, confirm, when) through as ktonpkg reads them; the
+// cockpit adds no command and runs nothing for them (ui-shell's workbench MVP, ktonpkg host-workbench).
+// A package not admitted lists hostSources null, as its other declarations.
+func TestUIList_PassesHostSourcesAndHostActsThrough(t *testing.T) {
+	r := testrepo.New(t)
+	r.Use(t)
+	out, err := exec.Command("go", "list", "-m", "-f", "{{.Dir}}", "github.com/gitmick/ktonpkg").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := t.TempDir()
+	if err := os.CopyFS(src, os.DirFS(filepath.Join(strings.TrimSpace(string(out)), "scope", "testdata", "hostile", "good"))); err != nil {
+		t.Fatal(err)
+	}
+	for name, body := range map[string]string{
+		"ui/host/sessions.json": `{"format":"rows","columns":["name","state","owner","waitingFor"],"read":["open","refresh",{"interval":30}]}`,
+		"ui/host/status.json":   `{"format":"text"}`,
+		"ui/blocks/rows.json":   `{"viewer":"table","requires":["host@1"]}`,
+		"ui/compositions/sessions.json": `{"kind":"view",
+			"options":{"place":"sidebar","tree":{"label":"name","description":"state","tooltip":["owner"],
+			  "badge":{"count":"rows","where":{"column":"waitingFor","in":["$me"]}}}},
+			"parts":[{"id":"list","blocks":[{"id":"sessions","use":"rows","source":{"host":"sessions"},
+			  "acts":[{"intent":"host","id":"stop","label":"Stop","kind":"plain","confirm":true,"holes":{"name":"row.name","how":"now"},
+			           "when":{"column":"state","in":["idle","busy"]}}]}]}]}`,
+	} {
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(src, name)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(src, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, key, _ := ed25519.GenerateKey(rand.Reader)
+	c := cockpit.New(cockpit.Start{})
+	for _, v := range []struct {
+		name  string
+		allow bool
+	}{{"bench", true}, {"other", false}} {
+		dir := filepath.Join(t.TempDir(), v.name)
+		if _, _, err := scope.BuildVerticle(dir, v.name, "v1", src, key, scope.Options{}); err != nil {
+			t.Fatalf("building the host verticle: %v", err)
+		}
+		if _, err := workflowmod.Install(context.Background(), c, workflowmod.InstallRequest{Path: dir, Allow: v.allow}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	stdout, stderr, code := r.CockpitSplit(t, "ui", "list", "--json")
+	var l struct {
+		Packages []struct {
+			Name         string            `json:"name"`
+			HostSources  []json.RawMessage `json:"hostSources"`
+			Compositions []json.RawMessage `json:"compositions"`
+			Members      []UIMember        `json:"members"`
+			Refused      []UIRefusal       `json:"refused"`
+		} `json:"packages"`
+	}
+	if code != 0 || json.Unmarshal([]byte(stdout), &l) != nil || len(l.Packages) != 2 {
+		t.Fatalf("ui list --json (exit %d):\n%s\n%s", code, stdout, stderr)
+	}
+	for _, p := range l.Packages {
+		if p.Name == "other" {
+			if p.HostSources != nil {
+				t.Errorf("a package not admitted lists its host sources: %s", p.HostSources)
+			}
+			continue
+		}
+		if len(p.Refused) != 0 {
+			t.Fatalf("bench refused: %+v", p.Refused)
+		}
+		want := []string{
+			`{"columns":["name","state","owner","waitingFor"],"format":"rows","id":"sessions","read":["open","refresh",{"interval":30}]}`,
+			`{"format":"text","id":"status"}`,
+		}
+		if len(p.HostSources) != len(want) {
+			t.Fatalf("hostSources: %s", p.HostSources)
+		}
+		for i := range want {
+			var got bytes.Buffer
+			if err := json.Compact(&got, p.HostSources[i]); err != nil || got.String() != want[i] {
+				t.Errorf("hostSources[%d] = %s, want %s", i, p.HostSources[i], want[i])
+			}
+		}
+		member := false
+		for _, m := range p.Members {
+			member = member || (m.Role == scope.RoleHostSource && m.Name == "sessions" && m.Hash != "")
+		}
+		if !member {
+			t.Errorf("the host source is not among the members: %+v", p.Members)
+		}
+		var sessions map[string]any
+		for _, raw := range p.Compositions {
+			var c map[string]any
+			json.Unmarshal(raw, &c)
+			if c["name"] == "sessions" {
+				sessions = c
+			}
+		}
+		if sessions == nil {
+			t.Fatalf("no sessions composition: %s", p.Compositions)
+		}
+		b, _ := json.Marshal(sessions)
+		for _, s := range []string{
+			`"options":{"place":"sidebar","tree":{"badge":{"count":"rows","where":{"column":"waitingFor","in":["$me"]}},"description":"state","label":"name","tooltip":["owner"]}}`,
+			`"source":{"host":"sessions"}`,
+			`{"confirm":true,"holes":{"how":"now","name":"row.name"},"id":"stop","intent":"host","kind":"plain","label":"Stop","when":{"column":"state","in":["idle","busy"]}}`,
+		} {
+			if !strings.Contains(string(b), s) {
+				t.Errorf("the sessions composition does not carry %s:\n%s", s, b)
+			}
+		}
+		if strings.Contains(string(b), "argv") || strings.Contains(string(b), "command") {
+			t.Errorf("a host composition carries a command line: %s", b)
 		}
 	}
 }

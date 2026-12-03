@@ -411,7 +411,16 @@ records none), `requires`, the packages it declares it needs (`[{package, at?, h
 `references`, every place its compositions name another package (`[{where, what, name, package, at?,
 head?}]`).
 
+Under the same rule, `ui list` gives each package's host sources (`ui/host/<id>.json`, ktonpkg
+`Revision.HostSources`) as `hostSources`, each ktonpkg's own object with its id (`[{id, format,
+columns?, read?}]`): an empty list when it declares none. A composition's `options` (`place`, `tree`), a
+use's `source` (`{host}`) and a host act (`intent: host`, `id`, `kind`, `holes`, `confirm`, `when`) are
+listed in `compositions` as ktonpkg reads them, unchanged. The cockpit interprets none of them and runs
+nothing for them: what a host source or a host act runs is mapped in the window's own configuration, which
+the frontend alone reads, and never comes from a package or from the cockpit.
+
 > **Checked by:** `TestUIList_ListsInstalledPackagesWithWhatFailsTheirCheck`, `TestUIList_NamesSourceRequiresAndReferences`,
+> `TestUIList_PassesHostSourcesAndHostActsThrough`,
 > `TestUIList_ListsAVerticlesUIBlocksAndCompositions`, `TestAllowed_ABrokenUnadmittedPackageTakesNothingAway`,
 > `TestUICat_ServesAMembersBytesAndNothingElse`, `TestUICat_OnlyUsablePackagesAndByNameDirOrID`,
 > `TestUICat_AReferenceNamingTwoPackagesIsRefused`, `TestUICat_SeveralMembersInOneCall`,
