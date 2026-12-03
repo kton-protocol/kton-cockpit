@@ -47,6 +47,9 @@ func runRules(ctx context.Context, args []string) error {
 	if a.Flags["--json"] {
 		return cliargs.EmitJSON(out)
 	}
+	if out.Note != "" {
+		fmt.Println(termsafe.Graphic(out.Note))
+	}
 	fmt.Printf("%d rule(s) in force\n", len(out.Rules))
 	for _, r := range out.Rules {
 		g := termsafe.Graphic

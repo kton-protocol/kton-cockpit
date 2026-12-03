@@ -25,14 +25,62 @@ import (
 	"github.com/kton-protocol/kton-cockpit/internal/verify"
 )
 
-// The module's two templates (words/templates): a rule, and the link from a run to the rule and claim
-// that started it.
+// The two templates the listener reads and says, by name: a rule, and the link from a run to the rule and
+// claim that started it. The module brings neither: an installed package does (claims.allowedPackages), and
+// whatever predicate that package gives them is the one the listener reads (MH 03.12., ADR-026).
 const (
-	RuleTemplate  = "listen-rule"
-	RanTemplate   = "listen-ran"
-	RulePredicate = "https://kton.dev/v/listen-rule"
-	RanPredicate  = "https://kton.dev/v/listen-ran"
+	RuleTemplate = "listen-rule"
+	RanTemplate  = "listen-ran"
 )
+
+// ruleFields are the fields a listen-rule template must declare for its claims to be read as rules.
+var ruleFields = []string{"on", "workflow", "hole", "value"}
+
+// words is what this repository's templates make of the two names: their predicates, or why there are no
+// rules (no template listen-rule offered, or one without the fields a rule needs).
+type words struct {
+	resolve  func(string) string
+	byPred   map[string]string // predicate -> template name
+	rulePred string            // "" when there are no rules to read
+	ranPred  string            // "" when no listen-ran is offered
+	note     string
+}
+
+func wordsOf(cfg *config.Config) words {
+	w := words{resolve: func(s string) string { return s }, byPred: map[string]string{}}
+	set, _, err := binaries.New(cfg).TemplatesAndAliases()
+	if err != nil {
+		w.note = "the templates of this repository could not be read: " + err.Error()
+		return w
+	}
+	w.resolve = set.Resolve
+	for _, n := range set.Names() {
+		if t, ok := set.Get(n); ok && t.Predicate != "" {
+			w.byPred[set.Resolve(t.Predicate)] = n
+		}
+	}
+	if t, ok := set.Get(RanTemplate); ok && t.Predicate != "" {
+		w.ranPred = set.Resolve(t.Predicate)
+	}
+	t, ok := set.Get(RuleTemplate)
+	switch {
+	case !ok || t.Predicate == "":
+		w.note = "no template " + RuleTemplate + " is offered here: install and allow (claims.allowedPackages) a package that brings it; until then there are no rules"
+	default:
+		var missing []string
+		for _, f := range ruleFields {
+			if _, has := t.Fields[f]; !has {
+				missing = append(missing, f)
+			}
+		}
+		if len(missing) > 0 {
+			w.note = fmt.Sprintf("the template %s offered here has no field %s; its claims are not read as rules", RuleTemplate, strings.Join(missing, ", "))
+		} else {
+			w.rulePred = set.Resolve(t.Predicate)
+		}
+	}
+	return w
+}
 
 // The clause every refusal of this module names.
 const clause = "SPEC §12.7"
@@ -59,9 +107,13 @@ type Ignored struct {
 
 // RulesResult is what Rules reads: the rules that count and the ones that do not.
 type RulesResult struct {
-	Scopes  []string  `json:"scopes"` // the scope ids listen.rules names
-	Rules   []Rule    `json:"rules"`
-	Ignored []Ignored `json:"ignored"`
+	Scopes []string `json:"scopes"` // the scope ids listen.rules names
+	// Predicate is the predicate the template listen-rule offered here gives a rule; Note says why there are
+	// no rules to read when there is none (no package brings the template).
+	Predicate string    `json:"predicate,omitempty"`
+	Note      string    `json:"note,omitempty"`
+	Rules     []Rule    `json:"rules"`
+	Ignored   []Ignored `json:"ignored"`
 }
 
 // Rules reads the rules this checkout's listener follows. It refuses listen.off when listen.rules is empty.
@@ -74,7 +126,14 @@ func Rules(ctx context.Context, c *cockpit.Cockpit) (*RulesResult, error) {
 	if err != nil {
 		return nil, err
 	}
-	res, err := c.Ask(ctx, cockpit.AskRequest{Query: "by", Axis: "predicate", Ref: RulePredicate})
+	return readRules(ctx, c, cfg, scopes, wordsOf(cfg))
+}
+
+func readRules(ctx context.Context, c *cockpit.Cockpit, cfg *config.Config, scopes []string, w words) (*RulesResult, error) {
+	if w.rulePred == "" {
+		return &RulesResult{Scopes: scopes, Note: w.note, Rules: []Rule{}, Ignored: []Ignored{}}, nil
+	}
+	res, err := c.Ask(ctx, cockpit.AskRequest{Query: "by", Axis: "predicate", Ref: w.rulePred})
 	if err != nil {
 		return nil, err
 	}
@@ -111,7 +170,7 @@ func Rules(ctx context.Context, c *cockpit.Cockpit) (*RulesResult, error) {
 			continue // not trusted here: never read (Ask returns only trusted claims; this is the same answer)
 		case r.On == "" || r.Workflow == "" || r.Hole == "" || r.Value == "":
 			rd.why = "a required field (on, workflow, hole, value) is empty"
-		case r.On == RanTemplate || r.On == RanPredicate:
+		case r.On == RanTemplate || (w.ranPred != "" && (r.On == w.ranPred || w.resolve(r.On) == w.ranPred)):
 			rd.why = "on names the listener's own " + RanTemplate + ", which never runs anything"
 		case !knownValue(r.Value):
 			rd.why = fmt.Sprintf("value %q is none of id, about, field:NAME", r.Value)
@@ -133,7 +192,7 @@ func Rules(ctx context.Context, c *cockpit.Cockpit) (*RulesResult, error) {
 			}
 		}
 	}
-	out := &RulesResult{Scopes: scopes, Rules: []Rule{}, Ignored: []Ignored{}}
+	out := &RulesResult{Scopes: scopes, Predicate: w.rulePred, Rules: []Rule{}, Ignored: []Ignored{}}
 	for _, rd := range all {
 		switch {
 		case replacedBy[rd.rule.ID] != "":
@@ -155,10 +214,6 @@ func Rules(ctx context.Context, c *cockpit.Cockpit) (*RulesResult, error) {
 func ruleScopes(cfg *config.Config) ([]string, error) {
 	if len(cfg.Raw.Listen.Rules) == 0 {
 		return nil, cockpit.Refuse("listen.off", clause, "the listener is off: listen.rules names no scope to read rules from")
-	}
-	if !slices.Contains(cfg.Raw.Claims.AllowedModules, "listen") {
-		return nil, cockpit.Refuse("listen.off", clause, "listen.rules is set, but claims.allowedModules does not name listen: "+
-			"the listener could not say the %s that links a run to its rule", RanTemplate)
 	}
 	var out []string
 	for _, s := range cfg.Raw.Listen.Rules {
@@ -216,16 +271,31 @@ type PassResult struct {
 	Cursor  string    `json:"cursor"`
 	Ran     []Ran     `json:"ran"`
 	Skipped []Skipped `json:"skipped"`
+	// RanBefore counts the matches whose run the jobs journal already holds: a listener that starts from the
+	// beginning again, or reads again from its start for a new rule, finds them and runs nothing.
+	RanBefore int `json:"ranBefore"`
+	// Note says why no rule can run here (no package brings listen-rule), as Rules does.
+	Note string `json:"note,omitempty"`
 }
 
-// Listener holds the rules between passes; they are read again in a pass that brings a rule claim.
+// Listener holds the rules between passes and where it started; the rules are read again in a pass that
+// brings a rule claim.
 type Listener struct {
 	c     *cockpit.Cockpit
-	rules *RulesResult
+	from  string          // where the listener started: "" is the feed's beginning
+	rules *RulesResult    // nil until read
+	known map[string]bool // the rules a pass has read from the listener's start with
 }
 
-// New is a listener over the repository c works in.
-func New(c *cockpit.Cockpit) *Listener { return &Listener{c: c} }
+// New is a listener over the repository c works in that starts at from: a cursor an earlier pass printed,
+// or "" for the beginning (the default, MH 03.12.). Every rule it follows applies to every matching claim
+// after from, also a rule that appears later: a pass that finds a rule it did not know reads from from again.
+func New(c *cockpit.Cockpit, from string) *Listener {
+	return &Listener{c: c, from: from, known: map[string]bool{}}
+}
+
+// feedLimit is the most records a page of the feed holds (0: the feed's default); a test makes pages small.
+var feedLimit = 0
 
 // runWorkflow runs a workflow; a test replaces it.
 var runWorkflow = workflowmod.WorkflowRun
@@ -233,8 +303,10 @@ var runWorkflow = workflowmod.WorkflowRun
 // beforeQueue is called between the journal's first look and queueing; a test puts another listener there.
 var beforeQueue = func(json.RawMessage) {}
 
-// Pass reads the trusted records after cursor ("" is the feed's beginning) to their end, and runs each
-// counted rule's workflow for each claim it matches, once (ADR-026 sections 3 to 5).
+// Pass reads the trusted records after cursor to their end, and runs each counted rule's workflow for each
+// claim it matches, once (ADR-026 sections 3 to 5). When the rules it ends with include one no earlier
+// scan read from the listener's start, it reads from the start again: the journal makes everything that
+// ran before run nothing (RanBefore).
 func (l *Listener) Pass(ctx context.Context, cursor string) (*PassResult, error) {
 	cfg, err := l.c.Config(ctx)
 	if err != nil {
@@ -243,51 +315,101 @@ func (l *Listener) Pass(ctx context.Context, cursor string) (*PassResult, error)
 	if _, err := ruleScopes(cfg); err != nil {
 		return nil, err
 	}
-	byPred := map[string]string{}
-	set, _, err := binaries.New(cfg).TemplatesAndAliases()
-	if err == nil {
-		for _, n := range set.Names() {
-			if t, ok := set.Get(n); ok && t.Predicate != "" {
-				byPred[set.Resolve(t.Predicate)] = n
+	w := wordsOf(cfg)
+	scopes, _ := ruleScopes(cfg)
+	out := &PassResult{Ran: []Ran{}, Skipped: []Skipped{}}
+	var only map[string]bool // nil: every rule; on a scan again from the start, the rules it has not read with
+	for from := cursor; ; from = l.from {
+		if l.rules == nil {
+			if l.rules, err = readRules(ctx, l.c, cfg, scopes, w); err != nil {
+				return nil, err
 			}
 		}
-	}
-	out := &PassResult{Cursor: cursor, Ran: []Ran{}, Skipped: []Skipped{}}
-	for {
-		res, err := l.c.Ask(ctx, cockpit.AskRequest{Query: "feed", Cursor: out.Cursor})
+		// Only the rules in force when a scan from the start began have seen every claim since the start: a
+		// rule read in the middle of it saw only the claims after.
+		before := map[string]bool{}
+		for _, r := range l.rules.Rules {
+			before[r.ID] = true
+		}
+		end, err := l.scan(ctx, cfg, w, from, only, out)
 		if err != nil {
 			return nil, err
 		}
+		// Only a scan with every rule moves the cursor: a catch-up with the new rules alone reads on to the
+		// feed's end, and a claim that arrived meanwhile must still reach the older rules next pass (kton-review
+		// F2 on #352; the journal makes the new rules' runs on it count as ran before).
+		if only == nil {
+			out.Cursor = end
+		}
+		if from == l.from {
+			for id := range before {
+				l.known[id] = true
+			}
+		}
+		only = nil
+		for _, r := range l.rules.Rules {
+			if !l.known[r.ID] {
+				if only == nil {
+					only = map[string]bool{}
+				}
+				only[r.ID] = true
+			}
+		}
+		if only == nil {
+			out.Note = l.rules.Note
+			return out, nil
+		}
+	}
+}
+
+// scan reads the feed from cursor to its end and runs what the rules match; it returns the cursor at the end.
+func (l *Listener) scan(ctx context.Context, cfg *config.Config, w words, cursor string, only map[string]bool, out *PassResult) (string, error) {
+	for {
+		res, err := l.c.Ask(ctx, cockpit.AskRequest{Query: "feed", Cursor: cursor, Limit: feedLimit})
+		if err != nil {
+			return "", err
+		}
 		page := res.Feed
 		var claims []said
-		newRule := l.rules == nil
+		newRule := false
 		for _, r := range page.Records {
 			if r.Kind != "claim" {
 				continue
 			}
-			s, ok := parse(r, byPred)
+			s, ok := parse(r, w.byPred)
 			if !ok {
 				continue
 			}
-			if s.predicate == RulePredicate {
+			if w.rulePred != "" && s.predicate == w.rulePred {
 				newRule = true
 			}
-			if s.predicate == RanPredicate {
+			if w.ranPred != "" && s.predicate == w.ranPred {
 				continue // the listener's own links: a rule on them would feed itself (SPEC §12.7)
 			}
 			claims = append(claims, s)
 		}
 		if newRule {
-			if l.rules, err = Rules(ctx, l.c); err != nil {
-				return nil, err
+			scopes, err := ruleScopes(cfg)
+			if err != nil {
+				return "", err
 			}
+			if l.rules, err = readRules(ctx, l.c, cfg, scopes, w); err != nil {
+				return "", err
+			}
+		}
+		if len(l.rules.Rules) > 0 && w.ranPred == "" {
+			return "", cockpit.Refuse("listen.template", clause, "rules count, but no template %s is offered here to link a run to its rule: "+
+				"the package that brings %s must bring %s too", RanTemplate, RuleTemplate, RanTemplate)
 		}
 		for _, s := range claims {
 			for _, rule := range l.rules.Rules {
-				if !matches(rule, s, set.Resolve) {
+				if (only != nil && !only[rule.ID]) || !matches(rule, s, w.resolve) {
 					continue
 				}
-				if slices.Contains(page.Reread, s.registry) {
+				// A listener that started at the beginning runs every claim once, whatever registry it came
+				// from: the journal holds what ran. One that started at a cursor runs nothing of a registry read
+				// from its start, since that would reach before the cursor (kton-review F1 on #352).
+				if l.from != "" && slices.Contains(page.Reread, s.registry) {
 					out.Skipped = append(out.Skipped, Skipped{rule.ID, s.id, "the registry " + s.registry +
 						" was read from its start (renumbered, or a source the cursor did not know); nothing of it runs in this pass"})
 					continue
@@ -297,17 +419,20 @@ func (l *Listener) Pass(ctx context.Context, cursor string) (*PassResult, error)
 					out.Skipped = append(out.Skipped, Skipped{rule.ID, s.id, "the claim has no " + rule.Value})
 					continue
 				}
-				ran, skip := l.fire(ctx, cfg, rule, s, value)
-				if skip != "" {
+				ran, skip, before := l.fire(ctx, cfg, rule, s, value)
+				switch {
+				case before:
+					out.RanBefore++
+				case skip != "":
 					out.Skipped = append(out.Skipped, Skipped{rule.ID, s.id, skip})
-					continue
+				default:
+					out.Ran = append(out.Ran, *ran)
 				}
-				out.Ran = append(out.Ran, *ran)
 			}
 		}
-		out.Cursor = page.Cursor
+		cursor = page.Cursor
 		if !page.More {
-			return out, nil
+			return cursor, nil
 		}
 	}
 }
@@ -406,26 +531,26 @@ type origin struct {
 }
 
 // fire runs a rule's workflow for a claim, once: it returns the run, or why it did not run.
-func (l *Listener) fire(ctx context.Context, cfg *config.Config, r Rule, s said, value string) (*Ran, string) {
+func (l *Listener) fire(ctx context.Context, cfg *config.Config, r Rule, s said, value string) (ran *Ran, skip string, before bool) {
 	o, _ := json.Marshal(origin{Kind: "listen", Rule: r.ID, Claim: s.id})
 	journal := jobs.Dir(cfg.LocalDir)
 	if first := firstRun(journal, o); first != nil {
-		return nil, "ran before as run " + first.ID + " (" + first.State + ")"
+		return nil, "", true
 	}
 	beforeQueue(o)
 	req := workflowmod.WorkflowRunRequest{Name: r.Workflow, Bindings: map[string]string{r.Hole: value},
 		Dir: runDir(cfg, r, s), Origin: o}
 	id, err := workflowmod.QueueRun(ctx, l.c, req)
 	if err != nil {
-		return nil, "not queued: " + err.Error()
+		return nil, "not queued: " + err.Error(), false
 	}
 	// Two listeners that both queued it: the oldest run of this origin goes on (ADR-026 section 5).
 	if first := firstRun(journal, o); first != nil && first.ID != id {
 		_ = workflowmod.EndRun(context.Background(), l.c, id, jobs.Cancelled, "run "+first.ID+" runs it")
-		return nil, "run " + first.ID + " runs it"
+		return nil, "run " + first.ID + " runs it", false
 	}
 	req.RunID = id
-	ran := &Ran{Rule: r.ID, Claim: s.id, Workflow: r.Workflow, Hole: r.Hole, Value: value, RunID: id, Dir: req.Dir, State: "succeeded"}
+	ran = &Ran{Rule: r.ID, Claim: s.id, Workflow: r.Workflow, Hole: r.Hole, Value: value, RunID: id, Dir: req.Dir, State: "succeeded"}
 	res, err := runWorkflow(ctx, l.c, req)
 	if err != nil {
 		ran.State, ran.Error = "failed", err.Error()
@@ -445,7 +570,7 @@ func (l *Listener) fire(ctx context.Context, cfg *config.Config, r Rule, s said,
 			ran.Linked = said.ClaimID
 		}
 	}
-	return ran, ""
+	return ran, "", false
 }
 
 // lastStep is the foton of the run's last recorded step, or "": from its answer, or, for a run that failed
@@ -500,7 +625,8 @@ func runDir(cfg *config.Config, r Rule, s said) string {
 
 // ListenRequest is where a listener starts and how often it looks.
 type ListenRequest struct {
-	// Since is a cursor an earlier pass printed; "" starts now.
+	// Since is a cursor an earlier pass printed; "" starts at the feed's beginning (MH 03.12.): every claim
+	// there is matched, and the jobs journal makes a claim that ran before run nothing.
 	Since    string
 	Interval time.Duration // 0: 2 s
 	Once     bool          // one pass, then return
@@ -517,18 +643,16 @@ func Listen(ctx context.Context, c *cockpit.Cockpit, in ListenRequest, report fu
 		return err
 	}
 	cursor := in.Since
-	if cursor == "" {
-		if cursor, err = c.EventsCursor(ctx); err != nil {
+	if cursor != "" {
+		if err := c.CheckEventsCursor(ctx, cursor); err != nil {
 			return err
 		}
-	} else if err := c.CheckEventsCursor(ctx, cursor); err != nil {
-		return err
 	}
 	interval := in.Interval
 	if interval <= 0 {
 		interval = 2 * time.Second
 	}
-	l := New(c)
+	l := New(c, in.Since)
 	for {
 		res, err := l.Pass(ctx, cursor)
 		if err == nil {
