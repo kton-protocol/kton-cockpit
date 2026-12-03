@@ -114,24 +114,14 @@ func (r *SweepReport) String() string {
 func sweepMarker(dir string) string { return filepath.Join(dir, "sweep") }
 
 // sweepAfterBuild runs the sweep a build ends with, at most once per sweepEvery per index directory.
-// It never fails a query: what it cannot do waits for the next build.
-//
-// After it, due or not, a store whose write-ahead log is above flushThreshold is flushed (flush.go): the check is
-// a stat of the log's files, and the log grows with every build, not once an hour.
+// It never fails a query: what it cannot do waits for the next build. The write-ahead log is not flushed here but
+// before the next build writes (flushBeforeBuild): the query that built is answered without waiting for a restart.
 func (d *Daemon) sweepAfterBuild(ctx context.Context, slot string, protect []string) *SweepReport {
 	sweepsConsidered.Add(1)
 	if d.Dir == "" {
 		return nil
 	}
-	rep := d.sweepIfDue(ctx, slot, protect)
-	// Not cut off with the query that built: a flush stopped halfway leaves the daemon down until the next query.
-	if f := d.flushIfLarge(context.WithoutCancel(ctx)); f != nil {
-		if rep == nil {
-			rep = &SweepReport{Evicted: []EvictedRegistry{}, Views: []EvictedView{}}
-		}
-		rep.Flushed = f
-	}
-	return rep
+	return d.sweepIfDue(ctx, slot, protect)
 }
 
 // sweepIfDue is the sweep a build ends with when one is due.
