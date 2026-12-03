@@ -1,8 +1,11 @@
 package sessionmod
 
 import (
+	"context"
+
 	"bytes"
 	"fmt"
+	"github.com/kton-protocol/kton-cockpit/cockpit/module"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -345,5 +348,93 @@ func TestPlainNamesAndFlatWakes(t *testing.T) {
 	b, _ := os.ReadFile(h.Adapter.Transcript(*h.Config.Sessions["a"]))
 	if !strings.Contains(string(b), "one two") {
 		t.Fatalf("newline not flattened: %q", b)
+	}
+}
+
+// session.wake (ADR-026 A1): one look per session, later calls join it, a flush starts in the background;
+// errors only for a wake that can never be delivered.
+func TestRuleWakeJoinsAndQueues(t *testing.T) {
+	h := host(t, fake{})
+	h.Adopt("a", t.TempDir(), "s1")
+	var spawned [][]string
+	h.spawn = func(args ...string) error { spawned = append(spawned, args); return nil }
+	if _, err := h.RuleWake("a"); err == nil || !strings.Contains(err.Error(), "look") {
+		t.Fatalf("no look line: %v", err)
+	}
+	h.Config.Look = "new messages for you"
+	if _, err := h.RuleWake(""); err == nil {
+		t.Fatal("a rule with no hole must fail")
+	}
+	if _, err := h.RuleWake("nobody"); err == nil {
+		t.Fatal("an unknown session must fail")
+	}
+	j1, err := h.RuleWake("a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	j2, err := h.RuleWake("a")
+	if err != nil || j2 != j1 {
+		t.Fatalf("second call: %q %v, want joined %q", j2, err, j1)
+	}
+	if p := h.pending("a"); len(p) != 1 || p[0].Text != "new messages for you" {
+		t.Fatalf("pending: %+v", p)
+	}
+	if want := []string{"session", "flush", "a", "--home", h.Home}; len(spawned) != 1 || strings.Join(spawned[0], " ") != strings.Join(want, " ") {
+		t.Fatalf("spawned %q, want one %q", spawned, want)
+	}
+	h.take("a") // delivered: the next call keeps a new look
+	if j3, _ := h.RuleWake("a"); len(h.pending("a")) != 1 || len(spawned) != 2 || j3 == "" {
+		t.Fatalf("after delivery: %q pending %d spawned %d", j3, len(h.pending("a")), len(spawned))
+	}
+}
+
+// The Stop hook hands wakes kept during the turn to a flush once the prompt is back; with none kept it starts
+// nothing.
+func TestStopHookFlushesKept(t *testing.T) {
+	h := host(t, fake{})
+	pane, pid := started(t, h)
+	var spawned [][]string
+	h.spawn = func(args ...string) error { spawned = append(spawned, args); return nil }
+	hook(t, h, pid, pane, "UserPromptSubmit")
+	hook(t, h, pid, pane, "Stop")
+	if len(spawned) != 0 {
+		t.Fatalf("nothing kept, but spawned %q", spawned)
+	}
+	hook(t, h, pid, pane, "UserPromptSubmit")
+	h.keep("a", "look", "busy")
+	hook(t, h, pid, pane, "Stop")
+	if len(spawned) != 1 || strings.Join(spawned[0], " ") != "session flush a --after 3 --home "+h.Home {
+		t.Fatalf("spawned %q", spawned)
+	}
+}
+
+// Flush starts a session that isn't running (a rule's wake for a stopped session), and keeps the wakes again
+// when no turn can begin yet.
+func TestFlushStartsStopped(t *testing.T) {
+	h := host(t, fake{})
+	h.sleep = func(float64) {}
+	h.Adopt("a", t.TempDir(), "s1")
+	h.keep("a", "look", whyRule)
+	r, err := h.Flush("a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, up := h.pane("a"); !up {
+		t.Fatalf("not started: %s", r)
+	}
+	if p := h.pending("a"); len(p) != 1 || p[0].Text != "look" {
+		t.Fatalf("pending: %+v (%s)", p, r)
+	}
+}
+
+// The listener finds the action through the port; it reads the instance at KTON_SESSION_HOME.
+func TestWakeActionRegistered(t *testing.T) {
+	a, m, ok := module.LookupAction("session.wake")
+	if !ok || m.Name != "session" {
+		t.Fatal("session.wake is not registered")
+	}
+	t.Setenv("KTON_SESSION_HOME", t.TempDir())
+	if _, err := a.Run(context.Background(), "", module.ActionInput{Rule: "r", Claim: "c", Hole: "nobody"}); err == nil {
+		t.Fatal("an unknown session must fail")
 	}
 }

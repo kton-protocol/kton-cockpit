@@ -42,7 +42,12 @@ func (h *Host) Hook(ev HookEvent, out io.Writer) error {
 	case "Stop":
 		if mine {
 			m.Busy = false
-			return writeJSON(h.markerPath(name), m)
+			if err := writeJSON(h.markerPath(name), m); err != nil {
+				return err
+			}
+			if len(h.pending(name)) > 0 { // wakes kept during the turn, once its prompt is back
+				return h.background("flush", name, "--after", "3")
+			}
 		}
 		return nil
 	case "UserPromptSubmit":
