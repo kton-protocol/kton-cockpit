@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/kton-protocol/kton-cockpit/internal/binaries"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
 	"github.com/kton-protocol/kton-cockpit/internal/keyload"
 	"github.com/kton-protocol/kton-cockpit/internal/verify"
@@ -55,6 +56,19 @@ func keyAs(cfg *config.Config, name string) (string, string) {
 		return "", fmt.Sprintf("%s is in no trust tier of this repository: a claim signed by it would be excluded from every answer", name)
 	}
 	return key, ""
+}
+
+// UnlockIdentity opens the key a long-running signer will sign as, before any work it would record: a
+// refusal (identity.as) when this checkout cannot sign as name, identity.locked when the key is encrypted
+// and this process takes no passphrase for it (ADR-021 section 4: keys are opened before a step runs). A listener
+// that only checked the public half ran workflows whose listen-ran its key then could not sign
+// (kton-review F1 on #384).
+func UnlockIdentity(cfg *config.Config, name string) error {
+	key, why := keyAs(cfg, name)
+	if why != "" {
+		return Refuse("identity.as", "SPEC §8.7", "%s", why)
+	}
+	return UnlockKeys(binaries.New(cfg), key)
 }
 
 // CheckIdentity says whether this checkout can sign as name, the way say would: a refusal

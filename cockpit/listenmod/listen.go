@@ -842,7 +842,7 @@ func Listen(ctx context.Context, c *cockpit.Cockpit, in ListenRequest, report fu
 		return err
 	}
 	if in.As != "" {
-		if err := cockpit.CheckIdentity(cfg, in.As); err != nil {
+		if err := cockpit.UnlockIdentity(cfg, in.As); err != nil {
 			return err
 		}
 	}

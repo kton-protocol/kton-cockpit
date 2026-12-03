@@ -5,7 +5,9 @@
 ### Added
 
 - **`cockpit listen run --as NAME`** (cockpit-runtime e5cf1f64): the listener signs its `listen-ran` and result
-  claims with that keyring key, as `say --as` does, and refuses a name it cannot sign as before its first pass.
+  claims with that keyring key, as `say --as` does, and opens it before its first pass: a name it cannot sign as
+  is refused `identity.as`, an encrypted key `identity.locked` (`listen run` takes no passphrase; use a plain
+  agent key).
   Without it they are signed by the checkout's identity, which in a person's checkout said the person acted.
 - **listen@1, a kton-neutral package with the listener's two templates, and `examples/13-listen`**
   (cockpit-runtime 962b1a4b, kton-review P1 on #363). The listener brings no templates (ADR-026, SPEC §12.7);
