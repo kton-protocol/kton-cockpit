@@ -69,6 +69,21 @@ test("list: ellipsis: the named column's cell is marked, its full text is the to
   assert.match(css, /td\[data-ell\] \{[^}]*max-width: 0;[^}]*overflow: hidden; text-overflow: ellipsis/);
 });
 
+test("list: ellipsis: a column shown on line 2 is marked too, with its full text as the tooltip", async () => {
+  const data = [{ a: "A", b: "b1", c: "A long note that must not wrap onto a third line" }];
+  const h = await rows({ ellipsis: "c", cols: ["a", "b"], line2: ["c|Note"] }, data, ["a", "b", "c"]);
+  assert.match(h, /<span class="l2i" data-col="c" data-ell><span class="l2l">Note<\/span> <span data-tip="A long note that must not wrap onto a third line">/);
+  assert.doesNotMatch(await rows({ cols: ["a", "b"], line2: ["c|Note"] }, data, ["a", "b", "c"]), /l2i"[^>]*data-ell/, "no option: not marked");
+  const css = readFileSync(join(process.cwd(), "media", "workbench", "design", "workbench.css"), "utf8");
+  assert.match(css, /\.l2i\[data-ell\] \{[^}]*overflow: hidden; text-overflow: ellipsis/);
+});
+
+test("frame css: the banner is one line with an ellipsis; below 440 px only the banner and loading line are sticky", () => {
+  const css = readFileSync(join(process.cwd(), "media", "workbench", "design", "workbench.css"), "utf8");
+  assert.match(css, /\.wb-banner \{[^}]*white-space: nowrap; overflow: hidden; text-overflow: ellipsis/);
+  assert.match(css, /@media \(max-width: 439\.98px\) \{[^}]*#wb-top\.wb-sticky \{ display: contents; \}[^}]*#wb-top > \.wb-banner \{ position: sticky/);
+});
+
 test("list: groupCount hide: the header names no count; groupSum stays", async () => {
   const data = [{ g: "mine", a: "x", n: "2" }, { g: "mine", a: "y", n: "3" }];
   const on = await rows({ group: "g" }, data, ["g", "a", "n"]);
@@ -88,4 +103,17 @@ test("list: the loading line sits in the sticky bar under the banner, never over
   assert.match(js, /const idx = document\.getElementById\("wb-index"\);\n\s+if \(idx\) placeIndex\(idx\);/, "moved in when the bar is built");
   assert.match(css, /body > \.wb-index \{ position: sticky; top: 0; z-index: 30; \}/, "alone on the body only until the bar exists");
   assert.doesNotMatch(css, /^\.wb-index \{[^}]*position: sticky/m, "never a second sticky layer over the banner");
+});
+
+test("list: a clicked section lands right under the bar: one offset (html scroll-padding), never a section scroll-margin on top of it", () => {
+  const css = readFileSync(join(process.cwd(), "media", "workbench", "design", "workbench.css"), "utf8");
+  assert.match(css, /html \{ scroll-padding-top: calc\(var\(--wb-top-h, 0px\) \+ 8px\); \}/);
+  assert.doesNotMatch(css, /scroll-margin-top/, "a second offset would put the section a bar height lower, and the nav would mark the one before it");
+});
+
+test("list: narrow tiles are one row each, the label left and the figure right, the figure never broken", () => {
+  const css = readFileSync(join(process.cwd(), "media", "workbench", "design", "workbench.css"), "utf8");
+  const narrow = css.slice(css.indexOf("@container view (max-width: 440px)"));
+  assert.match(narrow, /\.tiles \.tile \.n \{[^}]*grid-column: 2;[^}]*white-space: nowrap;/);
+  assert.match(narrow, /\.tiles \.tile \.scope, \.tiles \.tile \.l, \.tiles \.tile \.s \{ grid-column: 1; \}/);
 });

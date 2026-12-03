@@ -189,7 +189,8 @@ dl.kton-card.kton-tiles dd { font-size: 20px; line-height: 1.2; font-weight: 600
 .wb-sticky { position: sticky; top: 0; z-index: 10; background: var(--wb-bg); }
 /* what scrolls into view (focus, find, a link) is not hidden under the sticky banner and nav */
 html { scroll-padding-top: calc(var(--wb-top-h, 0px) + 8px); }
-.wb-banner { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; margin: 0; padding: 4px 16px; font-size: 12px;
+/* one line at any width: what does not fit is cut with an ellipsis (the full text is the tooltip) */
+.wb-banner { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin: 0; padding: 4px 16px; font-size: 12px;
   background: var(--wb-warn-bg); border-bottom: 1px solid var(--wb-warn-border); }
 .wb-banner-lead { letter-spacing: .06em; font-size: 11px; color: var(--wb-warn-fg); text-transform: uppercase; }
 .wb-sep { color: var(--wb-muted); }
@@ -198,6 +199,12 @@ html { scroll-padding-top: calc(var(--wb-top-h, 0px) + 8px); }
 .wb-banner-part > :is(h1, h2, h3, h4, h5, h6):first-child, .wb-banner-part > .wb-sec-head { display: none; }
 .wb-banner-part > .kton-block:has(.wb-banner) { display: none; }
 #kton-root .wb-banner { display: none; } /* drawn once, in the sticky bar above the view */
+/* below 440 px only the banner (and the loading line) stays on screen: the bar lays out as its parts, the nav scrolls away */
+@media (max-width: 439.98px) {
+  #wb-top.wb-sticky { display: contents; }
+  #wb-top > .wb-banner { position: sticky; top: 0; z-index: 10; }
+  #wb-top > .wb-index { position: sticky; top: var(--wb-banner-h, 0px); z-index: 9; background: var(--wb-bg); }
+}
 .wb-nav { display: flex; gap: 2px; padding: 0 12px; border-bottom: 1px solid var(--wb-hairline); flex-wrap: wrap; }
 .wb-nav a { font-size: 12px; padding: 6px 8px; color: var(--wb-muted); text-decoration: none; white-space: nowrap; border-bottom: 2px solid transparent; display: inline-flex; align-items: center; gap: 4px; }
 .wb-nav a:hover { color: var(--wb-fg); }
@@ -207,7 +214,9 @@ html { scroll-padding-top: calc(var(--wb-top-h, 0px) + 8px); }
 .wb-eyebrow { font-size: 12px; color: var(--wb-muted); display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; }
 .wb-title { font-size: 20px; line-height: 1.3; font-weight: 600; margin: 4px 0 2px; }
 .wb-lede { margin: 0; color: var(--wb-muted); max-width: 70ch; }
-.wb-design section.kton-part { margin: 0; min-width: 0; scroll-margin-top: calc(var(--wb-top-h, 0px) + 8px); }
+/* no scroll-margin here: html's scroll-padding-top already keeps a section clear of the bar, and the two would add up
+   (a clicked section landed a bar height too low, so the nav marked the section before it) */
+.wb-design section.kton-part { margin: 0; min-width: 0; }
 .wb-design section.kton-part[data-level="1"] { padding: 22px 0 6px; border-top: 1px solid var(--wb-hairline); margin-top: 18px; }
 .wb-design section.kton-part[data-level="1"].wb-group { padding: 0; }
 /* the part that holds the view's head is the top of the page: no rule and no band above the eyebrow */
@@ -248,10 +257,11 @@ html { scroll-padding-top: calc(var(--wb-top-h, 0px) + 8px); }
 .tile .kton-stamp { margin-left: 2px; }
 @container view (max-width: 440px) {
   .tiles { grid-template-columns: minmax(0, 1fr); gap: 6px; }
-  .tiles .tile { display: grid; grid-template-columns: 3.4em minmax(0, 1fr); column-gap: 10px; align-items: baseline; }
-  .tiles .tile .n { grid-row: 1 / span 3; grid-column: 1; }
+  /* one row a tile: the label left, the figure right and never broken ('102 of 2953' stays one line) */
+  .tiles .tile { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 10px; align-items: baseline; }
+  .tiles .tile .n { grid-row: 1 / span 3; grid-column: 2; white-space: nowrap; text-align: right; }
   .tiles .tile .n .kton-number { font-size: 22px; }
-  .tiles .tile .scope, .tiles .tile .l, .tiles .tile .s { grid-column: 2; }
+  .tiles .tile .scope, .tiles .tile .l, .tiles .tile .s { grid-column: 1; }
 }
 .kton-guard.callout { align-items: flex-start; }
 
@@ -435,6 +445,8 @@ td.acts { padding-left: 4px; padding-right: 4px; }
 /* ellipsis: the cell takes the width the others leave, on one line; the full text is the tooltip */
 table.kton-table td[data-ell], table.kton-table td[data-ell] > span { white-space: nowrap; }
 table.kton-table td[data-ell] { width: 100%; max-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; overflow-wrap: normal; }
+.l2i[data-ell], .l2i[data-ell] > span { white-space: nowrap; }
+.l2i[data-ell] { max-width: 100%; overflow: hidden; text-overflow: ellipsis; overflow-wrap: normal; }
 /* a button never breaks inside a word (the table's overflow-wrap is inherited); it wraps between buttons */
 .acts .btn, td.acts button, .acts-stack button { overflow-wrap: normal; word-break: normal; }
 button.disc { display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; padding: 0; margin: 0 4px 0 -4px; vertical-align: middle; background: none; border: 0; color: var(--wb-muted); cursor: pointer; border-radius: var(--wb-radius); }
