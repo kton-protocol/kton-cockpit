@@ -11,12 +11,13 @@ package oxigraph
 // image's `optimize` flushes the log, and the daemon is started again on the same port with the same image and
 // memory. Nothing in the store changes, so no view, mark or epoch moves and nothing is read again.
 //
-// A request in flight when the daemon goes, or sent while it is gone, fails at the connection. It waits for the
+// A request in flight when the daemon goes, or sent while it is gone, fails at the connection, or its answer is cut
+// off while it is read (a query's rows stream; finding 27 of the lanes measurement). It waits for the
 // daemon lock, so for the restart to be done, and is sent once more (Daemon.do) only when it cannot have changed
 // the store: it never reached the daemon, or it is a query. A write dropped after it was sent is NOT sent again:
 // it may have been applied, and some updates do something else the second time (a MOVE empties its target, a
 // rebuild's DROP ALL empties the store under the epoch it set; kton-review F1 on #346). It fails with
-// errDropped, and a build that meets it is done again from the start, as a build the store was emptied under is
+// errDropped once the restart is done (it waits for the daemon lock as well), and a build that meets it is done again from the start, as a build the store was emptied under is
 // (prepare): a build leaves no mark until it is whole. A request that is itself made under the daemon lock (a
 // start's schema check) is not sent again: it would wait for itself.
 
@@ -125,6 +126,20 @@ func (d *Daemon) flushIfLarge(ctx context.Context) *Flushed {
 	return &Flushed{WAL: wal - walSize(store), Seconds: time.Since(began).Seconds()}
 }
 
+// waitForRestart waits for the daemon lock, so for a restart in progress to be done, unless ctx runs under it
+// (it would wait for itself) or there is no lock of ours (index.url). It reports whether it waited.
+func (d *Daemon) waitForRestart(ctx context.Context) bool {
+	if d.Dir == "" || ctx.Value(underDaemonLock{}) != nil {
+		return false
+	}
+	unlock, err := flock.Lock(filepath.Join(d.Dir, "daemon.lock"))
+	if err != nil {
+		return false
+	}
+	unlock()
+	return true
+}
+
 // afterRestart is req to send once more when err says the daemon dropped it, nil when it is not to be. Only
 // what cannot have changed the store is sent again: a request that never reached the daemon (the connection
 // was refused: it was gone), and a query. A write dropped after it was sent may have been applied, and two of
@@ -147,11 +162,9 @@ func (d *Daemon) afterRestart(req *http.Request, err error) *http.Request {
 	if req.Body != nil && req.Body != http.NoBody && req.GetBody == nil {
 		return nil
 	}
-	unlock, lerr := flock.Lock(filepath.Join(d.Dir, "daemon.lock"))
-	if lerr != nil {
+	if !d.waitForRestart(ctx) {
 		return nil
 	}
-	unlock()
 	again := req.Clone(ctx)
 	if req.GetBody != nil {
 		body, berr := req.GetBody()

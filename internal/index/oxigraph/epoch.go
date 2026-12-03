@@ -60,7 +60,7 @@ func (d *Daemon) epoch(ctx context.Context) (string, error) {
 		return "", err
 	}
 	if es, err = read(); err != nil || len(es) == 0 {
-		return "", fmt.Errorf("reading the index's epoch: %v", err)
+		return "", fmt.Errorf("reading the index's epoch: %w", err)
 	}
 	return es[0], nil
 }

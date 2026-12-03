@@ -1915,9 +1915,10 @@ the daemon starts again on the same store, port, image and memory limit. Nothing
 mark or epoch moves. It is not done for `index.url`, for a daemon that does not answer, or while another cockpit
 holds the daemon lock. A request the daemon drops meanwhile (the connection fails, not its own deadline) MUST wait
 for the daemon lock and be sent once more, to where the lock says the daemon answers, when it cannot have changed the
-store: it never reached the daemon (the connection was refused), or it is a query. A write dropped after it was sent
-MUST NOT be sent again (it may have been applied, and a second `MOVE` or `DROP ALL` does something else): it fails,
-and the build it was part of, which leaves no mark until it is whole, is done again from the start, as a build the
+store: it never reached the daemon (the connection was refused), or it is a query. An answer cut off while it is
+read (the daemon killed between a query's first and last rows) is a dropped request too. A write dropped after it was sent
+MUST NOT be sent again (it may have been applied, and a second `MOVE` or `DROP ALL` does something else): it fails
+once the daemon lock is free, so the restart is done, and the build it was part of, which leaves no mark until it is whole, is done again from the start, as a build the
 store was emptied under is. One made under the daemon lock is not
 sent again either. A restart that fails leaves the daemon down, as a crash would, and the next query starts it.
 `index sweep` prints the flush, and its report carries it (`flushed`: the log flushed, in bytes, and the seconds the
@@ -1926,7 +1927,9 @@ daemon was away).
 > **Checked by:** `TestOxigraph_ASweepFlushesALargeWriteAheadLog`, `TestOxigraph_ABuildFlushesALargeWriteAheadLog`,
 > `TestOxigraph_QueriesDuringAFlushAreAnswered` (`-tags docker`),
 > `TestAfterRestart_ResendsADroppedRequestButNotOneUnderTheLock`, `TestAfterRestart_AWriteDroppedAfterSendingIsNotSentAgain`,
-> `TestOxigraph_ABuildWhoseWriteWasDroppedIsDoneAgain`, `TestOxigraph_BuildsDuringAFlushAreAnswered` (`-tags docker`).
+> `TestOxigraph_ABuildWhoseWriteWasDroppedIsDoneAgain`, `TestOxigraph_BuildsDuringAFlushAreAnswered` (`-tags docker`),
+> `TestDo_AnAnswerCutOffIsSentAgain`, `TestDo_ADroppedWriteWaitsForTheRestart`,
+> `TestOxigraph_LargeAnswersDuringAFlushAreAnswered` (`-tags docker`).
 
 A daemon a v0.5.17 cockpit started (its `daemon.json` also has `token` and `guarded`, and store schema 2) is
 refused for its schema, and its next start removes the index directory's `token` file

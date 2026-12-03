@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // A request the daemon dropped is sent once more, with its body, unless it was made under the daemon lock (it
@@ -83,5 +84,75 @@ func TestAfterRestart_AWriteDroppedAfterSendingIsNotSentAgain(t *testing.T) {
 	defer mu.Unlock()
 	if got["/update"] != 1 || got["/query"] != 2 {
 		t.Fatalf("want the update run once and the query twice, got %v", got)
+	}
+}
+
+// A query's rows stream, and a flush's restart can kill the daemon between the first and the last of them: the
+// answer cut off is a dropped query, sent again once the restart is done, not an error for the ask (finding 27 of
+// the lanes measurement: "unexpected EOF" failed the first asks of a join round). A write cut off so is dropped.
+func TestDo_AnAnswerCutOffIsSentAgain(t *testing.T) {
+	var mu sync.Mutex
+	got := map[string]int{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.ParseForm()
+		mu.Lock()
+		got[r.URL.Path]++
+		first := got[r.URL.Path] == 1
+		mu.Unlock()
+		if first { // the head and some rows, then the container goes
+			w.Header().Set("Content-Length", "1000")
+			w.WriteHeader(http.StatusOK)
+			w.Write([]byte("a\nrow1\n"))
+			w.(http.Flusher).Flush()
+			c, _, _ := w.(http.Hijacker).Hijack()
+			c.Close()
+			return
+		}
+		w.Write([]byte("a\nrow1\nrow2\n"))
+	}))
+	defer srv.Close()
+	d := &Daemon{URL: srv.URL, Dir: t.TempDir()}
+	ctx := context.Background()
+	rows, err := d.selectCSV(ctx, url.Values{"query": {"SELECT ?a {}"}})
+	if err != nil || len(rows) != 2 {
+		t.Fatalf("want the query sent again and answered whole, got %v, %v", rows, err)
+	}
+	if _, err := d.post(ctx, "/update", "", url.Values{"update": {"MOVE SILENT <urn:g> TO <urn:t>"}}); !errors.Is(err, errDropped) {
+		t.Fatalf("want the update cut off to fail as dropped, got %v", err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if got["/query"] != 2 || got["/update"] != 1 {
+		t.Fatalf("want the query sent twice and the update once, got %v", got)
+	}
+}
+
+// A write dropped while a flush restarts the daemon fails only once the restart is done: the build that is done
+// again from the start would otherwise meet the daemon still away, and spend its tries on it.
+func TestDo_ADroppedWriteWaitsForTheRestart(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c, _, _ := w.(http.Hijacker).Hijack()
+		c.Close()
+	}))
+	defer srv.Close()
+	d := &Daemon{URL: srv.URL, Dir: t.TempDir()}
+	_, unlock, _, err := lockDaemon(context.Background(), d.Dir, false) // the flush's restart
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := d.post(context.Background(), "/update", "", url.Values{"update": {"INSERT DATA {}"}})
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		unlock()
+		t.Fatalf("want the dropped write to wait for the restart, it returned %v", err)
+	case <-time.After(300 * time.Millisecond):
+	}
+	unlock()
+	if err := <-done; !errors.Is(err, errDropped) {
+		t.Fatalf("want it dropped after the restart, got %v", err)
 	}
 }
