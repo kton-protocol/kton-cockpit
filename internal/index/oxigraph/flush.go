@@ -43,6 +43,18 @@ import (
 // without stopping the lanes every few minutes in a join. A variable so a test can lower it.
 var flushThreshold int64 = 512 << 20
 
+// flushAbove is the log a daemon with this memory limit flushes above: flushThreshold at the 2 GB default, and as
+// much more as the limit is larger (a 4g daemon at 1 GiB), since the daemon's memory, not its log, is what has to
+// stay under the limit, and it grows to about twice the log (finding 25 of the lanes measurement). A daemon given
+// more memory so flushes less often; one at 2g or below as before.
+func flushAbove(memory string) int64 {
+	n, ok := config.MemoryBytes(memory)
+	if !ok || n <= 2<<30 {
+		return flushThreshold
+	}
+	return flushThreshold / 2 * (n >> 30)
+}
+
 // errDropped is a write the daemon dropped after it was sent, while a flush restarted it: it may or may not be in
 // the store, so it is not sent again; the build it was part of is done again from the start. A write that hit
 // the client's 2-minute timeout (daemon.go) counts as dropped too: it may have been applied all the same, so a
@@ -81,12 +93,31 @@ type Flushed struct {
 	Seconds float64 `json:"seconds"`
 }
 
+// flushBeforeBuild is the sweep's flush (MH 03.12., 219b929701) at the start of a build rather than at its end
+// (cockpit-runtime df51959f), of the log the asks before this one left (walBefore): a store whose log was above the
+// threshold when this ask opened the index is flushed before this build writes into it. A flush takes about as long
+// as the build that wrote the log (1.56 GB: 66 s on ai1), so after a build it doubled a cold read (v0.5.19:
+// spec-lines 79.8 -> 147.1 s, a twelve-registry window 158.6 -> 275.7 s) to free memory the next build needs, and
+// a read that is not a build never did. Now no ask waits for the flush of what it wrote itself (a cold build, or
+// the graphs it loaded again for a derived index, 1.8 GB for one view): the next build pays it, on a daemon that
+// then holds only what the store holds, and a reader whose view is kept never waits for one. Not cut off with the
+// query that builds: a flush stopped halfway leaves the daemon down until the next query.
+func (d *Daemon) flushBeforeBuild(ctx context.Context) *Flushed {
+	if d.walBefore <= flushThreshold { // flushAbove is never below it
+		return nil
+	}
+	return d.flushIfLarge(context.WithoutCancel(ctx), d.walBefore)
+}
+
 // flushIfLarge restarts the daemon of d.Dir on its store, flushed, when the store's write-ahead log is above
 // flushThreshold. It does nothing for a daemon it did not start (index.url), for one that does not answer
 // (the next query starts it, flushing at start), and while another cockpit holds the daemon lock (starting
 // it, or flushing it already). A restart that fails leaves the daemon down, as a crash would: the next query
 // starts it. Nil when nothing was flushed.
-func (d *Daemon) flushIfLarge(ctx context.Context) *Flushed {
+//
+// judged, when not negative, is the log to judge instead of the one there now (the smaller of the two counts): a
+// build judges what was there when its ask began.
+func (d *Daemon) flushIfLarge(ctx context.Context, judged int64) *Flushed {
 	if d.Dir == "" {
 		return nil
 	}
@@ -101,7 +132,11 @@ func (d *Daemon) flushIfLarge(ctx context.Context) *Flushed {
 	defer unlock()
 	l, ok := readLock(d.Dir)
 	wal := walSize(store)
-	if !ok || l.Container == "" || wal <= flushThreshold || d.ping(ctx) != nil {
+	judge := wal
+	if judged >= 0 && judged < wal {
+		judge = judged
+	}
+	if !ok || l.Container == "" || judge <= flushAbove(l.MemoryOrDefault()) || d.ping(ctx) != nil {
 		return nil
 	}
 	u, err := url.Parse(l.URL)
