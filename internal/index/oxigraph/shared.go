@@ -877,9 +877,10 @@ func headsIn(links map[string]chainLink) map[string][]string {
 
 // unionEdit writes into u the edit of slot's union for moving from what the listed graphs held to what they hold
 // after: del (triples some graph gave up) leaves the union unless a graph listed after holds it, add comes in after
-// every deletion. moved are graphs whose triples leave whole (an adopted graph's predecessor, [0]) for a graph that
-// comes in whole ([1], "" for none), both read inside the store: what the successor holds as well never leaves, the
-// rest leaves unless another graph listed after holds it, and the successor is added to the union as a whole graph.
+// every deletion. moved are graphs the reader stops listing (an adopted graph's predecessor, [0], kNS+"none" for
+// none) for the graph it lists instead ([1], "" for none), both read inside the store: what the successor holds as
+// well never leaves, the rest leaves unless another graph listed after holds it, and of the successor only what the
+// predecessor did not hold is added (the union holds the predecessor whole until this edit).
 // listed is every graph the reader lists after, side graphs included.
 //
 // byEdit are adopted graphs whose recorded edit leads from the graph the reader listed to them: the union takes
