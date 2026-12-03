@@ -1,0 +1,145 @@
+package sessionmod
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"strconv"
+	"strings"
+)
+
+// HookEvent is what the program's hook passes on stdin (Claude Code's field names).
+type HookEvent struct {
+	Event      string `json:"hook_event_name"`
+	SessionID  string `json:"session_id"`
+	Transcript string `json:"transcript_path"`
+	Reason     string `json:"reason"`
+}
+
+// Hook keeps the owner marker and the busy flag, and hands a session the wakes kept for it (P2, P4):
+//   - SessionStart, UserPromptSubmit: this process owns the session. A panel opening a session that runs in
+//     tmux ends the tmux side first; two live owners otherwise get a warning and nothing changes.
+//     UserPromptSubmit marks it busy and hands over the pending wakes as context of the turn that starts.
+//   - Stop: idle.
+//   - SessionEnd: the marker goes; a panel that closed a session with a turn in it hands it to tmux.
+//
+// Whatever the hook prints goes back to the program (out). A session the instance doesn't know is left alone.
+func (h *Host) Hook(ev HookEvent, out io.Writer) error {
+	name, _ := h.Config.byID(ev.SessionID)
+	if name == "" {
+		return nil
+	}
+	pid := h.ownPID()
+	owner := "terminal"
+	if h.Adapter.Panel(pid) {
+		owner = "panel"
+	}
+	m := h.marker(name)
+	mine := m != nil && m.PID == pid
+	switch ev.Event {
+	case "Stop":
+		if mine {
+			m.Busy = false
+			return writeJSON(h.markerPath(name), m)
+		}
+		return nil
+	case "UserPromptSubmit":
+		if mine {
+			m.Busy = true
+			if err := writeJSON(h.markerPath(name), m); err != nil {
+				return err
+			}
+			return h.deliver(name, ev.Event, out)
+		}
+		fallthrough
+	case "SessionStart":
+		if m != nil && !mine && alive(m.PID) {
+			if owner == "panel" && m.Owner == "terminal" {
+				h.endTerminalSide(name, m.PID) // the panel takes it back (P2)
+			} else {
+				return hookContext(out, ev.Event, fmt.Sprintf("WARNING: this session is also open as %s (pid %d). "+
+					"Do nothing until the other side is closed.", m.Owner, m.PID))
+			}
+		}
+		nm := &Marker{Owner: owner, PID: pid, Pane: os.Getenv("TMUX_PANE"), Busy: ev.Event == "UserPromptSubmit", Since: now()}
+		if err := writeJSON(h.markerPath(name), nm); err != nil {
+			return err
+		}
+		if ev.Event == "UserPromptSubmit" {
+			return h.deliver(name, ev.Event, out)
+		}
+		return nil
+	case "SessionEnd":
+		if mine {
+			os.Remove(h.markerPath(name))
+		}
+		// the panel closed: the session continues in tmux (not after /clear: that started a new one). A panel
+		// also starts and ends empty sessions on its own, so only one with a turn in it is handed over.
+		if owner == "panel" && ev.Reason != "clear" && hasTurn(ev.Transcript) {
+			cmd := exec.Command(h.exe(), "session", "handover", name, "--wait-pid", strconv.Itoa(pid), "--home", h.Home)
+			detach(cmd)
+			return cmd.Start()
+		}
+	}
+	return nil
+}
+
+func (h *Host) deliver(name, event string, out io.Writer) error {
+	p := h.take(name)
+	if len(p) == 0 {
+		return nil
+	}
+	var b strings.Builder
+	b.WriteString("While you were busy or someone else was at this session, these wake-ups arrived:\n")
+	for _, x := range p {
+		fmt.Fprintf(&b, "- (%s) %s\n", x.At, x.Text)
+	}
+	b.WriteString("Look at them after the current request.")
+	return hookContext(out, event, b.String())
+}
+
+func hookContext(out io.Writer, event, text string) error {
+	return json.NewEncoder(out).Encode(map[string]any{"hookSpecificOutput": map[string]any{
+		"hookEventName": event, "additionalContext": text}})
+}
+
+func hasTurn(transcript string) bool {
+	b, err := os.ReadFile(transcript)
+	return err == nil && strings.Contains(strings.ReplaceAll(string(b), " ", ""), `"type":"user"`)
+}
+
+// endTerminalSide asks the program in tmux to end and waits for its process to go.
+func (h *Host) endTerminalSide(name string, pid int) {
+	for _, k := range h.Adapter.Exit() {
+		h.keys(name, k...)
+		h.wait(0.4)
+	}
+	for i := 0; i < 60 && alive(pid); i++ {
+		h.wait(0.3)
+	}
+}
+
+// ownPID is the session's own process: the nearest ancestor of the hook with the program's name.
+func (h *Host) ownPID() int {
+	if h.pid != nil {
+		return h.pid()
+	}
+	p := os.Getppid()
+	for i := 0; i < 12 && p > 1; i++ {
+		if comm, err := os.ReadFile("/proc/" + strconv.Itoa(p) + "/comm"); err == nil && strings.TrimSpace(string(comm)) == h.Adapter.Process() {
+			return p
+		}
+		stat, err := os.ReadFile("/proc/" + strconv.Itoa(p) + "/stat")
+		if err != nil {
+			break
+		}
+		f := strings.Fields(string(stat[strings.LastIndexByte(string(stat), ')')+1:]))
+		if len(f) < 2 {
+			break
+		}
+		p, _ = strconv.Atoi(f[1])
+	}
+	return os.Getppid()
+}
