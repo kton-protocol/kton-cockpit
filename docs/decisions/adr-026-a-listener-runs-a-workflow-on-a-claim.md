@@ -272,8 +272,9 @@ and the oldest-of-two-listeners rule hold unchanged. The listener reads the call
 **The link (P2).** Every call ends with one `listen-ran` claim. It names the rule, the claim, the action
 (field `action`, in place of `workflow`), the state (`succeeded`, `queued` or `failed`) and, when the action
 names one, what it joined (field `joined`, N2). An action records no step, so this `listen-ran` is **about the
-triggering claim**, not about a foton. The package's `listen-ran` template must therefore take either target
-and declare `action` and `joined`. A rule that names an action counts only when it does. A `listen-ran`
+triggering claim**, not about a foton. The package's `listen-ran` template must therefore take either target,
+declare `action` and `joined`, and offer the states `succeeded`, `queued` and `failed`; a rule that names an
+action counts only when it does, so no call can end unlinked because its state is not one the template takes. A `listen-ran`
 records that the call was made, and the state the module answered, never that anything arrived.
 
 **Coalescing (N2).** A module may fold several calls in one pass into one delivery, for example one wake per
@@ -282,11 +283,19 @@ still makes one call, and writes one journal line and one `listen-ran`, per rule
 
 ### A1.4 What an action may not do (P4)
 
-An action says nothing. Through this port it gets the ids and the value, never `Say` or `Publish`. The only
-claim a call leaves is the listener's `listen-ran`, and a `listen-ran` never runs anything (section 2). So no
-rule can feed on an action's output. A module that also writes claims through its own commands (a session
-module's session events) does so from those commands, run by someone, not from the action. A rule that reacts
-to them reacts to that person's work.
+**An action MUST NOT say or publish.** That is a contract for the module, not something the listener can
+enforce: the port hands an action the ids, the value and the directory, never `Say` or `Publish`, but an action
+runs in the cockpit's process and could open a cockpit of its own. The listener's own guard is narrower: the
+only claim it says for a call is `listen-ran`, and a `listen-ran` never runs anything (section 2), so the
+listener never feeds on its own links. A module that writes claims through its own commands (a session
+module's session events) does so from those commands, not from the action.
+
+Loops through someone's work are not the listener's to break. A session the action woke is the session's own
+work, and that session may say a claim that matches its own wake rule. Breaking such a loop is the package's
+business (for example, an order that is already open is not opened again), as it would be for a person.
+
+**An action returns quickly.** Calls run inside the pass, one at a time, so a slow action holds up every rule.
+An action queues what takes time and answers `queued`.
 
 ### A1.5 Surfaces and scope
 

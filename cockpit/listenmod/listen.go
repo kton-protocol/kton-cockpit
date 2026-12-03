@@ -68,7 +68,12 @@ func wordsOf(cfg *config.Config) words {
 		w.ranPred = set.Resolve(t.Predicate)
 		_, action := t.Fields["action"]
 		_, joined := t.Fields["joined"]
-		w.ranAction = action && joined && (t.Target == "" || t.Target == "either")
+		state := t.Fields["state"]
+		states := state.Type != "enum"
+		if !states {
+			states = slices.Contains(state.Values, "succeeded") && slices.Contains(state.Values, "queued") && slices.Contains(state.Values, "failed")
+		}
+		w.ranAction = action && joined && states && (t.Target == "" || t.Target == "either")
 	}
 	t, ok := set.Get(RuleTemplate)
 	switch {
@@ -257,7 +262,7 @@ func actionProblem(cfg *config.Config, w words, name string) string {
 	case !slices.Contains(cfg.Raw.Claims.AllowedModules, m.Name):
 		return fmt.Sprintf("the action %s is the module %s's, which claims.allowedModules does not name", name, m.Name)
 	case w.ranPred != "" && !w.ranAction:
-		return "the template " + RanTemplate + " offered here cannot link an action's call: it must take either target and declare action and joined"
+		return "the template " + RanTemplate + " offered here cannot link an action's call: it must take either target, declare action and joined, and offer the states succeeded, queued and failed"
 	}
 	return ""
 }

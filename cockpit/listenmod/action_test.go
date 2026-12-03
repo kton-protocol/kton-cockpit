@@ -2,6 +2,7 @@ package listenmod
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"sync"
@@ -35,9 +36,9 @@ func init() {
 	}})
 }
 
-func actionFixture(t *testing.T) *fixture {
+func actionFixture(t *testing.T, ran ...string) *fixture {
 	t.Helper()
-	f := newFixture(t)
+	f := newFixture(t, ran...)
 	raw := f.r.Config(t).Raw
 	raw.Claims.AllowedModules = []string{"fakeact"}
 	f.r.WriteConfig(t, raw)
@@ -152,5 +153,80 @@ func TestModule_AnActionNeedsAPlainNameAndRun(t *testing.T) {
 			}()
 			module.Register(module.Module{Name: "badact-" + strings.ReplaceAll(name, ".", "-"), Actions: map[string]module.RuleAction{name: a}})
 		}()
+	}
+}
+
+// A rule naming an action counts only when listen-ran can link every answer: either target, the fields
+// action and joined, and a state that offers succeeded, queued and failed (kton-review F1 on #353; a queued
+// call would otherwise end unlinked).
+func TestListen_AnActionNeedsAListenRanThatCanLinkIt(t *testing.T) {
+	for name, ran := range map[string]string{
+		"no queued state": strings.Replace(defaultRan, `"values": ["succeeded", "queued", "failed"]`, `"values": ["succeeded", "failed"]`, 1),
+		"no action field": strings.Replace(defaultRan, `"action": {"type": "string"}, `, "", 1),
+		"no joined field": strings.Replace(defaultRan, `"joined": {"type": "string"},`, "", 1),
+		"foton only":      strings.Replace(defaultRan, `"target": "either"`, `"target": "foton"`, 1),
+	} {
+		t.Run(name, func(t *testing.T) {
+			if ran == defaultRan {
+				t.Fatal("the variant changed nothing")
+			}
+			f := actionFixture(t, ran)
+			id := f.rule(t, map[string]string{"on": "describes", "action": "fakeact.poke", "value": "id"})
+			rules, err := Rules(context.Background(), f.c)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(rules.Rules) != 0 || len(rules.Ignored) != 1 || rules.Ignored[0].ID != id || !strings.Contains(rules.Ignored[0].Why, "cannot link") {
+				t.Errorf("want the action rule not followed, saying listen-ran cannot link it: %+v", rules)
+			}
+		})
+	}
+}
+
+// Of two listeners that both queued a call, only the oldest goes on; the other ends its own as cancelled
+// (ADR-026 A1.3, as for a workflow).
+func TestListen_TwoListenersCallAnActionOnce(t *testing.T) {
+	f := actionFixture(t)
+	f.rule(t, map[string]string{"on": "describes", "action": "fakeact.poke", "value": "id"})
+	t.Cleanup(func() { beforeQueue = func(json.RawMessage) {} })
+	var other string
+	beforeQueue = func(o json.RawMessage) {
+		cfg, _ := f.c.Config(context.Background())
+		other = jobs.NewID()
+		if err := jobs.Append(jobs.Dir(cfg.LocalDir), "other-listener", jobs.Line{ID: other, Kind: jobs.KindAction, Origin: o, State: jobs.Running}); err != nil {
+			t.Error(err)
+		}
+	}
+	start := f.now(t)
+	f.describe(t, "x")
+	res := f.pass(t, start)
+	if len(res.Ran) != 0 || len(fakeAction.calls) != 0 || len(res.Skipped) != 1 || res.Skipped[0].Why != "run "+other+" runs it" {
+		t.Fatalf("want the call left to the other listener: %+v", res)
+	}
+}
+
+// An answer that is neither done nor queued ends the call failed.
+func TestListen_AnActionsUnknownAnswerFails(t *testing.T) {
+	f := actionFixture(t)
+	fakeAction.answer = module.ActionResult{State: "maybe"}
+	f.rule(t, map[string]string{"on": "describes", "action": "fakeact.poke", "value": "id"})
+	start := f.now(t)
+	f.describe(t, "x")
+	res := f.pass(t, start)
+	if len(res.Ran) != 1 || res.Ran[0].State != "failed" || !strings.Contains(res.Ran[0].Error, "neither done nor queued") {
+		t.Fatalf("want the call failed: %+v", res)
+	}
+}
+
+// A rule that runs a workflow names its hole; without one it does not count.
+func TestListen_AWorkflowRuleNeedsAHole(t *testing.T) {
+	f := actionFixture(t)
+	id := f.rule(t, map[string]string{"on": "describes", "workflow": "greet", "value": "id"})
+	rules, err := Rules(context.Background(), f.c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rules.Rules) != 0 || len(rules.Ignored) != 1 || rules.Ignored[0].ID != id || !strings.Contains(rules.Ignored[0].Why, "names its hole") {
+		t.Errorf("want the rule not followed, naming the missing hole: %+v", rules)
 	}
 }
