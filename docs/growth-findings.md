@@ -11,8 +11,11 @@ growth runs (`~/lanes-scale/growth` on ai1, `slope.sh`), and the PRs named below
 ## 1. The shape of the cost
 
 The cockpit is **one process per command**. Each `say`, `ask` and `publish` opens what it reads from the substrate,
-verifies it, answers and exits. Nothing a process learned survives it except what is on disk: the registries, the
-index daemon's store, and the index's marks. Every remaining growth term below is a consequence of that.
+verifies it, answers and exits. Nothing a CLI process learned survives it except what is on disk: the registries,
+the index daemon's store, and the index's marks. Every remaining growth term below is a consequence of that. The
+long-lived processes are the exception already: `serve`/MCP hold one union per repository and sources
+(`internal/binaries/held.go`, reopened on any stamp change) and `listen run` runs as a loop; they are where kton's
+`Refresh` (#342) lands first.
 
 | what grows | cost today (`main`, kton v0.5.3) | where it is paid |
 |---|---|---|
@@ -29,9 +32,10 @@ index daemon's store, and the index's marks. Every remaining growth term below i
 
 1. **Verification is redone per process.** A `say` admits every stored claim of its scope again, so it is linear in
    history (kton-coordination remeasure 03.12., stack samples). Within one call the cockpit now does it once (#362);
-   across calls only the kernel can keep it (kton #341 persisted snapshot applies to a whole-store `Open`, not yet to
+   across calls only the kernel can keep it (kton #341 persisted snapshot, on kton main and untagged — the cockpit
+   pins kton v0.5.3 — applies to a whole-store `Open`, not yet to
    `ScopeHeads`, `OpenForWrite` or `OpenUnion`). **A long-lived server holds the admitted registry and refreshes it
-   by what was appended** (kton #342 `Refresh`: 0.016 s with nothing new against a 0.66 s open at 10k): the linear
+   by what was appended** (kton #342 `Refresh`, kton main, untagged: 0.016 s with nothing new against a 0.66 s open at 10k): the linear
    term becomes a per-append term.
 2. **Projection is per reader.** Each checkout has its own view in the shared daemon, keyed by its trusted key set;
    a join (a new trusted key) makes every reader take every joining record (finding 21, 30). Option 6 of the PLAN
