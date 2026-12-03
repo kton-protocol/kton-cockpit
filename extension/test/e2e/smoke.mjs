@@ -1033,6 +1033,9 @@ await step("S7", 2, "ask answers non-JSON: an error, and the last good data stay
   await status().getByText(goodPoll).waitFor({ timeout: PT(30000) });
   await row("Seeded during the run").waitFor({ timeout: PT(30000) });
   faults("ask-garbage");
+  // with change events the timed tick no longer re-asks the inbox's queries, so the broken ask shows when the window
+  // asks: the user's Refresh (without events the poll gets there by itself, and Refresh is the same read)
+  await runCommand("kton workbench: refresh");
   await status().getByText(/polling: error · stale since \d\d:\d\d:\d\d/).waitFor({ timeout: PT(30000) });
   await row("Stale: the last poll failed").waitFor();
   await row("Seeded during the run").getByText("stale").waitFor();
