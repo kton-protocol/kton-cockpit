@@ -2398,6 +2398,20 @@ templates, fields, workflows and holes, and no consumer's vocabulary.
   one, what the call joined. An action MUST NOT say or publish (a contract for the module: the port offers
   neither), and SHOULD answer quickly, queuing what takes time, since calls run one at a time in the pass.
 
+- *(ADR-026 amendment A2, accepted by MH 03.12.)* An installed workflow MAY declare a result: the member
+  `content/listen-result.json` of its package, a JSON object `{"template": T, "output": F}` with no other field,
+  F a path inside the last step's folder; a declaration that does not read MUST be refused (`workflow.package`).
+  After a run that succeeded, the listener MUST read F from the last step's recorded outputs, and only if its
+  bytes still hash to the recorded output and hold one JSON object, MUST say one claim of template T about the
+  claim that started the run, with that object's fields, through `Say` (template ceiling, trust and allowed
+  packages apply as for any say), and the run's `listen-ran` MUST name it in the field `result` when its template
+  declares that field. A run that failed MUST say no result. When there is no result for another reason (F
+  missing or changed, not an object, the say refused), the run MUST stay recorded as it ended, MUST NOT be
+  retried, and its `listen-ran` MUST say why in the field `result-note` when its template declares it; the
+  pass's line MUST say why (`resultError`) in any case. A rule whose `on` names the result template its own
+  workflow declares (by name or predicate) MUST NOT count, and `listen rules` MUST list it with why; a rule on a
+  result running another workflow or an action counts as any rule.
+
 > **Checked by:** `TestListen_OffUntilConfigured`, `TestListen_AMatchRunsTheWorkflowWithTheHoleFilled`,
 > `TestListen_EachMatchRunsOnce`, `TestListen_TheFirstRunOfAnOriginIsOrderedAcrossWriters`,
 > `TestListen_OnFieldAndOnSignerNarrowTheMatch`, `TestListen_AnUntrustedRuleDoesNothing`,
@@ -2412,7 +2426,10 @@ templates, fields, workflows and holes, and no consumer's vocabulary.
 > `TestListen_AnActionNeedsAListenRanThatCanLinkIt`, `TestListen_TwoListenersCallAnActionOnce`,
 > `TestListen_AnActionsUnknownAnswerFails`, `TestListen_AWorkflowRuleNeedsAHole`,
 > `TestListen_TheShippedListenPackageServesBothKinds`, `examples/13-listen`,
-> `TestListen_AClaimRunsARealWorkflow` (`-tags docker`).
+> `TestListen_ASucceededRunSaysItsResult`, `TestListen_AFailedRunSaysNoResult`,
+> `TestListen_AMissingResultIsSaidInListenRan`, `TestListen_ARuleOnItsOwnWorkflowsResultDoesNotCount`,
+> `TestListen_ARuleOnAResultRuns`,
+> `TestListen_AClaimRunsARealWorkflow` and `TestListen_ARealRunSaysItsResult` (`-tags docker`).
 
 ## 13 What a cockpit does not do
 

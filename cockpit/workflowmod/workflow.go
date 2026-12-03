@@ -283,6 +283,8 @@ type WorkflowShowResult struct {
 	Steps      []WorkflowStep      `json:"steps"`
 	Holes      []ktonpkg.Hole      `json:"holes"`
 	References map[string][]string `json:"references"` // step -> reference output files
+	// Result is the result the workflow declares, a listener says it after a run (ADR-026 A2).
+	Result *Result `json:"result,omitempty"`
 }
 
 // WorkflowStep is a step as shown.
@@ -307,6 +309,9 @@ func WorkflowShow(ctx context.Context, c *cockpit.Cockpit, name string) (*Workfl
 	out := &WorkflowShowResult{Name: in.Package.Name, Label: in.Revision.Label, Dir: in.Dir, Package: in.Package.ID,
 		Seal: in.Seal.ID, Holes: b.Ray.Holes, References: map[string][]string{}}
 	out.Ray, _ = in.Revision.RayID()
+	if out.Result, err = ResultOf(cfg, name); err != nil {
+		return nil, err
+	}
 	order, _ := b.Ray.Order()
 	for _, id := range order {
 		s := b.Ray.Step(id)

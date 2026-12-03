@@ -98,3 +98,37 @@ func TestListen_AClaimRunsARealWorkflow(t *testing.T) {
 		t.Errorf("want listen-ran about the run's step, naming the claim: %+v", about.Claims)
 	}
 }
+
+// A real workflow that declares a result: its last step writes result.json, and after the run the listener
+// says the declared claim about the triggering claim from it, named in listen-ran (ADR-026 A2).
+func TestListen_ARealRunSaysItsResult(t *testing.T) {
+	f, _ := resultFixture(t, ranWithResult, greetResult)
+	runWorkflow = workflowmod.WorkflowRun // the real run, not the fixture's fake
+	raw := f.r.Config(t).Raw
+	raw.Execution = config.Execution{Image: alpineImage}
+	f.r.WriteConfig(t, raw)
+	ray, _ := json.Marshal(map[string]any{"name": "tester", "steps": []any{map[string]any{
+		"id": "test", "protocol": map[string]any{"image": alpineImage, "command": map[string]string{"args": "sh\n<command-file>\n<request>"}},
+		"inputs":  []any{map[string]string{"slot": "test.sh", "path": "steps/test.sh", "variable": "command-file"}},
+		"params":  map[string]string{"request": "hole:request"},
+		"outputs": []string{"result.json"},
+	}}, "holes": []any{
+		map[string]any{"name": "request", "step": "test", "param": "request", "type": "param", "required": true, "default": "sha256:00"},
+	}})
+	installPackage(t, f.c, "tester", map[string]string{
+		"ray.json":                   string(ray),
+		"steps/test.sh":              "printf '{\"answers\": \"%s\", \"outcome\": \"passed\", \"summary\": \"ran in the image\"}' \"$1\" > result.json\n",
+		"content/listen-result.json": greetResult,
+	})
+	f.rule(t, map[string]string{"on": "describes", "workflow": "tester", "hole": "request", "value": "id"})
+	start := f.now(t)
+	claim := f.describe(t, "please test")
+	res := f.pass(t, start)
+	if len(res.Ran) != 1 || res.Ran[0].State != "succeeded" || res.Ran[0].Result == "" {
+		t.Fatalf("want one succeeded run that said its result: %+v", res)
+	}
+	got := f.about(t, claim)[res.Ran[0].Result]
+	if got == nil || got["answers"] != claim || got["outcome"] != "passed" {
+		t.Errorf("want the result about the claim, from the step's result.json: %+v", f.about(t, claim))
+	}
+}

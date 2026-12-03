@@ -308,3 +308,76 @@ An action queues what takes time and answers `queued`.
   action. The session module (`sessionmod`, cockpit-runtime) registers `session.wake` itself.
 - Out of scope: an action taking several values, an action choosing its own retry, and an action's answer
   becoming a claim beyond `listen-ran`.
+
+## Amendment A2: a workflow may declare a result the listener says
+
+**Status: accepted by MH (2026-12-03)** (signed decision in scope lanes, answering `sha256:283a2d03…`): "let us
+try a: a workflow-declared result claim the listener says after the run (ADR-026 amendment PR via
+kton-review); the manual starter stays until it works". Asked by qualification (`sha256:77133da3…`).
+
+### A2.1 Why
+
+A persona test runs as an installed workflow with one hole, the id of the claim that asked for it. Its last
+step writes what the requester needs (`result.json`: the thread, the requester's node, the request it answers,
+the outcome, a summary, the run). Nobody is woken by it: in a listener's run no step says a claim during its own
+record, and the listener says only `listen-ran`, on which no rule may fire (section 2). So the requester waits
+for a person to say the answer by hand.
+
+### A2.2 The declaration
+
+An installed workflow MAY declare a result: the member `content/listen-result.json` of its package, a JSON
+object with exactly two fields,
+
+```json
+{"template": "test-result", "output": "result.json"}
+```
+
+`template` is the template of the claim to say (one this repository's templates offer, as for any say).
+`output` is the file of the **last step** that holds the claim's fields, as that step names it in its
+outputs: a path inside the step's folder, holding one JSON object of field values (a string as it is,
+anything else as its JSON).
+
+**Why a content member and not the ray.** The proposal said "an installed workflow declares a result" and
+the place a workflow declares its steps and holes is ktonpkg's ray. That ray is decoded into `ktonpkg.Ray`
+and stored as claims of the package; it has no place for a field the listener reads, and giving it one is a
+change of the package format, which belongs to ktonpkg (PRINCIPLES 5). A content member is sealed with the
+package and signed by its key like the ray, so the declaration is the workflow's, not the operator's or a
+rule's; the cockpit only reads it. Should ktonpkg give the ray a `result`, the listener reads it there instead.
+`workflow show` prints the declaration (`result` in `--json`).
+
+### A2.3 After a run
+
+After a run that **succeeded**, the listener reads the declared output from the last step's recorded outputs
+(the file as the step recorded it: its bytes must still hash to the recorded output), and says one claim of
+the declared template **about the claim that started the run**, with those fields, through `Say` like any
+claim: the template, the template ceiling, the trust tiers and the allowed packages apply, and it is signed
+with this checkout's nekton key. Then it says `listen-ran` as before and names the result in its field
+`result`.
+
+- A run that **failed** says no result.
+- A workflow that declares no result says none, as before A2.
+- When the output is missing, is not one JSON object, no longer matches what its step recorded, or `Say`
+  refuses the claim, there is no result. The run is recorded as it is (succeeded), and `listen-ran` says why in
+  its field `result-note`, as does the pass's line (`resultError`). Nothing is retried (section 6).
+- `listen-ran` names the result (`result`) and why there is none (`result-note`) when its template declares
+  those fields; a `listen-ran` template without them still links the run, and only the pass's line says what
+  happened to the result. listen@1 revision 2 declares both.
+
+### A2.4 Rules on a result
+
+A result is a claim like any other: a rule may fire on it, for example a session module's wake to the
+requester (A1), or another workflow. The listener's own links still never run anything (section 2).
+
+**A rule whose `on` names the result its own workflow declares does not count** (by template name or
+predicate): each run of it would say a result that runs it again, without end. `listen rules` lists it as not
+followed, with why. A longer cycle through several workflows (W1's result runs W2, whose result runs W1) is
+not refused; as for actions (A1.4), breaking a loop through someone's work is the package's business.
+
+### A2.5 Surfaces and scope
+
+- Go: `workflowmod.Result`, `workflowmod.WorkflowResult` / `ResultOf`, `workflowmod.ResultMember`; the pass's
+  `Ran.Result` and `Ran.ResultError`. No new command; `workflow show` prints the declaration.
+- No new state: the listener keeps only its jobs journal, as before. The once-per-claim rule covers the result:
+  a run the journal holds says nothing again.
+- Out of scope: a result from a step other than the last, more than one result per workflow, results of
+  actions, and a result about anything but the triggering claim.
