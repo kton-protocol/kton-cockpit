@@ -10,9 +10,9 @@
 //     read(path)   → Promise<string>   (path relative to the packages folder)
 //     sha256(text) → Promise<hex>
 
-import { typeKey } from "./plan.js";
+import { typeKey, hostSourceProblems, NEVER_WIRABLE } from "./plan.js";
 
-const ROLE_KEY = { block: "blocks", composition: "compositions", query: "queries", content: "content", control: "controls", template: "templates", viewer: "viewers", "viewer-file": "viewers", chapters: "chapters" };
+const ROLE_KEY = { block: "blocks", composition: "compositions", query: "queries", content: "content", control: "controls", template: "templates", viewer: "viewers", "viewer-file": "viewers", chapters: "chapters", "host-source": "hosts" };
 export const INPUT_SCHEMA = "kton.dev/composition-input/v0";
 const BINARY = /\.(png|jpe?g|gif|webp|pdf)$/i;
 const TYPES = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp", pdf: "application/pdf", md: "text/markdown", json: "application/json", mmd: "text/vnd.mermaid" };
@@ -43,7 +43,7 @@ export async function loadPackages(names, read, sha256) {
 export async function loadBundle(name, read, sha256) {
   const manifest = JSON.parse(await read("manifest.json"));
   if (manifest.package !== name) throw new Error(`${name}/manifest.json names ${manifest.package}`);
-  const pkg = { name, blocks: {}, compositions: {}, queries: {}, content: {}, controls: {}, templates: {}, viewers: {}, chapters: null };
+  const pkg = { name, blocks: {}, compositions: {}, queries: {}, content: {}, controls: {}, templates: {}, viewers: {}, chapters: null, hosts: {} };
   const viewerFiles = {};
   for (const m of manifest.members) {
     const key = ROLE_KEY[m.role];
@@ -78,7 +78,14 @@ export async function loadBundle(name, read, sha256) {
   }
   // install's check (ktonpkg round 5/5b): a block's events and typed options are a subset of its viewer's,
   // with equal types; the viewer gives each event its source (intent.<kind> or state.<key>)
+  // host sources (ktonpkg draft #14): ids and shapes only, decoded strictly; the window maps what they run
+  for (const [id, h] of Object.entries(pkg.hosts)) {
+    const problems = hostSourceProblems(id, h.decl);
+    if (problems.length) throw new Error(`${name}/ui/host/${id}.json: ${problems.join("; ")}`);
+  }
   for (const [bn, b] of Object.entries(pkg.blocks)) {
+    // an act is never an event (ktonpkg 5b (c)): a block may not emit sign, record, run, post or host
+    for (const ev of Object.keys(b.decl.emits ?? {})) if (NEVER_WIRABLE.includes(ev)) throw new Error(`${name}/ui/blocks/${bn}.json: emits ${ev}, an act`);
     const v = pkg.viewers[b.decl.viewer?.viewer]?.decl;
     if (!v) continue; // a viewer from elsewhere (kton-web) is checked when its tree is fetched
     for (const [ev, t] of Object.entries(b.decl.emits ?? {})) {
@@ -130,6 +137,7 @@ export async function loadInput(name, read, sha256) {
 export function roleOf(path) {
   if (/^ui\/blocks\/[^/]+\.json$/.test(path)) return "block";
   if (/^ui\/compositions\/[^/]+\.json$/.test(path)) return "composition";
+  if (/^ui\/host\/[^/]+\.json$/.test(path)) return "host-source";
   if (/^viewers\/[^/]+\/viewer\.json$/.test(path)) return "viewer";
   if (/^viewers\/[^/]+\/.+$/.test(path)) return "viewer-file";
   if (/^queries\/[^/]+\.rq$/.test(path)) return "query";
