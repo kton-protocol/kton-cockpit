@@ -15,6 +15,7 @@ import (
 	"github.com/kton-protocol/kton-cockpit/internal/index"
 	"github.com/kton-protocol/kton-cockpit/internal/index/oxigraph"
 	"github.com/kton-protocol/kton-cockpit/internal/packages"
+	"github.com/kton-protocol/kton-cockpit/internal/trace"
 )
 
 const (
@@ -83,6 +84,8 @@ func (ix) Sparql(ctx context.Context, cfg *config.Config, in cockpit.AskRequest)
 	case in.TimeoutSeconds < 0 || time.Duration(in.TimeoutSeconds)*time.Second > sparqlMaxTimeout:
 		return nil, refuse("argument", "SPEC §9.9", "timeoutSeconds must be from 1 to %d, not %d", int(sparqlMaxTimeout/time.Second), in.TimeoutSeconds)
 	}
+	tr := trace.From(ctx)
+	tr.Mark("resolve the query (vocabulary, bind)")
 	limit, timeout := in.Limit, time.Duration(in.TimeoutSeconds)*time.Second
 	if limit == 0 {
 		limit = sparqlLimit
@@ -128,6 +131,7 @@ func (ix) Sparql(ctx context.Context, cfg *config.Config, in cockpit.AskRequest)
 	if in.Format == cockpit.SparqlFormatStandard {
 		ans.Results = ans.standard()
 	}
+	tr.Mark("assemble the answer")
 	return &cockpit.AskResult{Query: in.Query, Sparql: &ans.SparqlAnswer, Index: ans.index,
 		FilterApplied: "none — the query narrows itself; a record is attributed only where a key in your trust tiers verifies it, and only claims such a key signed are in it"}, nil
 }

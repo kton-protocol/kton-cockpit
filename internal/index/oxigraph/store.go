@@ -20,6 +20,7 @@ import (
 	"strconv"
 	"strings"
 	"sync/atomic"
+	"time"
 
 	"github.com/kton-protocol/kton-cockpit/internal/flock"
 
@@ -31,6 +32,7 @@ import (
 
 	"github.com/kton-protocol/kton-cockpit/internal/binaries"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
+	"github.com/kton-protocol/kton-cockpit/internal/trace"
 )
 
 // The store holds every record once, in the kernel's own graphs (project.go), whichever
@@ -95,21 +97,25 @@ var afterViewWritten func(slot string)
 var duringBuild func()
 
 func (d *Daemon) prepare(ctx context.Context, cfg *config.Config, keys []ed25519.PublicKey) (*prepared, error) {
+	tr := trace.From(ctx)
 	inputs, err := binaries.Inputs(ctx, cfg)
 	if err != nil {
 		return nil, err
 	}
+	tr.Mark("the sources (federation)")
 	vc, err := ViewConfigFor(cfg)
 	if err != nil {
 		return nil, err
 	}
 	slot, key := datasetKey(inputs, keys, vc.Fingerprint())
+	tr.Mark("the view's key (stat per source)")
 	// The view is held from here until the query that reads it is done (superseded.go): no drop takes it
 	// meanwhile, whoever's view it was.
 	release, err := d.holdView(slot)
 	if err != nil {
 		return nil, err
 	}
+	tr.Mark("hold the view (readers' lock)")
 	// A build the store was emptied under is done again (epoch.go): its registries are then read in full.
 	ds, err := d.prepareView(ctx, cfg, keys, inputs, vc, slot, key)
 	for try := 0; errors.Is(err, errEpochMoved) && try < 2; try++ {
@@ -123,17 +129,22 @@ func (d *Daemon) prepare(ctx context.Context, cfg *config.Config, keys []ed25519
 	// The view is built and current: the repository reads through it now, and the one it read through
 	// before, if another, is superseded for it.
 	ds.superseded, _ = d.noteCurrent(ctx, slot, cfg.RepoRoot)
+	tr.Mark("note the view current")
 	return ds, nil
 }
 
 // prepareView is prepare once slot is held.
 func (d *Daemon) prepareView(ctx context.Context, cfg *config.Config, keys []ed25519.PublicKey, inputs []binaries.Input, vc ViewConfig, slot, key string) (*prepared, error) {
-	if ds, labels, ok := d.keptDataset(ctx, slot, key); ok {
+	tr := trace.From(ctx)
+	ds, labels, ok := d.keptDataset(ctx, slot, key)
+	tr.Mark("position check (kept view)")
+	if ok {
 		// A rename or a changed tier is one small update of the label graph, not a build (ADR-025 D1).
 		if err := d.ensureLabels(ctx, slot, key, labels, vc); err != nil {
 			return nil, fmt.Errorf("writing the signers' names and tiers: %w", err)
 		}
 		_ = d.noteRead(ctx, slot, cfg.RepoRoot, inputs, readClock())
+		tr.Mark("labels, note the read (kept view)")
 		return ds, nil
 	}
 	building := markBuilding(d.Dir, slot, cfg.RepoRoot)
@@ -164,34 +175,47 @@ func (d *Daemon) prepareView(ctx context.Context, cfg *config.Config, keys []ed2
 	if err != nil {
 		return nil, err
 	}
+	tr.Mark("position check (index states)")
 	for i, r := range dirs {
 		s := states[regs[i]]
 		if unmoved(r.dir, s, keys) {
 			continue
 		}
+		var t0 time.Time
+		if tr != nil {
+			t0 = time.Now()
+		}
 		changed, err := d.apply(ctx, r.layer, r.dir, keys, s, epoch)
 		if err != nil {
 			return nil, fmt.Errorf("reading %s registry %s into the index: %w", r.layer, r.dir, err)
 		}
+		if tr != nil {
+			tr.Detail(sourceName(r.layer, r.dir, changed), time.Since(t0))
+		}
 		kept = kept && !changed
 	}
+	tr.Mark("delta projection (moved sources)")
 	// What each registry had brought when this build read it: the numbers the view is marked with, read
 	// before the records so that a record landing meanwhile is in the next delta, never lost.
 	arrivals, gens, err := d.counters(ctx, regs)
 	if err != nil {
 		return nil, err
 	}
+	tr.Mark("the registries' counters")
 	built := builtInfo{regs: regs, arrivals: arrivals, generation: gens, fingerprint: vc.Fingerprint(), labels: labelsDigest(vc.Signers), epoch: epoch,
 		trusts: trustsLine(trustedIDs(keys)), inputs: inputsLine(inputs)}
 	patchedIn := patchIn{slot: slot, key: key, root: cfg.RepoRoot, regs: regs, inputs: inputs, keys: keys, vc: vc, built: built}
 	// A view is held against what it promises once it is built or patched (viewWhole): one that does not hold
 	// it is built again, whole, once; one that still does not fails the query rather than answer partially.
 	rebuilt := false
-	if ds, ok, err := d.patchView(ctx, patchedIn); err == nil && ok {
+	ds, ok, err = d.patchView(ctx, patchedIn)
+	tr.Mark("patch the view")
+	if err == nil && ok {
 		if afterViewWritten != nil {
 			afterViewWritten(slot)
 		}
 		werr := d.viewWhole(ctx, slot, key, ds.scopes)
+		tr.Mark("check the view whole")
 		if werr == nil {
 			if err := d.sameEpoch(ctx, epoch); err != nil {
 				return nil, err
@@ -202,7 +226,9 @@ func (d *Daemon) prepareView(ctx context.Context, cfg *config.Config, keys []ed2
 			ds.kept = ds.kept && kept
 			d.keepDataset(slot, key, ds)
 			_ = d.noteRead(ctx, slot, cfg.RepoRoot, inputs, readClock())
+			tr.Mark("keep the view, note the read")
 			ds.swept = d.sweepAfterBuild(ctx, slot, regs)
+			tr.Mark("sweep after a build")
 			return ds, nil
 		}
 		if !errors.Is(werr, ErrPartialView) {
@@ -228,7 +254,7 @@ func (d *Daemon) prepareView(ctx context.Context, cfg *config.Config, keys []ed2
 	if err != nil {
 		return nil, err
 	}
-	var ds *prepared
+	tr.Mark("whole build: the dataset, the chains")
 	for {
 		if ds, err = d.buildWhole(ctx, patchedIn, def, named, ci, sources, building); err != nil {
 			return nil, fmt.Errorf("writing the index's view of the trusted records: %w", err)
@@ -248,14 +274,34 @@ func (d *Daemon) prepareView(ctx context.Context, cfg *config.Config, keys []ed2
 		}
 		rebuilt = true // unmarked: the next build writes the view whole
 	}
+	tr.Mark("whole build: write and check the view")
 	if err := d.sameEpoch(ctx, epoch); err != nil {
 		return nil, err
 	}
 	ds.kept = kept
 	d.keepDataset(slot, key, ds)
 	_ = d.noteRead(ctx, slot, cfg.RepoRoot, inputs, readClock())
+	tr.Mark("keep the view, note the read")
 	ds.swept = d.sweepAfterBuild(ctx, slot, regs)
+	tr.Mark("sweep after a build")
 	return ds, nil
+}
+
+// sourceName names a registry in a trace: its layer and the directory holding its .kton, and whether
+// anything of it was read.
+func sourceName(layer, dir string, changed bool) string {
+	d := filepath.Clean(dir)
+	if filepath.Base(d) == layer {
+		d = filepath.Dir(d)
+	}
+	if filepath.Base(d) == ".kton" {
+		d = filepath.Dir(d)
+	}
+	name := layer + " " + filepath.Base(d)
+	if !changed {
+		name += " (current)"
+	}
+	return name
 }
 
 // regIRI names a registry directory. The index belongs to one machine, so its path names it.
@@ -404,11 +450,19 @@ func (d *Daemon) apply(ctx context.Context, layer, dir string, trusted []ed25519
 		return false, d.noteStat(ctx, reg, s, stat)
 	}
 	if d.Dir != "" { // two cockpits reading the same registry take turns; the second finds it current
+		tr := trace.From(ctx)
+		var t0 time.Time
+		if tr != nil {
+			t0 = time.Now()
+		}
 		unlock, err := flock.Lock(filepath.Join(d.Dir, strings.TrimPrefix(reg, kNS+"reg:")+".lock"))
 		if err != nil {
 			return false, err
 		}
 		defer unlock()
+		if tr != nil {
+			tr.Detail("waited for "+sourceName(layer, dir, true), time.Since(t0))
+		}
 		if s, err = d.state(ctx, reg); err != nil {
 			return false, err
 		}

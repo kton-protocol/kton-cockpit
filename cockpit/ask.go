@@ -13,6 +13,7 @@ import (
 	"github.com/kton-protocol/kton-cockpit/internal/config"
 	"github.com/kton-protocol/kton-cockpit/internal/recordhook"
 	"github.com/kton-protocol/kton-cockpit/internal/repofile"
+	"github.com/kton-protocol/kton-cockpit/internal/trace"
 	"github.com/kton-protocol/kton-cockpit/internal/verify"
 )
 
@@ -212,6 +213,10 @@ func (c *Cockpit) Ask(ctx context.Context, in AskRequest) (*AskResult, error) {
 	if len(in.Cut) > 0 && in.Query != "ray" {
 		return nil, Refuse("argument", "SPEC §9.7", "cut applies to query ray only, not %q", in.Query)
 	}
+	// COCKPIT_TRACE: the phases of an ask, as say's (trace.go); the index marks its own through ctx.
+	tr := newTrace("ask")
+	defer tr.End()
+	ctx = trace.With(ctx, tr)
 	cfg, err := config.Load(ctx, c.dir())
 	if err != nil {
 		return nil, Refuse("binding", "SPEC §5", "%v", err)
@@ -219,6 +224,7 @@ func (c *Cockpit) Ask(ctx context.Context, in AskRequest) (*AskResult, error) {
 	if !cfg.Raw.Verbs.Ask {
 		return nil, Refuse("verb.disabled", "SPEC §6", "ask is disabled by this repo's cockpit.config.json")
 	}
+	tr.Mark("open (configuration)")
 	if in.Query == "sparql" {
 		ix, err := LinkedIndex("ask sparql")
 		if err != nil {
@@ -264,7 +270,9 @@ func (c *Cockpit) Ask(ctx context.Context, in AskRequest) (*AskResult, error) {
 	// forced through one path. nekton's about/by have a --json mode, so their claims are parsed and
 	// filtered structurally. plankton's lineage queries have no --json mode at all, so those stay
 	// on scraped text with the line-anchored redaction below.
+	tr.Mark("resolve (ref, filter)")
 	out, err := dispatchAsk(ctx, cfg, r, in, filter)
+	tr.Mark("query and assemble")
 	if err != nil {
 		return nil, err
 	}
