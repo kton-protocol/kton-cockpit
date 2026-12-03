@@ -403,13 +403,13 @@ func walSize(store string) int64 {
 }
 
 // optimizeStore flushes a stopped store's write-ahead log into its tables when the log is above above, so the
-// daemon does not replay it at start. It runs only on the start path (a first start, or a flush's restart), under the daemon lock and after the
-// container of this store was removed, so nothing holds the store. A failure costs only what the start
+// daemon does not replay it at start. It runs only on the start path (a start, or a flush's restart), under the
+// daemon lock and after the container of this store was removed, so nothing holds the store. A failure costs only what the start
 // would have cost anyway: it is reported in one line and the daemon starts on the store as it is.
-func optimizeStore(ctx context.Context, engine, image, store, name, memory string, above int64) (flushed bool) {
+func optimizeStore(ctx context.Context, engine, image, store, name, memory string, above int64) {
 	wal := walSize(store)
 	if wal <= above {
-		return false
+		return
 	}
 	optimizeRuns.Add(1)
 	// A named container, so that one left behind (a timeout kills only the engine's CLI, not the
@@ -433,10 +433,9 @@ func optimizeStore(ctx context.Context, engine, image, store, name, memory strin
 		remove()
 		fmt.Fprintf(os.Stderr, "cockpit: flushing the index store before start failed (%v: %s); starting it as it is\n",
 			err, strings.TrimSpace(string(out)))
-		return false
+		return
 	}
 	fmt.Fprintf(os.Stderr, "cockpit: flushed the index store's write-ahead log in %s\n", time.Since(began).Round(time.Second))
-	return true
 }
 
 // Stop stops the machine's daemon. Its store stays; the next start serves it again.
