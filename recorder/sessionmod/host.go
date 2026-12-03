@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -23,8 +24,9 @@ type Host struct {
 	Exe string
 
 	// for tests
-	pid   func() int    // the hook's session process
-	sleep func(float64) // seconds
+	pid     func() int       // the hook's session process
+	sleep   func(float64)    // seconds
+	watched func(string) int // terminals attached to a session
 }
 
 // Open reads the instance at home.
@@ -79,6 +81,9 @@ func (h *Host) pane(name string) (id string, pid int, up bool) {
 }
 
 func (h *Host) clients(name string) int {
+	if h.watched != nil {
+		return h.watched(name)
+	}
 	out, err := h.tmux("list-clients", "-t", "="+name)
 	if err != nil || out == "" {
 		return 0
@@ -233,8 +238,8 @@ func (h *Host) List() ([]State, error) {
 // folder has, or a new one at the first start). The folder is made trusted, so a start never stops at the
 // program's trust question (P3).
 func (h *Host) Adopt(name, dir, id string) error {
-	if name == "" || strings.ContainsAny(name, " /:.") {
-		return fmt.Errorf("session.name: %q is not a plain name", name)
+	if !plainName.MatchString(name) {
+		return fmt.Errorf("session.name: %q is not a plain name (letters, digits, _ and -)", name)
 	}
 	abs, err := filepath.Abs(dir)
 	if err != nil {
@@ -309,7 +314,7 @@ func (h *Host) run(name string, s Session, resume bool) error {
 		return fmt.Errorf("session.tmux: %s", strings.TrimSpace(out))
 	}
 	// a person who detaches gets the wakes that waited for them delivered (P4's gap)
-	flush := fmt.Sprintf("run-shell -b '%s session flush %s --home %s'", h.exe(), name, h.Home)
+	flush := fmt.Sprintf(`run-shell -b "%s session flush %s --home %s"`, shellQuote(h.exe()), name, shellQuote(h.Home))
 	h.tmux("set-hook", "-t", "="+name, "client-detached", flush)
 	return nil
 }
@@ -350,6 +355,8 @@ func (h *Host) Wake(name, text string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	// a newline typed into the program would submit half the wake
+	text = strings.Join(strings.Fields(strings.ReplaceAll(text, "\r", " ")), " ")
 	m := h.marker(name)
 	if m == nil || !alive(m.PID) {
 		if _, _, up := h.pane(name); !up {
@@ -430,8 +437,14 @@ func (h *Host) Flush(name string) (string, error) {
 	if m == nil || !alive(m.PID) || m.Busy || m.Owner == "panel" || h.clients(name) > 0 {
 		return fmt.Sprintf("kept: %d pending", len(p)), nil
 	}
-	h.take(name)
-	return h.Wake(name, joinPending(p))
+	h.take(name) // a hook that takes them at the same moment may deliver them twice; rare, and harmless
+	r, err := h.Wake(name, joinPending(p))
+	if err != nil {
+		for _, x := range p { // never lose kept wakes
+			h.keep(name, x.Text, x.Why)
+		}
+	}
+	return r, err
 }
 
 func joinPending(p []Pending) string {
@@ -501,3 +514,8 @@ func (h *Host) Fresh(name, text string) (string, error) {
 	}
 	return h.Wake(name, text)
 }
+
+var plainName = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
+
+// shellQuote quotes s for sh inside tmux's run-shell (which is itself in double quotes).
+func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }

@@ -15,9 +15,16 @@ type fake struct {
 	home          string
 	conversations []string
 	untrusted     bool
+	panel         int        // this pid counts as a panel
+	keeps         bool       // the program asks whether to stop background tasks
+	exit          [][]string // keys that end it; nil = C-d
+	deaf          bool       // the program reads but never writes its transcript
 }
 
 func (f fake) Command(s Session, resume bool) []string {
+	if f.deaf {
+		return []string{"sh", "-c", `while IFS= read -r l; do :; done`}
+	}
 	return []string{"sh", "-c", `while IFS= read -r l; do printf '%s\n' "$l" >> "$0"; done`, f.Transcript(s)}
 }
 func (f fake) Transcript(s Session) string   { return filepath.Join(f.home, "t-"+s.ID+".txt") }
@@ -25,15 +32,20 @@ func (f fake) Conversations(string) []string { return f.conversations }
 func (f fake) Trusted(string) bool           { return !f.untrusted }
 func (f fake) Trust(string) error            { return nil }
 func (f fake) Process() string               { return "sh" }
-func (f fake) Panel(int) bool                { return false }
-func (f fake) Exit() [][]string              { return [][]string{{"C-d"}} }
+func (f fake) Panel(pid int) bool            { return f.panel != 0 && pid == f.panel }
+func (f fake) Exit() [][]string {
+	if f.exit != nil {
+		return f.exit
+	}
+	return [][]string{{"C-d"}}
+}
 
 // InputEmpty: the last line of the pane (the input line) holds no typed text.
 func (f fake) InputEmpty(screen string) bool {
 	lines := strings.Split(strings.TrimRight(screen, "\n"), "\n")
 	return !strings.Contains(lines[len(lines)-1], "TYPED")
 }
-func (f fake) KeepsTasks(screen string) bool { return false }
+func (f fake) KeepsTasks(string) bool { return f.keeps }
 
 func host(t *testing.T, f fake) *Host {
 	t.Helper()
@@ -249,5 +261,89 @@ func TestClaudeAdapter(t *testing.T) {
 	}
 	if !a.InputEmpty("text\n❯ \n") || a.InputEmpty("❯ half typed") || a.InputEmpty("❯\nedit queued messages") {
 		t.Fatal("InputEmpty")
+	}
+}
+
+// W2: a person attached to the session: the wake is kept, never typed (P4).
+func TestWakeKeptWhileAttached(t *testing.T) {
+	h := host(t, fake{})
+	started(t, h)
+	h.watched = func(string) int { return 1 }
+	if r, _ := h.Wake("a", "hello"); r != "queued: a person is attached" {
+		t.Fatalf("wake while attached = %q", r)
+	}
+	if b, _ := os.ReadFile(h.Adapter.Transcript(*h.Config.Sessions["a"])); strings.Contains(string(b), "hello") {
+		t.Fatal("typed into a watched session")
+	}
+}
+
+// W3: a session the panel holds, or one with no pane, is never typed into.
+func TestWakeKeptWhenPanelOrNoPane(t *testing.T) {
+	h := host(t, fake{})
+	h.Adopt("a", t.TempDir(), "s1")
+	writeJSON(h.markerPath("a"), &Marker{Owner: "panel", PID: os.Getpid(), Since: now()})
+	if r, _ := h.Wake("a", "x"); r != "queued: held by the panel" {
+		t.Fatalf("panel = %q", r)
+	}
+	writeJSON(h.markerPath("a"), &Marker{Owner: "terminal", PID: os.Getpid(), Since: now()})
+	if r, _ := h.Wake("a", "y"); r != "queued: held by the terminal" {
+		t.Fatalf("no pane = %q", r)
+	}
+	if n := len(h.pending("a")); n != 2 {
+		t.Fatalf("pending %d", n)
+	}
+}
+
+// W4: a wake that never shows in the transcript is kept, not reported as arrived (P3).
+func TestWakeNotArrivedIsKept(t *testing.T) {
+	h := host(t, fake{deaf: true})
+	started(t, h)
+	h.sleep = func(float64) {}
+	if r, _ := h.Wake("a", "lost"); r != "queued: typed but did not arrive" {
+		t.Fatalf("deaf = %q", r)
+	}
+}
+
+// S3: a program that asks whether to stop background tasks is left running.
+func TestStopLeavesBackgroundTasks(t *testing.T) {
+	h := host(t, fake{keeps: true, exit: [][]string{{"-l", "x"}}})
+	started(t, h)
+	if _, err := h.Stop("a"); err == nil || !strings.Contains(err.Error(), "session.tasks") {
+		t.Fatalf("tasks: %v", err)
+	}
+	if _, _, up := h.pane("a"); !up {
+		t.Fatal("stopped although it keeps tasks")
+	}
+}
+
+// H1: the panel opening a session that runs in the terminal ends the terminal side and owns it (P2).
+func TestPanelTakesBack(t *testing.T) {
+	h := host(t, fake{panel: os.Getpid()})
+	pane, pid := started(t, h)
+	_ = pane
+	out := hook(t, h, os.Getpid(), "", "SessionStart")
+	if strings.Contains(out, "WARNING") {
+		t.Fatalf("warned instead of taking back: %q", out)
+	}
+	if alive(pid) {
+		t.Fatal("terminal side still runs")
+	}
+	if m := h.marker("a"); m == nil || m.Owner != "panel" || m.PID != os.Getpid() {
+		t.Fatalf("marker %+v", m)
+	}
+}
+
+func TestPlainNamesAndFlatWakes(t *testing.T) {
+	h := host(t, fake{})
+	if err := h.Adopt("x$(id)", t.TempDir(), ""); err == nil || !strings.Contains(err.Error(), "session.name") {
+		t.Fatalf("name: %v", err)
+	}
+	started(t, h)
+	if r, _ := h.Wake("a", "one\ntwo"); r != "arrived" {
+		t.Fatalf("wake = %q", r)
+	}
+	b, _ := os.ReadFile(h.Adapter.Transcript(*h.Config.Sessions["a"]))
+	if !strings.Contains(string(b), "one two") {
+		t.Fatalf("newline not flattened: %q", b)
 	}
 }

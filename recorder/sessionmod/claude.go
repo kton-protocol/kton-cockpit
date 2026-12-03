@@ -78,7 +78,9 @@ func (a ClaudeAdapter) Trusted(dir string) bool {
 	return c.Projects[dir].Trusted
 }
 
-// Trust sets the folder's trust flag, keeping everything else in the file as it is.
+// Trust sets the folder's trust flag, keeping everything else in the file as it is. Running Claude Code
+// processes rewrite the same file, so a write at the same moment can lose one side's change; it runs only
+// at adopt, and Trusted is checked again at every start.
 func (a ClaudeAdapter) Trust(dir string) error {
 	all := map[string]any{}
 	if b, err := os.ReadFile(a.settings()); err == nil {

@@ -2,9 +2,12 @@
 // sessions, each a program running in a folder in its own tmux session, with one owner at a time and a queue
 // of wakes kept pending while the session is busy, held or watched.
 //
-// The core knows nothing of lanes, Claude, orders or areas. What a program needs (how it starts and resumes,
-// where its transcript is, how it ends, which process is a panel) is an Adapter; Claude Code's is in
-// claude.go. The module is never in cockpit/defaults: a binary links it (recorder/cmd/cockpit).
+// The core knows nothing of lanes, orders or areas. It speaks Claude Code's hook protocol (hook.go: the
+// events SessionStart, UserPromptSubmit, Stop and SessionEnd, the fields hook_event_name, session_id,
+// transcript_path and reason, the reply hookSpecificOutput.additionalContext, a turn in the transcript as
+// "type":"user"), and the command line always uses ClaudeAdapter. Everything else a program needs (how it
+// starts and resumes, where its transcript is, how it ends, which process is a panel, trust) is the Adapter;
+// Claude Code's is in claude.go. The module is never in cockpit/defaults: a binary links it (recorder/cmd/cockpit).
 //
 // State of one instance lives in its home folder:
 //
