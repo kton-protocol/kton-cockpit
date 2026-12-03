@@ -1,0 +1,3 @@
+# Sessions as the fixture knows them; ?name is the row a host act is about.
+PREFIX qa: <https://example.org/qa/>
+SELECT ?name ?state ?dir WHERE { ?name qa:state ?state ; qa:dir ?dir } ORDER BY ?name

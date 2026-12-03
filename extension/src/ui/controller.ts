@@ -233,6 +233,7 @@ export class Workbench {
         return this.openTarget(target);
       },
       identityName: () => this.identity.hintName,
+      ...(this.host.hostActions ? { host: this.host.hostActions } : {}),
     }, cfg.vendoredViewers, cfg.builtinPackage);
     if (cfg.guardRules) this.packages.guardMode = cfg.guardRules;
     if (cfg.askPending) this.packages.askPending = cfg.askPending;
