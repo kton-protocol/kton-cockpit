@@ -15,15 +15,16 @@
 
 ## v0.5.18 — 2026-12-03
 
-A performance release (MH, 03.12.), measured on its build of #342 by the lanes scale test (93 lanes, 6 rounds,
-`experiments/lanes-scale/runs/20261203-0240-u6x15-pc2`): the first `ask` of a normal round 1.4–2.1 s median
-(3.2–7.2 s on 733a2b6), delivery 120–128 s (170 s), no errors. The index's scope graphs are shared between the
-readers of a daemon (ADR-025 D2), a registry or key that joins is a patch (D3), signer names left the projection
-(D1), a superseded view goes right away (optimisation 7), and a federated read uses the kernels' `OpenUnion` in
-place instead of copying every source. Fixed: `cockpit index rebuild` while lanes ask no longer leaves the index
-partial (the ai1 loss of 02.12.). Removed: the index token (MH, 02.12., no security infrastructure). Not solved:
-the join round's tail, ai1's cold first round and the daemon's memory after a join (≈1.6–2.0 GB). The store schema
-moves to 3: the index is rebuilt once (see Migrating). kton v0.5.3. Reviewed by kton-review.
+A performance release (MH, 03.12.), measured on a build of #342 at 89fd893 (before its reader-graph generations and
+#343/#344) by the lanes scale test (93 lanes, 6 rounds, `experiments/lanes-scale/runs/20261203-0240-u6x15-pc2`): the
+first `ask` of a normal round 1.4–2.1 s median (3.2–7.2 s on 733a2b6), delivery 120–128 s (170 s), no errors. The
+index's scope graphs are shared between the readers of a daemon (ADR-025 D2), a registry or key that joins is a
+patch (D3), signer names left the projection (D1), a superseded view goes right away (optimisation 7), and a
+federated read uses the kernels' `OpenUnion` in place instead of copying every source. Fixed: `cockpit index
+rebuild` while lanes ask no longer leaves the index partial (the ai1 loss of 02.12.). Removed: the index token (MH,
+02.12., no security infrastructure). Not solved: the join round's tail, ai1's cold first round and the daemon's
+memory after a join (≈1.6–2.0 GB). The store schema moves to 3: the index is rebuilt once (see Migrating). kton
+v0.5.3. Reviewed by kton-review.
 
 ### Migrating from v0.5.17
 

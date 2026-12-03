@@ -1900,8 +1900,9 @@ reading them, following symlinks), leaving out only the store's bookkeeping, whi
 
 A start of the daemon on a store whose write-ahead log exceeds 256 MiB first flushes it with the image's `optimize` (the daemon is stopped without a flush, and replaying the log delays the next start by a minute or more); if that fails the daemon starts on the store as it is (`TestOxigraph_AStartFlushesALargeWriteAheadLog`, `-tags docker`).
 
-A daemon a v0.5.17 cockpit started (its `daemon.json` also has `token` and `guarded`) is used as it is, and the
-next start removes the index directory's `token` file (`TestOxigraph_ADaemonFromV0517WithATokenIsUsedAsItIs`;
+A daemon a v0.5.17 cockpit started (its `daemon.json` also has `token` and `guarded`, and store schema 2) is
+refused for its schema, and its next start removes the index directory's `token` file
+(`TestOxigraph_ADaemonFromV0517IsRefusedForItsSchema`;
 `TestOxigraph_AStartRemovesTheTokenFileOfV0517`, `-tags docker`). A daemon that answers 401 or 403 to the
 cockpit's check is not up, and is started again on its store (`TestOxigraph_ADaemonThatRefusesEveryRequestIsNotUp`).
 
