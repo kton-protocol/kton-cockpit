@@ -51,6 +51,8 @@ export interface UiHost {
   reviewedState?(repo: string, head: string, reviewOf: (sha: string) => string | undefined, base?: string): Promise<import("./sources.js").ReviewedState | { why: string }>;
   /** A run artifact's bytes as a data URL for a thumbnail, only after its sha256 checks (undefined: not shown). */
   artifactThumb?(t: import("./artifacts.js").ArtifactTarget): Promise<string | undefined>;
+  /** host@1: this window's host-action config (.kton/local/host.json), what runs a line it maps, and a terminal for the other kind. */
+  readonly hostActions?: import("../host-actions.js").HostBackend;
   /** A run artifact, read-only, checked against its sha256: "Opened …" / "Shown …" when shown, else why not. */
   openArtifact?(t: import("./artifacts.js").ArtifactTarget): Promise<string>;
   /**
