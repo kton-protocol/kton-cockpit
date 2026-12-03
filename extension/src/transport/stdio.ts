@@ -24,12 +24,16 @@
 // - Only TransportNotSent says a request never reached the cockpit (it could not start, the connection was not
 //   running or closing, the write failed at once).
 // - What the protocol has no method for (workflow run and list, install) goes to the command line.
-// No events yet (part 2): the shell still polls.
+// - Events (SPEC §12.5): with `events` in the options, initialize asks for them. `events/indexMoved` goes to the listeners
+//   (events()); any other notification is ignored. A cockpit that refuses initialize's events field (-32602, it has none) is
+//   asked again without it: no events, the window polls. A connection that ends tells its listeners (state false); the next
+//   request starts one again, with events again, and tells them (state true).
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { CliTransport, bad, catRefusal, checkCatMany, decodeMembers, checkAsk, checkSay, checkShow, parseQueries, parseTemplates, type CliTransportOptions } from "./cli.js";
 import { assertUiListing, type UiListing } from "../packages/listing.js";
 import { parseConfigShown, parseFederation, parseIndexRegistries, parseIndexStatus, parseTiers, type ConfigShown, type IndexRegistries, type IndexStatus, type SourceStatus, type Tier } from "./setup.js";
 import { assertSayBatchResult, assertAskResult, assertDoctorReport, assertPublishResult, assertSayResult } from "./schema.js";
+import { parseIndexMoved } from "../events.js";
 import {
   TransportError,
   TransportNotSent,
@@ -37,6 +41,8 @@ import {
   type AskRequest,
   type AskResult,
   type DoctorReport,
+  type EventsListener,
+  type EventsSource,
   type Outcome,
   type PublishRequest,
   type PublishResult,
@@ -65,6 +71,11 @@ export interface LateAnswer {
   readonly failed: string;
   readonly result?: unknown;
   readonly error?: { readonly code?: number; readonly message?: string; readonly data?: unknown };
+}
+
+/** The options of the connection: the command line's, and whether to ask for events (true, or how often: >= 500 ms). */
+export interface StdioOptions extends CliTransportOptions {
+  readonly events?: boolean | { readonly intervalMs?: number };
 }
 
 /** A refusal the server answered (error -32001): the command line's JSON refusal. */
@@ -97,10 +108,49 @@ export class StdioConnection {
   /** The methods `initialize` answered that the cockpit serves (its `methods`); empty when it names none. */
   private served: readonly string[] = [];
 
+  /** Who hears the change events, and whether this connection's cockpit delivers them now. */
+  private readonly listeners = new Set<EventsListener>();
+  private live = false;
+  /** the cockpit refused initialize's events field: it has none, so no later initialize asks for them */
+  private noEvents = false;
+
   constructor(
-    private readonly opts: CliTransportOptions,
+    private readonly opts: StdioOptions,
     private readonly onLate?: (a: LateAnswer) => void,
   ) {}
+
+  /**
+   * Hear the change events. Starts the connection (it is one already for the window's requests) and answers whether this
+   * cockpit delivers them: false for a window without the option or a cockpit that has none (the poll stays). Until it
+   * says state(false) it delivers; after the connection ended and started again it says state(true) again.
+   */
+  async subscribe(l: EventsListener): Promise<boolean> {
+    this.listeners.add(l);
+    try {
+      await this.start();
+    } catch (e) {
+      this.listeners.delete(l);
+      throw e;
+    }
+    return this.live;
+  }
+
+  unsubscribe(l: EventsListener): void {
+    this.listeners.delete(l);
+  }
+
+  private tell(live: boolean): void {
+    if (this.live === live) return;
+    this.live = live;
+    for (const l of [...this.listeners]) l.state?.(live);
+  }
+
+  /** initialize's events param: true, or the interval when one was asked for (never under 500 ms) */
+  private eventsParam(): { events: true | { intervalMs: number } } | Record<string, never> {
+    const e = this.opts.events;
+    if (!e || this.noEvents) return {};
+    return typeof e === "object" && typeof e.intervalMs === "number" ? { events: { intervalMs: Math.max(500, Math.round(e.intervalMs)) } } : { events: true };
+  }
 
   /** Whether this connection's cockpit serves the method (starts the connection if needed). */
   async serves(method: string): Promise<boolean> {
@@ -165,6 +215,8 @@ export class StdioConnection {
         this.stderr = (this.stderr + d.toString("utf8")).slice(-8192);
       });
       let ended = false;
+      // initialize asked again without events: this process's end is no failure of the start
+      let superseded = false;
       const end = (why: string) => {
         if (ended) return;
         ended = true;
@@ -173,6 +225,7 @@ export class StdioConnection {
           this.child = undefined;
           this.ready = undefined;
           this.resetFraming();
+          this.tell(false);
         }
         // a dropped process that ends after its successor started: the successor's requests are not its own
         if (current)
@@ -182,7 +235,7 @@ export class StdioConnection {
             // closing: serve had them and did not answer before it ended: unknown whether they ran
             p.reject(this.closing ? new TransportTimeout(`${p.method}: the cockpit ended before it answered (${why})`, this.stderr) : new TransportError(why, null, this.stderr));
           }
-        reject(new TransportNotSent(why, this.stderr));
+        if (!superseded) reject(new TransportNotSent(why, this.stderr));
       };
       const ending = (code: number | null, signal: NodeJS.Signals | null) =>
         `cockpit serve --stdio ended (exit ${String(code ?? (signal ? `${signal}` : null))})${this.stderr ? `: ${this.stderr.trim().split("\n").pop()}` : ""}`;
@@ -194,13 +247,26 @@ export class StdioConnection {
       // requestTimeoutMs is the client's own timeout, by design: the server's end of a request and the client's
       // $/cancelRequest race, and either outcome is reported correctly (a refusal or a TransportTimeout); for a say both
       // mean "the registry says whether it signed", as on the command line (kton-cockpit #196 review).
-      this.send("initialize", { root: this.opts.cwd, ...(this.opts.timeoutMs ? { requestTimeoutMs: this.opts.timeoutMs } : {}) }).then(
+      const asked = this.eventsParam();
+      this.send("initialize", { root: this.opts.cwd, ...(this.opts.timeoutMs ? { requestTimeoutMs: this.opts.timeoutMs } : {}), ...asked }).then(
         (init) => {
           const m = (init as { methods?: unknown } | null | undefined)?.methods;
           this.served = Array.isArray(m) ? m.filter((x): x is string => typeof x === "string") : [];
+          // asked for and accepted: the events come (an answer that says `events: false` says it does not)
+          this.tell("events" in asked && (init as { events?: unknown } | null | undefined)?.events !== false);
           resolve();
         },
         (e: Error) => {
+          // an older cockpit has no events field: initialize is refused as params with a field it does not take (-32602);
+          // the window asks again without it, and polls
+          if ("events" in asked && e instanceof TransportError && e.exitCode === -32602) {
+            this.noEvents = true;
+            superseded = true;
+            if (this.child === child) this.drop();
+            this.ready = undefined;
+            this.start().then(resolve, reject);
+            return;
+          }
           // initialize failed: the request that started the connection was never sent
           if (this.child === child) this.drop();
           reject(new TransportNotSent(e instanceof Refused ? `cockpit serve --stdio refused initialize: ${e.refusal.reason} (${e.refusal.code})` : e.message, this.stderr));
@@ -311,7 +377,7 @@ export class StdioConnection {
       const rest = buf.subarray(total);
       this.chunks = rest.length ? [rest] : [];
       this.buffered = rest.length;
-      let msg: { id?: unknown; result?: unknown; error?: { code?: number; message?: string; data?: { code?: unknown; clause?: unknown; reason?: unknown } } };
+      let msg: { id?: unknown; method?: unknown; params?: unknown; result?: unknown; error?: { code?: number; message?: string; data?: { code?: unknown; clause?: unknown; reason?: unknown } } };
       try {
         msg = JSON.parse(body) as typeof msg;
       } catch {
@@ -320,7 +386,13 @@ export class StdioConnection {
       }
       // SPEC §12.5: a parsable message with an unknown id is ignored (no failure, nothing logged): a notification
       // (events: part 2), a string id we never sent, an id we cancelled after the timeout (its -32800 is dropped)
-      if (typeof msg.id !== "number") continue;
+      if (typeof msg.id !== "number") {
+        if (msg.id === undefined && msg.method === "events/indexMoved") {
+          const ev = parseIndexMoved(msg.params);
+          if (ev) for (const l of [...this.listeners]) l.moved(ev);
+        }
+        continue;
+      }
       const p = this.pending.get(msg.id);
       if (!p) {
         // W1: the answer to a request this client failed without its own answer came after all: report it (a say
@@ -343,18 +415,25 @@ export class StdioConnection {
 }
 
 /** The Transport over `cockpit serve --stdio`; what the protocol does not serve goes to the command line. */
-export class StdioTransport extends CliTransport {
+export class StdioTransport extends CliTransport implements EventsSource {
   /** One connection per window (kton-cockpit on §12.5): each say names its own `as`. */
   private conn: StdioConnection | undefined;
   /** The answer to a request already failed (another answer not JSON, a timeout) that came after all (W1). */
   onLateAnswer: ((a: LateAnswer) => void) | undefined;
 
-  constructor(opts: CliTransportOptions) {
+  constructor(opts: StdioOptions) {
     super(opts);
+    this.stdioOpts = opts;
   }
+  private readonly stdioOpts: StdioOptions;
 
   private connection(): StdioConnection {
-    return (this.conn ??= new StdioConnection(this.opts, (a) => this.onLateAnswer?.(a)));
+    return (this.conn ??= new StdioConnection(this.stdioOpts, (a) => this.onLateAnswer?.(a)));
+  }
+
+  /** The change events (SPEC §12.5): true when this cockpit delivers them to the listener; false: the window polls. */
+  events(l: EventsListener): Promise<boolean> {
+    return this.connection().subscribe(l);
   }
 
   dispose(): void {
