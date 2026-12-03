@@ -97,6 +97,37 @@ func (h *Host) screen(name string) string {
 	return out
 }
 
+// busy: a turn runs. The screen showing one counts even before its hook marked it (another wake may just
+// have started it). A marker left busy by a turn interrupted with Escape, which runs no Stop hook, does not
+// count once the screen shows the program idle at an empty prompt.
+func (h *Host) busy(name string, m *Marker) bool {
+	scr := h.screen(name)
+	if h.Adapter.Working(scr) {
+		return true
+	}
+	return m != nil && m.Busy && !h.Adapter.Idle(scr)
+}
+
+// lockWake holds state/<name>.typing while a wake types; a lock older than two minutes is left over from a
+// process that died and is taken over.
+func (h *Host) lockWake(name string) (func(), bool) {
+	p := filepath.Join(h.Home, "state", name+".typing")
+	for try := 0; try < 2; try++ {
+		f, err := os.OpenFile(p, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+		if err == nil {
+			fmt.Fprintf(f, "%d %s\n", os.Getpid(), now())
+			f.Close()
+			return func() { os.Remove(p) }, true
+		}
+		st, serr := os.Stat(p)
+		if serr != nil || time.Since(st.ModTime()) < 2*time.Minute {
+			return nil, false
+		}
+		os.Remove(p)
+	}
+	return nil, false
+}
+
 func (h *Host) keys(name string, args ...string) error {
 	_, err := h.tmux(append([]string{"send-keys", "-t", "=" + name + ":"}, args...)...)
 	return err
@@ -286,6 +317,9 @@ func (h *Host) Who(name string) (State, error) {
 	_, _, up := h.pane(name)
 	if m := h.marker(name); m != nil && alive(m.PID) {
 		st.Owner, st.PID, st.Busy, st.Marker = m.Owner, m.PID, m.Busy, m
+		if up {
+			st.Busy = h.busy(name, m)
+		}
 		st.Running = true
 	}
 	if up {
@@ -459,12 +493,19 @@ func (h *Host) wake(name, text string, joins []string) (string, error) {
 	switch {
 	case m.Owner == "panel" || m.Pane == "":
 		return keep(whyHeld + m.Owner)
-	case m.Busy:
+	case h.busy(name, m):
 		return keep(whyBusy)
 	case h.clients(name) > 0:
 		h.tmux("display-message", "-t", "="+name+":", "kton: a wake-up waits for your next turn")
 		return keep(whyAttached)
 	}
+	// one wake types at a time: two typing at once mix their text, and the second would find the turn the
+	// first started and press Escape into it
+	unlock, ok := h.lockWake(name)
+	if !ok {
+		return keep(whyBusy)
+	}
+	defer unlock()
 	path := h.Adapter.Transcript(*s)
 	for try := 0; try < 2; try++ {
 		var size int64
@@ -472,7 +513,12 @@ func (h *Host) wake(name, text string, joins []string) (string, error) {
 			size = st.Size()
 		}
 		if try > 0 {
-			h.keys(name, "Escape") // a dialog that swallowed the first try (P3)
+			// Escape clears a dialog that swallowed the first try (P3), but in a turn it interrupts it: a turn
+			// that started meanwhile (ours or another's) has the text queued or already taken
+			if scr := h.screen(name); h.Adapter.Working(scr) || !h.Adapter.InputEmpty(scr) {
+				return keep(whyBusy)
+			}
+			h.keys(name, "Escape")
 			h.wait(0.5)
 		}
 		h.keys(name, "-l", text)
@@ -517,7 +563,7 @@ func (h *Host) Flush(name string) (string, error) {
 	// only a running session takes them, when idle and unwatched; one a person stopped keeps them for its next
 	// start (stop is a person's word: no wake starts it again)
 	m := h.marker(name)
-	if m == nil || !alive(m.PID) || m.Busy || m.Owner == "panel" || h.clients(name) > 0 {
+	if m == nil || !alive(m.PID) || m.Owner == "panel" || h.busy(name, m) || h.clients(name) > 0 {
 		return fmt.Sprintf("kept: %d pending", len(p)), nil
 	}
 	h.take(name) // a hook that takes them at the same moment may deliver them twice; rare, and harmless
@@ -558,7 +604,7 @@ func (h *Host) Stop(name string) (string, error) {
 	if !up {
 		return "not running", nil
 	}
-	if m := h.marker(name); m != nil && alive(m.PID) && m.Busy {
+	if m := h.marker(name); m != nil && alive(m.PID) && h.busy(name, m) {
 		return "", fmt.Errorf("session.busy: %s is in a turn; left running", name)
 	}
 	if !h.Adapter.InputEmpty(h.screen(name)) {

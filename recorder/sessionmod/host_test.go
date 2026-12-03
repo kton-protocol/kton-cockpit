@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // fake runs a shell loop that appends every line typed into it to its transcript file.
@@ -22,6 +23,7 @@ type fake struct {
 	keeps         bool       // the program asks whether to stop background tasks
 	exit          [][]string // keys that end it; nil = C-d
 	deaf          bool       // the program reads but never writes its transcript
+	shows         *string    // what the screen says: "working", "idle" or "" (can't tell)
 }
 
 func (f fake) Command(s Session, resume bool) []string {
@@ -49,6 +51,8 @@ func (f fake) InputEmpty(screen string) bool {
 	return !strings.Contains(lines[len(lines)-1], "TYPED")
 }
 func (f fake) KeepsTasks(string) bool { return f.keeps }
+func (f fake) Working(string) bool    { return f.shows != nil && *f.shows == "working" }
+func (f fake) Idle(string) bool       { return f.shows != nil && *f.shows == "idle" }
 
 func host(t *testing.T, f fake) *Host {
 	t.Helper()
@@ -571,5 +575,91 @@ func TestWakesKeepIDWhenNotArrived(t *testing.T) {
 	h.Flush("a")
 	if w, err := h.Wakes(id); err != nil || len(w) != 1 || w[0].State != "kept" || w[0].Why != "typed but did not arrive" {
 		t.Fatalf("kept again: %+v %v", w, err)
+	}
+}
+
+// E1 stall (03.12.): a turn interrupted with Escape runs no Stop hook, so its marker stays busy for good. An
+// idle, empty prompt on screen overrides it: the kept wake goes out.
+func TestStaleBusyIsNotBusy(t *testing.T) {
+	shows := "idle"
+	h := host(t, fake{shows: &shows})
+	pane, pid := started(t, h)
+	hook(t, h, pid, pane, "UserPromptSubmit") // the turn that was interrupted: no Stop follows
+	if st, _ := h.Who("a"); st.Busy {
+		t.Fatal("an idle screen with a busy marker is listed busy")
+	}
+	if r, _ := h.Wake("a", "after the interrupt"); r != "arrived" {
+		t.Fatalf("wake = %q", r)
+	}
+	shows = "" // the screen can't tell: the marker stands
+	hook(t, h, pid, pane, "UserPromptSubmit")
+	if r, _ := h.Wake("a", "x"); r != "queued: "+whyBusy {
+		t.Fatalf("busy marker, unknown screen: %q", r)
+	}
+}
+
+// A turn showing on screen counts as busy before its hook marked it (another wake just started it).
+func TestWorkingScreenIsBusy(t *testing.T) {
+	shows := "working"
+	h := host(t, fake{shows: &shows})
+	started(t, h)
+	if r, _ := h.Wake("a", "x"); r != "queued: "+whyBusy {
+		t.Fatalf("wake into a working screen = %q", r)
+	}
+	if st, _ := h.Who("a"); !st.Busy {
+		t.Fatal("a working screen is not listed busy")
+	}
+}
+
+// E1 stall: the retry pressed Escape into the turn that had started meanwhile and interrupted it. Now a
+// working screen at the retry keeps the wake and presses nothing.
+func TestRetryNeverInterruptsATurn(t *testing.T) {
+	shows := ""
+	h := host(t, fake{deaf: true, shows: &shows})
+	started(t, h)
+	h.sleep = func(float64) { shows = "working" } // the first try's text started a turn
+	if r, _ := h.Wake("a", "look"); r != "queued: "+whyBusy {
+		t.Fatalf("wake = %q", r)
+	}
+	if strings.Contains(h.screen("a"), "^[") {
+		t.Fatalf("Escape was pressed into the turn:\n%s", h.screen("a"))
+	}
+	if p := h.pending("a"); len(p) != 1 || p[0].Why != whyBusy || !retypable(p[0]) {
+		t.Fatalf("pending: %+v", p)
+	}
+}
+
+// Two wakes never type at once; a lock left by a dead process is taken over after two minutes.
+func TestOneWakeTypesAtATime(t *testing.T) {
+	h := host(t, fake{})
+	started(t, h)
+	lock := filepath.Join(h.Home, "state", "a.typing")
+	os.WriteFile(lock, []byte("1 then\n"), 0o600)
+	if r, _ := h.Wake("a", "x"); r != "queued: "+whyBusy {
+		t.Fatalf("wake while another types = %q", r)
+	}
+	old := time.Now().Add(-3 * time.Minute)
+	os.Chtimes(lock, old, old)
+	if r, _ := h.Wake("a", "y"); r != "arrived" {
+		t.Fatalf("wake after a stale lock = %q", r)
+	}
+	if _, err := os.Stat(lock); !os.IsNotExist(err) {
+		t.Fatal("lock left behind")
+	}
+}
+
+func TestClaudeWorkingIdle(t *testing.T) {
+	var a ClaudeAdapter
+	turn := "● Reading\n───\n❯ \n───\n  ⏵⏵ auto mode on · esc to interrupt\n"
+	idle := "done\n───\n❯ \n───\n  ⏵⏵ auto mode on (shift+tab to cycle)\n"
+	dialog := "Is this a directory you trust?\n ❯ No, exit\n   Yes, add it\n Enter to confirm · Esc to cancel\n"
+	if !a.Working(turn) || a.Idle(turn) {
+		t.Fatal("turn")
+	}
+	if a.Working(idle) || !a.Idle(idle) {
+		t.Fatal("idle")
+	}
+	if a.Working(dialog) || a.Idle(dialog) {
+		t.Fatal("a dialog is neither working nor idle")
 	}
 }
