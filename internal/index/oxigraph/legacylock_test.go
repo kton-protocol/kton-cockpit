@@ -2,20 +2,22 @@ package oxigraph
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"strconv"
 	"sync/atomic"
 	"testing"
 
 	"github.com/kton-protocol/kton-cockpit/internal/config"
 )
 
-// A daemon v0.5.17 started (its daemon.json has "token" and "guarded", its directory a token file) is used
-// as it is: the lock parses, the daemon is found, and no request carries an Authorization header.
-func TestOxigraph_ADaemonFromV0517WithATokenIsUsedAsItIs(t *testing.T) {
+// A daemon v0.5.17 started (its daemon.json has "token", "guarded" and store schema 2, its directory a token
+// file) is found but not used: the lock parses, Up does not take it, Ensure refuses it with ErrMismatch
+// (cockpit index stop, then the next query starts the right one), and no request carries an Authorization
+// header (kton-review N2 on #345).
+func TestOxigraph_ADaemonFromV0517IsRefusedForItsSchema(t *testing.T) {
 	var withHeader atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "" {
@@ -28,29 +30,26 @@ func TestOxigraph_ADaemonFromV0517WithATokenIsUsedAsItIs(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("COCKPIT_INDEX_DIR", dir)
 	const img = "ghcr.io/oxigraph/oxigraph@sha256:0"
-	old := `{"container":"kton-cockpit-index-0","url":"` + srv.URL + `","image":"` + img + `","schema":` + strconv.Itoa(Schema) +
+	old := `{"container":"kton-cockpit-index-0","url":"` + srv.URL + `","image":"` + img + `","schema":2` +
 		`,"memory":"4g","token":true,"guarded":false}`
 	os.WriteFile(filepath.Join(dir, "daemon.json"), []byte(old), 0o644)
 	os.WriteFile(filepath.Join(dir, "token"), []byte("0123\n"), 0o600)
 
 	ctx := context.Background()
 	d, l, err := Running(ctx)
-	if err != nil || d == nil || l == nil || d.URL != srv.URL || l.Image != img {
-		t.Fatalf("the v0.5.17 daemon is not found: %+v %+v %v", d, l, err)
+	if err != nil || d == nil || l == nil || d.URL != srv.URL || l.Image != img || l.Schema != 2 {
+		t.Fatalf("the v0.5.17 lock does not parse: %+v %+v %v", d, l, err)
 	}
 	cfg := &config.Config{}
 	cfg.Raw.Query.Image = "oci://" + img
-	if Up(ctx, cfg) == nil {
-		t.Fatal("Up does not take the v0.5.17 daemon")
+	if Up(ctx, cfg) != nil {
+		t.Fatal("Up takes a daemon of store schema 2")
 	}
-	if _, err := d.request(ctx, "/query", "text/csv", "query", "SELECT * WHERE {?s ?p ?o}"); err != nil {
-		t.Fatal(err)
+	if _, err := Ensure(ctx, cfg); !errors.Is(err, ErrMismatch) {
+		t.Fatalf("Ensure on a daemon of store schema 2: %v, want ErrMismatch", err)
 	}
 	if n := withHeader.Load(); n != 0 {
 		t.Fatalf("%d requests carried an Authorization header", n)
-	}
-	if _, err := os.Stat(filepath.Join(dir, "token")); err != nil {
-		t.Fatalf("the token file is mounted into the adopted daemon and stays until the next start: %v", err)
 	}
 }
 

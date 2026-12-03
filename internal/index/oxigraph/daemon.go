@@ -56,8 +56,8 @@ type lock struct {
 	// MemoryFrom says where that limit came from: the index directory's memory file, the starting
 	// repository's index.memory, or the default.
 	MemoryFrom string `json:"memoryFrom,omitempty"`
-	// A lock written by v0.5.17 also has "token" and "guarded"; they are ignored, and its daemon is used
-	// as it is.
+	// A lock written by v0.5.17 also has "token" and "guarded"; they are ignored. Its daemon runs store
+	// schema 2 and is refused like any other of another schema (ErrMismatch).
 }
 
 // startWait is how long a started daemon has to answer.
