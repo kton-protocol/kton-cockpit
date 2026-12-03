@@ -34,6 +34,8 @@ type fixture struct {
 	fail  error // what the fake workflow run answers, when set
 	// failAfterStep makes the failed run record its step in the journal first, as WorkflowRun does.
 	failAfterStep bool
+	// changeResult makes resultFixture's run leave other bytes than it recorded for result.json.
+	changeResult *bool
 }
 
 func newFixture(t *testing.T, ran ...string) *fixture {
