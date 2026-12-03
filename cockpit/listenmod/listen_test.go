@@ -766,3 +766,31 @@ func TestListen_ACatchUpRunsOnlyTheNewRule(t *testing.T) {
 		t.Errorf("a rule said during the scan: want it run on the claim before it as well: ran %+v skipped %+v before %d late %s", res.Ran, res.Skipped, res.RanBefore, late)
 	}
 }
+
+// A claim said while a catch-up for a new rule reads the feed still reaches the older rules: only a scan with
+// every rule moves the cursor (kton-review F2 on #352).
+func TestListen_AClaimDuringACatchUpReachesTheOldRules(t *testing.T) {
+	f := newFixture(t)
+	greet := f.rule(t, map[string]string{"on": "describes", "workflow": "greet", "hole": "name", "value": "id"})
+	f.describe(t, "a")
+	l := New(f.c, "")
+	cur := l.mustPass(t, "").Cursor
+	f.rule(t, map[string]string{"on": "describes", "workflow": "other", "hole": "name", "value": "id"})
+	feedLimit = 1
+	t.Cleanup(func() { feedLimit = 0; beforeQueue = func(json.RawMessage) {} })
+	var late string
+	beforeQueue = func(json.RawMessage) {
+		if late == "" {
+			late = f.describe(t, "said during the catch-up")
+		}
+	}
+	res := l.mustPass(t, cur)
+	beforeQueue = func(json.RawMessage) {}
+	next := l.mustPass(t, res.Cursor)
+	for _, r := range append(res.Ran, next.Ran...) {
+		if r.Rule == greet && r.Claim == late {
+			return
+		}
+	}
+	t.Errorf("the claim said during the catch-up never reached the old rule: %+v then %+v", res.Ran, next.Ran)
+}

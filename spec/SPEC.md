@@ -2338,7 +2338,8 @@ templates, fields, workflows and holes, and no consumer's vocabulary.
   03.12.), and print one JSON line per pass with the cursor to resume from; the cockpit MUST NOT keep the
   cursor. A rule MUST apply to every matching claim after where the listener started, also a rule that
   appears while it listens: a pass that finds a rule no earlier scan read from the start with MUST read from
-  the start again, with only the rules it has not read with. A match whose run the jobs journal already holds
+  the start again, with only the rules it has not read with; only a scan with every rule MUST move the
+  cursor, so a claim that arrives during such a catch-up still reaches the older rules. A match whose run the jobs journal already holds
   MUST run nothing and MUST be counted (`ranBefore`), not listed, so a listener started again from the
   beginning runs nothing twice. A replacement is a new rule, so replacing a rule runs its workflow again on
   every matching claim since the listener's start. A claim matches a rule when
@@ -2366,6 +2367,7 @@ templates, fields, workflows and holes, and no consumer's vocabulary.
 > `TestListen_ASourceThatJoinedRunsNothingOfItsPast`, `TestListen_TheRuleTemplateComesFromAPackage`,
 > `TestListen_StartsAtTheBeginning`, `TestListen_FromTheBeginningAJoinedSourcesPastRunsOnce`,
 > `TestListen_ARuleTemplateWithoutTheFieldsGivesNoRules`, `TestListen_ACatchUpRunsOnlyTheNewRule`,
+> `TestListen_AClaimDuringACatchUpReachesTheOldRules`,
 > `TestListen_AClaimRunsARealWorkflow` (`-tags docker`).
 
 ## 13 What a cockpit does not do

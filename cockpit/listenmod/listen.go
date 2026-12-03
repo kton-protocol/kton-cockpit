@@ -335,7 +335,12 @@ func (l *Listener) Pass(ctx context.Context, cursor string) (*PassResult, error)
 		if err != nil {
 			return nil, err
 		}
-		out.Cursor = end
+		// Only a scan with every rule moves the cursor: a catch-up with the new rules alone reads on to the
+		// feed's end, and a claim that arrived meanwhile must still reach the older rules next pass (kton-review
+		// F2 on #352; the journal makes the new rules' runs on it count as ran before).
+		if only == nil {
+			out.Cursor = end
+		}
 		if from == l.from {
 			for id := range before {
 				l.known[id] = true
