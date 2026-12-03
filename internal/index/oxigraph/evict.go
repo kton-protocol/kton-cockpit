@@ -86,6 +86,9 @@ type SweepReport struct {
 	ViewsNoted int           `json:"viewsNoted"`
 	// Noted counts the registries without a read note that were marked unreadSince and kept.
 	Noted int `json:"noted"`
+	// Shared counts the shared scope graphs and reader graph generations no view lists any more that were emptied
+	// (ADR-025 D2.6).
+	Shared int `json:"shared"`
 	// Skipped says why nothing was swept: another build was running.
 	Skipped string `json:"skipped,omitempty"`
 }
@@ -98,7 +101,7 @@ func (r *SweepReport) String() string {
 	for _, e := range r.Evicted {
 		rec += e.Records
 	}
-	return fmt.Sprintf("index sweep: %d registries evicted (%d records), %d views dropped, %d marked unread", len(r.Evicted), rec, len(r.Views), r.Noted+r.ViewsNoted)
+	return fmt.Sprintf("index sweep: %d registries evicted (%d records), %d views dropped, %d shared graphs emptied, %d marked unread", len(r.Evicted), rec, len(r.Views), r.Shared, r.Noted+r.ViewsNoted)
 }
 
 func sweepMarker(dir string) string { return filepath.Join(dir, "sweep") }
@@ -135,8 +138,8 @@ func (d *Daemon) sweepAfterBuild(ctx context.Context, slot string, protect []str
 	if err != nil || rep == nil || rep.Skipped != "" {
 		return nil
 	}
-	if len(rep.Evicted)+len(rep.Views) > 0 {
-		fmt.Fprintf(os.Stderr, "index: swept %d registries, %d views in %.1f s\n", len(rep.Evicted), len(rep.Views), time.Since(began).Seconds())
+	if len(rep.Evicted)+len(rep.Views)+rep.Shared > 0 {
+		fmt.Fprintf(os.Stderr, "index: swept %d registries, %d views, %d shared graphs in %.1f s\n", len(rep.Evicted), len(rep.Views), rep.Shared, time.Since(began).Seconds())
 	}
 	_ = os.WriteFile(sweepMarker(d.Dir), []byte(now.UTC().Format(time.RFC3339Nano)), 0o644)
 	return rep
@@ -270,6 +273,14 @@ func (d *Daemon) sweep(ctx context.Context, slots, protect []string, older time.
 	if err := d.sweepViews(ctx, rep, slots, now, older); err != nil {
 		return rep, err
 	}
+	// What no view lists any more and nothing else empties (ADR-025 D2.6, shared.go), after the views that went
+	// let theirs go.
+	n, err := d.sweepShared(ctx, slots)
+	rep.Shared += n
+	if err != nil {
+		return rep, err
+	}
+	d.sweepReadersLocks(ctx, slots)
 	for _, r := range todo {
 		ev, ok, err := d.evict(ctx, r)
 		if err != nil {
@@ -439,7 +450,7 @@ DELETE WHERE { GRAPH <%[1]s> { <%[2]s> ?p ?o } }`, indexGraph, reg, kNS, regID, 
 // note is marked unreadSince and kept.
 func (d *Daemon) sweepViews(ctx context.Context, rep *SweepReport, protect []string, now time.Time, older time.Duration) error {
 	// Shared graphs their last reader let go while a query still read them (shared.go).
-	d.dropPending(ctx, "")
+	rep.Shared += d.dropPending(ctx, "")
 	rows, err := d.selectCSV(ctx, mapForm(fmt.Sprintf(`SELECT DISTINCT ?m WHERE { GRAPH ?m { { ?v <%[1]skey> ?x } UNION { ?v <%[1]sdefHash> ?x } UNION { ?v <%[1]sfingerprint> ?x } } }`, kNS)))
 	if err != nil {
 		return err
@@ -601,5 +612,44 @@ func (d *Daemon) dropView(ctx context.Context, slot string, still func(context.C
 	err = d.updateSweep(ctx, fmt.Sprintf(`DELETE { GRAPH <%[1]s> { ?n ?p ?o } } WHERE { GRAPH <%[1]s> { <%[2]s> <%[3]sreadFor> ?n . ?n ?p ?o } } ;
 DELETE WHERE { GRAPH <%[1]s> { <%[2]s> ?p ?o } } ;
 DELETE { GRAPH <%[1]s> { ?r ?p ?o } } WHERE { GRAPH <%[1]s> { ?r <%[3]scurrent> <%[2]s> . ?r ?p ?o } }`, indexGraph, v, kNS))
+	if err == nil {
+		// Its readers' lock goes with it, removed while held exclusively: a query that waited on it holds it only
+		// while it is the file at its path (flock), so it takes the one made there next, which a later drop sees.
+		_ = os.Remove(d.readersLock(slot))
+	}
 	return n, true, err
 }
+
+// sweepReadersLocks removes the readers' locks of views that are gone (one per view ever built, kept before a drop
+// removed its own), each while holding it exclusively, as dropView does; one a query holds stays. protect are the
+// views of the build that sweeps.
+func (d *Daemon) sweepReadersLocks(ctx context.Context, protect []string) {
+	entries, err := os.ReadDir(filepath.Join(d.Dir, "readers"))
+	if err != nil {
+		return
+	}
+	rows, err := d.selectCSV(ctx, mapForm(fmt.Sprintf(`SELECT DISTINCT ?m WHERE { GRAPH ?m { } FILTER(STRSTARTS(STR(?m), "%sview-of:")) }`, kNS)))
+	if err != nil {
+		return
+	}
+	marked := map[string]bool{}
+	for _, r := range rows {
+		marked[strings.TrimPrefix(r["m"], kNS+"view-of:")] = true
+	}
+	for _, e := range entries {
+		slot, ok := strings.CutSuffix(e.Name(), ".lock")
+		if !ok || marked[slot] || slices.Contains(protect, slot) {
+			continue
+		}
+		unlock, held, err := flock.TryLock(d.readersLock(slot))
+		if err != nil || held {
+			continue
+		}
+		_ = os.Remove(d.readersLock(slot))
+		unlock()
+		readersLocksRemoved.Add(1)
+	}
+}
+
+// readersLocksRemoved counts the readers' locks of gone views the sweep removed, for a test.
+var readersLocksRemoved atomic.Int64

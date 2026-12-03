@@ -446,3 +446,29 @@ func (h *HeldView) Ask(ctx context.Context, q string) (*Results, error) {
 }
 
 func (h *HeldView) Done(ctx context.Context) { h.d.done(ctx, h.ds) }
+
+// SweepShared runs the sweep's collection of shared graphs and reader graph generations no view lists (ADR-025 D2.6)
+// alone, for a test; n is how many graphs were emptied.
+func (d *Daemon) SweepShared(ctx context.Context, protect []string) (int, error) {
+	return d.sweepShared(ctx, protect)
+}
+
+// SetSweepHook runs f when the sweep holds a registered graph's identity lock, before it looks again; it returns the
+// undo.
+func SetSweepHook(f func(g string)) func() {
+	was := sweepHook
+	sweepHook = f
+	return func() { sweepHook = was }
+}
+
+// ReadersLock is the path of slot's readers' lock, for a test.
+func (d *Daemon) ReadersLock(slot string) string { return d.readersLock(slot) }
+
+// ReadersLocksRemoved counts the readers' locks of gone views the sweep removed, for a test.
+func ReadersLocksRemoved() int64 { return readersLocksRemoved.Load() }
+
+// DropView drops slot's view as a sweep does, for a test.
+func (d *Daemon) DropView(ctx context.Context, slot string) (bool, error) {
+	_, ok, err := d.dropView(ctx, slot, nil)
+	return ok, err
+}
