@@ -2396,6 +2396,11 @@ templates, fields, workflows and holes, and no consumer's vocabulary.
   claim}`, and a run of that origin already in the jobs journal MUST be skipped; of two listeners that queued
   it, only the oldest run (by the time of its first line, then its id) MUST go on. A failed run MUST end failed
   in the journal and MUST NOT be retried.
+- `listen run --as NAME` MUST sign the listener's own claims (`listen-ran`, a workflow's declared result) with
+  that key of `identity.keyring`, under the rules of `say --as` (§8.7), and MUST refuse a name it cannot sign as
+  (`identity.as`) before the first pass; without `--as` they are signed with the checkout's nekton key. A checkout
+  whose identity is a person runs its listener under an agent's key, so a run record never says the person acted
+  (cockpit-runtime e5cf1f64). Checked by `TestListen_AsSignsTheListenersClaimsWithThatKey`.
 - A listener that started at a cursor (`--since`) MUST NOT run a match from a registry the feed names
   `reread` (renumbered, or a source that joined after the cursor) in that pass; it MUST be reported skipped.
   A source's claims that arrive after it was read to its end run as any other. A listener that started at the

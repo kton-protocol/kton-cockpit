@@ -370,6 +370,10 @@ type Listener struct {
 	from  string          // where the listener started: "" is the feed's beginning
 	rules *RulesResult    // nil until read
 	known map[string]bool // the rules a pass has read from the listener's start with
+	// As is the keyring key the listener signs its listen-ran and result claims with (say --as, SPEC §8.7);
+	// "" signs with the checkout's nekton key. A checkout whose identity is a person must not have the
+	// listener's records say the person acted (cockpit-runtime e5cf1f64).
+	As string
 }
 
 // New is a listener over the repository c works in that starts at from: a cursor an earlier pass printed,
@@ -661,7 +665,7 @@ func (l *Listener) fire(ctx context.Context, cfg *config.Config, w words, r Rule
 		if ran.ResultError != "" && w.ranResultNote {
 			fields["result-note"] = ran.ResultError
 		}
-		said, serr := l.c.Say(ctx, cockpit.SayRequest{Subject: last, Template: RanTemplate, Fields: fields})
+		said, serr := l.c.Say(ctx, cockpit.SayRequest{Subject: last, Template: RanTemplate, Fields: fields, As: l.As})
 		if serr != nil {
 			ran.LinkError = serr.Error()
 		} else {
@@ -707,7 +711,7 @@ func (l *Listener) sayResult(ctx context.Context, cfg *config.Config, workflow, 
 			fields[k] = v
 		}
 	}
-	said, err := l.c.Say(ctx, cockpit.SayRequest{Subject: claim, Template: decl.Template, Fields: fields})
+	said, err := l.c.Say(ctx, cockpit.SayRequest{Subject: claim, Template: decl.Template, Fields: fields, As: l.As})
 	if err != nil {
 		return "", "no result: say " + decl.Template + ": " + err.Error()
 	}
@@ -756,7 +760,7 @@ func (l *Listener) call(ctx context.Context, cfg *config.Config, r Rule, s said,
 	if res.Joined != "" {
 		fields["joined"] = res.Joined
 	}
-	said, serr := l.c.Say(ctx, cockpit.SayRequest{Subject: s.id, Template: RanTemplate, Fields: fields})
+	said, serr := l.c.Say(ctx, cockpit.SayRequest{Subject: s.id, Template: RanTemplate, Fields: fields, As: l.As})
 	if serr != nil {
 		ran.LinkError = serr.Error()
 	} else {
@@ -822,6 +826,9 @@ type ListenRequest struct {
 	Since    string
 	Interval time.Duration // 0: 2 s
 	Once     bool          // one pass, then return
+	// As signs the listener's own claims (listen-ran, a workflow's result) with this key of
+	// identity.keyring, as say --as does; refused before the first pass when it cannot sign as it.
+	As string
 }
 
 // Listen makes passes until ctx ends (or one, with Once), handing each to report: its result, or the error
@@ -834,6 +841,11 @@ func Listen(ctx context.Context, c *cockpit.Cockpit, in ListenRequest, report fu
 	if _, err := ruleScopes(cfg); err != nil {
 		return err
 	}
+	if in.As != "" {
+		if err := cockpit.CheckIdentity(cfg, in.As); err != nil {
+			return err
+		}
+	}
 	cursor := in.Since
 	if cursor != "" {
 		if err := c.CheckEventsCursor(ctx, cursor); err != nil {
@@ -845,6 +857,7 @@ func Listen(ctx context.Context, c *cockpit.Cockpit, in ListenRequest, report fu
 		interval = 2 * time.Second
 	}
 	l := New(c, in.Since)
+	l.As = in.As
 	for {
 		res, err := l.Pass(ctx, cursor)
 		if err == nil {

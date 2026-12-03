@@ -13,13 +13,13 @@ import (
 	"github.com/kton-protocol/kton-cockpit/internal/termsafe"
 )
 
-// cockpit listen run [--since CURSOR] [--interval DURATION] [--once]
+// cockpit listen run [--since CURSOR] [--interval DURATION] [--once] [--as NAME]
 func runListen(ctx context.Context, args []string) error {
 	a, err := cliargs.Parse(args, "--once")
 	if err != nil || len(a.Pos) != 0 {
-		return fmt.Errorf("usage: cockpit listen run [--since CURSOR] [--interval DURATION] [--once]")
+		return fmt.Errorf("usage: cockpit listen run [--since CURSOR] [--interval DURATION] [--once] [--as NAME]")
 	}
-	in := ListenRequest{Since: a.One("--since"), Once: a.Flags["--once"]}
+	in := ListenRequest{Since: a.One("--since"), Once: a.Flags["--once"], As: a.One("--as")}
 	if s := a.One("--interval"); s != "" {
 		if in.Interval, err = time.ParseDuration(s); err != nil || in.Interval <= 0 {
 			return fmt.Errorf("--interval %q is not a positive duration (2s, 500ms)", s)
