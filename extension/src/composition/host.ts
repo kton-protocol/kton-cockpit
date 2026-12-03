@@ -17,6 +17,7 @@ import { bindVars, typedTerm, varValuesOf } from "../../media/kton-web/core/kton
 import type { Control, Loaded } from "../packages/model.js";
 import type { BoundTerm } from "../transport/port.js";
 import { requireReviewedOf } from "../ui/annotate.js";
+import { commandFor, displayLine, HOST_CAPABILITY, terminalName, whenAllows, type HostActDecl, type HostBackend } from "../host-actions.js";
 
 export interface Term {
   readonly type: string;
@@ -30,6 +31,13 @@ export interface PlanAct {
   readonly fields: Readonly<Record<string, string>>;
   readonly control?: { readonly package: string; readonly name: string };
   readonly ray?: string;
+  /** a host act (intent "host"): its declaration (host-actions.ts) and the package that declared it */
+  readonly id?: string;
+  readonly package?: string;
+  readonly kind?: "plain" | "terminal";
+  readonly holes?: Readonly<Record<string, string>>;
+  readonly confirm?: boolean;
+  readonly when?: { readonly column: string; readonly in: readonly string[] };
 }
 export interface PlanUse {
   readonly key: string;
@@ -77,6 +85,8 @@ export interface Backend {
   actBatch?(control: Control, items: readonly BatchItem[], title: string, signedEach?: (index: number, s: Signed) => void): Promise<BatchOutcome>;
   /** run@1: a ray (workflow run) with its holes. */
   run(ray: string, holes: Readonly<Record<string, string>>): Promise<string>;
+  /** host@1: the window's own config and what runs a mapped line (absent: no host actions on this host) */
+  host?: HostBackend;
   /** graph@1 (e): the registry's records with the ring to verify them: {records, keys, names}. */
   graph?(): Promise<{ readonly records: readonly unknown[]; readonly keys: unknown; readonly names: unknown; readonly packages: unknown }>;
   /** a URL the frame may fetch for bytes above the content cap (or undefined: then above the cap is refused). */
@@ -112,7 +122,7 @@ export interface HostUi {
 export const CONTENT_CAP = 1024 * 1024;
 export const DATA_CAPS = ["query@1", "product@1", "graph@1", "content@1"] as const;
 /** What this host provides; graph@1 is not yet (kton-web's graph asks it as {records, keys, names}). */
-export const VSCODE_PROVIDES = ["query@1", "content@1", "product@1", "open@1", "sign@1", "record@1", "run@1"] as const;
+export const VSCODE_PROVIDES = ["query@1", "content@1", "product@1", "open@1", "sign@1", "record@1", "run@1", HOST_CAPABILITY] as const;
 /**
  * The width (CSS px of the composition frame's holder) below which a layout that declares `narrow` switches to
  * it (ktonpkg v0.9.5 layout; kton-web reads host.narrow). 640 suits a VS Code editor column: a full editor at
@@ -743,14 +753,75 @@ export class CompositionHost {
   framePlan(): Plan {
     const g = this.guarded();
     this.sentGuard = JSON.stringify([...g]);
-    if (!g.size && !this.rendersActs.size) return this.plan;
+    const plan = this.hostPlan();
+    if (!g.size && !this.rendersActs.size) return plan;
     return {
-      ...this.plan,
-      uses: this.plan.uses.map((u0) => {
+      ...plan,
+      uses: plan.uses.map((u0) => {
         const u = g.has(u0.key) ? ({ ...u0, acts: [], options: { ...((u0 as { options?: object }).options ?? {}), unset: g.get(u0.key) } } as PlanUse) : u0;
         return this.rendersActs.has(u.key) ? ({ ...u, acts: [], blockActs: u.acts ?? [] } as PlanUse) : u;
       }),
     } as Plan;
+  }
+
+  /**
+   * The plan with its host acts as this window maps them: an act the window config does not map is not there, and a
+   * mapped one carries its line as the config has it (`argv`, with the ${holes} still in, for the act's tooltip).
+   * The config, not the package, decides what runs; the frame is only told what to show.
+   */
+  private hostPlan(): Plan {
+    if (!this.plan.uses.some((u) => (u.acts ?? []).some((a) => a.intent === "host"))) return this.plan;
+    const cfg = this.backend.host?.config();
+    return {
+      ...this.plan,
+      uses: this.plan.uses.map((u) =>
+        (u.acts ?? []).some((a) => a.intent === "host")
+          ? { ...u, acts: (u.acts ?? []).flatMap((a): PlanAct[] => (a.intent !== "host" ? [a] : cfg?.actions.has(`${a.package}/${a.id}`) ? [{ ...a, argv: cfg.actions.get(`${a.package}/${a.id}`)?.argv } as PlanAct] : [])) }
+          : u,
+      ),
+    };
+  }
+
+  /** The window config changed (or was read again): the frame is sent its set again, with the acts as mapped now. */
+  hostConfigChanged(): boolean {
+    if (this.loads === 0 || !this.plan.uses.some((u) => (u.acts ?? []).some((a) => a.intent === "host"))) return false;
+    this.sendSet();
+    return true;
+  }
+
+  /** Host acts running now, by use, act and row: one run per act and row at a time. */
+  private readonly hostRunning = new Set<string>();
+
+  /**
+   * A host act on a row this block was shown: the row's values (as served, never as the frame says) fill the holes of the
+   * line the window maps for it. A plain act runs and answers its first line; a terminal act opens (or shows) a terminal.
+   * Nothing is signed or recorded.
+   */
+  private async hostIntent(i: Intent, act: PlanAct): Promise<Record<string, unknown>> {
+    const hb = this.backend.host;
+    if (!hb) throw new Refused("this host has no host actions");
+    const t = i["target"];
+    const rows = typeof t === "string" ? this.servedRows.get(i.from ?? "")?.get(t) : undefined;
+    const row = rows?.[0];
+    if (!row || typeof t !== "string") throw new Refused(`${i.from}: a host act is about a row this block was shown`);
+    const decl = act as unknown as HostActDecl & { package: string };
+    if (!whenAllows(decl, row)) throw new Refused(`${decl.id} is not offered on this row`);
+    const c = commandFor(hb.config(), decl.package, decl, row);
+    if ("why" in c) throw new Refused(c.why);
+    if (decl.kind === "terminal") {
+      const shown = hb.terminal(terminalName(decl, row), c.command);
+      return { host: { kind: "terminal", terminal: shown }, message: shown === "opened" ? "Opened a terminal." : "Showed the open terminal." };
+    }
+    const key = `${i.from}|${decl.id}|${t}`;
+    if (this.hostRunning.has(key)) throw new Refused(`${decl.id} is already running on this row`);
+    this.hostRunning.add(key);
+    try {
+      const r = await hb.exec(c.command);
+      this.ui.log(`host act ${decl.package}/${decl.id}: ${r.ok ? "done" : "failed"}: ${r.line} (${displayLine(c.command.argv)})`);
+      return { host: { kind: "plain", ok: r.ok, line: r.line, at: Date.now() }, message: r.ok ? `Done${r.line ? `: ${r.line}` : ""}` : `Failed: ${r.line}` };
+    } finally {
+      this.hostRunning.delete(key);
+    }
   }
 
   /**
@@ -811,6 +882,11 @@ export class CompositionHost {
     const u = this.plan.uses.find((x) => x.key === i.from);
     if (!u) throw new Refused(`no use ${JSON.stringify(i.from)} in this plan`);
     if (i.kind === "open") return { act: { intent: "open", label: "open", fields: {} } };
+    if (i.kind === "host") {
+      const h = (u.acts ?? []).find((a) => a.intent === "host" && a.id === i["act"]);
+      if (!h) throw new Refused(`${u.key} declares no host act ${JSON.stringify(i["act"])}: the intent cannot change the kind`);
+      return { act: h };
+    }
     if (!(i.kind in KIND_FOR) && i.kind !== "run") throw new Refused(`${i.kind} is not an act this shell performs`);
     const ctl = i.control;
     const act = (u.acts ?? []).find((a) => a.intent === i.kind && (i.kind === "run" ? a.ray === i.ray : a.control?.package === ctl?.package && a.control?.name === ctl?.name));
@@ -883,7 +959,7 @@ export class CompositionHost {
   }
 
   private async intent(i: Intent): Promise<void> {
-    const held = i.kind === "sign" || i.kind === "record" || i.kind === "run";
+    const held = i.kind === "sign" || i.kind === "record" || i.kind === "run" || i.kind === "host";
     const loadsAtStart = this.loads;
     const refuse = (why: string) => {
       this.ui.log(`composition: ${i.kind} refused: ${why}`);
@@ -899,6 +975,7 @@ export class CompositionHost {
     try {
       let result: Record<string, unknown>;
       if (i.kind === "open") result = { message: await this.backend.open(i) };
+      else if (i.kind === "host") result = await this.hostIntent(i, checked.act);
       else if (i.kind === "run") result = { message: await this.backend.run(checked.act.ray as string, checked.act.fields) };
       else if (Array.isArray(i["targets"])) result = await this.batchIntent(i, checked);
       else {

@@ -8,6 +8,7 @@ import { AskGate, gated, gatedBackground } from "./transport/gate.js";
 import { CachedRead, readStartupKey } from "./startup-cache.js";
 import { indexStatusText } from "./ui/index-status.js";
 import * as vscode from "vscode";
+import { VsHostActions } from "./host-actions-vscode.js";
 import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -184,6 +185,8 @@ class VsHost implements UiHost {
   private readonly handlers = new Map<string, (msg: unknown) => void>();
   readonly trees: Record<ViewId, Tree> = { home: new Tree(), inbox: new Tree(), lanes: new Tree() };
   readonly out = vscode.window.createOutputChannel("kton cockpit workbench");
+  /** host@1: the window's host-action config and what runs a line it maps */
+  readonly hostActions = new VsHostActions((l) => this.out.appendLine(`${new Date().toISOString()} ${l}`));
 
   /** The window's ask queue on screen: a status bar item and the views' banner, refreshed each second while it builds. */
   private indexTimer: ReturnType<typeof setInterval> | undefined;
@@ -245,7 +248,7 @@ class VsHost implements UiHost {
       ctx.subscriptions.push(s);
       this.status.set(id, s);
     });
-    ctx.subscriptions.push(this.out);
+    ctx.subscriptions.push(this.out, this.hostActions);
   }
   setStatus(id: StatusId, text: string, tooltip?: string, command?: string): void {
     const s = this.status.get(id);
@@ -456,6 +459,7 @@ async function build(host: VsHost): Promise<void> {
     host.setStatus("identity", "kton: open a folder");
     return;
   }
+  await host.hostActions.setFolder(folder);
   const hint = await readIdentityHint(folder);
   // Keys come only from the settings: a missing one stays missing (no fallback to the other key or to
   // the identity file's name).

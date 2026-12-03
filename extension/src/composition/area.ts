@@ -67,6 +67,8 @@ export interface ActPath {
   reviewedState?(repo: string, head: string, reviewOf: (sha: string) => string | undefined, base?: string): Promise<import("../ui/sources.js").ReviewedState | { why: string }>;
   /** A run artifact's thumbnail as a data URL, after its sha256 is checked (or undefined: shown as a link only). */
   thumb?(t: import("../ui/artifacts.js").ArtifactTarget): Promise<string | undefined>;
+  /** host@1: this window's config and what runs a line it maps (host-actions.ts); absent: no host actions on this host */
+  host?: import("../host-actions.js").HostBackend;
 }
 
 /** Where an act goes and what goes with it: the records scope, the frame's proposals, the panel's evidence opens. */
@@ -167,7 +169,9 @@ export class PackagesArea {
     private readonly vendored: ReadonlyMap<string, ViewerTree> = new Map(),
     /** the workbench's own blocks (media/workbench): the generic QM area is planned with them (PR 3) */
     private readonly builtin?: MirrorPackage,
-  ) {}
+  ) {
+    path.host?.onChange(() => void this.hostConfigChanged());
+  }
 
   /**
    * Re-read `ui list`; reload the packages only when it changed. A panel whose package left, or changed revision,
@@ -390,6 +394,13 @@ export class PackagesArea {
       if (h.busy > 0 || h.retired) h.refreshAfter = true;
       else if (h.host.externalChange()) n++;
     }
+    return n;
+  }
+
+  /** The window's host-action config changed: every open view with host acts is sent its set again, as mapped now. */
+  hostConfigChanged(): number {
+    let n = 0;
+    for (const h of this.hosts.values()) if (h.host instanceof CompositionHost && h.host.hostConfigChanged()) n++;
     return n;
   }
 
@@ -838,6 +849,7 @@ export class PackagesArea {
       open: opts.open ?? ((target) => this.path.open(target, (ref) => me && noteOpened(me, ref))),
       act: this.actFor(panel, label, () => me, opts.scope),
       actBatch: this.batchFor(panel, label, () => me, opts.scope),
+      ...(this.path.host ? { host: this.path.host } : {}),
       run: async (ray, holes) => {
         const out = await this.t.workflowRun({ workflow: ray, bind: holes });
         if (!out.ok) throw new Error(`the cockpit refused ${ray}: ${out.refusal.reason}`);
@@ -958,6 +970,7 @@ export class PackagesArea {
       open: (target) => this.path.open(target, (ref) => { const m = mine(); if (m) noteOpened(m, ref); }),
       act: this.actFor(key, label, mine),
       actBatch: this.batchFor(key, label, mine),
+      ...(this.path.host ? { host: this.path.host } : {}),
       run: async (ray, holes) => {
         const out = await this.t.workflowRun({ workflow: ray, bind: holes });
         if (!out.ok) throw new Error(`the cockpit refused ${ray}: ${out.refusal.reason}`);

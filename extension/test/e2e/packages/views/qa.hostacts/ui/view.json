@@ -1,0 +1,1 @@
+{"slot": "activity", "label": "Sessions (host acts)", "when": {"kind": "scope"}, "composition": "sessions", "order": 7}

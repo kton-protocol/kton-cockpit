@@ -79,7 +79,10 @@
 export function mount(el, ctx) {
   const esc = ctx.kit.esc;
   const o = ctx.use.options ?? {};
-  const acts = ctx.use.blockActs ?? ctx.use.acts ?? [];
+  const allActs = ctx.use.blockActs ?? ctx.use.acts ?? [];
+  // host acts (the window maps their command lines) are row buttons of their own; the other acts are the block's as before
+  const acts = allActs.filter((a) => a.intent !== "host");
+  const hostActs = allActs.filter((a) => a.intent === "host");
   const subjectClaim = ctx.subject?.claim ? `https://kton.dev/o/${String(ctx.subject.claim).replace(/^sha256:/, "")}` : null;
   const value = (b) => (b && typeof b.value === "string" ? b.value : "");
   const shortly = (v) => (/^https:\/\/kton\.dev\/o\/[0-9a-f]{64}$/.test(v) ? `sha256:${v.slice(19, 27)}…` : v);
@@ -106,7 +109,7 @@ export function mount(el, ctx) {
   });
   const choicesOf = (a) => choices.map((c, ci) => ({ c, ci })).filter(({ c }) => c.control === undefined || c.control === a.control?.name);
   const proposes = (o.propose ?? []).map((p) => [p.slice(0, p.indexOf("=")), p.slice(p.indexOf("=") + 1)]).filter(([f]) => f);
-  const perRow = (!!o.target && acts.length > 0) || !!o.openAct;
+  const perRow = (!!o.target && (acts.length > 0 || hostActs.length > 0)) || !!o.openAct;
   // requireReviewed (the shell's option): an act whose rerun contains a commit without a review is drawn disabled, with why
   const [blockedCtl, blockedWhy] = typeof o.blocked === "string" && o.blocked.includes("|") ? [o.blocked.slice(0, o.blocked.indexOf("|")), o.blocked.slice(o.blocked.indexOf("|") + 1)] : [undefined, undefined];
   // with blockedWhen (the rule's `when` column), only a row with a value there is under the rule
@@ -122,9 +125,16 @@ export function mount(el, ctx) {
   const openButton = (r, i) => (o.openAct && value(r[o.openAct]) ? `<button type="button" class="small ghost" data-row-open="${i}" data-testid="row-${i}-open">${esc(openLabelOf(r))}</button> ` : "");
   const rowButtons = (r, i) =>
     openButton(r, i) + (o.target ? rowActButtons(r, i) : openButton(r, i) ? `<span class="kton-muted" data-row-out="${i}"></span>` : "");
+  // host acts: shown only on a row `when` allows; the tooltip ends with the command line, filled in with the row
+  const hostButtons = (r, i) =>
+    hostActs
+      .map((a, hi) => (hostAllows(a, r, value) ? `<button type="button" class="small" data-row-host="${i}" data-host-i="${hi}" data-testid="row-${i}-host-${esc(a.id)}" data-tip="${esc(hostTip(a, r, value))}">${esc(a.label)}</button>` : ""))
+      .filter(Boolean)
+      .join(" ");
+  const hostLine = (r) => (hostActs.some((a) => hostAllows(a, r, value)) && value(r[o.target]) ? `<span class="l2i host-out" data-host-out data-host-target="${esc(value(r[o.target]))}"></span>` : "");
   const rowActButtons = (r, i) =>
     value(r[o.target])
-      ? acts
+      ? hostButtons(r, i) + (hostButtons(r, i) ? " " : "") + acts
           .flatMap((a, ai) => {
             const own = choicesOf(a);
             return own.length ? own.map(({ c, ci }) => ({ a, ai, c, ci })) : [{ a, ai, c: null, ci: -1 }];
@@ -167,6 +177,75 @@ export function mount(el, ctx) {
         });
       });
     }
+    wireHostActs(rows);
+  };
+  // ---- host acts: the window maps the command line; the block shows a running act, its result and a second click to confirm
+  const hostStatus = new Map(); // row target -> the last state of a host act on it (hostStatusText)
+  const hostRunning = new Set(); // "<act id>|<row target>": one run per act and row at a time
+  const gate = confirmGate();
+  let hostTimer = null;
+  const paintHost = () => {
+    for (const span of el.querySelectorAll("[data-host-out]")) {
+      const st = hostStatus.get(span.dataset.hostTarget);
+      const text = st ? hostStatusText(st, Date.now()) : "";
+      span.textContent = text;
+      span.classList?.toggle("kton-error", !!st && st.phase === "failed");
+      const tr = span.closest?.("tr");
+      // a row with no line 2 of its own shows this one only while it has something to say
+      if (tr && tr.dataset.hostL2 !== undefined) tr.hidden = !text;
+    }
+  };
+  const tickHost = () => {
+    paintHost();
+    if (!hostRunning.size && hostTimer) {
+      clearInterval(hostTimer);
+      hostTimer = null;
+    }
+  };
+  const wireHostActs = (rows) => {
+    for (const b of el.querySelectorAll("button[data-row-host]")) {
+      const row = rows[Number(b.dataset.rowHost)];
+      const a = hostActs[Number(b.dataset.hostI)];
+      const target = value(row[o.target]);
+      const key = `${a.id}|${target}`;
+      if (hostRunning.has(key)) b.disabled = true;
+      b.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        if (hostRunning.has(key)) return;
+        if (a.confirm) {
+          if (gate.click(key) === "arm") {
+            b.textContent = `Click again to ${a.label}`;
+            b.dataset.armed = "";
+            setTimeout(() => {
+              if (b.dataset.armed === undefined) return;
+              delete b.dataset.armed;
+              b.textContent = a.label;
+            }, CONFIRM_MS);
+            return;
+          }
+          delete b.dataset.armed;
+          b.textContent = a.label;
+        }
+        const terminal = a.kind === "terminal";
+        if (!terminal) {
+          hostRunning.add(key);
+          hostStatus.set(target, { phase: "running", since: Date.now() });
+          b.disabled = true;
+          paintHost();
+          if (!hostTimer) hostTimer = setInterval(tickHost, 1000);
+        }
+        ctx.intent({ kind: "host", act: a.id, target }).then((res) => {
+          hostRunning.delete(key);
+          b.disabled = false;
+          const h = res?.result?.host;
+          if (res?.refused) hostStatus.set(target, { phase: "failed", why: String(res.refused.why ?? res.refused) });
+          else if (terminal) hostStatus.delete(target);
+          else hostStatus.set(target, h?.ok ? { phase: "done", out: h.line ?? "", at: h.at ?? Date.now() } : { phase: "failed", why: h?.line ?? "no answer" });
+          tickHost();
+        });
+      });
+    }
+    paintHost();
   };
   const actButtons = () =>
     acts.length && !perRow
@@ -239,7 +318,7 @@ export function mount(el, ctx) {
       // chunk: only the first n rows are drawn; a ghost button names the step ("Show 50 more") and draws the next n
       const all = rows.length;
       if (chunkN && !o.group) rows = rows.slice(0, shownN);
-      const t = table(rows, cols, { o, esc, value, shortly, click, perRow, rowButtons, vars, narrow, open: openRows });
+      const t = table(rows, cols, { o, esc, value, shortly, click, perRow, rowButtons, hostLine, vars, narrow, open: openRows });
       body = t.html;
       rows = t.rows; // grouped: the drawn order, which data-row indexes
       if (chunkN && !o.group && all > rows.length) body += `<div class="kton-pager" data-more-wrap><button type="button" class="ghost small" data-more>Show ${Math.min(chunkN, all - rows.length)} more</button> <span class="kton-muted">${rows.length} of ${all} shown</span></div>`;
@@ -358,6 +437,76 @@ export function mount(el, ctx) {
   const ro = typeof globalThis.ResizeObserver === "function" ? new globalThis.ResizeObserver(() => lastDraw && measure() !== narrow && draw(lastDraw[0], lastDraw[1])) : null;
   if (ro) ro.observe(el);
   return { set() {}, destroy() { ro?.disconnect(); } };
+}
+
+// ---- host acts (the window maps the command line; see src/host-actions.ts, which is the authority on all of this)
+
+/** A confirm act's second click must come within this many ms of the first. */
+export const CONFIRM_MS = 5000;
+
+/**
+ * The two-click gate of a `confirm` act: the first click arms it (the button reads "Click again to <label>"), a second
+ * within CONFIRM_MS runs it, and after that the act is armed again from scratch. `now` is the clock (a fake in tests).
+ */
+export function confirmGate({ now = Date.now, ms = CONFIRM_MS } = {}) {
+  const until = new Map();
+  return {
+    click(key) {
+      const t = now();
+      const u = until.get(key);
+      if (u !== undefined && t <= u) {
+        until.delete(key);
+        return "run";
+      }
+      until.set(key, t + ms);
+      return "arm";
+    },
+    isArmed(key) {
+      const u = until.get(key);
+      return u !== undefined && now() <= u;
+    },
+  };
+}
+
+/** Is the act shown on this row: with `when`, only a row whose column has one of the values (never shown disabled). */
+export function hostAllows(act, row, value = (b) => (b && typeof b.value === "string" ? b.value : "")) {
+  if (!act.when) return true;
+  return act.when.in.includes(value(row[act.when.column]));
+}
+
+/** Shell quoting for display only (the same as host-actions.ts shellQuote). */
+export function shellQuote(s) {
+  if (s !== "" && /^[A-Za-z0-9_@%+=:,./-]+$/.test(s)) return s;
+  return `'${s.replace(/'/g, "'\\''")}'`;
+}
+
+/** The act's line as the window maps it with the row's values in, for display (the host fills the real one). */
+export function hostFilled(act, row, value = (b) => (b && typeof b.value === "string" ? b.value : "")) {
+  if (!Array.isArray(act.argv)) return "";
+  const vals = {};
+  for (const [name, src] of Object.entries(act.holes ?? {})) vals[name] = typeof src === "string" && src.startsWith("row.") ? value(row[src.slice(4)]) : String(src);
+  return act.argv.map((el) => shellQuote(el.replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g, (_m, n) => (Object.prototype.hasOwnProperty.call(vals, n) ? vals[n] : "")))).join(" ");
+}
+
+/** The tooltip of a host act: what it does, and the command line it runs, last. */
+export function hostTip(act, row, value) {
+  const line = hostFilled(act, row, value);
+  return line ? `${act.label}\nRuns: ${line}` : act.label;
+}
+
+const hhmm = (ms) => {
+  const d = new Date(ms);
+  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+};
+
+/**
+ * Line 2 of a row with a host act: "Running · 12 s", then "Done · <first stdout line> · 14:05", or
+ * "Failed · <first stderr line or the exit code>" (the block draws that one in the error colour).
+ */
+export function hostStatusText(st, now) {
+  if (st.phase === "running") return `Running · ${Math.max(0, Math.floor((now - st.since) / 1000))} s`;
+  if (st.phase === "done") return ["Done", st.out, hhmm(st.at)].filter(Boolean).join(" · ");
+  return `Failed · ${st.why}`;
 }
 
 /** One primary per object: the first sign act is primary, every other act secondary (record included). */
@@ -560,7 +709,7 @@ export function actsWidth(row, one, block = 0) {
 }
 
 let tableSeq = 0;
-function table(rows, cols, { o, esc, value, shortly, click, perRow, rowButtons, vars = cols, narrow = false, open = new Set() }) {
+function table(rows, cols, { o, esc, value, shortly, click, perRow, rowButtons, hostLine = () => "", vars = cols, narrow = false, open = new Set() }) {
   const labels = new Map((o.labels ?? []).map((l) => (l.includes("|") ? [l.slice(0, l.indexOf("|")), l.slice(l.indexOf("|") + 1)] : [l, l])));
   const rg = rangeSpec(o.range, o.scale);
   const numeric = new Set(cols.filter((c) => isNumeric(c, rows, o.numeric ?? [])));
@@ -634,7 +783,9 @@ function table(rows, cols, { o, esc, value, shortly, click, perRow, rowButtons, 
   let actMin = 0; // the widest single button, px
   const tr = (r) => {
     const n = i++;
-    const l2 = line2Of(r);
+    const l2own = line2Of(r);
+    const hl = hostLine(r);
+    const l2 = l2own + hl;
     const det = anyDetail(r);
     const btn = det
       ? `<button type="button" class="disc" data-disc="${n}" aria-expanded="${open.has(n) ? "true" : "false"}" aria-controls="det-${tableSeq}-${n}" aria-label="Details"><svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path d="M5.5 3.5 10 8l-4.5 4.5"/></svg></button>`
@@ -654,7 +805,7 @@ function table(rows, cols, { o, esc, value, shortly, click, perRow, rowButtons, 
     const target = click && value(r[click]) ? value(r[click]) : "";
     const rowCls = [l2 ? "has2" : "", target ? "kton-clickable" : ""].filter(Boolean).join(" ");
     const main = `<tr data-row="${n}"${rowCls ? ` class="${rowCls}"` : ""}${target ? ` tabindex="0" data-target="${esc(target)}"` : ""}>${actsFirst ? acts : ""}${cells.join("")}${actsFirst ? "" : acts}</tr>`;
-    return `${main}${l2 ? `<tr class="l2${target ? " kton-clickable" : ""}" data-l2="${n}"${target ? ` data-target="${esc(target)}"` : ""}><td colspan="${line1.length}"><div class="l2g">${l2}</div></td></tr>` : ""}${det ? detailRow(r, n, width) : ""}`;
+    return `${main}${l2 ? `<tr class="l2${target ? " kton-clickable" : ""}" data-l2="${n}"${l2own ? "" : " hidden data-host-l2"}${target ? ` data-target="${esc(target)}"` : ""}><td colspan="${line1.length}"><div class="l2g">${l2}</div></td></tr>` : ""}${det ? detailRow(r, n, width) : ""}`;
   };
   tableSeq++;
   let tbody;
