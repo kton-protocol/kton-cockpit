@@ -1,0 +1,110 @@
+// Package sessionmod is the session module (cockpit-runtime's PLAN-session-module.md, MH 03.12.2026): named
+// sessions, each a program running in a folder in its own tmux session, with one owner at a time and a queue
+// of wakes kept pending while the session is busy, held or watched.
+//
+// The core knows nothing of lanes, Claude, orders or areas. What a program needs (how it starts and resumes,
+// where its transcript is, how it ends, which process is a panel) is an Adapter; Claude Code's is in
+// claude.go. The module is never in cockpit/defaults: a binary links it (recorder/cmd/cockpit).
+//
+// State of one instance lives in its home folder:
+//
+//	config.json        the sessions (name → folder, program session id) and the protected ones
+//	state/<name>.json  the owner marker: which process runs the session, its tmux pane, busy or idle
+//	state/<name>.pending  wakes kept for the session's next turn, one JSON line each
+//
+// One instance per person per machine: each has its own home and its own tmux server (config "tmux").
+package sessionmod
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+)
+
+// Config is an instance's config.json.
+type Config struct {
+	Tmux      string              `json:"tmux,omitempty"`      // the tmux server (tmux -L); default "kton-session"
+	Protected []string            `json:"protected,omitempty"` // sessions never stopped or made fresh
+	Sessions  map[string]*Session `json:"sessions"`
+}
+
+// Session is one named session.
+type Session struct {
+	Dir      string   `json:"dir"`
+	ID       string   `json:"id,omitempty"`       // the program's session id; empty until started or adopted
+	Previous []string `json:"previous,omitempty"` // ids it had before a fresh start, newest last
+	Args     []string `json:"args,omitempty"`     // extra program arguments
+}
+
+// DefaultHome is $KTON_SESSION_HOME, else ~/.local/state/kton-session.
+func DefaultHome() string {
+	if h := os.Getenv("KTON_SESSION_HOME"); h != "" {
+		return h
+	}
+	home, _ := os.UserHomeDir()
+	return filepath.Join(home, ".local", "state", "kton-session")
+}
+
+func readConfig(home string) (*Config, error) {
+	c := &Config{Sessions: map[string]*Session{}}
+	b, err := os.ReadFile(filepath.Join(home, "config.json"))
+	if errors.Is(err, os.ErrNotExist) {
+		return c, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if err := json.Unmarshal(b, c); err != nil {
+		return nil, fmt.Errorf("%s: %w", filepath.Join(home, "config.json"), err)
+	}
+	if c.Sessions == nil {
+		c.Sessions = map[string]*Session{}
+	}
+	return c, nil
+}
+
+func writeJSON(path string, v any) error {
+	b, err := json.MarshalIndent(v, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, append(b, '\n'), 0o644); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}
+
+func (c *Config) names() []string {
+	var out []string
+	for n := range c.Sessions {
+		out = append(out, n)
+	}
+	sort.Strings(out)
+	return out
+}
+
+func (c *Config) protected(name string) bool {
+	for _, p := range c.Protected {
+		if p == name {
+			return true
+		}
+	}
+	return false
+}
+
+// byID finds the session whose program session id is id.
+func (c *Config) byID(id string) (string, *Session) {
+	for n, s := range c.Sessions {
+		if id != "" && s.ID == id {
+			return n, s
+		}
+	}
+	return "", nil
+}

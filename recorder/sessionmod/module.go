@@ -1,0 +1,301 @@
+package sessionmod
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"syscall"
+
+	"github.com/kton-protocol/kton-cockpit/cockpit/module"
+)
+
+// The command line only parses, calls the Go API above and prints (PRINCIPLES 3). Every command takes
+// --home (default DefaultHome) and runs Claude Code's adapter.
+func init() {
+	module.Register(module.Module{
+		Name:    "session",
+		OneShot: true, // every command ends; none signs anything
+		Commands: []module.Command{
+			{Name: "list", Usage: "[--home H]: every session, running or not, owner, busy, attached, pending (JSON)", Run: cmdList},
+			{Name: "who", Usage: "<name> [--home H]: one session's state (JSON)", Run: cmdWho},
+			{Name: "adopt", Usage: "<name> <dir> [id] [--hooks] [--home H]: record a session (newest conversation of dir if no id), trust the folder; --hooks writes its hook settings", Run: cmdAdopt},
+			{Name: "start", Usage: "<name> [--fresh] [--home H]: run it in its own tmux session, resuming its conversation", Run: cmdStart},
+			{Name: "attach", Usage: "<name> [--print] [--home H]: show it in this terminal (--print: the command line, JSON)", Run: cmdAttach},
+			{Name: "wake", Usage: "<name> <text> [--home H]: type text if it is idle and nobody is attached, else keep it for its next turn", Run: cmdWake},
+			{Name: "flush", Usage: "<name> [--home H]: deliver the kept wakes as one, if it can take them now", Run: cmdFlush},
+			{Name: "stop", Usage: "<name> [--home H]: end it (a person's word only; never protected, busy, with typed input or background tasks)", Run: cmdStop},
+			{Name: "fresh", Usage: "<name> [text] [--home H]: start it over with a new conversation (the old id is kept)", Run: cmdFresh},
+			{Name: "handover", Usage: "<name> [--wait-pid P] [--home H]: continue it in tmux unless a live process holds it", Run: cmdHandover},
+			{Name: "hook", Usage: "[--home H]: the program's hook (event JSON on stdin)", Run: cmdHook},
+		},
+	})
+}
+
+type opts struct {
+	home    string
+	fresh   bool
+	hooks   bool
+	print   bool
+	waitPID int
+}
+
+// parse splits flags from positional arguments wherever they stand.
+func parse(name string, args []string) (*Host, *opts, []string, error) {
+	o := &opts{}
+	fs := flag.NewFlagSet("session "+name, flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	fs.StringVar(&o.home, "home", DefaultHome(), "")
+	fs.BoolVar(&o.fresh, "fresh", false, "")
+	fs.BoolVar(&o.hooks, "hooks", false, "")
+	fs.BoolVar(&o.print, "print", false, "")
+	fs.IntVar(&o.waitPID, "wait-pid", 0, "")
+	var pos []string
+	for len(args) > 0 {
+		if err := fs.Parse(args); err != nil {
+			return nil, nil, nil, fmt.Errorf("session %s: %w", name, err)
+		}
+		args = fs.Args()
+		if len(args) > 0 {
+			pos = append(pos, args[0])
+			args = args[1:]
+		}
+	}
+	h, err := Open(o.home, ClaudeAdapter{})
+	return h, o, pos, err
+}
+
+func need(name string, pos []string, n int) error {
+	if len(pos) < n {
+		return fmt.Errorf("session %s: needs %d argument(s)", name, n)
+	}
+	return nil
+}
+
+func printJSON(v any) error {
+	e := json.NewEncoder(os.Stdout)
+	e.SetIndent("", "  ")
+	return e.Encode(v)
+}
+
+func cmdList(_ context.Context, args []string) error {
+	h, _, _, err := parse("list", args)
+	if err != nil {
+		return err
+	}
+	l, err := h.List()
+	if err != nil {
+		return err
+	}
+	if l == nil {
+		l = []State{}
+	}
+	return printJSON(l)
+}
+
+func cmdWho(_ context.Context, args []string) error {
+	h, _, pos, err := parse("who", args)
+	if err == nil {
+		err = need("who", pos, 1)
+	}
+	if err != nil {
+		return err
+	}
+	st, err := h.Who(pos[0])
+	if err != nil {
+		return err
+	}
+	return printJSON(st)
+}
+
+func cmdAdopt(_ context.Context, args []string) error {
+	h, o, pos, err := parse("adopt", args)
+	if err == nil {
+		err = need("adopt", pos, 2)
+	}
+	if err != nil {
+		return err
+	}
+	id := ""
+	if len(pos) > 2 {
+		id = pos[2]
+	}
+	if err := h.Adopt(pos[0], pos[1], id); err != nil {
+		return err
+	}
+	s := h.Config.Sessions[pos[0]]
+	fmt.Printf("%s: %s, conversation %s\n", pos[0], s.Dir, orNew(s.ID))
+	if o.hooks {
+		p := filepath.Join(s.Dir, ".claude", "settings.local.json")
+		if _, err := os.Stat(p); err == nil {
+			return fmt.Errorf("session.hooks: %s exists; add the hooks yourself:\n%s", p, HookSettings(hookCommand(h)))
+		}
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			return err
+		}
+		if err := os.WriteFile(p, HookSettings(hookCommand(h)), 0o644); err != nil {
+			return err
+		}
+		fmt.Printf("hooks: %s\n", p)
+	}
+	return nil
+}
+
+func hookCommand(h *Host) string {
+	return fmt.Sprintf("'%s' session hook --home '%s'", h.exe(), h.Home)
+}
+
+func orNew(id string) string {
+	if id == "" {
+		return "new at the first start"
+	}
+	return id
+}
+
+func cmdStart(_ context.Context, args []string) error {
+	h, o, pos, err := parse("start", args)
+	if err == nil {
+		err = need("start", pos, 1)
+	}
+	if err != nil {
+		return err
+	}
+	if err := h.Start(pos[0], o.fresh); err != nil {
+		return err
+	}
+	fmt.Printf("%s: started (tmux -L %s, session %s)\n", pos[0], h.Config.Tmux, pos[0])
+	return nil
+}
+
+func cmdAttach(_ context.Context, args []string) error {
+	h, o, pos, err := parse("attach", args)
+	if err == nil {
+		err = need("attach", pos, 1)
+	}
+	if err != nil {
+		return err
+	}
+	argv, err := h.Attach(pos[0])
+	if err != nil {
+		return err
+	}
+	if o.print {
+		return printJSON(argv)
+	}
+	bin, err := execPath(argv[0])
+	if err != nil {
+		return err
+	}
+	return syscall.Exec(bin, argv, os.Environ())
+}
+
+func execPath(name string) (string, error) {
+	for _, d := range filepath.SplitList(os.Getenv("PATH")) {
+		p := filepath.Join(d, name)
+		if st, err := os.Stat(p); err == nil && !st.IsDir() && st.Mode()&0o111 != 0 {
+			return p, nil
+		}
+	}
+	return "", errors.New("session.tmux: tmux is not on PATH")
+}
+
+func cmdWake(_ context.Context, args []string) error {
+	h, _, pos, err := parse("wake", args)
+	if err == nil {
+		err = need("wake", pos, 2)
+	}
+	if err != nil {
+		return err
+	}
+	r, err := h.Wake(pos[0], pos[1])
+	if err != nil {
+		return err
+	}
+	fmt.Printf("%s: %s\n", pos[0], r)
+	return nil
+}
+
+func cmdFlush(_ context.Context, args []string) error {
+	h, _, pos, err := parse("flush", args)
+	if err == nil {
+		err = need("flush", pos, 1)
+	}
+	if err != nil {
+		return err
+	}
+	r, err := h.Flush(pos[0])
+	if err != nil {
+		return err
+	}
+	fmt.Printf("%s: %s\n", pos[0], r)
+	return nil
+}
+
+func cmdStop(_ context.Context, args []string) error {
+	h, _, pos, err := parse("stop", args)
+	if err == nil {
+		err = need("stop", pos, 1)
+	}
+	if err != nil {
+		return err
+	}
+	r, err := h.Stop(pos[0])
+	if err != nil {
+		return err
+	}
+	fmt.Printf("%s: %s\n", pos[0], r)
+	return nil
+}
+
+func cmdFresh(_ context.Context, args []string) error {
+	h, _, pos, err := parse("fresh", args)
+	if err == nil {
+		err = need("fresh", pos, 1)
+	}
+	if err != nil {
+		return err
+	}
+	text := ""
+	if len(pos) > 1 {
+		text = pos[1]
+	}
+	r, err := h.Fresh(pos[0], text)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("%s: %s\n", pos[0], r)
+	return nil
+}
+
+func cmdHandover(_ context.Context, args []string) error {
+	h, o, pos, err := parse("handover", args)
+	if err == nil {
+		err = need("handover", pos, 1)
+	}
+	if err != nil {
+		return err
+	}
+	return h.Handover(pos[0], o.waitPID)
+}
+
+// cmdHook never fails the program's turn: an error is printed to stderr and the hook ends 0.
+func cmdHook(_ context.Context, args []string) error {
+	h, _, _, err := parse("hook", args)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return nil
+	}
+	var ev HookEvent
+	if err := json.NewDecoder(os.Stdin).Decode(&ev); err != nil {
+		fmt.Fprintln(os.Stderr, "session hook:", err)
+		return nil
+	}
+	if err := h.Hook(ev, os.Stdout); err != nil {
+		fmt.Fprintln(os.Stderr, "session hook:", err)
+	}
+	return nil
+}

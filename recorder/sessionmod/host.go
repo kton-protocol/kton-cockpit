@@ -1,0 +1,513 @@
+package sessionmod
+
+import (
+	"bufio"
+	"crypto/rand"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+)
+
+// Host is one instance: its home, its config and the adapter for its sessions' program.
+type Host struct {
+	Home    string
+	Adapter Adapter
+	Config  *Config
+	// Exe is the command that runs this module (for tmux's detach hook and the panel handover):
+	// "" = this binary.
+	Exe string
+
+	// for tests
+	pid   func() int    // the hook's session process
+	sleep func(float64) // seconds
+}
+
+// Open reads the instance at home.
+func Open(home string, a Adapter) (*Host, error) {
+	c, err := readConfig(home)
+	if err != nil {
+		return nil, err
+	}
+	if c.Tmux == "" {
+		c.Tmux = "kton-session"
+	}
+	return &Host{Home: home, Adapter: a, Config: c}, nil
+}
+
+func (h *Host) save() error { return writeJSON(filepath.Join(h.Home, "config.json"), h.Config) }
+
+func (h *Host) session(name string) (*Session, error) {
+	s := h.Config.Sessions[name]
+	if s == nil {
+		return nil, fmt.Errorf("session.unknown: no session %q in %s", name, filepath.Join(h.Home, "config.json"))
+	}
+	return s, nil
+}
+
+func (h *Host) wait(sec float64) {
+	if h.sleep != nil {
+		h.sleep(sec)
+		return
+	}
+	time.Sleep(time.Duration(sec * float64(time.Second)))
+}
+
+// ---- tmux
+
+func (h *Host) tmux(args ...string) (string, error) {
+	out, err := exec.Command("tmux", append([]string{"-L", h.Config.Tmux}, args...)...).CombinedOutput()
+	return strings.TrimRight(string(out), "\n"), err
+}
+
+// pane is the session's tmux pane: its id, its process, and whether that process still runs.
+func (h *Host) pane(name string) (id string, pid int, up bool) {
+	out, err := h.tmux("display-message", "-p", "-t", "="+name+":", "#{pane_id} #{pane_pid} #{pane_dead}")
+	if err != nil {
+		return "", 0, false
+	}
+	f := strings.Fields(out)
+	if len(f) != 3 {
+		return "", 0, false
+	}
+	pid, _ = strconv.Atoi(f[1])
+	return f[0], pid, f[2] == "0"
+}
+
+func (h *Host) clients(name string) int {
+	out, err := h.tmux("list-clients", "-t", "="+name)
+	if err != nil || out == "" {
+		return 0
+	}
+	return len(strings.Split(out, "\n"))
+}
+
+func (h *Host) screen(name string) string {
+	out, _ := h.tmux("capture-pane", "-e", "-p", "-t", "="+name+":")
+	return out
+}
+
+func (h *Host) keys(name string, args ...string) error {
+	_, err := h.tmux(append([]string{"send-keys", "-t", "=" + name + ":"}, args...)...)
+	return err
+}
+
+func (h *Host) exe() string {
+	if h.Exe != "" {
+		return h.Exe
+	}
+	e, _ := os.Executable()
+	return e
+}
+
+// ---- markers and the pending queue
+
+// Marker says which process runs a session now.
+type Marker struct {
+	Owner string `json:"owner"` // "panel" or "terminal"
+	PID   int    `json:"pid"`
+	Pane  string `json:"pane,omitempty"` // the tmux pane, when it runs in tmux
+	Busy  bool   `json:"busy"`
+	Since string `json:"since"`
+}
+
+func (h *Host) markerPath(name string) string { return filepath.Join(h.Home, "state", name+".json") }
+func (h *Host) pendingPath(name string) string {
+	return filepath.Join(h.Home, "state", name+".pending")
+}
+
+func (h *Host) marker(name string) *Marker {
+	b, err := os.ReadFile(h.markerPath(name))
+	if err != nil {
+		return nil
+	}
+	var m Marker
+	if json.Unmarshal(b, &m) != nil {
+		return nil
+	}
+	return &m
+}
+
+func alive(pid int) bool {
+	if pid <= 0 {
+		return false
+	}
+	err := syscall.Kill(pid, 0)
+	return err == nil || errors.Is(err, syscall.EPERM)
+}
+
+// Pending is one wake kept for a session's next turn.
+type Pending struct {
+	Text string `json:"text"`
+	Why  string `json:"why"`
+	At   string `json:"at"`
+}
+
+func now() string { return time.Now().Format("2006-01-02T15:04:05") }
+
+func (h *Host) keep(name, text, why string) (string, error) {
+	if err := os.MkdirAll(filepath.Join(h.Home, "state"), 0o755); err != nil {
+		return "", err
+	}
+	f, err := os.OpenFile(h.pendingPath(name), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	b, _ := json.Marshal(Pending{Text: text, Why: why, At: now()})
+	_, err = f.Write(append(b, '\n'))
+	return "queued: " + why, err
+}
+
+func (h *Host) pending(name string) []Pending {
+	f, err := os.Open(h.pendingPath(name))
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+	var out []Pending
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 1<<20), 1<<20)
+	for sc.Scan() {
+		var p Pending
+		if json.Unmarshal(sc.Bytes(), &p) == nil {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// take removes and returns the pending wakes.
+func (h *Host) take(name string) []Pending {
+	p := h.pending(name)
+	os.Remove(h.pendingPath(name))
+	return p
+}
+
+// ---- operations
+
+// State is one session as List and Who show it.
+type State struct {
+	Name     string  `json:"name"`
+	Dir      string  `json:"dir"`
+	ID       string  `json:"id,omitempty"`
+	Running  bool    `json:"running"`
+	Owner    string  `json:"owner,omitempty"`
+	PID      int     `json:"pid,omitempty"`
+	Busy     bool    `json:"busy"`
+	Attached int     `json:"attached"`
+	Pending  int     `json:"pending"`
+	Protect  bool    `json:"protected,omitempty"`
+	Marker   *Marker `json:"-"`
+}
+
+// Who is the state of one session: who runs it, busy or idle, how many terminals watch it.
+func (h *Host) Who(name string) (State, error) {
+	s, err := h.session(name)
+	if err != nil {
+		return State{}, err
+	}
+	st := State{Name: name, Dir: s.Dir, ID: s.ID, Protect: h.Config.protected(name), Pending: len(h.pending(name))}
+	_, _, up := h.pane(name)
+	if m := h.marker(name); m != nil && alive(m.PID) {
+		st.Owner, st.PID, st.Busy, st.Marker = m.Owner, m.PID, m.Busy, m
+		st.Running = true
+	}
+	if up {
+		st.Running = true
+		st.Attached = h.clients(name)
+	}
+	return st, nil
+}
+
+// List is every session's state.
+func (h *Host) List() ([]State, error) {
+	var out []State
+	for _, n := range h.Config.names() {
+		st, err := h.Who(n)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, st)
+	}
+	return out, nil
+}
+
+// Adopt records a session: name runs in dir and continues the program session id ("" = the newest the
+// folder has, or a new one at the first start). The folder is made trusted, so a start never stops at the
+// program's trust question (P3).
+func (h *Host) Adopt(name, dir, id string) error {
+	if name == "" || strings.ContainsAny(name, " /:.") {
+		return fmt.Errorf("session.name: %q is not a plain name", name)
+	}
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return err
+	}
+	if st, err := os.Stat(abs); err != nil || !st.IsDir() {
+		return fmt.Errorf("session.dir: %s is not a folder", abs)
+	}
+	if id == "" {
+		if c := h.Adapter.Conversations(abs); len(c) > 0 {
+			id = c[0]
+		}
+	}
+	if !h.Adapter.Trusted(abs) {
+		if err := h.Adapter.Trust(abs); err != nil {
+			return fmt.Errorf("session.untrusted: %s: %w", abs, err)
+		}
+	}
+	h.Config.Sessions[name] = &Session{Dir: abs, ID: id}
+	return h.save()
+}
+
+func newID() string {
+	b := make([]byte, 16)
+	rand.Read(b)
+	b[6] = b[6]&0x0f | 0x40
+	b[8] = b[8]&0x3f | 0x80
+	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:])
+}
+
+// Start runs the session in its own tmux session, resuming its program session. It refuses a folder that
+// already has conversations the session doesn't know (adopt one, or fresh=true), and a folder the program
+// would ask to trust.
+func (h *Host) Start(name string, fresh bool) error {
+	s, err := h.session(name)
+	if err != nil {
+		return err
+	}
+	if st, _ := h.Who(name); st.Running {
+		return fmt.Errorf("session.running: %s runs already (%s, pid %d)", name, st.Owner, st.PID)
+	}
+	if !h.Adapter.Trusted(s.Dir) {
+		return fmt.Errorf("session.untrusted: %s would stop at the trust question; adopt it again to trust the folder", s.Dir)
+	}
+	resume := s.ID != "" && !fresh
+	if resume {
+		if _, err := os.Stat(h.Adapter.Transcript(*s)); err != nil {
+			resume = false // a known id that never ran here would end at once
+		}
+	}
+	if !resume {
+		if c := h.Adapter.Conversations(s.Dir); len(c) > 0 && !fresh && s.ID == "" {
+			return fmt.Errorf("session.conversations: %s already has conversations (newest %s); adopt one, or start it fresh", s.Dir, c[0])
+		}
+		if s.ID == "" || fresh {
+			if s.ID != "" {
+				s.Previous = append(s.Previous, s.ID)
+			}
+			s.ID = newID()
+			if err := h.save(); err != nil {
+				return err
+			}
+		}
+	}
+	return h.run(name, *s, resume)
+}
+
+func (h *Host) run(name string, s Session, resume bool) error {
+	h.tmux("kill-session", "-t", "="+name) // a dead pane left from before
+	args := append([]string{"new-session", "-d", "-s", name, "-x", "200", "-y", "50", "-c", s.Dir}, h.Adapter.Command(s, resume)...)
+	if out, err := h.tmux(args...); err != nil {
+		return fmt.Errorf("session.tmux: %s", strings.TrimSpace(out))
+	}
+	// a person who detaches gets the wakes that waited for them delivered (P4's gap)
+	flush := fmt.Sprintf("run-shell -b '%s session flush %s --home %s'", h.exe(), name, h.Home)
+	h.tmux("set-hook", "-t", "="+name, "client-detached", flush)
+	return nil
+}
+
+// Attach is the command line that shows the session in a terminal. Closing that terminal (or C-b d)
+// leaves the session running.
+func (h *Host) Attach(name string) ([]string, error) {
+	if _, err := h.session(name); err != nil {
+		return nil, err
+	}
+	return []string{"tmux", "-L", h.Config.Tmux, "attach", "-t", "=" + name}, nil
+}
+
+// Handover continues a session in tmux unless a live process holds it (the panel closed). waitPID, when
+// set, is the panel's process: it goes first, so two never run one session.
+func (h *Host) Handover(name string, waitPID int) error {
+	s, err := h.session(name)
+	if err != nil {
+		return err
+	}
+	for i := 0; i < 100 && alive(waitPID); i++ {
+		h.wait(0.3)
+	}
+	if m := h.marker(name); m != nil && alive(m.PID) {
+		return fmt.Errorf("session.held: %s is held by the %s (pid %d)", name, m.Owner, m.PID)
+	}
+	if s.ID == "" {
+		return fmt.Errorf("session.noid: %s has no program session to continue", name)
+	}
+	return h.run(name, *s, true)
+}
+
+// Wake brings text to the session: typed when it runs idle in tmux with nobody watching, otherwise kept for
+// its next turn. A session that doesn't run is started first. The answer is "arrived" (the text is in the
+// transcript) or "queued: <why>"; a wake is never assumed delivered.
+func (h *Host) Wake(name, text string) (string, error) {
+	s, err := h.session(name)
+	if err != nil {
+		return "", err
+	}
+	m := h.marker(name)
+	if m == nil || !alive(m.PID) {
+		if _, _, up := h.pane(name); !up {
+			if err := h.Start(name, false); err != nil {
+				return h.keep(name, text, "could not start: "+err.Error())
+			}
+		}
+		for i := 0; i < 80; i++ { // its SessionStart hook writes the marker
+			if m = h.marker(name); m != nil && alive(m.PID) && m.Pane != "" {
+				break
+			}
+			h.wait(0.5)
+		}
+		if m == nil || !alive(m.PID) {
+			return h.keep(name, text, "started, but no turn could begin yet")
+		}
+		h.wait(4) // its prompt to be ready
+	}
+	switch {
+	case m.Owner == "panel" || m.Pane == "":
+		return h.keep(name, text, "held by the "+m.Owner)
+	case m.Busy:
+		return h.keep(name, text, "busy")
+	case h.clients(name) > 0:
+		h.tmux("display-message", "-t", "="+name+":", "kton: a wake-up waits for your next turn")
+		return h.keep(name, text, "a person is attached")
+	}
+	path := h.Adapter.Transcript(*s)
+	for try := 0; try < 2; try++ {
+		var size int64
+		if st, err := os.Stat(path); err == nil {
+			size = st.Size()
+		}
+		if try > 0 {
+			h.keys(name, "Escape") // a dialog that swallowed the first try (P3)
+			h.wait(0.5)
+		}
+		h.keys(name, "-l", text)
+		h.wait(0.5)
+		h.keys(name, "Enter")
+		if h.arrived(path, text, size) {
+			return "arrived", nil
+		}
+	}
+	return h.keep(name, text, "typed but did not arrive")
+}
+
+// arrived waits up to 25 s for the start of text to appear in the transcript after offset.
+func (h *Host) arrived(path, text string, offset int64) bool {
+	head := text
+	if len(head) > 60 {
+		head = head[:60]
+	}
+	quoted, _ := json.Marshal(head)
+	esc := strings.Trim(string(quoted), `"`)
+	for i := 0; i < 50; i++ {
+		if f, err := os.Open(path); err == nil {
+			f.Seek(offset, 0)
+			b := make([]byte, 4<<20)
+			n, _ := f.Read(b)
+			f.Close()
+			if s := string(b[:n]); strings.Contains(s, head) || strings.Contains(s, esc) {
+				return true
+			}
+		}
+		h.wait(0.5)
+	}
+	return false
+}
+
+// Flush delivers the wakes kept for a session as one, if it can take them now; otherwise they stay.
+func (h *Host) Flush(name string) (string, error) {
+	p := h.pending(name)
+	if len(p) == 0 {
+		return "nothing pending", nil
+	}
+	m := h.marker(name)
+	if m == nil || !alive(m.PID) || m.Busy || m.Owner == "panel" || h.clients(name) > 0 {
+		return fmt.Sprintf("kept: %d pending", len(p)), nil
+	}
+	h.take(name)
+	return h.Wake(name, joinPending(p))
+}
+
+func joinPending(p []Pending) string {
+	if len(p) == 1 {
+		return p[0].Text
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "%d wake-ups arrived while you were away:", len(p))
+	for _, x := range p {
+		fmt.Fprintf(&b, " (%s) %s;", x.At, x.Text)
+	}
+	return b.String()
+}
+
+// Stop ends a session's program, never a protected one, a busy one, one with typed input or one that keeps
+// background tasks. Only a person stops a session (the caller asks them).
+func (h *Host) Stop(name string) (string, error) {
+	if _, err := h.session(name); err != nil {
+		return "", err
+	}
+	if h.Config.protected(name) {
+		return "", fmt.Errorf("session.protected: %s is never stopped", name)
+	}
+	_, _, up := h.pane(name)
+	if !up {
+		return "not running", nil
+	}
+	if m := h.marker(name); m != nil && alive(m.PID) && m.Busy {
+		return "", fmt.Errorf("session.busy: %s is in a turn; left running", name)
+	}
+	if !h.Adapter.InputEmpty(h.screen(name)) {
+		return "", fmt.Errorf("session.input: %s has typed or queued input; left running", name)
+	}
+	for _, k := range h.Adapter.Exit() {
+		h.keys(name, k...)
+		h.wait(0.4)
+	}
+	h.wait(3)
+	if h.Adapter.KeepsTasks(h.screen(name)) {
+		h.keys(name, "Escape")
+		return "", fmt.Errorf("session.tasks: %s runs background tasks; left running", name)
+	}
+	for i := 0; i < 20; i++ {
+		if _, _, up := h.pane(name); !up {
+			h.tmux("kill-session", "-t", "="+name)
+			return "stopped", nil
+		}
+		h.wait(0.5)
+	}
+	return "", fmt.Errorf("session.stop: %s did not end", name)
+}
+
+// Fresh starts a session over with a new program session; the old id is kept in Previous. text, if any,
+// is its first wake.
+func (h *Host) Fresh(name, text string) (string, error) {
+	if h.Config.protected(name) {
+		return "", fmt.Errorf("session.protected: %s is never made fresh", name)
+	}
+	if _, err := h.Stop(name); err != nil {
+		return "", err
+	}
+	if err := h.Start(name, true); err != nil {
+		return "", err
+	}
+	if text == "" {
+		return "started fresh", nil
+	}
+	return h.Wake(name, text)
+}
