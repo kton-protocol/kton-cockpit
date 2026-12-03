@@ -182,7 +182,7 @@ func TestOxigraph_ARenameAndANewClaimInOneQueryGiveTheNewName(t *testing.T) {
 	if s != slot || len(rows) != 1 || rows[0] != kid+" renamed/self" {
 		t.Errorf("the answer to the query that brought the claim: %v (slot %s, was %s), want %s renamed/self", rows, s, slot, kid)
 	}
-	labels, err := d.GraphQuads(ctx, oxigraph.LabelsIRI(slot))
+	labels, err := labelTriples(ctx, d, slot)
 	if err != nil {
 		t.Fatal(err)
 	}

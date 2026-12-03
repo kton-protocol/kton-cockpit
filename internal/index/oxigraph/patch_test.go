@@ -105,11 +105,21 @@ func TestOxigraph_ASayIntoALargeViewIsOnePatch(t *testing.T) {
 		t.Fatalf("the two states cannot be compared: %+v", c)
 	}
 	moved := strings.Join(c.Graphs, " ")
-	if !strings.Contains(moved, ":scope:"+strings.TrimPrefix(seed, "sha256:")) || !strings.Contains(moved, ":rest") {
-		t.Errorf("a say into a scope names its graph and the rest, got %v", c.Graphs)
+	// The scope's graph is the one the view lists for it (ADR-025 D2.2: its name is opaque); a reader alone derives
+	// it in place, so it keeps its name, and its identity, which stands for its content, moved.
+	scopeG := after.ScopeGraph("https://kton.dev/o/" + strings.TrimPrefix(seed, "sha256:"))
+	if scopeG == "" || scopeG != before.ScopeGraph("https://kton.dev/o/"+strings.TrimPrefix(seed, "sha256:")) {
+		t.Errorf("the scope's graph: %q before, %q after, want the same graph derived in place", before.ScopeGraph("https://kton.dev/o/"+strings.TrimPrefix(seed, "sha256:")), scopeG)
+	}
+	reader, err := d.ReaderGraph(ctx, first.Slot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(moved, scopeG) || !strings.Contains(moved, reader) {
+		t.Errorf("a say into a scope names its graph and the reader graph (its metadata), got %v", c.Graphs)
 	}
 	if len(c.Graphs) != 2 || len(c.Removed) != 0 {
-		t.Errorf("a say moves the scope's graph and the rest and nothing else, got %v removed %v", c.Graphs, c.Removed)
+		t.Errorf("a say moves the scope's graph and the reader graph and nothing else, got %v removed %v", c.Graphs, c.Removed)
 	}
 	if strings.Contains(moved, ":chain") {
 		t.Errorf("the chain graph is the index's own bookkeeping, named to a frontend: %v", c.Graphs)

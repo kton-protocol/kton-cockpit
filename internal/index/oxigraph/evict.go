@@ -15,7 +15,7 @@ package oxigraph
 //
 // What goes: the registry's attribution graphs no other registry attests, the record graphs no other
 // registry holds, its own triples in urn:kton:index (holds, attests, position, stat, cursor, keys, held,
-// arrivals, generation, resolves, defers, dir, readFor notes), the arrival numbers it gave, and the
+// arrivals, generation, resolves, defers, dir, readFor notes, its attestation digests), the arrival numbers it gave, and the
 // links (urn:kton:links) of claims no other registry resolves or defers. What never goes: urn:kton:observed:*,
 // the graphs `cockpit load` keeps (loaded.go), the views and their graphs, and anything another registry
 // still holds. A view that lists an evicted registry loses its key mark and its kept file, so the next
@@ -25,8 +25,9 @@ package oxigraph
 // repository read within evictAfter, by the readFor notes a build or a warm query writes for it
 // (<urn:kton:view:slot> urn:kton:readFor ...). Removing a source from a configuration makes a new slot and
 // leaves the old one's view, which is most of a store's triples, for good. A view with no note is marked
-// unreadSince first, as a registry is. Its graphs (the view, its claims, rest, chain, every scope graph
-// and staging leftovers), its mark and its kept file go, under the lock its builds take; never the view of
+// unreadSince first, as a registry is. Its graphs (the view, its claims, chain and reader graph, and staging
+// leftovers), its mark and its kept file go, under the lock its builds take, and the shared scope graphs it listed
+// that no other reader lists (ADR-025 D2); never the view of
 // the build that sweeps, and never one that is being built. The record graphs a view names are the
 // registries', not the view's, and stay. A view no repository reads through any more (superseded.go) goes
 // sooner: right after the query that moved its last root off it, and at every sweep whatever its age.
@@ -424,9 +425,10 @@ DELETE { GRAPH <%[4]s> { ?c <%[5]ssettled:%[6]s> ?n } } WHERE { VALUES ?c {%[2]s
 	// registry also holds. Its position and cursor go last: an eviction that stopped before this still
 	// lists the registry, and the next sweep finishes it.
 	fin := fmt.Sprintf(`DELETE { GRAPH <%[1]s> { ?n ?p ?o } } WHERE { GRAPH <%[1]s> { <%[2]s> <%[3]sreadFor> ?n . ?n ?p ?o } } ;
+DELETE { GRAPH <%[1]s> { ?n ?p ?o } } WHERE { GRAPH <%[1]s> { ?n <%[5]s> <%[2]s> ; ?p ?o } } ;
 DELETE WHERE { GRAPH <%[1]s> { ?g <%[3]sarrived:%[4]s> ?n } } ;
 DELETE WHERE { GRAPH <%[1]s> { ?c <%[3]ssettled:%[4]s> ?n } } ;
-DELETE WHERE { GRAPH <%[1]s> { <%[2]s> ?p ?o } }`, indexGraph, reg, kNS, regID)
+DELETE WHERE { GRAPH <%[1]s> { <%[2]s> ?p ?o } }`, indexGraph, reg, kNS, regID, aRegP)
 	if err := d.updateSweep(ctx, fin); err != nil {
 		return ev, false, err
 	}
@@ -436,6 +438,8 @@ DELETE WHERE { GRAPH <%[1]s> { <%[2]s> ?p ?o } }`, indexGraph, reg, kNS, regID)
 // sweepViews drops the views that no repository read within older and that are not slots. A view without a
 // note is marked unreadSince and kept.
 func (d *Daemon) sweepViews(ctx context.Context, rep *SweepReport, protect []string, now time.Time, older time.Duration) error {
+	// Shared graphs their last reader let go while a query still read them (shared.go).
+	d.dropPending(ctx, "")
 	rows, err := d.selectCSV(ctx, mapForm(fmt.Sprintf(`SELECT DISTINCT ?m WHERE { GRAPH ?m { { ?v <%[1]skey> ?x } UNION { ?v <%[1]sdefHash> ?x } UNION { ?v <%[1]sfingerprint> ?x } } }`, kNS)))
 	if err != nil {
 		return err
@@ -578,11 +582,20 @@ func (d *Daemon) dropView(ctx context.Context, slot string, still func(context.C
 			n++
 		}
 	}
+	// The shared scope graphs it lists (ADR-025 D2) are released after its mark goes: those no other mark lists
+	// are unregistered and emptied (shared.go).
+	listed, err := d.readListings(ctx, slot)
+	if err != nil {
+		return 0, false, err
+	}
 	// The mark goes after the view: a view without graphs but with its mark would be kept as it is.
 	if err := d.updateSweep(ctx, fmt.Sprintf("DROP SILENT GRAPH <%s>", markIRI(slot))); err != nil {
 		return 0, false, err
 	}
 	_ = os.Remove(filepath.Join(d.datasetDir(), slot+".json"))
+	if err := d.releaseListed(ctx, slot, listed); err != nil {
+		return 0, false, err
+	}
 	// A root whose current view this was (one nobody read for evictAfter) loses its node; its marker still
 	// names the view, so its next move finds it.
 	err = d.updateSweep(ctx, fmt.Sprintf(`DELETE { GRAPH <%[1]s> { ?n ?p ?o } } WHERE { GRAPH <%[1]s> { <%[2]s> <%[3]sreadFor> ?n . ?n ?p ?o } } ;

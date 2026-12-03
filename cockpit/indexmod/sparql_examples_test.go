@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -21,6 +22,8 @@ import (
 
 	"github.com/kton-protocol/kton-cockpit/cockpit/source"
 	"github.com/kton-protocol/kton-cockpit/cockpit/testrepo"
+	"github.com/kton-protocol/kton-cockpit/internal/binaries"
+	"github.com/kton-protocol/kton-cockpit/internal/config"
 	"github.com/kton-protocol/kton-cockpit/internal/index/oxigraph"
 )
 
@@ -284,13 +287,23 @@ func TestSparql_TheExamplesAnswerOverAFixture(t *testing.T) {
 	}
 
 	inContainer := map[string]string{}
-	for _, path := range []string{"container", "index"} {
+	// The third path is another checkout of the same records (a copy: its registries at other paths), read by the
+	// same daemon after the first: it adopts the first's scope graphs (ADR-025 D2, no path in an identity) and
+	// answers alike.
+	copyRoot := filepath.Join(t.TempDir(), "copy")
+	for _, path := range []string{"container", "index", "index, another checkout"} {
 		if path == "index" {
 			raw := f.ours.Config(t).Raw
 			raw.Index.Kind = "oxigraph"
 			f.ours.WriteConfig(t, raw)
 			cfg := f.ours.Config(t)
 			t.Cleanup(func() { oxigraph.Stop(context.Background(), cfg) })
+		}
+		if path == "index, another checkout" {
+			if out, err := exec.Command("cp", "-a", f.ours.Root, copyRoot).CombinedOutput(); err != nil {
+				t.Fatalf("copying the checkout: %v %s", err, out)
+			}
+			t.Setenv("COCKPIT_REPO_DIR", copyRoot)
 		}
 		for _, c := range cases {
 			q, ok := examples[c.heading]
@@ -302,7 +315,7 @@ func TestSparql_TheExamplesAnswerOverAFixture(t *testing.T) {
 			}
 			t.Run(path+"/"+c.heading, func(t *testing.T) {
 				a := sparqlAsk(t, q)
-				if path == "index" && !strings.HasPrefix(a.Via, "index oxigraph") {
+				if strings.HasPrefix(path, "index") && !strings.HasPrefix(a.Via, "index oxigraph") {
 					t.Errorf("not answered by the index: %s", a.Via)
 				}
 				c.check(t, a)
@@ -315,6 +328,35 @@ func TestSparql_TheExamplesAnswerOverAFixture(t *testing.T) {
 			})
 		}
 		t.Run(path+"/the standard results keep each value's type", func(t *testing.T) { standardResults(t) })
+	}
+
+	// The two checkouts' views are two (their registries are at other paths) and list the same scope graphs.
+	ctx := context.Background()
+	views := map[string]oxigraph.ViewState{}
+	for _, root := range []string{f.ours.Root, copyRoot} {
+		t.Setenv("COCKPIT_REPO_DIR", root) // it replaces the directory config.Load is given
+		cfg, err := config.Load(ctx, root)
+		must(t, err)
+		ks, err := binaries.TrustKeys(cfg, "")
+		must(t, err)
+		d := oxigraph.Up(ctx, cfg)
+		if d == nil {
+			t.Fatal("the index daemon is not up")
+		}
+		slot, err := oxigraph.SlotFor(ctx, cfg, ks)
+		must(t, err)
+		st, err := d.ReadViewState(ctx, slot)
+		must(t, err)
+		views[root] = st
+	}
+	a, b := views[f.ours.Root], views[copyRoot]
+	if a.Slot == b.Slot || len(a.Scopes) == 0 {
+		t.Fatalf("the checkouts' views: %s and %s, %d scope graphs", a.Slot, b.Slot, len(a.Scopes))
+	}
+	for seed, g := range a.Scopes {
+		if b.Scopes[seed] != g {
+			t.Errorf("scope %s: the checkout lists %s, its copy %s; the same records under the same keys share a graph", seed, g, b.Scopes[seed])
+		}
 	}
 
 	// A claim nobody here trusts is in neither dataset, whatever a query asks for.

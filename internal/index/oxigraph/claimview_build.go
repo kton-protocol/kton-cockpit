@@ -91,17 +91,6 @@ func ClaimDataset(u *binaries.Union, keys []ed25519.PublicKey, vc ViewConfig, so
 	return NTriples(append(append(view, meta...), signerLabels(view, vc.Signers)...)), NQuads(split), describeGraphs(meta), nil
 }
 
-// claimView builds the query projection from the store: the quads of the trusted claims' graphs
-// (named) and the chain the registries resolved (ci), which says which claims are nodes and where
-// each stands in its chain.
-func (d *Daemon) claimView(ctx context.Context, named []string, ci *chainInfo, vc ViewConfig) ([]Quad, error) {
-	trusted, err := d.quadsOf(ctx, named)
-	if err != nil {
-		return nil, err
-	}
-	return projectClaims(trusted, ci.links, ci.positions, func(h string) bool { return ci.resolved[h] }, vc), nil
-}
-
 // quadsOf reads the quads of the named graphs, each graph by its name: a bound graph is one lookup,
 // where a graph listed in the dataset is a scan per row.
 func (d *Daemon) quadsOf(ctx context.Context, graphs []string) ([]Quad, error) {

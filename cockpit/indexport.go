@@ -17,14 +17,15 @@ type Index interface {
 	// View brings the view up to date (build) or reads it as it stands, and names it; ("", nil, nil)
 	// when there is none.
 	View(ctx context.Context, cfg *config.Config, build bool) (slot string, st ViewState, err error)
-	// ScopeGraph is the graph that holds a scope's claims in the view slot names.
-	ScopeGraph(slot, seed string) string
 }
 
 // ViewState is a view as it stood; Since names what changed from prev (nil: everything).
 type ViewState interface {
 	Key() string
 	Since(prev ViewState) ViewChanges
+	// ScopeGraph is the graph that holds a scope's claims (seed: https://kton.dev/o/<hex>) in this view, as the
+	// view lists it ("" for none): a scope graph's name is opaque and shared between views (ADR-025 D2.2).
+	ScopeGraph(seed string) string
 }
 
 // ViewChanges: the graphs that changed or came, those that went, or All when the views cannot be compared.

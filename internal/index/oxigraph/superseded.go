@@ -75,6 +75,11 @@ func (d *Daemon) done(ctx context.Context, ds *prepared) {
 		ds.release()
 		ds.release = nil
 	}
+	// The graphs this query's build let go are emptied now that it reads nothing, unless another query still does.
+	if ds.pending && ctx.Err() == nil {
+		d.dropPending(ctx, "")
+		ds.pending = false
+	}
 	if ds.superseded == "" || ctx.Err() != nil || !dropSuperseded {
 		return
 	}

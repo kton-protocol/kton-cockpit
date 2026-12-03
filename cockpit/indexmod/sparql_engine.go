@@ -55,6 +55,9 @@ func runSparql(ctx context.Context, cfg *config.Config, q, dataset string, timeo
 			ans := answerOf(form, &a.Results, fmt.Sprintf("index oxigraph, %d registries (%s)", a.Registries, kept))
 			ans.LoadedGraphs, ans.LoadMissing = a.Loaded, missing
 			ans.setGraphs(a.Graphs)
+			if len(a.Refused) > 0 {
+				ans.index = &binaries.Answered{Kind: "oxigraph", Kept: a.Kept, Refused: a.Refused}
+			}
 			return ans, nil
 		}
 		if cfg.Raw.Query.Image == "" {

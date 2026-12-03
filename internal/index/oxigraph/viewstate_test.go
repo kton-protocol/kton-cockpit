@@ -31,8 +31,12 @@ func TestViewState_DiffNamesChangedAndRemovedGraphs(t *testing.T) {
 	}
 }
 
-func TestViewState_ScopeGraphNamesTheSeedsGraph(t *testing.T) {
-	if got := ScopeGraph("s", oNS+"ab"); got != scopeGraphIRI("s", "ab") {
+func TestViewState_ScopeGraphIsTheListedGraph(t *testing.T) {
+	st := ViewState{Slot: "s", Scopes: map[string]string{oNS + "ab": sgPrefix + "1"}}
+	if got := st.ScopeGraph(oNS + "ab"); got != sgPrefix+"1" {
 		t.Errorf("ScopeGraph = %s", got)
+	}
+	if got := st.ScopeGraph(oNS + "cd"); got != "" {
+		t.Errorf("ScopeGraph of a scope the view does not list = %s", got)
 	}
 }

@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -268,14 +269,31 @@ type harness struct {
 	// readers, when set, are the repositories whose views each step holds against a full build; without,
 	// the one reader is cfg under ks.
 	readers []*reader
+	// contents is, per public identity of a scope graph any reader or reference listed, the content it had
+	// (ADR-025 D2.1, soundness: equal identities, equal graphs).
+	contents map[string]string
 }
 
 // reader is one repository root reading the store: its configuration (federation and trust folder) and the
-// keys it trusts, read again at every step so that a key file added to its trust folder shows.
+// keys it trusts, read again at every step so that a key file added to its trust folder shows. cfgf, when set,
+// gives the configuration at each step instead of cfg; twin names a reader with the same inputs that reads just
+// before it: its path is the twin's, and every scope graph it lists that is not its own (ADR-025 D2.1) is the
+// twin's.
 type reader struct {
 	name string
 	cfg  *config.Config
+	cfgf func() *config.Config
 	ks   func() []ed25519.PublicKey
+	twin *reader
+	// slot is the view the reader read at the last step.
+	slot string
+}
+
+func (r *reader) config() *config.Config {
+	if r.cfgf != nil {
+		return r.cfgf()
+	}
+	return r.cfg
 }
 
 func (h *harness) note(s string) { h.log = append(h.log, s) }
@@ -297,18 +315,25 @@ func (h *harness) step(label string, wants ...string) {
 		readers = []*reader{{name: "A", cfg: h.cfg, ks: func() []ed25519.PublicKey { return h.ks }}}
 	}
 	for i, r := range readers {
-		want := wants[min(i, len(wants)-1)]
+		at := i
+		if r.twin != nil {
+			at = slices.Index(readers, r.twin) // a twin's path is its twin's
+		}
+		want := wants[min(at, len(wants)-1)]
 		f0, p0 := oxigraph.Builds()
 		s0 := oxigraph.JoinSeeds()
 		ks := r.ks()
-		got, err := h.d.Prepare(h.ctx, r.cfg, ks)
+		cfg := r.config()
+		got, err := h.d.Prepare(h.ctx, cfg, ks)
 		if err != nil {
 			h.fail("%s: reader %s: %v", label, r.name, err)
 		}
+		r.slot = got.Slot
 		f1, p1 := oxigraph.Builds()
 		s1 := oxigraph.JoinSeeds()
 		if os.Getenv("COCKPIT_PROP_DEBUG") != "" {
-			h.t.Logf("%s: reader %s: slot %s full %d patch %d seeds %d fallback %q", label, r.name, got.Slot[:6], f1-f0, p1-p0, s1-s0, oxigraph.LastFallback())
+			ad, ip, cp, bu, _ := oxigraph.SharedCounts()
+			h.t.Logf("%s: reader %s: slot %s full %d patch %d seeds %d fallback %q (adopted %d in place %d copies %d built %d so far)", label, r.name, got.Slot[:6], f1-f0, p1-p0, s1-s0, oxigraph.LastFallback(), ad, ip, cp, bu)
 		}
 		switch want {
 		case "patch":
@@ -324,13 +349,27 @@ func (h *harness) step(label string, wants ...string) {
 				h.fail("%s: reader %s: %d full and %d patch builds, want one full", label, r.name, f1-f0, p1-p0)
 			}
 		}
+		h.trustedOnly(label, r.name, got, ks)
+		mine := h.listings(label, got.Slot)
+		if r.twin != nil {
+			// Readers whose inputs are equal share every graph that is not one of their own (ADR-025 D2.1).
+			theirs := h.listings(label, r.twin.slot)
+			for sc, l := range mine {
+				if !l.Private && theirs[sc].Graph != l.Graph {
+					h.fail("%s: reader %s lists %s for scope %s, its twin %s lists %s: equal inputs share their graphs", label, r.name, l.Graph, sc, r.twin.name, theirs[sc].Graph)
+				}
+			}
+		}
 		pub, _, _ := ed25519.GenerateKey(crand.Reader)
 		// Under another root: a fresh slot read by this repository's root would supersede the view under test,
 		// which would then be dropped (superseded.go). The reference root's own predecessor trusted another
-		// fresh key, which is a swap: a full build (ADR-025 D3.2).
-		ref := *r.cfg
+		// fresh key, which is a swap: a full build (ADR-025 D3.2). The reference shares nothing: every scope
+		// graph of it is projected for it alone, so a graph the reader adopted is held against its own build.
+		ref := *cfg
 		ref.RepoRoot += "-reference"
+		undo := oxigraph.SetShareNothing(true)
 		fresh, err := h.d.Prepare(h.ctx, &ref, append(append([]ed25519.PublicKey{}, ks...), pub))
+		undo()
 		if err != nil {
 			h.fail("%s: reader %s: the full build: %v", label, r.name, err)
 		}
@@ -341,19 +380,101 @@ func (h *harness) step(label string, wants ...string) {
 			h.fail("%s: reader %s: the full build is in the same slot", label, r.name)
 		}
 		h.same(label+" (reader "+r.name+")", got, fresh)
+		// The reference's identities are the reader's (a key that verifies nothing changes none), graph by graph.
+		theirs := h.listings(label, fresh.Slot)
+		for sc, l := range mine {
+			if theirs[sc].Public != l.Public {
+				h.fail("%s: reader %s: scope %s has identity %s, the reference %s", label, r.name, sc, l.Public, theirs[sc].Public)
+			}
+		}
+		h.sound(label+" (reader "+r.name+")", got.Slot, mine)
+		h.sound(label+" (reference of "+r.name+")", fresh.Slot, theirs)
+	}
+}
+
+// listings are the scope graphs slot's view lists.
+func (h *harness) listings(label, slot string) map[string]oxigraph.Listing {
+	h.t.Helper()
+	ls, err := h.d.Listings(h.ctx, slot)
+	if err != nil {
+		h.fail("%s: %v", label, err)
+	}
+	return ls
+}
+
+// trustedOnly holds ADR-025 D2.4 against a view: every nk:signer in every graph it lists is a key it trusts.
+func (h *harness) trustedOnly(label, name string, v *oxigraph.PreparedView, ks []ed25519.PublicKey) {
+	h.t.Helper()
+	trusted := map[string]bool{}
+	for _, k := range ks {
+		trusted[core.KeyIDHex(k)] = true
+	}
+	var gs []string
+	for _, g := range v.Scopes {
+		gs = append(gs, g, oxigraph.SideIRI(g))
+	}
+	signers, err := h.d.SignersIn(h.ctx, gs)
+	if err != nil {
+		h.fail("%s: %v", label, err)
+	}
+	for g, kids := range signers {
+		for _, k := range kids {
+			if !trusted[k] {
+				h.fail("%s: reader %s lists %s, signed by %s, a key it does not trust", label, name, g, k)
+			}
+		}
+	}
+}
+
+// sound holds the soundness of ADR-025 D2.1 across every view and step: each identity a view lists has the one
+// content every other listing of it had.
+func (h *harness) sound(label, slot string, ls map[string]oxigraph.Listing) {
+	h.t.Helper()
+	if h.contents == nil {
+		h.contents = map[string]string{}
+	}
+	for sc, l := range ls {
+		var lines []string
+		for _, g := range []string{l.Graph, oxigraph.SideIRI(l.Graph)} {
+			qs, err := h.d.GraphQuads(h.ctx, g)
+			if err != nil {
+				h.fail("%s: %v", label, err)
+			}
+			for _, q := range qs {
+				lines = append(lines, g[len(l.Graph):]+" "+oxigraph.QuadKey(q))
+			}
+		}
+		sort.Strings(lines)
+		c := strings.Join(lines, "\n")
+		// A graph of the reader's own (a replacement from another scope, Q8) has the slot in its identity: its
+		// content also depends on those replacements, which the public identity does not name.
+		if was, ok := h.contents[l.Identity]; ok && was != c {
+			h.fail("%s: scope %s's identity %s was listed with other content before (unsound)", label, sc, l.Identity)
+		}
+		h.contents[l.Identity] = c
 	}
 }
 
 func (h *harness) same(label string, a, b *oxigraph.PreparedView) {
 	h.t.Helper()
-	norm := func(slot, s string) string { return strings.ReplaceAll(s, slot, "SLOT") }
+	canon := map[string]func(string) string{}
+	norm := func(slot, s string) string {
+		if canon[slot] == nil {
+			c, err := h.d.Canonical(h.ctx, slot)
+			if err != nil {
+				h.fail("%s: %v", label, err)
+			}
+			canon[slot] = c
+		}
+		return canon[slot](s)
+	}
 	graphs := func(v *oxigraph.PreparedView) map[string]map[string]bool {
 		names, err := h.d.ViewGraphs(h.ctx, v.Slot)
 		if err != nil {
 			h.fail("%s: %v", label, err)
 		}
 		out := map[string]map[string]bool{}
-		for _, g := range names {
+		for name, g := range names {
 			qs, err := h.d.GraphQuads(h.ctx, g)
 			if err != nil {
 				h.fail("%s: %v", label, err)
@@ -362,7 +483,7 @@ func (h *harness) same(label string, a, b *oxigraph.PreparedView) {
 			for _, q := range qs {
 				set[norm(v.Slot, oxigraph.QuadKey(q))] = true
 			}
-			out[norm(v.Slot, g)] = set
+			out[name] = set
 		}
 		return out
 	}
@@ -583,8 +704,13 @@ func propertyRun(t *testing.T, seed uint64, script [][]string, toggle bool) {
 	w2 := hexPub(t, w.keys[1])
 	var a2extra []ed25519.PublicKey // keys A2 trusts besides its folder's
 	a2k3 := false
+	// A third reader with A's inputs under another root (ADR-025 D3.3 "a second and a third reader"): it reads after
+	// A at every step, so whatever A derived it adopts. It trusts one more key, which verifies nothing: another
+	// slot, the same identities.
+	readerA := &reader{name: "A", cfg: ac, ks: func() []ed25519.PublicKey { return keys(t, ac) }}
+	a3extra, _, _ := ed25519.GenerateKey(crand.Reader)
 	h := &harness{t: t, ctx: ctx, d: d, readers: []*reader{
-		{name: "A", cfg: ac, ks: func() []ed25519.PublicKey { return keys(t, ac) }},
+		readerA,
 		{name: "A2", cfg: a2, ks: func() []ed25519.PublicKey {
 			var out []ed25519.PublicKey
 			for _, k := range keys(t, a2) {
@@ -594,6 +720,8 @@ func propertyRun(t *testing.T, seed uint64, script [][]string, toggle bool) {
 			}
 			return append(out, a2extra...)
 		}},
+		{name: "A3", cfgf: func() *config.Config { return sameRoot(ac, ac.RepoRoot+"-r3") }, ks: func() []ed25519.PublicKey { return append(keys(t, ac), a3extra) },
+			twin: readerA},
 	}}
 	dirs := []string{ac.NektonDir, bc.NektonDir, cc.NektonDir, dc.NektonDir}
 	names := []string{"A", "B", "C", "D"}

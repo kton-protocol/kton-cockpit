@@ -526,7 +526,8 @@ unchanged: the tier is written per reader from its configuration, as `nk:tier` i
 ### Implementation order: separate PRs, 5 → 4 → measure → 6 (decided, Q1 (a) and Q2 (b))
 
 PR A and PR B are built. PR C and PR D are built only if the remeasure in step 3 still shows the first ask
-above ~1.5 s median at the real lane count (Q2).
+above ~1.5 s median at the real lane count (Q2). The remeasure (02.12., `runs/20261202-2249-u6x15-pc2`: first ask
+5.1 s median on ai1, 8.1 s on the PC) did, and PR C is built; PR D is not yet (see "As built (PR C)" below).
 
 1. **PR A: D1 (opt. 5).** Small. D2 needs it, since shared graphs must carry nothing per reader. It stands
    alone (renames stop rebuilding). Tests: D1's list.
@@ -554,6 +555,49 @@ above ~1.5 s median at the real lane count (Q2).
 The other order, 5 → 6 → 4, would make 4 nearly free (a join only adds identities). But it keeps the 52 s join
 spikes until the largest and riskiest PR lands, and it would have to prove the new-key delta inside that PR
 anyway.
+
+### As built (PR C)
+
+D2.1–D2.5 and D2.7 as decided, with store schema 3. Where the build had to choose:
+
+- **Identity locks are 256 stripes** (`datasets/sg-<first byte of sha256(I)>.lock`), not one file per identity:
+  identities change with every claim, and lock files are never removed (a waiter on a removed file holds a lock
+  nobody else sees). Holding a stripe holds every identity in it, so D2.5's order and its guarantees stand.
+- **The identity also names the index directory and the build** (`builtBy`). D2.7's "graphs are shared only within
+  one index directory" is made a property of the identity: a cockpit that reaches the store through `index.url`
+  keeps its bookkeeping and locks in a directory of its own, so its readers share with each other and never adopt
+  a graph of readers whose locks they do not take.
+- **The copy threshold (M3) was not measured before the build:** `shareMaxClaims` is 2000 claims. A reader that has
+  to derive a scope of that size while another lists it copies it once into a graph of its own (its slot in the
+  identity) and patches that in place from then on, as before D2. `TestScale_UnionEdit` times the copy.
+- **The signer check is a SELECT over the candidates**, not an ASK, so the reader knows which graph it refused; it
+  runs over every graph a reader is about to adopt (registered under its identity), and the answer's `index`
+  section names the refused ones.
+- **An adoption edits the union by the deriver's edit (M2).** Measured, an adoption that reads the old and the new
+  graph whole inside the store costs 15-50 µs per triple moved (`TestScale_UnionEdit`: 150 graphs of 1000 triples,
+  33 s). A graph derived on a copy therefore keeps the edit it was made by (`<g>:del`, `<g>:ins`, `<g>:sins`, and
+  `urn:kton:derivedFrom` in `urn:kton:shared`); a reader that lists the source and adopts the copy edits its union
+  by that edit, as an in-place derive does. Only an adoption from another source (rare: a reader that lagged two
+  states) reads both graphs, with the successor as an anti-join first.
+- **R1's record:** what a node of the reader's view replaces is kept in its chain graph (`<claim>
+  urn:kton:replacedFrom <scope>`), so a replaced claim that arrives later finds its scope's graph is the reader's own.
+- **Until PR D:** a shared graph is unregistered by the update in which its last reader lets it go (after checking
+  under its identity lock that no other mark lists it) and marked `urn:kton:dropPending`; every reader that lets a
+  graph go records itself (`urn:kton:releasedBy`). A query that prepared before may still name the graph in its
+  dataset (kton-review F1 on #342), so the graph is emptied only when the readers' lock of every view that released
+  it can be taken: after the releasing query's answer, at the next release anywhere, at a dropped view and at every
+  sweep. A released graph is patched in place by its remaining reader only under the same condition, else on a
+  copy. What stays pending is what a query was reading when it was released, until the next release or sweep after
+  that query ends; what a crash leaves (a graph nobody lists, registered or pending) is what D2.6's sweep is for.
+- **The reader graph has generations** (kton-review F2 on #342). Its metadata names the scope graphs by their opaque
+  names, so a build that moves a scope to another graph writes a new generation (`urn:kton:view:<slot>:labels:<gen>`,
+  named by the mark's `urn:kton:reader`), and a query that prepared before finds the graphs its dataset lists by their
+  metadata, as ADR-018 section 3 has queries do. The old generation is pending like a released graph. A derive in
+  place and a rename edit the current generation, as before D2.
+- **D2.3 step 4's "never a mix" holds for the graphs a query lists and their metadata, not for the union:** the union
+  of the claims stays the reader's own and is edited in place, so a query that prepared before its reader's next
+  build may read the newer union beside the graphs it listed. That is the mix a query could meet before D2 whenever a
+  scope was new to its view.
 
 ## 7 Questions for MH (decided 2026-12-02)
 

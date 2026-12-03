@@ -78,9 +78,15 @@ type prepared struct {
 	// repository read through before this one, "" when the same (superseded.go). done does both.
 	release    func()
 	superseded string
+	// pending says this build let a shared graph go that no reader lists any more: done empties it once no query
+	// reads it (shared.go, dropPending).
+	pending bool
+	// refused are the shared graphs this build did not adopt: a signer in them is not one of its trusted keys
+	// (ADR-025 D2.4); it built its own instead.
+	refused []string
 }
 
-// afterViewWritten runs after each patch or makeView of a build, before its self-check, for a test.
+// afterViewWritten runs after each patch or whole assembly of a build, before its self-check, for a test.
 var afterViewWritten func(slot string)
 
 // prepare reads into the store whatever changed in the registries of cfg's union and chooses the
@@ -214,29 +220,23 @@ func (d *Daemon) prepareView(ctx context.Context, cfg *config.Config, keys []ed2
 	if err != nil {
 		return nil, err
 	}
-	building.phase("projecting the claims")
 	ci, err := d.chainOf(ctx, regs, nektonDirs)
 	if err != nil {
 		return nil, fmt.Errorf("reading which chains resolve: %w", err)
-	}
-	view, err := d.claimView(ctx, named, ci, vc)
-	if err != nil {
-		return nil, fmt.Errorf("building the query projection of the claims: %w", err)
 	}
 	sources, err := binaries.ClaimSources(inputs)
 	if err != nil {
 		return nil, err
 	}
-	graphs, meta := scopeGraphs(slot, view, sources)
-	building.phase("writing the view")
+	var ds *prepared
 	for {
-		if err := d.makeView(ctx, slot, key, def, append(view, meta...), graphs, ci.quads(), signerLabels(view, vc.Signers), built); err != nil {
+		if ds, err = d.buildWhole(ctx, patchedIn, def, named, ci, sources, building); err != nil {
 			return nil, fmt.Errorf("writing the index's view of the trusted records: %w", err)
 		}
 		if afterViewWritten != nil {
 			afterViewWritten(slot)
 		}
-		werr := d.viewWhole(ctx, slot, key, slices.Sorted(maps.Keys(graphs)))
+		werr := d.viewWhole(ctx, slot, key, ds.scopes)
 		if werr == nil {
 			break
 		}
@@ -246,13 +246,12 @@ func (d *Daemon) prepareView(ctx context.Context, cfg *config.Config, keys []ed2
 		if rebuilt {
 			return nil, fmt.Errorf("%w, built whole again; `cockpit index rebuild` empties the index, and index.kind none reads the registries without it", werr)
 		}
-		rebuilt = true // unmarked: the next makeView replaces the view whole
+		rebuilt = true // unmarked: the next build writes the view whole
 	}
 	if err := d.sameEpoch(ctx, epoch); err != nil {
 		return nil, err
 	}
-	ds := &prepared{def: []string{viewIRI(slot)}, claims: claimsDefault(slot),
-		named: named, scopes: slices.Sorted(maps.Keys(graphs)), graphs: describeGraphs(meta), slot: slot, registries: len(regs), kept: kept}
+	ds.kept = kept
 	d.keepDataset(slot, key, ds)
 	_ = d.noteRead(ctx, slot, cfg.RepoRoot, inputs, readClock())
 	ds.swept = d.sweepAfterBuild(ctx, slot, regs)
@@ -555,6 +554,18 @@ func (d *Daemon) apply(ctx context.Context, layer, dir string, trusted []ed25519
 	if err != nil {
 		return false, err
 	}
+	// The registry's attestation digests per scope and key (ADR-025 D2.1), before arrive takes the fresh graphs
+	// out of freshAttest: a full read writes every row again, a read from the cursor adds what it brought first.
+	var attDel, attIns string
+	if layer == "nekton" {
+		var only map[string]bool
+		if since > 0 {
+			only = maps.Clone(freshAttest)
+		}
+		if attDel, attIns, err = d.attestUpdate(ctx, reg, since == 0, attestDigests(ps, chain, only)); err != nil {
+			return false, err
+		}
+	}
 	arrivals := s.arrivals
 	arrive := func(g string, isNew map[string]bool) {
 		if isNew[g] {
@@ -630,6 +641,7 @@ func (d *Daemon) apply(ctx context.Context, layer, dir string, trusted []ed25519
 	fmt.Fprintf(&mark, "<%s> <%scursor> %s .\n<%s> <%sposition> %s .\n", reg, kNS, nqLit(strconv.Itoa(cursor)), reg, kNS, nqLit(now))
 	fmt.Fprintf(&mark, "<%s> <%sarrivals> \"%d\"^^<%s> .\n", reg, kNS, arrivals, xsdInteger)
 	fmt.Fprintf(&mark, "<%s> <%sheld> %s .\n", reg, kNS, nqLit(held))
+	mark.WriteString(attIns)
 	if stat != "" {
 		fmt.Fprintf(&mark, "<%s> <%sstat> %s .\n", reg, kNS, nqLit(stat))
 	}
@@ -637,6 +649,7 @@ func (d *Daemon) apply(ctx context.Context, layer, dir string, trusted []ed25519
 	// full read says it for every claim, so what it said before goes; a read from the cursor says it
 	// for the claims it returned and for those that were waiting, each moving from one list to the other.
 	var kernel strings.Builder
+	kernel.WriteString(attDel)
 	if since == 0 {
 		fmt.Fprintf(&kernel, "DELETE WHERE { GRAPH <%s> { <%s> <%sresolves> ?c } } ;\nDELETE WHERE { GRAPH <%s> { <%s> <%sdefers> ?c } } ;\n", indexGraph, reg, kNS, indexGraph, reg, kNS)
 	}

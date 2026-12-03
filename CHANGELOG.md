@@ -4,6 +4,29 @@
 
 ### Changed
 
+- **One projection per key set: the index's scope graphs are shared between the readers of a daemon** (ADR-025 D2,
+  optimisation 6). A view no longer owns its scope graphs; it lists shared ones, each named opaquely
+  (`urn:kton:sg:<n>`, found by its metadata as before) under an identity the reader computes from the projection's
+  fingerprint, the scope's seed and heads, and the attestation digests of the scope's claims by the reader's trusted
+  keys, which `apply` now writes per registry, scope and key. No registry path is in it, so two checkouts that hold
+  the same records under the same effective keys list the same graphs. The first reader to need a scope's new state
+  derives it (in place while no other reader lists the graph, on a copy otherwise; at 2000 claims or more it keeps a
+  copy of its own, as before), and every other reader adopts it: its union of the claims (still stored per reader) is
+  edited inside the store, with no projection in Go. What a claim asserts about something else moves from the view's
+  rest graph to the scope graph's side graph, and the scope graphs' metadata to the reader graph
+  (`urn:kton:view:<slot>:labels`, beside the labels); a query's default graph holds the same triples, so answers are
+  unchanged. A scope that receives a replacement from another scope is the reader's own (Q8), and a later
+  replacement touches its target (kton-review R1). Before adopting, a reader checks that no `nk:signer` in the graph is
+  outside its trusted keys; a graph that fails is not adopted, the reader builds its own, and `ask`'s `index` section
+  names it (`refused`). Every daemon of store schema 3 shares; there is no mode and no `doctor` line. A shared graph
+  goes when its last reader lets it go and no query that prepared before still reads it (the eviction sweep of D2.6
+  is a later PR). The property test holds three
+  readers, one adopting from another, each against a full build of its own with nothing shared, and every identity
+  with one content. SPEC §12.4.
+- **Go API:** `cockpit.ViewState` gains `ScopeGraph(seed)` and `cockpit.Index` loses it (a scope graph's name is read
+  from the view's mark, never derived); `oxigraph.ScopeGraph` is removed, `oxigraph.ViewState.Scopes` added.
+  `binaries.Answered` gains `refused`, and its `opened` is left out when empty.
+
 - **A registry or a key that joins is a patch, not a full build of the index view** (ADR-025 D3, optimisation
   4). When a repository's federation gains a source or its trust gains a key, its new view is seeded from the
   view it read through until then, copied inside the store, and patched by the delta: the joining registry read
@@ -51,6 +74,13 @@
   `indexmod.IndexDaemon.Guarded`, `oxigraph.TokenFile` and `oxigraph.UnguardedNote` are removed.
 
 ### Migrating
+
+- **The index is rebuilt once: store schema 2 → 3** (ADR-025 D2). The first query of this cockpit against a store a
+  v0.5.17 or earlier cockpit wrote empties it and reads every registry again (a cache, PRINCIPLES.md principle 6); the
+  first round after the upgrade costs that rebuild, not a normal ask. A running daemon an older cockpit started under
+  schema 2 is not used (`ErrMismatch`): `cockpit index stop`, and the next query starts it under schema 3. Cockpits
+  on one machine upgrade together; there are no two layouts side by side. **On ai1, tell the people who run the lanes'
+  daemon and the persona daemons before the release** (through kton-coordination).
 
 - **A daemon v0.5.17 started is used as it is** (its `daemon.json`'s `token` and `guarded` are ignored, and
   upstream Oxigraph never read the header). The next start of the daemon (`cockpit index stop`, a memory or

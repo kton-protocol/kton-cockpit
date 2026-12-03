@@ -44,6 +44,8 @@ type FreeAnswer struct {
 	Graphs []ClaimGraph
 	// Slot names the view the query read: one per set of registries, trusted keys and templates.
 	Slot string
+	// Refused are the shared scope graphs the view did not adopt for a signer it does not trust (ADR-025 D2.4).
+	Refused []string
 }
 
 // ErrTimeout is a free query cut off at its timeout.
@@ -102,7 +104,7 @@ func Free(ctx context.Context, d *Daemon, cfg *config.Config, keys []ed25519.Pub
 	if err != nil {
 		return nil, err
 	}
-	ans := &FreeAnswer{Results: *res, Registries: ds.registries, Kept: ds.kept, Loaded: loaded, Slot: ds.slot}
+	ans := &FreeAnswer{Results: *res, Registries: ds.registries, Kept: ds.kept, Loaded: loaded, Slot: ds.slot, Refused: ds.refused}
 	if dataset != DatasetNanopub {
 		ans.Graphs = ds.graphs
 	}
