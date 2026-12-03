@@ -212,3 +212,97 @@ ran, so whoever wants to avoid that reads them first.
 
 None. MH decided the three choices the proposal named (see Status): the templates come from a package, the
 listener starts at the beginning, and a failed run is not retried.
+
+## Amendment A1: a rule may run a module's action
+
+**Status: accepted by MH (2026-12-03)**, as written (signed decision, answering `sha256:b5f70fc4…`, option a). MH: there will be a gate on actions later, built with the QM integration; it is not part of A1. Proposed 2026-12-03. MH picked D1 (a) on 03.12. (signed in scope lanes, asked by
+cockpit-runtime, answering `sha256:9f464487…`): a `listen-rule` may name a module's action, such as a session
+module's wake, instead of a workflow. This amendment says how. It changes nothing above for a rule that names a
+workflow. kton-review's points on cockpit-runtime's plan (P2–P4, N2) are folded in.
+
+### A1.1 The port
+
+A module may register actions, beside its commands (`cockpit/module`):
+
+```go
+type RuleAction struct {
+	Usage string
+	Run   func(ctx context.Context, dir string, in ActionInput) (ActionResult, error)
+}
+
+type ActionInput struct {
+	Rule, Claim string // the ids of the rule and of the claim that matched
+	Hole        string // the rule's hole, "" when it names none: the action's own name for the value
+	Value       string // the value the rule takes from the claim (id, about or field:NAME)
+}
+
+type ActionResult struct {
+	State  string // "done", or "queued": accepted, delivered later
+	Joined string // optional: an id of what this call joined (several calls coalesced into one delivery)
+	Detail any    // optional: shown in the pass's line, never signed
+}
+```
+
+`module.Module` gains `Actions map[string]RuleAction` (`RuleAction`, since `module.Action` already names a guard's read, write or sign). An action is named `<module>.<name>`.
+
+### A1.2 The rule
+
+A `listen-rule` names exactly one of `workflow` (with `hole`, as above) or `action` (`<module>.<name>`, with
+`hole` optional). A rule that names both or neither does not count, and `listen rules` says why. `on`,
+`on-field`, `on-signer`, `value`, `state` and `replaces` work as for a workflow. So do trust, the scopes of
+`listen.rules`, replacement, where the listener starts, and the rule that a rule runs once per claim.
+
+A rule naming an action counts only when its module is linked and named in `claims.allowedModules`.
+Otherwise `listen rules` lists it as not followed, with why. The package's `listen-rule` template must declare
+`action` for such rules to be said. A rule whose template has no `action` field is read as a workflow rule, as
+before.
+
+### A1.3 A match
+
+The listener calls the action once per rule and claim. The jobs journal records the call as it records a
+run, with the same origin `{kind: listen, rule, claim}` and its own kind (`action`). So the once-per-claim rule
+and the oldest-of-two-listeners rule hold unchanged. The listener reads the call's answer:
+
+- **`done` or `queued`** ends it as succeeded. `queued` means the module accepted the call and delivers it
+  later (P3), for example a wake for a session that is not running yet. The module keeps that queue and
+  decides when to deliver; the listener does not wait for it.
+- **an error** ends it as failed. A module returns an error only for a call it can never deliver (for example,
+  an unknown session). As for a workflow, a failed call is not retried.
+
+**The link (P2).** Every call ends with one `listen-ran` claim. It names the rule, the claim, the action
+(field `action`, in place of `workflow`), the state (`succeeded`, `queued` or `failed`) and, when the action
+names one, what it joined (field `joined`, N2). An action records no step, so this `listen-ran` is **about the
+triggering claim**, not about a foton. The package's `listen-ran` template must therefore take either target,
+declare `action` and `joined`, and offer the states `succeeded`, `queued` and `failed`; a rule that names an
+action counts only when it does, so no call can end unlinked because its state is not one the template takes. A `listen-ran`
+records that the call was made, and the state the module answered, never that anything arrived.
+
+**Coalescing (N2).** A module may fold several calls in one pass into one delivery, for example one wake per
+session per pass. It answers each call with the same `Joined` id, and each `listen-ran` names it. The listener
+still makes one call, and writes one journal line and one `listen-ran`, per rule and claim.
+
+### A1.4 What an action may not do (P4)
+
+**An action MUST NOT say or publish.** That is a contract for the module, not something the listener can
+enforce: the port hands an action the ids, the value and the directory, never `Say` or `Publish`, but an action
+runs in the cockpit's process and could open a cockpit of its own. The listener's own guard is narrower: the
+only claim it says for a call is `listen-ran`, and a `listen-ran` never runs anything (section 2), so the
+listener never feeds on its own links. A module that writes claims through its own commands (a session
+module's session events) does so from those commands, not from the action.
+
+Loops through someone's work are not the listener's to break. A session the action woke is the session's own
+work, and that session may say a claim that matches its own wake rule. Breaking such a loop is the package's
+business (for example, an order that is already open is not opened again), as it would be for a person.
+
+**An action returns quickly.** Calls run inside the pass, one at a time, so a slow action holds up every rule.
+An action queues what takes time and answers `queued`.
+
+### A1.5 Surfaces and scope
+
+- Go: `module.RuleAction`, `module.ActionInput`, `module.ActionResult`, `module.Module.Actions`, and
+  `module.LookupAction("<module>.<name>")`. The listener calls actions through the port. It imports no module that
+  brings one.
+- No command line and no MCP for actions: they run only from a rule. A test of the port uses a fake module's
+  action. The session module (`sessionmod`, cockpit-runtime) registers `session.wake` itself.
+- Out of scope: an action taking several values, an action choosing its own retry, and an action's answer
+  becoming a claim beyond `listen-ran`.

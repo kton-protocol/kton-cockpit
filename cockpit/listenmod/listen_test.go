@@ -36,7 +36,7 @@ type fixture struct {
 	failAfterStep bool
 }
 
-func newFixture(t *testing.T) *fixture {
+func newFixture(t *testing.T, ran ...string) *fixture {
 	t.Helper()
 	r := testrepo.New(t)
 	f := &fixture{r: r, c: cockpit.New(cockpit.Start{Dir: r.Root})}
@@ -47,7 +47,11 @@ func newFixture(t *testing.T) *fixture {
 	raw.Listen.Rules = []string{"rules"}
 	r.WriteConfig(t, raw)
 	r.Use(t)
-	installWords(t, f.c, true)
+	if len(ran) > 0 {
+		installTemplates(t, f.c, defaultRule, ran[0])
+	} else {
+		installWords(t, f.c, true)
+	}
 	r.Write(t, "data/in.txt", "in\n")
 	r.Write(t, "data/out.txt", "out\n")
 	pub, err := f.c.Publish(context.Background(), cockpit.PublishRequest{Cmd: "cp data/in.txt data/out.txt",
@@ -83,15 +87,32 @@ const (
 // installWords installs and allows a package that brings listen-rule and, with ran, listen-ran.
 func installWords(t *testing.T, c *cockpit.Cockpit, ran bool) {
 	t.Helper()
-	installRuleTemplate(t, c, `{"name": "listen-rule", "target": "either", "predicate": "`+rulePred+`", "fields": {
-  "on": {"type": "string", "required": true}, "on-field": {"type": "string"}, "on-signer": {"type": "string"},
-  "workflow": {"type": "string", "required": true}, "hole": {"type": "string", "required": true},
-  "value": {"type": "string", "required": true}, "state": {"type": "enum", "values": ["on", "off"]},
-  "replaces": {"type": "ref"}}}`, ran)
+	installRuleTemplate(t, c, defaultRule, ran)
 }
+
+const defaultRule = `{"name": "listen-rule", "target": "either", "predicate": "` + rulePred + `", "fields": {
+  "on": {"type": "string", "required": true}, "on-field": {"type": "string"}, "on-signer": {"type": "string"},
+  "workflow": {"type": "string"}, "hole": {"type": "string"}, "action": {"type": "string"},
+  "value": {"type": "string", "required": true}, "state": {"type": "enum", "values": ["on", "off"]},
+  "replaces": {"type": "ref"}}}`
+
+const defaultRan = `{"name": "listen-ran", "target": "either", "predicate": "` + ranPred + `", "fields": {
+  "rule": {"type": "ref", "required": true}, "claim": {"type": "ref", "required": true},
+  "workflow": {"type": "string"}, "action": {"type": "string"}, "joined": {"type": "string"},
+  "state": {"type": "enum", "values": ["succeeded", "queued", "failed"], "required": true}}}`
 
 // installRuleTemplate installs and allows a package with this listen-rule and, with ran, listen-ran.
 func installRuleTemplate(t *testing.T, c *cockpit.Cockpit, rule string, ran bool) {
+	t.Helper()
+	r := ""
+	if ran {
+		r = defaultRan
+	}
+	installTemplates(t, c, rule, r)
+}
+
+// installTemplates installs and allows a package with this listen-rule and, unless "", this listen-ran.
+func installTemplates(t *testing.T, c *cockpit.Cockpit, rule, ran string) {
 	t.Helper()
 	src := t.TempDir()
 	write := func(name, body string) {
@@ -100,10 +121,8 @@ func installRuleTemplate(t *testing.T, c *cockpit.Cockpit, rule string, ran bool
 		}
 	}
 	write("listen-rule.json", rule)
-	if ran {
-		write("listen-ran.json", `{"name": "listen-ran", "target": "foton", "predicate": "`+ranPred+`", "fields": {
-  "rule": {"type": "ref", "required": true}, "claim": {"type": "ref", "required": true},
-  "workflow": {"type": "string", "required": true}, "state": {"type": "enum", "values": ["succeeded", "failed"], "required": true}}}`)
+	if ran != "" {
+		write("listen-ran.json", ran)
 	}
 	_, key, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -713,7 +732,7 @@ func TestListen_ARuleTemplateWithoutTheFieldsGivesNoRules(t *testing.T) {
 		t.Fatal(err)
 	}
 	rules, err := Rules(context.Background(), c)
-	if err != nil || len(rules.Rules) != 0 || !strings.Contains(rules.Note, "no field hole") {
+	if err != nil || len(rules.Rules) != 0 || !strings.Contains(rules.Note, "workflow and hole, or action") {
 		t.Fatalf("want no rules and a note naming the missing field: %+v %v", rules, err)
 	}
 }

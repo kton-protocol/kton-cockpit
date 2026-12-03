@@ -67,6 +67,53 @@ type Module struct {
 	// as JSON, and a run in workdir ("": the default).
 	ShowWorkflow func(ctx context.Context, dir, name string) (json.RawMessage, error)
 	RunWorkflow  func(ctx context.Context, dir, name, workdir string, bindings map[string]string) (any, error)
+	// Actions are what a listen-rule may run instead of a workflow (ADR-026 amendment A1), by name: a rule
+	// names one as <module>.<name>. They run only from a rule, never from the command line or MCP.
+	Actions map[string]RuleAction
+}
+
+// RuleAction is a module's action (ADR-026 A1). Run gets the rule, the claim and the value the rule takes from it,
+// and says nothing: the only claim a call leaves is the listener's listen-ran.
+type RuleAction struct {
+	Usage string
+	Run   func(ctx context.Context, dir string, in ActionInput) (ActionResult, error)
+}
+
+// ActionInput is what a listen-rule hands an action.
+type ActionInput struct {
+	Rule  string `json:"rule"`  // the rule's claim id
+	Claim string `json:"claim"` // the id of the claim that matched
+	Hole  string `json:"hole,omitempty"`
+	Value string `json:"value"`
+}
+
+// ActionResult is an action's answer: done, or queued (accepted, delivered later by the module). An action
+// that can never deliver returns an error instead. Joined names what this call was folded into when the
+// module coalesces calls (one delivery for several); the listener's listen-ran carries it.
+type ActionResult struct {
+	State  string `json:"state"` // ActionDone or ActionQueued
+	Joined string `json:"joined,omitempty"`
+	Detail any    `json:"detail,omitempty"`
+}
+
+// The states an action answers.
+const (
+	ActionDone   = "done"
+	ActionQueued = "queued"
+)
+
+// LookupAction returns the action named <module>.<name>, and its module.
+func LookupAction(name string) (RuleAction, Module, bool) {
+	mod, act, ok := strings.Cut(name, ".")
+	if !ok {
+		return RuleAction{}, Module{}, false
+	}
+	m, found := Lookup(mod)
+	if !found {
+		return RuleAction{}, Module{}, false
+	}
+	a, has := m.Actions[act]
+	return a, m, has && a.Run != nil
 }
 
 // Method is a serve method: params are decoded strictly into Params().
@@ -131,6 +178,11 @@ func register(m Module) error {
 			return fmt.Errorf("module %q: the command %q is declared twice", m.Name, c.Name)
 		}
 		seen[c.Name] = true
+	}
+	for name, a := range m.Actions {
+		if name == "" || strings.ContainsAny(name, " ./:") || a.Run == nil {
+			return fmt.Errorf("module %q: the action %q needs a plain name and Run", m.Name, name)
+		}
 	}
 	for name := range m.Methods {
 		if slices.Contains(ReservedMethods, name) {

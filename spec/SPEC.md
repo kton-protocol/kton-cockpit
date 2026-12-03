@@ -2371,6 +2371,19 @@ templates, fields, workflows and holes, and no consumer's vocabulary.
   beginning MUST run such a match like any other, once: from the beginning every claim runs once, whatever
   registry it came from.
 
+- *(ADR-026 amendment A1, accepted by MH 03.12.)* A rule MAY name a module's action (`action`: `<module>.<name>`,
+  `module.Module.Actions`) instead of a workflow, and MUST name exactly one of the two; a rule that names a
+  workflow MUST name its hole. A rule naming an action MUST count only when a linked module brings the action,
+  `claims.allowedModules` names that module, and the template `listen-ran` takes either target, declares
+  `action` and `joined`, and offers the states `succeeded`, `queued` and `failed`; otherwise `listen rules` MUST list it with why. A match MUST call the action once per
+  rule and claim, with the rule's and the claim's ids and the value, under a jobs-journal line of kind
+  `action` and the same origin, so once per claim, the oldest of two listeners and no retry hold as for a
+  workflow. An answer `done` or `queued` MUST end the call succeeded (`queued`: the module delivers later);
+  an error MUST end it failed. Every call MUST end with one `listen-ran` about the triggering claim, naming
+  the rule, the claim, the action, the state (`succeeded`, `queued` or `failed`) and, when the action names
+  one, what the call joined. An action MUST NOT say or publish (a contract for the module: the port offers
+  neither), and SHOULD answer quickly, queuing what takes time, since calls run one at a time in the pass.
+
 > **Checked by:** `TestListen_OffUntilConfigured`, `TestListen_AMatchRunsTheWorkflowWithTheHoleFilled`,
 > `TestListen_EachMatchRunsOnce`, `TestListen_TheFirstRunOfAnOriginIsOrderedAcrossWriters`,
 > `TestListen_OnFieldAndOnSignerNarrowTheMatch`, `TestListen_AnUntrustedRuleDoesNothing`,
@@ -2380,6 +2393,10 @@ templates, fields, workflows and holes, and no consumer's vocabulary.
 > `TestListen_StartsAtTheBeginning`, `TestListen_FromTheBeginningAJoinedSourcesPastRunsOnce`,
 > `TestListen_ARuleTemplateWithoutTheFieldsGivesNoRules`, `TestListen_ACatchUpRunsOnlyTheNewRule`,
 > `TestListen_AClaimDuringACatchUpReachesTheOldRules`,
+> `TestListen_ARuleRunsAModulesAction`, `TestListen_AFailedActionIsNotRetried`,
+> `TestListen_AnActionRuleNeedsTheModuleAllowed`, `TestModule_AnActionNeedsAPlainNameAndRun`,
+> `TestListen_AnActionNeedsAListenRanThatCanLinkIt`, `TestListen_TwoListenersCallAnActionOnce`,
+> `TestListen_AnActionsUnknownAnswerFails`, `TestListen_AWorkflowRuleNeedsAHole`,
 > `TestListen_AClaimRunsARealWorkflow` (`-tags docker`).
 
 ## 13 What a cockpit does not do

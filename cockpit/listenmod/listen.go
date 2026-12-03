@@ -18,6 +18,7 @@ import (
 	"kton.dev/plankton/core"
 
 	"github.com/kton-protocol/kton-cockpit/cockpit"
+	"github.com/kton-protocol/kton-cockpit/cockpit/module"
 	"github.com/kton-protocol/kton-cockpit/cockpit/workflowmod"
 	"github.com/kton-protocol/kton-cockpit/internal/binaries"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
@@ -33,8 +34,9 @@ const (
 	RanTemplate  = "listen-ran"
 )
 
-// ruleFields are the fields a listen-rule template must declare for its claims to be read as rules.
-var ruleFields = []string{"on", "workflow", "hole", "value"}
+// ruleFields are the fields a listen-rule template must declare for its claims to be read as rules; with
+// them, either workflow and hole, or action (ADR-026 A1), or all three.
+var ruleFields = []string{"on", "value"}
 
 // words is what this repository's templates make of the two names: their predicates, or why there are no
 // rules (no template listen-rule offered, or one without the fields a rule needs).
@@ -43,7 +45,10 @@ type words struct {
 	byPred   map[string]string // predicate -> template name
 	rulePred string            // "" when there are no rules to read
 	ranPred  string            // "" when no listen-ran is offered
-	note     string
+	// ranAction says listen-ran can link an action's call: it takes either target and declares action and
+	// joined (ADR-026 A1.3).
+	ranAction bool
+	note      string
 }
 
 func wordsOf(cfg *config.Config) words {
@@ -61,6 +66,14 @@ func wordsOf(cfg *config.Config) words {
 	}
 	if t, ok := set.Get(RanTemplate); ok && t.Predicate != "" {
 		w.ranPred = set.Resolve(t.Predicate)
+		_, action := t.Fields["action"]
+		_, joined := t.Fields["joined"]
+		state := t.Fields["state"]
+		states := state.Type != "enum"
+		if !states {
+			states = slices.Contains(state.Values, "succeeded") && slices.Contains(state.Values, "queued") && slices.Contains(state.Values, "failed")
+		}
+		w.ranAction = action && joined && states && (t.Target == "" || t.Target == "either")
 	}
 	t, ok := set.Get(RuleTemplate)
 	switch {
@@ -72,6 +85,12 @@ func wordsOf(cfg *config.Config) words {
 			if _, has := t.Fields[f]; !has {
 				missing = append(missing, f)
 			}
+		}
+		_, workflow := t.Fields["workflow"]
+		_, hole := t.Fields["hole"]
+		_, action := t.Fields["action"]
+		if !action && !(workflow && hole) {
+			missing = append(missing, "workflow and hole, or action")
 		}
 		if len(missing) > 0 {
 			w.note = fmt.Sprintf("the template %s offered here has no field %s; its claims are not read as rules", RuleTemplate, strings.Join(missing, ", "))
@@ -94,8 +113,9 @@ type Rule struct {
 	On       string   `json:"on"`
 	OnField  string   `json:"onField,omitempty"`
 	OnSigner string   `json:"onSigner,omitempty"`
-	Workflow string   `json:"workflow"`
-	Hole     string   `json:"hole"`
+	Workflow string   `json:"workflow,omitempty"`
+	Action   string   `json:"action,omitempty"` // <module>.<name> (ADR-026 A1)
+	Hole     string   `json:"hole,omitempty"`
 	Value    string   `json:"value"`
 }
 
@@ -163,19 +183,26 @@ func readRules(ctx context.Context, c *cockpit.Cockpit, cfg *config.Config, scop
 		}
 		r := &rd.rule
 		r.On, r.OnField, r.OnSigner = str("on"), str("on-field"), str("on-signer")
-		r.Workflow, r.Hole, r.Value = str("workflow"), str("hole"), str("value")
+		r.Workflow, r.Hole, r.Value, r.Action = str("workflow"), str("hole"), str("value"), str("action")
 		rd.state, rd.replaces = str("state"), normID(str("replaces"))
 		switch {
 		case len(rd.rule.Signers) == 0:
 			continue // not trusted here: never read (Ask returns only trusted claims; this is the same answer)
-		case r.On == "" || r.Workflow == "" || r.Hole == "" || r.Value == "":
-			rd.why = "a required field (on, workflow, hole, value) is empty"
+		case r.On == "" || r.Value == "":
+			rd.why = "a required field (on, value) is empty"
+		case (r.Workflow == "") == (r.Action == ""):
+			rd.why = "a rule names exactly one of workflow and action"
+		case r.Workflow != "" && r.Hole == "":
+			rd.why = "a rule that runs a workflow names its hole"
 		case r.On == RanTemplate || (w.ranPred != "" && (r.On == w.ranPred || w.resolve(r.On) == w.ranPred)):
 			rd.why = "on names the listener's own " + RanTemplate + ", which never runs anything"
 		case !knownValue(r.Value):
 			rd.why = fmt.Sprintf("value %q is none of id, about, field:NAME", r.Value)
 		case r.OnField != "" && !strings.Contains(r.OnField, "="):
 			rd.why = fmt.Sprintf("on-field %q is not NAME=VALUE", r.OnField)
+		}
+		if rd.why == "" && r.Action != "" {
+			rd.why = actionProblem(cfg, w, r.Action)
 		}
 		all = append(all, rd)
 	}
@@ -225,6 +252,21 @@ func ruleScopes(cfg *config.Config) ([]string, error) {
 	return out, nil
 }
 
+// actionProblem says why a rule naming this action cannot count, or "": the action must be a linked module's,
+// the module named in claims.allowedModules, and listen-ran able to link a call (ADR-026 A1.2, A1.3).
+func actionProblem(cfg *config.Config, w words, name string) string {
+	_, m, ok := module.LookupAction(name)
+	switch {
+	case !ok:
+		return fmt.Sprintf("no linked module brings the action %q (<module>.<name>)", name)
+	case !slices.Contains(cfg.Raw.Claims.AllowedModules, m.Name):
+		return fmt.Sprintf("the action %s is the module %s's, which claims.allowedModules does not name", name, m.Name)
+	case w.ranPred != "" && !w.ranAction:
+		return "the template " + RanTemplate + " offered here cannot link an action's call: it must take either target, declare action and joined, and offer the states succeeded, queued and failed"
+	}
+	return ""
+}
+
 func knownValue(v string) bool {
 	return v == "id" || v == "about" || (strings.HasPrefix(v, "field:") && len(v) > len("field:"))
 }
@@ -246,13 +288,17 @@ func subset(a, b []string) bool {
 type Ran struct {
 	Rule     string `json:"rule"`
 	Claim    string `json:"claim"`
-	Workflow string `json:"workflow"`
-	Hole     string `json:"hole"`
+	Workflow string `json:"workflow,omitempty"`
+	Action   string `json:"action,omitempty"`
+	Hole     string `json:"hole,omitempty"`
 	Value    string `json:"value"`
 	RunID    string `json:"runId"`
-	Dir      string `json:"dir"`
-	State    string `json:"state"` // succeeded or failed
-	Error    string `json:"error,omitempty"`
+	Dir      string `json:"dir,omitempty"`
+	State    string `json:"state"` // succeeded or failed; for an action also queued
+	// Joined and Detail are an action's answer: what the call was folded into, and what it says of itself.
+	Joined string `json:"joined,omitempty"`
+	Detail any    `json:"detail,omitempty"`
+	Error  string `json:"error,omitempty"`
 	// Linked is the listen-ran claim that links the run's last step to the rule and the claim; empty when
 	// the run recorded no step.
 	Linked    string `json:"linked,omitempty"`
@@ -538,6 +584,9 @@ func (l *Listener) fire(ctx context.Context, cfg *config.Config, r Rule, s said,
 		return nil, "", true
 	}
 	beforeQueue(o)
+	if r.Action != "" {
+		return l.call(ctx, cfg, r, s, value, o)
+	}
 	req := workflowmod.WorkflowRunRequest{Name: r.Workflow, Bindings: map[string]string{r.Hole: value},
 		Dir: runDir(cfg, r, s), Origin: o}
 	id, err := workflowmod.QueueRun(ctx, l.c, req)
@@ -569,6 +618,57 @@ func (l *Listener) fire(ctx context.Context, cfg *config.Config, r Rule, s said,
 		} else {
 			ran.Linked = said.ClaimID
 		}
+	}
+	return ran, "", false
+}
+
+// call runs a rule's action for a claim (ADR-026 A1.3): one journal line of kind action with the rule's
+// origin, the action's answer, and one listen-ran about the claim.
+func (l *Listener) call(ctx context.Context, cfg *config.Config, r Rule, s said, value string, o json.RawMessage) (*Ran, string, bool) {
+	journal := jobs.Dir(cfg.LocalDir)
+	id := jobs.NewID()
+	if err := jobs.Append(journal, workflowmod.JobsWriter, jobs.Line{ID: id, Kind: jobs.KindAction, Origin: o, State: jobs.Running}); err != nil {
+		return nil, "not queued: " + err.Error(), false
+	}
+	if first := firstRun(journal, o); first != nil && first.ID != id {
+		_ = jobs.Append(journal, workflowmod.JobsWriter, jobs.Line{ID: id, Kind: jobs.KindAction, State: jobs.Cancelled, Error: "run " + first.ID + " runs it"})
+		return nil, "run " + first.ID + " runs it", false
+	}
+	ran := &Ran{Rule: r.ID, Claim: s.id, Action: r.Action, Hole: r.Hole, Value: value, RunID: id, State: "succeeded"}
+	act, _, ok := module.LookupAction(r.Action)
+	var res module.ActionResult
+	var err error
+	if !ok {
+		err = fmt.Errorf("no linked module brings the action %q", r.Action)
+	} else {
+		res, err = act.Run(ctx, l.c.Dir(), module.ActionInput{Rule: r.ID, Claim: s.id, Hole: r.Hole, Value: value})
+	}
+	end := jobs.Line{ID: id, Kind: jobs.KindAction, State: jobs.Succeeded}
+	switch {
+	case err != nil:
+		ran.State, ran.Error = "failed", err.Error()
+		end.State, end.Error = jobs.Failed, err.Error()
+	case res.State == module.ActionQueued:
+		ran.State = "queued"
+	case res.State != module.ActionDone:
+		ran.State, ran.Error = "failed", fmt.Sprintf("the action answered %q, neither done nor queued", res.State)
+		end.State, end.Error = jobs.Failed, ran.Error
+	}
+	ran.Joined, ran.Detail = res.Joined, res.Detail
+	if b, merr := json.Marshal(res); merr == nil && err == nil {
+		end.Result = b
+	}
+	_ = jobs.Append(journal, workflowmod.JobsWriter, end)
+	// The link is about the claim: an action records no step (A1.3).
+	fields := map[string]string{"rule": r.ID, "claim": s.id, "action": r.Action, "state": ran.State}
+	if res.Joined != "" {
+		fields["joined"] = res.Joined
+	}
+	said, serr := l.c.Say(ctx, cockpit.SayRequest{Subject: s.id, Template: RanTemplate, Fields: fields})
+	if serr != nil {
+		ran.LinkError = serr.Error()
+	} else {
+		ran.Linked = said.ClaimID
 	}
 	return ran, "", false
 }
