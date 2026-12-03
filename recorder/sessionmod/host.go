@@ -144,6 +144,46 @@ type Pending struct {
 	Why  string `json:"why"`
 	At   string `json:"at"`
 	ID   string `json:"id,omitempty"` // a rule's look: what later calls join (N2)
+	// Joins are the ids of earlier entries this one carries on (a flush that could not deliver keeps them as one)
+	Joins []string `json:"joins,omitempty"`
+}
+
+// wakeIDs are the ids the entries carry, their own and the ones they joined.
+func wakeIDs(p []Pending) []string {
+	var out []string
+	for _, x := range p {
+		if x.ID != "" {
+			out = append(out, x.ID)
+		}
+		out = append(out, x.Joins...)
+	}
+	return out
+}
+
+// Delivered is one delivery of kept wakes, a line of state/<name>.delivered: which ids, when, and how
+// ("typed": the text arrived in the transcript; "context": handed over at a prompt).
+type Delivered struct {
+	IDs []string `json:"ids"`
+	At  string   `json:"at"`
+	How string   `json:"how"`
+}
+
+func (h *Host) deliveredPath(name string) string {
+	return filepath.Join(h.Home, "state", name+".delivered")
+}
+
+// delivered records that the wakes with these ids reached the session (nothing for wakes with no id).
+func (h *Host) delivered(name string, ids []string, how string) {
+	if len(ids) == 0 {
+		return
+	}
+	f, err := os.OpenFile(h.deliveredPath(name), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	b, _ := json.Marshal(Delivered{IDs: ids, At: now(), How: how})
+	f.Write(append(b, '\n'))
 }
 
 // Why a wake was kept. Only the waiting ones are typed again from a hook (retypable); one typed that did not
@@ -385,7 +425,13 @@ func (h *Host) Handover(name string, waitPID int) error {
 // Wake brings text to the session: typed when it runs idle in tmux with nobody watching, otherwise kept for
 // its next turn. A session that doesn't run is started first. The answer is "arrived" (the text is in the
 // transcript) or "queued: <why>"; a wake is never assumed delivered.
-func (h *Host) Wake(name, text string) (string, error) {
+func (h *Host) Wake(name, text string) (string, error) { return h.wake(name, text, nil) }
+
+// wake is Wake for kept wakes with these ids: kept again, they keep their ids.
+func (h *Host) wake(name, text string, joins []string) (string, error) {
+	keep := func(why string) (string, error) {
+		return "queued: " + why, h.keepPending(name, Pending{Text: text, Why: why, At: now(), Joins: joins})
+	}
 	s, err := h.session(name)
 	if err != nil {
 		return "", err
@@ -396,7 +442,7 @@ func (h *Host) Wake(name, text string) (string, error) {
 	if m == nil || !alive(m.PID) {
 		if _, _, up := h.pane(name); !up {
 			if err := h.Start(name, false); err != nil {
-				return h.keep(name, text, "could not start: "+err.Error())
+				return keep("could not start: " + err.Error())
 			}
 		}
 		for i := 0; i < 80; i++ { // its SessionStart hook writes the marker
@@ -406,18 +452,18 @@ func (h *Host) Wake(name, text string) (string, error) {
 			h.wait(0.5)
 		}
 		if m == nil || !alive(m.PID) {
-			return h.keep(name, text, "started, but no turn could begin yet")
+			return keep("started, but no turn could begin yet")
 		}
 		h.wait(4) // its prompt to be ready
 	}
 	switch {
 	case m.Owner == "panel" || m.Pane == "":
-		return h.keep(name, text, whyHeld+m.Owner)
+		return keep(whyHeld + m.Owner)
 	case m.Busy:
-		return h.keep(name, text, whyBusy)
+		return keep(whyBusy)
 	case h.clients(name) > 0:
 		h.tmux("display-message", "-t", "="+name+":", "kton: a wake-up waits for your next turn")
-		return h.keep(name, text, whyAttached)
+		return keep(whyAttached)
 	}
 	path := h.Adapter.Transcript(*s)
 	for try := 0; try < 2; try++ {
@@ -436,7 +482,7 @@ func (h *Host) Wake(name, text string) (string, error) {
 			return "arrived", nil
 		}
 	}
-	return h.keep(name, text, "typed but did not arrive")
+	return keep("typed but did not arrive")
 }
 
 // arrived waits up to 25 s for the start of text to appear in the transcript after offset.
@@ -475,11 +521,14 @@ func (h *Host) Flush(name string) (string, error) {
 		return fmt.Sprintf("kept: %d pending", len(p)), nil
 	}
 	h.take(name) // a hook that takes them at the same moment may deliver them twice; rare, and harmless
-	r, err := h.Wake(name, joinPending(p))
+	r, err := h.wake(name, joinPending(p), wakeIDs(p))
 	if err != nil {
 		for _, x := range p { // never lose kept wakes
-			h.keep(name, x.Text, x.Why)
+			h.keepPending(name, x)
 		}
+	}
+	if r == "arrived" {
+		h.delivered(name, wakeIDs(p), "typed")
 	}
 	return r, err
 }

@@ -520,3 +520,56 @@ func TestFlushKeepsWakesOnError(t *testing.T) {
 		t.Fatalf("pending after a failed flush: %+v", p)
 	}
 }
+
+// A rule's wake id says where the wake stands: kept, then delivered as context at the next prompt
+// (userinterface 03.12.: the window must see which session a wake reached and when).
+func TestWakesTraceContext(t *testing.T) {
+	h := host(t, fake{})
+	pane, pid := started(t, h)
+	h.Config.Look = "look"
+	h.spawn = func(...string) error { return nil }
+	hook(t, h, pid, pane, "UserPromptSubmit") // busy: the look waits
+	id, err := h.RuleWake("a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w, err := h.Wakes(id); err != nil || len(w) != 1 || w[0].State != "kept" || w[0].Session != "a" {
+		t.Fatalf("kept: %+v %v", w, err)
+	}
+	hook(t, h, pid, pane, "UserPromptSubmit")
+	if w, err := h.Wakes(id); err != nil || len(w) != 1 || w[0].State != "delivered" || w[0].How != "context" || w[0].DeliveredAt == "" {
+		t.Fatalf("delivered: %+v %v", w, err)
+	}
+	if _, err := h.Wakes("no-such-wake"); err == nil || !strings.Contains(err.Error(), "session.wake-unknown") {
+		t.Fatalf("unknown id: %v", err)
+	}
+}
+
+// A flush that types the look records it as typed.
+func TestWakesTraceTyped(t *testing.T) {
+	h := host(t, fake{})
+	started(t, h)
+	h.Config.Look = "look typed"
+	h.spawn = func(...string) error { return nil }
+	id, _ := h.RuleWake("a")
+	if r, err := h.Flush("a"); err != nil || r != "arrived" {
+		t.Fatalf("flush: %q %v", r, err)
+	}
+	if w, err := h.Wakes(id); err != nil || len(w) != 1 || w[0].State != "delivered" || w[0].How != "typed" {
+		t.Fatalf("delivered: %+v %v", w, err)
+	}
+}
+
+// A flush whose text did not arrive keeps the wake under its id.
+func TestWakesKeepIDWhenNotArrived(t *testing.T) {
+	h := host(t, fake{deaf: true})
+	started(t, h)
+	h.sleep = func(float64) {}
+	h.Config.Look = "look deaf"
+	h.spawn = func(...string) error { return nil }
+	id, _ := h.RuleWake("a")
+	h.Flush("a")
+	if w, err := h.Wakes(id); err != nil || len(w) != 1 || w[0].State != "kept" || w[0].Why != "typed but did not arrive" {
+		t.Fatalf("kept again: %+v %v", w, err)
+	}
+}
