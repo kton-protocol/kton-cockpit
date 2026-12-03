@@ -24,9 +24,10 @@ type Host struct {
 	Exe string
 
 	// for tests
-	pid     func() int       // the hook's session process
-	sleep   func(float64)    // seconds
-	watched func(string) int // terminals attached to a session
+	pid     func() int                 // the hook's session process
+	sleep   func(float64)              // seconds
+	watched func(string) int           // terminals attached to a session
+	spawn   func(args ...string) error // runs this module's command line in the background
 }
 
 // Open reads the instance at home.
@@ -142,22 +143,40 @@ type Pending struct {
 	Text string `json:"text"`
 	Why  string `json:"why"`
 	At   string `json:"at"`
+	ID   string `json:"id,omitempty"` // a rule's look: what later calls join (N2)
+}
+
+// Why a wake was kept. Only the waiting ones are typed again from a hook (retypable); one typed that did not
+// arrive is never retyped by a hook (kton-review on #361, F1): it goes as context at the next prompt.
+const (
+	whyBusy     = "busy"
+	whyAttached = "a person is attached"
+	whyHeld     = "held by the "
+	whyRule     = "a listen-rule"
+)
+
+func retypable(p Pending) bool {
+	return p.Why == whyBusy || p.Why == whyAttached || p.Why == whyRule || strings.HasPrefix(p.Why, whyHeld)
 }
 
 func now() string { return time.Now().Format("2006-01-02T15:04:05") }
 
 func (h *Host) keep(name, text, why string) (string, error) {
+	return "queued: " + why, h.keepPending(name, Pending{Text: text, Why: why, At: now()})
+}
+
+func (h *Host) keepPending(name string, p Pending) error {
 	if err := os.MkdirAll(filepath.Join(h.Home, "state"), 0o755); err != nil {
-		return "", err
+		return err
 	}
 	f, err := os.OpenFile(h.pendingPath(name), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
 	if err != nil {
-		return "", err
+		return err
 	}
 	defer f.Close()
-	b, _ := json.Marshal(Pending{Text: text, Why: why, At: now()})
+	b, _ := json.Marshal(p)
 	_, err = f.Write(append(b, '\n'))
-	return "queued: " + why, err
+	return err
 }
 
 func (h *Host) pending(name string) []Pending {
@@ -183,6 +202,21 @@ func (h *Host) take(name string) []Pending {
 	p := h.pending(name)
 	os.Remove(h.pendingPath(name))
 	return p
+}
+
+// background runs `session <args> --home H` detached from the caller (the listener's pass, the program's hook).
+func (h *Host) background(args ...string) error {
+	args = append(append([]string{"session"}, args...), "--home", h.Home)
+	if h.spawn != nil {
+		return h.spawn(args...)
+	}
+	cmd := exec.Command(h.exe(), args...)
+	detach(cmd)
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	go cmd.Wait()
+	return nil
 }
 
 // ---- operations
@@ -378,12 +412,12 @@ func (h *Host) Wake(name, text string) (string, error) {
 	}
 	switch {
 	case m.Owner == "panel" || m.Pane == "":
-		return h.keep(name, text, "held by the "+m.Owner)
+		return h.keep(name, text, whyHeld+m.Owner)
 	case m.Busy:
-		return h.keep(name, text, "busy")
+		return h.keep(name, text, whyBusy)
 	case h.clients(name) > 0:
 		h.tmux("display-message", "-t", "="+name+":", "kton: a wake-up waits for your next turn")
-		return h.keep(name, text, "a person is attached")
+		return h.keep(name, text, whyAttached)
 	}
 	path := h.Adapter.Transcript(*s)
 	for try := 0; try < 2; try++ {
@@ -434,6 +468,8 @@ func (h *Host) Flush(name string) (string, error) {
 	if len(p) == 0 {
 		return "nothing pending", nil
 	}
+	// only a running session takes them, when idle and unwatched; one a person stopped keeps them for its next
+	// start (stop is a person's word: no wake starts it again)
 	m := h.marker(name)
 	if m == nil || !alive(m.PID) || m.Busy || m.Owner == "panel" || h.clients(name) > 0 {
 		return fmt.Sprintf("kept: %d pending", len(p)), nil

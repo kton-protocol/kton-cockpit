@@ -29,9 +29,12 @@ import (
 
 // Config is an instance's config.json.
 type Config struct {
-	Tmux      string              `json:"tmux,omitempty"`      // the tmux server (tmux -L); default "kton-session"
-	Protected []string            `json:"protected,omitempty"` // sessions never stopped or made fresh
-	Sessions  map[string]*Session `json:"sessions"`
+	Tmux      string   `json:"tmux,omitempty"`      // the tmux server (tmux -L); default "kton-session"
+	Protected []string `json:"protected,omitempty"` // sessions never stopped or made fresh
+	// Look is the line a listen-rule's wake types (session.wake): it carries no order, only "look" (P1: the
+	// core holds no such text). Without it the action refuses.
+	Look     string              `json:"look,omitempty"`
+	Sessions map[string]*Session `json:"sessions"`
 }
 
 // Session is one named session.
