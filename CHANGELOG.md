@@ -81,6 +81,14 @@ v0.5.3. Reviewed by kton-review.
 
 ### Fixed
 
+- **A co-signature of a claim that replaces into another scope reaches the replaced claim's `nk:replacedBy`**
+  (kton-review on #351: `COCKPIT_PROP_SEED=211594` failed `TestOxigraph_APatchedViewIsAFullBuild` on main). When
+  the replaced claim's signer co-signed a replacer from another scope, the replaced claim gained `nk:replacedBy`
+  in its scope's graph, the reader's own (ADR-025 Q8), while that graph's identity (heads and attestations of its
+  own scope) stayed: the patch refused the view, and the full build it fell back to kept the graph listed under
+  that identity, without the `nk:replacedBy`. The identity of a scope graph replaced into from other scopes now
+  names their heads and attestation digests too, so such a co-signature moves it (SPEC §12.4).
+
 - **The feed and a say's union check read the sources only while no pull rewrites them** (kton-review, follow-up
   on #328): `ask feed` and `UnionResolves` open the sources' clones in place, like a union read, and now hold
   the sources shared while they do; a `federation pull` waits for them, and they wait for a pull under way.

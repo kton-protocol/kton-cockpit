@@ -2011,7 +2011,9 @@ while no other reader's mark lists it, on a copy otherwise), else builds it; eve
 full build of the reader's own inputs puts there, and every `nk:signer` in it MUST be one of the reader's trusted
 keys. A graph whose scope receives a replacement from another scope, or that a reader derives on a copy at
 `shareMaxClaims` (2000) claims or more, carries the reader's slot in its identity and is its own; a later claim in
-another scope that replaces a claim of a scope touches that scope. Before adopting, a reader asks whether a graph has
+another scope that replaces a claim of a scope touches that scope. A replaced claim's `nk:replacedBy` follows the
+replacer's signers (a co-signature by the replaced claim's signer retires it), so the identity of a graph whose
+scope is replaced into from other scopes also names, for each of them, its heads and attestation digests. Before adopting, a reader asks whether a graph has
 a signer outside its trusted keys; on yes it builds its own and names the graph in the answer's `index` section
 (`refused`). Graphs are shared on every daemon of store schema 3, with no mode, and only between readers that keep
 their bookkeeping in one index directory (an `index.url` daemon's readers keep theirs apart). A reader takes its
@@ -2031,7 +2033,8 @@ could before the graphs were shared.
 > `TestShared_AReaderNeverListsAGraphWithAnUntrustedSigner`, `TestShared_TheSignerCheckRefusesAGraphWithAnUntrustedSigner`,
 > `TestShared_ALaterCrossScopeReplacementTouchesItsTarget`, `TestShared_AnAdoptedGraphIsNotPatchedBeforeTheMarkListsIt`,
 > `TestShared_EveryDaemonShares`, `TestShared_AQueryInFlightKeepsTheGraphsItsViewListed`,
-> `TestShared_AQueryInFlightFindsItsGraphsByTheirMetadata`, `TestShared_AGraphAQueryInFlightReadsIsNotPatchedInPlace`, `TestOxigraph_APatchedViewIsAFullBuild` (three readers, each held against a full build
+> `TestShared_AQueryInFlightFindsItsGraphsByTheirMetadata`, `TestShared_AGraphAQueryInFlightReadsIsNotPatchedInPlace`, `TestOxigraph_AWholeBuildKeepsNoGraphAReplacersCoSignatureChanged`,
+> `TestOxigraph_APatchedViewNeedsEachNeighbourAndEachArrival` (seed 211594's co-signature into another scope), `TestOxigraph_APatchedViewIsAFullBuild` (three readers, each held against a full build
 > of its own with nothing shared, every identity with one content), `TestSparql_TheExamplesAnswerOverAFixture` (a copy of
 > the checkout, its registries at other paths, lists the same graphs and answers every example alike) (`-tags docker`),
 > `TestViewState_ScopeGraphIsTheListedGraph`.

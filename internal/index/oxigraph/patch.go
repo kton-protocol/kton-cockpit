@@ -838,9 +838,17 @@ func (d *Daemon) patchView(ctx context.Context, in patchIn) (ds *prepared, ok bo
 
 	// The identities of the touched scopes (D2.1): heads from the chain graph and what this patch admits, the
 	// attestation rows of the reader's registries under its trusted keys.
+	// A scope replaced into from other scopes names theirs too (crossIdentity).
+	idScopes := map[string]bool{}
+	for s := range touched {
+		idScopes[s] = true
+		for _, f := range cross[s] {
+			idScopes[f] = true
+		}
+	}
 	headSet := map[string]map[string]bool{}
 	var scoped []string
-	for s := range touched {
+	for s := range idScopes {
 		if s != Unscoped {
 			scoped = append(scoped, oNS+s)
 			headSet[s] = map[string]bool{}
@@ -872,7 +880,7 @@ func (d *Daemon) patchView(ctx context.Context, in patchIn) (ds *prepared, ok bo
 		}
 	}
 	touchedList := slices.Sorted(maps.Keys(touched))
-	att, err := d.attestRows(ctx, nektonRegs, touchedList, trusted)
+	att, err := d.attestRows(ctx, nektonRegs, slices.Sorted(maps.Keys(idScopes)), trusted)
 	if err != nil {
 		return nil, false, err
 	}
@@ -929,8 +937,15 @@ func (d *Daemon) patchView(ctx context.Context, in patchIn) (ds *prepared, ok bo
 		pub := identityOf(d.domain(), in.built.fingerprint, s, hs, att[s], "")
 		p := &scopePlan{scope: s, old: o, public: pub, identity: pub}
 		large := o.graph != "" && claimsIn(o.graph) >= shareMaxClaims
-		if p.private = cross[s] || o.private || large || shareNothing || len(att[s]) == 0; p.private {
+		if p.private = cross[s] != nil || o.private || large || shareNothing || len(att[s]) == 0; p.private {
 			p.identity = identityOf(d.domain(), in.built.fingerprint, s, hs, att[s], slot)
+			if from := cross[s]; from != nil {
+				heads := map[string][]string{}
+				for _, f := range from {
+					heads[f] = slices.Collect(maps.Keys(headSet[f]))
+				}
+				p.identity = crossIdentity(p.identity, from, heads, att)
+			}
 		}
 		if o.graph != "" && p.identity == o.identity {
 			continue // its graph stays as it is
