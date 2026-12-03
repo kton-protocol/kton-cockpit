@@ -1,0 +1,506 @@
+package listenmod
+
+import (
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	nclaim "kton.dev/nekton/claim"
+	nregistry "kton.dev/nekton/registry"
+
+	"github.com/kton-protocol/kton-cockpit/cockpit"
+	"github.com/kton-protocol/kton-cockpit/cockpit/source"
+	"github.com/kton-protocol/kton-cockpit/cockpit/testrepo"
+	"github.com/kton-protocol/kton-cockpit/cockpit/workflowmod"
+	"github.com/kton-protocol/kton-cockpit/internal/jobs"
+)
+
+// fixture is a repository whose listener reads rules from the scope "rules", with a step to say claims about.
+type fixture struct {
+	r     *testrepo.Repo
+	c     *cockpit.Cockpit
+	scope string
+	step  string // a foton id
+	runs  []workflowmod.WorkflowRunRequest
+	fail  error // what the fake workflow run answers, when set
+	// failAfterStep makes the failed run record its step in the journal first, as WorkflowRun does.
+	failAfterStep bool
+}
+
+func newFixture(t *testing.T) *fixture {
+	t.Helper()
+	r := testrepo.New(t)
+	f := &fixture{r: r, c: cockpit.New(cockpit.Start{Dir: r.Root})}
+	f.scope = r.SeedScope(t, "rules")
+	raw := r.Config(t).Raw
+	raw.Claims.AllowedTemplates = append(raw.Claims.AllowedTemplates, "describes")
+	raw.Claims.AllowedModules = []string{"listen"}
+	raw.Claims.Scopes = map[string]string{"rules": f.scope}
+	raw.Listen.Rules = []string{"rules"}
+	r.WriteConfig(t, raw)
+	r.Use(t)
+	r.Write(t, "data/in.txt", "in\n")
+	r.Write(t, "data/out.txt", "out\n")
+	pub, err := f.c.Publish(context.Background(), cockpit.PublishRequest{Cmd: "cp data/in.txt data/out.txt",
+		Inputs: []string{"data/in.txt"}, Outputs: []string{"data/out.txt"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.step = pub.FotonID
+	was := runWorkflow
+	runWorkflow = func(ctx context.Context, c *cockpit.Cockpit, in workflowmod.WorkflowRunRequest) (*workflowmod.WorkflowRunResult, error) {
+		f.runs = append(f.runs, in)
+		if f.fail != nil {
+			if f.failAfterStep {
+				cfg, _ := c.Config(ctx)
+				_ = jobs.Append(jobs.Dir(cfg.LocalDir), workflowmod.JobsWriter, jobs.Line{ID: in.RunID, Kind: jobs.KindWorkflow,
+					State: jobs.Failed, Error: f.fail.Error(), Steps: []string{f.step}})
+			}
+			return nil, f.fail
+		}
+		return &workflowmod.WorkflowRunResult{RunID: in.RunID, Name: in.Name, Dir: in.Dir, Bindings: in.Bindings,
+			Steps: []workflowmod.WorkflowRunStep{{ID: "only", FotonID: f.step}}}, nil
+	}
+	t.Cleanup(func() { runWorkflow = was })
+	return f
+}
+
+// rule says a listen-rule into the scope rules, about the workflow it runs.
+func (f *fixture) rule(t *testing.T, fields map[string]string) string {
+	t.Helper()
+	res, err := f.c.Say(context.Background(), cockpit.SayRequest{Subject: "urn:example:workflow:" + fields["workflow"],
+		Template: RuleTemplate, Scope: "rules", Fields: fields})
+	if err != nil {
+		t.Fatalf("say a rule: %v", err)
+	}
+	return res.ClaimID
+}
+
+func (f *fixture) describe(t *testing.T, value string) string {
+	t.Helper()
+	res, err := f.c.Say(context.Background(), cockpit.SayRequest{Subject: f.step, Template: "describes",
+		Fields: map[string]string{"value": value}})
+	if err != nil {
+		t.Fatalf("say describes: %v", err)
+	}
+	return res.ClaimID
+}
+
+func (f *fixture) now(t *testing.T) string {
+	t.Helper()
+	cur, err := f.c.EventsCursor(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cur
+}
+
+func (f *fixture) pass(t *testing.T, cursor string) *PassResult {
+	t.Helper()
+	res, err := New(f.c).Pass(context.Background(), cursor)
+	if err != nil {
+		t.Fatalf("pass: %v", err)
+	}
+	return res
+}
+
+func refusal(t *testing.T, err error) string {
+	t.Helper()
+	var r *cockpit.Refusal
+	if !errors.As(err, &r) {
+		t.Fatalf("want a refusal, got %v", err)
+	}
+	return r.Code
+}
+
+// Without listen.rules the listener is off: every entry point refuses listen.off and nothing runs. A
+// listen.rules entry that names no scope is refused when the configuration loads (ADR-026 section 1).
+func TestListen_OffUntilConfigured(t *testing.T) {
+	f := newFixture(t)
+	f.rule(t, map[string]string{"on": "describes", "workflow": "greet", "hole": "name", "value": "id"})
+	raw := f.r.Config(t).Raw
+	raw.Listen.Rules = nil
+	f.r.WriteConfig(t, raw)
+	f.describe(t, "x")
+	_, err := New(f.c).Pass(context.Background(), "")
+	if code := refusal(t, err); code != "listen.off" {
+		t.Errorf("pass: want listen.off, got %s", code)
+	}
+	if _, err := Rules(context.Background(), f.c); refusal(t, err) != "listen.off" {
+		t.Errorf("rules: want listen.off: %v", err)
+	}
+	if err := Listen(context.Background(), f.c, ListenRequest{Once: true}, func(*PassResult, error) {}); refusal(t, err) != "listen.off" {
+		t.Errorf("listen: want listen.off: %v", err)
+	}
+	if len(f.runs) != 0 {
+		t.Errorf("nothing runs while off: %v", f.runs)
+	}
+	raw.Listen.Rules = []string{"rules"}
+	raw.Claims.AllowedModules = nil
+	f.r.WriteConfig(t, raw)
+	if _, err := f.c.Config(context.Background()); err == nil || !strings.Contains(err.Error(), "allowedModules") {
+		t.Errorf("listen.rules without the module allowed (no listen-ran could be said): want refused at load, got %v", err)
+	}
+	raw.Claims.AllowedModules = []string{"listen"}
+	raw.Listen.Rules = []string{"no-such-scope"}
+	f.r.WriteConfig(t, raw)
+	if _, err := f.c.Config(context.Background()); err == nil || !strings.Contains(err.Error(), "listen.rules") {
+		t.Errorf("a listen.rules entry that is no scope: want refused at load, got %v", err)
+	}
+}
+
+// A claim a rule matches runs the rule's workflow with the hole filled from the claim's id, its about or
+// a field, in a folder named after the claim and the rule, and a signed listen-ran links the run's last
+// step to the rule and the claim (ADR-026 sections 2 and 4).
+func TestListen_AMatchRunsTheWorkflowWithTheHoleFilled(t *testing.T) {
+	f := newFixture(t)
+	byID := f.rule(t, map[string]string{"on": "describes", "workflow": "greet", "hole": "name", "value": "id"})
+	byAbout := f.rule(t, map[string]string{"on": "describes", "workflow": "greet", "hole": "name", "value": "about"})
+	byField := f.rule(t, map[string]string{"on": "https://kton.dev/v/no-such", "workflow": "greet", "hole": "name", "value": "field:value"})
+	byField2 := f.rule(t, map[string]string{"on": "describes", "on-field": "value=data/ada.txt", "workflow": "greet", "hole": "name", "value": "field:value"})
+	start := f.now(t)
+	claim := f.describe(t, "data/ada.txt")
+
+	res := f.pass(t, start)
+	if len(res.Ran) != 3 || len(f.runs) != 3 {
+		t.Fatalf("want three runs (id, about, field), got %+v", res)
+	}
+	want := map[string]string{byID: claim, byAbout: f.step, byField2: "data/ada.txt"}
+	dirs := map[string]bool{}
+	for i, ran := range res.Ran {
+		if ran.State != "succeeded" || ran.Claim != claim || want[ran.Rule] == "" || ran.Linked == "" {
+			t.Errorf("run %d: %+v", i, ran)
+		}
+		if got := f.runs[i].Bindings["name"]; got != want[ran.Rule] || len(f.runs[i].Bindings) != 1 {
+			t.Errorf("rule %s: want the hole bound to %s, got %v", ran.Rule, want[ran.Rule], f.runs[i].Bindings)
+		}
+		if ran.Rule == byField {
+			t.Errorf("a rule on another predicate ran")
+		}
+		wantDir := "work/greet/" + strings.TrimPrefix(claim, "sha256:")[:12] + "-" + strings.TrimPrefix(ran.Rule, "sha256:")[:12]
+		if f.runs[i].Dir != wantDir || dirs[wantDir] {
+			t.Errorf("want the run in its own %s, got %s", wantDir, f.runs[i].Dir)
+		}
+		dirs[wantDir] = true
+		var o origin
+		if json.Unmarshal(f.runs[i].Origin, &o) != nil || o.Rule != ran.Rule || o.Claim != claim || o.Kind != "listen" {
+			t.Errorf("the run's origin names the rule and the claim: %s", f.runs[i].Origin)
+		}
+	}
+	// The link is a trusted claim about the run's last step, naming the rule and the claim.
+	about, err := f.c.Ask(context.Background(), cockpit.AskRequest{Query: "about", Ref: f.step})
+	if err != nil {
+		t.Fatal(err)
+	}
+	links := 0
+	for _, cl := range about.Claims {
+		if o, _ := cl.Object.(map[string]any); cl.Predicate == "https://kton.dev/v/listen-ran" && o["claim"] == claim && o["state"] == "succeeded" {
+			links++
+		}
+	}
+	if links != 3 {
+		t.Errorf("want three listen-ran claims about the step, got %d", links)
+	}
+}
+
+// Each matching claim runs once: a pass read again from the same cursor, or from the beginning, finds the
+// runs in the jobs journal and skips them; two listeners that queued the same run leave only the oldest
+// (ADR-026 section 5).
+func TestListen_EachMatchRunsOnce(t *testing.T) {
+	f := newFixture(t)
+	f.rule(t, map[string]string{"on": "describes", "workflow": "greet", "hole": "name", "value": "id"})
+	start := f.now(t)
+	f.describe(t, "one")
+	if res := f.pass(t, start); len(res.Ran) != 1 {
+		t.Fatalf("want one run: %+v", res)
+	}
+	for _, from := range []string{start, ""} {
+		res := f.pass(t, from)
+		if len(res.Ran) != 0 || len(res.Skipped) != 1 || !strings.Contains(res.Skipped[0].Why, "ran before") {
+			t.Errorf("read again from %q: want it skipped as ran before: %+v", from, res)
+		}
+	}
+	if len(f.runs) != 1 {
+		t.Errorf("want one run in all: %d", len(f.runs))
+	}
+
+	// Another listener queues the same run between this one's look at the journal and its queueing: the
+	// older run goes on, and this one ends its own as cancelled.
+	var other string
+	beforeQueue = func(o json.RawMessage) {
+		var err error
+		if other, err = workflowmod.QueueRun(context.Background(), f.c, workflowmod.WorkflowRunRequest{Origin: o}); err != nil {
+			t.Error(err)
+		}
+	}
+	t.Cleanup(func() { beforeQueue = func(json.RawMessage) {} })
+	start = f.now(t)
+	f.describe(t, "two")
+	res := f.pass(t, start)
+	if len(res.Ran) != 0 || len(res.Skipped) != 1 || res.Skipped[0].Why != "run "+other+" runs it" || len(f.runs) != 1 {
+		t.Fatalf("want this listener's run left to the older one: %+v", res)
+	}
+	all, _ := workflowmod.ListRuns(context.Background(), f.c, workflowmod.RunListRequest{})
+	cancelled := 0
+	for _, r := range all.Runs {
+		if r.State == jobs.Cancelled {
+			cancelled++
+		}
+	}
+	if cancelled != 1 {
+		t.Errorf("want this listener's own run ended as cancelled: %+v", all.Runs)
+	}
+}
+
+// The oldest run of an origin is the first by the time its first line was written, then by id.
+func TestListen_TheFirstRunOfAnOriginIsOrderedAcrossWriters(t *testing.T) {
+	dir := t.TempDir()
+	o := json.RawMessage(`{"kind":"listen","rule":"r","claim":"c"}`)
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	must(jobs.Append(dir, "b-writer", jobs.Line{ID: "id-2", Kind: jobs.KindWorkflow, Origin: o, State: jobs.Queued}))
+	time.Sleep(1100 * time.Millisecond)
+	must(jobs.Append(dir, "a-writer", jobs.Line{ID: "id-1", Kind: jobs.KindWorkflow, Origin: o, State: jobs.Queued}))
+	if first := firstRun(dir, o); first == nil || first.ID != "id-2" {
+		t.Errorf("want the run queued first, whatever its writer or id: %+v", first)
+	}
+}
+
+// on-field and on-signer narrow what a rule reacts to.
+func TestListen_OnFieldAndOnSignerNarrowTheMatch(t *testing.T) {
+	f := newFixture(t)
+	f.rule(t, map[string]string{"on": "describes", "on-field": "value=wanted", "workflow": "greet", "hole": "name", "value": "id"})
+	f.rule(t, map[string]string{"on": "describes", "on-signer": "someone-else", "workflow": "greet", "hole": "name", "value": "id"})
+	start := f.now(t)
+	f.describe(t, "not wanted")
+	if res := f.pass(t, start); len(res.Ran) != 0 {
+		t.Fatalf("neither rule matches: %+v", res)
+	}
+	start = f.now(t)
+	f.describe(t, "wanted")
+	if res := f.pass(t, start); len(res.Ran) != 1 {
+		t.Fatalf("the on-field rule matches, the on-signer one does not: %+v", res)
+	}
+}
+
+// A rule signed by a key the trust tiers do not hold is never read, so it runs nothing; nor does a rule
+// in a scope listen.rules does not name (ADR-026 section 2).
+func TestListen_AnUntrustedRuleDoesNothing(t *testing.T) {
+	f := newFixture(t)
+	head, _, _ := f.r.ScopeHead(t, f.scope)
+	_, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	env, stranger, err := nclaim.SignWith(nclaim.Spec{
+		Subject:   []nclaim.SubjectSpec{{URI: "urn:example:workflow:greet"}},
+		Predicate: RulePredicate,
+		Object:    map[string]any{"on": "describes", "workflow": "greet", "hole": "name", "value": "id"},
+		By:        "key:stranger", When: time.Now().UTC().Format(time.RFC3339),
+		Scope: f.scope, Prev: head,
+	}, priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reg, err := nregistry.OpenForWrite(f.r.Config(t).NektonDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := reg.Add(env); err != nil {
+		t.Fatal(err)
+	}
+	// A trusted rule outside the listen.rules scopes.
+	if _, err := f.c.Say(context.Background(), cockpit.SayRequest{Subject: "urn:example:workflow:greet", Template: RuleTemplate,
+		Fields: map[string]string{"on": "describes", "workflow": "greet", "hole": "name", "value": "id"}}); err != nil {
+		t.Fatal(err)
+	}
+	rules, err := Rules(context.Background(), f.c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rules.Rules) != 0 || len(rules.Ignored) != 0 {
+		t.Fatalf("the untrusted rule %s and the unscoped one are not read: %+v", stranger, rules)
+	}
+	start := f.now(t)
+	f.describe(t, "x")
+	if res := f.pass(t, start); len(res.Ran) != 0 || len(f.runs) != 0 {
+		t.Errorf("nothing runs: %+v", res)
+	}
+}
+
+// A rule replaced by a later rule of the same signers about the same workflow stops, a rule with state
+// off does nothing, and a rule that does not read is listed with why (ADR-026 section 2).
+func TestListen_ReplacedOffAndUnreadableRules(t *testing.T) {
+	f := newFixture(t)
+	old := f.rule(t, map[string]string{"on": "describes", "workflow": "greet", "hole": "name", "value": "id"})
+	f.rule(t, map[string]string{"on": "describes", "workflow": "greet", "hole": "name", "value": "about", "replaces": old})
+	off := f.rule(t, map[string]string{"on": "describes", "workflow": "other", "hole": "name", "value": "id", "state": "off"})
+	bad := f.rule(t, map[string]string{"on": "describes", "workflow": "other", "hole": "name", "value": "whatever"})
+	rules, err := Rules(context.Background(), f.c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	why := map[string]string{}
+	for _, i := range rules.Ignored {
+		why[i.ID] = i.Why
+	}
+	if len(rules.Rules) != 1 || rules.Rules[0].Value != "about" {
+		t.Errorf("want only the replacing rule in force: %+v", rules.Rules)
+	}
+	if !strings.HasPrefix(why[old], "replaced by") || why[off] != "state off" || !strings.Contains(why[bad], "none of id") {
+		t.Errorf("want each ignored with why: %v", why)
+	}
+	start := f.now(t)
+	f.describe(t, "x")
+	if res := f.pass(t, start); len(res.Ran) != 1 || f.runs[0].Bindings["name"] != f.step {
+		t.Errorf("want one run, by the replacing rule: %+v", res)
+	}
+}
+
+// A run that fails ends failed in the journal and in the pass, and is not run again (ADR-026 section 6).
+func TestListen_AFailedRunIsReportedAndNotRetried(t *testing.T) {
+	f := newFixture(t)
+	f.rule(t, map[string]string{"on": "describes", "workflow": "greet", "hole": "name", "value": "id"})
+	f.fail = errors.New("step greet: refused")
+	start := f.now(t)
+	f.describe(t, "x")
+	res := f.pass(t, start)
+	if len(res.Ran) != 1 || res.Ran[0].State != "failed" || !strings.Contains(res.Ran[0].Error, "refused") || res.Ran[0].Linked != "" {
+		t.Fatalf("want one failed run, no link (no step recorded): %+v", res)
+	}
+	st, err := workflowmod.RunStatus(context.Background(), f.c, res.Ran[0].RunID)
+	if err != nil || st.State != jobs.Failed {
+		t.Errorf("want the journal to say failed: %+v %v", st, err)
+	}
+	f.fail = nil
+	if again := f.pass(t, start); len(again.Ran) != 0 || len(f.runs) != 1 {
+		t.Errorf("a failed run is not retried: %+v", again)
+	}
+
+	// A run that failed after it recorded a step is linked to the rule and the claim all the same.
+	f.fail, f.failAfterStep = errors.New("step two: refused"), true
+	start = f.now(t)
+	f.describe(t, "y")
+	res = f.pass(t, start)
+	if len(res.Ran) != 1 || res.Ran[0].State != "failed" || res.Ran[0].Linked == "" {
+		t.Fatalf("want the failed run linked through its recorded step: %+v", res)
+	}
+}
+
+// A registry the feed read again from its start because its numbering changed runs nothing in that pass:
+// its matches are reported as skipped (ADR-026 section 3).
+func TestListen_ARenumberedRegistryRunsNothing(t *testing.T) {
+	f := newFixture(t)
+	f.rule(t, map[string]string{"on": "describes", "workflow": "greet", "hole": "name", "value": "id"})
+	f.describe(t, "old")
+	start := f.now(t)
+	seq := filepath.Join(f.r.Config(t).NektonDir, ".seq")
+	b, err := os.ReadFile(seq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m map[string]any
+	if err := json.Unmarshal(b, &m); err != nil {
+		t.Fatal(err)
+	}
+	m["epoch"] = "renumbered-by-the-test"
+	b, _ = json.Marshal(m)
+	if err := os.WriteFile(seq, b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	res := f.pass(t, start)
+	if len(res.Ran) != 0 || len(res.Skipped) != 1 || !strings.Contains(res.Skipped[0].Why, "renumbered") {
+		t.Errorf("want the old claim skipped as read again: %+v", res)
+	}
+	if len(f.runs) != 0 {
+		t.Errorf("nothing runs: %v", f.runs)
+	}
+}
+
+// The listener's own listen-ran claims never run anything: a rule on them would run on the link of its own
+// run, once per pass, without end (kton-review F1 on #350). listen rules says why it is not followed.
+func TestListen_ItsOwnLinksRunNothing(t *testing.T) {
+	f := newFixture(t)
+	cur := f.now(t)
+	f.rule(t, map[string]string{"on": "describes", "workflow": "greet", "hole": "name", "value": "id"})
+	self := f.rule(t, map[string]string{"on": RanTemplate, "workflow": "echo", "hole": "name", "value": "id"})
+	f.describe(t, "start")
+	for i := 0; i < 4; i++ {
+		cur = f.pass(t, cur).Cursor
+	}
+	if len(f.runs) != 1 || f.runs[0].Name != "greet" {
+		t.Fatalf("want the one run of the describes rule, none on its link: %+v", f.runs)
+	}
+	rules, err := Rules(context.Background(), f.c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, i := range rules.Ignored {
+		if i.ID == self && strings.Contains(i.Why, RanTemplate) {
+			return
+		}
+	}
+	t.Errorf("want the rule on listen-ran listed as not followed, with why: %+v", rules)
+}
+
+// A source that joins the federation after the cursor is read from its start: its old claims run nothing,
+// and each match is reported skipped (kton-review F3 on #350, SPEC §12.7).
+func TestListen_ASourceThatJoinedRunsNothingOfItsPast(t *testing.T) {
+	f := newFixture(t)
+	f.rule(t, map[string]string{"on": "describes", "workflow": "greet", "hole": "name", "value": "id"})
+	theirs := testrepo.New(t)
+	raw := theirs.Config(t).Raw
+	raw.Claims.AllowedTemplates = append(raw.Claims.AllowedTemplates, "describes")
+	theirs.WriteConfig(t, raw)
+	// COCKPIT_REPO_DIR names the repository a cockpit works in, whatever its Start says.
+	theirSay := func(value string) {
+		t.Helper()
+		theirs.Use(t)
+		defer f.r.Use(t)
+		if _, err := cockpit.New(cockpit.Start{}).Say(context.Background(), cockpit.SayRequest{Subject: f.step,
+			Template: "describes", Fields: map[string]string{"value": value}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	theirSay("old, from theirs")
+	// Their key is trusted here, so their claim would match.
+	pubs, _ := filepath.Glob(filepath.Join(theirs.Root, ".kton", "keys", "self", "*.pub"))
+	for _, p := range pubs {
+		b, err := os.ReadFile(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(f.r.Root, ".kton", "keys", "self", "theirs-"+filepath.Base(p)), b, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	start := f.now(t)
+	ours := f.r.Config(t).Raw
+	b, _ := json.Marshal(map[string]string{"name": "theirs", "kind": "dir", "path": theirs.Root})
+	var spec source.Spec
+	if err := json.Unmarshal(b, &spec); err != nil {
+		t.Fatal(err)
+	}
+	ours.Federation.Sources = []source.Spec{spec}
+	f.r.WriteConfig(t, ours)
+	res := f.pass(t, start)
+	if len(res.Ran) != 0 || len(f.runs) != 0 || len(res.Skipped) != 1 || !strings.Contains(res.Skipped[0].Why, "theirs") {
+		t.Fatalf("want their old claim skipped, nothing run: %+v", res)
+	}
+	// Once read to its end, the source's new claims run.
+	theirSay("new, from theirs")
+	if again := f.pass(t, res.Cursor); len(again.Ran) != 1 {
+		t.Errorf("want their new claim run: %+v", again)
+	}
+}

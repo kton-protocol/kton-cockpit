@@ -1476,11 +1476,17 @@ without reading the registry's files.
   give nothing again; one whose numbering changed MUST be read from its start. Records beyond the
   limit (default 1000, at most 10000) MUST be left to the next page, and the answer MUST say so
   (`more`); across pages a record of a registry MUST come once.
+- A registry read from its start although the cursor was not the beginning MUST be named in the answer
+  (`reread`: `own`, or the source's name), on every page until it has been read to its end, so a follower
+  can tell that its records after the cursor include old ones: one whose numbering changed since the cursor,
+  and a source the cursor does not know (it joined the federation since, or held nothing then). The own
+  registry unknown to a cursor held nothing then, and is not named. A cursor of `""` names none.
 - `ref`, `sparql` and `filter` MUST be refused beside it, and so MUST a cursor this cockpit did not
   hand out.
 
 > **Checked by:** `TestFeed_TheRecordsAfterACursorWithTheirSigner`, `TestFeed_RefusesWhatItDoesNotTake`,
-> `TestSignersOf_EveryTrustedKeyThatVerifiesARecord`.
+> `TestSignersOf_EveryTrustedKeyThatVerifiesARecord`, `TestFeed_ARenumberedRegistryIsNamedReread`,
+> `TestFeed_ASourceThatJoinedIsNamedReread`.
 
 ### 9.11 The query view's vocabulary
 
@@ -2282,6 +2288,49 @@ operator command, not a verb: it signs nothing and writes no record.
 > `TestLoad_APathIsCheckedWhereItLeads`, `TestLoad_TheTripleLimitAndAChangedFile`,
 > `TestLoadGraph_NeverWritesOverARecordsGraph`, `TestLoad_AnOwnIndexIsNotBoundByTheSharedLimit` (all `-tags docker`),
 > `TestLoad_TheSharedIndexTakesABoundedLoad`, `TestWanted_TheMemoryFileIsTheFloor`, `TestSharedIndex_ByDirectoryAndAddress`.
+
+### 12.7 A listener *(optional)*
+
+The module `listen` ([ADR-026](../docs/decisions/adr-026-a-listener-runs-a-workflow-on-a-claim.md)) runs an
+installed workflow when a trusted claim matches a rule, with one hole filled from that claim. It knows
+templates, fields, workflows and holes, and no consumer's vocabulary.
+
+- It MUST do nothing until `listen.rules` names at least one scope (a name in `claims.scopes` or a scope id):
+  `listen run`, `listen rules` and their Go functions MUST refuse with `listen.off`. An entry that is neither
+  MUST be refused when the configuration loads, and so MUST `listen.rules` when `claims.allowedModules` does
+  not name `listen` (the listener could not say the `listen-ran` that links a run to its rule).
+- A rule is a claim of the module's template `listen-rule` (`on`, optional `on-field` NAME=VALUE and
+  `on-signer`, `workflow`, `hole`, `value` = `id` | `about` | `field:NAME`, optional `state` and `replaces`),
+  offered to `say` when `claims.allowedModules` names `listen`. A rule SHOULD be about the workflow it runs (a
+  URI the operator chooses for it), since a replacement must share what it is about. A rule MUST count only
+  when a key of the trust tiers verifies it and it stands in a scope `listen.rules` names; a rule no trusted
+  key signed MUST NOT run anything. A rule MUST stop when replaced as §9.11 defines `nk:replacedBy` (every
+  signer of it signed the replacing rule, and both are about the same thing), and a rule with `state off`
+  MUST NOT run anything. A claim of the template `listen-ran` MUST NOT run anything, and a rule whose `on`
+  names it MUST NOT count: the listener would run on the link of its own run, without end. A rule that does
+  not read MUST be listed by `listen rules` with why.
+- `listen run` MUST follow the feed (§9.10) from `--since` or, without it, from now, and print one JSON line
+  per pass with the cursor to resume from; the cockpit MUST NOT keep the cursor. A claim matches a rule when
+  `on` is its template (as this repository's templates name its predicate) or its predicate, `on-field`'s
+  field has that value, and `on-signer` is a keyid or name of a key that verifies it.
+- A match MUST run the workflow as `workflow run` does, the hole bound to the value (the claim's id, its first
+  subject, or the field as signed), in `<runs.dir>/<workflow>/<claim12>-<rule12>`. A run that recorded a step
+  MUST end with one claim of the template `listen-ran` about its last step, naming the rule, the claim, the
+  workflow and whether the run succeeded. A claim without the value MUST run nothing and be reported skipped.
+- Each rule MUST run at most once per claim: the run's journal line carries the origin `{kind: listen, rule,
+  claim}`, and a run of that origin already in the jobs journal MUST be skipped; of two listeners that queued
+  it, only the oldest run (by the time of its first line, then its id) MUST go on. A failed run MUST end failed
+  in the journal and MUST NOT be retried.
+- A match from a registry the feed names `reread` (renumbered, or a source that joined after the cursor) MUST
+  NOT run in that pass; it MUST be reported skipped. A source's claims that arrive after it was read to its
+  end run as any other.
+
+> **Checked by:** `TestListen_OffUntilConfigured`, `TestListen_AMatchRunsTheWorkflowWithTheHoleFilled`,
+> `TestListen_EachMatchRunsOnce`, `TestListen_TheFirstRunOfAnOriginIsOrderedAcrossWriters`,
+> `TestListen_OnFieldAndOnSignerNarrowTheMatch`, `TestListen_AnUntrustedRuleDoesNothing`,
+> `TestListen_ReplacedOffAndUnreadableRules`, `TestListen_AFailedRunIsReportedAndNotRetried`,
+> `TestListen_ARenumberedRegistryRunsNothing`, `TestListen_ItsOwnLinksRunNothing`,
+> `TestListen_ASourceThatJoinedRunsNothingOfItsPast`, `TestListen_AClaimRunsARealWorkflow` (`-tags docker`).
 
 ## 13 What a cockpit does not do
 

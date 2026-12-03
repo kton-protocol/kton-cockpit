@@ -29,7 +29,7 @@ func TestTheCoreDoesNotImportReferenceModules(t *testing.T) {
 			t.Fatalf("go list %s returned no packages", pkg)
 		}
 		for _, d := range deps {
-			for _, bad := range []string{"cockpit/backend/github", "cockpit/backend/local", "cockpit/executor/container", "cockpit/defaults", "cockpit/indexmod", "cockpit/workflowmod", "cockpit/packagesmod", "internal/index", "internal/index/oxigraph"} {
+			for _, bad := range []string{"cockpit/backend/github", "cockpit/backend/local", "cockpit/executor/container", "cockpit/defaults", "cockpit/indexmod", "cockpit/workflowmod", "cockpit/listenmod", "cockpit/packagesmod", "internal/index", "internal/index/oxigraph"} {
 				if d == mod+bad {
 					t.Errorf("%s depends on %s; only binaries import the reference modules", pkg, bad)
 				}

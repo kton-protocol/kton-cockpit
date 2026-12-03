@@ -2,7 +2,13 @@ package cockpit
 
 import (
 	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"slices"
 	"testing"
+
+	"github.com/kton-protocol/kton-cockpit/cockpit/source"
 )
 
 func feedAsk(t *testing.T, in AskRequest) *FeedPage {
@@ -83,5 +89,74 @@ func TestFeed_RefusesWhatItDoesNotTake(t *testing.T) {
 		if res, _, _ := Ask(context.Background(), nil, in); res == nil || !res.IsError {
 			t.Errorf("%s: want a refusal", name)
 		}
+	}
+}
+
+// A registry whose numbering changed since the cursor is read again from its start, and the page names
+// it (reread) until it has been read to its end, so a reader can tell records it saw before from new ones
+// by where they came from (ADR-026 section 3). A cursor from the beginning names nothing.
+func TestFeed_ARenumberedRegistryIsNamedReread(t *testing.T) {
+	r := describesRepo(t)
+	f1 := publishOne(t, r).FotonID
+	sayValue(t, f1, "describes", "one")
+	sayValue(t, f1, "describes", "two")
+	p := feedAsk(t, AskRequest{})
+	if len(p.Reread) != 0 {
+		t.Fatalf("from the beginning: nothing is read again: %+v", p.Reread)
+	}
+	seq := filepath.Join(r.Config(t).NektonDir, ".seq")
+	b, err := os.ReadFile(seq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m map[string]any
+	if err := json.Unmarshal(b, &m); err != nil {
+		t.Fatal(err)
+	}
+	m["epoch"] = "renumbered-by-the-test"
+	b, _ = json.Marshal(m)
+	if err := os.WriteFile(seq, b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	first := feedAsk(t, AskRequest{Cursor: p.Cursor, Limit: 1})
+	if !slices.Contains(first.Reread, "own") || len(first.Records) != 1 || !first.More {
+		t.Fatalf("renumbered: want own named reread, one record, more: %+v", first)
+	}
+	second := feedAsk(t, AskRequest{Cursor: first.Cursor})
+	if !slices.Contains(second.Reread, "own") || len(second.Records) != 1 || second.More {
+		t.Fatalf("the rest of the renumbered registry: still named reread: %+v", second)
+	}
+	if after := feedAsk(t, AskRequest{Cursor: second.Cursor}); len(after.Reread) != 0 || len(after.Records) != 0 {
+		t.Fatalf("read to its end: not named again: %+v", after)
+	}
+	// A new record makes the registry read again, from where it was, and it is no longer named (N1 on #350).
+	sayValue(t, f1, "describes", "three")
+	if after := feedAsk(t, AskRequest{Cursor: second.Cursor}); len(after.Reread) != 0 || len(after.Records) != 1 {
+		t.Fatalf("a new record after the full read: want it alone, not named reread: %+v", after)
+	}
+}
+
+// A source the cursor does not know (it joined the federation since) is read from its start and named
+// reread; the own registry the cursor does not know held nothing then and is not (ADR-026 section 3).
+func TestFeed_ASourceThatJoinedIsNamedReread(t *testing.T) {
+	theirs := describesRepo(t)
+	f1 := publishOne(t, theirs).FotonID
+	sayValue(t, f1, "describes", "theirs")
+	ours := describesRepo(t)
+	start := feedAsk(t, AskRequest{}).Cursor
+	raw := ours.Config(t).Raw
+	b, _ := json.Marshal(map[string]string{"name": "theirs", "kind": "dir", "path": theirs.Root})
+	var spec source.Spec
+	if err := json.Unmarshal(b, &spec); err != nil {
+		t.Fatal(err)
+	}
+	raw.Federation.Sources = []source.Spec{spec}
+	ours.WriteConfig(t, raw)
+	p := feedAsk(t, AskRequest{Cursor: start})
+	if !slices.Contains(p.Reread, "theirs") || slices.Contains(p.Reread, "own") {
+		t.Fatalf("want the joined source named reread, the own registry not: %+v", p.Reread)
+	}
+	if again := feedAsk(t, AskRequest{Cursor: p.Cursor}); len(again.Reread) != 0 {
+		t.Errorf("read to its end: not named again: %+v", again.Reread)
 	}
 }

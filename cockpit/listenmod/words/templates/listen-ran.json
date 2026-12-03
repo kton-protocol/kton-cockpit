@@ -1,0 +1,11 @@
+{
+  "name": "listen-ran",
+  "target": "foton",
+  "predicate": "https://kton.dev/v/listen-ran",
+  "fields": {
+    "rule":     {"type": "ref", "required": true},
+    "claim":    {"type": "ref", "required": true},
+    "workflow": {"type": "string", "required": true},
+    "state":    {"type": "enum", "values": ["succeeded", "failed"], "required": true}
+  }
+}

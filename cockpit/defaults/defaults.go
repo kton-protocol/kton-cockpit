@@ -16,6 +16,7 @@ import (
 	_ "github.com/kton-protocol/kton-cockpit/cockpit/backend/local"
 	_ "github.com/kton-protocol/kton-cockpit/cockpit/executor/container"
 	_ "github.com/kton-protocol/kton-cockpit/cockpit/indexmod"
+	_ "github.com/kton-protocol/kton-cockpit/cockpit/listenmod"
 	_ "github.com/kton-protocol/kton-cockpit/cockpit/materialmod"
 	_ "github.com/kton-protocol/kton-cockpit/cockpit/packagesmod"
 	_ "github.com/kton-protocol/kton-cockpit/cockpit/workflowmod"
