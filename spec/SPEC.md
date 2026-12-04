@@ -1957,7 +1957,8 @@ MUST be opened again. An answer MUST NOT read what it holds while it is refreshe
 > `TestMemory_KeepsTheUnionAcrossCallsWhileNothingChanged`,
 > `TestMemory_AnswersAsNoneAfterAnyChange`, `TestMemory_AnUnknownKindIsRefusedAtLoad`,
 > `TestMemory_AnAppendIsReadByRefreshNotByAnOpen`, `TestMemory_ARewrittenSourceIsOpenedAgain`,
-> `TestMemory_ConcurrentAnswersDuringRefreshes`,
+> `TestMemory_ConcurrentAnswersDuringRefreshes`, `TestMemory_ASourcesFirstClaimIsAnswered`,
+> `TestMemory_ARefreshedUnionIsRefusedAsAnOpenedOne`,
 > `TestIndex_AnAnswerSaysItCameFromTheMemoryIndex`.
 
 A start of the daemon on a store whose write-ahead log exceeds 256 MiB first flushes it with the image's `optimize` (the daemon is stopped without a flush, and replaying the log delays the next start by a minute or more); if that fails the daemon starts on the store as it is (`TestOxigraph_AStartFlushesALargeWriteAheadLog`, `-tags docker`).

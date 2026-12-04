@@ -177,3 +177,48 @@ func TestMemory_ConcurrentAnswersDuringRefreshes(t *testing.T) {
 		t.Fatal("no answer refreshed the held union")
 	}
 }
+
+// A source of fotons only whose first claims arrive (a pull), with its plankton unchanged: the held union
+// was opened over other nekton registries, so it is opened again, not refreshed (kton-review T1 on #393).
+func TestMemory_ASourcesFirstClaimIsAnswered(t *testing.T) {
+	_, ours, theirs, _ := pair(t, "memory")
+	if err := os.RemoveAll(theirs.Config(t).NektonDir); err != nil {
+		t.Fatal(err)
+	}
+	sameAsNone(t, ours, "before any claim")
+	sameAsNone(t, ours, "held")
+	opens, _ := binaries.HeldCounts()
+	scope := theirs.SeedScope(t, "s")
+	c := theirs.ChainClaimDirectly(t, subject, scope, scope, "a")
+	if !slices.Contains(sameAsNone(t, ours, "after the source's first claim"), c) {
+		t.Fatalf("the source's first claim %s is not answered", c)
+	}
+	if o, _ := binaries.HeldCounts(); o == opens {
+		t.Fatal("a nekton registry that appeared did not open the union again")
+	}
+}
+
+// A line appended to a source that does not parse: a refreshed union is refused as an opened one is
+// (OpenUnion's completeness check after Refresh), never answered as if whole (kton-review T2 on #393).
+func TestMemory_ARefreshedUnionIsRefusedAsAnOpenedOne(t *testing.T) {
+	_, ours, theirs, _ := pair(t, "memory")
+	scope := theirs.SeedScope(t, "s")
+	theirs.ChainClaimDirectly(t, subject, scope, scope, "a")
+	sameAsNone(t, ours, "at first")
+	sameAsNone(t, ours, "settled")
+	f, err := os.OpenFile(scopeFile(t, theirs, scope), os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteString("{\"not\": \"a record\"\n"); err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+	ctx := context.Background()
+	if _, err := binaries.OpenReader(withKind(ours, "none")).Records(ctx); err == nil {
+		t.Fatal(`"none" reads a source with a line that does not parse`)
+	}
+	if _, err := binaries.OpenReader(ours).Records(ctx); err == nil {
+		t.Fatal("the memory index answers from a source with a line that does not parse")
+	}
+}
