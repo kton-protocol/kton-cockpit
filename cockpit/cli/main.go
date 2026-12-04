@@ -128,11 +128,14 @@ func enterMode(cmd string) {
 	// terminal, keep a key they unlocked for the rest of the process, and read KTON_KEY_PASSPHRASE.
 	// mcp, serve, the shim, a module's command that does not declare module.OneShot, and any command
 	// not listed stay server-like: an encrypted key there is identity.locked, not read from the environment.
-	if oneShotCommands[cmd] {
-		keyload.SetOneShot(true)
-	} else if m, ok := module.Lookup(cmd); ok && m.OneShot {
+	ends := oneShotCommands[cmd]
+	if m, ok := module.Lookup(cmd); !ends && ok && m.OneShot {
+		ends = true
+	}
+	if ends {
 		keyload.SetOneShot(true)
 	}
+	module.SetCommandLine(ends)
 }
 
 // oneShotCommands are the core commands that sign or read a signing key and run to completion.

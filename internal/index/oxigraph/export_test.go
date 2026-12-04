@@ -593,3 +593,27 @@ func (d *Daemon) SweepNarrowed(ctx context.Context, before int64) { d.sweepNarro
 
 // NarrowPrefix is narrowPrefix, for a test.
 const NarrowPrefix = narrowPrefix
+
+// SetIdle sets how long the index must be unasked before an idle flush, how often the waiter looks and when it
+// gives up, for a test; it returns the undo.
+func SetIdle(after, every, giveUp time.Duration) func() {
+	a, e, g := idleAfter, idleEvery, idleGiveUp
+	idleAfter, idleEvery, idleGiveUp = after, every, giveUp
+	return func() { idleAfter, idleEvery, idleGiveUp = a, e, g }
+}
+
+// SetInFlight calls f while a request holds busy.lock, before it is sent; it returns the undo.
+func SetInFlight(f func(path string)) func() {
+	inFlight = f
+	return func() { inFlight = nil }
+}
+
+// IdleWaitsStarted is how many waits for an idle index the end of a build started.
+func IdleWaitsStarted() int64 { return idleWaitsStarted.Load() }
+
+// SetIdleWaiterForTest sets the idle waiter and returns the undo.
+func SetIdleWaiterForTest(f func(dir, repo string)) func() {
+	was := idleWaiter
+	idleWaiter = f
+	return func() { idleWaiter = was }
+}
