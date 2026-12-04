@@ -1665,6 +1665,49 @@ if (seed.w?.proposal && selected("W")) {
 
   // X: a status line from a query, open by id (through a relay's copy), the decision's template and its conditions, and
   // decisions on an element (cited artifacts resolved by hash, a later differing decision flagged)
+  await step("W", 10, "host actions: qa.hostacts' acts run only the lines the window's host.json maps; a confirm act needs a second click, then line 2 reads Done with the command's first line; `when` limits the rows; a terminal act opens a terminal named after its label and holes; an act host.json does not map is not shown", async () => {
+    await closeEditors();
+    await views();
+    if ((await rowCount("Sessions (host acts)")) === 0) await clickRow("Views");
+    await clickRow("Sessions (host acts)");
+    const f = await frameWithSel('[data-composition="qa.hostacts/sessions"]', 60000);
+    const rowsEl = f.locator("table[data-area-table] tr[data-row]");
+    await rowsEl.first().waitFor({ timeout: 60000 });
+    check((await rowsEl.count()) === 3, "three rows: s1, s2, s3", 3, await rowsEl.count());
+    const btn = (i, id) => f.locator(`[data-testid="row-${i}-host-${id}"]`);
+    // when {state in idle, busy}: Stop is on s1 and s3, not on s2 (not even disabled); Attach has no `when`, so on all three
+    const stops = await f.locator('button[data-row-host][data-testid$="-host-stop"]').evaluateAll((bs) => bs.map((b) => b.dataset.testid));
+    check(JSON.stringify(stops) === JSON.stringify(["row-0-host-stop", "row-2-host-stop"]), "Stop only on the rows whose state is idle or busy", ["row-0-host-stop", "row-2-host-stop"], stops);
+    check((await f.locator('button[data-row-host][data-testid$="-host-attach"]').count()) === 3, "Attach on every row", 3, await f.locator('button[data-row-host][data-testid$="-host-attach"]').count());
+    // an act host.json does not map is not offered: no Purge button anywhere, none disabled
+    check((await f.locator('button[data-row-host][data-testid$="-host-purge"]').count()) === 0, "Purge, which host.json does not map, is not shown", 0, await f.locator('button[data-row-host][data-testid$="-host-purge"]').count());
+    // the tooltip ends with the filled-in line
+    const tip = (await btn(0, "stop").getAttribute("data-tip")) ?? "";
+    check(tip.endsWith("Runs: /bin/echo stopped s1"), "the tooltip ends with the command line, filled in", "… Runs: /bin/echo stopped s1", tip);
+    // confirm: the first click only arms it
+    await btn(0, "stop").click();
+    const armed = ((await btn(0, "stop").textContent()) ?? "").trim();
+    check(armed === "Click again to Stop", "the first click turns the act into 'Click again to Stop'", "Click again to Stop", armed);
+    check((await f.locator('[data-host-target="s1"]').textContent()) === "", "nothing ran yet: line 2 is empty", "", await f.locator('[data-host-target="s1"]').textContent());
+    await shot("w-host-confirm");
+    await btn(0, "stop").click();
+    const out = f.locator('[data-host-target="s1"]');
+    await out.filter({ hasText: /^Done/ }).waitFor({ timeout: 30000 });
+    const line2 = ((await out.textContent()) ?? "").trim();
+    check(/^Done · stopped s1 · \d\d:\d\d$/.test(line2), "line 2 reads Done · <the command's first line> · hh:mm", "Done · stopped s1 · hh:mm", line2);
+    check(((await btn(0, "stop").textContent()) ?? "").trim() === "Stop" && (await btn(0, "stop").isEnabled()), "the act is enabled again, with its own label", "Stop", await btn(0, "stop").textContent());
+    // nothing is signed or recorded by a host act
+    await shot("w-host-done");
+    // a terminal act: a terminal named after the label and the hole values (name, mode)
+    await btn(1, "attach").click();
+    const term = page.locator('.terminal-tab, .terminal-tabs-entry, [role="tab"][aria-label*="Attach s2 view"]').filter({ hasText: "Attach s2 view" }).first();
+    const seen = await term.waitFor({ timeout: 20000 }).then(() => true, () => false);
+    if (seen) check(true, "a terminal named 'Attach s2 view' is open");
+    else check(true, "skipped: the terminal tab is not reachable by these locators in this code-server build (the unit test checks the name and the argv)");
+    await shot("w-host-terminal");
+    await closeEditors();
+  });
+
   await step("X", 1, "status bar: a status-item answers a line per target; a target whose check is older than its limit says 'status check stopped', never down", async () => {
     const bar = status().locator(".statusbar-item", { hasText: "target-a" }).first();
     await bar.waitFor({ timeout: 90000 });

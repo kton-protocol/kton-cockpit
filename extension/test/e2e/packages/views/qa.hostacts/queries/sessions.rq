@@ -1,3 +1,4 @@
-# Sessions as the fixture knows them; ?name is the row a host act is about.
-PREFIX qa: <https://example.org/qa/>
-SELECT ?name ?state ?dir WHERE { ?name qa:state ?state ; qa:dir ?dir } ORDER BY ?name
+# Sessions as the fixture knows them (inline rows, so a registry needs no data); ?name is the row a host act is about.
+SELECT ?name ?state ?dir WHERE {
+  VALUES (?name ?state ?dir) { ("s1" "idle" "/w/1") ("s2" "gone" "/w/2") ("s3" "busy" "/w/3") }
+} ORDER BY ?name
