@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
 	"testing"
 
@@ -397,6 +398,9 @@ func TestQueryRun_GraphNarrowsTheRun(t *testing.T) {
 		if err := json.Unmarshal(mb, &m); err != nil {
 			t.Fatal(err)
 		}
+		if strings.Join(ans.Sparql.Graphs, ",") != a {
+			t.Errorf("--graph %s: the answer names what the run was narrowed to: %v", g, ans.Sparql.Graphs)
+		}
 		if len(m.Graphs) != 1 || m.Graphs[0] != a || len(m.Scopes) != 1 || m.Scopes[a] == nil {
 			t.Errorf("the manifest names the graph narrowed to, and pins that scope alone: graphs %v, scopes %v", m.Graphs, m.Scopes)
 		}
@@ -410,8 +414,30 @@ func TestQueryRun_GraphNarrowsTheRun(t *testing.T) {
 			t.Errorf("--graph %v: want refused, got %v", bad, err)
 		}
 	}
-	if _, err := c.Ask(ctx, cockpit.AskRequest{Query: "sparql", Sparql: q, Graphs: []string{"study-a"}}); !errors.As(err, &ref) || ref.Code != "argument" {
-		t.Errorf("graphs without a query run: want refused, got %v", err)
+	// A plain query narrowed the same way, in a container (no index): the same rows, not recorded, and the answer
+	// names what it was narrowed to and the claim graphs it read, with no index graph's name (SPEC §9.9).
+	plain, err := c.Ask(ctx, cockpit.AskRequest{Query: "sparql", Sparql: q, Graphs: []string{"study-a"}})
+	if err != nil {
+		t.Fatalf("graphs without a query run: %v", err)
+	}
+	var got []string
+	for _, row := range plain.Sparql.Rows {
+		got = append(got, row["v"])
+	}
+	sort.Strings(got)
+	if strings.Join(got, ",") != "in-a,unscoped" || plain.Sparql.Run != nil || strings.Join(plain.Sparql.Graphs, ",") != a {
+		t.Errorf("a plain narrowed query in a container: study-a's and the unscoped claim, not recorded, narrowed to %s: %v %+v", a, got, plain.Sparql)
+	}
+	if len(plain.Sparql.ClaimGraphs) != 2 {
+		t.Errorf("it read study-a's graph and the unscoped one: %+v", plain.Sparql.ClaimGraphs)
+	}
+	for _, cg := range plain.Sparql.ClaimGraphs {
+		if cg.Graph != "" || !cg.Unscoped && cg.Seed != "https://kton.dev/o/"+strings.TrimPrefix(a, "sha256:") {
+			t.Errorf("a claim graph read in a container: study-a's or the unscoped one, with no index name: %+v", cg)
+		}
+	}
+	if _, err := c.Ask(ctx, cockpit.AskRequest{Query: "sparql", Sparql: q, Graphs: []string{"no-such-scope"}}); !errors.As(err, &ref) || ref.Code != "argument" {
+		t.Errorf("a plain query narrowed to no scope: want refused, got %v", err)
 	}
 }
 

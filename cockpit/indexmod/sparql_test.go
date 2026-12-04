@@ -35,6 +35,9 @@ func TestSparql_RefusesWhatItWouldNotAnswer(t *testing.T) {
 		{cockpit.AskRequest{Query: "sparql", Sparql: sel, Filter: &cockpit.AskFilter{TrustTier: "self"}}, "filter.invalid"},
 		{cockpit.AskRequest{Query: "sparql", Sparql: sel, Limit: sparqlMaxLimit + 1}, "argument"},
 		{cockpit.AskRequest{Query: "sparql", Sparql: sel, TimeoutSeconds: -1}, "argument"},
+		// graphs narrows a plain query of the claims dataset; a nanopub query only as a query run.
+		{cockpit.AskRequest{Query: "sparql", Sparql: sel, Dataset: "nanopub", Graphs: []string{"x"}}, "argument"},
+		{cockpit.AskRequest{Query: "sparql", Sparql: "# dataset: nanopub\n" + sel, Graphs: []string{"x"}}, "argument"},
 	} {
 		_, err := c.Ask(context.Background(), tc.in)
 		if got := refusalCode(t, err); got != tc.code {

@@ -32,6 +32,9 @@ type SparqlAnswer struct {
 	// RepeatedLabels are the names more than one of them carries: read by name, such a scope reads all
 	// of them.
 	ClaimGraphs []ClaimGraph `json:"claimGraphs,omitempty"`
+	// Graphs are the scopes (their seed ids) and loaded files (their sha256) a query narrowed by graphs read,
+	// resolved from the names it was given (SPEC §9.9); absent: it was not narrowed.
+	Graphs []string `json:"graphs,omitempty"`
 	// Run is the record a reproducible query left (ADR-020): its foton, its manifest, its result.
 	Run            *QueryRun `json:"run,omitempty"`
 	RepeatedLabels []string  `json:"repeatedLabels,omitempty"`
@@ -71,6 +74,9 @@ const SparqlFormatStandard = "sparql-results+json"
 // ClaimGraph describes one claim graph of a view as its metadata does (ADR-018, section 3): what
 // ask --json lists as the graphs a query read.
 type ClaimGraph struct {
+	// Graph is the graph's name in the index, as an indexMoved event names it (SPEC §12.5); absent when the
+	// query ran in a container.
+	Graph    string   `json:"graph,omitempty"`
 	Label    string   `json:"label,omitempty"`
 	Seed     string   `json:"seed,omitempty"`
 	Parent   string   `json:"parent,omitempty"`

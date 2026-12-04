@@ -582,3 +582,14 @@ func SetArrivedChunk(n int) func() {
 	arrivedChunk = n
 	return func() { arrivedChunk = was }
 }
+
+// NarrowUnion is narrowUnion, for a test.
+func (d *Daemon) NarrowUnion(ctx context.Context, sides []string) (string, func(), error) {
+	return d.narrowUnion(ctx, sides)
+}
+
+// SweepNarrowed is sweepNarrowed, for a test.
+func (d *Daemon) SweepNarrowed(ctx context.Context, before int64) { d.sweepNarrowed(ctx, before) }
+
+// NarrowPrefix is narrowPrefix, for a test.
+const NarrowPrefix = narrowPrefix

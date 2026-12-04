@@ -1453,7 +1453,27 @@ loaded files or was narrowed is manifest version 3. A run MAY be narrowed
 (`graphs`, `--graph`) to scopes, by configured name or seed, and loaded files, by hash: the claims of
 other scopes and the other loaded files MUST then be in neither its rows nor its manifest, which names the
 graphs (`graphs`); unscoped claims and the steps stay in. A graph that is no scope or loaded file of the
-repository, or graphs without a query run, MUST be refused (`argument`).
+repository MUST be refused (`argument`).
+
+A plain query (no query run) MAY be narrowed the same way (`graphs`, `--graph`), with the same meaning: scopes
+by configured name or seed, loaded files by hash, never an index graph's name. Its default graph is then the
+steps, the unscoped claims and the claims of the scopes named (with what those claims assert about other
+subjects), and the signers' names and the claim graphs' metadata as for every claims query; its named graphs
+are those claim graphs and the loaded files named, and no other. A claim of another scope MUST NOT be in its
+rows, and every row MUST come as often as in the whole view's answer restricted to those graphs: a triple that
+claims of two scopes named both assert about something else counts once (through the index the side graphs are
+listed as one graph written for the query alone and dropped after it;
+`TestSparql_ANarrowedAnswerCountsATripleTwoScopesShareOnce`, `TestNarrowUnion_HoldsASharedTripleOnceAndGoes`,
+`TestFreeIn_ANarrowedQueryLeavesNoUnionBehind`). The answer MUST name what it was narrowed to (`graphs`: the seed ids and file hashes) and exactly the
+claim graphs it read (`claimGraphs`, each with its index graph's name, `graph`, when read through the index).
+A name that is no scope or loaded file MUST be refused (`argument`), never matched as nothing; through the
+index, so MUST a seed that is neither configured (`claims.scopes`) nor a scope the view holds claims of (a
+configured scope with no claim yet reads nothing of it). Graphs with the `nanopub` dataset MUST be refused for
+a plain query. Without the index it is evaluated in a container over the narrowed union, as a query run is, and
+not recorded. Through the index a scope's claims are as the whole view projected them, so a claim another
+scope's claim replaces is shown replaced; a query run projects the narrowed claims alone. The reader graph
+the index lists (the names and the metadata) describes every claim graph of the view: a narrowed query that
+reads another claim graph's metadata is not bounded by its narrowing (§12.5).
 
 `cockpit reproduce <run>` MUST read the run's manifest from the content store (the repository's own, else a
 source's), build the dataset again from the registries over exactly the pinned ids, evaluate it with the
@@ -1474,7 +1494,8 @@ is in no registry read.
 > **Checked by:** `TestCheckReproducible`, `TestQueryRun_IsARecordWithItsManifest`, `TestReproduce_QueryRun`,
 > `TestReproduce_ARunOnKeysNotTrustedHereIsNotSigned`,
 > `TestReproduce_ARunByAnUntrustedSignerIsNotSigned`, `TestQueryRun_ALoadedFileIsAnInput`,
-> `TestQueryRun_GraphNarrowsTheRun`, `TestQueryRun_ALoadedFileALoadWouldRefuseIsRefused`,
+> `TestQueryRun_GraphNarrowsTheRun`, `TestSparql_GraphsNarrowAPlainAskThroughTheIndex`,
+> `TestServe_AnAskNarrowedByGraphsIsNotMovedByAnotherScope`, `TestQueryRun_ALoadedFileALoadWouldRefuseIsRefused`,
 > `TestQueryRun_RelativeIRIsResolveAsInTheIndex` (`-tags docker`), `TestToolArgs_TheEngineIsBounded`.
 
 The vocabulary of the projection, with examples, is in [docs/sparql.md](../docs/sparql.md). Every
@@ -2259,7 +2280,13 @@ notifications (no id), of what changed in the registries this repository reads, 
   cursor is fixed, so a record landing in between is named in its first `indexMoved`.
   An event without `graphs` (no index, or the view could not be read) means only that something
   changed. A frontend re-asks a query only when it reads a graph named in `graphs` or `removed`; a
-  query over the default graph or `GRAPH ?g` reads every graph.
+  query over the default graph or `GRAPH ?g` reads every graph. A query narrowed by `graphs` (§9.9)
+  reads only the record graph, the claim graphs its answer lists (`claimGraphs[].graph`, with what their
+  claims assert about other subjects), the loaded files it names and the reader graph; the reader graph changes with every scope's metadata, so a frontend re-asks a narrowed query
+  when `all`, when `graphs` or `removed` names the record graph or one of its claim graphs, or when
+  `scopes` is empty or names one of its scopes (`graphs` of its answer), and not for the reader graph
+  alone. An event for a claim in another scope then names nothing it read
+  (`TestServe_AnAskNarrowedByGraphsIsNotMovedByAnotherScope`).
 The cursor is the feed's (§9.10): a connection that starts from `since` gets everything after it, so a
 frontend that restarts `serve` loses nothing; without `since` it starts at the present, fixed before
 `initialize` answers; a `since` that is no cursor the events handed out is refused (`events.cursor`).
