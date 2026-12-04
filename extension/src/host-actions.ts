@@ -92,6 +92,11 @@ export function parseHostConfig(text: string | undefined): { config: HostConfig;
 const HOLE = /\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g;
 
 /**
+ * A hole value can never add an argument: it fills one piece of one element, and is never split or read again. It can
+ * still BE an option for the program: a value that begins with "-" (a row's name, say) is read by most programs as a
+ * flag. A package that passes row values to a command whose options matter must guard them, e.g. put "--" before the
+ * hole in the mapped line when the program supports it.
+ *
  * argv with each `${hole}` replaced by its value, inside the element only: a value is one piece of one element, never
  * another argument and never re-read for holes. A hole with no value is an error (the command is not run half filled).
  */
