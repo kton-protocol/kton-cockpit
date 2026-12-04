@@ -291,10 +291,10 @@ test("host acts: the plan carries them as declared, the frame is sent only the m
   const w = view(h);
   const { host } = await open(w);
   const acts = (host.plan.uses[0]?.acts ?? []) as Any[];
-  assert.deepEqual(acts.map((a) => [a.intent, a.id, a.kind, a.package]), [["host", "stop", "plain", "qa.hostacts"], ["host", "attach", "terminal", "qa.hostacts"]]);
+  assert.deepEqual(acts.map((a) => [a.intent, a.id, a.kind, a.package]), [["host", "stop", "plain", "qa.hostacts"], ["host", "attach", "terminal", "qa.hostacts"], ["host", "purge", "plain", "qa.hostacts"]]);
   assert.deepEqual(sentActs(w).map((a) => [a.id, a.argv]), [["stop", ["tool", "stop", "${name}"]], ["attach", ["tool", "attach", "${name}", "${mode}"]]]);
   assert.ok(sentActs(w).every((a) => !("env" in a) && !("cwd" in a)), "env and cwd stay in the window");
-  // an id the file does not map is not offered at all
+  // an id the file does not map (purge) is not offered at all; one the file stops mapping goes too
   h.set(parseHostConfig(JSON.stringify({ actions: { "qa.hostacts/attach": { argv: ["tool", "attach", "${name}"] } } })).config);
   await new Promise((r) => setTimeout(r, 5));
   assert.deepEqual(sentActs(w).map((a) => a.id), ["attach"], "the config changed: the frame was sent its set again");

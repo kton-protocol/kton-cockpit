@@ -112,6 +112,18 @@ docker run --memory "$TEST_MEMORY" --rm --network host -u "$UIDGID" --group-add 
   -v "$COCKPIT:/usr/local/bin/cockpit:ro" -v "$VOCAB:/vocab:ro" -v "$HERE/vocabulary-package:/vocab-package:ro" -v "$HERE:/e2e:ro" -v "$HERE/../../packages/workbench-architecture:/e2e-arch:ro" -e ARCH_QUERIES=/e2e-arch/queries \
   "$NODE_IMAGE" sh /seed.sh "$WORK" /vocab /vocab-package
 
+# W step 10, host actions: the window's own config maps two of qa.hostacts' three acts to harmless command lines (argv,
+# never a shell); the third (purge) is left out and must not be offered. It is local to the folder, as the identity file is.
+mkdir -p "$WORK/repo-w/.kton/local"
+cat > "$WORK/repo-w/.kton/local/host.json" <<'HOSTJSON'
+{
+  "actions": {
+    "qa.hostacts/stop": { "argv": ["/bin/echo", "stopped", "${name}"] },
+    "qa.hostacts/attach": { "argv": ["/bin/echo", "attached", "${name}", "${mode}"] }
+  }
+}
+HOSTJSON
+
 # S7: one stand-in that answers through the real cockpit unless $WORK/faults/mode says otherwise.
 # Listings (say --json) always pass through: the shell keeps reading its templates.
 # TRANSPORT=stdio: the window runs "cockpit-faults serve --stdio", which hands the connection to stdio-faults.mjs, a

@@ -43,8 +43,11 @@ OWNER_HEAD="$OWNER_HEAD" node -e '
 const fs=require("fs");const p=process.argv[1];const t=fs.readFileSync(p,"utf8");
 if(!t.includes("@OWNER_HEAD@"))throw new Error("no @OWNER_HEAD@ in "+p);fs.writeFileSync(p,t.split("@OWNER_HEAD@").join(process.env.OWNER_HEAD));' "$WSRC/qa.decide/ui/compositions/decision.json"
 "$E2E/bin/scope-0913" verticle "$WPK/qa.decide" qa.decide 1 --src "$WSRC/qa.decide" --key "$WK/qa.decide.key" >/dev/null
+"$E2E/bin/scope-0913" verticle "$WPK/qa.hostacts" qa.hostacts 1 --src /e2e/packages/views/qa.hostacts --key "$WK/qa.hostacts.key" >/dev/null
 rm -rf "$WK"
 cockpit install "$WPK/qa.decide" --allow --json >/dev/null
+# flow W step 10: host actions (a view of inline rows; the window's host.json that maps its acts is written by run.sh)
+cockpit install "$WPK/qa.hostacts" --allow --json >/dev/null
 wscope() {
   id=$(cockpit scope seed "$1" 2>&1 | sed -n "s/.*\"$1\": \"\(sha256:[0-9a-f]*\)\".*/\1/p")
   [ -n "$id" ] || { echo "seed of $1 failed" >&2; exit 1; }

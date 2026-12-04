@@ -8,7 +8,8 @@
     "options": {"columns": ["name", "state"], "target": "name"},
     "acts": [
      {"intent": "host", "id": "stop", "label": "Stop", "kind": "plain", "confirm": true, "holes": {"name": "row.name"}, "when": {"column": "state", "in": ["idle", "busy"]}},
-     {"intent": "host", "id": "attach", "label": "Attach", "kind": "terminal", "holes": {"name": "row.name", "mode": "view"}}
+     {"intent": "host", "id": "attach", "label": "Attach", "kind": "terminal", "holes": {"name": "row.name", "mode": "view"}},
+     {"intent": "host", "id": "purge", "label": "Purge", "kind": "plain", "confirm": true, "holes": {"name": "row.name"}}
     ]}
   ]}
  ]
