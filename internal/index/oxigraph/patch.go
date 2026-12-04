@@ -20,6 +20,7 @@ import (
 	"kton.dev/nekton/nanopub"
 	nregistry "kton.dev/nekton/registry"
 	"kton.dev/plankton/core"
+	kv "kton.dev/plankton/vocab"
 
 	"github.com/kton-protocol/kton-cockpit/internal/binaries"
 	"github.com/kton-protocol/kton-cockpit/internal/flock"
@@ -239,13 +240,13 @@ func (d *Daemon) rowsIn(ctx context.Context, g string, hexes []string) (map[stri
 			// Only the claim's own links count: the chain graph also says, of a scope's seed, how many
 			// claims wait for it (urn:kton:unresolved), which makes the seed no more resolved.
 			switch r["p"].Value {
-			case nkNS + "scope":
+			case kv.Scope:
 				row.scope, row.any = strings.TrimPrefix(r["o"].Value, oNS), true
-			case nkNS + "prev":
+			case kv.Prev:
 				row.prev, row.any = strings.TrimPrefix(r["o"].Value, oNS), true
-			case nkNS + "genesis":
+			case kv.Genesis:
 				row.genesis, row.any = true, true
-			case nkNS + "position":
+			case kv.Position:
 				row.pos, _ = strconv.Atoi(r["o"].Value)
 				row.any = true
 			}
@@ -1392,15 +1393,15 @@ func (d *Daemon) patchView(ctx context.Context, in patchIn) (ds *prepared, ok bo
 	chainG := chainIRI(slot)
 	for _, h := range setList(admitted) {
 		l, n := links[h], oNS+h
-		e.insert(chainG, triple(n, nkNS+"scope", iri(oNS+l.scope)))
+		e.insert(chainG, triple(n, kv.Scope, iri(oNS+l.scope)))
 		if l.prev != "" {
-			e.insert(chainG, triple(n, nkNS+"prev", iri(oNS+l.prev)))
+			e.insert(chainG, triple(n, kv.Prev, iri(oNS+l.prev)))
 		}
 		if l.genesis {
-			e.insert(chainG, triple(n, nkNS+"genesis", typed("true", xsdNS+"boolean")))
+			e.insert(chainG, triple(n, kv.Genesis, typed("true", xsdNS+"boolean")))
 		}
 		if p := posOf[h]; p >= 0 {
-			e.insert(chainG, triple(n, nkNS+"position", typed(strconv.Itoa(p), xsdInteger)))
+			e.insert(chainG, triple(n, kv.Position, typed(strconv.Itoa(p), xsdInteger)))
 		}
 	}
 	for _, q := range pairTriples(newPairs) {
@@ -1440,7 +1441,7 @@ func (d *Daemon) patchView(ctx context.Context, in patchIn) (ds *prepared, ok bo
 			switch q.P.Value {
 			case rdfsLbl:
 				newLabel[g] = q.O
-			case nkNS + "parent":
+			case kv.Parent:
 				newParent[g] = q.O
 			}
 		}
@@ -1488,7 +1489,7 @@ func (d *Daemon) patchView(ctx context.Context, in patchIn) (ds *prepared, ok bo
 					m.claims, _ = strconv.Atoi(q.O.Value)
 				case rdfsLbl:
 					m.label = &t
-				case nkNS + "parent":
+				case kv.Parent:
 					m.parent = &t
 				}
 			}
@@ -1796,7 +1797,7 @@ func scopeKey(slot string, g ClaimGraph) string {
 func replacesIn(qs []Quad) []string {
 	var out []string
 	for _, q := range qs {
-		if !isClaimGraph(q.G, npAssert) || q.P.Value != nkNS+"replaces" {
+		if !isClaimGraph(q.G, npAssert) || q.P.Value != kv.Replaces {
 			continue
 		}
 		if q.S.Value != npNS+claimHex(q.G)+".#o" {

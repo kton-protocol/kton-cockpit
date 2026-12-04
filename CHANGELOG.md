@@ -104,6 +104,20 @@ Reviewed by kton-review.
 
 ### Changed
 
+- **Kernel asks now come from kton v0.5.4; the held union refreshes (standing goal step 4, kton 4d08fda7).**
+  The cockpit's copies of kernel logic are gone: a publish of work the registry already holds co-signs through
+  plankton's `Registry.CoSign`; a pinned query run and `cockpit reproduce` read the pinned dataset through the
+  kernels' `OpenUnionKeep` in place, with no filtered copy of the registries under `.kton/local/tmp`;
+  `keygen` writes each keypair with plankton's `keys.Generate` (no trailing newline in the key files any more;
+  an orphaned `.pub` without its `.key` is refused, not overwritten); the query projection names the kernel's
+  terms (`nk:scope`, `prev`, `genesis`, `parent`, `replaces`, `position`, `Scope`) from `kton.dev/plankton/vocab`;
+  a container's view takes claim positions from nekton's `ChainPositions`; the feed relies on the kernels'
+  `Records` in sequence order. The memory index (MCP server, a held `cockpit.Open`) brings its held union up
+  to date with nekton's `Registry.Refresh` when only the nekton registries moved (a say, a pull that
+  appended) instead of opening every registry again; a plankton registry that moved, a nekton registry that
+  appeared or went away, or a rewritten store (`ErrNeedsReopen`) opens it again as before, and an answer reads
+  the held union under its read lock. A refreshed union answers `kept: false`. Answers are unchanged.
+
 - **kton v0.5.4** (kton.dev/plankton, nekton and kton; root and recorder modules), released 04.12. after the
   freeze. It brings the kernel side of a `say` (#338–#340: about a third less per call at 10k claims of history),
   `Registry.Refresh`, the Open snapshot, and the kernel asks 1–4b; the cockpit's own copies of those give way in

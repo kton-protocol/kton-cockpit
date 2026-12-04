@@ -17,9 +17,6 @@ package cockpit
 
 import (
 	"context"
-	"crypto/ed25519"
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -28,7 +25,6 @@ import (
 
 	"github.com/kton-protocol/kton-cockpit/internal/config"
 	"github.com/kton-protocol/kton-cockpit/internal/dirfiles"
-	"kton.dev/plankton/core"
 	"kton.dev/plankton/keys"
 )
 
@@ -150,27 +146,12 @@ func Keygen(ctx context.Context, req KeygenRequest) (*KeygenResult, error) {
 			res.Keys = append(res.Keys, KeygenKey{Stem: stem, Kept: true})
 			continue
 		}
-		pub, priv, gerr := ed25519.GenerateKey(rand.Reader)
+		// The kernel's keypair writer (keys.Generate): the 32-byte seed in hex, or the encrypted OpenSSH
+		// form of the same seed; it refuses to overwrite an identity, sets the mode, takes back a
+		// half-written pair, and says when the filesystem did not enforce the mode.
+		_, w, gerr := keys.Generate(stem, keys.GenerateOptions{Encrypt: req.Encrypt, Passphrase: pass})
 		if gerr != nil {
 			return res, gerr
-		}
-		// The private half is written as the 32-byte SEED in hex, which is the form the kernel
-		// reads. Writing the 64-byte expanded key would look equivalent and would not load. Encrypted
-		// it is the kernel's OpenSSH form: the same seed, the same keyid.
-		body := []byte(hex.EncodeToString(priv.Seed()) + "\n")
-		if req.Encrypt {
-			if body, gerr = keys.MarshalEncrypted(priv, pass); gerr != nil {
-				return res, gerr
-			}
-		}
-		// The kernel's writer: it refuses to overwrite an identity, sets the mode, takes back a
-		// half-written file, and says when the filesystem did not enforce the mode.
-		w, werr := core.WriteKeyFile(stem+".key", body, 0o600, false)
-		if werr != nil {
-			return res, werr
-		}
-		if werr := os.WriteFile(stem+".pub", []byte(hex.EncodeToString(pub)+"\n"), 0o644); werr != nil {
-			return res, werr
 		}
 		res.Keys = append(res.Keys, KeygenKey{Stem: stem, Encrypted: req.Encrypt, ModeNotEnforced: w.ModeUnenforced})
 	}

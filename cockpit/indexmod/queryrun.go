@@ -237,17 +237,8 @@ func evaluateOver(ctx context.Context, cfg *config.Config, q string, keys []ed25
 	if err != nil {
 		return nil, nil, refuse("query.not-reproducible", "ADR-020", "the pinned view cannot be rebuilt: %v", err)
 	}
-	tmp := filepath.Join(cfg.LocalDir, "tmp")
-	if err := os.MkdirAll(tmp, 0o700); err != nil {
-		return nil, nil, refuse("io", "", "%v", err)
-	}
-	built, err := os.MkdirTemp(tmp, "pinned-")
-	if err != nil {
-		return nil, nil, refuse("io", "", "%v", err)
-	}
-	defer os.RemoveAll(built)
 	found := map[string]bool{}
-	u, err := binaries.PinnedUnion(built, pinned.inputs, func(id string) bool {
+	u, err := binaries.PinnedUnion(cfg, pinned.inputs, func(id string) bool {
 		if pinned.ids[id] {
 			found[id] = true
 			return true

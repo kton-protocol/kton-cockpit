@@ -17,100 +17,20 @@ import (
 	"github.com/kton-protocol/kton-cockpit/internal/flock"
 	nclaim "kton.dev/nekton/claim"
 	nregistry "kton.dev/nekton/registry"
-	"kton.dev/plankton/core"
 	pregistry "kton.dev/plankton/registry"
 )
 
-// PinnedUnion builds, under dir, a union of inputs that holds only the records and claims keep names:
-// the dataset a query run pinned (ADR-020). Registries only grow, so the pinned ids are the state they
-// were in when pinned, whatever was added since.
-//
-// It is the one union still COPIED: the kernel's OpenUnion takes no filter yet (kton's OpenUnionKeep is
-// waited for, MH: the first kton tag after the freeze). Every record copied passes the registry's own
-// checks on Add; a source that holds one that does not is named, not skipped.
-func PinnedUnion(dir string, inputs []Input, keep func(id string) bool) (*Union, error) {
-	if err := buildFiltered(dir, inputs, keep); err != nil {
-		return nil, err
-	}
-	preg, err := OpenPlanktonSource(filepath.Join(dir, "plankton"))
+// PinnedUnion opens the union of inputs holding only the records and claims keep names: the dataset a
+// query run pinned (ADR-020). Registries only grow, so the pinned ids are the state they were in when
+// pinned, whatever was added since. It is the kernels' OpenUnionKeep over the inputs, read in place
+// like OpenUnion, and refused like it when a source holds a record the kernel does not take.
+func PinnedUnion(cfg *config.Config, inputs []Input, keep func(id string) bool) (*Union, error) {
+	unlock, err := readSources(cfg)
 	if err != nil {
 		return nil, err
 	}
-	nreg, err := OpenNektonSource(filepath.Join(dir, "nekton"))
-	if err != nil {
-		return nil, err
-	}
-	return &Union{Plankton: preg, Nekton: nreg}, nil
-}
-
-// buildFiltered joins into fresh registries under dir what keep names of inputs.
-func buildFiltered(dir string, inputs []Input, keep func(id string) bool) error {
-	pdir, ndir := filepath.Join(dir, "plankton"), filepath.Join(dir, "nekton")
-	preg, err := pregistry.Open(pdir)
-	if err != nil {
-		return err
-	}
-	nreg, err := nregistry.Open(ndir)
-	if err != nil {
-		return err
-	}
-	add := func(name string, reg source.Registry) error {
-		if p, err := OpenPlanktonSource(reg.PlanktonDir); err == nil {
-			if n := p.Degraded(); n > 0 {
-				return fmt.Errorf("source %s: its plankton registry skipped %d record(s) on load", name, n)
-			}
-			for _, rec := range p.Records(0) {
-				if !keep(rec.FotonID) {
-					continue
-				}
-				if _, _, err := preg.Add(rec.Envelope); err != nil {
-					return fmt.Errorf("source %s: plankton %s: %w", name, rec.FotonID, err)
-				}
-			}
-		} else if !errors.Is(err, os.ErrNotExist) {
-			return fmt.Errorf("source %s: %w", name, err)
-		}
-		if n, err := OpenNektonSource(reg.NektonDir); err == nil {
-			// A store line that does not parse (half a line, a torn write) is in neither RawRecords nor
-			// Dropped: the union would look whole without it (kton-review F2 on #200; kton v0.4.2).
-			if u := n.Unreadable(); u > 0 {
-				return fmt.Errorf("source %s: its nekton store has %d line(s) that do not parse: this copy is incomplete", name, u)
-			}
-			// One batch per source (kernel Registry.AddAll): each scope file and the position map are
-			// read once per chunk, not once per claim. One Add per claim made every union rebuild, and so
-			// every say in a federated repository, quadratic in the claims (userinterface, 20.11.: a say
-			// that did not return).
-			// Every record on disk, judged here as Add judges it: the kernel's own load (Records) leaves
-			// out what it refuses, and a source missing a record would make a clean-looking union that is
-			// not the source (kton-review F1 on #198). It is also what the kernel offers federation for: a
-			// record whose parent another source holds still transfers (registry.RawRecords).
-			var recs []nregistry.Record
-			var envs []core.Envelope
-			for _, rec := range n.RawRecords() {
-				if keep(rec.ClaimID) {
-					recs, envs = append(recs, rec), append(envs, rec.Envelope)
-				}
-			}
-			results, err := nreg.AddAll(envs)
-			if err != nil {
-				return fmt.Errorf("source %s: nekton: %w", name, err)
-			}
-			for i, res := range results {
-				if res.Err != nil {
-					return fmt.Errorf("source %s: nekton %s: %w", name, recs[i].ClaimID, res.Err)
-				}
-			}
-		} else if !errors.Is(err, os.ErrNotExist) {
-			return fmt.Errorf("source %s: %w", name, err)
-		}
-		return nil
-	}
-	for _, in := range inputs {
-		if err := add(in.Name, in.Registry); err != nil {
-			return err
-		}
-	}
-	return nil
+	defer unlock()
+	return openInputs(cfg, inputs, keep)
 }
 
 // Input is one registry a union is built from: the own one, or one a federation source brought.
@@ -267,6 +187,12 @@ func OpenUnion(ctx context.Context, cfg *config.Config) (*Union, error) {
 	}
 	defer unlock()
 	unionOpening()
+	return openInputs(cfg, inputs, nil)
+}
+
+// openInputs opens the kernels' union of inputs, holding only what keep names when it is given
+// (OpenUnionKeep), and refuses it when it is not every record the inputs' stores hold.
+func openInputs(cfg *config.Config, inputs []Input, keep func(id string) bool) (*Union, error) {
 	var pdirs, ndirs []string
 	for _, in := range inputs {
 		if Exists(in.PlanktonDir) {
@@ -290,10 +216,21 @@ func OpenUnion(ctx context.Context, cfg *config.Config) (*Union, error) {
 		ndirs = []string{empty}
 	}
 	u := &Union{}
-	if u.Plankton, err = pregistry.OpenUnion(pdirs...); err != nil {
+	var err error
+	if keep == nil {
+		u.Plankton, err = pregistry.OpenUnion(pdirs...)
+	} else {
+		u.Plankton, err = pregistry.OpenUnionKeep(keep, pdirs...)
+	}
+	if err != nil {
 		return nil, fmt.Errorf("opening the plankton union: %w", err)
 	}
-	if u.Nekton, err = nregistry.OpenUnion(ndirs...); err != nil {
+	if keep == nil {
+		u.Nekton, err = nregistry.OpenUnion(ndirs...)
+	} else {
+		u.Nekton, err = nregistry.OpenUnionKeep(keep, ndirs...)
+	}
+	if err != nil {
 		return nil, fmt.Errorf("opening the nekton union: %w", err)
 	}
 	if err := whole(u.Plankton, u.Nekton, func() (raw []nregistry.Record) {

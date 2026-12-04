@@ -286,15 +286,31 @@ export class StdioConnection {
       const timer = setTimeout(() => {
         this.pending.delete(id);
         this.remember(id, method, "timed out");
-        // the request runs on in the server: cancel it there; a -32800 is dropped, a real answer is reported (W1)
+        // settles once: the guard below and the write's callback both end up here
+        let settled = false;
+        const timedOut = (closed?: string) => {
+          if (settled) return;
+          settled = true;
+          reject(new TransportTimeout(`${method} timed out after ${Math.round(timeoutMs / 1000)} s (cancelled)${closed ? `; the cockpit's input is closed (${closed})` : ""}`, this.stderr));
+        };
+        // the request runs on in the server: cancel it there; a -32800 is dropped, a real answer is reported (W1).
+        // A process that closed its stdin after it took the request cannot be seen before a write: the cancel is that write,
+        // and an EPIPE on it says why nothing came back (the answer is reported after the write ends, not before)
+        // a write's callback comes only when the bytes leave the stream: a cockpit that is alive but not reading (its pipe
+        // full) never calls back, so the timeout is reported after a second anyway
         if (this.child === child) {
           try {
-            this.write({ jsonrpc: "2.0", method: "$/cancelRequest", params: { id } }, child);
+            const guard = setTimeout(() => timedOut(), 1000);
+            this.write({ jsonrpc: "2.0", method: "$/cancelRequest", params: { id } }, child, (err) => {
+              clearTimeout(guard);
+              timedOut(err ? err.message : undefined);
+            });
+            return;
           } catch {
             /* gone */
           }
         }
-        reject(new TransportTimeout(`${method} timed out after ${Math.round(timeoutMs / 1000)} s (cancelled)`, this.stderr));
+        timedOut();
       }, timeoutMs);
       this.pending.set(id, { method, resolve, reject, timer });
       try {
@@ -307,9 +323,9 @@ export class StdioConnection {
     });
   }
 
-  private write(msg: unknown, child: ChildProcessWithoutNullStreams): void {
+  private write(msg: unknown, child: ChildProcessWithoutNullStreams, done?: (err: Error | null | undefined) => void): void {
     const body = Buffer.from(JSON.stringify(msg), "utf8");
-    child.stdin.write(Buffer.concat([Buffer.from(`Content-Length: ${body.length}\r\n\r\n`, "ascii"), body]));
+    child.stdin.write(Buffer.concat([Buffer.from(`Content-Length: ${body.length}\r\n\r\n`, "ascii"), body]), done);
   }
 
   private remember(id: number, method: string, why: string): void {

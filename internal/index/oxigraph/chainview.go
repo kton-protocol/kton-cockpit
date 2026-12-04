@@ -13,6 +13,7 @@ import (
 	nclaim "kton.dev/nekton/claim"
 	nregistry "kton.dev/nekton/registry"
 	"kton.dev/plankton/core"
+	kv "kton.dev/plankton/vocab"
 
 	"github.com/kton-protocol/kton-cockpit/internal/binaries"
 )
@@ -270,11 +271,11 @@ func (d *Daemon) chainOf(ctx context.Context, regs, nektonDirs []string) (*chain
 			h := strings.TrimPrefix(r["s"], oNS)
 			l := links[h]
 			switch r["p"] {
-			case nkNS + "scope":
+			case kv.Scope:
 				l[0] = strings.TrimPrefix(r["o"], oNS)
-			case nkNS + "prev":
+			case kv.Prev:
 				l[1] = strings.TrimPrefix(r["o"], oNS)
-			case nkNS + "genesis":
+			case kv.Genesis:
 				ci.genesis[h] = true
 			}
 			links[h] = l
@@ -302,16 +303,16 @@ func (ci *chainInfo) quads() []Quad {
 	for _, h := range hexes {
 		n, l := oNS+h, ci.links[h]
 		if l[0] != "" {
-			out = append(out, triple(n, nkNS+"scope", iri(oNS+l[0])))
+			out = append(out, triple(n, kv.Scope, iri(oNS+l[0])))
 		}
 		if l[1] != "" {
-			out = append(out, triple(n, nkNS+"prev", iri(oNS+l[1])))
+			out = append(out, triple(n, kv.Prev, iri(oNS+l[1])))
 		}
 		if ci.genesis[h] {
-			out = append(out, triple(n, nkNS+"genesis", typed("true", xsdNS+"boolean")))
+			out = append(out, triple(n, kv.Genesis, typed("true", xsdNS+"boolean")))
 		}
 		if p, ok := ci.positions[h]; ok && p >= 0 {
-			out = append(out, triple(n, nkNS+"position", typed(strconv.Itoa(p), xsdInteger)))
+			out = append(out, triple(n, kv.Position, typed(strconv.Itoa(p), xsdInteger)))
 		}
 	}
 	scopes := slices.Sorted(maps.Keys(ci.unresolved))

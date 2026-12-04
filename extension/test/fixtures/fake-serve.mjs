@@ -44,6 +44,13 @@ function handle(m) {
     if (process.env.FAKE_SERVE_REPO_DIR_LOG) appendFileSync(process.env.FAKE_SERVE_REPO_DIR_LOG, `${process.env.COCKPIT_REPO_DIR ?? "(unset)"}\n`);
     // S1: a process that closes its stdin after initialize and stays: every later write to it is EPIPE. Closed
     // before the answer: a request the client writes once it has the answer is never taken in silently.
+    // FAKE_SERVE_STOP_READING: alive, but it stops reading its stdin once initialized: the client's pipe fills
+    if (process.env.FAKE_SERVE_STOP_READING) {
+      send({ id, result: { repoRoot: params.root } });
+      setImmediate(() => process.stdin.pause());
+      setInterval(() => {}, 1000); // paused stdin no longer keeps the process up
+      return;
+    }
     if (process.env.FAKE_SERVE_CLOSE_STDIN) {
       process.stdin.destroy(); // not enough: the fd stays open until it is closed
       closeSync(0);
@@ -106,6 +113,12 @@ function handle(m) {
       if (params.name === "nope") return refuse(id, "query.unknown", "no allowed package brings the query nope");
       return send({ id, result: { query: "sparql", ref: "", raw: "", sparql: { results: { head: { vars: ["n"] }, results: { bindings: [{ n: { type: "literal", value: "7" } }] } } } } });
     case "say":
+      // FAKE_SERVE_CLOSE_STDIN_ON_SAY: it takes the say, closes its stdin and stays, the say unanswered (S7.10)
+      if (process.env.FAKE_SERVE_CLOSE_STDIN_ON_SAY) {
+        process.stdin.destroy();
+        closeSync(0);
+        return setInterval(() => {}, 1000);
+      }
       if (as && params.as && params.as !== as) return refuse(id, "identity.as", `this connection signs as ${as}`);
       if (params.fields?.text === "late") return after(400, () => send({ id, result: { claimId: `sha256:${"d".repeat(64)}`, confirmation: "signed late" } }));
       return send({ id, result: { claimId: `sha256:${"c".repeat(64)}`, confirmation: `signed as ${params.as ?? as}` } });

@@ -365,28 +365,15 @@ func (r *Runner) Author(ctx context.Context, in AuthorInput) (Authored, error) {
 	pub := []ed25519.PublicKey{priv.Public().(ed25519.PublicKey)}
 	// The registry may already hold this foton — the same work, recorded by somebody else (an
 	// installed package's reference run) or by this repo at an earlier commit. Its identity is the
-	// same, but its carried locators are not: they pin THAT repo's commit. The kernel never merges
-	// signatures across differing payloads (a signature must stand over the bytes it signed), so
-	// adding our own envelope would be answered "already there" and our signature silently dropped.
-	// Instead we sign the STORED payload. That is a true statement — its covered projection is the
-	// work we just did, which is why the ids agree — and it is the only form a co-signature can take.
-	// The stored record's locators are kept; ours are not recorded.
-	if stored, ok := reg.Envelope(id); ok && core.VerifiedSignerKeyID(stored, pub) == "" {
-		payload, perr := stored.PayloadBytes()
-		if perr != nil {
-			return Authored{}, fmt.Errorf("the registry holds %s but its payload is unreadable: %w", id, perr)
+	// same, but its carried locators are not: they pin THAT repo's commit. The kernel co-signs the
+	// STORED payload (Registry.CoSign): the stored record's locators are kept; ours are not recorded.
+	if _, ok := reg.Envelope(id); ok {
+		_, added, err := reg.CoSign(id, priv)
+		if err != nil {
+			return Authored{}, err
 		}
-		cosigned, cid, serr := ffoton.Seal(payload, ed25519.Sign(priv, core.PAE(stored.PayloadType, payload)), pub[0])
-		if serr != nil {
-			return Authored{}, fmt.Errorf("co-signing the stored %s: %w", id, serr)
-		}
-		if cid != id {
-			return Authored{}, fmt.Errorf("the registry files a record under %s whose signed bytes derive %s; refusing to co-sign it", id, cid)
-		}
-		env = cosigned
-		coSigned = true
-	}
-	if _, _, err := reg.Add(env); err != nil {
+		coSigned = added
+	} else if _, _, err := reg.Add(env); err != nil {
 		return Authored{}, fmt.Errorf("the foton was signed but the registry refused it: %w", err)
 	}
 	// Never report a publish whose signature is not on the record. The check is on what the store

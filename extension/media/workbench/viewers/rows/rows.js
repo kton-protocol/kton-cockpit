@@ -418,6 +418,17 @@ export function mount(el, ctx) {
 
   const load = () => stamped(el, esc, ctx.request("query@1", Object.keys(cur).length ? { refine: { ...cur } } : {}), ctx.use.key).then(
     (r) => {
+      // a text host source answers {text} (a failed read says so in the same text, failed: true): preformatted, textContent only
+      if (typeof r?.text === "string") {
+        if (r.text.trim() === "" && !r.failed) {
+          el.innerHTML = `${caption()}${emptyBox(esc, o.emptyText || "No rows.", o.emptyHow)}`;
+          return;
+        }
+        el.innerHTML = `${caption()}<pre class="host-text" data-host-text${r.failed ? " data-failed" : ""}></pre>`;
+        const pre = el.querySelector("pre[data-host-text]");
+        if (pre) pre.textContent = r.text;
+        return;
+      }
       const vars = r?.head?.vars ?? [];
       let rows = r?.results?.bindings ?? [];
       if (o.rules) rows = rows.filter((x) => o.rules.includes(value(x.rule)));

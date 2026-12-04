@@ -17,6 +17,7 @@ import (
 	"github.com/kton-protocol/kton-cockpit/internal/vocab"
 
 	ntemplate "kton.dev/nekton/template"
+	kv "kton.dev/plankton/vocab"
 )
 
 // claimview.go builds the query projection of ADR-013 from the kernel's, in view vocabulary 1
@@ -28,7 +29,7 @@ import (
 // same view.
 
 const (
-	nkNS     = "https://kton.dev/v/"
+	nkNS     = kv.NS
 	labNS    = nkNS + "lab/"
 	oNS      = "https://kton.dev/o/"
 	npNS     = "https://kton.dev/np/"
@@ -225,9 +226,9 @@ func linksOf(structure []Quad) map[string]chainLink {
 		}
 		l := links[h]
 		switch q.P.Value {
-		case nkNS + "scope":
+		case kv.Scope:
 			l[0] = claimHex(q.O.Value)
-		case nkNS + "prev":
+		case kv.Prev:
 			l[1] = claimHex(q.O.Value)
 		}
 		links[h] = l
@@ -238,6 +239,10 @@ func linksOf(structure []Quad) map[string]chainLink {
 // positionsOf counts each claim's place in its chain: a seed is 0, any other claim one more than its
 // predecessor, and -1 where the chain does not lead to a seed. Only the claims resolved says are
 // counted (nil: every one of links), so a claim whose chain does not resolve has no position.
+//
+// A container's dataset takes the positions from the union it opened (nregistry ChainPositions,
+// ClaimDataset). The daemon has no union of a slot's registries open: it settles the chain from the links
+// it keeps per registry (chainOf), and counts here what ChainPositions would count over that union.
 func positionsOf(links map[string]chainLink, resolved func(string) bool) map[string]int {
 	positions := map[string]int{}
 	var pos func(h string, depth int) int
@@ -340,7 +345,7 @@ func projectClaimsSpans(trusted []Quad, links map[string]chainLink, positions ma
 			switch q.P.Value {
 			case dctTime:
 				c.created = q.O
-			case nkNS + "genesis":
+			case kv.Genesis:
 				c.genesis = q.O.Value == "true"
 			}
 		}
@@ -353,14 +358,14 @@ func projectClaimsSpans(trusted []Quad, links map[string]chainLink, positions ma
 			c.position = p
 		}
 		for _, f := range c.fields {
-			if f.P.Value == nkNS+"replaces" {
+			if f.P.Value == kv.Replaces {
 				if x := strings.ToLower(claimHex(f.O.Value)); x != "" && !contains(c.replaces, x) {
 					c.replaces = append(c.replaces, x)
 				}
 			}
 		}
 		for _, q := range c.other {
-			if c.genesis && q.P.Value == nkNS+"parent" {
+			if c.genesis && q.P.Value == kv.Parent {
 				c.parent = q.O
 			}
 		}
@@ -451,7 +456,7 @@ func projectClaimsSpans(trusted []Quad, links map[string]chainLink, positions ma
 						out = append(out, nestedFields(c.nested, o.Value, resolve, map[string]bool{})...)
 					}
 				}
-				if p.Value == nkNS+"replaces" {
+				if p.Value == kv.Replaces {
 					// A name in lower case, so it is the node of the claim it names (A5, M3).
 					if x := claimHex(o.Value); x != "" {
 						o = iri(oNS + strings.ToLower(x))
@@ -478,7 +483,7 @@ func projectClaimsSpans(trusted []Quad, links map[string]chainLink, positions ma
 			}
 		}
 		if c.genesis {
-			out = append(out, triple(n, nkNS+"genesis", typed("true", xsdNS+"boolean")))
+			out = append(out, triple(n, kv.Genesis, typed("true", xsdNS+"boolean")))
 			// The parent scope a seed names (kton #241), on the seed node: the hierarchy is walked
 			// from seed to seed without joining through the assertion.
 			if c.parent.Value != "" {
@@ -486,20 +491,20 @@ func projectClaimsSpans(trusted []Quad, links map[string]chainLink, positions ma
 				if x := claimHex(parent.Value); x != "" {
 					parent = iri(oNS + strings.ToLower(x))
 				}
-				out = append(out, triple(n, nkNS+"parent", parent))
+				out = append(out, triple(n, kv.Parent, parent))
 			}
 		}
 		if c.created.Value != "" {
 			out = append(out, Quad{S: iri(n), P: iri(dctTime), O: c.created})
 		}
 		if c.scope != "" {
-			out = append(out, triple(n, nkNS+"scope", iri(oNS+c.scope)))
+			out = append(out, triple(n, kv.Scope, iri(oNS+c.scope)))
 		}
 		if c.prev != "" {
-			out = append(out, triple(n, nkNS+"prev", iri(oNS+c.prev)))
+			out = append(out, triple(n, kv.Prev, iri(oNS+c.prev)))
 		}
 		if c.position >= 0 {
-			out = append(out, triple(n, nkNS+"position", typed(strconv.Itoa(c.position), xsdNS+"integer")))
+			out = append(out, triple(n, kv.Position, typed(strconv.Itoa(c.position), xsdNS+"integer")))
 		}
 		sort.Strings(c.signers)
 		for _, kid := range c.signers {

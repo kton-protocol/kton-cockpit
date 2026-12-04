@@ -20,6 +20,7 @@ import (
 	"strings"
 
 	"kton.dev/plankton/core"
+	kv "kton.dev/plankton/vocab"
 
 	"github.com/kton-protocol/kton-cockpit/internal/flock"
 )
@@ -452,12 +453,12 @@ func metaOfContent(scope string, qs []Quad) storedMeta {
 		case q.P.Value == rdfType && q.O.Value == nkNS+"Claim":
 			m.claims++
 		case scope == Unscoped || q.S.Value != oNS+scope:
-		case q.P.Value == nkNS+"genesis":
+		case q.P.Value == kv.Genesis:
 			m.claims--
 		case q.P.Value == rdfsLbl:
 			t := q.O
 			m.label = &t
-		case q.P.Value == nkNS+"parent":
+		case q.P.Value == kv.Parent:
 			t := q.O
 			m.parent = &t
 		}

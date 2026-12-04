@@ -335,6 +335,9 @@ table td[data-col]:first-child { min-width: 9em; }
 .card-head .badge { margin-left: auto; }
 .quote { margin: 10px 0; padding: 6px 10px; border-left: 3px solid var(--wb-quote-border); background: var(--wb-quote-bg); }
 .loc { color: var(--wb-muted); font-family: var(--wb-mono); font-size: 11px; overflow-wrap: anywhere; display: block; }
+/* a text host source: preformatted, wrapping at any width (nothing scrolls sideways) */
+.host-text { margin: 4px 0; font-family: var(--wb-mono); font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; max-width: 100%; }
+.host-text[data-failed] { color: var(--wb-muted); }
 .empty-line { color: var(--wb-muted); font-style: italic; }
 .judges { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; margin-top: 10px; }
 @container view (min-width: 560px) { .judges { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } }
