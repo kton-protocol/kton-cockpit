@@ -4,7 +4,10 @@
 
 The first release after the freeze of 01.12. (lifted by MH 04.12.). It brings kton-cockpit's part of the
 workbench MVP: `ui list --json` carries a package's host sources, host uses, host acts and side-bar/tree options
-from ktonpkg v0.11.0 (#377), so the persona windows and ui-dryrun's parity run can use a released cockpit. The
+from ktonpkg v0.11.0 (#377), and a plain `ask sparql` can be narrowed to a view's scopes by `graphs`, so a
+scoped workbench view is re-asked only when one of its own graphs moves (#386); the extension's workbench gains
+host and terminal actions (#390) and host sources in side-bar trees (#394). The persona windows and ui-dryrun's
+parity run can use this released cockpit. The
 listener (ADR-026) gains a workflow's result claim (amendment A2, MH 03.12.; #368, #369), `listen run --as` for an
 agent key (#384), `listen rules` naming an action (#364), and a kton-neutral template package `listen@1` with
 `examples/13-listen` (#366). Ask: a cold index read no longer waits for the daemon's write-ahead-log flush, back at
@@ -12,11 +15,13 @@ v0.5.15 times on ai1 (spec-lines 147 → 78 s, persona mh 276 → 149 s; #365, #
 30–55 % cheaper (first ask in a normal round 1.63–2.52 → 1.15–1.92 s on ai1; #371, #373). Say: a batch no longer
 pays the history once per claim (+29.8 → +0.55 s per 1,000 claims; #362); a single say still grows with history
 (about 0.3–0.5 s per 1,000 claims of its scope, kernel admission, `docs/growth-findings.md`, #379). `scope seed`
-prints usage on `--help`, refuses a flag-like name and takes `--as` (#372). kton v0.5.3, ktonpkg v0.11.0. Reviewed
-by kton-review.
+prints usage on `--help`, refuses a flag-like name and takes `--as` (#372). kton v0.5.4 (#392), ktonpkg v0.11.0.
+Reviewed by kton-review.
 
 ### Migrating from v0.5.19
 
+- **kton v0.5.4** (was v0.5.3): the kernel side of a `say` is about a third cheaper at 10k claims of history, and
+  a whole-store `Open` keeps a snapshot in the user cache directory (`KTON_NO_CACHE=1` turns it off).
 - **ktonpkg v0.11.0** (was v0.10.2): its `scope seal` refuses a head that is already sealed (a builder treats it as
   done), claims are written in batches, and a verified chain is cached by scope file and keys
   (`KTONPKG_CHAIN_CACHE`, a directory or `off`).
