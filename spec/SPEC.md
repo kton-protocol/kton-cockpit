@@ -1463,7 +1463,8 @@ are those claim graphs and the loaded files named, and no other. A claim of anot
 rows, and every row MUST come as often as in the whole view's answer restricted to those graphs: a triple that
 claims of two scopes named both assert about something else counts once (through the index the side graphs are
 listed as one graph written for the query alone and dropped after it;
-`TestSparql_ANarrowedAnswerCountsATripleTwoScopesShareOnce`, `TestNarrowUnion_HoldsASharedTripleOnceAndGoes`). The answer MUST name what it was narrowed to (`graphs`: the seed ids and file hashes) and exactly the
+`TestSparql_ANarrowedAnswerCountsATripleTwoScopesShareOnce`, `TestNarrowUnion_HoldsASharedTripleOnceAndGoes`,
+`TestFreeIn_ANarrowedQueryLeavesNoUnionBehind`). The answer MUST name what it was narrowed to (`graphs`: the seed ids and file hashes) and exactly the
 claim graphs it read (`claimGraphs`, each with its index graph's name, `graph`, when read through the index).
 A name that is no scope or loaded file MUST be refused (`argument`), never matched as nothing; through the
 index, so MUST a seed that is neither configured (`claims.scopes`) nor a scope the view holds claims of (a
