@@ -2002,3 +2002,24 @@ test("events: a quiet read of the safety net whose answers changed re-asks the o
   assert.equal(asked.changed, 1, "changed: the open views ask again");
   assert.equal(h.logs.filter((l) => /the quiet read found changed answers \(an event was lost\): 1 open view ask again/.test(l)).length, 1);
 });
+
+test("events: a failed quiet read (a garbage answer) is no changed digest: the error and the stale mark stay, no view asks again; the read after it is a plain read", async () => {
+  const { t, h, rc, ev, asked } = await withEvents(true);
+  ev.live(true);
+  for (let i = 0; i < 3; i++) await tick(rc);
+  addDecide(t, "7"); // changed answers that the failed read must not report
+  t.askError = new TransportError("ask: the answer is not JSON", null, "");
+  await tick(rc); // the 4th quiet tick: the net's read, and it fails
+  assert.match(h.status.get("poll") ?? "", /^polling: error · stale since \d\d:\d\d:\d\d/);
+  assert.equal(asked.changed, 0, "a failed read re-asks nothing");
+  assert.ok(!h.logs.some((l) => /quiet read found changed answers/.test(l)));
+  // still failing on the next tick: the error and the stale mark stay
+  await tick(rc);
+  assert.match(h.status.get("poll") ?? "", /^polling: error · stale since/);
+  assert.equal(asked.changed, 0);
+  // the cockpit answers again: this is no net read, so it is no net report either
+  t.askError = undefined;
+  await tick(rc);
+  assert.match(h.status.get("poll") ?? "", /^events · /);
+  assert.ok(!h.logs.some((l) => /quiet read found changed answers/.test(l)), "a recovery read is not the net's");
+});
