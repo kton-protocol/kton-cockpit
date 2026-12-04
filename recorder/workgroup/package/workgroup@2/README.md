@@ -15,7 +15,7 @@ workgroup@1 (listen templates) is superseded by kton-cockpit's listen@1; this re
 | `queries/decisions.rq` | open proposals (the window's own and the relayed lane ones), not answered by a decides, relayed ones not answered by a done or withdraws (any signer: it only feeds the tree); `decider` spelled as the window's identity name (`mh-dryrun` when none or MH is named) |
 | `ui/compositions/decisions.json` | side-bar tree **Decisions**: label title, description area, tooltip when and decider, badge = decisions whose decider is this window (`$me`). A click only selects (ui-shell); deciding stays the decide view |
 | `ui/compositions/status.json` + `ui/status-view.json` | the status text as an activity view |
-| `host-config.sh` | prints a window's host.json from the paths it is given (session module instance, kw, status script, cockpit-session) |
+| `host-config.sh <session home> <cockpit-session> [--kw <kw>] [--status <script>]` | prints a window's host.json. Host acts run where the window runs, so each path must exist there (in a window container: mounted). Without `--kw` the kw lanes tree and its acts are not offered (persona windows; kw lanes belong in a host window), without `--status` the status view is not |
 
 One sourced use per side-bar composition (ktonpkg #14), so each tree is its own composition. The decisions query
 is this package's own (ui-shell: a composition does not use another package's query). Host acts record and
