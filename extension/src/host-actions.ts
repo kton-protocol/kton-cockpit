@@ -39,8 +39,23 @@ export interface HostAction {
 export interface HostConfig {
   /** "<package>/<id>" → the line it runs */
   readonly actions: ReadonlyMap<string, HostAction>;
+  /** "<package>/<id>" → the line a host source reads (absent: none mapped) */
+  readonly sources?: ReadonlyMap<string, HostAction>;
 }
-export const NO_HOST_CONFIG: HostConfig = { actions: new Map() };
+export const NO_HOST_CONFIG: HostConfig = { actions: new Map(), sources: new Map() };
+
+/** One mapped line, or undefined when it is not argv (a non-empty list of strings), env (strings) and cwd (a string). */
+function mappedLine(v: unknown): HostAction | undefined {
+  const a = v as Record<string, unknown> | null;
+  const env = a?.["env"] ?? {};
+  const ok =
+    a && typeof a === "object" && !Array.isArray(a) &&
+    Array.isArray(a["argv"]) && a["argv"].length > 0 && a["argv"].every((x) => typeof x === "string") && a["argv"][0] !== "" &&
+    typeof env === "object" && env !== null && !Array.isArray(env) && Object.values(env).every((x) => typeof x === "string") &&
+    (a["cwd"] === undefined || typeof a["cwd"] === "string");
+  if (!ok || !a) return undefined;
+  return { argv: a["argv"] as string[], env: env as Record<string, string>, ...(typeof a["cwd"] === "string" ? { cwd: a["cwd"] } : {}) };
+}
 
 /**
  * Read the window config's text (undefined: the file is not there). A missing or broken file means no host actions,
@@ -56,25 +71,20 @@ export function parseHostConfig(text: string | undefined): { config: HostConfig;
   }
   const top = j as Record<string, unknown> | null;
   if (!top || typeof top !== "object" || Array.isArray(top)) return { config: NO_HOST_CONFIG, log: `host actions: ${HOST_CONFIG_PATH} must be an object: no host actions` };
-  const acts = top["actions"] ?? {};
-  if (typeof acts !== "object" || acts === null || Array.isArray(acts)) return { config: NO_HOST_CONFIG, log: `host actions: ${HOST_CONFIG_PATH}: actions must be an object: no host actions` };
-  const out = new Map<string, HostAction>();
-  const bad: string[] = [];
-  for (const [key, v] of Object.entries(acts)) {
-    const a = v as Record<string, unknown> | null;
-    const env = a?.["env"] ?? {};
-    const ok =
-      a && typeof a === "object" && !Array.isArray(a) &&
-      Array.isArray(a["argv"]) && a["argv"].length > 0 && a["argv"].every((x) => typeof x === "string") && a["argv"][0] !== "" &&
-      typeof env === "object" && env !== null && !Array.isArray(env) && Object.values(env).every((x) => typeof x === "string") &&
-      (a["cwd"] === undefined || typeof a["cwd"] === "string");
-    if (!ok || !a) {
-      bad.push(key);
-      continue;
+  const out: Record<"actions" | "sources", Map<string, HostAction>> = { actions: new Map(), sources: new Map() };
+  const logs: string[] = [];
+  for (const part of ["actions", "sources"] as const) {
+    const group = top[part] ?? {};
+    if (typeof group !== "object" || group === null || Array.isArray(group)) return { config: NO_HOST_CONFIG, log: `host actions: ${HOST_CONFIG_PATH}: ${part} must be an object: no host ${part}` };
+    const bad: string[] = [];
+    for (const [key, v] of Object.entries(group)) {
+      const m = mappedLine(v);
+      if (m) out[part].set(key, m);
+      else bad.push(key);
     }
-    out.set(key, { argv: a["argv"] as string[], env: env as Record<string, string>, ...(typeof a["cwd"] === "string" ? { cwd: a["cwd"] } : {}) });
+    if (bad.length) logs.push(`${bad.map((b) => JSON.stringify(b)).join(", ")} not mapped (argv must be a non-empty list of strings): left out`);
   }
-  return { config: { actions: out }, ...(bad.length ? { log: `host actions: ${HOST_CONFIG_PATH}: ${bad.map((b) => JSON.stringify(b)).join(", ")} not mapped (argv must be a non-empty list of strings): left out` } : {}) };
+  return { config: { actions: out.actions, sources: out.sources }, ...(logs.length ? { log: `host actions: ${HOST_CONFIG_PATH}: ${logs.join("; ")}` } : {}) };
 }
 
 // ---- filling and showing a command
@@ -168,6 +178,38 @@ export function runCommand(cmd: HostCommand, opts: { timeoutMs?: number; cwd: st
   });
 }
 
+export type CaptureResult = { readonly ok: true; readonly stdout: string } | { readonly ok: false; readonly line: string };
+
+/** Run a command line as given (no shell) and keep all of its stdout; a failure is its first stderr line or the reason. */
+export function captureCommand(cmd: HostCommand, opts: { timeoutMs: number; cwd: string; env?: NodeJS.ProcessEnv }): Promise<CaptureResult> {
+  return new Promise((resolve) => {
+    execFile(cmd.argv[0] as string, cmd.argv.slice(1), { cwd: cmd.cwd ?? opts.cwd, env: { ...(opts.env ?? process.env), ...cmd.env }, timeout: opts.timeoutMs, maxBuffer: 16 * 1024 * 1024, windowsHide: true, shell: false }, (err, stdout, stderr) => {
+      if (!err) return resolve({ ok: true, stdout: String(stdout) });
+      const e = err as NodeJS.ErrnoException & { killed?: boolean; signal?: string | null };
+      if (e.killed && e.signal) return resolve({ ok: false, line: `timed out after ${Math.round(opts.timeoutMs / 1000)} s` });
+      const said = firstLine(String(stderr));
+      if (said) return resolve({ ok: false, line: said });
+      resolve({ ok: false, line: typeof e.code === "number" ? `exit code ${e.code}` : e.code === "ENOENT" ? `${cmd.argv[0]}: not found` : e.message });
+    });
+  });
+}
+
+/** What a host act on a row did: refused before it ran, a terminal, or a plain run with its result. */
+export type HostActOutcome =
+  | { readonly refused: string }
+  | { readonly kind: "terminal"; readonly terminal: "opened" | "shown" }
+  | { readonly kind: "plain"; readonly ok: boolean; readonly line: string; readonly command: string };
+
+/** Start a host act on a row (the mapped line, its holes filled from the row). One code for a view's act and a tree's. */
+export async function performHostAct(hb: HostBackend, decl: HostActDecl & { readonly package: string }, row: Readonly<Record<string, string>>): Promise<HostActOutcome> {
+  if (!whenAllows(decl, row)) return { refused: `${decl.id} is not offered on this row` };
+  const c = commandFor(hb.config(), decl.package, decl, row);
+  if ("why" in c) return { refused: c.why };
+  if (decl.kind === "terminal") return { kind: "terminal", terminal: hb.terminal(terminalName(decl, row), c.command) };
+  const r = await hb.exec(c.command);
+  return { kind: "plain", ok: r.ok, line: r.line, command: displayLine(c.command.argv) };
+}
+
 /** How a host reaches the window: its config, a runner for a plain action, a terminal for the other. */
 export interface HostBackend {
   config(): HostConfig;
@@ -176,4 +218,6 @@ export interface HostBackend {
   terminal(name: string, cmd: HostCommand): "opened" | "shown";
   /** called when the config file changed and was read again */
   onChange(cb: () => void): void;
+  /** host sources: the window's readers (absent on a host without them) */
+  readonly sources?: import("./host-sources.js").HostSources;
 }
