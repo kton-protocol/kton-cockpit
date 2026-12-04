@@ -15,8 +15,9 @@ v0.5.15 times on ai1 (spec-lines 147 → 78 s, persona mh 276 → 149 s; #365, #
 30–55 % cheaper (first ask in a normal round 1.63–2.52 → 1.15–1.92 s on ai1; #371, #373). Say: a batch no longer
 pays the history once per claim (+29.8 → +0.55 s per 1,000 claims; #362); a single say still grows with history
 (about 0.3–0.5 s per 1,000 claims of its scope, kernel admission, `docs/growth-findings.md`, #379). `scope seed`
-prints usage on `--help`, refuses a flag-like name and takes `--as` (#372). kton v0.5.4 (#392), ktonpkg v0.11.0.
-Reviewed by kton-review.
+prints usage on `--help`, refuses a flag-like name and takes `--as` (#372). kton v0.5.4 (#392), and the cockpit's own copies of kernel
+functions give way to kton's, with the MCP server's held union refreshing instead of reopening (#393; refactor
+step 4 done). ktonpkg v0.11.0. Reviewed by kton-review.
 
 ### Migrating from v0.5.19
 
