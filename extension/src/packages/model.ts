@@ -62,6 +62,8 @@ export interface MirrorPackage {
   readonly templates: Record<string, { decl: Record<string, unknown> }>;
   readonly viewers: Record<string, LoadedViewer>;
   readonly leaves: Record<string, LeafViewer>;
+  /** host sources (ui/host/<id>.json, role host-source): ids and shapes only; the window maps what they run */
+  readonly hosts?: Record<string, { decl: Record<string, unknown>; hash: string }>;
   /** from `ui list` (cockpit v0.5.13), as listed: null = not listed for this package, absent = an older cockpit */
   readonly source?: UiSource | null;
   readonly requires?: readonly UiRequire[] | null;
@@ -181,7 +183,7 @@ function json(bytes: Uint8Array, file: string): Record<string, unknown> {
   }
 }
 
-const ROLE_DIR: Record<string, string> = { ui: "ui", block: "ui/blocks", composition: "ui/compositions", query: "queries", control: "controls", template: "templates", viewer: "viewers" };
+const ROLE_DIR: Record<string, string> = { ui: "ui", block: "ui/blocks", composition: "ui/compositions", query: "queries", control: "controls", template: "templates", viewer: "viewers", "host-source": "ui/host" };
 /** The member's path in the package: content and viewer files are named by their path already. */
 const fileOf = (m: Member) => (m.role === "content" || m.role === "viewer-file" ? m.name : `${ROLE_DIR[m.role] ?? m.role}/${m.name}${m.role === "query" ? ".rq" : ".json"}`);
 
@@ -283,8 +285,9 @@ async function loadOne(p: UiPackage, read: ReadBlob, vendored: ReadonlyMap<strin
   const bytes = await readMembers(p, read, blobs.many, blobs.cache);
   const of = (role: string) => p.members.filter((m) => m.role === role);
   const text = (m: Member) => Buffer.from(bytes.get(m) as Uint8Array).toString("utf8");
-  const pkg: MirrorPackage = { name: p.name, id: p.package, revision: p.revision, blocks: {}, compositions: {}, queries: {}, content: {}, controls: {}, templates: {}, viewers: {}, leaves: {}, ...(p.source !== undefined ? { source: p.source } : {}), ...(p.requires !== undefined ? { requires: p.requires } : {}), ...(p.references !== undefined ? { references: p.references } : {}) };
+  const pkg: MirrorPackage = { name: p.name, id: p.package, revision: p.revision, blocks: {}, compositions: {}, queries: {}, content: {}, controls: {}, templates: {}, viewers: {}, leaves: {}, hosts: {}, ...(p.source !== undefined ? { source: p.source } : {}), ...(p.requires !== undefined ? { requires: p.requires } : {}), ...(p.references !== undefined ? { references: p.references } : {}) };
   for (const m of of("query")) pkg.queries[m.name] = { path: `queries/${m.name}.rq`, hash: m.hash, text: text(m) };
+  for (const m of of("host-source")) (pkg.hosts as Record<string, { decl: Record<string, unknown>; hash: string }>)[m.name] = { decl: json(bytes.get(m) as Uint8Array, fileOf(m)), hash: m.hash };
   for (const m of of("template")) pkg.templates[m.name] = { decl: json(bytes.get(m) as Uint8Array, fileOf(m)) };
   for (const m of of("composition")) {
     // the composition's hash as ui list names it must be the member whose bytes were read

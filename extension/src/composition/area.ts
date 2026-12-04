@@ -7,6 +7,7 @@ import { BlobCache, loadPackages } from "../packages/model.js";
 import type { TreeNode } from "../ui/host.js";
 import { sparqlResultsOf } from "../ui/queries.js";
 import { supportView } from "../support/view-now.js";
+import type { Watch } from "../host-sources.js";
 import { CompositionHost, LeafHost, type AskEach, type Backend, type BatchItem, type BatchOutcome, type CheckAgainst, type Plan, type Signed } from "./host.js";
 export type { BatchItem, BatchOutcome } from "./host.js";
 import type { BoundTerm } from "../transport/port.js";
@@ -24,7 +25,14 @@ import { revealText, type ArchTarget } from "../arch/reveal.js";
 
 export interface CompositionUi {
   /** Open (or update) a composition panel; returns how to post to its frame. */
-  showComposition(key: string, title: string, viewers: readonly LoadedViewer[], onMessage: (msg: unknown) => void): { post: (msg: unknown) => void; urls: ReadonlyMap<string, string> };
+  showComposition(key: string, title: string, viewers: readonly LoadedViewer[], onMessage: (msg: unknown) => void): {
+    post: (msg: unknown) => void;
+    urls: ReadonlyMap<string, string>;
+    /** the panel is shown / hidden (a host source with an interval is read only while its view is shown) */
+    onVisible?(cb: (visible: boolean) => void): void;
+    /** the panel was closed */
+    onClosed?(cb: () => void): void;
+  };
   /** A leaf panel: the vendored viewer's own page (tree-checked at start) with the host's head and CSP. */
   showLeaf(key: string, title: string, leaf: LeafViewer, onMessage: (msg: unknown) => void): { post: (msg: unknown) => void };
   closePanel(key: string): void;
@@ -130,7 +138,13 @@ interface OpenPanel {
   refreshAfter?: boolean;
   /** the graphs the view reads (change events): none known means it reads everything */
   readonly reads?: ReadSet;
+  /** the host sources the view watches: let go when the panel closes or is replaced */
+  watches?: Watch[];
 }
+const letGo = (h: OpenPanel): void => {
+  for (const w of h.watches ?? []) w.dispose();
+  h.watches = [];
+};
 
 /** The architecture view's subject: the window's own view of the registry, not a record. */
 const ARCH_SUBJECT: Subject = { kind: "scope", iri: "urn:kton:architecture", id: "architecture" };
@@ -310,6 +324,7 @@ export class PackagesArea {
     h.retired = why;
     // under an act, later; a panel opened again over this one stays (this one's acts are refused already)
     if (h.busy > 0 || this.hosts.get(key) !== h) return;
+    letGo(h);
     this.hosts.delete(key);
     this.ui.closePanel(key);
     this.ui.info(`Closed ${key.slice(PANEL.length)}: ${why}.`);
@@ -899,6 +914,19 @@ export class PackagesArea {
     );
     const acting = plan.uses.flatMap((u) => (u.acts ?? []).map((a) => a.control?.package)).filter((x): x is string => !!x);
     me = { host, package: pkg, revisions: this.revisionsOf(loaded, [pkg, ...acting, ...(opts.revisions ?? [])]), busy: 0, opened: [], reads: readsOfPlan(plan0, packages, opts.scopes ?? [], !!opts.annotate) };
+    // host sources the view reads: the window reads them on the occasions their package declares; a change re-sends the set
+    const sources = this.path.host?.sources;
+    if (sources) {
+      const mine: Watch[] = [];
+      for (const u of plan0.uses) {
+        if (!u.host) continue;
+        const h = host;
+        mine.push(sources.watch(u.host, { changed: () => void h?.sourceChanged() }, true));
+      }
+      me.watches = mine;
+      shown.onVisible?.((v) => mine.forEach((w) => w.visible(v)));
+      shown.onClosed?.(() => { if (me) letGo(me); });
+    }
     this.open(panel, me);
     return host;
   }
@@ -978,7 +1006,10 @@ export class PackagesArea {
   /** A panel opened (or opened again over an older one, which is replaced: its acts are refused from now on). */
   private open(key: string, p: OpenPanel): void {
     const old = this.hosts.get(key);
-    if (old && old !== p) old.retired = "the panel was opened again";
+    if (old && old !== p) {
+      old.retired = "the panel was opened again";
+      letGo(old);
+    }
     this.hosts.set(key, p);
     if (this.stale) this.ui.markStale?.(key, true);
   }
