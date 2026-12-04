@@ -5,7 +5,7 @@
 #
 #   test/e2e/run.sh <work dir (absolute, scratch)> <cockpit binary> [<vocabulary folder>]
 #   TRANSPORT=stdio …   the window talks to the cockpit over cockpit serve --stdio (default: the command line)
-#   KTONPKG_HOST_REF=<ref>   (optional, e.g. fe8750c) a ktonpkg ref whose scope CLI knows host sources and host acts. Set:
+#   KTONPKG_HOST_REF=<ref>   (optional, e.g. d434e7a) a ktonpkg ref whose scope CLI knows host sources and host acts. Set:
 #                       the package qa.hostacts is built with that scope CLI only (the others keep theirs), the window's
 #                       host.json is written, and flow W's step 10 runs; the cockpit under test must list host sources
 #                       (otherwise W.10 says so and passes without checks). Unset: qa.hostacts is not built, no host.json.
@@ -135,9 +135,20 @@ cat > "$WORK/repo-w/.kton/local/host.json" <<'HOSTJSON'
   "actions": {
     "qa.hostacts/stop": { "argv": ["/bin/echo", "stopped", "${name}"] },
     "qa.hostacts/attach": { "argv": ["/bin/echo", "attached", "${name}", "${mode}"] }
+  },
+  "sources": {
+    "qa.hostacts/sessions": { "argv": ["/bin/cat", ".kton/local/sessions.json"] }
   }
 }
 HOSTJSON
+# W step 11, the side-bar tree: the host source `sessions` reads this file (cwd is the window's folder); `lost` is not mapped on purpose
+cat > "$WORK/repo-w/.kton/local/sessions.json" <<'SESSIONSJSON'
+[
+  {"name": "s1", "state": "idle", "dir": "/w/1", "group": "alpha", "owner": "lane-x"},
+  {"name": "s2", "state": "gone", "dir": "/w/2", "group": "alpha", "owner": "lane-y"},
+  {"name": "s3", "state": "busy", "dir": "/w/3", "group": "beta", "owner": "lane-x", "extra": true}
+]
+SESSIONSJSON
 fi
 
 # S7: one stand-in that answers through the real cockpit unless $WORK/faults/mode says otherwise.

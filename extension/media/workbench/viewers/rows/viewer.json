@@ -5,6 +5,7 @@
   "query@1"
  ],
  "optional": [
+  "host@1",
   "open@1",
   "sign@1",
   "record@1"
