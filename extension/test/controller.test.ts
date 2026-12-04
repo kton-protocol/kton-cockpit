@@ -1919,3 +1919,32 @@ test("events: the act's outcome does not wait for the read after the window's ow
   release();
   await wb.settled();
 });
+
+test("events: an event that comes while a read is running is not folded into it: one more full read follows, and it sees the claim", async () => {
+  const { t, wb, ev } = await withEvents(true);
+  ev.live(true);
+  const decides = () => (wb as unknown as { decides: unknown[] }).decides.length;
+  const before = decides();
+  // the read that is running answers from before the claim, then waits (a slow ask)
+  let release: () => void = () => undefined;
+  const gate = new Promise<void>((r) => (release = r));
+  const ask = t.ask.bind(t);
+  let started = 0;
+  t.ask = async (req) => {
+    const r = await ask(req);
+    started++;
+    if (started <= 5) await gate;
+    return r;
+  };
+  const running = wb.refreshNow();
+  for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r));
+  assert.ok(started > 0, "the read is running");
+  // another process signs; the event comes while the read waits
+  addDecide(t, "7");
+  ev.moved({ key: "k-during", graphs: ["urn:g"] });
+  // an event with the same key later is the same state: dropped; a new key is heard
+  ev.moved({ key: "k-during", graphs: ["urn:g"] });
+  release();
+  await running;
+  assert.equal(decides(), before + 1, "the read after the event saw the claim");
+});

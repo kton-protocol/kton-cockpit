@@ -265,7 +265,7 @@ export class Workbench {
   private readonly learned = new Learned();
   private readonly seenEvents = new Dedupe();
   /** the run an event started (or an event's re-read of the inbox): it reads the index's queries even while events are live */
-  private eventRun = false;
+  private eventRuns = 0;
   /** the poll an event with no graphs started: it compares the answers and re-asks the views, as a timed poll does */
   private legacyRun = false;
 
@@ -301,11 +301,12 @@ export class Workbench {
       const n = this.packages.claimsMoved(ev, this.learned);
       this.host.log(`the index moved (${ev.all ? "everything" : `${(ev.graphs?.length ?? 0) + (ev.removed?.length ?? 0)} graphs`}): ${n} open view${n === 1 ? "" : "s"} ask again`);
     }
+    // the read starts now, or once more right after the one running: a read that began before this event may have missed it
     this.legacyRun = legacy;
-    this.eventRun = true;
-    void this.scheduler.runNow("inbox").finally(() => {
+    this.eventRuns++;
+    void this.scheduler.requestRun("inbox").finally(() => {
       this.legacyRun = false;
-      this.eventRun = false;
+      this.eventRuns--;
     });
   }
 
@@ -478,7 +479,7 @@ export class Workbench {
   async refresh(): Promise<void> {
     const explicit = this.manual;
     this.manual = false;
-    const indexRead = !this.live || explicit || this.eventRun || this.ownWrite || this.goodAt === undefined || this.lastError !== undefined;
+    const indexRead = !this.live || explicit || this.eventRuns > 0 || this.ownWrite || this.goodAt === undefined || this.lastError !== undefined;
     try {
       // one poll's cockpit calls run side by side: the listing, the queries and the packages (ui list, which never
       // throws: its errors are shown in the Packages node), so a poll takes as long as its slowest call
