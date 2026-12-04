@@ -1,0 +1,39 @@
+{
+ "composition": "lost",
+ "title": "Tree lost",
+ "kind": "view",
+ "subject": {
+  "kind": "scope"
+ },
+ "options": {
+  "place": "sidebar",
+  "tree": {
+   "label": "name"
+  }
+ },
+ "parts": [
+  {
+   "id": "t",
+   "heading": "Tree lost",
+   "blocks": [
+    {
+     "id": "t",
+     "use": {
+      "package": "@workbench",
+      "block": "rows"
+     },
+     "source": {
+      "host": "lost"
+     },
+     "empty": "show",
+     "options": {
+      "columns": [
+       "name"
+      ],
+      "target": "name"
+     }
+    }
+   ]
+  }
+ ]
+}

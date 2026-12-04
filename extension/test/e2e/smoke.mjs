@@ -1713,6 +1713,52 @@ if (seed.w?.proposal && selected("W")) {
     await closeEditors();
   });
 
+  await step("W", 11, "side-bar tree: a composition placed in the side bar shows the host source's rows grouped under one parent level, with a badge; an inline confirm act runs from the tree (Click again to Stop, then Done); a source the window does not map shows one row naming the tree", async () => {
+    // gated like W.10: the package is built only with KTONPKG_HOST_REF, and only a cockpit that lists host sources serves it
+    if (!existsSync(`${WORK}/bin/scope-host`)) return void console.log("skipped W.11: qa.hostacts not built (KTONPKG_HOST_REF unset)");
+    const listed = JSON.parse((await cockpit(["ui", "list", "--json"], undefined, { repo: "repo-w" })).stdout).packages.find((p) => p.name === "qa.hostacts");
+    if (!listed?.allowed || !Array.isArray(listed.hostSources)) return void console.log("skipped W.11: this cockpit lists no host sources");
+    await closeEditors();
+    await views();
+    // the view of the first slot is titled with the composition's title; open it if it is folded
+    const head = page.locator(".pane-header", { hasText: "Tree sessions" }).first();
+    await head.waitFor({ timeout: 60000 });
+    if ((await rowCount("alpha")) === 0) await head.click();
+    await row("alpha").waitFor({ timeout: 60000 });
+    await settledRows();
+    // one parent level: alpha holds s1 and s2 (count 2), beta holds s3 (count 1)
+    const alpha = ((await row("alpha").textContent()) ?? "").replace(/\s+/g, " ");
+    check(/alpha\s*2/.test(alpha), "a parent node per distinct group, its description the child count", "alpha 2", alpha);
+    check((await rowCount("s1")) >= 1 && (await rowCount("s2")) >= 1 && (await rowCount("s3")) >= 1, "the three rows are shown under their parents");
+    check((await rowCount("idle · lane-x")) >= 1, "a row's description joins its columns with ·", "idle · lane-x", await page.locator(".monaco-list-row").allTextContents());
+    // the badge counts the rows whose owner is lane-x (two): it sits on the view, with a tooltip
+    const badge = ((await page.locator(".pane-header", { hasText: "Tree sessions" }).first().textContent()) ?? "").replace(/\s+/g, " ");
+    const abadge = ((await page.locator(".activitybar .badge-content").allTextContents()).join(" ") || badge);
+    check(/\b2\b/.test(abadge), "the badge shows 2 (the rows owned by lane-x)", "2", abadge);
+    // an inline act on s1 (state idle): Stop; the first click asks, the second runs the mapped line
+    const r1 = page.locator(".monaco-list-row", { hasText: "s1" }).first();
+    await r1.hover();
+    const act = r1.locator('.actions .action-label[aria-label="kton workbench: row action 1"], .actions a[aria-label="kton workbench: row action 1"]').first();
+    await act.click();
+    await page.locator(".monaco-list-row", { hasText: "Click again to Stop" }).first().waitFor({ timeout: 10000 });
+    check(true, "the first click says 'Click again to Stop' on the row");
+    await r1.hover();
+    await act.click();
+    await page.locator(".monaco-list-row", { hasText: /Done · stopped s1/ }).first().waitFor({ timeout: 30000 });
+    check(true, "the second click ran the mapped line: the row says Done · stopped s1");
+    // s2 is `gone`: Stop is not offered on it
+    const r2 = page.locator(".monaco-list-row", { hasText: "s2" }).first();
+    await r2.hover();
+    check((await r2.locator('.actions a[aria-label="kton workbench: row action 1"]').count()) === 0, "Stop is not offered on a row whose state is gone");
+    await shot("w-tree");
+    // the source the window does not map: one row, named by the tree's title
+    const lost = page.locator(".monaco-list-row", { hasText: "Tree lost could not be read" });
+    if ((await lost.count()) === 0) await page.locator(".pane-header", { hasText: "Tree lost" }).first().click();
+    await lost.first().waitFor({ timeout: 30000 });
+    check((await lost.count()) === 1, "an unmapped source shows ONE row naming the tree", 1, await lost.count());
+    await shot("w-tree-lost");
+  });
+
   await step("X", 1, "status bar: a status-item answers a line per target; a target whose check is older than its limit says 'status check stopped', never down", async () => {
     const bar = status().locator(".statusbar-item", { hasText: "target-a" }).first();
     await bar.waitFor({ timeout: 90000 });
