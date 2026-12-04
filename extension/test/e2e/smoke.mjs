@@ -1666,6 +1666,11 @@ if (seed.w?.proposal && selected("W")) {
   // X: a status line from a query, open by id (through a relay's copy), the decision's template and its conditions, and
   // decisions on an element (cited artifacts resolved by hash, a later differing decision flagged)
   await step("W", 10, "host actions: qa.hostacts' acts run only the lines the window's host.json maps; a confirm act needs a second click, then line 2 reads Done with the command's first line; `when` limits the rows; a terminal act opens a terminal named after its label and holes; an act host.json does not map is not shown", async () => {
+    // a skip, as the other steps do it (a logged line, no checks: the step passes as "passed"): the package is built only with
+    // KTONPKG_HOST_REF, and only a cockpit that lists host sources can serve it
+    if (!existsSync(`${WORK}/bin/scope-host`)) return void console.log("skipped W.10: qa.hostacts not built (KTONPKG_HOST_REF unset)");
+    const listed = JSON.parse((await cockpit(["ui", "list", "--json"], undefined, { repo: "repo-w" })).stdout).packages.find((p) => p.name === "qa.hostacts");
+    if (!listed?.allowed || !Array.isArray(listed.hostSources)) return void console.log("skipped W.10: this cockpit lists no host sources");
     await closeEditors();
     await views();
     if ((await rowCount("Sessions (host acts)")) === 0) await clickRow("Views");
