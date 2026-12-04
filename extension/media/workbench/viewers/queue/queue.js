@@ -83,6 +83,7 @@ export function mount(el, ctx) {
   let complete = false;
   let loading = 0;
   let failed = "";
+  let failedErr = null;
   let busy = false;
   let note = "";
   let gen = 0;
@@ -142,7 +143,7 @@ export function mount(el, ctx) {
     const keys = `<p class="muted q-keys" data-keys>Keys: → or j next · ← or k previous · s skip (no decision, comes back at the end)${choices.length && act ? ` · ${choices.map((c, ci) => `${ci + 1} ${esc(c.label)}`).join(" · ")} ${batch ? "(kept for the summary below)" : "(opens the sign dialog)"}` : ""}</p>`;
     const summary = pendingHtml();
     if (failed) {
-      el.innerHTML = `${head}<div class="callout error" data-area-error role="alert"><p>${esc(failed)}</p></div>`;
+      failedBlock(el, failedErr ?? new Error(failed), { esc, use: ctx.use.key, before: head, retry: load });
       wire();
       return;
     }
@@ -341,7 +342,10 @@ export function mount(el, ctx) {
         if (my !== gen) return;
         // a page that fails after others drew keeps what is drawn (said in the note); only an empty queue shows the error
         if (rows.length) note = `Not updated: ${e?.message ?? String(e)}`;
-        else failed = e?.message ?? String(e);
+        else {
+          failed = e?.message ?? String(e);
+          failedErr = e;
+        }
         draw();
       },
     );
@@ -450,4 +454,11 @@ function announceAct(res, from) {
   if (!d || typeof d.dispatchEvent !== "function") return false;
   d.dispatchEvent(new CustomEvent(ACTED, { detail: { from: from ?? null, claim: res.result.claim ?? null } }));
   return true;
+}
+
+// A failed or timed-out query: the frame's one helper draws the text and Retry (design/failed.js); without a frame the plain callout.
+function failedBlock(el, e, o) {
+  const f = globalThis.ktonWorkbench?.failed;
+  if (f) return f(el, e, o);
+  el.innerHTML = `${o.before ?? ""}<div class="callout error" data-area-error role="alert"><p>${o.esc(e?.message ?? String(e))}</p></div>`;
 }

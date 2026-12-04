@@ -22,7 +22,7 @@ export function mount(el, ctx) {
   const v = (b) => (b && typeof b.value === "string" ? b.value : "");
   const tiles = o.display !== "list";
   el.innerHTML = `${skeleton("tiles")}`;
-  stamped(el, esc, ctx.request("query@1", {}), ctx.use.key).then(
+  const run = () => stamped(el, esc, ctx.request("query@1", {}), ctx.use.key).then(
     (r) => {
       const rows = r?.results?.bindings ?? [];
       const short = pairs(o.scopeLabels);
@@ -74,9 +74,10 @@ export function mount(el, ctx) {
       }
     },
     (e) => {
-      el.innerHTML = `<div class="callout error" data-area-error role="alert"><p>${esc(e?.message ?? String(e))}</p></div>`;
+      failedBlock(el, e, { esc, use: ctx.use.key, retry: run });
     },
   );
+  run();
   return { set() {}, destroy() {} };
 }
 
@@ -182,4 +183,11 @@ export function announceAct(res, from) {
   if (!d || typeof d.dispatchEvent !== "function") return false;
   d.dispatchEvent(new CustomEvent(ACTED, { detail: { from: from ?? null, claim: res.result.claim ?? null } }));
   return true;
+}
+
+// A failed or timed-out query: the frame's one helper draws the text and Retry (design/failed.js); without a frame the plain callout.
+function failedBlock(el, e, o) {
+  const f = globalThis.ktonWorkbench?.failed;
+  if (f) return f(el, e, o);
+  el.innerHTML = `${o.before ?? ""}<div class="callout error" data-area-error role="alert"><p>${o.esc(e?.message ?? String(e))}</p></div>`;
 }

@@ -129,6 +129,19 @@ const KIND_FOR: Readonly<Record<string, "decision" | "record">> = { sign: "decis
 
 export class Refused extends Error {}
 
+/**
+ * What a block is told when its query@1 ask failed: {failed, reason, timedOutAfterS?}. A timeout (the transport's
+ * TransportTimeout, or any error that says "timed out after N s") carries its limit, so the block can say "Timed out
+ * after 120 s" instead of looking empty (matched by name: the error may cross module copies).
+ */
+export function failureOf(e: unknown): { failed: true; reason: string; timedOutAfterS?: number } {
+  const msg = e instanceof Error ? e.message : String(e);
+  const reason = msg.replace(/\s+/g, " ").replace(/\s*\(cancelled\)\s*$/, "").trim();
+  const n = /timed out after (\d+) s/i.exec(msg);
+  const timeout = (e instanceof Error && e.name === "TransportTimeout") || n !== null;
+  return { failed: true, reason, ...(timeout && n ? { timedOutAfterS: Number(n[1]) } : {}) };
+}
+
 /** The claim an act of a claimless subject (a view's own place) is planned about: never signed; such an act is only
  * about a row its block was shown (option target). */
 export const ROW_ONLY = `sha256:${"0".repeat(64)}`;
@@ -666,6 +679,10 @@ export class CompositionHost {
       // answers the block, so this is no error to show (matched by name: the error may cross module copies)
       if (e instanceof Error && e.name === "Superseded") return this.ui.log(`composition: ${cap} for ${JSON.stringify(args["use"])} superseded by a newer ask`);
       this.ui.log(`composition: ${cap} refused for ${JSON.stringify(args["use"])}: ${why}`);
+      // a query that failed or timed out: the block is told in structure (before the refusal that rejects its ask), so it
+      // shows "Timed out after N s" with Retry and keeps its last data, never an empty block
+      const use = cap === "query@1" ? this.plan.uses.find((x) => x.key === args["use"]) : undefined;
+      if (use) this.ui.post({ type: "kton-workbench:failed", use: use.key, ...failureOf(e) });
       this.ui.post({ type: "kton:refused", what: id, why });
     }
   }

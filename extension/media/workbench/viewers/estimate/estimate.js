@@ -16,7 +16,7 @@ export function mount(el, ctx) {
   const unit = o.unit ?? "";
   const v = (b) => (b && typeof b.value === "string" ? b.value : "");
   el.innerHTML = `${o.title ? `<h3 data-block-title>${esc(o.title)}</h3>` : ""}${skeleton("lines")}`;
-  stamped(el, esc, ctx.request("query@1", {}), ctx.use.key).then(
+  const run = () => stamped(el, esc, ctx.request("query@1", {}), ctx.use.key).then(
     (r) => {
       const x = (r?.results?.bindings ?? [])[0];
       const title = o.title ? `<h3 data-block-title>${esc(o.title)}</h3>` : "";
@@ -51,9 +51,10 @@ export function mount(el, ctx) {
       for (const t of el.querySelectorAll?.(".rb [data-x]") ?? []) t.style.setProperty("--x", t.dataset.x);
     },
     (e) => {
-      el.innerHTML = `<div class="callout error" data-area-error role="alert"><p>${esc(e?.message ?? String(e))}</p></div>`;
+      failedBlock(el, e, { esc, use: ctx.use.key, retry: run });
     },
   );
+  run();
   return { set() {}, destroy() {} };
 }
 
@@ -176,4 +177,11 @@ function stamped(el, esc, asked, use) {
       }, err);
     },
   };
+}
+
+// A failed or timed-out query: the frame's one helper draws the text and Retry (design/failed.js); without a frame the plain callout.
+function failedBlock(el, e, o) {
+  const f = globalThis.ktonWorkbench?.failed;
+  if (f) return f(el, e, o);
+  el.innerHTML = `${o.before ?? ""}<div class="callout error" data-area-error role="alert"><p>${o.esc(e?.message ?? String(e))}</p></div>`;
 }

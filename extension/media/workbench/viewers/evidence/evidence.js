@@ -38,7 +38,7 @@ export function mount(el, ctx) {
   wireAsk();
   // narrow: the block is under 560 px wide (the rows block's rule): the runs table moves its Artifact column to line 2
   let narrow = el.clientWidth > 0 && el.clientWidth < 560;
-  stamped(el, esc, ctx.request("query@1", {}), ctx.use.key).then(
+  const run = () => stamped(el, esc, ctx.request("query@1", {}), ctx.use.key).then(
     (r) => {
       const rows = r?.results?.bindings ?? [];
       const target = (x) => {
@@ -108,10 +108,11 @@ export function mount(el, ctx) {
       }
     },
     (e) => {
-      draw(`${ask}${title}<div class="callout error" data-area-error role="alert"><p>${esc(e?.message ?? String(e))}</p></div>`);
+      failedBlock(el, e, { esc, use: ctx.use.key, before: `${ask}${title}`, retry: () => { run(); wireAsk(); } });
       wireAsk();
     },
   );
+  run();
   return { set() {}, destroy() {} };
 }
 
@@ -242,4 +243,11 @@ function stamped(el, esc, asked, use) {
       }, err);
     },
   };
+}
+
+// A failed or timed-out query: the frame's one helper draws the text and Retry (design/failed.js); without a frame the plain callout.
+function failedBlock(el, e, o) {
+  const f = globalThis.ktonWorkbench?.failed;
+  if (f) return f(el, e, o);
+  el.innerHTML = `${o.before ?? ""}<div class="callout error" data-area-error role="alert"><p>${o.esc(e?.message ?? String(e))}</p></div>`;
 }

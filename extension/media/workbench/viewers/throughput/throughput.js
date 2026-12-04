@@ -21,7 +21,7 @@ export function mount(el, ctx) {
     el.innerHTML = `${heading}<div class="rc-grid" data-throughput-tiles>${tile("rule", "By rule", t.rule)}${tile("item", "One by one", t.item)}${tile("all", "All", { items: t.rule.items + t.item.items, signatures: t.signatures })}</div>
 <p class="kton-stamp" data-stamp="${esc(o.scope ?? "")}" data-throughput-span>Computed from ${t.signatures} signed decision${t.signatures === 1 ? "" : "s"}${o.scope ? ` in ${esc(o.scope)}` : ""}, ${esc(t.first)}${t.last !== t.first ? ` to ${esc(t.last)}` : ""}${t.hours === null ? "" : ` (${fmt(t.hours * 60)} min)`}.</p>`;
   };
-  ctx.request("query@1", {}).then(
+  const run = () => ctx.request("query@1", {}).then(
     (r) => {
       draw(r);
       const token = r?.refreshing?.token;
@@ -29,9 +29,10 @@ export function mount(el, ctx) {
       if (token !== undefined && typeof wb?.fresh === "function") wb.fresh(ctx.use.key, token).then((x) => x && x.result && draw(x.result), () => {});
     },
     (e) => {
-      el.innerHTML = `${heading}<div class="callout error" data-area-error role="alert"><p>${esc(e?.message ?? String(e))}</p></div>`;
+      failedBlock(el, e, { esc, use: ctx.use.key, before: heading, retry: run });
     },
   );
+  run();
   return { set() {}, destroy() {} };
 }
 
@@ -63,4 +64,11 @@ export function throughput(rows, o = {}) {
 
 function fmt(x) {
   return x >= 100 ? Math.round(x).toLocaleString("en-US") : x >= 10 ? x.toFixed(0) : x.toFixed(1);
+}
+
+// A failed or timed-out query: the frame's one helper draws the text and Retry (design/failed.js); without a frame the plain callout.
+function failedBlock(el, e, o) {
+  const f = globalThis.ktonWorkbench?.failed;
+  if (f) return f(el, e, o);
+  el.innerHTML = `${o.before ?? ""}<div class="callout error" data-area-error role="alert"><p>${o.esc(e?.message ?? String(e))}</p></div>`;
 }

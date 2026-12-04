@@ -312,15 +312,16 @@ ${decided}`;
   globalThis.document?.addEventListener("keydown", onKey);
 
   el.innerHTML = `${heading}${skeleton("card")}`;
-  stamped(ctx.request("query@1", {}), ctx.use.key).then(
+  const run = () => stamped(ctx.request("query@1", {}), ctx.use.key).then(
     (r) => {
       rows = r?.results?.bindings ?? [];
       draw();
     },
     (e) => {
-      el.innerHTML = `${heading}<div class="callout error" data-area-error role="alert"><p>${esc(e?.message ?? String(e))}</p></div>`;
+      failedBlock(el, e, { esc, use: ctx.use.key, before: heading, retry: run });
     },
   );
+  run();
   return {
     set() {},
     destroy() {
@@ -372,4 +373,11 @@ function announceAct(res, from) {
   if (!d || typeof d.dispatchEvent !== "function") return false;
   d.dispatchEvent(new CustomEvent(ACTED, { detail: { from: from ?? null, claim: res.result.claim ?? null } }));
   return true;
+}
+
+// A failed or timed-out query: the frame's one helper draws the text and Retry (design/failed.js); without a frame the plain callout.
+function failedBlock(el, e, o) {
+  const f = globalThis.ktonWorkbench?.failed;
+  if (f) return f(el, e, o);
+  el.innerHTML = `${o.before ?? ""}<div class="callout error" data-area-error role="alert"><p>${o.esc(e?.message ?? String(e))}</p></div>`;
 }
