@@ -292,3 +292,24 @@ test("stdio: ui/cat with several hashes is one request", async () => {
     t.dispose();
   }
 });
+
+test("stdio: a process that closes its stdin after taking a say: the say ends on its timeout with the closed input (EPIPE) named, unknown whether signed, never sent again; the next request starts a new process (S7.10)", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "fake-serve-"));
+  const log = join(dir, "log.jsonl");
+  chmodSync(FAKE, 0o755);
+  const t = new StdioTransport({ executable: FAKE, cwd: dir, env: { FAKE_SERVE_CLOSE_STDIN_ON_SAY: "1", FAKE_SERVE_LOG: log }, timeoutMs: 500 });
+  try {
+    const t0 = Date.now();
+    await assert.rejects(t.say({ template: "note", subject: `sha256:${"a".repeat(64)}`, fields: { text: "x" }, as: "k" }), (e: Error) => e instanceof TransportTimeout && !(e instanceof TransportNotSent) && /EPIPE/.test(e.message) && /timed out/.test(e.message));
+    assert.ok(Date.now() - t0 < 2000, "within its timeout, not later");
+    const sent = () => readFileSync(log, "utf8").trim().split("\n").map((l) => JSON.parse(l) as { method: string });
+    assert.equal(sent().filter((m) => m.method === "say").length, 1, "the say is never sent again");
+    // the dropped process is replaced by the next request
+    const tpl = await t.templates();
+    assert.ok(tpl.ok);
+    assert.equal(sent().filter((m) => m.method === "initialize").length, 2, "a new connection");
+    assert.equal(sent().filter((m) => m.method === "say").length, 1);
+  } finally {
+    t.dispose();
+  }
+});

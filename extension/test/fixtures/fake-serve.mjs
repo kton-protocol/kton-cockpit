@@ -96,6 +96,12 @@ function handle(m) {
       if (params.name === "nope") return refuse(id, "query.unknown", "no allowed package brings the query nope");
       return send({ id, result: { query: "sparql", ref: "", raw: "", sparql: { results: { head: { vars: ["n"] }, results: { bindings: [{ n: { type: "literal", value: "7" } }] } } } } });
     case "say":
+      // FAKE_SERVE_CLOSE_STDIN_ON_SAY: it takes the say, closes its stdin and stays, the say unanswered (S7.10)
+      if (process.env.FAKE_SERVE_CLOSE_STDIN_ON_SAY) {
+        process.stdin.destroy();
+        closeSync(0);
+        return setInterval(() => {}, 1000);
+      }
       if (as && params.as && params.as !== as) return refuse(id, "identity.as", `this connection signs as ${as}`);
       if (params.fields?.text === "late") return after(400, () => send({ id, result: { claimId: `sha256:${"d".repeat(64)}`, confirmation: "signed late" } }));
       return send({ id, result: { claimId: `sha256:${"c".repeat(64)}`, confirmation: `signed as ${params.as ?? as}` } });
