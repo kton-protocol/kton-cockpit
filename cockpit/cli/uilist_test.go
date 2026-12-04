@@ -522,7 +522,7 @@ func TestUIList_PassesHostSourcesAndHostActsThrough(t *testing.T) {
 		"ui/host/status.json":   `{"format":"text"}`,
 		"ui/blocks/rows.json":   `{"viewer":"table","requires":["host@1"]}`,
 		"ui/compositions/sessions.json": `{"kind":"view",
-			"options":{"place":"sidebar","tree":{"label":"name","description":"state","tooltip":["owner"],
+			"options":{"place":"sidebar","tree":{"key":"name","label":"name","description":["state","owner"],"tooltip":["owner"],
 			  "badge":{"count":"rows","where":{"column":"waitingFor","in":["$me"]}}}},
 			"parts":[{"id":"list","blocks":[{"id":"sessions","use":"rows","source":{"host":"sessions"},
 			  "acts":[{"intent":"host","id":"stop","label":"Stop","kind":"plain","confirm":true,"holes":{"name":"row.name","how":"now"},
@@ -606,7 +606,7 @@ func TestUIList_PassesHostSourcesAndHostActsThrough(t *testing.T) {
 		}
 		b, _ := json.Marshal(sessions)
 		for _, s := range []string{
-			`"options":{"place":"sidebar","tree":{"badge":{"count":"rows","where":{"column":"waitingFor","in":["$me"]}},"description":"state","label":"name","tooltip":["owner"]}}`,
+			`"options":{"place":"sidebar","tree":{"badge":{"count":"rows","where":{"column":"waitingFor","in":["$me"]}},"description":["state","owner"],"key":"name","label":"name","tooltip":["owner"]}}`,
 			`"source":{"host":"sessions"}`,
 			`{"confirm":true,"holes":{"how":"now","name":"row.name"},"id":"stop","intent":"host","kind":"plain","label":"Stop","when":{"column":"state","in":["idle","busy"]}}`,
 		} {

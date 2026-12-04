@@ -10,7 +10,7 @@
   them. A composition's `options` (`place: sidebar`, `tree`), a use's `source: {host}` and an act with
   `intent: host` (`id`, `kind`, `holes`, `confirm`, `when`) are passed through in `compositions` unchanged.
   The cockpit runs nothing for them: the command lines are the window's own (`.kton/local/host.json`, read by
-  the shell only). ktonpkg is pinned to its `host-workbench` branch (`fe8750c`, ktonpkg draft #14) until that
+  the shell only). ktonpkg is pinned to its `host-workbench` branch (`d434e7a`, ktonpkg draft #14: `tree.key`, `tree.description` as a column or a list) until that
   is tagged. SPEC §6; `TestUIList_PassesHostSourcesAndHostActsThrough`.
 - **`cockpit listen run --as NAME`** (cockpit-runtime e5cf1f64): the listener signs its `listen-ran` and result
   claims with that keyring key, as `say --as` does, and opens it before its first pass: a name it cannot sign as
