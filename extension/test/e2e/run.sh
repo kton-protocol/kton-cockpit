@@ -137,7 +137,8 @@ cat > "$WORK/repo-w/.kton/local/host.json" <<'HOSTJSON'
     "qa.hostacts/attach": { "argv": ["/bin/echo", "attached", "${name}", "${mode}"] }
   },
   "sources": {
-    "qa.hostacts/sessions": { "argv": ["/bin/cat", ".kton/local/sessions.json"] }
+    "qa.hostacts/sessions": { "argv": ["/bin/cat", ".kton/local/sessions.json"] },
+    "qa.hostacts/status": { "argv": ["/bin/echo", "status line one"] }
   }
 }
 HOSTJSON
