@@ -1,0 +1,2 @@
+{"format": "rows", "columns": ["surface", "lane", "host", "tmux", "state", "session"],
+ "read": ["open", "focus", "afterAct", "refresh"]}

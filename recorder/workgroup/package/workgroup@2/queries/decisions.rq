@@ -1,0 +1,24 @@
+# Open decisions for the Decisions tree (workgroup@2): the window's own proposals (t:proposes) and the lane
+# proposals relayed by coordination's mirror (lanes:proposes), same fields as the window's proposals query.
+# Left out: a relayed proposal its lane answered with done or withdraws, and any proposal a decides answers
+# (which decides counts as a person's stays the shell's check in the decide view; this only feeds the tree).
+# ?decider is the dry-run identity that decides, as the window's identity name ($me) spells it: the proposal's
+# decider in lower case, and mh-dryrun when it names none or names MH (lanes vocabulary: absent means MH).
+PREFIX nk:    <https://kton.dev/v/>
+PREFIX t:     <https://example.org/workbench-e2e/>
+PREFIX lanes: <https://scinteco.com/ns/lanes/>
+PREFIX lab:   <https://kton.dev/v/lab/>
+PREFIX dct:   <http://purl.org/dc/terms/>
+SELECT DISTINCT ?msg ?title ?area ?when ?decider ?options WHERE {
+  VALUES ?type { t:proposes lanes:proposes }
+  ?msg nk:predicate ?type ; lab:area ?area ; lab:title ?title ; lab:options ?options ; dct:created ?when .
+  OPTIONAL { ?msg lab:decider ?named }
+  BIND(LCASE(STR(COALESCE(?named, "mh"))) AS ?n)
+  BIND(IF(?n IN ("mh", "michael hackl"), "mh-dryrun", ?n) AS ?decider)
+  FILTER NOT EXISTS {
+    FILTER(?type = lanes:proposes)
+    VALUES ?closing { lanes:done lanes:withdraws }
+    ?d nk:predicate ?closing ; lab:answers ?msg .
+  }
+  FILTER NOT EXISTS { ?x nk:predicate t:decides ; lab:answers ?msg }
+} ORDER BY ?when ?msg
