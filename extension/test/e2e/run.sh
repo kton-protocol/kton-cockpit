@@ -5,7 +5,7 @@
 #
 #   test/e2e/run.sh <work dir (absolute, scratch)> <cockpit binary> [<vocabulary folder>]
 #   TRANSPORT=stdio …   the window talks to the cockpit over cockpit serve --stdio (default: the command line)
-#   KTONPKG_HOST_REF=<ref>   (optional, e.g. d434e7a) a ktonpkg ref whose scope CLI knows host sources and host acts. Set:
+#   KTONPKG_HOST_REF=<ref>   (optional, e.g. v0.11.0) a ktonpkg ref whose scope CLI knows host sources and host acts. Set:
 #                       the package qa.hostacts is built with that scope CLI only (the others keep theirs), the window's
 #                       host.json is written, and flow W's step 10 runs; the cockpit under test must list host sources
 #                       (otherwise W.10 says so and passes without checks). Unset: qa.hostacts is not built, no host.json.
@@ -84,7 +84,7 @@ docker run --memory "$TEST_MEMORY" --rm --network host -u "$UIDGID" -e HOME=/tmp
   sh -c "GOBIN=$WORK/go/bin-0913 go install github.com/gitmick/ktonpkg/cmd/scope@v0.9.13"
 cp "$WORK/go/bin-0913/scope" "$WORK/bin/scope-0913"
 
-# ktonpkg's scope CLI at KTONPKG_HOST_REF, only for qa.hostacts (host acts need it; no tag has them yet)
+# ktonpkg's scope CLI at KTONPKG_HOST_REF, only for qa.hostacts (host acts need it; ktonpkg v0.11.0 and later have them)
 if [ -n "${KTONPKG_HOST_REF:-}" ]; then
   echo "== ktonpkg $KTONPKG_HOST_REF scope CLI (host acts)"
   mkdir -p "$WORK/go/bin-host"

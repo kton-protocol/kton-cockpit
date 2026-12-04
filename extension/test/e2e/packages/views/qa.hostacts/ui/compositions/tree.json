@@ -1,6 +1,5 @@
 {
  "composition": "tree",
- "title": "Tree sessions",
  "kind": "view",
  "subject": {
   "kind": "scope"
