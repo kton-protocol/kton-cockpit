@@ -2,7 +2,8 @@
 // It wires the core (transport, identity, sign, intents, poll) to a UiHost. No VS Code here.
 
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import type { Outcome, TemplateInfo, Transport } from "../transport/port.js";
+import type { EventsSource, Outcome, TemplateInfo, Transport } from "../transport/port.js";
+import { Dedupe, Learned, kindOf as eventKind, type IndexMoved } from "../events.js";
 import { TransportError, TransportNotSent } from "../transport/port.js";
 import type { WindowIdentity, ShownSigner } from "../identity.js";
 import { hasKey, showSigner, signerKeyId, statusText, statusTooltip, unverifiedWhy } from "../identity.js";
@@ -57,6 +58,12 @@ export interface WorkbenchConfig {
    */
   readonly personTiers: readonly string[];
   readonly pollSeconds: number;
+  /**
+   * Where the cockpit's change events come from (the stdio transport, SPEC §12.5), when the window asks for them. With
+   * them the index-driven reads wait for an event; the timed tick keeps the rest (see Workbench.refresh). Without them,
+   * or when the cockpit has none, the tick reads everything as before.
+   */
+  readonly events?: EventsSource;
   /** kton.poll.idleAfterMinutes / pauseAfterMinutes: the window unfocused this long slows its polls to every 5 min, then stops them */
   readonly idle?: IdlePolicy;
   readonly surfaces: readonly Surface[];
@@ -157,6 +164,9 @@ export const CMD = {
 } as const;
 
 const SHA = /^sha256:[0-9a-f]{64}$/;
+/** While events are live, a timer tick reads the inbox anyway after this many ticks without an event (2 minutes at 30 s). */
+export const QUIET_TICKS = 4;
+
 /** When a decision's condition must hold, when its template does not list the values itself. */
 export const CONDITION_WHEN = ["before-rerun", "before-gate", "before-merge"] as const;
 type SignResult = "signed" | "cancelled" | "failed";
@@ -244,10 +254,66 @@ export class Workbench {
     else this.host.setStatus("mode", "", "");
     this.showSurface();
     this.scheduler.add("inbox", this.cfg.pollSeconds * 1000, () => this.refresh());
+    if (this.cfg.events) void this.listen(this.cfg.events);
   }
 
   stop(): void {
+    this.stopped = true;
     this.scheduler.stop();
+  }
+
+  private stopped = false;
+  /** the cockpit's change events arrive on this connection now: the timed tick no longer re-reads the index (SPEC §12.5) */
+  private live = false;
+  private readonly learned = new Learned();
+  private readonly seenEvents = new Dedupe();
+  /** the run an event started (or an event's re-read of the inbox): it reads the index's queries even while events are live */
+  private eventRuns = 0;
+  /** timer ticks since the inbox was last read while events are live (the safety net, QUIET_TICKS) */
+  private quietTicks = 0;
+  /** the poll an event with no graphs started: it compares the answers and re-asks the views, as a timed poll does */
+  private legacyRun = false;
+
+  /**
+   * Hear the change events. A cockpit with none (the command line, a serve without events, a failed start) leaves the
+   * poll as it was. With them the timed tick stops re-reading the index while the connection delivers, and reads it
+   * again from the next tick when it ends.
+   */
+  private async listen(src: EventsSource): Promise<void> {
+    try {
+      await src.events({ moved: (ev) => this.moved(ev), state: (live) => this.setLive(live) });
+    } catch {
+      // the connection did not start: the poll goes on, and the window's own requests report why
+    }
+  }
+
+  private setLive(live: boolean): void {
+    if (this.stopped || this.live === live) return;
+    this.live = live;
+    if (this.goodAt !== undefined || this.lastError !== undefined) this.render();
+  }
+
+  /**
+   * An index change (events/indexMoved). Only the open views that read a graph it names ask again (src/events.ts); the
+   * inbox is read again (its own queries read everything). An event that names no graph is the old meaning: something
+   * changed, and the poll compares the answers and re-asks the views. One key is heard once.
+   */
+  private moved(ev: IndexMoved): void {
+    if (this.stopped || !this.seenEvents.fresh(ev.key)) return;
+    this.quietTicks = 0;
+    this.learned.learn(ev);
+    const legacy = eventKind(ev) === "legacy";
+    if (!legacy) {
+      const n = this.packages.claimsMoved(ev, this.learned);
+      this.host.log(`the index moved (${ev.all ? "everything" : `${(ev.graphs?.length ?? 0) + (ev.removed?.length ?? 0)} graphs`}): ${n} open view${n === 1 ? "" : "s"} ask again`);
+    }
+    // the read starts now, or once more right after the one running: a read that began before this event may have missed it
+    this.legacyRun = legacy;
+    this.eventRuns++;
+    void this.scheduler.requestRun("inbox").finally(() => {
+      this.legacyRun = false;
+      this.eventRuns--;
+    });
   }
 
   /**
@@ -406,25 +472,51 @@ export class Workbench {
   /** the user asked for this poll (Refresh): an expanded Guard rules node is checked again */
   private manual = false;
 
+  /**
+   * One tick (the timer's, an event's, or the user's Refresh). With the cockpit's change events live the tick splits:
+   *  - event-driven (read when an event comes, on Refresh, after this window's own signature, at start and after an
+   *    error, never on the timer alone): the inbox's queries (proposals, decisions, messages, answers, lanes), and the
+   *    open views' queries (PackagesArea.claimsMoved);
+   *  - timed (every tick, as without events): the template list, `ui list` (package admission, panels opened or closed,
+   *    stale marks), the home tiles and status items, the guard rules' states, and the status line. None of them is a
+   *    graph of the index, so no event would announce a change in them.
+   * Without events every read runs on every tick.
+   */
   async refresh(): Promise<void> {
     const explicit = this.manual;
     this.manual = false;
+    let indexRead = !this.live || explicit || this.eventRuns > 0 || this.ownWrite || this.goodAt === undefined || this.lastError !== undefined;
+    // safety net: an event lost on the way (a connection that restarted, a notification that never came) costs at most
+    // QUIET_TICKS timer ticks, never forever
+    if (!indexRead && ++this.quietTicks >= QUIET_TICKS) {
+      indexRead = true;
+      this.host.log(`no change event for ${this.quietTicks} ticks: the inbox is read anyway`);
+    }
+    if (indexRead) this.quietTicks = 0;
     try {
       // one poll's cockpit calls run side by side: the listing, the queries and the packages (ui list, which never
       // throws: its errors are shown in the Packages node), so a poll takes as long as its slowest call
       const packages = this.packages.refresh();
-      const [tpl, proposals, decides, messages, answers, lanes] = await Promise.all([
+      const [tpl, index] = await Promise.all([
         this.cfg.startup ? this.keptTemplates() : this.t.templates(),
-        this.rows(this.cfg.queries.proposals),
-        this.named(this.cfg.queries.decides),
-        this.rows(this.cfg.queries.messages),
-        this.named(this.cfg.queries.answers),
-        this.queries.has(this.cfg.queries.lanes) ? this.rows(this.cfg.queries.lanes) : Promise.resolve([]),
+        indexRead
+          ? Promise.all([
+              this.rows(this.cfg.queries.proposals),
+              this.named(this.cfg.queries.decides),
+              this.rows(this.cfg.queries.messages),
+              this.named(this.cfg.queries.answers),
+              this.queries.has(this.cfg.queries.lanes) ? this.rows(this.cfg.queries.lanes) : Promise.resolve([]),
+            ])
+          : Promise.resolve(undefined),
       ]);
       if (!tpl.ok) throw new Error(`the cockpit refused its template listing: ${tpl.refusal.reason}`);
       // a copy re-signed by a configured relay names its sender in its text: shown as the sender; nobody else's text is
       const relay = (r: Row) => relayed(r, this.cfg.relayKeys ?? []);
-      Object.assign(this, { templates: tpl.value, proposals: proposals.map(relay), decides, messages: messages.map(relay), answers, lanes });
+      Object.assign(this, { templates: tpl.value });
+      if (index) {
+        const [proposals, decides, messages, answers, lanes] = index;
+        Object.assign(this, { proposals: proposals.map(relay), decides, messages: messages.map(relay), answers, lanes });
+      }
       await packages;
       // the guard rules' asks can take minutes: after the poll, in the background, and the views drawn again after them
       void this.packages.rulesDue(explicit).then(() => this.render(), () => undefined);
@@ -475,6 +567,20 @@ export class Workbench {
   /** The poll right after this window's own signature: its answers change, and that is no claim from outside. */
   /** a signature after its dialog is being made: the one slot, so outcomes cannot cross */
   private signBusy = false;
+  /** the poll after the last own signature, still running or done */
+  private ownPoll: Promise<void> = Promise.resolve();
+  /**
+   * The read after this window's own signature starts here and is NOT awaited by the signature: the act's outcome and the
+   * dialog's confirmation come first, whatever the read costs (a cold index can take long, and with change events it
+   * competes with the event's own read for the connection). `settled()` waits for it (tests).
+   */
+  private afterOwnWrite(): void {
+    this.ownPoll = this.pollAfterOwnWrite().catch(() => undefined);
+  }
+  /** Resolves once the read after the last own signature has ended. */
+  settled(): Promise<void> {
+    return this.ownPoll;
+  }
   private async pollAfterOwnWrite(): Promise<void> {
     this.ownWrite = true;
     try {
@@ -488,7 +594,8 @@ export class Workbench {
     const now = createHash("sha256").update(JSON.stringify([this.proposals, this.decides, this.messages, this.answers, this.lanes])).digest("hex");
     const before = this.seen;
     this.seen = now;
-    if (before === undefined || before === now || this.ownWrite) return;
+    // with events the views ask by what an event names; the answers' digest is the poll's way, and only an event that names no graph uses it
+    if (before === undefined || before === now || this.ownWrite || (this.live && !this.legacyRun)) return;
     const n = this.packages.claimsChanged();
     if (n) this.host.log(`the index has new claims: ${n} open view${n === 1 ? "" : "s"} ask again`);
   }
@@ -555,8 +662,8 @@ export class Workbench {
     else if (!this.stale) {
       this.host.setStatus(
         "poll",
-        `polling: inbox every ${this.cfg.pollSeconds}s · ${open.length} open${this.cfg.cockpitLabel ? ` · ${this.cfg.cockpitLabel}` : ""}`,
-        "Polled by code, never by an LLM. One scheduler.",
+        `${this.live ? "events" : `poll ${this.cfg.pollSeconds} s`} · ${open.length} open${this.cfg.cockpitLabel ? ` · ${this.cfg.cockpitLabel}` : ""}`,
+        this.live ? "The cockpit tells the window when the index moved: a view asks again only when a graph it reads changed. Code, never an LLM." : "Polled by code, never by an LLM. One scheduler.",
       );
     }
     // proposals are not inbox messages: the decisions waiting have their own item, which shows them on Home
@@ -944,7 +1051,7 @@ export class Workbench {
       // released when the say is over: the poll after it (which can take long) must not hold the next signature
       if (viaDialog) this.signBusy = false;
     }
-    await this.pollAfterOwnWrite();
+    this.afterOwnWrite();
     return "signed";
   }
 
@@ -1101,7 +1208,7 @@ export class Workbench {
     } finally {
       this.signBusy = false;
     }
-    if (signed.length) await this.pollAfterOwnWrite();
+    if (signed.length) this.afterOwnWrite();
     return outcome;
   }
 

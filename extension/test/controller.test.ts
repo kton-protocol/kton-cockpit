@@ -196,7 +196,7 @@ test("S1.1: status bar shows both keys, \"test\" (unverified: test keys, no iden
   assert.equal(s, "person key qa-decider · agent key qa-decider-agent · test");
   assert.ok(!/qa-requestor/.test(s), "no name comes from a claim's signer");
   assert.equal(h.status.get("mode"), "TEST MODE");
-  assert.match(h.status.get("poll") ?? "", /^polling: inbox every 30s · 1 open$/);
+  assert.match(h.status.get("poll") ?? "", /^poll 30 s · 1 open$/);
   // proposals are not inbox messages: their own item, singular/plural, a click shows Home's Decisions waiting
   assert.equal(h.status.get("decisions"), "2 decisions waiting");
   assert.equal(h.statusCommand.get("decisions"), "ktonWorkbench.home.focus");
@@ -1503,7 +1503,7 @@ test("idle backoff in the status bar: 'kton: paused while away (since hh:mm)', a
   const hhmm = `${String(t.getHours()).padStart(2, "0")}:${String(t.getMinutes()).padStart(2, "0")}`;
   assert.equal(h.status.get("poll"), `kton: paused while away (since ${hhmm})`);
   wb.setFocused(true);
-  assert.match(h.status.get("poll") ?? "", /^polling: inbox every 30s/);
+  assert.match(h.status.get("poll") ?? "", /^poll 30 s/);
   wb.stop();
 });
 
@@ -1745,4 +1745,244 @@ test("startup: a signature waits for the start's background doctor read; a windo
   assert.equal(o.result, "failed");
   assert.equal(says, 0, "nothing said by the superseded window");
   assert.match(h.errors.at(-1) ?? "", /^Not signed: the window read its keys again/);
+});
+
+// --- change events (SPEC §12.5): the window asks by what an event names; the poll is the fallback ---
+
+/** A clock that records the timers the scheduler sets, so a test sees whether the poll's timer runs. */
+function recordingClock() {
+  const timers = new Map<number, { fn: () => void; ms: number }>();
+  let next = 1;
+  const clock: Clock = { now: () => 0, setTimeout: (fn, ms) => (timers.set(next, { fn, ms }), next++), clearTimeout: (h) => void timers.delete(h as number) };
+  return { clock, timers };
+}
+/** A source of events the test drives: `offer` is what events() answers (false: this cockpit has none). */
+function fakeEvents(offer: boolean) {
+  let l: import("../src/transport/port.js").EventsListener | undefined;
+  return {
+    src: { events: async (x: import("../src/transport/port.js").EventsListener) => ((l = x), offer) },
+    live: (v: boolean) => l?.state?.(v),
+    moved: (ev: Partial<import("../src/events.js").IndexMoved>) => l?.moved({ slot: "s1", all: false, scopes: [], ...ev }),
+    get listening() { return l !== undefined; },
+  };
+}
+async function withEvents(offer: boolean, t = new FakeTransport()) {
+  const h = new FakeHost();
+  const rc = recordingClock();
+  const ev = fakeEvents(offer);
+  const wb = new Workbench(t, h, queries, identity, { ...DEFAULT_CONFIG, surfaces: SURFACES, lockRetry: { attempts: 3, delayMs: 1 }, events: ev.src }, new Scheduler(rc.clock));
+  await wb.start();
+  // the poll's first timer (0 ms) fires: the first poll runs and sets its timer at the interval
+  for (const [k, x] of [...rc.timers]) {
+    rc.timers.delete(k);
+    x.fn();
+  }
+  await new Promise((r) => setImmediate(r));
+  await wb.refresh();
+  const asked = { moved: [] as string[], changed: 0 };
+  wb.packages.claimsMoved = (e) => (asked.moved.push(e.key ?? "?"), 1);
+  wb.packages.claimsChanged = () => ++asked.changed;
+  return { t, h, wb, rc, ev, asked };
+}
+const addDecide = (t: FakeTransport, n: string) => (t.answers["N decides"] = [...(t.answers["N decides"] ?? []), { d: iri(n), answers: P1, outcome: "https://schema.org/RejectAction", choice: "b", s: agentIri(AKID), by: "x", byTier: "agent", when: "2026-11-18T12:00:00Z" }]);
+
+/** fire the poll's timer once, as the clock would, and let the tick finish */
+async function tick(rc: ReturnType<typeof recordingClock>): Promise<void> {
+  for (const [k, x] of [...rc.timers]) {
+    rc.timers.delete(k);
+    x.fn();
+  }
+  for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r));
+}
+
+test("events: with events live the timed tick reads what is not in the index and not the inbox's queries; an event reads those and asks the views that read what it names", async () => {
+  const { t, h, wb, rc, ev, asked } = await withEvents(true);
+  assert.ok(ev.listening, "the window asked for the events");
+  assert.match(h.status.get("poll") ?? "", /^poll 30 s · 1 open$/, "polling until the connection says it delivers");
+  assert.ok([...rc.timers.values()].some((x) => x.ms === 30_000), "the poll's timer runs");
+  ev.live(true);
+  assert.match(h.status.get("poll") ?? "", /^events · 1 open$/);
+  let lists = 0;
+  let tpls = 0;
+  const uiList = t.uiList.bind(t);
+  const templates = t.templates.bind(t);
+  t.uiList = () => (lists++, uiList());
+  t.templates = () => (tpls++, templates());
+  // the timed tick: ui list and the template list are read, the inbox's queries are not
+  const before = t.asked.length;
+  addDecide(t, "5");
+  await tick(rc);
+  assert.equal(lists, 1, "ui list stays timed");
+  assert.equal(tpls, 1, "the template list stays timed");
+  assert.equal(t.asked.length, before, "no inbox query on the timer while events are live");
+  assert.ok([...rc.timers.values()].some((x) => x.ms === 30_000), "the timer goes on");
+  assert.equal(asked.changed, 0);
+  // an event reads the inbox again, and asks the views that read what it names
+  addDecide(t, "7");
+  ev.moved({ key: "k1", graphs: ["urn:kton:view:s1:rest"] });
+  await new Promise((r) => setImmediate(r));
+  await new Promise((r) => setImmediate(r));
+  assert.ok(t.asked.length > before, "the event re-reads the inbox");
+  assert.equal(lists, 2, "and the tick it starts reads the rest too");
+  assert.deepEqual(asked.moved, ["k1"], "the views ask by what the event names");
+  assert.equal(asked.changed, 0, "the answers' digest does not re-ask the views while events come");
+  assert.ok(h.logs.some((l) => /the index moved \(1 graphs\): 1 open view ask again/.test(l)));
+});
+
+test("events: one key is heard once; an event of all asks every view", async () => {
+  const { ev, asked } = await withEvents(true);
+  ev.live(true);
+  ev.moved({ key: "k1", graphs: ["urn:g"] });
+  ev.moved({ key: "k1", graphs: ["urn:g"] });
+  ev.moved({ key: "k2", all: true });
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(asked.moved, ["k1", "k2"]);
+});
+
+test("events: an event with no graphs is the old meaning: the poll compares the answers and re-asks the views", async () => {
+  const { t, ev, wb, asked } = await withEvents(true);
+  ev.live(true);
+  addDecide(t, "7");
+  ev.moved({ key: "k3", scopes: [{ seed: "x", label: "study" }] });
+  await new Promise((r) => setImmediate(r));
+  await wb.scheduler.runNow("inbox");
+  assert.deepEqual(asked.moved, [], "no graph to match");
+  assert.equal(asked.changed, 1, "the poll saw the answers change");
+});
+
+test("events: the connection ending brings the inbox's queries back to every tick; the next start takes them off again", async () => {
+  const { t, h, rc, ev } = await withEvents(true);
+  ev.live(true);
+  ev.live(false);
+  const before = t.asked.length;
+  await tick(rc);
+  assert.ok(t.asked.length > before, "polling as before");
+  assert.match(h.status.get("poll") ?? "", /^poll 30 s/);
+  ev.live(true);
+  assert.match(h.status.get("poll") ?? "", /^events/);
+});
+
+test("events: a cockpit without events (events() says false, or a window without a source) polls exactly as before", async () => {
+  const { t, h, wb, rc, asked, ev } = await withEvents(false);
+  assert.match(h.status.get("poll") ?? "", /^poll 30 s · 1 open$/);
+  assert.ok([...rc.timers.values()].some((x) => x.ms === 30_000));
+  addDecide(t, "7");
+  await wb.refresh();
+  assert.equal(asked.changed, 1, "the digest re-asks the views");
+  assert.equal(asked.moved.length, 0);
+  void ev;
+  // no source at all: nothing is asked for
+  const { wb: plain, rc: rc2 } = await (async () => {
+    const rc2 = recordingClock();
+    const wb2 = new Workbench(new FakeTransport(), new FakeHost(), queries, identity, { ...DEFAULT_CONFIG, surfaces: SURFACES }, new Scheduler(rc2.clock));
+    await wb2.start();
+    for (const [k, x] of [...rc2.timers]) {
+      rc2.timers.delete(k);
+      x.fn();
+    }
+    await new Promise((r) => setImmediate(r));
+    return { wb: wb2, rc: rc2 };
+  })();
+  assert.ok([...rc2.timers.values()].some((x) => x.ms === 30_000));
+  plain.stop();
+});
+
+test("events: a source that fails to start leaves the poll", async () => {
+  const h = new FakeHost();
+  const rc = recordingClock();
+  const wb = new Workbench(new FakeTransport(), h, queries, identity, { ...DEFAULT_CONFIG, surfaces: SURFACES, events: { events: () => Promise.reject(new Error("cannot run cockpit")) } }, new Scheduler(rc.clock));
+  await wb.start();
+  await wb.refresh();
+  assert.match(h.status.get("poll") ?? "", /^poll 30 s/);
+});
+
+test("events: the act's outcome does not wait for the read after the window's own signature (a slow read, even a cold index, never holds the outcome)", async () => {
+  const t = new FakeTransport();
+  t.templateList = [...TEMPLATES, RANK_TPL];
+  const { h, wb } = await setup({}, t);
+  manyClaims(t, 1);
+  h.confirmAnswer = true;
+  // from here every ask waits until released: the read after the signature is slow
+  let release: () => void = () => undefined;
+  const gate = new Promise<void>((r) => (release = r));
+  const ask = t.ask.bind(t);
+  let blocked = 0;
+  t.ask = async (req) => {
+    blocked++;
+    await gate;
+    return ask(req);
+  };
+  const out = await Promise.race([wb.signBatchAct(rankControl, [rankItem(1, "a")], "Rank 1"), new Promise<string>((r) => setTimeout(() => r("waited"), 2000))]);
+  assert.notEqual(out, "waited", "the signature returned while the read after it was still waiting");
+  assert.equal((out as { result: string }).result, "signed");
+  assert.ok(blocked > 0, "the read after the signature did start");
+  release();
+  await wb.settled();
+});
+
+test("events: an event that comes while a read is running is not folded into it: one more full read follows, and it sees the claim", async () => {
+  const { t, wb, ev } = await withEvents(true);
+  ev.live(true);
+  const decides = () => (wb as unknown as { decides: unknown[] }).decides.length;
+  const before = decides();
+  // the read that is running answers from before the claim, then waits (a slow ask)
+  let release: () => void = () => undefined;
+  const gate = new Promise<void>((r) => (release = r));
+  const ask = t.ask.bind(t);
+  let started = 0;
+  t.ask = async (req) => {
+    const r = await ask(req);
+    started++;
+    if (started <= 5) await gate;
+    return r;
+  };
+  const running = wb.refreshNow();
+  for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r));
+  assert.ok(started > 0, "the read is running");
+  // another process signs; the event comes while the read waits
+  addDecide(t, "7");
+  ev.moved({ key: "k-during", graphs: ["urn:g"] });
+  // an event with the same key later is the same state: dropped; a new key is heard
+  ev.moved({ key: "k-during", graphs: ["urn:g"] });
+  release();
+  await running;
+  assert.equal(decides(), before + 1, "the read after the event saw the claim");
+});
+
+test("events: the safety net: with events live and none heard for QUIET_TICKS ticks, the tick reads the inbox anyway (one log line); an event or a read starts the count again", async () => {
+  const { t, h, wb, rc, ev } = await withEvents(true);
+  ev.live(true);
+  void wb;
+  const before = t.asked.length;
+  for (let i = 0; i < 3; i++) await tick(rc);
+  assert.equal(t.asked.length, before, "quiet ticks read no inbox query");
+  await tick(rc);
+  assert.ok(t.asked.length > before, "the 4th quiet tick reads the inbox");
+  assert.equal(h.logs.filter((l) => /no change event for 4 ticks/.test(l)).length, 1);
+  // the count starts again after a read; an event also starts it again
+  const after = t.asked.length;
+  for (let i = 0; i < 3; i++) await tick(rc);
+  assert.equal(t.asked.length, after);
+  ev.moved({ key: "k-quiet", graphs: ["urn:g"] });
+  await new Promise((r) => setImmediate(r));
+  await new Promise((r) => setImmediate(r));
+  const afterEvent = t.asked.length;
+  for (let i = 0; i < 3; i++) await tick(rc);
+  assert.equal(t.asked.length, afterEvent, "3 ticks after the event: still quiet");
+});
+
+test("events: events are live only while a connection that accepted them is up: state(false) puts the inbox back on every tick, state(true) takes it off again", async () => {
+  const { t, rc, ev } = await withEvents(true);
+  ev.live(true);
+  let n = t.asked.length;
+  await tick(rc);
+  assert.equal(t.asked.length, n, "live: none");
+  ev.live(false);
+  n = t.asked.length;
+  await tick(rc);
+  assert.ok(t.asked.length > n, "not live: read on the tick");
+  ev.live(true);
+  n = t.asked.length;
+  await tick(rc);
+  assert.equal(t.asked.length, n, "live again: none");
 });

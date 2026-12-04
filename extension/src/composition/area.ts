@@ -19,6 +19,7 @@ import type { AreaDecl, UiListing } from "../packages/listing.js";
 import { archComposition, scopeComposition, withArch, withScope } from "../arch/composition.js";
 import { SCOPE_CLAIMS, SCOPE_FIELDS, claimIri, scopeClaims, scopeHex, sealOf } from "../arch/claims.js";
 import { readArch } from "../arch/load.js";
+import { readSetOf, reads, type IndexMoved, type Learned, type ReadSet } from "../events.js";
 import { revealText, type ArchTarget } from "../arch/reveal.js";
 
 export interface CompositionUi {
@@ -125,6 +126,8 @@ interface OpenPanel {
   readonly opened: string[];
   /** claims arrived from outside while an act was in progress: the view asks again when it ends */
   refreshAfter?: boolean;
+  /** the graphs the view reads (change events): none known means it reads everything */
+  readonly reads?: ReadSet;
 }
 
 /** The architecture view's subject: the window's own view of the registry, not a record. */
@@ -387,6 +390,22 @@ export class PackagesArea {
     let n = 0;
     for (const h of this.hosts.values()) {
       if (!(h.host instanceof CompositionHost)) continue;
+      if (h.busy > 0 || h.retired) h.refreshAfter = true;
+      else if (h.host.externalChange()) n++;
+    }
+    return n;
+  }
+
+  /**
+   * A change event named graphs (`events/indexMoved`, SPEC §12.5): only the open views whose read set meets them ask
+   * their queries again; the others are not touched. A panel under an act waits for its end, as with claimsChanged. A
+   * view whose read set is not known reads everything. Returns how many views asked now.
+   */
+  claimsMoved(ev: IndexMoved, learned: Learned): number {
+    let n = 0;
+    for (const h of this.hosts.values()) {
+      if (!(h.host instanceof CompositionHost)) continue;
+      if (h.reads && !reads(h.reads, ev, learned)) continue;
       if (h.busy > 0 || h.retired) h.refreshAfter = true;
       else if (h.host.externalChange()) n++;
     }
@@ -679,7 +698,7 @@ export class PackagesArea {
       return undefined;
     }
     plan = await this.withReviewState(plan);
-    return this.showPlanned(`${PANEL}${key}`, e.label, e.package, plan, loaded, this.builtin ? { ...loaded.packages, [BUILTIN]: this.builtin } : loaded.packages, { ...(records ? { scope: records } : {}) });
+    return this.showPlanned(`${PANEL}${key}`, e.label, e.package, plan, loaded, this.builtin ? { ...loaded.packages, [BUILTIN]: this.builtin } : loaded.packages, { ...(records ? { scope: records } : {}), scopes: scopesOf(e.scopes) });
   }
 
   /**
@@ -710,6 +729,7 @@ export class PackagesArea {
     plan = await this.withReviewState(plan);
     return this.showPlanned(panel, label, e.package, plan, loaded, packages, {
       revisions: built.packages,
+      scopes: scopesOf(a.scopes),
       ...(a.scopes?.records ? { scope: a.scopes.records } : {}),
       // list → record: a row of the area's list opens that record. Its subject (what the actions are about) is the
       // record's latest claim as the area's record query answers it here, never a claim the frame names (S6.8).
@@ -782,7 +802,7 @@ export class PackagesArea {
     plan0: Plan,
     loaded: Loaded,
     packages: Readonly<Record<string, MirrorPackage>>,
-    opts: { revisions?: readonly string[]; scope?: string; open?: Backend["open"]; annotate?: { package: string; query: string } },
+    opts: { revisions?: readonly string[]; scope?: string; open?: Backend["open"]; annotate?: { package: string; query: string }; scopes?: readonly string[] },
   ): CompositionHost | undefined {
     let plan = plan0;
     const viewers = new Map<string, LoadedViewer>();
@@ -866,7 +886,7 @@ export class PackagesArea {
       drawsActs,
     );
     const acting = plan.uses.flatMap((u) => (u.acts ?? []).map((a) => a.control?.package)).filter((x): x is string => !!x);
-    me = { host, package: pkg, revisions: this.revisionsOf(loaded, [pkg, ...acting, ...(opts.revisions ?? [])]), busy: 0, opened: [] };
+    me = { host, package: pkg, revisions: this.revisionsOf(loaded, [pkg, ...acting, ...(opts.revisions ?? [])]), busy: 0, opened: [], reads: readsOfPlan(plan0, packages, opts.scopes ?? [], !!opts.annotate) };
     this.open(panel, me);
     return host;
   }
@@ -1027,4 +1047,41 @@ export function viewSubject(e: SlotEntry): Subject {
 export function slotLabel(e: { readonly slot: string; readonly label: string }): string {
   const kind = e.slot === "review-view" ? "Review" : e.slot === "record-view" ? "Record" : e.slot;
   return new RegExp(`\\b${kind}\\b`, "i").test(e.label) ? e.label : `${kind} · ${e.label}`;
+}
+
+/** The scope labels an entry declares: where its acts sign (records) and what it reads. */
+function scopesOf(d: { readonly records?: string; readonly reads?: readonly string[] } | undefined): string[] {
+  return d ? [...(d.records !== undefined ? [d.records] : []), ...(d.reads ?? [])] : [];
+}
+
+/**
+ * What a view reads, for change events (src/events.ts): the text of every query it
+ * asks, which are the plan's own and the ones the shell asks for it from the use's options (cite, changesReviews,
+ * checkAgainst, requireReviewed) and for the approvals column (the signer query). A query whose text is not in the
+ * package is taken as one that reads everything.
+ */
+export function readsOfPlan(plan: Plan, packages: Readonly<Record<string, MirrorPackage>>, scopes: readonly string[], approvals: boolean): ReadSet {
+  const text = (pkg: string, name: string): string => {
+    const p = packages[pkg] ?? Object.values(packages).find((x) => x.id === pkg || x.name === pkg);
+    return p?.queries[name]?.text ?? "";
+  };
+  const queries: string[] = [];
+  for (const u of plan.uses) {
+    const q = (u as { query?: { package?: string; name?: string } }).query;
+    const pkg = q?.package ?? plan.root.package;
+    if (q?.name) queries.push(text(pkg, q.name));
+    const o = (u as { options?: Record<string, unknown> }).options;
+    const named: string[] = [];
+    const cite = citeOptions(o);
+    if (cite) named.push(cite.query);
+    const ch = changesOptions(o);
+    if (ch?.reviews) named.push(ch.reviews);
+    const raw = o?.["checkAgainst"];
+    if (typeof raw === "string") named.push(...(/^(?:[^:|]+:)?([^|]+)\|/.exec(raw.trim())?.slice(1, 2) ?? []));
+    const rr = requireReviewedOf(o);
+    if (rr) named.push(rr.reviews, ...(rr.base ? [rr.base] : []));
+    for (const n of named) queries.push(text(pkg, n.trim()));
+  }
+  if (approvals) queries.push(SIGNER_QUERY);
+  return readSetOf({ scopes, queries });
 }

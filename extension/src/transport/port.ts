@@ -305,7 +305,25 @@ export class OperatorConfirmation {
 }
 
 import type { UiListing } from "../packages/listing.js";
+import type { IndexMoved } from "../events.js";
 import type { ConfigShown, IndexRegistries, IndexStatus, SourceStatus, Tier } from "./setup.js";
+
+/** Who hears the cockpit's change events (SPEC §12.5): `moved` for each indexMoved, `state` when events start or stop arriving. */
+export interface EventsListener {
+  moved(ev: IndexMoved): void;
+  /** true: the connection delivers events now; false: it ended (the window polls until it says true again) */
+  state?(live: boolean): void;
+}
+
+/**
+ * Where the change events come from (SPEC §12.5): a transport that has them (the stdio one), kept apart from Transport:
+ * the events are the cockpit's own notifications, no ask and no write, so they take no slot in the ask gate.
+ * Resolves true when this cockpit delivers them to the listener; false when it does not (a cockpit without events, a
+ * window that did not ask): the caller keeps its poll.
+ */
+export interface EventsSource {
+  events(listener: EventsListener): Promise<boolean>;
+}
 
 export interface Transport {
   /** `opts.supersede`: the window's ask queue drops a waiting ask of the same key for this one (transport/gate.ts). */

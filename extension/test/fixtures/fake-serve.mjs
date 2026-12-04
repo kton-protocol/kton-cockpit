@@ -49,7 +49,17 @@ function handle(m) {
       closeSync(0);
       setInterval(() => {}, 1000);
     }
-    return send({ id, result: { repoRoot: params.root, ...(process.env.FAKE_SERVE_METHODS ? { methods: process.env.FAKE_SERVE_METHODS.split(",") } : {}) } });
+    // events: a cockpit without them refuses the field as params it does not take (FAKE_SERVE_NO_EVENTS); with them
+    // (FAKE_SERVE_EVENTS: a JSON list of indexMoved params) it sends each as a notification after the answer
+    if (params.events !== undefined && process.env.FAKE_SERVE_NO_EVENTS) {
+      initialized = false;
+      return send({ id, error: { code: -32602, message: "initialize: unknown field events" } });
+    }
+    send({ id, result: { repoRoot: params.root, ...(process.env.FAKE_SERVE_METHODS ? { methods: process.env.FAKE_SERVE_METHODS.split(",") } : {}) } });
+    if (params.events !== undefined && process.env.FAKE_SERVE_EVENTS) {
+      JSON.parse(process.env.FAKE_SERVE_EVENTS).forEach((p, i) => setTimeout(() => send({ method: p.said ? "events/said" : "events/indexMoved", params: p }), 30 * (i + 1)));
+    }
+    return;
   }
   if (!initialized) return send({ id, error: { code: -32002, message: "not initialized" } });
   switch (method) {
