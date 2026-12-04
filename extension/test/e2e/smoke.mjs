@@ -1757,6 +1757,20 @@ if (seed.w?.proposal && selected("W")) {
     await lost.first().waitFor({ timeout: 30000 });
     check((await lost.count()) === 1, "an unmapped source shows ONE row naming the tree", 1, await lost.count());
     await shot("w-tree-lost");
+    // a text host source in a view: preformatted text, wrapping, no sideways scroll
+    await closeEditors();
+    await views();
+    if ((await rowCount("Status (host text)")) === 0) await clickRow("Views");
+    await clickRow("Status (host text)");
+    const tf = await frameWithSel('[data-composition="qa.hostacts/status"]', 60000);
+    const pre = tf.locator("pre[data-host-text]");
+    await pre.waitFor({ timeout: 60000 });
+    const said = ((await pre.textContent()) ?? "").trim();
+    check(said === "status line one", "the text source's output is shown as preformatted text", "status line one", said);
+    const over = await tf.locator("body").evaluate((b) => b.scrollWidth > b.clientWidth + 1);
+    check(!over, "the text does not scroll sideways", false, over);
+    await shot("w-host-text");
+    await closeEditors();
   });
 
   await step("X", 1, "status bar: a status-item answers a line per target; a target whose check is older than its limit says 'status check stopped', never down", async () => {
