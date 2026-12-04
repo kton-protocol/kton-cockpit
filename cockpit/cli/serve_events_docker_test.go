@@ -148,3 +148,119 @@ func TestServe_IndexMethodsAreTheCommandLinesJSONWithADaemonUp(t *testing.T) {
 	sameJSON(t, "index/status", status, cli("index", "status", "--json"))
 	sameJSON(t, "index/registries", c.ok("index/registries", nil), cli("index", "registries", "--json"))
 }
+
+// A view that declares its scopes asks with graphs, and reads only those: an indexMoved for a claim in another
+// scope names none of the claim graphs its answer read, nor the record graph, nor its scope; one in its own scope
+// names its graph (SPEC §9.9, §12.5). serve's ask takes graphs as the Go API does.
+func TestServe_AnAskNarrowedByGraphsIsNotMovedByAnotherScope(t *testing.T) {
+	t.Setenv("COCKPIT_INDEX_DIR", t.TempDir())
+	r := testrepo.New(t)
+	a := r.SeedScope(t, "qm-a")
+	b := r.SeedScope(t, "qm-b")
+	raw := testrepo.DefaultConfig()
+	raw.Claims.AllowedTemplates = append(raw.Claims.AllowedTemplates, "describes")
+	raw.Claims.Scopes = map[string]string{"qm-a": a, "qm-b": b}
+	raw.Query.Image = oxigraphImage
+	raw.Index.Kind = "oxigraph"
+	r.WriteConfig(t, raw)
+	r.Use(t)
+	t.Cleanup(func() { oxigraph.Stop(context.Background(), r.Config(t)) })
+	c := startServe(t)
+	c.ok("initialize", map[string]any{"root": r.Root, "events": map[string]any{"intervalMs": 500}})
+	type moved struct {
+		Slot    string    `json:"slot"`
+		Graphs  *[]string `json:"graphs"`
+		Removed *[]string `json:"removed"`
+		All     bool      `json:"all"`
+		Scopes  []struct {
+			Seed string `json:"seed"`
+		} `json:"scopes"`
+	}
+	// say claims and wait for the indexMoved after the last of them was said.
+	say := func(scope, v string) moved {
+		t.Helper()
+		var res struct {
+			ClaimID string `json:"claimId"`
+		}
+		params := map[string]any{"subject": "urn:example:x", "template": "describes", "fields": map[string]string{"value": v}}
+		if scope != "" {
+			params["scope"] = scope
+		}
+		must(t, json.Unmarshal(c.ok("say", params), &res))
+		seen := false
+		for {
+			for _, e := range c.waitEvent("events/indexMoved") {
+				seen = seen || e.Method == "events/said" && strings.Contains(string(e.Params), res.ClaimID)
+				if seen && e.Method == "events/indexMoved" {
+					var m moved
+					must(t, json.Unmarshal(e.Params, &m))
+					return m
+				}
+			}
+		}
+	}
+	say("qm-a", "in-a")
+	say("qm-b", "in-b")
+	say("", "unscoped")
+	var ans struct {
+		Sparql struct {
+			Rows        []map[string]string `json:"rows"`
+			Via         string              `json:"via"`
+			Graphs      []string            `json:"graphs"`
+			ClaimGraphs []struct {
+				Graph    string `json:"graph"`
+				Seed     string `json:"seed"`
+				Unscoped bool   `json:"unscoped"`
+			} `json:"claimGraphs"`
+		} `json:"sparql"`
+	}
+	must(t, json.Unmarshal(c.ok("ask", map[string]any{"query": "sparql", "graphs": []string{"qm-a"},
+		"sparql": `SELECT ?v WHERE { ?c <https://kton.dev/v/lab/value> ?v } ORDER BY ?v`}), &ans))
+	var got []string
+	for _, row := range ans.Sparql.Rows {
+		got = append(got, row["v"])
+	}
+	if strings.Join(got, ",") != "in-a,unscoped" || strings.Join(ans.Sparql.Graphs, ",") != a || len(ans.Sparql.ClaimGraphs) != 2 {
+		t.Fatalf("serve's ask narrowed to qm-a: its claim and the unscoped one, and the two graphs it read: %v %+v", got, ans.Sparql)
+	}
+	read := map[string]bool{}
+	for _, cg := range ans.Sparql.ClaimGraphs {
+		if cg.Graph == "" {
+			t.Fatalf("a claim graph read through the index is named: %+v", ans.Sparql.ClaimGraphs)
+		}
+		read[cg.Graph] = true
+	}
+	// A claim in qm-b: the event names qm-b, and nothing the narrowed view read.
+	m := say("qm-b", "in-b again")
+	if m.All || m.Graphs == nil || m.Removed == nil || len(*m.Graphs) == 0 {
+		t.Fatalf("a claim in qm-b: want the graphs that changed: %+v", m)
+	}
+	record := "urn:kton:view:" + m.Slot
+	for _, g := range append(append([]string(nil), *m.Graphs...), *m.Removed...) {
+		if read[g] || g == record {
+			t.Errorf("a claim in qm-b names %s, which the view narrowed to qm-a read: %+v", g, m)
+		}
+	}
+	for _, s := range m.Scopes {
+		if s.Seed == "https://kton.dev/o/"+strings.TrimPrefix(a, "sha256:") {
+			t.Errorf("a claim in qm-b names qm-a: %+v", m)
+		}
+	}
+	if len(m.Scopes) != 1 || m.Scopes[0].Seed != "https://kton.dev/o/"+strings.TrimPrefix(b, "sha256:") {
+		t.Errorf("a claim in qm-b names qm-b alone: %+v", m)
+	}
+	// A claim in qm-a: the event names a graph the view read (changed in place, or gone for another).
+	m = say("qm-a", "in-a again")
+	hit := false
+	for _, g := range append(append([]string(nil), *m.Graphs...), *m.Removed...) {
+		hit = hit || read[g]
+	}
+	if !hit && !m.All {
+		t.Errorf("a claim in qm-a names a graph the narrowed view read (%v): %+v", read, m)
+	}
+	// An unknown scope is refused, as the command line refuses it.
+	if code := c.call("ask", map[string]any{"query": "sparql", "graphs": []string{"qm-c"},
+		"sparql": `SELECT ?v WHERE { ?c <https://kton.dev/v/lab/value> ?v }`}).refusalCode(); code != "argument" {
+		t.Errorf("graphs naming no scope: want refused (argument), got %q", code)
+	}
+}

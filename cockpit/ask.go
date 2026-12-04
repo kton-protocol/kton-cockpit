@@ -36,9 +36,10 @@ type AskRequest struct {
 	// Reproducible makes a sparql query a query run (ADR-020): evaluated over its pinned dataset in a
 	// container, recorded as a foton with its manifest and canonical result, so anyone can reproduce it.
 	Reproducible bool `json:"reproducible,omitempty" jsonschema:"for query sparql: run it as a reproducible query run (ADR-020), recorded with everything it read"`
-	// Graphs narrow a query run to these scopes (by name or seed) and loaded files (by hash); unscoped
-	// claims and the steps stay in (ADR-020, section 1).
-	Graphs    []string             `json:"graphs,omitempty" jsonschema:"for a reproducible sparql query: narrow the run to these scopes (by name or seed id) and loaded files (by sha256); unscoped claims and the steps stay in"`
+	// Graphs narrow a sparql query, plain or a query run, to these scopes (by name or seed) and loaded files
+	// (by hash); unscoped claims and the steps stay in (ADR-020, section 1; SPEC §9.9). Never an index graph's
+	// name: those are the index's layout. A name that is none of these is refused.
+	Graphs    []string             `json:"graphs,omitempty" jsonschema:"for query sparql (claims dataset, or a reproducible run): narrow it to these scopes (by name or seed id) and loaded files (by sha256); unscoped claims and the steps stay in, and the answer names the claim graphs it read"`
 	BindTerms map[string]BoundTerm `json:"bindTerms,omitempty" jsonschema:"for query sparql: values for the query's variables as typed terms, e.g. {\"STEP\": {\"type\": \"iri\", \"value\": \"https://kton.dev/o/…\"}, \"N\": {\"type\": \"literal\", \"value\": \"12\", \"datatype\": \"xsd:integer\"}}"`
 	// Limit and TimeoutSeconds bound a sparql answer; the defaults are sparqlLimit and sparqlTimeout.
 	Limit          int `json:"limit,omitempty" jsonschema:"for query sparql: the most rows to return; for query feed: the most records (default 1000, at most 10000)"`

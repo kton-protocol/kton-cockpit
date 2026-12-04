@@ -40,6 +40,11 @@ your trust moves (ADR-013):
   `GRAPH ?g` whose `?g` nothing else binds reads both kinds: say which (`?g a nk:ClaimGraph`).
   `ask --json` lists the claim graphs an answer read (`claimGraphs`) and the scope names more
   than one of them carries (`repeatedLabels`).
+  `--graph qm-a` (`graphs` in the request; a scope name, a seed or a loaded file's hash) narrows a
+  query to those scopes and files: the default graph then holds the steps, the unscoped claims and
+  the claims of the scopes named, and only their graphs are named graphs. The answer says what it
+  was narrowed to (`graphs`) and lists exactly the claim graphs it read, each with its name in the
+  index (`claimGraphs[].graph`), so a frontend re-asks it only when one of them moves (SPEC §12.5).
 - **`nanopub`: the kernel's projection.** The same steps, and each trusted claim as a
   nanopublication of four named graphs (`"dataset":"nanopub"`, or `# dataset: nanopub` as the
   query's first line). For queries about the signed form.

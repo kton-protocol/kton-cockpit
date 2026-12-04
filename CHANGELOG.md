@@ -12,6 +12,17 @@
   The cockpit runs nothing for them: the command lines are the window's own (`.kton/local/host.json`, read by
   the shell only). ktonpkg moves to v0.11.0, which brings them (also its scope invocation, a seal that refuses an
   already sealed head, batched claim writes and the verified-chain cache, `KTONPKG_CHAIN_CACHE`). SPEC §6; `TestUIList_PassesHostSourcesAndHostActsThrough`.
+- **A plain `ask sparql` narrowed by `graphs`** (`--graph`; ui-shell 8737c129, kton-review on #385). The field a query
+  run already took (ADR-020 section 1) now narrows a plain query of the claims dataset too, with the same meaning:
+  scopes by configured name or seed, loaded files by hash, never an index graph's name. The query reads the steps,
+  the unscoped claims and the claims of the scopes named, and only their graphs are named graphs; a claim of another
+  scope is in no row. The answer names what it was narrowed to (`sparql.graphs`) and exactly the claim graphs it
+  read, each with its index name (`claimGraphs[].graph`), so a workbench view that declares its scopes re-asks only
+  when an `indexMoved` names one of them, the record graph or one of its scopes (SPEC §9.9, §12.5), not on a claim
+  in another scope. An unknown name is refused (`argument`); through the index so is a seed neither configured nor
+  held by the view. Without the index it runs in a container over the narrowed union, as a query run does, and is
+  not recorded; a query run's answer names its narrowing too. `graphs` on a plain `nanopub` query is refused.
+  serve's `ask` takes it as the Go API does.
 - **`cockpit listen run --as NAME`** (cockpit-runtime e5cf1f64): the listener signs its `listen-ran` and result
   claims with that keyring key, as `say --as` does, and opens it before its first pass: a name it cannot sign as
   is refused `identity.as`, an encrypted key `identity.locked` (`listen run` takes no passphrase; use a plain

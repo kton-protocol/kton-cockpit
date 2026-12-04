@@ -286,13 +286,13 @@ func shellSparql(ctx context.Context, args []string) error {
 			}
 		default:
 			if strings.HasPrefix(a, "--") {
-				return fmt.Errorf("unknown flag %s — usage: cockpit ask sparql <query.rq|-|--name QUERY> [--bind VAR=VALUE]... [--bind-iri VAR=IRI]... [--bind-typed VAR=VALUE^^DATATYPE]... [--limit N] [--timeout S] [--reproducible [--graph SCOPE|sha256]...] [--json|--results-json]", a)
+				return fmt.Errorf("unknown flag %s — usage: cockpit ask sparql <query.rq|-|--name QUERY> [--bind VAR=VALUE]... [--bind-iri VAR=IRI]... [--bind-typed VAR=VALUE^^DATATYPE]... [--limit N] [--timeout S] [--graph SCOPE|sha256]... [--reproducible] [--json|--results-json]", a)
 			}
 			pos = append(pos, a)
 		}
 	}
 	if len(pos) != 1 && !(in.Name != "" && len(pos) == 0) {
-		return fmt.Errorf("usage: cockpit ask sparql <query.rq|-|--name QUERY> [--bind VAR=VALUE]... [--bind-iri VAR=IRI]... [--bind-typed VAR=VALUE^^DATATYPE]... [--limit N] [--timeout S] [--reproducible [--graph SCOPE|sha256]...] [--json|--results-json]")
+		return fmt.Errorf("usage: cockpit ask sparql <query.rq|-|--name QUERY> [--bind VAR=VALUE]... [--bind-iri VAR=IRI]... [--bind-typed VAR=VALUE^^DATATYPE]... [--limit N] [--timeout S] [--graph SCOPE|sha256]... [--reproducible] [--json|--results-json]")
 	}
 	if in.Name == "" {
 		var q []byte

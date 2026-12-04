@@ -4,8 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
+
+	"kton.dev/plankton/core"
 
 	"github.com/kton-protocol/kton-cockpit/cockpit"
 
@@ -19,13 +22,47 @@ import (
 // runSparql evaluates a free query where a vocabulary query is evaluated (query.go): on the index
 // daemon when index.kind is oxigraph, otherwise in a container for this query alone. Both read the
 // same dataset, so the rows do not depend on where it ran.
-func runSparql(ctx context.Context, cfg *config.Config, q, dataset string, timeout time.Duration) (*answer, error) {
+//
+// graphs narrow it as a query run's (ADR-020 section 1): scopes by name or seed, loaded files by hash; the
+// steps and the unscoped claims stay in. The answer names what it was narrowed to (SPEC §9.9).
+func runSparql(ctx context.Context, cfg *config.Config, q, dataset string, graphs []string, timeout time.Duration) (*answer, error) {
 	if cfg.Raw.Query.Image == "" && cfg.Raw.Index.URL == "" {
 		return nil, refuse("query.not-configured", "SPEC §9.9", "no SPARQL engine configured (query.image in cockpit.config.json)")
 	}
 	form, err := index.CheckFreeQuery(q)
 	if err != nil {
 		return nil, refuse("query.refused", "SPEC §9.9", "%v", err)
+	}
+	var narrow *oxigraph.Narrow
+	var narrowedTo []string
+	if len(graphs) > 0 {
+		var list []loadEntry
+		if cfg.Raw.Index.Derived.Enabled {
+			if list, err = readLoadList(cfg); err != nil {
+				return nil, refuse("io", "", "%v", err)
+			}
+		}
+		scopes, loads, err := narrowTo(cfg, graphs, list)
+		if err != nil {
+			return nil, err
+		}
+		narrow = &oxigraph.Narrow{Configured: map[string]bool{}}
+		for s := range scopes {
+			narrow.Scopes = append(narrow.Scopes, strings.TrimPrefix(s, "sha256:"))
+			narrowedTo = append(narrowedTo, s)
+		}
+		for h := range loads {
+			narrow.Loaded = append(narrow.Loaded, h)
+			narrowedTo = append(narrowedTo, h)
+		}
+		for _, id := range cfg.Raw.Claims.Scopes {
+			if h, ok := core.NormalizeContentHash(id); ok {
+				narrow.Configured[strings.TrimPrefix(h, "sha256:")] = true
+			}
+		}
+		sort.Strings(narrow.Scopes)
+		sort.Strings(narrow.Loaded)
+		sort.Strings(narrowedTo)
 	}
 	keys, err := binaries.TrustKeys(cfg, "")
 	if err != nil {
@@ -45,11 +82,14 @@ func runSparql(ctx context.Context, cfg *config.Config, q, dataset string, timeo
 				}
 				tr.Mark("load again what this checkout loaded")
 			}
-			a, err := oxigraph.Free(ctx, d, cfg, keys, q, dataset, timeout)
+			a, err := oxigraph.FreeIn(ctx, d, cfg, keys, q, dataset, timeout, narrow)
 			if err != nil {
 				code := "query.failed"
-				if errors.Is(err, oxigraph.ErrTimeout) {
+				switch {
+				case errors.Is(err, oxigraph.ErrTimeout):
 					code = "query.timeout"
+				case errors.Is(err, oxigraph.ErrNotInView):
+					code = "argument"
 				}
 				return nil, refuse(code, "SPEC §9.9", "%v", err)
 			}
@@ -60,6 +100,7 @@ func runSparql(ctx context.Context, cfg *config.Config, q, dataset string, timeo
 			ans := answerOf(form, &a.Results, fmt.Sprintf("index oxigraph, %d registries (%s)", a.Registries, kept))
 			ans.LoadedGraphs, ans.LoadMissing = a.Loaded, missing
 			ans.setGraphs(a.Graphs)
+			ans.Graphs = narrowedTo
 			if len(a.Refused) > 0 {
 				ans.index = &binaries.Answered{Kind: "oxigraph", Kept: a.Kept, Refused: a.Refused}
 			}
@@ -70,7 +111,28 @@ func runSparql(ctx context.Context, cfg *config.Config, q, dataset string, timeo
 		}
 		via += "; not the index: " + err.Error()
 	}
-	body, graphs, err := inContainer(ctx, cfg, keys, nil, nil, []byte(q), "json", dataset, timeout)
+	if narrow != nil {
+		// In a container, narrowed as a query run is (ADR-020 section 1): over the union of the claims of the scopes
+		// named and the unscoped ones, with the loaded files named; not recorded.
+		_, _, pinned, err := pinDataset(ctx, cfg, dataset, nil, graphs)
+		var ref *cockpit.Refusal
+		if errors.As(err, &ref) {
+			return nil, err
+		}
+		if err != nil {
+			return nil, refuse("io", "SPEC §9.9", "reading what the query reads: %v", err)
+		}
+		res, cgs, err := evaluateOver(ctx, cfg, q, keys, pinned, cfg.Raw.Query.Image, dataset, timeout)
+		tr.Mark("query (a container, narrowed)")
+		if err != nil {
+			return nil, err
+		}
+		ans := answerOf(form, res, via)
+		ans.setGraphs(cgs)
+		ans.Graphs, ans.LoadedGraphs = narrowedTo, len(pinned.loaded)
+		return ans, nil
+	}
+	body, cgs, err := inContainer(ctx, cfg, keys, nil, nil, []byte(q), "json", dataset, timeout)
 	tr.Mark("query (a container)")
 	if err != nil {
 		// Both ways failed: say why the index was not used too, or only the second failure is seen
@@ -86,7 +148,7 @@ func runSparql(ctx context.Context, cfg *config.Config, q, dataset string, timeo
 		return nil, refuse("query.failed", "", "%v", err)
 	}
 	ans := answerOf(form, res, via)
-	ans.setGraphs(graphs)
+	ans.setGraphs(cgs)
 	return ans, nil
 }
 

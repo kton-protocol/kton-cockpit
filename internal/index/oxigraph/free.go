@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/kton-protocol/kton-cockpit/internal/config"
@@ -59,12 +61,68 @@ const (
 	DatasetNanopub = "nanopub"
 )
 
+// Narrow bounds what a free query of the claims dataset reads (SPEC §9.9, ADR-020 section 1, as a query run's
+// graphs): the claim graphs of these scopes, by their seed's lower-case hex, and the files loaded for the
+// repository by their hash (sha256:<hex>). The steps and the unscoped claims stay in. A seed the view holds no
+// claim graph for is refused unless Configured names it: a configured scope with no claim yet reads nothing of
+// it.
+type Narrow struct {
+	Scopes, Loaded []string
+	Configured     map[string]bool
+}
+
+// ErrNotInView is a seed to narrow to that is neither configured nor a scope the view holds claims of.
+var ErrNotInView = errors.New("the seed of no scope this view holds claims of, nor one this repository configures")
+
 // Free answers a SELECT or an ASK over the union of cfg, under keys, in dataset. timeout bounds the
 // evaluation, not the reading of the registries into the store, which only adds and is never left
 // half done.
 func Free(ctx context.Context, d *Daemon, cfg *config.Config, keys []ed25519.PublicKey, query, dataset string, timeout time.Duration) (*FreeAnswer, error) {
+	return FreeIn(ctx, d, cfg, keys, query, dataset, timeout, nil)
+}
+
+// narrowed is the default graph, the claim graphs (named) and their description of a claims query of ds bounded
+// by n: the records and the reader graph (the signers' labels and the claim graphs' metadata) as for every
+// claims query; instead of the union of the claims, the unscoped graph and the graphs of n's scopes, each with
+// its side graph (what its claims assert about other subjects), which the union is made of (ADR-025 D2.2).
+func (ds *prepared) narrowed(n *Narrow) (def, named []string, graphs []ClaimGraph, err error) {
+	for _, g := range ds.claims {
+		if g != claimsIRI(ds.slot) {
+			def = append(def, g)
+		}
+	}
+	want := map[string]bool{}
+	for _, s := range n.Scopes {
+		want[oNS+s] = true
+	}
+	held := map[string]bool{}
+	for _, g := range ds.graphs {
+		if !g.Unscoped && !want[g.Seed] {
+			continue
+		}
+		if g.Graph == "" {
+			return nil, nil, nil, fmt.Errorf("the view lists a claim graph without its name")
+		}
+		held[g.Seed] = true
+		def = append(def, g.Graph, sideIRI(g.Graph))
+		named = append(named, g.Graph)
+		graphs = append(graphs, g)
+	}
+	for _, s := range n.Scopes {
+		if !held[oNS+s] && !n.Configured[s] {
+			return nil, nil, nil, fmt.Errorf("%w: sha256:%s", ErrNotInView, s)
+		}
+	}
+	return def, named, graphs, nil
+}
+
+// FreeIn is Free bounded by narrow (nil: the whole view), in the claims dataset only.
+func FreeIn(ctx context.Context, d *Daemon, cfg *config.Config, keys []ed25519.PublicKey, query, dataset string, timeout time.Duration, narrow *Narrow) (*FreeAnswer, error) {
 	if _, err := index.CheckFreeQuery(query); err != nil {
 		return nil, err
+	}
+	if narrow != nil && dataset == DatasetNanopub {
+		return nil, fmt.Errorf("a query of the nanopub dataset cannot be narrowed to graphs")
 	}
 	tr := trace.From(ctx)
 	ds, err := d.prepare(ctx, cfg, keys)
@@ -79,14 +137,28 @@ func Free(ctx context.Context, d *Daemon, cfg *config.Config, keys []ed25519.Pub
 	defer cancel()
 	form := datasetForm(ds.def, ds.named, query)
 	loaded := 0
+	var read []ClaimGraph
 	if dataset != DatasetNanopub {
 		// The graphs loaded for this repository are the named graphs (ADR-017, section 5): a derived fact
 		// is reached only through GRAPH ?g, never in the claim view, and only this repository's loads.
 		var named []string
-		def := ds.claims
+		def, scopes, graphs := ds.claims, ds.scopes, ds.graphs
+		if narrow != nil {
+			if def, scopes, graphs, err = ds.narrowed(narrow); err != nil {
+				return nil, err
+			}
+		}
 		if cfg.Raw.Index.Derived.Enabled {
 			if named, err = d.LoadedGraphs(ctx, cfg.RepoRoot); err != nil {
 				return nil, err
+			}
+			if narrow != nil {
+				// Only the loaded files named: a narrowed query run reads no other either (ADR-020).
+				keep := map[string]bool{}
+				for _, h := range narrow.Loaded {
+					keep[GraphOf(strings.TrimPrefix(h, "sha256:"))] = true
+				}
+				named = slices.DeleteFunc(named, func(g string) bool { return !keep[g] })
 			}
 			// The description of the repository's loaded graphs (nk:LoadedGraph, ADR-018 section 4a): listed
 			// per request as this repository's default graph, so another repository on the same view never
@@ -95,8 +167,9 @@ func Free(ctx context.Context, d *Daemon, cfg *config.Config, keys []ed25519.Pub
 		}
 		loaded = len(named)
 		// And the view's claim graphs, one per scope (ADR-018): GRAPH ?g reads one scope's claims.
-		named = append(append([]string(nil), ds.scopes...), named...)
+		named = append(append([]string(nil), scopes...), named...)
 		form = datasetForm(def, named, query)
+		read = graphs
 	}
 	tr.Mark("the dataset's graphs")
 	body, err := d.post(qctx, "/query", "application/sparql-results+json", form)
@@ -113,9 +186,7 @@ func Free(ctx context.Context, d *Daemon, cfg *config.Config, keys []ed25519.Pub
 	}
 	tr.Mark("read the engine's answer")
 	ans := &FreeAnswer{Results: *res, Registries: ds.registries, Kept: ds.kept, Loaded: loaded, Slot: ds.slot, Refused: ds.refused}
-	if dataset != DatasetNanopub {
-		ans.Graphs = ds.graphs
-	}
+	ans.Graphs = read
 	return ans, nil
 }
 

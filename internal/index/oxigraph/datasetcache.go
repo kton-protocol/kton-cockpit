@@ -144,6 +144,11 @@ func (d *Daemon) keptDataset(ctx context.Context, slot, key string) (ds *prepare
 	if json.Unmarshal(b, &k) != nil || k.Key != key {
 		return nil, "", false
 	}
+	for _, g := range k.Graphs {
+		if g.Graph == "" {
+			return nil, "", false // kept before the graphs' names were (a narrowed ask finds its graphs by them)
+		}
+	}
 	var reader string
 	if labels, reader, ok = d.viewLabels(ctx, slot, key); !ok {
 		return nil, "", false
