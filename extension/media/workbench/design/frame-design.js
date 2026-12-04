@@ -14,6 +14,7 @@
 // It reads the plan from the host's kton:set (the same message the frame renders) and re-runs after each change.
 import { chipFor, sectionStamps, fullHash } from "./stamps.js";
 import { shownSection, navCount, stickyHeight } from "./nav.js";
+import { failureStore, showFailed } from "./failed.js";
 import { answerStore, indexBannerText, PREV_STRIP, signedText, staleText, updatingText } from "./refresh.js";
 
 const root = document.getElementById("kton-root");
@@ -23,12 +24,15 @@ let busy = false;
 let clicked = "";
 let lastSigned = null;
 const answers = answerStore();
+const failures = failureStore();
 // the blocks' way to the fresh answer the host posts after a signature (their stamped() follows a `refreshing` answer)
 // and to what this view signed (host-held, by use and row target): a block drops a decided row before the cockpit answers
 let signedActs = [];
 globalThis.ktonWorkbench = {
   fresh: (use, token) => answers.fresh(use, token),
   signedActs: (use) => signedActs.filter((a) => !use || a.use === use),
+  // the one way a block shows a failed or timed-out query (design/failed.js): the text, Retry, and the host's structured failure
+  failed: (el, e, o) => showFailed(el, e, { ...o, note: failures.take(o.use) }),
 };
 
 window.addEventListener("message", (e) => {
@@ -48,6 +52,8 @@ window.addEventListener("message", (e) => {
     showSigned();
   } else if (m.type === "kton-workbench:refreshing" && typeof m.use === "string") {
     if (!answers.has(m.use, m.token)) mark(boxOf(m.use), "host", m.since, m.token, m.external === true);
+  } else if (m.type === "kton-workbench:failed") {
+    failures.put(m);
   } else if (m.type === "kton-workbench:answer" && typeof m.use === "string") {
     answers.put(m);
     const box = boxOf(m.use);
@@ -76,9 +82,16 @@ function mark(box, kind, since, token, external = false) {
   line.textContent = updatingText(Number(line.dataset.since), Date.now(), kind === "host" && !external);
   return line;
 }
-function stale(line, why, since) {
+function stale(line, why, since, retry) {
   line.dataset.state = "stale";
   line.textContent = staleText(why, Number(since || line.dataset.since || Date.now()));
+  // the failed callout is hidden under the last content: Retry sits on the stale line and presses the callout's own
+  if (retry) {
+    const b = el("button", { type: "button", class: "ghost small", "data-testid": "block-retry" });
+    b.textContent = "Retry";
+    b.addEventListener("click", () => retry.click());
+    line.append(" ", b);
+  }
 }
 setInterval(() => {
   for (const line of document.querySelectorAll(".wb-updating[data-state='updating']")) line.textContent = updatingText(Number(line.dataset.since), Date.now(), line.dataset.updating === "host" && !line.dataset.external);
@@ -114,7 +127,7 @@ function keepShown(box) {
     body.classList.add("wb-has-prev");
   }
   const line = box.querySelector(":scope > .wb-updating");
-  if (failed) stale(line ?? mark(box, "local", Date.now()), failed.textContent ?? "", Number(line?.dataset.since) || Date.now());
+  if (failed) stale(line ?? mark(box, "local", Date.now()), failed.querySelector("p")?.textContent ?? failed.textContent ?? "", Number(line?.dataset.since) || Date.now(), failed.querySelector("[data-retry]"));
   else if (!line) mark(box, "local", Date.now());
 }
 function copyOf(body) {
