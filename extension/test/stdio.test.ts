@@ -313,3 +313,20 @@ test("stdio: a process that closes its stdin after taking a say: the say ends on
     t.dispose();
   }
 });
+
+test("stdio: a cockpit that is alive but stopped reading its stdin (the pipe is full, no write ever calls back): the say still ends on its timeout, about a second late at most, once, with the plain timeout text", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "fake-serve-"));
+  chmodSync(FAKE, 0o755);
+  const t = new StdioTransport({ executable: FAKE, cwd: dir, env: { FAKE_SERVE_STOP_READING: "1" }, timeoutMs: 500 });
+  try {
+    await t.templates().catch(() => undefined); // initialize answers; then it reads no more (this request is never answered: it times out too)
+    const t0 = Date.now();
+    await assert.rejects(t.say({ template: "note", subject: `sha256:${"a".repeat(64)}`, fields: { text: "x".repeat(1 << 20) }, as: "k" }), (e: Error) => e instanceof TransportTimeout && /timed out after/.test(e.message) && !/EPIPE|closed/.test(e.message));
+    const ms = Date.now() - t0;
+    assert.ok(ms >= 400 && ms < 500 + 1500, `rejected at the timeout plus the guard, not never: ${ms} ms`);
+  } finally {
+    t.dispose();
+  }
+  // the late callback (the process is killed, the writes fail) settles nothing again
+  await new Promise((r) => setTimeout(r, 300));
+});

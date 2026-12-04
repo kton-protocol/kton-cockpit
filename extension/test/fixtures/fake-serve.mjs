@@ -44,6 +44,13 @@ function handle(m) {
     if (process.env.FAKE_SERVE_REPO_DIR_LOG) appendFileSync(process.env.FAKE_SERVE_REPO_DIR_LOG, `${process.env.COCKPIT_REPO_DIR ?? "(unset)"}\n`);
     // S1: a process that closes its stdin after initialize and stays: every later write to it is EPIPE. Closed
     // before the answer: a request the client writes once it has the answer is never taken in silently.
+    // FAKE_SERVE_STOP_READING: alive, but it stops reading its stdin once initialized: the client's pipe fills
+    if (process.env.FAKE_SERVE_STOP_READING) {
+      send({ id, result: { repoRoot: params.root } });
+      setImmediate(() => process.stdin.pause());
+      setInterval(() => {}, 1000); // paused stdin no longer keeps the process up
+      return;
+    }
     if (process.env.FAKE_SERVE_CLOSE_STDIN) {
       process.stdin.destroy(); // not enough: the fd stays open until it is closed
       closeSync(0);
