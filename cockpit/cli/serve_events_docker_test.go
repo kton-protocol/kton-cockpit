@@ -151,7 +151,7 @@ func TestServe_IndexMethodsAreTheCommandLinesJSONWithADaemonUp(t *testing.T) {
 
 // A view that declares its scopes asks with graphs, and reads only those: an indexMoved for a claim in another
 // scope names none of the claim graphs its answer read, nor the record graph, nor its scope; one in its own scope
-// names its graph (SPEC §9.9, §12.5). serve's ask takes graphs as the Go API does.
+// names its graph (SPEC §9.9, SPEC §12.5). serve's ask takes graphs as the Go API does.
 func TestServe_AnAskNarrowedByGraphsIsNotMovedByAnotherScope(t *testing.T) {
 	t.Setenv("COCKPIT_INDEX_DIR", t.TempDir())
 	r := testrepo.New(t)

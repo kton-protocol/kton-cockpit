@@ -18,7 +18,7 @@
   the unscoped claims and the claims of the scopes named, and only their graphs are named graphs; a claim of another
   scope is in no row. The answer names what it was narrowed to (`sparql.graphs`) and exactly the claim graphs it
   read, each with its index name (`claimGraphs[].graph`), so a workbench view that declares its scopes re-asks only
-  when an `indexMoved` names one of them, the record graph or one of its scopes (SPEC §9.9, §12.5), not on a claim
+  when an `indexMoved` names one of them, the record graph or one of its scopes (SPEC §9.9, SPEC §12.5), not on a claim
   in another scope. An unknown name is refused (`argument`); through the index so is a seed neither configured nor
   held by the view. Without the index it runs in a container over the narrowed union, as a query run does, and is
   not recorded; a query run's answer names its narrowing too. `graphs` on a plain `nanopub` query is refused.
