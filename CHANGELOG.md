@@ -58,6 +58,11 @@
 
 ### Changed
 
+- **kton v0.5.4** (kton.dev/plankton, nekton and kton; root and recorder modules), released 04.12. after the
+  freeze. It brings the kernel side of a `say` (#338–#340: about a third less per call at 10k claims of history),
+  `Registry.Refresh`, the Open snapshot, and the kernel asks 1–4b; the cockpit's own copies of those give way in
+  a following PR.
+
 - **A cheaper "patch the view"** (MH 03.12., ask speed fix (a); PLAN findings 32-35). Profiled with the new
   `TestScale_PatchProfile` (30 lanes, each reading every other, a request hook naming each daemon request's call
   site), a patch spent most of its time on two SELECTs per moved registry, sent one after the other (1800 of 2612
