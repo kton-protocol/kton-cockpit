@@ -54,7 +54,7 @@ export interface ReadSet {
   readonly everything: boolean;
   /** the graphs its queries name (`GRAPH <iri>`) */
   readonly graphs: ReadonlySet<string>;
-  /** the labels of the scopes it declares: their graphs, and the view's rest, record and label graphs */
+  /** labels of scopes whose graphs it reads, with the view's rest, record and label graphs (empty until an ask carries a scope bound: readSetOf) */
   readonly scopes: ReadonlySet<string>;
 }
 
@@ -171,17 +171,18 @@ export function queryReads(query: string): QueryReads {
 }
 
 /**
- * The read set of a view: its declared scopes (labels) and the text of every query it asks. A view that declares
- * scopes is bounded to them and its rest: its queries' default graph is theirs. One that declares none, and reads the
- * default graph, reads everything.
+ * The read set of a view: the text of every query it asks. A query on the default graph reads the view's whole claims
+ * union (SPEC §9.9, §12.5), and the asks carry no scope bound, so a view with such a query reads everything, whatever
+ * scopes its entry declares. A view whose queries are all inside `GRAPH <iri>` blocks reads those graphs. `scopes` is
+ * accepted for the day an ask carries a bound; it narrows nothing now, and the set's `scopes` stays empty.
  */
 export function readSetOf(input: { readonly scopes?: readonly string[]; readonly queries: readonly string[] }): ReadSet {
-  const scopes = new Set((input.scopes ?? []).filter((s) => s !== ""));
+  const scopes = new Set<string>();
   const graphs = new Set<string>();
   let everything = false;
   for (const text of input.queries) {
     const r = queryReads(text);
-    if (r.unbounded || (r.defaultGraph && scopes.size === 0)) everything = true;
+    if (r.unbounded || r.defaultGraph) everything = true;
     for (const g of r.graphs) graphs.add(g);
   }
   return { everything, graphs, scopes };

@@ -1,7 +1,7 @@
 // Change events (src/events.ts): the read set of a view, which events meet it, the key dedupe.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { Dedupe, Learned, kindOf, parseIndexMoved, queryReads, readSetOf, reads, type IndexMoved } from "../src/events.js";
+import { Dedupe, Learned, kindOf, parseIndexMoved, queryReads, readSetOf, reads, type IndexMoved, type ReadSet } from "../src/events.js";
 
 const S = "urn:kton:view:s1";
 const ev = (o: Partial<IndexMoved> & { graphs?: string[] | undefined }): IndexMoved => ({ slot: "s1", all: false, scopes: [], ...o }) as IndexMoved;
@@ -57,13 +57,21 @@ test("read set: a pattern outside the GRAPH blocks is the default graph too", ()
   assert.deepEqual([...r.graphs], ["urn:g:one"]);
 });
 
-test("read set: a view that declares scopes is bounded to them; the default graph of its queries is theirs", () => {
-  const r = readSetOf({ scopes: ["study", "plan"], queries: ["SELECT ?s WHERE { ?s ?p ?o }", "SELECT ?s WHERE { GRAPH <urn:g:one> { ?s ?p ?o } }"] });
-  assert.equal(r.everything, false);
-  assert.deepEqual([...r.scopes].sort(), ["plan", "study"]);
-  assert.deepEqual([...r.graphs], ["urn:g:one"]);
-  // but GRAPH ?x is still everything
-  assert.equal(readSetOf({ scopes: ["study"], queries: ["SELECT ?s WHERE { GRAPH ?g { ?s ?p ?o } }"] }).everything, true);
+test("read set: declared scopes do not narrow a default-graph query: it reads the whole claims union", () => {
+  const q = "PREFIX nk: <https://kton.dev/ns/nekton#>\nSELECT ?c ?t WHERE { ?c a nk:Claim ; nk:template ?t }";
+  const r = readSetOf({ scopes: ["qm-a"], queries: [q] });
+  assert.equal(r.everything, true);
+  // a claim in a scope the view does not declare re-asks it (kton-review F1)
+  const l = new Learned();
+  const moved = ev({ graphs: [`${S}:scope:bb`], scopes: [{ seed: "a", label: "qm-a", graph: `${S}:scope:aa` }, { seed: "b", label: "qm-b", graph: `${S}:scope:bb` }] });
+  l.learn(moved);
+  assert.equal(reads(r, moved, l), true);
+  // all queries inside GRAPH <iri>: the narrow set stays, declared scopes add nothing
+  const n = readSetOf({ scopes: ["qm-a"], queries: ["SELECT ?s WHERE { GRAPH <urn:g:one> { ?s ?p ?o } }"] });
+  assert.deepEqual([n.everything, [...n.graphs], [...n.scopes]], [false, ["urn:g:one"], []]);
+  assert.equal(reads(n, moved, l), false);
+  // GRAPH ?x is still everything, scoped or not
+  assert.equal(readSetOf({ scopes: ["qm-a"], queries: ["SELECT ?s WHERE { GRAPH ?g { ?s ?p ?o } }"] }).everything, true);
 });
 
 test("read set: a view with no queries and no scopes reads nothing", () => {
@@ -94,8 +102,8 @@ test("match: only a view whose read set meets graphs or removed asks again", () 
   assert.equal(reads(wide, ev({ graphs: ["urn:anything"] }), l), true, "a default-graph view reads every graph");
 });
 
-test("match: a declared scope's graph, learned from the events, and the view's rest, record and label graphs", () => {
-  const view = readSetOf({ scopes: ["study"], queries: ["SELECT ?s WHERE { ?s ?p ?o }"] });
+test("match: a scope set (when asks carry a bound): its graph, learned from the events, and the view's rest, record and label graphs", () => {
+  const view: ReadSet = { everything: false, graphs: new Set(), scopes: new Set(["study"]) };
   const l = new Learned();
   const first = ev({ graphs: [`${S}:scope:aa`], scopes: [{ seed: "x", label: "study", graph: `${S}:scope:aa` }, { seed: "y", label: "other", graph: `${S}:scope:bb` }] });
   l.learn(first);
@@ -115,7 +123,7 @@ test("match: a declared scope's graph, learned from the events, and the view's r
 });
 
 test("match: a declared scope not learned yet meets any claim graph no other scope owns", () => {
-  const view = readSetOf({ scopes: ["study"], queries: ["SELECT ?s WHERE { ?s ?p ?o }"] });
+  const view: ReadSet = { everything: false, graphs: new Set(), scopes: new Set(["study"]) };
   const l = new Learned();
   l.learn(ev({ scopes: [{ seed: "y", label: "other", graph: `${S}:scope:bb` }] }));
   assert.equal(reads(view, ev({ graphs: [`${S}:scope:bb`] }), l), false, "owned by another scope");
@@ -170,7 +178,7 @@ test("readsOfPlan: the plan's queries, the ones its options name, the approvals'
   // a query whose text is not in the package reads everything; so does the approvals' signer query without a scope
   assert.equal(readsOfPlan(plan([use("missing")]), packages, [], false).everything, true);
   assert.equal(readsOfPlan(plan([use("one")]), packages, [], true).everything, true);
-  // with scopes declared the default graph is theirs
+  // declared scopes narrow nothing
   const d = readsOfPlan(plan([use("wide")]), packages, ["study", "plan"], true);
-  assert.deepEqual([d.everything, [...d.scopes]], [false, ["study", "plan"]]);
+  assert.equal(d.everything, true, "declared scopes do not narrow a default-graph query");
 });

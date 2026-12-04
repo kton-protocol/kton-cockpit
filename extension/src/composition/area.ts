@@ -1055,7 +1055,7 @@ function scopesOf(d: { readonly records?: string; readonly reads?: readonly stri
 }
 
 /**
- * What a view reads, for change events (src/events.ts): the scopes its entry declares and the text of every query it
+ * What a view reads, for change events (src/events.ts): the text of every query it
  * asks, which are the plan's own and the ones the shell asks for it from the use's options (cite, changesReviews,
  * checkAgainst, requireReviewed) and for the approvals column (the signer query). A query whose text is not in the
  * package is taken as one that reads everything.
