@@ -46,6 +46,8 @@ import (
 	"sync/atomic"
 
 	"github.com/kton-protocol/kton-cockpit/internal/flock"
+
+	kv "kton.dev/plankton/vocab"
 )
 
 const (
@@ -400,11 +402,11 @@ func (d *Daemon) describeStored(ctx context.Context, graphs map[string]string) (
 			m := out[g]
 			o := r["o"]
 			switch r["p"].Value {
-			case nkNS + "genesis":
+			case kv.Genesis:
 				m.claims-- // the scope's seed is in its graph, but is not one of its claims
 			case rdfsLbl:
 				m.label = &o
-			case nkNS + "parent":
+			case kv.Parent:
 				m.parent = &o
 			}
 			out[g] = m
@@ -420,14 +422,14 @@ func metaQuads(g, scope string, claims int, label, parent *Term, sources []strin
 	if scope == Unscoped {
 		out = append(out, triple(g, nkNS+"unscoped", typed("true", xsdNS+"boolean")))
 	} else {
-		out = append(out, triple(g, nkNS+"scope", iri(oNS+scope)))
+		out = append(out, triple(g, kv.Scope, iri(oNS+scope)))
 	}
 	out = append(out, triple(g, nkNS+"claims", typed(strconv.Itoa(claims), xsdNS+"integer")))
 	if label != nil {
 		out = append(out, triple(g, rdfsLbl, *label))
 	}
 	if parent != nil {
-		out = append(out, triple(g, nkNS+"parent", *parent))
+		out = append(out, triple(g, kv.Parent, *parent))
 	}
 	for _, s := range sources {
 		out = append(out, triple(g, nkNS+"source", lit(s)))

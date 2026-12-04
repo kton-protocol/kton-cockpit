@@ -656,7 +656,8 @@ each pins its own repository's commit (kton §6.1). The kernel never merges sign
 differing signed bytes.
 
 - If the stored record does not yet carry this repository's signature, the cockpit MUST sign the
-  **stored** payload and add that signature to the record, and MUST report `coSigned: true`. The
+  **stored** payload and add that signature to the record (the kernel's `Registry.CoSign`), and MUST
+  report `coSigned: true`. The
   stored record's locators are kept; this repository's are not recorded in it.
 - The cockpit MUST NOT report a publish as done when the record it names does not carry its
   signature afterwards. "Already there" is a success to the registry, not to the caller.
@@ -1945,11 +1946,18 @@ since when).
 `memory` holds the opened registries for as long as the process runs. Before each answer it compares
 the path, size and modification time of every file under those registries (with `stat`, without
 reading them, following symlinks), leaving out only the store's bookkeeping, which opening rewrites
-(`.seq`, `.format`, `*.lock`, `.tmp-*`), and opens them again on any difference.
+(`.seq`, `.format`, `*.lock`, `.tmp-*`), and reads them again on any difference. When only the nekton
+registries differ and the same ones exist, it MAY bring what it holds up to date with the kernel's
+`Registry.Refresh`, which reads what was appended; a store the kernel refuses to refresh (rewritten before
+the point it was read to), a plankton registry that differs, or a nekton registry that appeared or went away
+MUST be opened again. An answer MUST NOT read what it holds while it is refreshed. A refreshed union is not
+`kept`.
 
 > **Checked by:** `TestStamp_MovesWithWhatTheStoreReadsNotWithItsBookkeeping`, `TestStamp_ALinkLoopEnds`,
 > `TestMemory_KeepsTheUnionAcrossCallsWhileNothingChanged`,
 > `TestMemory_AnswersAsNoneAfterAnyChange`, `TestMemory_AnUnknownKindIsRefusedAtLoad`,
+> `TestMemory_AnAppendIsReadByRefreshNotByAnOpen`, `TestMemory_ARewrittenSourceIsOpenedAgain`,
+> `TestMemory_ConcurrentAnswersDuringRefreshes`,
 > `TestIndex_AnAnswerSaysItCameFromTheMemoryIndex`.
 
 A start of the daemon on a store whose write-ahead log exceeds 256 MiB first flushes it with the image's `optimize` (the daemon is stopped without a flush, and replaying the log delays the next start by a minute or more); if that fails the daemon starts on the store as it is (`TestOxigraph_AStartFlushesALargeWriteAheadLog`, `-tags docker`).
