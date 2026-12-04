@@ -60,6 +60,36 @@
         {
           "id": "ktonWorkbench.lanes",
           "name": "Lanes"
+        },
+        {
+          "id": "ktonWorkbench.tree1",
+          "name": "Tree 1",
+          "when": "kton.tree1"
+        },
+        {
+          "id": "ktonWorkbench.tree2",
+          "name": "Tree 2",
+          "when": "kton.tree2"
+        },
+        {
+          "id": "ktonWorkbench.tree3",
+          "name": "Tree 3",
+          "when": "kton.tree3"
+        },
+        {
+          "id": "ktonWorkbench.tree4",
+          "name": "Tree 4",
+          "when": "kton.tree4"
+        },
+        {
+          "id": "ktonWorkbench.tree5",
+          "name": "Tree 5",
+          "when": "kton.tree5"
+        },
+        {
+          "id": "ktonWorkbench.tree6",
+          "name": "Tree 6",
+          "when": "kton.tree6"
         }
       ]
     },
@@ -128,6 +158,56 @@
         "command": "ktonWorkbench.openById",
         "title": "kton workbench: open by id",
         "icon": "$(search)"
+      },
+      {
+        "command": "ktonWorkbench.treeRefresh1",
+        "title": "kton workbench: refresh this tree",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "ktonWorkbench.treeRefresh2",
+        "title": "kton workbench: refresh this tree",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "ktonWorkbench.treeRefresh3",
+        "title": "kton workbench: refresh this tree",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "ktonWorkbench.treeRefresh4",
+        "title": "kton workbench: refresh this tree",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "ktonWorkbench.treeRefresh5",
+        "title": "kton workbench: refresh this tree",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "ktonWorkbench.treeRefresh6",
+        "title": "kton workbench: refresh this tree",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "ktonWorkbench.treeAct0",
+        "title": "kton workbench: row action 1",
+        "icon": "$(play)"
+      },
+      {
+        "command": "ktonWorkbench.treeAct1",
+        "title": "kton workbench: row action 2",
+        "icon": "$(debug-stop)"
+      },
+      {
+        "command": "ktonWorkbench.treeAct2",
+        "title": "kton workbench: row action 3",
+        "icon": "$(terminal)"
+      },
+      {
+        "command": "ktonWorkbench.treeAct3",
+        "title": "kton workbench: row action 4",
+        "icon": "$(ellipsis)"
       }
     ],
     "configuration": {
@@ -308,6 +388,58 @@
         {
           "command": "ktonWorkbench.openSurfaceWindow",
           "when": "view == ktonWorkbench.lanes"
+        },
+        {
+          "command": "ktonWorkbench.treeRefresh1",
+          "when": "view == ktonWorkbench.tree1",
+          "group": "navigation"
+        },
+        {
+          "command": "ktonWorkbench.treeRefresh2",
+          "when": "view == ktonWorkbench.tree2",
+          "group": "navigation"
+        },
+        {
+          "command": "ktonWorkbench.treeRefresh3",
+          "when": "view == ktonWorkbench.tree3",
+          "group": "navigation"
+        },
+        {
+          "command": "ktonWorkbench.treeRefresh4",
+          "when": "view == ktonWorkbench.tree4",
+          "group": "navigation"
+        },
+        {
+          "command": "ktonWorkbench.treeRefresh5",
+          "when": "view == ktonWorkbench.tree5",
+          "group": "navigation"
+        },
+        {
+          "command": "ktonWorkbench.treeRefresh6",
+          "when": "view == ktonWorkbench.tree6",
+          "group": "navigation"
+        }
+      ],
+      "view/item/context": [
+        {
+          "command": "ktonWorkbench.treeAct0",
+          "when": "view =~ /^ktonWorkbench\\.tree[1-6]$/ && viewItem =~ /(^| )act0( |$)/",
+          "group": "inline"
+        },
+        {
+          "command": "ktonWorkbench.treeAct1",
+          "when": "view =~ /^ktonWorkbench\\.tree[1-6]$/ && viewItem =~ /(^| )act1( |$)/",
+          "group": "inline"
+        },
+        {
+          "command": "ktonWorkbench.treeAct2",
+          "when": "view =~ /^ktonWorkbench\\.tree[1-6]$/ && viewItem =~ /(^| )act2( |$)/",
+          "group": "inline"
+        },
+        {
+          "command": "ktonWorkbench.treeAct3",
+          "when": "view =~ /^ktonWorkbench\\.tree[1-6]$/ && viewItem =~ /(^| )act3( |$)/",
+          "group": "inline"
         }
       ],
       "commandPalette": [
@@ -329,6 +461,46 @@
         },
         {
           "command": "ktonWorkbench.openEntry",
+          "when": "false"
+        },
+        {
+          "command": "ktonWorkbench.treeAct0",
+          "when": "false"
+        },
+        {
+          "command": "ktonWorkbench.treeAct1",
+          "when": "false"
+        },
+        {
+          "command": "ktonWorkbench.treeAct2",
+          "when": "false"
+        },
+        {
+          "command": "ktonWorkbench.treeAct3",
+          "when": "false"
+        },
+        {
+          "command": "ktonWorkbench.treeRefresh1",
+          "when": "false"
+        },
+        {
+          "command": "ktonWorkbench.treeRefresh2",
+          "when": "false"
+        },
+        {
+          "command": "ktonWorkbench.treeRefresh3",
+          "when": "false"
+        },
+        {
+          "command": "ktonWorkbench.treeRefresh4",
+          "when": "false"
+        },
+        {
+          "command": "ktonWorkbench.treeRefresh5",
+          "when": "false"
+        },
+        {
+          "command": "ktonWorkbench.treeRefresh6",
           "when": "false"
         }
       ]

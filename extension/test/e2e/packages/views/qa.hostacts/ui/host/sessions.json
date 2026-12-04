@@ -1,0 +1,1 @@
+{"format": "rows", "columns": ["name", "state", "dir", "group", "owner"], "read": ["open", "focus", "afterAct", "refresh"]}

@@ -1,0 +1,1 @@
+{"slot": "activity", "label": "Status (host text)", "when": {"kind": "scope"}, "composition": "status", "order": 8}

@@ -146,3 +146,39 @@ test("rows fit: the viewer declares openAct and chunk", () => {
   const acc = JSON.parse(readFileSync(join(process.cwd(), "media", "workbench", "viewers", "rows", "viewer.json"), "utf8")).accepts as Record<string, unknown>;
   for (const k of ["openAct", "chunk"]) assert.ok(k in acc, k);
 });
+
+// a text host source: the use's answer is {text}
+async function drawText(answer: Record<string, unknown>, options: Record<string, unknown> = {}): Promise<{ html: string; text: string | undefined }> {
+  const m = await media("viewers/rows/rows.js");
+  const pre: Any = { textContent: undefined };
+  const el: Any = { innerHTML: "", clientWidth: 352, querySelectorAll: () => [], querySelector: (sel: string) => (/^pre\[data-host-text\]/.test(sel) ? pre : null) };
+  m.mount(el, { use: { options, acts: [] }, kit: { esc }, request: async () => answer, intent: async () => ({}), setState: () => {} });
+  await new Promise((r) => setTimeout(r, 10));
+  return { html: el.innerHTML as string, text: pre.textContent };
+}
+
+test("rows: a text host source is a <pre> whose text is set as textContent (never HTML)", async () => {
+  const hostile = "line one\n<img src=x onerror=alert(1)>\n  indented";
+  const r = await drawText({ text: hostile });
+  assert.match(r.html, /<pre class="host-text" data-host-text><\/pre>/);
+  assert.equal(r.text, hostile);
+  assert.ok(!r.html.includes("onerror"), "the text is not in the markup");
+});
+
+test("rows: an empty text shows the block's empty state; a failed text source says why in the same pre", async () => {
+  const e = await drawText({ text: "  \n" }, { emptyText: "Nothing yet." });
+  assert.match(e.html, /data-area-empty/);
+  assert.match(e.html, /Nothing yet\./);
+  assert.equal(e.text, undefined);
+  const f = await drawText({ text: "status could not be read: not mapped", failed: true });
+  assert.match(f.html, /data-host-text data-failed/);
+  assert.equal(f.text, "status could not be read: not mapped");
+});
+
+test("rows: the text style wraps at any width and uses the frame's mono font", () => {
+  const css = readFileSync(join(process.cwd(), "media", "workbench", "design", "workbench.css"), "utf8");
+  const rule = /\.host-text \{([^}]*)\}/.exec(css)?.[1] ?? "";
+  assert.match(rule, /white-space: pre-wrap/);
+  assert.match(rule, /overflow-wrap: anywhere/);
+  assert.match(rule, /font-family: var\(--wb-mono\)/);
+});

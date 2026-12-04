@@ -13,6 +13,8 @@ export interface TreeNode {
   readonly disabled?: boolean;
   /** Starts folded (a node whose opening does work); the others with children start open. */
   readonly collapsed?: boolean;
+  /** VS Code's contextValue: which menu entries a node has (the side-bar trees list the acts allowed on a row) */
+  readonly contextValue?: string;
 }
 
 export type StatusId = "identity" | "mode" | "poll" | "decisions" | "surface" | "slots" | "index";
@@ -26,7 +28,7 @@ export interface UiHost {
    * checked bytes of these viewer trees and nothing else; `urls` says where each module is (the plan the frame
    * gets names those). Messages from the frame arrive after this returns (it loads first).
    */
-  showComposition(key: string, title: string, viewers: readonly LoadedViewer[], onMessage: (msg: unknown) => void): { post: (msg: unknown) => void; urls: ReadonlyMap<string, string> };
+  showComposition(key: string, title: string, viewers: readonly LoadedViewer[], onMessage: (msg: unknown) => void): { post: (msg: unknown) => void; urls: ReadonlyMap<string, string>; onVisible?(cb: (visible: boolean) => void): void; onClosed?(cb: () => void): void };
   /** A leaf panel: the vendored viewer's own page (tree-checked against the package's pin), the host's head and CSP. */
   showLeaf(key: string, title: string, leaf: LeafViewer, onMessage: (msg: unknown) => void): { post: (msg: unknown) => void };
   setStatus(id: StatusId, text: string, tooltip?: string, command?: string): void;
@@ -53,6 +55,8 @@ export interface UiHost {
   artifactThumb?(t: import("./artifacts.js").ArtifactTarget): Promise<string | undefined>;
   /** host@1: this window's host-action config (.kton/local/host.json), what runs a line it maps, and a terminal for the other kind. */
   readonly hostActions?: import("../host-actions.js").HostBackend;
+  /** The side-bar trees (src/side-bar.ts): six slot views in the kton container; absent on a host without them. */
+  readonly sideBar?: import("../side-bar.js").SideBarPort;
   /** A run artifact, read-only, checked against its sha256: "Opened …" / "Shown …" when shown, else why not. */
   openArtifact?(t: import("./artifacts.js").ArtifactTarget): Promise<string>;
   /**

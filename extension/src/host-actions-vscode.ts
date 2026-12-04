@@ -3,7 +3,8 @@
 import * as vscode from "vscode";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { HOST_CONFIG_PATH, NO_HOST_CONFIG, parseHostConfig, runCommand, type HostBackend, type HostCommand, type HostConfig } from "./host-actions.js";
+import { HostSources } from "./host-sources.js";
+import { captureCommand, HOST_CONFIG_PATH, NO_HOST_CONFIG, parseHostConfig, runCommand, type HostBackend, type HostCommand, type HostConfig } from "./host-actions.js";
 
 export class VsHostActions implements HostBackend {
   private cfg: HostConfig = NO_HOST_CONFIG;
@@ -12,7 +13,12 @@ export class VsHostActions implements HostBackend {
   private readonly listeners = new Set<() => void>();
   private lastLog = "";
 
-  constructor(private readonly log: (line: string) => void) {}
+  /** host sources: read by the occasions their package declares (host-sources.ts) */
+  readonly sources: HostSources;
+
+  constructor(private readonly log: (line: string) => void) {
+    this.sources = new HostSources({ config: () => this.cfg, capture: (cmd, timeoutMs) => captureCommand(cmd, { timeoutMs, cwd: this.folder ?? process.cwd() }), log });
+  }
 
   /** The window's folder: its config is read now and again whenever the file changes. A new folder drops the old listeners. */
   async setFolder(folder: string | undefined): Promise<void> {
@@ -33,6 +39,7 @@ export class VsHostActions implements HostBackend {
 
   dispose(): void {
     this.watcher?.dispose();
+    this.sources.dispose();
   }
 
   private async read(notify: boolean): Promise<void> {
@@ -48,7 +55,10 @@ export class VsHostActions implements HostBackend {
     // one line per change of what is wrong, not one per read
     if (r.log !== undefined && r.log !== this.lastLog) this.log(r.log);
     this.lastLog = r.log ?? "";
-    if (notify) for (const cb of [...this.listeners]) cb();
+    if (notify) {
+      for (const cb of [...this.listeners]) cb();
+      this.sources.reconfigured();
+    }
   }
 
   config(): HostConfig {

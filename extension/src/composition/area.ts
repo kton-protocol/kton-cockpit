@@ -7,6 +7,9 @@ import { BlobCache, loadPackages } from "../packages/model.js";
 import type { TreeNode } from "../ui/host.js";
 import { sparqlResultsOf } from "../ui/queries.js";
 import { supportView } from "../support/view-now.js";
+import { treeDeclOf, type PlacedTree, type Row, type TreeAct, type TreeRows, type TreeSource } from "../side-bar.js";
+import type { Watch } from "../host-sources.js";
+import { termsOf } from "./host.js";
 import { CompositionHost, LeafHost, type AskEach, type Backend, type BatchItem, type BatchOutcome, type CheckAgainst, type Plan, type Signed } from "./host.js";
 export type { BatchItem, BatchOutcome } from "./host.js";
 import type { BoundTerm } from "../transport/port.js";
@@ -24,7 +27,14 @@ import { revealText, type ArchTarget } from "../arch/reveal.js";
 
 export interface CompositionUi {
   /** Open (or update) a composition panel; returns how to post to its frame. */
-  showComposition(key: string, title: string, viewers: readonly LoadedViewer[], onMessage: (msg: unknown) => void): { post: (msg: unknown) => void; urls: ReadonlyMap<string, string> };
+  showComposition(key: string, title: string, viewers: readonly LoadedViewer[], onMessage: (msg: unknown) => void): {
+    post: (msg: unknown) => void;
+    urls: ReadonlyMap<string, string>;
+    /** the panel is shown / hidden (a host source with an interval is read only while its view is shown) */
+    onVisible?(cb: (visible: boolean) => void): void;
+    /** the panel was closed */
+    onClosed?(cb: () => void): void;
+  };
   /** A leaf panel: the vendored viewer's own page (tree-checked at start) with the host's head and CSP. */
   showLeaf(key: string, title: string, leaf: LeafViewer, onMessage: (msg: unknown) => void): { post: (msg: unknown) => void };
   closePanel(key: string): void;
@@ -130,7 +140,13 @@ interface OpenPanel {
   refreshAfter?: boolean;
   /** the graphs the view reads (change events): none known means it reads everything */
   readonly reads?: ReadSet;
+  /** the host sources the view watches: let go when the panel closes or is replaced */
+  watches?: Watch[];
 }
+const letGo = (h: OpenPanel): void => {
+  for (const w of h.watches ?? []) w.dispose();
+  h.watches = [];
+};
 
 /** The architecture view's subject: the window's own view of the registry, not a record. */
 const ARCH_SUBJECT: Subject = { kind: "scope", iri: "urn:kton:architecture", id: "architecture" };
@@ -310,6 +326,7 @@ export class PackagesArea {
     h.retired = why;
     // under an act, later; a panel opened again over this one stays (this one's acts are refused already)
     if (h.busy > 0 || this.hosts.get(key) !== h) return;
+    letGo(h);
     this.hosts.delete(key);
     this.ui.closePanel(key);
     this.ui.info(`Closed ${key.slice(PANEL.length)}: ${why}.`);
@@ -899,6 +916,19 @@ export class PackagesArea {
     );
     const acting = plan.uses.flatMap((u) => (u.acts ?? []).map((a) => a.control?.package)).filter((x): x is string => !!x);
     me = { host, package: pkg, revisions: this.revisionsOf(loaded, [pkg, ...acting, ...(opts.revisions ?? [])]), busy: 0, opened: [], reads: readsOfPlan(plan0, packages, opts.scopes ?? [], !!opts.annotate) };
+    // host sources the view reads: the window reads them on the occasions their package declares; a change re-sends the set
+    const sources = this.path.host?.sources;
+    if (sources) {
+      const mine: Watch[] = [];
+      for (const u of plan0.uses) {
+        if (!u.host) continue;
+        const h = host;
+        mine.push(sources.watch(u.host, { changed: () => void h?.sourceChanged() }, true));
+      }
+      me.watches = mine;
+      shown.onVisible?.((v) => mine.forEach((w) => w.visible(v)));
+      shown.onClosed?.(() => { if (me) letGo(me); });
+    }
     this.open(panel, me);
     return host;
   }
@@ -978,7 +1008,10 @@ export class PackagesArea {
   /** A panel opened (or opened again over an older one, which is replaced: its acts are refused from now on). */
   private open(key: string, p: OpenPanel): void {
     const old = this.hosts.get(key);
-    if (old && old !== p) old.retired = "the panel was opened again";
+    if (old && old !== p) {
+      old.retired = "the panel was opened again";
+      letGo(old);
+    }
     this.hosts.set(key, p);
     if (this.stale) this.ui.markStale?.(key, true);
   }
@@ -1016,6 +1049,61 @@ export class PackagesArea {
     me = { host, package: e.package, revisions: this.revisionsOf(loaded, [e.package]), busy: 0, opened: [] };
     this.open(panel, me);
     return host;
+  }
+
+  /**
+   * The compositions placed in the side bar (options.place "sidebar"), each planned for the window's own place as subject.
+   * A package that is not admitted is not loaded, so it is not here; a plan the library refuses is left out with one log line.
+   */
+  async placedTrees(): Promise<readonly PlacedTree[]> {
+    const loaded = this.loaded;
+    if (!loaded) return [];
+    const packages = this.builtin ? { ...loaded.packages, [BUILTIN]: this.builtin } : loaded.packages;
+    const out: PlacedTree[] = [];
+    for (const pkg of Object.values(loaded.packages)) {
+      for (const [name, c] of Object.entries(pkg.compositions)) {
+        const o = c.decl["options"] as { place?: unknown; tree?: unknown } | undefined;
+        if (o?.place !== "sidebar") continue;
+        const id = `${pkg.name}/${name}`;
+        const subject: Subject = { kind: "scope", iri: `https://kton.dev/scope/${encodeURIComponent(id)}`, id };
+        try {
+          const plan = await planComposition({ package: pkg.name, composition: name }, packages, subject, {}, this.path.identityName(), (p, n, b) => this.named(p, n, b));
+          const tree = treeDeclOf((plan.root as { options?: { tree?: unknown } }).options?.tree ?? o.tree);
+          const use = plan.uses.find((u) => u.host !== undefined || u.query !== undefined);
+          if (!tree || !use) throw new Error("the plan carries no tree or no sourced use");
+          const acts = (use.acts ?? []).filter((a) => a.intent === "host").map((a) => a as unknown as TreeAct);
+          // a composition has no title of its own (ktonpkg decodes strictly): the view entry that names it says one, else its first part's heading
+          const entry = loaded.entries.find((e) => e.package === pkg.name && e.composition === name);
+          const heading = (c.decl["parts"] as Array<{ heading?: unknown }> | undefined)?.[0]?.heading;
+          const title = entry?.label ? entry.label : typeof heading === "string" && heading ? heading : name;
+          out.push({ key: id, package: pkg.name, composition: name, title, tree, ...(use.host ? { source: use.host } : { query: true }), acts, ...(use.query ? { reads: readsOfPlan(plan, packages, [], false), queryUse: use } : {}) } as PlacedTree);
+        } catch (e) {
+          this.ui.log(`side bar: ${id} is not shown: ${(e as Error).message}`);
+        }
+      }
+    }
+    return out;
+  }
+
+  /** The rows of a placed tree: its host source's last read (or the first), or its query's answer. */
+  async treeRows(p: PlacedTree): Promise<TreeRows> {
+    if (p.source) {
+      const src = this.path.host?.sources;
+      if (!src) return { ok: false, why: "this host has no host sources" };
+      const a = await src.answer(p.source);
+      if (!a.ok) return { ok: false, why: a.why };
+      if (a.format !== "rows") return { ok: false, why: "the source is not a rows source" };
+      return { ok: true, rows: a.rows };
+    }
+    const use = (p as unknown as { queryUse?: { query?: { package: string; name: string }; params?: Readonly<Record<string, { type: string; value: string; datatype?: string }>> } }).queryUse;
+    if (!use?.query) return { ok: false, why: "the tree has no query" };
+    try {
+      const r = (await this.named(use.query.package, use.query.name, termsOf((use.params ?? {}) as never))) as { results?: { bindings?: Array<Record<string, { value?: string }>> } };
+      const rows: Row[] = (r.results?.bindings ?? []).map((b) => Object.fromEntries(Object.entries(b).map(([k, v]) => [k, v?.value ?? ""])));
+      return { ok: true, rows };
+    } catch (e) {
+      return { ok: false, why: e instanceof Error ? e.message : String(e) };
+    }
   }
 
   /** The host of an open panel (tests, and a panel's messages). */

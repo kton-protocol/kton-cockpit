@@ -36,7 +36,7 @@ const RESERVED_VARS = ["subject", "part", "row", "identity", "composition"];
 /** Events a composition may wire (ktonpkg 5b): state changes and these intents. Acts never. */
 export const WIRABLE_INTENTS = ["open", "reveal", "navigate", "select", "focus"];
 export const NEVER_WIRABLE = ["sign", "record", "run", "post", "host"];
-// Host sources and host acts, as ktonpkg draft #14 (fe8750c) admits them: a package names ids and
+// Host sources and host acts, as ktonpkg draft #14 (d434e7a) admits them: a package names ids and
 // shapes only, the window's own config maps what they run, and plan passes them through. plan runs nothing.
 export const HOST_FORMATS = ["rows", "text"];
 export const HOST_READS = ["open", "focus", "afterAct", "refresh"];
@@ -196,7 +196,11 @@ function checkOptions(st, id, decl, parts) {
   if (decl.kind !== "view") fail("options", `${id}: place on a ${decl.kind}: only a view is placed`);
   if (o.tree === undefined) fail("options", `${id}: place ${o.place} needs a tree`);
   const t = o.tree;
-  strict(t, ["label", "description", "tooltip", "parent", "badge"], `${id}: tree`);
+  strict(t, ["key", "label", "description", "tooltip", "parent", "badge"], `${id}: tree`);
+  // description is a column or a list of columns, always kept and passed on as a list (ktonpkg #14 d434e7a)
+  let description = t.description;
+  if (typeof description === "string") description = [description];
+  else if (description !== undefined && !isStrList(description)) fail("options", `${id}: tree description is a column or a list of columns`);
   const sourced = [];
   const walk = (ps) => ps.forEach((p) => { for (const u of p.blocks ?? []) if (u.source !== undefined || u.query !== undefined) sourced.push(u); walk(p.parts ?? []); });
   walk(parts);
@@ -213,8 +217,9 @@ function checkOptions(st, id, decl, parts) {
     if (typeof col !== "string") fail("options", `${id}: tree ${what} is a column name`);
     if (r.isHost && !r.columns.includes(col)) fail("options", `${id}: tree ${what}: ${JSON.stringify(col)} is not a column of the host source ${JSON.stringify(sourced[0].source.host)}`);
   };
+  column("key", t.key, false);
   column("label", t.label, true);
-  column("description", t.description, false);
+  for (const c of description ?? []) column("description", c, true);
   column("parent", t.parent, false);
   if (t.tooltip !== undefined && !Array.isArray(t.tooltip)) fail("options", `${id}: tree tooltip is a list of columns`);
   for (const c of t.tooltip ?? []) column("tooltip", c, true);
@@ -227,7 +232,11 @@ function checkOptions(st, id, decl, parts) {
       if (!isStrList(t.badge.where.in) || !t.badge.where.in.length) fail("options", `${id}: tree badge where lists no values`);
     }
   }
-  return JSON.parse(JSON.stringify(o));
+  const out = JSON.parse(JSON.stringify(o));
+  if (description?.length) out.tree.description = [...description];
+  else delete out.tree.description;
+  if (out.tree.key === "") delete out.tree.key;
+  return out;
 }
 
 /** Resolve "name" (same package) or {package, <kind>: name}; queries may also be {input, query}. */

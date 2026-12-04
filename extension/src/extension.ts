@@ -9,6 +9,7 @@ import { CachedRead, readStartupKey, settleDoctor } from "./startup-cache.js";
 import { indexStatusText } from "./ui/index-status.js";
 import * as vscode from "vscode";
 import { VsHostActions } from "./host-actions-vscode.js";
+import { VsSideBar } from "./side-bar-vscode.js";
 import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -187,6 +188,8 @@ class VsHost implements UiHost {
   readonly out = vscode.window.createOutputChannel("kton cockpit workbench");
   /** host@1: the window's host-action config and what runs a line it maps */
   readonly hostActions = new VsHostActions((l) => this.out.appendLine(`${new Date().toISOString()} ${l}`));
+  /** the side-bar trees of placed compositions (six slot views in the kton workbench container) */
+  sideBar!: VsSideBar;
 
   /** The window's ask queue on screen: a status bar item and the views' banner, refreshed each second while it builds. */
   private indexTimer: ReturnType<typeof setInterval> | undefined;
@@ -286,7 +289,7 @@ class VsHost implements UiHost {
    * A composition panel: the vendored kton-web frame, a CSP the host owns, and exactly the viewer trees the
    * plan uses, written (already checked against their tree ids) to a folder named by tree id.
    */
-  showComposition(key: string, title: string, viewers: readonly LoadedViewer[], onMessage: (msg: unknown) => void): { post: (msg: unknown) => void; urls: ReadonlyMap<string, string> } {
+  showComposition(key: string, title: string, viewers: readonly LoadedViewer[], onMessage: (msg: unknown) => void): ReturnType<UiHost["showComposition"]> {
     const kit = vscode.Uri.joinPath(this.ctx.extensionUri, "media", "kton-web");
     const design = vscode.Uri.joinPath(this.ctx.extensionUri, "media", "workbench", "design");
     const store = vscode.Uri.joinPath(this.ctx.globalStorageUri, "viewers");
@@ -330,7 +333,12 @@ class VsHost implements UiHost {
     });
     p.reveal();
     const panel = p;
-    return { post: (m) => void panel.webview.postMessage(m), urls };
+    return {
+      post: (m) => void panel.webview.postMessage(m),
+      urls,
+      onVisible: (cb) => void panel.onDidChangeViewState((e) => cb(e.webviewPanel.visible)),
+      onClosed: (cb) => void panel.onDidDispose(cb),
+    };
   }
   /** A leaf: the vendored viewer's own page (its tree was checked against the package's pin at load). */
   showLeaf(key: string, title: string, leaf: LeafViewer, onMessage: (msg: unknown) => void): { post: (msg: unknown) => void } {
@@ -585,6 +593,7 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
   } catch (e) {
     host.out.appendLine(`the Mermaid frame is not served: ${(e as Error).message}`);
   }
+  host.sideBar = new VsSideBar(ctx, () => wb);
   ctx.subscriptions.push(
     // the Guard rules node asks its rules when it is expanded (kton.home.guardRules)
     (() => {

@@ -17,7 +17,8 @@ import { bindVars, typedTerm, varValuesOf } from "../../media/kton-web/core/kton
 import type { Control, Loaded } from "../packages/model.js";
 import type { BoundTerm } from "../transport/port.js";
 import { requireReviewedOf } from "../ui/annotate.js";
-import { commandFor, displayLine, HOST_CAPABILITY, terminalName, whenAllows, type HostActDecl, type HostBackend } from "../host-actions.js";
+import { HOST_CAPABILITY, performHostAct, type HostActDecl, type HostBackend } from "../host-actions.js";
+import { frameAnswer, type SourceRef } from "../host-sources.js";
 
 export interface Term {
   readonly type: string;
@@ -50,6 +51,8 @@ export interface PlanUse {
   readonly product?: { readonly path: string; readonly hash: string };
   readonly refine?: Readonly<Record<string, { readonly values?: readonly unknown[]; readonly type?: string }>>;
   readonly acts?: readonly PlanAct[];
+  /** a host source use (`source {host}`): the source the window reads, as the plan library resolves it */
+  readonly host?: SourceRef;
   readonly bind?: unknown;
   readonly waiting?: readonly string[];
   /** the mirror's queryKey of the bound query; null while a (non-optional) param waits for its var */
@@ -377,7 +380,10 @@ export function useFor(plan: Plan, cap: string, args: Readonly<Record<string, un
     // fails closed: a plan without ask (an older mirror) whose use names waiting vars is held back too
     if (cap === "query@1" && u.query && (u.ask === null || (u.ask === undefined && (u.waiting?.length ?? 0) > 0))) throw new Refused(`${u.key} waits for ${(u.waiting ?? []).join(", ")}`);
   }
-  if (!u.requires.includes(cap) && !u.optional.includes(cap)) throw new Refused(`${u.block} does not declare ${cap}`);
+  // a host source use is read as rows (query@1's shape) or as host@1: the block names either
+  const named = (c: string) => u.requires.includes(c) || u.optional.includes(c);
+  if (u.host ? !(named(cap) || ((cap === "query@1" || cap === HOST_CAPABILITY) && (named("query@1") || named(HOST_CAPABILITY)))) : !named(cap)) throw new Refused(`${u.block} does not declare ${cap}`);
+  if (u.host) return { use: u, params: {} };
   let params: Record<string, Term> = { ...(u.params ?? {}) };
   if (cap === "query@1") {
     if (!u.query) throw new Refused(`${u.key} has no query`);
@@ -641,7 +647,14 @@ export class CompositionHost {
       if (!(VSCODE_PROVIDES as readonly string[]).includes(cap)) throw new Refused(`${cap} is not provided by this host`);
       const { use: u, params } = useFor(this.plan, cap, args, vars);
       let result: unknown;
-      if (cap === "query@1") {
+      if (u.host && (cap === "query@1" || cap === HOST_CAPABILITY)) {
+        // a host source: the window's reader answers, in the shape of a query's rows (text as {text}); a failure is one row
+        const src = this.backend.host?.sources;
+        if (!src) throw new Refused("this host has no host sources");
+        const a = await src.answer(u.host);
+        result = frameAnswer(u.host, a);
+        if (a.ok) this.remember(u, result);
+      } else if (cap === "query@1") {
         const q = u.query as { package: string; name: string };
         // the unbound-parameter guard: a use that feeds a sign act or proposes a field never runs unfiltered; any
         // other use runs, and its answer says it is unfiltered
@@ -822,23 +835,27 @@ export class CompositionHost {
     const row = rows?.[0];
     if (!row || typeof t !== "string") throw new Refused(`${i.from}: a host act is about a row this block was shown`);
     const decl = act as unknown as HostActDecl & { package: string };
-    if (!whenAllows(decl, row)) throw new Refused(`${decl.id} is not offered on this row`);
-    const c = commandFor(hb.config(), decl.package, decl, row);
-    if ("why" in c) throw new Refused(c.why);
-    if (decl.kind === "terminal") {
-      const shown = hb.terminal(terminalName(decl, row), c.command);
-      return { host: { kind: "terminal", terminal: shown }, message: shown === "opened" ? "Opened a terminal." : "Showed the open terminal." };
-    }
     const key = `${i.from}|${decl.id}|${t}`;
-    if (this.hostRunning.has(key)) throw new Refused(`${decl.id} is already running on this row`);
-    this.hostRunning.add(key);
+    if (decl.kind === "plain" && this.hostRunning.has(key)) throw new Refused(`${decl.id} is already running on this row`);
+    if (decl.kind === "plain") this.hostRunning.add(key);
     try {
-      const r = await hb.exec(c.command);
-      this.ui.log(`host act ${decl.package}/${decl.id}: ${r.ok ? "done" : "failed"}: ${r.line} (${displayLine(c.command.argv)})`);
+      const r = await performHostAct(hb, decl, row);
+      if ("refused" in r) throw new Refused(r.refused);
+      if (r.kind === "terminal") return { host: { kind: "terminal", terminal: r.terminal }, message: r.terminal === "opened" ? "Opened a terminal." : "Showed the open terminal." };
+      this.ui.log(`host act ${decl.package}/${decl.id}: ${r.ok ? "done" : "failed"}: ${r.line} (${r.command})`);
       return { host: { kind: "plain", ok: r.ok, line: r.line, at: Date.now() }, message: r.ok ? `Done${r.line ? `: ${r.line}` : ""}` : `Failed: ${r.line}` };
     } finally {
       this.hostRunning.delete(key);
+      // a plain act has ended: the sources of its package that read afterAct are read again
+      if (decl.kind === "plain") hb.sources?.trigger("afterAct", decl.package);
     }
+  }
+
+  /** A host source this plan reads was read again and differs: the frame is sent its set again and asks (served from the last read). */
+  sourceChanged(): boolean {
+    if (this.loads === 0) return false;
+    this.sendSet();
+    return true;
   }
 
   /**
