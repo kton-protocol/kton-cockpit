@@ -150,3 +150,77 @@ SELECT ?v WHERE { ?g a nk:ClaimGraph ; rdfs:label "study-a" . GRAPH ?g { ?c <htt
 		t.Errorf("graphs on a plain nanopub query: want refused, got %v", err)
 	}
 }
+
+// A narrowed answer is the whole view's restricted to its graphs, row for row: a triple two narrowed scopes both
+// assert about something else (two seeds give their scopes the same name) comes back once, as in the whole view,
+// and so is counted once; narrowed to every scope, any query answers as the whole view does (kton-review F1 on
+// #386: each side graph listed as a default graph of its own yielded such a triple once per graph).
+func TestSparql_ANarrowedAnswerCountsATripleTwoScopesShareOnce(t *testing.T) {
+	ctx := context.Background()
+	t.Setenv("COCKPIT_INDEX_DIR", t.TempDir())
+	r := testrepo.New(t)
+	s1 := r.SeedScope(t, "same")
+	s2 := r.SeedScopeUnder(t, "same", s1)
+	other := r.SeedScope(t, "other")
+	raw := testrepo.DefaultConfig()
+	raw.Claims.AllowedTemplates = append(raw.Claims.AllowedTemplates, "describes")
+	raw.Claims.Scopes = map[string]string{"same-1": s1, "same-2": s2, "other": other}
+	raw.Query.Image = oxigraphImage
+	raw.Index.Kind = "oxigraph"
+	r.WriteConfig(t, raw)
+	r.Use(t)
+	t.Cleanup(func() { oxigraph.Stop(context.Background(), r.Config(t)) })
+	c := cockpit.New(cockpit.Start{})
+	for _, x := range []struct{ scope, v string }{{"same-1", "one"}, {"same-2", "two"}, {"other", "three"}, {"", "unscoped"}} {
+		if _, err := c.Say(ctx, cockpit.SayRequest{Subject: "urn:example:x", Template: "describes", Scope: x.scope, Fields: map[string]string{"value": x.v}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rows := func(q string, graphs []string) string {
+		t.Helper()
+		ans, err := c.Ask(ctx, cockpit.AskRequest{Query: "sparql", Sparql: q, Graphs: graphs, Limit: 10000})
+		if err != nil {
+			t.Fatalf("%v: %v", graphs, err)
+		}
+		if !strings.HasPrefix(ans.Sparql.Via, "index oxigraph") {
+			t.Fatalf("read through the index: %s", ans.Sparql.Via)
+		}
+		var out []string
+		for _, row := range ans.Sparql.Rows {
+			var cells []string
+			for _, v := range ans.Sparql.Vars {
+				cells = append(cells, row[v])
+			}
+			out = append(out, strings.Join(cells, " "))
+		}
+		slices.Sort(out)
+		return strings.Join(out, "\n")
+	}
+	named := `PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#> SELECT ?s WHERE { ?s rdfs:label "same" }`
+	counted := `PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#> SELECT (COUNT(*) AS ?n) WHERE { ?s rdfs:label "same" }`
+	both := []string{"same-1", "same-2"}
+	if w, n := rows(named, nil), rows(named, both); w != n || w == "" {
+		t.Errorf("the rows narrowed to both scopes named same are the whole view's:\nwhole:\n%s\nnarrowed:\n%s", w, n)
+	}
+	if w, n := rows(counted, nil), rows(counted, both); w != n {
+		t.Errorf("and so is the count: whole %s, narrowed %s", w, n)
+	}
+	// Every scope the view holds claims of, the test repository's own registration scope among them.
+	all := `SELECT ?s ?p ?o WHERE { ?s ?p ?o }`
+	whole, err := c.Ask(ctx, cockpit.AskRequest{Query: "sparql", Sparql: all, Limit: 10000})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var every []string
+	for _, cg := range whole.Sparql.ClaimGraphs {
+		if !cg.Unscoped {
+			every = append(every, "sha256:"+strings.TrimPrefix(cg.Seed, "https://kton.dev/o/"))
+		}
+	}
+	if len(every) < 4 {
+		t.Fatalf("the view holds the three scopes and the registration scope: %+v", whole.Sparql.ClaimGraphs)
+	}
+	if w, n := rows(all, nil), rows(all, every); w != n {
+		t.Errorf("narrowed to every scope, the default graph is the whole view's: %d rows against %d", strings.Count(n, "\n")+1, strings.Count(w, "\n")+1)
+	}
+}

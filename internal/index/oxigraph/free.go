@@ -3,11 +3,16 @@ package oxigraph
 import (
 	"context"
 	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"slices"
+	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/kton-protocol/kton-cockpit/internal/config"
@@ -81,11 +86,12 @@ func Free(ctx context.Context, d *Daemon, cfg *config.Config, keys []ed25519.Pub
 	return FreeIn(ctx, d, cfg, keys, query, dataset, timeout, nil)
 }
 
-// narrowed is the default graph, the claim graphs (named) and their description of a claims query of ds bounded
-// by n: the records and the reader graph (the signers' labels and the claim graphs' metadata) as for every
-// claims query; instead of the union of the claims, the unscoped graph and the graphs of n's scopes, each with
-// its side graph (what its claims assert about other subjects), which the union is made of (ADR-025 D2.2).
-func (ds *prepared) narrowed(n *Narrow) (def, named []string, graphs []ClaimGraph, err error) {
+// narrowed is the default graph, the claim graphs (named), their side graphs and their description of a claims
+// query of ds bounded by n: the records and the reader graph (the signers' labels and the claim graphs' metadata)
+// as for every claims query; instead of the union of the claims, the unscoped graph and the graphs of n's scopes.
+// Their side graphs (what their claims assert about other subjects) are what the union holds beside them
+// (ADR-025 D2.2); two of them may hold the same triple, so the caller lists them as one graph (narrowUnion).
+func (ds *prepared) narrowed(n *Narrow) (def, named, sides []string, graphs []ClaimGraph, err error) {
 	for _, g := range ds.claims {
 		if g != claimsIRI(ds.slot) {
 			def = append(def, g)
@@ -101,19 +107,20 @@ func (ds *prepared) narrowed(n *Narrow) (def, named []string, graphs []ClaimGrap
 			continue
 		}
 		if g.Graph == "" {
-			return nil, nil, nil, fmt.Errorf("the view lists a claim graph without its name")
+			return nil, nil, nil, nil, fmt.Errorf("the view lists a claim graph without its name")
 		}
 		held[g.Seed] = true
-		def = append(def, g.Graph, sideIRI(g.Graph))
+		def = append(def, g.Graph)
+		sides = append(sides, sideIRI(g.Graph))
 		named = append(named, g.Graph)
 		graphs = append(graphs, g)
 	}
 	for _, s := range n.Scopes {
 		if !held[oNS+s] && !n.Configured[s] {
-			return nil, nil, nil, fmt.Errorf("%w: sha256:%s", ErrNotInView, s)
+			return nil, nil, nil, nil, fmt.Errorf("%w: sha256:%s", ErrNotInView, s)
 		}
 	}
-	return def, named, graphs, nil
+	return def, named, sides, graphs, nil
 }
 
 // FreeIn is Free bounded by narrow (nil: the whole view), in the claims dataset only.
@@ -144,9 +151,16 @@ func FreeIn(ctx context.Context, d *Daemon, cfg *config.Config, keys []ed25519.P
 		var named []string
 		def, scopes, graphs := ds.claims, ds.scopes, ds.graphs
 		if narrow != nil {
-			if def, scopes, graphs, err = ds.narrowed(narrow); err != nil {
+			var sides []string
+			if def, scopes, sides, graphs, err = ds.narrowed(narrow); err != nil {
 				return nil, err
 			}
+			union, drop, err := d.narrowUnion(ctx, sides)
+			if err != nil {
+				return nil, err
+			}
+			defer drop()
+			def = append(def, union)
 		}
 		if cfg.Raw.Index.Derived.Enabled {
 			if named, err = d.LoadedGraphs(ctx, cfg.RepoRoot); err != nil {
@@ -219,4 +233,56 @@ func ParseResults(body []byte) (*Results, error) {
 		}
 	}
 	return res, nil
+}
+
+// narrowPrefix names the graphs narrowUnion writes: urn:kton:narrow:<unix seconds>:<random>.
+const narrowPrefix = kNS + "narrow:"
+
+// narrowSweptAt is when this process last swept the narrowed unions a query left (a killed process leaves one).
+var narrowSweptAt atomic.Int64
+
+// narrowUnion is one graph that holds what sides hold, for a narrowed query's default graph: the store yields a
+// triple once per default graph that holds it, so two side graphs that share a triple, listed each, would count
+// it twice where the view's union counts it once (kton-review F1 on #386). One side graph is listed as it is;
+// more are copied, in one update, into a graph of this query alone, which drop removes. A side graph is small
+// (what claims assert about something other than themselves), so the copy is too.
+func (d *Daemon) narrowUnion(ctx context.Context, sides []string) (string, func(), error) {
+	if len(sides) == 1 {
+		return sides[0], func() {}, nil
+	}
+	if len(sides) == 0 {
+		return kNS + "none", func() {}, nil
+	}
+	now := time.Now().Unix()
+	if last := narrowSweptAt.Load(); now-last > 600 && narrowSweptAt.CompareAndSwap(last, now) {
+		d.sweepNarrowed(ctx, now-3600)
+	}
+	b := make([]byte, 8)
+	_, _ = rand.Read(b)
+	g := narrowPrefix + strconv.FormatInt(now, 10) + ":" + hex.EncodeToString(b)
+	drop := func() {
+		dctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		_, _ = d.request(dctx, "/update", "", "update", "DROP SILENT GRAPH <"+g+">")
+	}
+	if err := d.update(ctx, []byte("INSERT { GRAPH <"+g+"> { ?s ?p ?o } } WHERE { VALUES ?g {"+iriValues(sides)+" } GRAPH ?g { ?s ?p ?o } }")); err != nil {
+		drop()
+		return "", nil, err
+	}
+	return g, drop, nil
+}
+
+// sweepNarrowed drops the narrowed unions written before before (unix seconds): what a query killed before its
+// drop left. No query runs that long (its timeout is at most two minutes).
+func (d *Daemon) sweepNarrowed(ctx context.Context, before int64) {
+	rows, err := d.selectCSV(ctx, url.Values{"query": {`SELECT DISTINCT ?g WHERE { GRAPH ?g { } FILTER(STRSTARTS(STR(?g), "` + narrowPrefix + `")) }`}})
+	if err != nil {
+		return
+	}
+	for _, r := range rows {
+		at, _, _ := strings.Cut(strings.TrimPrefix(r["g"], narrowPrefix), ":")
+		if t, err := strconv.ParseInt(at, 10, 64); err == nil && t < before && iriOK(r["g"]) {
+			_, _ = d.request(ctx, "/update", "", "update", "DROP SILENT GRAPH <"+r["g"]+">")
+		}
+	}
 }

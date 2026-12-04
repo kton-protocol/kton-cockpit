@@ -16,7 +16,8 @@
   run already took (ADR-020 section 1) now narrows a plain query of the claims dataset too, with the same meaning:
   scopes by configured name or seed, loaded files by hash, never an index graph's name. The query reads the steps,
   the unscoped claims and the claims of the scopes named, and only their graphs are named graphs; a claim of another
-  scope is in no row. The answer names what it was narrowed to (`sparql.graphs`) and exactly the claim graphs it
+  scope is in no row, and a triple two named scopes share counts once, as in the whole view (their side graphs are
+  listed as one graph written for the query and dropped after it; kton-review F1). The answer names what it was narrowed to (`sparql.graphs`) and exactly the claim graphs it
   read, each with its index name (`claimGraphs[].graph`), so a workbench view that declares its scopes re-asks only
   when an `indexMoved` names one of them, the record graph or one of its scopes (SPEC §9.9, SPEC §12.5), not on a claim
   in another scope. An unknown name is refused (`argument`); through the index so is a seed neither configured nor
