@@ -164,6 +164,9 @@ export const CMD = {
 } as const;
 
 const SHA = /^sha256:[0-9a-f]{64}$/;
+/** While events are live, a timer tick reads the inbox anyway after this many ticks without an event (2 minutes at 30 s). */
+export const QUIET_TICKS = 4;
+
 /** When a decision's condition must hold, when its template does not list the values itself. */
 export const CONDITION_WHEN = ["before-rerun", "before-gate", "before-merge"] as const;
 type SignResult = "signed" | "cancelled" | "failed";
@@ -266,6 +269,8 @@ export class Workbench {
   private readonly seenEvents = new Dedupe();
   /** the run an event started (or an event's re-read of the inbox): it reads the index's queries even while events are live */
   private eventRuns = 0;
+  /** timer ticks since the inbox was last read while events are live (the safety net, QUIET_TICKS) */
+  private quietTicks = 0;
   /** the poll an event with no graphs started: it compares the answers and re-asks the views, as a timed poll does */
   private legacyRun = false;
 
@@ -295,6 +300,7 @@ export class Workbench {
    */
   private moved(ev: IndexMoved): void {
     if (this.stopped || !this.seenEvents.fresh(ev.key)) return;
+    this.quietTicks = 0;
     this.learned.learn(ev);
     const legacy = eventKind(ev) === "legacy";
     if (!legacy) {
@@ -479,7 +485,14 @@ export class Workbench {
   async refresh(): Promise<void> {
     const explicit = this.manual;
     this.manual = false;
-    const indexRead = !this.live || explicit || this.eventRuns > 0 || this.ownWrite || this.goodAt === undefined || this.lastError !== undefined;
+    let indexRead = !this.live || explicit || this.eventRuns > 0 || this.ownWrite || this.goodAt === undefined || this.lastError !== undefined;
+    // safety net: an event lost on the way (a connection that restarted, a notification that never came) costs at most
+    // QUIET_TICKS timer ticks, never forever
+    if (!indexRead && ++this.quietTicks >= QUIET_TICKS) {
+      indexRead = true;
+      this.host.log(`no change event for ${this.quietTicks} ticks: the inbox is read anyway`);
+    }
+    if (indexRead) this.quietTicks = 0;
     try {
       // one poll's cockpit calls run side by side: the listing, the queries and the packages (ui list, which never
       // throws: its errors are shown in the Packages node), so a poll takes as long as its slowest call

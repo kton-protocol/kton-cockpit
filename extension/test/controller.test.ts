@@ -1948,3 +1948,41 @@ test("events: an event that comes while a read is running is not folded into it:
   await running;
   assert.equal(decides(), before + 1, "the read after the event saw the claim");
 });
+
+test("events: the safety net: with events live and none heard for QUIET_TICKS ticks, the tick reads the inbox anyway (one log line); an event or a read starts the count again", async () => {
+  const { t, h, wb, rc, ev } = await withEvents(true);
+  ev.live(true);
+  void wb;
+  const before = t.asked.length;
+  for (let i = 0; i < 3; i++) await tick(rc);
+  assert.equal(t.asked.length, before, "quiet ticks read no inbox query");
+  await tick(rc);
+  assert.ok(t.asked.length > before, "the 4th quiet tick reads the inbox");
+  assert.equal(h.logs.filter((l) => /no change event for 4 ticks/.test(l)).length, 1);
+  // the count starts again after a read; an event also starts it again
+  const after = t.asked.length;
+  for (let i = 0; i < 3; i++) await tick(rc);
+  assert.equal(t.asked.length, after);
+  ev.moved({ key: "k-quiet", graphs: ["urn:g"] });
+  await new Promise((r) => setImmediate(r));
+  await new Promise((r) => setImmediate(r));
+  const afterEvent = t.asked.length;
+  for (let i = 0; i < 3; i++) await tick(rc);
+  assert.equal(t.asked.length, afterEvent, "3 ticks after the event: still quiet");
+});
+
+test("events: events are live only while a connection that accepted them is up: state(false) puts the inbox back on every tick, state(true) takes it off again", async () => {
+  const { t, rc, ev } = await withEvents(true);
+  ev.live(true);
+  let n = t.asked.length;
+  await tick(rc);
+  assert.equal(t.asked.length, n, "live: none");
+  ev.live(false);
+  n = t.asked.length;
+  await tick(rc);
+  assert.ok(t.asked.length > n, "not live: read on the tick");
+  ev.live(true);
+  n = t.asked.length;
+  await tick(rc);
+  assert.equal(t.asked.length, n, "live again: none");
+});

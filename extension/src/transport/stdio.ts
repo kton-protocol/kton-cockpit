@@ -333,6 +333,8 @@ export class StdioConnection {
     this.child = undefined;
     this.ready = undefined;
     this.resetFraming();
+    // no connection any more, so no events: the window polls the inbox until a new one is initialized with events again
+    this.tell(false);
     if (c && !c.killed) c.kill();
   }
 

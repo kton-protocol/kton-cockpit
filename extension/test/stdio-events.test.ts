@@ -119,3 +119,21 @@ test("events: the connection ending is state(false); the next request starts one
     t.dispose();
   }
 });
+
+test("events: a connection dropped by the window (its stream cannot be trusted) is state(false) at once; the next request initializes with events again and says state(true)", async () => {
+  const { t, inits } = transport({}, true);
+  const h = listener();
+  try {
+    assert.equal(await t.events(h.l), true);
+    // an answer that is no protocol (a header without Content-Length): the window drops the process
+    await assert.rejects(t.ask({ query: "sparql", name: "noheader", format: "sparql-results+json" }));
+    assert.deepEqual(h.states, [true, false], "no connection, no events: the window polls");
+    assert.ok((await t.templates()).ok);
+    assert.deepEqual(h.states, [true, false, true]);
+    const i = inits();
+    assert.equal(i.length, 2);
+    assert.equal(i[1]?.params?.["events"], true, "every connection asks for events again");
+  } finally {
+    t.dispose();
+  }
+});
