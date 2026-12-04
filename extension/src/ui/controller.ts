@@ -26,6 +26,7 @@ import { composePage, decisionPage, parseOptions, resultsPage, signBatchDetail, 
 import type { Surface } from "./surfaces.js";
 import { CachedRead, readStartupKey } from "../startup-cache.js";
 import { ALL, areasByLane, surfaceAreas, surfaceFolder } from "./surfaces.js";
+import { SideBar } from "../side-bar.js";
 
 export interface WorkbenchConfig {
   /**
@@ -238,9 +239,23 @@ export class Workbench {
       identityName: () => this.identity.hintName,
       ...(this.host.hostActions ? { host: this.host.hostActions } : {}),
     }, cfg.vendoredViewers, cfg.builtinPackage);
+    if (host.sideBar) this.sideBar = new SideBar({ source: this.packages, port: host.sideBar, ...(host.hostActions ? { host: host.hostActions } : {}), identityName: () => this.identity.hintName, log: (l) => host.log(l) });
     if (cfg.guardRules) this.packages.guardMode = cfg.guardRules;
     if (cfg.askPending) this.packages.askPending = cfg.askPending;
     this.surface = cfg.surfaces.some((s) => s.name === cfg.initialSurface) ? (cfg.initialSurface as string) : ALL;
+  }
+
+  /** the side-bar trees of placed compositions (src/side-bar.ts), when the host has the slot views */
+  private readonly sideBar: SideBar | undefined;
+  treeVisible(slot: number, v: boolean): void {
+    this.sideBar?.visible(slot, v);
+  }
+  treeRefresh(slot?: number): Promise<void> {
+    this.host.hostActions?.sources?.trigger("refresh");
+    return this.sideBar?.refresh(slot) ?? Promise.resolve();
+  }
+  treeAct(slot: number, node: string, act: number): Promise<void> {
+    return this.sideBar?.act(slot, node, act) ?? Promise.resolve();
   }
 
   /**
@@ -305,7 +320,7 @@ export class Workbench {
     this.learned.learn(ev);
     const legacy = eventKind(ev) === "legacy";
     if (!legacy) {
-      const n = this.packages.claimsMoved(ev, this.learned);
+      const n = this.packages.claimsMoved(ev, this.learned) + (this.sideBar?.moved(ev, this.learned) ?? 0);
       this.host.log(`the index moved (${ev.all ? "everything" : `${(ev.graphs?.length ?? 0) + (ev.removed?.length ?? 0)} graphs`}): ${n} open view${n === 1 ? "" : "s"} ask again`);
     }
     // the read starts now, or once more right after the one running: a read that began before this event may have missed it
@@ -324,6 +339,7 @@ export class Workbench {
    */
   setFocused(focused: boolean): void {
     this.scheduler.setFocused(focused);
+    if (focused) this.host.hostActions?.sources?.trigger("focus");
     // back: the status bar says polling again at once (the refresh the scheduler starts follows)
     if (focused && (this.goodAt !== undefined || this.lastError !== undefined)) this.render();
   }
@@ -403,6 +419,8 @@ export class Workbench {
   /** The user's Refresh: the poll job now, through the scheduler, so it never runs beside a poll. */
   refreshNow(): Promise<void> {
     this.manual = true;
+    this.host.hostActions?.sources?.trigger("refresh");
+    void this.sideBar?.refresh();
     return this.scheduler.runNow("inbox");
   }
 
@@ -519,6 +537,7 @@ export class Workbench {
         Object.assign(this, { proposals: proposals.map(relay), decides, messages: messages.map(relay), answers, lanes });
       }
       await packages;
+      void this.sideBar?.sync();
       // the guard rules' asks can take minutes: after the poll, in the background, and the views drawn again after them
       void this.packages.rulesDue(explicit).then(() => this.render(), () => undefined);
       const st = this.packages.statusText();

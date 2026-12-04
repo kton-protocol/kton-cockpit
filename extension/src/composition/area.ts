@@ -7,7 +7,9 @@ import { BlobCache, loadPackages } from "../packages/model.js";
 import type { TreeNode } from "../ui/host.js";
 import { sparqlResultsOf } from "../ui/queries.js";
 import { supportView } from "../support/view-now.js";
+import { treeDeclOf, type PlacedTree, type Row, type TreeAct, type TreeRows, type TreeSource } from "../side-bar.js";
 import type { Watch } from "../host-sources.js";
+import { termsOf } from "./host.js";
 import { CompositionHost, LeafHost, type AskEach, type Backend, type BatchItem, type BatchOutcome, type CheckAgainst, type Plan, type Signed } from "./host.js";
 export type { BatchItem, BatchOutcome } from "./host.js";
 import type { BoundTerm } from "../transport/port.js";
@@ -1047,6 +1049,58 @@ export class PackagesArea {
     me = { host, package: e.package, revisions: this.revisionsOf(loaded, [e.package]), busy: 0, opened: [] };
     this.open(panel, me);
     return host;
+  }
+
+  /**
+   * The compositions placed in the side bar (options.place "sidebar"), each planned for the window's own place as subject.
+   * A package that is not admitted is not loaded, so it is not here; a plan the library refuses is left out with one log line.
+   */
+  async placedTrees(): Promise<readonly PlacedTree[]> {
+    const loaded = this.loaded;
+    if (!loaded) return [];
+    const packages = this.builtin ? { ...loaded.packages, [BUILTIN]: this.builtin } : loaded.packages;
+    const out: PlacedTree[] = [];
+    for (const pkg of Object.values(loaded.packages)) {
+      for (const [name, c] of Object.entries(pkg.compositions)) {
+        const o = c.decl["options"] as { place?: unknown; tree?: unknown } | undefined;
+        if (o?.place !== "sidebar") continue;
+        const id = `${pkg.name}/${name}`;
+        const subject: Subject = { kind: "scope", iri: `https://kton.dev/scope/${encodeURIComponent(id)}`, id };
+        try {
+          const plan = await planComposition({ package: pkg.name, composition: name }, packages, subject, {}, this.path.identityName(), (p, n, b) => this.named(p, n, b));
+          const tree = treeDeclOf((plan.root as { options?: { tree?: unknown } }).options?.tree ?? o.tree);
+          const use = plan.uses.find((u) => u.host !== undefined || u.query !== undefined);
+          if (!tree || !use) throw new Error("the plan carries no tree or no sourced use");
+          const acts = (use.acts ?? []).filter((a) => a.intent === "host").map((a) => a as unknown as TreeAct);
+          const title = typeof c.decl["title"] === "string" && c.decl["title"] ? (c.decl["title"] as string) : name;
+          out.push({ key: id, package: pkg.name, composition: name, title, tree, ...(use.host ? { source: use.host } : { query: true }), acts, ...(use.query ? { reads: readsOfPlan(plan, packages, [], false), queryUse: use } : {}) } as PlacedTree);
+        } catch (e) {
+          this.ui.log(`side bar: ${id} is not shown: ${(e as Error).message}`);
+        }
+      }
+    }
+    return out;
+  }
+
+  /** The rows of a placed tree: its host source's last read (or the first), or its query's answer. */
+  async treeRows(p: PlacedTree): Promise<TreeRows> {
+    if (p.source) {
+      const src = this.path.host?.sources;
+      if (!src) return { ok: false, why: "this host has no host sources" };
+      const a = await src.answer(p.source);
+      if (!a.ok) return { ok: false, why: a.why };
+      if (a.format !== "rows") return { ok: false, why: "the source is not a rows source" };
+      return { ok: true, rows: a.rows };
+    }
+    const use = (p as unknown as { queryUse?: { query?: { package: string; name: string }; params?: Readonly<Record<string, { type: string; value: string; datatype?: string }>> } }).queryUse;
+    if (!use?.query) return { ok: false, why: "the tree has no query" };
+    try {
+      const r = (await this.named(use.query.package, use.query.name, termsOf((use.params ?? {}) as never))) as { results?: { bindings?: Array<Record<string, { value?: string }>> } };
+      const rows: Row[] = (r.results?.bindings ?? []).map((b) => Object.fromEntries(Object.entries(b).map(([k, v]) => [k, v?.value ?? ""])));
+      return { ok: true, rows };
+    } catch (e) {
+      return { ok: false, why: e instanceof Error ? e.message : String(e) };
+    }
   }
 
   /** The host of an open panel (tests, and a panel's messages). */
