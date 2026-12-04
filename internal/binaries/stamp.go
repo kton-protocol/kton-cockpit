@@ -19,10 +19,20 @@ import (
 // registry rewrites these, and they hold nothing an answer reads. Every other file counts, dot-named
 // ones too: a store reads a claim file whatever its name. A symlink is followed, to a file or a
 // directory (a linked subregistry), since the store reads through it.
-func Stamp(inputs []Input) (string, error) {
+func Stamp(inputs []Input) (string, error) { return stampOf(inputs, true, true) }
+
+// stampOf is Stamp over the plankton registries of inputs, the nekton ones, or both.
+func stampOf(inputs []Input, plankton, nekton bool) (string, error) {
 	h := sha256.New()
 	for _, in := range inputs {
-		for _, dir := range []string{in.PlanktonDir, in.NektonDir} {
+		var dirs []string
+		if plankton {
+			dirs = append(dirs, in.PlanktonDir)
+		}
+		if nekton {
+			dirs = append(dirs, in.NektonDir)
+		}
+		for _, dir := range dirs {
 			fmt.Fprintf(h, "dir %s\n", dir)
 			err := stampDir(h, dir, "", map[string]bool{})
 			if os.IsNotExist(err) {

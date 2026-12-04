@@ -81,10 +81,19 @@ func ClaimDataset(u *binaries.Union, keys []ed25519.PublicKey, vc ViewConfig, so
 	}
 	// The scope graphs as a container loads them (ADR-018): named graphs beside the default graph,
 	// under a slot of their own; a query finds them by their metadata, not by their names.
-	// A claim is a node only when the union resolved its chain (ADR-022): the kernel's own answer.
+	// A claim is a node only when the union resolved its chain (ADR-022), and its position is where the
+	// union settled it (ChainPositions): the kernel's own answers.
 	links := linksOf(structure)
 	resolved := func(h string) bool { _, ok := u.Nekton.Claim("sha256:" + h); return ok }
-	view := projectClaims(trusted, links, positionsOf(links, resolved), resolved, vc)
+	held, err := u.Nekton.ChainPositions()
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	positions := make(map[string]int, len(held))
+	for id, p := range held {
+		positions[strings.TrimPrefix(id, "sha256:")] = p
+	}
+	view := projectClaims(trusted, links, positions, resolved, vc)
 	split, meta := scopeGraphs("query", view, sources)
 	// The signers' names and tiers are in the default graph, as the daemon lists its label graph there
 	// (ADR-025 D1): the same triples, so a container answers as the daemon does.

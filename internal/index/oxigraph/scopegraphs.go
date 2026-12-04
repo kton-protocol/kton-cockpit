@@ -5,6 +5,8 @@ import (
 	"slices"
 	"sort"
 	"strconv"
+
+	kv "kton.dev/plankton/vocab"
 )
 
 // Unscoped marks, in the claim projection, the claims that no signed scope holds (ADR-018, section 1).
@@ -39,9 +41,9 @@ func scopeGraphs(slot string, view []Quad, sources map[string][]string) (graphs 
 			count[q.G]++
 		case q.P.Value == rdfsLbl && q.S.Value == oNS+q.G:
 			label[q.G] = q.O
-		case q.P.Value == nkNS+"parent" && q.S.Value == oNS+q.G:
+		case q.P.Value == kv.Parent && q.S.Value == oNS+q.G:
 			parent[q.G] = q.O
-		case q.P.Value == nkNS+"genesis" && q.S.Value == oNS+q.G:
+		case q.P.Value == kv.Genesis && q.S.Value == oNS+q.G:
 			count[q.G]-- // the scope's seed is in its graph, but is not one of its claims
 		}
 	}
@@ -56,13 +58,13 @@ func scopeGraphs(slot string, view []Quad, sources map[string][]string) (graphs 
 		}
 		g := scopeGraphIRI(slot, k)
 		meta = append(meta, triple(g, rdfType, iri(nkNS+"ClaimGraph")),
-			triple(g, nkNS+"scope", iri(oNS+k)),
+			triple(g, kv.Scope, iri(oNS+k)),
 			triple(g, nkNS+"claims", typed(strconv.Itoa(count[k]), xsdNS+"integer")))
 		if l, ok := label[k]; ok {
 			meta = append(meta, triple(g, rdfsLbl, l))
 		}
 		if p, ok := parent[k]; ok {
-			meta = append(meta, triple(g, nkNS+"parent", p))
+			meta = append(meta, triple(g, kv.Parent, p))
 		}
 		for _, src := range sources[k] {
 			meta = append(meta, triple(g, nkNS+"source", lit(src)))
@@ -100,9 +102,9 @@ func describeGraphs(meta []Quad) []ClaimGraph {
 		switch q.P.Value {
 		case rdfsLbl:
 			g.Label = q.O.Value
-		case nkNS + "scope":
+		case kv.Scope:
 			g.Seed = q.O.Value
-		case nkNS + "parent":
+		case kv.Parent:
 			g.Parent = q.O.Value
 		case nkNS + "source":
 			g.Source = append(g.Source, q.O.Value)
