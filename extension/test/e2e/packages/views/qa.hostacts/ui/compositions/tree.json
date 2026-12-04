@@ -9,6 +9,7 @@
   "place": "sidebar",
   "tree": {
    "label": "name",
+   "key": "name",
    "description": [
     "state",
     "owner"
