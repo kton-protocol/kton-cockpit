@@ -1,15 +1,13 @@
 #!/bin/bash
-# host-config.sh <p> [session home] [kw] [status script]: prints the window config (.kton/local/host.json) that maps
-# workgroup@2's host sources and acts to command lines for persona p's window (ui-shell FORMATS-host.md section 4).
+# host-config.sh <session home> <kw> <status script> <cockpit-session>: prints the window config
+# (.kton/local/host.json) that maps workgroup@2's host sources and acts to command lines (ui-shell FORMATS-host.md
+# section 4). <session home> is the session module instance the window shows (its KTON_SESSION_HOME).
 # argv only, never a shell string; ${hole} is filled inside one argv element. The persona windows run a stock
 # cockpit without the session module, so the lines call the session module's own binary by its path.
 # Not committed in the window and not signed: a window offers only the ids this file maps.
 set -euo pipefail
-p=$1
-SH=${2:-/home/lanes/.local/state/kton-session-$p}
-KW=${3:-/home/lanes/kton-coordination/kw}
-ST=${4:-/home/lanes/kton-coordination/tools/status.sh}
-CS=${COCKPIT_SESSION:-/home/lanes/.local/bin/cockpit-session}
+[ $# -eq 4 ] || { echo "usage: host-config.sh <session home> <kw> <status script> <cockpit-session>" >&2; exit 2; }
+SH=$1 KW=$2 ST=$3 CS=$4
 python3 - "$SH" "$KW" "$ST" "$CS" <<'PY'
 import json, sys
 sh, kw, st, cs = sys.argv[1:]
