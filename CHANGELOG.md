@@ -10,8 +10,8 @@
   them. A composition's `options` (`place: sidebar`, `tree`), a use's `source: {host}` and an act with
   `intent: host` (`id`, `kind`, `holes`, `confirm`, `when`) are passed through in `compositions` unchanged.
   The cockpit runs nothing for them: the command lines are the window's own (`.kton/local/host.json`, read by
-  the shell only). ktonpkg is pinned to its `host-workbench` branch (`d434e7a`, ktonpkg draft #14: `tree.key`, `tree.description` as a column or a list) until that
-  is tagged. SPEC §6; `TestUIList_PassesHostSourcesAndHostActsThrough`.
+  the shell only). ktonpkg moves to v0.11.0, which brings them (also its scope invocation, a seal that refuses an
+  already sealed head, batched claim writes and the verified-chain cache, `KTONPKG_CHAIN_CACHE`). SPEC §6; `TestUIList_PassesHostSourcesAndHostActsThrough`.
 - **`cockpit listen run --as NAME`** (cockpit-runtime e5cf1f64): the listener signs its `listen-ran` and result
   claims with that keyring key, as `say --as` does, and opens it before its first pass: a name it cannot sign as
   is refused `identity.as`, an encrypted key `identity.locked` (`listen run` takes no passphrase; use a plain
