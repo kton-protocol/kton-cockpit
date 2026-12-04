@@ -1072,7 +1072,10 @@ export class PackagesArea {
           const use = plan.uses.find((u) => u.host !== undefined || u.query !== undefined);
           if (!tree || !use) throw new Error("the plan carries no tree or no sourced use");
           const acts = (use.acts ?? []).filter((a) => a.intent === "host").map((a) => a as unknown as TreeAct);
-          const title = typeof c.decl["title"] === "string" && c.decl["title"] ? (c.decl["title"] as string) : name;
+          // a composition has no title of its own (ktonpkg decodes strictly): the view entry that names it says one, else its first part's heading
+          const entry = loaded.entries.find((e) => e.package === pkg.name && e.composition === name);
+          const heading = (c.decl["parts"] as Array<{ heading?: unknown }> | undefined)?.[0]?.heading;
+          const title = entry?.label ? entry.label : typeof heading === "string" && heading ? heading : name;
           out.push({ key: id, package: pkg.name, composition: name, title, tree, ...(use.host ? { source: use.host } : { query: true }), acts, ...(use.query ? { reads: readsOfPlan(plan, packages, [], false), queryUse: use } : {}) } as PlacedTree);
         } catch (e) {
           this.ui.log(`side bar: ${id} is not shown: ${(e as Error).message}`);
