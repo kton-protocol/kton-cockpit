@@ -1954,7 +1954,8 @@ sent again either. A restart that fails leaves the daemon down, as a crash would
 daemon was away).
 
 > **Checked by:** `TestOxigraph_ASweepFlushesALargeWriteAheadLog`, `TestOxigraph_ABuildFlushesALargeWriteAheadLogBeforeItWrites`,
-> `TestOxigraph_ABuildDoesNotFlushWhatItsOwnAskLoadedBeforeIt`, `TestFlushAbove_FollowsTheMemoryLimit`,
+> `TestOxigraph_ABuildDoesNotFlushWhatItsOwnAskLoadedBeforeIt`, `TestOxigraph_ABuildAt4gDoesNotFlushWhatItsOwnAskLoadedBeforeIt`,
+> `TestFlushAbove_FollowsTheMemoryLimit`,
 > `TestOxigraph_QueriesDuringAFlushAreAnswered` (`-tags docker`),
 > `TestAfterRestart_ResendsADroppedRequestButNotOneUnderTheLock`, `TestAfterRestart_AWriteDroppedAfterSendingIsNotSentAgain`,
 > `TestOxigraph_ABuildWhoseWriteWasDroppedIsDoneAgain`, `TestOxigraph_BuildsDuringAFlushAreAnswered` (`-tags docker`),
@@ -2404,6 +2405,16 @@ templates, fields, workflows and holes, and no consumer's vocabulary.
   claim}`, and a run of that origin already in the jobs journal MUST be skipped; of two listeners that queued
   it, only the oldest run (by the time of its first line, then its id) MUST go on. A failed run MUST end failed
   in the journal and MUST NOT be retried.
+- `listen run --as NAME` MUST sign the listener's own claims (`listen-ran`, a workflow's declared result) with
+  that key of `identity.keyring`, under the rules of `say --as` (§8.7), and MUST open that key before the first
+  pass: a name it cannot sign as is refused `identity.as`, a key it cannot open `identity.locked` (ADR-021 §4), so
+  no run is made whose `listen-ran` the key could not sign. `listen run` is not a one-shot command (ADR-021 §2.4):
+  it takes no passphrase, so its `--as` key is a plain agent key. Without `--as` the listener's claims are signed
+  with the checkout's nekton key. A checkout whose identity is a person runs its listener under an agent's key,
+  so a run record never says the person acted (cockpit-runtime e5cf1f64). Checked by
+  `TestListen_AsSignsTheListenersClaimsWithThatKey`, `TestListen_AsSignsAWorkflowsResult`,
+  `TestListen_AsSignsAnActionsListenRan`, `TestListen_AsWithALockedKeyIsRefusedBeforeAnyRun`,
+  `TestListenRun_TakesAs`.
 - A listener that started at a cursor (`--since`) MUST NOT run a match from a registry the feed names
   `reread` (renumbered, or a source that joined after the cursor) in that pass; it MUST be reported skipped.
   A source's claims that arrive after it was read to its end run as any other. A listener that started at the

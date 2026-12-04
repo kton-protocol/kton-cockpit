@@ -60,6 +60,8 @@ export interface IndexRegistry {
   readonly records: number;
   /** the registry moved since the store read it; absent when its folder is not known */
   readonly stale?: boolean;
+  /** the repository roots whose queries read it (absent from older cockpits) */
+  readonly readBy?: readonly string[];
 }
 export interface IndexPackage {
   readonly name: string;
@@ -148,7 +150,7 @@ export function parseIndexRegistries(v: unknown): IndexRegistries {
   const registries = arr(o["registries"], "index registries.registries").map((r, i) => {
     const w = `index registries.registries[${i}]`;
     const ro = obj(r, w);
-    return { id: str(ro, "id", w), ...opt(ro, "dir", w), records: num(ro, "records", w), ...(typeof ro["stale"] === "boolean" ? { stale: ro["stale"] } : {}) };
+    return { id: str(ro, "id", w), ...opt(ro, "dir", w), records: num(ro, "records", w), ...(typeof ro["stale"] === "boolean" ? { stale: ro["stale"] } : {}), ...(Array.isArray(ro["readBy"]) ? { readBy: (ro["readBy"] as unknown[]).flatMap((b) => (b && typeof b === "object" && typeof (b as { root?: unknown }).root === "string" ? [(b as { root: string }).root] : [])) } : {}) };
   });
   const roots = arr(o["roots"], "index registries.roots").map((r, i) => {
     const w = `index registries.roots[${i}]`;

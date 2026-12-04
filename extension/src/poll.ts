@@ -1,6 +1,6 @@
 // One polling scheduler (contract C1.6). Polling is done by code, never by an LLM; the interval is
 // settable (test hooks); jobs never overlap themselves; the status bar shows what runs. Regular and
-// long work moves to cockpit-runtime's jobs module (ADR-017); events replace polling with v0.6.0.
+// long work moves to cockpit-runtime's jobs module (ADR-017); with change events the timed tick keeps what is not in the index (see Workbench.refresh).
 
 export interface Clock {
   now(): number;
@@ -34,6 +34,10 @@ interface Job {
   lastError?: string;
   runs: number;
   handle?: unknown;
+  /** a run was asked for while it was running (requestRun): it runs once more when this one ends */
+  again?: boolean;
+  /** the run in progress, with its follow-up if one was asked for */
+  done?: Promise<void>;
   /** Bumped by setInterval: a tick that started under an older value does not schedule again. */
   gen: number;
   /** the delay to the next tick: the interval, doubled (up to MAX_BACKOFF_MS) while a tick takes longer than it */
@@ -147,6 +151,22 @@ export class Scheduler {
     this.schedule(job, intervalMs);
   }
 
+  /**
+   * Run one poll after something changed (a change event): now, or, when it is running already, once more as soon as
+   * it ends. A running read started before the change may have missed it, so it is never taken for the answer.
+   * Resolves when the read that follows the change has ended.
+   */
+  async requestRun(name: string): Promise<void> {
+    const job = this.jobs.get(name);
+    if (!job || this.stopped) return;
+    if (job.running) {
+      job.again = true;
+      await job.done;
+      return;
+    }
+    await this.tick(job);
+  }
+
   /** Run one poll now (the user's Refresh). Skipped while it is already running. */
   async runNow(name: string): Promise<void> {
     const job = this.jobs.get(name);
@@ -188,15 +208,25 @@ export class Scheduler {
     }, delay);
   }
 
-  private async tick(job: Job): Promise<void> {
-    if (job.running || this.stopped) return;
+  private tick(job: Job): Promise<void> {
+    if (job.running || this.stopped) return Promise.resolve();
     job.running = true;
+    return (job.done = this.runJob(job));
+  }
+
+  private async runJob(job: Job): Promise<void> {
     const t0 = this.clock.now();
     try {
-      await job.fn();
-      delete job.lastError;
-    } catch (e) {
-      job.lastError = (e as Error).message;
+      // a run asked for while this one ran (requestRun) follows at once
+      do {
+        job.again = false;
+        try {
+          await job.fn();
+          delete job.lastError;
+        } catch (e) {
+          job.lastError = (e as Error).message;
+        }
+      } while (job.again && !this.stopped);
     } finally {
       job.running = false;
       job.runs++;

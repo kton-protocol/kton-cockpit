@@ -97,6 +97,37 @@ func (h *Host) screen(name string) string {
 	return out
 }
 
+// busy: a turn runs. The screen showing one counts even before its hook marked it (another wake may just
+// have started it). A marker left busy by a turn interrupted with Escape, which runs no Stop hook, does not
+// count once the screen shows the program idle at an empty prompt.
+func (h *Host) busy(name string, m *Marker) bool {
+	scr := h.screen(name)
+	if h.Adapter.Working(scr) {
+		return true
+	}
+	return m != nil && m.Busy && !h.Adapter.Idle(scr)
+}
+
+// lockWake holds state/<name>.typing while a wake types; a lock older than two minutes is left over from a
+// process that died and is taken over.
+func (h *Host) lockWake(name string) (func(), bool) {
+	p := filepath.Join(h.Home, "state", name+".typing")
+	for try := 0; try < 2; try++ {
+		f, err := os.OpenFile(p, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+		if err == nil {
+			fmt.Fprintf(f, "%d %s\n", os.Getpid(), now())
+			f.Close()
+			return func() { os.Remove(p) }, true
+		}
+		st, serr := os.Stat(p)
+		if serr != nil || time.Since(st.ModTime()) < 2*time.Minute {
+			return nil, false
+		}
+		os.Remove(p)
+	}
+	return nil, false
+}
+
 func (h *Host) keys(name string, args ...string) error {
 	_, err := h.tmux(append([]string{"send-keys", "-t", "=" + name + ":"}, args...)...)
 	return err
@@ -119,6 +150,9 @@ type Marker struct {
 	Pane  string `json:"pane,omitempty"` // the tmux pane, when it runs in tmux
 	Busy  bool   `json:"busy"`
 	Since string `json:"since"`
+	// Transcript is the transcript path the program itself reported to its hook. A wake checks arrival there:
+	// the caller's HOME (a listener runs under a window's HOME) need not be the program's.
+	Transcript string `json:"transcript,omitempty"`
 }
 
 func (h *Host) markerPath(name string) string { return filepath.Join(h.Home, "state", name+".json") }
@@ -193,10 +227,12 @@ const (
 	whyAttached = "a person is attached"
 	whyHeld     = "held by the "
 	whyRule     = "a listen-rule"
+	whyDialog   = "a dialog waits for a person"
 )
 
 func retypable(p Pending) bool {
-	return p.Why == whyBusy || p.Why == whyAttached || p.Why == whyRule || strings.HasPrefix(p.Why, whyHeld)
+	return p.Why == whyBusy || p.Why == whyAttached || p.Why == whyRule || p.Why == whyDialog ||
+		strings.HasPrefix(p.Why, whyHeld)
 }
 
 func now() string { return time.Now().Format("2006-01-02T15:04:05") }
@@ -263,17 +299,22 @@ func (h *Host) background(args ...string) error {
 
 // State is one session as List and Who show it.
 type State struct {
-	Name     string  `json:"name"`
-	Dir      string  `json:"dir"`
-	ID       string  `json:"id,omitempty"`
-	Running  bool    `json:"running"`
-	Owner    string  `json:"owner,omitempty"`
-	PID      int     `json:"pid,omitempty"`
-	Busy     bool    `json:"busy"`
-	Attached int     `json:"attached"`
-	Pending  int     `json:"pending"`
-	Protect  bool    `json:"protected,omitempty"`
-	Marker   *Marker `json:"-"`
+	Name     string `json:"name"`
+	Dir      string `json:"dir"`
+	ID       string `json:"id,omitempty"`
+	Running  bool   `json:"running"`
+	Owner    string `json:"owner,omitempty"`
+	PID      int    `json:"pid,omitempty"`
+	Busy     bool   `json:"busy"`
+	Attached int    `json:"attached"`
+	Pending  int    `json:"pending"`
+	Protect  bool   `json:"protected,omitempty"`
+	// State is one word for a list or tree: stopped, held (an editor panel has it), prompt (waits at a dialog
+	// a person must answer), attached (a person has its terminal), busy, idle.
+	State string `json:"state"`
+	// Waiting: wakes are kept for it (pending > 0), as a column a badge can test.
+	Waiting bool    `json:"waiting"`
+	Marker  *Marker `json:"-"`
 }
 
 // Who is the state of one session: who runs it, busy or idle, how many terminals watch it.
@@ -286,11 +327,29 @@ func (h *Host) Who(name string) (State, error) {
 	_, _, up := h.pane(name)
 	if m := h.marker(name); m != nil && alive(m.PID) {
 		st.Owner, st.PID, st.Busy, st.Marker = m.Owner, m.PID, m.Busy, m
+		if up {
+			st.Busy = h.busy(name, m)
+		}
 		st.Running = true
 	}
 	if up {
 		st.Running = true
 		st.Attached = h.clients(name)
+	}
+	st.Waiting = st.Pending > 0
+	switch {
+	case !st.Running:
+		st.State = "stopped"
+	case st.Owner == "panel":
+		st.State = "held"
+	case up && h.Adapter.Dialog(h.screen(name)):
+		st.State = "prompt"
+	case st.Attached > 0:
+		st.State = "attached"
+	case st.Busy:
+		st.State = "busy"
+	default:
+		st.State = "idle"
 	}
 	return st, nil
 }
@@ -424,7 +483,8 @@ func (h *Host) Handover(name string, waitPID int) error {
 
 // Wake brings text to the session: typed when it runs idle in tmux with nobody watching, otherwise kept for
 // its next turn. A session that doesn't run is started first. The answer is "arrived" (the text is in the
-// transcript) or "queued: <why>"; a wake is never assumed delivered.
+// transcript), "typed, turn started" (typed while a turn began: it starts or follows that turn, unconfirmed),
+// or "queued: <why>".
 func (h *Host) Wake(name, text string) (string, error) { return h.wake(name, text, nil) }
 
 // wake is Wake for kept wakes with these ids: kept again, they keep their ids.
@@ -459,20 +519,57 @@ func (h *Host) wake(name, text string, joins []string) (string, error) {
 	switch {
 	case m.Owner == "panel" || m.Pane == "":
 		return keep(whyHeld + m.Owner)
-	case m.Busy:
+	case h.Adapter.Dialog(h.screen(name)):
+		// a dialog is the person's to answer: nothing is typed or pressed into it (kton-review F1 on #380)
+		return keep(whyDialog)
+	case h.busy(name, m):
 		return keep(whyBusy)
 	case h.clients(name) > 0:
 		h.tmux("display-message", "-t", "="+name+":", "kton: a wake-up waits for your next turn")
 		return keep(whyAttached)
 	}
+	// one wake types at a time: two typing at once mix their text, and the second would find the turn the
+	// first started and press Escape into it
+	unlock, ok := h.lockWake(name)
+	if !ok {
+		return keep(whyBusy)
+	}
+	defer unlock()
 	path := h.Adapter.Transcript(*s)
+	if m.Transcript != "" {
+		path = m.Transcript
+	}
 	for try := 0; try < 2; try++ {
 		var size int64
 		if st, err := os.Stat(path); err == nil {
 			size = st.Size()
 		}
 		if try > 0 {
-			h.keys(name, "Escape") // a dialog that swallowed the first try (P3)
+			// Escape clears a dialog that swallowed the first try (P3), but in a turn it interrupts it. A turn
+			// running now started with our text, or Claude Code holds the text as queued input and sends it
+			// when the turn ends: delivered without proof of arrival (kton-review P1 on #376).
+			scr := h.screen(name)
+			// a dialog draws its choice with ❯, so it looks like typed input: Enter would answer it for the
+			// person, Escape would cancel it. Press nothing; keep the wake until it is answered.
+			if h.Adapter.Dialog(scr) {
+				return keep(whyDialog)
+			}
+			if h.Adapter.Working(scr) {
+				return typedUnconfirmed, nil
+			}
+			// No turn, but the text sits in the input line (its Enter was swallowed): send it, never Escape
+			// it away, and never type it a second time (kton-review on #378).
+			if !h.Adapter.InputEmpty(scr) {
+				h.keys(name, "Enter")
+				if h.arrived(path, text, size) {
+					return "arrived", nil
+				}
+				if h.Adapter.Working(h.screen(name)) {
+					return typedUnconfirmed, nil
+				}
+				return keep(whyNotSent)
+			}
+			h.keys(name, "Escape")
 			h.wait(0.5)
 		}
 		h.keys(name, "-l", text)
@@ -484,6 +581,13 @@ func (h *Host) wake(name, text string, joins []string) (string, error) {
 	}
 	return keep("typed but did not arrive")
 }
+
+// typedUnconfirmed: the wake was typed and a turn is running, but its text was not seen in the transcript.
+const typedUnconfirmed = "typed, turn started"
+
+// whyNotSent keeps a wake whose text stays in the input line after one more Enter: it is not typed again (the
+// line already holds it), and the session's next prompt carries it as context.
+const whyNotSent = "typed but not sent"
 
 // arrived waits up to 25 s for the start of text to appear in the transcript after offset.
 func (h *Host) arrived(path, text string, offset int64) bool {
@@ -517,7 +621,7 @@ func (h *Host) Flush(name string) (string, error) {
 	// only a running session takes them, when idle and unwatched; one a person stopped keeps them for its next
 	// start (stop is a person's word: no wake starts it again)
 	m := h.marker(name)
-	if m == nil || !alive(m.PID) || m.Busy || m.Owner == "panel" || h.clients(name) > 0 {
+	if m == nil || !alive(m.PID) || m.Owner == "panel" || h.busy(name, m) || h.clients(name) > 0 {
 		return fmt.Sprintf("kept: %d pending", len(p)), nil
 	}
 	h.take(name) // a hook that takes them at the same moment may deliver them twice; rare, and harmless
@@ -527,8 +631,11 @@ func (h *Host) Flush(name string) (string, error) {
 			h.keepPending(name, x)
 		}
 	}
-	if r == "arrived" {
+	switch r {
+	case "arrived":
 		h.delivered(name, wakeIDs(p), "typed")
+	case typedUnconfirmed:
+		h.delivered(name, wakeIDs(p), "typed, unconfirmed")
 	}
 	return r, err
 }
@@ -558,7 +665,7 @@ func (h *Host) Stop(name string) (string, error) {
 	if !up {
 		return "not running", nil
 	}
-	if m := h.marker(name); m != nil && alive(m.PID) && m.Busy {
+	if m := h.marker(name); m != nil && alive(m.PID) && h.busy(name, m) {
 		return "", fmt.Errorf("session.busy: %s is in a turn; left running", name)
 	}
 	if !h.Adapter.InputEmpty(h.screen(name)) {

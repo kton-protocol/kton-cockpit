@@ -1,0 +1,19 @@
+{
+ "viewer": "filter",
+ "module": "filter.js",
+ "requires": [],
+ "optional": [],
+ "accepts": {
+  "choices": {
+   "set": "literal"
+  },
+  "default": "literal",
+  "label": "literal"
+ },
+ "emits": {
+  "value": {
+   "from": "state.value",
+   "type": "literal"
+  }
+ }
+}

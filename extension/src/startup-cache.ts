@@ -22,6 +22,11 @@ export class CachedRead<T> {
     return v && typeof v === "object" && typeof v.key === "string" && v.value !== undefined ? (v as Kept<T>) : undefined;
   }
 
+  /** Drop the kept value (a start whose fresh read failed must not go on with another start's). */
+  clear(): void {
+    this.store.set(this.slot, undefined);
+  }
+
   /** The kept value, whatever its key was: the key of this start is only known after a read of the cockpit. */
   get(): T | undefined {
     return this.kept()?.value;
@@ -45,9 +50,50 @@ export function startupKey(version: string, registries: readonly string[]): stri
   return `${version.trim()}\n${[...new Set(registries)].sort().join("\n")}`;
 }
 
-/** The key as the cockpit answers it now; every read runs in the transport given (the background lane). */
-export async function readStartupKey(t: Transport): Promise<string> {
+const trimRoot = (p: string): string => p.replace(/[\\/]+$/, "");
+
+/**
+ * The key as the cockpit answers it now; every read runs in the transport given (the background lane). The index is
+ * the machine's: only the registries this window's repository (`root`) reads count, so other repositories' queries,
+ * eviction and rebuilds of the shared index do not change it.
+ */
+export async function readStartupKey(t: Transport, root: string): Promise<string> {
   const v = await t.version().then((o) => (o.ok ? o.value.text : ""), () => "");
-  const r = await t.indexRegistries().then((o) => (o.ok ? o.value.registries.map((x) => x.id) : []), () => []);
+  const mine = trimRoot(root);
+  const r = await t.indexRegistries().then((o) => (o.ok ? o.value.registries.filter((x) => (x.readBy ?? []).some((b) => trimRoot(b) === mine)).map((x) => x.id) : []), () => []);
   return startupKey(v, r);
+}
+
+/**
+ * The start's background doctor read, settled. The window was built with `usedKept` (another start's report, or none).
+ * A fresh report that settles a key id differently builds the window again; a read that fails while another start's
+ * report is in use drops that report and builds again without one, so 'checked by the doctor' only ever means this
+ * start's doctor. A window built again meanwhile (`current` false) does nothing. A second failure without a kept report
+ * builds nothing (no loop).
+ */
+export async function settleDoctor<R, K>(o: {
+  readonly kept: CachedRead<R>;
+  readonly usedKept: boolean;
+  readonly key: () => Promise<string>;
+  readonly read: () => Promise<R>;
+  readonly keysNow: K;
+  readonly keysOf: (report: R) => Promise<K>;
+  readonly same: (a: K, b: K) => boolean;
+  readonly current: () => boolean;
+  readonly rebuild: () => void;
+  readonly log: (line: string) => void;
+}): Promise<void> {
+  try {
+    const r = await o.kept.refresh(await o.key(), o.read);
+    if (!r.changed || !o.current()) return;
+    if (o.same(o.keysNow, await o.keysOf(r.value))) return;
+    o.log("the doctor report settles a key id differently from the kept one: the workbench is built again");
+    o.rebuild();
+  } catch (e) {
+    o.log(`the doctor report could not be read at start: ${(e as Error).message}`);
+    if (o.usedKept && o.current()) {
+      o.kept.clear();
+      o.rebuild();
+    }
+  }
 }

@@ -74,19 +74,18 @@ test("claims: the seal is read as fields and said in one sentence: whole or not 
   const seal = sealOf({ query: "scope", ref: "", raw: "RAW TEXT", seal: { complete: false, heads: ["h1", "h2"], chainLength: 7, gaps: 1, reason: "a predecessor is not held here", limit: "A withheld last claim cannot be seen.", seedTier: "peers", writers: [{ keyid: "aaaa1111", tier: "peers", claims: 5 }, { keyid: "dddd4444", claims: 2 }] } } as unknown as AskResult);
   assert.ok(seal);
   const n = chainNotice(seal, names);
-  assert.equal(n.text, "Chain not whole, 1 gap (a predecessor is not held here): 7 claims, 2 heads (a branch: no head seals the whole).", "the answer first, one line");
-  assert.equal(n.more, "Written by Ada (peers) ×5, dddd4444 ×2. A withheld last claim cannot be seen.");
+  assert.equal(n.text, "Chain not whole, 1 gap (a predecessor is not held here).", "the answer first, one line; no heads counted (a head can be an untrusted key's claim)");
+  assert.equal(n.more, "Written by Ada (peers) ×5. A withheld last claim cannot be seen.", "an untrusted writer (no tier) is not named: its claims are not shown");
   assert.ok(!JSON.stringify(n).includes("RAW TEXT"), "never raw");
   assert.equal(sealOf({ query: "scope", ref: "", raw: "x" } as unknown as AskResult), undefined);
   const whole = (chainLength: number) => chainNotice({ complete: true, heads: 1, chainLength, gaps: 0, reason: "", limit: "", seedTier: "", writers: [] }, names).text;
-  assert.equal(whole(17), "Chain complete: 17 claims and the seed, 1 head, no gap.", "the claims are counted without the seed, which is named apart");
-  assert.equal(whole(1), "Chain complete: 1 claim and the seed, 1 head, no gap.");
-  assert.equal(whole(0), "Chain complete: the seed alone, 1 head, no gap.");
+  // the chain also counts claims of untrusted keys, which no view shows: the notice names no number, the list's heading is the count
+  for (const n of [0, 1, 17]) assert.equal(whole(n), "Chain complete to the seed, no gap.");
 });
 
 test("claims: a name the cockpit gives with its tier is said once (no doubled tier), an unnamed key that is a word stays whole", () => {
   const seal = sealOf({ query: "scope", ref: "", raw: "", seal: { complete: true, heads: ["h"], chainLength: 2, writers: [{ keyid: "aaaa1111", tier: "self", claims: 1 }, { keyid: "(unverified)", claims: 1 }] } } as unknown as AskResult);
-  assert.equal(chainNotice(seal as NonNullable<typeof seal>, { aaaa1111: "qa-one (self)" }).more, "Written by qa-one (self) ×1, (unverified) ×1.");
+  assert.equal(chainNotice(seal as NonNullable<typeof seal>, { aaaa1111: "qa-one (self)" }).more, "Written by qa-one (self) ×1.", "the key without a tier is not named");
   const r = scopeClaims(ans([{ c: node("a"), t: "t", signers: agent("aaaa1111") }]), undefined, { names: { aaaa1111: "qa-one (self)" }, templates: [], scope: "x" });
   assert.equal((r.rows[0] as Record<string, string>)["signer"], "qa-one");
 });
@@ -124,4 +123,10 @@ test("claims: signers, subjects and replace links are IRIs, and GROUP_CONCAT ove
   assert.deepEqual(concats, ["DISTINCT STR(?s)", "DISTINCT STR(?a)", "DISTINCT STR(?r)", "DISTINCT STR(?b)"]);
   assert.match(SCOPE_CLAIMS, /nk:signer \?s/);
   assert.match(SCOPE_CLAIMS, /nk:about \?a/);
+});
+
+test("claims: a branched or whole chain names no heads: a head can be a claim of a key no view shows", () => {
+  const seal = { complete: true, heads: 2, chainLength: 5, gaps: 0, reason: "", limit: "", seedTier: "", writers: [] };
+  assert.equal(chainNotice(seal, names).text, "Chain complete to the seed, no gap.");
+  assert.ok(!/head|branch|\d/.test(chainNotice({ ...seal, complete: false }, names).text));
 });

@@ -5,7 +5,7 @@
 import { SupportWriter } from "./support/view-now.js";
 import { GUARD_MODES, type GuardMode } from "./composition/area.js";
 import { AskGate, gated, gatedBackground } from "./transport/gate.js";
-import { CachedRead, readStartupKey } from "./startup-cache.js";
+import { CachedRead, readStartupKey, settleDoctor } from "./startup-cache.js";
 import { indexStatusText } from "./ui/index-status.js";
 import * as vscode from "vscode";
 import { randomBytes } from "node:crypto";
@@ -467,7 +467,8 @@ async function build(host: VsHost): Promise<void> {
   const opts = { executable, cwd: folder, timeoutMs: timeout * 1000 };
   // one ask queue per window: at most 2 reads of the cockpit at a time, a cold index awaited by one (transport/gate.ts)
   const gate = new AskGate();
-  const raw = cfg.get<string>("cockpit.transport") === "stdio" ? (stdio = new StdioTransport(opts)) : new CliTransport(opts);
+  // change events (SPEC §12.5) on the frontend protocol only; kton.poll.events: false keeps the poll
+  const raw = cfg.get<string>("cockpit.transport") === "stdio" ? (stdio = new StdioTransport({ ...opts, events: cfg.get<boolean>("poll.events") ?? true })) : new CliTransport(opts);
   const transport = gated(raw, gate);
   // the reads no view waits for (version, doctor, the template list) go in the gate's background lane
   const background = gatedBackground(raw, gate);
@@ -504,24 +505,25 @@ async function build(host: VsHost): Promise<void> {
   };
   // After the first view's asks: the doctor report again. A key id that it settles differently from the kept one rebuilds the workbench once.
   let startKey: Promise<string> | undefined;
-  const keyOnce = (): Promise<string> => (startKey ??= readStartupKey(background));
+  const keyOnce = (): Promise<string> => (startKey ??= readStartupKey(background, folder));
   let doctorDone: Promise<void> | undefined;
   const doctorSettled = (): Promise<void> => (doctorDone ??= refreshDoctor());
-  const refreshDoctor = async (): Promise<void> => {
-    try {
-      const key = await keyOnce();
-      const r = await doctorKept.refresh(key, () => background.doctor());
-      if (!r.changed || mine !== generation) return;
-      const [pk2, ak2] = await Promise.all([claimKeyId(hint, personKey, r.value), claimKeyId(hint, agentKey, r.value)]);
-      const same = (a: typeof pk, b: typeof pk): boolean => a.ok === b.ok && (!a.ok || !b.ok || a.keyId === b.keyId);
-      if (same(pk, pk2) && same(ak, ak2)) return;
-      host.log("the doctor report settles a key id differently from the kept one: the workbench is built again");
+  type Keys = readonly [typeof pk, typeof ak];
+  const refreshDoctor = (): Promise<void> =>
+    settleDoctor<DoctorReport, Keys>({
+      kept: doctorKept,
+      usedKept: doctor !== undefined,
+      key: keyOnce,
+      read: () => background.doctor(),
+      keysNow: [pk, ak],
+      keysOf: async (r) => [await claimKeyId(hint, personKey, r), await claimKeyId(hint, agentKey, r)] as const,
+      same: (a, b) => a.every((x, i) => { const y = b[i] as typeof x; return x.ok === y.ok && (!x.ok || !y.ok || x.keyId === y.keyId); }),
+      current: () => mine === generation,
       // not awaited: a signature waiting for this read sees the new generation at once and stops (controller startupStale)
-      void build(host);
-    } catch (e) {
-      host.log(`the doctor report could not be read at start: ${(e as Error).message}`);
-    }
-  };
+      rebuild: () => void build(host),
+      log: (l) => host.log(l),
+    });
+
   const queries = await loadQueries(cfg.get<string>("queries.dir") || `${folder}/.kton/queries`);
   const surfaces = await loadSurfaces(cfg.get<string>("surfaces.file") || undefined);
   const pattern = cfg.get<string>("surfaces.folderPattern");
@@ -541,6 +543,7 @@ async function build(host: VsHost): Promise<void> {
     // `index registries --json`: an unknown command or a nonzero exit (a refusal, a throw) means the cockpit lacks it
     architectureSupported: () => background.indexRegistries().then((o) => o.ok, () => false),
     pollSeconds: Math.max(1, cfg.get<number>("poll.seconds") ?? 30),
+    ...(stdio && (cfg.get<boolean>("poll.events") ?? true) ? { events: stdio } : {}),
     idle: idlePolicy(cfg.get<number>("poll.idleAfterMinutes") ?? 5, cfg.get<number>("poll.pauseAfterMinutes") ?? 30),
     // once per window: a rebuild after a changed setting does not open it again
     guardRules: guardRulesSetting(cfg.get<string>("home.guardRules")),

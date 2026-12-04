@@ -149,6 +149,31 @@ func (a ClaudeAdapter) InputEmpty(screen string) bool {
 	return last == "❯"
 }
 
+// plain is the pane's text without escapes and suggestions.
+func plain(screen string) string {
+	return strings.ReplaceAll(ansi.ReplaceAllString(dim.ReplaceAllString(screen, ""), ""), "\u00a0", " ")
+}
+
+// Working: Claude Code shows "esc to interrupt" in its status line during a turn.
+func (a ClaudeAdapter) Working(screen string) bool {
+	return strings.Contains(strings.ToLower(plain(screen)), "esc to interrupt")
+}
+
+// Idle: an empty prompt and no turn running, and no dialog (a dialog has no ❯ input line).
+func (a ClaudeAdapter) Idle(screen string) bool {
+	return !a.Working(screen) && strings.Contains(plain(screen), "❯") && a.InputEmpty(screen)
+}
+
+// dialogKeys is the key line of Claude Code's dialogs, in either order: "Enter to confirm · Esc to cancel",
+// "Enter to review & send · Esc to discard and exit", "Esc to exit · To add it, press ↓ to Yes, then Enter".
+var dialogKeys = regexp.MustCompile(`(?i)enter to [^\n·]+·\s*esc to (cancel|discard|exit|go back)|` +
+	`esc to (cancel|discard|exit|go back)[^\n]*·[^\n]*\benter\b`)
+
+// Dialog: the key line of a dialog and no turn running.
+func (a ClaudeAdapter) Dialog(screen string) bool {
+	return !a.Working(screen) && dialogKeys.MatchString(plain(screen))
+}
+
 func (a ClaudeAdapter) KeepsTasks(screen string) bool {
 	return strings.Contains(screen, "Exit and stop tasks")
 }

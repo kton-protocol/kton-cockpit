@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // fake runs a shell loop that appends every line typed into it to its transcript file.
@@ -22,15 +23,25 @@ type fake struct {
 	keeps         bool       // the program asks whether to stop background tasks
 	exit          [][]string // keys that end it; nil = C-d
 	deaf          bool       // the program reads but never writes its transcript
+	shows         *string    // what the screen says: "working", "idle" or "" (can't tell)
+	elsewhere     bool       // Transcript names a wrong path (the caller's HOME is not the program's)
 }
+
+// real is where the program writes its transcript; the hook reports it.
+func (f fake) real(s Session) string { return filepath.Join(f.home, "t-"+s.ID+".txt") }
 
 func (f fake) Command(s Session, resume bool) []string {
 	if f.deaf {
 		return []string{"sh", "-c", `while IFS= read -r l; do :; done`}
 	}
-	return []string{"sh", "-c", `while IFS= read -r l; do printf '%s\n' "$l" >> "$0"; done`, f.Transcript(s)}
+	return []string{"sh", "-c", `while IFS= read -r l; do printf '%s\n' "$l" >> "$0"; done`, f.real(s)}
 }
-func (f fake) Transcript(s Session) string   { return filepath.Join(f.home, "t-"+s.ID+".txt") }
+func (f fake) Transcript(s Session) string {
+	if f.elsewhere {
+		return filepath.Join(f.home, "other-home", "t-"+s.ID+".txt")
+	}
+	return f.real(s)
+}
 func (f fake) Conversations(string) []string { return f.conversations }
 func (f fake) Trusted(string) bool           { return !f.untrusted }
 func (f fake) Trust(string) error            { return nil }
@@ -45,10 +56,16 @@ func (f fake) Exit() [][]string {
 
 // InputEmpty: the last line of the pane (the input line) holds no typed text.
 func (f fake) InputEmpty(screen string) bool {
+	if f.shows != nil && (*f.shows == "typed" || *f.shows == "dialog") { // a dialog draws its choice with ❯
+		return false
+	}
 	lines := strings.Split(strings.TrimRight(screen, "\n"), "\n")
 	return !strings.Contains(lines[len(lines)-1], "TYPED")
 }
 func (f fake) KeepsTasks(string) bool { return f.keeps }
+func (f fake) Working(string) bool    { return f.shows != nil && *f.shows == "working" }
+func (f fake) Idle(string) bool       { return f.shows != nil && *f.shows == "idle" }
+func (f fake) Dialog(string) bool     { return f.shows != nil && *f.shows == "dialog" }
 
 func host(t *testing.T, f fake) *Host {
 	t.Helper()
@@ -94,7 +111,11 @@ func hook(t *testing.T, h *Host, pid int, pane, event string) string {
 	h.pid = func() int { return pid }
 	t.Setenv("TMUX_PANE", pane)
 	var out bytes.Buffer
-	if err := h.Hook(HookEvent{Event: event, SessionID: h.Config.Sessions["a"].ID}, &out); err != nil {
+	ev := HookEvent{Event: event, SessionID: h.Config.Sessions["a"].ID}
+	if f, ok := h.Adapter.(fake); ok {
+		ev.Transcript = f.real(*h.Config.Sessions["a"])
+	}
+	if err := h.Hook(ev, &out); err != nil {
 		t.Fatal(err)
 	}
 	return out.String()
@@ -571,5 +592,257 @@ func TestWakesKeepIDWhenNotArrived(t *testing.T) {
 	h.Flush("a")
 	if w, err := h.Wakes(id); err != nil || len(w) != 1 || w[0].State != "kept" || w[0].Why != "typed but did not arrive" {
 		t.Fatalf("kept again: %+v %v", w, err)
+	}
+}
+
+// E1 stall (03.12.): a turn interrupted with Escape runs no Stop hook, so its marker stays busy for good. An
+// idle, empty prompt on screen overrides it: the kept wake goes out.
+func TestStaleBusyIsNotBusy(t *testing.T) {
+	shows := "idle"
+	h := host(t, fake{shows: &shows})
+	pane, pid := started(t, h)
+	hook(t, h, pid, pane, "UserPromptSubmit") // the turn that was interrupted: no Stop follows
+	if st, _ := h.Who("a"); st.Busy {
+		t.Fatal("an idle screen with a busy marker is listed busy")
+	}
+	if r, _ := h.Wake("a", "after the interrupt"); r != "arrived" {
+		t.Fatalf("wake = %q", r)
+	}
+	shows = "" // the screen can't tell: the marker stands
+	hook(t, h, pid, pane, "UserPromptSubmit")
+	if r, _ := h.Wake("a", "x"); r != "queued: "+whyBusy {
+		t.Fatalf("busy marker, unknown screen: %q", r)
+	}
+}
+
+// A turn showing on screen counts as busy before its hook marked it (another wake just started it).
+func TestWorkingScreenIsBusy(t *testing.T) {
+	shows := "working"
+	h := host(t, fake{shows: &shows})
+	started(t, h)
+	if r, _ := h.Wake("a", "x"); r != "queued: "+whyBusy {
+		t.Fatalf("wake into a working screen = %q", r)
+	}
+	if st, _ := h.Who("a"); !st.Busy {
+		t.Fatal("a working screen is not listed busy")
+	}
+}
+
+// E1 stall: the retry pressed Escape into the turn that had started meanwhile and interrupted it. Now a
+// working screen at the retry keeps the wake and presses nothing.
+func TestRetryNeverInterruptsATurn(t *testing.T) {
+	shows := ""
+	h := host(t, fake{deaf: true, shows: &shows})
+	started(t, h)
+	h.sleep = func(float64) { shows = "working" } // the first try's text started a turn
+	if r, _ := h.Wake("a", "look"); r != typedUnconfirmed {
+		t.Fatalf("wake = %q", r)
+	}
+	if strings.Contains(h.screen("a"), "^[") {
+		t.Fatalf("Escape was pressed into the turn:\n%s", h.screen("a"))
+	}
+	// kton-review P1 on #376: not kept, so no later flush types it a second time
+	if p := h.pending("a"); len(p) != 0 {
+		t.Fatalf("kept for a second typing: %+v", p)
+	}
+}
+
+// A kept wake flushed into a turn that starts without visible arrival is recorded, not kept again.
+func TestFlushRecordsTypedUnconfirmed(t *testing.T) {
+	shows := ""
+	h := host(t, fake{deaf: true, shows: &shows})
+	started(t, h)
+	h.Config.Look = "look"
+	h.spawn = func(...string) error { return nil } // the flush runs here, not in the background
+	id, err := h.RuleWake("a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.sleep = func(float64) { shows = "working" }
+	if r, _ := h.Flush("a"); r != typedUnconfirmed {
+		t.Fatalf("flush = %q", r)
+	}
+	if p := h.pending("a"); len(p) != 0 {
+		t.Fatalf("kept: %+v", p)
+	}
+	w, err := h.Wakes(id)
+	if err != nil || len(w) != 1 || w[0].How != "typed, unconfirmed" {
+		t.Fatalf("trace %+v, %v", w, err)
+	}
+}
+
+// Two wakes never type at once; a lock left by a dead process is taken over after two minutes.
+func TestOneWakeTypesAtATime(t *testing.T) {
+	h := host(t, fake{})
+	started(t, h)
+	lock := filepath.Join(h.Home, "state", "a.typing")
+	os.WriteFile(lock, []byte("1 then\n"), 0o600)
+	if r, _ := h.Wake("a", "x"); r != "queued: "+whyBusy {
+		t.Fatalf("wake while another types = %q", r)
+	}
+	old := time.Now().Add(-3 * time.Minute)
+	os.Chtimes(lock, old, old)
+	if r, _ := h.Wake("a", "y"); r != "arrived" {
+		t.Fatalf("wake after a stale lock = %q", r)
+	}
+	if _, err := os.Stat(lock); !os.IsNotExist(err) {
+		t.Fatal("lock left behind")
+	}
+}
+
+func TestClaudeWorkingIdle(t *testing.T) {
+	var a ClaudeAdapter
+	turn := "● Reading\n───\n❯ \n───\n  ⏵⏵ auto mode on · esc to interrupt\n"
+	idle := "done\n───\n❯ \n───\n  ⏵⏵ auto mode on (shift+tab to cycle)\n"
+	dialog := "Is this a directory you trust?\n ❯ No, exit\n   Yes, add it\n Enter to confirm · Esc to cancel\n"
+	if !a.Working(turn) || a.Idle(turn) {
+		t.Fatal("turn")
+	}
+	if a.Working(idle) || !a.Idle(idle) {
+		t.Fatal("idle")
+	}
+	if a.Working(dialog) || a.Idle(dialog) {
+		t.Fatal("a dialog is neither working nor idle")
+	}
+}
+
+// Persona stalls (03.12.): the listener runs under the window's HOME, so the adapter's transcript path was not
+// the program's; the arrival check never saw the wake, and the retry pressed Escape into the turn the wake had
+// started. The path the program reported to its hook is used.
+func TestArrivalUsesTheProgramsTranscript(t *testing.T) {
+	h := host(t, fake{elsewhere: true})
+	started(t, h)
+	if r, _ := h.Wake("a", "look"); r != "arrived" {
+		t.Fatalf("wake = %q", r)
+	}
+	if p := h.pending("a"); len(p) != 0 {
+		t.Fatalf("kept although it arrived: %+v", p)
+	}
+}
+
+// MH 03.12. (workbench MVP, a): one state word per session, and "prompt" when it waits at a dialog.
+func TestListState(t *testing.T) {
+	shows := ""
+	h := host(t, fake{shows: &shows})
+	if err := h.Adopt("a", t.TempDir(), ""); err != nil {
+		t.Fatal(err)
+	}
+	if st, _ := h.Who("a"); st.State != "stopped" || st.Waiting {
+		t.Fatalf("stopped: %+v", st)
+	}
+	h.keep("a", "look", whyRule)
+	if st, _ := h.Who("a"); !st.Waiting || st.Pending != 1 {
+		t.Fatalf("waiting: %+v", st)
+	}
+	h.take("a")
+	pane, pid, _ := func() (string, int, bool) { h.Start("a", false); return h.pane("a") }()
+	hook(t, h, pid, pane, "SessionStart")
+	for _, c := range []struct{ shows, want string }{
+		{"", "idle"}, {"working", "busy"}, {"dialog", "prompt"},
+	} {
+		shows = c.shows
+		if st, _ := h.Who("a"); st.State != c.want {
+			t.Fatalf("screen %q: state %q, want %q", c.shows, st.State, c.want)
+		}
+	}
+}
+
+func TestClaudeDialog(t *testing.T) {
+	var a ClaudeAdapter
+	for _, d := range []string{
+		" Is this a directory you trust?\n ❯ No, exit\n   Yes, add it\n Enter to confirm · Esc to cancel\n",
+		"  You have 1 unsent feedback draft\n  Enter to review & send · Esc to discard and exit\n",
+		"Do you trust the files in this folder?\n\n❯ 1. Yes, proceed\n  2. No, exit\n\nEnter to confirm · Esc to cancel\n",
+		// seen on ai1 03.12. (an --add-dir trust prompt at resume)
+		" ❯ No, exit\n   Yes, add it\n Esc to exit · To add it, press ↓ to Yes, then Enter (your text is kept)\n",
+	} {
+		if !a.Dialog(d) {
+			t.Fatalf("not a dialog: %q", d)
+		}
+	}
+	for _, n := range []string{
+		"done\n───\n❯ \n───\n  ⏵⏵ auto mode on (shift+tab to cycle)\n",
+		"● Reading\n❯ \n  ⏵⏵ auto mode on · esc to interrupt\n",
+		"❯ press enter to send\n  ⏵⏵ auto mode on (shift+tab to cycle)\n",
+	} {
+		if a.Dialog(n) {
+			t.Fatalf("not a dialog, read as one: %q", n)
+		}
+	}
+}
+
+// kton-review on #378: no turn, but the wake's text still in the input line (its Enter swallowed). One Enter
+// sends it; no Escape, no second typing.
+func TestUnsentTextGetsOneEnter(t *testing.T) {
+	shows := ""
+	h := host(t, fake{deaf: true, shows: &shows})
+	started(t, h)
+	n := 0
+	h.sleep = func(float64) { // first try: the text stays in the input; the Enter of the retry starts a turn
+		n++
+		switch {
+		case n == 2:
+			shows = "typed"
+		case n == 60:
+			shows = "working"
+		}
+	}
+	if r, _ := h.Wake("a", "look"); r != typedUnconfirmed {
+		t.Fatalf("wake = %q", r)
+	}
+	if strings.Count(h.screen("a"), "look") != 1 || strings.Contains(h.screen("a"), "^[") {
+		t.Fatalf("typed twice or Escape pressed:\n%s", h.screen("a"))
+	}
+	if len(h.pending("a")) != 0 {
+		t.Fatalf("kept: %+v", h.pending("a"))
+	}
+}
+
+// Still unsent after that Enter: kept as not sent, which no flush types again.
+func TestStillUnsentIsKeptNotRetyped(t *testing.T) {
+	shows := ""
+	h := host(t, fake{deaf: true, shows: &shows})
+	started(t, h)
+	h.sleep = func(float64) { shows = "typed" }
+	if r, _ := h.Wake("a", "look"); r != "queued: "+whyNotSent {
+		t.Fatalf("wake = %q", r)
+	}
+	p := h.pending("a")
+	if len(p) != 1 || retypable(p[0]) {
+		t.Fatalf("pending: %+v", p)
+	}
+	if strings.Count(h.screen("a"), "look") != 1 {
+		t.Fatalf("typed twice:\n%s", h.screen("a"))
+	}
+}
+
+// kton-review F1 on #380: a dialog draws its choice with ❯ and looks like typed input; Enter would answer it
+// for the person. A session at a dialog is typed nothing and pressed nothing; the wake waits (retypable).
+func TestDialogGetsNothingTypedOrPressed(t *testing.T) {
+	shows := "dialog"
+	h := host(t, fake{deaf: true, shows: &shows})
+	started(t, h)
+	if r, _ := h.Wake("a", "look"); r != "queued: "+whyDialog {
+		t.Fatalf("wake = %q", r)
+	}
+	if strings.Contains(h.screen("a"), "look") {
+		t.Fatalf("typed into a dialog:\n%s", h.screen("a"))
+	}
+	if p := h.pending("a"); len(p) != 1 || !retypable(p[0]) {
+		t.Fatalf("pending: %+v", p)
+	}
+}
+
+// A dialog that appears after the first try: the retry presses nothing.
+func TestRetryPressesNothingIntoADialog(t *testing.T) {
+	shows := ""
+	h := host(t, fake{deaf: true, shows: &shows})
+	started(t, h)
+	h.sleep = func(float64) { shows = "dialog" }
+	if r, _ := h.Wake("a", "look"); r != "queued: "+whyDialog {
+		t.Fatalf("wake = %q", r)
+	}
+	if strings.Count(h.screen("a"), "look") != 1 || strings.Contains(h.screen("a"), "^[") {
+		t.Fatalf("typed twice or Escape:\n%s", h.screen("a"))
 	}
 }

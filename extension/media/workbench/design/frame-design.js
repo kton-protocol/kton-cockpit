@@ -13,7 +13,7 @@
 //   - a signature of this view is confirmed at once in the sticky bar: "Signed: <what> (claim <short id>)".
 // It reads the plan from the host's kton:set (the same message the frame renders) and re-runs after each change.
 import { chipFor, sectionStamps, fullHash } from "./stamps.js";
-import { shownSection } from "./nav.js";
+import { shownSection, navCount, stickyHeight } from "./nav.js";
 import { answerStore, indexBannerText, PREV_STRIP, signedText, staleText, updatingText } from "./refresh.js";
 
 const root = document.getElementById("kton-root");
@@ -126,17 +126,43 @@ function copyOf(body) {
 
 // ---- what the window waits for: a slim banner at the top while the index is built, asks wait, or failed
 let indexState = null;
+// the loading line sits in the sticky bar right under the run banner, so it never covers it (also when scrolled);
+// the bar's sticky height: the whole bar, or below 440 px (the bar then lays out as its parts, see the css) the banner and
+// the loading line only. Sets the properties the css and the scroll check read.
+function topHeight(bar) {
+  const h = (e) => e?.getBoundingClientRect().height ?? 0;
+  const narrow = innerWidth < 440;
+  const banner = h(bar.querySelector(":scope > .wb-banner"));
+  const total = stickyHeight({ bar: h(bar), banner, index: h(bar.querySelector(":scope > .wb-index")) }, narrow);
+  document.documentElement.style.setProperty("--wb-top-h", `${total}px`);
+  document.documentElement.style.setProperty("--wb-banner-h", `${banner}px`);
+  return total;
+}
+// before the bar exists it stands on top of the body
+function placeIndex(p) {
+  const bar = document.getElementById("wb-top");
+  if (!bar) {
+    if (p.parentElement !== document.body) document.body.prepend(p);
+    return;
+  }
+  const banner = bar.querySelector(":scope > .wb-banner");
+  const at = banner ? banner.nextSibling : bar.firstChild;
+  if (p.parentElement !== bar || p.previousSibling !== banner) bar.insertBefore(p, at);
+  topHeight(bar);
+}
 function showIndex() {
   const b = indexBannerText(indexState, Date.now());
   let p = document.getElementById("wb-index");
   if (!b) {
+    const bar = p?.parentElement;
     p?.remove();
+    if (bar?.id === "wb-top") topHeight(bar);
     return;
   }
   if (!p) {
     p = el("div", { id: "wb-index", class: "wb-index", role: "status", "data-testid": "index-banner" });
-    document.body.prepend(p);
   }
+  placeIndex(p);
   p.dataset.kind = b.kind;
   p.textContent = b.text;
   if (b.kind === "failed") {
@@ -193,7 +219,13 @@ function decorate() {
       bar = el("div", { id: "wb-top", class: "wb-sticky" });
       document.body.insertBefore(bar, document.body.firstChild);
     }
-    if (banner && !bar.querySelector(".wb-banner")) bar.prepend(banner.cloneNode(true));
+    if (banner && !bar.querySelector(".wb-banner")) {
+      const copy = banner.cloneNode(true);
+      copy.title = banner.textContent.trim(); // narrow: the line is cut with an ellipsis, the full text is the tooltip
+      bar.prepend(copy);
+    }
+    const idx = document.getElementById("wb-index");
+    if (idx) placeIndex(idx);
     if (banner) banner.closest("section.kton-part")?.classList.add("wb-banner-part");
     const navParts = top.flatMap((p) => {
       if (p.classList.contains("wb-banner-part")) return [];
@@ -223,7 +255,8 @@ function decorate() {
       }
       for (const a of nav.querySelectorAll("a")) {
         const p = root.querySelector(`section.kton-part[data-part="${CSS.escape(a.dataset.nav)}"]`);
-        const n = p?.querySelector("[data-cards-count]")?.dataset.cardsCount;
+        // cards count their cards; else the part's main table counts its rows (see navCount)
+        const n = navCount(p?.querySelector("[data-cards-count]")?.dataset.cardsCount, p ? [...p.querySelectorAll("table[data-area-table][data-count]")].map((t) => t.dataset.count) : []);
         let badge = a.querySelector(".badge");
         if (n && Number(n) > 0) {
           if (!badge) a.append((badge = el("span", { class: "badge count" })));
@@ -232,7 +265,7 @@ function decorate() {
       }
     }
     showSigned();
-    document.documentElement.style.setProperty("--wb-top-h", `${bar.offsetHeight}px`);
+    topHeight(bar);
     spy();
     for (const box of root.querySelectorAll(".kton-block[data-use]")) keepShown(box);
     // ---- eyebrow: the package and the subject
@@ -338,10 +371,14 @@ function spy() {
   const bar = document.getElementById("wb-top");
   const doc = document.documentElement;
   const atBottom = Math.ceil(scrollY + innerHeight) >= doc.scrollHeight - 2 && doc.scrollHeight > innerHeight;
-  const id = shownSection(parts, { line: (bar?.offsetHeight ?? 0) + 8, viewH: innerHeight, atBottom, clicked });
+  const id = shownSection(parts, { line: (bar ? topHeight(bar) : 0) + 8, viewH: innerHeight, atBottom, clicked });
   if (id) markNav(nav, id);
 }
 let spyQueued = false;
+addEventListener("resize", () => {
+  const bar = document.getElementById("wb-top");
+  if (bar) topHeight(bar);
+});
 addEventListener(
   "scroll",
   () => {

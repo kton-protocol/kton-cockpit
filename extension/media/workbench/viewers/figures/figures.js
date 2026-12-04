@@ -10,6 +10,9 @@
 //   notes       "label|note": a note for the figure with that label when its row has none
 //   propose     "field=column": the use's acts propose that column's values (all rows, space-separated) as the field (the shell shows it
 //               to the person as a default; it never signs it unseen)
+//   stamp       column (default: each figure shows its source) | section (the block shows each distinct source once, under
+//               the figures, instead of one chip a figure; the frame hides it where the section's source chip names it; a
+//               figure without a source still says "no source") | hide (no source chip; the stamps stay in the page's data)
 //   emptyText, emptyHow  what to say when there is no row, and how there will be one
 // A row's ?total shows as "n of total".
 export function mount(el, ctx) {
@@ -24,10 +27,11 @@ export function mount(el, ctx) {
       const rows = r?.results?.bindings ?? [];
       const short = pairs(o.scopeLabels);
       const notes = pairs(o.notes);
+      const stampMode = o.stamp === "section" || o.stamp === "hide" ? o.stamp : "column";
       const figs = rows
         .map((x) => {
           const stamp = v(x.stamp);
-          const st = stamp ? `<span class="kton-stamp" ${stampAttrs(x, v, esc)}>${esc(stamp)}</span>` : `<span class="kton-stamp kton-error" data-stamp-missing>no source</span>`;
+          const st = stampMode !== "column" ? (stamp ? "" : `<span class="kton-stamp kton-error" data-stamp-missing>no source</span>`) : stamp ? `<span class="kton-stamp" ${stampAttrs(x, v, esc)}>${esc(stamp)}</span>` : `<span class="kton-stamp kton-error" data-stamp-missing>no source</span>`;
           const total = v(x.total) ? ` <span class="of">of ${esc(v(x.total))}</span>` : "";
           const note = v(x.note) || notes.get(v(x.label)) || "";
           if (!tiles) return `<div class="kton-figure" data-figure><b class="kton-number" data-number>${esc(v(x.value))}</b>${total} <span>${esc(v(x.label))}</span> ${st}${note ? `<div class="kton-muted">${esc(note)}</div>` : ""}</div>`;
@@ -35,6 +39,9 @@ export function mount(el, ctx) {
           return `<div class="kton-figure tile" data-figure>${tag}<div class="n"><b class="kton-number" data-number>${esc(v(x.value))}</b>${total}</div> <div class="l">${esc(v(x.label))} ${st}</div>${note ? `<div class="s">${esc(note)}</div>` : ""}</div>`;
         })
         .join("");
+      // section / hide: the sources, once each (hide keeps them as data, not drawn)
+      const sources = stampMode === "column" ? [] : sourcesOf(rows, v);
+      const strip = sources.length ? `<p class="kton-figure-sources${stampMode === "hide" ? " sr-only" : ""}" data-figure-sources>${sources.map((x) => `<span class="kton-stamp" ${stampAttrs(x, v, esc)}>${esc(v(x.stamp))}</span>`).join(" ")}</p>` : "";
       let guard = "";
       if (o.guard) {
         const scopes = [...new Set(rows.map((x) => v(x[o.guard])).filter(Boolean))];
@@ -54,7 +61,7 @@ export function mount(el, ctx) {
         ? `<div class="kton-act actions">${acts.map((a, i) => `<button type="button" class="${actClasses(acts)[i]}" data-act="${i}" data-testid="act-${esc(a.control?.name ?? a.intent)}">${esc(a.label ?? a.intent)}</button>`).join("")}<span class="kton-muted" data-act-out></span></div>`
         : "";
       const body = rows.length ? (tiles ? `<div class="tiles" data-count="${rows.length}">${figs}</div>` : figs) : `${emptyBox(esc, o.emptyText || "No figures.", o.emptyHow)}`;
-      el.innerHTML = `${body}${guard}${buttons}`;
+      el.innerHTML = `${body}${strip}${guard}${buttons}`;
       for (const b of el.querySelectorAll("[data-act]")) {
         b.addEventListener("click", () => {
           const a = acts[Number(b.dataset.act)];
@@ -77,6 +84,19 @@ export function mount(el, ctx) {
 export function actClasses(acts) {
   const first = acts.findIndex((a) => a.intent === "sign");
   return acts.map((_, i) => (i === first ? "primary" : "secondary"));
+}
+
+/** The distinct sources of the figures' stamps, in first-seen order: one row each (the first that names it). */
+export function sourcesOf(rows, v) {
+  const seen = new Set();
+  const out = [];
+  for (const x of rows) {
+    const k = v(x.stampLabel) || v(x.stampScope) || v(x.stamp);
+    if (!v(x.stamp) || seen.has(k)) continue;
+    seen.add(k);
+    out.push(x);
+  }
+  return out;
 }
 
 /** "value|label" pairs → Map. */

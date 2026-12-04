@@ -100,7 +100,10 @@
   },
   "actsAt": "literal",
   "openAct": "literal",
-  "chunk": "literal"
+  "chunk": "literal",
+  "openLabel": "literal",
+  "ellipsis": "literal",
+  "groupCount": "literal"
  },
  "emits": {
   "select": {

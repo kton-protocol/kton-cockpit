@@ -63,6 +63,12 @@
         }
       ]
     },
+    "viewsWelcome": [
+      {
+        "view": "ktonWorkbench.lanes",
+        "contents": "No lanes to show yet. Lanes appear here when the registry lists the workstreams you work in."
+      }
+    ],
     "commands": [
       {
         "command": "ktonWorkbench.refresh",
@@ -170,6 +176,11 @@
           "default": 30,
           "minimum": 1,
           "description": "How often the inbox is polled (by code, never by a language model)."
+        },
+        "kton.poll.events": {
+          "type": "boolean",
+          "default": true,
+          "description": "With the stdio transport (kton.cockpit.transport), ask the cockpit for change events: a view asks again only when a graph it reads changed, and the poll waits until the cockpit has no events. Off: poll every kton.poll.seconds."
         },
         "kton.poll.idleAfterMinutes": {
           "type": "number",

@@ -33,6 +33,7 @@
 //   numeric   columns that are numbers (also: typed xsd numbers, and values that read as one): right-aligned, tabular
 //   group     a column: rows grouped under a header row per value (query order kept within a group), the column itself
 //             not shown; groupLabels "value|Label"; groupSum a column summed in the header ("4 areas · 84 unsettled")
+//   groupCount "hide": the group header names no count of rows ("May be for you", not counted); groupSum stays
 //   range     "rate,low,high,n": the rate cell is the value with a mini range bar on the scale "lo,hi,target" (scale),
 //             the low column shows "low–high", n right-aligned; measurable a column: a row whose value is not "true"
 //             reads "too few to measure" (muted, no bar)
@@ -54,8 +55,14 @@
 //             Below 560 px the cols beyond the first 2 move into line2. Nothing scrolls sideways.
 //   chunk     a number: draw the first n rows, then a ghost button "Show n more" for the next n
 //   openAct   a column naming what a row opens: each row with a value there has an "Open" act (read-only, through open@1)
-//   actsAt    "last" (default) | "first": the column of the row's acts; it fits its buttons, at most min(14rem, 40%),
-//             the buttons wrap, and it spans both lines of the row
+//   openLabel the openAct's label: a column of the answer (each row says its own; an empty value says "Open"), or, when
+//             no such column exists, the text itself for every row ("Decide…"). Default "Open".
+//   actsAt    "last" (default) | "first": the column of the row's acts; it fits its buttons (one short button: about
+//             60 px; two buttons stack, two lines at most, more sit two to a line), at most 14rem; the buttons never
+//             break inside a word, and the column spans both lines of the row
+//   ellipsis  a column kept on one line: it takes the width the other cells leave, a longer value is cut with an
+//             ellipsis (in line 2 too, where the item is cut at the block's width), and its full text is the tooltip (the column's own <column>Tip when the answer has one). A
+//             comma list names several columns. In a table that has other columns, this is the one that grows.
 //   <column>Tip  a column answered beside another is that column's tooltip text (not shown as a column of its own)
 //   a hex value of 16 or more characters (a hash) is shown as its first 8, the full value in the tooltip; a click or
 //   Enter on it copies the full value
@@ -109,7 +116,10 @@ export function mount(el, ctx) {
       ? `<details class="reviewed" data-reviewed${blockedWhy ? " open" : ""}><summary>${blockedWhy ? `<b data-blocked-why>${esc(blockedWhy)}</b>` : esc(o.reviewed[0])}</summary><ul>${o.reviewed.map((l) => `<li>${esc(l)}</li>`).join("")}</ul></details>`
       : "";
   // openAct: a column naming what a row opens; each row with a value there gets an "Open" button (a read-only look, through open@1)
-  const openButton = (r, i) => (o.openAct && value(r[o.openAct]) ? `<button type="button" class="small ghost" data-row-open="${i}" data-testid="row-${i}-open">Open</button> ` : "");
+  // openLabel: a column naming the label per row (an empty value: "Open"), or, when the answer has no such column, the label itself
+  let answered = null;
+  const openLabelOf = (r) => (o.openLabel ? (answered && !answered.includes(o.openLabel) ? String(o.openLabel) : value(r[o.openLabel]) || "Open") : "Open");
+  const openButton = (r, i) => (o.openAct && value(r[o.openAct]) ? `<button type="button" class="small ghost" data-row-open="${i}" data-testid="row-${i}-open">${esc(openLabelOf(r))}</button> ` : "");
   const rowButtons = (r, i) =>
     openButton(r, i) + (o.target ? rowActButtons(r, i) : openButton(r, i) ? `<span class="kton-muted" data-row-out="${i}"></span>` : "");
   const rowActButtons = (r, i) =>
@@ -202,6 +212,7 @@ export function mount(el, ctx) {
   const measure = () => (el.clientWidth > 0 ? el.clientWidth < NARROW_PX : narrow);
   const draw = (vars, rows) => {
     lastDraw = [vars, rows];
+    answered = vars;
     narrow = measure();
     const stampMode = o.stamp === "section" || o.stamp === "hide" ? o.stamp : "column";
     const cols = (o.columns && o.columns.length ? o.columns : vars.filter((c) => !(c.endsWith("Label") && vars.includes(c.slice(0, -5))))).filter((c) => vars.includes(c)).filter((c) => !(stampMode !== "column" && c === "stamp") && c !== o.group);
@@ -295,7 +306,7 @@ export function mount(el, ctx) {
         }
       });
     }
-    for (const th of el.querySelectorAll("th[data-actw]")) th.style.setProperty("width", `min(${th.dataset.actw}rem, 14rem, 40%)`);
+    for (const th of el.querySelectorAll("th.acts-h:not([data-actw='0'])")) th.style.setProperty("width", `${actsWidth(Number(th.dataset.actw), Number(th.dataset.actmin), el.clientWidth)}px`);
     wireActs();
     wireRowActs(rows);
     for (const sel of el.querySelectorAll("select[data-refine]")) {
@@ -527,6 +538,27 @@ export const isLongHex = (v) => /^(sha256:)?[0-9a-f]{16,}$/i.test(String(v));
 /** Its short form: the first 8 hex characters and an ellipsis. */
 export const shortHex = (v) => `${String(v).replace(/^(?:sha256:|https:\/\/kton\.dev\/o\/)/, "").slice(0, 8)}…`;
 
+// One button's width in px: its text (about 6.6 px a character at 12 px) and its padding and border; the gap between two is 4.
+const BTN_PAD = 18;
+const CHAR_PX = 6.6;
+const CELL_PAD = 8;
+/**
+ * What a row's acts need: `one` the widest button, `row` all of them: one or two buttons stack (two lines at most),
+ * more sit two to a line. Both in px, the cell's padding included. `html` is the row's buttons as the block drew them.
+ */
+export function actsFit(html) {
+  const w = [...String(html).matchAll(/<button[^>]*>([^<]*)<\/button>/g)].map((m) => Math.ceil(m[1].replace(/&[a-z#0-9]+;/gi, "x").length * CHAR_PX + BTN_PAD));
+  if (!w.length) return { one: 0, row: 0 };
+  const sorted = w.slice().sort((a, b) => b - a);
+  const one = sorted[0] + CELL_PAD;
+  return { one, row: w.length <= 2 ? one : sorted[0] + sorted[1] + 4 + CELL_PAD };
+}
+/** The acts column's width: what the buttons need, at most 14rem (224 px) and 40% of the block, never less than the widest button. */
+export function actsWidth(row, one, block = 0) {
+  const cap = Math.min(224, block > 0 ? Math.floor(block * 0.4) : 224);
+  return Math.max(one, Math.min(row, cap));
+}
+
 let tableSeq = 0;
 function table(rows, cols, { o, esc, value, shortly, click, perRow, rowButtons, vars = cols, narrow = false, open = new Set() }) {
   const labels = new Map((o.labels ?? []).map((l) => (l.includes("|") ? [l.slice(0, l.indexOf("|")), l.slice(l.indexOf("|") + 1)] : [l, l])));
@@ -550,6 +582,7 @@ function table(rows, cols, { o, esc, value, shortly, click, perRow, rowButtons, 
     return st ? `<span class="kton-stamp wb-rowstamp" data-stamp="${esc(st)}"${value(r.stampLabel) ? ` data-stamp-label="${esc(value(r.stampLabel))}"` : ""}${value(r.stampFull) ? ` data-stamp-full="${esc(value(r.stampFull))}"` : ""}${value(r.stampScope) ? ` data-stamp-scope="${esc(value(r.stampScope))}"` : ""}>${esc(st)}</span>` : `<span class="kton-stamp kton-error" data-stamp-missing>no source</span>`;
   };
   const measurable = (r) => !o.measurable || value(r[o.measurable]) === "true";
+  const ell = new Set((Array.isArray(o.ellipsis) ? o.ellipsis : String(o.ellipsis ?? "").split(",")).map((x) => String(x).trim()).filter(Boolean));
   // the marker sits in the second shown column (the result)
   const k1 = (c) => line1[1] === c;
   // one column's value: the td's attributes after data-col, and its inner html (the same in a cell, a line 2 item, a detail)
@@ -576,7 +609,7 @@ function table(rows, cols, { o, esc, value, shortly, click, perRow, rowButtons, 
     const hex = !lbl && (isLongHex(full) || /^https:\/\/kton\.dev\/o\/[0-9a-f]{64}$/.test(full));
     // <column>Tip: the text of the column's tooltip (e.g. who signed or verified), in place of the full value
     const own = value(r[`${c}Tip`]);
-    const tip = own ? ` data-tip="${esc(own)}"` : hex ? "" : shown !== full ? ` data-tip="${esc(full)}"` : "";
+    const tip = own ? ` data-tip="${esc(own)}"` : hex ? "" : shown !== full || (ell.has(c) && full) ? ` data-tip="${esc(full)}"` : "";
     const marker = o.groupNotes && k1(c) ? noteMarker(esc, value(r[o.groupNotes])) : "";
     // a long hash is shown short, the full value in the tooltip; a click or Enter copies it
     const text = hex ? `<span class="hash" tabindex="0" role="button" title="${esc(full)}" data-copy="${esc(full)}">${esc(shortHex(full))}</span>` : `<span${tip}>${esc(shown)}</span>`;
@@ -592,12 +625,13 @@ function table(rows, cols, { o, esc, value, shortly, click, perRow, rowButtons, 
   const line2Of = (r) =>
     T.line2
       .filter((d) => value(r[d.col]))
-      .map((d) => `<span class="l2i" data-col="${esc(d.col)}"><span class="l2l">${esc(d.label ?? label(d.col))}</span> ${part(r, d.col, false).inner}</span>`)
+      .map((d) => `<span class="l2i" data-col="${esc(d.col)}"${ell.has(d.col) ? " data-ell" : ""}><span class="l2l">${esc(d.label ?? label(d.col))}</span> ${part(r, d.col, false).inner}</span>`)
       .join("");
   const inlineActs = perRow && o.actsIn !== "details";
   const width = line1.length + (inlineActs ? 1 : 0);
   let i = 0;
-  let actChars = 0;
+  let actW = 0; // the widest row's acts, px
+  let actMin = 0; // the widest single button, px
   const tr = (r) => {
     const n = i++;
     const l2 = line2Of(r);
@@ -607,12 +641,14 @@ function table(rows, cols, { o, esc, value, shortly, click, perRow, rowButtons, 
       : anyDetails ? '<span class="disc ph" aria-hidden="true"></span>' : "";
     const cells = line1.map((c, k) => {
       const p = part(r, c, k === 0);
-      return `<td data-col="${esc(c)}"${p.attrs}>${k === 0 ? btn : ""}${p.inner}</td>`;
+      return `<td data-col="${esc(c)}"${ell.has(c) ? " data-ell" : ""}${p.attrs}>${k === 0 ? btn : ""}${p.inner}</td>`;
     });
     let acts = "";
     if (inlineActs) {
       const b = rowButtons(r, n);
-      actChars = Math.max(actChars, b.replace(/<span[^>]*data-row-out[^>]*><\/span>/, "").replace(/<[^>]+>/g, "").length + 3 * (b.match(/<button/g) ?? []).length);
+      const fit = actsFit(b);
+      actW = Math.max(actW, fit.row);
+      actMin = Math.max(actMin, fit.one);
       acts = `<td data-acts class="acts"${l2 ? ' rowspan="2"' : ""}><div class="acts-stack">${b}</div></td>`;
     }
     const target = click && value(r[click]) ? value(r[click]) : "";
@@ -632,18 +668,20 @@ function table(rows, cols, { o, esc, value, shortly, click, perRow, rowButtons, 
     tbody = groups
       .map((g) => {
         const name = glabels.get(g.group) ?? (/^[a-z][a-z -]*$/.test(g.group) ? g.group.charAt(0).toUpperCase() + g.group.slice(1) : g.group || "—");
-        const meta = `${g.rows.length} ${unit}${g.rows.length === 1 ? "" : "s"}${o.groupSum ? ` · ${g.sum.toLocaleString("en")} ${sumName}` : ""}`;
+        const count = o.groupCount === "hide" ? "" : `${g.rows.length} ${unit}${g.rows.length === 1 ? "" : "s"}`;
+        const sum = o.groupSum ? `${g.sum.toLocaleString("en")} ${sumName}` : "";
+        const meta = [count, sum].filter(Boolean).join(" · ");
         const notes = o.groupNotes ? groupNotes(g.rows.map((x) => value(x[o.groupNotes]))) : [];
         const list = notes.length ? `<div class="grp-notes"><span class="muted">${esc(notesLabel(o.groupNotes))} (${notes.length}), the same for every row below:</span><ol>${notes.map((x) => `<li>${esc(x)}</li>`).join("")}</ol></div>` : "";
-        return `<tr class="grp" data-group="${esc(g.group)}"><th colspan="${width}" scope="colgroup">${esc(name)} <span class="muted">${esc(meta)}</span>${list}</th></tr>${g.rows.map(tr).join("")}`;
+        return `<tr class="grp" data-group="${esc(g.group)}"><th colspan="${width}" scope="colgroup">${esc(name)}${meta ? ` <span class="muted">${esc(meta)}</span>` : ""}${list}</th></tr>${g.rows.map(tr).join("")}`;
       })
       .join("");
   } else tbody = rows.map(tr).join("");
   const foot = o.total && line1.includes(o.total)
     ? `<tfoot><tr>${actsFirst && inlineActs ? "<th></th>" : ""}${line1.map((c, k) => (k === 0 ? '<th scope="row">Total</th>' : c === o.total ? `<th class="r" data-total>${esc(rows.reduce((a, r) => a + (Number(value(r[c])) || 0), 0).toLocaleString("en"))}</th>` : "<th></th>")).join("")}${!actsFirst && inlineActs ? "<th></th>" : ""}</tr></tfoot>`
     : "";
-  // the acts column fits its buttons (about 0.62 rem a character), at most min(14rem, 40%): the width is set by the block
-  const actsTh = inlineActs ? `<th class="acts-h" data-actw="${Math.max(4, Math.ceil(actChars * 0.62))}"><span class="sr-only">Actions</span></th>` : "";
+  // the acts column fits its buttons (see actsFit); the block sets the width once it is in the page (actsWidth)
+  const actsTh = inlineActs ? `<th class="acts-h" data-actw="${actW}" data-actmin="${actMin}"><span class="sr-only">Actions</span></th>` : "";
   return { html: `<div class="tbl-wrap${narrow ? " narrow" : ""}"><table class="kton-table t" data-area-table data-count="${rows.length}"><thead><tr>${actsFirst ? actsTh : ""}${line1.map(th).join("")}${actsFirst ? "" : actsTh}</tr></thead><tbody>${tbody}</tbody>${foot}</table></div>`, rows };
 }
 

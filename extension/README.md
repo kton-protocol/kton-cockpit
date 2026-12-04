@@ -69,6 +69,12 @@ never through a shell:
   for signing.
 - **Polling**: the inbox is polled every `kton.poll.seconds`. Polls move to cockpit-runtime's jobs
   module once ADR-017 is built.
+- **Change events**: over `serve --stdio` the window asks the cockpit for `events/indexMoved` (SPEC §12.5;
+  `kton.poll.events`, on by default). An open view asks its queries again only when a graph it reads is named
+  (`src/events.ts`: the `GRAPH <iri>` of its queries; a query on the default graph reads the whole claims union, so
+  that view reads everything, whatever scopes its entry declares). While events arrive, the timer's tick no longer
+  re-reads the inbox's queries; it keeps `ui list`, the template list, the tiles and the guard rules. On the command
+  line, or with a cockpit that has no events, it polls as before. The status item says `events` or `poll 30 s`.
 - **Transport**: the command line is the default. `kton.cockpit.transport: stdio` opts in to one
   `cockpit serve --stdio` per window (ADR-011 P5, SPEC §12.5, cockpit v0.5.6 or later). The `Transport`
   interface in `src/transport/port.ts` is the seam.

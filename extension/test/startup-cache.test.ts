@@ -1,7 +1,7 @@
 // What a window keeps from its last start (the doctor report, the template list), keyed by the cockpit's version and registries.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { CachedRead, readStartupKey, startupKey } from "../src/startup-cache.js";
+import { CachedRead, readStartupKey, settleDoctor, startupKey } from "../src/startup-cache.js";
 import type { Transport } from "../src/transport/port.js";
 
 const memory = () => {
@@ -50,5 +50,57 @@ test("startup cache: the key is the version text and the set of registries, in a
     version: async () => ({ ok: true, value: { text: "cockpit v1" } }),
     indexRegistries: async () => { throw new Error("unknown command"); },
   } as unknown as Transport;
-  assert.equal(await readStartupKey(t), startupKey("cockpit v1", []), "a cockpit that cannot list its registries keys on its version alone");
+  assert.equal(await readStartupKey(t, "/repo"), startupKey("cockpit v1", []), "a cockpit that cannot list its registries keys on its version alone");
+});
+
+test("the key counts only the registries this window's repository reads: other repositories, eviction and an empty cold listing of the shared index do not move it", async () => {
+  const listing = (regs: { id: string; readBy?: string[] }[]) => ({
+    version: async () => ({ ok: true, value: { text: "cockpit v1" } }),
+    indexRegistries: async () => ({ ok: true, value: { kind: "registries", answering: true, registries: regs.map((r) => ({ id: r.id, records: 1, ...(r.readBy ? { readBy: r.readBy } : {}) })), roots: [] } }),
+  }) as unknown as import("../src/transport/port.js").Transport;
+  const mine = await readStartupKey(listing([{ id: "own", readBy: ["/repo/"] }, { id: "other", readBy: ["/elsewhere"] }]), "/repo");
+  assert.equal(mine, startupKey("cockpit v1", ["own"]), "only the registries read for /repo (a trailing slash is the same root)");
+  assert.equal(await readStartupKey(listing([{ id: "own", readBy: ["/repo"] }, { id: "other", readBy: ["/elsewhere"] }, { id: "third", readBy: ["/x"] }]), "/repo"), mine, "another repository's registry does not move the key");
+  assert.equal(await readStartupKey(listing([{ id: "own" }]), "/repo"), startupKey("cockpit v1", []), "an older cockpit without readBy: the version alone");
+});
+
+test("clear drops the kept value", () => {
+  const m = new Map<string, unknown>([["s", { key: "k", value: 1 }]]);
+  const c = new CachedRead<number>({ get: (k) => m.get(k), set: (k, v) => void m.set(k, v) }, "s");
+  assert.equal(c.get(), 1);
+  c.clear();
+  assert.equal(c.get(), undefined);
+});
+
+/** One start's doctor settling against a kept report (or none), with the outcome of the fresh read. */
+async function settle(o: { kept?: string; fresh: () => Promise<string>; keysNow?: string; current?: boolean }): Promise<{ rebuilt: number; kept: string | undefined; logs: string[] }> {
+  const m = new Map<string, unknown>(o.kept !== undefined ? [["d", { key: "k", value: o.kept }]] : []);
+  const kept = new CachedRead<string>({ get: (k) => m.get(k), set: (k, v) => void m.set(k, v) }, "d");
+  let rebuilt = 0;
+  const logs: string[] = [];
+  await settleDoctor<string, string>({
+    kept, usedKept: o.kept !== undefined, key: async () => "k", read: o.fresh,
+    keysNow: o.keysNow ?? `ids from ${o.kept ?? "none"}`, keysOf: async (r) => `ids from ${r}`, same: (a, b) => a === b,
+    current: () => o.current ?? true, rebuild: () => void rebuilt++, log: (l) => void logs.push(l),
+  });
+  return { rebuilt, kept: kept.get(), logs };
+}
+
+test("doctor at start: a fresh report that settles the keys as the kept one did changes nothing; one that settles them differently builds the window again", async () => {
+  assert.deepEqual(await settle({ kept: "A", fresh: async () => "A" }), { rebuilt: 0, kept: "A", logs: [] });
+  assert.equal((await settle({ kept: "A", fresh: async () => "B", keysNow: "ids from B" })).rebuilt, 0, "a changed report with the same key ids: no rebuild");
+  const r = await settle({ kept: "A", fresh: async () => "B" });
+  assert.equal(r.rebuilt, 1);
+  assert.equal(r.kept, "B");
+  assert.equal((await settle({ kept: "A", fresh: async () => "B", current: false })).rebuilt, 0, "a window built again meanwhile does nothing");
+});
+
+test("doctor at start: a failed fresh read drops another start's report and builds again without it; without a kept report it builds nothing (no loop)", async () => {
+  const fail = async (): Promise<string> => { throw new Error("doctor down"); };
+  const r = await settle({ kept: "A", fresh: fail });
+  assert.equal(r.rebuilt, 1, "built again without the kept report");
+  assert.equal(r.kept, undefined, "the kept report is dropped");
+  assert.match(r.logs[0] ?? "", /could not be read at start: doctor down/);
+  assert.equal((await settle({ fresh: fail })).rebuilt, 0, "the second start, now without a kept report, fails without a rebuild");
+  assert.equal((await settle({ kept: "A", fresh: fail, current: false })).rebuilt, 0, "a superseded window does nothing");
 });
