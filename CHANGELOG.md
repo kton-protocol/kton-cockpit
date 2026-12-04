@@ -4,6 +4,14 @@
 
 ### Added
 
+- **`ui list --json` carries a package's host sources, and its host uses, host acts and side-bar options
+  (workbench MVP, MH 03.12.; ui-shell 57405acb).** Each package a frontend may use lists `hostSources`
+  (`ui/host/<id>.json`, ktonpkg `Revision.HostSources`): `[{id, format, columns?, read?}]`, as ktonpkg reads
+  them. A composition's `options` (`place: sidebar`, `tree`), a use's `source: {host}` and an act with
+  `intent: host` (`id`, `kind`, `holes`, `confirm`, `when`) are passed through in `compositions` unchanged.
+  The cockpit runs nothing for them: the command lines are the window's own (`.kton/local/host.json`, read by
+  the shell only). ktonpkg moves to v0.11.0, which brings them (also its scope invocation, a seal that refuses an
+  already sealed head, batched claim writes and the verified-chain cache, `KTONPKG_CHAIN_CACHE`). SPEC §6; `TestUIList_PassesHostSourcesAndHostActsThrough`.
 - **`cockpit listen run --as NAME`** (cockpit-runtime e5cf1f64): the listener signs its `listen-ran` and result
   claims with that keyring key, as `say --as` does, and opens it before its first pass: a name it cannot sign as
   is refused `identity.as`, an encrypted key `identity.locked` (`listen run` takes no passphrase; use a plain
