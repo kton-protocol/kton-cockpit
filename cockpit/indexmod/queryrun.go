@@ -206,7 +206,7 @@ func queryRun(ctx context.Context, cfg *config.Config, q, dataset string, bindin
 		return nil, nil, err
 	}
 	ans := answerOf(form, res, "a container for this query run")
-	ans.LoadedGraphs = len(manifest.Loaded)
+	ans.LoadedGraphs, ans.Graphs = len(manifest.Loaded), manifest.Graphs
 	return ans, run, nil
 }
 
@@ -218,6 +218,21 @@ func evaluatePinned(ctx context.Context, cfg *config.Config, q string, m *QueryM
 	if err != nil {
 		return nil, nil, refuse("query.not-reproducible", "ADR-020", "%v", err)
 	}
+	res, _, err := evaluateOver(ctx, cfg, q, keys, pinned, m.Engine, m.Dataset, timeout)
+	if err != nil {
+		return nil, nil, err
+	}
+	result, err := canonicalResult(res)
+	if err != nil {
+		return nil, nil, refuse("query.not-reproducible", "ADR-020", "%v", err)
+	}
+	return res, result, nil
+}
+
+// evaluateOver evaluates q in a container with image over exactly the records and claims pinned names, under
+// keys and its pinned view: a query run's evaluation, and a plain query's narrowed by graphs. It answers the
+// engine's results and the claim graphs they were computed over.
+func evaluateOver(ctx context.Context, cfg *config.Config, q string, keys []ed25519.PublicKey, pinned *pinnedSet, image, dataset string, timeout time.Duration) (*oxigraph.Results, []oxigraph.ClaimGraph, error) {
 	vc, err := pinned.view.config()
 	if err != nil {
 		return nil, nil, refuse("query.not-reproducible", "ADR-020", "the pinned view cannot be rebuilt: %v", err)
@@ -254,7 +269,7 @@ func evaluatePinned(ctx context.Context, cfg *config.Config, q string, m *QueryM
 		sort.Strings(missing)
 		return nil, nil, refuse("query.not-reproducible", "ADR-020", "%d of the %d records and claims pinned are in no registry this repository reads, the first %s", len(missing), len(pinned.ids), missing[0])
 	}
-	body, _, err := inContainer(ctx, cfg, keys, u, &evalPin{image: m.Engine, vc: vc, sources: pinned.sources, loaded: pinned.loaded}, []byte(q), "json", m.Dataset, timeout)
+	body, graphs, err := inContainer(ctx, cfg, keys, u, &evalPin{image: image, vc: vc, sources: pinned.sources, loaded: pinned.loaded}, []byte(q), "json", dataset, timeout)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -262,11 +277,7 @@ func evaluatePinned(ctx context.Context, cfg *config.Config, q string, m *QueryM
 	if err != nil {
 		return nil, nil, refuse("query.failed", "", "%v", err)
 	}
-	result, err := canonicalResult(res)
-	if err != nil {
-		return nil, nil, refuse("query.not-reproducible", "ADR-020", "%v", err)
-	}
-	return res, result, nil
+	return res, graphs, nil
 }
 
 // recordQueryRun signs a query/sparql foton over the query, the manifest and the result, with every

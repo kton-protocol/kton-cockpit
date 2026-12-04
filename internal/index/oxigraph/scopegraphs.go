@@ -74,6 +74,9 @@ func scopeGraphs(slot string, view []Quad, sources map[string][]string) (graphs 
 // ClaimGraph describes one claim graph of a view as its metadata does (ADR-018, section 3): what
 // ask --json lists as the graphs a query read.
 type ClaimGraph struct {
+	// Graph is the graph's name in the index (opaque, ADR-025 D2.2): what an indexMoved event names when it
+	// moves (SPEC §12.5).
+	Graph    string   `json:"graph,omitempty"`
 	Label    string   `json:"label,omitempty"`
 	Seed     string   `json:"seed,omitempty"`
 	Parent   string   `json:"parent,omitempty"`
@@ -91,7 +94,7 @@ func describeGraphs(meta []Quad) []ClaimGraph {
 		if !ok {
 			i = len(out)
 			at[q.S.Value] = i
-			out = append(out, ClaimGraph{})
+			out = append(out, ClaimGraph{Graph: q.S.Value})
 		}
 		g := &out[i]
 		switch q.P.Value {
