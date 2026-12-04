@@ -1,0 +1,21 @@
+{
+ "composition": "lanes",
+ "kind": "view",
+ "subject": {"kind": "scope"},
+ "options": {"place": "sidebar",
+  "tree": {"label": "lane", "description": "state", "tooltip": ["host", "tmux"], "parent": "surface"}},
+ "parts": [
+  {"id": "lanes", "heading": "kw lanes", "blocks": [
+   {"id": "lanes", "use": {"package": "@workbench", "block": "rows"}, "source": {"host": "lanes"}, "empty": "show",
+    "options": {"columns": ["surface", "lane", "state", "host"], "target": "lane"},
+    "acts": [
+     {"intent": "host", "id": "kw-start", "label": "Start", "kind": "plain", "holes": {"surface": "row.surface", "lane": "row.lane"},
+      "when": {"column": "state", "in": ["stopped", "unknown"]}},
+     {"intent": "host", "id": "kw-stop", "label": "Stop", "kind": "plain", "confirm": true, "holes": {"lane": "row.lane"},
+      "when": {"column": "state", "in": ["running"]}},
+     {"intent": "host", "id": "kw-attach", "label": "Attach", "kind": "terminal", "holes": {"surface": "row.surface", "lane": "row.lane"},
+      "when": {"column": "state", "in": ["running"]}}
+    ]}
+  ]}
+ ]
+}

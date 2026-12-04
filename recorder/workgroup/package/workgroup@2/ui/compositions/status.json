@@ -1,0 +1,10 @@
+{
+ "composition": "status",
+ "kind": "view",
+ "subject": {"kind": "scope"},
+ "parts": [
+  {"id": "status", "heading": "Status", "blocks": [
+   {"id": "status", "use": {"package": "@workbench", "block": "rows"}, "source": {"host": "status"}, "empty": "show"}
+  ]}
+ ]
+}
