@@ -5,6 +5,10 @@
 #
 #   test/e2e/run.sh <work dir (absolute, scratch)> <cockpit binary> [<vocabulary folder>]
 #   TRANSPORT=stdio …   the window talks to the cockpit over cockpit serve --stdio (default: the command line)
+#   KTONPKG_HOST_REF=<ref>   (optional, e.g. fe8750c) a ktonpkg ref whose scope CLI knows host sources and host acts. Set:
+#                       the package qa.hostacts is built with that scope CLI only (the others keep theirs), the window's
+#                       host.json is written, and flow W's step 10 runs; the cockpit under test must list host sources
+#                       (otherwise W.10 says so and passes without checks). Unset: qa.hostacts is not built, no host.json.
 #
 # SECURITY: the code-server and sidecar containers get the host's docker socket (the cockpit starts
 # its SPARQL engine through docker). Access to the socket is root on the host. Run this only on a
@@ -80,6 +84,16 @@ docker run --memory "$TEST_MEMORY" --rm --network host -u "$UIDGID" -e HOME=/tmp
   sh -c "GOBIN=$WORK/go/bin-0913 go install github.com/gitmick/ktonpkg/cmd/scope@v0.9.13"
 cp "$WORK/go/bin-0913/scope" "$WORK/bin/scope-0913"
 
+# ktonpkg's scope CLI at KTONPKG_HOST_REF, only for qa.hostacts (host acts need it; no tag has them yet)
+if [ -n "${KTONPKG_HOST_REF:-}" ]; then
+  echo "== ktonpkg $KTONPKG_HOST_REF scope CLI (host acts)"
+  mkdir -p "$WORK/go/bin-host"
+  docker run --memory "$TEST_MEMORY" --rm --network host -u "$UIDGID" -e HOME=/tmp -e GOPATH="$WORK/go" -e GOCACHE="$WORK/go/cache" -e CGO_ENABLED=0 -e GOTOOLCHAIN=local -e GOFLAGS=-modcacherw \
+    -v "$WORK:$WORK" "$GO_IMAGE" \
+    sh -c "GOBIN=$WORK/go/bin-host go install github.com/gitmick/ktonpkg/cmd/scope@$KTONPKG_HOST_REF"
+  cp "$WORK/go/bin-host/scope" "$WORK/bin/scope-host"
+fi
+
 echo "== seed"
 # EXTRA_FLOWS (optional): a folder with more flows from outside this repository, run on top of these:
 #   hooks.sh   sourced here, before the seed: it may take snapshots (snapshot <name> <git repository>, below) and set
@@ -111,6 +125,20 @@ fi
 docker run --memory "$TEST_MEMORY" --rm --network host -u "$UIDGID" --group-add "$DOCKER_GID" -v /var/run/docker.sock:/var/run/docker.sock $DOCKER_MOUNT -v "$WORK:$WORK" -v "$HERE/seed.sh:/seed.sh:ro" $EXTRA_MOUNT $EXTRA_SEED_ARGS -e INDEX_MEMORY="$INDEX_MEMORY" \
   -v "$COCKPIT:/usr/local/bin/cockpit:ro" -v "$VOCAB:/vocab:ro" -v "$HERE/vocabulary-package:/vocab-package:ro" -v "$HERE:/e2e:ro" -v "$HERE/../../packages/workbench-architecture:/e2e-arch:ro" -e ARCH_QUERIES=/e2e-arch/queries \
   "$NODE_IMAGE" sh /seed.sh "$WORK" /vocab /vocab-package
+
+# W step 10, host actions: the window's own config maps two of qa.hostacts' three acts to harmless command lines (argv,
+# never a shell); the third (purge) is left out and must not be offered. It is local to the folder, as the identity file is.
+if [ -n "${KTONPKG_HOST_REF:-}" ]; then
+mkdir -p "$WORK/repo-w/.kton/local"
+cat > "$WORK/repo-w/.kton/local/host.json" <<'HOSTJSON'
+{
+  "actions": {
+    "qa.hostacts/stop": { "argv": ["/bin/echo", "stopped", "${name}"] },
+    "qa.hostacts/attach": { "argv": ["/bin/echo", "attached", "${name}", "${mode}"] }
+  }
+}
+HOSTJSON
+fi
 
 # S7: one stand-in that answers through the real cockpit unless $WORK/faults/mode says otherwise.
 # Listings (say --json) always pass through: the shell keeps reading its templates.

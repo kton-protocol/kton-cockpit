@@ -99,6 +99,11 @@ export interface UiPackage {
   readonly source?: UiSource | null;
   readonly requires?: readonly UiRequire[] | null;
   readonly references?: readonly UiReference[] | null;
+  /**
+   * The package's host sources (`ui list`, cockpit ui-host-sources): each {id, format, columns?, read?}. Read as objects and
+   * kept; nothing reads them yet (a package's host act needs only the window's own config).
+   */
+  readonly hostSources?: readonly Readonly<Record<string, unknown>>[] | null;
 }
 export interface UiListing {
   readonly packages: readonly UiPackage[];
@@ -223,6 +228,8 @@ export function assertUiListing(v: unknown): UiListing {
       ...(source !== undefined ? { source } : {}),
       ...(requires !== undefined ? { requires } : {}),
       ...(references !== undefined ? { references } : {}),
+      // nothing reads them yet, so a shape this shell does not know is left out, never a refusal of the whole listing
+      ...(Array.isArray(p["hostSources"]) ? { hostSources: p["hostSources"].filter((h): h is Record<string, unknown> => typeof h === "object" && h !== null && !Array.isArray(h)) } : {}),
     } satisfies UiPackage;
   });
   return { packages };
