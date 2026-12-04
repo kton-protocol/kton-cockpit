@@ -289,6 +289,8 @@ export class Workbench {
   private quietTicks = 0;
   /** the poll an event with no graphs started: it compares the answers and re-asks the views, as a timed poll does */
   private legacyRun = false;
+  /** the run in progress is the safety net's quiet read (refresh sets it each run) */
+  private netRun = false;
 
   /**
    * Hear the change events. A cockpit with none (the command line, a serve without events, a failed start) leaves the
@@ -507,10 +509,14 @@ export class Workbench {
     let indexRead = !this.live || explicit || this.eventRuns > 0 || this.ownWrite || this.goodAt === undefined || this.lastError !== undefined;
     // safety net: an event lost on the way (a connection that restarted, a notification that never came) costs at most
     // QUIET_TICKS timer ticks, never forever
+    let net = false;
     if (!indexRead && ++this.quietTicks >= QUIET_TICKS) {
       indexRead = true;
+      net = true;
       this.host.log(`no change event for ${this.quietTicks} ticks: the inbox is read anyway`);
     }
+    // this run is the safety net's: if the answers differ from the last read's, an event was lost and the views ask again (noteClaims)
+    this.netRun = net;
     if (indexRead) this.quietTicks = 0;
     try {
       // one poll's cockpit calls run side by side: the listing, the queries and the packages (ui list, which never
@@ -615,9 +621,12 @@ export class Workbench {
     const before = this.seen;
     this.seen = now;
     // with events the views ask by what an event names; the answers' digest is the poll's way, and only an event that names no graph uses it
-    if (before === undefined || before === now || this.ownWrite || (this.live && !this.legacyRun)) return;
+    const net = this.netRun;
+    this.netRun = false;
+    if (before === undefined || before === now || this.ownWrite || (this.live && !this.legacyRun && !net)) return;
     const n = this.packages.claimsChanged();
-    if (n) this.host.log(`the index has new claims: ${n} open view${n === 1 ? "" : "s"} ask again`);
+    if (net) this.host.log(`the quiet read found changed answers (an event was lost): ${n} open view${n === 1 ? "" : "s"} ask again`);
+    else if (n) this.host.log(`the index has new claims: ${n} open view${n === 1 ? "" : "s"} ask again`);
   }
 
   /** Render open thread, decision and compose panels again, in place. */
