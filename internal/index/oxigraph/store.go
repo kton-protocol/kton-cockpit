@@ -250,6 +250,7 @@ func (d *Daemon) prepareView(ctx context.Context, cfg *config.Config, keys []ed2
 			_ = d.noteRead(ctx, slot, cfg.RepoRoot, inputs, readClock())
 			tr.Mark("keep the view, note the read")
 			ds.swept = d.sweepAfterBuild(ctx, slot, regs)
+			d.startIdleFlush(cfg.RepoRoot)
 			tr.Mark("sweep after a build")
 			return ds, nil
 		}
@@ -305,6 +306,8 @@ func (d *Daemon) prepareView(ctx context.Context, cfg *config.Config, keys []ed2
 	_ = d.noteRead(ctx, slot, cfg.RepoRoot, inputs, readClock())
 	tr.Mark("keep the view, note the read")
 	ds.swept = d.sweepAfterBuild(ctx, slot, regs)
+	// The log this build left is flushed once the index is idle, without this ask waiting (idleflush.go).
+	d.startIdleFlush(cfg.RepoRoot)
 	tr.Mark("sweep after a build")
 	return ds, nil
 }
@@ -1059,6 +1062,13 @@ func (d *Daemon) load(ctx context.Context, mediaType, data string) error {
 // the first and the last of them). A write that is not sent again fails as errDropped once the restart is
 // done, so the build that is done again from the start does not meet the daemon still away.
 func (d *Daemon) do(req *http.Request) ([]byte, error) {
+	// In flight until its answer is read: an idle flush waits for it, and it waits for an idle flush's restart
+	// (idleflush.go).
+	done := d.busy(req.Context())
+	defer done()
+	if inFlight != nil {
+		inFlight(req.URL.Path)
+	}
 	if requestHook != nil {
 		defer requestHook(req, time.Now())
 	}

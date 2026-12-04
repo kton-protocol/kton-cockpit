@@ -58,6 +58,14 @@
 
 ### Fixed
 
+- **An idle index gives its write-ahead log and memory back** (cockpit-runtime 5206edf7). Since #365 the flush
+  ran only before the next build, so an index that built once and went idle kept the build's log and the daemon's
+  memory until a restart (ai1: ~450 MB of log, 736 MiB-1.02 GiB per daemon, 72 % of a 1g limit, nothing running).
+  Now a build that leaves the log above the threshold starts a waiter without waiting for it (`cockpit index flush`,
+  detached, for a command line ask; a goroutine in `mcp`, `serve`, `listen run`), which restarts the daemon flushed
+  once nothing is in flight, nothing was asked for a minute and no build runs, and says so in `flush.log` in the
+  index directory. Every request to the daemon holds `busy.lock` there, shared, while it is in flight. SPEC §12.4.
+
 - **`cockpit scope seed --help` prints usage instead of signing a scope named `--help`** (userinterface
   da39fdd8). `--help`/`-h` anywhere after a command, up to `--`, prints its usage and runs nothing; a scope
   name starting with `-` is refused (`scope.name`), in the Go API too.
