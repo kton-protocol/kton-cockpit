@@ -35,7 +35,7 @@ since the source, each to match ktonpkg (the prototype's review, findings 3-5; t
 
 | file | sha256 |
 |---|---|
-| plan.js | 2a1929f0ed53c5fc88fea6aec3639c5d9c5bcd99484f532cba569f8a62f1aa39 |
+| plan.js | 283f036643275499d8125d07fa8861cadd81412ecab839c2f6ad19b6c52f6932 |
 | packages.js | 06c211e684e3e4fdc4dca78d13e08dd9086b3018ac4feebde7d69b76a27df368 |
 | sparql.js | 16d88eff8eb7ff42dff074ad37a38b2127c2a82235b9216b9ffbb7d6830b4f28 |
 
@@ -44,7 +44,7 @@ binding.
 - plan.js: `subject.scope` hands an act field its id as `sha256:` + lower-case hex, whatever case the caller
   gave (kton-cockpit review N1 of #268): kton ids are lower-case, and the id goes into a signed claim.
   `contentIri` also takes the `sha256:` prefix in any case. ktonpkg binds no act field from `subject.scope`.
-- plan.js, packages.js: host sources, host acts and the side-bar placement as ktonpkg draft #14 (fe8750c,
+- plan.js, packages.js: host sources, host acts and the side-bar placement as ktonpkg draft #14 (d434e7a,
   scope/host.go) admits them for the workbench. A package names ids and shapes
   only; the window's own config maps what they run, and plan runs nothing.
   - `ui/host/<id>.json` (role `host-source`): `{id?, format: rows|text, columns?, read?}`, decoded strictly; a
@@ -58,9 +58,10 @@ binding.
     or an every) and, on a host rows source, one of its columns. One id is declared the same way everywhere
     in the package. The plan carries it as `{intent: "host", label, package, id, kind, holes?, confirm?, when?}`.
     `id`, `kind`, `holes`, `confirm` and `when` on any other act are refused.
-  - a composition's `options: {place: "sidebar", tree: {label, description?, tooltip?, parent?, badge?: {count:
-    "rows", where?}}}`: only on a view, and the tree reads the columns of its one use with a source. The plan
-    carries it on `compositions[]` and on `root`.
+  - a composition's `options: {place: "sidebar", tree: {key?, label, description?, tooltip?, parent?, badge?: {count:
+    "rows", where?}}}`: only on a view, and the tree reads the columns of its one use with a source. `key` is
+    the column that names a row; `description` is a column or a list of columns, each a column of the source,
+    and the plan always carries it as a list. The plan carries the options on `compositions[]` and on `root`.
   - `host` is never wirable, and a block may not emit an act.
   - `host@1` follows ktonpkg's name: it clashes with verticle-core's `host@1`, so ktonpkg
     may rename it before #14 lands, and this mirror will follow.
