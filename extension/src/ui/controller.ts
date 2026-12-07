@@ -325,6 +325,9 @@ export class Workbench {
     this.quietTicks = 0;
     this.learned.learn(ev);
     const legacy = eventKind(ev) === "legacy";
+    // an event that names no graph cannot say which view it concerns: the query trees read again (the poll compares the
+    // answers for the webview views)
+    if (legacy) this.sideBar?.reread();
     if (!legacy) {
       const n = this.packages.claimsMoved(ev, this.learned) + (this.sideBar?.moved(ev, this.learned) ?? 0);
       this.host.log(`the index moved (${ev.all ? "everything" : `${(ev.graphs?.length ?? 0) + (ev.removed?.length ?? 0)} graphs`}): ${n} open view${n === 1 ? "" : "s"} ask again`);
@@ -345,7 +348,11 @@ export class Workbench {
    */
   setFocused(focused: boolean): void {
     this.scheduler.setFocused(focused);
-    if (focused) this.host.hostActions?.sources?.trigger("focus");
+    if (focused) {
+      this.host.hostActions?.sources?.trigger("focus");
+      // a query tree is read again when the window gains focus
+      this.sideBar?.reread();
+    }
     // back: the status bar says polling again at once (the refresh the scheduler starts follows)
     if (focused && (this.goodAt !== undefined || this.lastError !== undefined)) this.render();
   }
@@ -637,6 +644,9 @@ export class Workbench {
   }
 
   private noteClaims(): void {
+    // the query trees of the side bar follow the same reads as the inbox: every timed tick without live events, a read the
+    // events could not name (legacy, or the quiet safety net), and the read after our own signature
+    if (!this.live || this.legacyRun || this.netRun || this.ownWrite) this.sideBar?.reread();
     const now = createHash("sha256").update(JSON.stringify([this.proposals, this.decides, this.messages, this.answers, this.lanes])).digest("hex");
     const before = this.seen;
     this.seen = now;

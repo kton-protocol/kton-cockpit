@@ -1,0 +1,7 @@
+# Requests as the registry holds them (the default graph): a claim said from outside the window shows up here.
+PREFIX nk:  <https://kton.dev/v/>
+PREFIX t:   <https://example.org/workbench-e2e/>
+PREFIX lab: <https://kton.dev/v/lab/>
+SELECT ?msg ?title WHERE {
+  ?msg nk:predicate t:requests ; lab:title ?title .
+} ORDER BY ?title

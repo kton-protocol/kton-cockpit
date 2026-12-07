@@ -345,6 +345,17 @@ export class SideBar {
     );
   }
 
+  /** Read every query tree again now (a timed tick without live events, window focus): a host-source tree keeps its own policy. */
+  reread(): number {
+    let n = 0;
+    this.slots.forEach((s, i) => {
+      if (!s?.placed.query) return;
+      n++;
+      void this.load(i);
+    });
+    return n;
+  }
+
   /** Index events: a query tree whose rows read a graph that moved reads again. */
   moved(ev: IndexMoved, learned: Learned): number {
     let n = 0;

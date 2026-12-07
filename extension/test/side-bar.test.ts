@@ -397,3 +397,31 @@ test("the host checks `when` again on the row as it is now: if it no longer hold
   assert.equal(b.runs.length, 0, "nothing ran");
   assert.equal(b.last()?.nodes[0]?.description, "Failed · Stop is no longer offered on this row");
 });
+
+test("reread: a query tree reads again, a host-source tree keeps its own policy; a moved event matches the tree's read set", async () => {
+  const clock = new Clk();
+  let reads = 0;
+  let rowsNow = ROWS;
+  const shown: Array<ReadonlyArray<SlotView | undefined>> = [];
+  const q = placed({ key: "p/q", composition: "q", title: "Q", query: true, tree: { label: "name", badge: { count: "rows" } }, reads: { everything: false, graphs: new Set(["urn:g"]), scopes: new Set() } });
+  delete (q as { source?: unknown }).source;
+  const h = placed({ key: "p/h", composition: "h", title: "H" });
+  const sb = new SideBar({
+    source: { placedTrees: async () => [q, h], treeRows: async (x) => (x.query ? (reads++, ok(rowsNow)) : ok([])) },
+    port: { show: (s) => void shown.push(s), pick: async () => undefined }, identityName: () => "me", log: () => undefined, clock, now: () => clock.t,
+  });
+  await sb.sync();
+  const first = reads;
+  assert.equal(sb.reread(), 1, "one query tree");
+  await tick();
+  assert.equal(reads, first + 1, "read again");
+  rowsNow = ROWS.slice(0, 1);
+  sb.reread();
+  await tick();
+  assert.equal(shown[shown.length - 1]?.[1]?.badge?.value, 1, "the badge follows the rows (slot 1: h sorts before q)");
+  const { Learned } = await import("../src/events.js");
+  const learned = new Learned();
+  const ev = (graphs: string[]) => ({ slot: "s", all: false, scopes: [], graphs });
+  assert.equal(sb.moved(ev(["urn:other"]), learned), 0, "a graph it does not read");
+  assert.equal(sb.moved(ev(["urn:g"]), learned), 1, "a graph it reads");
+});

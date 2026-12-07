@@ -1812,6 +1812,31 @@ if (seed.w?.proposal && selected("W")) {
     await closeEditors();
   });
 
+  await step("W", 12, "a query-sourced side-bar tree with a badge re-reads when a claim is said from outside: its row and badge change within the event latency (over stdio) or the poll interval", async () => {
+    // gated like W.11
+    if (!existsSync(`${WORK}/bin/scope-host`)) return void console.log("skipped W.12: qa.hostacts not built (KTONPKG_HOST_REF unset)");
+    const listed = JSON.parse((await cockpit(["ui", "list", "--json"], undefined, { repo: "repo-w" })).stdout).packages.find((p) => p.name === "qa.hostacts");
+    if (!listed?.allowed || !Array.isArray(listed.hostSources)) return void console.log("skipped W.12: this cockpit lists no host sources");
+    await closeEditors();
+    await views();
+    const head = page.locator(".pane-header", { hasText: "Tree waiting" }).first();
+    await head.waitFor({ timeout: 60000 });
+    if ((await rowCount("Tree outside claim")) === 0 && (await page.locator(".pane-body:visible .monaco-list-row", { hasText: "Spot checks" }).count()) === 0) await head.click();
+    await settledRows();
+    const badgeNow = async () => Number(((await page.locator(".activitybar .badge-content").allTextContents()).join(" ").match(/\d+/g) ?? ["0"]).map(Number).reduce((a, b) => Math.max(a, b), 0));
+    const before = await badgeNow();
+    const said = await cockpit(["say", "requests", W.proposal, "area=qa", "title=Tree outside claim", "text=t", "why=e2e W.12", "--as", "qa-relay", "--scope", "lanes", "--json"], undefined, { repo: "repo-w" });
+    check(said.code === 0, "a request was said from outside the window", 0, said.code);
+    // the row appears without a Refresh: within the event latency, or two poll intervals without events
+    const viaEvents = /^events/.test((await status().getByText(/^(events|poll \d+ s) · /).first().textContent()) ?? "");
+    const limit = viaEvents ? PT(15000) : PT(75000);
+    await page.locator(".monaco-list-row", { hasText: "Tree outside claim" }).first().waitFor({ timeout: limit });
+    check(true, `the new row showed within ${limit / 1000} s without a Refresh (${viaEvents ? "events" : "poll"})`);
+    const after = await badgeNow();
+    check(after === before + 1, "the badge followed the rows", before + 1, after);
+    await shot("w-tree-query");
+  });
+
   await step("X", 1, "status bar: a status-item answers a line per target; a target whose check is older than its limit says 'status check stopped', never down", async () => {
     const bar = status().locator(".statusbar-item", { hasText: "target-a" }).first();
     await bar.waitFor({ timeout: 90000 });
