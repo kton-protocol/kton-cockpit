@@ -1,2 +1,2 @@
-{"format": "rows", "columns": ["name", "state", "dir", "owner", "attached", "pending", "waiting"],
+{"format": "rows", "columns": ["name", "state", "dir", "owner", "attached", "pending", "waiting", "wakes"],
  "read": ["open", "focus", "afterAct", "refresh", {"interval": 10}]}

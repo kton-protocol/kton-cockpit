@@ -8,7 +8,10 @@
   "place": "sidebar",
   "tree": {
    "label": "name",
-   "description": "state",
+   "description": [
+    "state",
+    "wakes"
+   ],
    "tooltip": [
     "dir",
     "owner"
