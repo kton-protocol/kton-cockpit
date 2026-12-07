@@ -314,7 +314,7 @@ test("stdio: a process that closes its stdin after taking a say: the say ends on
   }
 });
 
-test("stdio: a cockpit that is alive but stopped reading its stdin (the pipe is full, no write ever calls back): the say still ends on its timeout, about a second late at most, once, with the plain timeout text", async () => {
+test("stdio: a cockpit that is alive but stopped reading its stdin (the pipe is full, no write ever calls back): the say still ends on its timeout, about a second late at most, once, with the plain timeout text", { timeout: 5000 }, async () => {
   const dir = mkdtempSync(join(tmpdir(), "fake-serve-"));
   chmodSync(FAKE, 0o755);
   const t = new StdioTransport({ executable: FAKE, cwd: dir, env: { FAKE_SERVE_STOP_READING: "1" }, timeoutMs: 500 });
