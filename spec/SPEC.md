@@ -402,7 +402,9 @@ why?}`). Install MUST refuse the package (`package.requires`) unless each is ins
 that name, at the revision `at` names, whose seal names the head `head` names, checked by ktonpkg's
 `PackageRequireProblems` against the installed revision at that label, else the latest one. The refusal
 names every unmet requirement, not only the first, and nothing is written; so a required package is
-installed first.
+installed first, and a later revision of it installed beside the one named does not unmeet it. Neither
+ktonpkg nor install looks for cycles: two packages that require each other can never both be installed,
+and keeping requires acyclic is the publisher's to do.
 
 For a package a frontend may use, `ui list` also lists its `members` (the sealed revision's parts, each
 `{role, name, hash}`), gives each composition its `hash`, and names a `ui` entry by its path

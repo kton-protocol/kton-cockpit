@@ -79,6 +79,16 @@ func TestInstall_RefusesAPackageWhoseRequiresAreNotMet(t *testing.T) {
 		t.Errorf("install --json of an unmet require: want exit 2 and the refusal object, got %d\n%s", code, stdout)
 	}
 
+	// A later revision installed beside the one it names does not matter: words@v2 beside words@v1, a
+	// requirement of words@v1 is met by v1, not refused for v2 being the latest (kton-review T1 on #406).
+	if _, head2 := buildInto(t, words, "words", "v2", goodVerticle(t, func(string) {}), key); head2 == head {
+		t.Fatal("v2 must seal another head")
+	}
+	if err := install(words); err != nil {
+		t.Fatalf("words v2: %v", err)
+	}
+	refused(review(`{"packages": [{"package": "words", "at": "v3"}]}`), "requires words@v3; the installed revision is v2")
+
 	// Met: installed at the revision and head it names.
 	if err := install(review(`{"packages": [{"package": "words", "at": "v1", "head": "` + head + `", "why": "its templates"}]}`)); err != nil {
 		t.Fatalf("a package whose requires are met: %v", err)
