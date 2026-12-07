@@ -460,6 +460,27 @@ func (h *HeldView) Ask(ctx context.Context, q string) (*Results, error) {
 
 func (h *HeldView) Done(ctx context.Context) { h.d.done(ctx, h.ds) }
 
+// Beside is the held view's claims dataset with the union of the claims taken out (kton-review R5): the default
+// graphs a claims query reads besides that union (the records and the reader graph), and the claim graphs the view
+// lists, the named graphs of every claims query.
+func (h *HeldView) Beside() (def []string, graphs []ClaimGraph) {
+	for _, g := range h.ds.claims {
+		if g != claimsIRI(h.ds.slot) {
+			def = append(def, g)
+		}
+	}
+	return def, append([]ClaimGraph(nil), h.ds.graphs...)
+}
+
+// AskIn runs q over the held view's claim graphs as named graphs, with def as its default graphs.
+func (h *HeldView) AskIn(ctx context.Context, def []string, q string) (*Results, error) {
+	body, err := h.d.post(ctx, "/query", "application/sparql-results+json", datasetForm(def, h.ds.scopes, q))
+	if err != nil {
+		return nil, err
+	}
+	return ParseResults(body)
+}
+
 // SweepShared runs the sweep's collection of shared graphs and reader graph generations no view lists (ADR-025 D2.6)
 // alone, for a test; n is how many graphs were emptied.
 func (d *Daemon) SweepShared(ctx context.Context, protect []string) (int, error) {
