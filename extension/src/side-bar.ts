@@ -242,6 +242,8 @@ export interface SideBarDeps {
   host?: HostBackend;
   identityName(): string;
   log(line: string): void;
+  /** kton.sideBar.hide: compositions (<package>/<composition>) left out of the side bar */
+  hidden?(): readonly string[];
   clock?: Clock;
   now?(): number;
 }
@@ -253,6 +255,12 @@ interface Slot {
   built?: Built;
   visible: boolean;
   states: Map<string, NodeState & { until: number }>;
+  /** the badge as last logged ("none" or the count) */
+  badgeLogged?: string;
+  /** the row count as last logged */
+  rowsLogged?: number;
+  /** the number of the newest read started: an older answer that arrives later is dropped */
+  seq?: number;
 }
 
 export class SideBar {
@@ -268,7 +276,8 @@ export class SideBar {
 
   /** The packages changed (or the window starts): the placed compositions again, each in its slot. */
   async sync(): Promise<void> {
-    const placed = await this.d.source.placedTrees();
+    const hide = this.d.hidden?.() ?? [];
+    const placed = (await this.d.source.placedTrees()).filter((p) => !hide.includes(p.key));
     const { slots, over } = assignSlots(placed, this.slots.map((s) => s?.placed.key));
     const key = over.map((o) => o.key).join(",");
     if (key !== this.overLogged) {
@@ -311,9 +320,17 @@ export class SideBar {
   async load(i: number): Promise<void> {
     const s = this.slots[i];
     if (!s) return;
+    // reads can overlap (a tick, a focus, an event without graphs, the read after a signature): only the newest one
+    // started is shown, so a slower older answer never replaces a newer one
+    const n = (s.seq = (s.seq ?? 0) + 1);
     const r = await this.d.source.treeRows(s.placed);
-    if (this.slots[i] !== s) return;
+    if (this.slots[i] !== s || n !== s.seq) return;
     s.read = r;
+    // one log line per change of the row count: a re-read that found other rows (the e2e reads it)
+    if (r.ok && s.rowsLogged !== r.rows.length) {
+      s.rowsLogged = r.rows.length;
+      this.d.log(`side bar: ${s.placed.title}: ${r.rows.length} rows`);
+    }
     // a Failed note goes when this read shows its row changed (or gone)
     if ([...s.states.values()].some((v) => v.phase === "failed")) {
       const rows = buildTree(i, s.placed, r, { me: this.d.identityName(), ...(this.d.host ? { host: this.d.host } : {}) }).rows;
@@ -345,6 +362,17 @@ export class SideBar {
     );
   }
 
+  /** Read every query tree again now (a timed tick without live events, window focus): a host-source tree keeps its own policy. */
+  reread(): number {
+    let n = 0;
+    this.slots.forEach((s, i) => {
+      if (!s?.placed.query) return;
+      n++;
+      void this.load(i);
+    });
+    return n;
+  }
+
   /** Index events: a query tree whose rows read a graph that moved reads again. */
   moved(ev: IndexMoved, learned: Learned): number {
     let n = 0;
@@ -370,6 +398,12 @@ export class SideBar {
       if (!s) return undefined;
       const read: TreeRows = s.read ?? { ok: true, rows: [] };
       s.built = buildTree(i, s.placed, read, { me, ...(this.d.host ? { host: this.d.host } : {}), state: this.stateOf(i) });
+      // one log line per change of the badge, which the e2e reads (VS Code shows a view's badge on its container's icon, not in the DOM per view)
+      const shown = s.built.badge ? String(s.built.badge.value) : "none";
+      if (s.badgeLogged !== shown) {
+        s.badgeLogged = shown;
+        this.d.log(`side bar: ${s.placed.title}: badge ${shown}`);
+      }
       return { title: s.placed.title, nodes: s.built.nodes, ...(s.built.badge ? { badge: s.built.badge } : {}) };
     });
     this.d.port.show(out);

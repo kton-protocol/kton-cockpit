@@ -203,6 +203,7 @@ cat > "$WORK/cs/data/User/settings.json" <<EOF
   "kton.identity.personTiers": [],
   "kton.poll.seconds": $POLL_SECONDS,
   "kton.sources.dir": "$WORK/mirrors",
+  "kton.sideBar.hide": ["qa.hostacts/waiting"],
   "kton.artifacts.dir": "$WORK/artifacts",
   "security.workspace.trust.enabled": false,
   "workbench.startupEditor": "none",

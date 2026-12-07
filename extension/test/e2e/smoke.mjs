@@ -5,7 +5,7 @@
 // Env: CS_URL (code-server with the folder open), OUT (screenshots, results), WORK (the work dir).
 import { chromium } from "playwright";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { runRecord } from "./runrecord.mjs";
 
 const { CS_URL: URL, OUT, WORK } = process.env;
@@ -1455,6 +1455,30 @@ if (seed.w?.proposal && selected("W")) {
     await f.locator('[data-use$="top/summary#counts"] [data-figure]').first().waitFor({ timeout: 60000 });
     return f;
   }
+  /**
+   * A side-bar tree's badge as the shell last logged it ("side bar: <title>: badge N|none", once per change): VS Code shows a
+   * view's badge on its container's icon, mixed with the other views' and the other containers', so the DOM cannot say it.
+   * The newest output log wins (a rebuilt window starts a new one).
+   */
+  const treeBadge = (title) => {
+    const files = [];
+    const walk = (d) => { for (const f of (existsSync(d) ? readdirSync(d, { withFileTypes: true }) : [])) f.isDirectory() ? walk(`${d}/${f.name}`) : /kton cockpit workbench\.log$/.test(f.name) && files.push(`${d}/${f.name}`); };
+    walk(`${WORK}/cs/data/logs`);
+    const re = new RegExp(`side bar: ${title.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}: badge (\\d+|none)`, "g");
+    for (const f of files.sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs)) {
+      const all = [...readFileSync(f, "utf8").matchAll(re)];
+      if (all.length) return all[all.length - 1][1];
+    }
+    return undefined;
+  };
+  async function badgeIs(title, want, timeout = 30000) {
+    const end = Date.now() + timeout;
+    for (;;) {
+      const got = treeBadge(title);
+      if (got === String(want) || Date.now() > end) return got;
+      await page.waitForTimeout(500);
+    }
+  }
   /** The workbench's output channel as code-server logs it (the nudge lines are printed there). */
   const outputLog = () => {
     const files = [];
@@ -1802,10 +1826,9 @@ if (seed.w?.proposal && selected("W")) {
     check(/alpha\s*2/.test(alpha), "a parent node per distinct group, its description the child count", "alpha 2", alpha);
     check((await rowCount("s1")) >= 1 && (await rowCount("s2")) >= 1 && (await rowCount("s3")) >= 1, "the three rows are shown under their parents");
     check((await rowCount("idle · lane-x")) >= 1, "a row's description joins its columns with ·", "idle · lane-x", await page.locator(".monaco-list-row").allTextContents());
-    // the badge counts the rows whose owner is lane-x (two): it sits on the view, with a tooltip
-    const badge = ((await page.locator(".pane-header", { hasText: "Tree sessions" }).first().textContent()) ?? "").replace(/\s+/g, " ");
-    const abadge = ((await page.locator(".activitybar .badge-content").allTextContents()).join(" ") || badge);
-    check(/\b2\b/.test(abadge), "the badge shows 2 (the rows owned by lane-x)", "2", abadge);
+    // the badge counts the rows whose owner is lane-x (two): read from the shell's log line (the icon's badge mixes every tree's)
+    const sessionsBadge = await badgeIs("Tree sessions", 2);
+    check(sessionsBadge === "2", "the badge shows 2 (the rows owned by lane-x)", "2", sessionsBadge);
     // one inline `Actions…` on s1 (state idle): a quick pick of the offered acts, then Stop's confirm step (Cancel first)
     const r1 = page.locator(".monaco-list-row", { hasText: "s1" }).first();
     await r1.hover();
@@ -1863,6 +1886,57 @@ if (seed.w?.proposal && selected("W")) {
     check(!over, "the text does not scroll sideways", false, over);
     await shot("w-host-text");
     await closeEditors();
+  });
+
+  await step("W", 12, "a query-sourced side-bar tree with a badge re-reads when a claim is said from outside: its badge follows within the event latency (over stdio) or the poll interval (read from the shell's log, no clicks)", async () => {
+    // gated like W.11
+    if (!existsSync(`${WORK}/bin/scope-host`)) return void console.log("skipped W.12: qa.hostacts not built (KTONPKG_HOST_REF unset)");
+    const listed = JSON.parse((await cockpit(["ui", "list", "--json"], undefined, { repo: "repo-w" })).stdout).packages.find((p) => p.name === "qa.hostacts");
+    if (!listed?.allowed || !Array.isArray(listed.hostSources)) return void console.log("skipped W.12: this cockpit lists no host sources");
+    // the `waiting` tree is hidden by the window's setting (it would crowd the short side bar for the other steps): shown for this step only.
+    // Flow W's window has repo-w open, so its workspace settings are repo-w's (setWorkspace writes repo's, which this window doesn't read).
+    const wsFile = `${WORK}/repo-w/.vscode/settings.json`;
+    const wsBefore = existsSync(wsFile) ? readFileSync(wsFile, "utf8") : undefined;
+    const setFolder = (patch) => {
+      mkdirSync(`${WORK}/repo-w/.vscode`, { recursive: true });
+      writeFileSync(wsFile, JSON.stringify({ ...(wsBefore ? JSON.parse(wsBefore) : {}), ...patch }, null, 2));
+    };
+    setFolder({ "kton.sideBar.hide": [] });
+    try {
+      // the shell logs the badge once when the tree is shown (before its first read: "none") and again after the read; the
+      // "N rows" line marks that first read, so the count before the outside claim is the badge after it
+      const rowsLine = /side bar: Tree waiting: (\d+) rows/g;
+      const firstRead = () => {
+        const dir = `${WORK}/cs/data/logs`;
+        const files = [];
+        const walk = (d) => { for (const f of (existsSync(d) ? readdirSync(d, { withFileTypes: true }) : [])) f.isDirectory() ? walk(`${d}/${f.name}`) : /kton cockpit workbench\.log$/.test(f.name) && files.push(`${d}/${f.name}`); };
+        walk(dir);
+        const newest = files.sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs)[0];
+        return newest ? [...readFileSync(newest, "utf8").matchAll(rowsLine)].length > 0 : false;
+      };
+      const end = Date.now() + PT(90000);
+      while (!firstRead() && Date.now() < end) await page.waitForTimeout(500);
+      await page.waitForTimeout(1000); // the badge line follows the rows line in the same render
+      const first = treeBadge("Tree waiting");
+      check(first !== undefined, "the shell logged the tree's badge once it was shown and read", "side bar: Tree waiting: badge N", String(first));
+      const before = first === "none" || first === undefined ? 0 : Number(first);
+      // about a subject of its own: a request about W.proposal would change what X.2 finds when it opens the proposal by id
+      const said = await cockpit(["say", "requests", "https://example.org/workbench-e2e/w12-outside", "area=qa", "title=Tree outside claim", "text=t", "why=e2e W.12", "--as", "qa-relay", "--scope", "lanes", "--json"], undefined, { repo: "repo-w" });
+      check(said.code === 0, "a request was said from outside the window", 0, said.code);
+      // without a Refresh: within the event latency, or two poll intervals without events
+      const viaEvents = /^events/.test((await status().getByText(/^(events|poll \d+ s) · /).first().textContent()) ?? "");
+      const limit = viaEvents ? PT(15000) : PT(75000);
+      const after = await badgeIs("Tree waiting", before + 1, limit);
+      check(after === String(before + 1), `the tree's badge followed the rows within ${limit / 1000} s (${viaEvents ? "events" : "poll"})`, String(before + 1), String(after));
+    } finally {
+      // back as it was: repo-w's own settings file (or none), so the user-level hide applies again
+      if (wsBefore === undefined) rmSync(wsFile, { force: true });
+      else writeFileSync(wsFile, wsBefore);
+      // the setting change rebuilds the window: let it settle before the next steps (as other steps do after a rebuild)
+      await status().getByText(/^(events|poll \d+ s) · /).first().waitFor({ timeout: PT(30000) }).catch(() => {});
+      await page.waitForTimeout(Math.max(8000, PT(500)));
+      await closeEditors();
+    }
   });
 
   await step("X", 1, "status bar: a status-item answers a line per target; a target whose check is older than its limit says 'status check stopped', never down", async () => {

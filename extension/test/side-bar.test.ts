@@ -397,3 +397,113 @@ test("the host checks `when` again on the row as it is now: if it no longer hold
   assert.equal(b.runs.length, 0, "nothing ran");
   assert.equal(b.last()?.nodes[0]?.description, "Failed · Stop is no longer offered on this row");
 });
+
+test("reread: a query tree reads again, a host-source tree keeps its own policy; a moved event matches the tree's read set", async () => {
+  const clock = new Clk();
+  let reads = 0;
+  let rowsNow = ROWS;
+  const shown: Array<ReadonlyArray<SlotView | undefined>> = [];
+  const q = placed({ key: "p/q", composition: "q", title: "Q", query: true, tree: { label: "name", badge: { count: "rows" } }, reads: { everything: false, graphs: new Set(["urn:g"]), scopes: new Set() } });
+  delete (q as { source?: unknown }).source;
+  const h = placed({ key: "p/h", composition: "h", title: "H" });
+  const sb = new SideBar({
+    source: { placedTrees: async () => [q, h], treeRows: async (x) => (x.query ? (reads++, ok(rowsNow)) : ok([])) },
+    port: { show: (s) => void shown.push(s), pick: async () => undefined }, identityName: () => "me", log: () => undefined, clock, now: () => clock.t,
+  });
+  await sb.sync();
+  const first = reads;
+  assert.equal(sb.reread(), 1, "one query tree");
+  await tick();
+  assert.equal(reads, first + 1, "read again");
+  rowsNow = ROWS.slice(0, 1);
+  sb.reread();
+  await tick();
+  assert.equal(shown[shown.length - 1]?.[1]?.badge?.value, 1, "the badge follows the rows (slot 1: h sorts before q)");
+  const { Learned } = await import("../src/events.js");
+  const learned = new Learned();
+  const ev = (graphs: string[]) => ({ slot: "s", all: false, scopes: [], graphs });
+  assert.equal(sb.moved(ev(["urn:other"]), learned), 0, "a graph it does not read");
+  assert.equal(sb.moved(ev(["urn:g"]), learned), 1, "a graph it reads");
+});
+
+test("reread: overlapping reads show the newest one started; an older answer that arrives later is dropped", async () => {
+  const clock = new Clk();
+  const shown: Array<ReadonlyArray<SlotView | undefined>> = [];
+  const logs: string[] = [];
+  const q = placed({ key: "p/q", composition: "q", title: "Q", query: true, tree: { label: "name", badge: { count: "rows" } }, reads: { everything: true, graphs: new Set(), scopes: new Set() } });
+  delete (q as { source?: unknown }).source;
+  // each read waits until the test answers it, in the order the test chooses
+  const pending: Array<(rows: typeof ROWS) => void> = [];
+  let first = true;
+  const sb = new SideBar({
+    source: {
+      placedTrees: async () => [q],
+      treeRows: (x) => {
+        if (first) { first = false; return Promise.resolve(ok(ROWS)); }
+        return new Promise((res) => pending.push((rows) => res(ok(rows))));
+      },
+    },
+    port: { show: (s) => void shown.push(s), pick: async () => undefined }, identityName: () => "me", log: (l) => void logs.push(l), clock, now: () => clock.t,
+  });
+  await sb.sync();
+  sb.reread(); // the older read
+  sb.reread(); // the newer read
+  await tick();
+  assert.equal(pending.length, 2, "two reads are running");
+  pending[1]?.(ROWS.slice(0, 1)); // the newer answers first: 1 row
+  await tick();
+  pending[0]?.(ROWS); // the older answers later: all rows
+  await tick();
+  assert.equal(shown[shown.length - 1]?.[0]?.badge?.value, 1, "the newer answer stays shown");
+  assert.equal(logs.filter((l) => /: \d+ rows$/.test(l)).at(-1), "side bar: Q: 1 rows", "the log ends with the newer count");
+});
+
+test("the badge is logged once per change, by the tree's title (the e2e reads it from the window's log)", async () => {
+  const clock = new Clk();
+  let rowsNow = ROWS;
+  const logs: string[] = [];
+  const q = placed({ key: "p/q", composition: "q", title: "Q", query: true, tree: { label: "name", badge: { count: "rows" } } });
+  delete (q as { source?: unknown }).source;
+  const sb = new SideBar({
+    source: { placedTrees: async () => [q], treeRows: async () => ok(rowsNow) },
+    port: { show: () => undefined, pick: async () => undefined }, identityName: () => "me", log: (l) => logs.push(l), clock, now: () => clock.t,
+  });
+  await sb.sync();
+  sb.reread();
+  await tick();
+  rowsNow = ROWS.slice(0, 1);
+  sb.reread();
+  await tick();
+  rowsNow = [];
+  sb.reread();
+  await tick();
+  assert.deepEqual(logs.filter((l) => /badge/.test(l)), ["side bar: Q: badge none", "side bar: Q: badge 3", "side bar: Q: badge 1", "side bar: Q: badge none"]);
+});
+
+test("a hidden composition (kton.sideBar.hide) takes no slot and is never read; the row count is logged once per change", async () => {
+  const clock = new Clk();
+  let rowsNow = ROWS;
+  let reads = 0;
+  const logs: string[] = [];
+  const shown: Array<ReadonlyArray<SlotView | undefined>> = [];
+  let hide: string[] = ["p/q"];
+  const q = placed({ key: "p/q", composition: "q", title: "Q", query: true, tree: { label: "name" } });
+  delete (q as { source?: unknown }).source;
+  const sb = new SideBar({
+    source: { placedTrees: async () => [q], treeRows: async () => (reads++, ok(rowsNow)) },
+    port: { show: (s) => void shown.push(s), pick: async () => undefined }, identityName: () => "me", log: (l) => logs.push(l), hidden: () => hide, clock, now: () => clock.t,
+  });
+  await sb.sync();
+  assert.equal(reads, 0, "never read");
+  assert.deepEqual(shown[shown.length - 1]?.filter(Boolean), []);
+  hide = [];
+  await sb.sync();
+  await tick();
+  assert.equal(shown[shown.length - 1]?.[0]?.title, "Q");
+  rowsNow = ROWS.slice(0, 1);
+  sb.reread();
+  await tick();
+  sb.reread();
+  await tick();
+  assert.deepEqual(logs.filter((l) => /rows$/.test(l)), ["side bar: Q: 3 rows", "side bar: Q: 1 rows"], "once per change");
+});
