@@ -460,7 +460,7 @@ test("the workbench has no Lanes view: no tree is registered or set for it, and 
 });
 
 test("surfaces: without a source the switch is hidden and the inbox shows every area; a command says why; no surfaces file is read", async () => {
-  const none = await setup({ surfaceSource: undefined });
+  const none = await setup({ surfaceSource: { surfaces: async () => undefined } });
   assert.equal(none.h.status.get("surface"), "", "the switch is hidden");
   assert.equal((none.h.trees["inbox"] ?? []).length, 1, "every area shows (the qa request)");
   await none.wb.switchSurface("ops");
