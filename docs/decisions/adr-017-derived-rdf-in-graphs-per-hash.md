@@ -283,6 +283,6 @@ own limits (sections 6 and 9). The per-source switch of 20.11. is back, as `"loa
 (the coordinator's choice on 07.12., for MH's report). kton-review's D4 stands for every catalogue that is not
 the caller's: a query still never reads another repository's catalogue; it reverses only in that a configured
 source's loads now reach the caller, through the caller's own catalogue for it. MH's 20.11. rule stands: nothing
-about a load is signed. Changed with it: SPEC §9.8, §9.9, §12.6, §13; ADR-016 (the load list is shared); the
+about a load is signed. Changed with it: SPEC §9.8, SPEC §9.9, SPEC §12.6, SPEC §13; ADR-016 (the load list is shared); the
 configuration schema (`federation.sources[].loads`).
 

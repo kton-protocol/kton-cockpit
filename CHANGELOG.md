@@ -95,7 +95,7 @@ transports (#395, #404, #408, #409; below). kton v0.5.4, ktonpkg v0.11.0, unchan
   amended); `.kton/local/loaded.json` is read while there is no shared list and removed when it is written: a repository
   that loaded before shares its list at its next `cockpit load` or `--drop` (loading an already loaded file again
   is enough; it changes nothing in the index).
-  SPEC §9.8, §9.9, §12.6, §13.
+  SPEC §9.8, SPEC §9.9, SPEC §12.6, SPEC §13.
 
 - **An idle index gives its write-ahead log and memory back** (cockpit-runtime 5206edf7). Since #365 the flush
   ran only before the next build, so an index that built once and went idle kept the build's log and the daemon's
