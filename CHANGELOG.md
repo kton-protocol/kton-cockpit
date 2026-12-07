@@ -1,6 +1,29 @@
 # Changelog
 
-## Unreleased
+## v0.5.22 — 2026-12-07
+
+Brings the plain git backend (ADR-027, MH 07.12.; #418 the decision, #420 the build): git mode binds a checkout of
+any remote as given (Bitbucket, a bare repository, GitHub alike), commits and pushes its own branch, and federation
+sources name a remote and a branch, so branches of one repository (persona branches) federate each other with one
+fetch. GitHub is a host on top: the `{"owner", "name"}` shorthand, raw permalinks and the token, which now goes
+only to github.com itself. Also: a federation source's loaded files come along (#413, on by default), and an
+identity fact's `why` names files without their directories (#415). kton v0.5.4, ktonpkg v0.11.0, unchanged.
+Reviewed by kton-review.
+
+### Migrating from v0.5.21
+
+- **Repository block:** existing `{"owner", "name"}` configurations bind as before through the GitHub host. A new
+  checkout on another remote takes `{"remote": "<origin as given>", "branch": "<optional>"}` (`cockpit init`
+  writes it for a non-GitHub origin); never both forms.
+- **Changed behaviour:** `cockpit sync` merges origin's branch of the checked-out branch's name (git pull merged
+  the configured upstream); a detached HEAD is refused for commit and push, in the shorthand too; every
+  `remote.origin.url` entry must name the configured remote, the first being the one fetched; a remote that only
+  mentions github.com (a mirror, a lookalike host) is not GitHub, so it gets no token and no raw permalinks.
+- **Federation sources:** `{"name", "remote", "branch"}` is the new form; `{"kind": "git", "url"}` still reads. A
+  per-source clone left in the source cache is replaced on first read (one fetch).
+- **Loads of a source (#413):** a source's loaded files are read from its `.kton/loaded.json`, which is shared
+  from this version on: files a source loaded with an earlier version are shared only after its next
+  `cockpit load` (or `load --drop`) there. `federation.sources[].loads: false` turns it off per source.
 
 ### Added
 
