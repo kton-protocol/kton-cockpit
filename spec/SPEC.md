@@ -1386,6 +1386,9 @@ way a repo backend is registered (§5.5).
   (a site and the packages installed in it, each with its own records). Each is read as it is; none
   is copied into another.
 - A source adds records, never signers: the configured trust tiers remain the ceiling (§9.1).
+- A source adds the files it loaded too (§12.6), unless its entry says `"loads": false`: they are named
+  graphs of this repository's queries, each read from the source and checked against its hash. They are
+  content, attributed only by a foton the trust tiers verify, as every loaded file is.
 - A source adds records, never vocabulary: a source's claim reads through this repository's templates and
   aliases (§9.11). One predicate, one template: a source's claim whose predicate a template here declares
   reads that template's field terms; one whose predicate no template here declares keeps `lab:<field>`.
@@ -1462,11 +1465,12 @@ decided on the query's words, not inside its strings, IRIs or comments. It is re
 read (version 2: each registry's sorted record and claim ids, each scope's tips, the trust keys and tiers,
 the view it was evaluated with — the signers' names, the templates, the alias files and the row templates —,
 the admitted package revisions, the projection version, the engine, and in the claims dataset with
-`index.derived` on each file loaded for the repository, by its hash and media type), output its result as a sorted multiset
+`index.derived` on each file loaded for the repository, its own loads and its sources' (§12.6), by its hash and media type), output its result as a sorted multiset
 of terms in N-Triples form; it MUST be evaluated with the pinned trust and view, not the repository's
 present. Every byte named is put in the content store, and the registry and the content store are persisted.
 The answer carries the run (`run`). A second run of the same query is another record: the first is now in
-what it reads. A loaded file whose bytes are no longer those it was loaded as MUST refuse the run, named. Every loaded file
+what it reads. A loaded file whose bytes are no longer those it was loaded as MUST refuse the run, named; a source's
+such file is left out of the run, as the index leaves it out. Every loaded file
 a run reads MUST pass a load's checks, at the run and at each reproduction under the reader's own
 configuration (a type a load reads, no XML entities, `index.derived.maxBytes`, and all of them together
 within `index.derived.maxTriples`), and the engine MUST run bounded in memory (`query.memory`, 4g by
@@ -2418,22 +2422,43 @@ operator command, not a verb: it signs nothing and writes no record.
 - The shared daemon starts with the larger of its index directory's `memory` file (one limit, like `4g`)
   and the starting repository's `index.memory`; a file that is no limit is named by `doctor` and not used.
   `doctor` says what the shared daemon runs with and where that came from.
-- The index keeps a catalogue per repository (a digest of its resolved root). A query's named graphs MUST be
-  the graphs in its own repository's catalogue, listed in the request, and nothing else; its default graph
-  is the view as in §12.4. So a loaded fact is reached only through `GRAPH`, never in the claim view, and
-  every answer that uses one can name its graph, which is its hash.
-- `--drop <sha256>` takes a graph out of the repository's catalogue, and out of the store only when no
-  catalogue lists it. `--list` names what is loaded, and what the load list names that could not be loaded.
-- The checkout keeps a load list (`.kton/local/loaded.json`), local and unsigned. When a query finds a hash
-  of it missing from the catalogue (after a rebuild, a schema change, a cleared cache), it MUST read the file
-  again, check it against the hash and load it. One that is gone or changed is not loaded, and the answer
-  MUST count it (`loadMissing`).
+- The index keeps a catalogue per repository (a digest of its resolved root), and per repository one for each
+  federation source whose loads come along (below). A query's named graphs MUST be the graphs in those
+  catalogues of its own repository, listed in the request, and nothing else: another repository's on this
+  machine, and a source's it does not read, never; its default graph is the view as in §12.4. So a loaded fact
+  is reached only through `GRAPH`, never in the claim view, and every answer that uses one can name its graph,
+  which is its hash.
+- `--drop <sha256>` takes a graph out of the repository's catalogue and off its load list, and out of the store
+  only when no catalogue lists it. `--list` names what is loaded, by which source if not by the repository,
+  and what a load list names that could not be loaded, with the source whose list it is.
+- The repository keeps a load list (`.kton/loaded.json`: each hash, the path in the repository or `sha256:` it
+  was loaded from, its media type), unsigned, written by a load and a drop and shared as every write of the
+  repository is (a commit and a push in git mode). A list in `.kton/local/loaded.json` (v0.5.20 and earlier) is
+  read while there is no shared one, and removed when it is written. When a query finds a hash of it missing
+  from the catalogue (after a rebuild, a schema change, a cleared cache), it MUST read the file again, check it
+  against the hash and load it. One that is gone or changed is not loaded, and the answer MUST count it
+  (`loadMissing`).
+- **A federation source's loads come along** (§9.8, ADR-017 section 6): for every source whose entry does not
+  say `"loads": false`, a query and `--list` MUST read the source's load list as the source is here (a
+  directory in place, a git source's clone as last pulled; never the network), read each file it names from
+  the source (a path inside the source's tree, never its `.kton/local/` or a key; a `sha256:` from its
+  `.kton/blobs`), and load it into the source's catalogue only when its bytes hash to the hash listed and it
+  passes this repository's checks and limits (`index.derived.maxBytes`, and `maxTriples` over all the
+  repository's catalogues together), as its own load would. One that does not is not loaded, and is counted
+  (`loadMissing`) and named. A hash the repository's own catalogue, or an earlier source's, holds is loaded once,
+  into the first. What the source's list no longer names, and every graph of a source no longer configured or
+  whose loads no longer come along, MUST leave the source's catalogue, and the store when no catalogue lists it.
+  Nothing about a source's load is trusted: the hash is what the bytes are, and who produced them is said only
+  by a foton the trust tiers verify.
 - A loaded graph is derived content, not a claim: a check for the foton that produced a file reads the view,
   never the file's own triples.
 
 > **Checked by:** `TestLoad_AFileIsAGraphNamedByItsHash`, `TestLoad_Refuses`,
 > `TestLoad_TheIndexLoadsAgainFromTheLoadList`, `TestLoad_AFileCannotNameItsOwnProducer`,
 > `TestLoad_AGraphTwoRepositoriesLoadedStaysUntilBothDropIt`, `TestLoad_AFileThatHashesToARecordIsRefused`,
+> `TestLoad_ADirSourcesLoadsComeAlong`, `TestLoad_AGitSourcesLoadsComeAlong`, `TestLoad_ASourceWithLoadsOffBringsNone`,
+> `TestLoad_ASourcesChangedFileIsRefusedAndNamed`, `TestLoad_ARemovedSourcesGraphsLeave`,
+> `TestLoad_ASourcesFilesAreUnderTheReadersLimits`,
 > `TestLoad_APathIsCheckedWhereItLeads`, `TestLoad_TheTripleLimitAndAChangedFile`,
 > `TestLoadGraph_NeverWritesOverARecordsGraph`, `TestLoad_AnOwnIndexIsNotBoundByTheSharedLimit` (all `-tags docker`),
 > `TestLoad_TheSharedIndexTakesABoundedLoad`, `TestWanted_TheMemoryFileIsTheFloor`, `TestSharedIndex_ByDirectoryAndAddress`.
@@ -2599,7 +2624,7 @@ From the governing design, restated normatively:
 - No **authoritative** state of its own beyond that static configuration. Derived caches (the index
   of §12.4, source clones) are allowed when they are rebuildable from the substrate alone, are never
   consulted for the binding verdict or the trust tier, and deleting them changes no answer. What `cockpit
-  load` put in (§12.6) is loaded again from the checkout's load list and the files it names; a file no
+  load` put in (§12.6) is loaded again from the load lists (the repository's and its sources') and the files they name; a file no
   longer there is counted in the answer, never silently missing. (The
   former "no fourth verb" is lifted by [ADR-009](../docs/decisions/adr-009-no-fixed-verb-count.md): a
   verb may be added; each one has a single implementation for every transport, sits under the

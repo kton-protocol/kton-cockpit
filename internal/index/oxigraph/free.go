@@ -147,7 +147,8 @@ func FreeIn(ctx context.Context, d *Daemon, cfg *config.Config, keys []ed25519.P
 	var read []ClaimGraph
 	if dataset != DatasetNanopub {
 		// The graphs loaded for this repository are the named graphs (ADR-017, section 5): a derived fact
-		// is reached only through GRAPH ?g, never in the claim view, and only this repository's loads.
+		// is reached only through GRAPH ?g, never in the claim view, and only this repository's loads and
+		// those of its federation sources whose loads come along (section 6).
 		var named []string
 		def, scopes, graphs := ds.claims, ds.scopes, ds.graphs
 		if narrow != nil {
@@ -163,7 +164,7 @@ func FreeIn(ctx context.Context, d *Daemon, cfg *config.Config, keys []ed25519.P
 			def = append(def, union)
 		}
 		if cfg.Raw.Index.Derived.Enabled {
-			if named, err = d.LoadedGraphs(ctx, cfg.RepoRoot); err != nil {
+			if named, err = d.LoadedGraphs(ctx, cfg); err != nil {
 				return nil, err
 			}
 			if narrow != nil {
@@ -176,8 +177,12 @@ func FreeIn(ctx context.Context, d *Daemon, cfg *config.Config, keys []ed25519.P
 			}
 			// The description of the repository's loaded graphs (nk:LoadedGraph, ADR-018 section 4a): listed
 			// per request as this repository's default graph, so another repository on the same view never
-			// sees it (kton-review B1 on ADR-018); the catalogue's bookkeeping stays unlisted.
-			def = append(append([]string(nil), def...), DescribedIRI(cfg.RepoRoot))
+			// sees it (kton-review B1 on ADR-018); the catalogue's bookkeeping stays unlisted. Its sources'
+			// loaded graphs are described too (ADR-017, section 6).
+			def = append([]string(nil), def...)
+			for _, c := range Catalogues(cfg) {
+				def = append(def, c.DescribedIRI())
+			}
 		}
 		loaded = len(named)
 		// And the view's claim graphs, one per scope (ADR-018): GRAPH ?g reads one scope's claims.

@@ -364,13 +364,14 @@ func pinDataset(ctx context.Context, cfg *config.Config, dataset string, binding
 	}
 	pinned := &pinnedSet{inputs: inputs, ids: map[string]bool{}, sources: map[string][]string{}}
 	withLoads := dataset == oxigraph.DatasetClaims && cfg.Raw.Index.Derived.Enabled
-	var list []loadEntry
+	var list []sourcedEntry
 	if withLoads {
-		if list, err = readLoadList(cfg); err != nil {
+		// Its own loads and its sources' (ADR-017, section 6), as a query of the index reads them.
+		if list, err = loadedEntries(ctx, cfg); err != nil {
 			return nil, nil, nil, err
 		}
 	}
-	scopes, loads, err := narrowTo(cfg, graphs, list)
+	scopes, loads, err := narrowTo(cfg, graphs, entriesOf(list))
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -467,7 +468,10 @@ func pinDataset(ctx context.Context, cfg *config.Config, dataset string, binding
 			if loads != nil && !loads[e.Hash] {
 				continue // narrowed out (--graph)
 			}
-			b, hex, err := loadBytes(cfg, e.From)
+			b, hex, err := e.read()
+			if e.source != "" && (err != nil || "sha256:"+hex != e.Hash) {
+				continue // not in the index either: a source's file that is gone or changed is counted there, not read
+			}
 			if err != nil || "sha256:"+hex != e.Hash {
 				return nil, nil, nil, fmt.Errorf("the loaded graph %s (from %s) no longer has its bytes there: load it again or drop it (cockpit load --drop %s)", e.Hash, e.From, e.Hash)
 			}

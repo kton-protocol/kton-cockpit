@@ -108,6 +108,26 @@ func Kinds() []string {
 	return slices.Sorted(maps.Keys(kinds))
 }
 
+// Treer is a kind whose source can be read as files where it is now, with no fetch: a directory in place,
+// a git source's clone at the revision it was last pulled to (dir is "" while there is no clone yet).
+// Optional. A source's loaded files and its load list are read through it (ADR-017, section 6): a query
+// never goes to the network.
+type Treer interface {
+	Tree(s Spec, base, cache string) (dir string, err error)
+}
+
+// LoadsOn says whether a source's loaded files come along with its records (ADR-017, section 6): on
+// unless its entry says "loads": false.
+func LoadsOn(s Spec) bool {
+	var b struct {
+		Loads *bool `json:"loads"`
+	}
+	if err := s.Decode(&b); err != nil || b.Loads == nil {
+		return true
+	}
+	return *b.Loads
+}
+
 // Validate checks a list of specs: names present and unique, kinds known, each kind content.
 func Validate(specs []Spec) error {
 	seen := map[string]bool{}
@@ -125,6 +145,12 @@ func Validate(specs []Spec) error {
 		}
 		if err := k.Validate(s); err != nil {
 			return fmt.Errorf("federation.sources %q: %w", s.Name, err)
+		}
+		var loads struct {
+			Loads *bool `json:"loads"`
+		}
+		if err := s.Decode(&loads); err != nil {
+			return fmt.Errorf("federation.sources %q: \"loads\" is true or false: %w", s.Name, err)
 		}
 	}
 	return nil
@@ -171,6 +197,12 @@ func (dir) Checkout(_ context.Context, s Spec, base, _ string) (string, string, 
 		return b.Path, "", nil
 	}
 	return filepath.Join(base, b.Path), "", nil
+}
+
+// Tree is the directory itself.
+func (k dir) Tree(s Spec, base, cache string) (string, error) {
+	d, _, err := k.Checkout(context.Background(), s, base, cache)
+	return d, err
 }
 
 func init() { Register("dir", dir{}) }

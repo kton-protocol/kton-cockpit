@@ -146,6 +146,19 @@ func (k gitKind) Checkout(ctx context.Context, s Spec, base, cache string) (stri
 	return filepath.Join(cache, "clone", filepath.FromSlash(b.Path)), now, nil
 }
 
+// Tree is the clone as it is, not refreshed: "" while there is none yet.
+func (gitKind) Tree(s Spec, _, cache string) (string, error) {
+	var b gitBlock
+	if err := s.Decode(&b); err != nil {
+		return "", err
+	}
+	clone := filepath.Join(cache, "clone")
+	if _, err := os.Stat(filepath.Join(clone, ".git")); err != nil {
+		return "", nil
+	}
+	return filepath.Join(clone, filepath.FromSlash(b.Path)), nil
+}
+
 // Pull refreshes the clone to what the source's origin has now.
 func (gitKind) Pull(ctx context.Context, s Spec, _, cache string) (was, now string, err error) {
 	var b struct {

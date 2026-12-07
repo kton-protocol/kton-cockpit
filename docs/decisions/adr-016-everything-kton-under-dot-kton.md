@@ -42,6 +42,7 @@ Released with cockpit v0.5.0 on kton v0.4.0, together with the ADR-013 amendment
     nekton/                           objects/scope/<id>.nekton.jsonl (the root scope too, kton #213), .format
     keys/<tier>/<name>[-claims].pub   PUBLIC keys only, the trust tiers by folder
     blobs/<hh>/<hex>                  bytes by hash, the kernel's blobstore shape
+    loaded.json                       the files `cockpit load` loaded (ADR-017 sections 6 and 9): shared, unsigned
     templates/*.json, aliases.json    the repository's own vocabulary (packages bring theirs)
     packages/<name>@<rev>/            installed packages, each in the package's own layout (section 3)
     local/                            NEVER shared (.kton/.gitignore lists it): this checkout's state
@@ -62,6 +63,10 @@ Released with cockpit v0.5.0 on kton v0.4.0, together with the ADR-013 amendment
   tier configuration then lists folders, and `trust add` copies into one.
 - **`bin/`** (binaries the cockpit fetched for a run) moves to the machine cache; it never belonged to the
   repository.
+- **The load list is shared** (amended 2026-12-07 with ADR-017 section 6, comms cad061ea): `.kton/loaded.json`
+  is the one file the cockpit keeps about what this checkout did that is shared rather than local, so that a
+  repository reading this one as a federation source loads the same files. It was `.kton/local/loaded.json`
+  until v0.5.20.
 - **Other tools get a folder of their own:** `.kton/<tool>/` belongs to that tool (proposed for kton-mignon:
   `.kton/mignon/` for its `project.json`, `state.json`, …). The cockpit never reads or writes it, and the
   tool keeps out of the cockpit's names above. Whether a tool's folder is shared or local is the tool's

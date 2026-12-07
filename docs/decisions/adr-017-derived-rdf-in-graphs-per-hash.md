@@ -14,7 +14,10 @@ tags: [architecture, index, query, oxigraph, sparql, provenance, derived-data]
 Accepted by MH (2026-11-20, his initiative; decision `7f62db0e55`): graph name the file's own IRI (1a),
 derived graphs also through the named-query packages from the start (2b), the proposed limits (3a). Amended the
 same day by MH: **loading is a cockpit action, not something a foton declares**, and nothing about a load is
-signed; marking a file, if anyone wants to, is a claim (section 1). Proposed 2026-11-20. Amends ADR-012, section 1 ("ingests through the substrate … never the files"), and adds to
+signed; marking a file, if anyone wants to, is a claim (section 1). **Amended 2026-12-07** (comms cad061ea, MH
+07.12.: "this has to be a bug"): a federation source's loads come along again, on unless the source's entry says
+`"loads": false`, read from the source's load list, which is now shared (sections 6 and 9; the history is in
+"Amendment of 2026-12-07" below). Proposed 2026-11-20. Amends ADR-012, section 1 ("ingests through the substrate … never the files"), and adds to
 ADR-013's query projection.
 
 ## Context
@@ -68,8 +71,9 @@ cockpit signs no statement of its own (SPEC §13).
 - **The media type chooses the parser.** `--as` names it; without it, the file extension does (`.ttl`,
   `.nt`, `.rdf` / `.owl`, `.jsonld`), and a file with none of them is refused. A wrong media type fails to parse
   and loads nothing.
-- **Nothing is signed.** A load is not a record and not a claim. The checkout keeps a local list of what it
-  loaded (section 9), never shared and never signed, from which the index loads it again after a rebuild. Who
+- **Nothing is signed.** A load is not a record and not a claim. The repository keeps a list of what it
+  loaded (section 9), never signed and shared with the repository, from which the index loads it again after a
+  rebuild, and a repository reading this one as a source loads it too (section 6). Who
   loaded what is not attested; where the content came from is what its hash says (section 3).
 - **RDF/XML with entity declarations is refused.** A DTD's nested entities expand without bound while the
   engine parses; a file with `<!ENTITY` is not read.
@@ -96,8 +100,9 @@ cockpit signs no statement of its own (SPEC §13).
 - **What ties a graph to a foton is already in the index:** a foton's record that produced the file says
   `https://kton.dev/o/<hex> prov:wasGeneratedBy <foton>`. The index keeps a catalogue per repository,
   `urn:kton:loaded:<repository>`, listing the graphs loaded for it, each with the path or hash it was loaded
-  from, its media type, its triple count and when. `<repository>` is a digest of the repository's resolved
-  root on this machine: the index is per machine, and so is the catalogue. That catalogue is index metadata, like the registry graphs of ADR-012. It is
+  from, its media type, its triple count and when, and per repository one for each federation source whose
+  loads come along (section 6), named by the repository and the source's name. `<repository>` is a digest of the
+  repository's resolved root on this machine: the index is per machine, and so is the catalogue. That catalogue is index metadata, like the registry graphs of ADR-012. It is
   not added to the derived data.
 
 ### 3 Evidence levels, checked rather than assumed
@@ -143,15 +148,30 @@ view the check reads.
   index was rebuilt (section 9).
 - **Answers say what they covered:** `ask sparql` reports how many loaded graphs the dataset held, and how many
   on the load list could not be loaded again (SPEC §9.9).
-- **Only the caller's catalogue counts,** also when another repository on this machine is the caller's
-  federation source: a source's loads are its own.
+- **Only the caller's catalogues count:** its own, and those it keeps for its federation sources (section 6).
+  Another repository's catalogue on this machine never counts, also when that repository is the caller's
+  source: the caller loads the source's files into a catalogue of its own, from the source's load list.
 
 ### 6 Limits, and opt-in
 
 - **Off by default** (ADR-009's configuration ceiling): `index.derived.enabled` in `cockpit.config.json`.
 - **Per file:** `index.derived.maxBytes`, default 64 MiB. A larger file is refused (`derived.too-large`).
 - **Per repository:** `index.derived.maxTriples`, default 50 million. A load past it is refused, and says so.
-- A federation source's loads are its own machine's; nothing loaded elsewhere arrives here.
+- **A federation source's loads come along, on unless its entry says `"loads": false`** (amended 2026-12-07,
+  restoring the per-source switch accepted on 20.11.; on by default now). A reader reads the source's load list
+  (`.kton/loaded.json`, section 9) as the source is here: a `dir` source in place, a `git` source's clone as last
+  pulled, never the network. It reads each file the list names from the source (a path inside its tree, never
+  its `.kton/local/` or a key; a `sha256:` from its `.kton/blobs`), checks that the bytes hash to the hash listed,
+  checks them as a load of its own (type, entities, the record-name clash), and loads them into the catalogue it
+  keeps for that source, under **its own** limits: `maxBytes` per file, `maxTriples` over all its catalogues
+  together. A file that fails is not loaded, and is counted and named with the source (`load --list`).
+- **Nothing about a source's load is trusted.** The graph's name is the hash of the bytes the reader read; what
+  produced them is said only by a foton the reader's tiers verify (section 3). A source that lists a file
+  produced by nobody trusted gives a graph that is "hash only".
+- **It follows the source.** What the source's list no longer names (its `--drop`) leaves the reader's catalogue at
+  the reader's next query; a source taken out of the configuration, or set to `"loads": false`, takes all its
+  graphs out. A graph leaves the store only when no catalogue lists it. A hash the reader loaded itself, or an
+  earlier source brought, is loaded once, into the first catalogue, so it is described once.
 
 ### 7 Media types
 
@@ -176,15 +196,20 @@ lists it (kton-review D4.3).
 
 - **One request per file:** each file is a graph store `PUT` of its own. Several files in one N-Quads request
   would merge their blank nodes, which are labelled per file (kton-review D2).
-- **The checkout keeps a load list** (`.kton/local/loaded.json`: each hash, the path or hash it was loaded from,
-  and its media type), local and never shared, like the identity beside it. It is not a record and is not
-  signed. *(This replaces "a rebuild drops what was loaded", kton-review D3: rebuilds also happen without anyone
+- **The repository keeps a load list** (`.kton/loaded.json`: each hash, the path in the repository or the hash it
+  was loaded from, its media type and label). It is not a record and is not signed. It is shared like every write
+  of the repository (amended 2026-12-07; ADR-016 names it): `load` and `--drop` write it and persist it, a commit
+  and a push in git mode, nothing more in local mode, so a reader of this repository as a source finds it.
+  It was `.kton/local/loaded.json`, local and never shared, until v0.5.20; that file is read while there is no
+  shared one and removed when the shared one is written, at the next load or drop (a load of a file already loaded is
+  enough). What stays local is the checkout's note of files whose
+  bytes did not match (`.kton/local/loaded-marks.json`, so they are not hashed again before every query). *(This replaces "a rebuild drops what was loaded", kton-review D3: rebuilds also happen without anyone
   choosing them, on an image or schema change or a cleared cache, and an index whose deletion changes an answer
   breaks SPEC §13.)*
 - **After a rebuild the index loads again from the list:** when a query finds a hash of the list missing from
   the catalogue, it reads the file again, checks it against the hash and loads it. A file that is gone or
   changed is not loaded and is counted in the answer (section 5); `cockpit load --list` names it.
-- `--drop` takes a hash off the list and out of the catalogue.
+- `--drop` takes a hash off the list and out of the catalogue; the repository's readers drop it at their next query.
 
 ### 10 What stays
 
@@ -194,8 +219,8 @@ lists it (kton-review D4.3).
     and the files it names), never authoritative, and never consulted by the binding guard;
   - it stores no trust tier;
   - it says where an answer came from.
-- **SPEC §13** holds: deleting the index changes no answer, as long as the files on the load list are where it
-  says; a file that is not is reported, not silently missing.
+- **SPEC §13** holds: deleting the index changes no answer, as long as the files on the load lists (the
+  repository's and its sources') are where they say; a file that is not is reported, not silently missing.
 - **`index.kind` none and memory** have no store to load into: `cockpit load` is refused there, and a query
   there has no named graphs.
 - **The kernel does not change.** The triples live in the index, not in plankton or nekton. Vocabularies such
@@ -224,3 +249,40 @@ lists it (kton-review D4.3).
 - **Loading is a cockpit action, nothing is signed** (amended the same day): `cockpit load`, automated however
   one likes; marking a file, if wanted, is a claim. After kton-review's reading, the checkout keeps an unsigned
   local load list the index reloads from after a rebuild, rather than losing the loads (section 9, D3).
+
+## Amendment of 2026-12-07: a source's loads come along
+
+**What was reported.** comms (cad061ea, 07.12.), for MH: `cockpit federation add b <B>` brought B's records and
+claims but not the files B had loaded with `cockpit load`. MH: the first cockpit version answered an aggregator
+repository and the working repository as one; "this has to be a bug". Reproduced on main (v0.5.20, `10c2cf53`):
+B loads `rdf/x.ttl`; in A, after `federation add b <B>` and `trust add`, `GRAPH ?g { ex:element1 ex:outcome ?o }`
+answers nothing, while `<file> prov:wasGeneratedBy ?f` finds B's foton. The graph was in the store; A's catalogue
+did not list it.
+
+**History.**
+- No cockpit before v0.5.7 loaded RDF files. What the first version joined (`1644828a`, 02.09., `kton mirror`
+  into an aggregator; `federation.sources` since `1821010f`, 02.10.) were signed records, and those federate
+  as before.
+- This ADR as proposed (`62d375cd`, 20.11.) federated derived graphs: the bytes were read from "the content store …,
+  then the file at the output's path in the working tree, then the same in a federation source's tree", and
+  section 6 said: "**Per source:** a federation source loads derived graphs only when its entry says
+  `derived: true`. Someone else's large result set never swamps this machine by accident." MH accepted it so
+  ("opt-in per federation source", `22a6d257`).
+- The amendment of the same day (`8bb4ddce`, #185) moved loading from a foton's declaration to `cockpit load`,
+  because foton/v1 has no field for an output's media type and the cockpit signs no statement of its own. In the
+  same edit the per-source line became "A federation source's loads are its own machine's; nothing loaded
+  elsewhere arrives here". The review request for it asked about the catalogue per repository and the rebuild,
+  not about federation, and kton-review's D4 then fixed "Only the caller's catalogue counts, even for a local
+  source" (`f1accd66`), against reading another repository's catalogue in a store shared per machine.
+- So federation was not decided away: it went with the signed declaration that had carried it, as a side effect,
+  and nothing replaced it.
+
+**What changes.** The load list moves into the repository (`.kton/loaded.json`, shared, unsigned) and a reader
+loads a source's listed files itself, into a catalogue of its own for that source, checked by hash and under its
+own limits (sections 6 and 9). The per-source switch of 20.11. is back, as `"loads": false`, and on by default
+(the coordinator's choice on 07.12., for MH's report). kton-review's D4 stands for every catalogue that is not
+the caller's: a query still never reads another repository's catalogue; it reverses only in that a configured
+source's loads now reach the caller, through the caller's own catalogue for it. MH's 20.11. rule stands: nothing
+about a load is signed. Changed with it: SPEC §9.8, §9.9, §12.6, §13; ADR-016 (the load list is shared); the
+configuration schema (`federation.sources[].loads`).
+

@@ -1,0 +1,223 @@
+//go:build docker
+
+package indexmod
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"kton.dev/plankton/core"
+
+	"github.com/kton-protocol/kton-cockpit/cockpit"
+	"github.com/kton-protocol/kton-cockpit/cockpit/source"
+	"github.com/kton-protocol/kton-cockpit/cockpit/testrepo"
+	"github.com/kton-protocol/kton-cockpit/internal/index/oxigraph"
+)
+
+// A federation source's loads come along (ADR-017, section 6; comms cad061ea, MH 07.12.): a repository B
+// loads a file, a repository A that reads B as a source answers from it, as one.
+
+const sourceQuery = `SELECT ?g ?o WHERE { GRAPH ?g { <https://example.org/element1> <https://example.org/outcome> ?o } }`
+
+// loadedSource is a reading repository a and a source repository b sharing one index; b has loaded
+// rdf/x.ttl. Each cockpit is opened by its own directory.
+func loadedSource(t *testing.T) (a, b *testrepo.Repo, hash string) {
+	t.Helper()
+	a = loadingRepo(t) // sets COCKPIT_INDEX_DIR; b shares the index
+	b = testrepo.New(t)
+	raw := testrepo.DefaultConfig()
+	raw.Query.Image = oxigraphImage
+	raw.Index.Kind = "oxigraph"
+	raw.Index.Derived.Enabled = true
+	b.WriteConfig(t, raw)
+	t.Setenv("COCKPIT_REPO_DIR", "") // each cockpit by its own Start.Dir
+	b.Write(t, "rdf/x.ttl", turtle)
+	if _, err := Load(context.Background(), cockpit.New(cockpit.Start{Dir: b.Root}), LoadRequest{Files: []string{"rdf/x.ttl"}}); err != nil {
+		t.Fatalf("b's load: %v", err)
+	}
+	return a, b, core.HashBytes([]byte(turtle))
+}
+
+// readFrom configures a's federation sources.
+func readFrom(t *testing.T, a *testrepo.Repo, blocks ...map[string]any) {
+	t.Helper()
+	raw := a.Config(t).Raw
+	raw.Federation.Sources = nil
+	for _, blk := range blocks {
+		var spec source.Spec
+		b, _ := json.Marshal(blk)
+		must(t, json.Unmarshal(b, &spec))
+		raw.Federation.Sources = append(raw.Federation.Sources, spec)
+	}
+	a.WriteConfig(t, raw)
+}
+
+func askIn(t *testing.T, r *testrepo.Repo, q string) *cockpit.SparqlAnswer {
+	t.Helper()
+	ans, err := cockpit.New(cockpit.Start{Dir: r.Root}).Ask(context.Background(), cockpit.AskRequest{Query: "sparql", Sparql: q})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ans.Sparql
+}
+
+// The reproduction: B loads a file, A reads B (a directory source) and answers from it. B's --drop reaches A;
+// a repository on the same machine that does not read B sees nothing of it.
+func TestLoad_ADirSourcesLoadsComeAlong(t *testing.T) {
+	a, b, hash := loadedSource(t)
+	readFrom(t, a, map[string]any{"name": "b", "kind": "dir", "path": b.Root})
+	ans := askIn(t, a, sourceQuery)
+	want := "https://kton.dev/o/" + strings.TrimPrefix(hash, "sha256:")
+	if len(ans.Rows) != 1 || ans.Rows[0]["g"] != want || ans.Rows[0]["o"] != "Covered" {
+		t.Fatalf("a reading b: want b's loaded triple in graph %s, got %+v", want, ans.Rows)
+	}
+	l, err := LoadedGraphs(context.Background(), cockpit.New(cockpit.Start{Dir: a.Root}))
+	must(t, err)
+	if len(l.Loaded) != 1 || l.Loaded[0].Hash != hash {
+		t.Errorf("a's load list: want b's graph, got %+v", l)
+	}
+
+	// A query run reads it as the index does, pinned by its hash (ADR-020 section 2).
+	run, err := cockpit.New(cockpit.Start{Dir: a.Root}).Ask(context.Background(), cockpit.AskRequest{Query: "sparql", Sparql: sourceQuery, Reproducible: true})
+	must(t, err)
+	if run.Sparql.Run == nil || len(run.Sparql.Rows) != 1 || run.Sparql.LoadedGraphs != 1 {
+		t.Errorf("a query run: want b's triple, read as a loaded graph, got %+v", run.Sparql)
+	}
+
+	// Another repository on the machine, which does not read b: nothing.
+	c := testrepo.New(t)
+	raw := testrepo.DefaultConfig()
+	raw.Query.Image = oxigraphImage
+	raw.Index.Kind = "oxigraph"
+	raw.Index.Derived.Enabled = true
+	c.WriteConfig(t, raw)
+	if ans := askIn(t, c, sourceQuery); len(ans.Rows) != 0 {
+		t.Errorf("a repository that reads no source sees another's loads: %+v", ans.Rows)
+	}
+
+	// b drops it: gone from a's answers too.
+	must(t, DropLoaded(context.Background(), cockpit.New(cockpit.Start{Dir: b.Root}), hash))
+	if ans := askIn(t, a, sourceQuery); len(ans.Rows) != 0 {
+		t.Errorf("after b's drop: want nothing from b, got %+v", ans.Rows)
+	}
+}
+
+// The same through a git source: B's load list is committed and pushed with the load, its file with B's own
+// commit, and A reads B's clone.
+func TestLoad_AGitSourcesLoadsComeAlong(t *testing.T) {
+	a, b, hash := loadedSource(t)
+	// b publishes the step that wrote the file: its record and the file are committed and pushed.
+	b.Use(t)
+	b.Write(t, "data/in.csv", "id\n1\n")
+	if res, _, err := Publish(context.Background(), nil, cockpit.PublishRequest{Inputs: []string{"data/in.csv"}, Outputs: []string{"rdf/x.ttl"},
+		Cmd: "cp data/in.csv /dev/null"}); err != nil || res.IsError {
+		t.Fatalf("b's publish: %v %s", err, errText(res))
+	}
+	t.Setenv("COCKPIT_REPO_DIR", "")
+	for _, f := range []string{".kton/loaded.json", "rdf/x.ttl"} {
+		if out, err := exec.Command("git", "--git-dir", b.Origin, "show", "HEAD:"+f).CombinedOutput(); err != nil {
+			t.Fatalf("%s is not in b's origin: %v\n%s", f, err, out)
+		}
+	}
+	readFrom(t, a, map[string]any{"name": "b", "kind": "git", "url": b.Origin})
+	ans := askIn(t, a, sourceQuery)
+	if len(ans.Rows) != 1 || ans.Rows[0]["o"] != "Covered" || ans.Rows[0]["g"] != "https://kton.dev/o/"+strings.TrimPrefix(hash, "sha256:") {
+		t.Fatalf("a reading b's clone: want b's loaded triple, got %+v", ans.Rows)
+	}
+}
+
+// A source whose entry says "loads": false brings its records, never its loads.
+func TestLoad_ASourceWithLoadsOffBringsNone(t *testing.T) {
+	a, b, _ := loadedSource(t)
+	readFrom(t, a, map[string]any{"name": "b", "kind": "dir", "path": b.Root, "loads": false})
+	if ans := askIn(t, a, sourceQuery); len(ans.Rows) != 0 || ans.LoadedGraphs != 0 {
+		t.Errorf("loads off: want nothing of b's loads, got %+v", ans)
+	}
+	l, err := LoadedGraphs(context.Background(), cockpit.New(cockpit.Start{Dir: a.Root}))
+	must(t, err)
+	if len(l.Loaded) != 0 || len(l.Missing) != 0 {
+		t.Errorf("loads off: want an empty list, got %+v", l)
+	}
+}
+
+// A source's file whose bytes no longer hash to what its list names is not loaded here, and is named, with
+// the source, in the load list (SPEC §12.6). The index holds the graph for b all along; a does not see it.
+func TestLoad_ASourcesChangedFileIsRefusedAndNamed(t *testing.T) {
+	a, b, hash := loadedSource(t)
+	must(t, os.WriteFile(filepath.Join(b.Root, "rdf", "x.ttl"), []byte(strings.Replace(turtle, "Covered", "Forged", 1)), 0o644))
+	readFrom(t, a, map[string]any{"name": "b", "kind": "dir", "path": b.Root})
+	ans := askIn(t, a, sourceQuery)
+	if len(ans.Rows) != 0 || ans.LoadMissing != 1 {
+		t.Errorf("a changed file of b: want no rows and one missing, got %+v", ans)
+	}
+	l, err := LoadedGraphs(context.Background(), cockpit.New(cockpit.Start{Dir: a.Root}))
+	must(t, err)
+	if len(l.Missing) != 1 || l.Missing[0].Hash != hash || l.Missing[0].Source != "b" || !strings.Contains(l.Missing[0].Why, "bytes changed") {
+		t.Errorf("want b's file named as changed, got %+v", l)
+	}
+	if len(l.Loaded) != 0 {
+		t.Errorf("want nothing loaded for a, got %+v", l.Loaded)
+	}
+}
+
+// A source taken out of the configuration takes its graphs out of the reader's catalogue; the graph stays in
+// the store while the source's own catalogue lists it.
+func TestLoad_ARemovedSourcesGraphsLeave(t *testing.T) {
+	a, b, hash := loadedSource(t)
+	readFrom(t, a, map[string]any{"name": "b", "kind": "dir", "path": b.Root})
+	if ans := askIn(t, a, sourceQuery); len(ans.Rows) != 1 {
+		t.Fatalf("want b's triple first, got %+v", ans.Rows)
+	}
+	readFrom(t, a)
+	if ans := askIn(t, a, sourceQuery); len(ans.Rows) != 0 {
+		t.Errorf("source removed: want nothing of it, got %+v", ans.Rows)
+	}
+	ctx := context.Background()
+	d, err := oxigraph.Ensure(ctx, a.Config(t))
+	must(t, err)
+	cats, err := d.SourceCatalogues(ctx, a.Root)
+	must(t, err)
+	l, err := d.LoadedIn(ctx, oxigraph.Catalogue{Root: a.Root, Source: "b"})
+	must(t, err)
+	if len(cats) != 0 || len(l) != 0 {
+		t.Errorf("source removed: want its catalogue gone, got %v and %+v", cats, l)
+	}
+	own, err := d.Loaded(ctx, b.Root)
+	must(t, err)
+	if len(own) != 1 || own[0].Hash != hash {
+		t.Errorf("b's own load: want it kept, got %+v", own)
+	}
+	if ans := askIn(t, b, sourceQuery); len(ans.Rows) != 1 {
+		t.Errorf("b still answers from its load: %+v", ans.Rows)
+	}
+}
+
+// A source's file is loaded under the reader's limits, not the source's: past index.derived.maxBytes or
+// maxTriples it is not loaded, and counted.
+func TestLoad_ASourcesFilesAreUnderTheReadersLimits(t *testing.T) {
+	a, b, _ := loadedSource(t)
+	readFrom(t, a, map[string]any{"name": "b", "kind": "dir", "path": b.Root})
+	raw := a.Config(t).Raw
+	small := int64(8)
+	raw.Index.Derived.MaxBytes = small
+	a.WriteConfig(t, raw)
+	if ans := askIn(t, a, sourceQuery); len(ans.Rows) != 0 || ans.LoadMissing != 1 {
+		t.Errorf("past a's maxBytes: want it not loaded and counted, got %+v", ans)
+	}
+	raw.Index.Derived.MaxBytes = 0
+	raw.Index.Derived.MaxTriples = 1
+	a.WriteConfig(t, raw)
+	if ans := askIn(t, a, sourceQuery); len(ans.Rows) != 0 || ans.LoadMissing != 1 {
+		t.Errorf("past a's maxTriples: want it not loaded and counted, got %+v", ans)
+	}
+	raw.Index.Derived.MaxTriples = 0
+	a.WriteConfig(t, raw)
+	if ans := askIn(t, a, sourceQuery); len(ans.Rows) != 1 {
+		t.Errorf("within the limits: want b's triple, got %+v", ans)
+	}
+}
