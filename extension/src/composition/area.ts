@@ -507,16 +507,22 @@ export class PackagesArea {
     const owners = this.queryOwners.get(name);
     const q = this.queryNames.has(`${pkg}/${name}`) || (owners !== undefined && owners.size > 1 && owners.has(pkg)) ? `${pkg}/${name}` : name;
     const ask = (graphs?: readonly string[]) => this.t.ask({ query: "sparql", name: q, ...(Object.keys(terms).length ? { bindTerms: terms } : {}), ...(graphs?.length ? { graphs } : {}), format: "sparql-results+json", timeoutSeconds: ASK_TIMEOUT_S }, supersede !== undefined ? { supersede } : undefined);
-    let out = await ask(narrow?.graphs);
-    if (!out.ok && narrow && out.refusal.code === "argument") {
+    // a use whose narrowing was refused, or answered wide, stays wide: asked wide at once, never narrowed-then-wide each time
+    const tryNarrow = narrow !== undefined && !narrow.isWide();
+    let out = await ask(tryNarrow ? narrow.graphs : undefined);
+    if (!out.ok && tryNarrow && out.refusal.code === "argument") {
       // a narrowed ask the cockpit refuses (a scope name it does not know): the view reads wide, never refused, never empty
       this.ui.log(`${pkg}/${name}: narrowing to ${narrow.graphs.join(", ")} was refused (${out.refusal.reason}); asked wide`);
-      narrow.onGraphs(undefined);
+      narrow.onWide();
       out = await ask();
     }
     if (!out.ok) throw new Error(`the cockpit refused ${q}: ${out.refusal.reason}`);
-    // the claim graphs a narrowed answer read name what the view depends on (SPEC §12.5); a wide answer names none
-    if (narrow) narrow.onGraphs(claimGraphNames(out.value));
+    if (narrow && tryNarrow) {
+      // an answer that says what it was narrowed to (`sparql.graphs`) names the claim graphs it read (SPEC §12.5); any other
+      // answer to a narrowed ask is wide (a cockpit that answered without the narrowing): the view no longer says it reads only these
+      if (isNarrowed(out.value)) narrow.onGraphs(claimGraphNames(out.value));
+      else narrow.onWide();
+    }
     const warnings = warningsOf(out.value);
     this.path.askWarnings?.(warnings);
     onWarnings?.(warnings);
@@ -874,11 +880,23 @@ export class PackagesArea {
     const cites = new Map<string, Promise<ReturnType<typeof artifactsOf>>>();
     // a narrowed entry (scopes.narrow): its queries ask for these scopes only, and its read set follows the claim graphs of its answers
     const narrow = opts.narrow ? [...new Set(opts.narrow)] : undefined;
+    const wideUses = new Set<string>();
     const narrowed: NarrowedReads | undefined = narrow?.length ? { scopes: new Set(narrow), byUse: new Map() } : undefined;
     const backend: Backend = {
       query: async (p, name, terms, use) => {
         // a block's newer ask drops its older one still waiting in the window's queue (a reader moving through items)
-        const nk = narrowed && narrow ? { graphs: narrow, onGraphs: (g: readonly string[] | undefined) => (g ? narrowed.byUse.set(use ?? "", g) : narrowed.byUse.delete(use ?? "")) } : undefined;
+        const nk: NarrowAsk | undefined = narrowed && narrow
+          ? {
+              graphs: narrow,
+              onGraphs: (g) => (g ? narrowed.byUse.set(use ?? "", g) : narrowed.byUse.delete(use ?? "")),
+              isWide: () => wideUses.has(use ?? ""),
+              onWide: () => {
+                wideUses.add(use ?? "");
+                narrowed.byUse.delete(use ?? "");
+                host?.setReads([]);
+              },
+            }
+          : undefined;
         const r0 = await this.named(p, name, terms, use !== undefined ? `${panel}#${use}` : undefined, (w) => host?.setWarning(warningLine(w)?.text ?? ""), nk);
         // columns the shell adds from the use's options: what a text cites (resolved against a named query of the same
         // package, asked once per panel) and where decisions on one thing differ
@@ -1217,6 +1235,15 @@ export function withScopeEmpty<U extends object>(u: U, names: readonly string[])
 interface NarrowAsk {
   readonly graphs: readonly string[];
   readonly onGraphs: (graphs: readonly string[] | undefined) => void;
+  /** this use was asked wide before (refused, or answered without the narrowing): it is asked wide at once */
+  readonly isWide: () => boolean;
+  /** the cockpit refused the narrowing or answered wide: the use reads wide from now on, and the view no longer says it reads only these scopes */
+  readonly onWide: () => void;
+}
+
+/** Whether an answer says what it was narrowed to (`sparql.graphs`). */
+function isNarrowed(a: { readonly [k: string]: unknown }): boolean {
+  return Array.isArray((a["sparql"] as { graphs?: unknown } | undefined)?.graphs);
 }
 
 /** The index graphs a narrowed answer read (`sparql.claimGraphs[].graph`); undefined when it names none (not narrowed, or no index). */

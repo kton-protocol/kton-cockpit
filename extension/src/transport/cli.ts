@@ -234,7 +234,9 @@ export class CliTransport implements Transport {
     const { graphs, ...wide } = req;
     const names = (graphs ?? []).filter((g) => g !== "");
     if (names.length === 0 || this.graphsUnsupported) return send(wide);
-    const unknown = (why: string) => /unknown field[^\n]*graphs|graphs[^\n]*unknown field/i.test(why);
+    // an unknown field (the JSON argument, serve's params), or a cockpit from before plain asks could narrow (v0.5.12-v0.5.19:
+    // an `argument` "graphs narrows a query run: ask with reproducible")
+    const unknown = (why: string) => /unknown field[^\n]*graphs|graphs[^\n]*unknown field|graphs narrows a query run/i.test(why);
     try {
       const out = await send({ ...wide, graphs: names });
       if (!out.ok && unknown(out.refusal.reason)) {

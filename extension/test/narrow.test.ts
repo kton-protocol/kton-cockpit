@@ -197,3 +197,34 @@ test("the architecture view's Compositions row names the scopes of a narrowed en
   const row = inv.compositions.find((c) => c.name === "list");
   assert.deepEqual(row?.reads, ["qm-a", "qm-b"]);
 });
+
+test("a refused narrowing: the view reads wide, its tooltip no longer says 'Reads', and it asks wide once and stays wide", async () => {
+  const o = await openNarrow("refuse");
+  const q1 = o.asked.filter((a) => a.name === "items");
+  assert.deepEqual(q1.map((a) => a.graphs?.length), [2, undefined], "narrowed, refused, then wide");
+  const posted: Array<Record<string, unknown>> = [];
+  // the host's reads after the fallback: none (the frame is told [] and says nothing)
+  assert.deepEqual((o.host as unknown as { reads: readonly string[] }).reads, [], "the view no longer says it reads only these scopes");
+  void posted;
+  // the second request goes wide directly
+  await o.host.onMessage({ type: "kton:request", id: "r2", cap: "query@1", args: { use: o.use } });
+  const q2 = o.asked.filter((a) => a.name === "items").slice(q1.length);
+  assert.deepEqual(q2.map((a) => a.graphs), [undefined], "one wide ask, no narrowed one first");
+});
+
+test("an answer without sparql.graphs to a narrowed ask is wide: the reads are cleared and the use stays wide", async () => {
+  const o = await openNarrow(false);
+  assert.deepEqual((o.host as unknown as { reads: readonly string[] }).reads, []);
+  const before = o.asked.filter((a) => a.name === "items").length;
+  await o.host.onMessage({ type: "kton:request", id: "r2", cap: "query@1", args: { use: o.use } });
+  const again = o.asked.filter((a) => a.name === "items").slice(before);
+  assert.equal(again[0]?.graphs, undefined);
+});
+
+test("cli: the real refusal of cockpits v0.5.12-v0.5.19 ('graphs narrows a query run: ask with reproducible') is a fallback to wide too", async () => {
+  const { transport, argvLog } = fakeCockpit([{ argv0: "ask", exit: 2, stdout: JSON.stringify({ code: "argument", clause: "SPEC §9.7", reason: "graphs narrows a query run: ask with reproducible" }) }]);
+  await transport.ask({ query: "sparql", name: "q", graphs: ["qm-a"] });
+  assert.deepEqual(argvLog().map((a) => JSON.parse(a[1] ?? "{}").graphs), [["qm-a"], undefined], "asked narrowed, then wide");
+  await transport.ask({ query: "sparql", name: "q", graphs: ["qm-a"] });
+  assert.equal(argvLog().length, 3, "and wide at once afterwards");
+});

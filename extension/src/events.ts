@@ -64,6 +64,11 @@ export interface ReadSet {
   readonly scopes: ReadonlySet<string>;
 }
 
+/**
+ * A narrowed view's read set (see `narrowedReads`). Known limit: the view's extra asks stay wide and are outside it. Citations
+ * are cached per panel, so the real gap is the review checks: a review signed in another scope does not re-ask a narrowed view.
+ * That is acceptable for a view about its own scopes (DESIGN.md §9); a view that gathers everything about a subject is not narrowed.
+ */
 export interface NarrowedReads {
   readonly scopes: ReadonlySet<string>;
   readonly byUse: Map<string, readonly string[]>;
