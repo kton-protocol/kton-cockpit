@@ -1867,7 +1867,8 @@ if (seed.w?.proposal && selected("W")) {
       const first = treeBadge("Tree waiting");
       check(first !== undefined, "the shell logged the tree's badge once it was shown and read", "side bar: Tree waiting: badge N", String(first));
       const before = first === "none" || first === undefined ? 0 : Number(first);
-      const said = await cockpit(["say", "requests", W.proposal, "area=qa", "title=Tree outside claim", "text=t", "why=e2e W.12", "--as", "qa-relay", "--scope", "lanes", "--json"], undefined, { repo: "repo-w" });
+      // about a subject of its own: a request about W.proposal would change what X.2 finds when it opens the proposal by id
+      const said = await cockpit(["say", "requests", "https://example.org/workbench-e2e/w12-outside", "area=qa", "title=Tree outside claim", "text=t", "why=e2e W.12", "--as", "qa-relay", "--scope", "lanes", "--json"], undefined, { repo: "repo-w" });
       check(said.code === 0, "a request was said from outside the window", 0, said.code);
       // without a Refresh: within the event latency, or two poll intervals without events
       const viaEvents = /^events/.test((await status().getByText(/^(events|poll \d+ s) · /).first().textContent()) ?? "");
