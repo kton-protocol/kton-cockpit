@@ -8,7 +8,10 @@
    "set": "literal"
   },
   "default": "literal",
-  "label": "literal"
+  "label": "literal",
+  "input": "literal",
+  "placeholder": "literal",
+  "submit": "literal"
  },
  "emits": {
   "value": {

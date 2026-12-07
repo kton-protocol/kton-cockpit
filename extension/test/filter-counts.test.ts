@@ -44,6 +44,69 @@ test("filter: filter: segments from choices, the default checked, a change emits
   assert.deepEqual(decl.requires, [], "no query, no act");
 });
 
+function textMount(options: Any, state?: Any) {
+  const submits: Array<(ev: Any) => void> = [];
+  const input: Any = { value: "" };
+  const form: Any = { addEventListener: (e: string, f: (ev: Any) => void) => e === "submit" && submits.push(f) };
+  const el: Any = { innerHTML: "", querySelector: (sel: string) => (sel === "form" ? form : sel === "input[type=text]" ? input : null), querySelectorAll: () => [] };
+  const states: Any[] = [];
+  return { el, input, states, submit: () => { let prevented = false; for (const f of submits) f({ preventDefault: () => (prevented = true) }); return prevented; }, mount: async () => (await media("viewers/filter/filter.js")).mount(el, { use: { options }, kit: { esc }, state, setState: (s: Any) => states.push(s) }) };
+}
+
+test("filter: text mode renders a labelled field and a button; the label, hint and button text have defaults", async () => {
+  const t = textMount({ input: "text" });
+  await t.mount();
+  assert.match(t.el.innerHTML, /<form class="kton-filter kton-filter-text" data-filter data-filter-text>/);
+  assert.match(t.el.innerHTML, /<label for="(flt-\d+)"><span>Value<\/span><input type="text" id="\1"/);
+  assert.match(t.el.innerHTML, /<button type="submit" data-testid="filter-submit">Show<\/button>/);
+  assert.doesNotMatch(t.el.innerHTML, /type="radio"/, "no segments");
+  const own = textMount({ input: "text", label: "Item", placeholder: "an item id", submit: "Look up" });
+  await own.mount();
+  assert.match(own.el.innerHTML, /<span>Item<\/span>/);
+  assert.match(own.el.innerHTML, /placeholder="an item id"/);
+  assert.match(own.el.innerHTML, />Look up<\/button>/);
+});
+
+test("filter: text mode: Enter or the button submits the form and emits the trimmed text as `value`; empty or blank emits nothing", async () => {
+  const t = textMount({ input: "text" });
+  await t.mount();
+  t.input.value = "  item-12  ";
+  assert.equal(t.submit(), true, "the form is not sent anywhere");
+  assert.deepEqual(t.states, [{ value: "item-12" }]);
+  for (const blank of ["", "   ", "\t\n"]) {
+    t.input.value = blank;
+    t.submit();
+  }
+  assert.equal(t.states.length, 1, "an empty or blank field emits nothing, and draws no error");
+  assert.doesNotMatch(t.el.innerHTML, /error|invalid|required/i);
+  const { textOf } = await media("viewers/filter/filter.js");
+  assert.deepEqual([textOf(" a b "), textOf(""), textOf(undefined), textOf(5)], ["a b", "", "", ""]);
+});
+
+test("filter: text mode: hostile text is escaped (a kept value, the label, the hint, the button), never HTML", async () => {
+  const bad = `"><img src=x onerror=alert(1)>`;
+  const t = textMount({ input: "text", label: bad, placeholder: bad, submit: bad }, { value: bad });
+  await t.mount();
+  assert.doesNotMatch(t.el.innerHTML, /<img/);
+  assert.match(t.el.innerHTML, /&lt;img src=x onerror=alert\(1\)&gt;/);
+  assert.match(t.el.innerHTML, /value="&quot;&gt;&lt;img/);
+});
+
+test("filter: text mode: the field shows the kept state after a redraw; a state that is no text shows an empty field; choices mode is unchanged", async () => {
+  const t = textMount({ input: "text" }, { value: "item-7" });
+  await t.mount();
+  assert.match(t.el.innerHTML, /value="item-7"/);
+  const none = textMount({ input: "text" }, { value: 5 });
+  await none.mount();
+  assert.match(none.el.innerHTML, /value=""/);
+  const plain: Any = { innerHTML: "", querySelectorAll: () => [] };
+  (await media("viewers/filter/filter.js")).mount(plain, { use: { options: { choices: ["a|A", "b|B"], input: "other" } }, kit: { esc }, setState: () => {} });
+  assert.match(plain.innerHTML, /type="radio"/, "only input: text switches the mode");
+  const decl = JSON.parse(readFileSync(join(process.cwd(), "media", "workbench", "viewers", "filter", "viewer.json"), "utf8"));
+  assert.deepEqual([decl.accepts.input, decl.accepts.placeholder, decl.accepts.submit], ["literal", "literal", "literal"]);
+  assert.deepEqual(decl.emits, { value: { from: "state.value", type: "literal" } }, "still emits value");
+});
+
 test("filter: nav counts: the cards' count, else the tables' rows summed, else none", async () => {
   const { navCount } = await media("design/nav.js");
   assert.equal(navCount("4", ["9"]), "4");

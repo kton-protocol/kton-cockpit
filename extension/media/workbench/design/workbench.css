@@ -357,6 +357,11 @@ table td[data-col]:first-child { min-width: 9em; }
 .seg label:hover span { background: var(--wb-hover); }
 .seg input:checked + span { background: var(--wb-btn2-bg); color: var(--wb-btn2-fg); font-weight: 600; box-shadow: inset 0 -2px 0 var(--wb-focus); }
 .seg input:focus-visible + span { outline: 1px solid var(--wb-focus); outline-offset: -2px; }
+/* the filter's text mode: a labelled field and a button; the field shrinks, nothing scrolls sideways at 352 px */
+.kton-filter-text { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 6px; margin: 12px 0 0; min-width: 0; }
+.kton-filter-text label { display: flex; flex-direction: column; gap: 4px; flex: 1 1 8rem; min-width: 0; font-size: 12px; color: var(--wb-muted); }
+.kton-filter-text input[type="text"] { box-sizing: border-box; width: 100%; min-width: 0; padding: 3px 6px; font: inherit; background: var(--wb-input-bg); color: var(--wb-input-fg); border: 1px solid var(--wb-input-border); }
+.kton-filter-text input[type="text"]:focus-visible { outline: 1px solid var(--wb-focus); outline-offset: -1px; }
 .pager { display: flex; align-items: center; gap: 4px; margin-bottom: 8px; font-size: 12px; }
 .pager { flex-wrap: wrap; }
 .pager .pos { margin: 0 6px; font-variant-numeric: tabular-nums; white-space: nowrap; }

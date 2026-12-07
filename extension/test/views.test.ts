@@ -74,6 +74,12 @@ test("views: the view plans with the workbench's blocks; a pick feeds the next b
   const comp = history.bind?.params["item"]?.comp as string;
   await host.onMessage({ type: "kton:request", id: "h#1", cap: "query@1", args: { use: history.key }, vars: { [comp]: { item: ITEM } } });
   assert.deepEqual(w.asked.at(-1), { name: "item-history", terms: { item: { type: "iri", value: ITEM } } });
+  // a new value of the variable (a typed one, from a text filter) is a new ask with that value; the unset variable asks nothing
+  const asks = w.asked.length;
+  const ITEM2 = `https://kton.dev/o/${"4".repeat(64)}`;
+  await host.onMessage({ type: "kton:request", id: "h#2", cap: "query@1", args: { use: history.key }, vars: { [comp]: { item: ITEM2 } } });
+  assert.equal(w.asked.length, asks + 1, "one ask for the new value");
+  assert.deepEqual(w.asked.at(-1), { name: "item-history", terms: { item: { type: "iri", value: ITEM2 } } });
   // paging: the declared refine params may vary (a part of the declared values, a page key); anything else is refused
   const elements = use("elements") as unknown as { key: string };
   await host.onMessage({ type: "kton:request", id: "e#1", cap: "query@1", args: { use: elements.key } });
