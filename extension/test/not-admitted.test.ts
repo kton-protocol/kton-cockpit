@@ -11,3 +11,13 @@ test("not admitted: one row per name, with the number of installed versions when
   assert.deepEqual(rows.map((r) => r.description), ["installed, not admitted · 3 versions", "installed, not admitted"]);
   assert.deepEqual(notAdmittedRows([]), []);
 });
+
+test("a name that is also an admitted package: its not-admitted versions are older ones, and the row says so", () => {
+  const rows = notAdmittedRows(["threads", "threads", "threads", "gamma", "alpha"], ["threads", "alpha"]);
+  assert.deepEqual(rows.map((r) => [r.label, r.description]), [
+    ["threads", "3 older versions installed, not admitted"],
+    ["gamma", "installed, not admitted"],
+    ["alpha", "an older version installed, not admitted"],
+  ]);
+  assert.deepEqual(notAdmittedRows(["gamma"], ["threads"]).map((r) => r.description), ["installed, not admitted"], "a name no admitted package has: as before");
+});

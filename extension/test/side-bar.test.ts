@@ -341,23 +341,23 @@ test("the pick's CLI shows the program as typed: the basename when it resolves o
   const other = join(dir, "other");
   mkdirSync(bin);
   mkdirSync(other);
-  writeFileSync(join(bin, "kw"), "#!/bin/sh\n");
-  chmodSync(join(bin, "kw"), 0o755);
-  writeFileSync(join(other, "kw"), "#!/bin/sh\n# another\n");
-  chmodSync(join(other, "kw"), 0o755);
-  symlinkSync(join(bin, "kw"), join(dir, "link"));
-  assert.equal(programAsTyped(join(bin, "kw"), { PATH: `x:${bin}` }), "kw", "found on the PATH as the same file");
-  assert.equal(programAsTyped(join(bin, "kw"), { PATH: `${other}:${bin}` }), join(bin, "kw"), "an earlier directory has another kw: typing kw would run that one");
-  assert.equal(programAsTyped(join(other, "kw"), { PATH: `${bin}` }), join(other, "kw"), "another file of that name wins on the PATH: as mapped");
-  assert.equal(programAsTyped(join(bin, "kw"), { PATH: other }), join(bin, "kw"), "not on the PATH: as mapped");
+  writeFileSync(join(bin, "tool"), "#!/bin/sh\n");
+  chmodSync(join(bin, "tool"), 0o755);
+  writeFileSync(join(other, "tool"), "#!/bin/sh\n# another\n");
+  chmodSync(join(other, "tool"), 0o755);
+  symlinkSync(join(bin, "tool"), join(dir, "link"));
+  assert.equal(programAsTyped(join(bin, "tool"), { PATH: `x:${bin}` }), "tool", "found on the PATH as the same file");
+  assert.equal(programAsTyped(join(bin, "tool"), { PATH: `${other}:${bin}` }), join(bin, "tool"), "an earlier directory has another tool: typing tool would run that one");
+  assert.equal(programAsTyped(join(other, "tool"), { PATH: `${bin}` }), join(other, "tool"), "another file of that name wins on the PATH: as mapped");
+  assert.equal(programAsTyped(join(bin, "tool"), { PATH: other }), join(bin, "tool"), "not on the PATH: as mapped");
   assert.equal(programAsTyped(join(dir, "link"), { PATH: bin }), join(dir, "link"), "a link named otherwise: the basename `link` is not on the PATH");
   assert.equal(programAsTyped("cockpit", { PATH: "" }), "cockpit", "already a bare name");
   // in the pick
-  const cfg: HostConfig = { actions: new Map([["p/stop", { argv: [join(bin, "kw"), "stop", "${name}"], env: { PATH: bin } }]]), sources: new Map() };
+  const cfg: HostConfig = { actions: new Map([["p/stop", { argv: [join(bin, "tool"), "stop", "${name}"], env: { PATH: bin } }]]), sources: new Map() };
   const o = offeredActs(placed({ acts: [act({ id: "stop", label: "Stop" })] }), ROWS[0] as never, hostOf(cfg));
-  assert.equal(o[0]?.cli, "kw stop a");
-  const full = new Map([["p/stop", { argv: [join(bin, "kw"), "stop", "${name}"], env: { PATH: other } }]]);
-  assert.equal(offeredActs(placed({ acts: [act({ id: "stop", label: "Stop" })] }), ROWS[0] as never, hostOf({ actions: full, sources: new Map() }))[0]?.cli, `${join(bin, "kw")} stop a`);
+  assert.equal(o[0]?.cli, "tool stop a");
+  const full = new Map([["p/stop", { argv: [join(bin, "tool"), "stop", "${name}"], env: { PATH: other } }]]);
+  assert.equal(offeredActs(placed({ acts: [act({ id: "stop", label: "Stop" })] }), ROWS[0] as never, hostOf({ actions: full, sources: new Map() }))[0]?.cli, `${join(bin, "tool")} stop a`);
 });
 
 test("the pick's placeholder does not repeat its title", () => {
