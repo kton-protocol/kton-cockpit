@@ -1,0 +1,114 @@
+{
+ "composition": "sessions",
+ "kind": "view",
+ "subject": {
+  "kind": "scope"
+ },
+ "options": {
+  "place": "sidebar",
+  "tree": {
+   "label": "name",
+   "description": [
+    "state",
+    "wakes"
+   ],
+   "tooltip": [
+    "dir",
+    "owner"
+   ],
+   "badge": {
+    "count": "rows",
+    "where": {
+     "column": "waiting",
+     "in": [
+      "true"
+     ]
+    }
+   },
+   "key": "name"
+  }
+ },
+ "parts": [
+  {
+   "id": "sessions",
+   "heading": "Sessions",
+   "blocks": [
+    {
+     "id": "sessions",
+     "use": {
+      "package": "@workbench",
+      "block": "rows"
+     },
+     "source": {
+      "host": "sessions"
+     },
+     "empty": "show",
+     "options": {
+      "columns": [
+       "name",
+       "state",
+       "pending"
+      ],
+      "target": "name"
+     },
+     "acts": [
+      {
+       "intent": "host",
+       "id": "start",
+       "label": "Start",
+       "kind": "plain",
+       "holes": {
+        "name": "row.name"
+       },
+       "when": {
+        "column": "state",
+        "in": [
+         "stopped"
+        ]
+       }
+      },
+      {
+       "intent": "host",
+       "id": "stop",
+       "label": "Stop",
+       "kind": "plain",
+       "confirm": true,
+       "holes": {
+        "name": "row.name"
+       },
+       "when": {
+        "column": "state",
+        "in": [
+         "idle",
+         "busy",
+         "attached",
+         "held",
+         "prompt"
+        ]
+       }
+      },
+      {
+       "intent": "host",
+       "id": "attach",
+       "label": "Attach",
+       "kind": "terminal",
+       "holes": {
+        "name": "row.name"
+       },
+       "when": {
+        "column": "state",
+        "in": [
+         "idle",
+         "busy",
+         "attached",
+         "held",
+         "prompt"
+        ]
+       }
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}
