@@ -185,9 +185,9 @@ export class StdioConnection {
       /* the process is gone: its end fails what waits */
     }
     setTimeout(() => {
-      // the group can outlive its leader: a serve process that exited on `exit` may have left children of its own, and
-      // they go with it (on POSIX the group is killed even after a clean exit; an empty group is a no-op)
-      if (GROUPS || (!c.killed && c.exitCode === null && c.signalCode === null)) killGroup(c);
+      // only a leader still running: after a clean exit its group was killed on 'close' (start()), and a group id that
+      // is empty by now may already belong to another process
+      if (!c.killed && c.exitCode === null && c.signalCode === null) killGroup(c);
     }, graceMs).unref();
   }
 
@@ -248,6 +248,9 @@ export class StdioConnection {
       // Y2: 'close' comes once stdout is drained ('exit' may come first, with an answer still in the pipe). If a
       // grandchild holds the pipes open, 'exit' ends the connection 2 s later.
       child.on("close", (code, signal) => end(ending(code, signal)));
+      // stdio closed and the leader gone: what is left of its group goes now, while its members still keep the group id
+      // from reuse (later, an empty group's id could belong to someone else)
+      if (GROUPS) child.on("close", () => killGroup(child));
       child.on("exit", (code, signal) => setTimeout(() => end(ending(code, signal)), 2000).unref());
       // requestTimeoutMs is the client's own timeout, by design: the server's end of a request and the client's
       // $/cancelRequest race, and either outcome is reported correctly (a refusal or a TransportTimeout); for a say both

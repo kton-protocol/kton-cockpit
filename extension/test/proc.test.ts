@@ -64,7 +64,7 @@ test("a dropped stdio connection takes the serve process's own child with it (th
   chmodSync(fake, 0o755);
   const dir = mkdtempSync(join(tmpdir(), "fake-serve-group-"));
   const pidFile = join(dir, "grandchild.pid");
-  // close() kills what is left of the group after its grace (the client's timeout + 5 s): a short timeout keeps the test short
+  // the serve process exits on close()'s shutdown/exit; on its 'close' the shell kills what is left of its group
   const t = new StdioTransport({ executable: fake, cwd: dir, timeoutMs: 500, env: { FAKE_SERVE_GRANDCHILD: pidFile } });
   await t.ask({ query: "sparql", name: "count", format: "sparql-results+json" });
   const end = Date.now() + 3000;
