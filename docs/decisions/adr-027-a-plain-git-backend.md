@@ -11,7 +11,7 @@ tags: [architecture, backend, git, github, federation]
 
 ## Status
 
-Proposed 2026-12-07. Asked by MH (07.12., kton-coordination a50f0e51): "a plain git backend … It works with any
+Proposed 2026-12-07; revised the same day for kton-review on #418 (R1–R6, N1–N3). Asked by MH (07.12., kton-coordination a50f0e51): "a plain git backend … It works with any
 git remote (Bitbucket, a bare repo, GitHub alike): init reads the remote as given, commits and pushes the
 checkout's own branch, fetches, and a federation source can name a remote and a branch. The GitHub backend becomes
 an extension on top of it, not the base."
@@ -30,7 +30,8 @@ Bitbucket repository, reading the others' branches) needed read-only checkouts a
 1. **`cockpit/backend/git` is mode `git`.** It registers the mode and implements Binder, Persister, Locator,
    Syncer, Inspector, Fetcher and Proposer with git alone. `cockpit/backend/github` no longer registers a mode: it
    registers a *host* with the git backend (`git.RegisterHost`), and the git backend asks the hosts linked into the
-   binary, in order, whether one serves a repository. `cockpit/defaults` links git, github and local; a binary
+   binary, in registration order, whether one serves a repository; hosts MUST NOT overlap (two serving one
+   configuration is a programming error, as two backends for one mode are). `cockpit/defaults` links git, github and local; a binary
    without github still has mode `git` for every remote. The core imports neither (PRINCIPLES.md 1).
 
 2. **The repo block.**
@@ -41,38 +42,53 @@ Bitbucket repository, reading the others' branches) needed read-only checkouts a
 
    - `remote` (required unless the GitHub shorthand below): the remote as given, any form git takes: `https://`,
      `ssh://`, scp-like `user@host:path`, `file://`, an absolute path, or a path relative to the repository root.
-   - `branch` (optional): the branch this checkout writes. Absent: whichever branch is checked out.
+   - `branch` (optional): the branch this checkout writes. Absent: whichever branch is checked out. Either way a
+     detached HEAD is refused by Persist and Sync, since there is no own branch to push.
    - `owner` + `name` stay as the GitHub shorthand, served by the GitHub host exactly as today. A block with both
      `remote` and `owner`/`name` is refused: one place, named once.
 
 3. **Bind** (SPEC §5.2, generalised). The configuration sits at the repository root (unchanged). `git remote
    get-url origin` must equal `remote` after normalisation: scp-like becomes `ssh://user@host/path`; for a network
-   URL the host (lower-cased) and path compare, with user, password, scheme (`ssh`/`https`/`http`/`git`), a trailing
-   `/` and `.git` ignored, since they are transports to the same repository; a `file://` URL or a path compares as
-   the absolute, symlink-resolved path. With `branch` set, the checked-out branch must be it (a detached HEAD is
-   refused). Both are read on every call, nothing cached. For the shorthand, the GitHub host compares owner and name
-   as today. Still not caught (SPEC §5.4): a duplicated clone of the right repository.
+   URL the host (lower-cased, port included: `ssh://host:7999` is not `https://host`) and path compare, with user,
+   password, scheme (`ssh`/`https`/`http`/`git`), a trailing `/` and `.git` ignored, since they are transports to the
+   same repository; a `file://` URL or a path compares as the absolute, symlink-resolved path. Where a server's ssh
+   and https paths differ (Bitbucket Server's `/scm/`), they do not compare equal and Bind refuses; the refusal
+   names both normalised forms, so the fix (write the remote as origin has it) is visible. **Every push URL**
+   (`git remote get-url --push --all origin`, which differs from the fetch URL when `pushurl` is set) must compare
+   equal too: Persist and Sync write there, so the guard covers what is written to. With `branch` set, the
+   checked-out branch must be it. All read on every call, nothing cached. For the shorthand, the GitHub host
+   compares owner and name of the fetch URL as today, and its push URL stays unchecked (existing configurations and
+   their test fixtures push to a local `pushurl`): SPEC §5.4 names that as not caught for the shorthand. Still not
+   caught in either form: a duplicated clone of the right repository.
 
-4. **Persist.** `internal/gitops` CommitAndPush, unchanged: commit the written paths, push `origin HEAD`, i.e. the
-   checkout's own branch; a rejected push is `Revision.Rejected`. Authentication is git's own (ssh agent, credential
-   helper); the plain backend sends no token. The `GITHUB_TOKEN`/`GH_TOKEN` header moves into the GitHub host and is
-   sent only to a GitHub remote, which also stops it reaching a non-GitHub origin. No new token or guard (MH 02.12.).
+4. **Persist.** `internal/gitops` CommitAndPush: commit the written paths, push `origin HEAD`, i.e. the checkout's
+   own branch; a rejected push is `Revision.Rejected`. Authentication is git's own (ssh agent, credential helper);
+   the plain backend sends no token. Today gitops' push reads `GITHUB_TOKEN`/`GH_TOKEN` itself; it gains one switch,
+   `gitops.Git.GitHubToken`, off by default, and only the GitHub host's Persist (a `HostPersister`) turns it on, and
+   only when every push URL of origin is on github.com. So a GitHub token no longer reaches a non-GitHub origin. No
+   new token or guard (MH 02.12.).
 
 5. **Locate.** A plain remote has no web permalink, so the locator names remote, commit and path in the SPDX
    VCS form: `git+<remote URL>@<commit>#<path>` (e.g. `git+ssh://git@bitbucket.org/org/repo.git@<sha>#.kton/…`).
-   The remote is written as a URL (scp-like as `ssh://`, a path as `file:///abs`), never with a password. No commit
+   The remote is written as a URL (scp-like as `ssh://`, a path as `file:///abs`), never with a password. An ssh
+   remote has an `@` of its own, so the parse is anchored on `@<40 or 64 hex>#`; the path is percent-encoded as SPDX
+   says (`%`, `#`, space and other non-URL characters), and Locate and Handles share the one grammar. No commit
    (commits off) gives no locator (`ok=false`), as today. A locator is carried, not covered (kton §6.1); one naming
    a local path resolves only on that machine, which it says plainly. A GitHub remote keeps its
    `raw.githubusercontent.com` permalink.
 
-6. **Fetch.** The git backend handles `git+…@<commit>#<path>`: a bare clone per remote in the user cache (as
-   GitHub's fallback keeps today), fetched into only when the commit is missing (all branches, then the commit
-   itself), then `git show <commit>:<path>`. The caller checks the hash. Raw GitHub locators are fetched by the
-   GitHub host, reached through the git backend.
+6. **Fetch.** The git backend handles `git+…@<commit>#<path>`: a bare repository per remote in the user cache,
+   with the refspec written (`git clone --bare` sets none, so a plain `git fetch origin` would bring only the
+   remote's HEAD): fetched into only when the commit is missing (`+refs/heads/*:refs/heads/*`, then the commit
+   itself), then `git show <commit>:<path>`. A remote taken from a locator is always passed after `--`, and one
+   starting with `-` is refused, so it is never read as an option. The caller checks the hash. Raw GitHub locators
+   are fetched by the GitHub host, reached through the git backend; its clone fallback gets the same refspec fix
+   (today it misses a commit on a non-default branch made after the cache's clone).
 
-7. **Sync, Head, Status.** As today, moved into the plain backend: Head is HEAD; Sync merges `origin <branch>`
-   (named explicitly, not an upstream setting; never a rebase; a conflict aborts) and pushes when sharing; Status
-   compares index and working tree.
+7. **Sync, Head, Status.** As today, moved into the plain backend: Head is HEAD; Sync fetches and merges origin's
+   branch of the name checked out here (the configured `branch`, or without one the current branch; named
+   explicitly, not an upstream setting; a branch origin lacks yet is nothing to take in; never a rebase; a conflict
+   aborts) and pushes when sharing; Status compares index and working tree.
 
 8. **Propose (init).** Writes `{"remote": <origin as given>}`. With the GitHub host linked and a github.com
    origin, init writes `{"owner", "name"}` as today. No origin: `remote` empty, and doctor asks for it.
@@ -80,15 +96,18 @@ Bitbucket repository, reading the others' branches) needed read-only checkouts a
 9. **Federation sources name a remote and a branch.**
 
    ```json
-   { "name": "gregor", "remote": "git@bitbucket.org:org/repo.git", "branch": "persona/gregor" }
+   { "name": "b", "remote": "git@bitbucket.org:org/repo.git", "branch": "persona/b" }
    ```
 
    `kind` may be left out when `remote` is given (it is `git`); `path` narrows to a subdirectory as before; no
    `branch` reads the remote's default branch. The existing `{"kind": "git", "url": …}` is the same source
-   (`url` = `remote`); giving both is refused. In the repository's source cache there is one bare mirror per
-   normalised remote; each source is a `git worktree` of it at its branch, read in place. Several sources on one
-   remote share the mirror: the first read clones it once, `federation pull` fetches it once and moves every
-   source's worktree to its branch's new head. Nothing is copied into the own registry; the cache stays derived and
+   (`url` = `remote`); giving both is refused. The layout, in the repository's source cache: one bare repository
+   per normalised remote (`git init --bare`, `remote add origin <remote>`, fetch refspec
+   `+refs/heads/*:refs/remotes/origin/*`), and per source a detached worktree of it (`worktree add --detach <dir>
+   origin/<branch>`), read in place. Branches live only as remote-tracking refs and every worktree is detached, so
+   no checked-out branch ever blocks a fetch. Several sources on one remote share the bare repository: the first
+   read makes it with one fetch; `federation pull` fetches it once per remote and then runs `checkout --detach
+   origin/<branch>` in each source's worktree. Nothing is copied into the own registry; the cache stays derived and
    under the existing source lock. An old per-source clone in the cache is replaced on first read.
 
 ## Compatibility
