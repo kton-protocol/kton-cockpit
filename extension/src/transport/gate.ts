@@ -219,7 +219,7 @@ export class Superseded extends Error {
 }
 
 /** The Transport methods that go through the queue; every method of Transport is in READS or WRITES (test/gate.test.ts). */
-export const READS = ["ask", "templates", "list", "doctor", "version", "uiList", "uiCat", "uiCatMany", "graph", "federationList", "trustList", "configGet", "indexStatus", "indexRegistries"] as const;
+export const READS = ["ask", "templates", "list", "doctor", "version", "uiList", "uiCat", "uiCatMany", "graph", "federationList", "trustList", "configGet", "indexStatus", "indexRegistries", "identity"] as const;
 /** The Transport methods that pass the queue and mark the index cold. */
 export const WRITES = ["say", "sayBatch", "publish", "install", "workflowRun"] as const;
 

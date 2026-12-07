@@ -71,6 +71,8 @@ export interface ActPath {
   identityName(): string;
   /** Every ask's warnings (cockpit #405), empty when it carried none: the window's status line follows the latest ask. */
   askWarnings?(warnings: readonly string[]): void;
+  /** The identity line the cockpit's identity verb gives now (`as <name> · …`), undefined when the window has no two keys to ask about. */
+  identityLine?(): Promise<string | undefined>;
   /** The window's person key id and the person tiers: whether an approval counts is decided over them (S6.12). */
   person?(): { readonly keyId: string; readonly personTiers: readonly string[] };
   /** Whether an approval given on one commit still holds at another (read-only git over the mirrors). */
@@ -535,7 +537,8 @@ export class PackagesArea {
     try {
       const [l, read] = await Promise.all([this.t.list(), readArch(this.t)]);
       // templates and queries as the cockpit lists them; a refused listing is an empty one, said in the head's notice
-      built = archComposition({ loaded, listing, templates: l.ok ? l.value.templates : [], queries: l.ok ? l.value.queries : [], read, identity: this.path.identityName(), at: new Date() });
+      const line = await this.path.identityLine?.().catch(() => undefined);
+      built = archComposition({ loaded, listing, templates: l.ok ? l.value.templates : [], queries: l.ok ? l.value.queries : [], read, identity: this.path.identityName(), ...(line ? { identityLine: line } : {}), at: new Date() });
     } catch (err) {
       this.ui.error(`${label} cannot be shown: ${(err as Error).message}`);
       return undefined;

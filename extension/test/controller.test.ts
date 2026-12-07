@@ -143,7 +143,8 @@ class FakeHost implements UiHost {
   errors: string[] = [];
   logs: string[] = [];
   statusTip = new Map<StatusId, string | undefined>();
-  setStatus(id: StatusId, text: string, tip?: string, command?: string): void { this.status.set(id, text); this.statusTip.set(id, tip); this.statusHistory.push(text); this.statusCommand.set(id, command); }
+  statusTone = new Map<StatusId, string | undefined>();
+  setStatus(id: StatusId, text: string, tip?: string, command?: string, tone?: "warning"): void { this.status.set(id, text); this.statusTip.set(id, tip); this.statusTone.set(id, tone); this.statusHistory.push(text); this.statusCommand.set(id, command); }
   setTree(view: ViewId, nodes: readonly TreeNode[]): void { this.trees[view] = nodes; }
   reveals: boolean[] = [];
   showPanel(key: string, _t: string, html: string, onMessage?: (m: unknown) => void, reveal = true): void {
@@ -193,10 +194,10 @@ async function setup(cfg: Partial<typeof DEFAULT_CONFIG> = {}, t: Transport = ne
 }
 const decisionIntent = (choice: string, extra: Record<string, string> = {}) => ({ kind: "sign", about: sha("1"), fields: { answers: sha("1"), outcome: "https://schema.org/AcceptAction", choice, ...extra } });
 
-test("S1.1: status bar shows both keys, \"test\" (unverified: test keys, no identity verb) and test mode; decisions waiting apart from the inbox", async () => {
+test("S1.1: status bar shows who the window is, not checked without an identity verb, and test mode; decisions waiting apart from the inbox", async () => {
   const { h } = await setup();
   const s = h.status.get("identity") ?? "";
-  assert.equal(s, "person key qa-decider · agent key qa-decider-agent · test");
+  assert.equal(s, "as qa-decider · not checked");
   assert.ok(!/qa-requestor/.test(s), "no name comes from a claim's signer");
   assert.equal(h.status.get("mode"), "TEST MODE");
   assert.match(h.status.get("poll") ?? "", /^poll 30 s · 1 open$/);
@@ -890,13 +891,14 @@ test("H8: an act that ends after the frame reloaded (the dialog took its column)
   assert.equal(sets[0]?.state.acts["s#old.1"]?.status, "done");
 });
 
-test("status bar : both key names, distinct and short; the hint and the reason are in the tooltip", async () => {
+test("status bar: the person key's name, short; why it is not checked is in the tooltip", async () => {
   const id = { ...identity, hintName: "demo-person", person: { ...identity.person, keyName: "demo-person" }, agent: { ...identity.agent, keyName: "demo-person-agent" } };
   const { h } = await setup({}, new FakeTransport(), id);
   const s = h.status.get("identity") ?? "";
-  assert.equal(s, "person key demo-person · agent key demo-person-agent · test");
+  assert.equal(s, "as demo-person · not checked");
   assert.ok(s.length < 80, `${s.length} characters`);
   assert.ok(!/identity verb|\(/.test(s), "no reason in the bar");
+  assert.match(h.statusTip.get("identity") ?? "", /Not checked: this cockpit has no identity verb/);
 });
 
 test("slot items : the entry's label once, with its package; no item repeats its first word", async () => {
@@ -1325,14 +1327,14 @@ test("the gate counts the asks running and waiting (pending)", async () => {
   assert.equal(g.pending, 0);
 });
 
-test("first screen 5 + 6: the identity item's tooltip says why the keys are not verified; the recorder row is short with a tooltip", async () => {
+test("first screen 5 + 6: the identity item's tooltip says why the keys are not checked; the recorder row is short with a tooltip", async () => {
   const h = new FakeHost();
   const tips = new Map<string, string | undefined>();
   h.setStatus = (id, text, tip) => { h.status.set(id, text); tips.set(id, tip); };
   const wb = new Workbench(new FakeTransport(), h, queries, identity, { ...DEFAULT_CONFIG, surfaces: SURFACES }, new Scheduler(manualClock));
   await wb.start();
   await wb.refresh();
-  assert.match(tips.get("identity") ?? "", /^Test keys; this cockpit has no identity verb, so the name isn't verified\./);
+  assert.match(tips.get("identity") ?? "", /^Not checked: this cockpit has no identity verb\./);
   const rec = (h.trees["home"] ?? []).find((n) => n.id === "recorder");
   assert.equal(rec?.label, "Recorder");
   assert.match(rec?.tooltip ?? "", /Recorded runs/);
@@ -1383,10 +1385,9 @@ test("relay: a forged \"[from …]\" prefix by a key that is not a relay shows t
   assert.deepEqual(relayed({ ...row, s: undefined as unknown as string }, ["1111222233334444"]), { ...row, s: undefined }, "no signer IRI: unchanged");
 });
 
-test("test mode comes from kton.identity.testKeys: off, no TEST MODE and the keys are unverified, not test", async () => {
+test("test mode comes from kton.identity.testKeys: off, no TEST MODE", async () => {
   const { h } = await setup({ testKeys: false });
   assert.equal(h.status.get("mode"), "");
-  assert.equal(h.status.get("identity"), "person key qa-decider · agent key qa-decider-agent · unverified");
   const on = await setup({ testKeys: true });
   assert.equal(on.h.status.get("mode"), "TEST MODE");
 });
@@ -2036,6 +2037,7 @@ test("warnings: while the latest ask carries the own-key warning the status bar 
   await wb.refresh();
   assert.equal(h.status.get("warning"), "Your own claims are not visible to your queries: key abcdef01 is in no trust tier");
   assert.match(h.statusTip.get("warning") ?? "", /left out of every answer here[\s\S]*cockpit doctor/);
+  assert.equal(h.statusTone.get("warning"), "warning", "in the warning colour");
   assert.deepEqual(h.errors, [], "no toast");
   const shown = h.statusHistory.length;
   await wb.refresh();
@@ -2043,4 +2045,25 @@ test("warnings: while the latest ask carries the own-key warning the status bar 
   t.askWarnings = [];
   await wb.refresh();
   assert.equal(h.status.get("warning"), "", "an ask without it clears the item");
+});
+
+test("identity verb: the status item says who the window is in three states; a failed check is in the warning tone, a missing key keeps the old words", async () => {
+  const key = (role: string, id: string, verified = true) => ({ role, tier: "person", keyId: id, verified, facts: verified ? [] : [{ fact: "public", ok: false, why: "public key not found" }] });
+  const answer = (name: string, verified: boolean) => ({ ok: true as const, value: { name, own: false, verified, tier: verified ? "person" : "", facts: [], keys: [key("claims", "1a2b3c4d5e6f7a8b"), key("fotons", "9988776655443322", verified)] } });
+  const t = Object.assign(new FakeTransport(), { identity: async ({ as }: { as?: string }) => answer(as ?? "", true) });
+  const ok = await setup({}, t);
+  assert.equal(ok.h.status.get("identity"), "as qa-decider · person");
+  assert.equal(ok.h.statusTone.get("identity"), undefined);
+  assert.match(ok.h.statusTip.get("identity") ?? "", /^person: qa-decider · tier person · key 1a2b3c4d · verified\nagent: qa-decider-agent · tier person · key 1a2b3c4d · verified/);
+  // checked and failed
+  const t2 = Object.assign(new FakeTransport(), { identity: async ({ as }: { as?: string }) => answer(as ?? "", false) });
+  const bad = await setup({}, t2);
+  assert.equal(bad.h.status.get("identity"), "as qa-decider · not verified");
+  assert.equal(bad.h.statusTone.get("identity"), "warning");
+  assert.match(bad.h.statusTip.get("identity") ?? "", /fotons key: public half missing or wrong \(full text and key: Output › kton workbench\)/);
+  // the verb is off: not checked
+  const t3 = Object.assign(new FakeTransport(), { identity: async () => ({ ok: false as const, refusal: { code: "verb.disabled", reason: "off" } }) });
+  const off = await setup({}, t3);
+  assert.equal(off.h.status.get("identity"), "as qa-decider · not checked");
+  assert.match(off.h.statusTip.get("identity") ?? "", /identity verb is off/);
 });

@@ -32,7 +32,7 @@ import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { CliTransport, bad, catRefusal, checkCatMany, decodeMembers, checkAsk, checkSay, checkShow, parseQueries, parseTemplates, type CliTransportOptions } from "./cli.js";
 import { assertUiListing, type UiListing } from "../packages/listing.js";
 import { parseConfigShown, parseFederation, parseIndexRegistries, parseIndexStatus, parseTiers, type ConfigShown, type IndexRegistries, type IndexStatus, type SourceStatus, type Tier } from "./setup.js";
-import { assertSayBatchResult, assertAskResult, assertDoctorReport, assertPublishResult, assertSayResult } from "./schema.js";
+import { assertIdentityResult, assertSayBatchResult, assertAskResult, assertDoctorReport, assertPublishResult, assertSayResult } from "./schema.js";
 import { parseIndexMoved } from "../events.js";
 import {
   TransportError,
@@ -52,6 +52,8 @@ import {
   type SayResult,
   type SayBatchResult,
   BATCH_UNSUPPORTED,
+  IDENTITY_UNAVAILABLE,
+  type IdentityResult,
   refusalOf,
   type TemplateInfo,
 } from "./port.js";
@@ -544,6 +546,13 @@ export class StdioTransport extends CliTransport implements EventsSource {
     const out = await this.outcomeOf("ui/cat", { package: pkg, hashes: [...hashes] }, (v) => v);
     if (!out.ok) throw catRefusal(pkg, out.refusal, "", hashes.length === 1 ? hashes[0] : undefined);
     return decodeMembers(out.value, hashes);
+  }
+
+  /** serve's `identity {as?}` (cockpit #410), once initialize lists it among the methods; else IDENTITY_UNAVAILABLE, nothing sent. */
+  override async identity(req: { readonly as?: string }): Promise<Outcome<IdentityResult>> {
+    if (!(await this.connection().serves("identity"))) return { ok: false, refusal: { code: IDENTITY_UNAVAILABLE, reason: "this cockpit has no identity verb" } };
+    if (req.as !== undefined && (req.as === "" || req.as.startsWith("-"))) return bad(`${JSON.stringify(req.as)} is not a key name`);
+    return this.outcomeOf("identity", req.as ? { as: req.as } : {}, assertIdentityResult);
   }
 
   override federationList(): Promise<Outcome<SourceStatus[]>> {

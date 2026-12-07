@@ -253,7 +253,7 @@ class VsHost implements UiHost {
     });
     ctx.subscriptions.push(this.out, this.hostActions);
   }
-  setStatus(id: StatusId, text: string, tooltip?: string, command?: string): void {
+  setStatus(id: StatusId, text: string, tooltip?: string, command?: string, tone?: "warning"): void {
     const s = this.status.get(id);
     if (!s) return;
     if (text === "") {
@@ -263,8 +263,8 @@ class VsHost implements UiHost {
     s.text = text;
     s.tooltip = tooltip;
     s.command = command;
-    // the warning item in the status bar's warning colour (no toast)
-    if (id === "warning") s.backgroundColor = new vscode.ThemeColor("statusBarItem.warningBackground");
+    // the item in the status bar's warning colour (the own-key warning, a failed identity check); no tone: the plain item
+    s.backgroundColor = tone === "warning" ? new vscode.ThemeColor("statusBarItem.warningBackground") : undefined;
     s.show();
   }
   setTree(view: ViewId, nodes: readonly TreeNode[]): void {
