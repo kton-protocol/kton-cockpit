@@ -1,43 +1,66 @@
-// Package github is the cockpit's git backend, the reference implementation of cockpit/backend
-// (ADR-008): a git working tree whose origin is a GitHub repository.
+// Package github is the GitHub host of the plain git backend (ADR-027): what a GitHub remote adds to
+// git, registered with cockpit/backend/git. It is an extension: a binary without it binds, persists,
+// locates and fetches a GitHub repository with git alone.
 //
-//   - Bind: the configuration sits at the repository root, and git's own origin remote names the
-//     owner and repository the configuration claims (SPEC §5.2). These are two independent sources.
-//   - Persist: commit, then push to origin when sharing (internal/gitops).
-//   - Locate: the commit-pinned raw.githubusercontent.com URL.
+//   - The owner/name shorthand: {"owner": …, "name": …} binds when git's own origin remote names that
+//     GitHub owner and repository (SPEC §5.2), in any URL form.
+//   - Persist: commit and push as git does, with GITHUB_TOKEN or GH_TOKEN as an auth header when set
+//     (internal/gitops) — sent to a GitHub remote only.
+//   - Locate: the commit-pinned raw.githubusercontent.com URL; Fetch reads it back.
+//   - init: a github.com origin is proposed as owner and name.
 //
-// Importing the package registers it as mode "git", which is also the default.
+// It serves a configuration in the shorthand, or one whose repo.remote is on github.com.
 package github
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"path/filepath"
 	"strings"
 
 	"github.com/kton-protocol/kton-cockpit/cockpit/backend"
+	"github.com/kton-protocol/kton-cockpit/cockpit/backend/git"
 	"github.com/kton-protocol/kton-cockpit/internal/gitops"
 	"github.com/kton-protocol/kton-cockpit/internal/gitrepo"
 )
 
-// Mode is the repo.mode this backend serves.
-const Mode = "git"
+// Mode is the repo.mode GitHub repositories are bound in: git's.
+const Mode = git.Mode
 
-func init() { backend.Register(Mode, Backend{}) }
+func init() { git.RegisterHost(Host{}) }
 
-// Config is the repo block in git mode.
+// Config is the GitHub shorthand of the repo block.
 type Config struct {
 	Owner string `json:"owner"`
 	Name  string `json:"name"`
 }
 
-// Backend implements backend.Backend for git on GitHub.
-type Backend struct{}
+// Backend is mode git with this host linked: the git backend, which hands a GitHub repository to
+// Host. It is kept as a value of its own for callers that name GitHub explicitly.
+type Backend struct{ git.Backend }
 
-func (Backend) Validate(r backend.Repo) error {
-	var c Config
-	if err := r.Decode(&c); err != nil {
-		return err
+// Host is the GitHub host.
+type Host struct{}
+
+// ownerRepo is the GitHub repository a configuration names, by shorthand or by remote.
+func ownerRepo(c git.Config) (owner, name string, ok bool) {
+	if c.Remote == "" {
+		return c.Owner, c.Name, c.Owner != "" || c.Name != ""
+	}
+	return gitrepo.GitHubOwnerRepo(c.Remote)
+}
+
+// Serves reports whether c names a GitHub repository.
+func (Host) Serves(c git.Config) bool {
+	_, _, ok := ownerRepo(c)
+	return ok
+}
+
+// Validate requires both halves of the shorthand.
+func (Host) Validate(c git.Config) error {
+	if c.Remote != "" {
+		return nil
 	}
 	var missing []string
 	if c.Owner == "" {
@@ -52,32 +75,10 @@ func (Backend) Validate(r backend.Repo) error {
 	return nil
 }
 
-func (Backend) Bind(ctx context.Context, r backend.Repo) error {
-	var c Config
-	if err := r.Decode(&c); err != nil {
-		return err
-	}
-	repoRoot, err := gitrepo.Root(ctx, r.Dir)
-	if err != nil {
-		return fmt.Errorf(
-			"not inside a git repository (%s), and repo.mode is not %q: %w", r.Dir, "local", err)
-	}
-	if !gitrepo.SamePath(repoRoot, r.Dir) {
-		return fmt.Errorf(
-			"cockpit.config.json is at %s but the git repository root is %s — the config must sit at the "+
-				"repository root, so that what it binds is unambiguous", r.Dir, repoRoot)
-	}
-	return checkRemoteMatches(ctx, repoRoot, c)
-}
-
-// checkRemoteMatches is the hard-refuse step of the anti-wrong-folder guard: the repo's own
-// `origin` remote must name the exact owner/repo the config claims to be. On any mismatch —
+// CheckOrigin is the hard-refuse step of the anti-wrong-folder guard for the shorthand: the repo's
+// own `origin` remote must name the exact owner/repo the config claims to be. On any mismatch —
 // including no remote at all — every cockpit tool call refuses outright.
-func checkRemoteMatches(ctx context.Context, repoRoot string, want Config) error {
-	url, err := gitrepo.OriginURL(ctx, repoRoot)
-	if err != nil {
-		return fmt.Errorf("could not read git remote 'origin' in %s: %w", repoRoot, err)
-	}
+func (Host) CheckOrigin(want git.Config, url string) error {
 	owner, name, ok := gitrepo.GitHubOwnerRepo(url)
 	if !ok {
 		return fmt.Errorf("remote 'origin' (%s) is not a recognizable github.com owner/repo URL", url)
@@ -91,30 +92,42 @@ func checkRemoteMatches(ctx context.Context, repoRoot string, want Config) error
 	return nil
 }
 
-func (Backend) Persist(ctx context.Context, r backend.Repo, paths []string, message string) (backend.Revision, error) {
-	sha, err := gitops.CommitAndPush(ctx, gitops.Git{Root: r.Dir, Commit: r.Commit, Push: r.Share,
-		SessionID: r.SessionID}, paths, message)
-	if err != nil {
-		// A rejected push is not a failed write: the commit is made, its sha is real, and the
-		// permalinks built from it resolve the moment somebody pushes.
-		var pf *gitops.PushFailed
-		if asPushFailed(err, &pf) {
-			return backend.Revision{ID: pf.SHA, Rejected: true, Reason: pf.Err.Error()}, nil
-		}
-		return backend.Revision{}, err
+// Persist commits and pushes as git does, with the GitHub token when one is set and every URL the
+// push goes to is on github.com: a token is never sent anywhere else (ADR-027).
+func (Host) Persist(ctx context.Context, r backend.Repo, paths []string, message string) (backend.Revision, error) {
+	return git.Persist(ctx, gitops.Git{Root: r.Dir, Commit: r.Commit, Push: r.Share,
+		SessionID: r.SessionID, GitHubToken: pushesToGitHub(ctx, r.Dir)}, paths, message)
+}
+
+func pushesToGitHub(ctx context.Context, root string) bool {
+	urls, err := gitrepo.PushURLs(ctx, root)
+	if err != nil || len(urls) == 0 {
+		return false
 	}
-	return backend.Revision{ID: sha}, nil
+	for _, u := range urls {
+		if _, _, ok := gitrepo.GitHubOwnerRepo(u); !ok {
+			return false
+		}
+	}
+	return true
 }
 
 // Locate pins the path to the commit. No commit, no locator: a URL pinned to no commit, or to
 // whatever HEAD happened to be, points at bytes that are not there.
-func (Backend) Locate(r backend.Repo, rev backend.Revision, path string) (string, bool) {
-	if rev.ID == "" {
+func (Host) Locate(c git.Config, rev backend.Revision, path string) (string, bool) {
+	owner, name, ok := ownerRepo(c)
+	if rev.ID == "" || !ok {
 		return "", false
 	}
-	var c Config
-	if err := r.Decode(&c); err != nil {
-		return "", false
+	return gitops.PermalinkBase(owner, name, rev.ID) + "/" + filepath.ToSlash(path), true
+}
+
+// Propose binds a working tree whose origin is on github.com to that owner and name.
+func (Host) Propose(origin string) (json.RawMessage, string, bool) {
+	owner, name, ok := gitrepo.GitHubOwnerRepo(origin)
+	if !ok {
+		return nil, "", false
 	}
-	return gitops.PermalinkBase(c.Owner, c.Name, rev.ID) + "/" + filepath.ToSlash(path), true
+	b, _ := json.Marshal(Config{Owner: owner, Name: name})
+	return b, fmt.Sprintf("git mode, owner=%q name=%q", owner, name), true
 }

@@ -1,8 +1,9 @@
-package github
+package git
 
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -10,6 +11,8 @@ import (
 	"github.com/kton-protocol/kton-cockpit/internal/gitops"
 	"github.com/kton-protocol/kton-cockpit/internal/gitrepo"
 )
+
+func asPushFailed(err error, pf **gitops.PushFailed) bool { return errors.As(err, pf) }
 
 // Root is the git working tree's top level.
 func (Backend) Root(ctx context.Context, dir string) (string, error) { return gitrepo.Root(ctx, dir) }
@@ -26,10 +29,11 @@ func (Backend) Head(ctx context.Context, r backend.Repo) (backend.Revision, erro
 	return backend.Revision{ID: sha}, nil
 }
 
-// Sync pulls from origin — a fast-forward, or a merge commit when both sides moved, never a rebase:
-// the local commits are pinned in the locators of records already signed, and a rebase would leave
-// those pointing at nothing. A conflict aborts the merge and refuses. Then, when sharing is on, it
-// pushes; a push origin refuses is reported as Rejected, not as an error.
+// Sync takes in origin's commits on the checked-out branch — a fast-forward, or a merge commit when
+// both sides moved, never a rebase: the local commits are pinned in the locators of records already
+// signed, and a rebase would leave those pointing at nothing. A conflict aborts the merge and
+// refuses. Then, when sharing is on, it pushes the branch; a push origin refuses is reported as
+// Rejected, not as an error.
 func (b Backend) Sync(ctx context.Context, r backend.Repo) (backend.Revision, error) {
 	// The merge commit is the cockpit's, made under the session's identity as its other commits are.
 	// It holds the same lock as a commit, so a say during a sync waits instead of meeting index.lock.
@@ -47,7 +51,11 @@ func (b Backend) Sync(ctx context.Context, r backend.Repo) (backend.Revision, er
 		return backend.Revision{}, fmt.Errorf("refusing to sync: .kton/local/ is tracked (%s) — it is this checkout's own and never shared; "+
 			"remove it from the index (git rm --cached -r .kton/local) and from history before sharing", strings.Join(local, ", "))
 	}
-	if err := gitrepo.PullMerge(ctx, r.Dir, gitops.IdentityArgs(r.SessionID)...); err != nil {
+	branch, err := gitrepo.CurrentBranch(ctx, r.Dir)
+	if err != nil {
+		return backend.Revision{}, fmt.Errorf("refusing to sync: %w", err)
+	}
+	if err := gitrepo.FetchMerge(ctx, r.Dir, branch, gitops.IdentityArgs(r.SessionID)...); err != nil {
 		return backend.Revision{}, err
 	}
 	head, err := b.Head(ctx, r)
@@ -80,18 +88,24 @@ func (Backend) Status(ctx context.Context, r backend.Repo, paths []string) (map[
 	return out, nil
 }
 
-// Propose binds the working tree containing dir to the GitHub repository its origin names. Without
-// an origin the owner and name stay empty, and doctor asks for them.
+// Propose binds the working tree containing dir to its origin, as given. A host that recognises the
+// origin proposes its own block (GitHub: owner and name). Without an origin the remote stays empty,
+// and doctor asks for it.
 func (Backend) Propose(ctx context.Context, dir string) (backend.Proposal, bool) {
 	root, err := gitrepo.Root(ctx, dir)
 	if err != nil {
 		return backend.Proposal{}, false
 	}
-	var c Config
-	if url, err := gitrepo.OriginURL(ctx, root); err == nil {
-		c.Owner, c.Name, _ = gitrepo.GitHubOwnerRepo(url)
+	origin, _ := gitrepo.OriginURL(ctx, root)
+	if origin != "" {
+		for _, h := range registered() {
+			if hp, ok := h.(HostProposer); ok {
+				if block, describe, ok := hp.Propose(origin); ok {
+					return backend.Proposal{Root: root, Block: block, Describe: describe}, true
+				}
+			}
+		}
 	}
-	b, _ := json.Marshal(c)
-	return backend.Proposal{Root: root, Block: b,
-		Describe: fmt.Sprintf("git mode, owner=%q name=%q", c.Owner, c.Name)}, true
+	b, _ := json.Marshal(map[string]string{"remote": origin})
+	return backend.Proposal{Root: root, Block: b, Describe: fmt.Sprintf("git mode, remote=%q", origin)}, true
 }

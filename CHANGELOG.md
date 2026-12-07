@@ -2,7 +2,28 @@
 
 ## Unreleased
 
+### Added
+
+- **A plain git backend for any remote; GitHub is an extension on top of it** (MH 07.12. a50f0e51, ADR-027).
+  `cockpit/backend/git` is mode `git` (the default): `"repo": {"remote": "<origin as given>", "branch": "<optional>"}`
+  binds a checkout of any remote: a bare repository, a `file://` URL or a path, Bitbucket, GitHub. The guard
+  compares origin's fetch URL and every push URL with `remote` (host and path; transport, user and password ignored)
+  and, with `branch` set, the checked-out branch. Persist commits and pushes the checkout's own branch with git's
+  own credentials. A detached HEAD is refused. Locators are `git+<remote URL>@<commit>#<path>` (SPDX VCS form),
+  and the backend fetches them back from a cached bare clone. `cockpit init` writes `{"remote": …}` for a
+  non-GitHub origin. `cockpit/backend/github` is now a host of the git backend: the `{"owner", "name"}` shorthand,
+  raw.githubusercontent.com permalinks and their fetch, and the `GITHUB_TOKEN`/`GH_TOKEN` push header, which is now
+  sent only when every push URL is on github.com. Existing configurations work unchanged. SPEC §5.2, SPEC §5.4.
+- **A federation source names a remote and a branch** (ADR-027): `{"name": "b", "remote": "<remote>", "branch":
+  "persona/b"}` (`kind` implied; `{"kind": "git", "url"}` still reads). Sources on branches of one remote share one
+  bare repository in the source cache and one fetch per read or `federation pull`; each is read in place from a
+  detached worktree at its branch. `cockpit federation add <name> <remote> --branch <b>` writes one. A per-source
+  clone left in the cache from earlier versions is replaced on first read. SPEC §9.8.
+
 ### Fixed
+
+- **The GitHub fetch fallback finds a commit on another branch made after its clone** (kton-review R2 on #418): the
+  bare clone had no fetch refspec, so a fetch brought only the remote's HEAD.
 
 - **A federation source's loaded files come along** (comms cad061ea, MH 07.12.; ADR-017 amended, section 6).
   `cockpit federation add b <B>` brought B's records and claims but none of the files B had loaded with

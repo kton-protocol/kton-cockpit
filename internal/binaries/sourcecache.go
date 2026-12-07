@@ -1,8 +1,10 @@
 package binaries
 
 import (
+	"context"
 	"path/filepath"
 
+	"github.com/kton-protocol/kton-cockpit/cockpit/source"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
 )
 
@@ -14,4 +16,14 @@ func SourceCache(cfg *config.Config, name string) (string, error) {
 		return "", err
 	}
 	return filepath.Join(base, "sources", name), nil
+}
+
+// SourceContext is ctx carrying one round over the repository's shared source caches: the git sources
+// on one remote share one bare repository there, and one round fetches it once (ADR-027).
+func SourceContext(ctx context.Context, cfg *config.Config) context.Context {
+	base, err := cacheDir(cfg)
+	if err != nil {
+		return ctx
+	}
+	return source.WithShared(ctx, filepath.Join(base, "remotes"))
 }

@@ -62,6 +62,7 @@ func Inputs(ctx context.Context, cfg *config.Config) ([]Input, error) {
 		return nil, err
 	}
 	defer unlock()
+	ctx = SourceContext(ctx, cfg)
 	for _, s := range srcs {
 		k, _ := source.Lookup(s.Kind) // validated at load
 		cache := filepath.Join(base, "sources", s.Name)

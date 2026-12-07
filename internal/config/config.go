@@ -42,8 +42,12 @@ const (
 type RepoRef struct {
 	// Mode is "git" (default) or "local".
 	Mode string `json:"mode,omitempty"`
-	// Owner and Name are the GitHub owner/repo, required in git mode. Every call verifies them
-	// against the repo's actual `git remote get-url origin`.
+	// Remote is origin as given, in git mode (ADR-027); Branch, if set, the branch this checkout
+	// writes. Every call verifies them against git's own origin and checked-out branch.
+	Remote string `json:"remote,omitempty"`
+	Branch string `json:"branch,omitempty"`
+	// Owner and Name are the GitHub shorthand in git mode, served by the GitHub host. Every call
+	// verifies them against the repo's actual `git remote get-url origin`.
 	Owner string `json:"owner,omitempty"`
 	Name  string `json:"name,omitempty"`
 	// Root is the absolute path this config belongs to, required in local mode. Every call verifies
@@ -76,12 +80,25 @@ func (r RepoRef) block() json.RawMessage {
 		return r.Block
 	}
 	b, _ := json.Marshal(struct {
-		Mode  string `json:"mode,omitempty"`
-		Owner string `json:"owner,omitempty"`
-		Name  string `json:"name,omitempty"`
-		Root  string `json:"root,omitempty"`
-	}{r.Mode, r.Owner, r.Name, r.Root})
+		Mode   string `json:"mode,omitempty"`
+		Remote string `json:"remote,omitempty"`
+		Branch string `json:"branch,omitempty"`
+		Owner  string `json:"owner,omitempty"`
+		Name   string `json:"name,omitempty"`
+		Root   string `json:"root,omitempty"`
+	}{r.Mode, r.Remote, r.Branch, r.Owner, r.Name, r.Root})
 	return b
+}
+
+// Bound names what a git-mode configuration is bound to: the remote (and branch), or owner/name.
+func (r RepoRef) Bound() string {
+	if r.Remote == "" {
+		return r.Owner + "/" + r.Name
+	}
+	if r.Branch != "" {
+		return r.Remote + " branch " + r.Branch
+	}
+	return r.Remote
 }
 
 // IsLocal reports whether this cockpit runs without git.

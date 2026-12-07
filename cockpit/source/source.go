@@ -31,11 +31,16 @@ type Spec struct {
 // UnmarshalJSON keeps the whole object as the kind's block.
 func (s *Spec) UnmarshalJSON(b []byte) error {
 	var head struct {
-		Name string `json:"name"`
-		Kind string `json:"kind"`
+		Name   string `json:"name"`
+		Kind   string `json:"kind"`
+		Remote string `json:"remote"`
 	}
 	if err := json.Unmarshal(b, &head); err != nil {
 		return err
+	}
+	// A source naming a remote and no kind is a git source (ADR-027): {name, remote, branch}.
+	if head.Kind == "" && head.Remote != "" {
+		head.Kind = "git"
 	}
 	s.Name, s.Kind, s.Block = head.Name, head.Kind, append(json.RawMessage(nil), b...)
 	return nil

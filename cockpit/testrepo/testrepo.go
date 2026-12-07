@@ -29,6 +29,7 @@ import (
 	"github.com/kton-protocol/kton-cockpit/internal/anchor"
 	// Test support only: tests load git and local configurations, so they get the reference modules,
 	// but not the index module, which imports the cockpit: a test that wants it imports it itself.
+	_ "github.com/kton-protocol/kton-cockpit/cockpit/backend/git"
 	_ "github.com/kton-protocol/kton-cockpit/cockpit/backend/github"
 	_ "github.com/kton-protocol/kton-cockpit/cockpit/backend/local"
 	_ "github.com/kton-protocol/kton-cockpit/cockpit/executor/container"

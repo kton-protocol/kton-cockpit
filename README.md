@@ -171,6 +171,7 @@ cockpit config persist.share off               # one value; an unknown key, or a
 
 ```sh
 cockpit federation add hub https://github.com/org/aggregate.git   # read an aggregation repo (or a peer's)
+cockpit federation add b git@example.org:team/work.git --branch persona/b   # a peer's branch of any remote
 cockpit trust add bob https://github.com/bob/study.git            # shows bob's own keys and the commit
 cockpit trust add bob https://github.com/bob/study.git --yes      # records bob signed now count, in tier bob
 cockpit federation list                                           # what each source holds, how much verifies
@@ -272,5 +273,5 @@ Licensed under [Apache 2.0](LICENSE).
 [`spec/SPEC.md`](spec/SPEC.md) is the contract: every normative clause names the test that checks
 it, and states its limit beside the guarantee. [`docs/decisions/`](docs/decisions/) holds the
 decisions whose reasoning outlives the clause they produced — among them running in a pinned
-container (ADR-003), running with no git repository (ADR-004), and an extension API with a GitHub/Docker
-reference implementation (ADR-008).
+container (ADR-003), running with no git repository (ADR-004), an extension API with a GitHub/Docker
+reference implementation (ADR-008), and a plain git backend for any remote with GitHub as a host on top (ADR-027).

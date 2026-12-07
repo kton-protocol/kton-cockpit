@@ -9,11 +9,13 @@
   "properties": {
     "repo": {
       "type": "object",
-      "description": "What this config is bound to, and therefore what the anti-wrong-folder guard checks on every call. In \"git\" mode (the default) the repo's actual `git remote get-url origin` must name the configured owner/repo, and the config must sit at the repository root. In \"local\" mode there is no git repository and no remote to disagree with, so the anchor is the config's own declared absolute path, which must equal where the config actually is — that catches a directory copied or moved away from the one it was written for. Neither check catches everything: git mode passes a duplicated clone, local mode passes two directories whose paths both look right. See ADR-004. A mode an extension provides (ADR-008) defines further fields of this object itself, so this schema does not close it.",
+      "description": "What this config is bound to, and therefore what the anti-wrong-folder guard checks on every call. In \"git\" mode (the default) the repo's actual `git remote get-url origin` and its push URLs must name the configured remote (or, in the GitHub shorthand, owner/repo), the checked-out branch must be the configured branch if one is set, and the config must sit at the repository root (ADR-027). In \"local\" mode there is no git repository and no remote to disagree with, so the anchor is the config's own declared absolute path, which must equal where the config actually is — that catches a directory copied or moved away from the one it was written for. Neither check catches everything: git mode passes a duplicated clone, local mode passes two directories whose paths both look right. See ADR-004. A mode an extension provides (ADR-008) defines further fields of this object itself, so this schema does not close it.",
       "properties": {
         "mode": { "type": "string", "description": "Defaults to \"git\" when absent. \"git\" and \"local\" ship with the cockpit; an extension registers further modes (ADR-008, e.g. \"improve\" in cockpit-improve). A mode the running binary has no backend for is refused by name." },
-        "owner": { "type": "string", "minLength": 1, "description": "Required in git mode." },
-        "name": { "type": "string", "minLength": 1, "description": "Required in git mode." },
+        "remote": { "type": "string", "minLength": 1, "description": "git mode: origin as given, any form git takes (https, ssh, scp-like, file://, a path relative to the repository root). Required unless the GitHub shorthand owner + name is used; not together with it." },
+        "branch": { "type": "string", "minLength": 1, "description": "git mode, optional: the branch this checkout writes; any other checked-out branch is refused. Absent: the branch checked out." },
+        "owner": { "type": "string", "minLength": 1, "description": "git mode, GitHub shorthand (with name), instead of remote." },
+        "name": { "type": "string", "minLength": 1, "description": "git mode, GitHub shorthand (with owner), instead of remote." },
         "root": { "type": "string", "minLength": 1, "description": "Required in local mode: the absolute path this config belongs to. In local mode there are no commits, no pushes, and fotons carry no locators, because a permalink needs an owner/repo and a commit." }
       }
     },
@@ -47,11 +49,14 @@
           "type": "array",
           "items": {
             "type": "object",
-            "required": ["name", "kind"],
-            "description": "One source. `kind` selects how it is read: `dir` (built in; `path` holds registry/plankton and registry/nekton) or a kind an extension registers (e.g. `improve`). The kind's own fields sit beside name and kind.",
+            "required": ["name"],
+            "anyOf": [{ "required": ["kind"] }, { "required": ["remote"] }],
+            "description": "One source. `kind` selects how it is read: `dir` (built in; `path` holds .kton/plankton and .kton/nekton), `git` (built in; `remote` and optional `branch`, ADR-027; `url` is the older spelling of `remote`; `kind` may be left out when `remote` is given) or a kind an extension registers (e.g. `improve`). The kind's own fields sit beside name and kind.",
             "properties": {
               "name": { "type": "string", "minLength": 1 },
               "kind": { "type": "string", "minLength": 1 },
+              "remote": { "type": "string", "minLength": 1, "description": "kind git: the repository, any form git takes." },
+              "branch": { "type": "string", "minLength": 1, "description": "kind git: the branch read; absent, the remote's default branch." },
               "loads": { "type": "boolean", "description": "Whether the files the source loaded (its .kton/loaded.json) are loaded here too, as named graphs of this repository's queries, each read from the source and checked against its hash (ADR-017, section 6). On unless false." }
             }
           }

@@ -3,7 +3,7 @@ title: "A plain git backend for any remote; GitHub as an extension on top of it"
 type: "decision"
 project: "kton-cockpit"
 date: 2026-12-07
-status: "proposed"
+status: "accepted"
 tags: [architecture, backend, git, github, federation]
 ---
 
@@ -11,6 +11,7 @@ tags: [architecture, backend, git, github, federation]
 
 ## Status
 
+Accepted 2026-12-07 (kton-review's go on #418 at 7031041, merged as 4d21541); built in the PR that follows it.
 Proposed 2026-12-07; revised the same day for kton-review on #418 (R1–R6, N1–N3). Asked by MH (07.12., kton-coordination a50f0e51): "a plain git backend … It works with any
 git remote (Bitbucket, a bare repo, GitHub alike): init reads the remote as given, commits and pushes the
 checkout's own branch, fetches, and a federation source can name a remote and a branch. The GitHub backend becomes

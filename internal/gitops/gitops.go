@@ -90,6 +90,10 @@ type Git struct {
 	Root         string
 	Commit, Push bool
 	SessionID    string
+	// GitHubToken sends GITHUB_TOKEN or GH_TOKEN with the push (see push). Only the GitHub host sets
+	// it, for a GitHub remote: any other remote authenticates with git's own setup, and a GitHub token
+	// is not sent to it (ADR-027).
+	GitHubToken bool
 }
 
 // When this repo has turned commits off, it returns an empty sha and does nothing. That is not a
@@ -250,7 +254,8 @@ func IdentityArgs(session string) []string {
 // and is a documented no-op ("Everything up-to-date") when there's nothing new to send, so it's
 // also safe to call speculatively (see the "nothing staged" branch above).
 //
-// If GITHUB_TOKEN or GH_TOKEN is set in the cockpit's own process environment, it authenticates
+// With cfg.GitHubToken (a GitHub remote, ADR-027), and if GITHUB_TOKEN or GH_TOKEN is set in the
+// cockpit's own process environment, it authenticates
 // with that token via an HTTP auth header passed through -c — never by rewriting the remote URL
 // (which would persist the token into .git/config) and never logged unredacted on failure. This
 // is opt-in and additive: with neither variable set, push behaves exactly as before, relying on
@@ -259,9 +264,12 @@ func IdentityArgs(session string) []string {
 // (an agent host's local-command connector) does not necessarily inherit that ambient credential
 // setup, so git push there fails with no way to authenticate unless told to explicitly.
 func push(ctx context.Context, cfg Git) error {
-	token := os.Getenv("GITHUB_TOKEN")
-	if token == "" {
-		token = os.Getenv("GH_TOKEN")
+	token := ""
+	if cfg.GitHubToken {
+		token = os.Getenv("GITHUB_TOKEN")
+		if token == "" {
+			token = os.Getenv("GH_TOKEN")
+		}
 	}
 	if token == "" {
 		_, err := run(ctx, cfg.Root, "git", "push", "origin", "HEAD")
