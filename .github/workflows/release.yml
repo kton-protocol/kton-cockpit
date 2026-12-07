@@ -5,7 +5,7 @@ name: release assets
 # nobody installs a hand-built binary or VSIX (ui-shell 356d73aa):
 #
 #   cockpit-<os>-<arch>[.exe]  built with the release's version in `cockpit version` (no "(devel)")
-#   kton-workbench.vsix        extension/, after its unit tests
+#   kton-workbench.vsix        extension/, after its unit tests, with the tag as its version
 #   SHA256SUMS                 for all of the above
 #
 # workflow_dispatch rebuilds the assets of a release that exists (`--clobber` replaces them).
@@ -64,7 +64,10 @@ jobs:
           set -eu
           npm ci
           npm test
+          # The VSIX says which release it is (package.json keeps 0.1.0 between releases).
+          npm version --no-git-tag-version "${TAG#v}"
           npm run package
+          unzip -p out/kton-workbench.vsix extension/package.json | grep -F "\"version\": \"${TAG#v}\""
           cp out/kton-workbench.vsix ../dist/kton-workbench.vsix
 
       - name: SHA256SUMS
