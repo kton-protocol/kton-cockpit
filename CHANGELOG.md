@@ -8,7 +8,9 @@
   `cockpit-<os>-<arch>` for linux, darwin (amd64, arm64) and windows (amd64) with the release's version stamped
   (so `cockpit version` says the tag, not `(devel)`) and the workbench `kton-workbench.vsix` after its unit tests,
   and attaches them with `SHA256SUMS`. `workflow_dispatch` with a tag rebuilds them for an existing release. The VSIX carries the
-  release's version (`npm version` from the tag), so two releases' VSIX files say which is which.
+  release's version (`npm version` from the tag), so two releases' VSIX files say which is which. The binaries are built
+  outside the checkout and the job fails if one says `vcs.modified=true` or `+dirty`: v0.5.20's first assets had
+  four binaries stamped "(uncommitted changes)" because `dist/` sat in the tree (kton-review, post-merge on #400).
 
 ### Fixed
 
