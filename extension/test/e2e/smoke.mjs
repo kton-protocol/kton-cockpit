@@ -1053,8 +1053,9 @@ const p4Person = async () => (await decidesAbout(P.P4)).filter((d) => d.s === PE
 
 await step("S7", 5, "say refused (exit 2, JSON refusal): clean (not signed) when the cockpit reports stored fields, otherwise unknown whether signed (read the registry); no claim", async () => {
   // What the shell makes of a refusal that names nothing stored depends on the cockpit (SPEC §6, v0.5.16): one that sends the
-  // stored fields (version --json features say.stored-fields; over stdio serve lists say/batch, feature say.batch) wrote
-  // nothing; an older one may have. The same test the transport makes: features when listed, else the release number.
+  // stored fields wrote nothing; an older one may have. The same test the transport makes: its feature list when it sends
+  // one (over the command line say.stored-fields from version --json; over stdio say.batch, which serve lists among its
+  // methods), else the release number.
   const v = await cockpit(["version", "--json"]);
   let info = {};
   try {
@@ -1065,8 +1066,8 @@ await step("S7", 5, "say refused (exit 2, JSON refusal): clean (not signed) when
   const features = Array.isArray(info.features) ? info.features : undefined;
   const release = /^v?(\d+)\.(\d+)\.(\d+)(?![\d.])/.exec(String(info.cockpit ?? v.stdout.split("\n")[0] ?? "").replace(/^cockpit\s+/, ""));
   const byRelease = release ? Number(release[1]) > 0 || Number(release[2]) > 5 || (Number(release[2]) === 5 && Number(release[3]) >= 16) : false;
-  const stored = features ? (process.env.TRANSPORT === "stdio" ? features.includes("say.batch") : features.includes("say.stored-fields")) : byRelease;
-  current.checks.push({ ok: true, message: `the cockpit ${stored ? "reports" : "does not report"} stored fields (${features ? `features: ${features.join(", ") || "none"}` : `release ${release ? release.slice(1, 4).join(".") : "unknown"}`}; ${process.env.TRANSPORT === "stdio" ? "stdio" : "cli"}): the refused say is expected ${stored ? "clean (Not signed)" : "unknown whether signed"}` });
+  const stored = features ? features.includes(process.env.TRANSPORT === "stdio" ? "say.batch" : "say.stored-fields") : byRelease;
+  current.checks.push({ ok: true, message: `the cockpit ${stored ? "reports" : "does not report"} stored fields (${features ? `features: ${features.join(", ") || "none"}` : `release ${release ? release.slice(1, 4).join(".") : `none in ${String(info.cockpit ?? "its version")}`}`}; ${process.env.TRANSPORT === "stdio" ? "stdio" : "cli"}): the refused say is expected ${stored ? "clean (Not signed)" : "unknown whether signed"}` });
   faults("say-refuse");
   const d = await chooseOnPanel("Decided by an agent key only", "b");
   await signInDialog(d);
