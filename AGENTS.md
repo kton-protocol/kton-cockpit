@@ -48,6 +48,8 @@ go build -o bin/cockpit ./cmd/cockpit
 For a release build, stamp the version — a binary that cannot say which build it is cannot answer
 the first question anyone asks of it. Which kton is inside it needs no stamp: Go records the
 required kernel modules' versions in the build info, and `cockpit version` prints them.
+A published GitHub release gets its binaries, the workbench VSIX and `SHA256SUMS` from
+`.github/workflows/release.yml`; nobody attaches hand-built ones.
 
 ```bash
 go build -ldflags "-X github.com/kton-protocol/kton-cockpit/cockpit/cli.Version=v0.5.20" -o bin/cockpit ./cmd/cockpit
