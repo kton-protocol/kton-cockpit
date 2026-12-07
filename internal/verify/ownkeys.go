@@ -31,7 +31,7 @@ func OwnKeyWarnings(cfg *config.Config) []string {
 		if err != nil || tier != "" {
 			continue
 		}
-		out = append(out, fmt.Sprintf("this checkout's own %s (key %s, %s) are left out of every answer here: no trust tier holds its public half (`cockpit keygen` names the line to add)",
+		out = append(out, fmt.Sprintf("this checkout's own %s (key %s, %s) are left out of every answer here: no trust tier holds its public half (`cockpit keygen` puts its public half into tier self)",
 			k.what, core.KeyIDHex(pub), relTo(cfg.RepoRoot, k.path)))
 	}
 	return out
