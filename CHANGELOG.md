@@ -1,6 +1,47 @@
 # Changelog
 
-## Unreleased
+## v0.5.22 — 2026-12-07
+
+Brings the plain git backend (ADR-027, MH 07.12.; #418 the decision, #420 the build): git mode binds a checkout of
+any remote as given (Bitbucket, a bare repository, GitHub alike), commits and pushes its own branch, and federation
+sources name a remote and a branch, so branches of one repository (persona branches) federate each other with one
+fetch. GitHub is a host on top: the `{"owner", "name"}` shorthand, raw permalinks and the token, which now goes
+only to github.com itself. Also: a federation source's loaded files come along (#413, on by default), and an
+identity fact's `why` names files without their directories (#415); the workbench shows the identity it
+speaks as (#417; below). kton v0.5.4, ktonpkg v0.11.0, unchanged.
+Reviewed by kton-review.
+
+### Workbench (extension/)
+
+The workbench VSIX attached to this release carries version 0.5.22.
+
+- **The window says who it speaks as, and whether that was verified** (#417): it asks the identity verb (#410) for
+  each key, only when the cockpit lists it, and shows one of three states in the status bar and the architecture
+  view's head: `as <name> · <tier>` (verified), `as <name> · not verified` in the warning tone (with
+  `· agent key not verified` when only the agent key fails), or `as <name> · not checked` (the verb is off, the
+  cockpit is older, or the ask failed). The tooltip has one line per key, without file paths. Without the verb
+  the status item now reads `as <name> · not checked` instead of the earlier key line; test mode keeps its own
+  item.
+- **Home lists a package that is not admitted once per name** (#416), with its number of installed versions;
+  versions installed next to an admitted one no longer give "Element with id na:<name> is already registered".
+- **workgroup@3** (#419, recorder packages): the Sessions tree from the session module only (Start, Stop,
+  Attach); @2's lanes tree over an outside session tool and its status text are gone. @2 is marked superseded,
+  not removed; `host-config.sh` takes only `<session home> <cockpit-session>`.
+
+### Migrating from v0.5.21
+
+- **Repository block:** existing `{"owner", "name"}` configurations bind as before through the GitHub host. A new
+  checkout on another remote takes `{"remote": "<origin as given>", "branch": "<optional>"}` (`cockpit init`
+  writes it for a non-GitHub origin); never both forms.
+- **Changed behaviour:** `cockpit sync` merges origin's branch of the checked-out branch's name (git pull merged
+  the configured upstream); a detached HEAD is refused for commit and push, in the shorthand too; every
+  `remote.origin.url` entry must name the configured remote, the first being the one fetched; a remote that only
+  mentions github.com (a mirror, a lookalike host) is not GitHub, so it gets no token and no raw permalinks.
+- **Federation sources:** `{"name", "remote", "branch"}` is the new form; `{"kind": "git", "url"}` still reads. A
+  per-source clone left in the source cache is replaced on first read (one fetch).
+- **Loads of a source (#413):** a source's loaded files are read from its `.kton/loaded.json`, which is shared
+  from this version on: files a source loaded with an earlier version are shared only after its next
+  `cockpit load` (or `load --drop`) there. `federation.sources[].loads: false` turns it off per source.
 
 ### Added
 
