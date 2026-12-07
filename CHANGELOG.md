@@ -1,6 +1,27 @@
 # Changelog
 
-## Unreleased
+## v0.5.21 — 2026-12-07
+
+Brings the identity verb, `cockpit identity` (architecture view G5; #410, off until `verbs.identity: true`), so the
+workbench can show who a window speaks as and whether that was verified. Also: `ask` and `index status` warn
+when this checkout's own key is in no trust tier (#405); `install` refuses a package whose `requires` are not met
+(#406); an idle index gives its write-ahead log and memory back about a minute after its last ask (#397); release
+assets (versioned binaries, the workbench VSIX with the release's version, `SHA256SUMS`) are built and attached
+by CI (#400, #401); and the test kton-review's R5 asked for: every package query gives the same rows over the
+whole view, the scope graphs and a narrowed ask (#407). The recorder's workgroup@2 package changes come from
+cockpit-runtime (#399, #403). kton v0.5.4, ktonpkg v0.11.0, unchanged. Reviewed by kton-review.
+
+### Migrating from v0.5.20
+
+- **Datasets kept by v0.5.19 or earlier** have no claim-graph names (#386, `datasetcache.go`), so the first ask
+  per configuration after upgrading from v0.5.19 reads them in once. Views and the index daemon are reused.
+- **Identity:** `cockpit identity` is off until `verbs.identity: true` in `cockpit.config.json`; a window that
+  finds no `identity` method or feature shows the identity as not checked.
+- **Install:** a package whose declared `requires` are not installed at the required label is now refused
+  (`package.requires`, exit 2); install the required packages first.
+- **Index:** an `ask` that leaves a write-ahead log above the flush threshold starts `cockpit index flush` in the
+  background; it exits after its flush, after an hour, or when the index is gone, and logs to `flush.log` in
+  the index directory.
 
 ### Added
 
