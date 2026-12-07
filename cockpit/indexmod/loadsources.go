@@ -159,9 +159,11 @@ func sourceBytes(cfg *config.Config, name, dir, ref string) ([]byte, string, err
 			return nil, "", refuse("path.denied", "SPEC §12.6", "source %s: %s is not a path inside the source", name, ref)
 		}
 		path = filepath.Clean(filepath.Join(root, filepath.FromSlash(ref)))
-		if real, err := filepath.EvalSymlinks(path); err == nil {
-			path = real
-		}
+	}
+	// Judged where it leads, a blob as well as a path: a link in the source's tree or content store may point
+	// anywhere on this machine (kton-review F1 on #413).
+	if real, err := filepath.EvalSymlinks(path); err == nil {
+		path = real
 	}
 	if rel, err := filepath.Rel(root, path); err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 		return nil, "", refuse("path.denied", "SPEC §12.6", "source %s: %s is outside the source", name, ref)

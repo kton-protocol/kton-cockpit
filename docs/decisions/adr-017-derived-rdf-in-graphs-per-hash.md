@@ -161,7 +161,8 @@ view the check reads.
   restoring the per-source switch accepted on 20.11.; on by default now). A reader reads the source's load list
   (`.kton/loaded.json`, section 9) as the source is here: a `dir` source in place, a `git` source's clone as last
   pulled, never the network. It reads each file the list names from the source (a path inside its tree, never
-  its `.kton/local/` or a key; a `sha256:` from its `.kton/blobs`), checks that the bytes hash to the hash listed,
+  its `.kton/local/` or a key; a `sha256:` from its `.kton/blobs`; either judged where it leads after symlinks,
+  never outside the source, kton-review F1 on #413), checks that the bytes hash to the hash listed,
   checks them as a load of its own (type, entities, the record-name clash), and loads them into the catalogue it
   keeps for that source, under **its own** limits: `maxBytes` per file, `maxTriples` over all its catalogues
   together. A file that fails is not loaded, and is counted and named with the source (`load --list`).
@@ -200,7 +201,7 @@ lists it (kton-review D4.3).
   was loaded from, its media type and label). It is not a record and is not signed. It is shared like every write
   of the repository (amended 2026-12-07; ADR-016 names it): `load` and `--drop` write it and persist it, a commit
   and a push in git mode, nothing more in local mode, so a reader of this repository as a source finds it.
-  It was `.kton/local/loaded.json`, local and never shared, until v0.5.20; that file is read while there is no
+  It was `.kton/local/loaded.json`, local and never shared, until v0.5.21; that file is read while there is no
   shared one and removed when the shared one is written, at the next load or drop (a load of a file already loaded is
   enough). What stays local is the checkout's note of files whose
   bytes did not match (`.kton/local/loaded-marks.json`, so they are not hashed again before every query). *(This replaces "a rebuild drops what was loaded", kton-review D3: rebuilds also happen without anyone

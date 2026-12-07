@@ -221,3 +221,35 @@ func TestLoad_ASourcesFilesAreUnderTheReadersLimits(t *testing.T) {
 		t.Errorf("within the limits: want b's triple, got %+v", ans)
 	}
 }
+
+// A source's blob is judged where it leads, as a path is: a link in its content store to a file elsewhere on
+// this machine is not read, though its bytes hash to what the list names (kton-review F1 on #413). The own
+// content store is read the same way.
+func TestLoad_ABlobLinkLeavingTheRepositoryIsNotRead(t *testing.T) {
+	a, b, _ := loadedSource(t)
+	const elsewhere = "<https://example.org/elsewhere> <https://example.org/outcome> \"from outside the source\" .\n"
+	outside := filepath.Join(t.TempDir(), "outside.nt")
+	must(t, os.WriteFile(outside, []byte(elsewhere), 0o644))
+	h := core.HashBytes([]byte(elsewhere))
+	hex := strings.TrimPrefix(h, "sha256:")
+	link := func(r *testrepo.Repo) {
+		dir := filepath.Join(r.Root, ".kton", "blobs", hex[:2])
+		must(t, os.MkdirAll(dir, 0o755))
+		must(t, os.Symlink(outside, filepath.Join(dir, hex)))
+	}
+	link(b)
+	list := `{"loaded": [{"hash": "` + h + `", "from": "` + h + `", "mediaType": "application/n-triples"}]}`
+	must(t, os.WriteFile(filepath.Join(b.Root, ".kton", "loaded.json"), []byte(list), 0o644))
+	readFrom(t, a, map[string]any{"name": "b", "kind": "dir", "path": b.Root})
+	q := `SELECT ?o WHERE { GRAPH ?g { <https://example.org/elsewhere> <https://example.org/outcome> ?o } }`
+	if ans := askIn(t, a, q); len(ans.Rows) != 0 || ans.LoadMissing != 1 {
+		t.Errorf("a source's blob linked outside it: want it not read and counted, got %+v", ans)
+	}
+
+	// The own content store: a load of the hash is refused.
+	link(a)
+	_, err := Load(context.Background(), cockpit.New(cockpit.Start{Dir: a.Root}), LoadRequest{Files: []string{h}, As: "application/n-triples"})
+	if codeOf(err) != "path.denied" {
+		t.Errorf("an own blob linked outside the repository: want path.denied, got %v", err)
+	}
+}

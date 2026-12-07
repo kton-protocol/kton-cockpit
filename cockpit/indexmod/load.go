@@ -281,7 +281,7 @@ const loadListName = "loaded.json"
 
 func loadListPath(cfg *config.Config) string { return filepath.Join(cfg.KtonDir, loadListName) }
 
-// oldLoadListPath is where the load list was kept before it was shared (v0.5.20 and earlier): read while
+// oldLoadListPath is where the load list was kept before it was shared (v0.5.21 and earlier): read while
 // there is no shared one, and removed when the shared one is written.
 func oldLoadListPath(cfg *config.Config) string { return filepath.Join(cfg.LocalDir, loadListName) }
 
@@ -625,6 +625,21 @@ func loadBytes(cfg *config.Config, ref string) ([]byte, string, error) {
 		path = filepath.Join(cfg.BlobsDir, hex[:2], hex)
 		if _, err := os.Stat(path); err != nil {
 			return nil, "", refuse("derived.missing", "SPEC §12.6", "%s is not in this repository's content store (%s)", h, config.Rel("blobs"))
+		}
+		// A blob is judged where it leads, as a path is: a link in the content store may point anywhere
+		// (kton-review F1 on #413; a source's blob is read the same way, sourceBytes).
+		root, err := filepath.Abs(cfg.RepoRoot)
+		if err != nil {
+			return nil, "", err
+		}
+		if real, err := filepath.EvalSymlinks(root); err == nil {
+			root = real
+		}
+		if real, err := filepath.EvalSymlinks(path); err == nil {
+			path = real
+		}
+		if rel, err := filepath.Rel(root, path); err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return nil, "", refuse("path.denied", "SPEC §12.6", "%s leads outside this repository", h)
 		}
 	} else {
 		root, err := filepath.Abs(cfg.RepoRoot)

@@ -2403,7 +2403,8 @@ operator command, not a verb: it signs nothing and writes no record.
 - It MUST be refused unless `index.kind` is `oxigraph` and `index.derived.enabled` is true.
 - The graph's name MUST be the file's own IRI, `https://kton.dev/o/<sha256 of the bytes loaded>`. A path is
   read inside the repository, judged where it leads after symlinks (never a signing key or `.kton/local/`);
-  a `sha256:` is read from the content store (`.kton/blobs`) and its bytes MUST hash to it. One request loads
+  a `sha256:` is read from the content store (`.kton/blobs`), judged where it leads too (never outside the
+  repository), and its bytes MUST hash to it. One request loads
   one file, so no two files' blank nodes meet.
 - A load MUST NOT take a record's graph name: a file whose hash is the id of a record of the repository's
   union, or whose graph the index holds without any catalogue listing it, MUST be refused (`derived.clash`),
@@ -2433,7 +2434,7 @@ operator command, not a verb: it signs nothing and writes no record.
   and what a load list names that could not be loaded, with the source whose list it is.
 - The repository keeps a load list (`.kton/loaded.json`: each hash, the path in the repository or `sha256:` it
   was loaded from, its media type), unsigned, written by a load and a drop and shared as every write of the
-  repository is (a commit and a push in git mode). A list in `.kton/local/loaded.json` (v0.5.20 and earlier) is
+  repository is (a commit and a push in git mode). A list in `.kton/local/loaded.json` (v0.5.21 and earlier) is
   read while there is no shared one, and removed when it is written. When a query finds a hash of it missing
   from the catalogue (after a rebuild, a schema change, a cleared cache), it MUST read the file again, check it
   against the hash and load it. One that is gone or changed is not loaded, and the answer MUST count it
@@ -2442,7 +2443,7 @@ operator command, not a verb: it signs nothing and writes no record.
   say `"loads": false`, a query and `--list` MUST read the source's load list as the source is here (a
   directory in place, a git source's clone as last pulled; never the network), read each file it names from
   the source (a path inside the source's tree, never its `.kton/local/` or a key; a `sha256:` from its
-  `.kton/blobs`), and load it into the source's catalogue only when its bytes hash to the hash listed and it
+  `.kton/blobs`; either judged where it leads after symlinks, never outside the source), and load it into the source's catalogue only when its bytes hash to the hash listed and it
   passes this repository's checks and limits (`index.derived.maxBytes`, and `maxTriples` over all the
   repository's catalogues together), as its own load would. One that does not is not loaded, and is counted
   (`loadMissing`) and named. A hash the repository's own catalogue, or an earlier source's, holds is loaded once,
@@ -2458,7 +2459,7 @@ operator command, not a verb: it signs nothing and writes no record.
 > `TestLoad_AGraphTwoRepositoriesLoadedStaysUntilBothDropIt`, `TestLoad_AFileThatHashesToARecordIsRefused`,
 > `TestLoad_ADirSourcesLoadsComeAlong`, `TestLoad_AGitSourcesLoadsComeAlong`, `TestLoad_ASourceWithLoadsOffBringsNone`,
 > `TestLoad_ASourcesChangedFileIsRefusedAndNamed`, `TestLoad_ARemovedSourcesGraphsLeave`,
-> `TestLoad_ASourcesFilesAreUnderTheReadersLimits`,
+> `TestLoad_ASourcesFilesAreUnderTheReadersLimits`, `TestLoad_ABlobLinkLeavingTheRepositoryIsNotRead`,
 > `TestLoad_APathIsCheckedWhereItLeads`, `TestLoad_TheTripleLimitAndAChangedFile`,
 > `TestLoadGraph_NeverWritesOverARecordsGraph`, `TestLoad_AnOwnIndexIsNotBoundByTheSharedLimit` (all `-tags docker`),
 > `TestLoad_TheSharedIndexTakesABoundedLoad`, `TestWanted_TheMemoryFileIsTheFloor`, `TestSharedIndex_ByDirectoryAndAddress`.
