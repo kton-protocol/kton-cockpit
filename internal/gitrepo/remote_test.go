@@ -39,3 +39,21 @@ func TestRemoteURL_NeverCarriesAPassword(t *testing.T) {
 		}
 	}
 }
+
+// SPEC §5.2, §9.8: only a remote on github.com itself is GitHub: a host that contains the name, a port,
+// or a path that mentions github.com elsewhere is not (kton-review F1 on #420).
+func TestGitHubOwnerRepo_OnlyOnGitHubItself(t *testing.T) {
+	for _, u := range []string{"https://github.com/o/r.git", "https://github.com/o/r", "git@github.com:o/r.git",
+		"ssh://git@github.com/o/r.git", "https://user@GitHub.com/o/r/"} {
+		if o, n, ok := GitHubOwnerRepo(u); !ok || o != "o" || n != "r" {
+			t.Errorf("%s: got %q %q %v, want o r true", u, o, n, ok)
+		}
+	}
+	for _, u := range []string{"https://notgithub.com/o/r.git", "https://code.example/mirrors/github.com/o/r.git",
+		"git@my-github.com:o/r.git", "https://github.com.evil/o/r.git", "https://github.com:8443/o/r.git",
+		"https://github.com/o/r/extra.git", "https://github.com/o", "/srv/github.com/o/r.git", "file:///srv/github.com/o/r.git"} {
+		if o, n, ok := GitHubOwnerRepo(u); ok {
+			t.Errorf("%s: read as GitHub %s/%s", u, o, n)
+		}
+	}
+}

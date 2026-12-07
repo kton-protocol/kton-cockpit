@@ -131,15 +131,17 @@ repository* — never which paths within it.
 The configuration names a remote, `repo.remote`, as given: any form git takes (https, ssh, scp-like,
 `file://`, a path, relative to the repository root) — a bare repository, Bitbucket and GitHub alike
 ([ADR-027](../docs/decisions/adr-027-a-plain-git-backend.md)). The cockpit MUST read origin's URL and
-every push URL as the repository's own configuration writes them (`remote.origin.url`,
-`remote.origin.pushurl`; before a machine's `url.<base>.insteadOf` rewrite, which is transport) and
+every push URL as the repository's own configuration writes them (every `remote.origin.url` entry: a fetch
+reads the first, and with no pushurl a push goes to each; `remote.origin.pushurl`; before a machine's `url.<base>.insteadOf` rewrite, which is transport) and
 refuse unless each names that remote. Two remotes name the same repository when host (with its port)
 and path agree; scheme, user, password, a trailing `/` and `.git` are transports and ignored; a
 `file://` URL or a path compares as its absolute, symlink-resolved path. With `repo.branch` set, the
 cockpit MUST refuse unless that branch is checked out. A write (persist, sync) MUST refuse a detached
-HEAD, which has no own branch to push. The configuration MUST sit at the repository root.
+HEAD, which has no own branch to push. The configuration MUST sit at the repository root. A remote is GitHub's
+(the shorthand, raw permalinks, the token) only when its host is exactly `github.com` and its path exactly
+`<owner>/<name>`; a mirror elsewhere or a host that merely contains the name is not.
 
-> **Checked by:** `TestBind_RefusesAnotherRemote`, `TestBind_RefusesAPushURLElsewhere`,
+> **Checked by:** `TestBind_RefusesAnotherRemote`, `TestBind_RefusesAPushURLElsewhere`, `TestBind_RefusesAnOriginWithSeveralURLs`,
 > `TestBind_RefusesAnotherBranch`, `TestBind_AcceptsTheSameRemoteWrittenAnotherWay`, `TestSameRemote`,
 > `TestPersist_RefusesADetachedHead`, `TestConformance` (cockpit/backend/git),
 > `TestBitbucketRemote_InitBindPersistFederate` (a Bitbucket remote in https and scp form, mapped onto a bare repository),
@@ -161,7 +163,7 @@ as a URL, never with a password; the path percent-encoded), and for a GitHub rem
 github.com; any other remote authenticates with git's own setup.
 
 > **Checked by:** `TestLocate_WritesTheRemoteAsAURL`, `TestLocator_ReadsBackWhatItNames`,
-> `TestPush_SendsNoTokenUnlessTheGitHubHostAsks`, `TestPushesToGitHub_OnlyWhenEveryPushURLIs`.
+> `TestPush_SendsNoTokenUnlessTheGitHubHostAsks`, `TestPushesToGitHub_OnlyWhenEveryPushURLIs`, `TestGitHubOwnerRepo_OnlyOnGitHubItself`.
 
 ### 5.3 local mode
 

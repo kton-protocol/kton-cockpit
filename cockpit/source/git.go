@@ -119,6 +119,9 @@ var gitRun = func(ctx context.Context, args ...string) (string, error) {
 func (s *Shared) bare(ctx context.Context, remote, base, branch string, fetch bool) (string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	// Keyed by RemoteKey, so sources naming one repository by different transports (https and ssh)
+	// share one bare repository, fetched through whichever origin URL cloned it first (kton-review N1 on
+	// #420); the bytes are the same repository's either way.
 	h := sha256.Sum256([]byte(gitrepo.RemoteKey(remote, base)))
 	dir := filepath.Join(s.Dir, hex.EncodeToString(h[:8])+".git")
 	g := func(args ...string) (string, error) {

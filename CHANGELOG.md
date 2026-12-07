@@ -14,7 +14,11 @@
   and the backend fetches them back from a cached bare clone. `cockpit init` writes `{"remote": …}` for a
   non-GitHub origin. `cockpit/backend/github` is now a host of the git backend: the `{"owner", "name"}` shorthand,
   raw.githubusercontent.com permalinks and their fetch, and the `GITHUB_TOKEN`/`GH_TOKEN` push header, which is now
-  sent only when every push URL is on github.com. Existing configurations work unchanged. SPEC §5.2, SPEC §5.4.
+  sent only when every push URL is on github.com. Existing configurations keep binding and reading as before, with two changes in behaviour (kton-review P1 on
+  #420): `cockpit sync` now merges origin's branch of the checked-out branch's name (git pull used to merge the
+  configured upstream), and a checkout on a detached HEAD is refused for commit and push in the owner/name
+  shorthand too. A remote that merely mentions github.com (a mirror, a lookalike host) is no longer GitHub, and
+  every `remote.origin.url` entry must name the configured remote. SPEC §5.2, SPEC §5.4.
 - **A federation source names a remote and a branch** (ADR-027): `{"name": "b", "remote": "<remote>", "branch":
   "persona/b"}` (`kind` implied; `{"kind": "git", "url"}` still reads). Sources on branches of one remote share one
   bare repository in the source cache and one fetch per read or `federation pull`; each is read in place from a

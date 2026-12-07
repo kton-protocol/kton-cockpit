@@ -134,22 +134,29 @@ func PushURLs(ctx context.Context, root string) ([]string, error) {
 // url.<base>.insteadOf rewrite: the remote as given (ADR-027). A rewrite is the machine's transport
 // (a mirror, ssh for https), not the repository's name.
 func OriginWritten(ctx context.Context, root string) (string, error) {
-	u, err := output(ctx, root, "config", "--get", "remote.origin.url")
-	if err != nil || u == "" {
-		return "", fmt.Errorf("no remote 'origin' in %s", root)
+	us, err := OriginURLsWritten(ctx, root)
+	if err != nil {
+		return "", err
 	}
-	return u, nil
+	return us[0], nil
+}
+
+// OriginURLsWritten are all of origin's url entries, as the configuration writes them, in order. git
+// allows several: a fetch reads the first, and with no pushurl a push goes to every one (kton-review F2 on
+// #420), so OriginWritten is the first and PushURLsWritten falls back to all.
+func OriginURLsWritten(ctx context.Context, root string) ([]string, error) {
+	out, err := output(ctx, root, "config", "--get-all", "remote.origin.url")
+	if err != nil || out == "" {
+		return nil, fmt.Errorf("no remote 'origin' in %s", root)
+	}
+	return strings.Split(out, "\n"), nil
 }
 
 // PushURLsWritten are the URLs a push to origin goes to, as the configuration writes them: the
-// pushurl entries when set, else the URL.
+// pushurl entries when set, else every url entry (a push goes to each).
 func PushURLsWritten(ctx context.Context, root string) ([]string, error) {
 	if out, err := output(ctx, root, "config", "--get-all", "remote.origin.pushurl"); err == nil && out != "" {
 		return strings.Split(out, "\n"), nil
 	}
-	u, err := OriginWritten(ctx, root)
-	if err != nil {
-		return nil, err
-	}
-	return []string{u}, nil
+	return OriginURLsWritten(ctx, root)
 }

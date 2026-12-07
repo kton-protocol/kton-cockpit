@@ -10,7 +10,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"strings"
 )
 
@@ -36,15 +35,26 @@ func OriginURL(ctx context.Context, repoRoot string) (string, error) {
 	return strings.TrimSpace(string(out)), nil
 }
 
-var githubRe = regexp.MustCompile(`(?:github\.com[:/])([^/]+)/([^/.]+?)(?:\.git)?$`)
-
-// GitHubOwnerRepo parses a github.com remote URL into owner and repository name.
+// GitHubOwnerRepo reads owner and name from a remote on github.com itself: the host must be exactly
+// github.com (no port, no other host that merely contains it, no path that merely mentions it) and the
+// path exactly <owner>/<name>, whichever transport writes it (https, ssh, scp-like; ".git" and a
+// trailing "/" ignored, as RemoteKey reads them). A mirror elsewhere is not GitHub (kton-review F1 on
+// #420: the token and raw permalinks go only to github.com).
 func GitHubOwnerRepo(url string) (owner, name string, ok bool) {
-	m := githubRe.FindStringSubmatch(url)
-	if m == nil {
+	key := RemoteKey(url, "")
+	rest, isNet := strings.CutPrefix(key, "//")
+	if !isNet {
 		return "", "", false
 	}
-	return m[1], m[2], true
+	host, path, found := strings.Cut(rest, "/")
+	if !found || !strings.EqualFold(host, "github.com") {
+		return "", "", false
+	}
+	parts := strings.Split(path, "/")
+	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
+		return "", "", false
+	}
+	return parts[0], parts[1], true
 }
 
 // SamePath reports whether two paths name the same directory, following symlinks.

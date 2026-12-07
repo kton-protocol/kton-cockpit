@@ -145,6 +145,21 @@ func TestBind_RefusesAPushURLElsewhere(t *testing.T) {
 	}
 }
 
+// git allows several remote.origin.url entries: a fetch reads the first, and with no pushurl a push
+// goes to every one. So origin is the first entry, and every entry must name the configured remote:
+// naming either the first or the last alone is refused (kton-review F2 on #420).
+func TestBind_RefusesAnOriginWithSeveralURLs(t *testing.T) {
+	c := newCheckout(t, plainPath)
+	other := newCheckout(t, plainPath)
+	run(t, c.Dir, "config", "--add", "remote.origin.url", other.Bare)
+	for _, named := range []string{other.Bare, c.Bare} {
+		err := git.Backend{}.Bind(context.Background(), repo(t, c.Dir, map[string]string{"remote": named}))
+		if err == nil {
+			t.Errorf("Bind accepted remote %s although origin fetches from %s and pushes to both", named, c.Bare)
+		}
+	}
+}
+
 // With repo.branch set, another branch checked out, or none (a detached HEAD), is refused.
 func TestBind_RefusesAnotherBranch(t *testing.T) {
 	c := newCheckout(t, plainPath)
