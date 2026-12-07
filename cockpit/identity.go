@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"github.com/kton-protocol/kton-cockpit/internal/config"
@@ -159,6 +160,21 @@ func identityOf(cfg *config.Config, in IdentityRequest) (*IdentityResult, error)
 	return res, nil
 }
 
+// withoutDirs drops each of dirs from the paths in why, longest first: a key shows as its file name and a
+// tier file relative to the repository. A why is read by people (a window's tooltip, ui-design's
+// arch-view SPEC §1: no file paths there); the paths themselves are in IdentityKey's Path, PublicPath and
+// TrustedAs.
+func withoutDirs(why string, dirs ...string) string {
+	sort.Slice(dirs, func(i, j int) bool { return len(dirs[i]) > len(dirs[j]) })
+	for _, d := range dirs {
+		if d == "" || d == "." || d == string(filepath.Separator) {
+			continue
+		}
+		why = strings.ReplaceAll(why, strings.TrimSuffix(d, string(filepath.Separator))+string(filepath.Separator), "")
+	}
+	return why
+}
+
 func tierWords(t string) string {
 	if t == "" {
 		return "no tier"
@@ -177,6 +193,7 @@ func CheckKey(cfg *config.Config, role, name, path string) IdentityKey {
 		if ok {
 			why = ""
 		}
+		why = withoutDirs(why, filepath.Dir(path), cfg.RepoRoot)
 		k.Facts = append(k.Facts, IdentityFact{Fact: f, OK: ok, Why: why})
 	}
 	pub, err := keyload.PublicKey(path)
