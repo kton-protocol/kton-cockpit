@@ -1165,9 +1165,10 @@ export function slotLabel(e: { readonly slot: string; readonly label: string }):
 
 /**
  * Home's rows for installed packages that are not admitted: one per name, in the order first seen, with how many
- * versions are installed when there is more than one. Older versions stay installed next to the admitted one, so a name
+ * versions are installed when there is more than one. Other versions stay installed next to the admitted one, so a name
  * can come several times, and a tree id may be registered only once. A name that is also an admitted package (`admitted`)
- * has only older versions installed beside it: "an older version installed, not admitted", "N older versions …".
+ * has other versions installed beside it: "another version installed, not admitted", "N other versions …". The shell
+ * knows names only, not which revision came first, so it never says older or newer.
  */
 export function notAdmittedRows(names: readonly string[], admitted: readonly string[] = []): TreeNode[] {
   const count = new Map<string, number>();
@@ -1176,7 +1177,7 @@ export function notAdmittedRows(names: readonly string[], admitted: readonly str
   return [...count].map(([n, k]) => ({
     id: `na:${n}`,
     label: n,
-    description: also.has(n) ? (k > 1 ? `${k} older versions installed, not admitted` : "an older version installed, not admitted") : k > 1 ? `installed, not admitted · ${k} versions` : "installed, not admitted",
+    description: also.has(n) ? (k > 1 ? `${k} other versions installed, not admitted` : "another version installed, not admitted") : k > 1 ? `installed, not admitted · ${k} versions` : "installed, not admitted",
   }));
 }
 
