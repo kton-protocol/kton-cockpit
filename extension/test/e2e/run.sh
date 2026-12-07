@@ -5,10 +5,11 @@
 #
 #   test/e2e/run.sh <work dir (absolute, scratch)> <cockpit binary> [<vocabulary folder>]
 #   TRANSPORT=stdio …   the window talks to the cockpit over cockpit serve --stdio (default: the command line)
-#   KTONPKG_HOST_REF=<ref>   (optional, e.g. v0.11.0) a ktonpkg ref whose scope CLI knows host sources and host acts. Set:
-#                       the package qa.hostacts is built with that scope CLI only (the others keep theirs), the window's
-#                       host.json is written, and flow W's step 10 runs; the cockpit under test must list host sources
-#                       (otherwise W.10 says so and passes without checks). Unset: qa.hostacts is not built, no host.json.
+#   KTONPKG_HOST_REF=<ref>   a ktonpkg ref whose scope CLI knows host sources and host acts (default v0.11.0; an explicit
+#                       empty value turns it off). The package qa.hostacts is built with that scope CLI only (the others keep
+#                       theirs), the window's host.json is written, and flow W's steps 10 and 11 run; the cockpit under test
+#                       must list host sources (otherwise they say so and pass without checks). Empty: qa.hostacts is not
+#                       built, no host.json, and W.10 and W.11 are skipped.
 #
 # SECURITY: the code-server and sidecar containers get the host's docker socket (the cockpit starts
 # its SPARQL engine through docker). Access to the socket is root on the host. Run this only on a
@@ -22,6 +23,8 @@ set -eu
 # index.memory a seed may give a registry it configures.
 TEST_MEMORY="${TEST_MEMORY:-4g}"; CS_CPUS="${CS_CPUS:-2}"; POLL_SECONDS="${POLL_SECONDS:-30}"; INDEX_MEMORY="${INDEX_MEMORY:-4g}"
 WORK="$1"; COCKPIT="$2"
+# unset: the default ref; set but empty: off (${VAR-default} substitutes only an unset variable)
+KTONPKG_HOST_REF="${KTONPKG_HOST_REF-v0.11.0}"
 HERE=$(cd "$(dirname "$0")" && pwd)
 VOCAB="${3:-$HERE/vocabulary}"
 EXT=$(cd "$HERE/../.." && pwd)
