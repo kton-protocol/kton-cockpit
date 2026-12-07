@@ -397,6 +397,13 @@ A frontend MAY use such a package only while it holds for the owner among the pa
 template. Otherwise `ui list` refuses it as `package.unusable`, naming the act and what is missing; refusing
 one view can take away another's owner, so this is decided until nothing more is refused.
 
+A revision MAY declare the packages it requires (`requires.json`, ktonpkg v0.10.0: `{package, at?, head?,
+why?}`). Install MUST refuse the package (`package.requires`) unless each is installed here: a package of
+that name, at the revision `at` names, whose seal names the head `head` names, checked by ktonpkg's
+`PackageRequireProblems` against the installed revision at that label, else the latest one. The refusal
+names every unmet requirement, not only the first, and nothing is written; so a required package is
+installed first.
+
 For a package a frontend may use, `ui list` also lists its `members` (the sealed revision's parts, each
 `{role, name, hash}`), gives each composition its `hash`, and names a `ui` entry by its path
 (`ui/<name>.json`). `ui cat <package> <hash>` writes a member's bytes to stdout; `ui cat <package>
@@ -425,7 +432,8 @@ the frontend alone reads, and never comes from a package or from the cockpit.
 > `TestUICat_ServesAMembersBytesAndNothingElse`, `TestUICat_OnlyUsablePackagesAndByNameDirOrID`,
 > `TestUICat_AReferenceNamingTwoPackagesIsRefused`, `TestUICat_SeveralMembersInOneCall`,
 > `TestUIList_MembersOnlyForUsablePackages`, `TestUIList_APackageWithAClimbingMemberNameIsRefused`,
-> `TestForeignControl_TheOwnerMustBeInstalledAsPinned`, `TestForeignControl_ARefusedOwnerRefusesItsViewsToo`.
+> `TestForeignControl_TheOwnerMustBeInstalledAsPinned`, `TestForeignControl_ARefusedOwnerRefusesItsViewsToo`,
+> `TestInstall_RefusesAPackageWhoseRequiresAreNotMet`.
 
 ### 6.1 Which kernel
 
