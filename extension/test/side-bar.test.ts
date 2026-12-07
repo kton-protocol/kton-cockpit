@@ -2,6 +2,11 @@
 // `when`), slot assignment, and the controller's acts (confirm, running, done) on a fake clock.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { mkdtempSync, mkdirSync, writeFileSync, symlinkSync, chmodSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { readFileSync } from "node:fs";
+import { programAsTyped } from "../src/host-actions.js";
 import { accessibilityLabel, actionPick, assignSlots, badgeOf, buildTree, confirmPick, offeredActs, SideBar, SLOT_COUNT, treeDeclOf, type PickItem, type PlacedTree, type SlotView, type TreeAct, type TreeRows } from "../src/side-bar.js";
 import type { HostBackend, HostConfig, HostRunResult } from "../src/host-actions.js";
 import { HostSources, type Clock } from "../src/host-sources.js";
@@ -155,7 +160,7 @@ class Clk implements Clock {
 }
 const tick = () => new Promise<void>((r) => setImmediate(r));
 
-function bar(opts: { rows?: () => unknown; acts?: TreeAct[]; mapped?: string[]; result?: () => Promise<HostRunResult>; picks?: Array<number | undefined> } = {}) {
+function bar(opts: { rows?: () => unknown; acts?: TreeAct[]; mapped?: string[]; result?: () => Promise<HostRunResult>; picks?: Array<number | undefined>; onPick?: (n: number) => void | Promise<void> } = {}) {
   const picked: Array<{ title: string; items: readonly PickItem[] }> = [];
   const clock = new Clk();
   const shown: Array<ReadonlyArray<SlotView | undefined>> = [];
@@ -167,7 +172,7 @@ function bar(opts: { rows?: () => unknown; acts?: TreeAct[]; mapped?: string[]; 
   const logs: string[] = [];
   const sb = new SideBar({
     source: { placedTrees: async () => [p], treeRows: async (x) => (x.source ? await sources.answer(x.source).then((a) => (a.ok && a.format === "rows" ? { ok: true as const, rows: a.rows } : { ok: false as const, why: "x" })) : { ok: false, why: "no" }) },
-    port: { show: (s) => void shown.push(s), pick: async (title, items) => (picked.push({ title, items }), (opts.picks ?? []).shift()) }, host, identityName: () => "me", log: (l) => logs.push(l), clock, now: () => clock.t,
+    port: { show: (s) => void shown.push(s), pick: async (title, items) => (picked.push({ title, items }), await opts.onPick?.(picked.length), (opts.picks ?? []).shift()) }, host, identityName: () => "me", log: (l) => logs.push(l), clock, now: () => clock.t,
   });
   const last = () => shown[shown.length - 1]?.[0];
   return { sb, clock, runs, last, logs, sources, picked };
@@ -296,4 +301,99 @@ test("a Done stays on the row for 8 s whatever re-reads rebuild the rows meanwhi
   await b.sb.actions(0, id);
   assert.equal(b.runs.length, 2);
   assert.equal(b.last()?.nodes[0]?.description, "Done · stopped a");
+});
+
+const failing = (rows: () => unknown, extra: Partial<Parameters<typeof bar>[0]> = {}) =>
+  bar({ acts: [act({ id: "stop", label: "Stop" })], result: async () => ({ ok: false, line: "no such session" }), rows, picks: [0, 0, 0], ...extra });
+
+test("Failed stays past 8 s until a read shows the row changed; Done keeps its 8 s", async () => {
+  let state = "idle";
+  const b = failing(() => ROWS.map((r) => (r.name === "a" ? { ...r, state } : r)));
+  await b.sb.sync();
+  await tick();
+  const id = b.last()?.nodes[0]?.id as string;
+  await b.sb.actions(0, id);
+  assert.equal(b.last()?.nodes[0]?.description, "Failed · no such session");
+  // a read that finds the row unchanged does not clear it, and time does not either
+  await b.sb.refresh(0);
+  b.clock.advance(60_000);
+  assert.equal(b.last()?.nodes[0]?.description, "Failed · no such session");
+  // a read that shows the row changed does
+  state = "busy";
+  await b.sb.refresh(0);
+  assert.equal(b.last()?.nodes[0]?.description, "busy");
+});
+
+test("Failed also goes when the row's Actions… pick is opened again", async () => {
+  const b = failing(() => ROWS, { picks: [0, undefined] });
+  await b.sb.sync();
+  await tick();
+  const id = b.last()?.nodes[0]?.id as string;
+  await b.sb.actions(0, id);
+  assert.equal(b.last()?.nodes[0]?.description, "Failed · no such session");
+  await b.sb.actions(0, id);
+  assert.equal(b.last()?.nodes[0]?.description, "idle");
+});
+
+test("the pick's CLI shows the program as typed: the basename when it resolves on the act's PATH to the same file, else as mapped", () => {
+  const dir = mkdtempSync(join(tmpdir(), "typed-"));
+  const bin = join(dir, "bin");
+  const other = join(dir, "other");
+  mkdirSync(bin);
+  mkdirSync(other);
+  writeFileSync(join(bin, "kw"), "#!/bin/sh\n");
+  chmodSync(join(bin, "kw"), 0o755);
+  writeFileSync(join(other, "kw"), "#!/bin/sh\n# another\n");
+  chmodSync(join(other, "kw"), 0o755);
+  symlinkSync(join(bin, "kw"), join(dir, "link"));
+  assert.equal(programAsTyped(join(bin, "kw"), { PATH: `x:${bin}` }), "kw", "found on the PATH as the same file");
+  assert.equal(programAsTyped(join(bin, "kw"), { PATH: `${other}:${bin}` }), join(bin, "kw"), "an earlier directory has another kw: typing kw would run that one");
+  assert.equal(programAsTyped(join(other, "kw"), { PATH: `${bin}` }), join(other, "kw"), "another file of that name wins on the PATH: as mapped");
+  assert.equal(programAsTyped(join(bin, "kw"), { PATH: other }), join(bin, "kw"), "not on the PATH: as mapped");
+  assert.equal(programAsTyped(join(dir, "link"), { PATH: bin }), join(dir, "link"), "a link named otherwise: the basename `link` is not on the PATH");
+  assert.equal(programAsTyped("cockpit", { PATH: "" }), "cockpit", "already a bare name");
+  // in the pick
+  const cfg: HostConfig = { actions: new Map([["p/stop", { argv: [join(bin, "kw"), "stop", "${name}"], env: { PATH: bin } }]]), sources: new Map() };
+  const o = offeredActs(placed({ acts: [act({ id: "stop", label: "Stop" })] }), ROWS[0] as never, hostOf(cfg));
+  assert.equal(o[0]?.cli, "kw stop a");
+  const full = new Map([["p/stop", { argv: [join(bin, "kw"), "stop", "${name}"], env: { PATH: other } }]]);
+  assert.equal(offeredActs(placed({ acts: [act({ id: "stop", label: "Stop" })] }), ROWS[0] as never, hostOf({ actions: full, sources: new Map() }))[0]?.cli, `${join(bin, "kw")} stop a`);
+});
+
+test("the pick's placeholder does not repeat its title", () => {
+  const src = readFileSync(join(process.cwd(), "src", "side-bar-vscode.ts"), "utf8");
+  assert.match(src, /placeHolder: "Type to filter"/);
+  assert.ok(!/placeHolder: title/.test(src));
+});
+
+test("one row snapshot at pick time: the line shown, the confirm step and the run agree even when the row changes meanwhile", async () => {
+  let state = "idle";
+  const b = bar({
+    acts: [act({ id: "stop", label: "Stop", confirm: true, holes: { name: "row.state" }, when: { column: "state", in: ["idle", "busy"] } })],
+    rows: () => ROWS.map((r) => (r.name === "a" ? { ...r, state } : r)),
+    picks: [0, 1],
+    onPick: async (n) => { if (n === 1) { state = "busy"; await b.sb.refresh(0); } },
+  });
+  await b.sb.sync();
+  await tick();
+  const id = b.last()?.nodes[0]?.id as string;
+  await b.sb.actions(0, id);
+  assert.match(b.picked[0]?.items[0]?.detail ?? "", /run stop idle$/);
+  assert.deepEqual(b.runs, [["run", "stop", "idle"]], "ran the line that was shown");
+});
+
+test("the host checks `when` again on the row as it is now: if it no longer holds, nothing runs and the row says so", async () => {
+  let state = "idle";
+  const b = bar({
+    acts: [act({ id: "stop", label: "Stop", when: { column: "state", in: ["idle"] } })],
+    rows: () => ROWS.map((r) => (r.name === "a" ? { ...r, state } : r)),
+    picks: [0],
+    onPick: async () => { state = "busy"; await b.sb.refresh(0); },
+  });
+  await b.sb.sync();
+  await tick();
+  const id = b.last()?.nodes[0]?.id as string;
+  await b.sb.actions(0, id);
+  assert.equal(b.runs.length, 0, "nothing ran");
+  assert.equal(b.last()?.nodes[0]?.description, "Failed · Stop is no longer offered on this row");
 });

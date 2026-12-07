@@ -6,6 +6,8 @@
 // with its holes filled, the display quoting, the `when` filter, and a runner for a plain action. The VS Code
 // parts (a file watcher, a terminal) are src/host-actions-vscode.ts and stay thin.
 import { execFile } from "node:child_process";
+import { realpathSync, accessSync, constants } from "node:fs";
+import { basename, delimiter, join } from "node:path";
 
 /** The capability a host act and a host source need; ONE constant, in case ktonpkg renames it. */
 export const HOST_CAPABILITY = "host@1";
@@ -122,6 +124,33 @@ export function holeValues(act: Pick<HostActDecl, "holes">, row: Readonly<Record
   const out: Record<string, string> = {};
   for (const [name, src] of Object.entries(act.holes)) out[name] = src.startsWith("row.") ? row[src.slice(4)] ?? "" : src;
   return out;
+}
+
+/**
+ * The program as a person would type it: its basename when that name resolves on the PATH the act runs with (the window's
+ * environment plus the mapped env) to the very same file, else the program exactly as mapped. For DISPLAY only.
+ */
+export function programAsTyped(program: string, env: Readonly<Record<string, string>> = {}, base: NodeJS.ProcessEnv = process.env): string {
+  if (!/[\\/]/.test(program)) return program;
+  const name = basename(program);
+  const path = env["PATH"] ?? base["PATH"] ?? "";
+  let want: string;
+  try {
+    want = realpathSync(program);
+  } catch {
+    return program;
+  }
+  for (const dir of path.split(delimiter)) {
+    if (!dir) continue;
+    const cand = join(dir, name);
+    try {
+      accessSync(cand, constants.X_OK);
+      return realpathSync(cand) === want ? name : program;
+    } catch {
+      // not in this directory
+    }
+  }
+  return program;
 }
 
 /** Shell quoting for DISPLAY only (the shell never runs this string). */

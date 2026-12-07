@@ -1764,7 +1764,8 @@ if (seed.w?.proposal && selected("W")) {
       const items = page.locator(".quick-input-list .monaco-list-row");
       await items.first().waitFor({ timeout: 10000 });
       const first = ((await items.first().textContent()) ?? "").replace(/\s+/g, " ");
-      check(/Stop s1/.test(first) && /CLI: \/bin\/echo stopped s1/.test(first), "the pick lists 'Stop s1' with its CLI line, even with one act", "Stop s1 … CLI: /bin/echo stopped s1", first);
+      // the detail shows the program as typed: /bin/echo resolves on PATH as echo, so the line reads "echo stopped s1"
+      check(/Stop s1/.test(first) && /CLI: echo stopped s1/.test(first), "the pick lists 'Stop s1' with its CLI line as typed (the program's name when it is on PATH), even with one act", "Stop s1 … CLI: echo stopped s1", first);
       await items.first().click();
       await page.locator(".quick-input-list .monaco-list-row", { hasText: "Cancel" }).first().waitFor({ timeout: 10000 });
       const order = (await page.locator(".quick-input-list .monaco-list-row").allTextContents()).map((t) => t.trim());

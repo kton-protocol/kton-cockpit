@@ -57,7 +57,7 @@ export class VsSideBar implements SideBarPort {
   async pick(title: string, items: readonly PickItem[]): Promise<number | undefined> {
     const qp = items.map((it, i) => ({ ...it, i }));
     // Cancel is first in a confirm step, so the first item is active and Enter alone never runs the act
-    const r = await vscode.window.showQuickPick(qp, { title, placeHolder: title, matchOnDetail: true });
+    const r = await vscode.window.showQuickPick(qp, { title, placeHolder: "Type to filter", matchOnDetail: true });
     return r?.i;
   }
 
