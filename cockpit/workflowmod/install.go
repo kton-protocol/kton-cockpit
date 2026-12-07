@@ -109,11 +109,19 @@ func Install(ctx context.Context, c *cockpit.Cockpit, in InstallRequest) (*Insta
 	// An act on another package's control is checked against the owner installed here (ktonpkg v0.9.13):
 	// the owner is installed first, at the revision the act pins, and no later revision of it beside
 	// (that one would be the one in use). Admission is not required here: it is the frontend's ceiling.
-	if installed, err := packages.Installations(cfg.RepoRoot); err != nil {
+	// The packages it declares it requires (ktonpkg v0.10.0) are checked the same way: each installed here,
+	// at the revision and head it names. Every unmet one is named, so one install shows all that is missing.
+	installed, err := packages.Installations(cfg.RepoRoot)
+	if err != nil {
 		return nil, cockpit.Refuse("io", "", "reading the installed packages: %v", err)
-	} else if probs := packages.ForeignControlProblems(rev, packages.Latest(installed), installed); len(probs) > 0 {
+	}
+	if probs := packages.ForeignControlProblems(rev, packages.Latest(installed), installed); len(probs) > 0 {
 		return nil, cockpit.Refuse("package.foreign", "", "%s acts on another package's control that is not installed as it pins (%d finding(s)), first: %s",
 			p.Name, len(probs), probs[0])
+	}
+	if probs := packages.RequireProblems(rev, installed); len(probs) > 0 {
+		return nil, cockpit.Refuse("package.requires", "SPEC §6", "%s requires packages that are not installed as it declares (%d finding(s)): %s",
+			p.Name, len(probs), strings.Join(probs, "; "))
 	}
 	profile, _ := rev.Profile()
 	if m, ok := module.ForProfile(profile); ok && in.Via != m.Name {

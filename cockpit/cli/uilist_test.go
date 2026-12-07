@@ -452,6 +452,11 @@ func TestUIList_NamesSourceRequiresAndReferences(t *testing.T) {
 	_, key, _ := ed25519.GenerateKey(rand.Reader)
 	source := &scope.Source{Repo: "https://example.org/review.git", Commit: strings.Repeat("a", 40), Path: "verticles/review"}
 	c := cockpit.New(cockpit.Start{})
+	// What they require is installed first: install refuses a package whose requires are not met.
+	words, _ := build(t, "words", "v1", goodVerticle(t, func(string) {}))
+	if _, err := workflowmod.Install(context.Background(), c, workflowmod.InstallRequest{Path: words}); err != nil {
+		t.Fatal(err)
+	}
 	for _, v := range []struct {
 		name  string
 		allow bool
@@ -475,7 +480,7 @@ func TestUIList_NamesSourceRequiresAndReferences(t *testing.T) {
 			Refused    []UIRefusal       `json:"refused"`
 		} `json:"packages"`
 	}
-	if code != 0 || json.Unmarshal([]byte(stdout), &l) != nil || len(l.Packages) != 2 {
+	if code != 0 || json.Unmarshal([]byte(stdout), &l) != nil || len(l.Packages) != 3 {
 		t.Fatalf("ui list --json (exit %d):\n%s\n%s", code, stdout, stderr)
 	}
 	for _, p := range l.Packages {

@@ -17,6 +17,11 @@
   answer left them out. Now every `ask` answer carries `warnings` naming each own key (claims, fotons) that no tier
   holds, printed on stderr by the command line; `index status` (text and `--json`) says the same. `doctor` already
   named it as a step the verbs need (exit 3). A warning: nothing is refused. SPEC §9.1.
+- **Install checks a package's `requires`** (cockpit-verticleformat f66e37b8). A revision that declares the
+  packages it needs (`requires.json`, ktonpkg v0.10.0) was installed whether or not they were here; `requires`
+  only showed in `ui list` (#254). Now install refuses it as `package.requires`, naming every requirement that
+  is not met (not installed, installed at another revision, or sealed at another head), and writes nothing;
+  installed first, the required package lets it install. SPEC §6.
 
 ### Fixed
 
