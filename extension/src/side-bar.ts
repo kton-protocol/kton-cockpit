@@ -242,6 +242,8 @@ export interface SideBarDeps {
   host?: HostBackend;
   identityName(): string;
   log(line: string): void;
+  /** kton.sideBar.hide: compositions (<package>/<composition>) left out of the side bar */
+  hidden?(): readonly string[];
   clock?: Clock;
   now?(): number;
 }
@@ -255,6 +257,8 @@ interface Slot {
   states: Map<string, NodeState & { until: number }>;
   /** the badge as last logged ("none" or the count) */
   badgeLogged?: string;
+  /** the row count as last logged */
+  rowsLogged?: number;
 }
 
 export class SideBar {
@@ -270,7 +274,8 @@ export class SideBar {
 
   /** The packages changed (or the window starts): the placed compositions again, each in its slot. */
   async sync(): Promise<void> {
-    const placed = await this.d.source.placedTrees();
+    const hide = this.d.hidden?.() ?? [];
+    const placed = (await this.d.source.placedTrees()).filter((p) => !hide.includes(p.key));
     const { slots, over } = assignSlots(placed, this.slots.map((s) => s?.placed.key));
     const key = over.map((o) => o.key).join(",");
     if (key !== this.overLogged) {
@@ -316,6 +321,11 @@ export class SideBar {
     const r = await this.d.source.treeRows(s.placed);
     if (this.slots[i] !== s) return;
     s.read = r;
+    // one log line per change of the row count: a re-read that found other rows (the e2e reads it)
+    if (r.ok && s.rowsLogged !== r.rows.length) {
+      s.rowsLogged = r.rows.length;
+      this.d.log(`side bar: ${s.placed.title}: ${r.rows.length} rows`);
+    }
     // a Failed note goes when this read shows its row changed (or gone)
     if ([...s.states.values()].some((v) => v.phase === "failed")) {
       const rows = buildTree(i, s.placed, r, { me: this.d.identityName(), ...(this.d.host ? { host: this.d.host } : {}) }).rows;

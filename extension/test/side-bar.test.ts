@@ -447,3 +447,31 @@ test("the badge is logged once per change, by the tree's title (the e2e reads it
   await tick();
   assert.deepEqual(logs.filter((l) => /badge/.test(l)), ["side bar: Q: badge none", "side bar: Q: badge 3", "side bar: Q: badge 1", "side bar: Q: badge none"]);
 });
+
+test("a hidden composition (kton.sideBar.hide) takes no slot and is never read; the row count is logged once per change", async () => {
+  const clock = new Clk();
+  let rowsNow = ROWS;
+  let reads = 0;
+  const logs: string[] = [];
+  const shown: Array<ReadonlyArray<SlotView | undefined>> = [];
+  let hide: string[] = ["p/q"];
+  const q = placed({ key: "p/q", composition: "q", title: "Q", query: true, tree: { label: "name" } });
+  delete (q as { source?: unknown }).source;
+  const sb = new SideBar({
+    source: { placedTrees: async () => [q], treeRows: async () => (reads++, ok(rowsNow)) },
+    port: { show: (s) => void shown.push(s), pick: async () => undefined }, identityName: () => "me", log: (l) => logs.push(l), hidden: () => hide, clock, now: () => clock.t,
+  });
+  await sb.sync();
+  assert.equal(reads, 0, "never read");
+  assert.deepEqual(shown[shown.length - 1]?.filter(Boolean), []);
+  hide = [];
+  await sb.sync();
+  await tick();
+  assert.equal(shown[shown.length - 1]?.[0]?.title, "Q");
+  rowsNow = ROWS.slice(0, 1);
+  sb.reread();
+  await tick();
+  sb.reread();
+  await tick();
+  assert.deepEqual(logs.filter((l) => /rows$/.test(l)), ["side bar: Q: 3 rows", "side bar: Q: 1 rows"], "once per change");
+});

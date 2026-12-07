@@ -93,6 +93,8 @@ export interface WorkbenchConfig {
    * own area); it replaces the surface's area filter for the inbox, Home and the decisions waiting.
    */
   readonly inboxAreas?: readonly string[];
+  /** kton.sideBar.hide: placed compositions (<package>/<composition>) left out of the side bar */
+  readonly sideBarHide?: readonly string[];
   /**
    * kton.inbox.relayKeys: the key ids (16 hex) of relays, keys that re-sign other senders' messages with a
    * "[from <sender> · <time>]" prefix. Only a row signed by one of them is shown as relayed; any other signer's text is
@@ -241,7 +243,7 @@ export class Workbench {
       identityName: () => this.identity.hintName,
       ...(this.host.hostActions ? { host: this.host.hostActions } : {}),
     }, cfg.vendoredViewers, cfg.builtinPackage);
-    if (host.sideBar) this.sideBar = new SideBar({ source: this.packages, port: host.sideBar, ...(host.hostActions ? { host: host.hostActions } : {}), identityName: () => this.identity.hintName, log: (l) => host.log(l) });
+    if (host.sideBar) this.sideBar = new SideBar({ source: this.packages, port: host.sideBar, ...(host.hostActions ? { host: host.hostActions } : {}), identityName: () => this.identity.hintName, log: (l) => host.log(l), hidden: () => this.cfg.sideBarHide ?? [] });
     // the window's host.json changed: a tree whose source became mapped appears, one whose source is unmapped goes
     if (host.sideBar) host.hostActions?.onChange(() => void this.sideBar?.sync());
     if (cfg.guardRules) this.packages.guardMode = cfg.guardRules;

@@ -1426,35 +1426,6 @@ if (seed.w?.proposal && selected("W")) {
       await page.waitForTimeout(500);
     }
   }
-  /**
-   * The side bar is short and holds Home, Inbox, Lanes and several trees: with them all open a tree's rows are not drawn (the
-   * list is virtual) and a click on one times out. showOnly folds every other pane (remembering which) and opens the one named;
-   * foldTrees puts the panes back as they were, so later steps find Home open as before, and leaves the editor area in front.
-   */
-  const foldedPanes = [];
-  async function showOnly(title) {
-    for (const h of await page.locator(".pane-header.expanded").all()) {
-      const t = ((await h.textContent()) ?? "").replace(/\s+/g, " ").trim();
-      if (t.includes(title)) continue;
-      foldedPanes.push(t);
-      await h.click();
-    }
-    const target = page.locator(".pane-header", { hasText: title }).first();
-    await target.waitFor({ timeout: 60000 });
-    if (!/\bexpanded\b/.test((await target.getAttribute("class")) ?? "")) await target.click();
-    await settledRows();
-  }
-  async function foldTrees() {
-    for (const h of await page.locator(".pane-header.expanded", { hasText: /^\s*Tree / }).all()) await h.click();
-    for (const t of foldedPanes.splice(0)) {
-      const h = page.locator(".pane-header", { hasText: t }).first();
-      if (!/\bexpanded\b/.test((await h.getAttribute("class").catch(() => "")) ?? "")) await h.click().catch(() => undefined);
-    }
-    // a quick pick left open by a step that failed would take the next step's keys
-    await page.keyboard.press("Escape");
-    await page.keyboard.press("Escape");
-    await closeEditors();
-  }
   /** The workbench's output channel as code-server logs it (the nudge lines are printed there). */
   const outputLog = () => {
     const files = [];
@@ -1794,7 +1765,7 @@ if (seed.w?.proposal && selected("W")) {
     // the view of the first slot is titled with the composition's title; open it if it is folded
     const head = page.locator(".pane-header", { hasText: "Tree sessions" }).first();
     await head.waitFor({ timeout: 60000 });
-    await showOnly("Tree sessions");
+    if ((await rowCount("alpha")) === 0) await head.click();
     await row("alpha").waitFor({ timeout: 60000 });
     await settledRows();
     // one parent level: alpha holds s1 and s2 (count 2), beta holds s3 (count 1)
@@ -1802,7 +1773,7 @@ if (seed.w?.proposal && selected("W")) {
     check(/alpha\s*2/.test(alpha), "a parent node per distinct group, its description the child count", "alpha 2", alpha);
     check((await rowCount("s1")) >= 1 && (await rowCount("s2")) >= 1 && (await rowCount("s3")) >= 1, "the three rows are shown under their parents");
     check((await rowCount("idle · lane-x")) >= 1, "a row's description joins its columns with ·", "idle · lane-x", await page.locator(".monaco-list-row").allTextContents());
-    // the badge counts the rows whose owner is lane-x (two); read from the shell's log line, not from the shared badge on the icon
+    // the badge counts the rows whose owner is lane-x (two): read from the shell's log line (the icon's badge mixes every tree's)
     const sessionsBadge = await badgeIs("Tree sessions", 2);
     check(sessionsBadge === "2", "the badge shows 2 (the rows owned by lane-x)", "2", sessionsBadge);
     // one inline `Actions…` on s1 (state idle): a quick pick of the offered acts, then Stop's confirm step (Cancel first)
@@ -1841,14 +1812,13 @@ if (seed.w?.proposal && selected("W")) {
     // the source the window does not map: one row, named by the tree's title
     // a MAPPED source that fails (mapped to /bin/false): one row naming the tree and the reason
     const broken = page.locator(".monaco-list-row", { hasText: "Tree broken could not be read" });
-    await showOnly("Tree broken");
+    if ((await broken.count()) === 0) await page.locator(".pane-header", { hasText: "Tree broken" }).first().click();
     await broken.first().waitFor({ timeout: 30000 });
     check((await broken.count()) === 1, "a mapped source that fails shows ONE row naming the tree", 1, await broken.count());
     // a source host.json does not map is not offered: no view, no failure row
     check((await page.locator(".pane-header", { hasText: "Tree lost" }).count()) === 0, "the tree over an unmapped source is not shown (no view)", 0, await page.locator(".pane-header", { hasText: "Tree lost" }).count());
     check((await rowCount("Tree lost could not be read")) === 0, "and no failure row for it", 0, await rowCount("Tree lost could not be read"));
     await shot("w-tree-broken");
-    await foldTrees();
     // a text host source in a view: preformatted text, wrapping, no sideways scroll
     await closeEditors();
     await views();
@@ -1865,29 +1835,29 @@ if (seed.w?.proposal && selected("W")) {
     await closeEditors();
   });
 
-  await step("W", 12, "a query-sourced side-bar tree with a badge re-reads when a claim is said from outside: its row and badge change within the event latency (over stdio) or the poll interval", async () => {
+  await step("W", 12, "a query-sourced side-bar tree with a badge re-reads when a claim is said from outside: its badge follows within the event latency (over stdio) or the poll interval (read from the shell's log, no clicks)", async () => {
     // gated like W.11
     if (!existsSync(`${WORK}/bin/scope-host`)) return void console.log("skipped W.12: qa.hostacts not built (KTONPKG_HOST_REF unset)");
     const listed = JSON.parse((await cockpit(["ui", "list", "--json"], undefined, { repo: "repo-w" })).stdout).packages.find((p) => p.name === "qa.hostacts");
     if (!listed?.allowed || !Array.isArray(listed.hostSources)) return void console.log("skipped W.12: this cockpit lists no host sources");
-    await closeEditors();
-    await views();
-    const head = page.locator(".pane-header", { hasText: "Tree waiting" }).first();
-    await head.waitFor({ timeout: 60000 });
-    await showOnly("Tree waiting");
-    const before = Number(await badgeIs("Tree waiting", treeBadge("Tree waiting") ?? "none", 10000));
-    check(Number.isFinite(before), "the tree's badge is logged before the claim", "a number", String(treeBadge("Tree waiting")));
-    const said = await cockpit(["say", "requests", W.proposal, "area=qa", "title=Tree outside claim", "text=t", "why=e2e W.12", "--as", "qa-relay", "--scope", "lanes", "--json"], undefined, { repo: "repo-w" });
-    check(said.code === 0, "a request was said from outside the window", 0, said.code);
-    // the row appears without a Refresh: within the event latency, or two poll intervals without events
-    const viaEvents = /^events/.test((await status().getByText(/^(events|poll \d+ s) · /).first().textContent()) ?? "");
-    const limit = viaEvents ? PT(15000) : PT(75000);
-    await page.locator(".monaco-list-row", { hasText: "Tree outside claim" }).first().waitFor({ timeout: limit });
-    check(true, `the new row showed within ${limit / 1000} s without a Refresh (${viaEvents ? "events" : "poll"})`);
-    const after = await badgeIs("Tree waiting", before + 1, 30000);
-    check(after === String(before + 1), "the badge followed the rows", String(before + 1), String(after));
-    await shot("w-tree-query");
-    await foldTrees();
+    // the `waiting` tree is hidden by the window's setting (it would crowd the short side bar for the other steps): shown for this step only
+    setWorkspace({ "kton.sideBar.hide": [] });
+    try {
+      const end = Date.now() + PT(90000);
+      while (treeBadge("Tree waiting") === undefined && Date.now() < end) await page.waitForTimeout(500);
+      const first = treeBadge("Tree waiting");
+      check(first !== undefined, "the shell logged the tree's badge once it was shown", "side bar: Tree waiting: badge N", String(first));
+      const before = first === "none" || first === undefined ? 0 : Number(first);
+      const said = await cockpit(["say", "requests", W.proposal, "area=qa", "title=Tree outside claim", "text=t", "why=e2e W.12", "--as", "qa-relay", "--scope", "lanes", "--json"], undefined, { repo: "repo-w" });
+      check(said.code === 0, "a request was said from outside the window", 0, said.code);
+      // without a Refresh: within the event latency, or two poll intervals without events
+      const viaEvents = /^events/.test((await status().getByText(/^(events|poll \d+ s) · /).first().textContent()) ?? "");
+      const limit = viaEvents ? PT(15000) : PT(75000);
+      const after = await badgeIs("Tree waiting", before + 1, limit);
+      check(after === String(before + 1), `the tree's badge followed the rows within ${limit / 1000} s (${viaEvents ? "events" : "poll"})`, String(before + 1), String(after));
+    } finally {
+      setWorkspace({ "kton.sideBar.hide": ["qa.hostacts/waiting"] });
+    }
   });
 
   await step("X", 1, "status bar: a status-item answers a line per target; a target whose check is older than its limit says 'status check stopped', never down", async () => {
