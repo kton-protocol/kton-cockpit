@@ -2067,3 +2067,47 @@ test("identity verb: the status item says who the window is in three states; a f
   assert.equal(off.h.status.get("identity"), "as qa-decider · not checked");
   assert.match(off.h.statusTip.get("identity") ?? "", /identity verb is off/);
 });
+
+// the side bar's query trees follow the inbox's reads (a spy stands in for the SideBar the window builds with a host that has slot views)
+function treeSpy(wb: unknown) {
+  const calls = { reread: 0, moved: [] as string[] };
+  (wb as { sideBar: unknown }).sideBar = { reread: () => ++calls.reread, moved: (e: { key?: string }) => (calls.moved.push(e.key ?? "?"), 1), sync: async () => undefined, refresh: async () => undefined, visible: () => undefined };
+  return calls;
+}
+
+test("query trees (a): a serve change event is matched against the tree's read set", async () => {
+  const { wb, ev } = await withEvents(true);
+  const tree = treeSpy(wb);
+  ev.live(true);
+  ev.moved({ key: "k1", graphs: ["urn:kton:view:s1:rest"] });
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(tree.moved, ["k1"]);
+  assert.equal(tree.reread, 0, "a named event asks by what it names");
+});
+
+test("query trees (b): every timed tick without live events reads them again, as the inbox is read; with live events the quiet tick does not", async () => {
+  const { rc, ev, wb } = await withEvents(true);
+  const tree = treeSpy(wb);
+  // events not delivering (the CLI transport, or stdio without events): every tick
+  await tick(rc);
+  await tick(rc);
+  assert.equal(tree.reread, 2, "once per timed tick");
+  // events live: the quiet tick reads nothing for the trees
+  ev.live(true);
+  const before = tree.reread;
+  await tick(rc);
+  assert.equal(tree.reread, before);
+  // an event that names no graph cannot say which view: the trees read again
+  ev.moved({ key: "k9", scopes: [{ seed: "x", label: "study" }] });
+  await new Promise((r) => setImmediate(r));
+  assert.ok(tree.reread > before);
+});
+
+test("query trees (c): the window gaining focus reads them again", async () => {
+  const { wb } = await withEvents(true);
+  const tree = treeSpy(wb);
+  wb.setFocused(false);
+  assert.equal(tree.reread, 0);
+  wb.setFocused(true);
+  assert.equal(tree.reread, 1);
+});
