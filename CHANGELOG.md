@@ -1,5 +1,25 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **Release assets** (ui-shell 356d73aa): when a release is published, `.github/workflows/release.yml` builds
+  `cockpit-<os>-<arch>` for linux, darwin (amd64, arm64) and windows (amd64) with the release's version stamped
+  (so `cockpit version` says the tag, not `(devel)`) and the workbench `kton-workbench.vsix` after its unit tests,
+  and attaches them with `SHA256SUMS`. `workflow_dispatch` with a tag rebuilds them for an existing release.
+
+### Fixed
+
+- **An idle index gives its write-ahead log and memory back** (cockpit-runtime 5206edf7). Since #365 the flush
+  ran only before the next build, so an index that built once and went idle kept the build's log and the daemon's
+  memory until a restart (ai1: ~450 MB of log, 736 MiB-1.02 GiB per daemon, 72 % of a 1g limit, nothing running).
+  Now a build that leaves the log above the threshold starts a waiter without waiting for it (`cockpit index flush`,
+  detached, for a command line ask; a goroutine in `mcp`, `serve`, `listen run`), which restarts the daemon flushed
+  once nothing is in flight, nothing was asked for a minute and no build runs, and says so in `flush.log` in the
+  index directory. Every request to the daemon holds `busy.lock` there, shared, while it is in flight. SPEC §12.4.
+  (Merged after v0.5.20 was tagged, so not in it.)
+
 ## v0.5.20 — 2026-12-04
 
 The first release after the freeze of 01.12. (lifted by MH 04.12.). It brings kton-cockpit's part of the
@@ -92,14 +112,6 @@ step 4 done). ktonpkg v0.11.0. Reviewed by kton-review.
   `result-note`; `examples/13-listen`'s greet declares a result and the example checks it.
 
 ### Fixed
-
-- **An idle index gives its write-ahead log and memory back** (cockpit-runtime 5206edf7). Since #365 the flush
-  ran only before the next build, so an index that built once and went idle kept the build's log and the daemon's
-  memory until a restart (ai1: ~450 MB of log, 736 MiB-1.02 GiB per daemon, 72 % of a 1g limit, nothing running).
-  Now a build that leaves the log above the threshold starts a waiter without waiting for it (`cockpit index flush`,
-  detached, for a command line ask; a goroutine in `mcp`, `serve`, `listen run`), which restarts the daemon flushed
-  once nothing is in flight, nothing was asked for a minute and no build runs, and says so in `flush.log` in the
-  index directory. Every request to the daemon holds `busy.lock` there, shared, while it is in flight. SPEC §12.4.
 
 - **`cockpit scope seed --help` prints usage instead of signing a scope named `--help`** (userinterface
   da39fdd8). `--help`/`-h` anywhere after a command, up to `--`, prints its usage and runs nothing; a scope
@@ -660,7 +672,6 @@ anchoring, workflows, the tool shim and the packages module are optional modules
   configuration that admits packages or modules in a binary without the module is refused as `module.absent`
   (SPEC §8.1). See [PRINCIPLES.md](PRINCIPLES.md), principles 1 and 4.
 
-
 ## v0.5.16 — 2026-11-30
 
 A security release: kton-review's round 11 on v0.5.15. The cockpit's findings (A1, A2, B, P1, R-H, G1-rev, G2
@@ -685,7 +696,6 @@ batch signing in one say (#273, ui-shell's). Reviewed by kton-review (#268, #273
 - **`workflow run` and `install` ask for the passphrase before writing anything**, also when the workflow
   name turns out to be wrong.
 - Go API: `oxigraph.ScopeHead` is removed.
-
 
 ### Security
 
@@ -779,7 +789,6 @@ Reviewed by kton-review (#259-#267, #269, #270; cockpit-runtime #257).
   calls `keyload.SetOneShot`.
 - Go API: `(*Cockpit).Watch` takes the `EventsStart` that `StartEvents` returns. `say`'s answer may carry
   `waitingOn`.
-
 
 ### Added
 
@@ -1416,7 +1425,6 @@ and a 0.4 store layout is not read.
 ### Also since v0.4.2
 
 Work merged between v0.4.2 and the v0.5.0 changes above.
-
 
 #### Added
 
