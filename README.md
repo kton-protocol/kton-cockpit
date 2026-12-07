@@ -3,7 +3,7 @@
 [![CI](https://github.com/kton-protocol/kton-cockpit/actions/workflows/ci.yml/badge.svg)](https://github.com/kton-protocol/kton-cockpit/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 
-A command-line tool with exactly three verbs, for doing work in a [kton](https://kton.dev)
+A command-line tool with three verbs (and an optional fourth, `identity`), for doing work in a [kton](https://kton.dev)
 federation and leaving a record of it that somebody else can check.
 
 📖 **[A tour, with real output →](https://kton-protocol.github.io/kton-cockpit/)**
@@ -42,7 +42,9 @@ clause in [`spec/SPEC.md`](spec/SPEC.md). Every normative statement there names 
 exercises it, so the document is checkable rather than merely asserted.
 
 A new verb can be added when an operation does not fit the three
-([ADR-009](docs/decisions/adr-009-no-fixed-verb-count.md)). Everything else on the command line
+([ADR-009](docs/decisions/adr-009-no-fixed-verb-count.md)); the first is `identity` (who signs here: name,
+trust tier, both keys, each fact checked when asked; `cockpit_identity` over MCP), off unless
+`verbs.identity` is `true` ([SPEC §12.8](spec/SPEC.md)). Everything else on the command line
 (`init`, `keygen`, `pin`, `config`, `trust`, `federation`, `run`, `doctor`, `show`, `scope`,
 `version`, `install`, `workflow`) is operator work around the verbs, and
 `mcp` serves the verbs to an agent. The cockpit

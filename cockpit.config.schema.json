@@ -19,13 +19,14 @@
     },
     "verbs": {
       "type": "object",
-      "description": "Which of the three verbs are active. a session has no way to enable a disabled verb.",
+      "description": "Which verbs are active. A session has no way to enable a disabled verb. publish, say and ask are named always; a verb added later (ADR-009) is off unless named here as true.",
       "required": ["publish", "say", "ask"],
       "additionalProperties": false,
       "properties": {
         "publish": { "type": "boolean" },
         "say": { "type": "boolean" },
-        "ask": { "type": "boolean" }
+        "ask": { "type": "boolean" },
+        "identity": { "type": "boolean", "description": "The identity verb (SPEC §12.8): who this checkout, or a key of its keyring, signs as — name, trust tier, both keys — each fact checked when asked. Reads only. Default false." }
       }
     },
     "query": {

@@ -2,8 +2,9 @@
 
 **Read [PRINCIPLES.md](PRINCIPLES.md) first.** It overrides everything below, every ADR and the SPEC.
 
-This is the source repository for **kton-cockpit**: a command-line tool with exactly
-three verbs — `publish` (veröffentlichen), `say` (sagen), `ask` (fragen) — for doing work in a
+This is the source repository for **kton-cockpit**: a command-line tool with the
+three verbs `publish` (veröffentlichen), `say` (sagen), `ask` (fragen), and the optional `identity`
+(SPEC §12.8, off unless configured, [ADR-009](docs/decisions/adr-009-no-fixed-verb-count.md)) — for doing work in a
 [kton](https://kton.dev) federation and leaving a record of it that somebody else can check.
 
 You type them. An agent can also call them over MCP, as `cockpit_publish`/`cockpit_say`/
@@ -131,8 +132,9 @@ another checkout — only one built from the kton tree you mean.
 cockpit publish '<json>' [--field NAME]   record a result as a signed foton
 cockpit say     '<json>' [--field NAME]   bind a claim from an allowed template
 cockpit ask     '<json>' [--field NAME]   query the graph, re-verified against configured trust
+cockpit identity [--as NAME] [--json]     who signs here: name, tier, both keys, re-verified (off unless verbs.identity)
 
-cockpit mcp      start the MCP stdio server (cockpit_publish/cockpit_say/cockpit_ask)
+cockpit mcp      start the MCP stdio server (cockpit_publish/cockpit_say/cockpit_ask; cockpit_identity when verbs.identity is on)
 
 human operator only:
 cockpit init        scaffold .kton/ (configuration, templates) in the current repo

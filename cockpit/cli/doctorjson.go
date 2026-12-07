@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/kton-protocol/kton-cockpit/cockpit"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
 	"github.com/kton-protocol/kton-cockpit/internal/dirfiles"
 	"github.com/kton-protocol/kton-cockpit/internal/keyload"
@@ -111,24 +112,17 @@ func keyForm(path string) string {
 	return "plain"
 }
 
-// claimKey describes the private key at path, named name.
+// claimKey describes the private key at path, named name, by the identity verb's checks
+// (cockpit.CheckKey): doctor and identity read a key one way.
 func claimKey(cfg *config.Config, name, path string) doctorKey {
-	k := doctorKey{Name: name, Form: keyForm(path)}
-	pubHex, err := publicOf(path)
-	if err != nil {
-		k.Problem = err.Error()
+	c := cockpit.CheckKey(cfg, "claims", name, path)
+	k := doctorKey{Name: name, KeyID: c.KeyID, Tier: c.Tier, Form: keyForm(path)}
+	if f, _ := c.Fact(cockpit.FactKey); !f.OK {
+		k.Problem = f.Why
 		return k
 	}
-	pub, err := core.ParsePublicKeyHex(pubHex)
-	if err != nil {
-		k.Problem = err.Error()
-		return k
-	}
-	k.KeyID = core.KeyIDHex(pub)
-	if b, err := os.ReadFile(strings.TrimSuffix(path, ".key") + ".pub"); err == nil {
-		k.Matches = strings.EqualFold(strings.TrimSpace(string(b)), pubHex)
-	}
-	k.Tier, _ = verify.TierOfKey(cfg, pub)
+	pub, _ := c.Fact(cockpit.FactPublic)
+	k.Matches = pub.OK
 	return k
 }
 
