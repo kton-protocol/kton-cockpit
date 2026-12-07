@@ -436,9 +436,13 @@ func optimizeStore(ctx context.Context, engine, image, store, name, memory strin
 		remove()
 		fmt.Fprintf(os.Stderr, "cockpit: flushing the index store before start failed (%v: %s); starting it as it is\n",
 			err, strings.TrimSpace(string(out)))
+		appendFlushLog(filepath.Dir(store), fmt.Sprintf("%s flush at start failed (pid %d): %.2f GB of write-ahead log left, started as it is: %v\n",
+			time.Now().UTC().Format(time.RFC3339), os.Getpid(), float64(wal)/(1<<30), err))
 		return
 	}
 	fmt.Fprintf(os.Stderr, "cockpit: flushed the index store's write-ahead log in %s\n", time.Since(began).Round(time.Second))
+	appendFlushLog(filepath.Dir(store), fmt.Sprintf("%s flush at start (pid %d): flushed %.2f GB of write-ahead log in %.0f s\n",
+		time.Now().UTC().Format(time.RFC3339), os.Getpid(), float64(wal)/(1<<30), time.Since(began).Seconds()))
 }
 
 // Stop stops the machine's daemon. Its store stays; the next start serves it again.

@@ -147,6 +147,7 @@ func FlushWhenIdle(ctx context.Context, dir string) (*Flushed, error) {
 	defer unlock()
 	began := time.Now()
 	store := filepath.Join(dir, "store")
+	atStart := walSize(store)
 	for {
 		if _, err := os.Stat(store); err != nil {
 			logFlush(dir, began, nil, "the index directory went")
@@ -158,7 +159,11 @@ func FlushWhenIdle(ctx context.Context, dir string) (*Flushed, error) {
 			return nil, nil
 		}
 		if wal := walSize(store); wal <= flushAbove(l.MemoryOrDefault()) {
-			logFlush(dir, began, nil, fmt.Sprintf("the write-ahead log is %d bytes, below the threshold", wal))
+			why := fmt.Sprintf("the write-ahead log is %d bytes, below the threshold", wal)
+			if wal < atStart {
+				why += fmt.Sprintf(": flushed meanwhile by a start or a build (%.2f GB when the wait began)", float64(atStart)/(1<<30))
+			}
+			logFlush(dir, began, nil, why)
 			return nil, nil
 		}
 		if f := flushIfIdle(ctx, dir, l); f != nil {
@@ -209,8 +214,15 @@ func logFlush(dir string, began time.Time, f *Flushed, why string) {
 	} else {
 		line += "nothing flushed: " + why + "\n"
 	}
+	appendFlushLog(dir, line)
+}
+
+// appendFlushLog appends one line to dir's flush.log: a waiter's outcome, and every flush of the store at a
+// start (optimizeStore, so a build's restart and a waiter's too), so a waiter that finds the log gone can be
+// read against the flush that took it (cockpit-runtime e06d9c27).
+func appendFlushLog(dir, line string) {
 	p := filepath.Join(dir, FlushLog)
-	if fi, err := os.Stat(p); err == nil && fi.Size() > 1<<20 { // a line per build at most: kept small
+	if fi, err := os.Stat(p); err == nil && fi.Size() > 1<<20 { // a few lines per build at most: kept small
 		_ = os.Rename(p, p+".1")
 	}
 	fh, err := os.OpenFile(p, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)

@@ -96,6 +96,10 @@ func TestOxigraph_AnIdleIndexAboveTheThresholdIsFlushedWithoutAnAsk(t *testing.T
 	if !strings.Contains(string(b), "idle flush") || !strings.Contains(string(b), "flushed") {
 		t.Fatalf("want the flush in flush.log, got %q", b)
 	}
+	// The restart's flush of the store says so too, so a waiter's line can be read against it.
+	if !strings.Contains(string(b), "flush at start (pid ") {
+		t.Fatalf("want the restart's flush at start in flush.log, got %q", b)
+	}
 	if a := query(t, d, cfg, attributed); !holds(a, "a", f) || !a.Kept {
 		t.Fatalf("want f answered from the kept view after the idle flush: %+v", a)
 	}
