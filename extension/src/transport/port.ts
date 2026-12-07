@@ -195,6 +195,8 @@ export interface AskResult {
   readonly raw: string;
   readonly included?: readonly string[];
   readonly excluded?: readonly string[];
+  /** cockpit #405: what the person should know about this answer (e.g. the checkout's own key is in no trust tier); never changes it */
+  readonly warnings?: readonly string[];
   readonly results?: SparqlResults;
   readonly [more: string]: unknown;
 }
