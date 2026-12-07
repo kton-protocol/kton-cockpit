@@ -4,8 +4,9 @@
 
 ### Workbench (extension/)
 
-- **No Lanes view, no surfaces file** (#424; MH 07.12.: no kw in the workbench). The surface switch waits for the
-  session module's control tree (`session tree --json`). `kton.surfaces.file` and `kton.surfaces.folderPattern`
+- **No Lanes view, no surfaces file** (#424; MH 07.12.: no kw in the workbench). The surface switch waits until the
+  session module's control tree can be read through the cockpit (planned: `cockpit session tree --json`): until
+  then the switch is hidden and the inbox shows every area. `kton.surfaces.file` and `kton.surfaces.folderPattern`
   are gone: a setting that names them does nothing.
 - **A filter block takes typed text** (#423): `input: "text"` feeds the typed value to a query variable (W9's ask
   form).
@@ -14,9 +15,10 @@
 - **Commands the shell may kill run in their own process group** (#429), so a timeout leaves no orphans.
 - **Opt-in narrowed views** (#430): an entry whose scopes say `narrow` asks for its scopes only, and its read set
   follows the claim graphs of its answers. It needs ktonpkg #16 (`scopes.narrow`) in the cockpit, which comes with
-  that ktonpkg's tag.
+  that ktonpkg's tag. Until then a package whose entry says `narrow` is refused (unknown field), so package
+  authors wait for that cockpit release.
 - **Wording** (#427): an admitted package's other installed versions read "N other versions installed, not
-  admitted".
+  admitted" (one: "another version installed, not admitted").
 
 ### Fixed
 
