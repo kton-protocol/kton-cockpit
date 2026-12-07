@@ -649,7 +649,7 @@ export class PackagesArea {
       ...l.refusals.map((r, i) => ({ id: `ref:${i}:${r.package}`, label: r.package, description: `refused: ${r.code}`, tooltip: r.reason, children: [{ id: `ref:${i}:why`, label: r.reason, description: r.file }] })),
       // one row per name: several installed versions of a package that is not admitted share its name, and a tree id
       // may be registered only once (a second `na:<name>` is refused by VS Code with an error on every load)
-      ...notAdmittedRows(l.notAdmitted),
+      ...notAdmittedRows(l.notAdmitted, Object.keys(l.packages)),
       ...listed.map((e) => ({ id: `listed:${entryKey(e)}`, label: `${e.package}: ${e.label}`, description: "not rendered", tooltip: e.why })),
     ];
     const tiles = rendered.filter((e) => e.slot === "home-tile").map((e) => ({ id: `tile:${entryKey(e)}`, label: e.label, description: this.numbers.get(entryKey(e)) ?? "…" }));
@@ -1165,13 +1165,20 @@ export function slotLabel(e: { readonly slot: string; readonly label: string }):
 
 /**
  * Home's rows for installed packages that are not admitted: one per name, in the order first seen, with how many
- * versions are installed when there is more than one. Older versions stay installed next to the admitted one, so a name
- * can come several times, and a tree id may be registered only once.
+ * versions are installed when there is more than one. Other versions stay installed next to the admitted one, so a name
+ * can come several times, and a tree id may be registered only once. A name that is also an admitted package (`admitted`)
+ * has other versions installed beside it: "another version installed, not admitted", "N other versions …". The shell
+ * knows names only, not which revision came first, so it never says older or newer.
  */
-export function notAdmittedRows(names: readonly string[]): TreeNode[] {
+export function notAdmittedRows(names: readonly string[], admitted: readonly string[] = []): TreeNode[] {
   const count = new Map<string, number>();
   for (const n of names) count.set(n, (count.get(n) ?? 0) + 1);
-  return [...count].map(([n, k]) => ({ id: `na:${n}`, label: n, description: k > 1 ? `installed, not admitted · ${k} versions` : "installed, not admitted" }));
+  const also = new Set(admitted);
+  return [...count].map(([n, k]) => ({
+    id: `na:${n}`,
+    label: n,
+    description: also.has(n) ? (k > 1 ? `${k} other versions installed, not admitted` : "another version installed, not admitted") : k > 1 ? `installed, not admitted · ${k} versions` : "installed, not admitted",
+  }));
 }
 
 /** The scope labels an entry declares: where its acts sign (records) and what it reads. */
