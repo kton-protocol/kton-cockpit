@@ -15,6 +15,8 @@ export interface TreeNode {
   readonly collapsed?: boolean;
   /** VS Code's contextValue: which menu entries a node has (the side-bar trees list the acts allowed on a row) */
   readonly contextValue?: string;
+  /** what a screen reader says for the node (VS Code's accessibilityInformation.label) */
+  readonly accessibilityLabel?: string;
 }
 
 export type StatusId = "identity" | "mode" | "poll" | "decisions" | "surface" | "slots" | "index";

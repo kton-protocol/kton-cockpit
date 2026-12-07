@@ -256,8 +256,8 @@ export class Workbench {
     this.host.hostActions?.sources?.trigger("refresh");
     return this.sideBar?.refresh(slot) ?? Promise.resolve();
   }
-  treeAct(slot: number, node: string, act: number): Promise<void> {
-    return this.sideBar?.act(slot, node, act) ?? Promise.resolve();
+  treeActions(slot: number, node: string): Promise<void> {
+    return this.sideBar?.actions(slot, node) ?? Promise.resolve();
   }
 
   /**

@@ -180,7 +180,9 @@ export function mount(el, ctx) {
     wireHostActs(rows);
   };
   // ---- host acts: the window maps the command line; the block shows a running act, its result and a second click to confirm
-  const hostStatus = new Map(); // row target -> the last state of a host act on it (hostStatusText)
+  // row target -> the last state of a host act on it (hostStatusText). Kept per use outside this mount: the frame draws its
+  // blocks anew when a host source is read again (after the act itself), and a result must survive that
+  const hostStatus = hostStatusStore(ctx.use.key);
   const hostRunning = new Set(); // "<act id>|<row target>": one run per act and row at a time
   const gate = confirmGate();
   let hostTimer = null;
@@ -514,6 +516,15 @@ const hhmm = (ms) => {
  * Line 2 of a row with a host act: "Running · 12 s", then "Done · <first stdout line> · 14:05", or
  * "Failed · <first stderr line or the exit code>" (the block draws that one in the error colour).
  */
+const HOST_STATUS = new Map();
+/** The host-act states of one use's rows (target → state), the same Map for every mount of that use. */
+export function hostStatusStore(useKey) {
+  const k = String(useKey ?? "");
+  let m = HOST_STATUS.get(k);
+  if (!m) HOST_STATUS.set(k, (m = new Map()));
+  return m;
+}
+
 export function hostStatusText(st, now) {
   if (st.phase === "running") return `Running · ${Math.max(0, Math.floor((now - st.since) / 1000))} s`;
   if (st.phase === "done") return ["Done", st.out, hhmm(st.at)].filter(Boolean).join(" · ");

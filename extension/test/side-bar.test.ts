@@ -2,7 +2,7 @@
 // `when`), slot assignment, and the controller's acts (confirm, running, done) on a fake clock.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { assignSlots, badgeOf, buildTree, SideBar, SLOT_COUNT, treeDeclOf, type PlacedTree, type SlotView, type TreeAct, type TreeRows } from "../src/side-bar.js";
+import { accessibilityLabel, actionPick, assignSlots, badgeOf, buildTree, confirmPick, offeredActs, SideBar, SLOT_COUNT, treeDeclOf, type PickItem, type PlacedTree, type SlotView, type TreeAct, type TreeRows } from "../src/side-bar.js";
 import type { HostBackend, HostConfig, HostRunResult } from "../src/host-actions.js";
 import { HostSources, type Clock } from "../src/host-sources.js";
 
@@ -71,14 +71,42 @@ test("cells are strings: true, numbers, null and a nested object compare as thei
   assert.equal(badgeOf({ label: "name", badge: { count: "rows", where: { column: "up", in: ["true"] } } }, rows, "")?.value, 1);
 });
 
-test("acts per row: only mapped acts whose `when` holds; the contextValue lists them; the tooltip names each line filled in", () => {
+test("acts per row: only mapped acts whose `when` holds; a row with one has the contextValue `acts`; the tooltip no longer lists them", () => {
   const acts = [act({ id: "attach", label: "Attach", when: { column: "state", in: ["idle", "busy"] } }), act({ id: "stop", label: "Stop", confirm: true, when: { column: "state", in: ["idle"] } }), act({ id: "never" })];
   const host = hostOf(cfgOf("attach", "stop"));
   const b = buildTree(0, placed({ acts }), ok(ROWS), { me: "", host });
-  assert.deepEqual(b.nodes.map((n) => n.contextValue), ["act0 act1", "act0", undefined]);
-  assert.match(b.nodes[0]?.tooltip ?? "", /Attach: run attach a/);
-  assert.match(b.nodes[0]?.tooltip ?? "", /Stop: run stop a/);
+  assert.deepEqual(b.nodes.map((n) => n.contextValue), ["acts", "acts", undefined]);
+  assert.deepEqual(offeredActs(placed({ acts }), ROWS[0] as never, host).map((o) => o.act.id), ["attach", "stop"]);
+  assert.deepEqual(offeredActs(placed({ acts }), ROWS[1] as never, host).map((o) => o.act.id), ["attach"]);
+  assert.deepEqual(offeredActs(placed({ acts }), ROWS[2] as never, host), [], "gone: nothing offered, not disabled");
+  assert.ok(!/Attach|Stop|run attach/.test(b.nodes[0]?.tooltip ?? ""), "the tooltip drops the act list");
   assert.equal(buildTree(0, placed({ acts }), ok(ROWS), { me: "" }).nodes[0]?.contextValue, undefined, "no host: no acts");
+});
+
+test("the pick: <act> <row>, `opens a terminal` for a terminal act, the filled-in CLI line as detail; it is built even for one act", () => {
+  const acts = [act({ id: "stop", label: "Stop", confirm: true }), act({ id: "attach", label: "Attach", kind: "terminal" })];
+  const host = hostOf(cfgOf("stop", "attach"));
+  const one = actionPick("a", offeredActs(placed({ acts: [acts[0] as TreeAct] }), ROWS[0] as never, host));
+  assert.equal(one.title, "a: actions");
+  assert.deepEqual(one.items, [{ label: "Stop a", detail: "CLI: run stop a" }]);
+  const two = actionPick("a", offeredActs(placed({ acts }), ROWS[0] as never, host));
+  assert.deepEqual(two.items, [{ label: "Stop a", detail: "CLI: run stop a" }, { label: "Attach a", description: "opens a terminal", detail: "CLI: run attach a" }]);
+});
+
+test("the confirm step: `Stop a?` with Cancel first, so Enter alone never stops", () => {
+  const c = confirmPick("a", act({ id: "stop", label: "Stop", confirm: true }));
+  assert.equal(c.title, "Stop a?");
+  assert.deepEqual(c.items.map((i) => i.label), ["Cancel", "Stop"]);
+});
+
+test("accessibility: `<label>, <description>; actions: Stop, Attach`, no actions part without acts", () => {
+  const acts = [act({ id: "attach", label: "Attach" }), act({ id: "stop", label: "Stop", when: { column: "state", in: ["idle"] } })];
+  const host = hostOf(cfgOf("attach", "stop"));
+  const b = buildTree(0, placed({ acts }), ok(ROWS), { me: "", host });
+  assert.equal(b.nodes[0]?.accessibilityLabel, "a, idle; actions: Attach, Stop");
+  assert.equal(b.nodes[1]?.accessibilityLabel, "b, busy; actions: Attach");
+  assert.equal(accessibilityLabel("c", "gone", []), "c, gone");
+  assert.equal(accessibilityLabel("c", undefined, []), "c");
 });
 
 test("a failed read is ONE row named by the tree's title, and never counted in the badge", () => {
@@ -127,21 +155,22 @@ class Clk implements Clock {
 }
 const tick = () => new Promise<void>((r) => setImmediate(r));
 
-function bar(opts: { acts?: TreeAct[]; mapped?: string[]; result?: () => Promise<HostRunResult> } = {}) {
+function bar(opts: { rows?: () => unknown; acts?: TreeAct[]; mapped?: string[]; result?: () => Promise<HostRunResult>; picks?: Array<number | undefined> } = {}) {
+  const picked: Array<{ title: string; items: readonly PickItem[] }> = [];
   const clock = new Clk();
   const shown: Array<ReadonlyArray<SlotView | undefined>> = [];
   const runs: string[][] = [];
   const config: HostConfig = { ...cfgOf(...(opts.mapped ?? ["stop"])), sources: new Map([["p/sessions", { argv: ["cat"], env: {} }]]) };
-  const sources = new HostSources({ config: () => config, capture: async () => ({ ok: true, stdout: JSON.stringify(ROWS) }), clock });
+  const sources = new HostSources({ config: () => config, capture: async () => ({ ok: true, stdout: JSON.stringify(opts.rows ? opts.rows() : ROWS) }), clock });
   const host: HostBackend = { ...hostOf(config), exec: async (c) => (runs.push([...c.argv]), opts.result ? opts.result() : { ok: true, line: "stopped a" }), sources };
   const p = placed({ acts: opts.acts ?? [act({ id: "stop", label: "Stop", confirm: true })], tree: { label: "name", description: "state", badge: { count: "rows", where: { column: "owner", in: ["$me"] } } }, source: { package: "p", id: "sessions", format: "rows", columns: ["name", "state", "surface", "owner"] } });
   const logs: string[] = [];
   const sb = new SideBar({
     source: { placedTrees: async () => [p], treeRows: async (x) => (x.source ? await sources.answer(x.source).then((a) => (a.ok && a.format === "rows" ? { ok: true as const, rows: a.rows } : { ok: false as const, why: "x" })) : { ok: false, why: "no" }) },
-    port: { show: (s) => void shown.push(s) }, host, identityName: () => "me", log: (l) => logs.push(l), clock, now: () => clock.t,
+    port: { show: (s) => void shown.push(s), pick: async (title, items) => (picked.push({ title, items }), (opts.picks ?? []).shift()) }, host, identityName: () => "me", log: (l) => logs.push(l), clock, now: () => clock.t,
   });
   const last = () => shown[shown.length - 1]?.[0];
-  return { sb, clock, runs, last, logs, sources };
+  return { sb, clock, runs, last, logs, sources, picked };
 }
 
 test("sync: the tree is read once (open for the badge) and shows its rows, badge and title", async () => {
@@ -153,34 +182,34 @@ test("sync: the tree is read once (open for the badge) and shows its rows, badge
   assert.deepEqual(b.last()?.badge, { value: 2, tooltip: "2 rows where owner is me" });
 });
 
-test("a confirm act: the first click asks 'Click again to Stop' for 5 s; the second click runs it and shows Done", async () => {
-  const b = bar();
+test("Actions…: the pick opens, a confirm act has a second step (Cancel first); Cancel runs nothing; Stop runs and shows Done", async () => {
+  const b = bar({ picks: [0, 0, 0, 1] });
   await b.sb.sync();
   await tick();
   const id = b.last()?.nodes[0]?.id as string;
-  await b.sb.act(0, id, 0);
-  assert.equal(b.last()?.nodes[0]?.description, "Click again to Stop");
+  // pick the act, then Cancel (the first item of the second step): nothing runs, and no "Click again" state
+  await b.sb.actions(0, id);
   assert.equal(b.runs.length, 0);
-  // it lapses after 5 s
-  b.clock.advance(5100);
   assert.equal(b.last()?.nodes[0]?.description, "idle");
-  await b.sb.act(0, id, 0);
-  b.clock.advance(1000);
-  await b.sb.act(0, id, 0);
-  await tick();
+  assert.deepEqual(b.picked.map((p) => p.title), ["a: actions", "Stop a?"]);
+  assert.deepEqual(b.picked[1]?.items.map((i) => i.label), ["Cancel", "Stop"]);
+  // pick the act, then Stop
+  await b.sb.actions(0, id);
   assert.deepEqual(b.runs, [["run", "stop", "a"]]);
   assert.equal(b.last()?.nodes[0]?.description, "Done · stopped a");
   b.clock.advance(8100);
   assert.equal(b.last()?.nodes[0]?.description, "idle");
 });
 
-test("a failing act shows Failed with the first line; an act without confirm runs on the first click, showing Running", async () => {
+test("dismissing the pick runs nothing; an act without confirm runs from the first pick, showing Running then Failed with the first line", async () => {
   let release: (r: HostRunResult) => void = () => undefined;
-  const b = bar({ acts: [act({ id: "stop", label: "Stop" })], result: () => new Promise<HostRunResult>((r) => (release = r)) });
+  const b = bar({ acts: [act({ id: "stop", label: "Stop" })], result: () => new Promise<HostRunResult>((r) => (release = r)), picks: [undefined, 0] });
   await b.sb.sync();
   await tick();
   const id = b.last()?.nodes[0]?.id as string;
-  const p = b.sb.act(0, id, 0);
+  await b.sb.actions(0, id);
+  assert.equal(b.runs.length, 0);
+  const p = b.sb.actions(0, id);
   await tick();
   assert.match(b.last()?.nodes[0]?.description ?? "", /^Running · 0 s$/);
   b.clock.advance(2000);
@@ -208,7 +237,7 @@ test("sync: a tree whose source is no longer offered (unmapped after a host.json
   let offered: PlacedTree[] = [placed()];
   const sb = new SideBar({
     source: { placedTrees: async () => offered, treeRows: async () => ok(ROWS) },
-    port: { show: (s) => void shown.push(s) }, identityName: () => "me", log: () => undefined, clock, now: () => clock.t,
+    port: { show: (s) => void shown.push(s), pick: async () => undefined }, identityName: () => "me", log: () => undefined, clock, now: () => clock.t,
   });
   await sb.sync();
   assert.equal(shown[shown.length - 1]?.[0]?.title, "Sessions");
@@ -240,4 +269,31 @@ test("a use over an unmapped host source is omitted from the frame's plan; its a
     const data = posted.find((m) => m["type"] === "kton:data") as { result: { results: { bindings: unknown[] } } };
     assert.equal(data.result.results.bindings.length, on ? 1 : 0);
   }
+});
+
+test("a Done stays on the row for 8 s whatever re-reads rebuild the rows meanwhile, even when the act is no longer offered on the new state; a new act replaces it", async () => {
+  let state = "idle";
+  const b = bar({ acts: [act({ id: "stop", label: "Stop", when: { column: "state", in: ["idle"] } }), act({ id: "start", label: "Start", when: { column: "state", in: ["gone"] } })], mapped: ["stop", "start"], rows: () => ROWS.map((r) => (r.name === "a" ? { ...r, state } : r)), picks: [0, 0] });
+  await b.sb.sync();
+  b.sb.visible(0, true);
+  await tick();
+  await tick();
+  const id = b.last()?.nodes[0]?.id as string;
+  // Stop ends Done; the afterAct re-read finds the row `gone`, where Stop is no longer offered
+  state = "gone";
+  await b.sb.actions(0, id);
+  assert.deepEqual(b.runs, [["run", "stop", "a"]]);
+  await tick();
+  await tick();
+  b.clock.advance(500);
+  assert.equal(b.last()?.nodes[0]?.description, "Done · stopped a", "the re-read rebuilt the rows (the row is gone now), and Done is still there");
+  assert.equal(b.last()?.nodes[0]?.contextValue, "acts", "Start is offered on the new state");
+  b.clock.advance(7000);
+  assert.equal(b.last()?.nodes[0]?.description, "Done · stopped a", "still there at 7.5 s");
+  b.clock.advance(600);
+  assert.equal(b.last()?.nodes[0]?.description, "gone", "the plain state after 8 s");
+  // a new act on the row replaces a state that is still showing
+  await b.sb.actions(0, id);
+  assert.equal(b.runs.length, 2);
+  assert.equal(b.last()?.nodes[0]?.description, "Done · stopped a");
 });

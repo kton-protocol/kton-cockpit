@@ -377,3 +377,10 @@ test("a host that has no host backend refuses a host act; one with the act unmap
   await host.onMessage(intent(key, "n", "stop", "s1"));
   assert.match(JSON.stringify(last(w)), /no host actions/);
 });
+
+test("rows block: a host act's state is kept per use, so a block drawn anew (a host source read again) still shows it", async () => {
+  const { hostStatusStore } = await media("viewers/rows/rows.js");
+  hostStatusStore("c#rows").set("s1", { phase: "done", out: "stopped s1", at: 0 });
+  assert.equal(hostStatusStore("c#rows").get("s1")?.phase, "done", "the same use, a new mount");
+  assert.equal(hostStatusStore("c#other").get("s1"), undefined, "another use has its own");
+});
