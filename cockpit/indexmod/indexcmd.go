@@ -25,6 +25,7 @@ import (
 	"github.com/kton-protocol/kton-cockpit/internal/index/oxigraph"
 	"github.com/kton-protocol/kton-cockpit/internal/packages"
 	"github.com/kton-protocol/kton-cockpit/internal/termsafe"
+	"github.com/kton-protocol/kton-cockpit/internal/verify"
 )
 
 // IndexRegistries is `index registries --json`: every registry the machine's index holds, and for each
@@ -136,7 +137,9 @@ type IndexDaemon struct {
 }
 
 func indexStatus(ctx context.Context, cfg *config.Config) (IndexStatus, error) {
-	st := IndexStatus{Kind: cfg.Raw.Index.KindOrDefault(), URL: cfg.Raw.Index.URL}
+	// The views this repository reads hold only what its trust tiers hold: its own key outside them
+	// leaves its own records out of every view (userinterface W3), whatever the daemon's state.
+	st := IndexStatus{Kind: cfg.Raw.Index.KindOrDefault(), URL: cfg.Raw.Index.URL, Warnings: verify.OwnKeyWarnings(cfg)}
 	if st.URL != "" {
 		return st, nil
 	}
@@ -210,6 +213,7 @@ func runIndex(ctx context.Context, args []string) error {
 		}
 		if st.URL != "" {
 			fmt.Printf("connects to %s (index.url); this cockpit starts nothing\n", st.URL)
+			printIndexWarnings(st.Warnings)
 			return nil
 		}
 		switch d := st.Daemon; {
@@ -219,10 +223,8 @@ func runIndex(ctx context.Context, args []string) error {
 			fmt.Printf("daemon: not answering at %s (container %s) — the next query starts it again\n", termsafe.Graphic(d.URL), termsafe.Graphic(d.Container))
 		default:
 			fmt.Printf("daemon: %s, container %s\n  image  %s\n  schema %d\n  memory %s\n  registries %d\n", termsafe.Graphic(d.URL), termsafe.Graphic(d.Container), termsafe.Graphic(d.Image), d.Schema, termsafe.Graphic(d.Memory), d.Registries)
-			for _, w := range st.Warnings {
-				fmt.Printf("  ! %s\n", termsafe.Graphic(w))
-			}
 		}
+		printIndexWarnings(st.Warnings)
 		fmt.Printf("store: %s\n", termsafe.Graphic(st.Store))
 		for _, b := range st.Building {
 			fmt.Printf("building: view %s since %s (%s), %s\n", b.Slot, b.Since.Local().Format("15:04:05"), time.Since(b.Since).Round(time.Second), b.Phase)
@@ -410,4 +412,10 @@ func runIndexSweep(ctx context.Context, args []string) error {
 	fmt.Printf("%d registr(ies) evicted, %d view(s) dropped, %d shared graph(s) no view lists emptied; %d without a read note marked unread (evicted once unread for %s)\n",
 		len(rep.Evicted), len(rep.Views), rep.Shared, rep.Noted+rep.ViewsNoted, older)
 	return nil
+}
+
+func printIndexWarnings(ws []string) {
+	for _, w := range ws {
+		fmt.Printf("  ! %s\n", termsafe.Graphic(w))
+	}
 }

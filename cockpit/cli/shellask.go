@@ -28,6 +28,7 @@ import (
 	"github.com/kton-protocol/kton-cockpit/internal/cliargs"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
 	"github.com/kton-protocol/kton-cockpit/internal/packages"
+	"github.com/kton-protocol/kton-cockpit/internal/termsafe"
 )
 
 var askQueries = []struct{ name, arg, what string }{
@@ -202,6 +203,7 @@ func shellAsk(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	warnAsk(out)
 	if asJSON {
 		return printJSON(out)
 	}
@@ -313,6 +315,7 @@ func shellSparql(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	warnAsk(out)
 	if standard {
 		if out.Sparql.Truncated {
 			fmt.Fprintf(os.Stderr, "(cut at %d rows; --limit raises it)\n", out.Sparql.Limit)
@@ -530,6 +533,7 @@ func shellFeed(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	warnAsk(out)
 	if asJSON {
 		return printJSON(out)
 	}
@@ -549,4 +553,12 @@ func shellFeed(ctx context.Context, args []string) error {
 	}
 	fmt.Println("cursor:", graphicOnly(f.Cursor))
 	return nil
+}
+
+// warnAsk puts an answer's warnings on stderr, one line each, whatever form stdout takes (SPEC §6.2:
+// a note for the person goes to stderr).
+func warnAsk(out *cockpit.AskResult) {
+	for _, w := range out.Warnings {
+		fmt.Fprintf(os.Stderr, "warning: %s\n", termsafe.Graphic(w))
+	}
 }

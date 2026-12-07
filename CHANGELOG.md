@@ -12,6 +12,12 @@
   outside the checkout and the job fails if one says `vcs.modified=true` or `+dirty`: v0.5.20's first assets had
   four binaries stamped "(uncommitted changes)" because `dist/` sat in the tree (kton-review, post-merge on #400).
 
+- **A warning when this checkout's own key is in no trust tier** (userinterface f65774e5). A clone that trusted
+  only another lane's keys got 0 rows from `ask` and no word why: its own claims verified into no tier, so every
+  answer left them out. Now every `ask` answer carries `warnings` naming each own key (claims, fotons) that no tier
+  holds, printed on stderr by the command line; `index status` (text and `--json`) says the same. `doctor` already
+  named it as a step the verbs need (exit 3). A warning: nothing is refused. SPEC §9.1.
+
 ### Fixed
 
 - **An idle index gives its write-ahead log and memory back** (cockpit-runtime 5206edf7). Since #365 the flush
