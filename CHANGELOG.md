@@ -7,8 +7,26 @@ any remote as given (Bitbucket, a bare repository, GitHub alike), commits and pu
 sources name a remote and a branch, so branches of one repository (persona branches) federate each other with one
 fetch. GitHub is a host on top: the `{"owner", "name"}` shorthand, raw permalinks and the token, which now goes
 only to github.com itself. Also: a federation source's loaded files come along (#413, on by default), and an
-identity fact's `why` names files without their directories (#415). kton v0.5.4, ktonpkg v0.11.0, unchanged.
+identity fact's `why` names files without their directories (#415); the workbench shows the identity it
+speaks as (#417; below). kton v0.5.4, ktonpkg v0.11.0, unchanged.
 Reviewed by kton-review.
+
+### Workbench (extension/)
+
+The workbench VSIX attached to this release carries version 0.5.22.
+
+- **The window says who it speaks as, and whether that was verified** (#417): it asks the identity verb (#410) for
+  each key, only when the cockpit lists it, and shows one of three states in the status bar and the architecture
+  view's head: `as <name> · <tier>` (verified), `as <name> · not verified` in the warning tone (with
+  `· agent key not verified` when only the agent key fails), or `as <name> · not checked` (the verb is off, the
+  cockpit is older, or the ask failed). The tooltip has one line per key, without file paths. Without the verb
+  the status item now reads `as <name> · not checked` instead of the earlier key line; test mode keeps its own
+  item.
+- **Home lists a package that is not admitted once per name** (#416), with its number of installed versions;
+  versions installed next to an admitted one no longer give "Element with id na:<name> is already registered".
+- **workgroup@3** (#419, recorder packages): the Sessions tree from the session module only (Start, Stop,
+  Attach); @2's lanes tree over an outside session tool and its status text are gone. @2 is marked superseded,
+  not removed; `host-config.sh` takes only `<session home> <cockpit-session>`.
 
 ### Migrating from v0.5.21
 
