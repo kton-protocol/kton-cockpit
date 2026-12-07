@@ -29,6 +29,7 @@
 //   asked again without it: no events, the window polls. A connection that ends tells its listeners (state false); the next
 //   request starts one again, with events again, and tells them (state true).
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { GROUPS, killGroup } from "../proc.js";
 import { CliTransport, bad, catRefusal, checkCatMany, decodeMembers, checkAsk, checkSay, checkShow, parseQueries, parseTemplates, type CliTransportOptions } from "./cli.js";
 import { assertUiListing, type UiListing } from "../packages/listing.js";
 import { parseConfigShown, parseFederation, parseIndexRegistries, parseIndexStatus, parseTiers, type ConfigShown, type IndexRegistries, type IndexStatus, type SourceStatus, type Tier } from "./setup.js";
@@ -184,7 +185,7 @@ export class StdioConnection {
       /* the process is gone: its end fails what waits */
     }
     setTimeout(() => {
-      if (!c.killed && c.exitCode === null && c.signalCode === null) c.kill();
+      if (!c.killed && c.exitCode === null && c.signalCode === null) killGroup(c);
     }, graceMs).unref();
   }
 
@@ -196,7 +197,7 @@ export class StdioConnection {
       const env: NodeJS.ProcessEnv = { ...process.env, ...(this.opts.env ?? {}) };
       delete env["COCKPIT_REPO_DIR"];
       try {
-        child = spawn(this.opts.executable, ["serve", "--stdio"], { cwd: this.opts.cwd, env, shell: false, windowsHide: true });
+        child = spawn(this.opts.executable, ["serve", "--stdio"], { cwd: this.opts.cwd, env, shell: false, windowsHide: true, detached: GROUPS });
       } catch (e) {
         this.ready = undefined;
         reject(new TransportNotSent(`cannot run ${this.opts.executable}: ${(e as Error).message}`, ""));
@@ -353,7 +354,7 @@ export class StdioConnection {
     this.resetFraming();
     // no connection any more, so no events: the window polls the inbox until a new one is initialized with events again
     this.tell(false);
-    if (c && !c.killed) c.kill();
+    if (c && !c.killed) killGroup(c);
   }
 
   private resetFraming(): void {
