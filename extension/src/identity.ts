@@ -14,6 +14,7 @@ import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { DoctorReport, Transport } from "./transport/port.js";
+import { IDENTITY_UNAVAILABLE } from "./transport/port.js";
 
 /** What .kton/local/identity.json says (ADR-016). A hint: nothing in it is verified. */
 export interface IdentityHint {
@@ -41,8 +42,9 @@ export async function readIdentityHint(repoRoot: string): Promise<IdentityHint |
 }
 
 /**
- * Where name and tier may come from. "none" until kton-cockpit adds an identity verb that returns
- * them re-verified for both keys of a window: everything shows "unverified".
+ * Where name and tier may come from. "none": the cockpit has no identity verb (or it is off), everything shows
+ * "unverified" (the fallback; checkKey / identityShown carry the verb's three states into the status bar and the
+ * architecture view).
  * "view" asks the claim view; on cockpit/kton-layout its rdfs:label is the key FILE name and the
  * view is still vocabulary 0, so it is not used for the status bar yet.
  */
@@ -130,6 +132,91 @@ export function statusTooltip(person: ShownSigner | "missing", agent: ShownSigne
   const one = (label: string, s: ShownSigner | "missing") =>
     s === "missing" ? `${label}: missing` : s.verified ? `${label}: ${s.name}, tier ${s.tier} (verified by the cockpit)` : `${label}: ${s.hint} — unverified: ${s.why}`;
   return `${one("Person key", person)}\n${one("Agent key", agent)}`;
+}
+
+// ---- the identity verb (cockpit #410, the architecture view spec, "Identity line"): three states
+
+/** What the cockpit said about one window key, asked for as `identity {as: keyName}`, or why nothing was checked. */
+export type KeyCheck =
+  | {
+      readonly kind: "checked";
+      readonly name: string;
+      readonly verified: boolean;
+      readonly tier: string;
+      /** the claims key's id, 8 hex digits: the id its claims are signed with */
+      readonly keyShort: string;
+      /** the facts that do not hold, as words with their why: "fotons key: public key not found" */
+      readonly failing: readonly string[];
+    }
+  | { readonly kind: "unchecked"; readonly why: string };
+
+const FACT_WORDS: Readonly<Record<string, string>> = {
+  configured: "identity",
+  "one-tier": "both keys in one tier",
+  key: "key",
+  public: "public key",
+  tier: "trust tier",
+  name: "name",
+};
+const factWords = (f: string): string => FACT_WORDS[f] ?? f;
+
+/** Ask the cockpit who the window key `keyName` is. Never throws: a failed ask is "not checked", never "verified". */
+export async function checkKey(t: Transport, keyName: string): Promise<KeyCheck> {
+  if (!t.identity) return { kind: "unchecked", why: "this cockpit has no identity verb" };
+  let out;
+  try {
+    out = await t.identity({ as: keyName });
+  } catch (e) {
+    return { kind: "unchecked", why: `the identity could not be read: ${e instanceof Error ? e.message : String(e)}` };
+  }
+  if (!out.ok) {
+    const c = out.refusal.code;
+    return { kind: "unchecked", why: c === "verb.disabled" ? "the cockpit's identity verb is off (verbs.identity in cockpit.config.json)" : c === IDENTITY_UNAVAILABLE ? "this cockpit has no identity verb" : `the cockpit refused the identity check: ${out.refusal.reason}` };
+  }
+  const r = out.value;
+  const failing = [
+    ...r.facts.filter((f) => !f.ok).map((f) => `${factWords(f.fact)}${f.why ? `: ${f.why}` : ""}`),
+    ...r.keys.flatMap((k) => k.facts.filter((f) => !f.ok).map((f) => `${k.role} key: ${f.why ?? factWords(f.fact)}`)),
+  ];
+  const claims = r.keys.find((k) => k.role === "claims") ?? r.keys[0];
+  return { kind: "checked", name: r.name || keyName, verified: r.verified, tier: r.tier || claims?.tier || "", keyShort: (claims?.keyId ?? "").slice(0, 8), failing };
+}
+
+export interface IdentityShown {
+  /** "verified", "failed" (checked, a fact does not hold) or "unchecked" (verb off, older cockpit, or not asked) */
+  readonly state: "verified" | "failed" | "unchecked";
+  readonly text: string;
+  readonly tooltip: string;
+  /** the warning colour: a failed check is shown answer-first, never muted */
+  readonly tone?: "warning";
+}
+
+/**
+ * The three states, in words, for the status bar item and the architecture view's head line.
+ *  - verified: `as <name> · <tier>`; the agent key's state only in the tooltip, unless it fails:
+ *    then `· agent key not verified`;
+ *  - checked and failed: `as <name> · not verified` (warning colour), the tooltip names each failing fact with its why;
+ *  - not checked: `as <name> · not checked`, the tooltip says why. Never shown as verified.
+ * The tooltip has one line per key: `person: <name> · tier <tier> · key <8 hex> · verified`; no file path.
+ */
+export function identityShown(person: KeyCheck, agent: KeyCheck | undefined, names: { readonly person: string; readonly agent: string }): IdentityShown {
+  if (person.kind === "unchecked") {
+    return { state: "unchecked", text: `as ${names.person} · not checked`, tooltip: `Not checked: ${person.why}. The name is the key's file name, not verified.` };
+  }
+  const line = (role: string, k: KeyCheck | undefined, name: string): string =>
+    !k ? `${role}: ${name}` : k.kind === "unchecked" ? `${role}: ${name} · not checked` : `${role}: ${k.name} · tier ${k.tier || "none"}${k.keyShort ? ` · key ${k.keyShort}` : ""} · ${k.verified ? "verified" : "not verified"}`;
+  const lines = [line("person", person, names.person), ...(agent ? [line("agent", agent, names.agent)] : [])];
+  const fails = (who: string, k: KeyCheck | undefined) => (k?.kind === "checked" && !k.verified ? k.failing.map((f) => (who === "person" ? f : `${who} ${f}`)) : []);
+  if (!person.verified) {
+    return { state: "failed", tone: "warning", text: `as ${person.name} · not verified`, tooltip: [...lines, ...fails("person", person), ...fails("agent", agent)].map((x, i) => (i < lines.length ? x : `  ${x}`)).join("\n") };
+  }
+  const agentFailed = agent?.kind === "checked" && !agent.verified;
+  return {
+    state: "verified",
+    text: `as ${person.name}${person.tier ? ` · ${person.tier}` : ""}${agentFailed ? " · agent key not verified" : ""}`,
+    ...(agentFailed ? { tone: "warning" as const } : {}),
+    tooltip: [...lines, ...fails("agent", agent)].map((x, i) => (i < lines.length ? x : `  ${x}`)).join("\n"),
+  };
 }
 
 /** A key the window was given (a key name), or not. */

@@ -209,6 +209,8 @@ export interface ArchOptions {
   readonly queries: readonly import("../transport/port.js").QueryInfo[];
   readonly read: ArchRead;
   readonly identity: string;
+  /** the identity verb's line (`as <name> · …`, three states); absent: the verb was not asked, so "not checked" */
+  readonly identityLine?: string;
   readonly at: Date;
 }
 
@@ -313,7 +315,7 @@ export function archComposition(o: ArchOptions): ArchBuilt {
   const head = { id: "head", blocks: [
     notice("head", "What this cockpit holds", "head", { eyebrow: `Architecture · ${sec(r.config) ? dirOfRepo(sec(r.config)?.path ?? "").split("/").pop() || "registry" : "registry"}${r.version ? ` · ${r.version}` : ""}`, lede: `Read ${hhmm} from ${nReg === undefined ? "the registries" : plural(nReg, "registry", "registries")} in this window.` }),
     rowsBlock("tiles", "head", { card: "yes", tiles: "yes", columns: ["admitted", "compositions", "blocks", "templates", "scopes", "claims"], labels: ["admitted|Admitted packages", "compositions|Compositions", "blocks|Blocks", "templates|Templates", "scopes|Scopes", "claims|Claims"] }),
-    notice("identity", `as ${o.identity} · unverified`),
+    notice("identity", o.identityLine ?? `as ${o.identity} · not checked`),
     notice("coverage", coverage(r), "info"),
   ] };
   const decl = {

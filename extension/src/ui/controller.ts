@@ -6,7 +6,7 @@ import type { EventsSource, Outcome, TemplateInfo, Transport } from "../transpor
 import { Dedupe, Learned, kindOf as eventKind, type IndexMoved } from "../events.js";
 import { TransportError, TransportNotSent } from "../transport/port.js";
 import type { WindowIdentity, ShownSigner } from "../identity.js";
-import { hasKey, showSigner, signerKeyId, statusText, statusTooltip, unverifiedWhy } from "../identity.js";
+import { checkKey, hasKey, identityShown, showSigner, signerKeyId, statusText, statusTooltip, unverifiedWhy, type IdentityShown } from "../identity.js";
 import type { ControlInfo, SignPlan } from "../sign.js";
 import { DialogConsent, meaningField, plan, planBatch, sign, signBatch, storeState, templateFor, unknownSigned, FOOTER } from "../sign.js";
 import type { UiEntry, SlotContext } from "../intents.js";
@@ -237,6 +237,7 @@ export class Workbench {
         return this.openTarget(target);
       },
       identityName: () => this.identity.hintName,
+      identityLine: async () => (hasKey(this.identity.person) && hasKey(this.identity.agent) ? (await this.identityShown()).text : undefined),
       ...(this.host.hostActions ? { host: this.host.hostActions } : {}),
     }, cfg.vendoredViewers, cfg.builtinPackage);
     if (host.sideBar) this.sideBar = new SideBar({ source: this.packages, port: host.sideBar, ...(host.hostActions ? { host: host.hostActions } : {}), identityName: () => this.identity.hintName, log: (l) => host.log(l) });
@@ -369,6 +370,12 @@ export class Workbench {
       this.host.setStatus("identity", "no identity file: reading only", "This checkout has no .kton/local/identity.json: reading works, signing is disabled. Another identity means another window.");
       return;
     }
+    // both keys given: the cockpit's identity verb says who they are (three states: verified, failed, not checked)
+    if (hasKey(this.identity.person) && hasKey(this.identity.agent)) {
+      const shown = await this.identityShown();
+      this.host.setStatus("identity", shown.text, `${shown.tooltip}\nOne person per window; another identity means another window. Person key: decisions, always through the sign dialog. Agent key: records, no dialog. A missing key is never replaced by the other.`, undefined, shown.tone);
+      return;
+    }
     const p = hasKey(this.identity.person) ? await this.signer("person") : "missing";
     const a = hasKey(this.identity.agent) ? await this.signer("agent") : "missing";
     // kton.identity.testKeys (default on): the keys are test keys, and the bar says so instead of "unverified"
@@ -379,6 +386,12 @@ export class Workbench {
       statusText(p, a, { person: this.identity.person.keyName, agent: this.identity.agent.keyName }, test),
       `${why ? `${why}\n` : ""}${statusTooltip(p, a)}\nOne person per window; another identity means another window. Person key: decisions, always through the sign dialog. Agent key: records, no dialog. A missing key is never replaced by the other.`,
     );
+  }
+
+  /** The window's identity, asked now (never kept): the status item's and the architecture view's line. */
+  async identityShown(): Promise<IdentityShown> {
+    const [person, agent] = await Promise.all([checkKey(this.t, this.identity.person.keyName), checkKey(this.t, this.identity.agent.keyName)]);
+    return identityShown(person, agent, { person: this.identity.person.keyName, agent: this.identity.agent.keyName });
   }
 
   private signer(role: "person" | "agent"): Promise<ShownSigner> {

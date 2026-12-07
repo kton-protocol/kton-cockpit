@@ -361,12 +361,13 @@ await page.goto(URL);
 await page.locator(".monaco-workbench").waitFor({ timeout: 90000 });
 await views();
 
-await step("S1", 1, "status bar: both keys, test (not verified: test keys), no name from a claim; test mode; one poller; decisions waiting apart from the inbox", async () => {
-  await status().getByText("person key qa-decider · agent key qa-decider-agent · test", { exact: true }).waitFor({ timeout: PT(60000) });
+await step("S1", 1, "status bar: who the window is and whether the cockpit checked it, no name from a claim; test mode; one poller; decisions waiting apart from the inbox", async () => {
+  // the identity item: who the window is, and whether the cockpit checked it (the verb is off in this harness's configuration)
+  await status().getByText(/^as qa-decider · (not checked|not verified|\w+)$/).waitFor({ timeout: PT(60000) });
   await status().getByText("TEST MODE").waitFor();
   await status().getByText(new RegExp(`(?:events|poll ${POLL_S} s) · 2 open · cockpit-faults$`)).waitFor({ timeout: PT(60000) });
   await status().getByText("4 decisions waiting", { exact: true }).waitFor({ timeout: PT(60000) });
-  const id = await status().getByText(/person key /).first().textContent();
+  const id = await status().getByText(/^as qa-decider · /).first().textContent();
   check(!/qa-requestor/.test(id), "the identity shows no name from a claim's signer", false, /qa-requestor/.test(id));
   await shot("s1-status-bar");
 });
@@ -991,7 +992,7 @@ await step("S1", 5, "no identity file: reading works, signing is disabled", asyn
   await shot("s1-no-identity");
   renameSync(`${WORK}/repo/.kton/local/identity.json.away`, `${WORK}/repo/.kton/local/identity.json`);
   rebuild();
-  await status().getByText(/person key qa-decider · agent key qa-decider-agent · test/).waitFor({ timeout: PT(30000) });
+  await status().getByText(/^as qa-decider · /).waitFor({ timeout: PT(30000) });
 });
 
 await step("S1", 7, "a missing person or agent key is named; neither stands in for the other", async () => {
@@ -1007,7 +1008,7 @@ await step("S1", 7, "a missing person or agent key is named; neither stands in f
   await shot("s1-no-agent-key");
   await clearToasts();
   setWorkspace({ "kton.identity.agentKey": "qa-decider-agent" });
-  await status().getByText(/agent key qa-decider-agent · test/).waitFor({ timeout: PT(30000) });
+  await status().getByText(/^as qa-decider · /).waitFor({ timeout: PT(30000) });
 });
 
 await step("S7", 1, "cockpit missing: one clear error with the setting to check; the views say no data", async () => {

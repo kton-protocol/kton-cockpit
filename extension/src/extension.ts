@@ -253,12 +253,13 @@ class VsHost implements UiHost {
     });
     ctx.subscriptions.push(this.out, this.hostActions);
   }
-  setStatus(id: StatusId, text: string, tooltip?: string, command?: string): void {
+  setStatus(id: StatusId, text: string, tooltip?: string, command?: string, tone?: "warning"): void {
     const s = this.status.get(id);
     if (!s) return;
     s.text = text;
     s.tooltip = tooltip;
     s.command = command;
+    s.backgroundColor = tone === "warning" ? new vscode.ThemeColor("statusBarItem.warningBackground") : undefined;
     s.show();
   }
   setTree(view: ViewId, nodes: readonly TreeNode[]): void {

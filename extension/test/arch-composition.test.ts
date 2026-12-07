@@ -139,11 +139,11 @@ test("arch: the window's own registry is counted and named even when the index l
   assert.match((nb[0] as { options: { lede: string } }).options.lede, /from 0 registries/);
 });
 
-test("arch: head: eyebrow with the registry and the cockpit, the time read, the identity marked unverified", () => {
+test("arch: head: eyebrow with the registry and the cockpit, the time read, the identity marked not checked", () => {
   const head = (archComposition(opts()).decl as unknown as Decl).parts[0]?.blocks ?? [];
   const h = head[0] as { options: { eyebrow: string; text: string; lede: string; tone: string } };
   assert.deepEqual([h.options.tone, h.options.text, h.options.eyebrow, h.options.lede], ["head", "What this cockpit holds", "Architecture · repo · cockpit 0.5.13", "Read 09:05 from 2 registries in this window."]);
-  assert.equal((head.find((x) => x["id"] === "identity") as { options: { text: string } }).options.text, "as qa-person · unverified");
+  assert.equal((head.find((x) => x["id"] === "identity") as { options: { text: string } }).options.text, "as qa-person · not checked");
 });
 
 test("arch: empty states say what will appear; a world with nothing installed still plans", async () => {
