@@ -624,3 +624,58 @@ func TestUIList_PassesHostSourcesAndHostActsThrough(t *testing.T) {
 		}
 	}
 }
+
+// ui list passes an entry's scopes through as the package declares them, the narrowed ask's opt-in included
+// (ktonpkg #16, AreaScopes.Narrow; ui-design 07.12.): a shell asks with graphs = records + reads only for an
+// entry that says narrow, so the flag must reach it, and an entry that does not say it must not carry it.
+func TestUIList_PassesAnEntrysNarrowedScopesThrough(t *testing.T) {
+	r := testrepo.New(t)
+	r.Use(t)
+	out, err := exec.Command("go", "list", "-m", "-f", "{{.Dir}}", "github.com/gitmick/ktonpkg").Output()
+	if err != nil {
+		t.Fatalf("locating ktonpkg: %v", err)
+	}
+	src := filepath.Join(strings.TrimSpace(string(out)), "scope", "testdata", "hostile", "good")
+	good := filepath.Join(t.TempDir(), "good")
+	if err := os.CopyFS(good, os.DirFS(src)); err != nil {
+		t.Fatal(err)
+	}
+	entry := filepath.Join(good, "ui", "review.json")
+	if err := os.Chmod(entry, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(entry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var e map[string]any
+	if err := json.Unmarshal(raw, &e); err != nil {
+		t.Fatal(err)
+	}
+	e["scopes"] = map[string]any{"records": "dryrun1.triage", "reads": []string{"dryrun1"}, "narrow": true}
+	raw, _ = json.Marshal(e)
+	if err := os.WriteFile(entry, raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, key, _ := ed25519.GenerateKey(rand.Reader)
+	dir := filepath.Join(t.TempDir(), "review")
+	if _, _, err := scope.BuildVerticle(dir, "review", "v1", good, key, scope.Options{}); err != nil {
+		t.Fatalf("building the narrowed verticle: %v", err)
+	}
+	if _, err := workflowmod.Install(context.Background(), cockpit.New(cockpit.Start{}), workflowmod.InstallRequest{Path: dir, Allow: true}); err != nil {
+		t.Fatalf("install: %v", err)
+	}
+	stdout, stderr, code := r.CockpitSplit(t, "ui", "list", "--json")
+	var l struct {
+		Packages []struct {
+			UI []map[string]any `json:"ui"`
+		} `json:"packages"`
+	}
+	if code != 0 || json.Unmarshal([]byte(stdout), &l) != nil || len(l.Packages) != 1 || len(l.Packages[0].UI) != 1 {
+		t.Fatalf("ui list --json (exit %d):\n%s\n%s", code, stdout, stderr)
+	}
+	s, _ := l.Packages[0].UI[0]["scopes"].(map[string]any)
+	if s == nil || s["narrow"] != true || s["records"] != "dryrun1.triage" {
+		t.Fatalf("want the entry's scopes with narrow: true, got %v", l.Packages[0].UI[0]["scopes"])
+	}
+}
