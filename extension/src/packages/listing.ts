@@ -31,6 +31,8 @@ export interface UiEntry {
 export interface ScopesDecl {
   readonly records?: string;
   readonly reads?: readonly string[];
+  /** ktonpkg #16: the entry's queries are narrowed to `records` and `reads` (opt-in; absent: the view reads wide) */
+  readonly narrow?: boolean;
 }
 export interface AreaDecl {
   readonly scopes?: ScopesDecl;
@@ -127,7 +129,8 @@ const strings = (v: unknown, what: string): string[] => list(v, what).map((x, i)
 /** A scopes object (an area's, or a review-view / record-view entry's since ktonpkg v0.9.11), shape-checked. */
 function scopesOf(v: unknown, w: string): ScopesDecl {
   const s = obj(v, w);
-  return { ...(s["records"] !== undefined ? { records: str(s, "records", w) as string } : {}), ...(s["reads"] !== undefined ? { reads: strings(s["reads"], `${w}.reads`) } : {}) };
+  if (s["narrow"] !== undefined && typeof s["narrow"] !== "boolean") bad(`${w}.narrow must be a boolean`);
+  return { ...(s["records"] !== undefined ? { records: str(s, "records", w) as string } : {}), ...(s["reads"] !== undefined ? { reads: strings(s["reads"], `${w}.reads`) } : {}), ...(s["narrow"] === true ? { narrow: true } : {}) };
 }
 /** An area object (C3.2): every field the shell reads, shape-checked; unknown fields are not read. */
 function areaOf(v: unknown, w: string): AreaDecl {

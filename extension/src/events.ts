@@ -54,8 +54,24 @@ export interface ReadSet {
   readonly everything: boolean;
   /** the graphs its queries name (`GRAPH <iri>`) */
   readonly graphs: ReadonlySet<string>;
+  /**
+   * A narrowed entry (`scopes.narrow`, kton-cockpit #386): the scope labels its queries were narrowed to, and the claim graphs
+   * each use's last narrowed answer named (`sparql.claimGraphs[].graph`). Once one answer is recorded, these decide (see `reads`);
+   * until then, and for a use asked wide (a cockpit without graphs), the query rules above hold.
+   */
+  readonly narrowed?: NarrowedReads;
   /** labels of scopes whose graphs it reads, with the view's rest, record and label graphs (empty until an ask carries a scope bound: readSetOf) */
   readonly scopes: ReadonlySet<string>;
+}
+
+/**
+ * A narrowed view's read set (see `narrowedReads`). Known limit: the view's extra asks stay wide and are outside it. Citations
+ * are cached per panel, so the real gap is the review checks: a review signed in another scope does not re-ask a narrowed view.
+ * That is acceptable for a view about its own scopes (DESIGN.md §9); a view that gathers everything about a subject is not narrowed.
+ */
+export interface NarrowedReads {
+  readonly scopes: ReadonlySet<string>;
+  readonly byUse: Map<string, readonly string[]>;
 }
 
 /** The read set of a view with no queries and no scope: it reads nothing the cockpit's graphs hold. */
@@ -235,6 +251,7 @@ export function kindOf(ev: IndexMoved): Kind {
 export function reads(set: ReadSet, ev: IndexMoved, learned: Learned): boolean {
   const kind = kindOf(ev);
   if (kind === "all") return true;
+  if (set.narrowed && set.narrowed.byUse.size > 0) return narrowedReads(set.narrowed, ev);
   if (set.everything) return true;
   if (kind === "legacy") return false;
   const changed = [...(ev.graphs ?? []), ...(ev.removed ?? [])];
@@ -266,4 +283,17 @@ export class Dedupe {
     if (this.seen.length > this.max) this.seen.shift();
     return true;
   }
+}
+
+/**
+ * The re-ask rule of a narrowed view (SPEC §12.5): `all` (already answered by the caller); `graphs` or `removed` names its
+ * record graph `urn:kton:view:<slot>` or a claim graph its answers read; `scopes` is empty; or `scopes` names one of its scopes
+ * (by label). The reader graph alone does not re-ask. An event without `graphs` is judged by `scopes` only.
+ */
+export function narrowedReads(n: NarrowedReads, ev: IndexMoved): boolean {
+  if (ev.all || ev.scopes.length === 0) return true;
+  if (ev.scopes.some((s) => s.label !== undefined && n.scopes.has(s.label))) return true;
+  if (ev.graphs === undefined) return false;
+  const mine = new Set<string>([`urn:kton:view:${ev.slot}`, ...[...n.byUse.values()].flat()]);
+  return [...ev.graphs, ...(ev.removed ?? [])].some((g) => mine.has(g));
 }

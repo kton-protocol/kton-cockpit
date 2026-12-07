@@ -60,6 +60,20 @@ export function assertAskResult(v: unknown): AskResult {
   // warnings (cockpit #405): kept as a list of strings; any other shape is dropped, never an error (it is advice)
   const { warnings, ...rest } = o;
   const w = Array.isArray(warnings) ? warnings.filter((x): x is string => typeof x === "string" && x !== "") : [];
+  // a narrowed answer (kton-cockpit #386) names what it was narrowed to (`sparql.graphs`) and the claim graphs it read
+  // (`sparql.claimGraphs`: {graph?, seed?, label?, unscoped?, claims}); a wrong shape is an error, never half-read
+  const sp = o["sparql"];
+  if (sp !== undefined && sp !== null && typeof sp === "object") {
+    const s = sp as Record<string, unknown>;
+    if (s["graphs"] !== undefined && (!Array.isArray(s["graphs"]) || s["graphs"].some((g) => typeof g !== "string"))) throw new TransportError("ask sparql.graphs must be a list of strings", 0, "");
+    if (s["claimGraphs"] !== undefined) {
+      if (!Array.isArray(s["claimGraphs"])) throw new TransportError("ask sparql.claimGraphs must be a list", 0, "");
+      s["claimGraphs"].forEach((c, i) => {
+        const cg = obj(c, `ask sparql.claimGraphs[${i}]`);
+        for (const k of ["graph", "seed", "label"]) if (cg[k] !== undefined && typeof cg[k] !== "string") throw new TransportError(`ask sparql.claimGraphs[${i}].${k} must be a string`, 0, "");
+      });
+    }
+  }
   return { ref: "", raw: "", ...rest, ...(w.length ? { warnings: w } : {}) } as unknown as AskResult;
 }
 

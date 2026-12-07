@@ -218,7 +218,39 @@ export class CliTransport implements Transport {
   ask(req: AskRequest): Promise<Outcome<AskResult>> {
     const why = checkAsk(req);
     if (why) return bad(why);
-    return this.outcome(["ask", JSON.stringify(dropUndefined(req))], assertAskResult);
+    return this.withGraphs(req, (r) => this.outcome(["ask", JSON.stringify(dropUndefined(r))], assertAskResult));
+  }
+
+  /** The cockpit did not take `graphs` on an ask (it is older than kton-cockpit #386): asked again wide, and no more narrowed asks are sent. */
+  protected graphsUnsupported = false;
+
+  /**
+   * An ask narrowed to scopes (`graphs`). A cockpit that does not know the field refuses it as an unknown field (the JSON
+   * argument form, or serve's params): the ask is made again without it, so a narrow view reads wide there, never refused,
+   * never empty; that is remembered, and later narrowed asks go out wide at once. A name that is no scope is the cockpit's
+   * own refusal and passes through.
+   */
+  protected async withGraphs(req: AskRequest, send: (r: AskRequest) => Promise<Outcome<AskResult>>): Promise<Outcome<AskResult>> {
+    const { graphs, ...wide } = req;
+    const names = (graphs ?? []).filter((g) => g !== "");
+    if (names.length === 0 || this.graphsUnsupported) return send(wide);
+    // an unknown field (the JSON argument, serve's params), or a cockpit from before plain asks could narrow (v0.5.12-v0.5.19:
+    // an `argument` "graphs narrows a query run: ask with reproducible")
+    const unknown = (why: string) => /unknown field[^\n]*graphs|graphs[^\n]*unknown field|graphs narrows a query run/i.test(why);
+    try {
+      const out = await send({ ...wide, graphs: names });
+      if (!out.ok && unknown(out.refusal.reason)) {
+        this.graphsUnsupported = true;
+        return send(wide);
+      }
+      return out;
+    } catch (e) {
+      if (e instanceof TransportError && unknown(`${e.message} ${e.stderr}`)) {
+        this.graphsUnsupported = true;
+        return send(wide);
+      }
+      throw e;
+    }
   }
 
   publish(req: PublishRequest): Promise<Outcome<PublishResult>> {
