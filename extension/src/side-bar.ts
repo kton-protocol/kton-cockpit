@@ -253,6 +253,8 @@ interface Slot {
   built?: Built;
   visible: boolean;
   states: Map<string, NodeState & { until: number }>;
+  /** the badge as last logged ("none" or the count) */
+  badgeLogged?: string;
 }
 
 export class SideBar {
@@ -381,6 +383,12 @@ export class SideBar {
       if (!s) return undefined;
       const read: TreeRows = s.read ?? { ok: true, rows: [] };
       s.built = buildTree(i, s.placed, read, { me, ...(this.d.host ? { host: this.d.host } : {}), state: this.stateOf(i) });
+      // one log line per change of the badge, which the e2e reads (VS Code shows a view's badge on its container's icon, not in the DOM per view)
+      const shown = s.built.badge ? String(s.built.badge.value) : "none";
+      if (s.badgeLogged !== shown) {
+        s.badgeLogged = shown;
+        this.d.log(`side bar: ${s.placed.title}: badge ${shown}`);
+      }
       return { title: s.placed.title, nodes: s.built.nodes, ...(s.built.badge ? { badge: s.built.badge } : {}) };
     });
     this.d.port.show(out);

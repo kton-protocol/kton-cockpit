@@ -425,3 +425,25 @@ test("reread: a query tree reads again, a host-source tree keeps its own policy;
   assert.equal(sb.moved(ev(["urn:other"]), learned), 0, "a graph it does not read");
   assert.equal(sb.moved(ev(["urn:g"]), learned), 1, "a graph it reads");
 });
+
+test("the badge is logged once per change, by the tree's title (the e2e reads it from the window's log)", async () => {
+  const clock = new Clk();
+  let rowsNow = ROWS;
+  const logs: string[] = [];
+  const q = placed({ key: "p/q", composition: "q", title: "Q", query: true, tree: { label: "name", badge: { count: "rows" } } });
+  delete (q as { source?: unknown }).source;
+  const sb = new SideBar({
+    source: { placedTrees: async () => [q], treeRows: async () => ok(rowsNow) },
+    port: { show: () => undefined, pick: async () => undefined }, identityName: () => "me", log: (l) => logs.push(l), clock, now: () => clock.t,
+  });
+  await sb.sync();
+  sb.reread();
+  await tick();
+  rowsNow = ROWS.slice(0, 1);
+  sb.reread();
+  await tick();
+  rowsNow = [];
+  sb.reread();
+  await tick();
+  assert.deepEqual(logs.filter((l) => /badge/.test(l)), ["side bar: Q: badge none", "side bar: Q: badge 3", "side bar: Q: badge 1", "side bar: Q: badge none"]);
+});
