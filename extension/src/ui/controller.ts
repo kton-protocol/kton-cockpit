@@ -1,4 +1,4 @@
-// The workbench controller (PR 1: Home, Inbox and thread, Decision, Lanes, the sign dialog; C1).
+// The workbench controller (PR 1: Home, Inbox and thread, Decision, the sign dialog; C1).
 // It wires the core (transport, identity, sign, intents, poll) to a UiHost. No VS Code here.
 
 import { createHash, randomBytes, randomUUID } from "node:crypto";
@@ -24,9 +24,9 @@ import type { TreeNode, UiHost } from "./host.js";
 import type { Queries, Row } from "./queries.js";
 import { idOf, kindOf, rowsOf } from "./queries.js";
 import { composePage, decisionPage, parseOptions, resultsPage, signBatchDetail, signDialogDetail, signerLabel, threadPage } from "./pages.js";
-import type { Surface } from "./surfaces.js";
+import type { Surface, SurfaceSource } from "./surfaces.js";
 import { CachedRead, readStartupKey } from "../startup-cache.js";
-import { ALL, areasByLane, surfaceAreas, surfaceFolder } from "./surfaces.js";
+import { ALL, areasByLane, surfaceAreas } from "./surfaces.js";
 import { SideBar } from "../side-bar.js";
 
 export interface WorkbenchConfig {
@@ -68,9 +68,8 @@ export interface WorkbenchConfig {
   readonly events?: EventsSource;
   /** kton.poll.idleAfterMinutes / pauseAfterMinutes: the window unfocused this long slows its polls to every 5 min, then stops them */
   readonly idle?: IdlePolicy;
-  readonly surfaces: readonly Surface[];
-  /** Folder of a surface without its own `folder`, with ${surface}. */
-  readonly surfaceFolderPattern?: string;
+  /** Where the surfaces come from (the session module's control tree, through the cockpit); none: the switch is hidden. */
+  readonly surfaceSource?: SurfaceSource;
   readonly initialSurface?: string;
   /** The cockpit executable's name, shown in the polling status (which cockpit the window reads). */
   readonly cockpitLabel?: string;
@@ -131,7 +130,6 @@ export const DEFAULT_CONFIG: WorkbenchConfig = {
   decisionTemplates: ["decides"],
   personTiers: [],
   pollSeconds: 30,
-  surfaces: [],
   recorder: { extensionId: "kton.kton-recorder", command: "kton.openObservations" },
   lockRetry: { attempts: 10, delayMs: 1000 },
 };
@@ -153,7 +151,6 @@ export const CMD = {
   openThread: "ktonWorkbench.openThread",
   focusInbox: "ktonWorkbench.inbox.focus",
   switchSurface: "ktonWorkbench.switchSurface",
-  openSurfaceWindow: "ktonWorkbench.openSurfaceWindow",
   openRecorder: "ktonWorkbench.openRecorder",
   ask: "ktonWorkbench.ask",
   say: "ktonWorkbench.say",
@@ -247,7 +244,27 @@ export class Workbench {
     if (host.sideBar) host.hostActions?.onChange(() => void this.sideBar?.sync());
     if (cfg.guardRules) this.packages.guardMode = cfg.guardRules;
     if (cfg.askPending) this.packages.askPending = cfg.askPending;
-    this.surface = cfg.surfaces.some((s) => s.name === cfg.initialSurface) ? (cfg.initialSurface as string) : ALL;
+    this.surface = ALL;
+  }
+
+  /** The surfaces the source gives now; none (no source, undefined, an empty list or a failed read): no switch, every area shows. */
+  private surfaces: readonly Surface[] = [];
+  private surfacesRead = false;
+  private async readSurfaces(): Promise<void> {
+    let found: readonly Surface[] = [];
+    try {
+      found = (await this.cfg.surfaceSource?.surfaces()) ?? [];
+    } catch {
+      found = [];
+    }
+    const before = `${this.surfaces.length}:${this.surface}`;
+    this.surfaces = found;
+    // the first read picks the surface the setting names; a surface that is gone puts the views back on everything
+    if (!this.surfacesRead && found.some((s) => s.name === this.cfg.initialSurface)) this.surface = this.cfg.initialSurface as string;
+    const first = !this.surfacesRead;
+    this.surfacesRead = true;
+    if (this.surface !== ALL && !found.some((s) => s.name === this.surface)) this.surface = ALL;
+    if (first || before !== `${this.surfaces.length}:${this.surface}`) this.showSurface();
   }
 
   /** the side-bar trees of placed compositions (src/side-bar.ts), when the host has the slot views */
@@ -273,7 +290,7 @@ export class Workbench {
     await this.showIdentity();
     if (this.cfg.testKeys ?? true) this.host.setStatus("mode", "TEST MODE", FOOTER);
     else this.host.setStatus("mode", "", "");
-    this.showSurface();
+    await this.readSurfaces();
     this.scheduler.add("inbox", this.cfg.pollSeconds * 1000, () => this.refresh());
     if (this.cfg.events) void this.listen(this.cfg.events);
   }
@@ -537,6 +554,7 @@ export class Workbench {
    * Without events every read runs on every tick.
    */
   async refresh(): Promise<void> {
+    await this.readSurfaces();
     const explicit = this.manual;
     this.manual = false;
     let indexRead = !this.live || explicit || this.eventRuns > 0 || this.ownWrite || this.goodAt === undefined || this.lastError !== undefined;
@@ -709,7 +727,6 @@ export class Workbench {
       const none: TreeNode = { id: "nodata", label: "No data: the cockpit cannot be read", tooltip: this.lastError };
       this.host.setTree("home", [none]);
       this.host.setTree("inbox", [{ ...none, id: "nodata-inbox" }]);
-      this.host.setTree("lanes", [{ ...none, id: "nodata-lanes" }]);
       return;
     }
     const answered = new Set(this.answers.map((a) => a["answers"]).filter((x): x is string => !!x));
@@ -718,7 +735,6 @@ export class Workbench {
     const decisions = this.openDecisions().filter((d) => inSurface(d["area"]));
     this.host.setTree("home", this.homeNodes(open, decisions));
     this.host.setTree("inbox", this.inboxNodes(open));
-    this.host.setTree("lanes", this.laneNodes(open));
     const away = this.scheduler.pollState();
     if (away.state !== "active") this.showPollState(away);
     else if (!this.stale) {
@@ -735,36 +751,28 @@ export class Workbench {
   private areaFilter(): (area: string | undefined) => boolean {
     const only = this.cfg.inboxAreas?.filter((a) => a !== "");
     if (only?.length) return (a) => a !== undefined && only.includes(a);
-    const s = this.cfg.surfaces.find((x) => x.name === this.surface);
+    const s = this.surfaces.find((x) => x.name === this.surface);
     const areas = surfaceAreas(s, areasByLane(this.lanes));
     return (a) => areas === undefined || (a !== undefined && areas.has(a));
   }
 
   private showSurface(): void {
-    this.host.setStatus("surface", `surface: ${this.surface}`, "Switch the surface the views show (same window). A surface's session opens in its own window.", CMD.switchSurface);
+    // no surfaces, no switch: the item is hidden (an empty text hides it)
+    if (this.surfaces.length === 0) this.host.setStatus("surface", "");
+    else this.host.setStatus("surface", `surface: ${this.surface}`, "Switch the surface the views show (same window). A surface's session opens from the Sessions tree.", CMD.switchSurface);
   }
 
   /** The view-level switch: same window, other filter. */
   async switchSurface(name?: string): Promise<void> {
-    const choice = name ?? (await this.host.pick("Show which surface?", [ALL, ...this.cfg.surfaces.map((s) => s.name)]));
-    if (!choice || (choice !== ALL && !this.cfg.surfaces.some((s) => s.name === choice))) return;
+    if (this.surfaces.length === 0) {
+      this.host.info("There are no surfaces to switch between: they come from the session module's control tree, which is not available here.");
+      return;
+    }
+    const choice = name ?? (await this.host.pick("Show which surface?", [ALL, ...this.surfaces.map((s) => s.name)]));
+    if (!choice || (choice !== ALL && !this.surfaces.some((s) => s.name === choice))) return;
     this.surface = choice;
     this.showSurface();
     this.render();
-  }
-
-  /** A surface's session runs in a window on its folder. */
-  async openSurfaceWindow(name?: string): Promise<boolean> {
-    const choice = name ?? (await this.host.pick("Open which surface's session?", this.cfg.surfaces.map((s) => s.name)));
-    const s = this.cfg.surfaces.find((x) => x.name === choice);
-    if (!s) return false;
-    const folder = surfaceFolder(s, this.cfg.surfaceFolderPattern);
-    if (!folder) {
-      this.host.error(`No folder is known for surface ${s.name}: set "folder" in the surfaces file or kton.surfaces.folderPattern.`);
-      return false;
-    }
-    await this.host.openWindow(folder);
-    return true;
   }
 
   /** Recorder handover: it stays its own extension. */
@@ -830,26 +838,6 @@ export class Workbench {
         description: `${kindOf(m["kind"] ?? "")} · ${m["area"] ?? ""} · ${signerLabel(m["from"], m["fromTier"])}${this.stale ? " · stale" : ""}`,
         command: { id: CMD.openThread, args: [m["msg"]] },
       }));
-  }
-
-  /** The lanes of the current surface, with the open messages of their areas. */
-  private laneNodes(open: readonly Row[]): TreeNode[] {
-    const s = this.cfg.surfaces.find((x) => x.name === this.surface);
-    const byLane = areasByLane(this.lanes);
-    const lanes = [...byLane.keys()].filter((l) => !s || s.lanes.includes(l)).sort();
-    return lanes.map((l) => {
-      const areas = byLane.get(l) ?? [];
-      const n = open.filter((m) => areas.includes(m["area"] ?? "")).length;
-      return {
-        id: `l:${l}`,
-        label: l.split("/").pop() ?? l,
-        description: `${n} open · ${areas.join(", ")}`,
-        tooltip: l,
-        children: [
-          { id: `l:${l}:terminal`, label: "Open in terminal", description: "comes with the workgroup extension", disabled: true, tooltip: "Not here yet: opening a lane's terminal comes with the workgroup extension (C1.7). Use the workgroup extension until then." },
-        ],
-      };
-    });
   }
 
   openThread(msg: string, view: { draft?: string; error?: string } = {}): void {

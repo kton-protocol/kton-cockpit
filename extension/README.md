@@ -8,11 +8,11 @@ makes goes through the cockpit's own guards.
 This is the shell (contract C1). Further surfaces arrive later as kton packages, not as more
 extensions. The recorder (`kton.kton-recorder`) stays a separate extension: the workbench hands over to it
 and checks that it is installed. The workgroup extension (`kton.kton-workgroup`) folds into the
-workbench later; until then its lanes show "Open in terminal" as not available.
+workbench later; the workbench itself has no Lanes view, and sessions come from the session module.
 
 ## What it does
 
-- **Home**: decisions waiting, with their options; the inbox count; open items by area; lanes.
+- **Home**: decisions waiting, with their options; the inbox count; open items by area.
 - **Inbox → thread → answer**: a request opens with its text and claim id. The answer (`done`)
   goes through the sign dialog.
 - **Decide**: options, consequences and the recommendation, then the sign dialog. The rules shown
@@ -22,8 +22,10 @@ workbench later; until then its lanes show "Open in terminal" as not available.
   signs.
 - **Compose / say / ask** from the command palette. Templates and their fields come from the
   cockpit's listing (`cockpit say --json`), never from files in the checkout.
-- **Surfaces**: a status-bar switch filters lanes and areas in the same window. A Claude session
-  for a surface opens in its own window ("open a surface session in a new window").
+- **Surfaces**: surfaces come from the session module's control tree, read as claims through the cockpit (never from a file
+  of the workgroup tool). That tree is not available yet, so the status-bar switch is hidden and the views show every area.
+  With surfaces, the switch filters areas (by the lanes' areas) in the same window; a surface's session opens from the
+  Sessions tree.
 
 ### Two keys per window, no fallback
 

@@ -79,7 +79,6 @@ kid() { node -e 'const c=require("crypto");const h=require("fs").readFileSync(pr
 PKID=$(cockpit doctor --json | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>console.log(JSON.parse(s).fields.identity.nektonKeyId))')
 [ "$PKID" = "$(kid "$HOME/.kton-keys/qa-decider-claims.pub")" ] || { echo "doctor's key id is not qa-decider-claims.pub's" >&2; exit 1; }
 LKID=$(kid "$HOME/.kton-keys/qa-lookalike-claims.pub")
-cat > "$E2E/surfaces.json" <<EOF
 {"_doc": "throwaway surfaces for the e2e (workgroup format)",
  "core": {"lanes": {"qa-lane":  {"lane": "active/qa-lane"}},  "folder": "$E2E/surfaces/core"},
  "ops":  {"lanes": {"ops-lane": {"lane": "active/ops-lane"}}}}

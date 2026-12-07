@@ -1,7 +1,7 @@
 {
   "name": "kton-workbench",
   "displayName": "kton workbench",
-  "description": "One VS Code window onto a kton federation through the cockpit CLI: Home, Inbox and threads, decisions, lanes, and the one sign dialog for person-key signatures.",
+  "description": "One VS Code window onto a kton federation through the cockpit CLI: Home, Inbox and threads, decisions, and the one sign dialog for person-key signatures.",
   "version": "0.1.0",
   "publisher": "kton-protocol",
   "license": "Apache-2.0",
@@ -58,10 +58,6 @@
           "name": "Inbox"
         },
         {
-          "id": "ktonWorkbench.lanes",
-          "name": "Lanes"
-        },
-        {
           "id": "ktonWorkbench.tree1",
           "name": "Tree 1",
           "when": "kton.tree1"
@@ -93,12 +89,6 @@
         }
       ]
     },
-    "viewsWelcome": [
-      {
-        "view": "ktonWorkbench.lanes",
-        "contents": "No lanes to show yet. Lanes appear here when the registry lists the workstreams you work in."
-      }
-    ],
     "commands": [
       {
         "command": "ktonWorkbench.refresh",
@@ -117,10 +107,6 @@
         "command": "ktonWorkbench.switchSurface",
         "title": "kton workbench: switch surface",
         "icon": "$(layers)"
-      },
-      {
-        "command": "ktonWorkbench.openSurfaceWindow",
-        "title": "kton workbench: open a surface session in a new window"
       },
       {
         "command": "ktonWorkbench.openRecorder",
@@ -262,7 +248,7 @@
         "kton.queries.dir": {
           "type": "string",
           "default": "",
-          "description": "Folder with the SPARQL texts of the display-only views (proposals, messages, lanes .rq). decides and answers are asked by name from an admitted package, never from this folder; templates come from the cockpit's listing."
+          "description": "Folder with the SPARQL texts of the display-only views (proposals, messages, lanes .rq: the lane-to-areas read the surface switch needs). decides and answers are asked by name from an admitted package, never from this folder; templates come from the cockpit's listing."
         },
         "kton.identity.personKey": {
           "type": "string",
@@ -281,16 +267,6 @@
           },
           "default": [],
           "description": "Trust tiers whose signers are persons. A decision counts only when this window's person key or a signer of one of these tiers signed it; any other signer's claim is shown as a record."
-        },
-        "kton.surfaces.file": {
-          "type": "string",
-          "default": "",
-          "description": "Surfaces file in the workgroup format ({surface: {lanes: {name: {lane}}, folder?}})."
-        },
-        "kton.surfaces.folderPattern": {
-          "type": "string",
-          "default": "",
-          "description": "Folder of a surface session when the surface has no \"folder\", with ${surface}."
         },
         "kton.surfaces.current": {
           "type": "string",
@@ -369,10 +345,6 @@
           "command": "ktonWorkbench.refresh",
           "when": "view == ktonWorkbench.home",
           "group": "navigation"
-        },
-        {
-          "command": "ktonWorkbench.openSurfaceWindow",
-          "when": "view == ktonWorkbench.lanes"
         },
         {
           "command": "ktonWorkbench.treeRefresh1",
