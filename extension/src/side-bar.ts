@@ -11,7 +11,7 @@
 // else the first free) and the slot's view carries its title. A composition beyond the last slot logs one line and is
 // not shown.
 import type { TreeNode } from "./ui/host.js";
-import { displayLine, holeValues, fillArgv, performHostAct, whenAllows, type HostActDecl, type HostBackend } from "./host-actions.js";
+import { programAsTyped, displayLine, holeValues, fillArgv, performHostAct, whenAllows, type HostActDecl, type HostBackend } from "./host-actions.js";
 import { realClock, type Clock, type SourceRef, type Watch } from "./host-sources.js";
 import type { IndexMoved, Learned, ReadSet } from "./events.js";
 import { reads } from "./events.js";
@@ -104,7 +104,7 @@ export function assignSlots(placed: readonly PlacedTree[], before: ReadonlyArray
 
 // ---- the tree model
 
-export type NodeState = { readonly phase: "running" | "done" | "failed"; readonly text: string };
+export type NodeState = { readonly phase: "running" | "done" | "failed"; readonly text: string; /** a failed act: the row as it was, so a later read that changes it clears the note */ readonly row?: string };
 
 /** One act offered on a row: its place in the use, its declaration, and its mapped command line filled in for the row. */
 export interface Offered {
@@ -120,7 +120,8 @@ export function offeredActs(p: PlacedTree, row: Row, host: HostBackend | undefin
     const mapped = cfg?.actions.get(`${a.package}/${a.id}`);
     if (!mapped || !whenAllows(a, row)) return;
     const f = fillArgv(mapped.argv, holeValues(a, row));
-    out.push({ index, act: a, cli: "argv" in f ? displayLine(f.argv) : "(the mapped line has a hole this act does not fill)" });
+    // the pick shows the program as typed (its basename when that resolves on the act's PATH to the same file); the arguments as they are
+    out.push({ index, act: a, cli: "argv" in f ? displayLine([programAsTyped(f.argv[0] as string, mapped.env), ...f.argv.slice(1)]) : "(the mapped line has a hole this act does not fill)" });
   });
   return out;
 }
@@ -313,6 +314,11 @@ export class SideBar {
     const r = await this.d.source.treeRows(s.placed);
     if (this.slots[i] !== s) return;
     s.read = r;
+    // a Failed note goes when this read shows its row changed (or gone)
+    if ([...s.states.values()].some((v) => v.phase === "failed")) {
+      const rows = buildTree(i, s.placed, r, { me: this.d.identityName(), ...(this.d.host ? { host: this.d.host } : {}) }).rows;
+      for (const [k, v] of [...s.states]) if (v.phase === "failed" && v.row !== undefined && JSON.stringify(rows.get(k.slice(0, k.lastIndexOf("|"))) ?? null) !== v.row) s.states.delete(k);
+    }
     this.render();
   }
 
@@ -376,8 +382,14 @@ export class SideBar {
    */
   async actions(slot: number, nodeId: string): Promise<void> {
     const s = this.slots[slot];
-    const row = s?.built?.rows.get(nodeId);
-    if (!s || !row) return;
+    const live = s?.built?.rows.get(nodeId);
+    if (!s || !live) return;
+    // ONE snapshot of the row when the pick opens: the line shown, the confirm step and the run all use it
+    const row: Row = { ...live };
+    // opening the pick again clears a Failed note of this row (it stays until then, or until a read changes the row)
+    let cleared = false;
+    for (const [k, v] of [...s.states]) if (k.startsWith(`${nodeId}|`) && v.phase === "failed") (s.states.delete(k), (cleared = true));
+    if (cleared) this.render();
     const offered = offeredActs(s.placed, row, this.d.host);
     if (!offered.length) return;
     const rowLabel = row[s.placed.tree.label] ?? "";
@@ -389,37 +401,46 @@ export class SideBar {
       const second = confirmPick(rowLabel, chosen.act);
       if ((await this.d.port.pick(second.title, second.items)) !== 1) return;
     }
-    await this.run(slot, nodeId, chosen.index);
+    await this.run(slot, nodeId, chosen.index, row);
   }
 
   /** Run one act on a row now (the person has chosen, and confirmed when it asks). */
-  private async run(slot: number, nodeId: string, act: number): Promise<void> {
+  private async run(slot: number, nodeId: string, act: number, row: Row): Promise<void> {
     const s = this.slots[slot];
-    const row = s?.built?.rows.get(nodeId);
     const decl = s?.placed.acts[act];
     const hb = this.d.host;
-    if (!s || !row || !decl || !hb) return;
+    if (!s || !decl || !hb) return;
     const k = `${nodeId}|${act}`;
     const at = this.now();
     const cur = s.states.get(k);
     // a new act on the row replaces what an earlier act left
     for (const other of [...s.states.keys()]) if (other.startsWith(`${nodeId}|`) && other !== k && s.states.get(other)?.phase !== "running") s.states.delete(other);
     if (cur && cur.until > at && cur.phase === "running") return;
+    // the host checks `when` again on the row as it is now: if it no longer holds, nothing runs and the row says so
+    const now = s.built?.rows.get(nodeId);
+    if (!now || !whenAllows(decl, now)) {
+      s.states.set(k, { phase: "failed", text: `Failed · ${decl.label} is no longer offered on this row`, until: Number.MAX_SAFE_INTEGER, row: JSON.stringify(now ?? null) });
+      this.render();
+      return;
+    }
     const started = at;
     s.states.set(k, { phase: "running", text: "Running · 0 s", until: Number.MAX_SAFE_INTEGER });
     this.render();
     this.ticking(slot, k, started);
     let result: NodeState & { until: number };
+    // Failed stays until a read shows a change for the row, or its Actions… pick is opened again (never just a few seconds:
+    // a failure that vanished is a failure missed); Done keeps its 8 s
+    const failed = (text: string): NodeState & { until: number } => ({ phase: "failed", text, until: Number.MAX_SAFE_INTEGER, row: JSON.stringify(row) });
     try {
       const r = await performHostAct(hb, decl, row);
-      if ("refused" in r) result = { phase: "failed", text: `Failed · ${r.refused}`, until: this.now() + OUTCOME_MS };
+      if ("refused" in r) result = failed(`Failed · ${r.refused}`);
       else if (r.kind === "terminal") result = { phase: "done", text: r.terminal === "opened" ? "Opened a terminal" : "Showed the terminal", until: this.now() + OUTCOME_MS };
       else {
         this.d.log(`host act ${decl.package}/${decl.id}: ${r.ok ? "done" : "failed"}: ${r.line} (${r.command})`);
-        result = { phase: r.ok ? "done" : "failed", text: r.ok ? `Done${r.line ? ` · ${r.line}` : ""}` : `Failed · ${r.line}`, until: this.now() + OUTCOME_MS };
+        result = r.ok ? { phase: "done", text: `Done${r.line ? ` · ${r.line}` : ""}`, until: this.now() + OUTCOME_MS } : failed(`Failed · ${r.line}`);
       }
     } catch (e) {
-      result = { phase: "failed", text: `Failed · ${e instanceof Error ? e.message : String(e)}`, until: this.now() + OUTCOME_MS };
+      result = failed(`Failed · ${e instanceof Error ? e.message : String(e)}`);
     }
     s.states.set(k, result);
     this.render();
