@@ -1,0 +1,39 @@
+{
+ "composition": "waiting",
+ "kind": "view",
+ "subject": {
+  "kind": "scope"
+ },
+ "options": {
+  "place": "sidebar",
+  "tree": {
+   "label": "title",
+   "key": "msg",
+   "badge": {
+    "count": "rows"
+   }
+  }
+ },
+ "parts": [
+  {
+   "id": "t",
+   "heading": "Tree waiting",
+   "blocks": [
+    {
+     "id": "t",
+     "use": {
+      "package": "@workbench",
+      "block": "rows"
+     },
+     "query": "outside",
+     "empty": "show",
+     "options": {
+      "columns": [
+       "title"
+      ]
+     }
+    }
+   ]
+  }
+ ]
+}
