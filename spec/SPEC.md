@@ -2573,6 +2573,8 @@ the Go API `Cockpit.Identity`, the command `cockpit identity [--as NAME] [--json
   them to its own words, so a word MUST NOT be renamed or reused for another check (a new check is a new word).
   A fact that does not hold MUST say in `why` what was found and what to do about it (run `cockpit keygen`, copy
   the `.pub` into a tier folder, rename the tier file, …).
+  A `why` MUST NOT say where a file is: a key is named by its file name, a tier file relative to the
+  repository; the paths are in `path`, the `.pub`'s path and the tier file's (a window shows `why` to people).
 - `verified` MUST be true only when every fact holds, the identity's and both keys'; each key carries its own
   `verified` too. A fact that does not hold is an answer with its `why`, not a refusal; the command line then
   exits 3 after printing it, as `doctor` does for a step left.
@@ -2584,6 +2586,7 @@ the Go API `Cockpit.Identity`, the command `cockpit identity [--as NAME] [--json
 > `TestIdentity_AMismatchedPublicHalfIsNotVerified`, `TestIdentity_AnEncryptedKeyNeedsNoPassphrase`,
 > `TestIdentity_AsNamesAKeyOfTheKeyring`, `TestIdentity_ACheckoutWithoutAnIdentityIsNotVerified`,
 > `TestIdentity_TheCommandLineServeAndMCPAnswerAlike`, `TestIdentity_TheFactWordsAreAFixedSet`,
+> `TestIdentity_AWhyNamesFilesWithoutTheirDirectories`,
 > `TestVersion_TheJSONListsTheFeatures`.
 
 ## 13 What a cockpit does not do

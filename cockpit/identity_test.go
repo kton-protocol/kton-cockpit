@@ -308,3 +308,48 @@ func TestIdentity_TheFactWordsAreAFixedSet(t *testing.T) {
 	os.Remove(r.Key(testrepo.SessionID + "-claims"))
 	check("a key gone, a key in no tier", identity(t, ""))
 }
+
+// A why names files, never where they are: a key by its file name, a tier file relative to the
+// repository. The window shows whys in a tooltip, and ui-design's arch-view SPEC §1 allows no file paths
+// there; the paths are in Path, PublicPath and TrustedAs (kton-review on ui-shell's #414).
+func TestIdentity_AWhyNamesFilesWithoutTheirDirectories(t *testing.T) {
+	noDirs := func(what string, res *IdentityResult, r *testrepo.Repo, want string) {
+		t.Helper()
+		found := false
+		for _, k := range res.Keys {
+			for _, f := range k.Facts {
+				if strings.Contains(f.Why, r.Keys) || strings.Contains(f.Why, r.Root) {
+					t.Errorf("%s: fact %s of %s says a directory: %q", what, f.Fact, k.Role, f.Why)
+				}
+				if strings.Contains(f.Why, want) {
+					found = true
+				}
+			}
+		}
+		if !found {
+			t.Errorf("%s: no why names %s: %+v", what, want, res.Keys)
+		}
+	}
+
+	// The public half is not beside the key: the read error and the place to write it.
+	r, _ := identityRepo(t)
+	if err := os.Remove(filepath.Join(r.Keys, testrepo.SessionID+"-claims.pub")); err != nil {
+		t.Fatal(err)
+	}
+	noDirs("no public half", identity(t, ""), r, testrepo.SessionID+"-claims.pub")
+
+	// The key itself is gone: the read error.
+	r, _ = identityRepo(t)
+	if err := os.Remove(filepath.Join(r.Keys, testrepo.SessionID+"-claims.key")); err != nil {
+		t.Fatal(err)
+	}
+	noDirs("no key", identity(t, ""), r, testrepo.SessionID+"-claims.key")
+
+	// A tier file that is not a key: the tier read error, relative to the repository.
+	r, _ = identityRepo(t)
+	bad := filepath.Join(r.Root, ".kton", "keys", "self", "not-a-key.pub")
+	if err := os.WriteFile(bad, []byte("not hex\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	noDirs("a bad tier file", identity(t, ""), r, "not-a-key.pub")
+}

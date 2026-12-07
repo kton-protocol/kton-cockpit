@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- **An identity fact's `why` names files without their directories** (kton-review on ui-shell's #414). A key is
+  named by its file name, a tier file relative to the repository; the paths stay in `path`, the `.pub`'s path and
+  the tier file's. A window shows `why` in a tooltip, where ui-design's architecture view allows no file paths.
+  SPEC §12.8.
+
 ## v0.5.21 — 2026-12-07
 
 Brings the identity verb, `cockpit identity` (architecture view G5; #410, off until `verbs.identity: true`), so the
