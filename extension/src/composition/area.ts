@@ -23,6 +23,8 @@ import { archComposition, scopeComposition, withArch, withScope } from "../arch/
 import { SCOPE_CLAIMS, SCOPE_FIELDS, claimIri, scopeClaims, scopeHex, sealOf } from "../arch/claims.js";
 import { readArch } from "../arch/load.js";
 import { warningLine, warningsOf } from "../warnings.js";
+import { UPSTREAM } from "../ui/sources.js";
+import { pushModel, type PushModel } from "../push.js";
 import { readSetOf, reads, type IndexMoved, type Learned, type NarrowedReads, type ReadSet } from "../events.js";
 import { revealText, type ArchTarget } from "../arch/reveal.js";
 
@@ -45,6 +47,8 @@ export interface CompositionUi {
   info(text: string): void;
   error(text: string): void;
   log(line: string): void;
+  /** A short message in the status bar (no toast): "Pushed 3 commits to origin/main". */
+  statusMessage?(text: string): void;
   /** Show text read-only beside the view (the architecture view's reveal). */
   openText?(title: string, text: string, language: string): Promise<string>;
   /**
@@ -145,6 +149,8 @@ interface OpenPanel {
   refreshAfter?: boolean;
   /** the graphs the view reads (change events): none known means it reads everything */
   readonly reads?: ReadSet;
+  /** a push block: git and the reviews are read again (Refresh, an event) */
+  pushRefresh?: () => Promise<void>;
   /** the host sources the view watches: let go when the panel closes or is replaced */
   watches?: Watch[];
 }
@@ -427,7 +433,14 @@ export class PackagesArea {
    * their queries again; the others are not touched. A panel under an act waits for its end, as with claimsChanged. A
    * view whose read set is not known reads everything. Returns how many views asked now.
    */
+  /** Refresh: every open push block reads git and its reviews again. */
+  async refreshPush(): Promise<void> {
+    await Promise.all([...this.hosts.values()].map((h) => h.pushRefresh?.().catch(() => undefined)));
+  }
+
   claimsMoved(ev: IndexMoved, learned: Learned): number {
+    // reviews are claims: a push block reads git and its reviews again whenever the index moved
+    void this.refreshPush();
     let n = 0;
     for (const h of this.hosts.values()) {
       if (!(h.host instanceof CompositionHost)) continue;
@@ -821,7 +834,8 @@ export class PackagesArea {
       return { blocked: `the commits under this rerun cannot be checked: ${(e as Error).message}`, lines: [] };
     }
     let base: string | undefined;
-    if (r.base) {
+    if (r.base === UPSTREAM) base = UPSTREAM;
+    else if (r.base) {
       try {
         const b = (await this.named(pkg, r.base, {})) as { results?: { bindings?: Array<Record<string, { value?: string }>> } };
         base = b.results?.bindings?.[0]?.["commit"]?.value;
@@ -837,9 +851,35 @@ export class PackagesArea {
     return reviewedLines(s, r.head);
   }
 
+  /**
+   * A push block's model (src/push.ts): head's commits not on origin/<head> (requireReviewed with base "@upstream", the
+   * repository and branch from the use's options) with the reviews of the use's reviews query. Never throws: a failure is the
+   * model's reason.
+   */
+  async pushModel(pkg: string, o: Readonly<Record<string, unknown>>): Promise<PushModel> {
+    const [repo, head, reviewsQ] = ["repo", "head", "reviews"].map((k) => (typeof o[k] === "string" ? (o[k] as string).trim() : ""));
+    const fail = (why: string) => pushModel({ repo: repo ?? "", branch: head ?? "", st: { why }, reviews: [], now: Date.now() });
+    if (!repo || !head || !reviewsQ) return fail("the push block needs its options repo, head and reviews");
+    if (!this.path.reviewedState) return fail("the commits cannot be checked: no sources on this host");
+    let reviews: Array<Record<string, { value?: string }>> = [];
+    try {
+      const a = (await this.named(pkg, reviewsQ, {})) as { results?: { bindings?: Array<Record<string, { value?: string }>> } };
+      reviews = a.results?.bindings ?? [];
+    } catch (e) {
+      return fail(`the reviews cannot be read: ${(e as Error).message}`);
+    }
+    const st = await this.path.reviewedState(repo, head, (sha) => {
+      const t = reviewedSha(sha, reviews);
+      return t === "no review found" ? undefined : t;
+    }, UPSTREAM);
+    return pushModel({ repo, branch: head, st, reviews, now: Date.now() });
+  }
+
   private async withReviewState(plan: Plan): Promise<Plan> {
     const uses = await Promise.all(plan.uses.map(async (u) => {
       const o = (u as { options?: Record<string, unknown> }).options;
+      // a push block: its model (the commits not on origin/<branch> and their reviews), not the sign gate's lines
+      if (isPushUse(u)) return { ...u, options: { ...o, push: await this.pushModel(((u as { query?: { package?: string } }).query?.package) ?? plan.root.package, o ?? {}) } };
       const r = requireReviewedOf(o);
       if (!r) return u;
       const pkg = ((u as { query?: { package?: string } }).query?.package) ?? plan.root.package;
@@ -882,6 +922,17 @@ export class PackagesArea {
     const narrow = opts.narrow ? [...new Set(opts.narrow)] : undefined;
     const wideUses = new Set<string>();
     const narrowed: NarrowedReads | undefined = narrow?.length ? { scopes: new Set(narrow), byUse: new Map() } : undefined;
+    // push blocks (viewers/push): their model is read again after a push, on Refresh, and checked again when the act runs
+    const pushUses = plan.uses.filter(isPushUse).map((u) => ({ key: u.key, pkg: (u as { query?: { package?: string } }).query?.package ?? plan.root.package, o: ((u as { options?: Record<string, unknown> }).options ?? {}) }));
+    const lastPush = new Map<string, PushModel>(pushUses.map((p) => [p.key, p.o["push"] as PushModel]));
+    const rereadPush = async (key: string): Promise<PushModel | undefined> => {
+      const p = pushUses.find((x) => x.key === key);
+      if (!p) return undefined;
+      const m = await this.pushModel(p.pkg, p.o);
+      lastPush.set(key, m);
+      host?.setUseOptions(key, { push: m });
+      return m;
+    };
     const backend: Backend = {
       query: async (p, name, terms, use) => {
         // a block's newer ask drops its older one still waiting in the window's queue (a reader moving through items)
@@ -932,6 +983,30 @@ export class PackagesArea {
       act: this.actFor(panel, label, () => me, opts.scope),
       actBatch: this.batchFor(panel, label, () => me, opts.scope),
       ...(this.path.host ? { host: this.path.host } : {}),
+      ...(pushUses.length
+        ? {
+            push: {
+              check: async (use: string) => {
+                const before = lastPush.get(use);
+                const m = await rereadPush(use);
+                if (!m) return { ok: false as const, why: "Not pushed: this block is not a push block" };
+                if (m.state === "unavailable") return { ok: false as const, why: `Not pushed: ${m.act?.disabled ?? m.header}` };
+                if (m.state === "nothing") return { ok: false as const, why: `Not pushed: nothing is left to push on ${m.branch}` };
+                if (m.act?.disabled) {
+                  // what changed since the block was drawn: a commit that came in without a review
+                  const seen = new Set((before?.rows ?? []).filter((r) => r.reviewer === undefined).map((r) => r.sha));
+                  const fresh = m.rows.filter((r) => r.reviewer === undefined && !seen.has(r.sha)).map((r) => r.short);
+                  return { ok: false as const, why: fresh.length ? `Not pushed: ${fresh.slice(0, 3).join(", ")}${fresh.length > 3 ? `, +${fresh.length - 3} more` : ""} came in without review.` : `Not pushed: ${m.act.disabled}` };
+                }
+                return { ok: true as const, count: m.rows.length, branch: m.branch };
+              },
+              pushed: async (use: string, count: number, branch: string, ok: boolean) => {
+                if (ok) this.ui.statusMessage?.(`Pushed ${count} ${count === 1 ? "commit" : "commits"} to origin/${branch}`);
+                await rereadPush(use);
+              },
+            },
+          }
+        : {}),
       run: async (ray, holes) => {
         const out = await this.t.workflowRun({ workflow: ray, bind: holes });
         if (!out.ok) throw new Error(`the cockpit refused ${ray}: ${out.refusal.reason}`);
@@ -962,6 +1037,11 @@ export class PackagesArea {
     const acting = plan.uses.flatMap((u) => (u.acts ?? []).map((a) => a.control?.package)).filter((x): x is string => !!x);
     me = { host, package: pkg, revisions: this.revisionsOf(loaded, [pkg, ...acting, ...(opts.revisions ?? [])]), busy: 0, opened: [], reads: narrowed ? { ...readsOfPlan(plan0, packages, opts.scopes ?? [], !!opts.annotate), narrowed } : readsOfPlan(plan0, packages, opts.scopes ?? [], !!opts.annotate) };
     if (narrow?.length) host.setReads(narrow);
+    for (const p of pushUses) {
+      const m = lastPush.get(p.key);
+      if (m) host.servePushRow(p.key, { repo: m.repo, branch: m.branch, target: m.target });
+    }
+    if (pushUses.length) me.pushRefresh = async () => void (await Promise.all(pushUses.map((p) => rereadPush(p.key))));
     // host sources the view reads: the window reads them on the occasions their package declares; a change re-sends the set
     const sources = this.path.host?.sources;
     if (sources) {
@@ -1229,6 +1309,11 @@ export function withScopeEmpty<U extends object>(u: U, names: readonly string[])
   const m = base === undefined ? undefined : /^No (.+?)\.?$/.exec(base.trim());
   if (!m || names.length === 0 || / yet\.?$/.test(base ?? "")) return u;
   return { ...u, options: { ...o, emptyText: `No ${m[1]} in ${names.join(", ")} yet.` } };
+}
+
+/** A use of the built-in push block (viewers/push): its plan carries `block` as `<package>/push`. */
+export function isPushUse(u: object): boolean {
+  return /(^|\/)push$/.test(String((u as { block?: string }).block ?? ""));
 }
 
 /** One narrowed ask (kton-cockpit #386): the scope names to read, and where the claim graphs of its answer go (undefined: it read wide). */

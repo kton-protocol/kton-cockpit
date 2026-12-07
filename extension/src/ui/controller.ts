@@ -482,6 +482,7 @@ export class Workbench {
     this.manual = true;
     this.host.hostActions?.sources?.trigger("refresh");
     void this.sideBar?.refresh();
+    void this.packages.refreshPush();
     return this.scheduler.runNow("inbox");
   }
 

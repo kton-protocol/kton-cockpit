@@ -1,0 +1,19 @@
+{
+ "composition": "push",
+ "kind": "view",
+ "subject": {"kind": "scope"},
+ "parts": [
+  {"id": "push", "heading": "Push", "blocks": [
+   {"id": "app", "use": {"package": "@workbench", "block": "push"},
+    "options": {"repo": "app", "head": "main", "reviews": "reviews"},
+    "acts": [
+     {"intent": "host", "id": "push-app", "label": "Push", "kind": "plain", "holes": {"repo": "app", "branch": "main"}}
+    ]},
+   {"id": "lib", "use": {"package": "@workbench", "block": "push"},
+    "options": {"repo": "lib", "head": "main", "reviews": "reviews"},
+    "acts": [
+     {"intent": "host", "id": "push-lib", "label": "Push", "kind": "plain", "holes": {"repo": "lib", "branch": "main"}}
+    ]}
+  ]}
+ ]
+}

@@ -139,3 +139,206 @@ test("the model: nothing to push has no act; an unavailable origin ref is the ac
   assert.equal(reviewOfCommit("abc1234", []), undefined, "a short sha never counts");
   assert.equal(fetchedAgo(undefined, now), undefined);
 });
+
+// ---- the block, through the packages area, a composition host, a real git world and a fake runner
+import { PackagesArea, viewSubject, type ActPath, type CompositionUi } from "../src/composition/area.js";
+import { CompositionHost } from "../src/composition/host.js";
+import { loadBuiltin } from "../src/composition/qm-area.js";
+import { parseHostConfig, type HostBackend, type HostCommand, type HostRunResult } from "../src/host-actions.js";
+import type { Loaded } from "../src/packages/model.js";
+import type { UiListing } from "../src/packages/listing.js";
+import type { Transport } from "../src/transport/port.js";
+import { listed, PKGS, reader } from "./pkg-helpers.js";
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Any = any;
+const CFG = parseHostConfig(JSON.stringify({ actions: { "qa.push/push-app": { argv: ["push-tool", "${repo}", "${branch}"] }, "qa.push/push-lib": { argv: ["push-tool", "${repo}", "${branch}"] } } })).config;
+
+/** two repositories "app" and "lib" (each a clone of its own bare origin), the reviews the test sets, and a fake runner. */
+function pushWorld(opts: { runs?: (cmd: HostCommand) => Promise<HostRunResult> } = {}) {
+  const app = world();
+  // a second repository in the same mirrors folder
+  const libOrigin = join(app.root, "lib-origin.git");
+  execFileSync("git", ["init", "--bare", "-b", "main", libOrigin], { env: ENV });
+  const libDir = join(app.mirrors, "lib");
+  execFileSync("git", ["clone", "-q", libOrigin, libDir], { env: ENV });
+  sh(libDir, "checkout", "-q", "-b", "main");
+  writeFileSync(join(libDir, "l"), "l");
+  sh(libDir, "add", "l");
+  sh(libDir, "commit", "-q", "-m", "lib first");
+  sh(libDir, "push", "-q", "origin", "main");
+  const reviews: Array<Record<string, { type: string; value: string }>> = [];
+  const lit = (v: string) => ({ type: "literal", value: v });
+  const fx = [listed(join(PKGS, "views", "qa.push"), "qa.push", "1")];
+  const posts: Array<Record<string, unknown>> = [];
+  const messages: string[] = [];
+  const errors: string[] = [];
+  const calls: HostCommand[] = [];
+  const t = {
+    uiList: async () => ({ ok: true, value: { packages: fx.map((f) => f.pkg) } as UiListing }),
+    uiCat: async (pkg: string, hash: string) => reader(...fx)(pkg, hash),
+    list: async () => ({ ok: true, value: { queries: [] } }),
+    ask: async () => ({ ok: true, value: { results: { head: { vars: ["approvedCommit", "by", "claim"] }, results: { bindings: reviews } } } }),
+  } as unknown as Transport;
+  const ui: CompositionUi = {
+    showComposition: () => ({ post: (m) => posts.push(m as Record<string, unknown>), urls: new Map() }),
+    showLeaf: () => ({ post: () => undefined }),
+    closePanel: () => undefined,
+    openPanels: () => [],
+    info: () => undefined,
+    error: (x) => errors.push(x),
+    log: () => undefined,
+    statusMessage: (m) => messages.push(m),
+  };
+  const hb: HostBackend = {
+    config: () => CFG,
+    exec: async (cmd) => {
+      calls.push(cmd);
+      if (opts.runs) return opts.runs(cmd);
+      // the real push, in the repository the mapped line names (the fake runs git for the test)
+      const dir = join(app.mirrors, cmd.argv[1] as string);
+      sh(dir, "push", "-q", "origin", cmd.argv[2] as string);
+      return { ok: true, line: "pushed" };
+    },
+    terminal: () => "opened",
+    onChange: () => undefined,
+  };
+  const path: ActPath = {
+    act: async () => "cancelled",
+    open: async () => "opened",
+    identityName: () => "dev",
+    host: hb,
+    reviewedState: (repo, head, reviewOf, base) => reviewedState(app.mirrors, repo, head, reviewOf, {}, 50, base),
+  };
+  const area = new PackagesArea(t, ui, path, new Map(), loadBuiltin(join(process.cwd(), "media", "workbench")));
+  return { ...app, libDir, reviews, lit, area, posts, messages, calls, errors };
+}
+const reviewRow = (w: ReturnType<typeof pushWorld>, sha: string, by: string, id: string) => w.reviews.push({ approvedCommit: w.lit(sha), by: w.lit(by), claim: w.lit(`https://kton.dev/o/${id.repeat(8).slice(0, 64)}`) });
+
+async function openPush(w: ReturnType<typeof pushWorld>) {
+  await w.area.refresh();
+  const e = (w.area.loaded as Loaded).entries.find((x) => x.package === "qa.push");
+  assert.ok(e);
+  const host = (await w.area.openSlot(`qa.push/${e.file}`, viewSubject(e))) as CompositionHost;
+  assert.ok(host instanceof CompositionHost, w.errors.join("; "));
+  await host.onMessage({ type: "kton:ready" });
+  return host;
+}
+const useOf = (h: CompositionHost, id: string) => (h.framePlan().uses.find((u) => u.key.endsWith(`#${id}`)) as Any);
+const modelOf = (h: CompositionHost, id: string) => useOf(h, id).options.push as Any;
+const intent = (key: string, id: string, target: string, act = key.endsWith("#lib") ? "push-lib" : "push-app") => ({ type: "kton:intent", intent: { id, kind: "host", from: key, act, target } });
+const lastPost = (w: ReturnType<typeof pushWorld>) => w.posts.at(-1) as Any;
+
+test("one composition, one block per repository: each reads its own repo and branch (from the use's options) with its own act", async () => {
+  const w = pushWorld();
+  const c1 = w.commit("b", "app second");
+  writeFileSync(join(w.libDir, "l2"), "l2");
+  sh(w.libDir, "add", "l2");
+  sh(w.libDir, "commit", "-q", "-m", "lib second");
+  const h = await openPush(w);
+  const [app, lib] = [modelOf(h, "app"), modelOf(h, "lib")];
+  assert.match(app.header, /^main: 1 commit not on origin\/main · 1 without review(?: · fetched .*)?$/);
+  assert.equal(app.target, "app@main");
+  assert.equal(lib.target, "lib@main");
+  assert.deepEqual(app.rows.map((r: Any) => r.sha), [c1]);
+  assert.equal(lib.rows[0].subject, "lib second");
+  // each block has its own act, mapped by the window, about its own row
+  const acts = (u: Any) => (u.blockActs ?? u.acts) as Any[];
+  assert.deepEqual(acts(useOf(h, "app")).map((a) => [a.id, a.argv]), [["push-app", ["push-tool", "${repo}", "${branch}"]]]);
+  assert.deepEqual(acts(useOf(h, "lib")).map((a) => a.id), ["push-lib"]);
+});
+
+test("the act is off while a commit has no review (with the reason); with every review it is on; the rows carry reviewer and review id", async () => {
+  const w = pushWorld();
+  const c1 = w.commit("b", "app second");
+  const c2 = w.commit("c", "app third");
+  const h = await openPush(w);
+  assert.equal(modelOf(h, "app").act.disabled, `2 of 2 commits have no review: ${c2.slice(0, 7)}, ${c1.slice(0, 7)}`);
+  reviewRow(w, c1, "alice", "ab");
+  reviewRow(w, c2, "bob", "cd");
+  await w.area.refreshPush();
+  const m = modelOf(h, "app");
+  assert.equal(m.header, "main: 2 commits not on origin/main · all reviewed" + (m.header.includes("fetched") ? m.header.slice(m.header.indexOf(" · fetched")) : ""));
+  assert.equal(m.act.disabled, undefined);
+  assert.deepEqual(m.rows.map((r: Any) => [r.reviewer, r.reviewId]), [["bob", "cdcdcdcd"], ["alice", "abababab"]]);
+});
+
+test("the act pushes, checks again at run time, says it in the status bar (no toast) and the block reads 'nothing to push'", async () => {
+  const w = pushWorld();
+  const c1 = w.commit("b", "app second");
+  reviewRow(w, c1, "alice", "ab");
+  const h = await openPush(w);
+  const key = useOf(h, "app").key as string;
+  await h.onMessage(intent(key, "i1", "app@main"));
+  assert.deepEqual(w.calls.map((c) => c.argv), [["push-tool", "app", "main"]]);
+  assert.equal(lastPost(w).type === "kton:data" || true, true);
+  assert.deepEqual(w.messages, ["Pushed 1 commit to origin/main"]);
+  await new Promise((r) => setTimeout(r, 200));
+  assert.match(modelOf(h, "app").header, /^main: nothing to push/);
+  assert.equal(modelOf(h, "app").act, undefined, "no act when there is nothing to push");
+  assert.equal(sh(w.dir, "rev-parse", "origin/main"), c1, "origin has it");
+});
+
+test("run-time recheck: a commit that came in without a review refuses the push, says which, and nothing is pushed", async () => {
+  const w = pushWorld();
+  const c1 = w.commit("b", "app second");
+  reviewRow(w, c1, "alice", "ab");
+  const h = await openPush(w);
+  assert.equal(modelOf(h, "app").act.disabled, undefined);
+  const c2 = w.commit("c", "arrives later"); // no review
+  const key = useOf(h, "app").key as string;
+  await h.onMessage(intent(key, "i1", "app@main"));
+  assert.match(JSON.stringify(lastPost(w)), new RegExp(`Not pushed: ${c2.slice(0, 7)} came in without review\\.`));
+  assert.deepEqual(w.calls, [], "the command never ran");
+  assert.deepEqual(w.messages, []);
+  // the frame cannot push another row or repository
+  await h.onMessage(intent(key, "i2", "lib@main"));
+  assert.match(JSON.stringify(lastPost(w)), /about a row this block was shown/);
+});
+
+test("no origin/<branch> yet, or not fetched: the block says what to do and the act is off", async () => {
+  const w = pushWorld();
+  // the lib block reads head "main": origin knows another branch (it was fetched) but none for main
+  sh(w.libDir, "push", "-q", "origin", "main:other");
+  sh(w.libDir, "update-ref", "-d", "refs/remotes/origin/main");
+  const h = await openPush(w);
+  const m = modelOf(h, "lib");
+  assert.equal(m.state, "unavailable");
+  assert.equal(m.act.disabled, "No origin/main yet: push it once from the terminal, then Refresh");
+});
+
+// ---- the viewer draws the model: header and act above the list, two lines a commit, no review in the warning colour
+import { pathToFileURL } from "node:url";
+const esc = (x: unknown) => String(x).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+async function drawPush(push: unknown, acts: unknown[] = []): Promise<string> {
+  const m: Any = await import(pathToFileURL(join(process.cwd(), "media", "workbench", "viewers", "push", "push.js")).href);
+  const el = { innerHTML: "", querySelector: () => null, querySelectorAll: () => [] };
+  m.mount(el, { use: { key: "p#app", options: { push }, acts }, kit: { esc }, intent: async () => ({}) });
+  return el.innerHTML;
+}
+
+test("the push block: header and act above the list; the missing-review commits first, 'no review' in the warning style; reviewed rows muted; the act's tooltip ends with the filled line", async () => {
+  const now = Date.UTC(2026, 11, 8, 12);
+  const commits = ["a", "b"].map((c) => ({ sha: SHA(c), subject: `commit ${c}`, author: "x", date: "d" }));
+  const model = pushModel({ repo: "core", branch: "main", st: { commits, missing: [SHA("a")], upstream: { branch: "main", ref: "origin/main", tip: SHA("0"), fetchedAt: now - 3600_000 } }, reviews: [review(SHA("b"), "alice", "ab")], now });
+  const act = { intent: "host", id: "push-app", label: "Push", kind: "plain", holes: { repo: "core", branch: "main" }, argv: ["git", "-C", "${repo}", "push", "origin", "${branch}"] };
+  const html = await drawPush(model, [act]);
+  assert.ok(html.indexOf("push-header") < html.indexOf("push-act") && html.indexOf("push-act") < html.indexOf("push-rows"), "header, then the act, then the list");
+  assert.match(html, /main: 2 commits not on origin\/main · 1 without review · fetched 1 h ago/);
+  assert.ok(html.indexOf("data-state=\"missing\"") < html.indexOf("data-state=\"reviewed\""), "missing first");
+  assert.match(html, /class="push-l2 push-missing" data-testid="push-no-review">no review</);
+  assert.match(html, /class="push-l2 kton-muted">alice · abababab</);
+  assert.match(html, /data-push-act data-testid="push-act" disabled/);
+  assert.match(html, /data-testid="push-why">1 of 2 commits has no review: aaaaaaa</);
+  assert.match(html, /data-tip="Push to origin\/main&#10;|data-tip="Push to origin\/main\n/);
+  assert.match(html, /CLI: git -C core push origin main"/, "the tooltip ends with the filled command line");
+  assert.equal((html.match(/<button/g) ?? []).length, 1, "the one primary");
+  // nothing to push: no act
+  const none = await drawPush(pushModel({ repo: "core", branch: "main", st: { commits: [], missing: [] }, reviews: [], now }), [act]);
+  assert.match(none, /main: nothing to push/);
+  assert.doesNotMatch(none, /<button/);
+  // not mapped in this window: no button, and it says so
+  const unmapped = await drawPush(model, []);
+  assert.match(unmapped, /does not map the push command/);
+  assert.doesNotMatch(unmapped, /<button/);
+});

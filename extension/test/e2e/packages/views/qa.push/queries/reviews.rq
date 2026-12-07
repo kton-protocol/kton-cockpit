@@ -1,0 +1,2 @@
+PREFIX nk: <https://kton.dev/v/>
+SELECT ?approvedCommit ?by ?claim WHERE { ?claim nk:approvedCommit ?approvedCommit ; nk:signerLabel ?by }
