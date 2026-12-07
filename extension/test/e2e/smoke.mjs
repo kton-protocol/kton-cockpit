@@ -5,7 +5,7 @@
 // Env: CS_URL (code-server with the folder open), OUT (screenshots, results), WORK (the work dir).
 import { chromium } from "playwright";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { runRecord } from "./runrecord.mjs";
 
 const { CS_URL: URL, OUT, WORK } = process.env;
@@ -1840,8 +1840,15 @@ if (seed.w?.proposal && selected("W")) {
     if (!existsSync(`${WORK}/bin/scope-host`)) return void console.log("skipped W.12: qa.hostacts not built (KTONPKG_HOST_REF unset)");
     const listed = JSON.parse((await cockpit(["ui", "list", "--json"], undefined, { repo: "repo-w" })).stdout).packages.find((p) => p.name === "qa.hostacts");
     if (!listed?.allowed || !Array.isArray(listed.hostSources)) return void console.log("skipped W.12: this cockpit lists no host sources");
-    // the `waiting` tree is hidden by the window's setting (it would crowd the short side bar for the other steps): shown for this step only
-    setWorkspace({ "kton.sideBar.hide": [] });
+    // the `waiting` tree is hidden by the window's setting (it would crowd the short side bar for the other steps): shown for this step only.
+    // Flow W's window has repo-w open, so its workspace settings are repo-w's (setWorkspace writes repo's, which this window doesn't read).
+    const wsFile = `${WORK}/repo-w/.vscode/settings.json`;
+    const wsBefore = existsSync(wsFile) ? readFileSync(wsFile, "utf8") : undefined;
+    const setFolder = (patch) => {
+      mkdirSync(`${WORK}/repo-w/.vscode`, { recursive: true });
+      writeFileSync(wsFile, JSON.stringify({ ...(wsBefore ? JSON.parse(wsBefore) : {}), ...patch }, null, 2));
+    };
+    setFolder({ "kton.sideBar.hide": [] });
     try {
       const end = Date.now() + PT(90000);
       while (treeBadge("Tree waiting") === undefined && Date.now() < end) await page.waitForTimeout(500);
@@ -1856,7 +1863,9 @@ if (seed.w?.proposal && selected("W")) {
       const after = await badgeIs("Tree waiting", before + 1, limit);
       check(after === String(before + 1), `the tree's badge followed the rows within ${limit / 1000} s (${viaEvents ? "events" : "poll"})`, String(before + 1), String(after));
     } finally {
-      setWorkspace({ "kton.sideBar.hide": ["qa.hostacts/waiting"] });
+      // back as it was: repo-w's own settings file (or none), so the user-level hide applies again
+      if (wsBefore === undefined) rmSync(wsFile, { force: true });
+      else writeFileSync(wsFile, wsBefore);
     }
   });
 
