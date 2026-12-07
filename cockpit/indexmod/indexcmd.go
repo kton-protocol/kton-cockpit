@@ -7,6 +7,7 @@ package indexmod
 //	cockpit index stop      stop it; its store stays
 //	cockpit index rebuild   empty it; every registry is read again at the next query that reads it
 //	cockpit index sweep [--older <duration>]  forget the registries no view reads any more (evict.go)
+//	cockpit index flush                       flush the write-ahead log once the index is idle (idleflush.go)
 //	cockpit index registries  which registries it holds, how current, and which repositories read them
 
 import (
@@ -171,9 +172,12 @@ func runIndex(ctx context.Context, args []string) error {
 	if len(args) > 0 && args[0] == "sweep" {
 		return runIndexSweep(ctx, args[1:])
 	}
+	if len(args) > 0 && args[0] == "flush" {
+		return runIndexFlush(ctx, args[1:])
+	}
 	asJSON := len(args) == 2 && (args[0] == "status" || args[0] == "registries") && args[1] == "--json"
 	if len(args) != 1 && !asJSON {
-		return fmt.Errorf("usage: cockpit index status [--json]|registries [--json]|sweep [--older <duration>]|start|stop|rebuild")
+		return fmt.Errorf("usage: cockpit index status [--json]|registries [--json]|sweep [--older <duration>]|flush|start|stop|rebuild")
 	}
 	cfg, err := config.Load(ctx, ".")
 	if err != nil {

@@ -1983,7 +1983,23 @@ sent again either. A restart that fails leaves the daemon down, as a crash would
 `index sweep` prints the flush, and its report carries it (`flushed`: the log flushed, in bytes, and the seconds the
 daemon was away).
 
+An index that builds and then sits idle MUST NOT keep that log until its next build. A build that leaves the log above
+the threshold starts a waiter and is answered without waiting for it: the command line, for a command that ends after
+its answer, starts `cockpit index flush` detached (a session of its own, none of the command's input or output, so a
+caller that waits for the command to end does not wait for it); a process that stays (`mcp`, `serve`, `listen run`, a
+Go program) waits in a goroutine. One waiter per index directory. It restarts the daemon flushed, as above, only when
+the index is idle: no request to the daemon in flight (each holds `busy.lock` in the index directory shared while it
+is sent and its answer read), none ended within a minute (the time of `busy.lock`), and no build running. It holds
+`busy.lock` through the restart, so a request made meanwhile waits before it is sent and is not dropped; a request
+made under the daemon lock does not take it, and the waiter only tries the daemon lock. It ends after the flush, when
+the log is below the threshold, when the daemon or the index directory is gone, or after an hour (then the next build
+flushes), and writes one line saying which to `flush.log` in the index directory. `cockpit index flush` is that
+waiter; where `index.kind` is not `oxigraph`, or for `index.url`, it does nothing.
+
 > **Checked by:** `TestOxigraph_ASweepFlushesALargeWriteAheadLog`, `TestOxigraph_ABuildFlushesALargeWriteAheadLogBeforeItWrites`,
+> `TestOxigraph_AnIdleIndexAboveTheThresholdIsFlushedWithoutAnAsk`, `TestOxigraph_AnIndexWithAQueryInFlightIsNotRestartedByTheIdlePath`,
+> `TestOxigraph_ABuildRunningIsNotRestartedByTheIdlePath` (`-tags docker`), `TestIndexFlush_TheCommandAnAskLeavesIsDetached`,
+> `TestIndexFlush_DoesNothingWithoutAnOxigraphIndex`,
 > `TestOxigraph_ABuildDoesNotFlushWhatItsOwnAskLoadedBeforeIt`, `TestOxigraph_ABuildAt4gDoesNotFlushWhatItsOwnAskLoadedBeforeIt`,
 > `TestFlushAbove_FollowsTheMemoryLimit`,
 > `TestOxigraph_QueriesDuringAFlushAreAnswered` (`-tags docker`),

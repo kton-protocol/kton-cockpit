@@ -30,6 +30,7 @@ func init() {
 			{Name: "status", Usage: "[--json]   is the daemon running, from which image, with how many registries", Run: indexWord("status"), Answer: asAnswer(indexStatus)},
 			{Name: "registries", Usage: "[--json]   which registries it holds, how current, and which repositories read them", Run: indexWord("registries"), Answer: asAnswer(indexRegistries)},
 			{Name: "sweep", Usage: "[--older <duration>]   forget the registries no view reads any more", Run: indexWord("sweep")},
+			{Name: "flush", Usage: "flush the write-ahead log once the index is idle (nothing asked for a minute, no build); a build starts it itself", Run: indexWord("flush")},
 			{Name: "start", Usage: "start it now rather than at the first query", Run: indexWord("start")},
 			{Name: "stop", Usage: "stop it; its store stays", Run: indexWord("stop")},
 			{Name: "rebuild", Usage: "empty it; every registry is read again at the next query that reads it", Run: indexWord("rebuild")},
