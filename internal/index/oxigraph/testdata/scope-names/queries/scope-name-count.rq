@@ -1,0 +1,4 @@
+# How many scopes carry each name, counted over what the seeds assert about their scopes.
+PREFIX nk: <https://kton.dev/v/>
+PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+SELECT ?name (COUNT(*) AS ?n) WHERE { ?s a nk:Scope ; rdfs:label ?name } GROUP BY ?name

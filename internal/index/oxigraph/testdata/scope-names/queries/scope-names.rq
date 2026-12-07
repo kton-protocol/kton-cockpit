@@ -1,0 +1,5 @@
+# The scopes the claims name, by their names: what a seed asserts about its scope, not about itself, so it is
+# read from the scope graphs' side graphs (two seeds that give their scopes one name assert the same triples).
+PREFIX nk: <https://kton.dev/v/>
+PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+SELECT ?s ?name WHERE { ?s a nk:Scope ; rdfs:label ?name }

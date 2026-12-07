@@ -1475,7 +1475,7 @@ rows, and every row MUST come as often as in the whole view's answer restricted 
 claims of two scopes named both assert about something else counts once (through the index the side graphs are
 listed as one graph written for the query alone and dropped after it;
 `TestSparql_ANarrowedAnswerCountsATripleTwoScopesShareOnce`, `TestNarrowUnion_HoldsASharedTripleOnceAndGoes`,
-`TestFreeIn_ANarrowedQueryLeavesNoUnionBehind`). The answer MUST name what it was narrowed to (`graphs`: the seed ids and file hashes) and exactly the
+`TestFreeIn_ANarrowedQueryLeavesNoUnionBehind`, `TestSparql_EveryPackageQueryGivesTheSameRowsInEveryLayout`). The answer MUST name what it was narrowed to (`graphs`: the seed ids and file hashes) and exactly the
 claim graphs it read (`claimGraphs`, each with its index graph's name, `graph`, when read through the index).
 A name that is no scope or loaded file MUST be refused (`argument`), never matched as nothing; through the
 index, so MUST a seed that is neither configured (`claims.scopes`) nor a scope the view holds claims of (a
@@ -2082,7 +2082,9 @@ exactly what the scope graphs it lists and their side graphs hold (the chain and
 the view got there: assembled whole, or patched by what arrived (ADR-022), its scope graphs adopted, derived or kept
 (ADR-025 D2). An incremental edit MUST equal a full build whether or not two graphs share a triple: what a graph gave
 up, or what a graph the view no longer lists held, leaves the union only where no graph the view lists after the edit
-still holds it, and what came is added after every deletion. A build or patch MUST then check its view before any query reads it, once per build and never on a
+still holds it, and what came is added after every deletion. Every query an allowed package brings MUST therefore
+give the same rows, each as often, over the union, over the scope graphs and their side graphs as the default graph
+in its place, and narrowed to every scope (§9.9; kton-review R5 on ADR-018). A build or patch MUST then check its view before any query reads it, once per build and never on a
 warm query: the claim nodes (`a nk:Claim`) of the union and of its claim graphs are counted, and a difference
 (a node the union lost, a node in two graphs, a node in the union alone) unmarks the view, which is built
 again whole; a view that still differs fails the query (`ErrPartialView`, naming both counts and
@@ -2092,7 +2094,8 @@ counts then come out short alike; only the epoch below closes that.
 
 > **Checked by:** `TestOxigraph_AnIncrementalUnionIsTheUnionOfItsGraphs`, `TestOxigraph_APartialViewIsRebuiltOrRefused`,
 > `TestOxigraph_APatchedViewIsAFullBuild`, `TestOxigraph_AViewAfterASourceLeftIsAFullBuild`,
-> `TestShared_ARepeatedOtherQuadStaysInTheUnion` (`-tags docker`).
+> `TestShared_ARepeatedOtherQuadStaysInTheUnion`, `TestSparql_EveryPackageQueryGivesTheSameRowsInEveryLayout`
+> (`-tags docker`).
 
 A view does not own its scope graphs: it lists shared ones (ADR-025 D2). A scope graph (`urn:kton:sg:<n>`, its name
 opaque and found by its metadata, never derived) holds one scope's claim nodes, its side graph (`…:side`) what those
