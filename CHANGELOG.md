@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- **flush.log names every flush, and a waiter says when another flushed first** (cockpit-runtime e06d9c27). On
+  ai1 a waiter logged "nothing flushed: the write-ahead log is 0 bytes" while the store was seen at ~700 MB. A
+  waiter starts only when a build leaves the log above the threshold (1.5 GB at 6g), so the log had been
+  flushed during its wait, by a start or another build's restart, and had refilled before the next sample;
+  only waiters wrote to flush.log, so nothing said so. Every flush of the store at a start (a start, a
+  build's restart, a waiter's own) now adds a line `flush at start (pid N): flushed X GB … in S s`, and a
+  waiter that finds the log gone says `flushed meanwhile by a start or a build (X GB when the wait began)`.
+  The "waited 30 s" was not a short idleAfter: idleAfter counts from the last request's end, and the
+  waiter stops as soon as the log is below the threshold. A flush at start that fails says so there too.
+
 ## v0.5.22 — 2026-12-07
 
 Brings the plain git backend (ADR-027, MH 07.12.; #418 the decision, #420 the build): git mode binds a checkout of
