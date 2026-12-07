@@ -1,5 +1,7 @@
 # workgroup@2: sessions and kw lanes in the workbench side bar (workbench MVP)
 
+> **Superseded by workgroup@3** (only the Sessions tree from the session module; no outside session tool, no outside status script). Do not install @2 in new windows.
+
 cockpit-runtime's package for the workbench MVP (PLAN-workgroup-mvp.md, MH's go 03.12.; formats: ui-shell
 FORMATS-host.md). It carries **ids and shapes only**: no command line is in the package. The window's own
 `.kton/local/host.json` maps each id to a command line; an id the window does not map is not offered.
