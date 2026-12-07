@@ -8,8 +8,8 @@
   [--json]`, the MCP tool `cockpit_identity`, serve's `identity` and the Go API `Cockpit.Identity` answer who this
   checkout signs as, or a key of its keyring: the name, the trust tier, both keys (claims and fotons: key id, path,
   the `.pub` beside it, whether encrypted, the tier file holding it and the name it gives) and the facts `key`,
-  `public`, `tier`, `name`, `configured` and `one-tier`, each checked on every call, with `verified` and a `why`
-  for each fact that does not hold (the command line exits 3 then). The first verb after the three (ADR-009): off
+  `public`, `tier`, `name`, `configured` and `one-tier` (a fixed set of words), each checked on every call, with
+  `verified` and, for each fact that does not hold, a `why` that says what to do (the command line exits 3 then). The first verb after the three (ADR-009): off
   unless `verbs.identity` is `true` in `cockpit.config.json`; reads only, no passphrase. `say --as` and `doctor
   --json` check a key by the same function (`cockpit.CheckKey`); `version --json` lists the feature `identity`.
   SPEC §12.8.

@@ -2553,7 +2553,8 @@ the Go API `Cockpit.Identity`, the command `cockpit identity [--as NAME] [--json
 
 - It MUST be off unless `verbs.identity` is `true`: the command line, the Go API and serve MUST refuse it with
   `verb.disabled`, and MCP MUST NOT offer the tool. It reads only: it MUST sign nothing, write nothing and keep
-  nothing, and every call MUST read the key files and the trust tiers again.
+  nothing, and every call MUST read the key files again and check the trust tiers again (their files through the
+  stamp-checked read every reader shares), so a change shows at the next call.
 - Without `as` it answers the checkout's own identity (`session_id`, `nekton_key` as the claims key,
   `plankton_key` as the fotons key); with `as` the keyring's `<as>-claims.key` and `<as>.key`. A name that is
   not a key name, or `as` where no keyring is configured, MUST be refused with `identity.as`. Over serve and MCP
@@ -2567,6 +2568,11 @@ the Go API `Cockpit.Identity`, the command `cockpit identity [--as NAME] [--json
   fotons key). For the identity it MUST give `configured` (an identity is configured; a checkout without
   `.kton/local/identity.json` is answered, not refused, with no keys) and `one-tier` (both keys are in one tier,
   then `tier`).
+- The fact words are a fixed set, `configured`, `one-tier`, `key`, `public`, `tier`, `name` (Go `IdentityFacts`), and
+  every answer MUST carry exactly these, the identity's two and each key's four, in that order: a frontend maps
+  them to its own words, so a word MUST NOT be renamed or reused for another check (a new check is a new word).
+  A fact that does not hold MUST say in `why` what was found and what to do about it (run `cockpit keygen`, copy
+  the `.pub` into a tier folder, rename the tier file, …).
 - `verified` MUST be true only when every fact holds, the identity's and both keys'; each key carries its own
   `verified` too. A fact that does not hold is an answer with its `why`, not a refusal; the command line then
   exits 3 after printing it, as `doctor` does for a step left.
@@ -2577,7 +2583,8 @@ the Go API `Cockpit.Identity`, the command `cockpit identity [--as NAME] [--json
 > **Checked by:** `TestIdentity_IsOffUntilConfiguredAndVerifiesTheCheckoutsOwn`, `TestIdentity_AKeyInNoTierIsNotVerified`,
 > `TestIdentity_AMismatchedPublicHalfIsNotVerified`, `TestIdentity_AnEncryptedKeyNeedsNoPassphrase`,
 > `TestIdentity_AsNamesAKeyOfTheKeyring`, `TestIdentity_ACheckoutWithoutAnIdentityIsNotVerified`,
-> `TestIdentity_TheCommandLineServeAndMCPAnswerAlike`, `TestVersion_TheJSONListsTheFeatures`.
+> `TestIdentity_TheCommandLineServeAndMCPAnswerAlike`, `TestIdentity_TheFactWordsAreAFixedSet`,
+> `TestVersion_TheJSONListsTheFeatures`.
 
 ## 13 What a cockpit does not do
 

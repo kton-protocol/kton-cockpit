@@ -7,8 +7,9 @@ package cockpit
 //
 // It reads and decides nothing beyond applying the configuration: a key's public half is read the way
 // the kernel reads it (kton.dev/plankton/keys, without a passphrase), its tier is the tier file that
-// holds it, and its name is what that file calls it. Nothing is cached: every call reads the key files
-// and the tiers again, so a change shows at the next call. It signs nothing and keeps nothing.
+// holds it, and its name is what that file calls it. Nothing is kept between calls: every call reads the key files
+// and checks the tiers again (the tier files through their stamp-checked read), so a change shows at
+// the next call. It signs nothing and keeps nothing.
 
 import (
 	"context"
@@ -49,11 +50,17 @@ const (
 	FactName = "name"
 )
 
+// IdentityFacts is the fixed set of fact words, the identity's then a key's. A frontend maps them to its
+// own words, so a word is never renamed or reused for another check; a new check is a new word.
+func IdentityFacts() []string {
+	return []string{FactConfigured, FactOneTier, FactKey, FactPublic, FactTier, FactName}
+}
+
 // IdentityFact is one fact about an identity or a key, as checked by this call.
 type IdentityFact struct {
 	Fact string `json:"fact"`
 	OK   bool   `json:"ok"`
-	// Why says what was found when the fact does not hold.
+	// Why says, when the fact does not hold, what was found and what to do about it.
 	Why string `json:"why,omitempty"`
 }
 
@@ -141,7 +148,7 @@ func identityOf(cfg *config.Config, in IdentityRequest) (*IdentityResult, error)
 	if one.OK {
 		res.Tier = ck.Tier
 	} else {
-		one.Why = fmt.Sprintf("the claims key is in %s, the fotons key in %s", tierWords(ck.Tier), tierWords(fk.Tier))
+		one.Why = fmt.Sprintf("the claims key is in %s, the fotons key in %s: put both public halves into one tier folder (.kton/keys/<tier>/, keygen uses self)", tierWords(ck.Tier), tierWords(fk.Tier))
 	}
 	res.Facts = append(res.Facts, one)
 
@@ -174,8 +181,8 @@ func CheckKey(cfg *config.Config, role, name, path string) IdentityKey {
 	}
 	pub, err := keyload.PublicKey(path)
 	if err != nil {
-		fact(FactKey, false, err.Error())
-		const unread = "not checked: the key could not be read"
+		fact(FactKey, false, fmt.Sprintf("%v: make the identity with `cockpit keygen %s`, or point .kton/local/identity.json (or the keyring) at its key", err, name))
+		const unread = "not checked: the key could not be read; fix the key first"
 		fact(FactPublic, false, unread)
 		fact(FactTier, false, unread)
 		fact(FactName, false, unread)
@@ -186,10 +193,10 @@ func CheckKey(cfg *config.Config, role, name, path string) IdentityKey {
 	k.Encrypted = keyload.IsEncrypted(path)
 
 	if b, err := os.ReadFile(pubPath); err != nil {
-		fact(FactPublic, false, fmt.Sprintf("the public half of %s is not beside it: %v", filepath.Base(path), err))
+		fact(FactPublic, false, fmt.Sprintf("the public half of %s is not beside it: %v; write its public half %s into %s", filepath.Base(path), err, hex.EncodeToString(pub), pubPath))
 	} else {
 		fact(FactPublic, strings.EqualFold(strings.TrimSpace(string(b)), hex.EncodeToString(pub)),
-			fmt.Sprintf("%s is not the public half of %s", filepath.Base(pubPath), filepath.Base(path)))
+			fmt.Sprintf("%s is not the public half of %s: replace its content with the key's public half %s", filepath.Base(pubPath), filepath.Base(path), hex.EncodeToString(pub)))
 	}
 
 	want := name
@@ -199,17 +206,17 @@ func CheckKey(cfg *config.Config, role, name, path string) IdentityKey {
 	tk, ok, err := verify.TrustedKeyOf(cfg, pub)
 	switch {
 	case err != nil:
-		fact(FactTier, false, err.Error())
-		fact(FactName, false, "not checked: the trust tiers could not be read")
+		fact(FactTier, false, err.Error()+": fix or remove that file in the tier folder")
+		fact(FactName, false, "not checked: the trust tiers could not be read; fix them first")
 	case !ok:
-		fact(FactTier, false, fmt.Sprintf("%s (key %s) is in no trust tier of this repository: what it signs is left out of every answer here",
-			filepath.Base(path), k.KeyID))
-		fact(FactName, false, "not checked: no trust tier holds the key")
+		fact(FactTier, false, fmt.Sprintf("%s (key %s) is in no trust tier of this repository: what it signs is left out of every answer here; copy %s into a tier folder named in trust.tiers (.kton/keys/self/ for this checkout's own keys) and commit it",
+			filepath.Base(path), k.KeyID, filepath.Base(pubPath)))
+		fact(FactName, false, "not checked: no trust tier holds the key; put it in a tier first")
 	default:
 		k.Tier, k.TrustedAs = tk.Tier, relTo(cfg.RepoRoot, tk.Path)
 		k.Name = strings.TrimSuffix(filepath.Base(tk.Path), ".pub")
 		fact(FactTier, true, "")
-		fact(FactName, k.Name == want, fmt.Sprintf("the trust tier %s calls this key %q, not %q", tk.Tier, k.Name, want))
+		fact(FactName, k.Name == want, fmt.Sprintf("the trust tier %s calls this key %q, not %q: if the key is %s's, rename %s to %s.pub", tk.Tier, k.Name, want, name, k.TrustedAs, want))
 	}
 	k.Verified = true
 	for _, f := range k.Facts {

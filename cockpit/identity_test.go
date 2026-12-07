@@ -134,10 +134,10 @@ func TestIdentity_AKeyInNoTierIsNotVerified(t *testing.T) {
 	if res.Verified || res.Tier != "" || !res.Keys[0].Verified || res.Keys[1].Verified || res.Keys[1].Tier != "" {
 		t.Fatalf("the fotons key in no tier: %+v", res)
 	}
-	if why := failed(t, res, 1, FactTier); !strings.Contains(why, "no trust tier") {
+	if why := failed(t, res, 1, FactTier); !strings.Contains(why, "no trust tier") || !strings.Contains(why, "copy "+testrepo.SessionID+".pub into a tier folder") {
 		t.Errorf("tier: %q", why)
 	}
-	if why := failed(t, res, -1, FactOneTier); !strings.Contains(why, "fotons key in no tier") {
+	if why := failed(t, res, -1, FactOneTier); !strings.Contains(why, "fotons key in no tier") || !strings.Contains(why, "put both public halves into one tier") {
 		t.Errorf("one-tier: %q", why)
 	}
 }
@@ -154,7 +154,7 @@ func TestIdentity_AMismatchedPublicHalfIsNotVerified(t *testing.T) {
 	if res.Verified || res.Keys[0].Verified || !res.Keys[1].Verified || res.Keys[0].KeyID != before || res.Keys[0].Tier != "self" {
 		t.Fatalf("a mismatched public half: %+v", res)
 	}
-	if why := failed(t, res, 0, FactPublic); !strings.Contains(why, "not the public half") {
+	if why := failed(t, res, 0, FactPublic); !strings.Contains(why, "not the public half") || !strings.Contains(why, "replace its content with the key's public half") {
 		t.Errorf("public: %q", why)
 	}
 
@@ -231,7 +231,7 @@ func TestIdentity_AsNamesAKeyOfTheKeyring(t *testing.T) {
 	if co.Verified || co.Keys[1].KeyID != "" {
 		t.Errorf("--as claims-only, no fotons key: %+v", co)
 	}
-	if why := failed(t, co, 1, FactKey); !strings.Contains(why, "claims-only.key") {
+	if why := failed(t, co, 1, FactKey); !strings.Contains(why, "claims-only.key") || !strings.Contains(why, "cockpit keygen claims-only") {
 		t.Errorf("key: %q", why)
 	}
 
@@ -241,7 +241,7 @@ func TestIdentity_AsNamesAKeyOfTheKeyring(t *testing.T) {
 	if rn.Verified || rn.Keys[0].Tier != "lanes" || rn.Keys[0].Name != "lane-b-claims" || rn.Tier != "lanes" {
 		t.Errorf("a tier file named for another: %+v", rn)
 	}
-	if why := failed(t, rn, 0, FactName); !strings.Contains(why, `"lane-b-claims"`) {
+	if why := failed(t, rn, 0, FactName); !strings.Contains(why, `"lane-b-claims"`) || !strings.Contains(why, "rename .kton/keys/lanes/lane-b-claims.pub to lane-a-claims.pub") {
 		t.Errorf("name: %q", why)
 	}
 
@@ -266,7 +266,45 @@ func TestIdentity_ACheckoutWithoutAnIdentityIsNotVerified(t *testing.T) {
 	if res.Verified || res.Name != "" || len(res.Keys) != 0 {
 		t.Fatalf("no identity: %+v", res)
 	}
-	if why := failed(t, res, -1, FactConfigured); !strings.Contains(why, "identity.json") {
+	if why := failed(t, res, -1, FactConfigured); !strings.Contains(why, "identity.json") || !strings.Contains(why, "cockpit keygen") {
 		t.Errorf("configured: %q", why)
 	}
+}
+
+// The fact words are a fixed set a frontend maps to its own words (ui-design on #410): this list is
+// SPEC §12.8's, and an answer carries exactly these, the identity's and each key's, in this order. A
+// renamed or dropped word fails here.
+func TestIdentity_TheFactWordsAreAFixedSet(t *testing.T) {
+	want := []string{"configured", "one-tier", "key", "public", "tier", "name"}
+	if got := IdentityFacts(); strings.Join(got, " ") != strings.Join(want, " ") {
+		t.Fatalf("IdentityFacts() = %v, want %v", got, want)
+	}
+	r, _ := identityRepo(t)
+	words := func(fs []IdentityFact) string {
+		var w []string
+		for _, f := range fs {
+			w = append(w, f.Fact)
+		}
+		return strings.Join(w, " ")
+	}
+	check := func(what string, res *IdentityResult) {
+		t.Helper()
+		if got := words(res.Facts); got != "configured one-tier" {
+			t.Errorf("%s: identity facts %q", what, got)
+		}
+		for _, k := range res.Keys {
+			if got := words(k.Facts); got != "key public tier name" {
+				t.Errorf("%s: %s key facts %q", what, k.Role, got)
+			}
+			for _, f := range k.Facts {
+				if !f.OK && !strings.Contains(f.Why, ": ") && !strings.Contains(f.Why, "; ") {
+					t.Errorf("%s: %s's why says nothing to do: %q", what, f.Fact, f.Why)
+				}
+			}
+		}
+	}
+	check("verified", identity(t, ""))
+	os.Remove(filepath.Join(r.Root, ".kton", "keys", "self", testrepo.SessionID+".pub"))
+	os.Remove(r.Key(testrepo.SessionID + "-claims"))
+	check("a key gone, a key in no tier", identity(t, ""))
 }
