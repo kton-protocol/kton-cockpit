@@ -26,7 +26,7 @@ import (
 	"kton.dev/plankton/core"
 )
 
-const federationUsage = "usage: cockpit federation add <name> <git-URL|checkout> [--path DIR] | list | pull [name] | remove <name>"
+const federationUsage = "usage: cockpit federation add <name> <git-remote|checkout> [--branch B] [--path DIR] | list | pull [name] | remove <name>"
 
 func runFederation(ctx context.Context, args []string) error {
 	if len(args) == 0 || (len(args) == 1 && args[0] == "--json") {
@@ -47,10 +47,15 @@ func runFederation(ctx context.Context, args []string) error {
 
 func federationAdd(ctx context.Context, args []string) error {
 	var pos []string
-	sub := ""
+	sub, branch := "", ""
 	for i := 0; i < len(args); i++ {
 		if args[i] == "--path" && i+1 < len(args) {
 			sub = args[i+1]
+			i++
+			continue
+		}
+		if args[i] == "--branch" && i+1 < len(args) {
+			branch = args[i+1]
 			i++
 			continue
 		}
@@ -71,8 +76,12 @@ func federationAdd(ctx context.Context, args []string) error {
 	}
 
 	// A checkout on disk with a participant's layout is read in place; anything else is cloned.
+	// A remote with a branch is written as ADR-027 names it, {name, kind, remote, branch}.
 	block := map[string]string{"name": name, "kind": "git", "url": where}
-	if fi, err := os.Stat(filepath.Join(where, config.Dir, "plankton")); err == nil && fi.IsDir() && sub == "" {
+	if branch != "" {
+		block = map[string]string{"name": name, "kind": "git", "remote": where, "branch": branch}
+	}
+	if fi, err := os.Stat(filepath.Join(where, config.Dir, "plankton")); err == nil && fi.IsDir() && sub == "" && branch == "" {
 		abs, _ := filepath.Abs(where)
 		block = map[string]string{"name": name, "kind": "dir", "path": abs}
 	} else if sub != "" {
@@ -197,6 +206,7 @@ func pullSourcesTo(ctx context.Context, cfg *config.Config, args []string, emit 
 		return 0, err
 	}
 	defer unlock()
+	ctx = binaries.SourceContext(ctx, cfg)
 	for _, s := range cfg.Raw.Federation.Sources {
 		if len(args) > 0 && s.Name != args[0] {
 			continue
@@ -261,6 +271,7 @@ type SourceStatus struct {
 	Name            string `json:"name"`
 	Kind            string `json:"kind"`
 	URL             string `json:"url,omitempty"`
+	Branch          string `json:"branch,omitempty"`
 	Path            string `json:"path,omitempty"`
 	ReadAt          string `json:"readAt,omitempty"`
 	Problem         string `json:"problem,omitempty"`
@@ -279,7 +290,10 @@ func sourceStatus(ctx context.Context, cfg *config.Config, name string) SourceSt
 	}
 	var b map[string]string
 	spec.Decode(&b)
-	st := SourceStatus{Name: name, Kind: spec.Kind, URL: b["url"], Path: b["path"]}
+	st := SourceStatus{Name: name, Kind: spec.Kind, URL: b["url"], Branch: b["branch"], Path: b["path"]}
+	if st.URL == "" {
+		st.URL = b["remote"]
+	}
 	cache, _ := binaries.SourceCache(cfg, name)
 	st.ReadAt, _ = source.Head(ctx, cache)
 	k, ok := source.Lookup(spec.Kind)
@@ -287,7 +301,7 @@ func sourceStatus(ctx context.Context, cfg *config.Config, name string) SourceSt
 		st.Problem = "no source kind " + spec.Kind
 		return st
 	}
-	regs, err := k.Fetch(ctx, spec, cfg.RepoRoot, cache)
+	regs, err := k.Fetch(binaries.SourceContext(ctx, cfg), spec, cfg.RepoRoot, cache)
 	if err != nil {
 		st.Problem = err.Error()
 		return st
@@ -318,6 +332,9 @@ func sourceStatus(ctx context.Context, cfg *config.Config, name string) SourceSt
 func describeSource(ctx context.Context, cfg *config.Config, name string) {
 	st := sourceStatus(ctx, cfg, name)
 	fmt.Printf("%-12s %s %s", graphicOnly(name), graphicOnly(st.Kind), graphicOnly(orDefault(st.URL, st.Path)))
+	if st.Branch != "" {
+		fmt.Printf(" branch %s", graphicOnly(st.Branch))
+	}
 	if st.Path != "" && st.Kind == "git" {
 		fmt.Printf(" (under %s)", graphicOnly(st.Path))
 	}

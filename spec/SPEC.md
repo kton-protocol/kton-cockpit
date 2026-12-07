@@ -128,16 +128,42 @@ repository* — never which paths within it.
 
 ### 5.2 git mode (default)
 
-The configuration names an owner and repository. The cockpit MUST read the repository's own
-`git remote get-url origin` and refuse unless it names that owner and repository. The configuration
-MUST sit at the repository root.
+The configuration names a remote, `repo.remote`, as given: any form git takes (https, ssh, scp-like,
+`file://`, a path, relative to the repository root) — a bare repository, Bitbucket and GitHub alike
+([ADR-027](../docs/decisions/adr-027-a-plain-git-backend.md)). The cockpit MUST read origin's URL and
+every push URL as the repository's own configuration writes them (every `remote.origin.url` entry: a fetch
+reads the first, and with no pushurl a push goes to each; `remote.origin.pushurl`; before a machine's `url.<base>.insteadOf` rewrite, which is transport) and
+refuse unless each names that remote. Two remotes name the same repository when host (with its port)
+and path agree; scheme, user, password, a trailing `/` and `.git` are transports and ignored; a
+`file://` URL or a path compares as its absolute, symlink-resolved path. With `repo.branch` set, the
+cockpit MUST refuse unless that branch is checked out. A write (persist, sync) MUST refuse a detached
+HEAD, which has no own branch to push. The configuration MUST sit at the repository root. A remote is GitHub's
+(the shorthand, raw permalinks, the token) only when its host is exactly `github.com` and its path exactly
+`<owner>/<name>`; a mirror elsewhere or a host that merely contains the name is not.
 
-> **Checked by:** `TestConfigGuard_RefusesWhenTheConfigNamesADifferentRepo`,
-> `TestGitMode_RefusesAConfigBelowTheRepositoryRoot`,
-> `TestConfigGuard_RefusesOutsideAnyGitRepo`, `examples/03-anti-wrong-folder`.
+> **Checked by:** `TestBind_RefusesAnotherRemote`, `TestBind_RefusesAPushURLElsewhere`, `TestBind_RefusesAnOriginWithSeveralURLs`,
+> `TestBind_RefusesAnotherBranch`, `TestBind_AcceptsTheSameRemoteWrittenAnotherWay`, `TestSameRemote`,
+> `TestPersist_RefusesADetachedHead`, `TestConformance` (cockpit/backend/git),
+> `TestBitbucketRemote_InitBindPersistFederate` (a Bitbucket remote in https and scp form, mapped onto a bare repository),
+> `TestGitMode_RefusesAConfigBelowTheRepositoryRoot`, `TestConfigGuard_RefusesOutsideAnyGitRepo`.
+
+The GitHub shorthand, `repo.owner` and `repo.name` instead of `repo.remote`, is served by the GitHub
+host (an extension of the git backend, linked into the default binary): origin MUST name that owner
+and repository on github.com.
+
+> **Checked by:** `TestConfigGuard_RefusesWhenTheConfigNamesADifferentRepo`, `examples/03-anti-wrong-folder`,
+> `TestValidate` (cockpit/backend/git: the shorthand without a host is refused).
 
 This is a cross-check between two independent sources: the configuration's claim about itself, and
 git's own metadata.
+
+What a written path's locator is: `git+<remote URL>@<commit>#<path>` (the SPDX VCS form; the remote
+as a URL, never with a password; the path percent-encoded), and for a GitHub remote the commit-pinned
+`raw.githubusercontent.com` URL. A push sends `GITHUB_TOKEN`/`GH_TOKEN` only when every push URL is on
+github.com; any other remote authenticates with git's own setup.
+
+> **Checked by:** `TestLocate_WritesTheRemoteAsAURL`, `TestLocator_ReadsBackWhatItNames`,
+> `TestPush_SendsNoTokenUnlessTheGitHubHostAsks`, `TestPushesToGitHub_OnlyWhenEveryPushURLIs`, `TestGitHubOwnerRepo_OnlyOnGitHubItself`.
 
 ### 5.3 local mode
 
@@ -155,7 +181,7 @@ trade an independent second source for the configuration agreeing with itself, b
 
 | mode | catches | does not catch |
 |---|---|---|
-| git | acting on a different repository than configured | a duplicated clone of the right one |
+| git | acting on a different repository than configured, fetched from or pushed to | a duplicated clone of the right one; with the GitHub shorthand, a `pushurl` elsewhere (only the fetch URL is compared); with `repo.remote`, a machine's `url.insteadOf` that sends the named remote elsewhere |
 | local | a directory copied or moved from the one it was written for | two directories whose paths both look right |
 
 Neither is complete, and a cockpit MUST NOT present either as if it were. Local mode is the stricter
@@ -1371,6 +1397,16 @@ with the own one is said in the configuration, under `federation.sources`. Each 
 `name` and a `kind`; a kind says how one kind of place is read. The core provides `dir` (a directory
 holding `.kton/plankton` and `.kton/nekton`, §5.6) and `git`; an extension MAY register further kinds the same
 way a repo backend is registered (§5.5).
+
+A `git` source names a remote and, optionally, a branch: `{"name", "remote", "branch"}` (the kind is
+implied by `remote`; `{"kind": "git", "url"}` is the older spelling of the same source; no branch reads
+the remote's default branch). Sources on branches of one remote MUST share one bare repository in the
+source cache and one fetch per read or pull; each is read in place from a detached worktree at its
+branch, so a reader federates others' branches directly (ADR-027). A branch the remote lacks MUST be
+refused, not read as empty.
+
+> **Checked by:** `TestGit_TwoBranchesOfOneRemoteShareOneFetch`, `TestGit_ABranchTheRemoteLacksIsSaid`,
+> `TestGit_ValidateTheBranchShape`, `TestFederation_BranchesOfOneRemoteAreReadDirectly`.
 
 - `ask`, the served and published union (§12.2) and search MUST read the union of the own registry
   and every source, joined by record id: the kernels' union (`OpenUnion`), read in place. Writes MUST go

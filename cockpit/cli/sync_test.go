@@ -2,6 +2,8 @@ package cli
 
 import (
 	"encoding/json"
+	"github.com/kton-protocol/kton-cockpit/internal/config"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -24,13 +26,23 @@ func TestSync_TakesInWhatAnotherCloneShared(t *testing.T) {
 		}
 		return strings.TrimSpace(string(out))
 	}
-	// An origin the guard reads as github.com/<owner>/<name> and git can still reach: a local bare
-	// repository at a path of that shape. (Rewriting the URL instead would change what the guard
-	// reads too, and it would rightly refuse.)
-	origin := filepath.Join(t.TempDir(), "github.com", testrepo.Owner, testrepo.Name+".git")
+	// A local bare origin, named as given in repo.remote (ADR-027): the plain git backend binds any
+	// remote, so the fixture needs no path that merely looks like github.com (kton-review F1 on #420).
+	origin := filepath.Join(t.TempDir(), "origin.git")
 	gitIn("", "clone", "--quiet", "--bare", r.Origin, origin)
 	gitIn(r.Root, "remote", "set-url", "origin", origin)
 	gitIn(r.Root, "remote", "set-url", "--push", "origin", origin)
+	cfgPath := config.ConfigPath(r.Root)
+	var cfg map[string]any
+	if b, err := os.ReadFile(cfgPath); err != nil || json.Unmarshal(b, &cfg) != nil {
+		t.Fatalf("reading %s: %v", cfgPath, err)
+	}
+	cfg["repo"] = map[string]any{"remote": origin}
+	b, _ := json.MarshalIndent(cfg, "", "  ")
+	if err := os.WriteFile(cfgPath, append(b, '\n'), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitIn(r.Root, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "--quiet", "-m", "repo.remote", "--", cfgPath)
 	gitIn(r.Root, "push", "--quiet", "-u", "origin", "HEAD:main")
 	other := filepath.Join(t.TempDir(), "other")
 	gitIn("", "clone", "--quiet", origin, other)

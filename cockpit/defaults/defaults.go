@@ -1,4 +1,4 @@
-// Package defaults registers the reference modules of the cockpit: the git (github) and local
+// Package defaults registers the reference modules of the cockpit: the git backend with its GitHub host, the local
 // backends, the pinned-container executor, the index module (the Oxigraph index and SPARQL over it), the evidence and anchor modules and the packages module (the templates of the installed
 // packages).
 //
@@ -12,6 +12,7 @@ package defaults
 
 import (
 	_ "github.com/kton-protocol/kton-cockpit/cockpit/anchormod"
+	_ "github.com/kton-protocol/kton-cockpit/cockpit/backend/git"
 	_ "github.com/kton-protocol/kton-cockpit/cockpit/backend/github"
 	_ "github.com/kton-protocol/kton-cockpit/cockpit/backend/local"
 	_ "github.com/kton-protocol/kton-cockpit/cockpit/executor/container"

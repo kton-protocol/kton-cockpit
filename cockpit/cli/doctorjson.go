@@ -187,7 +187,7 @@ func doctorReportOf(ctx context.Context, cfg *config.Config) doctorReport {
 	if raw.Repo.IsLocal() {
 		f.BoundTo = raw.Repo.Root
 	} else {
-		f.BoundTo = raw.Repo.Owner + "/" + raw.Repo.Name
+		f.BoundTo = raw.Repo.Bound()
 	}
 	made := func(p string) doctorPath {
 		if pathState(p) != stateOK {

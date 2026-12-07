@@ -287,7 +287,7 @@ exit 0
 	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv("GITHUB_TOKEN", token)
 
-	cfg := Git{Root: repoDir}
+	cfg := Git{Root: repoDir, GitHubToken: true}
 	err := push(context.Background(), cfg)
 	if err == nil {
 		t.Fatal("expected push to fail (fake git exits 1 on push)")
@@ -515,5 +515,33 @@ func TestCommitAndPush_CommitsOnlyTheWritesOwnStagedFiles(t *testing.T) {
 	}
 	if staged := git("diff", "--cached", "--name-only"); staged != "other.txt" {
 		t.Errorf("want only other.txt still staged, got:\n%s", staged)
+	}
+}
+
+// A push to a remote that is not GitHub's never carries GITHUB_TOKEN or GH_TOKEN: only the GitHub host
+// turns the token on (ADR-027).
+func TestPush_SendsNoTokenUnlessTheGitHubHostAsks(t *testing.T) {
+	repoDir := t.TempDir()
+	binDir := t.TempDir()
+	pushLog := filepath.Join(binDir, "push.log")
+	script := `#!/bin/sh
+echo "$@" >> "` + pushLog + `"
+exit 0
+`
+	fakeGit := filepath.Join(binDir, "git")
+	if err := os.WriteFile(fakeGit, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("GITHUB_TOKEN", "ghp_NOT_FOR_BITBUCKET")
+	if err := push(context.Background(), Git{Root: repoDir}); err != nil {
+		t.Fatalf("push: %v", err)
+	}
+	logged, err := os.ReadFile(pushLog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(logged), "extraheader") || strings.Contains(string(logged), "AUTHORIZATION") {
+		t.Fatalf("a push without GitHubToken sent the token header: %s", logged)
 	}
 }

@@ -3,7 +3,7 @@ title: "A plain git backend for any remote; GitHub as an extension on top of it"
 type: "decision"
 project: "kton-cockpit"
 date: 2026-12-07
-status: "proposed"
+status: "accepted"
 tags: [architecture, backend, git, github, federation]
 ---
 
@@ -11,7 +11,8 @@ tags: [architecture, backend, git, github, federation]
 
 ## Status
 
-Proposed 2026-12-07; revised the same day for kton-review on #418 (R1–R6, N1–N3). Asked by MH (07.12., kton-coordination a50f0e51): "a plain git backend … It works with any
+Accepted by MH (07.12., kton-coordination eba234b8: accepted as merged in #418), proposed 2026-12-07; kton-review's
+go on #418 at 7031041, merged as 4d21541; built in #420. Revised the same day for kton-review on #418 (R1–R6, N1–N3). Asked by MH (07.12., kton-coordination a50f0e51): "a plain git backend … It works with any
 git remote (Bitbucket, a bare repo, GitHub alike): init reads the remote as given, commits and pushes the
 checkout's own branch, fetches, and a federation source can name a remote and a branch. The GitHub backend becomes
 an extension on top of it, not the base."
@@ -109,6 +110,16 @@ Bitbucket repository, reading the others' branches) needed read-only checkouts a
    read makes it with one fetch; `federation pull` fetches it once per remote and then runs `checkout --detach
    origin/<branch>` in each source's worktree. Nothing is copied into the own registry; the cache stays derived and
    under the existing source lock. An old per-source clone in the cache is replaced on first read.
+
+## Amendment (build, #420)
+
+Item 3 for the `remote` form reads origin's URL and push URLs **as the repository's configuration writes them**
+(`remote.origin.url`, `remote.origin.pushurl`), before a machine's `url.<base>.insteadOf` rewrite: `git remote
+get-url` applies the rewrite, so a checkout whose origin names Bitbucket but whose machine maps it to a mirror or a
+local bare repository would be refused for naming the remote it names. A rewrite is the machine's transport, set
+outside the repository; SPEC §5.4 names it as not caught. init (item 8) writes origin as written too. The shorthand
+keeps `get-url`, as before; the GitHub token decision keeps the effective push URLs, since that is where a token
+would go.
 
 ## Compatibility
 

@@ -1,31 +1,55 @@
 package source
 
 // git is a source read from a git repository — an aggregation repository that mirrors several
-// participants, or one participant's own. It is cloned once into the source's cache, outside the
-// repository, and read from there: an ask does not go to the network. `cockpit federation pull`
-// brings the clone up to date, so what is read changes only when someone says so.
+// participants, or one participant's own, on one of its branches (ADR-027). It is fetched into the
+// repository's source cache, outside the repository, and read from there: an ask does not go to the
+// network. `cockpit federation pull` brings it up to date, so what is read changes only when someone
+// says so.
 //
-//	{"name": "hub", "kind": "git", "url": "https://github.com/org/aggregate.git"}
-//	{"name": "hub", "kind": "git", "url": "…", "path": "federation"}   a layout under a subdirectory
+//	{"name": "b", "remote": "git@bitbucket.org:org/repo.git", "branch": "persona/b"}   kind git implied
+//	{"name": "hub", "kind": "git", "url": "https://github.com/org/aggregate.git"}       the older spelling
+//	{"name": "hub", "kind": "git", "url": "…", "path": "federation"}                    a layout under a subdirectory
+//
+// The layout in the cache: one bare repository per remote (fetch refspec
+// +refs/heads/*:refs/remotes/origin/*), shared by every source on that remote, and per source a
+// detached worktree of it at origin/<branch> in <cache>/clone. Branches live only as remote-tracking
+// refs and every worktree is detached, so no checked-out branch blocks a fetch; several sources on one
+// remote are one fetch.
 //
 // Where the registries are is found, not configured: the layouts in use are a participant's
-// .kton/plankton + .kton/nekton (ADR-016; the old registry/ layout is not read), and an aggregator's plankton-data + nekton-data (at the root
-// or under federation/). "path" narrows the search to one subdirectory.
+// .kton/plankton + .kton/nekton (ADR-016; the old registry/ layout is not read), and an aggregator's
+// plankton-data + nekton-data (at the root or under federation/). "path" narrows the search to one
+// subdirectory.
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
+	"sync"
+
+	"github.com/kton-protocol/kton-cockpit/internal/gitrepo"
 )
 
 type gitKind struct{}
 
 type gitBlock struct {
-	URL  string `json:"url"`
-	Path string `json:"path"`
+	URL    string `json:"url"`
+	Remote string `json:"remote"`
+	Branch string `json:"branch"`
+	Path   string `json:"path"`
+}
+
+func (b gitBlock) remote() string {
+	if b.Remote != "" {
+		return b.Remote
+	}
+	return b.URL
 }
 
 // layouts are the registry pairs a repository may hold, relative to its root (or to path).
@@ -36,34 +60,165 @@ var layouts = [][2]string{
 	{"federation/.kton/plankton", "federation/.kton/nekton"},
 }
 
+var branchName = regexp.MustCompile(`^[A-Za-z0-9._/-]+$`)
+
 func (gitKind) Validate(s Spec) error {
 	var b gitBlock
 	if err := s.Decode(&b); err != nil {
 		return err
 	}
-	if b.URL == "" {
-		return fmt.Errorf("kind git needs \"url\" (the repository to read)")
-	}
-	if strings.Contains(b.Path, "..") {
+	switch {
+	case b.URL != "" && b.Remote != "":
+		return fmt.Errorf("kind git: \"url\" and \"remote\" both name the repository: name it once")
+	case b.remote() == "":
+		return fmt.Errorf("kind git needs \"remote\" (the repository to read)")
+	case strings.HasPrefix(b.remote(), "-"):
+		return fmt.Errorf("kind git: the remote %q starts with '-'", b.remote())
+	case strings.Contains(b.Path, ".."):
 		return fmt.Errorf("kind git: \"path\" must stay inside the repository")
+	case b.Branch != "" && (!branchName.MatchString(b.Branch) || strings.HasPrefix(b.Branch, "-") || strings.Contains(b.Branch, "..")):
+		return fmt.Errorf("kind git: %q is not a branch name", b.Branch)
 	}
 	return nil
 }
 
-func (gitKind) Fetch(ctx context.Context, s Spec, _, cache string) ([]Registry, error) {
-	var b gitBlock
-	if err := s.Decode(&b); err != nil {
-		return nil, err
+// Shared is what the sources of one read or one pull share: where the bare repositories live, and
+// which of them were fetched already in this round. The caller (the union's inputs, a pull) puts one
+// into the context; without it, a source keeps its bare repository in its own cache.
+type Shared struct {
+	Dir     string
+	mu      sync.Mutex
+	fetched map[string]bool
+}
+
+type sharedKey struct{}
+
+// WithShared returns ctx carrying a fresh round over the bare repositories in dir.
+func WithShared(ctx context.Context, dir string) context.Context {
+	return context.WithValue(ctx, sharedKey{}, &Shared{Dir: dir, fetched: map[string]bool{}})
+}
+
+func sharedOf(ctx context.Context, cache string) *Shared {
+	if s, ok := ctx.Value(sharedKey{}).(*Shared); ok {
+		return s
 	}
-	clone := filepath.Join(cache, "clone")
-	// A clone of another URL is not this source: the cache outlives configurations (it is keyed
-	// by the repository's path), so a source of the same name may have pointed elsewhere.
-	if origin(ctx, clone) != b.URL {
-		if err := Clone(ctx, b.URL, clone); err != nil {
-			return nil, err
+	return &Shared{Dir: filepath.Join(cache, "remotes"), fetched: map[string]bool{}}
+}
+
+// gitRun runs git; a variable so a test can count what goes to the network.
+var gitRun = func(ctx context.Context, args ...string) (string, error) {
+	out, err := exec.CommandContext(ctx, "git", args...).CombinedOutput()
+	if err != nil {
+		return string(out), fmt.Errorf("git %s: %s", args[0], strings.TrimSpace(string(out)))
+	}
+	return strings.TrimSpace(string(out)), nil
+}
+
+// bare makes, once, the bare repository of remote, and fetches it when this round has not and
+// either fetch is asked for or it lacks the branch. It returns the repository's directory.
+func (s *Shared) bare(ctx context.Context, remote, base, branch string, fetch bool) (string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	// Keyed by RemoteKey, so sources naming one repository by different transports (https and ssh)
+	// share one bare repository, fetched through whichever origin URL cloned it first (kton-review N1 on
+	// #420); the bytes are the same repository's either way.
+	h := sha256.Sum256([]byte(gitrepo.RemoteKey(remote, base)))
+	dir := filepath.Join(s.Dir, hex.EncodeToString(h[:8])+".git")
+	g := func(args ...string) (string, error) {
+		return gitRun(ctx, append([]string{"--git-dir", dir}, args...)...)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "HEAD")); err != nil {
+		os.RemoveAll(dir)
+		if err := os.MkdirAll(filepath.Dir(dir), 0o755); err != nil {
+			return "", err
+		}
+		if _, err := gitRun(ctx, "init", "--quiet", "--bare", "--", dir); err != nil {
+			return "", err
+		}
+		u := remote
+		if strings.HasPrefix(gitrepo.RemoteKey(remote, base), "file://") {
+			u = gitrepo.RemoteURL(remote, base) // a relative path is the repository's, not the cache's
+		}
+		if _, err := g("remote", "add", "origin", "--", u); err != nil {
+			os.RemoveAll(dir)
+			return "", err
+		}
+		if _, err := g("config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"); err != nil {
+			os.RemoveAll(dir)
+			return "", err
+		}
+		fetch = true
+	}
+	if !fetch {
+		_, err := g("rev-parse", "--verify", "--quiet", ref(branch))
+		fetch = err != nil
+	}
+	if fetch && !s.fetched[dir] {
+		if _, err := g("fetch", "--quiet", "--prune", "origin"); err != nil {
+			return "", err
+		}
+		// The remote's default branch, for a source naming none.
+		_, _ = g("remote", "set-head", "origin", "--auto")
+		s.fetched[dir] = true
+	}
+	return dir, nil
+}
+
+func ref(branch string) string {
+	if branch == "" {
+		return "refs/remotes/origin/HEAD"
+	}
+	return "refs/remotes/origin/" + branch
+}
+
+// tree brings the source's worktree to origin/<branch> of its bare repository (when move, or when it
+// is not a worktree of that repository yet) and returns the commit it is at.
+func tree(ctx context.Context, bareDir, branch, clone string, move bool) (string, error) {
+	want, err := gitRun(ctx, "--git-dir", bareDir, "rev-parse", "--verify", "--quiet", ref(branch)+"^{commit}")
+	if err != nil {
+		if branch == "" {
+			return "", fmt.Errorf("the remote has no default branch; name one with \"branch\"")
+		}
+		return "", fmt.Errorf("the remote has no branch %s", branch)
+	}
+	common, cerr := gitRun(ctx, "-C", clone, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	if cerr != nil || !gitrepo.SamePath(common, bareDir) {
+		// No worktree here, or a clone of the older layout or of another remote: it is not this source.
+		os.RemoveAll(clone)
+		_, _ = gitRun(ctx, "--git-dir", bareDir, "worktree", "prune")
+		if _, err := gitRun(ctx, "--git-dir", bareDir, "worktree", "add", "--quiet", "--force", "--detach", clone, want); err != nil {
+			return "", err
+		}
+		return want, nil
+	}
+	if move {
+		if _, err := gitRun(ctx, "-C", clone, "checkout", "--quiet", "--force", "--detach", want); err != nil {
+			return "", err
 		}
 	}
-	root := filepath.Join(clone, filepath.FromSlash(b.Path))
+	return gitRun(ctx, "-C", clone, "rev-parse", "HEAD")
+}
+
+// open makes the source readable at <cache>/clone: fetched when move (a pull), else as last read.
+func open(ctx context.Context, s Spec, base, cache string, move bool) (gitBlock, error) {
+	var b gitBlock
+	if err := s.Decode(&b); err != nil {
+		return b, err
+	}
+	bareDir, err := sharedOf(ctx, cache).bare(ctx, b.remote(), base, b.Branch, move)
+	if err != nil {
+		return b, err
+	}
+	_, err = tree(ctx, bareDir, b.Branch, filepath.Join(cache, "clone"), move)
+	return b, err
+}
+
+func (gitKind) Fetch(ctx context.Context, s Spec, base, cache string) ([]Registry, error) {
+	b, err := open(ctx, s, base, cache, false)
+	if err != nil {
+		return nil, err
+	}
+	root := filepath.Join(cache, "clone", filepath.FromSlash(b.Path))
 	var out []Registry
 	for _, l := range layouts {
 		p, n := filepath.Join(root, l[0]), filepath.Join(root, l[1])
@@ -74,49 +229,16 @@ func (gitKind) Fetch(ctx context.Context, s Spec, _, cache string) ([]Registry, 
 		}
 	}
 	if len(out) == 0 {
-		return nil, fmt.Errorf("%s holds no registry (looked for %s)", b.URL, layoutNames())
+		where := b.remote()
+		if b.Branch != "" {
+			where += " (branch " + b.Branch + ")"
+		}
+		return nil, fmt.Errorf("%s holds no registry (looked for %s)", where, layoutNames())
 	}
 	return out, nil
 }
 
-// Clone makes a fresh clone of url at dir.
-func Clone(ctx context.Context, url, dir string) error {
-	os.RemoveAll(dir)
-	if err := os.MkdirAll(filepath.Dir(dir), 0o755); err != nil {
-		return err
-	}
-	if out, err := exec.CommandContext(ctx, "git", "clone", "--quiet", url, dir).CombinedOutput(); err != nil {
-		return fmt.Errorf("git clone %s: %s", url, strings.TrimSpace(string(out)))
-	}
-	return nil
-}
-
-// Pull brings a source's clone to its remote's current head and returns that commit.
-func Pull(ctx context.Context, url, cache string) (string, error) {
-	clone := filepath.Join(cache, "clone")
-	if _, err := os.Stat(filepath.Join(clone, ".git")); err != nil {
-		if err := Clone(ctx, url, clone); err != nil {
-			return "", err
-		}
-	} else {
-		for _, args := range [][]string{{"fetch", "--quiet", "origin"}, {"reset", "--quiet", "--hard", "origin/HEAD"}} {
-			if out, err := exec.CommandContext(ctx, "git", append([]string{"-C", clone}, args...)...).CombinedOutput(); err != nil {
-				return "", fmt.Errorf("git %s: %s", args[0], strings.TrimSpace(string(out)))
-			}
-		}
-	}
-	return Head(ctx, cache)
-}
-
-func origin(ctx context.Context, clone string) string {
-	out, err := exec.CommandContext(ctx, "git", "-C", clone, "config", "--get", "remote.origin.url").Output() // as written, not rewritten by insteadOf
-	if err != nil {
-		return ""
-	}
-	return strings.TrimSpace(string(out))
-}
-
-// Head is the commit a source's clone is at, "" when it has none yet.
+// Head is the commit a source's checkout is at, "" when it has none yet.
 func Head(ctx context.Context, cache string) (string, error) {
 	out, err := exec.CommandContext(ctx, "git", "-C", filepath.Join(cache, "clone"), "rev-parse", "HEAD").Output()
 	if err != nil {
@@ -133,7 +255,7 @@ func layoutNames() string {
 	return strings.Join(n, ", ")
 }
 
-// Checkout is the clone, made or refreshed, at its origin's current head.
+// Checkout is the source's checkout, made or refreshed, at its branch's current head.
 func (k gitKind) Checkout(ctx context.Context, s Spec, base, cache string) (string, string, error) {
 	var b gitBlock
 	if err := s.Decode(&b); err != nil {
@@ -146,7 +268,7 @@ func (k gitKind) Checkout(ctx context.Context, s Spec, base, cache string) (stri
 	return filepath.Join(cache, "clone", filepath.FromSlash(b.Path)), now, nil
 }
 
-// Tree is the clone as it is, not refreshed: "" while there is none yet.
+// Tree is the source's checkout as it is, not refreshed: "" while there is none yet.
 func (gitKind) Tree(s Spec, _, cache string) (string, error) {
 	var b gitBlock
 	if err := s.Decode(&b); err != nil {
@@ -159,16 +281,14 @@ func (gitKind) Tree(s Spec, _, cache string) (string, error) {
 	return filepath.Join(clone, filepath.FromSlash(b.Path)), nil
 }
 
-// Pull refreshes the clone to what the source's origin has now.
-func (gitKind) Pull(ctx context.Context, s Spec, _, cache string) (was, now string, err error) {
-	var b struct {
-		URL string `json:"url"`
-	}
-	if err := s.Decode(&b); err != nil {
+// Pull fetches the source's remote (once per round, however many sources share it) and moves the
+// source's checkout to its branch's head.
+func (gitKind) Pull(ctx context.Context, s Spec, base, cache string) (was, now string, err error) {
+	was, _ = Head(ctx, cache)
+	if _, err := open(ctx, s, base, cache, true); err != nil {
 		return "", "", err
 	}
-	was, _ = Head(ctx, cache)
-	now, err = Pull(ctx, b.URL, cache)
+	now, err = Head(ctx, cache)
 	return was, now, err
 }
 

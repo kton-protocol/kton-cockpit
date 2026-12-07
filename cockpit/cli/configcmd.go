@@ -174,7 +174,7 @@ func configOverview(cfg *config.Config, cfgPath string) {
 	if r.Repo.IsLocal() {
 		row("repo", "local mode, bound to "+r.Repo.Root, "")
 	} else {
-		row("repo", r.Repo.Owner+"/"+r.Repo.Name+" (= origin remote)", "")
+		row("repo", r.Repo.Bound()+" (= origin remote)", "")
 		row("persist.commit", on(r.Persist.CommitEnabled()), "")
 		row("persist.share", on(r.ShareEnabled()), "")
 	}

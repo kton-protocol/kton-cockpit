@@ -595,7 +595,7 @@ func runDoctor(ctx context.Context, args []string) error {
 	if cfg.Raw.Repo.IsLocal() {
 		fmt.Printf("bound to:       %s (local mode — verified that this config is where it says it is)\n", graphicOnly(cfg.Raw.Repo.Root))
 	} else {
-		fmt.Printf("bound to:       %s/%s (verified against origin remote)\n", graphicOnly(cfg.Raw.Repo.Owner), graphicOnly(cfg.Raw.Repo.Name))
+		fmt.Printf("bound to:       %s (verified against origin remote)\n", graphicOnly(cfg.Raw.Repo.Bound()))
 	}
 	fmt.Printf("plankton_dir:   %s\n", checkMadePath(cfg.PlanktonDir))
 	fmt.Printf("nekton_dir:     %s\n", checkMadePath(cfg.NektonDir))
@@ -680,8 +680,8 @@ func runDoctor(ctx context.Context, args []string) error {
 		}
 		fmt.Printf("anchor:         every record is witnessed in %s\n", where)
 		fmt.Printf("                the WHOLE envelope is submitted, so the command, every input/output path\n")
-		fmt.Printf("                and hash, and the locators (which name %s/%s) become public\n",
-			graphicOnly(cfg.Raw.Repo.Owner), graphicOnly(cfg.Raw.Repo.Name))
+		fmt.Printf("                and hash, and the locators (which name %s) become public\n",
+			graphicOnly(cfg.Raw.Repo.Bound()))
 		fmt.Printf("                and stay public. File contents do not — only their hashes.\n")
 	} else {
 		fmt.Printf("anchor:         off — records are signed, but nothing independent attests WHEN they existed\n")
