@@ -83,8 +83,8 @@ export class CliTransport implements Transport {
 
   /** Whether this cockpit puts `stored` (and the others) on a say refusal that came after the store: then none of them means nothing was stored. */
   protected reportsStored(): Promise<boolean> {
-    this.storedKnown ??= this.version().then(
-      (v) => (v.ok ? cockpitReportsStored(v.value.text) : false),
+    this.storedKnown ??= this.readVersion().then(
+      (v) => cockpitReportsStored(v.facts),
       () => false,
     );
     return this.storedKnown;
@@ -97,8 +97,8 @@ export class CliTransport implements Transport {
   }
 
   private batchSupported(): Promise<boolean> {
-    this.batchKnown ??= this.version().then(
-      (v) => (v.ok ? cockpitHasBatch(v.value.text) : true),
+    this.batchKnown ??= this.readVersion().then(
+      (v) => cockpitHasBatch(v.facts),
       () => true, // the version could not be read: unknown, so the batch is tried (and refused before it writes if it is unknown)
     );
     return this.batchKnown;
@@ -360,10 +360,19 @@ export class CliTransport implements Transport {
   }
 
   async version(): Promise<Outcome<{ readonly text: string }>> {
-    // `version --json` (since v0.5.0): {cockpit, revision, modified, go, kernels}.
+    return { ok: true, value: { text: (await this.readVersion()).text } };
+  }
+
+  /**
+   * `version --json` (since v0.5.0): {cockpit, revision, modified, go, kernels} and, from cockpit #287, `features`. `text` is
+   * what the window shows ("cockpit <version> <revision>"); `facts` is what the shell decides by, the cockpit's own version
+   * and its feature list as JSON (cockpitFeatures, cockpitReportsStored, cockpitHasBatch read it): a build from main has no
+   * release number, so only its feature list says what it can do.
+   */
+  protected async readVersion(): Promise<{ readonly text: string; readonly facts: string }> {
     const r = await this.run(["version", "--json"]);
     if (r.code !== 0) throw new TransportError(firstLine(r.stderr) || "version failed", r.code, r.stderr);
-    let v: { cockpit?: unknown; revision?: unknown };
+    let v: { cockpit?: unknown; revision?: unknown; features?: unknown };
     try {
       v = JSON.parse(r.stdout) as typeof v;
     } catch {
@@ -371,7 +380,8 @@ export class CliTransport implements Transport {
     }
     if (typeof v.cockpit !== "string") throw new TransportError("version: no cockpit field", r.code, r.stderr);
     const rev = typeof v.revision === "string" && v.revision ? ` ${v.revision.slice(0, 12)}` : "";
-    return { ok: true, value: { text: `cockpit ${v.cockpit}${rev}` } };
+    const features = Array.isArray(v.features) ? v.features.filter((f): f is string => typeof f === "string") : undefined;
+    return { text: `cockpit ${v.cockpit}${rev}`, facts: JSON.stringify({ cockpit: v.cockpit, ...(features ? { features } : {}) }) };
   }
 }
 

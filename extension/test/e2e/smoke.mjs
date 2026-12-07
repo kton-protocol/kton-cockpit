@@ -1051,11 +1051,29 @@ await step("S7", 2, "ask answers non-JSON: an error, and the last good data stay
 
 const p4Person = async () => (await decidesAbout(P.P4)).filter((d) => d.s === PERSON);
 
-await step("S7", 5, "say refused (exit 2, JSON refusal): a code not known to precede storing is unknown whether signed (read the registry); no claim", async () => {
+await step("S7", 5, "say refused (exit 2, JSON refusal): clean (not signed) when the cockpit reports stored fields, otherwise unknown whether signed (read the registry); no claim", async () => {
+  // What the shell makes of a refusal that names nothing stored depends on the cockpit (SPEC §6, v0.5.16): one that sends the
+  // stored fields wrote nothing; an older one may have. The same test the transport makes: its feature list when it sends
+  // one (over the command line say.stored-fields from version --json; over stdio say.batch, which serve lists among its
+  // methods), else the release number.
+  const v = await cockpit(["version", "--json"]);
+  let info = {};
+  try {
+    info = JSON.parse(v.stdout);
+  } catch {
+    /* plain text: no feature list */
+  }
+  const features = Array.isArray(info.features) ? info.features : undefined;
+  const release = /^v?(\d+)\.(\d+)\.(\d+)(?![\d.])/.exec(String(info.cockpit ?? v.stdout.split("\n")[0] ?? "").replace(/^cockpit\s+/, ""));
+  const byRelease = release ? Number(release[1]) > 0 || Number(release[2]) > 5 || (Number(release[2]) === 5 && Number(release[3]) >= 16) : false;
+  const stored = features ? features.includes(process.env.TRANSPORT === "stdio" ? "say.batch" : "say.stored-fields") : byRelease;
+  current.checks.push({ ok: true, message: `the cockpit ${stored ? "reports" : "does not report"} stored fields (${features ? `features: ${features.join(", ") || "none"}` : `release ${release ? release.slice(1, 4).join(".") : `none in ${String(info.cockpit ?? "its version")}`}`}; ${process.env.TRANSPORT === "stdio" ? "stdio" : "cli"}): the refused say is expected ${stored ? "clean (Not signed)" : "unknown whether signed"}` });
   faults("say-refuse");
   const d = await chooseOnPanel("Decided by an agent key only", "b");
   await signInDialog(d);
-  await toast(/Unknown whether signed: the template decides is not allowed here; read the registry before saying again/).waitFor({ timeout: PT(15000) });
+  await toast(stored
+    ? /Not signed: the cockpit refused: the template decides is not allowed here/
+    : /Unknown whether signed: the template decides is not allowed here; read the registry before saying again/).waitFor({ timeout: PT(15000) });
   await d.locator('[data-testid="sign-outcome"][data-state="failed"]').waitFor();
   check((await p4Person()).length === 0, "no claim", 0, (await p4Person()).length);
   await shot("s7-refusal");
