@@ -48,7 +48,14 @@ test("warningLine: the one line names the short key id; the tooltip has the full
   const l = warningLine([W]);
   assert.equal(l?.text, "Your own claims are not visible to your queries: key abcdef01 is in no trust tier");
   assert.ok(l?.tooltip.includes(W) && /Run: cockpit doctor/.test(l.tooltip));
-  assert.match(warningLine(["something without a key"])?.text ?? "", /^Your own claims are not visible to your queries: your own key is in no trust tier$/);
+  assert.match(warningLine(["something without a key"])?.text ?? "", /^Your own records are not visible to your queries: your own key is in no trust tier$/);
+});
+
+test("warningLine names only the kinds the warnings name: fotons alone never reads as claims", () => {
+  const F = "this checkout's own fotons (key 1234567890abcdef, .kton/keys/self/fotons.pub) are left out of every answer here: no trust tier holds its public half (`cockpit keygen` names the line to add)";
+  assert.equal(warningLine([F])?.text, "Your own fotons are not visible to your queries: key 12345678 is in no trust tier");
+  assert.equal(warningLine([W, F])?.text, "Your own claims and fotons are not visible to your queries: keys abcdef01, 12345678 are in no trust tier");
+  assert.equal(warningLine([W, "an unknown warning"])?.text, "Your own records are not visible to your queries: key abcdef01 is in no trust tier");
 });
 
 test("a view shows the warning line once, not once per block: the host posts it on a change only, resends it with a new set, and clears it with the next answer that has none", async () => {

@@ -20,10 +20,18 @@ function keyShort(w: string): string | undefined {
   return m ? (m[1] as string).slice(0, 8).toLowerCase() : undefined;
 }
 
-/** The one line for the window, or undefined when no answer carried a warning. */
+/** What a warning is about, as the cockpit words it: "this checkout's own claims (…" or "… own fotons (…"; else undefined. */
+function kindOf(w: string): "claims" | "fotons" | undefined {
+  const m = /\bown (claims|fotons) \(key /i.exec(w);
+  return m ? ((m[1] as string).toLowerCase() as "claims" | "fotons") : undefined;
+}
+
+/** The one line for the window, or undefined when no answer carried a warning. It names only the kinds the warnings name. */
 export function warningLine(warnings: readonly string[]): WarningLine | undefined {
   if (warnings.length === 0) return undefined;
   const ids = [...new Set(warnings.map(keyShort).filter((k): k is string => !!k))];
-  const text = `Your own claims are not visible to your queries: ${ids.length ? `key ${ids.join(", ")}` : "your own key"} ${ids.length > 1 ? "are" : "is"} in no trust tier`;
+  const kinds = new Set(warnings.map(kindOf));
+  const what = kinds.has(undefined) ? "records" : [...kinds].sort().join(" and ");
+  const text = `Your own ${what} are not visible to your queries: ${ids.length ? `${ids.length > 1 ? "keys" : "key"} ${ids.join(", ")}` : "your own key"} ${ids.length > 1 ? "are" : "is"} in no trust tier`;
   return { text, tooltip: `${warnings.join("\n")}\n\nRun: cockpit doctor` };
 }
