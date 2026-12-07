@@ -7,7 +7,8 @@
 - **A plain git backend for any remote; GitHub is an extension on top of it** (MH 07.12. a50f0e51, ADR-027).
   `cockpit/backend/git` is mode `git` (the default): `"repo": {"remote": "<origin as given>", "branch": "<optional>"}`
   binds a checkout of any remote: a bare repository, a `file://` URL or a path, Bitbucket, GitHub. The guard
-  compares origin's fetch URL and every push URL with `remote` (host and path; transport, user and password ignored)
+  compares origin's URL and every push URL, as the repository writes them (before `url.insteadOf`), with `remote`
+  (host and path; transport, user and password ignored)
   and, with `branch` set, the checked-out branch. Persist commits and pushes the checkout's own branch with git's
   own credentials. A detached HEAD is refused. Locators are `git+<remote URL>@<commit>#<path>` (SPDX VCS form),
   and the backend fetches them back from a cached bare clone. `cockpit init` writes `{"remote": …}` for a

@@ -130,8 +130,9 @@ repository* — never which paths within it.
 
 The configuration names a remote, `repo.remote`, as given: any form git takes (https, ssh, scp-like,
 `file://`, a path, relative to the repository root) — a bare repository, Bitbucket and GitHub alike
-([ADR-027](../docs/decisions/adr-027-a-plain-git-backend.md)). The cockpit MUST read the repository's
-own `git remote get-url origin` and every push URL (`git remote get-url --push --all origin`) and
+([ADR-027](../docs/decisions/adr-027-a-plain-git-backend.md)). The cockpit MUST read origin's URL and
+every push URL as the repository's own configuration writes them (`remote.origin.url`,
+`remote.origin.pushurl`; before a machine's `url.<base>.insteadOf` rewrite, which is transport) and
 refuse unless each names that remote. Two remotes name the same repository when host (with its port)
 and path agree; scheme, user, password, a trailing `/` and `.git` are transports and ignored; a
 `file://` URL or a path compares as its absolute, symlink-resolved path. With `repo.branch` set, the
@@ -141,6 +142,7 @@ HEAD, which has no own branch to push. The configuration MUST sit at the reposit
 > **Checked by:** `TestBind_RefusesAnotherRemote`, `TestBind_RefusesAPushURLElsewhere`,
 > `TestBind_RefusesAnotherBranch`, `TestBind_AcceptsTheSameRemoteWrittenAnotherWay`, `TestSameRemote`,
 > `TestPersist_RefusesADetachedHead`, `TestConformance` (cockpit/backend/git),
+> `TestBitbucketRemote_InitBindPersistFederate` (a Bitbucket remote in https and scp form, mapped onto a bare repository),
 > `TestGitMode_RefusesAConfigBelowTheRepositoryRoot`, `TestConfigGuard_RefusesOutsideAnyGitRepo`.
 
 The GitHub shorthand, `repo.owner` and `repo.name` instead of `repo.remote`, is served by the GitHub
@@ -177,7 +179,7 @@ trade an independent second source for the configuration agreeing with itself, b
 
 | mode | catches | does not catch |
 |---|---|---|
-| git | acting on a different repository than configured, fetched from or pushed to | a duplicated clone of the right one; with the GitHub shorthand, a `pushurl` elsewhere (only the fetch URL is compared) |
+| git | acting on a different repository than configured, fetched from or pushed to | a duplicated clone of the right one; with the GitHub shorthand, a `pushurl` elsewhere (only the fetch URL is compared); with `repo.remote`, a machine's `url.insteadOf` that sends the named remote elsewhere |
 | local | a directory copied or moved from the one it was written for | two directories whose paths both look right |
 
 Neither is complete, and a cockpit MUST NOT present either as if it were. Local mode is the stricter

@@ -111,6 +111,16 @@ Bitbucket repository, reading the others' branches) needed read-only checkouts a
    origin/<branch>` in each source's worktree. Nothing is copied into the own registry; the cache stays derived and
    under the existing source lock. An old per-source clone in the cache is replaced on first read.
 
+## Amendment (build, #420)
+
+Item 3 for the `remote` form reads origin's URL and push URLs **as the repository's configuration writes them**
+(`remote.origin.url`, `remote.origin.pushurl`), before a machine's `url.<base>.insteadOf` rewrite: `git remote
+get-url` applies the rewrite, so a checkout whose origin names Bitbucket but whose machine maps it to a mirror or a
+local bare repository would be refused for naming the remote it names. A rewrite is the machine's transport, set
+outside the repository; SPEC §5.4 names it as not caught. init (item 8) writes origin as written too. The shorthand
+keeps `get-url`, as before; the GitHub token decision keeps the effective push URLs, since that is where a token
+would go.
+
 ## Compatibility
 
 - `{"owner", "name"}` configurations: the same guard, permalinks, raw fetch and token push as before, now through

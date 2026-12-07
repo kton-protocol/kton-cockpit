@@ -96,7 +96,7 @@ func (Backend) Propose(ctx context.Context, dir string) (backend.Proposal, bool)
 	if err != nil {
 		return backend.Proposal{}, false
 	}
-	origin, _ := gitrepo.OriginURL(ctx, root)
+	origin, _ := gitrepo.OriginWritten(ctx, root) // as given, not as a url.insteadOf rewrites it
 	if origin != "" {
 		for _, h := range registered() {
 			if hp, ok := h.(HostProposer); ok {

@@ -163,11 +163,11 @@ func (Backend) Bind(ctx context.Context, r backend.Repo) error {
 			"cockpit.config.json is at %s but the git repository root is %s — the config must sit at the "+
 				"repository root, so that what it binds is unambiguous", r.Dir, root)
 	}
-	origin, err := gitrepo.OriginURL(ctx, root)
-	if err != nil {
-		return fmt.Errorf("could not read git remote 'origin' in %s: %w", root, err)
-	}
 	if c.Remote == "" {
+		origin, err := gitrepo.OriginURL(ctx, root)
+		if err != nil {
+			return fmt.Errorf("could not read git remote 'origin' in %s: %w", root, err)
+		}
 		hb, ok := hostFor(c).(HostBinder)
 		if !ok {
 			return fmt.Errorf("repo.remote is not set, and no host in this build checks origin against repo.owner/repo.name")
@@ -176,12 +176,18 @@ func (Backend) Bind(ctx context.Context, r backend.Repo) error {
 			return err
 		}
 	} else {
+		// Origin as the repository writes it, before a url.insteadOf rewrite: the remote as given. A
+		// rewrite is this machine's transport (a mirror, ssh for https), not another repository.
+		origin, err := gitrepo.OriginWritten(ctx, root)
+		if err != nil {
+			return fmt.Errorf("could not read git remote 'origin' in %s: %w", root, err)
+		}
 		if !gitrepo.SameRemote(c.Remote, origin, root) {
 			return mismatch(c.Remote, "origin", origin, root)
 		}
 		// Persist and Sync write to the push URLs, which differ from the fetch URL when pushurl is set:
 		// the guard covers what is written to (ADR-027, kton-review R3).
-		pushes, err := gitrepo.PushURLs(ctx, root)
+		pushes, err := gitrepo.PushURLsWritten(ctx, root)
 		if err != nil {
 			return fmt.Errorf("could not read the push URLs of 'origin' in %s: %w", root, err)
 		}

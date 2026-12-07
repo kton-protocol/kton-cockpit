@@ -129,3 +129,27 @@ func PushURLs(ctx context.Context, root string) ([]string, error) {
 	}
 	return strings.Split(out, "\n"), nil
 }
+
+// OriginWritten is origin's URL as the repository's configuration writes it, before any
+// url.<base>.insteadOf rewrite: the remote as given (ADR-027). A rewrite is the machine's transport
+// (a mirror, ssh for https), not the repository's name.
+func OriginWritten(ctx context.Context, root string) (string, error) {
+	u, err := output(ctx, root, "config", "--get", "remote.origin.url")
+	if err != nil || u == "" {
+		return "", fmt.Errorf("no remote 'origin' in %s", root)
+	}
+	return u, nil
+}
+
+// PushURLsWritten are the URLs a push to origin goes to, as the configuration writes them: the
+// pushurl entries when set, else the URL.
+func PushURLsWritten(ctx context.Context, root string) ([]string, error) {
+	if out, err := output(ctx, root, "config", "--get-all", "remote.origin.pushurl"); err == nil && out != "" {
+		return strings.Split(out, "\n"), nil
+	}
+	u, err := OriginWritten(ctx, root)
+	if err != nil {
+		return nil, err
+	}
+	return []string{u}, nil
+}
