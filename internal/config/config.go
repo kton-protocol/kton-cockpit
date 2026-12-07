@@ -139,6 +139,9 @@ type Verbs struct {
 	Publish bool `json:"publish"`
 	Say     bool `json:"say"`
 	Ask     bool `json:"ask"`
+	// Identity turns on the identity verb (SPEC §12.8): who this checkout, or a key of its keyring,
+	// signs as, each fact checked when asked. Off unless configured (ADR-009).
+	Identity bool `json:"identity,omitempty"`
 }
 
 type Claims struct {

@@ -141,11 +141,24 @@ func tierKeys(cfg *config.Config) ([]ed25519.PublicKey, map[string]tierKey, erro
 
 // TierOfKey is the trust tier a public key is configured in, or "" when it is in none.
 func TierOfKey(cfg *config.Config, pub ed25519.PublicKey) (string, error) {
-	_, byKeyID, err := tierKeys(cfg)
-	if err != nil {
-		return "", err
+	k, _, err := TrustedKeyOf(cfg, pub)
+	return k.Tier, err
+}
+
+// TrustedKeyOf is the tier file that holds a public key: its tier and path, and false when no
+// configured tier holds it. A tier file that cannot be read or is not a key is an error, as for
+// TierOfKey. A key is in at most one tier (the configuration refuses one in two when it loads).
+func TrustedKeyOf(cfg *config.Config, pub ed25519.PublicKey) (config.TrustedKey, bool, error) {
+	if _, _, err := tierKeys(cfg); err != nil {
+		return config.TrustedKey{}, false, err
 	}
-	return byKeyID[core.KeyIDHex(pub)].tier, nil
+	id := core.KeyIDHex(pub)
+	for _, k := range cfg.TrustedKeys() {
+		if k.KeyID == id {
+			return k, true, nil
+		}
+	}
+	return config.TrustedKey{}, false, nil
 }
 
 // envelopeOf returns the signed bytes to check, from the registry by id or from a file.

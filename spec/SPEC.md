@@ -284,9 +284,10 @@ kernel's loader and decides where a passphrase comes from; it parses no key of i
 
 ## 6 The surface
 
-A cockpit MUST expose exactly three verbs: `publish`, `say`, `ask`. It MUST NOT expose a fourth, and
-MUST NOT expose the configuration, the signing keys, the registry, or a general command channel
-through any of them.
+A cockpit MUST expose the verbs `publish`, `say`, `ask`. A further verb MAY be added as
+[ADR-009](../docs/decisions/adr-009-no-fixed-verb-count.md) allows; this one adds `identity` (§12.8), off unless
+`verbs.identity` is `true`. No verb MAY expose the configuration, the signing keys, the registry, or a general
+command channel.
 
 Text that a command prints for a person (not `--json`) and that came from data (a claim's field, a
 template, package or registry name, a path read from a file, a refusal's reason) MUST be written with
@@ -2294,7 +2295,8 @@ The methods reach the same implementation as the command line:
   `index/registries` (`federation list`, `trust list`, `config`, `index status`, `index registries`),
   for a frontend that draws the repository's setup;
 - `ui/cat` (`{package, hashes}`) answers what `ui cat … --json` prints, with the bytes base64;
-- `show/snapshot` answers what `show --json` prints.
+- `show/snapshot` answers what `show --json` prints;
+- `identity` (`{as?}`) answers what `identity --json` prints (§12.8), an empty `as` being the connection's.
 
 A `say` that names an identity other than the connection's MUST be refused (`identity.as`).
 
@@ -2541,6 +2543,41 @@ templates, fields, workflows and holes, and no consumer's vocabulary.
 > `TestListen_AMissingResultIsSaidInListenRan`, `TestListen_ARuleOnItsOwnWorkflowsResultDoesNotCount`,
 > `TestListen_ARuleOnAResultRuns`,
 > `TestListen_AClaimRunsARealWorkflow` and `TestListen_ARealRunSaysItsResult` (`-tags docker`).
+
+### 12.8 Who signs here: the identity verb *(optional)*
+
+The verb `identity` answers who this checkout signs as, or a key of its keyring (§8.7), with its name, the
+trust tier its keys are in and both of its keys, each fact checked when asked (architecture view G5). It is
+the Go API `Cockpit.Identity`, the command `cockpit identity [--as NAME] [--json]`, the MCP tool
+`cockpit_identity` and serve's method `identity`, one implementation (§6).
+
+- It MUST be off unless `verbs.identity` is `true`: the command line, the Go API and serve MUST refuse it with
+  `verb.disabled`, and MCP MUST NOT offer the tool. It reads only: it MUST sign nothing, write nothing and keep
+  nothing, and every call MUST read the key files and the trust tiers again.
+- Without `as` it answers the checkout's own identity (`session_id`, `nekton_key` as the claims key,
+  `plankton_key` as the fotons key); with `as` the keyring's `<as>-claims.key` and `<as>.key`. A name that is
+  not a key name, or `as` where no keyring is configured, MUST be refused with `identity.as`. Over serve and MCP
+  an empty `as` is the connection's own (`initialize`'s `as`, `mcp --as`).
+- For each key it MUST give its role (`claims`, `fotons`), its path and the `.pub` beside it, its key id read
+  from the key, whether it is encrypted (from the file alone), the tier and the tier file holding it and the
+  name that file gives it (its file name without `.pub`, the signer's name a reader's view shows), and these
+  facts, each `{fact, ok, why}`: `key` (the file is a signing key; its public half is read without a
+  passphrase, an encrypted key's too), `public` (the `.pub` beside it is its public half), `tier` (a configured
+  tier holds it) and `name` (that tier file is `<name>-claims.pub` for the claims key, `<name>.pub` for the
+  fotons key). For the identity it MUST give `configured` (an identity is configured; a checkout without
+  `.kton/local/identity.json` is answered, not refused, with no keys) and `one-tier` (both keys are in one tier,
+  then `tier`).
+- `verified` MUST be true only when every fact holds, the identity's and both keys'; each key carries its own
+  `verified` too. A fact that does not hold is an answer with its `why`, not a refusal; the command line then
+  exits 3 after printing it, as `doctor` does for a step left.
+- It decides nothing beyond applying the configuration: a key's public half is the kernel's
+  (`kton.dev/plankton/keys`), its tier is the tier file holding it. `say --as` and `doctor --json` check a key
+  by the same function (`CheckKey`). `version --json` lists the feature `identity`.
+
+> **Checked by:** `TestIdentity_IsOffUntilConfiguredAndVerifiesTheCheckoutsOwn`, `TestIdentity_AKeyInNoTierIsNotVerified`,
+> `TestIdentity_AMismatchedPublicHalfIsNotVerified`, `TestIdentity_AnEncryptedKeyNeedsNoPassphrase`,
+> `TestIdentity_AsNamesAKeyOfTheKeyring`, `TestIdentity_ACheckoutWithoutAnIdentityIsNotVerified`,
+> `TestIdentity_TheCommandLineServeAndMCPAnswerAlike`, `TestVersion_TheJSONListsTheFeatures`.
 
 ## 13 What a cockpit does not do
 

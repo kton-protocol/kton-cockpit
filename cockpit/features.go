@@ -10,9 +10,12 @@ const (
 	// FeatureSayStoredFields: a refusal after a claim was stored carries stored, waiting, hanging and
 	// refused, and no field means nothing was stored (SPEC §6).
 	FeatureSayStoredFields = "say.stored-fields"
+	// FeatureIdentity: the identity verb, `cockpit identity`, cockpit_identity and serve's identity
+	// (SPEC §12.8); it answers where the configuration turns it on (verbs.identity).
+	FeatureIdentity = "identity"
 )
 
 // Features lists this cockpit's features, in a fixed order.
 func Features() []string {
-	return []string{FeatureSayBatch, FeatureSayStoredFields}
+	return []string{FeatureSayBatch, FeatureSayStoredFields, FeatureIdentity}
 }

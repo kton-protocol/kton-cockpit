@@ -320,6 +320,15 @@ func serveMethods(sess *serveSession) map[string]frontrpc.Handler {
 		return c(cfg.RepoRoot).Ask(ctx, in)
 	})
 
+	// identity (SPEC §12.8): who the checkout, or a key of its keyring, signs as, re-verified on each
+	// call; an empty as is the connection's identity (initialize's as), else the checkout's own.
+	m["identity"] = method(sess, func(ctx context.Context, s *ServeInit, cfg *config.Config, in cockpit.IdentityRequest) (*cockpit.IdentityResult, error) {
+		if in.As == "" {
+			in.As = s.As
+		}
+		return c(cfg.RepoRoot).Identity(ctx, in)
+	})
+
 	// What the command line lists under --json, by the same functions.
 	m["say/templates"] = method(sess, func(_ context.Context, _ *ServeInit, cfg *config.Config, _ none) ([]Template, error) {
 		return sayListing(cfg)

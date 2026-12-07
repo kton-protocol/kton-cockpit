@@ -1,17 +1,13 @@
 package cockpit
 
 import (
-	"encoding/hex"
 	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
-	"strings"
 
 	"github.com/kton-protocol/kton-cockpit/internal/binaries"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
-	"github.com/kton-protocol/kton-cockpit/internal/keyload"
-	"github.com/kton-protocol/kton-cockpit/internal/verify"
 )
 
 // identityName is a key's name in the keyring: no path, nothing hidden.
@@ -36,24 +32,16 @@ func keyAs(cfg *config.Config, name string) (string, string) {
 		return "", fmt.Sprintf("no key %s-claims.key in the keyring of .kton/local/identity.json: %v", name, err)
 	}
 	// The public half is read without a passphrase: naming a key, checking it and finding its trust
-	// tier never unlock it (ADR-021 section 1). Signing with it does, at the signature.
-	pub, err := keyload.PublicKey(key)
-	if err != nil {
-		return "", fmt.Sprintf("%s is not a signing key: %v", key, err)
-	}
-	pb, err := os.ReadFile(strings.TrimSuffix(key, ".key") + ".pub")
-	if err != nil {
-		return "", fmt.Sprintf("the public half of %s is not beside it: %v", name, err)
-	}
-	if strings.TrimSpace(string(pb)) != hex.EncodeToString(pub) {
-		return "", fmt.Sprintf("%s-claims.pub is not the public half of %s-claims.key", name, name)
-	}
-	tier, err := verify.TierOfKey(cfg, pub)
-	if err != nil {
-		return "", err.Error()
-	}
-	if tier == "" {
-		return "", fmt.Sprintf("%s is in no trust tier of this repository: a claim signed by it would be excluded from every answer", name)
+	// tier never unlock it (ADR-021 section 1). Signing with it does, at the signature. The checks are
+	// the identity verb's (CheckKey); say needs the key, its public half and a tier, not the name.
+	k := CheckKey(cfg, "claims", name, key)
+	for _, f := range []string{FactKey, FactPublic, FactTier} {
+		if x, _ := k.Fact(f); !x.OK {
+			if f == FactKey {
+				return "", fmt.Sprintf("%s is not a signing key: %s", key, x.Why)
+			}
+			return "", x.Why
+		}
 	}
 	return key, ""
 }

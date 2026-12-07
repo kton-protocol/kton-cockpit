@@ -70,6 +70,8 @@ func Main() {
 		err = runScope(ctx, os.Args[2:])
 	case "publish", "say", "ask":
 		err = runVerb(ctx, os.Args[1], os.Args[2:])
+	case "identity":
+		err = runIdentity(ctx, os.Args[2:])
 	case "version":
 		err = runVersion(os.Args[2:])
 	case "run":
@@ -222,6 +224,9 @@ usage:
                   say and ask with no arguments list the templates and the questions; --json prints
                   the full answer. A JSON argument ('{...}' [--field NAME]) works as before.
                   say --batch <file.jsonl | ->: many claims in one write, one request per line
+  cockpit identity [--as NAME] [--json]   who this checkout (or NAME of its keyring) signs as: name,
+                   trust tier, both keys, each fact checked now; exit 3 when one does not hold;
+                   off unless verbs.identity is true
 
   cockpit run --dir DIR --in [NAME=]FILE... -- COMMAND...
                    run one step in DIR (inputs copied in), record what it wrote there
@@ -235,7 +240,8 @@ usage:
   cockpit shim     serve --socket PATH | --listen 127.0.0.1:PORT — answer the tool shims (ADR-014)
 %s  cockpit keygen   make a signing identity (keys/<name>.key + .pub, and the claims pair); --encrypt protects the keys with a passphrase
   cockpit version  what this binary is, and which kernel is compiled into it
-  cockpit mcp      start the MCP stdio server (cockpit_publish/cockpit_say/cockpit_ask)
+  cockpit mcp      start the MCP stdio server (cockpit_publish/cockpit_say/cockpit_ask, and
+                   cockpit_identity when verbs.identity is on)
                    [--vocabulary] also a tool per query (ask_<name>) and template (say_<name>)
                    of the allowed packages; [--as NAME] every say signs as NAME;
                    [--scope NAME] their claims chain into that scope, about it by default;
@@ -258,8 +264,9 @@ usage:
 
 a session never invokes 'init'/'doctor'/'show' — they are for the human operator setting up or
 inspecting a participant repo. Only 'mcp' is registered as the tool surface (via .mcp.json), and
-it exposes exactly three verbs — the vocabulary tools are those verbs with arguments fixed, and
---ui adds one read-only listing the operator chose to give.
+it exposes the verbs — publish, say, ask, and identity where the configuration turns it on; the
+vocabulary tools are those verbs with arguments fixed, and --ui adds one read-only listing the
+operator chose to give.
 `, packageUsage, moduleUsage())
 }
 
@@ -318,6 +325,25 @@ func mcpServer(ctx context.Context, o mcpOptions) (*mcp.Server, error) {
 			"query feed returns the trusted records after a cursor (field cursor, empty for the start), " +
 			"each with its signer, and the cursor to ask from next.",
 	}, mcpsurface.Handler(c.Ask))
+
+	// A verb added after the first three (ADR-009) is on the surface only where the configuration turns
+	// it on; Identity checks it again on every call.
+	if cfg, err := config.Load(ctx, "."); err == nil && cfg.Raw.Verbs.Identity {
+		mcp.AddTool(server, &mcp.Tool{
+			Name: "cockpit_identity",
+			Description: "read only: who this checkout signs as, or a key of its keyring (field as; empty is " +
+				"the server's --as, else the checkout's own identity): its name, the trust tier its keys are in, and " +
+				"both keys (claims and fotons: key id, path, whether encrypted), each fact checked now against " +
+				"this repo's trust tiers: the key is a signing key, the .pub beside it is its public half, a tier " +
+				"holds it and the tier file names it after the identity. verified is true when every fact holds; a " +
+				"fact that does not says why. Signs nothing, changes nothing.",
+		}, mcpsurface.Handler(func(ctx context.Context, in cockpit.IdentityRequest) (*cockpit.IdentityResult, error) {
+			if in.As == "" {
+				in.As = o.as
+			}
+			return c.Identity(ctx, in)
+		}))
+	}
 
 	if o.ui {
 		mcp.AddTool(server, &mcp.Tool{
