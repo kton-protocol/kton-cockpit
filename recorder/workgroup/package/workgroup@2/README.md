@@ -7,10 +7,10 @@ workgroup@1 (listen templates) is superseded by kton-cockpit's listen@1; this re
 
 | file | what |
 |---|---|
-| `ui/host/sessions.json` | rows of `cockpit session list`: name, state, dir, owner, attached, pending, waiting; read on open, focus, after an act, refresh, every 10 s while visible |
+| `ui/host/sessions.json` | rows of `cockpit session list`: name, state, dir, owner, attached, pending, waiting, wakes; read on open, focus, after an act, refresh, every 10 s while visible |
 | `ui/host/lanes.json` | rows of `kw list --json`: surface, lane, host, tmux, state, session; read on open, focus, after an act, refresh (kw may take seconds) |
 | `ui/host/status.json` | text of the coordination status script |
-| `ui/compositions/sessions.json` | side-bar tree **Sessions**: key and label name, description state, tooltip dir and owner, badge = sessions with a wake waiting. Acts: **Start** (stopped), **Stop** (confirm; idle, busy, attached, held, prompt), **Attach** (terminal; same states) |
+| `ui/compositions/sessions.json` | side-bar tree **Sessions**: key and label name, description state · wakes ("3 waiting"), tooltip dir and owner, badge = sessions with a wake waiting. Acts: **Start** (stopped), **Stop** (confirm; idle, busy, attached, held, prompt), **Attach** (terminal; same states) |
 | `ui/compositions/lanes.json` | side-bar tree **Lanes**, key lane, description state · host, grouped by surface. Acts: **Start** (stopped, unknown), **Stop** (confirm; running), **Attach** (terminal; running). kw's `unknown` means the lane's host is not reachable from this machine; `kw start` there exits 1 with the reason (kw since 04.12.), which the window shows as the failure line |
 | `ui/compositions/status.json` + `ui/status-view.json` | the status text as an activity view |
 | `host-config.sh <session home> <cockpit-session> [--kw <kw>] [--status <script>]` | prints a window's host.json. Host acts run where the window runs, so each path must exist there (in a window container: mounted). Without `--kw` the kw lanes tree and its acts are not offered (persona windows; kw lanes belong in a host window), without `--status` the status view is not |

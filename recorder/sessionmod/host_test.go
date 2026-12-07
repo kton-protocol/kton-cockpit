@@ -727,11 +727,11 @@ func TestListState(t *testing.T) {
 	if err := h.Adopt("a", t.TempDir(), ""); err != nil {
 		t.Fatal(err)
 	}
-	if st, _ := h.Who("a"); st.State != "stopped" || st.Waiting {
+	if st, _ := h.Who("a"); st.State != "stopped" || st.Waiting || st.Wakes != "" {
 		t.Fatalf("stopped: %+v", st)
 	}
 	h.keep("a", "look", whyRule)
-	if st, _ := h.Who("a"); !st.Waiting || st.Pending != 1 {
+	if st, _ := h.Who("a"); !st.Waiting || st.Pending != 1 || st.Wakes != "1 waiting" {
 		t.Fatalf("waiting: %+v", st)
 	}
 	h.take("a")
