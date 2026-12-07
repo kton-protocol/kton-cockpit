@@ -17,7 +17,26 @@ export function failureStore() {
       got.delete(use);
       return f;
     },
+    /** Forget a use's note (or every note): a note no block took must not outlive the request it belonged to. */
+    clear(use) {
+      if (use === undefined) got.clear();
+      else got.delete(use);
+    },
   };
+}
+
+/**
+ * What a host message does to the store. A failure is kept for the block that draws it; a use that gets a good answer or
+ * is asked again (a refreshing mark, a new set that draws the blocks anew) drops its old note, so a later failure
+ * detected only in the frame never shows an earlier request's reason. Returns true for the failure message itself.
+ */
+export function routeFailure(store, m) {
+  if (!m || typeof m.type !== "string") return false;
+  if (m.type === "kton-workbench:failed") return store.put(m);
+  if (m.type === "kton-workbench:answer" && typeof m.use === "string" && m.error === undefined) store.clear(m.use);
+  else if (m.type === "kton-workbench:refreshing" && typeof m.use === "string") store.clear(m.use);
+  else if (m.type === "kton:set") store.clear();
+  return false;
 }
 
 /** What a failure is: the host's note, else read from the error's own text ("… timed out after 120 s"). */

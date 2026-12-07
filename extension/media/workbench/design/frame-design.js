@@ -14,7 +14,7 @@
 // It reads the plan from the host's kton:set (the same message the frame renders) and re-runs after each change.
 import { chipFor, sectionStamps, fullHash } from "./stamps.js";
 import { shownSection, navCount, stickyHeight } from "./nav.js";
-import { failureStore, showFailed } from "./failed.js";
+import { failureStore, routeFailure, showFailed } from "./failed.js";
 import { answerStore, indexBannerText, PREV_STRIP, signedText, staleText, updatingText } from "./refresh.js";
 
 const root = document.getElementById("kton-root");
@@ -38,6 +38,7 @@ globalThis.ktonWorkbench = {
 window.addEventListener("message", (e) => {
   const m = e.data;
   if (!m || typeof m.type !== "string") return;
+  routeFailure(failures, m); // keeps a failure note, and drops a use's old one when it is answered or asked again
   if (m.type === "kton:set" && m.plan) {
     plan = m.plan;
     document.getElementById("wb-top")?.remove();
@@ -53,7 +54,7 @@ window.addEventListener("message", (e) => {
   } else if (m.type === "kton-workbench:refreshing" && typeof m.use === "string") {
     if (!answers.has(m.use, m.token)) mark(boxOf(m.use), "host", m.since, m.token, m.external === true);
   } else if (m.type === "kton-workbench:failed") {
-    failures.put(m);
+    // kept by routeFailure above, for the block that draws it
   } else if (m.type === "kton-workbench:answer" && typeof m.use === "string") {
     answers.put(m);
     const box = boxOf(m.use);

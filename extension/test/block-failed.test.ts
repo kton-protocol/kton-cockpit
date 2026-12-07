@@ -142,5 +142,34 @@ test("a failure after good data keeps the data, marked stale with the reason and
   assert.match(r.staleText("Timed out after 120 s", Date.UTC(2026, 0, 1, 12, 0)), /^Not updated: Timed out after 120 s\. Showing the answer from before \d\d:\d\d\.$/);
   const frame = await import("node:fs").then((fs) => fs.readFileSync(join(process.cwd(), "media", "workbench", "design", "frame-design.js"), "utf8"));
   assert.match(frame, /failed\.querySelector\("p"\)\?\.textContent[^\n]*failed\.querySelector\("\[data-retry\]"\)/, "stale line: the reason from the callout's text (not the button), Retry pressing the callout's own");
-  assert.match(frame, /kton-workbench:failed"\) \{\s*failures\.put\(m\)/);
+  assert.match(frame, /routeFailure\(failures, m\)/, "the frame hands every host message to the failure store's router (it keeps a failure, drops an answered use's old one)");
+});
+
+test("a failure note no block took is dropped when its use gets a good answer, is refreshed, or the view is set again; a failure note is kept until then", async () => {
+  const { failureStore, routeFailure } = await media("design/failed.js");
+  const store = failureStore();
+  const note = (use: string, reason: string) => ({ type: "kton-workbench:failed", use, failed: true, reason });
+  assert.equal(routeFailure(store, note("a#one", "timed out after 120 s")), true);
+  // an answer with an error (a stale mark) leaves the note: the block may still draw it
+  routeFailure(store, { type: "kton-workbench:answer", use: "a#one", error: "x" });
+  assert.equal(store.take("a#one")?.reason, "timed out after 120 s");
+  // a good answer drops it: a later failure seen only in the frame shows its own reason, not the old one
+  routeFailure(store, note("a#one", "old reason"));
+  routeFailure(store, { type: "kton-workbench:answer", use: "a#one" });
+  assert.equal(store.take("a#one"), undefined);
+  // a new request for the use (a refreshing mark) drops it, and only that use's
+  routeFailure(store, note("a#one", "old"));
+  routeFailure(store, note("b#two", "other"));
+  routeFailure(store, { type: "kton-workbench:refreshing", use: "a#one" });
+  assert.equal(store.take("a#one"), undefined);
+  assert.equal(store.take("b#two")?.reason, "other");
+  // a new set draws the blocks anew: every note goes
+  routeFailure(store, note("a#one", "old"));
+  routeFailure(store, note("b#two", "old"));
+  routeFailure(store, { type: "kton:set", plan: {} });
+  assert.equal(store.take("a#one"), undefined);
+  assert.equal(store.take("b#two"), undefined);
+  // the block's own failure then reads its own text
+  const f = (await media("design/failed.js")).failureOf(new Error("the frame saw this"), store.take("a#one"));
+  assert.equal(f.reason, "the frame saw this");
 });
