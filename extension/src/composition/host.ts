@@ -756,6 +756,13 @@ export class CompositionHost {
     return true;
   }
 
+  /** The scopes a narrowed view reads: the frame says them in the view title's tooltip ("Reads: a, b"), never in the body. */
+  private reads: readonly string[] = [];
+  setReads(names: readonly string[]): void {
+    this.reads = names;
+    if (this.loads > 0) this.ui.post({ type: "kton-workbench:reads", scopes: names });
+  }
+
   /**
    * The line the latest ask of this view carried (cockpit #405: the own key is in no trust tier), "" when it carried none. The
    * frame shows it once at the top of the view, not per block, and drops it when the next answer comes without it.
@@ -771,7 +778,7 @@ export class CompositionHost {
     this.setPending = true;
     // the state is host-held as the frame reported it: vars and layout ({tab, ratio}), never acts (H8: held apart);
     // the last signature of this view rides along, so a frame reloaded after the dialog still confirms it
-    this.ui.post({ type: "kton:set", state: { ...this.state, acts: this.acts.forSet() }, plan: this.framePlan(), host: { name: "vscode", provides: VSCODE_PROVIDES, narrow: NARROW_PX }, ...(this.lastSigned ? { signed: this.lastSigned } : {}), ...(this.signedActs.length ? { signedActs: this.signedActs } : {}), ...(this.warning ? { warning: this.warning } : {}) });
+    this.ui.post({ type: "kton:set", state: { ...this.state, acts: this.acts.forSet() }, plan: this.framePlan(), host: { name: "vscode", provides: VSCODE_PROVIDES, narrow: NARROW_PX }, ...(this.lastSigned ? { signed: this.lastSigned } : {}), ...(this.signedActs.length ? { signedActs: this.signedActs } : {}), ...(this.warning ? { warning: this.warning } : {}), ...(this.reads.length ? { reads: this.reads } : {}) });
   }
 
   /** the guarded uses as last sent to the frame (JSON of [key, params] pairs) */

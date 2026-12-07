@@ -229,10 +229,10 @@ export function archComposition(o: ArchOptions): ArchBuilt {
   tables.head = { vars: ["admitted", "compositions", "blocks", "templates", "scopes", "claims"], rows: [{ admitted: String(inv.tiles.packages), compositions: String(inv.tiles.compositions), blocks: String(inv.tiles.blocks), templates: String(inv.tiles.templates), scopes: sec(r.config) || sec(r.scopes) ? String(scopeCount) : "", claims: total === undefined ? "" : String(total) }] };
 
   tables.compositions = {
-    vars: ["composition", "kind", "package", "parts", "uses", "subject", "layout", "params", "vars", "wiring", "hash", "openedFrom", "usedIn", "target"],
+    vars: ["composition", "kind", "package", "parts", "uses", "subject", "layout", "params", "vars", "wiring", "hash", "openedFrom", "usedIn", "reads", "target"],
     rows: inv.compositions.map((c) => ({
       composition: c.name, kind: c.kind, package: c.package, parts: String(c.partCount), uses: String(c.useCount), subject: c.subject, layout: c.layout, params: c.params.join(", "), vars: c.vars.join(", "),
-      wiring: wiringText(c.tree) + (c.truncated ? "\n(deeper parts are not shown)" : ""), hash: short(c.hash), openedFrom: c.openedFrom.join(", "), usedIn: c.usedIn.join(", "), target: `${ARCH_TARGET}composition/${c.package}/${c.name}`,
+      wiring: wiringText(c.tree) + (c.truncated ? "\n(deeper parts are not shown)" : ""), hash: short(c.hash), openedFrom: c.openedFrom.join(", "), usedIn: c.usedIn.join(", "), reads: c.reads.length ? `Reads: ${c.reads.join(", ")}` : "", target: `${ARCH_TARGET}composition/${c.package}/${c.name}`,
     })),
   };
   tables.blocks = {
@@ -277,7 +277,7 @@ export function archComposition(o: ArchOptions): ArchBuilt {
   const wiringBlocks: unknown[] = wiring.slice(0, MAX_WIRING).map(({ c, d }, i) => (diagrams[`wiring-${i + 1}`] = d, diagramBlock(`wiring-${i + 1}`, d, `Wiring of ${c.key}`)));
   if (wiring.length > MAX_WIRING) wiringBlocks.push(notice("wiring-more", `${wiring.length - MAX_WIRING} more compositions have wiring: see each one's details in the table.`));
   const compositionsPart = part("compositions", `Compositions · ${tables.compositions.rows.length}`, [
-    blocksOf("compositions", "compositions", { title: "Compositions", cols: ["composition", "kind", "package", "parts"], line2: ["uses|Uses", "subject|Subject", "layout|Layout"], details: ["params|Params", "vars|Vars", "wiring|Wiring", "hash|Member hash", "openedFrom|Opened from", "usedIn|Used in"], openAct: "target", emptyText: "No admitted package declares a composition yet. Packages with ui/compositions/*.json appear here after install and admission." }),
+    blocksOf("compositions", "compositions", { title: "Compositions", cols: ["composition", "kind", "package", "parts"], line2: ["uses|Uses", "subject|Subject", "layout|Layout", "reads|Reads"], details: ["params|Params", "vars|Vars", "wiring|Wiring", "hash|Member hash", "openedFrom|Opened from", "usedIn|Used in"], openAct: "target", emptyText: "No admitted package declares a composition yet. Packages with ui/compositions/*.json appear here after install and admission." }),
     blocksOf("blocks", "blocks", { title: "Blocks", cols: ["block", "package", "viewer", "usedBy"], labels: ["usedBy|used by"], line2: ["requires|Requires", "optional|Optional"], details: ["options|Options", "emits|Emits", "accepts|Accepts", "pin|Viewer pin", "uses|Used by"], openAct: "target", emptyText: "No admitted package declares a block yet." }),
     ...wiringBlocks,
   ]);

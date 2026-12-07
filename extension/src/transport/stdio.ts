@@ -480,7 +480,7 @@ export class StdioTransport extends CliTransport implements EventsSource {
   override ask(req: AskRequest): Promise<Outcome<AskResult>> {
     const why = checkAsk(req);
     if (why) return bad(why);
-    return this.outcomeOf("ask", req, assertAskResult);
+    return this.withGraphs(req, (r) => this.outcomeOf("ask", r, assertAskResult));
   }
 
   /** serve's `say/batch` came with the stored fields on a refusal (v0.5.16): a cockpit that lists it sends them. */

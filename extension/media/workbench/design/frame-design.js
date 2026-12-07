@@ -45,9 +45,13 @@ window.addEventListener("message", (e) => {
     if (m.signed && typeof m.signed === "object") lastSigned = m.signed;
     if (Array.isArray(m.signedActs)) signedActs = m.signedActs.filter((a) => a && typeof a.use === "string");
     warningText = typeof m.warning === "string" ? m.warning : "";
+    readsOf = Array.isArray(m.reads) ? m.reads.filter((x) => typeof x === "string") : [];
   } else if (m.type === "kton-workbench:index") {
     indexState = m.state && typeof m.state === "object" ? m.state : null;
     showIndex();
+  } else if (m.type === "kton-workbench:reads") {
+    readsOf = Array.isArray(m.scopes) ? m.scopes.filter((x) => typeof x === "string") : [];
+    showReads();
   } else if (m.type === "kton-workbench:warning") {
     warningText = typeof m.text === "string" ? m.text : "";
     showWarning();
@@ -192,6 +196,15 @@ function showIndex() {
 }
 setInterval(() => indexState && typeof indexState.buildingSince === "number" && showIndex(), 1000);
 
+// ---- a narrowed view says what it reads in its title's tooltip ("Reads: a, b"): nowhere in the body, no count of what is left out
+let readsOf = [];
+function showReads() {
+  const h = document.querySelector(".wb-head h1");
+  if (!h) return;
+  if (readsOf.length) h.setAttribute("title", `Reads: ${readsOf.join(", ")}`);
+  else h.removeAttribute("title");
+}
+
 // ---- the one line when the asks of this view carry a warning (the own key is in no trust tier): once per view, not per block
 let warningText = "";
 function showWarning() {
@@ -307,6 +320,7 @@ function decorate() {
     }
     showSigned();
     showWarning();
+    showReads();
     topHeight(bar);
     spy();
     for (const box of root.querySelectorAll(".kton-block[data-use]")) keepShown(box);

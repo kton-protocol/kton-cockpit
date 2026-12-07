@@ -181,6 +181,12 @@ export interface AskRequest {
   /** Typed values (cockpit v0.5.3, SPEC §9.9): an IRI, or a literal with a datatype; never query text. */
   readonly bindTerms?: Readonly<Record<string, BoundTerm>>;
   readonly limit?: number;
+  /**
+   * Narrow a plain query to these scopes (names or seeds) and loaded files (hashes): kton-cockpit #386, SPEC §9.9. The unscoped
+   * claims and the steps stay in. A cockpit that does not take the field is asked again without it (the view is wide, never
+   * refused, never empty); a name that is no scope of the repository is the cockpit's refusal (`argument`).
+   */
+  readonly graphs?: readonly string[];
   readonly dataset?: "claims" | "nanopub";
   readonly format?: "sparql-results+json";
   /** How long the cockpit may run the query (1–120 s; its default is 30 s). A view's first ask after a signature waits

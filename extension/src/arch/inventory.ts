@@ -76,6 +76,8 @@ export interface CompositionRow {
   readonly openedFrom: readonly string[];
   /** the compositions that nest it */
   readonly usedIn: readonly string[];
+  /** the scopes a narrowed entry opens it on (records, reads): what its queries read; empty for a wide view */
+  readonly reads: readonly string[];
 }
 
 export interface BlockRow {
@@ -287,9 +289,11 @@ export function deriveInventory(input: InventoryInput): Inventory {
   const actSites = new Map<string, Array<UseSite & { label: string }>>();
   const nestedBy = new Map<string, Set<string>>();
   const openedFrom = new Map<string, string[]>();
+  const narrowReads = new Map<string, string[]>();
   for (const e of loaded.entries) {
     if (!e.composition) continue;
     const k = `${e.package}/${e.composition}`;
+    if (e.scopes?.narrow) narrowReads.set(k, [...new Set([...(narrowReads.get(k) ?? []), ...(e.scopes.records ? [e.scopes.records] : []), ...(e.scopes.reads ?? [])])]);
     openedFrom.set(k, [...(openedFrom.get(k) ?? []), `${e.slot} (ui/${e.file.replace(/^ui\//, "")})`]);
   }
   for (const p of pkgs) {
@@ -322,11 +326,12 @@ export function deriveInventory(input: InventoryInput): Inventory {
         hash: c.hash,
         openedFrom: [],
         usedIn: [],
+        reads: [],
       });
     }
   }
   const compositionsOut = compositions
-    .map((c) => ({ ...c, openedFrom: openedFrom.get(c.key) ?? [], usedIn: [...(nestedBy.get(c.key) ?? [])].sort() }))
+    .map((c) => ({ ...c, openedFrom: openedFrom.get(c.key) ?? [], reads: narrowReads.get(c.key) ?? [], usedIn: [...(nestedBy.get(c.key) ?? [])].sort() }))
     .sort((a, b) => a.key.localeCompare(b.key));
 
   // ---- blocks ----

@@ -117,6 +117,12 @@ function handle(m) {
         send({ method: "$/progress", params: { id } });
       }
       if (params.name === "warned") return send({ id, result: { ...ASK("1"), warnings: ["this checkout's own claims (key abcdef0123456789, .kton/keys/self/me.pub) are left out of every answer here: no trust tier holds its public half", 7] } });
+      // a narrowed plain ask (kton-cockpit #386): the answer names what it was narrowed to and the claim graphs it read; FAKE_SERVE_NO_GRAPHS: a cockpit that does not take the field
+      if (params.graphs !== undefined) {
+        if (process.env.FAKE_SERVE_NO_GRAPHS) return send({ id, error: { code: -32602, message: 'json: unknown field "graphs"' } });
+        const a = ASK("1");
+        return send({ id, result: { ...a, sparql: { ...a.sparql, graphs: params.graphs, claimGraphs: [{ graph: "urn:kton:view:s1:scope:aa", label: "qm-a", claims: 2 }, { graph: "urn:kton:view:s1:unscoped", unscoped: true, claims: 1 }] } } });
+      }
       if (params.name === "nope") return refuse(id, "query.unknown", "no allowed package brings the query nope");
       return send({ id, result: { query: "sparql", ref: "", raw: "", sparql: { results: { head: { vars: ["n"] }, results: { bindings: [{ n: { type: "literal", value: "7" } }] } } } } });
     case "say":
