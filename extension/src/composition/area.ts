@@ -644,7 +644,9 @@ export class PackagesArea {
     const children: TreeNode[] = [
       ...Object.keys(l.packages).sort().map((name) => ({ id: `pkg:${name}`, label: name, description: "admitted", children: rendered.filter((e) => e.package === name).map((e) => ({ id: `slot:${entryKey(e)}`, label: e.label, description: e.slot, ...(e.slot === "review-view" ? { tooltip: "A review view opens for a waiting proposal: click to open it for one", command: { id: ENTRY_CMD, args: [entryKey(e)] } } : {}) })) })),
       ...l.refusals.map((r, i) => ({ id: `ref:${i}:${r.package}`, label: r.package, description: `refused: ${r.code}`, tooltip: r.reason, children: [{ id: `ref:${i}:why`, label: r.reason, description: r.file }] })),
-      ...l.notAdmitted.map((n) => ({ id: `na:${n}`, label: n, description: "installed, not admitted" })),
+      // one row per name: several installed versions of a package that is not admitted share its name, and a tree id
+      // may be registered only once (a second `na:<name>` is refused by VS Code with an error on every load)
+      ...notAdmittedRows(l.notAdmitted),
       ...listed.map((e) => ({ id: `listed:${entryKey(e)}`, label: `${e.package}: ${e.label}`, description: "not rendered", tooltip: e.why })),
     ];
     const tiles = rendered.filter((e) => e.slot === "home-tile").map((e) => ({ id: `tile:${entryKey(e)}`, label: e.label, description: this.numbers.get(entryKey(e)) ?? "…" }));
@@ -1156,6 +1158,17 @@ export function viewSubject(e: SlotEntry): Subject {
 export function slotLabel(e: { readonly slot: string; readonly label: string }): string {
   const kind = e.slot === "review-view" ? "Review" : e.slot === "record-view" ? "Record" : e.slot;
   return new RegExp(`\\b${kind}\\b`, "i").test(e.label) ? e.label : `${kind} · ${e.label}`;
+}
+
+/**
+ * Home's rows for installed packages that are not admitted: one per name, in the order first seen, with how many
+ * versions are installed when there is more than one. Older versions stay installed next to the admitted one, so a name
+ * can come several times, and a tree id may be registered only once.
+ */
+export function notAdmittedRows(names: readonly string[]): TreeNode[] {
+  const count = new Map<string, number>();
+  for (const n of names) count.set(n, (count.get(n) ?? 0) + 1);
+  return [...count].map(([n, k]) => ({ id: `na:${n}`, label: n, description: k > 1 ? `installed, not admitted · ${k} versions` : "installed, not admitted" }));
 }
 
 /** The scope labels an entry declares: where its acts sign (records) and what it reads. */
