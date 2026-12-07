@@ -856,7 +856,7 @@ export class PackagesArea {
    * repository and branch from the use's options) with the reviews of the use's reviews query. Never throws: a failure is the
    * model's reason.
    */
-  async pushModel(pkg: string, o: Readonly<Record<string, unknown>>): Promise<PushModel> {
+  async pushModel(pkg: string, o: Readonly<Record<string, unknown>>, actId?: string): Promise<PushModel> {
     const [repo, head, reviewsQ] = ["repo", "head", "reviews"].map((k) => (typeof o[k] === "string" ? (o[k] as string).trim() : ""));
     const fail = (why: string) => pushModel({ repo: repo ?? "", branch: head ?? "", st: { why }, reviews: [], now: Date.now() });
     if (!repo || !head || !reviewsQ) return fail("the push block needs its options repo, head and reviews");
@@ -872,14 +872,14 @@ export class PackagesArea {
       const t = reviewedSha(sha, reviews);
       return t === "no review found" ? undefined : t;
     }, UPSTREAM);
-    return pushModel({ repo, branch: head, st, reviews, now: Date.now() });
+    return { ...pushModel({ repo, branch: head, st, reviews, now: Date.now() }), ...(actId ? { actId } : {}) };
   }
 
   private async withReviewState(plan: Plan): Promise<Plan> {
     const uses = await Promise.all(plan.uses.map(async (u) => {
       const o = (u as { options?: Record<string, unknown> }).options;
       // a push block: its model (the commits not on origin/<branch> and their reviews), not the sign gate's lines
-      if (isPushUse(u)) return { ...u, options: { ...o, push: await this.pushModel(((u as { query?: { package?: string } }).query?.package) ?? plan.root.package, o ?? {}) } };
+      if (isPushUse(u)) return { ...u, options: { ...o, push: await this.pushModel(((u as { query?: { package?: string } }).query?.package) ?? plan.root.package, o ?? {}, hostActId(u)) } };
       const r = requireReviewedOf(o);
       if (!r) return u;
       const pkg = ((u as { query?: { package?: string } }).query?.package) ?? plan.root.package;
@@ -923,12 +923,12 @@ export class PackagesArea {
     const wideUses = new Set<string>();
     const narrowed: NarrowedReads | undefined = narrow?.length ? { scopes: new Set(narrow), byUse: new Map() } : undefined;
     // push blocks (viewers/push): their model is read again after a push, on Refresh, and checked again when the act runs
-    const pushUses = plan.uses.filter(isPushUse).map((u) => ({ key: u.key, pkg: (u as { query?: { package?: string } }).query?.package ?? plan.root.package, o: ((u as { options?: Record<string, unknown> }).options ?? {}) }));
+    const pushUses = plan.uses.filter(isPushUse).map((u) => ({ key: u.key, pkg: (u as { query?: { package?: string } }).query?.package ?? plan.root.package, o: ((u as { options?: Record<string, unknown> }).options ?? {}), act: hostActId(u) }));
     const lastPush = new Map<string, PushModel>(pushUses.map((p) => [p.key, p.o["push"] as PushModel]));
     const rereadPush = async (key: string): Promise<PushModel | undefined> => {
       const p = pushUses.find((x) => x.key === key);
       if (!p) return undefined;
-      const m = await this.pushModel(p.pkg, p.o);
+      const m = await this.pushModel(p.pkg, p.o, p.act);
       lastPush.set(key, m);
       host?.setUseOptions(key, { push: m });
       return m;
@@ -1309,6 +1309,12 @@ export function withScopeEmpty<U extends object>(u: U, names: readonly string[])
   const m = base === undefined ? undefined : /^No (.+?)\.?$/.exec(base.trim());
   if (!m || names.length === 0 || / yet\.?$/.test(base ?? "")) return u;
   return { ...u, options: { ...o, emptyText: `No ${m[1]} in ${names.join(", ")} yet.` } };
+}
+
+/** The key a use's host act is mapped under in host.json ("<package>/<id>"), as the plan declares it. */
+function hostActId(u: object): string | undefined {
+  const a = ((u as { acts?: Array<{ intent?: string; id?: string; package?: string }> }).acts ?? []).find((x) => x.intent === "host");
+  return a?.id ? `${a.package ?? ""}/${a.id}`.replace(/^\//, "") : undefined;
 }
 
 /** A use of the built-in push block (viewers/push): its plan carries `block` as `<package>/push`. */

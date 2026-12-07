@@ -30,7 +30,7 @@ export function mount(el, ctx) {
   const failed = LAST.get(ctx.use.key);
   const off = m.act?.disabled;
   // the act is the window's to map (.kton/local/host.json): without a mapping there is no button, and the block says so
-  const unmapped = m.act && !act ? "Not offered here: this window does not map the push command (host.json)" : "";
+  const unmapped = m.act && !act ? `Push is not set up in this window: map ${m.actId ?? "the push act"} in .kton/local/host.json` : "";
   const line = act ? cliLine(act, m) : "";
   const tip = [m.act?.label, off, line ? `CLI: ${line}` : ""].filter(Boolean).join("\n");
   const rows = (m.rows ?? [])
@@ -42,7 +42,7 @@ export function mount(el, ctx) {
   el.innerHTML =
     `<section class="push" data-push data-state="${esc(m.state)}">` +
     `<header class="push-head"><p class="push-title" data-testid="push-header">${esc(m.header)}</p>` +
-    (unmapped ? `<p class="push-why" data-testid="push-why">${esc(unmapped)}</p>` : "") +
+    (unmapped ? `<p class="push-why push-muted kton-muted" data-testid="push-why">${esc(unmapped)}</p>` : "") +
     (m.act && act ? `<div class="push-act"><button type="button" class="primary" data-push-act data-testid="push-act"${off ? " disabled" : ""} data-tip="${esc(tip)}">${esc(m.act.label)}</button>${off ? `<span class="push-why" data-testid="push-why">${esc(off)}</span>` : ""}<span class="push-out push-missing" data-push-out data-testid="push-out">${failed ? esc(failed) : ""}</span></div>` : "") +
     `</header>${rows ? `<ol class="push-rows">${rows}</ol>` : ""}</section>`;
   const b = el.querySelector?.("[data-push-act]");

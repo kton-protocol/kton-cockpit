@@ -82,6 +82,7 @@ test("@upstream: not fetched: a repository that knows no origin branch at all, o
   writeFileSync(join(lone, "x"), "x");
   sh(lone, "add", "x");
   sh(lone, "commit", "-q", "-m", "x");
+  sh(lone, "remote", "add", "origin", w.origin); // origin is configured, nothing was fetched
   assert.deepEqual(await reviewedState(w.mirrors, "lone", "main", none, {}, 50, UPSTREAM), { why: "origin/main not fetched: fetch, then Refresh" });
   // the ref is there, its commit is not
   mkdirSync(join(lone, ".git", "refs", "remotes", "origin"), { recursive: true });
@@ -93,7 +94,9 @@ test("@upstream: not fetched: a repository that knows no origin branch at all, o
 test("@upstream: head must be a branch of the repository; the age of the last fetch is FETCH_HEAD's mtime", async () => {
   const w = world();
   w.commit("b", "second");
-  assert.match(((await reviewedState(w.mirrors, "app", "nope", none, {}, 50, UPSTREAM)) as { why: string }).why, /nope is no branch of app/);
+  // the repository is on main (a branch); "nope" is no branch of it, and it says where the repository is
+  const at = sh(w.dir, "rev-parse", "--short=7", "HEAD");
+  assert.equal(((await reviewedState(w.mirrors, "app", "nope", none, {}, 50, UPSTREAM)) as { why: string }).why, `app is not on a branch (at ${at}): check out a branch, then Refresh`);
   sh(w.dir, "fetch", "-q", "origin");
   const t = new Date(Date.now() - 2 * 3600_000);
   utimesSync(join(w.dir, ".git", "FETCH_HEAD"), t, t);
@@ -339,6 +342,25 @@ test("the push block: header and act above the list; the missing-review commits 
   assert.doesNotMatch(none, /<button/);
   // not mapped in this window: no button, and it says so
   const unmapped = await drawPush(model, []);
-  assert.match(unmapped, /does not map the push command/);
+  assert.match(unmapped, /Push is not set up in this window: map the push act in \.kton\/local\/host\.json/);
+  assert.match(unmapped, /push-muted kton-muted/);
+  assert.match(await drawPush({ ...model, actId: "qa.push/push-app" }, []), /map qa\.push\/push-app in \.kton\/local\/host\.json/);
   assert.doesNotMatch(unmapped, /<button/);
+});
+
+test("@upstream: a repository with no remote named origin: 'has no remote origin', no fetch hint; one with origin but no ref keeps its wording", async () => {
+  const w = world();
+  const lone = join(w.mirrors, "lone");
+  mkdirSync(lone);
+  execFileSync("git", ["init", "-q", "-b", "main", lone], { env: ENV });
+  writeFileSync(join(lone, "x"), "x");
+  sh(lone, "add", "x");
+  sh(lone, "commit", "-q", "-m", "x");
+  assert.deepEqual(await reviewedState(w.mirrors, "lone", "main", none, {}, 50, UPSTREAM), { why: "lone has no remote origin" });
+  // another remote name is no origin
+  sh(lone, "remote", "add", "upstream", w.origin);
+  assert.deepEqual(await reviewedState(w.mirrors, "lone", "main", none, {}, 50, UPSTREAM), { why: "lone has no remote origin" });
+  // origin exists but nothing was fetched: the old wording
+  sh(lone, "remote", "add", "origin", w.origin);
+  assert.deepEqual(await reviewedState(w.mirrors, "lone", "main", none, {}, 50, UPSTREAM), { why: "origin/main not fetched: fetch, then Refresh" });
 });

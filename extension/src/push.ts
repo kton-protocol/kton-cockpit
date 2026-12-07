@@ -24,6 +24,8 @@ export interface PushModel {
   readonly rows: readonly PushRow[];
   /** the act's label ("Push to origin/main") and, when it is off, why and what to do; absent: no act at all */
   readonly act?: { readonly label: string; readonly disabled?: string };
+  /** the key the window maps the use's host act under ("<package>/<id>"): the block says it when the act is not mapped */
+  readonly actId?: string;
 }
 
 const SHORT = 7;

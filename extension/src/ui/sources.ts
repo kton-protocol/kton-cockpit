@@ -344,7 +344,13 @@ export async function reviewedState(mirrors: string, repo: string, head: string,
  */
 async function upstreamState(dir: string, repo: string, head: string, reviewOf: (sha: string) => string | undefined, cap: number, git: (args: string[]) => Promise<string | undefined>): Promise<ReviewedState | { why: string }> {
   const ref = `refs/remotes/origin/${head}`;
-  if ((await git(["show-ref", "--verify", "--quiet", `refs/heads/${head}`])) === undefined) return { why: `${head} is no branch of ${repo}` };
+  if ((await git(["show-ref", "--verify", "--quiet", `refs/heads/${head}`])) === undefined) {
+    // not on a branch (a detached HEAD, or the branch is not there): say where the repository is, and what to do
+    const at = (await git(["rev-parse", "--short=7", "--verify", "--quiet", "HEAD"]))?.trim();
+    return { why: at ? `${repo} is not on a branch (at ${at}): check out a branch, then Refresh` : `${head} is no branch of ${repo}` };
+  }
+  // no remote named origin at all: nothing to fetch from or push to, so no hint about fetching
+  if (!(await git(["config", "--get", "remote.origin.url"]))?.trim()) return { why: `${repo} has no remote origin` };
   const headSha = (await git(["rev-parse", "--verify", "--quiet", `refs/heads/${head}^{commit}`]))?.trim();
   if (!headSha) return { why: `${repo} has no commit at ${head}` };
   // the ref is a file or a packed line; one whose commit is missing is not "no origin branch" but "not fetched"
