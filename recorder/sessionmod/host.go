@@ -313,8 +313,10 @@ type State struct {
 	// a person must answer), attached (a person has its terminal), busy, idle.
 	State string `json:"state"`
 	// Waiting: wakes are kept for it (pending > 0), as a column a badge can test.
-	Waiting bool    `json:"waiting"`
-	Marker  *Marker `json:"-"`
+	Waiting bool `json:"waiting"`
+	// Wakes says the kept wakes as text for a row: "3 waiting", empty when none (a tree drops empty values).
+	Wakes  string  `json:"wakes"`
+	Marker *Marker `json:"-"`
 }
 
 // Who is the state of one session: who runs it, busy or idle, how many terminals watch it.
@@ -337,6 +339,9 @@ func (h *Host) Who(name string) (State, error) {
 		st.Attached = h.clients(name)
 	}
 	st.Waiting = st.Pending > 0
+	if st.Waiting {
+		st.Wakes = strconv.Itoa(st.Pending) + " waiting"
+	}
 	switch {
 	case !st.Running:
 		st.State = "stopped"
