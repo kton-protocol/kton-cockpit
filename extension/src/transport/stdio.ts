@@ -185,7 +185,9 @@ export class StdioConnection {
       /* the process is gone: its end fails what waits */
     }
     setTimeout(() => {
-      if (!c.killed && c.exitCode === null && c.signalCode === null) killGroup(c);
+      // the group can outlive its leader: a serve process that exited on `exit` may have left children of its own, and
+      // they go with it (on POSIX the group is killed even after a clean exit; an empty group is a no-op)
+      if (GROUPS || (!c.killed && c.exitCode === null && c.signalCode === null)) killGroup(c);
     }, graceMs).unref();
   }
 

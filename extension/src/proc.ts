@@ -1,6 +1,8 @@
 // Child processes the extension may kill (a timeout, a cancel, a dropped connection) are started in their own process group
 // and killed as a group, so a grandchild of the killed command does not outlive it, re-parented to PID 1 where nobody reaps
-// it. POSIX only: Windows has no negative pids, and there the children are run and killed as before.
+// it. POSIX only: Windows has no negative pids, and there the children are run and killed as before. On POSIX `detached`
+// is setsid: the child leads its own session as well as its group, so it has no controlling terminal (a prompt that opens
+// /dev/tty can't ask; the extension host has none to give anyway).
 import { execFile, spawn, type ChildProcess, type ExecFileException, type ExecFileOptions } from "node:child_process";
 
 export const GROUPS = process.platform !== "win32";
@@ -57,18 +59,21 @@ export function execFileGrouped(
   const child = spawn(file, args as string[], { cwd, env, shell: false, windowsHide, detached: true, stdio: ["pipe", "pipe", "pipe"] });
   const out: Buffer[] = [];
   const err: Buffer[] = [];
-  let size = 0;
   let timedOut = false;
   let overflow = false;
   let done = false;
   let timer: NodeJS.Timeout | undefined;
-  const take = (into: Buffer[]) => (d: Buffer) => {
-    size += d.length;
-    into.push(d);
-    if (size > maxBuffer && !overflow) {
-      overflow = true;
-      killGroup(child, graceMs);
-    }
+  // maxBuffer holds for each stream on its own, as execFile counts it (not stdout and stderr together)
+  const take = (into: Buffer[]) => {
+    let size = 0;
+    return (d: Buffer) => {
+      size += d.length;
+      into.push(d);
+      if (size > maxBuffer && !overflow) {
+        overflow = true;
+        killGroup(child, graceMs);
+      }
+    };
   };
   child.stdout?.on("data", take(out));
   child.stderr?.on("data", take(err));
