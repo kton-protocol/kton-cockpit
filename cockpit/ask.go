@@ -208,9 +208,23 @@ type AskResult struct {
 	// whether the registries were the ones it held from an earlier call, and since when. Absent
 	// when they were opened for this call.
 	Index *binaries.Answered `json:"index,omitempty"`
+	// Warnings are what the person should know about the answer that is not part of it: today, that
+	// this checkout's own signing key is in no trust tier, so what it signs is left out of every answer
+	// here (SPEC §9.1). A warning never changes the answer.
+	Warnings []string `json:"warnings,omitempty"`
 }
 
+// Ask answers a query, with the warnings of OwnKeyWarnings on every answer it gives.
 func (c *Cockpit) Ask(ctx context.Context, in AskRequest) (*AskResult, error) {
+	var cfg *config.Config
+	out, err := c.ask(ctx, in, &cfg)
+	if err == nil && out != nil && cfg != nil {
+		out.Warnings = append(out.Warnings, verify.OwnKeyWarnings(cfg)...)
+	}
+	return out, err
+}
+
+func (c *Cockpit) ask(ctx context.Context, in AskRequest, loaded **config.Config) (*AskResult, error) {
 	if len(in.Cut) > 0 && in.Query != "ray" {
 		return nil, Refuse("argument", "SPEC §9.7", "cut applies to query ray only, not %q", in.Query)
 	}
@@ -226,6 +240,7 @@ func (c *Cockpit) Ask(ctx context.Context, in AskRequest) (*AskResult, error) {
 		return nil, Refuse("verb.disabled", "SPEC §6", "ask is disabled by this repo's cockpit.config.json")
 	}
 	tr.Mark("open (configuration)")
+	*loaded = cfg
 	if in.Query == "sparql" {
 		ix, err := LinkedIndex("ask sparql")
 		if err != nil {

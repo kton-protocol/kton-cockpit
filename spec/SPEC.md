@@ -1135,6 +1135,16 @@ not write, and one record it cannot place would otherwise deny every answer that
 > `TestTierKeys_IndexesEveryConfiguredKeyByItsKeyid`,
 > `TestVerifiedSignerKeyID_AStrangerIsUntrustedNotAnError`.
 
+A checkout whose own signing key no trust tier holds leaves its own records out of every answer it
+reads, and an empty answer then looks like "nothing is there" (userinterface W3). Every `ask` answer
+MUST then carry `warnings`, one per such key (its claims key, its fotons key), and the command line
+MUST print each on stderr; the answer is otherwise the same, and it is never refused. `index status`
+MUST say the same in its text and in `--json`'s `warnings`, whether or not a daemon runs, since the
+views hold only what the tiers hold; `doctor` names each such key as a step the verbs need (exit 3, §6).
+
+> **Checked by:** `TestAsk_WarnsWhenTheOwnKeyIsInNoTier`, `TestOwnKeyInNoTier_AskWarnsAndDoctorNamesIt`,
+> `TestIndexStatus_WarnsWhenTheOwnKeyIsInNoTier`.
+
 ### 9.2 Filtering
 
 A filter MAY narrow. It MUST NOT widen: no dimension can surface a record the trust configuration
