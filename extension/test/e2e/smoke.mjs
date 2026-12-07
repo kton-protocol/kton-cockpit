@@ -1731,7 +1731,7 @@ if (seed.w?.proposal && selected("W")) {
     await closeEditors();
   });
 
-  await step("W", 11, "side-bar tree: a composition placed in the side bar shows the host source's rows grouped under one parent level, with a badge; an inline confirm act runs from the tree (Click again to Stop, then Done); a source the window does not map shows one row naming the tree", async () => {
+  await step("W", 11, "side-bar tree: a composition placed in the side bar shows the host source's rows grouped under one parent level, with a badge; an inline confirm act runs from the tree (Click again to Stop, then Done); a mapped source that fails shows one row naming the tree, and a source the window does not map is not shown at all", async () => {
     // gated like W.10: the package is built only with KTONPKG_HOST_REF, and only a cockpit that lists host sources serves it
     if (!existsSync(`${WORK}/bin/scope-host`)) return void console.log("skipped W.11: qa.hostacts not built (KTONPKG_HOST_REF unset)");
     const listed = JSON.parse((await cockpit(["ui", "list", "--json"], undefined, { repo: "repo-w" })).stdout).packages.find((p) => p.name === "qa.hostacts");
@@ -1770,11 +1770,15 @@ if (seed.w?.proposal && selected("W")) {
     check((await r2.locator('.actions a[aria-label="kton workbench: row action 1"]').count()) === 0, "Stop is not offered on a row whose state is gone");
     await shot("w-tree");
     // the source the window does not map: one row, named by the tree's title
-    const lost = page.locator(".monaco-list-row", { hasText: "Tree lost could not be read" });
-    if ((await lost.count()) === 0) await page.locator(".pane-header", { hasText: "Tree lost" }).first().click();
-    await lost.first().waitFor({ timeout: 30000 });
-    check((await lost.count()) === 1, "an unmapped source shows ONE row naming the tree", 1, await lost.count());
-    await shot("w-tree-lost");
+    // a MAPPED source that fails (mapped to /bin/false): one row naming the tree and the reason
+    const broken = page.locator(".monaco-list-row", { hasText: "Tree broken could not be read" });
+    if ((await broken.count()) === 0) await page.locator(".pane-header", { hasText: "Tree broken" }).first().click();
+    await broken.first().waitFor({ timeout: 30000 });
+    check((await broken.count()) === 1, "a mapped source that fails shows ONE row naming the tree", 1, await broken.count());
+    // a source host.json does not map is not offered: no view, no failure row
+    check((await page.locator(".pane-header", { hasText: "Tree lost" }).count()) === 0, "the tree over an unmapped source is not shown (no view)", 0, await page.locator(".pane-header", { hasText: "Tree lost" }).count());
+    check((await rowCount("Tree lost could not be read")) === 0, "and no failure row for it", 0, await rowCount("Tree lost could not be read"));
+    await shot("w-tree-broken");
     // a text host source in a view: preformatted text, wrapping, no sideways scroll
     await closeEditors();
     await views();

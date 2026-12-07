@@ -201,3 +201,43 @@ test("an act that ends makes the package's sources read again (afterAct)", async
   await tick();
   assert.equal(reads, before + 1);
 });
+
+test("sync: a tree whose source is no longer offered (unmapped after a host.json change) leaves its slot, and comes back when offered", async () => {
+  const clock = new Clk();
+  const shown: Array<ReadonlyArray<SlotView | undefined>> = [];
+  let offered: PlacedTree[] = [placed()];
+  const sb = new SideBar({
+    source: { placedTrees: async () => offered, treeRows: async () => ok(ROWS) },
+    port: { show: (s) => void shown.push(s) }, identityName: () => "me", log: () => undefined, clock, now: () => clock.t,
+  });
+  await sb.sync();
+  assert.equal(shown[shown.length - 1]?.[0]?.title, "Sessions");
+  offered = [];
+  await sb.sync();
+  assert.deepEqual(shown[shown.length - 1]?.filter(Boolean), [], "no slot, no view, no failure row");
+  offered = [placed()];
+  await sb.sync();
+  assert.equal(shown[shown.length - 1]?.[0]?.title, "Sessions");
+});
+
+test("a use over an unmapped host source is omitted from the frame's plan; its answer is empty", async () => {
+  const { CompositionHost } = await import("../src/composition/host.js");
+  const src = { package: "p", id: "sessions", format: "rows" as const, columns: ["name"] };
+  const plan = { root: { package: "p", composition: "c" }, subject: { iri: "s" }, uses: [{ key: "c#b", block: "rows", requires: ["host@1"], optional: [], host: src }] };
+  const mapped = (on: boolean) => {
+    const config: HostConfig = { actions: new Map(), sources: new Map(on ? [["p/sessions", { argv: ["cat"], env: {} }]] : []) };
+    const sources = new HostSources({ config: () => config, capture: async () => ({ ok: true, stdout: '[{"name":"a"}]' }) });
+    return { ...hostOf(config), sources };
+  };
+  for (const on of [false, true]) {
+    const posted: Array<Record<string, unknown>> = [];
+    const backend = { host: mapped(on), query: async () => ({}), bytes: async () => new Uint8Array(), open: async () => "", act: async () => "cancelled" as const, run: async () => "" };
+    const h = new CompositionHost(plan as never, { packages: {}, controls: new Map() } as never, backend as never, { post: (m) => posted.push(m as Record<string, unknown>), log: () => undefined });
+    await h.onMessage({ type: "kton:ready" });
+    const set = posted.find((m) => m["type"] === "kton:set") as { plan: { uses: Array<{ empty?: string }> } };
+    assert.equal(set.plan.uses[0]?.empty, on ? undefined : "omit");
+    await h.onMessage({ type: "kton:request", id: "1", cap: "query@1", args: { use: "c#b" } });
+    const data = posted.find((m) => m["type"] === "kton:data") as { result: { results: { bindings: unknown[] } } };
+    assert.equal(data.result.results.bindings.length, on ? 1 : 0);
+  }
+});

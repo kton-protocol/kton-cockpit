@@ -1071,6 +1071,8 @@ export class PackagesArea {
           const tree = treeDeclOf((plan.root as { options?: { tree?: unknown } }).options?.tree ?? o.tree);
           const use = plan.uses.find((u) => u.host !== undefined || u.query !== undefined);
           if (!tree || !use) throw new Error("the plan carries no tree or no sourced use");
+          // a source the window's host.json does not map is not offered: no slot, no view, no failure row (a missing file maps nothing)
+          if (use.host && !this.path.host?.sources?.mapped(use.host)) continue;
           const acts = (use.acts ?? []).filter((a) => a.intent === "host").map((a) => a as unknown as TreeAct);
           // a composition has no title of its own (ktonpkg decodes strictly): the view entry that names it says one, else its first part's heading
           const entry = loaded.entries.find((e) => e.package === pkg.name && e.composition === name);

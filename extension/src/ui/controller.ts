@@ -240,6 +240,8 @@ export class Workbench {
       ...(this.host.hostActions ? { host: this.host.hostActions } : {}),
     }, cfg.vendoredViewers, cfg.builtinPackage);
     if (host.sideBar) this.sideBar = new SideBar({ source: this.packages, port: host.sideBar, ...(host.hostActions ? { host: host.hostActions } : {}), identityName: () => this.identity.hintName, log: (l) => host.log(l) });
+    // the window's host.json changed: a tree whose source became mapped appears, one whose source is unmapped goes
+    if (host.sideBar) host.hostActions?.onChange(() => void this.sideBar?.sync());
     if (cfg.guardRules) this.packages.guardMode = cfg.guardRules;
     if (cfg.askPending) this.packages.askPending = cfg.askPending;
     this.surface = cfg.surfaces.some((s) => s.name === cfg.initialSurface) ? (cfg.initialSurface as string) : ALL;

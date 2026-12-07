@@ -22,7 +22,8 @@ export interface SourceRef {
 export type SourceAnswer =
   | { readonly ok: true; readonly format: "rows"; readonly columns: readonly string[]; readonly rows: ReadonlyArray<Readonly<Record<string, string>>> }
   | { readonly ok: true; readonly format: "text"; readonly text: string }
-  | { readonly ok: false; readonly why: string };
+  /** `unmapped`: the window config does not map it: not offered, never a failure row */
+  | { readonly ok: false; readonly why: string; readonly unmapped?: true };
 
 export const keyOf = (r: Pick<SourceRef, "package" | "id">): string => `${r.package}/${r.id}`;
 
@@ -63,6 +64,8 @@ export function parseRows(stdout: string, columns: readonly string[]): { rows: A
 
 /** The answer as the frame gets a query's rows (SPARQL JSON); text as {text}. A failure is the one row, never counted. */
 export function frameAnswer(ref: SourceRef, a: SourceAnswer): Record<string, unknown> {
+  // not mapped: not offered (the frame's plan marks the use omitted); the answer is empty, never a failure row
+  if (!a.ok && a.unmapped) return ref.format === "text" ? { text: "" } : { head: { vars: [...(ref.columns ?? [])] }, results: { bindings: [] } };
   if (a.ok && a.format === "text") return { text: a.text };
   if (!a.ok && ref.format === "text") return { text: `${ref.id} could not be read: ${a.why}`, failed: true };
   const columns = a.ok && a.format === "rows" ? a.columns : ref.columns?.length ? ref.columns : ["text"];
@@ -137,7 +140,7 @@ export class HostSources {
     const ref = e.ref;
     const mapped = this.deps.config().sources?.get(keyOf(ref));
     let a: SourceAnswer;
-    if (!mapped) a = { ok: false, why: `not mapped in ${HOST_CONFIG_PATH}` };
+    if (!mapped) a = { ok: false, why: `not mapped in ${HOST_CONFIG_PATH}`, unmapped: true };
     else {
       // a source line has no holes: it runs as mapped
       const cmd: HostCommand = { argv: mapped.argv, env: mapped.env, ...(mapped.cwd !== undefined ? { cwd: mapped.cwd } : {}) };
@@ -150,7 +153,7 @@ export class HostSources {
         a = "why" in p ? { ok: false, why: p.why } : { ok: true, format: "rows", columns, rows: p.rows };
       }
     }
-    if (!a.ok) this.deps.log?.(`host source ${keyOf(ref)} could not be read: ${a.why}`);
+    if (!a.ok && !a.unmapped) this.deps.log?.(`host source ${keyOf(ref)} could not be read: ${a.why}`);
     const was = e.last;
     e.last = a;
     e.dirty = false;

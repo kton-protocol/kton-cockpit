@@ -1,0 +1,38 @@
+{
+ "composition": "broken",
+ "kind": "view",
+ "subject": {
+  "kind": "scope"
+ },
+ "options": {
+  "place": "sidebar",
+  "tree": {
+   "label": "name"
+  }
+ },
+ "parts": [
+  {
+   "id": "t",
+   "heading": "Tree broken",
+   "blocks": [
+    {
+     "id": "t",
+     "use": {
+      "package": "@workbench",
+      "block": "rows"
+     },
+     "source": {
+      "host": "broken"
+     },
+     "empty": "show",
+     "options": {
+      "columns": [
+       "name"
+      ],
+      "target": "name"
+     }
+    }
+   ]
+  }
+ ]
+}

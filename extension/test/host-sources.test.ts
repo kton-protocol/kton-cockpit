@@ -76,17 +76,32 @@ test("a rows source answers its rows; text answers as is; timeouts are 60 s and 
   assert.deepEqual([a.calls[0], t.calls[0]], [60_000, 300_000]);
 });
 
-test("a failure is one row naming the source and the first reason: unmapped, exit, no JSON, timeout", async () => {
+test("an unmapped source is not offered: no failure row, no run, nothing logged; a missing host.json maps nothing", async () => {
   const unmapped = rig(() => ({ ok: true, stdout: "[]" }), cfg());
+  assert.equal(unmapped.s.mapped(ref()), false);
   const u = await unmapped.s.read(ref());
-  assert.deepEqual(u, { ok: false, why: "not mapped in .kton/local/host.json" });
+  assert.deepEqual(u, { ok: false, why: "not mapped in .kton/local/host.json", unmapped: true });
   assert.equal(unmapped.calls.length, 0);
+  assert.equal(unmapped.logs.length, 0);
+  // the frame is served an empty answer, never a failure row
+  assert.deepEqual(frameAnswer(ref(), u), { head: { vars: ["name", "state"] }, results: { bindings: [] } });
+  assert.deepEqual(frameAnswer(ref({ id: "status", format: "text" }), u), { text: "" });
+  // a missing file is NO_HOST_CONFIG: nothing is mapped
+  const none = new HostSources({ config: () => parseHostConfig(undefined).config, capture: async () => ({ ok: true, stdout: "[]" }) });
+  assert.equal(none.mapped(ref()), false);
+  const mapped = rig(() => ({ ok: true, stdout: "[]" }));
+  assert.equal(mapped.s.mapped(ref()), true);
+});
+
+test("a MAPPED source that fails is one row naming the source and the first reason: exit, no JSON, timeout", async () => {
   const rows = (a: Awaited<ReturnType<HostSources["read"]>>) => (frameAnswer(ref(), a) as { results: { bindings: Array<Record<string, { value: string }>> } }).results.bindings;
-  assert.equal(rows(u).length, 1);
-  assert.match(rows(u)[0]?.["name"]?.value ?? "", /^sessions could not be read: not mapped/);
   for (const [out, why] of [[{ ok: false, line: "boom" }, "boom"], [{ ok: true, stdout: "oops" }, "the output is not JSON"], [{ ok: false, line: "timed out after 60 s" }, "timed out after 60 s"]] as const) {
     const g = rig(() => out);
-    assert.deepEqual(await g.s.read(ref()), { ok: false, why });
+    const a = await g.s.read(ref());
+    assert.deepEqual(a, { ok: false, why });
+    assert.equal(rows(a).length, 1);
+    assert.match(rows(a)[0]?.["name"]?.value ?? "", /^sessions could not be read: /);
+    assert.equal(g.logs.length, 1, "a failure is logged once");
   }
   assert.equal((frameAnswer(ref({ id: "status", format: "text" }), { ok: false, why: "x" }) as { text: string }).text, "status could not be read: x");
 });
