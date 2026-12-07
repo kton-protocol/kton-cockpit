@@ -3,6 +3,7 @@
 
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import type { EventsSource, Outcome, TemplateInfo, Transport } from "../transport/port.js";
+import { warningLine, warningsOf } from "./../warnings.js";
 import { Dedupe, Learned, kindOf as eventKind, type IndexMoved } from "../events.js";
 import { TransportError, TransportNotSent } from "../transport/port.js";
 import type { WindowIdentity, ShownSigner } from "../identity.js";
@@ -207,6 +208,7 @@ export class Workbench {
       act: (c, about, fields, title, expect, into) => this.signAct(c, about, fields, title, expect, into),
       actBatch: (c, items, title, expect, into) => this.signBatchAct(c, items, title, expect, into),
       person: () => ({ keyId: this.identity.person.keyId, personTiers: this.cfg.personTiers }),
+      askWarnings: (w: readonly string[]) => this.noteWarnings(w),
       ...(this.host.reviewedState ? { reviewedState: (repo: string, head: string, reviewOf: (sha: string) => string | undefined, base?: string) => (this.host.reviewedState as NonNullable<UiHost["reviewedState"]>)(repo, head, reviewOf, base) } : {}),
       ...(this.host.changesBetween ? { changes: (repo: string, from: string, to: string, path: string) => (this.host.changesBetween as NonNullable<UiHost["changesBetween"]>)(repo, from, to, path) } : {}),
       ...(this.host.approvalStaleness ? { staleness: (repo: string, approved: string, head: string, paths: readonly string[]) => (this.host.approvalStaleness as NonNullable<UiHost["approvalStaleness"]>)(repo, approved, head, paths) } : {}),
@@ -401,12 +403,27 @@ export class Workbench {
   private async named(name: string): Promise<Row[]> {
     this.host.log(`ask sparql --name ${name}`);
     const out = await this.t.ask({ query: "sparql", name });
+
     if (!out.ok) {
       const hint = out.refusal.code === "query.unknown" ? " (no admitted package brings it: install the vocabulary package with --allow)" : "";
       throw new Error(`the cockpit refused ${name}: ${out.refusal.reason}${hint}`);
     }
+    this.noteWarnings(warningsOf(out.value));
     return rowsOf(out.value);
   }
+
+  /**
+   * The latest ask's warnings (cockpit #405: the checkout's own key is in no trust tier): one line in the status bar while
+   * the latest ask carries one, gone when an ask comes back without it. No toast. Called for every ask the window makes.
+   */
+  noteWarnings(w: readonly string[]): void {
+    const line = warningLine(w);
+    const key = line ? `${line.text}\n${line.tooltip}` : "";
+    if (key === this.warningShown) return;
+    this.warningShown = key;
+    this.host.setStatus("warning", line?.text ?? "", line?.tooltip);
+  }
+  private warningShown = "";
 
   private async rows(name: string): Promise<Row[]> {
     const sparql = this.queries.get(name);
@@ -414,6 +431,7 @@ export class Workbench {
     this.host.log(`ask sparql ${name}`);
     const out = await this.t.ask({ query: "sparql", sparql });
     if (!out.ok) throw new Error(`the cockpit refused ${name}: ${out.refusal.reason}`);
+    this.noteWarnings(warningsOf(out.value));
     return rowsOf(out.value);
   }
 

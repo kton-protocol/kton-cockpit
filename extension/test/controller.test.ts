@@ -77,12 +77,14 @@ class FakeTransport implements Transport {
     "Q lanes": [{ lane: "active/qa-lane", areas: "qa" }, { lane: "active/ops-lane", areas: "ops,infra" }],
   };
   asked: AskRequest[] = [];
+  /** cockpit #405: the warnings every ask answer carries (the own key is in no trust tier) */
+  askWarnings: string[] = [];
   async ask(req: AskRequest): Promise<Outcome<AskResult>> {
     if (this.askError) throw this.askError;
     this.asked.push(req);
     // a named query (from an admitted package) answers under "N <name>", a query text under itself
     const key = req.name !== undefined ? `N ${req.name}` : (req.sparql ?? "");
-    return { ok: true, value: { query: "sparql", ref: "", raw: "", sparql: { rows: this.answers[key] ?? [] } } };
+    return { ok: true, value: { query: "sparql", ref: "", raw: "", sparql: { rows: this.answers[key] ?? [] }, ...(this.askWarnings.length ? { warnings: this.askWarnings } : {}) } };
   }
   /** the --expect-* values of every say (SPEC §8.5), kept apart from says so they read as before */
   expects: Array<Pick<SayRequest, "expectTemplate" | "expectRevision" | "expectPredicate">> = [];
@@ -140,7 +142,8 @@ class FakeHost implements UiHost {
   infos: string[] = [];
   errors: string[] = [];
   logs: string[] = [];
-  setStatus(id: StatusId, text: string, _t?: string, command?: string): void { this.status.set(id, text); this.statusHistory.push(text); this.statusCommand.set(id, command); }
+  statusTip = new Map<StatusId, string | undefined>();
+  setStatus(id: StatusId, text: string, tip?: string, command?: string): void { this.status.set(id, text); this.statusTip.set(id, tip); this.statusHistory.push(text); this.statusCommand.set(id, command); }
   setTree(view: ViewId, nodes: readonly TreeNode[]): void { this.trees[view] = nodes; }
   reveals: boolean[] = [];
   showPanel(key: string, _t: string, html: string, onMessage?: (m: unknown) => void, reveal = true): void {
@@ -2022,4 +2025,22 @@ test("events: a failed quiet read (a garbage answer) is no changed digest: the e
   await tick(rc);
   assert.match(h.status.get("poll") ?? "", /^events · /);
   assert.ok(!h.logs.some((l) => /quiet read found changed answers/.test(l)), "a recovery read is not the net's");
+});
+
+test("warnings: while the latest ask carries the own-key warning the status bar says so (one line, full text in the tooltip, no toast); it clears when an ask comes back without it", async () => {
+  const t = new FakeTransport();
+  const W = "this checkout's own claims (key abcdef0123456789, .kton/keys/self/me.pub) are left out of every answer here: no trust tier holds its public half";
+  const { h, wb } = await setup({}, t);
+  assert.equal(h.status.get("warning"), undefined, "no warning, no item");
+  t.askWarnings = [W];
+  await wb.refresh();
+  assert.equal(h.status.get("warning"), "Your own claims are not visible to your queries: key abcdef01 is in no trust tier");
+  assert.match(h.statusTip.get("warning") ?? "", /left out of every answer here[\s\S]*cockpit doctor/);
+  assert.deepEqual(h.errors, [], "no toast");
+  const shown = h.statusHistory.length;
+  await wb.refresh();
+  assert.equal(h.statusHistory.slice(shown).filter((x) => /Your own claims/.test(x)).length, 0, "the same warning does not set the item again");
+  t.askWarnings = [];
+  await wb.refresh();
+  assert.equal(h.status.get("warning"), "", "an ask without it clears the item");
 });

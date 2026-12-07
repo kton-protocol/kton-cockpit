@@ -44,9 +44,13 @@ window.addEventListener("message", (e) => {
     document.getElementById("wb-top")?.remove();
     if (m.signed && typeof m.signed === "object") lastSigned = m.signed;
     if (Array.isArray(m.signedActs)) signedActs = m.signedActs.filter((a) => a && typeof a.use === "string");
+    warningText = typeof m.warning === "string" ? m.warning : "";
   } else if (m.type === "kton-workbench:index") {
     indexState = m.state && typeof m.state === "object" ? m.state : null;
     showIndex();
+  } else if (m.type === "kton-workbench:warning") {
+    warningText = typeof m.text === "string" ? m.text : "";
+    showWarning();
   } else if (m.type === "kton-workbench:signed") {
     lastSigned = m;
     if (m.act && typeof m.act.use === "string" && !signedActs.some((a) => a.claim && a.claim === m.act.claim)) signedActs = [...signedActs, m.act];
@@ -188,6 +192,29 @@ function showIndex() {
 }
 setInterval(() => indexState && typeof indexState.buildingSince === "number" && showIndex(), 1000);
 
+// ---- the one line when the asks of this view carry a warning (the own key is in no trust tier): once per view, not per block
+let warningText = "";
+function showWarning() {
+  let p = document.getElementById("wb-warning");
+  if (!warningText) {
+    const bar = p?.parentElement;
+    p?.remove();
+    if (bar?.id === "wb-top") topHeight(bar);
+    return;
+  }
+  if (!p) p = el("div", { id: "wb-warning", class: "wb-warning", role: "status", "data-testid": "ask-warning" });
+  p.textContent = warningText;
+  const bar = document.getElementById("wb-top");
+  if (!bar) {
+    if (p.parentElement !== document.body) document.body.prepend(p);
+    return;
+  }
+  const after = bar.querySelector(":scope > #wb-index") ?? bar.querySelector(":scope > .wb-banner");
+  const at = after ? after.nextSibling : bar.firstChild;
+  if (p.parentElement !== bar || p.previousSibling !== after) bar.insertBefore(p, at);
+  topHeight(bar);
+}
+
 // ---- the confirmation of a signature, at once and after a reload
 function showSigned() {
   const bar = document.getElementById("wb-top");
@@ -279,6 +306,7 @@ function decorate() {
       }
     }
     showSigned();
+    showWarning();
     topHeight(bar);
     spy();
     for (const box of root.querySelectorAll(".kton-block[data-use]")) keepShown(box);

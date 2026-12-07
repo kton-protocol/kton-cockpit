@@ -756,11 +756,22 @@ export class CompositionHost {
     return true;
   }
 
+  /**
+   * The line the latest ask of this view carried (cockpit #405: the own key is in no trust tier), "" when it carried none. The
+   * frame shows it once at the top of the view, not per block, and drops it when the next answer comes without it.
+   */
+  private warning = "";
+  setWarning(text: string): void {
+    if (text === this.warning) return;
+    this.warning = text;
+    if (this.loads > 0) this.ui.post({ type: "kton-workbench:warning", text });
+  }
+
   private sendSet(): void {
     this.setPending = true;
     // the state is host-held as the frame reported it: vars and layout ({tab, ratio}), never acts (H8: held apart);
     // the last signature of this view rides along, so a frame reloaded after the dialog still confirms it
-    this.ui.post({ type: "kton:set", state: { ...this.state, acts: this.acts.forSet() }, plan: this.framePlan(), host: { name: "vscode", provides: VSCODE_PROVIDES, narrow: NARROW_PX }, ...(this.lastSigned ? { signed: this.lastSigned } : {}), ...(this.signedActs.length ? { signedActs: this.signedActs } : {}) });
+    this.ui.post({ type: "kton:set", state: { ...this.state, acts: this.acts.forSet() }, plan: this.framePlan(), host: { name: "vscode", provides: VSCODE_PROVIDES, narrow: NARROW_PX }, ...(this.lastSigned ? { signed: this.lastSigned } : {}), ...(this.signedActs.length ? { signedActs: this.signedActs } : {}), ...(this.warning ? { warning: this.warning } : {}) });
   }
 
   /** the guarded uses as last sent to the frame (JSON of [key, params] pairs) */

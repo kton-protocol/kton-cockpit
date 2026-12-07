@@ -110,6 +110,7 @@ function handle(m) {
         send({ id: String(id), error: { code: -32000, message: "not yours", data: { code: "error" } } });
         send({ method: "$/progress", params: { id } });
       }
+      if (params.name === "warned") return send({ id, result: { ...ASK("1"), warnings: ["this checkout's own claims (key abcdef0123456789, .kton/keys/self/me.pub) are left out of every answer here: no trust tier holds its public half", 7] } });
       if (params.name === "nope") return refuse(id, "query.unknown", "no allowed package brings the query nope");
       return send({ id, result: { query: "sparql", ref: "", raw: "", sparql: { results: { head: { vars: ["n"] }, results: { bindings: [{ n: { type: "literal", value: "7" } }] } } } } });
     case "say":

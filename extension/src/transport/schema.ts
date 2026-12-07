@@ -57,7 +57,10 @@ export function assertAskResult(v: unknown): AskResult {
     const res = obj(r["results"], "ask results.results");
     if (!Array.isArray(res["bindings"])) throw new TransportError("ask results: bindings must be a list", 0, "");
   }
-  return { ref: "", raw: "", ...o } as unknown as AskResult;
+  // warnings (cockpit #405): kept as a list of strings; any other shape is dropped, never an error (it is advice)
+  const { warnings, ...rest } = o;
+  const w = Array.isArray(warnings) ? warnings.filter((x): x is string => typeof x === "string" && x !== "") : [];
+  return { ref: "", raw: "", ...rest, ...(w.length ? { warnings: w } : {}) } as unknown as AskResult;
 }
 
 export function assertPublishResult(v: unknown): PublishResult {

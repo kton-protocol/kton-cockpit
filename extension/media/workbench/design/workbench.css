@@ -504,6 +504,9 @@ body > .wb-index { position: sticky; top: 0; z-index: 30; }
 #wb-top > .wb-index { margin: 0; }
 .wb-index[data-kind="failed"] { border-left-color: var(--wb-error); color: var(--wb-error); }
 .wb-index button { margin-left: 8px; }
+/* the one line when the asks of a view carry a warning (the own key is in no trust tier): in the sticky bar, once per view */
+.wb-warning { margin: 0; padding: 4px 10px; font-size: 12px; border-left: 3px solid var(--wb-warn-border); background: var(--wb-warn-bg); color: var(--wb-warn-fg); }
+body > .wb-warning { position: sticky; top: 0; z-index: 30; }
 
 /* very narrow views: tighter cells, so a table fits without sideways scrolling */
 @container view (max-width: 360px) {

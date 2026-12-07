@@ -22,6 +22,7 @@ import type { AreaDecl, UiListing } from "../packages/listing.js";
 import { archComposition, scopeComposition, withArch, withScope } from "../arch/composition.js";
 import { SCOPE_CLAIMS, SCOPE_FIELDS, claimIri, scopeClaims, scopeHex, sealOf } from "../arch/claims.js";
 import { readArch } from "../arch/load.js";
+import { warningLine, warningsOf } from "../warnings.js";
 import { readSetOf, reads, type IndexMoved, type Learned, type ReadSet } from "../events.js";
 import { revealText, type ArchTarget } from "../arch/reveal.js";
 
@@ -68,6 +69,8 @@ export interface ActPath {
   /** open@1; `opened` is called with a reference to the evidence when it was shown (a source, a run artifact) */
   open(target: Readonly<Record<string, unknown>>, opened?: (ref: string) => void): Promise<string>;
   identityName(): string;
+  /** Every ask's warnings (cockpit #405), empty when it carried none: the window's status line follows the latest ask. */
+  askWarnings?(warnings: readonly string[]): void;
   /** The window's person key id and the person tiers: whether an approval counts is decided over them (S6.12). */
   person?(): { readonly keyId: string; readonly personTiers: readonly string[] };
   /** Whether an approval given on one commit still holds at another (read-only git over the mirrors). */
@@ -495,7 +498,7 @@ export class PackagesArea {
   private queryOwners = new Map<string, Set<string>>();
 
   /** A package's named query: by <package>/<name> when the cockpit offers it so (two packages bring the name). */
-  private async named(pkg: string, name: string, terms: Readonly<Record<string, BoundTerm>>, supersede?: string): Promise<unknown> {
+  private async named(pkg: string, name: string, terms: Readonly<Record<string, BoundTerm>>, supersede?: string, onWarnings?: (warnings: readonly string[]) => void): Promise<unknown> {
     // the architecture view's own tables (built-in queries of the workbench's package): built from what the cockpit
     // listed, so there is nothing to ask
     if (pkg === BUILTIN && this.synthetic.has(name)) return this.synthetic.get(name);
@@ -503,6 +506,9 @@ export class PackagesArea {
     const q = this.queryNames.has(`${pkg}/${name}`) || (owners !== undefined && owners.size > 1 && owners.has(pkg)) ? `${pkg}/${name}` : name;
     const out = await this.t.ask({ query: "sparql", name: q, ...(Object.keys(terms).length ? { bindTerms: terms } : {}), format: "sparql-results+json", timeoutSeconds: ASK_TIMEOUT_S }, supersede !== undefined ? { supersede } : undefined);
     if (!out.ok) throw new Error(`the cockpit refused ${q}: ${out.refusal.reason}`);
+    const warnings = warningsOf(out.value);
+    this.path.askWarnings?.(warnings);
+    onWarnings?.(warnings);
     // the JSON-argument form answers under sparql.results (cockpit v0.5.x); read there, never as "no rows"
     return sparqlResultsOf(out.value);
   }
@@ -852,7 +858,7 @@ export class PackagesArea {
     const backend: Backend = {
       query: async (p, name, terms, use) => {
         // a block's newer ask drops its older one still waiting in the window's queue (a reader moving through items)
-        const r0 = await this.named(p, name, terms, use !== undefined ? `${panel}#${use}` : undefined);
+        const r0 = await this.named(p, name, terms, use !== undefined ? `${panel}#${use}` : undefined, (w) => host?.setWarning(warningLine(w)?.text ?? ""));
         // columns the shell adds from the use's options: what a text cites (resolved against a named query of the same
         // package, asked once per panel) and where decisions on one thing differ
         const uo = (plan0.uses.find((u) => u.key === use) as { options?: Record<string, unknown> } | undefined)?.options;
