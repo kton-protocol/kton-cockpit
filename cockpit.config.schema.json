@@ -51,7 +51,8 @@
             "description": "One source. `kind` selects how it is read: `dir` (built in; `path` holds registry/plankton and registry/nekton) or a kind an extension registers (e.g. `improve`). The kind's own fields sit beside name and kind.",
             "properties": {
               "name": { "type": "string", "minLength": 1 },
-              "kind": { "type": "string", "minLength": 1 }
+              "kind": { "type": "string", "minLength": 1 },
+              "loads": { "type": "boolean", "description": "Whether the files the source loaded (its .kton/loaded.json) are loaded here too, as named graphs of this repository's queries, each read from the source and checked against its hash (ADR-017, section 6). On unless false." }
             }
           }
         }

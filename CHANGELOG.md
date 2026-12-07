@@ -4,6 +4,22 @@
 
 ### Fixed
 
+- **A federation source's loaded files come along** (comms cad061ea, MH 07.12.; ADR-017 amended, section 6).
+  `cockpit federation add b <B>` brought B's records and claims but none of the files B had loaded with
+  `cockpit load`: a query from A answered nothing from them. A side effect of ADR-017's same-day amendment of
+  20.11. (`8bb4ddce`), which dropped the accepted per-source switch along with the foton's media-type declaration.
+  Now a reader reads each source's load list as the source is here (a `dir` source in place, a `git` source's clone
+  as last pulled), reads each file from the source, checks it against its hash and under the reader's own limits
+  (`maxBytes`, `maxTriples` over all its catalogues), and loads it into a catalogue it keeps for that source: its
+  queries, query runs and `load --list` read it as they read their own loads. A file that is gone or changed is
+  not loaded, and is counted and named with the source. What the source drops leaves at the reader's next query;
+  a source removed, or set to `"loads": false` (`federation.sources[].loads`, on by default), takes its graphs
+  with it. Nothing about it is trusted: the producer is still only a foton the tiers verify. **The load list
+  moves to `.kton/loaded.json` and is shared** (a load and a drop commit and push it in git mode; ADR-016
+  amended); `.kton/local/loaded.json` is read while there is no shared list and removed when it is written: a repository
+  that loaded before shares its list at its next `cockpit load` or `--drop` (loading an already loaded file again
+  is enough; it changes nothing in the index).
+  SPEC §9.8, SPEC §9.9, SPEC §12.6, SPEC §13.
 - **An identity fact's `why` names files without their directories** (kton-review on ui-shell's #414). A key is
   named by its file name, a tier file relative to the repository; the paths stay in `path`, the `.pub`'s path and
   the tier file's. A window shows `why` in a tooltip, where ui-design's architecture view allows no file paths.

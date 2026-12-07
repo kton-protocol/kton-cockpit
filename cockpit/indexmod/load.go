@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"sort"
@@ -24,7 +25,9 @@ import (
 
 // Loading derived RDF (ADR-017, SPEC §12.6): `cockpit load` puts a file's RDF into the index as a graph
 // named by the file's hash, for this repository's queries. It is an operator command, not a verb: it
-// signs nothing and records nothing outside the index, and a rebuild of the index drops what it loaded.
+// signs nothing. The repository's load list (.kton/loaded.json, unsigned) names what it loaded, so the
+// index loads it again after a rebuild, and a reader that has this repository as a federation source
+// loads it too (section 6, loadsources.go).
 
 // LoadRequest names the files to load: repository paths, or sha256:<hex> of bytes in the repository's
 // content store (.kton/blobs). As is the media type to read them as; empty takes it from each file's
@@ -175,6 +178,7 @@ func Load(ctx context.Context, c *cockpit.Cockpit, in LoadRequest) (*LoadResult,
 	}
 	defer unlock()
 	out := &LoadResult{Loaded: []oxigraph.LoadedGraph{}}
+	root, _ := filepath.Abs(cfg.RepoRoot)
 	for _, f := range files {
 		// The graph's name is the hash of exactly these bytes, the ones sent to the engine.
 		g, err := d.LoadGraph(ctx, cfg, f.hex, f.data, f.mediaType, f.ref, describe(ctx, run, f.hex, in.Label))
@@ -186,13 +190,32 @@ func Load(ctx context.Context, c *cockpit.Cockpit, in LoadRequest) (*LoadResult,
 			return nil, refuse("index", "SPEC §12.6", "%s: %v", f.ref, err)
 		}
 		out.Loaded = append(out.Loaded, *g)
-		// Remembered by the checkout, unsigned and never shared, so the index loads it again after a
-		// rebuild (ADR-017, section 9).
-		if err := rememberLoad(cfg, loadEntry{Hash: g.Hash, From: f.ref, MediaType: f.mediaType, Label: in.Label}); err != nil {
+		// Remembered by the repository, unsigned, so the index loads it again after a rebuild (ADR-017,
+		// section 9), and a reader of this repository as a source loads it as well (section 6). A path is
+		// kept relative to the repository: a reader finds it in its copy.
+		from := f.ref
+		if !strings.HasPrefix(from, "sha256:") && filepath.IsAbs(from) {
+			if rel, err := filepath.Rel(root, filepath.Clean(from)); err == nil && !strings.HasPrefix(rel, "..") {
+				from = filepath.ToSlash(rel)
+			}
+		}
+		if err := rememberLoad(cfg, loadEntry{Hash: g.Hash, From: from, MediaType: f.mediaType, Label: in.Label}); err != nil {
 			return nil, refuse("io", "SPEC §12.6", "%v", err)
 		}
 	}
+	if err := persistLoadList(ctx, cfg, "load: "+strings.Join(in.Files, " ")); err != nil {
+		return nil, err
+	}
 	return out, nil
+}
+
+// persistLoadList shares the load list the way every write of the repository is shared (ADR-008): a commit
+// and a push in git mode, nothing in local mode.
+func persistLoadList(ctx context.Context, cfg *config.Config, message string) error {
+	if _, err := cockpit.Persist(ctx, cfg, []string{config.Rel(loadListName)}, message); err != nil {
+		return refuse("io", "SPEC §12.6", "sharing the load list: %v", err)
+	}
+	return nil
 }
 
 // loadEntry is one line of the checkout's load list.
@@ -201,10 +224,6 @@ type loadEntry struct {
 	From      string `json:"from"`
 	MediaType string `json:"mediaType"`
 	Label     string `json:"label,omitempty"`
-	// Changed is the file at From as it was when its bytes last did not hash to Hash: while it is
-	// still that size and that modification time, it is not read and hashed again before every query
-	// (kton-review N1 on #192).
-	Changed *fileMark `json:"changed,omitempty"`
 }
 
 type fileMark struct {
@@ -256,20 +275,38 @@ func describe(ctx context.Context, run *binaries.Runner, hex, label string) oxig
 	return desc
 }
 
-func loadListPath(cfg *config.Config) string { return filepath.Join(cfg.LocalDir, "loaded.json") }
+// loadListName is the repository's load list, under .kton/: shared with the repository, unsigned (ADR-017,
+// sections 6 and 9; ADR-016's one exception to "what the cockpit keeps of a checkout stays in .kton/local").
+const loadListName = "loaded.json"
+
+func loadListPath(cfg *config.Config) string { return filepath.Join(cfg.KtonDir, loadListName) }
+
+// oldLoadListPath is where the load list was kept before it was shared (v0.5.21 and earlier): read while
+// there is no shared one, and removed when the shared one is written.
+func oldLoadListPath(cfg *config.Config) string { return filepath.Join(cfg.LocalDir, loadListName) }
 
 func readLoadList(cfg *config.Config) ([]loadEntry, error) {
-	b, err := os.ReadFile(loadListPath(cfg))
+	l, err := readLoadListAt(loadListPath(cfg))
+	if errors.Is(err, os.ErrNotExist) {
+		l, err = readLoadListAt(oldLoadListPath(cfg))
+	}
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
-	} else if err != nil {
+	}
+	return l, err
+}
+
+// readLoadListAt reads a load list; an error wrapping os.ErrNotExist when there is none.
+func readLoadListAt(path string) ([]loadEntry, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
 		return nil, err
 	}
 	var l struct {
 		Loaded []loadEntry `json:"loaded"`
 	}
 	if err := json.Unmarshal(b, &l); err != nil {
-		return nil, fmt.Errorf("%s: %w", loadListPath(cfg), err)
+		return nil, fmt.Errorf("%s: %v", path, err)
 	}
 	return l.Loaded, nil
 }
@@ -281,14 +318,50 @@ func writeLoadList(cfg *config.Config, l []loadEntry) error {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(cfg.LocalDir, 0o755); err != nil {
+	if err := os.MkdirAll(cfg.KtonDir, 0o755); err != nil {
 		return err
 	}
 	tmp := loadListPath(cfg) + ".tmp"
 	if err := os.WriteFile(tmp, append(b, '\n'), 0o644); err != nil {
 		return err
 	}
-	return os.Rename(tmp, loadListPath(cfg))
+	if err := os.Rename(tmp, loadListPath(cfg)); err != nil {
+		return err
+	}
+	if err := os.Remove(oldLoadListPath(cfg)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
+// Marks of files whose bytes did not hash to what was loaded: the file as it was then. While it is still
+// that size and that modification time, it is not read and hashed again before every query (kton-review N1
+// on #192). The checkout's own, by catalogue and hash, in .kton/local/loaded-marks.json.
+func marksPath(cfg *config.Config) string { return filepath.Join(cfg.LocalDir, "loaded-marks.json") }
+
+func markKey(source, hash string) string { return source + " " + hash }
+
+func readMarks(cfg *config.Config) map[string]fileMark {
+	m := map[string]fileMark{}
+	if b, err := os.ReadFile(marksPath(cfg)); err == nil {
+		_ = json.Unmarshal(b, &m) // unreadable marks only cost a hash each
+	}
+	return m
+}
+
+func writeMarks(cfg *config.Config, m map[string]fileMark) error {
+	b, err := json.MarshalIndent(m, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(cfg.LocalDir, 0o755); err != nil {
+		return err
+	}
+	tmp := marksPath(cfg) + ".tmp"
+	if err := os.WriteFile(tmp, append(b, '\n'), 0o644); err != nil {
+		return err
+	}
+	return os.Rename(tmp, marksPath(cfg))
 }
 
 func rememberLoad(cfg *config.Config, e loadEntry) error {
@@ -325,80 +398,136 @@ func lockLoads(cfg *config.Config) (func(), error) {
 	return flock.Lock(flock.InCheckout(cfg.RepoRoot, "load"))
 }
 
-// reloadMissing loads again what the checkout's load list names and the index's catalogue lacks: after
-// a rebuild, a schema change or a cleared cache. Each file is read again and checked against its hash;
-// one that is gone or changed is not loaded and is counted (ADR-017, section 9).
+// reloadMissing loads again what the load lists name and the index's catalogues lack: the repository's own
+// after a rebuild, a schema change or a cleared cache, and its federation sources' (ADR-017, sections 6 and
+// 9). Each file is read again and checked against its hash; one that is gone or changed is not loaded and is
+// counted.
 func reloadMissing(ctx context.Context, cfg *config.Config, d *oxigraph.Daemon) (missing int, err error) {
-	// Read under the lock: the list is written back when an entry is (un)marked, and a load running
+	// Read under the lock: the marks are written back when an entry is (un)marked, and a load running
 	// meanwhile adds its entry under the same lock (kton-review L1 on #211).
 	unlock, err := lockLoads(cfg)
 	if err != nil {
 		return 0, err
 	}
 	defer unlock()
-	l, err := readLoadList(cfg)
-	if err != nil || len(l) == 0 {
-		return 0, err
-	}
-	have, err := d.Loaded(ctx, cfg.RepoRoot)
+	sets, err := allLoads(ctx, cfg)
 	if err != nil {
 		return 0, err
 	}
-	in := map[string]bool{}
-	for _, g := range have {
-		in[g.Hash] = true
-	}
+	marks := readMarks(cfg)
 	marked := false
-	for i := range l {
-		e := &l[i]
-		if in[e.Hash] {
-			continue
+	held := map[string]bool{} // graphs an earlier catalogue of the repository lists: each graph in one only
+	for _, set := range sets {
+		c := oxigraph.Catalogue{Root: cfg.RepoRoot, Source: set.source}
+		have, err := d.LoadedIn(ctx, c)
+		if err != nil {
+			return 0, err
 		}
-		if e.Changed != nil {
-			if m := markOf(cfg, e.From); m != nil && *m == *e.Changed {
-				missing++ // still the file whose bytes did not match: not read again
+		in := map[string]bool{}
+		for _, g := range have {
+			in[g.Hash] = true
+		}
+		before := maps.Clone(held)
+		listed := map[string]bool{}
+		for _, e := range set.entries {
+			listed[e.Hash] = true
+			if before[e.Hash] {
 				continue
 			}
+			if in[e.Hash] {
+				held[e.Hash] = true
+				continue
+			}
+			key := markKey(set.source, e.Hash)
+			if m, ok := marks[key]; ok {
+				if now := e.mark(); now != nil && *now == m {
+					missing++ // still the file whose bytes did not match: not read again
+					continue
+				}
+			}
+			b, hex, err := e.read()
+			if err == nil && "sha256:"+hex != e.Hash {
+				if now := e.mark(); now != nil {
+					marks[key], marked = *now, true
+				}
+			}
+			if err != nil || "sha256:"+hex != e.Hash {
+				missing++
+				continue
+			}
+			if _, ok := marks[key]; ok {
+				delete(marks, key)
+				marked = true
+			}
+			if set.source != "" {
+				// A source's file is checked as a load of this repository checks its own: under this
+				// repository's limits, and never under a record's name (ADR-017, section 6).
+				if err := checkLoadedBytes(cfg, b, e.MediaType, e.Hash); err != nil {
+					missing++
+					continue
+				}
+				if _, err := binaries.New(cfg).EnvelopeFor(ctx, e.Hash); err == nil {
+					missing++
+					continue
+				}
+			}
+			if _, err := d.LoadGraphIn(ctx, cfg, c, hex, b, e.MediaType, e.From, describe(ctx, binaries.New(cfg), hex, e.Label)); err != nil {
+				missing++
+				continue
+			}
+			held[e.Hash] = true
 		}
-		b, hex, err := loadBytes(cfg, e.From)
-		if err == nil && "sha256:"+hex != e.Hash {
-			e.Changed, marked = markOf(cfg, e.From), true
+		// What a source no longer lists, or an earlier catalogue of the repository holds, leaves the source's
+		// catalogue (section 6): a source's --drop reaches its readers, and no graph is described twice.
+		if set.source != "" {
+			for _, g := range have {
+				if listed[g.Hash] && !before[g.Hash] {
+					continue
+				}
+				if _, err := d.DropLoadedIn(ctx, c, strings.TrimPrefix(g.Hash, "sha256:")); err != nil {
+					return missing, err
+				}
+			}
 		}
-		if err != nil || "sha256:"+hex != e.Hash {
-			missing++
-			continue
-		}
-		if e.Changed != nil {
-			e.Changed, marked = nil, true
-		}
-		if _, err := d.LoadGraph(ctx, cfg, hex, b, e.MediaType, e.From, describe(ctx, binaries.New(cfg), hex, e.Label)); err != nil {
-			missing++
+	}
+	// Catalogues of sources no longer configured, or whose loads no longer come along, are dropped.
+	cats, err := d.SourceCatalogues(ctx, cfg.RepoRoot)
+	if err != nil {
+		return missing, err
+	}
+	for _, c := range cats {
+		if !sourceLoadsOn(cfg, c.Source) {
+			if err := d.DropCatalogue(ctx, c); err != nil {
+				return missing, err
+			}
 		}
 	}
 	if marked {
-		if err := writeLoadList(cfg, l); err != nil {
+		if err := writeMarks(cfg, marks); err != nil {
 			return missing, err
 		}
 	}
 	return missing, nil
 }
 
-// LoadList is what is loaded for this repository, and what the checkout's load list names that could
-// not be loaded again.
+// LoadList is what is loaded for this repository, its own loads and its sources', and what a load list
+// names that could not be loaded.
 type LoadList struct {
 	Loaded  []oxigraph.LoadedGraph `json:"loaded"`
 	Missing []LoadMissing          `json:"missing"`
 }
 
-// LoadMissing is a hash on the load list the index does not hold, and why.
+// LoadMissing is a hash on a load list the index does not hold for this repository, and why.
 type LoadMissing struct {
 	Hash string `json:"hash"`
 	From string `json:"from"`
 	Why  string `json:"why"`
+	// Source is the federation source whose load list names it, "" for this repository's own.
+	Source string `json:"source,omitempty"`
 }
 
-// LoadedGraphs lists what was loaded for this repository, after loading again what the load list
-// names and the index lacks.
+// LoadedGraphs lists what was loaded for this repository, after loading again what the load lists name
+// and the index lacks.
 func LoadedGraphs(ctx context.Context, c *cockpit.Cockpit) (*LoadList, error) {
 	cfg, err := c.Config(ctx)
 	if err != nil {
@@ -411,35 +540,41 @@ func LoadedGraphs(ctx context.Context, c *cockpit.Cockpit) (*LoadList, error) {
 	if _, err := reloadMissing(ctx, cfg, d); err != nil {
 		return nil, refuse("index", "SPEC §12.6", "%v", err)
 	}
-	l, err := d.Loaded(ctx, cfg.RepoRoot)
-	if err != nil {
-		return nil, refuse("index", "SPEC §12.6", "%v", err)
-	}
-	out := &LoadList{Loaded: l, Missing: []LoadMissing{}}
+	out := &LoadList{Loaded: []oxigraph.LoadedGraph{}, Missing: []LoadMissing{}}
 	have := map[string]bool{}
-	for _, g := range l {
-		have[g.Hash] = true
+	for _, cat := range oxigraph.Catalogues(cfg) {
+		l, err := d.LoadedIn(ctx, cat)
+		if err != nil {
+			return nil, refuse("index", "SPEC §12.6", "%v", err)
+		}
+		for _, g := range l {
+			have[g.Hash] = true
+		}
+		out.Loaded = append(out.Loaded, l...)
 	}
-	list, err := readLoadList(cfg)
+	sets, err := allLoads(ctx, cfg)
 	if err != nil {
 		return nil, refuse("io", "SPEC §12.6", "%v", err)
 	}
-	for _, e := range list {
-		if have[e.Hash] {
-			continue
+	for _, set := range sets {
+		for _, e := range set.entries {
+			if have[e.Hash] {
+				continue
+			}
+			why := "it could not be read as " + e.MediaType
+			if _, hex, err := e.read(); err != nil {
+				why = err.Error()
+			} else if "sha256:"+hex != e.Hash {
+				why = "its bytes changed (now sha256:" + hex + ")"
+			}
+			out.Missing = append(out.Missing, LoadMissing{Hash: e.Hash, From: e.From, Why: why, Source: set.source})
 		}
-		why := "it could not be read as " + e.MediaType
-		if _, hex, err := loadBytes(cfg, e.From); err != nil {
-			why = err.Error()
-		} else if "sha256:"+hex != e.Hash {
-			why = "its bytes changed (now sha256:" + hex + ")"
-		}
-		out.Missing = append(out.Missing, LoadMissing{Hash: e.Hash, From: e.From, Why: why})
 	}
 	return out, nil
 }
 
-// DropLoaded takes a loaded graph out of this repository's queries.
+// DropLoaded takes a graph this repository loaded out of its queries, and off its load list: its readers drop
+// it at their next query. A source's graph is dropped by the source, or by "loads": false on its entry.
 func DropLoaded(ctx context.Context, c *cockpit.Cockpit, ref string) error {
 	cfg, err := c.Config(ctx)
 	if err != nil {
@@ -476,7 +611,7 @@ func DropLoaded(ctx context.Context, c *cockpit.Cockpit, ref string) error {
 	if err := forgetLoad(cfg, h); err != nil {
 		return refuse("io", "SPEC §12.6", "%v", err)
 	}
-	return nil
+	return persistLoadList(ctx, cfg, "load --drop "+h)
 }
 
 // loadBytes reads a load's file: a path inside the repository, or a hash in its content store. It
@@ -490,6 +625,21 @@ func loadBytes(cfg *config.Config, ref string) ([]byte, string, error) {
 		path = filepath.Join(cfg.BlobsDir, hex[:2], hex)
 		if _, err := os.Stat(path); err != nil {
 			return nil, "", refuse("derived.missing", "SPEC §12.6", "%s is not in this repository's content store (%s)", h, config.Rel("blobs"))
+		}
+		// A blob is judged where it leads, as a path is: a link in the content store may point anywhere
+		// (kton-review F1 on #413; a source's blob is read the same way, sourceBytes).
+		root, err := filepath.Abs(cfg.RepoRoot)
+		if err != nil {
+			return nil, "", err
+		}
+		if real, err := filepath.EvalSymlinks(root); err == nil {
+			root = real
+		}
+		if real, err := filepath.EvalSymlinks(path); err == nil {
+			path = real
+		}
+		if rel, err := filepath.Rel(root, path); err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return nil, "", refuse("path.denied", "SPEC §12.6", "%s leads outside this repository", h)
 		}
 	} else {
 		root, err := filepath.Abs(cfg.RepoRoot)

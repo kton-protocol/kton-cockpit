@@ -38,9 +38,11 @@ func runSparql(ctx context.Context, cfg *config.Config, q, dataset string, graph
 	if len(graphs) > 0 {
 		var list []loadEntry
 		if cfg.Raw.Index.Derived.Enabled {
-			if list, err = readLoadList(cfg); err != nil {
+			l, err := loadedEntries(ctx, cfg)
+			if err != nil {
 				return nil, refuse("io", "", "%v", err)
 			}
+			list = entriesOf(l)
 		}
 		scopes, loads, err := narrowTo(cfg, graphs, list)
 		if err != nil {

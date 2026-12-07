@@ -52,10 +52,18 @@ func runLoad(ctx context.Context, args []string) error {
 			fmt.Println("nothing is loaded for this repository")
 		}
 		for _, g := range l.Loaded {
-			fmt.Printf("%s  %d triples  %s  from %s  (%s)\n", termsafe.Graphic(g.Hash), g.Triples, termsafe.Graphic(g.MediaType), termsafe.Graphic(g.From), termsafe.Graphic(g.Loaded))
+			by := ""
+			if g.Source != "" {
+				by = "  by source " + termsafe.Graphic(g.Source)
+			}
+			fmt.Printf("%s  %d triples  %s  from %s%s  (%s)\n", termsafe.Graphic(g.Hash), g.Triples, termsafe.Graphic(g.MediaType), termsafe.Graphic(g.From), by, termsafe.Graphic(g.Loaded))
 		}
 		for _, m := range l.Missing {
-			fmt.Printf("%s  NOT LOADED: on this checkout's load list, from %s, but %s\n", termsafe.Graphic(m.Hash), termsafe.Graphic(m.From), termsafe.Graphic(m.Why))
+			list := "this repository's load list"
+			if m.Source != "" {
+				list = "the load list of source " + termsafe.Graphic(m.Source)
+			}
+			fmt.Printf("%s  NOT LOADED: on %s, from %s, but %s\n", termsafe.Graphic(m.Hash), list, termsafe.Graphic(m.From), termsafe.Graphic(m.Why))
 		}
 		return nil
 	case drop != "":
