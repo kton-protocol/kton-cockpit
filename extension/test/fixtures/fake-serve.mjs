@@ -42,6 +42,12 @@ function handle(m) {
     initialized = true;
     as = params.as ?? null;
     if (process.env.FAKE_SERVE_REPO_DIR_LOG) appendFileSync(process.env.FAKE_SERVE_REPO_DIR_LOG, `${process.env.COCKPIT_REPO_DIR ?? "(unset)"}\n`);
+    // FAKE_SERVE_GRANDCHILD: a file the fake serve writes the pid of a long-running child of its own into (the test
+    // checks that dropping the connection takes that grandchild with it)
+    if (process.env.FAKE_SERVE_GRANDCHILD) {
+      const g = spawn("sleep", ["30"], { stdio: "ignore" });
+      appendFileSync(process.env.FAKE_SERVE_GRANDCHILD, `${g.pid}\n`);
+    }
     // S1: a process that closes its stdin after initialize and stays: every later write to it is EPIPE. Closed
     // before the answer: a request the client writes once it has the answer is never taken in silently.
     // FAKE_SERVE_STOP_READING: alive, but it stops reading its stdin once initialized: the client's pipe fills

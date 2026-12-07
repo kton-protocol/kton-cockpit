@@ -5,7 +5,7 @@
 // This module is pure (no VS Code): the act declaration, the window config (.kton/local/host.json), the argv
 // with its holes filled, the display quoting, the `when` filter, and a runner for a plain action. The VS Code
 // parts (a file watcher, a terminal) are src/host-actions-vscode.ts and stay thin.
-import { execFile } from "node:child_process";
+import { execFileGrouped } from "./proc.js";
 import { realpathSync, accessSync, constants } from "node:fs";
 import { basename, delimiter, join } from "node:path";
 
@@ -201,7 +201,7 @@ const firstLine = (s: string): string => (s.split(/\r?\n/).find((l) => l.trim() 
 export function runCommand(cmd: HostCommand, opts: { timeoutMs?: number; cwd: string; env?: NodeJS.ProcessEnv }): Promise<HostRunResult> {
   const timeoutMs = opts.timeoutMs ?? HOST_TIMEOUT_MS;
   return new Promise((resolve) => {
-    execFile(cmd.argv[0] as string, cmd.argv.slice(1), { cwd: cmd.cwd ?? opts.cwd, env: { ...(opts.env ?? process.env), ...cmd.env }, timeout: timeoutMs, maxBuffer: 1024 * 1024, windowsHide: true, shell: false }, (err, stdout, stderr) => {
+    execFileGrouped(cmd.argv[0] as string, cmd.argv.slice(1), { cwd: cmd.cwd ?? opts.cwd, env: { ...(opts.env ?? process.env), ...cmd.env }, timeout: timeoutMs, maxBuffer: 1024 * 1024, windowsHide: true, shell: false }, (err, stdout, stderr) => {
       if (!err) return resolve({ ok: true, line: firstLine(String(stdout)) });
       const e = err as NodeJS.ErrnoException & { killed?: boolean; signal?: string | null };
       if (e.killed && e.signal) return resolve({ ok: false, line: `timed out after ${Math.round(timeoutMs / 1000)} s` });
@@ -217,7 +217,7 @@ export type CaptureResult = { readonly ok: true; readonly stdout: string } | { r
 /** Run a command line as given (no shell) and keep all of its stdout; a failure is its first stderr line or the reason. */
 export function captureCommand(cmd: HostCommand, opts: { timeoutMs: number; cwd: string; env?: NodeJS.ProcessEnv }): Promise<CaptureResult> {
   return new Promise((resolve) => {
-    execFile(cmd.argv[0] as string, cmd.argv.slice(1), { cwd: cmd.cwd ?? opts.cwd, env: { ...(opts.env ?? process.env), ...cmd.env }, timeout: opts.timeoutMs, maxBuffer: 16 * 1024 * 1024, windowsHide: true, shell: false }, (err, stdout, stderr) => {
+    execFileGrouped(cmd.argv[0] as string, cmd.argv.slice(1), { cwd: cmd.cwd ?? opts.cwd, env: { ...(opts.env ?? process.env), ...cmd.env }, timeout: opts.timeoutMs, maxBuffer: 16 * 1024 * 1024, windowsHide: true, shell: false }, (err, stdout, stderr) => {
       if (!err) return resolve({ ok: true, stdout: String(stdout) });
       const e = err as NodeJS.ErrnoException & { killed?: boolean; signal?: string | null };
       if (e.killed && e.signal) return resolve({ ok: false, line: `timed out after ${Math.round(opts.timeoutMs / 1000)} s` });

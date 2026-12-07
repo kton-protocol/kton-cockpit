@@ -18,7 +18,7 @@
 //   handler), 2 refusal, 3 doctor not ready. A refusal is {code, clause, reason} on stdout under
 //   `--json`; older builds wrote text on stderr. Both are read.
 
-import { execFile } from "node:child_process";
+import { execFileGrouped } from "../proc.js";
 import { assertUiListing, type UiListing } from "../packages/listing.js";
 import { parseConfigShown, parseFederation, parseIndexRegistries, parseIndexStatus, parseTiers, type ConfigShown, type IndexRegistries, type IndexStatus, type SourceStatus, type Tier } from "./setup.js";
 import type {
@@ -108,7 +108,7 @@ export class CliTransport implements Transport {
     const argv = [...args];
     this.calls.push(argv);
     return new Promise((resolve, reject) => {
-      const child = execFile(
+      const child = execFileGrouped(
         this.opts.executable,
         argv,
         {
