@@ -8,9 +8,9 @@ import { listed, PKGS, reader } from "./pkg-helpers.js";
 import type { TreeNode, UiHost, StatusId, ViewId } from "../src/ui/host.js";
 import { rowsOf } from "../src/ui/queries.js";
 import { decisionPage, esc, signDialogPage } from "../src/ui/pages.js";
-import { loadSurfaces, surfaceFolder } from "../src/ui/surfaces.js";
+import { noSurfaces, type Surface } from "../src/ui/surfaces.js";
 import { CliTransport } from "../src/transport/cli.js";
-import { mkdtempSync, writeFileSync, chmodSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync, chmodSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AskRequest, AskResult, Outcome, SayRequest, SayResult, TemplateInfo, Transport } from "../src/transport/port.js";
@@ -181,13 +181,13 @@ class FakeHost implements UiHost {
 const manualClock: Clock = { now: () => 0, setTimeout: () => 0, clearTimeout: () => undefined };
 
 const SURFACES = [
-  { name: "core", lanes: ["active/qa-lane"], folder: "/surfaces/core" },
+  { name: "core", lanes: ["active/qa-lane"] },
   { name: "ops", lanes: ["active/ops-lane"] },
 ];
 
 async function setup(cfg: Partial<typeof DEFAULT_CONFIG> = {}, t: Transport = new FakeTransport(), id: WindowIdentity = identity) {
   const h = new FakeHost();
-  const wb = new Workbench(t, h, queries, id, { ...DEFAULT_CONFIG, surfaces: SURFACES, lockRetry: { attempts: 3, delayMs: 1 }, ...cfg }, new Scheduler(manualClock));
+  const wb = new Workbench(t, h, queries, id, { ...DEFAULT_CONFIG, surfaceSource: { surfaces: async () => SURFACES }, lockRetry: { attempts: 3, delayMs: 1 }, ...cfg }, new Scheduler(manualClock));
   await wb.start();
   await wb.refresh();
   return { t: t as FakeTransport, h, wb };
@@ -237,7 +237,7 @@ test("S1.5: after a rebuild (identity file back) the open panels are rendered ag
   before.wb.stop();
   // the host's panels stay open; the new workbench is told which
   const h = before.h;
-  const wb = new Workbench(new FakeTransport(), h, queries, identity, { ...DEFAULT_CONFIG, surfaces: SURFACES }, new Scheduler(manualClock));
+  const wb = new Workbench(new FakeTransport(), h, queries, identity, { ...DEFAULT_CONFIG, surfaceSource: { surfaces: async () => SURFACES } }, new Scheduler(manualClock));
   await wb.start(h.openPanels());
   const n = h.panels.length;
   await wb.refresh();
@@ -441,40 +441,61 @@ test("S9: surface switch: same window, the views show only the surface's lanes a
   await wb.switchSurface("ops");
   assert.equal(h.status.get("surface"), "surface: ops");
   assert.equal((h.trees["inbox"] ?? []).length, 0, "the qa request is not on the ops surface");
-  assert.deepEqual((h.trees["lanes"] ?? []).map((n) => n.label), ["ops-lane"]);
   await wb.switchSurface("core");
   assert.deepEqual((h.trees["inbox"] ?? []).map((n) => n.label), ["Check the notes"]);
   assert.equal(h.windows.length, 0, "switching never opens a window");
 });
 
-test("S9: Lanes view: open counts per lane; Open in terminal is shown disabled with a reason", async () => {
-  const { h } = await setup();
-  const lanes = h.trees["lanes"] ?? [];
-  assert.deepEqual(lanes.map((n) => [n.label, n.description]), [["ops-lane", "0 open · ops, infra"], ["qa-lane", "1 open · qa"]]);
-  const term = lanes[0]?.children?.[0];
-  assert.equal(term?.disabled, true);
-  assert.match(term?.tooltip ?? "", /comes with the workgroup extension/);
-  assert.equal(term?.description, "comes with the workgroup extension");
-  assert.equal(term?.command, undefined);
+test("the workbench has no Lanes view: no tree is registered or set for it, and the lane-to-areas read still drives the surface filter", async () => {
+  const { h, wb } = await setup();
+  await wb.switchSurface("ops");
+  assert.deepEqual(Object.keys(h.trees).sort(), ["home", "inbox"], "only Home and Inbox are ever set");
+  assert.equal(h.trees["lanes"], undefined);
+  assert.equal((h.trees["inbox"] ?? []).length, 0, "the surface still filters by the lanes' areas (the read is kept)");
+  const pkg = JSON.parse(readFileSync(join(process.cwd(), "package.json"), "utf8")) as { contributes: { views: { ktonWorkbench: Array<{ id: string }> }; viewsWelcome?: Array<{ view: string }>; menus: { [k: string]: Array<{ when?: string }> } } };
+  assert.ok(!pkg.contributes.views.ktonWorkbench.some((v) => /lanes/i.test(v.id)), "no view of the lanes is declared");
+  assert.ok(!(pkg.contributes.viewsWelcome ?? []).some((w) => /lanes/i.test(w.view)));
+  assert.ok(!Object.values(pkg.contributes.menus).flat().some((m) => /ktonWorkbench\.lanes/.test(m.when ?? "")), "no menu is for it");
+  assert.ok(!/registerTreeDataProvider\("ktonWorkbench\.lanes"/.test(readFileSync(join(process.cwd(), "src", "extension.ts"), "utf8")), "no tree provider is registered for it");
 });
 
-test("open a surface session in a new window on its folder; without a folder it says why", async () => {
-  const { h, wb } = await setup({ surfaceFolderPattern: "/work/surfaces/${surface}" });
-  assert.equal(await wb.openSurfaceWindow("core"), true);
-  assert.equal(await wb.openSurfaceWindow("ops"), true);
-  assert.deepEqual(h.windows, ["/surfaces/core", "/work/surfaces/ops"]);
-  const { h: h2, wb: wb2 } = await setup();
-  assert.equal(await wb2.openSurfaceWindow("ops"), false);
-  assert.match(h2.errors.at(-1) ?? "", /No folder is known for surface ops/);
-  assert.equal(surfaceFolder({ name: "x", lanes: [] }, "no-placeholder"), undefined);
+test("surfaces: without a source the switch is hidden and the inbox shows every area; a command says why; no surfaces file is read", async () => {
+  const none = await setup({ surfaceSource: { surfaces: async () => undefined } });
+  assert.equal(none.h.status.get("surface"), "", "the switch is hidden");
+  assert.equal((none.h.trees["inbox"] ?? []).length, 1, "every area shows (the qa request)");
+  await none.wb.switchSurface("ops");
+  assert.match(none.h.infos.at(-1) ?? "", /no surfaces to switch between/);
+  assert.equal((none.h.trees["inbox"] ?? []).length, 1, "nothing was filtered");
+  // the default source answers undefined: the same
+  const dflt = await setup({ surfaceSource: noSurfaces });
+  assert.equal(dflt.h.status.get("surface"), "");
+  assert.equal(await noSurfaces.surfaces(), undefined);
+  // a source that fails or answers an empty list: hidden, never an error
+  const bad = await setup({ surfaceSource: { surfaces: async () => { throw new Error("no control tree"); } } });
+  assert.equal(bad.h.status.get("surface"), "");
+  assert.deepEqual(bad.h.errors, []);
+  // the surfaces file and the session window are gone from the shell
+  const pkg = JSON.parse(readFileSync(join(process.cwd(), "package.json"), "utf8")) as { contributes: { commands: Array<{ command: string }>; configuration: { properties: Record<string, unknown> } } };
+  assert.ok(!pkg.contributes.commands.some((c) => c.command === "ktonWorkbench.openSurfaceWindow"), "openSurfaceWindow is gone from package.json");
+  assert.ok(!("kton.surfaces.file" in pkg.contributes.configuration.properties) && !("kton.surfaces.folderPattern" in pkg.contributes.configuration.properties));
+  const surf = readFileSync(join(process.cwd(), "src", "ui", "surfaces.ts"), "utf8");
+  const ext = readFileSync(join(process.cwd(), "src", "extension.ts"), "utf8");
+  assert.ok(!/readFile|node:fs/.test(surf) && !/loadSurfaces|surfaces\.file|surfaces\.folderPattern/.test(ext), "no surfaces file is read");
 });
 
-test("surfaces file in the workgroup format", async () => {
-  const d = mkdtempSync(join(tmpdir(), "surf-"));
-  const f = join(d, "surfaces.json");
-  writeFileSync(f, JSON.stringify({ _doc: "x", core: { lanes: { a: { lane: "active/a", dir: "/x" } }, folder: "/f" }, support: { lanes: {} } }));
-  assert.deepEqual(await loadSurfaces(f), [{ name: "core", lanes: ["active/a"], folder: "/f" }, { name: "support", lanes: [] }]);
-  assert.deepEqual(await loadSurfaces(join(d, "missing.json")), []);
+test("surfaces: a source of surfaces: the switch shows, the filter works as before, a surface that goes puts the views back on everything", async () => {
+  let list: readonly Surface[] | undefined = SURFACES;
+  const src = { surfaces: async () => list };
+  const { h, wb } = await setup({ surfaceSource: src });
+  assert.equal(h.status.get("surface"), "surface: all");
+  assert.match(h.statusTip.get("surface") ?? "", /Sessions tree/);
+  await wb.switchSurface("ops");
+  assert.equal(h.status.get("surface"), "surface: ops");
+  assert.equal((h.trees["inbox"] ?? []).length, 0);
+  list = undefined; // the control tree is gone
+  await wb.refresh();
+  assert.equal(h.status.get("surface"), "", "hidden again");
+  assert.equal((h.trees["inbox"] ?? []).length, 1, "and every area shows again");
 });
 
 test("S10: recorder handover: runs the recorder's command if installed, else says it is not installed", async () => {
@@ -520,7 +541,7 @@ for (const [label, exe, expect] of [
 test("S7.1: a missing cockpit shows one clear error, not one per poll, and the views say no data", async () => {
   const t = new CliTransport({ executable: "/nonexistent/cockpit", cwd: tmpdir() });
   const h = new FakeHost();
-  const wb = new Workbench(t, h, queries, identity, { ...DEFAULT_CONFIG, surfaces: SURFACES }, new Scheduler(manualClock));
+  const wb = new Workbench(t, h, queries, identity, { ...DEFAULT_CONFIG, surfaceSource: { surfaces: async () => SURFACES } }, new Scheduler(manualClock));
   await wb.start();
   await wb.refresh();
   await wb.refresh();
@@ -728,7 +749,7 @@ test("review check 7 (Q1): a decides.rq in the checkout is never used for the de
   t.answers["TAMPERED decides"] = [{ d: iri("8"), answers: P2, outcome: "x", s: agentIri(PKID), by: "qa-decider-claims", byTier: "persons" }];
   t.answers["TAMPERED answers"] = [{ d: iri("7"), answers: M1, outcome: "x", s: agentIri(PKID), by: "qa-decider-claims", byTier: "self" }];
   const h = new FakeHost();
-  const wb = new Workbench(t, h, tampered, identity, { ...DEFAULT_CONFIG, surfaces: SURFACES, personTiers: ["persons"] }, new Scheduler(manualClock));
+  const wb = new Workbench(t, h, tampered, identity, { ...DEFAULT_CONFIG, surfaceSource: { surfaces: async () => SURFACES }, personTiers: ["persons"] }, new Scheduler(manualClock));
   await wb.start();
   await wb.refresh();
   assert.deepEqual(wb.openDecisions().map((d) => d["msg"]), [P1, P2], "P2 stays open: only an agent key decided it");
@@ -1331,7 +1352,7 @@ test("first screen 5 + 6: the identity item's tooltip says why the keys are not 
   const h = new FakeHost();
   const tips = new Map<string, string | undefined>();
   h.setStatus = (id, text, tip) => { h.status.set(id, text); tips.set(id, tip); };
-  const wb = new Workbench(new FakeTransport(), h, queries, identity, { ...DEFAULT_CONFIG, surfaces: SURFACES }, new Scheduler(manualClock));
+  const wb = new Workbench(new FakeTransport(), h, queries, identity, { ...DEFAULT_CONFIG, surfaceSource: { surfaces: async () => SURFACES } }, new Scheduler(manualClock));
   await wb.start();
   await wb.refresh();
   assert.match(tips.get("identity") ?? "", /^Not checked: this cockpit has no identity verb\./);
@@ -1497,7 +1518,7 @@ test("idle backoff in the status bar: 'kton: paused while away (since hh:mm)', a
   const { Scheduler: S } = await import("../src/poll.js");
   const sched = new S(clock, { idleAfterMs: 1000, pauseAfterMs: 2000, slowMs: 300_000 });
   const h = new FakeHost();
-  const wb = new Workbench(new FakeTransport(), h, queries, identity, { ...DEFAULT_CONFIG, surfaces: SURFACES, lockRetry: { attempts: 3, delayMs: 1 } }, sched);
+  const wb = new Workbench(new FakeTransport(), h, queries, identity, { ...DEFAULT_CONFIG, surfaceSource: { surfaces: async () => SURFACES }, lockRetry: { attempts: 3, delayMs: 1 } }, sched);
   await wb.start();
   await wb.refresh();
   wb.setFocused(false);
@@ -1774,7 +1795,7 @@ async function withEvents(offer: boolean, t = new FakeTransport()) {
   const h = new FakeHost();
   const rc = recordingClock();
   const ev = fakeEvents(offer);
-  const wb = new Workbench(t, h, queries, identity, { ...DEFAULT_CONFIG, surfaces: SURFACES, lockRetry: { attempts: 3, delayMs: 1 }, events: ev.src }, new Scheduler(rc.clock));
+  const wb = new Workbench(t, h, queries, identity, { ...DEFAULT_CONFIG, surfaceSource: { surfaces: async () => SURFACES }, lockRetry: { attempts: 3, delayMs: 1 }, events: ev.src }, new Scheduler(rc.clock));
   await wb.start();
   // the poll's first timer (0 ms) fires: the first poll runs and sets its timer at the interval
   for (const [k, x] of [...rc.timers]) {
@@ -1878,7 +1899,7 @@ test("events: a cockpit without events (events() says false, or a window without
   // no source at all: nothing is asked for
   const { wb: plain, rc: rc2 } = await (async () => {
     const rc2 = recordingClock();
-    const wb2 = new Workbench(new FakeTransport(), new FakeHost(), queries, identity, { ...DEFAULT_CONFIG, surfaces: SURFACES }, new Scheduler(rc2.clock));
+    const wb2 = new Workbench(new FakeTransport(), new FakeHost(), queries, identity, { ...DEFAULT_CONFIG, surfaceSource: { surfaces: async () => SURFACES } }, new Scheduler(rc2.clock));
     await wb2.start();
     for (const [k, x] of [...rc2.timers]) {
       rc2.timers.delete(k);
@@ -1894,7 +1915,7 @@ test("events: a cockpit without events (events() says false, or a window without
 test("events: a source that fails to start leaves the poll", async () => {
   const h = new FakeHost();
   const rc = recordingClock();
-  const wb = new Workbench(new FakeTransport(), h, queries, identity, { ...DEFAULT_CONFIG, surfaces: SURFACES, events: { events: () => Promise.reject(new Error("cannot run cockpit")) } }, new Scheduler(rc.clock));
+  const wb = new Workbench(new FakeTransport(), h, queries, identity, { ...DEFAULT_CONFIG, surfaceSource: { surfaces: async () => SURFACES }, events: { events: () => Promise.reject(new Error("cannot run cockpit")) } }, new Scheduler(rc.clock));
   await wb.start();
   await wb.refresh();
   assert.match(h.status.get("poll") ?? "", /^poll 30 s/);

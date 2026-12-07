@@ -394,22 +394,13 @@ await step("S5", 6, "a home tile shows its named query's number as the real cock
   await shot("s5-tile");
 });
 
-await step("S9", 1, "surfaces and lanes: the switch filters the same window; Lanes view with open counts", async () => {
+await step("S9", 1, "no surface switch without a source of surfaces: the item is hidden and the inbox shows every area (no Lanes view, no surfaces file)", async () => {
   await views();
-  await row("qa-lane").waitFor({ timeout: PT(15000) });
-  await row("ops-lane").getByText("1 open").waitFor();
-  await row("Open in terminal").getByText("comes with the workgroup extension").waitFor();
-  await status().getByText("surface: all").click();
-  await pickQuick("ops");
-  await status().getByText("surface: ops").waitFor();
+  await row("Check the release notes").waitFor({ timeout: PT(15000) });
   await row("Rotate the test certificate").waitFor();
-  await page.waitForTimeout(500);
-  check((await rowCount("Check the release notes")) === 0, "the qa request is not on the ops surface");
-  check(page.context().pages().length === 1, "the switch opened no window");
-  await shot("s9-surface-ops");
-  await status().getByText("surface: ops").click();
-  await pickQuick("all");
-  await status().getByText("surface: all").waitFor();
+  check((await rowCount("Open in terminal")) === 0 && (await rowCount("qa-lane")) === 0, "no lanes are listed: the workbench has no Lanes view");
+  check((await status().getByText(/^surface: /).count()) === 0, "the surface switch is hidden: nothing supplies surfaces");
+  await shot("s9-no-surfaces");
 });
 
 await step("S10", 1, "recorder handover: not installed here, says so, opens nothing", async () => {

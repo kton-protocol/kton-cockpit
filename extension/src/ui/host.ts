@@ -20,7 +20,7 @@ export interface TreeNode {
 }
 
 export type StatusId = "identity" | "mode" | "poll" | "decisions" | "surface" | "slots" | "index" | "warning";
-export type ViewId = "home" | "inbox" | "lanes";
+export type ViewId = "home" | "inbox";
 
 import type { LeafViewer, LoadedViewer } from "../packages/model.js";
 

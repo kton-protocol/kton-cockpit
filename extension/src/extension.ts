@@ -76,7 +76,7 @@ import { StdioTransport } from "./transport/stdio.js";
 import { claimKeyId, readIdentityHint, type WindowIdentity } from "./identity.js";
 import type { DoctorReport, TemplateInfo } from "./transport/port.js";
 import { loadQueries } from "./ui/queries.js";
-import { loadSurfaces } from "./ui/surfaces.js";
+import { noSurfaces } from "./ui/surfaces.js";
 import { CMD, DEFAULT_CONFIG, Workbench } from "./ui/controller.js";
 import { artifactImagePage, signDialogPage } from "./ui/pages.js";
 import { workbenchCommands } from "./ui/commands.js";
@@ -184,7 +184,7 @@ class VsHost implements UiHost {
   private readonly panels = new Map<string, vscode.WebviewPanel>();
   /** The latest handler per panel: a rebuilt workbench (changed setting) takes over open panels. */
   private readonly handlers = new Map<string, (msg: unknown) => void>();
-  readonly trees: Record<ViewId, Tree> = { home: new Tree(), inbox: new Tree(), lanes: new Tree() };
+  readonly trees: Record<ViewId, Tree> = { home: new Tree(), inbox: new Tree() };
   readonly out = vscode.window.createOutputChannel("kton cockpit workbench");
   /** host@1: the window's host-action config and what runs a line it maps */
   readonly hostActions = new VsHostActions((l) => this.out.appendLine(`${new Date().toISOString()} ${l}`));
@@ -543,8 +543,6 @@ async function build(host: VsHost): Promise<void> {
     });
 
   const queries = await loadQueries(cfg.get<string>("queries.dir") || `${folder}/.kton/queries`);
-  const surfaces = await loadSurfaces(cfg.get<string>("surfaces.file") || undefined);
-  const pattern = cfg.get<string>("surfaces.folderPattern");
   const initial = cfg.get<string>("surfaces.current");
   // A newer build started while this one read its files: it owns the window (one poller, C1.6).
   if (mine !== generation) return;
@@ -568,8 +566,8 @@ async function build(host: VsHost): Promise<void> {
     askPending: () => gate.pending,
     openOnStart: firstBuild && (cfg.get<boolean>("home.openOnStart") ?? true),
     cockpitLabel: executable.split(/[\\/]/).pop() ?? executable,
-    surfaces,
-    ...(pattern ? { surfaceFolderPattern: pattern } : {}),
+    // surfaces are claims of the session module's control tree, read through the cockpit; that tree is not built yet
+    surfaceSource: noSurfaces,
     ...(initial ? { initialSurface: initial } : {}),
   });
   firstBuild = false;
@@ -622,7 +620,6 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
     // run artifacts: read-only, each read checked against the claim's sha256
     vscode.workspace.registerFileSystemProvider(ART_SCHEME, new ArtifactFs(), { isReadonly: true, isCaseSensitive: true }),
     vscode.window.registerTreeDataProvider("ktonWorkbench.inbox", host.trees.inbox),
-    vscode.window.registerTreeDataProvider("ktonWorkbench.lanes", host.trees.lanes),
     ...workbenchCommands(() => wb).map(([id, run]) => vscode.commands.registerCommand(id, run as (...args: unknown[]) => unknown)),
     vscode.window.onDidChangeWindowState((st) => wb?.setFocused(st.focused)),
     // A changed setting (cockpit path, queries, surfaces, keys) rebuilds the workbench in place.
