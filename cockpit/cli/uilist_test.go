@@ -565,7 +565,7 @@ func TestUIList_PassesHostSourcesAndHostActsThrough(t *testing.T) {
 			Refused      []UIRefusal       `json:"refused"`
 		} `json:"packages"`
 	}
-	if code != 0 || json.Unmarshal([]byte(stdout), &l) != nil || len(l.Packages) != 3 {
+	if code != 0 || json.Unmarshal([]byte(stdout), &l) != nil || len(l.Packages) != 2 {
 		t.Fatalf("ui list --json (exit %d):\n%s\n%s", code, stdout, stderr)
 	}
 	for _, p := range l.Packages {
