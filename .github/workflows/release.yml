@@ -30,10 +30,13 @@ jobs:
     runs-on: ubuntu-latest
     env:
       TAG: ${{ github.event.release.tag_name || inputs.tag }}
-      # Outside the checkout: a file in the tree makes go stamp vcs.modified=true and "+dirty"
-      # on every build after the first (kton-review, post-merge on #400).
-      DIST: ${{ runner.temp }}/dist
     steps:
+      # Outside the checkout: a file in the tree makes go stamp vcs.modified=true and "+dirty" on every
+      # build after the first (kton-review, post-merge on #400). Set here from RUNNER_TEMP, because the
+      # runner context is not available in a job's env (kton-review on #401).
+      - name: an output directory outside the checkout
+        run: echo "DIST=$RUNNER_TEMP/dist" >> "$GITHUB_ENV"
+
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ github.event.release.tag_name || inputs.tag }}
