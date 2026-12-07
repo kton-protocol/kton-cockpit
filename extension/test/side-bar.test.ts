@@ -426,6 +426,38 @@ test("reread: a query tree reads again, a host-source tree keeps its own policy;
   assert.equal(sb.moved(ev(["urn:g"]), learned), 1, "a graph it reads");
 });
 
+test("reread: overlapping reads show the newest one started; an older answer that arrives later is dropped", async () => {
+  const clock = new Clk();
+  const shown: Array<ReadonlyArray<SlotView | undefined>> = [];
+  const logs: string[] = [];
+  const q = placed({ key: "p/q", composition: "q", title: "Q", query: true, tree: { label: "name", badge: { count: "rows" } }, reads: { everything: true, graphs: new Set(), scopes: new Set() } });
+  delete (q as { source?: unknown }).source;
+  // each read waits until the test answers it, in the order the test chooses
+  const pending: Array<(rows: typeof ROWS) => void> = [];
+  let first = true;
+  const sb = new SideBar({
+    source: {
+      placedTrees: async () => [q],
+      treeRows: (x) => {
+        if (first) { first = false; return Promise.resolve(ok(ROWS)); }
+        return new Promise((res) => pending.push((rows) => res(ok(rows))));
+      },
+    },
+    port: { show: (s) => void shown.push(s), pick: async () => undefined }, identityName: () => "me", log: (l) => void logs.push(l), clock, now: () => clock.t,
+  });
+  await sb.sync();
+  sb.reread(); // the older read
+  sb.reread(); // the newer read
+  await tick();
+  assert.equal(pending.length, 2, "two reads are running");
+  pending[1]?.(ROWS.slice(0, 1)); // the newer answers first: 1 row
+  await tick();
+  pending[0]?.(ROWS); // the older answers later: all rows
+  await tick();
+  assert.equal(shown[shown.length - 1]?.[0]?.badge?.value, 1, "the newer answer stays shown");
+  assert.equal(logs.filter((l) => /: \d+ rows$/.test(l)).at(-1), "side bar: Q: 1 rows", "the log ends with the newer count");
+});
+
 test("the badge is logged once per change, by the tree's title (the e2e reads it from the window's log)", async () => {
   const clock = new Clk();
   let rowsNow = ROWS;

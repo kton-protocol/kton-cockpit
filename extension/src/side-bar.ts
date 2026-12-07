@@ -259,6 +259,8 @@ interface Slot {
   badgeLogged?: string;
   /** the row count as last logged */
   rowsLogged?: number;
+  /** the number of the newest read started: an older answer that arrives later is dropped */
+  seq?: number;
 }
 
 export class SideBar {
@@ -318,8 +320,11 @@ export class SideBar {
   async load(i: number): Promise<void> {
     const s = this.slots[i];
     if (!s) return;
+    // reads can overlap (a tick, a focus, an event without graphs, the read after a signature): only the newest one
+    // started is shown, so a slower older answer never replaces a newer one
+    const n = (s.seq = (s.seq ?? 0) + 1);
     const r = await this.d.source.treeRows(s.placed);
-    if (this.slots[i] !== s) return;
+    if (this.slots[i] !== s || n !== s.seq) return;
     s.read = r;
     // one log line per change of the row count: a re-read that found other rows (the e2e reads it)
     if (r.ok && s.rowsLogged !== r.rows.length) {
