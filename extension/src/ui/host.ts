@@ -86,8 +86,6 @@ export interface UiHost {
   error(text: string): void;
   /** The local output channel (O7): ask calls and refused intents, never signed. */
   log(line: string): void;
-  /** Open a folder in a NEW window (a surface's own session). */
-  openWindow(folder: string): Promise<void>;
   /** Run another extension's command if that extension is installed; false if it is not. */
   runExternal(extensionId: string, command: string): Promise<boolean>;
 }

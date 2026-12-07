@@ -128,7 +128,6 @@ class FakeHost implements UiHost {
   status = new Map<StatusId, string>();
   statusHistory: string[] = [];
   statusCommand = new Map<StatusId, string | undefined>();
-  windows: string[] = [];
   installed = new Set<string>();
   external: string[] = [];
   trees: Record<string, readonly TreeNode[]> = {};
@@ -167,7 +166,6 @@ class FakeHost implements UiHost {
   signGate?: Promise<void>;
   async signDialog(id: string, title: string, detail: string): Promise<boolean> { this.dialogs.push({ id, title, detail }); if (this.signGate) await this.signGate; return this.confirmAnswer; }
   signOutcome(id: string, ok: boolean, text: string): void { this.outcomes.push({ id, ok, text }); }
-  async openWindow(folder: string): Promise<void> { this.windows.push(folder); }
   externalFails?: string;
   async runExternal(ext: string, cmd: string): Promise<boolean> { if (!this.installed.has(ext)) return false; if (this.externalFails) throw new Error(this.externalFails); this.external.push(cmd); return true; }
   preselects: Array<string | undefined> = [];
@@ -443,7 +441,6 @@ test("S9: surface switch: same window, the views show only the surface's lanes a
   assert.equal((h.trees["inbox"] ?? []).length, 0, "the qa request is not on the ops surface");
   await wb.switchSurface("core");
   assert.deepEqual((h.trees["inbox"] ?? []).map((n) => n.label), ["Check the notes"]);
-  assert.equal(h.windows.length, 0, "switching never opens a window");
 });
 
 test("the workbench has no Lanes view: no tree is registered or set for it, and the lane-to-areas read still drives the surface filter", async () => {
@@ -2087,4 +2084,39 @@ test("identity verb: the status item says who the window is in three states; a f
   const off = await setup({}, t3);
   assert.equal(off.h.status.get("identity"), "as qa-decider · not checked");
   assert.match(off.h.statusTip.get("identity") ?? "", /identity verb is off/);
+});
+
+test("the lanes query is asked only while a source answers surfaces: not with noSurfaces", async () => {
+  const none = await setup({ surfaceSource: noSurfaces });
+  assert.ok(!none.t.asked.some((a) => a.sparql === "Q lanes"), "no lanes ask without surfaces");
+  await none.wb.refresh();
+  assert.ok(!none.t.asked.some((a) => a.sparql === "Q lanes"), "nor on the next read");
+  const some = await setup();
+  assert.ok(some.t.asked.some((a) => a.sparql === "Q lanes"), "with surfaces it is read, for the filter");
+});
+
+test("surfaces: only the chosen surface disappears and another stays: the views fall back to all, and the switch stays with the remaining one", async () => {
+  let list: readonly Surface[] = SURFACES;
+  const { h, wb } = await setup({ surfaceSource: { surfaces: async () => list } });
+  await wb.switchSurface("ops");
+  assert.equal(h.status.get("surface"), "surface: ops");
+  assert.equal((h.trees["inbox"] ?? []).length, 0);
+  list = SURFACES.filter((s) => s.name === "core");
+  await wb.refresh();
+  assert.equal(h.status.get("surface"), "surface: all", "back on everything, the switch still shown");
+  assert.equal((h.trees["inbox"] ?? []).length, 1, "every area shows again");
+  assert.equal(wb.currentSurface, "all");
+  await wb.switchSurface("core");
+  assert.equal(h.status.get("surface"), "surface: core", "the remaining surface can be chosen");
+  await wb.switchSurface("ops");
+  assert.equal(h.status.get("surface"), "surface: core", "the one that is gone cannot");
+});
+
+test("surfaces: kton.surfaces.current names a surface the source has: the views start on it; one it does not have: on all", async () => {
+  const on = await setup({ initialSurface: "ops" });
+  assert.equal(on.h.status.get("surface"), "surface: ops");
+  assert.equal((on.h.trees["inbox"] ?? []).length, 0, "the ops filter applies from the first read");
+  const off = await setup({ initialSurface: "gone" });
+  assert.equal(off.h.status.get("surface"), "surface: all");
+  assert.equal((off.h.trees["inbox"] ?? []).length, 1);
 });

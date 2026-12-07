@@ -581,7 +581,8 @@ export class Workbench {
               this.named(this.cfg.queries.decides),
               this.rows(this.cfg.queries.messages),
               this.named(this.cfg.queries.answers),
-              this.queries.has(this.cfg.queries.lanes) ? this.rows(this.cfg.queries.lanes) : Promise.resolve([]),
+              // lane → areas feeds the surface filter only: not asked while no source answers surfaces
+              this.surfaces.length > 0 && this.queries.has(this.cfg.queries.lanes) ? this.rows(this.cfg.queries.lanes) : Promise.resolve([]),
             ])
           : Promise.resolve(undefined),
       ]);
