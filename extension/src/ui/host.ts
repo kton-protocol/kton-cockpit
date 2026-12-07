@@ -33,8 +33,11 @@ export interface UiHost {
   showComposition(key: string, title: string, viewers: readonly LoadedViewer[], onMessage: (msg: unknown) => void): { post: (msg: unknown) => void; urls: ReadonlyMap<string, string>; onVisible?(cb: (visible: boolean) => void): void; onClosed?(cb: () => void): void };
   /** A leaf panel: the vendored viewer's own page (tree-checked against the package's pin), the host's head and CSP. */
   showLeaf(key: string, title: string, leaf: LeafViewer, onMessage: (msg: unknown) => void): { post: (msg: unknown) => void };
-  /** An empty text hides the item (the warning item shows only while an ask carries a warning). */
-  setStatus(id: StatusId, text: string, tooltip?: string, command?: string): void;
+  /**
+   * An empty text hides the item (the warning item shows only while an ask carries a warning). `tone: "warning"`: the
+   * item in the status bar's warning colour (the own-key warning, a failed identity check); absent: the plain item.
+   */
+  setStatus(id: StatusId, text: string, tooltip?: string, command?: string, tone?: "warning"): void;
   setTree(view: ViewId, nodes: readonly TreeNode[]): void;
   /**
    * Show a panel with HTML. Messages from the page come back through `onMessage`. Pages are untrusted:

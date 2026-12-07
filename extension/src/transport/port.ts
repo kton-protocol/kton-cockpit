@@ -327,7 +327,44 @@ export interface EventsSource {
   events(listener: EventsListener): Promise<boolean>;
 }
 
+/** One fact the identity verb checked (cockpit #410, SPEC §12.8): `why` says what was found when it does not hold. */
+export interface IdentityFact {
+  readonly fact: string;
+  readonly ok: boolean;
+  readonly why?: string;
+}
+/** One key of an identity: its role (claims, fotons), key id, trust tier, name in that tier, and its own facts. */
+export interface IdentityKey {
+  readonly role: string;
+  readonly path?: string;
+  readonly publicPath?: string;
+  readonly keyId?: string;
+  readonly encrypted?: boolean;
+  readonly tier: string;
+  readonly trustedAs?: string;
+  readonly name?: string;
+  readonly verified: boolean;
+  readonly facts: readonly IdentityFact[];
+}
+/** Who an identity is, re-verified by the cockpit now (`cockpit identity --json`, serve's `identity`). */
+export interface IdentityResult {
+  readonly name: string;
+  readonly own: boolean;
+  readonly verified: boolean;
+  readonly tier: string;
+  readonly keys: readonly IdentityKey[];
+  readonly facts: readonly IdentityFact[];
+}
+/** The refusal code of identity() when this cockpit has no identity verb: nothing was sent. */
+export const IDENTITY_UNAVAILABLE = "identity.unavailable";
+
 export interface Transport {
+  /**
+   * Optional: who the key `as` is, checked now (cockpit #410). A cockpit without the verb (its version features or its
+   * serve methods do not list `identity`) answers the refusal IDENTITY_UNAVAILABLE without sending anything; one that has
+   * it with `verbs.identity` off refuses `verb.disabled`. A fact that does not hold is an answer (`verified: false`), not a refusal.
+   */
+  identity?(req: { readonly as?: string }): Promise<Outcome<IdentityResult>>;
   /** `opts.supersede`: the window's ask queue drops a waiting ask of the same key for this one (transport/gate.ts). */
   ask(req: AskRequest, opts?: { readonly supersede?: string }): Promise<Outcome<AskResult>>;
   say(req: SayRequest): Promise<Outcome<SayResult>>;

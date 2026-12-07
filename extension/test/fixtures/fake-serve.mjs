@@ -126,6 +126,14 @@ function handle(m) {
     case "say/batch":
       if (params.claims.some((c) => c.fields?.text === "refuse")) return refuse(id, "argument", `claim ${1 + params.claims.findIndex((c) => c.fields?.text === "refuse")}: refused`);
       return send({ id, result: { claims: params.claims.map((_, i) => ({ claimId: `sha256:${String(i + 1).repeat(64)}`, confirmation: "one batch" })) } });
+    case "identity": {
+      // FAKE_SERVE_IDENTITY: {"<as>": <result>} or {"<as>": {"refuse": "<code>"}} (verb.disabled: verbs.identity is off)
+      const table = JSON.parse(process.env.FAKE_SERVE_IDENTITY ?? "{}");
+      const hit = table[params?.as ?? ""];
+      if (!hit) return send({ id, error: { code: -32001, message: "identity.as", data: { code: "identity.as", clause: "SPEC §12.8", reason: `${params?.as} is no key of the keyring` } } });
+      if (hit.refuse) return refuse(id, hit.refuse, `identity is disabled by this repo's cockpit.config.json (verbs.identity)`);
+      return send({ id, result: hit });
+    }
     case "say/templates":
       return send({ id, result: [{ name: "note", about: "either", fields: { text: { type: "string", required: true } }, hash: `sha256:${"1".repeat(64)}` }] });
     case "ui/cat":

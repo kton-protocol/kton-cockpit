@@ -2,7 +2,7 @@
 // schema tests; the cockpit side tests its own output). A wrong shape is a TransportError, never a
 // silently half-read value.
 
-import type { AskResult, DoctorReport, PublishResult, SayBatchResult, SayResult } from "./port.js";
+import type { AskResult, DoctorReport, IdentityResult, PublishResult, SayBatchResult, SayResult } from "./port.js";
 import { TransportError } from "./port.js";
 
 function obj(v: unknown, what: string): Record<string, unknown> {
@@ -61,6 +61,29 @@ export function assertAskResult(v: unknown): AskResult {
   const { warnings, ...rest } = o;
   const w = Array.isArray(warnings) ? warnings.filter((x): x is string => typeof x === "string" && x !== "") : [];
   return { ref: "", raw: "", ...rest, ...(w.length ? { warnings: w } : {}) } as unknown as AskResult;
+}
+
+const facts = (v: unknown, what: string): Array<{ fact: string; ok: boolean; why?: string }> =>
+  (Array.isArray(v) ? v : []).map((f, i) => {
+    const o = obj(f, `${what}[${i}]`);
+    str(o, "fact", `${what}[${i}]`);
+    if (typeof o["ok"] !== "boolean") throw new TransportError(`${what}[${i}]: ok must be a boolean`, 0, "");
+    return { fact: o["fact"] as string, ok: o["ok"], ...(typeof o["why"] === "string" && o["why"] ? { why: o["why"] } : {}) };
+  });
+
+/** The identity verb's answer (cockpit #410): the fields the window reads, shape-checked; the rest is dropped. */
+export function assertIdentityResult(v: unknown): IdentityResult {
+  const o = obj(v, "identity");
+  str(o, "name", "identity", true);
+  if (typeof o["verified"] !== "boolean") throw new TransportError("identity: verified must be a boolean", 0, "");
+  const keys = (Array.isArray(o["keys"]) ? o["keys"] : []).map((k, i) => {
+    const x = obj(k, `identity keys[${i}]`);
+    str(x, "role", `identity keys[${i}]`);
+    if (typeof x["verified"] !== "boolean") throw new TransportError(`identity keys[${i}]: verified must be a boolean`, 0, "");
+    const s = (n: string): string | undefined => (typeof x[n] === "string" && x[n] !== "" ? (x[n] as string) : undefined);
+    return { role: x["role"] as string, tier: typeof x["tier"] === "string" ? x["tier"] : "", verified: x["verified"], facts: facts(x["facts"], `identity keys[${i}] facts`), ...(s("keyId") ? { keyId: s("keyId") as string } : {}), ...(s("name") ? { name: s("name") as string } : {}), ...(s("trustedAs") ? { trustedAs: s("trustedAs") as string } : {}) };
+  });
+  return { name: typeof o["name"] === "string" ? o["name"] : "", own: o["own"] === true, verified: o["verified"], tier: typeof o["tier"] === "string" ? o["tier"] : "", keys, facts: facts(o["facts"], "identity facts") };
 }
 
 export function assertPublishResult(v: unknown): PublishResult {

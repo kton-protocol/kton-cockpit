@@ -39,8 +39,8 @@ import type {
   Transport,
   WorkflowRunRequest,
 } from "./port.js";
-import { BATCH_UNSUPPORTED, OperatorConfirmation, cockpitFeatures, cockpitRelease, cockpitReportsStored, refusalOf, TransportError, TransportNotSent, TransportTimeout } from "./port.js";
-import { assertSayBatchResult, assertSayResult, assertAskResult, assertPublishResult, assertDoctorReport, assertObject } from "./schema.js";
+import { BATCH_UNSUPPORTED, IDENTITY_UNAVAILABLE, OperatorConfirmation, type IdentityResult, cockpitFeatures, cockpitRelease, cockpitReportsStored, refusalOf, TransportError, TransportNotSent, TransportTimeout } from "./port.js";
+import { assertIdentityResult, assertSayBatchResult, assertSayResult, assertAskResult, assertPublishResult, assertDoctorReport, assertObject } from "./schema.js";
 
 export interface CliTransportOptions {
   /** Path or name of the cockpit executable. A setting, never derived from data. */
@@ -359,6 +359,30 @@ export class CliTransport implements Transport {
     }
   }
 
+  /**
+   * `cockpit identity [--as NAME] --json` (cockpit #410). Exit 0 and 3 both carry the answer (3: it ran and a fact does not
+   * hold: `verified: false`); exit 2 is a refusal (`verb.disabled` when verbs.identity is off). A cockpit whose version
+   * features do not list `identity` is not asked: IDENTITY_UNAVAILABLE.
+   */
+  async identity(req: { readonly as?: string }): Promise<Outcome<IdentityResult>> {
+    let offered = false;
+    try {
+      offered = cockpitHasIdentity((await this.readVersion()).facts);
+    } catch {
+      /* the version could not be read: not offered */
+    }
+    if (!offered) return { ok: false, refusal: { code: IDENTITY_UNAVAILABLE, reason: "this cockpit has no identity verb" } };
+    if (req.as !== undefined && (req.as === "" || req.as.startsWith("-"))) return bad(`${JSON.stringify(req.as)} is not a key name`);
+    const r = await this.run(["identity", ...(req.as ? ["--as", req.as] : []), "--json"]);
+    if (r.code === 2) return { ok: false, refusal: parseRefusal(r) };
+    if (r.code !== 0 && r.code !== 3) throw new TransportError(firstLine(r.stderr) || `identity exit ${String(r.code)}`, r.code, r.stderr);
+    try {
+      return { ok: true, value: assertIdentityResult(JSON.parse(r.stdout)) };
+    } catch (e) {
+      throw new TransportError(`identity: ${(e as Error).message}`, r.code, r.stderr);
+    }
+  }
+
   async version(): Promise<Outcome<{ readonly text: string }>> {
     return { ok: true, value: { text: (await this.readVersion()).text } };
   }
@@ -423,6 +447,11 @@ export function bad(reason: string): Promise<{ ok: false; refusal: Refusal }> {
 /** One say request as the cockpit's JSON form (`say '{...}'`, and one line of `say --batch`). */
 export function sayJson(req: SayRequest): string {
   return JSON.stringify({ template: req.template, subject: req.subject, fields: req.fields ?? {}, ...(req.as !== undefined ? { as: req.as } : {}), ...(req.scope !== undefined ? { scope: req.scope } : {}), ...(req.expectHead !== undefined ? { expectHead: req.expectHead } : {}), ...(req.expectTemplate ? { expectTemplate: req.expectTemplate } : {}), ...(req.expectRevision ? { expectRevision: req.expectRevision } : {}), ...(req.expectPredicate ? { expectPredicate: req.expectPredicate } : {}) });
+}
+
+/** Whether the cockpit lists the identity verb among its features (cockpit #410): a cockpit without a feature list has none. */
+export function cockpitHasIdentity(text: string): boolean {
+  return cockpitFeatures(text)?.includes("identity") ?? false;
 }
 
 /** "cockpit v0.5.9 abc" -> false; v0.5.10 and later, or a build whose version is not a release number -> true. */

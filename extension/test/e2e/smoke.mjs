@@ -361,12 +361,13 @@ await page.goto(URL);
 await page.locator(".monaco-workbench").waitFor({ timeout: 90000 });
 await views();
 
-await step("S1", 1, "status bar: both keys, test (not verified: test keys), no name from a claim; test mode; one poller; decisions waiting apart from the inbox", async () => {
-  await status().getByText("person key qa-decider · agent key qa-decider-agent · test", { exact: true }).waitFor({ timeout: PT(60000) });
+await step("S1", 1, "status bar: who the window is and whether the cockpit checked it, no name from a claim; test mode; one poller; decisions waiting apart from the inbox", async () => {
+  // the identity item: who the window is, and whether the cockpit checked it (the verb is off in this harness's configuration)
+  await status().getByText(/^as qa-decider · (not checked|not verified|\w+)$/).waitFor({ timeout: PT(60000) });
   await status().getByText("TEST MODE").waitFor();
   await status().getByText(new RegExp(`(?:events|poll ${POLL_S} s) · 2 open · cockpit-faults$`)).waitFor({ timeout: PT(60000) });
   await status().getByText("4 decisions waiting", { exact: true }).waitFor({ timeout: PT(60000) });
-  const id = await status().getByText(/person key /).first().textContent();
+  const id = await status().getByText(/^as qa-decider · /).first().textContent();
   check(!/qa-requestor/.test(id), "the identity shows no name from a claim's signer", false, /qa-requestor/.test(id));
   await shot("s1-status-bar");
 });
@@ -991,7 +992,7 @@ await step("S1", 5, "no identity file: reading works, signing is disabled", asyn
   await shot("s1-no-identity");
   renameSync(`${WORK}/repo/.kton/local/identity.json.away`, `${WORK}/repo/.kton/local/identity.json`);
   rebuild();
-  await status().getByText(/person key qa-decider · agent key qa-decider-agent · test/).waitFor({ timeout: PT(30000) });
+  await status().getByText(/^as qa-decider · /).waitFor({ timeout: PT(30000) });
 });
 
 await step("S1", 7, "a missing person or agent key is named; neither stands in for the other", async () => {
@@ -1007,7 +1008,68 @@ await step("S1", 7, "a missing person or agent key is named; neither stands in f
   await shot("s1-no-agent-key");
   await clearToasts();
   setWorkspace({ "kton.identity.agentKey": "qa-decider-agent" });
-  await status().getByText(/agent key qa-decider-agent · test/).waitFor({ timeout: PT(30000) });
+  await status().getByText(/^as qa-decider · /).waitFor({ timeout: PT(30000) });
+});
+
+await step("S1", 8, "the identity verb, for real: with verbs.identity on, the status item says what the cockpit says about the test keys (verified, or not verified in the warning style), and the tooltip has one line per key", async () => {
+  const ver = await cockpit(["version", "--json"]);
+  let features = [];
+  try {
+    features = JSON.parse(ver.stdout).features ?? [];
+  } catch {
+    /* plain text: no feature list */
+  }
+  if (!features.includes("identity")) return void console.log("skipped S1.8: this cockpit lists no identity verb in its version features");
+  const cf = `${WORK}/repo/.kton/cockpit.config.json`;
+  const before = readFileSync(cf, "utf8");
+  const edit = (f) => {
+    const cfg = JSON.parse(readFileSync(cf, "utf8"));
+    f(cfg);
+    writeFileSync(`${cf}.tmp`, JSON.stringify(cfg, null, 2));
+    renameSync(`${cf}.tmp`, cf);
+  };
+  try {
+    edit((cfg) => {
+      cfg.verbs = { ...(cfg.verbs ?? {}), identity: true };
+    });
+    // what the cockpit says about each key now (exit 3 is an answer: a fact does not hold)
+    const ask = async (name) => {
+      const r = await cockpit(["identity", "--as", name, "--json"]);
+      if (r.code !== 0 && r.code !== 3) throw new Error(`identity --as ${name}: exit ${r.code}: ${r.stderr}`);
+      return JSON.parse(r.stdout);
+    };
+    const person = await ask("qa-decider");
+    const agent = await ask("qa-decider-agent");
+    const idShort = (r) => ((r.keys.find((k) => k.role === "claims") ?? r.keys[0])?.keyId ?? "").slice(0, 8);
+    rebuild(); // the window reads its identity again when it is built
+    const wantLine = person.verified ? new RegExp(`^as qa-decider · ${person.tier}${agent.verified ? "$" : " · agent key not verified$"}`) : /^as qa-decider · not verified$/;
+    const item = status().getByText(wantLine);
+    await item.waitFor({ timeout: PT(60000) });
+    current.checks.push({ ok: true, message: `the cockpit says the person key is ${person.verified ? `verified, tier ${person.tier}` : "not verified"} and the agent key ${agent.verified ? "verified" : "not verified"}; the status item says: ${await item.first().textContent()}` });
+    // the tooltip: one line per key, the person's first; the key id short; no file path
+    await item.first().hover();
+    const tip = page.locator(".monaco-hover").filter({ hasText: "person:" }).first();
+    await tip.waitFor({ timeout: PT(15000) });
+    const text = (await tip.innerText()).replace(/\u00a0/g, " ");
+    check(new RegExp(`person: qa-decider · tier ${person.tier || "none"} · key ${idShort(person)} · ${person.verified ? "verified" : "not verified"}`).test(text), "the tooltip has the person line", "person: <name> · tier <tier> · key <8 hex> · <state>", text.split("\n").find((l) => /^person:/.test(l)));
+    check(new RegExp(`agent: qa-decider-agent · tier ${agent.tier || "none"} · key ${idShort(agent)} · ${agent.verified ? "verified" : "not verified"}`).test(text), "the tooltip has the agent line", "agent: <name> · tier <tier> · key <8 hex> · <state>", text.split("\n").find((l) => /^agent:/.test(l)));
+    check(!/\.key|\.pub|\/repo\//.test(text.split("\n").filter((l) => /^(person|agent):/.test(l)).join("\n")), "no file path on the key lines");
+    if (!person.verified) {
+      // each failing fact is one line: "<role> key: <fact in words>; <action>" and where the whole text is (the output channel)
+      const failing = [...person.facts.map((f) => ({ f, who: "identity" })), ...person.keys.flatMap((k) => k.facts.map((f) => ({ f, who: `${k.role} key` })))].filter((x) => !x.f.ok);
+      check(failing.length > 0 && failing.every((x) => text.includes(`${x.who}: `)) && text.includes("(full text and key: Output › kton workbench)"), "the tooltip names each failing fact in words with the pointer to the full text", failing.map((x) => x.who), text);
+      check(!/0[0-9a-f]{15,}|[0-9a-f]{16,}/.test(text.split("\n").filter((l) => !/^(person|agent):/.test(l)).join("\n")), "no hex run in the failing lines");
+      const style = await item.first().evaluate((el) => getComputedStyle(el.closest(".statusbar-item") ?? el).backgroundColor);
+      check(style !== "rgba(0, 0, 0, 0)" && style !== "transparent", "a failed check is in the warning style (a background colour on the item)", "a warning background", style);
+    }
+    await page.keyboard.press("Escape");
+    await shot("s1-identity-verb");
+  } finally {
+    writeFileSync(`${cf}.tmp`, before);
+    renameSync(`${cf}.tmp`, cf);
+    rebuild();
+    await status().getByText(/^as qa-decider · not checked$/).waitFor({ timeout: PT(60000) });
+  }
 });
 
 await step("S7", 1, "cockpit missing: one clear error with the setting to check; the views say no data", async () => {
