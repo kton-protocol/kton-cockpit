@@ -6,18 +6,17 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
-	"encoding/json"
 	"fmt"
 	"net/url"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gitmick/ktonpkg/scope"
 
 	"github.com/kton-protocol/kton-cockpit/cockpit"
-	_ "github.com/kton-protocol/kton-cockpit/cockpit/indexmod"
 	"github.com/kton-protocol/kton-cockpit/cockpit/testrepo"
 	"github.com/kton-protocol/kton-cockpit/cockpit/workflowmod"
 	"github.com/kton-protocol/kton-cockpit/internal/index/oxigraph"
@@ -109,27 +108,21 @@ func TestSparql_EveryPackageQueryGivesTheSameRowsInEveryLayout(t *testing.T) {
 		slices.Sort(out)
 		return out
 	}
-	ask := func(name string, graphs []string) []string {
+	// (1) and (3) are read as ask sparql reads them (FreeIn, SPEC §9.9): a named query is its package's text.
+	d, err := oxigraph.Ensure(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ask := func(name string, narrow *oxigraph.Narrow) []string {
 		t.Helper()
-		ans, err := c.Ask(ctx, cockpit.AskRequest{Query: "sparql", Name: name, Graphs: graphs, Limit: 10000, Format: cockpit.SparqlFormatStandard})
+		ans, err := oxigraph.FreeIn(ctx, d, cfg, keys(t, cfg), string(voc.Queries[name]), oxigraph.DatasetClaims, 2*time.Minute, narrow)
 		if err != nil {
-			t.Fatalf("%s %v: %v", name, graphs, err)
+			t.Fatalf("%s %+v: %v", name, narrow, err)
 		}
-		if !strings.HasPrefix(ans.Sparql.Via, "index oxigraph") || ans.Sparql.Truncated {
-			t.Fatalf("%s %v: read through the index, whole: %s truncated=%v", name, graphs, ans.Sparql.Via, ans.Sparql.Truncated)
-		}
-		body, err := json.Marshal(ans.Sparql.Results)
-		if err != nil {
-			t.Fatal(err)
-		}
-		res, err := oxigraph.ParseResults(body)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return multiset(res.Vars, res.Terms)
+		return multiset(ans.Vars, ans.Terms)
 	}
 
-	// (1) The whole view, and every scope it holds claims of (the registration scope among them).
+	// (1) The whole view, and every scope it holds claims of (the registration scope and the packages' among them).
 	whole := map[string][]string{}
 	for _, n := range names {
 		whole[n] = ask(n, nil)
@@ -137,35 +130,31 @@ func TestSparql_EveryPackageQueryGivesTheSameRowsInEveryLayout(t *testing.T) {
 			t.Errorf("%s answers rows in the fixture, or it shows nothing: none", n)
 		}
 	}
-	all, err := c.Ask(ctx, cockpit.AskRequest{Query: "sparql", Sparql: `ASK { ?s ?p ?o }`})
+	all, err := oxigraph.Free(ctx, d, cfg, keys(t, cfg), `ASK { ?s ?p ?o }`, oxigraph.DatasetClaims, time.Minute)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var every []string
-	for _, cg := range all.Sparql.ClaimGraphs {
+	every := &oxigraph.Narrow{}
+	for _, cg := range all.Graphs {
 		if !cg.Unscoped {
-			every = append(every, "sha256:"+strings.TrimPrefix(cg.Seed, "https://kton.dev/o/"))
+			every.Scopes = append(every.Scopes, strings.TrimPrefix(cg.Seed, "https://kton.dev/o/"))
 		}
 	}
-	if len(every) < 3 {
-		t.Fatalf("the view holds the two scopes and the registration scope: %+v", all.Sparql.ClaimGraphs)
+	if len(every.Scopes) < 3 {
+		t.Fatalf("the view holds the two scopes and the registration scope: %+v", all.Graphs)
 	}
 
 	// (2) The claim graphs and their side graphs as the default graph, in place of the union. A side graph holds
 	// what its scope's claims assert about something else, and two hold the fixture's shared triple: the default
 	// graph is their merge, so they are written into one graph that holds each triple once (an RDF graph is a set).
-	d, err := oxigraph.Ensure(ctx, cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
 	h, err := d.HoldPrepared(ctx, cfg, keys(t, cfg))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer h.Done(ctx)
 	def, graphs := h.Beside()
-	if len(graphs) != len(every)+1 {
-		t.Fatalf("the held view lists the scope graphs the whole answer read, and the unscoped one: %+v against %v", graphs, every)
+	if len(graphs) != len(every.Scopes)+1 {
+		t.Fatalf("the held view lists the scope graphs the whole answer read, and the unscoped one: %+v against %v", graphs, every.Scopes)
 	}
 	const sides = "urn:test:r5:sides"
 	var shared int
@@ -200,7 +189,7 @@ func TestSparql_EveryPackageQueryGivesTheSameRowsInEveryLayout(t *testing.T) {
 		byGraphs[n] = multiset(res.Vars, res.Terms)
 	}
 
-	// (3) Narrowed to every scope (AskRequest.Graphs).
+	// (3) Narrowed to every scope (AskRequest.Graphs, #386).
 	for _, n := range names {
 		narrowed := ask(n, every)
 		for _, x := range []struct {
