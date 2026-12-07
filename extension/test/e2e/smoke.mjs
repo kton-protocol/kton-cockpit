@@ -1850,10 +1850,22 @@ if (seed.w?.proposal && selected("W")) {
     };
     setFolder({ "kton.sideBar.hide": [] });
     try {
+      // the shell logs the badge once when the tree is shown (before its first read: "none") and again after the read; the
+      // "N rows" line marks that first read, so the count before the outside claim is the badge after it
+      const rowsLine = /side bar: Tree waiting: (\d+) rows/g;
+      const firstRead = () => {
+        const dir = `${WORK}/cs/data/logs`;
+        const files = [];
+        const walk = (d) => { for (const f of (existsSync(d) ? readdirSync(d, { withFileTypes: true }) : [])) f.isDirectory() ? walk(`${d}/${f.name}`) : /kton cockpit workbench\.log$/.test(f.name) && files.push(`${d}/${f.name}`); };
+        walk(dir);
+        const newest = files.sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs)[0];
+        return newest ? [...readFileSync(newest, "utf8").matchAll(rowsLine)].length > 0 : false;
+      };
       const end = Date.now() + PT(90000);
-      while (treeBadge("Tree waiting") === undefined && Date.now() < end) await page.waitForTimeout(500);
+      while (!firstRead() && Date.now() < end) await page.waitForTimeout(500);
+      await page.waitForTimeout(1000); // the badge line follows the rows line in the same render
       const first = treeBadge("Tree waiting");
-      check(first !== undefined, "the shell logged the tree's badge once it was shown", "side bar: Tree waiting: badge N", String(first));
+      check(first !== undefined, "the shell logged the tree's badge once it was shown and read", "side bar: Tree waiting: badge N", String(first));
       const before = first === "none" || first === undefined ? 0 : Number(first);
       const said = await cockpit(["say", "requests", W.proposal, "area=qa", "title=Tree outside claim", "text=t", "why=e2e W.12", "--as", "qa-relay", "--scope", "lanes", "--json"], undefined, { repo: "repo-w" });
       check(said.code === 0, "a request was said from outside the window", 0, said.code);
@@ -1866,6 +1878,10 @@ if (seed.w?.proposal && selected("W")) {
       // back as it was: repo-w's own settings file (or none), so the user-level hide applies again
       if (wsBefore === undefined) rmSync(wsFile, { force: true });
       else writeFileSync(wsFile, wsBefore);
+      // the setting change rebuilds the window: let it settle before the next steps (as other steps do after a rebuild)
+      await status().getByText(/^(events|poll \d+ s) · /).first().waitFor({ timeout: PT(30000) }).catch(() => {});
+      await page.waitForTimeout(Math.max(8000, PT(500)));
+      await closeEditors();
     }
   });
 
