@@ -5,7 +5,7 @@ name: release assets
 # nobody installs a hand-built binary or VSIX (ui-shell 356d73aa):
 #
 #   cockpit-<os>-<arch>[.exe]  built with the release's version in `cockpit version` (no "(devel)")
-#   kton-workbench.vsix        extension/, after its unit tests
+#   kton-workbench.vsix        extension/, after its unit tests, with the tag as its version
 #   SHA256SUMS                 for all of the above
 #
 # workflow_dispatch rebuilds the assets of a release that exists (`--clobber` replaces them).
@@ -31,6 +31,12 @@ jobs:
     env:
       TAG: ${{ github.event.release.tag_name || inputs.tag }}
     steps:
+      # Outside the checkout: a file in the tree makes go stamp vcs.modified=true and "+dirty" on every
+      # build after the first (kton-review, post-merge on #400). Set here from RUNNER_TEMP, because the
+      # runner context is not available in a job's env (kton-review on #401).
+      - name: an output directory outside the checkout
+        run: echo "DIST=$RUNNER_TEMP/dist" >> "$GITHUB_ENV"
+
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ github.event.release.tag_name || inputs.tag }}
@@ -42,15 +48,19 @@ jobs:
       - name: cockpit binaries, with the release's version
         run: |
           set -eu
-          mkdir -p dist
+          mkdir -p "$DIST"
           for t in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64; do
             os=${t%/*}; arch=${t#*/}; ext=""; [ "$os" = windows ] && ext=.exe
             CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build -trimpath \
               -ldflags "-X github.com/kton-protocol/kton-cockpit/cockpit/cli.Version=$TAG" \
-              -o "dist/cockpit-$os-$arch$ext" ./cmd/cockpit
+              -o "$DIST/cockpit-$os-$arch$ext" ./cmd/cockpit
+          done
+          # Every binary must come from the clean tag: built from a modified tree, go stamps it.
+          for b in "$DIST"/cockpit-*; do
+            if go version -m "$b" | grep -E 'vcs.modified=true|\+dirty'; then echo "$b: built from a modified tree"; exit 1; fi
           done
           # The binary for this runner must say the tag, not "(devel)".
-          ./dist/cockpit-linux-amd64 version | tee /dev/stderr | grep -F "$TAG"
+          "$DIST"/cockpit-linux-amd64 version | tee /dev/stderr | grep -F "$TAG"
 
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
@@ -64,14 +74,16 @@ jobs:
           set -eu
           npm ci
           npm test
+          # The VSIX says which release it is (package.json keeps 0.1.0 between releases).
+          npm version --no-git-tag-version "${TAG#v}"
           npm run package
-          cp out/kton-workbench.vsix ../dist/kton-workbench.vsix
+          unzip -p out/kton-workbench.vsix extension/package.json | grep -F "\"version\": \"${TAG#v}\""
+          cp out/kton-workbench.vsix "$DIST"/kton-workbench.vsix
 
       - name: SHA256SUMS
-        working-directory: dist
-        run: sha256sum * | tee SHA256SUMS
+        run: cd "$DIST" && sha256sum * | tee SHA256SUMS
 
       - name: attach to the release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "$TAG" dist/* --clobber
+        run: gh release upload "$TAG" "$DIST"/* --clobber
