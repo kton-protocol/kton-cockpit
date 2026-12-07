@@ -1426,9 +1426,32 @@ if (seed.w?.proposal && selected("W")) {
       await page.waitForTimeout(500);
     }
   }
-  /** Fold the trees' panes the W steps opened, and leave the editor area in front: later steps look for rows by text and must not meet the trees' rows. */
+  /**
+   * The side bar is short and holds Home, Inbox, Lanes and several trees: with them all open a tree's rows are not drawn (the
+   * list is virtual) and a click on one times out. showOnly folds every other pane (remembering which) and opens the one named;
+   * foldTrees puts the panes back as they were, so later steps find Home open as before, and leaves the editor area in front.
+   */
+  const foldedPanes = [];
+  async function showOnly(title) {
+    for (const h of await page.locator(".pane-header.expanded").all()) {
+      const t = ((await h.textContent()) ?? "").replace(/\s+/g, " ").trim();
+      if (t.includes(title)) continue;
+      foldedPanes.push(t);
+      await h.click();
+    }
+    const target = page.locator(".pane-header", { hasText: title }).first();
+    await target.waitFor({ timeout: 60000 });
+    if (!/\bexpanded\b/.test((await target.getAttribute("class")) ?? "")) await target.click();
+    await settledRows();
+  }
   async function foldTrees() {
     for (const h of await page.locator(".pane-header.expanded", { hasText: /^\s*Tree / }).all()) await h.click();
+    for (const t of foldedPanes.splice(0)) {
+      const h = page.locator(".pane-header", { hasText: t }).first();
+      if (!/\bexpanded\b/.test((await h.getAttribute("class").catch(() => "")) ?? "")) await h.click().catch(() => undefined);
+    }
+    // a quick pick left open by a step that failed would take the next step's keys
+    await page.keyboard.press("Escape");
     await page.keyboard.press("Escape");
     await closeEditors();
   }
@@ -1771,7 +1794,7 @@ if (seed.w?.proposal && selected("W")) {
     // the view of the first slot is titled with the composition's title; open it if it is folded
     const head = page.locator(".pane-header", { hasText: "Tree sessions" }).first();
     await head.waitFor({ timeout: 60000 });
-    if ((await rowCount("alpha")) === 0) await head.click();
+    await showOnly("Tree sessions");
     await row("alpha").waitFor({ timeout: 60000 });
     await settledRows();
     // one parent level: alpha holds s1 and s2 (count 2), beta holds s3 (count 1)
@@ -1818,7 +1841,7 @@ if (seed.w?.proposal && selected("W")) {
     // the source the window does not map: one row, named by the tree's title
     // a MAPPED source that fails (mapped to /bin/false): one row naming the tree and the reason
     const broken = page.locator(".monaco-list-row", { hasText: "Tree broken could not be read" });
-    if ((await broken.count()) === 0) await page.locator(".pane-header", { hasText: "Tree broken" }).first().click();
+    await showOnly("Tree broken");
     await broken.first().waitFor({ timeout: 30000 });
     check((await broken.count()) === 1, "a mapped source that fails shows ONE row naming the tree", 1, await broken.count());
     // a source host.json does not map is not offered: no view, no failure row
@@ -1851,8 +1874,7 @@ if (seed.w?.proposal && selected("W")) {
     await views();
     const head = page.locator(".pane-header", { hasText: "Tree waiting" }).first();
     await head.waitFor({ timeout: 60000 });
-    if ((await rowCount("Tree outside claim")) === 0 && (await page.locator(".pane-body:visible .monaco-list-row", { hasText: "Spot checks" }).count()) === 0) await head.click();
-    await settledRows();
+    await showOnly("Tree waiting");
     const before = Number(await badgeIs("Tree waiting", treeBadge("Tree waiting") ?? "none", 10000));
     check(Number.isFinite(before), "the tree's badge is logged before the claim", "a number", String(treeBadge("Tree waiting")));
     const said = await cockpit(["say", "requests", W.proposal, "area=qa", "title=Tree outside claim", "text=t", "why=e2e W.12", "--as", "qa-relay", "--scope", "lanes", "--json"], undefined, { repo: "repo-w" });
