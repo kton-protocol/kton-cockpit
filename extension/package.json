@@ -190,23 +190,8 @@
         "icon": "$(refresh)"
       },
       {
-        "command": "ktonWorkbench.treeAct0",
-        "title": "kton workbench: row action 1",
-        "icon": "$(play)"
-      },
-      {
-        "command": "ktonWorkbench.treeAct1",
-        "title": "kton workbench: row action 2",
-        "icon": "$(debug-stop)"
-      },
-      {
-        "command": "ktonWorkbench.treeAct2",
-        "title": "kton workbench: row action 3",
-        "icon": "$(terminal)"
-      },
-      {
-        "command": "ktonWorkbench.treeAct3",
-        "title": "kton workbench: row action 4",
+        "command": "ktonWorkbench.treeActions",
+        "title": "Actions…",
         "icon": "$(ellipsis)"
       }
     ],
@@ -422,24 +407,14 @@
       ],
       "view/item/context": [
         {
-          "command": "ktonWorkbench.treeAct0",
-          "when": "view =~ /^ktonWorkbench\\.tree[1-6]$/ && viewItem =~ /(^| )act0( |$)/",
+          "command": "ktonWorkbench.treeActions",
+          "when": "view =~ /^ktonWorkbench\\.tree[1-6]$/ && viewItem =~ /(^| )acts( |$)/",
           "group": "inline"
         },
         {
-          "command": "ktonWorkbench.treeAct1",
-          "when": "view =~ /^ktonWorkbench\\.tree[1-6]$/ && viewItem =~ /(^| )act1( |$)/",
-          "group": "inline"
-        },
-        {
-          "command": "ktonWorkbench.treeAct2",
-          "when": "view =~ /^ktonWorkbench\\.tree[1-6]$/ && viewItem =~ /(^| )act2( |$)/",
-          "group": "inline"
-        },
-        {
-          "command": "ktonWorkbench.treeAct3",
-          "when": "view =~ /^ktonWorkbench\\.tree[1-6]$/ && viewItem =~ /(^| )act3( |$)/",
-          "group": "inline"
+          "command": "ktonWorkbench.treeActions",
+          "when": "view =~ /^ktonWorkbench\\.tree[1-6]$/ && viewItem =~ /(^| )acts( |$)/",
+          "group": "1_actions"
         }
       ],
       "commandPalette": [
@@ -464,19 +439,7 @@
           "when": "false"
         },
         {
-          "command": "ktonWorkbench.treeAct0",
-          "when": "false"
-        },
-        {
-          "command": "ktonWorkbench.treeAct1",
-          "when": "false"
-        },
-        {
-          "command": "ktonWorkbench.treeAct2",
-          "when": "false"
-        },
-        {
-          "command": "ktonWorkbench.treeAct3",
+          "command": "ktonWorkbench.treeActions",
           "when": "false"
         },
         {

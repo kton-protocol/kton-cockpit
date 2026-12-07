@@ -800,11 +800,15 @@ export class CompositionHost {
    * The config, not the package, decides what runs; the frame is only told what to show.
    */
   private hostPlan(): Plan {
-    if (!this.plan.uses.some((u) => (u.acts ?? []).some((a) => a.intent === "host"))) return this.plan;
+    if (!this.plan.uses.some((u) => u.host || (u.acts ?? []).some((a) => a.intent === "host"))) return this.plan;
     const cfg = this.backend.host?.config();
     return {
       ...this.plan,
-      uses: this.plan.uses.map((u) =>
+      uses: this.plan.uses.map((u0) => {
+        // a host source the window does not map is not offered: its block is omitted (it never shows a failure row)
+        const u = u0.host && !this.backend.host?.sources?.mapped(u0.host) ? ({ ...u0, empty: "omit" } as PlanUse) : u0;
+        return u;
+      }).map((u) =>
         (u.acts ?? []).some((a) => a.intent === "host")
           ? { ...u, acts: (u.acts ?? []).flatMap((a): PlanAct[] => (a.intent !== "host" ? [a] : cfg?.actions.has(`${a.package}/${a.id}`) ? [{ ...a, argv: cfg.actions.get(`${a.package}/${a.id}`)?.argv } as PlanAct] : [])) }
           : u,
@@ -814,7 +818,7 @@ export class CompositionHost {
 
   /** The window config changed (or was read again): the frame is sent its set again, with the acts as mapped now. */
   hostConfigChanged(): boolean {
-    if (this.loads === 0 || !this.plan.uses.some((u) => (u.acts ?? []).some((a) => a.intent === "host"))) return false;
+    if (this.loads === 0 || !this.plan.uses.some((u) => u.host || (u.acts ?? []).some((a) => a.intent === "host"))) return false;
     this.sendSet();
     return true;
   }

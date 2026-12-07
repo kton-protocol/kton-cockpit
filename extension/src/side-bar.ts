@@ -11,7 +11,7 @@
 // else the first free) and the slot's view carries its title. A composition beyond the last slot logs one line and is
 // not shown.
 import type { TreeNode } from "./ui/host.js";
-import { CONFIRM_MS, displayLine, holeValues, fillArgv, performHostAct, whenAllows, type HostActDecl, type HostBackend } from "./host-actions.js";
+import { displayLine, holeValues, fillArgv, performHostAct, whenAllows, type HostActDecl, type HostBackend } from "./host-actions.js";
 import { realClock, type Clock, type SourceRef, type Watch } from "./host-sources.js";
 import type { IndexMoved, Learned, ReadSet } from "./events.js";
 import { reads } from "./events.js";
@@ -20,8 +20,8 @@ export const SLOT_COUNT = 6;
 /** Done and Failed stay in a node's description this long. */
 export const OUTCOME_MS = 8000;
 export const VIEW_ID = (slot: number): string => `ktonWorkbench.tree${slot + 1}`;
-/** The inline commands of a row: the nth act of the tree's use, by position (a command's title cannot change at run time). */
-export const ACT_SLOTS = 4;
+/** The one inline command of a row (and its context menu entry): it opens the pick of the row's acts. */
+export const ACTIONS_CMD = "ktonWorkbench.treeActions";
 
 export type TreeAct = HostActDecl & { readonly package: string };
 export interface TreeDecl {
@@ -104,7 +104,48 @@ export function assignSlots(placed: readonly PlacedTree[], before: ReadonlyArray
 
 // ---- the tree model
 
-export type NodeState = { readonly phase: "confirm" | "running" | "done" | "failed"; readonly text: string };
+export type NodeState = { readonly phase: "running" | "done" | "failed"; readonly text: string };
+
+/** One act offered on a row: its place in the use, its declaration, and its mapped command line filled in for the row. */
+export interface Offered {
+  readonly index: number;
+  readonly act: TreeAct;
+  readonly cli: string;
+}
+/** The acts offered on a row: mapped by the window, and their `when` holds. Others are not offered (not disabled). */
+export function offeredActs(p: PlacedTree, row: Row, host: HostBackend | undefined): Offered[] {
+  const cfg = host?.config();
+  const out: Offered[] = [];
+  p.acts.forEach((a, index) => {
+    const mapped = cfg?.actions.get(`${a.package}/${a.id}`);
+    if (!mapped || !whenAllows(a, row)) return;
+    const f = fillArgv(mapped.argv, holeValues(a, row));
+    out.push({ index, act: a, cli: "argv" in f ? displayLine(f.argv) : "(the mapped line has a hole this act does not fill)" });
+  });
+  return out;
+}
+
+/** One entry of a quick pick. */
+export interface PickItem {
+  readonly label: string;
+  readonly description?: string;
+  readonly detail?: string;
+}
+/** The pick of a row's acts: `<act label> <row label>`, `opens a terminal` for a terminal act, the filled-in CLI line as detail. */
+export function actionPick(rowLabel: string, offered: readonly Offered[]): { title: string; items: PickItem[] } {
+  return {
+    title: `${rowLabel}: actions`,
+    items: offered.map((o) => ({ label: `${o.act.label} ${rowLabel}`, ...(o.act.kind === "terminal" ? { description: "opens a terminal" } : {}), detail: `CLI: ${o.cli}` })),
+  };
+}
+/** The second step of a confirm act: Cancel first, so Enter alone never runs it. */
+export function confirmPick(rowLabel: string, act: TreeAct): { title: string; items: PickItem[] } {
+  return { title: `${act.label} ${rowLabel}?`, items: [{ label: "Cancel" }, { label: act.label }] };
+}
+/** A row's accessibility label: `<label>, <description>; actions: Stop, Attach` (no actions part without acts). */
+export function accessibilityLabel(label: string, description: string | undefined, offered: readonly Offered[]): string {
+  return `${label}${description ? `, ${description}` : ""}${offered.length ? `; actions: ${offered.map((o) => o.act.label).join(", ")}` : ""}`;
+}
 export interface Built {
   readonly nodes: TreeNode[];
   /** node id → its row (the rows' nodes only) */
@@ -130,9 +171,8 @@ export function badgeOf(decl: TreeDecl, rows: readonly Row[], me: string): { val
 }
 
 /**
- * The tree for a slot. Labels, descriptions and tooltips come from the named columns; the contextValue of a row lists the
- * acts allowed on it (`act<i>`, i the act's place in the use, only when mapped and its `when` holds); the tooltip also
- * lists each such act's filled-in command line. A failed read is ONE row naming the tree and the reason, never counted.
+ * The tree for a slot. Labels, descriptions and tooltips come from the named columns; a row with at least one offered act
+ * (mapped, and its `when` holds) has the contextValue `acts`, which the one `Actions…` button is shown for. A failed read is ONE row naming the tree and the reason, never counted.
  */
 export function buildTree(slot: number, p: PlacedTree, read: TreeRows, ctx: { me: string; host?: HostBackend; state?: (nodeId: string, act: number) => NodeState | undefined }): Built {
   if (!read.ok) {
@@ -151,26 +191,23 @@ export function buildTree(slot: number, p: PlacedTree, read: TreeRows, ctx: { me
     const label = row[p.tree.label] ?? "";
     const id = unique(`slot${slot}:row:${p.tree.key ? (row[p.tree.key] ?? "") : label}`);
     rowsById.set(id, row);
-    const allowed: number[] = [];
-    const lines: string[] = [];
-    p.acts.forEach((a, i) => {
-      if (!cfg?.actions.has(`${a.package}/${a.id}`) || !whenAllows(a, row)) return;
-      allowed.push(i);
-      const mapped = cfg.actions.get(`${a.package}/${a.id}`);
-      const f = mapped ? fillArgv(mapped.argv, holeValues(a, row)) : undefined;
-      lines.push(`${a.label}: ${f && "argv" in f ? displayLine(f.argv) : "(the mapped line has a hole this act does not fill)"}`);
-    });
+    const offered = offeredActs(p, row, ctx.host);
     const fields = (p.tree.tooltip ?? []).map((c) => `${c}: ${row[c] ?? ""}`);
     // the first act of a state shown in the description wins over the columns' text while it lasts
     let state: NodeState | undefined;
-    for (const i of allowed) state ??= ctx.state?.(id, i);
+    // the state of an act that ended stays with the row (keyed by its id) whatever re-reads happen: even when the act is no
+    // longer offered on the row's new state (Start on a row that is now running), its Done or Failed shows until it expires
+    for (let i = 0; i < p.acts.length; i++) state ??= ctx.state?.(id, i);
     const description = state?.text ?? joined(row, p.tree.description);
     return {
       id,
       label,
       ...(description !== undefined ? { description } : {}),
-      tooltip: [...fields, ...(lines.length ? ["", ...lines] : [])].join("\n"),
-      ...(allowed.length ? { contextValue: allowed.map((i) => `act${i}`).join(" ") } : {}),
+      // the tooltip keeps the columns; the acts and their command lines are in the pick
+      tooltip: fields.join("\n"),
+      // one inline `Actions…` on a row with at least one offered act
+      ...(offered.length ? { contextValue: "acts" } : {}),
+      accessibilityLabel: accessibilityLabel(label, description, offered),
     };
   };
   const rows = read.rows;
@@ -195,6 +232,8 @@ export interface SlotView {
 export interface SideBarPort {
   /** the slots as they are now: index = slot; undefined = the slot's view is hidden */
   show(slots: ReadonlyArray<SlotView | undefined>): void;
+  /** A quick pick: the index of the chosen item, or undefined when it was dismissed. */
+  pick(title: string, items: readonly PickItem[]): Promise<number | undefined>;
 }
 export interface SideBarDeps {
   source: TreeSource;
@@ -331,10 +370,30 @@ export class SideBar {
   }
 
   /**
-   * An inline act on a row. A `confirm` act first says "Click again to <label>" in the row's description for CONFIRM_MS;
-   * the second click runs it. Running, then Done or Failed, show in the description while they last.
+   * `Actions…` on a row: a quick pick of the acts offered on it (it opens even with one, so the command line is seen
+   * before the act runs). A `confirm` act has a second step, `<act> <row>?` with Cancel first. Running, then Done or
+   * Failed, show in the row's description while they last. A row click only selects.
    */
-  async act(slot: number, nodeId: string, act: number): Promise<void> {
+  async actions(slot: number, nodeId: string): Promise<void> {
+    const s = this.slots[slot];
+    const row = s?.built?.rows.get(nodeId);
+    if (!s || !row) return;
+    const offered = offeredActs(s.placed, row, this.d.host);
+    if (!offered.length) return;
+    const rowLabel = row[s.placed.tree.label] ?? "";
+    const first = actionPick(rowLabel, offered);
+    const at = await this.d.port.pick(first.title, first.items);
+    const chosen = at === undefined ? undefined : offered[at];
+    if (!chosen) return;
+    if (chosen.act.confirm) {
+      const second = confirmPick(rowLabel, chosen.act);
+      if ((await this.d.port.pick(second.title, second.items)) !== 1) return;
+    }
+    await this.run(slot, nodeId, chosen.index);
+  }
+
+  /** Run one act on a row now (the person has chosen, and confirmed when it asks). */
+  private async run(slot: number, nodeId: string, act: number): Promise<void> {
     const s = this.slots[slot];
     const row = s?.built?.rows.get(nodeId);
     const decl = s?.placed.acts[act];
@@ -343,13 +402,9 @@ export class SideBar {
     const k = `${nodeId}|${act}`;
     const at = this.now();
     const cur = s.states.get(k);
-    if (cur && cur.until > at && (cur.phase === "running")) return;
-    if (decl.confirm && !(cur && cur.phase === "confirm" && cur.until > at)) {
-      s.states.set(k, { phase: "confirm", text: `Click again to ${decl.label}`, until: at + CONFIRM_MS });
-      this.render();
-      this.clock.setTimeout(() => this.settle(slot), CONFIRM_MS + 1);
-      return;
-    }
+    // a new act on the row replaces what an earlier act left
+    for (const other of [...s.states.keys()]) if (other.startsWith(`${nodeId}|`) && other !== k && s.states.get(other)?.phase !== "running") s.states.delete(other);
+    if (cur && cur.until > at && cur.phase === "running") return;
     const started = at;
     s.states.set(k, { phase: "running", text: "Running · 0 s", until: Number.MAX_SAFE_INTEGER });
     this.render();

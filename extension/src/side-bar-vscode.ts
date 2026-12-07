@@ -2,7 +2,7 @@
 // kton workbench container), shown with a context key when a composition holds the slot. Thin on purpose: the model
 // and the behaviour are in side-bar.ts.
 import * as vscode from "vscode";
-import { ACT_SLOTS, SLOT_COUNT, VIEW_ID, type SideBarPort, type SlotView } from "./side-bar.js";
+import { ACTIONS_CMD, SLOT_COUNT, VIEW_ID, type PickItem, type SideBarPort, type SlotView } from "./side-bar.js";
 import type { TreeNode } from "./ui/host.js";
 import type { Workbench } from "./ui/controller.js";
 
@@ -29,6 +29,7 @@ class SlotTree implements vscode.TreeDataProvider<TreeNode> {
     if (n.description !== undefined) it.description = n.description;
     if (n.tooltip !== undefined) it.tooltip = n.tooltip;
     if (n.contextValue !== undefined) it.contextValue = n.contextValue;
+    if (n.accessibilityLabel !== undefined) it.accessibilityInformation = { label: n.accessibilityLabel };
     return it;
   }
 }
@@ -48,9 +49,16 @@ export class VsSideBar implements SideBarPort {
       return v;
     });
     ctx.subscriptions.push(...this.views);
-    // a row's inline acts: the nth act of the tree's use (a command's title is fixed in package.json, the tooltip names the act)
-    for (let a = 0; a < ACT_SLOTS; a++) ctx.subscriptions.push(vscode.commands.registerCommand(`ktonWorkbench.treeAct${a}`, (n?: TreeNode) => (n ? wb()?.treeAct(slotOf(n.id), n.id, a) : undefined)));
+    // a row's one `Actions…` (inline and in its context menu): a quick pick of the acts offered on the row
+    ctx.subscriptions.push(vscode.commands.registerCommand(ACTIONS_CMD, (n?: TreeNode) => (n ? wb()?.treeActions(slotOf(n.id), n.id) : undefined)));
     for (let i = 0; i < SLOT_COUNT; i++) ctx.subscriptions.push(vscode.commands.registerCommand(`ktonWorkbench.treeRefresh${i + 1}`, () => wb()?.treeRefresh(i)));
+  }
+
+  async pick(title: string, items: readonly PickItem[]): Promise<number | undefined> {
+    const qp = items.map((it, i) => ({ ...it, i }));
+    // Cancel is first in a confirm step, so the first item is active and Enter alone never runs the act
+    const r = await vscode.window.showQuickPick(qp, { title, placeHolder: title, matchOnDetail: true });
+    return r?.i;
   }
 
   show(slots: ReadonlyArray<SlotView | undefined>): void {

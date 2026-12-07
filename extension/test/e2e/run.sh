@@ -141,11 +141,12 @@ cat > "$WORK/repo-w/.kton/local/host.json" <<'HOSTJSON'
   },
   "sources": {
     "qa.hostacts/sessions": { "argv": ["/bin/cat", ".kton/local/sessions.json"] },
-    "qa.hostacts/status": { "argv": ["/bin/echo", "status line one"] }
+    "qa.hostacts/status": { "argv": ["/bin/echo", "status line one"] },
+    "qa.hostacts/broken": { "argv": ["/bin/false"] }
   }
 }
 HOSTJSON
-# W step 11, the side-bar tree: the host source `sessions` reads this file (cwd is the window's folder); `lost` is not mapped on purpose
+# W step 11, the side-bar tree: the host source `sessions` reads this file (cwd is the window's folder); `lost` is not mapped on purpose (its tree must not show at all); `broken` is mapped to a command that fails (its tree shows one failure row)
 cat > "$WORK/repo-w/.kton/local/sessions.json" <<'SESSIONSJSON'
 [
   {"name": "s1", "state": "idle", "dir": "/w/1", "group": "alpha", "owner": "lane-x"},
