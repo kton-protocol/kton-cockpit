@@ -34,7 +34,7 @@ import { CliTransport, bad, catRefusal, checkCatMany, decodeMembers, checkAsk, c
 import { assertUiListing, type UiListing } from "../packages/listing.js";
 import { parseConfigShown, parseFederation, parseWakes, parseIndexRegistries, parseIndexStatus, parseTiers, type ConfigShown, type IndexRegistries, type IndexStatus, type SourceStatus, type Tier, type WakeState } from "./setup.js";
 import { assertIdentityResult, assertSayBatchResult, assertAskResult, assertDoctorReport, assertPublishResult, assertSayResult } from "./schema.js";
-import { parseIndexMoved, parseSourcePulled } from "../events.js";
+import { parseIndexMoved, parseSourcePullFailed, parseSourcePulled } from "../events.js";
 import {
   TransportError,
   TransportNotSent,
@@ -277,7 +277,7 @@ export class StdioConnection {
           }
           // initialize failed: the request that started the connection was never sent
           if (this.child === child) this.drop();
-          reject(new TransportNotSent(e instanceof Refused ? `cockpit serve --stdio refused initialize: ${e.refusal.reason} (${e.refusal.code})` : e.message, this.stderr));
+          reject(new TransportNotSent(e instanceof Refused ? `cockpit serve --stdio refused initialize: ${e.refusal.reason} (${e.refusal.code})` : e.message, this.stderr, e instanceof Refused ? e.refusal : undefined));
         },
       );
     });
@@ -416,6 +416,10 @@ export class StdioConnection {
         if (msg.id === undefined && msg.method === "events/indexMoved") {
           const ev = parseIndexMoved(msg.params);
           if (ev) for (const l of [...this.listeners]) l.moved(ev);
+        }
+        if (msg.id === undefined && msg.method === "events/sourcePullFailed") {
+          const ev = parseSourcePullFailed(msg.params);
+          if (ev) for (const l of [...this.listeners]) l.pullFailed?.(ev);
         }
         if (msg.id === undefined && msg.method === "events/sourcePulled") {
           const ev = parseSourcePulled(msg.params);

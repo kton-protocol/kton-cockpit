@@ -62,6 +62,11 @@ function handle(m) {
       closeSync(0);
       setInterval(() => {}, 1000);
     }
+    // FAKE_SERVE_MISMATCH=init: initialize itself is refused as a branch mismatch (cockpit SPEC §5.2)
+    if (process.env.FAKE_SERVE_MISMATCH === "init") {
+      initialized = false;
+      return send({ id, error: { code: -32001, message: "cockpit: refusing to act - branch mismatch", data: { code: "binding.branch-mismatch", clause: "SPEC §5.2", reason: "cockpit: refusing to act - branch mismatch: cockpit.config.json names the branch main", branch: { written: "main", checkout: process.env.FAKE_SERVE_DETACHED ? "" : "other" } } } });
+    }
     // events: a cockpit without them refuses the field as params it does not take (FAKE_SERVE_NO_EVENTS); with them
     // (FAKE_SERVE_EVENTS: a JSON list of indexMoved params) it sends each as a notification after the answer
     if (params.events !== undefined && process.env.FAKE_SERVE_NO_EVENTS) {
@@ -70,13 +75,15 @@ function handle(m) {
     }
     send({ id, result: { repoRoot: params.root, ...(process.env.FAKE_SERVE_METHODS ? { methods: process.env.FAKE_SERVE_METHODS.split(",") } : {}) } });
     if (params.events !== undefined && process.env.FAKE_SERVE_EVENTS) {
-      JSON.parse(process.env.FAKE_SERVE_EVENTS).forEach((p, i) => setTimeout(() => send({ method: p.pulled ? "events/sourcePulled" : p.said ? "events/said" : "events/indexMoved", params: p }), 30 * (i + 1)));
+      JSON.parse(process.env.FAKE_SERVE_EVENTS).forEach((p, i) => setTimeout(() => send({ method: p.pullFailed ? "events/sourcePullFailed" : p.pulled ? "events/sourcePulled" : p.said ? "events/said" : "events/indexMoved", params: p }), 30 * (i + 1)));
     }
     return;
   }
   if (!initialized) return send({ id, error: { code: -32002, message: "not initialized" } });
   switch (method) {
     case "ask":
+      // FAKE_SERVE_MISMATCH=later: the checkout moved after initialize; every request refuses
+      if (process.env.FAKE_SERVE_MISMATCH === "later") return send({ id, error: { code: -32001, message: "cockpit: refusing to act - branch mismatch", data: { code: "binding.branch-mismatch", clause: "SPEC §5.2", reason: "cockpit: refusing to act - branch mismatch: cockpit.config.json names the branch main", branch: { written: "main", checkout: process.env.FAKE_SERVE_DETACHED ? "" : "other" } } } });
       // `ask kept` (cockpit SPEC §9.12): one shared record with one unchanged, signed file
       if (params.query === "kept") return send({ id, result: { query: "kept", ref: "", raw: "", kept: { claim: params.ref, record: "shared", files: [{ path: "a.txt", hash: `sha256:${"a".repeat(64)}`, size: 3, where: "shared", current: "same", here: true, signed: true }] } } });
       if (params.name === "slow") return slow.set(id, true);

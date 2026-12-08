@@ -15,6 +15,12 @@ export interface ArchRead {
   readonly status: Loadable<IndexStatus>;
   readonly federation: Loadable<SourceStatus[]>;
   readonly version: string;
+  /** what the checkout has checked out (doctor's `repo`); absent on a cockpit before it, or when doctor could not be read */
+  readonly repo?: import("../transport/port.js").RepoState;
+  /** when doctor was read (ms): the head line says how long ago */
+  readonly repoReadAt?: number;
+  /** doctor's refusal (a branch mismatch), as the cockpit says it */
+  readonly refused?: { readonly reason: string; readonly code?: string; readonly written?: string; readonly checkout?: string };
   /** key id -> name, from the trust ring (`show/snapshot` names) */
   readonly names: Readonly<Record<string, string>>;
   readonly total: Loadable<number>;
@@ -59,7 +65,17 @@ export async function readArch(t: Transport): Promise<ArchRead> {
     ask("arch_scope_owners", scopeOwners),
     ask("arch_predicates", predicateCounts),
   ]);
+  let repo: import("../transport/port.js").RepoState | undefined;
+  let refused: import("../transport/port.js").DoctorReport["refused"];
+  const repoReadAt = Date.now();
+  try {
+    const d = await t.doctor();
+    repo = d.repo;
+    refused = d.refused;
+  } catch {
+    // a doctor that cannot be read says nothing here: the head keeps what the configuration writes
+  }
   const names: Record<string, string> = {};
   if (graph.ok) for (const [k, v] of Object.entries(graph.value.names)) if (typeof v === "string") names[k] = v;
-  return { config, registries, status, federation, version, names, total, scopes, templates, signers, templateScopes: tscopes, owners, predicates };
+  return { config, registries, status, federation, version, ...(repo ? { repo, repoReadAt } : {}), ...(refused ? { refused } : {}), names, total, scopes, templates, signers, templateScopes: tscopes, owners, predicates };
 }

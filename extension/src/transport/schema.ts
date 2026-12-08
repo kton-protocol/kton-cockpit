@@ -112,7 +112,19 @@ export function assertDoctorReport(v: unknown): DoctorReport {
   if (typeof o["ready"] !== "boolean") throw new TransportError("doctor: ready must be a boolean", 0, "");
   if (!Array.isArray(o["steps"])) throw new TransportError("doctor: steps must be a list", 0, "");
   obj(o["fields"], "doctor fields");
-  return o as unknown as DoctorReport;
+  // the checkout's own repo state (cockpit SPEC §9.8): kept when it has the shape, left out otherwise (a cockpit before it, or an odd one)
+  const r = o["repo"];
+  const repo = typeof r === "object" && r !== null && typeof (r as Record<string, unknown>)["mode"] === "string" ? (r as Record<string, unknown>) : undefined;
+  const { repo: _drop, refused: _ref, ...rest } = o;
+  void _drop;
+  void _ref;
+  const rf = o["refused"];
+  const refused = typeof rf === "object" && rf !== null && typeof (rf as Record<string, unknown>)["reason"] === "string" ? (rf as Record<string, unknown>) : undefined;
+  const rtext = (k: string): { [x: string]: string } => (refused && typeof refused[k] === "string" && refused[k] !== "" ? { [k]: refused[k] as string } : {});
+  // checkout "" is a detached HEAD: it is kept (the fields say it, never the text)
+  const rcheckout = refused && typeof refused["checkout"] === "string" ? { checkout: refused["checkout"] as string } : {};
+  const text = (k: string): { [x: string]: string } => (repo && typeof repo[k] === "string" && repo[k] !== "" ? { [k]: repo[k] as string } : {});
+  return { ...rest, ...(refused ? { refused: { reason: refused["reason"] as string, ...rtext("code"), ...rtext("written"), ...rcheckout } } : {}), ...(repo ? { repo: { mode: repo["mode"] as string, branch: typeof repo["branch"] === "string" ? repo["branch"] : "", detached: repo["detached"] === true, ...text("remote"), ...text("head"), ...text("problem"), ...(repo["branchFrom"] === "written" || repo["branchFrom"] === "checkout" ? { branchFrom: repo["branchFrom"] } : {}) } } : {}) } as unknown as DoctorReport;
 }
 
 /**

@@ -13,7 +13,7 @@
 export function mount(el, ctx) {
   const esc = ctx.kit.esc;
   const o = ctx.use.options ?? {};
-  const tone = ["banner", "head", "sub", "empty", "info", "warning"].includes(o.tone) ? o.tone : "plain";
+  const tone = ["banner", "head", "sub", "empty", "info", "warning", "error"].includes(o.tone) ? o.tone : "plain";
   const stamp = o.stamp ? `<span class="kton-stamp" data-stamp="${esc(o.stamp)}">${hashChips(esc(o.stamp))}</span>` : "";
   if (tone === "banner") {
     // "Trial: run-a" reads as TRIAL · run-a (the label is upper-cased by CSS; the text stays as written)
@@ -27,8 +27,8 @@ export function mount(el, ctx) {
   } else if (tone === "empty") {
     const chips = (o.chips ?? []).length ? `<div class="wb-dash-chips">${o.chips.map((c) => `<span>${esc(c)}</span>`).join("")}</div>` : "";
     el.innerHTML = `<div class="kton-notice empty" data-area-notice data-tone="empty">${ICON_INFO}<div><b>${esc(o.text ?? "")}</b>${o.how ? `<p>${esc(o.how)}</p>` : ""}${chips}${o.after ? `<p>${esc(o.after)}</p>` : ""}</div></div>`;
-  } else if (tone === "info" || tone === "warning") {
-    el.innerHTML = `<div class="kton-notice callout${tone === "info" ? " info" : ""}" data-area-notice data-tone="${tone}">${tone === "info" ? ICON_INFO : ICON_WARN}${o.more ? `<div><p>${esc(o.text ?? "")}${stamp ? ` ${stamp}` : ""}</p><details data-notice-more><summary>Details</summary><p>${esc(o.more)}</p></details></div>` : `<p>${esc(o.text ?? "")}${stamp ? ` ${stamp}` : ""}</p>`}</div>`;
+  } else if (tone === "info" || tone === "warning" || tone === "error") {
+    el.innerHTML = `<div class="kton-notice callout${tone === "info" ? " info" : tone === "error" ? " error" : ""}" data-area-notice data-tone="${tone}">${tone === "info" ? ICON_INFO : ICON_WARN}${o.more ? `<div><p>${esc(o.text ?? "")}${stamp ? ` ${stamp}` : ""}</p><details data-notice-more><summary>Details</summary><p>${esc(o.more)}</p></details></div>` : `<p>${esc(o.text ?? "")}${stamp ? ` ${stamp}` : ""}</p>`}</div>`;
   } else {
     el.innerHTML = `<p class="kton-notice" data-area-notice>${esc(o.text ?? "")}${stamp ? ` ${stamp}` : ""}</p>`;
   }

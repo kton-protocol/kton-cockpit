@@ -162,3 +162,17 @@ test("session/wakes over stdio: the wakes with a session and a state; an entry w
     t.dispose();
   }
 });
+
+test("events: events/sourcePullFailed reaches the listener's pullFailed with the source, the error and the time", async () => {
+  const FAILED = [{ pullFailed: true, source: "peer", error: "boom", at: "2026-12-08T13:59:00Z" }, { slot: "s1", key: "k1", all: true, scopes: [] }];
+  const { t } = transport({ FAKE_SERVE_EVENTS: JSON.stringify(FAILED) }, true);
+  const h = listener();
+  const got: unknown[] = [];
+  try {
+    assert.equal(await t.events({ ...h.l, pullFailed: (ev) => got.push(ev) }), true);
+    await h.events(1);
+    assert.deepEqual(got, [{ source: "peer", error: "boom", at: "2026-12-08T13:59:00Z" }]);
+  } finally {
+    t.dispose();
+  }
+});

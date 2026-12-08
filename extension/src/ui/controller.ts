@@ -24,6 +24,7 @@ import type { TreeNode, UiHost } from "./host.js";
 import type { Queries, Row } from "./queries.js";
 import { idOf, kindOf, rowsOf } from "./queries.js";
 import { ageText, isNoted, namedForMe, notedOf, oldestFirst, waitingAnswers } from "./waiting.js";
+import { observed, TransportWatch } from "../transport-watch.js";
 import { SIGNED_TEXT, findSigned, isText, localPath, opensBeside, sizeText, workingState, type KeptNote } from "./signed.js";
 import { FIELDS_QUERY, FIND_QUERY, RELATED_QUERY, claimPage, claimTitle, dayMonth, distinctClaims, fileCandidates, type SignedRow, hexOfId, pickDigits, iriOfHex, pickLabel, short8, tooShortId, type FieldRow, type RelatedRow } from "./claim.js";
 import { composePage, decisionPage, parseOptions, resultsPage, signBatchDetail, signDialogDetail, signerLabel, threadPage } from "./pages.js";
@@ -164,6 +165,8 @@ export const CMD = {
   openSlot: SLOT_CMD,
   openEntry: "ktonWorkbench.openEntry",
   openArchitecture: "ktonWorkbench.openArchitecture",
+  /** the architecture view on its Data tab, where the federation sources are (the transport status item opens it) */
+  openFederation: "ktonWorkbench.openFederation",
   openById: "ktonWorkbench.openById",
   focusHome: "ktonWorkbench.home.focus",
 } as const;
@@ -197,14 +200,18 @@ export class Workbench {
   /** The admitted packages and their slots (C2); compositions in panels (C1.5 v3). */
   readonly packages: PackagesArea;
 
+  /** the cockpit's transport with its refusals watched (the branch-mismatch one goes to the status item) */
+  private readonly t: Transport;
   constructor(
-    private readonly t: Transport,
+    t0: Transport,
     private readonly host: UiHost,
     private readonly queries: Queries,
     private readonly identity: WindowIdentity,
     private readonly cfg: WorkbenchConfig = DEFAULT_CONFIG,
     scheduler?: Scheduler,
   ) {
+    const t = observed(t0, this.transport);
+    this.t = t;
     this.scheduler = scheduler ?? new Scheduler(realClock, cfg.idle ?? DEFAULT_IDLE);
     this.scheduler.onState = (st) => this.showPollState(st);
     this.packages = new PackagesArea(t, host, {
@@ -329,7 +336,7 @@ export class Workbench {
    */
   private async listen(src: EventsSource): Promise<void> {
     try {
-      await src.events({ moved: (ev) => this.moved(ev), pulled: () => void this.packages.incoming.refresh(), state: (live) => this.setLive(live) });
+      await src.events({ moved: (ev) => this.moved(ev), pulled: () => { void this.packages.incoming.refresh(); this.transportDue = true; }, pullFailed: (ev) => this.transport.pullFailed(ev), state: (live) => this.setLive(live) });
     } catch {
       // the connection did not start: the poll goes on, and the window's own requests report why
     }
@@ -488,9 +495,34 @@ export class Workbench {
     this.packages.workspaceFileChanged(relPath);
   }
 
+  /** The transport's status item: speaks only on attention (a refused branch mismatch, a failed pull). */
+  private readonly transport = new TransportWatch({ setStatus: (...a) => this.host.setStatus(...a), log: (l) => this.host.log(l) }, CMD.openFederation);
+  private transportDue = true;
+  private transportAt = 0;
+
+  /** Read what the status item needs (doctor's refusal, the sources' last pulls): at start, on Refresh and events, and every 2 minutes on the command line. */
+  private async refreshTransport(): Promise<void> {
+    this.transportDue = false;
+    this.transportAt = Date.now();
+    try {
+      const d = await this.t.doctor();
+      if (d.refused) this.transport.refused(d.refused);
+      else this.transport.answered();
+    } catch (e) {
+      this.transport.refusal(describe(e));
+    }
+    try {
+      const f = await this.t.federationList();
+      if (f.ok) this.transport.setSources(f.value);
+    } catch {
+      // the listing could not be read: the item keeps what it knew
+    }
+  }
+
   /** The user's Refresh: the poll job now, through the scheduler, so it never runs beside a poll. */
   refreshNow(): Promise<void> {
     this.manual = true;
+    this.transportDue = true;
     this.host.hostActions?.sources?.trigger("refresh");
     void this.sideBar?.refresh();
     void this.packages.refreshPush();
@@ -578,6 +610,7 @@ export class Workbench {
   async refresh(): Promise<void> {
     // no events on the command line: the poll tick reads the feed for what came from the federation sources
     if (!this.live) void this.packages.incoming.refresh();
+    if (this.transportDue || (!this.live && Date.now() - this.transportAt > 120_000)) void this.refreshTransport();
     await this.readSurfaces();
     const explicit = this.manual;
     this.manual = false;
@@ -628,6 +661,7 @@ export class Workbench {
       if (st) this.host.setStatus("slots", st, this.packages.statusTooltip());
     } catch (e) {
       const msg = describe(e);
+      this.transport.refusal(msg);
       this.stale = this.goodAt !== undefined;
       this.host.setStatus(
         "poll",
@@ -641,6 +675,7 @@ export class Workbench {
       return;
     }
     this.lastError = undefined;
+    this.transport.answered();
     this.stale = false;
     this.goodAt = new Date();
     this.render();
@@ -1722,8 +1757,8 @@ export class Workbench {
   }
 
   /** The architecture view: what this cockpit holds (read only). Opening it again reads everything again. */
-  async openArchitecture(): Promise<void> {
-    await this.packages.openArchitecture();
+  async openArchitecture(tab?: string): Promise<void> {
+    await this.packages.openArchitecture(tab);
   }
 
   /** Command palette: kton: ask. */

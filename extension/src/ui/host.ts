@@ -19,7 +19,7 @@ export interface TreeNode {
   readonly accessibilityLabel?: string;
 }
 
-export type StatusId = "identity" | "mode" | "poll" | "decisions" | "surface" | "slots" | "index" | "warning";
+export type StatusId = "identity" | "mode" | "poll" | "decisions" | "surface" | "slots" | "index" | "transport" | "warning";
 export type ViewId = "home" | "inbox";
 
 import type { LeafViewer, LoadedViewer } from "../packages/model.js";
@@ -37,7 +37,7 @@ export interface UiHost {
    * An empty text hides the item (the warning item shows only while an ask carries a warning). `tone: "warning"`: the
    * item in the status bar's warning colour (the own-key warning, a failed identity check); absent: the plain item.
    */
-  setStatus(id: StatusId, text: string, tooltip?: string, command?: string, tone?: "warning"): void;
+  setStatus(id: StatusId, text: string, tooltip?: string, command?: string, tone?: "warning" | "error"): void;
   setTree(view: ViewId, nodes: readonly TreeNode[]): void;
   /**
    * Show a panel with HTML. Messages from the page come back through `onMessage`. Pages are untrusted:

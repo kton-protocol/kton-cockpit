@@ -455,3 +455,26 @@ test("design: filterBy offers the column's values, shows every row for the first
   assert.equal((el.innerHTML.match(/data-row="/g) ?? []).length, 2, "only the peer's rows");
   assert.doesNotMatch(el.innerHTML, />two</);
 });
+
+test("design: a <column>Warn line follows the value in the warning class, wraps, carries its tooltip; at 400 px it is never dropped", async () => {
+  const m = await media("viewers/rows/rows.js");
+  const answer = { head: { vars: ["source", "readAt", "readAtWarn", "readAtWarnTip"] }, results: { bindings: [{ source: { value: "bad" }, readAt: { value: "0123456" }, readAtWarn: { value: "pull failed 2 min ago: a very long first line of an error that must wrap rather than push the table wide" }, readAtWarnTip: { value: "the full error" } }, { source: { value: "good" }, readAt: { value: "0123456 · 12 min ago" } }] } };
+  const el: Any = { innerHTML: "", querySelector: () => null, querySelectorAll: () => [], clientWidth: 400 };
+  m.mount(el, { use: { options: { cols: ["source", "readAt"], narrowKeep: ["source", "readAt"] }, key: "k#f" }, kit, request: async () => answer, intent: async () => ({}), setState: () => {} });
+  await new Promise((r) => setTimeout(r, 10));
+  assert.match(el.innerHTML, /<span class="wb-mark" data-warn data-tip="the full error">· pull failed 2 min ago: a very long first line[^<]*<\/span>/);
+  assert.equal((el.innerHTML.match(/data-warn/g) ?? []).length, 1, "only the failed row");
+  const { readFileSync } = await import("node:fs");
+  assert.match(readFileSync(join(process.cwd(), "media", "workbench", "design", "workbench.css"), "utf8"), /\.wb-mark \{ color: var\(--wb-warn-fg\); overflow-wrap: anywhere; \}/, "the line wraps anywhere: nothing scrolls sideways");
+});
+
+test("design: the notice block has an error tone: a callout in the error class", async () => {
+  const el = await mountOn("notice", { text: "branch mismatch", tone: "error" });
+  assert.match(el.innerHTML, /<div class="kton-notice callout error" data-area-notice data-tone="error">/);
+});
+
+test("design: a callout's text (the head's error lines) may shrink and wraps anywhere", async () => {
+  const { readFileSync } = await import("node:fs");
+  const css = readFileSync(join(process.cwd(), "media", "workbench", "design", "workbench.css"), "utf8");
+  assert.match(css, /^\.kton-notice\.callout > div, \.kton-notice\.callout p \{ min-width: 0; overflow-wrap: anywhere; \}$/m);
+});

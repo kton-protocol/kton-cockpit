@@ -275,7 +275,7 @@ class VsHost implements UiHost {
     }
   }
   constructor(private readonly ctx: vscode.ExtensionContext) {
-    const order: StatusId[] = ["surface", "identity", "mode", "decisions", "poll", "index", "slots", "warning"];
+    const order: StatusId[] = ["surface", "identity", "mode", "decisions", "poll", "index", "slots", "transport", "warning"];
     order.forEach((id, i) => {
       const s = vscode.window.createStatusBarItem(`ktonWorkbench.${id}`, vscode.StatusBarAlignment.Left, 100 - i);
       s.name = `kton workbench ${id}`;
@@ -284,7 +284,7 @@ class VsHost implements UiHost {
     });
     ctx.subscriptions.push(this.out, this.hostActions);
   }
-  setStatus(id: StatusId, text: string, tooltip?: string, command?: string, tone?: "warning"): void {
+  setStatus(id: StatusId, text: string, tooltip?: string, command?: string, tone?: "warning" | "error"): void {
     const s = this.status.get(id);
     if (!s) return;
     if (text === "") {
@@ -295,7 +295,7 @@ class VsHost implements UiHost {
     s.tooltip = tooltip;
     s.command = command;
     // the item in the status bar's warning colour (the own-key warning, a failed identity check); no tone: the plain item
-    s.backgroundColor = tone === "warning" ? new vscode.ThemeColor("statusBarItem.warningBackground") : undefined;
+    s.backgroundColor = tone === "warning" ? new vscode.ThemeColor("statusBarItem.warningBackground") : tone === "error" ? new vscode.ThemeColor("statusBarItem.errorBackground") : undefined;
     s.show();
   }
   setTree(view: ViewId, nodes: readonly TreeNode[]): void {

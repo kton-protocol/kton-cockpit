@@ -141,6 +141,10 @@
         "title": "kton workbench: open the architecture view"
       },
       {
+        "command": "ktonWorkbench.openFederation",
+        "title": "kton workbench: open the architecture view on its federation sources"
+      },
+      {
         "command": "ktonWorkbench.openById",
         "title": "kton workbench: open by id",
         "icon": "$(search)"
@@ -412,6 +416,10 @@
         }
       ],
       "commandPalette": [
+        {
+          "command": "ktonWorkbench.openFederation",
+          "when": "false"
+        },
         {
           "command": "ktonWorkbench.answerActions",
           "when": "false"
