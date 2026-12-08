@@ -577,7 +577,7 @@ export class CompositionHost {
    * marked `refreshing`; the fresh one follows as a kton-workbench:answer message (or the error that kept it stale).
    */
   private readonly answers = new Map<string, { result: unknown; epoch: number }>();
-  private readonly refreshes = new Map<string, number>();
+  private readonly refreshes = new Map<string, { readonly token: number; readonly epoch: number }>();
   /** the queries running now, by answer key: a second ask of the same shares the first */
   private readonly pending = new Map<string, Promise<unknown>>();
   /** the last answer each use got, with its params: what the view shows now (the support file) */
@@ -725,22 +725,28 @@ export class CompositionHost {
    */
   private refresh(k: string, u: PlanUse, q: { package: string; name: string }, params: Readonly<Record<string, Term>>, unbound: readonly string[]): number {
     const running = this.refreshes.get(k);
-    if (running !== undefined) return running;
+    // a refresh already running answers this ask only if nothing changed since it began: a change that came while it ran (a second
+    // marker becoming known) means its answer is already out of date, and the frame, which asks once per set, would keep it
+    if (running !== undefined && running.epoch === this.epoch) return running.token;
     const token = ++this.refreshSeq;
-    this.refreshes.set(k, token);
     const epoch = this.epoch;
+    this.refreshes.set(k, { token, epoch });
     const since = this.signedAt;
     void this.backend.query(q.package, q.name, termsOf(params), u.key).then(
       (fresh) => {
-        this.refreshes.delete(k);
-        this.remember(u, fresh);
-        this.answers.set(k, { result: fresh, epoch });
-        this.lastByUse.set(u.key, { result: fresh, params });
+        // an older refresh that a newer one replaced still answers the ask that waits for its token, but leaves the last answer to the newer
+        const latest = this.refreshes.get(k)?.token === token;
+        if (latest) this.refreshes.delete(k);
+        if (latest) {
+          this.remember(u, fresh);
+          this.answers.set(k, { result: fresh, epoch });
+          this.lastByUse.set(u.key, { result: fresh, params });
+        }
         this.ui.changed?.();
         this.ui.post({ type: "kton-workbench:answer", use: u.key, token, result: unbound.length ? stampUnfiltered(fresh, unbound) : fresh });
       },
       (e: unknown) => {
-        this.refreshes.delete(k);
+        if (this.refreshes.get(k)?.token === token) this.refreshes.delete(k);
         const why = e instanceof Error ? e.message : String(e);
         this.ui.log(`composition: refresh of ${u.key} after a signature failed: ${why}`);
         this.ui.post({ type: "kton-workbench:answer", use: u.key, token, error: why, since });

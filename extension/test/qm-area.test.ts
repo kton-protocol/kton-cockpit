@@ -719,3 +719,31 @@ test("W8: the QM area's Approvals part gets the marker without a reopen: the hos
   assert.ok(w.posts.slice(before).some((m) => (m as { type?: string }).type === "kton-workbench:answer" && marked(m)) || marked(w.posts.at(-1)), "the answer the frame gets for the Approvals use carries the marker");
   assert.deepEqual([...new Set(w.backgroundAsks)].sort(), ["kept", "sparql"], "the marker's asks (kept, created) are background asks");
 });
+
+// --- two uses of one composition asking the same query with the same params (the QM area's Records and Approvals parts) ---
+
+test("W8: two uses that ask the same query with the same params each get their own annotated answer, and each redraws when the marker becomes known", async () => {
+  const D2 = `https://kton.dev/o/${"2".repeat(64)}`;
+  const approvals = [{ claim: APPR("a"), record: D2, outcome: "approved", signer: `https://kton.dev/agent/${PERSON_KID}` }];
+  const w = areaWith(fixtures(), { deviations: [{ item: "https://example.org/qa/deviation/D-002", claim: D2, identifier: "D-002" }], "deviation-approvals": approvals }, { [PERSON_KID]: "person" }, [], { [sha("a")]: { claim: sha("a"), record: "local", files: [file("spec/a.md", { current: "changed" })] } });
+  await w.area.refresh();
+  // the area's Records list asks the same query as its Approvals part (a package may list approvals as its records)
+  const e = areaOf(w.area.loaded as Loaded, "qa.area-one");
+  (e as unknown as { query?: string }).query = "deviation-approvals";
+  const host = (await w.area.openSlot(`qa.area-one/${e.file}`, areaSubject(e))) as CompositionHost;
+  const uses = host.plan.uses.filter((u) => (u as { query?: { name: string } }).query?.name === "deviation-approvals").map((u) => u.key);
+  assert.equal(uses.length, 2, `two uses ask the one query: ${JSON.stringify(host.plan.uses.map((u) => [u.key, (u as { query?: { name: string } }).query?.name]))}`);
+  const marked = (m: unknown) => ((m as { result?: { results?: { bindings?: Array<Record<string, { value?: string }>> } } }).result?.results?.bindings ?? []).some((b) => b["outcomeMark"]?.value === "file changed since");
+  await host.onMessage({ type: "kton:ready" });
+  const ask = (id: string, use: string) => host.onMessage({ type: "kton:request", id, cap: "query@1", args: { use } });
+  for (const [i, u] of uses.entries()) await ask(`first#${i}`, u);
+  await new Promise((r) => setTimeout(r, 40)); // the marker becomes known: the host's set
+  const from = w.posts.length;
+  for (const [i, u] of uses.entries()) await ask(`again#${i}`, u); // the frame asks every use again
+  await new Promise((r) => setTimeout(r, 40));
+  const after = w.posts.slice(from) as Array<{ type?: string; id?: string; use?: string }>;
+  for (const [i, u] of uses.entries()) {
+    const got = after.filter((m) => (m.type === "kton-workbench:answer" && m.use === u) || (m.type === "kton:data" && m.id === `again#${i}`));
+    assert.ok(got.some(marked), `${u}: an answer with the marker reached the frame (${JSON.stringify(after.map((m) => [m.type, m.use ?? m.id, marked(m)]))})`);
+  }
+});
