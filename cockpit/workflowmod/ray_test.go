@@ -206,6 +206,23 @@ func TestRay_TheAdapterTranslatesOnlyTheNamedEntrypoint(t *testing.T) {
 	}
 }
 
+// A record made on a host names where it ran, not an image (ADR-028): with an entrypoint configured
+// its command line is kept as it ran, so the extracted step has no image line and names no image
+// (SPEC §9.7, SPEC §10.5).
+func TestRay_AHostRecordGivesAStepWithNoImage(t *testing.T) {
+	rec := &binaries.FotonDetail{ID: "sha256:x", Cmd: "cd work/s && Rscript s.R 3", EnvRef: "host:ci-box",
+		Inputs: []binaries.FotonFile{{Path: "work/s/s.R", Hash: "sha256:1"}}}
+	for _, entrypoint := range []string{"", "Rscript", "python"} {
+		e, err := executionOf(rec, entrypoint)
+		if err != nil {
+			t.Fatalf("entrypoint %q: %v", entrypoint, err)
+		}
+		if got := strings.Join(e.Command, "|"); got != "Rscript|s.R|3" || e.CommandFile != "s.R" {
+			t.Fatalf("entrypoint %q: the command line as it ran expected, got %q (command file %q)", entrypoint, got, e.CommandFile)
+		}
+	}
+}
+
 // An extract whose package commit meets the repository's lock leaves nothing behind: nothing is
 // committed or signed yet, so the folder goes and the same extract can be tried again, rather than
 // meeting ray.exists (kton-review R1 on #158; SPEC §12.1).

@@ -13,6 +13,7 @@ import (
 
 	"github.com/gitmick/ktonpkg"
 	"github.com/kton-protocol/kton-cockpit/cockpit"
+	"github.com/kton-protocol/kton-cockpit/cockpit/executor"
 	"github.com/kton-protocol/kton-cockpit/internal/binaries"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
 )
@@ -115,6 +116,9 @@ func rayExecutions(ctx context.Context, cfg *config.Config, r binaries.Reader, r
 //     the image from the foton's envRef as the first line, and the entrypoint dropped, because the
 //     tool supplies it. A command line that does not start with that entrypoint is refused rather
 //     than turned into something else.
+//   - A record whose envRef is host:<name> ran on a machine, not in an image (ADR-028): there is no
+//     image for a first line, so its command line is kept as it ran, interpreter first, and the step
+//     names no image. It runs again under an executor that needs none.
 //
 // A limit: the command line is split at spaces, so quoting is not understood.
 func executionOf(rec *binaries.FotonDetail, entrypoint string) (ktonpkg.Execution, error) {
@@ -148,7 +152,7 @@ func executionOf(rec *binaries.FotonDetail, entrypoint string) (ktonpkg.Executio
 			break
 		}
 	}
-	if entrypoint != "" {
+	if entrypoint != "" && !strings.HasPrefix(rec.EnvRef, executor.HostPrefix) {
 		if len(e.Command) == 0 || e.Command[0] != entrypoint {
 			return e, fmt.Errorf("%s: the command line %q does not start with the tool's entrypoint %s", rec.ID, rest, entrypoint)
 		}
