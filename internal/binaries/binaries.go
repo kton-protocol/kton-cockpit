@@ -1750,7 +1750,7 @@ type ScopeSeed struct {
 
 // SealPredicate is the term a seal claim uses: the child scope is the subject, the head it was
 // sealed at is the object. It is kton's own term since kton v0.5.5 (vocab.SealedAt, with closedAt and
-// reopenedAt as the scope conventions, spec/vocabulary.md §2), so this cockpit no longer mints it; the
+// reopenedAt as the scope conventions in kton's spec/vocabulary.md), so this cockpit no longer mints it; the
 // value is unchanged, so seals already signed keep meaning the same.
 const SealPredicate = kv.SealedAt
 
