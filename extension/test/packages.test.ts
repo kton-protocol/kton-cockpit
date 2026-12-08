@@ -144,7 +144,9 @@ test("shipped code reads no stand-in and no package folder: package bytes come o
   for (const f of files) {
     const t = readFileSync(f, "utf8");
     assert.ok(!/listFixture|uiListFixture|fixture/i.test(t), `${f} mentions a fixture`);
-    assert.ok(!/blobs\/|["'`]blobs["'`]|\.kton\/packages|"packages", |join\([^)]*"packages"/.test(t), `${f} reads a package folder`);
+    // ui/signed.ts reads the kept copies of the files a claim signed (.kton/blobs), checked against the claim's hash: never package bytes
+    const pkgOnly = f.endsWith(join("ui", "signed.ts")) ? t.replace(/blobs/g, "") : t;
+    assert.ok(!/blobs\/|["'`]blobs["'`]|\.kton\/packages|"packages", |join\([^)]*"packages"/.test(pkgOnly), `${f} reads a package folder`);
   }
   // package bytes: only the transport's uiCat runs anything, and it runs `ui cat`
   const cli = readFileSync(join(process.cwd(), "src", "transport", "cli.ts"), "utf8");

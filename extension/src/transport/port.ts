@@ -150,6 +150,8 @@ export interface SayResult {
    * write commits it. Never a reason to sign again.
    */
   readonly pending?: { readonly code: string; readonly reason: string };
+  /** cockpit v0.5.12: the files the claim is about and where each one's bytes were kept (shared, local or no, with why) */
+  readonly kept?: ReadonlyArray<{ readonly path: string; readonly hash?: string; readonly size?: number; readonly where: string; readonly why?: string }>;
 }
 
 /**

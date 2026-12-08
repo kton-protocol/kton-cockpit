@@ -1,7 +1,7 @@
 // The read-only Claim page: title rules, meta line, closed line, references, the All fields fold, the subject link, escaping.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { pickDigits, pickLabel, claimPage, claimTitle, dayMonth, inWords, hexOfId, type ClaimView } from "../src/ui/claim.js";
+import { fileCandidates, pickDigits, pickLabel, claimPage, claimTitle, dayMonth, inWords, hexOfId, type ClaimView } from "../src/ui/claim.js";
 
 const H = (c: string) => c.repeat(64);
 const I = (c: string) => `https://kton.dev/o/${H(c)}`;
@@ -87,4 +87,35 @@ test("pick labels name one claim each: more digits when two matches differ only 
   assert.equal(pickDigits(rows), 9);
   assert.notEqual(pickLabel(rows[0] ?? {}, NOW, 9), pickLabel(rows[1] ?? {}, NOW, 9));
   assert.equal(pickDigits([rows[0] ?? {}]), 8);
+});
+
+test("Signed files rows: escaped, the name a link only when the bytes are here, after the body and before References", () => {
+  const html = page(view({
+    fields: [{ p: `${F}text`, o: "body" }, { p: `${F}answers`, o: I("8"), ref: true, rt: "R" }],
+    signed: [{ name: "<b>x</b>.txt", hex: H("3"), state: "found", work: "changed" }, { name: "y.txt", hex: H("4"), state: "off" }, { name: "z", hex: H("5"), state: "big" }],
+  }));
+  assert.match(html, /data-signed="0"[^>]*>&lt;b&gt;x&lt;\/b&gt;\.txt<\/a>/);
+  assert.match(html, /· changed since · <a href="#" data-compare="0"/);
+  assert.match(html, /y\.txt<\/span> · <span[^>]*>signed 44444444<\/span> · <span class="muted">not kept: this repository keeps no copies<\/span>/);
+  assert.doesNotMatch(html, /data-signed="1"|data-compare="1"|data-compare="2"/);
+  assert.ok(html.indexOf("claim-body") < html.indexOf("Signed files") && html.indexOf("Signed files") < html.indexOf("<h2>References"));
+  assert.ok(!html.includes("<b>x</b>"));
+});
+
+test("fileCandidates: a hash that is no readable claim, not the claim's own plumbing", () => {
+  const c = fileCandidates([
+    { p: "https://kton.dev/v/about", o: `sha256:${H("1")}` },
+    { p: `${F}file`, o: I("2") },
+    { p: `${F}answers`, o: I("3") },
+    { p: "https://kton.dev/v/prev", o: I("4") },
+    { p: `${F}ref`, o: I("5"), ref: true },
+    { p: `${F}note`, o: "no hash" },
+  ]);
+  assert.deepEqual(c.map((x) => [x.hex[0], x.label, x.reference]), [["1", "Subject", false], ["2", "File", false], ["3", "Answers", true]]);
+});
+
+test("a binary signed file keeps its path as text with the size, and offers no link and no compare", () => {
+  const html = page(view({ signed: [{ name: "logo.png", hex: H("6"), state: "binary", size: "12 KiB", work: "changed" }] }));
+  assert.match(html, /data-testid="signed-name">logo\.png<\/span> · <span[^>]*>signed 66666666<\/span> · changed since · <span class="muted" data-testid="signed-binary">binary file, 12 KiB; not shown as text<\/span>/);
+  assert.doesNotMatch(html, /data-signed=|data-compare=/);
 });
