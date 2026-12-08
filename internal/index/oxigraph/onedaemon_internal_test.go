@@ -394,3 +394,30 @@ func TestStoreID_ACopyBesideItsOriginalGetsItsOwnAndAMovedOneKeepsIts(t *testing
 		t.Fatalf("a moved directory got a new id instead of %s", id)
 	}
 }
+
+// The same for an index directory whose path holds a space (a home like "/Users/John Smith"): store.id's path is
+// read whole, so a copy of it still gets its own id (kton-review on #483).
+func TestStoreID_ACopyOfADirectoryWhosePathHasASpaceGetsItsOwn(t *testing.T) {
+	root := t.TempDir()
+	a := filepath.Join(root, "John Smith", "index")
+	b := filepath.Join(root, "copy", "index")
+	for _, d := range []string{a, b} {
+		if err := os.MkdirAll(filepath.Join(d, "store"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	id := storeID(a)
+	raw, err := os.ReadFile(filepath.Join(a, StoreIDFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(b, StoreIDFile), raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if storeID(b) == id {
+		t.Fatal("a copy under a path with a space keeps its original's id")
+	}
+	if storeID(a) != id {
+		t.Fatal("the original's id changed")
+	}
+}

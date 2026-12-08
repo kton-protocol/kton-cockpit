@@ -2192,7 +2192,7 @@ never touched.
 > `TestClearStore_RemovesTheDaemonOfAnotherSpellingAndNoOtherStoresContainer`,
 > `TestRun_RefusesWhenADaemonOnTheStoreCannotBeRemoved`, `TestMigrateRestart_RemovesTheLeftoversOfAnOldDaemonOnce`,
 > `TestContainerArgs_EveryContainerRunsWithRestartNo`, `TestContainerName_IsOneStoresOwn`,
-> `TestStoreID_ACopyBesideItsOriginalGetsItsOwnAndAMovedOneKeepsIts`.
+> `TestStoreID_ACopyBesideItsOriginalGetsItsOwnAndAMovedOneKeepsIts`, `TestStoreID_ACopyOfADirectoryWhosePathHasASpaceGetsItsOwn`.
 
 A registry is written into the store in bounded steps: at most 2000 records (a record with its attribution, or the
 attribution a newly trusted key adds to a record held already) or 8 MiB of their quads per step, a record larger

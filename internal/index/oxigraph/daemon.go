@@ -217,14 +217,9 @@ func storeID(dir string) string {
 	// store.id is "<id>\t<the canonical path it was minted at>"; an id alone is one written before it said where.
 	readAt := func(file string) (id, at string) {
 		b, _ := os.ReadFile(file)
-		f := strings.Fields(string(b))
-		if len(f) > 0 {
-			id = f[0]
-		}
-		if len(f) > 1 {
-			at = f[1]
-		}
-		return id, at
+		// Split at the tab only: the path may hold spaces (a home like "/Users/John Smith").
+		id, at, _ = strings.Cut(strings.TrimRight(string(b), "\r\n"), "\t")
+		return strings.TrimSpace(id), at
 	}
 	id, at := readAt(p)
 	if id != "" {
