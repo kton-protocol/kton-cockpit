@@ -441,7 +441,7 @@ export interface Transport {
    */
   identity?(req: { readonly as?: string }): Promise<Outcome<IdentityResult>>;
   /** `opts.supersede`: the window's ask queue drops a waiting ask of the same key for this one (transport/gate.ts). */
-  ask(req: AskRequest, opts?: { readonly supersede?: string }): Promise<Outcome<AskResult>>;
+  ask(req: AskRequest, opts?: { readonly supersede?: string; /** low priority: runs when no view's ask waits (and is not counted among the asks the views wait for) */ readonly background?: boolean }): Promise<Outcome<AskResult>>;
   say(req: SayRequest): Promise<Outcome<SayResult>>;
   /**
    * Optional (SPEC §8.9): the claims in ONE write, all or none. A refusal means nothing was signed; a throw other than
