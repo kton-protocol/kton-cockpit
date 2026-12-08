@@ -1,0 +1,9 @@
+{
+ "title": "Prove with an artifact of the run",
+ "kind": "decision",
+ "meaning": "reviewed",
+ "say": {
+  "template": "w-proof"
+ },
+ "about": "subject.claim"
+}

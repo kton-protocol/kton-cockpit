@@ -18,9 +18,26 @@
      "query": "trace-artifacts",
      "empty": "show",
      "options": {
-      "columns": ["test", "kind", "name"],
-      "openArtifact": []
-     }
+      "columns": [
+       "test",
+       "kind",
+       "name"
+      ],
+      "openArtifact": [],
+      "target": "sha256",
+      "pickArtifact": [
+       "shot|qa.decide/run-artifacts|run=run",
+       "evidence|qa.decide/run-artifacts|run=run"
+      ]
+     },
+     "acts": [
+      {
+       "intent": "sign",
+       "label": "Prove…",
+       "control": "proof",
+       "fields": {}
+      }
+     ]
     }
    ]
   }

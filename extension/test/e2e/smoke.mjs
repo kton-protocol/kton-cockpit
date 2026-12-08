@@ -2260,6 +2260,62 @@ if (seed.w?.proposal && selected("W")) {
     }
   });
 
+  await step("W", 18, "evidence picked from the run's artifacts, never typed (pickArtifact): a quick pick of the run's artifacts fills a string field and a ref field; a removed trace is refused; the dialog names the artifact and says picked, not opened; the signed claim carries exactly the artifact's sha256 and its claim id", async () => {
+    const until = async (what, probe, timeout = 30000) => {
+      const end = Date.now() + timeout;
+      let last = "";
+      for (;;) {
+        if (await probe().catch((e) => ((last = String((e && e.message) || e).split("\n")[0]), false))) return;
+        if (Date.now() > end) throw new Error(`timed out waiting for ${what}${last ? `; last error: ${last}` : ""}`);
+        await page.waitForTimeout(100);
+      }
+    };
+    const normal = (h) => String(h).replace(/^https:\/\/kton\.dev\/o\//, "sha256:");
+    const art = await sparql(`SELECT ?c ?h WHERE { ?c nk:predicate <${WN}artifact> ; lab:name "traces/trace.zip" ; lab:sha256 ?h } LIMIT 1`, "repo-w");
+    const traceClaim = String(art[0]?.c ?? "").split("/").pop() ?? "";
+    const traceSha = normal(art[0]?.h ?? "");
+    check(/^[0-9a-f]{64}$/.test(traceClaim) && /^sha256:[0-9a-f]{64}$/.test(traceSha), "the synthetic trace artifact has a claim and a hash in w.runs", "claim and sha256", `${traceClaim} ${traceSha}`);
+    const label = `traces/trace.zip · ${traceSha.slice(7, 15)}`;
+    await closeEditors();
+    await views();
+    await openReview(W_TITLE, "Run traces", "qa.decide");
+    const rowsFrame = await frameWithSel('[data-composition="qa.decide/traces"] [data-testid="row-0-proof"]', PT(60000));
+    const pickTitle = (field) => page.locator(".quick-input-title").filter({ hasText: `Evidence for ${field} · run run-1` }).first();
+    const items = () => page.locator(".quick-input-list .monaco-list-row");
+    await rowsFrame.locator('[data-testid="row-0-proof"]').click();
+    await pickTitle("shot").waitFor({ timeout: PT(30000) });
+    // the pick is a quick pick (its filter box says so), never an input box for the field
+    const placeholder = (await page.locator(".quick-input-box input").first().getAttribute("placeholder")) ?? "";
+    check(placeholder === "Type to filter by name", "the field is a pick of the run's artifacts: its box filters by name, it does not take a typed value", "Type to filter by name", placeholder);
+    await until("the pick's items", async () => (await items().count()) >= 3);
+    const texts = (await items().allTextContents()).map((t) => t.replace(/\s+/g, " ").trim());
+    check(texts.some((t) => t.startsWith(label)), "an item is the artifact's name and 8 hex of its hash", label, texts.slice(0, 6).join(" | "));
+    check(texts.some((t) => /trace-b\.zip\.REMOVED · [0-9a-f]{8}/.test(t)) && texts.some((t) => /held a secret that couldn't be cleaned/.test(t)), "the removed trace is listed, with its muted note", "trace-b.zip.REMOVED · …", texts.join(" | "));
+    check((await page.locator(".quick-input-list").getByText("Removed", { exact: true }).count()) >= 1 || texts.some((t) => /^Removed\b/.test(t)), "under a Removed separator");
+    await shot("w-evidence-pick");
+    // a removed trace is refused with its sentence, nothing is filled, and the pick opens again
+    await pickQuick("trace-b.zip.REMOVED");
+    await toast(/held a secret that couldn't be cleaned/).waitFor({ timeout: PT(30000) });
+    await clearToasts();
+    await until("the pick to open again", async () => (await pickTitle("shot").isVisible()) && (await items().count()) >= 3);
+    await pickQuick(label);
+    await pickTitle("evidence").waitFor({ timeout: PT(30000) });
+    await until("the second pick's items", async () => (await items().count()) >= 3);
+    await pickQuick(label);
+    const d = await dialog();
+    await d.getByText("picked, not opened", { exact: false }).first().waitFor({ timeout: 30000 });
+    check((await d.getByText("traces/trace.zip · trace · run run-1", { exact: false }).count()) >= 1, "the dialog names the artifact, its kind and its run before the hash", "traces/trace.zip · trace · run run-1", (await d.locator('[data-testid="sign-detail"]').first().textContent())?.slice(0, 200));
+    check((await d.locator('[data-testid="picked-label"]').count()) === 2, "once for the string field and once for the ref field");
+    await shot("w-evidence-dialog");
+    await signInDialog(d);
+    await d.locator('[data-testid="sign-outcome"][data-state="signed"]').waitFor({ timeout: 60000 });
+    const rows = await sparql(`SELECT ?c ?shot ?ev WHERE { ?c nk:predicate <${WN}proof> ; lab:shot ?shot ; lab:evidence ?ev }`, "repo-w");
+    check(rows.length === 1, "one proof claim was signed", 1, rows.length);
+    check(normal(rows[0]?.shot ?? "") === traceSha, "its string field is exactly the artifact's sha256", traceSha, rows[0]?.shot);
+    check(normal(rows[0]?.ev ?? "") === `sha256:${traceClaim}`, "its ref field is the artifact claim's id", `sha256:${traceClaim}`, rows[0]?.ev);
+    await closeEditors();
+  });
+
   await step("X", 1, "status bar: a status-item answers a line per target; a target whose check is older than its limit says 'status check stopped', never down", async () => {
     const bar = status().locator(".statusbar-item", { hasText: "target-a" }).first();
     await bar.waitFor({ timeout: 90000 });
