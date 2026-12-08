@@ -449,7 +449,7 @@ test("design: a marker leads line 2 wherever the value moved to line 2; line 2 i
   // the outcome moved to line 2 (a narrow layout's cols): the marker copy is still there, first on line 2
   m.mount(el, { use: { options: { cols: ["by"], line2: ["outcome|outcome", "age|Age"] }, key: "k#a" }, kit, request: async () => ({ head: { vars: ["claim", "outcome", "age", "by", "outcomeMark", "outcomeMarkTip"] }, results: { bindings: [row] } }), intent: async () => ({}), setState: () => {} });
   await new Promise((r) => setTimeout(r, 10));
-  assert.match(el.innerHTML, /<div class="l2g" title="file changed since outcome approved · file changed since Age 1 h"><span class="l2i wb-mark wb-mark-l2"[^>]*>file changed since<\/span><span class="l2i" data-col="outcome">/, "the marker leads line 2 though the outcome is on line 2; the tooltip is the whole line");
+  assert.match(el.innerHTML, /<div class="l2g" title="file changed since outcome approved · file changed since Age 1 h"><span class="l2i wb-mark wb-mark-l2 wb-mark-l2-always"[^>]*>file changed since<\/span><span class="l2i" data-col="outcome">/, "the marker leads line 2 though the outcome is on line 2; the tooltip is the whole line");
   // the tooltip is real text (entities undone, then escaped for the attribute)
   const titled = (el.innerHTML.match(/<div class="l2g" title="([^"]*)"/) ?? [])[1] ?? "";
   assert.ok(!/<|&lt;span/.test(titled));
@@ -499,4 +499,52 @@ test("design: a callout's text (the head's error lines) may shrink and wraps any
   const { readFileSync } = await import("node:fs");
   const css = readFileSync(join(process.cwd(), "media", "workbench", "design", "workbench.css"), "utf8");
   assert.match(css, /^\.kton-notice\.callout > div, \.kton-notice\.callout p \{ min-width: 0; overflow-wrap: anywhere; \}$/m);
+});
+
+test("design: a marked column that sits on line 2 at every width keeps its marker first on line 2 at every width, and draws no copy after its value", async () => {
+  const m = await media("viewers/rows/rows.js");
+  const bind = (mark?: string) => ({ claim: { value: `https://kton.dev/o/${"1".repeat(64)}` }, by: { value: "alice" }, outcome: { value: "approved" }, age: { value: "1 h" }, ...(mark ? { outcomeMark: { value: mark }, outcomeMarkTip: { value: "tip" } } : {}) });
+  const draw = async (width: number, row: unknown, options: Record<string, unknown>) => {
+    const el: Any = { innerHTML: "", querySelector: () => null, querySelectorAll: () => [], clientWidth: width };
+    m.mount(el, { use: { options, key: "k#a" }, kit, request: async () => ({ head: { vars: ["claim", "by", "outcome", "age", "outcomeMark", "outcomeMarkTip"] }, results: { bindings: [row] } }), intent: async () => ({}), setState: () => {} });
+    await new Promise((r) => setTimeout(r, 10));
+    return el.innerHTML as string;
+  };
+  for (const width of [800, 400]) {
+    const h = await draw(width, bind("file changed since"), { cols: ["by"], line2: ["outcome|outcome", "age|Age"] });
+    assert.match(h, /<div class="l2g"[^>]*><span class="l2i wb-mark wb-mark-l2 wb-mark-l2-always" data-mark[^>]*>file changed since<\/span><span class="l2i" data-col="outcome">/, `${width}: the marker leads line 2 and is drawn for every width`);
+    assert.equal((h.match(/class="l2 /g) ?? []).length + (h.match(/class="l2"/g) ?? []).length, 1, "one line 2: never a third line");
+  }
+  // a marked column on line 1 keeps the width-dependent copy only
+  const one = await draw(800, bind("changed since"), { cols: ["by", "outcome"], line2: ["age|Age"] });
+  assert.match(one, /class="l2i wb-mark wb-mark-l2" data-mark/);
+  assert.doesNotMatch(one, /wb-mark-l2-always/);
+  const { readFileSync } = await import("node:fs");
+  const css = readFileSync(join(process.cwd(), "media", "workbench", "design", "workbench.css"), "utf8");
+  assert.match(css, /^\.wb-mark-l2\.wb-mark-l2-always \{ display: inline; \}$/m, "shown at every width");
+  assert.match(css, /^\.l2i\.wb-mark-l2-always \+ \.l2i::before \{ content: "· "; \}$/m, "its separator stays when the width-dependent copy's is off");
+  assert.match(css, /^\.l2i \.wb-mark-inline \{ display: none; \}$/m, "the copy after a line-2 value is not drawn: the leading one stands for it");
+});
+
+test("design: every marked column's marker is visible at every width: one leading copy per marked column on line 2, in column order, and the count line counts the row once", async () => {
+  const m = await media("viewers/rows/rows.js");
+  const row = { claim: { value: `https://kton.dev/o/${"1".repeat(64)}` }, by: { value: "alice" }, outcome: { value: "approved" }, age: { value: "1 h" }, byMark: { value: "file gone since" }, byMarkTip: { value: "tip one" }, outcomeMark: { value: "changed since" }, outcomeMarkTip: { value: "tip two" } };
+  const { readFileSync } = await import("node:fs");
+  const css = readFileSync(join(process.cwd(), "media", "workbench", "design", "workbench.css"), "utf8");
+  for (const width of [800, 400]) {
+    const el: Any = { innerHTML: "", querySelector: () => null, querySelectorAll: () => [], clientWidth: width };
+    m.mount(el, { use: { options: { cols: ["by"], line2: ["outcome|outcome", "age|Age"] }, key: "k#a" }, kit, request: async () => ({ head: { vars: ["claim", "by", "outcome", "age", "byMark", "byMarkTip", "outcomeMark", "outcomeMarkTip"] }, results: { bindings: [row] } }), intent: async () => ({}), setState: () => {} });
+    await new Promise((r) => setTimeout(r, 10));
+    const h = el.innerHTML as string;
+    // line 1's column ("by", marker "file gone since") and line 2's ("outcome", "changed since"): two copies, in column order
+    assert.match(h, /<div class="l2g"[^>]*><span class="l2i wb-mark wb-mark-l2" data-mark[^>]*data-tip="tip one">file gone since<\/span><span class="l2i wb-mark wb-mark-l2 wb-mark-l2-always" data-mark[^>]*data-tip="tip two">changed since<\/span><span class="l2i" data-col="outcome">/, `${width}: one copy per marked column, line 1's first`);
+    assert.equal((h.match(/class="l2 /g) ?? []).length + (h.match(/class="l2"/g) ?? []).length, 1, "one line 2: never a third line");
+    // the count line counts the row once, by its first marker
+    assert.equal((h.match(/data-mark-count/g) ?? []).length, 1);
+    assert.match(h, /data-mark-count>1 with file changed or gone since approval<\/p>/, "one row, once");
+  }
+  // visible at every width: the line-1 column's copy in narrow (the container query), the line-2 column's at every width; the separators follow
+  assert.match(css, /@container wbrows \(max-width: 560px\) \{[\s\S]*?\.wb-mark-l2 \{ display: inline; \}/, "narrow: every copy shows");
+  assert.match(css, /^\.wb-mark-l2\.wb-mark-l2-always \{ display: inline; \}$/m, "wide: the line-2 column's copy shows");
+  assert.match(css, /^\.l2i\.wb-mark-l2-always \+ \.l2i::before \{ content: "· "; \}$/m, "and the next copy or item has its separator");
 });

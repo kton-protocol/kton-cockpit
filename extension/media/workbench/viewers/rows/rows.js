@@ -858,12 +858,16 @@ function table(rows, cols, { o, esc, value, shortly, click, perRow, rowButtons, 
   const plainText = (html) => html.replace(/<[^>]*>/g, " ").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
   // the first marker of a row (a `<column>Mark` the shell added), as line 2's first item
   const markL2Of = (r) => {
-    // wherever the value is: on line 1, or moved to line 2
-    for (const c of [...line1, ...T.line2.map((d) => d.col)]) {
+    // One leading copy per marked column, in column order (line 1's, then line 2's), so no marker is ever dropped: a line-1 column's copy
+    // shows when the cell has no room for it (narrow); a column that sits on line 2 at every width has its copy at every width
+    // (`wb-mark-l2-always`), because its own inline copy would end the line, where the ellipsis may cut it
+    const on2 = new Set(T.line2.map((d) => d.col));
+    let out = "";
+    for (const c of [...line1, ...on2]) {
       const mk = value(r[`${c}Mark`]);
-      if (mk) return `<span class="l2i wb-mark wb-mark-l2" data-mark${value(r.claim) ? ` data-mark-open="${esc(value(r.claim))}" tabindex="0" role="button"` : ""} data-tip="${esc(value(r[`${c}MarkTip`]))}">${esc(mk)}</span>`;
+      if (mk) out += `<span class="l2i wb-mark wb-mark-l2${on2.has(c) ? " wb-mark-l2-always" : ""}" data-mark${value(r.claim) ? ` data-mark-open="${esc(value(r.claim))}" tabindex="0" role="button"` : ""} data-tip="${esc(value(r[`${c}MarkTip`]))}">${esc(mk)}</span>`;
     }
-    return "";
+    return out;
   };
   const tr = (r) => {
     const n = i++;
