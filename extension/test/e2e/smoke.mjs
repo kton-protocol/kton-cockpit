@@ -2048,9 +2048,11 @@ if (seed.w?.proposal && selected("W")) {
     // the trace webview's CSP allows no string evaluation, which frame.waitForFunction polls with: wait from this side
     const until = async (what, probe, timeout = 20000) => {
       const end = Date.now() + timeout;
+      let last = "";
       for (;;) {
-        if (await probe().catch(() => false)) return;
-        if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
+        // a probe that throws (a refused evaluate, a detached frame) counts as "not yet", and the last error goes into the timeout
+        if (await probe().catch((e) => ((last = String((e && e.message) || e).split("\n")[0]), false))) return;
+        if (Date.now() > end) throw new Error(`timed out waiting for ${what}${last ? `; last error: ${last}` : ""}`);
         await page.waitForTimeout(100);
       }
     };
