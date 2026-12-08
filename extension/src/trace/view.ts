@@ -73,7 +73,7 @@ if(t.ambiguous){box.appendChild(h('p','muted','The selector matches more than on
 var tb=h('table','el');tb.setAttribute('data-testid','trace-el-table');var hr=h('tr');hr.appendChild(h('th','','time'));hr.appendChild(h('th','','call'));
 t.columns.forEach(function(c){hr.appendChild(h('th',c.core?'core':'extra',c.label));});tb.appendChild(hr);
 t.rows.forEach(function(r){var tr=h('tr');tr.title=r.tip;tr.setAttribute('data-testid','trace-el-row');tr.appendChild(h('td','',r.at));tr.appendChild(h('td','',(r.call?'#'+r.call+' ':'')+r.phase));
-if(r.absent){var a=h('td','muted','not in the page');a.colSpan=Math.max(1,t.columns.length);tr.appendChild(a);}
+if(r.absent){var a=h('td','muted',r.note||'not in the page');a.colSpan=Math.max(1,t.columns.length);tr.appendChild(a);}
 else r.cells.forEach(function(c,i){var td=h('td',(t.columns[i].core?'core':'extra')+(c.kind!=='value'?' muted':'')+(c.changed?' chg':''),c.kind==='empty'?'—':c.text);if(c.changed)td.title=c.prev||'';tr.appendChild(td);});
 tb.appendChild(tr);});box.appendChild(tb);if(t.more)box.appendChild(h('p','muted',t.more+' more snapshots are not shown.'));}
 document.getElementById('follow-go').addEventListener('click',follow);sel.addEventListener('keydown',function(e){if(e.key==='Enter'){e.preventDefault();follow();}});

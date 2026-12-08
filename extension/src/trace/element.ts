@@ -4,6 +4,7 @@ import type { ElementState, SnapshotHit } from "./snapshot.js";
 import type { TraceCall } from "./reader.js";
 
 export const ABSENT = "not in the page";
+export const TOO_LARGE = "too large to follow";
 export const MASKED = "•••• masked";
 export const MAX_ROWS = 2000;
 const CORE = ["role", "name", "text", "value"] as const;
@@ -23,6 +24,8 @@ export interface TableRow {
   readonly call?: number;
   readonly phase: string;
   readonly absent: boolean;
+  /** what an absent row says: not in the page, or that the snapshot was too large to follow (the element may be in the part left out) */
+  readonly note?: string;
   readonly cells: readonly Cell[];
   /** the whole row as text: the tooltip (the columns the narrow layout leaves out) */
   readonly tip: string;
@@ -90,8 +93,9 @@ export function elementTable(selector: string, hits: readonly SnapshotHit[], cal
     const at = secs(h.timestamp - zeroMs);
     if (h.matches > 1) ambiguous++;
     if (!h.state) {
-      rows.push({ at, ...(call ? { call: call.index } : {}), phase, absent: true, cells: [], tip: `${at} · ${phase}${call ? ` of call #${call.index}` : ""}: ${ABSENT}` });
-      prevCells = { "": ABSENT };
+      const note = h.tooLarge ? TOO_LARGE : ABSENT;
+      rows.push({ at, ...(call ? { call: call.index } : {}), phase, absent: true, note, cells: [], tip: `${at} · ${phase}${call ? ` of call #${call.index}` : ""}: ${note}` });
+      prevCells = { "": note };
       continue;
     }
     const st = h.state;

@@ -47,11 +47,15 @@ export interface SnapshotHit {
   readonly timestamp: number;
   /** undefined: the element is not in the page at this snapshot */
   readonly state?: ElementState;
+  /** the snapshot was cut at the node budget and the element is not in what was read: it may be in the part left out */
+  readonly tooLarge?: boolean;
   /** how many elements the selector matched in the frame that had a match */
   readonly matches: number;
 }
 
 const MAX_DEPTH = 400;
+/** A snapshot is read up to this many nodes counted as they would be walked (a shared subtree counts each time it is used). */
+export const MAX_NODES = 200_000;
 const isEl = (n: unknown): n is readonly unknown[] => Array.isArray(n) && n.length > 0 && typeof n[0] === "string";
 const isRef = (n: unknown): n is readonly [readonly [number, number]] => Array.isArray(n) && n.length === 1 && Array.isArray(n[0]) && n[0].length === 2 && typeof n[0][0] === "number" && typeof n[0][1] === "number";
 
@@ -85,19 +89,30 @@ export class SnapshotStore {
     this.literal.set(s, nodes);
     return out;
   }
-  /** The document of a snapshot as elements, references resolved; `memo` shares the referenced subtrees within one session. */
-  private root(s: RawSnapshot, memo: Map<string, El | string | undefined>): El | undefined {
+  private readonly sizes = new WeakMap<El, number>();
+  /**
+   * The document of a snapshot as elements, references resolved; `memo` shares the referenced subtrees within one session. Shared
+   * subtrees are walked as often as they are used, so the document is built within a budget of MAX_NODES; `cut` says it hit it.
+   */
+  private root(s: RawSnapshot, memo: Map<string, El | string | undefined>): { root: El | undefined; cut: boolean } {
     const list = this.frames.get(s.frame) as RawSnapshot[];
+    let budget = MAX_NODES;
+    const sizeOf = (x: El | string): number => (typeof x === "string" ? 1 : (this.sizes.get(x) ?? 1));
     const build = (n: unknown, si: number, depth: number): El | string | undefined => {
-      if (depth > MAX_DEPTH) return undefined;
-      if (typeof n === "string") return n;
+      if (depth > MAX_DEPTH || budget < 0) return undefined;
+      if (typeof n === "string") return --budget < 0 ? undefined : n;
       if (isRef(n)) {
         const [back, at] = n[0];
         const ti = si - back;
         const target = Number.isInteger(back) && back >= 0 ? list[ti] : undefined;
         if (!target || !Number.isInteger(at) || at < 0) return undefined;
         const key = `${s.frame}:${ti}:${at}`;
-        if (memo.has(key)) return memo.get(key);
+        if (memo.has(key)) {
+          const hit = memo.get(key);
+          if (hit === undefined) return undefined;
+          budget -= sizeOf(hit);
+          return budget < 0 ? undefined : hit;
+        }
         const node = this.literalNodes(target)[at];
         memo.set(key, undefined);
         const made = node === undefined ? undefined : build(node, ti, depth + 1);
@@ -105,6 +120,7 @@ export class SnapshotStore {
         return made;
       }
       if (!isEl(n)) return undefined;
+      if (--budget < 0) return undefined;
       const rawAttrs = n[1];
       const attrs: Record<string, string> = {};
       if (typeof rawAttrs === "object" && rawAttrs !== null && !Array.isArray(rawAttrs)) for (const [k, v] of Object.entries(rawAttrs)) if (typeof v === "string" || typeof v === "number") attrs[k] = String(v);
@@ -113,10 +129,12 @@ export class SnapshotStore {
         const k = build(c, si, depth + 1);
         if (k !== undefined) kids.push(k);
       }
-      return { tag: String(n[0]).toUpperCase(), attrs, kids };
+      const el: El = { tag: String(n[0]).toUpperCase(), attrs, kids };
+      this.sizes.set(el, 1 + kids.reduce((t, k) => t + sizeOf(k), 0));
+      return el;
     };
     const r = build(s.html, list.indexOf(s), 0);
-    return typeof r === "object" ? r : undefined;
+    return { root: typeof r === "object" ? r : undefined, cut: budget < 0 };
   }
 
   /** The followed element at every snapshot, grouped by snapshot name in time order; or why the selector cannot be followed. */
@@ -134,8 +152,10 @@ export class SnapshotStore {
     const hits: SnapshotHit[] = [];
     for (const [name, g] of groups) {
       let found: { el: El; path: El[]; n: number; ctx: Ctx } | undefined;
+      let cut = false;
       for (const s of g.snaps) {
-        const root = this.root(s, memo);
+        const { root, cut: wasCut } = this.root(s, memo);
+        cut ||= wasCut;
         if (!root) continue;
         const ctx = indexOf(root);
         const m = run(plan.steps, root, ctx);
@@ -144,7 +164,7 @@ export class SnapshotStore {
           break;
         }
       }
-      hits.push({ name, ...(g.callId ? { callId: g.callId } : {}), timestamp: g.timestamp, ...(found ? { state: stateOf(found.el, found.path, found.ctx) } : {}), matches: found?.n ?? 0 });
+      hits.push({ name, ...(g.callId ? { callId: g.callId } : {}), timestamp: g.timestamp, ...(found ? { state: stateOf(found.el, found.path, found.ctx) } : {}), ...(!found && cut ? { tooLarge: true } : {}), matches: found?.n ?? 0 });
     }
     return hits.sort((a, b) => a.timestamp - b.timestamp);
   }

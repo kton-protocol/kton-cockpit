@@ -3,8 +3,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { deflateRawSync, crc32 } from "node:zlib";
-import { SnapshotStore, parseSelector, roleOf, type RawSnapshot, type SnapNode } from "../src/trace/snapshot.js";
-import { ABSENT, MASKED, elementTable, selectorFromInput } from "../src/trace/element.js";
+import { MAX_NODES, SnapshotStore, parseSelector, roleOf, type RawSnapshot, type SnapNode } from "../src/trace/snapshot.js";
+import { ABSENT, MASKED, TOO_LARGE, elementTable, selectorFromInput } from "../src/trace/element.js";
 import { parseTraceLines, parseTraceZip, TraceSource } from "../src/trace/reader.js";
 import { tracePage } from "../src/trace/view.js";
 
@@ -214,4 +214,52 @@ test("page: every call with a selector has a focusable Follow button; it shows o
   assert.match(css, /\.tr li\.sel \.fbtn,\.tr li:hover \.fbtn,\.tr li:focus-within \.fbtn,\.tr \.fbtn:focus\{opacity:1\}/);
   assert.ok(!/\.fbtn[^{]*\{[^}]*display:\s*none/.test(css) && !/\.fbtn[^{]*\{[^}]*visibility:\s*hidden/.test(css), "never display:none or visibility:hidden");
   assert.match(css, /\.tr \.el-error\{color:var\(--wb-muted\)\}/, "the refusal stays muted");
+});
+
+test("snapshots: a document whose references share subtrees is followed within a node budget, not walked in full", () => {
+  const levels: unknown[] = [];
+  for (let k = 0; k < 40; k++) levels.push(["DIV", {}, [[0, k + 2]], [[0, k + 2]]]);
+  const s = new SnapshotStore();
+  s.add({ frame: "f", name: "before@c1", callId: "c1", timestamp: 1, html: ["HTML", {}, ...levels] as never });
+  const t0 = Date.now();
+  const r = s.follow("#nope");
+  assert.ok(Array.isArray(r) && r.length === 1);
+  assert.ok(Date.now() - t0 < 2000, `took ${Date.now() - t0} ms`);
+  assert.ok(MAX_NODES > 0);
+});
+
+test("snapshots: a snapshot cut at the budget is too large to follow, never 'not in the page'; an element found in what was read still shows", () => {
+  const levels: unknown[] = [];
+  for (let k = 0; k < 40; k++) levels.push(["DIV", {}, [[0, k + 2]], [[0, k + 2]]]);
+  const html = ["HTML", {}, ["BODY", {}, ["P", { id: "early" }, "here"]], ...levels] as never;
+  const s = new SnapshotStore();
+  s.add({ frame: "f", name: "before@c1", callId: "c1", timestamp: 1, html });
+  const none = s.follow("#late") as Array<{ tooLarge?: boolean; state?: unknown }>;
+  assert.deepEqual([none[0]?.tooLarge, none[0]?.state], [true, undefined]);
+  const t = elementTable("#late", none as never, [], 0);
+  assert.deepEqual([t.rows[0]?.absent, t.rows[0]?.note], [true, TOO_LARGE]);
+  assert.match(t.rows[0]?.tip ?? "", /too large to follow/);
+  assert.ok(!/not in the page/.test(t.rows[0]?.tip ?? ""));
+  const small = new SnapshotStore();
+  small.add({ frame: "f", name: "n", timestamp: 1, html: ["HTML", {}, ["BODY", {}, ["P", {}, "x"]]] });
+  const gone = elementTable("#no", small.follow("#no") as never, [], 0);
+  assert.equal(gone.rows[0]?.note, ABSENT);
+  const found = s.follow("#early") as Array<{ tooLarge?: boolean; state?: { text: string } }>;
+  assert.deepEqual([found[0]?.tooLarge, found[0]?.state?.text], [undefined, "here"], "found before the cut");
+});
+
+test("snapshots: a reference that points at its own ancestor ends there, it does not recurse", () => {
+  // literal nodes: 0 HTML, 1 BODY, 2 DIV; the DIV holds a reference to the BODY, which holds the DIV
+  const s = new SnapshotStore();
+  s.add({ frame: "f", name: "a", timestamp: 1, html: ["HTML", {}, ["BODY", {}, ["DIV", { id: "d" }, [[0, 1]]]]] });
+  const r = s.follow("#d") as Array<{ state?: { role: string }; matches: number }>;
+  assert.equal(r.length, 1);
+  // the reference is expanded once (the DIV, its own BODY and that DIV again, whose reference ends there); without the guard the cycle
+  // runs down to the depth limit and matches over a hundred
+  assert.equal(r[0]?.matches, 2);
+  // a reference to itself, and to a node that comes later in a snapshot not yet seen: nothing is invented
+  const t = new SnapshotStore();
+  t.add({ frame: "f", name: "a", timestamp: 1, html: ["HTML", {}, [[0, 0]], [[3, 0]], ["P", { id: "p" }, "x"]] });
+  const q = t.follow("#p") as Array<{ state?: { text: string } }>;
+  assert.equal(q[0]?.state?.text, "x");
 });
