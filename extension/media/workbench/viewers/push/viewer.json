@@ -9,6 +9,7 @@
   "repo": "literal",
   "head": "literal",
   "reviews": "literal",
+  "title": "literal",
   "requireReviewed": "literal",
   "emptyText": "literal"
  },

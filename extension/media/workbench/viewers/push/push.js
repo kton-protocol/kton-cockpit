@@ -13,6 +13,8 @@ const shellQuote = (s) => (s !== "" && /^[A-Za-z0-9_@%+=:,./-]+$/.test(s) ? s : 
 /** The act's line as the window maps it, with the push row's values in, for the tooltip ("CLI: git push origin main"). */
 export function cliLine(act, m) {
   if (!Array.isArray(act.argv)) return "";
+  // a line that pushes `${sha}` with no sha known would read as a delete (":refs/heads/…"): no line is shown then
+  if (!m.headSha && act.argv.some((el) => String(el).includes("${sha}"))) return "";
   const row = { repo: m.repo, branch: m.branch, target: m.target, sha: m.headSha ?? "" };
   const vals = { sha: row.sha }; // `${sha}` is always there: the head commit the block checked
   for (const [name, src] of Object.entries(act.holes ?? {})) vals[name] = typeof src === "string" && src.startsWith("row.") ? String(row[src.slice(4)] ?? "") : String(src);

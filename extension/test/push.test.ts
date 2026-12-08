@@ -119,29 +119,29 @@ test("the model: row order (missing first), the header, the reviewer and short r
   const commits = ["a", "b", "c"].map((c) => ({ sha: SHA(c), subject: `commit ${c}`, author: "x", date: "d" }));
   const st = { commits, missing: [SHA("a"), SHA("c")], upstream: { branch: "main", ref: "origin/main", tip: SHA("0"), fetchedAt: now - 2 * 3600_000 } };
   const m = pushModel({ repo: "core", branch: "main", st, reviews: [review(SHA("b"), "alice", "ab")], now });
-  assert.equal(m.header, "main: 3 commits not on origin/main · 2 without review · fetched 2 h ago");
+  assert.equal(m.header, "core · main: 3 commits not on origin/main · 2 without review · fetched 2 h ago");
   assert.deepEqual(m.rows.map((r) => [r.short, r.reviewer, r.reviewId]), [["aaaaaaa", undefined, undefined], ["ccccccc", undefined, undefined], ["bbbbbbb", "alice", "abababab"]], "the missing ones first, then the reviewed");
   assert.deepEqual(m.act, { label: "Push to origin/main", disabled: "2 of 3 commits have no review: aaaaaaa, ccccccc" });
   assert.equal(m.target, "core@main");
   // all reviewed: the act is on
   const ok = pushModel({ repo: "core", branch: "main", st: { ...st, missing: [] }, reviews: ["a", "b", "c"].map((c) => review(SHA(c), "alice", "cd")), now });
-  assert.equal(ok.header, "main: 3 commits not on origin/main · all reviewed · fetched 2 h ago");
+  assert.equal(ok.header, "core · main: 3 commits not on origin/main · all reviewed · fetched 2 h ago");
   assert.deepEqual(ok.act, { label: "Push to origin/main" });
   // one commit, singular
   const one = pushModel({ repo: "core", branch: "main", st: { commits: commits.slice(0, 1), missing: [SHA("a")] }, reviews: [], now });
-  assert.equal(one.header, "main: 1 commit not on origin/main · 1 without review");
+  assert.equal(one.header, "core · main: 1 commit not on origin/main · 1 without review");
   assert.equal(one.act?.disabled, "1 of 1 commit has no review: aaaaaaa");
 });
 
 test("the model: nothing to push has no act; an unavailable origin ref is the act's reason; the reason lists three hashes then +N more", () => {
   const now = Date.now();
   const nothing = pushModel({ repo: "core", branch: "main", st: { commits: [], missing: [] }, reviews: [], now });
-  assert.equal(nothing.header, "main: nothing to push");
+  assert.equal(nothing.header, "core · main: nothing to push");
   assert.equal(nothing.act, undefined);
   assert.equal(nothing.state, "nothing");
   const why = "No origin/main yet: push it once from the terminal, then Refresh";
   const u = pushModel({ repo: "core", branch: "main", st: { why }, reviews: [], now });
-  assert.deepEqual([u.state, u.header, u.act], ["unavailable", `main: ${why}`, { label: "Push to origin/main", disabled: why }]);
+  assert.deepEqual([u.state, u.header, u.act], ["unavailable", "core", { label: "Push to origin/main", disabled: why }]);
   assert.equal(missingReason(["1".repeat(40), "2".repeat(40), "3".repeat(40), "4".repeat(40), "5".repeat(40)], 6), "5 of 6 commits have no review: 1111111, 2222222, 3333333, +2 more");
   assert.equal(reviewOfCommit("abc1234", []), undefined, "a short sha never counts");
   assert.equal(fetchedAgo(undefined, now), undefined);
@@ -245,7 +245,7 @@ test("one composition, one block per repository: each reads its own repo and bra
   sh(w.libDir, "commit", "-q", "-m", "lib second");
   const h = await openPush(w);
   const [app, lib] = [modelOf(h, "app"), modelOf(h, "lib")];
-  assert.match(app.header, /^main: 1 commit not on origin\/main · 1 without review(?: · fetched .*)?$/);
+  assert.match(app.header, /^app · main: 1 commit not on origin\/main · 1 without review(?: · fetched .*)?$/);
   assert.equal(app.target, "app@main");
   assert.equal(lib.target, "lib@main");
   assert.deepEqual(app.rows.map((r: Any) => r.sha), [c1]);
@@ -266,7 +266,7 @@ test("the act is off while a commit has no review (with the reason); with every 
   reviewRow(w, c2, "bob", "cd");
   await w.area.refreshPush();
   const m = modelOf(h, "app");
-  assert.equal(m.header, "main: 2 commits not on origin/main · all reviewed" + (m.header.includes("fetched") ? m.header.slice(m.header.indexOf(" · fetched")) : ""));
+  assert.equal(m.header, "app · main: 2 commits not on origin/main · all reviewed" + (m.header.includes("fetched") ? m.header.slice(m.header.indexOf(" · fetched")) : ""));
   assert.equal(m.act.disabled, undefined);
   assert.deepEqual(m.rows.map((r: Any) => [r.reviewer, r.reviewId]), [["bob", "cdcdcdcd"], ["alice", "abababab"]]);
 });
@@ -282,7 +282,7 @@ test("the act pushes, checks again at run time, says it in the status bar (no to
   assert.equal(lastPost(w).type === "kton:data" || true, true);
   assert.deepEqual(w.messages, ["Pushed 1 commit to origin/main"]);
   await new Promise((r) => setTimeout(r, 200));
-  assert.match(modelOf(h, "app").header, /^main: nothing to push/);
+  assert.match(modelOf(h, "app").header, /^(app|lib) · main: nothing to push/);
   assert.equal(modelOf(h, "app").act, undefined, "no act when there is nothing to push");
   assert.equal(sh(w.dir, "rev-parse", "origin/main"), c1, "origin has it");
 });
@@ -332,7 +332,7 @@ test("the push block: header and act above the list; the missing-review commits 
   const act = { intent: "host", id: "push-app", label: "Push", kind: "plain", holes: { repo: "core", branch: "main" }, argv: ["git", "-C", "${repo}", "push", "origin", "${branch}"] };
   const html = await drawPush(model, [act]);
   assert.ok(html.indexOf("push-header") < html.indexOf("push-act") && html.indexOf("push-act") < html.indexOf("push-rows"), "header, then the act, then the list");
-  assert.match(html, /main: 2 commits not on origin\/main · 1 without review · fetched 1 h ago/);
+  assert.match(html, /core · main: 2 commits not on origin\/main · 1 without review · fetched 1 h ago/);
   assert.ok(html.indexOf("data-state=\"missing\"") < html.indexOf("data-state=\"reviewed\""), "missing first");
   assert.match(html, /class="push-l2 push-missing" data-testid="push-no-review">no review</);
   assert.match(html, /class="push-l2 kton-muted">alice · abababab</);
@@ -343,7 +343,7 @@ test("the push block: header and act above the list; the missing-review commits 
   assert.equal((html.match(/<button/g) ?? []).length, 1, "the one primary");
   // nothing to push: no act
   const none = await drawPush(pushModel({ repo: "core", branch: "main", st: { commits: [], missing: [] }, reviews: [], now }), [act]);
-  assert.match(none, /main: nothing to push/);
+  assert.match(none, /core · main: nothing to push/);
   assert.doesNotMatch(none, /<button/);
   // not mapped in this window: no button, and it says so
   const unmapped = await drawPush(model, []);
@@ -447,4 +447,77 @@ test("the host's own backstop: a push check that passes, but holes that are not 
   await ok.onMessage({ type: "kton:ready" });
   await ok.onMessage(intent(key, "i2", "app@main"));
   assert.equal(calls.length, 1);
+});
+
+// ---- the four defects a trial of the block found
+const idx = (posts: Array<Record<string, unknown>>, f: (m: Any) => boolean, from = 0) => posts.findIndex((m, i) => i >= from && f(m));
+
+test("D1: the host answers the intent first, then re-plans: a refused push reaches the frame as 'Not pushed: …' before the new plan, a successful one is answered before it", async () => {
+  const w = pushWorld();
+  const c1 = w.commit("b", "app second");
+  reviewRow(w, c1, "alice", "ab");
+  const h = await openPush(w);
+  const key = useOf(h, "app").key as string;
+  // refused: a commit came in without a review
+  w.commit("c", "arrives later");
+  const start = w.posts.length;
+  await h.onMessage(intent(key, "i1", "app@main"));
+  await new Promise((r) => setTimeout(r, 100));
+  const refused = idx(w.posts, (m) => m["type"] === "kton:refused" && /Not pushed: .* came in without review/.test(String(m["why"])), start);
+  const set = idx(w.posts, (m) => m["type"] === "kton:set", start);
+  assert.ok(refused >= 0 && set >= 0, "the refusal and the new plan were both sent");
+  assert.ok(refused < set, "the answer first, then the plan");
+  // a successful push: the data answer first
+  const c3 = sh(w.dir, "rev-parse", "HEAD");
+  reviewRow(w, c3, "bob", "cd");
+  await w.area.refreshPush();
+  const start2 = w.posts.length;
+  await h.onMessage(intent(key, "i2", "app@main"));
+  await new Promise((r) => setTimeout(r, 200));
+  const answered = idx(w.posts, (m) => m["type"] === "kton:data" && m["id"] === "i2", start2);
+  const set2 = idx(w.posts, (m) => m["type"] === "kton:set", start2);
+  assert.ok(answered >= 0 && set2 >= 0 && answered < set2, "answered, then re-planned");
+  assert.deepEqual(w.messages, ["Pushed 2 commits to origin/main"]);
+});
+
+test("F3: after a push every push block of the window reads again, not only the one whose act ran", async () => {
+  const w = pushWorld();
+  const c1 = w.commit("b", "app second");
+  reviewRow(w, c1, "alice", "ab");
+  const h = await openPush(w);
+  assert.match(modelOf(h, "lib").header, /^(app|lib) · main: nothing to push/);
+  // the other repository gets a commit while the block is drawn; the push of app re-reads it too
+  writeFileSync(join(w.libDir, "l2"), "l2");
+  sh(w.libDir, "add", "l2");
+  sh(w.libDir, "commit", "-q", "-m", "lib second");
+  await h.onMessage(intent(useOf(h, "app").key as string, "i1", "app@main"));
+  await new Promise((r) => setTimeout(r, 300));
+  assert.match(modelOf(h, "lib").header, /^lib · main: 1 commit not on origin\/main/);
+});
+
+test("F2: a block that cannot say its head sha shows no command line that pushes an empty sha (a delete refspec); with the sha it does", async () => {
+  const now = Date.now();
+  const act = { intent: "host", id: "push-app", label: "Push", kind: "plain", holes: { repo: "core", branch: "feature" }, argv: ["git", "-C", "${repo}", "push", "origin", "${sha}:refs/heads/${branch}"] };
+  const unavailable = pushModel({ repo: "core", branch: "feature", st: { why: "No origin/feature yet: push it once from the terminal, then Refresh" }, reviews: [], now });
+  const html = await drawPush(unavailable, [act]);
+  assert.doesNotMatch(html, /CLI:/);
+  assert.doesNotMatch(html, /:refs\/heads/);
+  const sha = "a".repeat(40);
+  const ready = pushModel({ repo: "core", branch: "feature", st: { commits: [{ sha, subject: "x", author: "a", date: "d" }], missing: [], upstream: { branch: "feature", ref: "origin/feature", tip: "0".repeat(40), head: sha } }, reviews: [review(sha, "alice", "ab")], now });
+  assert.match(await drawPush(ready, [act]), new RegExp(`CLI: git -C core push origin ${sha}:refs/heads/feature`));
+});
+
+test("the header names the block: its title, else the label the package gives it, else the repository's folder name; an unavailable block's header is only that name, the reason stands once in its own line", async () => {
+  const now = Date.now();
+  const st = { commits: [{ sha: SHA("a"), subject: "x", author: "a", date: "d" }], missing: [SHA("a")] };
+  assert.match(pushModel({ repo: "core", name: "Core service", branch: "main", st, reviews: [], now }).header, /^Core service · main: 1 commit not on origin\/main/);
+  assert.match(pushModel({ repo: "work/core", branch: "main", st, reviews: [], now }).header, /^core · main: /, "the folder name of the repo path");
+  const why = "No origin/main yet: push it once from the terminal, then Refresh";
+  const u = pushModel({ repo: "core", name: "Core service", branch: "main", st: { why }, reviews: [], now });
+  assert.equal(u.header, "Core service");
+  assert.equal(u.act?.disabled, why);
+  const html = await drawPush(u, [{ intent: "host", id: "push-app", label: "Push", kind: "plain", holes: {}, argv: ["x"] }]);
+  assert.match(html, new RegExp(`data-testid="push-why">${why.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}<`), "the reason has its own line");
+  assert.ok(!html.slice(0, html.indexOf("push-act")).includes(why), "and is not in the header");
+  assert.match(html, /data-testid="push-header">Core service</);
 });
