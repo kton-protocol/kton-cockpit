@@ -570,7 +570,7 @@ says how many it left out (`excludedDeclared`).
 A result that depended on state the record cannot pin (a host, a database, the network) says so with
 `conditions`, a list of `{kind, ref}` (`--condition KIND[=REF]`, repeatable, on `publish` and on both forms of
 `run`). The cockpit MUST write them as the foton's `protocol.conditions` exactly as `plankton author --statement
-v1 --condition` does (kton §6.2), and adds no rule of its own: it hands the kernel the conditions in canonical
+v1 --condition` does (kton SPEC §6.2), and adds no rule of its own: it hands the kernel the conditions in canonical
 order, an empty list as none (the kernel refuses `[]`), and surfaces the kernel's refusal (a condition without a
 kind, a duplicate) as `kernel`. They are covered, so a conditional record is another foton with another action key
 than the same call without them, and kton counts it as no reproduction. The answer names them (`conditions`) as the

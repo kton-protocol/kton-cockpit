@@ -15,7 +15,7 @@ import (
 )
 
 // A condition is written as the foton's protocol.conditions, as `plankton author --condition` writes it
-// (kton §6.2): in canonical order, covered, so the conditional record is another foton with another
+// (kton SPEC §6.2): in canonical order, covered, so the conditional record is another foton with another
 // action key than the same call without it.
 func TestPublish_AConditionIsCoveredInTheFoton(t *testing.T) {
 	r := testrepo.New(t)
@@ -121,7 +121,7 @@ func TestPublish_AnEmptyConditionListIsNoCondition(t *testing.T) {
 	}
 }
 
-// The rules for conditions are the kernel's (kton §6.2), and its refusal is what the caller sees: a
+// The rules for conditions are the kernel's (kton SPEC §6.2), and its refusal is what the caller sees: a
 // duplicate, or a condition without a kind, is refused before anything is signed. A ray takes none.
 func TestPublish_TheKernelRefusesADuplicateCondition(t *testing.T) {
 	r := testrepo.New(t)

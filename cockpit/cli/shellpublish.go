@@ -111,7 +111,7 @@ func shellPublish(ctx context.Context, args []string) error {
 const publishUsage = `usage: cockpit publish [--base DIR] [--in FILE]... [--out FILE]... [--outputs-in DIR | --output-dir DIR] [--env-ref REF] [--environment SPECTRUM] [--declared hand|heuristic:NAME] [--condition KIND[=REF]]... [--json] -- COMMAND...
   with an image pinned the cockpit runs COMMAND; without, it records the command you ran
   --condition KIND[=REF]: the result depended on state the record cannot pin (e.g. host=vm-1); the foton is
-    conditional (kton §6.2) and never counts as a reproduction; repeatable
+    conditional (kton SPEC §6.2) and never counts as a reproduction; repeatable
   --base DIR: the files and COMMAND are relative to DIR, and so is the record (same call elsewhere, same action key)`
 
 // shellJoin puts a command back into one line, quoting what the shell would have split.

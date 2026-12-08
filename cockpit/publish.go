@@ -79,12 +79,12 @@ type PublishRequest struct {
 	// alone does not say it was observed (MH, 21.11.; kton-review K1 on kton #292).
 	// A declared step is recorded, never run.
 	Declared string `json:"declared,omitempty" jsonschema:"optional: hand, or heuristic:<name>, for a step declared afterwards rather than recorded as it ran"`
-	// Conditions mark the result conditional (kton §6.2): it depended on state the record cannot pin
+	// Conditions mark the result conditional (kton SPEC §6.2): it depended on state the record cannot pin
 	// (a host, a database, the network), so it is verifiable by hash but never counts as a reproduction.
 	// They are written as the foton's protocol.conditions exactly as `plankton author --condition` writes
 	// them; the kernel's rules apply and the cockpit adds none. Covered: part of the record's identity and
 	// action key. An empty list is no conditions.
-	Conditions []core.Condition `json:"conditions,omitempty" jsonschema:"optional: what this result depended on that the record cannot pin, each {kind, ref?} (e.g. {kind: host, ref: <the VM>}); marks the foton conditional (kton §6.2)"`
+	Conditions []core.Condition `json:"conditions,omitempty" jsonschema:"optional: what this result depended on that the record cannot pin, each {kind, ref?} (e.g. {kind: host, ref: <the VM>}); marks the foton conditional (kton SPEC §6.2)"`
 }
 
 // ParseCondition reads one condition as `plankton author --condition` does: KIND or KIND=REF, split
@@ -193,7 +193,7 @@ func (c *Cockpit) Publish(ctx context.Context, in PublishRequest) (*PublishResul
 	case "", "foton":
 	case "ray":
 		if len(in.Conditions) > 0 {
-			return nil, Refuse("argument", "SPEC §7", "conditions mark a foton (kton §6.2), not a ray")
+			return nil, Refuse("argument", "SPEC §7", "conditions mark a foton (kton SPEC §6.2), not a ray")
 		}
 		pk, err := linkedPkgs.get("publish ray")
 		if err != nil {

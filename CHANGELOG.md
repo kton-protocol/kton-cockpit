@@ -864,7 +864,7 @@ anchoring, workflows, the tool shim and the packages module are optional modules
 ### Added
 
 - **`publish` and `run` take `--condition KIND[=REF]`** (repeatable; MH, 02.12.): written as the foton's
-  `protocol.conditions` exactly as `plankton author --statement v1 --condition` writes it (kton §6.2), so the
+  `protocol.conditions` exactly as `plankton author --statement v1 --condition` writes it (kton SPEC §6.2), so the
   record is conditional and never counts as a reproduction. Go: `PublishRequest.Conditions` and
   `binaries.AuthorInput.Conditions` (`[]core.Condition`), `cockpit.ParseCondition`; MCP: `cockpit_publish` takes
   `conditions` as a list of `{kind, ref}`. Handed to the kernel in canonical order, an empty list as none; the kernel's
