@@ -2030,7 +2030,8 @@ if (seed.w?.proposal && selected("W")) {
     const removed = rowsFrame.locator("[data-art-removed]");
     check((await removed.count()) === 1 && /Trace removed: it held a secret that couldn.t be cleaned/.test((await removed.first().textContent()) ?? ""), "the removed trace is a muted line with the fixed text and no act");
     // every request from now on: none may leave for anything but the window's own origin and data: URLs
-    const origin = new URL(page.url()).origin;
+    // the window's origin without the URL constructor: this file's `URL` is the window's address (a string)
+    const origin = page.url().split("/").slice(0, 3).join("/");
     const seen = [];
     const onRequest = (r) => seen.push(r.url());
     page.on("request", onRequest);
