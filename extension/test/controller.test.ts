@@ -2882,3 +2882,14 @@ test("transport step 2: with no events (the command line) each poll reads the fe
   await wb.refresh();
   assert.ok(feeds() > before, "and again on the next tick");
 });
+
+test("transport step 3: the status item's click is the federation command, which opens the architecture view on its data tab", async () => {
+  const { CMD } = await import("../src/ui/controller.js");
+  assert.equal(CMD.openFederation, "ktonWorkbench.openFederation");
+  const calls: Array<string | undefined> = [];
+  const fake = { openArchitecture: async (tab?: string) => void calls.push(tab) } as never;
+  const run = workbenchCommands(() => fake).find(([id]) => id === CMD.openFederation)?.[1] as () => unknown;
+  await run();
+  await (workbenchCommands(() => fake).find(([id]) => id === CMD.openArchitecture)?.[1] as () => unknown)();
+  assert.deepEqual(calls, ["data", undefined]);
+});

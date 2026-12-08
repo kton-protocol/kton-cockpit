@@ -7,7 +7,7 @@ import type { SourceStatus } from "./transport/setup.js";
 import { attention, failedPulls, isBranchMismatch, type BranchMismatch, type PullFail } from "./transport-state.js";
 
 export interface WatchHost {
-  setStatus(id: StatusId, text: string, tooltip?: string, command?: string, tone?: "warning"): void;
+  setStatus(id: StatusId, text: string, tooltip?: string, command?: string, tone?: "warning" | "error"): void;
   log(line: string): void;
 }
 
@@ -74,6 +74,6 @@ export class TransportWatch {
       for (const f of fails) this.host.log(`transport: pull of ${f.source} failed (${f.at}): ${f.error}`);
     }
     const a = attention(this.mismatch, fails, this.now());
-    this.host.setStatus("transport", a?.text ?? "", a?.tooltip, a ? this.command : undefined, a ? "warning" : undefined);
+    this.host.setStatus("transport", a?.text ?? "", a?.tooltip, a ? this.command : undefined, a?.tone);
   }
 }

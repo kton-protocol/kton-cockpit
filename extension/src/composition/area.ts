@@ -553,7 +553,7 @@ export class PackagesArea {
   /** the claims that arrived from federation sources, as this window saw them (the controller feeds it from events and the poll) */
   readonly incoming: Incoming;
 
-  async openArchitecture(): Promise<CompositionHost | undefined> {
+  async openArchitecture(tab?: string): Promise<CompositionHost | undefined> {
     const label = "Architecture";
     if (!this.builtin) {
       this.ui.error(`${label} cannot be shown: this shell carries no workbench blocks.`);
@@ -572,7 +572,7 @@ export class PackagesArea {
       const [l, read, incoming] = await Promise.all([this.t.list(), readArch(this.t), this.incoming.rows()]);
       // templates and queries as the cockpit lists them; a refused listing is an empty one, said in the head's notice
       const line = await this.path.identityLine?.().catch(() => undefined);
-      built = archComposition({ loaded, listing, templates: l.ok ? l.value.templates : [], queries: l.ok ? l.value.queries : [], read, incoming, identity: this.path.identityName(), ...(line ? { identityLine: line } : {}), at: new Date() });
+      built = archComposition({ loaded, listing, templates: l.ok ? l.value.templates : [], queries: l.ok ? l.value.queries : [], read, incoming, ...(tab ? { activeTab: tab } : {}), identity: this.path.identityName(), ...(line ? { identityLine: line } : {}), at: new Date() });
     } catch (err) {
       this.ui.error(`${label} cannot be shown: ${(err as Error).message}`);
       return undefined;
