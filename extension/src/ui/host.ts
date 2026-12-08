@@ -19,7 +19,7 @@ export interface TreeNode {
   readonly accessibilityLabel?: string;
 }
 
-export type StatusId = "identity" | "mode" | "poll" | "decisions" | "surface" | "slots" | "index" | "transport" | "warning";
+export type StatusId = "identity" | "mode" | "poll" | "decisions" | "surface" | "slots" | "index" | "transport" | "warning" | "problems";
 export type ViewId = "home" | "inbox";
 
 import type { LeafViewer, LoadedViewer } from "../packages/model.js";
@@ -83,6 +83,16 @@ export interface UiHost {
   pick(title: string, items: readonly string[], preselect?: string): Promise<string | undefined>;
   input(prompt: string, value?: string): Promise<string | undefined>;
   /**
+   * The list of the window's problems (D15): a quick pick titled "Workbench problems" with the title buttons Copy all and Open the log,
+   * and the item buttons Copy details and Hide until it changes. `view()` is read again after each action; Enter on an item copies it.
+   * Absent on a host without it.
+   */
+  showProblems?(v: ProblemsList): void;
+  /** Text on the clipboard. */
+  copyText?(text: string): Promise<void>;
+  /** The output channel, shown. */
+  openLog?(): void;
+  /**
    * The quick pick of a run's artifacts for an evidence field (B12): the items as built (src/ui/evidence.ts), one or several chosen.
    * Resolves the chosen items (a "(none)" item, a removed one), or undefined when dismissed. Absent on a host without it: the act is refused.
    */
@@ -109,4 +119,14 @@ export interface UiHost {
   statusMessage?(text: string): void;
   /** Run another extension's command if that extension is installed; false if it is not. */
   runExternal(extensionId: string, command: string): Promise<boolean>;
+}
+
+/** What the problems pick shows and does (see UiHost.showProblems). */
+export interface ProblemsList {
+  readonly view: () => ReadonlyArray<{ readonly key: string; readonly label: string; readonly description: string; readonly detail: string }>;
+  /** Enter on an item, or its Copy details button: the details are copied and "Details copied" shown. */
+  readonly copy: (key: string) => void;
+  readonly hide: (key: string) => void;
+  readonly copyAll: () => void;
+  readonly openLog: () => void;
 }

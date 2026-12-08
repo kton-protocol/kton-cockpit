@@ -10,6 +10,7 @@ import { supportView } from "../support/view-now.js";
 import { treeDeclOf, type PlacedTree, type Row, type TreeAct, type TreeRows, type TreeSource } from "../side-bar.js";
 import type { Watch } from "../host-sources.js";
 import { termsOf } from "./host.js";
+import type { Problems } from "../problems.js";
 import { CompositionHost, LeafHost, type AskEach, type Backend, type BatchItem, type BatchOutcome, type CheckAgainst, type Plan, type Signed } from "./host.js";
 export type { BatchItem, BatchOutcome } from "./host.js";
 import type { BoundTerm } from "../transport/port.js";
@@ -259,7 +260,15 @@ export class PackagesArea {
           const owner = q.package ?? (slash < 0 ? undefined : q.name.slice(0, slash));
           if (owner) this.queryOwners.set(base, new Set([...(this.queryOwners.get(base) ?? []), owner]));
         }
-        for (const r of this.loaded.refusals) this.ui.log(`package ${r.package} refused: ${r.file ? `${r.file}: ` : ""}${r.reason} (${r.code})`);
+        const refused = new Set<string>();
+        for (const r of this.loaded.refusals) {
+          const line = `package ${r.package} refused: ${r.file ? `${r.file}: ` : ""}${r.reason} (${r.code})`;
+          this.ui.log(line);
+          refused.add(`package:${r.package}`);
+          this.problems?.report({ key: `package:${r.package}`, kind: "package", where: r.package, message: `Package ${r.package} not loaded: ${r.file ? `${r.file}: ` : ""}${r.reason}`, lines: [line] });
+        }
+        // a package that loads now (or is gone) is no problem any more
+        this.problems?.sync("package:", refused);
       }
       this.error = undefined;
     } catch (e) {
@@ -580,6 +589,14 @@ export class PackagesArea {
   /** the claims that arrived from federation sources, as this window saw them (the controller feeds it from events and the poll) */
   readonly incoming: Incoming;
 
+  /** The window's problems (D15): set by the controller; absent in a test of the area alone. */
+  problems?: Problems;
+  /** A view that cannot be shown: said as it always was (a toast), and kept as a problem until it opens. */
+  private refuseView(panel: string, where: string, label: string, why: string): void {
+    this.ui.error(`${label} cannot be shown: ${why}`);
+    this.problems?.report({ key: `view:${panel}`, kind: "view", where, message: `View "${label}" not shown: ${why}`, lines: [`${label} cannot be shown: ${why}`] });
+  }
+
   async openArchitecture(tab?: string): Promise<CompositionHost | undefined> {
     const label = "Architecture";
     if (!this.builtin) {
@@ -590,7 +607,7 @@ export class PackagesArea {
     const loaded = this.loaded;
     const listing = this.listing;
     if (!loaded || !listing) {
-      this.ui.error(`${label} cannot be shown: ${this.error ?? "the packages are not read yet"}.`);
+      this.refuseView(`${PANEL}architecture`, "architecture", label, `${this.error ?? "the packages are not read yet"}.`);
       return undefined;
     }
     let built: ReturnType<typeof archComposition>;
@@ -601,7 +618,7 @@ export class PackagesArea {
       const line = await this.path.identityLine?.().catch(() => undefined);
       built = archComposition({ loaded, listing, templates: l.ok ? l.value.templates : [], queries: l.ok ? l.value.queries : [], read, incoming, ...(tab ? { activeTab: tab } : {}), identity: this.path.identityName(), ...(line ? { identityLine: line } : {}), at: new Date() });
     } catch (err) {
-      this.ui.error(`${label} cannot be shown: ${(err as Error).message}`);
+      this.refuseView(`${PANEL}architecture`, "architecture", label, (err as Error).message);
       return undefined;
     }
     // the tables answer from here; a scope panel's own answer stays while the view is read again
@@ -614,7 +631,7 @@ export class PackagesArea {
     try {
       plan = await planComposition({ package: BUILTIN, composition: String(built.decl["composition"]) }, packages, ARCH_SUBJECT, built.params, this.path.identityName(), (p, n, b) => this.named(p, n, b));
     } catch (err) {
-      this.ui.error(`${label} cannot be shown: ${(err as Error).message}`);
+      this.refuseView(`${PANEL}architecture`, "architecture", label, (err as Error).message);
       return undefined;
     }
     return this.showPlanned(`${PANEL}architecture`, label, BUILTIN, plan, loaded, packages, {});
@@ -789,14 +806,14 @@ export class PackagesArea {
     // the entry's records scope (ktonpkg v0.9.11, the area's shape): its acts sign into it, as an area's do
     const records = e.scopes?.records;
     if (records !== undefined && !SCOPE_LABEL.test(records)) {
-      this.ui.error(`${e.label} cannot be shown: its scopes.records ${JSON.stringify(records)} is not a scope label`);
+      this.refuseView(`${PANEL}${key}`, `${e.package}/${e.composition ?? key}`, e.label, `its scopes.records ${JSON.stringify(records)} is not a scope label`);
       return undefined;
     }
     let plan: Plan;
     try {
       plan = await planEntry(e, s, loaded, this.path.identityName(), (p, n, b) => this.named(p, n, b), this.builtin);
     } catch (err) {
-      this.ui.error(`${e.label} cannot be shown: ${(err as Error).message}`);
+      this.refuseView(`${PANEL}${key}`, `${e.package}/${e.composition ?? key}`, e.label, (err as Error).message);
       return undefined;
     }
     plan = await this.withReviewState(plan);
@@ -809,7 +826,7 @@ export class PackagesArea {
    */
   private async openArea(key: string, e: SlotEntry & { area: AreaDecl }, s: Subject, loaded: Loaded, which: "area" | "record"): Promise<CompositionHost | undefined> {
     if (!this.builtin) {
-      this.ui.error(`${e.label} cannot be shown: this shell carries no area blocks.`);
+      this.refuseView(`${PANEL}${key}`, `${e.package}/${e.composition ?? key}`, e.label, "this shell carries no area blocks.");
       return undefined;
     }
     const built = which === "area" ? areaComposition(e, loaded) : recordComposition(e, loaded);
@@ -818,12 +835,12 @@ export class PackagesArea {
     try {
       plan = await planComposition({ package: BUILTIN, composition: String(built.decl["composition"]) }, packages, s, built.params, this.path.identityName(), (p, n, b) => this.named(p, n, b));
     } catch (err) {
-      this.ui.error(`${e.label} cannot be shown: ${(err as Error).message}`);
+      this.refuseView(`${PANEL}${key}`, `${e.package}/${e.composition ?? key}`, e.label, (err as Error).message);
       return undefined;
     }
     const a = e.area;
     if (a.scopes?.records !== undefined && !SCOPE_LABEL.test(a.scopes.records)) {
-      this.ui.error(`${e.label} cannot be shown: its scopes.records ${JSON.stringify(a.scopes.records)} is not a scope label`);
+      this.refuseView(`${PANEL}${key}`, `${e.package}/${e.composition ?? key}`, e.label, `its scopes.records ${JSON.stringify(a.scopes.records)} is not a scope label`);
       return undefined;
     }
     const panel = which === "area" ? `${PANEL}${key}` : `${PANEL}${key}#record`;
@@ -949,9 +966,10 @@ export class PackagesArea {
     try {
       shown = this.ui.showComposition(panel, label, used, (m) => void host?.onMessage(m));
     } catch (err) {
-      this.ui.error(`${label} cannot be shown: ${(err as Error).message}`);
+      this.refuseView(panel, pkg, label, (err as Error).message);
       return undefined;
     }
+    this.problems?.clear(`view:${panel}`);
     // the frame imports each module from where the host serves its checked tree
     // a narrowed view's empty state names the scope it reads ("No requests in qm-a yet."), following the existing wording
     if (opts.narrow?.length) plan = { ...plan, uses: plan.uses.map((u) => withScopeEmpty(u, [...new Set(opts.narrow)])) } as Plan;
@@ -1421,6 +1439,8 @@ export class PackagesArea {
         const subject: Subject = { kind: "scope", iri: `https://kton.dev/scope/${encodeURIComponent(id)}`, id };
         try {
           const plan = await planComposition({ package: pkg.name, composition: name }, packages, subject, {}, this.path.identityName(), (p, n, b) => this.named(p, n, b));
+          // the planner placed it: whatever it said before is over (a tree whose source this window does not map is no problem)
+          this.problems?.clear(`tree:${id}`);
           const tree = treeDeclOf((plan.root as { options?: { tree?: unknown } }).options?.tree ?? o.tree);
           const use = plan.uses.find((u) => u.host !== undefined || u.query !== undefined);
           if (!tree || !use) throw new Error("the plan carries no tree or no sourced use");
@@ -1433,7 +1453,12 @@ export class PackagesArea {
           const title = entry?.label ? entry.label : typeof heading === "string" && heading ? heading : name;
           out.push({ key: id, package: pkg.name, composition: name, title, tree, ...(use.host ? { source: use.host } : { query: true }), acts, ...(use.query ? { reads: readsOfPlan(plan, packages, [], false), queryUse: use } : {}) } as PlacedTree);
         } catch (e) {
-          this.ui.log(`side bar: ${id} is not shown: ${(e as Error).message}`);
+          const line = `side bar: ${id} is not shown: ${(e as Error).message}`;
+          this.ui.log(line);
+          const entry = loaded.entries.find((x) => x.package === pkg.name && x.composition === name);
+          const heading = (c.decl["parts"] as Array<{ heading?: unknown }> | undefined)?.[0]?.heading;
+          const title = entry?.label ? entry.label : typeof heading === "string" && heading ? heading : name;
+          this.problems?.report({ key: `tree:${id}`, kind: "tree", where: id, message: `Side-bar tree "${title}" not shown: ${(e as Error).message}`, lines: [line] });
         }
       }
     }

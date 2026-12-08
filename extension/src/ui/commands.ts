@@ -13,6 +13,7 @@ export function workbenchCommands(wb: () => Workbench | undefined): ReadonlyArra
     [CMD.openThread, (msg: string) => wb()?.openThread(msg)],
     [CMD.answerActions, (n?: { id?: string }) => wb()?.answerActions(n?.id)],
     [CMD.switchSurface, (name?: string) => wb()?.switchSurface(name)],
+    [CMD.showProblems, () => wb()?.showProblems()],
     [CMD.openRecorder, () => wb()?.openRecorder()],
     [CMD.ask, () => wb()?.askCommand()],
     [CMD.say, () => wb()?.sayCommand()],

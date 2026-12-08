@@ -184,6 +184,12 @@ class FakeHost implements UiHost {
   async pick(_t?: string, _items?: readonly string[], preselect?: string): Promise<string | undefined> { this.preselects.push(preselect); return this.picks.shift(); }
   async input(): Promise<string | undefined> { this.inputAsked++; return this.inputs.shift(); }
   inputAsked = 0;
+  problemLists: Array<import("../src/ui/host.js").ProblemsList> = [];
+  showProblems(v: import("../src/ui/host.js").ProblemsList): void { this.problemLists.push(v); }
+  copied: string[] = [];
+  async copyText(t: string): Promise<void> { this.copied.push(t); }
+  logOpened = 0;
+  openLog(): void { this.logOpened++; }
   evidenceQueue: Array<(p: EvidencePick) => readonly EvidenceItem[] | undefined> = [];
   evidenceSeen: EvidencePick[] = [];
   async pickEvidence(p: EvidencePick): Promise<readonly EvidenceItem[] | undefined> { this.evidenceSeen.push(p); return this.evidenceQueue.shift()?.(p); }
@@ -3143,3 +3149,40 @@ test("evidence pick: (c) a per-key ask never reaches a declared field left (none
   assert.equal(t.says.at(-1)?.fields?.["shot"], sha("a"));
 });
 
+
+// ---- D15: the problems status item and its list
+
+test("problems: the status item shows N workbench problems (singular for one), goes with the last visible one, and hidden ones are not counted", async () => {
+  const { h, wb } = await setup();
+  assert.equal(h.status.get("problems") ?? "", "");
+  wb.problems.report({ key: "a", kind: "tree", where: "p/c", message: 'Side-bar tree "A" not shown: why' });
+  assert.equal(h.status.get("problems"), "$(warning) 1 workbench problem");
+  assert.equal(h.statusCommand.get("problems"), "ktonWorkbench.showProblems");
+  wb.problems.report({ key: "b", kind: "package", where: "q", message: "Package q not loaded: why" });
+  assert.equal(h.status.get("problems"), "$(warning) 2 workbench problems");
+  wb.problems.hide("a");
+  assert.equal(h.status.get("problems"), "$(warning) 1 workbench problem");
+  wb.problems.clear("b");
+  assert.equal(h.status.get("problems"), "", "the item goes when none is visible");
+});
+
+test("problems: the list shows each problem, Enter copies its details and says Details copied, Copy all copies every one, Hide until it changes hides, Open the log opens it", async () => {
+  const { h, wb } = await setup();
+  wb.problems.report({ key: "a", kind: "tree", where: "p/c", message: "A", lines: ["la"] }, 1000);
+  wb.problems.report({ key: "b", kind: "view", where: "q", message: "B", lines: ["lb"] }, 2000);
+  wb.showProblems();
+  const list = h.problemLists[0];
+  assert.deepEqual(list?.view().map((i) => [i.label, i.description]), [["B", "view · q"], ["A", "tree · p/c"]]);
+  list?.copy("a");
+  await new Promise((r) => setTimeout(r, 5));
+  assert.match(h.copied[0] ?? "", /^A\nsource: tree\nwhere: p\/c[\s\S]*log:\n  la$/);
+  assert.equal(h.infos.at(-1), "Details copied");
+  list?.copyAll();
+  await new Promise((r) => setTimeout(r, 5));
+  assert.match(h.copied[1] ?? "", /^B\n[\s\S]*\n\nA\n/);
+  list?.hide("b");
+  assert.deepEqual(list?.view().map((i) => i.key), ["a"]);
+  assert.equal(h.status.get("problems"), "$(warning) 1 workbench problem");
+  list?.openLog();
+  assert.equal(h.logOpened, 1);
+});

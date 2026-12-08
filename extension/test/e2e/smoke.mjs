@@ -731,6 +731,26 @@ await step("S5", 3, "hostile packages: refusals reach the Packages view with the
   await shot("s5-network-blocked");
 });
 
+
+await step("D", 15, "problems in the window: a status item counts what failed without showing it, its list names the refused packages, and Enter copies a problem's details", async () => {
+  const item = status().getByText(/\d+ workbench problems?/).first();
+  await item.waitFor({ timeout: PT(30000) });
+  const n = Number(/(\d+) workbench problem/.exec((await item.textContent()) ?? "")?.[1] ?? 0);
+  check(n >= 2, "the tampered and the pin-refused packages are problems", ">= 2", n);
+  await item.click();
+  const title = page.locator(".quick-input-title").filter({ hasText: "Workbench problems" }).first();
+  await title.waitFor({ timeout: PT(15000) });
+  const rows = page.locator(".quick-input-list .monaco-list-row");
+  const texts = (await rows.allTextContents()).map((t) => t.replace(/\s+/g, " ").trim());
+  check(texts.some((t) => /Package hostile-tampered not loaded: /.test(t) && /package · hostile-tampered/.test(t)), "a refused package: what is missing, then why, with its kind and where", "Package hostile-tampered not loaded: …", texts.join(" | "));
+  check(texts.some((t) => /Package hostile-pin not loaded: /.test(t) && /since \d\d:\d\d · \d+ times?/.test(t)), "and since when, how many times", "since hh:mm · N times", texts.join(" | "));
+  await shot("d-problems");
+  await page.keyboard.press("Enter");
+  await toast(/Details copied/).waitFor({ timeout: PT(15000) });
+  await clearToasts();
+  // the item stays while the packages stay refused
+  check((await status().getByText(/\d+ workbench problems?/).count()) >= 1, "the item is still there: the packages are still refused");
+});
 await step("S5", 5, "record view: kton-web's graph as a leaf; graph@1 answered with records the block verifies in its wasm", async () => {
   await openReview(P1_TITLE, "Record · Provenance", "workbench-graph");
   const g = await frameWithSel("#stats", 60000);
