@@ -24,10 +24,11 @@ type Host struct {
 	Exe string
 
 	// for tests
-	pid     func() int                 // the hook's session process
-	sleep   func(float64)              // seconds
-	watched func(string) int           // terminals attached to a session
-	spawn   func(args ...string) error // runs this module's command line in the background
+	pid      func() int                 // the hook's session process
+	canWrite func() bool                // tests: whether this process may write the instance (default: the file system says)
+	sleep    func(float64)              // seconds
+	watched  func(string) int           // terminals attached to a session
+	spawn    func(args ...string) error // runs this module's command line in the background
 }
 
 // Open reads the instance at home.
@@ -300,7 +301,7 @@ func (h *Host) background(args ...string) error {
 // State is one session as List and Who show it.
 type State struct {
 	Name     string `json:"name"`
-	Dir      string `json:"dir"`
+	Dir      string `json:"dir,omitempty"`
 	ID       string `json:"id,omitempty"`
 	Running  bool   `json:"running"`
 	Owner    string `json:"owner,omitempty"`
@@ -315,12 +316,34 @@ type State struct {
 	// Waiting: wakes are kept for it (pending > 0), as a column a badge can test.
 	Waiting bool `json:"waiting"`
 	// Wakes says the kept wakes as text for a row: "3 waiting", empty when none (a tree drops empty values).
-	Wakes  string  `json:"wakes"`
+	Wakes string `json:"wakes"`
+	// Seen: when the host wrote the list a read-only reader shows (listing.go); empty when asked live.
+	Seen   string  `json:"seen,omitempty"`
 	Marker *Marker `json:"-"`
 }
 
-// Who is the state of one session: who runs it, busy or idle, how many terminals watch it.
+// Who is the state of one session: who runs it, busy or idle, how many terminals watch it. A read-only
+// instance answers from the host's list.
 func (h *Host) Who(name string) (State, error) {
+	if h.readOnly() {
+		if _, err := h.session(name); err != nil {
+			return State{}, err
+		}
+		l, err := h.fromListing()
+		if err != nil {
+			return State{}, err
+		}
+		for _, st := range l {
+			if st.Name == name {
+				return st, nil
+			}
+		}
+		return State{}, fmt.Errorf("session.listing: %s is not in the host's list yet", name)
+	}
+	return h.who(name)
+}
+
+func (h *Host) who(name string) (State, error) {
 	s, err := h.session(name)
 	if err != nil {
 		return State{}, err
@@ -359,11 +382,23 @@ func (h *Host) Who(name string) (State, error) {
 	return st, nil
 }
 
-// List is every session's state.
+// List is every session's state. On the host it also writes the list a read-only reader shows; a read-only
+// instance answers from that list.
 func (h *Host) List() ([]State, error) {
+	if h.readOnly() {
+		return h.fromListing()
+	}
+	l, err := h.live()
+	if err == nil {
+		h.writeListing(l, "", nil)
+	}
+	return l, err
+}
+
+func (h *Host) live() ([]State, error) {
 	var out []State
 	for _, n := range h.Config.names() {
-		st, err := h.Who(n)
+		st, err := h.who(n)
 		if err != nil {
 			return nil, err
 		}
@@ -376,6 +411,7 @@ func (h *Host) List() ([]State, error) {
 // folder has, or a new one at the first start). The folder is made trusted, so a start never stops at the
 // program's trust question (P3).
 func (h *Host) Adopt(name, dir, id string) error {
+	defer h.refresh("", nil)
 	if !plainName.MatchString(name) {
 		return fmt.Errorf("session.name: %q is not a plain name (letters, digits, _ and -)", name)
 	}
@@ -412,6 +448,7 @@ func newID() string {
 // already has conversations the session doesn't know (adopt one, or fresh=true), and a folder the program
 // would ask to trust.
 func (h *Host) Start(name string, fresh bool) error {
+	defer h.refresh("", nil)
 	s, err := h.session(name)
 	if err != nil {
 		return err
@@ -470,6 +507,7 @@ func (h *Host) Attach(name string) ([]string, error) {
 // Handover continues a session in tmux unless a live process holds it (the panel closed). waitPID, when
 // set, is the panel's process: it goes first, so two never run one session.
 func (h *Host) Handover(name string, waitPID int) error {
+	defer h.refresh("", nil)
 	s, err := h.session(name)
 	if err != nil {
 		return err
@@ -490,7 +528,10 @@ func (h *Host) Handover(name string, waitPID int) error {
 // its next turn. A session that doesn't run is started first. The answer is "arrived" (the text is in the
 // transcript), "typed, turn started" (typed while a turn began: it starts or follows that turn, unconfirmed),
 // or "queued: <why>".
-func (h *Host) Wake(name, text string) (string, error) { return h.wake(name, text, nil) }
+func (h *Host) Wake(name, text string) (string, error) {
+	defer h.refresh("", nil)
+	return h.wake(name, text, nil)
+}
 
 // wake is Wake for kept wakes with these ids: kept again, they keep their ids.
 func (h *Host) wake(name, text string, joins []string) (string, error) {
@@ -619,6 +660,7 @@ func (h *Host) arrived(path, text string, offset int64) bool {
 
 // Flush delivers the wakes kept for a session as one, if it can take them now; otherwise they stay.
 func (h *Host) Flush(name string) (string, error) {
+	defer h.refresh("", nil)
 	p := h.pending(name)
 	if len(p) == 0 {
 		return "nothing pending", nil
@@ -665,6 +707,7 @@ func joinPending(p []Pending) string {
 // Stop ends a session's program, never a protected one, a busy one, one with typed input or one that keeps
 // background tasks. Only a person stops a session (the caller asks them).
 func (h *Host) Stop(name string) (string, error) {
+	defer h.refresh("", nil)
 	if _, err := h.session(name); err != nil {
 		return "", err
 	}
@@ -703,6 +746,7 @@ func (h *Host) Stop(name string) (string, error) {
 // Fresh starts a session over with a new program session; the old id is kept in Previous. text, if any,
 // is its first wake.
 func (h *Host) Fresh(name, text string) (string, error) {
+	defer h.refresh("", nil)
 	if h.Config.protected(name) {
 		return "", fmt.Errorf("session.protected: %s is never made fresh", name)
 	}
