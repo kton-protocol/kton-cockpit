@@ -3186,3 +3186,17 @@ test("problems: the list shows each problem, Enter copies its details and says D
   list?.openLog();
   assert.equal(h.logOpened, 1);
 });
+
+test("open@1 artifact: a refusal is an error toast with its full text; a success is none", async () => {
+  const { h, wb } = await setup();
+  const h64 = `sha256:${"b".repeat(64)}`;
+  const open = (wb.packages as unknown as { path: { open: (t: Record<string, unknown>, cb: (r: string) => void) => Promise<string> } }).path.open;
+  (h as unknown as Record<string, unknown>)["openArtifact"] = async () => "Opened p2/x.png (hash checked)";
+  await open({ artifact: { run: "p2", name: "x.png", sha256: h64 } }, () => undefined);
+  assert.equal(h.errors.length, 0);
+  (h as unknown as Record<string, unknown>)["openArtifact"] = async () => "p2/x.png does not hash to sha256:aaaa: refused, nothing shown";
+  await open({ artifact: { run: "p2", name: "x.png", sha256: h64 } }, () => undefined);
+  assert.equal(h.errors.at(-1), "p2/x.png does not hash to sha256:aaaa: refused, nothing shown");
+  await open({ artifact: { run: "p2", name: "x.png", sha256: "nope" } }, () => undefined);
+  assert.match(h.errors.at(-1) ?? "", /^Not opened: sha256 is not sha256:<hex>/);
+});
