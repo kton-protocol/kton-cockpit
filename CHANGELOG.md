@@ -5,7 +5,8 @@
 The hub's index no longer dies on a large registry (#464, cockpit-runtime 058fffc9): a registry goes into the
 store in bounded, resumable steps, and a daemon killed for its memory is started again by the cockpit, not by the
 container engine. Also the transport for the workbench (#456, #460: the checkout's own branch and head, each
-source's last pull, a branch mismatch as a structured refusal), serve methods for sessions (#452), approval
+source's last pull, a branch mismatch as a structured refusal), session methods in the session build's serve
+(#452), approval
 markers in the workbench (#451, #457, #461, #463), and fixes for two flaky tests and a stale-answer race
 (#454, #458, #462, #466). kton v0.5.4, ktonpkg v0.11.0, unchanged. Reviewed by kton-review.
 
@@ -32,8 +33,9 @@ markers in the workbench (#451, #457, #461, #463), and fixes for two flaky tests
 
 ### Added
 
-- **serve offers `session/list` and `session/wakes`** (#452, cockpit-runtime), read only, so a window over stdio can
-  see which session a claim woke.
+- **The session build's serve offers `session/list` and `session/wakes`** (#452, cockpit-runtime): `serve` of the
+  session build (`recorder/cmd/cockpit`) answers them, read only, so a window over stdio connected to it can see
+  which session a claim woke. The stock cockpit (the released `cockpit-<os>-<arch>`) has no session module.
 - **The transport, for the workbench** (ui-shell 9b8cb394, MH 08.12. transport). `doctor --json` has `repo`:
   `{mode, remote, branch, branchFrom, head, detached, problem?}`, what the checkout has checked out (Go
   `cockpit.RepoState`, read by the backend through the new optional `backend.CheckoutReader`; local mode gives
