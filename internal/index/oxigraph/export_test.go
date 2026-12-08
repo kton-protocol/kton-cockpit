@@ -689,4 +689,6 @@ func SetStepFlushAt(n int64) func() {
 func StepFlushes() int64 { return stepFlushes.Load() }
 
 // SweepStaging drops what builds of slot staged and left, for a test.
-func (d *Daemon) SweepStaging(ctx context.Context, slot string) error { return d.sweepStaging(ctx, slot) }
+func (d *Daemon) SweepStaging(ctx context.Context, slot string) error {
+	return d.sweepStaging(ctx, slot)
+}
