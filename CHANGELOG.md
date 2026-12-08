@@ -41,6 +41,14 @@ session build's control tree (#481) and workbench changes (#477, #479, #482, #48
 
 ### Changed
 
+- **ktonpkg v0.11.2** (ui-shell 70ec2066, b8ba8b6d): `ui list --json` passes through an entry's `scopes.narrow` (and
+  `area.scopes.narrow`), the opt-in to the narrowed ask, and a sidebar tree's `bySurface`, the column the window's
+  surface switch lists rows by. Both are left out when a package does not say them.
+
+## Unreleased
+
+### Changed
+
 - **A seal's predicate is kton's own term** (kton v0.5.5 `vocab.SealedAt`): the cockpit no longer mints
   `https://kton.dev/v/sealedAt` itself; the value is the same, so seals already signed mean what they did.
 
