@@ -1147,7 +1147,7 @@ export class Workbench {
       const missing: SignedRow["state"] = /keepMaxBytes/.test(note?.why ?? "") ? "big" : /claims\.keep is off/.test(note?.why ?? "") ? "off" : "notHere";
       const state: SignedRow["state"] = f.kind === "found" ? (isText(f.bytes) ? "found" : "binary") : f.kind === "mismatch" ? "mismatch" : missing;
       if (f.kind === "mismatch") this.host.log(`the kept copy (${f.where}) of sha256:${c.hex} hashes to ${f.actual}; not opened`);
-      out.push({ row: { name: note?.path ?? c.label, hex: c.hex, state, ...(f.kind === "found" && state === "binary" ? { size: sizeText(f.bytes.length) } : {}), ...(w ? { work: w.state } : {}) }, ...(w?.abs ? { abs: w.abs } : {}) });
+      out.push({ row: { name: note?.path ?? SIGNED_TEXT.unnamed(c.label), hex: c.hex, state, ...(f.kind === "found" && state === "binary" ? { size: sizeText(f.bytes.length) } : {}), ...(w ? { work: w.state } : {}) }, ...(w?.abs ? { abs: w.abs } : {}) });
     }
     return out;
   }

@@ -2529,8 +2529,8 @@ test("Signed files: the signed version opens from .kton/blobs or .kton/local/blo
   const html = h.panels.at(-1)?.html ?? "";
   assert.match(html, /<h2>Signed files<\/h2>/);
   assert.match(html, new RegExp(`data-signed="0"[^>]*>work\\.txt</a> · <span[^>]*>signed ${shared.slice(0, 8)}</span> · changed since · <a href="#" data-compare="0"[^>]*>Compare with working copy</a>`));
-  assert.match(html, new RegExp(`data-signed="1"[^>]*>File1</a> · <span[^>]*>signed ${local.slice(0, 8)}</span>`), "found in local; no path known, so no comparison");
-  assert.match(html, new RegExp(`data-testid="signed-name">File2</span> · <span[^>]*>signed ${bad.slice(0, 8)}</span> · <span class="warn" data-testid="signed-mismatch">the kept copy does not match its hash; not opened</span>`));
+  assert.match(html, new RegExp(`data-signed="1"[^>]*>File1 file</a> · <span[^>]*>signed ${local.slice(0, 8)}</span>`), "found in local; no path known, so no comparison");
+  assert.match(html, new RegExp(`data-testid="signed-name">File2 file</span> · <span[^>]*>signed ${bad.slice(0, 8)}</span> · <span class="warn" data-testid="signed-mismatch">the kept copy does not match its hash; not opened</span>`));
   assert.match(html, new RegExp(`data-testid="signed-name">gone\\.txt</span> · <span[^>]*>signed ${gone.slice(0, 8)}</span> · <span class="muted">not kept: larger than 64 MiB</span>`), "no link, the reason");
   assert.ok(html.indexOf("Signed files") < html.indexOf("All fields"));
   // a page click opens the verified bytes under the designer's tab title
@@ -2571,7 +2571,7 @@ test("Signed files: with no blob the working file with other bytes is never show
   const hex = "7".repeat(64);
   const t = new FakeTransport();
   t.answers[FIND_QUERY] = [FIND_ROW("a")];
-  t.answers[FIELDS_QUERY] = [{ p: "https://kton.dev/v/about", o: `sha256:${hex}` }];
+  t.answers[FIELDS_QUERY] = [{ p: "https://kton.dev/v/about", o: `sha256:${hex}` }, { p: "https://kton.dev/v/lab/attachment", o: `sha256:${"8".repeat(64)}` }];
   const h = new FakeHost();
   h.repoRoot = root;
   const wb = new Workbench(t, h, queries, identity, { ...DEFAULT_CONFIG, surfaceSource: { surfaces: async () => SURFACES }, lockRetry: { attempts: 3, delayMs: 1 } }, new Scheduler(manualClock));
@@ -2580,7 +2580,8 @@ test("Signed files: with no blob the working file with other bytes is never show
   (wb as unknown as { noteKept(k: unknown): void }).noteKept([{ path: "notes.txt", hash: `sha256:${hex}`, where: "shared" }]);
   await wb.openById("aaaaaaaa");
   const html = h.panels.at(-1)?.html ?? "";
-  assert.match(html, /data-testid="signed-name">notes\.txt<\/span> · <span[^>]*>signed 77777777<\/span> · <span class="muted">not here yet: pull, then Refresh<\/span>/);
+  assert.match(html, /data-testid="signed-name">notes\.txt<\/span> · <span[^>]*>signed 77777777<\/span> · <span class="muted">not on this machine; a pull may bring it<\/span>/);
+  assert.match(html, /Attachment file<\/span> · <span[^>]*>signed 88888888<\/span> · <span class="muted">not on this machine; a pull may bring it<\/span>/, "no path known: the field in words, then file");
   assert.doesNotMatch(html, /data-signed=|data-compare=|working bytes/);
   h.panels.at(-1)?.onMessage?.({ kind: "signed", index: 0 });
   h.panels.at(-1)?.onMessage?.({ kind: "compare", index: 0 });

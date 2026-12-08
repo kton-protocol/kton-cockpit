@@ -17,12 +17,12 @@ export const SIGNED_TEXT = {
   compare: "Compare with working copy",
   big: "not kept: larger than 64 MiB",
   off: "not kept: this repository keeps no copies",
-  notHere: "not here yet: pull, then Refresh",
+  notHere: "not on this machine; a pull may bring it",
   mismatch: "the kept copy does not match its hash; not opened",
   tab: (name: string, day: string, h8: string) => `${name} (signed ${day}, ${h8})`,
   diff: (name: string, day: string) => `${name}: signed ${day} ↔ working copy`,
   binary: (size: string) => `binary file, ${size}; not shown as text`,
-  noPath: "file",
+  unnamed: (label: string) => `${label} file`,
 } as const;
 
 export type SignedFound =
