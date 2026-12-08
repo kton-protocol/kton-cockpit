@@ -18,3 +18,6 @@ func alive(pid int) bool {
 
 // detach lets a command outlive the hook that starts it.
 func detach(cmd *exec.Cmd) { cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true} }
+
+// writable: this process may write dir (a window mounts an instance read-only).
+func writable(dir string) bool { return syscall.Access(dir, 2) == nil } // 2: W_OK

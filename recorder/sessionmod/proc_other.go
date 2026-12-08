@@ -18,3 +18,5 @@ func alive(pid int) bool {
 }
 
 func detach(*exec.Cmd) {}
+
+func writable(string) bool { return true }

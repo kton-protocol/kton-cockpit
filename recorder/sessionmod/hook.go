@@ -31,6 +31,8 @@ func (h *Host) Hook(ev HookEvent, out io.Writer) error {
 	if name == "" {
 		return nil
 	}
+	var adjust func(*State) // what this event says of its own session before the screen shows it
+	defer func() { h.refresh(name, adjust) }()
 	pid := h.ownPID()
 	owner := "terminal"
 	if h.Adapter.Panel(pid) {
@@ -44,6 +46,7 @@ func (h *Host) Hook(ev HookEvent, out io.Writer) error {
 	switch ev.Event {
 	case "Stop":
 		if mine {
+			adjust = turn(false)
 			m.Busy = false
 			if err := writeJSON(h.markerPath(name), m); err != nil {
 				return err
@@ -57,6 +60,7 @@ func (h *Host) Hook(ev HookEvent, out io.Writer) error {
 		return nil
 	case "UserPromptSubmit":
 		if mine {
+			adjust = turn(true)
 			m.Busy = true
 			if err := writeJSON(h.markerPath(name), m); err != nil {
 				return err
@@ -83,6 +87,7 @@ func (h *Host) Hook(ev HookEvent, out io.Writer) error {
 		return nil
 	case "SessionEnd":
 		if mine {
+			adjust = ended
 			os.Remove(h.markerPath(name))
 		}
 		// the panel closed: the session continues in tmux (not after /clear: that started a new one). A panel
