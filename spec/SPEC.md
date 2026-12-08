@@ -2162,7 +2162,11 @@ store: it never reached the daemon (the connection was refused), or it is a quer
 read (the daemon killed between a query's first and last rows) is a dropped request too. A write dropped after it was sent
 MUST NOT be sent again (it may have been applied, and a second `MOVE` or `DROP ALL` does something else): it fails
 once the daemon lock is free, so the restart is done, and the build it was part of, which leaves no mark until it is whole, is done again from the start, as a build the
-store was emptied under is. One made under the daemon lock is not
+store was emptied under is. The build done again MUST take in what the dropped one had listed for a registry before
+its write failed (what a registry holds and its arrival numbers are written before the records' quads) as new to that
+registry, so long as the registry's arrival counter in the index is not past it: it numbers it again, the view is
+patched with it, and the registry is not taken to have lost it. Otherwise the answer leaves out a record the
+registries hold. One made under the daemon lock is not
 sent again either. A restart that fails leaves the daemon down, as a crash would, and the next query starts it.
 `index sweep` prints the flush, and its report carries it (`flushed`: the log flushed, in bytes, and the seconds the
 daemon was away).
@@ -2188,7 +2192,8 @@ waiter; where `index.kind` is not `oxigraph`, or for `index.url`, it does nothin
 > `TestFlushAbove_FollowsTheMemoryLimit`,
 > `TestOxigraph_QueriesDuringAFlushAreAnswered` (`-tags docker`),
 > `TestAfterRestart_ResendsADroppedRequestButNotOneUnderTheLock`, `TestAfterRestart_AWriteDroppedAfterSendingIsNotSentAgain`,
-> `TestOxigraph_ABuildWhoseWriteWasDroppedIsDoneAgain`, `TestOxigraph_BuildsDuringAFlushAreAnswered` (`-tags docker`),
+> `TestOxigraph_ABuildWhoseWriteWasDroppedIsDoneAgain`, `TestOxigraph_BuildsDuringAFlushAreAnswered`,
+> `TestOxigraph_ARecordWhoseQuadsWereDroppedIsAnsweredWhenTheBuildIsDoneAgain` (`-tags docker`),
 > `TestDo_AnAnswerCutOffIsSentAgain`, `TestDo_ADroppedWriteWaitsForTheRestart`,
 > `TestOxigraph_LargeAnswersDuringAFlushAreAnswered` (`-tags docker`).
 

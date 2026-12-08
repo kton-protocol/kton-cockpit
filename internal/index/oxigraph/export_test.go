@@ -518,6 +518,9 @@ func SetFlushThreshold(n int64) func() {
 func FlushRuns() int64 { return flushRuns.Load() }
 func Resent() int64    { return resent.Load() }
 
+// LossesFound is how many reads found a registry to have lost records since the index last read it, for a test.
+func LossesFound() int64 { return lossesFound.Load() }
+
 // DropWrites makes the next n writes to the daemon fail as a flush's restart drops them, for a test; it returns
 // how many were dropped so far and the undo.
 func DropWrites(n int64) (func() int64, func()) {
