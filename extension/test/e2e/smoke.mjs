@@ -2123,7 +2123,7 @@ if (seed.w?.proposal && selected("W")) {
     }
   };
 
-  await step("W", 16, "a narrowed entry (scopes.narrow): its asks go out narrowed to its own scopes; over stdio, a claim in another scope does not re-ask it and a claim in its own does", async () => {
+  await step("W", 16, "a narrowed entry (scopes.narrow): its asks go out narrowed to its own scopes; the re-ask differential runs when change events name graphs", async () => {
     const pkg = await nbsListed();
     const entry = pkg?.ui?.find((e) => e.composition === "narrow");
     if (!pkg?.allowed || entry?.scopes?.narrow !== true) return void console.log("skipped W.16: this cockpit's ui list doesn't carry scopes.narrow");

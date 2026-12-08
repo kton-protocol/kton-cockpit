@@ -68,6 +68,9 @@
 //             (any other file), through open@1 {artifact: {run, name, sha256, mediaType?, test?, unit?}}; the shell checks the
 //             bytes against the sha256. A row whose name is a removed trace (trace*.zip.REMOVED) says "Trace removed: it held a
 //             secret that couldn't be cleaned" and has no act.
+//   pickArtifact  an act's field is picked from the run's artifacts, never typed (the shell asks, B12): a list of
+//             "[control:]<field>|<package>/<query>|<param>=<column>[|many]", e.g. "evidence|runs.pkg/artifacts-of-run|run=run": the
+//             query's $run is the row's `run` column; `many` is a list field. The shell reads it from the use's options.
 //   actsAt    "last" (default) | "first": the column of the row's acts; it fits its buttons (one short button: about
 //             60 px; two buttons stack, two lines at most, more sit two to a line), at most 14rem; the buttons never
 //             break inside a word, and the column spans both lines of the row

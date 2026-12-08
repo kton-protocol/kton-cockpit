@@ -107,6 +107,9 @@
   },
   "actsAt": "literal",
   "openAct": "literal",
+  "pickArtifact": {
+    "set": "literal"
+  },
   "openArtifact": {
     "set": "literal"
   },
