@@ -8,6 +8,7 @@
 // Visibility: a package that is not admitted or is refused is a row with its state; claims from keys no tier trusts
 // are not in the answers, so they are not counted. A section that could not be read says so in its own place.
 import { ageText } from "../ui/waiting.js";
+import { ago, headFrom, readAtCell } from "../transport-state.js";
 import { BUILTIN } from "../packages/vendored.js";
 import type { Loaded, MirrorPackage } from "../packages/model.js";
 import type { Term } from "./../composition/host.js";
@@ -311,8 +312,8 @@ export function archComposition(o: ArchOptions): ArchBuilt {
   tables.scopes = scopes;
   const fed = sec(r.federation);
   tables.federations = {
-    vars: ["source", "kind", "where", "whereTip", "readAt", "claims", "problem"],
-    rows: (fed ?? []).map((s) => ({ source: s.name, kind: s.kind, where: s.url || s.path ? remoteShort(s.url || s.path || "", s.branch) : "", whereTip: [s.url || s.path, s.branch ? `branch ${s.branch}` : ""].filter(Boolean).join(" \u00b7 "), readAt: s.readAt ?? "", claims: `${s.verifiedClaims} of ${s.claims}`, problem: s.problem ? `could not be read: ${s.problem}` : "" })),
+    vars: ["source", "kind", "where", "whereTip", "readAt", "readAtTip", "readAtWarn", "readAtWarnTip", "claims", "problem"],
+    rows: (fed ?? []).map((s) => ({ source: s.name, kind: s.kind, where: s.url || s.path ? remoteShort(s.url || s.path || "", s.branch) : "", whereTip: [s.url || s.path, s.branch ? `branch ${s.branch}` : ""].filter(Boolean).join(" \u00b7 "), ...readAtCell(s, o.at.getTime()), claims: `${s.verifiedClaims} of ${s.claims}`, problem: s.problem ? `could not be read: ${s.problem}` : "" })),
   };
   const preds = sec(r.predicates);
   const fedBy = new Map((fed ?? []).map((x) => [x.name, x]));
@@ -376,10 +377,12 @@ export function archComposition(o: ArchOptions): ArchBuilt {
   ]);
 
   const own = ownRepo(sec(r.config)?.config);
+  // the head's line: the cockpit's own word on the branch and the commit when it gives one, else the remote and the written branch
+  const headLine = headFrom(r.repo, ago(r.repoReadAt, o.at.getTime()));
   const head = { id: "head", blocks: [
     notice("head", "What this cockpit holds", "head", { eyebrow: `Architecture · ${sec(r.config) ? dirOfRepo(sec(r.config)?.path ?? "").split("/").pop() || "registry" : "registry"}${r.version ? ` · ${r.version}` : ""}`, lede: `Read ${hhmm} from ${nReg === undefined ? "the registries" : plural(nReg, "registry", "registries")} in this window.` }),
     rowsBlock("tiles", "head", { card: "yes", tiles: "yes", columns: ["admitted", "compositions", "blocks", "templates", "scopes", "claims"], labels: ["admitted|Admitted packages", "compositions|Compositions", "blocks|Blocks", "templates|Templates", "scopes|Scopes", "claims|Claims"] }),
-    ...(own ? [notice("own", ownLine(own))] : []),
+    ...(headLine ? [notice("own", headLine.text), ...(headLine.problem ? [notice("own-problem", headLine.problem, "info")] : [])] : own ? [notice("own", ownLine(own))] : []),
     notice("identity", o.identityLine ?? `as ${o.identity} · not checked`),
     notice("coverage", coverage(r), "info"),
   ] };

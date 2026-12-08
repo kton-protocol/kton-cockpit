@@ -16,10 +16,22 @@ export interface SourceStatus {
   /** the revision the source was last read at */
   readonly readAt?: string;
   readonly problem?: string;
+  /** the last attempt to pull this source (cockpit SPEC §9.8); absent until one is recorded, and on a cockpit before it */
+  readonly pull?: SourcePull;
   readonly records: number;
   readonly claims: number;
   readonly verifiedRecords: number;
   readonly verifiedClaims: number;
+}
+
+export interface SourcePull {
+  /** RFC 3339, UTC */
+  readonly at: string;
+  readonly ok: boolean;
+  readonly error?: string;
+  readonly was?: string;
+  readonly now?: string;
+  readonly by?: string;
 }
 
 export interface TierKey {
@@ -94,6 +106,15 @@ const str = (o: Record<string, unknown>, k: string, what: string): string => (ty
 const opt = (o: Record<string, unknown>, k: string, what: string): Record<string, string> => (o[k] === undefined || o[k] === null ? {} : { [k]: str(o, k, what) });
 const num = (o: Record<string, unknown>, k: string, what: string): number => (typeof o[k] === "number" ? (o[k] as number) : bad(what, `${k} must be a number`));
 
+/** A recorded pull, leniently: one that is not that shape is left out (an older cockpit has none). */
+function pullOf(v: unknown): { pull?: SourcePull } {
+  if (typeof v !== "object" || v === null) return {};
+  const o = v as Record<string, unknown>;
+  if (typeof o["at"] !== "string" || typeof o["ok"] !== "boolean") return {};
+  const text = (k: string): { [x: string]: string } => (typeof o[k] === "string" && o[k] !== "" ? { [k]: o[k] as string } : {});
+  return { pull: { at: o["at"], ok: o["ok"], ...text("error"), ...text("was"), ...text("now"), ...text("by") } };
+}
+
 export function parseFederation(v: unknown): SourceStatus[] {
   return arr(v, "federation list").map((raw, i) => {
     const w = `federation list[${i}]`;
@@ -106,6 +127,7 @@ export function parseFederation(v: unknown): SourceStatus[] {
       ...opt(o, "path", w),
       ...opt(o, "readAt", w),
       ...opt(o, "problem", w),
+      ...pullOf(o["pull"]),
       records: num(o, "records", w),
       claims: num(o, "claims", w),
       verifiedRecords: num(o, "verifiedRecords", w),
