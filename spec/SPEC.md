@@ -1457,7 +1457,9 @@ class's normaliser, and the reproduction level must not change silently); a repo
   of the command line, never from a rule about what looks like a parameter.
 - With `execution.entrypoint` configured, a recorded command line MUST start with that word, which
   is dropped, and the image from the record's `envRef` comes first. This is the form a package
-  carries. A command line that does not start with it is refused, not rewritten.
+  carries. A command line that does not start with it is refused, not rewritten. A record whose `envRef` is
+  `host:<name>` (§10.5) is not translated: there is no image for the first line, so its command line MUST be
+  kept as it ran.
 - The lineage links an input to an earlier output by its bytes alone, and cannot tell a fixed file that
   happens to carry those bytes from one that came out of that step. `cut` (`workflow propose|extract --cut
   EXECUTION`, a foton id or unique prefix) leaves the named executions out of the ray, with every execution
@@ -1906,10 +1908,8 @@ copy-back MUST NOT write through a link. A link to a hidden file MUST NOT bring 
 an absolute link naming the checkout by another spelling (a symlinked parent) MUST be placed into the copy
 like one naming it directly.
 
-Known limits: on a case-insensitive file system a write to another case of a hidden path (`.KTON/…`,
-`.GIT/config`) is not recognised as hidden and goes back into the checkout; a ray extracted from host records
-carries `host:<name>` as its step's environment, so `workflow run` of it under the host executor is refused as
-a step in an image.
+Known limit: on a case-insensitive file system a write to another case of a hidden path (`.KTON/…`,
+`.GIT/config`) is not recognised as hidden and goes back into the checkout.
 
 > **Checked by:** `TestRun_ALinkToAHiddenFileIsNotFollowed`, `TestRun_AnAbsoluteLinkThroughAnotherSpellingIsRetargeted`,
 > `TestRun_OnlyWhatTheStepDeclaresIsCopied`, `TestStepPaths_AreTheInputsAndTheDirectoriesTheStepWritesIn`,
@@ -1925,6 +1925,13 @@ record says where it ran and offers no pin.
 
 > **Checked by:** `TestRun_RefusesWhatItCannotDo`, `TestHost_NetworkOffIsRefused`,
 > `TestHost_ARunIsARecordOfWhereItRan`, `TestWhereItRan_AHostIsNotOfferedAsAPin`.
+
+A ray extracted from host records (§9.7) MUST NOT name `host:<name>` as its steps' image, with or without
+`execution.entrypoint`: the steps name no image, so `workflow run` runs them under the host executor, which
+records `host:<name>` again, and under the container executor they run in `execution.image` like any step
+that names no image.
+
+> **Checked by:** `TestHost_ARayFromHostRecordsRunsAgainOnTheHost`, `TestRay_AHostRecordGivesAStepWithNoImage`.
 
 ## 11 Carried evidence *(optional)*
 

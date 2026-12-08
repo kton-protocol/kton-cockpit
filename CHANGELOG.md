@@ -31,6 +31,15 @@
   `area.scopes.narrow`), the opt-in to the narrowed ask, and a sidebar tree's `bySurface`, the column the window's
   surface switch lists rows by. Both are left out when a package does not say them.
 
+### Fixed
+
+- **A ray extracted from host records runs again on the host** (SPEC §9.7, SPEC §10.5): with `execution.entrypoint`
+  configured, extraction put the record's `host:<name>` as the package's first command line, where it ran as a
+  command (`host:<name>: not found`). A `host:` envRef names where a command ran, not an image (ADR-028), so such a
+  record's command line is now kept as it ran and the step names no image: `workflow run` runs it under the host
+  executor, which records `host:<name>` again, and under the container executor in `execution.image` like any
+  step without an image. Removes that known limit from SPEC §10.5.
+
 ## v0.5.27 — 2026-12-08
 
 One daemon per index store (#483, cockpit-runtime a3acfc71 and 5187594d): a start, flush or stop now removes
