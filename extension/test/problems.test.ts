@@ -162,3 +162,30 @@ test("source: a view that cannot be shown says 'View \"<label>\" not shown: <why
   assert.ok(await w.area.openSlot(key, SUBJECT));
   assert.equal(w.problems.size, 0, "the view opened: no problem");
 });
+
+test("source: a tree's problem goes when its package is gone (nothing is left to place), not only when it places", async () => {
+  const bad = listed(join(PKGS, "views", "qa.nbs"), "qa.nbs", "1", (p, b) => (p === "ui/compositions/surface-tree.json" ? Buffer.from(b.toString().replace('"bySurface"', '"future"')) : b));
+  let fixtures: Fixture[] = [bad];
+  const w = world(() => fixtures);
+  await w.area.refresh();
+  await w.area.placedTrees();
+  assert.equal(w.problems.size, 1);
+  fixtures = [];
+  await w.area.refresh();
+  await w.area.placedTrees();
+  assert.equal(w.problems.size, 0, "the package is gone: the tree has nothing to place and nothing to report");
+});
+
+test("source: a view's problem goes when its entry or package is gone", async () => {
+  const SUBJECT = { kind: "claim" as const, iri: `https://kton.dev/o/${"1".repeat(64)}`, id: `sha256:${"1".repeat(64)}`, claim: `sha256:${"1".repeat(64)}` };
+  const fx = good();
+  (fx.pkg as unknown as { ui: Array<Record<string, unknown>> }).ui = fx.pkg.ui.map((e) => ({ ...e, scopes: { records: "../x" } }));
+  let fixtures: Fixture[] = [fx];
+  const w = world(() => fixtures);
+  await w.area.refresh();
+  assert.equal(await w.area.openSlot(`hostile-good/${w.area.loaded?.entries[0]?.file}`, SUBJECT), undefined);
+  assert.equal(w.problems.size, 1);
+  fixtures = [];
+  await w.area.refresh();
+  assert.equal(w.problems.size, 0, "the entry is gone: no problem");
+});

@@ -269,6 +269,8 @@ export class PackagesArea {
         }
         // a package that loads now (or is gone) is no problem any more
         this.problems?.sync("package:", refused);
+        // a view whose entry (or package) is gone loses its problem too
+        this.problems?.sync("view:entry:", new Set(this.loaded.entries.map((e) => `view:entry:${entryKey(e)}`)));
       }
       this.error = undefined;
     } catch (e) {
@@ -594,7 +596,9 @@ export class PackagesArea {
   /** A view that cannot be shown: said as it always was (a toast), and kept as a problem until it opens. */
   private refuseView(panel: string, where: string, label: string, why: string): void {
     this.ui.error(`${label} cannot be shown: ${why}`);
-    this.problems?.report({ key: `view:${panel}`, kind: "view", where, message: `View "${label}" not shown: ${why}`, lines: [`${label} cannot be shown: ${why}`] });
+    // a view of an entry is kept under the entry (a read of the packages drops it when the entry is gone); any other panel under itself
+    const key = panel.startsWith(PANEL) && panel !== `${PANEL}architecture` ? `view:entry:${panel.slice(PANEL.length)}` : `view:${panel}`;
+    this.problems?.report({ key, kind: "view", where, message: `View "${label}" not shown: ${why}`, lines: [`${label} cannot be shown: ${why}`] });
   }
 
   async openArchitecture(tab?: string): Promise<CompositionHost | undefined> {
@@ -970,6 +974,7 @@ export class PackagesArea {
       return undefined;
     }
     this.problems?.clear(`view:${panel}`);
+    if (panel.startsWith(PANEL)) this.problems?.clear(`view:entry:${panel.slice(PANEL.length)}`);
     // the frame imports each module from where the host serves its checked tree
     // a narrowed view's empty state names the scope it reads ("No requests in qm-a yet."), following the existing wording
     if (opts.narrow?.length) plan = { ...plan, uses: plan.uses.map((u) => withScopeEmpty(u, [...new Set(opts.narrow)])) } as Plan;
@@ -1431,6 +1436,8 @@ export class PackagesArea {
     if (!loaded) return [];
     const packages = this.builtin ? { ...loaded.packages, [BUILTIN]: this.builtin } : loaded.packages;
     const out: PlacedTree[] = [];
+    // the trees that fail in this pass: any other tree's problem is over (placed now, or no longer there to place)
+    const failed = new Set<string>();
     for (const pkg of Object.values(loaded.packages)) {
       for (const [name, c] of Object.entries(pkg.compositions)) {
         const o = c.decl["options"] as { place?: unknown; tree?: unknown } | undefined;
@@ -1453,6 +1460,7 @@ export class PackagesArea {
           const title = entry?.label ? entry.label : typeof heading === "string" && heading ? heading : name;
           out.push({ key: id, package: pkg.name, composition: name, title, tree, ...(use.host ? { source: use.host } : { query: true }), acts, ...(use.query ? { reads: readsOfPlan(plan, packages, [], false), queryUse: use } : {}) } as PlacedTree);
         } catch (e) {
+          failed.add(`tree:${id}`);
           const line = `side bar: ${id} is not shown: ${(e as Error).message}`;
           this.ui.log(line);
           const entry = loaded.entries.find((x) => x.package === pkg.name && x.composition === name);
@@ -1462,6 +1470,7 @@ export class PackagesArea {
         }
       }
     }
+    this.problems?.sync("tree:", failed);
     return out;
   }
 
