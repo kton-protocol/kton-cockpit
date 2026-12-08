@@ -415,3 +415,22 @@ async function fetchedAtOf(dir: string, git: (args: string[]) => Promise<string 
   const t = (await git(["log", "-g", "--max-count=1", "--format=%ct", ref, "--"]))?.trim();
   return t && /^\d+$/.test(t) ? Number(t) * 1000 : undefined;
 }
+
+/** The commit a mirror's HEAD is at, read-only (`git rev-parse`); undefined when the mirror is not there or has no HEAD. */
+export function headCommit(mirrors: string, repo: string, aliases: Readonly<Record<string, string>> = {}): Promise<string | undefined> {
+  if (!mirrors || !NAME.test(repo)) return Promise.resolve(undefined);
+  return new Promise((resolve) => {
+    execFile("git", ["-C", mirrorDir(mirrors, repo, aliases), "rev-parse", "--verify", "-q", "HEAD^{commit}"], { encoding: "utf8", shell: false, windowsHide: true }, (err, stdout) => {
+      const h = String(stdout).trim();
+      resolve(err || !/^[0-9a-f]{40,64}$/.test(h) ? undefined : h);
+    });
+  });
+}
+
+/** A text file of the mirror at a commit (the plain path checked as for any source target); undefined when it is not there. */
+export async function textAtCommit(mirrors: string, repo: string, commit: string, path: string, aliases: Readonly<Record<string, string>> = {}): Promise<string | undefined> {
+  const t = sourceTarget({ repo, commit, path });
+  if (typeof t === "string") return undefined;
+  const r = await readAtCommit(mirrors, t, aliases);
+  return "bytes" in r ? r.bytes.toString("utf8") : undefined;
+}

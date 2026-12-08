@@ -271,11 +271,18 @@ export function mount(el, ctx) {
   };
 
   // the rows drawn that carry a mark (an approval whose file changed since): "N with file changed since approval" (never counts a hidden row)
+  const MARK_LINE = {
+    element: (n) => `${n} changed since approval`,
+    file: (n, gone) => `${n} with file changed${gone ? " or gone" : ""} since approval`,
+  };
   const markLine = (rs) => {
     const marks = rs.flatMap((r) => Object.keys(r).filter((k) => k.endsWith("Mark") && value(r[k])).slice(0, 1).map((k) => value(r[k])));
     if (!marks.length) return "";
-    const gone = marks.some((m) => /\bgone\b/.test(m));
-    return `<p class="wb-mark" data-mark-count>${marks.length} with file changed${gone ? " or gone" : ""} since approval</p>`;
+    // an element marker ("changed since": the lines of what was approved differ) and a whole-file marker ("file changed since", "file gone since")
+    const element = marks.filter((m) => m === "changed since").length;
+    const files = marks.filter((m) => m !== "changed since");
+    const parts = [element ? MARK_LINE.element(element) : "", files.length ? MARK_LINE.file(files.length, files.some((m) => /\bgone\b/.test(m))) : ""].filter(Boolean);
+    return `<p class="wb-mark" data-mark-count>${parts.join(" \u00b7 ")}</p>`;
   };
   const caption = () => (o.caption ? `<p class="kton-muted" data-area-caption>${esc(o.caption)}</p>` : "");
   // one line per rule this query checks: passed, findings (n), or not run (why)

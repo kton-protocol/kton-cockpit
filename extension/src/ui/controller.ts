@@ -214,6 +214,8 @@ export class Workbench {
       askWarnings: (w: readonly string[]) => this.noteWarnings(w),
       ...(this.host.reviewedState ? { reviewedState: (repo: string, head: string, reviewOf: (sha: string) => string | undefined, base?: string) => (this.host.reviewedState as NonNullable<UiHost["reviewedState"]>)(repo, head, reviewOf, base) } : {}),
       ...(this.host.changesBetween ? { changes: (repo: string, from: string, to: string, path: string) => (this.host.changesBetween as NonNullable<UiHost["changesBetween"]>)(repo, from, to, path) } : {}),
+      ...(this.host.sourceHead ? { sourceHead: (repo: string) => (this.host.sourceHead as NonNullable<UiHost["sourceHead"]>)(repo) } : {}),
+      ...(this.host.sourceText ? { sourceText: (repo: string, commit: string, path: string) => (this.host.sourceText as NonNullable<UiHost["sourceText"]>)(repo, commit, path) } : {}),
       ...(this.host.approvalStaleness ? { staleness: (repo: string, approved: string, head: string, paths: readonly string[]) => (this.host.approvalStaleness as NonNullable<UiHost["approvalStaleness"]>)(repo, approved, head, paths) } : {}),
       ...(this.host.artifactThumb ? { thumb: (t: import("./artifacts.js").ArtifactTarget) => (this.host.artifactThumb as NonNullable<UiHost["artifactThumb"]>)(t) } : {}),
       // open@1: a source at a commit (read-only, kton-src), a run artifact (read-only, kton-art), or a claim this

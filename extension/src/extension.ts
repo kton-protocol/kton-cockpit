@@ -15,7 +15,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { inside, writeTree } from "./packages/store.js";
 import { applyLanguage, showOptions, signedUri } from "./ui/signed.js";
-import { approvalStaleness, changesBetween, readAtCommit, reviewedState, sourceUri, SRC_SCHEME, targetOf, type SourceTarget } from "./ui/sources.js";
+import { approvalStaleness, changesBetween, headCommit, textAtCommit, readAtCommit, reviewedState, sourceUri, SRC_SCHEME, targetOf, type SourceTarget } from "./ui/sources.js";
 import { ART_SCHEME, artifactOf, artifactUri, readArtifact, showAs, THUMB_MAX_BYTES, type ArtifactTarget } from "./ui/artifacts.js";
 
 const artifactsDir = (): string => vscode.workspace.getConfiguration("kton").get<string>("artifacts.dir") ?? "";
@@ -126,6 +126,12 @@ class VsHost implements UiHost {
   }
   changesBetween(repo: string, from: string, to: string, path: string) {
     return changesBetween(sourcesDir(), repo, from, to, path, sourceAliases());
+  }
+  sourceHead(repo: string) {
+    return headCommit(sourcesDir(), repo, sourceAliases());
+  }
+  sourceText(repo: string, commit: string, path: string) {
+    return textAtCommit(sourcesDir(), repo, commit, path, sourceAliases());
   }
   approvalStaleness(repo: string, approved: string, head: string, paths: readonly string[]) {
     return approvalStaleness(sourcesDir(), repo, approved, head, paths, sourceAliases());

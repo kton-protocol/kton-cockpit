@@ -17,7 +17,9 @@ import { applies, isView, oneNumber, partition, planComposition, planEntry, stat
 import { approvalCounts, areaComposition, BUILTIN, recordComposition, recordTerms, signerKeyId, withBuiltin } from "./qm-area.js";
 import { SIGNER_QUERY } from "../identity.js";
 import { approvalMark, type ApprovalMark } from "../ui/signed.js";
+import { elementMark } from "../approval-lines.js";
 import { withThumbs } from "../ui/artifacts.js";
+import { approvalLinesOf, type ApprovalLines } from "../ui/annotate.js";
 import { artifactsOf, changesOptions, citeOptions, differsOptions, requireReviewedOf, reviewedLines, reviewedSha, withChanges, withCitations, withDiffers, type RequireReviewed } from "../ui/annotate.js";
 import type { AreaDecl, UiListing } from "../packages/listing.js";
 import { archComposition, scopeComposition, withArch, withScope } from "../arch/composition.js";
@@ -82,6 +84,10 @@ export interface ActPath {
   person?(): { readonly keyId: string; readonly personTiers: readonly string[] };
   /** Whether an approval given on one commit still holds at another (read-only git over the mirrors). */
   staleness?(repo: string, approved: string, head: string, paths: readonly string[]): Promise<import("../ui/sources.js").Staleness>;
+  /** The commit a named checkout's HEAD is at (read-only git over the mirrors; option approvalLines). */
+  sourceHead?(repo: string): Promise<string | undefined>;
+  /** A text file of a named checkout at a commit (read-only git over the mirrors; option approvalLines). */
+  sourceText?(repo: string, commit: string, path: string): Promise<string | undefined>;
   /** The commits between two commits that touched a test file or a helper it imports (option changesBetween). */
   changes?(repo: string, from: string, to: string, path: string): Promise<import("../ui/sources.js").Changes>;
   /** The commits under a rerun at head since the last reviewed state (option requireReviewed). */
@@ -164,6 +170,14 @@ const letGo = (h: OpenPanel): void => {
 
 /** The architecture view's subject: the window's own view of the registry, not a record. */
 const ARCH_SUBJECT: Subject = { kind: "scope", iri: "urn:kton:architecture", id: "architecture" };
+
+/** the approvals' `ref` field and subject, for these claims (64 hex each, validated by the caller): one ask for a batch */
+const REFS_QUERY = (hexes: readonly string[]): string => `PREFIX nk: <https://kton.dev/v/>
+SELECT ?claim ?ref ?about WHERE {
+  VALUES ?claim { ${hexes.filter((h) => /^[0-9a-f]{64}$/.test(h)).map((h) => `<https://kton.dev/o/${h}>`).join(" ")} }
+  OPTIONAL { ?claim ?p ?ref . FILTER(STRENDS(STR(?p), "/ref")) }
+  OPTIONAL { ?claim nk:about ?about }
+}`;
 
 const CREATED_QUERY = `SELECT ?when WHERE { ?C <http://purl.org/dc/terms/created> ?when } LIMIT 1`;
 
@@ -986,7 +1000,9 @@ export class PackagesArea {
           }
           r = await withChanges(r, cb, this.path.changes, reviews);
         }
-        const shown = await this.withApprovals(annotate && p === annotate.package && name === annotate.query ? await this.withCounts(r) : r);
+        const counted = annotate && p === annotate.package && name === annotate.query ? await this.withCounts(r) : r;
+        const al = approvalLinesOf(uo);
+        const shown = await this.withApprovals(al ? await this.withLines(counted, al) : counted);
         return this.path.thumb ? withThumbs(shown, this.path.thumb) : shown;
       },
       bytes: (p, hash) => this.t.uiCat(p, hash),
@@ -1047,7 +1063,7 @@ export class PackagesArea {
       drawsActs,
     );
     const acting = plan.uses.flatMap((u) => (u.acts ?? []).map((a) => a.control?.package)).filter((x): x is string => !!x);
-    me = { host, package: pkg, revisions: this.revisionsOf(loaded, [pkg, ...acting, ...(opts.revisions ?? [])]), busy: 0, opened: [], ...(opts.annotate ? { approvals: true } : {}), reads: narrowed ? { ...readsOfPlan(plan0, packages, opts.scopes ?? [], !!opts.annotate), narrowed } : readsOfPlan(plan0, packages, opts.scopes ?? [], !!opts.annotate) };
+    me = { host, package: pkg, revisions: this.revisionsOf(loaded, [pkg, ...acting, ...(opts.revisions ?? [])]), busy: 0, opened: [], ...(opts.annotate || plan0.uses.some((u) => approvalLinesOf((u as { options?: Record<string, unknown> }).options)) ? { approvals: true } : {}), reads: narrowed ? { ...readsOfPlan(plan0, packages, opts.scopes ?? [], !!opts.annotate), narrowed } : readsOfPlan(plan0, packages, opts.scopes ?? [], !!opts.annotate) };
     if (narrow?.length) host.setReads(narrow);
     for (const p of pushUses) {
       const m = lastPush.get(p.key);
@@ -1121,6 +1137,14 @@ export class PackagesArea {
     return known?.mark;
   }
 
+  /** The day an approval was made, "05.12.", or "" when the cockpit does not say. */
+  private async dayOf(claim: string): Promise<string> {
+    const when = await this.t.ask({ query: "sparql", sparql: CREATED_QUERY, bindTerms: { C: { type: "iri", value: claim } }, format: "sparql-results+json", limit: 1 });
+    if (!when.ok) return "";
+    const t = Date.parse(sparqlResultsOf(when.value).results.bindings[0]?.["when"]?.value ?? "");
+    return Number.isFinite(t) ? `${String(new Date(t).getUTCDate()).padStart(2, "0")}.${String(new Date(t).getUTCMonth() + 1).padStart(2, "0")}.` : "";
+  }
+
   private async askMark(claim: string, signer: string): Promise<void> {
     this.marking.add(claim);
     const gen = this.marksGen;
@@ -1130,12 +1154,7 @@ export class PackagesArea {
         if (/unknown query/i.test(out.refusal.reason)) this.marksOff = true;
         return;
       }
-      let day = "";
-      const when = await this.t.ask({ query: "sparql", sparql: CREATED_QUERY, bindTerms: { C: { type: "iri", value: claim } }, format: "sparql-results+json", limit: 1 });
-      if (when.ok) {
-        const t = Date.parse(sparqlResultsOf(when.value).results.bindings[0]?.["when"]?.value ?? "");
-        if (Number.isFinite(t)) day = `${String(new Date(t).getUTCDate()).padStart(2, "0")}.${String(new Date(t).getUTCMonth() + 1).padStart(2, "0")}.`;
-      }
+      const day = await this.dayOf(claim);
       const mark = approvalMark(out.value.kept, signer, day);
       const before = this.marks.get(claim)?.mark;
       this.marks.set(claim, { gen, ...(mark ? { mark } : {}) });
@@ -1171,6 +1190,94 @@ export class PackagesArea {
       this.marksTimer = undefined;
       this.refreshMarks();
     }, this.marksDebounceMs);
+  }
+
+  // ---- W8 phase 2: the element marker (src/approval-lines.ts) ----
+  /** the element markers by approval claim IRI and the head commit they were read at: (approval, head) is asked once */
+  private readonly lineMarks = new Map<string, ApprovalMark | null>();
+  /** the latest key (claim@head) of each approval, and the generation it was last checked at */
+  private readonly lineLatest = new Map<string, { key: string; gen: number }>();
+  private readonly lineBusy = new Set<string>();
+  private readonly lineRefs = new Map<string, { ref?: string; about?: string }>();
+
+  /**
+   * The approvals answer with the element markers known now: a counting approval whose element's lines differ at the checkout's HEAD from
+   * the commit its `ref` names gets the cell marker "changed since" (it replaces the whole-file marker). The rest is asked in the background
+   * and the view asks again when a marker changes; nothing is said while it is not known.
+   */
+  private async withLines(r: unknown, cfg: ApprovalLines): Promise<unknown> {
+    const a = r as { head?: { vars?: string[] }; results?: { bindings?: Array<Record<string, { type?: string; value?: string }>> } };
+    const rows = a.results?.bindings ?? [];
+    const todo: Array<{ claim: string; signer: string }> = [];
+    const bindings = rows.map((b) => {
+      const claim = b["claim"]?.value ?? "";
+      const counts = b["counts"]?.value ? b["counts"].value.startsWith("yes") : b["outcome"]?.value === "approved";
+      if (!counts || !/^https:\/\/kton\.dev\/o\/[0-9a-f]{64}$/.test(claim)) return b;
+      const signer = b["by"]?.value || b["signerLabel"]?.value || "the signer";
+      const known = this.lineLatest.get(claim);
+      if (!known || known.gen !== this.marksGen) todo.push({ claim, signer });
+      const mark = known ? this.lineMarks.get(known.key) : undefined;
+      return mark ? { ...b, outcomeMark: { type: "literal", value: mark.text }, outcomeMarkTip: { type: "literal", value: mark.tip } } : b;
+    });
+    if (todo.length) void this.askLines(cfg, todo);
+    const vars = a.head?.vars ?? [];
+    const extra = bindings.some((b) => b["outcomeMark"]) ? ["outcomeMark", "outcomeMarkTip"].filter((v) => !vars.includes(v)) : [];
+    return { ...a, head: { ...a.head, vars: [...vars, ...extra] }, results: { ...a.results, bindings } };
+  }
+
+  private async askLines(cfg: ApprovalLines, todo: ReadonlyArray<{ claim: string; signer: string }>): Promise<void> {
+    const fresh = todo.filter((x) => !this.lineBusy.has(x.claim));
+    if (!fresh.length || !this.path.sourceHead || !this.path.sourceText) return;
+    const gen = this.marksGen;
+    for (const x of fresh) this.lineBusy.add(x.claim);
+    let changed = false;
+    try {
+      // the refs and subjects of these approvals: one ask for the batch
+      const need = fresh.filter((x) => !this.lineRefs.has(x.claim)).map((x) => x.claim.slice(19));
+      if (need.length) {
+        for (let i = 0; i < need.length; i += 200) {
+          const chunk = need.slice(i, i + 200).filter((h) => /^[0-9a-f]{64}$/.test(h));
+          if (!chunk.length) continue;
+          const out = await this.t.ask({ query: "sparql", sparql: REFS_QUERY(chunk), format: "sparql-results+json", timeoutSeconds: 60 });
+          if (!out.ok) continue;
+          for (const row of sparqlResultsOf(out.value).results.bindings) {
+            const c = row["claim"]?.value;
+            if (c) this.lineRefs.set(c, { ...(row["ref"]?.value ? { ref: row["ref"].value } : {}), ...(row["about"]?.value ? { about: row["about"].value } : {}) });
+          }
+          for (const h of chunk) if (!this.lineRefs.has(`https://kton.dev/o/${h}`)) this.lineRefs.set(`https://kton.dev/o/${h}`, {});
+        }
+      }
+      const head = await this.path.sourceHead(cfg.repo);
+      const sourceText = this.path.sourceText;
+      const deps = {
+        head: async () => head,
+        text: (repo: string, commit: string, path: string) => sourceText(repo, commit, path),
+        lines: async (pkg: string, query: string, element: string, commit: string) => {
+          const r = (await this.named(pkg, query, { elementIri: { type: "iri", value: element }, commit: { type: "literal", value: commit } })) as { results?: { bindings?: Array<Record<string, { value?: string }>> } };
+          return (r.results?.bindings ?? []).map((b) => Object.fromEntries(Object.entries(b).map(([k, v]) => [k, v.value ?? ""])));
+        },
+      };
+      for (const x of fresh) {
+        const info = this.lineRefs.get(x.claim) ?? {};
+        const key = `${x.claim}@${head ?? "none"}`;
+        const before = this.lineLatest.get(x.claim) ? this.lineMarks.get(this.lineLatest.get(x.claim)?.key ?? "") : undefined;
+        if (!this.lineMarks.has(key)) {
+          try {
+            const mark = head ? await elementMark(deps, cfg, { ref: info.ref, about: info.about, signer: x.signer, day: () => this.dayOf(x.claim) }) : undefined;
+            this.lineMarks.set(key, mark ?? null);
+          } catch {
+            // an ask that failed leaves the cell as it is
+            continue;
+          }
+        }
+        this.lineLatest.set(x.claim, { key, gen });
+        const now = this.lineMarks.get(key);
+        if ((before?.text ?? "") !== (now?.text ?? "") || (before?.tip ?? "") !== (now?.tip ?? "")) changed = true;
+      }
+    } finally {
+      for (const x of fresh) this.lineBusy.delete(x.claim);
+    }
+    if (changed) this.refreshApprovalViews();
   }
 
   /** The open views with an approvals column ask again (a view under an act waits for its end). */
