@@ -1,6 +1,25 @@
 # Changelog
 
-## Unreleased
+## v0.5.23 — 2026-12-08
+
+Brings the workbench work since v0.5.22 to the windows (MH 08.12.): no Lanes view and no surfaces file (#424),
+side-bar trees that re-read in an open window (#428, F5), a push block (#432-#434), Home's decisions waiting
+and answers to your requests (#436, #438), opening a claim by id (#439) and the Claim page's signed files
+(#441, #443, #445). In the cockpit: `say` records per claim what it kept and `ask kept` reads it (#442,
+#444), and flush.log names every flush (#421). kton v0.5.4, ktonpkg v0.11.0, unchanged. Reviewed by
+kton-review.
+
+### Migrating from v0.5.22
+
+- **Workbench settings:** `kton.surfaces.file` and `kton.surfaces.folderPattern` are gone; the surface switch
+  is hidden until the session module's control tree can be read through the cockpit.
+- **Keep records:** a say from this version on writes `.kton/kept/<hh>/<hex>.json` (committed with the claim;
+  files git tracks only) and `.kton/local/kept/` (every file). Claims signed earlier have none: `ask kept`
+  answers `record: none` and the Claim page shows what it showed before. `kept` is now a reserved name under
+  `.kton/`.
+- **Narrowed views (#430)** still need ktonpkg #16's tag in the cockpit; until then a package whose entry says
+  `narrow` is refused.
+
 
 ### Added
 
@@ -29,6 +48,24 @@
   authors wait for that cockpit release.
 - **Wording** (#427): an admitted package's other installed versions read "N other versions installed, not
   admitted" (one: "another version installed, not admitted").
+- **A push block** (#432, #433, #434): a branch's commits not yet on `origin/<branch>`, each with its signed review,
+  and one push act, enabled only when every commit has a review and checked again when the push starts. A
+  missing origin, an unfetched `origin/<branch>` or a branch never pushed is said, never guessed. The block
+  re-reads on each tick and after any push, and its header names the block. In general, a host now answers an
+  intent before its side effects re-plan, so a refusal ("Not pushed: …") is always shown.
+- **Home waits for the person** (#436, #438): decisions waiting are oldest first, each with its age and signer;
+  an optional `decider` column in the proposals query shows a proposal only to the person it names (the agent
+  key never matches). A new "Answers to your requests" keeps an answer until a signed claim says it was acted
+  on (Noted), with an `announces` from whichever package offers one that can answer.
+- **Open a claim by id** (#439, #440): any claim this window can read, from 8 hex digits, `sha256:<hex>` or
+  its IRI, opens as a read-only Claim page.
+- **The Claim page's Signed files** (#441, #445): each file the claim signed opens in the version that was
+  signed, from the kept copy and checked against its hash, never from the working copy. With this cockpit's
+  keep records (`ask kept`, below) the rows take their path and "changed since" from the record for any
+  claim, not only for files the window signed; an older cockpit leaves the page as before.
+- **Claim page fixes** (#443, #437): no sideways scroll at narrow widths, untitled references read "<template>
+  by <signer>", a file subject shows only under Signed files, a withdrawal shows once; muted text is muted in
+  Light Modern too; a signing dialog says why it holds back a re-plan.
 
 ### Fixed
 
