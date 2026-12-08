@@ -4,15 +4,17 @@
 
 One daemon per index store (#483, cockpit-runtime a3acfc71 and 5187594d): a start, flush or stop now removes
 exactly the containers on its own store and no other, so a flush can no longer leave a second container on a
-store, nor remove another window's. The first v0.5.27 to meet a daemon an older cockpit started changes it to
-`--restart no` and removes what was left beside it. Also the seal's predicate from kton's vocabulary (#480), the
+store, nor remove another window's. The first v0.5.27 to meet a daemon a cockpit before v0.5.25 started changes
+it to `--restart no` and removes what was left beside it. Also the seal's predicate from kton's vocabulary (#480), the
 session build's control tree (#481) and workbench changes (#477, #479, #482, #484). Reviewed by kton-review.
 
 ### Migrating from v0.5.26
 
-- **Nothing to do for a working index:** the first query or flush of v0.5.27 finds the store's containers by their
-  `/data` mount (older ones carry no label), switches the one `daemon.json` names to `--restart no` and removes the
-  others on that store. Containers are bind mounts: no store is deleted.
+- **Nothing to do for a working index:** a daemon whose `daemon.json` does not say `restart: no` (one a cockpit
+  before v0.5.25 started) is switched to `--restart no` at the first query or flush, and the other containers on
+  its store go then. For one v0.5.25 or v0.5.26 started, they go at the next start, flush or `cockpit index stop`,
+  which remove every container on the store (found by its `/data` mount when it carries no label). Containers are
+  bind mounts: no store is deleted.
 - **New file in the index directory:** `store.id` (the store's id and the path it was made at). Leave it with the
   directory; a copy of the directory beside its original gets its own id.
 - **Container names change** (they are of the store's id now, not its path): the daemon is started under its new
@@ -24,7 +26,7 @@ session build's control tree (#481) and workbench changes (#477, #479, #482, #48
 
 - **The control tree** (#481, cockpit-runtime, plan step 2a): `session tree` and serve `session/tree` give the
   tree of groups and sessions from the configuration, with what is held; `session take <node>` and `session
-  release` hold a node and everything below it, and while held a rule's wake is kept rather than run. Only in the
+  release <node>` hold a node and everything below it, and while held a rule's wake is kept rather than run. Only in the
   session build (`recorder/cmd/cockpit`), not the released `cockpit-<os>-<arch>`.
 
 ### Workbench (extension/)
