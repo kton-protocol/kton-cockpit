@@ -2804,3 +2804,14 @@ test("ask kept: a path out of the repository is shown as text, never compared or
   await new Promise((r) => setTimeout(r, 50));
   assert.equal(h.compared.length, 0);
 });
+
+test("the Claim page: a co-signed withdrawal counts when the claim's own signer is among its signers, whichever row comes first", async () => {
+  const { FIND_QUERY, RELATED_QUERY } = await import("../src/ui/claim.js");
+  const t = new FakeTransport();
+  t.answers[FIND_QUERY] = [FIND_ROW("a")];
+  const w = (s: string, from: string) => ({ x: iri("b"), p: "https://example.org/v/answers", pred: "https://example.org/v/withdraws", s, from, when: "2026-12-08T09:00:00Z" });
+  t.answers[RELATED_QUERY] = [w("https://kton.dev/agent/9999888877776666", "other"), w(agentIri(PKID), "lab-signer")];
+  const { h, wb } = await setup({}, t);
+  await wb.openById("aaaaaaaa");
+  assert.match(h.panels.at(-1)?.html ?? "", /Withdrawn by /);
+});
