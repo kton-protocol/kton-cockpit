@@ -1173,6 +1173,40 @@ writes nothing.
 > `TestSayBatch_ReplacePreviousAndExpectHeadWithinTheBatch`, `TestSayBatch_AnchorsEveryClaimWhereTheRepositoryAnchors`,
 > `TestSayBatch_AStoreRefusalNamesTheClaimsLeftHanging`, `TestShellSay_BatchFromAFile`.
 
+### 8.10 Saying the same thing again
+
+A claim is a **repeat** when the key that signs it said the same statement before in this repository's own
+registry, by a claim that is still in force. The same statement is the same statement key (kton §7.5: the
+claim's payload without `when`, `prev`, `by` and `replaces`); the cockpit computes no key and judges no sameness of
+its own: it builds the claim as for signing, asks the kernel for its key, and asks the kernel which claim of the
+registry have that key (`Registry.Said`, the claim's scope loaded first). Of these, only the claims whose signature
+verifies under the signing key are this signer's, never on the keyid one declares; the newest of them still in
+force is the claim repeated, so an older claim of the statement counts when only a newer one was replaced. A claim
+is **in force** when no claim of the signer, of the same predicate, about the subject names it in
+`replaces` (ADR-013 A5, the reading of `replace: previous`, §8.6), in the registry and its federation or earlier in
+the same batch. Another `why`, other evidence, another object or another scope is another statement.
+
+- Say MUST ask the registry it writes to, under the claims lock, and MUST NOT count a federation source's claim,
+  whoever signed it: only what this repository wrote is repeated by saying it here.
+- A claim whose statement was said by a claim that is not in force (replaced: A, then B replacing A, then A's
+  statement again; or withdrawn by a claim naming it) is no repeat, and MUST be signed anew.
+- **The lookup is opt-in.** Say looks for a repeat only for a claim that asks (`unlessSaid`, `say --unless-said`;
+  per claim, or `unlessSaid` of the batch for all its claims). Without it, say MUST NOT look, and the claim is
+  signed as asked, with no `repeatOf`. The reason is the cost: the kernel's first lookup on a registry builds its
+  statement-key index over every claim of the scope file. Measured, that is +1.6 s per say at 20,000 unscoped claims
+  and +3.9 s at 60,000, once per say or batch. A say that does not want to skip repeats should not pay it.
+- With `unlessSaid` a repeat MUST NOT be signed: the answer gives the claim in force as `claimId` and `repeatOf`,
+  with `skipped`, a batch counts them (`repeated`, `skipped`), the shell says how many in one line on stderr, and
+  nothing of it is written: no scope's head moves, nothing is replaced, no file is kept. A say or a batch whose
+  every claim is skipped writes and commits nothing.
+- Within a batch a claim repeats an earlier claim of the batch the same way.
+
+> **Checked by:** `TestSay_WithoutUnlessSaidARepeatIsSignedAndNotLookedFor`, `TestSay_UnlessSaidSkipsARepeatAndWritesNothing`,
+> `TestSay_ARepeatInAScopeIsFound`, `TestSay_ARevertIsSignedAnew`, `TestSay_AWithdrawnClaimSaidAgainIsSignedAnew`,
+> `TestSay_AnOlderClaimStillInForceIsRepeatedWhenTheNewerIsReplaced`, `TestSay_AFederationSourceWithTheSameStatementIsNoRepeat`, `TestSay_AnotherObjectOrOtherEvidenceIsNoRepeat`,
+> `TestSay_AClaimThatOnlyDeclaresTheKeyidIsNoRepeat`, `TestSayBatch_RepeatsInAMixedBatch`,
+> `TestSayBatch_ARevertWithinTheBatchIsSignedAnew`, `TestShellSay_UnlessSaidSkipsARepeatAndSaysSoInOneLine`.
+
 ### 8.3 Registration
 
 A cockpit MUST confirm, by querying the record back, that the claim registered — and MUST NOT report

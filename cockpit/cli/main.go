@@ -224,6 +224,8 @@ usage:
                   say and ask with no arguments list the templates and the questions; --json prints
                   the full answer. A JSON argument ('{...}' [--field NAME]) works as before.
                   say --batch <file.jsonl | ->: many claims in one write, one request per line
+                  say --unless-said: a claim this key said before and has not replaced is not signed
+                  (only then does say look for it: on a large registry the lookup costs seconds)
   cockpit identity [--as NAME] [--json]   who this checkout (or NAME of its keyring) signs as: name,
                    trust tier, both keys, each fact checked now; exit 3 when one does not hold;
                    off unless verbs.identity is true

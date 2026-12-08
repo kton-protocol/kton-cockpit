@@ -55,6 +55,11 @@ type SayRequest struct {
 	// As names who the claim is said as: a key in identity.keyring whose public half a trust tier
 	// holds. Omitted, the claim is signed with this repository's nekton_key.
 	As string `json:"as,omitempty" jsonschema:"optional: sign as this key of identity.keyring (<name>-claims.key), which must be in a trust tier"`
+	// UnlessSaid does not sign a repeat (SPEC §8.10): a claim whose statement this signer said before in
+	// this repository's registry, by a claim still in force. The answer then names that claim, as
+	// claimId and repeatOf, with skipped set, and nothing is written. Without it say does not look:
+	// the claim is signed as asked.
+	UnlessSaid bool `json:"unlessSaid,omitempty" jsonschema:"optional: do not sign the claim when this key already said the same in this repository's registry and has not replaced it; the answer names that claim (skipped)"`
 }
 
 type SayResult struct {
@@ -92,6 +97,11 @@ type SayResult struct {
 	// kept: shared (.kton/blobs, committed with the claim), local (.kton/local/blobs, this checkout only:
 	// git ignores the file) or no, with why (B11).
 	Kept []KeptFile `json:"kept,omitempty"`
+	// RepeatOf and Skipped are set when unlessSaid found the claim a repeat (SPEC §8.10): RepeatOf is the
+	// claim in this repository's registry with the same statement key, signed by the same key, still in
+	// force, and ClaimID is it. Nothing was signed or written.
+	RepeatOf string `json:"repeatOf,omitempty"`
+	Skipped  bool   `json:"skipped,omitempty"`
 }
 
 // ChainPosition is where a claim landed in its scope, and what the substrate saw when it did.
@@ -283,16 +293,44 @@ func (c *Cockpit) Say(ctx context.Context, in SayRequest) (*SayResult, error) {
 		}
 	}
 	tr.Mark("the previous claim")
-	claimID, err := r.Annotate(ctx, in.Subject, in.Template, sets, signKey, chain)
+	annotateRefusal := func(err error) error {
+		var changed *binaries.TemplateChanged
+		if errors.As(err, &changed) {
+			return Refuse("template.changed", "SPEC §8", "%s", changed.Reason)
+		} else if col := (*binaries.TemplateCollision)(nil); errors.As(err, &col) {
+			return Refuse("template.collision", "SPEC §8.1", "%s", col.Reason)
+		}
+		return Refuse("kernel", "", "nekton annotate failed: %v", err)
+	}
+	signer, err := r.NewClaimSigner()
+	if err != nil {
+		return nil, annotateRefusal(err)
+	}
+	u, err := signer.Build(ctx, in.Subject, in.Template, sets, signKey, chain, p.expect)
+	if err != nil {
+		return nil, annotateRefusal(err)
+	}
+	// Only when asked (SPEC §8.10): a repeat is found in the registry the claim goes to, under the lock.
+	if in.UnlessSaid {
+		repeatOf, err := newRepeats(ctx, r).of(u, in.Template, in.Subject, signKey)
+		tr.Mark("the repeat (reads the own registry)")
+		if err != nil {
+			return nil, Refuse("kernel", "SPEC §8.10", "finding whether this key said the claim before: %v", err)
+		}
+		if repeatOf != "" {
+			releaseClaims()
+			return &SayResult{ClaimID: repeatOf, RepeatOf: repeatOf, Skipped: true, Confirmation: notSaidAgain(repeatOf),
+				Subject: in.Subject, ResolvedFrom: resolvedFrom}, nil
+		}
+	}
+	env, claimID, err := u.Sign()
+	if err == nil {
+		_, err = r.AddClaims([]core.Envelope{env})
+	}
 	releaseClaims()
 	tr.Mark("sign and store")
-	var changed *binaries.TemplateChanged
-	if errors.As(err, &changed) {
-		return nil, Refuse("template.changed", "SPEC §8", "%s", changed.Reason)
-	} else if col := (*binaries.TemplateCollision)(nil); errors.As(err, &col) {
-		return nil, Refuse("template.collision", "SPEC §8.1", "%s", col.Reason)
-	} else if err != nil {
-		return nil, Refuse("kernel", "", "nekton annotate failed: %v", err)
+	if err != nil {
+		return nil, annotateRefusal(err)
 	}
 	stored := []string{claimID} // from here on a refusal says the claim is stored
 
