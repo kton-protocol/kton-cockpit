@@ -29,6 +29,35 @@ func (Backend) Head(ctx context.Context, r backend.Repo) (backend.Revision, erro
 	return backend.Revision{ID: sha}, nil
 }
 
+// Checkout is what the working tree has checked out: repo.remote as written (origin as written when the
+// configuration names a host's shorthand), repo.branch when written (Bind checked it is the one checked
+// out) else the checked-out branch, and HEAD's commit. A detached HEAD has no branch.
+func (Backend) Checkout(ctx context.Context, r backend.Repo) (backend.Checkout, error) {
+	c, err := decode(r)
+	if err != nil {
+		return backend.Checkout{}, err
+	}
+	out := backend.Checkout{Remote: c.Remote}
+	if out.Remote == "" {
+		if out.Remote, err = gitrepo.OriginWritten(ctx, r.Dir); err != nil {
+			return backend.Checkout{}, err
+		}
+	}
+	if out.Head, err = gitrepo.Head(ctx, r.Dir); err != nil {
+		return backend.Checkout{}, fmt.Errorf("reading HEAD in %s: %w", r.Dir, err)
+	}
+	cur, err := gitrepo.CurrentBranch(ctx, r.Dir)
+	out.Detached = err != nil
+	switch {
+	case out.Detached: // Bind refuses this where repo.branch is written
+	case c.Branch != "":
+		out.Branch, out.BranchFrom = c.Branch, "written"
+	default:
+		out.Branch, out.BranchFrom = cur, "checkout"
+	}
+	return out, nil
+}
+
 // Sync takes in origin's commits on the checked-out branch — a fast-forward, or a merge commit when
 // both sides moved, never a rebase: the local commits are pinned in the locators of records already
 // signed, and a rebase would leave those pointing at nothing. A conflict aborts the merge and

@@ -153,3 +153,33 @@ func (fakeIndex) Sparql(context.Context, *config.Config, AskRequest) (*AskResult
 func (fakeIndex) View(context.Context, *config.Config, bool) (string, ViewState, error) {
 	return "", nil, nil
 }
+
+// A failed pull recorded after the watch started is one sourcePullFailed, sent once; a failure recorded
+// before it started and a pull that succeeded send nothing (SPEC §12.5).
+func TestEvents_AFailedPullIsSentOnce(t *testing.T) {
+	r, _ := pullFixture(t)
+	c := New(Start{Dir: r.Root})
+	ctx := PulledBy(context.Background(), PulledByListen)
+	_, _ = c.PullSources(ctx, "") // c fails before the watch starts
+	cfg := r.Config(t)
+	type sent struct {
+		method string
+		ev     SourcePullFailedEvent
+	}
+	var got []sent
+	w := &watcher{cfg: cfg, pulls: LastPulls(cfg), emit: func(m string, p any) {
+		ev, _ := p.(SourcePullFailedEvent)
+		got = append(got, sent{m, ev})
+	}}
+	w.poll()
+	if len(got) != 0 {
+		t.Fatalf("a failure before the start was sent: %+v", got)
+	}
+	_, _ = c.PullSources(ctx, "")
+	w.poll()
+	w.poll()
+	last := LastPulls(cfg)["c"]
+	if len(got) != 1 || got[0].method != EventSourcePullFailed || got[0].ev.Source != "c" || got[0].ev.Error != last.Error || got[0].ev.At != last.At {
+		t.Fatalf("want one sourcePullFailed for c at %s, got %+v", last.At, got)
+	}
+}

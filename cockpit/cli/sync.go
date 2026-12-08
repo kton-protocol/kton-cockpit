@@ -51,7 +51,7 @@ func runSync(ctx context.Context, args []string) error {
 		repo.Note = string(mode) + " mode keeps nothing shared — nothing to take in"
 	}
 	emit(repo)
-	pulled, err := cockpit.PullSources(ctx, cfg, "")
+	pulled, err := cockpit.PullSources(cockpit.PulledBy(ctx, cockpit.PulledBySync), cfg, "")
 	for _, s := range pulled {
 		emit(s)
 	}

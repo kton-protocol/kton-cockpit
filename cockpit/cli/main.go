@@ -600,6 +600,13 @@ func runDoctor(ctx context.Context, args []string) error {
 	} else {
 		fmt.Printf("bound to:       %s (verified against origin remote)\n", graphicOnly(cfg.Raw.Repo.Bound()))
 	}
+	if st := cockpit.RepoStateOf(ctx, cfg); st.Head != "" {
+		at := st.Branch
+		if st.Detached {
+			at = "detached HEAD"
+		}
+		fmt.Printf("checked out:    %s at %s\n", graphicOnly(at), graphicOnly(st.Head))
+	}
 	fmt.Printf("plankton_dir:   %s\n", checkMadePath(cfg.PlanktonDir))
 	fmt.Printf("nekton_dir:     %s\n", checkMadePath(cfg.NektonDir))
 	fmt.Printf("templates_dir:  %s\n", checkPath(cfg.TemplatesDir))

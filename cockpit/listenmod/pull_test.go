@@ -250,6 +250,10 @@ func TestListen_AFailedPullIsReportedAndThePassRuns(t *testing.T) {
 	if lines := pullLines(got[0]); len(lines) != 1 || !strings.Contains(lines[0], "the pull failed") {
 		t.Errorf("listen run does not say the pull failed: %q", lines)
 	}
+	// The attempt is recorded as the listener's (SPEC §9.8).
+	if last, err := p.f.c.LastPulls(context.Background()); err != nil || last["b"].OK || last["b"].Error == "" || last["b"].By != cockpit.PulledByListen {
+		t.Errorf("the listener's failed pull of b: want it recorded by listen, got %+v, %v", last, err)
+	}
 }
 
 // listen run takes --pull-every as a positive duration or off; without it the Go default (0: 30 s) holds.

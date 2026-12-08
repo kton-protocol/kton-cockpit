@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **The transport, for the workbench** (ui-shell 9b8cb394, MH 08.12. transport). `doctor --json` has `repo`:
+  `{mode, remote, branch, branchFrom, head, detached, problem?}`, what the checkout has checked out (Go
+  `cockpit.RepoState`, read by the backend through the new optional `backend.CheckoutReader`; local mode gives
+  the mode alone); the text doctor says the branch and commit in one line. `PullSources` records each source's
+  last attempt, `{at, ok, error?, was?, now?, by}` with `by` one of `pull`, `sync`, `listen` (Go `cockpit.PulledBy`),
+  in `pulls.json` in the source cache beside the clones, never in the repository; `federation list --json` and
+  serve's `federation/list` carry it per source as `pull` (Go `cockpit.LastPulls`), and serve sends
+  `events/sourcePullFailed {source, error, at}` when a recorded pull failed (SPEC §9.8, SPEC §12.5).
+
 ## v0.5.24 — 2026-12-08
 
 A listener pulls its git sources (#447, MH 08.12.): personas federating each other by branches of one remote
