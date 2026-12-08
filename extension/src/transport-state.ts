@@ -11,7 +11,7 @@ export const TRANSPORT_TEXT = {
   detached: (head7: string) => `detached @ ${head7}`,
   branch: (branch: string, head7: string, read: string) => `origin/${branch} @ ${head7}${read ? ` · read ${read}` : ""}`,
   mismatch: (message: string) => `\u2387 branch mismatch: ${message}`,
-  differs: (checkout: string, written: string) => `⎇ ${checkout}, not ${written} · nothing works until they match`,
+  differs: (checkout: string, written: string) => `⎇ ${checkout || "detached"}, not ${written} · nothing works until they match`,
   /** the fix, on its own line in the head; the CLI part only where the cockpit's message names one */
   fix: (written: string | undefined, cli: string | undefined) => `Check out ${written ?? "the branch the configuration names"}, or rebind this window${cli ? `: ${cli}` : ""}`,
   failedOne: (source: string) => `⚠ pull from ${source} failed`,
@@ -67,6 +67,9 @@ export interface BranchMismatch {
 }
 
 /** Whether a refusal's message is the cockpit's branch-mismatch refusal (the text is shown as it is, never taken apart). */
+/** The cockpit's stable refusal code for a checkout on another branch than the configuration names (SPEC §5.2). */
+export const BRANCH_MISMATCH_CODE = "binding.branch-mismatch";
+
 export const isBranchMismatch = (message: string): boolean => /branch mismatch/i.test(message);
 
 /**
@@ -77,7 +80,7 @@ export function attention(mismatch: BranchMismatch | undefined, fails: readonly 
   const parts: string[] = [];
   const tip: string[] = [];
   if (mismatch) {
-    parts.push(mismatch.checkout && mismatch.written ? TRANSPORT_TEXT.differs(mismatch.checkout, mismatch.written) : TRANSPORT_TEXT.mismatch(first(mismatch.message) || mismatch.message));
+    parts.push(mismatch.checkout !== undefined && mismatch.written ? TRANSPORT_TEXT.differs(mismatch.checkout, mismatch.written) : TRANSPORT_TEXT.mismatch(first(mismatch.message) || mismatch.message));
     tip.push(mismatch.message, TRANSPORT_TEXT.cliDoctor);
   }
   if (fails.length) {
@@ -97,7 +100,7 @@ export function cliOf(message: string): string | undefined {
 
 /** The head's lines for a refused branch mismatch: the item's own line and the fix. */
 export function mismatchHead(m: BranchMismatch): { line: string; fix: string } {
-  const line = m.checkout && m.written ? TRANSPORT_TEXT.differs(m.checkout, m.written) : TRANSPORT_TEXT.mismatch(first(m.message) || m.message);
+  const line = m.checkout !== undefined && m.written ? TRANSPORT_TEXT.differs(m.checkout, m.written) : TRANSPORT_TEXT.mismatch(first(m.message) || m.message);
   return { line, fix: TRANSPORT_TEXT.fix(m.written, cliOf(m.message)) };
 }
 

@@ -277,7 +277,7 @@ export class StdioConnection {
           }
           // initialize failed: the request that started the connection was never sent
           if (this.child === child) this.drop();
-          reject(new TransportNotSent(e instanceof Refused ? `cockpit serve --stdio refused initialize: ${e.refusal.reason} (${e.refusal.code})` : e.message, this.stderr));
+          reject(new TransportNotSent(e instanceof Refused ? `cockpit serve --stdio refused initialize: ${e.refusal.reason} (${e.refusal.code})` : e.message, this.stderr, e instanceof Refused ? e.refusal : undefined));
         },
       );
     });

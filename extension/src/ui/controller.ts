@@ -24,7 +24,7 @@ import type { TreeNode, UiHost } from "./host.js";
 import type { Queries, Row } from "./queries.js";
 import { idOf, kindOf, rowsOf } from "./queries.js";
 import { ageText, isNoted, namedForMe, notedOf, oldestFirst, waitingAnswers } from "./waiting.js";
-import { TransportWatch } from "../transport-watch.js";
+import { observed, TransportWatch } from "../transport-watch.js";
 import { SIGNED_TEXT, findSigned, isText, localPath, opensBeside, sizeText, workingState, type KeptNote } from "./signed.js";
 import { FIELDS_QUERY, FIND_QUERY, RELATED_QUERY, claimPage, claimTitle, dayMonth, distinctClaims, fileCandidates, type SignedRow, hexOfId, pickDigits, iriOfHex, pickLabel, short8, tooShortId, type FieldRow, type RelatedRow } from "./claim.js";
 import { composePage, decisionPage, parseOptions, resultsPage, signBatchDetail, signDialogDetail, signerLabel, threadPage } from "./pages.js";
@@ -200,14 +200,18 @@ export class Workbench {
   /** The admitted packages and their slots (C2); compositions in panels (C1.5 v3). */
   readonly packages: PackagesArea;
 
+  /** the cockpit's transport with its refusals watched (the branch-mismatch one goes to the status item) */
+  private readonly t: Transport;
   constructor(
-    private readonly t: Transport,
+    t0: Transport,
     private readonly host: UiHost,
     private readonly queries: Queries,
     private readonly identity: WindowIdentity,
     private readonly cfg: WorkbenchConfig = DEFAULT_CONFIG,
     scheduler?: Scheduler,
   ) {
+    const t = observed(t0, this.transport);
+    this.t = t;
     this.scheduler = scheduler ?? new Scheduler(realClock, cfg.idle ?? DEFAULT_IDLE);
     this.scheduler.onState = (st) => this.showPollState(st);
     this.packages = new PackagesArea(t, host, {

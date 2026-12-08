@@ -17,6 +17,8 @@ export interface Refusal {
   readonly waiting?: readonly string[];
   readonly hanging?: readonly string[];
   readonly refused?: string;
+  /** `binding.branch-mismatch` (cockpit SPEC §5.2): the branch the configuration names and the one checked out ("" on a detached HEAD), as fields */
+  readonly branch?: { readonly written: string; readonly checkout: string };
   /** Set by the transport on a say's refusal: this cockpit sends the stored fields, so their absence means nothing was stored. */
   readonly reportsStored?: boolean;
 }
@@ -24,6 +26,13 @@ export interface Refusal {
 const idList = (v: unknown): string[] | undefined => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : undefined);
 
 /** The refusal object the cockpit sent ({code, clause, reason} and, after a store, the stored fields), or undefined if it is none. */
+/** `branch: {written, checkout}` of a branch-mismatch refusal; undefined when it is not that shape. */
+function branchOf(v: unknown): { written: string; checkout: string } | undefined {
+  if (!v || typeof v !== "object") return undefined;
+  const o = v as Record<string, unknown>;
+  return typeof o["written"] === "string" && typeof o["checkout"] === "string" ? { written: o["written"], checkout: o["checkout"] } : undefined;
+}
+
 export function refusalOf(v: unknown): Refusal | undefined {
   if (!v || typeof v !== "object") return undefined;
   const o = v as Record<string, unknown>;
@@ -38,6 +47,7 @@ export function refusalOf(v: unknown): Refusal | undefined {
     ...(waiting ? { waiting } : {}),
     ...(hanging ? { hanging } : {}),
     ...(refused !== undefined ? { refused } : {}),
+    ...(branchOf(o["branch"]) ? { branch: branchOf(o["branch"]) as { written: string; checkout: string } } : {}),
   };
 }
 
@@ -117,7 +127,7 @@ export class TransportTimeout extends TransportError {
  * other failure of a say after it was sent is "unknown whether signed" (kton-review N2 on #196).
  */
 export class TransportNotSent extends TransportError {
-  constructor(message: string, stderr: string) {
+  constructor(message: string, stderr: string, readonly refusal?: Refusal) {
     super(message, null, stderr);
     this.name = "TransportNotSent";
   }
@@ -307,7 +317,7 @@ export interface DoctorReport {
   readonly fields: Readonly<Record<string, unknown>>;
   readonly repo?: RepoState;
   /** the cockpit refused to act (a branch mismatch): why, and the two branches when it says them as fields (never parsed from the text) */
-  readonly refused?: { readonly reason: string; readonly written?: string; readonly checkout?: string };
+  readonly refused?: { readonly reason: string; readonly code?: string; readonly written?: string; readonly checkout?: string };
 }
 
 export interface TemplateField {

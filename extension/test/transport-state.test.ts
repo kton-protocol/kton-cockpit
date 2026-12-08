@@ -105,3 +105,79 @@ test("the head's lines for a refused mismatch: the item's line, and the fix with
   assert.equal(cliOf("nothing"), undefined);
   assert.equal(TRANSPORT_TEXT.fix("m", undefined), "Check out m, or rebind this window");
 });
+
+// ---- the cockpit's structured refusal (kton-cockpit #460): code binding.branch-mismatch, branch {written, checkout} ----
+import { fakeCockpit } from "./helpers.js";
+import { StdioTransport } from "../src/transport/stdio.js";
+import { TransportNotSent } from "../src/transport/port.js";
+import { observed } from "../src/transport-watch.js";
+import { join } from "node:path";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+
+const BRANCH = (checkout: string) => ({ code: "binding.branch-mismatch", clause: "SPEC §5.2", reason: "cockpit: refusing to act — branch mismatch: cockpit.config.json names the branch main", branch: { written: "main", checkout } });
+const recorder = () => {
+  const set: Array<[string, string, string | undefined]> = [];
+  const w = new TransportWatch({ setStatus: (id: StatusId, text: string, _t?: string, _c?: string, tone?: string) => void set.push([id, text, tone]), log: () => undefined }, "open", () => NOW);
+  return { w, set };
+};
+
+test("CLI: exit 2 with the refusal object on stdout carries `branch`; the item says both branches in the error colour; a detached checkout says 'detached'", async () => {
+  const { transport } = fakeCockpit([{ argv0: "ask", exit: 2, stdout: JSON.stringify(BRANCH("other")) }]);
+  const { w, set } = recorder();
+  const t = observed(transport, w);
+  const a = await t.ask({ query: "about", ref: `sha256:${"a".repeat(64)}` });
+  assert.ok(!a.ok);
+  assert.deepEqual(a.refusal.branch, { written: "main", checkout: "other" });
+  assert.deepEqual(set.at(-1), ["transport", "⎇ other, not main · nothing works until they match", "error"]);
+  const detached = fakeCockpit([{ argv0: "ask", exit: 2, stdout: JSON.stringify(BRANCH("")) }]);
+  const d = recorder();
+  await observed(detached.transport, d.w).ask({ query: "about", ref: `sha256:${"a".repeat(64)}` });
+  assert.equal(d.set.at(-1)?.[1], "⎇ detached, not main · nothing works until they match");
+});
+
+test("CLI: doctor --json exits 3 with `refused` (reason, code, both branches) and does not fail; the head and the item come from its fields", async () => {
+  const body = { ready: false, steps: [{ must: true, text: "refusing" }], refused: { reason: "branch mismatch", code: "binding.branch-mismatch", written: "main", checkout: "" }, fields: {}, repo: { mode: "git", branch: "", detached: false, problem: "refusing" } };
+  const { transport } = fakeCockpit([{ argv0: "doctor", exit: 3, stdout: JSON.stringify(body) }]);
+  const d = await transport.doctor();
+  assert.deepEqual(d.refused, { reason: "branch mismatch", code: "binding.branch-mismatch", written: "main", checkout: "" });
+  const { w, set } = recorder();
+  w.refused(d.refused as never);
+  assert.equal(set.at(-1)?.[1], "⎇ detached, not main · nothing works until they match");
+});
+
+test("stdio: -32001 at initialize and on a later request carries the code and the branches; a good answer afterwards clears the item", async () => {
+  for (const mode of ["init", "later"]) {
+    const dir = mkdtempSync(join(tmpdir(), "mm-"));
+    const t = new StdioTransport({ executable: join(process.cwd(), "test", "fixtures", "fake-serve.mjs"), cwd: dir, env: { FAKE_SERVE_LOG: join(dir, "log.jsonl"), FAKE_SERVE_MISMATCH: mode }, timeoutMs: 5000 });
+    const { w, set } = recorder();
+    const o = observed(t, w);
+    try {
+      if (mode === "init") {
+        await assert.rejects(o.ask({ query: "about", ref: `sha256:${"a".repeat(64)}` }), (e: Error) => e instanceof TransportNotSent && e.refusal?.code === "binding.branch-mismatch" && e.refusal.branch?.written === "main");
+      } else {
+        const out = await o.ask({ query: "about", ref: `sha256:${"a".repeat(64)}` });
+        assert.ok(!out.ok && out.refusal.branch?.checkout === "other");
+      }
+      assert.deepEqual(set.at(-1), ["transport", "⎇ other, not main · nothing works until they match", "error"], mode);
+    } finally {
+      t.dispose();
+    }
+  }
+  // the next good answer ends it (any answer that is no refusal)
+  const { w, set } = recorder();
+  w.refusedBy(BRANCH("other"));
+  assert.equal(set.at(-1)?.[1], "⎇ other, not main · nothing works until they match");
+  w.answered();
+  assert.equal(set.at(-1)?.[1], "");
+});
+
+test("a cockpit without the code: the message alone is shown as it is", () => {
+  const { w, set } = recorder();
+  w.refusedBy({ code: "binding", reason: "cockpit: refusing to act — branch mismatch: names main" });
+  assert.equal(set.at(-1)?.[1], "⎇ branch mismatch: cockpit: refusing to act — branch mismatch: names main");
+  assert.equal(set.at(-1)?.[2], "error");
+  const other = recorder();
+  other.w.refusedBy({ code: "argument", reason: "some other refusal" });
+  assert.deepEqual(other.set, [], "another refusal is not this item's");
+});

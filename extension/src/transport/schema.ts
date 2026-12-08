@@ -121,8 +121,10 @@ export function assertDoctorReport(v: unknown): DoctorReport {
   const rf = o["refused"];
   const refused = typeof rf === "object" && rf !== null && typeof (rf as Record<string, unknown>)["reason"] === "string" ? (rf as Record<string, unknown>) : undefined;
   const rtext = (k: string): { [x: string]: string } => (refused && typeof refused[k] === "string" && refused[k] !== "" ? { [k]: refused[k] as string } : {});
+  // checkout "" is a detached HEAD: it is kept (the fields say it, never the text)
+  const rcheckout = refused && typeof refused["checkout"] === "string" ? { checkout: refused["checkout"] as string } : {};
   const text = (k: string): { [x: string]: string } => (repo && typeof repo[k] === "string" && repo[k] !== "" ? { [k]: repo[k] as string } : {});
-  return { ...rest, ...(refused ? { refused: { reason: refused["reason"] as string, ...rtext("written"), ...rtext("checkout") } } : {}), ...(repo ? { repo: { mode: repo["mode"] as string, branch: typeof repo["branch"] === "string" ? repo["branch"] : "", detached: repo["detached"] === true, ...text("remote"), ...text("head"), ...text("problem"), ...(repo["branchFrom"] === "written" || repo["branchFrom"] === "checkout" ? { branchFrom: repo["branchFrom"] } : {}) } } : {}) } as unknown as DoctorReport;
+  return { ...rest, ...(refused ? { refused: { reason: refused["reason"] as string, ...rtext("code"), ...rtext("written"), ...rcheckout } } : {}), ...(repo ? { repo: { mode: repo["mode"] as string, branch: typeof repo["branch"] === "string" ? repo["branch"] : "", detached: repo["detached"] === true, ...text("remote"), ...text("head"), ...text("problem"), ...(repo["branchFrom"] === "written" || repo["branchFrom"] === "checkout" ? { branchFrom: repo["branchFrom"] } : {}) } } : {}) } as unknown as DoctorReport;
 }
 
 /**

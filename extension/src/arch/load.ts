@@ -20,7 +20,7 @@ export interface ArchRead {
   /** when doctor was read (ms): the head line says how long ago */
   readonly repoReadAt?: number;
   /** doctor's refusal (a branch mismatch), as the cockpit says it */
-  readonly refused?: { readonly reason: string; readonly written?: string; readonly checkout?: string };
+  readonly refused?: { readonly reason: string; readonly code?: string; readonly written?: string; readonly checkout?: string };
   /** key id -> name, from the trust ring (`show/snapshot` names) */
   readonly names: Readonly<Record<string, string>>;
   readonly total: Loadable<number>;

@@ -4,7 +4,7 @@
 import type { SourcePullFailed } from "./events.js";
 import type { StatusId } from "./ui/host.js";
 import type { SourceStatus } from "./transport/setup.js";
-import { attention, failedPulls, isBranchMismatch, type BranchMismatch, type PullFail } from "./transport-state.js";
+import { attention, BRANCH_MISMATCH_CODE, failedPulls, isBranchMismatch, type BranchMismatch, type PullFail } from "./transport-state.js";
 
 export interface WatchHost {
   setStatus(id: StatusId, text: string, tooltip?: string, command?: string, tone?: "warning" | "error"): void;
@@ -50,8 +50,18 @@ export class TransportWatch {
   /** The refusal as doctor says it in fields (written and checkout): the two branches are shown; never parsed from a text. */
   refused(r: { reason: string; written?: string; checkout?: string }): void {
     this.host.log(`transport: ${r.reason}`);
-    this.mismatch = { message: r.reason, ...(r.written ? { written: r.written } : {}), ...(r.checkout ? { checkout: r.checkout } : {}) };
+    this.mismatch = { message: r.reason, ...(r.written ? { written: r.written } : {}), ...(r.checkout !== undefined ? { checkout: r.checkout } : {}) };
     this.show();
+  }
+
+  /**
+   * Any refusal the cockpit gave (an ask's, the initialize's): the code binding.branch-mismatch with its branches as fields is the
+   * structured case; a cockpit without the code gives only the message, which is shown as it is.
+   */
+  refusedBy(r: { code: string; reason: string; branch?: { written: string; checkout: string } }): void {
+    if (r.code === BRANCH_MISMATCH_CODE && r.branch) this.refused({ reason: r.reason, written: r.branch.written, checkout: r.branch.checkout });
+    else if (r.code === BRANCH_MISMATCH_CODE) this.refusal(`${r.reason} (branch mismatch)`);
+    else this.refusal(r.reason);
   }
 
   /** The cockpit answered: a mismatch is over. */
@@ -76,4 +86,45 @@ export class TransportWatch {
     const a = attention(this.mismatch, fails, this.now());
     this.host.setStatus("transport", a?.text ?? "", a?.tooltip, a ? this.command : undefined, a?.tone);
   }
+}
+
+/**
+ * The transport as the workbench uses it, with its refusals and answers watched: a refusal with the code binding.branch-mismatch (an ask's,
+ * serve's initialize, doctor's `refused`) goes to the status item; any answer that is not a refusal ends it. The calls themselves are untouched.
+ */
+export function observed<T extends object>(t: T, watch: TransportWatch): T {
+  const see = (v: unknown): void => {
+    if (!v || typeof v !== "object") return;
+    const o = v as { ok?: unknown; refusal?: { code: string; reason: string; branch?: { written: string; checkout: string } }; refused?: { reason: string; written?: string; checkout?: string } };
+    if (o.ok === false && o.refusal) watch.refusedBy(o.refusal);
+    else if (o.refused) watch.refused(o.refused);
+    else watch.answered();
+  };
+  return new Proxy(t, {
+    get(target, key, receiver) {
+      const v = Reflect.get(target, key, receiver) as unknown;
+      if (typeof v !== "function" || typeof key !== "string" || !/^(ask|say|sayBatch|publish|templates|list|doctor|version|uiList|uiCat|uiCatMany|graph|federationList|trustList|configGet|indexStatus|indexRegistries|identity|sessionWakes|install|workflowRun)$/.test(key)) return typeof v === "function" ? (v as (...a: unknown[]) => unknown).bind(target) : v;
+      return (...a: unknown[]) => {
+        let r: unknown;
+        try {
+          r = (v as (...x: unknown[]) => unknown).apply(target, a);
+        } catch (e) {
+          throw e;
+        }
+        if (!r || typeof (r as Promise<unknown>).then !== "function") return r;
+        return (r as Promise<unknown>).then(
+          (out) => {
+            see(out);
+            return out;
+          },
+          (e: unknown) => {
+            const ref = (e as { refusal?: { code: string; reason: string; branch?: { written: string; checkout: string } } } | undefined)?.refusal;
+            if (ref) watch.refusedBy(ref);
+            else if (e instanceof Error) watch.refusal(e.message);
+            throw e;
+          },
+        );
+      };
+    },
+  });
 }
