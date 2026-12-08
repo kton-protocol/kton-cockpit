@@ -106,4 +106,18 @@ export function waitingAnswers(messages: readonly Row[], k: WindowKeys): Waiting
   return oldestFirst(out.map((w) => w.answer)).map((a) => out.find((w) => w.answer === a) as WaitingAnswer);
 }
 
+/**
+ * A Noted, as the Noted act writes it: an `announces` with `answers` the message and the text EXACTLY "noted". Only that shape:
+ * any other text, a longer one that contains "noted" too, is a normal message. A Noted is no open item of its own.
+ */
+export function isNoted(m: Row): boolean {
+  return kindEnds(m["kind"]) === "announces" && !!m["answers"] && m["text"] === "noted";
+}
+
+/** The Noteds of a message (muted on its row and in its thread), oldest first. */
+export function notedOf(messages: readonly Row[], msg: string | undefined): Row[] {
+  if (!msg) return [];
+  return oldestFirst(messages.filter((n) => isNoted(n) && idOf(n["answers"] as string) === idOf(msg)));
+}
+
 const kindEnds = (kind: string | undefined): string => (kind ?? "").replace(/[#/]$/, "").split(/[#/]/).pop() ?? "";

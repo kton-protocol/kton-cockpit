@@ -23,7 +23,7 @@ import type { Control, MirrorPackage, ViewerTree } from "../packages/model.js";
 import type { TreeNode, UiHost } from "./host.js";
 import type { Queries, Row } from "./queries.js";
 import { idOf, kindOf, rowsOf } from "./queries.js";
-import { ageText, namedForMe, oldestFirst, waitingAnswers } from "./waiting.js";
+import { ageText, isNoted, namedForMe, notedOf, oldestFirst, waitingAnswers } from "./waiting.js";
 import { composePage, decisionPage, parseOptions, resultsPage, signBatchDetail, signDialogDetail, signerLabel, threadPage } from "./pages.js";
 import type { Surface, SurfaceSource } from "./surfaces.js";
 import { CachedRead, readStartupKey } from "../startup-cache.js";
@@ -759,7 +759,7 @@ export class Workbench {
     const answered = new Set(this.answers.map((a) => a["answers"]).filter((x): x is string => !!x));
     const inSurface = this.areaFilter();
     // a withdrawal is no open message: it ends a request and its answers, and says nothing to answer
-    const open = this.messages.filter((m) => !answered.has(m["msg"] ?? "") && inSurface(m["area"]) && kindOf(m["kind"] ?? "") !== "withdraws");
+    const open = this.messages.filter((m) => !answered.has(m["msg"] ?? "") && inSurface(m["area"]) && kindOf(m["kind"] ?? "") !== "withdraws" && !isNoted(m));
     const decisions = this.openDecisions().filter((d) => inSurface(d["area"]));
     this.host.setTree("home", this.homeNodes(open, decisions));
     this.host.setTree("inbox", this.inboxNodes(open));
@@ -909,13 +909,19 @@ export class Workbench {
     return this.signThroughDialog({ kind: "sign", about: id, fields }, control, `Noted: ${row["title"] ?? id}`);
   }
 
+  /** " · noted by <signer label> · 2 h" on a message somebody noted (muted: the row's description); "" when nobody did. */
+  private notedNote(msg: string | undefined): string {
+    const now = Date.now();
+    return notedOf(this.messages, msg).map((n) => ` · noted by ${signerLabel(n["from"], n["fromTier"])}${ageText(n["when"], now) ? ` · ${ageText(n["when"], now)}` : ""}`).join("");
+  }
+
   private inboxNodes(open: readonly Row[]): TreeNode[] {
     return [...open]
       .sort((a, b) => (b["when"] ?? "").localeCompare(a["when"] ?? ""))
       .map((m) => ({
         id: `m:${m["msg"]}`,
         label: m["title"] ?? "(no title)",
-        description: `${kindOf(m["kind"] ?? "")} · ${m["area"] ?? ""} · ${signerLabel(m["from"], m["fromTier"])}${this.stale ? " · stale" : ""}`,
+        description: `${kindOf(m["kind"] ?? "")} · ${m["area"] ?? ""} · ${signerLabel(m["from"], m["fromTier"])}${this.notedNote(m["msg"])}${this.stale ? " · stale" : ""}`,
         command: { id: CMD.openThread, args: [m["msg"]] },
       }));
   }
@@ -928,7 +934,7 @@ export class Workbench {
     this.host.showPanel(
       `thread:${msg}`,
       row["title"] ?? "Message",
-      threadPage(row, ans, nonce(), { answerable: ans.length === 0, ...(cannot ? { cannotSign: cannot } : {}), ...view }),
+      threadPage(row, ans, nonce(), { answerable: ans.length === 0, ...(cannot ? { cannotSign: cannot } : {}), noted: notedOf(this.messages, msg).map((n) => `noted by ${signerLabel(n["from"], n["fromTier"])}${ageText(n["when"], Date.now()) ? ` · ${ageText(n["when"], Date.now())}` : ""}`), ...view }),
       ans.length === 0 ? (m) => void this.onThreadIntent(row, m) : undefined,
       !this.quiet,
     );
