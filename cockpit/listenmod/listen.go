@@ -851,6 +851,10 @@ type ListenRequest struct {
 	As string
 }
 
+// pullClock is the time the listener's pull schedule reads; a test gives it a clock that moves per pass, so the
+// schedule is checked without depending on how fast a runner makes passes (cockpit-runtime bea04f42).
+var pullClock = time.Now
+
 // PullTimeout bounds one pull of the listener, well below the default PullEvery: a remote that stalls (a
 // hanging connection) fails that pull, and the pass reads what is there, instead of stopping every pass while
 // the sources' lock is held (kton-review F1 on #447). The listener's git never prompts (source.NonInteractive).
@@ -891,7 +895,7 @@ func Listen(ctx context.Context, c *cockpit.Cockpit, in ListenRequest, report fu
 	for {
 		var pulled []cockpit.Synced
 		var pullErr error
-		if pullEvery > 0 && (lastPull.IsZero() || time.Since(lastPull) >= pullEvery) {
+		if pullEvery > 0 && (lastPull.IsZero() || pullClock().Sub(lastPull) >= pullEvery) {
 			// Before the pass, not inside it: the pull holds the sources' cache alone, the pass's reads share it.
 			pctx, cancel := context.WithTimeout(source.NonInteractive(ctx), PullTimeout)
 			pulled, pullErr = pullSources(pctx, c)
@@ -899,7 +903,7 @@ func Listen(ctx context.Context, c *cockpit.Cockpit, in ListenRequest, report fu
 				pullErr = fmt.Errorf("the pull timed out after %s: %w", PullTimeout, pullErr)
 			}
 			cancel()
-			lastPull = time.Now()
+			lastPull = pullClock()
 		}
 		res, err := l.Pass(ctx, cursor)
 		if err == nil {
