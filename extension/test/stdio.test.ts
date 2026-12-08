@@ -330,3 +330,17 @@ test("stdio: a cockpit that is alive but stopped reading its stdin (the pipe is 
   // the late callback (the process is killed, the writes fail) settles nothing again
   await new Promise((r) => setTimeout(r, 300));
 });
+
+test("stdio: ask kept goes over serve's ask with query kept and the claim id, and the answer's kept is read", async () => {
+  const { t, sent } = transport();
+  try {
+    const id = `sha256:${"c".repeat(64)}`;
+    const out = await t.ask({ query: "kept", ref: id });
+    assert.ok(out.ok);
+    assert.deepEqual(sent().find((m) => m.method === "ask")?.params, { query: "kept", ref: id });
+    assert.equal(out.value.kept?.record, "shared");
+    assert.equal(out.value.kept?.files[0]?.current, "same");
+  } finally {
+    t.dispose();
+  }
+});

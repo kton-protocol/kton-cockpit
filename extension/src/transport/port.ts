@@ -206,7 +206,31 @@ export interface AskResult {
   /** cockpit #405: what the person should know about this answer (e.g. the checkout's own key is in no trust tier); never changes it */
   readonly warnings?: readonly string[];
   readonly results?: SparqlResults;
+  /** `ask kept` (cockpit SPEC §9.12): the files a claim is about, as its say recorded them */
+  readonly kept?: KeptAnswer;
   readonly [more: string]: unknown;
+}
+
+/** One file of `ask kept`: the record's path, hash, size, where and why, and how it stands now. */
+export interface KeptFileState {
+  readonly path: string;
+  readonly hash?: string;
+  readonly size?: number;
+  readonly where?: string;
+  readonly why?: string;
+  /** the working copy against the hash: same, changed or gone; empty when the record has no hash or the path is not one in the repository */
+  readonly current?: string;
+  /** the signed bytes are in this checkout's content stores now */
+  readonly here?: boolean;
+  /** the claim, in this repository's registry, carries the hash (the record itself is unsigned) */
+  readonly signed?: boolean;
+}
+
+export interface KeptAnswer {
+  readonly claim: string;
+  /** the record read: local, shared or none */
+  readonly record: "local" | "shared" | "none";
+  readonly files: readonly KeptFileState[];
 }
 
 export interface SparqlResults {

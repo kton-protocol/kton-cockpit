@@ -296,3 +296,13 @@ test("say --batch on an old cockpit: the version is read once, the batch is BATC
   assert.equal(cockpitHasBatch("cockpit v0.6.0"), true);
   assert.equal(cockpitHasBatch("cockpit (devel)"), true);
 });
+
+test("ask kept over the command line: the JSON form with query kept and the claim id; the answer's kept is read", async () => {
+  const id = `sha256:${"c".repeat(64)}`;
+  const kept = { claim: id, record: "local", files: [{ path: "a.txt", hash: `sha256:${"a".repeat(64)}`, where: "shared", current: "changed", here: true, signed: true }] };
+  const { transport, argvLog } = fakeCockpit([{ argv0: "ask", stdout: JSON.stringify({ query: "kept", ref: "", raw: "", kept }) }]);
+  const out = await transport.ask({ query: "kept", ref: id });
+  assert.ok(out.ok);
+  assert.deepEqual(argvLog()[0], ["ask", JSON.stringify({ query: "kept", ref: id })]);
+  assert.equal(out.value.kept?.files[0]?.current, "changed");
+});

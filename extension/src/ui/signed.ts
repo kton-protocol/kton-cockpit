@@ -17,6 +17,7 @@ export const SIGNED_TEXT = {
   compare: "Compare with working copy",
   big: "not kept: larger than 64 MiB",
   off: "not kept: this repository keeps no copies",
+  otherCheckout: "kept only in another checkout",
   notHere: "not on this machine; a pull may bring it",
   mismatch: "the kept copy does not match its hash; not opened",
   tab: (name: string, day: string, h8: string) => `${name} (signed ${day}, ${h8})`,

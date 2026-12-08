@@ -2,7 +2,7 @@
 // It wires the core (transport, identity, sign, intents, poll) to a UiHost. No VS Code here.
 
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import type { EventsSource, Outcome, TemplateInfo, Transport } from "../transport/port.js";
+import type { EventsSource, KeptAnswer, Outcome, TemplateInfo, Transport } from "../transport/port.js";
 import { warningLine, warningsOf } from "./../warnings.js";
 import { Dedupe, Learned, kindOf as eventKind, type IndexMoved } from "../events.js";
 import { TransportError, TransportNotSent } from "../transport/port.js";
@@ -24,7 +24,7 @@ import type { TreeNode, UiHost } from "./host.js";
 import type { Queries, Row } from "./queries.js";
 import { idOf, kindOf, rowsOf } from "./queries.js";
 import { ageText, isNoted, namedForMe, notedOf, oldestFirst, waitingAnswers } from "./waiting.js";
-import { SIGNED_TEXT, findSigned, isText, sizeText, workingState, type KeptNote } from "./signed.js";
+import { SIGNED_TEXT, findSigned, isText, localPath, sizeText, workingState, type KeptNote } from "./signed.js";
 import { FIELDS_QUERY, FIND_QUERY, RELATED_QUERY, claimPage, claimTitle, dayMonth, distinctClaims, fileCandidates, type SignedRow, hexOfId, pickDigits, iriOfHex, pickLabel, short8, tooShortId, type FieldRow, type RelatedRow } from "./claim.js";
 import { composePage, decisionPage, parseOptions, resultsPage, signBatchDetail, signDialogDetail, signerLabel, threadPage } from "./pages.js";
 import type { Surface, SurfaceSource } from "./surfaces.js";
@@ -1134,9 +1134,10 @@ export class Workbench {
    * the path is known only for a file this window signed itself. The bytes come from `.kton/blobs`, then `.kton/local/blobs`,
    * checked against the hash; never from the working copy.
    */
-  private async signedRowsOf(claimId: string, pred: string | undefined, fields: readonly FieldRow[]): Promise<Array<{ row: SignedRow; abs?: string }>> {
+  private async signedRowsOf(claimId: string, pred: string | undefined, fields: readonly FieldRow[], kept?: KeptAnswer): Promise<Array<{ row: SignedRow; abs?: string }>> {
     const root = this.host.repoRoot;
     if (!root) return [];
+    if (kept && kept.record !== "none") return this.keptRows(root, kept);
     const out: Array<{ row: SignedRow; abs?: string }> = [];
     const tpl = pred ? this.templates.find((t) => t.predicate === pred) : undefined;
     for (const c of fileCandidates(fields)) {
@@ -1156,10 +1157,57 @@ export class Workbench {
     return out;
   }
 
+  /**
+   * The rows from the cockpit's record of what the say kept (`ask kept`), for every listed file. The path is shown and its working
+   * file compared only as the answer says (`current`), and only inside the repository; the bytes opened are the verified blob.
+   * "unchanged since" and "changed since" only when the claim carries the hash (`signed`): the record itself is unsigned.
+   */
+  private async keptRows(root: string, kept: KeptAnswer): Promise<Array<{ row: SignedRow; abs?: string }>> {
+    const out: Array<{ row: SignedRow; abs?: string }> = [];
+    for (const k of kept.files) {
+      const hex = hexOfId(k.hash);
+      if (!hex || !k.path) continue;
+      const f = await findSigned(root, hex);
+      const why = k.why ?? "";
+      const missing: SignedRow["state"] = kept.record === "shared" && k.here !== true && k.where === "local" ? "otherCheckout" : /keepMaxBytes/.test(why) ? "big" : /claims\.keep is off/.test(why) ? "off" : "notHere";
+      const state: SignedRow["state"] = f.kind === "found" ? (isText(f.bytes) ? "found" : "binary") : f.kind === "mismatch" ? "mismatch" : missing;
+      if (f.kind === "mismatch") this.host.log(`the kept copy (${f.where}) of sha256:${hex} hashes to ${f.actual}; not opened`);
+      const abs = localPath(root, k.path);
+      const signed = k.signed === true;
+      const work = k.current === "gone" ? "absent" : signed && k.current === "same" ? "unchanged" : signed && k.current === "changed" ? "changed" : undefined;
+      out.push({
+        row: { name: k.path, hex, state, record: true as const, compare: signed && abs !== undefined, ...(f.kind === "found" && state === "binary" ? { size: sizeText(f.bytes.length) } : {}), ...(work ? { work } : {}) },
+        ...(abs ? { abs } : {}),
+      });
+    }
+    return out;
+  }
+
+  /** Whether this connection's cockpit knows `ask kept`: unknown once it refused the query, and then not asked again. */
+  private keptUnsupported = false;
+
+  /** `ask kept` for a claim; undefined when the cockpit does not know the query (remembered), or cannot answer: the page is as it was. */
+  private async askKept(hex: string): Promise<KeptAnswer | undefined> {
+    if (this.keptUnsupported) return undefined;
+    try {
+      const out = await this.t.ask({ query: "kept", ref: `sha256:${hex}` });
+      if (!out.ok) {
+        if (/unknown query/i.test(out.refusal.reason)) this.keptUnsupported = true;
+        else this.host.log(`ask kept: ${out.refusal.reason}`);
+        return undefined;
+      }
+      const k = out.value.kept;
+      return k && ["local", "shared", "none"].includes(k.record) && Array.isArray(k.files) ? k : undefined;
+    } catch (e) {
+      this.host.log(`ask kept failed: ${describe(e)}`);
+      return undefined;
+    }
+  }
+
   /** Open the signed version of a row (or a diff against the working file), after checking its bytes again. Never the working copy. */
   private async openSignedFile(x: { row: SignedRow; abs?: string } | undefined, compare: boolean, when: string | undefined): Promise<void> {
     const root = this.host.repoRoot;
-    if (!x || !root || x.row.state !== "found") return;
+    if (!x || !root || x.row.state !== "found" || (compare && x.row.compare === false)) return;
     const f = await findSigned(root, x.row.hex);
     if (f.kind !== "found") {
       this.host.log(f.kind === "mismatch" ? `the kept copy (${f.where}) of sha256:${x.row.hex} hashes to ${f.actual}; not opened` : `no kept copy of sha256:${x.row.hex}`);
@@ -1190,6 +1238,7 @@ export class Workbench {
       return rowsOf(out.value).map(map);
     };
     try {
+      const keptAsk = this.askKept(hex); // in parallel with the other asks; never rejects
       const [fieldRows, relatedRows] = await this.working(`Reading claim ${short8(hex)}…`, () => Promise.all([read(FIELDS_QUERY, (r) => r), read(RELATED_QUERY, (r) => r)]));
       // one row per triple, and per related claim: a claim with two signers (or two titles) comes back once per binding.
       // The signers' labels are joined ("Requests by alice, bob"), the first title and template kept.
@@ -1214,7 +1263,7 @@ export class Workbench {
       const subject = claimSubject(iri, meta["pred"]);
       const nodes = this.packages.slotNodes(subject);
       const withTitle: Row = { ...meta };
-      const signed = await this.signedRowsOf(`sha256:${hex}`, meta["pred"], fields);
+      const signed = await this.signedRowsOf(`sha256:${hex}`, meta["pred"], fields, await keptAsk);
       this.host.showPanel(
         `claim:${hex}`,
         `Claim ${short8(hex)}`,

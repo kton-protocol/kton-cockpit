@@ -31,6 +31,9 @@ test("findSigned: shared first, then local; a wrong hash is a mismatch, nothing 
   assert.equal((await findSigned(root, c)).kind, "mismatch");
   assert.equal((await findSigned(root, hexOf("d"))).kind, "missing");
   assert.equal((await findSigned(root, "../../etc/passwd")).kind, "missing");
+  // a file where "../x" would lead (.kton/x): only the hex check keeps it out
+  mkdirSync(join(root, ".kton"), { recursive: true });
+  writeFileSync(join(root, ".kton", "x"), "not a blob");
   assert.equal((await findSigned(root, "../x")).kind, "missing");
 });
 

@@ -79,9 +79,15 @@ class FakeTransport implements Transport {
   asked: AskRequest[] = [];
   /** cockpit #405: the warnings every ask answer carries (the own key is in no trust tier) */
   askWarnings: string[] = [];
+  /** `ask kept`: undefined is a cockpit that does not know the query (an older one) */
+  kept: import("../src/transport/port.js").KeptAnswer | undefined;
   async ask(req: AskRequest): Promise<Outcome<AskResult>> {
     if (this.askError) throw this.askError;
     this.asked.push(req);
+    if (req.query === "kept") {
+      if (!this.kept) return { ok: false, refusal: { code: "argument", reason: 'unknown query "kept" (must be one of: record, producer, uses, lineage, reproductions, about, by, scope, ray, sparql, feed)' } };
+      return { ok: true, value: { query: "kept", ref: "", raw: "", kept: this.kept } };
+    }
     // a named query (from an admitted package) answers under "N <name>", a query text under itself
     const key = req.name !== undefined ? `N ${req.name}` : (req.sparql ?? "");
     return { ok: true, value: { query: "sparql", ref: "", raw: "", sparql: { rows: this.answers[key] ?? [] }, ...(this.askWarnings.length ? { warnings: this.askWarnings } : {}) } };
@@ -2687,4 +2693,114 @@ test("a co-signed referenced claim and a co-signed answer come back once per bin
   assert.equal((html.match(/<td><code>https:\/\/kton\.dev\/v\/lab\/answers<\/code>/g) ?? []).length, 1, "one All fields triple");
   assert.equal((html.match(/Answered by:/g) ?? []).length, 1, "one Answered by line");
   assert.match(html, /Answered by: <a[^>]*>Done by alice, bob<\/a>/);
+});
+
+// --- B11 follow-up: `ask kept` gives the rows their path, status and reason ---
+
+async function keptWindow(files: Array<Record<string, unknown>>, record: "local" | "shared" | "none", blobs: Record<string, string> = {}, extraFields: Array<Record<string, string>> = []) {
+  const { mkdtempSync, mkdirSync, writeFileSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { createHash } = await import("node:crypto");
+  const { FIND_QUERY, FIELDS_QUERY } = await import("../src/ui/claim.js");
+  const root = mkdtempSync(join(tmpdir(), "signed-"));
+  const hexOfText = (x: string) => createHash("sha256").update(x).digest("hex");
+  for (const text of Object.values(blobs)) {
+    const hx = hexOfText(text);
+    mkdirSync(join(root, ".kton", "blobs", hx.slice(0, 2)), { recursive: true });
+    writeFileSync(join(root, ".kton", "blobs", hx.slice(0, 2), hx), text);
+  }
+  const t = new FakeTransport();
+  t.answers[FIND_QUERY] = [FIND_ROW("a")];
+  t.answers[FIELDS_QUERY] = extraFields;
+  t.kept = { claim: sha("a"), record, files: files as never };
+  const h = new FakeHost();
+  h.repoRoot = root;
+  const wb = new Workbench(t, h, queries, identity, { ...DEFAULT_CONFIG, surfaceSource: { surfaces: async () => SURFACES }, lockRetry: { attempts: 3, delayMs: 1 } }, new Scheduler(manualClock));
+  await wb.start();
+  await wb.refresh();
+  return { t, h, wb, root, hexOfText };
+}
+
+test("ask kept: each status mapping, compare only for a changed file the claim carries, and the reasons a copy is not here", async () => {
+  const B = { a: "text a", b: "text b", c: "text c", d: "text d" };
+  const { createHash } = await import("node:crypto");
+  const hx = (x: string) => `sha256:${createHash("sha256").update(x).digest("hex")}`;
+  const f = (path: string, hash: string, extra: Record<string, unknown> = {}) => ({ path, hash, size: 1, where: "shared", current: "same", here: true, signed: true, ...extra });
+  const { h, wb } = await keptWindow([
+    f("same-signed.txt", hx(B.a)),
+    f("same-unsigned.txt", hx(B.b), { signed: false }),
+    f("changed-signed.txt", hx(B.c), { current: "changed" }),
+    f("changed-unsigned.txt", hx(B.d), { current: "changed", signed: false }),
+    f("gone.txt", `sha256:${"1".repeat(64)}`, { current: "gone", here: false }),
+    f("elsewhere.txt", `sha256:${"2".repeat(64)}`, { where: "local", here: false, current: "" }),
+    f("big.bin", `sha256:${"3".repeat(64)}`, { where: "no", why: "larger than claims.keepMaxBytes", here: false, current: "" }),
+    f("off.txt", `sha256:${"4".repeat(64)}`, { where: "no", why: "claims.keep is off", here: false, current: "" }),
+    f("plain.txt", `sha256:${"5".repeat(64)}`, { here: false, current: "" }),
+  ], "shared", B);
+  await wb.openById("aaaaaaaa");
+  const html = h.panels.at(-1)?.html ?? "";
+  const row = (name: string) => new RegExp(`<div class="ref" data-testid="signed-file">(?:<a[^>]*>|<span data-testid="signed-name">)${name.replace(".", "\\.")}</(?:a|span)> · <span[^>]*>signed [0-9a-f]{8}</span>([^]*?)</div>`).exec(html)?.[1] ?? "<none>";
+  assert.equal(row("same-signed.txt"), " · unchanged since");
+  assert.equal(row("same-unsigned.txt"), "", "unsigned: no unchanged or changed status");
+  assert.match(row("changed-signed.txt"), /^ · changed since · <a href="#" data-compare="2"[^>]*>Compare with working copy<\/a>$/);
+  assert.equal(row("changed-unsigned.txt"), "", "unsigned: no status, no compare");
+  assert.match(row("gone.txt"), /^ · not in this workspace · <span class="muted">not on this machine; a pull may bring it<\/span>$/);
+  assert.match(row("elsewhere.txt"), /<span class="muted">kept only in another checkout<\/span>/);
+  assert.match(row("big.bin"), /not kept: larger than 64 MiB/);
+  assert.match(row("off.txt"), /not kept: this repository keeps no copies/);
+  assert.match(row("plain.txt"), /not on this machine; a pull may bring it/);
+  assert.equal((html.match(/data-compare=/g) ?? []).length, 1);
+  assert.equal((html.match(/data-signed=/g) ?? []).length, 4, "only copies that are here are links");
+});
+
+test("ask kept: the working file is gone but the row says so even for a file not here; the bytes opened are the blob", async () => {
+  const { createHash } = await import("node:crypto");
+  const { writeFileSync } = await import("node:fs");
+  const { join } = await import("node:path");
+  const text = "signed bytes";
+  const hash = `sha256:${createHash("sha256").update(text).digest("hex")}`;
+  const { h, wb, root } = await keptWindow([{ path: "w.txt", hash, size: 1, where: "shared", current: "changed", here: true, signed: true }], "local", { a: text });
+  writeFileSync(join(root, "w.txt"), "working bytes");
+  await wb.openById("aaaaaaaa");
+  h.panels.at(-1)?.onMessage?.({ kind: "signed", index: 0 });
+  h.panels.at(-1)?.onMessage?.({ kind: "compare", index: 0 });
+  await new Promise((r) => setTimeout(r, 50));
+  assert.equal(h.signedOpened[0]?.text, text);
+  assert.equal(h.compared[0]?.text, text);
+  assert.equal(h.compared[0]?.working, join(root, "w.txt"));
+});
+
+test("ask kept: record none falls back to this window's own notes; an unknown-query refusal falls back and is remembered", async () => {
+  const none = await keptWindow([], "none", {}, [{ p: "https://kton.dev/v/lab/file", o: `sha256:${"7".repeat(64)}` }]);
+  (none.wb as unknown as { noteKept(id: string, k: unknown): void }).noteKept(sha("a"), [{ path: "mine.txt", hash: `sha256:${"7".repeat(64)}`, where: "no", why: "larger than claims.keepMaxBytes" }]);
+  await none.wb.openById("aaaaaaaa");
+  assert.match(none.h.panels.at(-1)?.html ?? "", /mine\.txt<\/span> · <span[^>]*>signed 77777777<\/span> · <span class="muted">not kept: larger than 64 MiB/);
+  // an older cockpit: the query is refused as unknown, the page is as it was, and the query is not asked again
+  const old = await keptWindow([], "shared", {}, [{ p: "https://kton.dev/v/lab/file", o: `sha256:${"7".repeat(64)}` }]);
+  old.t.kept = undefined;
+  (old.wb as unknown as { noteKept(id: string, k: unknown): void }).noteKept(sha("a"), [{ path: "mine.txt", hash: `sha256:${"7".repeat(64)}`, where: "no", why: "claims.keep is off" }]);
+  await old.wb.openById("aaaaaaaa");
+  assert.match(old.h.panels.at(-1)?.html ?? "", /mine\.txt<\/span>/);
+  assert.equal(old.h.errors.length, 0, "never an error on the page");
+  await old.wb.openById("aaaaaaaa");
+  assert.equal(old.t.asked.filter((a) => a.query === "kept").length, 1, "remembered: asked once");
+});
+
+test("ask kept: a path out of the repository is shown as text, never compared or hashed outside the root", async () => {
+  const { createHash } = await import("node:crypto");
+  const text = "t";
+  const hash = `sha256:${createHash("sha256").update(text).digest("hex")}`;
+  const { h, wb } = await keptWindow([
+    { path: "../outside.txt", hash, where: "shared", current: "changed", here: true, signed: true },
+    { path: "/etc/hostname", hash, where: "shared", current: "changed", here: true, signed: true },
+  ], "shared", { a: text });
+  await wb.openById("aaaaaaaa");
+  const html = h.panels.at(-1)?.html ?? "";
+  assert.match(html, /\.\.\/outside\.txt/);
+  assert.doesNotMatch(html, /data-compare=/);
+  h.panels.at(-1)?.onMessage?.({ kind: "compare", index: 0 });
+  h.panels.at(-1)?.onMessage?.({ kind: "compare", index: 1 });
+  await new Promise((r) => setTimeout(r, 50));
+  assert.equal(h.compared.length, 0);
 });
