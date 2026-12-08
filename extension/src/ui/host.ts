@@ -86,6 +86,8 @@ export interface UiHost {
   error(text: string): void;
   /** The local output channel (O7): ask calls and refused intents, never signed. */
   log(line: string): void;
+  /** Run `work` while a visible, non-blocking "working" notice shows `title` (VS Code: a progress notification). */
+  progress?<T>(title: string, work: () => Promise<T>): Promise<T>;
   /** A short message in the status bar, gone after a few seconds; no toast. */
   statusMessage?(text: string): void;
   /** Run another extension's command if that extension is installed; false if it is not. */
