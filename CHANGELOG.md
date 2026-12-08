@@ -1,6 +1,23 @@
 # Changelog
 
-## Unreleased
+## v0.5.24 — 2026-12-08
+
+A listener pulls its git sources (#447, MH 08.12.): personas federating each other by branches of one remote
+(ADR-027) now wake for a claim another persona pushed, without anyone running `federation pull`. Also two
+workbench follow-ups to the Claim page's signed files (#448, #449). kton v0.5.4, ktonpkg v0.11.0, unchanged.
+Reviewed by kton-review.
+
+### Migrating from v0.5.23
+
+- **Listeners with git sources fetch now:** `listen run` pulls them before its first pass and then at most every
+  30 s (`--pull-every DURATION|off`). A host job that ran `federation pull` for a listener is no longer needed.
+- **`federation pull`** takes at most one source name; a source that fails no longer stops the ones after it.
+
+### Workbench (extension/)
+
+- **Signed files follow-ups** (#448, #449): the signed version opens as the relabelled document, a hash that is
+  both in the keep record and in a field gets one row, the hash chips' screen-reader text is hidden, and the
+  signed version opens beside the Claim page only from 800 px of page width (else in the same group).
 
 ### Fixed
 
@@ -11,9 +28,9 @@
   every pullable source before its first pass and then at most every `ListenRequest.PullEvery` (Go `0`: 30 s;
   negative: never; `listen run --pull-every DURATION|off`). A failed pull does not stop the listener: the pass
   reads what the cache holds and says why in `pullError`. One pull ends within 20 s and the listener's git never
-  prompts (ssh in batch mode), so a stalled remote or a password prompt fails the pull, not the passes. The sources a
-  pull moved are in `pulled` (both additive
-  in the pass's JSON line; `listen run` also writes a line to stderr). Pulling is a Go API now,
+  prompts (prompts off; ssh in batch mode unless an ssh command is configured, which is kept as it is), so a stalled
+  remote or a password prompt fails the pull, not the passes. The sources a pull moved are in `pulled` (both
+  additive in the pass's JSON line; `listen run` also writes a line to stderr). Pulling is a Go API now,
   `cockpit.PullSources` / `Cockpit.PullSources`, which `federation pull`, `sync` and the listener call; a source
   that fails no longer keeps the sources after it from being pulled (the error still names it, exit 1)
   (SPEC §9.8, SPEC §12.7).
