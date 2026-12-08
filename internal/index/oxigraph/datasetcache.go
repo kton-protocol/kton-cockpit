@@ -188,6 +188,11 @@ var stageChunk = 32 << 20
 var staged atomic.Int64
 
 func (d *Daemon) stage(ctx context.Context, g string, qs []Quad) error {
+	return d.stageIn(ctx, g, qs, stageChunk, nil)
+}
+
+// stageIn is stage in requests of about chunk bytes; after, when not nil, runs after each request.
+func (d *Daemon) stageIn(ctx context.Context, g string, qs []Quad, chunk int, after func()) error {
 	staged.Add(1)
 	var b bytes.Buffer
 	send := func() error {
@@ -200,6 +205,9 @@ func (d *Daemon) stage(ctx context.Context, g string, qs []Quad) error {
 		}
 		_, err = d.do(req)
 		b.Reset()
+		if err == nil && after != nil {
+			after()
+		}
 		return err
 	}
 	for i, q := range qs {
@@ -208,7 +216,7 @@ func (d *Daemon) stage(ctx context.Context, g string, qs []Quad) error {
 		if q.S.Type == "bnode" || q.O.Type == "bnode" {
 			return fmt.Errorf("a blank node in the view (%s): the view is written in chunks, and a blank node cannot cross them", ntTerm(q.S))
 		}
-		if b.Len() >= stageChunk && i > 0 && q.S != qs[i-1].S {
+		if b.Len() >= chunk && i > 0 && q.S != qs[i-1].S {
 			if err := send(); err != nil {
 				return err
 			}
@@ -275,8 +283,10 @@ func (d *Daemon) sweepStaging(ctx context.Context, slot string) error {
 	if err != nil {
 		return err
 	}
+	// In chunks (evict.go, dropChunked): a build killed before its last update can leave staging as large as the
+	// view, and one DROP of it is a transaction the daemon holds whole in memory (cockpit-runtime 5796f463).
 	for _, row := range r.Rows {
-		if _, err := d.request(ctx, "/update", "", "update", "DROP SILENT GRAPH <"+row["g"]+">"); err != nil {
+		if err := d.dropChunked(ctx, row["g"]); err != nil {
 			return err
 		}
 	}

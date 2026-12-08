@@ -10,6 +10,15 @@
   query over its own triples (`protocolKind`, …) did not. The check now also counts the records the view attributes
   without their `prov:Activity` node, and such a view is built again whole, or the query fails (SPEC §12.4). One more
   query per build or patch, never on a warm query: about 3 ms for 1,000 attributed records, 23 ms for 10,000.
+- **A large registry's index still never finished** (cockpit-runtime 5796f463, ai1, v0.5.25: a 63,769-record
+  registry, a 1g or 2g daemon killed after about two minutes on every query, the same 1.47 GB of write-ahead log
+  left each time). The registry read did resume, but a view was put in place by one update copying every record
+  and every claim graph at once, which no such daemon held, and a build keeps nothing until its mark, so every
+  query built the view again from the start and died at the same point. And the daemon's memory grows with the
+  log written since it started, however small each step. Now the first build of a view writes its records,
+  scope graphs, union of the claims and chain in bounded steps before the small update that marks it; a
+  registry read and a first build flush the daemon between steps once the log is above the memory's threshold;
+  a killed build's staging is dropped in chunks. SPEC §12.4.
 
 ## v0.5.25 — 2026-12-08
 

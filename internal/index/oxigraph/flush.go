@@ -118,11 +118,17 @@ func (d *Daemon) flushBeforeBuild(ctx context.Context) *Flushed {
 // judged, when not negative, is the log to judge instead of the one there now (the smaller of the two counts): a
 // build judges what was there when its ask began.
 func (d *Daemon) flushIfLarge(ctx context.Context, judged int64) *Flushed {
+	return d.flushWhen(ctx, judged, flushThreshold, flushAbove)
+}
+
+// flushWhen is flushIfLarge with the log below which nothing is looked at (floor) and the log a daemon of a
+// memory limit flushes above (above) as arguments.
+func (d *Daemon) flushWhen(ctx context.Context, judged, floor int64, above func(memory string) int64) *Flushed {
 	if d.Dir == "" {
 		return nil
 	}
 	store := filepath.Join(d.Dir, "store")
-	if walSize(store) <= flushThreshold {
+	if walSize(store) <= floor {
 		return nil
 	}
 	ctx, unlock, ok, err := lockDaemon(ctx, d.Dir, true)
@@ -136,7 +142,8 @@ func (d *Daemon) flushIfLarge(ctx context.Context, judged int64) *Flushed {
 	if judged >= 0 && judged < wal {
 		judge = judged
 	}
-	if !ok || l.Container == "" || judge <= flushAbove(l.MemoryOrDefault()) || d.ping(ctx) != nil {
+	limit := above(l.MemoryOrDefault())
+	if !ok || l.Container == "" || judge <= limit || d.ping(ctx) != nil {
 		return nil
 	}
 	u, err := url.Parse(l.URL)
@@ -151,11 +158,13 @@ func (d *Daemon) flushIfLarge(ctx context.Context, judged int64) *Flushed {
 	began := time.Now()
 	fmt.Fprintf(os.Stderr, "cockpit: restarting the index daemon to flush %.2f GB of write-ahead log; queries wait for it\n", float64(wal)/(1<<30))
 	// The same port, so a cockpit that holds the daemon's address finds it there again.
-	_, err = run(ctx, engine, d.Dir, l.Image, l.MemoryOrDefault(), l.MemoryFrom, u.Port(), flushThreshold)
+	// The start flushes a log above the smaller of the two, so above whatever this restart is for.
+	optimizeAbove := min(limit, flushThreshold)
+	_, err = run(ctx, engine, d.Dir, l.Image, l.MemoryOrDefault(), l.MemoryFrom, u.Port(), optimizeAbove)
 	if err != nil && u.Port() != "" {
 		// The port was taken meanwhile: one the engine picks. The lock names it, and a request sent again
 		// after the restart goes there (afterRestart).
-		_, err = run(ctx, engine, d.Dir, l.Image, l.MemoryOrDefault(), l.MemoryFrom, "", flushThreshold)
+		_, err = run(ctx, engine, d.Dir, l.Image, l.MemoryOrDefault(), l.MemoryFrom, "", optimizeAbove)
 	}
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "cockpit: restarting the index daemon failed (%v); the next query starts it\n", err)
@@ -219,4 +228,44 @@ func (d *Daemon) afterRestart(req *http.Request, err error) *http.Request {
 	}
 	resent.Add(1)
 	return again
+}
+
+// The daemon's memory grows with the write-ahead log it was written in this session, whatever bounds each
+// transaction: a 512m daemon held 0.97 GB (0.46 GB of it swapped) after 0.78 GB of log written in loads of 4 MB, and
+// a 1g daemon reading a 63,769-record registry in bounded steps was killed every time (cockpit-runtime 5796f463).
+// So a registry read (applystep.go) and the first build of a view (assemble.go), which write in steps, flush
+// between their steps once the log is above stepFlushAt of the daemon's memory: a restart on the store, flushed,
+// as an idle or a sweep's flush does (flushIfLarge). Each step is committed, and nothing of the read or the build
+// is in flight between two steps, so the restart drops none of its writes; another cockpit's write in flight is
+// dropped and its build done again (errDropped), as with any flush. A read or a build that writes less than that
+// never flushes, so a cold build still does not wait for the flush of what it wrote (flushBeforeBuild).
+
+// stepFlushAt is the log a daemon with this memory limit flushes above between steps: flushAbove, and no more
+// than half the limit, since the memory grows to more than the log. A variable so a test can lower it.
+var stepFlushAt = func(memory string) int64 {
+	a := flushAbove(memory)
+	if n, ok := config.MemoryBytes(memory); ok && n/2 < a {
+		a = n / 2
+	}
+	return a
+}
+
+// stepFlushes counts the flushes between steps, for a test.
+var stepFlushes atomic.Int64
+
+// flushBetweenSteps flushes the daemon's store when its log is above stepFlushAt of its memory (see above). The
+// caller has nothing in flight. Nil when nothing was flushed.
+func (d *Daemon) flushBetweenSteps(ctx context.Context) *Flushed {
+	if d.Dir == "" {
+		return nil
+	}
+	l, ok := readLock(d.Dir)
+	if !ok || walSize(filepath.Join(d.Dir, "store")) <= stepFlushAt(l.MemoryOrDefault()) {
+		return nil
+	}
+	f := d.flushWhen(context.WithoutCancel(ctx), -1, 0, stepFlushAt)
+	if f != nil {
+		stepFlushes.Add(1)
+	}
+	return f
 }

@@ -2147,6 +2147,32 @@ resumed after any step holds, once done, what one uninterrupted read writes.
 > **Checked by:** `TestOxigraph_AReadStoppedAfterAStepResumesThere`, `TestOxigraph_AStepIsBoundedByBytesToo`,
 > `TestOxigraph_ADaemonKilledInAReadIsStartedAgainAndTheReadResumes` (`-tags docker`).
 
+Bounding each transaction does not bound the daemon: its memory grows with the log written since it started (a
+512m daemon held 0.97 GB, part of it swapped, after 0.78 GB of log written in loads of 4 MB). And a view was
+put in place by one update that copied every record into the view's records graph and every scope graph into
+the union of the claims, a transaction of several times the view's size; for a 63,769-record registry no 1g or
+2g daemon held it, and since a build keeps nothing until its mark, every query after built the view from the
+start and was killed at the same point, with the same 1.47 GB of log (cockpit-runtime 5796f463, ai1 08.12.). So:
+
+- A registry read, and the first build of a view, flush between their steps once the log is above the flush
+  threshold of the daemon's memory (above), and above half its limit at most: the same restart, done where
+  nothing of the read or build is in flight. A read or build that writes less never flushes.
+- The first build of a view (its slot has no mark, so no query reads any graph of it) writes the records graph,
+  each scope graph it projects (with its side graph) and the same quads into the union, and the chain graph in
+  steps of at most 2000 record graphs or 8 MiB of quads, before the update that marks the view, which then holds
+  only the reader graph, registrations, an adopted graph's addition to the union and the mark. The scope graphs
+  are listed in a staging graph of the slot before any of them is written, so the sweep never collects one as
+  unlisted, and that listing goes in the update that marks the view. A first build killed midway leaves the
+  listing and partly written graphs; the next build of the slot drops its staging, and empties the records,
+  union and chain graphs, in chunks, before it writes them again. Its view is the same, triple for triple, as one
+  put in place in one update. Staging is dropped in chunks too.
+- A build over a view that has a mark still puts it in place in one update, since a query may read the view
+  meanwhile; it is not bounded yet.
+
+> **Checked by:** `TestOxigraph_AFirstBuildWritesTheViewInBoundedSteps`,
+> `TestOxigraph_AReadFlushesBetweenItsStepsOnceTheLogIsLarge`,
+> `TestOxigraph_ADaemonKilledInAFirstBuildIsStartedAgainAndTheBuildCompletes` (`-tags docker`).
+
 A running daemon never flushes its write-ahead log, and its memory grows with the log, not with what the store
 holds (1.6-2.0 GB after a join of ~93 lanes, 0.1 GB after a restart). So every build (whole or patch), before it
 writes, whether or not the sweep's eviction is due or another build runs, when the log was over the threshold already as

@@ -329,10 +329,15 @@ func (d *Daemon) buildWhole(ctx context.Context, in patchIn, def, named []string
 		return viewIRI(slot) + ":staging:" + hex.EncodeToString(nonce) + ":" + strconv.Itoa(n)
 	}
 	var staged []string
+	// A first build's graphs written in steps (below), emptied again when it fails before its mark.
+	var stepped []string
 	defer func() {
 		if err != nil {
 			for _, g := range staged {
 				_, _ = d.request(context.Background(), "/update", "", "update", "DROP SILENT GRAPH <"+g+">")
+			}
+			for _, g := range stepped {
+				_ = d.dropChunked(context.Background(), g)
 			}
 		}
 	}()
@@ -343,17 +348,42 @@ func (d *Daemon) buildWhole(ctx context.Context, in patchIn, def, named []string
 	}
 	var u bytes.Buffer
 	v, c, m := "<"+viewIRI(slot)+">", "<"+claimsIRI(slot)+">", "<"+markIRI(slot)+">"
-	// The reader's own graphs are replaced whole: the records and the union here, the chain and reader graphs by
-	// the moves below.
-	u.WriteString("DROP SILENT GRAPH " + v + " ;\nDROP SILENT GRAPH " + c + " ;\n")
-	if len(def) > 0 {
-		u.WriteString("INSERT { GRAPH " + v + " { ?s ?p ?o } } WHERE { VALUES ?g {" + iriValues(def) + " } GRAPH ?g { ?s ?p ?o } } ;\n")
+	// A first build (no mark: no query reads any graph of this view) writes its large graphs in bounded steps
+	// before the update that puts the rest in place (firstBuildInSteps); any other build replaces them in that one
+	// update, which a query reading the view meanwhile sees whole or not at all.
+	first := false
+	if boundedFirstBuild {
+		if first, err = d.unmarked(ctx, slot); err != nil {
+			return nil, err
+		}
+	}
+	if first {
+		lists, written, ferr := d.firstBuildInSteps(ctx, slot, def, plans, built, side, chain, staging)
+		stepped = written
+		if lists != "" {
+			staged = append(staged, lists)
+			u.WriteString("DROP SILENT GRAPH <" + lists + "> ;\n")
+		}
+		if ferr != nil {
+			return nil, ferr
+		}
+	} else {
+		// The reader's own graphs are replaced whole: the records and the union here, the chain and reader graphs by
+		// the moves below.
+		u.WriteString("DROP SILENT GRAPH " + v + " ;\nDROP SILENT GRAPH " + c + " ;\n")
+		if len(def) > 0 {
+			u.WriteString("INSERT { GRAPH " + v + " { ?s ?p ?o } } WHERE { VALUES ?g {" + iriValues(def) + " } GRAPH ?g { ?s ?p ?o } } ;\n")
+		}
 	}
 	var reg3 strings.Builder
 	for _, s := range slices.Sorted(maps.Keys(plans)) {
 		p := plans[s]
 		if p.action != planBuild {
 			continue
+		}
+		reg3.WriteString(registration(p.graph, s, p.identity))
+		if first {
+			continue // written already
 		}
 		g, err := put(built[s])
 		if err != nil {
@@ -367,7 +397,6 @@ func (d *Daemon) buildWhole(ctx context.Context, in patchIn, def, named []string
 			}
 			u.WriteString("MOVE SILENT <" + g + "> TO <" + sideIRI(p.graph) + "> ;\n")
 		}
-		reg3.WriteString(registration(p.graph, s, p.identity))
 	}
 	if reg3.Len() > 0 {
 		// Registered only while the store is the one this build read (epoch.go): a graph written into a store
@@ -382,6 +411,9 @@ func (d *Daemon) buildWhole(ctx context.Context, in patchIn, def, named []string
 	}
 	readerNow := newReaderIRI(slot)
 	for g, qs := range map[string][]Quad{chainIRI(slot): chain, readerNow: reader} {
+		if first && g == chainIRI(slot) {
+			continue // written already
+		}
 		sg, err := put(qs)
 		if err != nil {
 			return nil, fmt.Errorf("staging %s: %w", g, err)
@@ -392,6 +424,9 @@ func (d *Daemon) buildWhole(ctx context.Context, in patchIn, def, named []string
 	for _, s := range slices.Sorted(maps.Keys(plans)) {
 		p := plans[s]
 		listed = append(listed, p.graph)
+		if first && p.action == planBuild {
+			continue // in the union already
+		}
 		u.WriteString("ADD SILENT <" + p.graph + "> TO " + c + " ;\nADD SILENT <" + sideIRI(p.graph) + "> TO " + c + " ;\n")
 	}
 	// What the reader listed before and no longer does: unregistered here when no other mark lists it, and emptied
@@ -438,6 +473,9 @@ func (d *Daemon) buildWhole(ctx context.Context, in patchIn, def, named []string
 	if afterIdentityLocks != nil {
 		afterIdentityLocks(slot)
 	}
+	// Once the update is sent, what the steps wrote stays even when it fails: a write the daemon dropped may have
+	// been applied (flush.go), and then they are the marked view. Not applied, the next first build empties them.
+	stepped = nil
 	if err = d.update(ctx, u.Bytes()); err != nil {
 		return nil, err
 	}
