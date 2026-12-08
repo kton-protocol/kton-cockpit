@@ -105,6 +105,10 @@
         "title": "kton workbench: say"
       },
       {
+        "command": "ktonWorkbench.showProblems",
+        "title": "kton workbench: show problems"
+      },
+      {
         "command": "ktonWorkbench.switchSurface",
         "title": "kton workbench: switch surface",
         "icon": "$(layers)"

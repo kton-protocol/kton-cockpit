@@ -16,6 +16,7 @@ import { DEFAULT_IDLE, realClock, Scheduler, type IdlePolicy, type PollState } f
 import { sourceRef, sourceTarget } from "./sources.js";
 import { artifactRef, artifactTarget } from "./artifacts.js";
 import { pickItems, REMOVED_NOTE, runLabel, type ActPick } from "./evidence.js";
+import { Problems, problemDetails, problemItem, problemsText, PROBLEMS_TOOLTIP } from "../problems.js";
 import { archTargetOf } from "../arch/reveal.js";
 import { PackagesArea, SLOT_CMD, type ActInto, type BatchItem, type BatchOutcome, type ExpectRevision } from "../composition/area.js";
 import type { AskEach } from "../composition/host.js";
@@ -157,6 +158,7 @@ export const CMD = {
   answerActions: "ktonWorkbench.answerActions",
   focusInbox: "ktonWorkbench.inbox.focus",
   switchSurface: "ktonWorkbench.switchSurface",
+  showProblems: "ktonWorkbench.showProblems",
   openRecorder: "ktonWorkbench.openRecorder",
   ask: "ktonWorkbench.ask",
   say: "ktonWorkbench.say",
@@ -258,6 +260,8 @@ export class Workbench {
     if (cfg.guardRules) this.packages.guardMode = cfg.guardRules;
     if (cfg.askPending) this.packages.askPending = cfg.askPending;
     this.surface = ALL;
+    this.problems.onChange(() => this.showProblemsItem());
+    this.packages.problems = this.problems;
   }
 
   /** The surfaces the source gives now; none (no source, undefined, an empty list or a failed read): no switch, every area shows. */
@@ -837,6 +841,31 @@ export class Workbench {
     // no surfaces, no switch: the item is hidden (an empty text hides it)
     if (this.surfaces.length === 0) this.host.setStatus("surface", "");
     else this.host.setStatus("surface", `surface: ${this.surfaceLabel()}`, "Switch the surface the views show (same window). A surface's sessions are the Sessions tree's rows.", CMD.switchSurface);
+  }
+
+  /** The window's problems (D15): things that failed without showing it. The packages area and the side bar report into it. */
+  readonly problems = new Problems();
+  private showProblemsItem(): void {
+    const n = this.problems.size;
+    this.host.setStatus("problems", problemsText(n), n ? PROBLEMS_TOOLTIP : undefined, n ? CMD.showProblems : undefined);
+  }
+  /** The status item's click: the list of what failed without showing it, with Copy details, Hide until it changes, Copy all and Open the log. */
+  showProblems(): void {
+    if (!this.host.showProblems) return;
+    const detailsOf = (key: string) => this.problems.visible().find((p) => p.key === key);
+    const copy = (text: string) => {
+      void (this.host.copyText?.(text) ?? Promise.resolve()).then(() => this.host.info("Details copied"));
+    };
+    this.host.showProblems({
+      view: () => this.problems.visible().map(problemItem),
+      copy: (key) => {
+        const p = detailsOf(key);
+        if (p) copy(problemDetails(p));
+      },
+      hide: (key) => this.problems.hide(key),
+      copyAll: () => copy(this.problems.visible().map(problemDetails).join("\n\n")),
+      openLog: () => this.host.openLog?.(),
+    });
   }
 
   /** The view-level switch: same window, other filter. */

@@ -85,7 +85,7 @@ import { traceTitle, tracePage } from "./trace/view.js";
 import { assertionsOf } from "./trace/assertions.js";
 import { artifactImagePage, signDialogPage } from "./ui/pages.js";
 import { workbenchCommands } from "./ui/commands.js";
-import type { StatusId, TreeNode, UiHost, ViewId } from "./ui/host.js";
+import type { ProblemsList, StatusId, TreeNode, UiHost, ViewId } from "./ui/host.js";
 
 class Tree implements vscode.TreeDataProvider<TreeNode> {
   private nodes: readonly TreeNode[] = [];
@@ -313,7 +313,7 @@ class VsHost implements UiHost {
     }
   }
   constructor(private readonly ctx: vscode.ExtensionContext) {
-    const order: StatusId[] = ["surface", "identity", "mode", "decisions", "poll", "index", "slots", "transport", "warning"];
+    const order: StatusId[] = ["surface", "identity", "mode", "decisions", "poll", "index", "slots", "transport", "warning", "problems"];
     order.forEach((id, i) => {
       const s = vscode.window.createStatusBarItem(`ktonWorkbench.${id}`, vscode.StatusBarAlignment.Left, 100 - i);
       s.name = `kton workbench ${id}`;
@@ -499,6 +499,58 @@ class VsHost implements UiHost {
       qp.onDidHide(() => end(undefined));
       qp.show();
     });
+  }
+  showProblems(v: ProblemsList): void {
+    type Q = vscode.QuickPickItem & { key?: string };
+    const qp = vscode.window.createQuickPick<Q>();
+    qp.title = "Workbench problems";
+    qp.matchOnDescription = true;
+    qp.matchOnDetail = true;
+    qp.buttons = [
+      { iconPath: new vscode.ThemeIcon("copy"), tooltip: "Copy all" },
+      { iconPath: new vscode.ThemeIcon("output"), tooltip: "Open the log" },
+    ];
+    const render = () => {
+      const items = v.view();
+      if (items.length === 0) {
+        qp.hide();
+        return;
+      }
+      qp.items = items.map((i): Q => ({
+        label: i.label,
+        description: i.description,
+        detail: i.detail,
+        key: i.key,
+        buttons: [
+          { iconPath: new vscode.ThemeIcon("copy"), tooltip: "Copy details" },
+          { iconPath: new vscode.ThemeIcon("close"), tooltip: "Hide until it changes" },
+        ],
+      }));
+    };
+    qp.onDidTriggerButton((b) => (b.tooltip === "Copy all" ? v.copyAll() : v.openLog()));
+    qp.onDidTriggerItemButton((e) => {
+      const key = (e.item as Q).key;
+      if (!key) return;
+      if (e.button.tooltip === "Copy details") v.copy(key);
+      else {
+        v.hide(key);
+        render();
+      }
+    });
+    qp.onDidAccept(() => {
+      const key = qp.selectedItems[0]?.key;
+      if (key) v.copy(key);
+      qp.hide();
+    });
+    qp.onDidHide(() => qp.dispose());
+    render();
+    qp.show();
+  }
+  async copyText(text: string): Promise<void> {
+    await vscode.env.clipboard.writeText(text);
+  }
+  openLog(): void {
+    this.out.show(true);
   }
   pickEvidence(pick: EvidencePick, o: { many: boolean }): Promise<readonly EvidenceItem[] | undefined> {
     return new Promise((resolve) => {
