@@ -1125,8 +1125,8 @@ export class Workbench {
   /** What say's answers told this window about the files it signed, by hash: the path, and where the bytes were kept. */
   private readonly keptNotes = new Map<string, KeptNote>();
 
-  private noteKept(kept: ReadonlyArray<{ path: string; hash?: string; where: string; why?: string }> | undefined): void {
-    for (const k of kept ?? []) if (k.hash && /^sha256:[0-9a-f]{64}$/.test(k.hash)) this.keptNotes.set(k.hash.slice(7), { path: k.path, where: k.where, ...(k.why ? { why: k.why } : {}) });
+  private noteKept(claimId: string, kept: ReadonlyArray<{ path: string; hash?: string; where: string; why?: string }> | undefined): void {
+    for (const k of kept ?? []) if (k.hash && /^sha256:[0-9a-f]{64}$/.test(k.hash)) this.keptNotes.set(`${hexOfId(claimId) ?? claimId}:${k.hash.slice(7)}`, { path: k.path, where: k.where, ...(k.why ? { why: k.why } : {}) });
   }
 
   /**
@@ -1134,15 +1134,19 @@ export class Workbench {
    * the path is known only for a file this window signed itself. The bytes come from `.kton/blobs`, then `.kton/local/blobs`,
    * checked against the hash; never from the working copy.
    */
-  private async signedRowsOf(fields: readonly FieldRow[]): Promise<Array<{ row: SignedRow; abs?: string }>> {
+  private async signedRowsOf(claimId: string, pred: string | undefined, fields: readonly FieldRow[]): Promise<Array<{ row: SignedRow; abs?: string }>> {
     const root = this.host.repoRoot;
     if (!root) return [];
     const out: Array<{ row: SignedRow; abs?: string }> = [];
+    const tpl = pred ? this.templates.find((t) => t.predicate === pred) : undefined;
     for (const c of fileCandidates(fields)) {
       const f = await findSigned(root, c.hex);
       // a reference field's value is shown here only when its bytes are here: otherwise it stays a reference
       if (c.reference && f.kind === "missing") continue;
-      const note = this.keptNotes.get(c.hex);
+      const note = this.keptNotes.get(`${hexOfId(claimId) ?? claimId}:${c.hex}`);
+      // with no copy here, a hash is a file only when this window kept it, or the template says so (subject: target foton; field: type file)
+      const isFile = note !== undefined || (c.field === "about" ? tpl?.target === "foton" : tpl?.fields[c.field]?.type === "file");
+      if (f.kind === "missing" && !isFile) continue;
       const w = await workingState(root, note?.path, c.hex);
       const missing: SignedRow["state"] = /keepMaxBytes/.test(note?.why ?? "") ? "big" : /claims\.keep is off/.test(note?.why ?? "") ? "off" : "notHere";
       const state: SignedRow["state"] = f.kind === "found" ? (isText(f.bytes) ? "found" : "binary") : f.kind === "mismatch" ? "mismatch" : missing;
@@ -1193,7 +1197,7 @@ export class Workbench {
       const subject = claimSubject(iri, meta["pred"]);
       const nodes = this.packages.slotNodes(subject);
       const withTitle: Row = { ...meta };
-      const signed = await this.signedRowsOf(fields);
+      const signed = await this.signedRowsOf(`sha256:${hex}`, meta["pred"], fields);
       this.host.showPanel(
         `claim:${hex}`,
         `Claim ${short8(hex)}`,
@@ -1324,7 +1328,7 @@ export class Workbench {
           onSigned?.({ id: out.value.id, fields: p.value.fields });
           break;
         }
-        this.noteKept(out.value.kept);
+        this.noteKept(out.value.id, out.value.kept);
         if (out.value.pending) {
           // Signed and stored, not yet committed: the next write commits it. Never sign it again.
           const text = `Signed ${out.value.id}, not yet committed (${out.value.pending.reason || out.value.pending.code}); the next write commits it`;

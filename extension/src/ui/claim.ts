@@ -163,14 +163,14 @@ function aboutLine(value: string, f: FieldRow | undefined): string {
 }
 
 /** The hashes the claim may be about as files: its subject and its other fields' sha256 values. Reference fields only when `named` is false. */
-export function fileCandidates(fields: readonly FieldRow[]): Array<{ hex: string; label: string; reference: boolean }> {
-  const out: Array<{ hex: string; label: string; reference: boolean }> = [];
+export function fileCandidates(fields: readonly FieldRow[]): Array<{ hex: string; label: string; reference: boolean; field: string }> {
+  const out: Array<{ hex: string; label: string; reference: boolean; field: string }> = [];
   const refNames = REF_FIELDS.map(([n]) => n);
   for (const f of fields) {
     const n = local(f.p);
     const hex = hexOfId(f.o);
     if (!hex || f.ref === true || INFRA.has(n) || out.some((c) => c.hex === hex)) continue;
-    out.push({ hex, label: n === "about" ? "Subject" : inWords(f.p), reference: refNames.includes(n) });
+    out.push({ hex, label: n === "about" ? "Subject" : inWords(f.p), reference: refNames.includes(n), field: n });
   }
   return out;
 }

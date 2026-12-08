@@ -2524,7 +2524,7 @@ test("Signed files: the signed version opens from .kton/blobs or .kton/local/blo
   await wb.start();
   await wb.refresh();
   // this window signed the shared file from work.txt (changed since) and the local one from nowhere it knows
-  (wb as unknown as { noteKept(k: unknown): void }).noteKept([{ path: "work.txt", hash: `sha256:${shared}`, where: "shared" }, { path: "gone.txt", hash: `sha256:${gone}`, where: "no", why: "larger than claims.keepMaxBytes" }]);
+  (wb as unknown as { noteKept(id: string, k: unknown): void }).noteKept(`sha256:${"a".repeat(64)}`, [{ path: "work.txt", hash: `sha256:${shared}`, where: "shared" }, { path: "gone.txt", hash: `sha256:${gone}`, where: "no", why: "larger than claims.keepMaxBytes" }]);
   await wb.openById("aaaaaaaa");
   const html = h.panels.at(-1)?.html ?? "";
   assert.match(html, /<h2>Signed files<\/h2>/);
@@ -2553,10 +2553,10 @@ test("Signed files: the signed version opens from .kton/blobs or .kton/local/blo
   assert.match(h.compared[0]?.title ?? "", /^work\.txt: signed \d\d\.\d\d\. \u2194 working copy$/);
   assert.equal(h.compared[0]?.text, "signed text\n");
   // unchanged since / not in this workspace
-  (wb as unknown as { noteKept(k: unknown): void }).noteKept([{ path: "same.txt", hash: `sha256:${shared}`, where: "shared" }]);
+  (wb as unknown as { noteKept(id: string, k: unknown): void }).noteKept(`sha256:${"a".repeat(64)}`, [{ path: "same.txt", hash: `sha256:${shared}`, where: "shared" }]);
   await wb.openById("aaaaaaaa");
   assert.match(h.panels.at(-1)?.html ?? "", /· unchanged since(?! · <a)/);
-  (wb as unknown as { noteKept(k: unknown): void }).noteKept([{ path: "missing.txt", hash: `sha256:${shared}`, where: "shared" }]);
+  (wb as unknown as { noteKept(id: string, k: unknown): void }).noteKept(`sha256:${"a".repeat(64)}`, [{ path: "missing.txt", hash: `sha256:${shared}`, where: "shared" }]);
   await wb.openById("aaaaaaaa");
   assert.match(h.panels.at(-1)?.html ?? "", /· not in this workspace/);
 });
@@ -2571,13 +2571,14 @@ test("Signed files: with no blob the working file with other bytes is never show
   const hex = "7".repeat(64);
   const t = new FakeTransport();
   t.answers[FIND_QUERY] = [FIND_ROW("a")];
+  t.templateList = [...TEMPLATES, { name: "lab", predicate: "https://example.org/v/done", target: "either", fields: { attachment: { type: "file" } } }];
   t.answers[FIELDS_QUERY] = [{ p: "https://kton.dev/v/about", o: `sha256:${hex}` }, { p: "https://kton.dev/v/lab/attachment", o: `sha256:${"8".repeat(64)}` }];
   const h = new FakeHost();
   h.repoRoot = root;
   const wb = new Workbench(t, h, queries, identity, { ...DEFAULT_CONFIG, surfaceSource: { surfaces: async () => SURFACES }, lockRetry: { attempts: 3, delayMs: 1 } }, new Scheduler(manualClock));
   await wb.start();
   await wb.refresh();
-  (wb as unknown as { noteKept(k: unknown): void }).noteKept([{ path: "notes.txt", hash: `sha256:${hex}`, where: "shared" }]);
+  (wb as unknown as { noteKept(id: string, k: unknown): void }).noteKept(`sha256:${"a".repeat(64)}`, [{ path: "notes.txt", hash: `sha256:${hex}`, where: "shared" }]);
   await wb.openById("aaaaaaaa");
   const html = h.panels.at(-1)?.html ?? "";
   assert.match(html, /data-testid="signed-name">notes\.txt<\/span> · <span[^>]*>signed 77777777<\/span> · <span class="muted">not on this machine; a pull may bring it<\/span>/);
@@ -2609,7 +2610,7 @@ test("Signed files: a binary kept copy is not opened as text and has no compare"
   const wb = new Workbench(t, h, queries, identity, { ...DEFAULT_CONFIG, surfaceSource: { surfaces: async () => SURFACES }, lockRetry: { attempts: 3, delayMs: 1 } }, new Scheduler(manualClock));
   await wb.start();
   await wb.refresh();
-  (wb as unknown as { noteKept(k: unknown): void }).noteKept([{ path: "logo.png", hash: `sha256:${hex}`, where: "shared" }]);
+  (wb as unknown as { noteKept(id: string, k: unknown): void }).noteKept(`sha256:${"a".repeat(64)}`, [{ path: "logo.png", hash: `sha256:${hex}`, where: "shared" }]);
   await wb.openById("aaaaaaaa");
   const html = h.panels.at(-1)?.html ?? "";
   assert.match(html, /logo\.png<\/span> · <span[^>]*>signed [0-9a-f]{8}<\/span> · changed since · <span class="muted" data-testid="signed-binary">binary file, 6 B; not shown as text/);
@@ -2618,4 +2619,38 @@ test("Signed files: a binary kept copy is not opened as text and has no compare"
   h.panels.at(-1)?.onMessage?.({ kind: "compare", index: 0 });
   await new Promise((r) => setTimeout(r, 50));
   assert.equal(h.signedOpened.length + h.compared.length, 0);
+});
+
+test("Signed files: an unreadable subject claim or a string holding a hash is no signed file; a copy kept by another claim shows no path", async () => {
+  const { mkdtempSync, mkdirSync, writeFileSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { createHash } = await import("node:crypto");
+  const { FIND_QUERY, FIELDS_QUERY } = await import("../src/ui/claim.js");
+  const root = mkdtempSync(join(tmpdir(), "signed-"));
+  const t = new FakeTransport();
+  t.templateList = [...TEMPLATES, { name: "notes", predicate: "https://example.org/v/done", target: "claim", fields: { text: { type: "string" }, dataset: { type: "string" } } }];
+  t.answers[FIND_QUERY] = [FIND_ROW("a")];
+  t.answers[FIELDS_QUERY] = [{ p: "https://kton.dev/v/about", o: iri("c") }, { p: "https://kton.dev/v/lab/dataset", o: `sha256:${"d".repeat(64)}` }, { p: "https://kton.dev/v/lab/text", o: "t" }];
+  const h = new FakeHost();
+  h.repoRoot = root;
+  const wb = new Workbench(t, h, queries, identity, { ...DEFAULT_CONFIG, surfaceSource: { surfaces: async () => SURFACES }, lockRetry: { attempts: 3, delayMs: 1 } }, new Scheduler(manualClock));
+  await wb.start();
+  await wb.refresh();
+  await wb.openById("aaaaaaaa");
+  let html = h.panels.at(-1)?.html ?? "";
+  assert.doesNotMatch(html, /Signed files|Subject file|Dataset file/);
+  assert.match(html, /About: <span[^>]*>cccccccc<\/span> · no claim with this id that this window can read/, "the unreadable About shows its reference line only");
+  assert.equal((html.match(/cccccccc/g) ?? []).length >= 1 && !/signed cccccccc/.test(html), true);
+  // the same bytes kept for another claim: no path
+  const bytes = "licence text\n";
+  const hex = createHash("sha256").update(bytes).digest("hex");
+  mkdirSync(join(root, ".kton", "blobs", hex.slice(0, 2)), { recursive: true });
+  writeFileSync(join(root, ".kton", "blobs", hex.slice(0, 2), hex), bytes);
+  t.answers[FIELDS_QUERY] = [{ p: "https://kton.dev/v/lab/dataset", o: `sha256:${hex}` }];
+  (wb as unknown as { noteKept(id: string, k: unknown): void }).noteKept(`sha256:${"9".repeat(64)}`, [{ path: "LICENSE", hash: `sha256:${hex}`, where: "shared" }]);
+  await wb.openById("aaaaaaaa");
+  html = h.panels.at(-1)?.html ?? "";
+  assert.match(html, /Dataset file<\/a>/, "the copy is here, so it is shown, without the other claim's path");
+  assert.doesNotMatch(html, /LICENSE/);
 });

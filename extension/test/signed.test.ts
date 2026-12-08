@@ -31,6 +31,7 @@ test("findSigned: shared first, then local; a wrong hash is a mismatch, nothing 
   assert.equal((await findSigned(root, c)).kind, "mismatch");
   assert.equal((await findSigned(root, hexOf("d"))).kind, "missing");
   assert.equal((await findSigned(root, "../../etc/passwd")).kind, "missing");
+  assert.equal((await findSigned(root, "../x")).kind, "missing");
 });
 
 test("workingState hashes the working file; a path outside the repository is none; the working file is never the signed bytes", async () => {
