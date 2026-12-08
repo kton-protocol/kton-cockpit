@@ -15,7 +15,7 @@ import { programAsTyped, displayLine, holeValues, fillArgv, performHostAct, when
 import { realClock, type Clock, type SourceRef, type Watch } from "./host-sources.js";
 import type { IndexMoved, Learned, ReadSet } from "./events.js";
 import { reads } from "./events.js";
-import { holdText, type SessionHold } from "./ui/surfaces.js";
+import { HOLD_MEANING, holdText, type SessionHold } from "./ui/surfaces.js";
 
 export const SLOT_COUNT = 6;
 /** Done and Failed stay in a node's description this long. */
@@ -171,6 +171,8 @@ const joined = (row: Row, cols: string | readonly string[] | undefined): string 
 export interface SurfaceScope {
   readonly sessions: ReadonlySet<string> | undefined;
   readonly held: ReadonlyMap<string, SessionHold>;
+  /** whether a name in a take's `by` is this window's person (as identity is compared elsewhere); none: never */
+  readonly isMe?: (by: string) => boolean;
 }
 
 /** The badge: the rows counted (all, or those whose column has one of the values; `$me` is this window's identity). */
@@ -208,14 +210,14 @@ export function buildTree(slot: number, p: PlacedTree, read: TreeRows, ctx: { me
     const offered = offeredActs(p, row, ctx.host);
     const hold = p.tree.bySurface ? ctx.scope?.held.get(row[p.tree.bySurface] ?? "") : undefined;
     const fields = (p.tree.tooltip ?? []).map((c) => `${c}: ${row[c] ?? ""}`);
-    if (hold) fields.push(hold.state === "below" && hold.node ? `${holdText(hold)} (the take is on ${hold.node})` : holdText(hold));
+    if (hold) fields.push(`${holdText(hold, ctx.scope?.isMe)}${hold.state === "below" && hold.node ? ` (taken on ${hold.node})` : ""}`, HOLD_MEANING);
     // the first act of a state shown in the description wins over the columns' text while it lasts
     let state: NodeState | undefined;
     // the state of an act that ended stays with the row (keyed by its id) whatever re-reads happen: even when the act is no
     // longer offered on the row's new state (Start on a row that is now running), its Done or Failed shows until it expires
     for (let i = 0; i < p.acts.length; i++) state ??= ctx.state?.(id, i);
     const columns = joined(row, p.tree.description);
-    const description = state?.text ?? (hold ? [columns, holdText(hold)].filter(Boolean).join(" · ") : columns);
+    const description = state?.text ?? (hold ? [columns, holdText(hold, ctx.scope?.isMe)].filter(Boolean).join(" · ") : columns);
     return {
       id,
       label,

@@ -115,7 +115,13 @@ export function surfaceAreas(surface: Surface | undefined): Set<string> | undefi
   return new Set(surface.areas);
 }
 
-/** The text of a hold in a Sessions row's description. */
-export function holdText(h: SessionHold): string {
-  return h.by ? `held by ${h.by}` : "held";
+/** The text of a take in a Sessions row's description: "taken by <who>", "taken by you" when it is this window's person, "taken" without a name. */
+export function holdText(h: SessionHold, isMe: (by: string) => boolean = () => false): string {
+  return h.by ? (isMe(h.by) ? "taken by you" : `taken by ${h.by}`) : "taken";
 }
+
+/**
+ * What a take means, as the session module enforces it (cockpit recorder/sessionmod: Host.Flush keeps a session's wakes while
+ * takenBy says it is held; the person still wakes, attaches, starts and stops it; release flushes the kept wakes).
+ */
+export const HOLD_MEANING = "Wakes wait until it is released.";

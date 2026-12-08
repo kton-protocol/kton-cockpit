@@ -70,8 +70,9 @@ test("surfaces: each group node but the root; areas from attrs.areas (strings on
 test("held: sessions with a take, and what the Sessions row says", () => {
   const { held } = surfacesOfTree(tree());
   assert.deepEqual([...held.keys()], ["qa-main", "qa-deep"]);
-  assert.equal(holdText(held.get("qa-main") as never), "held by alice");
-  assert.equal(holdText({ state: "below" }), "held");
+  assert.equal(holdText(held.get("qa-main") as never), "taken by alice");
+  assert.equal(holdText(held.get("qa-main") as never, (by) => by === "alice"), "taken by you");
+  assert.equal(holdText({ state: "below" }), "taken");
 });
 
 test("source: reads the tree each time, logs problems once, and gives held sessions", async () => {
@@ -164,8 +165,13 @@ const ok = (rows: typeof ROWS): TreeRows => ({ ok: true, rows });
 test("sessions tree: under a surface only its sessions show; under all, every row; held rows say by whom, read only", () => {
   const { surfaces, held } = surfacesOfTree(tree());
   const qa = buildTree(0, placed("name"), ok(ROWS), { me: "", scope: { sessions: new Set(surfaces[0]?.sessions), held } });
-  assert.deepEqual(qa.nodes.map((n) => [n.label, n.description]), [["qa-main", "idle · held by alice"], ["qa-deep", "busy · held by bob"]]);
-  assert.match(qa.nodes[1]?.tooltip ?? "", /held by bob \(the take is on qa\)/);
+  assert.deepEqual(qa.nodes.map((n) => [n.label, n.description]), [["qa-main", "idle · taken by alice"], ["qa-deep", "busy · taken by bob"]]);
+  assert.equal(qa.nodes[1]?.tooltip, "taken by bob (taken on qa)\nWakes wait until it is released.");
+  assert.equal(qa.nodes[0]?.tooltip, "taken by alice\nWakes wait until it is released.");
+  // a take of this window's person reads "by you"
+  const mine = buildTree(0, placed("name"), ok(ROWS), { me: "", scope: { sessions: undefined, held, isMe: (by) => by === "alice" } });
+  assert.equal(mine.nodes[0]?.description, "idle · taken by you");
+  assert.equal(mine.nodes[1]?.description, "busy · taken by bob");
   assert.equal(qa.nodes[0]?.contextValue, undefined, "no act: take and release are not offered");
   const all = buildTree(0, placed("name"), ok(ROWS), { me: "", scope: { sessions: undefined, held } });
   assert.deepEqual(all.nodes.map((n) => n.label), ["qa-main", "qa-deep", "ops-1", "loose"]);
@@ -206,6 +212,6 @@ test("side bar: a changed scope draws the trees again from the rows they have, w
   const before = reads;
   scope = { sessions: new Set(["ops-1"]), held: new Map([["ops-1", { by: "carol", state: "held" }]]) };
   sb.rescope();
-  assert.deepEqual(shown.at(-1)?.[0]?.nodes.map((n) => [n.label, n.description]), [["ops-1", "stopped · held by carol"]]);
+  assert.deepEqual(shown.at(-1)?.[0]?.nodes.map((n) => [n.label, n.description]), [["ops-1", "stopped · taken by carol"]]);
   assert.equal(reads, before, "no new read of the rows");
 });

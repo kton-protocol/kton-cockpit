@@ -36,7 +36,7 @@ workbench later; the workbench itself has no Lanes view, and sessions come from 
   node's `attrs.areas` (a list of strings; other types are ignored); with none, the surface filters nothing. The switch
   filters messages, decisions and Home by the areas in the same window; "all" filters nothing. A side-bar tree whose
   composition option `tree.bySurface` names the column of a session's name (the Sessions tree) shows only the chosen
-  surface's sessions (the session nodes below the group) and says `held by <who>` on a session a take holds (read only).
+  surface's sessions (the session nodes below the group) and says `taken by <who>` (`taken by you` for this window's person) on a session a take holds, with a tooltip line on what it means: wakes wait until it is released (read only).
   Ignored tree nodes are listed in the Output channel.
 
 ### Two keys per window, no fallback

@@ -2932,6 +2932,8 @@ test("surfaces from the tree: the chosen surface's sessions and the holds go to 
   await wb.switchSurface("qa");
   assert.deepEqual([...(wb.surfaceScope().sessions ?? [])], ["qa-1"]);
   assert.equal(wb.surfaceScope().held.get("qa-1")?.by, "alice");
+  assert.equal(wb.surfaceScope().isMe("alice"), false);
+  assert.equal(wb.surfaceScope().isMe(identity.hintName), true, "the window's own name reads as you");
 });
 
 test("surfaces from the tree: without a tree (a cockpit without it, or only the root) there are no surfaces and the switch is hidden", async () => {

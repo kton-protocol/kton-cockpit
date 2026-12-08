@@ -23,7 +23,7 @@ import type { Control, MirrorPackage, ViewerTree } from "../packages/model.js";
 import type { TreeNode, UiHost } from "./host.js";
 import type { Queries, Row } from "./queries.js";
 import { idOf, kindOf, rowsOf } from "./queries.js";
-import { ageText, isNoted, namedForMe, notedOf, oldestFirst, waitingAnswers } from "./waiting.js";
+import { ageText, isNoted, isThisWindow, namedForMe, notedOf, oldestFirst, waitingAnswers } from "./waiting.js";
 import { observed, TransportWatch } from "../transport-watch.js";
 import { SIGNED_TEXT, findSigned, isText, localPath, opensBeside, sizeText, workingState, type KeptNote } from "./signed.js";
 import { FIELDS_QUERY, FIND_QUERY, RELATED_QUERY, claimPage, claimTitle, dayMonth, distinctClaims, fileCandidates, type SignedRow, hexOfId, pickDigits, iriOfHex, pickLabel, short8, tooShortId, type FieldRow, type RelatedRow } from "./claim.js";
@@ -864,9 +864,9 @@ export class Workbench {
   }
 
   /** The chosen surface's sessions and what holds each session, for the side-bar trees that name a session column. */
-  surfaceScope(): { sessions: ReadonlySet<string> | undefined; held: ReadonlyMap<string, SessionHold> } {
+  surfaceScope(): { sessions: ReadonlySet<string> | undefined; held: ReadonlyMap<string, SessionHold>; isMe: (by: string) => boolean } {
     const s = this.surfaces.find((x) => x.name === this.surface);
-    return { sessions: s ? new Set(s.sessions) : undefined, held: this.held };
+    return { sessions: s ? new Set(s.sessions) : undefined, held: this.held, isMe: (by) => isThisWindow(by, { person: this.identity.person, agent: this.identity.agent, hintName: this.identity.hintName }) };
   }
 
   /** Recorder handover: it stays its own extension. */
