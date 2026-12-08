@@ -274,6 +274,8 @@ export interface UpstreamInfo {
   readonly ref: string;
   /** the tip of origin/<branch> */
   readonly tip: string;
+  /** the head commit these commits were checked at: a push of exactly this is `<sha>:refs/heads/<branch>` */
+  readonly head?: string;
   /** ms since epoch: FETCH_HEAD's mtime, else the reflog of origin/<branch>; undefined when neither says */
   readonly fetchedAt?: number;
 }
@@ -345,7 +347,9 @@ export async function reviewedState(mirrors: string, repo: string, head: string,
 async function upstreamState(dir: string, repo: string, head: string, reviewOf: (sha: string) => string | undefined, cap: number, git: (args: string[]) => Promise<string | undefined>): Promise<ReviewedState | { why: string }> {
   const ref = `refs/remotes/origin/${head}`;
   if ((await git(["show-ref", "--verify", "--quiet", `refs/heads/${head}`])) === undefined) {
-    // not on a branch (a detached HEAD, or the branch is not there): say where the repository is, and what to do
+    // another branch is checked out: the branch asked for is not there; a detached HEAD is not on a branch at all
+    const on = (await git(["symbolic-ref", "-q", "--short", "HEAD"]))?.trim();
+    if (on) return { why: `${head} is no branch of ${repo} (it is on ${on})` };
     const at = (await git(["rev-parse", "--short=7", "--verify", "--quiet", "HEAD"]))?.trim();
     return { why: at ? `${repo} is not on a branch (at ${at}): check out a branch, then Refresh` : `${head} is no branch of ${repo}` };
   }
@@ -376,7 +380,7 @@ async function upstreamState(dir: string, repo: string, head: string, reviewOf: 
     commits,
     missing: commits.filter((c) => !c.review).map((c) => c.sha),
     ...(capped ? { capped, truncated: true } : {}),
-    upstream: { branch: head, ref: `origin/${head}`, tip, ...(fetchedAt !== undefined ? { fetchedAt } : {}) },
+    upstream: { branch: head, ref: `origin/${head}`, tip, head: headSha, ...(fetchedAt !== undefined ? { fetchedAt } : {}) },
   };
 }
 

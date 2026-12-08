@@ -24,6 +24,8 @@ export interface PushModel {
   readonly rows: readonly PushRow[];
   /** the act's label ("Push to origin/main") and, when it is off, why and what to do; absent: no act at all */
   readonly act?: { readonly label: string; readonly disabled?: string };
+  /** the head commit the block checked: the row the act is about carries it as `sha` (a mapped line may push exactly it) */
+  readonly headSha?: string;
   /** the key the window maps the use's host act under ("<package>/<id>"): the block says it when the act is not mapped */
   readonly actId?: string;
 }
@@ -81,5 +83,5 @@ export function pushModel(input: { readonly repo: string; readonly branch: strin
   const state = `${missing.length === 0 ? "all reviewed" : `${missing.length} without review`}`;
   const header = `${branch}: ${n} ${plural(n, "commit", "commits")} not on origin/${branch} · ${state}${age ? ` · ${age}` : ""}${st.truncated ? ` · ${st.capped ?? "not all checked"}` : ""}`;
   const blocked = st.truncated ? `not all commits were checked (${st.capped ?? "capped"})${missing.length ? `; ${missingReason(missing.map((m) => m.sha), n)}` : ""}` : missing.length ? missingReason(missing.map((m) => m.sha), n) : undefined;
-  return { repo, branch, target, state: "ready", header, rows: ordered, act: { label, ...(blocked ? { disabled: blocked } : {}) } };
+  return { repo, branch, target, state: "ready", header, rows: ordered, ...(st.upstream?.head ? { headSha: st.upstream.head } : {}), act: { label, ...(blocked ? { disabled: blocked } : {}) } };
 }

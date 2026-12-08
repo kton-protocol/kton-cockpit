@@ -890,11 +890,16 @@ export class CompositionHost {
     // a push block: git and the reviews are read again now; a commit that came in without review refuses the push
     const guard = this.backend.push && i.from && this.pushUses.has(i.from) ? await this.backend.push.check(i.from) : undefined;
     if (guard && !guard.ok) throw new Refused(guard.why);
+    // the act pushes what its holes say: they must name the repository and branch the block checked
+    if (guard?.ok && (decl.holes?.["repo"] !== row["repo"] || decl.holes?.["branch"] !== guard.branch)) throw new Refused(`Not pushed: the act's holes (repo ${decl.holes?.["repo"] ?? "-"}, branch ${decl.holes?.["branch"] ?? "-"}) are not the block's ${row["repo"]}@${guard.branch}`);
+    // the check just read the state again: the row now carries the head sha it checked, and the mapped line may use ${sha}
+    const checked = guard?.ok && i.from ? this.servedRows.get(i.from)?.get(t)?.[0] ?? row : row;
+    const hostDecl = guard?.ok ? ({ ...decl, holes: { ...decl.holes, sha: "row.sha" } } as typeof decl) : decl;
     const key = `${i.from}|${decl.id}|${t}`;
     if (decl.kind === "plain" && this.hostRunning.has(key)) throw new Refused(`${decl.id} is already running on this row`);
     if (decl.kind === "plain") this.hostRunning.add(key);
     try {
-      const r = await performHostAct(hb, decl, row);
+      const r = await performHostAct(hb, hostDecl, checked);
       if ("refused" in r) throw new Refused(r.refused);
       if (r.kind === "terminal") return { host: { kind: "terminal", terminal: r.terminal }, message: r.terminal === "opened" ? "Opened a terminal." : "Showed the open terminal." };
       this.ui.log(`host act ${decl.package}/${decl.id}: ${r.ok ? "done" : "failed"}: ${r.line} (${r.command})`);

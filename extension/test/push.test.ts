@@ -94,9 +94,13 @@ test("@upstream: not fetched: a repository that knows no origin branch at all, o
 test("@upstream: head must be a branch of the repository; the age of the last fetch is FETCH_HEAD's mtime", async () => {
   const w = world();
   w.commit("b", "second");
-  // the repository is on main (a branch); "nope" is no branch of it, and it says where the repository is
+  // another branch is checked out: "nope" is no branch, and it says where the repository is
+  assert.equal(((await reviewedState(w.mirrors, "app", "nope", none, {}, 50, UPSTREAM)) as { why: string }).why, "nope is no branch of app (it is on main)");
+  // a detached HEAD is on no branch at all: where it is, and what to do
+  sh(w.dir, "checkout", "-q", "--detach");
   const at = sh(w.dir, "rev-parse", "--short=7", "HEAD");
   assert.equal(((await reviewedState(w.mirrors, "app", "nope", none, {}, 50, UPSTREAM)) as { why: string }).why, `app is not on a branch (at ${at}): check out a branch, then Refresh`);
+  sh(w.dir, "checkout", "-q", "main");
   sh(w.dir, "fetch", "-q", "origin");
   const t = new Date(Date.now() - 2 * 3600_000);
   utimesSync(join(w.dir, ".git", "FETCH_HEAD"), t, t);
@@ -158,7 +162,7 @@ type Any = any;
 const CFG = parseHostConfig(JSON.stringify({ actions: { "qa.push/push-app": { argv: ["push-tool", "${repo}", "${branch}"] }, "qa.push/push-lib": { argv: ["push-tool", "${repo}", "${branch}"] } } })).config;
 
 /** two repositories "app" and "lib" (each a clone of its own bare origin), the reviews the test sets, and a fake runner. */
-function pushWorld(opts: { runs?: (cmd: HostCommand) => Promise<HostRunResult> } = {}) {
+function pushWorld(opts: { runs?: (cmd: HostCommand) => Promise<HostRunResult>; argv?: string[]; edit?: (p: string, b: Buffer) => Buffer } = {}) {
   const app = world();
   // a second repository in the same mirrors folder
   const libOrigin = join(app.root, "lib-origin.git");
@@ -172,7 +176,7 @@ function pushWorld(opts: { runs?: (cmd: HostCommand) => Promise<HostRunResult> }
   sh(libDir, "push", "-q", "origin", "main");
   const reviews: Array<Record<string, { type: string; value: string }>> = [];
   const lit = (v: string) => ({ type: "literal", value: v });
-  const fx = [listed(join(PKGS, "views", "qa.push"), "qa.push", "1")];
+  const fx = [listed(join(PKGS, "views", "qa.push"), "qa.push", "1", opts.edit)];
   const posts: Array<Record<string, unknown>> = [];
   const messages: string[] = [];
   const errors: string[] = [];
@@ -193,8 +197,9 @@ function pushWorld(opts: { runs?: (cmd: HostCommand) => Promise<HostRunResult> }
     log: () => undefined,
     statusMessage: (m) => messages.push(m),
   };
+  const cfg = opts.argv ? parseHostConfig(JSON.stringify({ actions: { "qa.push/push-app": { argv: opts.argv }, "qa.push/push-lib": { argv: opts.argv } } })).config : CFG;
   const hb: HostBackend = {
-    config: () => CFG,
+    config: () => cfg,
     exec: async (cmd) => {
       calls.push(cmd);
       if (opts.runs) return opts.runs(cmd);
@@ -363,4 +368,32 @@ test("@upstream: a repository with no remote named origin: 'has no remote origin
   // origin exists but nothing was fetched: the old wording
   sh(lone, "remote", "add", "origin", w.origin);
   assert.deepEqual(await reviewedState(w.mirrors, "lone", "main", none, {}, 50, UPSTREAM), { why: "origin/main not fetched: fetch, then Refresh" });
+});
+
+test("F1: the act's holes must name the repository and branch the block checked: holes branch 'release' with head 'main' is refused, nothing is pushed, and the block says so up front", async () => {
+  const w = pushWorld({
+    edit: (p, b) => (p.endsWith("compositions/push.json") ? Buffer.from(b.toString().replace('"holes": {"repo": "app", "branch": "main"}', '"holes": {"repo": "app", "branch": "release"}')) : b),
+  });
+  const c1 = w.commit("b", "app second");
+  reviewRow(w, c1, "alice", "ab");
+  const h = await openPush(w);
+  const m = modelOf(h, "app");
+  assert.equal(m.act.disabled, "the act's holes (repo app, branch release) are not the block's app@main", "said up front: the act is off with that reason");
+  const key = useOf(h, "app").key as string;
+  await h.onMessage(intent(key, "i1", "app@main"));
+  assert.match(JSON.stringify(lastPost(w)), /Not pushed: the act's holes \(repo app, branch release\) are not the block's app@main/);
+  assert.deepEqual(w.calls, [], "nothing was pushed");
+  assert.deepEqual(w.messages, []);
+  assert.notEqual(sh(w.dir, "rev-parse", "origin/main"), c1);
+});
+
+test("N1: the mapped line may use ${sha}: the head commit the block checked, so the push is exactly what was checked", async () => {
+  const w = pushWorld({ argv: ["push-tool", "${repo}", "${branch}", "${sha}"] });
+  const c1 = w.commit("b", "app second");
+  reviewRow(w, c1, "alice", "ab");
+  const h = await openPush(w);
+  assert.equal(modelOf(h, "app").headSha, c1);
+  const key = useOf(h, "app").key as string;
+  await h.onMessage(intent(key, "i1", "app@main"));
+  assert.deepEqual(w.calls.map((c) => c.argv), [["push-tool", "app", "main", c1]]);
 });
