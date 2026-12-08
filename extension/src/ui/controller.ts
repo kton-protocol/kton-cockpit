@@ -1137,10 +1137,12 @@ export class Workbench {
   private async signedRowsOf(claimId: string, pred: string | undefined, fields: readonly FieldRow[], kept?: KeptAnswer): Promise<Array<{ row: SignedRow; abs?: string }>> {
     const root = this.host.repoRoot;
     if (!root) return [];
-    if (kept && kept.record !== "none") return this.keptRows(root, kept);
-    const out: Array<{ row: SignedRow; abs?: string }> = [];
+    // the record's files first; then the claim's own file candidates the record does not list (as without a record)
+    const out: Array<{ row: SignedRow; abs?: string }> = kept && kept.record !== "none" ? await this.keptRows(root, kept) : [];
+    const listed = new Set(out.map((x) => x.row.hex));
     const tpl = pred ? this.templates.find((t) => t.predicate === pred) : undefined;
     for (const c of fileCandidates(fields)) {
+      if (listed.has(c.hex)) continue;
       const f = await findSigned(root, c.hex);
       // a reference field's value is shown here only when its bytes are here: otherwise it stays a reference
       if (c.reference && f.kind === "missing") continue;
@@ -1166,17 +1168,17 @@ export class Workbench {
     const out: Array<{ row: SignedRow; abs?: string }> = [];
     for (const k of kept.files) {
       const hex = hexOfId(k.hash);
-      if (!hex || !k.path) continue;
+      // the record is unsigned: a hash the claim does not carry (signed false) is no signed file of it, so it is not listed as one
+      if (!hex || !k.path || k.signed !== true) continue;
       const f = await findSigned(root, hex);
       const why = k.why ?? "";
       const missing: SignedRow["state"] = kept.record === "shared" && k.here !== true && k.where === "local" ? "otherCheckout" : /keepMaxBytes/.test(why) ? "big" : /claims\.keep is off/.test(why) ? "off" : "notHere";
       const state: SignedRow["state"] = f.kind === "found" ? (isText(f.bytes) ? "found" : "binary") : f.kind === "mismatch" ? "mismatch" : missing;
       if (f.kind === "mismatch") this.host.log(`the kept copy (${f.where}) of sha256:${hex} hashes to ${f.actual}; not opened`);
       const abs = localPath(root, k.path);
-      const signed = k.signed === true;
-      const work = k.current === "gone" ? "absent" : signed && k.current === "same" ? "unchanged" : signed && k.current === "changed" ? "changed" : undefined;
+      const work = k.current === "gone" ? "absent" : k.current === "same" ? "unchanged" : k.current === "changed" ? "changed" : undefined;
       out.push({
-        row: { name: k.path, hex, state, record: true as const, compare: signed && abs !== undefined, ...(f.kind === "found" && state === "binary" ? { size: sizeText(f.bytes.length) } : {}), ...(work ? { work } : {}) },
+        row: { name: k.path, hex, state, record: true as const, compare: abs !== undefined, ...(f.kind === "found" && state === "binary" ? { size: sizeText(f.bytes.length) } : {}), ...(work ? { work } : {}) },
         ...(abs ? { abs } : {}),
       });
     }
@@ -1207,7 +1209,7 @@ export class Workbench {
   /** Open the signed version of a row (or a diff against the working file), after checking its bytes again. Never the working copy. */
   private async openSignedFile(x: { row: SignedRow; abs?: string } | undefined, compare: boolean, when: string | undefined): Promise<void> {
     const root = this.host.repoRoot;
-    if (!x || !root || x.row.state !== "found" || (compare && x.row.compare === false)) return;
+    if (!x || !root || x.row.state !== "found" || (compare && (x.row.compare === false || x.row.work !== "changed"))) return;
     const f = await findSigned(root, x.row.hex);
     if (f.kind !== "found") {
       this.host.log(f.kind === "mismatch" ? `the kept copy (${f.where}) of sha256:${x.row.hex} hashes to ${f.actual}; not opened` : `no kept copy of sha256:${x.row.hex}`);

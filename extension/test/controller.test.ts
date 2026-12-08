@@ -2742,16 +2742,16 @@ test("ask kept: each status mapping, compare only for a changed file the claim c
   const html = h.panels.at(-1)?.html ?? "";
   const row = (name: string) => new RegExp(`<div class="ref" data-testid="signed-file">(?:<a[^>]*>|<span data-testid="signed-name">)${name.replace(".", "\\.")}</(?:a|span)> · <span[^>]*>signed [0-9a-f]{8}</span>([^]*?)</div>`).exec(html)?.[1] ?? "<none>";
   assert.equal(row("same-signed.txt"), " · unchanged since");
-  assert.equal(row("same-unsigned.txt"), "", "unsigned: no unchanged or changed status");
-  assert.match(row("changed-signed.txt"), /^ · changed since · <a href="#" data-compare="2"[^>]*>Compare with working copy<\/a>$/);
-  assert.equal(row("changed-unsigned.txt"), "", "unsigned: no status, no compare");
+  assert.equal(row("same-unsigned.txt"), "<none>", "a hash the claim does not carry is no signed file: not listed");
+  assert.match(row("changed-signed.txt"), /^ · changed since · <a href="#" data-compare="1"[^>]*>Compare with working copy<\/a>$/);
+  assert.equal(row("changed-unsigned.txt"), "<none>", "not listed, so no status and no compare");
   assert.match(row("gone.txt"), /^ · not in this workspace · <span class="muted">not on this machine; a pull may bring it<\/span>$/);
   assert.match(row("elsewhere.txt"), /<span class="muted">kept only in another checkout<\/span>/);
   assert.match(row("big.bin"), /not kept: larger than 64 MiB/);
   assert.match(row("off.txt"), /not kept: this repository keeps no copies/);
   assert.match(row("plain.txt"), /not on this machine; a pull may bring it/);
   assert.equal((html.match(/data-compare=/g) ?? []).length, 1);
-  assert.equal((html.match(/data-signed=/g) ?? []).length, 4, "only copies that are here are links");
+  assert.equal((html.match(/data-signed=/g) ?? []).length, 2, "only copies that are here are links (the unsigned hashes are not listed)");
 });
 
 test("ask kept: the working file is gone but the row says so even for a file not here; the bytes opened are the blob", async () => {
@@ -2814,4 +2814,28 @@ test("the Claim page: a co-signed withdrawal counts when the claim's own signer 
   const { h, wb } = await setup({}, t);
   await wb.openById("aaaaaaaa");
   assert.match(h.panels.at(-1)?.html ?? "", /Withdrawn by /);
+});
+
+test("ask kept: a hash the record marks unsigned is not listed from the record, but still shows through the claim's own file field, without the record's path", async () => {
+  const { createHash } = await import("node:crypto");
+  const text = "claim carries this";
+  const hash = `sha256:${createHash("sha256").update(text).digest("hex")}`;
+  const { h, wb } = await keptWindow([{ path: "record-path.txt", hash, where: "shared", current: "same", here: true, signed: false }], "shared", { a: text }, [{ p: "https://kton.dev/v/lab/attachment", o: hash }]);
+  await wb.openById("aaaaaaaa");
+  const html = h.panels.at(-1)?.html ?? "";
+  assert.doesNotMatch(html, /record-path\.txt/);
+  assert.match(html, /data-signed="0"[^>]*>Attachment file<\/a>/, "found by the claim's own field, named by the field");
+  assert.doesNotMatch(html, /data-compare=/);
+});
+
+test("ask kept: a compare intent for a row without Compare opens nothing", async () => {
+  const { createHash } = await import("node:crypto");
+  const text = "t";
+  const hash = `sha256:${createHash("sha256").update(text).digest("hex")}`;
+  const { h, wb } = await keptWindow([{ path: "same.txt", hash, where: "shared", current: "same", here: true, signed: true }], "shared", { a: text });
+  await wb.openById("aaaaaaaa");
+  assert.doesNotMatch(h.panels.at(-1)?.html ?? "", /data-compare=/);
+  h.panels.at(-1)?.onMessage?.({ kind: "compare", index: 0 });
+  await new Promise((r) => setTimeout(r, 50));
+  assert.equal(h.compared.length, 0);
 });
