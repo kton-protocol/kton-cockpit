@@ -158,3 +158,9 @@ test("F4: an outcome IRI is shown in words; any other IRI as its last segment wi
   const other = page(view({ fields: [{ p: `${F}text`, o: "t" }, { p: `${F}outcome`, o: "https://schema.org/AcceptAction" }] }));
   assert.match(other, /<span class="k">Outcome<\/span><span class="v">accepted<\/span>/);
 });
+
+test("hash chips' screen-reader text stays hidden: the page carries the .hide rule wherever it shows a chip (else the full IRI shows and forces the page wide)", () => {
+  const html = page(view({ fields: [{ p: `${F}text`, o: `see sha256:${"a".repeat(64)}` }] }));
+  assert.match(html, /class="hide"/, "a chip with its screen-reader text is on the page");
+  assert.match(html, /\.hide\{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect\(0 0 0 0\)/, "and the rule that hides it");
+});
