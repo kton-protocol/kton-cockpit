@@ -272,8 +272,10 @@ export function mount(el, ctx) {
 
   // the rows drawn that carry a mark (an approval whose file changed since): "N with file changed since approval" (never counts a hidden row)
   const markLine = (rs) => {
-    const n = rs.filter((r) => Object.keys(r).some((k) => k.endsWith("Mark") && value(r[k]))).length;
-    return n ? `<p class="kton-muted" data-mark-count><span class="wb-mark">${n} with file changed since approval</span></p>` : "";
+    const marks = rs.flatMap((r) => Object.keys(r).filter((k) => k.endsWith("Mark") && value(r[k])).slice(0, 1).map((k) => value(r[k])));
+    if (!marks.length) return "";
+    const gone = marks.some((m) => /\bgone\b/.test(m));
+    return `<p class="wb-mark" data-mark-count>${marks.length} with file changed${gone ? " or gone" : ""} since approval</p>`;
   };
   const caption = () => (o.caption ? `<p class="kton-muted" data-area-caption>${esc(o.caption)}</p>` : "");
   // one line per rule this query checks: passed, findings (n), or not run (why)

@@ -372,13 +372,13 @@ test("design: an approval cell carries the 'file changed since' marker after the
   assert.match(h, /approved<\/span> <span class="wb-mark" data-mark data-mark-open="https:\/\/kton\.dev\/o\/1{64}" tabindex="0" role="button" data-tip="Changed since &lt;b&gt;k&lt;\/b&gt; approved it on 05\.12\.: spec\/a\.md · open the approval to compare">· file changed since<\/span>/);
   assert.match(h, /· file gone since<\/span>/);
   assert.equal((h.match(/class="wb-mark" data-mark /g) ?? []).length, 2, "the third approval has no marker");
-  assert.match(h, /<p class="kton-muted" data-mark-count><span class="wb-mark">2 with file changed since approval<\/span><\/p>/);
+  assert.match(h, /<p class="wb-mark" data-mark-count>2 with file changed or gone since approval<\/p>/, "a gone file among them: the words say so");
   // a click opens the approval's claim page (opening only)
   handlers[0]?.fn({ stopPropagation() {} });
   assert.deepEqual(intents, [{ kind: "open", uri: A("1"), claimPage: true }]);
   // only the rows drawn are counted: with one row drawn at a time, a marked row left out is no part of the count
   const one = await draw({ chunk: 1 });
-  assert.match(one, /1 with file changed since approval/);
+  assert.match(one, /<p class="wb-mark" data-mark-count>1 with file changed since approval<\/p>/, "none gone among the rows drawn: changed only");
   // no marker at all: no count line
   answer.results.bindings = [row("3")];
   assert.doesNotMatch(await draw({}), /data-mark/);
