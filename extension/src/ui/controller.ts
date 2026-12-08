@@ -24,7 +24,7 @@ import type { TreeNode, UiHost } from "./host.js";
 import type { Queries, Row } from "./queries.js";
 import { idOf, kindOf, rowsOf } from "./queries.js";
 import { ageText, isNoted, namedForMe, notedOf, oldestFirst, waitingAnswers } from "./waiting.js";
-import { SIGNED_TEXT, findSigned, workingState, type KeptNote } from "./signed.js";
+import { SIGNED_TEXT, findSigned, isText, sizeText, workingState, type KeptNote } from "./signed.js";
 import { FIELDS_QUERY, FIND_QUERY, RELATED_QUERY, claimPage, dayMonth, distinctClaims, fileCandidates, type SignedRow, hexOfId, pickDigits, iriOfHex, pickLabel, short8, tooShortId, type FieldRow, type RelatedRow } from "./claim.js";
 import { composePage, decisionPage, parseOptions, resultsPage, signBatchDetail, signDialogDetail, signerLabel, threadPage } from "./pages.js";
 import type { Surface, SurfaceSource } from "./surfaces.js";
@@ -1145,9 +1145,9 @@ export class Workbench {
       const note = this.keptNotes.get(c.hex);
       const w = await workingState(root, note?.path, c.hex);
       const missing: SignedRow["state"] = /keepMaxBytes/.test(note?.why ?? "") ? "big" : /claims\.keep is off/.test(note?.why ?? "") ? "off" : "notHere";
-      const state: SignedRow["state"] = f.kind === "found" ? "found" : f.kind === "mismatch" ? "mismatch" : missing;
+      const state: SignedRow["state"] = f.kind === "found" ? (isText(f.bytes) ? "found" : "binary") : f.kind === "mismatch" ? "mismatch" : missing;
       if (f.kind === "mismatch") this.host.log(`the kept copy (${f.where}) of sha256:${c.hex} hashes to ${f.actual}; not opened`);
-      out.push({ row: { name: note?.path ?? c.label, hex: c.hex, state, ...(w ? { work: w.state } : {}) }, ...(w?.abs ? { abs: w.abs } : {}) });
+      out.push({ row: { name: note?.path ?? c.label, hex: c.hex, state, ...(f.kind === "found" && state === "binary" ? { size: sizeText(f.bytes.length) } : {}), ...(w ? { work: w.state } : {}) }, ...(w?.abs ? { abs: w.abs } : {}) });
     }
     return out;
   }

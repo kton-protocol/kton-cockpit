@@ -113,3 +113,9 @@ test("fileCandidates: a hash that is no readable claim, not the claim's own plum
   ]);
   assert.deepEqual(c.map((x) => [x.hex[0], x.label, x.reference]), [["1", "Subject", false], ["2", "File", false], ["3", "Answers", true]]);
 });
+
+test("a binary signed file keeps its path as text with the size, and offers no link and no compare", () => {
+  const html = page(view({ signed: [{ name: "logo.png", hex: H("6"), state: "binary", size: "12 KiB", work: "changed" }] }));
+  assert.match(html, /data-testid="signed-name">logo\.png<\/span> · <span[^>]*>signed 66666666<\/span> · changed since · <span class="muted" data-testid="signed-binary">binary file, 12 KiB; not shown as text<\/span>/);
+  assert.doesNotMatch(html, /data-signed=|data-compare=/);
+});

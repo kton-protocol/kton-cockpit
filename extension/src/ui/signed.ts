@@ -21,6 +21,7 @@ export const SIGNED_TEXT = {
   mismatch: "the kept copy does not match its hash; not opened",
   tab: (name: string, day: string, h8: string) => `${name} (signed ${day}, ${h8})`,
   diff: (name: string, day: string) => `${name}: signed ${day} ↔ working copy`,
+  binary: (size: string) => `binary file, ${size}; not shown as text`,
   noPath: "file",
 } as const;
 
@@ -86,4 +87,24 @@ export interface KeptNote {
   readonly path: string;
   readonly where?: string;
   readonly why?: string;
+}
+
+/** Text the editor can show: no NUL byte in the first 8 KiB, and valid UTF-8 throughout. */
+export function isText(b: Buffer): boolean {
+  if (b.subarray(0, 8192).includes(0)) return false;
+  try {
+    new TextDecoder("utf-8", { fatal: true }).decode(b);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** 512 B, 12 KiB, 3.4 MiB. */
+export function sizeText(n: number): string {
+  if (n < 1024) return `${n} B`;
+  const k = n / 1024;
+  if (k < 1024) return `${k < 10 ? k.toFixed(1) : Math.round(k)} KiB`;
+  const m = k / 1024;
+  return `${m < 10 ? m.toFixed(1) : Math.round(m)} MiB`;
 }

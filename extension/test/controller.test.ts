@@ -2587,3 +2587,34 @@ test("Signed files: with no blob the working file with other bytes is never show
   await new Promise((r) => setTimeout(r, 50));
   assert.equal(h.signedOpened.length + h.compared.length, 0);
 });
+
+test("Signed files: a binary kept copy is not opened as text and has no compare", async () => {
+  const { mkdtempSync, mkdirSync, writeFileSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { createHash } = await import("node:crypto");
+  const { FIND_QUERY, FIELDS_QUERY } = await import("../src/ui/claim.js");
+  const root = mkdtempSync(join(tmpdir(), "signed-"));
+  const bytes = Buffer.from([0x89, 0x50, 0, 1, 2, 3]);
+  const hex = createHash("sha256").update(bytes).digest("hex");
+  mkdirSync(join(root, ".kton", "blobs", hex.slice(0, 2)), { recursive: true });
+  writeFileSync(join(root, ".kton", "blobs", hex.slice(0, 2), hex), bytes);
+  writeFileSync(join(root, "logo.png"), "changed");
+  const t = new FakeTransport();
+  t.answers[FIND_QUERY] = [FIND_ROW("a")];
+  t.answers[FIELDS_QUERY] = [{ p: "https://kton.dev/v/about", o: `sha256:${hex}` }];
+  const h = new FakeHost();
+  h.repoRoot = root;
+  const wb = new Workbench(t, h, queries, identity, { ...DEFAULT_CONFIG, surfaceSource: { surfaces: async () => SURFACES }, lockRetry: { attempts: 3, delayMs: 1 } }, new Scheduler(manualClock));
+  await wb.start();
+  await wb.refresh();
+  (wb as unknown as { noteKept(k: unknown): void }).noteKept([{ path: "logo.png", hash: `sha256:${hex}`, where: "shared" }]);
+  await wb.openById("aaaaaaaa");
+  const html = h.panels.at(-1)?.html ?? "";
+  assert.match(html, /logo\.png<\/span> · <span[^>]*>signed [0-9a-f]{8}<\/span> · changed since · <span class="muted" data-testid="signed-binary">binary file, 6 B; not shown as text/);
+  assert.doesNotMatch(html, /data-signed=|data-compare=/);
+  h.panels.at(-1)?.onMessage?.({ kind: "signed", index: 0 });
+  h.panels.at(-1)?.onMessage?.({ kind: "compare", index: 0 });
+  await new Promise((r) => setTimeout(r, 50));
+  assert.equal(h.signedOpened.length + h.compared.length, 0);
+});

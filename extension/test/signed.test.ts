@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { blobPaths, findSigned, localPath, signedUri, workingState } from "../src/ui/signed.js";
+import { blobPaths, findSigned, isText, sizeText, localPath, signedUri, workingState } from "../src/ui/signed.js";
 
 const hexOf = (s: string) => createHash("sha256").update(s).digest("hex");
 const put = (root: string, dir: string, hex: string, text: string) => {
@@ -48,4 +48,14 @@ test("workingState hashes the working file; a path outside the repository is non
 test("the virtual document is keyed by the hash, the name only titles it", () => {
   const h = hexOf("q");
   assert.deepEqual(signedUri("f.txt", h.toUpperCase()), { path: `/${h.slice(0, 8)}/f.txt`, query: h });
+});
+
+test("isText: no NUL in the first 8 KiB and valid UTF-8; sizes in words", () => {
+  assert.ok(isText(Buffer.from("plain \u00e4\u00f6 text\n")));
+  assert.ok(!isText(Buffer.from([0x68, 0, 0x69])), "a NUL byte");
+  assert.ok(!isText(Buffer.from([0xff, 0xfe, 0x41])), "not UTF-8");
+  assert.ok(isText(Buffer.concat([Buffer.alloc(8192, 0x61), Buffer.from([0])])), "a NUL after the first 8 KiB is not looked for");
+  assert.equal(sizeText(512), "512 B");
+  assert.equal(sizeText(12 * 1024), "12 KiB");
+  assert.equal(sizeText(3.5 * 1024 * 1024), "3.5 MiB");
 });
