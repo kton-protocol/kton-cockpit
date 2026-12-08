@@ -119,3 +119,42 @@ test("a binary signed file keeps its path as text with the size, and offers no l
   assert.match(html, /data-testid="signed-name">logo\.png<\/span> · <span[^>]*>signed 66666666<\/span> · changed since · <span class="muted" data-testid="signed-binary">binary file, 12 KiB; not shown as text<\/span>/);
   assert.doesNotMatch(html, /data-signed=|data-compare=/);
 });
+
+test("D1: All fields wraps at narrow widths: fixed table layout, break-anywhere cells and code, no fixed widths in px", () => {
+  const html = page(view({ fields: [{ p: "https://kton.dev/v/lab/aVeryLongPredicateNameThatHasNoBreakOpportunitiesAtAll", o: "x".repeat(200) }] }));
+  assert.match(html, /details table\{table-layout:fixed;width:100%\}/);
+  assert.match(html, /details td\{overflow-wrap:anywhere;word-break:break-all\}/);
+  assert.match(html, /details code\{overflow-wrap:anywhere;word-break:break-all\}/);
+  assert.match(html, /\.ref\{margin:2px 0\}/);
+  assert.doesNotMatch(html.slice(html.indexOf("<body>")), /\swidth=|nowrap/, "nothing in the body forces a width or no-wrap");
+});
+
+test("F2: a subject that is one of the signed files is not an unreadable claim: no 'no claim' line, it shows under Signed files", () => {
+  const html = page(view({ fields: [{ p: "https://kton.dev/v/about", o: `sha256:${H("4")}` }], signed: [{ name: "Subject file", hex: H("4"), state: "notHere" }] }));
+  assert.doesNotMatch(html, /no claim with this id/);
+  assert.doesNotMatch(html, /data-testid="about"/);
+  assert.match(html, /Subject file<\/span> · <span[^>]*>signed 44444444/);
+  // a subject that is no signed file stays a reference line
+  assert.match(page(view({ fields: [{ p: "https://kton.dev/v/about", o: `sha256:${H("4")}` }] })), /About: .*no claim with this id that this window can read/);
+});
+
+test("F3: the withdrawal that the withdrawn line names is not repeated under Answered by", () => {
+  const w = { x: I("6"), p: `${F}answers`, pred: "https://example.org/v/withdraws", s: "https://kton.dev/agent/aaaa", from: "x", when: "2026-12-08T09:00:00Z" };
+  const ans = { x: I("7"), p: `${F}answers`, pred: "https://example.org/v/done", from: "y" };
+  const html = page(view({ related: [w, ans] }));
+  assert.match(html, /Withdrawn by x/);
+  assert.doesNotMatch(html, /Answered by: [^<]*<a[^>]*>Withdraws by/);
+  assert.match(html, /Answered by: <a[^>]*>Done by y<\/a>/);
+  // another signer's withdraws is no withdrawal: it stays an answer
+  assert.match(page(view({ related: [{ ...w, s: "https://kton.dev/agent/bbbb" }] })), /Answered by: <a[^>]*>Withdraws by x<\/a>/);
+});
+
+test("F4: an outcome IRI is shown in words; any other IRI as its last segment with the IRI in a tooltip", () => {
+  const body = (o: string) => page(view({ fields: [{ p: `${F}outcome`, o }] }));
+  assert.match(body("https://schema.org/AcceptAction"), /data-testid="claim-body">accepted</);
+  assert.match(body("https://schema.org/RejectAction"), /data-testid="claim-body">rejected</);
+  assert.match(body("https://example.org/v/NeedsMoreWork"), /data-testid="claim-body"><span title="https:\/\/example\.org\/v\/NeedsMoreWork">Needs more work<\/span>/);
+  assert.match(body("done and dusted"), /data-testid="claim-body">done and dusted</);
+  const other = page(view({ fields: [{ p: `${F}text`, o: "t" }, { p: `${F}outcome`, o: "https://schema.org/AcceptAction" }] }));
+  assert.match(other, /<span class="k">Outcome<\/span><span class="v">accepted<\/span>/);
+});

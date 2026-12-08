@@ -1955,6 +1955,10 @@ if (seed.w?.proposal && selected("W")) {
     const meta = ((await f.locator('[data-testid="claim-meta"]').textContent()) ?? "").replace(/\s+/g, " ");
     check(meta.startsWith(`${rows[0].by} · `) && /scope /.test(meta) && !/not verified/.test(meta), "the signer line names the signer and the scope; a verified claim says nothing about its signature", `${rows[0].by} · … · scope …`, meta);
     check((await f.locator('[data-testid="all-fields"]').getAttribute("open")) === null, "All fields is collapsed");
+    // the decision's subject is the proposal it decides: a readable claim, shown by its title (never "claim"), once
+    const about = f.locator('[data-testid="about"]');
+    const aboutText = ((await about.first().textContent()) ?? "").replace(/\s+/g, " ").trim();
+    check((await about.count()) === 1 && /^About: \S/.test(aboutText) && !/^About: claim\b/.test(aboutText) && !/no claim with this id/.test(aboutText), "the subject is one readable reference with a title", "About: <title> (id)", aboutText);
     await shot("w-claim-page");
     await closeEditors();
     await runCommand("kton workbench: open by id");

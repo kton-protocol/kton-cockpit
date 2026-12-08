@@ -25,9 +25,11 @@ export const FIND_QUERY = `${NS}SELECT ?c ?pred ?tpl ?s ?from ?fromTier ?when ?s
 } LIMIT 20`;
 
 /** Every triple of the claim (?C bound as an IRI); an object that is a claim this window reads says so (?ref) and gives its title. */
-export const FIELDS_QUERY = `${NS}SELECT ?p ?o ?ref ?rt WHERE {
+export const FIELDS_QUERY = `${NS}SELECT ?p ?o ?ref ?rt ?rtpl ?rpred ?rfrom WHERE {
   ?C ?p ?o .
-  OPTIONAL { ?o a nk:Claim . BIND(true AS ?ref) OPTIONAL { ?o ?tp ?rt . FILTER(STRENDS(STR(?tp), "/title")) } }
+  OPTIONAL { ?o a nk:Claim . BIND(true AS ?ref) OPTIONAL { ?o ?tp ?rt . FILTER(STRENDS(STR(?tp), "/title")) }
+    OPTIONAL { ?o nk:template ?rtpl } OPTIONAL { ?o nk:predicate ?rpred }
+    OPTIONAL { ?o nk:signer ?rsg . ?rsg rdfs:label ?rfrom } }
 } LIMIT 300`;
 
 /** Claims this window reads that point at the claim (?C bound as an IRI): what answers, closes or withdraws it. */
@@ -190,6 +192,14 @@ function signedSection(rows: readonly SignedRow[] | undefined): string {
   return `<h2>${esc(T.heading)}</h2>${lines}`;
 }
 
+/** An outcome IRI in words: AcceptAction accepted, RejectAction rejected, any other IRI its last segment with the IRI in a tooltip; text as it is. */
+export function outcomeHtml(v: string): string {
+  if (/^https:\/\/schema\.org\/AcceptAction$/.test(v)) return "accepted";
+  if (/^https:\/\/schema\.org\/RejectAction$/.test(v)) return "rejected";
+  if (/^https?:\/\/\S+$/.test(v) && !hexOfId(v)) return `<span title="${esc(v)}">${esc(inWords(v))}</span>`;
+  return shortenHashes(v);
+}
+
 export function claimPage(v: ClaimView, nonce: string): string {
   const hex = hexOfId(v.id) ?? "";
   const m = v.meta;
@@ -212,20 +222,20 @@ export function claimPage(v: ClaimView, nonce: string): string {
     ? `<div class="muted" data-testid="closed">${local(closer.pred ?? "") === "withdraws" ? "Withdrawn" : "Closed"} by ${esc(closer.from ?? "an unknown signer")}${dayMonth(closer.when) ? ` · ${dayMonth(closer.when)}` : ""}</div>`
     : "";
   const bodyName = ["text", "outcome"].find((n) => first(n) !== undefined);
-  const body = bodyName ? `<div class="box" data-testid="claim-body">${shortenHashes(first(bodyName) ?? "")}</div>` : "";
-  // a hash the window holds a signed file for is that file, not an unreadable claim: it shows under Signed files only
-  const fileHexes = new Set((v.signed ?? []).filter((r) => r.state === "found" || r.state === "binary" || r.state === "mismatch").map((r) => r.hex));
+  const body = bodyName ? `<div class="box" data-testid="claim-body">${bodyName === "outcome" ? outcomeHtml(first(bodyName) ?? "") : shortenHashes(first(bodyName) ?? "")}</div>` : "";
+  // a hash that is one of the claim's signed files is a file, not an unreadable claim: it shows under Signed files only
+  const fileHexes = new Set((v.signed ?? []).map((r) => r.hex));
   const aboutAll = byLocal("about")[0];
   const about = aboutAll && !fileHexes.has(hexOfId(aboutAll.o) ?? "") ? aboutAll : undefined;
   const refs = REF_FIELDS.flatMap(([n, label]) => byLocal(n).map((f) => ({ label, f, hex: hexOfId(f.o) }))).filter((r): r is { label: string; f: FieldRow; hex: string } => r.hex !== undefined && !fileHexes.has(r.hex));
-  const answeredBy = v.related.filter((r) => local(r.p) === "answers");
+  const answeredBy = v.related.filter((r) => local(r.p) === "answers" && !(closer && local(closer.pred ?? "") === "withdraws" && r.x === closer.x));
   const refsHtml = [
     ...refs.map((r) => referenceLine(r.label, r.hex, r.f.ref === true, r.f.rt)),
     ...answeredBy.map((r) => referenceLine("Answered by", hexOfId(r.x) ?? "", true, claimTitle(r.title, r.pred, r.from))),
   ].join("");
   const shownNames = new Set(["title", bodyName ?? "", "about", ...REF_FIELDS.map(([n]) => n)]);
   const others = v.fields.filter((f) => !INFRA.has(local(f.p)) && !shownNames.has(local(f.p)));
-  const otherHtml = others.map((f) => `<div class="ln"><span class="k">${esc(inWords(f.p))}</span><span class="v">${shortenHashes(f.o)}</span></div>`).join("");
+  const otherHtml = others.map((f) => `<div class="ln"><span class="k">${esc(inWords(f.p))}</span><span class="v">${local(f.p) === "outcome" ? outcomeHtml(f.o) : shortenHashes(f.o)}</span></div>`).join("");
   const all = v.fields.map((f) => `<tr><td><code>${esc(f.p)}</code></td><td>${shortenHashes(f.o)}</td></tr>`).join("");
   const slots = (v.slots ?? []).map((s, i) => `<div><button data-slot="${i}" data-testid="package-view">${esc(s.label)}</button>${s.description ? ` <span class="muted">${esc(s.description)}</span>` : ""}</div>`).join("");
   const page = `<h1 data-testid="claim-title">${esc(title)}</h1>
@@ -244,5 +254,5 @@ ${slots ? `<h2>Package views</h2>${slots}` : ""}
 }
 
 const COPY = "document.addEventListener('click',(e)=>{const h=e.target&&e.target.closest&&e.target.closest('[data-copy]');if(h&&navigator.clipboard)navigator.clipboard.writeText(h.dataset.copy);});document.addEventListener('keydown',(e)=>{const h=e.target&&e.target.closest&&e.target.closest('[data-copy]');if(h&&e.key==='Enter'&&navigator.clipboard)navigator.clipboard.writeText(h.dataset.copy);});";
-const CLAIM_STYLE = ".hash{font-family:var(--vscode-editor-font-family);font-size:12px;cursor:copy;border-bottom:1px dotted var(--vscode-descriptionForeground);white-space:nowrap} .mono{font-family:var(--vscode-editor-font-family);font-size:12px} .ln{display:grid;grid-template-columns:minmax(7em,max-content) minmax(0,1fr);gap:0 12px;margin:2px 0} .ln .k{color:var(--vscode-descriptionForeground)} .ref{margin:2px 0} a{color:var(--vscode-textLink-foreground)} .warn{color:var(--vscode-editorWarning-foreground,#bf8803)} details{margin:12px 0}";
+const CLAIM_STYLE = ".hash{font-family:var(--vscode-editor-font-family);font-size:12px;cursor:copy;border-bottom:1px dotted var(--wb-muted);white-space:nowrap} .mono{font-family:var(--vscode-editor-font-family);font-size:12px} .ln{display:grid;grid-template-columns:minmax(7em,max-content) minmax(0,1fr);gap:0 12px;margin:2px 0} .ln .k{color:var(--wb-muted)} .ref{margin:2px 0} a{color:var(--vscode-textLink-foreground)} .warn{color:var(--vscode-editorWarning-foreground,#bf8803)} details{margin:12px 0;min-width:0} details table{table-layout:fixed;width:100%} details td{overflow-wrap:anywhere;word-break:break-all} details td:first-child{width:38%} details code{overflow-wrap:anywhere;word-break:break-all} .meta,.ref{overflow-wrap:anywhere}";
 const shell = (title: string, body: string, nonce: string, script: string): string => pageShell(title, body, nonce, script, CLAIM_STYLE);

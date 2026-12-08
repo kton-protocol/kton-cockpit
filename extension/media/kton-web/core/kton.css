@@ -97,6 +97,16 @@ body.vscode-light, body.vscode-dark, body.vscode-high-contrast, body.vscode-high
   --pass:          var(--vscode-charts-green, #5cc27e);
   --bad:           var(--vscode-charts-red, #f87171);
 }
+/* Muted text, as the workbench's --wb-muted: descriptionForeground, except for the themes listed here,
+   which set it equal to the foreground, so muted text was not muted. For them: the foreground mixed into
+   the background (Light Modern: 4.8:1 on white). Not a mix everywhere: Light+ and Light (VS) set no
+   foreground, and the mix fell to 3.3:1 there. No opacity, which would fade links in muted text too.
+   The list: Light Modern, by its id since VS Code 1.146 and by its older one. Add a theme when met. */
+body[data-vscode-theme-id="Light Modern"], body[data-vscode-theme-id="Default Light Modern"] {
+  --muted: color-mix(in srgb, var(--vscode-foreground, #3b3b3b) 72%, var(--vscode-editor-background, #fff));
+}
+/* high contrast: muted is the foreground itself */
+body.vscode-high-contrast, body.vscode-high-contrast-light { --muted: var(--vscode-foreground, #9db0bd); }
 /* the mark is a black glyph: invert it on a dark editor, leave it alone on a light one */
 body.vscode-light, body.vscode-high-contrast-light { --logo-filter:none; }
 body.vscode-dark, body.vscode-high-contrast { --logo-filter:invert(1) brightness(1.06); }

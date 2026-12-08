@@ -25,7 +25,7 @@ import type { Queries, Row } from "./queries.js";
 import { idOf, kindOf, rowsOf } from "./queries.js";
 import { ageText, isNoted, namedForMe, notedOf, oldestFirst, waitingAnswers } from "./waiting.js";
 import { SIGNED_TEXT, findSigned, isText, sizeText, workingState, type KeptNote } from "./signed.js";
-import { FIELDS_QUERY, FIND_QUERY, RELATED_QUERY, claimPage, dayMonth, distinctClaims, fileCandidates, type SignedRow, hexOfId, pickDigits, iriOfHex, pickLabel, short8, tooShortId, type FieldRow, type RelatedRow } from "./claim.js";
+import { FIELDS_QUERY, FIND_QUERY, RELATED_QUERY, claimPage, claimTitle, dayMonth, distinctClaims, fileCandidates, type SignedRow, hexOfId, pickDigits, iriOfHex, pickLabel, short8, tooShortId, type FieldRow, type RelatedRow } from "./claim.js";
 import { composePage, decisionPage, parseOptions, resultsPage, signBatchDetail, signDialogDetail, signerLabel, threadPage } from "./pages.js";
 import type { Surface, SurfaceSource } from "./surfaces.js";
 import { CachedRead, readStartupKey } from "../startup-cache.js";
@@ -1190,10 +1190,27 @@ export class Workbench {
       return rowsOf(out.value).map(map);
     };
     try {
-      const [fields, related] = await this.working(`Reading claim ${short8(hex)}…`, () => Promise.all([
-        read(FIELDS_QUERY, (r): FieldRow => ({ p: r["p"] ?? "", o: r["o"] ?? "", ...(r["ref"] ? { ref: true } : {}), ...(r["rt"] ? { rt: r["rt"] } : {}) })),
-        read(RELATED_QUERY, (r): RelatedRow => ({ x: r["x"] ?? "", p: r["p"] ?? "", ...(r["pred"] ? { pred: r["pred"] } : {}), ...(r["s"] ? { s: r["s"] } : {}), ...(r["from"] ? { from: r["from"] } : {}), ...(r["when"] ? { when: r["when"] } : {}), ...(r["title"] ? { title: r["title"] } : {}) })),
-      ]));
+      const [fieldRows, relatedRows] = await this.working(`Reading claim ${short8(hex)}…`, () => Promise.all([read(FIELDS_QUERY, (r) => r), read(RELATED_QUERY, (r) => r)]));
+      // one row per triple, and per related claim: a claim with two signers (or two titles) comes back once per binding.
+      // The signers' labels are joined ("Requests by alice, bob"), the first title and template kept.
+      const fieldAt = new Map<string, { row: Row; from: string[] }>();
+      for (const r of fieldRows) {
+        const k = `${r["p"] ?? ""}\u0000${r["o"] ?? ""}`;
+        const e = fieldAt.get(k) ?? { row: r, from: [] };
+        if (r["rfrom"] && !e.from.includes(r["rfrom"])) e.from.push(r["rfrom"]);
+        fieldAt.set(k, e);
+      }
+      const fields: FieldRow[] = [...fieldAt.values()].map(({ row: r, from }): FieldRow => ({ p: r["p"] ?? "", o: r["o"] ?? "", ...(r["ref"] ? { ref: true, rt: claimTitle(r["rt"], r["rtpl"] ?? r["rpred"], from.join(", ") || undefined) } : {}) }));
+      const relatedAt = new Map<string, { row: Row; from: string[] }>();
+      for (const r of relatedRows) {
+        const k = `${r["x"] ?? ""}\u0000${r["p"] ?? ""}`;
+        const e = relatedAt.get(k) ?? { row: r, from: [] };
+        if (r["from"] && !e.from.includes(r["from"])) e.from.push(r["from"]);
+        // a co-signed withdrawal counts when the claim's own signer is one of its signers
+        if (r["s"] !== undefined && r["s"] === meta["s"]) e.row = r;
+        relatedAt.set(k, e);
+      }
+      const related: RelatedRow[] = [...relatedAt.values()].map(({ row: r, from }): RelatedRow => ({ x: r["x"] ?? "", p: r["p"] ?? "", ...(r["pred"] ? { pred: r["pred"] } : {}), ...(r["s"] ? { s: r["s"] } : {}), ...(from.length ? { from: from.join(", ") } : {}), ...(r["when"] ? { when: r["when"] } : {}), ...(r["title"] ? { title: r["title"] } : {}) }));
       const subject = claimSubject(iri, meta["pred"]);
       const nodes = this.packages.slotNodes(subject);
       const withTitle: Row = { ...meta };

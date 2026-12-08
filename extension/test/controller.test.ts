@@ -2654,3 +2654,37 @@ test("Signed files: an unreadable subject claim or a string holding a hash is no
   assert.match(html, /Dataset file<\/a>/, "the copy is here, so it is shown, without the other claim's path");
   assert.doesNotMatch(html, /LICENSE/);
 });
+
+test("a readable reference with no title field reads \"<template in words> by <signer>\"", async () => {
+  const { FIND_QUERY, FIELDS_QUERY } = await import("../src/ui/claim.js");
+  const t = new FakeTransport();
+  t.answers[FIND_QUERY] = [FIND_ROW("a")];
+  t.answers[FIELDS_QUERY] = [
+    { p: "https://kton.dev/v/lab/answers", o: iri("b"), ref: "true", rtpl: "https://example.org/v/requests", rfrom: "lab-signer" },
+    { p: "https://kton.dev/v/lab/evidence", o: iri("c"), ref: "true", rt: "Titled one", rtpl: "https://example.org/v/requests", rfrom: "z" },
+  ];
+  const { h, wb } = await setup({}, t);
+  await wb.openById("aaaaaaaa");
+  const html = h.panels.at(-1)?.html ?? "";
+  assert.match(html, /Answers: <a[^>]*>Requests by lab-signer<\/a>/);
+  assert.match(html, /Evidence: <a[^>]*>Titled one<\/a>/);
+  assert.doesNotMatch(html, />claim<\/a>/);
+});
+
+test("a co-signed referenced claim and a co-signed answer come back once per binding: listed once, with the signers joined", async () => {
+  const { FIND_QUERY, FIELDS_QUERY, RELATED_QUERY } = await import("../src/ui/claim.js");
+  const t = new FakeTransport();
+  t.answers[FIND_QUERY] = [FIND_ROW("a")];
+  const ref = (rfrom: string) => ({ p: "https://kton.dev/v/lab/answers", o: iri("b"), ref: "true", rtpl: "https://example.org/v/requests", rfrom });
+  t.answers[FIELDS_QUERY] = [ref("alice"), ref("bob")];
+  const ans = (from: string, s: string) => ({ x: iri("c"), p: "https://kton.dev/v/lab/answers", pred: "https://example.org/v/done", s, from });
+  t.answers[RELATED_QUERY] = [ans("alice", "https://kton.dev/agent/1111"), ans("bob", "https://kton.dev/agent/2222")];
+  const { h, wb } = await setup({}, t);
+  await wb.openById("aaaaaaaa");
+  const html = h.panels.at(-1)?.html ?? "";
+  assert.equal((html.match(/data-testid="reference">Answers:/g) ?? []).length, 1, "one reference line");
+  assert.match(html, /Answers: <a[^>]*>Requests by alice, bob<\/a>/);
+  assert.equal((html.match(/<td><code>https:\/\/kton\.dev\/v\/lab\/answers<\/code>/g) ?? []).length, 1, "one All fields triple");
+  assert.equal((html.match(/Answered by:/g) ?? []).length, 1, "one Answered by line");
+  assert.match(html, /Answered by: <a[^>]*>Done by alice, bob<\/a>/);
+});

@@ -1,7 +1,7 @@
 {
   "repo": "https://github.com/gitmick/kton-web",
   "branch": "main",
-  "commit": "5ca7f23b1a10a89b8adc152f1370a7981fe4e346",
+  "commit": "ed6c459c710f5569b15ca70a1849b118105970fd",
   "license": "Apache-2.0 (LICENSE)",
   "wasm": {
     "recipe": "wasm/fetch-kernel.sh && GOFLAGS=-buildvcs=false wasm/build.sh full",
@@ -14,7 +14,7 @@
     "core/origins.js": "f0623300344f66eb99a66a9eecd3cdac4d8d2f2d6c62308530e73e5e683aa830",
     "core/compose.js": "db1c65a107c4ac07c7f0a4f201a0c3011e282cf7116733da571537dc9aa26208",
     "core/compose-kit.js": "0e0f7fddf5add725f7ff12bbca5609e906048db645242e8fe55352492cf12611",
-    "core/compose.css": "bc9ac00eb8329964b67bad60b54e097f93439bc9c0585463ed57228ba9856c64",
+    "core/compose.css": "b682a5513c4fb7ef3662d285f36f513d4949ad2ebaf32566d5f797e8f9d9f97d",
     "core/mermaid-client.js": "9e3a170be02ae0af2c4ab8d9000873b1f32950381aba7777b29798114d7ab7a9",
     "core/leaf.js": "e7c468bec6274f1ee2b52e0efcdf6a34165c91bb88263f50b473bc89ff9bad8c",
     "core/ktonpkg-mirror/plan.js": "283f036643275499d8125d07fa8861cadd81412ecab839c2f6ad19b6c52f6932",
@@ -33,7 +33,7 @@
     "viewers/graph/index.html": "ed7e91fc911937371889b5883ccfd3163bd705331698fe6bfdfcd43bb60be765",
     "viewers/graph/app.js": "2993a666e47a96939524d9369df88c197fc341c6f8038872693e46c914e04cad",
     "viewers/graph/viewer.json": "2f719dc1697b0ceb983be442f720be2b6ef871eea48dce6d465f3607d3a6e682",
-    "core/kton.css": "686a4aab7c3bb61331e8674b341543cc37f23947eee13c9f168cd0f6af3e2974",
+    "core/kton.css": "412d75f7fb9eaf07930974ea2e904356cabd6fee849fba9e542617fdfff9b29b",
     "core/logo.png": "8352395f179e2ed406251f157c75a6d877657e133505b95d8ebc781329944570",
     "core/annotate.js": "3ccf24460ea2c2f2af514e69a54ff7c4a27eba82be83d6a7e1fa16c469efbc81",
     "core/grouping.js": "27f9f2442eddb41785d91a4c0476c99418603a6f69444d732ba84e93229691a5",
