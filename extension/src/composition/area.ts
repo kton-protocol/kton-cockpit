@@ -1006,7 +1006,8 @@ export class PackagesArea {
               },
               pushed: async (use: string, count: number, branch: string, ok: boolean) => {
                 if (ok) this.ui.statusMessage?.(`Pushed ${count} ${count === 1 ? "commit" : "commits"} to origin/${branch}`);
-                await rereadPush(use);
+                // every push block of the window reads again (another block on the same repository and branch shows the push too)
+                await this.refreshPush();
               },
             },
           }

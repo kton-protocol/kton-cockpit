@@ -760,7 +760,7 @@ export class CompositionHost {
     this.epoch += 1;
     this.signedAt = Date.now();
     this.externalSince = true;
-    this.sendSet();
+    this.sendSetAfterAnswer();
     return true;
   }
 
@@ -850,7 +850,7 @@ export class CompositionHost {
   /** The window config changed (or was read again): the frame is sent its set again, with the acts as mapped now. */
   hostConfigChanged(): boolean {
     if (this.loads === 0 || !this.plan.uses.some((u) => u.host || (u.acts ?? []).some((a) => a.intent === "host"))) return false;
-    this.sendSet();
+    this.sendSetAfterAnswer();
     return true;
   }
 
@@ -868,7 +868,7 @@ export class CompositionHost {
   /** Set options of a use (the push block's model) and send the frame its set again. */
   setUseOptions(use: string, patch: Record<string, unknown>): void {
     this.overrides.set(use, { ...(this.overrides.get(use) ?? {}), ...patch });
-    if (this.loads > 0) this.sendSet();
+    if (this.loads > 0) this.sendSetAfterAnswer();
   }
 
   /** Host acts running now, by use, act and row: one run per act and row at a time. */
@@ -915,7 +915,7 @@ export class CompositionHost {
   /** A host source this plan reads was read again and differs: the frame is sent its set again and asks (served from the last read). */
   sourceChanged(): boolean {
     if (this.loads === 0) return false;
-    this.sendSet();
+    this.sendSetAfterAnswer();
     return true;
   }
 
@@ -1053,7 +1053,32 @@ export class CompositionHost {
     return { signed: false, partial: true, batch: true, count: claims.length, claims, message: r.why ?? `Signed ${claims.length} of ${items.length}; the rest were not signed.` };
   }
 
+  /**
+   * An intent is answered first, then the view is re-planned: a set sent while an intent is in flight (a host act's re-read,
+   * a host source that changed after it, an index move) would reach the frame BEFORE the answer, and the frame settles the
+   * waiting intent with "the host sent a new plan", hiding the real answer. Such sets wait until the answer is posted.
+   */
+  private answering = 0;
+  private setAfterAnswer = false;
+  /** A set that may wait for the answer of an intent in flight (never the frame's own `ready`, which needs its plan at once). */
+  private sendSetAfterAnswer(): void {
+    if (this.answering > 0) this.setAfterAnswer = true;
+    else this.sendSet();
+  }
+
   private async intent(i: Intent): Promise<void> {
+    this.answering++;
+    try {
+      await this.intentInner(i);
+    } finally {
+      if (--this.answering === 0 && this.setAfterAnswer) {
+        this.setAfterAnswer = false;
+        this.sendSet();
+      }
+    }
+  }
+
+  private async intentInner(i: Intent): Promise<void> {
     const held = i.kind === "sign" || i.kind === "record" || i.kind === "run" || i.kind === "host";
     const loadsAtStart = this.loads;
     const refuse = (why: string) => {

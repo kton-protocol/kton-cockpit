@@ -605,6 +605,8 @@ export class Workbench {
         Object.assign(this, { proposals: proposals.map(relay), decides, messages: messages.map(relay), answers, lanes });
       }
       await packages;
+      // push blocks read git and their reviews again on every tick (a review signed elsewhere, a fetch in a terminal)
+      void this.packages.refreshPush();
       void this.sideBar?.sync();
       // the guard rules' asks can take minutes: after the poll, in the background, and the views drawn again after them
       void this.packages.rulesDue(explicit).then(() => this.render(), () => undefined);

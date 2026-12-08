@@ -448,3 +448,61 @@ test("the host's own backstop: a push check that passes, but holes that are not 
   await ok.onMessage(intent(key, "i2", "app@main"));
   assert.equal(calls.length, 1);
 });
+
+// ---- the four defects a trial of the block found
+const idx = (posts: Array<Record<string, unknown>>, f: (m: Any) => boolean, from = 0) => posts.findIndex((m, i) => i >= from && f(m));
+
+test("D1: the host answers the intent first, then re-plans: a refused push reaches the frame as 'Not pushed: …' before the new plan, a successful one is answered before it", async () => {
+  const w = pushWorld();
+  const c1 = w.commit("b", "app second");
+  reviewRow(w, c1, "alice", "ab");
+  const h = await openPush(w);
+  const key = useOf(h, "app").key as string;
+  // refused: a commit came in without a review
+  w.commit("c", "arrives later");
+  const start = w.posts.length;
+  await h.onMessage(intent(key, "i1", "app@main"));
+  await new Promise((r) => setTimeout(r, 100));
+  const refused = idx(w.posts, (m) => m["type"] === "kton:refused" && /Not pushed: .* came in without review/.test(String(m["why"])), start);
+  const set = idx(w.posts, (m) => m["type"] === "kton:set", start);
+  assert.ok(refused >= 0 && set >= 0, "the refusal and the new plan were both sent");
+  assert.ok(refused < set, "the answer first, then the plan");
+  // a successful push: the data answer first
+  const c3 = sh(w.dir, "rev-parse", "HEAD");
+  reviewRow(w, c3, "bob", "cd");
+  await w.area.refreshPush();
+  const start2 = w.posts.length;
+  await h.onMessage(intent(key, "i2", "app@main"));
+  await new Promise((r) => setTimeout(r, 200));
+  const answered = idx(w.posts, (m) => m["type"] === "kton:data" && m["id"] === "i2", start2);
+  const set2 = idx(w.posts, (m) => m["type"] === "kton:set", start2);
+  assert.ok(answered >= 0 && set2 >= 0 && answered < set2, "answered, then re-planned");
+  assert.deepEqual(w.messages, ["Pushed 2 commits to origin/main"]);
+});
+
+test("F3: after a push every push block of the window reads again, not only the one whose act ran", async () => {
+  const w = pushWorld();
+  const c1 = w.commit("b", "app second");
+  reviewRow(w, c1, "alice", "ab");
+  const h = await openPush(w);
+  assert.match(modelOf(h, "lib").header, /^main: nothing to push/);
+  // the other repository gets a commit while the block is drawn; the push of app re-reads it too
+  writeFileSync(join(w.libDir, "l2"), "l2");
+  sh(w.libDir, "add", "l2");
+  sh(w.libDir, "commit", "-q", "-m", "lib second");
+  await h.onMessage(intent(useOf(h, "app").key as string, "i1", "app@main"));
+  await new Promise((r) => setTimeout(r, 300));
+  assert.match(modelOf(h, "lib").header, /^main: 1 commit not on origin\/main/);
+});
+
+test("F2: a block that cannot say its head sha shows no command line that pushes an empty sha (a delete refspec); with the sha it does", async () => {
+  const now = Date.now();
+  const act = { intent: "host", id: "push-app", label: "Push", kind: "plain", holes: { repo: "core", branch: "feature" }, argv: ["git", "-C", "${repo}", "push", "origin", "${sha}:refs/heads/${branch}"] };
+  const unavailable = pushModel({ repo: "core", branch: "feature", st: { why: "No origin/feature yet: push it once from the terminal, then Refresh" }, reviews: [], now });
+  const html = await drawPush(unavailable, [act]);
+  assert.doesNotMatch(html, /CLI:/);
+  assert.doesNotMatch(html, /:refs\/heads/);
+  const sha = "a".repeat(40);
+  const ready = pushModel({ repo: "core", branch: "feature", st: { commits: [{ sha, subject: "x", author: "a", date: "d" }], missing: [], upstream: { branch: "feature", ref: "origin/feature", tip: "0".repeat(40), head: sha } }, reviews: [review(sha, "alice", "ab")], now });
+  assert.match(await drawPush(ready, [act]), new RegExp(`CLI: git -C core push origin ${sha}:refs/heads/feature`));
+});

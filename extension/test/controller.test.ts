@@ -2164,3 +2164,13 @@ test("query trees (c): the window gaining focus reads them again", async () => {
   wb.setFocused(true);
   assert.equal(tree.reread, 1);
 });
+
+test("F1: the timed tick reads the push blocks again (a review signed elsewhere shows without Refresh), on the command line as well as with events", async () => {
+  const { wb } = await setup();
+  let n = 0;
+  wb.packages.refreshPush = async () => void n++;
+  await wb.refresh();
+  assert.equal(n, 1, "one read of the push blocks per tick");
+  await wb.scheduler.runNow("inbox");
+  assert.equal(n, 2);
+});
