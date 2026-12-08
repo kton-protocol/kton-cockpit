@@ -61,7 +61,9 @@
 //   openLabel the openAct's label: a column of the answer (each row says its own; an empty value says "Open"), or, when
 //             no such column exists, the text itself for every row ("Decide…"). Default "Open".
 //   openArtifact  rows are run artifacts: a list "part=column" naming the columns that make the open intent's target, each part
-//             optional with the default shown (run=run, name=name, sha256=sha256, mediaType=mediaType, test=test, unit=unitClaim);
+//             optional with the default shown (run=run, name=name, sha256=sha256, mediaType=mediaType, test=test, unit=unitClaim,
+//             and for a trace the run's assertions record and mapping: assertionsName, assertionsSha256, mappingName, mappingSha256, each pair
+//             sent only when both have a value);
 //             an empty list takes all the defaults, e.g. ["sha256=digest", "unit=u"]. A row with a name and a sha256 gets a "Look into" act (a trace archive) or "Open"
 //             (any other file), through open@1 {artifact: {run, name, sha256, mediaType?, test?, unit?}}; the shell checks the
 //             bytes against the sha256. A row whose name is a removed trace (trace*.zip.REMOVED) says "Trace removed: it held a
@@ -779,7 +781,7 @@ export function tiers(shown, o = {}, narrow = false, known = () => true) {
 export const REMOVED_TEXT = "Trace removed: it held a secret that couldn't be cleaned";
 export const isRemovedTrace = (name) => /(^|\/)trace[^/]*\.zip\.REMOVED$/i.test(String(name));
 export const isTraceName = (name) => /(^|\/)trace[^/]*\.zip$/i.test(String(name));
-const ART_DEFAULTS = { run: "run", name: "name", sha256: "sha256", mediaType: "mediaType", test: "test", unit: "unitClaim" };
+const ART_DEFAULTS = { run: "run", name: "name", sha256: "sha256", mediaType: "mediaType", test: "test", unit: "unitClaim", assertionsName: "assertionsName", assertionsSha256: "assertionsSha256", mappingName: "mappingName", mappingSha256: "mappingSha256" };
 /** The column of each part of an artifact target: the defaults, then those the option's "part=column" entries name. */
 export function artifactColumns(opt) {
   const named = Object.fromEntries((Array.isArray(opt) ? opt : []).filter((x) => typeof x === "string" && x.includes("=")).map((x) => [x.slice(0, x.indexOf("=")), x.slice(x.indexOf("=") + 1)]));
@@ -791,7 +793,8 @@ export function artifactOf(cols, row, value) {
   const [run, name, sha256] = [get("run"), get("name"), get("sha256")];
   if (!run || !name || !sha256) return null;
   const sha = /^sha256:/.test(sha256) ? sha256 : `sha256:${sha256}`;
-  return { run, name, sha256: sha, ...(get("mediaType") ? { mediaType: get("mediaType") } : {}), ...(get("test") ? { test: get("test") } : {}), ...(get("unit") ? { unit: get("unit") } : {}) };
+  const ref = (n) => (get(`${n}Name`) && get(`${n}Sha256`) ? { [n]: { name: get(`${n}Name`), sha256: /^sha256:/.test(get(`${n}Sha256`)) ? get(`${n}Sha256`) : `sha256:${get(`${n}Sha256`)}` } } : {});
+  return { run, name, sha256: sha, ...(get("mediaType") ? { mediaType: get("mediaType") } : {}), ...(get("test") ? { test: get("test") } : {}), ...(get("unit") ? { unit: get("unit") } : {}), ...ref("assertions"), ...ref("mapping") };
 }
 /** A hex string of 16 or more characters (a hash or a commit id, with or without "sha256:"). */
 export const isLongHex = (v) => /^(sha256:)?[0-9a-f]{16,}$/i.test(String(v));

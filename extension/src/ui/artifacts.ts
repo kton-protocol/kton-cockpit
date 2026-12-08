@@ -18,6 +18,13 @@ export interface ArtifactTarget {
   readonly test?: string;
   /** the run unit's claim id (64 hex), when the row says: the trace tab is titled by it */
   readonly unit?: string;
+  /** a trace's assertions record and its mapping: artifacts of the same run, each with the sha256 its claim names */
+  readonly assertions?: ArtifactRef;
+  readonly mapping?: ArtifactRef;
+}
+export interface ArtifactRef {
+  readonly name: string;
+  readonly sha256: string;
 }
 
 const RUN = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
@@ -33,7 +40,7 @@ function plainPath(p: string): boolean {
 export function artifactTarget(v: unknown): ArtifactTarget | string {
   const o = v as Record<string, unknown> | null;
   if (!o || typeof o !== "object") return "an artifact target is {run, name, sha256, mediaType?}";
-  const { run, name, sha256, mediaType, test, unit } = o;
+  const { run, name, sha256, mediaType, test, unit, assertions, mapping } = o;
   if (typeof run !== "string" || !RUN.test(run)) return "run is not a run name";
   if (typeof name !== "string" || !plainPath(name)) return "name is not a plain path inside the run";
   if (typeof sha256 !== "string" || !HASH.test(sha256)) return "sha256 is not sha256:<hex>: nothing is shown without the hash to check";
@@ -42,7 +49,17 @@ export function artifactTarget(v: unknown): ArtifactTarget | string {
   // a claim id: 64 hex, as a bare hash, sha256:<hex> or the claim's IRI; kept as the hex
   const unitHex = typeof unit === "string" ? /^(?:sha256:|https:\/\/kton\.dev\/o\/)?([0-9a-f]{64})$/.exec(unit)?.[1] : undefined;
   if (unit !== undefined && unit !== "" && !unitHex) return "unit is not a claim id";
-  return { run, name, sha256, ...(typeof mediaType === "string" ? { mediaType } : {}), ...(typeof test === "string" && test !== "" ? { test } : {}), ...(unitHex ? { unit: unitHex } : {}) };
+  const refOf = (v: unknown, what: string): ArtifactRef | string | undefined => {
+    if (v === undefined || v === null) return undefined;
+    const r = v as Record<string, unknown>;
+    if (typeof r !== "object" || typeof r["name"] !== "string" || !plainPath(r["name"]) || typeof r["sha256"] !== "string" || !HASH.test(r["sha256"])) return `${what} is not {name, sha256}`;
+    return { name: r["name"], sha256: r["sha256"] };
+  };
+  const a = refOf(assertions, "assertions");
+  const m = refOf(mapping, "mapping");
+  if (typeof a === "string") return a;
+  if (typeof m === "string") return m;
+  return { run, name, sha256, ...(typeof mediaType === "string" ? { mediaType } : {}), ...(typeof test === "string" && test !== "" ? { test } : {}), ...(unitHex ? { unit: unitHex } : {}), ...(a ? { assertions: a } : {}), ...(m ? { mapping: m } : {}) };
 }
 
 /** The file's path under the root, resolved (symlinks too) and checked to stay under it; or why not. */

@@ -4,10 +4,13 @@ PREFIX nk:   <https://kton.dev/v/>
 PREFIX lab:  <https://kton.dev/v/lab/>
 PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
 PREFIX w:    <https://example.org/qa/decide/>
-SELECT ?run ?test ?kind ?name ?sha256 ?mediaType ?unitClaim WHERE {
+SELECT ?run ?test ?kind ?name ?sha256 ?mediaType ?unitClaim ?assertionsName ?assertionsSha256 ?mappingName ?mappingSha256 WHERE {
   ?sr rdfs:label "w.runs" .
   ?a nk:scope ?sr ; nk:predicate w:artifact ; lab:run ?run ; lab:test ?test ; lab:kind ?kind ; lab:name ?name ; lab:sha256 ?h ; lab:unitClaim ?unitClaim .
-  FILTER(STRSTARTS(STR(?name), "traces/"))
+  FILTER(STRSTARTS(STR(?name), "traces/") && (STR(?kind) = "trace" || STRENDS(STR(?name), ".REMOVED")))
+  # the run's assertions record and its mapping: claims of the same run and test
+  OPTIONAL { ?as nk:scope ?sr ; nk:predicate w:artifact ; lab:run ?run ; lab:test ?test ; lab:kind "assertions" ; lab:name ?assertionsName ; lab:sha256 ?ah . BIND(IF(STRSTARTS(STR(?ah), "https://kton.dev/o/"), CONCAT("sha256:", STRAFTER(STR(?ah), "https://kton.dev/o/")), STR(?ah)) AS ?assertionsSha256) }
+  OPTIONAL { ?mp nk:scope ?sr ; nk:predicate w:artifact ; lab:run ?run ; lab:test ?test ; lab:name ?mappingName ; lab:sha256 ?mapHash . FILTER(STRENDS(STR(?mappingName), "assertions-trace.json")) BIND(IF(STRSTARTS(STR(?mapHash), "https://kton.dev/o/"), CONCAT("sha256:", STRAFTER(STR(?mapHash), "https://kton.dev/o/")), STR(?mapHash)) AS ?mappingSha256) }
   OPTIONAL { ?a lab:mediaType ?mediaType }
   BIND(IF(STRSTARTS(STR(?h), "https://kton.dev/o/"), CONCAT("sha256:", STRAFTER(STR(?h), "https://kton.dev/o/")), STR(?h)) AS ?sha256)
 }

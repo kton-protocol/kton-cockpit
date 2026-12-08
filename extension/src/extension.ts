@@ -81,6 +81,7 @@ import { TreeSurfaces } from "./ui/surfaces.js";
 import { CMD, DEFAULT_CONFIG, Workbench } from "./ui/controller.js";
 import { isRemovedTrace, isTrace, TraceReader } from "./trace/reader.js";
 import { traceTitle, tracePage } from "./trace/view.js";
+import { assertionsOf } from "./trace/assertions.js";
 import { artifactImagePage, signDialogPage } from "./ui/pages.js";
 import { workbenchCommands } from "./ui/commands.js";
 import type { StatusId, TreeNode, UiHost, ViewId } from "./ui/host.js";
@@ -207,7 +208,18 @@ class VsHost implements UiHost {
       if (msg?.kind !== "frame" || typeof msg.index !== "number" || !Number.isInteger(msg.index)) return;
       void this.panels.get(key)?.webview.postMessage({ kind: "frame", index: msg.index, ...r.source.frame(msg.index) });
     };
-    this.showPanel(key, traceTitle(t.test, t.sha256, t.unit), tracePage(t.test, r.trace, randomBytes(16).toString("base64"), t.unit), onMessage, true, vscode.ViewColumn.Beside);
+    // the assertions record and the mapping: artifacts of this run, each read hash-checked against its claim
+    const text = async (ref: { name: string; sha256: string } | undefined): Promise<string | undefined> => {
+      if (!ref) return undefined;
+      const f = await readArtifact(artifactsDir(), { run: t.run, name: ref.name, sha256: ref.sha256 });
+      if (!("bytes" in f)) {
+        this.out.appendLine(`trace assertions not used: ${f.why}`);
+        return undefined;
+      }
+      return f.bytes.toString("utf8");
+    };
+    const marks = await assertionsOf(await text(t.assertions), t.mapping ? await text(t.mapping) : undefined, !!t.mapping, r.trace, t);
+    this.showPanel(key, traceTitle(t.test, t.sha256, t.unit), tracePage(t.test, r.trace, randomBytes(16).toString("base64"), t.unit, marks), onMessage, true, vscode.ViewColumn.Beside);
     return `Opened the trace of ${t.test ?? t.run} (${r.trace.calls.length} calls, hash checked)`;
   }
   /** A run artifact: checked against its sha256 before anything is shown; an image in the preview, text read-only. */
