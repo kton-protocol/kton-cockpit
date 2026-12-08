@@ -110,9 +110,13 @@ test("cli: session tree is parsed; an unknown command or module.absent is 'no tr
   const a = await ok.transport.sessionTree();
   assert.ok(a.ok && a.value.nodes.length === 8);
   assert.deepEqual(ok.argvLog()[0], ["session", "tree"]);
-  const unknown = fakeCockpit([{ argv0: "session", exit: 1, stderr: 'Error: unknown command "tree" for "cockpit session"\n' }]);
+  const unknown = fakeCockpit([{ argv0: "session", exit: 1, stderr: 'cockpit: the session module has no command "tree"\n' }]);
   const b = await unknown.transport.sessionTree();
   assert.ok(!b.ok && b.refusal.code === SESSION_TREE_UNAVAILABLE);
+  // the released cockpit has no session module: it prints its usage, exit 2, no JSON
+  const usage = fakeCockpit([{ argv0: "session", exit: 2, stderr: "cockpit - kton-cockpit\n\nusage:\n  cockpit <command> [args]\n" }]);
+  const u = await usage.transport.sessionTree();
+  assert.ok(!u.ok && u.refusal.code === SESSION_TREE_UNAVAILABLE);
   const absent = fakeCockpit([{ argv0: "session", exit: 2, stdout: JSON.stringify({ code: "module.absent", clause: "SPEC §12", reason: "no session module" }) }]);
   const c = await absent.transport.sessionTree();
   assert.ok(!c.ok && c.refusal.code === SESSION_TREE_UNAVAILABLE);
@@ -166,8 +170,8 @@ test("sessions tree: under a surface only its sessions show; under all, every ro
   const { surfaces, held } = surfacesOfTree(tree());
   const qa = buildTree(0, placed("name"), ok(ROWS), { me: "", scope: { sessions: new Set(surfaces[0]?.sessions), held } });
   assert.deepEqual(qa.nodes.map((n) => [n.label, n.description]), [["qa-main", "idle · taken by alice"], ["qa-deep", "busy · taken by bob"]]);
-  assert.equal(qa.nodes[1]?.tooltip, "taken by bob (taken on qa)\nWakes wait until it is released.");
-  assert.equal(qa.nodes[0]?.tooltip, "taken by alice\nWakes wait until it is released.");
+  assert.equal(qa.nodes[1]?.tooltip, "taken by bob (taken on qa)\nAutomatic wakes are kept for it: they arrive with the next prompt typed in it, or after the release when it runs idle.");
+  assert.equal(qa.nodes[0]?.tooltip, "taken by alice\nAutomatic wakes are kept for it: they arrive with the next prompt typed in it, or after the release when it runs idle.");
   // a take of this window's person reads "by you"
   const mine = buildTree(0, placed("name"), ok(ROWS), { me: "", scope: { sessions: undefined, held, isMe: (by) => by === "alice" } });
   assert.equal(mine.nodes[0]?.description, "idle · taken by you");
@@ -214,4 +218,37 @@ test("side bar: a changed scope draws the trees again from the rows they have, w
   sb.rescope();
   assert.deepEqual(shown.at(-1)?.[0]?.nodes.map((n) => [n.label, n.description]), [["ops-1", "stopped · taken by carol"]]);
   assert.equal(reads, before, "no new read of the rows");
+});
+
+test("source over the command line: a cockpit without the tree is asked once and logs nothing, for both real texts", async () => {
+  for (const r of [
+    { argv0: "session", exit: 1, stderr: 'cockpit: the session module has no command "tree"\n' },
+    { argv0: "session", exit: 2, stderr: "cockpit - kton-cockpit\n\nusage:\n  cockpit <command> [args]\n" },
+  ]) {
+    const { transport, argvLog } = fakeCockpit([r]);
+    const logs: string[] = [];
+    const src = new TreeSurfaces(() => transport, (l) => logs.push(l));
+    for (let i = 0; i < 3; i++) assert.equal(await src.surfaces(), undefined);
+    assert.equal(argvLog().filter((a) => a[0] === "session").length, 1, "one ask");
+    assert.equal(logs.length, 0, "no log line");
+  }
+});
+
+test("source: a failed read keeps the last surfaces (and their holds); a refusal that says no tree drops them", async () => {
+  let mode: "ok" | "fail" | "gone" = "ok";
+  const src = new TreeSurfaces(
+    () => ({
+      sessionTree: async (): Promise<Outcome<SessionTree>> => {
+        if (mode === "fail") throw new Error("timed out");
+        if (mode === "gone") return { ok: false, refusal: { code: SESSION_TREE_UNAVAILABLE, reason: "none" } };
+        return { ok: true, value: tree() };
+      },
+    }),
+    () => undefined,
+  );
+  assert.equal((await src.surfaces())?.length, 3);
+  mode = "fail";
+  assert.equal((await src.surfaces())?.length, 3, "the last read stands");
+  mode = "gone";
+  assert.equal(await src.surfaces(), undefined);
 });

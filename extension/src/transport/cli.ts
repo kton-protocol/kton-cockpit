@@ -354,13 +354,13 @@ export class CliTransport implements Transport {
         throw new TransportError(`session tree: ${(e as Error).message}`, r.code, r.stderr);
       }
     }
-    // a refusal is an answer (the module is not there, a verb is off): only "module.absent" and an unknown command mean "no tree"
+    const noTree = { ok: false as const, refusal: { code: SESSION_TREE_UNAVAILABLE, reason: "this cockpit has no session tree" } };
+    // a cockpit whose session module has no tree says so (exit 1); one without the module prints its usage (exit 2, no JSON)
+    if (/the session module has no command "tree"|unknown (sub)?command|no such command/i.test(r.stderr)) return noTree;
     if (r.code === 2) {
       const refusal = parseRefusal(r);
-      return { ok: false, refusal: refusal.code === "module.absent" ? { code: SESSION_TREE_UNAVAILABLE, reason: "this cockpit has no session tree" } : refusal };
-    }
-    if (/unknown (sub)?command|no such command/i.test(r.stderr)) {
-      return { ok: false, refusal: { code: SESSION_TREE_UNAVAILABLE, reason: "this cockpit has no session tree" } };
+      if (refusal.code === "module.absent" || (refusal.code === "refused" && /^usage:/m.test(r.stderr))) return noTree;
+      return { ok: false, refusal };
     }
     throw new TransportError(firstLine(r.stderr) || `session tree: exit ${String(r.code)}`, r.code, r.stderr);
   }

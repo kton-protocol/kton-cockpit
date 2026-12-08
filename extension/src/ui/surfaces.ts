@@ -71,6 +71,7 @@ export function surfacesOfTree(tree: SessionTree): { surfaces: Surface[]; held: 
 /** The surface source of the window: the transport's session tree, read each time the workbench asks; problems go to `log`. */
 export class TreeSurfaces implements SurfaceSource {
   private absent = false;
+  private last: readonly Surface[] | undefined;
   private heldNow = new Map<string, SessionHold>();
   private problems = "";
   constructor(
@@ -87,12 +88,13 @@ export class TreeSurfaces implements SurfaceSource {
     } catch (e) {
       // a read that failed (not a refusal) keeps what the last read gave; the next poll asks again
       this.log(`surfaces: the session tree could not be read: ${e instanceof Error ? e.message : String(e)}`);
-      return undefined;
+      return this.last;
     }
     if (!out.ok) {
       if (out.refusal.code === SESSION_TREE_UNAVAILABLE) this.absent = true;
       else this.log(`surfaces: the session tree was refused: ${out.refusal.reason}`);
       this.heldNow = new Map();
+      this.last = undefined;
       return undefined;
     }
     const now = out.value.problems.map((p) => `${p.node}: ${p.reason}`).join("\n");
@@ -102,6 +104,7 @@ export class TreeSurfaces implements SurfaceSource {
     }
     const { surfaces, held } = surfacesOfTree(out.value);
     this.heldNow = held;
+    this.last = surfaces;
     return surfaces;
   }
   held(): ReadonlyMap<string, SessionHold> {
@@ -122,6 +125,6 @@ export function holdText(h: SessionHold, isMe: (by: string) => boolean = () => f
 
 /**
  * What a take means, as the session module enforces it (cockpit recorder/sessionmod: Host.Flush keeps a session's wakes while
- * takenBy says it is held; the person still wakes, attaches, starts and stops it; release flushes the kept wakes).
+ * takenBy says it is held; the kept wakes go as context into the person's next prompt in it; the person's own wake types as before; release flushes the kept wakes).
  */
-export const HOLD_MEANING = "Wakes wait until it is released.";
+export const HOLD_MEANING = "Automatic wakes are kept for it: they arrive with the next prompt typed in it, or after the release when it runs idle.";

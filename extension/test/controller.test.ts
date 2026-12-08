@@ -2951,3 +2951,17 @@ test("surfaces from the tree: two surfaces with one label are told apart by thei
   assert.equal(h.status.get("surface"), "surface: Team (b)");
   assert.equal((h.trees["inbox"] ?? []).length, 0);
 });
+
+test("surfaces from the tree: one failed read keeps the chosen surface; the next good read finds it still chosen", async () => {
+  let fail = false;
+  const src = new TreeSurfaces(() => ({ sessionTree: async () => { if (fail) throw new Error("timed out"); return { ok: true as const, value: NODE_TREE }; } }), () => undefined);
+  const { h, wb } = await setup({ surfaceSource: src });
+  await wb.switchSurface("ops");
+  assert.equal(h.status.get("surface"), "surface: Operations");
+  fail = true;
+  await wb.refresh();
+  assert.equal(h.status.get("surface"), "surface: Operations", "the switch stays");
+  fail = false;
+  await wb.refresh();
+  assert.equal(wb.currentSurface, "ops");
+});
