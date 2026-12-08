@@ -60,7 +60,7 @@ export function readEntry(buf: Buffer, e: ZipEntry, max: number): Buffer | strin
   const end = start + e.compressedSize;
   if (end > buf.length) return `${e.name}: its data lies outside the archive`;
   const data = buf.subarray(start, end);
-  if (e.method === 0) return Buffer.from(data);
+  if (e.method === 0) return data.length === e.size ? Buffer.from(data) : `${e.name}: its size does not match the archive's`;
   if (e.method !== 8) return `${e.name}: compression method ${e.method} is not read`;
   try {
     const out = inflateRawSync(data, { maxOutputLength: max });

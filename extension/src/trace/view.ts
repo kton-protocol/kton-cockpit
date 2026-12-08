@@ -27,9 +27,9 @@ export function startIndex(t: Pick<Trace, "calls" | "firstFailing">): number {
   return t.firstFailing ?? t.calls.length;
 }
 
-/** The tab's title: `Trace: <test> (<8 hex>)`. */
-export function traceTitle(test: string | undefined, sha256: string): string {
-  return `Trace: ${test ?? "trace"} (${sha256.replace(/^sha256:/, "").slice(0, 8)})`;
+/** The tab's title: `Trace: <test> (<8 hex>)`: the run unit's claim id when the row gave it, else the trace's own hash. */
+export function traceTitle(test: string | undefined, sha256: string, unit?: string): string {
+  return `Trace: ${test ?? "trace"} (${(unit ?? sha256).replace(/^sha256:/, "").slice(0, 8)})`;
 }
 
 /** Up and down move t by one call, inside the list. */
@@ -63,9 +63,9 @@ function row(c: TraceCall): string {
 }
 
 /** The tab: the answer line, the calls, the frame placeholder. */
-export function tracePage(test: string | undefined, trace: Trace, nonce: string): string {
-  const title = traceTitle(test, trace.sha256);
-  const body = `<div class="tr" data-testid="trace-view"><div><p class="answer" data-testid="trace-answer">${esc(answerLine(test, trace))}</p>
+export function tracePage(test: string | undefined, trace: Trace, nonce: string, unit?: string): string {
+  const title = traceTitle(test, trace.sha256, unit);
+  const body = `<div class="tr" data-testid="trace-view"><div><p class="answer" data-testid="trace-answer" title="${esc(`trace ${trace.sha256}`)}">${esc(answerLine(test, trace))}</p>
 <ol aria-label="Calls" data-testid="trace-calls">${trace.calls.map(row).join("")}</ol></div>
 <div class="frame" data-testid="trace-frame"><div id="caption" data-testid="trace-caption" class="muted"></div><div class="muted">The frame at this call comes next.</div></div></div>`;
   return pageShell(title, body, nonce, SCRIPT, STYLE).replace("<body>", `<body data-t="${startIndex(trace)}">`);

@@ -103,6 +103,31 @@ test("zip: stored and deflated entries are read; a missing trace.trace, junk, zi
   assert.match(String(readEntry(lie, le[0] as never, 100)), /size does not match|Cannot create a Buffer|too large|exceed/i);
 });
 
+test("zip: a stored entry whose size does not match its header is refused", () => {
+  const z = zip([{ name: "trace.trace", data: "abcdef", stored: true }]);
+  const l = listZip(z) as Array<{ name: string; method: number; compressedSize: number; size: number; offset: number }>;
+  assert.ok(Array.isArray(l));
+  const e = l[0] as (typeof l)[number];
+  assert.match(String(readEntry(z, { ...e, size: e.size + 3, compressedSize: e.compressedSize }, 100)), /size does not match/);
+  // declared 3 bytes more than it holds: the central header says 9, the data is 6
+  const lie = Buffer.from(z);
+  lie.writeUInt32LE(9, lie.indexOf(Buffer.from([0x50, 0x4b, 0x01, 0x02])) + 24);
+  const le = listZip(lie) as typeof l;
+  assert.match(String(readEntry(lie, le[0] as never, 100)), /size does not match/);
+  assert.equal(parseTraceZip(lie, "sha256:x") && "why" in (parseTraceZip(lie, "sha256:x") as object), true);
+});
+
+test("zip: a deflated entry that inflates past the bound is refused while inflating, whatever size it declares", () => {
+  const data = deflateRawSync(Buffer.alloc(4096 + 1));
+  const lh = Buffer.alloc(30);
+  lh.writeUInt32LE(0x04034b50, 0);
+  lh.writeUInt16LE(8, 8);
+  const buf = Buffer.concat([lh, data]);
+  const r = readEntry(buf, { name: "trace.trace", method: 8, compressedSize: data.length, size: 1024, offset: 0 }, 4096);
+  assert.equal(typeof r, "string");
+  assert.doesNotMatch(r as string, /size does not match/, "stopped by the bound, not after inflating it all");
+});
+
 const sha = (b: Buffer) => `sha256:${createHash("sha256").update(b).digest("hex")}`;
 function artifactsRoot(name: string, bytes: Buffer): { root: string; target: ArtifactTarget } {
   const root = mkdtempSync(join(tmpdir(), "trace-art-"));
@@ -182,7 +207,7 @@ test("tab: titled by test and 8 hex; the answer line first; each call a row with
   const trace = { sha256, ...parseTraceLines(LINES) };
   assert.equal(traceTitle("adds a row", sha256), "Trace: adds a row (abcdef01)");
   const html = tracePage("adds a row", trace, "N0NCE");
-  assert.match(html, /data-testid="trace-answer">adds a row · failed at call 2 of 3: expect toHaveText · 8\.4 s</);
+  assert.match(html, /data-testid="trace-answer" title="trace sha256:[0-9a-f]+">adds a row · failed at call 2 of 3: expect toHaveText · 8\.4 s</);
   assert.equal((html.match(/data-testid="trace-call"/g) ?? []).length, 3);
   assert.match(html, /#1 click button\.go<\/span><span class="dur">12 ms/);
   assert.match(html, /data-testid="trace-error">Expected: ok</);
@@ -215,4 +240,19 @@ test("open target: the test name is kept when it is a plain name and refused oth
   assert.deepEqual(artifactTarget({ ...base, test: "adds a row" }), { ...base, test: "adds a row" });
   assert.equal(artifactTarget({ ...base, test: "a\nb" }), "test is not a test name");
   assert.deepEqual(artifactTarget(base), base);
+  const unit = "b".repeat(64);
+  assert.deepEqual(artifactTarget({ ...base, unit }), { ...base, unit });
+  assert.deepEqual(artifactTarget({ ...base, unit: `sha256:${unit}` }), { ...base, unit }, "kept as the hex");
+  assert.deepEqual(artifactTarget({ ...base, unit: `https://kton.dev/o/${unit}` }), { ...base, unit });
+  for (const bad of ["abc", "z".repeat(64), `${unit}0`, 7]) assert.equal(artifactTarget({ ...base, unit: bad }), "unit is not a claim id");
+});
+
+test("tab: the title carries the run unit's 8 hex when the row gave it, else the trace's; the trace's hash is in the answer line's tooltip", () => {
+  const sha256 = `sha256:abcdef0123${"0".repeat(54)}`;
+  const unit = "12345678".padEnd(64, "9");
+  assert.equal(traceTitle("t", sha256, unit), "Trace: t (12345678)");
+  assert.equal(traceTitle("t", sha256), "Trace: t (abcdef01)");
+  const html = tracePage("t", { sha256, ...parseTraceLines(LINES) }, "N", unit);
+  assert.match(html, /<title>Trace: t \(12345678\)<\/title>/);
+  assert.match(html, new RegExp(`data-testid="trace-answer" title="trace ${sha256}"`));
 });

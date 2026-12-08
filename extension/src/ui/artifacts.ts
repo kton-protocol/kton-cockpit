@@ -16,6 +16,8 @@ export interface ArtifactTarget {
   readonly mediaType?: string;
   /** the test the artifact belongs to, when the row says (a trace tab's title) */
   readonly test?: string;
+  /** the run unit's claim id (64 hex), when the row says: the trace tab is titled by it */
+  readonly unit?: string;
 }
 
 const RUN = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
@@ -31,13 +33,16 @@ function plainPath(p: string): boolean {
 export function artifactTarget(v: unknown): ArtifactTarget | string {
   const o = v as Record<string, unknown> | null;
   if (!o || typeof o !== "object") return "an artifact target is {run, name, sha256, mediaType?}";
-  const { run, name, sha256, mediaType, test } = o;
+  const { run, name, sha256, mediaType, test, unit } = o;
   if (typeof run !== "string" || !RUN.test(run)) return "run is not a run name";
   if (typeof name !== "string" || !plainPath(name)) return "name is not a plain path inside the run";
   if (typeof sha256 !== "string" || !HASH.test(sha256)) return "sha256 is not sha256:<hex>: nothing is shown without the hash to check";
   if (mediaType !== undefined && (typeof mediaType !== "string" || !TYPE.test(mediaType))) return "mediaType is not a media type";
   if (test !== undefined && (typeof test !== "string" || test.length > 300 || /[\0-\x1f]/.test(test))) return "test is not a test name";
-  return { run, name, sha256, ...(typeof mediaType === "string" ? { mediaType } : {}), ...(typeof test === "string" && test !== "" ? { test } : {}) };
+  // a claim id: 64 hex, as a bare hash, sha256:<hex> or the claim's IRI; kept as the hex
+  const unitHex = typeof unit === "string" ? /^(?:sha256:|https:\/\/kton\.dev\/o\/)?([0-9a-f]{64})$/.exec(unit)?.[1] : undefined;
+  if (unit !== undefined && unit !== "" && !unitHex) return "unit is not a claim id";
+  return { run, name, sha256, ...(typeof mediaType === "string" ? { mediaType } : {}), ...(typeof test === "string" && test !== "" ? { test } : {}), ...(unitHex ? { unit: unitHex } : {}) };
 }
 
 /** The file's path under the root, resolved (symlinks too) and checked to stay under it; or why not. */
