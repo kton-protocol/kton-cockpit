@@ -18,8 +18,16 @@ export function csp(nonce: string): string {
   return `default-src 'none'; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}'; connect-src 'none'; img-src 'none'; form-action 'none'; base-uri 'none'`;
 }
 
-const STYLE = `body{font-family:var(--vscode-font-family);color:var(--vscode-foreground);background:var(--vscode-editor-background);padding:12px 18px;line-height:1.5;overflow-wrap:anywhere}
-h1{font-size:18px;margin:0 0 8px} h2{font-size:15px} .muted{color:var(--vscode-descriptionForeground)} .box{border:1px solid var(--vscode-panel-border);border-radius:6px;padding:10px 12px;margin:10px 0}
+/**
+ * The muted colour of every shell page: the foreground mixed toward the background, because a light theme can set
+ * descriptionForeground equal to the foreground. Not opacity (it would fade links and icons inside muted text). In high contrast
+ * nothing is muted (the wording carries it). The same token as media/workbench/design/workbench.css.
+ */
+export const MUTED_STYLE = ":root{--wb-muted:color-mix(in srgb,var(--vscode-foreground,#3b3b3b) 72%,var(--vscode-editor-background,#ffffff))} body.vscode-high-contrast,body.vscode-high-contrast-light{--wb-muted:var(--vscode-foreground)}";
+
+const STYLE = `${MUTED_STYLE}
+body{font-family:var(--vscode-font-family);color:var(--vscode-foreground);background:var(--vscode-editor-background);padding:12px 18px;line-height:1.5;overflow-wrap:anywhere}
+h1{font-size:18px;margin:0 0 8px} h2{font-size:15px} .muted{color:var(--wb-muted)} .box{border:1px solid var(--vscode-panel-border);border-radius:6px;padding:10px 12px;margin:10px 0}
 .opt{display:flex;gap:10px;align-items:flex-start;margin:6px 0} .opt > *{min-width:0} .rec{font-size:11px;border:1px solid currentColor;border-radius:4px;padding:0 5px;margin-left:6px}
 button{font:inherit;max-width:100%;text-align:left;padding:4px 12px;border-radius:4px;border:1px solid var(--vscode-button-border,transparent);background:var(--vscode-button-background);color:var(--vscode-button-foreground);cursor:pointer}
 button:disabled{opacity:.5;cursor:default}
@@ -49,7 +57,7 @@ export function shortenHashes(text: string): string {
 
 /** The page script that copies a hash chip's full value (click or Enter). */
 const COPY_JS = "document.addEventListener('click',(e)=>{const h=e.target&&e.target.closest&&e.target.closest('[data-copy]');if(h&&navigator.clipboard)navigator.clipboard.writeText(h.dataset.copy);});document.addEventListener('keydown',(e)=>{const h=e.target&&e.target.closest&&e.target.closest('[data-copy]');if(h&&e.key==='Enter'&&navigator.clipboard)navigator.clipboard.writeText(h.dataset.copy);});";
-const HASH_STYLE = ".hash{font-family:var(--vscode-editor-font-family);font-size:12px;cursor:copy;border-bottom:1px dotted var(--vscode-descriptionForeground);white-space:nowrap} .hide{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}";
+const HASH_STYLE = ".hash{font-family:var(--vscode-editor-font-family);font-size:12px;cursor:copy;border-bottom:1px dotted var(--wb-muted);white-space:nowrap} .hide{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}";
 
 export function pageShell(title: string, body: string, nonce: string, script = "", style = ""): string {
   return page(title, body, nonce, script, style);
@@ -333,18 +341,18 @@ export function refLabel(ref: string): { title: string; sub: string; loc: string
 
 const DIALOG_STYLE = `body{padding:0 0 12px;max-width:760px} .runbar{display:flex;flex-wrap:wrap;gap:2px 10px;align-items:center;margin:0;padding:4px 18px;font-size:12px;background:var(--vscode-inputValidation-warningBackground,#f6f5d2);border-bottom:1px solid var(--vscode-inputValidation-warningBorder,#b89500)}
 .runbar b{letter-spacing:.06em;font-size:11px;color:var(--vscode-editorWarning-foreground,#bf8803);text-transform:uppercase}
-.dlg{padding:14px 18px 0} .eyebrow{font-size:12px;color:var(--vscode-descriptionForeground)} .dlg h1{margin:4px 0 4px}
+.dlg{padding:14px 18px 0} .eyebrow{font-size:12px;color:var(--wb-muted)} .dlg h1{margin:4px 0 4px}
 .blk{padding:12px 0;border-top:1px solid var(--vscode-widget-border,var(--vscode-panel-border))} .blk:first-of-type{border-top:0}
-.blk h2{font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--vscode-descriptionForeground);font-weight:600;margin:0 0 6px}
-.ln{display:grid;grid-template-columns:minmax(7em,max-content) minmax(0,1fr);gap:0 12px;font-size:13px;margin:2px 0} .ln .k{color:var(--vscode-descriptionForeground)} .ln .v{overflow-wrap:anywhere}
+.blk h2{font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--wb-muted);font-weight:600;margin:0 0 6px}
+.ln{display:grid;grid-template-columns:minmax(7em,max-content) minmax(0,1fr);gap:0 12px;font-size:13px;margin:2px 0} .ln .k{color:var(--wb-muted)} .ln .v{overflow-wrap:anywhere}
 .hide{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 .mono{font-family:var(--vscode-editor-font-family);font-size:12px} .big{font-size:20px;font-weight:600}
 .badge{font-size:11px;padding:1px 7px;border-radius:9px;background:var(--vscode-badge-background);color:var(--vscode-badge-foreground);font-weight:400;letter-spacing:0}
 .pill{font-size:11px;padding:0 7px;border-radius:9px;border:1px solid currentColor;white-space:nowrap}
 .ok{color:var(--vscode-testing-iconPassed,#388a34)} .warn{color:var(--vscode-editorWarning-foreground,#bf8803)}
-.chip{font-size:11px;padding:1px 7px;border-radius:9px;border:1px solid var(--vscode-widget-border,#ccc);color:var(--vscode-descriptionForeground)}
+.chip{font-size:11px;padding:1px 7px;border-radius:9px;border:1px solid var(--vscode-widget-border,#ccc);color:var(--wb-muted)}
 ul.ev{list-style:none;margin:0;padding:0} ul.ev li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 8px;padding:6px 0;border-bottom:1px solid var(--vscode-widget-border,var(--vscode-panel-border))}
-ul.ev .t{font-weight:600;overflow-wrap:anywhere} ul.ev .pill{align-self:start} .blk > .muted{font-size:12px;margin-top:4px} .foot{padding-left:18px;padding-right:18px} ul.ev .t .muted{font-weight:400} .loc{display:block;font-family:var(--vscode-editor-font-family);font-size:11px;color:var(--vscode-descriptionForeground);overflow-wrap:anywhere}
+ul.ev .t{font-weight:600;overflow-wrap:anywhere} ul.ev .pill{align-self:start} .blk > .muted{font-size:12px;margin-top:4px} .foot{padding-left:18px;padding-right:18px} ul.ev .t .muted{font-weight:400} .loc{display:block;font-family:var(--vscode-editor-font-family);font-size:11px;color:var(--wb-muted);overflow-wrap:anywhere}
 .info{display:flex;gap:8px;margin:8px 0 0;padding:6px 10px;font-size:12px;border-left:3px solid var(--vscode-focusBorder);background:var(--vscode-editorWidget-background)}
 .foot{position:sticky;bottom:0;background:var(--vscode-editor-background);padding:10px 0 4px;border-top:1px solid var(--vscode-widget-border,var(--vscode-panel-border))}
 #cancel{background:var(--vscode-button-secondaryBackground);color:var(--vscode-button-secondaryForeground)} #sign:not(:disabled){background:var(--vscode-button-background);color:var(--vscode-button-foreground)}
