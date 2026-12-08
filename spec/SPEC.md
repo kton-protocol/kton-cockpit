@@ -2777,8 +2777,10 @@ templates, fields, workflows and holes, and no consumer's vocabulary.
   MUST end with one claim of the template `listen-ran` about its last step, naming the rule, the claim, the
   workflow and whether the run succeeded. A claim without the value MUST run nothing and be reported skipped.
 - With `value` `claim` the hole MUST be bound to a file in the run's folder (`<run>/.claim.json`) that holds the
-  matched claim's signed envelope as the registry it came from holds it (the kernel's record of it, a
-  federated source's too), byte for byte, never rebuilt from its fields: the hole stages it into its slot as
+  matched claim's signed envelope as the kernel records it (`FeedRecord.Envelope`), a federated source's too,
+  never rebuilt from its fields. It is the store line's bytes when the claim is one line written by nekton; a
+  claim co-signed on separate lines gives the merged envelope, and another writer's formatting is not kept. Its
+  signatures verify either way. The hole stages it into its slot as
   any bound file, so the step's record names those bytes by hash among its inputs, and the step can check the
   claim's signatures and template without reading that registry (qualification 3cc3752d). Such a rule MUST
   count only when its hole takes one file: a rule naming an action, or a hole of the installed workflow that is
