@@ -5,7 +5,7 @@ go 1.25.0
 require (
 	github.com/google/jsonschema-go v0.4.3
 	github.com/modelcontextprotocol/go-sdk v1.6.1
-	kton.dev/nekton v0.5.4
+	kton.dev/nekton v0.5.5-0.20261208123549-0a60d0d3ed3b
 	kton.dev/plankton v0.5.4
 )
 

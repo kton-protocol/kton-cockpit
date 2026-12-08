@@ -217,7 +217,7 @@ func TestSayBatch_AStoreRefusalNamesTheClaimsLeftHanging(t *testing.T) {
 	if !errors.As(err, &refused) || len(refused.Refused) != 1 || refused.Refused[0].Index != 1 {
 		t.Fatalf("want the store to refuse claim 2 alone, got %v", err)
 	}
-	bad := asRefusal(t, batchRefusal(refused, []string{"review", "review", "review"}, ids))
+	bad := asRefusal(t, batchRefusal(refused, []string{"review", "review", "review"}, ids, []int{0, 1, 2}))
 	if !slices.Equal(bad.Stored, []string{ids[0], ids[2]}) || !slices.Equal(bad.Hanging, []string{ids[2]}) || bad.Refused != "2" {
 		t.Errorf("want stored [1 3], hanging [3], refused 2: %+v", bad)
 	}
@@ -228,7 +228,7 @@ func TestSayBatch_AStoreRefusalNamesTheClaimsLeftHanging(t *testing.T) {
 		}
 	}
 	// Another scope, or no scope, does not hang on it.
-	msg = batchRefusal(refused, []string{"review", "review", "other"}, ids).Error()
+	msg = batchRefusal(refused, []string{"review", "review", "other"}, ids, []int{0, 1, 2}).Error()
 	if strings.Contains(msg, "hang") || !strings.Contains(msg, "2 claim(s) are stored and whole") {
 		t.Errorf("a claim of another scope does not hang on the refused one:\n%s", msg)
 	}

@@ -25,15 +25,27 @@ func previousOwn(ctx context.Context, cfg *config.Config, r *binaries.Runner, te
 	if !ok || t.Replace != "previous" {
 		return "", nil
 	}
-	me, pub, err := keyOf(signKey)
+	mine, replaced, err := ownOf(ctx, r, set.Resolve(t.Predicate), subject, signKey)
 	if err != nil {
 		return "", err
+	}
+	return newestUnreplaced(mine, replaced), nil
+}
+
+// ownOf is the replacement rule of ADR-013 A5 as say applies it to one signer: the claims of the
+// predicate about the subject that the signing key signed (verified, never the declared keyid), and
+// which of them one of those claims replaces. replace: previous names the newest of mine not replaced;
+// a repeat is skipped only when the claim it repeats is not replaced (SPEC §8.10). Both read the same
+// view: this checkout's registry and its federation, through the union.
+func ownOf(ctx context.Context, r *binaries.Runner, pred, subject, signKey string) ([]ownClaim, map[string]bool, error) {
+	me, pub, err := keyOf(signKey)
+	if err != nil {
+		return nil, nil, err
 	}
 	claims, err := r.About(ctx, subject)
 	if err != nil {
-		return "", err
+		return nil, nil, err
 	}
-	pred := set.Resolve(t.Predicate)
 	var mine []ownClaim
 	replaced := map[string]bool{}
 	for _, c := range claims {
@@ -52,7 +64,7 @@ func previousOwn(ctx context.Context, cfg *config.Config, r *binaries.Runner, te
 		when, _ := time.Parse(time.RFC3339Nano, c.When)
 		mine = append(mine, ownClaim{c.ID, when})
 	}
-	return newestUnreplaced(mine, replaced), nil
+	return mine, replaced, nil
 }
 
 // ownClaim is one of the signer's own claims: its id and signed time.

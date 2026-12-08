@@ -570,7 +570,7 @@ says how many it left out (`excludedDeclared`).
 A result that depended on state the record cannot pin (a host, a database, the network) says so with
 `conditions`, a list of `{kind, ref}` (`--condition KIND[=REF]`, repeatable, on `publish` and on both forms of
 `run`). The cockpit MUST write them as the foton's `protocol.conditions` exactly as `plankton author --statement
-v1 --condition` does (kton SPEC §6.2), and adds no rule of its own: it hands the kernel the conditions in canonical
+v1 --condition` does (kton §6.2), and adds no rule of its own: it hands the kernel the conditions in canonical
 order, an empty list as none (the kernel refuses `[]`), and surfaces the kernel's refusal (a condition without a
 kind, a duplicate) as `kernel`. They are covered, so a conditional record is another foton with another action key
 than the same call without them, and kton counts it as no reproduction. The answer names them (`conditions`) as the
@@ -1172,6 +1172,36 @@ writes nothing.
 > `TestSayBatch_OneBadClaimRefusesTheBatchAndWritesNothing`,
 > `TestSayBatch_ReplacePreviousAndExpectHeadWithinTheBatch`, `TestSayBatch_AnchorsEveryClaimWhereTheRepositoryAnchors`,
 > `TestSayBatch_AStoreRefusalNamesTheClaimsLeftHanging`, `TestShellSay_BatchFromAFile`.
+
+### 8.10 Saying the same thing again
+
+A claim is a **repeat** when the key that signs it said the same statement before in this repository's own
+registry, by a claim that is still in force. The same statement is the same statement key (kton §7.5: the
+claim's payload without `when`, `prev`, `by` and `replaces`); the cockpit computes no key and judges no sameness of
+its own: it builds the claim as for signing, asks the kernel for its key, and asks the kernel which claim of the
+registry with that key carries a signature by the signing key (`Registry.SaidBy`, the claim's scope loaded first).
+The claim found is this signer's only when its signature verifies under the signing key, never on the keyid it
+declares. It is **in force** when no claim of the signer, of the same predicate, about the subject names it in
+`replaces` (ADR-013 A5, the reading of `replace: previous`, §8.6), in the registry and its federation or earlier in
+the same batch. Another `why`, other evidence, another object or another scope is another statement.
+
+- Say MUST ask the registry it writes to, under the claims lock, and MUST NOT count a federation source's claim,
+  whoever signed it: only what this repository wrote is repeated by saying it here.
+- A claim whose statement was said by a claim that is not in force (replaced: A, then B replacing A, then A's
+  statement again; or withdrawn by a claim naming it) is no repeat, and MUST be signed anew.
+- By default a repeat MUST be signed as before; the answer names the claim it repeats (`repeatOf`), a batch counts
+  its repeats (`repeated`), and the shell says how many in one line on stderr.
+- With `unlessSaid` (`say --unless-said`; per claim, or `unlessSaid` of the batch for all its claims) a repeat
+  MUST NOT be signed: the answer gives the claim in force as `claimId` and `repeatOf`, with `skipped`, a batch
+  counts them (`skipped`), and nothing of it is written: no scope's head moves, nothing is replaced, no file is kept.
+  A say or a batch whose every claim is skipped writes and commits nothing.
+- Within a batch a claim repeats an earlier claim of the batch the same way.
+
+> **Checked by:** `TestSay_ARepeatIsSignedAndReported`, `TestSay_UnlessSaidSkipsARepeatAndWritesNothing`,
+> `TestSay_ARepeatInAScopeIsFound`, `TestSay_ARevertIsSignedAnew`, `TestSay_AWithdrawnClaimSaidAgainIsSignedAnew`,
+> `TestSay_AFederationSourceWithTheSameStatementIsNoRepeat`, `TestSay_AnotherObjectOrOtherEvidenceIsNoRepeat`,
+> `TestSay_AClaimThatOnlyDeclaresTheKeyidIsNoRepeat`, `TestSayBatch_RepeatsInAMixedBatch`,
+> `TestSayBatch_ARevertWithinTheBatchIsSignedAnew`, `TestShellSay_ARepeatIsOneLineOnStderrAndUnlessSaidSkipsIt`.
 
 ### 8.3 Registration
 

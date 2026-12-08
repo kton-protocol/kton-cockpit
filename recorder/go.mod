@@ -19,7 +19,7 @@ require (
 	golang.org/x/sys v0.41.0 // indirect
 	golang.org/x/term v0.29.0 // indirect
 	kton.dev/kton v0.5.4 // indirect
-	kton.dev/nekton v0.5.4 // indirect
+	kton.dev/nekton v0.5.5-0.20261208123549-0a60d0d3ed3b // indirect
 )
 
 replace github.com/kton-protocol/kton-cockpit => ../

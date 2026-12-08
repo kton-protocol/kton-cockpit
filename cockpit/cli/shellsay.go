@@ -28,7 +28,7 @@ import (
 )
 
 func sayOverview(ctx context.Context, cfg *config.Config) {
-	fmt.Println("cockpit say <template> <run|file|sha256:id> [field=value]... [--scope NAME [--expect-head ID]] [--expect-template HASH] [--expect-revision ID] [--expect-predicate IRI] [--as NAME] [--json]")
+	fmt.Println("cockpit say <template> <run|file|sha256:id> [field=value]... [--scope NAME [--expect-head ID]] [--expect-template HASH] [--expect-revision ID] [--expect-predicate IRI] [--as NAME] [--unless-said] [--json]")
 	fmt.Println()
 	ts := readTemplates(cfg)
 	if len(ts) == 0 {
@@ -156,20 +156,30 @@ func shellSay(ctx context.Context, args []string) error {
 	}
 	if args[0] == "--batch" {
 		// The answer is JSON in any case; --json is taken, as say's other forms take it (qm-dev-provenance).
-		if len(args) == 3 && args[2] == "--json" {
-			args = args[:2]
+		unlessSaid := false
+		rest := args[:1]
+		for _, a := range args[1:] {
+			switch a {
+			case "--json":
+			case "--unless-said":
+				unlessSaid = true
+			default:
+				rest = append(rest, a)
+			}
 		}
-		if len(args) != 2 {
-			return fmt.Errorf("usage: cockpit say --batch <file.jsonl | ->   (one say request as JSON per line)")
+		if len(rest) != 2 {
+			return fmt.Errorf("usage: cockpit say --batch <file.jsonl | -> [--unless-said]   (one say request as JSON per line)")
 		}
-		in, err := readBatch(args[1])
+		in, err := readBatch(rest[1])
 		if err != nil {
 			return err
 		}
+		in.UnlessSaid = unlessSaid
 		out, err := cockpit.New(cockpit.Start{}).SayBatch(ctx, in)
 		if err != nil {
 			return err
 		}
+		warnRepeated(out.Repeated, out.Skipped)
 		return printJSON(out)
 	}
 	in := cockpit.SayRequest{Template: args[0], Fields: map[string]string{}}
@@ -180,6 +190,8 @@ func shellSay(ctx context.Context, args []string) error {
 		switch {
 		case a == "--json":
 			asJSON = true
+		case a == "--unless-said":
+			in.UnlessSaid = true
 		case a == "--scope":
 			if i+1 >= len(args) {
 				return fmt.Errorf("--scope needs a name")
@@ -271,10 +283,20 @@ func shellSay(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	if out.RepeatOf != "" {
+		skipped := 0
+		if out.Skipped {
+			skipped = 1
+		}
+		warnRepeated(1, skipped)
+	}
 	if asJSON {
 		return printJSON(out)
 	}
 	fmt.Printf("claim    %s\n", graphicOnly(out.ClaimID))
+	if out.Skipped {
+		fmt.Printf("not new  said before by this key and not replaced; nothing was signed\n")
+	}
 	fmt.Printf("says     %s about %s\n", graphicOnly(in.Template), graphicOnly(in.Subject))
 	if out.Level != "" {
 		fmt.Printf("level    %s (measured here, not stated)\n", graphicOnly(out.Level))
@@ -283,6 +305,20 @@ func shellSay(ctx context.Context, args []string) error {
 		fmt.Printf("pending  %s: %s\n", graphicOnly(out.Pending.Code), graphicLines(out.Pending.Reason))
 	}
 	return nil
+}
+
+// warnRepeated says on stderr how many claims said again what their signer said before and has not
+// replaced (SPEC §8.10), and how many of them --unless-said kept from being signed.
+func warnRepeated(repeated, skipped int) {
+	switch {
+	case repeated == 0:
+	case skipped == repeated:
+		fmt.Fprintf(os.Stderr, "repeated: %d claim(s) this key said before and has not replaced were not said again (--unless-said)\n", repeated)
+	case skipped > 0:
+		fmt.Fprintf(os.Stderr, "repeated: %d claim(s) this key said before and has not replaced; %d not said again (--unless-said)\n", repeated, skipped)
+	default:
+		fmt.Fprintf(os.Stderr, "warning: repeated: %d claim(s) say again what this key said before and has not replaced; signed anyway (--unless-said does not sign a repeat)\n", repeated)
+	}
 }
 
 // checkFields says which fields a template needs before the handler would refuse without naming

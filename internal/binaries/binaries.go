@@ -224,7 +224,7 @@ type AuthorInput struct {
 	// Dir, when set, is the absolute directory Inputs and Outputs are read under instead of the
 	// repository: a tool call's staging directory.
 	Dir string
-	// Conditions mark the foton conditional (kton SPEC §6.2): protocol.conditions, as `plankton author
+	// Conditions mark the foton conditional (kton §6.2): protocol.conditions, as `plankton author
 	// --condition` writes it. They are handed to the kernel in canonical order (core.SortConditions);
 	// its rules (foton/v1 only, a kind on each, no duplicates) are the kernel's, applied when it signs.
 	// Empty means unconditional: an empty list is passed as none, since the kernel refuses `[]`.
@@ -751,34 +751,75 @@ func (s *ClaimSigner) ReplacesPrevious(tmplName string) bool {
 // Sign builds a claim from a template and signs it, without storing it: the checks Annotate makes,
 // in the same order, with the same refusals.
 func (s *ClaimSigner) Sign(ctx context.Context, subject, tmplName string, sets map[string]string, signKey string, chain *Chain, x Expect) (core.Envelope, string, error) {
+	u, err := s.Build(ctx, subject, tmplName, sets, signKey, chain, x)
+	if err != nil {
+		return core.Envelope{}, "", err
+	}
+	return u.Sign()
+}
+
+// Unsigned is a claim Build made and checked, not yet signed: what it will say, and the key that
+// will sign it.
+type Unsigned struct {
+	spec  nclaim.Spec
+	priv  ed25519.PrivateKey
+	KeyID string // the keyid the claim will be signed under, as its DSSE signature carries it
+}
+
+// StatementKey is the claim's statement key (kton §7.5, nekton claim.StatementKey): the hash of
+// what it says without when it was said, where its scope's chain stood, who says they said it and
+// what it replaces. The kernel computes it over the payload Sign would sign.
+func (u *Unsigned) StatementKey() (string, error) {
+	payload, err := nclaim.StatementPayload(u.spec)
+	if err != nil {
+		return "", err
+	}
+	return nclaim.StatementKey(payload)
+}
+
+// Scope is the scope the claim joins ("" when it stands on its own).
+func (u *Unsigned) Scope() string { return u.spec.Scope }
+
+// Sign signs the claim and returns its envelope and id.
+func (u *Unsigned) Sign() (core.Envelope, string, error) {
+	env, id, err := nclaim.SignWith(u.spec, u.priv)
+	if err != nil {
+		return core.Envelope{}, "", fmt.Errorf("signing the claim: %w", err)
+	}
+	return env, id, nil
+}
+
+// Build makes a claim from a template with the checks Sign makes, in the same order and with the same
+// refusals, and stops short of the signature.
+func (s *ClaimSigner) Build(ctx context.Context, subject, tmplName string, sets map[string]string, signKey string, chain *Chain, x Expect) (*Unsigned, error) {
 	t, ok := s.set.Get(tmplName)
 	if !ok {
 		// A package template left out because an earlier source declares its predicate is named as
 		// such, not as missing (kton-review's nit on #175).
 		for _, c := range s.clashes {
 			if strings.HasPrefix(c, "the template "+tmplName+" of the package ") {
-				return core.Envelope{}, "", fmt.Errorf("the template %q is not offered: %s", tmplName, strings.TrimPrefix(c, "the template "+tmplName+" "))
+				return nil, fmt.Errorf("the template %q is not offered: %s", tmplName, strings.TrimPrefix(c, "the template "+tmplName+" "))
 			}
 		}
 		if c := s.r.TemplateCollisionOf(tmplName); c != nil {
-			return core.Envelope{}, "", c
+			return nil, c
 		}
-		return core.Envelope{}, "", fmt.Errorf("no template %q in %s or in an allowed package", tmplName, s.r.cfg.TemplatesDir)
+		return nil, fmt.Errorf("no template %q in %s or in an allowed package", tmplName, s.r.cfg.TemplatesDir)
 	}
 	if p := s.origins[t.Name].Problem; p != "" {
-		return core.Envelope{}, "", fmt.Errorf("%s", p)
+		return nil, fmt.Errorf("%s", p)
 	}
 	if pred := s.set.Resolve(t.Predicate); x.Predicate != "" && pred != x.Predicate {
-		return core.Envelope{}, "", &TemplateChanged{fmt.Sprintf("the template %q signs the predicate %s, not the %s expected: read it again, then say again", t.Name, pred, x.Predicate)}
+		return nil, &TemplateChanged{fmt.Sprintf("the template %q signs the predicate %s, not the %s expected: read it again, then say again", t.Name, pred, x.Predicate)}
 	}
 	if origin := s.origins[t.Name]; x.Template != "" && !strings.EqualFold(origin.Hash, x.Template) {
-		return core.Envelope{}, "", &TemplateChanged{fmt.Sprintf("the template %q is %s, not the %s expected: read it again, then say again", t.Name, origin.Hash, x.Template)}
+		return nil, &TemplateChanged{fmt.Sprintf("the template %q is %s, not the %s expected: read it again, then say again", t.Name, origin.Hash, x.Template)}
 	} else if x.Revision != "" && origin.Revision != x.Revision {
 		from := "the repository's own template directory"
 		if origin.Revision != "" {
 			from = "revision " + origin.Revision
 		}
-		return core.Envelope{}, "", &TemplateChanged{fmt.Sprintf("the template %q comes from %s, not revision %s as expected: read it again, then say again", t.Name, from, x.Revision)}
+		return nil, &TemplateChanged{fmt.Sprintf("the template %q comes from %s, not revision %s as expected: read it again, then say again", t.Name, from, x.Revision)}
 	}
 
 	// A `file` field carries BYTES, not a path: the package never touches a filesystem, so that it
@@ -790,7 +831,7 @@ func (s *ClaimSigner) Sign(ctx context.Context, subject, tmplName string, sets m
 		if f, isField := t.Fields[k]; isField && f.Type == "file" {
 			b, rerr := s.r.readRepoFile(v)
 			if rerr != nil {
-				return core.Envelope{}, "", fmt.Errorf("field %q of template %q: %w", k, tmplName, rerr)
+				return nil, fmt.Errorf("field %q of template %q: %w", k, tmplName, rerr)
 			}
 			files[k] = b
 			continue
@@ -807,7 +848,7 @@ func (s *ClaimSigner) Sign(ctx context.Context, subject, tmplName string, sets m
 
 	spec, err := s.set.Spec(tmplName, subject, values, files)
 	if err != nil {
-		return core.Envelope{}, "", err
+		return nil, err
 	}
 	// Spec fills neither `by` nor `when`, and should not: the first is the caller's identity and
 	// the second is the caller's clock, so a template package that supplied either would be
@@ -819,7 +860,7 @@ func (s *ClaimSigner) Sign(ctx context.Context, subject, tmplName string, sets m
 	// it is the only place that can do it.
 	keyid, priv, err := s.key(ctx, signKey)
 	if err != nil {
-		return core.Envelope{}, "", err
+		return nil, err
 	}
 	spec.By = "key:" + keyid
 	spec.When = time.Now().UTC().Format(time.RFC3339)
@@ -829,11 +870,8 @@ func (s *ClaimSigner) Sign(ctx context.Context, subject, tmplName string, sets m
 		spec.Scope, spec.Prev = chain.Scope, chain.Prev
 	}
 
-	env, id, err := nclaim.SignWith(spec, priv)
-	if err != nil {
-		return core.Envelope{}, "", fmt.Errorf("signing the claim: %w", err)
-	}
-	return env, id, nil
+	// The keyid the signature will carry is the private key's own, as Seal writes it.
+	return &Unsigned{spec: spec, priv: priv, KeyID: core.KeyIDHex(priv.Public().(ed25519.PublicKey))}, nil
 }
 
 // AddClaims stores signed claims in this repository's nekton store, in order, as one batch of the

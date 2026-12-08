@@ -19,6 +19,8 @@ import (
 // fields and the same checks as one say.
 type SayBatchRequest struct {
 	Claims []SayRequest `json:"claims" jsonschema:"the claims, in order; each is what say takes"`
+	// UnlessSaid sets unlessSaid on every claim of the batch (SPEC §8.10).
+	UnlessSaid bool `json:"unlessSaid,omitempty" jsonschema:"optional: unlessSaid for every claim: a claim this key already said in this repository's registry, and has not replaced, is not signed"`
 }
 
 // SayBatchResult answers a batch: the claims in the order asked.
@@ -27,6 +29,10 @@ type SayBatchResult struct {
 	// Pending is set when the claims are signed and stored but their commit met the repository's lock
 	// (store.busy): they exist, and the next write commits them. A caller must not say them again.
 	Pending *Pending `json:"pending,omitempty"`
+	// Repeated counts the claims that say again what their signer said before and has not replaced
+	// (SPEC §8.10), each with its repeatOf; Skipped those of them unlessSaid did not sign.
+	Repeated int `json:"repeated,omitempty"`
+	Skipped  int `json:"skipped,omitempty"`
 }
 
 // maxBatch bounds one batch, so a mistaken caller cannot hold the claims lock without end.
@@ -116,8 +122,10 @@ func (c *Cockpit) SayBatch(ctx context.Context, in SayBatchRequest) (*SayBatchRe
 	scopes := map[string]*scopeState{}
 	// The newest claim of the batch per (template, subject, signer), for replace: previous.
 	ownInBatch := map[[3]string]string{}
-	envs := make([]core.Envelope, len(preps))
+	var envs []core.Envelope
+	var signedAt []int // the position of each claim in envs
 	out := &SayBatchResult{Claims: make([]SayResult, len(preps))}
+	reps := newRepeats(ctx, r)
 	for i, p := range preps {
 		var chain *binaries.Chain
 		if p.in.Scope != "" {
@@ -166,7 +174,7 @@ func (c *Cockpit) SayBatch(ctx context.Context, in SayBatchRequest) (*SayBatchRe
 				out.Claims[i].Replaces = prev
 			}
 		}
-		env, id, err := signer.Sign(ctx, p.in.Subject, p.in.Template, sets, p.signKey, chain, p.expect)
+		u, err := signer.Build(ctx, p.in.Subject, p.in.Template, sets, p.signKey, chain, p.expect)
 		var changed *binaries.TemplateChanged
 		if errors.As(err, &changed) {
 			return nil, at(i, Refuse("template.changed", "SPEC §8", "%s", changed.Reason))
@@ -175,7 +183,29 @@ func (c *Cockpit) SayBatch(ctx context.Context, in SayBatchRequest) (*SayBatchRe
 		} else if err != nil {
 			return nil, at(i, err)
 		}
-		envs[i] = env
+		// A repeat (SPEC §8.10): of a claim the store holds, or of one the batch signed before this one.
+		repeatOf, err := reps.of(u, p.in.Template, p.in.Subject, p.signKey)
+		if err != nil {
+			return nil, at(i, Refuse("kernel", "SPEC §8.10", "finding whether this key said the claim before: %v", err))
+		}
+		if repeatOf != "" {
+			out.Repeated++
+			out.Claims[i].RepeatOf = repeatOf
+			if p.in.UnlessSaid || in.UnlessSaid {
+				// Not signed: nothing of it is stored, its scope's head stays, and it replaces nothing.
+				out.Skipped++
+				out.Claims[i] = SayResult{ClaimID: repeatOf, RepeatOf: repeatOf, Skipped: true, Confirmation: notSaidAgain(repeatOf),
+					Subject: p.in.Subject, ResolvedFrom: p.resolvedFrom}
+				continue
+			}
+		}
+		env, id, err := u.Sign()
+		if err != nil {
+			return nil, at(i, err)
+		}
+		reps.signed(u, id, p.in.Template, p.in.Subject, p.signKey, sets["replaces"])
+		envs = append(envs, env)
+		signedAt = append(signedAt, i)
 		ownInBatch[key] = id
 		if chain != nil {
 			st := scopes[p.in.Scope]
@@ -187,21 +217,26 @@ func (c *Cockpit) SayBatch(ctx context.Context, in SayBatchRequest) (*SayBatchRe
 		out.Claims[i].ClaimID, out.Claims[i].Subject, out.Claims[i].ResolvedFrom = id, p.in.Subject, p.resolvedFrom
 	}
 
+	// Every claim a repeat unlessSaid kept: nothing to store, commit or confirm (SPEC §8.10).
+	if len(envs) == 0 {
+		return out, nil
+	}
 	// Nothing is stored before this point. The store is append-only: a refusal from here on leaves the
-	// claims before it stored, and says how many.
-	ids := make([]string, len(out.Claims))
-	for i := range out.Claims {
-		ids[i] = out.Claims[i].ClaimID
+	// claims before it stored, and says how many. ids, like envs, are the claims signed, without the
+	// repeats unlessSaid kept.
+	ids := make([]string, len(signedAt))
+	for k, i := range signedAt {
+		ids[k] = out.Claims[i].ClaimID
 	}
 	n, err := r.AddClaims(envs)
 	release()
 	var refused *binaries.AddRefused
 	if errors.As(err, &refused) {
-		scopeOf := make([]string, len(preps))
-		for k, p := range preps {
-			scopeOf[k] = p.in.Scope
+		scopeOf := make([]string, len(signedAt))
+		for k, i := range signedAt {
+			scopeOf[k] = preps[i].in.Scope
 		}
-		return nil, batchRefusal(refused, scopeOf, ids)
+		return nil, batchRefusal(refused, scopeOf, ids, signedAt)
 	} else if err != nil {
 		var failed *binaries.AddFailed
 		var some []string
@@ -220,6 +255,9 @@ func (c *Cockpit) SayBatch(ctx context.Context, in SayBatchRequest) (*SayBatchRe
 	// Each claim carries what one say's claim carries: the configured evidence, and its anchor when the
 	// repository anchors (kton-review A1 on #188), so no form of say is laxer than another (SPEC §6).
 	for i := range out.Claims {
+		if out.Claims[i].Skipped {
+			continue
+		}
 		e, err := recordhook.Run(ctx, cfg, r, out.Claims[i].ClaimID, recordhook.Claim)
 		if err != nil {
 			f := recordhook.FailureOf("hook", err)
@@ -239,6 +277,9 @@ func (c *Cockpit) SayBatch(ctx context.Context, in SayBatchRequest) (*SayBatchRe
 	if set, err := r.Templates(); err == nil {
 		anyShared, anyRecord := false, false
 		for i, p := range preps {
+			if out.Claims[i].Skipped {
+				continue
+			}
 			var paths []string
 			want := map[string]string{}
 			if p.resolvedFrom != "" {
@@ -284,6 +325,9 @@ func (c *Cockpit) SayBatch(ctx context.Context, in SayBatchRequest) (*SayBatchRe
 	waiting := map[int]string{} // claims the own registry holds deferred, by position, and the scope each waits in
 	var waitingIDs []string
 	for i := range out.Claims {
+		if out.Claims[i].Skipped {
+			continue
+		}
 		subj := out.Claims[i].Subject
 		if bySubject[subj] == nil {
 			claims, err := binaries.ClaimsAbout(own, subj)
@@ -348,7 +392,10 @@ func cloneSets(m map[string]string) map[string]string {
 // names the refused claims, the ones left hanging, and the ones stored and whole, and says to say the
 // refused and the hanging ones again as a new batch, from the scope's current head (kton-review C1 on
 // #189).
-func batchRefusal(refused *binaries.AddRefused, scopeOf, ids []string) error {
+//
+// scopeOf and ids are the claims stored, in the order stored; pos is each one's position in the batch
+// (from 0), which the refusal names: a repeat unlessSaid kept is not among them (SPEC §8.10).
+func batchRefusal(refused *binaries.AddRefused, scopeOf, ids []string, pos []int) error {
 	isRefused := map[int]bool{}
 	for _, x := range refused.Refused {
 		isRefused[x.Index] = true
@@ -362,12 +409,12 @@ func batchRefusal(refused *binaries.AddRefused, scopeOf, ids []string) error {
 		}
 		switch {
 		case isRefused[i]:
-			bad = append(bad, fmt.Sprint(i+1))
+			bad = append(bad, fmt.Sprint(pos[i]+1))
 			if scope != "" {
 				broken[scope] = true
 			}
 		case scope != "" && broken[scope]:
-			hanging = append(hanging, fmt.Sprint(i+1))
+			hanging = append(hanging, fmt.Sprint(pos[i]+1))
 			hangingIDs = append(hangingIDs, ids[i])
 		default:
 			whole++

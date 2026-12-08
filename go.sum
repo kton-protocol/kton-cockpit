@@ -28,5 +28,7 @@ kton.dev/kton v0.5.4 h1:27xj83neiUBcHm3LDOnl+J5Bi63sUvEbyofiUMnrhkk=
 kton.dev/kton v0.5.4/go.mod h1:MIDJ19HS1saU24Ynkyix/IdVkAyWTwQq6LTzoJ36ryg=
 kton.dev/nekton v0.5.4 h1:GTH7q/rUW7smYoxlkBxc3i+WJz4lIOh0PbMjpI4CCbk=
 kton.dev/nekton v0.5.4/go.mod h1:gYuHVXz5U7rTK+rmwZLGzTOagyQFXhsWertt7TOVv2o=
+kton.dev/nekton v0.5.5-0.20261208123549-0a60d0d3ed3b h1:ra3mh/qsYXJEVQi5dcGORjnv8JkykZOPdNs22KTdhuw=
+kton.dev/nekton v0.5.5-0.20261208123549-0a60d0d3ed3b/go.mod h1:gYuHVXz5U7rTK+rmwZLGzTOagyQFXhsWertt7TOVv2o=
 kton.dev/plankton v0.5.4 h1:O+wfl47igyxdWlh78ejHNSX8EiseJmk+DuVXGiFZqLk=
 kton.dev/plankton v0.5.4/go.mod h1:LX6/5KdmCq7+u2sVPnRZ6BWP3OAPwsBLeLmd1IZxU0k=

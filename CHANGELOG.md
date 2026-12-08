@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+### Added
+
+- **`say` and `say --batch` report a repeated claim, and `--unless-said` does not sign it** (SPEC §8.10;
+  cockpit-runtime 058fffc9: the hub held 21,254 claims said three times; kton #348). A claim whose statement this
+  key said before, in this repository's own registry, by a claim it has not replaced, is a repeat: the kernel's
+  statement key (`claim.StatementKey`: the payload without `when`, `prev`, `by` and `replaces`) finds it with
+  `Registry.SaidBy` on the registry say writes to, and the cockpit's replacement rule (ADR-013 A5, the one
+  `replace: previous` reads) says whether it is still in force. By default nothing changes: the claim is signed, the
+  answer names the claim it repeats (`repeatOf`), a batch counts them (`repeated`), and the shell says so in one line
+  on stderr. With `unlessSaid` (`--unless-said`; per claim, or for a whole batch) a repeat is not signed: the answer
+  gives the claim in force as `claimId` with `skipped`, and nothing is written; a batch of repeats only commits
+  nothing. A revert (A, then B replacing A, then A's statement again) and a withdrawn claim's statement said again are
+  no repeats and are signed anew. A federation source's claim never counts. Needs nekton `0a60d0d`
+  (`v0.5.5-0.20261208123549-0a60d0d3ed3b`, untagged; re-pinned to v0.5.5 when it is tagged).
+
 ### Fixed
 
 - **The index's self-check now sees a record its view attributes without holding the record itself** (kton-review on
@@ -849,7 +864,7 @@ anchoring, workflows, the tool shim and the packages module are optional modules
 ### Added
 
 - **`publish` and `run` take `--condition KIND[=REF]`** (repeatable; MH, 02.12.): written as the foton's
-  `protocol.conditions` exactly as `plankton author --statement v1 --condition` writes it (kton SPEC §6.2), so the
+  `protocol.conditions` exactly as `plankton author --statement v1 --condition` writes it (kton §6.2), so the
   record is conditional and never counts as a reproduction. Go: `PublishRequest.Conditions` and
   `binaries.AuthorInput.Conditions` (`[]core.Condition`), `cockpit.ParseCondition`; MCP: `cockpit_publish` takes
   `conditions` as a list of `{kind, ref}`. Handed to the kernel in canonical order, an empty list as none; the kernel's
