@@ -89,9 +89,9 @@ export interface UiHost {
   /** The repository root this window works on (where `.kton/` is), when it has one. */
   readonly repoRoot?: string | undefined;
   /** Open a signed version's verified bytes read-only in an editor tab (a virtual document, never the working file). */
-  openSigned?(a: { readonly title: string; readonly name: string; readonly hex: string; readonly bytes: Buffer }): Promise<string>;
+  openSigned?(a: { readonly title: string; readonly name: string; readonly hex: string; readonly bytes: Buffer; /** the Claim page is wide enough for the tab beside it */ readonly beside: boolean }): Promise<string>;
   /** A diff: the signed version (left, read-only) against the working file (right). */
-  compareSigned?(a: { readonly title: string; readonly name: string; readonly hex: string; readonly bytes: Buffer; readonly working: string }): Promise<string>;
+  compareSigned?(a: { readonly title: string; readonly name: string; readonly hex: string; readonly bytes: Buffer; readonly working: string; readonly beside: boolean }): Promise<string>;
   /** Run `work` while a visible, non-blocking "working" notice shows `title` (VS Code: a progress notification). */
   progress?<T>(title: string, work: () => Promise<T>): Promise<T>;
   /** A short message in the status bar, gone after a few seconds; no toast. */

@@ -14,7 +14,7 @@ import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { inside, writeTree } from "./packages/store.js";
-import { applyLanguage, signedUri } from "./ui/signed.js";
+import { applyLanguage, showOptions, signedUri } from "./ui/signed.js";
 import { approvalStaleness, changesBetween, readAtCommit, reviewedState, sourceUri, SRC_SCHEME, targetOf, type SourceTarget } from "./ui/sources.js";
 import { ART_SCHEME, artifactOf, artifactUri, readArtifact, showAs, THUMB_MAX_BYTES, type ArtifactTarget } from "./ui/artifacts.js";
 
@@ -150,16 +150,16 @@ class VsHost implements UiHost {
     const u = signedUri(name, hex);
     return vscode.Uri.from({ scheme: SIGNED_SCHEME, path: u.path, query: u.query });
   }
-  async openSigned(a: { title: string; name: string; hex: string; bytes: Buffer }): Promise<string> {
+  async openSigned(a: { title: string; name: string; hex: string; bytes: Buffer; beside: boolean }): Promise<string> {
     const opened = await vscode.workspace.openTextDocument(this.signedUriOf(a.title, a.hex, a.bytes)); // the tab shows the path's last segment: the title
     const doc = await applyLanguage(opened, a.name, vscode.extensions.all, (d, id) => vscode.languages.setTextDocumentLanguage(d, id)); // highlighting by the original file name
-    await vscode.window.showTextDocument(doc, { preview: true, viewColumn: vscode.ViewColumn.Beside });
+    await vscode.window.showTextDocument(doc, showOptions(a.beside, vscode.ViewColumn)); // beside only when the Claim page is wide enough; it is never replaced
     return `Opened ${a.title} (read-only)`;
   }
-  async compareSigned(a: { title: string; name: string; hex: string; bytes: Buffer; working: string }): Promise<string> {
+  async compareSigned(a: { title: string; name: string; hex: string; bytes: Buffer; working: string; beside: boolean }): Promise<string> {
     const left = this.signedUriOf(a.title, a.hex, a.bytes);
     const shown = await applyLanguage(await vscode.workspace.openTextDocument(left), a.name, vscode.extensions.all, (d, id) => vscode.languages.setTextDocumentLanguage(d, id));
-    await vscode.commands.executeCommand("vscode.diff", shown.uri, vscode.Uri.file(a.working), a.title);
+    await vscode.commands.executeCommand("vscode.diff", shown.uri, vscode.Uri.file(a.working), a.title, showOptions(a.beside, vscode.ViewColumn));
     return `Opened ${a.title}`;
   }
   async openSource(t: SourceTarget): Promise<string> {

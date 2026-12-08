@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { applyLanguage, languageFor, blobPaths, findSigned, isText, sizeText, localPath, signedUri, workingState } from "../src/ui/signed.js";
+import { BESIDE_MIN_WIDTH, opensBeside, pageWidth, showOptions, applyLanguage, languageFor, blobPaths, findSigned, isText, sizeText, localPath, signedUri, workingState } from "../src/ui/signed.js";
 
 const hexOf = (s: string) => createHash("sha256").update(s).digest("hex");
 const put = (root: string, dir: string, hex: string, text: string) => {
@@ -91,4 +91,18 @@ test("applyLanguage returns the document the set resolved to; the original one w
   assert.equal(await applyLanguage(doc, "notes.unknown", EXTS, async () => (calls.push(["no", "no"]), relabelled)), doc, "no language: the original");
   assert.equal(calls.length, 1, "no language, no call");
   assert.equal(await applyLanguage(doc, "a.json", EXTS, () => Promise.reject(new Error("refused"))), doc, "a refused set is not an error");
+});
+
+test("placement: beside only from 800 px of page width; the width of an untrusted message is a finite number, else 0; never a preview tab", () => {
+  assert.equal(BESIDE_MIN_WIDTH, 800);
+  assert.equal(opensBeside(799), false);
+  assert.equal(opensBeside(799.9), false);
+  assert.equal(opensBeside(800), true);
+  for (const bad of [undefined, null, "900", Number.NaN, Number.POSITIVE_INFINITY, -1, {}, []]) assert.equal(opensBeside(bad), false, String(bad));
+  assert.equal(pageWidth(Number.POSITIVE_INFINITY), 0);
+  assert.equal(pageWidth(1e9), 100_000);
+  assert.equal(pageWidth(-3), 0);
+  const cols = { Beside: -2, Active: -1 };
+  assert.deepEqual(showOptions(true, cols), { preview: false, viewColumn: -2 });
+  assert.deepEqual(showOptions(false, cols), { preview: false, viewColumn: -1 });
 });
