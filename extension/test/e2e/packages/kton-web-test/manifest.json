@@ -17,9 +17,19 @@
       "sha256": "7fb4dddd0a70a1c7440c64d341eca0954187a804ab943bcc9acacf65026b29ff"
     },
     {
+      "path": "queries/same.rq",
+      "role": "query",
+      "sha256": "aa1b1810947e4cea103db2751e45dd2123699633ac7bbe705129ff9efdf371db"
+    },
+    {
       "path": "templates/test-note.json",
       "role": "template",
       "sha256": "8df5f80cb1274f426853c64582cc0a43e81fe97a7926e7bc482f51fa240e5a08"
+    },
+    {
+      "path": "ui/blocks/asks.json",
+      "role": "block",
+      "sha256": "0e8357e61cba8032d1b5363b6feca126a0ae7c9e0ba3a15877fe1b6564373237"
     },
     {
       "path": "ui/blocks/diagram.json",
@@ -42,9 +52,24 @@
       "sha256": "734c965442c25663d509edcd44128bffe35e2de03127d230ba1d10eca7419d99"
     },
     {
+      "path": "ui/compositions/test-query.json",
+      "role": "composition",
+      "sha256": "434b3b1e3d8f5bfbe54e2731203cdf5a748acc6098d6c5f5b8494901d660a884"
+    },
+    {
       "path": "ui/compositions/test-shell.json",
       "role": "composition",
       "sha256": "8d34f5370c11404c5b78c000d1b5fb6f61150f43a7bd2a8427b59db98a9bdab7"
+    },
+    {
+      "path": "viewers/asks/asks.js",
+      "role": "viewer-file",
+      "sha256": "aed40e015b8a0092e287b537d154a57cb61201e15116a0748cece708548f5ce8"
+    },
+    {
+      "path": "viewers/asks/viewer.json",
+      "role": "viewer",
+      "sha256": "42469f6d860c4289cbae99e8b0bd3c43ef8bd621bd38074712e95931e4770a79"
     },
     {
       "path": "viewers/diagram/diagram.js",

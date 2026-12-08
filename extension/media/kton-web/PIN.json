@@ -1,7 +1,7 @@
 {
   "repo": "https://github.com/gitmick/kton-web",
   "branch": "main",
-  "commit": "ed6c459c710f5569b15ca70a1849b118105970fd",
+  "commit": "8ccb56ba2d797ed2236ce52c0345c4bb87ee2d0e",
   "license": "Apache-2.0 (LICENSE)",
   "wasm": {
     "recipe": "wasm/fetch-kernel.sh && GOFLAGS=-buildvcs=false wasm/build.sh full",
@@ -12,7 +12,7 @@
     "LICENSE": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
     "core/host.js": "548f565c36dd9b1e09eda65cf78624aafbe0d21360df1ba3d2f4f945c2b7f5c4",
     "core/origins.js": "f0623300344f66eb99a66a9eecd3cdac4d8d2f2d6c62308530e73e5e683aa830",
-    "core/compose.js": "db1c65a107c4ac07c7f0a4f201a0c3011e282cf7116733da571537dc9aa26208",
+    "core/compose.js": "eff867ea61ce591c02f94b84281c31e0d922567caeff69afee6cbd53919fa977",
     "core/compose-kit.js": "0e0f7fddf5add725f7ff12bbca5609e906048db645242e8fe55352492cf12611",
     "core/compose.css": "b682a5513c4fb7ef3662d285f36f513d4949ad2ebaf32566d5f797e8f9d9f97d",
     "core/mermaid-client.js": "9e3a170be02ae0af2c4ab8d9000873b1f32950381aba7777b29798114d7ab7a9",
@@ -59,7 +59,7 @@
     "tests/packages/kton-web-test/viewers/diagram/viewer.json": "87488b7f3c649d3310917b04aff694320d7c3754710dbefdba40e8912c2bd6f4",
     "tests/packages/kton-web-test/controls/test-decision.json": "d8a2dbcc73912b3ba09266a63e8aec0f13a197effa809c3c97bf70862525169f",
     "tests/packages/kton-web-test/controls/test-record.json": "7fb4dddd0a70a1c7440c64d341eca0954187a804ab943bcc9acacf65026b29ff",
-    "tests/packages/kton-web-test/manifest.json": "8eb79d002d7a961ffc0d42dd8b6d866a226e0e38deb6434b4fe06ff738adb114",
+    "tests/packages/kton-web-test/manifest.json": "d415f54423068f68a07cf54cbec7b4453c46b4b9c79667935344b0eed18cf503",
     "tests/packages/kton-web-test/templates/test-note.json": "8df5f80cb1274f426853c64582cc0a43e81fe97a7926e7bc482f51fa240e5a08",
     "tests/packages/kton-web-test/ui/blocks/needs.json": "ac554dac3a55c9b613126d2be28e9016bd96db6cc12d6e5a2ef901f1e890a101",
     "tests/packages/kton-web-test/ui/blocks/probe.json": "2cb4d7c7e859b62313244c3c5c0469f469860a93c83634aa72d4b90602e11dba",
@@ -70,6 +70,11 @@
     "tests/packages/kton-web-test/viewers/needs/needs.js": "84e6c5a2f36cf9e91143175b47915540ddaea69fa9276109f318435309a7693d",
     "tests/packages/kton-web-test/viewers/needs/viewer.json": "3377b7d6c7123c6dffc27e31b09958534ada4bc57ffa6bd67d05ddb73bd98678",
     "tests/packages/kton-web-test/viewers/probe/probe.js": "ce946dff68b3db73045c2f7290e033bd17a1bd830fc5f7d208b4377c253afa94",
-    "tests/packages/kton-web-test/viewers/probe/viewer.json": "06de7c0f1aa1caa0288ab5d88a236fde3bf907b09b76dcebb61112640db45965"
+    "tests/packages/kton-web-test/viewers/probe/viewer.json": "06de7c0f1aa1caa0288ab5d88a236fde3bf907b09b76dcebb61112640db45965",
+    "tests/packages/kton-web-test/queries/same.rq": "aa1b1810947e4cea103db2751e45dd2123699633ac7bbe705129ff9efdf371db",
+    "tests/packages/kton-web-test/ui/blocks/asks.json": "0e8357e61cba8032d1b5363b6feca126a0ae7c9e0ba3a15877fe1b6564373237",
+    "tests/packages/kton-web-test/ui/compositions/test-query.json": "434b3b1e3d8f5bfbe54e2731203cdf5a748acc6098d6c5f5b8494901d660a884",
+    "tests/packages/kton-web-test/viewers/asks/asks.js": "aed40e015b8a0092e287b537d154a57cb61201e15116a0748cece708548f5ce8",
+    "tests/packages/kton-web-test/viewers/asks/viewer.json": "42469f6d860c4289cbae99e8b0bd3c43ef8bd621bd38074712e95931e4770a79"
   }
 }

@@ -97,7 +97,9 @@ export function render(root, basePlan, host, initialState = {}, onState = () => 
   };
   const currentVars = () => structuredClone(plan.varValues ?? {});
   const recs = new Map(); // use key → {u, box, body, handle, section}
-  const cache = new Map(); // ask key (+ refine) → Promise<answer>: a re-ask is a new key
+  // use key + ask key (+ refine) → Promise<answer>: a re-ask is a new key. Per use: the host answers each use
+  // on its own (its options shape the answer), so two uses on one query never share one answer
+  const cache = new Map();
   let scheduled = false;
   let turnEmitters = new Set(); // uses that emitted in this turn: not re-triggered by their own change
   let passes = 0;
@@ -210,7 +212,7 @@ export function render(root, basePlan, host, initialState = {}, onState = () => 
         if (!u.requires.includes(cap) && !u.optional.includes(cap)) throw new Error(`${u.block} does not declare ${cap}`);
         if (!provides.has(cap)) throw new Error(`this host does not provide ${cap}`);
         const full = { ...args, use: u.key, ...(u.bind ? { vars: currentVars() } : {}) };
-        const ck = cap === "query@1" && u.ask ? `${u.ask}|${JSON.stringify(args.refine ?? {})}` : null;
+        const ck = cap === "query@1" && u.ask ? `${u.key}|${u.ask}|${JSON.stringify(args.refine ?? {})}` : null;
         pending++;
         busy();
         try {
