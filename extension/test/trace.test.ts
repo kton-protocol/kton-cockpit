@@ -2,13 +2,15 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { crc32, deflateRawSync } from "node:zlib";
 import { listZip, readEntry } from "../src/trace/zip.js";
-import { isRemovedTrace, isTrace, parseTraceLines, parseTraceZip, REMOVED_TEXT, TraceReader } from "../src/trace/reader.js";
-import { answerLine, durationText, moveT, startIndex, tracePage, traceTitle } from "../src/trace/view.js";
+import { frameAt, isJpeg, MAX_FRAME_BYTES, isRemovedTrace, isTrace, parseTraceLines, parseTraceZip, REMOVED_TEXT, TraceReader, TraceSource } from "../src/trace/reader.js";
+import { answerLine, durationText, moveT, nearestIndex, startIndex, tracePage, traceTitle } from "../src/trace/view.js";
+import { csp } from "../src/ui/pages.js";
 import { artifactTarget, type ArtifactTarget } from "../src/ui/artifacts.js";
 
 function zip(files: Array<{ name: string; data: string | Buffer; stored?: boolean; flags?: number }>): Buffer {
@@ -74,7 +76,7 @@ test("parse: calls with method, selector, label, times and error; the clocks; th
   assert.equal(t.firstFailing, 2);
   assert.equal(t.durationMs, 9520 - 1100);
   assert.ok(!JSON.stringify(t).includes("alert") && !JSON.stringify(t).includes("example.invalid"), "no snapshot data is kept");
-  assert.deepEqual(parseTraceLines(""), { calls: [], durationMs: 0 });
+  assert.deepEqual(parseTraceLines(""), { calls: [], frames: [], durationMs: 0 });
   // an expect without a title falls back to its expression; an error given as text counts
   const x = parseTraceLines([line({ type: "before", callId: "a", startTime: 1, method: "expect", params: { expression: "to.be.visible" } }), line({ type: "after", callId: "a", endTime: 2, error: "boom" })].join("\n"));
   assert.deepEqual([x.calls[0]?.label, x.calls[0]?.error], ["expect to.be.visible", "boom"]);
@@ -215,7 +217,7 @@ test("tab: titled by test and 8 hex; the answer line first; each call a row with
   assert.match(html, /data-testid="trace-frame"/);
   assert.match(html, /default-src 'none'/);
   assert.match(html, /connect-src 'none'/);
-  assert.match(html, /img-src 'none'/);
+  assert.match(html, /img-src data:/);
 });
 
 test("tab: nothing from a trace is rendered as HTML and nothing is fetched: values are escaped, the script sets text only, and no address appears", () => {
@@ -229,7 +231,9 @@ test("tab: nothing from a trace is rendered as HTML and nothing is fetched: valu
   assert.ok(!html.includes("<img src=x") && !html.includes("<script>alert"), "escaped");
   assert.match(html, /&lt;img src=x onerror=&quot;alert\(1\)&quot;&gt;/);
   const script = /<script nonce="N">([\s\S]*)<\/script>/.exec(html)?.[1] ?? "";
-  assert.ok(script.length > 0 && !/innerHTML|outerHTML|insertAdjacentHTML|document\.write|fetch|XMLHttpRequest|eval\(|new Function|\.src\s*=/.test(script), "the script never sets HTML");
+  assert.ok(script.length > 0 && !/innerHTML|outerHTML|insertAdjacentHTML|document\.write|fetch|XMLHttpRequest|eval\(|new Function/.test(script), "the script never sets HTML");
+  assert.equal((script.match(/\.src\s*=(?!=)/g) ?? []).length, 1, "the one image source");
+  assert.match(script, /indexOf\('data:image\/jpeg;base64,'\)===0\)\{img\.src=d\.src/, "set only from a data:image/jpeg URL");
   assert.ok(!/https?:\/\//.test(html), "no address of the trace is in the page");
   assert.ok(!html.includes("example.invalid") && !html.includes("f.jpeg"));
   assert.ok(!/ style=/.test(html), "no style attribute");
@@ -255,4 +259,161 @@ test("tab: the title carries the run unit's 8 hex when the row gave it, else the
   const html = tracePage("t", { sha256, ...parseTraceLines(LINES) }, "N", unit);
   assert.match(html, /<title>Trace: t \(12345678\)<\/title>/);
   assert.match(html, new RegExp(`data-testid="trace-answer" title="trace ${sha256}"`));
+});
+
+// ---- the frame at t and the time strip
+
+const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0x01, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0xff, 0xd9]);
+const frameLine = (ts: number, sha1: string) => line({ type: "screencast-frame", pageId: "p", sha1, width: 1, height: 1, timestamp: ts });
+// calls start at 1100, 1200 and 9500; the first call is time 0
+const WITH_FRAMES = [LINES, frameLine(1105, "f1.jpeg"), frameLine(1650, "f2.jpeg"), frameLine(9700, "f3.jpeg"), frameLine(1, "early.jpeg")].join("\n");
+function source(files: Array<{ name: string; data: Buffer | string }> = [], text = WITH_FRAMES): TraceSource {
+  const s = parseTraceZip(zip([{ name: "trace.trace", data: text }, ...files]), `sha256:${"2".repeat(64)}`);
+  assert.ok(s instanceof TraceSource);
+  return s;
+}
+
+test("frames: screencast lines are read as time and resource name, in time order, and nothing else of them", () => {
+  const t = parseTraceLines(WITH_FRAMES);
+  assert.deepEqual(t.frames.map((f) => [f.timestamp, f.resource]), [[1, "early.jpeg"], [1105, "f1.jpeg"], [1650, "f2.jpeg"], [9700, "f3.jpeg"]]);
+  assert.deepEqual(parseTraceLines(frameLine(5, "") + "\n" + line({ type: "screencast-frame", sha1: "x" })).frames, [], "a line without a name or a time is skipped");
+});
+
+test("frame at t: the first frame at or after t within 0.5 s; none when the next is further, or there is none after", () => {
+  const f = parseTraceLines(WITH_FRAMES).frames;
+  assert.equal(frameAt(f, 1105)?.resource, "f1.jpeg", "at t");
+  assert.equal(frameAt(f, 1100)?.resource, "f1.jpeg", "after t");
+  assert.equal(frameAt(f, 1605)?.resource, "f2.jpeg", "0.5 s away still counts");
+  assert.equal(frameAt(f, 1200)?.resource, "f2.jpeg", "450 ms away: within");
+  assert.equal(frameAt(f, 1700), undefined, "the next frame is 8 s away");
+  assert.equal(frameAt(f, 9701), undefined, "no frame after t");
+  assert.equal(frameAt(f, 1651 + 1), undefined);
+});
+
+test("frame at t: a call's frame is its jpeg as a data URL; none within 0.5 s says so with the time; only the shown frame is read", () => {
+  const s = source([{ name: "resources/f1.jpeg", data: JPEG }, { name: "resources/f2.jpeg", data: "not read" }, { name: "resources/f3.jpeg", data: JPEG }]);
+  const one = s.frame(1);
+  assert.deepEqual(one, { src: `data:image/jpeg;base64,${JPEG.toString("base64")}` });
+  // call 2 starts at 1200: f2 (1650) is 450 ms later; its entry is not a JPEG: refused, and call 1's frame was unaffected
+  assert.deepEqual(s.frame(2), { none: "The frame at 0.1 s is not a JPEG: not shown" });
+  assert.deepEqual(s.frame(3), { src: `data:image/jpeg;base64,${JPEG.toString("base64")}` });
+  const far = source([{ name: "resources/f1.jpeg", data: JPEG }], [LINES, frameLine(5000, "late.jpeg")].join("\n"));
+  assert.deepEqual(far.frame(1), { none: "No frame within 0.5 s of 0.0 s" });
+  assert.deepEqual(far.frame(3), { none: "No frame within 0.5 s of 8.4 s" });
+  assert.deepEqual(far.frame(9), { none: "No such call" });
+  assert.deepEqual(source([], WITH_FRAMES).frame(1), { none: "No frame within 0.5 s of 0.0 s" }, "a frame whose jpeg is not in the archive");
+  assert.equal(far.timeOf(3), 8400);
+});
+
+test("frame at t: a resource that is not a JPEG is refused, whatever its name or media says", () => {
+  assert.ok(isJpeg(JPEG) && !isJpeg(Buffer.from("<html>")) && !isJpeg(Buffer.from([0xff, 0xd8])) && !isJpeg(Buffer.from("\x89PNG\r\n\x1a\n")));
+  const s = source([{ name: "resources/f1.jpeg", data: Buffer.from("<script>alert(1)</script>") }]);
+  const r = s.frame(1);
+  assert.ok("none" in r && /not a JPEG/.test(r.none));
+});
+
+test("csp: only the trace view allows images, and only data: ones; every other page keeps img-src 'none'", () => {
+  const html = tracePage("t", { sha256: `sha256:${"1".repeat(64)}`, ...parseTraceLines(WITH_FRAMES) }, "N");
+  assert.match(html, /img-src data:;/);
+  assert.ok(!/img-src 'none'/.test(html));
+  assert.match(html, /default-src 'none'; style-src 'nonce-N'; script-src 'nonce-N'; connect-src 'none'; img-src data:; form-action 'none'; base-uri 'none'/);
+  assert.match(csp("N"), /img-src 'none'/);
+});
+
+test("time strip: a tick per call, a failed call's tick is taller and red-classed; the frame and caption are in the page", () => {
+  const html = tracePage("t", { sha256: `sha256:${"1".repeat(64)}`, ...parseTraceLines(WITH_FRAMES) }, "N");
+  assert.equal((html.match(/<rect class="tick/g) ?? []).length, 3);
+  assert.equal((html.match(/<rect class="tick fail"/g) ?? []).length, 1);
+  assert.match(html, /<rect class="tick fail" data-i="2" x="\d+\.\d" y="0" width="3" height="20"\/>/);
+  assert.match(html, /<rect class="tick" data-i="1" x="0\.0" y="6" width="2" height="8"\/>/);
+  assert.match(html, /data-starts="\[0,100,8400\]" data-total="8420"/);
+  assert.match(html, /data-caption="#2 expect toHaveText #out · 0\.1 s"/);
+  assert.match(html, /id="frame-img"[^>]* hidden/);
+});
+
+test("time strip: a click picks the nearest call, with the very function the page runs", () => {
+  assert.equal(nearestIndex([0, 100, 8400], 0), 0);
+  assert.equal(nearestIndex([0, 100, 8400], 60), 1);
+  assert.equal(nearestIndex([0, 100, 8400], 4000), 1);
+  assert.equal(nearestIndex([0, 100, 8400], 4300), 2);
+  assert.equal(nearestIndex([0, 100, 8400], 9999), 2);
+  const html = tracePage("t", { sha256: `sha256:${"1".repeat(64)}`, ...parseTraceLines(WITH_FRAMES) }, "N");
+  const m = /function nearestIndex\([^)]*\)\{[\s\S]*?\n?\}\nfunction set/.exec(html) ?? /(function nearestIndex[\s\S]*?)\nfunction set\(/.exec(html);
+  assert.ok(m, "the page carries the function");
+  const src = (m?.[1] ?? m?.[0] ?? "").replace(/\nfunction set$/, "");
+  const run = new Function(`${src}; return nearestIndex;`)() as typeof nearestIndex;
+  assert.equal(run([0, 100, 8400], 4300), 2);
+  assert.equal(run([0, 100, 8400], 60), 1);
+});
+
+test("reader: the cache keeps the verified archive by sha256, and the source of a cached open reads the same frames", async () => {
+  const z = zip([{ name: "trace.trace", data: WITH_FRAMES }, { name: "resources/f1.jpeg", data: JPEG }]);
+  let reads = 0;
+  const r = new TraceReader(async () => (reads++, { bytes: z }));
+  const t = { run: "r1", name: "trace.zip", sha256: `sha256:${"4".repeat(64)}` };
+  const a = await r.read("/r", t);
+  const b = await r.read("/r", t);
+  assert.ok("source" in a && "source" in b && a.source === b.source);
+  assert.equal(reads, 1);
+  assert.ok("src" in a.source.frame(1));
+});
+
+test("e2e seed: make-trace.mjs builds an archive the reader reads: three calls (the second fails), two frames that are JPEGs and differ", () => {
+  const out = join(mkdtempSync(join(tmpdir(), "mk-trace-")), "t", "trace.zip");
+  execFileSync(process.execPath, [join(process.cwd(), "test", "e2e", "make-trace.mjs"), out]);
+  const s = parseTraceZip(readFileSync(out), `sha256:${"3".repeat(64)}`);
+  assert.ok(s instanceof TraceSource);
+  assert.deepEqual(s.trace.calls.map((c) => [c.label, c.selector, c.error !== undefined]), [["click", "button#save", false], ["expect toHaveText", "#status", true], ["screenshot", undefined, false]]);
+  assert.equal(answerLine("t", s.trace), "t · failed at call 2 of 3: expect toHaveText · 1.1 s");
+  assert.equal(startIndex(s.trace), 2);
+  const a = s.frame(2);
+  const b = s.frame(3);
+  assert.ok("src" in a && "src" in b && a.src !== b.src && a.src.startsWith("data:image/jpeg;base64,"));
+  const jpg = Buffer.from((a as { src: string }).src.split(",")[1] as string, "base64");
+  assert.ok(isJpeg(jpg) && jpg.at(-2) === 0xff && jpg.at(-1) === 0xd9, "starts with SOI and ends with EOI");
+  assert.deepEqual(s.frame(1), (s.frame(2)), "the first call's frame is the one 150 ms later (the same JPEG)");
+});
+
+test("frame at t: a frame's jpeg is read up to MAX_FRAME_BYTES, never more", () => {
+  assert.equal(MAX_FRAME_BYTES, 4 * 1024 * 1024, "the cap is 4 MiB");
+  // sizes by literal, not by the constant: a raised cap must fail here
+  const head = Buffer.from([0xff, 0xd8, 0xff, 0xe0]);
+  const big = Buffer.concat([head, Buffer.alloc(4 * 1024 * 1024)]);
+  const r = source([{ name: "resources/f1.jpeg", data: big }]).frame(1);
+  assert.ok("none" in r && /cannot be read/.test(r.none), "over the cap is refused");
+  const ok = Buffer.concat([head, Buffer.alloc(4 * 1024 * 1024 - head.length)]);
+  assert.ok("src" in source([{ name: "resources/f1.jpeg", data: ok }]).frame(1), "exactly the cap is read");
+});
+
+test("page: a frame reply for an index that is no longer selected is ignored; the one for the selected call is shown", () => {
+  const html = tracePage("t", { sha256: `sha256:${"1".repeat(64)}`, ...parseTraceLines(WITH_FRAMES) }, "N");
+  const script = /<script nonce="N">([\s\S]*)<\/script>/.exec(html)?.[1] ?? "";
+  const el = (dataset: Record<string, string> = {}) => {
+    const classes = new Set<string>();
+    return { dataset, hidden: true, textContent: "", src: "", classList: { toggle: (c: string, on: boolean) => (on ? classes.add(c) : classes.delete(c)) }, setAttribute: () => undefined, removeAttribute: (a: string) => { if (a === "src") (el as unknown as { gone: boolean }).gone = true; }, scrollIntoView: () => undefined, addEventListener: () => undefined };
+  };
+  const rows = [1, 2, 3].map((i) => el({ i: String(i), caption: `#${i} caption` }));
+  const img = el();
+  const note = el();
+  const caption = el();
+  const strip = el({ starts: "[0,100,8400]", total: "8420" });
+  const byId: Record<string, ReturnType<typeof el>> = { caption, "frame-img": img, "frame-note": note, strip };
+  const handlers: Record<string, (e: unknown) => void> = {};
+  const posted: Array<{ kind: string; index: number }> = [];
+  const doc = { body: { dataset: { t: "2" } }, querySelectorAll: (q: string) => (q === "li[data-i]" ? rows : []), getElementById: (id: string) => byId[id], addEventListener: (n: string, f: (e: unknown) => void) => (handlers[n] = f) };
+  const win = { addEventListener: (n: string, f: (e: unknown) => void) => (handlers["w:" + n] = f) };
+  new Function("document", "window", "acquireVsCodeApi", script)(doc, win, () => ({ postMessage: (m: { kind: string; index: number }) => posted.push(m) }));
+  assert.deepEqual(posted.map((m) => m.index), [2], "the failing call is asked for first");
+  handlers["keydown"]?.({ key: "ArrowDown", preventDefault: () => undefined });
+  assert.deepEqual(posted.map((m) => m.index), [2, 3]);
+  const reply = (index: number, src: string) => (handlers["w:message"] as (e: unknown) => void)({ data: { kind: "frame", index, src } });
+  reply(2, "data:image/jpeg;base64,AAAA");
+  assert.equal(img.hidden, true, "the answer for call 2 is stale: call 3 is selected");
+  assert.equal(img.src, "");
+  reply(3, "data:image/jpeg;base64,BBBB");
+  assert.equal(img.src, "data:image/jpeg;base64,BBBB");
+  assert.equal(img.hidden, false);
+  reply(3, "https://example.invalid/x.jpg");
+  assert.equal(img.hidden, true, "anything but a data:image/jpeg URL is not shown");
+  assert.equal(img.src, "data:image/jpeg;base64,BBBB", "and the image source is not set from it");
 });

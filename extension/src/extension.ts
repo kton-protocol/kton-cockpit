@@ -196,7 +196,14 @@ class VsHost implements UiHost {
       this.out.appendLine(`trace not shown: ${r.why}`);
       return r.why;
     }
-    this.showPanel(`trace:${t.sha256}`, traceTitle(t.test, t.sha256, t.unit), tracePage(t.test, r.trace, randomBytes(16).toString("base64"), t.unit), () => undefined, true, vscode.ViewColumn.Beside);
+    const key = `trace:${t.sha256}`;
+    // the page asks for the frame of the selected call; only that jpeg is read, checked, and sent as a data URL
+    const onMessage = (m: unknown): void => {
+      const msg = m as { kind?: unknown; index?: unknown };
+      if (msg?.kind !== "frame" || typeof msg.index !== "number" || !Number.isInteger(msg.index)) return;
+      void this.panels.get(key)?.webview.postMessage({ kind: "frame", index: msg.index, ...r.source.frame(msg.index) });
+    };
+    this.showPanel(key, traceTitle(t.test, t.sha256, t.unit), tracePage(t.test, r.trace, randomBytes(16).toString("base64"), t.unit), onMessage, true, vscode.ViewColumn.Beside);
     return `Opened the trace of ${t.test ?? t.run} (${r.trace.calls.length} calls, hash checked)`;
   }
   /** A run artifact: checked against its sha256 before anything is shown; an image in the preview, text read-only. */

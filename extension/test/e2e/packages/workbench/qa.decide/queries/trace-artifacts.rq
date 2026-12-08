@@ -1,0 +1,14 @@
+# The trace archives of the runs (and the note a removed one leaves), as artifact rows: the columns the rows block's
+# openArtifact reads (run, name, sha256, mediaType, test, unitClaim).
+PREFIX nk:   <https://kton.dev/v/>
+PREFIX lab:  <https://kton.dev/v/lab/>
+PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+PREFIX w:    <https://example.org/qa/decide/>
+SELECT ?run ?test ?kind ?name ?sha256 ?mediaType ?unitClaim WHERE {
+  ?sr rdfs:label "w.runs" .
+  ?a nk:scope ?sr ; nk:predicate w:artifact ; lab:run ?run ; lab:test ?test ; lab:kind ?kind ; lab:name ?name ; lab:sha256 ?h ; lab:unitClaim ?unitClaim .
+  FILTER(STRSTARTS(STR(?name), "traces/"))
+  OPTIONAL { ?a lab:mediaType ?mediaType }
+  BIND(IF(STRSTARTS(STR(?h), "https://kton.dev/o/"), CONCAT("sha256:", STRAFTER(STR(?h), "https://kton.dev/o/")), STR(?h)) AS ?sha256)
+}
+ORDER BY ?test

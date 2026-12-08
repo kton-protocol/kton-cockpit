@@ -23,6 +23,9 @@
   },
   "bytes": {
    "type": "string"
+  },
+  "unitClaim": {
+   "type": "string"
   }
  }
 }
