@@ -1,7 +1,12 @@
 package sessionmod
 
 import (
+	"encoding/json"
+	"fmt"
 	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -89,5 +94,64 @@ func TestWritableInstance(t *testing.T) {
 	defer os.Chmod(d, 0o755)
 	if writable(d) {
 		t.Fatal("a 0555 folder counts as writable")
+	}
+}
+
+// Two processes write the list at once (two sessions ending a turn together) while a window reads it: every
+// read finds a whole list (kton-review F1 on #492).
+func TestTwoWritersOneReader(t *testing.T) {
+	if home := os.Getenv("SESSIONMOD_WRITER_HOME"); home != "" {
+		h := &Host{Home: home}
+		n, _ := strconv.Atoi(os.Getenv("SESSIONMOD_WRITER_ROWS"))
+		l := make([]State, n)
+		for i := range l {
+			l[i] = State{Name: fmt.Sprintf("session-%03d", i), State: "idle", Running: true}
+		}
+		for i := 0; i < 300; i++ {
+			h.writeListing(l, "", nil)
+		}
+		return
+	}
+	home := t.TempDir()
+	h := &Host{Home: home}
+	h.writeListing(nil, "", nil)
+	var writers []*exec.Cmd
+	for _, rows := range []string{"3", "60"} {
+		c := exec.Command(os.Args[0], "-test.run=^TestTwoWritersOneReader$")
+		c.Env = append(os.Environ(), "SESSIONMOD_WRITER_HOME="+home, "SESSIONMOD_WRITER_ROWS="+rows)
+		if err := c.Start(); err != nil {
+			t.Fatal(err)
+		}
+		writers = append(writers, c)
+	}
+	done := make(chan error, len(writers))
+	for _, c := range writers {
+		go func(c *exec.Cmd) { done <- c.Wait() }(c)
+	}
+	reads, bad := 0, 0
+	for finished := 0; finished < len(writers); {
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Fatal(err)
+			}
+			finished++
+		default:
+			b, err := os.ReadFile(h.listingPath())
+			if err != nil {
+				t.Fatal(err)
+			}
+			var l listing
+			if json.Unmarshal(b, &l) != nil {
+				bad++
+			}
+			reads++
+		}
+	}
+	if bad > 0 {
+		t.Fatalf("%d of %d reads found an unreadable list", bad, reads)
+	}
+	if left, _ := filepath.Glob(filepath.Join(home, "state", ".list.json.*")); len(left) > 0 {
+		t.Fatalf("temp files left: %v", left)
 	}
 }
