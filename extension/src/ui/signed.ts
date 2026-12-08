@@ -161,3 +161,34 @@ export function opensBeside(width: unknown): boolean {
 export function showOptions(beside: boolean, columns: { readonly Beside: number; readonly Active: number }): { readonly preview: false; readonly viewColumn: number } {
   return { preview: false, viewColumn: beside ? columns.Beside : columns.Active };
 }
+
+/** The marker of an approval cell: what changed since the approval, and the tooltip's paths (at most 3, then "+N more"). */
+export interface ApprovalMark {
+  readonly text: string;
+  readonly tip: string;
+}
+
+export const MARK_TEXT = {
+  changed: "file changed since",
+  gone: "file gone since",
+  tip: (verb: "Changed" | "Gone", signer: string, day: string, paths: readonly string[]) => {
+    const shown = paths.slice(0, 3).join(", ");
+    const more = paths.length > 3 ? ` (+${paths.length - 3} more)` : "";
+    return `${verb} since ${signer} approved it${day ? ` on ${day}` : ""}: ${shown}${more} \u00b7 open the approval to compare`;
+  },
+} as const;
+
+/**
+ * What the cockpit's `kept` answer says about an approval's signed files: only files the claim carries (signed true) count.
+ * Any changed: "file changed since"; none changed but some gone: "file gone since"; otherwise nothing. Record none, no files, or
+ * no answer: nothing.
+ */
+export function approvalMark(kept: import("../transport/port.js").KeptAnswer | undefined, signer: string, day: string): ApprovalMark | undefined {
+  if (!kept || kept.record === "none") return undefined;
+  const files = kept.files.filter((f) => f.signed === true && typeof f.path === "string" && f.path !== "");
+  const changed = files.filter((f) => f.current === "changed").map((f) => f.path);
+  if (changed.length) return { text: MARK_TEXT.changed, tip: MARK_TEXT.tip("Changed", signer, day, changed) };
+  const gone = files.filter((f) => f.current === "gone").map((f) => f.path);
+  if (gone.length) return { text: MARK_TEXT.gone, tip: MARK_TEXT.tip("Gone", signer, day, gone) };
+  return undefined;
+}

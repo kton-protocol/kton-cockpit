@@ -2872,3 +2872,14 @@ test("the signed version opens beside the Claim page from 800 px of page width, 
   assert.equal(h.signedOpened.length, 10);
   assert.equal(h.compared.length, 10);
 });
+
+test("W8: the marker's open intent (claimPage) opens the approval's Claim page, read-only", async () => {
+  const { FIND_QUERY } = await import("../src/ui/claim.js");
+  const t = new FakeTransport();
+  t.answers[FIND_QUERY] = [FIND_ROW("a")];
+  const { h, wb } = await setup({}, t);
+  const out = await (wb as unknown as { openTarget(t: Record<string, unknown>): string | Promise<string> }).openTarget({ uri: iri("a"), claimPage: true });
+  assert.match(out, /^Opened the claim sha256:a{64}$/);
+  assert.equal(h.panels.at(-1)?.key, `claim:${HEX("a")}`);
+  assert.match(await (wb as unknown as { openTarget(t: Record<string, unknown>): string | Promise<string> }).openTarget({ uri: "https://example.org/x", claimPage: true }), /^Not a claim id/);
+});

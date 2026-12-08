@@ -567,3 +567,7 @@ dl.kton-card.kton-tiles > div { min-width: min(88px, 100%); }
 .push-l1 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .push-l2 { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .push-missing { color: var(--wb-warn-fg); }
+
+/* an approval whose file changed since: the warning colour, and a click opens its claim page; it may wrap onto a second line, never dropped */
+.wb-mark { color: var(--wb-warn-fg); overflow-wrap: anywhere; }
+[data-mark-open] { cursor: pointer; text-decoration: underline dotted; }

@@ -270,6 +270,11 @@ export function mount(el, ctx) {
     }
   };
 
+  // the rows drawn that carry a mark (an approval whose file changed since): "N with file changed since approval" (never counts a hidden row)
+  const markLine = (rs) => {
+    const n = rs.filter((r) => Object.keys(r).some((k) => k.endsWith("Mark") && value(r[k]))).length;
+    return n ? `<p class="kton-muted" data-mark-count><span class="wb-mark">${n} with file changed since approval</span></p>` : "";
+  };
   const caption = () => (o.caption ? `<p class="kton-muted" data-area-caption>${esc(o.caption)}</p>` : "");
   // one line per rule this query checks: passed, findings (n), or not run (why)
   const ruleStates = (rows, why) =>
@@ -332,7 +337,7 @@ export function mount(el, ctx) {
     const page = paging
       ? `<div class="kton-pager" data-pager data-page="${back.length + 1}"><span class="kton-muted">Page ${back.length + 1} · rows ${back.length * pageSize + (rows.length ? 1 : 0)}–${back.length * pageSize + rows.length}</span>${back.length ? ` <button type="button" class="small" data-page-prev>Previous</button>` : ""}${pageSize && rows.length >= pageSize ? ` <button type="button" class="small" data-page-next>Next</button>` : ""}</div>`
       : "";
-    el.innerHTML = `${o.title ? `<h3 data-block-title>${esc(o.title)}</h3>` : ""}${reviewedNote()}${caption()}${ruleStates(rows)}${choices ? `<div class="kton-refine" data-refines>${choices}</div>` : ""}${body}${page}${actButtons()}`;
+    el.innerHTML = `${o.title ? `<h3 data-block-title>${esc(o.title)}</h3>` : ""}${reviewedNote()}${caption()}${markLine(rows)}${ruleStates(rows)}${choices ? `<div class="kton-refine" data-refines>${choices}</div>` : ""}${body}${page}${actButtons()}`;
     for (const mb of el.querySelectorAll(".mb[data-lo]")) for (const k of ["lo", "hi", "pt", "t"]) mb.style.setProperty(`--${k}`, mb.dataset[k]);
     for (const b of el.querySelectorAll("button[data-art]")) {
       b.addEventListener("click", (ev) => {
@@ -390,6 +395,14 @@ export function mount(el, ctx) {
     for (const th of el.querySelectorAll("th.acts-h:not([data-actw='0'])")) th.style.setProperty("width", `${actsWidth(Number(th.dataset.actw), Number(th.dataset.actmin), el.clientWidth)}px`);
     wireActs();
     wireRowActs(rows);
+    for (const m of el.querySelectorAll("[data-mark-open]")) {
+      const go = (ev) => {
+        ev.stopPropagation();
+        ctx.intent({ kind: "open", uri: m.dataset.markOpen, claimPage: true });
+      };
+      m.addEventListener("click", go);
+      m.addEventListener("keydown", (ev) => { if (ev.key === "Enter") go(ev); });
+    }
     for (const sel of el.querySelectorAll("select[data-refine]")) {
       sel.addEventListener("change", () => {
         cur[sel.dataset.refine] = sel.value;
@@ -783,8 +796,12 @@ function table(rows, cols, { o, esc, value, shortly, click, perRow, rowButtons, 
     const tip = own ? ` data-tip="${esc(own)}"` : hex ? "" : shown !== full || (ell.has(c) && full) ? ` data-tip="${esc(full)}"` : "";
     const marker = o.groupNotes && k1(c) ? noteMarker(esc, value(r[o.groupNotes])) : "";
     // a long hash is shown short, the full value in the tooltip; a click or Enter copies it
+    // <column>Mark: a warning the shell adds after the value (e.g. an approval whose file changed since): the words carry it, the tooltip is
+    // <column>MarkTip, a click opens the row's claim page (read-only)
+    const mk = value(r[`${c}Mark`]);
+    const mark = mk ? ` <span class="wb-mark" data-mark${value(r.claim) ? ` data-mark-open="${esc(value(r.claim))}" tabindex="0" role="button"` : ""} data-tip="${esc(value(r[`${c}MarkTip`]))}">\u00b7 ${esc(mk)}</span>` : "";
     const text = hex ? `<span class="hash" tabindex="0" role="button" title="${esc(full)}" data-copy="${esc(full)}">${esc(shortHex(full))}</span>` : `<span${tip}>${esc(shown)}</span>`;
-    return { attrs: `${num ? ' class="r" data-number' : ""}${o.group ? " data-ind" : ""}`, inner: `${text}${marker}${lead}` };
+    return { attrs: `${num ? ' class="r" data-number' : ""}${o.group ? " data-ind" : ""}`, inner: `${text}${mark}${marker}${lead}` };
   };
   const anyDetail = (r) => T.details.some((d) => value(r[d.col])) || (o.actsIn === "details" && perRow && !!value(r[o.target]));
   const anyDetails = rows.some(anyDetail);

@@ -1644,8 +1644,13 @@ export class Workbench {
   }
 
   /** open@1: a claim this window knows opens its thread or decision; anything else is named, not fetched. */
-  private openTarget(target: Readonly<Record<string, unknown>>): string {
+  private openTarget(target: Readonly<Record<string, unknown>>): string | Promise<string> {
     const ref = String(target["hash"] ?? target["uri"] ?? target["id"] ?? "");
+    // an approval's marker: its Claim page (read-only), where Signed files offers the compare
+    if (target["claimPage"]) {
+      const hex = hexOfId(ref);
+      return hex ? this.openClaimById(hex, hex.slice(0, 8)) : `Not a claim id: ${ref}`;
+    }
     const iri = /^sha256:[0-9a-f]{64}$/.test(ref) ? `https://kton.dev/o/${ref.slice(7)}` : ref;
     if (this.openDecisions().some((d) => d["msg"] === iri)) {
       this.openDecision(iri);
