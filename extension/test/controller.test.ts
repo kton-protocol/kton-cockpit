@@ -2316,3 +2316,23 @@ test("W7: a decider written as the signer label, the key's name, the person IRI 
   const { h } = await setup({}, t);
   assert.deepEqual((h.trees["home"] ?? [])[0]?.children?.map((c) => c.label).sort(), ["P1", "P2", "P3", "P7"]);
 });
+
+test("N2: a Noted (an announces with answers=<it> and the text exactly 'noted') is no open item: it is not in the Inbox or its count; the noted message says who noted it, in the Inbox and in the thread; 'noted, thanks' is a normal message", async () => {
+  const note = (n: string, to: string, text: string, over: Record<string, string> = {}) => ({ ...ANS(n, to, { area: "qa", title: `Noted: ${n}`, text, when: ago(2 * H), from: "qa-requestor-claims" }), ...over });
+  const w = await withMessages([ANS("x", "a", { title: "The file", area: "qa", when: ago(5 * H) }), note("n", "x", "noted"), note("m", "x", "noted, thanks", { title: "Thanks" }), note("k", "x", "Noted")], {}, PERSON_ONLY);
+  const inbox = w.h.trees["inbox"] ?? [];
+  // the exact text is no open row; a longer text and another case are normal messages
+  assert.deepEqual(inbox.map((n) => n.label).sort(), ["Noted: k", "Thanks", "The file"]);
+  const home = (w.h.trees["home"] ?? []).find((n) => n.id === "inbox");
+  assert.equal(home?.description, "3 open", "the Noted is not counted");
+  // the noted message carries the muted note
+  const row = inbox.find((n) => n.label === "The file");
+  assert.match(row?.description ?? "", / · noted by qa-requestor-claims \(self\) · 2 h$/);
+  assert.doesNotMatch(inbox.find((n) => n.label === "Thanks")?.description ?? "", /noted by/);
+  // and in its thread
+  w.wb.openThread(iri("x"));
+  assert.match(w.h.panels.at(-1)?.html ?? "", /data-testid="noted">noted by qa-requestor-claims \(self\) · 2 h</);
+  // only an announces counts: the same text as a request is a normal message
+  const req = await withMessages([ANS("x", "a", { title: "The file", area: "qa" }), { ...note("n", "x", "noted"), kind: "https://example.org/v/requests", title: "A request" }], {}, PERSON_ONLY);
+  assert.ok((req.h.trees["inbox"] ?? []).some((n) => n.label === "A request"));
+});

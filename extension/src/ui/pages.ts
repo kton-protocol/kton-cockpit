@@ -141,6 +141,8 @@ export interface ThreadView {
   /** An answer text kept after a cancelled dialog. */
   readonly draft?: string;
   readonly error?: string;
+  /** "noted by <signer label> · 2 h": who noted the message (muted, under its text) */
+  readonly noted?: readonly string[];
 }
 
 /** Screen 2: one message, what answered it, and (while open) the answer form. */
@@ -159,6 +161,7 @@ ${view.cannotSign ? `<div class="error" data-testid="cannot-sign">${esc(view.can
   const body = `<h1>${esc(row["title"] ?? "Message")}</h1>
 <div class="muted">${esc(kindOf(row["kind"] ?? ""))} · ${esc(row["area"] ?? "")} · from ${esc(signerLabel(row["from"], row["fromTier"]))} · ${esc(row["when"] ?? "")} · <code data-testid="claim-id">${esc(id)}</code></div>
 <div class="box" data-testid="message-text">${esc(row["text"] ?? "")}</div>
+${(view.noted ?? []).map((n) => `<div class="muted" data-testid="noted">${esc(n)}</div>`).join("")}
 ${row["why"] ? `<div class="muted">Why: ${esc(row["why"])}</div>` : ""}
 <h2>Answers</h2>${ans || '<div class="muted">No answer yet.</div>'}${form}`;
   const script = view.answerable
