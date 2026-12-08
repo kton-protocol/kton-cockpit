@@ -4,6 +4,13 @@
 
 ### Added
 
+- **A workflow step records its declared conditions** (qualification 6ed2e7b5, SPEC §7.5): a package step's
+  literal conditions (ktonpkg `Step.Conditions`, e.g. `{kind: host, ref: <the VM>}`, `{kind: session, ref:
+  qt-e2e-1}`) are written as that step's `protocol.conditions` on every run, `workflow run` and a listener's run
+  alike, in the kernel's canonical order; a step that declares none records none. `workflow run` takes no
+  conditions of its own, so nothing is combined. The answer names each step's recorded conditions
+  (`steps[].conditions`). Go: `workflowmod.StepConditions`. ktonpkg v0.11.3.
+
 - **`cockpit install <dir> --as <key>`** (userinterface 55b05ebe, dry run 2 D7; SPEC §8.7): the seed of the
   scope install opens and its `installed` claim are signed by that keyring key, resolved and checked as
   `say --as` does it (`identity.as` for an unknown or untrusted name, refused before anything is copied or

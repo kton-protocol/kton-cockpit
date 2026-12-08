@@ -382,6 +382,22 @@ type WorkflowRunStep struct {
 	SameRecord bool   `json:"sameRecord,omitempty"`
 	Level      string `json:"level,omitempty"`
 	ClaimID    string `json:"claimId,omitempty"`
+	// Conditions are the step's recorded protocol.conditions (kton SPEC §6.2), as the registry holds
+	// them: the package's literal conditions of this step; empty for a step that declares none.
+	Conditions []core.Condition `json:"conditions,omitempty"`
+}
+
+// StepConditions is what a run of the step records as its foton's protocol.conditions: the package's
+// literal conditions of the step (ktonpkg Step.Conditions), copied and put in the kernel's canonical
+// order (core.SortConditions). A run takes no conditions of its own, so these are all a step records;
+// nil for a step that declares none (an empty list is no conditions).
+func StepConditions(s *ktonpkg.Step) []core.Condition {
+	if s == nil || len(s.Conditions) == 0 {
+		return nil
+	}
+	out := append([]core.Condition(nil), s.Conditions...)
+	core.SortConditions(out)
+	return out
 }
 
 // WorkflowRun binds, stages and publishes the workflow's steps in order.
@@ -496,11 +512,15 @@ func WorkflowRun(ctx context.Context, c *cockpit.Cockpit, in WorkflowRunRequest)
 				return nil, cockpit.Refuse("io", "", "step %s: %v", st.ID, err)
 			}
 		}
-		pub, err := c.Publish(ctx, cockpit.PublishRequest{Cmd: st.Cmd, Inputs: st.Inputs, Outputs: st.Outputs})
+		// The step's own conditions (a VM it ran on, a session): literal in the package, recorded on
+		// every run of it, so the record says it was conditional (kton SPEC §6.2).
+		pub, err := c.Publish(ctx, cockpit.PublishRequest{Cmd: st.Cmd, Inputs: st.Inputs, Outputs: st.Outputs,
+			Conditions: StepConditions(b.Ray.Step(st.ID))})
 		if err != nil {
 			return nil, fmt.Errorf("step %s: %w", st.ID, err)
 		}
-		rs := WorkflowRunStep{ID: st.ID, Cmd: st.Cmd, FotonID: pub.FotonID, Outputs: pub.OutputHashes, CoSigned: pub.CoSigned}
+		rs := WorkflowRunStep{ID: st.ID, Cmd: st.Cmd, FotonID: pub.FotonID, Outputs: pub.OutputHashes, CoSigned: pub.CoSigned,
+			Conditions: pub.Conditions}
 		if in.Check {
 			rs.Reference = refs[st.ID]
 			rs.SameRecord = rs.Reference == pub.FotonID
