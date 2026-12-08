@@ -2282,3 +2282,27 @@ test("a withdrawal is no open message: the Inbox and the count leave it out", as
   assert.deepEqual((w.h.trees["inbox"] ?? []).map((n) => n.label), ["Request a"]);
   assert.equal((w.h.trees["home"] ?? []).find((n) => n.id === "inbox")?.description, "1 open");
 });
+
+test("W2: only a request has answers that wait: Noted on an answer does not ping-pong, and a reply to a plain announcement is not listed", async () => {
+  // A (person key) requests R; B answers it with X; A notes X with N (an announces answering X)
+  const N = { ...ANS("n", "x", { area: "qa", title: "Noted: done", when: ago(60_000) }), s: agentIri(PKID) };
+  const rows = [REQ("r", PKID), ANS("x", "r", { title: "done", s: agentIri("9999888877776666") }), N];
+  const a = await withMessages(rows);
+  assert.deepEqual(a.labels, ["No answers waiting. Answers to requests you signed show here."], "A's list: X is ended by the Noted, and nothing else waits");
+  // B's window: B signed X, so N (an answer to X) must not land in B's list
+  const B = "9999888877776666";
+  const b = await withMessages(rows, {}, { ...identity, person: { ...identity.person, keyId: B, keyName: "qa-helper" }, agent: { role: "agent", keyName: "", keyId: "" } });
+  assert.deepEqual(b.labels, ["No answers waiting. Answers to requests you signed show here."], "B's list stays empty: no 'Noted: done'");
+  // a reply to A's plain announcement is not listed either
+  const announce = { ...REQ("p", PKID), kind: "https://example.org/v/announces", title: "FYI" };
+  const c = await withMessages([announce, ANS("q", "p", { title: "Thanks" })]);
+  assert.deepEqual(c.labels, ["No answers waiting. Answers to requests you signed show here."]);
+});
+
+test("W7: a decider written as the signer label, the key's name, the person IRI or the identity's name matches this window, in any case; the agent key never does", async () => {
+  const t = new FakeTransport();
+  const mk = (n: string, decider: string) => ({ msg: iri(n), area: "qa", title: `P${n}`, text: "t", why: "w", options: OPTIONS, from: "x", fromTier: "self", when: ago(H), decider });
+  t.answers["Q proposals"] = [mk("1", "QA-Decider-Claims (person)"), mk("2", "qa-decider"), mk("3", agentIri(PKID)), mk("4", "someone-else-claims (person)"), mk("5", "qa-decider-agent"), mk("6", "qa-decider-agent-claims (agent)"), mk("7", "somebody, QA-DECIDER-claims")];
+  const { h } = await setup({}, t);
+  assert.deepEqual((h.trees["home"] ?? [])[0]?.children?.map((c) => c.label).sort(), ["P1", "P2", "P3", "P7"]);
+});

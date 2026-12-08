@@ -42,10 +42,15 @@ export interface WindowKeys {
  * anyone with a person key may decide, as before.
  */
 export function namedForMe(proposal: Row, k: WindowKeys): boolean {
-  const d = (proposal["decider"] ?? "").split(/[\s,]+/).filter(Boolean);
+  const d = (proposal["decider"] ?? "").split(/[,\s]+(?![^(]*\))/).filter(Boolean);
   if (d.length === 0) return true;
-  const mine = new Set([k.person.keyId, k.person.keyName, k.hintName].filter((x) => x !== ""));
-  return d.some((x) => mine.has(x) || (signerKeyId(x) !== undefined && mine.has(signerKeyId(x) as string)));
+  // what a proposer may write: the key id, the person IRI, the key's name or its signer label ("<name>-claims", as a claim
+  // shows its signer, with or without the tier in brackets), the identity's name; case does not matter. Never the agent key.
+  const norm = (x: string) => x.replace(/\s*\([^)]*\)\s*$/, "").trim().toLowerCase();
+  const mine = new Set(
+    [k.person.keyId, k.person.keyName, `${k.person.keyName}-claims`, k.hintName, `${k.hintName}-claims`].filter((x) => x !== "" && x !== "-claims").map(norm),
+  );
+  return d.some((x) => mine.has(norm(x)) || (signerKeyId(x) !== undefined && mine.has(signerKeyId(x) as string)));
 }
 
 const refsOf = (c: Row): Set<string> => {
@@ -83,6 +88,8 @@ export function waitingAnswers(messages: readonly Row[], k: WindowKeys): Waiting
     const reqKey = signerKeyId(req?.["s"]);
     const by = reqKey ? mineIds.get(reqKey) : undefined;
     if (!req || !by) continue;
+    // only a request has answers that wait for its signer: a reply to an announcement, or a Noted on an answer, is none
+    if (kindEnds(req["kind"]) !== "requests") continue;
     const answerKey = signerKeyId(a["s"]);
     if (answerKey && mineIds.has(answerKey)) continue; // this window signed it itself
     const aid = idOf(a["msg"]);
