@@ -3,7 +3,7 @@ title: "A host executor: a step runs on the machine, in a copy of the checkout, 
 type: "decision"
 project: "kton-cockpit"
 date: 2026-12-08
-status: "proposed"
+status: "accepted"
 tags: [architecture, executor, execution, modules]
 ---
 
@@ -11,7 +11,8 @@ tags: [architecture, executor, execution, modules]
 
 ## Status
 
-Proposed 2026-12-08. Asked by the qualification lane (3cc3752d) and MH (08.12., kton-coordination e690b99a):
+Accepted by MH (08.12., kton-coordination 090239d5: accepted, with records carrying a configured `options.name`
+rather than the hostname; `network: false` stays refused), proposed 2026-12-08. Asked by the qualification lane (3cc3752d) and MH (08.12., kton-coordination e690b99a):
 persona test requests are started by a listen rule (ADR-026) on the **released** cockpit, with no extra scripts.
 This replaces this lane's earlier answer that a VM executor would live in a composed binary.
 
@@ -27,7 +28,10 @@ executor a port, so another executor is a registration, not a change to the core
 
 1. **A general executor `host`, its own package.** `cockpit/executor/host` registers `host`; `cockpit/defaults`
    links it, the core does not import it (PRINCIPLES.md 1). It is off until `execution.executor` names it
-   (ADR-009's ceiling). It runs `Step.Cmd` with `sh -c` on the machine the cockpit runs on. It knows nothing of
+   (ADR-009's ceiling). Linked into the released cockpit, off until configured, as the release already links
+   other modules (index, listen, packages, tool): that is how PRINCIPLES.md's "not built into the default binary
+   path" is read for modules a configuration turns on. It runs `Step.Cmd` with `sh -c` on the machine the cockpit
+   runs on. It knows nothing of
    Playwright, VMs or ssh: ssh is a command a step runs, so there is no ssh or VM executor.
 
 2. **Enabled without an image.** Today execution is on when `execution.image` is set. An executor may declare,
@@ -42,7 +46,11 @@ executor a port, so another executor is a registration, not a change to the core
    After a successful run it copies back what the command wrote outside the hidden paths and reports what it
    deleted in `Result.Removed`; changes under hidden paths are dropped, as the container's masks drop them. The
    core's snapshot diff (SPEC §10.3) then sees the run as it sees a container run. The copy is removed in either
-   case; a failed run copies nothing back (SPEC §10.2).
+   case; a failed run copies nothing back (SPEC §10.2). Symbolic links are copied as links, both ways, and never
+   followed: in the copy a link into a hidden path resolves to the emptied path, as it does in the container, and
+   the copy-back never writes through a link into a hidden path or outside the checkout. The whole checkout is
+   copied for every step (less the hidden paths), so a large one (node_modules, a browser download) costs that
+   copy each time.
 
 4. **No isolation claimed.** The copy keeps the trust base out of reach *through the repository*, which is what
    the core relies on when it runs the substrate on the host right after. It is not a sandbox: a host process
@@ -58,21 +66,24 @@ executor a port, so another executor is a registration, not a change to the core
    the copy-back; a host command reads the licence at its host path anyway. `ReadOnly` comes only with tool shims
    (ADR-014), which name an image and are refused by item 2 already.
 
-7. **What is recorded: `host:<hostname>`.** `Result.Image` is `host:` and the machine's name (`os.Hostname`),
+7. **What is recorded: `host:<name>`, a configured name.** `Result.Image` is `host:` and `execution.options.name`,
    and the core pins `Result.Image` as the record's `envRef`, as `cockpit/executor` already promises ("what ran
-   and what is recorded cannot diverge"). The kernel takes `envRef` as an uninterpreted string (plankton
-   `author --env-ref`: "an oci digest, a nix store path, a run-server id"; SPEC §7.5: "other forms are passed
-   through uninterpreted"), so this is **no kernel ask** and no new field. It names where the command ran and
-   pins nothing about what was installed there; `ask` shows it as `ran in host:<name>`. Without an environment
-   class it is covered, so two machines give two records; with one (ADR-010) it is carried as `kton-env/v1`
-   and runs on several machines of one class are one record. A supplied `envRef` naming something else is
-   refused (SPEC §7.5).
+   and what is recorded cannot diverge"). The name is required and never taken from the machine (MH 08.12.:
+   machine names stay out of shared records unless configured): `os.Hostname` is neither chosen nor stable (in a
+   container it is the container's id, so every new container would split the same work into new records), and
+   this name is published with every record the executor produces. The kernel takes `envRef` as an uninterpreted
+   string (plankton `author --env-ref`: "an oci digest, a nix store path, a run-server id"; SPEC §7.5: "other
+   forms are passed through uninterpreted"), so this is **no kernel ask** and no new field. It names where the
+   command ran and pins nothing about what was installed there; `ask` shows it as `ran in host:<name>`. Without
+   an environment class it is covered, so two names give two records; with one (ADR-010) it is carried as
+   `kton-env/v1` and runs under several names of one class are one record. A supplied `envRef` naming something
+   else is refused (SPEC §7.5).
 
 8. **Reproducing.** A host is not something the cockpit can pin or start again. `cockpit run new --from` on such
    a record prints that it ran on `host:<name>` and offers no `cockpit pin`; `cockpit pin` refuses a `host:`
    reference. `say reproduces` is unchanged: it compares outputs (SPEC §8.2), wherever the second run ran.
 
-9. **Options, minimal.** `execution.options` takes one field, `env`: the names of environment variables passed
+9. **Options, minimal.** `execution.options` takes `name` (required, item 7) and `env`: the names of environment variables passed
    to the command besides `PATH`, `HOME`, `LANG` and `TMPDIR` (for example `SSH_AUTH_SOCK`). Every other variable
    of the cockpit's environment is withheld, so a run does not depend on what happened to be set. The names
    are in the configuration, so they are traceable; the values are not recorded. No shell option: `Step.Cmd` is
