@@ -2457,11 +2457,11 @@ test("open by id: several matches are a pick with title, signer, age and 8 hex; 
   const t = new FakeTransport();
   t.answers[FIND_QUERY] = [FIND_ROW("a", { title: "First" }), FIND_ROW("a", { title: "First" }), { ...FIND_ROW("a"), c: `https://kton.dev/o/aaaaaaaa${"b".repeat(56)}`, tpl: "https://example.org/v/proposes", from: "other" }];
   const { h, wb } = await setup({}, t);
-  h.picks.push("First · lab-signer · 2 d · aaaaaaaa");
+  h.picks.push("First · lab-signer · 2 d · aaaaaaaaa");
   assert.match(await wb.openById("aaaaaaaa"), /^Opened the claim sha256:a{64}$/);
   // the pick rows (what the person saw)
   const { pickLabel } = await import("../src/ui/claim.js");
-  assert.equal(pickLabel(t.answers[FIND_QUERY]?.[2] ?? {}, Date.now()), "Proposes by other · other · 2 d · aaaaaaaa");
+  assert.equal(pickLabel(t.answers[FIND_QUERY]?.[2] ?? {}, Date.now(), 9), "Proposes by other · other · 2 d · aaaaaaaab");
   t.answers[FIND_QUERY] = [];
   assert.equal(await wb.openById("99999999"), "No claim with the id 99999999 that this window can read.");
   assert.ok(!/\d+ (claims|hidden)/.test(h.infos.at(-1) ?? ""), "no count");

@@ -1,12 +1,12 @@
 // The read-only Claim page: title rules, meta line, closed line, references, the All fields fold, the subject link, escaping.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { claimPage, claimTitle, dayMonth, inWords, hexOfId, type ClaimView } from "../src/ui/claim.js";
+import { pickDigits, pickLabel, claimPage, claimTitle, dayMonth, inWords, hexOfId, type ClaimView } from "../src/ui/claim.js";
 
 const H = (c: string) => c.repeat(64);
 const I = (c: string) => `https://kton.dev/o/${H(c)}`;
 const NOW = Date.parse("2026-12-08T12:00:00Z");
-const meta = { c: I("5"), pred: "https://example.org/v/done", tpl: "https://example.org/v/done", from: "lab-signer", fromTier: "self", when: "2026-12-06T12:00:00Z", scopeLabel: "demo" };
+const meta = { c: I("5"), s: "https://kton.dev/agent/aaaa", pred: "https://example.org/v/done", tpl: "https://example.org/v/done", from: "lab-signer", fromTier: "self", when: "2026-12-06T12:00:00Z", scopeLabel: "demo" };
 const F = "https://kton.dev/v/lab/";
 const view = (over: Partial<ClaimView> = {}): ClaimView => ({ id: `sha256:${H("5")}`, meta, fields: [], related: [], now: NOW, ...over });
 const page = (v: ClaimView) => claimPage(v, "n0nce");
@@ -28,9 +28,11 @@ test("meta line: signer, tier, age and scope, the full date in a tooltip; no sig
 });
 
 test("withdrawn or closed line comes first, from what the window reads", () => {
-  const w = page(view({ related: [{ x: I("6"), p: `${F}about`, pred: "https://example.org/v/withdraws", from: "x-signer", when: "2026-12-08T09:00:00Z" }] }));
+  const w = page(view({ related: [{ x: I("6"), p: `${F}about`, pred: "https://example.org/v/withdraws", s: "https://kton.dev/agent/aaaa", from: "x-signer", when: "2026-12-08T09:00:00Z" }] }));
   assert.match(w, /data-testid="closed">Withdrawn by x-signer · 08\.12\.</);
   assert.ok(w.indexOf("data-testid=\"closed\"") < w.indexOf("data-testid=\"claim-body\"") || !w.includes("claim-body"));
+  const other = page(view({ related: [{ x: I("6"), p: `${F}answers`, pred: "https://example.org/v/withdraws", s: "https://kton.dev/agent/bbbb", from: "bob", when: "2026-12-08T09:00:00Z" }] }));
+  assert.doesNotMatch(other, /data-testid="closed"/, "a withdraws by another signer is no withdrawal");
   assert.match(page(view({ related: [{ x: I("6"), p: `${F}answers`, pred: "https://example.org/v/done", from: "y", when: "2026-12-07T09:00:00Z" }] })), /Closed by y · 07\.12\./);
   assert.doesNotMatch(page(view()), /data-testid="closed"/);
   assert.equal(dayMonth(undefined), "");
@@ -78,4 +80,11 @@ test("other fields in words; All fields is a collapsed details with the raw fiel
 test("package views are listed below and open by index", () => {
   const html = page(view({ slots: [{ label: "Review view", description: "pkg" }] }));
   assert.match(html, /<h2>Package views<\/h2><div><button data-slot="0"[^>]*>Review view<\/button> <span class="muted">pkg<\/span>/);
+});
+
+test("pick labels name one claim each: more digits when two matches differ only after the 8th", () => {
+  const rows = [{ c: `https://kton.dev/o/aaaaaaaa1${"0".repeat(55)}`, from: "s", tpl: "t" }, { c: `https://kton.dev/o/aaaaaaaa2${"0".repeat(55)}`, from: "s", tpl: "t" }];
+  assert.equal(pickDigits(rows), 9);
+  assert.notEqual(pickLabel(rows[0] ?? {}, NOW, 9), pickLabel(rows[1] ?? {}, NOW, 9));
+  assert.equal(pickDigits([rows[0] ?? {}]), 8);
 });

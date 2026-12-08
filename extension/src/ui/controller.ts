@@ -24,7 +24,7 @@ import type { TreeNode, UiHost } from "./host.js";
 import type { Queries, Row } from "./queries.js";
 import { idOf, kindOf, rowsOf } from "./queries.js";
 import { ageText, isNoted, namedForMe, notedOf, oldestFirst, waitingAnswers } from "./waiting.js";
-import { FIELDS_QUERY, FIND_QUERY, RELATED_QUERY, claimPage, distinctClaims, hexOfId, iriOfHex, pickLabel, short8, tooShortId, type FieldRow, type RelatedRow } from "./claim.js";
+import { FIELDS_QUERY, FIND_QUERY, RELATED_QUERY, claimPage, distinctClaims, hexOfId, pickDigits, iriOfHex, pickLabel, short8, tooShortId, type FieldRow, type RelatedRow } from "./claim.js";
 import { composePage, decisionPage, parseOptions, resultsPage, signBatchDetail, signDialogDetail, signerLabel, threadPage } from "./pages.js";
 import type { Surface, SurfaceSource } from "./surfaces.js";
 import { CachedRead, readStartupKey } from "../startup-cache.js";
@@ -1105,7 +1105,8 @@ export class Workbench {
       let hit = found[0];
       if (found.length > 1) {
         const now = Date.now();
-        const labels = found.map((r) => pickLabel(r, now));
+        const digits = pickDigits(found);
+        const labels = found.map((r) => pickLabel(r, now, digits));
         const pick = await this.host.pick(`Several claims start with ${shown}: open which?`, labels);
         if (!pick) return "cancelled";
         hit = found[labels.indexOf(pick)];
@@ -1135,7 +1136,7 @@ export class Workbench {
     try {
       const [fields, related] = await this.working(`Reading claim ${short8(hex)}…`, () => Promise.all([
         read(FIELDS_QUERY, (r): FieldRow => ({ p: r["p"] ?? "", o: r["o"] ?? "", ...(r["ref"] ? { ref: true } : {}), ...(r["rt"] ? { rt: r["rt"] } : {}) })),
-        read(RELATED_QUERY, (r): RelatedRow => ({ x: r["x"] ?? "", p: r["p"] ?? "", ...(r["pred"] ? { pred: r["pred"] } : {}), ...(r["from"] ? { from: r["from"] } : {}), ...(r["when"] ? { when: r["when"] } : {}), ...(r["title"] ? { title: r["title"] } : {}) })),
+        read(RELATED_QUERY, (r): RelatedRow => ({ x: r["x"] ?? "", p: r["p"] ?? "", ...(r["pred"] ? { pred: r["pred"] } : {}), ...(r["s"] ? { s: r["s"] } : {}), ...(r["from"] ? { from: r["from"] } : {}), ...(r["when"] ? { when: r["when"] } : {}), ...(r["title"] ? { title: r["title"] } : {}) })),
       ]));
       const subject = claimSubject(iri, meta["pred"]);
       const nodes = this.packages.slotNodes(subject);

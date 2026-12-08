@@ -70,10 +70,18 @@ export function dayMonth(when: string | undefined): string {
   return `${String(d.getUTCDate()).padStart(2, "0")}.${String(d.getUTCMonth() + 1).padStart(2, "0")}.`;
 }
 
+/** How many hex digits the pick rows show: 8, or more when two matches would read alike (so a label names one claim). */
+export function pickDigits(rows: readonly Row[]): number {
+  const hexes = rows.map((r) => hexOfId(r["c"]) ?? "");
+  let n = 8;
+  while (n < 64 && new Set(hexes.map((h) => h.slice(0, n))).size < hexes.length) n++;
+  return n;
+}
+
 /** One row of the pick: "<title> · <signer> · 2 d · 5053d3d2". */
-export function pickLabel(r: Row, now: number): string {
+export function pickLabel(r: Row, now: number, digits = 8): string {
   const hex = hexOfId(r["c"]) ?? r["c"] ?? "";
-  return [claimTitle(r["title"], r["tpl"] ?? r["pred"], r["from"]), r["from"] ?? "unknown signer", ageText(r["when"], now), short8(hex)].filter(Boolean).join(" · ");
+  return [claimTitle(r["title"], r["tpl"] ?? r["pred"], r["from"]), r["from"] ?? "unknown signer", ageText(r["when"], now), hex.slice(0, digits)].filter(Boolean).join(" · ");
 }
 
 /** The matches of the find query, one per claim (a claim in two scopes or with two titles reads as the first row). */
@@ -100,6 +108,7 @@ export interface RelatedRow {
   readonly x: string;
   readonly p: string;
   readonly pred?: string;
+  readonly s?: string;
   readonly from?: string;
   readonly when?: string;
   readonly title?: string;
@@ -154,8 +163,9 @@ export function claimPage(v: ClaimView, nonce: string): string {
     ...(age ? [`<span title="${esc(when ?? "")}">${esc(age)} ago</span>`] : []),
     ...(scope ? [`scope ${esc(scope)}`] : []),
   ].join(" · ");
-  // closed or withdrawn, by what this window reads: a withdraws pointing here, or a done that answers or closes it
-  const closer = v.related.find((r) => local(r.pred ?? "") === "withdraws") ?? v.related.find((r) => local(r.pred ?? "") === "done" && ["answers", "closes"].includes(local(r.p)));
+  // closed or withdrawn, by what this window reads (a withdrawal only by the claim's own signer, as the waiting list counts it; a done that answers or closes it by anyone): a withdraws pointing here, or a done that answers or closes it
+  // only the claim's own signer can withdraw it (as the waiting list counts it); a withdraws by another key is no withdrawal
+  const closer = v.related.find((r) => local(r.pred ?? "") === "withdraws" && r.s !== undefined && r.s === m["s"]) ?? v.related.find((r) => local(r.pred ?? "") === "done" && ["answers", "closes"].includes(local(r.p)));
   const closedLine = closer
     ? `<div class="muted" data-testid="closed">${local(closer.pred ?? "") === "withdraws" ? "Withdrawn" : "Closed"} by ${esc(closer.from ?? "an unknown signer")}${dayMonth(closer.when) ? ` · ${dayMonth(closer.when)}` : ""}</div>`
     : "";
