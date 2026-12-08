@@ -276,6 +276,69 @@ func TestOxigraph_APartialViewIsRebuiltOrRefused(t *testing.T) {
 	}
 }
 
+// SPEC §12.4: a view whose records graph lost a plankton record's own triples while it keeps the record's
+// attribution is found by the check after the build that patches it, built again whole, and answers the record
+// over its own triples as over its attribution; one that every build leaves so fails the query (kton-review on
+// #466: the count over claims alone found such a view whole).
+func TestOxigraph_AViewMissingARecordBesideItsAttributionIsRebuiltOrRefused(t *testing.T) {
+	ctx := context.Background()
+	t.Setenv("COCKPIT_INDEX_DIR", t.TempDir())
+	r := testrepo.New(t)
+	cfg := indexed(t, r)
+	d, err := oxigraph.Ensure(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { oxigraph.Stop(context.Background(), cfg) })
+	ks := keys(t, cfg)
+	const recorded = `SELECT ?a WHERE { ?a <https://kton.dev/v/protocolKind> ?k }`
+	f := author(t, r, cfg, "one")
+	if a := query(t, d, cfg, recorded); !holds(a, "a", f) {
+		t.Fatalf("setup: f is not in the view: %+v", a)
+	}
+	v, err := d.Prepare(ctx, cfg, ks)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The records graph loses f's own triples, its record graph's; its attribution stays.
+	rec := "https://kton.dev/o/" + strings.TrimPrefix(f, "sha256:")
+	plant := func(slot string) {
+		u := `DELETE { GRAPH <` + oxigraph.ViewIRI(slot) + `> { ?s ?p ?o } } WHERE { GRAPH <` + rec + `> { ?s ?p ?o } }`
+		if _, err := d.Post(ctx, "/update", "", map[string][]string{"update": {u}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	plant(v.Slot)
+	if a := query(t, d, cfg, recorded); holds(a, "a", f) {
+		t.Fatalf("the planted loss: f's own triples are still in the view")
+	}
+	if a := query(t, d, cfg, attributed); !holds(a, "a", f) {
+		t.Fatalf("the planted loss: f's attribution left the view too")
+	}
+
+	// A new record moves the registry: the patch is checked, found not whole, and the view built again whole.
+	partial := oxigraph.PartialViews()
+	full, _ := oxigraph.Builds()
+	g := author(t, r, cfg, "two")
+	if a := query(t, d, cfg, recorded); !holds(a, "a", f) || !holds(a, "a", g) {
+		t.Fatalf("after the check: want f and g over their own triples: %+v", a)
+	}
+	if n := oxigraph.PartialViews() - partial; n != 1 {
+		t.Fatalf("the check found %d partial views, want 1", n)
+	}
+	if n, _ := oxigraph.Builds(); n != full+1 {
+		t.Fatalf("%d whole builds, want the one the check forces", n-full)
+	}
+
+	// A view that every build leaves without f's own triples is refused.
+	defer oxigraph.SetAfterViewWritten(plant)()
+	author(t, r, cfg, "three")
+	_, err = d.Prepare(ctx, cfg, ks)
+	if !errors.Is(err, oxigraph.ErrPartialView) || !strings.Contains(err.Error(), "own triples") {
+		t.Fatalf("a view still missing a record after a whole build: %v, want ErrPartialView naming the records", err)
+	}
+}
+
 // TestScale_UnionEdit times what an assembly does in the store when a scope graph moves (ADR-025 M2, M3): copying a
 // scope graph of n claims (copy on write), and editing a reader's union for an adoption of half its graphs (the old
 // graphs read out, the new read in), with the self-check after it. It measures, it does not judge: run it with

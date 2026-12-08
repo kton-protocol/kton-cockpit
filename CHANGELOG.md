@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- **The index's self-check now sees a record its view attributes without holding the record itself** (kton-review on
+  #466). The check after a build or patch counted only the claims, so a view whose records graph had lost a plankton
+  record's own triples while keeping its attribution passed as whole: a query over attribution answered the record, a
+  query over its own triples (`protocolKind`, …) did not. The check now also counts the records the view attributes
+  without their `prov:Activity` node, and such a view is built again whole, or the query fails (SPEC §12.4). One more
+  query per build or patch, never on a warm query: about 3 ms for 1,000 attributed records, 23 ms for 10,000.
+
 ## v0.5.25 — 2026-12-08
 
 The hub's index no longer dies on a large registry (#464, cockpit-runtime 058fffc9): a registry goes into the
