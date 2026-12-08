@@ -2040,6 +2040,8 @@ if (seed.w?.proposal && selected("W")) {
     await tab.first().waitFor({ timeout: 60000 });
     check((await tab.count()) === 1, "the tab is titled by the test and the run unit's 8 hex", `Trace: ${W.traceTest} (${W.traceUnit8})`, String(await tab.count()));
     const f = await frameWithSel('[data-testid="trace-view"]', PT(60000));
+    // evidence first: a later failure leaves this shot (the tab as it opened, before any follow)
+    await shot("w-trace-open");
     const answer = ((await f.locator('[data-testid="trace-answer"]').textContent()) ?? "").replace(/\s+/g, " ").trim();
     check(/failed at call 2 of 3: expect toHaveText · \d+\.\d s$/.test(answer) && answer.startsWith(W.traceTest), "the answer line names the test and the first failing call", `${W.traceTest} · failed at call 2 of 3: expect toHaveText · 1.1 s`, answer);
     check((await f.locator('[data-testid="trace-call"]').count()) === 3 && (await f.locator('[data-testid="trace-error"]').count()) === 1, "three calls, one with its error line");
@@ -2078,6 +2080,9 @@ if (seed.w?.proposal && selected("W")) {
     // follow an element: a role and a name, the first call's own selector, a password, and a selector that cannot be followed
     const field = f.locator('[data-testid="trace-follow-input"]');
     const elText = async () => ((await f.locator('[data-testid="trace-el"]').textContent()) ?? "").replace(/\s+/g, " ");
+    // the section is collapsed in a narrow pane (the tab opens beside the view, under 800 px): open it as a user would
+    if (!(await field.isVisible())) await f.locator('[data-testid="trace-follow"] summary').click();
+    await until("the follow field to be visible", async () => field.isVisible());
     await field.fill("button Save");
     await f.locator('[data-testid="trace-follow-go"]').click();
     await until("the table of button Save", async () => (await f.locator('[data-testid="trace-el-row"]').count()) === 4);
