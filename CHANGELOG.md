@@ -7,6 +7,20 @@
 - **A seal's predicate is kton's own term** (kton v0.5.5 `vocab.SealedAt`): the cockpit no longer mints
   `https://kton.dev/v/sealedAt` itself; the value is the same, so seals already signed mean what they did.
 
+### Fixed
+
+- **One daemon per index store** (cockpit-runtime a3acfc71): a flush (between a read's steps, before a build, idle,
+  or at start) and `cockpit index stop` removed the container named after how *this* cockpit spelled the index
+  directory, not the one `daemon.json` names. A cockpit given another spelling of the same directory (another
+  HOME, XDG_CACHE_HOME or COCKPIT_INDEX_DIR) left the running daemon serving, its optimize failed on `/data/LOCK`,
+  and the daemon it started beside it failed on the same lock and was left behind (with a pre-v0.5.25 build,
+  `unless-stopped`, in a restart loop). Now every start, flush and stop removes every container on the store,
+  found by `daemon.json`, its mount or its new `kton.index.store` label, and confirms none is left before it
+  optimizes or starts; when one cannot be removed it refuses and the daemon goes on serving. A start whose daemon
+  does not come up removes the container it created. Every index container is created with `--restart no` in one
+  place, its name is of the directory's canonical path, and the first cockpit to find a running daemon an older
+  cockpit started changes it to `--restart no` and removes the other containers left on its store.
+
 ## v0.5.26 — 2026-12-08
 
 A large registry's index now finishes on a small daemon (#474, cockpit-runtime 5796f463): a view's first build is

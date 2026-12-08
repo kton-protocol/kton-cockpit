@@ -1,0 +1,248 @@
+package oxigraph
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+)
+
+// fakeEngine is a container engine that keeps its containers in a file, one per line (name, state, store label,
+// /data source, tab-separated), logs every command, and cannot remove the containers named in "stuck". It
+// answers ps, inspect, rm, update and port; anything else (run) is logged and fails.
+func fakeEngine(t *testing.T, containers ...string) (engine, state string) {
+	t.Helper()
+	state = t.TempDir()
+	if err := os.WriteFile(filepath.Join(state, "containers"), []byte(strings.Join(containers, "\n")+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	script := `#!/bin/sh
+S="` + state + `"
+echo "$*" >> "$S/log"
+cmd="$1"; shift
+case "$cmd" in
+ps) cut -f1 "$S/containers" | grep . ;;
+inspect)
+  fmt="$2"; shift 2; rc=0
+  for n in "$@"; do
+    line=$(grep "^$n	" "$S/containers") || { rc=1; continue; }
+    case "$fmt" in
+    *State.Status*) echo "/$line" ;;
+    *) echo "id-$n" ;;
+    esac
+  done
+  exit $rc ;;
+rm)
+  [ "$1" = "-f" ] && shift
+  for n in "$@"; do
+    if grep -qx "$n" "$S/stuck" 2>/dev/null; then echo "cannot remove $n" >&2; exit 1; fi
+    grep -v "^$n	" "$S/containers" > "$S/c.tmp"; mv "$S/c.tmp" "$S/containers"
+  done ;;
+update) ;;
+*) exit 1 ;;
+esac
+`
+	engine = filepath.Join(state, "engine")
+	if err := os.WriteFile(engine, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return engine, state
+}
+
+func fakeContainers(t *testing.T, state string) []string {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(state, "containers"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, l := range strings.Split(string(b), "\n") {
+		if f := strings.Split(l, "\t"); f[0] != "" {
+			names = append(names, f[0])
+		}
+	}
+	slices.Sort(names)
+	return names
+}
+
+// oldName is the name a cockpit before this fix gave the daemon of dir: of the spelling it was given.
+func oldName(dir string) string {
+	h := sha256.Sum256([]byte(dir))
+	return containerPrefix + hex.EncodeToString(h[:6])
+}
+
+// twoSpellings is an index directory and a second spelling of it (a symbolic link), as two cockpits given different
+// HOME, XDG_CACHE_HOME or COCKPIT_INDEX_DIR spell one directory.
+func twoSpellings(t *testing.T) (dir, alias string) {
+	t.Helper()
+	dir = t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "store"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	alias = filepath.Join(t.TempDir(), "alias")
+	if err := os.Symlink(dir, alias); err != nil {
+		t.Fatal(err)
+	}
+	return dir, alias
+}
+
+// The daemon daemon.json names was started by a cockpit that spelled the index directory another way, so its
+// name is not the one this cockpit computes (cockpit-runtime a3acfc71: kton-cockpit-index-894d0d30eacd kept the
+// store while a flush started kton-cockpit-index-9cefba17a46b beside it). Every container on the store is found
+// by its mount or its label and removed, the one daemon.json names among them; another store's is not touched.
+func TestClearStore_RemovesTheDaemonOfAnotherSpellingAndNoOtherStoresContainer(t *testing.T) {
+	dir, alias := twoSpellings(t)
+	other := t.TempDir()
+	engine, state := fakeEngine(t,
+		oldName(alias)+"\trunning\t\t"+filepath.Join(alias, "store"),
+		containerPrefix+"labelled\texited\t"+canonicalPath(filepath.Join(dir, "store"))+"\t/somewhere/else",
+		containerPrefix+"other\trunning\t\t"+filepath.Join(other, "store"),
+		"unrelated\trunning\t\t"+filepath.Join(dir, "store"))
+	writeLock(t, dir, lock{Container: oldName(alias), URL: "http://127.0.0.1:1", Image: "img", Schema: Schema})
+	if err := clearStore(context.Background(), engine, dir); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := fakeContainers(t, state), []string{containerPrefix + "other", "unrelated"}; !slices.Equal(got, want) {
+		t.Fatalf("containers left: %v, want %v", got, want)
+	}
+}
+
+// A daemon on the store that cannot be removed is not optimized under or started beside: run refuses with
+// errNotStopped, starts no container, and leaves daemon.json naming the daemon, which goes on serving.
+func TestRun_RefusesWhenADaemonOnTheStoreCannotBeRemoved(t *testing.T) {
+	dir, alias := twoSpellings(t)
+	stuck := oldName(alias)
+	engine, state := fakeEngine(t, stuck+"\trunning\t\t"+filepath.Join(alias, "store"))
+	if err := os.WriteFile(filepath.Join(state, "stuck"), []byte(stuck+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	writeLock(t, dir, lock{Container: stuck, URL: "http://127.0.0.1:1", Image: "img", Schema: Schema})
+	before := optimizeRuns.Load()
+	_, err := run(context.Background(), engine, dir, "img", "1g", "", "", -1)
+	if !errors.Is(err, errNotStopped) {
+		t.Fatalf("run beside a daemon it cannot remove: %v, want errNotStopped", err)
+	}
+	if n := optimizeRuns.Load() - before; n != 0 {
+		t.Fatalf("optimized %d times beside a running daemon", n)
+	}
+	log, _ := os.ReadFile(filepath.Join(state, "log"))
+	for _, l := range strings.Split(string(log), "\n") {
+		if strings.HasPrefix(l, "run ") {
+			t.Fatalf("a container was started beside the daemon: %s", l)
+		}
+	}
+	if l, ok := readLock(dir); !ok || l.Container != stuck {
+		t.Fatalf("daemon.json after the refusal: %+v, want it to name %s", l, stuck)
+	}
+}
+
+// The containers an older cockpit left on the store beside its daemon (a failed flush's, looping on the store's
+// lock and caught "running" between two restarts, or one that exited) go when a cockpit finds that daemon
+// (migrateRestart); the daemon itself and another store's stay. Once: the lock then says restart no.
+func TestMigrateRestart_RemovesTheLeftoversOfAnOldDaemonOnce(t *testing.T) {
+	dir, alias := twoSpellings(t)
+	daemon := oldName(dir)
+	engine, state := fakeEngine(t,
+		daemon+"\trunning\t\t"+filepath.Join(dir, "store"),
+		oldName(alias)+"\trestarting\t\t"+filepath.Join(alias, "store"),
+		containerPrefix+"exited\texited\t\t"+filepath.Join(dir, "store"),
+		containerPrefix+"between\trunning\t\t"+filepath.Join(dir, "store"),
+		containerPrefix+"elsewhere\texited\t\t"+filepath.Join(t.TempDir(), "store"))
+	l := lock{Container: daemon, URL: "http://127.0.0.1:1", Image: "img", Schema: Schema}
+	writeLock(t, dir, l)
+	before := leftoversRemoved.Load()
+	migrateRestart(context.Background(), engine, dir, &l)
+	want := []string{containerPrefix + "elsewhere", daemon}
+	slices.Sort(want)
+	if got := fakeContainers(t, state); !slices.Equal(got, want) {
+		t.Fatalf("containers left: %v, want %v", got, want)
+	}
+	if n := leftoversRemoved.Load() - before; n != 3 {
+		t.Fatalf("removed %d leftovers, want 3", n)
+	}
+	if l2, _ := readLock(dir); l2.Restart != "no" {
+		t.Fatalf("the lock after the migration: %+v, want restart no", l2)
+	}
+	log, _ := os.ReadFile(filepath.Join(state, "log"))
+	if !strings.Contains(string(log), "update --restart no "+daemon) {
+		t.Fatalf("the daemon was not changed to restart no: %s", log)
+	}
+	// A lock that records another policy than no (an older or hand-written one) is migrated too.
+	l3 := lock{Container: daemon, URL: "http://127.0.0.1:1", Image: "img", Schema: Schema, Restart: "unless-stopped"}
+	runs := restartMigrations.Load()
+	migrateRestart(context.Background(), engine, dir, &l3)
+	if restartMigrations.Load()-runs != 1 || l3.Restart != "no" {
+		t.Fatalf("a lock saying unless-stopped was not migrated: %+v", l3)
+	}
+}
+
+// Every container the cockpit creates for an index runs with --restart no and the store's label: the one place
+// that builds a `run` is containerArgs, and no other function of the package names "run" or "--restart" but the
+// update of migrateRestart (cockpit-runtime a3acfc71: a container left with unless-stopped looped on the store).
+func TestContainerArgs_EveryContainerRunsWithRestartNo(t *testing.T) {
+	store := filepath.Join(t.TempDir(), "store")
+	for _, detach := range []bool{true, false} {
+		a := containerArgs(detach, "n", store, "1g", "img")
+		i := slices.Index(a, "--restart")
+		if a[0] != "run" || i < 0 || a[i+1] != "no" || !slices.Contains(a, StoreLabel+"="+canonicalPath(store)) {
+			t.Fatalf("containerArgs(%v): %v", detach, a)
+		}
+	}
+	files, _ := filepath.Glob("*.go")
+	fset := token.NewFileSet()
+	for _, f := range files {
+		if strings.HasSuffix(f, "_test.go") {
+			continue
+		}
+		af, err := parser.ParseFile(fset, f, nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, decl := range af.Decls {
+			fn, ok := decl.(*ast.FuncDecl)
+			if !ok {
+				continue
+			}
+			ast.Inspect(fn, func(n ast.Node) bool {
+				lit, ok := n.(*ast.BasicLit)
+				if !ok || lit.Kind != token.STRING {
+					return true
+				}
+				v, _ := strconv.Unquote(lit.Value)
+				switch {
+				case v == "run" && fn.Name.Name != "containerArgs",
+					v == "--restart" && fn.Name.Name != "containerArgs" && fn.Name.Name != "migrateRestart",
+					strings.Contains(v, "unless-stopped"):
+					t.Errorf("%s: %s names %q outside containerArgs", fset.Position(lit.Pos()), fn.Name.Name, v)
+				}
+				return true
+			})
+		}
+	}
+}
+
+// Two spellings of one directory name one container.
+func TestContainerName_IsOfTheCanonicalDirectory(t *testing.T) {
+	dir, alias := twoSpellings(t)
+	if containerName(dir) != containerName(alias) {
+		t.Fatalf("%s and %s name %s and %s", dir, alias, containerName(dir), containerName(alias))
+	}
+}
+
+func writeLock(t *testing.T, dir string, l lock) {
+	t.Helper()
+	b, _ := json.Marshal(l)
+	if err := os.WriteFile(filepath.Join(dir, "daemon.json"), b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+}

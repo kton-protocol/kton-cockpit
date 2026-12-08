@@ -2156,10 +2156,33 @@ and is killed again, in a loop no cockpit sees (cockpit-runtime 058fffc9, a 1g w
 `start`, over and over). A daemon an older cockpit started with `unless-stopped` (its `daemon.json` has no
 `restart`) is changed to `no` in place by the next query, with the engine's `update --restart no`, once; where the
 engine cannot, the lock says `"restart": "unchanged"` and `cockpit index stop` once gives a daemon started anew.
+A lock that names another policy than `no` is changed the same way, and so is a daemon a flush finds running.
+Every container the cockpit creates for an index (the daemon, and the one-off `optimize`) is created with
+`--restart no` and the label `kton.index.store` naming the store's canonical path.
+
+A store has one daemon. Its container's name is of the index directory's canonical path (symbolic links
+resolved), and which container to stop is never that name alone: a start, a flush's restart and `cockpit index
+stop` remove every container on the store, the one `daemon.json` names and any other of the cockpit's
+(`kton-cockpit-index-…`) that carries the store's label or mounts the store at `/data`, whatever spelling of the
+directory started it. Only then is the store optimized or a daemon started on it; when one of them cannot be
+removed, nothing is (the daemon goes on serving, unflushed, and `flush.log` says the flush was refused). A start
+whose daemon does not come up (it fails, does not answer within its wait, or its store cannot be marked) removes
+the container it created, and `daemon.json` is written only for a daemon that answers. The first time a cockpit
+finds a running daemon an older cockpit started (its lock does not say `restart: no`), the other containers on
+its store go: while that daemon holds the store's lock none of them can serve (cockpit-runtime a3acfc71: a
+v0.5.24 daemon named after one spelling of the directory kept serving while a flush under another spelling,
+which removed only the name it computed, failed on `/data/LOCK` and left a second container, `unless-stopped`,
+in a restart loop beside it). Containers on another store are never touched.
 
 > **Checked by:** `TestOxigraph_ADaemonIsNotRestartedByTheEngineAndAnOldOneIsChanged`,
 > `TestOxigraph_ATestDaemonIsLabelledAndNotRestarted`,
-> `TestOxigraph_ADaemonKilledInAReadIsStartedAgainAndTheReadResumes` (`-tags docker`).
+> `TestOxigraph_ADaemonKilledInAReadIsStartedAgainAndTheReadResumes`,
+> `TestOxigraph_AFlushStopsTheDaemonAnOlderCockpitStartedUnderAnotherSpelling`,
+> `TestOxigraph_EnsureChangesAnOldDaemonAndRemovesTheContainerLoopingBesideIt`,
+> `TestOxigraph_AFlushThatFailsLeavesNoContainer` (`-tags docker`),
+> `TestClearStore_RemovesTheDaemonOfAnotherSpellingAndNoOtherStoresContainer`,
+> `TestRun_RefusesWhenADaemonOnTheStoreCannotBeRemoved`, `TestMigrateRestart_RemovesTheLeftoversOfAnOldDaemonOnce`,
+> `TestContainerArgs_EveryContainerRunsWithRestartNo`, `TestContainerName_IsOfTheCanonicalDirectory`.
 
 A registry is written into the store in bounded steps: at most 2000 records (a record with its attribution, or the
 attribution a newly trusted key adds to a record held already) or 8 MiB of their quads per step, a record larger
@@ -2227,7 +2250,8 @@ its write failed (what a registry holds and its arrival numbers are written befo
 registry, so long as the registry's arrival counter in the index is not past it: it numbers it again, the view is
 patched with it, and the registry is not taken to have lost it. Otherwise the answer leaves out a record the
 registries hold. One made under the daemon lock is not
-sent again either. A restart that fails leaves the daemon down, as a crash would, and the next query starts it.
+sent again either. A restart that fails leaves the daemon down, as a crash would, and no container of it behind
+(above); the next query starts it.
 `index sweep` prints the flush, and its report carries it (`flushed`: the log flushed, in bytes, and the seconds the
 daemon was away).
 
