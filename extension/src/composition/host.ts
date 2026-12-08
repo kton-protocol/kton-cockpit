@@ -1014,7 +1014,7 @@ export class CompositionHost {
    * Batch signing: one sign intent about several rows (`targets`, each a row this host served the use), behind ONE dialog.
    * Each row's fields are the intent's `fields`, overridden by `fieldsFor[target]`; they split into the package's declared
    * choices and the row's proposals exactly as a single act's do. Every target is checked as a single act's is (served,
-   * the act's subject); a use that asks per key, checks values or requires reviewed commits for its act has no batch (those
+   * the act's subject); a use that asks per key, picks evidence, checks values or requires reviewed commits for its act has no batch (those
    * are per-claim steps). If anything is wrong, nothing is signed.
    */
   private async batchIntent(i: Intent, checked: { act: PlanAct; control?: Control }): Promise<Record<string, unknown>> {
@@ -1027,8 +1027,8 @@ export class CompositionHost {
     if (new Set(targets).size !== targets.length) throw new Refused("a batch names a row twice");
     if (!this.backend.actBatch) throw new Refused("this host does not sign several claims at once");
     const useOf = this.plan.uses.find((x) => x.key === i.from) as { options?: Record<string, unknown>; query?: { package?: string } } | undefined;
-    if (askEachOf(useOf?.options, c.name).length || checkAgainstOf(useOf?.options, c.name, useOf?.query?.package ?? this.plan.root.package) || requireReviewedOf(useOf?.options)) {
-      throw new Refused(`${i.from}: its ${c.name} act asks per key, checks its values or requires reviewed commits: those are steps of a single claim, so it has no batch`);
+    if (askEachOf(useOf?.options, c.name).length || parsePickArtifact(useOf?.options?.["pickArtifact"], c.name).decls.length || checkAgainstOf(useOf?.options, c.name, useOf?.query?.package ?? this.plan.root.package) || requireReviewedOf(useOf?.options)) {
+      throw new Refused(`${i.from}: its ${c.name} act asks per key, picks evidence, checks its values or requires reviewed commits: those are steps of a single claim, so it has no batch`);
     }
     const declared = declaredChoices(useOf as PlanUse | undefined, checked.act);
     const common = (i["fields"] ?? {}) as Record<string, unknown>;

@@ -1513,7 +1513,15 @@ export class Workbench {
     const pickedEv = await this.pickEvidence(control, tpl, into?.picks);
     if (!pickedEv) return "cancelled";
     if (pickedEv.refs.length && tpl?.fields["lookedAt"]) proposed["lookedAt"] = [...new Set([...(proposed["lookedAt"] ?? "").split(/\s+/).filter(Boolean), ...pickedEv.refs])].join(" ");
-    const asked = await this.askOpenFields(control, { ...fields, ...pickedEv.fields }, c.kind === "record" ? recordProposed : proposed, into?.asks ?? [], keys, into?.defaults);
+    // a declared field is only ever what was picked: neither the frame's value nor a proposal (an input box's default) nor a per-key ask reaches it
+    const declared = new Set((into?.picks ?? []).filter((d) => tpl?.fields[d.field] !== undefined).map((d) => d.field));
+    const notDeclared = (o: Readonly<Record<string, string>>) => Object.fromEntries(Object.entries(o).filter(([k]) => !declared.has(k)));
+    const unfilled = [...declared].find((k) => tpl?.fields[k]?.required === true && pickedEv.fields[k] === undefined);
+    if (unfilled !== undefined) {
+      this.host.error(`${unfilled} is required and was not picked; nothing was filled.`);
+      return "cancelled";
+    }
+    const asked = await this.askOpenFields(control, { ...notDeclared(fields), ...pickedEv.fields }, notDeclared(c.kind === "record" ? recordProposed : proposed), (into?.asks ?? []).filter((a) => !declared.has(a.field)), keys, into?.defaults);
     if (!asked) return "cancelled";
     // checkAgainst: the values about to be signed against the query's current answer; the differences are shown in the
     // dialog (signing stays possible) and, where the template has the note field, added to it
