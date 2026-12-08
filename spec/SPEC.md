@@ -767,13 +767,19 @@ the answer's `kept`. This checkout's record, `.kton/local/kept/<hh>/<hex>.json`,
 shared record, `.kton/kept/<hh>/<hex>.json`, committed and pushed with the claim, lists only the files git
 tracks (kept in the shared store, or not kept although git tracks them: over the limit, keeping off). It
 MUST NOT name a file git does not track: an untracked file's name stays in this checkout, as its bytes do.
+Tracked means in git's index, committed or staged (kton-review N1 on #442). In local mode, where there is no
+git, every file counts as tracked, so the shared record names every file, as the shared store keeps every
+byte: nothing is pushed, but a `dir` federation source reading the folder sees both (N2). The shared store and
+the record directory are committed by every say that finds them, so what a say whose commit met git's lock
+left behind goes with the next say, as its claim does.
 A file not kept although its bytes were the signed ones (over the limit, keeping off) carries in the record
 the hash it was signed as, where the say knows it (its subject). With `claims.keep` `off` the records are
 still written, every file `where: no`. Each record is written once, through a temporary file and a rename;
 one already there is left as it is. A record is not signed: what it says is checked against the claim
 when it is read (§9.12).
 
-> **Checked by:** `TestSay_RecordsWhatItKeptSharingOnlyTrackedPaths`, `TestSayBatch_RecordsWhatEachClaimKept`.
+> **Checked by:** `TestSay_RecordsWhatItKeptSharingOnlyTrackedPaths`, `TestSayBatch_RecordsWhatEachClaimKept`,
+> `TestSay_ARecordLeftByAPendingSayGoesWithTheNext`.
 
 For a template with `"replace": "previous"`, say MUST fill `replaces`, when the request names none,
 with the newest claim of that template about the same subject that the signing key itself signed
@@ -1696,8 +1702,12 @@ say that signed it recorded them (§8). It is a read of the records and the work
 - Per file, `current` MUST compare the working copy at the path with the hash: `same`, `changed`, or `gone`
   (missing, not a regular file, a link); `""` when the record has no hash or the path is not one in the
   repository. A path out of the repository MUST NOT be read, neither as written nor through a linked folder.
-- Per file, `here` MUST say whether bytes with the hash are in `.kton/blobs` or `.kton/local/blobs` now,
-  and `signed` whether the claim, in this repository's registry, carries the hash: the record is not signed.
+- Per file, `here` MUST say whether a copy named by the hash is in `.kton/blobs` or `.kton/local/blobs`
+  now (its bytes are not hashed by this answer: a reader checks them before it opens them), and `signed`
+  whether the claim, in this repository's registry, carries the hash. `signed` covers the hash, never the
+  path: the record is not signed, so the path is always the record's word.
+- A record MUST be read only as a regular file, never through a link, and only when the claim it names is
+  the one asked for.
 - A start of an id (at least six hex digits) MUST name exactly one claim of this repository's registry or
   one record here; one that names none or several MUST be refused (`argument`). `filter`, `sparql`, `refs`
   and `cursor` MUST be refused beside it.

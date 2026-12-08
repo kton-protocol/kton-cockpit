@@ -142,11 +142,13 @@ type KeptState struct {
 	// Current compares the working copy at path with hash: "same", "changed", or "gone" (missing, not a
 	// regular file, a link); "" when the record has no hash or path is not a path in the repository.
 	Current string `json:"current,omitempty"`
-	// Here: the bytes with that hash are in this checkout's content stores now (.kton/blobs or
-	// .kton/local/blobs), so the signed version can be opened.
+	// Here: a copy named by the hash is in this checkout's content stores now (.kton/blobs or
+	// .kton/local/blobs); its bytes are not hashed here, so a reader checks them before it opens them.
 	Here bool `json:"here"`
-	// Signed: the claim, in this repository's registry, carries the hash. A record is not signed; a
-	// hash the claim does not carry is the record's word only.
+	// Signed: the claim, in this repository's registry, carries the hash. It covers the hash, never the
+	// path: the path is always the record's word (a record is not signed, and anyone who can push could
+	// bind a signed hash to another path), so "same" says this path holds the signed bytes, and "changed"
+	// names a path the claim may never have been about (kton-review N3 on #442).
 	Signed bool `json:"signed"`
 }
 
@@ -296,4 +298,12 @@ func keptHere(cfg *config.Config, hash string) bool {
 		}
 	}
 	return false
+}
+
+// dirExists: dir is a directory (not a link to one). A say commits the shared store and the record directory
+// whenever they are there, so what an earlier say left uncommitted (its commit met git's lock) goes with the
+// next one (kton-review F1 on #442).
+func dirExists(dir string) bool {
+	st, err := os.Lstat(dir)
+	return err == nil && st.IsDir()
 }

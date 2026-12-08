@@ -251,10 +251,10 @@ func (c *Cockpit) SayBatch(ctx context.Context, in SayBatchRequest) (*SayBatchRe
 			anyShared = anyShared || shared
 			anyRecord = recordKept(ctx, cfg, out.Claims[i].ClaimID, kept, want) || anyRecord
 		}
-		if anyShared {
+		if anyShared || dirExists(cfg.BlobsDir) { // an earlier say's pending store too (kton-review F1 on #442)
 			registryPaths = append(registryPaths, config.Rel("blobs"))
 		}
-		if anyRecord {
+		if anyRecord || dirExists(cfg.KeptDir) {
 			registryPaths = append(registryPaths, config.Rel("kept"))
 		}
 	}

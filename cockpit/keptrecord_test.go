@@ -9,11 +9,13 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"kton.dev/plankton/core"
 
 	"github.com/kton-protocol/kton-cockpit/cockpit/testrepo"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
+	"github.com/kton-protocol/kton-cockpit/internal/gitops"
 )
 
 // keptFixture is a repository whose templates take a file field (evidence.report) beside describes.
@@ -418,5 +420,78 @@ func TestShell_AskKeptPrintsOneLinePerFile(t *testing.T) {
 	var ans AskResult
 	if code != 0 || json.Unmarshal([]byte(out), &ans) != nil || ans.Kept == nil || ans.Kept.Files[0].Current != "same" {
 		t.Errorf("ask kept --json: %d\n%s", code, out)
+	}
+}
+
+// A say whose commit meets git's lock leaves its claim pending, and the next say commits it. Its shared
+// record and kept bytes go with that next say too, even when the next say keeps nothing shared itself (an
+// untracked subject): a record left untracked made readers answer record none (kton-review F1 on #442).
+func TestSay_ARecordLeftByAPendingSayGoesWithTheNext(t *testing.T) {
+	ctx := context.Background()
+	r, _, c := keptFixture(t)
+	r.Write(t, "data/tracked.csv", "a,b\n1,2\n")
+	gitTrack(t, r, "data/tracked.csv")
+	undo := gitops.SetLockWaitForTest(300 * time.Millisecond)
+	lock := filepath.Join(r.Root, ".git", "index.lock")
+	if err := os.WriteFile(lock, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	res, err := c.Say(ctx, SayRequest{Subject: "data/tracked.csv", Template: "describes", Fields: map[string]string{"value": "v"}})
+	if err != nil || res.Pending == nil {
+		t.Fatalf("want the first say pending: %+v, %v", res, err)
+	}
+	if err := os.Remove(lock); err != nil {
+		t.Fatal(err)
+	}
+	undo()
+	r.Write(t, "scratch.txt", "untracked")
+	if _, err := c.Say(ctx, SayRequest{Subject: "scratch.txt", Template: "describes", Fields: map[string]string{"value": "w"}}); err != nil {
+		t.Fatal(err)
+	}
+	out, err := exec.Command("git", "-C", r.Root, "status", "--porcelain", "--", ".kton/kept", ".kton/blobs").CombinedOutput()
+	if err != nil {
+		t.Fatalf("git status: %v %s", err, out)
+	}
+	if s := strings.TrimSpace(string(out)); s != "" {
+		t.Fatalf("want the pending say's record and bytes committed by the next say, still uncommitted:\n%s", s)
+	}
+}
+
+// A record is read only when it names the claim asked for, only as a regular file (never through a link),
+// and a start of an id shorter than six hex digits is refused (kton-review N5-N7 on #442).
+func TestAskKept_ARecordIsReadOnlyAsItself(t *testing.T) {
+	ctx := context.Background()
+	r, _, c := keptFixture(t)
+	cfg := r.Config(t)
+	local := filepath.Join(cfg.LocalDir, "kept")
+	a, b := "sha256:"+strings.Repeat("cd", 32), "sha256:"+strings.Repeat("ef", 32)
+	// N5: a record at a's place that names b is not a's record.
+	if _, err := writeOnce(must(keptRecordPath(local, a)), KeptRecord{Claim: b, Files: []KeptFile{{Path: "x", Where: "no"}}}); err != nil {
+		t.Fatal(err)
+	}
+	if k := askKeptOf(t, c, a); k.Record != "none" || len(k.Files) != 0 {
+		t.Errorf("a record naming another claim was read: %+v", k)
+	}
+	// N7: a record that is a link to a good record is not read.
+	good := filepath.Join(t.TempDir(), "good.json")
+	raw, _ := json.Marshal(KeptRecord{Claim: b, Files: []KeptFile{{Path: "y", Where: "no"}}})
+	if err := os.WriteFile(good, raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	p := must(keptRecordPath(local, b))
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(good, p); err != nil {
+		t.Fatal(err)
+	}
+	if k := askKeptOf(t, c, b); k.Record != "none" {
+		t.Errorf("a record read through a link: %+v", k)
+	}
+	// N6: five hex digits are not enough.
+	_, err := c.Ask(ctx, AskRequest{Query: "kept", Ref: "sha256:efefe"})
+	var rf *Refusal
+	if !errors.As(err, &rf) || rf.Code != "argument" {
+		t.Errorf("a five-digit start was not refused: %v", err)
 	}
 }
