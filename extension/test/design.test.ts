@@ -408,3 +408,9 @@ test("design: narrowKeep keeps the named columns on line 1 below 560 px and move
   assert.deepEqual(m.tiers(cols, o, false).line1, cols, "wide: all on line 1");
   assert.deepEqual(m.tiers(cols, { cols }, true).line1, ["source", "kind"], "without narrowKeep: the first two, as before");
 });
+
+test("design: every notice (the head's own-remote line included) wraps anywhere and may shrink, so a long remote never scrolls the head sideways", async () => {
+  const { readFileSync } = await import("node:fs");
+  const css = readFileSync(join(process.cwd(), "media", "workbench", "design", "workbench.css"), "utf8");
+  assert.match(css, /^\.kton-notice, [^{]*\{ overflow-wrap: anywhere; min-width: 0; max-width: 100%; \}$/m);
+});

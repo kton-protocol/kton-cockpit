@@ -530,7 +530,7 @@ body > .wb-warning { position: sticky; top: 0; z-index: 30; }
 .wb-nav a { white-space: normal; max-width: 100%; min-width: 0; overflow-wrap: anywhere; }
 
 /* a pane of a few hundred px or less (the sidebar open on a small window): no fixed width keeps a view from fitting */
-.wb-eyebrow span, .wb-title, .wb-lede, .hash, .kton-tablist [role="tab"] { overflow-wrap: anywhere; min-width: 0; max-width: 100%; }
+.kton-notice, .wb-eyebrow span, .wb-title, .wb-lede, .hash, .kton-tablist [role="tab"] { overflow-wrap: anywhere; min-width: 0; max-width: 100%; }
 .kton-tablist [role="tab"] { white-space: normal; text-align: left; }
 dl.kton-card.kton-tiles > div { min-width: min(88px, 100%); }
 @container view (max-width: 360px) {
