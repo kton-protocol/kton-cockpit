@@ -23,6 +23,8 @@ export interface IncomingRow extends IncomingEntry {
 /** The most entries kept in memory. */
 export const KEEP = 500;
 const PAGE = 10_000;
+/** The safety cap of pages one read takes (10 million records at PAGE each): far above any feed, never the end of a baseline. */
+export const MAX_PAGES = 1000;
 const NS = "PREFIX nk: <https://kton.dev/v/>\nPREFIX dct: <http://purl.org/dc/terms/>\nPREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>\n";
 
 /** How many claim ids one ask names. */
@@ -99,18 +101,32 @@ export class Incoming {
     return this.running;
   }
 
-  /** The first read only fixes the present (the claims that were there are not incoming); later reads list what came after it. */
+  /** Whether the baseline (the first read, which only fixes the present) is still being taken: until the feed says there is no more. */
+  private baselineOpen = true;
+  /** The most pages one read takes: a safety cap far above any feed; when it is hit the read stops and the next goes on from the cursor. */
+  maxPages = MAX_PAGES;
+
+  /**
+   * The first read only fixes the present (the claims that were there are not incoming); later reads list what came after it. The baseline
+   * pages until the feed says there is no more: a feed longer than one read's cap is taken over several reads, every one of them baseline,
+   * and none of its old claims is ever listed as incoming. A read that fails keeps the progress it made.
+   */
   private async read(): Promise<void> {
-    const baseline = this.cursor === undefined;
+    const baseline = this.baselineOpen;
     let cursor = this.cursor ?? "";
-    for (let pages = 0; pages < 50; pages++) {
+    let more = false;
+    for (let pages = 0; pages < this.maxPages; pages++) {
       const out = await this.t.ask({ query: "feed", ...(cursor ? { cursor } : {}), limit: PAGE });
       if (!out.ok) {
         if (/unknown query|feed/i.test(out.refusal.reason)) this.log(`incoming: the cockpit's feed refused: ${out.refusal.reason}`);
+        if (baseline && cursor) this.cursor = cursor;
         return;
       }
       const page = out.value.feed;
-      if (!page || typeof page.cursor !== "string") return;
+      if (!page || typeof page.cursor !== "string") {
+        if (baseline && cursor) this.cursor = cursor;
+        return;
+      }
       cursor = page.cursor;
       if (!baseline) {
         // a registry read from its start again holds old records after the cursor: they are not incoming
@@ -123,9 +139,14 @@ export class Incoming {
         }
         if (this.entries.length > KEEP) this.entries.length = KEEP;
       }
-      if (!page.more) break;
+      more = page.more === true;
+      if (!more) break;
     }
     this.cursor = cursor;
+    if (baseline) {
+      if (more) this.log(`incoming: the baseline stopped after ${this.maxPages} pages and goes on at the next read (the claims already there are never listed as incoming)`);
+      else this.baselineOpen = false;
+    }
   }
 
   /** The listed rows: only the claims this window can read (one detail ask), with what a listener ran (one more ask), both for the whole batch. */

@@ -152,3 +152,55 @@ test("the ids are asked in chunks of CHUNK: two asks per chunk, each naming at m
   assert.deepEqual([...new Set(asks.map((a) => (a.sparql ?? "").match(/<https:\/\/kton\.dev\/o\//g)?.length))].sort((x, y) => (x ?? 0) - (y ?? 0)), [5, CHUNK]);
   assert.equal(rows.length, Math.min(n, KEEP), "every readable claim is listed (the log keeps the newest KEEP)");
 });
+
+const claimsOf = (prefix: string, n: number, registry = "peer") => Array.from({ length: n }, (_, i) => ({ kind: "claim", id: `sha256:${prefix.repeat(60)}${i.toString(16).padStart(4, "0")}`, registry }));
+
+test("the baseline pages until the feed says there is no more: a feed longer than the old cap of 50 pages is all baseline, none of it listed, and a later arrival is", async () => {
+  const pages = Array.from({ length: 60 }, (_, i) => ({ records: claimsOf("a", 2), cursor: `c${i}`, more: i < 59 }));
+  const f = fake([...pages, { records: [{ kind: "claim", id: id("9"), registry: "peer" }], cursor: "late" }], [{ c: iri("9"), tpl: "https://example.org/v/note", from: "x" }], []);
+  const inc = new Incoming(f.t);
+  await inc.refresh();
+  assert.equal(f.asked.filter((a) => a.query === "feed").length, 60, "every page of the baseline was taken in one read");
+  assert.equal(inc.entries.length, 0, "nothing of it is listed as incoming");
+  assert.equal(f.asked.filter((a) => a.query === "feed").at(-1)?.cursor, "c58", "each page was asked from the one before");
+  await inc.refresh();
+  assert.deepEqual(inc.entries.map((e) => e.id), [id("9")], "a later real arrival is listed");
+});
+
+test("a safety cap that stops a baseline keeps it open: the next reads go on from the cursor and still list none of the old claims", async () => {
+  const logs: string[] = [];
+  const pages = [...Array.from({ length: 7 }, (_, i) => ({ records: claimsOf("b", 2), cursor: `c${i}`, more: i < 6 })), { records: [{ kind: "claim", id: id("8"), registry: "peer" }], cursor: "late" }];
+  const f = fake(pages, [], []);
+  const inc = new Incoming(f.t, () => 5, (l) => logs.push(l));
+  inc.maxPages = 3;
+  await inc.refresh();
+  assert.equal(inc.entries.length, 0);
+  assert.ok(logs.some((l) => /baseline stopped after 3 pages/.test(l)), "the cap says so");
+  await inc.refresh();
+  assert.equal(inc.entries.length, 0, "the second read is baseline too");
+  await inc.refresh();
+  assert.equal(inc.entries.length, 0, "the last page of the old feed is baseline too: nothing old is listed");
+  assert.deepEqual(f.asked.filter((a) => a.query === "feed").map((a) => a.cursor), [undefined, "c0", "c1", "c2", "c3", "c4", "c5"], "each read went on from where the last stopped");
+  await inc.refresh();
+  assert.deepEqual(inc.entries.map((e) => e.id), [id("8")], "only the arrival after the baseline is listed");
+});
+
+test("a read that fails in the baseline keeps its progress and stays baseline", async () => {
+  let n = 0;
+  const asked: Array<string | undefined> = [];
+  const t = {
+    ask: async (req: { query: string; cursor?: string }) => {
+      asked.push(req.cursor);
+      n++;
+      if (n === 3) return { ok: false as const, refusal: { code: "x", reason: "feed unavailable" } };
+      if (n < 3) return { ok: true as const, value: { query: "feed", ref: "", raw: "", feed: { records: claimsOf("c", 1), cursor: `c${n}`, more: true } } };
+      return { ok: true as const, value: { query: "feed", ref: "", raw: "", feed: { records: n === 4 ? claimsOf("d", 1) : [], cursor: `c${n}`, more: false } } };
+    },
+  } as unknown as Transport;
+  const inc = new Incoming(t, () => 1, () => undefined);
+  await inc.refresh();
+  assert.equal(inc.entries.length, 0);
+  await inc.refresh();
+  assert.deepEqual(asked, [undefined, "c1", "c2", "c2"], "the second read goes on from where the failed one got to, not from the beginning");
+  assert.equal(inc.entries.length, 0, "and it is baseline: the claims of the rest of the old feed are not listed");
+});
