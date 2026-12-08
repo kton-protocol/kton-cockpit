@@ -130,9 +130,16 @@ export function languageFor(fileName: string, extensions: readonly LanguageSourc
   return best?.id;
 }
 
-/** Give a document opened for a signed version the language of the ORIGINAL file name (the tab is titled otherwise). */
-export async function applyLanguage<D>(doc: D, fileName: string, extensions: readonly LanguageSource[], set: (d: D, id: string) => PromiseLike<unknown>): Promise<string | undefined> {
+/**
+ * Give a document opened for a signed version the language of the ORIGINAL file name (the tab is titled otherwise). Returns the
+ * document to show: the relabelled one the set resolved to, or the original when no language matches or the set is refused.
+ */
+export async function applyLanguage<D>(doc: D, fileName: string, extensions: readonly LanguageSource[], set: (d: D, id: string) => PromiseLike<D>): Promise<D> {
   const id = languageFor(fileName, extensions);
-  if (id) await Promise.resolve(set(doc, id)).then(undefined, () => undefined);
-  return id;
+  if (!id) return doc;
+  try {
+    return (await set(doc, id)) ?? doc;
+  } catch {
+    return doc;
+  }
 }

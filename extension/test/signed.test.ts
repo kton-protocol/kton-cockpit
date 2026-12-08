@@ -82,12 +82,13 @@ test("languageFor: an exact file name, then the longest extension that matches; 
   assert.equal(languageFor("README", EXTS), undefined);
 });
 
-test("applyLanguage sets the language of the document from the original name, and nothing when none matches or the set fails", async () => {
+test("applyLanguage returns the document the set resolved to; the original one when no language matches or the set is refused", async () => {
   const calls: Array<[string, string]> = [];
-  const doc = { uri: "kton-signed:/x" };
-  assert.equal(await applyLanguage(doc, "decisions.rq", EXTS, async (d, id) => void calls.push([d.uri, id])), "sparql");
+  const doc = { uri: "kton-signed:/x", language: "plaintext" };
+  const relabelled = { uri: "kton-signed:/x", language: "sparql" };
+  assert.equal(await applyLanguage(doc, "decisions.rq", EXTS, async (d, id) => (calls.push([d.uri, id]), relabelled)), relabelled);
   assert.deepEqual(calls, [["kton-signed:/x", "sparql"]]);
-  assert.equal(await applyLanguage(doc, "notes.unknown", EXTS, async () => void calls.push(["no", "no"])), undefined);
+  assert.equal(await applyLanguage(doc, "notes.unknown", EXTS, async () => (calls.push(["no", "no"]), relabelled)), doc, "no language: the original");
   assert.equal(calls.length, 1, "no language, no call");
-  assert.equal(await applyLanguage(doc, "a.json", EXTS, () => Promise.reject(new Error("refused"))), "json", "a refused set is not an error");
+  assert.equal(await applyLanguage(doc, "a.json", EXTS, () => Promise.reject(new Error("refused"))), doc, "a refused set is not an error");
 });

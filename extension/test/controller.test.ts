@@ -2839,3 +2839,13 @@ test("ask kept: a compare intent for a row without Compare opens nothing", async
   await new Promise((r) => setTimeout(r, 50));
   assert.equal(h.compared.length, 0);
 });
+
+test("ask kept: a hash that is both in the record and the claim's own field is one signed-file row", async () => {
+  const { createHash } = await import("node:crypto");
+  const text = "once";
+  const hash = `sha256:${createHash("sha256").update(text).digest("hex")}`;
+  const { h, wb } = await keptWindow([{ path: "once.txt", hash, where: "shared", current: "same", here: true, signed: true }], "shared", { a: text }, [{ p: "https://kton.dev/v/about", o: hash }]);
+  await wb.openById("aaaaaaaa");
+  assert.equal(((h.panels.at(-1)?.html ?? "").match(/data-testid="signed-file"/g) ?? []).length, 1);
+  assert.match(h.panels.at(-1)?.html ?? "", /once\.txt<\/a>/);
+});
