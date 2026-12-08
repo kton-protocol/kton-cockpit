@@ -163,6 +163,9 @@ function handle(m) {
       return send({ id, result: [{ name: "peer", kind: "git", url: "https://example.org/peer.git", readAt: "abc123", records: 4, claims: 3, verifiedRecords: 4, verifiedClaims: 2 }] });
     case "session/wakes":
       return send({ id, result: [{ wake: "w1", session: "alpha", state: "delivered", deliveredAt: "2026-12-08T10:00:00Z", how: "typed" }, { wake: "w2", session: "beta", state: "kept", keptAt: "2026-12-08T10:01:00Z", why: "busy" }, { nope: 1 }] });
+    case "session/tree":
+      // FAKE_SERVE_TREE: the answer as JSON; without it the root alone
+      return send({ id, result: process.env.FAKE_SERVE_TREE ? JSON.parse(process.env.FAKE_SERVE_TREE) : { root: "local", nodes: [{ node: "local", label: "local", kind: "group" }], problems: [] } });
     case "trust/list":
       return send({ id, result: [{ name: "self", dir: ".kton/trust/self", keys: [{ file: "a.pub", keyId: "deadbeef" }, { file: "b.pub", problem: "not a key" }] }] });
     case "config/get":

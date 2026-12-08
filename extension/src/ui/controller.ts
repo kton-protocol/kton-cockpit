@@ -30,7 +30,7 @@ import { FIELDS_QUERY, FIND_QUERY, RELATED_QUERY, claimPage, claimTitle, dayMont
 import { composePage, decisionPage, parseOptions, resultsPage, signBatchDetail, signDialogDetail, signerLabel, threadPage } from "./pages.js";
 import type { Surface, SurfaceSource } from "./surfaces.js";
 import { CachedRead, readStartupKey } from "../startup-cache.js";
-import { ALL, areasByLane, surfaceAreas } from "./surfaces.js";
+import { ALL, surfaceAreas, type SessionHold } from "./surfaces.js";
 import { SideBar } from "../side-bar.js";
 
 export interface WorkbenchConfig {
@@ -49,8 +49,6 @@ export interface WorkbenchConfig {
     readonly messages: string;
     /** Package, by name. Closing claims: d, answers, outcome, text, s, by, byTier, when. */
     readonly answers: string;
-    /** Folder. Lanes and their areas: lane, areas. */
-    readonly lanes: string;
   };
   /** The control a decision is signed with (O1: kind decision → person key, dialog). */
   readonly decideControl: ControlInfo;
@@ -130,7 +128,7 @@ export interface WorkbenchConfig {
 }
 
 export const DEFAULT_CONFIG: WorkbenchConfig = {
-  queries: { proposals: "proposals", decides: "decides", messages: "messages", answers: "answers", lanes: "lanes" },
+  queries: { proposals: "proposals", decides: "decides", messages: "messages", answers: "answers" },
   decideControl: { package: "workbench", name: "decide", template: "decides", kind: "decision" },
   answerControl: { package: "workbench", name: "answer", template: "done", kind: "decision" },
   decisionTemplates: ["decides"],
@@ -184,7 +182,6 @@ export class Workbench {
   private decides: Row[] = [];
   private messages: Row[] = [];
   private answers: Row[] = [];
-  private lanes: Row[] = [];
   private templates: TemplateInfo[] = [];
   private surface: string;
   private lastError: string | undefined;
@@ -254,7 +251,7 @@ export class Workbench {
       identityLine: async () => (hasKey(this.identity.person) && hasKey(this.identity.agent) ? (await this.identityShown()).text : undefined),
       ...(this.host.hostActions ? { host: this.host.hostActions } : {}),
     }, cfg.vendoredViewers, cfg.builtinPackage);
-    if (host.sideBar) this.sideBar = new SideBar({ source: this.packages, port: host.sideBar, ...(host.hostActions ? { host: host.hostActions } : {}), identityName: () => this.identity.hintName, log: (l) => host.log(l), hidden: () => this.cfg.sideBarHide ?? [] });
+    if (host.sideBar) this.sideBar = new SideBar({ source: this.packages, port: host.sideBar, ...(host.hostActions ? { host: host.hostActions } : {}), identityName: () => this.identity.hintName, surface: () => this.surfaceScope(), log: (l) => host.log(l), hidden: () => this.cfg.sideBarHide ?? [] });
     // the window's host.json changed: a tree whose source became mapped appears, one whose source is unmapped goes
     if (host.sideBar) host.hostActions?.onChange(() => void this.sideBar?.sync());
     if (cfg.guardRules) this.packages.guardMode = cfg.guardRules;
@@ -265,6 +262,7 @@ export class Workbench {
   /** The surfaces the source gives now; none (no source, undefined, an empty list or a failed read): no switch, every area shows. */
   private surfaces: readonly Surface[] = [];
   private surfacesRead = false;
+  private held: ReadonlyMap<string, SessionHold> = new Map();
   private async readSurfaces(): Promise<void> {
     let found: readonly Surface[] = [];
     try {
@@ -273,13 +271,17 @@ export class Workbench {
       found = [];
     }
     const before = `${this.surfaces.length}:${this.surface}`;
+    const beforeScope = JSON.stringify([this.surfaces, [...this.held]]);
     this.surfaces = found;
+    this.held = this.cfg.surfaceSource?.held?.() ?? new Map();
     // the first read picks the surface the setting names; a surface that is gone puts the views back on everything
     if (!this.surfacesRead && found.some((s) => s.name === this.cfg.initialSurface)) this.surface = this.cfg.initialSurface as string;
     const first = !this.surfacesRead;
     this.surfacesRead = true;
     if (this.surface !== ALL && !found.some((s) => s.name === this.surface)) this.surface = ALL;
     if (first || before !== `${this.surfaces.length}:${this.surface}`) this.showSurface();
+    // the Sessions tree follows a changed surface list, a moved session or a take
+    if (beforeScope !== JSON.stringify([this.surfaces, [...this.held]])) this.sideBar?.rescope();
   }
 
   /** the side-bar trees of placed compositions (src/side-bar.ts), when the host has the slot views */
@@ -489,7 +491,7 @@ export class Workbench {
     return rowsOf(out.value);
   }
 
-  /** One poll: templates, proposals, decision claims, messages, answers and lanes; then the views. */
+  /** One poll: templates, proposals, decision claims, messages, and answers; then the views. */
   /** A file of the workspace changed (the host's watcher, a save): the approval markers are asked again once the changes stop. */
   workspaceFileChanged(relPath: string): void {
     this.packages.workspaceFileChanged(relPath);
@@ -600,7 +602,7 @@ export class Workbench {
   /**
    * One tick (the timer's, an event's, or the user's Refresh). With the cockpit's change events live the tick splits:
    *  - event-driven (read when an event comes, on Refresh, after this window's own signature, at start and after an
-   *    error, never on the timer alone): the inbox's queries (proposals, decisions, messages, answers, lanes), and the
+   *    error, never on the timer alone): the inbox's queries (proposals, decisions, messages, answers), and the
    *    open views' queries (PackagesArea.claimsMoved);
    *  - timed (every tick, as without events): the template list, `ui list` (package admission, panels opened or closed,
    *    stale marks), the home tiles and status items, the guard rules' states, and the status line. None of them is a
@@ -638,8 +640,6 @@ export class Workbench {
               this.named(this.cfg.queries.decides),
               this.rows(this.cfg.queries.messages),
               this.named(this.cfg.queries.answers),
-              // lane → areas feeds the surface filter only: not asked while no source answers surfaces
-              this.surfaces.length > 0 && this.queries.has(this.cfg.queries.lanes) ? this.rows(this.cfg.queries.lanes) : Promise.resolve([]),
             ])
           : Promise.resolve(undefined),
       ]);
@@ -648,8 +648,8 @@ export class Workbench {
       const relay = (r: Row) => relayed(r, this.cfg.relayKeys ?? []);
       Object.assign(this, { templates: tpl.value });
       if (index) {
-        const [proposals, decides, messages, answers, lanes] = index;
-        Object.assign(this, { proposals: proposals.map(relay), decides, messages: messages.map(relay), answers, lanes });
+        const [proposals, decides, messages, answers] = index;
+        Object.assign(this, { proposals: proposals.map(relay), decides, messages: messages.map(relay), answers });
       }
       await packages;
       // push blocks read git and their reviews again on every tick (a review signed elsewhere, a fetch in a terminal)
@@ -733,7 +733,7 @@ export class Workbench {
     // the query trees of the side bar follow the same reads as the inbox: every timed tick without live events, a read the
     // events could not name (legacy, or the quiet safety net), and the read after our own signature
     if (!this.live || this.legacyRun || this.netRun || this.ownWrite) this.sideBar?.reread();
-    const now = createHash("sha256").update(JSON.stringify([this.proposals, this.decides, this.messages, this.answers, this.lanes])).digest("hex");
+    const now = createHash("sha256").update(JSON.stringify([this.proposals, this.decides, this.messages, this.answers])).digest("hex");
     const before = this.seen;
     this.seen = now;
     // with events the views ask by what an event names; the answers' digest is the poll's way, and only an event that names no graph uses it
@@ -828,15 +828,14 @@ export class Workbench {
   private areaFilter(): (area: string | undefined) => boolean {
     const only = this.cfg.inboxAreas?.filter((a) => a !== "");
     if (only?.length) return (a) => a !== undefined && only.includes(a);
-    const s = this.surfaces.find((x) => x.name === this.surface);
-    const areas = surfaceAreas(s, areasByLane(this.lanes));
+    const areas = surfaceAreas(this.surfaces.find((x) => x.name === this.surface));
     return (a) => areas === undefined || (a !== undefined && areas.has(a));
   }
 
   private showSurface(): void {
     // no surfaces, no switch: the item is hidden (an empty text hides it)
     if (this.surfaces.length === 0) this.host.setStatus("surface", "");
-    else this.host.setStatus("surface", `surface: ${this.surface}`, "Switch the surface the views show (same window). A surface's session opens from the Sessions tree.", CMD.switchSurface);
+    else this.host.setStatus("surface", `surface: ${this.surfaceLabel()}`, "Switch the surface the views show (same window). A surface's sessions are the Sessions tree's rows.", CMD.switchSurface);
   }
 
   /** The view-level switch: same window, other filter. */
@@ -845,11 +844,29 @@ export class Workbench {
       this.host.info("There are no surfaces to switch between: they come from the session module's control tree, which is not available here.");
       return;
     }
-    const choice = name ?? (await this.host.pick("Show which surface?", [ALL, ...this.surfaces.map((s) => s.name)]));
-    if (!choice || (choice !== ALL && !this.surfaces.some((s) => s.name === choice))) return;
+    const shown = this.surfaceChoices();
+    const picked = name ?? (await this.host.pick("Show which surface?", [ALL, ...shown.map((c) => c.shown)]));
+    // a pick is the shown text; a name is the node id or the label
+    const choice = picked === undefined || picked === ALL ? picked : (shown.find((c) => c.shown === picked) ?? shown.find((c) => c.surface.name === picked) ?? shown.find((c) => c.surface.label === picked))?.surface.name;
+    if (!choice) return;
     this.surface = choice;
     this.showSurface();
+    this.sideBar?.rescope();
     this.render();
+  }
+
+  /** What the switch lists: the label, with the node id when two surfaces share a label. */
+  private surfaceChoices(): Array<{ shown: string; surface: Surface }> {
+    return this.surfaces.map((surface) => ({ shown: this.surfaces.filter((x) => x.label === surface.label).length > 1 ? `${surface.label} (${surface.name})` : surface.label, surface }));
+  }
+  private surfaceLabel(): string {
+    return this.surfaceChoices().find((c) => c.surface.name === this.surface)?.shown ?? this.surface;
+  }
+
+  /** The chosen surface's sessions and what holds each session, for the side-bar trees that name a session column. */
+  surfaceScope(): { sessions: ReadonlySet<string> | undefined; held: ReadonlyMap<string, SessionHold> } {
+    const s = this.surfaces.find((x) => x.name === this.surface);
+    return { sessions: s ? new Set(s.sessions) : undefined, held: this.held };
   }
 
   /** Recorder handover: it stays its own extension. */

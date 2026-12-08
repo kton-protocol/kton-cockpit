@@ -30,10 +30,14 @@ workbench later; the workbench itself has no Lanes view, and sessions come from 
   signed by the key that signed the request or by the person key (an agent key ends only answers to agent-key requests), or
   by the requesting key withdrawing the request (a message of kind `withdraws` with `answers` the request). The messages query
   must select `answers` (and `closes`, `evidence`, `about` to end answers that way) and include the `withdraws` kind.
-- **Surfaces**: surfaces come from the session module's control tree, read as claims through the cockpit (never from a file
-  of the workgroup tool). That tree is not available yet, so the status-bar switch is hidden and the views show every area.
-  With surfaces, the switch filters areas (by the lanes' areas) in the same window; a surface's session opens from the
-  Sessions tree.
+- **Surfaces**: surfaces are the group nodes (but the root) of the session module's control tree, read through the cockpit
+  (`session tree`, serve `session/tree`; never from a file of the workgroup tool). A cockpit without the tree, or a tree of
+  only the root, has no surfaces: the status-bar switch is hidden and the views show every area. A surface's areas are its
+  node's `attrs.areas` (a list of strings; other types are ignored); with none, the surface filters nothing. The switch
+  filters messages, decisions and Home by the areas in the same window; "all" filters nothing. A side-bar tree whose
+  composition option `tree.bySurface` names the column of a session's name (the Sessions tree) shows only the chosen
+  surface's sessions (the session nodes below the group) and says `held by <who>` on a session a take holds (read only).
+  Ignored tree nodes are listed in the Output channel.
 
 ### Two keys per window, no fallback
 
@@ -108,8 +112,8 @@ The queries the views run come from two places:
   and what is closed. The shell asks `ask {query: "sparql", name}`; the package is installed with
   `cockpit install <package> --allow` (`claims.allowedPackages`). A `decides.rq` or `answers.rq`
   in the checkout is never used. `decides` must return the signer IRI `?s` and its tier `?byTier`.
-- **From a folder** (display only, until `ui list`): `proposals.rq`, `messages.rq` and
-  `lanes.rq` in `kton.queries.dir`, default `<workspace>/.kton/queries`.
+- **From a folder** (display only, until `ui list`): `proposals.rq` and `messages.rq`
+  in `kton.queries.dir`, default `<workspace>/.kton/queries`.
 
 `test/e2e/vocabulary/` has a neutral example of both: `queries/` and `package-queries/`. The
 latter is built into `test/e2e/vocabulary-package/` by `test/e2e/build-vocabulary-package.sh`.

@@ -89,7 +89,7 @@ export class TransportWatch {
 }
 
 /** Calls the cockpit answers without loading the configuration (so without binding): an answer from one is no sign a branch mismatch is over. */
-const UNBOUND = new Set(["version", "sessionWakes"]);
+const UNBOUND = new Set(["version", "sessionWakes", "sessionTree"]);
 
 /**
  * The transport as the workbench uses it, with its refusals and answers watched: a refusal with the code binding.branch-mismatch (an ask's,
@@ -114,7 +114,7 @@ export function observed<T extends object>(t: T, watch: TransportWatch): T {
   return new Proxy(t, {
     get(target, key, receiver) {
       const v = Reflect.get(target, key, receiver) as unknown;
-      if (typeof v !== "function" || typeof key !== "string" || !/^(ask|say|sayBatch|publish|templates|list|doctor|version|uiList|uiCat|uiCatMany|graph|federationList|trustList|configGet|indexStatus|indexRegistries|identity|sessionWakes|install|workflowRun)$/.test(key)) return typeof v === "function" ? (v as (...a: unknown[]) => unknown).bind(target) : v;
+      if (typeof v !== "function" || typeof key !== "string" || !/^(ask|say|sayBatch|publish|templates|list|doctor|version|uiList|uiCat|uiCatMany|graph|federationList|trustList|configGet|indexStatus|indexRegistries|identity|sessionWakes|sessionTree|install|workflowRun)$/.test(key)) return typeof v === "function" ? (v as (...a: unknown[]) => unknown).bind(target) : v;
       return (...a: unknown[]) => {
         let r: unknown;
         try {

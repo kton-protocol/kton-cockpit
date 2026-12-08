@@ -8,7 +8,8 @@ import { listed, PKGS, reader } from "./pkg-helpers.js";
 import type { TreeNode, UiHost, StatusId, ViewId } from "../src/ui/host.js";
 import { rowsOf } from "../src/ui/queries.js";
 import { decisionPage, esc, signDialogPage } from "../src/ui/pages.js";
-import { noSurfaces, type Surface } from "../src/ui/surfaces.js";
+import { noSurfaces, TreeSurfaces, type Surface } from "../src/ui/surfaces.js";
+import { parseSessionTree } from "../src/transport/setup.js";
 import { CliTransport } from "../src/transport/cli.js";
 import { mkdtempSync, readFileSync, writeFileSync, chmodSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -34,7 +35,6 @@ const OPTIONS = JSON.stringify([{ id: "a", label: "Build 39", consequence: "the 
 const queries = new Map([
   ["proposals", "Q proposals"],
   ["messages", "Q messages"],
-  ["lanes", "Q lanes"],
 ]);
 const PKID = "1111222233334444"; // the window's person claim key id
 const AKID = "aaaabbbbccccdddd"; // its agent claim key id
@@ -74,7 +74,6 @@ class FakeTransport implements Transport {
       { msg: M2, kind: "https://example.org/v/announces", area: "ops", title: "Answered one", text: "t", from: "qa-requestor-claims", fromTier: "self", when: "2026-11-18T08:00:00Z" },
     ],
     "N answers": [{ d: iri("4"), answers: M2, outcome: "done", s: agentIri(PKID), by: "qa-decider-claims", byTier: "self" }],
-    "Q lanes": [{ lane: "active/qa-lane", areas: "qa" }, { lane: "active/ops-lane", areas: "ops,infra" }],
   };
   asked: AskRequest[] = [];
   /** cockpit #405: the warnings every ask answer carries (the own key is in no trust tier) */
@@ -190,8 +189,8 @@ class FakeHost implements UiHost {
 const manualClock: Clock = { now: () => 0, setTimeout: () => 0, clearTimeout: () => undefined };
 
 const SURFACES = [
-  { name: "core", lanes: ["active/qa-lane"] },
-  { name: "ops", lanes: ["active/ops-lane"] },
+  { name: "core", label: "core", areas: ["qa"], sessions: ["qa-session"] },
+  { name: "ops", label: "ops", areas: ["ops", "infra"], sessions: ["ops-session"] },
 ];
 
 async function setup(cfg: Partial<typeof DEFAULT_CONFIG> = {}, t: Transport = new FakeTransport(), id: WindowIdentity = identity) {
@@ -443,7 +442,7 @@ test("S4.9: sign dialog page: Sign is disabled until the confirmation is ticked,
   assert.match(html, /vscode\.postMessage\(\{type:'sign',confirmed:true\}\)/);
 });
 
-test("S9: surface switch: same window, the views show only the surface's lanes and areas", async () => {
+test("S9: surface switch: same window, the views show only the surface's areas", async () => {
   const { h, wb } = await setup();
   assert.equal(h.status.get("surface"), "surface: all");
   assert.equal(h.statusCommand.get("surface"), "ktonWorkbench.switchSurface");
@@ -455,12 +454,12 @@ test("S9: surface switch: same window, the views show only the surface's lanes a
   assert.deepEqual((h.trees["inbox"] ?? []).map((n) => n.label), ["Check the notes"]);
 });
 
-test("the workbench has no Lanes view: no tree is registered or set for it, and the lane-to-areas read still drives the surface filter", async () => {
+test("the workbench has no tree of its own for surfaces: none is registered or set, and the surface's areas drive the filter", async () => {
   const { h, wb } = await setup();
   await wb.switchSurface("ops");
   assert.deepEqual(Object.keys(h.trees).sort(), ["home", "inbox"], "only Home and Inbox are ever set");
   assert.equal(h.trees["lanes"], undefined);
-  assert.equal((h.trees["inbox"] ?? []).length, 0, "the surface still filters by the lanes' areas (the read is kept)");
+  assert.equal((h.trees["inbox"] ?? []).length, 0, "the surface filters by its areas");
   const pkg = JSON.parse(readFileSync(join(process.cwd(), "package.json"), "utf8")) as { contributes: { views: { ktonWorkbench: Array<{ id: string }> }; viewsWelcome?: Array<{ view: string }>; menus: { [k: string]: Array<{ when?: string }> } } };
   assert.ok(!pkg.contributes.views.ktonWorkbench.some((v) => /lanes/i.test(v.id)), "no view of the lanes is declared");
   assert.ok(!(pkg.contributes.viewsWelcome ?? []).some((w) => /lanes/i.test(w.view)));
@@ -2099,15 +2098,6 @@ test("identity verb: the status item says who the window is in three states; a f
   assert.match(off.h.statusTip.get("identity") ?? "", /identity verb is off/);
 });
 
-test("the lanes query is asked only while a source answers surfaces: not with noSurfaces", async () => {
-  const none = await setup({ surfaceSource: noSurfaces });
-  assert.ok(!none.t.asked.some((a) => a.sparql === "Q lanes"), "no lanes ask without surfaces");
-  await none.wb.refresh();
-  assert.ok(!none.t.asked.some((a) => a.sparql === "Q lanes"), "nor on the next read");
-  const some = await setup();
-  assert.ok(some.t.asked.some((a) => a.sparql === "Q lanes"), "with surfaces it is read, for the filter");
-});
-
 test("surfaces: only the chosen surface disappears and another stays: the views fall back to all, and the switch stays with the remaining one", async () => {
   let list: readonly Surface[] = SURFACES;
   const { h, wb } = await setup({ surfaceSource: { surfaces: async () => list } });
@@ -2903,4 +2893,59 @@ test("transport step 3: the status item's click is the federation command, which
   await run();
   await (workbenchCommands(() => fake).find(([id]) => id === CMD.openArchitecture)?.[1] as () => unknown)();
   assert.deepEqual(calls, ["data", undefined]);
+});
+
+// ---- surfaces from the session module's control tree
+
+const NODE_TREE = parseSessionTree({
+  root: "local",
+  nodes: [
+    { node: "local", label: "local", kind: "group" },
+    { node: "qa", label: "Quality", parent: "local", kind: "group", attrs: { areas: ["qa"] } },
+    { node: "qa-1", label: "one", parent: "qa", kind: "session", session: "qa-1", held: { take: "t", by: "alice", state: "held", node: "qa-1" } },
+    { node: "ops", label: "Operations", parent: "local", kind: "group", attrs: { areas: ["ops"] } },
+    { node: "any", label: "Any", parent: "local", kind: "group" },
+  ],
+  problems: [],
+});
+
+test("surfaces from the tree: the switch lists the group nodes by label; a surface's areas filter messages and decisions; 'all' and a surface without areas filter nothing", async () => {
+  const src = new TreeSurfaces(() => ({ sessionTree: async () => ({ ok: true as const, value: NODE_TREE }) }), () => undefined);
+  const { h, wb } = await setup({ surfaceSource: src });
+  assert.equal(h.status.get("surface"), "surface: all");
+  await wb.switchSurface("Operations");
+  assert.equal(h.status.get("surface"), "surface: Operations");
+  assert.equal(wb.currentSurface, "ops");
+  assert.equal((h.trees["inbox"] ?? []).length, 0, "the qa request is not on the ops surface");
+  await wb.switchSurface("qa");
+  assert.deepEqual((h.trees["inbox"] ?? []).map((n) => n.label), ["Check the notes"], "a node id names a surface too");
+  await wb.switchSurface("Any");
+  assert.deepEqual((h.trees["inbox"] ?? []).map((n) => n.label), ["Check the notes"], "no areas: nothing is filtered");
+  await wb.switchSurface("all");
+  assert.equal(h.status.get("surface"), "surface: all");
+  assert.equal(wb.surfaceScope().sessions, undefined);
+});
+
+test("surfaces from the tree: the chosen surface's sessions and the holds go to the Sessions tree's scope", async () => {
+  const src = new TreeSurfaces(() => ({ sessionTree: async () => ({ ok: true as const, value: NODE_TREE }) }), () => undefined);
+  const { wb } = await setup({ surfaceSource: src });
+  await wb.switchSurface("qa");
+  assert.deepEqual([...(wb.surfaceScope().sessions ?? [])], ["qa-1"]);
+  assert.equal(wb.surfaceScope().held.get("qa-1")?.by, "alice");
+});
+
+test("surfaces from the tree: without a tree (a cockpit without it, or only the root) there are no surfaces and the switch is hidden", async () => {
+  const none = await setup({ surfaceSource: new TreeSurfaces(() => ({ sessionTree: async () => ({ ok: false as const, refusal: { code: "session.tree.unavailable", reason: "none" } }) }), () => undefined) });
+  assert.equal(none.h.status.get("surface"), "");
+  const rootOnly = parseSessionTree({ root: "local", nodes: [{ node: "local", label: "local", kind: "group" }], problems: [] });
+  const only = await setup({ surfaceSource: new TreeSurfaces(() => ({ sessionTree: async () => ({ ok: true as const, value: rootOnly }) }), () => undefined) });
+  assert.equal(only.h.status.get("surface"), "");
+});
+
+test("surfaces from the tree: two surfaces with one label are told apart by their node ids", async () => {
+  const dup = parseSessionTree({ root: "r", nodes: [{ node: "a", label: "Team", parent: "r", kind: "group", attrs: { areas: ["qa"] } }, { node: "b", label: "Team", parent: "r", kind: "group", attrs: { areas: ["ops"] } }], problems: [] });
+  const { h, wb } = await setup({ surfaceSource: new TreeSurfaces(() => ({ sessionTree: async () => ({ ok: true as const, value: dup }) }), () => undefined) });
+  await wb.switchSurface("Team (b)");
+  assert.equal(h.status.get("surface"), "surface: Team (b)");
+  assert.equal((h.trees["inbox"] ?? []).length, 0);
 });
