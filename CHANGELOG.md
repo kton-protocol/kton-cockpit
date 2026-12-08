@@ -6,9 +6,8 @@ The hub's index no longer dies on a large registry (#464, cockpit-runtime 058fff
 store in bounded, resumable steps, and a daemon killed for its memory is started again by the cockpit, not by the
 container engine. Also the transport for the workbench (#456, #460: the checkout's own branch and head, each
 source's last pull, a branch mismatch as a structured refusal), session methods in the session build's serve
-(#452), approval
-markers in the workbench (#451, #457, #461, #463), and fixes for two flaky tests and a stale-answer race
-(#454, #458, #462, #466). kton v0.5.4, ktonpkg v0.11.0, unchanged. Reviewed by kton-review.
+(#452), approval markers in the workbench (#451, #457, #461, #463), and fixes for two flaky tests and a
+stale-answer race (#454, #458, #462, #466). kton v0.5.4, ktonpkg v0.11.0, unchanged. Reviewed by kton-review.
 
 ### Migrating from v0.5.24
 
