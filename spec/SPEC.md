@@ -2748,7 +2748,7 @@ templates, fields, workflows and holes, and no consumer's vocabulary.
 - The module MUST bring no template of its own. A rule is a claim of the template named `listen-rule` that
   this repository's templates offer, which an installed package brings (`claims.allowedPackages`), under the
   predicate that package gives it; it MUST declare `on`, `workflow`, `hole` and `value` (`id` | `about` |
-  `field:NAME`), and MAY declare `on-field` (NAME=VALUE), `on-signer`, `state` and `replaces`. Where no such
+  `claim` | `field:NAME`), and MAY declare `on-field` (NAME=VALUE), `on-signer`, `state` and `replaces`. Where no such
   template is offered, or it lacks one of those fields, there MUST be no rules, and `listen rules`, the Go
   function `Rules` and every pass MUST say why (`note`) rather than refuse. Where rules count but no template
   `listen-ran` is offered, a pass MUST refuse with `listen.template` before anything runs. (kton-cockpit ships
@@ -2776,6 +2776,15 @@ templates, fields, workflows and holes, and no consumer's vocabulary.
   subject, or the field as signed), in `<runs.dir>/<workflow>/<claim12>-<rule12>`. A run that recorded a step
   MUST end with one claim of the template `listen-ran` about its last step, naming the rule, the claim, the
   workflow and whether the run succeeded. A claim without the value MUST run nothing and be reported skipped.
+- With `value` `claim` the hole MUST be bound to a file in the run's folder (`<run>/.claim.json`) that holds the
+  matched claim's signed envelope as the registry it came from holds it (the kernel's record of it, a
+  federated source's too), byte for byte, never rebuilt from its fields: the hole stages it into its slot as
+  any bound file, so the step's record names those bytes by hash among its inputs, and the step can check the
+  claim's signatures and template without reading that registry (qualification 3cc3752d). Such a rule MUST
+  count only when its hole takes one file: a rule naming an action, or a hole of the installed workflow that is
+  a parameter, a folder or no hole at all, MUST be listed by `listen rules` with why; a workflow not installed
+  fails its run as for any rule. Checked by `TestListen_AClaimValueStagesTheStoredEnvelope`,
+  `TestListen_AClaimValueNeedsAFileHole`.
 - Each rule MUST run at most once per claim: the run's journal line carries the origin `{kind: listen, rule,
   claim}`, and a run of that origin already in the jobs journal MUST be skipped; of two listeners that queued
   it, only the oldest run (by the time of its first line, then its id) MUST go on. A failed run MUST end failed

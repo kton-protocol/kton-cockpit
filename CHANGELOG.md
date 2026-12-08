@@ -47,6 +47,14 @@ session build's control tree (#481) and workbench changes (#477, #479, #482, #48
 
 ## Unreleased
 
+### Added
+
+- **A listen rule's `value` may be `claim`** (qualification 3cc3752d, SPEC §12.7): the hole is bound to a file in
+  the run's folder holding the matched claim's signed envelope as the registry it came from holds it, a federated
+  source's too, so the step's record names exactly the claim that started the run by hash and the step can check
+  its signatures and template itself. Only a workflow's file hole takes it: a rule on a parameter, a folder or an
+  action is listed by `listen rules` with why. Go: `workflowmod.HoleOf`.
+
 ### Changed
 
 - **A seal's predicate is kton's own term** (kton v0.5.5 `vocab.SealedAt`): the cockpit no longer mints

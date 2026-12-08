@@ -20,6 +20,8 @@ import (
 	nclaim "kton.dev/nekton/claim"
 	"kton.dev/plankton/core"
 
+	"github.com/gitmick/ktonpkg"
+
 	"github.com/kton-protocol/kton-cockpit/cockpit"
 	"github.com/kton-protocol/kton-cockpit/cockpit/module"
 	"github.com/kton-protocol/kton-cockpit/cockpit/source"
@@ -215,9 +217,12 @@ func readRules(ctx context.Context, c *cockpit.Cockpit, cfg *config.Config, scop
 		case r.On == RanTemplate || (w.ranPred != "" && (r.On == w.ranPred || w.resolve(r.On) == w.ranPred)):
 			rd.why = "on names the listener's own " + RanTemplate + ", which never runs anything"
 		case !knownValue(r.Value):
-			rd.why = fmt.Sprintf("value %q is none of id, about, field:NAME", r.Value)
+			rd.why = fmt.Sprintf("value %q is none of id, about, claim, field:NAME", r.Value)
 		case r.OnField != "" && !strings.Contains(r.OnField, "="):
 			rd.why = fmt.Sprintf("on-field %q is not NAME=VALUE", r.OnField)
+		}
+		if rd.why == "" && r.Value == "claim" {
+			rd.why = claimHoleProblem(cfg, *r)
 		}
 		if rd.why == "" && r.Action != "" {
 			rd.why = actionProblem(cfg, w, r.Action)
@@ -305,8 +310,34 @@ func sameTemplate(w words, on, tmpl string) bool {
 }
 
 func knownValue(v string) bool {
-	return v == "id" || v == "about" || (strings.HasPrefix(v, "field:") && len(v) > len("field:"))
+	return v == "id" || v == "about" || v == "claim" || (strings.HasPrefix(v, "field:") && len(v) > len("field:"))
 }
+
+// claimHoleProblem says why a rule with value claim cannot stage the claim as its hole's file, or "": the
+// claim is one file, so only a workflow's file hole takes it, not a parameter, a folder or an action. A
+// workflow not installed here is no problem of the rule's: its run fails as any rule's would.
+func claimHoleProblem(cfg *config.Config, r Rule) string {
+	if r.Action != "" {
+		return "value claim stages the claim as a workflow hole's file, and an action takes no file"
+	}
+	h, err := workflowmod.HoleOf(cfg, r.Workflow, r.Hole)
+	var ref *cockpit.Refusal
+	switch {
+	case errors.As(err, &ref) && ref.Code == "workflow.unknown":
+		return ""
+	case err != nil:
+		return "value claim: " + err.Error()
+	case h.Slot == "":
+		return fmt.Sprintf("value claim stages a file, and the hole %s of %s is a parameter", r.Hole, r.Workflow)
+	case ktonpkg.IsDirSlot(h.Slot):
+		return fmt.Sprintf("value claim stages one file, and the hole %s of %s is a folder", r.Hole, r.Workflow)
+	}
+	return ""
+}
+
+// claimFile is where a run of value claim finds the claim's envelope, repo-relative: in the run's own
+// folder, beside its steps' folders, so the hole stages it into its slot as any bound file.
+func claimFile(runDir string) string { return path.Join(runDir, ".claim.json") }
 
 func normID(s string) string { return strings.ToLower(strings.TrimSpace(s)) }
 
@@ -510,7 +541,7 @@ func (l *Listener) scan(ctx context.Context, cfg *config.Config, w words, cursor
 						" was read from its start (renumbered, or a source the cursor did not know); nothing of it runs in this pass"})
 					continue
 				}
-				value, ok := valueOf(rule.Value, s)
+				value, ok := valueOf(rule.Value, s, runDir(cfg, rule, s))
 				if !ok {
 					out.Skipped = append(out.Skipped, Skipped{rule.ID, s.id, "the claim has no " + rule.Value})
 					continue
@@ -539,10 +570,12 @@ type said struct {
 	about                             []string
 	fields                            map[string]any
 	signers                           []cockpit.FeedSigner
+	// envelope is the claim's signed envelope as the registry it came from holds it (value claim).
+	envelope json.RawMessage
 }
 
 func parse(r cockpit.FeedRecord, byPred map[string]string) (said, bool) {
-	s := said{id: normID(r.ID), registry: r.Registry, signers: r.Signers}
+	s := said{id: normID(r.ID), registry: r.Registry, signers: r.Signers, envelope: r.Envelope}
 	var env core.Envelope
 	if json.Unmarshal(r.Envelope, &env) != nil {
 		return s, false
@@ -592,10 +625,14 @@ func matches(r Rule, s said, resolve func(string) string) bool {
 	return true
 }
 
-func valueOf(v string, s said) (string, bool) {
+// valueOf is what a rule's value binds its hole to; for claim, the file the run stages the claim's envelope
+// in (fire writes it).
+func valueOf(v string, s said, runDir string) (string, bool) {
 	switch {
 	case v == "id":
 		return s.id, true
+	case v == "claim":
+		return claimFile(runDir), len(s.envelope) > 0
 	case v == "about":
 		if len(s.about) == 0 {
 			return "", false
@@ -639,6 +676,21 @@ func (l *Listener) fire(ctx context.Context, cfg *config.Config, w words, r Rule
 	}
 	req := workflowmod.WorkflowRunRequest{Name: r.Workflow, Bindings: map[string]string{r.Hole: value},
 		Dir: runDir(cfg, r, s), Origin: o}
+	// value claim: the envelope's bytes as the registry it came from holds them, in the run's folder, so the
+	// hole stages them into its slot and the step's record names them by hash as any input (SPEC §12.7). The
+	// step may not read that registry (a federated source); the file is all it needs to check the claim.
+	if r.Value == "claim" {
+		if why := claimHoleProblem(cfg, r); why != "" {
+			return nil, why, false
+		}
+		dst := filepath.Join(cfg.RepoRoot, filepath.FromSlash(value))
+		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+			return nil, "not staged: " + err.Error(), false
+		}
+		if err := os.WriteFile(dst, s.envelope, 0o644); err != nil {
+			return nil, "not staged: " + err.Error(), false
+		}
+	}
 	id, err := workflowmod.QueueRun(ctx, l.c, req)
 	if err != nil {
 		return nil, "not queued: " + err.Error(), false

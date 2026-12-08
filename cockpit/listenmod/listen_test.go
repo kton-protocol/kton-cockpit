@@ -691,16 +691,17 @@ func TestListen_FromTheBeginningAJoinedSourcesPastRunsOnce(t *testing.T) {
 }
 
 // joinTheirs makes a second repository whose key this one trusts, says one describes there, and adds it
-// to this repository's federation as "theirs".
-func joinTheirs(t *testing.T, f *fixture, value string) {
+// to this repository's federation as "theirs". It answers that repository and the claim's id.
+func joinTheirs(t *testing.T, f *fixture, value string) (*testrepo.Repo, string) {
 	t.Helper()
 	theirs := testrepo.New(t)
 	raw := theirs.Config(t).Raw
 	raw.Claims.AllowedTemplates = append(raw.Claims.AllowedTemplates, "describes")
 	theirs.WriteConfig(t, raw)
 	theirs.Use(t)
-	if _, err := cockpit.New(cockpit.Start{}).Say(context.Background(), cockpit.SayRequest{Subject: f.step,
-		Template: "describes", Fields: map[string]string{"value": value}}); err != nil {
+	said, err := cockpit.New(cockpit.Start{}).Say(context.Background(), cockpit.SayRequest{Subject: f.step,
+		Template: "describes", Fields: map[string]string{"value": value}})
+	if err != nil {
 		t.Fatal(err)
 	}
 	f.r.Use(t)
@@ -722,6 +723,7 @@ func joinTheirs(t *testing.T, f *fixture, value string) {
 	}
 	ours.Federation.Sources = []source.Spec{spec}
 	f.r.WriteConfig(t, ours)
+	return theirs, said.ClaimID
 }
 
 // A listen-rule a package brings without one of the fields a rule needs gives no rules, and says which.
