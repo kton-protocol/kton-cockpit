@@ -27,7 +27,7 @@ Host acts record and sign nothing; a refusal of the command is the failure line.
 
 ## Building and checking it
 
-With ktonpkg v0.11.2 (v0.11.0 refuses the `bySurface` field) and kton-cockpit v0.5.20 or later (`ui list` shows host sources and side-bar trees); the surface switch needs a workbench that reads `session tree` (ui-shell, extension/surfaces-from-tree) and the session build with #481:
+With ktonpkg v0.11.2 (v0.11.0 refuses the `bySurface` field) and a kton-cockpit that links ktonpkg v0.11.2 (kton-cockpit's pin ac2c8a5, in the first release after v0.5.27); v0.5.27 and earlier can't read @4's Sessions composition, so stay on @3 there; the surface switch needs a workbench that reads `session tree` (ui-shell, extension/surfaces-from-tree) and the session build with #481:
 
 ```
 go install github.com/gitmick/ktonpkg/cmd/scope@v0.11.2
