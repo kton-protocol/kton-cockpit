@@ -1,14 +1,19 @@
-# Messages: requests and announcements, with their signer (?s), its label and its tier.
+# Messages: requests, announcements and withdrawals, with their signer (?s), its label and its tier. ?answers (what a
+# message answers), ?closes, ?evidence and ?about (what it refers to) are optional: the Home list "Answers to your requests"
+# ends an answer by a claim that refers to it.
 PREFIX nk:   <https://kton.dev/v/>
 PREFIX t:    <https://example.org/workbench-e2e/>
 PREFIX lab:  <https://kton.dev/v/lab/>
 PREFIX dct:  <http://purl.org/dc/terms/>
 PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
-SELECT ?msg ?kind ?area ?title ?text ?why ?from ?fromTier ?s ?when ?about WHERE {
-  VALUES ?kind { t:requests t:announces }
+SELECT ?msg ?kind ?area ?title ?text ?why ?from ?fromTier ?s ?when ?about ?answers ?closes ?evidence WHERE {
+  VALUES ?kind { t:requests t:announces t:withdraws }
   ?msg nk:predicate ?kind ; lab:area ?area ; lab:title ?title ; lab:text ?text ; nk:signer ?s ; dct:created ?when .
   OPTIONAL { ?msg lab:why ?why }
   OPTIONAL { ?msg nk:about ?about }
+  OPTIONAL { ?msg lab:answers ?answers }
+  OPTIONAL { ?msg lab:closes ?closes }
+  OPTIONAL { ?msg lab:evidence ?evidence }
   OPTIONAL { ?s rdfs:label ?from }
   OPTIONAL { ?s nk:tier ?fromTier }
 }

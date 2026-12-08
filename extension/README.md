@@ -22,6 +22,14 @@ workbench later; the workbench itself has no Lanes view, and sessions come from 
   signs.
 - **Compose / say / ask** from the command palette. Templates and their fields come from the
   cockpit's listing (`cockpit say --json`), never from files in the checkout.
+- **Waiting for you (Home)**: **Decisions waiting** lists the open proposals oldest first, each as `area · 3 d · from <signer>`;
+  a proposal whose `decider` column (optional, in the proposals query) names someone else is not listed or counted.
+  **Answers to your requests** lists the messages that answer a request this window's keys signed, oldest first, with the
+  count on the header only; `Actions…` has **Noted** (the sign dialog, prefilled: an `announces` with `answers` the answer and
+  text "noted"). An answer ends by a claim that refers to it (`answers`, or it cited in `evidence`, `closes` or `about`)
+  signed by the key that signed the request or by the person key (an agent key ends only answers to agent-key requests), or
+  by the requesting key withdrawing the request (a message of kind `withdraws` with `answers` the request). The messages query
+  must select `answers` (and `closes`, `evidence`, `about` to end answers that way) and include the `withdraws` kind.
 - **Surfaces**: surfaces come from the session module's control tree, read as claims through the cockpit (never from a file
   of the workgroup tool). That tree is not available yet, so the status-bar switch is hidden and the views show every area.
   With surfaces, the switch filters areas (by the lanes' areas) in the same window; a surface's session opens from the

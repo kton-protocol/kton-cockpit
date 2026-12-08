@@ -11,6 +11,7 @@ export function workbenchCommands(wb: () => Workbench | undefined): ReadonlyArra
     [CMD.openDecision, (msg: string) => wb()?.openDecision(msg)],
     [CMD.chooseOption, (msg: string, option: string) => wb()?.chooseOption(msg, option)],
     [CMD.openThread, (msg: string) => wb()?.openThread(msg)],
+    [CMD.answerActions, (n?: { id?: string }) => wb()?.answerActions(n?.id)],
     [CMD.switchSurface, (name?: string) => wb()?.switchSurface(name)],
     [CMD.openRecorder, () => wb()?.openRecorder()],
     [CMD.ask, () => wb()?.askCommand()],

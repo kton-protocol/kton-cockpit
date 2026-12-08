@@ -271,7 +271,8 @@ test("S2.1/S2.2: Home counts decisions and open messages; Inbox leaves out answe
   const home = h.trees["home"] ?? [];
   assert.equal(home[0]?.description, "2");
   assert.equal(home[0]?.children?.[0]?.command?.id, "ktonWorkbench.openDecision");
-  assert.equal(home[1]?.description, "1 open");
+  assert.equal(home.find((n) => n.id === "inbox")?.description, "1 open");
+  assert.equal(home.find((n) => n.id === "answers")?.description, "0", "no answers to wait for");
   assert.deepEqual((h.trees["inbox"] ?? []).map((n) => n.label), ["Check the notes"]);
   wb.openThread(M1);
   assert.match(h.panels.at(-1)?.html ?? "", /data-testid="claim-id">sha256:2{64}</);
@@ -2173,4 +2174,165 @@ test("F1: the timed tick reads the push blocks again (a review signed elsewhere 
   assert.equal(n, 1, "one read of the push blocks per tick");
   await wb.scheduler.runNow("inbox");
   assert.equal(n, 2);
+});
+
+// ---- W7 and W2: what waits for the person on Home
+const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
+const H = 3600_000;
+const REQ = (n: string, by: string, over: Record<string, string> = {}) => ({ msg: iri(n), kind: "https://example.org/v/requests", area: "qa", title: `Request ${n}`, text: "t", from: "me", fromTier: "self", s: agentIri(by), when: ago(10 * H), ...over });
+const ANS = (n: string, to: string, over: Record<string, string> = {}) => ({ msg: iri(n), kind: "https://example.org/v/announces", answers: iri(to), area: "ops", title: `Answer ${n}`, text: "t", from: "helper", fromTier: "self", s: agentIri("9999888877776666"), when: ago(2 * H), ...over });
+const PERSON_ONLY: WindowIdentity = { ...identity, agent: { role: "agent", keyName: "", keyId: "" } };
+async function withMessages(rows: Array<Record<string, string>>, cfg: Parameters<typeof setup>[0] = {}, id: WindowIdentity = PERSON_ONLY) {
+  const t = new FakeTransport();
+  t.answers["Q messages"] = rows;
+  const w = await setup(cfg, t, id);
+  const answers = (w.h.trees["home"] ?? []).find((n) => n.id === "answers");
+  return { ...w, answers, labels: (answers?.children ?? []).map((c) => c.label) };
+}
+
+test("W7: Decisions waiting: oldest first; each row says area · age · from <signer>; a proposal that names another decider is not listed or counted", async () => {
+  const t = new FakeTransport();
+  const mk = (n: string, over: Record<string, string>) => ({ msg: iri(n), area: "qa", title: `P${n}`, text: "t", why: "w", options: OPTIONS, from: "qa-requestor-claims", fromTier: "self", when: ago(5 * H), ...over });
+  t.answers["Q proposals"] = [mk("7", { when: ago(30 * 60_000) }), mk("8", { when: ago(3 * 24 * H), area: "ops" }), mk("9", { when: ago(2 * H), decider: "somebody-else" }), mk("a", { when: ago(2 * H), decider: PKID }), mk("b", { when: ago(5 * H), decider: "qa-decider" })];
+  const { h } = await setup({}, t);
+  const d = (h.trees["home"] ?? [])[0];
+  assert.equal(d?.id, "decisions");
+  assert.deepEqual(d?.children?.map((c) => c.label), ["P8", "Pb", "Pa", "P7"], "oldest first; P9 names someone else");
+  assert.equal(d?.description, "4", "not counted either");
+  assert.equal(h.status.get("decisions"), "4 decisions waiting");
+  assert.deepEqual(d?.children?.map((c) => c.description), ["ops · 3 d · from qa-requestor-claims (self)", "qa · 5 h · from qa-requestor-claims (self)", "qa · 2 h · from qa-requestor-claims (self)", "qa · 30 min · from qa-requestor-claims (self)"]);
+});
+
+test("W2: Answers to your requests: listed oldest first with area · age · from <signer>; click opens the thread; the count is on the header only", async () => {
+  const { h, answers, labels } = await withMessages([REQ("a", PKID), ANS("b", "a", { when: ago(2 * H) }), ANS("c", "a", { when: ago(5 * 60_000), title: "Newer answer", area: "qa" })]);
+  assert.deepEqual(labels, ["Answer b", "Newer answer"], "oldest first; one key: no key in the label");
+  assert.equal(answers?.description, "2");
+  assert.deepEqual(answers?.children?.map((c) => c.description), ["ops · 2 h · from helper (self)", "qa · 5 min · from helper (self)"]);
+  assert.deepEqual(answers?.children?.[0]?.command, { id: "ktonWorkbench.openThread", args: [iri("b")] });
+  assert.equal(h.status.get("decisions"), "2 decisions waiting", "the status item stays decisions-only");
+  // order in Home: right after Decisions waiting
+  assert.deepEqual((h.trees["home"] ?? []).slice(0, 2).map((n) => n.id), ["decisions", "answers"]);
+});
+
+test("W2: nothing waiting says what shows here; answers to somebody else's requests are not listed", async () => {
+  const none = await withMessages([]);
+  assert.deepEqual(none.answers?.children?.map((c) => c.label), ["No answers waiting. Answers to requests you signed show here."]);
+  assert.equal(none.answers?.description, "0");
+  const other = await withMessages([REQ("a", "5555666677778888"), ANS("b", "a")]);
+  assert.deepEqual(other.labels, ["No answers waiting. Answers to requests you signed show here."]);
+});
+
+test("W2: what ends an answer: a claim from the requesting key that answers it, cites it in evidence, closes it or is about it", async () => {
+  for (const ref of [{ answers: iri("b") }, { evidence: `${iri("x")} ${iri("b")}` }, { closes: iri("b") }, { about: iri("b") }]) {
+    const w = await withMessages([REQ("a", PKID), ANS("b", "a"), { msg: iri("e"), kind: "https://example.org/v/announces", area: "qa", title: "Seen", text: "t", s: agentIri(PKID), when: ago(H), ...ref }]);
+    assert.deepEqual(w.labels, ["No answers waiting. Answers to requests you signed show here."], JSON.stringify(ref));
+  }
+});
+
+test("W2: the person key ends an answer to an agent request; an agent key does not end one to a person request", async () => {
+  // the request was signed by the agent key; the person key answers the answer: ended
+  const agentReq = await withMessages([REQ("a", AKID), ANS("b", "a"), { ...ANS("e", "b", { area: "qa" }), s: agentIri(PKID) }], {}, identity);
+  assert.equal(agentReq.answers?.description, "0");
+  // the request was the person's; a claim by the agent key about the answer does not end it
+  const personReq = await withMessages([REQ("a", PKID), ANS("b", "a"), { ...ANS("e", "b", { area: "qa" }), s: agentIri(AKID) }], {}, identity);
+  assert.deepEqual(personReq.labels, ["Answer b (qa-decider)"]);
+  // an agent key ends only answers to agent-key requests: its own request's answer is ended by it
+  const agentOwn = await withMessages([REQ("a", AKID), ANS("b", "a"), { ...ANS("e", "b", { area: "qa" }), s: agentIri(AKID) }], {}, identity);
+  assert.equal(agentOwn.answers?.description, "0");
+  // somebody else's claim never ends it
+  const stranger = await withMessages([REQ("a", PKID), ANS("b", "a"), { ...ANS("e", "b", { area: "qa" }), s: agentIri("7777777777777777") }]);
+  assert.deepEqual(stranger.labels, ["Answer b"]);
+});
+
+test("W2: the requesting key withdrawing the request ends its answers; a newer request without a reference does not", async () => {
+  const withdrawn = await withMessages([REQ("a", PKID), ANS("b", "a"), { msg: iri("w"), kind: "https://example.org/v/withdraws", area: "qa", title: "Withdrawn", text: "t", answers: iri("a"), s: agentIri(PKID), when: ago(H) }]);
+  assert.equal(withdrawn.answers?.description, "0");
+  // somebody else's withdrawal does not
+  const other = await withMessages([REQ("a", PKID), ANS("b", "a"), { msg: iri("w"), kind: "https://example.org/v/withdraws", area: "qa", title: "Withdrawn", text: "t", answers: iri("a"), s: agentIri("7777777777777777"), when: ago(H) }]);
+  assert.deepEqual(other.labels, ["Answer b"]);
+  // a newer request with no reference to the answer
+  const newer = await withMessages([REQ("a", PKID), ANS("b", "a"), REQ("n", PKID, { when: ago(60_000), title: "Newer request" })]);
+  assert.deepEqual(newer.labels, ["Answer b"]);
+});
+
+test("W2: with both keys the row names the requesting key; with one it does not; an answer this window signed itself is not waiting", async () => {
+  const both = await withMessages([REQ("a", PKID), ANS("b", "a"), REQ("c", AKID), ANS("d", "c", { when: ago(H) })], {}, identity);
+  assert.deepEqual(both.labels, ["Answer b (qa-decider)", "Answer d (qa-decider-agent)"]);
+  const onlyPerson = await withMessages([REQ("a", PKID), ANS("b", "a")]);
+  assert.deepEqual(onlyPerson.labels, ["Answer b"]);
+  const mine = await withMessages([REQ("a", PKID), ANS("b", "a", { s: agentIri(AKID) })], {}, identity);
+  assert.equal(mine.answers?.description, "0");
+});
+
+test("W2: Noted opens the sign dialog prefilled (announces, answers=<the answer>, text noted): never a one-click sign", async () => {
+  const t = new FakeTransport();
+  t.templateList = [...TEMPLATES.filter((x) => x.name !== "announces"), { name: "announces", fields: { area: { type: "string", required: true }, title: { type: "string", required: true }, text: { type: "string", required: true }, answers: { type: "ref" } }, target: "either" } as TemplateInfo];
+  t.answers["Q messages"] = [REQ("a", PKID), ANS("b", "a", { title: "Here is the file" })];
+  const { h, wb } = await setup({}, t);
+  // the row has the Actions… menu (a contextValue the menu keys on)
+  const row = ((h.trees["home"] ?? []).find((n) => n.id === "answers")?.children ?? [])[0];
+  assert.equal(row?.contextValue, "answer");
+  h.picks = ["Noted (opens the sign dialog)"];
+  const done = wb.answerActions(row?.id);
+  await new Promise((r) => setTimeout(r, 20));
+  // the dialog is open, nothing is signed until the person ticks and signs
+  assert.equal(t.says.length, 0, "no one-click sign");
+  assert.equal(h.dialogs.length, 1, h.errors.join("; "));
+  const detail = h.dialogs[0]?.detail ?? "";
+  assert.match(detail, /announces/);
+  assert.match(detail, /noted/);
+  assert.match(detail, new RegExp(iri("b").slice(-20)));
+  h.confirmAnswer = false; // the person cancels
+  await done;
+  assert.equal(t.says.length, 0);
+});
+
+test("a withdrawal is no open message: the Inbox and the count leave it out", async () => {
+  const w = await withMessages([REQ("a", PKID), { msg: iri("w"), kind: "https://example.org/v/withdraws", area: "qa", title: "Withdrawn", text: "t", answers: iri("a"), s: agentIri(PKID), when: ago(H) }]);
+  assert.deepEqual((w.h.trees["inbox"] ?? []).map((n) => n.label), ["Request a"]);
+  assert.equal((w.h.trees["home"] ?? []).find((n) => n.id === "inbox")?.description, "1 open");
+});
+
+test("W2: only a request has answers that wait: Noted on an answer does not ping-pong, and a reply to a plain announcement is not listed", async () => {
+  // A (person key) requests R; B answers it with X; A notes X with N (an announces answering X)
+  const N = { ...ANS("n", "x", { area: "qa", title: "Noted: done", when: ago(60_000) }), s: agentIri(PKID) };
+  const rows = [REQ("r", PKID), ANS("x", "r", { title: "done", s: agentIri("9999888877776666") }), N];
+  const a = await withMessages(rows);
+  assert.deepEqual(a.labels, ["No answers waiting. Answers to requests you signed show here."], "A's list: X is ended by the Noted, and nothing else waits");
+  // B's window: B signed X, so N (an answer to X) must not land in B's list
+  const B = "9999888877776666";
+  const b = await withMessages(rows, {}, { ...identity, person: { ...identity.person, keyId: B, keyName: "qa-helper" }, agent: { role: "agent", keyName: "", keyId: "" } });
+  assert.deepEqual(b.labels, ["No answers waiting. Answers to requests you signed show here."], "B's list stays empty: no 'Noted: done'");
+  // a reply to A's plain announcement is not listed either
+  const announce = { ...REQ("p", PKID), kind: "https://example.org/v/announces", title: "FYI" };
+  const c = await withMessages([announce, ANS("q", "p", { title: "Thanks" })]);
+  assert.deepEqual(c.labels, ["No answers waiting. Answers to requests you signed show here."]);
+});
+
+test("W7: a decider written as the signer label, the key's name, the person IRI or the identity's name matches this window, in any case; the agent key never does", async () => {
+  const t = new FakeTransport();
+  const mk = (n: string, decider: string) => ({ msg: iri(n), area: "qa", title: `P${n}`, text: "t", why: "w", options: OPTIONS, from: "x", fromTier: "self", when: ago(H), decider });
+  t.answers["Q proposals"] = [mk("1", "QA-Decider-Claims (person)"), mk("2", "qa-decider"), mk("3", agentIri(PKID)), mk("4", "someone-else-claims (person)"), mk("5", "qa-decider-agent"), mk("6", "qa-decider-agent-claims (agent)"), mk("7", "somebody, QA-DECIDER-claims")];
+  const { h } = await setup({}, t);
+  assert.deepEqual((h.trees["home"] ?? [])[0]?.children?.map((c) => c.label).sort(), ["P1", "P2", "P3", "P7"]);
+});
+
+test("N2: a Noted (an announces with answers=<it> and the text exactly 'noted') is no open item: it is not in the Inbox or its count; the noted message says who noted it, in the Inbox and in the thread; 'noted, thanks' is a normal message", async () => {
+  const note = (n: string, to: string, text: string, over: Record<string, string> = {}) => ({ ...ANS(n, to, { area: "qa", title: `Noted: ${n}`, text, when: ago(2 * H), from: "qa-requestor-claims" }), ...over });
+  const w = await withMessages([ANS("x", "a", { title: "The file", area: "qa", when: ago(5 * H) }), note("n", "x", "noted"), note("m", "x", "noted, thanks", { title: "Thanks" }), note("k", "x", "Noted")], {}, PERSON_ONLY);
+  const inbox = w.h.trees["inbox"] ?? [];
+  // the exact text is no open row; a longer text and another case are normal messages
+  assert.deepEqual(inbox.map((n) => n.label).sort(), ["Noted: k", "Thanks", "The file"]);
+  const home = (w.h.trees["home"] ?? []).find((n) => n.id === "inbox");
+  assert.equal(home?.description, "3 open", "the Noted is not counted");
+  // the noted message carries the muted note
+  const row = inbox.find((n) => n.label === "The file");
+  assert.match(row?.description ?? "", / · noted by qa-requestor-claims \(self\) · 2 h$/);
+  assert.doesNotMatch(inbox.find((n) => n.label === "Thanks")?.description ?? "", /noted by/);
+  // and in its thread
+  w.wb.openThread(iri("x"));
+  assert.match(w.h.panels.at(-1)?.html ?? "", /data-testid="noted">noted by qa-requestor-claims \(self\) · 2 h</);
+  // only an announces counts: the same text as a request is a normal message
+  const req = await withMessages([ANS("x", "a", { title: "The file", area: "qa" }), { ...note("n", "x", "noted"), kind: "https://example.org/v/requests", title: "A request" }], {}, PERSON_ONLY);
+  assert.ok((req.h.trees["inbox"] ?? []).some((n) => n.label === "A request"));
 });
