@@ -1,5 +1,7 @@
 # workgroup@3: sessions from the session module in the workbench side bar (workbench MVP)
 
+> **Superseded by workgroup@4** (the same, plus `tree.bySurface` so the Sessions tree follows the chosen surface). New windows install @4 once their cockpit is the first release after v0.5.27 or later (it reads `bySurface`).
+
 cockpit-runtime's package for the workbench MVP (formats: ui-shell FORMATS-host.md). It carries **ids and shapes
 only**: no command line is in the package. The window's own `.kton/local/host.json` maps each id to a command
 line; an id the window does not map is not offered.
