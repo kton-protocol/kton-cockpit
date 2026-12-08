@@ -3,7 +3,7 @@
 ## v0.5.23 — 2026-12-08
 
 Brings the workbench work since v0.5.22 to the windows (MH 08.12.): no Lanes view and no surfaces file (#424),
-side-bar trees that re-read in an open window (#428, F5), a push block (#432-#434), Home's decisions waiting
+side-bar trees that re-read in an open window (#428), a push block (#432-#434), Home's decisions waiting
 and answers to your requests (#436, #438), opening a claim by id (#439) and the Claim page's signed files
 (#441, #443, #445). In the cockpit: `say` records per claim what it kept and `ask kept` reads it (#442,
 #444), and flush.log names every flush (#421). kton v0.5.4, ktonpkg v0.11.0, unchanged. Reviewed by
@@ -60,9 +60,10 @@ kton-review.
 - **Open a claim by id** (#439, #440): any claim this window can read, from 8 hex digits, `sha256:<hex>` or
   its IRI, opens as a read-only Claim page.
 - **The Claim page's Signed files** (#441, #445): each file the claim signed opens in the version that was
-  signed, from the kept copy and checked against its hash, never from the working copy. With this cockpit's
-  keep records (`ask kept`, below) the rows take their path and "changed since" from the record for any
-  claim, not only for files the window signed; an older cockpit leaves the page as before.
+  signed, from the kept copy and checked against its hash, never from the working copy. For a claim said with
+  this cockpit, the rows take their path and "changed since" from its keep record (`ask kept`, above; only
+  files the claim signed), not only for files the window signed; for other claims, and with an older cockpit,
+  the page is as before.
 - **Claim page fixes** (#443, #437): no sideways scroll at narrow widths, untitled references read "<template>
   by <signer>", a file subject shows only under Signed files, a withdrawal shows once; muted text is muted in
   Light Modern too; a signing dialog says why it holds back a re-plan.
