@@ -5,10 +5,12 @@ package oxigraph_test
 import (
 	"context"
 	"encoding/json"
+	"net/url"
 	"os/exec"
 	"path/filepath"
 	"sort"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -86,13 +88,14 @@ func stagingLeft(t *testing.T, d *oxigraph.Daemon) []string {
 // walWatch records, for each write the daemon is sent, the write-ahead log it added (what that one transaction
 // committed): the largest, where it was sent from, and the total.
 type walWatch struct {
-	mu         sync.Mutex
-	store      string
-	last       int64
-	max, total int64
-	maxFrames  []string
-	maxPath    string
-	writes     int
+	mu          sync.Mutex
+	store       string
+	last        int64
+	max, total  int64
+	maxFrames   []string
+	maxPath     string
+	writes      int
+	stepUpdates int // the updates firstBuildInSteps sent
 }
 
 func watchWAL(store string) (*walWatch, func()) {
@@ -112,6 +115,12 @@ func watchWAL(store string) (*walWatch, func()) {
 		}
 		w.last = now
 		w.writes++
+		for _, f := range r.Frames {
+			if r.Path == "/update" && strings.HasPrefix(f, "(*Daemon).firstBuildInSteps:") {
+				w.stepUpdates++
+				break
+			}
+		}
 	})
 	return w, undo
 }
@@ -165,6 +174,11 @@ func TestOxigraph_AFirstBuildWritesTheViewInBoundedSteps(t *testing.T) {
 	}
 	t.Logf("one update: largest write %d B of %d (%s %v); in steps: largest %d B of %d (%s %v)",
 		wOne.max, wOne.total, wOne.maxPath, wOne.maxFrames, wSteps.max, wSteps.total, wSteps.maxPath, wSteps.maxFrames)
+	// The records graph a chunk of 2 record graphs at a time: 8 activities and their claims take at least 5 updates
+	// with the listing, where one copy of them all takes 2.
+	if wSteps.stepUpdates < 5 {
+		t.Errorf("the first build sent %d updates of its own; want the records copied in steps of 2", wSteps.stepUpdates)
+	}
 	if wSteps.max*3 > wOne.max {
 		t.Errorf("the largest write of the build in steps is %d bytes of log, the one-update build's %d: want under a third", wSteps.max, wOne.max)
 	}
@@ -266,6 +280,13 @@ func TestOxigraph_ADaemonKilledInAFirstBuildIsStartedAgainAndTheBuildCompletes(t
 	}
 	if oxigraph.OptimizeRuns() == opt {
 		t.Error("the start after the kill did not flush")
+	}
+	// What a build killed before its mark left in the view's graphs, and that this build does not write: a record
+	// the registry no longer holds, say. The view must not keep it.
+	for _, g := range []string{oxigraph.ViewIRI(v.Slot), oxigraph.ChainIRI(v.Slot)} {
+		if _, err := d2.Post(ctx, "/update", "", url.Values{"update": {"INSERT DATA { GRAPH <" + g + "> { <urn:x:stray> <urn:x:p> \"left by a killed build\" } }"}}); err != nil {
+			t.Fatal(err)
+		}
 	}
 	v2, err := d2.Prepare(ctx, cfg, keys(t, cfg))
 	if err != nil {
