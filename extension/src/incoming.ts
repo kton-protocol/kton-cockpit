@@ -25,18 +25,29 @@ export const KEEP = 500;
 const PAGE = 10_000;
 const NS = "PREFIX nk: <https://kton.dev/v/>\nPREFIX dct: <http://purl.org/dc/terms/>\nPREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>\n";
 
-/** The claims this window reads, newest first, with their template, signer and a title: one ask for a whole batch, matched by id here. */
-export const DETAIL_QUERY = `${NS}SELECT ?c ?pred ?tpl ?from ?when ?title WHERE {
+/** How many claim ids one ask names. */
+export const CHUNK = 200;
+
+/** An id of a claim as the feed names it: 64 hex, after `sha256:` or the kton IRI; anything else is no id and never reaches a query. */
+export const hexOf = (v: string | undefined): string | undefined => /^(?:sha256:|https:\/\/kton\.dev\/o\/)?([0-9a-f]{64})$/.exec(v ?? "")?.[1];
+
+/** `VALUES ?<name> { <iri> … }` over validated hex only (the text is built from nothing but 64 hex digits and a fixed prefix). */
+const valuesOf = (name: string, hexes: readonly string[]): string => `VALUES ?${name} { ${hexes.filter((h) => /^[0-9a-f]{64}$/.test(h)).map((h) => `<https://kton.dev/o/${h}>`).join(" ")} }`;
+
+/** The claims named (at most one chunk), whenever they were made: their template, signer and a title. Only what this window reads comes back. */
+export const detailQuery = (hexes: readonly string[]): string => `${NS}SELECT ?c ?pred ?tpl ?from ?when ?title WHERE {
+  ${valuesOf("c", hexes)}
   ?c a nk:Claim .
   OPTIONAL { ?c nk:predicate ?pred }
   OPTIONAL { ?c nk:template ?tpl }
   OPTIONAL { ?c nk:signer ?s . ?s rdfs:label ?from }
   OPTIONAL { ?c dct:created ?when }
   OPTIONAL { ?c ?tp ?title . FILTER(STRENDS(STR(?tp), "/title")) }
-} ORDER BY DESC(?when) LIMIT 2000`;
+} LIMIT 5000`;
 
-/** Every listen-ran claim (a package's template, found by its name): which claim it names, the workflow or action, its state and its signer. One ask for a whole batch. */
-export const RAN_QUERY = `${NS}SELECT ?claim ?workflow ?action ?state ?joined ?listener WHERE {
+/** The listen-ran claims (a package's template, found by its name) that name one of these claims: the workflow or action, state, wake id and signer. */
+export const ranQuery = (hexes: readonly string[]): string => `${NS}SELECT ?claim ?workflow ?action ?state ?joined ?listener WHERE {
+  ${valuesOf("claim", hexes)}
   ?r a nk:Claim ; nk:predicate ?p .
   FILTER(STRENDS(STR(?p), "/listen-ran"))
   ?r ?pc ?claim . FILTER(STRENDS(STR(?pc), "/claim"))
@@ -45,7 +56,7 @@ export const RAN_QUERY = `${NS}SELECT ?claim ?workflow ?action ?state ?joined ?l
   OPTIONAL { ?r ?ps ?state . FILTER(STRENDS(STR(?ps), "/state")) }
   OPTIONAL { ?r ?pj ?joined . FILTER(STRENDS(STR(?pj), "/joined")) }
   OPTIONAL { ?r nk:signer ?sg . ?sg rdfs:label ?listener }
-} LIMIT 2000`;
+} LIMIT 5000`;
 
 export const INCOMING_TEXT = {
   noListener: "no listener",
@@ -53,8 +64,6 @@ export const INCOMING_TEXT = {
   /** a wake the listener's action joined: where it stands in its session */
   woke: (listener: string, session: string, state: "kept" | "delivered") => `ran ${listener} \u2192 woke ${session} \u00b7 ${state === "delivered" ? "delivered" : "kept (session not running)"}`,
 } as const;
-
-const hexOf = (v: string | undefined): string | undefined => /([0-9a-f]{64})$/.exec(v ?? "")?.[1];
 
 export class Incoming {
   /** newest first */
@@ -121,16 +130,23 @@ export class Incoming {
 
   /** The listed rows: only the claims this window can read (one detail ask), with what a listener ran (one more ask), both for the whole batch. */
   async rows(): Promise<IncomingRow[]> {
-    if (!this.entries.length) return [];
-    const [detail, ran] = await Promise.all([this.t.ask({ query: "sparql", sparql: DETAIL_QUERY, format: "sparql-results+json", timeoutSeconds: 60 }), this.t.ask({ query: "sparql", sparql: RAN_QUERY, format: "sparql-results+json", timeoutSeconds: 60 })]);
-    if (!detail.ok) return [];
+    // the ids come from the feed: only 64 hex digits go into a query, a chunk of them per ask, however old the claims are
+    const hexes = [...new Set(this.entries.map((e) => hexOf(e.id)).filter((h): h is string => !!h))];
+    if (!hexes.length) return [];
     const readable = new Map<string, Record<string, string>>();
-    for (const r of rowsOf(detail.value)) {
-      const h = hexOf(r["c"]);
-      if (h && !readable.has(h)) readable.set(h, r);
+    const ranRows: Array<Record<string, string>> = [];
+    for (let i = 0; i < hexes.length; i += CHUNK) {
+      const chunk = hexes.slice(i, i + CHUNK);
+      const [detail, ran] = await Promise.all([this.t.ask({ query: "sparql", sparql: detailQuery(chunk), format: "sparql-results+json", timeoutSeconds: 60 }), this.t.ask({ query: "sparql", sparql: ranQuery(chunk), format: "sparql-results+json", timeoutSeconds: 60 })]);
+      if (detail.ok) {
+        for (const r of rowsOf(detail.value)) {
+          const h = hexOf(r["c"]);
+          if (h && !readable.has(h)) readable.set(h, r);
+        }
+      }
+      if (ran.ok) ranRows.push(...rowsOf(ran.value));
     }
     const ranBy = new Map<string, string[]>();
-    const ranRows = ran.ok ? rowsOf(ran.value) : [];
     // the wakes a listener's action joined: one ask for every wake of the session module, never one per row. A cockpit without the method
     // (or with no session home) says nothing here and the line stays as without the wake.
     const wakes = new Map<string, { session: string; state: "kept" | "delivered" }>();
