@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { crc32, deflateRawSync } from "node:zlib";
 import { listZip, readEntry } from "../src/trace/zip.js";
-import { frameAt, isJpeg, isRemovedTrace, isTrace, parseTraceLines, parseTraceZip, REMOVED_TEXT, TraceReader, TraceSource } from "../src/trace/reader.js";
+import { frameAt, isJpeg, MAX_FRAME_BYTES, isRemovedTrace, isTrace, parseTraceLines, parseTraceZip, REMOVED_TEXT, TraceReader, TraceSource } from "../src/trace/reader.js";
 import { answerLine, durationText, moveT, nearestIndex, startIndex, tracePage, traceTitle } from "../src/trace/view.js";
 import { csp } from "../src/ui/pages.js";
 import { artifactTarget, type ArtifactTarget } from "../src/ui/artifacts.js";
@@ -372,4 +372,48 @@ test("e2e seed: make-trace.mjs builds an archive the reader reads: three calls (
   const jpg = Buffer.from((a as { src: string }).src.split(",")[1] as string, "base64");
   assert.ok(isJpeg(jpg) && jpg.at(-2) === 0xff && jpg.at(-1) === 0xd9, "starts with SOI and ends with EOI");
   assert.deepEqual(s.frame(1), (s.frame(2)), "the first call's frame is the one 150 ms later (the same JPEG)");
+});
+
+test("frame at t: a frame's jpeg is read up to MAX_FRAME_BYTES, never more", () => {
+  assert.equal(MAX_FRAME_BYTES, 4 * 1024 * 1024, "the cap is 4 MiB");
+  // sizes by literal, not by the constant: a raised cap must fail here
+  const head = Buffer.from([0xff, 0xd8, 0xff, 0xe0]);
+  const big = Buffer.concat([head, Buffer.alloc(4 * 1024 * 1024)]);
+  const r = source([{ name: "resources/f1.jpeg", data: big }]).frame(1);
+  assert.ok("none" in r && /cannot be read/.test(r.none), "over the cap is refused");
+  const ok = Buffer.concat([head, Buffer.alloc(4 * 1024 * 1024 - head.length)]);
+  assert.ok("src" in source([{ name: "resources/f1.jpeg", data: ok }]).frame(1), "exactly the cap is read");
+});
+
+test("page: a frame reply for an index that is no longer selected is ignored; the one for the selected call is shown", () => {
+  const html = tracePage("t", { sha256: `sha256:${"1".repeat(64)}`, ...parseTraceLines(WITH_FRAMES) }, "N");
+  const script = /<script nonce="N">([\s\S]*)<\/script>/.exec(html)?.[1] ?? "";
+  const el = (dataset: Record<string, string> = {}) => {
+    const classes = new Set<string>();
+    return { dataset, hidden: true, textContent: "", src: "", classList: { toggle: (c: string, on: boolean) => (on ? classes.add(c) : classes.delete(c)) }, setAttribute: () => undefined, removeAttribute: (a: string) => { if (a === "src") (el as unknown as { gone: boolean }).gone = true; }, scrollIntoView: () => undefined, addEventListener: () => undefined };
+  };
+  const rows = [1, 2, 3].map((i) => el({ i: String(i), caption: `#${i} caption` }));
+  const img = el();
+  const note = el();
+  const caption = el();
+  const strip = el({ starts: "[0,100,8400]", total: "8420" });
+  const byId: Record<string, ReturnType<typeof el>> = { caption, "frame-img": img, "frame-note": note, strip };
+  const handlers: Record<string, (e: unknown) => void> = {};
+  const posted: Array<{ kind: string; index: number }> = [];
+  const doc = { body: { dataset: { t: "2" } }, querySelectorAll: (q: string) => (q === "li[data-i]" ? rows : []), getElementById: (id: string) => byId[id], addEventListener: (n: string, f: (e: unknown) => void) => (handlers[n] = f) };
+  const win = { addEventListener: (n: string, f: (e: unknown) => void) => (handlers["w:" + n] = f) };
+  new Function("document", "window", "acquireVsCodeApi", script)(doc, win, () => ({ postMessage: (m: { kind: string; index: number }) => posted.push(m) }));
+  assert.deepEqual(posted.map((m) => m.index), [2], "the failing call is asked for first");
+  handlers["keydown"]?.({ key: "ArrowDown", preventDefault: () => undefined });
+  assert.deepEqual(posted.map((m) => m.index), [2, 3]);
+  const reply = (index: number, src: string) => (handlers["w:message"] as (e: unknown) => void)({ data: { kind: "frame", index, src } });
+  reply(2, "data:image/jpeg;base64,AAAA");
+  assert.equal(img.hidden, true, "the answer for call 2 is stale: call 3 is selected");
+  assert.equal(img.src, "");
+  reply(3, "data:image/jpeg;base64,BBBB");
+  assert.equal(img.src, "data:image/jpeg;base64,BBBB");
+  assert.equal(img.hidden, false);
+  reply(3, "https://example.invalid/x.jpg");
+  assert.equal(img.hidden, true, "anything but a data:image/jpeg URL is not shown");
+  assert.equal(img.src, "data:image/jpeg;base64,BBBB", "and the image source is not set from it");
 });
