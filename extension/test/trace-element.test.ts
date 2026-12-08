@@ -195,8 +195,23 @@ test("page: snapshot markup never reaches the page: the page holds no snapshot t
   assert.ok(!html.includes("alert(") && !html.includes("s3cret") && !html.includes("<img src=x"), "nothing of a snapshot is in the page");
   const script = /<script nonce="N">([\s\S]*)<\/script>/.exec(html)?.[1] ?? "";
   assert.ok(script.includes("trace-el-table") && !/innerHTML|outerHTML|insertAdjacentHTML|document\.write/.test(script), "the table is built with createElement and textContent");
-  assert.match(html, /data-testid="trace-follow-call"/);
+  assert.match(html, /<button type="button" class="fbtn" data-follow="button" aria-label="Follow this element: button" title="Follow this element: button" data-testid="trace-follow-call">Follow<\/button>/);
   assert.match(html, /<datalist id="sels"><option value="button"><\/option><\/datalist>/);
   assert.match(html, /<details class="follow" id="follow"/);
   assert.match(html, /<label for="sel-input">Selector, or role and name<\/label>/);
+});
+
+test("page: every call with a selector has a focusable Follow button; it shows on the selected row, on hover and on focus, and is never display:none", () => {
+  const trace = parseTraceZip(zipOf(TRACE + "\n" + line({ type: "before", callId: "c9", startTime: 300, method: "screenshot", params: {} }) + "\n" + line({ type: "before", callId: "c8", startTime: 310, method: "click", params: { selector: 'a"b<i>' } })), `sha256:${"5".repeat(64)}`) as TraceSource;
+  const html = tracePage("t", trace.trace, "N");
+  const rows = html.split("<li ").slice(1);
+  assert.equal(rows.length, 3);
+  assert.deepEqual(rows.map((r) => /<button type="button" class="fbtn"/.test(r)), [true, false, true], "a button on every row that has a selector");
+  assert.ok(!/<button[^>]*tabindex="-1"/.test(html.split("</ol>")[0] ?? ""), "none is taken out of the tab order");
+  assert.match(html, /aria-label="Follow this element: a&quot;b&lt;i&gt;" title="Follow this element: a&quot;b&lt;i&gt;"/, "the selector is escaped in the label");
+  const css = /<style nonce="N">([\s\S]*?)<\/style>/.exec(html)?.[1] ?? "";
+  assert.match(css, /\.tr \.fbtn\{[^}]*opacity:0\}/, "hidden by opacity, so it stays focusable");
+  assert.match(css, /\.tr li\.sel \.fbtn,\.tr li:hover \.fbtn,\.tr li:focus-within \.fbtn,\.tr \.fbtn:focus\{opacity:1\}/);
+  assert.ok(!/\.fbtn[^{]*\{[^}]*display:\s*none/.test(css) && !/\.fbtn[^{]*\{[^}]*visibility:\s*hidden/.test(css), "never display:none or visibility:hidden");
+  assert.match(css, /\.tr \.el-error\{color:var\(--wb-muted\)\}/, "the refusal stays muted");
 });

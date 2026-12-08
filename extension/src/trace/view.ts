@@ -58,9 +58,9 @@ const STYLE = `
 .tr .strip{width:100%;height:20px;display:block;margin-top:8px;cursor:pointer} .tr .tick{fill:var(--wb-muted)} .tr .tick.fail{fill:var(--vscode-errorForeground)} .tr .tick.sel{fill:var(--vscode-focusBorder)}
 .tr #caption{color:var(--vscode-foreground);margin-top:6px}
 .tr .follow summary{cursor:pointer;font-weight:600} .tr .follow label{display:block;margin:6px 0 2px} .tr .follow input{width:100%;max-width:520px;box-sizing:border-box;font:inherit} .tr .follow .go{margin-top:6px}
-.tr .fbtn{margin:2px 0 0;font-size:11px;padding:0 6px;background:transparent;color:var(--vscode-textLink-foreground);border:1px solid var(--vscode-panel-border)}
+.tr .fbtn{margin:2px 0 0;font-size:11px;padding:0 6px;background:transparent;color:var(--vscode-textLink-foreground);border:1px solid var(--vscode-panel-border);opacity:0} .tr li.sel .fbtn,.tr li:hover .fbtn,.tr li:focus-within .fbtn,.tr .fbtn:focus{opacity:1}
 .tr table.el{border-collapse:collapse;width:100%;margin-top:6px} .tr table.el th,.tr table.el td{border-bottom:1px solid var(--vscode-panel-border);padding:2px 6px;text-align:left;vertical-align:top;overflow-wrap:anywhere}
-.tr table.el td.chg{border-left:3px solid var(--vscode-focusBorder);font-weight:600} .tr table.el .muted{color:var(--wb-muted)} .tr .el-error{color:var(--vscode-errorForeground)}
+.tr table.el td.chg{border-left:3px solid var(--vscode-focusBorder);font-weight:600} .tr table.el .muted{color:var(--wb-muted)} .tr .el-error{color:var(--wb-muted)}
 @media (min-width:800px){.tr{grid-template-columns:40% 1fr;grid-template-areas:"calls frame" "calls follow";align-items:start}} @media (max-width:799px){.tr .extra{display:none} .tr .frame{max-height:40vh;overflow:hidden} .tr .frame img{max-height:calc(40vh - 90px)}}`;
 
 /** The part of the page script that asks for an element and draws its table: every string goes in through textContent. */
@@ -97,7 +97,7 @@ function row(c: TraceCall, zero: number): string {
   const caption = `#${c.index} ${c.label}${c.selector ? ` ${c.selector}` : ""}`;
   const at = `${caption} · ${(Math.max(0, c.startMs - zero) / 1000).toFixed(1)} s`;
   const dur = c.durationMs !== undefined ? `<span class="dur">${esc(durationText(c.durationMs))}</span>` : "";
-  return `<li tabindex="-1" data-i="${c.index}" data-caption="${esc(at)}" data-testid="trace-call"><div class="l1"><span class="what">${esc(caption)}</span>${dur}</div>${c.selector ? `<button type="button" class="fbtn" data-follow="${esc(c.selector)}" data-testid="trace-follow-call">Follow this element</button>` : ""}${c.error ? `<div class="l2" data-testid="trace-error">${esc(c.error)}</div>` : ""}</li>`;
+  return `<li tabindex="-1" data-i="${c.index}" data-caption="${esc(at)}" data-testid="trace-call"><div class="l1"><span class="what">${esc(caption)}</span>${dur}</div>${c.selector ? `<button type="button" class="fbtn" data-follow="${esc(c.selector)}" aria-label="${esc(`Follow this element: ${c.selector}`)}" title="${esc(`Follow this element: ${c.selector}`)}" data-testid="trace-follow-call">Follow</button>` : ""}${c.error ? `<div class="l2" data-testid="trace-error">${esc(c.error)}</div>` : ""}</li>`;
 }
 
 /** The time strip: a tick per call along the trace (a failed call's tick is taller and red). */
