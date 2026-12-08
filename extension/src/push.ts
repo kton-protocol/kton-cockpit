@@ -65,13 +65,15 @@ export function missingReason(missing: readonly string[], total: number): string
 }
 
 /** The model of one push block; `st` is the review state at base "@upstream" or why it cannot be said. */
-export function pushModel(input: { readonly repo: string; readonly branch: string; readonly st: ReviewedState | { readonly why: string }; readonly reviews: ReadonlyArray<Record<string, { value?: string }>>; readonly now: number }): PushModel {
+export function pushModel(input: { readonly repo: string; readonly name?: string; readonly branch: string; readonly st: ReviewedState | { readonly why: string }; readonly reviews: ReadonlyArray<Record<string, { value?: string }>>; readonly now: number }): PushModel {
   const { repo, branch, st } = input;
+  // the block's own title (the package's label), else the repository's folder name: one block per repository reads alike otherwise
+  const name = input.name?.trim() || repo.split("/").filter(Boolean).pop() || repo;
   const target = `${repo}@${branch}`;
   const label = `Push to origin/${branch}`;
-  if ("why" in st) return { repo, branch, target, state: "unavailable", header: `${branch}: ${st.why}`, rows: [], act: { label, disabled: st.why } };
+  if ("why" in st) return { repo, branch, target, state: "unavailable", header: name, rows: [], act: { label, disabled: st.why } };
   const age = fetchedAgo(st.upstream?.fetchedAt, input.now);
-  if (st.commits.length === 0) return { repo, branch, target, state: "nothing", header: `${branch}: nothing to push${age ? ` · ${age}` : ""}`, rows: [] };
+  if (st.commits.length === 0) return { repo, branch, target, state: "nothing", header: `${name} · ${branch}: nothing to push${age ? ` · ${age}` : ""}`, rows: [] };
   const rows: PushRow[] = st.commits.map((c) => {
     const r = reviewOfCommit(c.sha, input.reviews);
     return { sha: c.sha, short: c.sha.slice(0, SHORT), subject: c.subject, ...(r ? { reviewer: r.reviewer, ...(r.reviewId ? { reviewId: r.reviewId } : {}) } : {}) };
@@ -81,7 +83,7 @@ export function pushModel(input: { readonly repo: string; readonly branch: strin
   const ordered = [...missing, ...rows.filter((r) => r.reviewer !== undefined)];
   const n = rows.length;
   const state = `${missing.length === 0 ? "all reviewed" : `${missing.length} without review`}`;
-  const header = `${branch}: ${n} ${plural(n, "commit", "commits")} not on origin/${branch} · ${state}${age ? ` · ${age}` : ""}${st.truncated ? ` · ${st.capped ?? "not all checked"}` : ""}`;
+  const header = `${name} · ${branch}: ${n} ${plural(n, "commit", "commits")} not on origin/${branch} · ${state}${age ? ` · ${age}` : ""}${st.truncated ? ` · ${st.capped ?? "not all checked"}` : ""}`;
   const blocked = st.truncated ? `not all commits were checked (${st.capped ?? "capped"})${missing.length ? `; ${missingReason(missing.map((m) => m.sha), n)}` : ""}` : missing.length ? missingReason(missing.map((m) => m.sha), n) : undefined;
   return { repo, branch, target, state: "ready", header, rows: ordered, ...(st.upstream?.head ? { headSha: st.upstream.head } : {}), act: { label, ...(blocked ? { disabled: blocked } : {}) } };
 }
