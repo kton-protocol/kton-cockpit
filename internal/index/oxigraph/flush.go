@@ -157,13 +157,24 @@ func (d *Daemon) flushWhen(ctx context.Context, judged, floor int64, above func(
 	if engine == "" {
 		engine = config.Execution{}.EngineOrDefault()
 	}
+	// A daemon an older cockpit started is changed to --restart no first, and what such a cockpit left on the
+	// store goes (migrateRestart): should the restart below refuse, the daemon that goes on serving is one the
+	// engine does not bring back.
+	migrateRestart(ctx, engine, d.Dir, &l)
 	flushRuns.Add(1)
 	began := time.Now()
 	fmt.Fprintf(os.Stderr, "cockpit: restarting the index daemon to flush %.2f GB of write-ahead log; queries wait for it\n", float64(wal)/(1<<30))
 	// The same port, so a cockpit that holds the daemon's address finds it there again.
-	// The start flushes a log above the smaller of the two, so above whatever this restart is for.
+	// The start flushes a log above the smaller of the two, so above whatever this restart is for. It stops the
+	// daemon daemon.json names, and any other container on the store, before the optimize, and refuses when one
+	// cannot be removed (errNotStopped): the daemon then goes on serving, unflushed.
 	optimizeAbove := min(limit, flushThreshold)
 	_, err = run(ctx, engine, d.Dir, l.Image, l.MemoryOrDefault(), l.MemoryFrom, u.Port(), optimizeAbove)
+	if errors.Is(err, errNotStopped) {
+		fmt.Fprintf(os.Stderr, "cockpit: not flushing the index store: %v\n", err)
+		appendFlushLog(d.Dir, fmt.Sprintf("%s flush refused (pid %d): %v\n", time.Now().UTC().Format(time.RFC3339), os.Getpid(), err))
+		return nil
+	}
 	if err != nil && u.Port() != "" {
 		// The port was taken meanwhile: one the engine picks. The lock names it, and a request sent again
 		// after the restart goes there (afterRestart).
