@@ -848,14 +848,14 @@ func TestRetryPressesNothingIntoADialog(t *testing.T) {
 	}
 }
 
-// serve offers session/list and session/wakes, read only, on the serve process's own instance (ui-shell 08.12.).
+// serve offers session/list, session/tree and session/wakes, read only, on the serve process's own instance (ui-shell 08.12.).
 func TestServeMethods(t *testing.T) {
 	m, ok := module.Lookup("session")
 	if !ok {
 		t.Fatal("the session module is not registered")
 	}
 	ms := m.Methods
-	for _, name := range []string{"session/list", "session/wakes"} {
+	for _, name := range []string{"session/list", "session/tree", "session/wakes"} {
 		if _, ok := ms[name]; !ok {
 			t.Fatalf("%s is not offered", name)
 		}
@@ -872,6 +872,11 @@ func TestServeMethods(t *testing.T) {
 		t.Fatalf("empty instance: list %v, %v", l, err)
 	} else if b, _ := json.Marshal(l); string(b) != "[]" {
 		t.Fatalf("an empty list is [] as the command prints it, got %s", b)
+	}
+	if tr, err := call("session/tree", ms["session/tree"].Params()); err != nil {
+		t.Fatal(err)
+	} else if b, _ := json.Marshal(tr); string(b) != `{"root":"local","nodes":[{"node":"local","label":"local","kind":"group"}],"problems":[]}` {
+		t.Fatalf("an empty instance's tree is its root alone, got %s", b)
 	}
 	if w, err := call("session/wakes", ms["session/wakes"].Params()); err != nil || len(w.([]WakeState)) != 0 {
 		t.Fatalf("empty instance: wakes %v, %v", w, err)

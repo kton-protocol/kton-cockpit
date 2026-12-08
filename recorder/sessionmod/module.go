@@ -32,6 +32,9 @@ func init() {
 			{Name: "fresh", Usage: "<name> [text] [--home H]: start it over with a new conversation (the old id is kept)", Run: cmdFresh},
 			{Name: "handover", Usage: "<name> [--wait-pid P] [--home H]: continue it in tmux unless a live process holds it", Run: cmdHandover},
 			{Name: "wakes", Usage: "[<wake id>] [--home H]: the wakes with an id (a listen-ran's joined): which session, kept or delivered, when and how (JSON)", Run: cmdWakes},
+			{Name: "tree", Usage: "[--home H]: the control tree: groups and sessions, which take holds each, and the nodes or takes ignored (JSON)", Run: cmdTree},
+			{Name: "take", Usage: "<node> [--as WHO] [--home H]: hold a node and everything below it: rule wakes are kept for its sessions until release (JSON: the take)", Run: cmdTake},
+			{Name: "release", Usage: "<node> [--home H]: end the take of a node; the sessions free again get their kept wakes as one look (JSON: those sessions)", Run: cmdRelease},
 			{Name: "hook", Usage: "[--home H]: the program's hook (event JSON on stdin)", Run: cmdHook},
 		},
 		Methods: methods(),
@@ -49,6 +52,7 @@ type opts struct {
 	print   bool
 	waitPID int
 	after   float64
+	as      string
 }
 
 // parse splits flags from positional arguments wherever they stand.
@@ -62,6 +66,7 @@ func parse(name string, args []string) (*Host, *opts, []string, error) {
 	fs.BoolVar(&o.print, "print", false, "")
 	fs.IntVar(&o.waitPID, "wait-pid", 0, "")
 	fs.Float64Var(&o.after, "after", 0, "")
+	fs.StringVar(&o.as, "as", "", "")
 	var pos []string
 	for len(args) > 0 {
 		if err := fs.Parse(args); err != nil {
@@ -296,7 +301,7 @@ type WakesRequest struct {
 	Wake string `json:"wake,omitempty"`
 }
 
-// methods are what `cockpit serve` offers of the module, read only: session/list and session/wakes, the same
+// methods are what `cockpit serve` offers of the module, read only: session/list, session/tree and session/wakes, the same
 // JSON as the commands. They read the instance of the serve process (DefaultHome: its KTON_SESSION_HOME) and
 // take no home, so a window never reads another person's instance (plan section 0).
 func methods() map[string]module.Method {
@@ -313,6 +318,14 @@ func methods() map[string]module.Method {
 					l = []State{}
 				}
 				return l, err
+			}},
+		"session/tree": {Params: func() any { return new(struct{}) },
+			Call: func(context.Context, module.Connection, string, any) (any, error) {
+				h, err := open()
+				if err != nil {
+					return nil, err
+				}
+				return h.Tree()
 			}},
 		"session/wakes": {Params: func() any { return new(WakesRequest) },
 			Call: func(_ context.Context, _ module.Connection, _ string, p any) (any, error) {
@@ -364,4 +377,55 @@ func cmdHook(_ context.Context, args []string) error {
 		fmt.Fprintln(os.Stderr, "session hook:", err)
 	}
 	return nil
+}
+
+func cmdTree(_ context.Context, args []string) error {
+	h, _, _, err := parse("tree", args)
+	if err != nil {
+		return err
+	}
+	t, err := h.Tree()
+	if err != nil {
+		return err
+	}
+	return printJSON(t)
+}
+
+func cmdTake(_ context.Context, args []string) error {
+	h, o, pos, err := parse("take", args)
+	if err == nil {
+		err = need("take", pos, 1)
+	}
+	if err != nil {
+		return err
+	}
+	t, merged, err := h.TakeNode(pos[0], o.as)
+	if err != nil {
+		return err
+	}
+	return printJSON(struct {
+		Take
+		Merged []string `json:"merged,omitempty"` // takes below it, now part of this one
+	}{t, merged})
+}
+
+func cmdRelease(_ context.Context, args []string) error {
+	h, _, pos, err := parse("release", args)
+	if err == nil {
+		err = need("release", pos, 1)
+	}
+	if err != nil {
+		return err
+	}
+	freed, err := h.ReleaseNode(pos[0])
+	if freed == nil {
+		freed = []string{}
+	}
+	if err != nil && len(freed) == 0 {
+		return err
+	}
+	if perr := printJSON(map[string]any{"released": pos[0], "free": freed}); perr != nil {
+		return perr
+	}
+	return err
 }

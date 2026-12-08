@@ -35,6 +35,8 @@ type Config struct {
 	// core holds no such text). Without it the action refuses.
 	Look     string              `json:"look,omitempty"`
 	Sessions map[string]*Session `json:"sessions"`
+	// Tree is the control tree's groups (tree.go); without it every session hangs under the root "local".
+	Tree *TreeConfig `json:"tree,omitempty"`
 }
 
 // Session is one named session.
