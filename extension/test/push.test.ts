@@ -397,3 +397,54 @@ test("N1: the mapped line may use ${sha}: the head commit the block checked, so 
   await h.onMessage(intent(key, "i1", "app@main"));
   assert.deepEqual(w.calls.map((c) => c.argv), [["push-tool", "app", "main", c1]]);
 });
+
+test("exactly what was checked: a commit added and reviewed after the block was drawn is the head the push carries (the one check read), not the row read at open", async () => {
+  const w = pushWorld({ argv: ["push-tool", "${repo}", "${branch}", "${sha}"] });
+  const c1 = w.commit("b", "app second");
+  reviewRow(w, c1, "alice", "ab");
+  const h = await openPush(w);
+  assert.equal(modelOf(h, "app").headSha, c1, "drawn at c1");
+  const c2 = w.commit("c", "added after the block was drawn");
+  reviewRow(w, c2, "alice", "cd");
+  const key = useOf(h, "app").key as string;
+  await h.onMessage(intent(key, "i1", "app@main"));
+  assert.deepEqual(w.calls.map((c) => c.argv), [["push-tool", "app", "main", c2]], "the new head, as check() read it");
+  assert.notEqual(w.calls[0]?.argv[3], c1);
+});
+
+test("the host's own backstop: a push check that passes, but holes that are not the row's repository or branch, runs no command", async () => {
+  const w = pushWorld();
+  const h = await openPush(w);
+  const key = useOf(h, "app").key as string;
+  const calls: HostCommand[] = [];
+  const hb: HostBackend = { config: () => CFG, exec: async (c) => (calls.push(c), { ok: true, line: "pushed" }), terminal: () => "opened", onChange: () => undefined };
+  const posts: Array<Record<string, unknown>> = [];
+  const backend = {
+    query: async () => ({ head: { vars: [] }, results: { bindings: [] } }),
+    bytes: async () => new Uint8Array(),
+    open: async () => "opened",
+    act: async () => "cancelled" as const,
+    run: async () => "ran",
+    host: hb,
+    // the area's own check is bypassed: this guard always passes, and says it checked app@main
+    push: { check: async () => ({ ok: true as const, count: 1, branch: "main" }), pushed: async () => undefined },
+  } as unknown as ConstructorParameters<typeof CompositionHost>[2];
+  const withHoles = (holes: Record<string, string>) => ({
+    ...h.plan,
+    uses: h.plan.uses.map((u) => (u.key === key ? ({ ...u, acts: (u.acts ?? []).map((a) => (a.intent === "host" ? { ...a, holes } : a)) } as typeof u) : u)),
+  });
+  for (const holes of [{ repo: "app", branch: "release" }, { repo: "lib", branch: "main" }, { branch: "main" }]) {
+    const ch = new CompositionHost(withHoles(holes), w.area.loaded as Loaded, backend, { post: (m) => posts.push(m as Record<string, unknown>), log: () => undefined });
+    ch.servePushRow(key, { repo: "app", branch: "main", target: "app@main", sha: "a".repeat(40) });
+    await ch.onMessage({ type: "kton:ready" });
+    await ch.onMessage(intent(key, "i1", "app@main"));
+    assert.match(JSON.stringify(posts.at(-1)), /Not pushed: the act's holes \(repo (app|lib|-), branch (release|main|-)\) are not the block's app@main/);
+  }
+  assert.deepEqual(calls, [], "no command ran for any of them");
+  // the same host with the right holes does run (the refusals above were the holes, nothing else)
+  const ok = new CompositionHost(withHoles({ repo: "app", branch: "main" }), w.area.loaded as Loaded, backend, { post: () => undefined, log: () => undefined });
+  ok.servePushRow(key, { repo: "app", branch: "main", target: "app@main", sha: "a".repeat(40) });
+  await ok.onMessage({ type: "kton:ready" });
+  await ok.onMessage(intent(key, "i2", "app@main"));
+  assert.equal(calls.length, 1);
+});
