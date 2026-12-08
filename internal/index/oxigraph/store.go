@@ -782,6 +782,9 @@ func (d *Daemon) apply(ctx context.Context, layer, dir string, trusted []ed25519
 		recs.Reset()
 		applySteps.Add(1)
 		appliedEntries.Add(int64(hi - lo))
+		// The step is committed and nothing of this read is in flight: the place to flush a log grown too large
+		// for the daemon's memory (flush.go, flushBetweenSteps).
+		d.flushBetweenSteps(ctx)
 		if applyStepHook != nil {
 			if err := applyStepHook(reg, hi); err != nil {
 				return false, false, err

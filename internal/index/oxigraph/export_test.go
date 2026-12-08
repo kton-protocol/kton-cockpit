@@ -666,3 +666,29 @@ func ApplySteps() (steps, entries, resumes int64) {
 
 // RestartMigrations is how many daemons were changed to --restart no in place, for a test.
 func RestartMigrations() int64 { return restartMigrations.Load() }
+
+// SetBoundedFirstBuild turns the first build in steps on or off (off: the one-update build); it returns the undo.
+func SetBoundedFirstBuild(on bool) func() {
+	was := boundedFirstBuild
+	boundedFirstBuild = on
+	return func() { boundedFirstBuild = was }
+}
+
+// ViewSteps is how many steps first builds wrote their graphs in so far, for a test.
+func ViewSteps() int64 { return viewSteps.Load() }
+
+// SetStepFlushAt makes a read or a build flush between its steps once the log is above n, whatever the daemon's
+// memory; it returns the undo.
+func SetStepFlushAt(n int64) func() {
+	was := stepFlushAt
+	stepFlushAt = func(string) int64 { return n }
+	return func() { stepFlushAt = was }
+}
+
+// StepFlushes is how many flushes between steps there were so far, for a test.
+func StepFlushes() int64 { return stepFlushes.Load() }
+
+// SweepStaging drops what builds of slot staged and left, for a test.
+func (d *Daemon) SweepStaging(ctx context.Context, slot string) error {
+	return d.sweepStaging(ctx, slot)
+}
