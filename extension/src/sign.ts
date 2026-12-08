@@ -222,7 +222,7 @@ export class DialogConsent {
  * Sign. A plan that signs with the person key (or is marked as needing the dialog) without the dialog's
  * consent for this very plan is refused before the cockpit is called.
  */
-export async function sign(t: Transport, p: SignPlan, consent: DialogConsent | undefined): Promise<Outcome<{ readonly id: string; readonly pending?: { readonly code: string; readonly reason: string }; /** the cockpit refused after it stored the claim: signed, never say it again */ readonly afterStore?: StoredSay }>> {
+export async function sign(t: Transport, p: SignPlan, consent: DialogConsent | undefined): Promise<Outcome<{ readonly id: string; readonly kept?: import("./transport/port.js").SayResult["kept"]; readonly pending?: { readonly code: string; readonly reason: string }; /** the cockpit refused after it stored the claim: signed, never say it again */ readonly afterStore?: StoredSay }>> {
   if (p.keyRole === "person" || p.needsDialog) {
     if (!(consent instanceof DialogConsent)) return refuse("dialog.required", "a decision is signed through the sign dialog, never in one click");
     if (consent.digest !== p.digest) return refuse("dialog.mismatch", "the dialog showed something else than what would be signed");
@@ -234,7 +234,7 @@ export async function sign(t: Transport, p: SignPlan, consent: DialogConsent | u
     if (st.kind === "stored" && id !== undefined) return { ok: true, value: { id, afterStore: { code: out.refusal.code, reason: out.refusal.reason, waiting: st.waiting.includes(id) } } };
     return out;
   }
-  return { ok: true, value: { id: out.value.claimId, ...(out.value.pending ? { pending: out.value.pending } : {}) } };
+  return { ok: true, value: { id: out.value.claimId, ...(out.value.kept ? { kept: out.value.kept } : {}), ...(out.value.pending ? { pending: out.value.pending } : {}) } };
 }
 
 /** What a batch signed, and where it stopped (if it did). */

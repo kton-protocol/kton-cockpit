@@ -14,6 +14,7 @@ import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { inside, writeTree } from "./packages/store.js";
+import { signedUri } from "./ui/signed.js";
 import { approvalStaleness, changesBetween, readAtCommit, reviewedState, sourceUri, SRC_SCHEME, targetOf, type SourceTarget } from "./ui/sources.js";
 import { ART_SCHEME, artifactOf, artifactUri, readArtifact, showAs, THUMB_MAX_BYTES, type ArtifactTarget } from "./ui/artifacts.js";
 
@@ -117,6 +118,7 @@ class Tree implements vscode.TreeDataProvider<TreeNode> {
 
 /** The scheme of a declaration shown read-only. */
 const DECL_SCHEME = "kton-decl";
+const SIGNED_SCHEME = "kton-signed";
 
 class VsHost implements UiHost {
   reviewedState(repo: string, head: string, reviewOf: (sha: string) => string | undefined, base?: string) {
@@ -137,6 +139,25 @@ class VsHost implements UiHost {
     await vscode.languages.setTextDocumentLanguage(doc, language).then(undefined, () => undefined);
     await vscode.window.showTextDocument(doc, { preview: true, viewColumn: vscode.ViewColumn.Beside, preserveFocus: true });
     return `Opened ${title} (read-only)`;
+  }
+  /** The verified bytes of signed versions, by hash: what the kton-signed documents show. Never written, never the working file. */
+  readonly signedBytes = new Map<string, Buffer>();
+  get repoRoot(): string | undefined {
+    return vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+  }
+  private signedUriOf(name: string, hex: string, bytes: Buffer): vscode.Uri {
+    this.signedBytes.set(hex, bytes);
+    const u = signedUri(name, hex);
+    return vscode.Uri.from({ scheme: SIGNED_SCHEME, path: u.path, query: u.query });
+  }
+  async openSigned(a: { title: string; name: string; hex: string; bytes: Buffer }): Promise<string> {
+    const doc = await vscode.workspace.openTextDocument(this.signedUriOf(a.name, a.hex, a.bytes));
+    await vscode.window.showTextDocument(doc, { preview: true, viewColumn: vscode.ViewColumn.Beside });
+    return `Opened ${a.title} (read-only)`;
+  }
+  async compareSigned(a: { title: string; name: string; hex: string; bytes: Buffer; working: string }): Promise<string> {
+    await vscode.commands.executeCommand("vscode.diff", this.signedUriOf(a.name, a.hex, a.bytes), vscode.Uri.file(a.working), a.title);
+    return `Opened ${a.title}`;
   }
   async openSource(t: SourceTarget): Promise<string> {
     const r = await readAtCommit(sourcesDir(), t, sourceAliases());
@@ -620,6 +641,8 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
         return "bytes" in r ? r.bytes.toString("utf8") : r.why;
       },
     }),
+    // the signed version of a file (B11): the bytes the host checked against the claim's hash, read-only
+    vscode.workspace.registerTextDocumentContentProvider(SIGNED_SCHEME, { provideTextDocumentContent: (uri) => host.signedBytes.get(uri.query)?.toString("utf8") ?? "not shown: this signed version is no longer held" }),
     // declarations of admitted packages (the architecture view): read-only text
     vscode.workspace.registerTextDocumentContentProvider(DECL_SCHEME, { provideTextDocumentContent: (uri) => host.texts.get(uri.path) ?? "not shown: this text is no longer held" }),
     // run artifacts: read-only, each read checked against the claim's sha256

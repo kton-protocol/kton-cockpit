@@ -4,6 +4,7 @@
 import type { Row } from "./queries.js";
 import { esc, pageShell, shortenHashes } from "./pages.js";
 import { ageText } from "./waiting.js";
+import { SIGNED_TEXT } from "./signed.js";
 
 const NS = "PREFIX nk: <https://kton.dev/v/>\nPREFIX dct: <http://purl.org/dc/terms/>\nPREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>\n";
 
@@ -114,12 +115,24 @@ export interface RelatedRow {
   readonly title?: string;
 }
 
+export interface SignedRow {
+  /** the file's path when this window knows it (the claim carries only the hash), else a label from the field */
+  readonly name: string;
+  readonly hex: string;
+  /** found: the verified bytes are here; mismatch: a kept copy that does not hash to the claim's; the others say why none is here */
+  readonly state: "found" | "mismatch" | "notHere" | "big" | "off";
+  /** the working file against the signed hash, by hashing it; absent when the path is not known */
+  readonly work?: "unchanged" | "changed" | "absent";
+}
+
 export interface ClaimView {
   readonly id: string;
   readonly meta: Row;
   readonly fields: readonly FieldRow[];
   readonly related: readonly RelatedRow[];
   readonly now: number;
+  /** the files the claim signed (its subject and file fields), as the controller found them */
+  readonly signed?: readonly SignedRow[];
   /** package views for the subject: label and package, in this order (a click opens by index) */
   readonly slots?: ReadonlyArray<{ readonly label: string; readonly description?: string }>;
 }
@@ -147,6 +160,34 @@ function aboutLine(value: string, f: FieldRow | undefined): string {
   return referenceLine("About", hex, f?.ref === true, f?.rt).replace('data-testid="reference"', 'data-testid="about"');
 }
 
+/** The hashes the claim may be about as files: its subject and its other fields' sha256 values. Reference fields only when `named` is false. */
+export function fileCandidates(fields: readonly FieldRow[]): Array<{ hex: string; label: string; reference: boolean }> {
+  const out: Array<{ hex: string; label: string; reference: boolean }> = [];
+  const refNames = REF_FIELDS.map(([n]) => n);
+  for (const f of fields) {
+    const n = local(f.p);
+    const hex = hexOfId(f.o);
+    if (!hex || f.ref === true || INFRA.has(n) || out.some((c) => c.hex === hex)) continue;
+    out.push({ hex, label: n === "about" ? "Subject" : inWords(f.p), reference: refNames.includes(n) });
+  }
+  return out;
+}
+
+/** The Signed files section: the name is the link when the bytes are here; otherwise plain, with the reason, muted (a mismatch in the warning colour). */
+function signedSection(rows: readonly SignedRow[] | undefined): string {
+  if (!rows?.length) return "";
+  const T = SIGNED_TEXT;
+  const lines = rows.map((r, i) => {
+    const h8 = short8(r.hex);
+    const head = r.state === "found" ? `<a href="#" data-signed="${i}" data-testid="signed-open">${esc(r.name)}</a>` : `<span data-testid="signed-name">${esc(r.name)}</span>`;
+    const work = r.work === undefined ? "" : ` · ${r.work === "unchanged" ? T.unchanged : r.work === "changed" ? T.changed : T.absent}`;
+    const cmp = r.state === "found" && r.work === "changed" ? ` · <a href="#" data-compare="${i}" data-testid="signed-compare">${esc(T.compare)}</a>` : "";
+    const why = r.state === "found" ? "" : r.state === "mismatch" ? ` · <span class="warn" data-testid="signed-mismatch">${esc(T.mismatch)}</span>` : ` · <span class="muted">${esc(r.state === "big" ? T.big : r.state === "off" ? T.off : T.notHere)}</span>`;
+    return `<div class="ref" data-testid="signed-file">${head} · <span class="hash mono" tabindex="0" role="button" title="sha256:${esc(r.hex)}" data-copy="sha256:${esc(r.hex)}">${esc(T.signed(h8))}</span>${r.state === "found" ? work : ""}${cmp}${why}</div>`;
+  }).join("");
+  return `<h2>${esc(T.heading)}</h2>${lines}`;
+}
+
 export function claimPage(v: ClaimView, nonce: string): string {
   const hex = hexOfId(v.id) ?? "";
   const m = v.meta;
@@ -170,8 +211,11 @@ export function claimPage(v: ClaimView, nonce: string): string {
     : "";
   const bodyName = ["text", "outcome"].find((n) => first(n) !== undefined);
   const body = bodyName ? `<div class="box" data-testid="claim-body">${shortenHashes(first(bodyName) ?? "")}</div>` : "";
-  const about = byLocal("about")[0];
-  const refs = REF_FIELDS.flatMap(([n, label]) => byLocal(n).map((f) => ({ label, f, hex: hexOfId(f.o) }))).filter((r): r is { label: string; f: FieldRow; hex: string } => r.hex !== undefined);
+  // a hash the window holds a signed file for is that file, not an unreadable claim: it shows under Signed files only
+  const fileHexes = new Set((v.signed ?? []).filter((r) => r.state === "found" || r.state === "mismatch").map((r) => r.hex));
+  const aboutAll = byLocal("about")[0];
+  const about = aboutAll && !fileHexes.has(hexOfId(aboutAll.o) ?? "") ? aboutAll : undefined;
+  const refs = REF_FIELDS.flatMap(([n, label]) => byLocal(n).map((f) => ({ label, f, hex: hexOfId(f.o) }))).filter((r): r is { label: string; f: FieldRow; hex: string } => r.hex !== undefined && !fileHexes.has(r.hex));
   const answeredBy = v.related.filter((r) => local(r.p) === "answers");
   const refsHtml = [
     ...refs.map((r) => referenceLine(r.label, r.hex, r.f.ref === true, r.f.rt)),
@@ -187,15 +231,16 @@ export function claimPage(v: ClaimView, nonce: string): string {
 ${closedLine}
 ${body}
 ${about ? aboutLine(about.o, about) : ""}
+${signedSection(v.signed)}
 ${refsHtml ? `<h2>References</h2>${refsHtml}` : ""}
 ${otherHtml ? `<div class="fields" data-testid="other-fields">${otherHtml}</div>` : ""}
 <details data-testid="all-fields"><summary>All fields</summary><table>${all}</table></details>
 ${slots ? `<h2>Package views</h2>${slots}` : ""}
 <p><button data-copy="${esc(`sha256:${hex}`)}" data-testid="copy-id">Copy id</button> <span class="muted mono">sha256:${esc(hex)}</span></p>`;
-  const script = `const vscode=acquireVsCodeApi();${COPY}document.addEventListener('click',(e)=>{const t=e.target&&e.target.closest;if(!t)return;const o=e.target.closest('[data-open]');if(o){e.preventDefault();vscode.postMessage({kind:'open',id:o.dataset.open});return;}const s=e.target.closest('[data-slot]');if(s)vscode.postMessage({kind:'slot',index:Number(s.dataset.slot)});});`;
+  const script = `const vscode=acquireVsCodeApi();${COPY}document.addEventListener('click',(e)=>{const t=e.target&&e.target.closest;if(!t)return;const o=e.target.closest('[data-open]');if(o){e.preventDefault();vscode.postMessage({kind:'open',id:o.dataset.open});return;}const g=e.target.closest('[data-signed]');if(g){e.preventDefault();vscode.postMessage({kind:'signed',index:Number(g.dataset.signed)});return;}const c=e.target.closest('[data-compare]');if(c){e.preventDefault();vscode.postMessage({kind:'compare',index:Number(c.dataset.compare)});return;}const s=e.target.closest('[data-slot]');if(s)vscode.postMessage({kind:'slot',index:Number(s.dataset.slot)});});`;
   return shell(`Claim ${short8(hex)}`, page, nonce, script);
 }
 
 const COPY = "document.addEventListener('click',(e)=>{const h=e.target&&e.target.closest&&e.target.closest('[data-copy]');if(h&&navigator.clipboard)navigator.clipboard.writeText(h.dataset.copy);});document.addEventListener('keydown',(e)=>{const h=e.target&&e.target.closest&&e.target.closest('[data-copy]');if(h&&e.key==='Enter'&&navigator.clipboard)navigator.clipboard.writeText(h.dataset.copy);});";
-const CLAIM_STYLE = ".hash{font-family:var(--vscode-editor-font-family);font-size:12px;cursor:copy;border-bottom:1px dotted var(--vscode-descriptionForeground);white-space:nowrap} .mono{font-family:var(--vscode-editor-font-family);font-size:12px} .ln{display:grid;grid-template-columns:minmax(7em,max-content) minmax(0,1fr);gap:0 12px;margin:2px 0} .ln .k{color:var(--vscode-descriptionForeground)} .ref{margin:2px 0} a{color:var(--vscode-textLink-foreground)} details{margin:12px 0}";
+const CLAIM_STYLE = ".hash{font-family:var(--vscode-editor-font-family);font-size:12px;cursor:copy;border-bottom:1px dotted var(--vscode-descriptionForeground);white-space:nowrap} .mono{font-family:var(--vscode-editor-font-family);font-size:12px} .ln{display:grid;grid-template-columns:minmax(7em,max-content) minmax(0,1fr);gap:0 12px;margin:2px 0} .ln .k{color:var(--vscode-descriptionForeground)} .ref{margin:2px 0} a{color:var(--vscode-textLink-foreground)} .warn{color:var(--vscode-editorWarning-foreground,#bf8803)} details{margin:12px 0}";
 const shell = (title: string, body: string, nonce: string, script: string): string => pageShell(title, body, nonce, script, CLAIM_STYLE);

@@ -24,7 +24,8 @@ import type { TreeNode, UiHost } from "./host.js";
 import type { Queries, Row } from "./queries.js";
 import { idOf, kindOf, rowsOf } from "./queries.js";
 import { ageText, isNoted, namedForMe, notedOf, oldestFirst, waitingAnswers } from "./waiting.js";
-import { FIELDS_QUERY, FIND_QUERY, RELATED_QUERY, claimPage, distinctClaims, hexOfId, pickDigits, iriOfHex, pickLabel, short8, tooShortId, type FieldRow, type RelatedRow } from "./claim.js";
+import { SIGNED_TEXT, findSigned, workingState, type KeptNote } from "./signed.js";
+import { FIELDS_QUERY, FIND_QUERY, RELATED_QUERY, claimPage, dayMonth, distinctClaims, fileCandidates, type SignedRow, hexOfId, pickDigits, iriOfHex, pickLabel, short8, tooShortId, type FieldRow, type RelatedRow } from "./claim.js";
 import { composePage, decisionPage, parseOptions, resultsPage, signBatchDetail, signDialogDetail, signerLabel, threadPage } from "./pages.js";
 import type { Surface, SurfaceSource } from "./surfaces.js";
 import { CachedRead, readStartupKey } from "../startup-cache.js";
@@ -1121,6 +1122,57 @@ export class Workbench {
     }
   }
 
+  /** What say's answers told this window about the files it signed, by hash: the path, and where the bytes were kept. */
+  private readonly keptNotes = new Map<string, KeptNote>();
+
+  private noteKept(kept: ReadonlyArray<{ path: string; hash?: string; where: string; why?: string }> | undefined): void {
+    for (const k of kept ?? []) if (k.hash && /^sha256:[0-9a-f]{64}$/.test(k.hash)) this.keptNotes.set(k.hash.slice(7), { path: k.path, where: k.where, ...(k.why ? { why: k.why } : {}) });
+  }
+
+  /**
+   * The Signed files rows of a claim: its hash values that are no claim this window reads. A claim carries only the hash;
+   * the path is known only for a file this window signed itself. The bytes come from `.kton/blobs`, then `.kton/local/blobs`,
+   * checked against the hash; never from the working copy.
+   */
+  private async signedRowsOf(fields: readonly FieldRow[]): Promise<Array<{ row: SignedRow; abs?: string }>> {
+    const root = this.host.repoRoot;
+    if (!root) return [];
+    const out: Array<{ row: SignedRow; abs?: string }> = [];
+    for (const c of fileCandidates(fields)) {
+      const f = await findSigned(root, c.hex);
+      // a reference field's value is shown here only when its bytes are here: otherwise it stays a reference
+      if (c.reference && f.kind === "missing") continue;
+      const note = this.keptNotes.get(c.hex);
+      const w = await workingState(root, note?.path, c.hex);
+      const missing: SignedRow["state"] = /keepMaxBytes/.test(note?.why ?? "") ? "big" : /claims\.keep is off/.test(note?.why ?? "") ? "off" : "notHere";
+      const state: SignedRow["state"] = f.kind === "found" ? "found" : f.kind === "mismatch" ? "mismatch" : missing;
+      if (f.kind === "mismatch") this.host.log(`the kept copy (${f.where}) of sha256:${c.hex} hashes to ${f.actual}; not opened`);
+      out.push({ row: { name: note?.path ?? c.label, hex: c.hex, state, ...(w ? { work: w.state } : {}) }, ...(w?.abs ? { abs: w.abs } : {}) });
+    }
+    return out;
+  }
+
+  /** Open the signed version of a row (or a diff against the working file), after checking its bytes again. Never the working copy. */
+  private async openSignedFile(x: { row: SignedRow; abs?: string } | undefined, compare: boolean, when: string | undefined): Promise<void> {
+    const root = this.host.repoRoot;
+    if (!x || !root || x.row.state !== "found") return;
+    const f = await findSigned(root, x.row.hex);
+    if (f.kind !== "found") {
+      this.host.log(f.kind === "mismatch" ? `the kept copy (${f.where}) of sha256:${x.row.hex} hashes to ${f.actual}; not opened` : `no kept copy of sha256:${x.row.hex}`);
+      this.host.error(f.kind === "mismatch" ? SIGNED_TEXT.mismatch : SIGNED_TEXT.notHere);
+      return;
+    }
+    const name = x.row.name.split("/").pop() ?? x.row.name;
+    const day = dayMonth(when);
+    const h8 = short8(x.row.hex);
+    if (compare) {
+      if (!x.abs || !this.host.compareSigned) return;
+      this.host.log(await this.host.compareSigned({ title: SIGNED_TEXT.diff(name, day), name, hex: x.row.hex, bytes: f.bytes, working: x.abs }));
+      return;
+    }
+    if (this.host.openSigned) this.host.log(await this.host.openSigned({ title: SIGNED_TEXT.tab(name, day, h8), name, hex: x.row.hex, bytes: f.bytes }));
+  }
+
   /** The read-only Claim page of a claim this window reads: its fields, what it refers to and what answers it. */
   async openClaim(meta: Row): Promise<string> {
     const hex = hexOfId(meta["c"]);
@@ -1141,13 +1193,15 @@ export class Workbench {
       const subject = claimSubject(iri, meta["pred"]);
       const nodes = this.packages.slotNodes(subject);
       const withTitle: Row = { ...meta };
+      const signed = await this.signedRowsOf(fields);
       this.host.showPanel(
         `claim:${hex}`,
         `Claim ${short8(hex)}`,
-        claimPage({ id: `sha256:${hex}`, meta: withTitle, fields, related, now: Date.now(), slots: nodes.map((n) => ({ label: n.label, ...(n.description ? { description: n.description } : {}) })) }, nonce()),
+        claimPage({ id: `sha256:${hex}`, meta: withTitle, fields, related, now: Date.now(), signed: signed.map((x) => x.row), slots: nodes.map((n) => ({ label: n.label, ...(n.description ? { description: n.description } : {}) })) }, nonce()),
         (m) => {
           const msg = (m ?? {}) as { kind?: unknown; id?: unknown; index?: unknown };
           if (msg.kind === "open" && typeof msg.id === "string" && hexOfId(msg.id) && /^sha256:/.test(msg.id)) void this.openById(msg.id);
+          else if ((msg.kind === "signed" || msg.kind === "compare") && typeof msg.index === "number") void this.openSignedFile(signed[msg.index], msg.kind === "compare", meta["when"]);
           else if (msg.kind === "slot" && typeof msg.index === "number") {
             const key = nodes[msg.index]?.command?.args[0];
             if (typeof key === "string") void this.openSlot(key, subject);
@@ -1270,6 +1324,7 @@ export class Workbench {
           onSigned?.({ id: out.value.id, fields: p.value.fields });
           break;
         }
+        this.noteKept(out.value.kept);
         if (out.value.pending) {
           // Signed and stored, not yet committed: the next write commits it. Never sign it again.
           const text = `Signed ${out.value.id}, not yet committed (${out.value.pending.reason || out.value.pending.code}); the next write commits it`;
