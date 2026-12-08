@@ -164,6 +164,7 @@ table th, table td { padding: 4px 8px; text-align: left; border-bottom: 1px soli
 table thead th { font-weight: 600; font-size: 11px; color: var(--wb-muted); border-bottom: 1px solid var(--wb-axis); vertical-align: bottom; white-space: nowrap; }
 table tbody tr:hover td { background: var(--wb-hover); }
 table .r, table td[data-number] { text-align: right; white-space: nowrap; }
+table .wb-age { font-variant-numeric: tabular-nums; }
 table tfoot th { font-weight: 600; border-bottom: 0; border-top: 1px solid var(--wb-axis); }
 .kton-clickable { cursor: pointer; }
 .kton-row-pick[aria-selected] td { font-weight: 600; }

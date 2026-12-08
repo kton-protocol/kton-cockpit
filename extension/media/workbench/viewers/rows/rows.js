@@ -71,6 +71,9 @@
 //   pickArtifact  an act's field is picked from the run's artifacts, never typed (the shell asks, B12): a list of
 //             "[control:]<field>|<package>/<query>|<param>=<column>[|many]", e.g. "evidence|runs.pkg/artifacts-of-run|run=run": the
 //             query's $run is the row's `run` column; `many` is a list field. The shell reads it from the use's options.
+//   age       columns that are times, shown as an age ("now", "45 min", "3 h", "6 d"; no weeks), right-aligned in tabular figures; the
+//             tooltip is the local time then the value as given ("08.12.2026 14:03 · 2026-12-08T13:03:00Z"); a future or unparseable value
+//             stays as given, with no age. The header says what the column is. The query's order stays.
 //   actsAt    "last" (default) | "first": the column of the row's acts; it fits its buttons (one short button: about
 //             60 px; two buttons stack, two lines at most, more sit two to a line), at most 14rem; the buttons never
 //             break inside a word, and the column spans both lines of the row
@@ -781,6 +784,26 @@ export function tiers(shown, o = {}, narrow = false, known = () => true) {
   return { line1, line2, details };
 }
 
+/** How far ahead of this window's clock a time may be and still read "now": claims come from other machines' clocks. */
+export const AGE_SKEW_MS = 60_000;
+/** A time as an age: "now" under a minute (or up to AGE_SKEW_MS ahead), "N min", "N h", "N d" (no weeks); "" for a later or unparseable value (it is shown as given). */
+export function ageOf(value, now) {
+  const text = typeof value === "string" ? value.trim() : "";
+  const t = /^\d{4}-\d{2}-\d{2}/.test(text) ? Date.parse(text) : NaN;
+  if (!Number.isFinite(t) || t - now >= AGE_SKEW_MS) return "";
+  if (t > now) return "now";
+  const min = Math.floor((now - t) / 60_000);
+  if (min < 1) return "now";
+  if (min < 60) return `${min} min`;
+  const h = Math.floor(min / 60);
+  return h < 24 ? `${h} h` : `${Math.floor(h / 24)} d`;
+}
+/** The age cell's tooltip: the local time, then the value as given ("08.12.2026 14:03 · 2026-12-08T13:03:00Z"). */
+export function ageTitle(value) {
+  const d = new Date(Date.parse(String(value).trim()));
+  const two = (n) => String(n).padStart(2, "0");
+  return `${two(d.getDate())}.${two(d.getMonth() + 1)}.${d.getFullYear()} ${two(d.getHours())}:${two(d.getMinutes())} \u00b7 ${value}`;
+}
 export const REMOVED_TEXT = "Trace removed: it held a secret that couldn't be cleaned";
 export const isRemovedTrace = (name) => /(^|\/)trace[^/]*\.zip\.REMOVED$/i.test(String(name));
 export const isTraceName = (name) => /(^|\/)trace[^/]*\.zip$/i.test(String(name));
@@ -830,6 +853,8 @@ function table(rows, cols, { o, esc, value, shortly, click, perRow, rowButtons, 
   const labels = new Map((o.labels ?? []).map((l) => (l.includes("|") ? [l.slice(0, l.indexOf("|")), l.slice(l.indexOf("|") + 1)] : [l, l])));
   const rg = rangeSpec(o.range, o.scale);
   const numeric = new Set(cols.filter((c) => isNumeric(c, rows, o.numeric ?? [])));
+  const ages = new Set(o.age ?? []);
+  const now = Date.now();
   if (rg) for (const c of [rg.rate, rg.low, rg.n]) numeric.add(c);
   const section = o.stamp === "section" || o.stamp === "hide";
   const label = (c) => labels.get(c) ?? c;
@@ -840,7 +865,7 @@ function table(rows, cols, { o, esc, value, shortly, click, perRow, rowButtons, 
   const th = (c) => {
     if (rg && c === rg.rate) return `<th scope="col" data-head="${esc(c)}">${esc(labels.get(c) ?? "Rate")} <span class="muted">(scale ${rg.lo}–${rg.hi} %${rg.target !== undefined ? `, dashed = target ${rg.target} %` : ""})</span></th>`;
     if (rg && c === rg.low) return `<th scope="col" class="r" data-head="${esc(c)}">${esc(labels.get(c) ?? "Range %")}</th>`;
-    return `<th scope="col"${numeric.has(c) ? ' class="r"' : ""} data-head="${esc(c)}">${esc(label(c))}</th>`;
+    return `<th scope="col"${ages.has(c) ? ' class="r wb-age"' : numeric.has(c) ? ' class="r"' : ""} data-head="${esc(c)}">${esc(label(c))}</th>`;
   };
   const stampSpan = (r) => {
     const st = value(r.stamp);
@@ -869,6 +894,9 @@ function table(rows, cols, { o, esc, value, shortly, click, perRow, rowButtons, 
     if (o.evidence && c === o.evidence) return { attrs: ' class="ev-cell"', inner: `${evidenceCell(esc, value(r[c]), o.traceNote ? value(r[o.traceNote]) : "")}${lead}` };
     const num = numeric.has(c);
     const full = value(r[c]);
+    // age: the time as "3 h", the exact time in the tooltip; a value that is no past time stays as it is
+    const age = ages.has(c) ? ageOf(full, now) : "";
+    if (age) return { attrs: ' class="r wb-age" data-number data-age', inner: `<span data-tip="${esc(ageTitle(full))}">${esc(age)}</span>${lead}` };
     const lbl = value(r[`${c}Label`]);
     // a column with a label beside it (<column>Label) shows the label, the IRI in the tooltip
     const shown = lbl || ((o.short ?? []).includes(c) ? shortId(full) : shortly(full));
