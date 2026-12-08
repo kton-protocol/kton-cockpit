@@ -1445,7 +1445,8 @@ pulled; it names every one that failed.
 `PullSources` records each source's last attempt, `{at, ok, error?, was?, now?, by}`: when (RFC 3339, UTC),
 whether it succeeded or why not, where the source was and is now, and who pulled (`pull`, `sync`, `listen`,
 named by the caller with `PulledBy`). The record MUST be kept in the source cache beside the clones
-(`pulls.json`), outside the repository, written whole and renamed into place under the lock the pull holds; it is
+(`pulls.json`), outside the repository, written whole and renamed into place under the lock the pull holds; a
+source no longer configured leaves it at the next pull; it is
 cache metadata for a display, so losing it loses nothing else, and nothing decides on it. `federation list --json`
 and serve's `federation/list` carry it per source as `pull` (absent when none is recorded), through the Go function
 `LastPulls`; the text listing says it in one line.
@@ -2421,7 +2422,10 @@ notifications (no id), of what changed in the registries this repository reads, 
 - `events/sourcePulled {source, newIds, head?, cursor}`: a federation source holds records it did not hold;
 - `events/sourcePullFailed {source, error, at}`: a pull of a federation source failed, whoever pulled it
   (`federation pull`, `sync`, a listener; serve itself does not pull): read from the pulls `PullSources` records
-  (§9.8), each failed attempt recorded after the connection started sent once (`TestEvents_AFailedPullIsSentOnce`,
+  (§9.8), each failed attempt recorded after the connection started sent once; which attempts are new is fixed when
+  the connection starts (`StartEvents`), and only each source's last attempt is kept, so a connection resuming with
+  `since` is not sent the failures recorded while it was away, only those after it resumed; a display reads them from
+  `federation/list`'s `pull` (`TestEvents_AFailedPullIsSentOnce`, `TestEvents_TheStartFixesWhichFailedPullsAreNew`,
   `TestServe_AFailedPullIsAnEventAndTheListingCarriesThePull`);
 - `events/indexMoved {slot, key?, graphs?, removed?, all?, scopes}`: after any of these, once a query sees
   what they named (the index is brought up to date first), the view `slot` and the scopes whose claims

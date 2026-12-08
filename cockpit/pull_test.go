@@ -134,4 +134,19 @@ func TestPullSources_RecordsTheLastAttemptOutsideTheRepo(t *testing.T) {
 	if again["b"].By != PulledByListen || !again["b"].OK || again["b"].Was != got[0].Now || again["c"] != cc {
 		t.Errorf("a listener's pull of b: want b by listen, c as it was, got %+v", again)
 	}
+	// A source no longer configured leaves the record at the next pull (kton-review N1 on #456).
+	raw := r.Config(t).Raw
+	kept := raw.Federation.Sources[:0]
+	for _, s := range raw.Federation.Sources {
+		if s.Name != "c" {
+			kept = append(kept, s)
+		}
+	}
+	raw.Federation.Sources = kept
+	r.WriteConfig(t, raw)
+	_, err = New(Start{Dir: r.Root}).PullSources(PulledBy(context.Background(), PulledByPull), "b")
+	noErr(t, err)
+	if after := LastPulls(r.Config(t)); len(after) != 1 || !after["b"].OK {
+		t.Errorf("c removed from the configuration: want only b's record, got %+v", after)
+	}
 }

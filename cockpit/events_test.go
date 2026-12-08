@@ -4,9 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/kton-protocol/kton-cockpit/cockpit/testrepo"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
@@ -181,5 +186,84 @@ func TestEvents_AFailedPullIsSentOnce(t *testing.T) {
 	last := LastPulls(cfg)["c"]
 	if len(got) != 1 || got[0].method != EventSourcePullFailed || got[0].ev.Source != "c" || got[0].ev.Error != last.Error || got[0].ev.At != last.At {
 		t.Fatalf("want one sourcePullFailed for c at %s, got %+v", last.At, got)
+	}
+}
+
+// The pulls a connection starts from are fixed by StartEvents, not by Watch: a failure recorded before the
+// start is not sent, one recorded between the start and the watch is (kton-review N2 on #456). b is pulled
+// once, so it is readable at the start; then its remote goes away.
+func TestEvents_TheStartFixesWhichFailedPullsAreNew(t *testing.T) {
+	r, _ := pullFixture(t)
+	raw := r.Config(t).Raw
+	var remote string
+	kept := raw.Federation.Sources[:0]
+	for _, s := range raw.Federation.Sources {
+		if s.Name == "b" {
+			var g struct{ Remote string }
+			noErr(t, s.Decode(&g))
+			remote = g.Remote
+		}
+		if s.Name != "c" { // never readable: a start refuses it
+			kept = append(kept, s)
+		}
+	}
+	raw.Federation.Sources = kept
+	r.WriteConfig(t, raw)
+	// b's branch gets an empty registry, so a start can read it.
+	work := t.TempDir()
+	for _, args := range [][]string{{"clone", "--quiet", "-b", "persona/b", remote, work}} {
+		if out, err := exec.Command("git", args...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	for _, d := range []string{".kton/plankton", ".kton/nekton"} {
+		noErr(t, os.MkdirAll(filepath.Join(work, d), 0o755))
+		noErr(t, os.WriteFile(filepath.Join(work, d, ".keep"), nil, 0o644))
+	}
+	for _, args := range [][]string{{"add", "-A"}, {"-c", "user.name=t", "-c", "user.email=t@t", "commit", "--quiet", "-m", "registry"}, {"push", "--quiet", "origin", "HEAD:refs/heads/persona/b"}} {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = work
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	c := New(Start{Dir: r.Root})
+	ctx := PulledBy(context.Background(), PulledByListen)
+	_, err := c.PullSources(ctx, "b")
+	noErr(t, err)
+	if err := os.Rename(remote, remote+".gone"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.PullSources(ctx, "b"); err == nil { // fails before the start
+		t.Fatal("want b's pull to fail once its remote is gone")
+	}
+	watch := func(start EventsStart) (got []SourcePullFailedEvent) {
+		t.Helper()
+		var mu sync.Mutex
+		wctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+		defer cancel()
+		_ = c.Watch(wctx, start, 20*time.Millisecond, func(m string, p any) {
+			if ev, ok := p.(SourcePullFailedEvent); ok && m == EventSourcePullFailed {
+				mu.Lock()
+				got = append(got, ev)
+				mu.Unlock()
+			}
+		})
+		mu.Lock()
+		defer mu.Unlock()
+		return got
+	}
+	start, err := c.StartEvents(context.Background(), "")
+	noErr(t, err)
+	if got := watch(start); len(got) != 0 {
+		t.Fatalf("a failure recorded before the start was sent: %+v", got)
+	}
+
+	start, err = c.StartEvents(context.Background(), "")
+	noErr(t, err)
+	_, _ = c.PullSources(ctx, "b") // fails again after the start, before the watch
+	last := LastPulls(r.Config(t))["b"]
+	if got := watch(start); len(got) != 1 || got[0].Source != "b" || got[0].At != last.At {
+		t.Fatalf("want one sourcePullFailed, for b's attempt after the start (%s), got %+v", last.At, got)
 	}
 }
