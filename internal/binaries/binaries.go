@@ -34,6 +34,7 @@ import (
 	"kton.dev/plankton/core"
 	ffoton "kton.dev/plankton/foton"
 	pregistry "kton.dev/plankton/registry"
+	kv "kton.dev/plankton/vocab"
 )
 
 // Runner is the one place the kernels are called from. Both are LINKED — `kton.dev/plankton` and
@@ -1748,20 +1749,10 @@ type ScopeSeed struct {
 }
 
 // SealPredicate is the term a seal claim uses: the child scope is the subject, the head it was
-// sealed at is the object.
-//
-// Minted rather than reused because nothing published states "this chain stood at this head". The
-// nearest published candidates are about other things — schema:reviewedBy is a real property scoped
-// to a WebPage, pav:hasCurrentVersion is about versions of a resource — and neither is a statement
-// about a hash chain's tip. It lives in kton's namespace by its owner's grant and belongs in that
-// project's vocabulary annex, so this cockpit is not squatting a namespace it does not own.
-//
-// Named `sealedAt` rather than `seal` because a predicate is a PROPERTY and has to read as one. A
-// noun in the predicate slot is syntactically valid RDF that says nothing — the smaller sibling of
-// putting an individual there, which is what `oa:assessing` as a predicate would have been. Form
-// counts as much as existence: a term can be real, spelled right, and still be the wrong part of
-// speech for the slot it is in.
-const SealPredicate = "https://kton.dev/v/sealedAt"
+// sealed at is the object. It is kton's own term since kton v0.5.5 (vocab.SealedAt, with closedAt and
+// reopenedAt as the scope conventions, spec/vocabulary.md §2), so this cockpit no longer mints it; the
+// value is unchanged, so seals already signed keep meaning the same.
+const SealPredicate = kv.SealedAt
 
 // SealScope records a child scope's current head as a claim chained into its parent.
 //
