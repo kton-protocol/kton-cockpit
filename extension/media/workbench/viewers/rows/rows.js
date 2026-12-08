@@ -784,11 +784,14 @@ export function tiers(shown, o = {}, narrow = false, known = () => true) {
   return { line1, line2, details };
 }
 
-/** A time as an age: "now" under a minute, "N min", "N h", "N d" (no weeks); "" for a future or unparseable value (it is shown as given). */
+/** How far ahead of this window's clock a time may be and still read "now": claims come from other machines' clocks. */
+export const AGE_SKEW_MS = 60_000;
+/** A time as an age: "now" under a minute (or up to AGE_SKEW_MS ahead), "N min", "N h", "N d" (no weeks); "" for a later or unparseable value (it is shown as given). */
 export function ageOf(value, now) {
   const text = typeof value === "string" ? value.trim() : "";
   const t = /^\d{4}-\d{2}-\d{2}/.test(text) ? Date.parse(text) : NaN;
-  if (!Number.isFinite(t) || t > now) return "";
+  if (!Number.isFinite(t) || t - now >= AGE_SKEW_MS) return "";
+  if (t > now) return "now";
   const min = Math.floor((now - t) / 60_000);
   if (min < 1) return "now";
   if (min < 60) return `${min} min`;
