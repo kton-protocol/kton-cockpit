@@ -178,3 +178,16 @@ test("the cockpit's own feature list (version --json 'features') decides when pr
   // a malformed list is no list of features: non-strings are dropped
   assert.equal(cockpitReportsStored(devel([1, null, "say.stored-fields"])), true);
 });
+
+test("a sign refused with binding.branch-mismatch is nothing signed (an older cockpit's word too), never 'unknown'; the say is not retried", async () => {
+  const [p] = plans(1);
+  assert.equal(storeState({ code: "binding.branch-mismatch", reason: "r" }).kind, "clean", "before storing: the checkout is refused when the configuration loads");
+  assert.equal(storeState({ code: "binding.branch-mismatch", reason: "r", branch: { written: "main", checkout: "other" } }).kind, "clean");
+  const t = new T();
+  t.sayAnswers = [refusal({ code: "binding.branch-mismatch", branch: { written: "main", checkout: "" } })];
+  const out = await sign(asT(t), p as SignPlan, DialogConsent.fromDialog(p as SignPlan));
+  assert.ok(!out.ok, "a refusal, not a stored claim");
+  assert.equal(out.refusal.code, "binding.branch-mismatch");
+  assert.equal(storeState(out.refusal).kind, "clean", "so the shell says 'Not signed', not 'Unknown whether signed'");
+  assert.equal(t.says, 1);
+});

@@ -266,7 +266,7 @@ export interface BatchRetry {
  * One list for every sign path (single say, per-claim fallback, one-write batch): any other refusal (store, anchor, union,
  * kernel, material, ...) can come after the claim was stored and committed locally, so it is "unknown whether signed".
  */
-export const BEFORE_STORING: ReadonlySet<string> = new Set(["argument", "binding", "verb.disabled", "vocabulary", "scope.unknown", "scope.moved", "template.changed", BATCH_UNSUPPORTED, "store.busy", "dialog.required", "dialog.mismatch"]);
+export const BEFORE_STORING: ReadonlySet<string> = new Set(["argument", "binding", "binding.branch-mismatch", "verb.disabled", "vocabulary", "scope.unknown", "scope.moved", "template.changed", BATCH_UNSUPPORTED, "store.busy", "dialog.required", "dialog.mismatch"]);
 
 /** The one text for a refusal that may have come after the claim was stored. */
 export function unknownSigned(reason: string): string {
