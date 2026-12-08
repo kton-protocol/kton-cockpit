@@ -88,17 +88,28 @@ export class TransportWatch {
   }
 }
 
+/** Calls the cockpit answers without loading the configuration (so without binding): an answer from one is no sign a branch mismatch is over. */
+const UNBOUND = new Set(["version", "sessionWakes"]);
+
 /**
  * The transport as the workbench uses it, with its refusals and answers watched: a refusal with the code binding.branch-mismatch (an ask's,
  * serve's initialize, doctor's `refused`) goes to the status item; any answer that is not a refusal ends it. The calls themselves are untouched.
  */
 export function observed<T extends object>(t: T, watch: TransportWatch): T {
-  const see = (v: unknown): void => {
+  const see = (v: unknown, bound: boolean): void => {
     if (!v || typeof v !== "object") return;
     const o = v as { ok?: unknown; refusal?: { code: string; reason: string; branch?: { written: string; checkout: string } }; refused?: { reason: string; written?: string; checkout?: string } };
     if (o.ok === false && o.refusal) watch.refusedBy(o.refusal);
     else if (o.refused) watch.refused(o.refused);
-    else watch.answered();
+    else if (bound) watch.answered();
+  };
+  // a watch that throws (a status item that cannot be set) never turns an answer into a rejection
+  const seen = (v: unknown, bound: boolean): void => {
+    try {
+      see(v, bound);
+    } catch {
+      // the status item is a nicety: the call's own result is what the caller gets
+    }
   };
   return new Proxy(t, {
     get(target, key, receiver) {
@@ -114,13 +125,17 @@ export function observed<T extends object>(t: T, watch: TransportWatch): T {
         if (!r || typeof (r as Promise<unknown>).then !== "function") return r;
         return (r as Promise<unknown>).then(
           (out) => {
-            see(out);
+            seen(out, !UNBOUND.has(key));
             return out;
           },
           (e: unknown) => {
-            const ref = (e as { refusal?: { code: string; reason: string; branch?: { written: string; checkout: string } } } | undefined)?.refusal;
-            if (ref) watch.refusedBy(ref);
-            else if (e instanceof Error) watch.refusal(e.message);
+            try {
+              const ref = (e as { refusal?: { code: string; reason: string; branch?: { written: string; checkout: string } } } | undefined)?.refusal;
+              if (ref) watch.refusedBy(ref);
+              else if (e instanceof Error) watch.refusal(e.message);
+            } catch {
+              // the watch never changes what the caller is told
+            }
             throw e;
           },
         );

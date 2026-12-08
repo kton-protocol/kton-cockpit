@@ -181,3 +181,33 @@ test("a cockpit without the code: the message alone is shown as it is", () => {
   other.w.refusedBy({ code: "argument", reason: "some other refusal" });
   assert.deepEqual(other.set, [], "another refusal is not this item's");
 });
+
+test("observed: a call that never binds (version, session wakes) is no sign a branch mismatch is over; a bound answer ends it; a throwing watch never changes the caller's result", async () => {
+  const { w, set } = recorder();
+  const fake = {
+    ask: async () => ({ ok: false as const, refusal: { code: "binding.branch-mismatch", reason: "r", branch: { written: "main", checkout: "other" } } }),
+    version: async () => ({ ok: true as const, value: { text: "cockpit v0.5.25" } }),
+    sessionWakes: async () => ({ ok: true as const, value: [] }),
+    templates: async () => ({ ok: true as const, value: [] }),
+  };
+  const t = observed(fake, w);
+  await t.ask();
+  const shown = "⎇ other, not main · nothing works until they match";
+  assert.equal(set.at(-1)?.[1], shown, "a refused ask shows the mismatch");
+  await t.version();
+  assert.equal(set.at(-1)?.[1], shown, "a successful version() leaves it shown: it does not bind");
+  await t.sessionWakes();
+  assert.equal(set.at(-1)?.[1], shown, "nor does session wakes");
+  await t.templates();
+  assert.equal(set.at(-1)?.[1], "", "an answer that loaded the configuration ends it");
+  // a refusal from a call that does not bind is still watched
+  const refusing = observed({ version: async () => ({ ok: false as const, refusal: { code: "binding.branch-mismatch", reason: "r", branch: { written: "main", checkout: "" } } }) }, w);
+  await refusing.version();
+  assert.equal(set.at(-1)?.[1], "⎇ detached, not main · nothing works until they match");
+  // a watch whose status item throws: the answer is still the answer, the failure still the failure
+  const bad = new TransportWatch({ setStatus: () => { throw new Error("no status item"); }, log: () => undefined }, "open", () => NOW);
+  const guarded = observed({ ask: async () => ({ ok: true as const, value: 1 }), say: async () => ({ ok: false as const, refusal: { code: "binding.branch-mismatch", reason: "r" } }), publish: async () => { throw Object.assign(new Error("x"), { refusal: { code: "binding.branch-mismatch", reason: "r" } }); } }, bad);
+  assert.deepEqual(await guarded.ask(), { ok: true, value: 1 });
+  assert.equal((await guarded.say()).ok, false);
+  await assert.rejects(guarded.publish(), /^Error: x$/);
+});
