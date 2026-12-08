@@ -23,6 +23,7 @@
   "narrowKeep": {
    "set": "literal"
   },
+  "approvalLines": "literal",
   "pick": "literal",
   "open": "literal",
   "rules": {
