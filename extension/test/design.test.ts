@@ -350,3 +350,13 @@ test("design: muted text is the theme's descriptionForeground, mixed toward the 
   assert.match(MUTED_STYLE, /^:root\{--wb-muted:var\(--vscode-descriptionForeground,#616161\)\} body\[data-vscode-theme-id='Light Modern'\],body\[data-vscode-theme-id='Default Light Modern'\]\{--wb-muted:color-mix\(in srgb,var\(--vscode-foreground,#3b3b3b\) 72%,var\(--vscode-editor-background,#ffffff\)\)\} body\.vscode-high-contrast,body\.vscode-high-contrast-light\{--wb-muted:var\(--vscode-foreground\)\}$/);
   assert.doesNotMatch(MUTED_STYLE, /opacity/);
 });
+
+test("design: narrowKeep keeps the named columns on line 1 below 560 px and moves the others to line 2, in order", async () => {
+  const m = await media("viewers/rows/rows.js");
+  const cols = ["source", "kind", "remote", "branch", "readAt"];
+  const o = { cols, narrowKeep: ["source", "branch", "readAt"], line2: ["claims", "problem"] };
+  assert.deepEqual(m.tiers(cols, o, true).line1, ["source", "branch", "readAt"]);
+  assert.deepEqual(m.tiers(cols, o, true).line2.map((e: { col: string }) => e.col), ["kind", "remote", "claims", "problem"]);
+  assert.deepEqual(m.tiers(cols, o, false).line1, cols, "wide: all on line 1");
+  assert.deepEqual(m.tiers(cols, { cols }, true).line1, ["source", "kind"], "without narrowKeep: the first two, as before");
+});
