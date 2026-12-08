@@ -189,3 +189,22 @@ test("source: a view's problem goes when its entry or package is gone", async ()
   await w.area.refresh();
   assert.equal(w.problems.size, 0, "the entry is gone: no problem");
 });
+
+test("source: an entry's record panel, a claims panel and the entry's own view keep their problem across a read of the same packages, and each is cleared by opening that panel", async () => {
+  let current = good();
+  const w = world(() => [current]);
+  await w.area.refresh();
+  const key = `hostile-good/${w.area.loaded?.entries[0]?.file}`;
+  const refuse = (panel: string) => (w.area as unknown as { refuseView(p: string, where: string, label: string, why: string): void }).refuseView(panel, "hostile-good", "A view", "why");
+  refuse(`composition:${key}#record`);
+  refuse("composition:claims-x");
+  refuse(`composition:${key}`);
+  assert.equal(w.problems.size, 3);
+  current = good("2"); // a new revision of the same entries: the packages are read again
+  await w.area.refresh();
+  assert.equal(w.problems.size, 3, "the entries are still there: the record, the claims and the entry's panel keep their problem");
+  // opening a panel clears its own key, whichever key it was reported under
+  const SUBJECT = { kind: "claim" as const, iri: `https://kton.dev/o/${"1".repeat(64)}`, id: `sha256:${"1".repeat(64)}`, claim: `sha256:${"1".repeat(64)}` };
+  assert.ok(await w.area.openSlot(key, SUBJECT));
+  assert.deepEqual(w.problems.visible().map((p) => p.key).sort(), ["view:composition:claims-x", `view:entry:${key}#record`].sort(), "the entry's own panel opened: only its problem went");
+});

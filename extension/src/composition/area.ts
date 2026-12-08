@@ -270,7 +270,7 @@ export class PackagesArea {
         // a package that loads now (or is gone) is no problem any more
         this.problems?.sync("package:", refused);
         // a view whose entry (or package) is gone loses its problem too
-        this.problems?.sync("view:entry:", new Set(this.loaded.entries.map((e) => `view:entry:${entryKey(e)}`)));
+        this.problems?.sync("view:entry:", new Set(this.loaded.entries.flatMap((e) => [`view:entry:${entryKey(e)}`, `view:entry:${entryKey(e)}#record`])));
       }
       this.error = undefined;
     } catch (e) {
@@ -597,7 +597,9 @@ export class PackagesArea {
   private refuseView(panel: string, where: string, label: string, why: string): void {
     this.ui.error(`${label} cannot be shown: ${why}`);
     // a view of an entry is kept under the entry (a read of the packages drops it when the entry is gone); any other panel under itself
-    const key = panel.startsWith(PANEL) && panel !== `${PANEL}architecture` ? `view:entry:${panel.slice(PANEL.length)}` : `view:${panel}`;
+    const rest = panel.startsWith(PANEL) ? panel.slice(PANEL.length) : "";
+    const ofEntry = !!rest && !!this.loaded?.entries.some((e) => entryKey(e) === rest.replace(/#record$/, ""));
+    const key = ofEntry ? `view:entry:${rest}` : `view:${panel}`;
     this.problems?.report({ key, kind: "view", where, message: `View "${label}" not shown: ${why}`, lines: [`${label} cannot be shown: ${why}`] });
   }
 
