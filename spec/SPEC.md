@@ -2159,7 +2159,9 @@ engine cannot, the lock says `"restart": "unchanged"` and `cockpit index stop` o
 A lock that names another policy than `no` is changed the same way, and so is a daemon a flush finds running.
 Every container the cockpit creates for an index (the daemon, and the one-off `optimize`) is created with
 `--restart no` and the label `kton.index.store` naming the store's id: a random id the index directory keeps in
-`store.id`, written the first time a container is named or created for it.
+`store.id`, written the first time a container is named or created for it, with the canonical path it was
+written at. A copy of the directory (its `store.id` copied along) whose original is still there with that id gets
+an id of its own, so clearing the copy never removes the original's daemon; a directory that moved keeps its id.
 
 A store has one daemon. Its containers' names are of the store's id, not of a path: one directory under two
 spellings names one container, and one path that is two stores (two windows that each see their own directory
@@ -2189,7 +2191,8 @@ never touched.
 > `TestClearStore_NeverTouchesAnotherStoresContainerOfTheSameName`, `TestRun_EveryContainerItCreatesIsNamedAndLabelledForItsStore`,
 > `TestClearStore_RemovesTheDaemonOfAnotherSpellingAndNoOtherStoresContainer`,
 > `TestRun_RefusesWhenADaemonOnTheStoreCannotBeRemoved`, `TestMigrateRestart_RemovesTheLeftoversOfAnOldDaemonOnce`,
-> `TestContainerArgs_EveryContainerRunsWithRestartNo`, `TestContainerName_IsOneStoresOwn`.
+> `TestContainerArgs_EveryContainerRunsWithRestartNo`, `TestContainerName_IsOneStoresOwn`,
+> `TestStoreID_ACopyBesideItsOriginalGetsItsOwnAndAMovedOneKeepsIts`.
 
 A registry is written into the store in bounded steps: at most 2000 records (a record with its attribution, or the
 attribution a newly trusted key adds to a record held already) or 8 MiB of their quads per step, a record larger

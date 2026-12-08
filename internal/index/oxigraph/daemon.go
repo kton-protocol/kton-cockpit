@@ -209,33 +209,54 @@ const StoreIDFile = "store.id"
 // its containers after the index directory as it was spelled to it, so two spellings of one directory named two
 // containers (a flush removed its own and left the daemon of the other holding the store), and one spelling seen
 // by two windows as two directories named one container, which a flush in one window removed and started on its
-// own store (cockpit-runtime a3acfc71 and 5187594d: kton-cockpit-index-9cefba17a46b on Gregor's store, then on
-// Wolfgang's). Where the directory cannot be written, the id is its canonical path.
+// own store (cockpit-runtime a3acfc71 and 5187594d: one build's computed name on one person's store, then on
+// another's). Where the directory cannot be written, the id is its canonical path.
 func storeID(dir string) string {
 	p := filepath.Join(dir, StoreIDFile)
-	read := func() string {
-		b, _ := os.ReadFile(p)
-		return strings.TrimSpace(string(b))
+	here := canonicalPath(dir)
+	// store.id is "<id>\t<the canonical path it was minted at>"; an id alone is one written before it said where.
+	readAt := func(file string) (id, at string) {
+		b, _ := os.ReadFile(file)
+		f := strings.Fields(string(b))
+		if len(f) > 0 {
+			id = f[0]
+		}
+		if len(f) > 1 {
+			at = f[1]
+		}
+		return id, at
 	}
-	if id := read(); id != "" {
-		return id
+	id, at := readAt(p)
+	if id != "" {
+		// A copy (cp -a, a backup put back beside it, a cache copied for another HOME) carries the id of the
+		// directory it was copied from; while that one is still there with the same id, the copy gets its own,
+		// so clearing the copy never removes the original's daemon. A directory that moved, or one seen under
+		// another spelling, keeps its id.
+		if other, _ := readAt(filepath.Join(at, StoreIDFile)); at == "" || at == here || other != id {
+			return id
+		}
 	}
 	var r [16]byte
 	if _, err := rand.Read(r[:]); err == nil {
-		// Whole or not at all: written aside and linked in, so two starting at once agree on the one linked first.
+		// Whole or not at all: written aside and linked in, so two starting at once agree on the one linked
+		// first. A copy's inherited id is replaced (renamed over) instead.
 		if tmp, err := os.CreateTemp(dir, ".store.id-*"); err == nil {
-			_, werr := tmp.WriteString(hex.EncodeToString(r[:]) + "\n")
+			_, werr := tmp.WriteString(hex.EncodeToString(r[:]) + "\t" + here + "\n")
 			tmp.Close()
 			if werr == nil {
-				_ = os.Link(tmp.Name(), p)
+				if id != "" {
+					_ = os.Rename(tmp.Name(), p)
+				} else {
+					_ = os.Link(tmp.Name(), p)
+				}
 			}
 			os.Remove(tmp.Name())
 		}
 	}
-	if id := read(); id != "" {
+	if id, _ := readAt(p); id != "" {
 		return id
 	}
-	return "path:" + canonicalPath(dir)
+	return "path:" + here
 }
 
 // containerName is per store (storeID), so a test's daemon never replaces the machine's, two spellings of one

@@ -18,7 +18,8 @@
   found by `daemon.json`, its mount or its new `kton.index.store` label, and confirms none is left before it
   optimizes or starts; when one cannot be removed it refuses and the daemon goes on serving. A start whose daemon
   does not come up removes the container it created. Every index container is created with `--restart no` in one
-  place. Names and the `kton.index.store` label are of a per-store id kept in the index directory (`store.id`),
+  place. Names and the `kton.index.store` label are of a per-store id kept in the index directory (`store.id`, a
+  copy beside its original gets its own),
   not of a path: one path seen by two windows as two stores gave both one name, and a flush in one window removed
   the other window's container (cockpit-runtime 5187594d); now no container carrying another store's id is
   removed, changed or used, whatever its name. The first cockpit to find a running daemon an older cockpit started

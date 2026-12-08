@@ -98,7 +98,7 @@ func onlyOne(t *testing.T, dir string) lock {
 // started, under either spelling of the directory, stops that daemon before the optimize: the optimize flushes
 // (it would fail on the store's lock beside a running daemon), and afterwards the store has one container, the
 // one daemon.json names, restart no, its data there (cockpit-runtime a3acfc71: the flush stopped a name it
-// computed, left kton-cockpit-index-894d0d30eacd serving and kton-cockpit-index-9cefba17a46b looping beside it).
+// computed, left the daemon daemon.json names serving and a second container looping beside it).
 func TestOxigraph_AFlushStopsTheDaemonAnOlderCockpitStartedUnderAnotherSpelling(t *testing.T) {
 	t.Setenv(TestDaemonEnv, "1")
 	defer func(was func(string) int64) { stepFlushAt = was }(stepFlushAt)
@@ -139,8 +139,8 @@ func TestOxigraph_AFlushStopsTheDaemonAnOlderCockpitStartedUnderAnotherSpelling(
 }
 
 // A cockpit that finds a daemon an older cockpit started changes it to --restart no in place and removes what
-// that cockpit left on the store beside it: a container in a restart loop on the store's lock, as ai1's
-// kton-cockpit-index-9cefba17a46b (cockpit-runtime a3acfc71). The daemon goes on serving, the same container.
+// that cockpit left on the store beside it: a container in a restart loop on the store's lock, as the one
+// cockpit-runtime a3acfc71 found on ai1. The daemon goes on serving, the same container.
 func TestOxigraph_EnsureChangesAnOldDaemonAndRemovesTheContainerLoopingBesideIt(t *testing.T) {
 	t.Setenv(TestDaemonEnv, "1")
 	dir, alias := twoSpellings(t)
@@ -213,8 +213,8 @@ func TestOxigraph_AFlushThatFailsLeavesNoContainer(t *testing.T) {
 }
 
 // Two stores, each with a daemon the cockpit started: their containers (and their optimizes) never share a name,
-// and a flush of one store's daemon leaves the other's as it was (cockpit-runtime 5187594d: a flush in Wolfgang's
-// window removed the container kept on Gregor's store, whose name its build computed too).
+// and a flush of one store's daemon leaves the other's as it was (cockpit-runtime 5187594d: a flush in one person's
+// window removed the container kept on another's store, whose name its build computed too).
 func TestOxigraph_AFlushOfOneStoreLeavesAnotherStoresDaemon(t *testing.T) {
 	t.Setenv(TestDaemonEnv, "1")
 	defer func(was func(string) int64) { stepFlushAt = was }(stepFlushAt)

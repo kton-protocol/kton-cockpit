@@ -99,8 +99,8 @@ func twoSpellings(t *testing.T) (dir, alias string) {
 }
 
 // The daemon daemon.json names was started by a cockpit that spelled the index directory another way, so its
-// name is not the one this cockpit computes (cockpit-runtime a3acfc71: kton-cockpit-index-894d0d30eacd kept the
-// store while a flush started kton-cockpit-index-9cefba17a46b beside it). Every container on the store is found
+// name is not the one this cockpit computes (cockpit-runtime a3acfc71: the daemon daemon.json names kept the
+// store while a flush started a second container beside it). Every container on the store is found
 // by its mount or its label and removed, the one daemon.json names among them; another store's is not touched.
 func TestClearStore_RemovesTheDaemonOfAnotherSpellingAndNoOtherStoresContainer(t *testing.T) {
 	dir, alias := twoSpellings(t)
@@ -234,8 +234,8 @@ func TestContainerArgs_EveryContainerRunsWithRestartNo(t *testing.T) {
 }
 
 // Two spellings of one directory name one container, and one spelling that names two stores (as two windows each
-// see their own directory under it) names two (cockpit-runtime 5187594d: the 07.12. build gave Gregor's and
-// Wolfgang's stores one name, kton-cockpit-index-9cefba17a46b).
+// see their own directory under it) names two (cockpit-runtime 5187594d: the 07.12. build gave two people's
+// stores one name).
 func TestContainerName_IsOneStoresOwn(t *testing.T) {
 	dir, alias := twoSpellings(t)
 	if containerName(dir) != containerName(alias) {
@@ -305,8 +305,8 @@ func TestRun_EveryContainerItCreatesIsNamedAndLabelledForItsStore(t *testing.T) 
 }
 
 // A container of another store is never removed, changed or used, even under the name daemon.json records or the
-// one this cockpit computes (cockpit-runtime 5187594d: the 07.12. build removed the container kept on Gregor's
-// store and started one of that name on Wolfgang's). A start refused because the name is taken leaves it too.
+// one this cockpit computes (cockpit-runtime 5187594d: the 07.12. build removed the container kept on one person's
+// store and started one of that name on another's). A start refused because the name is taken leaves it too.
 func TestClearStore_NeverTouchesAnotherStoresContainerOfTheSameName(t *testing.T) {
 	dir, other := t.TempDir(), t.TempDir()
 	if err := os.MkdirAll(filepath.Join(dir, "store"), 0o755); err != nil {
@@ -345,5 +345,52 @@ func writeLock(t *testing.T, dir string, l lock) {
 	b, _ := json.Marshal(l)
 	if err := os.WriteFile(filepath.Join(dir, "daemon.json"), b, 0o644); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A copied index directory (cp -a, a backup put back beside it, a cache copied for another HOME) carries its
+// original's store.id; while the original is still there with it, the copy gets its own id, so clearing the copy
+// never removes the original's daemon (kton-review on #483, F1). A directory that moved keeps its id.
+func TestStoreID_ACopyBesideItsOriginalGetsItsOwnAndAMovedOneKeepsIts(t *testing.T) {
+	a := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(a, "store"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	id := storeID(a)
+	b := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(b, "store"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(filepath.Join(a, StoreIDFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(b, StoreIDFile), raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	engine, state := fakeEngine(t, containerName(a)+"\trunning\t"+id+"\t"+filepath.Join(a, "store"))
+	if err := clearStore(context.Background(), engine, b); err != nil {
+		t.Fatal(err)
+	}
+	if got := fakeContainers(t, state); len(got) != 1 {
+		t.Fatalf("clearing the copy touched the original's daemon: %v", got)
+	}
+	if storeID(b) == id || containerName(b) == containerName(a) {
+		t.Fatalf("the copy kept its original's id %s", id)
+	}
+	if storeID(a) != id {
+		t.Fatal("the original's id changed")
+	}
+
+	// Moved: the original is gone, so the directory at its new place keeps the id it carries.
+	c := t.TempDir()
+	if err := os.WriteFile(filepath.Join(c, StoreIDFile), raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(a, StoreIDFile)); err != nil {
+		t.Fatal(err)
+	}
+	if storeID(c) != id {
+		t.Fatalf("a moved directory got a new id instead of %s", id)
 	}
 }
