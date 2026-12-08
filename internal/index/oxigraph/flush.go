@@ -47,12 +47,15 @@ var flushThreshold int64 = 512 << 20
 // much more as the limit is larger (a 4g daemon at 1 GiB), since the daemon's memory, not its log, is what has to
 // stay under the limit, and it grows to about twice the log (finding 25 of the lanes measurement). A daemon given
 // more memory so flushes less often; one at 2g or below as before.
-func flushAbove(memory string) int64 {
+func flushAbove(memory string) int64 { return scaledThreshold(flushThreshold, memory) }
+
+// scaledThreshold is threshold at a memory limit of 2 GB or less, and as much more as the limit is larger.
+func scaledThreshold(threshold int64, memory string) int64 {
 	n, ok := config.MemoryBytes(memory)
 	if !ok || n <= 2<<30 {
-		return flushThreshold
+		return threshold
 	}
-	return flushThreshold / 2 * (n >> 30)
+	return threshold / 2 * (n >> 30)
 }
 
 // errDropped is a write the daemon dropped after it was sent, while a flush restarted it: it may or may not be in
@@ -240,10 +243,12 @@ func (d *Daemon) afterRestart(req *http.Request, err error) *http.Request {
 // dropped and its build done again (errDropped), as with any flush. A read or a build that writes less than that
 // never flushes, so a cold build still does not wait for the flush of what it wrote (flushBeforeBuild).
 
-// stepFlushAt is the log a daemon with this memory limit flushes above between steps: flushAbove, and no more
-// than half the limit, since the memory grows to more than the log. A variable so a test can lower it.
+// stepFlushAt is the log a daemon with this memory limit flushes above between steps: what flushAbove is at the
+// default threshold (512 MiB up to 2g, 1 GiB at 4g), and no more than half the limit, since the memory grows to more
+// than the log. Its own, so that a test lowering flushThreshold for the other flushes does not make every step flush;
+// a variable so a test can lower it.
 var stepFlushAt = func(memory string) int64 {
-	a := flushAbove(memory)
+	a := scaledThreshold(512<<20, memory)
 	if n, ok := config.MemoryBytes(memory); ok && n/2 < a {
 		a = n / 2
 	}
