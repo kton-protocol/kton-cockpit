@@ -401,10 +401,10 @@ test("design: the count line splits element approvals ('changed since approval')
 
 test("design: narrowKeep keeps the named columns on line 1 below 560 px and moves the others to line 2, in order", async () => {
   const m = await media("viewers/rows/rows.js");
-  const cols = ["source", "kind", "remote", "branch", "readAt"];
-  const o = { cols, narrowKeep: ["source", "branch", "readAt"], line2: ["claims", "problem"] };
-  assert.deepEqual(m.tiers(cols, o, true).line1, ["source", "branch", "readAt"]);
-  assert.deepEqual(m.tiers(cols, o, true).line2.map((e: { col: string }) => e.col), ["kind", "remote", "claims", "problem"]);
+  const cols = ["source", "kind", "where", "readAt", "claims"];
+  const o = { cols, narrowKeep: ["source", "where", "readAt"], line2: ["problem"] };
+  assert.deepEqual(m.tiers(cols, o, true).line1, ["source", "where", "readAt"]);
+  assert.deepEqual(m.tiers(cols, o, true).line2.map((e: { col: string }) => e.col), ["kind", "claims", "problem"]);
   assert.deepEqual(m.tiers(cols, o, false).line1, cols, "wide: all on line 1");
   assert.deepEqual(m.tiers(cols, { cols }, true).line1, ["source", "kind"], "without narrowKeep: the first two, as before");
 });

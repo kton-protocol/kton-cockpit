@@ -20,11 +20,20 @@ import { CLAIMS_READ, CLAIMS_STEP, chainNotice, nameOf, type ClaimRow, type Scop
 /** The built-in queries the view's blocks name (answered by the window, never sent to the cockpit). */
 /** The federation table's and the head's own-repository wording, in one place. */
 export const FED_TEXT = {
-  remote: "Remote",
-  branch: "Branch",
+  where: "Remote",
   readAt: "Read at",
   problem: "Problem",
 } as const;
+
+/**
+ * A source's remote the way git says it, "<remote>/<branch>": the cockpit gives a url, not the remote's name, so the url's short form
+ * (its repository's name, without ".git") stands for it, and "/<branch>" follows when the source names one. The full url is the tooltip.
+ */
+export function remoteShort(url: string, branch: string | undefined): string {
+  const last = url.replace(/\/+$/, "").split(/[/:\\]/).filter(Boolean).pop() ?? url;
+  const name = last.replace(/\.git$/, "") || url;
+  return branch ? `${name}/${branch}` : name;
+}
 
 /**
  * The head's line for the checkout's own branch: "origin/<branch> @ <head> · read <age>" (DESIGN §9). Without the checked-out head (the
@@ -291,8 +300,8 @@ export function archComposition(o: ArchOptions): ArchBuilt {
   tables.scopes = scopes;
   const fed = sec(r.federation);
   tables.federations = {
-    vars: ["source", "kind", "remote", "branch", "readAt", "claims", "problem"],
-    rows: (fed ?? []).map((s) => ({ source: s.name, kind: s.kind, remote: s.url || s.path || "", branch: s.branch ?? "", readAt: s.readAt ?? "", claims: `${s.verifiedClaims} of ${s.claims}`, problem: s.problem ? `could not be read: ${s.problem}` : "" })),
+    vars: ["source", "kind", "where", "whereTip", "readAt", "claims", "problem"],
+    rows: (fed ?? []).map((s) => ({ source: s.name, kind: s.kind, where: s.url || s.path ? remoteShort(s.url || s.path || "", s.branch) : "", whereTip: [s.url || s.path, s.branch ? `branch ${s.branch}` : ""].filter(Boolean).join(" \u00b7 "), readAt: s.readAt ?? "", claims: `${s.verifiedClaims} of ${s.claims}`, problem: s.problem ? `could not be read: ${s.problem}` : "" })),
   };
   const preds = sec(r.predicates);
   tables.derived = { vars: ["family", "predicate", "claims"], rows: (preds ?? []).map((p) => ({ family: p.kind, predicate: p.predicate, claims: String(p.n) })) };
@@ -326,7 +335,7 @@ export function archComposition(o: ArchOptions): ArchBuilt {
   dataBlocks.push(blocksOf("scopes", "scopes", { title: "Scopes", cols: ["scope", "owner", "claims", "last"], details: ["allTemplates|Templates written here", "seed|Seed"], numeric: ["claims"], openAct: "target", emptyText: "The cockpit holds no scope here. Scopes declared in the configuration and scopes claims name appear here." }));
   const fedFail = failed("federations-read", "Federated sources", r.federation);
   if (fedFail) dataBlocks.push(fedFail);
-  dataBlocks.push(blocksOf("federations", "federations", { title: "Federations", cols: ["source", "kind", "remote", "branch", "readAt"], narrowKeep: ["source", "branch", "readAt"], line2: ["claims|Claims", `problem|${FED_TEXT.problem}`], labels: [`remote|${FED_TEXT.remote}`, `branch|${FED_TEXT.branch}`, `readAt|${FED_TEXT.readAt}`], emptyText: "No federated sources in this registry. Read-only sources added with `cockpit federation add` appear here." }));
+  dataBlocks.push(blocksOf("federations", "federations", { title: "Federations", cols: ["source", "kind", "where", "readAt", "claims"], narrowKeep: ["source", "where", "readAt"], line2: [`problem|${FED_TEXT.problem}`], labels: [`where|${FED_TEXT.where}`, `readAt|${FED_TEXT.readAt}`], emptyText: "No federated sources in this registry. Read-only sources added with `cockpit federation add` appear here." }));
   const predFail = failed("derived-read", "Predicates present", r.predicates);
   if (predFail) dataBlocks.push(predFail);
   dataBlocks.push(blocksOf("derived", "derived", { title: "Derived graphs", cols: ["family", "predicate", "claims"], numeric: ["claims"], emptyText: "Build, test, spec and PR records appear here once the kton graph (O10) is in this registry." }));
