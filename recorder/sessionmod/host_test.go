@@ -846,3 +846,30 @@ func TestRetryPressesNothingIntoADialog(t *testing.T) {
 		t.Fatalf("typed twice or Escape:\n%s", h.screen("a"))
 	}
 }
+
+// serve offers session/list and session/wakes, read only, on the serve process's own instance (ui-shell 08.12.).
+func TestServeMethods(t *testing.T) {
+	ms := methods()
+	for _, name := range []string{"session/list", "session/wakes"} {
+		if _, ok := ms[name]; !ok {
+			t.Fatalf("%s is not offered", name)
+		}
+		for _, r := range module.ReservedMethods {
+			if r == name {
+				t.Fatalf("%s is a core method", name)
+			}
+		}
+	}
+	t.Setenv("KTON_SESSION_HOME", t.TempDir())
+	ctx := context.Background()
+	call := func(name string, p any) (any, error) { return ms[name].Call(ctx, nil, "", p) }
+	if l, err := call("session/list", ms["session/list"].Params()); err != nil || len(l.([]State)) != 0 {
+		t.Fatalf("empty instance: list %v, %v", l, err)
+	}
+	if w, err := call("session/wakes", ms["session/wakes"].Params()); err != nil || len(w.([]WakeState)) != 0 {
+		t.Fatalf("empty instance: wakes %v, %v", w, err)
+	}
+	if _, err := call("session/wakes", &WakesRequest{Wake: "nosuch"}); err == nil || !strings.Contains(err.Error(), "session.wake-unknown") {
+		t.Fatalf("an unknown wake id must be session.wake-unknown, got %v", err)
+	}
+}

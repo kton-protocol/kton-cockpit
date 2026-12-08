@@ -34,6 +34,7 @@ func init() {
 			{Name: "wakes", Usage: "[<wake id>] [--home H]: the wakes with an id (a listen-ran's joined): which session, kept or delivered, when and how (JSON)", Run: cmdWakes},
 			{Name: "hook", Usage: "[--home H]: the program's hook (event JSON on stdin)", Run: cmdHook},
 		},
+		Methods: methods(),
 		Actions: map[string]module.RuleAction{"wake": {
 			Usage: "hole <session> (fixed; the claim's value is not used): wake that session with config.json's look line (queued; one per session at a time; a stopped session keeps it for its next start)",
 			Run:   ruleWake,
@@ -288,6 +289,44 @@ func cmdHandover(_ context.Context, args []string) error {
 		return err
 	}
 	return h.Handover(pos[0], o.waitPID)
+}
+
+// WakesRequest is session/wakes' parameter: one wake by its id, or every wake when empty.
+type WakesRequest struct {
+	Wake string `json:"wake,omitempty"`
+}
+
+// methods are what `cockpit serve` offers of the module, read only: session/list and session/wakes, the same
+// JSON as the commands. They read the instance of the serve process (DefaultHome: its KTON_SESSION_HOME) and
+// take no home, so a window never reads another person's instance (plan section 0).
+func methods() map[string]module.Method {
+	open := func() (*Host, error) { return Open(DefaultHome(), ClaudeAdapter{}) }
+	return map[string]module.Method{
+		"session/list": {Params: func() any { return new(struct{}) },
+			Call: func(context.Context, module.Connection, string, any) (any, error) {
+				h, err := open()
+				if err != nil {
+					return nil, err
+				}
+				l, err := h.List()
+				if l == nil && err == nil {
+					l = []State{}
+				}
+				return l, err
+			}},
+		"session/wakes": {Params: func() any { return new(WakesRequest) },
+			Call: func(_ context.Context, _ module.Connection, _ string, p any) (any, error) {
+				h, err := open()
+				if err != nil {
+					return nil, err
+				}
+				w, err := h.Wakes(p.(*WakesRequest).Wake)
+				if w == nil && err == nil {
+					w = []WakeState{}
+				}
+				return w, err
+			}},
+	}
 }
 
 func cmdWakes(_ context.Context, args []string) error {
