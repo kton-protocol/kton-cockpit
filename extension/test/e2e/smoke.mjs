@@ -2045,7 +2045,18 @@ if (seed.w?.proposal && selected("W")) {
     check((await f.locator('[data-testid="trace-call"]').count()) === 3 && (await f.locator('[data-testid="trace-error"]').count()) === 1, "three calls, one with its error line");
     const img = f.locator('[data-testid="trace-frame-img"]');
     const loaded = () => img.evaluate((e) => !e.hidden && e.complete && e.naturalWidth > 0 && e.src.startsWith("data:image/jpeg;base64,"));
-    await f.waitForFunction(() => { const e = document.querySelector('[data-testid="trace-frame-img"]'); return e && !e.hidden && e.complete && e.naturalWidth > 0; }, undefined, { timeout: 30000 });
+    // the trace webview's CSP allows no string evaluation, which frame.waitForFunction polls with: wait from this side
+    const until = async (what, probe, timeout = 20000) => {
+      const end = Date.now() + timeout;
+      for (;;) {
+        if (await probe().catch(() => false)) return;
+        if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
+        await page.waitForTimeout(100);
+      }
+    };
+    const captionOf = async () => ((await f.locator('[data-testid="trace-caption"]').textContent()) ?? "").trim();
+    const decoded = async () => (await img.isVisible()) && (await img.evaluate((e) => e.complete && e.naturalWidth > 0));
+    await until("the frame image to decode", decoded, 30000);
     check(await loaded(), "the frame at the failing call is an image with a data:image/jpeg source that decoded");
     const src1 = await img.getAttribute("src");
     const cap1 = ((await f.locator('[data-testid="trace-caption"]').textContent()) ?? "").trim();
@@ -2054,13 +2065,13 @@ if (seed.w?.proposal && selected("W")) {
     await shot("w-trace-frame");
     await f.locator('[data-testid="trace-calls"] li[data-i="3"]').click();
     await page.keyboard.press("ArrowUp");
-    await f.waitForFunction(() => /^#2 /.test(document.getElementById("caption")?.textContent ?? ""), undefined, { timeout: 15000 });
+    await until("call 2 selected", async () => /^#2 /.test(await captionOf()));
     await page.keyboard.press("ArrowDown");
-    await f.waitForFunction(() => /^#3 screenshot/.test(document.getElementById("caption")?.textContent ?? ""), undefined, { timeout: 15000 });
-    await f.waitForFunction((was) => { const e = document.querySelector('[data-testid="trace-frame-img"]'); return e && !e.hidden && e.complete && e.naturalWidth > 0 && e.getAttribute("src") !== was; }, src1, { timeout: 30000 });
+    await until("call 3 selected", async () => /^#3 screenshot/.test(await captionOf()));
+    await until("the frame of call 3", async () => (await decoded()) && (await img.getAttribute("src")) !== src1, 30000);
     check(true, "Down moved t to the next call: the caption and the frame changed");
     await f.locator('[data-testid="trace-strip"] .tick[data-i="1"]').click({ force: true });
-    await f.waitForFunction(() => /^#1 click button#save/.test(document.getElementById("caption")?.textContent ?? ""), undefined, { timeout: 15000 });
+    await until("call 1 selected", async () => /^#1 click button#save/.test(await captionOf()));
     check(true, "a click on the first tick picked the first call");
     page.off("request", onRequest);
     const foreign = seen.filter((u) => !u.startsWith("data:") && !u.startsWith("blob:") && !u.startsWith(origin) && !u.startsWith("vscode-webview:"));
