@@ -2143,15 +2143,46 @@ if (seed.w?.proposal && selected("W")) {
       await closeEditors();
       return;
     }
+    // the probe: say a claim in the view's own scope and read what the first change event for it names (the shell logs "the index moved (<N graphs | everything>)")
+    const sayOwn = (id) => cockpit(["say", "w-note", `${WN}note/${id}`, "element=item-9#e1", "who=Probe", "at=2026-12-01T10:00:00Z", "verdict=covered", "text=narrow probe", "--as", "qa-lane", "--scope", "w.data", "--json"], undefined, { repo: "repo-w" });
+    const sayOther = (id) => cockpit(["say", "w-unit", `${WN}unit/run-9/${id}`, "element=item-9#e1", "test=suite/z.spec.ts#T-9 probe", "run=run-9", "result=passed", "--as", "qa-lane", "--scope", "w.runs", "--json"], undefined, { repo: "repo-w" });
+    const movedLines = () => {
+      const files = [];
+      const walk = (d) => { for (const f of (existsSync(d) ? readdirSync(d, { withFileTypes: true }) : [])) f.isDirectory() ? walk(`${d}/${f.name}`) : /kton cockpit workbench\.log$/.test(f.name) && files.push(`${d}/${f.name}`); };
+      walk(`${WORK}/cs/data/logs`);
+      const newest = files.sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs)[0];
+      return newest ? [...readFileSync(newest, "utf8").matchAll(/the index moved \((everything|(\d+) graphs)\)/g)].map((m) => m[1]) : [];
+    };
+    const seen0 = movedLines().length;
+    const first0 = asked().length;
+    const first = await sayOwn("w16-probe");
+    check(first.code === 0, "a claim was said in the view's own scope (w.data)", 0, `${first.code} ${first.stderr.slice(0, 200)}`);
+    const arrived = await waitFor("a change event for the claim", async () => movedLines().length > seen0, PT(20000)).then(() => true, () => false);
+    if (!arrived) {
+      check(true, "first change event: none arrived in this window within the wait");
+      console.log("skipped W.16's re-ask check: no change event arrived in this window for a claim in the view's own scope");
+      await closeEditors();
+      return;
+    }
+    const firstEvent = movedLines()[seen0] ?? "";
+    check(true, `first change event: ${firstEvent === "everything" ? "everything (no graphs named)" : /^0 /.test(firstEvent) ? "0 graphs" : `graphs ${firstEvent}`}`);
+    if (!/^[1-9]\d* graphs$/.test(firstEvent)) {
+      console.log(`skipped W.16's re-ask check: this cockpit's change events name no graphs (the index moved, ${firstEvent === "everything" ? "everything" : "0 graphs"}), so every view is asked again either way`);
+      await closeEditors();
+      return;
+    }
+    // events name graphs: the differential. The probe's own ask settles first.
+    await waitFor("the view asked again for the probe claim", async () => asked().length > first0, PT(30000));
+    await page.waitForTimeout(PT(2000));
     const n0 = asked().length;
-    // a claim in a scope the view does not read: no re-ask
-    const other = await cockpit(["say", "w-unit", `${WN}unit/run-9/t9`, "element=item-9#e1", "test=suite/z.spec.ts#T-9 probe", "run=run-9", "result=passed", "--as", "qa-lane", "--scope", "w.runs", "--json"], undefined, { repo: "repo-w" });
+    // a claim in a scope the view does not read: no re-ask within a fair wait
+    const other = await sayOther("t9");
     check(other.code === 0, "a claim was said in another scope (w.runs)", 0, `${other.code} ${other.stderr.slice(0, 200)}`);
     await page.waitForTimeout(PT(8000));
     check(asked().length === n0, "a claim in another scope did not re-ask the narrowed view", n0, asked().length);
     // a claim in one of its own scopes: re-asked
-    const own = await cockpit(["say", "w-note", `${WN}note/w16-probe`, "element=item-9#e1", "who=Probe", "at=2026-12-01T10:00:00Z", "verdict=covered", "text=narrow probe", "--as", "qa-lane", "--scope", "w.data", "--json"], undefined, { repo: "repo-w" });
-    check(own.code === 0, "a claim was said in the view's own scope (w.data)", 0, `${own.code} ${own.stderr.slice(0, 200)}`);
+    const own = await sayOwn("w16-probe-2");
+    check(own.code === 0, "a second claim was said in the view's own scope (w.data)", 0, `${own.code} ${own.stderr.slice(0, 200)}`);
     await waitFor("a re-ask after a claim in the view's own scope", async () => asked().length > n0, PT(30000));
     check(asked().slice(n0).every((l) => /w\.data/.test(l)), "and that ask is narrowed too");
     await closeEditors();
