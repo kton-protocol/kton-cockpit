@@ -25,7 +25,7 @@ import type { Queries, Row } from "./queries.js";
 import { idOf, kindOf, rowsOf } from "./queries.js";
 import { ageText, isNoted, namedForMe, notedOf, oldestFirst, waitingAnswers } from "./waiting.js";
 import { SIGNED_TEXT, findSigned, isText, sizeText, workingState, type KeptNote } from "./signed.js";
-import { FIELDS_QUERY, FIND_QUERY, RELATED_QUERY, claimPage, dayMonth, distinctClaims, fileCandidates, type SignedRow, hexOfId, pickDigits, iriOfHex, pickLabel, short8, tooShortId, type FieldRow, type RelatedRow } from "./claim.js";
+import { FIELDS_QUERY, FIND_QUERY, RELATED_QUERY, claimPage, claimTitle, dayMonth, distinctClaims, fileCandidates, type SignedRow, hexOfId, pickDigits, iriOfHex, pickLabel, short8, tooShortId, type FieldRow, type RelatedRow } from "./claim.js";
 import { composePage, decisionPage, parseOptions, resultsPage, signBatchDetail, signDialogDetail, signerLabel, threadPage } from "./pages.js";
 import type { Surface, SurfaceSource } from "./surfaces.js";
 import { CachedRead, readStartupKey } from "../startup-cache.js";
@@ -1191,7 +1191,7 @@ export class Workbench {
     };
     try {
       const [fields, related] = await this.working(`Reading claim ${short8(hex)}…`, () => Promise.all([
-        read(FIELDS_QUERY, (r): FieldRow => ({ p: r["p"] ?? "", o: r["o"] ?? "", ...(r["ref"] ? { ref: true } : {}), ...(r["rt"] ? { rt: r["rt"] } : {}) })),
+        read(FIELDS_QUERY, (r): FieldRow => ({ p: r["p"] ?? "", o: r["o"] ?? "", ...(r["ref"] ? { ref: true } : {}), ...(r["ref"] ? { rt: claimTitle(r["rt"], r["rtpl"] ?? r["rpred"], r["rfrom"]) } : {}) })),
         read(RELATED_QUERY, (r): RelatedRow => ({ x: r["x"] ?? "", p: r["p"] ?? "", ...(r["pred"] ? { pred: r["pred"] } : {}), ...(r["s"] ? { s: r["s"] } : {}), ...(r["from"] ? { from: r["from"] } : {}), ...(r["when"] ? { when: r["when"] } : {}), ...(r["title"] ? { title: r["title"] } : {}) })),
       ]));
       const subject = claimSubject(iri, meta["pred"]);

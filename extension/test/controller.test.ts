@@ -2654,3 +2654,19 @@ test("Signed files: an unreadable subject claim or a string holding a hash is no
   assert.match(html, /Dataset file<\/a>/, "the copy is here, so it is shown, without the other claim's path");
   assert.doesNotMatch(html, /LICENSE/);
 });
+
+test("a readable reference with no title field reads \"<template in words> by <signer>\"", async () => {
+  const { FIND_QUERY, FIELDS_QUERY } = await import("../src/ui/claim.js");
+  const t = new FakeTransport();
+  t.answers[FIND_QUERY] = [FIND_ROW("a")];
+  t.answers[FIELDS_QUERY] = [
+    { p: "https://kton.dev/v/lab/answers", o: iri("b"), ref: "true", rtpl: "https://example.org/v/requests", rfrom: "lab-signer" },
+    { p: "https://kton.dev/v/lab/evidence", o: iri("c"), ref: "true", rt: "Titled one", rtpl: "https://example.org/v/requests", rfrom: "z" },
+  ];
+  const { h, wb } = await setup({}, t);
+  await wb.openById("aaaaaaaa");
+  const html = h.panels.at(-1)?.html ?? "";
+  assert.match(html, /Answers: <a[^>]*>Requests by lab-signer<\/a>/);
+  assert.match(html, /Evidence: <a[^>]*>Titled one<\/a>/);
+  assert.doesNotMatch(html, />claim<\/a>/);
+});
