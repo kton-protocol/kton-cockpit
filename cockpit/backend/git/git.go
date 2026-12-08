@@ -200,12 +200,10 @@ func (Backend) Bind(ctx context.Context, r backend.Repo) error {
 	if c.Branch != "" {
 		cur, err := gitrepo.CurrentBranch(ctx, root)
 		if err != nil {
-			return fmt.Errorf("cockpit.config.json names the branch %s: %w — refusing to write elsewhere", c.Branch, err)
+			return &backend.BranchMismatch{Written: c.Branch, Detached: err}
 		}
 		if cur != c.Branch {
-			return fmt.Errorf(
-				"branch mismatch: cockpit.config.json names the branch %s, but %s is checked out — refusing to write another branch",
-				c.Branch, cur)
+			return &backend.BranchMismatch{Written: c.Branch, Checkout: cur}
 		}
 	}
 	return nil

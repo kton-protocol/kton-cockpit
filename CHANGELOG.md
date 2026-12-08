@@ -12,6 +12,14 @@
   in `pulls.json` in the source cache beside the clones, never in the repository; `federation list --json` and
   serve's `federation/list` carry it per source as `pull` (Go `cockpit.LastPulls`), and serve sends
   `events/sourcePullFailed {source, error, at}` when a recorded pull failed (SPEC §9.8, SPEC §12.5).
+- **A checkout on another branch than `repo.branch` is a readable refusal** (ui-shell d58fde76). The refusal
+  keeps its words and still refuses every verb, but now carries code `binding.branch-mismatch` (was `binding`)
+  and `branch: {written, checkout}` (`checkout` `""` on a detached HEAD) in the command line's JSON refusal and
+  in serve's error data; in Go it is a `*backend.BranchMismatch`, found with `errors.As` through `config.Load`.
+  `doctor --json` no longer fails on it: it prints `ready: false` with `refused: {reason, code, written,
+  checkout}` `fields: {}` and `repo: {mode: git, branch: "", detached: false, problem}` (the refusal as `problem`; read `refused`
+  for the branches), and exits 3 as not ready; text `doctor` says it in one line. A command that loads
+  the configuration itself (`config`, `show`, …) now exits 2 on it, as a refusal, instead of 1 (SPEC §5.2, SPEC §6).
 
 ### Fixed
 

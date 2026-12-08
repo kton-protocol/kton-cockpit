@@ -41,6 +41,8 @@ type doctorReport struct {
 	Fields doctorFields `json:"fields"`
 	// Repo is what this checkout has checked out (cockpit.RepoState): remote, branch, commit.
 	Repo cockpit.RepoState `json:"repo"`
+	// Refused is set when the configuration refused to load in a way doctor can say (doctorrefused.go).
+	Refused *doctorRefused `json:"refused,omitempty"`
 }
 
 type doctorStep struct {

@@ -226,7 +226,7 @@ func methodOf(sess *serveSession, params func() any, fn func(ctx context.Context
 		}
 		cfg, err := config.Load(ctx, root)
 		if err != nil {
-			return nil, &cockpit.Refusal{Code: "binding", Clause: "SPEC §5", Reason: err.Error()}
+			return nil, cockpit.BindingRefusal(err)
 		}
 		return fn(ctx, in, cfg, p)
 	}
@@ -267,7 +267,7 @@ func serveMethods(sess *serveSession) map[string]frontrpc.Handler {
 		}
 		cfg, err := config.Load(ctx, root)
 		if err != nil {
-			return nil, &cockpit.Refusal{Code: "binding", Clause: "SPEC §5", Reason: err.Error()}
+			return nil, cockpit.BindingRefusal(err)
 		}
 		if in.As != "" {
 			if err := cockpit.CheckIdentity(cfg, in.As); err != nil {

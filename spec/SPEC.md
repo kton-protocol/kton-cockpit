@@ -136,13 +136,19 @@ reads the first, and with no pushurl a push goes to each; `remote.origin.pushurl
 refuse unless each names that remote. Two remotes name the same repository when host (with its port)
 and path agree; scheme, user, password, a trailing `/` and `.git` are transports and ignored; a
 `file://` URL or a path compares as its absolute, symlink-resolved path. With `repo.branch` set, the
-cockpit MUST refuse unless that branch is checked out. A write (persist, sync) MUST refuse a detached
+cockpit MUST refuse unless that branch is checked out, with code `binding.branch-mismatch` (not `binding`)
+and the branches as fields, `branch: {written, checkout}` (`checkout` is `""` on a detached HEAD), so a frontend
+shows them without reading the reason; in Go the refusal is a `*backend.BranchMismatch`, found with `errors.As`
+through `config.Load`'s wrapping. `doctor` reports it rather than failing (§6). A write (persist, sync) MUST refuse a detached
 HEAD, which has no own branch to push. The configuration MUST sit at the repository root. A remote is GitHub's
 (the shorthand, raw permalinks, the token) only when its host is exactly `github.com` and its path exactly
 `<owner>/<name>`; a mirror elsewhere or a host that merely contains the name is not.
 
 > **Checked by:** `TestBind_RefusesAnotherRemote`, `TestBind_RefusesAPushURLElsewhere`, `TestBind_RefusesAnOriginWithSeveralURLs`,
-> `TestBind_RefusesAnotherBranch`, `TestBind_AcceptsTheSameRemoteWrittenAnotherWay`, `TestSameRemote`,
+> `TestBind_RefusesAnotherBranch`, `TestBranchMismatch_IsFoundThroughConfigLoad`,
+> `TestBranchMismatch_SayRefusesByCodeAndWritesNothing`, `TestBranchMismatch_OtherBindingFailuresKeepTheirCode` (cockpit),
+> `TestVerbs_ABranchMismatchRefusesWithItsCode`, `TestServe_ABranchMismatchCarriesTheCode`,
+> `TestBind_AcceptsTheSameRemoteWrittenAnotherWay`, `TestSameRemote`,
 > `TestPersist_RefusesADetachedHead`, `TestConformance` (cockpit/backend/git),
 > `TestBitbucketRemote_InitBindPersistFederate` (a Bitbucket remote in https and scp form, mapped onto a bare repository),
 > `TestGitMode_RefusesAConfigBelowTheRepositoryRoot`, `TestConfigGuard_RefusesOutsideAnyGitRepo`.
@@ -355,7 +361,14 @@ MUST say so in its exit code as well as in its text: exit 3 while a step the ver
 script does not have to parse prose to learn it. `doctor --json` MUST print the same readiness and
 steps as one JSON object (`ready`, `steps[]{must, text}`, `fields`) and nothing else.
 
-> **Checked by:** `TestDoctorJSON_SaysReadyAndWhatIsMissing`.
+On a checkout the configuration refuses only because another branch than `repo.branch` is checked out, or
+none (§5.2), `doctor` MUST report instead of failing, and exit 3 as not ready: `doctor --json` prints `ready:
+false`, one `must` step with the refusal's text, and `refused: {reason: "branch mismatch", code:
+"binding.branch-mismatch", written, checkout}` (`checkout` `""` on a detached HEAD); `fields` is `{}`, since
+no configuration was loaded and none is read half-loaded. The text says it in one line naming both branches.
+Any other configuration that fails to load still fails `doctor` (exit 1 or 2), and every verb still refuses.
+
+> **Checked by:** `TestDoctorJSON_SaysReadyAndWhatIsMissing`, `TestDoctorJSON_ABranchMismatchIsReportedWithBothBranches`.
 
 `doctor --json` names what the checkout has checked out in `repo` (the Go function `RepoState`, read by the
 backend): `mode`; in git mode also `remote` (`repo.remote` as written; with a host's shorthand, origin as the
@@ -381,7 +394,8 @@ argument, stdout MUST be one JSON document whatever happens:
   > `TestSayBatch_AnAnchorFailureAfterStoringListsAllStoredClaims`, `TestSayBatch_AStoreRefusalNamesTheClaimsLeftHanging`,
   > `TestSayBatch_ARefusalBeforeStoringCarriesNoStoredField`.
 - a refusal MUST be `{code, clause, reason}` on stdout with exit 2, and any other error the same
-  object with code `error` and exit 1; the reason is on stderr as well;
+  object with code `error` and exit 1; the reason is on stderr as well; `binding.branch-mismatch` adds
+  `branch: {written, checkout}` (§5.2), from a verb and from a command that loads the configuration itself;
 - **a refusal that came after a claim was stored MUST say so in fields, not only in prose.** `say` and
   `say --batch` store a claim before they attach evidence (§11), anchor, publish the union, commit and
   confirm, and any of those can refuse with an ordinary code. The refusal then carries, each omitted when
@@ -2430,7 +2444,8 @@ A connection serves one workspace folder. `initialize` MUST come first: it names
 optionally the identity every `say` signs as (`as`, as `mcp --as`) and a timeout for every request
 (`requestTimeoutMs`). It answers the repository the folder belongs to (`repoRoot`). Any other method before
 it MUST be answered with error `-32002`. `initialize` MUST refuse a folder the configuration does not bind
-(`binding`), an identity this checkout cannot sign as (`identity.as`), a second `initialize` on one
+(`binding`; `binding.branch-mismatch` with `branch: {written, checkout}` in the error's data when another
+branch than `repo.branch` is checked out, §5.2), an identity this checkout cannot sign as (`identity.as`), a second `initialize` on one
 connection, and a folder that `COCKPIT_REPO_DIR` would redirect elsewhere (SPEC §5.1). A request sent after `initialize`, before its
 answer, runs in the folder `initialize` named. The binding guard runs again on every request.
 

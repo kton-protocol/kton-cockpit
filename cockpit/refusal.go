@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/kton-protocol/kton-cockpit/cockpit/backend"
 	"github.com/kton-protocol/kton-cockpit/internal/binaries"
 	"github.com/kton-protocol/kton-cockpit/internal/gitops"
 	"github.com/kton-protocol/kton-cockpit/internal/keyload"
@@ -21,6 +22,8 @@ import (
 // The codes in use:
 //
 //	binding                   the repository is not the one this configuration belongs to (SPEC §5)
+//	binding.branch-mismatch   repo.branch names another branch than the one checked out, or HEAD is detached;
+//	                          branch: {written, checkout} says which, checkout "" when detached (SPEC §5.2)
 //	verb.disabled             the configuration turns this verb off (SPEC §6)
 //	argument                  the request is incomplete, contradictory or names an unknown query
 //	path.denied               publish would touch a path it never touches (SPEC §7.3)
@@ -62,6 +65,9 @@ type Refusal struct {
 	Hanging []string `json:"hanging,omitempty"`
 	// Refused (a batch) is the claim, by its position from 1, the substrate refused while storing.
 	Refused string `json:"refused,omitempty"`
+	// Branch is set by binding.branch-mismatch: the branch the configuration names (written) and the
+	// one checked out (checkout, "" on a detached HEAD), for a frontend to show without reading Reason.
+	Branch *backend.BranchMismatch `json:"branch,omitempty"`
 }
 
 // refuseStored is refuse for a refusal after the claims were stored: it sets Stored and says them in
@@ -111,6 +117,9 @@ func Refuse(code, clause, format string, args ...any) error {
 			if r := ModuleAbsentRefusal(err); r != nil {
 				return r
 			}
+			if r := BranchRefusal(err, fmt.Sprintf(format, args...)); r != nil {
+				return r
+			}
 		}
 	}
 	return &Refusal{Code: code, Clause: clause, Reason: fmt.Sprintf(format, args...)}
@@ -140,6 +149,27 @@ func ModuleAbsentRefusal(err error) *Refusal {
 		return &Refusal{Code: "module.absent", Clause: m.Clause, Reason: m.Error()}
 	}
 	return nil
+}
+
+// BranchRefusal is the binding.branch-mismatch refusal for an error that holds a backend.BranchMismatch
+// (repo.branch names a branch that is not checked out), nil for any other error. reason is the text
+// the caller would have refused with, so the wording stays what it was; the branches are in Branch.
+func BranchRefusal(err error, reason string) *Refusal {
+	var b *backend.BranchMismatch
+	if !errors.As(err, &b) {
+		return nil
+	}
+	return &Refusal{Code: "binding.branch-mismatch", Clause: "SPEC §5.2", Reason: reason,
+		Branch: &backend.BranchMismatch{Written: b.Written, Checkout: b.Checkout}}
+}
+
+// BindingRefusal is the refusal for a configuration that failed to load or bind: binding.branch-mismatch
+// when the checkout is on another branch than repo.branch, else binding (SPEC §5). The reason is err's text.
+func BindingRefusal(err error) *Refusal {
+	if r := BranchRefusal(err, err.Error()); r != nil {
+		return r
+	}
+	return &Refusal{Code: "binding", Clause: "SPEC §5", Reason: err.Error()}
 }
 
 // UnlockKeys opens the signing keys a call will need before it takes a lock, starts a child or writes
