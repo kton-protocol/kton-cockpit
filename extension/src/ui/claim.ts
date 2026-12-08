@@ -2,7 +2,7 @@
 // The page shows what the window can read and nothing else: it has no acts and never counts or hints at what it cannot read.
 
 import type { Row } from "./queries.js";
-import { esc, pageShell, shortenHashes } from "./pages.js";
+import { HASH_STYLE, esc, pageShell, shortenHashes } from "./pages.js";
 import { ageText } from "./waiting.js";
 import { SIGNED_TEXT } from "./signed.js";
 
@@ -253,10 +253,11 @@ ${otherHtml ? `<div class="fields" data-testid="other-fields">${otherHtml}</div>
 <details data-testid="all-fields"><summary>All fields</summary><table>${all}</table></details>
 ${slots ? `<h2>Package views</h2>${slots}` : ""}
 <p><button data-copy="${esc(`sha256:${hex}`)}" data-testid="copy-id">Copy id</button> <span class="muted mono">sha256:${esc(hex)}</span></p>`;
-  const script = `const vscode=acquireVsCodeApi();${COPY}document.addEventListener('click',(e)=>{const t=e.target&&e.target.closest;if(!t)return;const o=e.target.closest('[data-open]');if(o){e.preventDefault();vscode.postMessage({kind:'open',id:o.dataset.open});return;}const g=e.target.closest('[data-signed]');if(g){e.preventDefault();vscode.postMessage({kind:'signed',index:Number(g.dataset.signed)});return;}const c=e.target.closest('[data-compare]');if(c){e.preventDefault();vscode.postMessage({kind:'compare',index:Number(c.dataset.compare)});return;}const s=e.target.closest('[data-slot]');if(s)vscode.postMessage({kind:'slot',index:Number(s.dataset.slot)});});`;
+  const script = `const vscode=acquireVsCodeApi();${COPY}document.addEventListener('click',(e)=>{const t=e.target&&e.target.closest;if(!t)return;const o=e.target.closest('[data-open]');if(o){e.preventDefault();vscode.postMessage({kind:'open',id:o.dataset.open});return;}const g=e.target.closest('[data-signed]');if(g){e.preventDefault();vscode.postMessage({kind:'signed',index:Number(g.dataset.signed),width:document.documentElement.clientWidth});return;}const c=e.target.closest('[data-compare]');if(c){e.preventDefault();vscode.postMessage({kind:'compare',index:Number(c.dataset.compare),width:document.documentElement.clientWidth});return;}const s=e.target.closest('[data-slot]');if(s)vscode.postMessage({kind:'slot',index:Number(s.dataset.slot)});});`;
   return shell(`Claim ${short8(hex)}`, page, nonce, script);
 }
 
 const COPY = "document.addEventListener('click',(e)=>{const h=e.target&&e.target.closest&&e.target.closest('[data-copy]');if(h&&navigator.clipboard)navigator.clipboard.writeText(h.dataset.copy);});document.addEventListener('keydown',(e)=>{const h=e.target&&e.target.closest&&e.target.closest('[data-copy]');if(h&&e.key==='Enter'&&navigator.clipboard)navigator.clipboard.writeText(h.dataset.copy);});";
-const CLAIM_STYLE = ".hash{font-family:var(--vscode-editor-font-family);font-size:12px;cursor:copy;border-bottom:1px dotted var(--wb-muted);white-space:nowrap} .mono{font-family:var(--vscode-editor-font-family);font-size:12px} .ln{display:grid;grid-template-columns:minmax(7em,max-content) minmax(0,1fr);gap:0 12px;margin:2px 0} .ln .k{color:var(--wb-muted)} .ref{margin:2px 0} a{color:var(--vscode-textLink-foreground)} .warn{color:var(--vscode-editorWarning-foreground,#bf8803)} details{margin:12px 0;min-width:0} details table{table-layout:fixed;width:100%} details td{overflow-wrap:anywhere;word-break:break-all} details td:first-child{width:38%} details code{overflow-wrap:anywhere;word-break:break-all} .meta,.ref{overflow-wrap:anywhere}";
+// the hash chips' own rules, the screen-reader-only .hide among them, as every page with chips carries them
+const CLAIM_STYLE = HASH_STYLE + " .mono{font-family:var(--vscode-editor-font-family);font-size:12px} .ln{display:grid;grid-template-columns:minmax(7em,max-content) minmax(0,1fr);gap:0 12px;margin:2px 0} .ln .k{color:var(--wb-muted)} .ref{margin:2px 0} a{color:var(--vscode-textLink-foreground)} .warn{color:var(--vscode-editorWarning-foreground,#bf8803)} details{margin:12px 0;min-width:0} details table{table-layout:fixed;width:100%} details td{overflow-wrap:anywhere;word-break:break-all} details td:first-child{width:38%} details code{overflow-wrap:anywhere;word-break:break-all} .meta,.ref{overflow-wrap:anywhere}";
 const shell = (title: string, body: string, nonce: string, script: string): string => pageShell(title, body, nonce, script, CLAIM_STYLE);

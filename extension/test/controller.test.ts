@@ -140,10 +140,10 @@ class FakeHost implements UiHost {
   panels: Array<{ key: string; html: string; onMessage?: (m: unknown) => void }> = [];
   closed: string[] = [];
   repoRoot?: string | undefined;
-  signedOpened: Array<{ title: string; name: string; hex: string; text: string }> = [];
-  compared: Array<{ title: string; working: string; hex: string; text: string }> = [];
-  async openSigned(a: { title: string; name: string; hex: string; bytes: Buffer }): Promise<string> { this.signedOpened.push({ title: a.title, name: a.name, hex: a.hex, text: a.bytes.toString() }); return "opened"; }
-  async compareSigned(a: { title: string; working: string; hex: string; bytes: Buffer }): Promise<string> { this.compared.push({ title: a.title, working: a.working, hex: a.hex, text: a.bytes.toString() }); return "compared"; }
+  signedOpened: Array<{ title: string; name: string; hex: string; text: string; beside?: boolean }> = [];
+  compared: Array<{ title: string; working: string; hex: string; text: string; beside?: boolean }> = [];
+  async openSigned(a: { title: string; name: string; hex: string; bytes: Buffer; beside: boolean }): Promise<string> { this.signedOpened.push({ title: a.title, name: a.name, hex: a.hex, text: a.bytes.toString(), beside: a.beside }); return "opened"; }
+  async compareSigned(a: { title: string; working: string; hex: string; bytes: Buffer; beside: boolean }): Promise<string> { this.compared.push({ title: a.title, working: a.working, hex: a.hex, text: a.bytes.toString(), beside: a.beside }); return "compared"; }
   dialogs: Array<{ id: string; title: string; detail: string }> = [];
   outcomes: Array<{ id?: string; ok: boolean; text: string }> = [];
   confirmAnswer = false;
@@ -2848,4 +2848,27 @@ test("ask kept: a hash that is both in the record and the claim's own field is o
   await wb.openById("aaaaaaaa");
   assert.equal(((h.panels.at(-1)?.html ?? "").match(/data-testid="signed-file"/g) ?? []).length, 1);
   assert.match(h.panels.at(-1)?.html ?? "", /once\.txt<\/a>/);
+});
+
+test("the signed version opens beside the Claim page from 800 px of page width, else in the same group; a missing or invalid width is the same group", async () => {
+  const { createHash } = await import("node:crypto");
+  const { writeFileSync } = await import("node:fs");
+  const { join } = await import("node:path");
+  const text = "signed";
+  const hash = `sha256:${createHash("sha256").update(text).digest("hex")}`;
+  const { h, wb, root } = await keptWindow([{ path: "w.txt", hash, where: "shared", current: "changed", here: true, signed: true }], "shared", { a: text });
+  writeFileSync(join(root, "w.txt"), "working");
+  await wb.openById("aaaaaaaa");
+  const send = async (kind: string, width?: unknown) => {
+    h.panels.at(-1)?.onMessage?.({ kind, index: 0, ...(width !== undefined ? { width } : {}) });
+    await new Promise((r) => setTimeout(r, 40));
+  };
+  for (const [width, beside] of [[799, false], [800, true], [1600, true], [0, false], [undefined, false], ["900", false], [Number.NaN, false], [Number.POSITIVE_INFINITY, false], [-5, false], [null, false]] as const) {
+    await send("signed", width);
+    await send("compare", width);
+    assert.equal(h.signedOpened.at(-1)?.beside, beside, `open at ${String(width)}`);
+    assert.equal(h.compared.at(-1)?.beside, beside, `compare at ${String(width)}`);
+  }
+  assert.equal(h.signedOpened.length, 10);
+  assert.equal(h.compared.length, 10);
 });

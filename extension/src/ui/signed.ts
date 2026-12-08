@@ -143,3 +143,21 @@ export async function applyLanguage<D>(doc: D, fileName: string, extensions: rea
     return doc;
   }
 }
+
+/** The Claim page's own width from which the signed version opens beside it: each of the two keeps at least 400 px. */
+export const BESIDE_MIN_WIDTH = 800;
+
+/** A page width from an untrusted message: a finite number, clamped to 0..100000; anything else (an old frame sends none) is 0. */
+export function pageWidth(v: unknown): number {
+  return typeof v === "number" && Number.isFinite(v) ? Math.min(100_000, Math.max(0, v)) : 0;
+}
+
+/** Beside the Claim page only when it is wide enough; else in the same editor group. */
+export function opensBeside(width: unknown): boolean {
+  return pageWidth(width) >= BESIDE_MIN_WIDTH;
+}
+
+/** Where a signed version (or its diff) opens: never in a preview tab (it would replace another), beside only when wide. */
+export function showOptions(beside: boolean, columns: { readonly Beside: number; readonly Active: number }): { readonly preview: false; readonly viewColumn: number } {
+  return { preview: false, viewColumn: beside ? columns.Beside : columns.Active };
+}

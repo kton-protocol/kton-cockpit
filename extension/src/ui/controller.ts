@@ -24,7 +24,7 @@ import type { TreeNode, UiHost } from "./host.js";
 import type { Queries, Row } from "./queries.js";
 import { idOf, kindOf, rowsOf } from "./queries.js";
 import { ageText, isNoted, namedForMe, notedOf, oldestFirst, waitingAnswers } from "./waiting.js";
-import { SIGNED_TEXT, findSigned, isText, localPath, sizeText, workingState, type KeptNote } from "./signed.js";
+import { SIGNED_TEXT, findSigned, isText, localPath, opensBeside, sizeText, workingState, type KeptNote } from "./signed.js";
 import { FIELDS_QUERY, FIND_QUERY, RELATED_QUERY, claimPage, claimTitle, dayMonth, distinctClaims, fileCandidates, type SignedRow, hexOfId, pickDigits, iriOfHex, pickLabel, short8, tooShortId, type FieldRow, type RelatedRow } from "./claim.js";
 import { composePage, decisionPage, parseOptions, resultsPage, signBatchDetail, signDialogDetail, signerLabel, threadPage } from "./pages.js";
 import type { Surface, SurfaceSource } from "./surfaces.js";
@@ -1207,7 +1207,8 @@ export class Workbench {
   }
 
   /** Open the signed version of a row (or a diff against the working file), after checking its bytes again. Never the working copy. */
-  private async openSignedFile(x: { row: SignedRow; abs?: string } | undefined, compare: boolean, when: string | undefined): Promise<void> {
+  private async openSignedFile(x: { row: SignedRow; abs?: string } | undefined, compare: boolean, when: string | undefined, width?: unknown): Promise<void> {
+    const beside = opensBeside(width);
     const root = this.host.repoRoot;
     if (!x || !root || x.row.state !== "found" || (compare && (x.row.compare === false || x.row.work !== "changed"))) return;
     const f = await findSigned(root, x.row.hex);
@@ -1221,10 +1222,10 @@ export class Workbench {
     const h8 = short8(x.row.hex);
     if (compare) {
       if (!x.abs || !this.host.compareSigned) return;
-      this.host.log(await this.host.compareSigned({ title: SIGNED_TEXT.diff(name, day), name, hex: x.row.hex, bytes: f.bytes, working: x.abs }));
+      this.host.log(await this.host.compareSigned({ title: SIGNED_TEXT.diff(name, day), name, hex: x.row.hex, bytes: f.bytes, working: x.abs, beside }));
       return;
     }
-    if (this.host.openSigned) this.host.log(await this.host.openSigned({ title: SIGNED_TEXT.tab(name, day, h8), name, hex: x.row.hex, bytes: f.bytes }));
+    if (this.host.openSigned) this.host.log(await this.host.openSigned({ title: SIGNED_TEXT.tab(name, day, h8), name, hex: x.row.hex, bytes: f.bytes, beside }));
   }
 
   /** The read-only Claim page of a claim this window reads: its fields, what it refers to and what answers it. */
@@ -1273,7 +1274,7 @@ export class Workbench {
         (m) => {
           const msg = (m ?? {}) as { kind?: unknown; id?: unknown; index?: unknown };
           if (msg.kind === "open" && typeof msg.id === "string" && hexOfId(msg.id) && /^sha256:/.test(msg.id)) void this.openById(msg.id);
-          else if ((msg.kind === "signed" || msg.kind === "compare") && typeof msg.index === "number") void this.openSignedFile(signed[msg.index], msg.kind === "compare", meta["when"]);
+          else if ((msg.kind === "signed" || msg.kind === "compare") && typeof msg.index === "number") void this.openSignedFile(signed[msg.index], msg.kind === "compare", meta["when"], (m as { width?: unknown }).width);
           else if (msg.kind === "slot" && typeof msg.index === "number") {
             const key = nodes[msg.index]?.command?.args[0];
             if (typeof key === "string") void this.openSlot(key, subject);
