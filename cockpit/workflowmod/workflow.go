@@ -659,6 +659,21 @@ func installedWorkflow(cfg *config.Config, name string) (*packages.Installed, *k
 	return in, b, nil
 }
 
+// HoleOf is the hole name of the installed workflow, for a configuration already read: a file hole has a
+// slot (a folder when it ends in /), a parameter hole a param. A workflow not installed is refused
+// workflow.unknown.
+func HoleOf(cfg *config.Config, workflow, name string) (*ktonpkg.Hole, error) {
+	_, b, err := installedWorkflow(cfg, workflow)
+	if err != nil {
+		return nil, err
+	}
+	h := b.Ray.Hole(name)
+	if h == nil {
+		return nil, cockpit.Refuse("workflow.plan", "", "the workflow %s has no hole %q", workflow, name)
+	}
+	return h, nil
+}
+
 func copyRepoFile(root, from, to string) error {
 	src, err := os.Open(filepath.Join(root, filepath.FromSlash(from)))
 	if err != nil {
