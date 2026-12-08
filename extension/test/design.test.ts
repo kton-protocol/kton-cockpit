@@ -449,7 +449,7 @@ test("design: a marker leads line 2 wherever the value moved to line 2; line 2 i
   // the outcome moved to line 2 (a narrow layout's cols): the marker copy is still there, first on line 2
   m.mount(el, { use: { options: { cols: ["by"], line2: ["outcome|outcome", "age|Age"] }, key: "k#a" }, kit, request: async () => ({ head: { vars: ["claim", "outcome", "age", "by", "outcomeMark", "outcomeMarkTip"] }, results: { bindings: [row] } }), intent: async () => ({}), setState: () => {} });
   await new Promise((r) => setTimeout(r, 10));
-  assert.match(el.innerHTML, /<div class="l2g" title="file changed since outcome approved · file changed since Age 1 h"><span class="l2i wb-mark wb-mark-l2"[^>]*>file changed since<\/span><span class="l2i" data-col="outcome">/, "the marker leads line 2 though the outcome is on line 2; the tooltip is the whole line");
+  assert.match(el.innerHTML, /<div class="l2g" title="file changed since outcome approved Age 1 h"><span class="l2i wb-mark wb-mark-l2"[^>]*>file changed since<\/span><span class="l2i" data-col="outcome">/, "the marker leads line 2 though the outcome is on line 2; the tooltip is the whole line");
   // the tooltip is real text (entities undone, then escaped for the attribute)
   const titled = (el.innerHTML.match(/<div class="l2g" title="([^"]*)"/) ?? [])[1] ?? "";
   assert.ok(!/<|&lt;span/.test(titled));
