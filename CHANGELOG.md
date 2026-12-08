@@ -1,9 +1,40 @@
 # Changelog
 
-## Unreleased
+## v0.5.25 — 2026-12-08
+
+The hub's index no longer dies on a large registry (#464, cockpit-runtime 058fffc9): a registry goes into the
+store in bounded, resumable steps, and a daemon killed for its memory is started again by the cockpit, not by the
+container engine. Also the transport for the workbench (#456, #460: the checkout's own branch and head, each
+source's last pull, a branch mismatch as a structured refusal), session methods in the session build's serve
+(#452), approval markers in the workbench (#451, #457, #461, #463), and fixes for two flaky tests and a
+stale-answer race (#454, #458, #462, #466). kton v0.5.4, ktonpkg v0.11.0, unchanged. Reviewed by kton-review.
+
+### Migrating from v0.5.24
+
+- **Index containers run with restart policy `no`:** an existing daemon is switched once, in place, at the next
+  query (or says on stderr that it could not be, and suggests `cockpit index stop`). A daemon that dies stays
+  down until a query starts it, after a reboot too. A start with a write-ahead log too big for the daemon's own
+  memory flushes it first in up to twice the log plus 256 MiB, briefly; `flush.log` names the memory used.
+- **A checkout on another branch than `repo.branch`:** still refused, now with code `binding.branch-mismatch`
+  (was `binding`) and `branch {written, checkout}`. `doctor` reports it (exit 3) instead of failing, and a
+  command that loads the configuration itself (`config`, `show`, …) exits 2 on it instead of 1.
+- **`doctor --json`** has a new top-level `repo`; `federation list --json` and serve's `federation/list` a new
+  `pull` per source; serve a new event `events/sourcePullFailed`. All additive.
+
+### Workbench (extension/)
+
+- **Approval markers** (#451, #457, #461): an approval whose signed file changed or is gone since says so in its
+  cell ("file changed since", "file gone since", from `ask kept`); with an `approvalLines` option, an approval of
+  an element whose lines changed since the approver read them says "changed since"; a malformed line in the lines
+  query's answer says nothing.
+- **The transport in the architecture view** (#463): the window's own remote and branch, and each federation
+  source's remote, branch and read-at commit.
 
 ### Added
 
+- **The session build's serve offers `session/list` and `session/wakes`** (#452, cockpit-runtime): `serve` of the
+  session build (`recorder/cmd/cockpit`) answers them, read only, so a window over stdio connected to it can see
+  which session a claim woke. The stock cockpit (the released `cockpit-<os>-<arch>`) has no session module.
 - **The transport, for the workbench** (ui-shell 9b8cb394, MH 08.12. transport). `doctor --json` has `repo`:
   `{mode, remote, branch, branchFrom, head, detached, problem?}`, what the checkout has checked out (Go
   `cockpit.RepoState`, read by the backend through the new optional `backend.CheckoutReader`; local mode gives
