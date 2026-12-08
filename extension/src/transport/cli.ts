@@ -20,7 +20,7 @@
 
 import { execFileGrouped } from "../proc.js";
 import { assertUiListing, type UiListing } from "../packages/listing.js";
-import { parseConfigShown, parseFederation, parseWakes, parseIndexRegistries, parseIndexStatus, parseTiers, type ConfigShown, type IndexRegistries, type IndexStatus, type SourceStatus, type Tier, type WakeState } from "./setup.js";
+import { parseConfigShown, parseFederation, parseSessionTree, parseWakes, parseIndexRegistries, parseIndexStatus, parseTiers, type ConfigShown, type IndexRegistries, type IndexStatus, type SessionTree, type SourceStatus, type Tier, type WakeState } from "./setup.js";
 import type {
   AskRequest,
   AskResult,
@@ -39,7 +39,7 @@ import type {
   Transport,
   WorkflowRunRequest,
 } from "./port.js";
-import { BATCH_UNSUPPORTED, IDENTITY_UNAVAILABLE, OperatorConfirmation, type IdentityResult, cockpitFeatures, cockpitRelease, cockpitReportsStored, refusalOf, TransportError, TransportNotSent, TransportTimeout } from "./port.js";
+import { BATCH_UNSUPPORTED, IDENTITY_UNAVAILABLE, SESSION_TREE_UNAVAILABLE, OperatorConfirmation, type IdentityResult, cockpitFeatures, cockpitRelease, cockpitReportsStored, refusalOf, TransportError, TransportNotSent, TransportTimeout } from "./port.js";
 import { assertIdentityResult, assertSayBatchResult, assertSayResult, assertAskResult, assertPublishResult, assertDoctorReport, assertObject } from "./schema.js";
 
 export interface CliTransportOptions {
@@ -343,6 +343,26 @@ export class CliTransport implements Transport {
   }
   sessionWakes(): Promise<Outcome<WakeState[]>> {
     return this.outcome(["session", "wakes"], parseWakes);
+  }
+  /** `cockpit session tree` (JSON). A cockpit that does not know the command is "no tree": the refusal SESSION_TREE_UNAVAILABLE. */
+  async sessionTree(): Promise<Outcome<SessionTree>> {
+    const r = await this.run(["session", "tree"]);
+    if (r.code === 0) {
+      try {
+        return { ok: true, value: parseSessionTree(JSON.parse(r.stdout)) };
+      } catch (e) {
+        throw new TransportError(`session tree: ${(e as Error).message}`, r.code, r.stderr);
+      }
+    }
+    const noTree = { ok: false as const, refusal: { code: SESSION_TREE_UNAVAILABLE, reason: "this cockpit has no session tree" } };
+    // a cockpit whose session module has no tree says so (exit 1); one without the module prints its usage (exit 2, no JSON)
+    if (/the session module has no command "tree"|unknown (sub)?command|no such command/i.test(r.stderr)) return noTree;
+    if (r.code === 2) {
+      const refusal = parseRefusal(r);
+      if (refusal.code === "module.absent" || (refusal.code === "refused" && /^usage:/m.test(r.stderr))) return noTree;
+      return { ok: false, refusal };
+    }
+    throw new TransportError(firstLine(r.stderr) || `session tree: exit ${String(r.code)}`, r.code, r.stderr);
   }
   trustList(): Promise<Outcome<Tier[]>> {
     return this.outcome(["trust", "list", "--json"], parseTiers);

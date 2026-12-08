@@ -32,6 +32,8 @@ test("tree options: a string or a list of description columns, key, parent, badg
   assert.deepEqual(treeDeclOf({ label: "name", description: "state" }), { label: "name", description: "state" });
   assert.equal(treeDeclOf({ description: "x" }), undefined);
   assert.deepEqual(treeDeclOf({ label: "n", future: 1 }), { label: "n" });
+  assert.deepEqual(treeDeclOf({ label: "n", bySurface: "name" }), { label: "n", bySurface: "name" });
+  assert.deepEqual(treeDeclOf({ label: "n", bySurface: 3 }), { label: "n" });
 });
 
 test("a flat tree: label, description and tooltip from the named columns", () => {

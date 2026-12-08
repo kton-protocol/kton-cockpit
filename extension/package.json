@@ -256,7 +256,7 @@
         "kton.queries.dir": {
           "type": "string",
           "default": "",
-          "description": "Folder with the SPARQL texts of the display-only views (proposals, messages, lanes .rq: the lane-to-areas read the surface switch needs). decides and answers are asked by name from an admitted package, never from this folder; templates come from the cockpit's listing."
+          "description": "Folder with the SPARQL texts of the display-only views (proposals, messages .rq). decides and answers are asked by name from an admitted package, never from this folder; templates come from the cockpit's listing."
         },
         "kton.identity.personKey": {
           "type": "string",

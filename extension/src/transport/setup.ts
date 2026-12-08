@@ -211,3 +211,69 @@ export function parseWakes(v: unknown): WakeState[] {
     return [{ wake: o["wake"], session: o["session"], state, ...opt(o, "why", w), ...opt(o, "keptAt", w), ...opt(o, "deliveredAt", w), ...opt(o, "how", w) }];
   });
 }
+
+/** The take that holds a node (`held` of a `session/tree` node): "held" on the node taken, "below" on every node under it. */
+export interface TreeHeld {
+  readonly take: string;
+  readonly by?: string;
+  readonly state: "held" | "below";
+  /** the node taken (for "below") */
+  readonly node?: string;
+}
+
+/** One node of the session module's control tree. */
+export interface TreeNodeInfo {
+  readonly node: string;
+  readonly label: string;
+  readonly parent?: string;
+  readonly kind: "group" | "session";
+  readonly session?: string;
+  readonly machine?: string;
+  /** as written in the instance config.json tree.nodes[].attrs; the shell reads `areas` only */
+  readonly attrs?: Readonly<Record<string, unknown>>;
+  readonly held?: TreeHeld;
+}
+
+/** `cockpit session tree` / serve `session/tree`: the root first, parents before children; nodes the module ignored are in `problems`. */
+export interface SessionTree {
+  readonly root: string;
+  readonly nodes: readonly TreeNodeInfo[];
+  readonly problems: ReadonlyArray<{ readonly node: string; readonly reason: string }>;
+}
+
+export function parseSessionTree(v: unknown): SessionTree {
+  const w = "session tree";
+  const o = obj(v, w);
+  const root = str(o, "root", w);
+  const nodes = arr(o["nodes"], `${w} nodes`).map((raw, i): TreeNodeInfo => {
+    const n = `${w} nodes[${i}]`;
+    const x = obj(raw, n);
+    const kind = x["kind"];
+    if (kind !== "group" && kind !== "session") return bad(n, 'kind must be "group" or "session"');
+    const attrs = x["attrs"];
+    if (attrs !== undefined && attrs !== null && (typeof attrs !== "object" || Array.isArray(attrs))) return bad(n, "attrs must be an object");
+    let held: TreeHeld | undefined;
+    if (x["held"] !== undefined && x["held"] !== null) {
+      const h = obj(x["held"], `${n} held`);
+      const state = h["state"];
+      if (state !== "held" && state !== "below") return bad(`${n} held`, 'state must be "held" or "below"');
+      held = { take: str(h, "take", `${n} held`), state, ...opt(h, "by", `${n} held`), ...opt(h, "node", `${n} held`) };
+    }
+    return {
+      node: str(x, "node", n),
+      label: typeof x["label"] === "string" && x["label"] !== "" ? x["label"] : str(x, "node", n),
+      ...opt(x, "parent", n),
+      kind,
+      ...opt(x, "session", n),
+      ...opt(x, "machine", n),
+      ...(attrs ? { attrs: attrs as Record<string, unknown> } : {}),
+      ...(held ? { held } : {}),
+    };
+  });
+  const problems = arr(o["problems"], `${w} problems`).map((raw, i) => {
+    const n = `${w} problems[${i}]`;
+    const x = obj(raw, n);
+    return { node: typeof x["node"] === "string" ? x["node"] : "", reason: str(x, "reason", n) };
+  });
+  return { root, nodes, problems };
+}

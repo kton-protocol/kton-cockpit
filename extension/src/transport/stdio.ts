@@ -32,7 +32,7 @@ import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { GROUPS, killGroup } from "../proc.js";
 import { CliTransport, bad, catRefusal, checkCatMany, decodeMembers, checkAsk, checkSay, checkShow, parseQueries, parseTemplates, type CliTransportOptions } from "./cli.js";
 import { assertUiListing, type UiListing } from "../packages/listing.js";
-import { parseConfigShown, parseFederation, parseWakes, parseIndexRegistries, parseIndexStatus, parseTiers, type ConfigShown, type IndexRegistries, type IndexStatus, type SourceStatus, type Tier, type WakeState } from "./setup.js";
+import { parseConfigShown, parseFederation, parseSessionTree, parseWakes, parseIndexRegistries, parseIndexStatus, parseTiers, type ConfigShown, type IndexRegistries, type IndexStatus, type SessionTree, type SourceStatus, type Tier, type WakeState } from "./setup.js";
 import { assertIdentityResult, assertSayBatchResult, assertAskResult, assertDoctorReport, assertPublishResult, assertSayResult } from "./schema.js";
 import { parseIndexMoved, parseSourcePullFailed, parseSourcePulled } from "../events.js";
 import {
@@ -54,6 +54,7 @@ import {
   type SayBatchResult,
   BATCH_UNSUPPORTED,
   IDENTITY_UNAVAILABLE,
+  SESSION_TREE_UNAVAILABLE,
   type IdentityResult,
   refusalOf,
   type TemplateInfo,
@@ -574,6 +575,11 @@ export class StdioTransport extends CliTransport implements EventsSource {
   }
   override sessionWakes(): Promise<Outcome<WakeState[]>> {
     return this.outcomeOf("session/wakes", {}, parseWakes);
+  }
+  /** serve's `session/tree`, once initialize lists it among the methods; else SESSION_TREE_UNAVAILABLE, nothing sent. */
+  override async sessionTree(): Promise<Outcome<SessionTree>> {
+    if (!(await this.connection().serves("session/tree"))) return { ok: false, refusal: { code: SESSION_TREE_UNAVAILABLE, reason: "this cockpit has no session tree" } };
+    return this.outcomeOf("session/tree", {}, parseSessionTree);
   }
   override trustList(): Promise<Outcome<Tier[]>> {
     return this.outcomeOf("trust/list", undefined, parseTiers);

@@ -379,7 +379,7 @@ export class OperatorConfirmation {
 
 import type { UiListing } from "../packages/listing.js";
 import type { IndexMoved, SourcePullFailed, SourcePulled } from "../events.js";
-import type { ConfigShown, IndexRegistries, IndexStatus, SourceStatus, Tier, WakeState } from "./setup.js";
+import type { ConfigShown, IndexRegistries, IndexStatus, SessionTree, SourceStatus, Tier, WakeState } from "./setup.js";
 
 /** Who hears the cockpit's change events (SPEC §12.5): `moved` for each indexMoved, `state` when events start or stop arriving. */
 export interface EventsListener {
@@ -432,6 +432,8 @@ export interface IdentityResult {
 }
 /** The refusal code of identity() when this cockpit has no identity verb: nothing was sent. */
 export const IDENTITY_UNAVAILABLE = "identity.unavailable";
+/** The refusal code of sessionTree() when this cockpit has no session tree: it is not asked again by the surface source. */
+export const SESSION_TREE_UNAVAILABLE = "session.tree.unavailable";
 
 export interface Transport {
   /**
@@ -473,6 +475,11 @@ export interface Transport {
   federationList(): Promise<Outcome<SourceStatus[]>>;
   /** Optional: every wake of the session module (cockpit serve's `session/wakes`, read only); a refusal means this cockpit has none. */
   sessionWakes?(): Promise<Outcome<WakeState[]>>;
+  /**
+   * Optional: the session module's control tree (`cockpit session tree`, serve `session/tree`; read only). A cockpit without it
+   * (an unknown command or method) answers the refusal SESSION_TREE_UNAVAILABLE, and the window has no surfaces.
+   */
+  sessionTree?(): Promise<Outcome<SessionTree>>;
   trustList(): Promise<Outcome<Tier[]>>;
   configGet(): Promise<Outcome<ConfigShown>>;
   indexStatus(): Promise<Outcome<IndexStatus>>;

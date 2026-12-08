@@ -15,6 +15,7 @@ import { programAsTyped, displayLine, holeValues, fillArgv, performHostAct, when
 import { realClock, type Clock, type SourceRef, type Watch } from "./host-sources.js";
 import type { IndexMoved, Learned, ReadSet } from "./events.js";
 import { reads } from "./events.js";
+import { HOLD_MEANING, holdText, type SessionHold } from "./ui/surfaces.js";
 
 export const SLOT_COUNT = 6;
 /** Done and Failed stay in a node's description this long. */
@@ -32,6 +33,11 @@ export interface TreeDecl {
   readonly parent?: string;
   /** the column naming the row: the node's id, so expansion and selection survive a refresh (else the label) */
   readonly key?: string;
+  /**
+   * The column holding a session's name (the session module's `session list` rows). With it, the tree shows only the chosen
+   * surface's sessions (all of them under "all"), and a session held by a take says so in its description. Read only.
+   */
+  readonly bySurface?: string;
   readonly badge?: { readonly count: "rows"; readonly where?: { readonly column: string; readonly in: readonly string[] } };
 }
 export type Row = Readonly<Record<string, string>>;
@@ -75,6 +81,7 @@ export function treeDeclOf(o: unknown): TreeDecl | undefined {
     ...(strs(t["tooltip"]) ? { tooltip: strs(t["tooltip"]) as string[] } : {}),
     ...(typeof t["parent"] === "string" && t["parent"] ? { parent: t["parent"] } : {}),
     ...(typeof t["key"] === "string" && t["key"] ? { key: t["key"] } : {}),
+    ...(typeof t["bySurface"] === "string" && t["bySurface"] ? { bySurface: t["bySurface"] } : {}),
     ...(t["badge"] && typeof t["badge"] === "object"
       ? { badge: { count: "rows" as const, ...(typeof where?.column === "string" && inList ? { where: { column: where.column, in: inList } } : {}) } }
       : {}),
@@ -160,6 +167,14 @@ const joined = (row: Row, cols: string | readonly string[] | undefined): string 
   return v.length ? v.join(" · ") : undefined;
 };
 
+/** The surface the window shows: its sessions (undefined: all) and the sessions a take holds. */
+export interface SurfaceScope {
+  readonly sessions: ReadonlySet<string> | undefined;
+  readonly held: ReadonlyMap<string, SessionHold>;
+  /** whether a name in a take's `by` is this window's person (as identity is compared elsewhere); none: never */
+  readonly isMe?: (by: string) => boolean;
+}
+
 /** The badge: the rows counted (all, or those whose column has one of the values; `$me` is this window's identity). */
 export function badgeOf(decl: TreeDecl, rows: readonly Row[], me: string): { value: number; tooltip: string } | undefined {
   const b = decl.badge;
@@ -175,7 +190,7 @@ export function badgeOf(decl: TreeDecl, rows: readonly Row[], me: string): { val
  * The tree for a slot. Labels, descriptions and tooltips come from the named columns; a row with at least one offered act
  * (mapped, and its `when` holds) has the contextValue `acts`, which the one `Actions…` button is shown for. A failed read is ONE row naming the tree and the reason, never counted.
  */
-export function buildTree(slot: number, p: PlacedTree, read: TreeRows, ctx: { me: string; host?: HostBackend; state?: (nodeId: string, act: number) => NodeState | undefined }): Built {
+export function buildTree(slot: number, p: PlacedTree, read: TreeRows, ctx: { me: string; host?: HostBackend; state?: (nodeId: string, act: number) => NodeState | undefined; scope?: SurfaceScope }): Built {
   if (!read.ok) {
     return { nodes: [{ id: `slot${slot}:failed`, label: `${p.title} could not be read: ${read.why}`, tooltip: read.why }], rows: new Map() };
   }
@@ -193,13 +208,16 @@ export function buildTree(slot: number, p: PlacedTree, read: TreeRows, ctx: { me
     const id = unique(`slot${slot}:row:${p.tree.key ? (row[p.tree.key] ?? "") : label}`);
     rowsById.set(id, row);
     const offered = offeredActs(p, row, ctx.host);
+    const hold = p.tree.bySurface ? ctx.scope?.held.get(row[p.tree.bySurface] ?? "") : undefined;
     const fields = (p.tree.tooltip ?? []).map((c) => `${c}: ${row[c] ?? ""}`);
+    if (hold) fields.push(`${holdText(hold, ctx.scope?.isMe)}${hold.state === "below" && hold.node ? ` (taken on ${hold.node})` : ""}`, HOLD_MEANING);
     // the first act of a state shown in the description wins over the columns' text while it lasts
     let state: NodeState | undefined;
     // the state of an act that ended stays with the row (keyed by its id) whatever re-reads happen: even when the act is no
     // longer offered on the row's new state (Start on a row that is now running), its Done or Failed shows until it expires
     for (let i = 0; i < p.acts.length; i++) state ??= ctx.state?.(id, i);
-    const description = state?.text ?? joined(row, p.tree.description);
+    const columns = joined(row, p.tree.description);
+    const description = state?.text ?? (hold ? [columns, holdText(hold, ctx.scope?.isMe)].filter(Boolean).join(" · ") : columns);
     return {
       id,
       label,
@@ -211,7 +229,9 @@ export function buildTree(slot: number, p: PlacedTree, read: TreeRows, ctx: { me
       accessibilityLabel: accessibilityLabel(label, description, offered),
     };
   };
-  const rows = read.rows;
+  // a tree that names its session column shows the chosen surface's sessions only: what this window cannot see does not exist here
+  const sessions = p.tree.bySurface ? ctx.scope?.sessions : undefined;
+  const rows = sessions ? read.rows.filter((r) => sessions.has(r[p.tree.bySurface as string] ?? "")) : read.rows;
   let nodes: TreeNode[];
   const col = p.tree.parent;
   if (col) {
@@ -241,6 +261,8 @@ export interface SideBarDeps {
   port: SideBarPort;
   host?: HostBackend;
   identityName(): string;
+  /** the chosen surface's sessions and the holds, for trees with `bySurface` */
+  surface?(): SurfaceScope;
   log(line: string): void;
   /** kton.sideBar.hide: compositions (<package>/<composition>) left out of the side bar */
   hidden?(): readonly string[];
@@ -362,6 +384,11 @@ export class SideBar {
     );
   }
 
+  /** The surface or a hold changed: the trees are drawn again from the rows they have. */
+  rescope(): void {
+    if (this.slots.some((s) => s?.placed.tree.bySurface)) this.render();
+  }
+
   /** Read every query tree again now (a timed tick without live events, window focus): a host-source tree keeps its own policy. */
   reread(): number {
     let n = 0;
@@ -397,7 +424,7 @@ export class SideBar {
     const out = this.slots.map((s, i): SlotView | undefined => {
       if (!s) return undefined;
       const read: TreeRows = s.read ?? { ok: true, rows: [] };
-      s.built = buildTree(i, s.placed, read, { me, ...(this.d.host ? { host: this.d.host } : {}), state: this.stateOf(i) });
+      s.built = buildTree(i, s.placed, read, { me, ...(this.d.surface ? { scope: this.d.surface() } : {}), ...(this.d.host ? { host: this.d.host } : {}), state: this.stateOf(i) });
       // one log line per change of the badge, which the e2e reads (VS Code shows a view's badge on its container's icon, not in the DOM per view)
       const shown = s.built.badge ? String(s.built.badge.value) : "none";
       if (s.badgeLogged !== shown) {

@@ -77,7 +77,7 @@ import { StdioTransport } from "./transport/stdio.js";
 import { claimKeyId, readIdentityHint, type WindowIdentity } from "./identity.js";
 import type { DoctorReport, TemplateInfo } from "./transport/port.js";
 import { loadQueries } from "./ui/queries.js";
-import { noSurfaces } from "./ui/surfaces.js";
+import { TreeSurfaces } from "./ui/surfaces.js";
 import { CMD, DEFAULT_CONFIG, Workbench } from "./ui/controller.js";
 import { artifactImagePage, signDialogPage } from "./ui/pages.js";
 import { workbenchCommands } from "./ui/commands.js";
@@ -601,8 +601,8 @@ async function build(host: VsHost): Promise<void> {
     askPending: () => gate.pending,
     openOnStart: firstBuild && (cfg.get<boolean>("home.openOnStart") ?? true),
     cockpitLabel: executable.split(/[\\/]/).pop() ?? executable,
-    // surfaces are claims of the session module's control tree, read through the cockpit; that tree is not built yet
-    surfaceSource: noSurfaces,
+    // surfaces are the group nodes of the session module's control tree, read through the cockpit (a cockpit without it: none)
+    surfaceSource: new TreeSurfaces(() => background, (l) => host.log(l)),
     ...(initial ? { initialSurface: initial } : {}),
   });
   firstBuild = false;
