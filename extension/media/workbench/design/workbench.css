@@ -47,8 +47,8 @@
   --wb-radius: 4px;
 }
 /* themes whose descriptionForeground is the foreground (Light Modern): the foreground mixed toward the background. 72% keeps AA on
-   white where the theme's foreground is #3b3b3b; add a theme id to this list to give it the same. */
-body[data-vscode-theme-id='Default Light Modern'] { --wb-muted: color-mix(in srgb, var(--vscode-foreground, #3b3b3b) 72%, var(--vscode-editor-background, #ffffff)); }
+   white where the theme's foreground is #3b3b3b; add a theme id to this selector list to give it the same. */
+body[data-vscode-theme-id='Light Modern'], body[data-vscode-theme-id='Default Light Modern'] { --wb-muted: color-mix(in srgb, var(--vscode-foreground, #3b3b3b) 72%, var(--vscode-editor-background, #ffffff)); }
 /* high contrast: nothing is muted, the wording carries it */
 body.vscode-high-contrast, body.vscode-high-contrast-light { --wb-muted: var(--vscode-foreground, currentColor); }
 @media (prefers-color-scheme: dark) {

@@ -24,7 +24,7 @@ export function csp(nonce: string): string {
  * text). In high contrast nothing is muted (the wording carries it). The same token as media/workbench/design/workbench.css.
  * VS Code puts the theme id on the webview's body (data-vscode-theme-id).
  */
-export const MIX_THEMES: readonly string[] = ["Default Light Modern"];
+export const MIX_THEMES: readonly string[] = ["Light Modern", "Default Light Modern"];
 export const MUTED_STYLE = `:root{--wb-muted:var(--vscode-descriptionForeground,#616161)} ${MIX_THEMES.map((id) => `body[data-vscode-theme-id='${id}']`).join(",")}{--wb-muted:color-mix(in srgb,var(--vscode-foreground,#3b3b3b) 72%,var(--vscode-editor-background,#ffffff))} body.vscode-high-contrast,body.vscode-high-contrast-light{--wb-muted:var(--vscode-foreground)}`;
 
 const STYLE = `${MUTED_STYLE}

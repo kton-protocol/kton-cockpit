@@ -334,7 +334,7 @@ test("design: muted text is the theme's descriptionForeground, mixed toward the 
   const rules = css.replace(/\/\*[\s\S]*?\*\//g, "");
   const defaults = rules.match(/--wb-muted:\s*var\(--vscode-descriptionForeground, #[0-9a-f]{6}\)/g) ?? [];
   assert.equal(defaults.length, 2, "light and dark default to descriptionForeground");
-  assert.match(rules, /body\[data-vscode-theme-id='Default Light Modern'\] \{ --wb-muted: color-mix\(in srgb, var\(--vscode-foreground, #3b3b3b\) 72%, var\(--vscode-editor-background, #ffffff\)\); \}/, "the mix by theme id");
+  assert.match(rules, /body\[data-vscode-theme-id='Light Modern'\], body\[data-vscode-theme-id='Default Light Modern'\] \{ --wb-muted: color-mix\(in srgb, var\(--vscode-foreground, #3b3b3b\) 72%, var\(--vscode-editor-background, #ffffff\)\); \}/, "the mix by theme id");
   assert.equal((rules.match(/--wb-muted:\s*color-mix/g) ?? []).length, 1, "the muted mix only there");
   assert.match(rules, /body\.vscode-high-contrast, body\.vscode-high-contrast-light \{ --wb-muted: var\(--vscode-foreground/);
   for (const line of rules.split("\n")) if (/muted/.test(line)) assert.doesNotMatch(line, /opacity/, `a muted rule fades with opacity: ${line.trim()}`);
@@ -346,7 +346,7 @@ test("design: muted text is the theme's descriptionForeground, mixed toward the 
     assert.doesNotMatch(html, /opacity[^;}]*muted|muted[^;}]*opacity/);
     assert.match(html, /\.muted\{color:var\(--wb-muted\)\}/);
   }
-  assert.deepEqual(MIX_THEMES, ["Default Light Modern"]);
-  assert.match(MUTED_STYLE, /^:root\{--wb-muted:var\(--vscode-descriptionForeground,#616161\)\} body\[data-vscode-theme-id='Default Light Modern'\]\{--wb-muted:color-mix\(in srgb,var\(--vscode-foreground,#3b3b3b\) 72%,var\(--vscode-editor-background,#ffffff\)\)\} body\.vscode-high-contrast,body\.vscode-high-contrast-light\{--wb-muted:var\(--vscode-foreground\)\}$/);
+  assert.deepEqual(MIX_THEMES, ["Light Modern", "Default Light Modern"], "the current id and the older one, no other");
+  assert.match(MUTED_STYLE, /^:root\{--wb-muted:var\(--vscode-descriptionForeground,#616161\)\} body\[data-vscode-theme-id='Light Modern'\],body\[data-vscode-theme-id='Default Light Modern'\]\{--wb-muted:color-mix\(in srgb,var\(--vscode-foreground,#3b3b3b\) 72%,var\(--vscode-editor-background,#ffffff\)\)\} body\.vscode-high-contrast,body\.vscode-high-contrast-light\{--wb-muted:var\(--vscode-foreground\)\}$/);
   assert.doesNotMatch(MUTED_STYLE, /opacity/);
 });
