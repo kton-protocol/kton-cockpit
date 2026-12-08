@@ -4,7 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
-import { archComposition, withArch, wiringText, type ArchOptions } from "../src/arch/composition.js";
+import { remoteShort, ownLine, ownRepo, archComposition, withArch, wiringText, type ArchOptions } from "../src/arch/composition.js";
 import { readArch, type ArchRead } from "../src/arch/load.js";
 import { deriveInventory } from "../src/arch/inventory.js";
 import { BUILTIN, loadBuiltin } from "../src/packages/vendored.js";
@@ -265,4 +265,45 @@ test("arch: Templates and Queries agree with Packages when the cockpit lists non
   const alpha = b.tables.installed.rows.find((r) => r["package"] === "alpha");
   assert.match(String(alpha?.["contents"]), /1 template · 1 query/);
   void f;
+});
+
+test("arch: the federation table names each source's remote and branch beside the commit it was read at (the full commit, copyable); at 400 px source, branch and read at lead", () => {
+  const FULL = "0123456789abcdef0123456789abcdef01234567";
+  const b = archComposition(opts({ federation: ok([
+    { name: "b", kind: "git", url: "git@bitbucket.org:org/repo.git", branch: "branch-b", readAt: FULL, records: 3, claims: 2, verifiedRecords: 3, verifiedClaims: 2 },
+    { name: "d", kind: "git", url: "git@bitbucket.org:org/repo.git", readAt: "abc12345def", records: 0, claims: 0, verifiedRecords: 0, verifiedClaims: 0, problem: "no checkout" },
+    { name: "l", kind: "dir", path: "/shared/registry", records: 1, claims: 1, verifiedRecords: 1, verifiedClaims: 1 },
+  ]) }));
+  assert.deepEqual(b.tables.federations.vars, ["source", "kind", "where", "whereTip", "readAt", "claims", "problem"]);
+  assert.deepEqual(b.tables.federations.rows, [
+    { source: "b", kind: "git", where: "repo/branch-b", whereTip: "git@bitbucket.org:org/repo.git \u00b7 branch branch-b", readAt: FULL, claims: "2 of 2", problem: "" },
+    { source: "d", kind: "git", where: "repo", whereTip: "git@bitbucket.org:org/repo.git", readAt: "abc12345def", claims: "0 of 0", problem: "could not be read: no checkout" },
+    { source: "l", kind: "dir", where: "registry", whereTip: "/shared/registry", readAt: "", claims: "1 of 1", problem: "" },
+  ]);
+  const d = b.decl as unknown as Decl;
+  const o = (d.parts[1]?.parts?.flatMap((t) => t.blocks).find((x) => x["id"] === "federations") as { options: { cols: string[]; narrowKeep: string[]; line2: string[]; labels: string[] } }).options;
+  assert.deepEqual(o.cols, ["source", "kind", "where", "readAt", "claims"], "from 560 px: all on line 1");
+  assert.deepEqual(o.narrowKeep, ["source", "where", "readAt"], "below 560 px: these on line 1, kind and claims (and the problem) on line 2");
+  assert.deepEqual(o.line2, ["problem|Problem"]);
+  assert.deepEqual(o.labels, ["where|Remote", "readAt|Read at"]);
+  assert.equal(remoteShort("https://host/org/repo/", "x"), "repo/x");
+  assert.equal(remoteShort("ssh://git@host:2222/org/r.git", undefined), "r");
+  assert.ok(!JSON.stringify(b.tables.federations).includes("lastPull"), "the old label is gone: it was never a pull time");
+});
+
+test("arch: the head names the checkout's own branch as 'origin/<branch> · <remote>' (no head without the cockpit's word), the remote alone with no branch written; nothing is guessed", () => {
+  const head = (config: Record<string, unknown>) => {
+    const b = archComposition(opts({ config: ok({ path: "/r/.kton/cockpit.config.json", sessionId: "s", config }) }));
+    const blocks = (b.decl as unknown as Decl).parts[0]?.blocks ?? [];
+    return (blocks.find((x) => x["id"] === "own") as { options: { text: string } } | undefined)?.options.text;
+  };
+  assert.equal(head({ repo: { remote: "git@bitbucket.org:org/repo.git", branch: "branch-a" } }), "origin/branch-a \u00b7 git@bitbucket.org:org/repo.git");
+  assert.equal(head({ repo: { remote: "git@bitbucket.org:org/repo.git" } }), "git@bitbucket.org:org/repo.git", "no branch written: the remote only");
+  assert.equal(head({ repo: { owner: "org", name: "repo" } }), "github.com/org/repo");
+  assert.equal(head({}), undefined, "local mode or no repo block: no line");
+  assert.equal(head({ repo: { branch: "x" } }), undefined, "a branch without a remote is not shown");
+  assert.deepEqual(ownRepo({ repo: { remote: " r ", branch: " " } }), { remote: "r" });
+  // the format R1 will fill: the checked-out head and the age of the read
+  assert.equal(ownLine({ remote: "r", branch: "feature-x", head: "1a2b3c4d5e", readAgo: "2 min ago" }), "origin/feature-x @ 1a2b3c4 \u00b7 read 2 min ago");
+  assert.equal(ownLine({ remote: "r", branch: "x", head: "1a2b3c4d5e" }), "origin/x @ 1a2b3c4");
 });

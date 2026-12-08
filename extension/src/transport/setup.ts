@@ -8,7 +8,10 @@ import { TransportError } from "./port.js";
 export interface SourceStatus {
   readonly name: string;
   readonly kind: string;
+  /** the remote the source reads (`url`, or `remote` in the configuration) */
   readonly url?: string;
+  /** the branch it reads; absent: the remote's default branch */
+  readonly branch?: string;
   readonly path?: string;
   /** the revision the source was last read at */
   readonly readAt?: string;
@@ -99,6 +102,7 @@ export function parseFederation(v: unknown): SourceStatus[] {
       name: str(o, "name", w),
       kind: str(o, "kind", w),
       ...opt(o, "url", w),
+      ...opt(o, "branch", w),
       ...opt(o, "path", w),
       ...opt(o, "readAt", w),
       ...opt(o, "problem", w),

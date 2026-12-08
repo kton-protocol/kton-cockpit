@@ -46,6 +46,7 @@
 //             the token scan" (traceNote: a column saying so), "none" where nothing exists
 //   groupNotes a column whose " | "-separated items repeat across a group's rows (e.g. the lane harness changes of a run): listed
 //             once under the group's header; each row shows a small marker with the count and the items in its tooltip
+//   narrowKeep the columns that stay on line 1 below 560 px (default: the first 2); the other line 1 columns move to line 2
 //   cols      the columns on line 1 of a row (about 3 to 5); no tier option at all: the first 4 shown columns
 //   line2     "column|Label" (the label is optional): a muted second line under line 1, "label value · label value",
 //             wrapping; a row never has a third line
@@ -719,7 +720,12 @@ export function tiers(shown, o = {}, narrow = false, known = () => true) {
   line2 = line2.filter(once);
   details = details.filter(once);
   if (!line1.length && shown.length) line1 = [shown[0]];
-  if (narrow && line1.length > 2) {
+  // narrowKeep: the columns that stay on line 1 when the block is narrow (in their order), the other line 1 columns go to the front of line 2
+  const keep = Array.isArray(o.narrowKeep) && o.narrowKeep.length ? o.narrowKeep.filter((c) => line1.includes(c)) : null;
+  if (narrow && keep && keep.length) {
+    line2 = [...line1.filter((c) => !keep.includes(c)).map((col) => ({ col })), ...line2];
+    line1 = line1.filter((c) => keep.includes(c));
+  } else if (narrow && line1.length > 2) {
     line2 = [...line1.slice(2).map((col) => ({ col })), ...line2];
     line1 = line1.slice(0, 2);
   }

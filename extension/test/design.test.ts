@@ -398,3 +398,19 @@ test("design: the count line splits element approvals ('changed since approval')
   assert.match(await draw([row("3", "file changed since")]), /data-mark-count>1 with file changed since approval<\/p>/);
   assert.match(await draw([row("1", "changed since"), row("3", "file changed since")], { chunk: "1" }), /data-mark-count>1 changed since approval<\/p>/, "only the rows drawn are counted");
 });
+
+test("design: narrowKeep keeps the named columns on line 1 below 560 px and moves the others to line 2, in order", async () => {
+  const m = await media("viewers/rows/rows.js");
+  const cols = ["source", "kind", "where", "readAt", "claims"];
+  const o = { cols, narrowKeep: ["source", "where", "readAt"], line2: ["problem"] };
+  assert.deepEqual(m.tiers(cols, o, true).line1, ["source", "where", "readAt"]);
+  assert.deepEqual(m.tiers(cols, o, true).line2.map((e: { col: string }) => e.col), ["kind", "claims", "problem"]);
+  assert.deepEqual(m.tiers(cols, o, false).line1, cols, "wide: all on line 1");
+  assert.deepEqual(m.tiers(cols, { cols }, true).line1, ["source", "kind"], "without narrowKeep: the first two, as before");
+});
+
+test("design: every notice (the head's own-remote line included) wraps anywhere and may shrink, so a long remote never scrolls the head sideways", async () => {
+  const { readFileSync } = await import("node:fs");
+  const css = readFileSync(join(process.cwd(), "media", "workbench", "design", "workbench.css"), "utf8");
+  assert.match(css, /^\.kton-notice, [^{]*\{ overflow-wrap: anywhere; min-width: 0; max-width: 100%; \}$/m);
+});
