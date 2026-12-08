@@ -8,7 +8,10 @@ PREFIX dct:  <http://purl.org/dc/terms/>
 PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
 SELECT ?msg ?kind ?area ?title ?text ?why ?from ?fromTier ?s ?when ?about ?answers ?closes ?evidence WHERE {
   VALUES ?kind { t:requests t:announces t:withdraws }
-  ?msg nk:predicate ?kind ; lab:area ?area ; lab:title ?title ; lab:text ?text ; nk:signer ?s ; dct:created ?when .
+  ?msg nk:predicate ?kind ; nk:signer ?s ; dct:created ?when .
+  OPTIONAL { ?msg lab:area ?area }
+  OPTIONAL { ?msg lab:title ?title }
+  OPTIONAL { ?msg lab:text ?text }
   OPTIONAL { ?msg lab:why ?why }
   OPTIONAL { ?msg nk:about ?about }
   OPTIONAL { ?msg lab:answers ?answers }

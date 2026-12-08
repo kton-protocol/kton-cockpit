@@ -902,12 +902,17 @@ export class Workbench {
       this.host.error("That answer is no longer in the feed.");
       return "failed";
     }
-    const tpl = this.templates.find((t) => t.name === "announces");
+    // `announces` comes from whatever package offers it (or from none): the template the window offers, by its name, from any
+    // package, as the cockpit lists it; several offers: the first, and the log says which
+    const offered = this.templates.filter((t) => t.name === "announces" || t.name.endsWith("/announces"));
+    const tpl = offered[0];
+    if (offered.length > 1) this.host.log(`noted: ${offered.length} templates offer announces (${offered.map((t) => t.name + (t.package ? ` from ${t.package}` : "")).join(", ")}); signing with ${tpl?.name}`);
     const id = idOf(msg);
     // a template that also asks why gets the same word: the claim says nothing but that the answer was seen
     const all: Record<string, string> = { answers: id, text: "noted", why: "noted", area: row["area"] ?? "", title: `Noted: ${row["title"] ?? ""}`.trim() };
     const fields = Object.fromEntries(Object.entries(all).filter(([k, v]) => v !== "" && (!tpl || tpl.fields[k])));
-    const control: ControlInfo = { package: "workbench", name: "noted", template: "announces", kind: "decision" };
+    // the control belongs to the template's own package (none: the workbench's), so the sign path finds exactly that template
+    const control: ControlInfo = { package: tpl?.package ?? "workbench", name: "noted", template: tpl?.name ?? "announces", kind: "decision" };
     return this.signThroughDialog({ kind: "sign", about: id, fields }, control, `Noted: ${row["title"] ?? id}`);
   }
 

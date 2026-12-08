@@ -2347,3 +2347,52 @@ test("W7: the '<key name>-claims' form is pinned: with an identity name that dif
   const onlyKey = await setup({}, t, { ...identity, hintName: "" });
   assert.deepEqual((onlyKey.h.trees["home"] ?? [])[0]?.children?.map((c) => c.label), ["P1"], "with no hint name the key's own signer label is what is left");
 });
+
+const ANNOUNCES = (extra: Record<string, unknown> = {}) => ({ name: "announces", fields: { area: { type: "string", required: true }, title: { type: "string", required: true }, text: { type: "string", required: true }, answers: { type: "ref" } }, target: "either", ...extra }) as TemplateInfo;
+async function notedWith(templates: TemplateInfo[]) {
+  const t = new FakeTransport();
+  t.templateList = [...TEMPLATES.filter((x) => x.name !== "announces"), ...templates];
+  t.answers["Q messages"] = [REQ("a", PKID), ANS("b", "a", { title: "Here is the file" })];
+  const w = await setup({}, t);
+  const row = ((w.h.trees["home"] ?? []).find((n) => n.id === "answers")?.children ?? [])[0];
+  w.h.picks = ["Noted (opens the sign dialog)"];
+  const done = w.wb.answerActions(row?.id);
+  await new Promise((r) => setTimeout(r, 20));
+  await done;
+  return { ...w, t };
+}
+
+test("D1: Noted finds `announces` among the templates the window offers, from any package: a package-named template opens the prefilled dialog", async () => {
+  const w = await notedWith([ANNOUNCES({ package: "qa.vocab" })]);
+  assert.equal(w.h.dialogs.length, 1, w.h.errors.join("; "));
+  assert.match(w.h.dialogs[0]?.detail ?? "", /announces/);
+  assert.match(w.h.dialogs[0]?.detail ?? "", /noted/);
+  assert.equal(w.t.says.length, 0, "nothing is signed without the person");
+  // the clash form <package>/<name> is found too
+  const clash = await notedWith([ANNOUNCES({ name: "qa.vocab/announces", package: "qa.vocab" })]);
+  assert.equal(clash.h.dialogs.length, 1, clash.h.errors.join("; "));
+});
+
+test("D1: several packages offer announces: the first is used, and the log says which", async () => {
+  const w = await notedWith([ANNOUNCES({ name: "one/announces", package: "one" }), ANNOUNCES({ name: "two/announces", package: "two" })]);
+  assert.equal(w.h.dialogs.length, 1, w.h.errors.join("; "));
+  assert.ok(w.h.logs.some((l) => /noted: 2 templates offer announces \(one\/announces from one, two\/announces from two\); signing with one\/announces/.test(l)), w.h.logs.join("\n"));
+});
+
+test("D1: a window with no announces template says it is not installed, and signs nothing", async () => {
+  const w = await notedWith([]);
+  assert.equal(w.h.dialogs.length, 0);
+  assert.match(w.h.errors.at(-1) ?? "", /Not signed: workbench\/noted signs announces, which is not installed here/);
+  assert.equal(w.t.says.length, 0);
+});
+
+test("F1: a withdrawal with no area, title or text (a real withdraws has answers, original and text) ends the request's answers; the Inbox count is unchanged; a message with no title or area still has a row", async () => {
+  const w = await withMessages([REQ("a", PKID), ANS("b", "a"), { msg: iri("w"), kind: "https://example.org/v/withdraws", answers: iri("a"), s: agentIri(PKID), when: ago(H) }, { msg: iri("u"), kind: "https://example.org/v/announces", s: agentIri("7777777777777777"), from: "x", fromTier: "self", when: ago(2 * H) }]);
+  assert.equal(w.answers?.description, "0", "the request is withdrawn: its answer is ended");
+  const inbox = w.h.trees["inbox"] ?? [];
+  assert.ok(!inbox.some((n) => n.id === `m:${iri("w")}`), "the withdrawal is no row");
+  assert.ok(inbox.some((n) => n.label === "(no title)"), "a message with no title keeps its row");
+  assert.equal((w.h.trees["home"] ?? []).find((n) => n.id === "inbox")?.description, `${inbox.length} open`);
+  const without = await withMessages([REQ("a", PKID), ANS("b", "a"), { msg: iri("u"), kind: "https://example.org/v/announces", s: agentIri("7777777777777777"), from: "x", fromTier: "self", when: ago(2 * H) }]);
+  assert.equal((without.h.trees["inbox"] ?? []).length, inbox.length, "with or without the withdrawal the count is the same");
+});
