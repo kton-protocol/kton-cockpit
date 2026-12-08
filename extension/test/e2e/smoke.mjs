@@ -2121,15 +2121,23 @@ if (selected("A")) {
   await views();
   await warm("repo");
 
-  await step("A", 1, "the command opens the view: the head, four tabs, and each tab's label counts the rows of its first table", async () => {
+  await step("A", 1, "the command opens the view: the head, five tabs (Incoming first), and each tab's label counts the rows of its first table, except Incoming, a log with no count", async () => {
     await closeEditors();
     await runCommand("kton workbench: open the architecture view");
     const f = await archFrame();
     await f.locator('[role="tab"][data-tab="data"]').waitFor({ timeout: 90000 });
     const ids = await f.locator('[role="tab"]').evaluateAll((bs) => bs.map((b) => b.dataset.tab));
-    check(JSON.stringify(ids) === JSON.stringify(["compositions", "templates", "installed", "data"]), "four tabs, in this order", ["compositions", "templates", "installed", "data"], ids);
+    const order = ["incoming", "compositions", "templates", "installed", "data"];
+    check(JSON.stringify(ids) === JSON.stringify(order), "five tabs, Incoming first, in this order", order, ids);
+    // Incoming is a log, not a to-do: its label is plain, with no count
+    const incoming = (((await f.locator('[role="tab"][data-tab="incoming"]').textContent()) ?? "").replace(/\s+/g, " ")).trim();
+    check(incoming === "Incoming" && !/\d/.test(incoming), "the Incoming tab's label is plain, with no count", "Incoming", incoming);
     for (const id of ids) {
       const panel = await tab(f, id);
+      if (id === "incoming") {
+        await shot("a-incoming");
+        continue;
+      }
       const n = await countOf(panel);
       const label = await labelNumber(f, id);
       check(n === label, `${id}: the label's number is the first table's row count`, label, n);
@@ -2144,7 +2152,7 @@ if (selected("A")) {
       await page.setViewportSize({ width: 400, height: 900 });
       await page.waitForTimeout(800);
       const f = await archFrame();
-      for (const id of ["head", "compositions", "templates", "installed", "data"]) {
+      for (const id of ["head", "incoming", "compositions", "templates", "installed", "data"]) {
         if (id !== "head") await tab(f, id);
         else await f.locator('[role="tab"]').first().scrollIntoViewIfNeeded().catch(() => {});
         await page.waitForTimeout(500);
