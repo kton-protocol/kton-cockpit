@@ -1,0 +1,10 @@
+{
+ "composition": "narrow",
+ "kind": "view",
+ "subject": {"kind": "claim"},
+ "parts": [
+  {"id": "items", "heading": "Items in w.data", "blocks": [
+   {"id": "items", "use": {"package": "@workbench", "block": "rows"}, "query": "data-items", "empty": "show", "options": {"columns": ["element", "part"]}}
+  ]}
+ ]
+}

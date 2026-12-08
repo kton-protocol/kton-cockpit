@@ -1,0 +1,1 @@
+{"slot": "review-view", "label": "Narrowed view", "when": {"kind": "claim"}, "composition": "narrow", "order": 8, "scopes": {"records": "w.records", "reads": ["w.data"], "narrow": true}}
