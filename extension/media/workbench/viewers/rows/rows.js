@@ -854,9 +854,12 @@ function table(rows, cols, { o, esc, value, shortly, click, perRow, rowButtons, 
   let i = 0;
   let actW = 0; // the widest row's acts, px
   let actMin = 0; // the widest single button, px
+  // the text of a line 2's markup, for its tooltip: line 2 is one line and ellipsizes, so the whole of it is here
+  const plainText = (html) => html.replace(/<[^>]*>/g, " ").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
   // the first marker of a row (a `<column>Mark` the shell added), as line 2's first item
   const markL2Of = (r) => {
-    for (const c of line1) {
+    // wherever the value is: on line 1, or moved to line 2
+    for (const c of [...line1, ...T.line2.map((d) => d.col)]) {
       const mk = value(r[`${c}Mark`]);
       if (mk) return `<span class="l2i wb-mark wb-mark-l2" data-mark${value(r.claim) ? ` data-mark-open="${esc(value(r.claim))}" tabindex="0" role="button"` : ""} data-tip="${esc(value(r[`${c}MarkTip`]))}">${esc(mk)}</span>`;
     }
@@ -889,7 +892,7 @@ function table(rows, cols, { o, esc, value, shortly, click, perRow, rowButtons, 
     const target = click && value(r[click]) ? value(r[click]) : "";
     const rowCls = [l2 ? "has2" : "", target ? "kton-clickable" : ""].filter(Boolean).join(" ");
     const main = `<tr data-row="${n}"${rowCls ? ` class="${rowCls}"` : ""}${target ? ` tabindex="0" data-target="${esc(target)}"` : ""}>${actsFirst ? acts : ""}${cells.join("")}${actsFirst ? "" : acts}</tr>`;
-    return `${main}${l2 ? `<tr class="l2${l2own || hl ? "" : " l2-mark-only"}${target ? " kton-clickable" : ""}" data-l2="${n}"${l2own || markL2 ? "" : " hidden data-host-l2"}${target ? ` data-target="${esc(target)}"` : ""}><td colspan="${line1.length}"><div class="l2g">${l2}</div></td></tr>` : ""}${det ? detailRow(r, n, width) : ""}`;
+    return `${main}${l2 ? `<tr class="l2${l2own || hl ? "" : " l2-mark-only"}${target ? " kton-clickable" : ""}" data-l2="${n}"${l2own || markL2 ? "" : " hidden data-host-l2"}${target ? ` data-target="${esc(target)}"` : ""}><td colspan="${line1.length}"><div class="l2g" title="${esc(plainText(l2))}">${l2}</div></td></tr>` : ""}${det ? detailRow(r, n, width) : ""}`;
   };
   tableSeq++;
   let tbody;

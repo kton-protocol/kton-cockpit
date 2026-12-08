@@ -534,13 +534,13 @@ export class PackagesArea {
   private queryOwners = new Map<string, Set<string>>();
 
   /** A package's named query: by <package>/<name> when the cockpit offers it so (two packages bring the name). */
-  private async named(pkg: string, name: string, terms: Readonly<Record<string, BoundTerm>>, supersede?: string, onWarnings?: (warnings: readonly string[]) => void, narrow?: NarrowAsk): Promise<unknown> {
+  private async named(pkg: string, name: string, terms: Readonly<Record<string, BoundTerm>>, supersede?: string, onWarnings?: (warnings: readonly string[]) => void, narrow?: NarrowAsk, background = false): Promise<unknown> {
     // the architecture view's own tables (built-in queries of the workbench's package): built from what the cockpit
     // listed, so there is nothing to ask
     if (pkg === BUILTIN && this.synthetic.has(name)) return this.synthetic.get(name);
     const owners = this.queryOwners.get(name);
     const q = this.queryNames.has(`${pkg}/${name}`) || (owners !== undefined && owners.size > 1 && owners.has(pkg)) ? `${pkg}/${name}` : name;
-    const ask = (graphs?: readonly string[]) => this.t.ask({ query: "sparql", name: q, ...(Object.keys(terms).length ? { bindTerms: terms } : {}), ...(graphs?.length ? { graphs } : {}), format: "sparql-results+json", timeoutSeconds: ASK_TIMEOUT_S }, supersede !== undefined ? { supersede } : undefined);
+    const ask = (graphs?: readonly string[]) => this.t.ask({ query: "sparql", name: q, ...(Object.keys(terms).length ? { bindTerms: terms } : {}), ...(graphs?.length ? { graphs } : {}), format: "sparql-results+json", timeoutSeconds: ASK_TIMEOUT_S }, supersede !== undefined || background ? { ...(supersede !== undefined ? { supersede } : {}), ...(background ? { background: true } : {}) } : undefined);
     // a use whose narrowing was refused, or answered wide, stays wide: asked wide at once, never narrowed-then-wide each time
     const tryNarrow = narrow !== undefined && !narrow.isWide();
     let out = await ask(tryNarrow ? narrow.graphs : undefined);
@@ -1147,7 +1147,7 @@ export class PackagesArea {
 
   /** The day an approval was made, "05.12.", or "" when the cockpit does not say. */
   private async dayOf(claim: string): Promise<string> {
-    const when = await this.t.ask({ query: "sparql", sparql: CREATED_QUERY, bindTerms: { C: { type: "iri", value: claim } }, format: "sparql-results+json", limit: 1 });
+    const when = await this.t.ask({ query: "sparql", sparql: CREATED_QUERY, bindTerms: { C: { type: "iri", value: claim } }, format: "sparql-results+json", limit: 1 }, { background: true });
     if (!when.ok) return "";
     const t = Date.parse(sparqlResultsOf(when.value).results.bindings[0]?.["when"]?.value ?? "");
     return Number.isFinite(t) ? `${String(new Date(t).getUTCDate()).padStart(2, "0")}.${String(new Date(t).getUTCMonth() + 1).padStart(2, "0")}.` : "";
@@ -1157,7 +1157,7 @@ export class PackagesArea {
     this.marking.add(claim);
     const gen = this.marksGen;
     try {
-      const out = await this.t.ask({ query: "kept", ref: `sha256:${claim.slice(19)}` });
+      const out = await this.t.ask({ query: "kept", ref: `sha256:${claim.slice(19)}` }, { background: true });
       if (!out.ok) {
         if (/unknown query/i.test(out.refusal.reason)) this.marksOff = true;
         return;
@@ -1246,7 +1246,7 @@ export class PackagesArea {
         for (let i = 0; i < need.length; i += 200) {
           const chunk = need.slice(i, i + 200).filter((h) => /^[0-9a-f]{64}$/.test(h));
           if (!chunk.length) continue;
-          const out = await this.t.ask({ query: "sparql", sparql: REFS_QUERY(chunk), format: "sparql-results+json", timeoutSeconds: 60 });
+          const out = await this.t.ask({ query: "sparql", sparql: REFS_QUERY(chunk), format: "sparql-results+json", timeoutSeconds: 60 }, { background: true });
           if (!out.ok) continue;
           for (const row of sparqlResultsOf(out.value).results.bindings) {
             const c = row["claim"]?.value;
@@ -1261,7 +1261,7 @@ export class PackagesArea {
         head: async () => head,
         text: (repo: string, commit: string, path: string) => sourceText(repo, commit, path),
         lines: async (pkg: string, query: string, element: string, commit: string) => {
-          const r = (await this.named(pkg, query, { elementIri: { type: "iri", value: element }, commit: { type: "literal", value: commit } })) as { results?: { bindings?: Array<Record<string, { value?: string }>> } };
+          const r = (await this.named(pkg, query, { elementIri: { type: "iri", value: element }, commit: { type: "literal", value: commit } }, undefined, undefined, undefined, true)) as { results?: { bindings?: Array<Record<string, { value?: string }>> } };
           return (r.results?.bindings ?? []).map((b) => Object.fromEntries(Object.entries(b).map(([k, v]) => [k, v.value ?? ""])));
         },
       };

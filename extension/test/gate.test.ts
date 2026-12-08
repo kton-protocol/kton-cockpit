@@ -180,3 +180,31 @@ test("gate: background work (package members) runs with one slot at most, and a 
   await Promise.all([v2, v3, ...bg]);
   assert.deepEqual(order.slice(5), ["m2"]);
 });
+
+test("gate: an ask with background: true (a marker's kept ask, the lines of an element) runs behind the views' asks and is not one the views wait for", async () => {
+  const asked: string[] = [];
+  const hold = Array.from({ length: 5 }, () => deferred<void>());
+  const inner = { ask: async (req: { query: string }) => { asked.push(req.query); await (hold[asked.length - 1] as { promise: Promise<void> }).promise; return { ok: true, value: { query: req.query, ref: "", raw: "" } }; } } as unknown as Transport;
+  const g = new AskGate();
+  const t = gated(inner, g);
+  await g.run(async () => 0); // warm
+  // the background ask takes one slot at most; the views' asks queue as ever
+  const b1 = t.ask({ query: "kept", ref: "r" }, { background: true });
+  const b2 = t.ask({ query: "kept", ref: "s" }, { background: true });
+  await tick();
+  assert.deepEqual(asked, ["kept"], "one background ask at a time");
+  assert.equal(g.pending, 0, "not pending for the views: the banner never counts it");
+  const v1 = t.ask({ query: "about", ref: "a" });
+  const v2 = t.ask({ query: "scope", ref: "b" });
+  const v3 = t.ask({ query: "uses", ref: "c" });
+  await tick();
+  assert.deepEqual(asked, ["kept", "about"], "a view ask takes the free slot at once");
+  assert.equal(g.queued, 2, "only the views' asks are counted as waiting");
+  hold[0]?.resolve();
+  hold[1]?.resolve();
+  await tick();
+  assert.deepEqual(asked.slice(0, 4), ["kept", "about", "scope", "uses"], "the waiting view asks go before the next background ask");
+  for (const h of hold) h.resolve();
+  await Promise.all([b1, b2, v1, v2, v3]);
+  assert.deepEqual(asked.at(-1), "kept");
+});

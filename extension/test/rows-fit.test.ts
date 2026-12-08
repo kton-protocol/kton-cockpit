@@ -63,7 +63,7 @@ test("rows fit: the table has line 1's headers, a hidden details row behind a bu
 test("rows fit: line2 is one muted line under the row with labels inline; the acts cell spans both lines", async () => {
   const acts = [{ intent: "record", control: { name: "note" } }];
   const h = await draw({ cols: ["a", "b", "c"], line2: ["d|Dee", "e"], details: ["f"], target: "claim" }, 0, acts);
-  assert.match(h, /<tr class="l2" data-l2="0"><td colspan="3"><div class="l2g"><span class="l2i" data-col="d"><span class="l2l">Dee<\/span> <span>d1<\/span><\/span><span class="l2i" data-col="e"><span class="l2l">e<\/span> <span>e1<\/span><\/span><\/div><\/td><\/tr>/);
+  assert.match(h, /<tr class="l2" data-l2="0"><td colspan="3"><div class="l2g" title="[^"]*"><span class="l2i" data-col="d"><span class="l2l">Dee<\/span> <span>d1<\/span><\/span><span class="l2i" data-col="e"><span class="l2l">e<\/span> <span>e1<\/span><\/span><\/div><\/td><\/tr>/);
   assert.match(h, /<td data-acts class="acts" rowspan="2">/);
   assert.equal((h.match(/class="l2"/g) ?? []).length, 2, "one second line per row, never a third");
   assert.match(h, /<tr class="det"[^>]*><td colspan="4">/, "details span the line 1 columns and the acts");
@@ -87,7 +87,7 @@ test("rows fit: narrow (under 560 px): the line 1 columns beyond the first 2 are
   const narrow = await draw({ cols: ["a", "b", "c", "d"] }, 400);
   assert.deepEqual(heads(narrow), ["a", "b"]);
   assert.match(narrow, /class="tbl-wrap narrow"/);
-  assert.match(narrow, /<tr class="l2" data-l2="0"><td colspan="2"><div class="l2g"><span class="l2i" data-col="c">/);
+  assert.match(narrow, /<tr class="l2" data-l2="0"><td colspan="2"><div class="l2g" title="[^"]*"><span class="l2i" data-col="c">/);
 });
 
 test("rows fit: a hash of 16 hex characters or more is shown as its first 8, the full value in the tooltip and copyable", async () => {

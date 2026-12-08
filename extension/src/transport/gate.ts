@@ -229,7 +229,7 @@ export function gated(t: Transport, gate: AskGate, allBackground = false): Trans
   for (const m of READS) {
     // uiCatMany is optional (a transport may have none) and is background work: after the views' asks
     if (typeof t[m] !== "function") continue;
-    out[m] = (...a: unknown[]) => gate.run(() => (t[m] as (...x: unknown[]) => Promise<unknown>).apply(t, a), m === "ask" ? (a[1] as { supersede?: string } | undefined)?.supersede : undefined, allBackground || m === "uiCatMany");
+    out[m] = (...a: unknown[]) => gate.run(() => (t[m] as (...x: unknown[]) => Promise<unknown>).apply(t, a), m === "ask" ? (a[1] as { supersede?: string } | undefined)?.supersede : undefined, allBackground || m === "uiCatMany" || (m === "ask" && (a[1] as { background?: boolean } | undefined)?.background === true));
   }
   for (const m of WRITES) {
     // sayBatch is optional: a transport that has none stays without one, so callers can ask whether it is offered
