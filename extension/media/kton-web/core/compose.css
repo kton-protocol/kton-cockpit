@@ -1,12 +1,19 @@
 /* The composition frame's look: the host's theme variables (VS Code) with plain fallbacks (browser). */
 :root { color-scheme: light dark; }
-body { font-family: var(--vscode-font-family, system-ui, sans-serif); color: var(--vscode-foreground, #1d1d1f);
-  background: var(--vscode-editor-background, #fff); margin: 0; padding: 12px 18px; line-height: 1.5; }
-@media (prefers-color-scheme: dark) { body:not(.vscode-light) { color: var(--vscode-foreground, #e6e6e6); background: var(--vscode-editor-background, #1e1e1e); } }
+body { --kton-fg: var(--vscode-foreground, #1d1d1f); --kton-bg: var(--vscode-editor-background, #fff);
+  /* muted, as the workbench's --wb-muted: descriptionForeground in VS Code (the foreground mixed into the
+     background in a browser, and for the themes listed below); high contrast: the foreground; no opacity */
+  --kton-muted: var(--vscode-descriptionForeground, color-mix(in srgb, var(--kton-fg) 72%, var(--kton-bg)));
+  font-family: var(--vscode-font-family, system-ui, sans-serif); color: var(--kton-fg);
+  background: var(--kton-bg); margin: 0; padding: 12px 18px; line-height: 1.5; }
+@media (prefers-color-scheme: dark) { body:not(.vscode-light) { --kton-fg: var(--vscode-foreground, #e6e6e6); --kton-bg: var(--vscode-editor-background, #1e1e1e); } }
+/* themes that set descriptionForeground equal to the foreground (kton.css keeps the same list) */
+body[data-vscode-theme-id="Light Modern"], body[data-vscode-theme-id="Default Light Modern"] { --kton-muted: color-mix(in srgb, var(--kton-fg) 72%, var(--kton-bg)); }
+body.vscode-high-contrast, body.vscode-high-contrast-light { --kton-muted: var(--kton-fg); }
 h1, h2, h3, h4 { margin: 1.1em 0 .3em; line-height: 1.25; } h1 { font-size: 20px; } h2 { font-size: 17px; } h3, h4 { font-size: 15px; }
 .kton-part { margin-left: 0; } .kton-part .kton-part { margin-left: 12px; }
 .kton-composition .kton-composition { border-left: 3px solid var(--vscode-focusBorder, #6b8cff); padding-left: 10px; margin: 6px 0; }
-.kton-block { margin: 6px 0; } .kton-muted, .kton-rules { color: var(--vscode-descriptionForeground, #777); font-size: 12px; }
+.kton-block { margin: 6px 0; } .kton-muted, .kton-rules { color: var(--kton-muted); font-size: 12px; }
 .kton-hidden { font-size: 12px; border: 1px dashed currentColor; border-radius: 4px; padding: 2px 8px; display: inline-block; opacity: .75; }
 table { border-collapse: collapse; margin: 4px 0; } th, td { border-bottom: 1px solid var(--vscode-panel-border, #ccc); padding: 3px 8px; text-align: left; vertical-align: top; }
 th { cursor: pointer; } .kton-caption { font-size: 12px; font-style: italic; }
@@ -24,7 +31,7 @@ th { cursor: pointer; } .kton-caption { font-size: 12px; font-style: italic; }
 .kton-diagram img { max-width: 100%; height: auto; }
 .kton-row-pick { cursor: pointer; } .kton-row-pick[aria-selected] td { font-weight: 600; }
 .kton-facet-list { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 13px; }
-.kton-card-fields { display: grid; grid-template-columns: max-content 1fr; gap: 2px 12px; margin: 4px 0; } .kton-card-fields dt { color: var(--vscode-descriptionForeground, #777); }
+.kton-card-fields { display: grid; grid-template-columns: max-content 1fr; gap: 2px 12px; margin: 4px 0; } .kton-card-fields dt { color: var(--kton-muted); }
 /* layout (ktonpkg v0.9.5 "Layout"): fixed classes here; sizes and areas are set through the CSSOM by compose.js */
 .kton-layout { margin: 6px 0; min-width: 0; }
 .kton-layout-grid, .kton-layout-columns, .kton-layout-split { display: grid; gap: 12px; align-items: start; }
