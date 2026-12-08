@@ -2139,7 +2139,7 @@ if (seed.w?.proposal && selected("W")) {
     await shot("w-narrow-view");
     const viaEvents = /^events/.test((await status().getByText(/^(events|poll \d+ s) · /).first().textContent()) ?? "");
     if (!viaEvents) {
-      console.log("skipped W.16's re-ask check: change events need the stdio transport (this window polls)");
+      console.log("skipped W.16's re-ask check: this window gets no change events (its status shows poll, also over stdio: flow W's window has none; the index events reach flow S's), and a poll re-asks every open view");
       await closeEditors();
       return;
     }
@@ -2162,6 +2162,9 @@ if (seed.w?.proposal && selected("W")) {
     const tree = pkg?.compositions?.find((c) => c.name === "surface-tree");
     if (!pkg?.allowed || tree?.options?.tree?.bySurface !== "name") return void console.log("skipped W.17: this cockpit's ui list doesn't carry tree.bySurface");
     if (!existsSync(`${WORK}/bin/scope-host`)) return void console.log("skipped W.17: the host source's mapping needs KTONPKG_HOST_REF (host.json is not written)");
+    // the shell places a tree through the vendored kton-web mirror of ktonpkg's plan; one that does not know bySurface refuses the tree
+    // ("side bar: qa.nbs/surface-tree is not shown: … tree: unknown field "bySurface""), whatever the cockpit lists
+    if (process.env.MIRROR_BYSURFACE === "0") return void console.log("skipped W.17: the vendored kton-web mirror doesn't know tree.bySurface yet, so the shell refuses to place the tree (re-pin kton-web once its mirror does)");
     // the stand-in session tree (TEST ONLY, the wrapper and the stdio proxy answer it): two surfaces, three sessions
     const treeFile = `${WORK}/faults/session-tree.json`;
     const node = (n, label, parent, extra = {}) => ({ node: n, label, ...(parent ? { parent } : {}), ...extra });
