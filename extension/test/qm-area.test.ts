@@ -162,7 +162,8 @@ test("S6.11/S6.12: an approval counts only as `approved` by the person key or a 
 });
 
 /** The packages area with the S6 packages and a cockpit that answers with fixed rows. */
-function areaWith(fx: Fixture[], rows: Record<string, Array<Record<string, string>>>, tiers: Record<string, string> = {}, personTiers: string[] = []) {
+function areaWith(fx: Fixture[], rows: Record<string, Array<Record<string, string>>>, tiers: Record<string, string> = {}, personTiers: string[] = [], kept: Record<string, unknown> | undefined = undefined) {
+  const keptAsked: string[] = [];
   const shown: Array<{ key: string; title: string }> = [];
   const errors: string[] = [];
   const asked: Array<{ name: string; terms: unknown }> = [];
@@ -171,7 +172,14 @@ function areaWith(fx: Fixture[], rows: Record<string, Array<Record<string, strin
     uiList: async () => ({ ok: true, value: { packages: fx.map((f) => f.pkg) } as UiListing }),
     uiCat: async (pkg: string, h: string) => reader(...fx)(pkg, h),
     list: async () => ({ ok: true, value: { queries: [] } }),
-    ask: async (req: { name: string; bindTerms?: unknown; sparql?: string; bind?: Record<string, string> }) => {
+    ask: async (req: { name: string; query?: string; ref?: string; bindTerms?: unknown; sparql?: string; bind?: Record<string, string> }) => {
+      if (req.query === "kept") {
+        keptAsked.push(req.ref ?? "");
+        // an older cockpit knows no such query
+        if (!kept) return { ok: false, refusal: { code: "argument", reason: 'unknown query "kept"' } };
+        return { ok: true, value: { query: "kept", ref: "", raw: "", kept: kept[req.ref ?? ""] ?? { claim: req.ref, record: "none", files: [] } } };
+      }
+      if (req.sparql && req.bindTerms) return { ok: true, value: { results: { head: { vars: ["when"] }, results: { bindings: [{ when: { type: "literal", value: "2026-12-05T10:00:00Z" } }] } } } };
       if (req.sparql) {
         // the shell's signer query: the cockpit's tier for a key id
         const tier = tiers[req.bind?.["KEYID"] ?? ""];
@@ -199,7 +207,7 @@ function areaWith(fx: Fixture[], rows: Record<string, Array<Record<string, strin
     identityName: () => "qa-decider",
     person: () => ({ keyId: PERSON_KID, personTiers }),
   };
-  return { area: new PackagesArea(t, ui, path, new Map(), builtin()), shown, errors, asked, acts, posts };
+  return { area: new PackagesArea(t, ui, path, new Map(), builtin()), shown, errors, asked, acts, posts, keptAsked };
 }
 
 test("S6.2/S6.5/S6.12: open the area, a list row opens its record; an act there goes into the records scope with the revision; approvals carry `counts`", async () => {
@@ -476,4 +484,121 @@ test("rows: requireReviewed's state drawn per row: with blockedWhen, only rows w
   assert.match(html, /data-reviewed open><summary><b data-blocked-why>1 commit under this rerun has no review: abc1234<\/b>/);
   assert.match(html, /<tr data-row="0"[^]*?data-row-act="0"[^>]*disabled data-blocked/, "the row of that repository: disabled");
   assert.doesNotMatch(html.slice(html.indexOf('<tr data-row="1"')), /data-blocked/, "the other row (another suite): enabled");
+});
+
+
+// --- W8 phase 1: an approval whose signed file changed since carries a marker ---
+
+const APPR = (c: string) => `https://kton.dev/o/${c.repeat(64)}`;
+const sha = (c: string) => `sha256:${c.repeat(64)}`;
+
+async function approvalsHost(kept: Record<string, unknown> | undefined, signers: Array<[string, string]> = [["a", `https://kton.dev/agent/${PERSON_KID}`]]) {
+  const D2 = `https://kton.dev/o/${"2".repeat(64)}`;
+  const w = areaWith(fixtures(), {
+    deviations: [{ item: "https://example.org/qa/deviation/D-002", claim: D2, identifier: "D-002" }],
+    "deviation-approvals": signers.map(([c, s]) => ({ claim: APPR(c), record: D2, outcome: "approved", signer: s })),
+  }, { [PERSON_KID]: "person" }, [], kept);
+  await w.area.refresh();
+  const e = areaOf(w.area.loaded as Loaded, "qa.area-one");
+  const host = (await w.area.openSlot(`qa.area-one/${e.file}`, areaSubject(e))) as CompositionHost;
+  const key = host.plan.uses.find((u) => u.key.endsWith("#approvals"))?.key as string;
+  let n = 0;
+  const read = async () => {
+    await host.onMessage({ type: "kton:request", id: `ap#${++n}`, cap: "query@1", args: { use: key } });
+    return (w.posts.at(-1) as { result: { head: { vars: string[] }; results: { bindings: Array<Record<string, { value: string }>> } } }).result;
+  };
+  const settle = () => new Promise((r) => setTimeout(r, 30));
+  return { w, read, settle };
+}
+const file = (path: string, extra: Record<string, unknown> = {}) => ({ path, hash: sha("1"), where: "shared", current: "same", here: true, signed: true, ...extra });
+
+test("W8: the cell is drawn at once; the marker follows once kept is answered: changed, then gone, asked once", async () => {
+  const { w, read, settle } = await approvalsHost({ [sha("a")]: { claim: sha("a"), record: "local", files: [file("spec/a.md", { current: "changed" }), file("spec/b.md", { current: "gone" })] } });
+  const first = await read();
+  assert.equal(first.results.bindings[0]?.["outcomeMark"], undefined, "no marker before the answer: the plain approval is drawn at once");
+  assert.ok(!first.head.vars.includes("outcomeMark"));
+  await settle();
+  const second = await read();
+  const b = second.results.bindings[0] ?? {};
+  assert.equal(b["outcomeMark"]?.value, "file changed since", "changed wins over gone");
+  assert.equal(b["outcomeMarkTip"]?.value, "Changed since k approved it on 05.12.: spec/a.md \u00b7 open the approval to compare");
+  assert.equal(w.keptAsked.length, 1, "one ask, cached for the next read");
+});
+
+test("W8: only a gone file marks 'file gone since'; unsigned files, record none, no files and an unchanged file mark nothing", async () => {
+  const cases: Array<[string, unknown, string | undefined]> = [
+    ["gone", { claim: sha("a"), record: "shared", files: [file("x.md", { current: "gone" })] }, "file gone since"],
+    ["unsigned changed", { claim: sha("a"), record: "local", files: [file("x.md", { current: "changed", signed: false })] }, undefined],
+    ["same", { claim: sha("a"), record: "local", files: [file("x.md")] }, undefined],
+    ["record none", { claim: sha("a"), record: "none", files: [] }, undefined],
+    ["no files", { claim: sha("a"), record: "local", files: [] }, undefined],
+  ];
+  for (const [name, answer, want] of cases) {
+    const { read, settle } = await approvalsHost({ [sha("a")]: answer });
+    await read();
+    await settle();
+    assert.equal((await read()).results.bindings[0]?.["outcomeMark"]?.value, want, name);
+  }
+});
+
+test("W8: the tooltip names at most 3 paths, then '+N more'", async () => {
+  const files = ["a.md", "b.md", "c.md", "d.md", "e.md"].map((p) => file(p, { current: "changed" }));
+  const { read, settle } = await approvalsHost({ [sha("a")]: { claim: sha("a"), record: "local", files } });
+  await read();
+  await settle();
+  assert.match((await read()).results.bindings[0]?.["outcomeMarkTip"]?.value ?? "", /: a\.md, b\.md, c\.md \(\+2 more\) \u00b7 open the approval to compare$/);
+});
+
+test("W8: an older cockpit (unknown query) shows nothing and is not asked again; an approval that does not count is not asked about", async () => {
+  const old = await approvalsHost(undefined);
+  await old.read();
+  await old.settle();
+  await old.read();
+  await old.settle();
+  await old.read();
+  assert.equal(old.w.keptAsked.length, 1, "refused once, then no more asks");
+  assert.equal((await old.read()).results.bindings[0]?.["outcomeMark"], undefined);
+  const agent = await approvalsHost({ [sha("a")]: { claim: sha("a"), record: "local", files: [file("x.md", { current: "changed" })] } }, [["a", `https://kton.dev/agent/${AGENT_KID}`]]);
+  await agent.read();
+  await agent.settle();
+  assert.equal(agent.w.keptAsked.length, 0, "an approval that does not count is not asked about");
+});
+
+test("W8: the answer is cached per claim; a claims event alone does not ask again, Refresh does", async () => {
+  const { w, read, settle } = await approvalsHost({ [sha("a")]: { claim: sha("a"), record: "local", files: [file("x.md", { current: "changed" })] } });
+  await read();
+  await settle();
+  await read();
+  await read();
+  assert.equal(w.keptAsked.length, 1);
+  w.area.claimsChanged();
+  await read();
+  await settle();
+  assert.equal(w.keptAsked.length, 1, "a claims event cannot change an existing approval's working files");
+  w.area.refreshMarks();
+  assert.equal((await read()).results.bindings[0]?.["outcomeMark"]?.value, "file changed since", "the known marker is drawn while it is asked again");
+  await settle();
+  assert.equal(w.keptAsked.length, 2, "Refresh asks again");
+});
+
+test("W8: a changed workspace file asks again and redraws the marker; .kton and .git changes do not; a burst is one ask", async () => {
+  const kept: Record<string, unknown> = { [sha("a")]: { claim: sha("a"), record: "local", files: [file("spec/a.md")] } };
+  const { w, read, settle } = await approvalsHost(kept);
+  w.area.marksDebounceMs = 10;
+  await read();
+  await settle();
+  assert.equal((await read()).results.bindings[0]?.["outcomeMark"], undefined, "unchanged: no marker");
+  assert.equal(w.keptAsked.length, 1);
+  // the file is edited: the cockpit now says changed
+  kept[sha("a")] = { claim: sha("a"), record: "local", files: [file("spec/a.md", { current: "changed" })] };
+  for (const ignored of [".kton/blobs/ab/abcd", ".kton/local/kept/x.json", ".git/index", "sub/.git/HEAD"]) w.area.workspaceFileChanged(ignored);
+  await settle();
+  assert.equal(w.keptAsked.length, 1, "the cockpit's own files are no change");
+  for (const p of ["spec/a.md", "spec/b.md", "spec/a.md", "notes.txt"]) w.area.workspaceFileChanged(p);
+  await settle();
+  // the frame asks the approvals again (the view was told to); the stale marker state is asked once more
+  await read();
+  await settle();
+  assert.equal(w.keptAsked.length, 2, "several changes, one ask");
+  assert.equal((await read()).results.bindings[0]?.["outcomeMark"]?.value, "file changed since", "the redrawn answer carries the marker");
 });

@@ -481,12 +481,18 @@ export class Workbench {
   }
 
   /** One poll: templates, proposals, decision claims, messages, answers and lanes; then the views. */
+  /** A file of the workspace changed (the host's watcher, a save): the approval markers are asked again once the changes stop. */
+  workspaceFileChanged(relPath: string): void {
+    this.packages.workspaceFileChanged(relPath);
+  }
+
   /** The user's Refresh: the poll job now, through the scheduler, so it never runs beside a poll. */
   refreshNow(): Promise<void> {
     this.manual = true;
     this.host.hostActions?.sources?.trigger("refresh");
     void this.sideBar?.refresh();
     void this.packages.refreshPush();
+    this.packages.refreshMarks();
     return this.scheduler.runNow("inbox");
   }
 
@@ -1644,8 +1650,13 @@ export class Workbench {
   }
 
   /** open@1: a claim this window knows opens its thread or decision; anything else is named, not fetched. */
-  private openTarget(target: Readonly<Record<string, unknown>>): string {
+  private openTarget(target: Readonly<Record<string, unknown>>): string | Promise<string> {
     const ref = String(target["hash"] ?? target["uri"] ?? target["id"] ?? "");
+    // an approval's marker: its Claim page (read-only), where Signed files offers the compare
+    if (target["claimPage"]) {
+      const hex = hexOfId(ref);
+      return hex ? this.openClaimById(hex, hex.slice(0, 8)) : `Not a claim id: ${ref}`;
+    }
     const iri = /^sha256:[0-9a-f]{64}$/.test(ref) ? `https://kton.dev/o/${ref.slice(7)}` : ref;
     if (this.openDecisions().some((d) => d["msg"] === iri)) {
       this.openDecision(iri);

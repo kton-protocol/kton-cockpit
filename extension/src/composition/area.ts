@@ -16,6 +16,7 @@ import type { BoundTerm } from "../transport/port.js";
 import { applies, isView, oneNumber, partition, planComposition, planEntry, statusLine, type Subject } from "./slots.js";
 import { approvalCounts, areaComposition, BUILTIN, recordComposition, recordTerms, signerKeyId, withBuiltin } from "./qm-area.js";
 import { SIGNER_QUERY } from "../identity.js";
+import { approvalMark, type ApprovalMark } from "../ui/signed.js";
 import { withThumbs } from "../ui/artifacts.js";
 import { artifactsOf, changesOptions, citeOptions, differsOptions, requireReviewedOf, reviewedLines, reviewedSha, withChanges, withCitations, withDiffers, type RequireReviewed } from "../ui/annotate.js";
 import type { AreaDecl, UiListing } from "../packages/listing.js";
@@ -149,6 +150,8 @@ interface OpenPanel {
   refreshAfter?: boolean;
   /** the graphs the view reads (change events): none known means it reads everything */
   readonly reads?: ReadSet;
+  /** the view has an approvals column: its cells carry the markers of changed files */
+  readonly approvals?: boolean;
   /** a push block: git and the reviews are read again (Refresh, an event) */
   pushRefresh?: () => Promise<void>;
   /** the host sources the view watches: let go when the panel closes or is replaced */
@@ -161,6 +164,8 @@ const letGo = (h: OpenPanel): void => {
 
 /** The architecture view's subject: the window's own view of the registry, not a record. */
 const ARCH_SUBJECT: Subject = { kind: "scope", iri: "urn:kton:architecture", id: "architecture" };
+
+const CREATED_QUERY = `SELECT ?when WHERE { ?C <http://purl.org/dc/terms/created> ?when } LIMIT 1`;
 
 export class PackagesArea {
   loaded: Loaded | undefined;
@@ -802,6 +807,7 @@ export class PackagesArea {
       // list → record: a row of the area's list opens that record. Its subject (what the actions are about) is the
       // record's latest claim as the area's record query answers it here, never a claim the frame names (S6.8).
       open: async (target) => {
+        if (target["claimPage"]) return this.path.open(target); // an approval's marker: its Claim page, not a record
         const uri = typeof target["uri"] === "string" ? target["uri"] : "";
         const terms = which === "area" && /^https?:\/\//.test(uri) ? recordTerms(a, loaded, e.package, uri) : undefined;
         if (!terms || !a.record) return this.path.open(target);
@@ -1041,7 +1047,7 @@ export class PackagesArea {
       drawsActs,
     );
     const acting = plan.uses.flatMap((u) => (u.acts ?? []).map((a) => a.control?.package)).filter((x): x is string => !!x);
-    me = { host, package: pkg, revisions: this.revisionsOf(loaded, [pkg, ...acting, ...(opts.revisions ?? [])]), busy: 0, opened: [], reads: narrowed ? { ...readsOfPlan(plan0, packages, opts.scopes ?? [], !!opts.annotate), narrowed } : readsOfPlan(plan0, packages, opts.scopes ?? [], !!opts.annotate) };
+    me = { host, package: pkg, revisions: this.revisionsOf(loaded, [pkg, ...acting, ...(opts.revisions ?? [])]), busy: 0, opened: [], ...(opts.annotate ? { approvals: true } : {}), reads: narrowed ? { ...readsOfPlan(plan0, packages, opts.scopes ?? [], !!opts.annotate), narrowed } : readsOfPlan(plan0, packages, opts.scopes ?? [], !!opts.annotate) };
     if (narrow?.length) host.setReads(narrow);
     for (const p of pushUses) {
       const m = lastPush.get(p.key);
@@ -1075,13 +1081,105 @@ export class PackagesArea {
     const a = r as { head?: { vars?: string[] }; results?: { bindings?: Array<Record<string, { value?: string }>> } };
     const kids = [...new Set((a.results?.bindings ?? []).map((b) => signerKeyId(b["signer"]?.value)).filter((k): k is string => !!k))];
     const tiers = new Map<string, string>();
+    const names = new Map<string, string>();
     for (const kid of kids) {
       const out = await this.t.ask({ query: "sparql", sparql: SIGNER_QUERY, bind: { KEYID: kid }, format: "sparql-results+json", limit: 2 });
       const rows = out.ok ? sparqlResultsOf(out.value).results.bindings : [];
       if (rows.length === 1 && rows[0]?.["tier"]?.value) tiers.set(kid, rows[0]["tier"].value);
+      if (rows.length === 1 && rows[0]?.["name"]?.value) names.set(kid, rows[0]["name"].value);
     }
-    const bindings = (a.results?.bindings ?? []).map((b) => ({ ...b, counts: { type: "literal", value: approvalCounts({ outcome: b["outcome"]?.value, signer: b["signer"]?.value }, person, (k) => tiers.get(k)).why } }));
-    return { ...a, head: { ...a.head, vars: [...(a.head?.vars ?? []), "counts"] }, results: { ...a.results, bindings } };
+    const bindings = (a.results?.bindings ?? []).map((b) => {
+      const counts = approvalCounts({ outcome: b["outcome"]?.value, signer: b["signer"]?.value }, person, (k) => tiers.get(k));
+      const out: Record<string, { type: string; value: string }> = { ...b, counts: { type: "literal", value: counts.why } } as never;
+      // the marker of a changed file: from what is known now; the cell is drawn at once and the marker follows when asked
+      const claim = b["claim"]?.value ?? "";
+      if (counts.counts && /^https:\/\/kton\.dev\/o\/[0-9a-f]{64}$/.test(claim)) {
+        const kid = signerKeyId(b["signer"]?.value);
+        const mark = this.markOf(claim, (kid && names.get(kid)) || "the signer");
+        if (mark) {
+          out["outcomeMark"] = { type: "literal", value: mark.text };
+          out["outcomeMarkTip"] = { type: "literal", value: mark.tip };
+        }
+      }
+      return out;
+    });
+    const extra = bindings.some((b) => b["outcomeMark"]) ? ["outcomeMark", "outcomeMarkTip"] : [];
+    return { ...a, head: { ...a.head, vars: [...(a.head?.vars ?? []), "counts", ...extra] }, results: { ...a.results, bindings } };
+  }
+
+  /** the markers of approvals whose signed files changed, by approval claim IRI; an entry older than the generation is asked again */
+  private readonly marks = new Map<string, { gen: number; mark?: ApprovalMark }>();
+  private readonly marking = new Set<string>();
+  private marksGen = 0;
+  /** the cockpit refused `ask kept` as an unknown query: no more asks (an older cockpit) */
+  private marksOff = false;
+
+  /** The marker known for an approval now (undefined: none, or not known yet); starts the ask in the background when there is none for this generation. */
+  private markOf(claim: string, signer: string): ApprovalMark | undefined {
+    const known = this.marks.get(claim);
+    if (!this.marksOff && (!known || known.gen !== this.marksGen) && !this.marking.has(claim)) void this.askMark(claim, signer);
+    return known?.mark;
+  }
+
+  private async askMark(claim: string, signer: string): Promise<void> {
+    this.marking.add(claim);
+    const gen = this.marksGen;
+    try {
+      const out = await this.t.ask({ query: "kept", ref: `sha256:${claim.slice(19)}` });
+      if (!out.ok) {
+        if (/unknown query/i.test(out.refusal.reason)) this.marksOff = true;
+        return;
+      }
+      let day = "";
+      const when = await this.t.ask({ query: "sparql", sparql: CREATED_QUERY, bindTerms: { C: { type: "iri", value: claim } }, format: "sparql-results+json", limit: 1 });
+      if (when.ok) {
+        const t = Date.parse(sparqlResultsOf(when.value).results.bindings[0]?.["when"]?.value ?? "");
+        if (Number.isFinite(t)) day = `${String(new Date(t).getUTCDate()).padStart(2, "0")}.${String(new Date(t).getUTCMonth() + 1).padStart(2, "0")}.`;
+      }
+      const mark = approvalMark(out.value.kept, signer, day);
+      const before = this.marks.get(claim)?.mark;
+      this.marks.set(claim, { gen, ...(mark ? { mark } : {}) });
+      if ((before?.text ?? "") !== (mark?.text ?? "") || (before?.tip ?? "") !== (mark?.tip ?? "")) this.refreshApprovalViews();
+    } catch {
+      // an ask that failed leaves the cell as it is; nothing is said on the page
+    } finally {
+      this.marking.delete(claim);
+    }
+  }
+
+  /**
+   * The markers are asked again: at Refresh, and after a change to a file of the workspace. A claims event is no reason (it cannot
+   * change an existing approval's working files, and new approvals are asked anyway as they are uncached).
+   */
+  refreshMarks(): void {
+    this.marksGen++;
+    this.refreshApprovalViews();
+  }
+
+  /** milliseconds a burst of file changes waits before the markers are asked again */
+  marksDebounceMs = 1000;
+  private marksTimer: ReturnType<typeof setTimeout> | undefined;
+
+  /**
+   * A file of the workspace changed (the host's file watcher, a save): the markers are asked again once the changes stop. The cockpit's
+   * own files (.kton/, .git/) are no change of an approved file and never count.
+   */
+  workspaceFileChanged(relPath: string): void {
+    if (/(^|[\\/])(\.kton|\.git)([\\/]|$)/.test(relPath)) return;
+    if (this.marksTimer) clearTimeout(this.marksTimer);
+    this.marksTimer = setTimeout(() => {
+      this.marksTimer = undefined;
+      this.refreshMarks();
+    }, this.marksDebounceMs);
+  }
+
+  /** The open views with an approvals column ask again (a view under an act waits for its end). */
+  private refreshApprovalViews(): void {
+    for (const h of this.hosts.values()) {
+      if (!h.approvals || !(h.host instanceof CompositionHost)) continue;
+      if (h.busy > 0 || h.retired) h.refreshAfter = true;
+      else h.host.externalChange();
+    }
   }
 
   /**

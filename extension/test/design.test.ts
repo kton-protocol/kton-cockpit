@@ -350,3 +350,36 @@ test("design: muted text is the theme's descriptionForeground, mixed toward the 
   assert.match(MUTED_STYLE, /^:root\{--wb-muted:var\(--vscode-descriptionForeground,#616161\)\} body\[data-vscode-theme-id='Light Modern'\],body\[data-vscode-theme-id='Default Light Modern'\]\{--wb-muted:color-mix\(in srgb,var\(--vscode-foreground,#3b3b3b\) 72%,var\(--vscode-editor-background,#ffffff\)\)\} body\.vscode-high-contrast,body\.vscode-high-contrast-light\{--wb-muted:var\(--vscode-foreground\)\}$/);
   assert.doesNotMatch(MUTED_STYLE, /opacity/);
 });
+
+test("design: an approval cell carries the 'file changed since' marker after the approval, in the warning class, with its tooltip; the count line counts only the rows drawn; a click opens the claim page", async () => {
+  const m = await media("viewers/rows/rows.js");
+  const A = (c: string) => `https://kton.dev/o/${c.repeat(64)}`;
+  const row = (c: string, mark?: string) => ({ claim: { value: A(c) }, record: { value: "https://example.org/r" }, outcome: { value: "approved" }, signer: { value: "https://kton.dev/agent/aa" }, counts: { value: "yes: person key" }, ...(mark ? { outcomeMark: { value: mark }, outcomeMarkTip: { value: 'Changed since <b>k</b> approved it on 05.12.: spec/a.md · open the approval to compare' } } : {}) });
+  const answer = { head: { vars: ["claim", "record", "outcome", "signer", "counts", "outcomeMark", "outcomeMarkTip"] }, results: { bindings: [row("1", "file changed since"), row("2", "file gone since"), row("3")] } };
+  const draw = async (options: Record<string, unknown>, intents: unknown[] = [], handlers: Array<{ markOpen: string; fn: (e: unknown) => void }> = []) => {
+    const el: Any = {
+      innerHTML: "",
+      querySelector: () => null,
+      querySelectorAll: (sel: string) => (sel === "[data-mark-open]" ? [...(el.innerHTML as string).matchAll(/data-mark-open="([^"]+)"/g)].map((x) => ({ dataset: { markOpen: x[1] }, addEventListener: (type: string, fn: (e: unknown) => void) => { if (type === "click") handlers.push({ markOpen: x[1] as string, fn }); } })) : []),
+    };
+    m.mount(el, { use: { options: { columns: ["record", "outcome", "signer", "counts"], ...options }, key: "k#approvals" }, kit, request: async () => answer, intent: async (i: unknown) => (intents.push(i), {}), setState: () => {} });
+    await new Promise((r) => setTimeout(r, 10));
+    return el.innerHTML as string;
+  };
+  const intents: unknown[] = [];
+  const handlers: Array<{ markOpen: string; fn: (e: unknown) => void }> = [];
+  const h = await draw({}, intents, handlers);
+  assert.match(h, /approved<\/span> <span class="wb-mark" data-mark data-mark-open="https:\/\/kton\.dev\/o\/1{64}" tabindex="0" role="button" data-tip="Changed since &lt;b&gt;k&lt;\/b&gt; approved it on 05\.12\.: spec\/a\.md · open the approval to compare">· file changed since<\/span>/);
+  assert.match(h, /· file gone since<\/span>/);
+  assert.equal((h.match(/class="wb-mark" data-mark /g) ?? []).length, 2, "the third approval has no marker");
+  assert.match(h, /<p class="wb-mark" data-mark-count>2 with file changed or gone since approval<\/p>/, "a gone file among them: the words say so");
+  // a click opens the approval's claim page (opening only)
+  handlers[0]?.fn({ stopPropagation() {} });
+  assert.deepEqual(intents, [{ kind: "open", uri: A("1"), claimPage: true }]);
+  // only the rows drawn are counted: with one row drawn at a time, a marked row left out is no part of the count
+  const one = await draw({ chunk: 1 });
+  assert.match(one, /<p class="wb-mark" data-mark-count>1 with file changed since approval<\/p>/, "none gone among the rows drawn: changed only");
+  // no marker at all: no count line
+  answer.results.bindings = [row("3")];
+  assert.doesNotMatch(await draw({}), /data-mark/);
+});
