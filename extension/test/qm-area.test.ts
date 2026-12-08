@@ -564,7 +564,7 @@ test("W8: an older cockpit (unknown query) shows nothing and is not asked again;
   assert.equal(agent.w.keptAsked.length, 0, "an approval that does not count is not asked about");
 });
 
-test("W8: the answer is cached per claim and asked again after an index move or Refresh", async () => {
+test("W8: the answer is cached per claim; a claims event alone does not ask again, Refresh does", async () => {
   const { w, read, settle } = await approvalsHost({ [sha("a")]: { claim: sha("a"), record: "local", files: [file("x.md", { current: "changed" })] } });
   await read();
   await settle();
@@ -572,12 +572,33 @@ test("W8: the answer is cached per claim and asked again after an index move or 
   await read();
   assert.equal(w.keptAsked.length, 1);
   w.area.claimsChanged();
-  const stale = await read();
-  assert.equal(stale.results.bindings[0]?.["outcomeMark"]?.value, "file changed since", "the known marker is drawn while it is asked again");
-  await settle();
-  assert.equal(w.keptAsked.length, 2, "asked again once after the index moved");
-  await w.area.refreshPush();
   await read();
   await settle();
-  assert.equal(w.keptAsked.length, 3, "Refresh asks again");
+  assert.equal(w.keptAsked.length, 1, "a claims event cannot change an existing approval's working files");
+  w.area.refreshMarks();
+  assert.equal((await read()).results.bindings[0]?.["outcomeMark"]?.value, "file changed since", "the known marker is drawn while it is asked again");
+  await settle();
+  assert.equal(w.keptAsked.length, 2, "Refresh asks again");
+});
+
+test("W8: a changed workspace file asks again and redraws the marker; .kton and .git changes do not; a burst is one ask", async () => {
+  const kept: Record<string, unknown> = { [sha("a")]: { claim: sha("a"), record: "local", files: [file("spec/a.md")] } };
+  const { w, read, settle } = await approvalsHost(kept);
+  w.area.marksDebounceMs = 10;
+  await read();
+  await settle();
+  assert.equal((await read()).results.bindings[0]?.["outcomeMark"], undefined, "unchanged: no marker");
+  assert.equal(w.keptAsked.length, 1);
+  // the file is edited: the cockpit now says changed
+  kept[sha("a")] = { claim: sha("a"), record: "local", files: [file("spec/a.md", { current: "changed" })] };
+  for (const ignored of [".kton/blobs/ab/abcd", ".kton/local/kept/x.json", ".git/index", "sub/.git/HEAD"]) w.area.workspaceFileChanged(ignored);
+  await settle();
+  assert.equal(w.keptAsked.length, 1, "the cockpit's own files are no change");
+  for (const p of ["spec/a.md", "spec/b.md", "spec/a.md", "notes.txt"]) w.area.workspaceFileChanged(p);
+  await settle();
+  // the frame asks the approvals again (the view was told to); the stale marker state is asked once more
+  await read();
+  await settle();
+  assert.equal(w.keptAsked.length, 2, "several changes, one ask");
+  assert.equal((await read()).results.bindings[0]?.["outcomeMark"]?.value, "file changed since", "the redrawn answer carries the marker");
 });

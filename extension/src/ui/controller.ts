@@ -481,12 +481,18 @@ export class Workbench {
   }
 
   /** One poll: templates, proposals, decision claims, messages, answers and lanes; then the views. */
+  /** A file of the workspace changed (the host's watcher, a save): the approval markers are asked again once the changes stop. */
+  workspaceFileChanged(relPath: string): void {
+    this.packages.workspaceFileChanged(relPath);
+  }
+
   /** The user's Refresh: the poll job now, through the scheduler, so it never runs beside a poll. */
   refreshNow(): Promise<void> {
     this.manual = true;
     this.host.hostActions?.sources?.trigger("refresh");
     void this.sideBar?.refresh();
     void this.packages.refreshPush();
+    this.packages.refreshMarks();
     return this.scheduler.runNow("inbox");
   }
 

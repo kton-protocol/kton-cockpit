@@ -424,7 +424,6 @@ export class PackagesArea {
    * many panels were refreshed now.
    */
   claimsChanged(): number {
-    this.marksGen++;
     let n = 0;
     for (const h of this.hosts.values()) {
       if (!(h.host instanceof CompositionHost)) continue;
@@ -441,12 +440,10 @@ export class PackagesArea {
    */
   /** Refresh: every open push block reads git and its reviews again. */
   async refreshPush(): Promise<void> {
-    this.marksGen++; // Refresh and index moves: the approval markers are asked again
     await Promise.all([...this.hosts.values()].map((h) => h.pushRefresh?.().catch(() => undefined)));
   }
 
   claimsMoved(ev: IndexMoved, learned: Learned): number {
-    this.marksGen++;
     // reviews are claims: a push block reads git and its reviews again whenever the index moved
     void this.refreshPush();
     let n = 0;
@@ -1148,6 +1145,32 @@ export class PackagesArea {
     } finally {
       this.marking.delete(claim);
     }
+  }
+
+  /**
+   * The markers are asked again: at Refresh, and after a change to a file of the workspace. A claims event is no reason (it cannot
+   * change an existing approval's working files, and new approvals are asked anyway as they are uncached).
+   */
+  refreshMarks(): void {
+    this.marksGen++;
+    this.refreshApprovalViews();
+  }
+
+  /** milliseconds a burst of file changes waits before the markers are asked again */
+  marksDebounceMs = 1000;
+  private marksTimer: ReturnType<typeof setTimeout> | undefined;
+
+  /**
+   * A file of the workspace changed (the host's file watcher, a save): the markers are asked again once the changes stop. The cockpit's
+   * own files (.kton/, .git/) are no change of an approved file and never count.
+   */
+  workspaceFileChanged(relPath: string): void {
+    if (/(^|[\\/])(\.kton|\.git)([\\/]|$)/.test(relPath)) return;
+    if (this.marksTimer) clearTimeout(this.marksTimer);
+    this.marksTimer = setTimeout(() => {
+      this.marksTimer = undefined;
+      this.refreshMarks();
+    }, this.marksDebounceMs);
   }
 
   /** The open views with an approvals column ask again (a view under an act waits for its end). */

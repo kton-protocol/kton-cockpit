@@ -653,6 +653,12 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
     vscode.window.registerTreeDataProvider("ktonWorkbench.inbox", host.trees.inbox),
     ...workbenchCommands(() => wb).map(([id, run]) => vscode.commands.registerCommand(id, run as (...args: unknown[]) => unknown)),
     vscode.window.onDidChangeWindowState((st) => wb?.setFocused(st.focused)),
+    // an approved file edited, created or deleted: the approval markers are asked again once the changes stop (.kton/ and .git/ are the controller's to ignore)
+    ...((): vscode.Disposable[] => {
+      const changed = (u: vscode.Uri) => wb?.workspaceFileChanged(vscode.workspace.asRelativePath(u, false));
+      const watcher = vscode.workspace.createFileSystemWatcher("**/*");
+      return [watcher, watcher.onDidChange(changed), watcher.onDidCreate(changed), watcher.onDidDelete(changed), vscode.workspace.onDidSaveTextDocument((d) => changed(d.uri))];
+    })(),
     // A changed setting (cockpit path, queries, surfaces, keys) rebuilds the workbench in place.
     vscode.workspace.onDidChangeConfiguration((e) => {
       if (e.affectsConfiguration("kton")) void build(host);
