@@ -625,6 +625,11 @@ func (h *Host) Flush(name string) (string, error) {
 	}
 	// only a running session takes them, when idle and unwatched; one a person stopped keeps them for its next
 	// start (stop is a person's word: no wake starts it again)
+	// a session below a held node gets no autonomous wake: the person who holds it decides (tree.go); release
+	// flushes again
+	if x, held := h.takenBy(name); held {
+		return fmt.Sprintf("kept: %d pending, held by take %s of %q", len(p), x.ID, x.Node), nil
+	}
 	m := h.marker(name)
 	if m == nil || !alive(m.PID) || m.Owner == "panel" || h.busy(name, m) || h.clients(name) > 0 {
 		return fmt.Sprintf("kept: %d pending", len(p)), nil
