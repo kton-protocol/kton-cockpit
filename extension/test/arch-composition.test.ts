@@ -46,8 +46,8 @@ test("arch: a head above four tabs; each tab label carries the count of its tabl
   assert.equal(d.parts[0]?.id, "head");
   assert.equal(d.parts[1]?.layout?.type, "tabs");
   const tabs = d.parts[1]?.parts ?? [];
-  assert.deepEqual(tabs.map((t) => t.id), ["compositions", "templates", "installed", "data", "incoming"]);
-  assert.deepEqual(tabs.map((t) => t.heading), [`Compositions · ${b.tables.compositions.rows.length}`, `Templates · ${b.tables.templates.rows.length}`, `Packages · ${b.tables.installed.rows.length}`, `Data · ${b.tables.scopes.rows.length}`, `Incoming · ${b.tables.incoming.rows.length}`]);
+  assert.deepEqual(tabs.map((t) => t.id), ["incoming", "compositions", "templates", "installed", "data"]);
+  assert.deepEqual(tabs.map((t) => t.heading), ["Incoming", `Compositions · ${b.tables.compositions.rows.length}`, `Templates · ${b.tables.templates.rows.length}`, `Packages · ${b.tables.installed.rows.length}`, `Data · ${b.tables.scopes.rows.length}`]);
   assert.deepEqual(b.tables.installed.rows.map((r) => r["state"]), ["admitted", "admitted", "not admitted", "refused 1"]);
   // the same arrays feed the tiles
   assert.deepEqual(b.tables.head.rows[0], { admitted: "2", compositions: "2", blocks: "2", templates: "2", scopes: "2", claims: "10" });
@@ -231,7 +231,7 @@ test("arch: each table uses the rows tiers (cols, line2, details), and each row 
   };
   walk(b.decl);
   const tables = blocks.filter((x) => x.id !== "tiles");
-  assert.deepEqual(tables.map((x) => x.id), ["compositions", "blocks", "templates", "queries", "installed", "scopes", "federations", "derived", "incoming"]);
+  assert.deepEqual(tables.map((x) => x.id), ["incoming", "compositions", "blocks", "templates", "queries", "installed", "scopes", "federations", "derived"]);
   for (const t of tables) {
     assert.ok(Array.isArray(t.options["cols"]) && (t.options["cols"] as string[]).length >= 3 && (t.options["cols"] as string[]).length <= 5, `${t.id}: 3 to 5 columns on line 1`);
     assert.equal(t.options["columns"], undefined, `${t.id}: no flat column list`);
@@ -321,9 +321,9 @@ test("arch: the Incoming tab lists each claim with its source (remote/branch fro
   assert.equal(b.tables.incoming.rows[1]?.["from"], "gone-source", "a source the federation no longer lists: its name alone");
   const d = b.decl as unknown as Decl;
   const tabs = d.parts[1]?.parts ?? [];
-  assert.equal(tabs.at(-1)?.id, "incoming");
-  assert.equal(tabs.at(-1)?.heading, "Incoming · 2");
-  const o = (tabs.at(-1)?.blocks.find((x) => x["id"] === "incoming") as { options: Record<string, unknown> }).options;
+  assert.equal(tabs[0]?.id, "incoming", "live things first, then what is installed");
+  assert.equal(tabs[0]?.heading, "Incoming", "a log, not a to-do: no count");
+  const o = (tabs[0]?.blocks.find((x) => x["id"] === "incoming") as { options: Record<string, unknown> }).options;
   assert.equal(o["chunk"], "50", "the first 50, then a button for more");
   assert.equal(o["filterBy"], "source");
   assert.equal(o["openAct"], "target");

@@ -371,7 +371,7 @@ export function archComposition(o: ArchOptions): ArchBuilt {
     dataBlocks.push(diagramBlock("one-graph", one, "Packages, templates, scopes and sources: a package declares a template, a template is written into a scope (with the claim count)"));
   }
   const dataPart = part("data", `Data · ${scopes.rows.length}`, dataBlocks);
-  const incomingPart = part("incoming", `${INCOMING_VIEW.heading} · ${tables.incoming.rows.length}`, [
+  const incomingPart = part("incoming", INCOMING_VIEW.heading, [
     blocksOf("incoming", "incoming", { title: INCOMING_VIEW.heading, cols: ["title", "from", "seen"], narrowKeep: ["title"], line2: ["ran|"], labels: ["from|From", "seen|Seen"], openAct: "target", openLabel: "Open", chunk: "50", filterBy: "source", filterAll: INCOMING_VIEW.all, emptyText: INCOMING_VIEW.empty }),
   ]);
 
@@ -388,7 +388,7 @@ export function archComposition(o: ArchOptions): ArchBuilt {
     kind: "view",
     subject: { kind: "scope" },
     params: [] as string[],
-    parts: [head, { id: "sections", layout: { type: "tabs" }, parts: [compositionsPart, templatesPart, packagesPart, dataPart, incomingPart] }],
+    parts: [head, { id: "sections", layout: { type: "tabs" }, parts: [incomingPart, compositionsPart, templatesPart, packagesPart, dataPart] }],
   };
   return { decl, params: {}, packages: [], answers: Object.fromEntries(ARCH_TABLES.map((t) => [archQuery(t), sparqlOf(tables[t])])), diagrams, tables, names: r.names };
 }
