@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { blobPaths, findSigned, isText, sizeText, localPath, signedUri, workingState } from "../src/ui/signed.js";
+import { applyLanguage, languageFor, blobPaths, findSigned, isText, sizeText, localPath, signedUri, workingState } from "../src/ui/signed.js";
 
 const hexOf = (s: string) => createHash("sha256").update(s).digest("hex");
 const put = (root: string, dir: string, hex: string, text: string) => {
@@ -62,4 +62,32 @@ test("isText: no NUL in the first 8 KiB and valid UTF-8; sizes in words", () => 
   assert.equal(sizeText(512), "512 B");
   assert.equal(sizeText(12 * 1024), "12 KiB");
   assert.equal(sizeText(3.5 * 1024 * 1024), "3.5 MiB");
+});
+
+const EXTS = [
+  { packageJSON: { contributes: { languages: [{ id: "typescript", extensions: [".ts", ".mts"] }, { id: "json", extensions: [".json"] }] } } },
+  { packageJSON: { contributes: { languages: [{ id: "makefile", filenames: ["Makefile"], extensions: [".mk"] }, { id: "sparql", extensions: [".rq", ".sparql"] }, { id: "dts", extensions: [".d.ts"] }] } } },
+  { packageJSON: {} },
+  {},
+];
+
+test("languageFor: an exact file name, then the longest extension that matches; none leaves plain text", () => {
+  assert.equal(languageFor("Makefile", EXTS), "makefile");
+  assert.equal(languageFor("dir/decisions.rq", EXTS), "sparql");
+  assert.equal(languageFor("DECISIONS.RQ", EXTS), "sparql");
+  assert.equal(languageFor("types.d.ts", EXTS), "dts", "the longer extension wins");
+  assert.equal(languageFor("a.ts", EXTS), "typescript");
+  assert.equal(languageFor("notes.unknown", EXTS), undefined);
+  assert.equal(languageFor(".ts", EXTS), undefined, "a dotfile named like an extension is no file of it");
+  assert.equal(languageFor("README", EXTS), undefined);
+});
+
+test("applyLanguage sets the language of the document from the original name, and nothing when none matches or the set fails", async () => {
+  const calls: Array<[string, string]> = [];
+  const doc = { uri: "kton-signed:/x" };
+  assert.equal(await applyLanguage(doc, "decisions.rq", EXTS, async (d, id) => void calls.push([d.uri, id])), "sparql");
+  assert.deepEqual(calls, [["kton-signed:/x", "sparql"]]);
+  assert.equal(await applyLanguage(doc, "notes.unknown", EXTS, async () => void calls.push(["no", "no"])), undefined);
+  assert.equal(calls.length, 1, "no language, no call");
+  assert.equal(await applyLanguage(doc, "a.json", EXTS, () => Promise.reject(new Error("refused"))), "json", "a refused set is not an error");
 });
