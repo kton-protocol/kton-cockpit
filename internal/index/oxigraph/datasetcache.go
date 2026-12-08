@@ -335,15 +335,38 @@ func (d *Daemon) viewWhole(ctx context.Context, slot, key string, scopes []strin
 	if err != nil {
 		return fmt.Errorf("checking the index's view: %w", err)
 	}
-	if union == graphs {
+	unrecorded, err := d.unrecordedRecords(ctx, slot)
+	if err != nil {
+		return fmt.Errorf("checking the index's view: %w", err)
+	}
+	if union == graphs && unrecorded == 0 {
 		return nil
 	}
 	partialViews.Add(1)
 	if err := d.unmark(ctx, slot); err != nil {
 		return err
 	}
+	if unrecorded > 0 {
+		return fmt.Errorf("%w: its records graph attributes %d records whose own triples it lacks", ErrPartialView, unrecorded)
+	}
 	return fmt.Errorf("%w: its union of the claims holds %d claim nodes, its claim graphs %d", ErrPartialView, union, graphs)
 }
+
+// unrecordedRecords counts the plankton records slot's records graph attributes (prov:wasAttributedTo, from an
+// attribution graph the view took) without holding the record's own triples (its prov:Activity node, which every
+// record's own graph has): a record graph the view lost, or never took, beside its attribution. A query over the
+// records would answer without it while a query over attribution answers with it (kton-review on #466). The
+// count over claims above cannot see it, as the records graph holds no claim. One query over the attribution
+// triples of the view's own graph, each a seek for its record's type; a records graph that has no attribution costs
+// nothing. It holds the records graph against itself only: a record whose attribution is missing too, or one nobody
+// trusted, is not seen here (as for the claims, what the store lacks is the epoch's).
+func (d *Daemon) unrecordedRecords(ctx context.Context, slot string) (int, error) {
+	n, err := d.count(ctx, "SELECT (COUNT(DISTINCT ?r) AS ?n) WHERE { GRAPH <"+viewIRI(slot)+"> { ?r <"+provNS+"wasAttributedTo> ?k "+
+		"FILTER NOT EXISTS { ?r a <"+provNS+"Activity> } } }")
+	return int(n), err
+}
+
+const provNS = "http://www.w3.org/ns/prov#"
 
 // unmark takes slot's view's key and record-list hash out of its mark: the view is then neither kept nor
 // patched, and the next build writes it whole. The rest of the mark stays, so a sweep still finds it.

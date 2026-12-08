@@ -2268,11 +2268,16 @@ in its place, and narrowed to every scope (§9.9; kton-review R5 on ADR-018). A 
 warm query: the claim nodes (`a nk:Claim`) of the union and of its claim graphs are counted, and a difference
 (a node the union lost, a node in two graphs, a node in the union alone) unmarks the view, which is built
 again whole; a view that still differs fails the query (`ErrPartialView`, naming both counts and
-`cockpit index rebuild`) rather than answer partially. The check holds the union against the view's own graphs
+`cockpit index rebuild`) rather than answer partially. The same check MUST hold the view's records graph against
+itself: a plankton record it attributes (`prov:wasAttributedTo`) without the record's own triples (its
+`prov:Activity` node) is a record graph the view lost or never took beside its attribution, and is handled as a
+difference in the counts; it is one query over the records graph's attribution, run with the counts (kton-review on
+#466). The check holds the union against the view's own graphs, and the records graph against itself,
 only: it cannot see records the store lacks (a registry marked current without what it holds), since both
-counts then come out short alike; only the epoch below closes that.
+counts then come out short alike, nor a record whose attribution the view lacks too; only the epoch below closes that.
 
 > **Checked by:** `TestOxigraph_AnIncrementalUnionIsTheUnionOfItsGraphs`, `TestOxigraph_APartialViewIsRebuiltOrRefused`,
+> `TestOxigraph_AViewMissingARecordBesideItsAttributionIsRebuiltOrRefused`,
 > `TestOxigraph_APatchedViewIsAFullBuild`, `TestOxigraph_AViewAfterASourceLeftIsAFullBuild`,
 > `TestShared_ARepeatedOtherQuadStaysInTheUnion`, `TestSparql_EveryPackageQueryGivesTheSameRowsInEveryLayout`
 > (`-tags docker`).
