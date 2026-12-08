@@ -19,11 +19,13 @@ export function csp(nonce: string): string {
 }
 
 /**
- * The muted colour of every shell page: the foreground mixed toward the background, because a light theme can set
- * descriptionForeground equal to the foreground. Not opacity (it would fade links and icons inside muted text). In high contrast
- * nothing is muted (the wording carries it). The same token as media/workbench/design/workbench.css.
+ * The muted colour of every shell page: the theme's descriptionForeground; for a theme that sets it equal to the foreground
+ * (listed by id in MIX_THEMES), the foreground mixed toward the background. Not opacity (it would fade links and icons inside muted
+ * text). In high contrast nothing is muted (the wording carries it). The same token as media/workbench/design/workbench.css.
+ * VS Code puts the theme id on the webview's body (data-vscode-theme-id).
  */
-export const MUTED_STYLE = ":root{--wb-muted:color-mix(in srgb,var(--vscode-foreground,#3b3b3b) 72%,var(--vscode-editor-background,#ffffff))} body.vscode-high-contrast,body.vscode-high-contrast-light{--wb-muted:var(--vscode-foreground)}";
+export const MIX_THEMES: readonly string[] = ["Default Light Modern"];
+export const MUTED_STYLE = `:root{--wb-muted:var(--vscode-descriptionForeground,#616161)} ${MIX_THEMES.map((id) => `body[data-vscode-theme-id='${id}']`).join(",")}{--wb-muted:color-mix(in srgb,var(--vscode-foreground,#3b3b3b) 72%,var(--vscode-editor-background,#ffffff))} body.vscode-high-contrast,body.vscode-high-contrast-light{--wb-muted:var(--vscode-foreground)}`;
 
 const STYLE = `${MUTED_STYLE}
 body{font-family:var(--vscode-font-family);color:var(--vscode-foreground);background:var(--vscode-editor-background);padding:12px 18px;line-height:1.5;overflow-wrap:anywhere}

@@ -9,8 +9,9 @@
   --wb-font-size: var(--vscode-font-size, 13px);
   --wb-mono: var(--vscode-editor-font-family, Menlo, Monaco, Consolas, "Droid Sans Mono", "Courier New", monospace);
   --wb-fg: var(--vscode-foreground, #3b3b3b);
-  /* not descriptionForeground (Light Modern sets it equal to the foreground) and not opacity (it fades links inside muted text) */
-  --wb-muted: color-mix(in srgb, var(--vscode-foreground, #3b3b3b) 72%, var(--vscode-editor-background, #ffffff));
+  /* the theme's own muted colour; never opacity (it fades links inside muted text). A theme whose descriptionForeground equals its
+     foreground gets the mix below, listed by theme id. */
+  --wb-muted: var(--vscode-descriptionForeground, #616161);
   --wb-bg: var(--vscode-editor-background, #ffffff);
   --wb-surface: var(--vscode-editorWidget-background, #f8f8f8);
   --wb-hairline: var(--vscode-widget-border, var(--vscode-panel-border, #e5e5e5));
@@ -45,12 +46,15 @@
   --wb-tip-border: var(--vscode-editorHoverWidget-border, #c8c8c8);
   --wb-radius: 4px;
 }
+/* themes whose descriptionForeground is the foreground (Light Modern): the foreground mixed toward the background. 72% keeps AA on
+   white where the theme's foreground is #3b3b3b; add a theme id to this list to give it the same. */
+body[data-vscode-theme-id='Default Light Modern'] { --wb-muted: color-mix(in srgb, var(--vscode-foreground, #3b3b3b) 72%, var(--vscode-editor-background, #ffffff)); }
 /* high contrast: nothing is muted, the wording carries it */
 body.vscode-high-contrast, body.vscode-high-contrast-light { --wb-muted: var(--vscode-foreground, currentColor); }
 @media (prefers-color-scheme: dark) {
   :root {
     --wb-fg: var(--vscode-foreground, #cccccc);
-    --wb-muted: color-mix(in srgb, var(--vscode-foreground, #cccccc) 72%, var(--vscode-editor-background, #1f1f1f));
+    --wb-muted: var(--vscode-descriptionForeground, #9d9d9d);
     --wb-bg: var(--vscode-editor-background, #1f1f1f);
     --wb-surface: var(--vscode-editorWidget-background, #202020);
     --wb-hairline: var(--vscode-widget-border, var(--vscode-panel-border, #313131));

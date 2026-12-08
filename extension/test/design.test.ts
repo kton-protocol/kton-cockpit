@@ -328,22 +328,25 @@ test("design: rows show a label beside an IRI (the IRI in the tooltip), and the 
   assert.doesNotMatch(el.innerHTML, /data-head="ownerLabel"/);
 });
 
-test("design: muted text is the foreground mixed toward the background, never descriptionForeground or opacity; high contrast mutes nothing", async () => {
+test("design: muted text is the theme's descriptionForeground, mixed toward the background only for the listed themes; high contrast mutes nothing; never opacity", async () => {
   const { readFileSync } = await import("node:fs");
   const css = readFileSync(join(process.cwd(), "media", "workbench", "design", "workbench.css"), "utf8");
   const rules = css.replace(/\/\*[\s\S]*?\*\//g, "");
-  assert.doesNotMatch(rules, /descriptionForeground/, "no rule of the workbench stylesheet uses it");
-  assert.equal((rules.match(/--wb-muted:\s*color-mix\(in srgb, var\(--vscode-foreground, #[0-9a-f]{6}\) 72%, var\(--vscode-editor-background, #[0-9a-f]{6}\)\)/g) ?? []).length, 2, "light and dark");
+  const defaults = rules.match(/--wb-muted:\s*var\(--vscode-descriptionForeground, #[0-9a-f]{6}\)/g) ?? [];
+  assert.equal(defaults.length, 2, "light and dark default to descriptionForeground");
+  assert.match(rules, /body\[data-vscode-theme-id='Default Light Modern'\] \{ --wb-muted: color-mix\(in srgb, var\(--vscode-foreground, #3b3b3b\) 72%, var\(--vscode-editor-background, #ffffff\)\); \}/, "the mix by theme id");
+  assert.equal((rules.match(/--wb-muted:\s*color-mix/g) ?? []).length, 1, "the muted mix only there");
   assert.match(rules, /body\.vscode-high-contrast, body\.vscode-high-contrast-light \{ --wb-muted: var\(--vscode-foreground/);
   for (const line of rules.split("\n")) if (/muted/.test(line)) assert.doesNotMatch(line, /opacity/, `a muted rule fades with opacity: ${line.trim()}`);
   // the shell's own pages (Claim page, decision, thread, dialogs) carry the same token
   const { claimPage } = await import("../src/ui/claim.js");
-  const { decisionPage, MUTED_STYLE, signDialogPage } = await import("../src/ui/pages.js");
+  const { decisionPage, MIX_THEMES, MUTED_STYLE, signDialogPage } = await import("../src/ui/pages.js");
   for (const html of [claimPage({ id: `sha256:${"1".repeat(64)}`, meta: {}, fields: [], related: [], now: 0 }, "n"), decisionPage({ msg: "m", title: "t" }, "n"), signDialogPage("t", "d", "p", "n")]) {
     assert.ok(html.includes(MUTED_STYLE), "the token is defined");
-    assert.doesNotMatch(html, /descriptionForeground/);
+    assert.doesNotMatch(html, /opacity[^;}]*muted|muted[^;}]*opacity/);
     assert.match(html, /\.muted\{color:var\(--wb-muted\)\}/);
   }
-  assert.match(MUTED_STYLE, /color-mix\(in srgb,var\(--vscode-foreground,#3b3b3b\) 72%,var\(--vscode-editor-background,#ffffff\)\)/);
-  assert.match(MUTED_STYLE, /body\.vscode-high-contrast,body\.vscode-high-contrast-light\{--wb-muted:var\(--vscode-foreground\)\}/);
+  assert.deepEqual(MIX_THEMES, ["Default Light Modern"]);
+  assert.match(MUTED_STYLE, /^:root\{--wb-muted:var\(--vscode-descriptionForeground,#616161\)\} body\[data-vscode-theme-id='Default Light Modern'\]\{--wb-muted:color-mix\(in srgb,var\(--vscode-foreground,#3b3b3b\) 72%,var\(--vscode-editor-background,#ffffff\)\)\} body\.vscode-high-contrast,body\.vscode-high-contrast-light\{--wb-muted:var\(--vscode-foreground\)\}$/);
+  assert.doesNotMatch(MUTED_STYLE, /opacity/);
 });
