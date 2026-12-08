@@ -2471,3 +2471,17 @@ test("open by id: several matches are a pick with title, signer, age and 8 hex; 
   assert.equal(await wb.openById("99999999"), "The search took too long; try a longer id.");
   assert.equal(h.errors.at(-1), "The search took too long; try a longer id.");
 });
+
+test("the Claim page says who withdrew a claim, only when the withdrawing claim's signer is the claim's own", async () => {
+  const { FIND_QUERY, RELATED_QUERY } = await import("../src/ui/claim.js");
+  const t = new FakeTransport();
+  t.answers[FIND_QUERY] = [FIND_ROW("a")];
+  const w = (s: string) => ({ x: iri("b"), p: "https://example.org/v/answers", pred: "https://example.org/v/withdraws", s, from: "lab-signer", when: "2026-12-08T09:00:00Z" });
+  t.answers[RELATED_QUERY] = [w(agentIri(PKID))];
+  const { h, wb } = await setup({}, t);
+  assert.match(await wb.openById("aaaaaaaa"), /^Opened the claim/);
+  assert.match(h.panels.at(-1)?.html ?? "", /Withdrawn by lab-signer · 08\.12\./);
+  t.answers[RELATED_QUERY] = [w(agentIri("9999888877776666"))];
+  await wb.openById("aaaaaaaa");
+  assert.doesNotMatch(h.panels.at(-1)?.html ?? "", /Withdrawn by/, "another signer's withdraws is none");
+});

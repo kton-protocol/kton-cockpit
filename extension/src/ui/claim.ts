@@ -163,8 +163,7 @@ export function claimPage(v: ClaimView, nonce: string): string {
     ...(age ? [`<span title="${esc(when ?? "")}">${esc(age)} ago</span>`] : []),
     ...(scope ? [`scope ${esc(scope)}`] : []),
   ].join(" · ");
-  // closed or withdrawn, by what this window reads (a withdrawal only by the claim's own signer, as the waiting list counts it; a done that answers or closes it by anyone): a withdraws pointing here, or a done that answers or closes it
-  // only the claim's own signer can withdraw it (as the waiting list counts it); a withdraws by another key is no withdrawal
+  // closed or withdrawn, by what this window reads: a withdraws only from the claim's own signer (as the waiting list counts it), or a done that answers or closes it, by anyone
   const closer = v.related.find((r) => local(r.pred ?? "") === "withdraws" && r.s !== undefined && r.s === m["s"]) ?? v.related.find((r) => local(r.pred ?? "") === "done" && ["answers", "closes"].includes(local(r.p)));
   const closedLine = closer
     ? `<div class="muted" data-testid="closed">${local(closer.pred ?? "") === "withdraws" ? "Withdrawn" : "Closed"} by ${esc(closer.from ?? "an unknown signer")}${dayMonth(closer.when) ? ` · ${dayMonth(closer.when)}` : ""}</div>`
