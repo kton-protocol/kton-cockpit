@@ -20,6 +20,7 @@ export function workbenchCommands(wb: () => Workbench | undefined): ReadonlyArra
     [CMD.openSlot, (key: string, subject: Subject) => wb()?.openSlot(key, subject)],
     [CMD.openEntry, (key: string) => wb()?.openEntry(key)],
     [CMD.openArchitecture, () => wb()?.openArchitecture()],
+    [CMD.openFederation, () => wb()?.openArchitecture("data")],
     [CMD.openById, (id?: string) => wb()?.openById(typeof id === "string" ? id : undefined)],
   ];
 }

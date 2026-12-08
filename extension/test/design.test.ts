@@ -467,3 +467,8 @@ test("design: a <column>Warn line follows the value in the warning class, wraps,
   const { readFileSync } = await import("node:fs");
   assert.match(readFileSync(join(process.cwd(), "media", "workbench", "design", "workbench.css"), "utf8"), /\.wb-mark \{ color: var\(--wb-warn-fg\); overflow-wrap: anywhere; \}/, "the line wraps anywhere: nothing scrolls sideways");
 });
+
+test("design: the notice block has an error tone: a callout in the error class", async () => {
+  const el = await mountOn("notice", { text: "branch mismatch", tone: "error" });
+  assert.match(el.innerHTML, /<div class="kton-notice callout error" data-area-notice data-tone="error">/);
+});

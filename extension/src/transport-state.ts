@@ -11,7 +11,9 @@ export const TRANSPORT_TEXT = {
   detached: (head7: string) => `detached @ ${head7}`,
   branch: (branch: string, head7: string, read: string) => `origin/${branch} @ ${head7}${read ? ` · read ${read}` : ""}`,
   mismatch: (message: string) => `\u2387 branch mismatch: ${message}`,
-  differs: (checkout: string, configured: string) => `⎇ ${checkout}, not ${configured}`,
+  differs: (checkout: string, written: string) => `⎇ ${checkout}, not ${written} · nothing works until they match`,
+  /** the fix, on its own line in the head; the CLI part only where the cockpit's message names one */
+  fix: (written: string | undefined, cli: string | undefined) => `Check out ${written ?? "the branch the configuration names"}, or rebind this window${cli ? `: ${cli}` : ""}`,
   failedOne: (source: string) => `⚠ pull from ${source} failed`,
   failedMany: (n: number) => `⚠ pull failed: ${n} sources`,
   cli: "CLI: cockpit federation list --json",
@@ -71,7 +73,7 @@ export const isBranchMismatch = (message: string): boolean => /branch mismatch/i
  * What the status bar says, when it says anything: a refused branch mismatch ("⎇ checkout, not written" where the cockpit names both
  * branches as fields, else "⎇ branch mismatch: <its message>"), and the failed pulls. Undefined: nothing needs attention.
  */
-export function attention(mismatch: BranchMismatch | undefined, fails: readonly PullFail[], now: number): { text: string; tooltip: string } | undefined {
+export function attention(mismatch: BranchMismatch | undefined, fails: readonly PullFail[], now: number): { text: string; tooltip: string; tone: "warning" | "error" } | undefined {
   const parts: string[] = [];
   const tip: string[] = [];
   if (mismatch) {
@@ -83,7 +85,20 @@ export function attention(mismatch: BranchMismatch | undefined, fails: readonly 
     for (const f of fails) tip.push(`${f.source}: pull failed ${ago(f.at, now)}${first(f.error) ? `: ${first(f.error)}` : ""}`);
     tip.push(TRANSPORT_TEXT.cli);
   }
-  return parts.length ? { text: parts.join(" \u00b7 "), tooltip: tip.join("\n") } : undefined;
+  // a branch mismatch is an error: the window cannot act at all; a failed pull is a warning (it still works on what it read)
+  return parts.length ? { text: parts.join(" \u00b7 "), tooltip: tip.join("\n"), tone: mismatch ? "error" : "warning" } : undefined;
+}
+
+/** The command line the cockpit's own message names (`CLI: …` or one in backticks), or undefined: a command is never invented. */
+export function cliOf(message: string): string | undefined {
+  const m = /(?:\bCLI:\s*|`)(cockpit [^`\n]+?)`?\s*$/m.exec(message) ?? /`(cockpit [^`\n]+)`/.exec(message);
+  return m?.[1]?.trim();
+}
+
+/** The head's lines for a refused branch mismatch: the item's own line and the fix. */
+export function mismatchHead(m: BranchMismatch): { line: string; fix: string } {
+  const line = m.checkout && m.written ? TRANSPORT_TEXT.differs(m.checkout, m.written) : TRANSPORT_TEXT.mismatch(first(m.message) || m.message);
+  return { line, fix: TRANSPORT_TEXT.fix(m.written, cliOf(m.message)) };
 }
 
 /** The read-at cell of the federation table: the commit (and how long ago the pull was), a failure in the warning, the full time in the tooltip. */

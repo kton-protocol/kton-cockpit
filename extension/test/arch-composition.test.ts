@@ -362,3 +362,15 @@ test("arch: a source whose last pull failed says so on its row, in the warning, 
   assert.equal(old?.["readAt"], FULL);
   assert.equal(old?.["readAtWarn"], "");
 });
+
+
+test("arch: a refused branch mismatch is the head's error line, with the fix on its own line; the view opens on a named tab", () => {
+  const b = archComposition({ ...opts({ refused: { reason: "branch mismatch: CLI: cockpit config repo.branch main", written: "main", checkout: "other" } }), activeTab: "data" });
+  const blocks = (b.decl as unknown as Decl).parts[0]?.blocks ?? [];
+  const own = blocks.filter((x) => x["id"] === "own" || x["id"] === "own-fix").map((x) => (x as { options: { text: string; tone: string } }).options);
+  assert.deepEqual(own, [{ text: "\u2387 other, not main \u00b7 nothing works until they match", tone: "error" }, { text: "Check out main, or rebind this window: cockpit config repo.branch main", tone: "error" }]);
+  assert.deepEqual((b.decl as unknown as { parts: Array<{ layout?: { type: string; active?: string } }> }).parts[1]?.layout, { type: "tabs", active: "data" });
+  const plain = archComposition(opts());
+  assert.deepEqual((plain.decl as unknown as { parts: Array<{ layout?: unknown }> }).parts[1]?.layout, { type: "tabs" }, "no tab named: the first");
+  assert.deepEqual((archComposition({ ...opts(), activeTab: "nonsense" }).decl as unknown as { parts: Array<{ layout?: unknown }> }).parts[1]?.layout, { type: "tabs" }, "a tab the view does not have is ignored");
+});

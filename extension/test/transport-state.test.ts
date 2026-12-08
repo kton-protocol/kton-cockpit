@@ -1,7 +1,7 @@
 // Transport step 3: the checkout's branch and the pulls of the federation sources (cockpit SPEC §9.8), as the status bar, the head and the table say them.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { ago, attention, failedPulls, first, headFrom, isBranchMismatch, readAtCell, TRANSPORT_TEXT } from "../src/transport-state.js";
+import { ago, attention, cliOf, failedPulls, first, headFrom, isBranchMismatch, mismatchHead, readAtCell, TRANSPORT_TEXT } from "../src/transport-state.js";
 import { TransportWatch } from "../src/transport-watch.js";
 import { parseFederation } from "../src/transport/setup.js";
 import { assertDoctorReport } from "../src/transport/schema.js";
@@ -22,12 +22,16 @@ test("the head line: branch, head and read age; detached; no head or local mode 
 test("the status item speaks only on attention: none, a branch mismatch (fields or the message as it is), one failed pull, two", () => {
   assert.equal(attention(undefined, [], NOW), undefined);
   const both = attention({ message: "cockpit: refusing to act — branch mismatch: x", written: "main", checkout: "other" }, [], NOW);
-  assert.equal(both?.text, "⎇ other, not main");
+  assert.equal(both?.text, "⎇ other, not main · nothing works until they match");
+  assert.equal(both?.tone, "error", "a branch mismatch is an error: the window cannot act at all");
   assert.match(both?.tooltip ?? "", /refusing to act — branch mismatch: x\nCLI: cockpit doctor --json/);
   const plain = attention({ message: "cockpit: refusing to act — branch mismatch: names main, other is checked out" }, [], NOW);
   assert.equal(plain?.text, "⎇ branch mismatch: cockpit: refusing to act — branch mismatch: names main, other is checked out", "never parsed into fields");
+  assert.equal(plain?.tone, "error");
   const one = attention(undefined, [{ source: "peer", error: "ssh: timed out\nmore", at: "2026-12-08T13:58:00Z" }], NOW);
   assert.equal(one?.text, "⚠ pull from peer failed");
+  assert.equal(one?.tone, "warning", "everything else stays a warning");
+  assert.equal(attention({ message: "m: branch mismatch" }, [{ source: "a", error: "e", at: "2026-12-08T13:58:00Z" }], NOW)?.tone, "error", "a mismatch with a failed pull: the error colour");
   assert.equal(one?.tooltip, "peer: pull failed 2 min ago: ssh: timed out\nCLI: cockpit federation list --json");
   const two = attention(undefined, [{ source: "a", error: "e", at: "2026-12-08T13:58:00Z" }, { source: "b", error: "f", at: "2026-12-08T13:59:30Z" }], NOW);
   assert.equal(two?.text, "⚠ pull failed: 2 sources");
@@ -65,14 +69,16 @@ test("the status item: a refused mismatch shows and the next good answer clears 
   w.refusal("the cockpit is down");
   assert.deepEqual(set, [], "another refusal is not this item's");
   w.refusal("cockpit: refusing to act — branch mismatch: names main, other is checked out");
-  assert.deepEqual(set.at(-1), ["transport", "⎇ branch mismatch: cockpit: refusing to act — branch mismatch: names main, other is checked out", "warning:open"]);
+  assert.deepEqual(set.at(-1), ["transport", "⎇ branch mismatch: cockpit: refusing to act — branch mismatch: names main, other is checked out", "error:open"]);
   assert.ok(logs.some((l) => /branch mismatch/.test(l)), "the full refusal goes to the Output channel");
   w.refused({ reason: "branch mismatch", written: "main", checkout: "other" });
-  assert.equal(set.at(-1)?.[1], "⎇ other, not main");
+  assert.equal(set.at(-1)?.[1], "⎇ other, not main · nothing works until they match");
+  assert.equal(set.at(-1)?.[2], "error:open");
   w.answered();
   assert.equal(set.at(-1)?.[1], "", "cleared by the next good answer");
   w.pullFailed({ source: "peer", error: "boom", at: "2026-12-08T13:59:00Z" });
   assert.equal(set.at(-1)?.[1], "⚠ pull from peer failed");
+  assert.equal(set.at(-1)?.[2], "warning:open");
   assert.ok(logs.some((l) => /pull of peer failed/.test(l)));
   w.setSources([src("peer", { at: "2026-12-08T14:00:00Z", ok: true })] as never[]);
   assert.equal(set.at(-1)?.[1], "", "a later good pull in the listing ends it");
@@ -89,4 +95,13 @@ test("the cockpit's answers: federation list carries pull, doctor carries repo a
   assert.deepEqual(parseSourcePullFailed({ source: "peer", error: "e", at: "t" }), { source: "peer", error: "e", at: "t" });
   assert.equal(parseSourcePullFailed({ error: "e" }), undefined);
   assert.equal(TRANSPORT_TEXT.failedOne("x"), "⚠ pull from x failed");
+});
+
+test("the head's lines for a refused mismatch: the item's line, and the fix with the CLI part only where the cockpit's message names one", () => {
+  assert.deepEqual(mismatchHead({ message: "branch mismatch", written: "main", checkout: "other" }), { line: "\u2387 other, not main \u00b7 nothing works until they match", fix: "Check out main, or rebind this window" });
+  assert.equal(mismatchHead({ message: "refusing to act \u2014 branch mismatch: names main. CLI: cockpit bind --branch main", written: "main" }).fix, "Check out main, or rebind this window: cockpit bind --branch main");
+  assert.equal(mismatchHead({ message: "branch mismatch: run `cockpit config repo.branch main` to rebind" }).fix, "Check out the branch the configuration names, or rebind this window: cockpit config repo.branch main");
+  assert.equal(mismatchHead({ message: "branch mismatch: no command here", written: "x" }).fix, "Check out x, or rebind this window", "never an invented command");
+  assert.equal(cliOf("nothing"), undefined);
+  assert.equal(TRANSPORT_TEXT.fix("m", undefined), "Check out m, or rebind this window");
 });

@@ -165,6 +165,8 @@ export const CMD = {
   openSlot: SLOT_CMD,
   openEntry: "ktonWorkbench.openEntry",
   openArchitecture: "ktonWorkbench.openArchitecture",
+  /** the architecture view on its Data tab, where the federation sources are (the transport status item opens it) */
+  openFederation: "ktonWorkbench.openFederation",
   openById: "ktonWorkbench.openById",
   focusHome: "ktonWorkbench.home.focus",
 } as const;
@@ -490,7 +492,7 @@ export class Workbench {
   }
 
   /** The transport's status item: speaks only on attention (a refused branch mismatch, a failed pull). */
-  private readonly transport = new TransportWatch({ setStatus: (...a) => this.host.setStatus(...a), log: (l) => this.host.log(l) }, CMD.openArchitecture);
+  private readonly transport = new TransportWatch({ setStatus: (...a) => this.host.setStatus(...a), log: (l) => this.host.log(l) }, CMD.openFederation);
   private transportDue = true;
   private transportAt = 0;
 
@@ -1751,8 +1753,8 @@ export class Workbench {
   }
 
   /** The architecture view: what this cockpit holds (read only). Opening it again reads everything again. */
-  async openArchitecture(): Promise<void> {
-    await this.packages.openArchitecture();
+  async openArchitecture(tab?: string): Promise<void> {
+    await this.packages.openArchitecture(tab);
   }
 
   /** Command palette: kton: ask. */
