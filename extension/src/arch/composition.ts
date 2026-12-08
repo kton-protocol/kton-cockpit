@@ -18,6 +18,35 @@ import { oneGraph, packageGraph, wiringDiagram, type Diagram } from "./diagrams.
 import { CLAIMS_READ, CLAIMS_STEP, chainNotice, nameOf, type ClaimRow, type ScopeClaims, type ScopeSeal } from "./claims.js";
 
 /** The built-in queries the view's blocks name (answered by the window, never sent to the cockpit). */
+/** The federation table's and the head's own-repository wording, in one place. */
+export const FED_TEXT = {
+  remote: "Remote",
+  branch: "Branch",
+  readAt: "Read at",
+  problem: "Problem",
+} as const;
+
+/**
+ * The head's line for the checkout's own branch: "origin/<branch> @ <head> · read <age>" (DESIGN §9). Without the checked-out head (the
+ * cockpit gives it only with R1) it is the remote and the branch as written; with no branch written, the remote alone. Nothing is guessed.
+ */
+export function ownLine(own: { remote: string; branch?: string; head?: string; readAgo?: string }): string {
+  if (!own.branch) return own.remote;
+  const at = own.head ? ` @ ${own.head.slice(0, 7)}${own.readAgo ? ` \u00b7 read ${own.readAgo}` : ""}` : "";
+  return `origin/${own.branch}${at}${own.head ? "" : ` \u00b7 ${own.remote}`}`;
+}
+
+/** The checkout's own remote, and its branch when written, from the configuration as written (never guessed, never read from git). */
+export function ownRepo(config: Readonly<Record<string, unknown>> | undefined): { remote: string; branch?: string } | undefined {
+  const repo = (config?.["repo"] ?? undefined) as Record<string, unknown> | undefined;
+  if (!repo || typeof repo !== "object") return undefined;
+  const str = (v: unknown): string => (typeof v === "string" ? v.trim() : "");
+  const remote = str(repo["remote"]) || (str(repo["owner"]) && str(repo["name"]) ? `github.com/${str(repo["owner"])}/${str(repo["name"])}` : "");
+  if (!remote) return undefined;
+  const branch = str(repo["branch"]);
+  return { remote, ...(branch ? { branch } : {}) };
+}
+
 export const ARCH_TABLES = ["head", "compositions", "blocks", "templates", "queries", "installed", "scopes", "federations", "derived"] as const;
 export type ArchTable = (typeof ARCH_TABLES)[number];
 export const archQuery = (t: ArchTable): string => `arch-${t}`;
@@ -262,8 +291,8 @@ export function archComposition(o: ArchOptions): ArchBuilt {
   tables.scopes = scopes;
   const fed = sec(r.federation);
   tables.federations = {
-    vars: ["source", "kind", "scopes", "lastPull", "claims"],
-    rows: (fed ?? []).map((s) => ({ source: s.name, kind: s.kind, scopes: "", lastPull: s.problem ? `could not be read: ${s.problem}` : s.readAt ? short(s.readAt) : "-", claims: `${s.verifiedClaims} of ${s.claims}` })),
+    vars: ["source", "kind", "remote", "branch", "readAt", "claims", "problem"],
+    rows: (fed ?? []).map((s) => ({ source: s.name, kind: s.kind, remote: s.url || s.path || "", branch: s.branch ?? "", readAt: s.readAt ?? "", claims: `${s.verifiedClaims} of ${s.claims}`, problem: s.problem ? `could not be read: ${s.problem}` : "" })),
   };
   const preds = sec(r.predicates);
   tables.derived = { vars: ["family", "predicate", "claims"], rows: (preds ?? []).map((p) => ({ family: p.kind, predicate: p.predicate, claims: String(p.n) })) };
@@ -297,7 +326,7 @@ export function archComposition(o: ArchOptions): ArchBuilt {
   dataBlocks.push(blocksOf("scopes", "scopes", { title: "Scopes", cols: ["scope", "owner", "claims", "last"], details: ["allTemplates|Templates written here", "seed|Seed"], numeric: ["claims"], openAct: "target", emptyText: "The cockpit holds no scope here. Scopes declared in the configuration and scopes claims name appear here." }));
   const fedFail = failed("federations-read", "Federated sources", r.federation);
   if (fedFail) dataBlocks.push(fedFail);
-  dataBlocks.push(blocksOf("federations", "federations", { title: "Federations", cols: ["source", "kind", "claims", "lastPull"], emptyText: "No federated sources in this registry. Read-only sources added with `cockpit federation add` appear here." }));
+  dataBlocks.push(blocksOf("federations", "federations", { title: "Federations", cols: ["source", "kind", "remote", "branch", "readAt"], narrowKeep: ["source", "branch", "readAt"], line2: ["claims|Claims", `problem|${FED_TEXT.problem}`], labels: [`remote|${FED_TEXT.remote}`, `branch|${FED_TEXT.branch}`, `readAt|${FED_TEXT.readAt}`], emptyText: "No federated sources in this registry. Read-only sources added with `cockpit federation add` appear here." }));
   const predFail = failed("derived-read", "Predicates present", r.predicates);
   if (predFail) dataBlocks.push(predFail);
   dataBlocks.push(blocksOf("derived", "derived", { title: "Derived graphs", cols: ["family", "predicate", "claims"], numeric: ["claims"], emptyText: "Build, test, spec and PR records appear here once the kton graph (O10) is in this registry." }));
@@ -312,9 +341,11 @@ export function archComposition(o: ArchOptions): ArchBuilt {
   }
   const dataPart = part("data", `Data · ${scopes.rows.length}`, dataBlocks);
 
+  const own = ownRepo(sec(r.config)?.config);
   const head = { id: "head", blocks: [
     notice("head", "What this cockpit holds", "head", { eyebrow: `Architecture · ${sec(r.config) ? dirOfRepo(sec(r.config)?.path ?? "").split("/").pop() || "registry" : "registry"}${r.version ? ` · ${r.version}` : ""}`, lede: `Read ${hhmm} from ${nReg === undefined ? "the registries" : plural(nReg, "registry", "registries")} in this window.` }),
     rowsBlock("tiles", "head", { card: "yes", tiles: "yes", columns: ["admitted", "compositions", "blocks", "templates", "scopes", "claims"], labels: ["admitted|Admitted packages", "compositions|Compositions", "blocks|Blocks", "templates|Templates", "scopes|Scopes", "claims|Claims"] }),
+    ...(own ? [notice("own", ownLine(own))] : []),
     notice("identity", o.identityLine ?? `as ${o.identity} · not checked`),
     notice("coverage", coverage(r), "info"),
   ] };
