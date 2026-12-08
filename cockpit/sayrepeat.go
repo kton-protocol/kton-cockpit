@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"fmt"
+	"sync/atomic"
 
 	"kton.dev/plankton/core"
 
@@ -17,6 +18,10 @@ import (
 // applies its own replacement rule (ADR-013 A5, ownOf) to say whether that claim is still in force. A
 // claim retired by a replacement is not repeated by saying its statement again: that is a revert, and it
 // is signed anew.
+
+// repeatLookups counts repeat lookups, so a test holds that a say without unlessSaid makes none: the
+// first one on a large registry costs the kernel's statement-key index (SPEC §8.10).
+var repeatLookups atomic.Int64
 
 // repeats finds the repeats of one say or one batch. It lives for one call, under the claims lock.
 type repeats struct {
@@ -38,6 +43,7 @@ func newRepeats(ctx context.Context, r *binaries.Runner) *repeats {
 // of returns the id of the claim in force that u repeats, and "" when u is no repeat. template, subject
 // and signKey are the claim's, as say built it.
 func (x *repeats) of(u *binaries.Unsigned, template, subject, signKey string) (string, error) {
+	repeatLookups.Add(1)
 	key, err := u.StatementKey()
 	if err != nil {
 		return "", err

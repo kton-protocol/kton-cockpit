@@ -307,17 +307,15 @@ func shellSay(ctx context.Context, args []string) error {
 	return nil
 }
 
-// warnRepeated says on stderr how many claims said again what their signer said before and has not
-// replaced (SPEC §8.10), and how many of them --unless-said kept from being signed.
+// warnRepeated says on stderr how many claims --unless-said found said before by their signer, and not
+// replaced, and did not sign (SPEC §8.10). Without --unless-said say does not look.
 func warnRepeated(repeated, skipped int) {
 	switch {
 	case repeated == 0:
 	case skipped == repeated:
 		fmt.Fprintf(os.Stderr, "repeated: %d claim(s) this key said before and has not replaced were not said again (--unless-said)\n", repeated)
-	case skipped > 0:
-		fmt.Fprintf(os.Stderr, "repeated: %d claim(s) this key said before and has not replaced; %d not said again (--unless-said)\n", repeated, skipped)
 	default:
-		fmt.Fprintf(os.Stderr, "warning: repeated: %d claim(s) say again what this key said before and has not replaced; signed anyway (--unless-said does not sign a repeat)\n", repeated)
+		fmt.Fprintf(os.Stderr, "repeated: %d claim(s) this key said before and has not replaced; %d not said again (--unless-said)\n", repeated, skipped)
 	}
 }
 

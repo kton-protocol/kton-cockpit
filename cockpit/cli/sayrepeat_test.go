@@ -11,9 +11,9 @@ import (
 	"github.com/kton-protocol/kton-cockpit/cockpit/testrepo"
 )
 
-// The shell says a repeat in one line on stderr, with the count; --unless-said does not sign it, for one
-// say and for a batch (SPEC §8.10).
-func TestShellSay_ARepeatIsOneLineOnStderrAndUnlessSaidSkipsIt(t *testing.T) {
+// Without --unless-said the shell signs a claim said again and says nothing of repeats; with it, a repeat
+// is not signed and stderr says so in one line with the count, for one say and for a batch (SPEC §8.10).
+func TestShellSay_UnlessSaidSkipsARepeatAndSaysSoInOneLine(t *testing.T) {
 	r := testrepo.New(t)
 	r.Use(t)
 	say := func(args ...string) (map[string]any, string) {
@@ -33,8 +33,8 @@ func TestShellSay_ARepeatIsOneLineOnStderrAndUnlessSaidSkipsIt(t *testing.T) {
 		time.Sleep(50 * time.Millisecond)
 	}
 	again, stderr := say()
-	if again["repeatOf"] != first["claimId"] || again["claimId"] == first["claimId"] || !strings.Contains(stderr, "warning: repeated: 1 claim(s)") {
-		t.Fatalf("a repeat: want signed and warned once, got %v\n%s", again, stderr)
+	if _, has := again["repeatOf"]; has || again["claimId"] == first["claimId"] || strings.Contains(stderr, "repeated") {
+		t.Fatalf("without --unless-said: want signed anew, no repeat looked for, got %v\n%s", again, stderr)
 	}
 	skipped, stderr := say("--unless-said")
 	if skipped["skipped"] != true || skipped["claimId"] != again["claimId"] || !strings.Contains(stderr, "repeated: 1 claim(s)") || !strings.Contains(stderr, "not said again") {

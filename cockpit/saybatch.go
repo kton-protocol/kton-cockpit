@@ -29,8 +29,9 @@ type SayBatchResult struct {
 	// Pending is set when the claims are signed and stored but their commit met the repository's lock
 	// (store.busy): they exist, and the next write commits them. A caller must not say them again.
 	Pending *Pending `json:"pending,omitempty"`
-	// Repeated counts the claims that say again what their signer said before and has not replaced
-	// (SPEC §8.10), each with its repeatOf; Skipped those of them unlessSaid did not sign.
+	// Repeated counts the claims unlessSaid found to say again what their signer said before and has not
+	// replaced (SPEC §8.10), each with its repeatOf; Skipped those it did not sign, which are the same
+	// claims.
 	Repeated int `json:"repeated,omitempty"`
 	Skipped  int `json:"skipped,omitempty"`
 }
@@ -126,6 +127,12 @@ func (c *Cockpit) SayBatch(ctx context.Context, in SayBatchRequest) (*SayBatchRe
 	var signedAt []int // the position of each claim in envs
 	out := &SayBatchResult{Claims: make([]SayResult, len(preps))}
 	reps := newRepeats(ctx, r)
+	// The repeat lookup runs only for a claim that asks for it (SPEC §8.10); the batch notes its own claims
+	// for it only then.
+	anyUnless := in.UnlessSaid
+	for _, p := range preps {
+		anyUnless = anyUnless || p.in.UnlessSaid
+	}
 	for i, p := range preps {
 		var chain *binaries.Chain
 		if p.in.Scope != "" {
@@ -183,16 +190,15 @@ func (c *Cockpit) SayBatch(ctx context.Context, in SayBatchRequest) (*SayBatchRe
 		} else if err != nil {
 			return nil, at(i, err)
 		}
-		// A repeat (SPEC §8.10): of a claim the store holds, or of one the batch signed before this one.
-		repeatOf, err := reps.of(u, p.in.Template, p.in.Subject, p.signKey)
-		if err != nil {
-			return nil, at(i, Refuse("kernel", "SPEC §8.10", "finding whether this key said the claim before: %v", err))
-		}
-		if repeatOf != "" {
-			out.Repeated++
-			out.Claims[i].RepeatOf = repeatOf
-			if p.in.UnlessSaid || in.UnlessSaid {
-				// Not signed: nothing of it is stored, its scope's head stays, and it replaces nothing.
+		// unlessSaid: a repeat (SPEC §8.10), of a claim the store holds or of one the batch signed before this
+		// one, is not signed: nothing of it is stored, its scope's head stays, and it replaces nothing.
+		if p.in.UnlessSaid || in.UnlessSaid {
+			repeatOf, err := reps.of(u, p.in.Template, p.in.Subject, p.signKey)
+			if err != nil {
+				return nil, at(i, Refuse("kernel", "SPEC §8.10", "finding whether this key said the claim before: %v", err))
+			}
+			if repeatOf != "" {
+				out.Repeated++
 				out.Skipped++
 				out.Claims[i] = SayResult{ClaimID: repeatOf, RepeatOf: repeatOf, Skipped: true, Confirmation: notSaidAgain(repeatOf),
 					Subject: p.in.Subject, ResolvedFrom: p.resolvedFrom}
@@ -203,7 +209,9 @@ func (c *Cockpit) SayBatch(ctx context.Context, in SayBatchRequest) (*SayBatchRe
 		if err != nil {
 			return nil, at(i, err)
 		}
-		reps.signed(u, id, p.in.Template, p.in.Subject, p.signKey, sets["replaces"])
+		if anyUnless {
+			reps.signed(u, id, p.in.Template, p.in.Subject, p.signKey, sets["replaces"])
+		}
 		envs = append(envs, env)
 		signedAt = append(signedAt, i)
 		ownInBatch[key] = id

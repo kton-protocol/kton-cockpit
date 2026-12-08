@@ -77,20 +77,19 @@ func storeState(t *testing.T, r *testrepo.Repo) string {
 	return b.String() + "\n" + string(st)
 }
 
-// A claim this key said before, and has not replaced, said again is a repeat: by default it is signed
-// anew, as before, and the answer names the claim it repeats (SPEC §8.10).
-func TestSay_ARepeatIsSignedAndReported(t *testing.T) {
+// Without unlessSaid say does not look for a repeat: the lookup costs the kernel's statement-key index on
+// the first question, seconds on a large registry (SPEC §8.10). A claim said again is signed anew, as
+// before, and the answer names no repeat.
+func TestSay_WithoutUnlessSaidARepeatIsSignedAndNotLookedFor(t *testing.T) {
 	repeatRepo(t)
 	first := sayOne(t, working1("cleaning"))
-	if first.RepeatOf != "" || first.Skipped {
-		t.Fatalf("a first claim is no repeat: %+v", first)
-	}
 	nextSecond()
+	lookups := repeatLookups.Load()
 	again := sayOne(t, working1("cleaning"))
-	if again.RepeatOf != first.ClaimID {
-		t.Fatalf("repeatOf: want %s, got %q", first.ClaimID, again.RepeatOf)
+	if n := repeatLookups.Load() - lookups; n != 0 {
+		t.Fatalf("a say without unlessSaid looked for a repeat %d time(s)", n)
 	}
-	if again.Skipped || again.ClaimID == first.ClaimID || !strings.HasPrefix(again.ClaimID, "sha256:") {
+	if again.RepeatOf != "" || again.Skipped || again.ClaimID == first.ClaimID || !strings.HasPrefix(again.ClaimID, "sha256:") {
 		t.Fatalf("without unlessSaid a repeat is signed anew: %+v", again)
 	}
 	if !strings.HasPrefix(again.Confirmation, "registered") {
@@ -138,7 +137,7 @@ func TestSay_ARepeatInAScopeIsFound(t *testing.T) {
 }
 
 // A revert is no repeat: A, then B replacing A, then A's statement again: A is not in force, so the claim
-// is signed anew, with unlessSaid as without (ADR-013 A5, kton §7.5). The new claim is then the one
+// is signed anew with unlessSaid (ADR-013 A5, kton §7.5). The new claim is then the one
 // in force, and saying it again is a repeat of it.
 func TestSay_ARevertIsSignedAnew(t *testing.T) {
 	repeatRepo(t)
@@ -150,7 +149,7 @@ func TestSay_ARevertIsSignedAnew(t *testing.T) {
 	if b.Replaces != a.ClaimID {
 		t.Fatalf("the fixture: closed replaces open, got %q", b.Replaces)
 	}
-	back := status("open", false)
+	back := status("open", true)
 	if back.RepeatOf != "" || back.Skipped {
 		t.Fatalf("a revert is no repeat of the replaced claim: %+v", back)
 	}
@@ -192,7 +191,7 @@ func TestSay_AnOlderClaimStillInForceIsRepeatedWhenTheNewerIsReplaced(t *testing
 	a1 := approved()
 	nextSecond()
 	a2 := approved()
-	if a2.ClaimID == a1.ClaimID || a2.RepeatOf != a1.ClaimID {
+	if a2.ClaimID == a1.ClaimID {
 		t.Fatalf("the fixture: A2 is another claim repeating A1, got %+v", a2)
 	}
 	sayOne(t, SayRequest{Template: "decision", Fields: map[string]string{"state": "withdrawn", "replaces": a2.ClaimID}})
@@ -262,8 +261,9 @@ func TestSay_AnotherObjectOrOtherEvidenceIsNoRepeat(t *testing.T) {
 	}
 }
 
-// A batch reports its repeats, of claims the store holds and of claims earlier in the batch, and with
-// unlessSaid signs none of them: the claims answered in order, the skipped ones by the claim in force.
+// Without unlessSaid a batch does not look for repeats and signs every claim. With it, a repeat of a claim
+// the store holds, or of one earlier in the batch, is not signed: the claims answered in order, the skipped
+// ones by the claim in force.
 func TestSayBatch_RepeatsInAMixedBatch(t *testing.T) {
 	r := repeatRepo(t)
 	ctx := context.Background()
@@ -271,19 +271,17 @@ func TestSayBatch_RepeatsInAMixedBatch(t *testing.T) {
 	held := sayOne(t, working1("held"))
 	nextSecond()
 
+	lookups := repeatLookups.Load()
 	first, err := c.SayBatch(ctx, SayBatchRequest{Claims: []SayRequest{working1("held"), working1("new"), working1("new"), working1("other")}})
 	out := first
 	if err != nil {
 		t.Fatal(err)
 	}
-	if out.Repeated != 2 || out.Skipped != 0 {
-		t.Fatalf("want 2 repeats, none skipped: %+v", out)
-	}
-	if out.Claims[0].RepeatOf != held.ClaimID || out.Claims[1].RepeatOf != "" || out.Claims[2].RepeatOf != out.Claims[1].ClaimID || out.Claims[3].RepeatOf != "" {
-		t.Fatalf("repeatOf per claim: %+v", out.Claims)
+	if n := repeatLookups.Load() - lookups; n != 0 || out.Repeated != 0 || out.Skipped != 0 {
+		t.Fatalf("a batch without unlessSaid: want no lookup and no repeat, got %d lookup(s): %+v", n, out)
 	}
 	for i, cl := range out.Claims {
-		if cl.Skipped || cl.ClaimID == held.ClaimID || cl.ClaimID == "" || !strings.HasPrefix(cl.Confirmation, "registered") {
+		if cl.Skipped || cl.RepeatOf != "" || cl.ClaimID == held.ClaimID || cl.ClaimID == "" || !strings.HasPrefix(cl.Confirmation, "registered") {
 			t.Errorf("claim %d: without unlessSaid every claim is signed and registered: %+v", i+1, cl)
 		}
 	}
