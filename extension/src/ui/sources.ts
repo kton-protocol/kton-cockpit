@@ -3,7 +3,8 @@
 // hash to the sha256 the data names. Shown through a read-only content provider (scheme kton-src). Nothing writable.
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { join } from "node:path";
+import { readFile, stat } from "node:fs/promises";
+import { isAbsolute, join, resolve } from "node:path";
 
 export const SRC_SCHEME = "kton-src";
 
@@ -262,7 +263,28 @@ export interface ReviewedState {
   readonly capped?: string;
   /** more commits than the cap: the oldest were not checked (an act under the rule is blocked, fail closed) */
   readonly truncated?: boolean;
+  /** with base "@upstream": what the commits are measured against */
+  readonly upstream?: UpstreamInfo;
 }
+
+/** The branch and its origin ref the commits of base "@upstream" are not on, and when the repository last fetched. */
+export interface UpstreamInfo {
+  readonly branch: string;
+  /** "origin/<branch>" */
+  readonly ref: string;
+  /** the tip of origin/<branch> */
+  readonly tip: string;
+  /** the head commit these commits were checked at: a push of exactly this is `<sha>:refs/heads/<branch>` */
+  readonly head?: string;
+  /** ms since epoch: FETCH_HEAD's mtime, else the reflog of origin/<branch>; undefined when neither says */
+  readonly fetchedAt?: number;
+}
+
+/** The base that means "the commits on head that are not on origin/<head>" (a push's commits). */
+export const UPSTREAM = "@upstream";
+
+export const NO_ORIGIN_BRANCH = (branch: string): string => `No origin/${branch} yet: push it once from the terminal, then Refresh`;
+export const NOT_FETCHED = (branch: string): string => `origin/${branch} not fetched: fetch, then Refresh`;
 
 /**
  * With a base (the state the last run ran at): every commit in base..head. Without one: walk back from head (read-only
@@ -273,9 +295,10 @@ export interface ReviewedState {
 export async function reviewedState(mirrors: string, repo: string, head: string, reviewOf: (sha: string) => string | undefined, aliases: Readonly<Record<string, string>> = {}, cap = 50, base?: string): Promise<ReviewedState | { why: string }> {
   if (!mirrors) return { why: "source not available on this host (no mirrors configured: kton.sources.dir)" };
   const REF = /^[A-Za-z0-9][A-Za-z0-9._/-]*$/;
-  if (!NAME.test(repo) || !REF.test(head) || head.includes("..") || (base !== undefined && (!REF.test(base) || base.includes("..")))) return { why: "repo, head or base is not plain" };
+  if (!NAME.test(repo) || !REF.test(head) || head.includes("..") || (base !== undefined && base !== UPSTREAM && (!REF.test(base) || base.includes("..")))) return { why: "repo, head or base is not plain" };
   const dir = mirrorDir(mirrors, repo, aliases);
   const git = (args: string[]) => new Promise<string | undefined>((resolve) => execFile("git", ["-C", dir, ...args], { encoding: "utf8", maxBuffer: 16 * 1024 * 1024, shell: false, windowsHide: true }, (err, o) => resolve(err ? undefined : String(o))));
+  if (base === UPSTREAM) return upstreamState(dir, repo, head, reviewOf, cap, git);
   if (base !== undefined) {
     // a given base (the state the last run ran at): every commit in base..head, each needing its own review
     if ((await git(["merge-base", "--is-ancestor", base, head])) === undefined) return { why: `${base} is not an ancestor of ${head} in ${repo} (or ${repo} lacks one of them)` };
@@ -313,4 +336,82 @@ export async function reviewedState(mirrors: string, repo: string, head: string,
   if (found) return reviewedState(mirrors, repo, head, reviewOf, aliases, cap, found);
   const missing = commits.filter((c) => !c.review).map((c) => c.sha);
   return { commits, missing, capped: all.length > cap ? `no reviewed ancestor within ${cap} commits of ${head}` : `no reviewed ancestor of ${head}`, ...(all.length > cap ? { truncated: true } : {}) };
+}
+
+/**
+ * Base "@upstream": head's commits that are not on origin/<head>, from the local git (nothing is fetched here), with the side
+ * commits of merges included (everything reachable from head and not from origin/<head>). Never a guess: a missing
+ * origin/<head> is said as "No origin/<head> yet" when the repository knows other origin branches (it fetched), and as "not
+ * fetched" when it knows none or the ref's commit is not there; head must be a branch name of the repository.
+ */
+async function upstreamState(dir: string, repo: string, head: string, reviewOf: (sha: string) => string | undefined, cap: number, git: (args: string[]) => Promise<string | undefined>): Promise<ReviewedState | { why: string }> {
+  const ref = `refs/remotes/origin/${head}`;
+  if ((await git(["show-ref", "--verify", "--quiet", `refs/heads/${head}`])) === undefined) {
+    // another branch is checked out: the branch asked for is not there; a detached HEAD is not on a branch at all
+    const on = (await git(["symbolic-ref", "-q", "--short", "HEAD"]))?.trim();
+    if (on) return { why: `${head} is no branch of ${repo} (it is on ${on})` };
+    const at = (await git(["rev-parse", "--short=7", "--verify", "--quiet", "HEAD"]))?.trim();
+    return { why: at ? `${repo} is not on a branch (at ${at}): check out a branch, then Refresh` : `${head} is no branch of ${repo}` };
+  }
+  // no remote named origin at all: nothing to fetch from or push to, so no hint about fetching
+  if (!(await git(["config", "--get", "remote.origin.url"]))?.trim()) return { why: `${repo} has no remote origin` };
+  const headSha = (await git(["rev-parse", "--verify", "--quiet", `refs/heads/${head}^{commit}`]))?.trim();
+  if (!headSha) return { why: `${repo} has no commit at ${head}` };
+  // the ref is a file or a packed line; one whose commit is missing is not "no origin branch" but "not fetched"
+  const known = await refListed(dir, git, ref);
+  if (!known) {
+    const any = (await git(["for-each-ref", "--count=1", "--format=%(refname)", "refs/remotes/origin"]))?.trim();
+    return { why: any ? NO_ORIGIN_BRANCH(head) : NOT_FETCHED(head) };
+  }
+  const tip = (await git(["rev-parse", "--verify", "--quiet", `${ref}^{commit}`]))?.trim();
+  if (!tip) return { why: NOT_FETCHED(head) };
+  const list = await git(["log", "--no-color", "--topo-order", `--max-count=${cap + 1}`, "--format=%H%x1f%s%x1f%an%x1f%aI", headSha, "--not", tip, "--"]);
+  if (list === undefined) return { why: `${repo}: the commits of ${head} not on origin/${head} cannot be read` };
+  const all = list.split("\n").filter(Boolean).map((l) => {
+    const [sha = "", subject = "", author = "", date = ""] = l.split("\x1f");
+    const review = reviewOf(sha);
+    return { sha, subject, author, date, ...(review ? { review } : {}) };
+  });
+  const commits = all.slice(0, cap);
+  const capped = all.length > cap ? `the newest ${cap} commits of ${head} not on origin/${head}` : undefined;
+  const fetchedAt = await fetchedAtOf(dir, git, ref);
+  return {
+    base: tip,
+    commits,
+    missing: commits.filter((c) => !c.review).map((c) => c.sha),
+    ...(capped ? { capped, truncated: true } : {}),
+    upstream: { branch: head, ref: `origin/${head}`, tip, head: headSha, ...(fetchedAt !== undefined ? { fetchedAt } : {}) },
+  };
+}
+
+/** Whether the ref is written down in the repository (a loose file or a packed line), whatever its commit. */
+async function refListed(dir: string, git: (args: string[]) => Promise<string | undefined>, ref: string): Promise<boolean> {
+  const gd = (await git(["rev-parse", "--git-common-dir"]))?.trim();
+  if (!gd) return false;
+  const base = isAbsolute(gd) ? gd : resolve(dir, gd);
+  try {
+    await stat(join(base, ...ref.split("/")));
+    return true;
+  } catch {
+    // not a loose ref
+  }
+  try {
+    return (await readFile(join(base, "packed-refs"), "utf8")).split("\n").some((l) => l.endsWith(` ${ref}`));
+  } catch {
+    return false;
+  }
+}
+
+/** When the repository last fetched: the mtime of FETCH_HEAD, else the newest reflog entry of the origin ref. */
+async function fetchedAtOf(dir: string, git: (args: string[]) => Promise<string | undefined>, ref: string): Promise<number | undefined> {
+  const gd = (await git(["rev-parse", "--git-common-dir"]))?.trim();
+  if (gd) {
+    try {
+      return (await stat(join(isAbsolute(gd) ? gd : resolve(dir, gd), "FETCH_HEAD"))).mtimeMs;
+    } catch {
+      // never fetched with a FETCH_HEAD: the reflog below
+    }
+  }
+  const t = (await git(["log", "-g", "--max-count=1", "--format=%ct", ref, "--"]))?.trim();
+  return t && /^\d+$/.test(t) ? Number(t) * 1000 : undefined;
 }

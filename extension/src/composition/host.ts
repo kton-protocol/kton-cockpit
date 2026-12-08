@@ -90,6 +90,14 @@ export interface Backend {
   run(ray: string, holes: Readonly<Record<string, string>>): Promise<string>;
   /** host@1: the window's own config and what runs a mapped line (absent: no host actions on this host) */
   host?: HostBackend;
+  /**
+   * The push block (viewers/push): the shell re-reads git and the reviews at run time. `check` says whether the push is still
+   * allowed ("Not pushed: …" if not); `pushed` is told how the run ended (a message in the status bar, the block read again).
+   */
+  push?: {
+    check(use: string): Promise<{ readonly ok: true; readonly count: number; readonly branch: string } | { readonly ok: false; readonly why: string }>;
+    pushed(use: string, count: number, branch: string, ok: boolean): Promise<void>;
+  };
   /** graph@1 (e): the registry's records with the ring to verify them: {records, keys, names}. */
   graph?(): Promise<{ readonly records: readonly unknown[]; readonly keys: unknown; readonly names: unknown; readonly packages: unknown }>;
   /** a URL the frame may fetch for bytes above the content cap (or undefined: then above the cap is refused). */
@@ -801,7 +809,7 @@ export class CompositionHost {
   framePlan(): Plan {
     const g = this.guarded();
     this.sentGuard = JSON.stringify([...g]);
-    const plan = this.hostPlan();
+    const plan = this.withOverrides(this.hostPlan());
     if (!g.size && !this.rendersActs.size) return plan;
     return {
       ...plan,
@@ -810,6 +818,11 @@ export class CompositionHost {
         return this.rendersActs.has(u.key) ? ({ ...u, acts: [], blockActs: u.acts ?? [] } as PlanUse) : u;
       }),
     } as Plan;
+  }
+
+  private withOverrides(p: Plan): Plan {
+    if (this.overrides.size === 0) return p;
+    return { ...p, uses: p.uses.map((u) => (this.overrides.has(u.key) ? ({ ...u, options: { ...((u as { options?: object }).options ?? {}), ...this.overrides.get(u.key) } } as PlanUse) : u)) };
   }
 
   /**
@@ -841,6 +854,23 @@ export class CompositionHost {
     return true;
   }
 
+  /** The uses that are push blocks: their host act is checked again at run time (Backend.push). */
+  private readonly pushUses = new Set<string>();
+  /** Options the shell sets on a use after the plan (the push block's model): the frame is sent its set again. */
+  private readonly overrides = new Map<string, Record<string, unknown>>();
+
+  /** A push block's one row: the target its host act is about (`<repo>@<branch>`), with the values that fill the mapped line. */
+  servePushRow(use: string, row: Readonly<Record<string, string>>): void {
+    this.pushUses.add(use);
+    this.servedRows.set(use, new Map([[row["target"] ?? "", [{ ...row }]]]));
+  }
+
+  /** Set options of a use (the push block's model) and send the frame its set again. */
+  setUseOptions(use: string, patch: Record<string, unknown>): void {
+    this.overrides.set(use, { ...(this.overrides.get(use) ?? {}), ...patch });
+    if (this.loads > 0) this.sendSet();
+  }
+
   /** Host acts running now, by use, act and row: one run per act and row at a time. */
   private readonly hostRunning = new Set<string>();
 
@@ -857,14 +887,23 @@ export class CompositionHost {
     const row = rows?.[0];
     if (!row || typeof t !== "string") throw new Refused(`${i.from}: a host act is about a row this block was shown`);
     const decl = act as unknown as HostActDecl & { package: string };
+    // a push block: git and the reviews are read again now; a commit that came in without review refuses the push
+    const guard = this.backend.push && i.from && this.pushUses.has(i.from) ? await this.backend.push.check(i.from) : undefined;
+    if (guard && !guard.ok) throw new Refused(guard.why);
+    // the act pushes what its holes say: they must name the repository and branch the block checked
+    if (guard?.ok && (decl.holes?.["repo"] !== row["repo"] || decl.holes?.["branch"] !== guard.branch)) throw new Refused(`Not pushed: the act's holes (repo ${decl.holes?.["repo"] ?? "-"}, branch ${decl.holes?.["branch"] ?? "-"}) are not the block's ${row["repo"]}@${guard.branch}`);
+    // the check just read the state again: the row now carries the head sha it checked, and the mapped line may use ${sha}
+    const checked = guard?.ok && i.from ? this.servedRows.get(i.from)?.get(t)?.[0] ?? row : row;
+    const hostDecl = guard?.ok ? ({ ...decl, holes: { ...decl.holes, sha: "row.sha" } } as typeof decl) : decl;
     const key = `${i.from}|${decl.id}|${t}`;
     if (decl.kind === "plain" && this.hostRunning.has(key)) throw new Refused(`${decl.id} is already running on this row`);
     if (decl.kind === "plain") this.hostRunning.add(key);
     try {
-      const r = await performHostAct(hb, decl, row);
+      const r = await performHostAct(hb, hostDecl, checked);
       if ("refused" in r) throw new Refused(r.refused);
       if (r.kind === "terminal") return { host: { kind: "terminal", terminal: r.terminal }, message: r.terminal === "opened" ? "Opened a terminal." : "Showed the open terminal." };
       this.ui.log(`host act ${decl.package}/${decl.id}: ${r.ok ? "done" : "failed"}: ${r.line} (${r.command})`);
+      if (guard?.ok && i.from) void this.backend.push?.pushed(i.from, guard.count, guard.branch, r.ok);
       return { host: { kind: "plain", ok: r.ok, line: r.line, at: Date.now() }, message: r.ok ? `Done${r.line ? `: ${r.line}` : ""}` : `Failed: ${r.line}` };
     } finally {
       this.hostRunning.delete(key);

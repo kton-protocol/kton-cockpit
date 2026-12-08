@@ -440,6 +440,9 @@ class VsHost implements UiHost {
   error(text: string): void {
     void vscode.window.showErrorMessage(text);
   }
+  statusMessage(text: string): void {
+    vscode.window.setStatusBarMessage(text, 8000);
+  }
   log(line: string): void {
     this.out.appendLine(`${new Date().toISOString()} ${line}`);
   }

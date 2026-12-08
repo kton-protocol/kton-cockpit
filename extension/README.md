@@ -77,6 +77,19 @@ never through a shell:
   that view reads everything, whatever scopes its entry declares). While events arrive, the timer's tick no longer
   re-reads the inbox's queries; it keeps `ui list`, the template list, the tiles and the guard rules. On the command
   line, or with a cockpit that has no events, it polls as before. The status item says `events` or `poll 30 s`.
+- **Push OK per branch**: the built-in block `@workbench/push` shows a branch's commits that are not on `origin/<branch>`
+  (head's commits and the side commits of merges, from the local git; nothing is fetched), each with its reviewer and review
+  id from the use's `reviews` query, those without a review first. Options per use: `repo`, `head` (the branch), `reviews`.
+  The use declares one host act (one act id per repository, its holes literal), which the window maps in
+  `.kton/local/host.json`; the act is on only when every commit has a review, is checked again when it runs, says "Not pushed:
+  …" when something changed, and on success the status bar says "Pushed 3 commits to origin/main" (no toast).
+  `requireReviewed` accepts the base `@upstream` for the same commits.
+  The act's literal holes `repo` and `branch` must equal the block's options `repo` and `head`: the act pushes what its
+  holes say, so a mismatch is said up front (the act is off) and refused at run time ("Not pushed: …"), nothing is pushed.
+  Recommended mapping: `["git", "-C", "<dir>", "push", "origin", "${sha}:refs/heads/${branch}"]`: `${sha}` is the head
+  commit the block checked, so the push is exactly what was checked. The basis is origin/<branch> as last fetched (the
+  header's "fetched … ago" shows it): a pushurl other than the fetch URL, or a remote rewound since the fetch, can push
+  commits the block did not list.
 - **Transport**: the command line is the default. `kton.cockpit.transport: stdio` opts in to one
   `cockpit serve --stdio` per window (ADR-011 P5, SPEC §12.5, cockpit v0.5.6 or later). The `Transport`
   interface in `src/transport/port.ts` is the seam.

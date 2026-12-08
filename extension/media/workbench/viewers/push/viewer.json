@@ -1,0 +1,17 @@
+{
+ "viewer": "push",
+ "module": "push.js",
+ "requires": [],
+ "optional": [
+  "host@1"
+ ],
+ "accepts": {
+  "repo": "literal",
+  "head": "literal",
+  "reviews": "literal",
+  "requireReviewed": "literal",
+  "emptyText": "literal"
+ },
+ "rendersActs": true,
+ "emits": {}
+}

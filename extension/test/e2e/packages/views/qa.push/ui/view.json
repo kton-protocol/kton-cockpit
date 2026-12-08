@@ -1,0 +1,1 @@
+{"slot": "activity", "label": "Push OK", "when": {"kind": "scope"}, "composition": "push", "order": 8}
