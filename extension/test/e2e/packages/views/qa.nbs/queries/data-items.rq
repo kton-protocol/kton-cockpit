@@ -1,0 +1,9 @@
+# The items of w.data (a narrowed view reads its own scopes only: w.records and w.data).
+PREFIX nk:   <https://kton.dev/v/>
+PREFIX lab:  <https://kton.dev/v/lab/>
+PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+PREFIX w:    <https://example.org/qa/decide/>
+SELECT ?element ?part WHERE {
+  ?sc rdfs:label "w.data" . ?c nk:scope ?sc ; nk:predicate w:item ; lab:element ?element ; lab:part ?part
+}
+ORDER BY ?element

@@ -142,7 +142,8 @@ cat > "$WORK/repo-w/.kton/local/host.json" <<'HOSTJSON'
   "sources": {
     "qa.hostacts/sessions": { "argv": ["/bin/cat", ".kton/local/sessions.json"] },
     "qa.hostacts/status": { "argv": ["/bin/echo", "status line one"] },
-    "qa.hostacts/broken": { "argv": ["/bin/false"] }
+    "qa.hostacts/broken": { "argv": ["/bin/false"] },
+    "qa.nbs/sessions": { "argv": ["/bin/cat", ".kton/local/surface-sessions.json"] }
   }
 }
 HOSTJSON
@@ -154,6 +155,14 @@ cat > "$WORK/repo-w/.kton/local/sessions.json" <<'SESSIONSJSON'
   {"name": "s3", "state": "busy", "dir": "/w/3", "group": "beta", "owner": "lane-x", "extra": true}
 ]
 SESSIONSJSON
+# the rows of qa.nbs' side-bar tree (flow W step 17): the sessions of two surfaces
+cat > "$WORK/repo-w/.kton/local/surface-sessions.json" <<'SURFACESJSON'
+[
+  {"name": "core-1", "state": "idle"},
+  {"name": "core-2", "state": "busy"},
+  {"name": "ops-1", "state": "idle"}
+]
+SURFACESJSON
 fi
 
 # S7: one stand-in that answers through the real cockpit unless $WORK/faults/mode says otherwise.
@@ -176,7 +185,12 @@ if [ "\$1" = say ] && [ "\${2:-}" != --json ]; then
     say-pending) /usr/local/bin/cockpit "\$@" | sed '0,/{/s//{"pending":{"code":"store.busy","reason":"the registry was busy; the next write commits it"},/'; exit 0;;
   esac
 fi
+# every ask is logged (what the narrowed-view step reads: which scopes a view's ask was narrowed to, and how often it asked)
+if [ "\$1" = ask ]; then printf '%s\\n' "\$*" >> "$WORK/faults/asks.log"; fi
 if [ "\$1" = ask ] && [ "\$MODE" = ask-garbage ]; then echo "this is not json"; exit 0; fi
+# TEST ONLY: a stand-in for the session module's control tree, which the e2e's cockpit build does not have (its recorder build does):
+# while $WORK/faults/session-tree.json exists, \`session tree\` prints it, in the shape \`cockpit session tree\` prints (kton-cockpit #481).
+if [ "\$1" = session ] && [ "\${2:-}" = tree ] && [ -e "$WORK/faults/session-tree.json" ]; then cat "$WORK/faults/session-tree.json"; exit 0; fi
 # S5.3 version skew, in this test harness only: a newer package names a slot this shell does not know. The
 # listing is the real one, with one entry added to hostile-good (code-server's own node does the JSON).
 if [ "\$1" = ui ] && [ "\${2:-}" = list ]; then
@@ -236,8 +250,11 @@ if [ -n "${SHOTS_DIR:-}" ]; then
   case "$SHOTS_DIR" in /*) ;; *) echo "SHOTS_DIR must be absolute" >&2; exit 1;; esac
   mkdir -p "$SHOTS_DIR"; SHOTS_ARGS="-e SHOTS_DIR=/shots -v $SHOTS_DIR:/shots"
 fi
+# flow W step 17 needs the vendored kton-web mirror to know tree.bySurface (ktonpkg v0.11.2); until it does, the shell refuses to place such a tree
+MIRROR_BYSURFACE=0
+grep -q '"bySurface"' "$EXT/media/kton-web/core/ktonpkg-mirror/plan.js" && MIRROR_BYSURFACE=1
 RC=0
-docker run --memory "$TEST_MEMORY" --rm --network host -u "$UIDGID" -e HOME=/tmp -e CS_URL="http://127.0.0.1:$PORT/?folder=$WORK/repo" -e OUT=/out -e FAILFAST="${FAILFAST:-0}" -e TRANSPORT="${TRANSPORT:-cli}" -e ONLY="${ONLY:-}" -e POLL_SECONDS="$POLL_SECONDS" $EXTRA_PW_ENV $SHOTS_ARGS \
+docker run --memory "$TEST_MEMORY" --rm --network host -e MIRROR_BYSURFACE="$MIRROR_BYSURFACE" -u "$UIDGID" -e HOME=/tmp -e CS_URL="http://127.0.0.1:$PORT/?folder=$WORK/repo" -e OUT=/out -e FAILFAST="${FAILFAST:-0}" -e TRANSPORT="${TRANSPORT:-cli}" -e ONLY="${ONLY:-}" -e POLL_SECONDS="$POLL_SECONDS" $EXTRA_PW_ENV $SHOTS_ARGS \
   -e WORK="$WORK" -v "$WORK:$WORK" -v "$OUTDIR:/out" -w "$WORK/pw" "$PW_IMAGE" \
   sh -c "npm ci --no-audit --no-fund >/dev/null && node smoke.mjs" || RC=$?
 

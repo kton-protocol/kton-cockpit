@@ -45,8 +45,16 @@ if(!t.includes("@OWNER_HEAD@"))throw new Error("no @OWNER_HEAD@ in "+p);fs.write
 "$E2E/bin/scope-0913" verticle "$WPK/qa.decide" qa.decide 1 --src "$WSRC/qa.decide" --key "$WK/qa.decide.key" >/dev/null
 # host acts need a scope CLI that knows them (run.sh builds it when KTONPKG_HOST_REF is set); otherwise qa.hostacts is left out
 [ ! -x "$E2E/bin/scope-host" ] || "$E2E/bin/scope-host" verticle "$WPK/qa.hostacts" qa.hostacts 1 --src /e2e/packages/views/qa.hostacts --key "$WK/qa.hostacts.key" >/dev/null
+# qa.nbs: a narrowed entry (scopes.narrow) and a side-bar tree that names its session column (tree.bySurface), which ktonpkg v0.11.2 added.
+# An older scope CLI refuses the fields at build time, and an older cockpit refuses the package at install ("unknown field"): either way
+# the package is left out and flow W's steps 16 and 17 say so (they read `ui list`).
+NBS_BUILT=
+if [ -x "$E2E/bin/scope-host" ]; then
+  if "$E2E/bin/scope-host" verticle "$WPK/qa.nbs" qa.nbs 1 --src /e2e/packages/views/qa.nbs --key "$WK/qa.nbs.key" >/dev/null 2>"$E2E/qa-nbs-build.log"; then NBS_BUILT=1; else echo "qa.nbs not built (this scope CLI does not know scopes.narrow or tree.bySurface): $(head -c 160 "$E2E/qa-nbs-build.log")"; fi
+fi
 rm -rf "$WK"
 cockpit install "$WPK/qa.decide" --allow --json >/dev/null
+if [ -n "$NBS_BUILT" ]; then cockpit install "$WPK/qa.nbs" --allow --json >/dev/null 2>"$E2E/qa-nbs-install.log" || echo "qa.nbs not installed (this cockpit does not know scopes.narrow or tree.bySurface): $(head -c 160 "$E2E/qa-nbs-install.log")"; fi
 # flow W step 10: host actions (a view of inline rows; the window's host.json that maps its acts is written by run.sh)
 [ ! -x "$E2E/bin/scope-host" ] || cockpit install "$WPK/qa.hostacts" --allow --json >/dev/null
 wscope() {

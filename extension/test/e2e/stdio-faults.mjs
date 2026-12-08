@@ -22,6 +22,7 @@ import { spawn } from "node:child_process";
 import { appendFileSync, closeSync, existsSync, readFileSync } from "node:fs";
 
 const WORK = process.argv[2];
+const TREE = `${WORK}/faults/session-tree.json`;
 const args = process.argv.slice(3);
 const REAL = process.env.COCKPIT_REAL ?? "/usr/local/bin/cockpit";
 const mode = () => {
@@ -102,6 +103,22 @@ process.stdin.on(
     }
     if (id === undefined) return toServer(raw);
     if (method === "ui/list") rewrite.set(key(id), versionSkew);
+    // every ask is logged for the narrowed-view step; a stand-in session tree (TEST ONLY: the e2e's cockpit build has no session module)
+    if (method === "ask") {
+      try {
+        appendFileSync(`${WORK}/faults/asks.log`, JSON.stringify(msg.params ?? {}) + "\n");
+      } catch {
+        /* evidence only */
+      }
+    }
+    if (method === "initialize" && existsSync(TREE)) rewrite.set(key(id), (r) => ({ ...r, methods: [...new Set([...(Array.isArray(r?.methods) ? r.methods : []), "session/tree"])] }));
+    if (method === "session/tree" && existsSync(TREE)) {
+      try {
+        return answer(id, { result: JSON.parse(readFileSync(TREE, "utf8")) });
+      } catch {
+        return toServer(raw);
+      }
+    }
     const m = mode();
     if (method === "ask" && m === "ask-garbage") {
       log({ fault: m, id });

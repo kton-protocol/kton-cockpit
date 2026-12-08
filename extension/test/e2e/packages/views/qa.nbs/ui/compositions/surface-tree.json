@@ -1,0 +1,11 @@
+{
+ "composition": "surface-tree",
+ "kind": "view",
+ "subject": {"kind": "scope"},
+ "options": {"place": "sidebar", "tree": {"label": "name", "key": "name", "description": "state", "bySurface": "name"}},
+ "parts": [
+  {"id": "t", "heading": "Surface sessions", "blocks": [
+   {"id": "t", "use": {"package": "@workbench", "block": "rows"}, "source": {"host": "sessions"}, "empty": "show", "options": {"columns": ["name"]}}
+  ]}
+ ]
+}

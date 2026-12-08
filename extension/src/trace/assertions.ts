@@ -38,7 +38,10 @@ export interface AssertionMark {
   readonly text: string;
   readonly site: string;
   readonly outcome: string;
+  /** the outcome is "fail" (only that fails) */
   readonly failed: boolean;
+  /** the outcome is neither "pass" nor "fail": shown neutral, with the value in the tooltip */
+  readonly unknown?: boolean;
   /** trace time in ms (monotonic) */
   readonly ms?: number;
   /** the call's 1-based index: only from a mapping that matches */
@@ -119,7 +122,7 @@ export function assertionMarks(trace: Trace, assertions: readonly Assertion[], m
     const e = byIndex.get(a.index);
     const ms = e?.traceMonotonic ?? clock(a.at);
     const call = e && e.traceCall ? callOf.get(e.traceCall) : undefined;
-    return { index: a.index, text: a.text, site: a.site, outcome: a.outcome, failed: a.outcome !== "pass", ...(ms !== undefined ? { ms } : {}), ...(call !== undefined ? { call } : {}) };
+    return { index: a.index, text: a.text, site: a.site, outcome: a.outcome, failed: a.outcome === "fail", ...(a.outcome !== "pass" && a.outcome !== "fail" ? { unknown: true } : {}), ...(ms !== undefined ? { ms } : {}), ...(call !== undefined ? { call } : {}) };
   });
   return { marks, ...(note ? { note } : {}) };
 }

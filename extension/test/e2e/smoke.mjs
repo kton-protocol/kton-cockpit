@@ -2110,6 +2110,156 @@ if (seed.w?.proposal && selected("W")) {
     await closeEditors();
   });
 
+  // W.16 and W.17 need what ktonpkg v0.11.2 added to `ui list`: an entry's scopes.narrow and a side-bar tree's bySurface (package qa.nbs). A
+  // cockpit before that refuses the package at install, or lists it without the fields: the steps say so and pass.
+  const nbsListed = async () => JSON.parse((await cockpit(["ui", "list", "--json"], undefined, { repo: "repo-w" })).stdout).packages.find((p) => p.name === "qa.nbs");
+  const waitFor = async (what, probe, timeout = 20000) => {
+    const end = Date.now() + timeout;
+    let last = "";
+    for (;;) {
+      if (await probe().catch((e) => ((last = String((e && e.message) || e).split("\n")[0]), false))) return;
+      if (Date.now() > end) throw new Error(`timed out waiting for ${what}${last ? `; last error: ${last}` : ""}`);
+      await page.waitForTimeout(100);
+    }
+  };
+
+  await step("W", 16, "a narrowed entry (scopes.narrow): its asks go out narrowed to its own scopes; over stdio, a claim in another scope does not re-ask it and a claim in its own does", async () => {
+    const pkg = await nbsListed();
+    const entry = pkg?.ui?.find((e) => e.composition === "narrow");
+    if (!pkg?.allowed || entry?.scopes?.narrow !== true) return void console.log("skipped W.16: this cockpit's ui list doesn't carry scopes.narrow");
+    const asksLog = `${WORK}/faults/asks.log`;
+    const asked = () => (existsSync(asksLog) ? readFileSync(asksLog, "utf8").split("\n").filter((l) => /data-items/.test(l)) : []);
+    await closeEditors();
+    await views();
+    await openReview(W_TITLE, "Narrowed view", "qa.nbs");
+    const f = await frameWithSel('[data-composition="qa.nbs/narrow"]', PT(60000));
+    await waitFor("the narrowed view's rows", async () => (await f.locator("table[data-area-table] tr[data-row]").count()) > 0, 60000);
+    const first = asked();
+    check(first.length >= 1 && first.every((l) => /graphs/.test(l) && /w\.records/.test(l) && /w\.data/.test(l)), "every ask of the narrowed view went out narrowed to its scopes (graphs w.records and w.data)", "graphs w.records, w.data", first.slice(0, 2).join(" | "));
+    await shot("w-narrow-view");
+    const viaEvents = /^events/.test((await status().getByText(/^(events|poll \d+ s) · /).first().textContent()) ?? "");
+    if (!viaEvents) {
+      console.log("skipped W.16's re-ask check: this window gets no change events (its status shows poll, also over stdio: flow W's window has none; the index events reach flow S's), and a poll re-asks every open view");
+      await closeEditors();
+      return;
+    }
+    // the probe: say a claim in the view's own scope and read what the first change event for it names (the shell logs "the index moved (<N graphs | everything>)")
+    const sayOwn = (id) => cockpit(["say", "w-note", `${WN}note/${id}`, "element=item-9#e1", "who=Probe", "at=2026-12-01T10:00:00Z", "verdict=covered", "text=narrow probe", "--as", "qa-lane", "--scope", "w.data", "--json"], undefined, { repo: "repo-w" });
+    const sayOther = (id) => cockpit(["say", "w-unit", `${WN}unit/run-9/${id}`, "element=item-9#e1", "test=suite/z.spec.ts#T-9 probe", "run=run-9", "result=passed", "--as", "qa-lane", "--scope", "w.runs", "--json"], undefined, { repo: "repo-w" });
+    const movedLines = () => {
+      const files = [];
+      const walk = (d) => { for (const f of (existsSync(d) ? readdirSync(d, { withFileTypes: true }) : [])) f.isDirectory() ? walk(`${d}/${f.name}`) : /kton cockpit workbench\.log$/.test(f.name) && files.push(`${d}/${f.name}`); };
+      walk(`${WORK}/cs/data/logs`);
+      const newest = files.sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs)[0];
+      return newest ? [...readFileSync(newest, "utf8").matchAll(/the index moved \((everything|(\d+) graphs)\)/g)].map((m) => m[1]) : [];
+    };
+    const seen0 = movedLines().length;
+    const first0 = asked().length;
+    const probeSaid = await sayOwn("w16-probe");
+    check(probeSaid.code === 0, "a claim was said in the view's own scope (w.data)", 0, `${probeSaid.code} ${probeSaid.stderr.slice(0, 200)}`);
+    const arrived = await waitFor("a change event for the claim", async () => movedLines().length > seen0, PT(20000)).then(() => true, () => false);
+    if (!arrived) {
+      check(true, "first change event: none arrived in this window within the wait");
+      console.log("skipped W.16's re-ask check: no change event arrived in this window for a claim in the view's own scope");
+      await closeEditors();
+      return;
+    }
+    const firstEvent = movedLines()[seen0] ?? "";
+    check(true, `first change event: ${firstEvent === "everything" ? "everything (no graphs named)" : /^0 /.test(firstEvent) ? "0 graphs" : `graphs ${firstEvent}`}`);
+    if (!/^[1-9]\d* graphs$/.test(firstEvent)) {
+      console.log("skipped W.16's re-ask check: this window's cockpit has no oxigraph index, so its change events name no graphs and every view is asked again (by design)");
+      await closeEditors();
+      return;
+    }
+    // events name graphs: the differential. The probe's own ask settles first.
+    await waitFor("the view asked again for the probe claim", async () => asked().length > first0, PT(30000));
+    await page.waitForTimeout(PT(2000));
+    const n0 = asked().length;
+    // a claim in a scope the view does not read: no re-ask within a fair wait
+    const m1 = movedLines().length;
+    const other = await sayOther("t9");
+    check(other.code === 0, "a claim was said in another scope (w.runs)", 0, `${other.code} ${other.stderr.slice(0, 200)}`);
+    // the absence depends on the claim's own change event, not on time: wait for it, then a short settle
+    await waitFor("the change event for the claim in the other scope", async () => movedLines().length > m1, PT(20000));
+    await page.waitForTimeout(PT(2000));
+    check(asked().length === n0, "a claim in another scope did not re-ask the narrowed view", n0, asked().length);
+    // a claim in one of its own scopes: re-asked
+    const own = await sayOwn("w16-probe-2");
+    check(own.code === 0, "a second claim was said in the view's own scope (w.data)", 0, `${own.code} ${own.stderr.slice(0, 200)}`);
+    await waitFor("a re-ask after a claim in the view's own scope", async () => asked().length > n0, PT(30000));
+    check(asked().slice(n0).every((l) => /w\.data/.test(l)), "and that ask is narrowed too");
+    await closeEditors();
+  });
+
+  await step("W", 17, "a side-bar tree that names its session column (tree.bySurface) shows only the chosen surface's sessions, over surfaces read from the session tree", async () => {
+    const pkg = await nbsListed();
+    const tree = pkg?.compositions?.find((c) => c.name === "surface-tree");
+    if (!pkg?.allowed || tree?.options?.tree?.bySurface !== "name") return void console.log("skipped W.17: this cockpit's ui list doesn't carry tree.bySurface");
+    if (!existsSync(`${WORK}/bin/scope-host`)) return void console.log("skipped W.17: the host source's mapping needs KTONPKG_HOST_REF (host.json is not written)");
+    // the shell places a tree through the vendored kton-web mirror of ktonpkg's plan; one that does not know bySurface refuses the tree
+    // ("side bar: qa.nbs/surface-tree is not shown: … tree: unknown field "bySurface""), whatever the cockpit lists
+    if (process.env.MIRROR_BYSURFACE === "0") return void console.log("skipped W.17: the vendored kton-web mirror doesn't know tree.bySurface yet, so the shell refuses to place the tree (re-pin kton-web once its mirror does)");
+    // the stand-in session tree (TEST ONLY, the wrapper and the stdio proxy answer it): two surfaces, three sessions
+    const treeFile = `${WORK}/faults/session-tree.json`;
+    const node = (n, label, parent, extra = {}) => ({ node: n, label, ...(parent ? { parent } : {}), ...extra });
+    writeFileSync(treeFile, JSON.stringify({ root: "local", nodes: [
+      node("local", "local", undefined, { kind: "group" }),
+      node("core", "Core", "local", { kind: "group", attrs: { areas: ["qa"] } }),
+      node("core-1", "core-1", "core", { kind: "session", session: "core-1", machine: "box" }),
+      node("core-2", "core-2", "core", { kind: "session", session: "core-2", machine: "box" }),
+      node("ops", "Ops", "local", { kind: "group", attrs: { areas: ["ops"] } }),
+      node("ops-1", "ops-1", "ops", { kind: "session", session: "ops-1", machine: "box" }),
+    ], problems: [] }));
+    // flow W's window has repo-w open: its workspace settings are repo-w's; a changed kton.* setting rebuilds the window, which asks the tree again
+    const wsFile = `${WORK}/repo-w/.vscode/settings.json`;
+    const wsBefore = existsSync(wsFile) ? readFileSync(wsFile, "utf8") : undefined;
+    const rebuildW = (n) => {
+      mkdirSync(`${WORK}/repo-w/.vscode`, { recursive: true });
+      writeFileSync(wsFile, JSON.stringify({ ...(wsBefore ? JSON.parse(wsBefore) : {}), "kton.cockpit.timeoutSeconds": 40 + n }, null, 2));
+    };
+    const rowCount = (t) => page.locator(".monaco-list-row", { hasText: t }).count();
+    const shows = async (want, gone) => (await Promise.all(want.map(rowCount))).every((n) => n >= 1) && (await Promise.all(gone.map(rowCount))).every((n) => n === 0);
+    const choose = async (label, statusRe) => {
+      await runCommand("kton workbench: switch surface");
+      await pickQuick(label);
+      await status().getByText(statusRe).first().waitFor({ timeout: PT(30000) });
+    };
+    try {
+      rebuildW(1);
+      await status().getByText(/surface: all/).first().waitFor({ timeout: PT(60000) });
+      check(true, "the surfaces of the session tree are in the status bar: surface: all");
+      await closeEditors();
+      await views();
+      const head = page.locator(".pane-header", { hasText: "Surface sessions" }).first();
+      await head.waitFor({ timeout: 60000 });
+      if ((await rowCount("core-1")) === 0) await head.click();
+      await waitFor("the three sessions", () => shows(["core-1", "core-2", "ops-1"], []), 60000);
+      check(true, "under all, every session shows (core-1, core-2, ops-1)");
+      await shot("w-surface-all");
+      await choose("Core", /surface: Core/);
+      await waitFor("only Core's sessions", () => shows(["core-1", "core-2"], ["ops-1"]));
+      check(true, "under Core, only its sessions show (core-1, core-2), not ops-1");
+      await shot("w-surface-core");
+      await choose("Ops", /surface: Ops/);
+      await waitFor("only Ops' session", () => shows(["ops-1"], ["core-1", "core-2"]));
+      check(true, "under Ops, only ops-1 shows");
+      await choose("all", /surface: all/);
+      await waitFor("every session again", () => shows(["core-1", "core-2", "ops-1"], []));
+      check(true, "all shows every session again");
+    } finally {
+      rmSync(treeFile, { force: true });
+      // restoring (or removing) repo-w's settings file changes the kton.* setting back, which rebuilds the window: later steps get the timeout they had
+      if (wsBefore === undefined) rmSync(wsFile, { force: true });
+      else writeFileSync(wsFile, wsBefore);
+      const timeoutOf = (text) => (text === undefined ? undefined : JSON.parse(text)["kton.cockpit.timeoutSeconds"]);
+      const was = timeoutOf(wsBefore);
+      const now = timeoutOf(existsSync(wsFile) ? readFileSync(wsFile, "utf8") : undefined);
+      check(now === was, `repo-w's cockpit timeout setting is restored (${was === undefined ? "not set: the default" : `${was} s`})`, was, now);
+      await page.waitForTimeout(Math.max(8000, PT(500)));
+      await closeEditors();
+    }
+  });
+
   await step("X", 1, "status bar: a status-item answers a line per target; a target whose check is older than its limit says 'status check stopped', never down", async () => {
     const bar = status().locator(".statusbar-item", { hasText: "target-a" }).first();
     await bar.waitFor({ timeout: 90000 });

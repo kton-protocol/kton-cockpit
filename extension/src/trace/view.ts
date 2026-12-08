@@ -56,7 +56,7 @@ const STYLE = `
 .tr .l2{color:var(--vscode-errorForeground)} .tr li.sel .l2{color:inherit;font-weight:600}
 .tr .frame{border:1px solid var(--vscode-panel-border);border-radius:6px;min-height:120px;padding:10px;color:var(--wb-muted)}
 .tr .frame img{display:block;max-width:100%;max-height:60vh;margin:0 auto;border:1px solid var(--vscode-panel-border)} .tr .frame img[hidden]{display:none}
-.tr .amark.pass{color:var(--vscode-testing-iconPassed,currentColor)} .tr .amark.fail{color:var(--vscode-errorForeground)} .tr polygon.amark{fill:var(--wb-muted)} .tr polygon.amark.fail{fill:var(--vscode-errorForeground)} .tr li.sel .amark{color:inherit}
+.tr .amark.pass{color:var(--vscode-testing-iconPassed,currentColor)} .tr .amark.fail{color:var(--vscode-errorForeground)} .tr .amark.unknown{color:var(--wb-muted)} .tr polygon.amark{fill:var(--wb-muted)} .tr polygon.amark.fail{fill:var(--vscode-errorForeground)} .tr li.sel .amark{color:inherit}
 .tr .strip{width:100%;height:32px;display:block;margin-top:8px;cursor:pointer} .tr .tick{fill:var(--wb-muted)} .tr .tick.fail{fill:var(--vscode-errorForeground)} .tr .tick.sel{fill:var(--vscode-focusBorder)}
 .tr #caption{color:var(--vscode-foreground);margin-top:6px}
 .tr .follow summary{cursor:pointer;font-weight:600} .tr .follow label{display:block;margin:6px 0 2px} .tr .follow input{width:100%;max-width:520px;box-sizing:border-box;font:inherit} .tr .follow .go{margin-top:6px}
@@ -95,11 +95,22 @@ ${followScript}
 set(Number(document.body.dataset.t)||rows.length);})();`;
 
 /** One call row: line 1 `#14 click <selector>` with the duration at the right, line 2 the error. */
-function row(c: TraceCall, zero: number, mark?: AssertionMark): string {
+/** What one assertion says in a tooltip: its text, with its outcome when that is not a plain pass or fail. */
+const markLine = (m: AssertionMark): string => `${m.failed ? "✗" : m.unknown ? "?" : "✓"} ${m.unknown ? `outcome unknown: ${m.outcome}: ` : ""}${m.text || m.site}`;
+
+/** The mark of a call row: ✗ when any assertion on it failed, else ? (muted) when one has an outcome that is neither pass nor fail, else ✓; the tooltip lists all. */
+function callMark(marks: readonly AssertionMark[]): string {
+  const state = marks.some((m) => m.failed) ? "fail" : marks.some((m) => m.unknown) ? "unknown" : "pass";
+  const glyph = state === "fail" ? "✗" : state === "unknown" ? "?" : "✓";
+  const label = state === "fail" ? "assertion failed" : state === "unknown" ? "assertion outcome unknown" : "assertion passed";
+  return `<span class="amark ${state}" role="img" aria-label="${label}" title="${esc(marks.map(markLine).join("\n"))}" data-testid="trace-assertion">${glyph}</span> `;
+}
+
+function row(c: TraceCall, zero: number, marks: readonly AssertionMark[] = []): string {
   const caption = `#${c.index} ${c.label}${c.selector ? ` ${c.selector}` : ""}`;
   const at = `${caption} · ${(Math.max(0, c.startMs - zero) / 1000).toFixed(1)} s`;
   const dur = c.durationMs !== undefined ? `<span class="dur">${esc(durationText(c.durationMs))}</span>` : "";
-  return `<li tabindex="-1" data-i="${c.index}" data-caption="${esc(at)}" data-testid="trace-call"><div class="l1"><span class="what">${mark ? `<span class="amark ${mark.failed ? "fail" : "pass"}" role="img" aria-label="${mark.failed ? "assertion failed" : "assertion passed"}" title="${esc(mark.text || mark.site)}" data-testid="trace-assertion">${mark.failed ? "✗" : "✓"}</span> ` : ""}${esc(caption)}</span>${dur}</div>${c.selector ? `<button type="button" class="fbtn" data-follow="${esc(c.selector)}" aria-label="${esc(`Follow this element: ${c.selector}`)}" title="${esc(`Follow this element: ${c.selector}`)}" data-testid="trace-follow-call">Follow</button>` : ""}${c.error ? `<div class="l2" data-testid="trace-error">${esc(c.error)}</div>` : ""}</li>`;
+  return `<li tabindex="-1" data-i="${c.index}" data-caption="${esc(at)}" data-testid="trace-call"><div class="l1"><span class="what">${marks.length ? callMark(marks) : ""}${esc(caption)}</span>${dur}</div>${c.selector ? `<button type="button" class="fbtn" data-follow="${esc(c.selector)}" aria-label="${esc(`Follow this element: ${c.selector}`)}" title="${esc(`Follow this element: ${c.selector}`)}" data-testid="trace-follow-call">Follow</button>` : ""}${c.error ? `<div class="l2" data-testid="trace-error">${esc(c.error)}</div>` : ""}</li>`;
 }
 
 /** The time strip: a tick per call along the trace (a failed call's tick is taller and red). */
@@ -113,7 +124,7 @@ function strip(calls: readonly TraceCall[], zero: number, total: number, marks: 
   const diamonds = marks.filter((m) => m.ms !== undefined).map((m) => {
     const x = Math.min(1000, Math.max(0, (((m.ms as number) - zero) / total) * 1000));
     const r = m.failed ? 7 : 5;
-    return `<polygon class="amark ${m.failed ? "fail" : "pass"}" data-assertion="${m.index}" points="${(x - r).toFixed(1)},${24} ${x.toFixed(1)},${24 - r} ${(x + r).toFixed(1)},${24} ${x.toFixed(1)},${24 + r}"><title>${esc(`${m.failed ? "failed" : "passed"}: ${m.text || m.site}`)}</title></polygon>`;
+    return `<polygon class="amark ${m.failed ? "fail" : m.unknown ? "unknown" : "pass"}" data-assertion="${m.index}" points="${(x - r).toFixed(1)},${24} ${x.toFixed(1)},${24 - r} ${(x + r).toFixed(1)},${24} ${x.toFixed(1)},${24 + r}"><title>${esc(m.unknown ? `outcome unknown: ${m.outcome}: ${m.text || m.site}` : `${m.failed ? "failed" : "passed"}: ${m.text || m.site}`)}</title></polygon>`;
   });
   return `<svg id="strip" class="strip" data-testid="trace-strip" role="img" aria-label="Calls in time: a tall mark is a failed call; a diamond is an assertion" viewBox="0 0 1000 32" preserveAspectRatio="none" data-starts="${esc(JSON.stringify(starts))}" data-total="${total}">${ticks.join("")}${diamonds.join("")}</svg>`;
 }
@@ -123,8 +134,8 @@ export function tracePage(test: string | undefined, trace: Trace, nonce: string,
   const zero = trace.calls[0]?.startMs ?? 0;
   const total = Math.max(1, Math.round(trace.durationMs));
   const title = traceTitle(test, trace.sha256, unit);
-  const byCall = new Map<number, AssertionMark>();
-  for (const m of assertions?.marks ?? []) if (m.call !== undefined && !byCall.has(m.call)) byCall.set(m.call, m);
+  const byCall = new Map<number, AssertionMark[]>();
+  for (const m of assertions?.marks ?? []) if (m.call !== undefined) byCall.set(m.call, [...(byCall.get(m.call) ?? []), m]);
   const body = `<div class="tr" data-testid="trace-view"><div class="calls"><p class="answer" data-testid="trace-answer" title="${esc(`trace ${trace.sha256}${assertions?.note ? `\n${assertions.note}` : ""}`)}">${esc(answerLine(test, trace))}</p>
 <ol aria-label="Calls" data-testid="trace-calls">${trace.calls.map((c) => row(c, zero, byCall.get(c.index))).join("")}</ol></div>
 <div class="frame" data-testid="trace-frame"><img id="frame-img" data-testid="trace-frame-img" alt="The page at the selected call" hidden><div id="frame-note" class="muted" data-testid="trace-frame-note"></div>${strip(trace.calls, zero, total, assertions?.marks)}<div id="caption" data-testid="trace-caption"></div></div>

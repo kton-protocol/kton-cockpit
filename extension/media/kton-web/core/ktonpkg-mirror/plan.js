@@ -36,7 +36,7 @@ const RESERVED_VARS = ["subject", "part", "row", "identity", "composition"];
 /** Events a composition may wire (ktonpkg 5b): state changes and these intents. Acts never. */
 export const WIRABLE_INTENTS = ["open", "reveal", "navigate", "select", "focus"];
 export const NEVER_WIRABLE = ["sign", "record", "run", "post", "host"];
-// Host sources and host acts, as ktonpkg draft #14 (d434e7a) admits them: a package names ids and
+// Host sources and host acts, as ktonpkg v0.11.2 admits them: a package names ids and
 // shapes only, the window's own config maps what they run, and plan passes them through. plan runs nothing.
 export const HOST_FORMATS = ["rows", "text"];
 export const HOST_READS = ["open", "focus", "afterAct", "refresh"];
@@ -196,7 +196,7 @@ function checkOptions(st, id, decl, parts) {
   if (decl.kind !== "view") fail("options", `${id}: place on a ${decl.kind}: only a view is placed`);
   if (o.tree === undefined) fail("options", `${id}: place ${o.place} needs a tree`);
   const t = o.tree;
-  strict(t, ["key", "label", "description", "tooltip", "parent", "badge"], `${id}: tree`);
+  strict(t, ["key", "label", "description", "tooltip", "parent", "badge", "bySurface"], `${id}: tree`);
   // description is a column or a list of columns, always kept and passed on as a list (ktonpkg #14 d434e7a)
   let description = t.description;
   if (typeof description === "string") description = [description];
@@ -221,6 +221,7 @@ function checkOptions(st, id, decl, parts) {
   column("label", t.label, true);
   for (const c of description ?? []) column("description", c, true);
   column("parent", t.parent, false);
+  column("bySurface", t.bySurface, false); // the column holding a row's session name (ktonpkg v0.11.2)
   if (t.tooltip !== undefined && !Array.isArray(t.tooltip)) fail("options", `${id}: tree tooltip is a list of columns`);
   for (const c of t.tooltip ?? []) column("tooltip", c, true);
   if (t.badge !== undefined) {
@@ -236,6 +237,7 @@ function checkOptions(st, id, decl, parts) {
   if (description?.length) out.tree.description = [...description];
   else delete out.tree.description;
   if (out.tree.key === "") delete out.tree.key;
+  if (out.tree.bySurface === "") delete out.tree.bySurface;
   return out;
 }
 
