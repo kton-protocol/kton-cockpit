@@ -41,16 +41,19 @@ executor a port, so another executor is a registration, not a change to the core
    with `Protocol.Image`, a tool shim) is refused by `host`, as SPEC §7.5 already requires a packaged step to run
    in its image or not at all.
 
-3. **A temporary copy of the checkout.** `host` copies `Step.Root` to a temporary directory outside the
-   repository, with every `Hide` directory present and empty and every `HideFiles` file empty, and runs there.
+3. **A temporary copy of what the step may see.** `host` copies to a temporary directory outside the repository
+   only what the step declares: its inputs, its base and output directories (`Step.Paths`, which the core fills
+   from the publish request), with every `Hide` directory present and empty and every `HideFiles` file empty, and
+   runs there. A file the step did not declare is not there: on the host, where nothing masks the rest, a step
+   sees what its record names (qualification 82e2ce18: a 4.9 GB checkout copied whole per step was ~50 GB per
+   test request).
    After a successful run it copies back what the command wrote outside the hidden paths and reports what it
    deleted in `Result.Removed`; changes under hidden paths are dropped, as the container's masks drop them. The
    core's snapshot diff (SPEC §10.3) then sees the run as it sees a container run. The copy is removed in either
    case; a failed run copies nothing back (SPEC §10.2). Symbolic links are copied as links, both ways, and never
    followed: in the copy a link into a hidden path resolves to the emptied path, as it does in the container, and
-   the copy-back never writes through a link into a hidden path or outside the checkout. The whole checkout is
-   copied for every step (less the hidden paths), so a large one (node_modules, a browser download) costs that
-   copy each time.
+   the copy-back never writes through a link into a hidden path or outside the checkout. What a step declares is
+   copied for it each time, so a large declared input (node_modules, a browser download) costs that copy.
 
 4. **No isolation claimed.** The copy keeps the trust base out of reach *through the repository*, which is what
    the core relies on when it runs the substrate on the host right after. It is not a sandbox: a host process
