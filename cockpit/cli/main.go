@@ -323,7 +323,10 @@ func mcpServer(ctx context.Context, o mcpOptions) (*mcp.Server, error) {
 			"dataset nanopub reads the claims as nanopublication graphs instead. " +
 			"A file or record sha256:<hex> is <https://kton.dev/o/<hex>>. No FROM, no SERVICE. " +
 			"query feed returns the trusted records after a cursor (field cursor, empty for the start), " +
-			"each with its signer, and the cursor to ask from next.",
+			"each with its signer, and the cursor to ask from next. " +
+			"query kept (ref: a claim id or a unique start of it) returns the files the claim is about as its say " +
+			"recorded them (record local, shared or none), each with current (same, changed, gone), here (the signed " +
+			"bytes are in this checkout's stores) and signed (the claim carries the hash).",
 	}, mcpsurface.Handler(c.Ask))
 
 	// A verb added after the first three (ADR-009) is on the surface only where the configuration turns

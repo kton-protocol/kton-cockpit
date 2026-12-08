@@ -127,7 +127,7 @@ const (
 
 // Reserved are the names under .kton/ that are the cockpit's (ADR-016). Any other name there belongs
 // to another tool (.kton/<tool>/), which the cockpit neither reads nor writes.
-var Reserved = []string{ConfigFile, "plankton", "nekton", "keys", "blobs", "templates", "packages", "local", ".gitignore", "aliases.json"}
+var Reserved = []string{ConfigFile, "plankton", "nekton", "keys", "blobs", "kept", "templates", "packages", "local", ".gitignore", "aliases.json"}
 
 // Rel is a repository-relative path under .kton/, slash-separated, as persist and git take it.
 func Rel(name string) string { return Dir + "/" + name }
@@ -641,6 +641,7 @@ type Config struct {
 	TemplatesDir string
 	KeysDir      string // public keys only, one folder per tier
 	BlobsDir     string
+	KeptDir      string // what each say kept: one record per claim, the files git tracks only
 	PackagesDir  string
 	LocalDir     string // never shared
 	BinDir       string // the machine cache, not the repository
@@ -740,6 +741,7 @@ func Layout(root string, raw Raw) *Config {
 		TemplatesDir: filepath.Join(k, "templates"),
 		KeysDir:      filepath.Join(k, "keys"),
 		BlobsDir:     filepath.Join(k, "blobs"),
+		KeptDir:      filepath.Join(k, "kept"),
 		PackagesDir:  filepath.Join(k, "packages"),
 		LocalDir:     filepath.Join(k, "local"),
 		BinDir:       MachineDir("bin"),

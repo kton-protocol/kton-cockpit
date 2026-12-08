@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Added
+
+- **Keep records and `ask kept`** (ui-shell 45490f23 (B11, W8)). A say (and a batch) records per claim what it kept:
+  `.kton/local/kept/<hh>/<hex>.json` with every file, and `.kton/kept/<hh>/<hex>.json`, committed and pushed with
+  the claim, with only the files git tracks (an untracked file's name is never shared). Written once, also with
+  `claims.keep` off (every file `where: no`). `cockpit ask kept <claim-id>` (Go `Ask` query `kept`, `cockpit_ask`,
+  serve's `ask`) reads this checkout's record, else the shared one, and says per file whether the working copy is
+  `same`, `changed` or `gone`, whether the signed bytes are `here`, and whether the claim `signed` the hash
+  (SPEC §8, §9.12).
+
 ### Workbench (extension/)
 
 - **No Lanes view, no surfaces file** (#424; MH 07.12.: no kw in the workbench). The surface switch waits until the

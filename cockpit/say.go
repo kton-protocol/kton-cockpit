@@ -330,6 +330,11 @@ func (c *Cockpit) Say(ctx context.Context, in SayRequest) (*SayResult, error) {
 	if keptShared {
 		registryPaths = append(registryPaths, config.Rel("blobs"))
 	}
+	// What was kept is recorded beside the claim, so a reader who did not make this say learns its files
+	// (SPEC §8): the shared record, with the files git tracks only, is committed with it.
+	if recordKept(ctx, cfg, claimID, kept, keepWant) {
+		registryPaths = append(registryPaths, config.Rel("kept"))
+	}
 	if cfg.Raw.Union.Publish {
 		written, uerr := show.WriteUnion(ctx, cfg)
 		if uerr != nil {

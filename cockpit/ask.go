@@ -21,8 +21,8 @@ import (
 // narrow within the trust tiers configured for this repo; it can never surface a tier or signer
 // absent from cockpit.config.json.
 type AskRequest struct {
-	Query string `json:"query" jsonschema:"one of: record, producer, uses, lineage, reproductions, about, by, scope, ray, sparql, feed"`
-	Ref   string `json:"ref,omitempty" jsonschema:"the hash, subject, or value to query (not for sparql)"`
+	Query string `json:"query" jsonschema:"one of: record, producer, uses, lineage, reproductions, about, by, scope, ray, sparql, feed, kept"`
+	Ref   string `json:"ref,omitempty" jsonschema:"the hash, subject, or value to query (not for sparql); for kept, the claim id or a unique start of it"`
 	// Sparql is the query for query "sparql": a SELECT or an ASK someone wrote, over the dataset the
 	// vocabulary queries read (SPEC §9.9). Ref and Filter are refused beside it; it narrows itself.
 	Sparql string `json:"sparql,omitempty" jsonschema:"for query sparql: a SELECT or ASK over the trusted dataset (SPEC §9.9; see docs/sparql.md). Fotons are in the default graph, claims in named graphs; a record is trusted where it has prov:wasAttributedTo"`
@@ -204,6 +204,9 @@ type AskResult struct {
 	// Feed is the answer to query "feed": trusted records after the cursor, each with its signer,
 	// and the next cursor.
 	Feed *FeedPage `json:"feed,omitempty"`
+	// Kept is the answer to query "kept": the files a claim is about, as the say that signed it
+	// recorded them, and how each stands now (SPEC §9.12).
+	Kept *KeptAnswer `json:"kept,omitempty"`
 	// Index says the answer was read through a derived index (index.kind, ADR-012): which kind,
 	// whether the registries were the ones it held from an earlier call, and since when. Absent
 	// when they were opened for this call.
@@ -250,6 +253,9 @@ func (c *Cockpit) ask(ctx context.Context, in AskRequest, loaded **config.Config
 	}
 	if in.Query == "feed" {
 		return askFeed(ctx, cfg, in)
+	}
+	if in.Query == "kept" {
+		return askKept(ctx, cfg, in)
 	}
 	if in.Ref == "" && len(in.Refs) == 0 {
 		return nil, Refuse("argument", "", "ask requires ref (the hash, subject, or value to query)")
@@ -329,7 +335,7 @@ func dispatchAsk(ctx context.Context, cfg *config.Config, r binaries.Reader, in 
 		out.Raw = verdict.Line()
 		return &out, nil
 	default:
-		return nil, Refuse("argument", "", "unknown query %q (must be one of: record, producer, uses, lineage, reproductions, about, by, scope, ray, sparql, feed)", in.Query)
+		return nil, Refuse("argument", "", "unknown query %q (must be one of: record, producer, uses, lineage, reproductions, about, by, scope, ray, sparql, feed, kept)", in.Query)
 	}
 }
 
