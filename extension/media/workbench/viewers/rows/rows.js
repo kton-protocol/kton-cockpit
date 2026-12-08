@@ -896,7 +896,7 @@ function table(rows, cols, { o, esc, value, shortly, click, perRow, rowButtons, 
     const target = click && value(r[click]) ? value(r[click]) : "";
     const rowCls = [l2 ? "has2" : "", target ? "kton-clickable" : ""].filter(Boolean).join(" ");
     const main = `<tr data-row="${n}"${rowCls ? ` class="${rowCls}"` : ""}${target ? ` tabindex="0" data-target="${esc(target)}"` : ""}>${actsFirst ? acts : ""}${cells.join("")}${actsFirst ? "" : acts}</tr>`;
-    return `${main}${l2 ? `<tr class="l2${l2own || hl ? "" : " l2-mark-only"}${target ? " kton-clickable" : ""}" data-l2="${n}"${l2own || markL2 ? "" : " hidden data-host-l2"}${target ? ` data-target="${esc(target)}"` : ""}><td colspan="${line1.length}"><div class="l2g" title="${esc(plainText(l2))}">${l2}</div></td></tr>` : ""}${det ? detailRow(r, n, width) : ""}`;
+    return `${main}${l2 ? `<tr class="l2${l2own || hl ? "" : " l2-mark-only"}${target ? " kton-clickable" : ""}" data-l2="${n}"${l2own || markL2 ? "" : " hidden data-host-l2"}${target ? ` data-target="${esc(target)}"` : ""}><td colspan="${line1.length}"><div class="l2g" title="${esc(plainText(l2.replace(/<span class="wb-mark wb-mark-inline"[\s\S]*?<\/span>/g, "")))}">${l2}</div></td></tr>` : ""}${det ? detailRow(r, n, width) : ""}`;
   };
   tableSeq++;
   let tbody;
