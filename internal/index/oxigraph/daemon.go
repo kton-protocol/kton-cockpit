@@ -62,6 +62,10 @@ type lock struct {
 	// Engine is the container engine that started it, so a restart that flushes its store (flush.go) uses
 	// the same; empty in a lock written before it was recorded (then the default engine).
 	Engine string `json:"engine,omitempty"`
+	// Restart is the engine's restart policy the container runs under: "no" since the cockpit starts it itself
+	// (cockpit-runtime 058fffc9). Empty in a lock written before, whose container may run unless-stopped:
+	// Ensure changes it to "no" in place (migrateRestart).
+	Restart string `json:"restart,omitempty"`
 	// A lock written by v0.5.17 also has "token" and "guarded"; they are ignored. Its daemon runs store
 	// schema 2 and is refused like any other of another schema (ErrMismatch).
 }
@@ -238,6 +242,7 @@ func Ensure(ctx context.Context, cfg *config.Config) (*Daemon, error) {
 			// it on the same store; one that asks for less leaves it, so two configurations never
 			// take turns restarting it.
 			if want, _, _ := Wanted(cfg, dir); !config.MemoryAbove(want, l.MemoryOrDefault()) {
+				migrateRestart(ctx, cfg, dir, &l)
 				return d, d.schema(ctx, true)
 			}
 		}
@@ -245,9 +250,9 @@ func Ensure(ctx context.Context, cfg *config.Config) (*Daemon, error) {
 	return start(ctx, cfg, dir, image)
 }
 
-// relocate finds a daemon the engine restarted by itself (after a crash or a reboot: it runs with
-// --restart unless-stopped) at the port it has now, which the engine chose anew, and records it in
-// the lock. It reports whether the daemon answers there.
+// relocate finds a daemon the engine restarted (a container started before its restart policy was "no", or one
+// someone restarted by hand) at the port it has now, which the engine chose anew, and records it in the lock. It
+// reports whether the daemon answers there.
 func relocate(ctx context.Context, cfg *config.Config, dir string, l *lock) bool {
 	out, err := exec.CommandContext(ctx, cfg.Raw.Execution.EngineOrDefault(), "port", l.Container, "7878/tcp").Output()
 	if err != nil {
@@ -323,9 +328,9 @@ func Up(ctx context.Context, cfg *config.Config) *Daemon {
 }
 
 const (
-	// TestDaemonEnv, set in a test binary, makes the daemons it starts restart=no and labelled TestLabel, so a
-	// killed test run leaves none the engine keeps bringing back (kunden found three from 25.11. in a restart
-	// loop). Production never sets it.
+	// TestDaemonEnv, set in a test binary, makes the daemons it starts labelled TestLabel, so the orphans of a
+	// killed test run can be found and removed (kunden found three from 25.11. in a restart loop, from before
+	// every daemon ran with --restart no). Production never sets it.
 	TestDaemonEnv = "KTON_TEST_DAEMON"
 	TestLabel     = "kton.test=1"
 )
@@ -352,11 +357,15 @@ func run(ctx context.Context, engine, dir, image, memory, memoryFrom, hostPort s
 	_ = os.Remove(filepath.Join(dir, "token"))
 	optimizeStore(ctx, engine, image, store, name+"-optimize", memory, flushAbove)
 	// Loopback only, no capabilities, as the user who owns the cache, with a memory ceiling so one
-	// unbounded query cannot take the machine down. The engine brings it back after a crash or a
-	// reboot (every lane's reads depend on it); stop removes it, so it stays stopped then.
-	restart, labels := "unless-stopped", []string(nil)
-	if os.Getenv(TestDaemonEnv) != "" { // a test's daemon: never brought back by the engine, and findable by its label
-		restart, labels = "no", []string{"--label", TestLabel}
+	// unbounded query cannot take the machine down. The engine does not bring it back (--restart no): a
+	// daemon killed for its memory, restarted by the engine, replays its whole write-ahead log inside the
+	// same limit and is killed again, in a loop no cockpit sees (cockpit-runtime 058fffc9: a 1g window's
+	// index, die 137 and start, over and over). The next query that needs it starts it here instead, which
+	// flushes a large log first (optimizeStore) and resumes a registry read where it stopped (applystep.go).
+	const restart = "no"
+	var labels []string
+	if os.Getenv(TestDaemonEnv) != "" { // a test's daemon: findable by its label
+		labels = []string{"--label", TestLabel}
 	}
 	args := []string{"run", "-d", "--name", name, "--restart", restart}
 	args = append(args, labels...)
@@ -389,8 +398,36 @@ func run(ctx context.Context, engine, dir, image, memory, memoryFrom, hostPort s
 	if err := d.schema(ctx, true); err != nil {
 		return nil, err
 	}
-	b, _ := json.MarshalIndent(lock{Container: name, URL: d.URL, Image: image, Schema: Schema, Memory: memory, MemoryFrom: memoryFrom, Engine: engine}, "", "  ")
+	b, _ := json.MarshalIndent(lock{Container: name, URL: d.URL, Image: image, Schema: Schema, Memory: memory, MemoryFrom: memoryFrom, Engine: engine, Restart: restart}, "", "  ")
 	return d, os.WriteFile(filepath.Join(dir, "daemon.json"), b, 0o644)
+}
+
+// restartMigrations counts the containers migrateRestart changed to --restart no, for a test.
+var restartMigrations atomic.Int64
+
+// migrateRestart changes the restart policy of a daemon started before it was "no" (its lock does not say) to
+// "no", in place: the running daemon and its store stay as they are, and from then on a daemon that dies stays
+// down until the next query starts it (run). The engine's `update --restart` does it; where it cannot (an engine
+// without it), the daemon keeps its old policy until `cockpit index stop`, and the lock says so, so it is tried
+// once. It runs under the daemon lock.
+func migrateRestart(ctx context.Context, cfg *config.Config, dir string, l *lock) {
+	if l.Restart != "" || l.Container == "" {
+		return
+	}
+	engine := l.Engine
+	if engine == "" {
+		engine = cfg.Raw.Execution.EngineOrDefault()
+	}
+	l.Restart = "no"
+	if out, err := exec.CommandContext(ctx, engine, "update", "--restart", "no", l.Container).CombinedOutput(); err != nil {
+		l.Restart = "unchanged"
+		fmt.Fprintf(os.Stderr, "cockpit: the index daemon still restarts by itself (%v: %s); `cockpit index stop` once, and the next query starts it without\n",
+			err, strings.TrimSpace(string(out)))
+	} else {
+		restartMigrations.Add(1)
+	}
+	b, _ := json.MarshalIndent(l, "", "  ")
+	_ = os.WriteFile(filepath.Join(dir, "daemon.json"), b, 0o644)
 }
 
 // walSize is the total size of the write-ahead logs (RocksDB's *.log files at the store's root).
@@ -415,19 +452,26 @@ func optimizeStore(ctx context.Context, engine, image, store, name, memory strin
 		return
 	}
 	optimizeRuns.Add(1)
+	limit := optimizeMemory(memory, wal)
 	// A named container, so that one left behind (a timeout kills only the engine's CLI, not the
 	// container, which goes on holding the store's lock) is removed before serve opens the store
 	// (cockpit-runtime F2 on #282).
 	remove := func() { _ = exec.Command(engine, "rm", "-f", name).Run() }
 	remove()
-	fmt.Fprintf(os.Stderr, "cockpit: flushing %.1f GB of the index store's write-ahead log before start…\n", float64(wal)/(1<<30))
+	if limit != memory {
+		fmt.Fprintf(os.Stderr, "cockpit: flushing %.1f GB of the index store's write-ahead log before start, in %s (the daemon's %s cannot replay it)…\n", float64(wal)/(1<<30), limit, memory)
+	} else {
+		fmt.Fprintf(os.Stderr, "cockpit: flushing %.1f GB of the index store's write-ahead log before start…\n", float64(wal)/(1<<30))
+	}
 	began := time.Now()
 	ctx, cancel := context.WithTimeout(ctx, optimizeWait)
 	defer cancel()
 	// The same memory as the daemon: a replay of several GB, unbounded, would take it from every lane
-	// on a shared host (cockpit-runtime F1 on #282).
+	// on a shared host (cockpit-runtime F1 on #282). Unless the log is too large to replay in it: then the
+	// optimize is killed for its memory as the daemon would be, the daemon starts on the log as it is and is
+	// killed replaying it, and every query after does the same (cockpit-runtime 058fffc9).
 	args := []string{"run", "--rm", "--name", name,
-		"--memory", memory, "--network", "none",
+		"--memory", limit, "--network", "none",
 		"--user", fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid()),
 		"--cap-drop=ALL", "--security-opt=no-new-privileges",
 		"--volume", store + ":/data", image}
@@ -441,8 +485,20 @@ func optimizeStore(ctx context.Context, engine, image, store, name, memory strin
 		return
 	}
 	fmt.Fprintf(os.Stderr, "cockpit: flushed the index store's write-ahead log in %s\n", time.Since(began).Round(time.Second))
-	appendFlushLog(filepath.Dir(store), fmt.Sprintf("%s flush at start (pid %d): flushed %.2f GB of write-ahead log in %.0f s\n",
-		time.Now().UTC().Format(time.RFC3339), os.Getpid(), float64(wal)/(1<<30), time.Since(began).Seconds()))
+	appendFlushLog(filepath.Dir(store), fmt.Sprintf("%s flush at start (pid %d): flushed %.2f GB of write-ahead log in %.0f s, in %s\n",
+		time.Now().UTC().Format(time.RFC3339), os.Getpid(), float64(wal)/(1<<30), time.Since(began).Seconds(), limit))
+}
+
+// optimizeMemory is the memory the optimize of a log of wal bytes runs in: the daemon's, unless replaying the log
+// needs more. Replaying holds about the log in memory, and somewhat more (a 0.67 GB log: killed at 768m, done at
+// 1g), so a log above half the daemon's memory less 256 MiB gets twice itself and 256 MiB, once, for the seconds
+// the optimize takes; the daemon then starts in its own memory on a store with no log to replay.
+func optimizeMemory(memory string, wal int64) string {
+	need := 2*wal + 256<<20
+	if n, ok := config.MemoryBytes(memory); ok && n >= need {
+		return memory
+	}
+	return strconv.FormatInt((need+1<<20-1)>>20, 10) + "m"
 }
 
 // Stop stops the machine's daemon. Its store stays; the next start serves it again.

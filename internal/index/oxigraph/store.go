@@ -583,7 +583,7 @@ func (d *Daemon) apply(ctx context.Context, layer, dir string, trusted []ed25519
 					}
 					kg[pregistry.HeldKey(rec)] = g
 				}
-				if lost, err := d.lostRecords(ctx, reg, s.held, held, kg); err != nil {
+				if lost, err := d.lostRecords(ctx, reg, s.held, held, kg, s.arrivals); err != nil {
 					return false, false, err
 				} else if lost {
 					since, recs = 0, r.Records(0)
@@ -611,7 +611,7 @@ func (d *Daemon) apply(ctx context.Context, layer, dir string, trusted []ed25519
 				for _, rec := range recs {
 					kg[nregistry.HeldKey(rec)] = nanopub.RecordBase(rec.ClaimID)
 				}
-				if lost, err := d.lostRecords(ctx, reg, s.held, held, kg); err != nil {
+				if lost, err := d.lostRecords(ctx, reg, s.held, held, kg, s.arrivals); err != nil {
 					return false, false, err
 				} else if lost {
 					since, recs = 0, r.Records(0)
@@ -647,20 +647,26 @@ func (d *Daemon) apply(ctx context.Context, layer, dir string, trusted []ed25519
 	// records and attribution are added first, what the registry no longer holds is removed after,
 	// and the position, cursor and keys are replaced together last. A registry half read is either
 	// stale (its position not yet written) or a superset of what it was, never a subset.
-	var recs, meta strings.Builder
-	m := func(s, p, o string) { fmt.Fprintf(&meta, "%s <%s%s> %s <%s> .\n", s, kNS, p, o, indexGraph) }
+	//
+	// What it brings is written in bounded steps (applystep.go): each step is at most applyStepRecords records
+	// or applyStepBytes of quads, one load per step, and the step's load carries the progress marker that says
+	// how far this read got. A read that dies (the daemon killed for its memory, the process gone) resumes at
+	// the last step written, not at the first record.
 	regID := strings.TrimPrefix(reg, kNS+"reg:")
 	heldNow, attestsNow := map[string]bool{}, map[string]bool{}
 	// What this registry brings for the first time is numbered, in the order it is read, from its own
 	// counter: the delta of a view is what arrived past the number the view was built at (ADR-022 D1.1).
 	var newHeld, newAttests []string
+	entries := make([]applyEntry, 0, len(ps)+len(byKey))
 	for _, p := range ps {
+		entries = append(entries, applyEntry{p: p, own: true})
 		newHeld = append(newHeld, p.graph)
 		for _, kid := range slices.Sorted(maps.Keys(p.attr)) {
 			newAttests = append(newAttests, p.attributionGraph(kid))
 		}
 	}
 	for _, p := range byKey {
+		entries = append(entries, applyEntry{p: p})
 		for _, kid := range slices.Sorted(maps.Keys(p.attr)) {
 			newAttests = append(newAttests, p.attributionGraph(kid))
 		}
@@ -668,11 +674,14 @@ func (d *Daemon) apply(ctx context.Context, layer, dir string, trusted []ed25519
 	if since > 0 && len(added) > 0 {
 		keyJoinReads.Add(1)
 	}
-	fresh, err := d.unseen(ctx, reg, "holds", newHeld)
+	// New to the registry: a graph it does not list, or one a read that never got to write its mark listed (numbered
+	// past the counter the index holds). The second is what makes a resumed read decide as the read it resumes did:
+	// the steps that read wrote count as new again, so they are numbered and folded into the digests as before.
+	fresh, err := d.unseen(ctx, reg, "holds", newHeld, s.arrivals)
 	if err != nil {
 		return false, false, err
 	}
-	freshAttest, err := d.unseen(ctx, reg, "attests", newAttests)
+	freshAttest, err := d.unseen(ctx, reg, "attests", newAttests, s.arrivals)
 	if err != nil {
 		return false, false, err
 	}
@@ -688,7 +697,21 @@ func (d *Daemon) apply(ctx context.Context, layer, dir string, trusted []ed25519
 			return false, false, err
 		}
 	}
+	// The read this one continues, if one with the same inputs wrote steps and died before its mark.
+	token := applyToken(layer, reg, now, since, s, want, epoch, entries)
+	from, err := d.appliedSoFar(ctx, reg, token)
+	if err != nil {
+		return false, false, err
+	}
+	if from > len(entries) {
+		from = 0
+	}
+	if from > 0 {
+		applyResumes.Add(1)
+	}
 	arrivals := s.arrivals
+	var recs, meta strings.Builder
+	m := func(s, p, o string) { fmt.Fprintf(&meta, "%s <%s%s> %s <%s> .\n", s, kNS, p, o, indexGraph) }
 	arrive := func(g string, isNew map[string]bool) {
 		if isNew[g] {
 			arrivals++
@@ -696,17 +719,24 @@ func (d *Daemon) apply(ctx context.Context, layer, dir string, trusted []ed25519
 			m("<"+g+">", "arrived:"+regID, fmt.Sprintf(`"%d"^^<%s>`, arrivals, xsdInteger))
 		}
 	}
-	for _, p := range ps {
-		recs.Write(p.own)
-		m("<"+reg+">", "holds", "<"+p.graph+">")
-		m("<"+p.graph+">", "layer", nqLit(p.layer))
-		heldNow[p.graph] = true
-		arrive(p.graph, fresh)
+	// add writes what e brings into meta and recs, and counts it held or attested; the entries before from are
+	// added too, to number exactly as the read that wrote them did, and their writing is dropped.
+	add := func(e applyEntry) {
+		p := e.p
+		if e.own {
+			recs.Write(p.own)
+			m("<"+reg+">", "holds", "<"+p.graph+">")
+			m("<"+p.graph+">", "layer", nqLit(p.layer))
+			heldNow[p.graph] = true
+			arrive(p.graph, fresh)
+		}
 		for _, kid := range slices.Sorted(maps.Keys(p.attr)) {
 			recs.Write(p.attr[kid])
 			g := p.attributionGraph(kid)
 			// Attribution belongs to the registry that holds the signature: another registry's copy
 			// of the same record may carry fewer signatures, and must not be attributed by this one.
+			// What a key added signed before the cursor is filed as a full read files it; the record itself,
+			// held already, is not written again.
 			m("<"+reg+">", "attests", "<"+g+">")
 			m("<"+g+">", "of", "<"+p.graph+">")
 			m("<"+g+">", "keyid", nqLit(kid))
@@ -714,41 +744,57 @@ func (d *Daemon) apply(ctx context.Context, layer, dir string, trusted []ed25519
 			arrive(g, freshAttest)
 		}
 	}
-	// What a key added signed before the cursor: its attribution, filed as a full read files it; the record
-	// itself, held already, is not written again.
-	for _, p := range byKey {
-		for _, kid := range slices.Sorted(maps.Keys(p.attr)) {
-			recs.Write(p.attr[kid])
-			g := p.attributionGraph(kid)
-			m("<"+reg+">", "attests", "<"+g+">")
-			m("<"+g+">", "of", "<"+p.graph+">")
-			m("<"+g+">", "keyid", nqLit(kid))
-			attestsNow[g] = true
-			arrive(g, freshAttest)
+	for _, e := range entries[:from] {
+		add(e)
+	}
+	meta.Reset()
+	recs.Reset()
+	for lo := from; lo < len(entries); {
+		hi, size := lo, int64(0)
+		for hi < len(entries) && hi-lo < applyStepRecords && (hi == lo || size+entries[hi].size() <= applyStepBytes) {
+			size += entries[hi].size()
+			add(entries[hi])
+			hi++
 		}
-	}
-	links := linkNQuads(chain)
-	if links != "" {
-		meta.WriteString(links)
-	}
-	// What the registry holds is written before the quads of what it holds. A sweep that evicts another
-	// registry drops a record's graphs only where no other registry holds the record, decided in the same
-	// update (evict.go): with the holds first, either the sweep runs before them and the quads written after
-	// bring the graph back, or it runs after and finds the hold and keeps the graph. Written the other way
-	// round, a sweep between the quads and the holds drops quads that are then claimed held. Nothing here is
-	// read before the position is marked (below), and a crash between the two loads leaves the position as it
-	// was, so the next read writes the quads again.
-	if meta.Len() > 0 {
-		if err := d.load(ctx, "application/n-quads", meta.String()); err != nil {
-			return false, false, fmt.Errorf("recording what was loaded: %w", err)
+		// What the registry holds is written before the quads of what it holds. A sweep that evicts another
+		// registry drops a record's graphs only where no other registry holds the record, decided in the same
+		// update (evict.go): with the holds first, either the sweep runs before them and the quads written after
+		// bring the graph back, or it runs after and finds the hold and keeps the graph. Written the other way
+		// round, a sweep between the quads and the holds drops quads that are then claimed held. Nothing here is
+		// read before the position is marked (below). A kill between the two loads leaves the step's marker
+		// unwritten, so the read resumes at this step and writes both again: the same holds with the same numbers
+		// (the step's graphs count as new again, see fresh), then the quads.
+		if meta.Len() > 0 {
+			if err := d.load(ctx, "application/n-quads", meta.String()); err != nil {
+				return false, false, fmt.Errorf("recording what was loaded: %w", err)
+			}
 		}
-	}
-	if applyHook != nil {
-		applyHook(reg)
-	}
-	if recs.Len() > 0 {
+		if applyHook != nil {
+			applyHook(reg)
+		}
+		// The step's quads and its marker in one load: the store applies a load whole or not at all, so the
+		// marker never says more than the store holds.
+		fmt.Fprintf(&recs, "<%s> <%s> %s <%s> .\n", reg, appliedP, nqLit(token+" "+strconv.Itoa(hi)), indexGraph)
 		if err := d.load(ctx, "application/n-quads", recs.String()); err != nil {
 			return false, false, fmt.Errorf("loading records: %w", err)
+		}
+		meta.Reset()
+		recs.Reset()
+		applySteps.Add(1)
+		appliedEntries.Add(int64(hi - lo))
+		if applyStepHook != nil {
+			if err := applyStepHook(reg, hi); err != nil {
+				return false, false, err
+			}
+		}
+		lo = hi
+	}
+	if from == len(entries) && applyHook != nil { // nothing left to write: the point between holds and quads all the same
+		applyHook(reg)
+	}
+	if links := linkNQuads(chain); links != "" {
+		if err := d.load(ctx, "application/n-quads", links); err != nil {
+			return false, false, fmt.Errorf("recording the chain links: %w", err)
 		}
 	}
 	if since == 0 {
@@ -802,7 +848,8 @@ DELETE WHERE { GRAPH <%[1]s> { <%[2]s> <%[3]sarrivals> ?d } } ;
 DELETE WHERE { GRAPH <%[1]s> { <%[2]s> <%[3]sheld> ?h } } ;
 DELETE WHERE { GRAPH <%[1]s> { <%[2]s> <%[3]sstat> ?st } } ;
 DELETE WHERE { GRAPH <%[1]s> { <%[2]s> <%[3]sdigested> ?dg } } ;
-%[5]s%[6]s`, indexGraph, reg, kNS, mark.String(), kernel.String(), whileEpoch(epoch, indexGraph, mark.String()))
+DELETE WHERE { GRAPH <%[1]s> { <%[2]s> <%[7]s> ?ap } } ;
+%[5]s%[6]s`, indexGraph, reg, kNS, mark.String(), kernel.String(), whileEpoch(epoch, indexGraph, mark.String()), appliedP)
 	if applyMarkHook != nil {
 		applyMarkHook(reg)
 	}
@@ -862,14 +909,14 @@ func kernelPosition(layer, dir string) (core.Position, error) {
 // bumps the generation the patch gate (ADR-022) compares. Held detects loss, not a forger who plants
 // records that cancel it (XOR is linear), and held is the kernel's own count, so lines the kernel does not
 // deliver cannot be planted to cancel a loss.
-func (d *Daemon) lostRecords(ctx context.Context, reg, stored, held string, keyGraph map[string]string) (bool, error) {
+func (d *Daemon) lostRecords(ctx context.Context, reg, stored, held string, keyGraph map[string]string, past int) (bool, error) {
 	var gs []string
 	for _, g := range keyGraph {
 		if g != "" {
 			gs = append(gs, g)
 		}
 	}
-	fresh, err := d.unseen(ctx, reg, "holds", gs)
+	fresh, err := d.unseen(ctx, reg, "holds", gs, past)
 	if err != nil {
 		return false, err
 	}

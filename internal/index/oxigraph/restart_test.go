@@ -14,9 +14,8 @@ import (
 	"github.com/kton-protocol/kton-cockpit/internal/index/oxigraph"
 )
 
-// The daemon runs with --restart unless-stopped, so the engine brings it back after a crash or a
-// reboot; the next cockpit finds it at the port the engine chose anew and uses it, on its store,
-// rather than starting another.
+// A daemon the engine restarted (one started before its policy was --restart no, or restarted by hand) is found at
+// the port the engine chose anew and used, on its store, rather than another started.
 func TestOxigraph_ADaemonTheEngineRestartedIsFoundAgain(t *testing.T) {
 	ctx := context.Background()
 	t.Setenv(oxigraph.TestDaemonEnv, "") // this test is about the production restart policy
@@ -45,12 +44,12 @@ func TestOxigraph_ADaemonTheEngineRestartedIsFoundAgain(t *testing.T) {
 		}
 		return strings.TrimSpace(string(out))
 	}
-	if p := inspect("{{.HostConfig.RestartPolicy.Name}}"); p != "unless-stopped" {
-		t.Fatalf("want restart policy unless-stopped, got %q", p)
+	if p := inspect("{{.HostConfig.RestartPolicy.Name}}"); p != "no" {
+		t.Fatalf("want restart policy no, got %q", p)
 	}
 	id := inspect("{{.Id}}")
 
-	// What the engine does after a crash: the same container, started again, its port chosen anew.
+	// The same container, started again, its port chosen anew.
 	if out, err := exec.Command("docker", "restart", l.Container).CombinedOutput(); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}

@@ -169,3 +169,24 @@ func TestFlushAbove_FollowsTheMemoryLimit(t *testing.T) {
 		}
 	}
 }
+
+// The flush at start replays the log in the daemon's memory while that holds it, and in twice the log and 256 MiB
+// when it does not: a 0.67 GB log was killed at 768m and flushed at 1g (cockpit-runtime 058fffc9).
+func TestOptimizeMemory_ALogTheDaemonCannotReplayGetsMore(t *testing.T) {
+	for _, c := range []struct {
+		memory string
+		wal    int64
+		want   string
+	}{
+		{"2g", 100 << 20, "2g"},
+		{"4g", 1536 << 20, "4g"},   // the hub's round: 1.5 GB of log in a 4g daemon
+		{"1g", 384 << 20, "1g"},    // exactly 2 x 384 MiB + 256 MiB
+		{"1g", 385 << 20, "1026m"}, // a little more
+		{"1g", 670 << 20, "1596m"}, // the persona window's loop
+		{"not a limit", 1 << 20, "258m"},
+	} {
+		if got := optimizeMemory(c.memory, c.wal); got != c.want {
+			t.Errorf("optimizeMemory(%s, %d MiB) = %s, want %s", c.memory, c.wal>>20, got, c.want)
+		}
+	}
+}

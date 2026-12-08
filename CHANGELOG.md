@@ -13,6 +13,18 @@
   serve's `federation/list` carry it per source as `pull` (Go `cockpit.LastPulls`), and serve sends
   `events/sourcePullFailed {source, error, at}` when a recorded pull failed (SPEC §9.8, SPEC §12.5).
 
+### Fixed
+
+- **A large registry no longer takes the index daemon down, and a killed daemon is no longer restarted into the
+  same death** (cockpit-runtime 058fffc9, hub 08.12.). A registry is written into the store in bounded steps (at
+  most 2000 records or 8 MiB of quads per load, each load one transaction), and each step's load carries a marker
+  of how far the read got: a read that dies resumes at its last step instead of at the first record, and ends with
+  what one uninterrupted read writes (SPEC §12.4). The daemon runs with `--restart no`: one killed for its memory
+  stays down, and the next query starts it through the cockpit's start, which flushes a large write-ahead log
+  first; a daemon started before with `unless-stopped` is changed to `no` in place at the next query, once. The
+  flush at start runs in more memory than the daemon's (twice the log and 256 MiB) when the daemon's limit
+  cannot replay the log; at the daemon's limit it was killed as the daemon was (a 0.67 GB log: killed at 768m).
+
 ## v0.5.24 — 2026-12-08
 
 A listener pulls its git sources (#447, MH 08.12.): personas federating each other by branches of one remote
