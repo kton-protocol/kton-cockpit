@@ -2,6 +2,7 @@ package sessionmod
 
 import (
 	"context"
+	"encoding/json"
 
 	"bytes"
 	"fmt"
@@ -849,7 +850,11 @@ func TestRetryPressesNothingIntoADialog(t *testing.T) {
 
 // serve offers session/list and session/wakes, read only, on the serve process's own instance (ui-shell 08.12.).
 func TestServeMethods(t *testing.T) {
-	ms := methods()
+	m, ok := module.Lookup("session")
+	if !ok {
+		t.Fatal("the session module is not registered")
+	}
+	ms := m.Methods
 	for _, name := range []string{"session/list", "session/wakes"} {
 		if _, ok := ms[name]; !ok {
 			t.Fatalf("%s is not offered", name)
@@ -865,6 +870,8 @@ func TestServeMethods(t *testing.T) {
 	call := func(name string, p any) (any, error) { return ms[name].Call(ctx, nil, "", p) }
 	if l, err := call("session/list", ms["session/list"].Params()); err != nil || len(l.([]State)) != 0 {
 		t.Fatalf("empty instance: list %v, %v", l, err)
+	} else if b, _ := json.Marshal(l); string(b) != "[]" {
+		t.Fatalf("an empty list is [] as the command prints it, got %s", b)
 	}
 	if w, err := call("session/wakes", ms["session/wakes"].Params()); err != nil || len(w.([]WakeState)) != 0 {
 		t.Fatalf("empty instance: wakes %v, %v", w, err)
