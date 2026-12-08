@@ -1972,22 +1972,22 @@ if (seed.w?.proposal && selected("W")) {
     // the cockpit's `ask kept` (kton-cockpit #442): an older cockpit refuses the query as unknown, and the step is skipped
     const probe = await cockpit(["ask", "kept", `sha256:${"0".repeat(64)}`, "--json"], undefined, { repo: "repo-w" });
     if (/unknown query/i.test(`${probe.stderr}${probe.stdout}`)) return void console.log("skipped W.14: this cockpit has no ask kept (kton-cockpit #442)");
-    const file = `${WORK}/repo-w/e2e-kept.txt`;
-    const original = "the original, signed content\n";
+    const file = `${WORK}/repo-w/e2e-kept.json`;
+    const original = '{"note": "the original, signed content"}\n';
     writeFileSync(file, original);
     // tracked by git where git is at hand (the signed copy then goes to the shared store); untracked otherwise (this checkout's)
     try {
-      execFileSync("git", ["-C", `${WORK}/repo-w`, "add", "e2e-kept.txt"], { stdio: "ignore" });
+      execFileSync("git", ["-C", `${WORK}/repo-w`, "add", "e2e-kept.json"], { stdio: "ignore" });
     } catch {}
     const say = (subject, extra = []) => cockpit(["say", "responsible", subject, "lane=e2e-kept", "areas=e2e-kept", ...extra, "--as", "qa-relay", "--scope", "lanes", "--json"], undefined, { repo: "repo-w" });
-    const first = await say("e2e-kept.txt");
+    const first = await say("e2e-kept.json");
     check(first.code === 0, "a claim about the file was said", 0, `${first.code} ${first.stderr.slice(0, 200)}`);
     const id1 = JSON.parse(first.stdout).claimId;
     // a second claim about the first, which has no title: its reference reads "<template> by <signer>"
     const second = await say(id1);
     check(second.code === 0, "a claim about that claim was said", 0, `${second.code} ${second.stderr.slice(0, 200)}`);
     const id2 = JSON.parse(second.stdout).claimId;
-    writeFileSync(file, "changed afterwards\n");
+    writeFileSync(file, '{"note": "changed afterwards"}\n');
     await warm("repo-w");
     await closeEditors();
     await runCommand("kton workbench: open by id");
@@ -2000,11 +2000,19 @@ if (seed.w?.proposal && selected("W")) {
     await inputQuick(id1.slice(7, 19));
     const f = await frameWithSel('[data-testid="signed-file"]', PT(60000));
     const row = ((await f.locator('[data-testid="signed-file"]').first().textContent()) ?? "").replace(/\s+/g, " ");
-    check(/e2e-kept\.txt/.test(row) && /changed since/.test(row) && /Compare with working copy/.test(row), "the row shows the path, 'changed since' and Compare", "e2e-kept.txt · signed … · changed since · Compare with working copy", row);
+    check(/e2e-kept\.json/.test(row) && /changed since/.test(row) && /Compare with working copy/.test(row), "the row shows the path, 'changed since' and Compare", "e2e-kept.json · signed … · changed since · Compare with working copy", row);
     await f.locator('[data-testid="signed-open"]').first().click();
-    await page.locator(".tab.active", { hasText: "e2e-kept.txt (signed" }).first().waitFor({ timeout: 30000 });
+    await page.locator(".tab.active", { hasText: "e2e-kept.json (signed" }).first().waitFor({ timeout: 30000 });
     // Monaco writes every space of a line as a no-break space (U+00A0): the text is read with them as plain spaces
     await page.waitForFunction(() => /the original, signed content/.test([...document.querySelectorAll(".monaco-editor .view-lines")].map((e) => (e.textContent ?? "").replace(/\u00a0/g, " ")).join("\n")), undefined, { timeout: 30000 });
+    // highlighting: the tab takes the language of the original file name (.json), read from the status bar's language item
+    const mode = status().locator('[id="status.editor.mode"]');
+    if (await mode.first().waitFor({ timeout: 10000 }).then(() => true, () => false)) {
+      const lang = ((await mode.first().textContent()) ?? "").trim();
+      check(/^JSON\b/.test(lang), "the signed version is highlighted as JSON (the language of the original name)", "JSON", lang);
+    } else {
+      console.log("skipped W.14's language check: the status bar shows no language item in this window");
+    }
     const shown = [...(await page.locator(".monaco-editor .view-lines").allTextContents())].join("\n").replace(/\u00a0/g, " ");
     check(!/changed afterwards/.test(shown), "the tab shows the signed content, not the working copy");
     await shot("w-signed-version");
