@@ -97,3 +97,11 @@ test("index registries: readBy is read as the list of repository roots (absent f
   assert.deepEqual(l.registries[0]?.readBy, ["/r"]);
   assert.equal(l.registries[1]?.readBy, undefined);
 });
+
+test("federation list: the branch a source reads is kept (the remote is url), absent when the source reads the default branch", () => {
+  const row = { name: "b", kind: "git", url: "git@h:o/r.git", branch: "branch-b", readAt: "abc", records: 1, claims: 1, verifiedRecords: 1, verifiedClaims: 1 };
+  const [a, b] = parseFederation([row, { ...row, name: "c", branch: undefined }]);
+  assert.equal(a?.branch, "branch-b");
+  assert.equal(a?.url, "git@h:o/r.git");
+  assert.equal(b?.branch, undefined);
+});

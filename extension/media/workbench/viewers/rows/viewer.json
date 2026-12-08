@@ -20,6 +20,9 @@
   "line2": {
    "set": "literal"
   },
+  "narrowKeep": {
+   "set": "literal"
+  },
   "pick": "literal",
   "open": "literal",
   "rules": {
