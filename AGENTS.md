@@ -53,7 +53,7 @@ A published GitHub release gets its binaries, the workbench VSIX and `SHA256SUMS
 `.github/workflows/release.yml`; nobody attaches hand-built ones.
 
 ```bash
-go build -ldflags "-X github.com/kton-protocol/kton-cockpit/cockpit/cli.Version=v0.5.24" -o bin/cockpit ./cmd/cockpit
+go build -ldflags "-X github.com/kton-protocol/kton-cockpit/cockpit/cli.Version=v0.5.25" -o bin/cockpit ./cmd/cockpit
 cockpit version
 ```
 
