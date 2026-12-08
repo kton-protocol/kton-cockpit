@@ -3,7 +3,7 @@
 // every other event are skipped, not kept; nothing here renders HTML or fetches an address named in a trace. The archive's
 // bytes are used only after they hash to the sha256 of the run-artifact claim (readArtifact), and the parse is cached by it.
 import { readArtifact, type ArtifactTarget } from "../ui/artifacts.js";
-import { listZip, readEntry } from "./zip.js";
+import { listZip, readEntry, type ZipEntry } from "./zip.js";
 
 /** What the shell says for a trace that was removed before it was recorded (the run folder holds `trace.zip.REMOVED`). */
 export const REMOVED_TEXT = "Trace removed: it held a secret that couldn't be cleaned";
@@ -33,12 +33,26 @@ export interface TraceCall {
   readonly error?: string;
 }
 
+/** One screencast frame: when it was taken (trace time, ms) and the name of its jpeg under resources/. */
+export interface TraceFrame {
+  readonly timestamp: number;
+  readonly resource: string;
+}
+
+/** A frame counts for t when it was taken at or after t, and within this many ms. */
+export const FRAME_WINDOW_MS = 500;
+/** One frame's jpeg is read up to this many bytes. */
+export const MAX_FRAME_BYTES = 4 * 1024 * 1024;
+const MAX_FRAMES = 20_000;
+
 export interface Trace {
   readonly sha256: string;
   /** the context-options line's clocks: monotonic = monotonicTime + (wall - wallTime) */
   readonly wallTime?: number;
   readonly monotonicTime?: number;
   readonly calls: readonly TraceCall[];
+  /** the screencast frames in time order (names only: the jpegs are read when one is shown) */
+  readonly frames: readonly TraceFrame[];
   /** first start to last end, in ms */
   readonly durationMs: number;
   /** the index of the first call with an error */
@@ -60,11 +74,12 @@ export function parseTraceLines(text: string): Omit<Trace, "sha256"> {
   let wallTime: number | undefined;
   let monotonicTime: number | undefined;
   const byId = new Map<string, { -readonly [K in keyof TraceCall]: TraceCall[K] }>();
+  const frames: TraceFrame[] = [];
   const order: Array<{ -readonly [K in keyof TraceCall]: TraceCall[K] }> = [];
   for (const line of text.split("\n")) {
     if (line === "" || line.length > 4_000_000) continue;
-    // only these three kinds are parsed (the line's type comes first, after a version at most): the big snapshot lines are never decoded
-    const kind = /^\{(?:"version":\d+,)?"type":"(context-options|before|after)"/.exec(line)?.[1];
+    // only these four kinds are parsed (the line's type comes first, after a version at most): the big snapshot lines are never decoded
+    const kind = /^\{(?:"version":\d+,)?"type":"(context-options|before|after|screencast-frame)"/.exec(line)?.[1];
     if (!kind) continue;
     let e: Record<string, unknown>;
     try {
@@ -75,6 +90,10 @@ export function parseTraceLines(text: string): Omit<Trace, "sha256"> {
     if (kind === "context-options") {
       wallTime = num(e["wallTime"]);
       monotonicTime = num(e["monotonicTime"]);
+    } else if (kind === "screencast-frame") {
+      const ts = num(e["timestamp"]);
+      const resource = str(e["sha1"], 200);
+      if (ts !== undefined && resource && frames.length < MAX_FRAMES) frames.push({ timestamp: ts, resource });
     } else if (kind === "before") {
       const callId = str(e["callId"], 200);
       const method = str(e["method"], 100);
@@ -101,37 +120,81 @@ export function parseTraceLines(text: string): Omit<Trace, "sha256"> {
   const first = order[0]?.startMs ?? 0;
   const last = order.reduce((m, c) => Math.max(m, c.endMs ?? c.startMs), first);
   const failing = order.find((c) => c.error !== undefined)?.index;
-  return { ...(wallTime !== undefined ? { wallTime } : {}), ...(monotonicTime !== undefined ? { monotonicTime } : {}), calls: order, durationMs: last - first, ...(failing !== undefined ? { firstFailing: failing } : {}) };
+  frames.sort((a, b) => a.timestamp - b.timestamp);
+  return { ...(wallTime !== undefined ? { wallTime } : {}), ...(monotonicTime !== undefined ? { monotonicTime } : {}), calls: order, frames, durationMs: last - first, ...(failing !== undefined ? { firstFailing: failing } : {}) };
+}
+
+/** The first frame taken at or after `ms` and within FRAME_WINDOW_MS of it; undefined when there is none. */
+export function frameAt(frames: readonly TraceFrame[], ms: number): TraceFrame | undefined {
+  const f = frames.find((x) => x.timestamp >= ms);
+  return f && f.timestamp - ms <= FRAME_WINDOW_MS ? f : undefined;
+}
+
+/** Whether the bytes start as a JPEG (SOI and a marker). */
+export const isJpeg = (b: Uint8Array): boolean => b.length > 4 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff;
+
+/** What one call's frame is: a data URL of a jpeg, or why there is none (muted text). */
+export type FrameReply = { readonly src: string } | { readonly none: string };
+
+/** `3.2 s`: a trace time shown from the first call's start. */
+const secs = (ms: number): string => `${(Math.max(0, ms) / 1000).toFixed(1)} s`;
+
+/** A verified archive: its parse, and the means to read one frame's jpeg when it is shown (never all up front). */
+export class TraceSource {
+  constructor(
+    readonly trace: Trace,
+    private readonly bytes: Buffer,
+    private readonly entries: readonly ZipEntry[],
+  ) {}
+  /** The trace time of a call, from the start of the first call. */
+  timeOf(index: number): number | undefined {
+    const c = this.trace.calls[index - 1];
+    return c ? c.startMs - (this.trace.calls[0]?.startMs ?? 0) : undefined;
+  }
+  /** The frame at the start of call `index`: only that jpeg is read, and only if it is a JPEG. */
+  frame(index: number): FrameReply {
+    const c = this.trace.calls[index - 1];
+    if (!c) return { none: "No such call" };
+    const at = secs(c.startMs - (this.trace.calls[0]?.startMs ?? 0));
+    const f = frameAt(this.trace.frames, c.startMs);
+    if (!f) return { none: `No frame within 0.5 s of ${at}` };
+    const e = this.entries.find((x) => x.name === `resources/${f.resource}`);
+    if (!e) return { none: `No frame within 0.5 s of ${at}` };
+    const data = readEntry(this.bytes, e, MAX_FRAME_BYTES);
+    if (typeof data === "string") return { none: `The frame at ${at} cannot be read` };
+    if (!isJpeg(data)) return { none: `The frame at ${at} is not a JPEG: not shown` };
+    return { src: `data:image/jpeg;base64,${data.toString("base64")}` };
+  }
 }
 
 /** The calls of a trace archive's bytes, or why it cannot be read. */
-export function parseTraceZip(bytes: Buffer, sha256: string): Trace | { why: string } {
+export function parseTraceZip(bytes: Buffer, sha256: string): TraceSource | { why: string } {
   const entries = listZip(bytes);
   if (typeof entries === "string") return { why: entries };
   const e = entries.find((x) => x.name === "trace.trace");
   if (!e) return { why: "the archive has no trace.trace" };
   const data = readEntry(bytes, e, MAX_TRACE_BYTES);
   if (typeof data === "string") return { why: data };
-  return { sha256, ...parseTraceLines(data.toString("utf8")) };
+  return new TraceSource({ sha256, ...parseTraceLines(data.toString("utf8")) }, bytes, entries);
 }
 
 export type ReadBytes = (root: string, t: ArtifactTarget) => ReturnType<typeof readArtifact>;
 
-/** Reads traces from the artifacts root; the parse of a verified archive is kept by its sha256 (a few at a time). */
+/** Reads traces from the artifacts root; a verified archive and its parse are kept by its sha256 (a few at a time). */
 export class TraceReader {
-  private readonly cache = new Map<string, Trace>();
+  private readonly cache = new Map<string, TraceSource>();
   constructor(
     private readonly readBytes: ReadBytes = readArtifact,
-    private readonly keep = 8,
+    private readonly keep = 4,
   ) {}
-  async read(root: string, t: ArtifactTarget): Promise<{ trace: Trace } | { why: string }> {
+  async read(root: string, t: ArtifactTarget): Promise<{ trace: Trace; source: TraceSource } | { why: string }> {
     if (isRemovedTrace(t)) return { why: REMOVED_TEXT };
     if (!isTrace(t)) return { why: `${t.name} is not a trace archive` };
     const hit = this.cache.get(t.sha256);
     if (hit) {
       this.cache.delete(t.sha256);
       this.cache.set(t.sha256, hit);
-      return { trace: hit };
+      return { trace: hit.trace, source: hit };
     }
     const r = await this.readBytes(root, t);
     if (!("bytes" in r)) return r;
@@ -139,6 +202,6 @@ export class TraceReader {
     if ("why" in parsed) return { why: `${t.run}/${t.name}: ${parsed.why}` };
     this.cache.set(t.sha256, parsed);
     while (this.cache.size > this.keep) this.cache.delete(this.cache.keys().next().value as string);
-    return { trace: parsed };
+    return { trace: parsed.trace, source: parsed };
   }
 }

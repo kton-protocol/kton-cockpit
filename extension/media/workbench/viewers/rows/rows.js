@@ -776,7 +776,6 @@ export function tiers(shown, o = {}, narrow = false, known = () => true) {
   return { line1, line2, details };
 }
 
-/** A hex string of 16 or more characters (a hash or a commit id, with or without "sha256:"). */
 export const REMOVED_TEXT = "Trace removed: it held a secret that couldn't be cleaned";
 export const isRemovedTrace = (name) => /(^|\/)trace[^/]*\.zip\.REMOVED$/i.test(String(name));
 export const isTraceName = (name) => /(^|\/)trace[^/]*\.zip$/i.test(String(name));
@@ -794,6 +793,7 @@ export function artifactOf(cols, row, value) {
   const sha = /^sha256:/.test(sha256) ? sha256 : `sha256:${sha256}`;
   return { run, name, sha256: sha, ...(get("mediaType") ? { mediaType: get("mediaType") } : {}), ...(get("test") ? { test: get("test") } : {}), ...(get("unit") ? { unit: get("unit") } : {}) };
 }
+/** A hex string of 16 or more characters (a hash or a commit id, with or without "sha256:"). */
 export const isLongHex = (v) => /^(sha256:)?[0-9a-f]{16,}$/i.test(String(v));
 /** Its short form: the first 8 hex characters and an ellipsis. */
 export const shortHex = (v) => `${String(v).replace(/^(?:sha256:|https:\/\/kton\.dev\/o\/)/, "").slice(0, 8)}…`;
