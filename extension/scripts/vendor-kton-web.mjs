@@ -15,7 +15,7 @@ import { fileURLToPath } from "node:url";
 
 export const REPO = "https://github.com/gitmick/kton-web";
 export const BRANCH = "main";
-export const COMMIT = "ed6c459";
+export const COMMIT = "8ccb56b";
 export const FILES = [
   // kton-web's licence (Apache-2.0 since f59275b, MH 19.11.)
   "LICENSE",
@@ -89,6 +89,11 @@ export const TEST_PACKAGE = [
   "viewers/needs/viewer.json",
   "viewers/probe/probe.js",
   "viewers/probe/viewer.json",
+  "queries/same.rq",
+  "ui/blocks/asks.json",
+  "ui/compositions/test-query.json",
+  "viewers/asks/asks.js",
+  "viewers/asks/viewer.json",
 ].map((f) => `tests/packages/kton-web-test/${f}`);
 
 /** How runtime/wasm/ was built: kton-web's own recipe at COMMIT, with the kernel it pins. */

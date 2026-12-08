@@ -1,0 +1,5 @@
+{"composition": "test-query", "kind": "view",
+ "parts": [
+   {"id": "records", "heading": "Records", "blocks": [{"id": "q", "use": "asks", "query": "same"}]},
+   {"id": "approvals", "heading": "Approvals", "blocks": [{"id": "q", "use": "asks", "query": "same"}]}
+ ]}
