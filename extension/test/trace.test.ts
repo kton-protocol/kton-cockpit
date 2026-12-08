@@ -2,7 +2,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { crc32, deflateRawSync } from "node:zlib";
@@ -355,4 +356,20 @@ test("reader: the cache keeps the verified archive by sha256, and the source of 
   assert.ok("source" in a && "source" in b && a.source === b.source);
   assert.equal(reads, 1);
   assert.ok("src" in a.source.frame(1));
+});
+
+test("e2e seed: make-trace.mjs builds an archive the reader reads: three calls (the second fails), two frames that are JPEGs and differ", () => {
+  const out = join(mkdtempSync(join(tmpdir(), "mk-trace-")), "t", "trace.zip");
+  execFileSync(process.execPath, [join(process.cwd(), "test", "e2e", "make-trace.mjs"), out]);
+  const s = parseTraceZip(readFileSync(out), `sha256:${"3".repeat(64)}`);
+  assert.ok(s instanceof TraceSource);
+  assert.deepEqual(s.trace.calls.map((c) => [c.label, c.selector, c.error !== undefined]), [["click", "button#save", false], ["expect toHaveText", "#status", true], ["screenshot", undefined, false]]);
+  assert.equal(answerLine("t", s.trace), "t · failed at call 2 of 3: expect toHaveText · 1.1 s");
+  assert.equal(startIndex(s.trace), 2);
+  const a = s.frame(2);
+  const b = s.frame(3);
+  assert.ok("src" in a && "src" in b && a.src !== b.src && a.src.startsWith("data:image/jpeg;base64,"));
+  const jpg = Buffer.from((a as { src: string }).src.split(",")[1] as string, "base64");
+  assert.ok(isJpeg(jpg) && jpg.at(-2) === 0xff && jpg.at(-1) === 0xd9, "starts with SOI and ends with EOI");
+  assert.deepEqual(s.frame(1), (s.frame(2)), "the first call's frame is the one 150 ms later (the same JPEG)");
 });

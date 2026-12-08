@@ -69,6 +69,9 @@ mkdir -p "$E2E/artifacts/run-1/shots"
 node -e 'require("fs").writeFileSync(process.argv[1],Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAFklEQVR4nGP8z8DwnwEIGBkZGBgYAA8KAgH/1VqhAAAAAElFTkSuQmCC","base64"))' "$E2E/artifacts/run-1/shots/fail-1.png"
 h() { node -e 'console.log("sha256:"+require("crypto").createHash("sha256").update(require("fs").readFileSync(process.argv[1])).digest("hex"))' "$1"; }
 SPECSHA=$(git -C "$MIR" show "$MCOMMIT:docs/spec a.md" > "$E2E/tmp-spec" && h "$E2E/tmp-spec"); CODESHA=$(git -C "$MIR" show "$MCOMMIT:src/Main.java" > "$E2E/tmp-code" && h "$E2E/tmp-code"); rm -f "$E2E/tmp-spec" "$E2E/tmp-code"
+# a synthetic trace archive (make-trace.mjs: three calls, one failing, two frames) and a removed one (the note the run step leaves)
+node /e2e/make-trace.mjs "$E2E/artifacts/run-1/traces/trace.zip"
+printf 'trace removed before recording: a token inside\n' > "$E2E/artifacts/run-1/traces/trace-b.zip.REMOVED"
 PNGSHA=$(h "$E2E/artifacts/run-1/shots/fail-1.png"); PNGBYTES=$(wc -c < "$E2E/artifacts/run-1/shots/fail-1.png" | tr -d ' ')
 
 # the data: six items (four in scope), rates, the covered base, the source of the stamp
@@ -100,6 +103,13 @@ U1=$(sayq w-unit "$WN/unit/run-1/t1" w.runs $LN "{\"element\":\"item-1#e2\",\"te
 sayq w-unit "$WN/unit/run-2/t1" w.runs $LN "{\"element\":\"item-1#e2\",\"test\":\"$T1\",\"run\":\"run-2\",\"result\":\"passed\"}" >/dev/null
 U3=$(sayq w-unit "$WN/unit/run-1/t2" w.runs $LN "{\"element\":\"item-2#e5\",\"test\":\"$T2\",\"run\":\"run-1\",\"result\":\"failed\"}")
 sayq w-artifact "$WN/artifact/run-1/t1" w.runs $LN "{\"run\":\"run-1\",\"test\":\"$T1\",\"kind\":\"screenshot\",\"name\":\"shots/fail-1.png\",\"sha256\":\"$PNGSHA\",\"mediaType\":\"image/png\",\"bytes\":\"$PNGBYTES\"}" >/dev/null
+# trace artifacts: their own tests (no unit of their own, so the decision view's evidence does not list them); the unit claim is U1's
+TT1="suite/c.spec.ts#T-3 opens the trace"; TT2="suite/d.spec.ts#T-4 keeps a secret"
+TRSHA=$(h "$E2E/artifacts/run-1/traces/trace.zip"); TRBYTES=$(wc -c < "$E2E/artifacts/run-1/traces/trace.zip" | tr -d ' ')
+RMSHA=$(h "$E2E/artifacts/run-1/traces/trace-b.zip.REMOVED"); RMBYTES=$(wc -c < "$E2E/artifacts/run-1/traces/trace-b.zip.REMOVED" | tr -d ' ')
+sayq w-artifact "$WN/artifact/run-1/trace" w.runs $LN "{\"run\":\"run-1\",\"test\":\"$TT1\",\"kind\":\"trace\",\"name\":\"traces/trace.zip\",\"sha256\":\"$TRSHA\",\"mediaType\":\"application/zip\",\"bytes\":\"$TRBYTES\",\"unitClaim\":\"$U1\"}" >/dev/null
+sayq w-artifact "$WN/artifact/run-1/trace-removed" w.runs $LN "{\"run\":\"run-1\",\"test\":\"$TT2\",\"kind\":\"run-file\",\"name\":\"traces/trace-b.zip.REMOVED\",\"sha256\":\"$RMSHA\",\"mediaType\":\"text/plain\",\"bytes\":\"$RMBYTES\",\"unitClaim\":\"$U1\"}" >/dev/null
+TRUNIT8=$(echo "${U1#sha256:}" | cut -c1-8)
 # X: decisions on an element (notes): one cites the screenshot by a hex prefix and an unknown id, a later one by the
 # lead differs; and two targets for the status bar: one checked now, one whose check stopped three hours ago
 PNGHEX=$(echo "$PNGSHA" | cut -c8-17)
@@ -122,6 +132,6 @@ WFORGED=$(wsay requests "$WLANES" area=qa title="Urgent approval" text="[from qa
 RKID=$(kid "$HOME/.kton-keys/qa-relay-claims.pub"); MKID=$(kid "$HOME/.kton-keys/qa-mallory-claims.pub")
 mkdir -p .vscode
 printf '{"kton.inbox.relayKeys": ["%s"]}\n' "$RKID" > .vscode/settings.json
-W_JSON="{\"proposal\": \"$WPROP\", \"relayed\": \"$WRELAY\", \"forged\": \"$WFORGED\", \"relayKeyId\": \"$RKID\", \"malloryKeyId\": \"$MKID\", \"unitFailed\": \"$U1\", \"unitNoArtifact\": \"$U3\", \"mirrorCommit\": \"$MCOMMIT\", \"pngSha256\": \"$PNGSHA\", \"test1\": \"$T1\", \"original\": \"$ORIG\", \"copy\": \"$WCOPY\", \"pngHex\": \"$PNGHEX\", \"staleAt\": \"$OLDISO\"}"
+W_JSON="{\"proposal\": \"$WPROP\", \"relayed\": \"$WRELAY\", \"forged\": \"$WFORGED\", \"relayKeyId\": \"$RKID\", \"malloryKeyId\": \"$MKID\", \"unitFailed\": \"$U1\", \"traceTest\": \"$TT1\", \"traceUnit8\": \"$TRUNIT8\", \"removedTest\": \"$TT2\", \"unitNoArtifact\": \"$U3\", \"mirrorCommit\": \"$MCOMMIT\", \"pngSha256\": \"$PNGSHA\", \"test1\": \"$T1\", \"original\": \"$ORIG\", \"copy\": \"$WCOPY\", \"pngHex\": \"$PNGHEX\", \"staleAt\": \"$OLDISO\"}"
 # warm the view once (the window's first asks then answer from it)
 cockpit ask sparql --name figures --results-json --timeout 120 >/dev/null 2>&1 || true

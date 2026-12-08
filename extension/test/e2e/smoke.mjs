@@ -2020,6 +2020,54 @@ if (seed.w?.proposal && selected("W")) {
     rmSync(file, { force: true });
   });
 
+  await step("W", 15, "a trace opens in its own tab from Look into: the answer line, the frame at the failing call (a data: JPEG), the calls, the time strip; Down and a tick change the call and the frame; a removed trace has no act; nothing leaves the webview", async () => {
+    await closeEditors();
+    await views();
+    await openReview(W_TITLE, "Run traces", "qa.decide");
+    const rowsFrame = await frameWithSel('[data-composition="qa.decide/traces"] [data-testid="row-0-art"], [data-composition="qa.decide/traces"] [data-art-removed]', PT(60000));
+    const look = rowsFrame.locator('button[data-row-art]');
+    check((await look.count()) === 1 && /^Look into$/.test(((await look.first().textContent()) ?? "").trim()), "the trace row has one Look into act", "1 × Look into", String(await look.count()));
+    const removed = rowsFrame.locator("[data-art-removed]");
+    check((await removed.count()) === 1 && /Trace removed: it held a secret that couldn.t be cleaned/.test((await removed.first().textContent()) ?? ""), "the removed trace is a muted line with the fixed text and no act");
+    // every request from now on: none may leave for anything but the window's own origin and data: URLs
+    const origin = new URL(page.url()).origin;
+    const seen = [];
+    const onRequest = (r) => seen.push(r.url());
+    page.on("request", onRequest);
+    await look.first().click();
+    const tab = page.locator(".tab", { hasText: `Trace: ${W.traceTest} (${W.traceUnit8})` });
+    await tab.first().waitFor({ timeout: 60000 });
+    check((await tab.count()) === 1, "the tab is titled by the test and the run unit's 8 hex", `Trace: ${W.traceTest} (${W.traceUnit8})`, String(await tab.count()));
+    const f = await frameWithSel('[data-testid="trace-view"]', PT(60000));
+    const answer = ((await f.locator('[data-testid="trace-answer"]').textContent()) ?? "").replace(/\s+/g, " ").trim();
+    check(/failed at call 2 of 3: expect toHaveText · \d+\.\d s$/.test(answer) && answer.startsWith(W.traceTest), "the answer line names the test and the first failing call", `${W.traceTest} · failed at call 2 of 3: expect toHaveText · 1.1 s`, answer);
+    check((await f.locator('[data-testid="trace-call"]').count()) === 3 && (await f.locator('[data-testid="trace-error"]').count()) === 1, "three calls, one with its error line");
+    const img = f.locator('[data-testid="trace-frame-img"]');
+    const loaded = () => img.evaluate((e) => !e.hidden && e.complete && e.naturalWidth > 0 && e.src.startsWith("data:image/jpeg;base64,"));
+    await f.waitForFunction(() => { const e = document.querySelector('[data-testid="trace-frame-img"]'); return e && !e.hidden && e.complete && e.naturalWidth > 0; }, undefined, { timeout: 30000 });
+    check(await loaded(), "the frame at the failing call is an image with a data:image/jpeg source that decoded");
+    const src1 = await img.getAttribute("src");
+    const cap1 = ((await f.locator('[data-testid="trace-caption"]').textContent()) ?? "").trim();
+    check(/^#2 expect toHaveText #status · \d+\.\d s$/.test(cap1), "the caption is the selected call", "#2 expect toHaveText #status · 0.1 s", cap1);
+    check((await f.locator('[data-testid="trace-strip"] .tick').count()) === 3 && (await f.locator('[data-testid="trace-strip"] .tick.fail').count()) === 1, "the strip has a tick per call and one failing");
+    await shot("w-trace-frame");
+    await f.locator('[data-testid="trace-calls"] li[data-i="3"]').click();
+    await page.keyboard.press("ArrowUp");
+    await f.waitForFunction(() => /^#2 /.test(document.getElementById("caption")?.textContent ?? ""), undefined, { timeout: 15000 });
+    await page.keyboard.press("ArrowDown");
+    await f.waitForFunction(() => /^#3 screenshot/.test(document.getElementById("caption")?.textContent ?? ""), undefined, { timeout: 15000 });
+    await f.waitForFunction((was) => { const e = document.querySelector('[data-testid="trace-frame-img"]'); return e && !e.hidden && e.complete && e.naturalWidth > 0 && e.getAttribute("src") !== was; }, src1, { timeout: 30000 });
+    check(true, "Down moved t to the next call: the caption and the frame changed");
+    await f.locator('[data-testid="trace-strip"] .tick[data-i="1"]').click({ force: true });
+    await f.waitForFunction(() => /^#1 click button#save/.test(document.getElementById("caption")?.textContent ?? ""), undefined, { timeout: 15000 });
+    check(true, "a click on the first tick picked the first call");
+    page.off("request", onRequest);
+    const foreign = seen.filter((u) => !u.startsWith("data:") && !u.startsWith("blob:") && !u.startsWith(origin) && !u.startsWith("vscode-webview:"));
+    check(foreign.length === 0, "no request left the window while the trace was open", "none", foreign.slice(0, 3).join(" "));
+    await shot("w-trace-strip");
+    await closeEditors();
+  });
+
   await step("X", 1, "status bar: a status-item answers a line per target; a target whose check is older than its limit says 'status check stopped', never down", async () => {
     const bar = status().locator(".statusbar-item", { hasText: "target-a" }).first();
     await bar.waitFor({ timeout: 90000 });

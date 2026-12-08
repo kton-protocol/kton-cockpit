@@ -1,0 +1,28 @@
+{
+ "composition": "traces",
+ "kind": "view",
+ "subject": {
+  "kind": "claim"
+ },
+ "parts": [
+  {
+   "id": "traces",
+   "heading": "Traces",
+   "blocks": [
+    {
+     "id": "traces",
+     "use": {
+      "package": "@workbench",
+      "block": "rows"
+     },
+     "query": "trace-artifacts",
+     "empty": "show",
+     "options": {
+      "columns": ["test", "kind", "name"],
+      "openArtifact": []
+     }
+    }
+   ]
+  }
+ ]
+}

@@ -1,0 +1,12 @@
+{
+ "slot": "review-view",
+ "label": "Run traces",
+ "when": {
+  "kind": "claim"
+ },
+ "composition": "traces",
+ "order": 9,
+ "scopes": {
+  "records": "w.records"
+ }
+}
