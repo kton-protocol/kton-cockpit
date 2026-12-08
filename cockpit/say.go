@@ -327,8 +327,16 @@ func (c *Cockpit) Say(ctx context.Context, in SayRequest) (*SayResult, error) {
 	own, _ := r.OwnClaims()
 	kept, keptShared := keepSigned(ctx, cfg, keepPaths, keepWant, signedHashes(own, claimID))
 	tr.Mark("keep the files (opens the own registry)")
-	if keptShared {
+	// A store or record directory that is there is committed whether or not this say wrote to it: an earlier
+	// say whose commit met git's lock left its bytes or record uncommitted, and the next say carries them, as it
+	// carries that say's claim (kton-review F1 on #442).
+	if keptShared || dirExists(cfg.BlobsDir) {
 		registryPaths = append(registryPaths, config.Rel("blobs"))
+	}
+	// What was kept is recorded beside the claim, so a reader who did not make this say learns its files
+	// (SPEC §8): the shared record, with the files git tracks only, is committed with it.
+	if recordKept(ctx, cfg, claimID, kept, keepWant) || dirExists(cfg.KeptDir) {
+		registryPaths = append(registryPaths, config.Rel("kept"))
 	}
 	if cfg.Raw.Union.Publish {
 		written, uerr := show.WriteUnion(ctx, cfg)

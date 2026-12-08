@@ -237,7 +237,7 @@ func (c *Cockpit) SayBatch(ctx context.Context, in SayBatchRequest) (*SayBatchRe
 	own, ownErr := r.OwnClaims()
 	// Each claim's files kept with it, as say keeps one's (B11).
 	if set, err := r.Templates(); err == nil {
-		anyShared := false
+		anyShared, anyRecord := false, false
 		for i, p := range preps {
 			var paths []string
 			want := map[string]string{}
@@ -249,9 +249,13 @@ func (c *Cockpit) SayBatch(ctx context.Context, in SayBatchRequest) (*SayBatchRe
 			kept, shared := keepSigned(ctx, cfg, paths, want, signedHashes(own, out.Claims[i].ClaimID))
 			out.Claims[i].Kept = kept
 			anyShared = anyShared || shared
+			anyRecord = recordKept(ctx, cfg, out.Claims[i].ClaimID, kept, want) || anyRecord
 		}
-		if anyShared {
+		if anyShared || dirExists(cfg.BlobsDir) { // an earlier say's pending store too (kton-review F1 on #442)
 			registryPaths = append(registryPaths, config.Rel("blobs"))
+		}
+		if anyRecord || dirExists(cfg.KeptDir) {
+			registryPaths = append(registryPaths, config.Rel("kept"))
 		}
 	}
 	if cfg.Raw.Union.Publish {

@@ -42,7 +42,7 @@ func TestIdentity_AKeyInsideTheRepositoryIsRefused(t *testing.T) {
 // (ADR-016, kton-review L4), and every folder of the layout is one of them.
 func TestLayout_TheReservedNamesCoverTheLayout(t *testing.T) {
 	c := Layout("/r", Raw{})
-	for _, p := range []string{c.PlanktonDir, c.NektonDir, c.TemplatesDir, c.KeysDir, c.BlobsDir, c.PackagesDir, c.LocalDir} {
+	for _, p := range []string{c.PlanktonDir, c.NektonDir, c.TemplatesDir, c.KeysDir, c.BlobsDir, c.KeptDir, c.PackagesDir, c.LocalDir} {
 		if !slices.Contains(Reserved, filepath.Base(p)) || filepath.Dir(p) != c.KtonDir {
 			t.Errorf("%s is not a reserved name directly under .kton/", p)
 		}

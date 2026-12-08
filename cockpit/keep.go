@@ -27,6 +27,13 @@ import (
 // a private key is never kept; one above
 // claims.keepMaxBytes is not kept; claims.keep "off" keeps none. The answer says which.
 
+// The reasons a file was not kept although its bytes are the signed ones: its record carries the hash it
+// was signed as where the say knows it (keptrecord.go).
+const (
+	whyKeepOff  = "claims.keep is off"
+	whyTooLarge = "larger than claims.keepMaxBytes"
+)
+
 // beforeKeep runs between the signature and the keeping, for a test.
 var beforeKeep func()
 
@@ -58,7 +65,7 @@ func keepSigned(ctx context.Context, cfg *config.Config, paths []string, want ma
 func keepOne(ctx context.Context, cfg *config.Config, rel, want string, signed map[string]bool) KeptFile {
 	k := KeptFile{Path: rel, Where: "no"}
 	if cfg.Raw.Claims.Keep == "off" {
-		k.Why = "claims.keep is off"
+		k.Why = whyKeepOff
 		return k
 	}
 	if filepath.IsAbs(rel) || !filepath.IsLocal(rel) || strings.HasSuffix(rel, ".key") {
@@ -73,7 +80,7 @@ func keepOne(ctx context.Context, cfg *config.Config, rel, want string, signed m
 	}
 	k.Size = st.Size()
 	if max := cfg.Raw.Claims.KeepMaxBytesOrDefault(); st.Size() > max {
-		k.Why = "larger than claims.keepMaxBytes"
+		k.Why = whyTooLarge
 		return k
 	}
 	b, err := os.ReadFile(abs)

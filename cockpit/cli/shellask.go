@@ -42,6 +42,7 @@ var askQueries = []struct{ name, arg, what string }{
 	{"scope", "<sha256:scope-id>", "a scope's chain: head, length, whether it branched"},
 	{"sparql", "<query.rq|-|--name Q>", "a SELECT or ASK over the trusted dataset (docs/sparql.md): your own, or a vocabulary package's by name"},
 	{"feed", "[cursor]", "the trusted records in the order they arrived, after a cursor, and the next cursor"},
+	{"kept", "<claim-id>", "the files a claim is about, as its say kept them, and whether each is unchanged since"},
 }
 
 func askOverview() {
@@ -99,6 +100,9 @@ func shellAsk(ctx context.Context, args []string) error {
 	}
 	if args[0] == "feed" {
 		return shellFeed(ctx, args[1:])
+	}
+	if args[0] == "kept" {
+		return shellKept(ctx, args[1:])
 	}
 	in := cockpit.AskRequest{Query: args[0]}
 	var filter cockpit.AskFilter
@@ -552,6 +556,67 @@ func shellFeed(ctx context.Context, args []string) error {
 		fmt.Println("(more after this page)")
 	}
 	fmt.Println("cursor:", graphicOnly(f.Cursor))
+	return nil
+}
+
+// shellKept is `cockpit ask kept <claim-id> [--json]`: which record was read, then one line per file:
+// how it stands now, whether its signed bytes are here, where the say kept them, and its path.
+func shellKept(ctx context.Context, args []string) error {
+	const usage = "usage: cockpit ask kept <claim-id> [--json]"
+	in := cockpit.AskRequest{Query: "kept"}
+	asJSON := false
+	for _, a := range args {
+		switch {
+		case a == "--json":
+			asJSON = true
+		case strings.HasPrefix(a, "--"):
+			return fmt.Errorf("unknown flag %s — %s", a, usage)
+		case in.Ref == "":
+			in.Ref = a
+		default:
+			return fmt.Errorf("%s", usage)
+		}
+	}
+	if in.Ref == "" {
+		return fmt.Errorf("%s", usage)
+	}
+	out, err := cockpit.New(cockpit.Start{}).Ask(ctx, in)
+	exitIfRefused(err)
+	if err != nil {
+		return err
+	}
+	warnAsk(out)
+	if asJSON {
+		return printJSON(out)
+	}
+	k := out.Kept
+	switch k.Record {
+	case "none":
+		fmt.Printf("%s: no record of what its say kept here\n", graphicOnly(k.Claim))
+		return nil
+	case "shared":
+		fmt.Printf("%s: the shared record (files git tracks only)\n", graphicOnly(k.Claim))
+	default:
+		fmt.Printf("%s: this checkout's record\n", graphicOnly(k.Claim))
+	}
+	for _, f := range k.Files {
+		now := f.Current
+		if now == "" {
+			now = "-"
+		}
+		bytes := "signed bytes not here"
+		if f.Here {
+			bytes = "signed bytes here"
+		}
+		if f.Hash == "" {
+			bytes = "no hash"
+		}
+		where := f.Where
+		if f.Why != "" {
+			where += " (" + f.Why + ")"
+		}
+		fmt.Printf("  %-7s  %-21s  kept %s  %s\n", now, bytes, graphicOnly(where), graphicOnly(f.Path))
+	}
 	return nil
 }
 
