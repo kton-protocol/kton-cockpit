@@ -17,6 +17,7 @@ export const SIGNED_TEXT = {
   compare: "Compare with working copy",
   big: "not kept: larger than 64 MiB",
   off: "not kept: this repository keeps no copies",
+  otherCheckout: "kept only in another checkout",
   notHere: "not on this machine; a pull may bring it",
   mismatch: "the kept copy does not match its hash; not opened",
   tab: (name: string, day: string, h8: string) => `${name} (signed ${day}, ${h8})`,
@@ -107,4 +108,31 @@ export function sizeText(n: number): string {
   if (k < 1024) return `${k < 10 ? k.toFixed(1) : Math.round(k)} KiB`;
   const m = k / 1024;
   return `${m < 10 ? m.toFixed(1) : Math.round(m)} MiB`;
+}
+
+/** The part of an installed extension's package.json that names the languages it contributes. */
+export interface LanguageSource {
+  readonly packageJSON?: { readonly contributes?: { readonly languages?: ReadonlyArray<{ readonly id?: string; readonly extensions?: readonly string[]; readonly filenames?: readonly string[] }> } };
+}
+
+/**
+ * The language id VS Code would pick for a file name, from the languages the installed extensions contribute: an exact
+ * file name first (Makefile), then the longest extension that matches (.d.ts over .ts). Undefined: none, so plain text.
+ */
+export function languageFor(fileName: string, extensions: readonly LanguageSource[]): string | undefined {
+  const name = fileName.split("/").pop() ?? fileName;
+  const langs = extensions.flatMap((e) => e.packageJSON?.contributes?.languages ?? []).filter((l): l is typeof l & { id: string } => typeof l.id === "string" && l.id !== "");
+  const byName = langs.find((l) => (l.filenames ?? []).includes(name));
+  if (byName) return byName.id;
+  const lower = name.toLowerCase();
+  let best: { id: string; len: number } | undefined;
+  for (const l of langs) for (const x of l.extensions ?? []) if (x.startsWith(".") && lower.endsWith(x.toLowerCase()) && lower.length > x.length && (!best || x.length > best.len)) best = { id: l.id, len: x.length };
+  return best?.id;
+}
+
+/** Give a document opened for a signed version the language of the ORIGINAL file name (the tab is titled otherwise). */
+export async function applyLanguage<D>(doc: D, fileName: string, extensions: readonly LanguageSource[], set: (d: D, id: string) => PromiseLike<unknown>): Promise<string | undefined> {
+  const id = languageFor(fileName, extensions);
+  if (id) await Promise.resolve(set(doc, id)).then(undefined, () => undefined);
+  return id;
 }

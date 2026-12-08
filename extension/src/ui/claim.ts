@@ -122,9 +122,13 @@ export interface SignedRow {
   readonly name: string;
   readonly hex: string;
   /** found: the verified bytes are here; mismatch: a kept copy that does not hash to the claim's; the others say why none is here */
-  readonly state: "found" | "binary" | "mismatch" | "notHere" | "big" | "off";
+  readonly state: "found" | "binary" | "mismatch" | "notHere" | "otherCheckout" | "big" | "off";
   /** the size in words, for a binary file */
   readonly size?: string;
+  /** the row comes from the cockpit's record: its status shows whatever the state of the copy */
+  readonly record?: true;
+  /** false: no Compare (the claim does not carry the hash, or the path is no path of the repository); absent: offered when changed */
+  readonly compare?: boolean;
   /** the working file against the signed hash, by hashing it; absent when the path is not known */
   readonly work?: "unchanged" | "changed" | "absent";
 }
@@ -185,9 +189,9 @@ function signedSection(rows: readonly SignedRow[] | undefined): string {
     const h8 = short8(r.hex);
     const head = r.state === "found" ? `<a href="#" data-signed="${i}" data-testid="signed-open">${esc(r.name)}</a>` : `<span data-testid="signed-name">${esc(r.name)}</span>`;
     const work = r.work === undefined ? "" : ` · ${r.work === "unchanged" ? T.unchanged : r.work === "changed" ? T.changed : T.absent}`;
-    const cmp = r.state === "found" && r.work === "changed" ? ` · <a href="#" data-compare="${i}" data-testid="signed-compare">${esc(T.compare)}</a>` : "";
-    const why = r.state === "found" ? "" : r.state === "binary" ? ` · <span class="muted" data-testid="signed-binary">${esc(T.binary(r.size ?? ""))}</span>` : r.state === "mismatch" ? ` · <span class="warn" data-testid="signed-mismatch">${esc(T.mismatch)}</span>` : ` · <span class="muted">${esc(r.state === "big" ? T.big : r.state === "off" ? T.off : T.notHere)}</span>`;
-    return `<div class="ref" data-testid="signed-file">${head} · <span class="hash mono" tabindex="0" role="button" title="sha256:${esc(r.hex)}" data-copy="sha256:${esc(r.hex)}">${esc(T.signed(h8))}</span>${r.state === "found" || r.state === "binary" ? work : ""}${cmp}${why}</div>`;
+    const cmp = r.state === "found" && r.work === "changed" && r.compare !== false ? ` · <a href="#" data-compare="${i}" data-testid="signed-compare">${esc(T.compare)}</a>` : "";
+    const why = r.state === "found" ? "" : r.state === "binary" ? ` · <span class="muted" data-testid="signed-binary">${esc(T.binary(r.size ?? ""))}</span>` : r.state === "mismatch" ? ` · <span class="warn" data-testid="signed-mismatch">${esc(T.mismatch)}</span>` : ` · <span class="muted">${esc(r.state === "big" ? T.big : r.state === "off" ? T.off : r.state === "otherCheckout" ? T.otherCheckout : T.notHere)}</span>`;
+    return `<div class="ref" data-testid="signed-file">${head} · <span class="hash mono" tabindex="0" role="button" title="sha256:${esc(r.hex)}" data-copy="sha256:${esc(r.hex)}">${esc(T.signed(h8))}</span>${r.state === "found" || r.state === "binary" || r.record ? work : ""}${cmp}${why}</div>`;
   }).join("");
   return `<h2>${esc(T.heading)}</h2>${lines}`;
 }

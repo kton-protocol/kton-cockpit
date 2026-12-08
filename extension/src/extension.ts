@@ -14,7 +14,7 @@ import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { inside, writeTree } from "./packages/store.js";
-import { signedUri } from "./ui/signed.js";
+import { applyLanguage, signedUri } from "./ui/signed.js";
 import { approvalStaleness, changesBetween, readAtCommit, reviewedState, sourceUri, SRC_SCHEME, targetOf, type SourceTarget } from "./ui/sources.js";
 import { ART_SCHEME, artifactOf, artifactUri, readArtifact, showAs, THUMB_MAX_BYTES, type ArtifactTarget } from "./ui/artifacts.js";
 
@@ -151,12 +151,15 @@ class VsHost implements UiHost {
     return vscode.Uri.from({ scheme: SIGNED_SCHEME, path: u.path, query: u.query });
   }
   async openSigned(a: { title: string; name: string; hex: string; bytes: Buffer }): Promise<string> {
-    const doc = await vscode.workspace.openTextDocument(this.signedUriOf(a.name, a.hex, a.bytes));
+    const doc = await vscode.workspace.openTextDocument(this.signedUriOf(a.title, a.hex, a.bytes)); // the tab shows the path's last segment: the title
+    await applyLanguage(doc, a.name, vscode.extensions.all, (d, id) => vscode.languages.setTextDocumentLanguage(d, id)); // highlighting by the original file name
     await vscode.window.showTextDocument(doc, { preview: true, viewColumn: vscode.ViewColumn.Beside });
     return `Opened ${a.title} (read-only)`;
   }
   async compareSigned(a: { title: string; name: string; hex: string; bytes: Buffer; working: string }): Promise<string> {
-    await vscode.commands.executeCommand("vscode.diff", this.signedUriOf(a.name, a.hex, a.bytes), vscode.Uri.file(a.working), a.title);
+    const left = this.signedUriOf(a.title, a.hex, a.bytes);
+    await applyLanguage(await vscode.workspace.openTextDocument(left), a.name, vscode.extensions.all, (d, id) => vscode.languages.setTextDocumentLanguage(d, id));
+    await vscode.commands.executeCommand("vscode.diff", left, vscode.Uri.file(a.working), a.title);
     return `Opened ${a.title}`;
   }
   async openSource(t: SourceTarget): Promise<string> {

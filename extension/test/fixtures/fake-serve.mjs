@@ -77,6 +77,8 @@ function handle(m) {
   if (!initialized) return send({ id, error: { code: -32002, message: "not initialized" } });
   switch (method) {
     case "ask":
+      // `ask kept` (cockpit SPEC §9.12): one shared record with one unchanged, signed file
+      if (params.query === "kept") return send({ id, result: { query: "kept", ref: "", raw: "", kept: { claim: params.ref, record: "shared", files: [{ path: "a.txt", hash: `sha256:${"a".repeat(64)}`, size: 3, where: "shared", current: "same", here: true, signed: true }] } } });
       if (params.name === "slow") return slow.set(id, true);
       if (params.name === "garbage") return process.stdout.write("Content-Length: 16\r\n\r\nthis is not json");
       if (params.name === "noheader") return process.stdout.write("this is not json\r\n\r\n");
