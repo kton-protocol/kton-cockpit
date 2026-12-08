@@ -1,6 +1,41 @@
 # Changelog
 
-## Unreleased
+## v0.5.27 — 2026-12-08
+
+One daemon per index store (#483, cockpit-runtime a3acfc71 and 5187594d): a start, flush or stop now removes
+exactly the containers on its own store and no other, so a flush can no longer leave a second container on a
+store, nor remove another window's. The first v0.5.27 to meet a daemon an older cockpit started changes it to
+`--restart no` and removes what was left beside it. Also the seal's predicate from kton's vocabulary (#480), the
+session build's control tree (#481) and workbench changes (#477, #479, #482, #484). Reviewed by kton-review.
+
+### Migrating from v0.5.26
+
+- **Nothing to do for a working index:** the first query or flush of v0.5.27 finds the store's containers by their
+  `/data` mount (older ones carry no label), switches the one `daemon.json` names to `--restart no` and removes the
+  others on that store. Containers are bind mounts: no store is deleted.
+- **New file in the index directory:** `store.id` (the store's id and the path it was made at). Leave it with the
+  directory; a copy of the directory beside its original gets its own id.
+- **Container names change** (they are of the store's id now, not its path): the daemon is started under its new
+  name at the next start or flush, and the old one is found by its mount and removed.
+- **Replace older builds in every window at once:** a v0.5.26 or older cockpit sharing a store still removes by its
+  own computed name, and one before v0.5.25 starts containers with `unless-stopped`.
+
+### Session build (recorder/)
+
+- **The control tree** (#481, cockpit-runtime, plan step 2a): `session tree` and serve `session/tree` give the
+  tree of groups and sessions from the configuration, with what is held; `session take <node>` and `session
+  release` hold a node and everything below it, and while held a rule's wake is kept rather than run. Only in the
+  session build (`recorder/cmd/cockpit`), not the released `cockpit-<os>-<arch>`.
+
+### Workbench (extension/)
+
+- **Surfaces from the session tree** (#482): the workbench's surfaces are the tree's group nodes, their areas and
+  their sessions.
+- **A trace in its own tab** (#484): a data-only reader of a trace, its answer line and the calls list.
+- **Approval markers** (#477): a marker that becomes known during a running refresh reaches the open view, and
+  line 2's tooltip lists its items once.
+- **kton-web re-pinned to 8ccb56b** (#479): a query's answer is cached per use, so two parts asking one query each
+  get their own.
 
 ### Changed
 
@@ -18,9 +53,8 @@
   found by `daemon.json`, its mount or its new `kton.index.store` label, and confirms none is left before it
   optimizes or starts; when one cannot be removed it refuses and the daemon goes on serving. A start whose daemon
   does not come up removes the container it created. Every index container is created with `--restart no` in one
-  place. Names and the `kton.index.store` label are of a per-store id kept in the index directory (`store.id`, a
-  copy beside its original gets its own),
-  not of a path: one path seen by two windows as two stores gave both one name, and a flush in one window removed
+  place. Names and the `kton.index.store` label are of a per-store id kept in the index directory (`store.id`; a
+  copy beside its original gets its own), not of a path: one path seen by two windows as two stores gave both one name, and a flush in one window removed
   the other window's container (cockpit-runtime 5187594d); now no container carrying another store's id is
   removed, changed or used, whatever its name. The first cockpit to find a running daemon an older cockpit started
   changes it to `--restart no` and removes the other containers left on its store.
