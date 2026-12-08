@@ -441,3 +441,17 @@ test("design: a marker is drawn in both places, after the value in the cell and 
   assert.match(css, /\.wb-mark-l2, tr\.l2\.l2-mark-only \{ display: none; \}/, "hidden while the cell has room");
   assert.match(css, /@container wbrows \(max-width: 560px\) \{\s*\.wb-mark-inline \{ display: none; \}\s*\.wb-mark-l2 \{ display: inline; \}\s*tr\.l2\.l2-mark-only \{ display: table-row; \}\s*\}/, "narrow: line 2 shows it, the cell does not");
 });
+
+test("design: filterBy offers the column's values, shows every row for the first choice, and only that source's rows for another", async () => {
+  const m = await media("viewers/rows/rows.js");
+  const answer = { head: { vars: ["title", "source"] }, results: { bindings: [{ title: { value: "one" }, source: { value: "peer" } }, { title: { value: "two" }, source: { value: "other" } }, { title: { value: "three" }, source: { value: "peer" } }] } };
+  let change: ((e: unknown) => void) | undefined;
+  const el: Any = { innerHTML: "", querySelector: (s: string) => (s === "select[data-filter-by]" && el.innerHTML.includes("data-filter-by") ? { addEventListener: (_t: string, f: (e: unknown) => void) => { change = f; } } : null), querySelectorAll: () => [] };
+  m.mount(el, { use: { options: { columns: ["title"], filterBy: "source", filterAll: "All sources" }, key: "k#incoming" }, kit, request: async () => answer, intent: async () => ({}), setState: () => {} });
+  await new Promise((r) => setTimeout(r, 10));
+  assert.match(el.innerHTML, /<select data-filter-by><option value="" selected>All sources<\/option><option>other<\/option><option>peer<\/option><\/select>/);
+  assert.equal((el.innerHTML.match(/data-row="/g) ?? []).length, 3);
+  change?.({ target: { value: "peer" } });
+  assert.equal((el.innerHTML.match(/data-row="/g) ?? []).length, 2, "only the peer's rows");
+  assert.doesNotMatch(el.innerHTML, />two</);
+});

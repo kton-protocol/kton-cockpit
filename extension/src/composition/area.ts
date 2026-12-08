@@ -18,6 +18,7 @@ import { approvalCounts, areaComposition, BUILTIN, recordComposition, recordTerm
 import { SIGNER_QUERY } from "../identity.js";
 import { approvalMark, type ApprovalMark } from "../ui/signed.js";
 import { elementMark } from "../approval-lines.js";
+import { Incoming } from "../incoming.js";
 import { withThumbs } from "../ui/artifacts.js";
 import { approvalLinesOf, type ApprovalLines } from "../ui/annotate.js";
 import { artifactsOf, changesOptions, citeOptions, differsOptions, requireReviewedOf, reviewedLines, reviewedSha, withChanges, withCitations, withDiffers, type RequireReviewed } from "../ui/annotate.js";
@@ -220,6 +221,7 @@ export class PackagesArea {
     private readonly builtin?: MirrorPackage,
   ) {
     path.host?.onChange(() => void this.hostConfigChanged());
+    this.incoming = new Incoming(t, Date.now, (l) => ui.log(l));
   }
 
   /**
@@ -567,6 +569,9 @@ export class PackagesArea {
    * and the questions on open (nothing is kept between openings), then shows the built-in composition; opening it
    * again is Refresh.
    */
+  /** the claims that arrived from federation sources, as this window saw them (the controller feeds it from events and the poll) */
+  readonly incoming: Incoming;
+
   async openArchitecture(): Promise<CompositionHost | undefined> {
     const label = "Architecture";
     if (!this.builtin) {
@@ -582,10 +587,11 @@ export class PackagesArea {
     }
     let built: ReturnType<typeof archComposition>;
     try {
-      const [l, read] = await Promise.all([this.t.list(), readArch(this.t)]);
+      await this.incoming.refresh();
+      const [l, read, incoming] = await Promise.all([this.t.list(), readArch(this.t), this.incoming.rows()]);
       // templates and queries as the cockpit lists them; a refused listing is an empty one, said in the head's notice
       const line = await this.path.identityLine?.().catch(() => undefined);
-      built = archComposition({ loaded, listing, templates: l.ok ? l.value.templates : [], queries: l.ok ? l.value.queries : [], read, identity: this.path.identityName(), ...(line ? { identityLine: line } : {}), at: new Date() });
+      built = archComposition({ loaded, listing, templates: l.ok ? l.value.templates : [], queries: l.ok ? l.value.queries : [], read, incoming, identity: this.path.identityName(), ...(line ? { identityLine: line } : {}), at: new Date() });
     } catch (err) {
       this.ui.error(`${label} cannot be shown: ${(err as Error).message}`);
       return undefined;
@@ -612,6 +618,8 @@ export class PackagesArea {
    */
   async revealArch(t: ArchTarget, opened?: (ref: string) => void): Promise<string> {
     if (t.kind === "scope") return this.openScope(t.name ?? "");
+    // an incoming claim: its Claim page (read-only), through the shell's own open
+    if (t.kind === "claimpage") return this.path.open({ uri: `https://kton.dev/o/${t.name ?? ""}`, claimPage: true });
     if (t.kind === "claim") {
       const text = this.claimJson.get(t.name ?? "");
       if (text === undefined) return "not opened: this window lists no such claim in a scope panel";

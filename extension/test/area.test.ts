@@ -292,7 +292,9 @@ test("the architecture view opens as one panel from what the cockpit lists; its 
   const t = {
     ...c.t,
     list: async () => ({ ok: true as const, value: { templates: [], queries: [{ name: "items", parameters: [], package: "hostile-good" }], workflows: [] } }),
-    ask: async (req: { sparql?: string }) => {
+    ask: async (req: { sparql?: string; query?: string }) => {
+      // the feed (what arrived from a source) is not one of the view's questions
+      if (req.query === "feed") return { ok: true as const, value: { query: "feed", ref: "", raw: "", feed: { records: [], cursor: "c" } } };
       asked.push(req.sparql?.split("\n")[0] ?? "");
       return { ok: true as const, value: { query: "sparql", ref: "", raw: "", sparql: { rows: [{ n: "2" }] } } };
     },

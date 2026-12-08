@@ -46,8 +46,8 @@ test("arch: a head above four tabs; each tab label carries the count of its tabl
   assert.equal(d.parts[0]?.id, "head");
   assert.equal(d.parts[1]?.layout?.type, "tabs");
   const tabs = d.parts[1]?.parts ?? [];
-  assert.deepEqual(tabs.map((t) => t.id), ["compositions", "templates", "installed", "data"]);
-  assert.deepEqual(tabs.map((t) => t.heading), [`Compositions · ${b.tables.compositions.rows.length}`, `Templates · ${b.tables.templates.rows.length}`, `Packages · ${b.tables.installed.rows.length}`, `Data · ${b.tables.scopes.rows.length}`]);
+  assert.deepEqual(tabs.map((t) => t.id), ["incoming", "compositions", "templates", "installed", "data"]);
+  assert.deepEqual(tabs.map((t) => t.heading), ["Incoming", `Compositions · ${b.tables.compositions.rows.length}`, `Templates · ${b.tables.templates.rows.length}`, `Packages · ${b.tables.installed.rows.length}`, `Data · ${b.tables.scopes.rows.length}`]);
   assert.deepEqual(b.tables.installed.rows.map((r) => r["state"]), ["admitted", "admitted", "not admitted", "refused 1"]);
   // the same arrays feed the tiles
   assert.deepEqual(b.tables.head.rows[0], { admitted: "2", compositions: "2", blocks: "2", templates: "2", scopes: "2", claims: "10" });
@@ -63,10 +63,11 @@ test("arch: the workbench's own planner accepts it, and every table a block read
     asked.push(`${p}/${n}`);
     return b.answers[n];
   });
-  assert.equal(plan.uses.length, 12 + Object.keys(b.diagrams).length, "nine tables, three notices and the diagrams");
+  assert.equal(plan.uses.length, 13 + Object.keys(b.diagrams).length, "ten tables, three notices and the diagrams");
   const queries = plan.uses.map((u) => (u as { query?: { package: string; name: string } }).query).filter((q): q is { package: string; name: string } => !!q);
-  assert.ok(queries.length === 9 && queries.every((q) => q.package === BUILTIN && q.name in b.answers), "no block asks the cockpit");
-  assert.ok(new Set(queries.map((q) => q.name)).size === 9);
+  assert.equal(queries.length, 10, JSON.stringify(queries.map((q) => q.name)));
+  assert.ok(queries.every((q) => q.package === BUILTIN && q.name in b.answers), "no block asks the cockpit");
+  assert.ok(new Set(queries.map((q) => q.name)).size === 10);
   assert.ok(asked.every((q) => q.startsWith(`${BUILTIN}/arch-`)));
 });
 
@@ -230,7 +231,7 @@ test("arch: each table uses the rows tiers (cols, line2, details), and each row 
   };
   walk(b.decl);
   const tables = blocks.filter((x) => x.id !== "tiles");
-  assert.deepEqual(tables.map((x) => x.id), ["compositions", "blocks", "templates", "queries", "installed", "scopes", "federations", "derived"]);
+  assert.deepEqual(tables.map((x) => x.id), ["incoming", "compositions", "blocks", "templates", "queries", "installed", "scopes", "federations", "derived"]);
   for (const t of tables) {
     assert.ok(Array.isArray(t.options["cols"]) && (t.options["cols"] as string[]).length >= 3 && (t.options["cols"] as string[]).length <= 5, `${t.id}: 3 to 5 columns on line 1`);
     assert.equal(t.options["columns"], undefined, `${t.id}: no flat column list`);
@@ -306,4 +307,27 @@ test("arch: the head names the checkout's own branch as 'origin/<branch> · <rem
   // the format R1 will fill: the checked-out head and the age of the read
   assert.equal(ownLine({ remote: "r", branch: "feature-x", head: "1a2b3c4d5e", readAgo: "2 min ago" }), "origin/feature-x @ 1a2b3c4 \u00b7 read 2 min ago");
   assert.equal(ownLine({ remote: "r", branch: "x", head: "1a2b3c4d5e" }), "origin/x @ 1a2b3c4");
+});
+
+test("arch: the Incoming tab lists each claim with its source (remote/branch from the federation row), seen age and listener, newest first, 50 at a time, filterable by source; the open target is the claim page", () => {
+  const at = new Date(2026, 11, 8, 14, 0);
+  const seenAt = new Date(2026, 11, 8, 13, 58).getTime();
+  const b = archComposition({ ...opts({ federation: ok([{ name: "peer", kind: "git", url: "git@bitbucket.org:org/repo.git", branch: "branch-b", readAt: "abc", records: 1, claims: 1, verifiedRecords: 1, verifiedClaims: 1 }]) }), at, incoming: [
+    { id: `sha256:${"1".repeat(64)}`, source: "peer", seenAt, title: "A claim", ran: "no listener" },
+    { id: `sha256:${"2".repeat(64)}`, source: "gone-source", seenAt, title: "Another", ran: "ran runner → check · succeeded" },
+  ] });
+  assert.deepEqual(b.tables.incoming.vars, ["title", "from", "seen", "seenTip", "ran", "source", "target"]);
+  assert.deepEqual(b.tables.incoming.rows[0], { title: "A claim", from: "peer · repo/branch-b", seen: "2 min ago", seenTip: "seen by this window at 13:58", ran: "no listener", source: "peer", target: `arch:claimpage/${"1".repeat(64)}` });
+  assert.equal(b.tables.incoming.rows[1]?.["from"], "gone-source", "a source the federation no longer lists: its name alone");
+  const d = b.decl as unknown as Decl;
+  const tabs = d.parts[1]?.parts ?? [];
+  assert.equal(tabs[0]?.id, "incoming", "live things first, then what is installed");
+  assert.equal(tabs[0]?.heading, "Incoming", "a log, not a to-do: no count");
+  const o = (tabs[0]?.blocks.find((x) => x["id"] === "incoming") as { options: Record<string, unknown> }).options;
+  assert.equal(o["chunk"], "50", "the first 50, then a button for more");
+  assert.equal(o["filterBy"], "source");
+  assert.equal(o["openAct"], "target");
+  assert.deepEqual(o["narrowKeep"], ["title"], "at 400 px the title leads; from, seen and what ran follow on line 2");
+  const empty = archComposition(opts());
+  assert.equal(empty.tables.incoming.rows.length, 0);
 });
