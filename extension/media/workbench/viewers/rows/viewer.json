@@ -107,6 +107,9 @@
   },
   "actsAt": "literal",
   "openAct": "literal",
+  "age": {
+    "set": "literal"
+  },
   "pickArtifact": {
     "set": "literal"
   },
