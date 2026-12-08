@@ -275,11 +275,11 @@ test("arch: the federation table names each source's remote and branch beside th
     { name: "d", kind: "git", url: "git@bitbucket.org:org/repo.git", readAt: "abc12345def", records: 0, claims: 0, verifiedRecords: 0, verifiedClaims: 0, problem: "no checkout" },
     { name: "l", kind: "dir", path: "/shared/registry", records: 1, claims: 1, verifiedRecords: 1, verifiedClaims: 1 },
   ]) }));
-  assert.deepEqual(b.tables.federations.vars, ["source", "kind", "where", "whereTip", "readAt", "claims", "problem"]);
+  assert.deepEqual(b.tables.federations.vars, ["source", "kind", "where", "whereTip", "readAt", "readAtTip", "readAtWarn", "readAtWarnTip", "claims", "problem"]);
   assert.deepEqual(b.tables.federations.rows, [
-    { source: "b", kind: "git", where: "repo/branch-b", whereTip: "git@bitbucket.org:org/repo.git \u00b7 branch branch-b", readAt: FULL, claims: "2 of 2", problem: "" },
-    { source: "d", kind: "git", where: "repo", whereTip: "git@bitbucket.org:org/repo.git", readAt: "abc12345def", claims: "0 of 0", problem: "could not be read: no checkout" },
-    { source: "l", kind: "dir", where: "registry", whereTip: "/shared/registry", readAt: "", claims: "1 of 1", problem: "" },
+    { source: "b", kind: "git", where: "repo/branch-b", whereTip: "git@bitbucket.org:org/repo.git \u00b7 branch branch-b", readAt: FULL, readAtTip: "", readAtWarn: "", readAtWarnTip: "", claims: "2 of 2", problem: "" },
+    { source: "d", kind: "git", where: "repo", whereTip: "git@bitbucket.org:org/repo.git", readAt: "abc12345def", readAtTip: "", readAtWarn: "", readAtWarnTip: "", claims: "0 of 0", problem: "could not be read: no checkout" },
+    { source: "l", kind: "dir", where: "registry", whereTip: "/shared/registry", readAt: "", readAtTip: "", readAtWarn: "", readAtWarnTip: "", claims: "1 of 1", problem: "" },
   ]);
   const d = b.decl as unknown as Decl;
   const o = (d.parts[1]?.parts?.flatMap((t) => t.blocks).find((x) => x["id"] === "federations") as { options: { cols: string[]; narrowKeep: string[]; line2: string[]; labels: string[] } }).options;
@@ -330,4 +330,35 @@ test("arch: the Incoming tab lists each claim with its source (remote/branch fro
   assert.deepEqual(o["narrowKeep"], ["title"], "at 400 px the title leads; from, seen and what ran follow on line 2");
   const empty = archComposition(opts());
   assert.equal(empty.tables.incoming.rows.length, 0);
+});
+
+test("arch: the head says 'origin/<branch> @ <head7> · read <age>' from doctor's repo, 'detached @ <head7>', and falls back to the written remote and branch for an older cockpit", () => {
+  const at = new Date(2026, 11, 8, 14, 0);
+  const lines = (over: Partial<ArchRead>) => {
+    const b = archComposition({ ...opts(over), at });
+    const blocks = (b.decl as unknown as Decl).parts[0]?.blocks ?? [];
+    return blocks.filter((x) => x["id"] === "own" || x["id"] === "own-problem").map((x) => (x as { options: { text: string } }).options.text);
+  };
+  const config = ok({ path: "/r/.kton/cockpit.config.json", sessionId: "s", config: { repo: { remote: "git@h:o/r.git", branch: "scenario" } } });
+  assert.deepEqual(lines({ config, repo: { mode: "git", remote: "git@h:o/r.git", branch: "scenario", branchFrom: "written", head: "1a2b3c4d5e6f", detached: false }, repoReadAt: at.getTime() - 120_000 }), ["origin/scenario @ 1a2b3c4 · read 2 min ago"]);
+  assert.deepEqual(lines({ config, repo: { mode: "git", branch: "", head: "1a2b3c4d5e6f", detached: true }, repoReadAt: at.getTime() }), ["detached @ 1a2b3c4"]);
+  assert.deepEqual(lines({ config, repo: { mode: "git", branch: "scenario", head: "1a2b3c4d5e6f", detached: false, problem: "git: no such file" }, repoReadAt: at.getTime() }), ["origin/scenario @ 1a2b3c4 · read just now", "git: no such file"]);
+  assert.deepEqual(lines({ config }), ["origin/scenario · git@h:o/r.git"], "an older cockpit: step 1's line");
+  assert.deepEqual(lines({ config, repo: { mode: "local", branch: "", detached: false } }), ["origin/scenario · git@h:o/r.git"], "local mode says nothing of its own: the configuration's line stays");
+});
+
+test("arch: a source whose last pull failed says so on its row, in the warning, with the first line of the error; a good pull gives '<sha7> · age'", () => {
+  const at = new Date("2026-12-08T14:00:00Z");
+  const FULL = "0123456789abcdef0123456789abcdef01234567";
+  const b = archComposition({ ...opts({ federation: ok([
+    { name: "bad", kind: "git", url: "git@h:o/r.git", readAt: FULL, records: 1, claims: 1, verifiedRecords: 1, verifiedClaims: 1, pull: { at: "2026-12-08T13:58:00Z", ok: false, error: "ssh: timed out\nmore" } },
+    { name: "good", kind: "git", url: "git@h:o/r.git", readAt: FULL, records: 1, claims: 1, verifiedRecords: 1, verifiedClaims: 1, pull: { at: "2026-12-08T13:48:00Z", ok: true } },
+    { name: "old", kind: "git", url: "git@h:o/r.git", readAt: FULL, records: 1, claims: 1, verifiedRecords: 1, verifiedClaims: 1 },
+  ]) }), at });
+  const [bad, good, old] = b.tables.federations.rows;
+  assert.equal(bad?.["readAtWarn"], "pull failed 2 min ago: ssh: timed out; showing what was read at 0123456");
+  assert.equal(bad?.["readAtWarnTip"], "ssh: timed out\nmore");
+  assert.equal(good?.["readAt"], "0123456 · 12 min ago");
+  assert.equal(old?.["readAt"], FULL);
+  assert.equal(old?.["readAtWarn"], "");
 });

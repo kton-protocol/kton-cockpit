@@ -313,3 +313,17 @@ export function parseSourcePulled(params: unknown): SourcePulled | undefined {
   if (typeof o["source"] !== "string" || o["source"] === "") return undefined;
   return { source: o["source"], newIds: typeof o["newIds"] === "number" && Number.isFinite(o["newIds"]) ? o["newIds"] : 0, ...(typeof o["head"] === "string" && o["head"] ? { head: o["head"] } : {}), ...(typeof o["cursor"] === "string" && o["cursor"] ? { cursor: o["cursor"] } : {}) };
 }
+
+/** `events/sourcePullFailed`: a pull of a federation source failed, why (the first line of its error is shown) and when (RFC 3339). */
+export interface SourcePullFailed {
+  readonly source: string;
+  readonly error: string;
+  readonly at: string;
+}
+
+export function parseSourcePullFailed(params: unknown): SourcePullFailed | undefined {
+  if (typeof params !== "object" || params === null) return undefined;
+  const o = params as Record<string, unknown>;
+  if (typeof o["source"] !== "string" || o["source"] === "") return undefined;
+  return { source: o["source"], error: typeof o["error"] === "string" ? o["error"] : "", at: typeof o["at"] === "string" ? o["at"] : "" };
+}

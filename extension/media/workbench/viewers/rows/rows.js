@@ -47,6 +47,7 @@
 //   groupNotes a column whose " | "-separated items repeat across a group's rows (e.g. the lane harness changes of a run): listed
 //             once under the group's header; each row shows a small marker with the count and the items in its tooltip
 //   filterBy  a column whose values are a choice above the table (filterAll: the label of "every row", default "All")
+//   <column>Warn  a line after the column's value in the warning colour (<column>WarnTip: its tooltip), e.g. a federation source whose last pull failed
 //   narrowKeep the columns that stay on line 1 below 560 px (default: the first 2); the other line 1 columns move to line 2
 //   cols      the columns on line 1 of a row (about 3 to 5); no tier option at all: the first 4 shown columns
 //   line2     "column|Label" (the label is optional): a muted second line under line 1, "label value · label value",
@@ -830,8 +831,11 @@ function table(rows, cols, { o, esc, value, shortly, click, perRow, rowButtons, 
     // <column>MarkTip, a click opens the row's claim page (read-only)
     const mk = value(r[`${c}Mark`]);
     const mark = mk ? ` <span class="wb-mark wb-mark-inline" data-mark${value(r.claim) ? ` data-mark-open="${esc(value(r.claim))}" tabindex="0" role="button"` : ""} data-tip="${esc(value(r[`${c}MarkTip`]))}">\u00b7 ${esc(mk)}</span>` : "";
+    // <column>Warn: a line the shell adds after the value in the warning colour (a failed pull: the words carry it); <column>WarnTip is its tooltip
+    const wn = value(r[`${c}Warn`]);
+    const warn = wn ? ` <span class="wb-mark" data-warn${value(r[`${c}WarnTip`]) ? ` data-tip="${esc(value(r[`${c}WarnTip`]))}"` : ""}>\u00b7 ${esc(wn)}</span>` : "";
     const text = hex ? `<span class="hash" tabindex="0" role="button" title="${esc(full)}" data-copy="${esc(full)}">${esc(shortHex(full))}</span>` : `<span${tip}>${esc(shown)}</span>`;
-    return { attrs: `${num ? ' class="r" data-number' : ""}${o.group ? " data-ind" : ""}`, inner: `${text}${mark}${marker}${lead}` };
+    return { attrs: `${num ? ' class="r" data-number' : ""}${o.group ? " data-ind" : ""}`, inner: `${text}${mark}${warn}${marker}${lead}` };
   };
   const anyDetail = (r) => T.details.some((d) => value(r[d.col])) || (o.actsIn === "details" && perRow && !!value(r[o.target]));
   const anyDetails = rows.some(anyDetail);

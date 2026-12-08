@@ -289,10 +289,25 @@ export interface InstallRequest {
   readonly allow: boolean;
 }
 
+/** What the checkout has checked out (`doctor --json`'s `repo`, cockpit SPEC §9.8): absent on a cockpit before it. */
+export interface RepoState {
+  readonly mode: string;
+  readonly remote?: string;
+  /** repo.branch when written, else the branch checked out; "" on a detached HEAD */
+  readonly branch: string;
+  readonly branchFrom?: "written" | "checkout";
+  readonly head?: string;
+  readonly detached: boolean;
+  readonly problem?: string;
+}
+
 export interface DoctorReport {
   readonly ready: boolean;
   readonly steps: ReadonlyArray<{ readonly must: boolean; readonly text: string }>;
   readonly fields: Readonly<Record<string, unknown>>;
+  readonly repo?: RepoState;
+  /** the cockpit refused to act (a branch mismatch): why, and the two branches when it says them as fields (never parsed from the text) */
+  readonly refused?: { readonly reason: string; readonly written?: string; readonly checkout?: string };
 }
 
 export interface TemplateField {
@@ -353,7 +368,7 @@ export class OperatorConfirmation {
 }
 
 import type { UiListing } from "../packages/listing.js";
-import type { IndexMoved, SourcePulled } from "../events.js";
+import type { IndexMoved, SourcePullFailed, SourcePulled } from "../events.js";
 import type { ConfigShown, IndexRegistries, IndexStatus, SourceStatus, Tier, WakeState } from "./setup.js";
 
 /** Who hears the cockpit's change events (SPEC §12.5): `moved` for each indexMoved, `state` when events start or stop arriving. */
@@ -361,6 +376,8 @@ export interface EventsListener {
   moved(ev: IndexMoved): void;
   /** a federation source holds records it did not hold (`events/sourcePulled`): which claim, is read from the feed */
   pulled?(ev: SourcePulled): void;
+  /** a pull of a federation source failed (`events/sourcePullFailed`) */
+  pullFailed?(ev: SourcePullFailed): void;
   /** true: the connection delivers events now; false: it ended (the window polls until it says true again) */
   state?(live: boolean): void;
 }
