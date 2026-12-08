@@ -176,6 +176,10 @@
         "icon": "$(refresh)"
       },
       {
+        "command": "ktonWorkbench.answerActions",
+        "title": "Actions…"
+      },
+      {
         "command": "ktonWorkbench.treeActions",
         "title": "Actions…",
         "icon": "$(ellipsis)"
@@ -387,6 +391,16 @@
       ],
       "view/item/context": [
         {
+          "command": "ktonWorkbench.answerActions",
+          "when": "view == ktonWorkbench.home && viewItem =~ /(^| )answer( |$)/",
+          "group": "inline"
+        },
+        {
+          "command": "ktonWorkbench.answerActions",
+          "when": "view == ktonWorkbench.home && viewItem =~ /(^| )answer( |$)/",
+          "group": "1_actions"
+        },
+        {
           "command": "ktonWorkbench.treeActions",
           "when": "view =~ /^ktonWorkbench\\.tree[1-6]$/ && viewItem =~ /(^| )acts( |$)/",
           "group": "inline"
@@ -398,6 +412,10 @@
         }
       ],
       "commandPalette": [
+        {
+          "command": "ktonWorkbench.answerActions",
+          "when": "false"
+        },
         {
           "command": "ktonWorkbench.openDecision",
           "when": "false"

@@ -104,6 +104,7 @@ class Tree implements vscode.TreeDataProvider<TreeNode> {
     it.id = n.id;
     if (n.description !== undefined) it.description = n.description;
     if (n.tooltip !== undefined) it.tooltip = n.tooltip;
+    if (n.contextValue !== undefined) it.contextValue = n.contextValue;
     if (n.disabled) {
       it.description = n.description ?? "disabled";
       it.iconPath = new vscode.ThemeIcon("circle-slash");
