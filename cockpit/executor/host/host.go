@@ -318,11 +318,23 @@ func retarget(target, from, to string) string {
 	if !filepath.IsAbs(target) {
 		return target
 	}
-	rel, err := filepath.Rel(from, filepath.Clean(target))
-	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return target
+	inside := func(base, t string) (string, bool) {
+		rel, err := filepath.Rel(base, t)
+		return rel, err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 	}
-	return filepath.Join(to, rel)
+	if rel, ok := inside(from, filepath.Clean(target)); ok {
+		return filepath.Join(to, rel)
+	}
+	// The same directory under another spelling (a symlinked parent, /tmp -> /private/tmp): compare the
+	// resolved forms, resolving the target's directory only, since the target itself may be a hidden path.
+	rFrom, err1 := filepath.EvalSymlinks(from)
+	rDir, err2 := filepath.EvalSymlinks(filepath.Dir(filepath.Clean(target)))
+	if err1 == nil && err2 == nil {
+		if rel, ok := inside(rFrom, filepath.Join(rDir, filepath.Base(target))); ok {
+			return filepath.Join(to, rel)
+		}
+	}
+	return target
 }
 
 // copyFile copies a regular file and returns the hash of what it copied.

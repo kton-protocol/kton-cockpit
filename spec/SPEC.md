@@ -1902,9 +1902,17 @@ copied, its base and output directories created, every hidden directory present 
 file empty. After a successful run it MUST copy back what the command wrote outside the hidden paths and
 report what it deleted (`Result.Removed`); a failed run MUST copy nothing back. Links MUST be copied as links
 both ways and never followed: in the copy a link into a hidden path resolves to the emptied path, and the
-copy-back MUST NOT write through a link.
+copy-back MUST NOT write through a link. A link to a hidden file MUST NOT bring its content into the copy, and
+an absolute link naming the checkout by another spelling (a symlinked parent) MUST be placed into the copy
+like one naming it directly.
 
-> **Checked by:** `TestRun_OnlyWhatTheStepDeclaresIsCopied`, `TestStepPaths_AreTheInputsAndTheDirectoriesTheStepWritesIn`,
+Known limits: on a case-insensitive file system a write to another case of a hidden path (`.KTON/…`,
+`.GIT/config`) is not recognised as hidden and goes back into the checkout; a ray extracted from host records
+carries `host:<name>` as its step's environment, so `workflow run` of it under the host executor is refused as
+a step in an image.
+
+> **Checked by:** `TestRun_ALinkToAHiddenFileIsNotFollowed`, `TestRun_AnAbsoluteLinkThroughAnotherSpellingIsRetargeted`,
+> `TestRun_OnlyWhatTheStepDeclaresIsCopied`, `TestStepPaths_AreTheInputsAndTheDirectoriesTheStepWritesIn`,
 > `TestRun_WhatTheCommandWroteComesBackAndADeletionIsReported`, `TestRun_AWriteToAHiddenPathIsDropped`,
 > `TestRun_AFailedRunCopiesNothingBack`, `TestRun_ALinkIntoAHiddenPathSeesTheEmptiedPath`,
 > `TestRun_LinksComeBackAsLinksAndNothingIsWrittenThroughOne`.

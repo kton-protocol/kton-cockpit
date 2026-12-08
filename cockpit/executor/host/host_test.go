@@ -276,3 +276,35 @@ func TestRun_LinksComeBackAsLinksAndNothingIsWrittenThroughOne(t *testing.T) {
 		t.Error("something was written through a link into the hidden path")
 	}
 }
+
+// A link to a hidden FILE is copied as a link, never followed: following it would bring the hidden file's
+// content into the copy under the link's name (kton-review N1 on #496).
+func TestRun_ALinkToAHiddenFileIsNotFollowed(t *testing.T) {
+	root, _ := checkout(t, map[string]string{".kton/local/secret.txt": "secret\n", "cockpit.config.json": "{\"k\":1}\n"})
+	for name, target := range map[string]string{"key": ".kton/local/secret.txt", "conf": "cockpit.config.json"} {
+		if err := os.Symlink(target, filepath.Join(root, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run(t, step(root, `cat key conf > out/seen 2>/dev/null; true`, "key", "conf", "out/"))
+	if got := read(t, filepath.Join(root, "out/seen")); strings.Contains(got, "secret") || strings.Contains(got, "\"k\"") {
+		t.Errorf("a link to a hidden file was followed: %q", got)
+	}
+}
+
+// An absolute link that names the checkout by another spelling (a symlinked parent) is retargeted into the
+// copy as well, so a link to a hidden path still sees the emptied one (kton-review on #496).
+func TestRun_AnAbsoluteLinkThroughAnotherSpellingIsRetargeted(t *testing.T) {
+	root, _ := checkout(t, map[string]string{".kton/local/secret.txt": "secret\n"})
+	alias := filepath.Join(t.TempDir(), "alias")
+	if err := os.Symlink(root, alias); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(alias, ".kton/local/secret.txt"), filepath.Join(root, "key")); err != nil {
+		t.Fatal(err)
+	}
+	run(t, step(root, `cat key > out/seen 2>/dev/null; true`, "key", "out/"))
+	if got := read(t, filepath.Join(root, "out/seen")); strings.Contains(got, "secret") {
+		t.Errorf("an absolute link through another spelling reached the hidden file: %q", got)
+	}
+}
