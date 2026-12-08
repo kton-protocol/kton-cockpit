@@ -168,3 +168,24 @@ export function parseIndexRegistries(v: unknown): IndexRegistries {
   });
   return { kind: str(o, "kind", "index registries"), answering: o["answering"] === true, registries, roots };
 }
+
+/** One wake of the session module (`session/wakes`): which session, kept for its next turn or delivered, and when. */
+export interface WakeState {
+  readonly wake: string;
+  readonly session: string;
+  readonly state: "kept" | "delivered";
+  readonly why?: string;
+  readonly keptAt?: string;
+  readonly deliveredAt?: string;
+  readonly how?: string;
+}
+
+export function parseWakes(v: unknown): WakeState[] {
+  return arr(v, "session wakes").flatMap((raw, i) => {
+    const w = `session wakes[${i}]`;
+    const o = obj(raw, w);
+    const state = o["state"];
+    if (typeof o["wake"] !== "string" || typeof o["session"] !== "string" || (state !== "kept" && state !== "delivered")) return [];
+    return [{ wake: o["wake"], session: o["session"], state, ...opt(o, "why", w), ...opt(o, "keptAt", w), ...opt(o, "deliveredAt", w), ...opt(o, "how", w) }];
+  });
+}

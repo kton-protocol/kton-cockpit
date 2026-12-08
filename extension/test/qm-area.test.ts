@@ -656,3 +656,9 @@ test("W8 phase 2: an element approval whose lines changed since its ref gets 'ch
   await settle();
   assert.deepEqual(linesAsked.slice(2), [C0, head]);
 });
+
+test("an incoming claim's architecture target opens its Claim page through the shell's own open", async () => {
+  const w = areaWith(fixtures(), {});
+  const hex = "a".repeat(64);
+  assert.equal(await w.area.revealArch({ kind: "claimpage", name: hex }), "opened elsewhere");
+});

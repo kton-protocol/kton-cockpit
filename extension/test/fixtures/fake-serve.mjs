@@ -70,7 +70,7 @@ function handle(m) {
     }
     send({ id, result: { repoRoot: params.root, ...(process.env.FAKE_SERVE_METHODS ? { methods: process.env.FAKE_SERVE_METHODS.split(",") } : {}) } });
     if (params.events !== undefined && process.env.FAKE_SERVE_EVENTS) {
-      JSON.parse(process.env.FAKE_SERVE_EVENTS).forEach((p, i) => setTimeout(() => send({ method: p.said ? "events/said" : "events/indexMoved", params: p }), 30 * (i + 1)));
+      JSON.parse(process.env.FAKE_SERVE_EVENTS).forEach((p, i) => setTimeout(() => send({ method: p.pulled ? "events/sourcePulled" : p.said ? "events/said" : "events/indexMoved", params: p }), 30 * (i + 1)));
     }
     return;
   }
@@ -154,6 +154,8 @@ function handle(m) {
       return send({ id, result: { package: params.package, name: "p", dir: ".kton/packages/p@1", members: params.hashes.map((h) => ({ hash: h, bytes: Buffer.from(`bytes of ${h.slice(7, 15)}`).toString("base64") })) } });
     case "federation/list":
       return send({ id, result: [{ name: "peer", kind: "git", url: "https://example.org/peer.git", readAt: "abc123", records: 4, claims: 3, verifiedRecords: 4, verifiedClaims: 2 }] });
+    case "session/wakes":
+      return send({ id, result: [{ wake: "w1", session: "alpha", state: "delivered", deliveredAt: "2026-12-08T10:00:00Z", how: "typed" }, { wake: "w2", session: "beta", state: "kept", keptAt: "2026-12-08T10:01:00Z", why: "busy" }, { nope: 1 }] });
     case "trust/list":
       return send({ id, result: [{ name: "self", dir: ".kton/trust/self", keys: [{ file: "a.pub", keyId: "deadbeef" }, { file: "b.pub", problem: "not a key" }] }] });
     case "config/get":

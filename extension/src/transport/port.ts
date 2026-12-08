@@ -183,6 +183,8 @@ export interface AskRequest {
   /** Typed values (cockpit v0.5.3, SPEC §9.9): an IRI, or a literal with a datatype; never query text. */
   readonly bindTerms?: Readonly<Record<string, BoundTerm>>;
   readonly limit?: number;
+  /** query feed: where to read from (the previous answer's cursor); absent: the beginning */
+  readonly cursor?: string;
   /**
    * Narrow a plain query to these scopes (names or seeds) and loaded files (hashes): kton-cockpit #386, SPEC §9.9. The unscoped
    * claims and the steps stay in. A cockpit that does not take the field is asked again without it (the view is wide, never
@@ -208,7 +210,19 @@ export interface AskResult {
   readonly results?: SparqlResults;
   /** `ask kept` (cockpit SPEC §9.12): the files a claim is about, as its say recorded them */
   readonly kept?: KeptAnswer;
+  /** `ask feed` (SPEC §9.10): the trusted records after a cursor, each with the registry it came from (`own`, or a source's name) */
+  readonly feed?: FeedPage;
   readonly [more: string]: unknown;
+}
+
+/** `ask feed`'s answer (SPEC §9.10). */
+export interface FeedPage {
+  readonly records: ReadonlyArray<{ readonly kind: string; readonly id: string; readonly registry: string }>;
+  readonly untrusted?: number;
+  readonly cursor: string;
+  readonly more?: boolean;
+  /** registries read from their start although the cursor was not the beginning: their records after the cursor include old ones */
+  readonly reread?: readonly string[];
 }
 
 /** One file of `ask kept`: the record's path, hash, size, where and why, and how it stands now. */
@@ -339,12 +353,14 @@ export class OperatorConfirmation {
 }
 
 import type { UiListing } from "../packages/listing.js";
-import type { IndexMoved } from "../events.js";
-import type { ConfigShown, IndexRegistries, IndexStatus, SourceStatus, Tier } from "./setup.js";
+import type { IndexMoved, SourcePulled } from "../events.js";
+import type { ConfigShown, IndexRegistries, IndexStatus, SourceStatus, Tier, WakeState } from "./setup.js";
 
 /** Who hears the cockpit's change events (SPEC §12.5): `moved` for each indexMoved, `state` when events start or stop arriving. */
 export interface EventsListener {
   moved(ev: IndexMoved): void;
+  /** a federation source holds records it did not hold (`events/sourcePulled`): which claim, is read from the feed */
+  pulled?(ev: SourcePulled): void;
   /** true: the connection delivers events now; false: it ended (the window polls until it says true again) */
   state?(live: boolean): void;
 }
@@ -428,6 +444,8 @@ export interface Transport {
   /** graph@1's data: `cockpit show --json` (v0.5.3): records, the trusted ring, names, admitted packages' build keys. */
   /** The repository's setup, read only (cockpit v0.5.13): federation sources, trust tiers, the configuration file, the index. */
   federationList(): Promise<Outcome<SourceStatus[]>>;
+  /** Optional: every wake of the session module (cockpit serve's `session/wakes`, read only); a refusal means this cockpit has none. */
+  sessionWakes?(): Promise<Outcome<WakeState[]>>;
   trustList(): Promise<Outcome<Tier[]>>;
   configGet(): Promise<Outcome<ConfigShown>>;
   indexStatus(): Promise<Outcome<IndexStatus>>;

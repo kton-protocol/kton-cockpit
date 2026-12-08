@@ -20,7 +20,7 @@
 
 import { execFileGrouped } from "../proc.js";
 import { assertUiListing, type UiListing } from "../packages/listing.js";
-import { parseConfigShown, parseFederation, parseIndexRegistries, parseIndexStatus, parseTiers, type ConfigShown, type IndexRegistries, type IndexStatus, type SourceStatus, type Tier } from "./setup.js";
+import { parseConfigShown, parseFederation, parseWakes, parseIndexRegistries, parseIndexStatus, parseTiers, type ConfigShown, type IndexRegistries, type IndexStatus, type SourceStatus, type Tier, type WakeState } from "./setup.js";
 import type {
   AskRequest,
   AskResult,
@@ -340,6 +340,9 @@ export class CliTransport implements Transport {
   /** The setup listings, read only: `federation list`, `trust list`, `config`, `index status`, `index registries`, each `--json`. */
   federationList(): Promise<Outcome<SourceStatus[]>> {
     return this.outcome(["federation", "list", "--json"], parseFederation);
+  }
+  sessionWakes(): Promise<Outcome<WakeState[]>> {
+    return this.outcome(["session", "wakes"], parseWakes);
   }
   trustList(): Promise<Outcome<Tier[]>> {
     return this.outcome(["trust", "list", "--json"], parseTiers);
