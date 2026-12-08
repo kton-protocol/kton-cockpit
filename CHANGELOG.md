@@ -16,8 +16,9 @@ nekton, kton). Reviewed by kton-review.
   recorder/go.mod). The released binaries carry them.
 - **Index flushes during a large read:** a registry read or a view's first build restarts the daemon, flushed, once
   its write-ahead log passes 512 MiB (capped at half the memory limit); stderr says "restarting the index daemon to
-  flush" and `flush.log` lists each. Each such flush briefly runs in about twice the log plus 256 MiB, above the
-  daemon's limit, as the flush at start already did since v0.5.25.
+  flush" and `flush.log` lists each. Each such flush briefly runs in the larger of the daemon's limit and about
+  twice the log plus 256 MiB (above the limit for a daemon of 2g or less), as the flush at start already did since
+  v0.5.25.
 - **`say` is unchanged by default:** it looks for an earlier claim only with `--unless-said` (`unlessSaid` in the
   request, a batch, or one batch entry), because the kernel's first statement-key lookup costs about 1.6 s per say
   at 20,000 claims and 3.9 s at 60,000.
