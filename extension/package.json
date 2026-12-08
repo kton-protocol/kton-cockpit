@@ -19,7 +19,8 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "tsc -p tsconfig.json && node --test \"dist/test/*.test.js\"",
+    "test": "tsc -p tsconfig.json && node --test \"dist/test/*.test.js\" && npm run check:e2e",
+    "check:e2e": "for f in test/e2e/*.mjs; do node --check \"$f\" || exit 1; done",
     "bundle": "esbuild src/extension.ts --bundle --platform=node --format=cjs --target=node20 --external:vscode --outfile=out/extension.cjs",
     "package": "npm run bundle && vsce package --no-dependencies -o out/kton-workbench.vsix",
     "test:integration": "tsc -p tsconfig.json && node --test dist/test/integration.it.js"

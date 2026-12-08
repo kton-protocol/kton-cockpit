@@ -2155,8 +2155,8 @@ if (seed.w?.proposal && selected("W")) {
     };
     const seen0 = movedLines().length;
     const first0 = asked().length;
-    const first = await sayOwn("w16-probe");
-    check(first.code === 0, "a claim was said in the view's own scope (w.data)", 0, `${first.code} ${first.stderr.slice(0, 200)}`);
+    const probeSaid = await sayOwn("w16-probe");
+    check(probeSaid.code === 0, "a claim was said in the view's own scope (w.data)", 0, `${probeSaid.code} ${probeSaid.stderr.slice(0, 200)}`);
     const arrived = await waitFor("a change event for the claim", async () => movedLines().length > seen0, PT(20000)).then(() => true, () => false);
     if (!arrived) {
       check(true, "first change event: none arrived in this window within the wait");
@@ -2167,7 +2167,7 @@ if (seed.w?.proposal && selected("W")) {
     const firstEvent = movedLines()[seen0] ?? "";
     check(true, `first change event: ${firstEvent === "everything" ? "everything (no graphs named)" : /^0 /.test(firstEvent) ? "0 graphs" : `graphs ${firstEvent}`}`);
     if (!/^[1-9]\d* graphs$/.test(firstEvent)) {
-      console.log(`skipped W.16's re-ask check: this cockpit's change events name no graphs (the index moved, ${firstEvent === "everything" ? "everything" : "0 graphs"}), so every view is asked again either way`);
+      console.log("skipped W.16's re-ask check: this window's cockpit has no oxigraph index, so its change events name no graphs and every view is asked again (by design)");
       await closeEditors();
       return;
     }
@@ -2176,9 +2176,12 @@ if (seed.w?.proposal && selected("W")) {
     await page.waitForTimeout(PT(2000));
     const n0 = asked().length;
     // a claim in a scope the view does not read: no re-ask within a fair wait
+    const m1 = movedLines().length;
     const other = await sayOther("t9");
     check(other.code === 0, "a claim was said in another scope (w.runs)", 0, `${other.code} ${other.stderr.slice(0, 200)}`);
-    await page.waitForTimeout(PT(8000));
+    // the absence depends on the claim's own change event, not on time: wait for it, then a short settle
+    await waitFor("the change event for the claim in the other scope", async () => movedLines().length > m1, PT(20000));
+    await page.waitForTimeout(PT(2000));
     check(asked().length === n0, "a claim in another scope did not re-ask the narrowed view", n0, asked().length);
     // a claim in one of its own scopes: re-asked
     const own = await sayOwn("w16-probe-2");
@@ -2245,9 +2248,13 @@ if (seed.w?.proposal && selected("W")) {
       check(true, "all shows every session again");
     } finally {
       rmSync(treeFile, { force: true });
+      // restoring (or removing) repo-w's settings file changes the kton.* setting back, which rebuilds the window: later steps get the timeout they had
       if (wsBefore === undefined) rmSync(wsFile, { force: true });
       else writeFileSync(wsFile, wsBefore);
-      rebuildW(2);
+      const timeoutOf = (text) => (text === undefined ? undefined : JSON.parse(text)["kton.cockpit.timeoutSeconds"]);
+      const was = timeoutOf(wsBefore);
+      const now = timeoutOf(existsSync(wsFile) ? readFileSync(wsFile, "utf8") : undefined);
+      check(now === was, `repo-w's cockpit timeout setting is restored (${was === undefined ? "not set: the default" : `${was} s`})`, was, now);
       await page.waitForTimeout(Math.max(8000, PT(500)));
       await closeEditors();
     }

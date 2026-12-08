@@ -7,7 +7,8 @@ import { readFileSync } from "node:fs";
 import { BUILTIN, loadBuiltin } from "../src/packages/vendored.js";
 import { planComposition, type Subject } from "../src/composition/slots.js";
 import { withBuiltin } from "../src/composition/qm-area.js";
-import type { Loaded } from "../src/packages/model.js";
+import { loadPackages, type Loaded } from "../src/packages/model.js";
+import { listed, reader } from "./pkg-helpers.js";
 
 const media = join(process.cwd(), "media", "workbench");
 const SUBJECT: Subject = { kind: "scope", iri: "urn:kton:x", id: "x" };
@@ -50,4 +51,13 @@ test("every option a viewer.json declares plans for that viewer, and the shell's
       assert.ok(err === undefined || !/declares no option/.test(err), `${block}: ${name}: ${err ?? ""}`);
     }
   }
+});
+
+test("planner: a side-bar tree that names bySurface is placed (the vendored plan mirror knows the field, ktonpkg v0.11.2)", async () => {
+  const f = listed(join(process.cwd(), "test", "e2e", "packages", "views", "qa.nbs"), "qa.nbs");
+  const l = await loadPackages({ packages: [f.pkg] }, reader(f));
+  const packages = { ...l.packages, [BUILTIN]: loadBuiltin(media) };
+  const subject: Subject = { kind: "scope", iri: "https://kton.dev/scope/qa.nbs%2Fsurface-tree", id: "qa.nbs/surface-tree" };
+  const plan = await planComposition({ package: "qa.nbs", composition: "surface-tree" }, packages as never, subject, {}, "qa", async () => ({}));
+  assert.equal((plan.root as { options?: { tree?: { bySurface?: string } } }).options?.tree?.bySurface, "name");
 });

@@ -26,6 +26,7 @@ function roleOf(p: string): { role: string; name: string } | undefined {
   let m: RegExpExecArray | null;
   if ((m = /^ui\/blocks\/([^/]+)\.json$/.exec(p))) return { role: "block", name: m[1] as string };
   if ((m = /^ui\/compositions\/([^/]+)\.json$/.exec(p))) return { role: "composition", name: m[1] as string };
+  if ((m = /^ui\/host\/([^/]+)\.json$/.exec(p))) return { role: "host-source", name: m[1] as string };
   if ((m = /^ui\/([^/]+)\.json$/.exec(p))) return { role: "ui", name: m[1] as string };
   if ((m = /^viewers\/([^/]+)\.json$/.exec(p))) return { role: "viewer", name: m[1] as string };
   if (/^viewers\/[^/]+\/.+$/.test(p)) return { role: "viewer-file", name: p };
