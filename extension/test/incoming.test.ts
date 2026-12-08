@@ -1,7 +1,7 @@
 // Incoming claims (transport step 2): the feed from a cursor, what the window saw, and the join with listen-ran.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { Incoming, DETAIL_QUERY, RAN_QUERY, KEEP } from "../src/incoming.js";
+import { Incoming, CHUNK, KEEP, detailQuery, ranQuery } from "../src/incoming.js";
 import { parseSourcePulled } from "../src/events.js";
 import { archTargetOf } from "../src/arch/reveal.js";
 import type { Transport } from "../src/transport/port.js";
@@ -21,7 +21,7 @@ function fake(pages: Array<{ records: Array<{ kind: string; id: string; registry
         const page = pages[Math.min(at++, pages.length - 1)];
         return { ok: true as const, value: { query: "feed", ref: "", raw: "", feed: page } };
       }
-      return { ok: true as const, value: { query: "sparql", ref: "", raw: "", sparql: { rows: req.sparql === DETAIL_QUERY ? detail : ran } } };
+      return { ok: true as const, value: { query: "sparql", ref: "", raw: "", sparql: { rows: (req.sparql ?? "").includes("SELECT ?c ?pred") ? detail : ran } } };
     },
     ...(wakes === undefined ? {} : { sessionWakes: async () => (wakeAsks.push(1), wakes) }),
   } as unknown as Transport;
@@ -64,7 +64,7 @@ test("the log keeps at most KEEP entries, newest first", async () => {
   assert.equal(inc.entries[0]?.id, many[many.length - 1]?.id);
 });
 
-test("rows: one detail ask and one listen-ran ask for the whole batch; the title, 'no listener', and an unreadable claim is not listed", async () => {
+test("rows: one detail ask and one listen-ran ask for the batch (one chunk); the title, 'no listener', and an unreadable claim is not listed", async () => {
   const f = fake([{ records: [], cursor: "c0" }, { records: [1, 2, 3, 4].map((n) => ({ kind: "claim", id: id(String(n)), registry: n % 2 ? "peer" : "other" })), cursor: "c1" }], [
     { c: iri("1"), title: "A titled claim", tpl: "https://example.org/v/requests", from: "alice" },
     { c: iri("2"), tpl: "https://example.org/v/done", from: "bob" },
@@ -86,7 +86,7 @@ test("rows: one detail ask and one listen-ran ask for the whole batch; the title
     ["A titled claim", "peer", "ran runner → check · succeeded"],
   ]);
   assert.ok(!rows.some((r) => r.id === id("4")), "an unreadable claim is not listed, nor counted");
-  assert.ok(RAN_QUERY.includes("/listen-ran") && DETAIL_QUERY.includes("LIMIT"));
+  assert.ok(ranQuery([]).includes("/listen-ran") && detailQuery([]).includes("LIMIT"));
 });
 
 test("an architecture target for a claim page names a claim by its 64 hex and nothing else", () => {
@@ -120,4 +120,35 @@ test("line 3: ran <listener> -> woke <session> delivered or kept, the plain ran 
     await i2.refresh();
     assert.deepEqual(by(await i2.rows()), { "1": "ran runner \u2192 session.wake \u00b7 queued", "2": "ran runner \u2192 session.wake \u00b7 queued", "3": "ran runner \u2192 check \u00b7 succeeded", "4": "no listener" });
   }
+});
+
+test("the arrived ids are named in the query, validated as 64 hex: a claim made long ago that arrives now is asked for and listed; a non-hex id never reaches the text", async () => {
+  const f = fake([{ records: [], cursor: "c0" }, { records: [{ kind: "claim", id: id("1"), registry: "peer" }, { kind: "claim", id: "sha256:zz\" } } INJECT {", registry: "peer" }, { kind: "claim", id: "sha256:abc", registry: "peer" }, { kind: "claim", id: `https://kton.dev/o/${"2".repeat(64)}`, registry: "peer" }], cursor: "c1" }],
+    [{ c: iri("1"), tpl: "https://example.org/v/note", from: "alice", when: "2019-01-01T00:00:00Z" }, { c: iri("2"), tpl: "https://example.org/v/note", from: "bob", when: "2018-05-05T00:00:00Z" }], []);
+  const inc = new Incoming(f.t);
+  await inc.refresh();
+  await inc.refresh();
+  const rows = await inc.rows();
+  assert.deepEqual(rows.map((r) => r.title).sort(), ["Note by alice", "Note by bob"], "claims made years ago are listed: the ask names them, it does not read the newest");
+  const sparql = f.asked.filter((a) => a.query === "sparql").map((a) => a.sparql ?? "");
+  assert.equal(sparql.length, 2);
+  for (const q of sparql) {
+    assert.ok(q.includes(`<${iri("1")}>`) && q.includes(`<${iri("2")}>`), "the validated ids are in the VALUES block");
+    assert.ok(!/INJECT|zz|sha256:abc|<https:\/\/kton\.dev\/o\/abc>/.test(q), "an id that is not 64 hex is never put into the query text");
+    assert.equal((q.match(/<https:\/\/kton\.dev\/o\/[^>]*>/g) ?? []).every((x) => /^<https:\/\/kton\.dev\/o\/[0-9a-f]{64}>$/.test(x)), true);
+  }
+});
+
+test("the ids are asked in chunks of CHUNK: two asks per chunk, each naming at most CHUNK claims", async () => {
+  const n = CHUNK * 2 + 5;
+  const ids = Array.from({ length: n }, (_, i) => `sha256:${i.toString(16).padStart(64, "0")}`);
+  const f = fake([{ records: [], cursor: "c0" }, { records: ids.map((x) => ({ kind: "claim", id: x, registry: "peer" })), cursor: "c1" }], ids.map((x) => ({ c: `https://kton.dev/o/${x.slice(7)}`, tpl: "https://example.org/v/note", from: "x" })), []);
+  const inc = new Incoming(f.t);
+  await inc.refresh();
+  await inc.refresh();
+  const rows = await inc.rows();
+  const asks = f.asked.filter((a) => a.query === "sparql");
+  assert.equal(asks.length, 6, "three chunks, a detail and a listen-ran ask each");
+  assert.deepEqual([...new Set(asks.map((a) => (a.sparql ?? "").match(/<https:\/\/kton\.dev\/o\//g)?.length))].sort((x, y) => (x ?? 0) - (y ?? 0)), [5, CHUNK]);
+  assert.equal(rows.length, Math.min(n, KEEP), "every readable claim is listed (the log keeps the newest KEEP)");
 });
