@@ -393,6 +393,60 @@ func TestOxigraph_ABuildWhoseWriteWasDroppedIsDoneAgain(t *testing.T) {
 	}
 }
 
+// A build whose write was dropped after it had written what a registry holds (the holds and their arrival numbers,
+// before the quads) is done again, and the records it brought are in the answer: the read done again numbers the
+// records again, since the read that numbered them first never wrote the registry's counter past them. Seen in CI
+// as TestOxigraph_BuildsDuringAFlushAreAnswered: a flush's restart dropped the quads' write of a build, and the
+// build done again patched the view with nothing, so the query answered without the record just authored.
+func TestOxigraph_ARecordWhoseQuadsWereDroppedIsAnsweredWhenTheBuildIsDoneAgain(t *testing.T) {
+	ctx := context.Background()
+	t.Setenv("COCKPIT_INDEX_DIR", t.TempDir())
+	r := testrepo.New(t)
+	cfg := indexed(t, r)
+	d, err := oxigraph.Ensure(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { oxigraph.Stop(context.Background(), cfg) })
+	f := author(t, r, cfg, "one")
+	if a := query(t, d, cfg, attributed); !holds(a, "a", f) {
+		t.Fatalf("want f read in: %+v", a)
+	}
+	// Two records, so that what the dropped read numbered does not line up with what the read done again numbers.
+	g, h := author(t, r, cfg, "two"), author(t, r, cfg, "three")
+	// The holds of g and h are written; the write of their quads, next, is dropped as a flush's restart drops it.
+	var armed atomic.Bool
+	dropped := func() int64 { return 0 }
+	undoDrop := func() {}
+	defer func() { undoDrop() }()
+	defer oxigraph.SetApplyHook(func(string) {
+		if armed.CompareAndSwap(false, true) {
+			dropped, undoDrop = oxigraph.DropWrites(1)
+		}
+	})()
+	losses := oxigraph.LossesFound()
+	full, _ := oxigraph.Builds()
+	if a := query(t, d, cfg, attributed); !holds(a, "a", f) || !holds(a, "a", g) || !holds(a, "a", h) {
+		t.Fatalf("want f, g and h answered after the build was done again (%d dropped): %+v", dropped(), a)
+	}
+	if dropped() != 1 {
+		t.Fatalf("want the quads' write dropped, got %d dropped", dropped())
+	}
+	// Their records themselves, not only their attribution.
+	const recorded = `SELECT ?a WHERE { ?a <https://kton.dev/v/protocolKind> ?k }`
+	if a := query(t, d, cfg, recorded); !holds(a, "a", g) || !holds(a, "a", h) {
+		t.Fatalf("want the records of g and h in the view: %+v", a)
+	}
+	// The view is patched with the records and their attribution as with any that arrived, not found partial and
+	// built whole; nor is a record the dropped read listed taken for one the registry lost (read again from 0).
+	if n, _ := oxigraph.Builds(); n != full {
+		t.Fatalf("want the view patched, got %d whole builds", n-full)
+	}
+	if n := oxigraph.LossesFound() - losses; n != 0 {
+		t.Fatalf("want no loss found in the registry, got %d", n)
+	}
+}
+
 func containerID(t *testing.T, name string) string {
 	t.Helper()
 	out, err := exec.Command("docker", "inspect", "--format", "{{.Id}}", name).Output()

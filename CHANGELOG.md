@@ -24,6 +24,14 @@
   first; a daemon started before with `unless-stopped` is changed to `no` in place at the next query, once. The
   flush at start runs in more memory than the daemon's (twice the log and 256 MiB) when the daemon's limit
   cannot replay the log; at the daemon's limit it was killed as the daemon was (a 0.67 GB log: killed at 768m).
+- **A query during a flush could answer without a record the registries hold** (CI run 48036499963,
+  `TestOxigraph_BuildsDuringAFlushAreAnswered`). A flush's restart that dropped the write of a record's quads
+  after its holds and arrival numbers were written made the build be done again, as it should; but the build done
+  again took those records for ones the registry had brought before (it lists them), so it numbered nothing, the
+  view was patched with nothing and the answer left them out until the next record arrived, and it took the
+  registry to have lost records and read it again from 0. A record a registry lists with an arrival number past
+  the counter the index holds for it is now new to that registry (the rule came with the bounded steps above;
+  `TestOxigraph_ARecordWhoseQuadsWereDroppedIsAnsweredWhenTheBuildIsDoneAgain` pins it without a flush) (SPEC §12.4).
 
 ## v0.5.24 — 2026-12-08
 

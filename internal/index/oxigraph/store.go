@@ -926,8 +926,14 @@ func (d *Daemon) lostRecords(ctx context.Context, reg, stored, held string, keyG
 			expected = core.HeldWith(expected, k)
 		}
 	}
+	if expected != held {
+		lossesFound.Add(1)
+	}
 	return expected != held, nil
 }
+
+// lossesFound counts the reads lostRecords found a registry to have lost records in, for a test.
+var lossesFound atomic.Int64
 
 // forgetDeparted removes, after a full read, what reg listed and no longer holds: records that left
 // it, and its attribution under keys that no longer verify. Only the keys this read used are
