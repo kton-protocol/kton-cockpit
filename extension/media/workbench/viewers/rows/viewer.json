@@ -20,6 +20,8 @@
   "line2": {
    "set": "literal"
   },
+  "filterBy": "literal",
+  "filterAll": "literal",
   "narrowKeep": {
    "set": "literal"
   },

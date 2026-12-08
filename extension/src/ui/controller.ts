@@ -327,7 +327,7 @@ export class Workbench {
    */
   private async listen(src: EventsSource): Promise<void> {
     try {
-      await src.events({ moved: (ev) => this.moved(ev), state: (live) => this.setLive(live) });
+      await src.events({ moved: (ev) => this.moved(ev), pulled: () => void this.packages.incoming.refresh(), state: (live) => this.setLive(live) });
     } catch {
       // the connection did not start: the poll goes on, and the window's own requests report why
     }
@@ -568,6 +568,8 @@ export class Workbench {
    * Without events every read runs on every tick.
    */
   async refresh(): Promise<void> {
+    // no events on the command line: the poll tick reads the feed for what came from the federation sources
+    if (!this.live) void this.packages.incoming.refresh();
     await this.readSurfaces();
     const explicit = this.manual;
     this.manual = false;

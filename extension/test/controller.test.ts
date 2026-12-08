@@ -2872,3 +2872,13 @@ test("the signed version opens beside the Claim page from 800 px of page width, 
   assert.equal(h.signedOpened.length, 10);
   assert.equal(h.compared.length, 10);
 });
+
+test("transport step 2: with no events (the command line) each poll reads the feed for what came from a federation source", async () => {
+  const t = new FakeTransport();
+  const { wb } = await setup({}, t);
+  const feeds = () => t.asked.filter((a) => a.query === "feed").length;
+  const before = feeds();
+  assert.ok(before >= 1, "the poll read the feed");
+  await wb.refresh();
+  assert.ok(feeds() > before, "and again on the next tick");
+});

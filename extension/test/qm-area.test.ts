@@ -477,3 +477,9 @@ test("rows: requireReviewed's state drawn per row: with blockedWhen, only rows w
   assert.match(html, /<tr data-row="0"[^]*?data-row-act="0"[^>]*disabled data-blocked/, "the row of that repository: disabled");
   assert.doesNotMatch(html.slice(html.indexOf('<tr data-row="1"')), /data-blocked/, "the other row (another suite): enabled");
 });
+
+test("an incoming claim's architecture target opens its Claim page through the shell's own open", async () => {
+  const w = areaWith(fixtures(), {});
+  const hex = "a".repeat(64);
+  assert.equal(await w.area.revealArch({ kind: "claimpage", name: hex }), "opened elsewhere");
+});

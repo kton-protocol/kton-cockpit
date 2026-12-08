@@ -137,3 +137,28 @@ test("events: a connection dropped by the window (its stream cannot be trusted) 
     t.dispose();
   }
 });
+
+test("events: events/sourcePulled reaches the listener's pulled with the source, the count, the head and the cursor; a listener without pulled ignores it", async () => {
+  const PULLED = [{ pulled: true, source: "peer", newIds: 2, head: "abc123", cursor: "c9" }, { slot: "s1", key: "k1", all: true, scopes: [] }];
+  const { t } = transport({ FAKE_SERVE_EVENTS: JSON.stringify(PULLED) }, true);
+  const h = listener();
+  const got: unknown[] = [];
+  try {
+    assert.equal(await t.events({ ...h.l, pulled: (ev) => got.push(ev) }), true);
+    await h.events(1);
+    assert.deepEqual(got, [{ source: "peer", newIds: 2, head: "abc123", cursor: "c9" }]);
+  } finally {
+    t.dispose();
+  }
+});
+
+test("session/wakes over stdio: the wakes with a session and a state; an entry without them is left out", async () => {
+  const { t } = transport({}, true);
+  try {
+    const out = await t.sessionWakes();
+    assert.ok(out.ok);
+    assert.deepEqual(out.value.map((w) => [w.wake, w.session, w.state]), [["w1", "alpha", "delivered"], ["w2", "beta", "kept"]]);
+  } finally {
+    t.dispose();
+  }
+});
