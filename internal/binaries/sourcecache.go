@@ -27,3 +27,13 @@ func SourceContext(ctx context.Context, cfg *config.Config) context.Context {
 	}
 	return source.WithShared(ctx, filepath.Join(base, "remotes"))
 }
+
+// PullsFile is where the last pull attempt per source is kept (cockpit.PullSources): beside the clones in
+// the source cache, outside the repository. Cache metadata for a display; nothing decides on it.
+func PullsFile(cfg *config.Config) (string, error) {
+	base, err := cacheDir(cfg)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(base, "pulls.json"), nil
+}

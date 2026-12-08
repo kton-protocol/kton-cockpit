@@ -127,8 +127,13 @@ func federationAdd(ctx context.Context, args []string) error {
 // what it holds now.
 func federationListing(ctx context.Context, cfg *config.Config) []SourceStatus {
 	out := []SourceStatus{}
+	pulls := cockpit.LastPulls(cfg)
 	for _, s := range cfg.Raw.Federation.Sources {
-		out = append(out, sourceStatus(ctx, cfg, s.Name))
+		st := sourceStatus(ctx, cfg, s.Name)
+		if p, ok := pulls[s.Name]; ok {
+			st.Pull = &p
+		}
+		out = append(out, st)
 	}
 	return out
 }
@@ -162,7 +167,7 @@ func federationPull(ctx context.Context, args []string) error {
 	if len(args) == 1 {
 		name = args[0]
 	}
-	pulled, err := cockpit.New(cockpit.Start{}).PullSources(ctx, name)
+	pulled, err := cockpit.New(cockpit.Start{}).PullSources(cockpit.PulledBy(ctx, cockpit.PulledByPull), name)
 	for _, s := range pulled {
 		printSynced(s)
 	}
@@ -242,6 +247,8 @@ type SourceStatus struct {
 	Claims          int    `json:"claims"`
 	VerifiedRecords int    `json:"verifiedRecords"`
 	VerifiedClaims  int    `json:"verifiedClaims"`
+	// Pull is the last attempt to pull the source (cockpit.LastPulls), omitted when none is recorded.
+	Pull *cockpit.PullAttempt `json:"pull,omitempty"`
 }
 
 func sourceStatus(ctx context.Context, cfg *config.Config, name string) SourceStatus {
@@ -304,6 +311,13 @@ func describeSource(ctx context.Context, cfg *config.Config, name string) {
 	fmt.Println()
 	if st.ReadAt != "" {
 		fmt.Printf("             read at %s\n", graphicOnly(st.ReadAt))
+	}
+	if p, ok := cockpit.LastPulls(cfg)[name]; ok {
+		how := "ok"
+		if !p.OK {
+			how = "FAILED: " + p.Error
+		}
+		fmt.Printf("             last pull %s (%s): %s\n", graphicOnly(p.At), graphicOnly(orDefault(p.By, "?")), graphicOnly(how))
 	}
 	if strings.HasPrefix(st.Problem, "no source kind") {
 		return

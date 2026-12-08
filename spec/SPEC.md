@@ -357,6 +357,15 @@ steps as one JSON object (`ready`, `steps[]{must, text}`, `fields`) and nothing 
 
 > **Checked by:** `TestDoctorJSON_SaysReadyAndWhatIsMissing`.
 
+`doctor --json` names what the checkout has checked out in `repo` (the Go function `RepoState`, read by the
+backend): `mode`; in git mode also `remote` (`repo.remote` as written; with a host's shorthand, origin as the
+repository writes it), `branch` (`repo.branch` when written, else the branch checked out; `""` on a detached
+HEAD), `branchFrom` (`written` or `checkout`; absent without a branch), `head` (HEAD's commit) and `detached`.
+A backend with nothing checked out (local mode) gives `mode` alone; what could not be read is said in
+`problem`. The text doctor says the branch and commit in one line.
+
+> **Checked by:** `TestDoctorJSON_SaysTheCheckedOutRepo`.
+
 A program that drives the binary reads stdout. Under `--json`, and for a verb called with its JSON
 argument, stdout MUST be one JSON document whatever happens:
 - the listings (`say --json`, `ask --json`), `version`, `trust list`, `federation list`, `config`,
@@ -1433,6 +1442,18 @@ pulled; it names every one that failed.
 > `TestGit_ValidateTheBranchShape`, `TestFederation_BranchesOfOneRemoteAreReadDirectly`,
 > `TestPullSources_PullsEveryPullableSourcePastAFailure`, `TestFederationPull_PrintsWhatPullSourcesDid`.
 
+`PullSources` records each source's last attempt, `{at, ok, error?, was?, now?, by}`: when (RFC 3339, UTC),
+whether it succeeded or why not, where the source was and is now, and who pulled (`pull`, `sync`, `listen`,
+named by the caller with `PulledBy`). The record MUST be kept in the source cache beside the clones
+(`pulls.json`), outside the repository, written whole and renamed into place under the lock the pull holds; it is
+cache metadata for a display, so losing it loses nothing else, and nothing decides on it. `federation list --json`
+and serve's `federation/list` carry it per source as `pull` (absent when none is recorded), through the Go function
+`LastPulls`; the text listing says it in one line.
+
+> **Checked by:** `TestPullSources_RecordsTheLastAttemptOutsideTheRepo`,
+> `TestServe_AFailedPullIsAnEventAndTheListingCarriesThePull`, `TestFederationPull_PrintsWhatPullSourcesDid`,
+> `TestListen_AFailedPullIsReportedAndThePassRuns`.
+
 - `ask`, the served and published union (§12.2) and search MUST read the union of the own registry
   and every source, joined by record id: the kernels' union (`OpenUnion`), read in place. Writes MUST go
   to the own registry only; a source is never written to, and nothing is copied from a source, neither
@@ -2398,6 +2419,10 @@ notifications (no id), of what changed in the registries this repository reads, 
 - `events/said {ids, claims, cursor, truncated?}`: claims new in it, each entry `{id, scope: {seed, label},
   template, predicate, about, signers}`;
 - `events/sourcePulled {source, newIds, head?, cursor}`: a federation source holds records it did not hold;
+- `events/sourcePullFailed {source, error, at}`: a pull of a federation source failed, whoever pulled it
+  (`federation pull`, `sync`, a listener; serve itself does not pull): read from the pulls `PullSources` records
+  (§9.8), each failed attempt recorded after the connection started sent once (`TestEvents_AFailedPullIsSentOnce`,
+  `TestServe_AFailedPullIsAnEventAndTheListingCarriesThePull`);
 - `events/indexMoved {slot, key?, graphs?, removed?, all?, scopes}`: after any of these, once a query sees
   what they named (the index is brought up to date first), the view `slot` and the scopes whose claims
   changed (`{seed, label, graph?}`; in an event without `graphs`, an empty list means everything; in one

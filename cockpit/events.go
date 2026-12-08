@@ -26,7 +26,10 @@ const (
 	EventPublished    = "events/published"
 	EventSaid         = "events/said"
 	EventSourcePulled = "events/sourcePulled"
-	EventIndexMoved   = "events/indexMoved"
+	// EventSourcePullFailed says a pull of a federation source failed (whoever pulled: federation pull,
+	// sync, a listener), read from the pulls PullSources records.
+	EventSourcePullFailed = "events/sourcePullFailed"
+	EventIndexMoved       = "events/indexMoved"
 )
 
 // PublishedEvent names the steps new in this repository's own registry.
@@ -70,6 +73,13 @@ type SourcePulledEvent struct {
 	// Head is the source's revision where its kind has one (a git source's commit).
 	Head   string `json:"head,omitempty"`
 	Cursor string `json:"cursor"`
+}
+
+// SourcePullFailedEvent says the last pull of a source failed, why, and when (PullAttempt.At).
+type SourcePullFailedEvent struct {
+	Source string `json:"source"`
+	Error  string `json:"error"`
+	At     string `json:"at"`
 }
 
 // IndexMovedEvent follows every published, said and sourcePulled event once a query sees what they
@@ -124,6 +134,7 @@ type EventsStart struct {
 	fresh  bool
 	view   ViewState
 	polls  []func(emit func(string, any)) // the modules' pollers, primed when the start was fixed
+	pulls  map[string]PullAttempt         // the pulls recorded when the start was fixed
 }
 
 // StartEvents fixes where a connection's events begin. since is a cursor an earlier connection's
@@ -136,12 +147,17 @@ func (c *Cockpit) StartEvents(ctx context.Context, since string) (EventsStart, e
 		if err := c.CheckEventsCursor(ctx, since); err != nil {
 			return EventsStart{}, err
 		}
-		return EventsStart{Cursor: since, polls: c.primedPolls()}, nil
+		cfg, err := config.Load(ctx, c.dir())
+		if err != nil {
+			return EventsStart{}, err
+		}
+		return EventsStart{Cursor: since, polls: c.primedPolls(), pulls: LastPulls(cfg)}, nil
 	}
 	cfg, err := config.Load(ctx, c.dir())
 	if err != nil {
 		return EventsStart{}, err
 	}
+	pulls := LastPulls(cfg)
 	var view ViewState
 	if cfg.Raw.Index.Kind == "oxigraph" {
 		ix, err := LinkedIndex("serve events over index.kind oxigraph")
@@ -157,7 +173,7 @@ func (c *Cockpit) StartEvents(ctx context.Context, since string) (EventsStart, e
 	if err != nil {
 		return EventsStart{}, err
 	}
-	return EventsStart{Cursor: cur, fresh: true, view: view, polls: c.primedPolls()}, nil
+	return EventsStart{Cursor: cur, fresh: true, view: view, polls: c.primedPolls(), pulls: pulls}, nil
 }
 
 // primedPolls are the modules' event pollers, each read once so that what they hold now sends nothing.
@@ -183,9 +199,12 @@ func (c *Cockpit) Watch(ctx context.Context, start EventsStart, interval time.Du
 		return err
 	}
 	w := &watcher{cfg: cfg, emit: emit, labels: map[string]string{}, cursor: start.Cursor}
-	w.polls = start.polls
+	w.polls, w.pulls = start.polls, start.pulls
 	if w.polls == nil { // a start made without StartEvents
 		w.polls = c.primedPolls()
+	}
+	if w.pulls == nil {
+		w.pulls = LastPulls(cfg)
 	}
 	if start.fresh {
 		// The view as it was when the start was fixed: the first indexMoved names what changed after. A
@@ -228,11 +247,34 @@ type watcher struct {
 	view ViewState
 	// polls are the modules' event sources (module.Module.Events), each looked at every tick.
 	polls []func(emit func(string, any))
+	// pulls are the pull attempts already looked at: a failed one not among them is a sourcePullFailed.
+	pulls map[string]PullAttempt
 }
 
 func (w *watcher) poll() {
 	for _, p := range w.polls {
 		p(w.emit)
+	}
+	w.pullsFailed()
+}
+
+// pullsFailed sends a sourcePullFailed for each failed pull attempt recorded since the last look, in the
+// configuration's order. A pull is not serve's: whoever pulled (federation pull, sync, a listener) records
+// the attempt, and this is where a failure becomes observable to a connection.
+func (w *watcher) pullsFailed() {
+	now := LastPulls(w.cfg)
+	if w.pulls == nil {
+		w.pulls = map[string]PullAttempt{}
+	}
+	for _, s := range w.cfg.Raw.Federation.Sources {
+		a, ok := now[s.Name]
+		if !ok || a == w.pulls[s.Name] {
+			continue
+		}
+		w.pulls[s.Name] = a
+		if !a.OK {
+			w.emit(EventSourcePullFailed, SourcePullFailedEvent{Source: s.Name, Error: a.Error, At: a.At})
+		}
 	}
 }
 

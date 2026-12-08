@@ -831,7 +831,7 @@ const DefaultPullEvery = 30 * time.Second
 
 // pullSources is the listener's pull; a test counts it.
 var pullSources = func(ctx context.Context, c *cockpit.Cockpit) ([]cockpit.Synced, error) {
-	return c.PullSources(ctx, "")
+	return c.PullSources(cockpit.PulledBy(ctx, cockpit.PulledByListen), "")
 }
 
 // ListenRequest is where a listener starts and how often it looks.

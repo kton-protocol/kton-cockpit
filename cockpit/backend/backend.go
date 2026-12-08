@@ -109,6 +109,28 @@ type Syncer interface {
 	Sync(ctx context.Context, r Repo) (Revision, error)
 }
 
+// Checkout is what a repository has checked out, for a frontend to show (doctor --json's repo): where
+// it is shared to as written, the branch, where that branch was read from, and the current revision.
+type Checkout struct {
+	// Remote is the shared place as the configuration writes it, else as the repository writes it.
+	Remote string
+	// Branch is the branch written in the configuration, else the one checked out; "" when detached.
+	Branch string
+	// BranchFrom is "written" when the configuration names the branch, "checkout" when it was read
+	// from the checkout, "" when there is none.
+	BranchFrom string
+	// Head is the current revision in the backend's own terms (a commit sha).
+	Head string
+	// Detached says no branch is checked out.
+	Detached bool
+}
+
+// CheckoutReader says what a repository has checked out. A backend without one (local) has nothing
+// checked out to say.
+type CheckoutReader interface {
+	Checkout(ctx context.Context, r Repo) (Checkout, error)
+}
+
 // State is what a path is to the store.
 type State int
 

@@ -39,6 +39,8 @@ type doctorReport struct {
 	Ready  bool         `json:"ready"`
 	Steps  []doctorStep `json:"steps"`
 	Fields doctorFields `json:"fields"`
+	// Repo is what this checkout has checked out (cockpit.RepoState): remote, branch, commit.
+	Repo cockpit.RepoState `json:"repo"`
 }
 
 type doctorStep struct {
@@ -228,6 +230,7 @@ func doctorReportOf(ctx context.Context, cfg *config.Config) doctorReport {
 	}
 
 	f.Identity = identityOf(cfg)
+	rep.Repo = cockpit.RepoStateOf(ctx, cfg)
 	return rep
 }
 
