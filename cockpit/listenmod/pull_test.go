@@ -188,52 +188,49 @@ func TestListen_PullsAtMostOncePerPullEvery(t *testing.T) {
 		return was(ctx, c)
 	}
 	t.Cleanup(func() { pullSources = was })
-	listen := func(in ListenRequest) (passes int) {
-		ctx, cancel := context.WithTimeout(context.Background(), 400*time.Millisecond)
-		defer cancel()
-		if err := Listen(ctx, f.c, in, func(res *PassResult, err error) {
-			if err == nil {
-				passes++
-			}
-		}); err != nil {
-			t.Fatal(err)
-		}
-		return passes
-	}
-	n := listen(ListenRequest{Interval: 10 * time.Millisecond, PullEvery: time.Hour})
-	if n < 3 || pulls != 1 {
-		t.Fatalf("%d passes within PullEvery made %d pulls, want one", n, pulls)
-	}
-	pulls = 0
-	if n := listen(ListenRequest{Interval: 10 * time.Millisecond}); n < 3 || pulls != 1 {
-		t.Fatalf("the default PullEvery (%s): %d passes made %d pulls, want one", DefaultPullEvery, n, pulls)
-	}
-	pulls = 0
-	if n := listen(ListenRequest{Interval: 10 * time.Millisecond, PullEvery: -1}); n < 1 || pulls != 0 {
-		t.Fatalf("a negative PullEvery: %d pulls, want none", pulls)
-	}
-	// PullEvery shorter than the run: on a clock that moves 25 ms per pass, 60 ms between pulls is a pull every
-	// third pass, however long a pass takes on the runner (a real clock made every pass pull on a slow one).
+	// Every case runs 9 passes on a clock that moves 25 ms per pass, so the schedule is checked by passes, not by
+	// how many passes a runner manages in some real time (a slow one made a real-time case flaky, #452, #458).
 	fake := time.Unix(0, 0)
 	wasClock := pullClock
 	pullClock = func() time.Time { mu.Lock(); defer mu.Unlock(); return fake }
 	t.Cleanup(func() { pullClock = wasClock })
-	pulls = 0
-	passes := 0
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	if err := Listen(ctx, f.c, ListenRequest{Interval: time.Millisecond, PullEvery: 60 * time.Millisecond}, func(res *PassResult, err error) {
+	listen := func(in ListenRequest) int {
+		t.Helper()
 		mu.Lock()
-		fake = fake.Add(25 * time.Millisecond)
+		pulls = 0
 		mu.Unlock()
-		if passes++; passes == 9 {
-			cancel()
+		passes := 0
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		in.Interval = time.Millisecond
+		if err := Listen(ctx, f.c, in, func(res *PassResult, err error) {
+			mu.Lock()
+			fake = fake.Add(25 * time.Millisecond)
+			mu.Unlock()
+			if passes++; passes == 9 {
+				cancel()
+			}
+		}); err != nil {
+			t.Fatal(err)
 		}
-	}); err != nil {
-		t.Fatal(err)
+		if passes != 9 {
+			t.Fatalf("want 9 passes, got %d", passes)
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		return pulls
 	}
-	if passes != 9 || pulls != 3 {
-		t.Fatalf("PullEvery 60 ms on a clock moving 25 ms per pass: %d pulls over %d passes, want 3 over 9", pulls, passes)
+	if n := listen(ListenRequest{PullEvery: time.Hour}); n != 1 {
+		t.Errorf("9 passes within PullEvery made %d pulls, want one", n)
+	}
+	if n := listen(ListenRequest{}); n != 1 {
+		t.Errorf("the default PullEvery (%s): 9 passes made %d pulls, want one", DefaultPullEvery, n)
+	}
+	if n := listen(ListenRequest{PullEvery: -1}); n != 0 {
+		t.Errorf("a negative PullEvery: %d pulls, want none", n)
+	}
+	if n := listen(ListenRequest{PullEvery: 60 * time.Millisecond}); n != 3 {
+		t.Errorf("PullEvery 60 ms on a clock moving 25 ms per pass: %d pulls over 9 passes, want 3", n)
 	}
 }
 
