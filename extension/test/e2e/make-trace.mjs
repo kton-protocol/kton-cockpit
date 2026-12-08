@@ -75,6 +75,7 @@ function jpeg(comment) {
 }
 
 const line = (o) => JSON.stringify(o);
+const snap = (callId, snapshotName, timestamp, html) => line({ type: "frame-snapshot", snapshot: { callId, snapshotName, pageId: "page@1", frameId: "frame@1", timestamp, html } });
 const trace = [
   line({ version: 8, type: "context-options", origin: "library", wallTime: 1700000000000, monotonicTime: 1000 }),
   line({ type: "before", callId: "c1", startTime: 1100, class: "Frame", method: "click", params: { selector: "button#save" } }),
@@ -85,6 +86,12 @@ const trace = [
   line({ type: "before", callId: "c3", startTime: 2200, class: "Page", method: "screenshot", params: {} }),
   line({ type: "after", callId: "c3", endTime: 2210 }),
   line({ type: "screencast-frame", pageId: "page@1", sha1: "frame-2.jpeg", width: 1, height: 1, timestamp: 2230 }),
+  // four snapshots of one frame. Literal nodes of the first, in pre-order: 0 HTML, 1 BODY, 2 BUTTON, 3 "Save", 4 INPUT, 5 DIV, 6 "Draft".
+  // The second reuses the button and the password input by reference; the third reuses the input two snapshots back; the last has no input.
+  snap("c1", "before@c1", 1100, ["HTML", {}, ["BODY", {}, ["BUTTON", { id: "save" }, "Save"], ["INPUT", { type: "password", "data-testid": "pw", "aria-label": "Password", __playwright_value_: "hunter2" }], ["DIV", { id: "status" }, "Draft"]]]),
+  snap("c2", "before@c2", 1200, ["HTML", {}, ["BODY", {}, [[1, 2]], [[1, 4]], ["DIV", { id: "status" }, "Draft"]]]),
+  snap("c2", "after@c2", 1400, ["HTML", {}, ["BODY", {}, ["BUTTON", { id: "save", "aria-pressed": "true" }, "Save"], [[2, 4]], ["DIV", { id: "status" }, "Draft"]]]),
+  snap("c3", "before@c3", 2200, ["HTML", {}, ["BODY", {}, ["BUTTON", { id: "save", "aria-pressed": "true", disabled: "" }, "Save"], ["DIV", { id: "status" }, "Saved"]]]),
 ].join("\n") + "\n";
 
 const out = process.argv[2];
