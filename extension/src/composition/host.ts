@@ -1066,6 +1066,8 @@ export class CompositionHost {
     else this.sendSet();
   }
 
+  // open, sign and record await their dialog: while a signing dialog stays open, a set from elsewhere (an index move, a host
+  // source) waits and goes out at once when it closes. Intended: a re-plan under the dialog would settle the intent with "new plan".
   private async intent(i: Intent): Promise<void> {
     this.answering++;
     try {

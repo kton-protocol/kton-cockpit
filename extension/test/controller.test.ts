@@ -2336,3 +2336,14 @@ test("N2: a Noted (an announces with answers=<it> and the text exactly 'noted') 
   const req = await withMessages([ANS("x", "a", { title: "The file", area: "qa" }), { ...note("n", "x", "noted"), kind: "https://example.org/v/requests", title: "A request" }], {}, PERSON_ONLY);
   assert.ok((req.h.trees["inbox"] ?? []).some((n) => n.label === "A request"));
 });
+
+test("W7: the '<key name>-claims' form is pinned: with an identity name that differs from the person key's name, only that form matches", async () => {
+  const t = new FakeTransport();
+  const mk = (n: string, decider: string) => ({ msg: iri(n), area: "qa", title: `P${n}`, text: "t", why: "w", options: OPTIONS, from: "x", fromTier: "self", when: ago(H), decider });
+  t.answers["Q proposals"] = [mk("1", "qa-decider-claims (person)"), mk("2", "session-7-claims"), mk("3", "other-claims (person)")];
+  // the identity's hint name is "session-7": the key's own name "qa-decider" is the only thing that makes "qa-decider-claims" match
+  const w = await setup({}, t, { ...identity, hintName: "session-7" });
+  assert.deepEqual((w.h.trees["home"] ?? [])[0]?.children?.map((c) => c.label).sort(), ["P1", "P2"]);
+  const onlyKey = await setup({}, t, { ...identity, hintName: "" });
+  assert.deepEqual((onlyKey.h.trees["home"] ?? [])[0]?.children?.map((c) => c.label), ["P1"], "with no hint name the key's own signer label is what is left");
+});
