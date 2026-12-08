@@ -369,9 +369,9 @@ test("design: an approval cell carries the 'file changed since' marker after the
   const intents: unknown[] = [];
   const handlers: Array<{ markOpen: string; fn: (e: unknown) => void }> = [];
   const h = await draw({}, intents, handlers);
-  assert.match(h, /approved<\/span> <span class="wb-mark" data-mark data-mark-open="https:\/\/kton\.dev\/o\/1{64}" tabindex="0" role="button" data-tip="Changed since &lt;b&gt;k&lt;\/b&gt; approved it on 05\.12\.: spec\/a\.md · open the approval to compare">· file changed since<\/span>/);
+  assert.match(h, /approved<\/span> <span class="wb-mark wb-mark-inline" data-mark data-mark-open="https:\/\/kton\.dev\/o\/1{64}" tabindex="0" role="button" data-tip="Changed since &lt;b&gt;k&lt;\/b&gt; approved it on 05\.12\.: spec\/a\.md · open the approval to compare">· file changed since<\/span>/);
   assert.match(h, /· file gone since<\/span>/);
-  assert.equal((h.match(/class="wb-mark" data-mark /g) ?? []).length, 2, "the third approval has no marker");
+  assert.equal((h.match(/class="wb-mark wb-mark-inline" data-mark /g) ?? []).length, 2, "the third approval has no marker");
   assert.match(h, /<p class="wb-mark" data-mark-count>2 with file changed or gone since approval<\/p>/, "a gone file among them: the words say so");
   // a click opens the approval's claim page (opening only)
   handlers[0]?.fn({ stopPropagation() {} });
@@ -413,4 +413,31 @@ test("design: every notice (the head's own-remote line included) wraps anywhere 
   const { readFileSync } = await import("node:fs");
   const css = readFileSync(join(process.cwd(), "media", "workbench", "design", "workbench.css"), "utf8");
   assert.match(css, /^\.kton-notice, [^{]*\{ overflow-wrap: anywhere; min-width: 0; max-width: 100%; \}$/m);
+});
+
+test("design: a marker is drawn in both places, after the value in the cell and first on line 2; a container query shows one (a row never gets a third line)", async () => {
+  const m = await media("viewers/rows/rows.js");
+  const row = (c: string, mark?: string, note?: string) => ({ claim: { value: `https://kton.dev/o/${c.repeat(64)}` }, outcome: { value: "approved" }, signer: { value: "alice" }, ...(note ? { note: { value: note } } : {}), ...(mark ? { outcomeMark: { value: mark }, outcomeMarkTip: { value: "Changed since alice approved it" } } : {}) });
+  const draw = async (bindings: unknown[], options: Record<string, unknown>) => {
+    const el: Any = { innerHTML: "", querySelector: () => null, querySelectorAll: () => [], clientWidth: 400 };
+    m.mount(el, { use: { options, key: "k#a" }, kit, request: async () => ({ head: { vars: ["claim", "outcome", "signer", "note", "outcomeMark", "outcomeMarkTip"] }, results: { bindings } }), intent: async () => ({}), setState: () => {} });
+    await new Promise((r) => setTimeout(r, 10));
+    return el.innerHTML as string;
+  };
+  // no other line 2: the marker alone is line 2 (hidden while the cell has room)
+  const alone = await draw([row("1", "file changed since")], { cols: ["outcome", "signer"] });
+  assert.match(alone, /<td data-col="outcome"><span>approved<\/span> <span class="wb-mark wb-mark-inline" data-mark data-mark-open="https:\/\/kton\.dev\/o\/1{64}" tabindex="0" role="button" data-tip="Changed since alice approved it">· file changed since<\/span><\/td>/, "after the value in the cell");
+  assert.match(alone, /<tr class="l2 l2-mark-only" data-l2="0"><td colspan="2"><div class="l2g"><span class="l2i wb-mark wb-mark-l2" data-mark data-mark-open="https:\/\/kton\.dev\/o\/1{64}" tabindex="0" role="button" data-tip="Changed since alice approved it">file changed since<\/span><\/div><\/td><\/tr>/, "and first on line 2");
+  // with line 2 items: the marker leads them, in the same line
+  const withNote = await draw([row("2", "changed since", "a note")], { cols: ["outcome", "signer"], line2: ["note|Note"] });
+  assert.match(withNote, /<div class="l2g"><span class="l2i wb-mark wb-mark-l2"[^>]*>changed since<\/span><span class="l2i" data-col="note"><span class="l2l">Note<\/span> /, "line 2: the marker first, then the rest");
+  assert.doesNotMatch(withNote, /l2-mark-only/, "a row with its own line 2 has no marker-only row");
+  assert.equal((withNote.match(/class="l2 /g) ?? []).length + (withNote.match(/class="l2"/g) ?? []).length, 1, "one line 2 per row: never a third line");
+  // a row without a marker has neither
+  assert.doesNotMatch(await draw([row("3")], { cols: ["outcome", "signer"] }), /wb-mark/);
+  const { readFileSync } = await import("node:fs");
+  const css = readFileSync(join(process.cwd(), "media", "workbench", "design", "workbench.css"), "utf8");
+  assert.match(css, /\.tbl-wrap \{ container-type: inline-size; container-name: wbrows; \}/);
+  assert.match(css, /\.wb-mark-l2, tr\.l2\.l2-mark-only \{ display: none; \}/, "hidden while the cell has room");
+  assert.match(css, /@container wbrows \(max-width: 560px\) \{\s*\.wb-mark-inline \{ display: none; \}\s*\.wb-mark-l2 \{ display: inline; \}\s*tr\.l2\.l2-mark-only \{ display: table-row; \}\s*\}/, "narrow: line 2 shows it, the cell does not");
 });
