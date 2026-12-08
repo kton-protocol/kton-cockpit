@@ -2075,6 +2075,25 @@ if (seed.w?.proposal && selected("W")) {
     await f.locator('[data-testid="trace-strip"] .tick[data-i="1"]').click({ force: true });
     await until("call 1 selected", async () => /^#1 click button#save/.test(await captionOf()));
     check(true, "a click on the first tick picked the first call");
+    // follow an element: a role and a name, the first call's own selector, a password, and a selector that cannot be followed
+    const field = f.locator('[data-testid="trace-follow-input"]');
+    const elText = async () => ((await f.locator('[data-testid="trace-el"]').textContent()) ?? "").replace(/\s+/g, " ");
+    await field.fill("button Save");
+    await f.locator('[data-testid="trace-follow-go"]').click();
+    await until("the table of button Save", async () => (await f.locator('[data-testid="trace-el-row"]').count()) === 4);
+    check(/unchanged: .*role button/.test(await elText()) && (await f.locator('[data-testid="trace-unchanged"]').count()) === 1, "the unchanging attributes are one muted line", "unchanged: role button …", (await elText()).slice(0, 120));
+    check((await f.locator('[data-testid="trace-el"] td.chg').count()) >= 1, "a changed cell carries its mark (a left bar and bold, with the previous value in its tooltip)");
+    await shot("w-trace-element");
+    await f.locator('[data-testid="trace-calls"] li[data-i="1"] [data-testid="trace-follow-call"]').click();
+    await until("the first call's selector in the field", async () => (await field.inputValue()) === "button#save");
+    await until("the table of button#save", async () => (await f.locator('[data-testid="trace-el-row"]').count()) === 4);
+    await field.fill('[data-testid="pw"]');
+    await f.locator('[data-testid="trace-follow-go"]').click();
+    await until("the password table", async () => /value •••• masked/.test(await elText()));
+    check(!(await elText()).includes("hunter2") && /not in the page/.test(await elText()), "the password reads masked, its value is nowhere, and the snapshot without the input says it is not in the page");
+    await field.fill("button:has(.x)");
+    await f.locator('[data-testid="trace-follow-go"]').click();
+    await until("the refusal", async () => /Can't follow this selector here: button:has\(\.x\)/.test(await elText()));
     page.off("request", onRequest);
     const foreign = seen.filter((u) => !u.startsWith("data:") && !u.startsWith("blob:") && !u.startsWith(origin) && !u.startsWith("vscode-webview:"));
     check(foreign.length === 0, "no request left the window while the trace was open", "none", foreign.slice(0, 3).join(" "));

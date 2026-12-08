@@ -399,14 +399,15 @@ test("page: a frame reply for an index that is no longer selected is ignored; th
   const strip = el({ starts: "[0,100,8400]", total: "8420" });
   const byId: Record<string, ReturnType<typeof el>> = { caption, "frame-img": img, "frame-note": note, strip };
   const handlers: Record<string, (e: unknown) => void> = {};
+  const messageListeners: Array<(e: unknown) => void> = [];
   const posted: Array<{ kind: string; index: number }> = [];
-  const doc = { body: { dataset: { t: "2" } }, querySelectorAll: (q: string) => (q === "li[data-i]" ? rows : []), getElementById: (id: string) => byId[id], addEventListener: (n: string, f: (e: unknown) => void) => (handlers[n] = f) };
-  const win = { addEventListener: (n: string, f: (e: unknown) => void) => (handlers["w:" + n] = f) };
+  const doc = { body: { dataset: { t: "2" } }, querySelectorAll: (q: string) => (q === "li[data-i]" ? rows : []), getElementById: (id: string) => byId[id] ?? el(), addEventListener: (n: string, f: (e: unknown) => void) => (handlers[n] = f) };
+  const win = { addEventListener: (n: string, f: (e: unknown) => void) => (n === "message" ? messageListeners.push(f) : (handlers["w:" + n] = f)) };
   new Function("document", "window", "acquireVsCodeApi", script)(doc, win, () => ({ postMessage: (m: { kind: string; index: number }) => posted.push(m) }));
   assert.deepEqual(posted.map((m) => m.index), [2], "the failing call is asked for first");
   handlers["keydown"]?.({ key: "ArrowDown", preventDefault: () => undefined });
   assert.deepEqual(posted.map((m) => m.index), [2, 3]);
-  const reply = (index: number, src: string) => (handlers["w:message"] as (e: unknown) => void)({ data: { kind: "frame", index, src } });
+  const reply = (index: number, src: string) => messageListeners.forEach((f) => f({ data: { kind: "frame", index, src } }));
   reply(2, "data:image/jpeg;base64,AAAA");
   assert.equal(img.hidden, true, "the answer for call 2 is stale: call 3 is selected");
   assert.equal(img.src, "");

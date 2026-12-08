@@ -199,7 +199,11 @@ class VsHost implements UiHost {
     const key = `trace:${t.sha256}`;
     // the page asks for the frame of the selected call; only that jpeg is read, checked, and sent as a data URL
     const onMessage = (m: unknown): void => {
-      const msg = m as { kind?: unknown; index?: unknown };
+      const msg = m as { kind?: unknown; index?: unknown; selector?: unknown };
+      if (msg?.kind === "follow" && typeof msg.selector === "string" && msg.selector.length <= 500) {
+        void this.panels.get(key)?.webview.postMessage({ kind: "element", input: msg.selector, ...r.source.follow(msg.selector) });
+        return;
+      }
       if (msg?.kind !== "frame" || typeof msg.index !== "number" || !Number.isInteger(msg.index)) return;
       void this.panels.get(key)?.webview.postMessage({ kind: "frame", index: msg.index, ...r.source.frame(msg.index) });
     };

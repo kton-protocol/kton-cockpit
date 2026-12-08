@@ -4,6 +4,8 @@
 // bytes are used only after they hash to the sha256 of the run-artifact claim (readArtifact), and the parse is cached by it.
 import { readArtifact, type ArtifactTarget } from "../ui/artifacts.js";
 import { listZip, readEntry, type ZipEntry } from "./zip.js";
+import { elementTable, selectorFromInput, type ElementTable } from "./element.js";
+import { SnapshotStore } from "./snapshot.js";
 
 /** What the shell says for a trace that was removed before it was recorded (the run folder holds `trace.zip.REMOVED`). */
 export const REMOVED_TEXT = "Trace removed: it held a secret that couldn't be cleaned";
@@ -146,6 +148,45 @@ export class TraceSource {
     private readonly bytes: Buffer,
     private readonly entries: readonly ZipEntry[],
   ) {}
+  private store: SnapshotStore | undefined;
+  private readonly followed = new Map<string, ElementTable>();
+  /** The snapshots as data, read once when an element is first followed (the markup is walked as arrays, never rendered). */
+  private snapshots(): SnapshotStore | string {
+    if (this.store) return this.store;
+    const e = this.entries.find((x) => x.name === "trace.trace");
+    const data = e ? readEntry(this.bytes, e, MAX_TRACE_BYTES) : "the archive has no trace.trace";
+    if (typeof data === "string") return data;
+    const store = new SnapshotStore();
+    for (const line of data.toString("utf8").split("\n")) {
+      if (!line.startsWith('{"type":"frame-snapshot"')) continue;
+      try {
+        const sn = (JSON.parse(line) as { snapshot?: Record<string, unknown> }).snapshot;
+        if (sn && typeof sn["frameId"] === "string" && typeof sn["snapshotName"] === "string" && typeof sn["timestamp"] === "number") {
+          store.add({ frame: sn["frameId"], name: sn["snapshotName"], ...(typeof sn["callId"] === "string" ? { callId: sn["callId"] } : {}), timestamp: sn["timestamp"], html: sn["html"] as never });
+        }
+      } catch {
+        /* a line that is not JSON is skipped */
+      }
+    }
+    this.store = store;
+    return store;
+  }
+  /** One element across the snapshots: the table of its states, or why this selector cannot be followed here. Field text may be "role name". */
+  follow(input: string): { table: ElementTable } | { error: string } {
+    const selector = selectorFromInput(input);
+    if (!selector) return { error: "Type a selector, or a role and a name" };
+    const hit = this.followed.get(selector);
+    if (hit) return { table: hit };
+    const store = this.snapshots();
+    if (typeof store === "string") return { error: store };
+    if (store.size === 0) return { error: "This trace has no snapshots" };
+    const hits = store.follow(selector);
+    if ("unsupported" in hits) return { error: `Can't follow this selector here: ${selector} (${hits.unsupported})` };
+    const table = elementTable(selector, hits, this.trace.calls, this.trace.calls[0]?.startMs ?? 0);
+    this.followed.set(selector, table);
+    if (this.followed.size > 20) this.followed.delete(this.followed.keys().next().value as string);
+    return { table };
+  }
   /** The trace time of a call, from the start of the first call. */
   timeOf(index: number): number | undefined {
     const c = this.trace.calls[index - 1];
