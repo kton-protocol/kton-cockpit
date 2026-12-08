@@ -11,6 +11,7 @@ import { MARK_TEXT, type ApprovalMark } from "./ui/signed.js";
 export const LINES_TEXT = {
   changed: "changed since",
   tip: (signer: string, sha7: string, day: string, path: string, from: number, to: number) => `Changed since ${signer} approved it at ${sha7}${day ? ` on ${day}` : ""}: ${path} lines ${from}-${to} · open the approval`,
+  gone: (signer: string, sha7: string, day: string, path: string, head7: string) => `Changed since ${signer} approved it at ${sha7}${day ? ` on ${day}` : ""}: the element is no longer found in ${path} at ${head7} (rewritten or removed) · open the approval`,
 } as const;
 
 export { MARK_TEXT };
@@ -47,6 +48,15 @@ function place(rows: ReadonlyArray<Record<string, string>>): { path: string; lin
   return undefined;
 }
 
+/**
+ * The lines query says the element is NOT there at that commit: it answered rows with a path but none with a line (a "not-found"
+ * row). That differs from no row at all, which only says no set was read at that commit and allows no conclusion.
+ */
+function notFound(rows: ReadonlyArray<Record<string, string>>): string | undefined {
+  if (rows.length === 0 || place(rows)) return undefined;
+  return rows.find((r) => r["path"])?.["path"];
+}
+
 /** The marker for one approval, or undefined (nothing changed, or nothing can be said). */
 export async function elementMark(deps: LinesDeps, cfg: ApprovalLines, a: LinesInput): Promise<ApprovalMark | undefined> {
   const ref = refOf(a.ref);
@@ -55,8 +65,13 @@ export async function elementMark(deps: LinesDeps, cfg: ApprovalLines, a: LinesI
   if (!head || head === ref.commit) return undefined;
   const [then, now] = await Promise.all([deps.lines(cfg.package, cfg.query, a.about, ref.commit), deps.lines(cfg.package, cfg.query, a.about, head)]);
   const was = place(then);
+  // the approver read lines: if they are not there at the head (a not-found row), the element was rewritten or removed, which is the
+  // change this marker is for. No lines at the approved commit, or no row at the head: nothing can be said.
+  if (!was) return undefined;
+  const gonePath = notFound(now);
+  if (gonePath !== undefined) return { text: LINES_TEXT.changed, tip: LINES_TEXT.gone(a.signer, ref.commit.slice(0, 7), await a.day(), gonePath, head.slice(0, 7)) };
   const is = place(now);
-  if (!was || !is) return undefined;
+  if (!is) return undefined;
   const [textThen, textNow] = await Promise.all([deps.text(cfg.repo, ref.commit, was.path), deps.text(cfg.repo, head, is.path)]);
   if (textThen === undefined || textNow === undefined) return undefined;
   const before = linesOf(textThen, was.line, was.lineEnd);

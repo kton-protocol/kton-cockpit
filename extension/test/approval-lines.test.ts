@@ -57,7 +57,12 @@ test("nothing is said when a row, the ref, the checkout, the repo or the path is
   const input = { ref: `spec-repo@${r.c0}`, about: ELEMENT, signer: "a", day };
   assert.ok(await elementMark(ok, CFG, input), "the baseline says it changed");
   assert.equal(await elementMark({ ...ok, lines: linesAt({ [r.c2]: [{ path: "a.md", line: "4", lineEnd: "5" }] }) }, CFG, input), undefined, "no row at the approved commit: no set then");
-  assert.equal(await elementMark({ ...ok, lines: linesAt({ [r.c0]: [{ path: "a.md", line: "2", lineEnd: "3" }], [r.c2]: [{ path: "a.md" }] }) }, CFG, input), undefined, "a row without a line: the element is not there at HEAD");
+  // the approver read lines and the element is not found at HEAD (a not-found row): rewritten or removed, which is the change
+  const gone = await elementMark({ ...ok, lines: linesAt({ [r.c0]: [{ path: "a.md", line: "2", lineEnd: "3" }], [r.c2]: [{ path: "a.md" }] }) }, CFG, input);
+  assert.equal(gone?.text, LINES_TEXT.changed, "a not-found row at HEAD after lines at the approved commit: changed since");
+  assert.match(gone?.tip ?? "", /no longer found in a\.md at [0-9a-f]{7} \(rewritten or removed\)/);
+  assert.equal(await elementMark({ ...ok, lines: linesAt({ [r.c0]: [{ path: "a.md", line: "2", lineEnd: "3" }] }) }, CFG, input), undefined, "no row at HEAD at all: no set read there, nothing can be said");
+  assert.equal(await elementMark({ ...ok, lines: linesAt({ [r.c0]: [{ path: "a.md" }], [r.c2]: [{ path: "a.md", line: "4", lineEnd: "5" }] }) }, CFG, input), undefined, "not found at the approved commit: nothing");
   assert.equal(await elementMark(ok, CFG, { ...input, ref: undefined }), undefined, "no ref");
   assert.equal(await elementMark(ok, CFG, { ...input, ref: "spec-repo@abc" }), undefined, "a malformed ref");
   assert.equal(await elementMark(ok, CFG, { ...input, ref: `other-repo@${r.c0}` }), undefined, "a ref for another repository is no guess");
