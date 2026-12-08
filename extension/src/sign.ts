@@ -46,6 +46,8 @@ export interface SignPlan {
   readonly scope?: string;
   /** the evidence the view session opened (offered for lookedAt): listed in the dialog before signing */
   readonly opened?: readonly string[];
+  /** evidence picked from a run's artifacts (B12): per field a label (name · kind · run), the references joined to lookedAt, and notes. Shown in the dialog only: not signed, not in the digest. */
+  readonly picked?: { readonly labels: Readonly<Record<string, string>>; readonly refs: readonly string[]; readonly notes: readonly string[] };
   /** what the values were checked against before the dialog (option checkAgainst): shown in the dialog, digested */
   readonly checks?: { readonly query: string; readonly differs: readonly string[]; readonly values: readonly string[] };
   readonly as: string;
@@ -96,7 +98,7 @@ export function templateFor(control: Pick<ControlInfo, "package" | "template">, 
 
 /** Build the plan from an intent. The intent supplies only `about` and field values (and the area's records scope). */
 export function plan(
-  intent: Extract<Intent, { kind: "sign" }> & { readonly scope?: string; readonly opened?: readonly string[]; readonly checks?: SignPlan["checks"] },
+  intent: Extract<Intent, { kind: "sign" }> & { readonly scope?: string; readonly opened?: readonly string[]; readonly checks?: SignPlan["checks"]; readonly picked?: SignPlan["picked"] },
   control: ControlInfo,
   templates: readonly TemplateInfo[],
   identity: WindowIdentity,
@@ -151,6 +153,7 @@ export function plan(
       ...(intent.scope !== undefined ? { scope: intent.scope } : {}),
       ...(intent.opened?.length ? { opened: [...intent.opened] } : {}),
       ...(intent.checks ? { checks: intent.checks } : {}),
+      ...(intent.picked ? { picked: intent.picked } : {}),
       as: key.keyName,
       keyRole: key.role,
       needsDialog: control.kind === "decision",

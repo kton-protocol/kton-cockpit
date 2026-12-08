@@ -62,6 +62,25 @@ export interface EvidenceItem {
   /** the artifact's other fields, for the hash check that follows a pick */
   readonly run?: string;
   readonly mediaType?: string;
+  /** what kind of artifact it is (screenshot, trace, …), for the dialog's label */
+  readonly artifactKind?: string;
+  /** the artifact claim's id as `sha256:<hex>` (what a ref field takes) */
+  readonly claim?: string;
+}
+
+/** A declaration resolved against the act's row: the run (and the row's own test) the pick reads, and how to ask for its rows. */
+export interface ActPick {
+  readonly field: string;
+  readonly many: boolean;
+  readonly run?: string;
+  readonly test?: string;
+  readonly rows: () => Promise<Row[]>;
+}
+
+/** A claim id of any form a query answers (`https://kton.dev/o/<hex>`, `sha256:<hex>`, the hex) as `sha256:<hex>`; undefined when it is none. */
+export function claimIdOf(v: string | undefined): string | undefined {
+  const hex = /(?:^|[/:])([0-9a-f]{64})$/i.exec((v ?? "").trim())?.[1];
+  return hex ? `sha256:${hex.toLowerCase()}` : undefined;
 }
 export interface EvidencePick {
   readonly title: string;
@@ -118,6 +137,8 @@ export function pickItems(rows: readonly Row[], o: { field: string; run: string;
       name: r["name"] as string,
       ...(removed ? { removed: true } : {}),
       run: o.run,
+      ...(r["kind"] ? { artifactKind: r["kind"] } : {}),
+      ...(claimIdOf(r["claim"]) ? { claim: claimIdOf(r["claim"]) as string } : {}),
       ...(r["mediaType"] ? { mediaType: r["mediaType"] } : {}),
     };
   };

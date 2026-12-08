@@ -82,6 +82,13 @@ export interface UiHost {
   /** `preselect`: the item the quick pick starts on (an item of `items`); Enter takes it */
   pick(title: string, items: readonly string[], preselect?: string): Promise<string | undefined>;
   input(prompt: string, value?: string): Promise<string | undefined>;
+  /**
+   * The quick pick of a run's artifacts for an evidence field (B12): the items as built (src/ui/evidence.ts), one or several chosen.
+   * Resolves the chosen items (a "(none)" item, a removed one), or undefined when dismissed. Absent on a host without it: the act is refused.
+   */
+  pickEvidence?(pick: import("./evidence.js").EvidencePick, o: { readonly many: boolean }): Promise<readonly import("./evidence.js").EvidenceItem[] | undefined>;
+  /** Whether a run artifact's bytes hash to the sha256 its claim names: "ok", "no-folder" (no artifacts folder in this window), or why not. */
+  verifyArtifact?(t: import("./artifacts.js").ArtifactTarget): Promise<"ok" | "no-folder" | { readonly why: string }>;
   info(text: string): void;
   error(text: string): void;
   /** The local output channel (O7): ask calls and refused intents, never signed. */
