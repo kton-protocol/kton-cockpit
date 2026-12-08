@@ -297,3 +297,19 @@ export function narrowedReads(n: NarrowedReads, ev: IndexMoved): boolean {
   const mine = new Set<string>([`urn:kton:view:${ev.slot}`, ...[...n.byUse.values()].flat()]);
   return [...ev.graphs, ...(ev.removed ?? [])].some((g) => mine.has(g));
 }
+
+/** `events/sourcePulled` as the window reads it: a federation source holds records it did not hold (`newIds` is a count, `cursor` a feed cursor). */
+export interface SourcePulled {
+  readonly source: string;
+  readonly newIds: number;
+  readonly head?: string;
+  readonly cursor?: string;
+}
+
+/** The notification's params, or undefined when they name no source: such a notification is ignored. */
+export function parseSourcePulled(params: unknown): SourcePulled | undefined {
+  if (typeof params !== "object" || params === null) return undefined;
+  const o = params as Record<string, unknown>;
+  if (typeof o["source"] !== "string" || o["source"] === "") return undefined;
+  return { source: o["source"], newIds: typeof o["newIds"] === "number" && Number.isFinite(o["newIds"]) ? o["newIds"] : 0, ...(typeof o["head"] === "string" && o["head"] ? { head: o["head"] } : {}), ...(typeof o["cursor"] === "string" && o["cursor"] ? { cursor: o["cursor"] } : {}) };
+}

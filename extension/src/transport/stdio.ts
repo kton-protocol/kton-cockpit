@@ -32,9 +32,9 @@ import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { GROUPS, killGroup } from "../proc.js";
 import { CliTransport, bad, catRefusal, checkCatMany, decodeMembers, checkAsk, checkSay, checkShow, parseQueries, parseTemplates, type CliTransportOptions } from "./cli.js";
 import { assertUiListing, type UiListing } from "../packages/listing.js";
-import { parseConfigShown, parseFederation, parseIndexRegistries, parseIndexStatus, parseTiers, type ConfigShown, type IndexRegistries, type IndexStatus, type SourceStatus, type Tier } from "./setup.js";
+import { parseConfigShown, parseFederation, parseWakes, parseIndexRegistries, parseIndexStatus, parseTiers, type ConfigShown, type IndexRegistries, type IndexStatus, type SourceStatus, type Tier, type WakeState } from "./setup.js";
 import { assertIdentityResult, assertSayBatchResult, assertAskResult, assertDoctorReport, assertPublishResult, assertSayResult } from "./schema.js";
-import { parseIndexMoved } from "../events.js";
+import { parseIndexMoved, parseSourcePulled } from "../events.js";
 import {
   TransportError,
   TransportNotSent,
@@ -417,6 +417,10 @@ export class StdioConnection {
           const ev = parseIndexMoved(msg.params);
           if (ev) for (const l of [...this.listeners]) l.moved(ev);
         }
+        if (msg.id === undefined && msg.method === "events/sourcePulled") {
+          const ev = parseSourcePulled(msg.params);
+          if (ev) for (const l of [...this.listeners]) l.pulled?.(ev);
+        }
         continue;
       }
       const p = this.pending.get(msg.id);
@@ -563,6 +567,9 @@ export class StdioTransport extends CliTransport implements EventsSource {
 
   override federationList(): Promise<Outcome<SourceStatus[]>> {
     return this.outcomeOf("federation/list", undefined, parseFederation);
+  }
+  override sessionWakes(): Promise<Outcome<WakeState[]>> {
+    return this.outcomeOf("session/wakes", {}, parseWakes);
   }
   override trustList(): Promise<Outcome<Tier[]>> {
     return this.outcomeOf("trust/list", undefined, parseTiers);

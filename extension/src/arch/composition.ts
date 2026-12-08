@@ -7,6 +7,7 @@
 //
 // Visibility: a package that is not admitted or is refused is a row with its state; claims from keys no tier trusts
 // are not in the answers, so they are not counted. A section that could not be read says so in its own place.
+import { ageText } from "../ui/waiting.js";
 import { BUILTIN } from "../packages/vendored.js";
 import type { Loaded, MirrorPackage } from "../packages/model.js";
 import type { Term } from "./../composition/host.js";
@@ -56,7 +57,15 @@ export function ownRepo(config: Readonly<Record<string, unknown>> | undefined): 
   return { remote, ...(branch ? { branch } : {}) };
 }
 
-export const ARCH_TABLES = ["head", "compositions", "blocks", "templates", "queries", "installed", "scopes", "federations", "derived"] as const;
+/** The Incoming section's wording, in one place. */
+export const INCOMING_VIEW = {
+  heading: "Incoming",
+  seenAt: "seen by this window at",
+  all: "All sources",
+  empty: "No claim has arrived from a federation source since this window started. Claims that arrive from a source's pull show here.",
+} as const;
+
+export const ARCH_TABLES = ["head", "compositions", "blocks", "templates", "queries", "installed", "scopes", "federations", "derived", "incoming"] as const;
 export type ArchTable = (typeof ARCH_TABLES)[number];
 export const archQuery = (t: ArchTable): string => `arch-${t}`;
 /** The scheme of the targets a row opens (src/arch/reveal.ts): arch:<kind>/<package>/<name>, arch:package/<name>, arch:scope/<id>. */
@@ -250,6 +259,8 @@ export interface ArchOptions {
   /** the identity verb's line (`as <name> · …`, three states); absent: the verb was not asked, so "not checked" */
   readonly identityLine?: string;
   readonly at: Date;
+  /** claims that arrived from federation sources as this window saw them (src/incoming.ts), newest first; absent: none read */
+  readonly incoming?: readonly import("../incoming.js").IncomingRow[];
 }
 
 /** Build the view: the composition declaration, and every table it shows as the answer of its built-in query. */
@@ -304,6 +315,17 @@ export function archComposition(o: ArchOptions): ArchBuilt {
     rows: (fed ?? []).map((s) => ({ source: s.name, kind: s.kind, where: s.url || s.path ? remoteShort(s.url || s.path || "", s.branch) : "", whereTip: [s.url || s.path, s.branch ? `branch ${s.branch}` : ""].filter(Boolean).join(" \u00b7 "), readAt: s.readAt ?? "", claims: `${s.verifiedClaims} of ${s.claims}`, problem: s.problem ? `could not be read: ${s.problem}` : "" })),
   };
   const preds = sec(r.predicates);
+  const fedBy = new Map((fed ?? []).map((x) => [x.name, x]));
+  const hhmmOf = (t: number) => `${String(new Date(t).getHours()).padStart(2, "0")}:${String(new Date(t).getMinutes()).padStart(2, "0")}`;
+  tables.incoming = {
+    vars: ["title", "from", "seen", "seenTip", "ran", "source", "target"],
+    rows: (o.incoming ?? []).map((e) => {
+      const f = fedBy.get(e.source);
+      const where = f && (f.url || f.path) ? remoteShort(f.url || f.path || "", f.branch) : "";
+      const age = ageText(new Date(e.seenAt).toISOString(), o.at.getTime());
+      return { title: e.title, from: [e.source, where].filter(Boolean).join(" \u00b7 "), seen: age ? `${age} ago` : "just now", seenTip: `${INCOMING_VIEW.seenAt} ${hhmmOf(e.seenAt)}`, ran: e.ran, source: e.source, target: `arch:claimpage/${e.id.replace(/^.*([0-9a-f]{64})$/, "$1")}` };
+    }),
+  };
   tables.derived = { vars: ["family", "predicate", "claims"], rows: (preds ?? []).map((p) => ({ family: p.kind, predicate: p.predicate, claims: String(p.n) })) };
 
   const blocksOf = (t: ArchTable, id: string, options: Record<string, unknown>) => rowsBlock(id, t, { ...options });
@@ -349,6 +371,9 @@ export function archComposition(o: ArchOptions): ArchBuilt {
     dataBlocks.push(diagramBlock("one-graph", one, "Packages, templates, scopes and sources: a package declares a template, a template is written into a scope (with the claim count)"));
   }
   const dataPart = part("data", `Data · ${scopes.rows.length}`, dataBlocks);
+  const incomingPart = part("incoming", `${INCOMING_VIEW.heading} · ${tables.incoming.rows.length}`, [
+    blocksOf("incoming", "incoming", { title: INCOMING_VIEW.heading, cols: ["title", "from", "seen"], narrowKeep: ["title"], line2: ["ran|"], labels: ["from|From", "seen|Seen"], openAct: "target", openLabel: "Open", chunk: "50", filterBy: "source", filterAll: INCOMING_VIEW.all, emptyText: INCOMING_VIEW.empty }),
+  ]);
 
   const own = ownRepo(sec(r.config)?.config);
   const head = { id: "head", blocks: [
@@ -363,7 +388,7 @@ export function archComposition(o: ArchOptions): ArchBuilt {
     kind: "view",
     subject: { kind: "scope" },
     params: [] as string[],
-    parts: [head, { id: "sections", layout: { type: "tabs" }, parts: [compositionsPart, templatesPart, packagesPart, dataPart] }],
+    parts: [head, { id: "sections", layout: { type: "tabs" }, parts: [compositionsPart, templatesPart, packagesPart, dataPart, incomingPart] }],
   };
   return { decl, params: {}, packages: [], answers: Object.fromEntries(ARCH_TABLES.map((t) => [archQuery(t), sparqlOf(tables[t])])), diagrams, tables, names: r.names };
 }

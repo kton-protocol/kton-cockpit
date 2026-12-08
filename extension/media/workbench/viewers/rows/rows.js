@@ -46,6 +46,7 @@
 //             the token scan" (traceNote: a column saying so), "none" where nothing exists
 //   groupNotes a column whose " | "-separated items repeat across a group's rows (e.g. the lane harness changes of a run): listed
 //             once under the group's header; each row shows a small marker with the count and the items in its tooltip
+//   filterBy  a column whose values are a choice above the table (filterAll: the label of "every row", default "All")
 //   narrowKeep the columns that stay on line 1 below 560 px (default: the first 2); the other line 1 columns move to line 2
 //   cols      the columns on line 1 of a row (about 3 to 5); no tier option at all: the first 4 shown columns
 //   line2     "column|Label" (the label is optional): a muted second line under line 1, "label value · label value",
@@ -306,10 +307,19 @@ export function mount(el, ctx) {
   let shownN = chunkN;
   let lastDraw = null;
   const measure = () => (el.clientWidth > 0 ? el.clientWidth < NARROW_PX : narrow);
+  // filterBy: a column whose values are a choice above the table ("All <filterAll>" shows every row); the choice is this block's own
+  let filterVal = "";
   const draw = (vars, rows) => {
     lastDraw = [vars, rows];
     answered = vars;
     narrow = measure();
+    let filterHtml = "";
+    if (o.filterBy && vars.includes(o.filterBy)) {
+      const values = [...new Set(rows.map((r) => value(r[o.filterBy])).filter(Boolean))].sort();
+      if (!values.includes(filterVal)) filterVal = "";
+      if (values.length > 1) filterHtml = `<label class="kton-muted">${esc(String(o.filterBy).charAt(0).toUpperCase() + String(o.filterBy).slice(1))} <select data-filter-by><option value=""${filterVal ? "" : " selected"}>${esc(o.filterAll || "All")}</option>${values.map((v) => `<option${v === filterVal ? " selected" : ""}>${esc(v)}</option>`).join("")}</select></label>`;
+      if (filterVal) rows = rows.filter((r) => value(r[o.filterBy]) === filterVal);
+    }
     const stampMode = o.stamp === "section" || o.stamp === "hide" ? o.stamp : "column";
     const cols = (o.columns && o.columns.length ? o.columns : vars.filter((c) => !(c.endsWith("Label") && vars.includes(c.slice(0, -5))))).filter((c) => vars.includes(c)).filter((c) => !(stampMode !== "column" && c === "stamp") && c !== o.group);
     let body;
@@ -347,7 +357,7 @@ export function mount(el, ctx) {
     const page = paging
       ? `<div class="kton-pager" data-pager data-page="${back.length + 1}"><span class="kton-muted">Page ${back.length + 1} · rows ${back.length * pageSize + (rows.length ? 1 : 0)}–${back.length * pageSize + rows.length}</span>${back.length ? ` <button type="button" class="small" data-page-prev>Previous</button>` : ""}${pageSize && rows.length >= pageSize ? ` <button type="button" class="small" data-page-next>Next</button>` : ""}</div>`
       : "";
-    el.innerHTML = `${o.title ? `<h3 data-block-title>${esc(o.title)}</h3>` : ""}${reviewedNote()}${caption()}${markLine(rows)}${ruleStates(rows)}${choices ? `<div class="kton-refine" data-refines>${choices}</div>` : ""}${body}${page}${actButtons()}`;
+    el.innerHTML = `${o.title ? `<h3 data-block-title>${esc(o.title)}</h3>` : ""}${reviewedNote()}${caption()}${filterHtml ? `<div class="kton-refine" data-filter>${filterHtml}</div>` : ""}${markLine(rows)}${ruleStates(rows)}${choices ? `<div class="kton-refine" data-refines>${choices}</div>` : ""}${body}${page}${actButtons()}`;
     for (const mb of el.querySelectorAll(".mb[data-lo]")) for (const k of ["lo", "hi", "pt", "t"]) mb.style.setProperty(`--${k}`, mb.dataset[k]);
     for (const b of el.querySelectorAll("button[data-art]")) {
       b.addEventListener("click", (ev) => {
@@ -403,6 +413,11 @@ export function mount(el, ctx) {
       });
     }
     for (const th of el.querySelectorAll("th.acts-h:not([data-actw='0'])")) th.style.setProperty("width", `${actsWidth(Number(th.dataset.actw), Number(th.dataset.actmin), el.clientWidth)}px`);
+    el.querySelector("select[data-filter-by]")?.addEventListener("change", (ev) => {
+      filterVal = ev.target.value;
+      shownN = chunkN;
+      draw(lastDraw[0], lastDraw[1]);
+    });
     wireActs();
     wireRowActs(rows);
     for (const m of el.querySelectorAll("[data-mark-open]")) {

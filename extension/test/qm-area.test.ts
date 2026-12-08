@@ -684,3 +684,9 @@ test("W8: with the view open, a marker computed later reaches the frame in the a
   await settle();
   assert.equal(w.posts.length, n);
 });
+
+test("an incoming claim's architecture target opens its Claim page through the shell's own open", async () => {
+  const w = areaWith(fixtures(), {});
+  const hex = "a".repeat(64);
+  assert.equal(await w.area.revealArch({ kind: "claimpage", name: hex }), "opened elsewhere");
+});
