@@ -15,6 +15,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/kton-protocol/kton-cockpit/internal/config"
 )
 
 // fakeEngine is a container engine that keeps its containers in a file, one per line (name, state, store label,
@@ -31,7 +33,7 @@ S="` + state + `"
 echo "$*" >> "$S/log"
 cmd="$1"; shift
 case "$cmd" in
-ps) cut -f1 "$S/containers" | grep . ;;
+ps) cut -f1 "$S/containers" | grep . ; exit 0 ;;
 inspect)
   fmt="$2"; shift 2; rc=0
   for n in "$@"; do
@@ -105,7 +107,7 @@ func TestClearStore_RemovesTheDaemonOfAnotherSpellingAndNoOtherStoresContainer(t
 	other := t.TempDir()
 	engine, state := fakeEngine(t,
 		oldName(alias)+"\trunning\t\t"+filepath.Join(alias, "store"),
-		containerPrefix+"labelled\texited\t"+canonicalPath(filepath.Join(dir, "store"))+"\t/somewhere/else",
+		containerPrefix+"labelled\texited\t"+storeID(dir)+"\t/somewhere/else",
 		containerPrefix+"other\trunning\t\t"+filepath.Join(other, "store"),
 		"unrelated\trunning\t\t"+filepath.Join(dir, "store"))
 	writeLock(t, dir, lock{Container: oldName(alias), URL: "http://127.0.0.1:1", Image: "img", Schema: Schema})
@@ -190,11 +192,11 @@ func TestMigrateRestart_RemovesTheLeftoversOfAnOldDaemonOnce(t *testing.T) {
 // that builds a `run` is containerArgs, and no other function of the package names "run" or "--restart" but the
 // update of migrateRestart (cockpit-runtime a3acfc71: a container left with unless-stopped looped on the store).
 func TestContainerArgs_EveryContainerRunsWithRestartNo(t *testing.T) {
-	store := filepath.Join(t.TempDir(), "store")
+	dir := t.TempDir()
 	for _, detach := range []bool{true, false} {
-		a := containerArgs(detach, "n", store, "1g", "img")
+		a := containerArgs(detach, "n", dir, "1g", "img")
 		i := slices.Index(a, "--restart")
-		if a[0] != "run" || i < 0 || a[i+1] != "no" || !slices.Contains(a, StoreLabel+"="+canonicalPath(store)) {
+		if a[0] != "run" || i < 0 || a[i+1] != "no" || !slices.Contains(a, StoreLabel+"="+storeID(dir)) {
 			t.Fatalf("containerArgs(%v): %v", detach, a)
 		}
 	}
@@ -231,11 +233,110 @@ func TestContainerArgs_EveryContainerRunsWithRestartNo(t *testing.T) {
 	}
 }
 
-// Two spellings of one directory name one container.
-func TestContainerName_IsOfTheCanonicalDirectory(t *testing.T) {
+// Two spellings of one directory name one container, and one spelling that names two stores (as two windows each
+// see their own directory under it) names two (cockpit-runtime 5187594d: the 07.12. build gave Gregor's and
+// Wolfgang's stores one name, kton-cockpit-index-9cefba17a46b).
+func TestContainerName_IsOneStoresOwn(t *testing.T) {
 	dir, alias := twoSpellings(t)
 	if containerName(dir) != containerName(alias) {
 		t.Fatalf("%s and %s name %s and %s", dir, alias, containerName(dir), containerName(alias))
+	}
+	other := t.TempDir()
+	first := containerName(alias)
+	if err := os.Remove(alias); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(other, alias); err != nil {
+		t.Fatal(err)
+	}
+	second := containerName(alias)
+	if second == first || storeID(other) == storeID(dir) {
+		t.Fatalf("one spelling over two stores names one container: %s", first)
+	}
+	// One path, two stores (as a path two windows each mount their own directory at, no link to resolve): the
+	// store at the path now is another one, and so is its name.
+	if err := os.RemoveAll(other); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(other, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if again := containerName(other); again == second || again == first {
+		t.Fatalf("one path over two stores names one container: %s", again)
+	}
+}
+
+// Every container a start creates (the optimize one-off and the daemon) is named and labelled after its own
+// store: two stores share no name, and each label is its store's id.
+func TestRun_EveryContainerItCreatesIsNamedAndLabelledForItsStore(t *testing.T) {
+	names := map[string]string{}
+	for _, store := range []string{"a", "b"} {
+		dir := t.TempDir()
+		if err := os.MkdirAll(filepath.Join(dir, "store"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		// A log above the threshold, so the start optimizes first.
+		if err := os.WriteFile(filepath.Join(dir, "store", "000001.log"), make([]byte, 4096), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		engine, state := fakeEngine(t)
+		_, _ = run(context.Background(), engine, dir, "img", "1g", "", "", 1024)
+		log, _ := os.ReadFile(filepath.Join(state, "log"))
+		created := 0
+		for _, l := range strings.Split(string(log), "\n") {
+			f := strings.Fields(l)
+			if len(f) == 0 || f[0] != "run" {
+				continue
+			}
+			created++
+			name := f[slices.Index(f, "--name")+1]
+			if !slices.Contains(f, StoreLabel+"="+storeID(dir)) {
+				t.Errorf("store %s: %s is not labelled with its store's id: %s", store, name, l)
+			}
+			if was, ok := names[name]; ok {
+				t.Errorf("stores %s and %s share the name %s", was, store, name)
+			}
+			names[name] = store
+		}
+		if created != 2 {
+			t.Fatalf("store %s: want the optimize and the daemon created, got %d runs:\n%s", store, created, log)
+		}
+	}
+}
+
+// A container of another store is never removed, changed or used, even under the name daemon.json records or the
+// one this cockpit computes (cockpit-runtime 5187594d: the 07.12. build removed the container kept on Gregor's
+// store and started one of that name on Wolfgang's). A start refused because the name is taken leaves it too.
+func TestClearStore_NeverTouchesAnotherStoresContainerOfTheSameName(t *testing.T) {
+	dir, other := t.TempDir(), t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "store"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	name := containerName(dir)
+	for _, c := range []string{
+		name + "\trunning\t" + storeID(other) + "\t" + filepath.Join(dir, "store"), // labelled for the other store
+		containerPrefix + "old\trestarting\t\t" + filepath.Join(other, "store"),    // unlabelled, on the other store
+	} {
+		engine, state := fakeEngine(t, c)
+		writeLock(t, dir, lock{Container: strings.Split(c, "\t")[0], URL: "http://127.0.0.1:1", Image: "img", Schema: Schema})
+		if err := clearStore(context.Background(), engine, dir); err != nil {
+			t.Fatal(err)
+		}
+		_, _ = run(context.Background(), engine, dir, "img", "1g", "", "", 1<<40)
+		l, _ := readLock(dir)
+		migrateRestart(context.Background(), engine, dir, &l)
+		cfg := &config.Config{}
+		cfg.Raw.Execution.Engine = engine
+		relocate(context.Background(), cfg, dir, &l)
+		if got := fakeContainers(t, state); len(got) != 1 {
+			t.Fatalf("another store's container was removed: %v", got)
+		}
+		log, _ := os.ReadFile(filepath.Join(state, "log"))
+		for _, cmd := range strings.Split(string(log), "\n") {
+			if strings.HasPrefix(cmd, "rm ") || strings.HasPrefix(cmd, "update ") || strings.HasPrefix(cmd, "port ") {
+				t.Fatalf("another store's container was acted on: %s", cmd)
+			}
+		}
 	}
 }
 

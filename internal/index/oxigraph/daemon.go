@@ -11,6 +11,7 @@ package oxigraph
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -200,30 +201,66 @@ func canonicalPath(p string) string {
 // store's optimize).
 const containerPrefix = "kton-cockpit-index-"
 
-// containerName is per index directory, so a test's daemon never replaces the machine's. Of the directory's
-// canonical path: a name of the spelling a cockpit was given differed between two spellings of one directory,
-// and a flush that removed the container of its own spelling left the daemon of the other holding the store
-// (cockpit-runtime a3acfc71). Which container to stop is never this name alone: it is every container on the
-// store (containersOn), the one daemon.json names among them.
+// StoreIDFile is the file in an index directory that names its store: a random id, written once, the first time a
+// container is named or created for it.
+const StoreIDFile = "store.id"
+
+// storeID is the id of dir's store (StoreIDFile), written when there is none yet. Not of its path: a cockpit named
+// its containers after the index directory as it was spelled to it, so two spellings of one directory named two
+// containers (a flush removed its own and left the daemon of the other holding the store), and one spelling seen
+// by two windows as two directories named one container, which a flush in one window removed and started on its
+// own store (cockpit-runtime a3acfc71 and 5187594d: kton-cockpit-index-9cefba17a46b on Gregor's store, then on
+// Wolfgang's). Where the directory cannot be written, the id is its canonical path.
+func storeID(dir string) string {
+	p := filepath.Join(dir, StoreIDFile)
+	read := func() string {
+		b, _ := os.ReadFile(p)
+		return strings.TrimSpace(string(b))
+	}
+	if id := read(); id != "" {
+		return id
+	}
+	var r [16]byte
+	if _, err := rand.Read(r[:]); err == nil {
+		// Whole or not at all: written aside and linked in, so two starting at once agree on the one linked first.
+		if tmp, err := os.CreateTemp(dir, ".store.id-*"); err == nil {
+			_, werr := tmp.WriteString(hex.EncodeToString(r[:]) + "\n")
+			tmp.Close()
+			if werr == nil {
+				_ = os.Link(tmp.Name(), p)
+			}
+			os.Remove(tmp.Name())
+		}
+	}
+	if id := read(); id != "" {
+		return id
+	}
+	return "path:" + canonicalPath(dir)
+}
+
+// containerName is per store (storeID), so a test's daemon never replaces the machine's, two spellings of one
+// index directory name one container, and two stores never share a name. Which container to stop is never this
+// name alone: it is every container on the store (containersOn), the one daemon.json names among them.
 func containerName(dir string) string {
-	h := sha256.Sum256([]byte(canonicalPath(dir)))
+	h := sha256.Sum256([]byte(storeID(dir)))
 	return containerPrefix + hex.EncodeToString(h[:6])
 }
 
-// StoreLabel is the label every container the cockpit starts for an index carries: the canonical path of the
-// store it mounts, so it is found by its store whatever its name (containersOn).
+// StoreLabel is the label every container the cockpit starts for an index carries: its store's id (storeID), so
+// it is found by its store whatever its name, and never taken for another store's (containersOn).
 const StoreLabel = "kton.index.store"
 
 // containerArgs is the one place a container of the index is created: `run`, detached (the daemon) or removed
 // when it ends (a one-off on the stopped store), under name, with --restart no (the engine never brings one
 // back: cockpit-runtime 058fffc9 and a3acfc71), the store label, no capabilities, the user who owns
-// the cache, the memory ceiling and the store mounted at /data. extra comes before the image.
-func containerArgs(detach bool, name, store, memory string, extra ...string) []string {
+// the cache, the memory ceiling and dir's store mounted at /data. extra comes before the image.
+func containerArgs(detach bool, name, dir, memory string, extra ...string) []string {
 	mode := "--rm"
 	if detach {
 		mode = "-d"
 	}
-	args := []string{"run", mode, "--name", name, "--restart", "no", "--label", StoreLabel + "=" + canonicalPath(store)}
+	store := filepath.Join(dir, "store")
+	args := []string{"run", mode, "--name", name, "--restart", "no", "--label", StoreLabel + "=" + storeID(dir)}
 	if os.Getenv(TestDaemonEnv) != "" { // a test's container: findable by its label
 		args = append(args, "--label", TestLabel)
 	}
@@ -239,8 +276,9 @@ func containerArgs(detach bool, name, store, memory string, extra ...string) []s
 type onStore struct{ Name, State string }
 
 // containersOn lists every container of the cockpit on dir's store: named like one (containerPrefix), and
-// carrying the store's label or mounting it at /data, whatever spelling of the directory started it. An older
-// cockpit labelled none, and named its daemon after the spelling it was given, so the mount is what finds it.
+// carrying the store's label (its id), or, carrying none (an older cockpit's, named after the spelling of the
+// directory it was given), mounting the store at /data. One labelled with another store's id is never on this
+// one, whatever its mount's path says.
 func containersOn(ctx context.Context, engine, dir string) ([]onStore, error) {
 	out, err := exec.CommandContext(ctx, engine, "ps", "-a", "--filter", "name="+containerPrefix, "--format", "{{.Names}}").Output()
 	if err != nil {
@@ -259,14 +297,18 @@ func containersOn(ctx context.Context, engine, dir string) ([]onStore, error) {
 	out, _ = exec.CommandContext(ctx, engine, append([]string{"inspect", "--format",
 		"{{.Name}}\t{{.State.Status}}\t{{index .Config.Labels \"" + StoreLabel + "\"}}\t{{range .Mounts}}{{if eq .Destination \"/data\"}}{{.Source}}{{end}}{{end}}"},
 		names...)...).Output()
-	store := canonicalPath(filepath.Join(dir, "store"))
+	store, id := canonicalPath(filepath.Join(dir, "store")), storeID(dir)
 	var on []onStore
 	for _, line := range strings.Split(string(out), "\n") {
 		f := strings.Split(line, "\t")
 		if len(f) != 4 {
 			continue
 		}
-		if f[2] == store || (f[3] != "" && canonicalPath(f[3]) == store) {
+		label := f[2]
+		if label == "<no value>" {
+			label = ""
+		}
+		if label == id || (label == "" && f[3] != "" && canonicalPath(f[3]) == store) {
 			on = append(on, onStore{Name: strings.TrimPrefix(f[0], "/"), State: f[1]})
 		}
 	}
@@ -277,38 +319,25 @@ func containersOn(ctx context.Context, engine, dir string) ([]onStore, error) {
 // optimize, a new daemon) is started on it.
 var errNotStopped = errors.New("a container on the index store could not be removed")
 
-// clearStore removes every container on dir's store: the one daemon.json names (also when no list finds it),
-// the one of dir's name, and any other on the store (an older cockpit's, another spelling's, a leftover in a
-// restart loop), and confirms none is left. When one is, it says which (errNotStopped); a daemon it could not
-// remove goes on serving. It runs under the daemon lock.
+// clearStore removes every container on dir's store (containersOn: the one daemon.json names, an older cockpit's,
+// another spelling's, a leftover in a restart loop) and confirms none is left. When one is, it says which
+// (errNotStopped); a daemon it could not remove goes on serving. A container is removed only when it is on this
+// store, never by a name alone: the name daemon.json records, or the one this cockpit computes, may be another
+// store's container (cockpit-runtime 5187594d). It runs under the daemon lock.
 func clearStore(ctx context.Context, engine, dir string) error {
-	names := map[string]bool{containerName(dir): true}
-	if l, ok := readLock(dir); ok && l.Container != "" {
-		names[l.Container] = true
-	}
 	on, err := containersOn(ctx, engine, dir)
 	if err != nil {
 		return fmt.Errorf("%w: %v", errNotStopped, err)
 	}
 	for _, c := range on {
-		names[c.Name] = true
-	}
-	for n := range names {
-		_ = exec.CommandContext(ctx, engine, "rm", "-f", n).Run()
-	}
-	var left []string
-	for n := range names {
-		if exec.CommandContext(ctx, engine, "inspect", "--format", "{{.Id}}", n).Run() == nil {
-			left = append(left, n)
-		}
+		_ = exec.CommandContext(ctx, engine, "rm", "-f", c.Name).Run()
 	}
 	if on, err = containersOn(ctx, engine, dir); err != nil {
 		return fmt.Errorf("%w: %v", errNotStopped, err)
 	}
+	var left []string
 	for _, c := range on {
-		if !names[c.Name] {
-			left = append(left, c.Name)
-		}
+		left = append(left, c.Name)
 	}
 	if len(left) > 0 {
 		return fmt.Errorf("%w: %s still there", errNotStopped, strings.Join(left, ", "))
@@ -326,12 +355,14 @@ var leftoversRemoved atomic.Int64
 // whatever its state (a looping one is "running" for a moment between its restarts). When keep is not seen
 // running on the store, only the containers that do not run go. Only containers on this exact store, never
 // another's. It runs under the daemon lock.
-func removeLeftovers(ctx context.Context, engine, dir, keep string) {
+// It reports whether keep is on the store at all.
+func removeLeftovers(ctx context.Context, engine, dir, keep string) (keepOn bool) {
 	on, err := containersOn(ctx, engine, dir)
 	if err != nil {
-		return
+		return false
 	}
 	keepRuns := slices.Contains(on, onStore{Name: keep, State: "running"})
+	keepOn = slices.ContainsFunc(on, func(c onStore) bool { return c.Name == keep })
 	for _, c := range on {
 		if c.Name == keep || (c.State == "running" && !keepRuns) {
 			continue
@@ -340,6 +371,18 @@ func removeLeftovers(ctx context.Context, engine, dir, keep string) {
 			leftoversRemoved.Add(1)
 			fmt.Fprintf(os.Stderr, "cockpit: removed %s, left on the index store (%s)\n", c.Name, c.State)
 		}
+	}
+	return keepOn
+}
+
+// removeOnStore removes the container called name when it is on dir's store, and only then; ctx may be done
+// (an optimize cut off by its timeout), so the removal has its own.
+func removeOnStore(engine, dir, name string) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	on, _ := containersOn(ctx, engine, dir)
+	if slices.ContainsFunc(on, func(c onStore) bool { return c.Name == name }) {
+		_ = exec.CommandContext(ctx, engine, "rm", "-f", name).Run()
 	}
 }
 
@@ -401,7 +444,14 @@ func Ensure(ctx context.Context, cfg *config.Config) (*Daemon, error) {
 // someone restarted by hand) at the port it has now, which the engine chose anew, and records it in the lock. It
 // reports whether the daemon answers there.
 func relocate(ctx context.Context, cfg *config.Config, dir string, l *lock) bool {
-	out, err := exec.CommandContext(ctx, cfg.Raw.Execution.EngineOrDefault(), "port", l.Container, "7878/tcp").Output()
+	engine := cfg.Raw.Execution.EngineOrDefault()
+	// Only the container on this store: its name may be another store's container by now (cockpit-runtime
+	// 5187594d), whose daemon serves that store.
+	on, _ := containersOn(ctx, engine, dir)
+	if !slices.ContainsFunc(on, func(c onStore) bool { return c.Name == l.Container }) {
+		return false
+	}
+	out, err := exec.CommandContext(ctx, engine, "port", l.Container, "7878/tcp").Output()
 	if err != nil {
 		return false
 	}
@@ -513,17 +563,33 @@ func run(ctx context.Context, engine, dir, image, memory, memoryFrom, hostPort s
 	// same limit and is killed again, in a loop no cockpit sees (cockpit-runtime 058fffc9: a 1g window's
 	// index, die 137 and start, over and over). The next query that needs it starts it here instead, which
 	// flushes a large log first (optimizeStore) and resumes a registry read where it stopped (applystep.go).
-	args := containerArgs(true, name, store, memory, append([]string{"--publish", "127.0.0.1:" + hostPort + ":7878", image}, serveCommand...)...)
+	args := containerArgs(true, name, dir, memory, append([]string{"--publish", "127.0.0.1:" + hostPort + ":7878", image}, serveCommand...)...)
 	// Whatever fails from here removes the container this start created (a refused `run` may leave one created),
-	// so none is left on the store to loop or to hold its lock (cockpit-runtime a3acfc71).
+	// so none is left on the store to loop or to hold its lock (cockpit-runtime a3acfc71): by the id the engine
+	// gave it, or, without one, by its name only if it is on this store (a `run` refused because the name is taken
+	// must not remove the container that has it).
+	var id string
 	failed := func(err error) (*Daemon, error) {
-		_ = exec.Command(engine, "rm", "-f", name).Run()
+		if id != "" {
+			_ = exec.Command(engine, "rm", "-f", id).Run()
+		} else {
+			removeOnStore(engine, dir, name)
+		}
 		return nil, err
 	}
-	if out, err := exec.CommandContext(ctx, engine, args...).CombinedOutput(); err != nil {
-		return failed(fmt.Errorf("starting the index daemon: %v\n%s", err, bytes.TrimSpace(out)))
+	out, err := exec.CommandContext(ctx, engine, args...).Output()
+	if f := strings.Fields(string(out)); len(f) > 0 && len(f[len(f)-1]) == 64 {
+		id = f[len(f)-1]
 	}
-	out, err := exec.CommandContext(ctx, engine, "port", name, "7878/tcp").Output()
+	if err != nil {
+		var ee *exec.ExitError
+		var stderr []byte
+		if errors.As(err, &ee) {
+			stderr = ee.Stderr
+		}
+		return failed(fmt.Errorf("starting the index daemon: %v\n%s", err, bytes.TrimSpace(stderr)))
+	}
+	out, err = exec.CommandContext(ctx, engine, "port", name, "7878/tcp").Output()
 	if err != nil {
 		return failed(fmt.Errorf("reading the index daemon's port: %w", err))
 	}
@@ -567,7 +633,11 @@ func migrateRestart(ctx context.Context, engine, dir string, l *lock) {
 	if l.Engine != "" {
 		engine = l.Engine
 	}
-	removeLeftovers(ctx, engine, dir, l.Container)
+	if !removeLeftovers(ctx, engine, dir, l.Container) {
+		// The container daemon.json names is not on this store (its name taken since by another store's): not
+		// changed, and the next start or flush, which removes only what is on this store, replaces it.
+		return
+	}
 	l.Restart = "no"
 	if out, err := exec.CommandContext(ctx, engine, "update", "--restart", "no", l.Container).CombinedOutput(); err != nil {
 		l.Restart = "unchanged"
@@ -606,7 +676,7 @@ func optimizeStore(ctx context.Context, engine, image, store, name, memory strin
 	// A named container, so that one left behind (a timeout kills only the engine's CLI, not the
 	// container, which goes on holding the store's lock) is removed before serve opens the store
 	// (cockpit-runtime F2 on #282).
-	remove := func() { _ = exec.Command(engine, "rm", "-f", name).Run() }
+	remove := func() { removeOnStore(engine, filepath.Dir(store), name) }
 	remove()
 	if limit != memory {
 		fmt.Fprintf(os.Stderr, "cockpit: flushing %.1f GB of the index store's write-ahead log before start, in %s (the daemon's %s cannot replay it)…\n", float64(wal)/(1<<30), limit, memory)
@@ -620,7 +690,7 @@ func optimizeStore(ctx context.Context, engine, image, store, name, memory strin
 	// on a shared host (cockpit-runtime F1 on #282). Unless the log is too large to replay in it: then the
 	// optimize is killed for its memory as the daemon would be, the daemon starts on the log as it is and is
 	// killed replaying it, and every query after does the same (cockpit-runtime 058fffc9).
-	args := containerArgs(false, name, store, limit, append([]string{"--network", "none", image}, optimizeCommand...)...)
+	args := containerArgs(false, name, filepath.Dir(store), limit, append([]string{"--network", "none", image}, optimizeCommand...)...)
 	out, err := exec.CommandContext(ctx, engine, args...).CombinedOutput()
 	if err != nil {
 		remove()

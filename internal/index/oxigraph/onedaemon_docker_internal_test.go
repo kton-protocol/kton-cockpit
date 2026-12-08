@@ -211,3 +211,46 @@ func TestOxigraph_AFlushThatFailsLeavesNoContainer(t *testing.T) {
 		t.Fatalf("the store holds %s quads, want %s", got, want)
 	}
 }
+
+// Two stores, each with a daemon the cockpit started: their containers (and their optimizes) never share a name,
+// and a flush of one store's daemon leaves the other's as it was (cockpit-runtime 5187594d: a flush in Wolfgang's
+// window removed the container kept on Gregor's store, whose name its build computed too).
+func TestOxigraph_AFlushOfOneStoreLeavesAnotherStoresDaemon(t *testing.T) {
+	t.Setenv(TestDaemonEnv, "1")
+	defer func(was func(string) int64) { stepFlushAt = was }(stepFlushAt)
+	stepFlushAt = func(string) int64 { return 1 << 10 }
+	ctx := context.Background()
+	a, b := t.TempDir(), t.TempDir()
+	da, err := run(ctx, "docker", a, oneDaemonImage, "512m", "", "", 1<<40)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = clearStore(context.Background(), "docker", a) })
+	db, err := run(ctx, "docker", b, oneDaemonImage, "512m", "", "", 1<<40)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = clearStore(context.Background(), "docker", b) })
+	la, lb := onlyOne(t, a), onlyOne(t, b)
+	if la.Container == lb.Container || la.Container+"-optimize" == lb.Container+"-optimize" {
+		t.Fatalf("two stores share the name %s", la.Container)
+	}
+	idA := docker(t, "inspect", "--format", "{{.Id}}", la.Container)
+	var sb strings.Builder
+	for i := range 2000 {
+		fmt.Fprintf(&sb, "<urn:s%d> <urn:p> \"value %d\" <urn:g> .\n", i, i)
+	}
+	if err := db.load(context.WithValue(ctx, underDaemonLock{}, true), "application/n-quads", sb.String()); err != nil {
+		t.Fatal(err)
+	}
+	if f := db.flushBetweenSteps(ctx); f == nil {
+		t.Fatal("want store b flushed")
+	}
+	if got := docker(t, "inspect", "--format", "{{.Id}} {{.State.Status}}", la.Container); got != idA+" running" {
+		t.Fatalf("store a's daemon after store b's flush: %s, want %s running", got, idA)
+	}
+	if da.ping(ctx) != nil {
+		t.Fatal("store a's daemon does not answer after store b's flush")
+	}
+	onlyOne(t, b)
+}
