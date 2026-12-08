@@ -164,6 +164,7 @@ test("S6.11/S6.12: an approval counts only as `approved` by the person key or a 
 /** The packages area with the S6 packages and a cockpit that answers with fixed rows. */
 function areaWith(fx: Fixture[], rows: Record<string, Array<Record<string, string>>>, tiers: Record<string, string> = {}, personTiers: string[] = [], kept: Record<string, unknown> | undefined = undefined, pathExtra: Partial<ActPath> = {}, answer?: (req: { name?: string; sparql?: string; bindTerms?: unknown }) => Array<Record<string, string>> | undefined) {
   const keptAsked: string[] = [];
+  const backgroundAsks: string[] = [];
   const shown: Array<{ key: string; title: string }> = [];
   const errors: string[] = [];
   const asked: Array<{ name: string; terms: unknown }> = [];
@@ -172,7 +173,8 @@ function areaWith(fx: Fixture[], rows: Record<string, Array<Record<string, strin
     uiList: async () => ({ ok: true, value: { packages: fx.map((f) => f.pkg) } as UiListing }),
     uiCat: async (pkg: string, h: string) => reader(...fx)(pkg, h),
     list: async () => ({ ok: true, value: { queries: [] } }),
-    ask: async (req: { name: string; query?: string; ref?: string; bindTerms?: unknown; sparql?: string; bind?: Record<string, string> }) => {
+    ask: async (req: { name: string; query?: string; ref?: string; bindTerms?: unknown; sparql?: string; bind?: Record<string, string> }, opts?: { background?: boolean }) => {
+      if (opts?.background) backgroundAsks.push(req.query === "kept" ? "kept" : req.sparql ? "sparql" : req.name);
       if (req.query === "kept") {
         keptAsked.push(req.ref ?? "");
         // an older cockpit knows no such query
@@ -213,7 +215,7 @@ function areaWith(fx: Fixture[], rows: Record<string, Array<Record<string, strin
     person: () => ({ keyId: PERSON_KID, personTiers }),
     ...pathExtra,
   };
-  return { area: new PackagesArea(t, ui, path, new Map(), builtin()), shown, errors, asked, acts, posts, keptAsked };
+  return { area: new PackagesArea(t, ui, path, new Map(), builtin()), shown, errors, asked, acts, posts, keptAsked, backgroundAsks };
 }
 
 test("S6.2/S6.5/S6.12: open the area, a list row opens its record; an act there goes into the records scope with the revision; approvals carry `counts`", async () => {
@@ -689,4 +691,31 @@ test("an incoming claim's architecture target opens its Claim page through the s
   const w = areaWith(fixtures(), {});
   const hex = "a".repeat(64);
   assert.equal(await w.area.revealArch({ kind: "claimpage", name: hex }), "opened elsewhere");
+});
+
+// --- the QM area's Approvals part, through the generated composition and the real planner, with a loaded frame ---
+
+test("W8: the QM area's Approvals part gets the marker without a reopen: the host's set, the frame's re-ask, a fresh answer that carries it; the marker's own asks are background asks", async () => {
+  const D2 = `https://kton.dev/o/${"2".repeat(64)}`;
+  const w = areaWith(fixtures(), {
+    deviations: [{ item: "https://example.org/qa/deviation/D-002", claim: D2, identifier: "D-002" }],
+    deviation: [{ item: "https://example.org/qa/deviation/D-002", claim: D2, identifier: "D-002" }],
+    "deviation-approvals": [{ claim: APPR("a"), record: D2, outcome: "approved", signer: `https://kton.dev/agent/${PERSON_KID}` }],
+  }, { [PERSON_KID]: "person" }, [], { [sha("a")]: { claim: sha("a"), record: "local", files: [file("spec/a.md", { current: "changed" })] } });
+  await w.area.refresh();
+  const e = areaOf(w.area.loaded as Loaded, "qa.area-one");
+  const key = `qa.area-one/${e.file}`;
+  const area = (await w.area.openSlot(key, areaSubject(e))) as CompositionHost;
+  const useOf = (h: CompositionHost, id: string) => h.plan.uses.find((u) => u.key.endsWith(`#${id}`))?.key as string;
+  const marked = (m: unknown) => ((m as { result?: { results?: { bindings?: Array<Record<string, { value?: string }>> } } }).result?.results?.bindings ?? []).some((b) => b["outcomeMark"]?.value === "file changed since");
+  await area.onMessage({ type: "kton:ready" });
+  const before = w.posts.length;
+  await area.onMessage({ type: "kton:request", id: "ap#1", cap: "query@1", args: { use: useOf(area, "approvals") } });
+  assert.ok(!marked(w.posts.at(-1)), "the first answer is plain");
+  await new Promise((r) => setTimeout(r, 40));
+  assert.ok(w.posts.slice(before).some((m) => (m as { type?: string }).type === "kton:set"), "the host told the frame (a set) when the marker became known");
+  await area.onMessage({ type: "kton:request", id: "ap#2", cap: "query@1", args: { use: useOf(area, "approvals") } });
+  await new Promise((r) => setTimeout(r, 40));
+  assert.ok(w.posts.slice(before).some((m) => (m as { type?: string }).type === "kton-workbench:answer" && marked(m)) || marked(w.posts.at(-1)), "the answer the frame gets for the Approvals use carries the marker");
+  assert.deepEqual([...new Set(w.backgroundAsks)].sort(), ["kept", "sparql"], "the marker's asks (kept, created) are background asks");
 });
