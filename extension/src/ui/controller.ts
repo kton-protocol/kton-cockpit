@@ -23,6 +23,7 @@ import type { Control, MirrorPackage, ViewerTree } from "../packages/model.js";
 import type { TreeNode, UiHost } from "./host.js";
 import type { Queries, Row } from "./queries.js";
 import { idOf, kindOf, rowsOf } from "./queries.js";
+import { ageText, namedForMe, oldestFirst, waitingAnswers } from "./waiting.js";
 import { composePage, decisionPage, parseOptions, resultsPage, signBatchDetail, signDialogDetail, signerLabel, threadPage } from "./pages.js";
 import type { Surface, SurfaceSource } from "./surfaces.js";
 import { CachedRead, readStartupKey } from "../startup-cache.js";
@@ -37,11 +38,11 @@ export interface WorkbenchConfig {
    * select what is shown and come from the query folder (kton.queries.dir) until `ui list` exists.
    */
   readonly queries: {
-    /** Folder. Proposals: msg, area, title, text, why, options, recommended, from, fromTier, s (signer IRI), when. */
+    /** Folder. Proposals: msg, area, title, text, why, options, recommended, from, fromTier, s (signer IRI), when; optional: decider (a key id, signer IRI or key name: a proposal that names another decider is not listed). */
     readonly proposals: string;
     /** Package, by name. Claims of the decision template: d, answers, outcome, choice, s (signer IRI), by (label, display only), byTier, when. */
     readonly decides: string;
-    /** Folder. Messages: msg, kind, area, title, text, why, from, fromTier, s (signer IRI), when. */
+    /** Folder. Messages: msg, kind, area, title, text, why, from, fromTier, s (signer IRI), when; optional: answers (what the message answers), about, closes, evidence (what it refers to): the Home list "Answers to your requests" needs answers, and ends an answer by a claim that refers to it; kinds ending in withdraws are read as withdrawals. */
     readonly messages: string;
     /** Package, by name. Closing claims: d, answers, outcome, text, s, by, byTier, when. */
     readonly answers: string;
@@ -151,6 +152,7 @@ export const CMD = {
   openDecision: "ktonWorkbench.openDecision",
   chooseOption: "ktonWorkbench.chooseOption",
   openThread: "ktonWorkbench.openThread",
+  answerActions: "ktonWorkbench.answerActions",
   focusInbox: "ktonWorkbench.inbox.focus",
   switchSurface: "ktonWorkbench.switchSurface",
   openRecorder: "ktonWorkbench.openRecorder",
@@ -730,7 +732,18 @@ export class Workbench {
   /** Open decisions: proposals no person has decided. Claims of the decision template by others are records. */
   openDecisions(): Row[] {
     const decided = new Set(this.decides.filter((d) => this.byPerson(d)).map((d) => d["answers"]));
-    return this.proposals.filter((p) => !decided.has(p["msg"]));
+    // a proposal that names another decider is not for this window (not shown, not counted); oldest first
+    return oldestFirst(this.proposals.filter((p) => !decided.has(p["msg"]) && namedForMe(p, this.keys())));
+  }
+
+  private keys() {
+    return { person: this.identity.person, agent: this.identity.agent, hintName: this.identity.hintName };
+  }
+
+  /** Answers to requests this window's keys signed that nothing has ended (src/ui/waiting.ts), in the surface. */
+  waitingAnswers(): ReturnType<typeof waitingAnswers> {
+    const inSurface = this.areaFilter();
+    return waitingAnswers(this.messages, this.keys()).filter((w) => inSurface(w.answer["area"]));
   }
 
   private records(msg: string): Row[] {
@@ -747,7 +760,8 @@ export class Workbench {
     }
     const answered = new Set(this.answers.map((a) => a["answers"]).filter((x): x is string => !!x));
     const inSurface = this.areaFilter();
-    const open = this.messages.filter((m) => !answered.has(m["msg"] ?? "") && inSurface(m["area"]));
+    // a withdrawal is no open message: it ends a request and its answers, and says nothing to answer
+    const open = this.messages.filter((m) => !answered.has(m["msg"] ?? "") && inSurface(m["area"]) && kindOf(m["kind"] ?? "") !== "withdraws");
     const decisions = this.openDecisions().filter((d) => inSurface(d["area"]));
     this.host.setTree("home", this.homeNodes(open, decisions));
     this.host.setTree("inbox", this.inboxNodes(open));
@@ -816,7 +830,7 @@ export class Workbench {
         children: decisions.map((d) => ({
           id: `d:${d["msg"]}`,
           label: d["title"] ?? "(no title)",
-          description: d["area"] ?? "",
+          description: [d["area"] ?? "", ageText(d["when"], Date.now()), `from ${signerLabel(d["from"], d["fromTier"])}`].filter(Boolean).join(" · "),
           command: { id: CMD.openDecision, args: [d["msg"]] },
           // S3.7: a/b on the Home card open the same sign dialog (never one click); then the packages'
           // review-view entries for this proposal (C2.1)
@@ -828,6 +842,7 @@ export class Workbench {
           })), ...this.packages.slotNodes(claimSubject(d["msg"] ?? "", d["type"]))],
         })),
       },
+      this.answersNode(),
       { id: "inbox", label: "Inbox", description: `${open.length} open`, command: { id: CMD.focusInbox, args: [] } },
       {
         id: "areas",
@@ -843,6 +858,57 @@ export class Workbench {
     ];
     if (this.stale) nodes.unshift({ id: "stale", label: "Stale: the last poll failed", description: `data from ${time(this.goodAt)}`, tooltip: this.lastError ?? "" });
     return nodes;
+  }
+
+  /** "Answers to your requests": the count only on the header; the status item stays decisions-only. */
+  private answersNode(): TreeNode {
+    const both = hasKey(this.identity.person) && hasKey(this.identity.agent);
+    const waiting = this.waitingAnswers();
+    const now = Date.now();
+    return {
+      id: "answers",
+      label: "Answers to your requests",
+      description: String(waiting.length),
+      children: waiting.length
+        ? waiting.map((w) => ({
+            id: `ans:${w.answer["msg"]}`,
+            // with both keys the row says whose request it answers
+            label: `${w.answer["title"] ?? "(no title)"}${both ? ` (${w.by === "person" ? this.identity.person.keyName : this.identity.agent.keyName})` : ""}`,
+            description: [w.answer["area"] ?? "", ageText(w.answer["when"], now), `from ${signerLabel(w.answer["from"], w.answer["fromTier"])}`].filter(Boolean).join(" · "),
+            tooltip: `An answer to your request "${w.request["title"] ?? ""}". Click opens the thread; Actions… has Noted.`,
+            command: { id: CMD.openThread, args: [w.answer["msg"]] },
+            contextValue: "answer",
+          }))
+        : [{ id: "answers:none", label: "No answers waiting. Answers to requests you signed show here." }],
+    };
+  }
+
+  /** `Actions…` on an answer row: a pick with Noted, which opens the sign dialog prefilled (never a one-click sign). */
+  async answerActions(nodeId: string | undefined): Promise<SignResult | undefined> {
+    const msg = nodeId?.startsWith("ans:") ? nodeId.slice(4) : undefined;
+    const row = msg ? this.messages.find((m) => m["msg"] === msg) : undefined;
+    if (!row || !msg) return undefined;
+    const choice = await this.host.pick(`Actions: ${row["title"] ?? "answer"}`, ["Noted (opens the sign dialog)"]);
+    return choice ? this.noted(msg) : undefined;
+  }
+
+  /**
+   * "Noted" on an answer: an `announces` claim with answers=<the answer> and text "noted", through the sign dialog (the person
+   * key, Sign disabled until the box is ticked); the area and title the template needs are the answer's own.
+   */
+  async noted(msg: string): Promise<SignResult> {
+    const row = this.messages.find((m) => m["msg"] === msg);
+    if (!row) {
+      this.host.error("That answer is no longer in the feed.");
+      return "failed";
+    }
+    const tpl = this.templates.find((t) => t.name === "announces");
+    const id = idOf(msg);
+    // a template that also asks why gets the same word: the claim says nothing but that the answer was seen
+    const all: Record<string, string> = { answers: id, text: "noted", why: "noted", area: row["area"] ?? "", title: `Noted: ${row["title"] ?? ""}`.trim() };
+    const fields = Object.fromEntries(Object.entries(all).filter(([k, v]) => v !== "" && (!tpl || tpl.fields[k])));
+    const control: ControlInfo = { package: "workbench", name: "noted", template: "announces", kind: "decision" };
+    return this.signThroughDialog({ kind: "sign", about: id, fields }, control, `Noted: ${row["title"] ?? id}`);
   }
 
   private inboxNodes(open: readonly Row[]): TreeNode[] {
