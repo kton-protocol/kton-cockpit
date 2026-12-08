@@ -3,6 +3,7 @@
 // reader kept (no snapshot, no frame): the frame area is an empty placeholder until the next step.
 import { esc, pageShell } from "../ui/pages.js";
 import type { Trace, TraceCall } from "./reader.js";
+import { startWithMarks, type AssertionMark, type AssertionMarks } from "./assertions.js";
 
 /** 12 ms, 1.2 s, 2 min 5 s */
 export function durationText(ms: number): string {
@@ -55,7 +56,8 @@ const STYLE = `
 .tr .l2{color:var(--vscode-errorForeground)} .tr li.sel .l2{color:inherit;font-weight:600}
 .tr .frame{border:1px solid var(--vscode-panel-border);border-radius:6px;min-height:120px;padding:10px;color:var(--wb-muted)}
 .tr .frame img{display:block;max-width:100%;max-height:60vh;margin:0 auto;border:1px solid var(--vscode-panel-border)} .tr .frame img[hidden]{display:none}
-.tr .strip{width:100%;height:20px;display:block;margin-top:8px;cursor:pointer} .tr .tick{fill:var(--wb-muted)} .tr .tick.fail{fill:var(--vscode-errorForeground)} .tr .tick.sel{fill:var(--vscode-focusBorder)}
+.tr .amark.pass{color:var(--vscode-testing-iconPassed,currentColor)} .tr .amark.fail{color:var(--vscode-errorForeground)} .tr polygon.amark{fill:var(--wb-muted)} .tr polygon.amark.fail{fill:var(--vscode-errorForeground)} .tr li.sel .amark{color:inherit}
+.tr .strip{width:100%;height:32px;display:block;margin-top:8px;cursor:pointer} .tr .tick{fill:var(--wb-muted)} .tr .tick.fail{fill:var(--vscode-errorForeground)} .tr .tick.sel{fill:var(--vscode-focusBorder)}
 .tr #caption{color:var(--vscode-foreground);margin-top:6px}
 .tr .follow summary{cursor:pointer;font-weight:600} .tr .follow label{display:block;margin:6px 0 2px} .tr .follow input{width:100%;max-width:520px;box-sizing:border-box;font:inherit} .tr .follow .go{margin-top:6px}
 .tr .fbtn{margin:2px 0 0;font-size:11px;padding:0 6px;background:transparent;color:var(--vscode-textLink-foreground);border:1px solid var(--vscode-panel-border);opacity:0} .tr li.sel .fbtn,.tr li:hover .fbtn,.tr li:focus-within .fbtn,.tr .fbtn:focus{opacity:1}
@@ -93,32 +95,40 @@ ${followScript}
 set(Number(document.body.dataset.t)||rows.length);})();`;
 
 /** One call row: line 1 `#14 click <selector>` with the duration at the right, line 2 the error. */
-function row(c: TraceCall, zero: number): string {
+function row(c: TraceCall, zero: number, mark?: AssertionMark): string {
   const caption = `#${c.index} ${c.label}${c.selector ? ` ${c.selector}` : ""}`;
   const at = `${caption} · ${(Math.max(0, c.startMs - zero) / 1000).toFixed(1)} s`;
   const dur = c.durationMs !== undefined ? `<span class="dur">${esc(durationText(c.durationMs))}</span>` : "";
-  return `<li tabindex="-1" data-i="${c.index}" data-caption="${esc(at)}" data-testid="trace-call"><div class="l1"><span class="what">${esc(caption)}</span>${dur}</div>${c.selector ? `<button type="button" class="fbtn" data-follow="${esc(c.selector)}" aria-label="${esc(`Follow this element: ${c.selector}`)}" title="${esc(`Follow this element: ${c.selector}`)}" data-testid="trace-follow-call">Follow</button>` : ""}${c.error ? `<div class="l2" data-testid="trace-error">${esc(c.error)}</div>` : ""}</li>`;
+  return `<li tabindex="-1" data-i="${c.index}" data-caption="${esc(at)}" data-testid="trace-call"><div class="l1"><span class="what">${mark ? `<span class="amark ${mark.failed ? "fail" : "pass"}" role="img" aria-label="${mark.failed ? "assertion failed" : "assertion passed"}" title="${esc(mark.text || mark.site)}" data-testid="trace-assertion">${mark.failed ? "✗" : "✓"}</span> ` : ""}${esc(caption)}</span>${dur}</div>${c.selector ? `<button type="button" class="fbtn" data-follow="${esc(c.selector)}" aria-label="${esc(`Follow this element: ${c.selector}`)}" title="${esc(`Follow this element: ${c.selector}`)}" data-testid="trace-follow-call">Follow</button>` : ""}${c.error ? `<div class="l2" data-testid="trace-error">${esc(c.error)}</div>` : ""}</li>`;
 }
 
 /** The time strip: a tick per call along the trace (a failed call's tick is taller and red). */
-function strip(calls: readonly TraceCall[], zero: number, total: number): string {
+function strip(calls: readonly TraceCall[], zero: number, total: number, marks: readonly AssertionMark[] = []): string {
   const starts = calls.map((c) => Math.round(c.startMs - zero));
   const ticks = calls.map((c, i) => {
     const x = (((starts[i] as number) / total) * 1000).toFixed(1);
     return c.error !== undefined ? `<rect class="tick fail" data-i="${c.index}" x="${x}" y="0" width="3" height="20"/>` : `<rect class="tick" data-i="${c.index}" x="${x}" y="6" width="2" height="8"/>`;
   });
-  return `<svg id="strip" class="strip" data-testid="trace-strip" role="img" aria-label="Calls in time: a tall mark is a failed call" viewBox="0 0 1000 20" preserveAspectRatio="none" data-starts="${esc(JSON.stringify(starts))}" data-total="${total}">${ticks.join("")}</svg>`;
+  // an assertion is a diamond under the ticks at its time; a failed one is red and larger. Never tied to a call here.
+  const diamonds = marks.filter((m) => m.ms !== undefined).map((m) => {
+    const x = Math.min(1000, Math.max(0, (((m.ms as number) - zero) / total) * 1000));
+    const r = m.failed ? 7 : 5;
+    return `<polygon class="amark ${m.failed ? "fail" : "pass"}" data-assertion="${m.index}" points="${(x - r).toFixed(1)},${24} ${x.toFixed(1)},${24 - r} ${(x + r).toFixed(1)},${24} ${x.toFixed(1)},${24 + r}"><title>${esc(`${m.failed ? "failed" : "passed"}: ${m.text || m.site}`)}</title></polygon>`;
+  });
+  return `<svg id="strip" class="strip" data-testid="trace-strip" role="img" aria-label="Calls in time: a tall mark is a failed call; a diamond is an assertion" viewBox="0 0 1000 32" preserveAspectRatio="none" data-starts="${esc(JSON.stringify(starts))}" data-total="${total}">${ticks.join("")}${diamonds.join("")}</svg>`;
 }
 
 /** The tab: the answer line, the calls, the frame at t, the time strip. */
-export function tracePage(test: string | undefined, trace: Trace, nonce: string, unit?: string): string {
+export function tracePage(test: string | undefined, trace: Trace, nonce: string, unit?: string, assertions?: AssertionMarks): string {
   const zero = trace.calls[0]?.startMs ?? 0;
   const total = Math.max(1, Math.round(trace.durationMs));
   const title = traceTitle(test, trace.sha256, unit);
-  const body = `<div class="tr" data-testid="trace-view"><div class="calls"><p class="answer" data-testid="trace-answer" title="${esc(`trace ${trace.sha256}`)}">${esc(answerLine(test, trace))}</p>
-<ol aria-label="Calls" data-testid="trace-calls">${trace.calls.map((c) => row(c, zero)).join("")}</ol></div>
-<div class="frame" data-testid="trace-frame"><img id="frame-img" data-testid="trace-frame-img" alt="The page at the selected call" hidden><div id="frame-note" class="muted" data-testid="trace-frame-note"></div>${strip(trace.calls, zero, total)}<div id="caption" data-testid="trace-caption"></div></div>
+  const byCall = new Map<number, AssertionMark>();
+  for (const m of assertions?.marks ?? []) if (m.call !== undefined && !byCall.has(m.call)) byCall.set(m.call, m);
+  const body = `<div class="tr" data-testid="trace-view"><div class="calls"><p class="answer" data-testid="trace-answer" title="${esc(`trace ${trace.sha256}${assertions?.note ? `\n${assertions.note}` : ""}`)}">${esc(answerLine(test, trace))}</p>
+<ol aria-label="Calls" data-testid="trace-calls">${trace.calls.map((c) => row(c, zero, byCall.get(c.index))).join("")}</ol></div>
+<div class="frame" data-testid="trace-frame"><img id="frame-img" data-testid="trace-frame-img" alt="The page at the selected call" hidden><div id="frame-note" class="muted" data-testid="trace-frame-note"></div>${strip(trace.calls, zero, total, assertions?.marks)}<div id="caption" data-testid="trace-caption"></div></div>
 <details class="follow" id="follow" data-testid="trace-follow" open><summary>Follow an element</summary><label for="sel-input">Selector, or role and name</label><input id="sel-input" type="text" list="sels" autocomplete="off" spellcheck="false" data-testid="trace-follow-input" placeholder="button Save"><datalist id="sels">${[...new Set(trace.calls.map((c) => c.selector).filter((x): x is string => !!x))].slice(0, 300).map((x) => `<option value="${esc(x)}"></option>`).join("")}</datalist> <button type="button" class="go" id="follow-go" data-testid="trace-follow-go">Follow</button><div id="el-table" data-testid="trace-el"></div></details></div>`;
   // this view alone may show an image, and only a data: URL (the one JPEG the host sends for the selected call)
-  return pageShell(title, body, nonce, script(), STYLE).replace("<body>", `<body data-t="${startIndex(trace)}">`).replace("img-src 'none'", "img-src data:");
+  return pageShell(title, body, nonce, script(), STYLE).replace("<body>", `<body data-t="${startWithMarks(trace, assertions)}">`).replace("img-src 'none'", "img-src data:");
 }

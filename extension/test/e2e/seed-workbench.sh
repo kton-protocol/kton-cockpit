@@ -106,8 +106,12 @@ sayq w-artifact "$WN/artifact/run-1/t1" w.runs $LN "{\"run\":\"run-1\",\"test\":
 # trace artifacts: their own tests (no unit of their own, so the decision view's evidence does not list them); the unit claim is U1's
 TT1="suite/c.spec.ts#T-3 opens the trace"; TT2="suite/d.spec.ts#T-4 keeps a secret"
 TRSHA=$(h "$E2E/artifacts/run-1/traces/trace.zip"); TRBYTES=$(wc -c < "$E2E/artifacts/run-1/traces/trace.zip" | tr -d ' ')
+ASHA=$(h "$E2E/artifacts/run-1/traces/assertions-1.json"); ABYTES=$(wc -c < "$E2E/artifacts/run-1/traces/assertions-1.json" | tr -d ' ')
+MSHA=$(h "$E2E/artifacts/run-1/traces/assertions-trace.json"); MBYTES=$(wc -c < "$E2E/artifacts/run-1/traces/assertions-trace.json" | tr -d ' ')
 RMSHA=$(h "$E2E/artifacts/run-1/traces/trace-b.zip.REMOVED"); RMBYTES=$(wc -c < "$E2E/artifacts/run-1/traces/trace-b.zip.REMOVED" | tr -d ' ')
 sayq w-artifact "$WN/artifact/run-1/trace" w.runs $LN "{\"run\":\"run-1\",\"test\":\"$TT1\",\"kind\":\"trace\",\"name\":\"traces/trace.zip\",\"sha256\":\"$TRSHA\",\"mediaType\":\"application/zip\",\"bytes\":\"$TRBYTES\",\"unitClaim\":\"$U1\"}" >/dev/null
+sayq w-artifact "$WN/artifact/run-1/trace-assertions" w.runs $LN "{\"run\":\"run-1\",\"test\":\"$TT1\",\"kind\":\"assertions\",\"name\":\"traces/assertions-1.json\",\"sha256\":\"$ASHA\",\"mediaType\":\"application/json\",\"bytes\":\"$ABYTES\",\"unitClaim\":\"$U1\"}" >/dev/null
+sayq w-artifact "$WN/artifact/run-1/trace-mapping" w.runs $LN "{\"run\":\"run-1\",\"test\":\"$TT1\",\"kind\":\"run-file\",\"name\":\"traces/assertions-trace.json\",\"sha256\":\"$MSHA\",\"mediaType\":\"application/json\",\"bytes\":\"$MBYTES\",\"unitClaim\":\"$U1\"}" >/dev/null
 sayq w-artifact "$WN/artifact/run-1/trace-removed" w.runs $LN "{\"run\":\"run-1\",\"test\":\"$TT2\",\"kind\":\"run-file\",\"name\":\"traces/trace-b.zip.REMOVED\",\"sha256\":\"$RMSHA\",\"mediaType\":\"text/plain\",\"bytes\":\"$RMBYTES\",\"unitClaim\":\"$U1\"}" >/dev/null
 TRUNIT8=$(echo "${U1#sha256:}" | cut -c1-8)
 # X: decisions on an element (notes): one cites the screenshot by a hex prefix and an unknown id, a later one by the

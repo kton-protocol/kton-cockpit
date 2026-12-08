@@ -2,7 +2,8 @@
 // three calls (the second fails) and two screencast frames; resources/ holds two tiny JPEGs that differ in a comment. Run with
 // node make-trace.mjs <out.zip>.
 import { deflateRawSync } from "node:zlib";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { dirname } from "node:path";
 
 const crcTable = Array.from({ length: 256 }, (_, n) => {
@@ -97,3 +98,17 @@ const trace = [
 const out = process.argv[2];
 mkdirSync(dirname(out), { recursive: true });
 writeFileSync(out, zip([{ name: "trace.trace", data: trace }, { name: "resources/frame-1.jpeg", data: jpeg("one") }, { name: "resources/frame-2.jpeg", data: jpeg("two") }]));
+
+// the run's assertions record (one failing locator expect on the second call, one passing value expect) and the mapping beside it
+const sha = (b) => createHash("sha256").update(b).digest("hex");
+const wall = 1700000000000;
+const at = (monotonic) => new Date(wall + (monotonic - 1000)).toISOString();
+const assertions = JSON.stringify({ test: "synthetic", file: "synthetic.spec.ts", assertions: [
+  { index: 1, site: "synthetic.spec.ts:10", text: "await expect(page.locator('#status')).toHaveText('Saved')", matcher: "toHaveText", negated: false, soft: false, at: at(1200), outcome: "fail" },
+  { index: 2, site: "synthetic.spec.ts:11", text: "expect(saved).toBeTruthy()", matcher: "toBeTruthy", negated: false, soft: false, at: at(1500), outcome: "pass" },
+] }, null, 1) + "\n";
+const dir = dirname(out);
+writeFileSync(`${dir}/assertions-1.json`, assertions);
+writeFileSync(`${dir}/assertions-trace.json`, JSON.stringify({ version: 1, test: "synthetic", assertions: "assertions-1.json", assertionsSha256: sha(assertions), trace: "trace.zip", traceSha256: sha(readFileSync(out)), wallTime: wall, monotonicTime: 1000, toleranceMs: 50,
+  rule: "traceMonotonic = monotonicTime + (at - wallTime); traceCall only for an expect call at the same file:line within toleranceMs",
+  map: [{ index: 1, site: "synthetic.spec.ts:10", traceMonotonic: 1200, traceCall: "c2", traceStep: "", deltaMs: 0 }, { index: 2, site: "synthetic.spec.ts:11", traceMonotonic: 1500, traceCall: "", traceStep: "", deltaMs: null }] }, null, 1) + "\n");

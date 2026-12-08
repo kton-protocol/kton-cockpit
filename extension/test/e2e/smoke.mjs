@@ -2065,6 +2065,10 @@ if (seed.w?.proposal && selected("W")) {
     const src1 = await img.getAttribute("src");
     const cap1 = ((await f.locator('[data-testid="trace-caption"]').textContent()) ?? "").trim();
     check(/^#2 expect toHaveText #status · \d+\.\d s$/.test(cap1), "the caption is the selected call", "#2 expect toHaveText #status · 0.1 s", cap1);
+    // the mapped assertion marks the failing call: a ✗ with the assertion's text, and both assertions are on the strip
+    const amark = f.locator('[data-testid="trace-calls"] li[data-i="2"] [data-testid="trace-assertion"]');
+    check((await amark.count()) === 1 && /^✗$/.test(((await amark.first().textContent()) ?? "").trim()) && /toHaveText\('Saved'\)/.test((await amark.first().getAttribute("title")) ?? ""), "the failing call carries a ✗ with its assertion's text", "✗ (title: …toHaveText('Saved'))", String(await amark.count()));
+    check((await f.locator('[data-testid="trace-calls"] [data-testid="trace-assertion"]').count()) === 1 && (await f.locator('[data-testid="trace-strip"] polygon.amark').count()) === 2, "the value expect is only a mark on the strip, never on a call");
     check((await f.locator('[data-testid="trace-strip"] .tick').count()) === 3 && (await f.locator('[data-testid="trace-strip"] .tick.fail').count()) === 1, "the strip has a tick per call and one failing");
     await shot("w-trace-frame");
     await f.locator('[data-testid="trace-calls"] li[data-i="3"]').click();
