@@ -86,6 +86,10 @@ export interface UiHost {
   error(text: string): void;
   /** The local output channel (O7): ask calls and refused intents, never signed. */
   log(line: string): void;
+  /** The commit a named checkout's HEAD is at (read-only git over the mirrors, kton.sources.dir); option approvalLines. */
+  sourceHead?(repo: string): Promise<string | undefined>;
+  /** A text file of a named checkout at a commit (read-only git over the mirrors); option approvalLines. */
+  sourceText?(repo: string, commit: string, path: string): Promise<string | undefined>;
   /** The repository root this window works on (where `.kton/` is), when it has one. */
   readonly repoRoot?: string | undefined;
   /** Open a signed version's verified bytes read-only in an editor tab (a virtual document, never the working file). */

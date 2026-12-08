@@ -162,7 +162,7 @@ test("S6.11/S6.12: an approval counts only as `approved` by the person key or a 
 });
 
 /** The packages area with the S6 packages and a cockpit that answers with fixed rows. */
-function areaWith(fx: Fixture[], rows: Record<string, Array<Record<string, string>>>, tiers: Record<string, string> = {}, personTiers: string[] = [], kept: Record<string, unknown> | undefined = undefined) {
+function areaWith(fx: Fixture[], rows: Record<string, Array<Record<string, string>>>, tiers: Record<string, string> = {}, personTiers: string[] = [], kept: Record<string, unknown> | undefined = undefined, pathExtra: Partial<ActPath> = {}, answer?: (req: { name?: string; sparql?: string; bindTerms?: unknown }) => Array<Record<string, string>> | undefined) {
   const keptAsked: string[] = [];
   const shown: Array<{ key: string; title: string }> = [];
   const errors: string[] = [];
@@ -178,6 +178,11 @@ function areaWith(fx: Fixture[], rows: Record<string, Array<Record<string, strin
         // an older cockpit knows no such query
         if (!kept) return { ok: false, refusal: { code: "argument", reason: 'unknown query "kept"' } };
         return { ok: true, value: { query: "kept", ref: "", raw: "", kept: kept[req.ref ?? ""] ?? { claim: req.ref, record: "none", files: [] } } };
+      }
+      const custom = answer?.(req);
+      if (custom) {
+        const vars = [...new Set(custom.flatMap((x) => Object.keys(x)))];
+        return { ok: true, value: { results: { head: { vars }, results: { bindings: custom.map((x) => Object.fromEntries(Object.entries(x).map(([k, v]) => [k, { type: /^https?:/.test(v) ? "uri" : "literal", value: v }]))) } } } };
       }
       if (req.sparql && req.bindTerms) return { ok: true, value: { results: { head: { vars: ["when"] }, results: { bindings: [{ when: { type: "literal", value: "2026-12-05T10:00:00Z" } }] } } } };
       if (req.sparql) {
@@ -206,6 +211,7 @@ function areaWith(fx: Fixture[], rows: Record<string, Array<Record<string, strin
     open: async () => "opened elsewhere",
     identityName: () => "qa-decider",
     person: () => ({ keyId: PERSON_KID, personTiers }),
+    ...pathExtra,
   };
   return { area: new PackagesArea(t, ui, path, new Map(), builtin()), shown, errors, asked, acts, posts, keptAsked };
 }
@@ -601,4 +607,52 @@ test("W8: a changed workspace file asks again and redraws the marker; .kton and 
   await settle();
   assert.equal(w.keptAsked.length, 2, "several changes, one ask");
   assert.equal((await read()).results.bindings[0]?.["outcomeMark"]?.value, "file changed since", "the redrawn answer carries the marker");
+});
+
+
+// --- W8 phase 2: the element marker, through the approvals use's option ---
+
+test("W8 phase 2: an element approval whose lines changed since its ref gets 'changed since'; known per (approval, head); asked again only for a new head", async () => {
+  const A = `https://kton.dev/o/${"a".repeat(64)}`;
+  const ELEMENT = "https://example.org/spec/req-7";
+  const C0 = "0".repeat(40);
+  let head = "1".repeat(40);
+  const files: Record<string, string> = { [`${C0}:spec/a.md`]: "x\nold line\nold two\ny\n", [`${"1".repeat(40)}:spec/a.md`]: "x\nnew line\nold two\ny\n", [`${"2".repeat(40)}:spec/a.md`]: "x\nnew line\nold two\ny\n" };
+  const linesAsked: string[] = [];
+  const w = areaWith(fixtures(), {}, { [PERSON_KID]: "person" }, [], undefined, {
+    sourceHead: async () => head,
+    sourceText: async (_r, c, p) => files[`${c}:${p}`],
+  }, (req) => {
+    if (req.sparql?.includes("?ref")) return [{ claim: A, ref: `spec-repo@${C0}`, about: ELEMENT }];
+    if (req.name === "element-lines") {
+      const commit = (req.bindTerms as { commit: { value: string } }).commit.value;
+      linesAsked.push(commit);
+      return [{ path: "spec/a.md", line: "2", lineEnd: "3", commit }];
+    }
+    return undefined;
+  });
+  await w.area.refresh();
+  const cfg = { package: "spec.lines", query: "element-lines", repo: "spec-repo" };
+  const approvals = (): unknown => ({ head: { vars: ["claim", "outcome", "counts"] }, results: { bindings: [{ claim: { type: "uri", value: A }, outcome: { type: "literal", value: "approved" }, counts: { type: "literal", value: "yes: person key" } }] } });
+  const withLines = (): Promise<{ head: { vars: string[] }; results: { bindings: Array<Record<string, { value: string }>> } }> => (w.area as unknown as { withLines(r: unknown, c: unknown): Promise<never> }).withLines(approvals(), cfg);
+  const settle = () => new Promise((r) => setTimeout(r, 30));
+  const first = await withLines();
+  assert.equal(first.results.bindings[0]?.["outcomeMark"], undefined, "drawn plain at once");
+  await settle();
+  const second = await withLines();
+  assert.equal(second.results.bindings[0]?.["outcomeMark"]?.value, "changed since");
+  assert.equal(second.results.bindings[0]?.["outcomeMarkTip"]?.value, `Changed since the signer approved it at ${C0.slice(0, 7)} on 05.12.: spec/a.md lines 2-3 \u00b7 open the approval`);
+  assert.deepEqual(linesAsked, [C0, head], "the lines query is asked at the ref's commit and at the head");
+  // the same head, asked again after Refresh: the head is read, the lines are not asked again
+  w.area.refreshMarks();
+  await withLines();
+  await settle();
+  assert.equal(linesAsked.length, 2, "cached per (approval, head)");
+  assert.equal((await withLines()).results.bindings[0]?.["outcomeMark"]?.value, "changed since");
+  // a new head: asked again for it
+  head = "2".repeat(40);
+  w.area.refreshMarks();
+  await withLines();
+  await settle();
+  assert.deepEqual(linesAsked.slice(2), [C0, head]);
 });

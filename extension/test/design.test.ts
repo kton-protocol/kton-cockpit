@@ -383,3 +383,18 @@ test("design: an approval cell carries the 'file changed since' marker after the
   answer.results.bindings = [row("3")];
   assert.doesNotMatch(await draw({}), /data-mark/);
 });
+
+test("design: the count line splits element approvals ('changed since approval') from whole-file ones ('with file changed since approval'), over the rows drawn", async () => {
+  const m = await media("viewers/rows/rows.js");
+  const row = (c: string, mark?: string) => ({ claim: { value: `https://kton.dev/o/${c.repeat(64)}` }, outcome: { value: "approved" }, ...(mark ? { outcomeMark: { value: mark }, outcomeMarkTip: { value: "t" } } : {}) });
+  const draw = async (bindings: unknown[], options: Record<string, unknown> = {}) => {
+    const el: Any = { innerHTML: "", querySelector: () => null, querySelectorAll: () => [] };
+    m.mount(el, { use: { options: { columns: ["outcome"], ...options }, key: "k#a" }, kit, request: async () => ({ head: { vars: ["claim", "outcome", "outcomeMark", "outcomeMarkTip"] }, results: { bindings } }), intent: async () => ({}), setState: () => {} });
+    await new Promise((r) => setTimeout(r, 10));
+    return el.innerHTML as string;
+  };
+  assert.match(await draw([row("1", "changed since"), row("2", "changed since"), row("3", "file changed since"), row("4", "file gone since"), row("5")]), /<p class="wb-mark" data-mark-count>2 changed since approval · 2 with file changed or gone since approval<\/p>/);
+  assert.match(await draw([row("1", "changed since")]), /data-mark-count>1 changed since approval<\/p>/);
+  assert.match(await draw([row("3", "file changed since")]), /data-mark-count>1 with file changed since approval<\/p>/);
+  assert.match(await draw([row("1", "changed since"), row("3", "file changed since")], { chunk: "1" }), /data-mark-count>1 changed since approval<\/p>/, "only the rows drawn are counted");
+});

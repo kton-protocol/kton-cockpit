@@ -266,3 +266,39 @@ export function reviewedLines(s: import("./sources.js").ReviewedState | { why: s
   if (s.truncated) return { blocked: `not all commits under this rerun were checked${s.capped ? ` (${s.capped})` : ""}${n ? `; ${n} of the checked ${n === 1 ? "has" : "have"} no review: ${s.missing.map((x) => x.slice(0, 7)).join(", ")}` : ""}`, lines: [`${head}: ${s.commits.length} commit${s.commits.length === 1 ? "" : "s"} checked`, ...lines] };
   return { ...(n ? { blocked: `${n} commit${n === 1 ? "" : "s"} under this rerun ${n === 1 ? "has" : "have"} no review: ${s.missing.map((x) => x.slice(0, 7)).join(", ")}` } : {}), lines: [`${head}: ${s.commits.length} commit${s.commits.length === 1 ? "" : "s"} under this rerun`, ...lines] };
 }
+
+/**
+ * The approvals use's option `approvalLines: "<package>/<query>|<repo>"`: the lines query of a package (params $elementIri and
+ * $commit; answers ?path ?line ?lineEnd ?commit ?claim) and the data repository name of the checkout the elements live in (a mirror
+ * under kton.sources.dir). Undefined when it is not that shape.
+ */
+export interface ApprovalLines {
+  readonly package: string;
+  readonly query: string;
+  readonly repo: string;
+}
+export function approvalLinesOf(options: Readonly<Record<string, unknown>> | undefined): ApprovalLines | undefined {
+  const raw = options?.["approvalLines"];
+  if (typeof raw !== "string") return undefined;
+  const [q, repo] = raw.split("|").map((x) => x.trim());
+  const m = /^([A-Za-z0-9][A-Za-z0-9._-]*)\/([A-Za-z0-9][A-Za-z0-9._-]*)$/.exec(q ?? "");
+  if (!m || !repo || !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(repo)) return undefined;
+  return { package: m[1] as string, query: m[2] as string, repo };
+}
+
+/** `<repo>@<40 hex>`: the repository and commit an approver read (an approval's field `ref`); undefined when it is not that. */
+export function refOf(v: string | undefined): { repo: string; commit: string } | undefined {
+  const m = /^([A-Za-z0-9][A-Za-z0-9._\/-]*)@([0-9a-f]{40})$/.exec((v ?? "").trim());
+  return m ? { repo: m[1] as string, commit: m[2] as string } : undefined;
+}
+
+/** Whether two repository names are one repository: the same last path segment, case apart ("org/spec" and "spec"). */
+export const sameRepo = (a: string, b: string): boolean => a.split("/").pop()?.toLowerCase() === b.split("/").pop()?.toLowerCase();
+
+/** The lines `line`..`lineEnd` (1-based, inclusive; no lineEnd: the one line) of a text, or undefined when they are outside it. */
+export function linesOf(text: string, line: number, lineEnd?: number): string[] | undefined {
+  const all = text.replace(/\n$/, "").split("\n");
+  const to = lineEnd ?? line;
+  if (!Number.isInteger(line) || !Number.isInteger(to) || line < 1 || to < line || to > all.length) return undefined;
+  return all.slice(line - 1, to);
+}
