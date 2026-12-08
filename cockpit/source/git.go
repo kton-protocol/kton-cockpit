@@ -319,13 +319,22 @@ func nonInteractive(ctx context.Context) bool {
 	return v
 }
 
-// nonInteractiveEnv is env with git's prompts off; an ssh command already set is kept (a test or a user's
-// own), with -o BatchMode=yes added when it runs plain ssh.
+// nonInteractiveEnv is env with git's prompts off, and ssh in batch mode when nobody chose an ssh command: one
+// already set, in the environment or as git's core.sshCommand (a deploy key: ssh -i …), is kept as it is, since
+// git prefers GIT_SSH_COMMAND over core.sshCommand and would drop it (kton-review F2 on #447). The 20 s bound
+// still ends a stall of such a command.
 func nonInteractiveEnv(env []string) []string {
 	out := append([]string{}, env...)
 	out = append(out, "GIT_TERMINAL_PROMPT=0")
-	if os.Getenv("GIT_SSH_COMMAND") == "" && os.Getenv("GIT_SSH") == "" {
+	if os.Getenv("GIT_SSH_COMMAND") == "" && os.Getenv("GIT_SSH") == "" && !sshCommandConfigured() {
 		out = append(out, "GIT_SSH_COMMAND=ssh -o BatchMode=yes")
 	}
 	return out
+}
+
+// sshCommandConfigured: git's own configuration (global or system, or the repository the process runs in)
+// names an ssh command.
+func sshCommandConfigured() bool {
+	out, err := exec.Command("git", "config", "--get", "core.sshCommand").Output()
+	return err == nil && strings.TrimSpace(string(out)) != ""
 }
