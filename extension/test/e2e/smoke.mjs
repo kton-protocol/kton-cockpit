@@ -2296,7 +2296,9 @@ if (seed.w?.proposal && selected("W")) {
     // a removed trace is refused with its sentence, nothing is filled, and the pick opens again
     await pickQuick("trace-b.zip.REMOVED");
     await toast(/held a secret that couldn't be cleaned/).waitFor({ timeout: PT(30000) });
-    await clearToasts();
+    // the shell reopens the pick right after it says why: Escape (what clearToasts presses) would dismiss that pick and cancel the act,
+    // so the notification is cleared by its own button only
+    for (const b of await page.locator(".notification-toast .codicon-notifications-clear, .notification-toast [aria-label^='Clear Notification']").all()) await b.click().catch(() => {});
     await until("the pick to open again", async () => (await pickTitle("shot").isVisible()) && (await items().count()) >= 3);
     await pickQuick(label);
     await pickTitle("evidence").waitFor({ timeout: PT(30000) });
