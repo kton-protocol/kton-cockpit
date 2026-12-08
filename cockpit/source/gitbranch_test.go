@@ -143,3 +143,38 @@ func TestGit_ValidateTheBranchShape(t *testing.T) {
 		}
 	}
 }
+
+// A listener's git never prompts: GIT_TERMINAL_PROMPT=0, and ssh in batch mode unless an ssh command is
+// already set (kton-review F1 on #447). Without the mark, git runs with the environment as it is.
+func TestNonInteractive_TurnsPromptsOff(t *testing.T) {
+	t.Setenv("GIT_SSH_COMMAND", "")
+	t.Setenv("GIT_SSH", "")
+	empty := filepath.Join(t.TempDir(), "empty")
+	if err := os.WriteFile(empty, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GIT_CONFIG_GLOBAL", empty) // this machine's own core.sshCommand must not decide the test
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	t.Chdir(t.TempDir())
+	env := strings.Join(nonInteractiveEnv(nil), "\n")
+	if !strings.Contains(env, "GIT_TERMINAL_PROMPT=0") || !strings.Contains(env, "GIT_SSH_COMMAND=ssh -o BatchMode=yes") {
+		t.Fatalf("want prompts off and ssh in batch mode: %q", env)
+	}
+	t.Setenv("GIT_SSH_COMMAND", "my-ssh")
+	if env := strings.Join(nonInteractiveEnv(nil), "\n"); strings.Contains(env, "BatchMode") {
+		t.Errorf("an ssh command already set is replaced: %q", env)
+	}
+	// A core.sshCommand in git's configuration (a deploy key) is kept too: git would prefer ours over it.
+	t.Setenv("GIT_SSH_COMMAND", "")
+	cfg := filepath.Join(t.TempDir(), "gitconfig")
+	if err := os.WriteFile(cfg, []byte("[core]\n\tsshCommand = ssh -i deploy_key\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GIT_CONFIG_GLOBAL", cfg)
+	if env := strings.Join(nonInteractiveEnv(nil), "\n"); strings.Contains(env, "GIT_SSH_COMMAND") || !strings.Contains(env, "GIT_TERMINAL_PROMPT=0") {
+		t.Errorf("a configured core.sshCommand is overridden, or prompts are on: %q", env)
+	}
+	if nonInteractive(context.Background()) || !nonInteractive(NonInteractive(context.Background())) {
+		t.Error("the mark is not read back")
+	}
+}

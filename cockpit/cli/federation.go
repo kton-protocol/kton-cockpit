@@ -20,6 +20,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/kton-protocol/kton-cockpit/cockpit"
 	"github.com/kton-protocol/kton-cockpit/cockpit/source"
 	"github.com/kton-protocol/kton-cockpit/internal/binaries"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
@@ -154,34 +155,28 @@ func federationList(ctx context.Context, asJSON bool) error {
 }
 
 func federationPull(ctx context.Context, args []string) error {
-	cfg, err := config.Load(ctx, ".")
+	if len(args) > 1 {
+		return fmt.Errorf(federationUsage)
+	}
+	name := ""
+	if len(args) == 1 {
+		name = args[0]
+	}
+	pulled, err := cockpit.New(cockpit.Start{}).PullSources(ctx, name)
+	for _, s := range pulled {
+		printSynced(s)
+	}
 	if err != nil {
 		return err
 	}
-	n, err := pullSources(ctx, cfg, args)
-	if err != nil {
-		return err
-	}
-	if n == 0 {
-		return fmt.Errorf("no source to pull%s", map[bool]string{true: " named " + strings.Join(args, ""), false: ""}[len(args) > 0])
+	if len(pulled) == 0 {
+		return fmt.Errorf("no source to pull%s", map[bool]string{true: " named " + name, false: ""}[name != ""])
 	}
 	return nil
 }
 
-// pullSources refreshes every configured source whose kind can be pulled (only the one named, if a
-// name is given), says where each now is, and returns how many it pulled. A kind read in place has
-// nothing to refresh and is skipped.
-func pullSources(ctx context.Context, cfg *config.Config, args []string) (int, error) {
-	return pullSourcesTo(ctx, cfg, args, printSynced)
-}
-
-// Synced is one line of `sync`: the repository or a source, the revision it was at and is at now.
-type Synced struct {
-	Name string `json:"name"`
-	Was  string `json:"was,omitempty"`
-	Now  string `json:"now,omitempty"`
-	Note string `json:"note,omitempty"`
-}
+// Synced is one line of `sync` and `federation pull`: cockpit.Synced.
+type Synced = cockpit.Synced
 
 func printSynced(s Synced) {
 	state := "up to date"
@@ -196,38 +191,6 @@ func printSynced(s Synced) {
 		}
 	}
 	fmt.Printf("%-12s %s\n", graphicOnly(s.Name), graphicOnly(state))
-}
-
-func pullSourcesTo(ctx context.Context, cfg *config.Config, args []string, emit func(Synced)) (int, error) {
-	n := 0
-	// A pull resets a clone that union reads open in place: it waits for them, and they for it.
-	unlock, err := binaries.LockSources(cfg)
-	if err != nil {
-		return 0, err
-	}
-	defer unlock()
-	ctx = binaries.SourceContext(ctx, cfg)
-	for _, s := range cfg.Raw.Federation.Sources {
-		if len(args) > 0 && s.Name != args[0] {
-			continue
-		}
-		k, _ := source.Lookup(s.Kind)
-		p, ok := k.(source.Puller)
-		if !ok {
-			continue
-		}
-		cache, err := binaries.SourceCache(cfg, s.Name)
-		if err != nil {
-			return n, err
-		}
-		was, now, err := p.Pull(ctx, s, cfg.RepoRoot, cache)
-		if err != nil {
-			return n, fmt.Errorf("source %s: %v", s.Name, err)
-		}
-		emit(Synced{Name: s.Name, Was: was, Now: now})
-		n++
-	}
-	return n, nil
 }
 
 func federationRemove(ctx context.Context, args []string) error {

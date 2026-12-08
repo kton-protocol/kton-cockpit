@@ -7,6 +7,7 @@ package listenmod
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path"
@@ -21,6 +22,7 @@ import (
 
 	"github.com/kton-protocol/kton-cockpit/cockpit"
 	"github.com/kton-protocol/kton-cockpit/cockpit/module"
+	"github.com/kton-protocol/kton-cockpit/cockpit/source"
 	"github.com/kton-protocol/kton-cockpit/cockpit/workflowmod"
 	"github.com/kton-protocol/kton-cockpit/internal/binaries"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
@@ -361,6 +363,11 @@ type PassResult struct {
 	RanBefore int `json:"ranBefore"`
 	// Note says why no rule can run here (no package brings listen-rule), as Rules does.
 	Note string `json:"note,omitempty"`
+	// Pulled are the federation sources the listener's own pull before this pass moved (SPEC §12.7): only
+	// the ones now at another revision. PullError says which sources could not be pulled; the pass read
+	// what was there.
+	Pulled    []cockpit.Synced `json:"pulled,omitempty"`
+	PullError string           `json:"pullError,omitempty"`
 }
 
 // Listener holds the rules between passes and where it started; the rules are read again in a pass that
@@ -819,17 +826,35 @@ func runDir(cfg *config.Config, r Rule, s said) string {
 
 // ---- following -----------------------------------------------------------------------------------
 
+// DefaultPullEvery is how often a listener pulls its pullable sources when ListenRequest.PullEvery is 0.
+const DefaultPullEvery = 30 * time.Second
+
+// pullSources is the listener's pull; a test counts it.
+var pullSources = func(ctx context.Context, c *cockpit.Cockpit) ([]cockpit.Synced, error) {
+	return c.PullSources(ctx, "")
+}
+
 // ListenRequest is where a listener starts and how often it looks.
 type ListenRequest struct {
 	// Since is a cursor an earlier pass printed; "" starts at the feed's beginning (MH 03.12.): every claim
 	// there is matched, and the jobs journal makes a claim that ran before run nothing.
 	Since    string
 	Interval time.Duration // 0: 2 s
-	Once     bool          // one pass, then return
+	// PullEvery is how often the listener pulls the federation sources that can be pulled (git, ADR-027)
+	// before a pass: always before its first pass, then before a pass once PullEvery has gone by since the
+	// last pull. 0 is the default, 30 s; a negative value never pulls. A source read in place (dir) needs
+	// no pull (SPEC §12.7).
+	PullEvery time.Duration
+	Once      bool // one pass (after one pull), then return
 	// As signs the listener's own claims (listen-ran, a workflow's result) with this key of
 	// identity.keyring, as say --as does; refused before the first pass when it cannot sign as it.
 	As string
 }
+
+// PullTimeout bounds one pull of the listener, well below the default PullEvery: a remote that stalls (a
+// hanging connection) fails that pull, and the pass reads what is there, instead of stopping every pass while
+// the sources' lock is held (kton-review F1 on #447). The listener's git never prompts (source.NonInteractive).
+var PullTimeout = 20 * time.Second
 
 // Listen makes passes until ctx ends (or one, with Once), handing each to report: its result, or the error
 // that made it fail, after which the next pass starts from the same cursor.
@@ -856,12 +881,39 @@ func Listen(ctx context.Context, c *cockpit.Cockpit, in ListenRequest, report fu
 	if interval <= 0 {
 		interval = 2 * time.Second
 	}
+	pullEvery := in.PullEvery
+	if pullEvery == 0 {
+		pullEvery = DefaultPullEvery
+	}
 	l := New(c, in.Since)
 	l.As = in.As
+	var lastPull time.Time
 	for {
+		var pulled []cockpit.Synced
+		var pullErr error
+		if pullEvery > 0 && (lastPull.IsZero() || time.Since(lastPull) >= pullEvery) {
+			// Before the pass, not inside it: the pull holds the sources' cache alone, the pass's reads share it.
+			pctx, cancel := context.WithTimeout(source.NonInteractive(ctx), PullTimeout)
+			pulled, pullErr = pullSources(pctx, c)
+			if pullErr != nil && errors.Is(pctx.Err(), context.DeadlineExceeded) {
+				pullErr = fmt.Errorf("the pull timed out after %s: %w", PullTimeout, pullErr)
+			}
+			cancel()
+			lastPull = time.Now()
+		}
 		res, err := l.Pass(ctx, cursor)
 		if err == nil {
 			cursor = res.Cursor
+			for _, s := range pulled {
+				if s.Moved() {
+					res.Pulled = append(res.Pulled, s)
+				}
+			}
+			if pullErr != nil {
+				res.PullError = pullErr.Error()
+			}
+		} else if pullErr != nil {
+			err = fmt.Errorf("%w (the pull before the pass failed too: %v)", err, pullErr)
 		}
 		if ctx.Err() != nil {
 			return nil

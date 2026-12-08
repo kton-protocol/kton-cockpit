@@ -3,8 +3,8 @@ package source
 // git is a source read from a git repository — an aggregation repository that mirrors several
 // participants, or one participant's own, on one of its branches (ADR-027). It is fetched into the
 // repository's source cache, outside the repository, and read from there: an ask does not go to the
-// network. `cockpit federation pull` brings it up to date, so what is read changes only when someone
-// says so.
+// network. A pull brings it up to date (cockpit.PullSources: `cockpit federation pull`, `cockpit sync`, or a
+// listener's own pull every so often, SPEC §12.7), so what is read changes only on a pull.
 //
 //	{"name": "b", "remote": "git@bitbucket.org:org/repo.git", "branch": "persona/b"}   kind git implied
 //	{"name": "hub", "kind": "git", "url": "https://github.com/org/aggregate.git"}       the older spelling
@@ -25,6 +25,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -32,6 +33,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/kton-protocol/kton-cockpit/internal/gitrepo"
 )
@@ -107,8 +109,16 @@ func sharedOf(ctx context.Context, cache string) *Shared {
 
 // gitRun runs git; a variable so a test can count what goes to the network.
 var gitRun = func(ctx context.Context, args ...string) (string, error) {
-	out, err := exec.CommandContext(ctx, "git", args...).CombinedOutput()
+	cmd := exec.CommandContext(ctx, "git", args...)
+	cmd.WaitDelay = 2 * time.Second // a child git started (ssh) that outlives git's kill must not hold the pipes
+	if nonInteractive(ctx) {
+		cmd.Env = nonInteractiveEnv(os.Environ())
+	}
+	out, err := cmd.CombinedOutput()
 	if err != nil {
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return string(out), fmt.Errorf("git %s: timed out", args[0])
+		}
 		return string(out), fmt.Errorf("git %s: %s", args[0], strings.TrimSpace(string(out)))
 	}
 	return strings.TrimSpace(string(out)), nil
@@ -293,3 +303,38 @@ func (gitKind) Pull(ctx context.Context, s Spec, base, cache string) (was, now s
 }
 
 func init() { Register("git", gitKind{}) }
+
+type nonInteractiveKey struct{}
+
+// NonInteractive marks ctx so the git a source runs under it never asks anyone: no password prompt
+// (GIT_TERMINAL_PROMPT=0), and ssh in batch mode, so a remote that wants a password or a host key answer
+// fails at once instead of waiting on a terminal nobody watches (a listener in tmux; kton-review F1 on #447).
+// A person's own federation pull is left interactive.
+func NonInteractive(ctx context.Context) context.Context {
+	return context.WithValue(ctx, nonInteractiveKey{}, true)
+}
+
+func nonInteractive(ctx context.Context) bool {
+	v, _ := ctx.Value(nonInteractiveKey{}).(bool)
+	return v
+}
+
+// nonInteractiveEnv is env with git's prompts off, and ssh in batch mode when nobody chose an ssh command: one
+// already set, in the environment or as git's core.sshCommand (a deploy key: ssh -i …), is kept as it is, since
+// git prefers GIT_SSH_COMMAND over core.sshCommand and would drop it (kton-review F2 on #447). The 20 s bound
+// still ends a stall of such a command.
+func nonInteractiveEnv(env []string) []string {
+	out := append([]string{}, env...)
+	out = append(out, "GIT_TERMINAL_PROMPT=0")
+	if os.Getenv("GIT_SSH_COMMAND") == "" && os.Getenv("GIT_SSH") == "" && !sshCommandConfigured() {
+		out = append(out, "GIT_SSH_COMMAND=ssh -o BatchMode=yes")
+	}
+	return out
+}
+
+// sshCommandConfigured: git's own configuration (global or system, or the repository the process runs in)
+// names an ssh command.
+func sshCommandConfigured() bool {
+	out, err := exec.Command("git", "config", "--get", "core.sshCommand").Output()
+	return err == nil && strings.TrimSpace(string(out)) != ""
+}

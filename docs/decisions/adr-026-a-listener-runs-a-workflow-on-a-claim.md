@@ -99,7 +99,8 @@ alike, and prints one JSON line: its cursor, what it ran and what it skipped. Th
 With the default, **a plain restart is the resume**: it reads from the beginning again and the jobs journal
 makes everything that ran run nothing (section 5). `--since CURSOR` is for a listener that should not reach
 further back than a cursor; a rule said later never reaches a claim before it either. `--once` makes one pass
-and ends.
+and ends. Before its passes the listener pulls the federation's git sources every 30 s (`--pull-every`,
+SPEC §12.7), since a git source is read from a cache only a pull moves (dryrun1-personas fb17f040).
 
 A registry whose numbering changed since the cursor (a source cloned again or reset), and a source that joined
 the federation after the cursor, are read by the feed from their start (SPEC §9.10), so their old claims come
@@ -184,7 +185,7 @@ ran, so whoever wants to avoid that reads them first.
 - Go: `listenmod.Rules`, `listenmod.New(c, from).Pass` (one pass from a cursor, for a listener that started at
   `from`) and `listenmod.Listen` (passes until the
   context ends). The command line only parses and prints.
-- Command line: `cockpit listen run [--since CURSOR] [--interval D] [--once]` and `cockpit listen rules
+- Command line: `cockpit listen run [--since CURSOR] [--interval D] [--pull-every D|off] [--once]` and `cockpit listen rules
   [--json]`.
 - `serve` answers `listen/rules` (a module command's answer, SPEC §12.5). MCP gets nothing: module commands are
   not on MCP (SPEC §6), and an agent that wants a workflow run says the claim that triggers it.

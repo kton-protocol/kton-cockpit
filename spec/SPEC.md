@@ -1424,10 +1424,14 @@ implied by `remote`; `{"kind": "git", "url"}` is the older spelling of the same 
 the remote's default branch). Sources on branches of one remote MUST share one bare repository in the
 source cache and one fetch per read or pull; each is read in place from a detached worktree at its
 branch, so a reader federates others' branches directly (ADR-027). A branch the remote lacks MUST be
-refused, not read as empty.
+refused, not read as empty. A git source's copy MUST change only on a pull: `federation pull`, `sync`, or a
+listener's own pull (§12.7), all through the Go function `PullSources`, which pulls every source whose kind
+can be pulled (a `dir` source has nothing to pull) and MUST NOT let one that fails keep the others from being
+pulled; it names every one that failed.
 
 > **Checked by:** `TestGit_TwoBranchesOfOneRemoteShareOneFetch`, `TestGit_ABranchTheRemoteLacksIsSaid`,
-> `TestGit_ValidateTheBranchShape`, `TestFederation_BranchesOfOneRemoteAreReadDirectly`.
+> `TestGit_ValidateTheBranchShape`, `TestFederation_BranchesOfOneRemoteAreReadDirectly`,
+> `TestPullSources_PullsEveryPullableSourcePastAFailure`, `TestFederationPull_PrintsWhatPullSourcesDid`.
 
 - `ask`, the served and published union (§12.2) and search MUST read the union of the own registry
   and every source, joined by record id: the kernels' union (`OpenUnion`), read in place. Writes MUST go
@@ -2598,6 +2602,20 @@ templates, fields, workflows and holes, and no consumer's vocabulary.
   `TestListen_AsSignsTheListenersClaimsWithThatKey`, `TestListen_AsSignsAWorkflowsResult`,
   `TestListen_AsSignsAnActionsListenRan`, `TestListen_AsWithALockedKeyIsRefusedBeforeAnyRun`,
   `TestListenRun_TakesAs`.
+- A listener MUST pull the federation sources that can be pulled (git, §9.8) on its own: before its first pass,
+  and then before a pass once `PullEvery` has gone by since its last pull (Go `ListenRequest.PullEvery`: `0` is
+  the default, 30 s; a negative value never pulls; `listen run --pull-every DURATION|off`, which refuses `0`).
+  `--once` pulls once, then makes its pass. The pull MUST happen before the pass, never during it, so it takes
+  the source cache's lock while no read of the pass holds it. A pull that fails MUST NOT stop the listener: the
+  pass MUST read what the source's copy holds and say why in `pullError`; `pulled` lists the sources the pull
+  moved. Without a pull, a claim pushed to a git source never reaches a listener (dryrun1-personas fb17f040).
+  One pull MUST end within `PullTimeout` (20 s), and the listener's git MUST NOT prompt (no terminal prompt, ssh
+  in batch mode): a remote that stalls or wants a password fails that pull (`pullError` says it timed out) and
+  the passes go on (kton-review F1 on #447).
+  Checked by `TestListen_PullsGitSourcesOnItsOwn` (and its negative control, pulling off),
+  `TestListen_PullsAtMostOncePerPullEvery`, `TestListen_AFailedPullIsReportedAndThePassRuns`,
+  `TestListenRun_TakesPullEvery`, `TestListen_AStalledRemoteFailsThePullNotThePasses`,
+  `TestNonInteractive_TurnsPromptsOff`.
 - A listener that started at a cursor (`--since`) MUST NOT run a match from a registry the feed names
   `reread` (renumbered, or a source that joined after the cursor) in that pass; it MUST be reported skipped.
   A source's claims that arrive after it was read to its end run as any other. A listener that started at the

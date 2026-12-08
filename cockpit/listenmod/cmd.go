@@ -13,7 +13,7 @@ import (
 	"github.com/kton-protocol/kton-cockpit/internal/termsafe"
 )
 
-// cockpit listen run [--since CURSOR] [--interval DURATION] [--once] [--as NAME]
+// cockpit listen run [--since CURSOR] [--interval DURATION] [--pull-every DURATION|off] [--once] [--as NAME]
 func runListen(ctx context.Context, args []string) error {
 	in, err := parseListenRun(args)
 	if err != nil {
@@ -25,6 +25,9 @@ func runListen(ctx context.Context, args []string) error {
 			fmt.Fprintf(os.Stderr, "listen: a pass failed, the next starts from the same cursor: %s\n", termsafe.Graphic(err.Error()))
 			return
 		}
+		for _, line := range pullLines(res) {
+			fmt.Fprintln(os.Stderr, line)
+		}
 		_ = enc.Encode(res)
 	})
 }
@@ -33,7 +36,7 @@ func runListen(ctx context.Context, args []string) error {
 func parseListenRun(args []string) (ListenRequest, error) {
 	a, err := cliargs.Parse(args, "--once")
 	if err != nil || len(a.Pos) != 0 {
-		return ListenRequest{}, fmt.Errorf("usage: cockpit listen run [--since CURSOR] [--interval DURATION] [--once] [--as NAME]")
+		return ListenRequest{}, fmt.Errorf("usage: %s", listenRunUsage)
 	}
 	in := ListenRequest{Since: a.One("--since"), Once: a.Flags["--once"], As: a.One("--as")}
 	if s := a.One("--interval"); s != "" {
@@ -41,7 +44,39 @@ func parseListenRun(args []string) (ListenRequest, error) {
 			return ListenRequest{}, fmt.Errorf("--interval %q is not a positive duration (2s, 500ms)", s)
 		}
 	}
+	switch s := a.One("--pull-every"); s {
+	case "":
+	case "off":
+		in.PullEvery = -1
+	default:
+		if in.PullEvery, err = time.ParseDuration(s); err != nil || in.PullEvery <= 0 {
+			return ListenRequest{}, fmt.Errorf("--pull-every %q is neither a positive duration (30s, 5m) nor off", s)
+		}
+	}
 	return in, nil
+}
+
+const listenRunUsage = "cockpit listen run [--since CURSOR] [--interval DURATION] [--pull-every DURATION|off] [--once] [--as NAME]"
+
+// pullLines are the lines listen run writes beside a pass's JSON (to stderr, so stdout stays one JSON line per
+// pass) when its pull moved a source or failed.
+func pullLines(res *PassResult) []string {
+	var out []string
+	for _, s := range res.Pulled {
+		out = append(out, fmt.Sprintf("listen: pulled %s, now at %s (was %s)", termsafe.Graphic(s.Name),
+			cliargs.Short(s.Now), orNone(cliargs.Short(s.Was))))
+	}
+	if res.PullError != "" {
+		out = append(out, "listen: the pull failed, the pass read what was there: "+termsafe.Graphic(res.PullError))
+	}
+	return out
+}
+
+func orNone(s string) string {
+	if s == "" {
+		return "none"
+	}
+	return s
 }
 
 // cockpit listen rules [--json]

@@ -1,5 +1,23 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- **A listener pulls its git sources** (dryrun1-personas fb17f040, MH's Bitbucket smoke 08.12.). Personas on
+  branches of one remote federate each other as git sources (ADR-027), which are read from the source cache and
+  changed only by `cockpit federation pull`; `listen run` never pulled, so a claim another persona pushed never
+  reached a waiting listener and no rule fired (with `dir` sources, read in place, it did). `Listen` now pulls
+  every pullable source before its first pass and then at most every `ListenRequest.PullEvery` (Go `0`: 30 s;
+  negative: never; `listen run --pull-every DURATION|off`). A failed pull does not stop the listener: the pass
+  reads what the cache holds and says why in `pullError`. One pull ends within 20 s and the listener's git never
+  prompts (ssh in batch mode), so a stalled remote or a password prompt fails the pull, not the passes. The sources a
+  pull moved are in `pulled` (both additive
+  in the pass's JSON line; `listen run` also writes a line to stderr). Pulling is a Go API now,
+  `cockpit.PullSources` / `Cockpit.PullSources`, which `federation pull`, `sync` and the listener call; a source
+  that fails no longer keeps the sources after it from being pulled (the error still names it, exit 1)
+  (SPEC §9.8, SPEC §12.7).
+
 ## v0.5.23 — 2026-12-08
 
 Brings the workbench work since v0.5.22 to the windows (MH 08.12.): no Lanes view and no surfaces file (#424),
