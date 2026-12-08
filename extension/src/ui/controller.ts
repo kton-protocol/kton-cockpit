@@ -873,6 +873,7 @@ export class Workbench {
    * The cockpit's template listing against the admitted packages: two entries of one package with the same name (versions side by side), or
    * an admitted package that declares templates and has none listed. Neither heals without a change, so each shows at once; the next
    * listing that is right clears it. Read only on a listing from the cockpit, not a kept one.
+   * It runs on the start's background read only (polls keep the list), so a package admitted after the start is checked when the window is rebuilt.
    */
   private checkTemplates(): void {
     const found = new Set<string>();

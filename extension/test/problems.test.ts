@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { PackagesArea, type ActPath, type CompositionUi } from "../src/composition/area.js";
-import { HEAL_MS, PROBLEMS_CAP, PROBLEMS_TOOLTIP, Problems, problemDetails, problemItem, problemsForSupport, problemsText } from "../src/problems.js";
+import { PROBLEMS_CAP, PROBLEMS_TOOLTIP, Problems, problemDetails, problemItem, problemsForSupport, problemsText } from "../src/problems.js";
 import { SupportWriter, withProblems } from "../src/support/view-now.js";
 import { loadBuiltin } from "../src/packages/vendored.js";
 import type { Transport } from "../src/transport/port.js";
@@ -210,7 +210,7 @@ test("source: an entry's record panel, a claims panel and the entry's own view k
   assert.deepEqual(w.problems.visible().map((p) => p.key).sort(), ["view:composition:claims-x", `view:entry:${key}#record`].sort(), "the entry's own panel opened: only its problem went");
 });
 
-test("model: a healing problem shows after a second report or after a minute; a hidden one is not counted; a non-healing one shows at once", () => {
+test("model: a healing problem shows after a second report, not before; a hidden one is not counted; a non-healing one shows at once", () => {
   const p = new Problems();
   p.report(R("h", "slow", { healing: true }), 1000);
   assert.equal(p.size, 0, "one report of a healing problem");
@@ -219,8 +219,8 @@ test("model: a healing problem shows after a second report or after a minute; a 
   const q = new Problems();
   q.report(R("h", "slow", { healing: true }), 1000);
   assert.equal(q.size, 0);
-  q.report(R("other", "now"), 1000 + HEAL_MS - 1);
-  assert.equal(q.visible().map((x) => x.key).join(), "other");
+  q.report(R("other", "now"), 1000 + 3_600_000);
+  assert.equal(q.visible().map((x) => x.key).join(), "other", "time alone does not show it");
   const r = new Problems();
   r.report(R("h", "slow", { healing: true }), 0);
   assert.equal(r.size, 0);

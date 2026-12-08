@@ -15,15 +15,14 @@ export interface ProblemReport {
   /** the log lines of this failure (what "Copy details" gives) */
   readonly lines?: readonly string[];
   /**
-   * A failure that heals by itself (an ask that timed out while the index was down): not shown until it repeats in HEAL_READS reads or has
-   * lasted HEAL_MS. A non-healing one (the default) is shown at once.
+   * A failure that heals by itself (an ask that timed out while the index was down): not shown until it repeats (a second report).
+   * A non-healing one (the default) is shown at once.
    */
   readonly healing?: boolean;
 }
 
-/** A healing problem shows after this many reports, or once it is this old. */
+/** A healing problem shows after this many reports. */
 export const HEAL_READS = 2;
-export const HEAL_MS = 60_000;
 
 export interface Problem extends ProblemReport {
   readonly lines: readonly string[];
@@ -84,9 +83,9 @@ export class Problems {
     return this.hiddenAs.get(p.key) === p.message;
   }
 
-  /** A healing problem that has not repeated yet, or lasted long enough, is not shown. */
+  /** A healing problem that has not repeated yet is not shown. */
   private shown(p: Problem): boolean {
-    return !p.healing || p.count >= HEAL_READS || p.lastAt - p.firstAt >= HEAL_MS;
+    return !p.healing || p.count >= HEAL_READS;
   }
 
   /** Problems a person sees: not hidden, not a healing one that has not repeated, newest (last seen) first. */
