@@ -87,3 +87,21 @@ test("the option, the ref and the lines are parsed strictly", () => {
   assert.equal(isElementIri("https://example.org/x"), true);
   assert.equal(isElementIri("https://kton.dev/o/" + "a".repeat(64)), false);
 });
+
+test("a broken lines answer is not a not-found one: a malformed `line` says nothing, an absent or empty one says changed, a malformed lineEnd is as before", async () => {
+  const r = repo();
+  const base: LinesDeps = { lines: linesAt({}), head: (n) => headCommit(r.mirrors, n), text: (n, c, p) => textAtCommit(r.mirrors, n, c, p) };
+  const day = async () => "";
+  const input = { ref: `spec-repo@${r.c0}`, about: ELEMENT, signer: "a", day };
+  const was: Array<Record<string, string>> = [{ path: "a.md", line: "2", lineEnd: "3" }];
+  const at = (head: Array<Record<string, string>>, then = was): LinesDeps => ({ ...base, lines: linesAt({ [r.c0]: then, [r.c2]: head }) });
+  for (const bad of ["x", "0", "-3", "2.5"]) {
+    assert.equal(await elementMark(at([{ path: "a.md", line: bad }]), CFG, input), undefined, `a head row with line ${JSON.stringify(bad)} says nothing`);
+    assert.equal(await elementMark(at([{ path: "a.md", line: bad }, { path: "b.md", line: "" }]), CFG, input), undefined, "one broken row among not-found rows: nothing is concluded");
+    assert.equal(await elementMark(at([{ path: "a.md", line: "4", lineEnd: "5" }], [{ path: "a.md", line: bad }]), CFG, input), undefined, `a malformed line at the approved commit ${JSON.stringify(bad)} is not read as not-found`);
+  }
+  assert.equal((await elementMark(at([{ path: "a.md" }]), CFG, input))?.text, LINES_TEXT.changed, "a head row with the line absent: changed");
+  assert.equal((await elementMark(at([{ path: "a.md", line: "" }]), CFG, input))?.text, LINES_TEXT.changed, "an empty line is unbound too");
+  // a malformed lineEnd keeps today's handling: the element is the one line
+  assert.equal((await elementMark(at([{ path: "a.md", line: "4", lineEnd: "zz" }]), CFG, input))?.text, LINES_TEXT.changed, "read as the one line 4, which differs from the approved lines");
+});

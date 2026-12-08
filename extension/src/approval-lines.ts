@@ -48,12 +48,17 @@ function place(rows: ReadonlyArray<Record<string, string>>): { path: string; lin
   return undefined;
 }
 
+/** A `line` that is unbound: absent or the empty string (a present value, even a broken one, is bound). */
+const unbound = (v: string | undefined): boolean => v === undefined || v === "";
+
 /**
- * The lines query says the element is NOT there at that commit: it answered rows with a path but none with a line (a "not-found"
- * row). That differs from no row at all, which only says no set was read at that commit and allows no conclusion.
+ * The lines query says the element is NOT there at that commit: it answered rows with a path whose `line` is UNBOUND (a "not-found"
+ * row). A row whose `line` is present but is no positive integer ("x", "0", "-3", "2.5") is a broken answer, not a not-found one: with
+ * any such row nothing is concluded. No row at all says only that no set was read at that commit, which also allows no conclusion.
  */
 function notFound(rows: ReadonlyArray<Record<string, string>>): string | undefined {
   if (rows.length === 0 || place(rows)) return undefined;
+  if (rows.some((r) => !unbound(r["line"]))) return undefined;
   return rows.find((r) => r["path"])?.["path"];
 }
 
