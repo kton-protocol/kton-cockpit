@@ -12,7 +12,8 @@ tags: [architecture, executor, execution, modules]
 ## Status
 
 Accepted by MH (08.12., kton-coordination 090239d5: accepted, with records carrying a configured `options.name`
-rather than the hostname; `network: false` stays refused), proposed 2026-12-08. Asked by the qualification lane (3cc3752d) and MH (08.12., kton-coordination e690b99a):
+rather than the hostname; `network: false` stays refused), proposed 2026-12-08. Item 3 was narrowed after that
+acceptance (same day, qualification 82e2ce18: copy only what the step declares, not the whole checkout). Asked by the qualification lane (3cc3752d) and MH (08.12., kton-coordination e690b99a):
 persona test requests are started by a listen rule (ADR-026) on the **released** cockpit, with no extra scripts.
 This replaces this lane's earlier answer that a VM executor would live in a composed binary.
 
@@ -42,9 +43,12 @@ executor a port, so another executor is a registration, not a change to the core
    in its image or not at all.
 
 3. **A temporary copy of what the step may see.** `host` copies to a temporary directory outside the repository
-   only what the step declares: its inputs, its base and output directories (`Step.Paths`, which the core fills
-   from the publish request), with every `Hide` directory present and empty and every `HideFiles` file empty, and
-   runs there. A file the step did not declare is not there: on the host, where nothing masks the rest, a step
+   only what the step declares: its inputs are copied; its base and output directories are created, holding only
+   the declared inputs that lie in them (a base of `.` copies nothing more). Every `Hide` directory is present and
+   empty and every `HideFiles` file empty, and the command runs there. The paths come in a new field of the
+   executor port (ADR-011 section 3), `Step.Paths`, which the core fills from the publish request for every
+   executor; `container` ignores it (it mounts the root), and an executor outside this repository gets it too. A
+   file the step did not declare is not there: on the host, where nothing masks the rest, a step
    sees what its record names (qualification 82e2ce18: a 4.9 GB checkout copied whole per step was ~50 GB per
    test request).
    After a successful run it copies back what the command wrote outside the hidden paths and reports what it
