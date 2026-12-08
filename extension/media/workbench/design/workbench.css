@@ -571,3 +571,14 @@ dl.kton-card.kton-tiles > div { min-width: min(88px, 100%); }
 /* an approval whose file changed since: the warning colour, and a click opens its claim page; it may wrap onto a second line, never dropped */
 .wb-mark { color: var(--wb-warn-fg); overflow-wrap: anywhere; }
 [data-mark-open] { cursor: pointer; text-decoration: underline dotted; }
+
+/* A marker that the cell has no room for starts line 2 (DESIGN §5: a row never gets a third line). A container query on the block shows one
+   place or the other: after the value in the cell when the block is wide, first on line 2 when it is narrow (the same width as the table's
+   narrow layout, 560 px). The words are the same in both. */
+.tbl-wrap { container-type: inline-size; container-name: wbrows; }
+.wb-mark-l2, tr.l2.l2-mark-only { display: none; }
+@container wbrows (max-width: 560px) {
+  .wb-mark-inline { display: none; }
+  .wb-mark-l2 { display: inline; }
+  tr.l2.l2-mark-only { display: table-row; }
+}

@@ -814,7 +814,7 @@ function table(rows, cols, { o, esc, value, shortly, click, perRow, rowButtons, 
     // <column>Mark: a warning the shell adds after the value (e.g. an approval whose file changed since): the words carry it, the tooltip is
     // <column>MarkTip, a click opens the row's claim page (read-only)
     const mk = value(r[`${c}Mark`]);
-    const mark = mk ? ` <span class="wb-mark" data-mark${value(r.claim) ? ` data-mark-open="${esc(value(r.claim))}" tabindex="0" role="button"` : ""} data-tip="${esc(value(r[`${c}MarkTip`]))}">\u00b7 ${esc(mk)}</span>` : "";
+    const mark = mk ? ` <span class="wb-mark wb-mark-inline" data-mark${value(r.claim) ? ` data-mark-open="${esc(value(r.claim))}" tabindex="0" role="button"` : ""} data-tip="${esc(value(r[`${c}MarkTip`]))}">\u00b7 ${esc(mk)}</span>` : "";
     const text = hex ? `<span class="hash" tabindex="0" role="button" title="${esc(full)}" data-copy="${esc(full)}">${esc(shortHex(full))}</span>` : `<span${tip}>${esc(shown)}</span>`;
     return { attrs: `${num ? ' class="r" data-number' : ""}${o.group ? " data-ind" : ""}`, inner: `${text}${mark}${marker}${lead}` };
   };
@@ -835,11 +835,22 @@ function table(rows, cols, { o, esc, value, shortly, click, perRow, rowButtons, 
   let i = 0;
   let actW = 0; // the widest row's acts, px
   let actMin = 0; // the widest single button, px
+  // the first marker of a row (a `<column>Mark` the shell added), as line 2's first item
+  const markL2Of = (r) => {
+    for (const c of line1) {
+      const mk = value(r[`${c}Mark`]);
+      if (mk) return `<span class="l2i wb-mark wb-mark-l2" data-mark${value(r.claim) ? ` data-mark-open="${esc(value(r.claim))}" tabindex="0" role="button"` : ""} data-tip="${esc(value(r[`${c}MarkTip`]))}">${esc(mk)}</span>`;
+    }
+    return "";
+  };
   const tr = (r) => {
     const n = i++;
     const l2own = line2Of(r);
     const hl = hostLine(r);
-    const l2 = l2own + hl;
+    // a marker (an approval whose file or lines changed since) that the cell has no room for starts line 2 instead, still in the warning
+    // colour, with the same words and tooltip: a container query on the block shows one place or the other, so a row never gets a third line
+    const markL2 = markL2Of(r);
+    const l2 = markL2 + l2own + hl;
     const det = anyDetail(r);
     const btn = det
       ? `<button type="button" class="disc" data-disc="${n}" aria-expanded="${open.has(n) ? "true" : "false"}" aria-controls="det-${tableSeq}-${n}" aria-label="Details"><svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path d="M5.5 3.5 10 8l-4.5 4.5"/></svg></button>`
@@ -859,7 +870,7 @@ function table(rows, cols, { o, esc, value, shortly, click, perRow, rowButtons, 
     const target = click && value(r[click]) ? value(r[click]) : "";
     const rowCls = [l2 ? "has2" : "", target ? "kton-clickable" : ""].filter(Boolean).join(" ");
     const main = `<tr data-row="${n}"${rowCls ? ` class="${rowCls}"` : ""}${target ? ` tabindex="0" data-target="${esc(target)}"` : ""}>${actsFirst ? acts : ""}${cells.join("")}${actsFirst ? "" : acts}</tr>`;
-    return `${main}${l2 ? `<tr class="l2${target ? " kton-clickable" : ""}" data-l2="${n}"${l2own ? "" : " hidden data-host-l2"}${target ? ` data-target="${esc(target)}"` : ""}><td colspan="${line1.length}"><div class="l2g">${l2}</div></td></tr>` : ""}${det ? detailRow(r, n, width) : ""}`;
+    return `${main}${l2 ? `<tr class="l2${l2own || hl ? "" : " l2-mark-only"}${target ? " kton-clickable" : ""}" data-l2="${n}"${l2own || markL2 ? "" : " hidden data-host-l2"}${target ? ` data-target="${esc(target)}"` : ""}><td colspan="${line1.length}"><div class="l2g">${l2}</div></td></tr>` : ""}${det ? detailRow(r, n, width) : ""}`;
   };
   tableSeq++;
   let tbody;

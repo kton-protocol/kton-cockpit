@@ -1,0 +1,51 @@
+// Every option the shell reads from a block's use must be declared by the viewer, or the planner refuses the composition ("block rows declares
+// no option X") and the view does not open. The units that call a helper directly miss that: these plan a composition through the real planner.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { join } from "node:path";
+import { readFileSync } from "node:fs";
+import { BUILTIN, loadBuiltin } from "../src/packages/vendored.js";
+import { planComposition, type Subject } from "../src/composition/slots.js";
+import { withBuiltin } from "../src/composition/qm-area.js";
+import type { Loaded } from "../src/packages/model.js";
+
+const media = join(process.cwd(), "media", "workbench");
+const SUBJECT: Subject = { kind: "scope", iri: "urn:kton:x", id: "x" };
+const loaded: Loaded = { packages: {}, entries: [], controls: new Map(), refusals: [] } as unknown as Loaded;
+
+/** Plan a one-block composition of `block` carrying `options`; the planner's error, or undefined. */
+async function planWith(block: string, options: Record<string, unknown>): Promise<string | undefined> {
+  const decl = { composition: "t", kind: "view", subject: { kind: "scope" }, params: [], parts: [{ id: "p", heading: "p", blocks: [{ id: "b", use: { package: BUILTIN, block }, query: { package: BUILTIN, query: "q" }, options }] }] };
+  const b = loadBuiltin(media);
+  const pk = withBuiltin(loaded, b, { decl, params: {}, packages: [] });
+  const withQuery = { ...pk, [BUILTIN]: { ...(pk[BUILTIN] as object), queries: { q: { path: "q", hash: "builtin:q", text: "SELECT * WHERE {}" } } } };
+  try {
+    await planComposition({ package: BUILTIN, composition: "t" }, withQuery as never, SUBJECT, {}, "qa", async () => ({}));
+    return undefined;
+  } catch (e) {
+    return (e as Error).message;
+  }
+}
+
+const valueFor = (spec: unknown): unknown => (spec && typeof spec === "object" && "set" in (spec as object) ? ["x"] : "x");
+
+test("planner: a rows use carrying approvalLines plans (the view opens), the shell-read options of the rows block too", async () => {
+  assert.equal(await planWith("rows", { approvalLines: "spec.lines/element-lines|spec-repo" }), undefined);
+  assert.match((await planWith("rows", { notAnOption: "x" })) ?? "", /declares no option notAnOption/, "the planner does refuse an undeclared option: this test would fail on a missing declaration");
+  // every option the shell reads from a rows use (annotate.ts, area.ts, qm-area.ts) and every layout option the shell writes
+  for (const name of ["approvalLines", "requireReviewed", "changesBetween", "changesReviews", "cite", "citeColumns", "citeStructured", "differs", "differsLead", "narrowKeep", "chunk", "openAct", "openLabel", "cols", "line2", "columns", "match", "emptyText", "caption", "ruleState", "keys", "rules", "labels", "title"]) {
+    const spec = (JSON.parse(readFileSync(join(media, "viewers", "rows", "viewer.json"), "utf8")) as { accepts: Record<string, unknown> }).accepts[name];
+    assert.ok(spec !== undefined, `rows declares ${name}`);
+    assert.equal(await planWith("rows", { [name]: valueFor(spec) }), undefined, `a rows use with ${name} plans`);
+  }
+});
+
+test("every option a viewer.json declares plans for that viewer, and the shell's own options for the push and queue blocks are declared", async () => {
+  for (const block of ["rows", "push", "queue", "notice", "filter"]) {
+    const accepts = (JSON.parse(readFileSync(join(media, "viewers", block, "viewer.json"), "utf8")) as { accepts: Record<string, unknown> }).accepts;
+    for (const [name, spec] of Object.entries(accepts)) {
+      const err = await planWith(block, { [name]: valueFor(spec) });
+      assert.ok(err === undefined || !/declares no option/.test(err), `${block}: ${name}: ${err ?? ""}`);
+    }
+  }
+});

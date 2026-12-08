@@ -187,3 +187,27 @@ test("host: the same query asked twice while it runs is one ask (a poll never st
   assert.equal(calls, 1, "one ask for both");
   assert.equal(posted.filter((m) => m["type"] === "kton:data").length, 2, "both requests answered");
 });
+
+test("refresh: the background ask names the use, so the options of the use (approvalLines, cite, differs, changesBetween) apply to the fresh answer too", async () => {
+  const posted: Array<Record<string, Any>> = [];
+  const asked: Array<string | undefined> = [];
+  const plan = {
+    root: { package: "p", composition: "view" },
+    subject: { iri: `https://kton.dev/o/${"1".repeat(64)}`, claim: CLAIM },
+    uses: [{ key: "top/approvals#approvals", block: "@workbench/rows", requires: ["query@1"], optional: [], query: { package: "p", name: "approvals", hash: "h" }, params: {}, options: { approvalLines: "spec.lines/element-lines|spec-repo" } }],
+  } as unknown as Plan;
+  const backend = {
+    // as the area's backend does: the use's options are found by the use key, so a call without it loses them
+    query: async (_p: string, _n: string, _t: unknown, use?: string) => ({ head: { vars: ["claim", "outcomeMark"] }, results: { bindings: [{ claim: { type: "uri", value: "https://kton.dev/o/" + "a".repeat(64) }, ...(use === "top/approvals#approvals" ? { outcomeMark: { type: "literal", value: "changed since" } } : {}) }] }, used: use }),
+  } as unknown as Backend;
+  const h = new CompositionHost(plan, { controls: new Map(), byHash: new Map(), packages: {} } as unknown as Loaded, { ...backend, query: async (p: string, n: string, t: unknown, use?: string) => (asked.push(use), (backend.query as Any)(p, n, t, use)) } as Backend, { post: (m) => posted.push(m as Record<string, Any>), log: () => {} }, {}, new Set());
+  await h.onMessage({ type: "kton:ready" });
+  await h.onMessage(ask("a1", "top/approvals#approvals"));
+  assert.deepEqual(asked, ["top/approvals#approvals"]);
+  assert.equal(h.externalChange(), true, "something changed outside: the frame is told, and asks again");
+  await h.onMessage(ask("a2", "top/approvals#approvals"));
+  await tick();
+  assert.deepEqual(asked, ["top/approvals#approvals", "top/approvals#approvals"], "the refresh asks again with the use's key");
+  const fresh = posted.find((m) => m["type"] === "kton-workbench:answer");
+  assert.equal(fresh?.["result"].results.bindings[0].outcomeMark.value, "changed since", "the fresh answer carries the option-derived column");
+});

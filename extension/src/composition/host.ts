@@ -730,7 +730,7 @@ export class CompositionHost {
     this.refreshes.set(k, token);
     const epoch = this.epoch;
     const since = this.signedAt;
-    void this.backend.query(q.package, q.name, termsOf(params)).then(
+    void this.backend.query(q.package, q.name, termsOf(params), u.key).then(
       (fresh) => {
         this.refreshes.delete(k);
         this.remember(u, fresh);

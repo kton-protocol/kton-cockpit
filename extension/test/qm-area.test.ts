@@ -656,3 +656,31 @@ test("W8 phase 2: an element approval whose lines changed since its ref gets 'ch
   await settle();
   assert.deepEqual(linesAsked.slice(2), [C0, head]);
 });
+
+// --- a marker that becomes known redraws the open view (the frame re-asks after the host's set) ---
+
+type Post = { type?: string; use?: string; token?: number; result?: { results?: { bindings?: Array<Record<string, { value?: string }>> } } };
+
+test("W8: with the view open, a marker computed later reaches the frame in the answer that follows the host's set (QM approvals), and nothing loops", async () => {
+  const { w, read, settle } = await approvalsHost({ [sha("a")]: { claim: sha("a"), record: "local", files: [file("spec/a.md", { current: "changed" })] } });
+  const e = areaOf(w.area.loaded as Loaded, "qa.area-one");
+  const host = w.area.hostOf(`qa.area-one/${e.file}`) as CompositionHost;
+  await host.onMessage({ type: "kton:ready" }); // the frame is loaded: the host's set reaches it
+  const key = host.plan.uses.find((u) => u.key.endsWith("#approvals"))?.key as string;
+  const ask = (id: string) => host.onMessage({ type: "kton:request", id, cap: "query@1", args: { use: key } });
+  const marked = (p: Post) => p.result?.results?.bindings?.[0]?.["outcomeMark"]?.value;
+  const before = w.posts.length;
+  await read(); // the plain approval is drawn
+  await settle(); // the marker becomes known: the host sends its set
+  const sets = w.posts.slice(before).filter((m) => (m as Post).type === "kton:set").length;
+  assert.equal(sets, 1, `one set when the marker became known: ${JSON.stringify(w.posts.slice(before).map((m) => (m as Post).type))}, ${sets}`);
+  await ask("again#1"); // the frame asks again, as it does after a set
+  await settle();
+  const after = w.posts.slice(before) as Post[];
+  const shown = after.filter((m) => marked(m) === "file changed since");
+  assert.ok(shown.length >= 1, `the answer the frame gets carries the marker (${JSON.stringify(after.map((m) => [m.type, marked(m)]))})`);
+  // no loop: nothing more is sent by itself
+  const n = w.posts.length;
+  await settle();
+  assert.equal(w.posts.length, n);
+});
