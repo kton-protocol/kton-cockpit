@@ -116,7 +116,9 @@ export class SnapshotStore {
         const node = this.literalNodes(target)[at];
         memo.set(key, undefined);
         const made = node === undefined ? undefined : build(node, ti, depth + 1);
-        memo.set(key, made);
+        // a node the budget ran out in is this snapshot's cut, not the node: another snapshot builds it again
+        if (budget < 0) memo.delete(key);
+        else memo.set(key, made);
         return made;
       }
       if (!isEl(n)) return undefined;

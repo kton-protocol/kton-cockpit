@@ -263,3 +263,15 @@ test("snapshots: a reference that points at its own ancestor ends there, it does
   const q = t.follow("#p") as Array<{ state?: { text: string } }>;
   assert.equal(q[0]?.state?.text, "x");
 });
+
+test("snapshots: a node half-built when one snapshot hit the budget is not reused by the next: that snapshot builds it whole", () => {
+  const s = new SnapshotStore();
+  const filler = ["DIV", {}, ...Array.from({ length: MAX_NODES - 500 }, () => "x")];
+  const p = ["DIV", { id: "p" }, ...Array.from({ length: 1000 }, () => ["SPAN", {}]), ["BUTTON", { id: "b" }, "ok"]];
+  const idxP = 2 + (MAX_NODES - 500); // the literal pre-order of the first: HTML, filler, its strings, then P
+  s.add({ frame: "f", name: "before@c1", callId: "c1", timestamp: 1, html: ["HTML", {}, filler, [[0, idxP]], p] as never });
+  s.add({ frame: "f", name: "after@c1", callId: "c1", timestamp: 2, html: ["HTML", {}, [[1, idxP]]] as never });
+  const r = s.follow("#b") as Array<{ name: string; tooLarge?: boolean; state?: { text: string } }>;
+  assert.deepEqual([r[0]?.name, r[0]?.tooLarge, r[0]?.state], ["before@c1", true, undefined], "the first is cut");
+  assert.deepEqual([r[1]?.name, r[1]?.tooLarge, r[1]?.state?.text], ["after@c1", undefined, "ok"], "the second is not: the button is found");
+});
