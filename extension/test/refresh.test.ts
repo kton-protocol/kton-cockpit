@@ -251,3 +251,53 @@ test("refresh: something that changes while a refresh runs (a second marker beco
   const last = answers.find((m) => m["token"] === refreshing[1]?.["token"]);
   assert.equal(last?.["result"].results.bindings[0].n.value, "2", "the answer the frame waits for after its last ask carries the second change");
 });
+
+test("refresh: an older refresh that finishes after a newer one never overwrites the last answer", async () => {
+  const posted: Array<Record<string, Any>> = [];
+  let state = 0; // what the backend knows when a query starts
+  const gates: Array<{ at: number; release: () => void }> = [];
+  const plan = {
+    root: { package: "p", composition: "view" },
+    subject: { iri: `https://kton.dev/o/${"1".repeat(64)}`, claim: CLAIM },
+    uses: [{ key: "top/approvals#approvals", block: "@workbench/rows", requires: ["query@1"], optional: [], query: { package: "p", name: "approvals", hash: "h" }, params: {}, options: {} }],
+  } as unknown as Plan;
+  const backend = {
+    query: async () => {
+      const at = state;
+      // the first asks answer at once; the refreshes wait to be released (a slow cockpit)
+      if (gates.length === 0 && at === 0) return answer(at);
+      await new Promise<void>((release) => gates.push({ at, release }));
+      return answer(at);
+    },
+  } as unknown as Backend;
+  const h = new CompositionHost(plan, { controls: new Map(), byHash: new Map(), packages: {} } as unknown as Loaded, backend, { post: (m) => posted.push(m as Record<string, Any>), log: () => {} }, {}, new Set());
+  await h.onMessage({ type: "kton:ready" });
+  await h.onMessage(ask("a1", "top/approvals#approvals")); // the plain answer
+  state = 1; // the first marker is known
+  h.externalChange();
+  await h.onMessage(ask("a2", "top/approvals#approvals")); // the frame asks again: a refresh starts, at state 1
+  await tick();
+  state = 2; // the second marker becomes known while that refresh runs
+  h.externalChange();
+  await h.onMessage(ask("a3", "top/approvals#approvals")); // the frame asks again
+  const refreshing = posted.filter((m) => m["type"] === "kton-workbench:refreshing");
+  assert.equal(refreshing.length, 2, "a2 and a3 each wait for a refresh");
+  assert.notEqual(refreshing[0]?.["token"], refreshing[1]?.["token"], "a3's is a new one: the running refresh began before the second change");
+  // the newer refresh (state 2) answers first, then the older one (state 1) is released: it answers its own ask but must not become the last answer
+  gates.find((g) => g.at === 2)?.release();
+  await tick();
+  await tick();
+  gates.find((g) => g.at === 1)?.release();
+  await tick();
+  await tick();
+  // a later ask is served from the last answer: with nothing stale it is a normal query (the second release), never the older refresh's state 1
+  void h.onMessage(ask("a4", "top/approvals#approvals"));
+  await tick();
+  await tick();
+  for (const g of gates.splice(0)) g.release();
+  await tick();
+  await tick();
+  const a4 = posted.find((m) => m["type"] === "kton:data" && m["id"] === "a4");
+  assert.equal(a4?.["result"].results.bindings[0].n.value, "2", "the last answer is the newer refresh's, not the older one's");
+});
+
