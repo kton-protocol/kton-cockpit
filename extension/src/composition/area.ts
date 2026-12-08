@@ -99,6 +99,12 @@ export interface ActPath {
   host?: import("../host-actions.js").HostBackend;
 }
 
+/** The rows of a query answer as plain column → value maps. */
+function artifactRows(answer: unknown): Array<Record<string, string>> {
+  const a = answer as { results?: { bindings?: Array<Record<string, { value?: string }>> } };
+  return (a.results?.bindings ?? []).map((b) => Object.fromEntries(Object.entries(b).map(([k, v]) => [k, v.value ?? ""])));
+}
+
 /** Where an act goes and what goes with it: the records scope, the frame's proposals, the panel's evidence opens. */
 export interface ActInto {
   readonly scope?: string;
@@ -115,6 +121,8 @@ export interface ActInto {
   readonly defaults?: Readonly<Record<string, string>>;
   /** the commits under the act's rerun with their reviews (option requireReviewed): shown in the dialog, or said for a record */
   readonly reviewed?: readonly string[];
+  /** evidence picked from a run's artifacts, never typed (a use's option pickArtifact): the shell asks, before the dialog */
+  readonly picks?: readonly import("../ui/evidence.js").ActPick[];
   /** what the values are checked against before the dialog (a use's option checkAgainst), with its query's rows */
   readonly check?: CheckAgainst & { readonly rows: () => Promise<Array<Record<string, string>>> };
 }
@@ -398,7 +406,7 @@ export class PackagesArea {
    * loaded now (or is closing), so an old revision's control never signs. While the act runs the panel is busy.
    */
   private actFor(key: string, label: string, mine: () => OpenPanel | undefined, scope?: string): Backend["act"] {
-    return async (c, about, fields, title, proposed, signed, asks, check, review, defaults) => {
+    return async (c, about, fields, title, proposed, signed, asks, check, review, defaults, picks) => {
       const h = mine();
       const why = this.refusedAct(key, h, c);
       if (why) {
@@ -418,7 +426,7 @@ export class PackagesArea {
       }
       p.busy++;
       try {
-        const r = await this.path.act(c, about, fields, title, { package: c.package, revision: p.revisions.get(c.package) as string }, { ...(scope ? { scope } : {}), ...(proposed && Object.keys(proposed).length ? { proposed } : {}), ...(p.opened.length ? { opened: [...p.opened] } : {}), ...(signed ? { signed } : {}), ...(asks?.length ? { asks } : {}), ...(defaults ? { defaults } : {}), ...(reviewed ? { reviewed } : {}), ...(check ? { check: { ...check, rows: async () => {
+        const r = await this.path.act(c, about, fields, title, { package: c.package, revision: p.revisions.get(c.package) as string }, { ...(scope ? { scope } : {}), ...(proposed && Object.keys(proposed).length ? { proposed } : {}), ...(p.opened.length ? { opened: [...p.opened] } : {}), ...(signed ? { signed } : {}), ...(asks?.length ? { asks } : {}), ...(defaults ? { defaults } : {}), ...(picks?.length ? { picks: picks.map((d) => ({ field: d.field, many: d.many, ...(d.run !== undefined ? { run: d.run } : {}), ...(d.test !== undefined ? { test: d.test } : {}), rows: async () => artifactRows(await this.named(d.package, d.query, { [d.param]: { type: "literal", value: d.run ?? "" } })) })) } : {}), ...(reviewed ? { reviewed } : {}), ...(check ? { check: { ...check, rows: async () => {
           const a = (await this.named(check.package, check.query, {})) as { results?: { bindings?: Array<Record<string, { value?: string }>> } };
           return (a.results?.bindings ?? []).map((b) => Object.fromEntries(Object.entries(b).map(([k, v]) => [k, v.value ?? ""])));
         } } } : {}) });

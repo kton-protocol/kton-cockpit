@@ -1,0 +1,14 @@
+# Every artifact of one run ($run), with its claim, for a pick that fills an evidence field (the shell asks it, B12).
+PREFIX nk:   <https://kton.dev/v/>
+PREFIX lab:  <https://kton.dev/v/lab/>
+PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+PREFIX w:    <https://example.org/qa/decide/>
+SELECT ?claim ?run ?test ?kind ?name ?sha256 ?mediaType ?bytes ?status WHERE {
+  ?sr rdfs:label "w.runs" .
+  ?claim nk:scope ?sr ; nk:predicate w:artifact ; lab:run ?run ; lab:test ?test ; lab:kind ?kind ; lab:name ?name ; lab:sha256 ?h .
+  FILTER(STR(?run) = STR($run))
+  OPTIONAL { ?claim lab:mediaType ?mediaType } OPTIONAL { ?claim lab:bytes ?bytes }
+  BIND(IF(STRSTARTS(STR(?h), "https://kton.dev/o/"), CONCAT("sha256:", STRAFTER(STR(?h), "https://kton.dev/o/")), STR(?h)) AS ?sha256)
+  BIND("current" AS ?status)
+}
+ORDER BY ?test ?name

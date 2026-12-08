@@ -9,6 +9,8 @@ import type { TreeNode, UiHost, StatusId, ViewId } from "../src/ui/host.js";
 import { rowsOf } from "../src/ui/queries.js";
 import { decisionPage, esc, signDialogPage } from "../src/ui/pages.js";
 import { noSurfaces, TreeSurfaces, type Surface } from "../src/ui/surfaces.js";
+import type { ActPick, EvidenceItem, EvidencePick } from "../src/ui/evidence.js";
+import { REMOVED_NOTE } from "../src/ui/evidence.js";
 import { parseSessionTree } from "../src/transport/setup.js";
 import { CliTransport } from "../src/transport/cli.js";
 import { mkdtempSync, readFileSync, writeFileSync, chmodSync } from "node:fs";
@@ -180,7 +182,14 @@ class FakeHost implements UiHost {
   async runExternal(ext: string, cmd: string): Promise<boolean> { if (!this.installed.has(ext)) return false; if (this.externalFails) throw new Error(this.externalFails); this.external.push(cmd); return true; }
   preselects: Array<string | undefined> = [];
   async pick(_t?: string, _items?: readonly string[], preselect?: string): Promise<string | undefined> { this.preselects.push(preselect); return this.picks.shift(); }
-  async input(): Promise<string | undefined> { return this.inputs.shift(); }
+  async input(): Promise<string | undefined> { this.inputAsked++; return this.inputs.shift(); }
+  inputAsked = 0;
+  evidenceQueue: Array<(p: EvidencePick) => readonly EvidenceItem[] | undefined> = [];
+  evidenceSeen: EvidencePick[] = [];
+  async pickEvidence(p: EvidencePick): Promise<readonly EvidenceItem[] | undefined> { this.evidenceSeen.push(p); return this.evidenceQueue.shift()?.(p); }
+  verifyAnswer: "ok" | "no-folder" | { why: string } = "ok";
+  verified: Array<{ run: string; name: string; sha256: string }> = [];
+  async verifyArtifact(t: { run: string; name: string; sha256: string }): Promise<"ok" | "no-folder" | { why: string }> { this.verified.push(t); return this.verifyAnswer; }
   info(t: string): void { this.infos.push(t); }
   error(t: string): void { this.errors.push(t); }
   log(l: string): void { this.logs.push(l); }
@@ -2965,3 +2974,172 @@ test("surfaces from the tree: one failed read keeps the chosen surface; the next
   await wb.refresh();
   assert.equal(wb.currentSurface, "ops");
 });
+
+// ---- B12: evidence picked from a run's artifacts (pickArtifact), never typed
+
+const EV_TEMPLATE: TemplateInfo = { name: "proof", package: "runs", fields: { shot: { type: "string", required: true }, claim: { type: "ref" }, lookedAt: { type: "string" }, file: { type: "file" }, when: { type: "date" } } };
+const EV_ROWS = [
+  { name: "a.png", kind: "screenshot", test: "t-a", sha256: sha("a"), bytes: "2200000", status: "current", claim: `https://kton.dev/o/${"c".repeat(64)}` },
+  { name: "trace-1.zip.REMOVED", kind: "run-file", test: "t-a", sha256: sha("e"), bytes: "40", status: "current", claim: `https://kton.dev/o/${"d".repeat(64)}` },
+];
+const evControl = { package: "runs", name: "proof", template: "proof", kind: "record" as const, decl: {} } as never;
+const evPick = (field: string, o: Partial<ActPick> = {}): ActPick => ({ field, many: false, run: "run-1", test: "t-a", rows: async () => EV_ROWS, ...o });
+const choose = (label: RegExp) => (p: EvidencePick) => [p.items.find((i) => i.kind === "item" && label.test(i.label)) as EvidenceItem];
+
+async function evSetup() {
+  const t = new FakeTransport();
+  t.templateList = [...TEMPLATES, EV_TEMPLATE];
+  const { h, wb } = await setup({}, t);
+  return { t, h, wb };
+}
+
+test("evidence pick: a string field is filled with the artifact's sha256, never an input box; the bytes are checked first; the pick shows the items", async () => {
+  const { t, h, wb } = await evSetup();
+  h.evidenceQueue.push(choose(/^a\.png/));
+  const r = await wb.signAct(evControl, sha("1"), {}, "Prove", undefined, { picks: [evPick("shot")] });
+  assert.equal(r, "signed");
+  assert.equal(t.says.at(-1)?.fields?.["shot"], sha("a"));
+  assert.equal(h.inputAsked, 0, "no input box");
+  assert.deepEqual(h.verified, [{ run: "run-1", name: "a.png", sha256: sha("a") }]);
+  assert.equal(h.evidenceSeen[0]?.title, "Evidence for shot · run run-1");
+  assert.deepEqual(h.evidenceSeen[0]?.items.map((i) => i.label), ["a.png · aaaaaaaa", "Removed", "trace-1.zip.REMOVED · eeeeeeee"]);
+});
+
+test("evidence pick: a ref field is filled with the artifact claim's id as sha256:<hex>, not the file's hash", async () => {
+  const { t, h, wb } = await evSetup();
+  h.evidenceQueue.push(choose(/^a\.png/), choose(/^a\.png/));
+  const r = await wb.signAct(evControl, sha("1"), {}, "Prove", undefined, { picks: [evPick("shot"), evPick("claim")] });
+  assert.equal(r, "signed");
+  assert.equal(t.says.at(-1)?.fields?.["claim"], `sha256:${"c".repeat(64)}`);
+  assert.equal(t.says.at(-1)?.fields?.["shot"], sha("a"));
+});
+
+test("evidence pick: an optional field's (none) leaves it out; a required field cannot be left empty", async () => {
+  const { t, h, wb } = await evSetup();
+  h.evidenceQueue.push((p) => [p.items.find((i) => i.kind === "none") as EvidenceItem], choose(/^a\.png/));
+  assert.equal(await wb.signAct(evControl, sha("1"), {}, "Prove", undefined, { picks: [evPick("claim"), evPick("shot")] }), "signed");
+  assert.equal(t.says.at(-1)?.fields?.["claim"], undefined);
+  assert.equal(h.evidenceSeen[0]?.items[0]?.kind, "none");
+  assert.notEqual(h.evidenceSeen[1]?.items[0]?.kind, "none", "the required field has no (none)");
+});
+
+test("evidence pick: an act without a run refuses; nothing is asked or signed", async () => {
+  const { t, h, wb } = await evSetup();
+  const r = await wb.signAct(evControl, sha("1"), {}, "Prove", undefined, { picks: [evPick("shot", { run: undefined as never })] });
+  assert.equal(r, "cancelled");
+  assert.equal(h.errors.at(-1), "This act has no run to pick evidence from.");
+  assert.deepEqual([h.evidenceSeen.length, h.inputAsked, t.says.length], [0, 0, 0]);
+});
+
+test("evidence pick: bytes that do not match their claim fill nothing and say so; the reason goes to the log", async () => {
+  const { t, h, wb } = await evSetup();
+  h.verifyAnswer = { why: "run-1/a.png does not hash to sha256:aaaa" };
+  h.evidenceQueue.push(choose(/^a\.png/));
+  const r = await wb.signAct(evControl, sha("1"), {}, "Prove", undefined, { picks: [evPick("shot")] });
+  assert.equal(r, "cancelled");
+  assert.equal(h.errors.at(-1), "a.png doesn't match its recorded hash; nothing was filled.");
+  assert.ok(h.logs.some((l) => /does not hash to/.test(l)));
+  assert.equal(t.says.length, 0);
+});
+
+test("evidence pick: a removed trace is refused with its sentence and fills nothing; the pick opens again", async () => {
+  const { t, h, wb } = await evSetup();
+  h.evidenceQueue.push(choose(/REMOVED/), choose(/^a\.png/));
+  assert.equal(await wb.signAct(evControl, sha("1"), {}, "Prove", undefined, { picks: [evPick("shot")] }), "signed");
+  assert.deepEqual(h.errors.filter((e) => e === REMOVED_NOTE), [REMOVED_NOTE]);
+  assert.equal(h.evidenceSeen.length, 2);
+  assert.equal(t.says.at(-1)?.fields?.["shot"], sha("a"));
+  assert.equal(h.verified.length, 1, "the removed one was never checked");
+});
+
+test("evidence pick: no artifacts folder fills and says so in the plan; a file field and other types are refused, never an input box", async () => {
+  const { t, h, wb } = await evSetup();
+  h.verifyAnswer = "no-folder";
+  h.evidenceQueue.push(choose(/^a\.png/));
+  assert.equal(await wb.signAct(evControl, sha("1"), {}, "Prove", undefined, { picks: [evPick("shot")] }), "signed");
+  assert.equal(t.says.at(-1)?.fields?.["shot"], sha("a"));
+  h.evidenceQueue.push(choose(/^a\.png/));
+  assert.equal(await wb.signAct(evControl, sha("1"), {}, "Prove", undefined, { picks: [evPick("file")] }), "cancelled");
+  assert.equal(h.errors.at(-1), "Picking a file field isn't supported yet; type its repo path.");
+  assert.equal(await wb.signAct(evControl, sha("1"), {}, "Prove", undefined, { picks: [evPick("when")] }), "cancelled");
+  assert.equal(h.errors.at(-1), "Picking evidence fills a string or a ref field; when is date.");
+  assert.equal(h.inputAsked, 0);
+  assert.equal(h.evidenceSeen.length, 1, "the refusals came before any pick");
+});
+
+test("evidence pick: a host without the pick refuses rather than turning the field into an input box; a cancelled pick cancels the act", async () => {
+  const { t, h, wb } = await evSetup();
+  assert.equal(await wb.signAct(evControl, sha("1"), {}, "Prove", undefined, { picks: [evPick("shot")] }), "cancelled");
+  assert.equal(h.evidenceSeen.length, 1);
+  assert.equal(h.inputAsked, 0);
+  assert.equal(t.says.length, 0);
+});
+
+test("evidence pick: the picked artifact joins lookedAt where the template has it; the dialog shows its label before the hash and says picked, not opened", async () => {
+  const t = new FakeTransport();
+  t.templateList = [...TEMPLATES, { name: "decide-ev", package: "runs", fields: { outcome: { type: "enum", values: ["ok"], required: true }, shot: { type: "string", required: true }, lookedAt: { type: "string" } } }];
+  const { h, wb } = await setup({}, t);
+  h.confirmAnswer = true;
+  h.evidenceQueue.push(choose(/^a\.png/));
+  h.inputs.push(`run-artifact:run-1/a.png@${sha("a")}`); // lookedAt is confirmed in its input box, the picked reference as its default
+  const c = { package: "runs", name: "decide-ev", template: "decide-ev", kind: "decision" as const, meaning: "ok" } as never;
+  assert.equal(await wb.signAct(c, sha("1"), {}, "Prove", undefined, { picks: [evPick("shot")] }), "signed");
+  const ref = `run-artifact:run-1/a.png@${sha("a")}`;
+  assert.equal(t.says.at(-1)?.fields?.["lookedAt"], ref);
+  const detail = h.dialogs.at(-1)?.detail ?? "";
+  assert.match(detail, new RegExp(`shot = a\\.png · screenshot · run run-1  ${sha("a")}`));
+  assert.match(detail, /Evidence you picked, not opened \(1\):\n  run-artifact:run-1\/a\.png@/);
+});
+
+test("evidence pick: the dialog's structured body shows the label in normal text before the hash chip, the picked list and its muted note; none of it is in the plan's digest", async () => {
+  const { plan } = await import("../src/sign.js");
+  const { signDialogBody } = await import("../src/ui/pages.js");
+  const tpl: TemplateInfo = { name: "decide-ev", package: "runs", hash: sha("b"), revision: sha("c"), fields: { outcome: { type: "enum", values: ["ok"], required: true }, shot: { type: "string", required: true }, lookedAt: { type: "string" } } };
+  const ctl = { package: "runs", name: "decide-ev", template: "decide-ev", kind: "decision" as const, meaning: "ok" };
+  const ref = `run-artifact:run-1/a%3Cb.png@${sha("a")}`;
+  const intent = { kind: "sign" as const, about: sha("1"), fields: { shot: sha("a"), lookedAt: ref } };
+  const bare = plan(intent, ctl, [tpl], identity);
+  const withLabel = plan({ ...intent, picked: { labels: { shot: "a<b>.png · screenshot · run run-1" }, refs: [ref], notes: ["not checked against the file: no artifacts folder in this window"] } }, ctl, [tpl], identity);
+  assert.ok(bare.ok && withLabel.ok);
+  if (!bare.ok || !withLabel.ok) return;
+  assert.equal(withLabel.value.digest, bare.value.digest, "the label, the refs and the notes are display only");
+  assert.deepEqual(withLabel.value.fields, bare.value.fields);
+  const body = signDialogBody(withLabel.value, { verified: false, hint: "qa-decider", why: "test keys" } as never, "t");
+  assert.match(body, /<span class="evlabel" data-testid="picked-label">a&lt;b&gt;\.png · screenshot · run run-1<\/span> <span class="mono">/);
+  assert.match(body, /data-testid="picked-evidence"><h2>Evidence you picked, not opened/);
+  assert.match(body, /<span class="pill warn">picked, not opened<\/span>/);
+  assert.match(body, /<div class="muted" data-testid="picked-note">not checked against the file: no artifacts folder in this window<\/div>/);
+  assert.match(body, /1 references: the evidence below/, "lookedAt made only of picked references reads as the list below");
+  assert.ok(!/picked-evidence/.test(signDialogBody(bare.value, { verified: false, hint: "x", why: "y" } as never, "t")));
+});
+
+test("evidence pick: (a) a declared field left (none) never takes the frame's value", async () => {
+  const { t, h, wb } = await evSetup();
+  h.evidenceQueue.push((p) => [p.items.find((i) => i.kind === "none") as EvidenceItem], choose(/^a\.png/));
+  assert.equal(await wb.signAct(evControl, sha("1"), { claim: `sha256:${"f".repeat(64)}` }, "Prove", undefined, { picks: [evPick("claim"), evPick("shot")] }), "signed");
+  assert.equal(t.says.at(-1)?.fields?.["claim"], undefined, "the frame's value is not what was picked");
+  assert.equal(t.says.at(-1)?.fields?.["shot"], sha("a"));
+});
+
+test("evidence pick: (b) a proposal is not an input box's default for a declared field left (none)", async () => {
+  const t = new FakeTransport();
+  t.templateList = [...TEMPLATES, { name: "decide-ev2", package: "runs", hash: sha("b"), revision: sha("c"), fields: { outcome: { type: "enum", values: ["ok"], required: true }, shot: { type: "string", required: true }, claim: { type: "ref" } } }];
+  const { h, wb } = await setup({}, t);
+  h.confirmAnswer = true;
+  h.evidenceQueue.push((p) => [p.items.find((i) => i.kind === "none") as EvidenceItem], choose(/^a\.png/));
+  const c = { package: "runs", name: "decide-ev2", template: "decide-ev2", kind: "decision" as const, meaning: "ok" } as never;
+  assert.equal(await wb.signAct(c, sha("1"), {}, "Prove", undefined, { picks: [evPick("claim"), evPick("shot")], proposed: { claim: `sha256:${"8".repeat(64)}` } }), "signed");
+  assert.equal(h.inputAsked, 0, "no input box for a declared field");
+  assert.equal(t.says.at(-1)?.fields?.["claim"], undefined);
+  assert.equal(t.says.at(-1)?.fields?.["shot"], sha("a"));
+});
+
+test("evidence pick: (c) a per-key ask never reaches a declared field left (none)", async () => {
+  const { t, h, wb } = await evSetup();
+  h.evidenceQueue.push((p) => [p.items.find((i) => i.kind === "none") as EvidenceItem], choose(/^a\.png/));
+  assert.equal(await wb.signAct(evControl, sha("1"), {}, "Prove", undefined, { picks: [evPick("claim"), evPick("shot")], asks: [{ field: "claim", key: "shot" }] }), "signed");
+  assert.equal(h.inputAsked, 0, "no per-key input box for the declared field");
+  assert.equal(t.says.at(-1)?.fields?.["claim"], undefined);
+  assert.equal(t.says.at(-1)?.fields?.["shot"], sha("a"));
+});
+

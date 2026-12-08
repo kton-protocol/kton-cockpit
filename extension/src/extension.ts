@@ -80,6 +80,7 @@ import { loadQueries } from "./ui/queries.js";
 import { TreeSurfaces } from "./ui/surfaces.js";
 import { CMD, DEFAULT_CONFIG, Workbench } from "./ui/controller.js";
 import { isRemovedTrace, isTrace, TraceReader } from "./trace/reader.js";
+import type { EvidenceItem, EvidencePick } from "./ui/evidence.js";
 import { traceTitle, tracePage } from "./trace/view.js";
 import { assertionsOf } from "./trace/assertions.js";
 import { artifactImagePage, signDialogPage } from "./ui/pages.js";
@@ -498,6 +499,34 @@ class VsHost implements UiHost {
       qp.onDidHide(() => end(undefined));
       qp.show();
     });
+  }
+  pickEvidence(pick: EvidencePick, o: { many: boolean }): Promise<readonly EvidenceItem[] | undefined> {
+    return new Promise((resolve) => {
+      type Q = vscode.QuickPickItem & { item?: EvidenceItem };
+      const qp = vscode.window.createQuickPick<Q>();
+      qp.title = pick.title;
+      qp.placeholder = pick.placeholder;
+      qp.canSelectMany = o.many;
+      qp.matchOnDescription = true;
+      qp.items = pick.items.map((item): Q =>
+        item.kind === "separator" ? { label: item.label, kind: vscode.QuickPickItemKind.Separator } : { label: item.label, ...(item.description ? { description: item.description } : {}), item },
+      );
+      let done = false;
+      const end = (v: readonly EvidenceItem[] | undefined) => {
+        if (done) return;
+        done = true;
+        resolve(v);
+        qp.dispose();
+      };
+      qp.onDidAccept(() => end(qp.selectedItems.map((x) => x.item).filter((x): x is EvidenceItem => !!x)));
+      qp.onDidHide(() => end(undefined));
+      qp.show();
+    });
+  }
+  async verifyArtifact(t: ArtifactTarget): Promise<"ok" | "no-folder" | { why: string }> {
+    if (!artifactsDir()) return "no-folder";
+    const r = await readArtifact(artifactsDir(), t);
+    return "bytes" in r ? "ok" : { why: r.why };
   }
   input(prompt: string, value?: string): Promise<string | undefined> {
     return Promise.resolve(vscode.window.showInputBox(value === undefined ? { prompt } : { prompt, value }));

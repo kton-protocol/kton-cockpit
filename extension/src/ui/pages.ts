@@ -264,7 +264,7 @@ ${items}
 export function signDialogDetail(p: SignPlan, signer: ShownSigner): string {
   const who = signer.verified ? `${signer.name} (${signer.tier})` : `${signer.hint} — unverified: ${signer.why}`;
   const fields = Object.entries(p.fields)
-    .map(([k, v]) => `  ${k} = ${v}`)
+    .map(([k, v]) => `  ${k} = ${p.picked?.labels[k] ? `${p.picked.labels[k]}  ` : ""}${v}`)
     .join("\n");
   return [
     `Template: ${p.template}  (control ${p.control.package}/${p.control.name})`,
@@ -279,6 +279,7 @@ export function signDialogDetail(p: SignPlan, signer: ShownSigner): string {
     ...(p.scope !== undefined ? [`Into scope: ${p.scope}`] : []),
     ...(p.checks ? [`Checked against ${p.checks.query}: ${p.checks.differs.length ? `${p.checks.differs.length} difference(s)\n${p.checks.differs.map((d) => `  ${d}`).join("\n")}` : "no difference"}`, ...(p.checks.values.length ? [`  ${p.checks.query}: ${p.checks.values.join(" · ")}`] : [])] : []),
     ...(p.opened?.length ? [`Evidence you opened in this view (${p.opened.length}):\n${p.opened.map((r) => `  ${r}${(p.fields["lookedAt"] ?? "").split(/\s+/).includes(r) ? "  (in lookedAt)" : "  (not in lookedAt: you took it out)"}`).join("\n")}`] : []),
+    ...(p.picked?.refs.length ? [`Evidence you picked, not opened (${p.picked.refs.length}):\n${p.picked.refs.map((r) => `  ${r}`).join("\n")}${p.picked.notes.length ? `\n${p.picked.notes.map((n) => `  ${n}`).join("\n")}` : ""}`] : []),
     `Signs with: ${p.keyRole} key "${p.as}" · ${who}`,
     "",
     p.rules,
@@ -370,9 +371,10 @@ export function signDialogBody(p: SignPlan, signer: ShownSigner, title: string):
   // a line keeps its text ("Template: x", "choice = a") for anyone reading it as text; the separator is only hidden
   const ln = (k: string, v: string, attrs = "", sep = ": ") => `<div class="ln"${attrs}><span class="k">${esc(k)}<span class="hide">${esc(sep)}</span></span><span class="v">${v}</span></div>`;
   const looked = (p.fields["lookedAt"] ?? "").split(/\s+/).filter(Boolean);
-  const allOpened = looked.length > 0 && p.opened?.length && looked.every((r) => p.opened?.includes(r));
+  const shownRefs = [...(p.opened ?? []), ...(p.picked?.refs ?? [])];
+  const allOpened = looked.length > 0 && shownRefs.length > 0 && looked.every((r) => shownRefs.includes(r));
   const fields = Object.entries(p.fields)
-    .map(([k, v]) => ln(k, k === "lookedAt" && allOpened ? `${looked.length} references: the evidence below<span class="hide"> ${esc(v)}</span>` : `<span class="mono">${shortenHashes(v)}</span>`, ` data-field="${esc(k)}"`, " = "))
+    .map(([k, v]) => ln(k, k === "lookedAt" && allOpened ? `${looked.length} references: the evidence below<span class="hide"> ${esc(v)}</span>` : `${p.picked?.labels[k] ? `<span class="evlabel" data-testid="picked-label">${esc(p.picked.labels[k] as string)}</span> ` : ""}<span class="mono">${shortenHashes(v)}</span>`, ` data-field="${esc(k)}"`, " = "))
     .join("");
   const who = signer.verified ? `${signer.name} (${signer.tier})` : `${signer.hint} — unverified: ${signer.why}`;
   const about = /^(?:https:\/\/kton\.dev\/o\/|sha256:)([0-9a-f]{64})$/.exec(p.subject);
@@ -384,6 +386,9 @@ export function signDialogBody(p: SignPlan, signer: ShownSigner, title: string):
           return `<li><div><div class="t" title="${esc(r)}" tabindex="0">${esc(l.title)}${l.sub ? ` <span class="muted">· ${esc(l.sub)}</span>` : ""}<span class="hide"> ${esc(r)}</span></div>${l.loc ? `<span class="loc">${esc(l.loc)}</span>` : ""}</div><span class="pill ${inLooked ? "ok" : "warn"}"${inLooked ? " data-in-lookedat" : ""}><span class="hide">(</span>${inLooked ? "in lookedAt" : "not in lookedAt: you took it out"}<span class="hide">)</span></span></li>`;
         })
         .join("")}</ul></section>`
+    : "";
+  const pickedBlock = p.picked?.refs.length
+    ? `<section class="blk" data-testid="picked-evidence"><h2>Evidence you picked, not opened <span class="badge"><span class="hide">(</span>${p.picked.refs.length}<span class="hide">)</span></span></h2><ul class="ev">${p.picked.refs.map((r) => { const l = refLabel(r); return `<li><div><div class="t" title="${esc(r)}" tabindex="0">${esc(l.title)}${l.sub ? ` <span class="muted">· ${esc(l.sub)}</span>` : ""}<span class="hide"> ${esc(r)}</span></div></div><span class="pill warn">picked, not opened</span></li>`; }).join("")}</ul>${p.picked.notes.map((n) => `<div class="muted" data-testid="picked-note">${esc(n)}</div>`).join("")}</section>`
     : "";
   return `<p class="runbar"><b>Test keys</b><span>${esc(p.footer)}</span></p>
 <div class="dlg" data-testid="sign-detail">
@@ -398,7 +403,7 @@ ${conditionsBlock(p.fields["conditions"])}</section>
 <section class="blk"><h2>About</h2>${ln("About", about ? `<span class="hide">${esc(p.subject)} </span><span class="chip" title="${esc(p.subject)}" tabindex="0">claim <span class="mono">${esc((about[1] ?? "").slice(0, 12))}</span></span>` : `<span class="mono">${esc(p.subject)}</span>`)}</section>
 ${p.checks ? `<section class="blk" data-checks="${p.checks.differs.length}" data-testid="sign-checks"><h2>Checked against ${esc(p.checks.query)}</h2>${p.checks.differs.length ? `<div class="callout warn" role="status"><b>${p.checks.differs.length} difference${p.checks.differs.length === 1 ? "" : "s"} from the signed claims.</b> You can still sign; the differences are recorded with it.</div><ul class="diffs">${p.checks.differs.map((d) => `<li data-difference>${esc(d)}</li>`).join("")}</ul>` : '<div class="muted" data-no-difference>No difference from the signed claims.</div>'}${p.checks.values.length ? `<div class="muted" data-check-values>${esc(p.checks.values.join(" · "))}</div>` : ""}</section>` : ""}
 <section class="blk"><h2>Fields</h2>${fields || '<div class="muted">(none)</div>'}</section>
-${opened}
+${opened}${pickedBlock}
 <section class="blk"><h2>Signs as</h2>${ln("Signs with", `<b>${esc(p.as)}</b> <span class="muted">${esc(p.keyRole)} key "${esc(p.as)}"</span> <span class="hide">· ${esc(who)}</span><span class="pill ${signer.verified ? "ok" : "warn"}">${signer.verified ? esc(who) : "unverified"}</span>`, " data-signer")}${signer.verified ? "" : `<div class="muted">${esc(signer.why)}</div>`}</section>
 <section class="blk"><h2>Record</h2>
 ${ln("Template", `${esc(p.template)} <span class="muted">(control ${esc(p.control.package)}/${esc(p.control.name)})</span>`)}

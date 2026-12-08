@@ -1,0 +1,15 @@
+{
+ "name": "w-proof",
+ "target": "either",
+ "predicate": "https://example.org/qa/decide/proof",
+ "fields": {
+  "shot": {
+   "type": "string",
+   "required": true
+  },
+  "evidence": {
+   "type": "ref",
+   "required": true
+  }
+ }
+}

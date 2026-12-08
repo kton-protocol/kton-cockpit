@@ -34,6 +34,7 @@ test("planner: a rows use carrying approvalLines plans (the view opens), the she
   assert.equal(await planWith("rows", { approvalLines: "spec.lines/element-lines|spec-repo" }), undefined);
   assert.equal(await planWith("rows", { openArtifact: ["sha256=digest", "unit=unitClaim"] }), undefined, "openArtifact plans as a list of part=column");
   assert.equal(await planWith("rows", { openArtifact: [] }), undefined, "an empty list: every default");
+  assert.equal(await planWith("rows", { pickArtifact: ["evidence|runs.pkg/artifacts-of-run|run=run", "record:proof|runs.pkg/artifacts-of-test|test=test|many"] }), undefined, "pickArtifact plans as a list of declarations");
   assert.match((await planWith("rows", { notAnOption: "x" })) ?? "", /declares no option notAnOption/, "the planner does refuse an undeclared option: this test would fail on a missing declaration");
   // every option the shell reads from a rows use (annotate.ts, area.ts, qm-area.ts) and every layout option the shell writes
   for (const name of ["approvalLines", "requireReviewed", "changesBetween", "changesReviews", "cite", "citeColumns", "citeStructured", "differs", "differsLead", "narrowKeep", "chunk", "openAct", "openLabel", "cols", "line2", "columns", "match", "emptyText", "caption", "ruleState", "keys", "rules", "labels", "title"]) {
@@ -60,4 +61,16 @@ test("planner: a side-bar tree that names bySurface is placed (the vendored plan
   const subject: Subject = { kind: "scope", iri: "https://kton.dev/scope/qa.nbs%2Fsurface-tree", id: "qa.nbs/surface-tree" };
   const plan = await planComposition({ package: "qa.nbs", composition: "surface-tree" }, packages as never, subject, {}, "qa", async () => ({}));
   assert.equal((plan.root as { options?: { tree?: { bySurface?: string } } }).options?.tree?.bySurface, "name");
+});
+
+test("planner: the Run traces rows use with its pickArtifact option and a sign act plans, and the plan carries the declarations", async () => {
+  const fix = listed(join(process.cwd(), "test", "e2e", "packages", "workbench", "qa.decide"), "qa.decide", "1", (path, b) => (path === "ui/compositions/decision.json" ? Buffer.from(b.toString().replace("@OWNER_HEAD@", `sha256:${"a".repeat(64)}`)) : b));
+  const l = await loadPackages({ packages: [fix.pkg] }, reader(fix));
+  const packages = { ...l.packages, [BUILTIN]: loadBuiltin(media) };
+  const subject: Subject = { kind: "claim", iri: `https://kton.dev/o/${"1".repeat(64)}`, id: `sha256:${"1".repeat(64)}`, claim: `sha256:${"1".repeat(64)}` } as never;
+  const plan = await planComposition({ package: "qa.decide", composition: "traces" }, packages as never, subject, {}, "qa", async () => ({ results: { bindings: [] } }));
+  const use = plan.uses[0] as unknown as { options: { pickArtifact?: string[]; target?: string }; acts: Array<{ control?: { name?: string } | string }> };
+  assert.deepEqual(use.options.pickArtifact, ["shot|qa.decide/run-artifacts|run=run", "evidence|qa.decide/run-artifacts|run=run"]);
+  assert.equal(use.options.target, "sha256");
+  assert.equal(use.acts.length, 1);
 });

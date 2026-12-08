@@ -15,6 +15,7 @@ import { checkIntent } from "../intents.js";
 import { DEFAULT_IDLE, realClock, Scheduler, type IdlePolicy, type PollState } from "../poll.js";
 import { sourceRef, sourceTarget } from "./sources.js";
 import { artifactRef, artifactTarget } from "./artifacts.js";
+import { pickItems, REMOVED_NOTE, runLabel, type ActPick } from "./evidence.js";
 import { archTargetOf } from "../arch/reveal.js";
 import { PackagesArea, SLOT_CMD, type ActInto, type BatchItem, type BatchOutcome, type ExpectRevision } from "../composition/area.js";
 import type { AskEach } from "../composition/host.js";
@@ -1386,7 +1387,7 @@ export class Workbench {
    * status bar (S7.4); a timeout or any failure after the say was sent is "unknown whether signed", and the
    * registry decides whether a claim exists (S7.3); "Not signed" only when it never reached the cockpit.
    */
-  private async signThroughDialog(intent: { kind: "sign"; about: string; fields: Readonly<Record<string, string>>; scope?: string; opened?: readonly string[]; checks?: SignPlan["checks"] }, control: ControlInfo, title: string, expect?: ExpectRevision, onSigned?: (s: { id: string; fields: Readonly<Record<string, string>> }) => void): Promise<SignResult> {
+  private async signThroughDialog(intent: { kind: "sign"; about: string; fields: Readonly<Record<string, string>>; scope?: string; opened?: readonly string[]; checks?: SignPlan["checks"]; picked?: SignPlan["picked"] }, control: ControlInfo, title: string, expect?: ExpectRevision, onSigned?: (s: { id: string; fields: Readonly<Record<string, string>> }) => void): Promise<SignResult> {
     if (await this.startupStale()) {
       this.host.error(`Not signed: ${Workbench.REBUILT}`);
       return "failed";
@@ -1508,7 +1509,19 @@ export class Workbench {
     // row's value as its default, so the person sees and confirms it before the per-key values are asked
     const keys = new Set((into?.asks ?? []).map((a) => a.key));
     const recordProposed = Object.fromEntries(Object.entries(proposed).filter(([k]) => keys.has(k)));
-    const asked = await this.askOpenFields(control, fields, c.kind === "record" ? recordProposed : proposed, into?.asks ?? [], keys, into?.defaults);
+    // evidence picked from the run's artifacts (pickArtifact): before anything is asked, and a declared field is never an input box
+    const pickedEv = await this.pickEvidence(control, tpl, into?.picks);
+    if (!pickedEv) return "cancelled";
+    if (pickedEv.refs.length && tpl?.fields["lookedAt"]) proposed["lookedAt"] = [...new Set([...(proposed["lookedAt"] ?? "").split(/\s+/).filter(Boolean), ...pickedEv.refs])].join(" ");
+    // a declared field is only ever what was picked: neither the frame's value nor a proposal (an input box's default) nor a per-key ask reaches it
+    const declared = new Set((into?.picks ?? []).filter((d) => tpl?.fields[d.field] !== undefined).map((d) => d.field));
+    const notDeclared = (o: Readonly<Record<string, string>>) => Object.fromEntries(Object.entries(o).filter(([k]) => !declared.has(k)));
+    const unfilled = [...declared].find((k) => tpl?.fields[k]?.required === true && pickedEv.fields[k] === undefined);
+    if (unfilled !== undefined) {
+      this.host.error(`${unfilled} is required and was not picked; nothing was filled.`);
+      return "cancelled";
+    }
+    const asked = await this.askOpenFields(control, { ...notDeclared(fields), ...pickedEv.fields }, notDeclared(c.kind === "record" ? recordProposed : proposed), (into?.asks ?? []).filter((a) => !declared.has(a.field)), keys, into?.defaults);
     if (!asked) return "cancelled";
     // checkAgainst: the values about to be signed against the query's current answer; the differences are shown in the
     // dialog (signing stays possible) and, where the template has the note field, added to it
@@ -1536,7 +1549,90 @@ export class Workbench {
         }
       }
     }
-    return this.signThroughDialog({ kind: "sign", about, fields: fieldsToSign, ...(into?.scope ? { scope: into.scope } : {}), ...(opened ? { opened } : {}), ...(checks ? { checks } : {}) }, control, title, expect, into?.signed);
+    return this.signThroughDialog({ kind: "sign", about, fields: fieldsToSign, ...(into?.scope ? { scope: into.scope } : {}), ...(opened ? { opened } : {}), ...(checks ? { checks } : {}), ...(pickedEv.refs.length || Object.keys(pickedEv.labels).length ? { picked: { labels: pickedEv.labels, refs: pickedEv.refs, notes: pickedEv.notes } } : {}) }, control, title, expect, into?.signed);
+  }
+
+  /**
+   * pickArtifact (B12): each declared field is picked from the run's artifacts in a quick pick, never typed. A ref field takes the
+   * artifact claim's id (`sha256:<hex>`), a string field its sha256; a file field is not supported yet. The picked artifact's
+   * bytes are checked against its claim when this window has the artifacts folder; a mismatch fills nothing and stops the act.
+   * Undefined: cancelled or refused (the reason was shown).
+   */
+  private async pickEvidence(control: ControlInfo, tpl: TemplateInfo | undefined, picks: readonly ActPick[] | undefined): Promise<{ fields: Record<string, string>; labels: Record<string, string>; refs: string[]; notes: string[] } | undefined> {
+    const out = { fields: {} as Record<string, string>, labels: {} as Record<string, string>, refs: [] as string[], notes: [] as string[] };
+    for (const p of picks ?? []) {
+      const f = tpl?.fields[p.field];
+      if (!f) {
+        this.host.log(`pickArtifact: ${control.name} has no field ${p.field}: ignored`);
+        continue;
+      }
+      if (f.type === "file") {
+        // a follow-up: a file field takes a repo path, which an artifact outside the checkout is not
+        this.host.error("Picking a file field isn't supported yet; type its repo path.");
+        return undefined;
+      }
+      if (f.type !== "string" && f.type !== "ref") {
+        this.host.error(`Picking evidence fills a string or a ref field; ${p.field} is ${f.type}.`);
+        return undefined;
+      }
+      if (!p.run) {
+        this.host.error("This act has no run to pick evidence from.");
+        return undefined;
+      }
+      if (!this.host.pickEvidence) {
+        this.host.error("This window cannot pick evidence; nothing was filled.");
+        return undefined;
+      }
+      let rows: Row[];
+      try {
+        rows = await p.rows();
+      } catch (e) {
+        this.host.error(`Could not read the run's artifacts: ${describe(e)}`);
+        return undefined;
+      }
+      const view = pickItems(rows, { field: p.field, run: p.run, many: p.many, optional: f.required !== true, ...(p.test ? { test: p.test } : {}) });
+      for (;;) {
+        const chosen = await this.host.pickEvidence(view, { many: p.many });
+        if (!chosen) return undefined;
+        const items = chosen.filter((x) => x.kind === "item");
+        if (items.some((x) => x.removed)) {
+          this.host.error(REMOVED_NOTE);
+          continue;
+        }
+        if (!items.length) {
+          if (f.required) continue;
+          break;
+        }
+        const values: string[] = [];
+        const checked: string[] = [];
+        let failed = false;
+        for (const it of items) {
+          const value = f.type === "ref" ? it.claim : it.value;
+          if (!value || !it.name || !it.value) {
+            this.host.error(`${it.name ?? "The artifact"} has no ${f.type === "ref" ? "claim id" : "sha256"} to fill; nothing was filled.`);
+            failed = true;
+            break;
+          }
+          const v = this.host.verifyArtifact ? await this.host.verifyArtifact({ run: p.run, name: it.name, sha256: it.value, ...(it.mediaType ? { mediaType: it.mediaType } : {}) }) : "no-folder";
+          if (typeof v === "object") {
+            this.host.error(`${it.name} doesn't match its recorded hash; nothing was filled.`);
+            this.host.log(`pickArtifact ${p.field}: ${it.name}: ${v.why}`);
+            return undefined;
+          }
+          if (v === "no-folder") checked.push(it.name);
+          values.push(value);
+          out.refs.push(artifactRef({ run: p.run, name: it.name, sha256: it.value }));
+        }
+        if (failed) return undefined;
+        out.fields[p.field] = values.join(" ");
+        out.labels[p.field] = items.map((it) => `${it.name} · ${it.artifactKind ?? "artifact"} · run ${runLabel(p.run as string)}`).join("; ");
+        if (checked.length) out.notes.push("not checked against the file: no artifacts folder in this window");
+        break;
+      }
+    }
+    out.refs = [...new Set(out.refs)];
+    out.notes = [...new Set(out.notes)];
+    return out;
   }
 
   /**

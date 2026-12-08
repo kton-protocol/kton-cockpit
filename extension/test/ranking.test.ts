@@ -217,7 +217,15 @@ test("batch intent: a row the block was not shown, a row twice, none, too many, 
   await rev.serve();
   await rev.batch({ targets: [ROWS[0]] });
   assert.match(last(rev.posted, "kton:refused")?.["why"], /no batch/);
-  assert.equal(each.calls.length + rev.calls.length, 0);
+  const pick = batchHost({ pickArtifact: ["shot|runs/artifacts-of-run|run=run"] });
+  await pick.serve();
+  await pick.batch({ targets: [ROWS[0]] });
+  assert.match(last(pick.posted, "kton:refused")?.["why"], /^r#q: its rank act asks per key, picks evidence, checks its values or requires reviewed commits: those are steps of a single claim, so it has no batch$/);
+  const other = batchHost({ pickArtifact: ["other:shot|runs/artifacts-of-run|run=run"] });
+  await other.serve();
+  await other.batch({ targets: [ROWS[0]] });
+  assert.equal(other.calls.length, 1, "another control's declaration does not stop this control's batch");
+  assert.equal(each.calls.length + rev.calls.length + pick.calls.length, 0);
 });
 
 test("batch intent: a failure after some were signed is partial: the signed rows stay held, the result says so; a failure of the first signs none and is refused", async () => {
