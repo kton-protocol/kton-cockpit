@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- **A seal's predicate is kton's own term** (kton v0.5.5 `vocab.SealedAt`): the cockpit no longer mints
+  `https://kton.dev/v/sealedAt` itself; the value is the same, so seals already signed mean what they did.
+
 ## v0.5.26 — 2026-12-08
 
 A large registry's index now finishes on a small daemon (#474, cockpit-runtime 5796f463): a view's first build is
