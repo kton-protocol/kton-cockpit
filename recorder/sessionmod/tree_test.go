@@ -219,4 +219,15 @@ func TestTakeOfAGoneNode(t *testing.T) {
 	if b, err := os.ReadFile(h.takesPath()); err != nil || !strings.Contains(string(b), tk.ID) {
 		t.Fatalf("the take is kept on disk until released: %s %v", b, err)
 	}
+	// it can be released while its node is gone, so it does not hold again when the node comes back (F1)
+	if freed, err := h.ReleaseNode("h"); err != nil || len(freed) != 0 {
+		t.Fatalf("release of a gone node's take: %v %v", freed, err)
+	}
+	h.Config.Tree = treeHost(t).Config.Tree
+	if _, held := h.takenBy("b"); held {
+		t.Fatal("b is free after h came back")
+	}
+	if _, err := h.ReleaseNode("h"); err == nil || !strings.Contains(err.Error(), "session.not-held") {
+		t.Fatalf("nothing left to release: %v", err)
+	}
 }

@@ -385,6 +385,18 @@ func (h *Host) ReleaseNode(node string) ([]string, error) {
 		return nil, err
 	}
 	holds, _ := b.holds(t)
+	if b.nodes[node] == nil { // a take of a node that left the tree holds nothing; release drops it (kton-review F1 on #481)
+		var keep []Take
+		for _, x := range t {
+			if x.Node != node {
+				keep = append(keep, x)
+			}
+		}
+		if len(keep) == len(t) {
+			return nil, fmt.Errorf("session.not-held: %q is not held", node)
+		}
+		return []string{}, h.saveTakes(keep)
+	}
 	if _, ok := holds[node]; !ok {
 		if x, held := b.cover(holds, node); held {
 			return nil, fmt.Errorf("session.not-held: %q is held through take %s of %q; release that node", node, x.ID, x.Node)
