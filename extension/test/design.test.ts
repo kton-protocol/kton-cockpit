@@ -263,7 +263,7 @@ test("design: evidence: decoded names with line and location, the mismatch flag 
   // the tiers: line 1 = Run, Result, Artifact + the acts cell with only "Open"; line 2 = Test, Bytes, the open's status
   assert.match(h, /<th scope="col" data-head="artifact">Artifact<\/th>/);
   assert.match(h, /<td data-acts class="acts" rowspan="2"><div class="acts-stack"><button[^>]*>Open<\/button><\/div><\/td>/, "only the button sits in the acts cell");
-  assert.match(h, /<tr class="l2"[^>]*><td colspan="3"><div class="l2g">.*data-col="test".*<span class="l2s kton-muted" data-open-out="0"/, "the status is under the row, in line 2");
+  assert.match(h, /<tr class="l2"[^>]*><td colspan="3"><div class="l2g"[^>]*>.*data-col="test".*<span class="l2s kton-muted" data-open-out="0"/, "the status is under the row, in line 2");
   const n = e.runsTable(esc, runs, v, () => "", true, true);
   assert.doesNotMatch(n, /data-head="artifact"/, "narrow: Artifact leaves line 1");
   assert.match(n, /<span class="l2i" data-col="artifact">/, "narrow: Artifact is the first item of line 2");
@@ -427,10 +427,10 @@ test("design: a marker is drawn in both places, after the value in the cell and 
   // no other line 2: the marker alone is line 2 (hidden while the cell has room)
   const alone = await draw([row("1", "file changed since")], { cols: ["outcome", "signer"] });
   assert.match(alone, /<td data-col="outcome"><span>approved<\/span> <span class="wb-mark wb-mark-inline" data-mark data-mark-open="https:\/\/kton\.dev\/o\/1{64}" tabindex="0" role="button" data-tip="Changed since alice approved it">· file changed since<\/span><\/td>/, "after the value in the cell");
-  assert.match(alone, /<tr class="l2 l2-mark-only" data-l2="0"><td colspan="2"><div class="l2g"><span class="l2i wb-mark wb-mark-l2" data-mark data-mark-open="https:\/\/kton\.dev\/o\/1{64}" tabindex="0" role="button" data-tip="Changed since alice approved it">file changed since<\/span><\/div><\/td><\/tr>/, "and first on line 2");
+  assert.match(alone, /<tr class="l2 l2-mark-only" data-l2="0"><td colspan="2"><div class="l2g" title="[^"]*"><span class="l2i wb-mark wb-mark-l2" data-mark data-mark-open="https:\/\/kton\.dev\/o\/1{64}" tabindex="0" role="button" data-tip="Changed since alice approved it">file changed since<\/span><\/div><\/td><\/tr>/, "and first on line 2");
   // with line 2 items: the marker leads them, in the same line
   const withNote = await draw([row("2", "changed since", "a note")], { cols: ["outcome", "signer"], line2: ["note|Note"] });
-  assert.match(withNote, /<div class="l2g"><span class="l2i wb-mark wb-mark-l2"[^>]*>changed since<\/span><span class="l2i" data-col="note"><span class="l2l">Note<\/span> /, "line 2: the marker first, then the rest");
+  assert.match(withNote, /<div class="l2g" title="[^"]*"><span class="l2i wb-mark wb-mark-l2"[^>]*>changed since<\/span><span class="l2i" data-col="note"><span class="l2l">Note<\/span> /, "line 2: the marker first, then the rest");
   assert.doesNotMatch(withNote, /l2-mark-only/, "a row with its own line 2 has no marker-only row");
   assert.equal((withNote.match(/class="l2 /g) ?? []).length + (withNote.match(/class="l2"/g) ?? []).length, 1, "one line 2 per row: never a third line");
   // a row without a marker has neither
@@ -439,7 +439,29 @@ test("design: a marker is drawn in both places, after the value in the cell and 
   const css = readFileSync(join(process.cwd(), "media", "workbench", "design", "workbench.css"), "utf8");
   assert.match(css, /\.tbl-wrap \{ container-type: inline-size; container-name: wbrows; \}/);
   assert.match(css, /\.wb-mark-l2, tr\.l2\.l2-mark-only \{ display: none; \}/, "hidden while the cell has room");
-  assert.match(css, /@container wbrows \(max-width: 560px\) \{\s*\.wb-mark-inline \{ display: none; \}\s*\.wb-mark-l2 \{ display: inline; \}\s*tr\.l2\.l2-mark-only \{ display: table-row; \}\s*\}/, "narrow: line 2 shows it, the cell does not");
+  assert.match(css, /@container wbrows \(max-width: 560px\) \{\s*\.wb-mark-inline \{ display: none; \}\s*\.wb-mark-l2 \{ display: inline; \}\s*(?:\.l2i\.wb-mark-l2 \+ \.l2i::before \{ content: "· "; \}\s*)?tr\.l2\.l2-mark-only \{ display: table-row; \}\s*\}/, "narrow: line 2 shows it, the cell does not");
+});
+
+test("design: a marker leads line 2 wherever the value moved to line 2; line 2 is one line with its whole text in a tooltip; the separator belongs to the visible items", async () => {
+  const m = await media("viewers/rows/rows.js");
+  const row = { claim: { value: `https://kton.dev/o/${"1".repeat(64)}` }, outcome: { value: "approved" }, age: { value: "1 h" }, by: { value: "alice & bob" }, outcomeMark: { value: "file changed since" }, outcomeMarkTip: { value: "tip" } };
+  const el: Any = { innerHTML: "", querySelector: () => null, querySelectorAll: () => [], clientWidth: 352 };
+  // the outcome moved to line 2 (a narrow layout's cols): the marker copy is still there, first on line 2
+  m.mount(el, { use: { options: { cols: ["by"], line2: ["outcome|outcome", "age|Age"] }, key: "k#a" }, kit, request: async () => ({ head: { vars: ["claim", "outcome", "age", "by", "outcomeMark", "outcomeMarkTip"] }, results: { bindings: [row] } }), intent: async () => ({}), setState: () => {} });
+  await new Promise((r) => setTimeout(r, 10));
+  assert.match(el.innerHTML, /<div class="l2g" title="file changed since outcome approved · file changed since Age 1 h"><span class="l2i wb-mark wb-mark-l2"[^>]*>file changed since<\/span><span class="l2i" data-col="outcome">/, "the marker leads line 2 though the outcome is on line 2; the tooltip is the whole line");
+  // the tooltip is real text (entities undone, then escaped for the attribute)
+  const titled = (el.innerHTML.match(/<div class="l2g" title="([^"]*)"/) ?? [])[1] ?? "";
+  assert.ok(!/<|&lt;span/.test(titled));
+  const { readFileSync } = await import("node:fs");
+  const css = readFileSync(join(process.cwd(), "media", "workbench", "design", "workbench.css"), "utf8");
+  // (3) one line, ellipsis, the marker kept
+  assert.match(css, /^\.l2g \{ display: flex; flex-wrap: nowrap; overflow: hidden; white-space: nowrap; \}$/m);
+  assert.match(css, /^\.l2g > \.l2i \{ flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; overflow-wrap: normal; \}$/m);
+  assert.match(css, /^\.l2g > \.wb-mark-l2 \{ flex: 0 0 auto; \}$/m, "the marker does not shrink");
+  // (4) no separator after the hidden marker copy; one after the shown copy
+  assert.match(css, /^\.l2i\.wb-mark-l2 \+ \.l2i::before \{ content: none; \}$/m);
+  assert.match(css, /@container wbrows \(max-width: 560px\) \{[\s\S]*?\.wb-mark-l2 \{ display: inline; \}\s*\.l2i\.wb-mark-l2 \+ \.l2i::before \{ content: "· "; \}/, "the shown copy keeps the separator before the next item");
 });
 
 test("design: filterBy offers the column's values, shows every row for the first choice, and only that source's rows for another", async () => {
