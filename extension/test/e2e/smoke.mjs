@@ -2003,8 +2003,9 @@ if (seed.w?.proposal && selected("W")) {
     check(/e2e-kept\.txt/.test(row) && /changed since/.test(row) && /Compare with working copy/.test(row), "the row shows the path, 'changed since' and Compare", "e2e-kept.txt · signed … · changed since · Compare with working copy", row);
     await f.locator('[data-testid="signed-open"]').first().click();
     await page.locator(".tab.active", { hasText: "e2e-kept.txt (signed" }).first().waitFor({ timeout: 30000 });
-    await page.waitForFunction(() => /the original, signed content/.test([...document.querySelectorAll(".monaco-editor .view-lines")].map((e) => e.textContent ?? "").join("\n")), undefined, { timeout: 30000 });
-    const shown = [...(await page.locator(".monaco-editor .view-lines").allTextContents())].join("\n");
+    // Monaco writes every space of a line as a no-break space (U+00A0): the text is read with them as plain spaces
+    await page.waitForFunction(() => /the original, signed content/.test([...document.querySelectorAll(".monaco-editor .view-lines")].map((e) => (e.textContent ?? "").replace(/\u00a0/g, " ")).join("\n")), undefined, { timeout: 30000 });
+    const shown = [...(await page.locator(".monaco-editor .view-lines").allTextContents())].join("\n").replace(/\u00a0/g, " ");
     check(!/changed afterwards/.test(shown), "the tab shows the signed content, not the working copy");
     await shot("w-signed-version");
     await closeEditors();
