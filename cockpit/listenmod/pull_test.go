@@ -212,10 +212,28 @@ func TestListen_PullsAtMostOncePerPullEvery(t *testing.T) {
 	if n := listen(ListenRequest{Interval: 10 * time.Millisecond, PullEvery: -1}); n < 1 || pulls != 0 {
 		t.Fatalf("a negative PullEvery: %d pulls, want none", pulls)
 	}
+	// PullEvery shorter than the run: on a clock that moves 25 ms per pass, 60 ms between pulls is a pull every
+	// third pass, however long a pass takes on the runner (a real clock made every pass pull on a slow one).
+	fake := time.Unix(0, 0)
+	wasClock := pullClock
+	pullClock = func() time.Time { mu.Lock(); defer mu.Unlock(); return fake }
+	t.Cleanup(func() { pullClock = wasClock })
 	pulls = 0
-	n = listen(ListenRequest{Interval: 10 * time.Millisecond, PullEvery: 60 * time.Millisecond})
-	if pulls < 2 || pulls >= n {
-		t.Fatalf("PullEvery shorter than the run: %d pulls over %d passes, want several but fewer than the passes", pulls, n)
+	passes := 0
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if err := Listen(ctx, f.c, ListenRequest{Interval: time.Millisecond, PullEvery: 60 * time.Millisecond}, func(res *PassResult, err error) {
+		mu.Lock()
+		fake = fake.Add(25 * time.Millisecond)
+		mu.Unlock()
+		if passes++; passes == 9 {
+			cancel()
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if passes != 9 || pulls != 3 {
+		t.Fatalf("PullEvery 60 ms on a clock moving 25 ms per pass: %d pulls over %d passes, want 3 over 9", pulls, passes)
 	}
 }
 
