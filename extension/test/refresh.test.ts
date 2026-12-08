@@ -211,3 +211,43 @@ test("refresh: the background ask names the use, so the options of the use (appr
   const fresh = posted.find((m) => m["type"] === "kton-workbench:answer");
   assert.equal(fresh?.["result"].results.bindings[0].outcomeMark.value, "changed since", "the fresh answer carries the option-derived column");
 });
+
+test("refresh: something that changes while a refresh runs (a second marker becoming known) is not answered by the refresh already running: the frame's next ask waits for a new one", async () => {
+  const posted: Array<Record<string, Any>> = [];
+  let state = 0; // what the backend knows when a query starts
+  const gates: Array<{ at: number; release: () => void }> = [];
+  const plan = {
+    root: { package: "p", composition: "view" },
+    subject: { iri: `https://kton.dev/o/${"1".repeat(64)}`, claim: CLAIM },
+    uses: [{ key: "top/approvals#approvals", block: "@workbench/rows", requires: ["query@1"], optional: [], query: { package: "p", name: "approvals", hash: "h" }, params: {}, options: {} }],
+  } as unknown as Plan;
+  const backend = {
+    query: async () => {
+      const at = state;
+      // the first asks answer at once; the refreshes wait to be released (a slow cockpit)
+      if (gates.length === 0 && at === 0) return answer(at);
+      await new Promise<void>((release) => gates.push({ at, release }));
+      return answer(at);
+    },
+  } as unknown as Backend;
+  const h = new CompositionHost(plan, { controls: new Map(), byHash: new Map(), packages: {} } as unknown as Loaded, backend, { post: (m) => posted.push(m as Record<string, Any>), log: () => {} }, {}, new Set());
+  await h.onMessage({ type: "kton:ready" });
+  await h.onMessage(ask("a1", "top/approvals#approvals")); // the plain answer
+  state = 1; // the first marker is known
+  h.externalChange();
+  await h.onMessage(ask("a2", "top/approvals#approvals")); // the frame asks again: a refresh starts, at state 1
+  await tick();
+  state = 2; // the second marker becomes known while that refresh runs
+  h.externalChange();
+  await h.onMessage(ask("a3", "top/approvals#approvals")); // the frame asks again
+  const refreshing = posted.filter((m) => m["type"] === "kton-workbench:refreshing");
+  assert.equal(refreshing.length, 2, "a2 and a3 each wait for a refresh");
+  assert.notEqual(refreshing[0]?.["token"], refreshing[1]?.["token"], "a3's is a new one: the running refresh began before the second change");
+  // the slow cockpit answers: the refresh for a3 reads the state as of its start (2)
+  for (const g of gates.splice(0)) g.release();
+  await tick();
+  await tick();
+  const answers = posted.filter((m) => m["type"] === "kton-workbench:answer");
+  const last = answers.find((m) => m["token"] === refreshing[1]?.["token"]);
+  assert.equal(last?.["result"].results.bindings[0].n.value, "2", "the answer the frame waits for after its last ask carries the second change");
+});
