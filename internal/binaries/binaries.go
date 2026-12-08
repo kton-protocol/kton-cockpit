@@ -55,6 +55,9 @@ type Runner struct {
 	// ownClaims is the own claim registry opened read-only (OwnClaims): a say reads back what it stored
 	// through one open per call, not one per step or per claim of a batch. wrote drops it.
 	ownClaims *nregistry.Registry
+	// writeReg is the own claim registry opened for writing by a say's repeat lookup (OwnSaid), under the
+	// claims lock; AddClaims writes through it. wrote drops it.
+	writeReg *nregistry.Registry
 	// ExpectTemplate and ExpectRevision bind Annotate to the template a caller saw: the sha256 of its
 	// bytes, and the package revision it came from. Checked against the set Annotate signs with, so
 	// nothing can change between the check and the signature (SPEC §8).
@@ -882,9 +885,14 @@ func (s *ClaimSigner) Build(ctx context.Context, subject, tmplName string, sets 
 // *AddRefused and the others go on; a failure to write the store stops it there.
 func (r *Runner) AddClaims(envs []core.Envelope) (int, error) {
 	defer r.wrote()
-	reg, err := nregistry.OpenForWrite(r.cfg.NektonDir)
-	if err != nil {
-		return 0, fmt.Errorf("opening the nekton registry: %w", err)
+	// The write registry a say's repeat lookup opened (OwnSaid), under the same claims lock, has the
+	// claims' scopes loaded already: adding through it reads each scope file once per say, not twice.
+	reg := r.writeReg
+	if reg == nil {
+		var err error
+		if reg, err = nregistry.OpenForWrite(r.cfg.NektonDir); err != nil {
+			return 0, fmt.Errorf("opening the nekton registry: %w", err)
+		}
 	}
 	results, err := reg.AddAll(envs)
 	if errors.Is(err, nregistry.ErrNeedsFullOpen) {

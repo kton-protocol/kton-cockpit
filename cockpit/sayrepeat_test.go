@@ -181,6 +181,28 @@ func TestSay_AWithdrawnClaimSaidAgainIsSignedAnew(t *testing.T) {
 	}
 }
 
+// The newest claim of a statement is not the only one: with A1 and A2 both this key's, and B replacing A2
+// only, A1 is still in force, and the statement again repeats A1 (kton's Registry.Said, newest first, the
+// first in force).
+func TestSay_AnOlderClaimStillInForceIsRepeatedWhenTheNewerIsReplaced(t *testing.T) {
+	repeatRepo(t)
+	approved := func() *SayResult {
+		return sayOne(t, SayRequest{Template: "decision", Fields: map[string]string{"state": "approved"}})
+	}
+	a1 := approved()
+	nextSecond()
+	a2 := approved()
+	if a2.ClaimID == a1.ClaimID || a2.RepeatOf != a1.ClaimID {
+		t.Fatalf("the fixture: A2 is another claim repeating A1, got %+v", a2)
+	}
+	sayOne(t, SayRequest{Template: "decision", Fields: map[string]string{"state": "withdrawn", "replaces": a2.ClaimID}})
+	nextSecond()
+	again := sayOne(t, SayRequest{Template: "decision", UnlessSaid: true, Fields: map[string]string{"state": "approved"}})
+	if !again.Skipped || again.RepeatOf != a1.ClaimID || again.ClaimID != a1.ClaimID {
+		t.Fatalf("A2 replaced, A1 in force: want skipped as A1 %s, got %+v", a1.ClaimID, again)
+	}
+}
+
 // Only this repository's own registry counts: a federation source holding the same statement, even signed
 // by this key, makes no repeat (SPEC §8.10).
 func TestSay_AFederationSourceWithTheSameStatementIsNoRepeat(t *testing.T) {
@@ -315,7 +337,7 @@ func TestSayBatch_ARevertWithinTheBatchIsSignedAnew(t *testing.T) {
 }
 
 // A claim of another key that declares this key's keyid in its signature is not this signer's: the kernel's
-// SaidBy matches the label, and say counts the claim only when the signature verifies under the signing key
+// Said returns it, by its key, whoever signed it, and say counts the claim only when the signature verifies under the signing key
 // (kton-review P1 on #166).
 func TestSay_AClaimThatOnlyDeclaresTheKeyidIsNoRepeat(t *testing.T) {
 	r := testrepo.New(t)

@@ -1179,9 +1179,10 @@ A claim is a **repeat** when the key that signs it said the same statement befor
 registry, by a claim that is still in force. The same statement is the same statement key (kton §7.5: the
 claim's payload without `when`, `prev`, `by` and `replaces`); the cockpit computes no key and judges no sameness of
 its own: it builds the claim as for signing, asks the kernel for its key, and asks the kernel which claim of the
-registry with that key carries a signature by the signing key (`Registry.SaidBy`, the claim's scope loaded first).
-The claim found is this signer's only when its signature verifies under the signing key, never on the keyid it
-declares. It is **in force** when no claim of the signer, of the same predicate, about the subject names it in
+registry have that key (`Registry.Said`, the claim's scope loaded first). Of these, only the claims whose signature
+verifies under the signing key are this signer's, never on the keyid one declares; the newest of them still in
+force is the claim repeated, so an older claim of the statement counts when only a newer one was replaced. A claim
+is **in force** when no claim of the signer, of the same predicate, about the subject names it in
 `replaces` (ADR-013 A5, the reading of `replace: previous`, §8.6), in the registry and its federation or earlier in
 the same batch. Another `why`, other evidence, another object or another scope is another statement.
 
@@ -1199,7 +1200,7 @@ the same batch. Another `why`, other evidence, another object or another scope i
 
 > **Checked by:** `TestSay_ARepeatIsSignedAndReported`, `TestSay_UnlessSaidSkipsARepeatAndWritesNothing`,
 > `TestSay_ARepeatInAScopeIsFound`, `TestSay_ARevertIsSignedAnew`, `TestSay_AWithdrawnClaimSaidAgainIsSignedAnew`,
-> `TestSay_AFederationSourceWithTheSameStatementIsNoRepeat`, `TestSay_AnotherObjectOrOtherEvidenceIsNoRepeat`,
+> `TestSay_AnOlderClaimStillInForceIsRepeatedWhenTheNewerIsReplaced`, `TestSay_AFederationSourceWithTheSameStatementIsNoRepeat`, `TestSay_AnotherObjectOrOtherEvidenceIsNoRepeat`,
 > `TestSay_AClaimThatOnlyDeclaresTheKeyidIsNoRepeat`, `TestSayBatch_RepeatsInAMixedBatch`,
 > `TestSayBatch_ARevertWithinTheBatchIsSignedAnew`, `TestShellSay_ARepeatIsOneLineOnStderrAndUnlessSaidSkipsIt`.
 

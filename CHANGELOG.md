@@ -8,7 +8,7 @@
   cockpit-runtime 058fffc9: the hub held 21,254 claims said three times; kton #348). A claim whose statement this
   key said before, in this repository's own registry, by a claim it has not replaced, is a repeat: the kernel's
   statement key (`claim.StatementKey`: the payload without `when`, `prev`, `by` and `replaces`) finds it with
-  `Registry.SaidBy` on the registry say writes to, and the cockpit's replacement rule (ADR-013 A5, the one
+  `Registry.Said` on the registry say writes to (this key's claims, newest first, the first in force), and the cockpit's replacement rule (ADR-013 A5, the one
   `replace: previous` reads) says whether it is still in force. By default nothing changes: the claim is signed, the
   answer names the claim it repeats (`repeatOf`), a batch counts them (`repeated`), and the shell says so in one line
   on stderr. With `unlessSaid` (`--unless-said`; per claim, or for a whole batch) a repeat is not signed: the answer

@@ -13,7 +13,7 @@ import (
 // A repeat (SPEC §8.10) is a claim that says again what its signer said before and has not replaced
 // since: the same statement key (kton §7.5, computed by the kernel), signed by the same key, in
 // this repository's own registry. The cockpit computes no key and judges no sameness of its own: it asks
-// the kernel which claim of this signer has the key (Registry.SaidBy, on the registry say writes to), and
+// the kernel which claims have the key (Registry.Said, on the registry say writes to), and
 // applies its own replacement rule (ADR-013 A5, ownOf) to say whether that claim is still in force. A
 // claim retired by a replacement is not repeated by saying its statement again: that is a revert, and it
 // is signed anew.
@@ -24,14 +24,15 @@ type repeats struct {
 	r    *binaries.Runner
 	own  *binaries.OwnSaid
 	pred map[string]string // template -> the predicate it signs, resolved
-	// The claims a batch signed so far, which the store does not hold yet: by statement key and keyid the
-	// latest one's id, and which claims of a signer, predicate and subject they replace.
-	batch         map[string]string
+	// The claims a batch signed so far, which the store does not hold yet: by statement key and keyid their
+	// ids in the order signed, and which claims of a signer, predicate and subject they replace.
+	batch         map[string][]string
 	batchReplaced map[string]bool
+	replaced      map[string]map[string]bool // replacedOf
 }
 
 func newRepeats(ctx context.Context, r *binaries.Runner) *repeats {
-	return &repeats{ctx: ctx, r: r, own: r.OwnSaid(), pred: map[string]string{}, batch: map[string]string{}, batchReplaced: map[string]bool{}}
+	return &repeats{ctx: ctx, r: r, own: r.OwnSaid(), pred: map[string]string{}, batch: map[string][]string{}, batchReplaced: map[string]bool{}, replaced: map[string]map[string]bool{}}
 }
 
 // of returns the id of the claim in force that u repeats, and "" when u is no repeat. template, subject
@@ -45,44 +46,44 @@ func (x *repeats) of(u *binaries.Unsigned, template, subject, signKey string) (s
 	if err != nil {
 		return "", err
 	}
-	// The latest claim with the key is the batch's own, when the batch said it already; the kernel's
-	// SaidBy answers the same question about the store: the latest one, in force or not.
-	if id, ok := x.batch[key+"\x00"+u.KeyID]; ok {
-		if x.batchReplaced[replacedKey(signKey, pred, subject, id)] {
-			return "", nil
+	inBatch := func(id string) bool { return x.batchReplaced[replacedKey(signKey, pred, subject, id)] }
+	// Newest first: the claims of the batch with the key, then the store's (the kernel's Said, in position
+	// order). The first still in force is the one repeated: an older claim of the same statement stays in
+	// force when only a newer one was replaced.
+	said := x.batch[key+"\x00"+u.KeyID]
+	for i := len(said) - 1; i >= 0; i-- {
+		if !inBatch(said[i]) {
+			return said[i], nil
 		}
-		return id, nil
 	}
-	rec, ok, err := x.own.By(u.Scope(), key, u.KeyID)
-	if err != nil || !ok {
+	recs, err := x.own.Said(u.Scope(), key)
+	if err != nil || len(recs) == 0 {
 		return "", err
 	}
-	id, ok := core.NormalizeContentHash(rec.ClaimID)
-	if !ok {
-		return "", nil
-	}
-	// SaidBy matches the keyid the signature carries, a label: the claim is this signer's only when the
-	// signature verifies under the signing key (kton-review P1 on #166).
 	me, pub, err := keyOf(signKey)
 	if err != nil {
 		return "", err
 	}
-	if core.VerifiedSignerKeyID(rec.Envelope, []ed25519.PublicKey{pub}) != me {
-		return "", nil
+	var replaced map[string]bool // read once per signer, predicate and subject, when a claim of this signer is found
+	for i := len(recs) - 1; i >= 0; i-- {
+		id, ok := core.NormalizeContentHash(recs[i].ClaimID)
+		// This signer's only when the signature verifies under the signing key: the keyid a signature
+		// carries is a label (kton-review P1 on #166).
+		if !ok || core.VerifiedSignerKeyID(recs[i].Envelope, []ed25519.PublicKey{pub}) != me || inBatch(id) {
+			continue
+		}
+		// In force: no claim of this signer, of the same predicate, about the subject replaces it
+		// (ADR-013 A5), as replace: previous reads it.
+		if replaced == nil {
+			if replaced, err = x.replacedOf(signKey, pred, subject); err != nil {
+				return "", err
+			}
+		}
+		if !replaced[id] {
+			return id, nil
+		}
 	}
-	if x.batchReplaced[replacedKey(signKey, pred, subject, id)] {
-		return "", nil
-	}
-	// In force: no claim of this signer, of the same predicate, about the subject replaces it (ADR-013 A5),
-	// as replace: previous reads it.
-	_, replaced, err := ownOf(x.ctx, x.r, pred, subject, signKey)
-	if err != nil {
-		return "", err
-	}
-	if replaced[id] {
-		return "", nil
-	}
-	return id, nil
+	return "", nil
 }
 
 // signed notes a claim the batch signed: its statement key, and the claim it replaces.
@@ -91,7 +92,7 @@ func (x *repeats) signed(u *binaries.Unsigned, id, template, subject, signKey, r
 	if err != nil {
 		return
 	}
-	x.batch[key+"\x00"+u.KeyID] = id
+	x.batch[key+"\x00"+u.KeyID] = append(x.batch[key+"\x00"+u.KeyID], id)
 	if replaces == "" {
 		return
 	}
@@ -100,6 +101,22 @@ func (x *repeats) signed(u *binaries.Unsigned, id, template, subject, signKey, r
 			x.batchReplaced[replacedKey(signKey, pred, subject, n)] = true
 		}
 	}
+}
+
+// replacedOf is ownOf's replaced set, read once per signer, predicate and subject for the call: a batch
+// that repeats many claims about one subject reads the union for it once. The batch's own replacements
+// are batchReplaced, beside it.
+func (x *repeats) replacedOf(signKey, pred, subject string) (map[string]bool, error) {
+	k := signKey + "\x00" + pred + "\x00" + subject
+	if m, ok := x.replaced[k]; ok {
+		return m, nil
+	}
+	_, m, err := ownOf(x.ctx, x.r, pred, subject, signKey)
+	if err != nil {
+		return nil, err
+	}
+	x.replaced[k] = m
+	return m, nil
 }
 
 func (x *repeats) predicate(template string) (string, error) {
