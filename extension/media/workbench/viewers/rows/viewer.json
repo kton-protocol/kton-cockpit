@@ -107,6 +107,9 @@
   },
   "actsAt": "literal",
   "openAct": "literal",
+  "openArtifact": {
+    "set": "literal"
+  },
   "chunk": "literal",
   "openLabel": "literal",
   "ellipsis": "literal",

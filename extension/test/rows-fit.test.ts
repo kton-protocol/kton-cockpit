@@ -182,3 +182,48 @@ test("rows: the text style wraps at any width and uses the frame's mono font", (
   assert.match(rule, /overflow-wrap: anywhere/);
   assert.match(rule, /font-family: var\(--wb-mono\)/);
 });
+
+// ---- openArtifact: rows that are run artifacts open through open@1 {artifact}
+
+async function drawArtifacts(options: Record<string, unknown>, rows: Array<Record<string, string>>): Promise<{ html: string; click: (i: number) => Promise<unknown[]> }> {
+  const m = await media("viewers/rows/rows.js");
+  const handlers = new Map<string, () => void>();
+  const intents: Any[] = [];
+  const btn = (i: string) => ({ dataset: { rowArt: i }, disabled: false, title: "", addEventListener: (_: string, f: (e: Any) => void) => handlers.set(i, () => f({ stopPropagation: () => undefined })) });
+  const el: Any = {
+    innerHTML: "", clientWidth: 0,
+    querySelectorAll: (sel: string) => (sel === "button[data-row-art]" ? [...(el.innerHTML as string).matchAll(/data-row-art="(\d+)"/g)].map((x) => btn(x[1] as string)) : []),
+    querySelector: () => null,
+  };
+  const cols = Object.keys(rows[0] ?? {});
+  m.mount(el, {
+    use: { options, acts: [] }, kit: { esc },
+    request: async () => ({ head: { vars: cols }, results: { bindings: rows.map((r) => Object.fromEntries(Object.entries(r).map(([k, v]) => [k, { value: v }]))) } }),
+    intent: async (i: Any) => (intents.push(i), { result: { message: "Opened" } }), setState: () => {},
+  });
+  await new Promise((r) => setTimeout(r, 10));
+  return { html: el.innerHTML as string, click: async (i) => { handlers.get(String(i))?.(); await new Promise((r) => setTimeout(r, 5)); return intents; } };
+}
+
+const ART = (name: string, extra: Record<string, string> = {}) => ({ run: "r1", test: "adds a row", kind: "trace", name, sha256: "a".repeat(64), mediaType: "application/zip", unitClaim: "c".repeat(64), ...extra });
+
+test("rows: openArtifact: a trace row says Look into, another file Open; both send open@1 with the artifact target from the columns", async () => {
+  const d = await drawArtifacts({ openArtifact: [] }, [ART("attachments/trace-1.zip"), ART("shot.png", { kind: "screenshot", mediaType: "image/png" })]);
+  assert.match(d.html, /data-row-art="0"[^>]*>Look into</);
+  assert.match(d.html, /data-row-art="1"[^>]*>Open</);
+  const sent = await d.click(0);
+  assert.deepEqual(sent, [{ kind: "open", artifact: { run: "r1", name: "attachments/trace-1.zip", sha256: `sha256:${"a".repeat(64)}`, mediaType: "application/zip", test: "adds a row", unit: "c".repeat(64) } }]);
+});
+
+test("rows: openArtifact: the columns can be named; a row without a name or hash has no act; a removed trace is muted text with no act", async () => {
+  const d = await drawArtifacts({ openArtifact: ["sha256=digest", "unit=u", "test=title"] }, [
+    { run: "r1", name: "a/trace.zip", digest: "b".repeat(64), title: "t one", u: "d".repeat(64) },
+    { run: "r1", name: "", digest: "b".repeat(64), title: "t two", u: "" },
+    { run: "r1", name: "a/trace.zip.REMOVED", digest: "b".repeat(64), title: "t three", u: "" },
+  ]);
+  assert.equal((d.html.match(/data-row-art=/g) ?? []).length, 1);
+  assert.match(d.html, /Trace removed: it held a secret that couldn&#39;t be cleaned|Trace removed: it held a secret that couldn't be cleaned/);
+  const sent = (await d.click(0)) as Any[];
+  assert.deepEqual(sent[0].artifact, { run: "r1", name: "a/trace.zip", sha256: `sha256:${"b".repeat(64)}`, test: "t one", unit: "d".repeat(64) });
+  assert.equal((await drawArtifacts({}, [ART("trace.zip")])).html.includes("data-row-art"), false, "no option, no act");
+});

@@ -79,6 +79,8 @@ import type { DoctorReport, TemplateInfo } from "./transport/port.js";
 import { loadQueries } from "./ui/queries.js";
 import { TreeSurfaces } from "./ui/surfaces.js";
 import { CMD, DEFAULT_CONFIG, Workbench } from "./ui/controller.js";
+import { isRemovedTrace, isTrace, TraceReader } from "./trace/reader.js";
+import { traceTitle, tracePage } from "./trace/view.js";
 import { artifactImagePage, signDialogPage } from "./ui/pages.js";
 import { workbenchCommands } from "./ui/commands.js";
 import type { StatusId, TreeNode, UiHost, ViewId } from "./ui/host.js";
@@ -186,8 +188,20 @@ class VsHost implements UiHost {
     if (!("bytes" in r) || r.bytes.byteLength > THUMB_MAX_BYTES || !/^image\/(png|jpeg|gif|webp)$/.test(t.mediaType ?? "")) return undefined;
     return `data:${t.mediaType};base64,${r.bytes.toString("base64")}`;
   }
+  private readonly traces = new TraceReader();
+  /** A trace: the calls it made, in its own editor tab (reused for the same trace); a removed one only says so. */
+  private async openTrace(t: ArtifactTarget): Promise<string> {
+    const r = await this.traces.read(artifactsDir(), t);
+    if (!("trace" in r)) {
+      this.out.appendLine(`trace not shown: ${r.why}`);
+      return r.why;
+    }
+    this.showPanel(`trace:${t.sha256}`, traceTitle(t.test, t.sha256, t.unit), tracePage(t.test, r.trace, randomBytes(16).toString("base64"), t.unit), () => undefined, true, vscode.ViewColumn.Beside);
+    return `Opened the trace of ${t.test ?? t.run} (${r.trace.calls.length} calls, hash checked)`;
+  }
   /** A run artifact: checked against its sha256 before anything is shown; an image in the preview, text read-only. */
   async openArtifact(t: ArtifactTarget): Promise<string> {
+    if (isRemovedTrace(t) || isTrace(t)) return this.openTrace(t);
     const r = await readArtifact(artifactsDir(), t);
     if (!("bytes" in r)) {
       this.out.appendLine(`run artifact not shown: ${r.why}`);

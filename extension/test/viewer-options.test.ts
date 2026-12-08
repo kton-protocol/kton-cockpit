@@ -31,6 +31,8 @@ const valueFor = (spec: unknown): unknown => (spec && typeof spec === "object" &
 
 test("planner: a rows use carrying approvalLines plans (the view opens), the shell-read options of the rows block too", async () => {
   assert.equal(await planWith("rows", { approvalLines: "spec.lines/element-lines|spec-repo" }), undefined);
+  assert.equal(await planWith("rows", { openArtifact: ["sha256=digest", "unit=unitClaim"] }), undefined, "openArtifact plans as a list of part=column");
+  assert.equal(await planWith("rows", { openArtifact: [] }), undefined, "an empty list: every default");
   assert.match((await planWith("rows", { notAnOption: "x" })) ?? "", /declares no option notAnOption/, "the planner does refuse an undeclared option: this test would fail on a missing declaration");
   // every option the shell reads from a rows use (annotate.ts, area.ts, qm-area.ts) and every layout option the shell writes
   for (const name of ["approvalLines", "requireReviewed", "changesBetween", "changesReviews", "cite", "citeColumns", "citeStructured", "differs", "differsLead", "narrowKeep", "chunk", "openAct", "openLabel", "cols", "line2", "columns", "match", "emptyText", "caption", "ruleState", "keys", "rules", "labels", "title"]) {

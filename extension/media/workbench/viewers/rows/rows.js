@@ -60,6 +60,12 @@
 //   openAct   a column naming what a row opens: each row with a value there has an "Open" act (read-only, through open@1)
 //   openLabel the openAct's label: a column of the answer (each row says its own; an empty value says "Open"), or, when
 //             no such column exists, the text itself for every row ("Decide…"). Default "Open".
+//   openArtifact  rows are run artifacts: a list "part=column" naming the columns that make the open intent's target, each part
+//             optional with the default shown (run=run, name=name, sha256=sha256, mediaType=mediaType, test=test, unit=unitClaim);
+//             an empty list takes all the defaults, e.g. ["sha256=digest", "unit=u"]. A row with a name and a sha256 gets a "Look into" act (a trace archive) or "Open"
+//             (any other file), through open@1 {artifact: {run, name, sha256, mediaType?, test?, unit?}}; the shell checks the
+//             bytes against the sha256. A row whose name is a removed trace (trace*.zip.REMOVED) says "Trace removed: it held a
+//             secret that couldn't be cleaned" and has no act.
 //   actsAt    "last" (default) | "first": the column of the row's acts; it fits its buttons (one short button: about
 //             60 px; two buttons stack, two lines at most, more sit two to a line), at most 14rem; the buttons never
 //             break inside a word, and the column spans both lines of the row
@@ -112,7 +118,7 @@ export function mount(el, ctx) {
   });
   const choicesOf = (a) => choices.map((c, ci) => ({ c, ci })).filter(({ c }) => c.control === undefined || c.control === a.control?.name);
   const proposes = (o.propose ?? []).map((p) => [p.slice(0, p.indexOf("=")), p.slice(p.indexOf("=") + 1)]).filter(([f]) => f);
-  const perRow = (!!o.target && (acts.length > 0 || hostActs.length > 0)) || !!o.openAct;
+  const perRow = (!!o.target && (acts.length > 0 || hostActs.length > 0)) || !!o.openAct || !!o.openArtifact;
   // requireReviewed (the shell's option): an act whose rerun contains a commit without a review is drawn disabled, with why
   const [blockedCtl, blockedWhy] = typeof o.blocked === "string" && o.blocked.includes("|") ? [o.blocked.slice(0, o.blocked.indexOf("|")), o.blocked.slice(o.blocked.indexOf("|") + 1)] : [undefined, undefined];
   // with blockedWhen (the rule's `when` column), only a row with a value there is under the rule
@@ -126,8 +132,17 @@ export function mount(el, ctx) {
   let answered = null;
   const openLabelOf = (r) => (o.openLabel ? (answered && !answered.includes(o.openLabel) ? String(o.openLabel) : value(r[o.openLabel]) || "Open") : "Open");
   const openButton = (r, i) => (o.openAct && value(r[o.openAct]) ? `<button type="button" class="small ghost" data-row-open="${i}" data-testid="row-${i}-open">${esc(openLabelOf(r))}</button> ` : "");
+  // openArtifact: the columns of the open intent's artifact target
+  const artCols = o.openArtifact ? artifactColumns(o.openArtifact) : null;
+  const artOf = (r) => (artCols ? artifactOf(artCols, r, value) : null);
+  const artButton = (r, i) => {
+    const a = artOf(r);
+    if (!a) return "";
+    if (isRemovedTrace(a.name)) return `<span class="kton-muted" data-art-removed data-testid="row-${i}-removed">${esc(REMOVED_TEXT)}</span> `;
+    return `<button type="button" class="small ghost" data-row-art="${i}" data-testid="row-${i}-art">${esc(isTraceName(a.name) ? "Look into" : "Open")}</button> `;
+  };
   const rowButtons = (r, i) =>
-    openButton(r, i) + (o.target ? rowActButtons(r, i) : openButton(r, i) ? `<span class="kton-muted" data-row-out="${i}"></span>` : "");
+    openButton(r, i) + artButton(r, i) + (o.target ? rowActButtons(r, i) : openButton(r, i) || /data-row-art/.test(artButton(r, i)) ? `<span class="kton-muted" data-row-out="${i}"></span>` : "");
   // host acts: shown only on a row `when` allows; the tooltip ends with the command line, filled in with the row
   const hostButtons = (r, i) =>
     hostActs
@@ -156,6 +171,19 @@ export function mount(el, ctx) {
         const out = el.querySelector(`[data-row-out="${b.dataset.rowOpen}"]`);
         b.disabled = true;
         ctx.intent({ kind: "open", uri: value(row[o.openAct]) }).then((res) => {
+          b.disabled = false;
+          if (out) out.textContent = res?.refused ? `Not opened: ${res.refused.why ?? res.refused}` : res?.result?.message ?? "";
+        });
+      });
+    }
+    for (const b of el.querySelectorAll("button[data-row-art]")) {
+      b.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        const a = artOf(rows[Number(b.dataset.rowArt)]);
+        const out = el.querySelector(`[data-row-out="${b.dataset.rowArt}"]`);
+        if (!a || isRemovedTrace(a.name)) return;
+        b.disabled = true;
+        ctx.intent({ kind: "open", artifact: a }).then((res) => {
           b.disabled = false;
           if (out) out.textContent = res?.refused ? `Not opened: ${res.refused.why ?? res.refused}` : res?.result?.message ?? "";
         });
@@ -749,6 +777,23 @@ export function tiers(shown, o = {}, narrow = false, known = () => true) {
 }
 
 /** A hex string of 16 or more characters (a hash or a commit id, with or without "sha256:"). */
+export const REMOVED_TEXT = "Trace removed: it held a secret that couldn't be cleaned";
+export const isRemovedTrace = (name) => /(^|\/)trace[^/]*\.zip\.REMOVED$/i.test(String(name));
+export const isTraceName = (name) => /(^|\/)trace[^/]*\.zip$/i.test(String(name));
+const ART_DEFAULTS = { run: "run", name: "name", sha256: "sha256", mediaType: "mediaType", test: "test", unit: "unitClaim" };
+/** The column of each part of an artifact target: the defaults, then those the option's "part=column" entries name. */
+export function artifactColumns(opt) {
+  const named = Object.fromEntries((Array.isArray(opt) ? opt : []).filter((x) => typeof x === "string" && x.includes("=")).map((x) => [x.slice(0, x.indexOf("=")), x.slice(x.indexOf("=") + 1)]));
+  return Object.fromEntries(Object.entries(ART_DEFAULTS).map(([k, d]) => [k, named[k] ? named[k] : d]));
+}
+/** The open intent's artifact target of a row, or null when it has no run, name or sha256. */
+export function artifactOf(cols, row, value) {
+  const get = (k) => value(row[cols[k]]);
+  const [run, name, sha256] = [get("run"), get("name"), get("sha256")];
+  if (!run || !name || !sha256) return null;
+  const sha = /^sha256:/.test(sha256) ? sha256 : `sha256:${sha256}`;
+  return { run, name, sha256: sha, ...(get("mediaType") ? { mediaType: get("mediaType") } : {}), ...(get("test") ? { test: get("test") } : {}), ...(get("unit") ? { unit: get("unit") } : {}) };
+}
 export const isLongHex = (v) => /^(sha256:)?[0-9a-f]{16,}$/i.test(String(v));
 /** Its short form: the first 8 hex characters and an ellipsis. */
 export const shortHex = (v) => `${String(v).replace(/^(?:sha256:|https:\/\/kton\.dev\/o\/)/, "").slice(0, 8)}…`;
