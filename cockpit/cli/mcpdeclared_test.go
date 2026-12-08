@@ -26,6 +26,12 @@ import (
 // given, the repository's execution.image (a step runs only where the cockpit executes it).
 func verticleRepo(t *testing.T, image, execImage string) *testrepo.Repo {
 	t.Helper()
+	return verticleRepoWith(t, image, config.Execution{Image: execImage})
+}
+
+// verticleRepoWith is verticleRepo with the repository's execution block, written when it runs steps.
+func verticleRepoWith(t *testing.T, image string, ex config.Execution) *testrepo.Repo {
+	t.Helper()
 	must := func(err error) {
 		t.Helper()
 		if err != nil {
@@ -33,9 +39,9 @@ func verticleRepo(t *testing.T, image, execImage string) *testrepo.Repo {
 		}
 	}
 	r := testrepo.New(t)
-	if execImage != "" {
+	if ex.Enabled() {
 		raw := testrepo.DefaultConfig()
-		raw.Execution = config.Execution{Image: execImage}
+		raw.Execution = ex
 		r.WriteConfig(t, raw)
 	}
 	r.Use(t)

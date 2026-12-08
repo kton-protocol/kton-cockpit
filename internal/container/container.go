@@ -62,7 +62,9 @@ type Result struct {
 // kton is under .kton/, so masking that one folder hides the registries, the public keys, the
 // configuration and the checkout's local state together; private keys and binaries live outside the
 // repository altogether.
-func Step(cfg *config.Config, cmd string) executor.Step {
+//
+// paths are what the step declares (executor.Step.Paths).
+func Step(cfg *config.Config, cmd string, paths []string) executor.Step {
 	ex := cfg.Raw.Execution
 	return executor.Step{
 		Root:    cfg.RepoRoot,
@@ -70,17 +72,18 @@ func Step(cfg *config.Config, cmd string) executor.Step {
 		Engine:  ex.Engine,
 		Network: ex.Network,
 		Hide:    append([]string{config.Dir}, cfg.Raw.Private()...),
+		Paths:   paths,
 		Cmd:     cmd,
 		Options: ex.Options,
 	}
 }
 
 // Run executes cmd with the configured executor, in the configured image, with repoRoot as the
-// working directory.
+// working directory. paths are what the step declares (executor.Step.Paths).
 //
 // A non-zero exit is a failure of the publish, not a result to record: a foton describing outputs
 // that a failed run left behind would assert a reproduction that never happened.
-func Run(ctx context.Context, cfg *config.Config, cmd string) (*Result, error) {
+func Run(ctx context.Context, cfg *config.Config, cmd string, paths []string) (*Result, error) {
 	ex := cfg.Raw.Execution
 	if !ex.Enabled() {
 		return nil, fmt.Errorf("container.Run called with execution disabled (no execution.image configured)")
@@ -93,7 +96,7 @@ func Run(ctx context.Context, cfg *config.Config, cmd string) (*Result, error) {
 	if err := ensureMountPoints(cfg); err != nil {
 		return nil, err
 	}
-	res, err := e.Run(ctx, Step(cfg, cmd))
+	res, err := e.Run(ctx, Step(cfg, cmd, paths))
 	if err != nil {
 		return nil, err
 	}

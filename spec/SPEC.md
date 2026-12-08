@@ -190,7 +190,11 @@ trade an independent second source for the configuration agreeing with itself, b
 | git | acting on a different repository than configured, fetched from or pushed to | a duplicated clone of the right one; with the GitHub shorthand, a `pushurl` elsewhere (only the fetch URL is compared); with `repo.remote`, a machine's `url.insteadOf` that sends the named remote elsewhere |
 | local | a directory copied or moved from the one it was written for | two directories whose paths both look right |
 
-Neither is complete, and a cockpit MUST NOT present either as if it were. Local mode is the stricter
+Neither is complete, and a cockpit MUST NOT present either as if it were.
+
+Neither mode makes the host executor (§10.5) a sandbox: its copy keeps the trust base out of reach through
+the repository, and a command it runs can still read whatever the user can, the original checkout by its
+absolute path included. What a reader has is the record naming where it ran and who signed it. Local mode is the stricter
 shape for the original incident, which was sibling directories under one parent rather than a
 different remote.
 
@@ -680,14 +684,15 @@ refuse a supplied value naming a different one.
 > **Checked by:** `TestPublish_WillNotRecordAnEnvironmentOtherThanTheOneItRanIn`.
 
 A packaged step that names its image (ktonpkg `Protocol.Image`) MUST run in that image or not at all:
-where it differs from `execution.image`, `workflow run` MUST refuse before staging anything rather
-than run the step somewhere else.
+where it differs from `execution.image`, or the repository runs steps with an executor that runs without an
+image (§10.5), `workflow run` MUST refuse before staging anything rather than run the step somewhere else.
 
 A folder bound to a folder slot (a slot ending in `/`) MUST reach the step file by file: every regular
 file in it is an input under the slot, so the run records each one, and a link in it MUST be refused. An
 optional folder left open stages nothing, and what an earlier run left under a folder slot MUST be gone.
 
-> **Checked by:** `TestWorkflowRun_AStepInAnotherImageIsRefused`, `TestExpandDirSlots_EveryFileIsAnInput`,
+> **Checked by:** `TestWorkflowRun_AStepInAnotherImageIsRefused`,
+> `TestHost_AWorkflowStepRunsOnTheHostAndOneInAnImageIsRefused`, `TestExpandDirSlots_EveryFileIsAnInput`,
 > `TestExpandDirSlots_ALinkInTheFolderIsRefused`, `TestExpandDirSlots_AFolderLeftOpenHasNoFiles`,
 > `TestExpandDirSlots_ALastRunsFolderIsCleared`,
 > `TestMCP_ADeclaredRayToolRunsItsSteps` (`-tags docker`).
@@ -1869,6 +1874,57 @@ The dispatcher is an optional module, package `cockpit/toolshim`; the core packa
 > `TestShim_ARunThatLeavesTooMuchIsNotRead`, `TestCollect_ARepeatedIncludeIsReadOnce`,
 > `TestCollect_NonmemTakesTheControlStreamAndWhatItReads`.
 > `TestLoopbackOnly`, `TestLoopbackDoors_RefuseOtherPages`, `TestTheCoreGainsNoOptionalModule`.
+
+### 10.5 The host executor *(optional)*
+
+An executor MAY declare that it runs without an image (`executor.ImageFree`, ADR-028). Naming it in
+`execution.executor` turns execution on by itself; a configured `execution.image` or `environment.envRef`
+beside it MUST be refused when the configuration is loaded, since the record would name an image nothing ran
+in. Where such an executor ran the command, the cockpit MUST record as `envRef` what the executor reports it
+ran in, and MUST refuse a supplied value naming something else (§7.5).
+
+> **Checked by:** `TestHost_TheExecutorAloneTurnsExecutionOnAndAnImageIsRefused`,
+> `TestHost_PublishRecordsTheConfiguredName`.
+
+The reference one is `host` (package `cockpit/executor/host`, linked by `cockpit/defaults`; the core does not
+import it). It runs `Step.Cmd` with `sh -c` on the machine the cockpit runs on and reports
+`host:<execution.options.name>`; the name MUST be configured, and MUST NOT be taken from the machine. Its
+options are `name` and `env`, the names of variables passed besides `PATH`, `HOME`, `LANG` and `TMPDIR`;
+every other variable of the cockpit's environment MUST be withheld.
+
+> **Checked by:** `TestValidate_TakesANameAndEnvNamesOnly`, `TestRun_TheEnvironmentIsTheFourAndTheNamedOnes`,
+> `TestRun_WhatTheCommandWroteComesBackAndADeletionIsReported`, `TestHost_ARunIsARecordOfWhereItRan`,
+> `TestTheCoreDoesNotImportReferenceModules`.
+
+It MUST run in a temporary directory outside the repository holding only what the step declares
+(`Step.Paths`, which the core fills for every executor from the publish request): the declared inputs
+copied, its base and output directories created, every hidden directory present and empty and every hidden
+file empty. After a successful run it MUST copy back what the command wrote outside the hidden paths and
+report what it deleted (`Result.Removed`); a failed run MUST copy nothing back. Links MUST be copied as links
+both ways and never followed: in the copy a link into a hidden path resolves to the emptied path, and the
+copy-back MUST NOT write through a link. A link to a hidden file MUST NOT bring its content into the copy, and
+an absolute link naming the checkout by another spelling (a symlinked parent) MUST be placed into the copy
+like one naming it directly.
+
+Known limits: on a case-insensitive file system a write to another case of a hidden path (`.KTON/…`,
+`.GIT/config`) is not recognised as hidden and goes back into the checkout; a ray extracted from host records
+carries `host:<name>` as its step's environment, so `workflow run` of it under the host executor is refused as
+a step in an image.
+
+> **Checked by:** `TestRun_ALinkToAHiddenFileIsNotFollowed`, `TestRun_AnAbsoluteLinkThroughAnotherSpellingIsRetargeted`,
+> `TestRun_OnlyWhatTheStepDeclaresIsCopied`, `TestStepPaths_AreTheInputsAndTheDirectoriesTheStepWritesIn`,
+> `TestRun_WhatTheCommandWroteComesBackAndADeletionIsReported`, `TestRun_AWriteToAHiddenPathIsDropped`,
+> `TestRun_AFailedRunCopiesNothingBack`, `TestRun_ALinkIntoAHiddenPathSeesTheEmptiedPath`,
+> `TestRun_LinksComeBackAsLinksAndNothingIsWrittenThroughOne`.
+
+It cannot keep a command off the network, mount a file read-only or run in an image, so a step with the
+network off, a read-only mount or an image MUST be refused before anything runs; a repository that runs on
+the host sets `execution.network: true`, and publish reports `networkAllowed`. A host is not something the
+cockpit can pin or start again: `cockpit pin` MUST refuse a `host:` reference, and `run new --from` on such a
+record says where it ran and offers no pin.
+
+> **Checked by:** `TestRun_RefusesWhatItCannotDo`, `TestHost_NetworkOffIsRefused`,
+> `TestHost_ARunIsARecordOfWhereItRan`, `TestWhereItRan_AHostIsNotOfferedAsAPin`.
 
 ## 11 Carried evidence *(optional)*
 

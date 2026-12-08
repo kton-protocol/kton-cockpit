@@ -16,6 +16,7 @@ import (
 	"os/exec"
 	"strings"
 
+	"github.com/kton-protocol/kton-cockpit/cockpit/executor"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
 )
 
@@ -34,6 +35,9 @@ func runPin(ctx context.Context, args []string) error {
 	}
 	if len(args) != 1 || strings.HasPrefix(args[0], "-") {
 		return fmt.Errorf("usage: cockpit pin <image>      (e.g. cockpit pin python:3.12-slim)")
+	}
+	if strings.HasPrefix(args[0], executor.HostPrefix) {
+		return fmt.Errorf("%s names a machine a command ran on, not an image: the cockpit cannot pin it or start it again (ADR-028)", args[0])
 	}
 	engine := cfg.Raw.Execution.Engine
 	if engine == "" {

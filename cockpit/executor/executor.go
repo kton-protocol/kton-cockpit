@@ -48,6 +48,11 @@ type Step struct {
 	// shim runs its own command line, and an entrypoint that wraps the tool (improve's tool images
 	// call nmfe themselves) would stand in front of it.
 	NoEntrypoint bool
+	// Paths are what the step declares, repository-relative: its input files, and, ending in "/", the
+	// directories it works and writes in (its base, its output directories). An executor that does
+	// not run in the repository itself places only these (host, ADR-028); one that mounts the
+	// repository (container) ignores them.
+	Paths []string
 	// Cmd is the command line, run by a POSIX shell.
 	Cmd string
 	// Options is the configuration's execution.options block as written: the executor's own
@@ -124,6 +129,28 @@ type Validator interface {
 type Executor interface {
 	Run(ctx context.Context, s Step) (Result, error)
 }
+
+// An ImageFree executor runs a step without an image (ADR-028): naming it in execution.executor
+// turns execution on by itself, and the configuration then names no image, since the record would
+// name one nothing ran in. What it ran in is its Result.Image. Optional.
+type ImageFree interface {
+	NeedsNoImage() bool
+}
+
+// NeedsNoImage reports whether the executor registered under name runs without an image. An
+// executor that is not registered, or does not say so, needs one.
+func NeedsNoImage(name string) bool {
+	e, ok := Lookup(name)
+	if !ok {
+		return false
+	}
+	f, ok := e.(ImageFree)
+	return ok && f.NeedsNoImage()
+}
+
+// HostPrefix starts the reference of a run on a machine rather than in an image, host:<hostname>
+// (ADR-028): it names where a command ran and pins nothing that could be started again.
+const HostPrefix = "host:"
 
 var (
 	mu       sync.RWMutex

@@ -13,13 +13,14 @@ import (
 func TestStep_HidesTheTrustBase(t *testing.T) {
 	cfg := config.Layout("/r", config.Raw{
 		Execution: config.Execution{Image: "oci://x@sha256:00", Network: true, Engine: "podman"}})
-	s := Step(cfg, "make")
+	s := Step(cfg, "make", []string{"in.txt", "out/"})
 	for _, d := range []string{".kton", ".git"} {
 		if !slices.Contains(s.Hide, d) {
 			t.Errorf("%s is not hidden: %v", d, s.Hide)
 		}
 	}
-	if s.Root != "/r" || s.Image != "oci://x@sha256:00" || !s.Network || s.Engine != "podman" || s.Cmd != "make" {
+	if s.Root != "/r" || s.Image != "oci://x@sha256:00" || !s.Network || s.Engine != "podman" || s.Cmd != "make" ||
+		!slices.Equal(s.Paths, []string{"in.txt", "out/"}) {
 		t.Errorf("step does not carry the configuration: %+v", s)
 	}
 }

@@ -222,6 +222,15 @@ func runNew(ctx context.Context, args []string) error {
 	return nil
 }
 
+// where is what a run runs in, as the configuration says it before it runs: the image, or the
+// executor that runs without one (ADR-028), which names where it ran once it has.
+func where(ex config.Execution) string {
+	if ex.NeedsNoImage() {
+		return "executor " + ex.Executor
+	}
+	return ex.Image
+}
+
 func runExecute(ctx context.Context, slug string, conditions []core.Condition) error {
 	cfg, err := config.Load(ctx, ".")
 	if err != nil {
@@ -268,7 +277,7 @@ func runExecute(ctx context.Context, slug string, conditions []core.Condition) e
 		return err
 	}
 
-	fmt.Printf("running %s in %s\n", rel+"/"+entry, cfg.Raw.Execution.Image)
+	fmt.Printf("running %s in %s\n", rel+"/"+entry, graphicOnly(where(cfg.Raw.Execution)))
 	out, perr := cockpit.New(cockpit.Start{}).Publish(ctx, cockpit.PublishRequest{
 		// Run in the folder, as `run --dir` does: a script reads inputs/ and writes out/ relative
 		// to itself, so the same script works in a clone under another slug.

@@ -1,5 +1,36 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **A listen rule's `value` may be `claim`** (qualification 3cc3752d, SPEC §12.7): the hole is bound to a file in
+  the run's folder holding the matched claim's signed envelope as the kernel records it, a federated source's
+  too (the store line's bytes when nekton wrote it as one line; a claim co-signed on separate lines gives the
+  merged envelope, another writer's formatting is not kept), so the step's record names exactly the claim that started the run by hash and the step can check
+  its signatures and template itself. Only a workflow's file hole takes it: a rule on a parameter, a folder or an
+  action is listed by `listen rules` with why. Go: `workflowmod.HoleOf`.
+
+- **A host executor** (ADR-028, SPEC §10.5; qualification 3cc3752d): `"execution": {"executor": "host", "network": true,
+  "options": {"name": "<name>"}}` runs each step with `sh -c` on the machine, so persona test requests (Playwright
+  against a test server, `ssh` to a VM) run from a listen rule on the released cockpit. Package
+  `cockpit/executor/host`, linked by `cockpit/defaults`, off until configured; the core does not import it. A step
+  runs in a temporary directory outside the checkout holding only what it declares (its inputs copied, its base and
+  output directories created; the new port field `executor.Step.Paths`), with the trust base present and empty;
+  what it wrote comes back, a deletion is reported, a failed run brings nothing back, and links are copied as
+  links and never followed. The record's `envRef` is `host:<options.name>`, never the machine's own name.
+  An executor may declare that it runs without an image (`executor.ImageFree`): naming it turns execution on, and
+  `execution.image` or `environment.envRef` beside it is refused. `host` refuses a step with the network off, a
+  read-only mount or an image; `options.env` names the variables passed besides `PATH`, `HOME`, `LANG` and
+  `TMPDIR`. `cockpit pin` refuses a `host:` reference, and `run new --from` on such a record offers no pin. It is
+  not a sandbox: a host command can read whatever the user can (SPEC §5.4).
+
+### Changed
+
+- **ktonpkg v0.11.2** (ui-shell 70ec2066, b8ba8b6d): `ui list --json` passes through an entry's `scopes.narrow` (and
+  `area.scopes.narrow`), the opt-in to the narrowed ask, and a sidebar tree's `bySurface`, the column the window's
+  surface switch lists rows by. Both are left out when a package does not say them.
+
 ## v0.5.27 — 2026-12-08
 
 One daemon per index store (#483, cockpit-runtime a3acfc71 and 5187594d): a start, flush or stop now removes
@@ -38,23 +69,6 @@ session build's control tree (#481) and workbench changes (#477, #479, #482, #48
   line 2's tooltip lists its items once.
 - **kton-web re-pinned to 8ccb56b** (#479): a query's answer is cached per use, so two parts asking one query each
   get their own.
-
-### Changed
-
-- **ktonpkg v0.11.2** (ui-shell 70ec2066, b8ba8b6d): `ui list --json` passes through an entry's `scopes.narrow` (and
-  `area.scopes.narrow`), the opt-in to the narrowed ask, and a sidebar tree's `bySurface`, the column the window's
-  surface switch lists rows by. Both are left out when a package does not say them.
-
-## Unreleased
-
-### Added
-
-- **A listen rule's `value` may be `claim`** (qualification 3cc3752d, SPEC §12.7): the hole is bound to a file in
-  the run's folder holding the matched claim's signed envelope as the kernel records it, a federated source's
-  too (the store line's bytes when nekton wrote it as one line; a claim co-signed on separate lines gives the
-  merged envelope, another writer's formatting is not kept), so the step's record names exactly the claim that started the run by hash and the step can check
-  its signatures and template itself. Only a workflow's file hole takes it: a rule on a parameter, a folder or an
-  action is listed by `listen rules` with why. Go: `workflowmod.HoleOf`.
 
 ### Changed
 

@@ -185,7 +185,10 @@ func configOverview(cfg *config.Config, cfgPath string) {
 	}
 	sort.Strings(tiers)
 	row("trust.tiers", strings.Join(tiers, ", "), "cockpit trust")
-	if r.Execution.Enabled() {
+	if r.Execution.NeedsNoImage() {
+		row("execution.executor", r.Execution.Executor+" — runs without an image", "")
+		row("execution.network", on(r.Execution.Network), "")
+	} else if r.Execution.Enabled() {
 		img := r.Execution.Image
 		if len(img) > 44 {
 			img = img[:43] + "…"
