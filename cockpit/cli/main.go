@@ -588,6 +588,9 @@ func runDoctor(ctx context.Context, args []string) error {
 	}
 	cfg, err := config.Load(ctx, cwd)
 	if err != nil {
+		if r := doctorRefusedOf(err); r != nil {
+			return printDoctorRefused(asJSON, r)
+		}
 		return err
 	}
 	if asJSON {
@@ -854,6 +857,13 @@ func exitIfRefused(err error) {
 	var r *cockpit.Refusal
 	if !errors.As(err, &r) {
 		r = cockpit.LockedRefusal(err) // a locked key surfaced by a command that returns the bare error
+	}
+	if r == nil && err != nil {
+		// A checkout on another branch than repo.branch, met by a command that loads the configuration
+		// itself: the same refusal, with its code and branches, as the verbs give (SPEC §5.2).
+		if b := cockpit.BranchRefusal(err, strings.TrimPrefix(err.Error(), "cockpit: ")); b != nil {
+			r = b
+		}
 	}
 	if r != nil {
 		if jsonMode {
