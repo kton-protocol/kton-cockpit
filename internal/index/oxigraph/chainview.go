@@ -144,8 +144,10 @@ func askKernel(r *nregistry.Registry, ids []string) kernelSaid {
 	return k
 }
 
-// unseen are the graphs of gs that reg has no p triple for yet in the index.
-func (d *Daemon) unseen(ctx context.Context, reg, p string, gs []string) (map[string]bool, error) {
+// unseen are the graphs of gs that reg has no p triple for yet in the index, or has one for that a read of reg
+// numbered past past (its arrival counter as the index holds it): a read that died before its mark listed them,
+// and what that read brought is new until a read of reg writes its mark (applystep.go).
+func (d *Daemon) unseen(ctx context.Context, reg, p string, gs []string, past int) (map[string]bool, error) {
 	out := map[string]bool{}
 	for _, g := range gs {
 		out[g] = true
@@ -157,7 +159,8 @@ func (d *Daemon) unseen(ctx context.Context, reg, p string, gs []string) (map[st
 			vals.WriteString(" <" + g + ">")
 		}
 		rows, err := d.selectCSV(ctx, url.Values{"query": {fmt.Sprintf(
-			`SELECT ?g WHERE { GRAPH <%s> { VALUES ?g {%s } <%s> <%s%s> ?g } }`, indexGraph, vals.String(), reg, kNS, p)}})
+			`SELECT ?g WHERE { GRAPH <%s> { VALUES ?g {%s } <%s> <%s%s> ?g FILTER NOT EXISTS { ?g <%sarrived:%s> ?n FILTER(?n > %d) } } }`,
+			indexGraph, vals.String(), reg, kNS, p, kNS, strings.TrimPrefix(reg, kNS+"reg:"), past)}})
 		if err != nil {
 			return nil, err
 		}

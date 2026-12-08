@@ -638,3 +638,28 @@ func SetIdleWaiterForTest(f func(dir, repo string)) func() {
 	idleWaiter = f
 	return func() { idleWaiter = was }
 }
+
+// SetApplyStep bounds one step of a registry read to records entries and bytes of quads, for a test; it returns
+// the undo.
+func SetApplyStep(records int, bytes int64) func() {
+	wr, wb := applyStepRecords, applyStepBytes
+	applyStepRecords, applyStepBytes = records, bytes
+	return func() { applyStepRecords, applyStepBytes = wr, wb }
+}
+
+// SetApplyStepHook runs f after each step of a registry read is written; an error from it ends the read there.
+// It returns the undo.
+func SetApplyStepHook(f func(reg string, written int) error) func() {
+	was := applyStepHook
+	applyStepHook = f
+	return func() { applyStepHook = was }
+}
+
+// ApplySteps is how many steps registry reads wrote, how many entries those steps wrote, and how many reads
+// resumed one that died, so far, for a test.
+func ApplySteps() (steps, entries, resumes int64) {
+	return applySteps.Load(), appliedEntries.Load(), applyResumes.Load()
+}
+
+// RestartMigrations is how many daemons were changed to --restart no in place, for a test.
+func RestartMigrations() int64 { return restartMigrations.Load() }

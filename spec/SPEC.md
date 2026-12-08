@@ -2092,6 +2092,45 @@ MUST be opened again. An answer MUST NOT read what it holds while it is refreshe
 > `TestIndex_AnAnswerSaysItCameFromTheMemoryIndex`.
 
 A start of the daemon on a store whose write-ahead log exceeds 256 MiB first flushes it with the image's `optimize` (the daemon is stopped without a flush, and replaying the log delays the next start by a minute or more); if that fails the daemon starts on the store as it is (`TestOxigraph_AStartFlushesALargeWriteAheadLog`, `-tags docker`).
+The `optimize` runs in the daemon's memory limit unless the log needs more to replay (about its own size, and
+somewhat more): a log larger than half the limit less 256 MiB is flushed in twice the log and 256 MiB, once, and
+the daemon then starts in its own limit on a store with nothing to replay. Otherwise a daemon killed for its memory
+left a log its own limit cannot replay, and every start after was killed the same way (cockpit-runtime 058fffc9).
+
+> **Checked by:** `TestOptimizeMemory_ALogTheDaemonCannotReplayGetsMore`,
+> `TestOxigraph_AStartFlushesALogLargerThanTheDaemonsMemory` (`-tags docker`).
+
+The daemon runs with the engine's restart policy `no`: one that dies (killed for its memory, or by a reboot) stays
+down, and the next query that needs it starts it through the start above, which flushes a large log first. The
+engine MUST NOT start it again by itself: started by the engine, it replays its whole log inside the same limit
+and is killed again, in a loop no cockpit sees (cockpit-runtime 058fffc9, a 1g window's index: `die 137` and
+`start`, over and over). A daemon an older cockpit started with `unless-stopped` (its `daemon.json` has no
+`restart`) is changed to `no` in place by the next query, with the engine's `update --restart no`, once; where the
+engine cannot, the lock says `"restart": "unchanged"` and `cockpit index stop` once gives a daemon started anew.
+
+> **Checked by:** `TestOxigraph_ADaemonIsNotRestartedByTheEngineAndAnOldOneIsChanged`,
+> `TestOxigraph_ATestDaemonIsLabelledAndNotRestarted`,
+> `TestOxigraph_ADaemonKilledInAReadIsStartedAgainAndTheReadResumes` (`-tags docker`).
+
+A registry is written into the store in bounded steps: at most 2000 records (a record with its attribution, or the
+attribution a newly trusted key adds to a record held already) or 8 MiB of their quads per step, a record larger
+than that a step of its own. The store applies one load as one transaction it holds in memory until it commits; a
+registry of 63,763 records written in one load took a 4g daemon past its limit, and since nothing said how far the
+read had come, each start read it from the first record again (cockpit-runtime 058fffc9, hub 08.12.). Each step
+writes what the registry holds of the step's records (the holds, layers and arrival numbers), then their quads
+together with a marker `<urn:kton:reg:<id>> urn:kton:applied "<read> <n>"` in `urn:kton:index`, in one load, so
+the marker never says more than the store holds. `<read>` names everything that decides what the read writes
+and in what order (the registry's position, the cursor read from, the counter, Held, keys and epoch the index holds,
+and the records). A read whose name has a marker starts after the highest one, and numbers the steps before it
+again without writing them; a kill between a step's two loads writes that step again, the same holds with the same
+numbers. A graph the registry lists with an arrival number past the counter the index holds was listed by a read
+that died before its mark, and counts as new to the registry (numbered, and folded into its attestation digests
+and its expected Held) until a read writes the mark. The registry stays stale until its mark, which removes its
+markers: a query in between reads a superset of what the registry held before, as during any read. A read
+resumed after any step holds, once done, what one uninterrupted read writes.
+
+> **Checked by:** `TestOxigraph_AReadStoppedAfterAStepResumesThere`, `TestOxigraph_AStepIsBoundedByBytesToo`,
+> `TestOxigraph_ADaemonKilledInAReadIsStartedAgainAndTheReadResumes` (`-tags docker`).
 
 A running daemon never flushes its write-ahead log, and its memory grows with the log, not with what the store
 holds (1.6-2.0 GB after a join of ~93 lanes, 0.1 GB after a restart). So every build (whole or patch), before it
@@ -2145,9 +2184,10 @@ refused for its schema, and its next start removes the index directory's `token`
 cockpit's check is not up, and is started again on its store (`TestOxigraph_ADaemonThatRefusesEveryRequestIsNotUp`).
 
 `oxigraph` reads records as `memory` does and evaluates vocabulary queries on one Oxigraph per machine,
-which the first such query starts. The engine restarts it after a crash or a reboot (`unless-stopped`;
-`cockpit index stop` removes it), and the next query uses it where it answers now, on its store, rather than
-starting another (`TestOxigraph_ADaemonTheEngineRestartedIsFoundAgain`, `-tags docker`). It stores every record once, as the kernel projects it apart from any
+which the first such query starts, and the first query after it died starts again (restart policy `no`, above;
+`cockpit index stop` removes it). One the engine restarted all the same (started before that policy, or by hand)
+is used where it answers now, on its store, rather than another started
+(`TestOxigraph_ADaemonTheEngineRestartedIsFoundAgain`, `-tags docker`). It stores every record once, as the kernel projects it apart from any
 key (kton#232), with one attribution graph per key that verifies it; no trust tier is stored. Before a query
 it reads into the store what changed in each registry of the union, by the kernel's position (kton#233):
 an equal position reads nothing, otherwise the records since its cursor, or all of them when the epoch
