@@ -36,7 +36,7 @@ button:disabled{opacity:.5;cursor:default}
 table{border-collapse:collapse;max-width:100%} td,th{border-bottom:1px solid var(--vscode-panel-border);padding:4px 8px;text-align:left;vertical-align:top} code{font-family:var(--vscode-editor-font-family)}
 label.field{display:block;margin:8px 0} label.field span{display:block} input[type=text],textarea{font:inherit;width:100%;max-width:640px;box-sizing:border-box}
 .error{color:var(--vscode-errorForeground)} .confirm{display:flex;gap:8px;align-items:center;margin:12px 0} .actions{display:flex;gap:8px}
-pre.box{white-space:pre-wrap;font-family:var(--vscode-editor-font-family)} .outcome{margin-top:10px;font-weight:600}`;
+img.art-img{max-width:100%;border:1px solid var(--vscode-panel-border)} pre.box{white-space:pre-wrap;font-family:var(--vscode-editor-font-family)} .outcome{margin-top:10px;font-weight:600}`;
 
 
 /** A 64-hex hash is shown as 8 hex (mono, the full value in the tooltip and for a screen reader; a click or Enter copies it). */
@@ -450,6 +450,6 @@ window.addEventListener('message',(e)=>{const m=e.data;if(m&&m.type==='outcome')
 export function artifactImagePage(title: string, info: string, mediaType: string, base64: string, nonce: string): string {
   const type = /^image\/(png|jpeg|gif|webp)$/.test(mediaType) ? mediaType : "image/png";
   const body = `<h1>${esc(title)}</h1><div class="muted" data-testid="artifact-info">${esc(info)}</div>
-<img data-testid="artifact-image" alt="${esc(title)}" style="max-width:100%;border:1px solid var(--vscode-panel-border)" src="data:${type};base64,${base64}">`;
+<img class="art-img" data-testid="artifact-image" alt="${esc(title)}" src="data:${type};base64,${base64}">`;
   return page(title, body, nonce).replace("img-src 'none'", "img-src data:");
 }

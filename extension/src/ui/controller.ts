@@ -238,10 +238,18 @@ export class Workbench {
         }
         if (target["artifact"] !== undefined) {
           const t = artifactTarget(target["artifact"]);
-          if (typeof t === "string") return `not opened: ${t}`;
-          if (!this.host.openArtifact) return "run artifacts not available on this host";
+          // a refusal is a toast with its full text (the row says only its first clause)
+          if (typeof t === "string") {
+            this.host.error(`Not opened: ${t}`);
+            return `not opened: ${t}`;
+          }
+          if (!this.host.openArtifact) {
+            this.host.error("Run artifacts are not available on this host.");
+            return "run artifacts not available on this host";
+          }
           const r = await this.host.openArtifact(t);
           if (r.startsWith("Opened ") || r.startsWith("Shown ")) opened?.(artifactRef(t));
+          else this.host.error(r);
           return r;
         }
         // the architecture view's rows: a declaration of an admitted package, read-only
