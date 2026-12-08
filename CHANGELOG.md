@@ -1,6 +1,37 @@
 # Changelog
 
-## Unreleased
+## v0.5.26 — 2026-12-08
+
+A large registry's index now finishes on a small daemon (#474, cockpit-runtime 5796f463): a view's first build is
+written in bounded steps, and a read or a first build flushes the daemon between steps once its log is large. On
+ai1 the 63,769-record spec.lines registry, which v0.5.25 OOM-looped on at 1g and 2g, answered in one round at 1g
+(870 MiB peak). Also `say --unless-said`, which does not sign a statement this key already said and has not
+replaced (#472, kton v0.5.5's statement key), a stricter self-check of the index's views (#468), and the
+transport and approval markers in the workbench (#470, #471, #473, #475, #476). Needs kton v0.5.5 (plankton,
+nekton, kton). Reviewed by kton-review.
+
+### Migrating from v0.5.25
+
+- **kton v0.5.5:** a build against the kernel modules needs plankton, nekton and kton v0.5.5 (go.mod and
+  recorder/go.mod). The released binaries carry them.
+- **Index flushes during a large read:** a registry read or a view's first build restarts the daemon, flushed, once
+  its write-ahead log passes 512 MiB (capped at half the memory limit); stderr says "restarting the index daemon to
+  flush" and `flush.log` lists each. Each such flush briefly runs in the larger of the daemon's limit and about
+  twice the log plus 256 MiB, as the flush at start already did since v0.5.25: at the 512 MiB threshold that is
+  about 1.3 GB, above the limit of a 1g daemon (measured on ai1), within it from 2g up.
+- **`say` is unchanged by default:** it looks for an earlier claim only with `--unless-said` (`unlessSaid` in the
+  request, a batch, or one batch entry), because the kernel's first statement-key lookup costs about 1.6 s per say
+  at 20,000 claims and 3.9 s at 60,000.
+
+### Workbench (extension/)
+
+- **The transport in the architecture view** (#470, #471, #475): an Incoming tab lists which claims arrived from
+  which source's branch, when the window saw them, what a listener ran and which session it woke (its first read
+  takes the whole feed as the present, so old claims are never listed); the head shows the window's own branch and
+  commit, the federation table how each source's last pull went, and a status item appears on a failed pull or a
+  branch-mismatch refusal.
+- **Approval markers in the QM area and at narrow widths** (#473, #476): the markers' own asks run in a background
+  lane behind a view's asks, every marked column's marker shows at every width, and line 2 stays one line.
 
 ### Added
 
