@@ -16,7 +16,7 @@
   B replacing A, then A's statement again) and a withdrawn claim's statement said again are no repeats and are
   signed anew. A federation source's claim never counts. **Without `unlessSaid` say does not look:** the kernel's
   first lookup builds its statement-key index over the scope's claims, measured at +3.9 s per say at 60,000 claims.
-  Needs nekton `0a60d0d` (`v0.5.5-0.20261208123549-0a60d0d3ed3b`, untagged; re-pinned to v0.5.5 when it is tagged).
+  Needs kton v0.5.5 (plankton, nekton, kton), to which go.mod and recorder/go.mod move.
 
 ### Fixed
 
