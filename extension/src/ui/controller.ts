@@ -904,8 +904,11 @@ export class Workbench {
     }
     // `announces` comes from whatever package offers it (or from none): the template the window offers, by its name, from any
     // package, as the cockpit lists it; several offers: the first, and the log says which
-    const offered = this.templates.filter((t) => t.name === "announces" || t.name.endsWith("/announces"));
-    const tpl = offered[0];
+    // only one that can say what a Noted says (answers=<the answer>, text "noted"): one without `answers` would sign a Noted that
+    // refers to nothing. The one in the answer's own vocabulary first (row kind <vocab>/requests or announces -> <vocab>/announces).
+    const offered = this.templates.filter((t) => (t.name === "announces" || t.name.endsWith("/announces")) && t.fields["answers"] && t.fields["text"]);
+    const own = (row["kind"] ?? "").replace(/[^/#]+$/, "") + "announces";
+    const tpl = offered.find((t) => t.predicate === own) ?? offered[0];
     if (offered.length > 1) this.host.log(`noted: ${offered.length} templates offer announces (${offered.map((t) => t.name + (t.package ? ` from ${t.package}` : "")).join(", ")}); signing with ${tpl?.name}`);
     const id = idOf(msg);
     // a template that also asks why gets the same word: the claim says nothing but that the answer was seen

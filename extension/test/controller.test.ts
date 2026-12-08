@@ -2396,3 +2396,27 @@ test("F1: a withdrawal with no area, title or text (a real withdraws has answers
   const without = await withMessages([REQ("a", PKID), ANS("b", "a"), { msg: iri("u"), kind: "https://example.org/v/announces", s: agentIri("7777777777777777"), from: "x", fromTier: "self", when: ago(2 * H) }]);
   assert.equal((without.h.trees["inbox"] ?? []).length, inbox.length, "with or without the withdrawal the count is the same");
 });
+
+test("D1: only a template that can say a Noted (answers and text) is used: one/announces lacks answers, two/announces has it: the dialog signs two/announces with answers set", async () => {
+  const noAnswers = ANNOUNCES({ name: "one/announces", package: "one", fields: { area: { type: "string", required: true }, title: { type: "string", required: true }, text: { type: "string", required: true } } });
+  const w = await notedWith([noAnswers, ANNOUNCES({ name: "two/announces", package: "two" })]);
+  assert.equal(w.h.dialogs.length, 1, w.h.errors.join("; "));
+  assert.match(w.h.dialogs[0]?.detail ?? "", /Template: two\/announces/);
+  assert.match(w.h.dialogs[0]?.detail ?? "", new RegExp(iri("b").slice(-20)), "answers is set: the Noted refers to the answer");
+});
+
+test("D1: two templates that can answer: the one in the answer's own vocabulary is picked, even when it is listed second", async () => {
+  const other = ANNOUNCES({ name: "one/announces", package: "one", predicate: "https://other.example/v/announces" });
+  const own = ANNOUNCES({ name: "two/announces", package: "two", predicate: "https://example.org/v/announces" }); // the rows' kind is https://example.org/v/announces
+  const w = await notedWith([other, own]);
+  assert.equal(w.h.dialogs.length, 1, w.h.errors.join("; "));
+  assert.match(w.h.dialogs[0]?.detail ?? "", /Template: two\/announces/);
+});
+
+test("D1: no announces template can answer a message: the 'not installed here' text, and nothing is signed", async () => {
+  const noAnswers = ANNOUNCES({ package: "one", fields: { area: { type: "string", required: true }, title: { type: "string", required: true }, text: { type: "string", required: true } } });
+  const w = await notedWith([noAnswers]);
+  assert.equal(w.h.dialogs.length, 0);
+  assert.match(w.h.errors.at(-1) ?? "", /signs announces, which is not installed here/);
+  assert.equal(w.t.says.length, 0);
+});
