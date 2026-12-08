@@ -114,3 +114,8 @@ export function atomicWrite(path: string, text: string): void {
   chmodSync(tmp, 0o600);
   renameSync(tmp, path);
 }
+
+/** A support file's content with the window's problems in it: `problems: {count, items}`. Without an active view the file is only the time and the problems. */
+export function withProblems(base: Record<string, unknown> | undefined, problems: { count: number; items: unknown[] }, now: Date = new Date()): Record<string, unknown> {
+  return { ...(base ?? { at: now.toISOString() }), problems };
+}

@@ -16,7 +16,7 @@ import { DEFAULT_IDLE, realClock, Scheduler, type IdlePolicy, type PollState } f
 import { sourceRef, sourceTarget } from "./sources.js";
 import { artifactRef, artifactTarget } from "./artifacts.js";
 import { pickItems, REMOVED_NOTE, runLabel, type ActPick } from "./evidence.js";
-import { Problems, problemDetails, problemItem, problemsText, PROBLEMS_TOOLTIP } from "../problems.js";
+import { Problems, problemDetails, problemItem, problemsForSupport, problemsText, PROBLEMS_TOOLTIP } from "../problems.js";
 import { archTargetOf } from "../arch/reveal.js";
 import { PackagesArea, SLOT_CMD, type ActInto, type BatchItem, type BatchOutcome, type ExpectRevision } from "../composition/area.js";
 import type { AskEach } from "../composition/host.js";
@@ -309,6 +309,7 @@ export class Workbench {
    */
   async start(openPanels: readonly string[] = []): Promise<void> {
     this.reopen = openPanels;
+    this.showProblemsItem(); // the support file says "problems: 0" from the start
     await this.showIdentity();
     if (this.cfg.testKeys ?? true) this.host.setStatus("mode", "TEST MODE", FOOTER);
     else this.host.setStatus("mode", "", "");
@@ -595,6 +596,7 @@ export class Workbench {
         return out.value;
       });
       this.templates = r.value;
+      this.checkTemplates();
       if (r.changed) this.render();
     } catch (e) {
       this.host.log(`the template list could not be read at start: ${describe(e)}`);
@@ -657,6 +659,7 @@ export class Workbench {
         Object.assign(this, { proposals: proposals.map(relay), decides, messages: messages.map(relay), answers });
       }
       await packages;
+      if (!this.cfg.startup) this.checkTemplates();
       // push blocks read git and their reviews again on every tick (a review signed elsewhere, a fetch in a terminal)
       void this.packages.refreshPush();
       void this.sideBar?.sync();
@@ -666,6 +669,7 @@ export class Workbench {
       if (st) this.host.setStatus("slots", st, this.packages.statusTooltip());
     } catch (e) {
       const msg = describe(e);
+      this.reportPollFailure(e, msg);
       this.transport.refusal(msg);
       this.stale = this.goodAt !== undefined;
       this.host.setStatus(
@@ -680,6 +684,8 @@ export class Workbench {
       return;
     }
     this.lastError = undefined;
+    this.problems.clear("index");
+    this.problems.clear("binary");
     this.transport.answered();
     this.stale = false;
     this.goodAt = new Date();
@@ -848,6 +854,50 @@ export class Workbench {
   private showProblemsItem(): void {
     const n = this.problems.size;
     this.host.setStatus("problems", problemsText(n), n ? PROBLEMS_TOOLTIP : undefined, n ? CMD.showProblems : undefined);
+    this.host.setProblems?.(problemsForSupport(this.problems.visible()));
+  }
+
+  /** The poll failed: say what kind of failure it was, apart from "the cockpit cannot be read" (which Home already says). */
+  private reportPollFailure(e: unknown, msg: string): void {
+    if (/(this|the) (cockpit )?binary does not link|which this cockpit binary does not link/i.test(msg)) {
+      // a binary that cannot serve this checkout: its own key, so a wrong binary differs from a down one
+      this.problems.report({ key: "binary", kind: "binary", where: this.cfg.cockpitLabel ?? "cockpit", message: `This cockpit binary can't serve this checkout: ${msg}`, lines: [msg] });
+      return;
+    }
+    if (e instanceof Error && e.name === "TransportTimeout") {
+      this.problems.report({ key: "index", kind: "index", where: "index", message: `Index not answering: ${msg}`, lines: [msg], healing: true });
+    }
+  }
+
+  /**
+   * The cockpit's template listing against the admitted packages: two entries of one package with the same name (versions side by side), or
+   * an admitted package that declares templates and has none listed. Neither heals without a change, so each shows at once; the next
+   * listing that is right clears it. Read only on a listing from the cockpit, not a kept one.
+   */
+  private checkTemplates(): void {
+    const found = new Set<string>();
+    const rev = (t: TemplateInfo) => (t.revision ?? "").replace(/^sha256:/, "").slice(0, 8) || "?";
+    const byName = new Map<string, TemplateInfo[]>();
+    for (const t of this.templates) if (t.package) byName.set(`${t.package}\0${t.name}`, [...(byName.get(`${t.package}\0${t.name}`) ?? []), t]);
+    for (const list of byName.values()) {
+      const [a, b] = list;
+      if (!a || !b || found.has(`templates:${a.package}`)) continue;
+      const key = `templates:${a.package}`;
+      found.add(key);
+      const message = `Templates of ${a.package} not usable: ${a.name} is declared twice (${a.package}@${rev(a)}, ${a.package}@${rev(b)})`;
+      this.problems.report({ key, kind: "templates", where: a.package as string, message, lines: [message] });
+    }
+    const admitted = this.packages.loaded?.packages ?? {};
+    if (this.templates.length > 0 || Object.keys(admitted).length > 0) {
+      for (const [name, pkg] of Object.entries(admitted)) {
+        const key = `templates:${name}`;
+        if (found.has(key) || Object.keys(pkg.templates).length === 0 || this.templates.some((t) => t.package === name)) continue;
+        found.add(key);
+        const message = `Templates of ${name} not usable: none listed`;
+        this.problems.report({ key, kind: "templates", where: name, message, lines: [message] });
+      }
+    }
+    this.problems.sync("templates:", found);
   }
   /** The status item's click: the list of what failed without showing it, with Copy details, Hide until it changes, Copy all and Open the log. */
   showProblems(): void {

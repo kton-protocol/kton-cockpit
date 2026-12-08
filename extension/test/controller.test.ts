@@ -188,6 +188,8 @@ class FakeHost implements UiHost {
   showProblems(v: import("../src/ui/host.js").ProblemsList): void { this.problemLists.push(v); }
   copied: string[] = [];
   async copyText(t: string): Promise<void> { this.copied.push(t); }
+  supportProblems: Array<{ count: number; items: Array<{ kind: string; where: string; message: string }> }> = [];
+  setProblems(v: { count: number; items: Array<{ kind: string; where: string; message: string }> }): void { this.supportProblems.push(v); }
   logOpened = 0;
   openLog(): void { this.logOpened++; }
   evidenceQueue: Array<(p: EvidencePick) => readonly EvidenceItem[] | undefined> = [];
@@ -3185,4 +3187,78 @@ test("problems: the list shows each problem, Enter copies its details and says D
   assert.equal(h.status.get("problems"), "$(warning) 1 workbench problem");
   list?.openLog();
   assert.equal(h.logOpened, 1);
+});
+
+// ---- D15 PR 2: the index, the templates, the binary, the support file
+
+test("problems: an ask that times out is 'Index not answering' only after it repeats, and the next answered poll clears it; another failure is not the index", async () => {
+  const t = new FakeTransport();
+  const { h, wb } = await setup({}, t);
+  t.askError = new TransportTimeout("ask timed out after 60 s", "");
+  await wb.refresh();
+  assert.equal(wb.problems.size, 0, "one timeout does not show");
+  assert.equal(h.status.get("problems") ?? "", "");
+  await wb.refresh();
+  const [p] = wb.problems.visible();
+  assert.deepEqual([p?.kind, p?.key], ["index", "index"]);
+  assert.equal(p?.message, "Index not answering: ask timed out after 60 s");
+  assert.equal(h.status.get("problems"), "$(warning) 1 workbench problem");
+  t.askError = undefined;
+  await wb.refresh();
+  assert.equal(wb.problems.size, 0, "an answered ask clears it");
+  t.askError = new TransportError("ask: the answer is not JSON", 0, "");
+  await wb.refresh();
+  await wb.refresh();
+  assert.equal(wb.problems.size, 0, "a failure that is no timeout is not 'Index not answering'");
+});
+
+test("problems: a binary that cannot serve the checkout has its own message and key, shown at once, and an answered poll clears it", async () => {
+  const t = new FakeTransport();
+  const { wb } = await setup({}, t);
+  t.askError = new Error('claims.allowedModules names the module "session", which this cockpit binary does not link');
+  await wb.refresh();
+  const [p] = wb.problems.visible();
+  assert.deepEqual([p?.kind, p?.key], ["binary", "binary"]);
+  assert.equal(p?.message, `This cockpit binary can't serve this checkout: claims.allowedModules names the module "session", which this cockpit binary does not link`);
+  t.askError = new TransportTimeout("ask timed out", "");
+  await wb.refresh();
+  assert.deepEqual(wb.problems.visible().map((x) => x.key), ["binary"], "a poll that answered nothing keeps it; the first timeout is not shown");
+  t.askError = undefined;
+  await wb.refresh();
+  assert.equal(wb.problems.size, 0, "an answered poll clears both");
+});
+
+test("problems: a template declared twice by one package, or none listed for an admitted package that declares some, is a problem of that package; the next right listing clears it", async () => {
+  const t = new FakeTransport();
+  const posts = (n: string): TemplateInfo => ({ name: "posts", package: "threads", revision: sha(n), fields: { text: { type: "string", required: true } } });
+  t.templateList = [...TEMPLATES, posts("1"), posts("2")];
+  const { wb } = await setup({}, t);
+  await wb.refresh();
+  const [p] = wb.problems.visible();
+  assert.deepEqual([p?.kind, p?.key, p?.where], ["templates", "templates:threads", "threads"]);
+  assert.equal(p?.message, `Templates of threads not usable: posts is declared twice (threads@${"1".repeat(8)}, threads@${"2".repeat(8)})`);
+  t.templateList = [...TEMPLATES, posts("1")];
+  await wb.refresh();
+  assert.equal(wb.problems.size, 0, "one version listed: no problem");
+  // an admitted package that declares templates and has none listed
+  const area = (wb as unknown as { packages: { loaded: unknown } }).packages;
+  const real = area.loaded;
+  const check = () => (wb as unknown as { checkTemplates(): void }).checkTemplates();
+  area.loaded = { packages: { vocab: { templates: { note: {} } }, plain: { templates: {} } } };
+  check();
+  assert.deepEqual(wb.problems.visible().map((x) => [x.key, x.message]), [["templates:vocab", "Templates of vocab not usable: none listed"]]);
+  (wb as unknown as { templates: TemplateInfo[] }).templates = [...TEMPLATES, { name: "note", package: "vocab", revision: sha("3"), fields: {} }];
+  check();
+  assert.equal(wb.problems.size, 0, "listed: no problem");
+  area.loaded = real;
+});
+
+test("problems: the support file carries the visible problems: problems: {count, items}, 0 from the start, and the item per problem", async () => {
+  const { h, wb } = await setup();
+  assert.deepEqual(h.supportProblems[0], { count: 0, items: [] });
+  wb.problems.report({ key: "a", kind: "tree", where: "p/c", message: "A" });
+  wb.problems.report({ key: "b", kind: "package", where: "q", message: "B", healing: true });
+  assert.deepEqual(h.supportProblems.at(-1), { count: 1, items: [{ kind: "tree", where: "p/c", message: "A" }] }, "a healing problem that has not repeated is not counted");
+  wb.problems.report({ key: "b", kind: "package", where: "q", message: "B", healing: true });
+  assert.equal(h.supportProblems.at(-1)?.count, 2);
 });

@@ -88,6 +88,8 @@ export interface UiHost {
    * Absent on a host without it.
    */
   showProblems?(v: ProblemsList): void;
+  /** The window's visible problems, for the support file (kton.support.viewFile): `problems: {count, items}`. Absent on a host without it. */
+  setProblems?(v: { readonly count: number; readonly items: ReadonlyArray<{ readonly kind: string; readonly where: string; readonly message: string }> }): void;
   /** Text on the clipboard. */
   copyText?(text: string): Promise<void>;
   /** The output channel, shown. */

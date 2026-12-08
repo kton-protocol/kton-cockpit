@@ -4,7 +4,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { PackagesArea, type ActPath, type CompositionUi } from "../src/composition/area.js";
-import { PROBLEMS_CAP, PROBLEMS_TOOLTIP, Problems, problemDetails, problemItem, problemsText } from "../src/problems.js";
+import { HEAL_MS, PROBLEMS_CAP, PROBLEMS_TOOLTIP, Problems, problemDetails, problemItem, problemsForSupport, problemsText } from "../src/problems.js";
+import { SupportWriter, withProblems } from "../src/support/view-now.js";
 import { loadBuiltin } from "../src/packages/vendored.js";
 import type { Transport } from "../src/transport/port.js";
 import type { UiListing } from "../src/packages/listing.js";
@@ -207,4 +208,37 @@ test("source: an entry's record panel, a claims panel and the entry's own view k
   const SUBJECT = { kind: "claim" as const, iri: `https://kton.dev/o/${"1".repeat(64)}`, id: `sha256:${"1".repeat(64)}`, claim: `sha256:${"1".repeat(64)}` };
   assert.ok(await w.area.openSlot(key, SUBJECT));
   assert.deepEqual(w.problems.visible().map((p) => p.key).sort(), ["view:composition:claims-x", `view:entry:${key}#record`].sort(), "the entry's own panel opened: only its problem went");
+});
+
+test("model: a healing problem shows after a second report or after a minute; a hidden one is not counted; a non-healing one shows at once", () => {
+  const p = new Problems();
+  p.report(R("h", "slow", { healing: true }), 1000);
+  assert.equal(p.size, 0, "one report of a healing problem");
+  p.report(R("h", "slow", { healing: true }), 2000);
+  assert.equal(p.size, 1, "the second report");
+  const q = new Problems();
+  q.report(R("h", "slow", { healing: true }), 1000);
+  assert.equal(q.size, 0);
+  q.report(R("other", "now"), 1000 + HEAL_MS - 1);
+  assert.equal(q.visible().map((x) => x.key).join(), "other");
+  const r = new Problems();
+  r.report(R("h", "slow", { healing: true }), 0);
+  assert.equal(r.size, 0);
+  r.clear("h");
+  r.report(R("h", "slow", { healing: true }), 5000);
+  assert.equal(r.size, 0, "cleared, then a new first report: not shown again until it repeats");
+});
+
+test("support file: problems: {count, items} with each problem's kind, where and message; the file has them with no view, and with one", async () => {
+  const p = new Problems();
+  p.report(R("a", "A message", { where: "pkg/comp" }), 1);
+  assert.deepEqual(problemsForSupport(p.visible()), { count: 1, items: [{ kind: "tree", where: "pkg/comp", message: "A message" }] });
+  assert.deepEqual(problemsForSupport([]), { count: 0, items: [] });
+  assert.deepEqual(withProblems(undefined, { count: 0, items: [] }, new Date(0)), { at: "1970-01-01T00:00:00.000Z", problems: { count: 0, items: [] } });
+  assert.deepEqual(withProblems({ view: "v" }, { count: 0, items: [] }), { view: "v", problems: { count: 0, items: [] } });
+  const written: string[] = [];
+  const w = new SupportWriter(() => "/x", (_p, text) => written.push(text), 0);
+  w.changed(() => withProblems(undefined, problemsForSupport(p.visible())));
+  await new Promise((r) => setTimeout(r, 10));
+  assert.match(written[0] ?? "", /"problems": \{\n\s+"count": 1,\n\s+"items": \[\n\s+\{\n\s+"kind": "tree",\n\s+"where": "pkg\/comp",\n\s+"message": "A message"/);
 });
