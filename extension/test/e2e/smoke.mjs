@@ -1939,6 +1939,30 @@ if (seed.w?.proposal && selected("W")) {
     }
   });
 
+  await step("W", 13, "open by id: a claim that is no proposal or message opens as a Claim page (tab, title, signer line); an id no claim has is said so", async () => {
+    // a decision the person signed in an earlier W step: a claim of the vocabulary, neither a proposal nor a message
+    const rows = await sparql(`SELECT ?c ?by WHERE { ?c nk:predicate <${WN}decides> ; nk:about <${iriOf(W.proposal)}> ; nk:signer <${PERSON}> . <${PERSON}> rdfs:label ?by } LIMIT 1`, "repo-w");
+    check(rows.length === 1, "an earlier step said a claim to open", 1, rows.length);
+    const id = rows[0].c.replace("https://kton.dev/o/", "");
+    await closeEditors();
+    await runCommand("kton workbench: open by id");
+    await inputQuick(id.slice(0, 12));
+    const f = await frameWithSel('[data-testid="claim-title"]', 60000);
+    const tab = ((await page.locator(".tab.active").first().textContent()) ?? "").replace(/\s+/g, " ");
+    check(tab.includes(`Claim ${id.slice(0, 8)}`), "the tab is Claim <8 hex>", `Claim ${id.slice(0, 8)}`, tab);
+    const title = ((await f.locator('[data-testid="claim-title"]').textContent()) ?? "").trim();
+    check(/ by /.test(title) && title.endsWith(rows[0].by) && !/^https?:/.test(title), "the title is the template in words by the signer, never the raw predicate", `… by ${rows[0].by}`, title);
+    const meta = ((await f.locator('[data-testid="claim-meta"]').textContent()) ?? "").replace(/\s+/g, " ");
+    check(meta.startsWith(`${rows[0].by} · `) && /scope /.test(meta) && !/not verified/.test(meta), "the signer line names the signer and the scope; a verified claim says nothing about its signature", `${rows[0].by} · … · scope …`, meta);
+    check((await f.locator('[data-testid="all-fields"]').getAttribute("open")) === null, "All fields is collapsed");
+    await shot("w-claim-page");
+    await closeEditors();
+    await runCommand("kton workbench: open by id");
+    await inputQuick("0123abcd9988");
+    await toast(/No claim with the id 0123abcd9988 that this window can read\./).waitFor({ timeout: 90000 });
+    await clearToasts();
+  });
+
   await step("X", 1, "status bar: a status-item answers a line per target; a target whose check is older than its limit says 'status check stopped', never down", async () => {
     const bar = status().locator(".statusbar-item", { hasText: "target-a" }).first();
     await bar.waitFor({ timeout: 90000 });
@@ -1957,7 +1981,7 @@ if (seed.w?.proposal && selected("W")) {
     await closeEditors();
     await runCommand("kton workbench: open by id");
     await inputQuick("0123abcd99");
-    await toast(/No proposal or message with the id 0123abcd99 in this window\./).waitFor({ timeout: 20000 });
+    await toast(/No claim with the id 0123abcd99 that this window can read\./).waitFor({ timeout: 20000 });
     await clearToasts();
     await runCommand("kton workbench: open by id");
     await inputQuick(W.proposal.slice(7, 19));

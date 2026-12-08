@@ -1,0 +1,202 @@
+// Open any claim by an id prefix: the questions asked of the cockpit, and the read-only Claim page.
+// The page shows what the window can read and nothing else: it has no acts and never counts or hints at what it cannot read.
+
+import type { Row } from "./queries.js";
+import { esc, pageShell, shortenHashes } from "./pages.js";
+import { ageText } from "./waiting.js";
+
+const NS = "PREFIX nk: <https://kton.dev/v/>\nPREFIX dct: <http://purl.org/dc/terms/>\nPREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>\n";
+
+/**
+ * Claims this window can read whose id starts with ?HEX (bound as a literal, never spliced): one row per claim and scope
+ * with its template or predicate, signer, tier, creation time and scope, and a title when it has a field called title.
+ * A claim's node is `https://kton.dev/o/<64 hex>`.
+ */
+export const FIND_QUERY = `${NS}SELECT ?c ?pred ?tpl ?s ?from ?fromTier ?when ?scope ?scopeLabel ?title WHERE {
+  ?c a nk:Claim .
+  FILTER(STRSTARTS(STR(?c), CONCAT("https://kton.dev/o/", ?HEX)))
+  OPTIONAL { ?c nk:predicate ?pred }
+  OPTIONAL { ?c nk:template ?tpl }
+  OPTIONAL { ?c nk:signer ?s . OPTIONAL { ?s rdfs:label ?from } OPTIONAL { ?s nk:tier ?fromTier } }
+  OPTIONAL { ?c dct:created ?when }
+  OPTIONAL { ?c nk:scope ?scope . OPTIONAL { ?scope rdfs:label ?scopeLabel } }
+  OPTIONAL { ?c ?tp ?title . FILTER(STRENDS(STR(?tp), "/title")) }
+} LIMIT 20`;
+
+/** Every triple of the claim (?C bound as an IRI); an object that is a claim this window reads says so (?ref) and gives its title. */
+export const FIELDS_QUERY = `${NS}SELECT ?p ?o ?ref ?rt WHERE {
+  ?C ?p ?o .
+  OPTIONAL { ?o a nk:Claim . BIND(true AS ?ref) OPTIONAL { ?o ?tp ?rt . FILTER(STRENDS(STR(?tp), "/title")) } }
+} LIMIT 300`;
+
+/** Claims this window reads that point at the claim (?C bound as an IRI): what answers, closes or withdraws it. */
+export const RELATED_QUERY = `${NS}SELECT ?x ?p ?pred ?s ?from ?when ?title WHERE {
+  ?x ?p ?C . ?x a nk:Claim .
+  OPTIONAL { ?x nk:predicate ?pred }
+  OPTIONAL { ?x nk:signer ?s . OPTIONAL { ?s rdfs:label ?from } }
+  OPTIONAL { ?x dct:created ?when }
+  OPTIONAL { ?x ?tp ?title . FILTER(STRENDS(STR(?tp), "/title")) }
+} LIMIT 50`;
+
+const ID = /^(?:https:\/\/kton\.dev\/o\/|sha256:)?([0-9a-f]{64})$/i;
+export const hexOfId = (v: string | undefined): string | undefined => ID.exec((v ?? "").trim())?.[1]?.toLowerCase();
+export const short8 = (hex: string): string => hex.slice(0, 8);
+export const iriOfHex = (hex: string): string => `https://kton.dev/o/${hex}`;
+
+/** Fewer than 8 hex digits (bare, after sha256:, or after the IRI): the one case that says how many to give. */
+export function tooShortId(raw: string): boolean {
+  return /^(?:https:\/\/kton\.dev\/o\/|sha256:)?[0-9a-f]{1,7}$/.test(raw.trim().toLowerCase());
+}
+
+const local = (iri: string): string => iri.replace(/[#/]$/, "").split(/[#/]/).pop() ?? iri;
+
+/** "doneWith" / "does-this" / "does_this" → "Done with" (a template's or field's local name in words). */
+export function inWords(name: string): string {
+  const w = local(name).replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/[-_]+/g, " ").trim().toLowerCase();
+  return w ? w[0]?.toUpperCase() + w.slice(1) : name;
+}
+
+/** The title a claim is shown under: its title field, else "<template in words> by <signer>". Never the raw predicate. */
+export function claimTitle(title: string | undefined, templateOrPredicate: string | undefined, signer: string | undefined): string {
+  if (title && title.trim()) return title;
+  return `${templateOrPredicate ? inWords(templateOrPredicate) : "Claim"} by ${signer ?? "an unknown signer"}`;
+}
+
+/** "08.12." from an ISO time (UTC); empty when it is none. */
+export function dayMonth(when: string | undefined): string {
+  const t = when ? Date.parse(when) : NaN;
+  if (!Number.isFinite(t)) return "";
+  const d = new Date(t);
+  return `${String(d.getUTCDate()).padStart(2, "0")}.${String(d.getUTCMonth() + 1).padStart(2, "0")}.`;
+}
+
+/** How many hex digits the pick rows show: 8, or more when two matches would read alike (so a label names one claim). */
+export function pickDigits(rows: readonly Row[]): number {
+  const hexes = rows.map((r) => hexOfId(r["c"]) ?? "");
+  let n = 8;
+  while (n < 64 && new Set(hexes.map((h) => h.slice(0, n))).size < hexes.length) n++;
+  return n;
+}
+
+/** One row of the pick: "<title> · <signer> · 2 d · 5053d3d2". */
+export function pickLabel(r: Row, now: number, digits = 8): string {
+  const hex = hexOfId(r["c"]) ?? r["c"] ?? "";
+  return [claimTitle(r["title"], r["tpl"] ?? r["pred"], r["from"]), r["from"] ?? "unknown signer", ageText(r["when"], now), hex.slice(0, digits)].filter(Boolean).join(" · ");
+}
+
+/** The matches of the find query, one per claim (a claim in two scopes or with two titles reads as the first row). */
+export function distinctClaims(rows: readonly Row[], prefix: string): Row[] {
+  const seen = new Set<string>();
+  const out: Row[] = [];
+  for (const r of rows) {
+    const hex = hexOfId(r["c"]);
+    if (!hex || !hex.startsWith(prefix) || seen.has(hex)) continue;
+    seen.add(hex);
+    out.push(r);
+  }
+  return out;
+}
+
+export interface FieldRow {
+  readonly p: string;
+  readonly o: string;
+  readonly ref?: boolean;
+  readonly rt?: string;
+}
+
+export interface RelatedRow {
+  readonly x: string;
+  readonly p: string;
+  readonly pred?: string;
+  readonly s?: string;
+  readonly from?: string;
+  readonly when?: string;
+  readonly title?: string;
+}
+
+export interface ClaimView {
+  readonly id: string;
+  readonly meta: Row;
+  readonly fields: readonly FieldRow[];
+  readonly related: readonly RelatedRow[];
+  readonly now: number;
+  /** package views for the subject: label and package, in this order (a click opens by index) */
+  readonly slots?: ReadonlyArray<{ readonly label: string; readonly description?: string }>;
+}
+
+// predicates of the claim itself (not its fields)
+const INFRA = new Set(["type", "predicate", "signer", "scope", "template", "position", "prev", "replacedBy", "genesis", "created"]);
+const REF_FIELDS: ReadonlyArray<readonly [string, string]> = [["answers", "Answers"], ["evidence", "Evidence"], ["closes", "Closes"], ["original", "Original"]];
+
+/**
+ * One line of References: "<Label>: <title> (5053d3d2)" with a link that opens the id, or, for an id this window cannot
+ * read, "<Label>: 5053d3d2 · no claim with this id that this window can read" (muted, copyable, no link). A wrong id and a
+ * hidden claim give exactly the same line, so nothing tells them apart. The one place to change that wording.
+ */
+export function referenceLine(label: string, hex: string, readable: boolean, title: string | undefined): string {
+  const id = `sha256:${hex}`;
+  const chip = `<span class="hash mono" tabindex="0" role="button" title="${esc(id)}" data-copy="${esc(id)}">${short8(hex)}</span>`;
+  if (!readable) return `<div class="ref muted" data-testid="reference">${esc(label)}: ${chip} · no claim with this id that this window can read</div>`;
+  return `<div class="ref" data-testid="reference">${esc(label)}: <a href="#" data-open="${esc(id)}">${esc(title && title.trim() ? title : "claim")}</a> (${chip})</div>`;
+}
+
+/** The claim's subject (its nk:about value) as a line: a link when it is a claim id that opens, text otherwise. */
+function aboutLine(value: string, f: FieldRow | undefined): string {
+  const hex = hexOfId(value);
+  if (!hex) return `<div data-testid="about">About: ${shortenHashes(value)}</div>`;
+  return referenceLine("About", hex, f?.ref === true, f?.rt).replace('data-testid="reference"', 'data-testid="about"');
+}
+
+export function claimPage(v: ClaimView, nonce: string): string {
+  const hex = hexOfId(v.id) ?? "";
+  const m = v.meta;
+  const byLocal = (name: string): FieldRow[] => v.fields.filter((f) => local(f.p) === name);
+  const first = (name: string): string | undefined => byLocal(name)[0]?.o;
+  const signer = m["from"];
+  const title = claimTitle(first("title"), m["tpl"] ?? m["pred"], signer);
+  const when = m["when"];
+  const age = ageText(when, v.now);
+  const scope = m["scopeLabel"] ?? (hexOfId(m["scope"]) ? short8(hexOfId(m["scope"]) as string) : m["scope"]);
+  const meta = [
+    esc(signer ?? "unknown signer"),
+    ...(m["fromTier"] ? [esc(m["fromTier"])] : []),
+    ...(age ? [`<span title="${esc(when ?? "")}">${esc(age)} ago</span>`] : []),
+    ...(scope ? [`scope ${esc(scope)}`] : []),
+  ].join(" · ");
+  // closed or withdrawn, by what this window reads (a withdrawal only by the claim's own signer, as the waiting list counts it; a done that answers or closes it by anyone): a withdraws pointing here, or a done that answers or closes it
+  // only the claim's own signer can withdraw it (as the waiting list counts it); a withdraws by another key is no withdrawal
+  const closer = v.related.find((r) => local(r.pred ?? "") === "withdraws" && r.s !== undefined && r.s === m["s"]) ?? v.related.find((r) => local(r.pred ?? "") === "done" && ["answers", "closes"].includes(local(r.p)));
+  const closedLine = closer
+    ? `<div class="muted" data-testid="closed">${local(closer.pred ?? "") === "withdraws" ? "Withdrawn" : "Closed"} by ${esc(closer.from ?? "an unknown signer")}${dayMonth(closer.when) ? ` · ${dayMonth(closer.when)}` : ""}</div>`
+    : "";
+  const bodyName = ["text", "outcome"].find((n) => first(n) !== undefined);
+  const body = bodyName ? `<div class="box" data-testid="claim-body">${shortenHashes(first(bodyName) ?? "")}</div>` : "";
+  const about = byLocal("about")[0];
+  const refs = REF_FIELDS.flatMap(([n, label]) => byLocal(n).map((f) => ({ label, f, hex: hexOfId(f.o) }))).filter((r): r is { label: string; f: FieldRow; hex: string } => r.hex !== undefined);
+  const answeredBy = v.related.filter((r) => local(r.p) === "answers");
+  const refsHtml = [
+    ...refs.map((r) => referenceLine(r.label, r.hex, r.f.ref === true, r.f.rt)),
+    ...answeredBy.map((r) => referenceLine("Answered by", hexOfId(r.x) ?? "", true, claimTitle(r.title, r.pred, r.from))),
+  ].join("");
+  const shownNames = new Set(["title", bodyName ?? "", "about", ...REF_FIELDS.map(([n]) => n)]);
+  const others = v.fields.filter((f) => !INFRA.has(local(f.p)) && !shownNames.has(local(f.p)));
+  const otherHtml = others.map((f) => `<div class="ln"><span class="k">${esc(inWords(f.p))}</span><span class="v">${shortenHashes(f.o)}</span></div>`).join("");
+  const all = v.fields.map((f) => `<tr><td><code>${esc(f.p)}</code></td><td>${shortenHashes(f.o)}</td></tr>`).join("");
+  const slots = (v.slots ?? []).map((s, i) => `<div><button data-slot="${i}" data-testid="package-view">${esc(s.label)}</button>${s.description ? ` <span class="muted">${esc(s.description)}</span>` : ""}</div>`).join("");
+  const page = `<h1 data-testid="claim-title">${esc(title)}</h1>
+<div class="muted" data-testid="claim-meta">${meta}</div>
+${closedLine}
+${body}
+${about ? aboutLine(about.o, about) : ""}
+${refsHtml ? `<h2>References</h2>${refsHtml}` : ""}
+${otherHtml ? `<div class="fields" data-testid="other-fields">${otherHtml}</div>` : ""}
+<details data-testid="all-fields"><summary>All fields</summary><table>${all}</table></details>
+${slots ? `<h2>Package views</h2>${slots}` : ""}
+<p><button data-copy="${esc(`sha256:${hex}`)}" data-testid="copy-id">Copy id</button> <span class="muted mono">sha256:${esc(hex)}</span></p>`;
+  const script = `const vscode=acquireVsCodeApi();${COPY}document.addEventListener('click',(e)=>{const t=e.target&&e.target.closest;if(!t)return;const o=e.target.closest('[data-open]');if(o){e.preventDefault();vscode.postMessage({kind:'open',id:o.dataset.open});return;}const s=e.target.closest('[data-slot]');if(s)vscode.postMessage({kind:'slot',index:Number(s.dataset.slot)});});`;
+  return shell(`Claim ${short8(hex)}`, page, nonce, script);
+}
+
+const COPY = "document.addEventListener('click',(e)=>{const h=e.target&&e.target.closest&&e.target.closest('[data-copy]');if(h&&navigator.clipboard)navigator.clipboard.writeText(h.dataset.copy);});document.addEventListener('keydown',(e)=>{const h=e.target&&e.target.closest&&e.target.closest('[data-copy]');if(h&&e.key==='Enter'&&navigator.clipboard)navigator.clipboard.writeText(h.dataset.copy);});";
+const CLAIM_STYLE = ".hash{font-family:var(--vscode-editor-font-family);font-size:12px;cursor:copy;border-bottom:1px dotted var(--vscode-descriptionForeground);white-space:nowrap} .mono{font-family:var(--vscode-editor-font-family);font-size:12px} .ln{display:grid;grid-template-columns:minmax(7em,max-content) minmax(0,1fr);gap:0 12px;margin:2px 0} .ln .k{color:var(--vscode-descriptionForeground)} .ref{margin:2px 0} a{color:var(--vscode-textLink-foreground)} details{margin:12px 0}";
+const shell = (title: string, body: string, nonce: string, script: string): string => pageShell(title, body, nonce, script, CLAIM_STYLE);

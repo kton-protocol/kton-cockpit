@@ -1430,8 +1430,9 @@ test("open by id: a full id, its IRI or 8+ hex digits opens what this window sho
   assert.match(await wb.openById(`https://kton.dev/o/${ORIG}`), /^Opened the decision sha256:5{64} \(a copy of sha256:77777777…, about it\)$/, "the mirror's copy by its original's id");
   assert.match(await wb.openById(ORIG.slice(0, 8)), /a copy of/);
   assert.match(await wb.openById("22222222"), /^Opened the thread sha256:2{64}$/, "a message opens its thread");
-  assert.match(await wb.openById("dddddddd"), /^No proposal or message with the id dddddddd in this window\.$/, "a proposal of an area this window does not show is not there");
-  assert.match(await wb.openById("1234"), /^Not an id/);
+  assert.match(await wb.openById("dddddddd"), /^No claim with the id dddddddd that this window can read\.$/, "a proposal of an area this window does not show is not there");
+  assert.equal(await wb.openById("1234"), "Give at least 8 hex digits.");
+  assert.match(await wb.openById("zz"), /^Not an id/);
   t.answers["Q proposals"].push({ msg: iri("e"), about: `https://kton.dev/o/${ORIG}`, area: "qa", title: "Second copy", text: "t", why: "w", options: OPTIONS, from: "relay-claims", fromTier: "relay", s: RELAY, when: "2026-11-20T17:08:00Z" });
   await wb.refresh();
   h.picks.push("1. Copied proposal · proposal 55555555 (copy of 77777777)");
@@ -2419,4 +2420,54 @@ test("D1: no announces template can answer a message: the 'not installed here' t
   assert.equal(w.h.dialogs.length, 0);
   assert.match(w.h.errors.at(-1) ?? "", /signs announces, which is not installed here/);
   assert.equal(w.t.says.length, 0);
+});
+
+
+// --- B10: any claim by an id prefix ---
+
+const FIND_ROW = (hexChar: string, extra: Record<string, string> = {}) => ({ c: iri(hexChar), pred: "https://example.org/v/done", tpl: "https://example.org/v/done", s: agentIri(PKID), from: "lab-signer", fromTier: "self", when: new Date(Date.now() - 2 * 86_400_000).toISOString(), scopeLabel: "demo", ...extra });
+
+test("open by id: input forms, under 8 hex digits says so before any ask, and the fallback asks only when nothing shown matches", async () => {
+  const { FIND_QUERY } = await import("../src/ui/claim.js");
+  const t = new FakeTransport();
+  t.answers[FIND_QUERY] = [FIND_ROW("a")];
+  t.answers[(await import("../src/ui/claim.js")).FIELDS_QUERY] = [{ p: "https://kton.dev/v/lab/title", o: "A title" }];
+  const { h, wb } = await setup({}, t);
+  const before = t.asked.length;
+  assert.equal(await wb.openById("abc1234"), "Give at least 8 hex digits.");
+  assert.equal(await wb.openById("sha256:abc"), "Give at least 8 hex digits.");
+  assert.equal(await wb.openById(`https://kton.dev/o/abc`), "Give at least 8 hex digits.");
+  assert.equal(t.asked.length, before, "nothing asked");
+  // a proposal shown matches: no fallback ask
+  await wb.openById("11111111");
+  assert.equal(t.asked.length, before, "a shown proposal is found without the search");
+  for (const form of ["aaaaaaaa", " sha256:AAAAAAAA ", `https://kton.dev/o/${HEX("a")}`, sha("a")]) {
+    t.asked.length = 0;
+    assert.match(await wb.openById(form), /^Opened the claim sha256:a{64}$/, form);
+    const find = t.asked.filter((a) => a.sparql === FIND_QUERY);
+    assert.equal(find.length, 1, "one search");
+    assert.deepEqual(find[0]?.bind, { HEX: form.trim().toLowerCase().replace(/^(sha256:|https:\/\/kton\.dev\/o\/)/, "") });
+  }
+  assert.equal(h.panels.at(-1)?.key, `claim:${HEX("a")}`);
+  assert.match(h.panels.at(-1)?.html ?? "", /Claim aaaaaaaa/);
+});
+
+test("open by id: several matches are a pick with title, signer, age and 8 hex; none says so without a count; a timeout says so", async () => {
+  const { FIND_QUERY } = await import("../src/ui/claim.js");
+  const t = new FakeTransport();
+  t.answers[FIND_QUERY] = [FIND_ROW("a", { title: "First" }), FIND_ROW("a", { title: "First" }), { ...FIND_ROW("a"), c: `https://kton.dev/o/aaaaaaaa${"b".repeat(56)}`, tpl: "https://example.org/v/proposes", from: "other" }];
+  const { h, wb } = await setup({}, t);
+  h.picks.push("First · lab-signer · 2 d · aaaaaaaaa");
+  assert.match(await wb.openById("aaaaaaaa"), /^Opened the claim sha256:a{64}$/);
+  // the pick rows (what the person saw)
+  const { pickLabel } = await import("../src/ui/claim.js");
+  assert.equal(pickLabel(t.answers[FIND_QUERY]?.[2] ?? {}, Date.now(), 9), "Proposes by other · other · 2 d · aaaaaaaab");
+  t.answers[FIND_QUERY] = [];
+  assert.equal(await wb.openById("99999999"), "No claim with the id 99999999 that this window can read.");
+  assert.ok(!/\d+ (claims|hidden)/.test(h.infos.at(-1) ?? ""), "no count");
+  // timeout
+  wb.claimSearchTimeoutMs = 5;
+  t.ask = () => new Promise(() => {});
+  assert.equal(await wb.openById("99999999"), "The search took too long; try a longer id.");
+  assert.equal(h.errors.at(-1), "The search took too long; try a longer id.");
 });

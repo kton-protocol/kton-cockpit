@@ -441,6 +441,9 @@ class VsHost implements UiHost {
   error(text: string): void {
     void vscode.window.showErrorMessage(text);
   }
+  progress<T>(title: string, work: () => Promise<T>): Promise<T> {
+    return Promise.resolve(vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title }, () => work()));
+  }
   statusMessage(text: string): void {
     vscode.window.setStatusBarMessage(text, 8000);
   }

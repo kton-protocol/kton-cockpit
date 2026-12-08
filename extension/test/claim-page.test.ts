@@ -1,0 +1,90 @@
+// The read-only Claim page: title rules, meta line, closed line, references, the All fields fold, the subject link, escaping.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { pickDigits, pickLabel, claimPage, claimTitle, dayMonth, inWords, hexOfId, type ClaimView } from "../src/ui/claim.js";
+
+const H = (c: string) => c.repeat(64);
+const I = (c: string) => `https://kton.dev/o/${H(c)}`;
+const NOW = Date.parse("2026-12-08T12:00:00Z");
+const meta = { c: I("5"), s: "https://kton.dev/agent/aaaa", pred: "https://example.org/v/done", tpl: "https://example.org/v/done", from: "lab-signer", fromTier: "self", when: "2026-12-06T12:00:00Z", scopeLabel: "demo" };
+const F = "https://kton.dev/v/lab/";
+const view = (over: Partial<ClaimView> = {}): ClaimView => ({ id: `sha256:${H("5")}`, meta, fields: [], related: [], now: NOW, ...over });
+const page = (v: ClaimView) => claimPage(v, "n0nce");
+
+test("title: the title field, else the template in words by the signer; never the raw predicate", () => {
+  assert.match(page(view({ fields: [{ p: `${F}title`, o: "My title" }] })), /<h1[^>]*>My title<\/h1>/);
+  assert.match(page(view()), /<h1[^>]*>Done by lab-signer<\/h1>/);
+  assert.equal(claimTitle(undefined, "https://example.org/v/doesThing", "x"), "Does thing by x");
+  assert.equal(claimTitle(undefined, "https://example.org/v/has-more", undefined), "Has more by an unknown signer");
+  assert.equal(inWords("https://example.org/v/proposes"), "Proposes");
+  assert.ok(!page(view()).includes("<h1 data-testid=\"claim-title\">https://"), "no raw predicate");
+  assert.match(page(view()), /<title>Claim 55555555<\/title>/);
+});
+
+test("meta line: signer, tier, age and scope, the full date in a tooltip; no signature wording for a verified claim", () => {
+  const html = page(view());
+  assert.match(html, /data-testid="claim-meta">lab-signer · self · <span title="2026-12-06T12:00:00Z">2 d ago<\/span> · scope demo</);
+  assert.doesNotMatch(html, /not verified/i);
+});
+
+test("withdrawn or closed line comes first, from what the window reads", () => {
+  const w = page(view({ related: [{ x: I("6"), p: `${F}about`, pred: "https://example.org/v/withdraws", s: "https://kton.dev/agent/aaaa", from: "x-signer", when: "2026-12-08T09:00:00Z" }] }));
+  assert.match(w, /data-testid="closed">Withdrawn by x-signer · 08\.12\.</);
+  assert.ok(w.indexOf("data-testid=\"closed\"") < w.indexOf("data-testid=\"claim-body\"") || !w.includes("claim-body"));
+  const other = page(view({ related: [{ x: I("6"), p: `${F}answers`, pred: "https://example.org/v/withdraws", s: "https://kton.dev/agent/bbbb", from: "bob", when: "2026-12-08T09:00:00Z" }] }));
+  assert.doesNotMatch(other, /data-testid="closed"/, "a withdraws by another signer is no withdrawal");
+  assert.match(page(view({ related: [{ x: I("6"), p: `${F}answers`, pred: "https://example.org/v/done", from: "y", when: "2026-12-07T09:00:00Z" }] })), /Closed by y · 07\.12\./);
+  assert.doesNotMatch(page(view()), /data-testid="closed"/);
+  assert.equal(dayMonth(undefined), "");
+});
+
+test("body is the text or outcome; About links a claim id; references show titles; an unreadable reference is a muted row, the same for a wrong id", () => {
+  const fields = [
+    { p: `${F}text`, o: "The <b>text</b>" },
+    { p: "https://kton.dev/v/about", o: I("7"), ref: true, rt: "Subject title" },
+    { p: `${F}answers`, o: I("8"), ref: true, rt: "Asked thing" },
+    { p: `${F}evidence`, o: I("9") },
+    { p: `${F}closes`, o: I("a") },
+  ];
+  const html = page(view({ fields, related: [{ x: I("b"), p: `${F}answers`, pred: "https://example.org/v/done", from: "z", title: "Reply" }] }));
+  assert.match(html, /data-testid="claim-body">The &lt;b&gt;text&lt;\/b&gt;</, "escaped");
+  assert.match(html, /data-testid="about">About: <a href="#" data-open="sha256:7{64}">Subject title<\/a>/);
+  assert.match(html, /Answers: <a href="#" data-open="sha256:8{64}">Asked thing<\/a> \(<span[^>]*data-copy="sha256:8{64}">88888888<\/span>\)/);
+  assert.match(html, /Answered by: <a href="#" data-open="sha256:b{64}">Reply<\/a>/);
+  const row = (c: string) => /<div class="ref muted" data-testid="reference">(Evidence|Closes): <span[^>]*>.{8}<\/span> · no claim with this id that this window can read<\/div>/.exec(html.slice(html.indexOf(`data-copy="sha256:${H(c)}"`) - 200));
+  assert.ok(html.includes(`Evidence: <span class="hash mono" tabindex="0" role="button" title="sha256:${H("9")}" data-copy="sha256:${H("9")}">99999999</span> · no claim with this id that this window can read`));
+  assert.ok(html.includes(`Closes: <span class="hash mono" tabindex="0" role="button" title="sha256:${H("a")}" data-copy="sha256:${H("a")}">aaaaaaaa</span> · no claim with this id that this window can read`));
+  // identical wording and markup for any unreadable id: swap the id and the lines are equal
+  const a = page(view({ fields: [{ p: `${F}answers`, o: I("1") }] }));
+  const b = page(view({ fields: [{ p: `${F}answers`, o: I("2") }] }));
+  assert.equal(a.replaceAll("1".repeat(8), "X").replaceAll("1".repeat(64), "Y"), b.replaceAll("2".repeat(8), "X").replaceAll("2".repeat(64), "Y"));
+  assert.doesNotMatch(a, /data-open="sha256:1/, "no link for it");
+  void row;
+});
+
+test("other fields in words; All fields is a collapsed details with the raw fields; no acts, a Copy id control; values escaped", () => {
+  const fields = [{ p: `${F}workItem`, o: "<script>x</script>" }, { p: `${F}title`, o: "T" }];
+  const html = page(view({ fields }));
+  assert.match(html, /<span class="k">Work item<\/span><span class="v">&lt;script&gt;x&lt;\/script&gt;<\/span>/);
+  assert.match(html, /<details data-testid="all-fields"><summary>All fields<\/summary>/);
+  assert.doesNotMatch(html, /<details[^>]* open/);
+  assert.ok(html.includes("<code>https://kton.dev/v/lab/workItem</code>"), "raw predicate only in All fields");
+  assert.doesNotMatch(html, /<script>x/);
+  const body = html.slice(html.indexOf("<body>")).replace(/<script[\s\S]*<\/script>/, "");
+  assert.doesNotMatch(body, /data-choice|data-testid="answer|data-intent|Sign\b/, "no acts");
+  assert.equal((body.match(/<button/g) ?? []).length, 1, "only Copy id");
+  assert.match(html, /data-testid="copy-id"/);
+  assert.equal(hexOfId(`https://kton.dev/o/${H("c")}`), H("c"));
+});
+
+test("package views are listed below and open by index", () => {
+  const html = page(view({ slots: [{ label: "Review view", description: "pkg" }] }));
+  assert.match(html, /<h2>Package views<\/h2><div><button data-slot="0"[^>]*>Review view<\/button> <span class="muted">pkg<\/span>/);
+});
+
+test("pick labels name one claim each: more digits when two matches differ only after the 8th", () => {
+  const rows = [{ c: `https://kton.dev/o/aaaaaaaa1${"0".repeat(55)}`, from: "s", tpl: "t" }, { c: `https://kton.dev/o/aaaaaaaa2${"0".repeat(55)}`, from: "s", tpl: "t" }];
+  assert.equal(pickDigits(rows), 9);
+  assert.notEqual(pickLabel(rows[0] ?? {}, NOW, 9), pickLabel(rows[1] ?? {}, NOW, 9));
+  assert.equal(pickDigits([rows[0] ?? {}]), 8);
+});

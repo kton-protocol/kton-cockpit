@@ -24,6 +24,7 @@ import type { TreeNode, UiHost } from "./host.js";
 import type { Queries, Row } from "./queries.js";
 import { idOf, kindOf, rowsOf } from "./queries.js";
 import { ageText, isNoted, namedForMe, notedOf, oldestFirst, waitingAnswers } from "./waiting.js";
+import { FIELDS_QUERY, FIND_QUERY, RELATED_QUERY, claimPage, distinctClaims, hexOfId, pickDigits, iriOfHex, pickLabel, short8, tooShortId, type FieldRow, type RelatedRow } from "./claim.js";
 import { composePage, decisionPage, parseOptions, resultsPage, signBatchDetail, signDialogDetail, signerLabel, threadPage } from "./pages.js";
 import type { Surface, SurfaceSource } from "./surfaces.js";
 import { CachedRead, readStartupKey } from "../startup-cache.js";
@@ -1014,6 +1015,11 @@ export class Workbench {
     const raw = input ?? (await this.host.input("Open by id: a claim id (sha256:…, its IRI, or 8 or more hex digits)"));
     if (raw === undefined || raw.trim() === "") return "cancelled";
     const q = idPrefix(raw);
+    if (!q && tooShortId(raw)) {
+      const why = "Give at least 8 hex digits.";
+      this.host.error(why);
+      return why;
+    }
     if (!q) {
       const why = `Not an id: ${raw.trim()} (a claim id is sha256: and 64 hex digits; a short id needs at least 8 hex digits)`;
       this.host.error(why);
@@ -1036,11 +1042,7 @@ export class Workbench {
         found.push({ row: r, kind: isProposal ? (open.has(r["msg"]) ? "decision" : "decided") : "message", ...(viaAbout ? { via: `sha256:${about}` } : {}) });
       }
     }
-    if (found.length === 0) {
-      const why = `No proposal or message with the id ${raw.trim()} in this window.`;
-      this.host.info(why);
-      return why;
-    }
+    if (found.length === 0) return this.openClaimById(q, raw.trim());
     let hit = found[0];
     if (found.length > 1) {
       const labels = found.map((f, i) => `${i + 1}. ${f.row["title"] ?? f.row["msg"]} · ${f.kind === "message" ? "message" : "proposal"} ${hex(f.row["msg"]).slice(0, 8)}${f.via ? ` (copy of ${f.via.slice(7, 15)})` : ""}`);
@@ -1063,6 +1065,102 @@ export class Workbench {
     const text = `${hit.row["title"] ?? idOf(msg)}${copy}: already decided by ${by.join(", ") || "a person"}.`;
     this.host.info(text);
     return text;
+  }
+
+  /** How long the search for a claim by id may take before it says so (cross-scope reads can take a minute). */
+  claimSearchTimeoutMs = 100_000;
+
+  private working<T>(title: string, work: () => Promise<T>): Promise<T> {
+    return this.host.progress ? this.host.progress(title, work) : work();
+  }
+
+  /**
+   * Any claim by an id prefix, when no proposal or message of this window has it: ONE ask for the claims this window
+   * can read (all scopes, the normal ask path, so trust tiers apply). One match opens its Claim page; several: a pick; none
+   * (or only what the window cannot read): said so, never a count or a hint of the rest.
+   */
+  private async openClaimById(prefix: string, shown: string): Promise<string> {
+    this.host.log(`ask sparql claim by id ${prefix}`);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const slow = new Promise<"slow">((r) => { timer = setTimeout(() => r("slow"), this.claimSearchTimeoutMs); });
+    const timedOut = "The search took too long; try a longer id.";
+    try {
+      const out = await this.working(`Looking for claim ${shown}…`, () => Promise.race([this.t.ask({ query: "sparql", sparql: FIND_QUERY, bind: { HEX: prefix }, format: "sparql-results+json", timeoutSeconds: 90 }, { supersede: "claim-by-id" }), slow]));
+      if (out === "slow") {
+        this.host.error(timedOut);
+        return timedOut;
+      }
+      if (!out.ok) {
+        const why = /time.?out|timed out|too long/i.test(`${out.refusal.code} ${out.refusal.reason}`) ? timedOut : `The cockpit refused the search: ${out.refusal.reason}`;
+        this.host.error(why);
+        return why;
+      }
+      this.noteWarnings(warningsOf(out.value));
+      const found = distinctClaims(rowsOf(out.value), prefix);
+      if (found.length === 0) {
+        const why = `No claim with the id ${shown} that this window can read.`;
+        this.host.info(why);
+        return why;
+      }
+      let hit = found[0];
+      if (found.length > 1) {
+        const now = Date.now();
+        const digits = pickDigits(found);
+        const labels = found.map((r) => pickLabel(r, now, digits));
+        const pick = await this.host.pick(`Several claims start with ${shown}: open which?`, labels);
+        if (!pick) return "cancelled";
+        hit = found[labels.indexOf(pick)];
+      }
+      return hit ? await this.openClaim(hit) : "cancelled";
+    } catch (e) {
+      const why = `The search failed: ${e instanceof Error ? e.message : String(e)}`;
+      this.host.error(why);
+      return why;
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
+  /** The read-only Claim page of a claim this window reads: its fields, what it refers to and what answers it. */
+  async openClaim(meta: Row): Promise<string> {
+    const hex = hexOfId(meta["c"]);
+    if (!hex) return "cancelled";
+    const iri = iriOfHex(hex);
+    const bindTerms = { C: { type: "iri" as const, value: iri } };
+    const read = async <R>(sparql: string, map: (r: Row) => R): Promise<R[]> => {
+      const out = await this.t.ask({ query: "sparql", sparql, bindTerms, format: "sparql-results+json", timeoutSeconds: 90 });
+      if (!out.ok) throw new Error(out.refusal.reason);
+      this.noteWarnings(warningsOf(out.value));
+      return rowsOf(out.value).map(map);
+    };
+    try {
+      const [fields, related] = await this.working(`Reading claim ${short8(hex)}…`, () => Promise.all([
+        read(FIELDS_QUERY, (r): FieldRow => ({ p: r["p"] ?? "", o: r["o"] ?? "", ...(r["ref"] ? { ref: true } : {}), ...(r["rt"] ? { rt: r["rt"] } : {}) })),
+        read(RELATED_QUERY, (r): RelatedRow => ({ x: r["x"] ?? "", p: r["p"] ?? "", ...(r["pred"] ? { pred: r["pred"] } : {}), ...(r["s"] ? { s: r["s"] } : {}), ...(r["from"] ? { from: r["from"] } : {}), ...(r["when"] ? { when: r["when"] } : {}), ...(r["title"] ? { title: r["title"] } : {}) })),
+      ]));
+      const subject = claimSubject(iri, meta["pred"]);
+      const nodes = this.packages.slotNodes(subject);
+      const withTitle: Row = { ...meta };
+      this.host.showPanel(
+        `claim:${hex}`,
+        `Claim ${short8(hex)}`,
+        claimPage({ id: `sha256:${hex}`, meta: withTitle, fields, related, now: Date.now(), slots: nodes.map((n) => ({ label: n.label, ...(n.description ? { description: n.description } : {}) })) }, nonce()),
+        (m) => {
+          const msg = (m ?? {}) as { kind?: unknown; id?: unknown; index?: unknown };
+          if (msg.kind === "open" && typeof msg.id === "string" && hexOfId(msg.id) && /^sha256:/.test(msg.id)) void this.openById(msg.id);
+          else if (msg.kind === "slot" && typeof msg.index === "number") {
+            const key = nodes[msg.index]?.command?.args[0];
+            if (typeof key === "string") void this.openSlot(key, subject);
+          }
+        },
+        !this.quiet,
+      );
+      return `Opened the claim sha256:${hex}`;
+    } catch (e) {
+      const why = `The claim could not be read: ${e instanceof Error ? e.message : String(e)}`;
+      this.host.error(why);
+      return why;
+    }
   }
 
   /** S3.7: an option on the Home card: the same checked intent and the same dialog as the Decision panel. */
