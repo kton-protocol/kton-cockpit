@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -308,9 +309,15 @@ func (c *Cockpit) Publish(ctx context.Context, in PublishRequest) (*PublishResul
 			return nil, Refuse("io", "", "could not read the working tree before the run: %v", serr)
 		}
 
-		ran, err = container.Run(ctx, cfg, inBase(base, in.Cmd))
+		ran, err = container.Run(ctx, cfg, inBase(base, in.Cmd), stepPaths(base, in))
 		if err != nil {
 			return nil, Refuse("execution.failed", "SPEC §10", "%v", err)
+		}
+		// An executor without an image says what it ran in only once it has run (ADR-028).
+		if cfg.Raw.Execution.NeedsNoImage() {
+			if envRef, envErr = ranIn(ran.Image, in.EnvRef); envErr != "" {
+				return nil, Refuse("env-ref", "SPEC §7.5", "%s", envErr)
+			}
 		}
 		// The tree after the run, with what the executor reports the command deleted counted as gone.
 		afterRun := func() (container.Snapshot, error) {
@@ -326,7 +333,7 @@ func (c *Cockpit) Publish(ctx context.Context, in PublishRequest) (*PublishResul
 				return nil, Refuse("execution.no-output", "SPEC §10",
 					"the command succeeded in %s but wrote nothing to %s — a record of a run that "+
 						"produced no output asserts work with no result",
-					cfg.Raw.Execution.Image, in.OutputDir)
+					ran.Image, in.OutputDir)
 			}
 			in.Outputs = produced
 		}
@@ -344,14 +351,14 @@ func (c *Cockpit) Publish(ctx context.Context, in PublishRequest) (*PublishResul
 			if len(in.Outputs) == 0 {
 				return nil, Refuse("execution.no-output", "SPEC §10",
 					"the command succeeded in %s but created or changed nothing in %s besides its inputs",
-					cfg.Raw.Execution.Image, in.OutputsIn)
+					ran.Image, in.OutputsIn)
 			}
 		}
 		for _, o := range in.Outputs {
 			if _, statErr := os.Stat(filepath.Join(cfg.RepoRoot, o)); statErr != nil {
 				return nil, Refuse("execution.no-output", "SPEC §10",
 					"the command succeeded in %s but produced no %s — publish declares outputs that must exist afterwards",
-					cfg.Raw.Execution.Image, o)
+					ran.Image, o)
 			}
 		}
 
@@ -541,6 +548,10 @@ func resolveEnvRef(cfg *config.Config, supplied string) (envRef string, errMsg s
 			return "", err.Error()
 		}
 	}
+	if cfg.Raw.Execution.NeedsNoImage() {
+		// Known once the command has run: Publish takes it from the executor (ranIn).
+		return "", ""
+	}
 	if cfg.Raw.Execution.Enabled() {
 		if supplied != "" && supplied != cfg.Raw.Execution.Image {
 			return "", fmt.Sprintf(
@@ -555,6 +566,23 @@ func resolveEnvRef(cfg *config.Config, supplied string) (envRef string, errMsg s
 		return supplied, ""
 	}
 	return cfg.Raw.Environment.EnvRef, ""
+}
+
+// ranIn is the envRef of a run by an executor without an image: what the executor reports it ran
+// in (executor.Result.Image, host:<hostname> for the host executor). A supplied envRef naming
+// something else is refused, as it is where the cockpit runs in an image (SPEC §7.5).
+//
+// The second return value is a non-empty error message.
+func ranIn(ran, supplied string) (string, string) {
+	if ran == "" {
+		return "", "the executor ran the command and did not say where — a record that names no environment the cockpit observed would be a guess"
+	}
+	if supplied != "" && supplied != ran {
+		return "", fmt.Sprintf(
+			"envRef %s was supplied, but this repo ran the command itself on %s — the cockpit records "+
+				"what it ran in, and will not record something else", supplied, ran)
+	}
+	return ran, ""
 }
 
 // resolveEnvironment decides which environment class this publish records.
@@ -810,6 +838,27 @@ var climbsAbove = regexp.MustCompile(`(^|[\s'"=:,;|&<>()])\.\.(/|$|[\s'"=:,;|&<>
 
 // inBase is cmd as run in base: the executor runs a command with the repository as its working
 // directory, so it is told to change there first. The record keeps cmd as given.
+// stepPaths is what a step declares, for an executor that places only that (executor.Step.Paths):
+// its inputs, and as directories its base, its outputDir or outputsIn and the directory of every
+// output (ADR-028 item 3). Every path is repository-relative already (resolveBase).
+func stepPaths(base string, in PublishRequest) []string {
+	var ps []string
+	dir := func(d string) {
+		if d = filepath.ToSlash(filepath.Clean(d)); d != "." && d != "" {
+			ps = append(ps, d+"/")
+		}
+	}
+	dir(base)
+	dir(in.OutputDir)
+	dir(in.OutputsIn)
+	ps = append(ps, in.Inputs...)
+	for _, o := range in.Outputs {
+		dir(filepath.Dir(o))
+	}
+	slices.Sort(ps)
+	return slices.Compact(ps)
+}
+
 func inBase(base, cmd string) string {
 	if base == "" {
 		return cmd

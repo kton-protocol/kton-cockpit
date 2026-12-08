@@ -24,6 +24,7 @@ import (
 
 	"github.com/kton-protocol/kton-cockpit/cockpit"
 	"github.com/kton-protocol/kton-cockpit/cockpit/backend"
+	"github.com/kton-protocol/kton-cockpit/cockpit/executor"
 	"github.com/kton-protocol/kton-cockpit/internal/binaries"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
 	"github.com/kton-protocol/kton-cockpit/internal/verify"
@@ -100,12 +101,24 @@ func runNewFromFoton(ctx context.Context, slug, id string) error {
 
 	fmt.Printf("\n%s/%s — every input matches the hash %s records\n", runsRel(cfg), slug, short16(id))
 	fmt.Printf("  %-11s %s\n", script, graphicOnly(rec.Cmd))
-	if rec.EnvRef != "" && rec.EnvRef != cfg.Raw.Execution.Image {
-		fmt.Printf("\n  it ran in   %s\n  you pin     %s\n", graphicOnly(rec.EnvRef), graphicOnly(orNone(cfg.Raw.Execution.Image)))
-		fmt.Printf("  to run where it ran:  cockpit pin %s\n", graphicOnly(strings.TrimPrefix(rec.EnvRef, "oci://")))
-	}
+	fmt.Print(whereItRan(rec.EnvRef, cfg.Raw.Execution.Image))
 	fmt.Printf("\n  then:  cockpit run %s\n", slug)
 	return nil
+}
+
+// whereItRan is what `run new --from` says about where a record ran, against the image pinned here:
+// an image other than the pinned one with the pin that runs there, a machine without one (ADR-028
+// item 8), nothing when it ran where this repository runs.
+func whereItRan(envRef, pinned string) string {
+	switch {
+	case strings.HasPrefix(envRef, executor.HostPrefix):
+		// A machine is not something the cockpit can pin or start again.
+		return fmt.Sprintf("\n  it ran on   %s — a machine, which the cockpit cannot pin or start again\n", graphicOnly(envRef))
+	case envRef != "" && envRef != pinned:
+		return fmt.Sprintf("\n  it ran in   %s\n  you pin     %s\n  to run where it ran:  cockpit pin %s\n",
+			graphicOnly(envRef), graphicOnly(orNone(pinned)), graphicOnly(strings.TrimPrefix(envRef, "oci://")))
+	}
+	return ""
 }
 
 // addLocators adds to each input of rec the signed locators of its bytes.

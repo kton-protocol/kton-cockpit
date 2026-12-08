@@ -419,8 +419,13 @@ type Execution struct {
 func (r Raw) CommitEnabled() bool { return !r.Repo.IsLocal() && r.Persist.CommitEnabled() }
 func (r Raw) ShareEnabled() bool  { return r.CommitEnabled() && r.Persist.ShareEnabled() }
 
-// Enabled reports whether this repo runs published commands rather than recording them.
-func (e Execution) Enabled() bool { return e.Image != "" }
+// Enabled reports whether this repo runs published commands rather than recording them: an image
+// is configured, or the executor named runs without one (ADR-028).
+func (e Execution) Enabled() bool { return e.Image != "" || e.NeedsNoImage() }
+
+// NeedsNoImage reports that execution.executor names an executor that runs without an image
+// (executor.ImageFree): what a run ran in is then what the executor reports, not execution.image.
+func (e Execution) NeedsNoImage() bool { return e.Executor != "" && executor.NeedsNoImage(e.Executor) }
 
 // EngineOrDefault is the runtime executable to invoke.
 func (e Execution) EngineOrDefault() string {
@@ -994,6 +999,19 @@ func validateExecution(ex Execution, env Environment) error {
 		if err := v.Validate(ex.Options); err != nil {
 			return fmt.Errorf("execution.options: %w", err)
 		}
+	}
+	// An executor that runs without an image records what it reports, so a configured image or
+	// envRef would be a record naming an environment nothing ran in (ADR-028).
+	if ex.NeedsNoImage() {
+		if ex.Image != "" {
+			return fmt.Errorf("execution.image is set, but execution.executor %q runs without an image — the record "+
+				"would name an image nothing ran in. Remove execution.image", ex.Executor)
+		}
+		if env.EnvRef != "" {
+			return fmt.Errorf("environment.envRef is set, but execution.executor %q runs without an image and records "+
+				"where it ran itself — the record would name an environment nothing ran in. Remove environment.envRef", ex.Executor)
+		}
+		return nil
 	}
 	if !strings.HasPrefix(ex.Image, "oci://") {
 		return fmt.Errorf("execution.image must be an oci:// reference, got %q", ex.Image)

@@ -454,6 +454,10 @@ func WorkflowRun(ctx context.Context, c *cockpit.Cockpit, in WorkflowRunRequest)
 	// A step that names its image runs there or not at all: the cockpit runs every step in the
 	// image its configuration pins, so a different one is refused rather than substituted.
 	for _, st := range plan.Steps {
+		if st.Image != "" && cfg.Raw.Execution.NeedsNoImage() {
+			return nil, cockpit.Refuse("workflow.image", "SPEC §7.5", "step %s runs in %s, and this repository runs steps with execution.executor %q, "+
+				"in no image — a step that names its image runs there or not at all", st.ID, st.Image, cfg.Raw.Execution.Executor)
+		}
 		if st.Image != "" && "oci://"+strings.TrimPrefix(st.Image, "oci://") != cfg.Raw.Execution.Image {
 			return nil, cockpit.Refuse("workflow.image", "SPEC §7.5", "step %s runs in %s, and this repository runs steps in %q — "+
 				"set execution.image to that image to run it", st.ID, st.Image, cfg.Raw.Execution.Image)

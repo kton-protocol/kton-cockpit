@@ -743,6 +743,10 @@ func runDoctor(ctx context.Context, args []string) error {
 		}
 		return printReadiness(ctx, cfg)
 	}
+	if cfg.Raw.Execution.NeedsNoImage() {
+		fmt.Printf("execution:      %s, without an image (network allowed: %v)\n", graphicOnly(where(cfg.Raw.Execution)), cfg.Raw.Execution.Network)
+		return printReadiness(ctx, cfg)
+	}
 	fmt.Printf("execution:      %s in %s\n", graphicOnly(cfg.Raw.Execution.EngineOrDefault()), graphicOnly(cfg.Raw.Execution.Image))
 	ver, verr := container.Version(ctx, cfg)
 	if verr != nil {
