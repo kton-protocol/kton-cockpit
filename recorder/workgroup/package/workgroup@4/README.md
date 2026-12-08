@@ -8,7 +8,7 @@ The session module is the only lane control in the workbench: no other session l
 attach. Messages and decisions are read as signed claims through the cockpit, by their own packages, not here.
 What changed from workgroup@3: the Sessions tree names its session column for the surface switch
 (`tree.bySurface: "name"`, ui-shell 08.12.). A workbench that reads the session module's control tree (`session tree`)
-then shows only the chosen surface's sessions (the session nodes below its group), says `held by <who>` on a session a
+then shows only the chosen surface's sessions (the session nodes below its group), says `taken by <who>` (`taken by you` for this window) on a session a
 take holds, and the badge counts what it shows. A workbench without the switch ignores the option: the tree is
 workgroup@3's. Nothing else changed.
 
@@ -27,10 +27,10 @@ Host acts record and sign nothing; a refusal of the command is the failure line.
 
 ## Building and checking it
 
-With ktonpkg v0.11.0 and kton-cockpit v0.5.20 or later (`ui list` shows host sources and side-bar trees); the surface switch needs a workbench that reads `session tree` (ui-shell, extension/surfaces-from-tree) and the session build with #481:
+With ktonpkg v0.11.2 (v0.11.0 refuses the `bySurface` field) and kton-cockpit v0.5.20 or later (`ui list` shows host sources and side-bar trees); the surface switch needs a workbench that reads `session tree` (ui-shell, extension/surfaces-from-tree) and the session build with #481:
 
 ```
-go install github.com/gitmick/ktonpkg/cmd/scope@v0.11.0
+go install github.com/gitmick/ktonpkg/cmd/scope@v0.11.2
 scope verticle out workgroup 4 --src recorder/workgroup/package/workgroup@4 --key workgroup.key
 cockpit install out --allow && cockpit ui list --json
 ```
