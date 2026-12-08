@@ -4,7 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
-import { ownLine, ownRepo, archComposition, withArch, wiringText, type ArchOptions } from "../src/arch/composition.js";
+import { remoteShort, ownLine, ownRepo, archComposition, withArch, wiringText, type ArchOptions } from "../src/arch/composition.js";
 import { readArch, type ArchRead } from "../src/arch/load.js";
 import { deriveInventory } from "../src/arch/inventory.js";
 import { BUILTIN, loadBuiltin } from "../src/packages/vendored.js";
@@ -274,18 +274,20 @@ test("arch: the federation table names each source's remote and branch beside th
     { name: "d", kind: "git", url: "git@bitbucket.org:org/repo.git", readAt: "abc12345def", records: 0, claims: 0, verifiedRecords: 0, verifiedClaims: 0, problem: "no checkout" },
     { name: "l", kind: "dir", path: "/shared/registry", records: 1, claims: 1, verifiedRecords: 1, verifiedClaims: 1 },
   ]) }));
-  assert.deepEqual(b.tables.federations.vars, ["source", "kind", "remote", "branch", "readAt", "claims", "problem"]);
+  assert.deepEqual(b.tables.federations.vars, ["source", "kind", "where", "whereTip", "readAt", "claims", "problem"]);
   assert.deepEqual(b.tables.federations.rows, [
-    { source: "b", kind: "git", remote: "git@bitbucket.org:org/repo.git", branch: "branch-b", readAt: FULL, claims: "2 of 2", problem: "" },
-    { source: "d", kind: "git", remote: "git@bitbucket.org:org/repo.git", branch: "", readAt: "abc12345def", claims: "0 of 0", problem: "could not be read: no checkout" },
-    { source: "l", kind: "dir", remote: "/shared/registry", branch: "", readAt: "", claims: "1 of 1", problem: "" },
+    { source: "b", kind: "git", where: "repo/branch-b", whereTip: "git@bitbucket.org:org/repo.git \u00b7 branch branch-b", readAt: FULL, claims: "2 of 2", problem: "" },
+    { source: "d", kind: "git", where: "repo", whereTip: "git@bitbucket.org:org/repo.git", readAt: "abc12345def", claims: "0 of 0", problem: "could not be read: no checkout" },
+    { source: "l", kind: "dir", where: "registry", whereTip: "/shared/registry", readAt: "", claims: "1 of 1", problem: "" },
   ]);
   const d = b.decl as unknown as Decl;
   const o = (d.parts[1]?.parts?.flatMap((t) => t.blocks).find((x) => x["id"] === "federations") as { options: { cols: string[]; narrowKeep: string[]; line2: string[]; labels: string[] } }).options;
-  assert.deepEqual(o.cols, ["source", "kind", "remote", "branch", "readAt"], "from 560 px: source, kind, remote, branch, read at (at most 5 on line 1; the claims lead line 2)");
-  assert.deepEqual(o.line2, ["claims|Claims", "problem|Problem"]);
-  assert.deepEqual(o.narrowKeep, ["source", "branch", "readAt"], "below 560 px: these on line 1; kind, remote, claims and the problem on line 2");
-  assert.deepEqual(o.labels, ["remote|Remote", "branch|Branch", "readAt|Read at"]);
+  assert.deepEqual(o.cols, ["source", "kind", "where", "readAt", "claims"], "from 560 px: all on line 1");
+  assert.deepEqual(o.narrowKeep, ["source", "where", "readAt"], "below 560 px: these on line 1, kind and claims (and the problem) on line 2");
+  assert.deepEqual(o.line2, ["problem|Problem"]);
+  assert.deepEqual(o.labels, ["where|Remote", "readAt|Read at"]);
+  assert.equal(remoteShort("https://host/org/repo/", "x"), "repo/x");
+  assert.equal(remoteShort("ssh://git@host:2222/org/r.git", undefined), "r");
   assert.ok(!JSON.stringify(b.tables.federations).includes("lastPull"), "the old label is gone: it was never a pull time");
 });
 
