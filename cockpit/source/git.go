@@ -3,8 +3,8 @@ package source
 // git is a source read from a git repository — an aggregation repository that mirrors several
 // participants, or one participant's own, on one of its branches (ADR-027). It is fetched into the
 // repository's source cache, outside the repository, and read from there: an ask does not go to the
-// network. `cockpit federation pull` brings it up to date, so what is read changes only when someone
-// says so.
+// network. A pull brings it up to date (cockpit.PullSources: `cockpit federation pull`, `cockpit sync`, or a
+// listener's own pull every so often, SPEC §12.7), so what is read changes only on a pull.
 //
 //	{"name": "b", "remote": "git@bitbucket.org:org/repo.git", "branch": "persona/b"}   kind git implied
 //	{"name": "hub", "kind": "git", "url": "https://github.com/org/aggregate.git"}       the older spelling

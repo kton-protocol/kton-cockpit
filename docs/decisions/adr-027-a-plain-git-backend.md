@@ -109,7 +109,9 @@ Bitbucket repository, reading the others' branches) needed read-only checkouts a
    no checked-out branch ever blocks a fetch. Several sources on one remote share the bare repository: the first
    read makes it with one fetch; `federation pull` fetches it once per remote and then runs `checkout --detach
    origin/<branch>` in each source's worktree. Nothing is copied into the own registry; the cache stays derived and
-   under the existing source lock. An old per-source clone in the cache is replaced on first read.
+   under the existing source lock. An old per-source clone in the cache is replaced on first read. (A source's copy
+   changes only on a pull: `federation pull`, `sync`, or, since the dryrun1-personas finding fb17f040, a
+   listener's own pull before its passes, SPEC §12.7.)
 
 ## Amendment (build, #420)
 

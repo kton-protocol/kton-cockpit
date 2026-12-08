@@ -13,6 +13,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/kton-protocol/kton-cockpit/cockpit"
 	"github.com/kton-protocol/kton-cockpit/cockpit/backend"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
 )
@@ -50,7 +51,11 @@ func runSync(ctx context.Context, args []string) error {
 		repo.Note = string(mode) + " mode keeps nothing shared — nothing to take in"
 	}
 	emit(repo)
-	if _, err := pullSourcesTo(ctx, cfg, nil, emit); err != nil {
+	pulled, err := cockpit.PullSources(ctx, cfg, "")
+	for _, s := range pulled {
+		emit(s)
+	}
+	if err != nil {
 		return err
 	}
 	if asJSON {
