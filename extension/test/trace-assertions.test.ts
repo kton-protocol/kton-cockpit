@@ -101,7 +101,7 @@ test("view: a call with a mapped assertion shows ✓ or ✗ at its start with th
   const rows = html.split("<li ").slice(1);
   assert.equal(rows.length, 3);
   assert.match(rows[0] as string, /^((?!trace-assertion).)*$/s, "the click has no assertion");
-  assert.match(rows[1] as string, /<span class="amark fail" role="img" aria-label="assertion failed" title="await expect\(page\.locator\(&#39;#s&#39;\)\)\.toHaveText\(&#39;a&#39;\)" data-testid="trace-assertion">✗<\/span> #2 expect toHaveText/);
+  assert.match(rows[1] as string, /<span class="amark fail" role="img" aria-label="assertion failed" title="✗ await expect\(page\.locator\(&#39;#s&#39;\)\)\.toHaveText\(&#39;a&#39;\)" data-testid="trace-assertion">✗<\/span> #2 expect toHaveText/);
   assert.match(rows[2] as string, /class="amark pass" role="img" aria-label="assertion passed"[^>]*>✓<\/span> #3 expect toBeVisible/);
   assert.equal((html.match(/data-testid="trace-assertion"/g) ?? []).length, 2, "the value expect (assertion 2) has no call row");
   assert.equal((html.match(/<polygon class="amark/g) ?? []).length, 3, "all three assertions are on the strip");
@@ -149,4 +149,43 @@ test("rows: the four columns of the assertions record and the mapping become the
   });
   assert.deepEqual(m.artifactOf(cols, row({ assertionsName: "x/a.json" }), value), { run: "r1", name: "x/trace-a.zip", sha256: `sha256:${"a".repeat(64)}` });
   assert.deepEqual(Object.keys(m.artifactColumns(["mappingName=mname"]) as object).includes("mappingName"), true);
+});
+
+const two = (first: string, second: string, third = "pass") => JSON.stringify({ test: "t", file: "f", assertions: [
+  { index: 1, site: "f:1", text: "first", matcher: "m", soft: false, at: at(1200), outcome: first },
+  { index: 2, site: "f:2", text: "second", matcher: "m", soft: false, at: at(1210), outcome: second },
+  { index: 3, site: "f:3", text: "third", matcher: "m", soft: false, at: at(2200), outcome: third },
+] });
+const twoMap = mapping({ map: [
+  { index: 1, site: "f:1", traceMonotonic: 1200, traceCall: "c2", traceStep: "", deltaMs: 0 },
+  { index: 2, site: "f:2", traceMonotonic: 1210, traceCall: "c2", traceStep: "", deltaMs: 0 },
+  { index: 3, site: "f:3", traceMonotonic: 2200, traceCall: "c3", traceStep: "", deltaMs: 0 },
+] });
+const pageOf = (assertions: string) => tracePage("t", TRACE, "N", undefined, assertionsOf(assertions, twoMap, true, TRACE, { sha256: TRACE.sha256, assertions: { sha256: claimed.assertions } }));
+const rowOf = (html: string, i: number) => html.split("<li ").slice(1)[i - 1] as string;
+
+test("view: a call with several mapped assertions shows ✗ when any failed, and the tooltip lists every one", () => {
+  const html = pageOf(two("pass", "fail"));
+  const r = rowOf(html, 2);
+  assert.equal((r.match(/data-testid="trace-assertion"/g) ?? []).length, 1, "one mark on the row");
+  assert.match(r, /<span class="amark fail" role="img" aria-label="assertion failed" title="✓ first\n✗ second" data-testid="trace-assertion">✗<\/span>/);
+  assert.match(r, /title="✓ first\n✗ second"/);
+  const passing = rowOf(pageOf(two("pass", "pass")), 2);
+  assert.match(passing, /class="amark pass"[^>]*title="✓ first\n✓ second"[^>]*>✓<\/span>/);
+  // the order of the marks does not matter: a failure after a pass still shows
+  assert.match(rowOf(pageOf(two("fail", "pass")), 2), /class="amark fail"[^>]*title="✗ first\n✓ second"/);
+});
+
+test("marks: only fail is a failure; any other outcome is unknown: a neutral ? with the value in its tooltip, never a ✗, and it does not start t", () => {
+  const html = pageOf(two("skipped", "pass"));
+  const r = rowOf(html, 2);
+  assert.match(r, /<span class="amark unknown" role="img" aria-label="assertion outcome unknown" title="\? outcome unknown: skipped: first\n✓ second" data-testid="trace-assertion">\?<\/span>/);
+  assert.ok(!r.includes("✗"));
+  // a fail with an unknown one on the same call is still ✗
+  assert.match(rowOf(pageOf(two("skipped", "fail")), 2), /class="amark fail"[^>]*title="\? outcome unknown: skipped: first\n✗ second"/);
+  const marks = assertionMarks(TRACE, parseAssertions(two("skipped", "pass")) as Assertion[], parseMapping(twoMap), claimed);
+  assert.deepEqual(marks.marks.map((m) => [m.failed, m.unknown]), [[false, true], [false, undefined], [false, undefined]]);
+  assert.equal(startWithMarks({ calls: T.calls }, marks), 3, "an unknown outcome is not a failing assertion");
+  assert.match(html, /<polygon class="amark unknown"[^>]*><title>outcome unknown: skipped: first<\/title>/);
+  assert.match(html, /\.tr \.amark\.unknown\{color:var\(--wb-muted\)\}/);
 });
