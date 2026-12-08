@@ -583,3 +583,6 @@ dl.kton-card.kton-tiles > div { min-width: min(88px, 100%); }
   .wb-mark-l2 { display: inline; }
   tr.l2.l2-mark-only { display: table-row; }
 }
+
+/* a callout in a flex row (the head's error lines): its text may shrink and wrap, so a long branch or command never scrolls the view sideways */
+.kton-notice.callout > div, .kton-notice.callout p { min-width: 0; overflow-wrap: anywhere; }

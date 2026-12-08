@@ -472,3 +472,9 @@ test("design: the notice block has an error tone: a callout in the error class",
   const el = await mountOn("notice", { text: "branch mismatch", tone: "error" });
   assert.match(el.innerHTML, /<div class="kton-notice callout error" data-area-notice data-tone="error">/);
 });
+
+test("design: a callout's text (the head's error lines) may shrink and wraps anywhere", async () => {
+  const { readFileSync } = await import("node:fs");
+  const css = readFileSync(join(process.cwd(), "media", "workbench", "design", "workbench.css"), "utf8");
+  assert.match(css, /^\.kton-notice\.callout > div, \.kton-notice\.callout p \{ min-width: 0; overflow-wrap: anywhere; \}$/m);
+});
