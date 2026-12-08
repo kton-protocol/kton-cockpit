@@ -270,3 +270,42 @@ func TestListenRun_TakesPullEvery(t *testing.T) {
 		t.Errorf("pullLines: %q", lines)
 	}
 }
+
+// A remote that stalls (it accepts and never answers, or wants a password nobody types) fails the listener's
+// pull after PullTimeout, and passes go on; before the bound, a stalled pull stopped every pass while it held
+// the sources' lock (kton-review F1 on #447). The listener's git never prompts.
+func TestListen_AStalledRemoteFailsThePullNotThePasses(t *testing.T) {
+	p := newPersonas(t)
+	if _, err := p.f.c.PullSources(context.Background(), ""); err != nil { // the source's copy is there
+		t.Fatal(err)
+	}
+	cfg := filepath.Join(t.TempDir(), "gitconfig")
+	stalled := "ssh://stalled.invalid/x.git"
+	body := "[url \"" + stalled + "\"]\n\tinsteadOf = " + p.shared + "\n\tinsteadOf = file://" + p.shared + "\n"
+	if err := os.WriteFile(cfg, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GIT_CONFIG_GLOBAL", cfg)
+	t.Setenv("GIT_SSH_COMMAND", "sh -c 'sleep 60' --")
+	defer func(d time.Duration) { PullTimeout = d }(PullTimeout)
+	PullTimeout = 500 * time.Millisecond
+
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	defer cancel()
+	var passes int
+	var pullErr string
+	_ = Listen(ctx, p.f.c, ListenRequest{Interval: 100 * time.Millisecond, PullEvery: time.Second}, func(res *PassResult, err error) {
+		if err == nil {
+			passes++
+			if res.PullError != "" {
+				pullErr = res.PullError
+			}
+		}
+	})
+	if passes < 5 {
+		t.Fatalf("want passes to go on while the remote stalls, got %d", passes)
+	}
+	if !strings.Contains(pullErr, "timed out") {
+		t.Errorf("want the stalled pull reported as timed out, got %q", pullErr)
+	}
+}

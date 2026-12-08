@@ -143,3 +143,21 @@ func TestGit_ValidateTheBranchShape(t *testing.T) {
 		}
 	}
 }
+
+// A listener's git never prompts: GIT_TERMINAL_PROMPT=0, and ssh in batch mode unless an ssh command is
+// already set (kton-review F1 on #447). Without the mark, git runs with the environment as it is.
+func TestNonInteractive_TurnsPromptsOff(t *testing.T) {
+	t.Setenv("GIT_SSH_COMMAND", "")
+	t.Setenv("GIT_SSH", "")
+	env := strings.Join(nonInteractiveEnv(nil), "\n")
+	if !strings.Contains(env, "GIT_TERMINAL_PROMPT=0") || !strings.Contains(env, "GIT_SSH_COMMAND=ssh -o BatchMode=yes") {
+		t.Fatalf("want prompts off and ssh in batch mode: %q", env)
+	}
+	t.Setenv("GIT_SSH_COMMAND", "my-ssh")
+	if env := strings.Join(nonInteractiveEnv(nil), "\n"); strings.Contains(env, "BatchMode") {
+		t.Errorf("an ssh command already set is replaced: %q", env)
+	}
+	if nonInteractive(context.Background()) || !nonInteractive(NonInteractive(context.Background())) {
+		t.Error("the mark is not read back")
+	}
+}

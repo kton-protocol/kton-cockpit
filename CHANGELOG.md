@@ -76,7 +76,9 @@ kton-review.
   reached a waiting listener and no rule fired (with `dir` sources, read in place, it did). `Listen` now pulls
   every pullable source before its first pass and then at most every `ListenRequest.PullEvery` (Go `0`: 30 s;
   negative: never; `listen run --pull-every DURATION|off`). A failed pull does not stop the listener: the pass
-  reads what the cache holds and says why in `pullError`; the sources a pull moved are in `pulled` (both additive
+  reads what the cache holds and says why in `pullError`. One pull ends within 20 s and the listener's git never
+  prompts (ssh in batch mode), so a stalled remote or a password prompt fails the pull, not the passes. The sources a
+  pull moved are in `pulled` (both additive
   in the pass's JSON line; `listen run` also writes a line to stderr). Pulling is a Go API now,
   `cockpit.PullSources` / `Cockpit.PullSources`, which `federation pull`, `sync` and the listener call; a source
   that fails no longer keeps the sources after it from being pulled (the error still names it, exit 1)

@@ -7,6 +7,7 @@ package listenmod
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path"
@@ -21,6 +22,7 @@ import (
 
 	"github.com/kton-protocol/kton-cockpit/cockpit"
 	"github.com/kton-protocol/kton-cockpit/cockpit/module"
+	"github.com/kton-protocol/kton-cockpit/cockpit/source"
 	"github.com/kton-protocol/kton-cockpit/cockpit/workflowmod"
 	"github.com/kton-protocol/kton-cockpit/internal/binaries"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
@@ -849,6 +851,11 @@ type ListenRequest struct {
 	As string
 }
 
+// PullTimeout bounds one pull of the listener, well below the default PullEvery: a remote that stalls (a
+// hanging connection) fails that pull, and the pass reads what is there, instead of stopping every pass while
+// the sources' lock is held (kton-review F1 on #447). The listener's git never prompts (source.NonInteractive).
+var PullTimeout = 20 * time.Second
+
 // Listen makes passes until ctx ends (or one, with Once), handing each to report: its result, or the error
 // that made it fail, after which the next pass starts from the same cursor.
 func Listen(ctx context.Context, c *cockpit.Cockpit, in ListenRequest, report func(*PassResult, error)) error {
@@ -886,7 +893,12 @@ func Listen(ctx context.Context, c *cockpit.Cockpit, in ListenRequest, report fu
 		var pullErr error
 		if pullEvery > 0 && (lastPull.IsZero() || time.Since(lastPull) >= pullEvery) {
 			// Before the pass, not inside it: the pull holds the sources' cache alone, the pass's reads share it.
-			pulled, pullErr = pullSources(ctx, c)
+			pctx, cancel := context.WithTimeout(source.NonInteractive(ctx), PullTimeout)
+			pulled, pullErr = pullSources(pctx, c)
+			if pullErr != nil && errors.Is(pctx.Err(), context.DeadlineExceeded) {
+				pullErr = fmt.Errorf("the pull timed out after %s: %w", PullTimeout, pullErr)
+			}
+			cancel()
 			lastPull = time.Now()
 		}
 		res, err := l.Pass(ctx, cursor)

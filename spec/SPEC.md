@@ -2609,9 +2609,13 @@ templates, fields, workflows and holes, and no consumer's vocabulary.
   the source cache's lock while no read of the pass holds it. A pull that fails MUST NOT stop the listener: the
   pass MUST read what the source's copy holds and say why in `pullError`; `pulled` lists the sources the pull
   moved. Without a pull, a claim pushed to a git source never reaches a listener (dryrun1-personas fb17f040).
+  One pull MUST end within `PullTimeout` (20 s), and the listener's git MUST NOT prompt (no terminal prompt, ssh
+  in batch mode): a remote that stalls or wants a password fails that pull (`pullError` says it timed out) and
+  the passes go on (kton-review F1 on #447).
   Checked by `TestListen_PullsGitSourcesOnItsOwn` (and its negative control, pulling off),
   `TestListen_PullsAtMostOncePerPullEvery`, `TestListen_AFailedPullIsReportedAndThePassRuns`,
-  `TestListenRun_TakesPullEvery`.
+  `TestListenRun_TakesPullEvery`, `TestListen_AStalledRemoteFailsThePullNotThePasses`,
+  `TestNonInteractive_TurnsPromptsOff`.
 - A listener that started at a cursor (`--since`) MUST NOT run a match from a registry the feed names
   `reread` (renumbered, or a source that joined after the cursor) in that pass; it MUST be reported skipped.
   A source's claims that arrive after it was read to its end run as any other. A listener that started at the

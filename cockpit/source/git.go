@@ -25,6 +25,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -32,6 +33,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/kton-protocol/kton-cockpit/internal/gitrepo"
 )
@@ -107,8 +109,16 @@ func sharedOf(ctx context.Context, cache string) *Shared {
 
 // gitRun runs git; a variable so a test can count what goes to the network.
 var gitRun = func(ctx context.Context, args ...string) (string, error) {
-	out, err := exec.CommandContext(ctx, "git", args...).CombinedOutput()
+	cmd := exec.CommandContext(ctx, "git", args...)
+	cmd.WaitDelay = 2 * time.Second // a child git started (ssh) that outlives git's kill must not hold the pipes
+	if nonInteractive(ctx) {
+		cmd.Env = nonInteractiveEnv(os.Environ())
+	}
+	out, err := cmd.CombinedOutput()
 	if err != nil {
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return string(out), fmt.Errorf("git %s: timed out", args[0])
+		}
 		return string(out), fmt.Errorf("git %s: %s", args[0], strings.TrimSpace(string(out)))
 	}
 	return strings.TrimSpace(string(out)), nil
@@ -293,3 +303,29 @@ func (gitKind) Pull(ctx context.Context, s Spec, base, cache string) (was, now s
 }
 
 func init() { Register("git", gitKind{}) }
+
+type nonInteractiveKey struct{}
+
+// NonInteractive marks ctx so the git a source runs under it never asks anyone: no password prompt
+// (GIT_TERMINAL_PROMPT=0), and ssh in batch mode, so a remote that wants a password or a host key answer
+// fails at once instead of waiting on a terminal nobody watches (a listener in tmux; kton-review F1 on #447).
+// A person's own federation pull is left interactive.
+func NonInteractive(ctx context.Context) context.Context {
+	return context.WithValue(ctx, nonInteractiveKey{}, true)
+}
+
+func nonInteractive(ctx context.Context) bool {
+	v, _ := ctx.Value(nonInteractiveKey{}).(bool)
+	return v
+}
+
+// nonInteractiveEnv is env with git's prompts off; an ssh command already set is kept (a test or a user's
+// own), with -o BatchMode=yes added when it runs plain ssh.
+func nonInteractiveEnv(env []string) []string {
+	out := append([]string{}, env...)
+	out = append(out, "GIT_TERMINAL_PROMPT=0")
+	if os.Getenv("GIT_SSH_COMMAND") == "" && os.Getenv("GIT_SSH") == "" {
+		out = append(out, "GIT_SSH_COMMAND=ssh -o BatchMode=yes")
+	}
+	return out
+}
