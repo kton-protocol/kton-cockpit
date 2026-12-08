@@ -495,3 +495,38 @@ func TestAskKept_ARecordIsReadOnlyAsItself(t *testing.T) {
 		t.Errorf("a five-digit start was not refused: %v", err)
 	}
 }
+
+// The batch path does as say does: a record and bytes a pending say left behind go with the next batch, even
+// one that keeps nothing shared itself (kton-review N8 on #442).
+func TestSayBatch_ARecordLeftByAPendingSayGoesWithTheNext(t *testing.T) {
+	ctx := context.Background()
+	r, _, c := keptFixture(t)
+	r.Write(t, "data/tracked.csv", "a,b\n1,2\n")
+	gitTrack(t, r, "data/tracked.csv")
+	undo := gitops.SetLockWaitForTest(300 * time.Millisecond)
+	lock := filepath.Join(r.Root, ".git", "index.lock")
+	if err := os.WriteFile(lock, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	res, err := c.Say(ctx, SayRequest{Subject: "data/tracked.csv", Template: "describes", Fields: map[string]string{"value": "v"}})
+	if err != nil || res.Pending == nil {
+		t.Fatalf("want the first say pending: %+v, %v", res, err)
+	}
+	if err := os.Remove(lock); err != nil {
+		t.Fatal(err)
+	}
+	undo()
+	r.Write(t, "scratch.txt", "untracked")
+	if _, err := c.SayBatch(ctx, SayBatchRequest{Claims: []SayRequest{
+		{Subject: "scratch.txt", Template: "describes", Fields: map[string]string{"value": "w"}},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	out, err := exec.Command("git", "-C", r.Root, "status", "--porcelain", "--", ".kton/kept", ".kton/blobs").CombinedOutput()
+	if err != nil {
+		t.Fatalf("git status: %v %s", err, out)
+	}
+	if s := strings.TrimSpace(string(out)); s != "" {
+		t.Fatalf("want the pending say's record and bytes committed by the next batch, still uncommitted:\n%s", s)
+	}
+}
