@@ -208,3 +208,43 @@ test("gate: an ask with background: true (a marker's kept ask, the lines of an e
   await Promise.all([b1, b2, v1, v2, v3]);
   assert.deepEqual(asked.at(-1), "kept");
 });
+
+test("gate: with both slots taken, a waiting view ask starts before an offered background ask when a slot frees", async () => {
+  const g = new AskGate();
+  await g.run(async () => 0); // warm
+  const order: string[] = [];
+  const d1 = deferred<void>();
+  const d2 = deferred<void>();
+  const r1 = g.run(async () => { await d1.promise; });
+  const r2 = g.run(async () => { await d2.promise; });
+  await tick();
+  const view = g.run(async () => { order.push("view"); });
+  const bg = g.run(async () => { order.push("background"); }, undefined, true);
+  await tick();
+  assert.deepEqual(order, [], "both slots are taken: neither has started");
+  d1.resolve();
+  await tick();
+  assert.equal(order[0], "view", "the view ask took the slot that freed: it started first");
+  d2.resolve();
+  await Promise.all([r1, r2, view, bg]);
+  assert.deepEqual(order, ["view", "background"], "the background ask after it");
+});
+
+test("gate: a background ask is never started while a view ask waits, even in a moment a slot is free (the rule the markers' priority rests on)", async () => {
+  const g = new AskGate();
+  await g.run(async () => 0); // warm
+  // a view ask waiting while a slot is free: the moment between a slot freeing and the queue being drained
+  const internals = g as unknown as { inFlight: number; waiting: Array<{ go: () => void; drop: (e: unknown) => void }> };
+  internals.inFlight = 1;
+  internals.waiting.push({ go: () => undefined, drop: () => undefined });
+  let started = false;
+  const bg = g.run(async () => { started = true; }, undefined, true);
+  await tick();
+  assert.equal(started, false, "it waits behind the view ask");
+  // the view ask goes: the background ask may now run
+  internals.waiting.length = 0;
+  internals.inFlight = 0;
+  (g as unknown as { release(): void }).release();
+  await bg;
+  assert.equal(started, true);
+});

@@ -583,6 +583,10 @@ dl.kton-card.kton-tiles > div { min-width: min(88px, 100%); }
    narrow layout, 560 px). The words are the same in both. */
 .tbl-wrap { container-type: inline-size; container-name: wbrows; }
 .wb-mark-l2, tr.l2.l2-mark-only { display: none; }
+/* a marked column that sits on line 2 at every width: its marker leads line 2 at every width, and the copy after its value is not drawn */
+.wb-mark-l2.wb-mark-l2-always { display: inline; }
+.l2i.wb-mark-l2-always + .l2i::before { content: "· "; }
+.l2i .wb-mark-inline { display: none; }
 @container wbrows (max-width: 560px) {
   .wb-mark-inline { display: none; }
   .wb-mark-l2 { display: inline; }
