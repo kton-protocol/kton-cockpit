@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { StdioTransport } from "../src/transport/stdio.js";
 import { TransportNotSent, TransportTimeout } from "../src/transport/port.js";
+import { lateNotice } from "../src/transport/late.js";
 import { sparqlResultsOf } from "../src/ui/queries.js";
 
 const FAKE = join(process.cwd(), "test", "fixtures", "fake-serve.mjs");
@@ -343,4 +344,29 @@ test("stdio: ask kept goes over serve's ask with query kept and the claim id, an
   } finally {
     t.dispose();
   }
+});
+
+test("stdio: a say/batch that timed out and then answers after all is told with its ids and asks for a refresh; one refused after storing says so; one with nothing stored only says why", async () => {
+  const batch = (text: string) => [1, 2, 3].map(() => ({ template: "note", subject: `sha256:${"a".repeat(64)}`, fields: { text }, as: "qa-decider" }));
+  for (const [text, want] of [["late", { info: /^The earlier batch was signed after all: 3 claims \(11111111, 22222222, 33333333\)$/, refresh: true }], ["late-refused", { info: /^The earlier batch was refused after storing 2 claims \(11111111, 22222222\): the substrate refused claim 3$/, refresh: true }]] as const) {
+    const { t } = transport(250, { FAKE_SERVE_METHODS: "say,say/batch" });
+    const late: Array<Parameters<typeof lateNotice>[0]> = [];
+    t.onLateAnswer = (a) => late.push(a);
+    try {
+      await assert.rejects(t.sayBatch(batch(text)), (e: Error) => e instanceof TransportTimeout);
+      await new Promise((r) => setTimeout(r, 700));
+      assert.equal(late.length, 1, text);
+      const n = lateNotice(late[0] as Parameters<typeof lateNotice>[0]);
+      assert.match(n.info ?? "", want.info);
+      assert.equal(n.refresh, want.refresh);
+      assert.match(n.log, /^say\/batch answered after all/);
+    } finally {
+      t.dispose();
+    }
+  }
+  const plain = lateNotice({ method: "say/batch", id: 1, failed: "timed out", error: { code: -32001, message: "no", data: { reason: "claim 2: refused" } } });
+  assert.deepEqual([plain.info, plain.refresh], ["The earlier batch was refused: claim 2: refused", false]);
+  const say = lateNotice({ method: "say", id: 1, failed: "timed out", result: { claimId: `sha256:${"d".repeat(64)}` } });
+  assert.deepEqual([say.info, say.refresh], [`The say that failed (timed out) was signed after all: sha256:${"d".repeat(64)}`, true], "a late say is as before");
+  assert.deepEqual([lateNotice({ method: "ask", id: 1, failed: "x" }).info, lateNotice({ method: "ask", id: 1, failed: "x" }).refresh], [undefined, false]);
 });
