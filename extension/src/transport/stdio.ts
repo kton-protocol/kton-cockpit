@@ -116,7 +116,7 @@ export class StdioConnection {
   readonly calls: string[] = [];
   /** The methods `initialize` answered that the cockpit serves (its `methods`); empty when it names none. */
   private served: readonly string[] = [];
-  /** initialize's `features` (kton-cockpit #510), when it sends a list: a list is the whole answer, none means the cockpit does not say */
+  /** initialize's `cockpit.features` (kton-cockpit #510), when it sends a list: a list is the whole answer, none means the cockpit does not say */
   private featureList: readonly string[] | undefined;
 
   /** Who hears the change events, and whether this connection's cockpit delivers them now. */
@@ -274,7 +274,8 @@ export class StdioConnection {
         (init) => {
           const m = (init as { methods?: unknown } | null | undefined)?.methods;
           this.served = Array.isArray(m) ? m.filter((x): x is string => typeof x === "string") : [];
-          const fl = (init as { features?: unknown } | null | undefined)?.features;
+          // serve's initialize result carries the build under `cockpit` (ServeInitResult): its features are cockpit.features
+          const fl = (init as { cockpit?: { features?: unknown } } | null | undefined)?.cockpit?.features;
           this.featureList = Array.isArray(fl) ? fl.filter((x): x is string => typeof x === "string") : undefined;
           // asked for and accepted: the events come (an answer that says `events: false` says it does not)
           this.tell("events" in asked && (init as { events?: unknown } | null | undefined)?.events !== false);

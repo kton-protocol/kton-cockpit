@@ -73,7 +73,7 @@ function handle(m) {
       initialized = false;
       return send({ id, error: { code: -32602, message: "initialize: unknown field events" } });
     }
-    send({ id, result: { repoRoot: params.root, ...(process.env.FAKE_SERVE_METHODS ? { methods: process.env.FAKE_SERVE_METHODS.split(",") } : {}), ...(process.env.FAKE_SERVE_FEATURES !== undefined ? { features: process.env.FAKE_SERVE_FEATURES.split(",").filter(Boolean) } : {}) } });
+    send({ id, result: { repoRoot: params.root, ...(process.env.FAKE_SERVE_METHODS ? { methods: process.env.FAKE_SERVE_METHODS.split(",") } : {}), ...(process.env.FAKE_SERVE_FEATURES !== undefined ? { cockpit: { features: process.env.FAKE_SERVE_FEATURES.split(",").filter(Boolean) } } : {}) } });
     if (params.events !== undefined && process.env.FAKE_SERVE_EVENTS) {
       JSON.parse(process.env.FAKE_SERVE_EVENTS).forEach((p, i) => setTimeout(() => send({ method: p.pullFailed ? "events/sourcePullFailed" : p.pulled ? "events/sourcePulled" : p.said ? "events/said" : "events/indexMoved", params: p }), 30 * (i + 1)));
     }
