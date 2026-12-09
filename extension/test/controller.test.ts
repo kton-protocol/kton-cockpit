@@ -1880,6 +1880,7 @@ function fakeEvents(offer: boolean) {
     src: { events: async (x: import("../src/transport/port.js").EventsListener) => ((l = x), offer) },
     live: (v: boolean) => l?.state?.(v),
     moved: (ev: Partial<import("../src/events.js").IndexMoved>) => l?.moved({ slot: "s1", all: false, scopes: [], ...ev }),
+    run: (ev: import("../src/events.js").RunEvent) => l?.run?.(ev),
     get listening() { return l !== undefined; },
   };
 }
@@ -3942,4 +3943,135 @@ test("print jobs tree: the tree below the root goes to the output channel and th
   assert.ok(ids.includes("ktonWorkbench.printJobsTree"));
   const pkg = JSON.parse(readFileSync(join(process.cwd(), "package.json"), "utf8")) as { contributes: { commands: Array<{ command: string; title: string }> } };
   assert.equal(pkg.contributes.commands.find((c) => c.command === "ktonWorkbench.printJobsTree")?.title, "kton workbench: print jobs tree");
+});
+
+// ---- the job monitor, PR 1: origins, feature gating, the status item
+
+const ACT_ORIGIN = { kind: "act", package: "p1", composition: "c1", part: "a", act: "render", identity: "qa-decider" };
+const RUN_ROW = (id: string, state: string, extra: Record<string, unknown> = {}) => ({ id, kind: "workflow", state, start: "2026-12-09T10:00:00Z", origin: ACT_ORIGIN, ...extra });
+function runsTransport(o: { available?: boolean; rows?: unknown[]; start?: Record<string, unknown> } = {}) {
+  const t = new FakeTransport();
+  const calls = { list: 0, started: [] as unknown[], available: 0 };
+  const x = t as unknown as Record<string, unknown>;
+  if (o.available !== undefined) {
+    x["runsAvailable"] = async () => (calls.available++, o.available as boolean);
+    x["runList"] = async () => (calls.list++, { ok: true, value: o.rows ?? [] });
+  }
+  x["workflowRun"] = async (req: unknown) => (calls.started.push(req), { ok: true, value: o.start ?? { runId: "run-20261209T100000Z-abcdef0123456789" } });
+  return { t, calls };
+}
+const startRun = (wb: Workbench, where = { package: "p1", composition: "c1", part: "a", act: "render" }) => (wb.packages as unknown as { startRun: (r: string, h: Record<string, string>, w: typeof where) => Promise<string> }).startRun("render", { source: "x" }, where);
+
+test("jobs: a run act starts with the act's origin and this window's identity; over serve the answer is the id at once and the status item counts it, with the notice that it stops with the window", async () => {
+  const { t, calls } = runsTransport({ available: true });
+  const { h, wb } = await setup({}, t);
+  const msg = await startRun(wb);
+  assert.deepEqual(calls.started, [{ workflow: "render", bind: { source: "x" }, origin: ACT_ORIGIN }]);
+  assert.equal(msg, "started render · run 23456789 · it stops if this window closes");
+  assert.equal(h.status.get("jobs"), "$(sync~spin) 1 job running");
+  assert.equal(h.statusCommand.get("jobs"), "ktonWorkbench.showJobs", "a click shows the jobs");
+});
+
+test("jobs: on the command line the run ends before it answers: 'ran', no background run, no item", async () => {
+  const { t, calls } = runsTransport({ available: true, start: { name: "render", dir: "work/render", runId: "run-x" } });
+  const { h, wb } = await setup({}, t);
+  assert.equal(await startRun(wb), "ran render");
+  assert.equal(calls.started.length, 1);
+  assert.ok(!h.status.get("jobs"));
+});
+
+test("jobs: the events change the item: running, then done; a failure of a run this window started is announced until the jobs are shown; cancelled is never counted", async () => {
+  const { t } = runsTransport({ available: true });
+  const { h, wb, ev } = await withEvents(true, t as never);
+  await startRun(wb);
+  ev.run({ phase: "state", id: "run-20261209T100000Z-abcdef0123456789", kind: "workflow", state: "running" });
+  assert.equal(h.status.get("jobs"), "$(sync~spin) 1 job running");
+  ev.run({ phase: "finished", id: "run-20261209T100000Z-abcdef0123456789", kind: "workflow", state: "failed", error: "step 2: boom", end: "2026-12-09T10:02:00Z" });
+  assert.equal(h.status.get("jobs"), "$(error) 1 job failed");
+  assert.ok(!h.statusTone.get("jobs"), "plain colour");
+  ev.run({ phase: "started", id: "other", kind: "workflow", state: "running", origin: { ...ACT_ORIGIN, act: "other" } });
+  ev.run({ phase: "finished", id: "other", kind: "workflow", state: "cancelled", error: "the serve connection ended" });
+  assert.equal(h.status.get("jobs"), "$(error) 1 job failed", "a cancelled run is not counted");
+  await wb.showJobs();
+  assert.ok(!h.status.get("jobs"), "shown: the news is gone");
+});
+
+test("jobs: a cockpit without the feature gets no run call at all (not even at the start), and no item", async () => {
+  const { t, calls } = runsTransport({ available: false, rows: [RUN_ROW("r1", "running")] });
+  const { h, wb } = await setup({}, t);
+  await wb.refresh();
+  await wb.refresh();
+  assert.equal(calls.list, 0);
+  assert.ok(calls.available >= 1, "asked once: the answer is kept");
+  assert.equal(calls.available, 1);
+  assert.ok(!h.status.get("jobs"));
+  // a transport with no run methods at all
+  const plain = await setup();
+  await plain.wb.refresh();
+  assert.ok(!plain.h.status.get("jobs"));
+});
+
+test("jobs: the list seeds the item at the start; with no events the poll reads it again every tick; with events live it does not", async () => {
+  const rows = [RUN_ROW("r1", "running")];
+  const a = runsTransport({ available: true, rows });
+  const noEvents = await withEvents(false, a.t as never);
+  assert.equal(noEvents.h.status.get("jobs"), "$(sync~spin) 1 job running", "read at the start");
+  const before = a.calls.list;
+  await noEvents.wb.refresh();
+  await noEvents.wb.refresh();
+  assert.ok(a.calls.list >= before + 2, "no events: every poll tick reads the run list");
+  rows[0] = RUN_ROW("r1", "failed", { error: "x" }) as never;
+  const m = runsTransport({ available: true, rows });
+  const live = await withEvents(true, m.t as never);
+  live.ev.live(true);
+  live.ev.run({ phase: "started", id: "r9", kind: "workflow", state: "running", origin: ACT_ORIGIN });
+  const seeded = m.calls.list;
+  await live.wb.refresh();
+  await live.wb.refresh();
+  assert.equal(m.calls.list, seeded, "events live and run events heard: the tick does not read the list again");
+  // the connection ends: the poll takes over
+  live.ev.live(false);
+  await live.wb.refresh();
+  assert.ok(m.calls.list > seeded);
+});
+
+test("jobs: a failure found by the poll's list is announced as one an event named", async () => {
+  const rows: unknown[] = [RUN_ROW("run-20261209T100000Z-abcdef0123456789", "running")];
+  const { t } = runsTransport({ available: true, rows });
+  const { h, wb } = await withEvents(false, t as never);
+  await startRun(wb);
+  assert.equal(h.status.get("jobs"), "$(sync~spin) 1 job running");
+  rows[0] = RUN_ROW("run-20261209T100000Z-abcdef0123456789", "failed", { error: "boom" });
+  await wb.refresh();
+  assert.equal(h.status.get("jobs"), "$(error) 1 job failed");
+});
+
+test("jobs: show jobs prints the tree with the runs placed in it, opens the channel and clears the news", async () => {
+  const { jobsFixture } = await import("./jobs-fixture.js");
+  const { t } = runsTransport({ available: true, rows: [RUN_ROW("run-20261209T100000Z-aaaaaaaa11111111", "failed", { error: "x" })] });
+  const { h, wb } = await withEvents(false, t as never);
+  (wb.packages as unknown as { loaded: unknown }).loaded = { ...jobsFixture(), entries: [], controls: new Map(), refusals: [], versions: [], notAdmitted: [], byHash: new Map() };
+  await wb.showJobs();
+  const printed = h.logs.find((l) => l.startsWith("jobs tree of p1/c1")) ?? "";
+  assert.match(printed, /\n {2}a \[part\] \$\(error\) 1 /, "the part the run's origin names carries the badge");
+  assert.match(printed, /jobs:\n {2}\$\(error\) failed · p1\/c1\/a · render · run 11111111/);
+  assert.equal(h.logOpened, 1);
+});
+
+test("jobs: a template with an optional string field origin gets the act's origin as JSON; one without the field, or with a value already given, is left alone", async () => {
+  const REQ: TemplateInfo = { name: "ask-thing", package: "p1", fields: { text: { type: "string" }, origin: { type: "string" } } };
+  const PLAIN: TemplateInfo = { name: "plain-thing", package: "p1", fields: { text: { type: "string" } } };
+  const t = new FakeTransport();
+  t.templateList = [...TEMPLATES, REQ, PLAIN];
+  const { h, wb } = await setup({}, t);
+  h.confirmAnswer = true;
+  const ctl = (template: string) => ({ package: "p1", name: template, template, kind: "record" as const, decl: {} }) as never;
+  await wb.signAct(ctl("ask-thing"), sha("1"), { text: "go" }, "Ask", undefined, { origin: ACT_ORIGIN });
+  assert.equal(t.says.at(-1)?.fields?.["origin"], JSON.stringify(ACT_ORIGIN));
+  await wb.signAct(ctl("plain-thing"), sha("1"), { text: "go" }, "Ask", undefined, { origin: ACT_ORIGIN });
+  assert.equal(t.says.at(-1)?.fields?.["origin"], undefined, "no such field: nothing invented");
+  await wb.signAct(ctl("ask-thing"), sha("1"), { text: "go", origin: "mine" }, "Ask", undefined, { origin: ACT_ORIGIN });
+  assert.equal(t.says.at(-1)?.fields?.["origin"], "mine", "a value already there stays");
+  await wb.signAct(ctl("ask-thing"), sha("1"), { text: "go" }, "Ask");
+  assert.equal(t.says.at(-1)?.fields?.["origin"], undefined, "no origin known: nothing");
 });

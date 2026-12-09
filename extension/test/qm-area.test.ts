@@ -324,10 +324,10 @@ test("T21: a record query answering two current rows opens nothing (no subject, 
   assert.match(JSON.stringify(w.posts.at(-1)), /not one current record of Deviations \(2 rows\): nothing opened/);
 });
 
-/** An act's `into` without its signed callback (a function: the host passes one for a nudge line; not compared here). */
+/** An act's `into` without its signed callback (a function: the host passes one for a nudge line) and its origin (the job monitor's, where the act is): not compared here. */
 function withoutSigned<T>(into: T): T {
   if (!into || typeof into !== "object") return into;
-  const { signed: _signed, ...rest } = into as Record<string, unknown>;
+  const { signed: _signed, origin: _origin, ...rest } = into as Record<string, unknown>;
   return rest as T;
 }
 

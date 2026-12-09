@@ -19,7 +19,7 @@ export interface TreeNode {
   readonly accessibilityLabel?: string;
 }
 
-export type StatusId = "identity" | "mode" | "poll" | "decisions" | "surface" | "slots" | "index" | "transport" | "warning" | "problems";
+export type StatusId = "identity" | "mode" | "poll" | "jobs" | "decisions" | "surface" | "slots" | "index" | "transport" | "warning" | "problems";
 export type ViewId = "home" | "inbox";
 
 import type { LeafViewer, LoadedViewer } from "../packages/model.js";

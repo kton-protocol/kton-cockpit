@@ -83,6 +83,17 @@ export function cockpitFeatures(text: string): readonly string[] | undefined {
   return undefined;
 }
 
+/**
+ * What a workflow run answered: over serve (`workflow/run`) the run's id at once and the run still going (`background`); on the command line the answer
+ * comes when the run ended and names its work folder. The one place a field of that answer is read; the rest of the shell reads none (review check 5).
+ */
+export function runStartedOf(out: Outcome<Readonly<Record<string, unknown>>>): { readonly runId?: string; readonly background: boolean } {
+  if (!out.ok) return { background: false };
+  const id = out.value["runId"];
+  const runId = typeof id === "string" && id !== "" ? id : undefined;
+  return { ...(runId ? { runId } : {}), background: runId !== undefined && out.value["name"] === undefined };
+}
+
 /** The feature word `runs` (kton-cockpit #562): workflow/run answering its id at once, run/list, run/status and the run events. A cockpit without a feature list has none. */
 export function cockpitHasRuns(text: string): boolean {
   return cockpitFeatures(text)?.includes("runs") ?? false;

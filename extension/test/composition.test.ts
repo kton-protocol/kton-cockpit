@@ -358,3 +358,25 @@ test("partition: a claim-check entry is neither rendered as a view nor listed as
   assert.deepEqual(rendered.map((x) => x.slot), ["review-view"]);
   assert.deepEqual(listed.map((x) => x.slot), ["sidebar-ad"], "an unknown slot is still listed");
 });
+
+test("a run act and a sign act go to the backend with where they are: the composition's package and name, the part path of the use, the act's own name (the job monitor's origin)", async () => {
+  const l = await goodPackage();
+  const plan = await planEntry(l.entries[0] as SlotEntry, SUBJECT, l, "qa-decider", async () => ({ results: { bindings: [] } }));
+  const use = plan.uses[0] as Plan["uses"][number];
+  (use as unknown as { acts?: unknown[] }).acts = [...(use.acts ?? []), { intent: "run", label: "Render", ray: "render", fields: {} }];
+  const section = (use as unknown as { section: string }).section;
+  const { backend, calls } = backendLog();
+  const seen: unknown[] = [];
+  backend.run = async (ray, holes, where) => (seen.push({ ray, holes, where }), "ran");
+  const act = backend.act;
+  backend.act = async (...a) => (seen.push({ act: a[0].name, where: a[11] }), act(...a));
+  const posted: unknown[] = [];
+  const h = new CompositionHost(plan, l, backend, { post: (m) => posted.push(m), log: () => undefined });
+  await h.onMessage({ type: "kton:intent", intent: { id: "i1", kind: "run", ray: "render", from: use.key } });
+  assert.ok(seen[0], JSON.stringify(posted));
+  assert.deepEqual(seen[0], { ray: "render", holes: {}, where: { package: plan.root.package, composition: plan.root.composition, part: section, act: "render" } });
+  await h.onMessage({ type: "kton:intent", intent: { id: "i2", kind: "sign", from: use.key, about: SUBJECT.claim, fields: {}, control: { package: "hostile-good", name: "approve" } } });
+  const signed = seen.find((x) => (x as { act?: string }).act === "approve") as { where?: unknown } | undefined;
+  assert.deepEqual(signed?.where, { package: plan.root.package, composition: plan.root.composition, part: section, act: "approve" });
+  void calls;
+});
