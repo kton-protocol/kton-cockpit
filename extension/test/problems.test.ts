@@ -420,3 +420,21 @@ test("unusable: usable: false without a refusal is not the one in use while anot
   const only = await loadPackages({ packages: [{ ...one.pkg, usable: false }] } as UiListing, reader(one));
   assert.ok(Object.keys(only.packages).includes("hostile-good"));
 });
+
+test("unusable: another package of the same name (another package id), refused as package.unusable because its revisions fork, stays a refusal beside the one that loads", async () => {
+  const { loadPackages } = await import("../src/packages/model.js");
+  const { deriveInventory } = await import("../src/arch/inventory.js");
+  const one = slotted("1"), two = slotted("2");
+  assert.equal(one.pkg.package, two.pkg.package, "the older-install tests rely on both rows sharing the package id");
+  const FORK = [{ file: "", code: "package.unusable", reason: "installed more than once, as revisions neither of which follows the other" }];
+  const other = { ...one, pkg: { ...one.pkg, package: `sha256:${"b".repeat(64)}`, refused: FORK } };
+  const listing = { packages: [other.pkg, two.pkg] } as UiListing;
+  const l = await loadPackages(listing, reader(one, two));
+  assert.deepEqual(l.refusals.map((r) => r.reason), [FORK[0]?.reason], "the other package's refusal stays");
+  assert.deepEqual(l.versions, [], "another package is no version of this one");
+  const inv = deriveInventory({ listing, loaded: l, templates: [], queries: [] });
+  assert.equal(inv.packages[0]?.state, "refused", "the other package's row is a refusal, not 'installed, not loaded'");
+  const w = world(() => [other, two]);
+  await w.area.refresh();
+  assert.deepEqual(w.problems.visible().map((p) => p.message), [`Package hostile-good not loaded: ${FORK[0]?.reason}`]);
+});

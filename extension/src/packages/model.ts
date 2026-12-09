@@ -409,9 +409,12 @@ export async function loadPackages(listing: UiListing, read: ReadBlob, vendored:
     const pool = vs.some((v) => v.usable !== false) ? vs.filter((v) => v.usable !== false) : vs;
     const one = pickVersion(pool);
     used.add(one);
-    for (const u of unusableOf.get(name) ?? []) if (u !== one) folded.add(u);
+    // only installs of the same package (id) are its versions: another package of the name, refused as package.unusable (its revisions fork,
+    // kton-review F1 on #514), stays the refusal it is
+    const mine = (unusableOf.get(name) ?? []).filter((u) => u !== one && u.package !== "" && u.package === one.package);
+    for (const u of mine) folded.add(u);
     // versions are revisions: one revision installed in two places is one version, no problem (kton-review F1 on #504)
-    const others = [...new Set([...vs, ...(unusableOf.get(name) ?? [])].map((v) => v.revision).filter((r) => r !== one.revision))];
+    const others = [...new Set([...vs, ...mine].map((v) => v.revision).filter((r) => r !== one.revision))];
     if (others.length > 0) versions.push({ name, used: one.revision, others });
   }
   const byHash = new Map<string, Map<string, PackageFile>>();
