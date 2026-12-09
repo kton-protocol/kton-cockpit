@@ -48,6 +48,7 @@
   "page": "literal",
   "pageSize": "literal",
   "target": "literal",
+  "subject": "literal",
   "choices": {
    "set": "literal"
   },
@@ -119,7 +120,8 @@
   "chunk": "literal",
   "openLabel": "literal",
   "ellipsis": "literal",
-  "groupCount": "literal"
+  "groupCount": "literal",
+  "notCounted": "literal"
  },
  "emits": {
   "select": {

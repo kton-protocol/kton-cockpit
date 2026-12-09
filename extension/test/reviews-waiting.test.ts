@@ -66,7 +66,7 @@ test("rows: the commits waiting (merge side commits included), oldest first; a r
   assert.deepEqual(rows.map((r) => r.since), [...rows.map((r) => r.since)].sort(), "oldest first");
   assert.ok(rows.every((r) => /^\d{4}-\d\d-\d\dT/.test(r.since)), "ISO time");
   const side = byCommit(w.s1);
-  assert.deepEqual({ ...side }, { lane: "alpha", repo: "app", branch: "main", commit: w.s1, title: "side one", author: "Dev One", since: side?.since, review: "none", reviewed: "no" });
+  assert.deepEqual({ ...side }, { lane: "alpha", repo: "app", branch: "main", commit: w.s1, title: "side one", author: "Dev One", since: side?.since, review: "none", reviewed: "no", status: "" });
   assert.deepEqual(Object.keys(side ?? {}), [...REVIEWS_WAITING_COLUMNS]);
   assert.equal(byCommit(w.t1)?.lane, "beta");
 });
@@ -79,11 +79,11 @@ test("rows: 'all' also lists the reviewed commits with '<reviewer> · <8 hex of 
   assert.equal(rows.filter((r) => r.reviewed === "no").length, 2);
 });
 
-test("rows: a repository the window cannot read is one 'unavailable: <why>' row, first, with no commit or title; the others still list; unreadable reviews make every repo a row", async () => {
+test("rows: a repository the window cannot read is one 'unavailable: <why>' row, first, with no commit, a line 1 naming the repo and a status; the others still list; unreadable reviews make every repo a row", async () => {
   const w = await world();
   const rows = (await reviewsWaitingRows(spec([{ lane: "alpha", repo: "tools", head: "main" }, { lane: "omega", repo: "missing", head: "main" }]), w.deps([]))).rows;
   assert.equal(rows.length, 2);
-  assert.deepEqual([rows[0]?.lane, rows[0]?.commit, rows[0]?.title, rows[0]?.since], ["omega", "", "", ""]);
+  assert.deepEqual([rows[0]?.lane, rows[0]?.commit, rows[0]?.title, rows[0]?.since, rows[0]?.status], ["omega", "", "missing · unavailable", "", "unavailable"], "line 1 names the repo; status marks the row");
   assert.match(rows[0]?.review ?? "", /^unavailable: .+/);
   assert.equal(rows[1]?.commit, w.t1);
   const down = (await reviewsWaitingRows(spec([{ lane: "alpha", repo: "tools", head: "main" }, { lane: "beta", repo: "app", head: "main" }]), w.deps({ why: "the cockpit refused qa/reviews" }))).rows;

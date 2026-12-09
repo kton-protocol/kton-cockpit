@@ -970,16 +970,43 @@ export class CompositionHost {
    * intent names it as `target`). Anything else is refused.
    */
   private aboutOf(i: Intent, act: PlanAct): string {
+    const u = this.plan.uses.find((x) => x.key === i.from);
+    const opt = (u as { options?: Record<string, unknown> } | undefined)?.options?.["subject"];
+    const subjectOpt = typeof opt === "string" && opt.trim() !== "" ? opt.trim() : undefined;
     if (i["target"] === undefined) {
+      if (subjectOpt !== undefined) return this.subjectOf(i, subjectOpt, undefined);
       if (act.about === ROW_ONLY) throw new Refused(`${i.from}: this view has no record of its own; its acts are about a row (pick one)`);
       return act.about as string;
     }
-    const u = this.plan.uses.find((x) => x.key === i.from);
     const t = i["target"];
     if (typeof t !== "string" || !this.served.get(u?.key ?? "")?.has(t)) throw new Refused(`${i.from}: the act's target is not a row this block was shown`);
+    if (subjectOpt !== undefined) return this.subjectOf(i, subjectOpt, t);
     // a claim's node IRI is said as its id
     const claim = /^https:\/\/kton\.dev\/o\/([0-9a-f]{64})$/.exec(t);
     return claim ? `sha256:${claim[1]}` : t;
+  }
+
+  /**
+   * The subject of an act whose use sets the option `subject` (the target still says which row the fields come from): "view" is the
+   * plan's own place (its claim when it is about one, else its scope IRI, never the row-only sentinel), a column name is that column of the
+   * served row, anything that is an id or an IRI is that literal. Decided here from the plan and the rows this host served, never from
+   * what the frame sends. A result that is neither a claim id nor an http(s) IRI is refused before any dialog.
+   */
+  private subjectOf(i: Intent, opt: string, target: string | undefined): string {
+    let v: string;
+    if (opt === "view") v = this.plan.subject.claim && this.plan.subject.claim !== ROW_ONLY ? this.plan.subject.claim : this.plan.subject.iri;
+    else if (/^(sha256:[0-9a-f]{64}|https?:\/\/\S+)$/.test(opt)) v = opt;
+    else {
+      if (target === undefined) throw new Refused(`${i.from}: its subject is the column ${opt} of a row, so the act names a row (pick one)`);
+      // several served rows for one target: they must agree on the column, else which row was meant is unknown (fail closed)
+      const vals = new Set((this.servedRows.get(i.from ?? "")?.get(target) ?? []).map((r) => r[opt] ?? ""));
+      if (vals.size > 1) throw new Refused(`${i.from}: the rows shown for ${target} name ${vals.size} different ${opt} values, so this act's subject is not one`);
+      v = [...vals][0] ?? "";
+    }
+    const node = /^https:\/\/kton\.dev\/o\/([0-9a-f]{64})$/.exec(v);
+    if (node) v = `sha256:${node[1]}`;
+    if (!/^(sha256:[0-9a-f]{64}|https?:\/\/\S+)$/.test(v) || v === ROW_ONLY) throw new Refused(`${i.from}: This act's subject ${v === "" ? "(empty)" : v} is neither a claim id nor an IRI`);
+    return v;
   }
 
   /** The plan's act this intent claims to be, with its control, or why it is refused. */

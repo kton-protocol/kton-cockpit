@@ -23,6 +23,9 @@
 // The use's acts (sign / record through a control) are buttons; the host decides everything about them. With
 //   target    the column naming what a row is about: each row gets the act buttons, about that row (the host checks it
 //             is a row it served this block); without it the acts are one row of buttons below the table
+//   subject   what an act on a row is about, when the row's target is no claim id (a git commit): "view" (the view's own place),
+//             a column (that column of the row), or a literal sha256 id or http(s) IRI; the host decides it, the row still
+//             gives the fields; a result that is no id or IRI is refused before the dialog
 //   choices   "field=value|Button label": one button per choice and act; the value is proposed for the field.
 //             "<control>:field=value|Button label" is a choice of that control's act only (an act without a choice of
 //             its own is one plain button)
@@ -33,6 +36,8 @@
 //   numeric   columns that are numbers (also: typed xsd numbers, and values that read as one): right-aligned, tabular
 //   group     a column: rows grouped under a header row per value (query order kept within a group), the column itself
 //             not shown; groupLabels "value|Label"; groupSum a column summed in the header ("4 areas · 84 unsettled")
+//   notCounted a column: a row with a value in it is not counted in its group's header (it is still drawn): a row that says why
+//             a source could not be read is no item of the group
 //   groupCount "hide": the group header names no count of rows ("May be for you", not counted); groupSum stays
 //   range     "rate,low,high,n": the rate cell is the value with a mini range bar on the scale "lo,hi,target" (scale),
 //             the low column shows "low–high", n right-aligned; measurable a column: a row whose value is not "true"
@@ -455,6 +460,7 @@ export function mount(el, ctx) {
         }
       });
     }
+    fitColumns(el);
     for (const th of el.querySelectorAll("th.acts-h:not([data-actw='0'])")) th.style.setProperty("width", `${actsWidth(Number(th.dataset.actw), Number(th.dataset.actmin), el.clientWidth)}px`);
     el.querySelector("select[data-filter-by]")?.addEventListener("change", (ev) => {
       filterVal = ev.target.value;
@@ -528,7 +534,11 @@ export function mount(el, ctx) {
     },
   );
   load();
-  const ro = typeof globalThis.ResizeObserver === "function" ? new globalThis.ResizeObserver(() => lastDraw && measure() !== narrow && draw(lastDraw[0], lastDraw[1])) : null;
+  const ro = typeof globalThis.ResizeObserver === "function" ? new globalThis.ResizeObserver(() => {
+    if (!lastDraw) return;
+    if (measure() !== narrow) draw(lastDraw[0], lastDraw[1]);
+    else fitColumns(el); // the same layout at a new width: the fixed column widths are fitted to it again (never sideways scrolling)
+  }) : null;
   if (ro) ro.observe(el);
   return { set() {}, destroy() { ro?.disconnect(); } };
 }
@@ -843,6 +853,50 @@ export function openOutcome(res) {
   const clause = text.replace(/^not opened:\s*/i, "").split(/[:;]\s|\s\(|\.\s/)[0]?.trim() || text;
   return { line: `Refused: ${clause.length > 60 ? `${clause.slice(0, 59)}…` : clause}`, full: text };
 }
+/** A line-2 item or a column of this many characters or fewer keeps its width; only longer ones shrink and ellipsize. */
+export const SHORT_CHARS = 16;
+export const isShort = (text) => String(text).trim().length <= SHORT_CHARS;
+/**
+ * Column widths (in ch) from what the columns hold: a short column takes its content (plus a little), the longest one stays free to take
+ * what is left (the ellipsis column), and any other long column stays free too (they share the rest). `naturals[i]` is the number of
+ * characters the column's longest cell has, null for a column that has its own width (the acts).
+ */
+export function fitWidths(naturals) {
+  const free = naturals.reduce((best, n, i) => (n !== null && n > SHORT_CHARS && (best < 0 || n > naturals[best]) ? i : best), -1);
+  const anyLong = free >= 0;
+  const longest = naturals.reduce((best, n, i) => (n !== null && (best < 0 || n > naturals[best]) ? i : best), -1);
+  return naturals.map((n, i) => (n === null ? null : n <= SHORT_CHARS && (anyLong || i !== longest) ? n + 3 : null));
+}
+const FIT_CH_PX = 8;
+const FIT_CELL_PAD = 16;
+const FIT_FREE_MIN_PX = 128;
+const textLen = (c) => {
+  if (!c) return 0;
+  // the screen-reader copy of a hash chip is not drawn: it is no part of the width
+  let n = String(c.textContent ?? "").trim().split("\n")[0].length;
+  for (const h of c.querySelectorAll?.(".hide") ?? []) n -= String(h.textContent ?? "").length;
+  return Math.max(0, n);
+};
+/** Set the head cells' widths from what the columns hold (fitWidths): short columns at their content, the ellipsis column free. */
+function fitColumns(el) {
+  const ths = [...(el.querySelectorAll("thead th") ?? [])];
+  if (!ths.length) return;
+  const trs = [...(el.querySelectorAll("tr[data-row]") ?? [])];
+  const naturals = ths.map((th, i) => (th.classList?.contains("acts-h") || th.dataset?.actw !== undefined ? null : Math.max(textLen(th), ...trs.map((tr) => textLen(tr.children?.[i])))));
+  const widths = fitWidths(naturals);
+  // never sideways scrolling: the fixed widths (a ch is about 8 px, a cell's padding 16) and the acts column, plus a minimum for the free
+  // column, must fit the container; when they do not (a narrow pane), no width is set and the columns share the table as they did before
+  const cw = Number(el.clientWidth) || 0;
+  const acts = ths.reduce((n, th) => n + (th.dataset?.actw !== undefined ? Number(th.dataset.actw) || 0 : 0), 0);
+  const fixed = widths.reduce((n, w) => n + (w === null ? 0 : w * FIT_CH_PX + FIT_CELL_PAD), 0);
+  const fits = cw === 0 || fixed + acts + FIT_FREE_MIN_PX <= cw;
+  widths.forEach((w, i) => {
+    const th = ths[i];
+    if (!th || naturals[i] === null) return;
+    if (w === null || !fits) th.style.removeProperty("width");
+    else th.style.setProperty("width", `${w}ch`);
+  });
+}
 /** A hex string of 16 or more characters (a hash or a commit id, with or without "sha256:"). */
 export const isLongHex = (v) => /^(sha256:)?[0-9a-f]{16,}$/i.test(String(v));
 /** Its short form: the first 8 hex characters and an ellipsis. */
@@ -947,7 +1001,13 @@ function table(rows, cols, { o, esc, value, shortly, click, perRow, rowButtons, 
   const line2Of = (r) =>
     T.line2
       .filter((d) => value(r[d.col]))
-      .map((d) => `<span class="l2i" data-col="${esc(d.col)}"${ell.has(d.col) ? " data-ell" : ""}><span class="l2l">${esc(d.label ?? label(d.col))}</span> ${part(r, d.col, false).inner}</span>`)
+      .map((d) => {
+        const inner = part(r, d.col, false).inner;
+        // a short item ("Age 6 d") keeps its width; only a long one shrinks and ellipsizes (S3)
+        const plain = String(inner).replace(/<[^>]*>/g, "").replace(/&(amp|lt|gt|quot|#39);/g, (_m, e) => ({ amp: "&", lt: "<", gt: ">", quot: '"', "#39": "'" })[e]); // the text, not its escaped form
+        const short = isShort(`${d.label ?? label(d.col)} ${plain}`) && !ell.has(d.col);
+        return `<span class="l2i${short ? " l2-short" : ""}" data-col="${esc(d.col)}"${ell.has(d.col) ? " data-ell" : ""}><span class="l2l">${esc(d.label ?? label(d.col))}</span> ${inner}</span>`;
+      })
       .join("");
   const inlineActs = perRow && o.actsIn !== "details";
   const width = line1.length + (inlineActs ? 1 : 0);
@@ -1010,7 +1070,8 @@ function table(rows, cols, { o, esc, value, shortly, click, perRow, rowButtons, 
     tbody = groups
       .map((g) => {
         const name = glabels.get(g.group) ?? (/^[a-z][a-z -]*$/.test(g.group) ? g.group.charAt(0).toUpperCase() + g.group.slice(1) : g.group || "—");
-        const count = o.groupCount === "hide" ? "" : `${g.rows.length} ${unit}${g.rows.length === 1 ? "" : "s"}`;
+        const counted = o.notCounted ? g.rows.filter((x) => !value(x[o.notCounted])).length : g.rows.length;
+        const count = o.groupCount === "hide" || (counted === 0 && g.rows.length > 0) ? "" : `${counted} ${unit}${counted === 1 ? "" : "s"}`;
         const sum = o.groupSum ? `${g.sum.toLocaleString("en")} ${sumName}` : "";
         const meta = [count, sum].filter(Boolean).join(" · ");
         const notes = o.groupNotes ? groupNotes(g.rows.map((x) => value(x[o.groupNotes]))) : [];

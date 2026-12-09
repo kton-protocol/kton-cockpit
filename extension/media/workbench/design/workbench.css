@@ -455,6 +455,8 @@ table.kton-table tr.has2:hover > td, table.kton-table tr.has2:hover + tr.l2 > td
 /* line 2 is one line (DESIGN §5: a row never gets a third line): its items shrink and ellipsize, the whole text is the line's tooltip; a marker leading it stays */
 .l2g > .l2i { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; overflow-wrap: normal; }
 .l2g > .wb-mark-l2 { flex: 0 0 auto; }
+/* a short item ("Age 6 d") keeps its width: only a long one shrinks */
+.l2g > .l2i.l2-short { flex: 0 0 auto; }
 .l2i + .l2i::before { content: "· "; }
 /* the separator belongs to the visible items: after the hidden marker copy (wide) the next item has none, after the shown one (narrow) it has */
 .l2i.wb-mark-l2 + .l2i::before { content: none; }

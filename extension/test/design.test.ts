@@ -430,7 +430,7 @@ test("design: a marker is drawn in both places, after the value in the cell and 
   assert.match(alone, /<tr class="l2 l2-mark-only" data-l2="0"><td colspan="2"><div class="l2g" title="[^"]*"><span class="l2i wb-mark wb-mark-l2" data-mark data-mark-open="https:\/\/kton\.dev\/o\/1{64}" tabindex="0" role="button" data-tip="Changed since alice approved it">file changed since<\/span><\/div><\/td><\/tr>/, "and first on line 2");
   // with line 2 items: the marker leads them, in the same line
   const withNote = await draw([row("2", "changed since", "a note")], { cols: ["outcome", "signer"], line2: ["note|Note"] });
-  assert.match(withNote, /<div class="l2g" title="[^"]*"><span class="l2i wb-mark wb-mark-l2"[^>]*>changed since<\/span><span class="l2i" data-col="note"><span class="l2l">Note<\/span> /, "line 2: the marker first, then the rest");
+  assert.match(withNote, /<div class="l2g" title="[^"]*"><span class="l2i wb-mark wb-mark-l2"[^>]*>changed since<\/span><span class="l2i l2-short" data-col="note"><span class="l2l">Note<\/span> /, "line 2: the marker first, then the rest");
   assert.doesNotMatch(withNote, /l2-mark-only/, "a row with its own line 2 has no marker-only row");
   assert.equal((withNote.match(/class="l2 /g) ?? []).length + (withNote.match(/class="l2"/g) ?? []).length, 1, "one line 2 per row: never a third line");
   // a row without a marker has neither

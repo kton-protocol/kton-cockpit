@@ -1401,6 +1401,12 @@ export class Workbench {
   private readonly unknownBatches = new Set<string>();
   /** the opening of a claim page whose checks may answer, by panel key: an older opening or a closed panel drops its answers */
   private readonly claimChecks = new Map<string, object>();
+  /** A sign that did not happen: the toast, and the reason in the log too (the composition's own line only says "see the sign dialog"). */
+  private signRefused(text: string): void {
+    this.host.log(`sign refused: ${text}`);
+    this.host.error(text);
+  }
+
   /** The read-only Claim page of a claim this window reads: its fields, what it refers to and what answers it. */
   async openClaim(meta: Row): Promise<string> {
     const hex = hexOfId(meta["c"]);
@@ -1509,7 +1515,7 @@ export class Workbench {
     if (intent.value.kind !== "sign") return "failed";
     const choice = this.decideControlFor(row, intent.value.fields);
     if (choice.cannot !== undefined) {
-      this.host.error(`Not signed: ${choice.cannot}`);
+      this.signRefused(`Not signed: ${choice.cannot}`);
       return "failed";
     }
     return this.signThroughDialog({ ...intent.value, fields: choice.fields }, choice.control, `Sign decision: ${row["title"] ?? id}`);
@@ -1522,22 +1528,22 @@ export class Workbench {
    */
   private async signThroughDialog(intent: { kind: "sign"; about: string; fields: Readonly<Record<string, string>>; scope?: string; opened?: readonly string[]; checks?: SignPlan["checks"]; picked?: SignPlan["picked"] }, control: ControlInfo, title: string, expect?: ExpectRevision, onSigned?: (s: { id: string; fields: Readonly<Record<string, string>> }) => void): Promise<SignResult> {
     if (await this.startupStale()) {
-      this.host.error(`Not signed: ${Workbench.REBUILT}`);
+      this.signRefused(`Not signed: ${Workbench.REBUILT}`);
       return "failed";
     }
     const cannot = this.cannotSign(control.kind);
     if (cannot) {
-      this.host.error(`Not signed: ${cannot}`);
+      this.signRefused(`Not signed: ${cannot}`);
       return "failed";
     }
     const p = plan(intent, control, this.templates, this.identity);
     if (!p.ok) {
-      this.host.error(`Not signed: ${p.refusal.reason}`);
+      this.signRefused(`Not signed: ${p.refusal.reason}`);
       return "failed";
     }
     // a panel's act: the template must come from the package revision the panel showed (else the panel is stale)
     if (expect && p.value.expect.revision !== undefined && p.value.expect.revision !== expect.revision) {
-      this.host.error(`Not signed: package ${expect.package} changed since the panel was opened${AGAIN}.`);
+      this.signRefused(`Not signed: package ${expect.package} changed since the panel was opened${AGAIN}.`);
       return "failed";
     }
     let consent: DialogConsent | undefined;
@@ -1556,7 +1562,7 @@ export class Workbench {
     }
     const fail = (text: string): SignResult => {
       if (viaDialog) this.host.signOutcome(dialogId, false, text);
-      this.host.error(text);
+      this.signRefused(text);
       return "failed";
     };
     // one signature at a time: a second one is refused (its dialog says so), never mixed with the first
@@ -1778,7 +1784,7 @@ export class Workbench {
    */
   async signBatchAct(c: Control, items: readonly BatchItem[], title: string, expect?: ExpectRevision, into?: ActInto): Promise<BatchOutcome> {
     const none = (why: string): BatchOutcome => {
-      this.host.error(`Not signed: ${why}`);
+      this.signRefused(`Not signed: ${why}`);
       return { result: "failed", signed: [], why };
     };
     if (await this.startupStale()) return none(Workbench.REBUILT);
@@ -1818,7 +1824,7 @@ export class Workbench {
     if (this.signBusy) {
       const text = `Not signed: ${ANOTHER_SIGNATURE}`;
       this.host.signOutcome(dialogId, false, text);
-      this.host.error(text);
+      this.signRefused(text);
       return { result: "failed", signed: [], why: text };
     }
     this.signBusy = true;
@@ -1839,13 +1845,13 @@ export class Workbench {
       this.unknownBatches.add(b.value.digest);
       const text = `Unknown whether signed: ${describe(e)}. Check the registry before signing again.`;
       this.host.signOutcome(dialogId, false, text);
-      this.host.error(text);
+      this.signRefused(text);
       return { result: "failed", signed: [], why: text };
     }
     if (!r.ok) {
       const text = `Not signed: ${r.refusal.reason}`;
       this.host.signOutcome(dialogId, false, text);
-      this.host.error(text);
+      this.signRefused(text);
       return { result: "failed", signed: [], why: text };
     }
     // an unknown outcome is remembered by the batch's digest: signing the same statements again asks the cockpit to skip what it already signed
@@ -1864,7 +1870,7 @@ export class Workbench {
         ? st.unknown ? `Unknown whether signed: the ${plans.length} claims were said in one write (${st.reason}). Check the registry before signing again.` : `Not signed: none of the ${plans.length} claims: ${st.reason}`
         : `${signed.length ? `Signed ${signed.length} of ${plans.length} (${ids}). ` : st.unknown ? "" : "Not signed: "}Claim ${st.index + 1} of ${plans.length} (${plans[st.index]?.subject ?? "?"}) ${st.unknown ? `may or may not be signed (${st.reason}); check the registry before signing again` : `was refused: ${st.reason}`}; the ${after} after it ${after === 1 ? "was" : "were"} not tried.`;
       this.host.signOutcome(dialogId, false, text);
-      this.host.error(text);
+      this.signRefused(text);
       outcome = { result: "failed", signed, why: text };
     } else {
       const pending = r.value.signed.filter((s) => s.pending).length;
@@ -2057,12 +2063,12 @@ export class Workbench {
     if (!tpl) return "failed";
     const cannot = this.cannotSign(this.kindOfTemplate(name));
     if (cannot) {
-      this.host.error(`Not signed: ${cannot}`);
+      this.signRefused(`Not signed: ${cannot}`);
       return "failed";
     }
     const about = await this.host.input("About (a sha256 id)");
     if (!about || !SHA.test(about)) {
-      this.host.error("Not signed: the subject must be a sha256 id.");
+      this.signRefused("Not signed: the subject must be a sha256 id.");
       return "failed";
     }
     // a decides about a proposal this window shows is counted only in the template the proposal's vocabulary (or its
@@ -2072,7 +2078,7 @@ export class Workbench {
       const choice = this.decideControlFor(proposal, {});
       const counted = choice.control ? (templateFor(choice.control, templates)?.name ?? choice.control.template) : undefined;
       if (choice.cannot !== undefined || counted !== name) {
-        this.host.error(`Not signed: ${choice.cannot ?? `a decision on this proposal is counted only as ${counted} (${choice.why}), not as ${name}. Open the proposal and choose an option there.`}`);
+        this.signRefused(`Not signed: ${choice.cannot ?? `a decision on this proposal is counted only as ${counted} (${choice.why}), not as ${name}. Open the proposal and choose an option there.`}`);
         return "failed";
       }
     }
