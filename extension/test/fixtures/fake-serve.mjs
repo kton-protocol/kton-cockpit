@@ -145,8 +145,17 @@ function handle(m) {
       if (params.fields?.text === "late") return after(400, () => send({ id, result: { claimId: `sha256:${"d".repeat(64)}`, confirmation: "signed late" } }));
       return send({ id, result: { claimId: `sha256:${"c".repeat(64)}`, confirmation: `signed as ${params.as ?? as}` } });
     case "say/batch":
+      // FAKE_SERVE_BAD_PARAMS: an invalid-params refusal that has nothing to do with unlessSaid
+      if (process.env.FAKE_SERVE_BAD_PARAMS) return send({ id, error: { code: -32602, message: "json: cannot unmarshal number into Go struct field SayBatchRequest.claims of type string" } });
+      // FAKE_SERVE_NO_UNLESS_SAID: a cockpit before unlessSaid: its strict decoding refuses the field as invalid params (nothing runs)
+      if (params.unlessSaid !== undefined && process.env.FAKE_SERVE_NO_UNLESS_SAID) return send({ id, error: { code: -32602, message: 'json: unknown field "unlessSaid"' } });
+      // unlessSaid on a cockpit that has it: every claim a repeat, none signed again
+      if (params.unlessSaid === true) return send({ id, result: { claims: params.claims.map((_, i) => ({ claimId: `sha256:${String(i + 1).repeat(64)}`, confirmation: "not said again", skipped: true, repeatOf: `sha256:${String(i + 1).repeat(64)}` })), repeated: params.claims.length, skipped: params.claims.length } });
       // a batch that answers after the client's timeout: "late" signed, "late-refused" refused after storing two claims
       if (params.claims.some((c) => c.fields?.text === "late")) return after(600, () => send({ id, result: { claims: params.claims.map((_, i) => ({ claimId: `sha256:${String(i + 1).repeat(64)}`, confirmation: "late batch" })) } }));
+      // a cancelled batch answers -32800: with the refusal's data (stored two claims), or plain
+      if (params.claims.some((c) => c.fields?.text === "late-cancelled")) return after(600, () => send({ id, error: { code: -32800, message: "cancelled", data: { code: "store.refused", clause: "SPEC §8.9", reason: "cancelled after claim 2 was stored", stored: [`sha256:${"1".repeat(64)}`, `sha256:${"2".repeat(64)}`] } } }));
+      if (params.claims.some((c) => c.fields?.text === "late-cancelled-plain")) return after(600, () => send({ id, error: { code: -32800, message: "cancelled" } }));
       if (params.claims.some((c) => c.fields?.text === "late-refused")) return after(600, () => send({ id, error: { code: -32001, message: "store", data: { code: "store.refused", clause: "SPEC §8.9", reason: "the substrate refused claim 3", stored: [`sha256:${"1".repeat(64)}`, `sha256:${"2".repeat(64)}`] } } }));
       if (params.claims.some((c) => c.fields?.text === "refuse")) return refuse(id, "argument", `claim ${1 + params.claims.findIndex((c) => c.fields?.text === "refuse")}: refused`);
       return send({ id, result: { claims: params.claims.map((_, i) => ({ claimId: `sha256:${String(i + 1).repeat(64)}`, confirmation: "one batch" })) } });

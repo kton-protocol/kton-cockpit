@@ -160,6 +160,8 @@ export interface SayResult {
    * write commits it. Never a reason to sign again.
    */
   readonly pending?: { readonly code: string; readonly reason: string };
+  /** with unlessSaid (SPEC §8.10): the claim was a repeat, `claimId` is the claim in force, nothing was written for it */
+  readonly skipped?: boolean;
   /** cockpit v0.5.12: the files the claim is about and where each one's bytes were kept (shared, local or no, with why) */
   readonly kept?: ReadonlyArray<{ readonly path: string; readonly hash?: string; readonly size?: number; readonly where: string; readonly why?: string }>;
 }
@@ -171,6 +173,16 @@ export interface SayResult {
 export interface SayBatchResult {
   readonly claims: readonly SayResult[];
   readonly pending?: { readonly code: string; readonly reason: string };
+  /** `unlessSaid` was sent and the cockpit took it: a claim this key already said was not signed again (SPEC §8.10) */
+  readonly unlessSaid?: true;
+  /** the number of claims that were repeats and not signed (with unlessSaid) */
+  readonly skipped?: number;
+}
+
+/** What a batch may ask for beyond its claims. */
+export interface SayBatchOptions {
+  /** do not sign a claim this key already said (SPEC §8.10): a retry of a batch whose outcome was unknown */
+  readonly unlessSaid?: boolean;
 }
 
 /** The refusal code of sayBatch when this transport's cockpit has no batch say: nothing was sent, say one by one. */
@@ -450,7 +462,7 @@ export interface Transport {
    * TransportNotSent means unknown whether it signed (never retried). A refusal coded BATCH_UNSUPPORTED means this cockpit
    * has no batch say: nothing was sent, and the caller says them one by one.
    */
-  sayBatch?(reqs: readonly SayRequest[]): Promise<Outcome<SayBatchResult>>;
+  sayBatch?(reqs: readonly SayRequest[], opts?: SayBatchOptions): Promise<Outcome<SayBatchResult>>;
   publish(req: PublishRequest): Promise<Outcome<PublishResult>>;
   workflowRun(req: WorkflowRunRequest): Promise<Outcome<Readonly<Record<string, unknown>>>>;
   /** Operator command: refused without a person's confirmation. */

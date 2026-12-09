@@ -34,3 +34,23 @@ test("cli: the displayed version text is unchanged by the feature list, and the 
   const v = await transport.version();
   assert.ok(v.ok && v.value.text === "cockpit v0.5.16 0123456789ab");
 });
+
+// ---- say --batch --unless-said (the retry of a batch whose outcome was unknown): only where the cockpit has it (v0.5.26)
+
+async function batchArgv(cockpit: string, unlessSaid: boolean) {
+  const { transport, argvLog } = fakeCockpit([
+    { argv0: "version", argv1: "--json", stdout: JSON.stringify({ cockpit, revision: "abc", modified: false, go: "go1.25", kernels: [], features: ["say.batch"] }) },
+    { argv0: "say", argv1: "--batch", stdout: JSON.stringify({ claims: [{ claimId: `sha256:${"1".repeat(64)}`, confirmation: "x" }] }) },
+  ]);
+  const out = await transport.sayBatch?.([{ template: "note", subject: `sha256:${"a".repeat(64)}`, fields: { text: "x" } }], unlessSaid ? { unlessSaid: true } : undefined);
+  assert.ok(out?.ok);
+  return { argv: argvLog().find((a) => a[0] === "say"), unless: out?.ok ? out.value.unlessSaid : undefined };
+}
+
+test("cli: say --batch gets --unless-said only when asked AND the cockpit is v0.5.26 or later; a branch build with no release number gets none", async () => {
+  assert.deepEqual(await batchArgv("v0.5.27", true), { argv: ["say", "--batch", "-", "--unless-said"], unless: true });
+  assert.deepEqual(await batchArgv("v0.5.26", true), { argv: ["say", "--batch", "-", "--unless-said"], unless: true });
+  assert.deepEqual(await batchArgv("v0.5.25", true), { argv: ["say", "--batch", "-"], unless: undefined });
+  assert.deepEqual(await batchArgv("main-b33cc05+ktonpkg-v0.9.13", true), { argv: ["say", "--batch", "-"], unless: undefined });
+  assert.deepEqual(await batchArgv("v0.5.27", false), { argv: ["say", "--batch", "-"], unless: undefined }, "not asked: not sent");
+});

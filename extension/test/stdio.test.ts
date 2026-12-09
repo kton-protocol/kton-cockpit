@@ -382,3 +382,69 @@ test("late notice: a batch stopped part way says how far, with plurals right wit
   const none = stopped(0, 3);
   assert.deepEqual([none.info, none.warn, none.refresh], ["The earlier batch was refused: claim 3 refused", undefined, false]);
 });
+
+test("stdio: a batch that timed out and is then answered -32800 with what it stored is told as 'stopped after 2 of 3' (warning, refresh); a plain -32800 stays silent", async () => {
+  const batch = (text: string) => [1, 2, 3].map(() => ({ template: "note", subject: `sha256:${"a".repeat(64)}`, fields: { text }, as: "qa-decider" }));
+  const run = async (text: string) => {
+    const { t } = transport(250, { FAKE_SERVE_METHODS: "say,say/batch" });
+    const late: Array<Parameters<typeof lateNotice>[0]> = [];
+    t.onLateAnswer = (a) => late.push(a);
+    try {
+      await assert.rejects(t.sayBatch(batch(text)), (e: Error) => e instanceof TransportTimeout);
+      await new Promise((r) => setTimeout(r, 700));
+      return late;
+    } finally {
+      t.dispose();
+    }
+  };
+  const kept = await run("late-cancelled");
+  assert.equal(kept.length, 1);
+  const n = lateNotice(kept[0] as Parameters<typeof lateNotice>[0]);
+  assert.equal(n.info, "The earlier batch stopped after 2 of 3 claims: cancelled after claim 2 was stored. Stored: 11111111, 22222222");
+  assert.deepEqual([n.warn, n.refresh], [true, true]);
+  assert.deepEqual(await run("late-cancelled-plain"), [], "a cancel without stored claims is the cancel this client asked for");
+});
+
+test("stdio: say/batch sends unlessSaid only when asked; a cockpit that refuses the field gets the batch without it, once learned never again; the answer says whether repeats were skipped", async () => {
+  const reqs = [1, 2].map(() => ({ template: "note", subject: `sha256:${"a".repeat(64)}`, fields: { text: "x" }, as: "qa-decider" }));
+  const batches = (sent: () => Array<{ method: string; params?: Record<string, unknown> }>) => sent().filter((m) => m.method === "say/batch").map((m) => m.params);
+  // a cockpit that has it
+  const a = transport(5000, { FAKE_SERVE_METHODS: "say,say/batch" });
+  try {
+    const plain = await a.t.sayBatch(reqs);
+    assert.ok(plain.ok && plain.value.unlessSaid === undefined);
+    const again = await a.t.sayBatch(reqs, { unlessSaid: true });
+    assert.ok(again.ok);
+    if (again.ok) assert.deepEqual([again.value.unlessSaid, again.value.skipped, again.value.claims.every((c) => c.skipped === true)], [true, 2, true]);
+    const p = batches(a.sent);
+    assert.equal("unlessSaid" in (p[0] ?? {}), false, "not sent unless asked");
+    assert.equal(p[1]?.["unlessSaid"], true);
+  } finally {
+    a.t.dispose();
+  }
+  // a cockpit before unlessSaid: refused as an unknown field before anything ran; the batch goes without it
+  const b = transport(5000, { FAKE_SERVE_METHODS: "say,say/batch", FAKE_SERVE_NO_UNLESS_SAID: "1" });
+  try {
+    const first = await b.t.sayBatch(reqs, { unlessSaid: true });
+    assert.ok(first.ok && first.value.unlessSaid === undefined && first.value.claims.length === 2, "signed as before, not refused");
+    await b.t.sayBatch(reqs, { unlessSaid: true });
+    const p = batches(b.sent);
+    assert.deepEqual(p.map((x) => "unlessSaid" in (x ?? {})), [true, false, false], "tried once with the field, then never again on this connection");
+  } finally {
+    b.t.dispose();
+  }
+});
+
+test("stdio: an unrelated invalid-params refusal of a batch is thrown, not resent, and does not mark the connection as lacking unlessSaid", async () => {
+  const reqs = [1, 2].map(() => ({ template: "note", subject: `sha256:${"a".repeat(64)}`, fields: { text: "x" }, as: "qa-decider" }));
+  const { t, sent } = transport(5000, { FAKE_SERVE_METHODS: "say,say/batch", FAKE_SERVE_BAD_PARAMS: "1" });
+  try {
+    await assert.rejects(t.sayBatch(reqs, { unlessSaid: true }), (e: Error) => /cannot unmarshal/.test(e.message));
+    await assert.rejects(t.sayBatch(reqs, { unlessSaid: true }), (e: Error) => /cannot unmarshal/.test(e.message));
+    const p = sent().filter((m) => m.method === "say/batch").map((m) => m.params);
+    assert.equal(p.length, 2, "each call sent once, never resent without the field");
+    assert.ok(p.every((x) => x?.["unlessSaid"] === true), "and the second still asks: the connection was not marked");
+  } finally {
+    t.dispose();
+  }
+});

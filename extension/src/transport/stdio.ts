@@ -51,6 +51,7 @@ import {
   type Refusal,
   type SayRequest,
   type SayResult,
+  type SayBatchOptions,
   type SayBatchResult,
   BATCH_UNSUPPORTED,
   IDENTITY_UNAVAILABLE,
@@ -437,11 +438,14 @@ export class StdioConnection {
       const p = this.pending.get(msg.id);
       if (!p) {
         // W1: the answer to a request this client failed without its own answer came after all: report it (a say
-        // may have been signed); a -32800 is the cancel this client asked for. Any other unknown id is not ours.
+        // may have been signed); a -32800 is the cancel this client asked for (told only when it carries what was stored). Any other unknown id is not ours.
         const f = this.failed.get(msg.id);
         if (f) {
           this.failed.delete(msg.id);
-          if (msg.error?.code !== -32800) this.onLate?.({ method: f.method, id: msg.id, failed: f.why, ...(f.size !== undefined ? { size: f.size } : {}), ...(msg.error ? { error: msg.error } : { result: msg.result }) });
+          // a -32800 is the cancel this client asked for, and silent; but one that kept the refusal's data names what was stored
+          // before the cancel (kton-cockpit #506): that is told like any late answer
+          const kept = (msg.error?.data as { stored?: unknown } | undefined)?.stored;
+          if (msg.error?.code !== -32800 || (Array.isArray(kept) && kept.length > 0)) this.onLate?.({ method: f.method, id: msg.id, failed: f.why, ...(f.size !== undefined ? { size: f.size } : {}), ...(msg.error ? { error: msg.error } : { result: msg.result }) });
         }
         continue;
       }
@@ -515,7 +519,7 @@ export class StdioTransport extends CliTransport implements EventsSource {
    * the same answer), and the caller says one by one. The command line's `say --batch` is not used here: one transport,
    * one way to the cockpit.
    */
-  override async sayBatch(reqs: readonly SayRequest[]): Promise<Outcome<SayBatchResult>> {
+  override async sayBatch(reqs: readonly SayRequest[], opts?: SayBatchOptions): Promise<Outcome<SayBatchResult>> {
     if (reqs.length === 0) return bad("a batch needs at least one claim");
     for (const [i, r] of reqs.entries()) {
       const why = checkSay(r);
@@ -523,13 +527,27 @@ export class StdioTransport extends CliTransport implements EventsSource {
     }
     const unsupported: Outcome<SayBatchResult> = { ok: false, refusal: { code: BATCH_UNSUPPORTED, reason: "this cockpit's serve --stdio has no say/batch: the claims are said one by one" } };
     if (!(await this.connection().serves("say/batch"))) return unsupported;
+    const send = async (unlessSaid: boolean) => this.stamped(await this.outcomeOf("say/batch", { claims: reqs, ...(unlessSaid ? { unlessSaid: true } : {}) }, (v) => assertSayBatchResult(v, reqs.length)));
     try {
-      return await this.stamped(await this.outcomeOf("say/batch", { claims: reqs }, (v) => assertSayBatchResult(v, reqs.length)));
+      if (opts?.unlessSaid === true && !this.unlessSaidRefused) {
+        try {
+          const r = await send(true);
+          return r.ok ? { ok: true, value: { ...r.value, unlessSaid: true } } : r;
+        } catch (e) {
+          // a cockpit before unlessSaid decodes params strictly: the field is refused as invalid params (-32602) before anything runs.
+          // Remembered for this connection; the batch goes without the field, as every batch did before.
+          if (!(e instanceof TransportError && e.exitCode === -32602 && /unlessSaid/.test(e.message))) throw e;
+          this.unlessSaidRefused = true;
+        }
+      }
+      return await send(false);
     } catch (e) {
       if (e instanceof TransportError && e.exitCode === -32601) return unsupported; // method not found: it did not run
       throw e;
     }
   }
+  /** this cockpit refused say/batch's unlessSaid as an unknown field: not sent again */
+  private unlessSaidRefused = false;
 
   override publish(req: PublishRequest): Promise<Outcome<PublishResult>> {
     return this.outcomeOf("publish", req, assertPublishResult);
