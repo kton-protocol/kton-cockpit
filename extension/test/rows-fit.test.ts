@@ -341,7 +341,7 @@ test("rows fit: a first column with a details chevron gets its measured width, n
   const layout = (w: number) => ({ createRange: () => ({ selectNodeContents: () => undefined, getBoundingClientRect: () => ({ width: w }) }) });
   const cell = (text: string, w: number) => ({ textContent: text, ownerDocument: layout(w), querySelectorAll: () => [] });
   const ths = [th("Element", 40), th("Outcome", 50)];
-  const trs = [{ children: [cell("ics1527#e15", 118), cell("approved · changed since 842a9a8 and a long reason that fills the rest of the row", 480)] }, { children: [cell("ics704#e1", 100), cell("approved", 60)] }];
+  const trs = [{ children: [cell("spec-12#e15", 118), cell("approved · changed since 842a9a8 and a long reason that fills the rest of the row", 480)] }, { children: [cell("spec-7#e1", 100), cell("approved", 60)] }];
   const el: Any = { innerHTML: "", clientWidth: 1100, classList: { add: () => undefined, remove: () => undefined }, querySelectorAll: (q: string) => (q === "thead th" ? ths : q === "tr[data-row]" ? trs : []), querySelector: () => null };
   m.mount(el, { use: { options: { columns: ["claim"] }, acts: [] }, kit: { esc }, request: async () => ({ head: { vars: ["claim"] }, results: { bindings: [{ claim: { value: "x" } }] } }), intent: async () => ({}), setState: () => undefined });
   await new Promise((r) => setTimeout(r, 10));
