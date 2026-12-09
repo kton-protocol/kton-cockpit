@@ -3,7 +3,7 @@ title: "A git-range input: a step is given the commits since..C of this checkout
 type: "decision"
 project: "kton-cockpit"
 date: 2026-12-09
-status: "proposed"
+status: "accepted"
 tags: [architecture, workflow, holes, executor, git]
 ---
 
@@ -11,7 +11,7 @@ tags: [architecture, workflow, holes, executor, git]
 
 ## Status
 
-Proposed 2026-12-09. Asked by MH (09.12., answer to proposal 22fe0c1f, on qm 8f1a772c A1): "a commit-without-push
+Accepted by MH (09.12., kton-coordination 91888733: accept both as written), proposed 2026-12-09. Asked by MH (09.12., answer to proposal 22fe0c1f, on qm 8f1a772c A1): "a commit-without-push
 setting, a general push-exactly-commit action and a git-range input; the condition lives in qm templates and
 rules. Two small ADRs + builds." The second of the two; the first is
 [ADR-029](adr-029-push-exactly-a-commit.md).

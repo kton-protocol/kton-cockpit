@@ -3,7 +3,7 @@ title: "Push exactly a commit: commits without a push, and a rule action that pu
 type: "decision"
 project: "kton-cockpit"
 date: 2026-12-09
-status: "proposed"
+status: "accepted"
 tags: [architecture, backend, git, listen, actions]
 ---
 
@@ -11,7 +11,7 @@ tags: [architecture, backend, git, listen, actions]
 
 ## Status
 
-Proposed 2026-12-09. Asked by MH (09.12., answer to proposal 22fe0c1f, on qm 8f1a772c A1): "rule-action. No gate in
+Accepted by MH (09.12., kton-coordination 91888733: accept both as written), proposed 2026-12-09. Asked by MH (09.12., answer to proposal 22fe0c1f, on qm 8f1a772c A1): "rule-action. No gate in
 the cockpit: a commit-without-push setting, a general push-exactly-commit action and a git-range input; the
 condition lives in qm templates and rules. Two small ADRs + builds." This is the first of the two; the git-range
 input is [ADR-030](adr-030-a-git-range-input.md).
