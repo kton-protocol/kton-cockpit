@@ -10,7 +10,7 @@ import { UPSTREAM } from "./ui/sources.js";
 import { reviewedSha } from "./ui/annotate.js";
 import { reviewOfCommit } from "./push.js";
 
-export const REVIEWS_WAITING_COLUMNS = ["lane", "repo", "branch", "commit", "title", "author", "since", "review", "reviewed", "status"] as const;
+export const REVIEWS_WAITING_COLUMNS = ["lane", "repo", "branch", "commit", "title", "author", "since", "review", "reviewed", "status", "reason", "reviewMuted"] as const;
 
 export interface ReviewsWaitingSpec {
   /** "<package>/<query>" (or just "<query>" in the source's own package) */
@@ -43,8 +43,19 @@ export interface ReviewsWaitingDeps {
 }
 
 type Row = Record<(typeof REVIEWS_WAITING_COLUMNS)[number], string>;
-// a repository that cannot be read: line 1 says which, `status` marks the row so a view keeps it out of a group's count (rows option notCounted)
-const unavailable = (lane: string, repo: string, branch: string, why: string): Row => ({ lane, repo, branch, commit: "", title: `${repo} · unavailable`, author: "", since: "", review: `unavailable: ${why}`, reviewed: "no", status: "unavailable" });
+/** What the git side said, in words a person reads ("main is no branch of app" -> "no branch main in app"); anything else as it was said. */
+export function whyInWords(why: string): string {
+  const branch = /^(\S+) is no branch of (\S+?)( \(it is on (\S+)\))?$/.exec(why);
+  if (branch) return `no branch ${branch[1]} in ${branch[2]}${branch[4] ? ` (it is on ${branch[4]})` : ""}`;
+  const remote = /^(\S+) has no remote origin$/.exec(why);
+  if (remote) return `no remote origin in ${remote[1]}`;
+  if (/no mirrors configured/.test(why)) return "no mirrors configured (kton.sources.dir)";
+  const none = /^source not available on this host: (\S+) has no (.+)$/.exec(why);
+  if (none) return `${none[1]} has no ${none[2]}`;
+  return why;
+}
+// a repository that cannot be read: line 1 names it, `status` marks the row (a view keeps it out of the counts: muted), `reason` says why in words
+const unavailable = (lane: string, repo: string, branch: string, why: string): Row => ({ lane, repo, branch, commit: "", title: `${repo} · can't be read`, author: "", since: "", review: "", reviewed: "no", status: "unavailable", reason: whyInWords(why), reviewMuted: "" });
 
 /**
  * The rows: one per commit waiting for a review (not on origin/<head>, no review claim naming its full id), oldest first by commit time;
@@ -64,7 +75,7 @@ export async function reviewsWaitingRows(spec: ReviewsWaitingSpec, deps: Reviews
     for (const c of st.commits) {
       const rv = reviewOfCommit(c.sha, got.rows);
       if (rv && !spec.all) continue;
-      list.push({ lane: r.lane, repo: r.repo, branch: r.head, commit: c.sha, title: c.subject, author: c.author, since: c.date, review: rv ? `${rv.reviewer}${rv.reviewId ? ` · ${rv.reviewId}` : ""}` : "none", reviewed: rv ? "yes" : "no", status: "" });
+      list.push({ lane: r.lane, repo: r.repo, branch: r.head, commit: c.sha, title: c.subject, author: c.author, since: c.date, review: rv ? `reviewed by ${rv.reviewer}${rv.reviewId ? ` · ${rv.reviewId}` : ""}` : "not reviewed", reviewed: rv ? "yes" : "no", status: "", reason: "", reviewMuted: rv ? "" : "yes" });
     }
   }
   list.sort((a, b) => Date.parse(a.since) - Date.parse(b.since) || a.repo.localeCompare(b.repo) || a.commit.localeCompare(b.commit));

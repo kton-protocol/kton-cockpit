@@ -6,7 +6,7 @@ import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { reviewedState } from "../src/ui/sources.js";
-import { REVIEWS_WAITING_COLUMNS, parseReviewsWaiting, reviewsWaitingRows, type ReviewsWaitingSpec } from "../src/reviews-waiting.js";
+import { REVIEWS_WAITING_COLUMNS, parseReviewsWaiting, reviewsWaitingRows, whyInWords, type ReviewsWaitingSpec } from "../src/reviews-waiting.js";
 import { parseHostConfig } from "../src/host-actions.js";
 import { HostSources } from "../src/host-sources.js";
 
@@ -66,7 +66,7 @@ test("rows: the commits waiting (merge side commits included), oldest first; a r
   assert.deepEqual(rows.map((r) => r.since), [...rows.map((r) => r.since)].sort(), "oldest first");
   assert.ok(rows.every((r) => /^\d{4}-\d\d-\d\dT/.test(r.since)), "ISO time");
   const side = byCommit(w.s1);
-  assert.deepEqual({ ...side }, { lane: "alpha", repo: "app", branch: "main", commit: w.s1, title: "side one", author: "Dev One", since: side?.since, review: "none", reviewed: "no", status: "" });
+  assert.deepEqual({ ...side }, { lane: "alpha", repo: "app", branch: "main", commit: w.s1, title: "side one", author: "Dev One", since: side?.since, review: "not reviewed", reviewed: "no", status: "", reason: "", reviewMuted: "yes" });
   assert.deepEqual(Object.keys(side ?? {}), [...REVIEWS_WAITING_COLUMNS]);
   assert.equal(byCommit(w.t1)?.lane, "beta");
 });
@@ -75,19 +75,20 @@ test("rows: 'all' also lists the reviewed commits with '<reviewer> · <8 hex of 
   const w = await world();
   const rows = (await reviewsWaitingRows(spec([{ lane: "alpha", repo: "app", head: "main" }], { all: true }), w.deps([reviewRow(w.m1, "rev-a", "b")]))).rows;
   const m = rows.find((r) => r.commit === w.m1);
-  assert.deepEqual([m?.review, m?.reviewed], ["rev-a · bbbbbbbb", "yes"]);
+  assert.deepEqual([m?.review, m?.reviewed, m?.reviewMuted], ["reviewed by rev-a · bbbbbbbb", "yes", ""]);
   assert.equal(rows.filter((r) => r.reviewed === "no").length, 2);
 });
 
-test("rows: a repository the window cannot read is one 'unavailable: <why>' row, first, with no commit, a line 1 naming the repo and a status; the others still list; unreadable reviews make every repo a row", async () => {
+test("rows: a repository the window cannot read is one row (status unavailable, the reason in words in reason), first, with no commit, a line 1 naming the repo and a status; the others still list; unreadable reviews make every repo a row", async () => {
   const w = await world();
   const rows = (await reviewsWaitingRows(spec([{ lane: "alpha", repo: "tools", head: "main" }, { lane: "omega", repo: "missing", head: "main" }]), w.deps([]))).rows;
   assert.equal(rows.length, 2);
-  assert.deepEqual([rows[0]?.lane, rows[0]?.commit, rows[0]?.title, rows[0]?.since, rows[0]?.status], ["omega", "", "missing · unavailable", "", "unavailable"], "line 1 names the repo; status marks the row");
-  assert.match(rows[0]?.review ?? "", /^unavailable: .+/);
+  assert.deepEqual([rows[0]?.lane, rows[0]?.commit, rows[0]?.title, rows[0]?.since, rows[0]?.status], ["omega", "", "missing · can't be read", "", "unavailable"], "line 1 names the repo; status marks the row");
+  assert.match(rows[0]?.reason ?? "", /\S/, "line 2 says why in words");
+  assert.equal(rows[0]?.review, "");
   assert.equal(rows[1]?.commit, w.t1);
   const down = (await reviewsWaitingRows(spec([{ lane: "alpha", repo: "tools", head: "main" }, { lane: "beta", repo: "app", head: "main" }]), w.deps({ why: "the cockpit refused qa/reviews" }))).rows;
-  assert.deepEqual(down.map((r) => [r.lane, r.review]), [["alpha", "unavailable: the reviews cannot be read: the cockpit refused qa/reviews"], ["beta", "unavailable: the reviews cannot be read: the cockpit refused qa/reviews"]]);
+  assert.deepEqual(down.map((r) => [r.lane, r.reason]), [["alpha", "the reviews cannot be read: the cockpit refused qa/reviews"], ["beta", "the reviews cannot be read: the cockpit refused qa/reviews"]]);
 });
 
 test("rows: nothing waiting anywhere is no rows", async () => {
@@ -109,4 +110,12 @@ test("host.json: reviewsWaiting maps a source id; a bad entry is left out with a
   assert.deepEqual(await src.read(ref), { ok: false, why: "this host cannot read repositories" });
   src.setReviewsWaiting(async (s) => ({ ok: true, format: "rows", columns: ["lane", "commit"], rows: [{ lane: s.repos[0]?.lane ?? "", commit: "c" }] }));
   assert.deepEqual(await src.read(ref), { ok: true, format: "rows", columns: ["lane", "commit"], rows: [{ lane: "a", commit: "c" }] });
+});
+
+test("whyInWords: the git side's reasons as a person says them; anything else as it was said", () => {
+  assert.equal(whyInWords("main is no branch of app-x"), "no branch main in app-x");
+  assert.equal(whyInWords("main is no branch of app-x (it is on feature)"), "no branch main in app-x (it is on feature)");
+  assert.equal(whyInWords("app-x has no remote origin"), "no remote origin in app-x");
+  assert.equal(whyInWords("source not available on this host (no mirrors configured: kton.sources.dir)"), "no mirrors configured (kton.sources.dir)");
+  assert.equal(whyInWords("something else"), "something else");
 });
