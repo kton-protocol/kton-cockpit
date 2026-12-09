@@ -442,20 +442,27 @@ export interface CommitFact {
   readonly author: string;
   readonly date: string;
 }
-const noMirror = (repo: string): { why: string } => ({ why: `source not available on this host: ${repo} has no mirror here` });
+/** Why a mirror is not there, from git's own words: "ownership" when git refuses it as owned by another user (safe.directory). */
+export type NoMirrorReason = "ownership";
+export const whyGitRefused = (stderr: string): NoMirrorReason | undefined => (/dubious ownership/i.test(stderr) ? "ownership" : undefined);
+const noMirror = (repo: string, reason?: NoMirrorReason): { why: string; reason?: NoMirrorReason } => ({ why: `source not available on this host: ${repo} has no mirror here`, ...(reason ? { reason } : {}) });
 
 /**
  * The mirror folder of `repo` when it is a git repository of its own: a folder with no git inside (even one inside another repository)
  * is "no mirror", never an error and never the parent's history.
  */
-async function mirrorRepo(mirrors: string, repo: string, aliases: Readonly<Record<string, string>>): Promise<((args: string[]) => Promise<string | undefined>) | undefined> {
-  if (!mirrors || !NAME.test(repo)) return undefined;
+async function mirrorRepo(mirrors: string, repo: string, aliases: Readonly<Record<string, string>>): Promise<{ git: (args: string[]) => Promise<string | undefined> } | { reason?: NoMirrorReason }> {
+  if (!mirrors || !NAME.test(repo)) return {};
   const dir = mirrorDir(mirrors, repo, aliases);
-  const git = (args: string[]) => new Promise<string | undefined>((res) => execFile("git", ["-C", dir, ...args], { encoding: "utf8", maxBuffer: 16 * 1024 * 1024, shell: false, windowsHide: true }, (err, o) => res(err ? undefined : String(o))));
+  let reason: NoMirrorReason | undefined;
+  const git = (args: string[]) => new Promise<string | undefined>((res) => execFile("git", ["-C", dir, ...args], { encoding: "utf8", maxBuffer: 16 * 1024 * 1024, shell: false, windowsHide: true }, (err, o, stderr) => {
+    if (err) reason ??= whyGitRefused(String(stderr ?? ""));
+    res(err ? undefined : String(o));
+  }));
   const bare = (await git(["rev-parse", "--is-bare-repository"]))?.trim();
-  if (bare === "true") return git;
-  if (bare === "false" && (await git(["rev-parse", "--show-prefix"]))?.trim() === "") return git;
-  return undefined;
+  if (bare === "true") return { git };
+  if (bare === "false" && (await git(["rev-parse", "--show-prefix"]))?.trim() === "") return { git };
+  return reason ? { reason } : {};
 }
 const FORMAT = "--format=%H%x1f%s%x1f%an%x1f%aI";
 const factOf = (l: string): CommitFact => {
@@ -464,9 +471,10 @@ const factOf = (l: string): CommitFact => {
 };
 
 /** The newest `n` commits of a branch (every branch when none is named) of a mirror, read-only; or why the mirror is not here. */
-export async function recentCommits(mirrors: string, repo: string, branch: string | undefined, n: number, aliases: Readonly<Record<string, string>> = {}): Promise<{ commits: CommitFact[] } | { why: string }> {
-  const git = await mirrorRepo(mirrors, repo, aliases);
-  if (!git) return noMirror(repo);
+export async function recentCommits(mirrors: string, repo: string, branch: string | undefined, n: number, aliases: Readonly<Record<string, string>> = {}): Promise<{ commits: CommitFact[] } | { why: string; reason?: NoMirrorReason }> {
+  const m = await mirrorRepo(mirrors, repo, aliases);
+  if (!("git" in m)) return noMirror(repo, m.reason);
+  const git = m.git;
   if (branch !== undefined && (!/^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(branch) || branch.includes(".."))) return { why: "the branch is not plain" };
   const out = await git(["log", "--no-color", `--max-count=${Math.max(1, Math.min(200, Math.trunc(n)))}`, FORMAT, branch ?? "--all", "--"]);
   if (out === undefined) return branch !== undefined ? { why: `${branch} is no branch of ${repo}` } : noMirror(repo);
@@ -476,7 +484,8 @@ export async function recentCommits(mirrors: string, repo: string, branch: strin
 /** One commit of a mirror by its full id, read-only; undefined when the mirror or the commit is not here. */
 export async function commitFact(mirrors: string, repo: string, sha: string, aliases: Readonly<Record<string, string>> = {}): Promise<CommitFact | undefined> {
   if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(sha)) return undefined;
-  const git = await mirrorRepo(mirrors, repo, aliases);
+  const m = await mirrorRepo(mirrors, repo, aliases);
+  const git = "git" in m ? m.git : undefined;
   const out = git ? await git(["log", "-1", "--no-color", FORMAT, `${sha}^{commit}`, "--"]) : undefined;
   const line = out?.split("\n").find(Boolean);
   return line ? factOf(line) : undefined;

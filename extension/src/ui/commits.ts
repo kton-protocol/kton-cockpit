@@ -93,14 +93,16 @@ export const FREE_TEXT_ITEM = "Type something else…";
 export const FREE_HEX = "free:";
 export const FILE_ITEM = "Pick a file…";
 export const FILE_HEX = "file:";
-export const noMirrorNote = (repo: string): string => `${repo}: not on this host, so its recent commits aren't listed`;
+/** The muted note for a repository whose recent commits cannot be listed; a reason git gave (ownership) is named, any other case keeps the plain words. */
+export const noMirrorNote = (repo: string, reason?: "ownership"): string =>
+  reason === "ownership" ? `${repo}: git refuses this repository: owned by another user (safe.directory)` : `${repo}: not on this host, so its recent commits aren't listed`;
 
 /**
  * The pick: "On this row", "Waiting for review", "Opened in this view", then (when asked) "Recent in <repo>" per repository; newest first
  * within a group, a commit once (the first group wins), empty groups left out. Item: label = the subject, description = "<repo> · <author> ·
  * 2 h", detail = "<repo>@<7 hex>" and the review state. `preselect`: the one commit of "On this row", when it holds exactly one.
  */
-export function commitPickItems(cands: readonly CommitCand[], now: number, o: { readonly noMirror?: readonly string[]; readonly free?: boolean } = {}): { items: RefPickItem[]; preselect?: string } {
+export function commitPickItems(cands: readonly CommitCand[], now: number, o: { readonly noMirror?: ReadonlyArray<string | { readonly repo: string; readonly reason?: "ownership" }>; readonly free?: boolean } = {}): { items: RefPickItem[]; preselect?: string } {
   const out: RefPickItem[] = [];
   const seen = new Set<string>();
   const newest = (a: CommitCand, b: CommitCand) => (Date.parse(b.date) || 0) - (Date.parse(a.date) || 0);
@@ -119,7 +121,7 @@ export function commitPickItems(cands: readonly CommitCand[], now: number, o: { 
   for (const [g, title] of GROUPS) add(cands.filter((c) => c.group === g), title, g !== "row");
   const recentRepos = [...new Set(cands.filter((c) => c.group === "recent").map((c) => c.repo))];
   for (const r of recentRepos) add(cands.filter((c) => c.group === "recent" && c.repo === r), `Recent in ${r}`, true);
-  for (const r of o.noMirror ?? []) out.push({ kind: "separator", label: noMirrorNote(r) });
+  for (const r of o.noMirror ?? []) out.push({ kind: "separator", label: typeof r === "string" ? noMirrorNote(r) : noMirrorNote(r.repo, r.reason) });
   if (o.free) out.push({ kind: "item", label: FILE_ITEM, hex: FILE_HEX }, { kind: "item", label: FREE_TEXT_ITEM, hex: FREE_HEX });
   const one = rowOnes.length === 1 ? commitRef((rowOnes[0] as CommitCand).repo, (rowOnes[0] as CommitCand).sha) : undefined;
   return { items: out, ...(one ? { preselect: one } : {}) };

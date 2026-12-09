@@ -10,8 +10,8 @@ import { Problems } from "../src/problems.js";
 import { PackagesArea, type ActPath, type CompositionUi } from "../src/composition/area.js";
 import { loadBuiltin } from "../src/packages/vendored.js";
 import type { Transport } from "../src/transport/port.js";
-import { FILE_HEX, FILE_ITEM, checkCommitRef, commitLabel, commitLineHtml, commitLineText, commitPickItems, commitPickTitle, commitSectionHtml, COMMIT_REF, FREE_HEX, FREE_TEXT_ITEM, isCommitField, openedCommits, parseCommitRef, parsePickCommit, type CommitCand } from "../src/ui/commits.js";
-import { commitFact, recentCommits } from "../src/ui/sources.js";
+import { FILE_HEX, FILE_ITEM, checkCommitRef, commitLabel, commitLineHtml, commitLineText, commitPickItems, commitPickTitle, noMirrorNote, commitSectionHtml, COMMIT_REF, FREE_HEX, FREE_TEXT_ITEM, isCommitField, openedCommits, parseCommitRef, parsePickCommit, type CommitCand } from "../src/ui/commits.js";
+import { commitFact, recentCommits, whyGitRefused } from "../src/ui/sources.js";
 
 const H = (c: string) => c.repeat(40);
 
@@ -272,5 +272,28 @@ test("SHA-256: the changes answers of full ids (40 or 64 hex) are kept across re
     await withChanges(answer, o, fn);
     await withChanges({ ...answer, results: { bindings: [row(from, to)] } }, o, fn);
     assert.equal(calls, kept ? 1 : 2, `${from.slice(0, 4)}…`);
+  }
+});
+
+test("a mirror git refuses as owned by another user is named in the note; every other no-mirror case keeps its words (ui-dryrun)", async () => {
+  assert.equal(whyGitRefused("fatal: detected dubious ownership in repository at '/m/app'\nTo add an exception for this directory, call:\n\n\tgit config --global --add safe.directory /m/app"), "ownership");
+  assert.equal(whyGitRefused("fatal: not a git repository (or any of the parent directories): .git"), undefined);
+  assert.equal(noMirrorNote("app", "ownership"), "app: git refuses this repository: owned by another user (safe.directory)");
+  assert.equal(noMirrorNote("app"), "app: not on this host, so its recent commits aren't listed");
+  const { items } = commitPickItems([C("waiting", "x", "a", "w", "2026-12-03T10:00:00Z")], NOW, { noMirror: [{ repo: "owned", reason: "ownership" }, { repo: "gone" }, "plain"] });
+  assert.deepEqual(items.filter((i) => i.kind === "separator").slice(1).map((i) => i.label), ["owned: git refuses this repository: owned by another user (safe.directory)", "gone: not on this host, so its recent commits aren't listed", "plain: not on this host, so its recent commits aren't listed"]);
+});
+
+test("recent commits: a real git refusal for ownership (git's own test switch makes one without root) carries the reason", async () => {
+  const { dir } = mirrorsWith();
+  const before = process.env["GIT_TEST_ASSUME_DIFFERENT_OWNER"];
+  process.env["GIT_TEST_ASSUME_DIFFERENT_OWNER"] = "1";
+  try {
+    const r = await recentCommits(dir, "app-mirror", undefined, 5);
+    if ("commits" in r) return; // a git too old to know the switch cannot make the refusal; the pure test above pins the wording
+    assert.equal((r as { reason?: string }).reason, "ownership");
+  } finally {
+    if (before === undefined) delete process.env["GIT_TEST_ASSUME_DIFFERENT_OWNER"];
+    else process.env["GIT_TEST_ASSUME_DIFFERENT_OWNER"] = before;
   }
 });

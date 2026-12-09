@@ -50,7 +50,7 @@ export interface UiHost {
   /** The Insert reference pick (D25): items with separators; the chosen item's full id, or undefined. */
   pickReference?(title: string, placeholder: string, items: readonly import("./refs.js").RefPickItem[], active?: string): Promise<string | undefined>;
   /** The newest commits of a mirror (read-only git over kton.sources.dir); a folder with no git is "no mirror" (why), never an error. */
-  recentCommits?(repo: string, branch: string | undefined, n: number): Promise<{ commits: import("./sources.js").CommitFact[] } | { why: string }>;
+  recentCommits?(repo: string, branch: string | undefined, n: number): Promise<{ commits: import("./sources.js").CommitFact[] } | { why: string; reason?: import("./sources.js").NoMirrorReason }>;
   /** VS Code's file pick over the workspace: the chosen file as a repo-relative path (a file outside the workspace is refused, said); undefined: cancelled. */
   pickFile?(): Promise<string | undefined>;
   /** Whether a plain repo-relative path is a file of the workspace. */
