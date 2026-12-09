@@ -383,3 +383,40 @@ test("rows fit: a measured table too wide for a narrow pane falls back to no fix
   assert.deepEqual([(await run(180))["a"], (await run(180))["b"]], [null, null], "180 px: nothing fixed");
   assert.match(readFileSync(join(process.cwd(), "media", "workbench", "design", "workbench.css"), "utf8"), /\.fit-measure td, \.fit-measure th \{ white-space: nowrap; \}/);
 });
+
+test("rows fit: the cells are measured while nothing wraps (fit-measure on the block), and the class is gone after, so the drawn rows wrap again", async () => {
+  const m = await media("viewers/rows/rows.js");
+  const on = new Set<string>();
+  const seen: boolean[] = [];
+  const layout = (w: number) => ({ createRange: () => ({ selectNodeContents: () => undefined, getBoundingClientRect: () => (seen.push(on.has("fit-measure")), { width: w }) }) });
+  const th = (name: string) => ({ textContent: name, dataset: {}, ownerDocument: layout(30), classList: { contains: () => false }, style: { setProperty: () => undefined, removeProperty: () => undefined } });
+  const cell = (w: number) => ({ textContent: "x", ownerDocument: layout(w), querySelectorAll: () => [] });
+  const ths = [th("a"), th("b")];
+  const trs = [{ children: [cell(100), cell(400)] }];
+  const el: Any = { innerHTML: "", clientWidth: 900, classList: { add: (c: string) => on.add(c), remove: (c: string) => on.delete(c) }, querySelectorAll: (q: string) => (q === "thead th" ? ths : q === "tr[data-row]" ? trs : []), querySelector: () => null };
+  m.mount(el, { use: { options: { columns: ["claim"] }, acts: [] }, kit: { esc }, request: async () => ({ head: { vars: ["claim"] }, results: { bindings: [{ claim: { value: "x" } }] } }), intent: async () => ({}), setState: () => undefined });
+  await new Promise((r) => setTimeout(r, 10));
+  assert.ok(seen.length >= 4 && seen.every(Boolean), "every cell measured under fit-measure");
+  assert.equal(on.has("fit-measure"), false, "the class is removed after measuring");
+});
+
+test("rows fit: a fixed column gets box-sizing border-box with its width (the measure includes the padding), and loses both together", async () => {
+  const m = await media("viewers/rows/rows.js");
+  const run = async (width: number) => {
+    const props: Record<string, Record<string, string>> = {};
+    const th = (name: string) => ({ textContent: name, dataset: {}, ownerDocument: layout(30), classList: { contains: () => false }, style: { setProperty: (k: string, v: string) => ((props[name] ??= {})[k] = v), removeProperty: (k: string) => { delete (props[name] ??= {})[k]; } } });
+    const layout = (w: number) => ({ createRange: () => ({ selectNodeContents: () => undefined, getBoundingClientRect: () => ({ width: w }) }) });
+    const cell = (w: number) => ({ textContent: "x", ownerDocument: layout(w), querySelectorAll: () => [] });
+    const ths = [th("a"), th("b")];
+    const trs = [{ children: [cell(100), cell(400)] }];
+    const el: Any = { innerHTML: "", clientWidth: width, classList: { add: () => undefined, remove: () => undefined }, querySelectorAll: (q: string) => (q === "thead th" ? ths : q === "tr[data-row]" ? trs : []), querySelector: () => null };
+    m.mount(el, { use: { options: { columns: ["claim"] }, acts: [] }, kit: { esc }, request: async () => ({ head: { vars: ["claim"] }, results: { bindings: [{ claim: { value: "x" } }] } }), intent: async () => ({}), setState: () => undefined });
+    await new Promise((r) => setTimeout(r, 10));
+    return props;
+  };
+  const wide = await run(900);
+  assert.deepEqual(wide["a"], { "box-sizing": "border-box", width: "130px" }, "a fixed column: its width counts its padding");
+  assert.deepEqual(wide["b"] ?? {}, {}, "the free column has neither");
+  const narrow = await run(150);
+  assert.deepEqual(narrow["a"] ?? {}, {}, "a pane that cannot hold it: no width and no box-sizing");
+});
