@@ -1696,7 +1696,8 @@ and serve's `federation/list` carry it per source as `pull` (absent when none is
 > `TestFederation_ARecordAddWouldRefuseFailsTheUnion`, `TestFederation_TheUnionIsReadInPlace`,
 > `TestFederation_AClaimWaitingInTwoSourcesDoesNotFailTheUnion`, `TestFederation_ACoSignedWaitingClaimDoesNotFailTheUnion`,
 > `TestFederation_ARefusedLineBesideAWaitingClaimFailsTheUnion`, `TestFederation_APlantedIdBesideAWaitingClaimFailsTheUnion`, `TestFederation_ACorruptObjectInASourceFailsTheUnion`,
-> `TestFederation_APullAndAUnionReadTakeTurns`, `TestFederation_APullWaitsForUnionResolves`, `TestFeed_APullWaitsForTheFeed`.
+> `TestFederation_APullAndAUnionReadTakeTurns`, `TestFederation_APullWaitsForUnionResolves`, `TestFeed_APullWaitsForTheFeed`,
+> `TestFetchFoton_ARefusedReadLeavesACheckoutWithoutRegistriesAsItWas`.
 
 ### 9.9 A query of one's own *(optional)*
 
@@ -2332,6 +2333,9 @@ through the Go API:
   keyids its signatures declare, `source` the federation source it came from), but `FetchFoton` MUST refuse it
   before anything is fetched or written, with `trust.untrusted`, naming who signed it, the source, and the
   command that trusts it (`cockpit trust add <tier> <source>`): nothing is trusted silently (MH 09.12.).
+- A read MUST NOT create a registry: an own registry that is not there yet (a clone that never stored a
+  record; git keeps no empty folder) reads as empty, so `Foton`, a refused `FetchFoton` and `ask`
+  leave the checkout as they found it (MH 09.12.: an untrusted check-out writes nothing). Only a write makes it.
 - `Cockpit.FetchFoton` fetches a foton's files (optionally only some roles or record paths) with it and writes
   each at its record path, in the checkout (under a repo-relative base) or under a directory. It MUST be all
   or nothing: a file no locator yields (`fetch.unverified`, naming the file), a target publish never touches
@@ -2356,6 +2360,8 @@ and MCP (PRINCIPLES.md, principle 3: Go first, and no logic only in a transport)
 > `TestFetchFoton_ARecordPathThatLeavesTheDirIsRefused`, `TestFetchFoton_GitAndKtonPathsAreRefusedInTheCheckout`,
 > `TestFetchFoton_NothingIsWrittenThroughALinkedFolder`, `TestFetchFoton_ADirectoryWhereAFileGoesIsRefused`,
 > `TestFetchFoton_AnUntrustedRecordIsRefusedWithWhoSignedItAndTheTrustCommand`,
+> `TestFetchFoton_ARefusedReadLeavesACheckoutWithoutRegistriesAsItWas`, `TestReads_AnAbsentOwnRegistryIsNotCreated`,
+> `TestReads_AnOwnRegistryNotThereIsEmptyAndNotMade`,
 > `TestFetch_GitAtThePinnedCommitAndOnlyTheRecordedBytes`, `TestRunNewFrom_ARecordsInputsAreFetchedAndChecked`.
 
 `cockpit show` MUST mark everything it serves, the data and the viewer's files, for revalidation

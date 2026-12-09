@@ -28,6 +28,15 @@
   **Migration:** an `ask` that exited 2 (`kernel`) because one source could not be read now exits 0 with
   `unreadSources` set; a script that relied on the failure checks `unreadSources` instead.
 
+### Fixed
+
+- **A read no longer creates the own registry** (cockpit-runtime T19; MH 09.12.: an untrusted check-out writes
+  nothing). In a checkout without `.kton/plankton` or `.kton/nekton` (a clone that never stored a record), `Foton`,
+  a `FetchFoton` refused with `trust.untrusted` and `ask` left `.kton/nekton/objects/.format` and
+  `.kton/plankton/objects/` behind: the union without federation sources, the material of a record, the tool
+  shim's reuse lookup and the own-scope lookup opened the own registries with the kernels' write-open. An own
+  registry that is not there reads as empty now; only a write makes it (SPEC §12.3).
+
 ## v0.5.29 — 2026-12-09
 
 The records push, in a released cockpit (ADR-029 and ADR-030, accepted by MH 09.12.): a git-range input binds a

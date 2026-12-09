@@ -246,6 +246,12 @@ var Fresh Opener = OpenerFunc(OpenUnion)
 func OpenUnion(ctx context.Context, cfg *config.Config) (*Union, error) {
 	UnionOpens.Add(1)
 	if len(cfg.Raw.Federation.Sources) == 0 {
+		if !Exists(cfg.PlanktonDir) || !Exists(cfg.NektonDir) {
+			// A read creates no store: the kernels' Open makes a missing registry (and writes its
+			// objects/.format), so an own registry that is not there yet (a clone that never stored a
+			// record: git keeps no empty folder) is read as the sources are, absent as empty.
+			return openInputs(cfg, []Input{{Own, source.Registry{PlanktonDir: cfg.PlanktonDir, NektonDir: cfg.NektonDir}}}, nil)
+		}
 		preg, err := pregistry.Open(cfg.PlanktonDir)
 		if err != nil {
 			return nil, fmt.Errorf("opening the plankton registry: %w", err)

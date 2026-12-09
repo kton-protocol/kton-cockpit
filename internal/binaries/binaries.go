@@ -1527,6 +1527,15 @@ func (r *Runner) unionMaterial(ctx context.Context, id string) []pregistry.Verif
 
 func (r *Runner) material(ctx context.Context, bin, id string) ([]StoredMaterial, error) {
 	var out []StoredMaterial
+	// A read creates no store: an own registry that is not there yet holds no material (the kernels'
+	// Open would make it).
+	dir := r.cfg.NektonDir
+	if bin == "plankton" {
+		dir = r.cfg.PlanktonDir
+	}
+	if !Exists(dir) {
+		return nil, nil
+	}
 	if bin == "plankton" {
 		if r.ownP == nil {
 			reg, err := pregistry.Open(r.cfg.PlanktonDir)
@@ -1980,6 +1989,9 @@ func (r *Runner) OwnScope(ctx context.Context, name, signKey string) (string, er
 	if err != nil {
 		return "", err
 	}
+	if !Exists(r.cfg.NektonDir) {
+		return "", nil // nothing said here yet; a lookup creates no store
+	}
 	reg, err := nregistry.Open(r.cfg.NektonDir)
 	if err != nil {
 		return "", err
@@ -2027,6 +2039,9 @@ func (r *Runner) OwnHits(actionKey, signKey string) ([]Reused, error) {
 		return nil, err
 	}
 	pub := []ed25519.PublicKey{priv.Public().(ed25519.PublicKey)}
+	if !Exists(r.cfg.PlanktonDir) {
+		return nil, nil // nothing recorded here yet; a lookup creates no store
+	}
 	reg, err := pregistry.Open(r.cfg.PlanktonDir)
 	if err != nil {
 		return nil, fmt.Errorf("opening the plankton registry: %w", err)
