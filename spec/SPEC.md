@@ -2251,6 +2251,14 @@ changed the same file it MUST refuse and leave the repository as it was.
 
 > **Checked by:** `TestSync_TakesInTheirsKeepsOursAndRefusesAConflict`.
 
+What the store holds of a path is a Go API, `Cockpit.Status(paths)` (`cockpit.StatusOf` over a loaded
+configuration): per repo-relative path, in the order asked, `untracked`, `durable` or `changed`, as the backend's
+Inspector says it (ADR-011 section 2a). It MUST go through the backend and never ask git itself; a backend
+without an Inspector (local mode) MUST be refused with `status.unsupported`, never answered in another
+backend's way, and a path outside the repository with `argument`. `doctor` reads it through this API.
+
+> **Checked by:** `TestStatus_PerPathAndRefusedWithoutAnInspector`.
+
 ### 12.2 Publishing the graph
 
 A repository MAY commit its aggregate for a viewer to read. The files MUST be regenerated and
@@ -2283,6 +2291,47 @@ that does not verify.
 
 > **Checked by:** `TestShow_ASelectionIsThePortionAskedForWithEnvelopesAndACursor`,
 > `TestShow_ASelectedScopeIsItsSeedAndChain`.
+
+A caller that works with a record's files (a recorder checking a step out, `run new --from`) reads them
+through the Go API:
+
+- `Cockpit.Foton(id)` is one foton: its id, command, environment, the key of the trust tiers that verified
+  it, every file with its record path, role (`in`, `out`), hash and locators (the record's own, then those a
+  key of the trust tiers signed beside it, kton-locator/v1), and the corpus the publish named
+  (`PublishRequest.Corpus`), read from the manifest it recorded as an input and only from bytes that hash to
+  the record. An id the union does not hold is `foton.unknown`.
+- `cockpit.FetchVerified(hash, locators)` gives the bytes of the first locator whose bytes hash to the record;
+  a locator that fails or yields other bytes is passed over, and when none is left it MUST refuse with
+  `fetch.unverified`. `run new --from` fetches each input with it.
+- A record no key of the trust tiers verified is read by `Foton` (its `signerKeyId` empty, `signers` the
+  keyids its signatures declare, `source` the federation source it came from), but `FetchFoton` MUST refuse it
+  before anything is fetched or written, with `trust.untrusted`, naming who signed it, the source, and the
+  command that trusts it (`cockpit trust add <tier> <source>`): nothing is trusted silently (MH 09.12.).
+- `Cockpit.FetchFoton` fetches a foton's files (optionally only some roles or record paths) with it and writes
+  each at its record path, in the checkout (under a repo-relative base) or under a directory. It MUST be all
+  or nothing: a file no locator yields (`fetch.unverified`, naming the file), a target publish never touches
+  or one reached through a symbolic link (`path.denied`), and a different file already at a target
+  (`fetch.exists`) refuse the call before anything is written. A different existing file MUST NOT be
+  replaced unless the caller names its path in `Replace`; a file that already holds the recorded bytes is left
+  as it is. A record's paths are whatever its signer wrote, so a path that leaves the directory, one inside
+`.git/` or `.kton/` (anything publish never touches), and one under a symbolic link MUST be refused, as MUST a
+target that is not a regular file. Each file is fetched, checked and written to a temporary file beside its
+target one at a time, so one file's bytes are held at once; all are renamed into place only when every file
+is checked, and a refusal removes the temporary files, leaving every target as it was. It
+  persists nothing: that is the caller's (`Persist`, §12.1). There is no content store of published outputs
+  to try besides the locators: publish keeps none, so an output's bytes are its commit-pinned locators.
+
+These are Go only: they are what a program that embeds the cockpit composes, and the command line already
+reaches them through `run new --from` and `doctor`; `ask record` stays the record query of the command line
+and MCP (PRINCIPLES.md, principle 3: Go first, and no logic only in a transport).
+
+> **Checked by:** `TestFoton_FilesRolesLocatorsCommandAndCorpus`,
+> `TestFetchFoton_IntoADirAndAtItsPathsTheBytesAreTheRecords`, `TestFetchFoton_ADifferentFileIsReplacedOnlyWhenNamed`,
+> `TestFetchFoton_RolesAndPathsChooseTheFiles`, `TestFetchFoton_WrongBytesFallToTheNextLocatorAndNoneLeftWritesNothing`,
+> `TestFetchFoton_ARecordPathThatLeavesTheDirIsRefused`, `TestFetchFoton_GitAndKtonPathsAreRefusedInTheCheckout`,
+> `TestFetchFoton_NothingIsWrittenThroughALinkedFolder`, `TestFetchFoton_ADirectoryWhereAFileGoesIsRefused`,
+> `TestFetchFoton_AnUntrustedRecordIsRefusedWithWhoSignedItAndTheTrustCommand`,
+> `TestFetch_GitAtThePinnedCommitAndOnlyTheRecordedBytes`, `TestRunNewFrom_ARecordsInputsAreFetchedAndChecked`.
 
 `cockpit show` MUST mark everything it serves, the data and the viewer's files, for revalidation
 (`Cache-Control: no-cache`). The data changes with every record and the viewer with its checkout; a

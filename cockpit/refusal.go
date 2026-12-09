@@ -47,6 +47,11 @@ import (
 //	claim.unconfirmed         the registry holds the claim, but the federation could not confirm it (SPEC §8.5)
 //	push.unsupported, push.value, push.commit, push.range, push.moved, push.rejected
 //	                          PushCommit (the action push.commit) declined to push one commit (SPEC §12.7, ADR-029)
+//	foton.unknown             no foton of that id is in the union this repository reads (SPEC §12.3)
+//	trust.untrusted           the record is signed by no key of the trust tiers; the reason names the signer and the trust command (SPEC §12.3)
+//	fetch.unverified          no locator of a file yields bytes that hash to the record (SPEC §12.3)
+//	fetch.exists              a fetch would replace a different file the caller did not name (SPEC §12.3)
+//	status.unsupported        the backend cannot say what its store holds of a path (SPEC §12.1)
 //	material, anchor, union   attaching evidence, anchoring or publishing the union failed
 //	kernel, store, io         a kernel call, the backend's commit/push, or the file system failed
 //

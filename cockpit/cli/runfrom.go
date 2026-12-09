@@ -12,23 +12,18 @@ import (
 	"bufio"
 	"context"
 	"fmt"
-	"io"
-	"net/http"
 	"os"
 	"path"
 	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
-	"time"
 
 	"github.com/kton-protocol/kton-cockpit/cockpit"
-	"github.com/kton-protocol/kton-cockpit/cockpit/backend"
 	"github.com/kton-protocol/kton-cockpit/cockpit/executor"
 	"github.com/kton-protocol/kton-cockpit/internal/binaries"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
 	"github.com/kton-protocol/kton-cockpit/internal/verify"
-	"kton.dev/plankton/core"
 )
 
 const reproducesLine = "Reproduces: "
@@ -68,10 +63,8 @@ func runNewFromFoton(ctx context.Context, slug, id string) error {
 	// under <dir>. It is laid out again as one, so the clone runs the same command.
 	files, script, body := layoutOf(rec)
 
-	f := newFetcher()
-	defer f.close()
 	for _, in := range files {
-		b, from, err := f.fetch(ctx, in.FotonFile)
+		b, from, err := cockpit.FetchVerified(ctx, in.Hash, in.URI)
 		if err != nil {
 			return fmt.Errorf("input %s: %w", in.Path, err)
 		}
@@ -169,66 +162,6 @@ func layoutOf(rec *binaries.FotonDetail) (files []placed, script, body string) {
 		fmt.Fprintf(&b, "mv %q ../out/\n", o.Path)
 	}
 	return files, "run.sh", b.String()
-}
-
-// fetcher gets a file's bytes by its locators and accepts them only when they hash to what the
-// record names. A raw.githubusercontent.com locator that cannot be fetched over HTTP is tried as
-// git at the same commit, which also works offline against a local mirror (url.<x>.insteadOf).
-type fetcher struct {
-	client *http.Client
-}
-
-func newFetcher() *fetcher {
-	return &fetcher{client: &http.Client{Timeout: 30 * time.Second}}
-}
-
-func (f *fetcher) close() {}
-
-// fetch gives back the bytes of a recorded file from the first locator that yields them. A locator
-// a backend made is fetched by that backend (cockpit/backend Fetcher: a GitHub permalink falls back
-// to the pinned commit in a clone); any other http(s) locator is read as it is.
-func (f *fetcher) fetch(ctx context.Context, file binaries.FotonFile) ([]byte, string, error) {
-	if len(file.URI) == 0 {
-		return nil, "", fmt.Errorf("the record names no locator, so its bytes cannot be fetched")
-	}
-	var tried []string
-	for _, u := range file.URI {
-		var b []byte
-		var err error
-		if bf, ok := backend.FetcherFor(u); ok {
-			b, err = bf.Fetch(ctx, u)
-		} else {
-			b, err = f.http(ctx, u)
-		}
-		switch {
-		case err != nil:
-			tried = append(tried, u+": "+err.Error())
-		case core.HashBytes(b) != file.Hash:
-			tried = append(tried, u+": the bytes do not match the recorded hash")
-		default:
-			return b, u, nil
-		}
-	}
-	return nil, "", fmt.Errorf("no locator yields the recorded bytes:\n    %s", strings.Join(tried, "\n    "))
-}
-
-func (f *fetcher) http(ctx context.Context, u string) ([]byte, error) {
-	if !strings.HasPrefix(u, "https://") && !strings.HasPrefix(u, "http://") {
-		return nil, fmt.Errorf("not an http locator")
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
-	if err != nil {
-		return nil, err
-	}
-	resp, err := f.client.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("HTTP %d", resp.StatusCode)
-	}
-	return io.ReadAll(io.LimitReader(resp.Body, 1<<30))
 }
 
 // reproductionReport runs after `cockpit run <slug>` of a folder made from a record: same bytes,

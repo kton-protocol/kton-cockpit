@@ -16,6 +16,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/kton-protocol/kton-cockpit/cockpit"
 	"github.com/kton-protocol/kton-cockpit/cockpit/backend"
 	"github.com/kton-protocol/kton-cockpit/cockpit/module"
 	"github.com/kton-protocol/kton-cockpit/cockpit/show"
@@ -86,18 +87,22 @@ func readiness(ctx context.Context, cfg *config.Config) []nextStep {
 
 	// What the store holds, asked of the backend. One that cannot say (local mode) has nothing a
 	// peer could read either, so there is nothing to warn about.
-	if insp, ok := cfg.Backend.(backend.Inspector); ok {
+	{
 		keys := privateKeyFiles(cfg)
 		want := append([]string{config.Rel(config.ConfigFile)}, tierFilesIn(cfg)...)
-		if st, err := insp.Status(ctx, cfg.Repo, append(keys, want...)); err == nil {
+		if sts, err := cockpit.StatusOf(ctx, cfg, append(keys, want...)); err == nil {
+			st := map[string]string{}
+			for _, s := range sts {
+				st[s.Path] = s.State
+			}
 			var leaked, missing []string
 			for _, p := range keys {
-				if st[p] != backend.Untracked {
+				if st[p] != backend.Untracked.String() {
 					leaked = append(leaked, p)
 				}
 			}
 			for _, p := range want {
-				if st[p] == backend.Untracked {
+				if st[p] == backend.Untracked.String() {
 					missing = append(missing, p)
 				}
 			}
