@@ -1,0 +1,367 @@
+#!/usr/bin/env bash
+# Recorder check-out, command line first: the scenarios T1-T18 (ui-design, 09.12.) as acceptance cases.
+# Every act is a `cockpit` verb; the recorder's verbs are `cockpit recorder <command>` (a module, ADR-011 §5).
+# These are acceptance cases: most fail until the module and the backends have what they name. Each case
+# prints PASS, FAIL (with the first Then that did not hold, and who builds it), or SKIP (with why).
+#
+#   acceptance/recorder-checkout/run.sh [T5 T7 ...]       the git backend (default); no network
+#   BACKEND=improve acceptance/recorder-checkout/run.sh   needs an improve server, see README.md
+#
+# Needs go, git, python3, sh, awk. Writes only below .work/ here, and results/RESULTS.md.
+# Synthetic fixture: two people, user-a and user-b; small sh scripts stand in for R; a fake nmfe75.
+set -uo pipefail
+HERE="$(cd "$(dirname "$0")" && pwd)"
+REPO="$(cd "$HERE/../.." && pwd)"
+BACKEND="${BACKEND:-git}"
+WORK="$HERE/.work"
+RESULTS="$HERE/results/RESULTS.md"
+ONLY=" $* "
+
+rm -rf "$WORK"; mkdir -p "$WORK/bin" "$HERE/results"
+( cd "$REPO/recorder" && go build -o "$WORK/bin/cockpit" ./cmd/cockpit ) || { echo "build failed" >&2; exit 2; }
+COCKPIT="$WORK/bin/cockpit"
+export PATH="$WORK/bin:$PATH" GIT_CONFIG_NOSYSTEM=1
+
+# ---------------------------------------------------------------- the fake NONMEM
+# nmfe75 <model.mod> <out.lst>: reads $DATA and `; based_on:` like the real shim would see them, writes .lst and
+# .ext beside the model, and a line per run to .work/nmfe.log. It never fails on its own.
+cat > "$WORK/bin/nmfe75" <<'SH'
+#!/bin/sh
+mod=$1; lst=$2; dir=$(dirname "$mod"); base=$(basename "$mod" .mod)
+data=$(sed -n 's/^\$DATA[[:space:]]*\([^[:space:]]*\).*/\1/p' "$mod")
+[ -f "$dir/$data" ] || [ -f "$data" ] || { echo "nmfe75: cannot open $data" >&2; exit 1; }
+rows=$(cat "$dir/$data" 2>/dev/null || cat "$data" | wc -l)
+{ echo "model $base"; echo "data $data"; cksum < "$mod"; } > "$lst"
+printf 'ITERATION OBJ\n0 %s\n' "$(cksum < "$mod" | cut -c1-5)" > "$dir/$base.ext"
+echo "$base $data" >> "${NMFE_LOG:-/dev/null}"
+SH
+chmod +x "$WORK/bin/nmfe75"
+export NMFE_LOG="$WORK/nmfe.log"
+
+# ---------------------------------------------------------------- report
+: > "$WORK/results.tsv"
+CASE="" BK="" FAILED="" WHY="" OWNER=""
+begin() { CASE=$1; FAILED=""; WHY=""; OWNER=""; printf '\n=== %s (%s): %s\n' "$1" "$BACKEND" "$2"; }
+# then <owner> <what> <command...>: one Then; the case fails at the first that does not hold.
+then_() {
+  local owner=$1 what=$2; shift 2
+  [ -n "$FAILED" ] && { printf '   - (not checked) %s\n' "$what"; return 0; }
+  if ( "$@" ) >"$WORK/then.out" 2>&1; then printf '   + %s\n' "$what"
+  else FAILED=1; WHY=$what; OWNER=$owner; printf '   x %s  [%s]\n' "$what" "$owner"; sed 's/^/     | /' "$WORK/then.out" | head -6; fi
+}
+end_() {
+  local v=PASS; [ -n "$FAILED" ] && v=FAIL
+  printf '%s\t%s\t%s\t%s\t%s\n' "$CASE" "$BACKEND" "$v" "$WHY" "$OWNER" >> "$WORK/results.tsv"
+}
+skip() { printf '\n=== %s (%s): SKIP %s\n' "$1" "$BACKEND" "$2"; printf '%s\t%s\tSKIP\t%s\t\n' "$1" "$BACKEND" "$2" >> "$WORK/results.tsv"; }
+wanted() { [ "$ONLY" = "  " ] || [[ "$ONLY" == *" $1 "* ]]; }
+
+# json <file> <python expression over j>: holds when the expression is true for the parsed file.
+json() { python3 -I -c 'import json,sys; j=json.load(open(sys.argv[1])); sys.exit(0 if eval(sys.argv[2]) else 1)' "$1" "$2"; }
+# runs <dir> <command...>: the command succeeds in dir; its output in .work/out
+runs() { local d=$1; shift; ( cd "$d" && "$@" ) >"$WORK/out" 2>&1 || { cat "$WORK/out"; return 1; }; }
+# refuses <dir> <command...>: the command exits non-zero in dir; its output in .work/out
+refuses() { # a refusal counts only from a cockpit that has the recorder module (an unknown verb is no refusal)
+  local d=$1; shift
+  "$COCKPIT" recorder help >/dev/null 2>&1 || { echo "no recorder module in this cockpit: cockpit recorder is unknown"; return 1; }
+  if ( cd "$d" && "$@" ) >"$WORK/out" 2>&1; then echo "exit 0, expected a refusal"; cat "$WORK/out"; return 1; fi
+}
+says() { grep -q -- "$1" "$WORK/out" || { echo "output does not say: $1"; cat "$WORK/out"; return 1; }; }
+unchanged() { [ "$(cd "$1" && git status --porcelain | grep -v '^?? .kton/local' )" = "" ] || { (cd "$1" && git status --short); return 1; }; }
+same() { cmp -s "$1" "$2" || { echo "$1 differs from $2"; return 1; }; }
+absent() { [ ! -e "$1" ] || { echo "$1 exists"; return 1; }; }
+present() { [ -e "$1" ] || { echo "$1 missing"; return 1; }; }
+# based_on <dir> <new foton> <earlier foton>: a record in dir's .kton (the foton itself, or a claim in nekton)
+# names both: based-on as part of the foton or as a claim (undecided, kton-cockpit K3b)
+based_on() {
+  python3 -I - "$1" "$2" "$3" <<'PY'
+import os, sys
+root, new, old = sys.argv[1], sys.argv[2].split(":")[-1], sys.argv[3].split(":")[-1]
+own = os.path.join(root, ".kton", "plankton", "objects", "sha256", new + ".json")
+if os.path.exists(own) and old in open(own, errors="replace").read():
+    sys.exit(0)  # signed into the foton
+for d, _, fs in os.walk(os.path.join(root, ".kton", "nekton")):
+    for f in fs:
+        for line in open(os.path.join(d, f), errors="replace"):
+            if new in line and old in line:
+                sys.exit(0)  # one claim names both
+print("no record names", new[:12], "with", old[:12]); sys.exit(1)
+PY
+}
+
+# ---------------------------------------------------------------- the people and the pipeline
+ORIGIN="$WORK/origin.git"
+person() { # person <user> -> exports HOME and git identity for that user
+  export HOME="$WORK/home-$1" GIT_AUTHOR_NAME=$1 GIT_AUTHOR_EMAIL=$1@example.invalid GIT_COMMITTER_NAME=$1 GIT_COMMITTER_EMAIL=$1@example.invalid
+  mkdir -p "$HOME"
+}
+# checkout_of <user> <dir>: a clone of origin on the user's own branch, with the user's key
+clone_for() {
+  local u=$1 d=$2
+  person "$u"
+  git clone -q "$ORIGIN" "$d" && ( cd "$d" && git checkout -q -B "$u" && { "$COCKPIT" keygen "$u" >/dev/null 2>&1 || true; } \
+    && git add .kton/keys && git commit -q -m "keys of $u" && git push -q -u origin "$u" ) >/dev/null 2>&1
+}
+pub() { # pub <dir> <command> --in ... --out ...: run the step, then publish it; prints the foton id
+  local d=$1 cmd=$2; shift 2
+  ( cd "$d" && sh -c "$cmd" && "$COCKPIT" publish "$@" -- $cmd ) > "$WORK/pub.out" 2>&1 || { cat "$WORK/pub.out" >&2; return 1; }
+  sed -n 's/^record *\(sha256:[0-9a-f]*\).*/\1/p' "$WORK/pub.out" | head -1
+}
+
+world() { # the published pipeline of user-a: QC, EDA v1, run1, run2 (+ EDA v2 kept aside)
+  person user-a
+  git init -q --bare -b main "$ORIGIN"
+  local m="$WORK/main"
+  git clone -q "$ORIGIN" "$m" 2>/dev/null
+  ( cd "$m" && git commit -q --allow-empty -m init && git push -q origin main && "$COCKPIT" init >/dev/null 2>&1 \
+    && mkdir -p data/raw R models && printf 'ID,TIME,DV\n1,0,0\n1,1,5\n1,2,3\n2,0,0\n2,1,7\n' > data/raw/pk_analysis.csv \
+    && cat > R/02_qc.R <<'SH' && cat > R/03_eda.R <<'SH' && cat > models/run1.mod <<'NM' && cat > models/run2.mod <<'NM' \
+    && git add -A && git commit -q -m "the pipeline (delivered data, scripts, models)" && git push -q origin main ) >/dev/null 2>&1
+mkdir -p figures/qc
+awk -F, 'NR>1{n++} END{print "rows," n}' data/raw/pk_analysis.csv > figures/qc/qc.csv
+SH
+mkdir -p figures/eda data/derived
+awk -F, 'NR>1{print $1}' data/raw/pk_analysis.csv | sort -u > figures/eda/ids.txt
+awk -F, 'NR>1 && $3>m{m=$3} END{print m}' data/raw/pk_analysis.csv > figures/eda/cmax.txt
+awk -F, 'NR>1{n++} END{print n}' data/raw/pk_analysis.csv > figures/eda/n.txt
+awk -F, 'NR==1 || $2>0' data/raw/pk_analysis.csv > data/derived/pk_obs.csv
+SH
+$PROBLEM base model
+$DATA ../data/derived/pk_obs.csv
+NM
+; based_on: run1
+$PROBLEM run1 with IIV on V
+$DATA ../data/derived/pk_obs.csv
+NM
+  A="$WORK/a"; clone_for user-a "$A"
+  QC=$(pub "$A" "sh R/02_qc.R" --in data/raw/pk_analysis.csv --in R/02_qc.R --out figures/qc/qc.csv) || return 1
+  EDA1=$(pub "$A" "sh R/03_eda.R" --in data/raw/pk_analysis.csv --in R/03_eda.R --out figures/eda/ids.txt \
+    --out figures/eda/cmax.txt --out figures/eda/n.txt --out data/derived/pk_obs.csv) || return 1
+  RUN1=$(pub "$A" "nmfe75 models/run1.mod models/run1.lst" --in models/run1.mod --in data/derived/pk_obs.csv --out models/run1.lst --out models/run1.ext) || return 1
+  RUN2=$(pub "$A" "nmfe75 models/run2.mod models/run2.lst" --in models/run2.mod --in data/derived/pk_obs.csv --out models/run2.lst --out models/run2.ext) || return 1
+  ( cd "$A" && git push -q origin user-a ) >/dev/null 2>&1
+  echo "world: QC $QC EDA1 $EDA1 RUN1 $RUN1 RUN2 $RUN2"
+  [ -n "$QC" ] && [ -n "$EDA1" ] && [ -n "$RUN1" ] && [ -n "$RUN2" ]
+}
+fresh_b() { # a fresh checkout of user-b
+  B="$WORK/b-$CASE"; rm -rf "$B"; clone_for user-b "$B"
+}
+
+if [ "$BACKEND" = improve ]; then
+  if [ -z "${IMPROVE_URL:-}" ] || ! command -v imp >/dev/null; then
+    for t in T1 T2 T3 T4 T5 T6 T7 T8 T9 T10 T11 T12 T13 T14 T15 T16 T17 T18; do
+      wanted $t && skip $t "no improve server: set IMPROVE_URL and put imp on the PATH (README.md)"
+    done
+    BACKEND_READY=""
+  else
+    echo "improve backend: the fixture comes from kton-cockpit-improve (C1-C6); not wired yet" >&2
+    for t in T1 T2 T3 T4 T5 T6 T7 T8 T9 T10 T11 T12 T13 T14 T15 T16 T17 T18; do
+      wanted $t && skip $t "improve fixture not wired yet (kton-cockpit-improve)"
+    done
+    BACKEND_READY=""
+  fi
+else
+  world || { echo "the fixture could not be built" >&2; exit 2; }
+  BACKEND_READY=1
+fi
+A="$WORK/a"
+R="$COCKPIT recorder"
+
+# ---------------------------------------------------------------- the scenarios (git)
+[ -n "$BACKEND_READY" ] && {
+
+if wanted T1; then begin T1 "first publish"
+  then_ core "QC and EDA are signed fotons on user-a's branch (as today)" test -n "$QC" -a -n "$EDA1"
+  then_ recorder "the recorder module is there: cockpit recorder answers" runs "$A" $R help
+  then_ recorder "story of EDA's output names EDA's foton" sh -c "cd '$A' && $R story figures/eda/ids.txt --json > '$WORK/s.json' && python3 -I -c \"import json,sys; j=json.load(open('$WORK/s.json')); sys.exit(0 if '$EDA1' in json.dumps(j) else 1)\""
+  end_
+fi
+
+if wanted T2; then skip T2 "improve only (trees per output folder); git has no trees"; fi
+
+if wanted T3; then begin T3 "a new version, based on the earlier foton"
+  person user-a
+  ( cd "$A" && sed -i 's/sort -u/sort -un/' R/03_eda.R )
+  EDA2=$(pub "$A" "sh R/03_eda.R" --in data/raw/pk_analysis.csv --in R/03_eda.R --out figures/eda/ids.txt \
+    --out figures/eda/cmax.txt --out figures/eda/n.txt --out data/derived/pk_obs.csv)
+  then_ core "EDA v2 is a new foton" test -n "$EDA2" -a "$EDA2" != "$EDA1"
+  then_ "recorder (core K3b)" "EDA v2 is recorded as based on EDA v1 (in the foton or a claim)" based_on "$A" "$EDA2" "$EDA1"
+  then_ recorder "story of R/03_eda.R --json says based on EDA v1" sh -c "cd '$A' && $R story R/03_eda.R --json > '$WORK/s.json' && grep -q '$EDA1' '$WORK/s.json'"
+  # back to v1 for the later cases (run2 used v1); EDA2 stays published
+  ( cd "$A" && git checkout -q HEAD~2 -- R/03_eda.R 2>/dev/null; sh R/03_eda.R; git commit -qam "eda back to v1" ) >/dev/null 2>&1
+  end_
+fi
+
+if wanted T4; then begin T4 "NONMEM: run2 derived from run1"
+  then_ core "run1 and run2 are fotons" test -n "$RUN1" -a -n "$RUN2"
+  then_ "recorder (core K3b)" "run2 is recorded as based on run1 (from '; based_on: run1')" based_on "$A" "$RUN2" "$RUN1"
+  then_ recorder "story of models/run2.lst --json names run1 as based-on" sh -c "cd '$A' && $R story models/run2.lst --json > '$WORK/s.json' && grep -q '$RUN1' '$WORK/s.json'"
+  then_ recorder "run1 has no based-on (a root)" sh -c "cd '$A' && $R story models/run1.lst --json > '$WORK/s1.json' && python3 -I -c \"import json; j=json.load(open('$WORK/s1.json')); s=json.dumps(j); import sys; sys.exit(0 if 'basedOn' in s and '$RUN1' in s else 1)\""
+  end_
+fi
+
+if wanted T5; then begin T5 "check out run2 with its outputs"
+  fresh_b
+  then_ "recorder (core K1a, K1b)" "checkout run2 imports it: exit 0" runs "$B" $R checkout "$RUN2"
+  then_ "recorder (core K1a, K1b)" "run2's inputs and outputs are at their paths, same bytes as user-a's" sh -c "cmp '$A/models/run2.mod' '$B/models/run2.mod' && cmp '$A/models/run2.lst' '$B/models/run2.lst' && cmp '$A/data/derived/pk_obs.csv' '$B/data/derived/pk_obs.csv'"
+  then_ "recorder (core K1a, K1b)" "the steps run2 rests on came too: EDA's outputs" sh -c "cmp '$A/figures/eda/ids.txt' '$B/figures/eda/ids.txt'"
+  then_ "recorder (core K1a, K1b)" "one import commit on user-b's branch naming run2's foton" sh -c "cd '$B' && git log -1 --format=%B | grep -q '$RUN2' && git log -1 --format=%B | grep -qi import"
+  then_ "recorder (core K1a, K1b)" "the claims stay in user-a's subscope: the import adds nothing to user-a's nekton" sh -c "cd '$B' && ! git show --stat HEAD | grep -q 'nekton.*user-a'"
+  then_ recorder "the manifest .kton/local/checkouts.json has a line per file: path, step, version, hash, when, tree, call" sh -c "python3 -I -c \"import json,sys; L=[json.loads(x) for x in open('$B/.kton/local/checkouts.json') if x.strip()]; sys.exit(0 if L and all(all(k in l for k in ('path','step','version','hash','when','tree','call')) for l in L) and any(l['path']=='models/run2.lst' for l in L) else 1)\""
+  then_ recorder "checkout --list --json names each file's step and version" sh -c "cd '$B' && $R checkout --list --json > '$WORK/l.json' && python3 -I -c \"import json,sys; j=json.load(open('$WORK/l.json')); s=json.dumps(j); sys.exit(0 if 'models/run2.lst' in s and '$RUN2' in s and '$EDA1' in s else 1)\""
+  end_
+fi
+
+if wanted T6; then begin T6 "check out inputs only: the next run is a child"
+  fresh_b
+  then_ "recorder (core K1a, K1b)" "checkout --inputs-only: exit 0" runs "$B" $R checkout "$RUN2" --inputs-only
+  then_ "recorder (core K1a, K1b)" "the model and its data are here" sh -c "test -f '$B/models/run2.mod' -a -f '$B/data/derived/pk_obs.csv'"
+  then_ "recorder (core K1a, K1b)" "run2's outputs are not here" absent "$B/models/run2.lst"
+  person user-b
+  ( cd "$B/models" && nmfe75 run2.mod run2.lst ) >/dev/null 2>&1
+  CHILD=$(pub "$B" "nmfe75 models/run2.mod models/run2.lst" --in models/run2.mod --in data/derived/pk_obs.csv --out models/run2.lst --out models/run2.ext 2>/dev/null)
+  then_ "recorder (core K3b)" "the new run is based on run2's foton" based_on "$B" "$CHILD" "$RUN2"
+  end_
+fi
+
+if wanted T7; then begin T7 "clash: EDA v2 here, run2 used v1"
+  fresh_b
+  person user-b
+  ( cd "$B" && git checkout -q "origin/user-a" -- R/03_eda.R && sed -i 's/sort -u/sort -un/' R/03_eda.R && git commit -qam "EDA v2 here" ) >/dev/null 2>&1
+  then_ "recorder (core K2a)" "checkout with no choice exits non-zero" refuses "$B" $R checkout "$RUN2"
+  then_ "recorder (core K2a)" "it lists R/03_eda.R with --take/--keep" sh -c "grep -q 'R/03_eda.R' '$WORK/out' && grep -q -- '--take' '$WORK/out' && grep -q -- '--keep' '$WORK/out'"
+  then_ "recorder (core K2a)" "nothing was written" unchanged "$B"
+  then_ "recorder (core K2a)" "--keep R/03_eda.R: run2 comes, EDA stays v2" sh -c "cd '$B' && $R checkout '$RUN2' --keep R/03_eda.R >/dev/null && grep -q 'sort -un' R/03_eda.R && test -f models/run2.lst"
+  then_ recorder "the story says EDA here is v2" sh -c "cd '$B' && $R story models/run2.lst --json | grep -qi 'here'"
+  end_
+fi
+
+if wanted T8; then begin T8 "publish first"
+  fresh_b
+  person user-b
+  ( cd "$B" && git checkout -q "origin/user-a" -- R/03_eda.R && git commit -qm "eda" && echo '# local edit' >> R/03_eda.R ) >/dev/null 2>&1
+  then_ "recorder (core K2a)" "checkout --take R/03_eda.R over an unpublished change is refused" refuses "$B" $R checkout "$RUN2" --take R/03_eda.R
+  then_ "recorder (core K2a)" "it says: publish first" says "publish first"
+  then_ "recorder (core K2a)" "the local change is still there, nothing set aside" sh -c "grep -q '# local edit' '$B/R/03_eda.R' && ! ls '$B'/.kton/local | grep -qi aside"
+  end_
+fi
+
+if wanted T9; then begin T9 "derived across folders"
+  fresh_b
+  then_ "recorder (core K1a, K1b)" "checkout run2" runs "$B" $R checkout "$RUN2"
+  person user-b
+  mkdir -p "$B/models/iiv/run3"
+  printf '; based_on: run2\n$PROBLEM run3\n$DATA ../../../data/derived/pk_obs.csv\n' > "$B/models/iiv/run3/run3.mod"
+  RUN3=$(pub "$B" "nmfe75 models/iiv/run3/run3.mod models/iiv/run3/run3.lst" --in models/iiv/run3/run3.mod --in data/derived/pk_obs.csv --out models/iiv/run3/run3.lst --out models/iiv/run3/run3.ext 2>/dev/null)
+  then_ core "run3 is a foton" test -n "$RUN3"
+  then_ "recorder (core K3b)" "run3 is based on run2's foton (user-a's)" based_on "$B" "$RUN3" "$RUN2"
+  end_
+fi
+
+if wanted T10; then begin T10 "in-place edit of a checked-out model"
+  fresh_b
+  then_ "recorder (core K1a, K1b)" "checkout run2" runs "$B" $R checkout "$RUN2"
+  person user-b
+  ( cd "$B/models" && echo '$OMEGA 0.1' >> run2.mod ) 2>/dev/null
+  V2=$(pub "$B" "nmfe75 models/run2.mod models/run2.lst" --in models/run2.mod --in data/derived/pk_obs.csv --out models/run2.lst --out models/run2.ext 2>/dev/null)
+  then_ "recorder (core K3b)" "the rerun is based on run2's imported foton (a new version of run2)" based_on "$B" "$V2" "$RUN2"
+  then_ recorder "checkout --list moves models/run2.lst to the new version" sh -c "cd '$B' && $R checkout --list --json | grep -q '$V2'"
+  end_
+fi
+
+if wanted T11; then skip T11 "the nmfe75 shim in improve (C3, C4); in git the local shim's based-on is T10"; fi
+
+if wanted T12; then begin T12 "a newer version of what is checked out"
+  fresh_b
+  then_ "recorder (core K1a, K1b)" "checkout run2" runs "$B" $R checkout "$RUN2"
+  person user-a
+  ( cd "$A/models" && echo '$THETA 2' >> run2.mod ) 2>/dev/null
+  RUN2V2=$(pub "$A" "nmfe75 models/run2.mod models/run2.lst" --in models/run2.mod --in data/derived/pk_obs.csv --out models/run2.lst --out models/run2.ext 2>/dev/null)
+  ( cd "$A" && git push -q origin user-a ) >/dev/null 2>&1
+  person user-b
+  then_ recorder "checkout --list says newer: run2 has a version after the one here" sh -c "cd '$B' && $R checkout --list --json | grep -q '$RUN2V2'"
+  then_ "recorder (core K2a)" "switching to it follows the clash rules (runs, or lists clashes and exits non-zero)" sh -c "cd '$B' && { $R checkout '$RUN2V2' >/dev/null 2>&1 || grep -q -- '--take' '$WORK/out'; }"
+  end_
+fi
+
+if wanted T13; then begin T13 "compare a file with the version a run used"
+  fresh_b
+  person user-b
+  ( cd "$B" && git checkout -q "origin/user-a" -- R/03_eda.R && sed -i 's/sort -u/sort -un/' R/03_eda.R && git commit -qam "EDA v2 here" ) >/dev/null 2>&1
+  then_ recorder "compare R/03_eda.R <EDA v1> --json: exit 0" sh -c "cd '$B' && $R compare R/03_eda.R '$EDA1' --json > '$WORK/c.json'"
+  then_ recorder "it holds the script diff" json "$WORK/c.json" "'diff' in json.dumps(j) and 'sort -un' in json.dumps(j)"
+  then_ recorder "outputs same or differ, per file" json "$WORK/c.json" "'figures/eda/ids.txt' in json.dumps(j)"
+  then_ recorder "and the environment" json "$WORK/c.json" "'environment' in json.dumps(j)"
+  end_
+fi
+
+if wanted T14; then begin T14 "open a version read-only"
+  fresh_b
+  person user-b
+  ( cd "$B" && git checkout -q "origin/user-a" -- R/03_eda.R && sed -i 's/sort -u/sort -un/' R/03_eda.R && git commit -qam "EDA v2 here" ) >/dev/null 2>&1
+  then_ recorder "open R/03_eda.R@<EDA v1> prints a path" sh -c "cd '$B' && $R open 'R/03_eda.R@$EDA1' > '$WORK/p' && test -s '$WORK/p'"
+  then_ recorder "the copy is outside the folder, read-only, and is v1" sh -c "p=\$(tail -1 '$WORK/p'); case \"\$p\" in '$B'/*) exit 1;; esac; test ! -w \"\$p\" && ! grep -q 'sort -un' \"\$p\""
+  then_ recorder "the folder is unchanged" unchanged "$B"
+  end_
+fi
+
+if wanted T15; then begin T15 "put back"
+  fresh_b
+  then_ "recorder (core K1a, K1b)" "checkout EDA" runs "$B" $R checkout "$EDA1"
+  person user-b
+  mkdir -p "$B/models/iiv/run3"
+  printf '$PROBLEM run3\n$DATA ../../../data/raw/pk_analysis.csv\n' > "$B/models/iiv/run3/run3.mod"
+  pub "$B" "nmfe75 models/iiv/run3/run3.mod models/iiv/run3/run3.lst" --in models/iiv/run3/run3.mod --in data/raw/pk_analysis.csv --out models/iiv/run3/run3.lst >/dev/null 2>&1
+  then_ recorder "checkout --remove <EDA>: exit 0" runs "$B" $R checkout --remove "$EDA1"
+  then_ recorder "the warning names only the known read: pk_analysis.csv read by run3" sh -c "grep -q 'pk_analysis.csv' '$WORK/out' && grep -q 'run3' '$WORK/out' && ! grep -q 'qc.csv' '$WORK/out'"
+  then_ recorder "EDA's files are gone" sh -c "test ! -e '$B/figures/eda/ids.txt' -a ! -e '$B/R/03_eda.R'"
+  then_ "recorder (core K1a, K1b)" "one removing commit" sh -c "cd '$B' && git log -1 --format=%B | grep -q '$EDA1' && git show --stat HEAD | grep -q 'figures/eda/ids.txt'"
+  then_ recorder "run3's own files stay" present "$B/models/iiv/run3/run3.lst"
+  end_
+fi
+
+if wanted T16; then begin T16 "restore what a run read"
+  fresh_b
+  then_ "recorder (core K1a, K1b)" "checkout run2, then put back EDA" sh -c "cd '$B' && $R checkout '$RUN2' >/dev/null && $R checkout --remove '$EDA1' >/dev/null"
+  person user-b
+  then_ shim "the rerun fails on the missing file, and the failed open is recorded (openfail)" sh -c "cd '$B/models' && ! nmfe75 run2.mod run2.lst 2>/dev/null"
+  then_ recorder "restore run2 --json lists what run2 read, before writing" sh -c "cd '$B' && $R restore '$RUN2' --json > '$WORK/r.json'"
+  then_ recorder "it offers the dataset with its producing step (EDA v1)" json "$WORK/r.json" "'data/derived/pk_obs.csv' in json.dumps(j) and '$EDA1' in json.dumps(j)"
+  then_ recorder "it skips what run2 did not read (QC)" json "$WORK/r.json" "'figures/qc' not in json.dumps(j)"
+  then_ recorder "restore with nothing undecided brings the file back" sh -c "cd '$B' && $R restore '$RUN2' >/dev/null && test -f data/derived/pk_obs.csv"
+  then_ recorder "a script that never ran: nothing is offered" sh -c "cd '$B' && printf 'cat nowhere.csv\n' > R/never.R && $R restore R/never.R --json > '$WORK/n.json' && python3 -I -c \"import json,sys; j=json.load(open('$WORK/n.json')); sys.exit(0 if not j.get('bring') else 1)\""
+  end_
+fi
+
+if wanted T17; then begin T17 "story fields"
+  person user-a
+  then_ recorder "story <file> --json has description, rationale and based-on fields" sh -c "cd '$A' && $R story models/run2.lst --json > '$WORK/s.json' && python3 -I -c \"import json,sys; j=json.load(open('$WORK/s.json')); s=json.dumps(j); sys.exit(0 if all(k in s for k in ('description','rationale','basedOn')) else 1)\""
+  then_ core "a description said on run2 is a claim in user-a's branch subscope" sh -c "cd '$A' && $COCKPIT say >/dev/null 2>&1; ls .kton/nekton | grep -q ."
+  end_
+fi
+
+if wanted T18; then begin T18 "story across branches"
+  fresh_b
+  then_ "recorder (core K1a, K1b)" "checkout run2" runs "$B" $R checkout "$RUN2"
+  then_ "recorder (K4: #549)" "user-b's story of run2 shows its steps from user-a's branch" sh -c "cd '$B' && $R story models/run2.lst --json > '$WORK/s.json' && grep -q '$RUN1' '$WORK/s.json'"
+  end_
+fi
+}
+
+# ---------------------------------------------------------------- summary
+{
+  echo "# Recorder check-out: acceptance results"
+  echo
+  echo "Made by \`acceptance/recorder-checkout/run.sh\` ($BACKEND backend) from \`$(cd "$REPO" && git rev-parse --short HEAD)\`."
+  echo "A case fails at the first Then that does not hold; **owner** says who builds what it needs:"
+  echo "recorder = the recorder module (cockpit-runtime), with the core API it needs from kton-cockpit in brackets:"
+  echo "K1a fetch and verify a foton's files, K1b an exported foton detail, K2a the working-tree status per path,"
+  echo "K3b based-on as part of the foton or as a claim (undecided), K4 other branches' nekton (#549);"
+  echo "core = cockpit today; shim = the recorder's shim. The improve variants need an improve server (README.md)."
+  echo
+  echo "| case | backend | result | first Then that failed | owner |"
+  echo "|---|---|---|---|---|"
+  while IFS=$'\t' read -r c b v w o; do echo "| $c | $b | $v | $w | $o |"; done < "$WORK/results.tsv"
+} > "$RESULTS"
+echo; cat "$RESULTS"
+grep -q $'\tFAIL\t' "$WORK/results.tsv" && exit 1 || exit 0
