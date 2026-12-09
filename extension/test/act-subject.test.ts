@@ -12,7 +12,7 @@ const COMMIT = "0123456789abcdef0123456789abcdef01234567";
 const SCOPE = "https://kton.dev/scope/d19.waiting%2Fwaiting";
 const control: Control = { package: "p", name: "review", template: "review", kind: "decision" } as Control;
 
-function world(options: Record<string, unknown>, subject: { iri: string; claim?: string } = { iri: SCOPE, claim: ROW_ONLY }) {
+function world(options: Record<string, unknown>, subject: { iri: string; claim?: string } = { iri: SCOPE, claim: ROW_ONLY }, twin = false) {
   const posted: Array<Record<string, Any>> = [];
   const abouts: Array<{ about: string; proposed?: Readonly<Record<string, string>> }> = [];
   const plan = {
@@ -23,7 +23,7 @@ function world(options: Record<string, unknown>, subject: { iri: string; claim?:
   } as unknown as Plan;
   const loaded = { controls: new Map([["p/review", control]]), byHash: new Map(), packages: {} } as unknown as Loaded;
   const backend = {
-    query: async () => ({ head: { vars: ["commit", "claim"] }, results: { bindings: [{ commit: { type: "literal", value: COMMIT }, claim: { type: "uri", value: `https://kton.dev/o/${HEX("c")}` } }, { commit: { type: "literal", value: "feed" + COMMIT.slice(4) }, claim: { type: "literal", value: "not a subject" } }] } }),
+    query: async () => ({ head: { vars: ["commit", "claim"] }, results: { bindings: [{ commit: { type: "literal", value: COMMIT }, claim: { type: "uri", value: `https://kton.dev/o/${HEX("c")}` } }, { commit: { type: "literal", value: "feed" + COMMIT.slice(4) }, claim: { type: "literal", value: "not a subject" } }, ...(twin ? [{ commit: { type: "literal", value: COMMIT }, claim: { type: "uri", value: `https://kton.dev/o/${HEX("e")}` } }] : [])] } }),
     act: async (_c: Control, about: string, _f: unknown, _t: string, proposed?: Readonly<Record<string, string>>) => {
       abouts.push({ about, ...(proposed ? { proposed } : {}) });
       return "signed" as const;
@@ -95,4 +95,27 @@ test("subject: the frame cannot inject one: a subject or about in the intent is 
   assert.deepEqual(w.abouts.map((a) => a.about), [SCOPE], "the plan's subject, not the frame's");
   assert.match(JSON.stringify(await w.sign({ target: "deadbeef" })), /not a row this block was shown/);
   assert.equal(w.abouts.length, 1);
+});
+
+test("subject: a column of several served rows that share one target must agree; if they differ the act is refused (which row was meant is unknown)", async () => {
+  const w = world({ subject: "claim" }, undefined, true);
+  await w.serve();
+  assert.match(JSON.stringify(await w.sign()), /the rows shown for 0123456789abcdef0123456789abcdef01234567 name 2 different claim values/);
+  assert.equal(w.abouts.length, 0);
+  // the same value in both rows is one subject
+  const same = world({ subject: "commit" }, undefined, true);
+  await same.serve();
+  await same.sign();
+  assert.equal(same.abouts.length, 0, "a commit sha is no subject: refused by the shape check, not by the disagreement");
+});
+
+test("subject: an act with no target and subject 'view' is about the view's place; with a column it must name a row", async () => {
+  const w = world({ subject: "view" });
+  await w.serve();
+  await w.sign({ target: undefined });
+  assert.deepEqual(w.abouts.map((a) => a.about), [SCOPE]);
+  const col = world({ subject: "claim" });
+  await col.serve();
+  assert.match(JSON.stringify(await col.sign({ target: undefined })), /its subject is the column claim of a row/);
+  assert.equal(col.abouts.length, 0);
 });

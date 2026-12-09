@@ -990,7 +990,8 @@ function table(rows, cols, { o, esc, value, shortly, click, perRow, rowButtons, 
       .map((d) => {
         const inner = part(r, d.col, false).inner;
         // a short item ("Age 6 d") keeps its width; only a long one shrinks and ellipsizes (S3)
-        const short = isShort(`${d.label ?? label(d.col)} ${String(inner).replace(/<[^>]*>/g, "")}`) && !ell.has(d.col);
+        const plain = String(inner).replace(/<[^>]*>/g, "").replace(/&(amp|lt|gt|quot|#39);/g, (_m, e) => ({ amp: "&", lt: "<", gt: ">", quot: '"', "#39": "'" })[e]); // the text, not its escaped form
+        const short = isShort(`${d.label ?? label(d.col)} ${plain}`) && !ell.has(d.col);
         return `<span class="l2i${short ? " l2-short" : ""}" data-col="${esc(d.col)}"${ell.has(d.col) ? " data-ell" : ""}><span class="l2l">${esc(d.label ?? label(d.col))}</span> ${inner}</span>`;
       })
       .join("");

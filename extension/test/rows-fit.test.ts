@@ -274,3 +274,12 @@ test("rows: a row with a value in the notCounted column is drawn but not counted
   assert.match(html, /repo · unavailable/, "the row is still drawn");
   assert.match(await run({ group: "lane", columns: ["title", "status"] }), /A <span class="muted">3 titles/, "without the option every row counts, as before");
 });
+
+test("rows fit: a line-2 item is short by its text, not its escaped form: 'a & b' counts 5, not 9", async () => {
+  const m = await media("viewers/rows/rows.js");
+  const el: Any = { innerHTML: "", clientWidth: 0, querySelectorAll: () => [], querySelector: () => null };
+  // "Review" + " " + 9 ampersands = 16 characters of text, but 9 x "&amp;" would be 45 escaped
+  m.mount(el, { use: { options: { columns: ["a"], line2: ["b"], labels: ["b|Review"] }, acts: [] }, kit: { esc }, request: async () => ({ head: { vars: ["a", "b"] }, results: { bindings: [{ a: { value: "x" }, b: { value: "&&&&&&&&&" } }] } }), intent: async () => ({}), setState: () => undefined });
+  await new Promise((r) => setTimeout(r, 10));
+  assert.match(el.innerHTML, /<span class="l2i l2-short" data-col="b">/);
+});

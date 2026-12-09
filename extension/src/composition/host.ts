@@ -998,7 +998,10 @@ export class CompositionHost {
     else if (/^(sha256:[0-9a-f]{64}|https?:\/\/\S+)$/.test(opt)) v = opt;
     else {
       if (target === undefined) throw new Refused(`${i.from}: its subject is the column ${opt} of a row, so the act names a row (pick one)`);
-      v = this.servedRows.get(i.from ?? "")?.get(target)?.[0]?.[opt] ?? "";
+      // several served rows for one target: they must agree on the column, else which row was meant is unknown (fail closed)
+      const vals = new Set((this.servedRows.get(i.from ?? "")?.get(target) ?? []).map((r) => r[opt] ?? ""));
+      if (vals.size > 1) throw new Refused(`${i.from}: the rows shown for ${target} name ${vals.size} different ${opt} values, so this act's subject is not one`);
+      v = [...vals][0] ?? "";
     }
     const node = /^https:\/\/kton\.dev\/o\/([0-9a-f]{64})$/.exec(v);
     if (node) v = `sha256:${node[1]}`;
