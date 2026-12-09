@@ -1,0 +1,438 @@
+package recordermod
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/kton-protocol/kton-cockpit/cockpit"
+)
+
+// A check-out brings a step's files and the steps it rests on: for every input, the step that produced
+// it (its producer, as the union knows it), with that step's own inputs and outputs, and so on up. Each
+// file belongs to one step, its group: the step that produced it, or else the step that names it. A
+// file here that differs from what its step recorded is a clash, decided per group: --take P brings the
+// group's recorded files over the ones here, --keep P leaves the group's files as they are here (P any
+// file of the group). An undecided clash refuses the whole check-out, and nothing is written.
+
+type planned struct {
+	file  cockpit.FotonFile
+	group *cockpit.Foton
+}
+
+type plan struct {
+	root   *cockpit.Foton
+	fotons map[string]*cockpit.Foton // every foton the plan takes files from, by id
+	order  []string                  // fotons in the order they were reached: root first
+	files  map[string]*planned       // by repo-relative path
+}
+
+func cmdCheckout(ctx context.Context, args []string) error {
+	o, pos, err := parse("checkout", args)
+	if err != nil {
+		return err
+	}
+	c, err := open(ctx)
+	if err != nil {
+		return err
+	}
+	defer c.Close()
+	switch {
+	case o.list:
+		return list(ctx, c, o.json)
+	case len(o.remove) > 0:
+		return remove(ctx, c, append(o.remove, pos...))
+	case len(pos) != 1:
+		return usage("checkout")
+	}
+	return checkout(ctx, c, pos[0], o)
+}
+
+func repoRoot(ctx context.Context, c *cockpit.Cockpit) (string, error) {
+	cfg, err := c.Config(ctx)
+	if err != nil {
+		return "", err
+	}
+	return cfg.RepoRoot, nil
+}
+
+// producers is the union's answer to "which steps produced these bytes".
+func producers(ctx context.Context, c *cockpit.Cockpit, hash string) []string {
+	res, err := c.Ask(ctx, cockpit.AskRequest{Query: "producer", Ref: hash})
+	if err != nil || res == nil {
+		return nil
+	}
+	var ids []string
+	for _, f := range res.Fotons {
+		ids = append(ids, f.ID)
+	}
+	return ids
+}
+
+// users is the union's answer to "which steps read these bytes"; with ownOnly, only the steps this
+// checkout's own key signed (trust tier self): the reads made here.
+func users(ctx context.Context, c *cockpit.Cockpit, hash string, ownOnly bool) []string {
+	res, err := c.Ask(ctx, cockpit.AskRequest{Query: "uses", Ref: hash})
+	if err != nil || res == nil {
+		return nil
+	}
+	own := map[string]bool{}
+	for _, r := range res.Records {
+		if r.Verified && r.Tier == "self" {
+			own[r.ID] = true
+		}
+	}
+	var ids []string
+	for _, f := range res.Fotons {
+		if !ownOnly || own[f.ID] {
+			ids = append(ids, f.ID)
+		}
+	}
+	return ids
+}
+
+func makePlan(ctx context.Context, c *cockpit.Cockpit, id string, inputsOnly bool) (*plan, error) {
+	root, err := c.Foton(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	p := &plan{root: root, fotons: map[string]*cockpit.Foton{root.ID: root}, order: []string{root.ID}, files: map[string]*planned{}}
+	for _, f := range root.Files {
+		if f.Role == cockpit.RoleOut && inputsOnly {
+			continue
+		}
+		p.files[f.Path] = &planned{file: f, group: root}
+	}
+	// Up the inputs: the step that produced each, breadth first, each foton once.
+	queue := []*cockpit.Foton{root}
+	for len(queue) > 0 {
+		cur := queue[0]
+		queue = queue[1:]
+		for _, in := range cur.Files {
+			if in.Role != cockpit.RoleIn {
+				continue
+			}
+			for _, pid := range producers(ctx, c, in.Hash) {
+				if _, seen := p.fotons[pid]; seen {
+					continue
+				}
+				up, err := c.Foton(ctx, pid)
+				if err != nil {
+					continue // a producer this checkout cannot read is not brought; the input itself still is
+				}
+				p.fotons[pid] = up
+				p.order = append(p.order, pid)
+				queue = append(queue, up)
+				for _, f := range up.Files {
+					have, ok := p.files[f.Path]
+					switch {
+					case !ok:
+						p.files[f.Path] = &planned{file: f, group: up}
+					case f.Role == cockpit.RoleOut && have.file.Hash == f.Hash && have.file.Role == cockpit.RoleIn:
+						// The file an earlier step read is this step's output: it belongs to the step that made it.
+						p.files[f.Path] = &planned{file: f, group: up}
+					}
+				}
+				break // one producer per input: the first the union names
+			}
+		}
+	}
+	return p, nil
+}
+
+func fileHash(path string) (string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return "", err
+	}
+	return "sha256:" + hex.EncodeToString(h.Sum(nil)), nil
+}
+
+func sameHash(a, b string) bool {
+	return strings.TrimPrefix(a, "sha256:") == strings.TrimPrefix(b, "sha256:")
+}
+
+func short(id string) string {
+	id = strings.TrimPrefix(id, "sha256:")
+	if len(id) > 12 {
+		return id[:12]
+	}
+	return id
+}
+
+func checkout(ctx context.Context, c *cockpit.Cockpit, id string, o *opts) error {
+	root, err := repoRoot(ctx, c)
+	if err != nil {
+		return err
+	}
+	p, err := makePlan(ctx, c, id, o.inputsOnly)
+	if err != nil {
+		return err
+	}
+	// The clashes, per group.
+	clash := map[string][]string{} // group id -> clashing paths
+	for path, pl := range p.files {
+		h, err := fileHash(filepath.Join(root, path))
+		if err != nil {
+			continue // nothing there (or unreadable as a file): written fresh
+		}
+		if !sameHash(h, pl.file.Hash) {
+			clash[pl.group.ID] = append(clash[pl.group.ID], path)
+		}
+	}
+	groupOf := func(path string) string {
+		if pl, ok := p.files[path]; ok {
+			return pl.group.ID
+		}
+		return ""
+	}
+	keep, take := map[string]bool{}, map[string]bool{}
+	for _, k := range o.keep {
+		k = filepath.ToSlash(filepath.Clean(k))
+		g := groupOf(k)
+		if g == "" {
+			return fmt.Errorf("recorder checkout: --keep %s: no step of this check-out has that file", k)
+		}
+		keep[g] = true
+	}
+	for _, t := range o.take {
+		t = filepath.ToSlash(filepath.Clean(t))
+		g := groupOf(t)
+		if g == "" {
+			return fmt.Errorf("recorder checkout: --take %s: no step of this check-out has that file", t)
+		}
+		if keep[g] {
+			return fmt.Errorf("recorder checkout: %s's step is both kept and taken", t)
+		}
+		take[g] = true
+	}
+	// Taking over a file here that is not durable as it is would lose work: publish first.
+	var undecided, unpublished []string
+	for g, paths := range clash {
+		switch {
+		case keep[g]:
+		case take[g]:
+			st, err := c.Status(ctx, paths)
+			if err != nil {
+				return err
+			}
+			for _, s := range st {
+				if s.State != "durable" {
+					unpublished = append(unpublished, s.Path+" ("+s.State+")")
+				}
+			}
+		default:
+			undecided = append(undecided, paths...)
+		}
+	}
+	if len(unpublished) > 0 {
+		sort.Strings(unpublished)
+		return fmt.Errorf("recorder checkout: these files here have changes nobody has published, and --take would replace them; publish first (cockpit publish), then take:\n  %s",
+			strings.Join(unpublished, "\n  "))
+	}
+	if len(undecided) > 0 {
+		sort.Strings(undecided)
+		var b strings.Builder
+		fmt.Fprintf(&b, "recorder checkout: %d file(s) here differ from what the steps of %s recorded; nothing was written. Choose per step:\n", len(undecided), short(p.root.ID))
+		for _, path := range undecided {
+			pl := p.files[path]
+			fmt.Fprintf(&b, "  %s  (step %s, %s)\n      --take %s   bring the step's version\n      --keep %s   keep this one\n",
+				path, short(pl.group.ID), pl.group.Cmd, path, path)
+		}
+		return fmt.Errorf("%s", strings.TrimRight(b.String(), "\n"))
+	}
+	// Fetch per foton: its files the plan keeps, replacing the taken clashes. FetchFoton refuses an
+	// untrusted signer before it fetches anything (trust.untrusted, with the trust command).
+	when := time.Now().UTC().Format(time.RFC3339)
+	var written []string
+	var manifest []entry
+	for _, fid := range p.order {
+		f := p.fotons[fid]
+		if keep[fid] {
+			continue
+		}
+		var paths, replace []string
+		for path, pl := range p.files {
+			if pl.group.ID == fid {
+				paths = append(paths, path)
+			}
+		}
+		if len(paths) == 0 {
+			continue
+		}
+		sort.Strings(paths)
+		if take[fid] {
+			replace = clash[fid]
+		}
+		res, err := c.FetchFoton(ctx, cockpit.FetchFotonRequest{ID: fid, Paths: paths, Replace: replace})
+		if err != nil {
+			return err
+		}
+		for _, w := range res.Files {
+			if w.Action != "unchanged" {
+				written = append(written, w.To)
+			}
+			manifest = append(manifest, entry{Path: w.Path, Step: f.Cmd, Version: fid, Hash: w.Hash, When: when, Call: p.root.ID})
+			fmt.Printf("%-9s %s  (%s)\n", w.Action, w.Path, short(fid))
+		}
+	}
+	old, err := readManifest(root)
+	if err != nil {
+		return err
+	}
+	if err := writeManifest(root, append(old, manifest...)); err != nil {
+		return err
+	}
+	if len(written) == 0 {
+		fmt.Printf("checked out %s: every file was already here\n", p.root.ID)
+		return nil
+	}
+	cfg, err := c.Config(ctx)
+	if err != nil {
+		return err
+	}
+	msg := fmt.Sprintf("checkout: imported foton %s (%s)", p.root.ID, p.root.Cmd)
+	if len(p.order) > 1 {
+		msg += "\n\nwith the steps it rests on:"
+		for _, fid := range p.order[1:] {
+			msg += fmt.Sprintf("\n  %s (%s)", fid, p.fotons[fid].Cmd)
+		}
+	}
+	rev, err := cockpit.Persist(ctx, cfg, written, msg)
+	if err != nil {
+		return fmt.Errorf("recorder checkout: the files are written but not committed: %w", err)
+	}
+	fmt.Printf("checked out %s: %d file(s), commit %s\n", p.root.ID, len(written), short(rev.ID))
+	return nil
+}
+
+// listed is one line of checkout --list: a manifest entry and what is here now.
+type listed struct {
+	entry
+	Here string `json:"here"` // same, changed or missing
+}
+
+func list(ctx context.Context, c *cockpit.Cockpit, asJSON bool) error {
+	root, err := repoRoot(ctx, c)
+	if err != nil {
+		return err
+	}
+	es, err := readManifest(root)
+	if err != nil {
+		return err
+	}
+	out := []listed{}
+	for _, e := range es {
+		l := listed{entry: e, Here: "missing"}
+		if h, err := fileHash(filepath.Join(root, e.Path)); err == nil {
+			l.Here = "changed"
+			if sameHash(h, e.Hash) {
+				l.Here = "same"
+			}
+		}
+		out = append(out, l)
+	}
+	if asJSON {
+		return printJSON(map[string]any{"files": out})
+	}
+	if len(out) == 0 {
+		fmt.Println("nothing here was checked out")
+		return nil
+	}
+	for _, l := range out {
+		fmt.Printf("%-8s %s  %s  (%s)\n", l.Here, l.Path, short(l.Version), l.Step)
+	}
+	return nil
+}
+
+func remove(ctx context.Context, c *cockpit.Cockpit, ids []string) error {
+	root, err := repoRoot(ctx, c)
+	if err != nil {
+		return err
+	}
+	es, err := readManifest(root)
+	if err != nil {
+		return err
+	}
+	gone := map[string]bool{}
+	for _, id := range ids {
+		gone[id] = true
+	}
+	var drop, stay []entry
+	versions := map[string]bool{} // every step the manifest knows: their reads are not news
+	for _, e := range es {
+		versions[e.Version] = true
+		if gone[e.Version] || gone[e.Call] {
+			drop = append(drop, e)
+		} else {
+			stay = append(stay, e)
+		}
+	}
+	if len(drop) == 0 {
+		return fmt.Errorf("recorder checkout --remove: nothing here came from %s", strings.Join(ids, ", "))
+	}
+	// A file changed here since the check-out is somebody's work: it is not removed.
+	var changed []string
+	for _, e := range drop {
+		if h, err := fileHash(filepath.Join(root, e.Path)); err == nil && !sameHash(h, e.Hash) {
+			changed = append(changed, e.Path)
+		}
+	}
+	if len(changed) > 0 {
+		sort.Strings(changed)
+		return fmt.Errorf("recorder checkout --remove: changed here since the check-out, so not removed (publish it, or restore the checked-out version): %s; nothing was removed",
+			strings.Join(changed, ", "))
+	}
+	// What was run here on these bytes: those steps lose their input in this checkout.
+	for _, e := range drop {
+		for _, u := range users(ctx, c, e.Hash, true) {
+			if versions[u] || gone[u] {
+				continue
+			}
+			cmd := ""
+			if f, err := c.Foton(ctx, u); err == nil {
+				cmd = f.Cmd
+			}
+			fmt.Printf("warning: %s was read by %s (%s); it goes with this check-out\n", e.Path, short(u), cmd)
+		}
+	}
+	var removed []string
+	for _, e := range drop {
+		full := filepath.Join(root, e.Path)
+		if err := os.Remove(full); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+		removed = append(removed, e.Path)
+		for d := filepath.Dir(full); d != root && strings.HasPrefix(d, root); d = filepath.Dir(d) {
+			if os.Remove(d) != nil {
+				break // not empty
+			}
+		}
+		fmt.Printf("removed   %s  (%s)\n", e.Path, short(e.Version))
+	}
+	if err := writeManifest(root, stay); err != nil {
+		return err
+	}
+	cfg, err := c.Config(ctx)
+	if err != nil {
+		return err
+	}
+	rev, err := cockpit.Persist(ctx, cfg, removed, "checkout --remove: put back foton "+strings.Join(ids, ", "))
+	if err != nil {
+		return fmt.Errorf("recorder checkout --remove: the files are removed but not committed: %w", err)
+	}
+	fmt.Printf("put back %s: %d file(s), commit %s\n", strings.Join(ids, ", "), len(removed), short(rev.ID))
+	return nil
+}

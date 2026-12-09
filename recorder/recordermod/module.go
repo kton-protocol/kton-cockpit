@@ -1,0 +1,111 @@
+// Package recordermod is the recorder's check-out module: `cockpit recorder <command>` (ADR-011, section 5,
+// built like recorder/sessionmod). It brings another person's published step into this checkout, says
+// where every file here came from, and puts a checked-out step back. It reaches the core only through its
+// Go API (Ask, Foton, FetchFoton, Status, Persist) and never signs anything: the commit a check-out makes
+// carries files, not claims.
+package recordermod
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"strings"
+
+	"github.com/kton-protocol/kton-cockpit/cockpit"
+	"github.com/kton-protocol/kton-cockpit/cockpit/module"
+)
+
+var commands []module.Command
+
+func commandList() []module.Command {
+	return []module.Command{
+		{Name: "help", Usage: ": these lines", Run: cmdHelp},
+		{Name: "story", Usage: "<file> [--json]: the steps that made or read this file, what each is based on, its description and rationale, and per input the version used and the version here", Run: cmdStory},
+		{Name: "checkout", Usage: "<foton> [--inputs-only] [--keep P]… [--take P]… | --list [--json] | --remove <foton>…: bring a step with the steps it rests on, list what came from where, or put steps back (one commit each)", Run: cmdCheckout},
+		{Name: "open", Usage: "<path>@<foton>: the file as that step recorded it, fetched and checked, read-only outside the checkout; prints its absolute path", Run: cmdOpen},
+		{Name: "compare", Usage: "<path> <foton> [--json]: the file here against the version that step recorded", Run: cmdCompare},
+	}
+}
+
+func init() {
+	commands = commandList()
+	module.Register(module.Module{
+		Name:     "recorder",
+		OneShot:  true, // every command ends; none signs anything
+		Commands: commands,
+	})
+}
+
+// The command line only parses, calls the cockpit's Go API and prints.
+
+func cmdHelp(context.Context, []string) error {
+	fmt.Println("cockpit recorder <command>: bring other people's steps into this checkout and say where files came from")
+	for _, c := range commands {
+		fmt.Printf("  %-9s %s\n", c.Name, strings.TrimPrefix(c.Usage, ": "))
+	}
+	return nil
+}
+
+type opts struct {
+	json, list, inputsOnly bool
+	keep, take, remove     []string
+}
+
+type many struct{ to *[]string }
+
+func (m many) String() string     { return "" }
+func (m many) Set(v string) error { *m.to = append(*m.to, v); return nil }
+
+// parse splits flags from positional arguments wherever they stand.
+func parse(name string, args []string) (*opts, []string, error) {
+	o := &opts{}
+	fs := flag.NewFlagSet("recorder "+name, flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	fs.BoolVar(&o.json, "json", false, "")
+	fs.BoolVar(&o.list, "list", false, "")
+	fs.BoolVar(&o.inputsOnly, "inputs-only", false, "")
+	fs.Var(many{&o.keep}, "keep", "")
+	fs.Var(many{&o.take}, "take", "")
+	fs.Var(many{&o.remove}, "remove", "")
+	var pos []string
+	for len(args) > 0 {
+		if err := fs.Parse(args); err != nil {
+			return nil, nil, fmt.Errorf("recorder %s: %w", name, err)
+		}
+		args = fs.Args()
+		if len(args) > 0 {
+			pos = append(pos, args[0])
+			args = args[1:]
+		}
+	}
+	return o, pos, nil
+}
+
+func open(ctx context.Context) (*cockpit.Cockpit, error) {
+	dir, err := os.Getwd()
+	if err != nil {
+		return nil, err
+	}
+	return cockpit.Open(ctx, cockpit.Start{Dir: dir})
+}
+
+func printJSON(v any) error {
+	e := json.NewEncoder(os.Stdout)
+	e.SetIndent("", "  ")
+	return e.Encode(v)
+}
+
+var errUsage = errors.New("usage")
+
+func usage(name string) error {
+	for _, c := range commands {
+		if c.Name == name {
+			return fmt.Errorf("recorder %s: usage: cockpit recorder %s %s", name, name, strings.SplitN(c.Usage, ":", 2)[0])
+		}
+	}
+	return errUsage
+}
