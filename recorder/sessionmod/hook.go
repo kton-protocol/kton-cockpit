@@ -73,18 +73,15 @@ func (h *Host) Hook(ev HookEvent, out io.Writer) error {
 			if owner == "panel" && m.Owner == "terminal" {
 				h.endTerminalSide(name, m.PID) // the panel takes it back (P2)
 			} else {
-				return hookContext(out, ev.Event, fmt.Sprintf("WARNING: this session is also open as %s (pid %d). "+
-					"Do nothing until the other side is closed.", m.Owner, m.PID))
+				return hookContext(out, ev.Event, twice(pid, owner, m))
 			}
 		}
 		nm := &Marker{Owner: owner, PID: pid, Pane: os.Getenv("TMUX_PANE"), Busy: ev.Event == "UserPromptSubmit", Since: now(), Transcript: ev.Transcript}
 		if err := writeJSON(h.markerPath(name), nm); err != nil {
 			return err
 		}
-		if ev.Event == "UserPromptSubmit" {
-			return h.deliver(name, ev.Event, out)
-		}
-		return nil
+		// what was kept while it was stopped reaches it as it starts, not only at its first prompt (S8 D24)
+		return h.deliver(name, ev.Event, out)
 	case "SessionEnd":
 		if mine {
 			adjust = ended
@@ -158,4 +155,14 @@ func (h *Host) ownPID() int {
 		p, _ = strconv.Atoi(f[1])
 	}
 	return os.Getppid()
+}
+
+// twice is the warning when one conversation runs in two processes at once. It names both, this one first, and
+// where each runs, so the session reading it can tell which of the two it is (S8 D28: a lane read the other pid
+// as its own).
+func twice(pid int, owner string, other *Marker) string {
+	return fmt.Sprintf("WARNING: this conversation is open twice, and both processes write it. "+
+		"This one (you): pid %d, %s%s. The other: pid %d, %s%s, since %s. "+
+		"Do nothing here until one of them is closed; a person decides which.",
+		pid, owner, where(pid), other.PID, other.Owner, where(other.PID), other.Since)
 }
