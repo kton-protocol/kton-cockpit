@@ -37,6 +37,16 @@
   shim's reuse lookup and the own-scope lookup opened the own registries with the kernels' write-open. An own
   registry that is not there reads as empty now; only a write makes it (SPEC §12.3).
 
+- **A pull of a federation source no longer writes the whole source into the index again.** A source read through
+  git has no numbering (`.seq` is never shared), so every pull read it from 0, and that read wrote every record of
+  the source again: ~22 KB of the daemon's write-ahead log per claim the source held, on every pull (measured: a
+  source of 600 claims, a pull of three, 4.35 MB sent and 13.3 MB of log; at 11,000 claims about a quarter of a
+  gigabyte), which refilled the log to the 512 MiB flush threshold within minutes and made the next query wait for
+  the restart (cockpit-runtime, ai1 v0.5.28). A registry read now writes only what the registry does not list yet
+  (records, their attribution to a key, their chain links), and what its kernel says of its claims where it
+  changed; it still reads the whole registry and still removes what left it. The same pull: 48 KB sent, 181 KB of
+  log, whatever the source's size. The view was already patched, not rebuilt (SPEC §12.4).
+
 ## v0.5.29 — 2026-12-09
 
 The records push, in a released cockpit (ADR-029 and ADR-030, accepted by MH 09.12.): a git-range input binds a
@@ -169,15 +179,6 @@ recorder check-out (#551) and workbench changes. Reviewed by kton-review.
   and `render`. On a synthetic repository (2,000 claims in three `dir` sources, 10 templates × 4 fields) the
   overview went from 6.8 s and 41 reads of the union to 0.59 s and one.
 
-- **A pull of a federation source no longer writes the whole source into the index again.** A source read through
-  git has no numbering (`.seq` is never shared), so every pull read it from 0, and that read wrote every record of
-  the source again: ~22 KB of the daemon's write-ahead log per claim the source held, on every pull (measured: a
-  source of 600 claims, a pull of three, 4.35 MB sent and 13.3 MB of log; at 11,000 claims about a quarter of a
-  gigabyte), which refilled the log to the 512 MiB flush threshold within minutes and made the next query wait for
-  the restart (cockpit-runtime, ai1 v0.5.28). A registry read now writes only what the registry does not list yet
-  (records, their attribution to a key, their chain links), and what its kernel says of its claims where it
-  changed; it still reads the whole registry and still removes what left it. The same pull: 48 KB sent, 181 KB of
-  log, whatever the source's size. The view was already patched, not rebuilt (SPEC §12.4).
 - `say` refuses a `ref` field whose value is not a whole id (`sha256:` and 64 hex digits) or an IRI, in every
   form of say: `cites=4d9d5aad` was signed as a literal the index then answered with, while `cites=sha256:1234`
   was refused. Bare hex is answered like a short id, naming the whole id when one begins so (SPEC §8;
