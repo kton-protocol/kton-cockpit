@@ -100,3 +100,9 @@ test("page: everything from a package is escaped and hashes are chips; the click
   assert.ok(!p.includes("<b>L</b>") && !p.includes("<s>x</s>") && !p.includes("<u>") && !p.includes("<v>"));
   assert.match(p, /&lt;s&gt;x&lt;\/s&gt;: see <span class="hash/);
 });
+
+test("rows: the claim column is compared by hex, in the IRI, sha256: or bare form", () => {
+  const me = H("a");
+  const r = normalizeCheckRows([`https://kton.dev/o/${me}`, `sha256:${me}`, me.toUpperCase(), `https://kton.dev/o/${H("b")}`, `sha256:${H("b")}`, H("b")].map((claim, i) => ({ problem: "p", detail: String(i), claim })), me);
+  assert.deepEqual(r.rows.map((x) => x.detail), ["0", "1", "2"]);
+});

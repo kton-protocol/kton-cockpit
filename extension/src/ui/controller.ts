@@ -1446,6 +1446,8 @@ export class Workbench {
       const checkEntries = this.packages.checkEntries(subject);
       const states: CheckState[] = checkEntries.map((e) => this.packages.cachedCheck(hex, e) ?? { status: "running" });
       const mine = {};
+      // each entry's latest run: an older run of it (before Check again) that answers late is dropped
+      const runs: number[] = checkEntries.map(() => 0);
       this.claimChecks.set(key, mine);
       const paint = (reveal: boolean) =>
         this.host.showPanel(key, `Claim ${short8(hex)}`, claimPage({ ...base, now: Date.now(), ...(checkEntries.length ? { checks: { entries: checkEntries.map((e, i) => ({ label: e.label, state: states[i] as CheckState })) } } : {}) }, nonce()), onMessage, reveal);
@@ -1453,9 +1455,10 @@ export class Workbench {
         checkEntries.forEach((e, i) => {
           if (force) states[i] = { status: "running" };
           else if (states[i]?.status !== "running") return;
+          const run = ++(runs[i] as number);
           void this.packages.runCheck(hex, e, subject).then((r) => {
             // dropped: a newer opening of this claim took over, or the panel was closed meanwhile
-            if (this.claimChecks.get(key) !== mine || !this.host.openPanels().includes(key)) return;
+            if (this.claimChecks.get(key) !== mine || !this.host.openPanels().includes(key) || runs[i] !== run) return;
             states[i] = r;
             paint(false);
           });

@@ -3325,7 +3325,7 @@ async function claimWithCheck(answers: Array<Record<string, string>>) {
 const settle = () => new Promise((r) => setTimeout(r, 10));
 const lastClaim = (h: { panels: Array<{ key: string; html: string; onMessage?: (m: unknown) => void }> }) => h.panels.filter((p) => p.key === `claim:${HEX("a")}`).at(-1);
 
-test("claim checks: the page is shown at once with 'checking…'; the answer redraws it under the field; the ask binds CLAIM as sha256:<hex>, 20 s", async () => {
+test("claim checks: the page is shown at once with 'checking…'; the answer redraws it under the field; the ask binds CLAIM as the literal sha256:<hex>, 20 s", async () => {
   const { h, wb, t } = await claimWithCheck([{ problem: "wrong-template", label: "Wrong kind", detail: "needs a run", field: "unit", claim: iri("a") }, { problem: "other", claim: iri("b") }]);
   const gate = new Promise<void>((r) => setTimeout(r, 0));
   assert.match(await wb.openById("aaaaaaaa"), /^Opened the claim/);
@@ -3388,4 +3388,23 @@ test("claim checks: a panel closed meanwhile drops the answer (it is not opened 
   h.closePanel(`claim:${HEX("a")}`);
   release(); await settle();
   assert.equal(h.panels.length, n, "nothing drawn after the close");
+});
+
+test("claim checks: an older run that answers late (after Check again) is dropped, whatever it says", async () => {
+  const { h, wb, t } = await claimWithCheck([{ problem: "p", label: "L1" }]);
+  let release: () => void = () => undefined;
+  const hold = new Promise<void>((r) => { release = r; });
+  const real = t.ask.bind(t);
+  let first = true;
+  t.ask = async (req) => {
+    if (req.name === "check-things" && first) { first = false; await hold; throw new TransportTimeout("ask timed out after 20 s", ""); }
+    return real(req);
+  };
+  await wb.openById("aaaaaaaa");
+  lastClaim(h)?.onMessage?.({ kind: "check-again" });
+  await settle();
+  assert.match(lastClaim(h)?.html ?? "", /⚠ L1/);
+  release(); await settle();
+  assert.match(lastClaim(h)?.html ?? "", /⚠ L1/, "the late timeout did not overwrite the answer");
+  assert.doesNotMatch(lastClaim(h)?.html ?? "", /check-not-run/);
 });

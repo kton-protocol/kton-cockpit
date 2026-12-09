@@ -572,6 +572,7 @@ export class PackagesArea {
    */
   async runCheck(hex: string, e: SlotEntry, subject: Subject): Promise<CheckState> {
     try {
+      // CLAIM is the literal sha256:<hex>, as every subject.claim (ktonpkg's claim-check doc shows the node form for queries)
       const terms = Object.fromEntries(Object.entries(this.closedSet(e, subject)).map(([k, v]) => [k, { type: "literal" as const, value: v }]));
       const answer = await this.named(e.package, e.query as string, terms, undefined, undefined, undefined, false, CHECK_TIMEOUT_S);
       const { rows, total } = normalizeCheckRows(artifactRows(answer), hex);
