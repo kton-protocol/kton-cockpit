@@ -52,7 +52,7 @@ func TestStoryNamesASourceItCouldNotRead(t *testing.T) {
 	}
 }
 
-// A check-out whose plan went past an unreadable source says so before it writes anything.
+// A check-out whose reads went past an unreadable source says so before it writes anything.
 func TestCheckoutSaysASourceItCouldNotReadBeforeWriting(t *testing.T) {
 	r := testrepo.New(t)
 	goneSource(t, r)
@@ -68,25 +68,9 @@ func TestCheckoutSaysASourceItCouldNotReadBeforeWriting(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer c.Close()
-	// Either the check-out stops naming the source and writes nothing (the core's Foton refuses a union it
-	// cannot read whole), or it goes on and names the source before anything it writes.
-	rd, wr, _ := os.Pipe()
-	old := os.Stdout
-	os.Stdout = wr
-	cerr := checkout(context.Background(), c, root, &opts{})
-	os.Stdout = old
-	wr.Close()
-	b, _ := io.ReadAll(rd)
-	out := string(b)
-	if cerr != nil {
-		if !strings.Contains(cerr.Error(), "gone") {
-			t.Errorf("the refusal does not name the source gone: %v", cerr)
-		}
-		if strings.Contains(out, "written ") || strings.Contains(out, "replaced ") {
-			t.Errorf("a refused check-out wrote:\n%s", out)
-		}
-		return
-	}
+	// Since kton-cockpit #570 the core reads past the source: the check-out goes on and names it before
+	// anything it writes.
+	out := capture(t, func() error { return checkout(context.Background(), c, root, &opts{}) })
 	i := strings.Index(out, "not read: federation source gone")
 	if i < 0 {
 		t.Fatalf("checkout does not name the source:\n%s", out)
@@ -111,4 +95,27 @@ func capture(t *testing.T, f func() error) string {
 		t.Fatalf("%v: %s", err, b)
 	}
 	return string(b)
+}
+
+// Foton's own read goes past the source too (kton-cockpit #570), and fotonOf notes it with no ask at all.
+func TestFotonOfNotesASourceItsReadWentPast(t *testing.T) {
+	r := testrepo.New(t)
+	goneSource(t, r)
+	r.Use(t)
+	t.Chdir(r.Root)
+	r.Write(t, "data/out.csv", "out\n")
+	root := author(t, r, nil, []string{"data/out.csv"}, "make out")
+	unread.by = nil
+	defer func() { unread.by = nil }()
+	c, err := cockpit.Open(context.Background(), cockpit.Start{Dir: r.Root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	if _, err := fotonOf(context.Background(), c, root); err != nil {
+		t.Fatal(err)
+	}
+	if got := notRead(); len(got) != 1 || got[0].Name != "gone" {
+		t.Errorf("notRead after Foton alone: %+v", got)
+	}
 }

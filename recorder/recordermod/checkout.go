@@ -80,17 +80,43 @@ var unread struct {
 }
 
 func noteUnread(res *cockpit.AskResult) {
-	if res == nil || len(res.UnreadSources) == 0 {
+	if res == nil {
 		return
 	}
+	for _, u := range res.UnreadSources {
+		addUnread(u.Name, u.Code, u.Reason)
+	}
+}
+
+func addUnread(name, code, reason string) {
 	unread.Lock()
 	defer unread.Unlock()
 	if unread.by == nil {
 		unread.by = map[string]unreadSource{}
 	}
-	for _, u := range res.UnreadSources {
-		unread.by[u.Name] = unreadSource{Name: u.Name, Code: u.Code, Reason: u.Reason}
+	unread.by[name] = unreadSource{Name: name, Code: code, Reason: reason}
+}
+
+// fotonOf is c.Foton, noting the sources the read went past (Foton.UnreadSources, kton-cockpit #570).
+func fotonOf(ctx context.Context, c *cockpit.Cockpit, id string) (*cockpit.Foton, error) {
+	f, err := c.Foton(ctx, id)
+	if f != nil {
+		for _, u := range f.UnreadSources {
+			addUnread(u.Name, u.Code, u.Reason)
+		}
 	}
+	return f, err
+}
+
+// fetch is c.FetchFoton, noting the sources the read went past.
+func fetch(ctx context.Context, c *cockpit.Cockpit, req cockpit.FetchFotonRequest) (*cockpit.FetchFotonResult, error) {
+	res, err := c.FetchFoton(ctx, req)
+	if res != nil {
+		for _, u := range res.UnreadSources {
+			addUnread(u.Name, u.Code, u.Reason)
+		}
+	}
+	return res, err
 }
 
 // notRead is every source this command's answers could not read, by name.
@@ -151,7 +177,7 @@ func users(ctx context.Context, c *cockpit.Cockpit, hash string, ownOnly bool) [
 }
 
 func makePlan(ctx context.Context, c *cockpit.Cockpit, id string, inputsOnly bool) (*plan, error) {
-	root, err := c.Foton(ctx, id)
+	root, err := fotonOf(ctx, c, id)
 	if err != nil {
 		return nil, err
 	}
@@ -175,7 +201,7 @@ func makePlan(ctx context.Context, c *cockpit.Cockpit, id string, inputsOnly boo
 				if _, seen := p.fotons[pid]; seen {
 					continue
 				}
-				up, err := c.Foton(ctx, pid)
+				up, err := fotonOf(ctx, c, pid)
 				if err != nil {
 					continue // a producer this checkout cannot read is not brought; the input itself still is
 				}
@@ -319,7 +345,7 @@ func checkout(ctx context.Context, c *cockpit.Cockpit, id string, o *opts) error
 		}
 		f := p.fotons[fid]
 		if f.SignerKeyID == "" {
-			_, err := c.FetchFoton(ctx, cockpit.FetchFotonRequest{ID: fid, Paths: []string{"\x00none"}})
+			_, err := fetch(ctx, c, cockpit.FetchFotonRequest{ID: fid, Paths: []string{"\x00none"}})
 			if err == nil {
 				err = fmt.Errorf("recorder checkout: %s (%s) is signed by no key trusted here; nothing was written", short(fid), f.Cmd)
 			}
@@ -378,7 +404,7 @@ func checkout(ctx context.Context, c *cockpit.Cockpit, id string, o *opts) error
 		if take[fid] {
 			replace = clash[fid]
 		}
-		res, err := c.FetchFoton(ctx, cockpit.FetchFotonRequest{ID: fid, Paths: paths, Replace: replace})
+		res, err := fetch(ctx, c, cockpit.FetchFotonRequest{ID: fid, Paths: paths, Replace: replace})
 		if err != nil {
 			return undo(err)
 		}
@@ -523,7 +549,7 @@ func remove(ctx context.Context, c *cockpit.Cockpit, ids []string) error {
 				continue
 			}
 			cmd := ""
-			if f, err := c.Foton(ctx, u); err == nil {
+			if f, err := fotonOf(ctx, c, u); err == nil {
 				cmd = f.Cmd
 			}
 			fmt.Printf("warning: %s was read by %s (%s); it goes with this check-out\n", e.Path, short(u), cmd)
