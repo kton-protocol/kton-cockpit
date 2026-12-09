@@ -47,7 +47,7 @@ import (
 //	claim.unconfirmed         the registry holds the claim, but the federation could not confirm it (SPEC §8.5)
 //	push.unsupported, push.value, push.commit, push.range, push.moved, push.rejected
 //	                          PushCommit (the action push.commit) declined to push one commit (SPEC §12.7, ADR-029)
-//	foton.unknown             no foton of that id is in the union this repository reads (SPEC §12.3)
+//	foton.unknown             no foton of that id is in what this repository could read of its union; the reason names each source it could not read (SPEC §12.3)
 //	trust.untrusted           the record is signed by no key of the trust tiers; the reason names the signer and the trust command (SPEC §12.3)
 //	fetch.unverified          no locator of a file yields bytes that hash to the record (SPEC §12.3)
 //	fetch.exists              a fetch would replace a different file the caller did not name (SPEC §12.3)
@@ -56,7 +56,7 @@ import (
 //	kernel, store, io         a kernel call, the backend's commit/push, or the file system failed
 //
 // Not a refusal, but a code of the same kind: source.unreadable names a federation source an answer read
-// past because it could not be read (AskResult.UnreadSources, SPEC §9.8).
+// past because it could not be read (AskResult.UnreadSources, Foton.UnreadSources, SPEC §9.8).
 //
 // Stored, Waiting, Hanging and Refused are set only by a refusal that came AFTER a claim was stored
 // (SPEC §6): a refusal with none of them set means nothing was stored, and a caller may say again.

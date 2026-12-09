@@ -1686,7 +1686,8 @@ and serve's `federation/list` carry it per source as `pull` (absent when none is
   `run list` print the same lines on stderr, the listener refuses a pass whose rules were read past a source
   (§12.7), and `say`'s overview offers the values used so far of the sources it read (the Go function
   `FieldValues` reads past as `ask` does and returns the unread sources) and prints the same lines, as its
-  steps hint in a refusal does.
+  steps hint in a refusal does. `Cockpit.Foton`, `Cockpit.FetchFoton` and `run new --from` read a record past
+  such a source in the same way (§12.3).
   The own registry is never gone past: one that cannot be opened fails the read. A source that was read and
   holds a record the union does not take still fails it (the item above), and a source the configuration cannot
   load is refused at load. `sparql`, `feed`, the served and published union (§12.2) and `federation add`
@@ -1696,7 +1697,8 @@ and serve's `federation/list` carry it per source as `pull` (absent when none is
   > `TestFederation_NoSourceReadableAnswersFromTheOwnAndNamesEach`,
   > `TestFederation_AnOwnRegistryThatCannotBeReadStillFails`, `TestInputs_ReadPastNamesASourceOnceAndFetchesItOnce`,
   > `TestWorkflowPropose_TheTextFormNamesASourceItCouldNotRead`, `TestListen_RulesReadPastASourceRefuseThePass`,
-  > `TestSayOverview_ReadsPastASourceItCannotReadAndSaysIt`.
+  > `TestSayOverview_ReadsPastASourceItCannotReadAndSaysIt`, `TestFoton_ReadsPastASourceItCannotReadAndNamesIt`,
+  > `TestRunNewFrom_ReadsPastASourceItCannotReadAndSaysIt`.
 
 - A source MAY yield more than one registry — a place holding several participants side by side
   (a site and the packages installed in it, each with its own records). Each is read as it is; none
@@ -2309,7 +2311,8 @@ What the store holds of a path is a Go API, `Cockpit.Status(paths)` (`cockpit.St
 configuration): per repo-relative path, in the order asked, `untracked`, `durable` or `changed`, as the backend's
 Inspector says it (ADR-011 section 2a). It MUST go through the backend and never ask git itself; a backend
 without an Inspector (local mode) MUST be refused with `status.unsupported`, never answered in another
-backend's way, and a path outside the repository with `argument`. `doctor` reads it through this API.
+backend's way, and a path outside the repository with `argument`. `doctor` reads it through this API. It reads
+no registry, so a federation source that cannot be read (§9.8) does not touch it.
 
 > **Checked by:** `TestStatus_PerPathAndRefusedWithoutAnInspector`.
 
@@ -2354,6 +2357,14 @@ through the Go API:
   key of the trust tiers signed beside it, kton-locator/v1), and the corpus the publish named
   (`PublishRequest.Corpus`), read from the manifest it recorded as an input and only from bytes that hash to
   the record. An id the union does not hold is `foton.unknown`.
+- `Foton` and `FetchFoton` read the union as `ask` does (§9.8): a federation source that cannot be read MUST NOT
+  fail them. A foton found in the own registry or a source that was read is answered, and the answer MUST name
+  each source not read in `unreadSources`, the same field and shape as `ask`'s (`[{name, code:
+  "source.unreadable", reason}]`, absent when every source was read). A foton found in none of what was read is
+  `foton.unknown`, and with a source unread its reason MUST name each such source, one `source <name> can't be
+  read: <why>` line each: the foton may be in one, so "not there" is told apart from "maybe there". Every other
+  refusal keeps its code, and names the unread sources the same way. `run new --from` reads its record past such a
+  source too and prints the same lines on stderr.
 - `cockpit.FetchVerified(hash, locators)` gives the bytes of the first locator whose bytes hash to the record;
   a locator that fails or yields other bytes is passed over, and when none is left it MUST refuse with
   `fetch.unverified`. `run new --from` fetches each input with it.
@@ -2390,7 +2401,9 @@ and MCP (PRINCIPLES.md, principle 3: Go first, and no logic only in a transport)
 > `TestFetchFoton_AnUntrustedRecordIsRefusedWithWhoSignedItAndTheTrustCommand`,
 > `TestFetchFoton_ARefusedReadLeavesACheckoutWithoutRegistriesAsItWas`, `TestReads_AnAbsentOwnRegistryIsNotCreated`,
 > `TestReads_AnOwnRegistryNotThereIsEmptyAndNotMade`,
-> `TestFetch_GitAtThePinnedCommitAndOnlyTheRecordedBytes`, `TestRunNewFrom_ARecordsInputsAreFetchedAndChecked`.
+> `TestFetch_GitAtThePinnedCommitAndOnlyTheRecordedBytes`, `TestRunNewFrom_ARecordsInputsAreFetchedAndChecked`,
+> `TestFoton_ReadsPastASourceItCannotReadAndNamesIt`, `TestFoton_NotFoundPastAnUnreadSourceNamesIt`,
+> `TestRunNewFrom_ReadsPastASourceItCannotReadAndSaysIt`.
 
 `cockpit show` MUST mark everything it serves, the data and the viewer's files, for revalidation
 (`Cache-Control: no-cache`). The data changes with every record and the viewer with its checkout; a

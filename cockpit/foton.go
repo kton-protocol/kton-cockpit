@@ -59,6 +59,9 @@ type Foton struct {
 	CorpusFile string   `json:"corpusFile,omitempty"`
 	// CorpusProblem says why a corpus manifest the record names could not be read; Corpus is then empty.
 	CorpusProblem string `json:"corpusProblem,omitempty"`
+	// UnreadSources are the federation sources this answer could not read, as AskResult.UnreadSources
+	// (SPEC §9.8): the foton was found in the own registry or a source that was read.
+	UnreadSources []binaries.UnreadSource `json:"unreadSources,omitempty"`
 }
 
 // FotonFile is one file of a foton: its path in the record (relative to the directory the work ran in),
@@ -71,13 +74,22 @@ type FotonFile struct {
 	Locators []string `json:"locators,omitempty"`
 }
 
-// Foton reads one foton by its id.
+// Foton reads one foton by its id. Like Ask, it reads past a federation source that cannot be read and
+// names each such source in UnreadSources (SPEC §9.8); the own registry is never gone past. A foton found
+// in none of what was read is foton.unknown, and with a source unread the refusal names it, one
+// UnreadLine each: the foton may be in it.
 func (c *Cockpit) Foton(ctx context.Context, id string) (*Foton, error) {
 	cfg, err := c.Config(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return fotonFiles(ctx, cfg, c.reader(cfg), id)
+	ctx, unread := binaries.ReadPast(ctx)
+	f, err := fotonFiles(ctx, cfg, c.reader(cfg), id)
+	if err != nil {
+		return nil, refusedPast(err, unread())
+	}
+	f.UnreadSources = unread()
+	return f, nil
 }
 
 // corpusManifest is where publish writes the corpus manifest: <base>/corpus/<session>-<nanos>.json.
@@ -278,6 +290,9 @@ type FetchedFile struct {
 type FetchFotonResult struct {
 	ID    string        `json:"id"`
 	Files []FetchedFile `json:"files"`
+	// UnreadSources are the federation sources the read of the foton could not read, as
+	// AskResult.UnreadSources (SPEC §9.8).
+	UnreadSources []binaries.UnreadSource `json:"unreadSources,omitempty"`
 }
 
 // FetchFoton fetches a foton's files by their locators, checks each against the hash the record names
@@ -286,6 +301,9 @@ type FetchFotonResult struct {
 //
 // A record no key of the trust tiers verified is refused first (trust.untrusted), naming who signed it,
 // the federation source it came from and the trust command: nothing is trusted silently.
+//
+// The foton is read as Foton reads it: past a federation source that cannot be read, which the answer
+// names in UnreadSources, and every refusal names it too (SPEC §9.8).
 //
 // It is all or nothing. The refusals that need no bytes — a different file at a target the caller did
 // not name in Replace (fetch.exists), a target publish never touches or one reached through a link
@@ -304,14 +322,20 @@ func (c *Cockpit) FetchFoton(ctx context.Context, req FetchFotonRequest) (*Fetch
 	if err != nil {
 		return nil, err
 	}
+	ctx, unread := binaries.ReadPast(ctx)
 	f, err := fotonFiles(ctx, cfg, c.reader(cfg), req.ID)
+	if err == nil && f.SignerKeyID == "" {
+		err = untrusted(f)
+	}
+	var out *FetchFotonResult
+	if err == nil {
+		out, err = fetchFoton(ctx, cfg, f, req)
+	}
 	if err != nil {
-		return nil, err
+		return nil, refusedPast(err, unread())
 	}
-	if f.SignerKeyID == "" {
-		return nil, untrusted(f)
-	}
-	return fetchFoton(ctx, cfg, f, req)
+	out.UnreadSources = unread()
+	return out, nil
 }
 
 // fetchFoton is FetchFoton for a foton already read. The kernel refuses to sign or store a record

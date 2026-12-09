@@ -40,6 +40,17 @@
   short form ending in `…` a person completed by hand (SPEC §6). The `run list` table's record column is 71
   characters wide. A git commit and a `workflow propose` candidate's file stay short; `--json` is unchanged.
 
+- **`Foton`, `FetchFoton` and `run new --from` read past a federation source they cannot read** (cockpit-runtime:
+  a check-out could not bring even an own step while a source was down; SPEC §12.3, SPEC §9.8). A foton in the own
+  registry or a readable source is answered, and `Foton` and `FetchFotonResult` name each unread source in
+  `unreadSources`, the same field and shape as `ask`'s; `run new --from` prints the same stderr lines. A foton
+  found in none of what was read is still `foton.unknown`, and its reason names each unread source
+  (`source <name> can't be read: <why>`, one line each), since the foton may be in one. Every other refusal of
+  `FetchFoton` (`trust.untrusted`, `fetch.exists`, …) keeps its code and names the unread sources the same way;
+  its all-or-nothing write is unchanged.
+  **Migration:** a `Foton` or `FetchFoton` that failed with `source <name>: there is no registry at …` (or a
+  git source's fetch error) now answers; a caller that wants the whole union checks `UnreadSources`.
+
 ### Fixed
 
 - **A read no longer creates the own registry** (cockpit-runtime T19; MH 09.12.: an untrusted check-out writes
