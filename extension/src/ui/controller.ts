@@ -1782,9 +1782,9 @@ export class Workbench {
   }
 
   /** The candidates of a commit pick: the row's commit, the waiting ones, the opened ones and, when asked, the recent ones of each repository. */
-  private async commitCandidates(row: { repo?: string; commit?: string }, o: { waiting?: () => Promise<ReadonlyArray<{ repo: string; commit: string; title: string; author: string; since: string; review: string }>>; repos: ReadonlyArray<{ repo: string; head: string }>; opened: readonly string[]; recent: boolean }): Promise<{ cands: CommitCand[]; noMirror: string[] }> {
+  private async commitCandidates(row: { repo?: string; commit?: string }, o: { waiting?: () => Promise<ReadonlyArray<{ repo: string; commit: string; title: string; author: string; since: string; review: string }>>; repos: ReadonlyArray<{ repo: string; head: string }>; opened: readonly string[]; recent: boolean }): Promise<{ cands: CommitCand[]; noMirror: Array<{ repo: string; reason?: "ownership" }> }> {
     const cands: CommitCand[] = [];
-    const noMirror: string[] = [];
+    const noMirror: Array<{ repo: string; reason?: "ownership" }> = [];
     if (row.repo && row.commit && isFullSha(row.commit)) {
       const f = await this.commitFactOf(row.repo, row.commit);
       cands.push({ group: "row", repo: row.repo, sha: row.commit, subject: f?.subject ?? "", author: f?.author ?? "", date: f?.date ?? "" });
@@ -1804,7 +1804,7 @@ export class Workbench {
     if (o.recent && this.host.recentCommits) {
       for (const r of [...new Map(o.repos.map((x) => [x.repo, x])).values()]) {
         const got = await this.host.recentCommits(r.repo, undefined, 30);
-        if ("why" in got) noMirror.push(r.repo);
+        if ("why" in got) noMirror.push({ repo: r.repo, ...(got.reason ? { reason: got.reason } : {}) });
         else for (const c of got.commits) cands.push({ group: "recent", repo: r.repo, sha: c.sha, subject: c.subject, author: c.author, date: c.date });
       }
     }

@@ -1,6 +1,7 @@
 // The "push OK per branch" block's model (requireReviewed with base "@upstream", host@1 act): what the header says, the rows
 // of the commits not on origin/<branch> (those without a review first), and whether the act is on. Pure: the state comes from
 // sources.reviewedState, the reviews from the use's reviews query; nothing is guessed.
+import { isFullSha } from "./ui/commits.js";
 import type { ReviewedState } from "./ui/sources.js";
 
 export interface PushRow {
@@ -48,7 +49,7 @@ const plural = (n: number, one: string, many: string): string => (n === 1 ? one 
 
 /** The review of a commit among the reviews query's rows: the signer label and a short claim id (hex of its IRI or id). */
 export function reviewOfCommit(sha: string, reviews: ReadonlyArray<Record<string, { value?: string }>>): { reviewer: string; reviewId?: string } | undefined {
-  const full = /^[0-9a-f]{40}$/i.test(sha);
+  const full = isFullSha(sha.toLowerCase());
   if (!full) return undefined;
   const hit = reviews.find((r) => (r["approvedCommit"]?.value ?? "").trim().toLowerCase() === sha.toLowerCase());
   if (!hit) return undefined;

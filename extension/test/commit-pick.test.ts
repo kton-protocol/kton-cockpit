@@ -10,8 +10,8 @@ import { Problems } from "../src/problems.js";
 import { PackagesArea, type ActPath, type CompositionUi } from "../src/composition/area.js";
 import { loadBuiltin } from "../src/packages/vendored.js";
 import type { Transport } from "../src/transport/port.js";
-import { FILE_HEX, FILE_ITEM, checkCommitRef, commitLabel, commitLineHtml, commitLineText, commitPickItems, commitPickTitle, commitSectionHtml, COMMIT_REF, FREE_HEX, FREE_TEXT_ITEM, isCommitField, openedCommits, parseCommitRef, parsePickCommit, type CommitCand } from "../src/ui/commits.js";
-import { commitFact, recentCommits } from "../src/ui/sources.js";
+import { FILE_HEX, FILE_ITEM, checkCommitRef, commitLabel, commitLineHtml, commitLineText, commitPickItems, commitPickTitle, noMirrorNote, commitSectionHtml, COMMIT_REF, FREE_HEX, FREE_TEXT_ITEM, isCommitField, openedCommits, parseCommitRef, parsePickCommit, type CommitCand } from "../src/ui/commits.js";
+import { commitFact, recentCommits, whyGitRefused } from "../src/ui/sources.js";
 
 const H = (c: string) => c.repeat(40);
 
@@ -217,4 +217,83 @@ test("reviews waiting read for a pick leaves the window's problems alone; two ho
   const rows = await area.waitingCommits();
   assert.deepEqual(rows.map((r) => `${r.repo}@${r.commit.slice(0, 3)} ${r.title}`), ["up@ccc up one"], "the unreadable repository adds no row; the other entry answers");
   assert.deepEqual(area.problems.visible().map((p) => p.key), ["repo:kept"], "no problem added, none dropped");
+});
+
+test("isFullSha: a full id is 40 hex (SHA-1) or 64 (SHA-256), nothing in between (kton-review on #540)", async () => {
+  const { isFullSha } = await import("../src/ui/commits.js");
+  assert.ok(isFullSha("a".repeat(40)) && isFullSha("b".repeat(64)));
+  assert.ok(!isFullSha("a".repeat(39)) && !isFullSha("a".repeat(50)) && !isFullSha("a".repeat(65)) && !isFullSha("A".repeat(40)));
+});
+
+test("the short line says the same in the dialog's text and in the page, and does not name 40 (kton-review on #540)", async () => {
+  const l = await checkCommitRef("app@abc1234", async () => undefined);
+  assert.equal(commitLineText(l!), "app@abc1234 · too short: a commit is the full id");
+  assert.match(commitLineHtml(l!), /data-ref="short">app@abc1234 · too short: a commit is the full id<\/div>/);
+});
+
+test("multi-root: a picked path is relative to the folder that holds it, so the check looks in every workspace folder (kton-review on #540)", async () => {
+  const { existsInAnyFolder } = await import("../src/ui/commits.js");
+  const files = new Set(["/second::docs/only-in-second.md", "/first::a.md"]);
+  const isFile = async (folder: string, path: string) => files.has(`${folder}::${path}`);
+  assert.equal(await existsInAnyFolder(["/first", "/second"], "docs/only-in-second.md", isFile), true);
+  assert.equal(await existsInAnyFolder(["/first", "/second"], "a.md", isFile), true);
+  assert.equal(await existsInAnyFolder(["/first", "/second"], "nope.md", isFile), false);
+  assert.equal(await existsInAnyFolder([], "a.md", isFile), false, "no workspace folder: no file");
+});
+
+// ---- the places that mean "a full commit id" take 64 hex too (SHA-256 repositories)
+
+test("SHA-256: the requireReviewed review (reviewedSha) and the push block's review of a commit (reviewOfCommit) match a 64-hex id; a 50-hex one never does", async () => {
+  const { reviewedSha } = await import("../src/ui/annotate.js");
+  const { reviewOfCommit } = await import("../src/push.js");
+  const h64 = "a".repeat(64);
+  const rows = [{ approvedCommit: { value: h64.toUpperCase() }, by: { value: "river" }, when: { value: "2026-12-01T10:00:00Z" } }];
+  assert.equal(reviewedSha(h64, rows), "approved by river on 2026-12-01");
+  assert.equal(reviewedSha("a".repeat(50), [{ approvedCommit: { value: "a".repeat(50) } }]), "no review found");
+  assert.equal(reviewOfCommit(h64, rows)?.reviewer, "river");
+  assert.equal(reviewOfCommit("a".repeat(50), [{ approvedCommit: { value: "a".repeat(50) }, by: { value: "x" } }]), undefined);
+});
+
+test("SHA-256: an approval's ref <repo>@<64 hex> is read; 41 to 63 hex is not", async () => {
+  const { refOf } = await import("../src/ui/annotate.js");
+  assert.deepEqual(refOf(`spec@${"c".repeat(64)}`), { repo: "spec", commit: "c".repeat(64) });
+  assert.deepEqual(refOf(`spec@${"c".repeat(40)}`), { repo: "spec", commit: "c".repeat(40) });
+  for (const n of [39, 41, 63, 65]) assert.equal(refOf(`spec@${"c".repeat(n)}`), undefined, String(n));
+});
+
+test("SHA-256: the changes answers of full ids (40 or 64 hex) are kept across refreshes; those of a branch name are asked again", async () => {
+  const { withChanges } = await import("../src/ui/annotate.js");
+  const o = { repo: "repo", from: "from", to: "to", path: "path" };
+  const row = (from: string, to: string) => ({ repo: { value: "app" }, from: { value: from }, to: { value: to }, path: { value: "t.ts" } });
+  for (const [from, to, kept] of [["a".repeat(64), "b".repeat(64), true], ["a".repeat(40), "b".repeat(40), true], ["main", "b".repeat(64), false]] as const) {
+    let calls = 0;
+    const fn = async () => (calls++, { commits: [], watched: 0 });
+    const answer = { head: { vars: [] }, results: { bindings: [row(from, to)] } };
+    await withChanges(answer, o, fn);
+    await withChanges({ ...answer, results: { bindings: [row(from, to)] } }, o, fn);
+    assert.equal(calls, kept ? 1 : 2, `${from.slice(0, 4)}…`);
+  }
+});
+
+test("a mirror git refuses as owned by another user is named in the note; every other no-mirror case keeps its words", async () => {
+  assert.equal(whyGitRefused("fatal: detected dubious ownership in repository at '/m/app'\nTo add an exception for this directory, call:\n\n\tgit config --global --add safe.directory /m/app"), "ownership");
+  assert.equal(whyGitRefused("fatal: not a git repository (or any of the parent directories): .git"), undefined);
+  assert.equal(noMirrorNote("app", "ownership"), "app: git refuses this repository: owned by another user (safe.directory)");
+  assert.equal(noMirrorNote("app"), "app: not on this host, so its recent commits aren't listed");
+  const { items } = commitPickItems([C("waiting", "x", "a", "w", "2026-12-03T10:00:00Z")], NOW, { noMirror: [{ repo: "owned", reason: "ownership" }, { repo: "gone" }, "plain"] });
+  assert.deepEqual(items.filter((i) => i.kind === "separator").slice(1).map((i) => i.label), ["owned: git refuses this repository: owned by another user (safe.directory)", "gone: not on this host, so its recent commits aren't listed", "plain: not on this host, so its recent commits aren't listed"]);
+});
+
+test("recent commits: a real git refusal for ownership (git's own test switch makes one without root) carries the reason", async () => {
+  const { dir } = mirrorsWith();
+  const before = process.env["GIT_TEST_ASSUME_DIFFERENT_OWNER"];
+  process.env["GIT_TEST_ASSUME_DIFFERENT_OWNER"] = "1";
+  try {
+    const r = await recentCommits(dir, "app-mirror", undefined, 5);
+    if ("commits" in r) return; // a git too old to know the switch cannot make the refusal; the pure test above pins the wording
+    assert.equal((r as { reason?: string }).reason, "ownership");
+  } finally {
+    if (before === undefined) delete process.env["GIT_TEST_ASSUME_DIFFERENT_OWNER"];
+    else process.env["GIT_TEST_ASSUME_DIFFERENT_OWNER"] = before;
+  }
 });

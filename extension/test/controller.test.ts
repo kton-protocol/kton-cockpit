@@ -197,9 +197,9 @@ class FakeHost implements UiHost {
   async pickFile() { return this.pickedFile; }
   async fileExists(p: string) { return this.files.has(p); }
   commitFacts = new Map<string, { sha: string; subject: string; author: string; date: string }>();
-  recents = new Map<string, Array<{ sha: string; subject: string; author: string; date: string }>>();
+  recents = new Map<string, Array<{ sha: string; subject: string; author: string; date: string }> | "ownership">();
   async commitFact(repo: string, sha: string) { return this.commitFacts.get(`${repo}@${sha}`); }
-  async recentCommits(repo: string) { const c = this.recents.get(repo); return c ? { commits: c } : { why: `source not available on this host: ${repo} has no mirror here` }; }
+  async recentCommits(repo: string) { const c = this.recents.get(repo); if (c === "ownership") return { why: `${repo} refused`, reason: "ownership" as const }; return c ? { commits: c } : { why: `source not available on this host: ${repo} has no mirror here` }; }
   copied: string[] = [];
   async copyText(t: string): Promise<void> { this.copied.push(t); }
   supportProblems: Array<{ count: number; items: Array<{ kind: string; where: string; message: string }> }> = [];
@@ -3833,12 +3833,13 @@ test("commit pick: a readable commit is a line with its subject; a cancel stops 
 test("commit pick: |recent adds Recent in <repo> last, a repo with no mirror gets the muted note, |free ends with Type something else… which opens the input box and keeps other text unchecked", async () => {
   const { t, h, wb } = await cpSetup();
   h.recents.set("app", [cpFact(CP3, "recent one", "2026-11-30T10:00:00Z")]);
+  h.recents.set("owned", "ownership");
   h.refChoice = "free:";
   h.inputs.push("docs/spec.md");
-  const r = await wb.signAct(CP_CONTROL, sha("1"), {}, "Review", undefined, { picks: [cpPick({ recent: true, free: true, repos: () => [{ repo: "app", head: "main" }, { repo: "gone", head: "main" }] })] });
+  const r = await wb.signAct(CP_CONTROL, sha("1"), {}, "Review", undefined, { picks: [cpPick({ recent: true, free: true, repos: () => [{ repo: "app", head: "main" }, { repo: "gone", head: "main" }, { repo: "owned", head: "main" }] })] });
   assert.equal(r, "signed");
   assert.equal(t.says.at(-1)?.fields?.["ref"], "docs/spec.md");
-  assert.deepEqual(h.refPicks[0]?.items.filter((i) => i.kind === "separator").map((i) => i.label), ["On this row", "Waiting for review", "Recent in app", "gone: not on this host, so its recent commits aren't listed"]);
+  assert.deepEqual(h.refPicks[0]?.items.filter((i) => i.kind === "separator").map((i) => i.label), ["On this row", "Waiting for review", "Recent in app", "gone: not on this host, so its recent commits aren't listed", "owned: git refuses this repository: owned by another user (safe.directory)"]);
   assert.equal(h.refPicks[0]?.items.at(-1)?.label, "Type something else…");
   assert.equal(h.inputAsked, 1);
   assert.doesNotMatch(h.dialogs.at(-1)?.detail ?? "", /Commit referenced/, "a path is no commit: no line");

@@ -11,6 +11,7 @@
 //            a row whose `value` differs from an earlier row by someone else gets `differs` ("differs from <who> (<value>,
 //            <when>)"), and `differsLead` "yes" when its `who` is one of `lead` (whose later decision matters most).
 
+import { isFullSha } from "./commits.js";
 type Binding = Record<string, { type: string; value: string; datatype?: string }>;
 interface Answer {
   head?: { vars?: string[] };
@@ -171,11 +172,11 @@ export function changesOptions(options: Readonly<Record<string, unknown>> | unde
 type ChangesFn = (repo: string, from: string, to: string, path: string) => Promise<import("./sources.js").Changes>;
 
 /**
- * The review that counts for the requireReviewed gate: only an approvedCommit that is the full sha (40 hex, any case).
+ * The review that counts for the requireReviewed gate: only an approvedCommit that is the full sha (40 hex, or 64 in a SHA-256 repository; any case).
  * A short prefix is not enough here: a commit could be made to share one (see reviewOf, which only labels).
  */
 export function reviewedSha(sha: string, reviews: ReadonlyArray<Record<string, { value?: string }>>): string {
-  const full = /^[0-9a-f]{40}$/i.test(sha);
+  const full = isFullSha(sha.toLowerCase());
   const hits = full ? reviews.filter((r) => (r["approvedCommit"]?.value ?? "").trim().toLowerCase() === sha.toLowerCase()) : [];
   if (!hits.length) return "no review found";
   return hits.map((r) => `approved by ${r["by"]?.value ?? "?"}${r["when"]?.value ? ` on ${r["when"].value.slice(0, 10)}` : ""}`).join("; ");
@@ -193,7 +194,6 @@ export function reviewOf(sha: string, reviews: ReadonlyArray<Record<string, { va
 
 /** Answers for full commit ids cannot change: kept across refreshes (per changes function), the oldest dropped at the cap. */
 export const CHANGES_CACHE_MAX = 200;
-const FULL_SHA = /^[0-9a-f]{40}$/;
 const changesCache = new WeakMap<object, Map<string, Promise<import("./sources.js").Changes>>>();
 
 export async function withChanges(answer: unknown, o: ChangesOptions, changes: ChangesFn | undefined, reviews: ReadonlyArray<Record<string, { value?: string }>> = []): Promise<unknown> {
@@ -209,7 +209,7 @@ export async function withChanges(answer: unknown, o: ChangesOptions, changes: C
     let p = memo.get(k);
     if (!p) {
       // only for full ids: a branch name or a short id may move or be ambiguous
-      const stable = FULL_SHA.test(from) && FULL_SHA.test(to);
+      const stable = isFullSha(from) && isFullSha(to);
       let cache = changesCache.get(changes);
       if (!cache) changesCache.set(changes, (cache = new Map()));
       p = stable ? cache.get(k) : undefined;
@@ -286,9 +286,9 @@ export function approvalLinesOf(options: Readonly<Record<string, unknown>> | und
   return { package: m[1] as string, query: m[2] as string, repo };
 }
 
-/** `<repo>@<40 hex>`: the repository and commit an approver read (an approval's field `ref`); undefined when it is not that. */
+/** `<repo>@<full commit id>` (40 hex, or 64 in a SHA-256 repository): the repository and commit an approver read (an approval's field `ref`); undefined when it is not that. */
 export function refOf(v: string | undefined): { repo: string; commit: string } | undefined {
-  const m = /^([A-Za-z0-9][A-Za-z0-9._\/-]*)@([0-9a-f]{40})$/.exec((v ?? "").trim());
+  const m = /^([A-Za-z0-9][A-Za-z0-9._\/-]*)@([0-9a-f]{40}(?:[0-9a-f]{24})?)$/.exec((v ?? "").trim());
   return m ? { repo: m[1] as string, commit: m[2] as string } : undefined;
 }
 
