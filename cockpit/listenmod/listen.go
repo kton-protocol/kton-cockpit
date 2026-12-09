@@ -166,8 +166,18 @@ func readRules(ctx context.Context, c *cockpit.Cockpit, cfg *config.Config, scop
 		return &RulesResult{Scopes: scopes, Note: w.note, Rules: []Rule{}, Ignored: []Ignored{}}, nil
 	}
 	res, err := c.Ask(ctx, cockpit.AskRequest{Query: "by", Axis: "predicate", Ref: w.rulePred})
+	rulesAsked()
 	if err != nil {
 		return nil, err
+	}
+	// A pass runs on every rule or on none: a rule a source holds that this read went past (SPEC §9.8) would
+	// leave that source's claims unrun while the feed, read whole, moved the cursor past them.
+	if len(res.UnreadSources) > 0 {
+		var lines []string
+		for _, u := range res.UnreadSources {
+			lines = append(lines, cockpit.UnreadLine(u))
+		}
+		return nil, cockpit.Refuse(binaries.SourceUnreadable, clause, "the rules were not read whole:\n%s", strings.Join(lines, "\n"))
 	}
 	signersOf, err := verify.SignersOf(cfg)
 	if err != nil {
@@ -462,6 +472,9 @@ var feedLimit = 0
 
 // runWorkflow runs a workflow; a test replaces it.
 var runWorkflow = workflowmod.WorkflowRun
+
+// rulesAsked is called right after the ask that reads the rules; a test changes a source there.
+var rulesAsked = func() {}
 
 // beforeQueue is called between the journal's first look and queueing; a test puts another listener there.
 var beforeQueue = func(json.RawMessage) {}

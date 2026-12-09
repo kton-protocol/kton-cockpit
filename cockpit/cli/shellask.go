@@ -621,9 +621,16 @@ func shellKept(ctx context.Context, args []string) error {
 }
 
 // warnAsk puts an answer's warnings on stderr, one line each, whatever form stdout takes (SPEC §6.2:
-// a note for the person goes to stderr).
+// a note for the person goes to stderr), and one line for each federation source it could not read
+// (SPEC §9.8).
 func warnAsk(out *cockpit.AskResult) {
+	if out == nil {
+		return
+	}
 	for _, w := range out.Warnings {
 		fmt.Fprintf(os.Stderr, "warning: %s\n", termsafe.Graphic(w))
+	}
+	for _, s := range out.UnreadSources {
+		fmt.Fprintf(os.Stderr, "%s\n", termsafe.Graphic(cockpit.UnreadLine(s)))
 	}
 }

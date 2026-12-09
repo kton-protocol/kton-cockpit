@@ -14,6 +14,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"sort"
 	"strconv"
 	"strings"
@@ -61,6 +62,11 @@ func workflowPropose(ctx context.Context, c *cockpit.Cockpit, args []string) err
 	out, err := WorkflowPropose(ctx, c, a.Pos, a.Multi["--cut"]...)
 	if err != nil {
 		return err
+	}
+	// A source the ray was read past is said as ask says it (SPEC §9.8): its runs are not in the proposal. A
+	// proposal decides nothing, and extract, which does, fails on that source.
+	for _, u := range out.UnreadSources {
+		fmt.Fprintln(os.Stderr, termsafe.Graphic(cockpit.UnreadLine(u)))
 	}
 	if a.Flags["--json"] {
 		return cliargs.EmitJSON(out)

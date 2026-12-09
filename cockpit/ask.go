@@ -215,16 +215,44 @@ type AskResult struct {
 	// this checkout's own signing key is in no trust tier, so what it signs is left out of every answer
 	// here (SPEC §9.1). A warning never changes the answer.
 	Warnings []string `json:"warnings,omitempty"`
+	// UnreadSources are the federation sources this answer could not read, each once, with code
+	// source.unreadable and why: a branch the remote lacks, no registry there, a remote that did not
+	// answer, a fetch that failed (SPEC §9.8). The answer is the own registry's and the other sources';
+	// what an unread source holds is not in it, and this says so.
+	UnreadSources []binaries.UnreadSource `json:"unreadSources,omitempty"`
 }
 
-// Ask answers a query, with the warnings of OwnKeyWarnings on every answer it gives.
+// Ask answers a query, with the warnings of OwnKeyWarnings on every answer it gives. A federation source
+// that cannot be read is gone past and named in UnreadSources (SPEC §9.8); the own registry is never gone
+// past. sparql and feed read the union through the index and the feed's cursor, and still fail on it.
 func (c *Cockpit) Ask(ctx context.Context, in AskRequest) (*AskResult, error) {
 	var cfg *config.Config
+	unread := func() []binaries.UnreadSource { return nil }
+	if in.Query != "sparql" && in.Query != "feed" {
+		ctx, unread = binaries.ReadPast(ctx)
+	}
 	out, err := c.ask(ctx, in, &cfg)
 	if err == nil && out != nil && cfg != nil {
 		out.Warnings = append(out.Warnings, verify.OwnKeyWarnings(cfg)...)
 	}
+	if u := unread(); len(u) > 0 {
+		if out != nil {
+			out.UnreadSources = u
+		}
+		// A refusal over a partial union says which part it did not read.
+		var r *Refusal
+		if errors.As(err, &r) {
+			for _, s := range u {
+				r.Reason += "\n" + UnreadLine(s)
+			}
+		}
+	}
 	return out, err
+}
+
+// UnreadLine is how a source an answer could not read is said to a person, one line each.
+func UnreadLine(s binaries.UnreadSource) string {
+	return fmt.Sprintf("source %s can't be read: %s", s.Name, s.Reason)
 }
 
 func (c *Cockpit) ask(ctx context.Context, in AskRequest, loaded **config.Config) (*AskResult, error) {

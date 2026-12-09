@@ -1646,6 +1646,30 @@ and serve's `federation/list` carry it per source as `pull` (absent when none is
   applies, and plankton's `CheckAdmissible`, which Add applies). A source holding a record that does not,
   one whose registry reports skipped or refused records, or one whose store has a line that does not parse
   (kton v0.4.2 `Unreadable`), MUST be named in the failure; a partial union MUST NOT pass for a whole one.
+- A read MUST NOT fail because one source cannot be read: its branch is not on the remote, it holds no
+  registry there, its remote does not answer or a fetch fails. `ask` (every query but `sparql` and `feed`)
+  MUST answer from the own registry and the sources it can read, and MUST name each source it did not read,
+  once, with its reason, so a partial answer is never taken for a whole one: in the answer as
+  `unreadSources: [{name, code: "source.unreadable", reason}]` (absent when every source was read; the Go
+  function `binaries.ReadPast` collects them), and on the command line as one line per source on stderr,
+  `source <name> can't be read: <why>`, beside an exit code of 0. Such a source is named, never read as empty,
+  and is fetched once per answer. A refusal of an `ask` that went past a source names it in its reason too.
+  What reads through `ask` and shows or acts on the answer MUST NOT drop the list: `workflow propose` and
+  `run list` print the same lines on stderr, the listener refuses a pass whose rules were read past a source
+  (§12.7), and `say`'s overview offers the values used so far of the sources it read (the Go function
+  `FieldValues` reads past as `ask` does and returns the unread sources) and prints the same lines, as its
+  steps hint in a refusal does.
+  The own registry is never gone past: one that cannot be opened fails the read. A source that was read and
+  holds a record the union does not take still fails it (the item above), and a source the configuration cannot
+  load is refused at load. `sparql`, `feed`, the served and published union (§12.2) and `federation add`
+  still fail on a source that cannot be read.
+
+  > **Checked by:** `TestFederation_ASourceThatCannotBeReadIsNamedAndTheRestAnswers`,
+  > `TestFederation_NoSourceReadableAnswersFromTheOwnAndNamesEach`,
+  > `TestFederation_AnOwnRegistryThatCannotBeReadStillFails`, `TestInputs_ReadPastNamesASourceOnceAndFetchesItOnce`,
+  > `TestWorkflowPropose_TheTextFormNamesASourceItCouldNotRead`, `TestListen_RulesReadPastASourceRefuseThePass`,
+  > `TestSayOverview_ReadsPastASourceItCannotReadAndSaysIt`.
+
 - A source MAY yield more than one registry — a place holding several participants side by side
   (a site and the packages installed in it, each with its own records). Each is read as it is; none
   is copied into another.
@@ -3022,7 +3046,11 @@ templates, fields, workflows and holes, and no consumer's vocabulary.
   cursor. A rule MUST apply to every matching claim after where the listener started, also a rule that
   appears while it listens: a pass that finds a rule no earlier scan read from the start with MUST read from
   the start again, with only the rules it has not read with; only a scan with every rule MUST move the
-  cursor, so a claim that arrives during such a catch-up still reaches the older rules. A match whose run the jobs journal already holds
+  cursor, so a claim that arrives during such a catch-up still reaches the older rules. A pass MUST run on every
+  rule or on none: when the read of the rules goes past a source it cannot read (§9.8), `listen rules`, `Rules`
+  and the pass MUST refuse with `source.unreadable`, naming each such source, so the pass runs nothing and moves
+  no cursor, and the next pass reads the rules again (checked by `TestListen_RulesReadPastASourceRefuseThePass`).
+  A match whose run the jobs journal already holds
   MUST run nothing and MUST be counted (`ranBefore`), not listed, so a listener started again from the
   beginning runs nothing twice. A replacement is a new rule, so replacing a rule runs its workflow again on
   every matching claim since the listener's start. A claim matches a rule when

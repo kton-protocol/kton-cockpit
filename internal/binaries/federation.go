@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 
@@ -63,7 +64,11 @@ func Inputs(ctx context.Context, cfg *config.Config) ([]Input, error) {
 	}
 	defer unlock()
 	ctx = SourceContext(ctx, cfg)
+	past := unreadOf(ctx)
 	for _, s := range srcs {
+		if past.has(s.Name) {
+			continue // said once for this read: not fetched again
+		}
 		k, _ := source.Lookup(s.Kind) // validated at load
 		cache := filepath.Join(base, "sources", s.Name)
 		if err := os.MkdirAll(cache, 0o755); err != nil {
@@ -71,18 +76,90 @@ func Inputs(ctx context.Context, cfg *config.Config) ([]Input, error) {
 		}
 		regs, err := k.Fetch(ctx, s, cfg.RepoRoot, cache)
 		if err != nil {
+			if past != nil && ctx.Err() == nil { // a read cancelled is not a source unread
+				past.add(s.Name, err.Error())
+				continue
+			}
 			return nil, fmt.Errorf("federation source %s (%s): %w", s.Name, s.Kind, err)
 		}
+		var ins []Input
 		for _, reg := range regs {
 			// A source with no registry at all is a wrong path, not an empty source; every reader of
 			// the union (the union itself, the index) gets the same refusal from here.
 			if !Exists(reg.PlanktonDir) && !Exists(reg.NektonDir) {
-				return nil, fmt.Errorf("source %s: there is no registry at %s or %s", s.Name, reg.PlanktonDir, reg.NektonDir)
+				err = fmt.Errorf("there is no registry at %s or %s", reg.PlanktonDir, reg.NektonDir)
+				break
 			}
-			out = append(out, Input{s.Name, reg})
+			ins = append(ins, Input{s.Name, reg})
 		}
+		if err != nil {
+			if past != nil {
+				past.add(s.Name, err.Error())
+				continue
+			}
+			return nil, fmt.Errorf("source %s: %w", s.Name, err)
+		}
+		out = append(out, ins...)
 	}
 	return out, nil
+}
+
+// SourceUnreadable is the code an unread source is named with.
+const SourceUnreadable = "source.unreadable"
+
+// UnreadSource is a federation source a read went past because it could not be read: its branch is not on
+// the remote, it holds no registry there, the remote did not answer or the fetch failed (SPEC §9.8). It is
+// named in the answer, so a partial answer is never taken for a whole one.
+type UnreadSource struct {
+	Name   string `json:"name"`
+	Code   string `json:"code"`
+	Reason string `json:"reason"`
+}
+
+// unread is the sources one read went past, in the order they were met; each is fetched once per read.
+type unread struct {
+	mu   sync.Mutex
+	list []UnreadSource
+}
+
+func (u *unread) has(name string) bool {
+	if u == nil {
+		return false
+	}
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return slices.ContainsFunc(u.list, func(s UnreadSource) bool { return s.Name == name })
+}
+
+func (u *unread) add(name, reason string) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if !slices.ContainsFunc(u.list, func(s UnreadSource) bool { return s.Name == name }) {
+		// One line: git's own message runs over several, and the source is said in one.
+		reason = strings.Join(strings.Fields(reason), " ")
+		u.list = append(u.list, UnreadSource{Name: name, Code: SourceUnreadable, Reason: reason})
+	}
+}
+
+type unreadKey struct{}
+
+func unreadOf(ctx context.Context) *unread {
+	u, _ := ctx.Value(unreadKey{}).(*unread)
+	return u
+}
+
+// ReadPast returns ctx under which Inputs, and every read of the union through it, goes past a federation
+// source that cannot be read instead of failing, and the function listing those sources for the answer to
+// name. Only a caller that names them in what it answers asks for it: without it a source that cannot be
+// read fails the read, as before. A source read but holding a record the union does not take still fails it
+// (openInputs): that is a source read, and wrong, not one unread.
+func ReadPast(ctx context.Context) (context.Context, func() []UnreadSource) {
+	u := &unread{}
+	return context.WithValue(ctx, unreadKey{}, u), func() []UnreadSource {
+		u.mu.Lock()
+		defer u.mu.Unlock()
+		return slices.Clone(u.list)
+	}
 }
 
 // LockSources holds the sources' cache for a writer until the returned function is called: a fetch, or a

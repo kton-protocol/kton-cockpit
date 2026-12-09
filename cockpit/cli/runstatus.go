@@ -9,9 +9,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/kton-protocol/kton-cockpit/cockpit"
+	"github.com/kton-protocol/kton-cockpit/internal/binaries"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
 )
 
@@ -28,14 +30,24 @@ type Run struct {
 	Claimed    bool     `json:"reproductionClaimed,omitempty"`
 }
 
-func listRuns(ctx context.Context, cfg *config.Config) ([]Run, error) {
+// listRuns also answers the federation sources its asks went past (SPEC §9.8), each once: the claims it lists
+// are the ones the sources it read hold.
+func listRuns(ctx context.Context, cfg *config.Config) ([]Run, []binaries.UnreadSource, error) {
 	out := []Run{}
 	entries, err := os.ReadDir(filepath.Join(cfg.RepoRoot, runsRel(cfg)))
 	if os.IsNotExist(err) {
-		return out, nil
+		return out, nil, nil
 	}
 	if err != nil {
-		return nil, err
+		return nil, nil, err
+	}
+	var unread []binaries.UnreadSource
+	past := func(ans *cockpit.AskResult) {
+		for _, u := range ans.UnreadSources {
+			if !slices.ContainsFunc(unread, func(s binaries.UnreadSource) bool { return s.Name == u.Name }) {
+				unread = append(unread, u)
+			}
+		}
 	}
 	c := cockpit.New(cockpit.Start{})
 	names := map[string]string{}
@@ -51,6 +63,7 @@ func listRuns(ctx context.Context, cfg *config.Config) ([]Run, error) {
 		if id, err := runFoton(ctx, cfg, rel); err == nil {
 			run.Record = id
 			if ans, err := c.Ask(ctx, cockpit.AskRequest{Query: "about", Ref: id}); err == nil {
+				past(ans)
 				for _, cl := range ans.Claims {
 					run.Claims = append(run.Claims, orDefault(names[cl.Predicate], cl.Predicate))
 				}
@@ -61,6 +74,7 @@ func listRuns(ctx context.Context, cfg *config.Config) ([]Run, error) {
 		if theirs := reproducesOf(filepath.Join(cfg.RepoRoot, rel, "RUN.md")); theirs != "" {
 			run.Reproduces = theirs
 			if ans, err := c.Ask(ctx, cockpit.AskRequest{Query: "about", Ref: theirs}); err == nil {
+				past(ans)
 				for _, cl := range ans.Claims {
 					if strings.HasSuffix(cl.Predicate, "/reproduces") {
 						run.Claimed = true
@@ -70,7 +84,7 @@ func listRuns(ctx context.Context, cfg *config.Config) ([]Run, error) {
 		}
 		out = append(out, run)
 	}
-	return out, nil
+	return out, unread, nil
 }
 
 func runStatus(ctx context.Context, asJSON bool) error {
@@ -78,9 +92,12 @@ func runStatus(ctx context.Context, asJSON bool) error {
 	if err != nil {
 		return err
 	}
-	runs, err := listRuns(ctx, cfg)
+	runs, unread, err := listRuns(ctx, cfg)
 	if err != nil {
 		return err
+	}
+	for _, u := range unread {
+		fmt.Fprintln(os.Stderr, graphicOnly(cockpit.UnreadLine(u)))
 	}
 	if asJSON {
 		return printJSON(runs)

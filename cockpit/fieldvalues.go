@@ -6,6 +6,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/kton-protocol/kton-cockpit/internal/binaries"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
 	"github.com/kton-protocol/kton-cockpit/internal/trace"
 )
@@ -17,14 +18,19 @@ import (
 //
 // The configuration is loaded and the union opened once for all predicates (say's overview did one full
 // read of every federation source per field of every template; cockpit-runtime, 76 s on ai1).
-func (c *Cockpit) FieldValues(ctx context.Context, predicates []string) (map[string]map[string][]string, error) {
+//
+// Like Ask, it reads past a federation source it cannot read and names each such source in unread, once
+// (SPEC §9.8): the values are those of the own registry and the sources it read.
+func (c *Cockpit) FieldValues(ctx context.Context, predicates []string) (values map[string]map[string][]string, unread []binaries.UnreadSource, err error) {
 	tr := trace.From(ctx)
+	ctx, past := binaries.ReadPast(ctx)
+	defer func() { unread = past() }()
 	cfg, err := config.Load(ctx, c.dir())
 	if err != nil {
-		return nil, Refuse("binding", "SPEC §5", "%v", err)
+		return nil, nil, Refuse("binding", "SPEC §5", "%v", err)
 	}
 	if !cfg.Raw.Verbs.Ask {
-		return nil, Refuse("verb.disabled", "SPEC §6", "ask is disabled by this repo's cockpit.config.json")
+		return nil, nil, Refuse("verb.disabled", "SPEC §6", "ask is disabled by this repo's cockpit.config.json")
 	}
 	tr.Mark("open (configuration)")
 	r := c.reader(cfg)
@@ -63,5 +69,5 @@ func (c *Cockpit) FieldValues(ctx context.Context, predicates []string) (map[str
 		}
 		out[p] = fields
 	}
-	return out, nil
+	return out, nil, nil
 }
