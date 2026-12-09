@@ -412,6 +412,15 @@ argument, stdout MUST be one JSON document whatever happens:
   The ids are in the reason too, so a text reader (the command line's stderr, an MCP tool error) sees
   them; the codes `claim.unconfirmed` (§8.5), `material`, `anchor`, `union`, `store`, `store.busy` and
   `kernel` after the store set them (§8.5, §8.9). Checked by `TestSay_AnAnchorFailureAfterStoringNamesTheStoredClaim`.
+- **once a record or claim is stored, the write MUST run to its end whatever its caller cancels.** `say`,
+  `say --batch` and `publish` run the rest (the hooks, keeping the files, the union, the commit and push,
+  the confirmation) without the caller's cancel, so a cancel never leaves a stored claim uncommitted nor
+  kills git mid-commit (a stale `.git/index.lock`); the answer is the normal one, or a refusal with the
+  stored fields for a real failure. What goes to the network bounds itself instead: the record hooks
+  2 minutes per record (the anchor's Rekor requests 30 s each, in the kernel), `git push` 2 minutes (four
+  times the lock wait of §12.1); a push cut off is a push that failed, and the commit stays. Checked by
+  `TestSay_ACancelAfterTheStoreStillCommitsAndAnswers`, `TestSayBatch_ACancelAfterTheStoreStillCommitsAndAnswers`,
+  `TestPublish_ACancelAfterTheRecordStillCommitsAndAnswers`.
 - a note for the person, such as what a file or a run folder resolved to, MUST go to stderr.
 
 `doctor --json` names who the checkout signs as in `fields.identity`: the session name, the key
@@ -1210,8 +1219,12 @@ the same batch. Another `why`, other evidence, another object or another scope i
   nothing of it is written: no scope's head moves, nothing is replaced, no file is kept. A say or a batch whose
   every claim is skipped writes and commits nothing.
 - Within a batch a claim repeats an earlier claim of the batch the same way.
+- With `unlessSaid` the repeat MUST be looked for before `expectHead` is held against the scope's head: a
+  retried say or batch whose claims carry the `expectHead` of the first try is answered as repeats, not
+  refused `scope.moved`. A claim that is no repeat is held to its `expectHead` as without `unlessSaid` (§8.5).
 
-> **Checked by:** `TestSay_WithoutUnlessSaidARepeatIsSignedAndNotLookedFor`, `TestSay_UnlessSaidSkipsARepeatAndWritesNothing`,
+> **Checked by:** `TestSayBatch_ARetryWithAStaleExpectHeadIsAnsweredAsRepeats`,
+> `TestSay_ARetryWithAStaleExpectHeadIsAnsweredAsTheRepeat`, `TestSay_WithoutUnlessSaidARepeatIsSignedAndNotLookedFor`, `TestSay_UnlessSaidSkipsARepeatAndWritesNothing`,
 > `TestSay_ARepeatInAScopeIsFound`, `TestSay_ARevertIsSignedAnew`, `TestSay_AWithdrawnClaimSaidAgainIsSignedAnew`,
 > `TestSay_AnOlderClaimStillInForceIsRepeatedWhenTheNewerIsReplaced`, `TestSay_AFederationSourceWithTheSameStatementIsNoRepeat`, `TestSay_AnotherObjectOrOtherEvidenceIsNoRepeat`,
 > `TestSay_AClaimThatOnlyDeclaresTheKeyidIsNoRepeat`, `TestSayBatch_RepeatsInAMixedBatch`,
@@ -2692,7 +2705,9 @@ key of the trust tiers signed are named, and nothing withheld is counted. Events
 Requests run concurrently. Every request the connection accepted MUST be answered: `shutdown` takes no
 new request (one sent after it is error `-32600`) and answers once every request accepted before it is
 answered; `exit` and the end of the input end the connection after the same wait. `$/cancelRequest`
-cancels a running request, which is answered with error `-32800`. A number id matches by its value (`1`
+cancels a running request, which is answered with error `-32800` whose `data` is what the request's error
+maps to: a refusal's `data` below, with `stored` and `waiting` where it stored something, so a client reads
+them, not the message. A write past its store is not cancelled (§6) and answers as without the cancel. A number id matches by its value (`1`
 and `1.0`); a string id is another id (`"1"` is not `1`), as JSON-RPC keeps them. A refusal MUST be answered as error `-32001` whose `data` is the command line's JSON refusal,
 `{code, clause, reason}` and, after a claim was stored, `stored`, `waiting`, `hanging`, `refused` (§6); any other failure as error `-32000` with `data.code` `error`. An unknown method is
 error `-32601`, and params with a field the method does not take are error `-32602`.
@@ -2729,7 +2744,7 @@ starts is no longer known; every request accepted before it is answered first.
 > `TestEvents_IndexMovedNamesTheGraphsThatChanged`, `TestViewState_DiffNamesChangedAndRemovedGraphs`,
 > `TestServe_AWorkflowRunIsAJobWithItsOrigin`, `TestServe_ARunEndsWhenTheConnectionDoes` (`-tags docker`), `TestJournal_FoldsRunsAcrossWritersAndRotations`,
 > `TestJournal_AnActFilterIsAPrefix`,
-> `TestServer_AnswersRequestsAndErrorsAndGoesOn`, `TestServer_CancelsARunningRequest`,
+> `TestServer_AnswersRequestsAndErrorsAndGoesOn`, `TestServer_CancelsARunningRequest`, `TestServe_ACancelledRequestKeepsTheRefusalsStoredFields`,
 > `TestServer_AnswersWhatIsRunningWhenTheInputEnds`, `TestServer_ShutdownAnswersWhatItAcceptedFirst`,
 > `TestServer_ExitWaitsForWhatIsRunning`, `TestServer_CancelMatchesANumberIDByValue`, `TestReadMessage_Framing`,
 > `TestServer_ABodyThatIsNotJSONIsAnsweredAndTheConnectionGoesOn`, `TestServer_LostFramingEndsTheConnectionAfterAnsweringWhatRuns`.

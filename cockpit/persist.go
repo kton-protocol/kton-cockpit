@@ -6,10 +6,33 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/kton-protocol/kton-cockpit/cockpit/backend"
+	"github.com/kton-protocol/kton-cockpit/internal/binaries"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
+	"github.com/kton-protocol/kton-cockpit/internal/recordhook"
 )
+
+// afterStored is the context a write runs under once its record or claims are stored: the caller's
+// values without its cancel or deadline. What is stored is then committed, never left uncommitted
+// because the caller gave up, and git is never killed mid-commit, which would leave .git/index.lock
+// behind for every later write (SPEC §6). The steps that go to the network bound themselves instead:
+// the hooks by hookWait (runHooks), git push by gitops' pushWait. Every other step is local.
+func afterStored(ctx context.Context) context.Context { return context.WithoutCancel(ctx) }
+
+// hookWait bounds the record hooks (evidence, the anchor) of one record after it is stored. The anchor's
+// Rekor round trip is bounded by the kernel per request (30 s, kton's sigstore client); this bounds what
+// honours its context, four such requests' worth, so a hook that never answers refuses (with the stored
+// fields) rather than holding the write. A variable so a test can shorten it.
+var hookWait = 2 * time.Minute
+
+// runHooks runs the record hooks on a stored record under hookWait.
+func runHooks(ctx context.Context, cfg *config.Config, r *binaries.Runner, id string, kind recordhook.Kind) (recordhook.Result, error) {
+	ctx, cancel := context.WithTimeout(ctx, hookWait)
+	defer cancel()
+	return recordhook.Run(ctx, cfg, r, id, kind)
+}
 
 // persist makes paths durable through the backend repo.mode selected (ADR-008). The verbs do not
 // know whether that is a commit and a push, a check-in, or nothing at all.

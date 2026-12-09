@@ -438,6 +438,9 @@ func (c *Cockpit) Publish(ctx context.Context, in PublishRequest) (*PublishResul
 		return nil, Refuse("kernel", "", "plankton author failed: %v", err)
 	}
 	fotonID := authored.ID
+	// The foton is in the registry: the rest runs to its end whatever the caller cancels, so a stored
+	// record is committed and git is never killed mid-commit (SPEC §6).
+	ctx = afterStored(ctx)
 
 	outputHashes := map[string]string{}
 	for _, o := range in.Outputs {
@@ -456,7 +459,7 @@ func (c *Cockpit) Publish(ctx context.Context, in PublishRequest) (*PublishResul
 	// The anchor is recorded before the registry commit, so the proof travels with the record it witnesses
 	// rather than in a later commit that could be missing from a partial share. Both are hooks the
 	// material and anchor modules register (hooks.go).
-	anchored, err := recordhook.Run(ctx, cfg, r, fotonID, recordhook.Foton)
+	anchored, err := runHooks(ctx, cfg, r, fotonID, recordhook.Foton)
 	if err != nil {
 		f := recordhook.FailureOf("hook", err)
 		return nil, Refuse(f.Code, f.Clause, "%v", err)

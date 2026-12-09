@@ -135,6 +135,11 @@ func (c *Cockpit) SayBatch(ctx context.Context, in SayBatchRequest) (*SayBatchRe
 	}
 	for i, p := range preps {
 		var chain *binaries.Chain
+		unless := p.in.UnlessSaid || in.UnlessSaid
+		// A head that moved refuses the claim, but only once it is known to be no repeat: a retried batch
+		// whose claims carry the expectHead of the first try is answered as repeats, not scope.moved
+		// (SPEC §8.10). The repeat is found on the head the scope has; its statement key holds no prev.
+		var moved error
 		if p.in.Scope != "" {
 			st := scopes[p.in.Scope]
 			if st == nil {
@@ -153,13 +158,17 @@ func (c *Cockpit) SayBatch(ctx context.Context, in SayBatchRequest) (*SayBatchRe
 				case !ok:
 					return nil, at(i, Refuse("argument", "SPEC §8.5", "expectHead is a claim id (sha256:<hex>), not %q", p.in.ExpectHead))
 				case !st.said && !slices.Contains(st.head.Heads, want):
-					return nil, at(i, Refuse("scope.moved", "SPEC §8.5", "the head of scope %s is no longer %s but %s: read what was written since, then say again",
-						p.in.Scope, want, strings.Join(st.head.Heads, ", ")))
+					moved = Refuse("scope.moved", "SPEC §8.5", "the head of scope %s is no longer %s but %s: read what was written since, then say again",
+						p.in.Scope, want, strings.Join(st.head.Heads, ", "))
 				case st.said && want != st.chain.Prev:
-					return nil, at(i, Refuse("scope.moved", "SPEC §8.5", "in this batch the head of scope %s is %s, the claim before, not %s",
-						p.in.Scope, st.chain.Prev, want))
+					moved = Refuse("scope.moved", "SPEC §8.5", "in this batch the head of scope %s is %s, the claim before, not %s",
+						p.in.Scope, st.chain.Prev, want)
+				default:
+					st.chain.Prev = want
 				}
-				st.chain.Prev = want
+			}
+			if moved != nil && !unless {
+				return nil, at(i, moved)
 			}
 			chain = &binaries.Chain{Scope: st.chain.Scope, Prev: st.chain.Prev}
 		} else if p.in.ExpectHead != "" {
@@ -192,7 +201,7 @@ func (c *Cockpit) SayBatch(ctx context.Context, in SayBatchRequest) (*SayBatchRe
 		}
 		// unlessSaid: a repeat (SPEC §8.10), of a claim the store holds or of one the batch signed before this
 		// one, is not signed: nothing of it is stored, its scope's head stays, and it replaces nothing.
-		if p.in.UnlessSaid || in.UnlessSaid {
+		if unless {
 			repeatOf, err := reps.of(u, p.in.Template, p.in.Subject, p.signKey)
 			if err != nil {
 				return nil, at(i, Refuse("kernel", "SPEC §8.10", "finding whether this key said the claim before: %v", err))
@@ -204,6 +213,9 @@ func (c *Cockpit) SayBatch(ctx context.Context, in SayBatchRequest) (*SayBatchRe
 					Subject: p.in.Subject, ResolvedFrom: p.resolvedFrom}
 				continue
 			}
+		}
+		if moved != nil {
+			return nil, at(i, moved)
 		}
 		env, id, err := u.Sign()
 		if err != nil {
@@ -258,15 +270,17 @@ func (c *Cockpit) SayBatch(ctx context.Context, in SayBatchRequest) (*SayBatchRe
 		}
 		return nil, Refuse("kernel", "", "%v (%d claim(s) are stored, not committed)", err, n)
 	}
-	// From here on every claim is stored, and a refusal says so (SPEC §8.9).
+	// From here on every claim is stored, and a refusal says so (SPEC §8.9). The rest runs to its end
+	// whatever the caller cancels: stored claims are committed, never left half done (SPEC §6).
 	stored := ids
+	ctx = afterStored(ctx)
 	// Each claim carries what one say's claim carries: the configured evidence, and its anchor when the
 	// repository anchors (kton-review A1 on #188), so no form of say is laxer than another (SPEC §6).
 	for i := range out.Claims {
 		if out.Claims[i].Skipped {
 			continue
 		}
-		e, err := recordhook.Run(ctx, cfg, r, out.Claims[i].ClaimID, recordhook.Claim)
+		e, err := runHooks(ctx, cfg, r, out.Claims[i].ClaimID, recordhook.Claim)
 		if err != nil {
 			f := recordhook.FailureOf("hook", err)
 			return nil, at(i, refuseStored(stored, nil, f.Code, f.Clause, "%v", err))

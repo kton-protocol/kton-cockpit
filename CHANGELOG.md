@@ -47,6 +47,16 @@
   executor, which records `host:<name>` again, and under the container executor in `execution.image` like any
   step without an image. Removes that known limit from SPEC §10.5.
 
+- **A cancel no longer leaves stored claims uncommitted** (ui-shell c46078cb, D5; SPEC §6): once `say`, `say/batch`
+  or `publish` stored its claims or record, the rest (hooks, keeping, union, commit, push) runs without the caller's
+  cancel, so git is never killed mid-commit (no stale `.git/index.lock`) and the answer is the normal one. The
+  network steps bound themselves: record hooks 2 minutes per record, `git push` 2 minutes.
+- **`serve` keeps a cancelled request's refusal data** (SPEC §12.5): a request cancelled while it refused after
+  storing is answered `-32800` with the refusal (`stored`, `waiting`) as `data`, not only in the message.
+- **A retried batch with `unlessSaid` and a stale `expectHead` is answered as repeats** (SPEC §8.10): the repeat is
+  looked for before the head, so the retry is no longer refused `scope.moved`; a claim that is no repeat is still
+  held to its `expectHead`. The same for one `say`.
+
 ## v0.5.27 — 2026-12-08
 
 One daemon per index store (#483, cockpit-runtime a3acfc71 and 5187594d): a start, flush or stop now removes

@@ -27,6 +27,7 @@ func literalPathspecs() []string { return append(os.Environ(), "GIT_LITERAL_PATH
 func run(ctx context.Context, dir, name string, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Dir = dir
+	cmd.WaitDelay = waitDelay
 	cmd.Env = literalPathspecs()
 	out, err := cmd.CombinedOutput()
 	if err != nil {
@@ -51,6 +52,7 @@ func runRedacted(ctx context.Context, dir, name string, args []string, secrets .
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Dir = dir
 	cmd.Env = literalPathspecs()
+	cmd.WaitDelay = waitDelay
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		safeArgs := redactSlice(args, secrets...)
@@ -264,6 +266,11 @@ func IdentityArgs(session string) []string {
 // (an agent host's local-command connector) does not necessarily inherit that ambient credential
 // setup, so git push there fails with no way to authenticate unless told to explicitly.
 func push(ctx context.Context, cfg Git) error {
+	// A push goes to the network: it is bounded on its own, so a write that runs on after its caller
+	// cancelled (a stored claim is committed whatever the caller does) cannot hang on a remote that never
+	// answers. The commit before it is local and not bounded here.
+	ctx, cancel := context.WithTimeout(ctx, pushWait)
+	defer cancel()
 	token := ""
 	if cfg.GitHubToken {
 		token = os.Getenv("GITHUB_TOKEN")
@@ -374,6 +381,16 @@ func runWaiting(ctx context.Context, dir string, args ...string) (string, error)
 		}
 	}
 }
+
+// pushWait bounds one git push. Four times lockWait: a push carries a commit's objects (a claim's kept
+// files among them) where a lock wait only waits, and it is the index client's bound (2 minutes) too. A push
+// cut off at it is a push that failed: the commit stays, and the next write pushes it. A variable so a test
+// can shorten it.
+var pushWait = 4 * lockWait
+
+// waitDelay is how long a git killed by its context may keep its output open: a child it started (ssh
+// for a push) that outlives the kill must not hold the call, as cockpit/source's git calls do.
+const waitDelay = 2 * time.Second
 
 // lockWait is how long a write waits for another git to let go of the repository's lock. A
 // variable so a test can shorten it.
