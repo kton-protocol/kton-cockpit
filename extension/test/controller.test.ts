@@ -3456,3 +3456,13 @@ test("batch retry: the same statements signed again after an unknown outcome ask
   await wb.signBatchAct(rankControl, items, "Rank 3");
   assert.match(h.outcomes.at(-1)?.text ?? "", /this cockpit cannot skip claims it already signed: check the registry for duplicates/);
 });
+
+test("a sign that is refused logs its reason as well as the toast (the composition's own line only says to see the sign dialog)", async () => {
+  const { t, h, wb } = await setup();
+  t.sayOutcomes = [{ ok: false, refusal: { code: "argument", reason: "say takes a sha256 id or an http(s) IRI as its subject, never a path" } }];
+  h.confirmAnswer = true;
+  assert.equal(await wb.onDecisionIntent({ msg: P1 }, decisionIntent("b")), "failed");
+  const toast = h.errors.at(-1) ?? "";
+  assert.match(toast, /^Not signed: the cockpit refused: say takes a sha256 id/);
+  assert.ok(h.logs.includes(`sign refused: ${toast}`), "the same text is in the log");
+});
