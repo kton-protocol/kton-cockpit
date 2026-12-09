@@ -25,7 +25,9 @@
 //             is a row it served this block); without it the acts are one row of buttons below the table
 //   subject   what an act on a row is about, when the row's target is no claim id (a git commit): "view" (the view's own place),
 //             a column (that column of the row), or a literal sha256 id or http(s) IRI; the host decides it, the row still
-//             gives the fields; a result that is no id or IRI is refused before the dialog
+//             gives the fields; a result that is no id or IRI is refused before the dialog. It is an option of this block,
+//             a sibling of target and propose, not a field of the act:
+//               "options": { "target": "commit", "propose": ["approvedCommit=commit"], "subject": "view" }
 //   choices   "field=value|Button label": one button per choice and act; the value is proposed for the field.
 //             "<control>:field=value|Button label" is a choice of that control's act only (an act without a choice of
 //             its own is one plain button)

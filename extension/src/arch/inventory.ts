@@ -424,9 +424,11 @@ export function deriveInventory(input: InventoryInput): Inventory {
   const usedOf = new Map((loaded.versions ?? []).map((v) => [v.name, v.used]));
   const packages: PackageRow[] = listing.packages.map((p: UiPackage) => {
     const who = p.name || p.dir;
-    const loadRefused = refusedAtLoad.get(who) ?? [];
-    const refused = [...p.refused, ...loadRefused];
-    const state: PackageState = refused.length ? "refused" : !p.allowed ? "not admitted" : unused.has(`${p.name}\0${p.revision}`) ? "installed, not loaded" : "admitted";
+    // another revision of the name is the one loaded: this install is a version, not a refusal (even when the cockpit refused it as package.unusable)
+    const other = unused.has(`${p.name}\0${p.revision}`);
+    const loadRefused = other ? [] : refusedAtLoad.get(who) ?? [];
+    const refused = other ? [] : [...p.refused, ...loadRefused];
+    const state: PackageState = other ? "installed, not loaded" : refused.length ? "refused" : !p.allowed ? "not admitted" : "admitted";
     const shown = state === "admitted";
     const mine = shown ? loaded.packages[p.name] : undefined;
     if (shown) {
