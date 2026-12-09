@@ -86,6 +86,7 @@
 //             holding a definition list; with actsIn "details" the row's acts go there too. No tier option: the
 //             shown columns beyond the 4th. A column is in one tier only (cols, then line2, then details).
 //             Below 560 px the cols beyond the first 2 move into line2. Nothing scrolls sideways.
+//   mono      columns (a list) whose values are drawn in the mono font and wrap anywhere, in the cells and in the details
 //   chunk     a number: draw the first n rows, then a ghost button "Show n more" for the next n
 //   openAct   a column naming what a row opens: each row with a value there has an "Open" act (read-only, through open@1)
 //   openLabel the openAct's label: a column of the answer (each row says its own; an empty value says "Open"), or, when
@@ -366,7 +367,7 @@ export function mount(el, ctx) {
     const ageCol = Array.isArray(o.age) ? o.age[0] : o.age;
     const times = ageCol ? counted.map((r) => Date.parse(value(r[ageCol]))).filter(Number.isFinite) : [];
     const oldest = times.length ? ageOf(new Date(Math.min(...times)).toISOString(), Date.now()) || "-" : "-";
-    return `<p class="answer-line" data-answer-line>${esc(answerText(o.answerLine, counted, oldest, value))}</p>`;
+    return `<p class="answer-line" data-answer-line>${esc(answerText(o.answerLine, counted, oldest, value))}${cutN ? ` <span class="kton-muted" data-cut-of>(of the first ${cutOf(cutN)})</span>` : ""}</p>`;
   };
   const caption = () => (o.caption ? `<p class="kton-muted" data-area-caption>${esc(o.caption)}</p>` : "");
   // one line per rule this query checks: passed, findings (n), or not run (why)
@@ -404,6 +405,9 @@ export function mount(el, ctx) {
   if (tile && !filterSpecs.some((f) => f.col === tile.column)) filterSpecs.push({ col: tile.column, def: "" });
   const legacyFilter = !Array.isArray(o.filters) && !tile && filterSpecs.length === 1;
   const filterVals = {};
+  // the answer stopped at the query's limit: how many rows it holds (0: it is whole); the counts then are of those rows only
+  let cutN = 0;
+  const cutOf = (n) => Number(n).toLocaleString("en");
   const draw = (vars, rows) => {
     lastDraw = [vars, rows];
     answered = vars;
@@ -411,6 +415,7 @@ export function mount(el, ctx) {
     let filterHtml = "";
     const all = rows;
     const chosenOf = {};
+    const picks = [];
     const active = filterSpecs.filter((f) => f.col && vars.includes(f.col));
     for (const f of active) {
       const values = [...new Set(all.map((r) => value(r[f.col])).filter(Boolean))].sort();
@@ -425,11 +430,23 @@ export function mount(el, ctx) {
       const chosen = filterVals[f.col] !== undefined && values.includes(filterVals[f.col]) ? filterVals[f.col] : "";
       if (filterVals[f.col] && !values.includes(filterVals[f.col])) filterVals[f.col] = ""; // a value that is gone: All
       chosenOf[f.col] = chosen;
-      if (values.length > 1) filterHtml += `<label class="kton-muted">${esc(String(f.col).charAt(0).toUpperCase() + String(f.col).slice(1))} <select data-filter-by${legacyFilter ? "" : ` data-filter-col="${esc(f.col)}"`}><option value=""${chosen ? "" : " selected"}>${esc(o.filterAll || "All")}</option>${values.map((v) => `<option${v === chosen ? " selected" : ""}>${esc(v)}</option>`).join("")}</select></label>`;
+      picks.push({ f, values, chosen, note });
+    }
+    // the tiles count the rows as the OTHER filters leave them, so a tile never shrinks because of its own choice
+    const tileBase = tile && vars.includes(tile.column) ? all.filter((r) => active.every((f) => f.col === tile.column || !chosenOf[f.col] || value(r[f.col]) === chosenOf[f.col])) : [];
+    // a select shows the words of the label column (<column>Label, or tileFilter's label) and keeps the raw value as the option's value; the
+    // tileFilter column's select says what its tiles say, with the same counts: "Open (61)"
+    for (const { f, values, chosen, note } of picks) {
+      const isTile = !!tile && tile.column === f.col;
+      const labelCol = isTile && tile.label ? tile.label : vars.includes(`${f.col}Label`) ? `${f.col}Label` : "";
+      const words = (v) => (labelCol ? value((all.find((r) => value(r[f.col]) === v) ?? {})[labelCol]) : "") || v;
+      const countOf = (v) => tileBase.filter((r) => value(r[f.col]) === v && !(o.muted && value(r[o.muted])) && !(o.notCounted && value(r[o.notCounted]))).length;
+      const text = (v) => (isTile ? `${words(v)} (${cutOf(countOf(v))})` : words(v));
+      if (values.length > 1) filterHtml += `<label class="kton-muted">${esc(String(f.col).charAt(0).toUpperCase() + String(f.col).slice(1))} <select data-filter-by${legacyFilter ? "" : ` data-filter-col="${esc(f.col)}"`}><option value=""${chosen ? "" : " selected"}>${esc(o.filterAll || "All")}</option>${values.map((v) => `<option value="${esc(v)}"${v === chosen ? " selected" : ""}>${esc(text(v))}</option>`).join("")}</select></label>`;
       if (note) filterHtml += `<span class="kton-muted" data-filter-note>${esc(note)}</span>`;
     }
     // the tiles count the rows as the OTHER filters leave them, so a tile never shrinks because of its own choice
-    const tilesHtml = tile && vars.includes(tile.column) ? tilesFor(tile, all.filter((r) => active.every((f) => f.col === tile.column || !chosenOf[f.col] || value(r[f.col]) === chosenOf[f.col])), all, chosenOf[tile.column] ?? "", value, esc, o) : "";
+    const tilesHtml = tile && vars.includes(tile.column) ? tilesFor(tile, tileBase, all, chosenOf[tile.column] ?? "", value, esc, o) : "";
     rows = all.filter((r) => active.every((f) => !chosenOf[f.col] || value(r[f.col]) === chosenOf[f.col]));
     // the answer line counts every row the filters keep, not only the chunk drawn below (kton-review F1 on #530)
     const answer = answerLine(rows);
@@ -470,7 +487,7 @@ export function mount(el, ctx) {
     const page = paging
       ? `<div class="kton-pager" data-pager data-page="${back.length + 1}"><span class="kton-muted">Page ${back.length + 1} · rows ${back.length * pageSize + (rows.length ? 1 : 0)}–${back.length * pageSize + rows.length}</span>${back.length ? ` <button type="button" class="small" data-page-prev>Previous</button>` : ""}${pageSize && rows.length >= pageSize ? ` <button type="button" class="small" data-page-next>Next</button>` : ""}</div>`
       : "";
-    el.innerHTML = `${o.title ? `<h3 data-block-title>${esc(o.title)}</h3>` : ""}${answer}${reviewedNote()}${caption()}${filterHtml ? `<div class="kton-refine" data-filter>${filterHtml}</div>` : ""}${tilesHtml}${markLine(rows)}${ruleStates(rows)}${choices ? `<div class="kton-refine" data-refines>${choices}</div>` : ""}${body}${page}${actButtons()}`;
+    el.innerHTML = `${o.title ? `<h3 data-block-title>${esc(o.title)}</h3>` : ""}${answer}${cutN ? `<p class="kton-muted" data-cut-note>Showing the first ${cutOf(cutN)} rows; the query has more</p>` : ""}${reviewedNote()}${caption()}${filterHtml ? `<div class="kton-refine" data-filter>${filterHtml}</div>` : ""}${tilesHtml}${cutN && tilesHtml ? `<p class="kton-muted" data-cut-of-tiles>(counts of the first ${cutOf(cutN)})</p>` : ""}${markLine(rows)}${ruleStates(rows)}${choices ? `<div class="kton-refine" data-refines>${choices}</div>` : ""}${body}${page}${actButtons()}`;
     for (const mb of el.querySelectorAll(".mb[data-lo]")) for (const k of ["lo", "hi", "pt", "t"]) mb.style.setProperty(`--${k}`, mb.dataset[k]);
     for (const b of el.querySelectorAll("button[data-art]")) {
       b.addEventListener("click", (ev) => {
@@ -612,6 +629,7 @@ export function mount(el, ctx) {
         const [col, min] = o.atLeast.split(":");
         rows = rows.filter((x) => Number(value(x[col])) >= Number(min));
       }
+      cutN = r?.truncated ? (r?.results?.bindings ?? []).length : 0;
       draw(vars, rows);
     },
     (e) => {
@@ -1123,7 +1141,13 @@ function table(rows, cols, { o, esc, value, shortly, click, perRow, rowButtons, 
   // the marker sits in the second shown column (the result)
   const k1 = (c) => line1[1] === c;
   // one column's value: the td's attributes after data-col, and its inner html (the same in a cell, a line 2 item, a detail)
+  const monoCols = new Set(Array.isArray(o.mono) ? o.mono : []);
   const part = (r, c, first) => {
+    const x = partRaw(r, c, first);
+    // mono: the column's values in the mono font, wrapping anywhere (a path or an id has no spaces to break at), in the cells and in the details
+    return monoCols.has(c) && value(r[c]) ? { ...x, inner: `<span class="mono wb-mono" data-mono>${x.inner}</span>` } : x;
+  };
+  const partRaw = (r, c, first) => {
     const lead = first ? stampSpan(r) : "";
     if (c === "stamp") return { attrs: "", inner: `<span class="kton-stamp" data-stamp="${esc(value(r[c]))}">${esc(value(r[c]))}</span>` };
     if (rg && c === rg.rate) {

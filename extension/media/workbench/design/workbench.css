@@ -235,13 +235,17 @@ html { scroll-padding-top: calc(var(--wb-top-h, 0px) + 8px); }
 /* a muted row (the muted option): the whole row in the muted colour; its line-2 note leads */
 tr.row-muted > td, tr.row-muted > td a { color: var(--wb-muted); }
 /* tileFilter: a count per value that is the column's filter; tier-1 values full size, the others small in one band (three per row at 352 px) */
-.wb-tiles { margin: 6px 0 10px; display: grid; gap: 8px; }
-.wb-tiles .tiles-big, .wb-tiles .tiles-small { display: flex; flex-wrap: wrap; gap: 8px; }
+.wb-tiles { margin: 6px 0 10px; display: grid; gap: 8px; container: tiles / inline-size; }
+.wb-tiles .tiles-big { display: flex; flex-wrap: wrap; gap: 8px; }
+/* tier 2: smaller than tier 1: the number (15 px, 600) and its label on one line, about 36 px high; three to a row, one band of six from 800 px
+   (the width of the tiles' own block, not the window's) */
+.wb-tiles .tiles-small { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+@container tiles (min-width: 800px) { .wb-tiles .tiles-small { grid-template-columns: repeat(6, minmax(0, 1fr)); } }
 .wb-tiles .tile { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; text-align: left; padding: 8px 12px; border: 1px solid var(--wb-hairline); background: transparent; color: var(--wb-fg); border-radius: 6px; cursor: pointer; min-width: 0; }
 .wb-tiles .tile.big { flex: 1 1 120px; }
 .wb-tiles .tile.big .tn { font-size: 22px; font-weight: 600; }
-.wb-tiles .tile.small { flex: 1 1 calc(33.3% - 8px); padding: 4px 8px; }
-.wb-tiles .tile.small .tn { font-size: 14px; font-weight: 600; }
+.wb-tiles .tile.small { flex-direction: row; flex-wrap: wrap; align-items: baseline; align-content: center; column-gap: 6px; row-gap: 0; min-height: 36px; padding: 4px 8px; }
+.wb-tiles .tile.small .tn { font-size: 15px; font-weight: 600; }
 .wb-tiles .tile .tl { font-size: 12px; color: var(--wb-muted); overflow-wrap: anywhere; }
 .wb-tiles .tile.zero .tn { color: var(--wb-muted); font-weight: 400; }
 .wb-tiles .tile[aria-pressed="true"] { border-color: var(--wb-link); box-shadow: inset 0 0 0 1px var(--wb-link); }
@@ -572,6 +576,8 @@ dl.kton-card.kton-tiles > div { min-width: min(88px, 100%); }
   .wb-design .kton-layout-columns:not(.kton-narrow) > .kton-cell + .kton-cell { padding-left: 0; margin-left: 0; border-left: 0; }
 }
 /* evidence: the "for" line holds an unbreakable id: it wraps anywhere, never wider than the block */
+/* mono columns of a rows block: the value may break anywhere */
+.wb-mono { overflow-wrap: anywhere; white-space: normal; min-width: 0; }
 [data-evidence-for], [data-evidence-for] .mono { overflow-wrap: anywhere; min-width: 0; max-width: 100%; }
 /* filter: a one-choice segmented control that sets a variable; the row of it wraps */
 .kton-filter { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; }

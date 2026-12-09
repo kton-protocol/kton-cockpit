@@ -1,6 +1,7 @@
 // Several filters (ANDed, per-column defaults), the answer line's counts that follow the filters, and tileFilter: tiles that are one column's filter.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -29,9 +30,10 @@ async function mounted(options: Record<string, unknown>, rows: R[]) {
   m.mount(el, { use: { options: { columns: ["title"], ...options }, acts: [] }, kit: { esc }, request: async () => ({ head: { vars }, results: { bindings: bindings(rows) } }), intent: async () => ({}), setState: () => undefined });
   await new Promise((r) => setTimeout(r, 10));
   const nrows = () => (el.innerHTML.match(/data-row="/g) ?? []).length;
-  const selected = (col: string) => new RegExp(`data-filter-col="${col}"><option value=""( selected)?>[^<]*</option>(?:<option>[^<]*</option>)*<option selected>([^<]*)</option>`).exec(el.innerHTML)?.[2] ?? "All";
+  const selected = (col: string) => new RegExp(`data-filter-col="${col}"><option value=""( selected)?>[^<]*</option>(?:<option value="[^"]*">[^<]*</option>)*<option value="([^"]*)" selected>[^<]*</option>`).exec(el.innerHTML)?.[2] ?? "All";
+  const optionsOf = (col: string) => [...(new RegExp(`data-filter-col="${col}">(.*?)</select>`).exec(el.innerHTML)?.[1] ?? "").matchAll(/<option value="([^"]*)"[^>]*>([^<]*)<\/option>/g)].map((x) => ({ value: x[1] as string, text: x[2] as string }));
   const tiles = () => [...el.innerHTML.matchAll(/<button type="button" class="tile ([^"]*)" data-tile="([^"]*)" aria-pressed="([^"]*)"><span class="tn">([^<]*)<\/span><span class="tl">([^<]*)<\/span>/g)].map((x) => ({ cls: x[1] as string, value: x[2] as string, pressed: x[3] === "true", n: x[4] as string, label: x[5] as string }));
-  return { el, nrows, selected, tiles, pick: (col: string, v: string) => changes[col]?.({ target: { value: v } }), click: (v: string) => clicks[v]?.() };
+  return { el, nrows, selected, options: optionsOf, tiles, pick: (col: string, v: string) => changes[col]?.({ target: { value: v } }), click: (v: string) => clicks[v]?.() };
 }
 
 const DATA: R[] = [
@@ -130,4 +132,47 @@ test("tiles: a label is escaped, and a muted row is not counted on its tile (kto
   const b = await mounted({ tileFilter: ["column=decision", "label=decisionLabel"], muted: "note" }, rows);
   assert.ok(b.el.innerHTML.includes("&lt;b&gt;Open&lt;/b&gt;") && !b.el.innerHTML.includes("<b>Open</b>"), "the label is escaped");
   assert.equal(b.tiles()[0]?.n, "1", "the muted row is not counted");
+});
+
+test("select words: the tileFilter column's select says what its tiles say, with the tiles' counts; the raw value is the option's value; it starts on All", async () => {
+  const t = await mounted({ filters: ["owner"], tileFilter: ["column=decision", "label=decisionLabel"] }, DATA);
+  assert.deepEqual(t.options("decision"), [{ value: "", text: "All" }, { value: "agreed", text: "Agreed (1)" }, { value: "differs", text: "Code differs (3)" }, { value: "open", text: "Open (7)" }]);
+  assert.equal(t.selected("decision"), "All");
+  assert.deepEqual(t.tiles().map((x) => `${x.label} ${x.n}`).sort(), ["Agreed 1", "Code differs 3", "Open 7"], "the same numbers as the tiles");
+  // the counts are of the rows the OTHER filters leave, as the tiles' are
+  t.pick("owner", "river");
+  assert.deepEqual(t.options("decision").map((x) => x.text), ["All", "Agreed (0)", "Code differs (3)", "Open (5)"]);
+  assert.deepEqual(t.tiles().map((x) => `${x.label} ${x.n}`).sort(), ["Agreed 0", "Code differs 3", "Open 5"]);
+  t.pick("decision", "differs");
+  assert.equal(t.selected("decision"), "differs", "the choice is the raw value");
+});
+
+test("select words: another filter column with a <column>Label shows the label words and keeps the raw value, without counts", async () => {
+  const t = await mounted({ filters: ["decision"] }, DATA);
+  assert.deepEqual(t.options("decision"), [{ value: "", text: "All" }, { value: "agreed", text: "Agreed" }, { value: "differs", text: "Code differs" }, { value: "open", text: "Open" }]);
+  const plain = await mounted({ filters: ["owner"] }, DATA);
+  assert.deepEqual(plain.options("owner").map((x) => x.text), ["All", "river", "stone"], "no label column: the raw words");
+});
+
+test("mono: the listed columns draw in the mono font in the cells and in the details, wrapping anywhere; the others do not", async () => {
+  const rows = [{ title: "t1", path: "a/very/long/path/with/no/spaces.md", owner: "river", more: "x/y" }];
+  const t = await mounted({ columns: ["title", "path", "owner", "more"], cols: ["title", "path"], details: ["owner", "more"], mono: ["path", "more"] }, rows);
+  const html = t.el.innerHTML as string;
+  assert.match(html, /<td data-col="path"[^>]*><span class="mono wb-mono" data-mono><span[^>]*>a\/very/);
+  assert.match(html, /data-detail="more"><span class="mono wb-mono" data-mono>/, "in the details too");
+  assert.doesNotMatch(html, /data-col="title"[^>]*><span class="mono/);
+  assert.doesNotMatch(html, /data-detail="owner"><span class="mono/);
+  const plain = await mounted({ columns: ["title", "path"] }, rows);
+  assert.doesNotMatch(plain.el.innerHTML as string, /data-mono/);
+});
+
+test("tile css: tier 2 is one line (15 px, 600, about 36 px high), three to a row and six in a band from 800 px of the tiles' own block; tier 1 keeps the large number", () => {
+  const css = readFileSync(join(process.cwd(), "media", "workbench", "design", "workbench.css"), "utf8");
+  assert.match(css, /\.wb-tiles \{[^}]*container: tiles \/ inline-size/, "the tiles' own block is the container, not the window");
+  assert.match(css, /\.wb-tiles \.tiles-small \{[^}]*grid-template-columns: repeat\(3, minmax\(0, 1fr\)\)/);
+  assert.match(css, /@container tiles \(min-width: 800px\) \{ \.wb-tiles \.tiles-small \{ grid-template-columns: repeat\(6, minmax\(0, 1fr\)\)/);
+  assert.match(css, /\.wb-tiles \.tile\.small \{[^}]*flex-direction: row;[^}]*min-height: 36px/);
+  assert.match(css, /\.wb-tiles \.tile\.small \.tn \{ font-size: 15px; font-weight: 600; \}/);
+  assert.match(css, /\.wb-tiles \.tile\.big \.tn \{ font-size: 22px; font-weight: 600; \}/);
+  assert.match(css, /\.wb-mono \{ overflow-wrap: anywhere/);
 });
