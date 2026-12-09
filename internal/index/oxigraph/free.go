@@ -180,7 +180,7 @@ func FreeIn(ctx context.Context, d *Daemon, cfg *config.Config, keys []ed25519.P
 			// sees it (kton-review B1 on ADR-018); the catalogue's bookkeeping stays unlisted. Its sources'
 			// loaded graphs are described too (ADR-017, section 6).
 			def = append([]string(nil), def...)
-			for _, c := range Catalogues(cfg) {
+			for _, c := range readCatalogues(ctx, cfg) {
 				def = append(def, c.DescribedIRI())
 			}
 		}

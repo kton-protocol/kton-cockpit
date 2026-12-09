@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -377,6 +378,10 @@ func pinDataset(ctx context.Context, cfg *config.Config, dataset string, binding
 	if err != nil {
 		return nil, nil, nil, err
 	}
+	// A source read past (binaries.ReadPast; Inputs above went past it) brings none of its loads, as the index
+	// leaves them out (SPEC §9.9): its clone may still hold its last load list. One of its files named in graphs
+	// is read as nothing, as through the index, not refused as no loaded file: the answer names the source.
+	list = slices.DeleteFunc(list, func(e sourcedEntry) bool { return e.source != "" && binaries.Unread(ctx, e.source) })
 	seeds := map[string]bool{}
 	prev := map[string]bool{}
 	scopeOf := map[string]string{}

@@ -253,3 +253,126 @@ func TestLoad_ABlobLinkLeavingTheRepositoryIsNotRead(t *testing.T) {
 		t.Errorf("an own blob linked outside the repository: want path.denied, got %v", err)
 	}
 }
+
+// Over the index, as over the union, a source that cannot be read is gone past (SPEC §9.8, SPEC §9.9): b is read
+// once, its record and its loaded graph in a's answers; then b's directory is gone, and a's answers leave
+// out both — the record and the loaded graph, not answered from the store's last read of them — and name b in
+// unreadSources; b back, both are in the answers again and nothing is named.
+func TestLoad_ASourceGoneIsLeftOutOfTheIndexsAnswerAndNamedUntilItIsBack(t *testing.T) {
+	ctx := context.Background()
+	a, b, _ := loadedSource(t)
+	bc := b.Config(t)
+	ac := a.Config(t)
+	for _, k := range []string{testrepo.SessionID, testrepo.SessionID + "-claims"} {
+		pub, err := os.ReadFile(filepath.Join(b.Root, ".kton", "keys", "self", k+".pub"))
+		must(t, err)
+		testrepo.TrustPub(t, ac, "peer", k, string(pub))
+	}
+	a.WriteConfig(t, ac.Raw)
+	readFrom(t, a, map[string]any{"name": "b", "kind": "dir", "path": b.Root})
+	b.Write(t, "data/in.csv", "id,value\n1,42\n")
+	b.Write(t, "data/out.csv", "id,result\n1,84\n")
+	pub, err := cockpit.New(cockpit.Start{Dir: bc.RepoRoot}).Publish(ctx, cockpit.PublishRequest{
+		Inputs: []string{"data/in.csv"}, Outputs: []string{"data/out.csv"}, Cmd: "double data/in.csv > data/out.csv"})
+	must(t, err)
+	recordQuery := `ASK { <https://kton.dev/o/` + strings.TrimPrefix(pub.FotonID, "sha256:") + `> ?p ?o }`
+
+	ask := func(q string) *cockpit.AskResult {
+		t.Helper()
+		res, err := cockpit.New(cockpit.Start{Dir: a.Root}).Ask(ctx, cockpit.AskRequest{Query: "sparql", Sparql: q})
+		if err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+		if !strings.HasPrefix(res.Sparql.Via, "index oxigraph") {
+			t.Fatalf("not answered by the index: %s", res.Sparql.Via)
+		}
+		return res
+	}
+	whole := func(when string) {
+		t.Helper()
+		rec, load := ask(recordQuery), ask(sourceQuery)
+		if rec.Sparql.Boolean == nil || !*rec.Sparql.Boolean || len(load.Sparql.Rows) != 1 {
+			t.Fatalf("%s: want b's record and b's loaded triple, got %v and %v", when, rec.Sparql.Boolean, load.Sparql.Rows)
+		}
+		if len(rec.UnreadSources)+len(load.UnreadSources) != 0 {
+			t.Fatalf("%s: nothing is unread, got %+v %+v", when, rec.UnreadSources, load.UnreadSources)
+		}
+	}
+	whole("b read")
+
+	// Gone two ways: the whole directory, and its registries only, its load list and files still there (so
+	// only the answer, not the load list, can leave its loaded graph out).
+	for _, gone := range []struct {
+		what  string
+		paths []string
+	}{
+		{"the directory", []string{b.Root}},
+		{"its registries", []string{bc.PlanktonDir, bc.NektonDir}},
+	} {
+		for _, p := range gone.paths {
+			must(t, os.Rename(p, p+".away"))
+		}
+		back := func() {
+			for _, p := range gone.paths {
+				_ = os.Rename(p+".away", p)
+			}
+		}
+		t.Cleanup(back)
+		for _, q := range []string{recordQuery, sourceQuery} {
+			res := ask(q)
+			if (res.Sparql.Boolean != nil && *res.Sparql.Boolean) || len(res.Sparql.Rows) != 0 {
+				t.Errorf("%s of b gone: want nothing of b in the answer to %s, got %v %v", gone.what, q, res.Sparql.Boolean, res.Sparql.Rows)
+			}
+			if u := res.UnreadSources; len(u) != 1 || u[0].Name != "b" || u[0].Code != "source.unreadable" || !strings.Contains(u[0].Reason, "no registry") {
+				t.Errorf("%s of b gone: want unreadSources naming b, got %+v", gone.what, u)
+			}
+		}
+		back()
+		whole("b back after " + gone.what + " was gone")
+	}
+}
+
+// Without the index, a plain query narrowed to a source's loaded file reads it from the source's tree. Once the
+// source cannot be read (its registries are gone) its tree still holds its load list and the file, and the answer
+// leaves the file out as it does the source's records, naming the source (SPEC §9.9): not answered from the tree
+// while the source is named unread.
+func TestSparql_ANarrowedQueryLeavesAnUnreadSourcesLoadsOut(t *testing.T) {
+	a, b, hash := loadedSource(t)
+	bc := b.Config(t)
+	b.Write(t, "data/in.csv", "id\n1\n")
+	if _, err := cockpit.New(cockpit.Start{Dir: b.Root}).Publish(context.Background(), cockpit.PublishRequest{
+		Inputs: []string{"data/in.csv"}, Outputs: []string{"rdf/x.ttl"}, Cmd: "cp data/in.csv /dev/null"}); err != nil {
+		t.Fatalf("b's publish: %v", err)
+	}
+	readFrom(t, a, map[string]any{"name": "b", "kind": "dir", "path": b.Root})
+	raw := a.Config(t).Raw
+	raw.Index.Kind = "" // a container for each query: the union, narrowed
+	a.WriteConfig(t, raw)
+	ask := func() *cockpit.AskResult {
+		t.Helper()
+		res, err := cockpit.New(cockpit.Start{Dir: a.Root}).Ask(context.Background(),
+			cockpit.AskRequest{Query: "sparql", Sparql: sourceQuery, Graphs: []string{hash}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.HasPrefix(res.Sparql.Via, "index") {
+			t.Fatalf("answered by the index: %s", res.Sparql.Via)
+		}
+		return res
+	}
+	if res := ask(); len(res.Sparql.Rows) != 1 || len(res.UnreadSources) != 0 {
+		t.Fatalf("b read: want b's loaded triple and nothing unread, got %+v %+v", res.Sparql.Rows, res.UnreadSources)
+	}
+
+	for _, p := range []string{bc.PlanktonDir, bc.NektonDir} {
+		must(t, os.Rename(p, p+".away"))
+		t.Cleanup(func() { _ = os.Rename(p+".away", p) })
+	}
+	res := ask()
+	if len(res.Sparql.Rows) != 0 {
+		t.Errorf("b unread: want nothing of b's tree in the answer, got %+v", res.Sparql.Rows)
+	}
+	if u := res.UnreadSources; len(u) != 1 || u[0].Name != "b" || u[0].Code != "source.unreadable" {
+		t.Errorf("b unread: want unreadSources naming b, got %+v", u)
+	}
+}

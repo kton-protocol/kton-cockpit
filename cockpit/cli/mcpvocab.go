@@ -18,6 +18,7 @@ import (
 	"github.com/kton-protocol/kton-cockpit/cockpit"
 	"github.com/kton-protocol/kton-cockpit/cockpit/mcpsurface"
 	"github.com/kton-protocol/kton-cockpit/cockpit/module"
+	"github.com/kton-protocol/kton-cockpit/internal/binaries"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
 	"github.com/kton-protocol/kton-cockpit/internal/packages"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -234,7 +235,7 @@ func vocabularyTools(cfg *config.Config, c *cockpit.Cockpit, o mcpOptions) ([]vo
 				if err != nil {
 					return nil, err
 				}
-				return res.Sparql, nil
+				return queryToolAnswer(res), nil
 			},
 		})
 	}
@@ -454,7 +455,7 @@ func declaredTools(cfg *config.Config, c *cockpit.Cockpit, o mcpOptions) (tools 
 				if err != nil {
 					return nil, err
 				}
-				return res.Sparql, nil
+				return queryToolAnswer(res), nil
 			}
 		case t.Ray != "" && o.runs && linked:
 			pkg := src.Name
@@ -517,6 +518,15 @@ func fmtBind(m map[string]string) string {
 		keys[i] = k + "=" + m[k]
 	}
 	return strings.Join(keys, ", ")
+}
+
+// queryToolAnswer is what a query tool answers: the query's answer, and the federation sources it could not
+// read as cockpit_ask names them (unreadSources, SPEC §9.8), so a tool's answer that leaves a source out says so.
+func queryToolAnswer(res *cockpit.AskResult) any {
+	return struct {
+		*cockpit.SparqlAnswer
+		UnreadSources []binaries.UnreadSource `json:"unreadSources,omitempty"`
+	}{res.Sparql, res.UnreadSources}
 }
 
 // addVocabulary registers the vocabulary tools on server.

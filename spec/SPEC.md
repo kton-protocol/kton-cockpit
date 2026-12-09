@@ -1700,8 +1700,8 @@ and serve's `federation/list` carry it per source as `pull` (absent when none is
   one whose registry reports skipped or refused records, or one whose store has a line that does not parse
   (kton v0.4.2 `Unreadable`), MUST be named in the failure; a partial union MUST NOT pass for a whole one.
 - A read MUST NOT fail because one source cannot be read: its branch is not on the remote, it holds no
-  registry there, its remote does not answer or a fetch fails. `ask` (every query but `sparql` and `feed`)
-  MUST answer from the own registry and the sources it can read, and MUST name each source it did not read,
+  registry there, its remote does not answer or a fetch fails. `ask` (every query but `feed` and a query run,
+  §9.9) MUST answer from the own registry and the sources it can read, and MUST name each source it did not read,
   once, with its reason, so a partial answer is never taken for a whole one: in the answer as
   `unreadSources: [{name, code: "source.unreadable", reason}]` (absent when every source was read; the Go
   function `binaries.ReadPast` collects them), and on the command line as one line per source on stderr,
@@ -1715,15 +1715,15 @@ and serve's `federation/list` carry it per source as `pull` (absent when none is
   such a source in the same way (§12.3).
   The own registry is never gone past: one that cannot be opened fails the read. A source that was read and
   holds a record the union does not take still fails it (the item above), and a source the configuration cannot
-  load is refused at load. `sparql`, `feed`, the served and published union (§12.2) and `federation add`
-  still fail on a source that cannot be read.
+  load is refused at load. A query run (`sparql` with `reproducible`, §9.9), `feed`, the served and published
+  union (§12.2) and `federation add` still fail on a source that cannot be read.
 
   > **Checked by:** `TestFederation_ASourceThatCannotBeReadIsNamedAndTheRestAnswers`,
   > `TestFederation_NoSourceReadableAnswersFromTheOwnAndNamesEach`,
   > `TestFederation_AnOwnRegistryThatCannotBeReadStillFails`, `TestInputs_ReadPastNamesASourceOnceAndFetchesItOnce`,
   > `TestWorkflowPropose_TheTextFormNamesASourceItCouldNotRead`, `TestListen_RulesReadPastASourceRefuseThePass`,
   > `TestSayOverview_ReadsPastASourceItCannotReadAndSaysIt`, `TestFoton_ReadsPastASourceItCannotReadAndNamesIt`,
-  > `TestRunNewFrom_ReadsPastASourceItCannotReadAndSaysIt`.
+  > `TestRunNewFrom_ReadsPastASourceItCannotReadAndSaysIt`, `TestSparql_ASourceThatCannotBeReadIsNamedAndTheRestAnswers`.
 
 - A source MAY yield more than one registry — a place holding several participants side by side
   (a site and the packages installed in it, each with its own records). Each is read as it is; none
@@ -1798,6 +1798,24 @@ reaches no record outside that dataset, so it is under the same ceiling as every
   that is a kton id (`sha256:` and 64 hex digits) MUST be bound as the node it names,
   `https://kton.dev/o/<hex>`, and any other `sha256:` value refused
   (`TestBind_AKtonIDIsTheNodeItNames`).
+- A federation source that cannot be read MUST be gone past as by every other `ask` (§9.8), over the union and
+  through the index alike: the answer MUST leave out everything the source holds, its records, its claims and
+  the files its load list brought, and MUST name it in `unreadSources` (`source.unreadable`, with the reason it
+  was not read), with one line per source on stderr at the command line. Through the index it MUST NOT be
+  answered from the store's last read of the source: the view is the one of the registries read now (a view
+  per set of registries, as when a source leaves the configuration), so both ways answer alike and the reason
+  never has to say "as last read". Once the source can be read again it is in the answer and not named. The
+  same holds for a named query (`name`, `--name`, `bind`), over `serve` and over MCP; a package's query tool
+  (`mcp --vocabulary`) answers the query's answer with `unreadSources` beside it. A query run is not gone past:
+  it is recorded and kept, and fails on such a source. The own registry is never gone past, and a source read
+  and holding what the union does not take fails the query (§9.8).
+
+  > **Checked by:** `TestSparql_ASourceThatCannotBeReadIsNamedAndTheRestAnswers`,
+  > `TestSparql_ServeAndMCPNameASourceThatCannotBeRead`, `TestSparql_AQueryToolNamesASourceThatCannotBeRead`,
+  > `TestSparql_AQueryRunOverASourceThatCannotBeReadStillFails`,
+  > `TestSparql_ASourceReadAndWrongAndTheOwnRegistryStillFail`,
+  > `TestLoad_ASourceGoneIsLeftOutOfTheIndexsAnswerAndNamedUntilItIsBack`,
+  > `TestSparql_ANarrowedQueryLeavesAnUnreadSourcesLoadsOut` (both `-tags docker`).
 
 A query MAY be a **query run** (`reproducible`, `--reproducible`; ADR-020). It MUST be evaluated over the
 dataset built fresh in a container of its own (`query.image`), never the index, and MUST be refused

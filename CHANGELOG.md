@@ -34,8 +34,9 @@
   sources', and names each unread source once in `unreadSources: [{name, code: "source.unreadable", reason}]`
   (absent when every source was read), and on stderr as `source <name> can't be read: <why>`, in the shell and
   the JSON form alike. The own registry is never gone past; a source that was read and holds a record the union
-  does not take still fails the read; `sparql`, `feed`, `show` and `federation add` still fail on an unreadable
-  source. Go: `binaries.ReadPast`, `cockpit.UnreadLine`. A git source's error names the git command that failed
+  does not take still fails the read; a `sparql` query run, `feed`, `show` and `federation add` still fail on an
+  unreadable source (`sparql` itself reads past since the entry below). Go: `binaries.ReadPast`,
+  `cockpit.UnreadLine`. A git source's error names the git command that failed
   (`git fetch: …`, was `git --git-dir: …`). What reads through `ask` keeps the list: `workflow propose` and
   `run list` print the same lines on stderr; the listener refuses a pass whose rules were read past a source
   (`source.unreadable`, SPEC §12.7), so it runs nothing and moves no cursor until the rules are read whole;
@@ -63,6 +64,22 @@
 
 - kton is pinned at **v0.5.6** (`kton.dev/kton`, `kton.dev/nekton`, `kton.dev/plankton`): its `registry.ScopeHead`
   carries each head's record, which the warning above reads.
+
+- **`ask sparql` answers past a federation source it cannot read, and names it** (ui-shell: every workbench
+  block query is sparql; SPEC §9.8, SPEC §9.9): `cockpit ask sparql`, `--name/--bind`, the JSON form, serve's `ask`
+  and MCP no longer fail on one source whose branch is not on the remote, that holds no registry, whose remote
+  does not answer or whose fetch fails. The answer leaves out everything that source holds and names it in
+  `unreadSources` (the same field and shape as every `ask`), with one `source <name> can't be read: <why>` line
+  on stderr. Over the union and through the index (`index.kind: oxigraph`) alike the source is left out, never
+  answered from the index's last read of it: the index answers from the view of the registries read now (as when
+  a source leaves the configuration), and its loaded files leave the answer with it, in a query narrowed to them
+  (`--graph`) without the index too, though its tree still lists them. Once it can be read again it
+  is back in the answer, unnamed. A package's query tool (`mcp --vocabulary`) answers the query's answer with
+  `unreadSources` beside it. A query run (`--reproducible`) still fails, as it is recorded; so does `feed`. The
+  own registry is never gone past, and a source read and holding what the union does not take still fails.
+  Go: `binaries.Unread`.
+  **Migration:** an `ask sparql` that exited 2 because one source could not be read now exits 0 with
+  `unreadSources` set.
 
 ### Fixed
 
