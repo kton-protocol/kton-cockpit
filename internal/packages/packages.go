@@ -283,7 +283,18 @@ func Usable(repoRoot string, allowed []string) (usable []Installed, refused []Re
 			for _, in := range ins {
 				why := fmt.Sprintf("installed more than once, at %s, as revisions neither of which follows the other", at)
 				if !slices.ContainsFunc(tops, func(o Installed) bool { return o.Dir == in.Dir }) {
+					// Later are only the latest installs whose chain holds this revision; one that forks
+					// before it is not (kton-review F1 on #516).
+					var later []Installed
+					for _, o := range tops {
+						if contains(o, in.Revision.ID) {
+							later = append(later, o)
+						}
+					}
 					why = fmt.Sprintf("later revisions are installed at %s, neither of which follows the other", at)
+					if len(later) < len(tops) {
+						why = fmt.Sprintf("a later revision is installed at %s; the latest installs, at %s, are revisions neither of which follows the other", strings.Join(otherDirs(later, ""), " and "), at)
+					}
 				}
 				refused = append(refused, Refused{Source: source(in), Reason: why})
 			}
