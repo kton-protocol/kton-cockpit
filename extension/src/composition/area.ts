@@ -12,6 +12,7 @@ import { actOrigin } from "../jobs/monitor.js";
 import type { SourceAnswer, SourceRef, Watch } from "../host-sources.js";
 import { REVIEWS_WAITING_COLUMNS, reviewsWaitingRows, type ReviewsWaitingSpec } from "../reviews-waiting.js";
 import { termsOf } from "./host.js";
+import { unreadOf, type UnreadSource } from "../unread.js";
 import type { Problems } from "../problems.js";
 import { CompositionHost, LeafHost, type ActWhere, type AskEach, type Backend, type BatchItem, type BatchOutcome, type CheckAgainst, type Plan, type Signed } from "./host.js";
 export type { BatchItem, BatchOutcome } from "./host.js";
@@ -617,6 +618,26 @@ export class PackagesArea {
     }
   }
 
+  /** what was last logged per unread source, so a source that stays unreadable is said once in the Output channel, not at every poll */
+  private readonly unreadSaid = new Map<string, string>();
+
+  /**
+   * The sources an answer could not read, as one workbench problem each (D15, kind source: "Source a couldn't be read: <reason>"), cleared when a read
+   * succeeds without them (no toast); the full reason goes to the Output channel once.
+   */
+  private syncUnread(list: readonly UnreadSource[]): void {
+    for (const u of list) {
+      const message = `Source ${u.name} couldn't be read: ${u.reason || "no reason given"}`;
+      this.problems?.report({ key: `unread:${u.name}`, kind: "source", where: u.name, message, lines: [message] });
+      if (this.unreadSaid.get(u.name) !== u.reason) {
+        this.unreadSaid.set(u.name, u.reason);
+        this.ui.log(`source ${u.name} can't be read: ${u.reason}`);
+      }
+    }
+    for (const name of [...this.unreadSaid.keys()]) if (!list.some((u) => u.name === name)) this.unreadSaid.delete(name);
+    this.problems?.sync("unread:", new Set(list.map((u) => `unread:${u.name}`)));
+  }
+
   /** The names the cockpit offers its named queries under (`ask --json`): a clashing one as <package>/<name>. */
   private queryNames = new Set<string>();
   /** the packages that bring each query name (from `ask --json`'s package field or a qualified name) */
@@ -734,8 +755,12 @@ export class PackagesArea {
     // the JSON-argument form answers under sparql.results (cockpit v0.5.x); read there, never as "no rows"
     const res = sparqlResultsOf(out.value);
     // the cockpit says an answer stopped at the limit (`truncated`, top level or under sparql): the block must say so, never show it as whole
-    const v = out.value as { truncated?: unknown; sparql?: { truncated?: unknown } };
-    return v.truncated === true || v.sparql?.truncated === true ? { ...res, truncated: true, limit: BLOCK_ROW_LIMIT } : res;
+    const v = out.value as { truncated?: unknown; sparql?: { truncated?: unknown }; unreadSources?: unknown };
+    // the sources the cockpit went past (`unreadSources`): the block says so on its rows, and the window once (D15) until a read has them all
+    const unread = unreadOf(v.unreadSources);
+    this.syncUnread(unread);
+    const marked = unread.length ? { ...res, unreadSources: unread } : res;
+    return v.truncated === true || v.sparql?.truncated === true ? { ...marked, truncated: true, limit: BLOCK_ROW_LIMIT } : marked;
   }
 
   /**
@@ -1233,8 +1258,10 @@ export class PackagesArea {
         const shown = await this.withApprovals(al ? await this.withLines(counted, al) : counted);
         const done = this.path.thumb ? withThumbs(shown, this.path.thumb) : shown;
         // a cut answer stays marked through the columns the shell adds to it
-        const cut = r0 as { truncated?: boolean; limit?: number };
-        return cut.truncated && done && typeof done === "object" && !(done as { truncated?: boolean }).truncated ? { ...(done as object), truncated: true, limit: cut.limit } : done;
+        const cut = r0 as { truncated?: boolean; limit?: number; unreadSources?: unknown };
+        const kept = cut.truncated && done && typeof done === "object" && !(done as { truncated?: boolean }).truncated ? { ...(done as object), truncated: true, limit: cut.limit } : done;
+        // the same for the sources left out: they stay marked through the columns the shell adds
+        return cut.unreadSources && kept && typeof kept === "object" && !(kept as { unreadSources?: unknown }).unreadSources ? { ...(kept as object), unreadSources: cut.unreadSources } : kept;
       },
       bytes: (p, hash) => this.t.uiCat(p, hash),
       open: opts.open ?? ((target) => this.path.open(target, (ref) => me && noteOpened(me, ref))),

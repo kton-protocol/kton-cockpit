@@ -263,6 +263,8 @@ export interface AskResult {
   readonly kept?: KeptAnswer;
   /** `ask feed` (SPEC §9.10): the trusted records after a cursor, each with the registry it came from (`own`, or a source's name) */
   readonly feed?: FeedPage;
+  /** federation sources the cockpit went past (kton-cockpit #554, SPEC §9.8): `{name, code: "source.unreadable", reason}` each; absent when every source was read (src/unread.ts reads it) */
+  readonly unreadSources?: unknown;
   readonly [more: string]: unknown;
 }
 
