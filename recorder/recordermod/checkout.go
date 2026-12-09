@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/kton-protocol/kton-cockpit/cockpit"
@@ -64,9 +65,58 @@ func repoRoot(ctx context.Context, c *cockpit.Cockpit) (string, error) {
 	return cfg.RepoRoot, nil
 }
 
+// unreadSource is a federation source an answer went past because it could not be read (AskResult's
+// UnreadSources, kton-cockpit #554): the answer is partial without it.
+type unreadSource struct {
+	Name   string `json:"name"`
+	Code   string `json:"code,omitempty"`
+	Reason string `json:"reason,omitempty"`
+}
+
+// unread collects the sources this command's answers could not read; a command is one process.
+var unread struct {
+	sync.Mutex
+	by map[string]unreadSource
+}
+
+func noteUnread(res *cockpit.AskResult) {
+	if res == nil || len(res.UnreadSources) == 0 {
+		return
+	}
+	unread.Lock()
+	defer unread.Unlock()
+	if unread.by == nil {
+		unread.by = map[string]unreadSource{}
+	}
+	for _, u := range res.UnreadSources {
+		unread.by[u.Name] = unreadSource{Name: u.Name, Code: u.Code, Reason: u.Reason}
+	}
+}
+
+// notRead is every source this command's answers could not read, by name.
+func notRead() []unreadSource {
+	unread.Lock()
+	defer unread.Unlock()
+	out := []unreadSource{}
+	for _, u := range unread.by {
+		out = append(out, u)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out
+}
+
+func notReadLine(u unreadSource) string {
+	l := "not read: federation source " + u.Name
+	if u.Reason != "" {
+		l += " (" + u.Reason + ")"
+	}
+	return l
+}
+
 // producers is the union's answer to "which steps produced these bytes".
 func producers(ctx context.Context, c *cockpit.Cockpit, hash string) []string {
 	res, err := c.Ask(ctx, cockpit.AskRequest{Query: "producer", Ref: hash})
+	noteUnread(res)
 	if err != nil || res == nil {
 		return nil
 	}
@@ -81,6 +131,7 @@ func producers(ctx context.Context, c *cockpit.Cockpit, hash string) []string {
 // checkout's own key signed (trust tier self): the reads made here.
 func users(ctx context.Context, c *cockpit.Cockpit, hash string, ownOnly bool) []string {
 	res, err := c.Ask(ctx, cockpit.AskRequest{Query: "uses", Ref: hash})
+	noteUnread(res)
 	if err != nil || res == nil {
 		return nil
 	}
@@ -181,6 +232,10 @@ func checkout(ctx context.Context, c *cockpit.Cockpit, id string, o *opts) error
 	p, err := makePlan(ctx, c, id, o.inputsOnly)
 	if err != nil {
 		return err
+	}
+	// A source the plan's answers could not read may hold a step this one rests on: it is not brought.
+	for _, u := range notRead() {
+		fmt.Printf("%s; a step it holds that this one rests on is not brought\n", notReadLine(u))
 	}
 	// The clashes, per group.
 	clash := map[string][]string{} // group id -> clashing paths

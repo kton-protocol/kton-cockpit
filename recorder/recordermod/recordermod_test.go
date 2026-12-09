@@ -1,6 +1,9 @@
 package recordermod
 
 import (
+	"encoding/json"
+
+	"github.com/kton-protocol/kton-cockpit/cockpit"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -65,4 +68,27 @@ func TestSameHashIgnoresThePrefix(t *testing.T) {
 	if !sameHash("sha256:ab", "ab") || sameHash("sha256:ab", "sha256:ac") {
 		t.Fatal("sameHash")
 	}
+}
+
+func TestUnreadSourcesAreCollectedOncePerName(t *testing.T) {
+	unread.by = nil
+	noteUnread(nil)
+	noteUnread(&cockpit.AskResult{})
+	if got := notRead(); len(got) != 0 {
+		t.Fatalf("whole answers noted %v", got)
+	}
+	r := &cockpit.AskResult{}
+	if err := json.Unmarshal([]byte(`{"unreadSources":[{"name":"user-b","code":"source.unreadable","reason":"git fetch failed"},{"name":"user-a","code":"source.unreadable"}]}`), r); err != nil {
+		t.Fatal(err)
+	}
+	noteUnread(r)
+	noteUnread(r)
+	got := notRead()
+	if len(got) != 2 || got[0].Name != "user-a" || got[1].Name != "user-b" || got[1].Reason != "git fetch failed" {
+		t.Fatalf("notRead: %+v", got)
+	}
+	if l := notReadLine(got[1]); !strings.Contains(l, "not read") || !strings.Contains(l, "user-b") || !strings.Contains(l, "git fetch failed") {
+		t.Errorf("line: %q", l)
+	}
+	unread.by = nil
 }
