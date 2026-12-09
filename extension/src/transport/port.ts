@@ -83,6 +83,11 @@ export function cockpitFeatures(text: string): readonly string[] | undefined {
   return undefined;
 }
 
+/** The feature word `runs` (kton-cockpit #562): workflow/run answering its id at once, run/list, run/status and the run events. A cockpit without a feature list has none. */
+export function cockpitHasRuns(text: string): boolean {
+  return cockpitFeatures(text)?.includes("runs") ?? false;
+}
+
 export function cockpitReportsStored(text: string): boolean {
   const f = cockpitFeatures(text);
   if (f) return f.includes("say.stored-fields");
@@ -314,6 +319,8 @@ export interface PublishResult {
 
 export interface WorkflowRunRequest {
   readonly workflow: string;
+  /** where the run was started from (the job monitor's origin: one JSON object, at most 4 KiB, opaque to the cockpit); sent only to a cockpit that reports `runs` */
+  readonly origin?: Readonly<Record<string, unknown>>;
   /** Hole bindings. Each value travels as one argv element; it is never parsed by a shell. */
   readonly bind: Readonly<Record<string, string>>;
   readonly check?: boolean;
@@ -403,7 +410,7 @@ export class OperatorConfirmation {
 }
 
 import type { UiListing } from "../packages/listing.js";
-import type { IndexMoved, SourcePullFailed, SourcePulled } from "../events.js";
+import type { IndexMoved, RunEvent, RunRecord, SourcePullFailed, SourcePulled } from "../events.js";
 import type { ConfigShown, IndexRegistries, IndexStatus, SessionTree, SourceStatus, Tier, WakeState } from "./setup.js";
 
 /** Who hears the cockpit's change events (SPEC §12.5): `moved` for each indexMoved, `state` when events start or stop arriving. */
@@ -413,6 +420,8 @@ export interface EventsListener {
   pulled?(ev: SourcePulled): void;
   /** a pull of a federation source failed (`events/sourcePullFailed`) */
   pullFailed?(ev: SourcePullFailed): void;
+  /** a run of the jobs journal started, changed state or ended (`events/runStarted|runState|runFinished`, a cockpit that lists the feature `runs`) */
+  run?(ev: RunEvent): void;
   /** true: the connection delivers events now; false: it ended (the window polls until it says true again) */
   state?(live: boolean): void;
 }
@@ -457,6 +466,8 @@ export interface IdentityResult {
 }
 /** The refusal code of identity() when this cockpit has no identity verb: nothing was sent. */
 export const IDENTITY_UNAVAILABLE = "identity.unavailable";
+/** the cockpit does not list the feature `runs`: no run method is called */
+export const RUNS_UNAVAILABLE = "runs.unavailable";
 /** The refusal code of sessionTree() when this cockpit has no session tree: it is not asked again by the surface source. */
 export const SESSION_TREE_UNAVAILABLE = "session.tree.unavailable";
 
@@ -477,7 +488,17 @@ export interface Transport {
    */
   sayBatch?(reqs: readonly SayRequest[], opts?: SayBatchOptions): Promise<Outcome<SayBatchResult>>;
   publish(req: PublishRequest): Promise<Outcome<PublishResult>>;
+  /**
+   * Starts a ray. Over serve (a cockpit with the feature `runs`) it answers `{runId}` at once and the run goes on in the background, for as long as
+   * the connection (the window) lasts; on the command line it answers when the run ends. `origin` goes only to a cockpit that reports `runs`.
+   */
   workflowRun(req: WorkflowRunRequest): Promise<Outcome<Readonly<Record<string, unknown>>>>;
+  /** Whether this cockpit reports runs (the feature word `runs` of `version --json` / initialize): without it the shell calls none of the run methods. */
+  runsAvailable?(): Promise<boolean>;
+  /** `run/list {origin?, limit?}` (CLI: `workflow runs`): newest first; RUNS_UNAVAILABLE, nothing sent, without the feature. */
+  runList?(req?: { readonly origin?: Readonly<Record<string, unknown>>; readonly limit?: number }): Promise<Outcome<RunRecord[]>>;
+  /** `run/status {id}` (CLI: `workflow status`); RUNS_UNAVAILABLE without the feature. */
+  runStatus?(id: string): Promise<Outcome<RunRecord>>;
   /** Operator command: refused without a person's confirmation. */
   install(req: InstallRequest, confirmation: OperatorConfirmation | undefined): Promise<Outcome<Readonly<Record<string, unknown>>>>;
   /** The templates the cockpit allows here, with their fields: the only source of templates. */

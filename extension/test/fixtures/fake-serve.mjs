@@ -75,7 +75,7 @@ function handle(m) {
     }
     send({ id, result: { repoRoot: params.root, ...(process.env.FAKE_SERVE_METHODS ? { methods: process.env.FAKE_SERVE_METHODS.split(",") } : {}), ...(process.env.FAKE_SERVE_FEATURES !== undefined ? { cockpit: { features: process.env.FAKE_SERVE_FEATURES.split(",").filter(Boolean) } } : {}) } });
     if (params.events !== undefined && process.env.FAKE_SERVE_EVENTS) {
-      JSON.parse(process.env.FAKE_SERVE_EVENTS).forEach((p, i) => setTimeout(() => send({ method: p.pullFailed ? "events/sourcePullFailed" : p.pulled ? "events/sourcePulled" : p.said ? "events/said" : "events/indexMoved", params: p }), 30 * (i + 1)));
+      JSON.parse(process.env.FAKE_SERVE_EVENTS).forEach((p, i) => setTimeout(() => send({ method: p.run ? `events/run${p.run[0].toUpperCase()}${p.run.slice(1)}` : p.pullFailed ? "events/sourcePullFailed" : p.pulled ? "events/sourcePulled" : p.said ? "events/said" : "events/indexMoved", params: p }), 30 * (i + 1)));
     }
     return;
   }
@@ -166,6 +166,15 @@ function handle(m) {
       if (!hit) return send({ id, error: { code: -32001, message: "identity.as", data: { code: "identity.as", clause: "SPEC §12.8", reason: `${params?.as} is no key of the keyring` } } });
       if (hit.refuse) return refuse(id, hit.refuse, `identity is disabled by this repo's cockpit.config.json (verbs.identity)`);
       return send({ id, result: hit });
+    }
+    // runs (kton-cockpit #562): workflow/run answers its id at once; FAKE_SERVE_RUNS is run/list's rows (a JSON list), run/status takes one of them
+    case "workflow/run":
+      return send({ id, result: { runId: process.env.FAKE_SERVE_RUNID ?? "run-20261209T100000Z-aaaaaaaaaaaaaaaa" } });
+    case "run/list":
+      return send({ id, result: { runs: JSON.parse(process.env.FAKE_SERVE_RUNS ?? "[]") } });
+    case "run/status": {
+      const hit = JSON.parse(process.env.FAKE_SERVE_RUNS ?? "[]").find((r) => r.id === params?.id);
+      return hit ? send({ id, result: hit }) : refuse(id, "run.unknown", `no run ${params?.id} in this checkout's jobs journal`);
     }
     case "say/templates":
       return send({ id, result: [{ name: "note", about: "either", fields: { text: { type: "string", required: true } }, hash: `sha256:${"1".repeat(64)}` }] });
