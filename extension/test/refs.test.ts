@@ -97,3 +97,15 @@ test("compose page: a ref field has Pick… beside it, its picked name before it
   assert.doesNotMatch(html, /data-pick="about"|data-refs-for="about"/);
   assert.doesNotMatch(html.replace(/<style[\s\S]*?<\/style>|<script[\s\S]*?<\/script>/g, ""), / style=/);
 });
+
+test("OpenedRefs: newest first, one per id, capped, in memory; the pick escapes '$(' in titles and kinds from others' text", async () => {
+  const { OpenedRefs, escapeIcons } = await import("../src/ui/refs.js");
+  const s = new OpenedRefs(3);
+  for (const c of ["1", "2", "3", "4", "2"]) s.add({ hex: H(c), title: `t${c}`, kind: "k", group: "opened" });
+  assert.deepEqual(s.items().map((x) => x.title), ["t2", "t4", "t3"], "newest first, 2 once, the oldest dropped at 3");
+  const items = refPickItems([{ hex: H("1"), title: "$(trash) notes", kind: "$(warning) decision", group: "claims" }], 0);
+  assert.equal(items[1]?.label, "\\$(trash) notes");
+  assert.equal(items[1]?.description, "\\$(warning) decision");
+  assert.equal(items[1]?.detail, `sha256 ${"1".repeat(8)}`);
+  assert.equal(escapeIcons("a $(b)"), "a \\$(b)");
+});
