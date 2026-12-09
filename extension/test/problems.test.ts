@@ -502,3 +502,13 @@ test("versions: the hint names up to 3 install dirs then '…', relative to the 
   await w2.area.refresh();
   assert.deepEqual(w2.problems.visible().map((x) => x.key), ["package:hostile-good"], "a refusal only, with no versions problem or hint");
 });
+
+test("filterDefault \"$me\": the host resolves it to this window's names (filterMe) in the plan's uses; a literal default and other uses are left alone", async () => {
+  const w = world(() => []);
+  (w.area as unknown as { path: { identityNames?: () => string[] } }).path.identityNames = () => ["river", "river-claims", "", "9dbaee59", "river"];
+  const plan = { root: { package: "p", composition: "c" }, subject: { iri: "x" }, uses: [{ key: "a", options: { filterBy: "owner", filterDefault: "$me" } }, { key: "b", options: { filterBy: "owner", filterDefault: "stone" } }, { key: "c" }] };
+  const out = (await (w.area as unknown as { withReviewState(p: unknown): Promise<{ uses: Array<{ options?: Record<string, unknown> }> }> }).withReviewState(plan)).uses;
+  assert.deepEqual(out[0]?.options?.["filterMe"], ["river", "river-claims", "9dbaee59"], "the names, no blank, each once, the first shown");
+  assert.equal(out[1]?.options?.["filterMe"], undefined);
+  assert.equal(out[2]?.options, undefined);
+});

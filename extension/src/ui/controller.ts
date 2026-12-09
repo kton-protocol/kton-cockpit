@@ -64,6 +64,8 @@ export interface WorkbenchConfig {
    * this window's person key or by a signer of one of these tiers. Any other signer's claim is a record.
    */
   readonly personTiers: readonly string[];
+  /** The person's short name as packages write it in owner fields (kton.identity.personName): the first name "$me" stands for */
+  readonly personName: string;
   readonly pollSeconds: number;
   /**
    * Where the cockpit's change events come from (the stdio transport, SPEC §12.5), when the window asks for them. With
@@ -136,6 +138,7 @@ export const DEFAULT_CONFIG: WorkbenchConfig = {
   answerControl: { package: "workbench", name: "answer", template: "done", kind: "decision" },
   decisionTemplates: ["decides"],
   personTiers: [],
+  personName: "",
   pollSeconds: 30,
   recorder: { extensionId: "kton.kton-recorder", command: "kton.openObservations" },
   lockRetry: { attempts: 10, delayMs: 1000 },
@@ -260,6 +263,10 @@ export class Workbench {
         return this.openTarget(target);
       },
       identityName: () => this.identity.hintName,
+      identityNames: () => {
+        const k = this.identity;
+        return [this.cfg.personName, k.hintName, `${k.hintName}-claims`, k.person.keyName, `${k.person.keyName}-claims`, k.person.keyId].filter((n) => n !== "" && n !== "-claims");
+      },
       identityLine: async () => (hasKey(this.identity.person) && hasKey(this.identity.agent) ? (await this.identityShown()).text : undefined),
       ...(this.host.hostActions ? { host: this.host.hostActions } : {}),
     }, cfg.vendoredViewers, cfg.builtinPackage);

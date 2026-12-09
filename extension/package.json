@@ -273,6 +273,11 @@
           "default": "",
           "description": "Key name of the agent/home key (records, no dialog)."
         },
+        "kton.identity.personName": {
+          "type": "string",
+          "default": "",
+          "description": "The person's short name as packages write it in owner or assignee fields, e.g. a first name. Used where a view filters on $me."
+        },
         "kton.identity.personTiers": {
           "type": "array",
           "items": {

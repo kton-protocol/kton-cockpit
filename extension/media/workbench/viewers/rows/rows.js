@@ -54,6 +54,9 @@
 //   groupNotes a column whose " | "-separated items repeat across a group's rows (e.g. the lane harness changes of a run): listed
 //             once under the group's header; each row shows a small marker with the count and the items in its tooltip
 //   filterBy  a column whose values are a choice above the table (filterAll: the label of "every row", default "All")
+//   filterDefault the choice the table opens on: "$me" (the value that is this window's person: the identity's name, its signer label,
+//             the person key's names and id, which the host resolves) or a literal value. When no row has it the table shows all, and says
+//             "No rows for <it>, so showing all" (muted, next to the filter, gone once the reader picks); the reader can still pick All or another value. Example: "filterBy": "owner", "filterDefault": "$me"
 //   <column>Warn  a line after the column's value in the warning colour (<column>WarnTip: its tooltip), e.g. a federation source whose last pull failed
 //   narrowKeep the columns that stay on line 1 below 560 px (default: the first 2); the other line 1 columns move to line 2
 //   cols      the columns on line 1 of a row (about 3 to 5); no tier option at all: the first 4 shown columns
@@ -353,12 +356,15 @@ export function mount(el, ctx) {
   // narrow: the block is under 560 px wide (a resize observer redraws when that changes); open: the rows whose details are open
   let narrow = false;
   const openRows = new Set();
+  const normName = (v) => String(v).replace(/\s*\([^)]*\)\s*$/, "").trim().toLowerCase();
   const chunkN = Math.max(0, Math.trunc(Number(o.chunk) || 0));
   let shownN = chunkN;
   let lastDraw = null;
   const measure = () => (el.clientWidth > 0 ? el.clientWidth < NARROW_PX : narrow);
   // filterBy: a column whose values are a choice above the table ("All <filterAll>" shows every row); the choice is this block's own
-  let filterVal = "";
+  // filterVal: undefined until the reader picks (then "" is All); until then filterDefault decides, tried again at every draw
+  let filterVal;
+  let filterNote = "";
   const draw = (vars, rows) => {
     lastDraw = [vars, rows];
     answered = vars;
@@ -366,9 +372,19 @@ export function mount(el, ctx) {
     let filterHtml = "";
     if (o.filterBy && vars.includes(o.filterBy)) {
       const values = [...new Set(rows.map((r) => value(r[o.filterBy])).filter(Boolean))].sort();
-      if (!values.includes(filterVal)) filterVal = "";
-      if (values.length > 1) filterHtml = `<label class="kton-muted">${esc(String(o.filterBy).charAt(0).toUpperCase() + String(o.filterBy).slice(1))} <select data-filter-by><option value=""${filterVal ? "" : " selected"}>${esc(o.filterAll || "All")}</option>${values.map((v) => `<option${v === filterVal ? " selected" : ""}>${esc(v)}</option>`).join("")}</select></label>`;
-      if (filterVal) rows = rows.filter((r) => value(r[o.filterBy]) === filterVal);
+      filterNote = "";
+      if (filterVal === undefined && o.filterDefault) {
+        const me = o.filterDefault === "$me";
+        const wanted = (me ? (Array.isArray(o.filterMe) ? o.filterMe : []) : [String(o.filterDefault)]).map(normName);
+        const hit = values.find((v) => wanted.includes(normName(v)));
+        if (hit !== undefined) filterVal = hit;
+        else filterNote = `No rows for ${me ? (o.filterMe?.[0] ?? "this window") : o.filterDefault}, so showing all`;
+      }
+      const chosen = filterVal !== undefined && values.includes(filterVal) ? filterVal : "";
+      if (filterVal && !values.includes(filterVal)) filterVal = ""; // a value that is gone: All
+      if (values.length > 1) filterHtml = `<label class="kton-muted">${esc(String(o.filterBy).charAt(0).toUpperCase() + String(o.filterBy).slice(1))} <select data-filter-by><option value=""${chosen ? "" : " selected"}>${esc(o.filterAll || "All")}</option>${values.map((v) => `<option${v === chosen ? " selected" : ""}>${esc(v)}</option>`).join("")}</select></label>`;
+      if (filterNote) filterHtml += `<span class="kton-muted" data-filter-note>${esc(filterNote)}</span>`;
+      if (chosen) rows = rows.filter((r) => value(r[o.filterBy]) === chosen);
     }
     const stampMode = o.stamp === "section" || o.stamp === "hide" ? o.stamp : "column";
     const cols = (o.columns && o.columns.length ? o.columns : vars.filter((c) => !(c.endsWith("Label") && vars.includes(c.slice(0, -5))))).filter((c) => vars.includes(c)).filter((c) => !(stampMode !== "column" && c === "stamp") && c !== o.group);

@@ -80,6 +80,8 @@ export interface ActPath {
   /** open@1; `opened` is called with a reference to the evidence when it was shown (a source, a run artifact) */
   open(target: Readonly<Record<string, unknown>>, opened?: (ref: string) => void): Promise<string>;
   identityName(): string;
+  /** Every name this window answers to, the first shown (the identity, its signer label, the person key's names and id); absent: the identity and its label. */
+  identityNames?(): string[];
   /** Every ask's warnings (cockpit #405), empty when it carried none: the window's status line follows the latest ask. */
   askWarnings?(warnings: readonly string[]): void;
   /** The identity line the cockpit's identity verb gives now (`as <name> · …`), undefined when the window has no two keys to ask about. */
@@ -1014,8 +1016,20 @@ export class PackagesArea {
     return m;
   }
 
+  /** The names this window answers to, the first one shown ("$me" in a block's options): the identity's name, its signer label, the person key's names and id. */
+  private meNames(): string[] {
+    const own = this.path.identityName();
+    const names = this.path.identityNames?.() ?? [own, `${own}-claims`];
+    return [...new Set(names.filter((n) => n !== "" && n !== "-claims"))];
+  }
+
   private async withReviewState(plan: Plan): Promise<Plan> {
-    const uses = await Promise.all(plan.uses.map(async (u) => {
+    // a rows filterDefault "$me" is resolved here, never in the frame: the host says who this window is (filterMe)
+    const named = plan.uses.map((u0) => {
+      const o0 = (u0 as { options?: Record<string, unknown> }).options;
+      return o0?.["filterDefault"] === "$me" ? ({ ...u0, options: { ...o0, filterMe: this.meNames() } } as typeof u0) : u0;
+    });
+    const uses = await Promise.all(named.map(async (u) => {
       const o = (u as { options?: Record<string, unknown> }).options;
       // a push block: its model (the commits not on origin/<branch> and their reviews), not the sign gate's lines
       if (isPushUse(u)) return { ...u, options: { ...o, push: await this.pushModel(((u as { query?: { package?: string } }).query?.package) ?? plan.root.package, o ?? {}, hostActId(u), hostActHoles(u), useLabel(u)) } };
