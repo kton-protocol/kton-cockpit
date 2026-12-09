@@ -161,3 +161,57 @@ func TestInstall_AsSignsTheSeedAndTheClaimWithTheNamedKey(t *testing.T) {
 	signedBy("the scope seed (cli)", res.Scope)
 	signedBy("the installed claim (cli)", res.ClaimID)
 }
+
+// An installation's scope is found by the key that signs: install --as lane-a after a plain install of the
+// same name@label opens a second scope of that name, seeded by lane-a, and a claim said --as lane-a joins
+// that one while a claim said as the checkout joins the plain install's (kton-review note on #528, SPEC §8.7).
+func TestInstall_AsAfterAPlainInstallOpensASecondScopeOfThatName(t *testing.T) {
+	r := testrepo.New(t)
+	ring := t.TempDir()
+	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
+	os.WriteFile(filepath.Join(ring, "lane-a-claims.key"), []byte(hex.EncodeToString(priv.Seed())+"\n"), 0o600)
+	os.WriteFile(filepath.Join(ring, "lane-a-claims.pub"), []byte(hex.EncodeToString(pub)+"\n"), 0o644)
+	r.Write(t, ".kton/keys/lanes/lane-a-claims.pub", hex.EncodeToString(pub)+"\n")
+	raw := testrepo.DefaultConfig()
+	r.SetKeyring(t, ring)
+	raw.Trust.Tiers = append(raw.Trust.Tiers, "lanes")
+	r.WriteConfig(t, raw)
+	r.Use(t)
+	ctx := context.Background()
+	c := cockpit.New(cockpit.Start{})
+
+	src := t.TempDir()
+	os.MkdirAll(filepath.Join(src, "templates"), 0o755)
+	os.WriteFile(filepath.Join(src, "templates", "note.json"), []byte(tmpl("note", "https://example.org/dup/note")), 0o644)
+	_, key, _ := ed25519.GenerateKey(rand.Reader)
+	dir := filepath.Join(t.TempDir(), "dup")
+	if _, _, err := scope.BuildTemplates(dir, "dup", "v1", filepath.Join(src, "templates"), "", key, scope.Options{}); err != nil {
+		t.Fatal(err)
+	}
+
+	plain, err := workflowmod.Install(ctx, c, workflowmod.InstallRequest{Path: dir, Allow: true})
+	if err != nil {
+		t.Fatalf("install: %v", err)
+	}
+	as, err := workflowmod.Install(ctx, c, workflowmod.InstallRequest{Path: dir, As: "lane-a", Allow: true})
+	if err != nil {
+		t.Fatalf("install --as lane-a after a plain install: %v", err)
+	}
+	if plain.Scope == "" || as.Scope == "" || plain.Scope == as.Scope {
+		t.Fatalf("want two scopes of dup@v1, the plain install's and lane-a's; got %q and %q", plain.Scope, as.Scope)
+	}
+
+	joined := func(who, signAs, want string) {
+		t.Helper()
+		said, err := c.Say(ctx, cockpit.SayRequest{Subject: "sha256:" + strings.Repeat("ab", 32), Template: "note",
+			Scope: "dup@v1", As: signAs, Fields: map[string]string{"note": who}})
+		if err != nil {
+			t.Fatalf("say as %s into dup@v1: %v", who, err)
+		}
+		if said.Chain == nil || said.Chain.Scope != want {
+			t.Errorf("a claim said as %s joined %+v, want scope %s", who, said.Chain, want)
+		}
+	}
+	joined("lane-a", "lane-a", as.Scope)
+	joined("the checkout", "", plain.Scope)
+}

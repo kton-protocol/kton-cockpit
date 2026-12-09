@@ -1152,14 +1152,17 @@ seed of the scope it opens and its `installed` claim — with that key, under th
 refusal (`identity.as`), made before the package is copied or anything is written. Without `as` the
 checkout's `nekton_key` signs them, as before. `say` and `say --batch` find an installation's scope by the
 seed of the key the claim is signed with, else by the checkout's own, so a claim said `--as` that key goes
-into the scope install `--as` opened.
+into the scope install `--as` opened. A scope is one signer's: `install --as` after an install of the same
+`name@label` by another key (the checkout's, or another `as`) opens a second scope of that name, seeded by
+its own key, and each signer's claims join its own.
 
 When a template declares a `by-session` field and the request leaves it out, say MUST fill it with
 the identity it signs as: the `session_id` of the identity, or the name given as `as`. A value the
 request gives is kept. This holds for every form of say: the shell, the JSON argument and the MCP tool.
 
 > **Checked by:** `TestSay_AsAnotherIdentitySignsWithThatKey`, `TestSay_FillsBySessionFromTheIdentityItSignsAs`,
-> `TestInstall_AsSignsTheSeedAndTheClaimWithTheNamedKey`.
+> `TestInstall_AsSignsTheSeedAndTheClaimWithTheNamedKey`,
+> `TestInstall_AsAfterAPlainInstallOpensASecondScopeOfThatName`.
 
 ### 8.8 Where a record lives in improve
 
