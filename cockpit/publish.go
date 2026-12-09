@@ -86,6 +86,11 @@ type PublishRequest struct {
 	// them; the kernel's rules apply and the cockpit adds none. Covered: part of the record's identity and
 	// action key. An empty list is no conditions.
 	Conditions []core.Condition `json:"conditions,omitempty" jsonschema:"optional: what this result depended on that the record cannot pin, each {kind, ref?} (e.g. {kind: host, ref: <the VM>}); marks the foton conditional (kton SPEC §6.2)"`
+	// Regenerable names inputs, each one of Inputs, that the record names by hash but that are not
+	// committed and get no locator: files whose bytes anyone holding the repository writes again exactly,
+	// such as the folder of a git range (ADR-030), so committing them would add nothing a reproduction
+	// needs. Go only: a caller that stages such files says so (workflowmod).
+	Regenerable []string `json:"-"`
 }
 
 // ParseCondition reads one condition as `plankton author --condition` does: KIND or KIND=REF, split
@@ -254,6 +259,13 @@ func (c *Cockpit) Publish(ctx context.Context, in PublishRequest) (*PublishResul
 		return nil, err
 	}
 	allPaths := append(append([]string{}, in.Inputs...), in.Outputs...)
+	if len(in.Regenerable) > 0 {
+		for _, p := range in.Regenerable {
+			if !slices.Contains(in.Inputs, p) {
+				return nil, Refuse("argument", "SPEC §7.5", "regenerable %s is not one of the inputs", p)
+			}
+		}
+	}
 
 	// a session only gets three narrow verbs; the cockpit owns key hygiene — but without this check,
 	// publish is a general "commit and push any path in this repo" primitive, since git itself
@@ -408,6 +420,11 @@ func (c *Cockpit) Publish(ctx context.Context, in PublishRequest) (*PublishResul
 	// A rejected push is NOT a failed publish. The commit is made, its sha is real, and the
 	// permalinks built from it will resolve the moment somebody pushes — so the record is still
 	// worth writing, and throwing it away also throws away the container run that produced it.
+	// A regenerable input passed the path check above with every other path; it is recorded by hash and
+	// left out of the commit (ADR-030).
+	allPaths = slices.DeleteFunc(allPaths, func(p string) bool {
+		return slices.Contains(in.Regenerable, p) && !slices.Contains(in.Outputs, p)
+	})
 	rev, err := Persist(ctx, cfg, allPaths, "publish: "+in.Cmd)
 	if err != nil {
 		return nil, Refuse(StoreCode(err), "", "git commit of inputs+outputs failed: %v", err)
@@ -815,7 +832,7 @@ func resolveBase(cfg *config.Config, in *PublishRequest) (string, error) {
 		}
 		return out
 	}
-	in.Inputs, in.Outputs = mapAll(in.Inputs), mapAll(in.Outputs)
+	in.Inputs, in.Outputs, in.Regenerable = mapAll(in.Inputs), mapAll(in.Outputs), mapAll(in.Regenerable)
 	for _, d := range []*string{&in.OutputDir, &in.OutputsIn} {
 		if *d != "" {
 			if j := mapAll([]string{*d}); len(j) == 1 {

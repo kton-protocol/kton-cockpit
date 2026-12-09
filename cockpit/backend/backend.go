@@ -161,6 +161,23 @@ type Fetcher interface {
 	Fetch(ctx context.Context, uri string) ([]byte, error)
 }
 
+// RangeWriter writes the commits since..commit of the repository as a shallow bare repository of plain
+// files (ADR-030): one pack and its index holding every commit, tree and blob of the range and each
+// boundary commit with its full tree, a shallow file naming the boundary commits, refs/heads/range at
+// commit, refs/range/since, one refs/range/boundary/<hash> per boundary commit, HEAD and config. The bytes
+// MUST follow from the range alone, so two producers of one step on one range record the same inputs.
+type RangeWriter interface {
+	// WriteRange checks the range first and refuses it with a *RangeRefused, writing nothing: since or
+	// commit not a full hash, not a commit of this repository, since not an ancestor of commit, or since
+	// equal to commit. Then it writes into dir, which must not exist or be empty.
+	WriteRange(ctx context.Context, r Repo, since, commit, dir string) error
+}
+
+// RangeRefused is WriteRange's answer for a range that is not one of this repository's.
+type RangeRefused struct{ Reason string }
+
+func (e *RangeRefused) Error() string { return e.Reason }
+
 // Proposal is the repo block a backend would bind a folder with, for `cockpit init`.
 type Proposal struct {
 	// Root is where the configuration goes: the repository's root, as Binder.Root names it.
