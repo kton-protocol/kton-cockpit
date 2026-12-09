@@ -45,7 +45,7 @@ func datasetKey(inputs []binaries.Input, keys []ed25519.PublicKey, view string) 
 	for _, in := range inputs {
 		for _, dir := range []string{in.PlanktonDir, in.NektonDir} {
 			regs = append(regs, regIRI(dir))
-			st, err := binaries.ReadStat(dir)
+			st, err := readStat(dir)
 			if err != nil {
 				unread = true
 				continue
@@ -72,6 +72,9 @@ func datasetKey(inputs []binaries.Input, keys []ed25519.PublicKey, view string) 
 	}
 	return slot, digest(append(append(parts, ids...), "view="+view))
 }
+
+// readStat reads a registry's Stat for a query: binaries.ReadStat, which a test replaces to read one Racy.
+var readStat = binaries.ReadStat
 
 func digest(parts []string) string {
 	b, _ := json.Marshal(parts)
