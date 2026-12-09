@@ -84,6 +84,26 @@ async function vsc(title) {
   await page.keyboard.press("Enter");
   await page.waitForTimeout(400);
 }
+/**
+ * Run fn at another viewport size and put the old one back whatever fn does (C2.5 once left the window at 900 px when its step failed, and
+ * every width-sensitive step after it failed too: FLAKE-531). The size is the one in force when this is called, never a remembered number.
+ */
+async function withViewport(size, fn) {
+  const before = page.viewportSize();
+  await page.setViewportSize(size);
+  try {
+    return await fn();
+  } finally {
+    await page.setViewportSize(before);
+    await page.waitForTimeout(300);
+  }
+}
+/** The status bar items as text (the ask gate's "kton: n waiting" and the index's state among them): what a failed step was waiting on. */
+async function statusBarItems() {
+  return page
+    .evaluate(() => [...document.querySelectorAll(".statusbar-item")].map((e) => (e.getAttribute("aria-label") || e.textContent || "").replace(/\s+/g, " ").trim()).filter(Boolean))
+    .catch((e) => [`(the status bar could not be read: ${String(e?.message ?? e).split("\n")[0]})`]);
+}
 async function fitAt(name, focus) {
   const size = page.viewportSize();
   const shots = process.env.SHOTS_DIR;
@@ -193,7 +213,8 @@ async function diagnostics(name) {
   walk(`${WORK}/cs/data/logs`);
   // oldest first, so the last lines are the newest window's (a name order puts window10 before window2)
   const output = files.sort((a, b) => statSync(a).mtimeMs - statSync(b).mtimeMs).map((f) => readFileSync(f, "utf8")).join("\n").split("\n").slice(-400).join("\n");
-  writeFileSync(`${OUT}/${name}.json`, JSON.stringify({ notifications, output }, null, 2));
+  const statusBar = await statusBarItems();
+  writeFileSync(`${OUT}/${name}.json`, JSON.stringify({ notifications, statusBar, output }, null, 2));
   current?.checks.push({ ok: true, message: `diagnostics written: ${name}.json (${notifications.length} notifications, ${output.split("\n").length} output lines)` });
 }
 /** A named check inside a step: recorded, and a failure fails the step. */
@@ -646,13 +667,38 @@ await step("C1", 3, "a diagram in the composition: drawn in the sandboxed Mermai
 });
 
 // ---- layout (ktonpkg v0.9.5, VERTICLE-HOSTS §17): kton-web-test's test-layout, opened from its review-view entry
-const layout = () => frameWithSel('[data-composition="kton-web-test/test-layout"]');
+const LAYOUT_SEL = '[data-composition="kton-web-test/test-layout"]';
+// the wait follows the runner like the other waits (PT), and a miss says what the window was waiting on: the ask gate's "kton: n waiting" (FLAKE-531)
+const layout = async (timeout = PT(30000)) => {
+  try {
+    return await frameWithSel(LAYOUT_SEL, timeout);
+  } catch (e) {
+    throw new Error(`${e.message} (status bar: ${(await statusBarItems()).filter((t) => /kton|waiting|index/i.test(t)).join(" | ") || "nothing of kton"})`);
+  }
+};
+// open the layout from its review entry; a click the tree lost under a re-render is tried once more before the long wait
+const openLayout = async () => {
+  await openReview(P1_TITLE, "Review · Test layout", "kton-web-test");
+  try {
+    return await frameWithSel(LAYOUT_SEL, 15000);
+  } catch {
+    await openReview(P1_TITLE, "Review · Test layout", "kton-web-test");
+    return layout();
+  }
+};
+// C2.2 and later need the panel C2.1 opened: when it is gone (C2.1 failed, or was never reached) it is opened again here, so one failure is one failure
+const ensureLayout = async () => {
+  try {
+    return await frameWithSel(LAYOUT_SEL, 3000);
+  } catch {
+    return openLayout();
+  }
+};
 const boxIn = (f, sel) => f.locator(sel).first().evaluate((e) => { const r = e.getBoundingClientRect(); return { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height) }; });
 const selectedTab = async (f) => (await f.locator('[data-layout="tabs"] [role="tab"][aria-selected="true"]').first().innerText()).trim();
 
 await step("C2", 1, "grid: filter | record | side side by side, 2fr wider than 1fr, side's second row an empty cell", async () => {
-  await openReview(P1_TITLE, "Review · Test layout", "kton-web-test");
-  const f = await layout();
+  const f = await openLayout();
   await f.locator('#kton-root[data-settled="true"]').waitFor({ timeout: PT(30000) });
   const grid = f.locator('.kton-composition > [data-layout="grid"]');
   check((await grid.getAttribute("data-mode")) === "wide", "wide in this editor", "wide", await grid.getAttribute("data-mode"));
@@ -665,7 +711,7 @@ await step("C2", 1, "grid: filter | record | side side by side, 2fr wider than 1
 });
 
 await step("C2", 2, "tabs: History open first; Details mounts on first show; arrow keys and End move", async () => {
-  const f = await layout();
+  const f = await ensureLayout();
   check((await selectedTab(f)) === "History", "History is the active tab", "History", await selectedTab(f));
   check((await f.locator('[data-use="main/details#d"]').count()) === 0, "Details not mounted before it is shown", 0, await f.locator('[data-use="main/details#d"]').count());
   await f.locator('[role="tab"]', { hasText: "Details" }).click();
@@ -678,7 +724,7 @@ await step("C2", 2, "tabs: History open first; Details mounts on first show; arr
 });
 
 await step("C2", 3, "split: 0.3 on the left; the divider moves by keys (ArrowRight: 0.35)", async () => {
-  const f = await layout();
+  const f = await ensureLayout();
   const [l, r] = [await boxIn(f, '[data-cell="left"]'), await boxIn(f, '[data-cell="right"]')];
   const share = l.w / (l.w + r.w);
   check(Math.abs(share - 0.3) <= 0.05, "the left part has 0.3 of the width", 0.3, Number(share.toFixed(3)));
@@ -689,7 +735,7 @@ await step("C2", 3, "split: 0.3 on the left; the divider moves by keys (ArrowRig
 });
 
 await step("C2", 4, "a webview reload restores the open tab and the ratio (host-held view state)", async () => {
-  let f = await layout();
+  let f = await ensureLayout();
   const load = await f.locator("#kton-root").getAttribute("data-load");
   await page.waitForTimeout(1500); // the frame reports its state
   await runCommand("Developer: Reload Webviews");
@@ -709,21 +755,23 @@ await step("C2", 4, "a webview reload restores the open tab and the ratio (host-
 });
 
 await step("C2", 5, "narrow: an editor narrower than host.narrow (640) turns the grid into tabs; wide again after", async () => {
-  await page.setViewportSize({ width: 900, height: 4500 });
-  let f = await layout();
-  await f.locator('.kton-composition > .kton-layout[data-mode="narrow"]').waitFor({ timeout: PT(15000) });
-  const w = (await boxIn(f, "#kton-root")).w;
-  const top = await f.locator('.kton-composition > .kton-layout > [role="tablist"] [role="tab"]').allInnerTexts();
-  check(JSON.stringify(top.map((t) => t.trim())) === JSON.stringify(["Filter", "Record", "Side"]), "the top parts became tabs", ["Filter", "Record", "Side"], top);
-  current.checks.push({ ok: true, message: `narrow at a composition width of ${w}px (window 900px)` });
-  await shot("c2-narrow");
-  await page.setViewportSize({ width: 1600, height: 4500 });
-  f = await layout();
+  await ensureLayout();
+  // the window goes back to its own size whatever happens in here: a failure here once left every later step at 900 px
+  await withViewport({ width: 900, height: 4500 }, async () => {
+    const f = await layout();
+    await f.locator('.kton-composition > .kton-layout[data-mode="narrow"]').waitFor({ timeout: PT(15000) });
+    const w = (await boxIn(f, "#kton-root")).w;
+    const top = await f.locator('.kton-composition > .kton-layout > [role="tablist"] [role="tab"]').allInnerTexts();
+    check(JSON.stringify(top.map((t) => t.trim())) === JSON.stringify(["Filter", "Record", "Side"]), "the top parts became tabs", ["Filter", "Record", "Side"], top);
+    current.checks.push({ ok: true, message: `narrow at a composition width of ${w}px (window 900px)` });
+    await shot("c2-narrow");
+  });
+  const f = await layout();
   await f.locator('.kton-composition > .kton-layout[data-mode="wide"]').waitFor({ timeout: PT(15000) });
 });
 
 await step("C2", 6, "the layouts ran under the composition frame's strict CSP: no violation, no style attribute needed", async () => {
-  const f = await layout();
+  const f = await ensureLayout();
   const v = await f.locator("#kton-root").getAttribute("data-csp-violations");
   check(!v || v === "0", "no CSP violation", "0", v ?? "0");
   check(leaked.length === 0, "nothing left the page", 0, leaked);
@@ -2614,10 +2662,8 @@ if (selected("A")) {
   });
 
   await step("A", 1.2, "with the sidebar open at 400 px (an editor pane of about 180 px), the head and each tab fit without scrolling sideways", async () => {
-    const size = page.viewportSize();
-    try {
-      // the sidebar stays as it is (open): nothing is closed or joined here, unlike fitAt's 400 px pass
-      await page.setViewportSize({ width: 400, height: 900 });
+    // the sidebar stays as it is (open): nothing is closed or joined here, unlike fitAt's 400 px pass
+    await withViewport({ width: 400, height: 900 }, async () => {
       await page.waitForTimeout(800);
       const f = await archFrame();
       for (const id of ["head", "incoming", "compositions", "templates", "installed", "data"]) {
@@ -2627,10 +2673,7 @@ if (selected("A")) {
         const r = await sideways();
         check(r.checked > 0 && r.wide.length === 0, `${id}: nothing scrolls sideways with the sidebar open at 400 px`, 0, r.checked ? r.wide : "no block found");
       }
-    } finally {
-      await page.setViewportSize(size);
-      await page.waitForTimeout(500);
-    }
+    });
   });
 
   await step("A", 1.5, "the head counts this window's own registry, and Templates agrees with what Packages lists", async () => {
@@ -2668,8 +2711,15 @@ if (selected("A")) {
     await page.locator(".tab", { hasText: "Architecture" }).first().click();
     // a refused package is a row with its state and reason, and its name is in no other tab's tables
     const again = await tab(await archFrame(), "installed");
-    const state = await again.locator('tbody tr[data-row]', { hasText: "hostile-pin" }).first().locator('td[data-col="state"]').textContent().catch(() => "");
-    check(/^refused|not admitted/.test((state ?? "").trim()), "the package the shell refuses is a row with its state", "refused …", state);
+    // the row is there or the step says it is not; its state is the cell's text, or, in an editor under 560 px, the line-2 item under it (the rows
+    // block moves it there): never a swallowed miss (FLAKE-531: a window left at 900 px read "" and the cause was lost)
+    const pinRow = again.locator('tbody tr[data-row]', { hasText: "hostile-pin" }).first();
+    await pinRow.waitFor({ timeout: PT(15000) });
+    const stateCell = pinRow.locator('td[data-col="state"]');
+    const state = (await stateCell.count())
+      ? ((await stateCell.first().textContent()) ?? "").trim()
+      : ((await pinRow.locator("xpath=following-sibling::tr[1]").locator('span[data-col="state"]').first().textContent({ timeout: 5000 })) ?? "").replace(/^\s*State\s*/i, "").trim();
+    check(/^refused|not admitted/.test(state), "the package the shell refuses is a row with its state", "refused …", `${state} (window ${page.viewportSize()?.width} px)`);
     for (const other of ["compositions", "templates"]) {
       const p = await tab(await archFrame(), other);
       check(!((await p.textContent()) ?? "").includes("hostile-pin"), `${other}: nothing of the refused package`, false, true);
