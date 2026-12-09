@@ -367,7 +367,7 @@ export function mount(el, ctx) {
     const ageCol = Array.isArray(o.age) ? o.age[0] : o.age;
     const times = ageCol ? counted.map((r) => Date.parse(value(r[ageCol]))).filter(Number.isFinite) : [];
     const oldest = times.length ? ageOf(new Date(Math.min(...times)).toISOString(), Date.now()) || "-" : "-";
-    return `<p class="answer-line" data-answer-line>${esc(answerText(o.answerLine, counted, oldest, value))}${cutN ? ` <span class="kton-muted" data-cut-of>(of the first ${cutOf(cutN)})</span>` : ""}</p>`;
+    return `<p class="answer-line" data-answer-line>${esc(answerText(o.answerLine, counted, oldest, value))}${cutN ? ` <span class="kton-muted" data-cut-of>(of the first ${cutOf(cutN)})</span>` : ""}${unread.length ? ` <span class="kton-muted" data-unread-of>${esc(withoutWords(unread))}</span>` : ""}</p>`;
   };
   const caption = () => (o.caption ? `<p class="kton-muted" data-area-caption>${esc(o.caption)}</p>` : "");
   // one line per rule this query checks: passed, findings (n), or not run (why)
@@ -407,6 +407,8 @@ export function mount(el, ctx) {
   const filterVals = {};
   // the answer stopped at the query's limit: how many rows it holds (0: it is whole); the counts then are of those rows only
   let cutN = 0;
+  // sources the cockpit left out of the answer (`unreadSources`, only code source.unreadable): said under the title, and on the counts
+  let unread = [];
   const cutOf = (n) => Number(n).toLocaleString("en");
   const draw = (vars, rows) => {
     lastDraw = [vars, rows];
@@ -490,7 +492,7 @@ export function mount(el, ctx) {
     const page = paging
       ? `<div class="kton-pager" data-pager data-page="${back.length + 1}"><span class="kton-muted">Page ${back.length + 1} · rows ${back.length * pageSize + (rows.length ? 1 : 0)}–${back.length * pageSize + rows.length}</span>${back.length ? ` <button type="button" class="small" data-page-prev>Previous</button>` : ""}${pageSize && rows.length >= pageSize ? ` <button type="button" class="small" data-page-next>Next</button>` : ""}</div>`
       : "";
-    el.innerHTML = `${o.title ? `<h3 data-block-title>${esc(o.title)}</h3>` : ""}${answer}${cutN ? `<p class="kton-muted" data-cut-note>Showing the first ${cutOf(cutN)} rows; the query has more</p>` : ""}${reviewedNote()}${caption()}${filterHtml ? `<div class="kton-refine" data-filter>${filterHtml}</div>` : ""}${tilesHtml}${cutN && tilesHtml ? `<p class="kton-muted" data-cut-of-tiles>(counts of the first ${cutOf(cutN)})</p>` : ""}${markLine(rows)}${ruleStates(rows)}${choices ? `<div class="kton-refine" data-refines>${choices}</div>` : ""}${body}${page}${actButtons()}`;
+    el.innerHTML = `${o.title ? `<h3 data-block-title>${esc(o.title)}</h3>` : ""}${answer}${cutN ? `<p class="kton-muted" data-cut-note>Showing the first ${cutOf(cutN)} rows; the query has more</p>` : ""}${unread.length ? unreadNote(esc, unread) : ""}${reviewedNote()}${caption()}${filterHtml ? `<div class="kton-refine" data-filter>${filterHtml}</div>` : ""}${tilesHtml}${cutN && tilesHtml ? `<p class="kton-muted" data-cut-of-tiles>(counts of the first ${cutOf(cutN)})</p>` : ""}${unread.length && tilesHtml ? `<p class="kton-muted" data-unread-of-tiles>${esc(withoutWords(unread))}</p>` : ""}${markLine(rows)}${ruleStates(rows)}${choices ? `<div class="kton-refine" data-refines>${choices}</div>` : ""}${body}${page}${actButtons()}`;
     for (const mb of el.querySelectorAll(".mb[data-lo]")) for (const k of ["lo", "hi", "pt", "t"]) mb.style.setProperty(`--${k}`, mb.dataset[k]);
     for (const b of el.querySelectorAll("button[data-art]")) {
       b.addEventListener("click", (ev) => {
@@ -633,6 +635,7 @@ export function mount(el, ctx) {
         rows = rows.filter((x) => Number(value(x[col])) >= Number(min));
       }
       cutN = r?.truncated ? (r?.results?.bindings ?? []).length : 0;
+      unread = unreadOf(r?.unreadSources);
       draw(vars, rows);
     },
     (e) => {
@@ -1357,4 +1360,34 @@ function failedBlock(el, e, o) {
   const f = globalThis.ktonWorkbench?.failed;
   if (f) return f(el, e, o);
   el.innerHTML = `${o.before ?? ""}<div class="callout error" data-area-error role="alert"><p>${o.esc(e?.message ?? String(e))}</p></div>`;
+}
+
+// ---- sources the cockpit could not read (kton-cockpit #554, ui-design 09.12.)
+
+/** The sources an answer left out: only code source.unreadable counts (a source the window may not read is never named: the visibility rule). */
+export function unreadOf(list) {
+  return (Array.isArray(list) ? list : []).filter((u) => u && typeof u === "object" && u.code === "source.unreadable" && typeof u.name === "string" && u.name).map((u) => ({ name: u.name, reason: typeof u.reason === "string" ? u.reason : "" }));
+}
+/** The first clause of a reason: up to the first ";", ": " or newline ("git fetch failed: remote hung up" is "git fetch failed"). */
+export function firstClause(reason) {
+  return String(reason ?? "").split(/;|: |\n/)[0].trim();
+}
+/** The names as the line says them: "a", "a and b", "3 sources". */
+export function sourceWords(list) {
+  return list.length === 1 ? list[0].name : list.length === 2 ? `${list[0].name} and ${list[1].name}` : `${list.length} sources`;
+}
+/** The suffix of the answer line and the tile counts: "· without a", "· without a and b", "· without 3 sources". */
+export function withoutWords(list) {
+  return `\u00b7 without ${sourceWords(list)}`;
+}
+/** The line under the block title and its tooltip: one source says its reason (first clause); two or more name themselves or count; the tooltip has every full reason. */
+export function unreadLine(list) {
+  const why = list.length === 1 && firstClause(list[0].reason) ? ` (${firstClause(list[0].reason)})` : "";
+  const text = list.length === 1 ? `${list[0].name} couldn't be read${why}: these rows may be incomplete` : `${sourceWords(list)} couldn't be read: these rows may be incomplete`;
+  const tip = list.map((u) => `${u.name}: ${u.reason || "couldn't be read"}`).join("\n");
+  return { text, tip };
+}
+function unreadNote(esc, list) {
+  const l = unreadLine(list);
+  return `<p class="wb-unread" data-unread-note title="${esc(l.tip)}">${esc(l.text)}</p>`;
 }

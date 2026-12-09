@@ -235,6 +235,8 @@ html { scroll-padding-top: calc(var(--wb-top-h, 0px) + 8px); }
 /* a muted row (the muted option): the whole row in the muted colour; its line-2 note leads */
 tr.row-muted > td, tr.row-muted > td a { color: var(--wb-muted); }
 /* tileFilter: a count per value that is the column's filter; tier-1 values full size, the others small in one band (three per row at 352 px) */
+/* sources the cockpit could not read (kton-cockpit #554): one line under the title, in the warning colour */
+.wb-unread { color: var(--wb-warn-fg); font-size: 12px; margin: 2px 0 6px; overflow-wrap: anywhere; }
 .wb-tiles { margin: 6px 0 10px; display: grid; gap: 8px; container: tiles / inline-size; }
 .wb-tiles .tiles-big { display: flex; flex-wrap: wrap; gap: 8px; }
 /* tier 2: smaller than tier 1: the number (15 px, 600) and its label on one line, about 36 px high; three to a row, one band of six from 800 px
