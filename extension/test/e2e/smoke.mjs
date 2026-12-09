@@ -170,11 +170,30 @@ async function step(flow, n, title, fn) {
     console.log(`FAIL ${flow}.${n} ${title}: ${current.error}`);
     if (process.env.FAILFAST === "1") console.log(String(e?.message ?? e));
     await shot(`fail-${flow}-${n}`).catch(() => {});
+    await diagnostics(`diag-${flow}-${n}`).catch(() => {});
   }
   current.ms = Date.now() - t0;
   if (current.ok && current.checks.length === 0) current.checks.push({ ok: true, message: "passed" });
   results.push(current);
   current = null; // between steps (a flow's setup) nothing is recorded into the last step
+}
+/**
+ * What a failed step leaves besides its picture: the notifications on screen (toasts and the centre's list) and the text of the
+ * "kton workbench" output channel as code-server logs it, in one JSON file next to the shots (CI uploads the whole directory; only
+ * PNG and JSON are kept there).
+ */
+async function diagnostics(name) {
+  const notifications = await page
+    .evaluate(() => [...document.querySelectorAll(".notification-toast, .notification-list-item")].map((e) => (e.textContent ?? "").replace(/\s+/g, " ").trim().slice(0, 300)))
+    .catch((e) => [`(notifications could not be read: ${String(e?.message ?? e).split("\n")[0]})`]);
+  const files = [];
+  const walk = (d) => {
+    for (const f of existsSync(d) ? readdirSync(d, { withFileTypes: true }) : []) f.isDirectory() ? walk(`${d}/${f.name}`) : /kton cockpit workbench\.log$/.test(f.name) && files.push(`${d}/${f.name}`);
+  };
+  walk(`${WORK}/cs/data/logs`);
+  const output = files.map((f) => readFileSync(f, "utf8")).join("\n").split("\n").slice(-400).join("\n");
+  writeFileSync(`${OUT}/${name}.json`, JSON.stringify({ notifications, output }, null, 2));
+  current?.checks.push({ ok: true, message: `diagnostics written: ${name}.json (${notifications.length} notifications, ${output.split("\n").length} output lines)` });
 }
 /** A named check inside a step: recorded, and a failure fails the step. */
 function check(ok, message, expected, received) {
@@ -1085,13 +1104,42 @@ await step("S1", 8, "the identity verb, for real: with verbs.identity on, the st
 });
 
 await step("S7", 1, "cockpit missing: one clear error with the setting to check; the views say no data", async () => {
-  setWorkspace({ "kton.cockpit.path": "/nonexistent/cockpit" });
-  await toast(/cannot read the cockpit: cannot run \/nonexistent\/cockpit.*kton\.cockpit\.path/).waitFor({ timeout: PT(30000) });
-  await status().getByText(/polling: error · no data · cockpit/).waitFor({ timeout: PT(15000) });
-  await row("No data: the cockpit cannot be read").waitFor();
-  await shot("s7-missing");
-  await clearToasts();
-  setWorkspace({ "kton.cockpit.path": `${WORK}/bin/cockpit-faults` });
+  // Test-side polling, never the page's own: waitForFunction would not run under the webview's strict CSP, and this is a plain page too.
+  const until = async (what, probe, timeout) => {
+    const end = Date.now() + timeout;
+    let last = "";
+    for (;;) {
+      if (await probe().catch((e) => ((last = String((e && e.message) || e).split("\n")[0]), false))) return;
+      if (Date.now() > end) throw new Error(`timed out waiting for ${what}${last ? `; last error: ${last}` : ""}`);
+      await page.waitForTimeout(100);
+    }
+  };
+  let toastSeen = false;
+  try {
+    setWorkspace({ "kton.cockpit.path": "/nonexistent/cockpit" });
+    // the state decides: the poll failed with no data (the status line, the Home row). The toast comes and goes, and a missed one
+    // does not make the cockpit readable; it is an extra check, never the gate.
+    await until("the status line says the poll failed with no data", async () => {
+      if ((await toast(/cannot read the cockpit: cannot run \/nonexistent\/cockpit.*kton\.cockpit\.path/).count()) > 0) toastSeen = true;
+      return (await status().getByText(/polling: error · no data · cockpit/).count()) > 0;
+    }, PT(45000));
+    await until("Home says there is no data", async () => (await rowCount("No data: the cockpit cannot be read")) > 0, PT(15000));
+    // the status item's tooltip carries the whole error: the cockpit that could not be run and the setting to check
+    await status().getByText(/polling: error · no data · cockpit/).first().hover();
+    let tip = "";
+    await until("the status item's tooltip names the cockpit and the setting", async () => {
+      tip = (await page.locator(".monaco-hover").allInnerTexts()).join("\n").replace(/\u00a0/g, " ");
+      if ((await toast(/cannot read the cockpit: cannot run \/nonexistent\/cockpit.*kton\.cockpit\.path/).count()) > 0) toastSeen = true;
+      return /cannot run \/nonexistent\/cockpit/.test(tip) && /kton\.cockpit\.path/.test(tip);
+    }, PT(15000));
+    check(/cannot run \/nonexistent\/cockpit/.test(tip) && /kton\.cockpit\.path/.test(tip), "the error names the cockpit that could not be run and the setting to check");
+    current.checks.push({ ok: true, message: toastSeen ? "the error toast named the setting" : "the error toast was not seen (the state shows the error)" });
+    await shot("s7-missing");
+    await clearToasts();
+  } finally {
+    // whatever happened above, the window goes back to the faults wrapper: the steps after this one (and the architecture flow) need a cockpit
+    setWorkspace({ "kton.cockpit.path": `${WORK}/bin/cockpit-faults` });
+  }
   await status().getByText(new RegExp(`(?:events|poll ${POLL_S} s) .* cockpit-faults$`)).waitFor({ timeout: PT(30000) });
   // the rebuilt window has data again (a fresh workbench has none until its first good poll)
   await row("Seeded during the run").waitFor({ timeout: PT(30000) });
