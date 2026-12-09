@@ -2,6 +2,7 @@
 // src/ui/controller.ts and tested without VS Code. Ids live under `ktonWorkbench.` so the recorder
 // extension (its own `kton.` commands and `kton` view container) can run beside it.
 
+import { lateNotice } from "./transport/late.js";
 import { SupportWriter, withProblems } from "./support/view-now.js";
 import { GUARD_MODES, type GuardMode } from "./composition/area.js";
 import { AskGate, gated, gatedBackground } from "./transport/gate.js";
@@ -664,12 +665,13 @@ async function build(host: VsHost): Promise<void> {
     // kton-review W1 on #196: an answer to a request already failed came after all. A say among them may have
     // signed: name the claim and refresh, so the claim shows (it is never signed again).
     stdio.onLateAnswer = (a) => {
-      const claim = (a.result as { claimId?: unknown } | undefined)?.claimId;
-      if (a.method === "say" && typeof claim === "string") {
-        host.log(`say answered after all (it had failed: ${a.failed}): signed ${claim}`);
-        host.info(`The say that failed (${a.failed}) was signed after all: ${claim}`);
-        void wb?.refreshNow();
-      } else host.log(`${a.method} answered after all (it had failed: ${a.failed})${a.error ? `: error ${String(a.error.code)} ${a.error.message ?? ""}` : ""}`);
+      const n = lateNotice(a);
+      host.log(n.log);
+      if (n.info) {
+        if (n.warn) void vscode.window.showWarningMessage(n.info);
+        else host.info(n.info);
+      }
+      if (n.refresh) void wb?.refreshNow();
     };
   }
   // Each key's id from its public half in the keyring (never a label), checked against doctor's answer

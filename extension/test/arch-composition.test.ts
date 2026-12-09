@@ -148,7 +148,7 @@ test("arch: head: eyebrow with the registry and the cockpit, the time read, the 
 });
 
 test("arch: empty states say what will appear; a world with nothing installed still plans", async () => {
-  const o: ArchOptions = { ...opts({ total: ok(0), scopes: ok([]), config: ok({ path: "/r/.kton/cockpit.config.json", sessionId: "s", config: {} }), federation: ok([]), templates: ok([]) }), loaded: { packages: {}, entries: [], controls: new Map(), refusals: [], notAdmitted: [], byHash: new Map() }, listing: { packages: [] }, templates: [], queries: [] };
+  const o: ArchOptions = { ...opts({ total: ok(0), scopes: ok([]), config: ok({ path: "/r/.kton/cockpit.config.json", sessionId: "s", config: {} }), federation: ok([]), templates: ok([]) }), loaded: { packages: {}, entries: [], controls: new Map(), refusals: [], notAdmitted: [], versions: [], byHash: new Map() }, listing: { packages: [] }, templates: [], queries: [] };
   const b = archComposition(o);
   const d = b.decl as unknown as Decl;
   const text = (id: string) => (d.parts[1]?.parts?.flatMap((t) => t.blocks).find((x) => x["id"] === id) as { options: { emptyText: string } }).options.emptyText;
@@ -373,4 +373,15 @@ test("arch: a refused branch mismatch is the head's error line, with the fix on 
   const plain = archComposition(opts());
   assert.deepEqual((plain.decl as unknown as { parts: Array<{ layout?: unknown }> }).parts[1]?.layout, { type: "tabs" }, "no tab named: the first");
   assert.deepEqual((archComposition({ ...opts(), activeTab: "nonsense" }).decl as unknown as { parts: Array<{ layout?: unknown }> }).parts[1]?.layout, { type: "tabs" }, "a tab the view does not have is ignored");
+});
+
+test("arch: a row of an installed version that is not the loaded one reads 'installed, not loaded: <8 hex of the used> is used'", () => {
+  const f = fixture();
+  const alpha = f.listing.packages.find((p) => p.name === "alpha");
+  assert.ok(alpha);
+  const used = `sha256:${"9".repeat(64)}`;
+  const o = { ...opts(), loaded: { ...f.loaded, versions: [{ name: "alpha", used, others: [alpha.revision] }] } };
+  const rows = archComposition(o).tables.installed.rows;
+  assert.equal(rows.find((r) => r["package"] === "alpha")?.["state"], "installed, not loaded: 99999999 is used");
+  assert.equal(rows.find((r) => r["package"] === "beta")?.["state"], "admitted", "other packages are as before");
 });

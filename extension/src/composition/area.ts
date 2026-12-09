@@ -269,6 +269,14 @@ export class PackagesArea {
           refused.add(`package:${r.package}`);
           this.problems?.report({ key: `package:${r.package}`, kind: "package", where: r.package, message: `Package ${r.package} not loaded: ${r.file ? `${r.file}: ` : ""}${r.reason}`, lines: [line] });
         }
+        // a name with several allowed versions loads one: say which, once per name (cleared when only one is listed)
+        for (const v of this.loaded.versions) {
+          const key = `package:${v.name}#versions`;
+          const h8 = (r: string) => r.replace(/^sha256:/, "").slice(0, 8);
+          const message = `Package ${v.name}: using ${h8(v.used)}, not ${v.others.map(h8).join(", ")} (${v.others.length + 1} versions allowed; keep one in the allow list)`;
+          refused.add(key);
+          this.problems?.report({ key, kind: "package", where: v.name, message, lines: [message] });
+        }
         this.problems?.endPass("package:");
         // a package that loads now (or is gone) is no problem any more
         this.problems?.sync("package:", refused);

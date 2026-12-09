@@ -88,6 +88,8 @@ export interface UiPackage {
   readonly label: string;
   readonly dir: string;
   readonly allowed: boolean;
+  /** the cockpit's mark for the install of a name that is used (kton-cockpit: packages.Usable, coming to ui list): see `pickVersion` */
+  readonly usable?: boolean;
   readonly ui: readonly UiEntry[];
   readonly blocks: readonly Readonly<Record<string, unknown>>[];
   readonly compositions: readonly Readonly<Record<string, unknown>>[];
@@ -223,6 +225,7 @@ export function assertUiListing(v: unknown): UiListing {
       label: str(p, "label", what, failed) ?? "",
       dir: str(p, "dir", what) ?? "",
       allowed: typeof p["allowed"] === "boolean" ? p["allowed"] : bad(`${what}.allowed must be a boolean`),
+      ...(typeof p["usable"] === "boolean" ? { usable: p["usable"] } : {}),
       ui,
       blocks: list(p["blocks"], `${what}.blocks`).map((b, j) => obj(b, `${what}.blocks[${j}]`)),
       compositions: list(p["compositions"], `${what}.compositions`).map((c, j) => obj(c, `${what}.compositions[${j}]`)),

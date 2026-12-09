@@ -284,3 +284,86 @@ test("source: one packages read that refuses a package three times counts it onc
   await w.area.refresh();
   assert.equal(w.problems.visible()[0]?.count, 2);
 });
+
+// ---- D8: one version per package name
+
+const slotted = (label: string, edit?: (p: string, b: Buffer) => Buffer) => {
+  const f = good(label, edit);
+  const extra = ["home-tile", "review-view", "claim-check", "finding-source", "status-item"].map((slot) => ({ file: `ui/${slot}-${label}.json`, slot, label: `${slot} ${label}`, query: "q", when: { kind: "claim" } }));
+  return { ...f, pkg: { ...f.pkg, ui: [...f.pkg.ui, ...extra] } } as Fixture;
+};
+const countBy = (l: { entries: ReadonlyArray<{ slot: string }> }, slot: string) => l.entries.filter((e) => e.slot === slot).length;
+
+test("versions: two allowed versions of one name load ONE: its slot entries, packages and controls only; the problem names both; it clears when one is listed", async () => {
+  const { loadPackages } = await import("../src/packages/model.js");
+  const one = slotted("1"), two = slotted("2");
+  const both = await loadPackages({ packages: [one.pkg, two.pkg] } as UiListing, reader(one, two));
+  const alone = await loadPackages({ packages: [two.pkg] } as UiListing, reader(two));
+  for (const slot of ["home-tile", "review-view", "claim-check", "finding-source", "status-item"]) assert.ok(countBy(both, slot) > 0 && countBy(both, slot) === countBy(alone, slot), slot);
+  assert.equal(both.entries.length, alone.entries.length, "the same entries as the kept version alone");
+  assert.ok(both.entries.every((e) => e.revision === two.pkg.revision), "all from the kept (last listed) version");
+  assert.deepEqual([...both.controls.keys()], [...alone.controls.keys()]);
+  assert.deepEqual(both.versions, [{ name: "hostile-good", used: two.pkg.revision, others: [one.pkg.revision] }]);
+  assert.deepEqual(alone.versions, []);
+  // a version the cockpit marks current is the one kept, wherever it is listed
+  const marked = await loadPackages({ packages: [{ ...one.pkg, usable: true }, two.pkg] } as UiListing, reader(one, two));
+  assert.ok(marked.entries.every((e) => e.revision === one.pkg.revision));
+  // a refused newer version does not count: the older good one is the only allowed one
+  const refused = await loadPackages({ packages: [one.pkg, { ...two.pkg, refused: [{ file: "x", code: "c", reason: "r" }] }] } as UiListing, reader(one, two));
+  assert.deepEqual(refused.versions, []);
+  assert.ok(refused.entries.every((e) => e.revision === one.pkg.revision));
+
+  let current = [one, two];
+  const w = world(() => current);
+  await w.area.refresh();
+  const p = w.problems.visible().find((x) => x.key === "package:hostile-good#versions");
+  assert.equal(p?.kind, "package");
+  const h8 = (r: string) => r.replace(/^sha256:/, "").slice(0, 8);
+  assert.equal(p?.message, `Package hostile-good: using ${h8(two.pkg.revision)}, not ${h8(one.pkg.revision)} (2 versions allowed; keep one in the allow list)`);
+  assert.equal(w.problems.size, 1);
+  current = [two];
+  await w.area.refresh();
+  assert.equal(w.problems.size, 0, "one version listed: the problem is gone");
+});
+
+test("versions: the architecture view marks the other version's row 'installed, not loaded', and counts one package", async () => {
+  const { loadPackages } = await import("../src/packages/model.js");
+  const { deriveInventory } = await import("../src/arch/inventory.js");
+  const one = slotted("1"), two = slotted("2");
+  const listing = { packages: [one.pkg, two.pkg] } as UiListing;
+  const loaded = await loadPackages(listing, reader(one, two));
+  const inv = deriveInventory({ listing, loaded, templates: [], queries: [] });
+  assert.deepEqual(inv.packages.map((p) => [p.revision === one.pkg.revision, p.state]), [[true, "installed, not loaded"], [false, "admitted"]]);
+  assert.equal(inv.tiles.packages, 1);
+});
+
+test("versions: one revision installed in two places is one version: no problem, both rows admitted, one package, the entries of one install (kton-review F1)", async () => {
+  const { loadPackages } = await import("../src/packages/model.js");
+  const { deriveInventory } = await import("../src/arch/inventory.js");
+  const two = slotted("2");
+  const elsewhere = { ...two.pkg, dir: "/machine/hostile-good" };
+  const listing = { packages: [elsewhere, two.pkg] } as UiListing;
+  const loaded = await loadPackages(listing, reader(two));
+  const alone = await loadPackages({ packages: [two.pkg] } as UiListing, reader(two));
+  assert.deepEqual(loaded.versions, []);
+  assert.equal(loaded.entries.length, alone.entries.length);
+  const inv = deriveInventory({ listing, loaded, templates: [], queries: [] });
+  assert.deepEqual(inv.packages.map((p) => p.state), ["admitted", "admitted"]);
+  assert.equal(inv.tiles.packages, 1, "one package by name");
+  const w = world(() => [two, { ...two, pkg: elsewhere }]);
+  await w.area.refresh();
+  assert.equal(w.problems.size, 0);
+});
+
+test("versions: the package reveal shows the loaded revision's row, not the first listed", async () => {
+  const { loadPackages } = await import("../src/packages/model.js");
+  const { revealText } = await import("../src/arch/reveal.js");
+  const one = slotted("1"), two = slotted("2");
+  const listing = { packages: [one.pkg, two.pkg] } as UiListing;
+  const loaded = await loadPackages(listing, reader(one, two)); // the last listed (2) is loaded; both versions share the package id
+  const r = revealText({ kind: "package", package: "hostile-good" }, loaded, listing);
+  assert.ok(typeof r !== "string");
+  const shown = JSON.parse((r as { text: string }).text) as { revision: string; label: string };
+  assert.deepEqual([shown.revision, shown.label], [two.pkg.revision, "2"], "the loaded (last listed) revision's label, though its row is second");
+  assert.equal(loaded.versions[0]?.used, two.pkg.revision);
+});

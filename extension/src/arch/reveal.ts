@@ -69,7 +69,8 @@ export function revealText(t: ArchTarget, loaded: Loaded, listing: UiListing | u
   const pkg = own(loaded.packages, pkgName);
   if (!pkg) return `${pkgName === "" ? "(no package)" : pkgName} is not admitted here, so nothing of it is shown`;
   if (t.kind === "package") {
-    const row = listing?.packages.find((p) => p.name === pkgName && p.package === pkg.id) ?? listing?.packages.find((p) => p.name === pkgName);
+    // the loaded revision's row first: with two versions of a name, the first row may be the one not loaded
+    const row = listing?.packages.find((p) => p.name === pkgName && p.revision === pkg.revision) ?? listing?.packages.find((p) => p.name === pkgName && p.package === pkg.id) ?? listing?.packages.find((p) => p.name === pkgName);
     const summary = {
       package: pkg.name,
       id: pkg.id,

@@ -9,7 +9,7 @@ import type { QueryInfo, TemplateInfo } from "../transport/port.js";
 /** the manifest allows at most this many levels of nested parts */
 export const MAX_DEPTH = 8;
 
-export type PackageState = "admitted" | "not admitted" | "refused";
+export type PackageState = "admitted" | "installed, not loaded" | "not admitted" | "refused";
 
 export interface Ref {
   readonly package: string;
@@ -139,6 +139,8 @@ export interface PackageRow {
   readonly version: string;
   readonly dir: string;
   readonly state: PackageState;
+  /** "installed, not loaded": the revision of the name that is loaded instead */
+  readonly loadedRevision?: string;
   readonly refused: ReadonlyArray<{ readonly file: string; readonly code: string; readonly reason: string }>;
   /** admitted packages only */
   readonly counts?: { readonly compositions: number; readonly blocks: number; readonly templates: number; readonly queries: number };
@@ -417,11 +419,14 @@ export function deriveInventory(input: InventoryInput): Inventory {
   const uses = new Map<string, Set<string>>();
   const usedBy = new Map<string, Set<string>>();
   const link = (m: Map<string, Set<string>>, a: string, b: string): void => void m.set(a, new Set([...(m.get(a) ?? []), b]));
+  // another allowed version of the name is the one in use: this row is installed, not loaded (its content is not the loaded package's)
+  const unused = new Set((loaded.versions ?? []).flatMap((v) => v.others.map((r) => `${v.name}\0${r}`)));
+  const usedOf = new Map((loaded.versions ?? []).map((v) => [v.name, v.used]));
   const packages: PackageRow[] = listing.packages.map((p: UiPackage) => {
     const who = p.name || p.dir;
     const loadRefused = refusedAtLoad.get(who) ?? [];
     const refused = [...p.refused, ...loadRefused];
-    const state: PackageState = refused.length ? "refused" : p.allowed ? "admitted" : "not admitted";
+    const state: PackageState = refused.length ? "refused" : !p.allowed ? "not admitted" : unused.has(`${p.name}\0${p.revision}`) ? "installed, not loaded" : "admitted";
     const shown = state === "admitted";
     const mine = shown ? loaded.packages[p.name] : undefined;
     if (shown) {
@@ -449,6 +454,7 @@ export function deriveInventory(input: InventoryInput): Inventory {
       version: p.label,
       dir: p.dir,
       state,
+      ...(state === "installed, not loaded" && usedOf.get(p.name) ? { loadedRevision: usedOf.get(p.name) as string } : {}),
       refused,
       ...(mine ? { counts: { compositions: Object.keys(mine.compositions).length, blocks: Object.keys(mine.blocks).length, templates: Object.keys(mine.templates).length, queries: Object.keys(mine.queries).length }, members: roles } : {}),
       capabilities: shown ? [...(capabilities.get(p.name) ?? [])].sort() : [],
@@ -469,6 +475,6 @@ export function deriveInventory(input: InventoryInput): Inventory {
     templates,
     queries,
     edges,
-    tiles: { packages: packagesOut.filter((p) => p.state === "admitted").length, compositions: compositionsOut.length, blocks: blocks.length, templates: templates.length },
+    tiles: { packages: new Set(packagesOut.filter((p) => p.state === "admitted").map((p) => p.name)).size, compositions: compositionsOut.length, blocks: blocks.length, templates: templates.length },
   };
 }
