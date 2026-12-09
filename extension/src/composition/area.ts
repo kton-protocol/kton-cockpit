@@ -149,6 +149,12 @@ export function ruleText(s: RuleState | undefined): string {
 }
 /** A view's query may run this long in the cockpit (its default 30 s is shorter than a cold build of a federated index). */
 export const ASK_TIMEOUT_S = 110;
+/**
+ * The most rows a block's query asks for: the cockpit's own maximum (ask.go: default 1000, at most 10000). Without it a view of
+ * more than 1000 rows was cut at the default with no word (ui-dryrun's parity run: 1272 rows, the first 1000 shown). A query that
+ * has more still comes back `truncated`, and the block says so.
+ */
+export const BLOCK_ROW_LIMIT = 10000;
 /** A scope label (as `say --scope` takes it), never an IRI or a path. */
 export const SCOPE_LABEL = /^[A-Za-z][A-Za-z0-9_.-]*$/;
 
@@ -652,7 +658,7 @@ export class PackagesArea {
     if (pkg === BUILTIN && this.synthetic.has(name)) return this.synthetic.get(name);
     const owners = this.queryOwners.get(name);
     const q = this.queryNames.has(`${pkg}/${name}`) || (owners !== undefined && owners.size > 1 && owners.has(pkg)) ? `${pkg}/${name}` : name;
-    const ask = (graphs?: readonly string[]) => this.t.ask({ query: "sparql", name: q, ...(Object.keys(terms).length ? { bindTerms: terms } : {}), ...(graphs?.length ? { graphs } : {}), format: "sparql-results+json", timeoutSeconds: timeoutS }, supersede !== undefined || background ? { ...(supersede !== undefined ? { supersede } : {}), ...(background ? { background: true } : {}) } : undefined);
+    const ask = (graphs?: readonly string[]) => this.t.ask({ query: "sparql", name: q, ...(Object.keys(terms).length ? { bindTerms: terms } : {}), ...(graphs?.length ? { graphs } : {}), format: "sparql-results+json", limit: BLOCK_ROW_LIMIT, timeoutSeconds: timeoutS }, supersede !== undefined || background ? { ...(supersede !== undefined ? { supersede } : {}), ...(background ? { background: true } : {}) } : undefined);
     // a use whose narrowing was refused, or answered wide, stays wide: asked wide at once, never narrowed-then-wide each time
     const tryNarrow = narrow !== undefined && !narrow.isWide();
     let out = await ask(tryNarrow ? narrow.graphs : undefined);
@@ -673,7 +679,10 @@ export class PackagesArea {
     this.path.askWarnings?.(warnings);
     onWarnings?.(warnings);
     // the JSON-argument form answers under sparql.results (cockpit v0.5.x); read there, never as "no rows"
-    return sparqlResultsOf(out.value);
+    const res = sparqlResultsOf(out.value);
+    // the cockpit says an answer stopped at the limit (`truncated`, top level or under sparql): the block must say so, never show it as whole
+    const v = out.value as { truncated?: unknown; sparql?: { truncated?: unknown } };
+    return v.truncated === true || v.sparql?.truncated === true ? { ...res, truncated: true, limit: BLOCK_ROW_LIMIT } : res;
   }
 
   /**
@@ -1150,7 +1159,10 @@ export class PackagesArea {
         const counted = annotate && p === annotate.package && name === annotate.query ? await this.withCounts(r) : r;
         const al = approvalLinesOf(uo);
         const shown = await this.withApprovals(al ? await this.withLines(counted, al) : counted);
-        return this.path.thumb ? withThumbs(shown, this.path.thumb) : shown;
+        const done = this.path.thumb ? withThumbs(shown, this.path.thumb) : shown;
+        // a cut answer stays marked through the columns the shell adds to it
+        const cut = r0 as { truncated?: boolean; limit?: number };
+        return cut.truncated && done && typeof done === "object" && !(done as { truncated?: boolean }).truncated ? { ...(done as object), truncated: true, limit: cut.limit } : done;
       },
       bytes: (p, hash) => this.t.uiCat(p, hash),
       open: opts.open ?? ((target) => this.path.open(target, (ref) => me && noteOpened(me, ref))),

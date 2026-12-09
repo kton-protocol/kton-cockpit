@@ -75,3 +75,8 @@ test("planner: the Run traces rows use with its pickArtifact option and a sign a
   assert.equal(use.options.target, "sha256");
   assert.equal(use.acts.length, 1);
 });
+
+test("planner: chunk is a literal (\"50\"); a number is refused with the type named, and the compositions that write the string keep planning", async () => {
+  assert.equal(await planWith("rows", { chunk: "50" }), undefined);
+  assert.match((await planWith("rows", { chunk: 50 })) ?? "", /option chunk of block rows is literal; 50 is not/);
+});
