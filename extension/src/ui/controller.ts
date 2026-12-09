@@ -28,6 +28,7 @@ import { idOf, kindOf, rowsOf } from "./queries.js";
 import { ageText, isNoted, isThisWindow, namedForMe, notedOf, oldestFirst, waitingAnswers } from "./waiting.js";
 import { observed, TransportWatch } from "../transport-watch.js";
 import { SIGNED_TEXT, findSigned, isText, localPath, opensBeside, sizeText, workingState, type KeptNote } from "./signed.js";
+import type { CheckState } from "./claim-checks.js";
 import { FIELDS_QUERY, FIND_QUERY, RELATED_QUERY, claimPage, claimTitle, dayMonth, distinctClaims, fileCandidates, type SignedRow, hexOfId, pickDigits, iriOfHex, pickLabel, short8, tooShortId, type FieldRow, type RelatedRow } from "./claim.js";
 import { composePage, decisionPage, parseOptions, resultsPage, signBatchDetail, signDialogDetail, signerLabel, threadPage } from "./pages.js";
 import type { Surface, SurfaceSource } from "./surfaces.js";
@@ -1396,6 +1397,8 @@ export class Workbench {
     if (this.host.openSigned) this.host.log(await this.host.openSigned({ title: SIGNED_TEXT.tab(name, day, h8), name, hex: x.row.hex, bytes: f.bytes, beside }));
   }
 
+  /** the opening of a claim page whose checks may answer, by panel key: an older opening or a closed panel drops its answers */
+  private readonly claimChecks = new Map<string, object>();
   /** The read-only Claim page of a claim this window reads: its fields, what it refers to and what answers it. */
   async openClaim(meta: Row): Promise<string> {
     const hex = hexOfId(meta["c"]);
@@ -1435,21 +1438,44 @@ export class Workbench {
       const nodes = this.packages.slotNodes(subject);
       const withTitle: Row = { ...meta };
       const signed = await this.signedRowsOf(`sha256:${hex}`, meta["pred"], fields, await keptAsk);
-      this.host.showPanel(
-        `claim:${hex}`,
-        `Claim ${short8(hex)}`,
-        claimPage({ id: `sha256:${hex}`, meta: withTitle, fields, related, now: Date.now(), signed: signed.map((x) => x.row), slots: nodes.map((n) => ({ label: n.label, ...(n.description ? { description: n.description } : {}) })) }, nonce()),
-        (m) => {
-          const msg = (m ?? {}) as { kind?: unknown; id?: unknown; index?: unknown };
-          if (msg.kind === "open" && typeof msg.id === "string" && hexOfId(msg.id) && /^sha256:/.test(msg.id)) void this.openById(msg.id);
-          else if ((msg.kind === "signed" || msg.kind === "compare") && typeof msg.index === "number") void this.openSignedFile(signed[msg.index], msg.kind === "compare", meta["when"], (m as { width?: unknown }).width);
-          else if (msg.kind === "slot" && typeof msg.index === "number") {
-            const key = nodes[msg.index]?.command?.args[0];
-            if (typeof key === "string") void this.openSlot(key, subject);
-          }
-        },
-        !this.quiet,
-      );
+      const key = `claim:${hex}`;
+      const base = { id: `sha256:${hex}`, meta: withTitle, fields, related, signed: signed.map((x) => x.row), slots: nodes.map((n) => ({ label: n.label, ...(n.description ? { description: n.description } : {}) })) };
+      // The package checks (claim-check entries) of this claim: the page is shown at once with "checking…" (or a fresh answer kept in memory);
+      // each check then answers on its own and the page is drawn again. A check never blocks the page or an act.
+      // (an e2e for this comes with a test package that declares a check, once the cockpit the harness pins knows the slot)
+      const checkEntries = this.packages.checkEntries(subject);
+      const states: CheckState[] = checkEntries.map((e) => this.packages.cachedCheck(hex, e) ?? { status: "running" });
+      const mine = {};
+      // each entry's latest run: an older run of it (before Check again) that answers late is dropped
+      const runs: number[] = checkEntries.map(() => 0);
+      this.claimChecks.set(key, mine);
+      const paint = (reveal: boolean) =>
+        this.host.showPanel(key, `Claim ${short8(hex)}`, claimPage({ ...base, now: Date.now(), ...(checkEntries.length ? { checks: { entries: checkEntries.map((e, i) => ({ label: e.label, state: states[i] as CheckState })) } } : {}) }, nonce()), onMessage, reveal);
+      const runChecks = (force: boolean): void => {
+        checkEntries.forEach((e, i) => {
+          if (force) states[i] = { status: "running" };
+          else if (states[i]?.status !== "running") return;
+          const run = ++(runs[i] as number);
+          void this.packages.runCheck(hex, e, subject).then((r) => {
+            // dropped: a newer opening of this claim took over, or the panel was closed meanwhile
+            if (this.claimChecks.get(key) !== mine || !this.host.openPanels().includes(key) || runs[i] !== run) return;
+            states[i] = r;
+            paint(false);
+          });
+        });
+        if (force) paint(false);
+      };
+      const onMessage = (m: unknown): void => {
+        const msg = (m ?? {}) as { kind?: unknown; id?: unknown; index?: unknown };
+        if (msg.kind === "open" && typeof msg.id === "string" && hexOfId(msg.id) && /^sha256:/.test(msg.id)) void this.openById(msg.id);
+        else if ((msg.kind === "signed" || msg.kind === "compare") && typeof msg.index === "number") void this.openSignedFile(signed[msg.index], msg.kind === "compare", meta["when"], (m as { width?: unknown }).width);
+        else if (msg.kind === "slot" && typeof msg.index === "number") {
+          const k = nodes[msg.index]?.command?.args[0];
+          if (typeof k === "string") void this.openSlot(k, subject);
+        } else if (msg.kind === "check-again") runChecks(true);
+      };
+      paint(!this.quiet);
+      runChecks(false);
       return `Opened the claim sha256:${hex}`;
     } catch (e) {
       const why = `The claim could not be read: ${e instanceof Error ? e.message : String(e)}`;
