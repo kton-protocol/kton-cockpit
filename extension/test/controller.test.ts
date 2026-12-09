@@ -3553,3 +3553,14 @@ test("held acts: two acts of one use overlap (a second dialog from the reloaded 
   assert.deepEqual(Object.keys(actsOf()), ["s#new"], "only the newest act's outcome is held");
   assert.match(actsOf()["s#new"]?.result?.message ?? "", /^Signed: /, "the view never says 'Not signed' for a claim that was signed");
 });
+
+test("the names \"$me\" stands for: the person's short name (kton.identity.personName) first, then the identity and key names; unset, as before", async () => {
+  const names = (wb: Workbench) => (wb.packages as unknown as { path: { identityNames(): string[] } }).path.identityNames();
+  const { wb } = await setup({ personName: "river" });
+  assert.equal(names(wb)[0], "river", "the short name is first: the note and the first match use it");
+  assert.ok(names(wb).includes(`${identity.hintName}-claims`) && names(wb).includes(identity.person.keyName), "the names collected today follow");
+  const plain = await setup({});
+  assert.notEqual(names(plain.wb)[0], "river");
+  assert.equal(names(plain.wb)[0], identity.hintName || names(plain.wb)[0], "unset: the identity's name first, as before");
+  assert.ok(!names(plain.wb).includes(""), "no blank name");
+});

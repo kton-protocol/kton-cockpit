@@ -719,6 +719,7 @@ async function build(host: VsHost): Promise<void> {
   wb = new Workbench(transport, host, queries, identity, {
     ...DEFAULT_CONFIG,
     personTiers: cfg.get<string[]>("identity.personTiers") ?? [],
+    personName: (cfg.get<string>("identity.personName") ?? "").trim(),
     sideBarHide: (cfg.get<string[]>("sideBar.hide") ?? []).filter((x) => typeof x === "string"),
     inboxAreas: (cfg.get<string[]>("inbox.areas") ?? []).filter((x) => typeof x === "string" && x !== ""),
     relayKeys: (cfg.get<string[]>("inbox.relayKeys") ?? []).filter((x) => typeof x === "string" && /^[0-9a-f]{16}$/.test(x)),

@@ -56,7 +56,7 @@
 //   filterBy  a column whose values are a choice above the table (filterAll: the label of "every row", default "All")
 //   filterDefault the choice the table opens on: "$me" (the value that is this window's person: the identity's name, its signer label,
 //             the person key's names and id, which the host resolves) or a literal value. When no row has it the table shows all, and says
-//             "no rows for <it>: showing all"; the reader can still pick All or another value. Example: "filterBy": "owner", "filterDefault": "$me"
+//             "No rows for <it>, so showing all" (muted, next to the filter, gone once the reader picks); the reader can still pick All or another value. Example: "filterBy": "owner", "filterDefault": "$me"
 //   <column>Warn  a line after the column's value in the warning colour (<column>WarnTip: its tooltip), e.g. a federation source whose last pull failed
 //   narrowKeep the columns that stay on line 1 below 560 px (default: the first 2); the other line 1 columns move to line 2
 //   cols      the columns on line 1 of a row (about 3 to 5); no tier option at all: the first 4 shown columns
@@ -378,7 +378,7 @@ export function mount(el, ctx) {
         const wanted = (me ? (Array.isArray(o.filterMe) ? o.filterMe : []) : [String(o.filterDefault)]).map(normName);
         const hit = values.find((v) => wanted.includes(normName(v)));
         if (hit !== undefined) filterVal = hit;
-        else filterNote = `no rows for ${me ? (o.filterMe?.[0] ?? "you") : o.filterDefault}: showing all`;
+        else filterNote = `No rows for ${me ? (o.filterMe?.[0] ?? "this window") : o.filterDefault}, so showing all`;
       }
       const chosen = filterVal !== undefined && values.includes(filterVal) ? filterVal : "";
       if (filterVal && !values.includes(filterVal)) filterVal = ""; // a value that is gone: All

@@ -39,11 +39,15 @@ test("filterDefault \"$me\": the host's names for this window decide (a signer l
 test("filterDefault: no row has the value: every row shows, with a muted note saying so", async () => {
   const t = await mounted({ filterDefault: "$me", filterMe: ["river", "river-claims"] }, ["stone", "reed", "stone"]);
   assert.equal(t.rows(), 3);
-  assert.match(t.el.innerHTML, /<span class="kton-muted" data-filter-note>no rows for river: showing all<\/span>/);
+  assert.match(t.el.innerHTML, /<span class="kton-muted" data-filter-note>No rows for river, so showing all<\/span>/);
+  // the note sits right after the filter select (what it explains), and is gone once the reader picks
+  assert.match(t.el.innerHTML, /<\/select><\/label><span class="kton-muted" data-filter-note>/);
+  t.pick("stone");
+  assert.doesNotMatch(t.el.innerHTML, /data-filter-note/);
   const lit = await mounted({ filterDefault: "river" }, ["stone", "reed"]);
-  assert.match(lit.el.innerHTML, /no rows for river: showing all/);
+  assert.match(lit.el.innerHTML, /No rows for river, so showing all/);
   const noNames = await mounted({ filterDefault: "$me" }, ["stone", "reed"]);
-  assert.match(noNames.el.innerHTML, /no rows for you: showing all/, "no names resolved: says so plainly, shows all");
+  assert.match(noNames.el.innerHTML, /No rows for this window, so showing all/, "no names resolved at all: still a plain name, never \"you\"");
 });
 
 test("filterDefault: the reader can pick All or another value, and the default does not come back", async () => {
@@ -61,4 +65,12 @@ test("filterDefault: the reader can pick All or another value, and the default d
 test("filterDefault: without it the table opens on All, as before", async () => {
   const t = await mounted({}, ["river", "stone"]);
   assert.deepEqual([t.rows(), t.selected()], [2, "All"]);
+});
+
+test("filterDefault \"$me\" with the person's short name first: it matches a plain name in the column and the note names it", async () => {
+  // personName "river" is first among the names (the signer labels follow); owner values in the data are plain names
+  const hit = await mounted({ filterDefault: "$me", filterMe: ["river", "river-win", "river-win-claims"] }, ["river", "stone", "river", "reed"]);
+  assert.deepEqual([hit.selected(), hit.rows()], ["river", 2]);
+  const miss = await mounted({ filterDefault: "$me", filterMe: ["river", "river-win", "river-win-claims"] }, ["stone", "reed"]);
+  assert.match(miss.el.innerHTML, /No rows for river, so showing all/, "the note names the short name, not the longest");
 });
