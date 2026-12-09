@@ -29,7 +29,7 @@ page.on("request", (r) => {
 });
 // The surfaces the flows open (their shots): nothing on them scrolls sideways, at the full width and at 400 px
 // (DESIGN principle 8). SHOTS_DIR=<dir> (run.sh mounts it): a PNG of each of them at both widths, named after the shot.
-const SURFACES = new Set(["s5-review-view", "c2-grid", "c2-tabs", "c2-split", "s5-graph-leaf", "s3-decision", "s6-areas", "s6-record", "s6-history", "s6-findings", "s6-record-bound", "s6-approvals", "s6-area-two", "s6-governing-draft", "w-first-screen", "w-view", "w-evidence", "w-evidence-runs", "w-units-rerun", "w-decides", "w-decides-dialog", "x-history", "a-compositions", "a-templates", "a-installed", "a-data", "a-scope-claims"]);
+const SURFACES = new Set(["s5-review-view", "c2-grid", "c2-tabs", "c2-split", "s5-graph-leaf", "s3-decision", "s6-areas", "s6-record", "s6-history", "s6-findings", "s6-record-bound", "s6-approvals", "s6-area-two", "s6-governing-draft", "w-first-screen", "w-view", "w-evidence", "w-evidence-runs", "w-units-rerun", "w-decides", "w-decides-dialog", "w-compose-refs", "x-history", "a-compositions", "a-templates", "a-installed", "a-data", "a-scope-claims"]);
 // Gaps that are not the shell's: each names what may be wide and why. The run prints them as GAP lines.
 const KNOWN_GAPS = {
 };
@@ -2384,6 +2384,49 @@ if (seed.w?.proposal && selected("W")) {
     check(rows.length === 1, "one proof claim was signed", 1, rows.length);
     check(normal(rows[0]?.shot ?? "") === traceSha, "its string field is exactly the artifact's sha256", traceSha, rows[0]?.shot);
     check(normal(rows[0]?.ev ?? "") === `sha256:${traceClaim}`, "its ref field is the artifact claim's id", `sha256:${traceClaim}`, rows[0]?.ev);
+    await closeEditors();
+  });
+
+  await step("W", 19, "references (D25): Insert reference… sits under the prose field; the pick lists what the window opened under its group; the full id and a space land at the cursor; the live check names the known id and flags an unknown one", async () => {
+    await closeEditors();
+    await runCommand("kton workbench: compose");
+    await pickQuick("requests");
+    const f = await frameWith("Compose requests");
+    const text = f.locator('[data-testid="field-text"]');
+    const btn = f.locator('[data-testid="insert-text"]');
+    await btn.waitFor({ timeout: 30000 });
+    const tb = await text.boundingBox();
+    const bb = await btn.boundingBox();
+    check(!!tb && !!bb && bb.y >= tb.y + tb.height - 1 && bb.y - (tb.y + tb.height) < 80, "the button sits under the text field", "below the field", `${bb?.y} vs ${tb ? tb.y + tb.height : "?"}`);
+    check((await f.locator('[data-testid="insert-title"]').count()) === 0 && (await f.locator('[data-testid="insert-about"]').count()) === 0, "no button under the title or the about field");
+    await text.fill("see: ");
+    await btn.click();
+    // the pick: its title and placeholder, the group's separator, the opened item (label, 'kind · age', 'sha256 <8 hex>')
+    await page.locator(".quick-input-list").getByText("Opened in this view", { exact: true }).first().waitFor({ timeout: 30000 });
+    check((await page.locator(".quick-input-titlebar").getByText("Insert a reference").count()) >= 1, "the pick is titled 'Insert a reference'");
+    check((await page.locator(".quick-input-box input").first().getAttribute("placeholder")) === "Type a title or hex", "its placeholder reads 'Type a title or hex'");
+    const item = page.locator(".quick-input-list .monaco-list-row", { hasText: "sha256 " }).first();
+    const itemText = ((await item.innerText()) ?? "").replace(/\s+/g, " ");
+    const short8 = /sha256 ([0-9a-f]{8})/.exec(itemText)?.[1] ?? "";
+    check(short8 !== "", "the item names its hash as 'sha256 <8 hex>'", "sha256 xxxxxxxx", itemText);
+    await item.click();
+    let value = "";
+    await until("the full id and a space are in the field at the cursor", async () => {
+      value = await text.inputValue();
+      return /^see: sha256:[0-9a-f]{64} $/.test(value);
+    }, 20000);
+    check(value.startsWith(`see: sha256:${short8}`), "the id is the picked item's, in full", `see: sha256:${short8}…`, value);
+    // typed after it: an id the window does not know; the live check settles within a few seconds
+    await text.press("End");
+    await text.pressSequentially("e".repeat(64));
+    const refs = f.locator('[data-refs-for="text"]');
+    await until("the live check shows the known and the unknown id", async () => (await refs.locator('[data-ref="known"]').count()) === 1 && (await refs.locator('[data-ref="unknown"]').count()) === 1, 15000);
+    const known = ((await refs.locator('[data-ref="known"]').innerText()) ?? "").replace(/\s+/g, " ");
+    check(known.startsWith(`[${short8}] `) && known.length > short8.length + 4, "the known id: its chip and its title", `[${short8}] <title>`, known);
+    const unknown = ((await refs.locator('[data-ref="unknown"]').innerText()) ?? "").replace(/\s+/g, " ");
+    check(unknown === "[eeeeeeee] not a claim or artifact this window knows", "the unknown id is said so", "[eeeeeeee] not a claim or artifact this window knows", unknown);
+    check(/\bwarn\b/.test((await refs.locator('[data-ref="unknown"]').getAttribute("class")) ?? ""), "in the warning style");
+    await shot("w-compose-refs", { sel: '[data-refs-for="text"]' });
     await closeEditors();
   });
 
