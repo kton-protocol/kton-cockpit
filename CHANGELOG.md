@@ -9,6 +9,25 @@
   `events/runStarted`, `runState` and `runFinished` carry the journal's `start` and, once ended, `end`, so a
   list built from the events needs no `run/status` per run (SPEC §12.5).
 
+### Changed
+
+- **`ask` answers past a federation source it cannot read, and names it** (ui-design, 09.12., MH's visibility
+  rule; SPEC §9.8): a source whose branch is not on the remote, that holds no registry, whose remote does not
+  answer or whose fetch fails no longer fails the whole ask. The answer is the own registry's and the readable
+  sources', and names each unread source once in `unreadSources: [{name, code: "source.unreadable", reason}]`
+  (absent when every source was read), and on stderr as `source <name> can't be read: <why>`, in the shell and
+  the JSON form alike. The own registry is never gone past; a source that was read and holds a record the union
+  does not take still fails the read; `sparql`, `feed`, `show` and `federation add` still fail on an unreadable
+  source. Go: `binaries.ReadPast`, `cockpit.UnreadLine`. A git source's error names the git command that failed
+  (`git fetch: …`, was `git --git-dir: …`). What reads through `ask` keeps the list: `workflow propose` and
+  `run list` print the same lines on stderr; the listener refuses a pass whose rules were read past a source
+  (`source.unreadable`, SPEC §12.7), so it runs nothing and moves no cursor until the rules are read whole;
+  `say`'s overview offers the values used so far of the sources it read and prints the same lines (Go:
+  `Cockpit.FieldValues` reads past and returns the unread sources as a second value), as does its steps hint
+  in a refusal. The MCP tool's description names `unreadSources`.
+  **Migration:** an `ask` that exited 2 (`kernel`) because one source could not be read now exits 0 with
+  `unreadSources` set; a script that relied on the failure checks `unreadSources` instead.
+
 ## v0.5.29 — 2026-12-09
 
 The records push, in a released cockpit (ADR-029 and ADR-030, accepted by MH 09.12.): a git-range input binds a
@@ -129,25 +148,6 @@ recorder check-out (#551) and workbench changes. Reviewed by kton-review.
   written). Go: `InstallRequest.As` (JSON `as`), `cockpit.KeyAs`; `cockpit.SayIn` takes the key it signs with.
   Without `--as` nothing changes. `say`/`say --batch` find an installation's scope by the seed of the key
   the claim is signed with, else the checkout's own (kton-review F1 on #528).
-
-### Changed
-
-- **`ask` answers past a federation source it cannot read, and names it** (ui-design, 09.12., MH's visibility
-  rule; SPEC §9.8): a source whose branch is not on the remote, that holds no registry, whose remote does not
-  answer or whose fetch fails no longer fails the whole ask. The answer is the own registry's and the readable
-  sources', and names each unread source once in `unreadSources: [{name, code: "source.unreadable", reason}]`
-  (absent when every source was read), and on stderr as `source <name> can't be read: <why>`, in the shell and
-  the JSON form alike. The own registry is never gone past; a source that was read and holds a record the union
-  does not take still fails the read; `sparql`, `feed`, `show` and `federation add` still fail on an unreadable
-  source. Go: `binaries.ReadPast`, `cockpit.UnreadLine`. A git source's error names the git command that failed
-  (`git fetch: …`, was `git --git-dir: …`). What reads through `ask` keeps the list: `workflow propose` and
-  `run list` print the same lines on stderr; the listener refuses a pass whose rules were read past a source
-  (`source.unreadable`, SPEC §12.7), so it runs nothing and moves no cursor until the rules are read whole;
-  `say`'s overview offers the values used so far of the sources it read and prints the same lines (Go:
-  `Cockpit.FieldValues` reads past and returns the unread sources as a second value), as does its steps hint
-  in a refusal. The MCP tool's description names `unreadSources`.
-  **Migration:** an `ask` that exited 2 (`kernel`) because one source could not be read now exits 0 with
-  `unreadSources` set; a script that relied on the failure checks `unreadSources` instead.
 
 ### Fixed
 
