@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/kton-protocol/kton-cockpit/cockpit"
+	"github.com/kton-protocol/kton-cockpit/internal/cliargs"
 )
 
 func shellPublish(ctx context.Context, args []string) error {
@@ -91,7 +92,7 @@ func shellPublish(ctx context.Context, args []string) error {
 		fmt.Printf("ran      by you — recorded, not run here (no image pinned: cockpit pin <image>)\n")
 	}
 	for _, p := range slices.Sorted(maps.Keys(out.OutputHashes)) {
-		fmt.Printf("  out  %-48s %s\n", graphicOnly(p), graphicOnly(short16(out.OutputHashes[p])))
+		fmt.Printf("  out  %-48s %s\n", graphicOnly(p), graphicOnly(cliargs.ID(out.OutputHashes[p])))
 	}
 	for _, p := range out.UndeclaredChanges {
 		fmt.Printf("  also changed, not recorded: %s\n", graphicOnly(p))

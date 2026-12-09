@@ -22,6 +22,7 @@ import (
 	"github.com/kton-protocol/kton-cockpit/cockpit"
 	"github.com/kton-protocol/kton-cockpit/cockpit/executor"
 	"github.com/kton-protocol/kton-cockpit/internal/binaries"
+	"github.com/kton-protocol/kton-cockpit/internal/cliargs"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
 	"github.com/kton-protocol/kton-cockpit/internal/verify"
 )
@@ -75,7 +76,7 @@ func runNewFromFoton(ctx context.Context, slug, id string) error {
 		if err := os.WriteFile(to, b, 0o644); err != nil {
 			return err
 		}
-		fmt.Printf("  %-40s %s  (%s)\n", graphicOnly(in.to), in.Hash[:19]+"…", graphicOnly(from))
+		fmt.Printf("  %-40s %s  (%s)\n", graphicOnly(in.to), graphicOnly(in.Hash), graphicOnly(from))
 	}
 	if body != "" {
 		if err := os.WriteFile(filepath.Join(dst, script), []byte(body), 0o644); err != nil {
@@ -92,7 +93,7 @@ func runNewFromFoton(ctx context.Context, slug, id string) error {
 	}
 	made = true
 
-	fmt.Printf("\n%s/%s — every input matches the hash %s records\n", runsRel(cfg), slug, short16(id))
+	fmt.Printf("\n%s/%s — every input matches the hash %s records\n", runsRel(cfg), slug, cliargs.ID(id))
 	fmt.Printf("  %-11s %s\n", script, graphicOnly(rec.Cmd))
 	fmt.Print(whereItRan(rec.EnvRef, cfg.Raw.Execution.Image))
 	fmt.Printf("\n  then:  cockpit run %s\n", slug)
@@ -156,7 +157,7 @@ func layoutOf(rec *binaries.FotonDetail) (files []placed, script, body string) {
 		files = append(files, placed{in, path.Join("inputs", in.Path)})
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "# The command %s recorded, run where its inputs are; its outputs then go to out/.\n", short16(rec.ID))
+	fmt.Fprintf(&b, "# The command %s recorded, run where its inputs are; its outputs then go to out/.\n", cliargs.ID(rec.ID))
 	fmt.Fprintf(&b, "set -e\ncd inputs\n%s\n", rec.Cmd)
 	for _, o := range rec.Outputs {
 		fmt.Fprintf(&b, "mv %q ../out/\n", o.Path)
@@ -173,7 +174,7 @@ func reproductionReport(ctx context.Context, cfg *config.Config, rel string, out
 	}
 	rec, err := binaries.New(cfg).FotonByID(ctx, theirID)
 	if err != nil {
-		fmt.Printf("\ncannot compare with %s: %s\n", short16(theirID), graphicOnly(err.Error()))
+		fmt.Printf("\ncannot compare with %s: %s\n", cliargs.ID(theirID), graphicOnly(err.Error()))
 		return
 	}
 	mine := map[string]string{} // hash -> my path
@@ -190,12 +191,12 @@ func reproductionReport(ctx context.Context, cfg *config.Config, rel string, out
 	}
 	sort.Strings(differ)
 	if len(differ) == 0 && len(same) > 0 {
-		fmt.Printf("\nsame bytes as %s — every output it records. To claim it (the cockpit measures the level):\n", short16(theirID))
+		fmt.Printf("\nsame bytes as %s — every output it records. To claim it (the cockpit measures the level):\n", cliargs.ID(theirID))
 		fmt.Printf("  cockpit say reproduces %s\n", rel)
 		return
 	}
 	fmt.Printf("\nnot the same bytes as %s: %d of its %d output(s) differ (%s)\n",
-		short16(theirID), len(differ), len(rec.Outputs), graphicList(differ, ", "))
+		cliargs.ID(theirID), len(differ), len(rec.Outputs), graphicList(differ, ", "))
 }
 
 func reproducesOf(runMD string) string {
@@ -211,14 +212,6 @@ func reproducesOf(runMD string) string {
 		}
 	}
 	return ""
-}
-
-func short16(id string) string {
-	id = strings.TrimPrefix(id, "sha256:")
-	if len(id) > 16 {
-		id = id[:16]
-	}
-	return "sha256:" + id + "…"
 }
 
 func orNone(s string) string {

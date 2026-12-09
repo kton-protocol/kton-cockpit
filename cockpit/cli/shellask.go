@@ -194,7 +194,7 @@ func shellAsk(ctx context.Context, args []string) error {
 				ans, aerr := cockpit.New(cockpit.Start{}).Ask(ctx, cockpit.AskRequest{Query: "producer", Ref: in.Ref})
 				if aerr == nil && len(ans.Included) > 0 {
 					id = ans.Included[0]
-					note = in.Ref + " → the record that made it " + short16(id)
+					note = in.Ref + " → the record that made it " + cliargs.ID(id)
 				}
 			}
 			fmt.Fprintf(os.Stderr, "(%s)\n", note)
@@ -370,7 +370,7 @@ func printAnswer(ctx context.Context, cfg *config.Config, out *cockpit.AskResult
 	}
 	r := binaries.New(cfg)
 	if out.ResolvedFrom != "" {
-		fmt.Printf("(%s → its bytes %s)\n", graphicOnly(out.ResolvedFrom), graphicOnly(short16(out.Ref)))
+		fmt.Printf("(%s → its bytes %s)\n", graphicOnly(out.ResolvedFrom), graphicOnly(cliargs.ID(out.Ref)))
 	}
 
 	switch out.Query {
@@ -388,10 +388,10 @@ func printAnswer(ctx context.Context, cfg *config.Config, out *cockpit.AskResult
 				fmt.Printf("ran in   %s\n", graphicOnly(rec.EnvRef))
 			}
 			for _, f := range rec.Inputs {
-				fmt.Printf("  in   %-48s %s\n", graphicOnly(f.Path), graphicOnly(short16(f.Hash)))
+				fmt.Printf("  in   %-48s %s\n", graphicOnly(f.Path), graphicOnly(cliargs.ID(f.Hash)))
 			}
 			for _, f := range rec.Outputs {
-				fmt.Printf("  out  %-48s %s\n", graphicOnly(f.Path), graphicOnly(short16(f.Hash)))
+				fmt.Printf("  out  %-48s %s\n", graphicOnly(f.Path), graphicOnly(cliargs.ID(f.Hash)))
 			}
 		}
 	case "producer", "uses", "lineage":
@@ -400,12 +400,12 @@ func printAnswer(ctx context.Context, cfg *config.Config, out *cockpit.AskResult
 			if rec, err := r.FotonByID(ctx, f.ID); err == nil {
 				cmd = rec.Cmd
 			}
-			fmt.Printf("%s  %-8s %s\n", graphicOnly(short16(f.ID)), graphicOnly(tier[f.ID]), graphicOnly(cmd))
+			fmt.Printf("%s  %-8s %s\n", graphicOnly(cliargs.ID(f.ID)), graphicOnly(tier[f.ID]), graphicOnly(cmd))
 		}
 	case "reproductions":
 		fmt.Printf("↻%d — %d independent verified signer(s) produced these bytes\n", out.VerifiedSigners, out.VerifiedSigners)
 		for _, f := range out.Fotons {
-			fmt.Printf("  %s  %s\n", graphicOnly(short16(f.ID)), graphicOnly(tier[f.ID]))
+			fmt.Printf("  %s  %s\n", graphicOnly(cliargs.ID(f.ID)), graphicOnly(tier[f.ID]))
 		}
 	case "about", "by":
 		names := map[string]string{}
@@ -417,7 +417,7 @@ func printAnswer(ctx context.Context, cfg *config.Config, out *cockpit.AskResult
 			if what == "" {
 				what = c.Predicate
 			}
-			fmt.Printf("%s  %-8s %-12s about %s  %s", graphicOnly(short16(c.ID)), graphicOnly(tier[c.ID]), graphicOnly(what), graphicOnly(short16(c.Subject)), fieldsLine(c.Object))
+			fmt.Printf("%s  %-8s %-12s about %s  %s", graphicOnly(cliargs.ID(c.ID)), graphicOnly(tier[c.ID]), graphicOnly(what), graphicOnly(cliargs.ID(c.Subject)), fieldsLine(c.Object))
 			if c.When != "" {
 				fmt.Printf("  (%s)", graphicOnly(c.When))
 			}
@@ -483,7 +483,7 @@ func readTemplates(cfg *config.Config) []templateInfo {
 	return out
 }
 
-// fieldsLine renders a claim's fields as name=value, the way they are typed; reference ids short.
+// fieldsLine renders a claim's fields as name=value, the way they are typed; reference ids whole.
 func fieldsLine(obj any) string {
 	m, ok := obj.(map[string]any)
 	if !ok {
@@ -493,10 +493,7 @@ func fieldsLine(obj any) string {
 	keys := slices.Sorted(maps.Keys(m))
 	parts := make([]string, 0, len(keys))
 	for _, k := range keys {
-		v := fmt.Sprint(m[k])
-		if strings.HasPrefix(v, "sha256:") {
-			v = short16(v)
-		}
+		v := fmt.Sprint(m[k]) // an id whole, so it is copied, never completed by hand (SPEC §9)
 		if strings.ContainsAny(v, " \t") {
 			v = strconv.Quote(v)
 		}

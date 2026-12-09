@@ -14,6 +14,7 @@ import (
 
 	"github.com/kton-protocol/kton-cockpit/cockpit"
 	"github.com/kton-protocol/kton-cockpit/internal/binaries"
+	"github.com/kton-protocol/kton-cockpit/internal/cliargs"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
 )
 
@@ -106,22 +107,22 @@ func runStatus(ctx context.Context, asJSON bool) error {
 		fmt.Println("no runs yet — cockpit run new <slug> --in FILE...   (or --from <dir> | sha256:<record>)")
 		return nil
 	}
-	fmt.Printf("%-24s %-26s %s\n", "run", "record", "claims")
+	fmt.Printf("%-24s %-71s %s\n", "run", "record", "claims")
 	for _, r := range runs {
 		record := "not run yet"
 		switch {
 		case r.Record != "":
-			record = short16(r.Record)
+			record = cliargs.ID(r.Record)
 		case r.HasOutputs:
 			record = "outputs, no record"
 		}
-		fmt.Printf("%-24s %-26s %s\n", graphicOnly(r.Slug), record, orDefault(graphicList(r.Claims, ", "), "—"))
+		fmt.Printf("%-24s %-71s %s\n", graphicOnly(r.Slug), record, orDefault(graphicList(r.Claims, ", "), "—"))
 		if r.Reproduces != "" {
 			state := "not claimed yet: cockpit say reproduces " + graphicOnly(r.Dir)
 			if r.Claimed {
 				state = "claimed"
 			}
-			fmt.Printf("%-24s reproduces %s — %s\n", "", short16(r.Reproduces), state)
+			fmt.Printf("%-24s reproduces %s — %s\n", "", cliargs.ID(r.Reproduces), state)
 		}
 	}
 	return nil

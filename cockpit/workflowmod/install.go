@@ -12,6 +12,7 @@ import (
 	"github.com/kton-protocol/kton-cockpit/cockpit"
 	"github.com/kton-protocol/kton-cockpit/cockpit/module"
 	"github.com/kton-protocol/kton-cockpit/internal/binaries"
+	"github.com/kton-protocol/kton-cockpit/internal/cliargs"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
 	"github.com/kton-protocol/kton-cockpit/internal/packages"
 	"github.com/kton-protocol/kton-cockpit/internal/termsafe"
@@ -261,13 +262,9 @@ func rayOrPackage(in *InstallResult) string {
 // a module's install command.
 func FormatInstall(out *InstallResult) string {
 	g := termsafe.Graphic
-	short := func(id string) string {
-		id = strings.TrimPrefix(id, "sha256:")
-		if len(id) > 12 {
-			return g(id[:12])
-		}
-		return g(id)
-	}
+	// Ids whole (sha256: and every hex digit): the claim, the seal and the scope are what a person copies into
+	// the next command.
+	whole := func(id string) string { return g(cliargs.ID(id)) }
 	var b strings.Builder
 	state := "installed"
 	if out.AlreadyInstalled {
@@ -276,13 +273,13 @@ func FormatInstall(out *InstallResult) string {
 	fmt.Fprintf(&b, "%s %s, revision %s  →  %s\n", state, g(out.Name), g(out.Label), g(out.Dir))
 	fmt.Fprintf(&b, "  package   %s\n", g(out.Package))
 	fmt.Fprintf(&b, "  profile   %s\n", g(strings.TrimPrefix(out.Profile, "https://kton.dev/profile/")))
-	fmt.Fprintf(&b, "  sealed    %s (head %s)\n", short(out.Seal), short(out.Head))
+	fmt.Fprintf(&b, "  sealed    %s (head %s)\n", whole(out.Seal), whole(out.Head))
 	if out.Ray != "" {
 		fmt.Fprintf(&b, "  ray       %s\n", g(out.Ray))
 	}
-	fmt.Fprintf(&b, "  scope     %s@%s (%s)\n", g(out.Name), g(out.Label), short(out.Scope))
+	fmt.Fprintf(&b, "  scope     %s@%s (%s)\n", g(out.Name), g(out.Label), whole(out.Scope))
 	if out.ClaimID != "" {
-		fmt.Fprintf(&b, "  recorded  installed, claim %s\n", short(out.ClaimID))
+		fmt.Fprintf(&b, "  recorded  installed, claim %s\n", whole(out.ClaimID))
 	}
 	if strings.HasSuffix(out.Profile, "/templates") {
 		allowed := "no — its templates and queries are not in use"

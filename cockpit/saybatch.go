@@ -295,6 +295,15 @@ func (c *Cockpit) SayBatch(ctx context.Context, in SayBatchRequest) (*SayBatchRe
 	// keeping of every claim's files and the read-back below read this one open (coordination fc81aa89: it
 	// was opened once per claim).
 	own, ownErr := r.OwnClaims()
+	// Each signed claim's ref fields as given, looked up once for the batch: in the own registries through the
+	// open above, and what they do not hold in the federation sources beside the commit and push (SPEC §8).
+	refs := make([][]sayRef, len(preps))
+	for i, p := range preps {
+		if !out.Claims[i].Skipped {
+			refs[i] = refsOf(r, p.in.Template, p.sets)
+		}
+	}
+	refsFound := lookUpRefs(ctx, cfg, r, refs...)
 	// Each claim's files kept with it, as say keeps one's (B11).
 	if set, err := r.Templates(); err == nil {
 		anyShared, anyRecord := false, false
@@ -396,6 +405,10 @@ func (c *Cockpit) SayBatch(ctx context.Context, in SayBatchRequest) (*SayBatchRe
 			out.Claims[i].WaitingOn = scope
 			out.Claims[i].Confirmation = fmt.Sprintf("registered: %s is held in this repository's registry waiting for its predecessor in scope %s, which the federation holds, and the union of the registries resolves it", id, scope)
 		}
+	}
+	refsFound.wait()
+	for i := range out.Claims {
+		out.Claims[i].Warnings = refsFound.warnings(refs[i])
 	}
 	return out, nil
 }
