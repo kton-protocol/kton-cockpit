@@ -3466,3 +3466,21 @@ test("a sign that is refused logs its reason as well as the toast (the compositi
   assert.match(toast, /^Not signed: the cockpit refused: say takes a sha256 id/);
   assert.ok(h.logs.includes(`sign refused: ${toast}`), "the same text is in the log");
 });
+
+test("a failed poll logs whether its error was shown: the first time shown, the same error again not shown again, a different one shown", async () => {
+  const t = new FakeTransport();
+  const { h, wb } = await setup({}, t);
+  const failed = () => h.logs.filter((l) => l.startsWith("poll failed: "));
+  const before = failed().length;
+  t.askError = new Error("cannot run /missing/cockpit");
+  await wb.refresh();
+  await wb.refresh();
+  t.askError = new Error("the answer is not JSON");
+  await wb.refresh();
+  assert.deepEqual(failed().slice(before), [
+    "poll failed: cannot run /missing/cockpit (error shown)",
+    "poll failed: cannot run /missing/cockpit (same error, not shown again)",
+    "poll failed: the answer is not JSON (error shown)",
+  ]);
+  assert.equal(h.errors.filter((e) => /The workbench cannot read the cockpit/.test(e)).length, 2, "the toasts follow the log");
+});
