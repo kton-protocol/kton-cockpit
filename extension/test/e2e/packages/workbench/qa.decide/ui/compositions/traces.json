@@ -24,6 +24,7 @@
        "name"
       ],
       "openArtifact": [],
+      "answerLine": "{n|trace|traces}",
       "target": "sha256",
       "pickArtifact": [
        "shot|qa.decide/run-artifacts|run=run",

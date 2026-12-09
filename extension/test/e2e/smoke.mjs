@@ -2566,6 +2566,62 @@ if (seed.w?.proposal && selected("W")) {
     if (await partShown("panel")) await runCommand("View: Toggle Panel Visibility");
   });
 
+  await step("W", 23, "a federation source the window cannot read (kton-cockpit #571): a block whose query federates says so under its title and on its answer line, the window has the problem once, and when the source can be read again the line and the problem go", async () => {
+    // the federation entry is made here and taken out again at the end: a dir source whose folder holds no registry cannot be read, and one with an (empty) .kton/plankton can
+    const cf = `${WORK}/repo-w/.kton/cockpit.config.json`;
+    const original = readFileSync(cf, "utf8");
+    const annex = `${WORK}/annex-src`;
+    const setConfig = (text) => { writeFileSync(`${cf}.tmp`, text); renameSync(`${cf}.tmp`, cf); };
+    rmSync(annex, { recursive: true, force: true });
+    const cfg = JSON.parse(original);
+    cfg.federation = { ...(cfg.federation ?? {}), sources: [...(cfg.federation?.sources ?? []), { kind: "dir", name: "annex", path: annex }] };
+    setConfig(JSON.stringify(cfg, null, 2));
+    try {
+      // a cockpit that refuses on an unreadable source (before kton-cockpit #571) cannot show this: said so, and passed
+      const probe = await cockpit(["ask", "sparql", "-", "--json"], "SELECT * WHERE { ?s ?p ?o } LIMIT 1", { repo: "repo-w" });
+      const named = (() => { try { return (JSON.parse(probe.stdout).unreadSources ?? []).some((u) => u.name === "annex"); } catch { return false; } })();
+      if (probe.code !== 0 || !named) return void console.log(`skipped W.23: this cockpit does not answer past a federation source it cannot read (ask sparql: exit ${probe.code}, no unreadSources naming annex; kton-cockpit #571)`);
+      const TRACES = '[data-composition="qa.decide/traces"]';
+      const open = async () => {
+        await closeEditors();
+        await views();
+        await openReview(W_TITLE, "Run traces", "qa.decide");
+        await frameWithSel(`${TRACES} [data-testid="row-0-art"], ${TRACES} [data-art-removed]`, PT(60000));
+      };
+      // every read looks the frame up again: the page is drawn again when an answer arrives
+      const textOf = async (sel) => ((await (await frameWithSel(`${TRACES} ${sel}`, 5000)).locator(sel).first().textContent()) ?? "").replace(/\s+/g, " ").trim();
+      const count = async (sel) => (await Promise.all(page.frames().filter((f) => f !== page.mainFrame()).map((f) => f.locator(`${TRACES} ${sel}`).count().catch(() => 0)))).reduce((a, b) => a + b, 0);
+      const problemRows = async () => {
+        await runCommand("kton workbench: show problems");
+        await page.locator(".quick-input-title").filter({ hasText: "Workbench problems" }).first().waitFor({ timeout: PT(15000) });
+        const texts = (await page.locator(".quick-input-list .monaco-list-row").allTextContents()).map((t) => t.replace(/\s+/g, " ").trim());
+        await page.keyboard.press("Escape");
+        return texts.filter((t) => /Source annex couldn't be read/.test(t));
+      };
+      await open();
+      await until("the block says the source could not be read", async () => (await count("[data-unread-note]")) >= 1, PT(60000));
+      const note = await textOf("[data-unread-note]");
+      check(/^annex couldn't be read \(.+\): these rows may be incomplete$/.test(note), "the line under the title names the source, the reason's first clause and what it means", "annex couldn't be read (…): these rows may be incomplete", note);
+      await until("the answer line says without annex", async () => /· without annex$/.test(await textOf("[data-answer-line]")), PT(30000));
+      check(/· without annex$/.test(await textOf("[data-answer-line]")), "the answer line carries '· without annex'");
+      await shot("w-unread-source");
+      let rows = [];
+      await until("the window's problem for the source", async () => ((rows = await problemRows()).length >= 1), PT(30000));
+      check(rows.length === 1, "the window has the problem once, however many blocks asked", 1, rows);
+      // the source can be read again: no line, no suffix, no problem (a later ask of the window answers without it)
+      mkdirSync(`${annex}/.kton/plankton`, { recursive: true });
+      await open();
+      await until("the line and the suffix are gone", async () => (await count("[data-unread-note]")) === 0 && (await count("[data-unread-of]")) === 0, PT(60000));
+      check((await count("[data-unread-note]")) === 0 && (await count("[data-unread-of]")) === 0, "no line under the title and no 'without' on the answer line");
+      await until("the problem is gone", async () => (rows = await problemRows()).length === 0, PT(60000));
+      check(rows.length === 0, "the problem went with the first answer that read the source", 0, rows);
+    } finally {
+      setConfig(original);
+      rmSync(annex, { recursive: true, force: true });
+      await closeEditors();
+    }
+  });
+
   await step("X", 1, "status bar: a status-item answers a line per target; a target whose check is older than its limit says 'status check stopped', never down", async () => {
     const bar = status().locator(".statusbar-item", { hasText: "target-a" }).first();
     await bar.waitFor({ timeout: 90000 });
