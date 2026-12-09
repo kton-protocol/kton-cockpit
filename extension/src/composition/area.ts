@@ -151,7 +151,7 @@ export function ruleText(s: RuleState | undefined): string {
 export const ASK_TIMEOUT_S = 110;
 /**
  * The most rows a block's query asks for: the cockpit's own maximum (ask.go: default 1000, at most 10000). Without it a view of
- * more than 1000 rows was cut at the default with no word (ui-dryrun's parity run: 1272 rows, the first 1000 shown). A query that
+ * more than 1000 rows was cut at the default with no word (a parity run: 1272 rows, the first 1000 shown). A query that
  * has more still comes back `truncated`, and the block says so.
  */
 export const BLOCK_ROW_LIMIT = 10000;

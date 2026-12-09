@@ -1,4 +1,4 @@
-// A block's query is asked up to the cockpit's maximum, and an answer the cockpit says it cut is said so (ui-dryrun's parity run: 1,272 rows, 1,000 shown, no word).
+// A block's query is asked up to the cockpit's maximum, and an answer the cockpit says it cut is said so (a parity run: 1,272 rows, 1,000 shown, no word).
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
