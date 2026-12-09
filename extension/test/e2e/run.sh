@@ -168,6 +168,23 @@ cat > "$WORK/repo-w/.kton/local/surface-sessions.json" <<'SURFACESJSON'
 SURFACESJSON
 fi
 
+# W step 22, the job monitor: synthetic runs in the jobs journal (the cockpit reads the lines of any writer), only for a cockpit that lists the feature `runs`
+# (kton-cockpit #562); without it the step says so and passes. Two runs the shell started are running (one queued), one cancelled, one started on the command
+# line, one done: the status item counts the first two only.
+if "$COCKPIT" version --json 2>/dev/null | grep -q '"runs"'; then
+  mkdir -p "$WORK/repo-w/.kton/local/jobs"
+  O='{"kind":"act","package":"qa.decide","composition":"decision","part":"run","act":"render","identity":"qa-decider"}'
+  cat > "$WORK/repo-w/.kton/local/jobs/e2e.jsonl" <<JOBS
+{"id":"run-e2e-1","kind":"workflow","origin":$O,"state":"queued","at":"2026-12-09T10:00:00Z"}
+{"id":"run-e2e-1","kind":"workflow","state":"running","at":"2026-12-09T10:00:05Z"}
+{"id":"run-e2e-2","kind":"workflow","origin":$O,"state":"queued","at":"2026-12-09T10:01:00Z"}
+{"id":"run-e2e-3","kind":"workflow","origin":$O,"state":"cancelled","at":"2026-12-09T10:02:00Z","error":"the serve connection ended"}
+{"id":"run-e2e-4","kind":"workflow","origin":{"kind":"cli"},"state":"running","at":"2026-12-09T10:03:00Z"}
+{"id":"run-e2e-5","kind":"workflow","origin":$O,"state":"succeeded","at":"2026-12-09T10:04:00Z"}
+JOBS
+  : > "$WORK/repo-w/.kton/local/runs-feature"
+fi
+
 # S7: one stand-in that answers through the real cockpit unless $WORK/faults/mode says otherwise.
 # Listings (say --json) always pass through: the shell keeps reading its templates.
 # TRANSPORT=stdio: the window runs "cockpit-faults serve --stdio", which hands the connection to stdio-faults.mjs, a

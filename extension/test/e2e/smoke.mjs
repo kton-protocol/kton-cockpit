@@ -6,7 +6,7 @@
 import { chromium } from "playwright";
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { runRecord } from "./runrecord.mjs";
 
 const { CS_URL: URL, OUT, WORK } = process.env;
@@ -2534,6 +2534,32 @@ if (seed.w?.proposal && selected("W")) {
     check((await count('[data-testid="check-problem"]')) === 0 && (await count('[data-testid="check-field"]')) === 0, "a check that could not run is no problem with the claim");
     await shot("w-claim-check-not-run");
     await closeEditors();
+  });
+
+  await step("W", 22, "job monitor: the jobs the shell started are counted in the status bar (queued and running, not cancelled, not a command-line run), 'show jobs' prints the tree with them placed, and the item goes when they end", async () => {
+    if (!existsSync(`${WORK}/repo-w/.kton/local/runs-feature`)) return void console.log("skipped W.22: this cockpit does not list the feature runs (kton-cockpit #562), so the shell reads no runs");
+    const journal = `${WORK}/repo-w/.kton/local/jobs/e2e.jsonl`;
+    const item = () => status().locator(".statusbar-item", { hasText: "jobs running" });
+    await item().first().waitFor({ timeout: PT(90000) });
+    const text = ((await item().first().textContent()) ?? "").replace(/\s+/g, " ").trim();
+    check(/^2 jobs running$/.test(text.replace(/^\W+/, "")) || /2 jobs running/.test(text), "two runs count: the one running and the queued one; the cancelled, the command-line and the finished are not", "2 jobs running", text);
+    // the click's command prints the tree with the runs placed, into the output channel
+    await runCommand("kton workbench: show jobs");
+    const logs = () => {
+      const files = [];
+      const walk = (d) => { for (const f of (existsSync(d) ? readdirSync(d, { withFileTypes: true }) : [])) f.isDirectory() ? walk(`${d}/${f.name}`) : /kton cockpit workbench\.log$/.test(f.name) && files.push(`${d}/${f.name}`); };
+      walk(`${WORK}/cs/data/logs`);
+      return files.sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs).map((f) => readFileSync(f, "utf8")).join("\n");
+    };
+    await until("the jobs tree is in the output channel", async () => /jobs tree of qa\.decide\/decision/.test(logs()), 30000);
+    const out = logs();
+    check(/\$\(sync~spin\) running · qa\.decide\/decision\/run · render · run e2e-1/.test(out), "the running run is placed on the part its origin names", "$(sync~spin) running · qa.decide/decision/run · render · run e2e-1");
+    check(/\$\(circle-outline\) queued · qa\.decide\/decision\/run · render · run e2e-2/.test(out) && /\$\(circle-slash\) cancelled: the serve connection ended/.test(out), "the queued one, and the cancelled one with its reason");
+    check(/1 run started elsewhere/.test(out), "the command-line run is named as started elsewhere, not placed");
+    // both end: the item goes
+    appendFileSync(journal, `{"id":"run-e2e-1","kind":"workflow","state":"succeeded","at":"2026-12-09T10:10:00Z"}\n{"id":"run-e2e-2","kind":"workflow","state":"failed","at":"2026-12-09T10:11:00Z","error":"step 2"}\n`);
+    await until("the item goes when no job runs", async () => (await item().count()) === 0, PT(90000));
+    check((await status().locator(".statusbar-item", { hasText: "job failed" }).count()) === 0, "a failure of a run this window did not start is not announced");
   });
 
   await step("X", 1, "status bar: a status-item answers a line per target; a target whose check is older than its limit says 'status check stopped', never down", async () => {
