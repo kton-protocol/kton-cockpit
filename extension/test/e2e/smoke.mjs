@@ -2560,6 +2560,8 @@ if (seed.w?.proposal && selected("W")) {
     appendFileSync(journal, `{"id":"run-e2e-1","kind":"workflow","state":"succeeded","at":"2026-12-09T10:10:00Z"}\n{"id":"run-e2e-2","kind":"workflow","state":"failed","at":"2026-12-09T10:11:00Z","error":"step 2"}\n`);
     await until("the item goes when no job runs", async () => (await item().count()) === 0, PT(90000));
     check((await status().locator(".statusbar-item", { hasText: "job failed" }).count()) === 0, "a failure of a run this window did not start is not announced");
+    // the output channel the command opened is a panel: put it away, as later steps (fitAt) find the layout as they left it
+    if (await partShown("panel")) await runCommand("View: Toggle Panel Visibility");
   });
 
   await step("X", 1, "status bar: a status-item answers a line per target; a target whose check is older than its limit says 'status check stopped', never down", async () => {
