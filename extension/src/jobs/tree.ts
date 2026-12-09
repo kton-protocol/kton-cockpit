@@ -4,8 +4,8 @@ import type { MirrorPackage } from "../packages/model.js";
 import { ageWords } from "../ui/refs.js";
 
 export type JobState = "failed" | "waiting" | "running" | "queued" | "done" | "cancelled";
-/** The strongest first (ui-design's order); cancelled is the weakest, so it only shows when nothing else is below. */
-export const STATE_ORDER: readonly JobState[] = ["failed", "waiting", "running", "queued", "done", "cancelled"];
+/** The strongest first (ui-design's order, 09.12.): failed > waiting for answer > running > queued > cancelled > done. */
+export const STATE_ORDER: readonly JobState[] = ["failed", "waiting", "running", "queued", "cancelled", "done"];
 
 /** An act a node can start: a ray run, or a request (a sign/record act whose template another template `answers:`). */
 export interface JobAct {
@@ -350,7 +350,7 @@ export interface Badge {
   readonly mark: string;
 }
 
-/** The strongest state among the jobs at this node and below (failed > waiting for answer > running > queued > done), its mark and count; nothing for a node with no jobs. */
+/** The strongest state among the jobs at this node and below (failed > waiting for answer > running > queued > cancelled > done), its mark and count; nothing for a node with no jobs. */
 export function badgeOf(node: JobNode, byNode: ReadonlyMap<string, readonly Job[]>): Badge | undefined {
   const counts = new Map<JobState, number>();
   const walk = (n: JobNode): void => {

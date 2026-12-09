@@ -148,12 +148,12 @@ test("place: a request with no run is placed by its own origin: waiting, answere
   assert.equal(p.byNode.size, 1);
 });
 
-test("badge: the strongest state at the node and below (failed > waiting for answer > running > queued > done), with its count; nothing without jobs; cancelled only alone", () => {
+test("badge: the strongest state at the node and below (failed > waiting for answer > running > queued > cancelled > done), with its count; nothing without jobs", () => {
   const job = (id: string, state: Job["state"], node: string): Job => ({ id, kind: "ray", state, node });
   const by = (js: Job[]) => new Map([...js.reduce((m, j) => m.set(j.node, [...(m.get(j.node) ?? []), j]), new Map<string, Job[]>())]);
   const a = find(T, "p1/c1/a") as JobNode;
   assert.equal(badgeOf(a, new Map()), undefined);
-  const order: Array<Job["state"]> = ["failed", "waiting", "running", "queued", "done", "cancelled"];
+  const order: Array<Job["state"]> = ["failed", "waiting", "running", "queued", "cancelled", "done"];
   for (let i = 0; i < order.length; i++) {
     // every weaker state below as well: the strongest wins
     const js = order.slice(i).map((s, k) => job(`j${k}`, s, k % 2 ? "p1/c1/a/a1" : "p1/c1/a"));
@@ -161,7 +161,7 @@ test("badge: the strongest state at the node and below (failed > waiting for ans
   }
   const two = badgeOf(a, by([job("1", "running", "p1/c1/a"), job("2", "running", "p1/c1/a/a1"), job("3", "done", "p1/c1/a")]));
   assert.deepEqual(two, { state: "running", count: 2, mark: "$(sync~spin)" });
-  assert.equal(badgeOf(a, by([job("1", "cancelled", "p1/c1/a"), job("2", "done", "p1/c1/a")]))?.state, "done");
+  assert.equal(badgeOf(a, by([job("1", "cancelled", "p1/c1/a"), job("2", "done", "p1/c1/a")]))?.state, "cancelled", "a cancelled job outranks done (ui-design 09.12.)");
   assert.equal(badgeOf(find(T, "p1/c1/c") as JobNode, by([job("1", "failed", "p1/c1/a")])), undefined, "jobs elsewhere do not count");
   assert.equal(badgeOf(T, by([job("1", "failed", "p1/c1/a/a1")]))?.mark, "$(error)", "a node counts what is below it");
 });
