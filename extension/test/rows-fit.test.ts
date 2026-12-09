@@ -258,3 +258,19 @@ test("rows fit: a short line-2 item keeps its width (l2-short, flex none in the 
   const html = await draw({ columns: ["a"], line2: ["b", "c"] });
   assert.match(html, /<span class="l2i l2-short" data-col="b">/);
 });
+
+test("rows: a row with a value in the notCounted column is drawn but not counted in its group's header; a group of only such rows names no count", async () => {
+  const m = await media("viewers/rows/rows.js");
+  const rowOf = (lane: string, title: string, status = "") => ({ lane: { value: lane }, title: { value: title }, status: { value: status } });
+  const run = async (options: Record<string, unknown>) => {
+    const el: Any = { innerHTML: "", clientWidth: 0, querySelectorAll: () => [], querySelector: () => null };
+    m.mount(el, { use: { options, acts: [] }, kit: { esc }, request: async () => ({ head: { vars: ["lane", "title", "status"] }, results: { bindings: [rowOf("a", "c1"), rowOf("a", "c2"), rowOf("a", "repo · unavailable", "unavailable"), rowOf("b", "x · unavailable", "unavailable")] } }), intent: async () => ({}), setState: () => undefined });
+    await new Promise((r) => setTimeout(r, 10));
+    return el.innerHTML as string;
+  };
+  const html = await run({ group: "lane", columns: ["title", "status"], notCounted: "status" });
+  assert.match(html, /data-group="a"[^>]*><th[^>]*>A <span class="muted">2 titles<\/span>/, "two counted, the unavailable one is not");
+  assert.match(html, /data-group="b"[^>]*><th[^>]*>B<\/th>/, "a group of only uncounted rows names no count");
+  assert.match(html, /repo · unavailable/, "the row is still drawn");
+  assert.match(await run({ group: "lane", columns: ["title", "status"] }), /A <span class="muted">3 titles/, "without the option every row counts, as before");
+});

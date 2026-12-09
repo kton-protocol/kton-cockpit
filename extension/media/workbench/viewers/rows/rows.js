@@ -23,6 +23,9 @@
 // The use's acts (sign / record through a control) are buttons; the host decides everything about them. With
 //   target    the column naming what a row is about: each row gets the act buttons, about that row (the host checks it
 //             is a row it served this block); without it the acts are one row of buttons below the table
+//   subject   what an act on a row is about, when the row's target is no claim id (a git commit): "view" (the view's own place),
+//             a column (that column of the row), or a literal sha256 id or http(s) IRI; the host decides it, the row still
+//             gives the fields; a result that is no id or IRI is refused before the dialog
 //   choices   "field=value|Button label": one button per choice and act; the value is proposed for the field.
 //             "<control>:field=value|Button label" is a choice of that control's act only (an act without a choice of
 //             its own is one plain button)
@@ -33,6 +36,8 @@
 //   numeric   columns that are numbers (also: typed xsd numbers, and values that read as one): right-aligned, tabular
 //   group     a column: rows grouped under a header row per value (query order kept within a group), the column itself
 //             not shown; groupLabels "value|Label"; groupSum a column summed in the header ("4 areas · 84 unsettled")
+//   notCounted a column: a row with a value in it is not counted in its group's header (it is still drawn): a row that says why
+//             a source could not be read is no item of the group
 //   groupCount "hide": the group header names no count of rows ("May be for you", not counted); groupSum stays
 //   range     "rate,low,high,n": the rate cell is the value with a mini range bar on the scale "lo,hi,target" (scale),
 //             the low column shows "low–high", n right-aligned; measurable a column: a row whose value is not "true"
@@ -1050,7 +1055,8 @@ function table(rows, cols, { o, esc, value, shortly, click, perRow, rowButtons, 
     tbody = groups
       .map((g) => {
         const name = glabels.get(g.group) ?? (/^[a-z][a-z -]*$/.test(g.group) ? g.group.charAt(0).toUpperCase() + g.group.slice(1) : g.group || "—");
-        const count = o.groupCount === "hide" ? "" : `${g.rows.length} ${unit}${g.rows.length === 1 ? "" : "s"}`;
+        const counted = o.notCounted ? g.rows.filter((x) => !value(x[o.notCounted])).length : g.rows.length;
+        const count = o.groupCount === "hide" || (counted === 0 && g.rows.length > 0) ? "" : `${counted} ${unit}${counted === 1 ? "" : "s"}`;
         const sum = o.groupSum ? `${g.sum.toLocaleString("en")} ${sumName}` : "";
         const meta = [count, sum].filter(Boolean).join(" · ");
         const notes = o.groupNotes ? groupNotes(g.rows.map((x) => value(x[o.groupNotes]))) : [];

@@ -120,7 +120,8 @@
   "chunk": "literal",
   "openLabel": "literal",
   "ellipsis": "literal",
-  "groupCount": "literal"
+  "groupCount": "literal",
+  "notCounted": "literal"
  },
  "emits": {
   "select": {
