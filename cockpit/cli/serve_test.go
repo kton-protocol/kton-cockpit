@@ -217,6 +217,11 @@ func TestServe_InitializeNamesTheWorkspaceFirst(t *testing.T) {
 func TestServe_ListingsAreTheCommandLinesJSON(t *testing.T) {
 	r := testrepo.New(t)
 	r.Use(t)
+	// index status and index registries list the machine's index daemon, whatever the repository's index.kind.
+	// One that other processes read and write (the machine's, or a COCKPIT_INDEX_DIR the environment names)
+	// moves between the two calls: a lastRead minute, a record count, a reader. An index directory of the
+	// test's own holds still, so the two answers can only differ by how they are built.
+	t.Setenv("COCKPIT_INDEX_DIR", t.TempDir())
 	_, key, _ := ed25519.GenerateKey(rand.Reader)
 	buildPkg(t, filepath.Join(t.TempDir(), "words"), "words", "v1", key, map[string]string{"notes": tmpl("notes", "https://example.org/notes")})
 	r.Cockpit(t, "--version") // builds the binary
