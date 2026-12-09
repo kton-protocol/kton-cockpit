@@ -231,6 +231,15 @@ func (c *Cockpit) SayBatch(ctx context.Context, in SayBatchRequest) (*SayBatchRe
 			st := scopes[p.in.Scope]
 			// Length is how many claims the scope held before this one, as say answers it.
 			out.Claims[i].Chain = &ChainPosition{Scope: chain.Scope, Prev: chain.Prev, Length: st.length}
+			if !st.said {
+				// Who signed the head the batch chains onto, once per scope: later claims of the scope chain
+				// onto the batch's own.
+				var other bool
+				out.Claims[i].Chain.HeadSigner, other = headSignerOf(st.head, chain.Scope, chain.Prev, p.signKey)
+				if other {
+					out.Claims[i].Chain.Warning = otherWriterWarning(p.in.Scope, chain.Prev, out.Claims[i].Chain.HeadSigner, "")
+				}
+			}
 			st.chain.Prev, st.said = id, true
 			st.length++
 		}
@@ -403,6 +412,9 @@ func (c *Cockpit) SayBatch(ctx context.Context, in SayBatchRequest) (*SayBatchRe
 					i+1, id, scope, why)
 			}
 			out.Claims[i].WaitingOn = scope
+			if ch := out.Claims[i].Chain; ch != nil && ch.Warning != "" {
+				ch.Warning = otherWriterWarning(preps[i].in.Scope, ch.Prev, ch.HeadSigner, scope)
+			}
 			out.Claims[i].Confirmation = fmt.Sprintf("registered: %s is held in this repository's registry waiting for its predecessor in scope %s, which the federation holds, and the union of the registries resolves it", id, scope)
 		}
 	}

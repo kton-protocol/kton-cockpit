@@ -123,6 +123,12 @@ type ChainPosition struct {
 	// expects this: the missing statement may live in another source, and adding a source can only
 	// resolve more. It says the view was partial, not that anything is wrong.
 	Unresolved int `json:"unresolved,omitempty"`
+	// HeadSigner is the keyid the record of Prev names as its signer, when Prev is a claim (not the seed)
+	// whose record the head was read with. Warning is set when that record does not verify under the key
+	// that signed this claim: Prev is another writer's head (SPEC §8.5). It says so and decides nothing:
+	// the claim is signed and stored as any other. A batch sets it on the first claim of each scope only.
+	HeadSigner string `json:"headSigner,omitempty"`
+	Warning    string `json:"warning,omitempty"`
 }
 
 // preparedSay is a claim checked and ready to sign: everything say decides before it reads where the
@@ -465,6 +471,11 @@ func (c *Cockpit) Say(ctx context.Context, in SayRequest) (*SayResult, error) {
 		out.Chain = &ChainPosition{
 			Scope: chain.Scope, Prev: chain.Prev,
 			Length: head.ChainLength, Heads: head.Heads, Unresolved: head.Unresolved,
+		}
+		var other bool
+		out.Chain.HeadSigner, other = headSignerOf(head, chain.Scope, chain.Prev, signKey)
+		if other {
+			out.Chain.Warning = otherWriterWarning(in.Scope, chain.Prev, out.Chain.HeadSigner, waitingOn)
 		}
 	}
 	return &out, nil

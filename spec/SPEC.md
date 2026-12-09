@@ -1163,6 +1163,31 @@ never take the same head.
 > `TestScope_NeitherABranchNorAGapStopsAClaimBeingRecorded`,
 > `TestScope_ExpectHeadAppendsOnlyToTheHeadTheCallerSaw`, `TestScope_ConcurrentSaysChainOneAfterAnother`.
 
+**Another writer's head is named, not refused.** When the claim a `say` chains onto (the scope's head, or
+the `expectHead` given) is a claim, not the seed, whose record does not verify under the key signing now,
+the answer's `chain` says so: `headSigner` is the keyid that record's signatures name, and `warning` is one
+line — `scope <name>: its head <id> was signed by keyid <x>, not by the key signing now; one writer per
+scope keeps its chain whole — a child scope per writer is the pattern` — which the command line prints on
+stderr. When the own registry holds the claim waiting for that head (`waitingOn`), the line adds that the
+predecessor it waits for is the other writer's. A batch sets it on the first claim of each scope only: the
+later ones chain onto the batch's own. `headSigner` is set whenever that record was found, the signer's own
+key included. The claim is signed and stored as any other, and no setting turns the line off: who writes
+into a scope is not the cockpit's to police (the seed fixes membership, and §9.6 reports the writers); the
+line is there so a person sees two writers in one chain before it holds claims or forks. The record comes
+with the head and costs no further read: `registry.ScopeHeads` answers each head with its record (kton
+v0.5.6), and the union, when the head is read from it, holds it already.
+
+**A child scope per writer** is the pattern. `cockpit scope seed <name> --parent <scope> [--as <key>]`
+opens one per writer under the shared scope, in the writer's own checkout, and `say --scope <name> [--as
+<key>]` writes into it: a scope this repository seeded with the key a claim is signed with needs no
+`claims.scopes` entry. `cockpit scope seal <name>` records each child's head in the shared scope. Readers
+see the children together by their parent: `ask scope <name>` names it (`context`), and each child's claim
+graph carries `nk:parent` (docs/sparql.md, docs/scopes.md).
+
+> **Checked by:** `TestSay_AHeadAnotherKeySignedIsNamedAndTheClaimStillStored`,
+> `TestSayBatch_AnotherWritersHeadIsNamedOncePerScope`, `TestSay_AHeldClaimSaysItWaitsOnTheOtherWritersHead`,
+> `TestShellSay_AnotherWritersHeadIsOneLineOnStderr`, `TestSay_AChildScopePerWriterNamesNoOtherWriter`.
+
 **A caller MAY name the template it showed (`expectTemplate`, `expectRevision`).** `expectTemplate`
 is the `hash` `say --json` lists for the template: the sha256 of the template as `say` signs with it
 (its canonical JSON with predicate and context resolved, followed by the sha256 of

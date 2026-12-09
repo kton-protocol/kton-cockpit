@@ -1587,6 +1587,10 @@ type ScopeHead struct {
 	// MIDDLE claim leaves its successors unreachable, so the reported tip is PROVISIONAL rather
 	// than final — the real head may be behind a claim this store has not seen.
 	Unresolved int `json:"unresolved"`
+	// Records are the signed envelopes of the heads, by claim id, as the kernel (ScopeHeads) or the union
+	// answered them: who signed the claim a say chains onto is in them (SPEC §8.5, another writer's head).
+	// A head whose record was not found is absent. Not on the wire.
+	Records map[string]core.Envelope `json:"-"`
 }
 
 // Head reads the current tip of a scope's chain.
@@ -1610,10 +1614,26 @@ func (r *Runner) Head(ctx context.Context, scopeID string) (*ScopeHead, error) {
 	if len(heads) == 0 {
 		return nil, fmt.Errorf("the registry reported scope %s with no head at all; refusing to guess one", scopeID)
 	}
+	// The union is open already: each head's record is a lookup in it, no further read.
+	recs := map[string]core.Envelope{}
+	for _, h := range heads {
+		if rec, ok := reg.Claim(h); ok {
+			recs[h] = rec.Envelope
+		}
+	}
 	return &ScopeHead{
 		Scope: scopeID, Heads: heads, ChainLength: chainLen,
-		Branched: len(heads) > 1, Unresolved: reg.Unresolved(scopeID),
+		Branched: len(heads) > 1, Unresolved: reg.Unresolved(scopeID), Records: recs,
 	}, nil
+}
+
+// recordsOf is the heads' envelopes the kernel answered ScopeHeads with, by claim id (the union's records).
+func recordsOf(recs map[string]nregistry.Record) map[string]core.Envelope {
+	out := make(map[string]core.Envelope, len(recs))
+	for id, rec := range recs {
+		out[id] = rec.Envelope
+	}
+	return out
 }
 
 // KernelHead reads a scope's head from the kernel's own scope files (registry.ScopeHeads): the scope's
@@ -1646,6 +1666,7 @@ func (r *Runner) KernelHead(ctx context.Context, scopeID string) (head *ScopeHea
 	return &ScopeHead{
 		Scope: scopeID, Heads: h.Heads, ChainLength: h.ChainLen,
 		Branched: len(h.Heads) > 1, Unresolved: h.Unresolved,
+		Records: recordsOf(h.Records),
 	}, true
 }
 
