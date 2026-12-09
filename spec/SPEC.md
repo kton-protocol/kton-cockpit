@@ -722,6 +722,15 @@ optional folder left open stages nothing, and what an earlier run left under a f
 > `TestExpandDirSlots_ALastRunsFolderIsCleared`,
 > `TestMCP_ADeclaredRayToolRunsItsSteps` (`-tags docker`).
 
+A packaged step that declares conditions (ktonpkg `Step.Conditions`, literal `{kind, ref?}` values such as the
+host it must run on or the session it belongs to) MUST record exactly those as its foton's `protocol.conditions`
+on every run, `workflow run` and a listener's run alike, handed to the kernel in canonical order
+(`core.SortConditions`) as the conditions of `publish` are (§7.1); a step that declares none records none.
+`workflow run` takes no conditions of its own, so a step's are its package's and nothing is combined; the
+answer names each step's recorded conditions (`conditions`).
+
+> **Checked by:** `TestWorkflowRun_AStepRecordsItsDeclaredConditions`, `TestStepConditions_TheKernelsOrderAsACopy`.
+
 ### 7.6 Publishing a ray *(optional)*
 
 `publish` with `kind: "ray"` writes a potential extracted from executions that already ran as a

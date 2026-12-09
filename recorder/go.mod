@@ -9,7 +9,7 @@ require (
 )
 
 require (
-	github.com/gitmick/ktonpkg v0.11.2 // indirect
+	github.com/gitmick/ktonpkg v0.11.3 // indirect
 	github.com/google/jsonschema-go v0.4.3 // indirect
 	github.com/segmentio/asm v1.1.3 // indirect
 	github.com/segmentio/encoding v0.5.4 // indirect

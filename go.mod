@@ -9,7 +9,7 @@ require (
 	kton.dev/plankton v0.5.5
 )
 
-require github.com/gitmick/ktonpkg v0.11.2
+require github.com/gitmick/ktonpkg v0.11.3
 
 require (
 	golang.org/x/crypto v0.33.0 // indirect
