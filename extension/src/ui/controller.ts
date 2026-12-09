@@ -238,10 +238,18 @@ export class Workbench {
         }
         if (target["artifact"] !== undefined) {
           const t = artifactTarget(target["artifact"]);
-          if (typeof t === "string") return `not opened: ${t}`;
-          if (!this.host.openArtifact) return "run artifacts not available on this host";
+          // a refusal is a toast with its full text (the row says only its first clause)
+          if (typeof t === "string") {
+            this.host.error(`Not opened: ${t}`);
+            return `not opened: ${t}`;
+          }
+          if (!this.host.openArtifact) {
+            this.host.error("Run artifacts are not available on this host.");
+            return "run artifacts not available on this host";
+          }
           const r = await this.host.openArtifact(t);
           if (r.startsWith("Opened ") || r.startsWith("Shown ")) opened?.(artifactRef(t));
+          else this.host.error(r);
           return r;
         }
         // the architecture view's rows: a declaration of an admitted package, read-only
@@ -876,6 +884,14 @@ export class Workbench {
    * It runs on the start's background read only (polls keep the list), so a package admitted after the start is checked when the window is rebuilt.
    */
   private checkTemplates(): void {
+    this.problems.beginPass("templates:");
+    try {
+      this.checkTemplatesPass();
+    } finally {
+      this.problems.endPass("templates:");
+    }
+  }
+  private checkTemplatesPass(): void {
     const found = new Set<string>();
     const rev = (t: TemplateInfo) => (t.revision ?? "").replace(/^sha256:/, "").slice(0, 8) || "?";
     const byName = new Map<string, TemplateInfo[]>();
@@ -905,7 +921,16 @@ export class Workbench {
     if (!this.host.showProblems) return;
     const detailsOf = (key: string) => this.problems.visible().find((p) => p.key === key);
     const copy = (text: string) => {
-      void (this.host.copyText?.(text) ?? Promise.resolve()).then(() => this.host.info("Details copied"));
+      // "copied" only when the write succeeded; a refused write (no secure context, no permission) says so and offers the text
+      const done = (r: { ok: true } | { ok: false; reason: string }) => {
+        if (this.host.copyResult) this.host.copyResult(r, text);
+        else if (r.ok) this.host.info("Details copied");
+        else this.host.error(`Could not copy: ${r.reason}`);
+      };
+      if (!this.host.copyText) return done({ ok: false, reason: "no clipboard on this host" });
+      void Promise.resolve()
+        .then(() => this.host.copyText?.(text))
+        .then(() => done({ ok: true }), (e: unknown) => done({ ok: false, reason: e instanceof Error ? e.message || e.name : String(e) }));
     };
     this.host.showProblems({
       view: () => this.problems.visible().map(problemItem),

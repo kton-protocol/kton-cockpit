@@ -3262,3 +3262,44 @@ test("problems: the support file carries the visible problems: problems: {count,
   wb.problems.report({ key: "b", kind: "package", where: "q", message: "B", healing: true });
   assert.equal(h.supportProblems.at(-1)?.count, 2);
 });
+
+test("open@1 artifact: a refusal is an error toast with its full text; a success is none", async () => {
+  const { h, wb } = await setup();
+  const h64 = `sha256:${"b".repeat(64)}`;
+  const open = (wb.packages as unknown as { path: { open: (t: Record<string, unknown>, cb: (r: string) => void) => Promise<string> } }).path.open;
+  (h as unknown as Record<string, unknown>)["openArtifact"] = async () => "Opened p2/x.png (hash checked)";
+  await open({ artifact: { run: "p2", name: "x.png", sha256: h64 } }, () => undefined);
+  assert.equal(h.errors.length, 0);
+  (h as unknown as Record<string, unknown>)["openArtifact"] = async () => "p2/x.png does not hash to sha256:aaaa: refused, nothing shown";
+  await open({ artifact: { run: "p2", name: "x.png", sha256: h64 } }, () => undefined);
+  assert.equal(h.errors.at(-1), "p2/x.png does not hash to sha256:aaaa: refused, nothing shown");
+  await open({ artifact: { run: "p2", name: "x.png", sha256: "nope" } }, () => undefined);
+  assert.match(h.errors.at(-1) ?? "", /^Not opened: sha256 is not sha256:<hex>/);
+});
+
+test("problems: a copy the clipboard refuses says 'Could not copy: <reason>', never 'Details copied'; a host with copyResult gets the outcome and the text", async () => {
+  const { h, wb } = await setup();
+  wb.problems.report({ key: "a", kind: "tree", where: "p/c", message: "A", lines: ["la"] }, 1000);
+  wb.showProblems();
+  const list = h.problemLists.at(-1);
+  const infos = h.infos.length;
+  (h as unknown as { copyText: (t: string) => Promise<void> }).copyText = async () => { throw new Error("Write permission denied."); };
+  list?.copy("a");
+  await new Promise((r) => setTimeout(r, 5));
+  assert.equal(h.errors.at(-1), "Could not copy: Write permission denied.");
+  assert.equal(h.infos.length, infos, "no 'Details copied'");
+  list?.copyAll();
+  await new Promise((r) => setTimeout(r, 5));
+  assert.equal(h.errors.at(-1), "Could not copy: Write permission denied.", "Copy all too");
+  const got: Array<[unknown, string]> = [];
+  (h as unknown as Record<string, unknown>)["copyResult"] = (r: unknown, text: string) => got.push([r, text]);
+  list?.copy("a");
+  await new Promise((r) => setTimeout(r, 5));
+  assert.deepEqual(got[0]?.[0], { ok: false, reason: "Write permission denied." });
+  assert.match(got[0]?.[1] ?? "", /^A\nsource: tree/, "the text is handed over for Show details");
+  (h as unknown as { copyText: (t: string) => Promise<void> }).copyText = async () => undefined;
+  list?.copy("a");
+  await new Promise((r) => setTimeout(r, 5));
+  assert.deepEqual(got[1]?.[0], { ok: true });
+  assert.equal(h.infos.length, infos, "with copyResult the host says it, not the controller");
+});

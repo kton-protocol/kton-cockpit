@@ -193,7 +193,13 @@ export function mount(el, ctx) {
         b.disabled = true;
         ctx.intent({ kind: "open", artifact: a }).then((res) => {
           b.disabled = false;
-          if (out) out.textContent = res?.refused ? `Not opened: ${res.refused.why ?? res.refused}` : res?.result?.message ?? "";
+          if (!out) return;
+          // a success writes nothing in the row; a refusal is one muted line (the full text is its title, and a toast says it whole)
+          const o = openOutcome(res);
+          out.textContent = o.line;
+          out.className = o.line ? "kton-muted wb-refusal" : "kton-muted";
+          if (o.full) out.setAttribute("title", o.full);
+          else out.removeAttribute("title");
         });
       });
     }
@@ -814,13 +820,28 @@ export function artifactColumns(opt) {
   return Object.fromEntries(Object.entries(ART_DEFAULTS).map(([k, d]) => [k, named[k] ? named[k] : d]));
 }
 /** The open intent's artifact target of a row, or null when it has no run, name or sha256. */
+/** A sha256 in any form a query answers (bare hex, `sha256:<hex>`, the `https://kton.dev/o/<hex>` IRI) as `sha256:<hex>`; null for anything else. */
+export function shaOf(v) {
+  const hex = /^(?:sha256:|https:\/\/kton\.dev\/o\/)?([0-9a-fA-F]{64})$/.exec(String(v ?? "").trim())?.[1];
+  return hex ? `sha256:${hex.toLowerCase()}` : null;
+}
 export function artifactOf(cols, row, value) {
   const get = (k) => value(row[cols[k]]);
-  const [run, name, sha256] = [get("run"), get("name"), get("sha256")];
-  if (!run || !name || !sha256) return null;
-  const sha = /^sha256:/.test(sha256) ? sha256 : `sha256:${sha256}`;
-  const ref = (n) => (get(`${n}Name`) && get(`${n}Sha256`) ? { [n]: { name: get(`${n}Name`), sha256: /^sha256:/.test(get(`${n}Sha256`)) ? get(`${n}Sha256`) : `sha256:${get(`${n}Sha256`)}` } } : {});
+  const [run, name] = [get("run"), get("name")];
+  const sha = shaOf(get("sha256"));
+  if (!run || !name || !sha) return null;
+  const ref = (n) => {
+    const h = shaOf(get(`${n}Sha256`));
+    return get(`${n}Name`) && h ? { [n]: { name: get(`${n}Name`), sha256: h } } : {};
+  };
   return { run, name, sha256: sha, ...(get("mediaType") ? { mediaType: get("mediaType") } : {}), ...(get("test") ? { test: get("test") } : {}), ...(get("unit") ? { unit: get("unit") } : {}), ...ref("assertions"), ...ref("mapping") };
+}
+/** What a row says after an artifact open: nothing for a success; for a refusal one line, "Refused: <first clause>", the full text as its title. */
+export function openOutcome(res) {
+  const text = res?.refused ? String(res.refused.why ?? res.refused) : String(res?.result?.message ?? "");
+  if (!res?.refused && (text === "" || /^(Opened|Shown)\b/.test(text))) return { line: "", full: "" };
+  const clause = text.replace(/^not opened:\s*/i, "").split(/[:;]\s|\s\(|\.\s/)[0]?.trim() || text;
+  return { line: `Refused: ${clause.length > 60 ? `${clause.slice(0, 59)}…` : clause}`, full: text };
 }
 /** A hex string of 16 or more characters (a hash or a commit id, with or without "sha256:"). */
 export const isLongHex = (v) => /^(sha256:)?[0-9a-f]{16,}$/i.test(String(v));

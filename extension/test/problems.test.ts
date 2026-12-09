@@ -242,3 +242,45 @@ test("support file: problems: {count, items} with each problem's kind, where and
   await new Promise((r) => setTimeout(r, 10));
   assert.match(written[0] ?? "", /"problems": \{\n\s+"count": 1,\n\s+"items": \[\n\s+\{\n\s+"kind": "tree",\n\s+"where": "pkg\/comp",\n\s+"message": "A message"/);
 });
+
+test("model: reports of one key within a read pass count once; two passes count twice; outside a pass each report counts", () => {
+  const p = new Problems();
+  p.beginPass("pkg");
+  for (let i = 0; i < 3; i++) p.report(R("pkg", "refused"), 1000 + i);
+  p.endPass("pkg");
+  assert.equal(p.visible()[0]?.count, 1, "one read, three reports");
+  p.beginPass("pkg");
+  for (let i = 0; i < 3; i++) p.report(R("pkg", "refused"), 2000 + i);
+  p.endPass("pkg");
+  assert.equal(p.visible()[0]?.count, 2, "two reads");
+  p.report(R("pkg", "refused"), 3000);
+  assert.equal(p.visible()[0]?.count, 3, "a report outside a pass counts");
+  assert.equal(p.visible()[0]?.firstAt, 1000);
+});
+
+test("model: a pass over one prefix does not swallow another's reports: two index polls during an open tree pass show the healing problem", () => {
+  const p = new Problems();
+  p.beginPass("tree:");
+  const idx = R("index", "Index not answering: timed out", { healing: true });
+  p.report(idx, 1);
+  p.report(idx, 30_001);
+  assert.deepEqual(p.visible().map((x) => x.key), ["index"]);
+  p.report(R("tree:a", "x"), 2);
+  p.report(R("tree:a", "x"), 3);
+  assert.equal(p.visible().find((x) => x.key === "tree:a")?.count, 1, "the tree key counts once in its pass");
+  p.endPass("tree:");
+});
+
+test("source: one packages read that refuses a package three times counts it once; the next read counts it twice", async () => {
+  const bad = (label: string) => good(label, (path, b) => (/^viewers\/table\/index\.js$|\.json$/.test(path) ? Buffer.concat([b, Buffer.from(" ")]) : b));
+  let current = bad("1");
+  const w = world(() => [current]);
+  // one read reports the refusal three times (a package refused for several files)
+  const report = w.problems.report.bind(w.problems);
+  w.problems.report = (r, now) => { for (let i = 0; i < 3; i++) report(r, now); };
+  await w.area.refresh();
+  assert.equal(w.problems.visible()[0]?.count, 1);
+  current = bad("2");
+  await w.area.refresh();
+  assert.equal(w.problems.visible()[0]?.count, 2);
+});
