@@ -414,6 +414,7 @@ export function mount(el, ctx) {
     let filterHtml = "";
     const all = rows;
     const chosenOf = {};
+    const picks = [];
     const active = filterSpecs.filter((f) => f.col && vars.includes(f.col));
     for (const f of active) {
       const values = [...new Set(all.map((r) => value(r[f.col])).filter(Boolean))].sort();
@@ -428,11 +429,23 @@ export function mount(el, ctx) {
       const chosen = filterVals[f.col] !== undefined && values.includes(filterVals[f.col]) ? filterVals[f.col] : "";
       if (filterVals[f.col] && !values.includes(filterVals[f.col])) filterVals[f.col] = ""; // a value that is gone: All
       chosenOf[f.col] = chosen;
-      if (values.length > 1) filterHtml += `<label class="kton-muted">${esc(String(f.col).charAt(0).toUpperCase() + String(f.col).slice(1))} <select data-filter-by${legacyFilter ? "" : ` data-filter-col="${esc(f.col)}"`}><option value=""${chosen ? "" : " selected"}>${esc(o.filterAll || "All")}</option>${values.map((v) => `<option${v === chosen ? " selected" : ""}>${esc(v)}</option>`).join("")}</select></label>`;
+      picks.push({ f, values, chosen, note });
+    }
+    // the tiles count the rows as the OTHER filters leave them, so a tile never shrinks because of its own choice
+    const tileBase = tile && vars.includes(tile.column) ? all.filter((r) => active.every((f) => f.col === tile.column || !chosenOf[f.col] || value(r[f.col]) === chosenOf[f.col])) : [];
+    // a select shows the words of the label column (<column>Label, or tileFilter's label) and keeps the raw value as the option's value; the
+    // tileFilter column's select says what its tiles say, with the same counts: "Open (61)"
+    for (const { f, values, chosen, note } of picks) {
+      const isTile = !!tile && tile.column === f.col;
+      const labelCol = isTile && tile.label ? tile.label : vars.includes(`${f.col}Label`) ? `${f.col}Label` : "";
+      const words = (v) => (labelCol ? value((all.find((r) => value(r[f.col]) === v) ?? {})[labelCol]) : "") || v;
+      const countOf = (v) => tileBase.filter((r) => value(r[f.col]) === v && !(o.muted && value(r[o.muted])) && !(o.notCounted && value(r[o.notCounted]))).length;
+      const text = (v) => (isTile ? `${words(v)} (${cutOf(countOf(v))})` : words(v));
+      if (values.length > 1) filterHtml += `<label class="kton-muted">${esc(String(f.col).charAt(0).toUpperCase() + String(f.col).slice(1))} <select data-filter-by${legacyFilter ? "" : ` data-filter-col="${esc(f.col)}"`}><option value=""${chosen ? "" : " selected"}>${esc(o.filterAll || "All")}</option>${values.map((v) => `<option value="${esc(v)}"${v === chosen ? " selected" : ""}>${esc(text(v))}</option>`).join("")}</select></label>`;
       if (note) filterHtml += `<span class="kton-muted" data-filter-note>${esc(note)}</span>`;
     }
     // the tiles count the rows as the OTHER filters leave them, so a tile never shrinks because of its own choice
-    const tilesHtml = tile && vars.includes(tile.column) ? tilesFor(tile, all.filter((r) => active.every((f) => f.col === tile.column || !chosenOf[f.col] || value(r[f.col]) === chosenOf[f.col])), all, chosenOf[tile.column] ?? "", value, esc, o) : "";
+    const tilesHtml = tile && vars.includes(tile.column) ? tilesFor(tile, tileBase, all, chosenOf[tile.column] ?? "", value, esc, o) : "";
     rows = all.filter((r) => active.every((f) => !chosenOf[f.col] || value(r[f.col]) === chosenOf[f.col]));
     // the answer line counts every row the filters keep, not only the chunk drawn below (kton-review F1 on #530)
     const answer = answerLine(rows);

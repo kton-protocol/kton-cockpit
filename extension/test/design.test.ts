@@ -471,7 +471,7 @@ test("design: filterBy offers the column's values, shows every row for the first
   const el: Any = { innerHTML: "", querySelector: (s: string) => (s === "select[data-filter-by]" && el.innerHTML.includes("data-filter-by") ? { addEventListener: (_t: string, f: (e: unknown) => void) => { change = f; } } : null), querySelectorAll: () => [] };
   m.mount(el, { use: { options: { columns: ["title"], filterBy: "source", filterAll: "All sources" }, key: "k#incoming" }, kit, request: async () => answer, intent: async () => ({}), setState: () => {} });
   await new Promise((r) => setTimeout(r, 10));
-  assert.match(el.innerHTML, /<select data-filter-by><option value="" selected>All sources<\/option><option>other<\/option><option>peer<\/option><\/select>/);
+  assert.match(el.innerHTML, /<select data-filter-by><option value="" selected>All sources<\/option><option value="other">other<\/option><option value="peer">peer<\/option><\/select>/);
   assert.equal((el.innerHTML.match(/data-row="/g) ?? []).length, 3);
   change?.({ target: { value: "peer" } });
   assert.equal((el.innerHTML.match(/data-row="/g) ?? []).length, 2, "only the peer's rows");

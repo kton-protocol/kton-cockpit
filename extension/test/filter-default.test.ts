@@ -18,7 +18,7 @@ async function mounted(options: Record<string, unknown>, owners: string[]) {
   m.mount(el, { use: { options: { columns: ["title"], filterBy: "owner", ...options }, key: "k#q" }, kit: { esc }, request: async () => rowsOf(owners), intent: async () => ({}), setState: () => undefined });
   await new Promise((r) => setTimeout(r, 10));
   const rows = () => (el.innerHTML.match(/data-row="/g) ?? []).length;
-  const selected = () => /<option selected>([^<]*)<\/option>/.exec(el.innerHTML)?.[1] ?? "All";
+  const selected = () => /<option value="[^"]*" selected>([^<]*)<\/option>/.exec(el.innerHTML)?.[1] ?? "All";
   return { el, rows, selected, pick: (v: string) => change?.({ target: { value: v } }) };
 }
 
