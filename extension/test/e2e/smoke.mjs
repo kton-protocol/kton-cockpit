@@ -2553,8 +2553,8 @@ if (seed.w?.proposal && selected("W")) {
     };
     await until("the jobs tree is in the output channel", async () => /jobs tree of qa\.decide\/decision/.test(logs()), 30000);
     const out = logs();
-    check(/\$\(sync~spin\) running · qa\.decide\/decision\/run · render · run e2e-1/.test(out), "the running run is placed on the part its origin names", "$(sync~spin) running · qa.decide/decision/run · render · run e2e-1");
-    check(/\$\(circle-outline\) queued · qa\.decide\/decision\/run · render · run e2e-2/.test(out) && /\$\(circle-slash\) cancelled: the serve connection ended/.test(out), "the queued one, and the cancelled one with its reason");
+    check(/\$\(sync~spin\) running · qa\.decide\/decision\/run · render · run un-e2e-1/.test(out), "the running run is placed on the part its origin names", "$(sync~spin) running · qa.decide/decision/run · render · run un-e2e-1");
+    check(/\$\(circle-outline\) queued · qa\.decide\/decision\/run · render · run un-e2e-2/.test(out) && /\$\(circle-slash\) cancelled: the serve connection ended/.test(out), "the queued one, and the cancelled one with its reason");
     check(/1 run started elsewhere/.test(out), "the command-line run is named as started elsewhere, not placed");
     // both end: the item goes
     appendFileSync(journal, `{"id":"run-e2e-1","kind":"workflow","state":"succeeded","at":"2026-12-09T10:10:00Z"}\n{"id":"run-e2e-2","kind":"workflow","state":"failed","at":"2026-12-09T10:11:00Z","error":"step 2"}\n`);
