@@ -858,20 +858,35 @@ export function openOutcome(res) {
 /** A line-2 item or a column of this many characters or fewer keeps its width; only longer ones shrink and ellipsize. */
 export const SHORT_CHARS = 16;
 export const isShort = (text) => String(text).trim().length <= SHORT_CHARS;
+/** A column whose widest cell is this many px or fewer (its padding, chevron and chips included) keeps that width; longer ones share the rest. */
+export const SHORT_PX = 144;
 /**
- * Column widths (in ch) from what the columns hold: a short column takes its content (plus a little), the longest one stays free to take
- * what is left (the ellipsis column), and any other long column stays free too (they share the rest). `naturals[i]` is the number of
- * characters the column's longest cell has, null for a column that has its own width (the acts).
+ * Column widths in px from what the columns hold: a short column takes what its widest cell needs (a little over), the longest one stays
+ * free to take what is left (the ellipsis column), and any other long column stays free too (they share the rest). `naturals[i]` is the
+ * widest cell's width in px (padding, the details chevron and its gap, hash chips: as drawn), null for a column that has its own width (the acts).
  */
-export function fitWidths(naturals) {
-  const free = naturals.reduce((best, n, i) => (n !== null && n > SHORT_CHARS && (best < 0 || n > naturals[best]) ? i : best), -1);
-  const anyLong = free >= 0;
+export function fitPx(naturals) {
+  const anyLong = naturals.some((n) => n !== null && n > SHORT_PX);
   const longest = naturals.reduce((best, n, i) => (n !== null && (best < 0 || n > naturals[best]) ? i : best), -1);
-  return naturals.map((n, i) => (n === null ? null : n <= SHORT_CHARS && (anyLong || i !== longest) ? n + 3 : null));
+  return naturals.map((n, i) => (n === null ? null : n <= SHORT_PX && (anyLong || i !== longest) ? Math.ceil(n) + 6 : null));
 }
-const FIT_CH_PX = 8;
-const FIT_CELL_PAD = 16;
 const FIT_FREE_MIN_PX = 128;
+// what a cell's content needs when nothing wraps: the browser's own measure of its content (chevron, chips, text) plus its padding and the
+// gap after the first item; a stand-in without layout is measured by its characters (8 px each) and a padding of 16
+const cellPx = (c) => {
+  if (!c) return 0;
+  try {
+    const r = c.ownerDocument?.createRange?.();
+    if (r) {
+      r.selectNodeContents(c);
+      const w = r.getBoundingClientRect().width;
+      const cs = globalThis.getComputedStyle?.(c);
+      const pad = cs ? (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0) : 16;
+      if (w > 0) return w + pad + 8;
+    }
+  } catch {}
+  return textLen(c) * 8 + 16;
+};
 const textLen = (c) => {
   if (!c) return 0;
   // the screen-reader copy of a hash chip is not drawn: it is no part of the width
@@ -879,24 +894,31 @@ const textLen = (c) => {
   for (const h of c.querySelectorAll?.(".hide") ?? []) n -= String(h.textContent ?? "").length;
   return Math.max(0, n);
 };
-/** Set the head cells' widths from what the columns hold (fitWidths): short columns at their content, the ellipsis column free. */
+/** Set the head cells' widths from what the columns hold (fitPx): short columns at their drawn content width, the ellipsis column free. */
 function fitColumns(el) {
   const ths = [...(el.querySelectorAll("thead th") ?? [])];
   if (!ths.length) return;
   const trs = [...(el.querySelectorAll("tr[data-row]") ?? [])];
-  const naturals = ths.map((th, i) => (th.classList?.contains("acts-h") || th.dataset?.actw !== undefined ? null : Math.max(textLen(th), ...trs.map((tr) => textLen(tr.children?.[i])))));
-  const widths = fitWidths(naturals);
-  // never sideways scrolling: the fixed widths (a ch is about 8 px, a cell's padding 16) and the acts column, plus a minimum for the free
-  // column, must fit the container; when they do not (a narrow pane), no width is set and the columns share the table as they did before
+  el.classList?.add("fit-measure"); // nothing wraps while the cells are measured
+  const naturals = ths.map((th, i) => (th.classList?.contains("acts-h") || th.dataset?.actw !== undefined ? null : Math.max(cellPx(th), ...trs.map((tr) => cellPx(tr.children?.[i])))));
+  el.classList?.remove("fit-measure");
+  const widths = fitPx(naturals);
+  // never sideways scrolling: the fixed widths and the acts column, plus a minimum for the free column, must fit the container; when they do
+  // not (a narrow pane), no width is set and the columns share the table as they did before
   const cw = Number(el.clientWidth) || 0;
   const acts = ths.reduce((n, th) => n + (th.dataset?.actw !== undefined ? Number(th.dataset.actw) || 0 : 0), 0);
-  const fixed = widths.reduce((n, w) => n + (w === null ? 0 : w * FIT_CH_PX + FIT_CELL_PAD), 0);
+  const fixed = widths.reduce((n, w) => n + (w === null ? 0 : w), 0);
   const fits = cw === 0 || fixed + acts + FIT_FREE_MIN_PX <= cw;
   widths.forEach((w, i) => {
     const th = ths[i];
     if (!th || naturals[i] === null) return;
-    if (w === null || !fits) th.style.removeProperty("width");
-    else th.style.setProperty("width", `${w}ch`);
+    if (w === null || !fits) {
+      th.style.removeProperty("width");
+      th.style.removeProperty("box-sizing");
+    } else {
+      th.style.setProperty("box-sizing", "border-box");
+      th.style.setProperty("width", `${w}px`);
+    }
   });
 }
 /** A hex string of 16 or more characters (a hash or a commit id, with or without "sha256:"). */

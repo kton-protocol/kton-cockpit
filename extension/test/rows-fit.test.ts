@@ -230,25 +230,25 @@ test("rows: openArtifact: the columns can be named; a row without a name or hash
 
 // ---- S2 and S3: short columns keep their content width and the ellipsis column takes the rest; short line-2 items keep their width
 
-test("rows fit: fitWidths: short columns take their content, the longest stays free; two long ones both stay free; all short leaves the longest free; the acts column is untouched", async () => {
-  const { fitWidths } = await media("viewers/rows/rows.js");
-  assert.deepEqual(fitWidths([8, 3, 40, 9]), [11, 6, null, 12], "Commit, Age, Title (long), Review: the long one takes what is left");
-  assert.deepEqual(fitWidths([8, 30, 3, 50]), [11, null, 6, null], "two long columns share the rest");
-  assert.deepEqual(fitWidths([4, 9, 6]), [7, null, 9], "all short: the longest stays free so the row still fills");
-  assert.deepEqual(fitWidths([null, 5, 60]), [null, 8, null]);
+test("rows fit: fitPx: short columns take their drawn width (a little over), the longest stays free; two long ones both stay free; all short leaves the longest free; the acts column is untouched", async () => {
+  const { fitPx } = await media("viewers/rows/rows.js");
+  assert.deepEqual(fitPx([100, 70, 400, 110]), [106, 76, null, 116], "Commit, Age, Title (long), Review: the long one takes what is left");
+  assert.deepEqual(fitPx([100, 300, 60, 500]), [106, null, 66, null], "two long columns share the rest");
+  assert.deepEqual(fitPx([60, 120, 90]), [66, null, 96], "all short: the longest stays free so the row still fills");
+  assert.deepEqual(fitPx([null, 50, 600]), [null, 56, null]);
 });
 
 test("rows fit: the head cells get their widths after a draw, from the cells' text (a chip's hidden copy is no width)", async () => {
   const m = await media("viewers/rows/rows.js");
   const set: Record<string, string | null> = {};
-  const th = (name: string, text: string, acts = false) => ({ textContent: text, dataset: acts ? { actw: "40" } : {}, classList: { contains: (c: string) => acts && c === "acts-h" }, style: { setProperty: (_: string, v: string) => (set[name] = v), removeProperty: () => (set[name] = null) } });
+  const th = (name: string, text: string, acts = false) => ({ textContent: text, dataset: acts ? { actw: "40" } : {}, classList: { contains: (c: string) => acts && c === "acts-h" }, style: { setProperty: (k: string, v: string) => { if (k === "width") set[name] = v; }, removeProperty: (k: string) => { if (k === "width") set[name] = null; } } });
   const cell = (text: string, hide = "") => ({ textContent: text + hide, querySelectorAll: () => (hide ? [{ textContent: hide }] : []) });
   const ths = [th("acts", "", true), th("commit", "Commit"), th("age", "Age"), th("title", "Title")];
   const trs = [{ children: [cell(""), cell("0123abcd", `sha256:${"0".repeat(64)}`), cell("6 d"), cell("a long commit title that takes what is left")] }, { children: [cell(""), cell("4567ef01"), cell("2 d"), cell("short")] }];
   const el: Any = { innerHTML: "", clientWidth: 0, querySelectorAll: (q: string) => (q === "thead th" ? ths : q === "tr[data-row]" ? trs : []), querySelector: () => null };
   m.mount(el, { use: { options: { columns: ["claim"] }, acts: [] }, kit: { esc }, request: async () => ({ head: { vars: ["claim"] }, results: { bindings: [{ claim: { value: "x" } }] } }), intent: async () => ({}), setState: () => undefined });
   await new Promise((r) => setTimeout(r, 10));
-  assert.deepEqual([set["acts"], set["commit"], set["age"], set["title"]], [undefined, "11ch", "6ch", null]);
+  assert.deepEqual([set["acts"], set["commit"], set["age"], set["title"]], [undefined, "86px", "46px", null]);
 });
 
 test("rows fit: a short line-2 item keeps its width (l2-short, flex none in the css); a long one is left to shrink", async () => {
@@ -288,7 +288,7 @@ test("rows fit: a pane too narrow for the short columns' widths plus a minimum f
   const m = await media("viewers/rows/rows.js");
   const run = async (width: number) => {
     const set: Record<string, string | null> = {};
-    const th = (name: string, text: string) => ({ textContent: text, dataset: {}, classList: { contains: () => false }, style: { setProperty: (_: string, v: string) => (set[name] = v), removeProperty: () => (set[name] = null) } });
+    const th = (name: string, text: string) => ({ textContent: text, dataset: {}, classList: { contains: () => false }, style: { setProperty: (k: string, v: string) => { if (k === "width") set[name] = v; }, removeProperty: (k: string) => { if (k === "width") set[name] = null; } } });
     const cell = (text: string) => ({ textContent: text, querySelectorAll: () => [] });
     const ths = [th("commit", "Commit"), th("age", "Age"), th("review", "Review"), th("title", "Title")];
     const trs = [{ children: [cell("0123abcd"), cell("6 d"), cell("someone · 1a2b3c4d"), cell("a long commit title that takes what is left of the row")] }];
@@ -298,17 +298,17 @@ test("rows fit: a pane too narrow for the short columns' widths plus a minimum f
     return set;
   };
   const wide = await run(900);
-  assert.deepEqual([wide["commit"], wide["age"]], ["11ch", "6ch"], "room: the short columns take their content");
+  assert.deepEqual([wide["commit"], wide["age"]], ["86px", "46px"], "room: the short columns take their content");
   const narrow = await run(180);
   assert.deepEqual([narrow["commit"], narrow["age"], narrow["review"], narrow["title"]], [null, null, null, null], "180 px: nothing fixed, the columns share the table as before");
   const edge = await run(352);
-  assert.equal(edge["age"], "6ch", "352 px still fits (88+16 + 48+16 + a free column of 128): the 352 px case keeps the benefit");
+  assert.equal(edge["age"], "46px", "352 px still fits (88+16 + 48+16 + a free column of 128): the 352 px case keeps the benefit");
 });
 
 test("rows fit: a resize that keeps the same layout fits the fixed widths again: dragged narrow they go, dragged wide they come back", async () => {
   const m = await media("viewers/rows/rows.js");
   const set: Record<string, string | null> = {};
-  const th = (name: string, text: string) => ({ textContent: text, dataset: {}, classList: { contains: () => false }, style: { setProperty: (_: string, v: string) => (set[name] = v), removeProperty: () => (set[name] = null) } });
+  const th = (name: string, text: string) => ({ textContent: text, dataset: {}, classList: { contains: () => false }, style: { setProperty: (k: string, v: string) => { if (k === "width") set[name] = v; }, removeProperty: (k: string) => { if (k === "width") set[name] = null; } } });
   const cell = (text: string) => ({ textContent: text, querySelectorAll: () => [] });
   const ths = [th("commit", "Commit"), th("age", "Age"), th("review", "Review"), th("title", "Title")];
   const trs = [{ children: [cell("0123abcd"), cell("6 d"), cell("someone · 1a2b3c4d"), cell("a long commit title that takes what is left of the row")] }];
@@ -319,14 +319,67 @@ test("rows fit: a resize that keeps the same layout fits the fixed widths again:
   try {
     m.mount(el, { use: { options: { columns: ["claim"] }, acts: [] }, kit: { esc }, request: async () => ({ head: { vars: ["claim"] }, results: { bindings: [{ claim: { value: "x" } }] } }), intent: async () => ({}), setState: () => undefined });
     await new Promise((r) => setTimeout(r, 10));
-    assert.deepEqual([set["commit"], set["age"]], ["11ch", "6ch"], "500 px: fitted");
+    assert.deepEqual([set["commit"], set["age"]], ["86px", "46px"], "500 px: fitted");
     el.clientWidth = 180;
     cb();
     assert.deepEqual([set["commit"], set["age"]], [null, null], "dragged to 180 px without crossing the narrow rule: the widths are dropped");
     el.clientWidth = 500;
     cb();
-    assert.deepEqual([set["commit"], set["age"]], ["11ch", "6ch"], "and back");
+    assert.deepEqual([set["commit"], set["age"]], ["86px", "46px"], "and back");
   } finally {
     (globalThis as Any).ResizeObserver = was;
   }
+});
+
+// ---- S2 follow-up: the width a cell needs is measured as drawn (a details chevron, its gap, hash chips), not counted from its text
+
+test("rows fit: a first column with a details chevron gets its measured width, not its text's: a value at the old boundary does not wrap", async () => {
+  const m = await media("viewers/rows/rows.js");
+  const set: Record<string, string | null> = {};
+  const th = (name: string, w: number) => ({ textContent: name, dataset: {}, ownerDocument: layout(w), classList: { contains: () => false }, style: { setProperty: (k: string, v: string) => { if (k === "width") set[name] = v; }, removeProperty: (k: string) => { if (k === "width") set[name] = null; } } });
+  // a cell whose content (the chevron button, its gap and the text) is `w` px wide as drawn; no computed padding in the stand-in: 16 is assumed
+  const layout = (w: number) => ({ createRange: () => ({ selectNodeContents: () => undefined, getBoundingClientRect: () => ({ width: w }) }) });
+  const cell = (text: string, w: number) => ({ textContent: text, ownerDocument: layout(w), querySelectorAll: () => [] });
+  const ths = [th("Element", 40), th("Outcome", 50)];
+  const trs = [{ children: [cell("spec-12#e15", 118), cell("approved · changed since 842a9a8 and a long reason that fills the rest of the row", 480)] }, { children: [cell("spec-7#e1", 100), cell("approved", 60)] }];
+  const el: Any = { innerHTML: "", clientWidth: 1100, classList: { add: () => undefined, remove: () => undefined }, querySelectorAll: (q: string) => (q === "thead th" ? ths : q === "tr[data-row]" ? trs : []), querySelector: () => null };
+  m.mount(el, { use: { options: { columns: ["claim"] }, acts: [] }, kit: { esc }, request: async () => ({ head: { vars: ["claim"] }, results: { bindings: [{ claim: { value: "x" } }] } }), intent: async () => ({}), setState: () => undefined });
+  await new Promise((r) => setTimeout(r, 10));
+  // 118 + 16 padding + 8 gap = 142 px needed: the column is at least that (counting its 11 characters would have given 110)
+  assert.equal(set["Element"], "148px");
+  assert.equal(set["Outcome"], null, "the long column takes the rest");
+});
+
+test("rows fit: a chip column takes its drawn width (the visible chip), and a column whose widest value does not fit short is left free, never narrower than its widest value", async () => {
+  const m = await media("viewers/rows/rows.js");
+  const set: Record<string, string | null> = {};
+  const layout = (w: number) => ({ createRange: () => ({ selectNodeContents: () => undefined, getBoundingClientRect: () => ({ width: w }) }) });
+  const th = (name: string) => ({ textContent: name, dataset: {}, ownerDocument: layout(30), classList: { contains: () => false }, style: { setProperty: (k: string, v: string) => { if (k === "width") set[name] = v; }, removeProperty: (k: string) => { if (k === "width") set[name] = null; } } });
+  const cell = (w: number) => ({ textContent: "x".repeat(70), ownerDocument: layout(w), querySelectorAll: () => [{ textContent: "x".repeat(64) }] });
+  const ths = [th("claim"), th("record"), th("title")];
+  const trs = [{ children: [cell(66), cell(210), cell(300)] }, { children: [cell(60), cell(150), cell(90)] }];
+  const el: Any = { innerHTML: "", clientWidth: 1200, classList: { add: () => undefined, remove: () => undefined }, querySelectorAll: (q: string) => (q === "thead th" ? ths : q === "tr[data-row]" ? trs : []), querySelector: () => null };
+  m.mount(el, { use: { options: { columns: ["claim"] }, acts: [] }, kit: { esc }, request: async () => ({ head: { vars: ["claim"] }, results: { bindings: [{ claim: { value: "x" } }] } }), intent: async () => ({}), setState: () => undefined });
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(set["claim"], "96px", "66 + 16 + 8 + 6: the chip as drawn, not its 64 hidden characters");
+  assert.deepEqual([set["record"], set["title"]], [null, null], "wider than short: left free, so never cut below the widest value");
+});
+
+test("rows fit: a measured table too wide for a narrow pane falls back to no fixed widths; the measure class is in the css", async () => {
+  const m = await media("viewers/rows/rows.js");
+  const layout = (w: number) => ({ createRange: () => ({ selectNodeContents: () => undefined, getBoundingClientRect: () => ({ width: w }) }) });
+  const run = async (width: number) => {
+    const set: Record<string, string | null> = {};
+    const th = (name: string) => ({ textContent: name, dataset: {}, ownerDocument: layout(30), classList: { contains: () => false }, style: { setProperty: (k: string, v: string) => { if (k === "width") set[name] = v; }, removeProperty: (k: string) => { if (k === "width") set[name] = null; } } });
+    const cell = (w: number) => ({ textContent: "x", ownerDocument: layout(w), querySelectorAll: () => [] });
+    const ths = [th("a"), th("b"), th("c")];
+    const trs = [{ children: [cell(100), cell(100), cell(400)] }];
+    const el: Any = { innerHTML: "", clientWidth: width, classList: { add: () => undefined, remove: () => undefined }, querySelectorAll: (q: string) => (q === "thead th" ? ths : q === "tr[data-row]" ? trs : []), querySelector: () => null };
+    m.mount(el, { use: { options: { columns: ["claim"] }, acts: [] }, kit: { esc }, request: async () => ({ head: { vars: ["claim"] }, results: { bindings: [{ claim: { value: "x" } }] } }), intent: async () => ({}), setState: () => undefined });
+    await new Promise((r) => setTimeout(r, 10));
+    return set;
+  };
+  assert.deepEqual([(await run(900))["a"], (await run(900))["b"]], ["130px", "130px"]);
+  assert.deepEqual([(await run(180))["a"], (await run(180))["b"]], [null, null], "180 px: nothing fixed");
+  assert.match(readFileSync(join(process.cwd(), "media", "workbench", "design", "workbench.css"), "utf8"), /\.fit-measure td, \.fit-measure th \{ white-space: nowrap; \}/);
 });

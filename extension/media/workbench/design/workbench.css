@@ -157,6 +157,8 @@ button.chip { cursor: help; }
 /* ---------- tables ---------- */
 .tbl-wrap { max-width: 100%; position: relative; }
 .tbl-wrap table { table-layout: fixed; }
+/* while the columns are measured (rows.js fitColumns) nothing wraps, so a cell's content width is its natural one */
+.fit-measure td, .fit-measure th { white-space: nowrap; }
 .tbl-wrap th, .tbl-wrap td { overflow-wrap: anywhere; }
 table, table.t { border-collapse: collapse; width: 100%; font-size: 12px; font-variant-numeric: tabular-nums; margin: 0; }
 th { cursor: default; }
