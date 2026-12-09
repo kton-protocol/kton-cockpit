@@ -367,3 +367,56 @@ test("versions: the package reveal shows the loaded revision's row, not the firs
   assert.deepEqual([shown.revision, shown.label], [two.pkg.revision, "2"], "the loaded (last listed) revision's label, though its row is second");
   assert.equal(loaded.versions[0]?.used, two.pkg.revision);
 });
+
+// ---- an older install the cockpit refuses as package.unusable is a version beside the one that loads (#505: packages.Usable)
+
+const UNUSABLE = [{ file: "", code: "package.unusable", reason: "not usable here" }];
+
+test("unusable: an older install refused only as package.unusable beside a loaded one is the versions problem, no refusal, and an 'installed, not loaded' row", async () => {
+  const { loadPackages } = await import("../src/packages/model.js");
+  const { deriveInventory } = await import("../src/arch/inventory.js");
+  const one = slotted("1"), two = slotted("2");
+  const older = { ...one, pkg: { ...one.pkg, refused: UNUSABLE } };
+  const listing = { packages: [older.pkg, two.pkg] } as UiListing;
+  const loaded = await loadPackages(listing, reader(one, two));
+  assert.deepEqual(loaded.refusals, [], "no refusal");
+  assert.deepEqual(loaded.versions, [{ name: "hostile-good", used: two.pkg.revision, others: [one.pkg.revision] }]);
+  assert.ok(loaded.entries.every((e) => e.revision === two.pkg.revision));
+  const inv = deriveInventory({ listing, loaded, templates: [], queries: [] });
+  assert.deepEqual(inv.packages.map((p) => [p.state, p.refused.length]), [["installed, not loaded", 0], ["admitted", 0]]);
+  const w = world(() => [older, two]);
+  await w.area.refresh();
+  assert.deepEqual(w.problems.visible().map((p) => p.key), ["package:hostile-good#versions"], "the versions problem only: no 'not loaded' beside it");
+  const h8 = (r: string) => r.replace(/^sha256:/, "").slice(0, 8);
+  assert.equal(w.problems.visible()[0]?.message, `Package hostile-good: using ${h8(two.pkg.revision)}, not ${h8(one.pkg.revision)} (2 versions allowed; keep one in the allow list)`);
+});
+
+test("unusable: the same refusal with no version that loads stays a real refusal problem", async () => {
+  const one = slotted("1");
+  const older = { ...one, pkg: { ...one.pkg, refused: UNUSABLE } };
+  const w = world(() => [older]);
+  await w.area.refresh();
+  const p = w.problems.visible();
+  assert.equal(p.length, 1);
+  assert.match(p[0]?.message ?? "", /^Package hostile-good not loaded: .*not usable here/);
+  // a refusal with another code beside the unusable one is a refusal, whatever else loads
+  const { loadPackages } = await import("../src/packages/model.js");
+  const two = slotted("2");
+  const mixed = { ...one.pkg, refused: [...UNUSABLE, { file: "x", code: "package.seal", reason: "seal broken" }] };
+  const l = await loadPackages({ packages: [mixed, two.pkg] } as UiListing, reader(one, two));
+  assert.equal(l.refusals.length, 2, "refused for more than being unusable: still a refusal");
+  assert.deepEqual(l.versions, []);
+});
+
+test("unusable: usable: false without a refusal is not the one in use while another row is, wherever it is listed", async () => {
+  const { loadPackages } = await import("../src/packages/model.js");
+  const one = slotted("1"), two = slotted("2");
+  const listing = { packages: [two.pkg, { ...one.pkg, usable: false }] } as UiListing;
+  const l = await loadPackages(listing, reader(one, two));
+  assert.deepEqual(l.versions, [{ name: "hostile-good", used: two.pkg.revision, others: [one.pkg.revision] }], "the last listed is not taken when it says usable: false");
+  assert.ok(l.entries.every((e) => e.revision === two.pkg.revision));
+  assert.deepEqual(l.refusals, []);
+  // only unusable rows: one is loaded anyway (never none)
+  const only = await loadPackages({ packages: [{ ...one.pkg, usable: false }] } as UiListing, reader(one));
+  assert.ok(Object.keys(only.packages).includes("hostile-good"));
+});

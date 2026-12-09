@@ -391,19 +391,33 @@ export async function loadPackages(listing: UiListing, read: ReadBlob, vendored:
   const notAdmitted: string[] = [];
   const versions: Array<{ name: string; used: string; others: string[] }> = [];
   // one version per name: the others are not loaded (no packages, entries or controls of theirs)
+  const nameOf = (p: UiPackage): string => p.name || p.dir;
+  // an install the cockpit says is not the one in use: refused ONLY as package.unusable (the allow list holds the package id, the same for every
+  // revision, so the cockpit's packages.Usable rule refuses the older ones), or marked usable: false. Beside a version that loads it is one
+  // more version of the name (the versions problem), not a refusal; with none to load it stays the refusal it is.
+  const unusableOnly = (p: UiPackage): boolean => (p.refused.length > 0 && p.refused.every((r) => r.code === "package.unusable")) || (p.refused.length === 0 && p.allowed && p.usable === false);
   const allowedOf = new Map<string, UiPackage[]>();
-  for (const p of listing.packages) if (!p.refused.length && p.allowed) allowedOf.set(p.name || p.dir, [...(allowedOf.get(p.name || p.dir) ?? []), p]);
+  const unusableOf = new Map<string, UiPackage[]>();
+  for (const p of listing.packages) {
+    if (!p.refused.length && p.allowed) allowedOf.set(nameOf(p), [...(allowedOf.get(nameOf(p)) ?? []), p]);
+    if (unusableOnly(p)) unusableOf.set(nameOf(p), [...(unusableOf.get(nameOf(p)) ?? []), p]);
+  }
   const used = new Set<UiPackage>();
+  const folded = new Set<UiPackage>(); // unusable installs that are versions of a name that loads
   for (const [name, vs] of allowedOf) {
-    const one = pickVersion(vs);
+    // a row marked usable: false is not a candidate while another row is
+    const pool = vs.some((v) => v.usable !== false) ? vs.filter((v) => v.usable !== false) : vs;
+    const one = pickVersion(pool);
     used.add(one);
+    for (const u of unusableOf.get(name) ?? []) if (u !== one) folded.add(u);
     // versions are revisions: one revision installed in two places is one version, no problem (kton-review F1 on #504)
-    const others = [...new Set(vs.map((v) => v.revision).filter((r) => r !== one.revision))];
+    const others = [...new Set([...vs, ...(unusableOf.get(name) ?? [])].map((v) => v.revision).filter((r) => r !== one.revision))];
     if (others.length > 0) versions.push({ name, used: one.revision, others });
   }
   const byHash = new Map<string, Map<string, PackageFile>>();
   for (const p of listing.packages) {
     const who = p.name || p.dir;
+    if (folded.has(p)) continue; // a version of a name that loads, not a refusal
     if (p.refused.length) {
       for (const r of p.refused) refusals.push({ ...r, package: who });
       continue;
