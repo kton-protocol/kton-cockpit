@@ -440,7 +440,7 @@ func (c *Cockpit) Publish(ctx context.Context, in PublishRequest) (*PublishResul
 	fotonID := authored.ID
 	// The foton is in the registry: the rest runs to its end whatever the caller cancels, so a stored
 	// record is committed and git is never killed mid-commit (SPEC §6).
-	ctx = afterStored(ctx)
+	ctx = AfterStored(ctx)
 
 	outputHashes := map[string]string{}
 	for _, o := range in.Outputs {

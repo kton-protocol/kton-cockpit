@@ -3,9 +3,6 @@ package cockpit
 import (
 	"context"
 	"errors"
-	"os"
-	"os/exec"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -36,16 +33,7 @@ func cancelInHook(t *testing.T, kind recordhook.Kind) (ctx context.Context, hook
 // committedWhole says the write left nothing behind: no git index lock, and no registry file uncommitted.
 func committedWhole(t *testing.T, r *testrepo.Repo, before string) {
 	t.Helper()
-	if _, err := os.Stat(filepath.Join(r.Root, ".git", "index.lock")); err == nil {
-		t.Errorf(".git/index.lock is left behind")
-	}
-	if r.HeadSHA(t) == before {
-		t.Errorf("nothing was committed")
-	}
-	st, _ := exec.Command("git", "-C", r.Root, "status", "--porcelain", "--", ".kton/nekton", ".kton/plankton").Output()
-	if strings.TrimSpace(string(st)) != "" {
-		t.Errorf("stored but not committed:\n%s", st)
-	}
+	r.CommittedWhole(t, before)
 }
 
 // A caller that cancels once the claim is stored does not leave it stored but uncommitted: the rest of the

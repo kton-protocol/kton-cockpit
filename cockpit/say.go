@@ -344,7 +344,7 @@ func (c *Cockpit) Say(ctx context.Context, in SayRequest) (*SayResult, error) {
 	}
 	stored := []string{claimID} // from here on a refusal says the claim is stored
 	// The rest runs to its end whatever the caller cancels: a stored claim is committed (SPEC §6).
-	ctx = afterStored(ctx)
+	ctx = AfterStored(ctx)
 
 	// A claim carries the same configured evidence a foton does. A cockpit whose certificate rode
 	// only on its fotons would say who produced a result and leave who VOUCHED for it unattributed —

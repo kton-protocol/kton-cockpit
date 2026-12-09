@@ -172,6 +172,9 @@ func Install(ctx context.Context, c *cockpit.Cockpit, in InstallRequest) (*Insta
 	if _, err := kept.Install(rev.Label, cfg.PlanktonDir, cfg.NektonDir); err != nil {
 		return nil, cockpit.Refuse("kernel", "", "taking the package's records into this registry: %v", err)
 	}
+	// The package's records are in the registries: the rest (the scope, the installed claim, the commit)
+	// runs to its end whatever the caller cancels (SPEC §6).
+	ctx = cockpit.AfterStored(ctx)
 
 	scopeName := p.Name + "@" + rev.Label
 	scopeID, err := r.OwnScope(ctx, scopeName, cfg.NektonKey)

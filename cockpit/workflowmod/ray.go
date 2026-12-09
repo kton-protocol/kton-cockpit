@@ -284,6 +284,8 @@ func (pkgs) PublishRay(ctx context.Context, cfg *config.Config, in cockpit.Publi
 	if err != nil {
 		return nil, cockpit.Refuse("kernel", "", "the package is written but recording where it came from failed: %v", err)
 	}
+	// The claim is in the store: it is committed whatever the caller cancels (SPEC §6).
+	ctx = cockpit.AfterStored(ctx)
 	finalRev, perr := cockpit.Persist(ctx, cfg, []string{config.Rel("nekton")}, "claim: "+rayTemplate+" on "+rayID)
 	pending, err := cockpit.PendingIfBusy(perr, "the claim "+claimID)
 	if err != nil {

@@ -16,10 +16,11 @@ import (
 )
 
 var ( // what the core gives a module
-	refuse     = cockpit.Refuse
-	persist    = cockpit.Persist
-	storeCode  = cockpit.StoreCode
-	unlockKeys = cockpit.UnlockKeys
+	refuse      = cockpit.Refuse
+	persist     = cockpit.Persist
+	afterStored = cockpit.AfterStored
+	storeCode   = cockpit.StoreCode
+	unlockKeys  = cockpit.UnlockKeys
 )
 
 func init() {

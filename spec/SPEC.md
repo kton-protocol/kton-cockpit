@@ -412,15 +412,18 @@ argument, stdout MUST be one JSON document whatever happens:
   The ids are in the reason too, so a text reader (the command line's stderr, an MCP tool error) sees
   them; the codes `claim.unconfirmed` (§8.5), `material`, `anchor`, `union`, `store`, `store.busy` and
   `kernel` after the store set them (§8.5, §8.9). Checked by `TestSay_AnAnchorFailureAfterStoringNamesTheStoredClaim`.
-- **once a record or claim is stored, the write MUST run to its end whatever its caller cancels.** `say`,
-  `say --batch` and `publish` run the rest (the hooks, keeping the files, the union, the commit and push,
+- **once a record or claim is stored, the write MUST run to its end whatever its caller cancels.** Every
+  write that stores one holds to it: `say`, `say --batch`, `publish` (a ray's claim too), `scope seed`, `scope seal`, `install`
+  and a query run or its reproduction run the rest (the hooks, keeping the files, the union, the commit and push,
   the confirmation) without the caller's cancel, so a cancel never leaves a stored claim uncommitted nor
   kills git mid-commit (a stale `.git/index.lock`); the answer is the normal one, or a refusal with the
   stored fields for a real failure. What goes to the network bounds itself instead: the record hooks
   2 minutes per record (the anchor's Rekor requests 30 s each, in the kernel), `git push` 2 minutes (four
   times the lock wait of §12.1); a push cut off is a push that failed, and the commit stays. Checked by
   `TestSay_ACancelAfterTheStoreStillCommitsAndAnswers`, `TestSayBatch_ACancelAfterTheStoreStillCommitsAndAnswers`,
-  `TestPublish_ACancelAfterTheRecordStillCommitsAndAnswers`.
+  `TestPublish_ACancelAfterTheRecordStillCommitsAndAnswers`, `TestScopeSeed_ACancelAfterTheStoreStillCommitsAndAnswers`,
+  `TestScopeSeal_ACancelAfterTheStoreStillCommitsAndAnswers`, `TestRay_ACancelAfterTheClaimIsStoredStillCommitsAndAnswers`,
+  `TestInstall_ACancelAfterTheRecordsAreStoredStillCommitsAndAnswers`, `TestQueryRun_ACancelAfterTheRecordStillCommitsAndAnswers`.
 - a note for the person, such as what a file or a run folder resolved to, MUST go to stderr.
 
 `doctor --json` names who the checkout signs as in `fields.identity`: the session name, the key

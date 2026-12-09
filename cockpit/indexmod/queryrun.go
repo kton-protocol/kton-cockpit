@@ -303,6 +303,8 @@ func recordQueryRun(ctx context.Context, cfg *config.Config, store *blobstore.St
 		return nil, refuse("kernel", "", "recording the %s: %v", what, err)
 	}
 	run.FotonID = a.ID
+	// The foton is in the registry: it is committed whatever the caller cancels (SPEC §6).
+	ctx = afterStored(ctx)
 	rev, err := persist(ctx, cfg, []string{config.Rel("plankton"), config.Rel("blobs")}, what+": "+a.ID)
 	if err != nil {
 		return nil, refuse(storeCode(err), "", "persisting the %s: %v", what, err)

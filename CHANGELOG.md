@@ -33,6 +33,12 @@
 
 ### Fixed
 
+- **A cancel no longer leaves a stored scope seed, seal, ray claim, installation or query run uncommitted** (SPEC §6):
+  the rule `say`, `say/batch` and `publish` follow now holds for every write that stores a record
+  or claim. `scope seed`, `scope seal`, a ray's `derived-from` claim, `install` and a query run or its reproduction
+  commit what they stored whatever the caller cancels, so git is never killed mid-commit (no stale
+  `.git/index.lock`). Go: `cockpit.AfterStored`, which a module's write takes too.
+
 - **One installation per package, everywhere** (ui-shell c46078cb, D8; SPEC §6): with two revisions of one package
   installed, both looked allowed and the shell loaded both. `ui list --json` now gives each package `usable` (the
   installation `packages.Usable` picks for its id, the one `say` and named queries use) and `seal` (its sealed

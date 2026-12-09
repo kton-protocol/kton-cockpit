@@ -273,7 +273,7 @@ func (c *Cockpit) SayBatch(ctx context.Context, in SayBatchRequest) (*SayBatchRe
 	// From here on every claim is stored, and a refusal says so (SPEC §8.9). The rest runs to its end
 	// whatever the caller cancels: stored claims are committed, never left half done (SPEC §6).
 	stored := ids
-	ctx = afterStored(ctx)
+	ctx = AfterStored(ctx)
 	// Each claim carries what one say's claim carries: the configured evidence, and its anchor when the
 	// repository anchors (kton-review A1 on #188), so no form of say is laxer than another (SPEC §6).
 	for i := range out.Claims {
