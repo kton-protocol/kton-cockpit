@@ -455,6 +455,7 @@ export function mount(el, ctx) {
         }
       });
     }
+    fitColumns(el);
     for (const th of el.querySelectorAll("th.acts-h:not([data-actw='0'])")) th.style.setProperty("width", `${actsWidth(Number(th.dataset.actw), Number(th.dataset.actmin), el.clientWidth)}px`);
     el.querySelector("select[data-filter-by]")?.addEventListener("change", (ev) => {
       filterVal = ev.target.value;
@@ -843,6 +844,40 @@ export function openOutcome(res) {
   const clause = text.replace(/^not opened:\s*/i, "").split(/[:;]\s|\s\(|\.\s/)[0]?.trim() || text;
   return { line: `Refused: ${clause.length > 60 ? `${clause.slice(0, 59)}…` : clause}`, full: text };
 }
+/** A line-2 item or a column of this many characters or fewer keeps its width; only longer ones shrink and ellipsize. */
+export const SHORT_CHARS = 16;
+export const isShort = (text) => String(text).trim().length <= SHORT_CHARS;
+/**
+ * Column widths (in ch) from what the columns hold: a short column takes its content (plus a little), the longest one stays free to take
+ * what is left (the ellipsis column), and any other long column stays free too (they share the rest). `naturals[i]` is the number of
+ * characters the column's longest cell has, null for a column that has its own width (the acts).
+ */
+export function fitWidths(naturals) {
+  const free = naturals.reduce((best, n, i) => (n !== null && n > SHORT_CHARS && (best < 0 || n > naturals[best]) ? i : best), -1);
+  const anyLong = free >= 0;
+  const longest = naturals.reduce((best, n, i) => (n !== null && (best < 0 || n > naturals[best]) ? i : best), -1);
+  return naturals.map((n, i) => (n === null ? null : n <= SHORT_CHARS && (anyLong || i !== longest) ? n + 3 : null));
+}
+const textLen = (c) => {
+  if (!c) return 0;
+  // the screen-reader copy of a hash chip is not drawn: it is no part of the width
+  let n = String(c.textContent ?? "").trim().split("\n")[0].length;
+  for (const h of c.querySelectorAll?.(".hide") ?? []) n -= String(h.textContent ?? "").length;
+  return Math.max(0, n);
+};
+/** Set the head cells' widths from what the columns hold (fitWidths): short columns at their content, the ellipsis column free. */
+function fitColumns(el) {
+  const ths = [...(el.querySelectorAll("thead th") ?? [])];
+  if (!ths.length) return;
+  const trs = [...(el.querySelectorAll("tr[data-row]") ?? [])];
+  const naturals = ths.map((th, i) => (th.classList?.contains("acts-h") || th.dataset?.actw !== undefined ? null : Math.max(textLen(th), ...trs.map((tr) => textLen(tr.children?.[i])))));
+  fitWidths(naturals).forEach((w, i) => {
+    const th = ths[i];
+    if (!th || naturals[i] === null) return;
+    if (w === null) th.style.removeProperty("width");
+    else th.style.setProperty("width", `${w}ch`);
+  });
+}
 /** A hex string of 16 or more characters (a hash or a commit id, with or without "sha256:"). */
 export const isLongHex = (v) => /^(sha256:)?[0-9a-f]{16,}$/i.test(String(v));
 /** Its short form: the first 8 hex characters and an ellipsis. */
@@ -947,7 +982,12 @@ function table(rows, cols, { o, esc, value, shortly, click, perRow, rowButtons, 
   const line2Of = (r) =>
     T.line2
       .filter((d) => value(r[d.col]))
-      .map((d) => `<span class="l2i" data-col="${esc(d.col)}"${ell.has(d.col) ? " data-ell" : ""}><span class="l2l">${esc(d.label ?? label(d.col))}</span> ${part(r, d.col, false).inner}</span>`)
+      .map((d) => {
+        const inner = part(r, d.col, false).inner;
+        // a short item ("Age 6 d") keeps its width; only a long one shrinks and ellipsizes (S3)
+        const short = isShort(`${d.label ?? label(d.col)} ${String(inner).replace(/<[^>]*>/g, "")}`) && !ell.has(d.col);
+        return `<span class="l2i${short ? " l2-short" : ""}" data-col="${esc(d.col)}"${ell.has(d.col) ? " data-ell" : ""}><span class="l2l">${esc(d.label ?? label(d.col))}</span> ${inner}</span>`;
+      })
       .join("");
   const inlineActs = perRow && o.actsIn !== "details";
   const width = line1.length + (inlineActs ? 1 : 0);
