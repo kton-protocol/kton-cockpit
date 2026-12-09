@@ -16,6 +16,7 @@ export function workbenchCommands(wb: () => Workbench | undefined): ReadonlyArra
     [CMD.showProblems, () => wb()?.showProblems()],
     [CMD.openRecorder, () => wb()?.openRecorder()],
     [CMD.ask, () => wb()?.askCommand()],
+    [CMD.printJobsTree, () => wb()?.printJobsTree()],
     [CMD.say, () => wb()?.sayCommand()],
     [CMD.compose, () => wb()?.composeCommand()],
     [CMD.openSlot, (key: string, subject: Subject) => wb()?.openSlot(key, subject)],

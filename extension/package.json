@@ -101,6 +101,10 @@
         "title": "kton workbench: ask"
       },
       {
+        "command": "ktonWorkbench.printJobsTree",
+        "title": "kton workbench: print jobs tree"
+      },
+      {
         "command": "ktonWorkbench.say",
         "title": "kton workbench: say"
       },

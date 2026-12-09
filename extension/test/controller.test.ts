@@ -3912,3 +3912,34 @@ test("references: threads@7's ?template is the kind of a claim in 'Claims here' 
   assert.equal(kinds.get("No kind at all"), "claim", "nothing at all: claim");
   assert.equal(kinds.get("From threads@6"), "closes", "no template column (threads@6): as today");
 });
+
+// ---- the job monitor's tree: "kton workbench: print jobs tree" writes it to the output channel
+
+test("print jobs tree: the tree below the root goes to the output channel and the channel opens; an unknown root and no packages say so; the command is registered and contributed", async () => {
+  const { jobsFixture } = await import("./jobs-fixture.js");
+  const { workbenchCommands } = await import("../src/ui/commands.js");
+  const { readFileSync } = await import("node:fs");
+  const { h, wb } = await setup();
+  await wb.printJobsTree("p1/c1");
+  assert.ok(h.logs.every((l) => !l.startsWith("jobs tree")), "no packages loaded here: nothing printed");
+  assert.match(h.infos.at(-1) ?? "", /No package is loaded/);
+  (wb.packages as unknown as { loaded: unknown }).loaded = { ...jobsFixture(), entries: [], controls: new Map(), refusals: [], versions: [], notAdmitted: [], byHash: new Map() };
+  await wb.printJobsTree("p1/c1", 2);
+  const printed = h.logs.find((l) => l.startsWith("jobs tree of p1/c1 (depth 2):")) ?? "";
+  assert.match(printed, /\n {2}a \[part\] · run render; request Ask \(ask-thing -> ask-thing-result\); run each-ray\n/);
+  assert.equal(h.logOpened, 1);
+  await wb.printJobsTree("nope");
+  assert.match(h.errors.at(-1) ?? "", /No jobs tree: no admitted package nope\./);
+  // asked for when not given: the box offers the first package
+  h.inputs.push("p1/c3");
+  await wb.printJobsTree();
+  assert.ok(h.logs.some((l) => l.startsWith("jobs tree of p1/c3")));
+  h.inputs.push("");
+  const before = h.logs.length;
+  await wb.printJobsTree();
+  assert.equal(h.logs.length, before, "an empty answer prints nothing");
+  const ids = workbenchCommands(() => wb).map(([id]) => id);
+  assert.ok(ids.includes("ktonWorkbench.printJobsTree"));
+  const pkg = JSON.parse(readFileSync(join(process.cwd(), "package.json"), "utf8")) as { contributes: { commands: Array<{ command: string; title: string }> } };
+  assert.equal(pkg.contributes.commands.find((c) => c.command === "ktonWorkbench.printJobsTree")?.title, "kton workbench: print jobs tree");
+});
