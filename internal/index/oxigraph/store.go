@@ -225,6 +225,17 @@ func (d *Daemon) prepareView(ctx context.Context, cfg *config.Config, keys []ed2
 	built := builtInfo{regs: regs, arrivals: arrivals, generation: gens, fingerprint: vc.Fingerprint(), labels: labelsDigest(vc.Signers), epoch: epoch,
 		trusts: trustsLine(trustedIDs(keys)), inputs: inputsLine(inputs)}
 	patchedIn := patchIn{slot: slot, key: key, root: cfg.RepoRoot, regs: regs, inputs: inputs, keys: keys, vc: vc, built: built}
+	// A view built under a Racy Stat's key, which nothing moved since, is taken under this query's key (rekey.go).
+	if !noPatch {
+		if ds, ok, err = d.rekeyView(ctx, patchedIn, kept); err != nil {
+			return nil, err
+		}
+		if ok {
+			_ = d.noteRead(ctx, slot, cfg.RepoRoot, inputs, readClock())
+			tr.Mark("the view under a settled key")
+			return ds, nil
+		}
+	}
 	// A view is held against what it promises once it is built or patched (viewWhole): one that does not hold
 	// it is built again, whole, once; one that still does not fails the query rather than answer partially.
 	rebuilt := false
@@ -431,7 +442,7 @@ func unmoved(dir string, s regState, trusted []ed25519.PublicKey) bool {
 			return false
 		}
 	}
-	st, err := binaries.ReadStat(dir)
+	st, err := readStat(dir)
 	return err == nil && !st.Racy && st.String() == s.stat
 }
 
@@ -446,7 +457,7 @@ func (d *Daemon) apply(ctx context.Context, layer, dir string, trusted []ed25519
 	reg := regIRI(dir)
 	// The Stat first, then the position, then the records (kton#233): what is stored was true no later than
 	// what was read after it, so a change in between shows as a move next time, never as current.
-	st, err := binaries.ReadStat(dir)
+	st, err := readStat(dir)
 	if err != nil {
 		return false, false, err
 	}

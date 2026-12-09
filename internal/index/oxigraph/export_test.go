@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/kton-protocol/kton-cockpit/internal/binaries"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
 )
 
@@ -699,3 +700,13 @@ func SetApplyWritten(f func(reg string, records int)) func() {
 	applyWritten = f
 	return func() { applyWritten = was }
 }
+
+// SetReadStat replaces how a query reads a registry's Stat (binaries.ReadStat), for a test; it returns the undo.
+func SetReadStat(f func(dir string) (binaries.Stat, error)) func() {
+	was := readStat
+	readStat = f
+	return func() { readStat = was }
+}
+
+// Rekeys is how many views a query took under a settled key without a build, for a test.
+func Rekeys() int64 { return rekeys.Load() }

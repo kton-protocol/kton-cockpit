@@ -66,6 +66,13 @@
 
 ### Fixed
 
+- **A view built while a registry's stat read racy is taken again once the stat settles** (flake of
+  `TestOxigraph_ARenamedKeyFileIsOneLabelUpdate`, about one run in twelve): a stat read within 50 ms of a file's
+  ctime gives the view a key of its own, which no later query matches, so the next query patched a view nothing
+  had moved. That query now takes the view under its settled key, without a patch, when every registry is current
+  by its full position and none brought anything since the view was built; a write in the racy tick is read then,
+  as before (SPEC §12.4).
+
 - **A read no longer creates the own registry** (cockpit-runtime T19; MH 09.12.: an untrusted check-out writes
   nothing). In a checkout without `.kton/plankton` or `.kton/nekton` (a clone that never stored a record), `Foton`,
   a `FetchFoton` refused with `trust.untrusted` and `ask` left `.kton/nekton/objects/.format` and
