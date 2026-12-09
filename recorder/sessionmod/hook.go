@@ -80,7 +80,9 @@ func (h *Host) Hook(ev HookEvent, out io.Writer) error {
 		if err := writeJSON(h.markerPath(name), nm); err != nil {
 			return err
 		}
-		// what was kept while it was stopped reaches it as it starts, not only at its first prompt (S8 D24)
+		// what was kept while it was stopped reaches it as it starts, not only at its first prompt (S8 D24). The
+		// hook runs at every SessionStart (start, resume, /clear, compact, which may come mid-turn), so kept wakes
+		// arrive at whichever comes first; take() empties them, so they are told once.
 		return h.deliver(name, ev.Event, out)
 	case "SessionEnd":
 		if mine {
