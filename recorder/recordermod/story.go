@@ -16,6 +16,8 @@ type story struct {
 	Path  string      `json:"path"`
 	Hash  string      `json:"hash"`
 	Steps []storyStep `json:"steps"`
+	// NotRead are the federation sources the answers behind this story could not read: it may be partial.
+	NotRead []unreadSource `json:"notRead"`
 }
 
 type storyStep struct {
@@ -86,8 +88,12 @@ func cmdStory(ctx context.Context, args []string) error {
 	for _, id := range users(ctx, c, h, false) {
 		add(id, "read")
 	}
+	s.NotRead = notRead()
 	if o.json {
 		return printJSON(s)
+	}
+	for _, u := range s.NotRead {
+		fmt.Printf("%s; what it holds is missing from this story\n", notReadLine(u))
 	}
 	if len(s.Steps) == 0 {
 		fmt.Printf("%s: no published step made or read it as it is now\n", s.Path)
@@ -129,7 +135,9 @@ func cmdStory(ctx context.Context, args []string) error {
 func step(ctx context.Context, c *cockpit.Cockpit, root string, f *cockpit.Foton, role string) storyStep {
 	st := storyStep{ID: f.ID, Role: role, Cmd: f.Cmd, Signer: f.SignerKeyID, BasedOn: append([]string{}, f.Corpus...),
 		Description: []string{}, Rationale: []string{}, Inputs: []storyInput{}}
-	if res, err := c.Ask(ctx, cockpit.AskRequest{Query: "about", Ref: f.ID}); err == nil && res != nil {
+	res, err := c.Ask(ctx, cockpit.AskRequest{Query: "about", Ref: f.ID})
+	noteUnread(res)
+	if err == nil && res != nil {
 		for _, cl := range res.Claims {
 			v := value(cl.Object)
 			switch name := last(cl.Predicate + " " + cl.PredicateType); {
