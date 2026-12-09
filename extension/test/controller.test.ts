@@ -3748,3 +3748,27 @@ test("references: the check covers a ref field: one line under it, known or unkn
   await later();
   assert.equal(h.panelPosts.length, n, "about is not checked here");
 });
+
+test("references: what the person opened survives a rebuild of the workbench (the store is the extension's, handed to each instance)", async () => {
+  const { OpenedRefs } = await import("../src/ui/refs.js");
+  const store = new OpenedRefs();
+  const first = await setup({ openedRefs: store });
+  (first.h as unknown as Record<string, unknown>)["openArtifact"] = async () => "Opened run-1/trace.zip (hash checked)";
+  const open = (first.wb.packages as unknown as { path: { open: (t: Record<string, unknown>, cb: (r: string) => void) => Promise<string> } }).path.open;
+  await open({ artifact: { run: "run-1", name: "shots/trace.zip", sha256: `sha256:${"b".repeat(64)}` } }, () => undefined);
+  first.wb.stop();
+  // a settings change rebuilds the workbench: a new instance with the same store
+  const second = await setup({ openedRefs: store });
+  await second.wb.composeCommand("requests");
+  second.h.refChoice = "b".repeat(64);
+  (second.h.panels.filter((p) => p.key === "compose:requests").at(-1)?.onMessage as (m: unknown) => void)({ kind: "insert", field: "text", from: 0, to: 0, text: "" });
+  await later();
+  const items = second.h.refPicks.at(-1)?.items ?? [];
+  assert.deepEqual([items[0]?.label, items[1]?.label], ["Opened in this view", "trace.zip"]);
+  // without the store an instance knows only what it opened itself
+  const lone = await setup({});
+  await lone.wb.composeCommand("requests");
+  (lone.h.panels.filter((p) => p.key === "compose:requests").at(-1)?.onMessage as (m: unknown) => void)({ kind: "insert", field: "text", from: 0, to: 0, text: "" });
+  await later();
+  assert.ok(!(lone.h.refPicks.at(-1)?.items ?? []).some((i) => i.label === "Opened in this view"));
+});

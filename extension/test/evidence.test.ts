@@ -1,7 +1,7 @@
 // Evidence picked from a run's artifacts (B12, step 1): the option's declarations and the items of the pick. Synthetic rows only.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { humanSize, parsePickArtifact, pickItems, PICK_CAP, REMOVED_NOTE, runLabel } from "../src/ui/evidence.js";
+import { escapeIcons, humanSize, parsePickArtifact, pickItems, PICK_CAP, REMOVED_NOTE, runLabel } from "../src/ui/evidence.js";
 
 const sha = (c: string) => `sha256:${c.repeat(64)}`;
 const row = (name: string, o: Record<string, string> = {}) => ({ name, kind: "screenshot", test: "t-a", sha256: sha("a"), bytes: "2200000", status: "current", ...o });
@@ -71,4 +71,15 @@ test("sizes and runs: human sizes, and a run named by its first 8 hex when it is
   assert.equal(runLabel("1a2b3c4d5e6f"), "1a2b3c4d");
   assert.equal(runLabel("sha256:" + "ab".repeat(32)), "abababab");
   assert.equal(runLabel("run-1"), "run-1");
+});
+
+test("pick items escape '$(' in text from other people's artifacts: VS Code would draw an icon; the backslash form shows the text as written", () => {
+  const rows = [row("$(trash) shot.png", { sha256: sha("1"), kind: "$(warning) screenshot", test: "plain" })];
+  const p = pickItems(rows, { field: "evidence", run: "r1", many: false, optional: false });
+  const item = p.items[0] as { label: string; description?: string; name: string };
+  assert.ok(item.label.startsWith("\\$(trash) shot.png · "), item.label);
+  assert.equal(item.description, "\\$(warning) screenshot · plain · 2.1 MB");
+  assert.equal(item.name, "$(trash) shot.png", "the name itself, which the dialog shows, is untouched");
+  assert.equal(escapeIcons("a $(b) $(c)"), "a \\$(b) \\$(c)");
+  assert.equal(escapeIcons("no icon (here) $ ("), "no icon (here) $ (");
 });

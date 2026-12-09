@@ -24,7 +24,7 @@ import type { Subject } from "../composition/slots.js";
 import type { Control, MirrorPackage, ViewerTree } from "../packages/model.js";
 import type { TreeNode, UiHost } from "./host.js";
 import type { Queries, Row } from "./queries.js";
-import { insertionOf, isProseField, isRefField, refLinesHtml, refPickItems, resolveFieldRefs, resolveRefs, type Known, type RefCandidate } from "./refs.js";
+import { OpenedRefs, insertionOf, isProseField, isRefField, refLinesHtml, refPickItems, resolveFieldRefs, resolveRefs, type Known, type RefCandidate } from "./refs.js";
 import { idOf, kindOf, rowsOf } from "./queries.js";
 import { ageText, isNoted, isThisWindow, namedForMe, notedOf, oldestFirst, waitingAnswers } from "./waiting.js";
 import { observed, TransportWatch } from "../transport-watch.js";
@@ -67,6 +67,8 @@ export interface WorkbenchConfig {
   readonly personTiers: readonly string[];
   /** The person's short name as packages write it in owner fields (kton.identity.personName): the first name "$me" stands for */
   readonly personName: string;
+  /** what the person opened, kept by the extension across rebuilds (see OpenedRefs); absent: this instance keeps its own */
+  readonly openedRefs?: OpenedRefs;
   readonly pollSeconds: number;
   /**
    * Where the cockpit's change events come from (the stdio transport, SPEC §12.5), when the window asks for them. With
@@ -215,6 +217,7 @@ export class Workbench {
     private readonly cfg: WorkbenchConfig = DEFAULT_CONFIG,
     scheduler?: Scheduler,
   ) {
+    this.windowOpened = cfg.openedRefs ?? new OpenedRefs();
     const t = observed(t0, this.transport);
     this.t = t;
     this.scheduler = scheduler ?? new Scheduler(realClock, cfg.idle ?? DEFAULT_IDLE);
@@ -2135,7 +2138,7 @@ export class Workbench {
   // ---- references in prose (D25) ----
 
   /** the evidence this window opened (run artifacts), newest last: "Opened in this view" in the Insert pick, and known to the check */
-  private readonly windowOpened = new Map<string, RefCandidate>();
+  private readonly windowOpened: OpenedRefs;
   /** claims whose page this window opened */
   private readonly seenClaims = new Map<string, RefCandidate>();
   /** more sources of candidates, by group (a thread query, a run's artifacts): see registerRefSource */
@@ -2152,7 +2155,7 @@ export class Workbench {
     const hex = t.sha256.replace(/^sha256:/, "");
     const name = t.name.split("/").pop() ?? t.name;
     const kind = /trace.*\.zip$/i.test(name) ? "trace" : /\.(png|jpe?g|gif|webp)$/i.test(name) ? "screenshot" : "file";
-    this.windowOpened.set(hex, { hex, title: name, kind: `${kind} · run ${t.run.slice(0, 8)}`, at: new Date().toISOString(), group: "opened" });
+    this.windowOpened.add({ hex, title: name, kind: `${kind} · run ${t.run.slice(0, 8)}`, at: new Date().toISOString(), group: "opened" });
   }
 
   /** "Claims here": the claims of the thread the text is about when the threads package's `thread` query is admitted, else the claims this window shows. */
@@ -2190,7 +2193,7 @@ export class Workbench {
 
   /** Every candidate the window knows for a text about `about`, by group. */
   private async refCandidates(about: string | undefined, ask: boolean): Promise<RefCandidate[]> {
-    const out: RefCandidate[] = [...this.windowOpened.values(), ...(await this.claimsHere(about, ask))];
+    const out: RefCandidate[] = [...this.windowOpened.items(), ...(await this.claimsHere(about, ask))];
     for (const src of this.refSources) out.push(...(await src.items({ ...(about ? { about } : {}), ask })));
     return out;
   }

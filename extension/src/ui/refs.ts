@@ -156,7 +156,7 @@ export function refPickItems(cands: readonly RefCandidate[], now: number): RefPi
       if (seen.has(c.hex)) continue;
       seen.add(c.hex);
       const age = ageWords(c.at, now);
-      out.push({ kind: "item", label: c.title, description: `${c.kind}${age ? ` · ${age}` : ""}`, detail: `sha256 ${c.hex.slice(0, 8)}`, hex: c.hex });
+      out.push({ kind: "item", label: escapeIcons(c.title), description: escapeIcons(`${c.kind}${age ? ` · ${age}` : ""}`), detail: `sha256 ${c.hex.slice(0, 8)}`, hex: c.hex });
     }
   }
   return out;
@@ -164,3 +164,20 @@ export function refPickItems(cands: readonly RefCandidate[], now: number): RefPi
 
 /** What is inserted: the full id and a space. */
 export const insertionOf = (hex: string): string => `sha256:${hex} `;
+
+/**
+ * What the person opened (run artifacts), newest first, at most `cap`: "Opened in this view" in the Insert pick. Kept in memory by the
+ * extension, once, and handed to each workbench instance, so a settings change that rebuilds the workbench does not forget it. Never written to disk.
+ */
+export class OpenedRefs {
+  private list: RefCandidate[] = [];
+  constructor(private readonly cap = 50) {}
+  add(c: RefCandidate): void {
+    this.list = [c, ...this.list.filter((x) => x.hex !== c.hex)].slice(0, this.cap);
+  }
+  items(): readonly RefCandidate[] {
+    return this.list;
+  }
+}
+/** Text from others' claims and artifact names in a quick pick: VS Code draws `$(icon)`, so each `$(` gets a backslash (the form its own escapeIcons writes). */
+export const escapeIcons = (t: string): string => t.replace(/\$\(/g, "\\$(");

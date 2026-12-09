@@ -2,7 +2,9 @@
 // src/ui/controller.ts and tested without VS Code. Ids live under `ktonWorkbench.` so the recorder
 // extension (its own `kton.` commands and `kton` view container) can run beside it.
 
-import type { RefPickItem } from "./ui/refs.js";
+import { OpenedRefs, type RefPickItem } from "./ui/refs.js";
+// what the person opened lives as long as the extension: a rebuild of the workbench (a settings change) gets it again; never written to disk
+const openedRefs = new OpenedRefs();
 import { lateNotice } from "./transport/late.js";
 import { SupportWriter, withProblems } from "./support/view-now.js";
 import { GUARD_MODES, type GuardMode } from "./composition/area.js";
@@ -745,6 +747,7 @@ async function build(host: VsHost): Promise<void> {
     ...DEFAULT_CONFIG,
     personTiers: cfg.get<string[]>("identity.personTiers") ?? [],
     personName: personNameOf(cfg.get<string>("identity.personName")),
+    openedRefs,
     sideBarHide: (cfg.get<string[]>("sideBar.hide") ?? []).filter((x) => typeof x === "string"),
     inboxAreas: (cfg.get<string[]>("inbox.areas") ?? []).filter((x) => typeof x === "string" && x !== ""),
     relayKeys: (cfg.get<string[]>("inbox.relayKeys") ?? []).filter((x) => typeof x === "string" && /^[0-9a-f]{16}$/.test(x)),

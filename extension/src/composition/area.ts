@@ -628,8 +628,8 @@ export class PackagesArea {
     });
     // a repository that cannot be read is a workbench problem too, until it reads again
     const down = r.rows.filter((x) => x.status === "unavailable");
-    for (const x of down) this.problems?.report({ key: `repo:${x.repo}`, kind: "source", where: x.repo, message: `Repository ${x.repo} can't be read: ${x.reason}`, lines: [`Repository ${x.repo} can't be read: ${x.reason}`] });
-    this.problems?.sync("repo:", new Set(down.map((x) => `repo:${x.repo}`)));
+    for (const x of down) this.problems?.report({ key: `repo:${x.where}`, kind: "source", where: x.where as string, message: `Repository ${x.where} can't be read: ${x.reason}`, lines: [`Repository ${x.where} can't be read: ${x.reason}`] });
+    this.problems?.sync("repo:", new Set(down.map((x) => `repo:${x.where}`)));
     const columns = ref.columns?.length ? [...ref.columns] : [...REVIEWS_WAITING_COLUMNS];
     return { ok: true, format: "rows", columns, rows: r.rows.map((row) => Object.fromEntries(columns.map((c) => [c, (row as Record<string, string>)[c] ?? ""]))) };
   }
