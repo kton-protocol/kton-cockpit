@@ -190,7 +190,12 @@ class FakeHost implements UiHost {
   postToPanel(key: string, msg: unknown): void { this.panelPosts.push({ key, msg: msg as Record<string, unknown> }); }
   refPicks: Array<{ title: string; placeholder: string; items: readonly import("../src/ui/refs.js").RefPickItem[] }> = [];
   refChoice: string | undefined;
-  async pickReference(title: string, placeholder: string, items: readonly import("../src/ui/refs.js").RefPickItem[]): Promise<string | undefined> { this.refPicks.push({ title, placeholder, items }); return this.refChoice; }
+  refActive: Array<string | undefined> = [];
+  async pickReference(title: string, placeholder: string, items: readonly import("../src/ui/refs.js").RefPickItem[], active?: string): Promise<string | undefined> { this.refPicks.push({ title, placeholder, items }); this.refActive.push(active); return this.refChoice; }
+  commitFacts = new Map<string, { sha: string; subject: string; author: string; date: string }>();
+  recents = new Map<string, Array<{ sha: string; subject: string; author: string; date: string }>>();
+  async commitFact(repo: string, sha: string) { return this.commitFacts.get(`${repo}@${sha}`); }
+  async recentCommits(repo: string) { const c = this.recents.get(repo); return c ? { commits: c } : { why: `source not available on this host: ${repo} has no mirror here` }; }
   copied: string[] = [];
   async copyText(t: string): Promise<void> { this.copied.push(t); }
   supportProblems: Array<{ count: number; items: Array<{ kind: string; where: string; message: string }> }> = [];
@@ -3771,4 +3776,99 @@ test("references: what the person opened survives a rebuild of the workbench (th
   (lone.h.panels.filter((p) => p.key === "compose:requests").at(-1)?.onMessage as (m: unknown) => void)({ kind: "insert", field: "text", from: 0, to: 0, text: "" });
   await later();
   assert.ok(!(lone.h.refPicks.at(-1)?.items ?? []).some((i) => i.label === "Opened in this view"));
+});
+
+// ---- D25 Q2: a commit field is picked (pickCommit), never typed
+
+const CP_TEMPLATE: TemplateInfo = { name: "cp-reviews", package: "cp", fields: { verdict: { type: "string" }, ref: { type: "string", required: true }, text: { type: "string" } } };
+const CP_CONTROL = { package: "cp", name: "reviews", template: "cp-reviews", kind: "decision" as const, meaning: "reviewed" } as never;
+const CP1 = "a".repeat(40);
+const CP2 = "b".repeat(40);
+const CP3 = "c".repeat(40);
+const cpFact = (sha: string, subject: string, date = "2026-12-01T10:00:00Z") => ({ sha, subject, author: "dev", date });
+const cpPick = (o: Partial<NonNullable<ActPick["commit"]>> = {}): ActPick => ({
+  field: "ref", many: false, rows: async () => [],
+  commit: { repo: "app", commit: CP1, recent: false, free: false, waiting: async () => [{ repo: "app", commit: CP2, title: "wait one", author: "dev", since: "2026-12-02T10:00:00Z", review: "not reviewed" }], repos: () => [{ repo: "app", head: "main" }], ...o },
+});
+async function cpSetup() {
+  const t = new FakeTransport();
+  t.templateList = [...TEMPLATES, CP_TEMPLATE];
+  const { h, wb } = await setup({}, t);
+  h.commitFacts.set(`app@${CP1}`, cpFact(CP1, "parse lane config"));
+  h.confirmAnswer = true;
+  return { t, h, wb };
+}
+
+test("commit pick: the field is filled with <repo>@<40 hex>, never an input box; a single commit on the row is preselected; the title comes from the field; the dialog says Commit referenced", async () => {
+  const { t, h, wb } = await cpSetup();
+  h.refChoice = `app@${CP2}`;
+  const r = await wb.signAct(CP_CONTROL, sha("1"), {}, "Review", undefined, { picks: [cpPick()] });
+  assert.equal(r, "signed");
+  assert.equal(t.says.at(-1)?.fields?.["ref"], `app@${CP2}`);
+  assert.equal(h.inputAsked, 0, "no input box");
+  assert.equal(h.refPicks[0]?.title, "Pick a commit for ref", "a template with no table entry: the generic title");
+  assert.equal(h.refPicks[0]?.placeholder, "Type a subject, author or hex");
+  assert.deepEqual(h.refPicks[0]?.items.filter((i) => i.kind === "separator").map((i) => i.label), ["On this row", "Waiting for review"]);
+  assert.equal(h.refActive[0], `app@${CP1}`, "the one commit of the row is preselected");
+  const d = h.dialogs.at(-1)?.detail ?? "";
+  assert.match(d, /Commit referenced:\n {2}app@bbbbbbb can't be read on this host/, "the commit is not on this host's mirror (no fact): the warning line, signing stays possible");
+});
+
+test("commit pick: a readable commit is a line with its subject; a cancel stops the act; a template of the table titles the pick", async () => {
+  const { t, h, wb } = await cpSetup();
+  h.commitFacts.set(`app@${CP2}`, cpFact(CP2, "wait one"));
+  h.refChoice = `app@${CP2}`;
+  assert.equal(await wb.signAct(CP_CONTROL, sha("1"), {}, "Review", undefined, { picks: [cpPick()] }), "signed");
+  assert.match(h.dialogs.at(-1)?.detail ?? "", /Commit referenced:\n {2}\[app@bbbbbbb\] wait one/);
+  h.refChoice = undefined;
+  const before = t.says.length;
+  assert.equal(await wb.signAct(CP_CONTROL, sha("1"), {}, "Review", undefined, { picks: [cpPick()] }), "cancelled");
+  assert.equal(t.says.length, before, "nothing signed");
+});
+
+test("commit pick: |recent adds Recent in <repo> last, a repo with no mirror gets the muted note, |free ends with Type something else… which opens the input box and keeps other text unchecked", async () => {
+  const { t, h, wb } = await cpSetup();
+  h.recents.set("app", [cpFact(CP3, "recent one", "2026-11-30T10:00:00Z")]);
+  h.refChoice = "free:";
+  h.inputs.push("docs/spec.md");
+  const r = await wb.signAct(CP_CONTROL, sha("1"), {}, "Review", undefined, { picks: [cpPick({ recent: true, free: true, repos: () => [{ repo: "app", head: "main" }, { repo: "gone", head: "main" }] })] });
+  assert.equal(r, "signed");
+  assert.equal(t.says.at(-1)?.fields?.["ref"], "docs/spec.md");
+  assert.deepEqual(h.refPicks[0]?.items.filter((i) => i.kind === "separator").map((i) => i.label), ["On this row", "Waiting for review", "Recent in app", "gone: not on this host, so its recent commits aren't listed"]);
+  assert.equal(h.refPicks[0]?.items.at(-1)?.label, "Type something else…");
+  assert.equal(h.inputAsked, 1);
+  assert.doesNotMatch(h.dialogs.at(-1)?.detail ?? "", /Commit referenced/, "a path is no commit: no line");
+});
+
+test("commit pick: Compose Pick on reviews.ref fills the value with its name first and always offers Recent; the live check says what the window can read", async () => {
+  const t = new FakeTransport();
+  t.templateList = [...TEMPLATES, { name: "reviews", package: "cp", fields: { ref: { type: "string", required: true }, text: { type: "string" } } }];
+  // the window's host.json maps one repository for reviews waiting: that is where Compose reads its recent commits from
+  const h = new FakeHost();
+  (h as unknown as { hostActions: unknown }).hostActions = { config: () => ({ actions: new Map(), sources: new Map(), reviewsWaiting: new Map([["cp/rw", { reviews: "cp/q", repos: [{ lane: "", repo: "app", head: "main" }] }]]) }), exec: async () => ({}), terminal: () => "opened", onChange: () => undefined };
+  const wb = new Workbench(t, h, queries, identity, { ...DEFAULT_CONFIG, surfaceSource: { surfaces: async () => SURFACES }, lockRetry: { attempts: 3, delayMs: 1 } }, new Scheduler(manualClock));
+  await wb.start();
+  await wb.refresh();
+  h.recents.set("app", [cpFact(CP3, "recent one")]);
+  h.commitFacts.set(`app@${CP3}`, cpFact(CP3, "recent one"));
+  await wb.composeCommand("reviews");
+  const panel = h.panels.filter((p) => p.key === "compose:reviews").at(-1);
+  assert.ok(panel, "the compose page is open");
+  assert.match(panel.html, /data-pick="ref"/, "a Pick… button on the commit field");
+  h.refChoice = `app@${CP3}`;
+  panel.onMessage?.({ kind: "pick", field: "ref" });
+  await new Promise((r) => setTimeout(r, 20));
+  const fill = h.panelPosts.find((x) => x.msg["type"] === "fill");
+  assert.equal(fill?.msg["value"], `app@${CP3}`);
+  assert.equal(fill?.msg["label"], "recent one · app@ccccccc");
+  assert.equal(h.refPicks[0]?.title, "Commit to review");
+  panel.onMessage?.({ kind: "refs", field: "ref", text: `app@${CP3}` });
+  panel.onMessage?.({ kind: "refs", field: "ref", text: `app@${"d".repeat(40)}` });
+  panel.onMessage?.({ kind: "refs", field: "ref", text: "docs/spec.md" });
+  await new Promise((r) => setTimeout(r, 20));
+  const lines = h.panelPosts.filter((x) => x.msg["type"] === "refs").map((x) => String(x.msg["html"]));
+  assert.equal(lines.length, 3);
+  assert.ok(lines.some((l) => /Commit referenced<\/h2>.*recent one/.test(l)), "a readable commit: its subject");
+  assert.ok(lines.some((l) => /can't be read on this host/.test(l)), "one this host cannot read: the warning");
+  assert.ok(lines.some((l) => l === ""), "other text: no line");
 });

@@ -5,6 +5,7 @@
 
 import type { Row } from "./queries.js";
 import { idOf, kindOf } from "./queries.js";
+import { commitLineText, commitSectionHtml, isCommitField } from "./commits.js";
 import { isProseField, isRefField, refLineText, refLinesHtml, refsSectionHtml, REFS_STYLE, type RefLine } from "./refs.js";
 import type { SignPlan } from "../sign.js";
 import type { ShownSigner } from "../identity.js";
@@ -211,7 +212,7 @@ ${isRef(k) ? `<span class="ref-pick"><span class="evlabel" data-picked-for="${es
   // prose: a string field named text, note or why (the rule of refs.ts): it gets the button and the live check
   const prose = (k: string) => k !== "about" && isProseField(k, tpl.fields[k]);
   // a ref field (not about): one full id, picked with "Pick…" (the same pick as Insert reference…, replacing the value) or typed; the check runs on it too
-  const isRef = (k: string) => isRefField(k, tpl.fields[k]);
+  const isRef = (k: string) => isRefField(k, tpl.fields[k]) || isCommitField(tpl.name, k);
   const body = `<h1>Compose ${esc(tpl.name)}</h1>
 <div class="muted">The fields come from the cockpit's template listing. "about" is the sha256 id of what the claim is about.</div>
 ${names.map(field).join("")}
@@ -300,6 +301,7 @@ export function signDialogDetail(p: SignPlan, signer: ShownSigner): string {
     ...(p.checks ? [`Checked against ${p.checks.query}: ${p.checks.differs.length ? `${p.checks.differs.length} difference(s)\n${p.checks.differs.map((d) => `  ${d}`).join("\n")}` : "no difference"}`, ...(p.checks.values.length ? [`  ${p.checks.query}: ${p.checks.values.join(" · ")}`] : [])] : []),
     ...(p.opened?.length ? [`Evidence you opened in this view (${p.opened.length}):\n${p.opened.map((r) => `  ${r}${(p.fields["lookedAt"] ?? "").split(/\s+/).includes(r) ? "  (in lookedAt)" : "  (not in lookedAt: you took it out)"}`).join("\n")}`] : []),
     ...(p.picked?.refs.length ? [`Evidence you picked, not opened (${p.picked.refs.length}):\n${p.picked.refs.map((r) => `  ${r}`).join("\n")}${p.picked.notes.length ? `\n${p.picked.notes.map((n) => `  ${n}`).join("\n")}` : ""}`] : []),
+    ...(p.commit ? [`Commit referenced:\n  ${commitLineText(p.commit)}`] : []),
     ...(p.references?.length ? [`References in this text:\n${p.references.map((l) => `  ${refLineText(l)}`).join("\n")}`] : []),
     `Signs with: ${p.keyRole} key "${p.as}" · ${who}`,
     "",
@@ -424,7 +426,7 @@ ${conditionsBlock(p.fields["conditions"])}</section>
 <section class="blk"><h2>About</h2>${ln("About", about ? `<span class="hide">${esc(p.subject)} </span><span class="chip" title="${esc(p.subject)}" tabindex="0">claim <span class="mono">${esc((about[1] ?? "").slice(0, 12))}</span></span>` : `<span class="mono">${esc(p.subject)}</span>`)}</section>
 ${p.checks ? `<section class="blk" data-checks="${p.checks.differs.length}" data-testid="sign-checks"><h2>Checked against ${esc(p.checks.query)}</h2>${p.checks.differs.length ? `<div class="callout warn" role="status"><b>${p.checks.differs.length} difference${p.checks.differs.length === 1 ? "" : "s"} from the signed claims.</b> You can still sign; the differences are recorded with it.</div><ul class="diffs">${p.checks.differs.map((d) => `<li data-difference>${esc(d)}</li>`).join("")}</ul>` : '<div class="muted" data-no-difference>No difference from the signed claims.</div>'}${p.checks.values.length ? `<div class="muted" data-check-values>${esc(p.checks.values.join(" · "))}</div>` : ""}</section>` : ""}
 <section class="blk"><h2>Fields</h2>${fields || '<div class="muted">(none)</div>'}</section>
-${opened}${pickedBlock}${refsSectionHtml(p.references)}
+${opened}${pickedBlock}${refsSectionHtml(p.references)}${commitSectionHtml(p.commit)}
 <section class="blk"><h2>Signs as</h2>${ln("Signs with", `<b>${esc(p.as)}</b> <span class="muted">${esc(p.keyRole)} key "${esc(p.as)}"</span> <span class="hide">· ${esc(who)}</span><span class="pill ${signer.verified ? "ok" : "warn"}">${signer.verified ? esc(who) : "unverified"}</span>`, " data-signer")}${signer.verified ? "" : `<div class="muted">${esc(signer.why)}</div>`}</section>
 <section class="blk"><h2>Record</h2>
 ${ln("Template", `${esc(p.template)} <span class="muted">(control ${esc(p.control.package)}/${esc(p.control.name)})</span>`)}

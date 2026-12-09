@@ -19,7 +19,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { inside, writeTree } from "./packages/store.js";
 import { applyLanguage, showOptions, signedUri } from "./ui/signed.js";
-import { approvalStaleness, changesBetween, headCommit, textAtCommit, readAtCommit, reviewedState, sourceUri, SRC_SCHEME, targetOf, type SourceTarget } from "./ui/sources.js";
+import { approvalStaleness, changesBetween, commitFact, recentCommits, headCommit, textAtCommit, readAtCommit, reviewedState, sourceUri, SRC_SCHEME, targetOf, type SourceTarget } from "./ui/sources.js";
 import { ART_SCHEME, artifactOf, artifactUri, readArtifact, showAs, THUMB_MAX_BYTES, type ArtifactTarget } from "./ui/artifacts.js";
 
 const artifactsDir = (): string => vscode.workspace.getConfiguration("kton").get<string>("artifacts.dir") ?? "";
@@ -598,7 +598,13 @@ class VsHost implements UiHost {
   postToPanel(key: string, msg: unknown): void {
     void this.panels.get(key)?.webview.postMessage(msg);
   }
-  pickReference(title: string, placeholder: string, items: readonly RefPickItem[]): Promise<string | undefined> {
+  recentCommits(repo: string, branch: string | undefined, n: number) {
+    return recentCommits(sourcesDir(), repo, branch, n, sourceAliases());
+  }
+  commitFact(repo: string, sha: string) {
+    return commitFact(sourcesDir(), repo, sha, sourceAliases());
+  }
+  pickReference(title: string, placeholder: string, items: readonly RefPickItem[], active?: string): Promise<string | undefined> {
     return new Promise((resolve) => {
       type Q = vscode.QuickPickItem & { hex?: string };
       const qp = vscode.window.createQuickPick<Q>();
@@ -614,6 +620,8 @@ class VsHost implements UiHost {
         resolve(v);
         qp.dispose();
       };
+      const pre = active ? qp.items.find((i) => (i as Q).hex === active) : undefined;
+      if (pre) qp.activeItems = [pre];
       qp.onDidAccept(() => end(qp.selectedItems[0]?.hex));
       qp.onDidHide(() => end(undefined));
       qp.show();

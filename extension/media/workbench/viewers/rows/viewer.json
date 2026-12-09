@@ -124,6 +124,9 @@
   "openArtifact": {
     "set": "literal"
   },
+  "pickCommit": {
+    "set": "literal"
+  },
   "chunk": "literal",
   "openLabel": "literal",
   "ellipsis": "literal",
