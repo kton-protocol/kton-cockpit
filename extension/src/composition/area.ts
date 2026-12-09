@@ -34,6 +34,9 @@ import { readArch } from "../arch/load.js";
 import { warningLine, warningsOf } from "../warnings.js";
 import { UPSTREAM } from "../ui/sources.js";
 import { pushModel, type PushModel } from "../push.js";
+import { depthOf, jobsModel, rootedTree, type JobsOptions } from "../jobs/model.js";
+import { jobsComposition, withJobs } from "../jobs/composition.js";
+import type { JobNode, RunRow } from "../jobs/tree.js";
 import { readSetOf, reads, type IndexMoved, type Learned, type NarrowedReads, type ReadSet } from "../events.js";
 import { revealText, type ArchTarget } from "../arch/reveal.js";
 
@@ -186,6 +189,8 @@ interface OpenPanel {
   readonly approvals?: boolean;
   /** a push block: git and the reviews are read again (Refresh, an event) */
   pushRefresh?: () => Promise<void>;
+  /** a jobs block: its model is built again from what the window knows of runs */
+  jobsRefresh?: () => void;
   /** the host sources the view watches: let go when the panel closes or is replaced */
   watches?: Watch[];
 }
@@ -775,6 +780,60 @@ export class PackagesArea {
 
   /** The window's problems (D15): set by the controller; absent in a test of the area alone. */
   problems?: Problems;
+  /** What the window knows of runs (the controller's monitor): the jobs block's data. Absent in a test of the area alone. */
+  jobsSource?: { runs(): readonly RunRow[]; mine(id: string): boolean; opened(): void };
+
+  /** The model of a jobs block: the tree below its root, the runs this window knows placed in it. */
+  jobsModelFor(options: JobsOptions, defaultRoot: string): ReturnType<typeof jobsModel> {
+    if (!this.loaded) return { ok: false, why: "the packages are not read yet" };
+    return jobsModel({ loaded: this.loaded, runs: this.jobsSource?.runs() ?? [], options, defaultRoot, now: Date.now(), me: this.path.identityName(), mine: (id) => this.jobsSource?.mine(id) ?? false });
+  }
+
+  /** The runs changed (an event, a poll, a start): every open jobs block is sent its model again. */
+  refreshJobs(): void {
+    for (const h of this.hosts.values()) h.jobsRefresh?.();
+  }
+
+  /** "kton workbench: show jobs" and the status item: the jobs view, rooted at `root` (a path, or `*` for every package). */
+  async openJobs(root: string): Promise<CompositionHost | undefined> {
+    const label = "Jobs";
+    if (!this.builtin) {
+      this.ui.error(`${label} cannot be shown: this shell carries no workbench blocks.`);
+      return undefined;
+    }
+    if (!this.loaded) await this.refresh();
+    const loaded = this.loaded;
+    if (!loaded) {
+      this.refuseView(`${PANEL}jobs`, "jobs", label, `${this.error ?? "the packages are not read yet"}.`);
+      return undefined;
+    }
+    const built = jobsComposition(root);
+    const packages = withJobs(loaded, this.builtin, built);
+    let plan: Plan;
+    try {
+      plan = await planComposition({ package: BUILTIN, composition: built.name }, packages, ARCH_SUBJECT, {}, this.path.identityName(), (p, n, b) => this.named(p, n, b));
+    } catch (err) {
+      this.refuseView(`${PANEL}jobs`, "jobs", label, (err as Error).message);
+      return undefined;
+    }
+    plan = await this.withReviewState(plan);
+    this.jobsSource?.opened();
+    return this.showPlanned(`${PANEL}jobs`, label, BUILTIN, plan, loaded, packages, {});
+  }
+
+  /** A node's act asked from the jobs block's empty state: a ray starts (with the origin of the node); a request is said where its fields are asked. */
+  private async jobsAct(options: JobsOptions, defaultRoot: string, nodeId: string, index: number): Promise<string> {
+    if (!this.loaded) return "the packages are not read yet";
+    const tree = rootedTree(this.loaded, options.root || defaultRoot, depthOf(options));
+    if ("why" in tree) return tree.why;
+    const find = (n: JobNode): JobNode | undefined => (n.id === nodeId ? n : n.children.map(find).find((x) => x));
+    const node = find(tree);
+    const act = node?.acts[index];
+    if (!node || !act) return "this node offers no such act";
+    if (act.kind === "run" && act.ray) return this.startRun(act.ray, {}, { package: node.keys.package, composition: node.keys.composition ?? "", part: node.keys.part ?? "", act: act.act });
+    return `${act.label}: say it from ${node.name}, where its fields are asked`;
+  }
+
   /** A view that cannot be shown: said as it always was (a toast), and kept as a problem until it opens. */
   private refuseView(panel: string, where: string, label: string, why: string): void {
     this.ui.error(`${label} cannot be shown: ${why}`);
@@ -1156,6 +1215,7 @@ export class PackagesArea {
     const uses = await Promise.all(named.map(async (u) => {
       const o = (u as { options?: Record<string, unknown> }).options;
       // a push block: its model (the commits not on origin/<branch> and their reviews), not the sign gate's lines
+      if (isJobsUse(u)) return { ...u, options: { ...o, jobs: this.jobsModelFor((o ?? {}) as JobsOptions, `${plan.root.package}/${plan.root.composition}`) } };
       if (isPushUse(u)) return { ...u, options: { ...o, push: await this.pushModel(((u as { query?: { package?: string } }).query?.package) ?? plan.root.package, o ?? {}, hostActId(u), hostActHoles(u), useLabel(u)) } };
       const r = requireReviewedOf(o);
       if (!r) return u;
@@ -1203,6 +1263,7 @@ export class PackagesArea {
     const narrowed: NarrowedReads | undefined = narrow?.length ? { scopes: new Set(narrow), byUse: new Map() } : undefined;
     // push blocks (viewers/push): their model is read again after a push, on Refresh, and checked again when the act runs
     const pushUses = plan.uses.filter(isPushUse).map((u) => ({ key: u.key, pkg: (u as { query?: { package?: string } }).query?.package ?? plan.root.package, o: ((u as { options?: Record<string, unknown> }).options ?? {}), act: hostActId(u), holes: hostActHoles(u), label: useLabel(u) }));
+    const jobsUses = plan.uses.filter(isJobsUse).map((u) => ({ key: u.key, o: ((u as { options?: JobsOptions }).options ?? {}) as JobsOptions, root: `${plan.root.package}/${plan.root.composition}` }));
     const lastPush = new Map<string, PushModel>(pushUses.map((p) => [p.key, p.o["push"] as PushModel]));
     const rereadPush = async (key: string): Promise<PushModel | undefined> => {
       const p = pushUses.find((x) => x.key === key);
@@ -1296,6 +1357,7 @@ export class PackagesArea {
           }
         : {}),
       run: (ray, holes, where) => this.startRun(ray, holes, where),
+      ...(jobsUses.length ? { jobs: { act: async (use: string, node: string, index: number) => { const j = jobsUses.find((x) => x.key === use); return j ? this.jobsAct(j.o, j.root, node, index) : "this block is not a jobs block"; } } } : {}),
     };
     // blocks that draw their own act buttons (viewer.json rendersActs): their acts go to the frame as blockActs only
     const drawsActs = new Set(plan0.uses.filter((u) => viewers.get((u as { module?: string }).module ?? "")?.decl["rendersActs"] === true).map((u) => u.key));
@@ -1327,6 +1389,8 @@ export class PackagesArea {
       const m = lastPush.get(p.key);
       if (m) host.servePushRow(p.key, { repo: m.repo, branch: m.branch, target: m.target, ...(m.headSha ? { sha: m.headSha } : {}) });
     }
+    // jobs blocks (viewers/jobs): the model is built again whenever the window learns of a run
+    if (jobsUses.length) me.jobsRefresh = () => { for (const j of jobsUses) host?.setUseOptions(j.key, { jobs: this.jobsModelFor(j.o, j.root) }); };
     if (pushUses.length) me.pushRefresh = async () => void (await Promise.all(pushUses.map((p) => rereadPush(p.key))));
     // host sources the view reads: the window reads them on the occasions their package declares; a change re-sends the set
     const sources = this.path.host?.sources;
@@ -1807,6 +1871,11 @@ function useLabel(u: object): string | undefined {
 /** The literal holes of a use's host act (the repository and branch the act pushes). */
 function hostActHoles(u: object): Record<string, unknown> | undefined {
   return ((u as { acts?: Array<{ intent?: string; holes?: Record<string, unknown> }> }).acts ?? []).find((x) => x.intent === "host")?.holes;
+}
+
+/** A use of the built-in push block (viewers/push): its plan carries `block` as `<package>/push`. */
+export function isJobsUse(u: object): boolean {
+  return /(^|\/)jobs$/.test(String((u as { block?: string }).block ?? ""));
 }
 
 /** A use of the built-in push block (viewers/push): its plan carries `block` as `<package>/push`. */

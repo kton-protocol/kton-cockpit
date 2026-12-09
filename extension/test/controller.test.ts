@@ -4046,16 +4046,25 @@ test("jobs: a failure found by the poll's list is announced as one an event name
   assert.equal(h.status.get("jobs"), "$(error) 1 job failed");
 });
 
-test("jobs: show jobs prints the tree with the runs placed in it, opens the channel and clears the news", async () => {
+test("jobs: show jobs opens the jobs view rooted at the package of the newest act run (else every package), and clears the news", async () => {
   const { jobsFixture } = await import("./jobs-fixture.js");
   const { t } = runsTransport({ available: true, rows: [RUN_ROW("run-20261209T100000Z-aaaaaaaa11111111", "failed", { error: "x" })] });
   const { h, wb } = await withEvents(false, t as never);
   (wb.packages as unknown as { loaded: unknown }).loaded = { ...jobsFixture(), entries: [], controls: new Map(), refusals: [], versions: [], notAdmitted: [], byHash: new Map() };
+  const opened: string[] = [];
+  (wb.packages as unknown as { openJobs: (root: string) => Promise<undefined> }).openJobs = async (root) => void opened.push(root);
   await wb.showJobs();
-  const printed = h.logs.find((l) => l.startsWith("jobs tree of p1/c1")) ?? "";
-  assert.match(printed, /\n {2}a \[part\] \$\(error\) 1 /, "the part the run's origin names carries the badge");
-  assert.match(printed, /jobs:\n {2}\$\(error\) failed · p1\/c1\/a · render · run 11111111/);
-  assert.equal(h.logOpened, 1);
+  assert.deepEqual(opened, ["p1"], "the package the failed run's origin names");
+  assert.ok(!h.status.get("jobs"), "the news is gone");
+  assert.equal(h.logOpened, 0, "the output channel is not opened any more");
+  (wb.packages as unknown as { loaded: unknown }).loaded = { ...jobsFixture(), entries: [], controls: new Map(), refusals: [], versions: [], notAdmitted: [], byHash: new Map() };
+  const { t: t2 } = runsTransport({ available: true, rows: [] });
+  const second = await withEvents(false, t2 as never);
+  (second.wb.packages as unknown as { loaded: unknown }).loaded = (wb.packages as unknown as { loaded: unknown }).loaded;
+  const rootsSeen: string[] = [];
+  (second.wb.packages as unknown as { openJobs: (root: string) => Promise<undefined> }).openJobs = async (root) => void rootsSeen.push(root);
+  await second.wb.showJobs();
+  assert.deepEqual(rootsSeen, ["*"], "no run started here: every package");
 });
 
 test("jobs: a template with an optional string field origin gets the act's origin as JSON; one without the field, or with a value already given, is left alone", async () => {

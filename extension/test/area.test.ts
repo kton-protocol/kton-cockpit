@@ -371,3 +371,45 @@ test("a scope's claims open as a panel of their own: three asks bind the scope, 
   assert.match(await area.revealArch({ kind: "claim", name: "c".repeat(64) }), /lists no such claim/);
   assert.match(await area.revealArch({ kind: "scope", name: "../etc" }), /not a scope this window can resolve/);
 });
+
+test("the jobs view opens as one panel with the jobs block planned form B; its model comes from the window's runs and is built again when they change; a node's act starts its ray with the node's origin", async () => {
+  const { loadBuiltin } = await import("../src/packages/vendored.js");
+  const c = cockpit(good("1"));
+  const started: Array<{ workflow: string; origin?: unknown }> = [];
+  const t = {
+    ...c.t,
+    workflowRun: async (req: { workflow: string; origin?: unknown }) => (started.push(req), { ok: true as const, value: { runId: "run-x", name: req.workflow } }),
+  } as unknown as Transport;
+  const shown: string[] = [];
+  const w = windowUi();
+  const ui: CompositionUi = { ...w.ui, showComposition: (key, label, ...rest) => (shown.push(key), w.ui.showComposition(key, label, ...rest)) };
+  const area = new PackagesArea(t, ui, actPath().path, new Map(), loadBuiltin(join(process.cwd(), "media", "workbench")));
+  let runs: Array<Record<string, unknown>> = [];
+  let opened = 0;
+  area.jobsSource = { runs: () => runs as never, mine: () => true, opened: () => void opened++ };
+  const host = await area.openJobs("*");
+  assert.ok(host instanceof CompositionHost, w.log.errors.join("; "));
+  assert.deepEqual(shown, ["composition:jobs"]);
+  assert.equal(opened, 1, "the jobs were opened: the news is read");
+  const use = (host as unknown as { plan: { uses: Array<{ key: string; block: string; options: Record<string, unknown> }> } }).plan.uses[0];
+  assert.equal(use?.block, "@workbench/jobs");
+  const model = use?.options["jobs"] as { ok: boolean; title: string; jobs: unknown[]; nodes: Array<{ name: string; acts: unknown[] }> };
+  assert.equal(model.ok, true, "form B: the block's data is the shell's own model");
+  assert.equal(model.title, "All packages");
+  assert.equal(model.jobs.length, 0);
+  // the runs change: every open jobs block is sent its model again
+  runs = [{ id: "run-1", state: "running", origin: { kind: "act", package: "hostile-good", composition: "nope", act: "r", identity: "qa-decider" }, start: new Date().toISOString() }];
+  area.refreshJobs();
+  const again = (host as unknown as { overrides: Map<string, Record<string, unknown>> }).overrides.get(use?.key ?? "")?.["jobs"] as { ok: boolean; elsewhere: number; jobs: unknown[] };
+  assert.equal(again.ok, true);
+  assert.equal(again.jobs.length, 1, "the run the window now knows is placed under its package");
+  assert.equal(again.elsewhere, 0);
+});
+
+test("the jobs view says why it cannot open when this shell carries no workbench blocks", async () => {
+  const c = cockpit(good("1"));
+  const w = windowUi();
+  const area = new PackagesArea(c.t, w.ui, actPath().path);
+  assert.equal(await area.openJobs("*"), undefined);
+  assert.match(w.log.errors.join("\n"), /Jobs cannot be shown: this shell carries no workbench blocks\./);
+});

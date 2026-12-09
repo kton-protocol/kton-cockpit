@@ -1,0 +1,18 @@
+{
+ "viewer": "jobs",
+ "module": "jobs.js",
+ "requires": [],
+ "optional": [
+  "open@1"
+ ],
+ "accepts": {
+  "root": "literal",
+  "depth": "literal",
+  "kinds": {
+   "set": "literal"
+  },
+  "title": "literal",
+  "emptyText": "literal"
+ },
+ "emits": {}
+}

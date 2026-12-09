@@ -626,3 +626,78 @@ dl.kton-card.kton-tiles > div { min-width: min(88px, 100%); }
 
 /* a callout in a flex row (the head's error lines): its text may shrink and wrap, so a long branch or command never scrolls the view sideways */
 .kton-notice.callout > div, .kton-notice.callout p { min-width: 0; overflow-wrap: anywhere; }
+
+/* the jobs block (viewers/jobs, ui-design's layout go 09.12.): a mark and a word for every state; narrow first (one column), two columns from 720 px */
+.jobs { display: grid; gap: 8px; min-width: 0; }
+.jobs-head { order: 1; display: grid; gap: 2px; }
+.jobs-title { margin: 0; }
+.jobs-header { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
+.jobs-else { margin: 0; font-size: 12px; }
+.jobs-filter-wrap { order: 2; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
+.jobs-filter { display: none; flex-wrap: wrap; gap: 4px 12px; }
+.jobs-filter.open { display: flex; }
+.jobs-kind { display: inline-flex; align-items: center; gap: 4px; }
+.jobs-pathline { order: 3; justify-self: start; max-width: 100%; text-align: left; overflow-wrap: anywhere; }
+.jobs-tree { order: 6; min-width: 0; }
+.jobs[data-unfolded] .jobs-tree { order: 4; }
+.jobs-main { order: 5; min-width: 0; display: grid; gap: 8px; }
+.jobs[data-picked]:not([data-unfolded]) .jobs-tree { display: none; }
+.jobs:not([data-picked]) .jobs-pathline { display: none; }
+.jobs[data-detail] .jobs-list { display: none; }
+.jobs-tree ul, .jobs-rows { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.jobs-node, .jobs-row { width: 100%; background: transparent; color: var(--wb-fg); border: 0; border-radius: 2px; text-align: left; }
+.jobs-node:hover:not(:disabled), .jobs-row:hover:not(:disabled) { background: var(--wb-hover); }
+.jobs-node.picked, .jobs-row.picked { background: var(--wb-btn2-bg); color: var(--wb-btn2-fg); }
+.jobs-node { display: flex; align-items: center; gap: 8px; padding: 3px 6px; }
+.jobs-name { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.jobs-node[data-depth="0"] { padding-left: 6px; }
+.jobs-node[data-depth="1"] { padding-left: 20px; }
+.jobs-node[data-depth="2"] { padding-left: 34px; }
+.jobs-node[data-depth="3"] { padding-left: 48px; }
+.jobs-node[data-depth="4"] { padding-left: 62px; }
+.jobs-node[data-depth="5"] { padding-left: 76px; }
+.jobs-node[data-depth="6"] { padding-left: 90px; }
+.jobs-node[data-depth="7"] { padding-left: 104px; }
+.jobs-node[data-depth="8"] { padding-left: 118px; }
+.jobs-badge { display: inline-flex; align-items: center; gap: 4px; flex: none; }
+.jobs-count { font-variant-numeric: tabular-nums; }
+.jobs-word { font-size: 12px; color: var(--wb-muted); }
+.jobs-row { display: grid; gap: 1px; padding: 4px 6px; }
+.jobs-l1 { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.jobs-state { flex: 0 1 auto; }
+.jobs-when { margin-left: auto; font-variant-numeric: tabular-nums; color: var(--wb-muted); white-space: nowrap; }
+.jobs-target { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.jobs-l2 { font-size: 12px; padding-left: 20px; }
+.jobs-mark { flex: none; }
+.jobs-mark .stroke { fill: none; stroke: currentColor; stroke-width: 1.4; }
+.jobs-mark .fill { fill: currentColor; stroke: none; }
+.jobs-mark .cut { fill: none; stroke: var(--wb-bg); stroke-width: 1.4; }
+.jobs-mark-failed { color: var(--wb-error); }
+.jobs-mark-waiting { color: var(--wb-warn-fg); }
+.jobs-mark-running { color: var(--wb-accent); animation: jobs-spin 1.2s linear infinite; }
+.jobs-mark-queued, .jobs-mark-cancelled { color: var(--wb-muted); }
+.jobs-mark-done { color: var(--wb-ok); }
+@keyframes jobs-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .jobs-mark-running { animation: none; } }
+.jobs-none { display: grid; gap: 6px; }
+.jobs-none-text { margin: 0; font-weight: 600; }
+.jobs-acts { display: flex; flex-wrap: wrap; gap: 4px; }
+.jobs-act-out { margin: 0; overflow-wrap: anywhere; }
+.jobs-detail { display: grid; gap: 6px; min-width: 0; border-top: 1px solid var(--wb-hairline); padding-top: 8px; }
+.jobs-back { justify-self: start; }
+.jobs-answer { margin: 0; font-weight: 600; display: flex; align-items: center; gap: 6px; overflow-wrap: anywhere; }
+.jobs-meta, .jobs-links, .jobs-cli { margin: 0; overflow-wrap: anywhere; }
+.jobs-chip { font-family: var(--wb-mono); background: var(--wb-badge-bg); color: var(--wb-badge-fg); border-radius: 2px; padding: 0 4px; }
+.jobs-cli { font-family: var(--wb-mono); font-size: 12px; }
+.jobs-claim { font-family: var(--wb-mono); }
+@container view (min-width: 720px) {
+  .jobs { grid-template-columns: minmax(200px, 1fr) minmax(0, 2fr); align-items: start; }
+  .jobs-head, .jobs-filter-wrap { grid-column: 1 / -1; }
+  .jobs-pathline, .jobs-filter-btn { display: none; }
+  .jobs-filter, .jobs-filter.open { display: flex; }
+  .jobs[data-picked]:not([data-unfolded]) .jobs-tree { display: block; }
+  .jobs-tree { order: 3; grid-column: 1; }
+  .jobs-main { order: 4; grid-column: 2; }
+  .jobs[data-detail] .jobs-list { display: block; }
+  .jobs-back { display: none; }
+}

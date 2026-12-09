@@ -26,6 +26,7 @@ import type { TreeNode, UiHost } from "./host.js";
 import type { Queries, Row } from "./queries.js";
 import { RunMonitor } from "../jobs/monitor.js";
 import { formatJobsTree, jobsTree, placeRuns, stateWord, type RunRow } from "../jobs/tree.js";
+import { ALL_PACKAGES } from "../jobs/model.js";
 import { FILE_HEX, isFullSha, commitSectionHtml, isCommitField, checkCommitRef, commitLabel, commitPickItems, commitPickTitle, FREE_HEX, openedCommits, parseCommitRef, type CommitCand, type CommitFacts } from "./commits.js";
 import { OpenedRefs, insertionOf, isProseField, isRefField, refLinesHtml, refPickItems, resolveFieldRefs, resolveRefs, type Known, type RefCandidate } from "./refs.js";
 import { idOf, kindOf, rowsOf } from "./queries.js";
@@ -292,6 +293,7 @@ export class Workbench {
     if (cfg.askPending) this.packages.askPending = cfg.askPending;
     this.surface = ALL;
     this.problems.onChange(() => this.showProblemsItem());
+    this.packages.jobsSource = { runs: () => this.runs.rows() as RunRow[], mine: (id) => this.runs.isMine(id), opened: () => { this.runs.opened(); this.showJobsStatus(); } };
     this.packages.problems = this.problems;
   }
 
@@ -330,6 +332,8 @@ export class Workbench {
   private showJobsStatus(): void {
     const s = this.runs.status();
     this.host.setStatus("jobs", s?.text ?? "", s?.tooltip, CMD.showJobs);
+    // an open jobs block is sent its model again: the runs it shows changed
+    this.packages.refreshJobs();
   }
 
   /**
@@ -2247,20 +2251,23 @@ export class Workbench {
   }
 
   /**
-   * The jobs status item's click (and "kton workbench: show jobs"): what the window knows of runs, as the jobs tree in the output channel, from the package
-   * and composition of the newest run this shell started (else the first package). The failures the item announced are seen then.
+   * The jobs status item's click (and "kton workbench: show jobs"): the jobs view, a tree of where jobs start with the runs this window knows placed in it,
+   * rooted at the package of the newest run this shell started (else every package). The failures the item announced are seen then.
    */
   async showJobs(): Promise<void> {
+    // the jobs were opened: a failure the status item announced is seen
     this.runs.opened();
     this.showJobsStatus();
     const loaded = this.packages.loaded;
-    const newest = this.runs.rows().map((r) => (typeof r.origin === "object" && r.origin !== null ? (r.origin as Record<string, unknown>) : undefined)).find((o) => o && o["kind"] === "act" && typeof o["package"] === "string" && typeof o["composition"] === "string");
-    const root = newest && loaded?.packages[newest["package"] as string]?.compositions[newest["composition"] as string] ? `${newest["package"] as string}/${newest["composition"] as string}` : Object.keys(loaded?.packages ?? {}).sort()[0];
-    if (!root) {
-      this.host.info("No package is loaded: no jobs tree.");
+    // rooted at the package of the newest run this shell started, else at every package
+    const newest = this.runs.rows().map((r) => (typeof r.origin === "object" && r.origin !== null ? (r.origin as Record<string, unknown>) : undefined)).find((o) => o && o["kind"] === "act" && typeof o["package"] === "string");
+    const pkg = newest ? (newest["package"] as string) : "";
+    const root = pkg && loaded?.packages[pkg] ? pkg : ALL_PACKAGES;
+    if (!loaded || !Object.keys(loaded.packages).length) {
+      this.host.info("No package is loaded: no jobs to show.");
       return;
     }
-    await this.printJobsTree(root);
+    await this.packages.openJobs(root);
   }
 
   async askCommand(): Promise<void> {

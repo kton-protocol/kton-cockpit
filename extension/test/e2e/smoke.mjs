@@ -2562,31 +2562,103 @@ if (seed.w?.proposal && selected("W")) {
     await closeEditors();
   });
 
-  await step("W", 22, "job monitor: the jobs the shell started are counted in the status bar (queued and running, not cancelled, not a command-line run), 'show jobs' prints the tree with them placed, and the item goes when they end", async () => {
+  await step("W", 22, "job monitor: the jobs the shell started are counted in the status bar (queued and running, not cancelled, not a command-line run); 'show jobs' opens the jobs block (tree with badges, list, detail, filter, empty state) at 352 and 1600 px; the block and the item follow the runs when they end", async () => {
     if (!existsSync(`${WORK}/repo-w/.kton/local/runs-feature`)) return void console.log("skipped W.22: this cockpit does not list the feature runs (kton-cockpit #562), so the shell reads no runs");
     const journal = `${WORK}/repo-w/.kton/local/jobs/e2e.jsonl`;
     const item = () => status().locator(".statusbar-item", { hasText: "jobs running" });
     await item().first().waitFor({ timeout: PT(90000) });
     const text = ((await item().first().textContent()) ?? "").replace(/\s+/g, " ").trim();
     check(/^2 jobs running$/.test(text.replace(/^\W+/, "")) || /2 jobs running/.test(text), "two runs count: the one running and the queued one; the cancelled, the command-line and the finished are not", "2 jobs running", text);
-    // the click's command prints the tree with the runs placed, into the output channel
+    // the click's command opens the jobs block; the page is drawn again when a run changes (a new frame), so every read looks the frame up again
+    await closeEditors();
     await runCommand("kton workbench: show jobs");
-    const logs = () => {
-      const files = [];
-      const walk = (d) => { for (const f of (existsSync(d) ? readdirSync(d, { withFileTypes: true }) : [])) f.isDirectory() ? walk(`${d}/${f.name}`) : /kton cockpit workbench\.log$/.test(f.name) && files.push(`${d}/${f.name}`); };
-      walk(`${WORK}/cs/data/logs`);
-      return files.sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs).map((f) => readFileSync(f, "utf8")).join("\n");
-    };
-    await until("the jobs tree is in the output channel", async () => /jobs tree of qa\.decide\/decision/.test(logs()), 30000);
-    const out = logs();
-    check(/\$\(sync~spin\) running · qa\.decide\/decision\/run · render · run un-e2e-1/.test(out), "the running run is placed on the part its origin names", "$(sync~spin) running · qa.decide/decision/run · render · run un-e2e-1");
-    check(/\$\(circle-outline\) queued · qa\.decide\/decision\/run · render · run un-e2e-2/.test(out) && /\$\(circle-slash\) cancelled: the serve connection ended/.test(out), "the queued one, and the cancelled one with its reason");
-    check(/1 run started elsewhere/.test(out), "the command-line run is named as started elsewhere, not placed");
-    // both end: the item goes
+    const J = '[data-testid="jobs-block"]';
+    const jf = () => frameWithSel(J, 5000);
+    const read = async (fn) => fn(await jf());
+    const count = (sel) => read((f) => f.locator(sel).count());
+    const shown = (sel) => read((f) => f.locator(sel).first().isVisible());
+    const textOf = async (sel) => ((await read((f) => f.locator(sel).first().innerText())) ?? "").replace(/\s+/g, " ").trim();
+    const click = (sel, nth = 0) => read((f) => f.locator(sel).nth(nth).click());
+    const topOf = (sel) => read(async (f) => (await f.locator(sel).first().boundingBox())?.y ?? -1);
+    await until("the jobs block is shown", async () => (await count('[data-testid="jobs-node"]')) > 0, PT(60000));
+    check(/^1 running · 1 queued$/.test(await textOf('[data-testid="jobs-header"]')), "the answer line says what needs a look: 1 running · 1 queued", "1 running · 1 queued", await textOf('[data-testid="jobs-header"]'));
+    // the node that holds the jobs has the badge of its strongest state (running) with its mark and word; the others show nothing
+    const nodes = () => read((f) => f.locator('[data-testid="jobs-node"]').evaluateAll((els) => els.map((e) => ({ id: e.getAttribute("data-node"), badge: e.querySelector('[data-testid="jobs-badge"]')?.getAttribute("data-state") ?? "", text: (e.textContent || "").replace(/\s+/g, " ").trim(), mark: !!e.querySelector("svg.jobs-mark") }))));
+    const all = await nodes();
+    const badged = all.filter((n) => n.badge);
+    check(badged.length >= 1 && badged.every((n) => n.badge === "running" && n.mark && /running/.test(n.text)), "a node with jobs shows the strongest state's mark, count and word (running)", "running badges with a mark", badged);
+    check(all.some((n) => !n.badge && !/running|queued|failed/.test(n.text)), "a node without jobs shows nothing", "a node with no badge", all);
+    const leaf = badged[badged.length - 1];
+    // ---- narrow first (352 px, the sidebars away as fitAt does at 400): the list sits right under the answer line, above the tree
+    const sizeAt = async (width, fn) =>
+      withViewport({ width, height: 900 }, async () => {
+        const hidden = [];
+        if (width < 700) {
+          for (const [cls, title] of [["sidebar", "View: Close Primary Side Bar"], ["auxiliarybar", "View: Close Secondary Side Bar"], ["panel", "View: Close Panel"]]) if (await partShown(cls)) { await vsc(title); hidden.push(cls); }
+          await vsc("View: Join All Editor Groups");
+        }
+        await page.waitForTimeout(800);
+        try { return await fn(); } finally {
+          if (hidden.includes("sidebar")) await vsc("View: Toggle Primary Side Bar Visibility");
+          if (hidden.includes("auxiliarybar")) await vsc("View: Toggle Secondary Side Bar Visibility");
+          if (hidden.includes("panel")) await vsc("View: Toggle Panel Visibility");
+        }
+      });
+    const shotsDir = process.env.SHOTS_DIR;
+    const snap = async (tag) => { if (shotsDir) await page.screenshot({ path: `${shotsDir}/w-jobs-${tag}.png` }); };
+    await sizeAt(352, async () => {
+      await until("the narrow block has the list above the tree and the Filter button", async () => (await topOf('[data-testid="jobs-list"]')) > 0 && (await shown('[data-testid="jobs-filter-btn"]')), PT(30000));
+      check((await topOf('[data-testid="jobs-list"]')) < (await topOf('[data-testid="jobs-tree"]')), "narrow: the list sits right under the answer line, above the tree", "list above tree");
+      check(!(await shown('[data-testid="jobs-filter"]')), "narrow: the kinds filter is behind the Filter button");
+      await click('[data-testid="jobs-filter-btn"]');
+      await until("the filter opens", async () => await shown('[data-testid="jobs-filter"]'), 15000);
+      await click('[data-testid="jobs-filter-btn"]');
+      await snap("352-tree");
+      // a picked node folds the tree into the path line
+      await click(`[data-testid="jobs-node"][data-node="${leaf.id}"]`);
+      await until("the tree folds into the path line", async () => (await shown('[data-testid="jobs-path"]')) && !(await shown('[data-testid="jobs-tree"]')), PT(30000));
+      const path = await textOf('[data-testid="jobs-path"]');
+      check(/ › /.test(path) && /▾/.test(path), "the path line reads 'a › b › c ▾'", "… › … ▾", path);
+      const rows = await read((f) => f.locator('[data-testid="jobs-row"]').evaluateAll((els) => els.map((e) => ({ state: e.getAttribute("data-state"), text: (e.textContent || "").replace(/\s+/g, " ").trim(), mark: !!e.querySelector("svg.jobs-mark") }))));
+      check(rows.length === 4 && rows.every((r) => r.mark), "the list holds the four jobs the origin placed here (running, queued, cancelled, done), each with a mark", 4, rows);
+      check(rows.some((r) => r.state === "running" && /running/.test(r.text) && /by /.test(r.text)) && rows.some((r) => r.state === "queued") && rows.some((r) => r.state === "done" && /done/.test(r.text)) && rows.some((r) => /cancelled: the serve connection ended/.test(r.text)), "state words, who started it, and the cancelled one with its reason", "running, queued, done, cancelled: …", rows);
+      await snap("352-list");
+      // a job's detail replaces the list, with < Back; the answer first
+      await click('[data-testid="jobs-row"][data-state="running"]');
+      await until("the detail replaces the list", async () => (await shown('[data-testid="jobs-detail"]')) && !(await shown('[data-testid="jobs-list"]')), PT(30000));
+      check(/· running/.test(await textOf('[data-testid="jobs-answer"]')), "the detail leads with the answer: '<act> · running'", "… · running", await textOf('[data-testid="jobs-answer"]'));
+      check(/un-e2e-1/.test(await textOf('[data-testid="jobs-run-id"]')) && /^CLI: cockpit run status run-e2e-1$/.test(await textOf('[data-testid="jobs-cli"]')), "the run id chip and the CLI footer", "un-e2e-1 · CLI: cockpit run status run-e2e-1");
+      check((await count('[data-testid="jobs-open-result"]')) === 0, "no result yet: no Open result");
+      await snap("352-detail");
+      await click('[data-testid="jobs-back"]');
+      await until("back to the list", async () => (await shown('[data-testid="jobs-list"]')) && (await count('[data-testid="jobs-detail"]')) === 0, PT(30000));
+      const r = await sideways();
+      check(r.wide.length === 0, "the jobs block does not scroll sideways at 352 px", 0, r.wide);
+    });
+    // ---- wide (1600 px, the window's own size): tree left, list right, the filter inline
+    await until("the wide block shows the tree, the list and the inline filter", async () => (await shown('[data-testid="jobs-tree"]')) && (await shown('[data-testid="jobs-list"]')) && (await shown('[data-testid="jobs-filter"]')) && !(await shown('[data-testid="jobs-filter-btn"]')), PT(30000));
+    const [tx, lx] = await read(async (f) => [(await f.locator('[data-testid="jobs-tree"]').boundingBox())?.x ?? -1, (await f.locator('[data-testid="jobs-list"]').boundingBox())?.x ?? -1]);
+    check(tx >= 0 && lx > tx, "wide: the tree is left of the list", "list right of tree", [tx, lx]);
+    await snap("1600-list");
+    // the empty state: a node with no jobs says so, and offers the node's acts, the first primary
+    const empty = (await nodes()).find((n) => !n.badge);
+    await click(`[data-testid="jobs-node"][data-node="${empty.id}"]`);
+    await until("the empty state", async () => (await count('[data-testid="jobs-none"]')) === 1, PT(30000));
+    check(/^No jobs from here yet\./.test(await textOf('[data-testid="jobs-none"]')), "a node without jobs: 'No jobs from here yet.'", "No jobs from here yet.", await textOf('[data-testid="jobs-none"]'));
+    if ((await count('[data-testid="jobs-act"]')) > 0) check((await read((f) => f.locator('[data-testid="jobs-act"]').first().getAttribute("class"))).includes("primary"), "the node's first act is the primary button");
+    await snap("1600-empty");
+    // the detail beside the list at 1600, then the runs end: the block and the item follow
+    await click(`[data-testid="jobs-node"][data-node="${leaf.id}"]`);
+    await until("the list of the node", async () => (await count('[data-testid="jobs-row"]')) === 4, PT(30000));
+    await click('[data-testid="jobs-row"][data-state="running"]');
+    await until("the detail", async () => (await count('[data-testid="jobs-detail"]')) === 1 && (await shown('[data-testid="jobs-list"]')), PT(30000));
+    await snap("1600-detail");
     appendFileSync(journal, `{"id":"run-e2e-1","kind":"workflow","state":"succeeded","at":"2026-12-09T10:10:00Z"}\n{"id":"run-e2e-2","kind":"workflow","state":"failed","at":"2026-12-09T10:11:00Z","error":"step 2"}\n`);
     await until("the item goes when no job runs", async () => (await item().count()) === 0, PT(90000));
+    await until("the block follows: the node's badge is failed now", async () => (await read((f) => f.locator('[data-testid="jobs-node"] [data-testid="jobs-badge"][data-state="failed"]').count())) >= 1, PT(90000));
     check((await status().locator(".statusbar-item", { hasText: "job failed" }).count()) === 0, "a failure of a run this window did not start is not announced");
-    // the output channel the command opened is a panel: put it away, as later steps (fitAt) find the layout as they left it
+    await closeEditors();
+    // the output channel is not opened by show jobs any more; if it is shown anyway, put it away, as later steps (fitAt) find the layout as they left it
     if (await partShown("panel")) await runCommand("View: Toggle Panel Visibility");
   });
 

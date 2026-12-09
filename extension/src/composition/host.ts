@@ -101,6 +101,8 @@ export interface Backend {
     check(use: string): Promise<{ readonly ok: true; readonly count: number; readonly branch: string } | { readonly ok: false; readonly why: string }>;
     pushed(use: string, count: number, branch: string, ok: boolean): Promise<void>;
   };
+  /** The jobs block (viewers/jobs): one of its tree node's acts, as the person asks it from the empty state. Resolves with what was done. */
+  jobs?: { act(use: string, node: string, index: number): Promise<string> };
   /** graph@1 (e): the registry's records with the ring to verify them: {records, keys, names}. */
   graph?(): Promise<{ readonly records: readonly unknown[]; readonly keys: unknown; readonly names: unknown; readonly packages: unknown }>;
   /** a URL the frame may fetch for bytes above the content cap (or undefined: then above the cap is refused). */
@@ -560,6 +562,10 @@ export class LeafHost {
     try {
       if (i.kind === "open") return this.ui.post({ type: "kton:data", id: i.id, result: { message: await this.backend.open(i) } });
       if (i.kind === "navigate") return this.ui.post({ type: "kton:data", id: i.id, result: { message: "noted" } });
+      if (i.kind === "jobs") {
+        if (!this.backend.jobs) return refuse("this view offers no jobs");
+        return this.ui.post({ type: "kton:data", id: i.id, result: { message: await this.backend.jobs.act(String(i.from ?? ""), String(i["node"] ?? ""), Number(i["act"])) } });
+      }
       if (i.kind === "approve") {
         const c = this.entry.control;
         if (!c || !this.subject.claim) return refuse("this slot entry names no control to approve with");
