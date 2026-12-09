@@ -253,7 +253,7 @@ test("arch: Open is off on a package that is not admitted or refused; its state 
   assert.equal(by("gamma")?.["registry"], "");
   const d = b.decl as unknown as Decl;
   const inst = d.parts[1]?.parts?.find((t) => t.id === "installed")?.blocks.find((x) => x["id"] === "installed") as { options: { line2: string[] } };
-  assert.deepEqual(inst.options.line2, ["registry|In", "contents|Contents"]);
+  assert.deepEqual(inst.options.line2, ["sealed|Sealed", "registry|In", "contents|Contents"]);
 });
 
 test("arch: Templates and Queries agree with Packages when the cockpit lists none; a template it does not list says so in its details", () => {

@@ -3,7 +3,7 @@
 // calls, nothing cached. Visibility rule: a package that is installed but not admitted, or refused, is a row with its
 // state and nothing else; its blocks, compositions, templates and queries are neither listed nor counted.
 import type { Control, Loaded } from "../packages/model.js";
-import type { UiListing, UiPackage, UiReference, UiRequire, UiSource } from "../packages/listing.js";
+import { sealedDate, type UiListing, type UiPackage, type UiReference, type UiRequire, type UiSource } from "../packages/listing.js";
 import type { QueryInfo, TemplateInfo } from "../transport/port.js";
 
 /** the manifest allows at most this many levels of nested parts */
@@ -137,6 +137,8 @@ export interface PackageRow {
   readonly id: string;
   readonly revision: string;
   readonly version: string;
+  /** the day this revision was sealed (display only), "" when the listing had none */
+  readonly sealed?: string;
   readonly dir: string;
   readonly state: PackageState;
   /** "installed, not loaded": the revision of the name that is loaded instead */
@@ -456,6 +458,7 @@ export function deriveInventory(input: InventoryInput): Inventory {
       id: p.package,
       revision: p.revision,
       version: p.label,
+      sealed: sealedDate(p.sealedAt),
       dir: p.dir,
       state,
       ...(state === "installed, not loaded" && usedOf.get(p.name) ? { loadedRevision: usedOf.get(p.name) as string } : {}),
