@@ -5,6 +5,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -94,6 +95,11 @@ func TestPackages_OneUsableInstallPerPackage(t *testing.T) {
 	_, keyB, _ := ed25519.GenerateKey(rand.Reader)
 	buildPkg(t, filepath.Join(t.TempDir(), "other-a"), "other", "v1", keyA, map[string]string{"notes": tmpl("notes", "https://example.org/a")})
 	buildPkg(t, filepath.Join(t.TempDir(), "other-b"), "other", "v2", keyB, map[string]string{"notes": tmpl("notes", "https://example.org/b")})
+	// (d) three packages named same, by three keys (kton-review N1 on #521).
+	for i, label := range []string{"v1", "v2", "v3"} {
+		_, k, _ := ed25519.GenerateKey(rand.Reader)
+		buildPkg(t, filepath.Join(t.TempDir(), "same-"+label), "same", label, k, map[string]string{"notes": tmpl("notes", fmt.Sprintf("https://example.org/same%d", i))})
+	}
 	by = listing()
 	for _, d := range []string{".kton/packages/other@v1", ".kton/packages/other@v2"} {
 		if p, ok := by[d]; !ok || p.Usable || p.Seal == "" {
@@ -201,6 +207,11 @@ func TestPackages_AnUnusedInstallNamesTheOtherInstall(t *testing.T) {
 	_, keyB, _ := ed25519.GenerateKey(rand.Reader)
 	buildPkg(t, filepath.Join(t.TempDir(), "other-a"), "other", "v1", keyA, map[string]string{"notes": tmpl("notes", "https://example.org/a")})
 	buildPkg(t, filepath.Join(t.TempDir(), "other-b"), "other", "v2", keyB, map[string]string{"notes": tmpl("notes", "https://example.org/b")})
+	// (d) three packages named same, by three keys (kton-review N1 on #521).
+	for i, label := range []string{"v1", "v2", "v3"} {
+		_, k, _ := ed25519.GenerateKey(rand.Reader)
+		buildPkg(t, filepath.Join(t.TempDir(), "same-"+label), "same", label, k, map[string]string{"notes": tmpl("notes", fmt.Sprintf("https://example.org/same%d", i))})
+	}
 
 	stdout, stderr, code := r.CockpitSplit(t, "ui", "list", "--json")
 	var l UIListing
@@ -234,6 +245,7 @@ func TestPackages_AnUnusedInstallNamesTheOtherInstall(t *testing.T) {
 		{pk + "tri@v2", "later revisions are installed at " + pk + "tri@v3a and " + pk + "tri@v3b; the latest installs, at " + pk + "tri@v2c, " + pk + "tri@v3a and " + pk + "tri@v3b" + ", are revisions none of which follows another"},
 		{pk + "tri@v1", "later revisions are installed at " + pk + "tri@v2c, " + pk + "tri@v3a and " + pk + "tri@v3b" + ", none of which follows another"},
 		{pk + "tri@v3a", "installed more than once, at " + pk + "tri@v2c, " + pk + "tri@v3a and " + pk + "tri@v3b" + ", as revisions none of which follows another"},
+		{pk + "same@v1", "other packages named same are installed at " + pk + "same@v2 and " + pk + "same@v3: a name must say which package it is"},
 		{pk + "other@v1", "another package named other is installed at " + pk + "other@v2: a name must say which package it is"},
 		{pk + "other@v2", "another package named other is installed at " + pk + "other@v1: a name must say which package it is"},
 	} {

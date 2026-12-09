@@ -42,6 +42,7 @@
   now also for an earlier revision or a copy (`the allowed package X at <dir> is not used: …`). Codes are unchanged.
   Three or more revisions that don't meet are listed as "A, B and C", "none of which follows another", and two
   of them following an earlier revision are "later revisions" (kton-review's nit on #516).
+  Three or more packages sharing a name read "other packages named X are installed at A and B" (kton-review N1 on #521).
 
 ### Fixed
 

@@ -326,7 +326,12 @@ func Usable(repoRoot string, allowed []string) (usable []Installed, refused []Re
 			continue
 		}
 		for _, in := range ins {
-			refused = append(refused, Refused{Source: source(in), Reason: fmt.Sprintf("another package named %s is installed at %s: a name must say which package it is", name, strings.Join(otherDirs(ins, in.Dir), " and "))})
+			others := otherDirs(ins, in.Dir)
+			what := "another package named %s is"
+			if len(others) > 1 {
+				what = "other packages named %s are"
+			}
+			refused = append(refused, Refused{Source: source(in), Reason: fmt.Sprintf(what+" installed at %s: a name must say which package it is", name, joinDirs(others))})
 		}
 	}
 	sort.Slice(usable, func(i, j int) bool { return usable[i].Dir < usable[j].Dir })
@@ -412,7 +417,6 @@ type Refused struct {
 	Superseded bool
 }
 
-// otherDirs are the directories of ins other than dir, sorted; every one of them for dir "".
 // joinDirs lists dirs as "A and B" or "A, B and C".
 func joinDirs(dirs []string) string {
 	if len(dirs) < 3 {
@@ -429,6 +433,7 @@ func noneFollows(n int) string {
 	return "neither of which follows the other"
 }
 
+// otherDirs are the directories of ins other than dir, sorted; every one of them for dir "".
 func otherDirs(ins []Installed, dir string) []string {
 	var dirs []string
 	for _, in := range ins {
