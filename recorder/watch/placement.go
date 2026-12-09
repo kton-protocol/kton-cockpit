@@ -227,6 +227,7 @@ func (pl *Placer) sealOf(ctx context.Context, srcs [][2]string, scope string) *s
 	if missed && pl.Now().Sub(at) < pl.Keep {
 		return nil
 	}
+	start := pl.Now()
 	for _, src := range srcs {
 		b, err := pl.ask(ctx, src[1], map[string]string{"query": "scope", "ref": scope})
 		if err != nil {
@@ -241,11 +242,16 @@ func (pl *Placer) sealOf(ctx context.Context, srcs [][2]string, scope string) *s
 	if ctx.Err() != nil {
 		return nil // out of time: not a finding about the seed
 	}
+	// A seed not found while a source went unread is not a finding: it may be in that source.
+	partial := false
+	for _, src := range srcs {
+		partial = partial || len(pl.unreadSince(src[1], start)) > 0
+	}
 	pl.mu.Lock()
 	if s != nil {
 		pl.seals[scope] = s
 		delete(pl.missed, scope)
-	} else {
+	} else if !partial {
 		pl.missed[scope] = pl.Now()
 	}
 	pl.mu.Unlock()
@@ -262,8 +268,11 @@ func (pl *Placer) Place(ctx context.Context, repo, path, sum string) Placement {
 		c.p.Path = path
 		return c.p
 	}
+	start := pl.Now()
 	p := pl.place(ctx, repo, path, sum)
-	if ctx.Err() == nil { // an answer cut short is not kept
+	// an answer cut short is not kept, nor one built past a source it could not read: the next story asks
+	// again and says so (kton-review on #565)
+	if ctx.Err() == nil && len(pl.unreadSince(repo, start)) == 0 {
 		pl.mu.Lock()
 		pl.placed[key] = placedAt{p, pl.Now()}
 		pl.mu.Unlock()
@@ -376,8 +385,10 @@ func (pl *Placer) chainOf(ctx context.Context, repo, scope string) (levels []Lev
 	if refused && pl.Now().Sub(when) < pl.Keep {
 		return nil, "", false
 	}
+	start := pl.Now()
 	notFederated := func() ([]Level, string, bool) {
-		if ctx.Err() == nil {
+		// not kept when cut short, or when a source went unread: the seed may be there
+		if ctx.Err() == nil && len(pl.unreadSince(repo, start)) == 0 {
 			pl.mu.Lock()
 			pl.missed["chain:"+scope] = pl.Now()
 			pl.mu.Unlock()
