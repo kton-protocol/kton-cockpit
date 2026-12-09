@@ -122,7 +122,10 @@
   "openLabel": "literal",
   "ellipsis": "literal",
   "groupCount": "literal",
-  "notCounted": "literal"
+  "notCounted": "literal",
+  "muted": "literal",
+  "answerLine": "literal",
+  "narrowValues": "literal"
  },
  "emits": {
   "select": {

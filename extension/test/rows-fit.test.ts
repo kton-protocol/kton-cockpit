@@ -46,8 +46,8 @@ test("rows fit: tiers: explicit cols, line2 and details; a column sits in one ti
 
 test("rows fit: tiers: narrow moves the line 1 columns beyond the first 2 to the front of line 2", async () => {
   const { tiers } = await media("viewers/rows/rows.js");
-  assert.deepEqual(tiers(VARS, {}, true), { line1: ["a", "b"], line2: [{ col: "c" }, { col: "d" }], details: [{ col: "e" }, { col: "f" }, { col: "g" }] });
-  assert.deepEqual(tiers(VARS, { cols: ["a", "b", "c"], line2: ["f"] }, true, (c: string) => VARS.includes(c)), { line1: ["a", "b"], line2: [{ col: "c" }, { col: "f" }], details: [] });
+  assert.deepEqual(tiers(VARS, {}, true), { line1: ["a", "b"], line2: [{ col: "c", moved: true }, { col: "d", moved: true }], details: [{ col: "e" }, { col: "f" }, { col: "g" }] });
+  assert.deepEqual(tiers(VARS, { cols: ["a", "b", "c"], line2: ["f"] }, true, (c: string) => VARS.includes(c)), { line1: ["a", "b"], line2: [{ col: "c", moved: true }, { col: "f" }], details: [] });
   assert.deepEqual(tiers(["a", "b"], {}, true).line1, ["a", "b"], "two columns stay");
 });
 
