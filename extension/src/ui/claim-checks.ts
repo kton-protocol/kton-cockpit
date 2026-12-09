@@ -11,6 +11,10 @@ import { applies, type Subject } from "../composition/slots.js";
 export const CHECK_SLOT = "claim-check";
 export const CHECKS_PER_ENTRY = 50;
 export const CHECKS_PER_PAGE = 200;
+/** a check asked at most this long (the ask gate is shared with the views) */
+export const CHECK_TIMEOUT_S = 20;
+/** an answer is used again for this long; a reopen after it asks again */
+export const CHECK_FRESH_MS = 60_000;
 
 const HEX = /^(?:https:\/\/kton\.dev\/o\/|sha256:)?([0-9a-f]{64})$/i;
 const hexOf = (v: string | undefined): string | undefined => HEX.exec((v ?? "").trim())?.[1]?.toLowerCase();

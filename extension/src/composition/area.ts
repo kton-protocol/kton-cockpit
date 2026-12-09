@@ -14,6 +14,7 @@ import type { Problems } from "../problems.js";
 import { CompositionHost, LeafHost, type AskEach, type Backend, type BatchItem, type BatchOutcome, type CheckAgainst, type Plan, type Signed } from "./host.js";
 export type { BatchItem, BatchOutcome } from "./host.js";
 import type { BoundTerm } from "../transport/port.js";
+import { CHECK_FRESH_MS, CHECK_TIMEOUT_S, checkEntriesFor, normalizeCheckRows, type CheckState } from "../ui/claim-checks.js";
 import { applies, isView, oneNumber, partition, planComposition, planEntry, statusLine, type Subject } from "./slots.js";
 import { approvalCounts, areaComposition, BUILTIN, recordComposition, recordTerms, signerKeyId, withBuiltin } from "./qm-area.js";
 import { SIGNER_QUERY } from "../identity.js";
@@ -549,19 +550,52 @@ export class PackagesArea {
     return out;
   }
 
+  /** A claim's package checks (claim-check entries): the answers kept in memory per (claim, entry, package revision), for CHECK_FRESH_MS. */
+  private readonly checkCache = new Map<string, { at: number; state: CheckState }>();
+  /** the clock of the check cache (a test sets it) */
+  now: () => number = Date.now;
+  /** The claim-check entries that apply to a claim. */
+  checkEntries(subject: Subject): SlotEntry[] {
+    return checkEntriesFor(this.loaded?.entries ?? [], subject);
+  }
+  /** What a check answered less than a minute ago (undefined: nothing kept, or older). */
+  cachedCheck(hex: string, e: SlotEntry): CheckState | undefined {
+    const k = `${hex}\u0000${entryKey(e)}\u0000${e.revision}`;
+    const c = this.checkCache.get(k);
+    if (c && this.now() - c.at < CHECK_FRESH_MS) return c.state;
+    this.checkCache.delete(k);
+    return undefined;
+  }
+  /**
+   * Run one claim-check entry for a claim: the query with CLAIM bound as the entry's inputs say (subject.claim, `sha256:<hex>`), through the
+   * ask gate at a view's priority, 20 s at most. An answer is kept; a refusal or a timeout is "not run: <why>", never a problem with the claim.
+   */
+  async runCheck(hex: string, e: SlotEntry, subject: Subject): Promise<CheckState> {
+    try {
+      const terms = Object.fromEntries(Object.entries(this.closedSet(e, subject)).map(([k, v]) => [k, { type: "literal" as const, value: v }]));
+      const answer = await this.named(e.package, e.query as string, terms, undefined, undefined, undefined, false, CHECK_TIMEOUT_S);
+      const { rows, total } = normalizeCheckRows(artifactRows(answer), hex);
+      const state: CheckState = { status: "ok", rows, total };
+      this.checkCache.set(`${hex}\u0000${entryKey(e)}\u0000${e.revision}`, { at: this.now(), state });
+      return state;
+    } catch (err) {
+      return { status: "failed", why: (err as Error).message };
+    }
+  }
+
   /** The names the cockpit offers its named queries under (`ask --json`): a clashing one as <package>/<name>. */
   private queryNames = new Set<string>();
   /** the packages that bring each query name (from `ask --json`'s package field or a qualified name) */
   private queryOwners = new Map<string, Set<string>>();
 
   /** A package's named query: by <package>/<name> when the cockpit offers it so (two packages bring the name). */
-  private async named(pkg: string, name: string, terms: Readonly<Record<string, BoundTerm>>, supersede?: string, onWarnings?: (warnings: readonly string[]) => void, narrow?: NarrowAsk, background = false): Promise<unknown> {
+  private async named(pkg: string, name: string, terms: Readonly<Record<string, BoundTerm>>, supersede?: string, onWarnings?: (warnings: readonly string[]) => void, narrow?: NarrowAsk, background = false, timeoutS = ASK_TIMEOUT_S): Promise<unknown> {
     // the architecture view's own tables (built-in queries of the workbench's package): built from what the cockpit
     // listed, so there is nothing to ask
     if (pkg === BUILTIN && this.synthetic.has(name)) return this.synthetic.get(name);
     const owners = this.queryOwners.get(name);
     const q = this.queryNames.has(`${pkg}/${name}`) || (owners !== undefined && owners.size > 1 && owners.has(pkg)) ? `${pkg}/${name}` : name;
-    const ask = (graphs?: readonly string[]) => this.t.ask({ query: "sparql", name: q, ...(Object.keys(terms).length ? { bindTerms: terms } : {}), ...(graphs?.length ? { graphs } : {}), format: "sparql-results+json", timeoutSeconds: ASK_TIMEOUT_S }, supersede !== undefined || background ? { ...(supersede !== undefined ? { supersede } : {}), ...(background ? { background: true } : {}) } : undefined);
+    const ask = (graphs?: readonly string[]) => this.t.ask({ query: "sparql", name: q, ...(Object.keys(terms).length ? { bindTerms: terms } : {}), ...(graphs?.length ? { graphs } : {}), format: "sparql-results+json", timeoutSeconds: timeoutS }, supersede !== undefined || background ? { ...(supersede !== undefined ? { supersede } : {}), ...(background ? { background: true } : {}) } : undefined);
     // a use whose narrowing was refused, or answered wide, stays wide: asked wide at once, never narrowed-then-wide each time
     const tryNarrow = narrow !== undefined && !narrow.isWide();
     let out = await ask(tryNarrow ? narrow.graphs : undefined);

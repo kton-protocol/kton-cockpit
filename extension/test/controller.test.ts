@@ -3303,3 +3303,89 @@ test("problems: a copy the clipboard refuses says 'Could not copy: <reason>', ne
   assert.deepEqual(got[1]?.[0], { ok: true });
   assert.equal(h.infos.length, infos, "with copyResult the host says it, not the controller");
 });
+
+// --- A: a package's check on the Claim page (the e2e goes with a fixture package "checks" once the pinned cockpit knows the slot) ---
+
+const CHECK_ENTRY = { package: "checks", revision: "r1", file: "ui/check-things.json", slot: "claim-check", label: "Things", when: { kind: "claim" }, query: "check-things", inputs: { CLAIM: "subject.claim" } };
+async function claimWithCheck(answers: Array<Record<string, string>>) {
+  const { FIND_QUERY, FIELDS_QUERY } = await import("../src/ui/claim.js");
+  const t = new FakeTransport();
+  t.answers[FIND_QUERY] = [FIND_ROW("a")];
+  t.answers[FIELDS_QUERY] = [{ p: "https://kton.dev/v/lab/unit", o: "u1" }];
+  const real = t.ask.bind(t);
+  // a named query's answer in the cockpit's results form (the fake's own rows form is for the view queries)
+  t.ask = async (req) => req.name === "check-things"
+    ? (t.asked.push(req), { ok: true as const, value: { query: "sparql", ref: "", raw: "", results: { head: { vars: ["problem"] }, results: { bindings: answers.map((r) => Object.fromEntries(Object.entries(r).map(([k, v]) => [k, { type: "literal", value: v }]))) } } } as unknown as AskResult })
+    : real(req);
+  const w = await setup({}, t);
+  const area = w.wb.packages as unknown as { loaded: Record<string, unknown>; now: () => number };
+  area.loaded = { ...(area.loaded ?? {}), packages: {}, entries: [CHECK_ENTRY], refusals: [] };
+  return { ...w, t, area };
+}
+const settle = () => new Promise((r) => setTimeout(r, 10));
+const lastClaim = (h: { panels: Array<{ key: string; html: string; onMessage?: (m: unknown) => void }> }) => h.panels.filter((p) => p.key === `claim:${HEX("a")}`).at(-1);
+
+test("claim checks: the page is shown at once with 'checking…'; the answer redraws it under the field; the ask binds CLAIM as sha256:<hex>, 20 s", async () => {
+  const { h, wb, t } = await claimWithCheck([{ problem: "wrong-template", label: "Wrong kind", detail: "needs a run", field: "unit", claim: iri("a") }, { problem: "other", claim: iri("b") }]);
+  const gate = new Promise<void>((r) => setTimeout(r, 0));
+  assert.match(await wb.openById("aaaaaaaa"), /^Opened the claim/);
+  assert.match(lastClaim(h)?.html ?? "", /check-running">Things: checking…/, "shown first, checking");
+  await gate; await settle();
+  const html = lastClaim(h)?.html ?? "";
+  assert.match(html, /1 problem found by Things/);
+  assert.match(html, /data-field="unit"[\s\S]*⚠ Wrong kind: needs a run/);
+  assert.doesNotMatch(html, /check-running/);
+  const ask = t.asked.find((a) => a.name === "check-things");
+  assert.deepEqual([ask?.bindTerms, ask?.timeoutSeconds], [{ CLAIM: { type: "literal", value: `sha256:${HEX("a")}` } }, 20]);
+  assert.equal(h.reveals.at(-1), false, "the redraw does not take focus");
+});
+
+test("claim checks: a refused or timed-out check is 'check not run: <why>', never a problem; no entry, no section", async () => {
+  const { h, wb, t } = await claimWithCheck([]);
+  const real = t.ask.bind(t);
+  t.ask = async (req) => { if (req.name === "check-things") throw new TransportTimeout("ask timed out after 20 s", ""); return real(req); };
+  await wb.openById("aaaaaaaa"); await settle();
+  const html = lastClaim(h)?.html ?? "";
+  assert.match(html, /check-not-run" title="ask timed out after 20 s">Things: check not run: ask timed out after 20 s/);
+  assert.doesNotMatch(html.replace(/<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>/g, ""), /check-problem|check-answer/);
+  const plain = await claimWithCheck([]);
+  (plain.area.loaded as { entries: unknown[] }).entries = [];
+  await plain.wb.openById("aaaaaaaa"); await settle();
+  assert.doesNotMatch(lastClaim(plain.h)?.html ?? "", /data-testid="checks"/);
+  assert.equal(plain.t.asked.filter((a) => a.name === "check-things").length, 0);
+});
+
+test("claim checks: reopening within 60 s uses the kept answer; after 60 s it asks again; Check again asks at once, ignoring the cache", async () => {
+  const { h, wb, t, area } = await claimWithCheck([{ problem: "p", label: "L1" }]);
+  let clock = 1_000_000;
+  area.now = () => clock;
+  const asks = () => t.asked.filter((a) => a.name === "check-things").length;
+  await wb.openById("aaaaaaaa"); await settle();
+  assert.equal(asks(), 1);
+  clock += 59_000;
+  await wb.openById("aaaaaaaa");
+  assert.match(h.panels.filter((p) => p.key === `claim:${HEX("a")}`).at(-1)?.html ?? "", /⚠ L1/, "drawn from the kept answer at once");
+  await settle();
+  assert.equal(asks(), 1, "no new ask");
+  clock += 2_000;
+  await wb.openById("aaaaaaaa"); await settle();
+  assert.equal(asks(), 2, "older than 60 s: asked again");
+  lastClaim(h)?.onMessage?.({ kind: "check-again" });
+  assert.match(lastClaim(h)?.html ?? "", /check-running/, "running again at once");
+  await settle();
+  assert.equal(asks(), 3, "Check again ignores the cache");
+  assert.match(lastClaim(h)?.html ?? "", /⚠ L1/);
+});
+
+test("claim checks: a panel closed meanwhile drops the answer (it is not opened again)", async () => {
+  const { h, wb, t } = await claimWithCheck([{ problem: "p" }]);
+  let release: () => void = () => undefined;
+  const hold = new Promise<void>((r) => { release = r; });
+  const real = t.ask.bind(t);
+  t.ask = async (req) => { if (req.name === "check-things") await hold; return real(req); };
+  await wb.openById("aaaaaaaa");
+  const n = h.panels.length;
+  h.closePanel(`claim:${HEX("a")}`);
+  release(); await settle();
+  assert.equal(h.panels.length, n, "nothing drawn after the close");
+});
