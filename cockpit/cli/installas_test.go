@@ -133,6 +133,24 @@ func TestInstall_AsSignsTheSeedAndTheClaimWithTheNamedKey(t *testing.T) {
 	signedBy("the scope seed", out.Scope)
 	signedBy("the installed claim", out.ClaimID)
 
+	// The scope install --as opened is said into as that key, alone and in a batch; the checkout's own
+	// installation scope (words@v1) still takes a claim said as lane-a (kton-review F1 on #528).
+	f := map[string]string{"package": out.Package, "seal": out.Seal, "head": out.Head, "ray": out.Package, "name": out.Name, "label": out.Label}
+	if said, err := c.Say(ctx, cockpit.SayRequest{Subject: out.Revision, Template: "installed", Scope: "other@v1", As: "lane-a", Fields: f}); err != nil {
+		t.Errorf("say --as lane-a --scope other@v1: %v", err)
+	} else {
+		signedBy("a claim said into other@v1", said.ClaimID)
+	}
+	g := map[string]string{"package": out.Package, "seal": out.Seal, "head": out.Head, "ray": out.Package, "name": out.Name, "label": "again"}
+	if b, err := c.SayBatch(ctx, cockpit.SayBatchRequest{Claims: []cockpit.SayRequest{
+		{Subject: out.Revision, Template: "installed", Scope: "other@v1", As: "lane-a", Fields: g},
+		{Subject: out.Revision, Template: "installed", Scope: "words@v1", As: "lane-a", Fields: g},
+	}}); err != nil {
+		t.Errorf("say --batch --as lane-a into other@v1 and words@v1: %v", err)
+	} else {
+		signedBy("a batch claim said into other@v1", b.Claims[0].ClaimID)
+	}
+
 	// The command line answers alike.
 	third := pkg("third", map[string]string{"note": tmpl("note", "https://example.org/third/note")})
 	stdout, _, code := r.CockpitSplit(t, "install", third, "--as", "lane-a", "--json")

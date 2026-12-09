@@ -8,7 +8,8 @@
   scope install opens and its `installed` claim are signed by that keyring key, resolved and checked as
   `say --as` does it (`identity.as` for an unknown or untrusted name, refused before anything is copied or
   written). Go: `InstallRequest.As` (JSON `as`), `cockpit.KeyAs`; `cockpit.SayIn` takes the key it signs with.
-  Without `--as` nothing changes.
+  Without `--as` nothing changes. `say`/`say --batch` find an installation's scope by the seed of the key
+  the claim is signed with, else the checkout's own (kton-review F1 on #528).
 
 - **`version --json` lists the feature `say.unless-said`** (ui-shell dc65e361): a frontend that retries a batch with
   `unlessSaid` can check for it instead of probing for the -32602 an older serve answers to the unknown field.

@@ -1136,7 +1136,9 @@ support `as` yet and is refused with it.
 `cockpit install <dir> --as <name>` (Go: `InstallRequest.As`) signs everything the install signs — the
 seed of the scope it opens and its `installed` claim — with that key, under these rules and with the same
 refusal (`identity.as`), made before the package is copied or anything is written. Without `as` the
-checkout's `nekton_key` signs them, as before.
+checkout's `nekton_key` signs them, as before. `say` and `say --batch` find an installation's scope by the
+seed of the key the claim is signed with, else by the checkout's own, so a claim said `--as` that key goes
+into the scope install `--as` opened.
 
 When a template declares a `by-session` field and the request leaves it out, say MUST fill it with
 the identity it signs as: the `session_id` of the identity, or the name given as `as`. A value the

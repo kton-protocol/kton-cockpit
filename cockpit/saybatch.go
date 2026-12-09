@@ -143,7 +143,7 @@ func (c *Cockpit) SayBatch(ctx context.Context, in SayBatchRequest) (*SayBatchRe
 		if p.in.Scope != "" {
 			st := scopes[p.in.Scope]
 			if st == nil {
-				ch, head, _, cerr := resolveChain(ctx, r, cfg, p.in.Scope)
+				ch, head, _, cerr := resolveChainOf(ctx, r, cfg, p.in.Scope, p.signKey)
 				if cerr != "" {
 					return nil, at(i, Refuse("scope.unknown", "", "%s", cerr))
 				}
