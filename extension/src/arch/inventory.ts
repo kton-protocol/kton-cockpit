@@ -282,8 +282,10 @@ const layoutOf = (d: Record<string, unknown>): string => (isObj(d["layout"]) && 
 export function deriveInventory(input: InventoryInput): Inventory {
   const { listing, loaded } = input;
   const pkgs = Object.values(loaded.packages);
+  // what loading raised, per listing row (revision and dir): the listing's own refusals are the row's `refused` already, once
+  const rowKey = (revision: string | undefined, dir: string | undefined): string => `${revision ?? ""}\0${dir ?? ""}`;
   const refusedAtLoad = new Map<string, Array<{ file: string; code: string; reason: string }>>();
-  for (const r of loaded.refusals) refusedAtLoad.set(r.package, [...(refusedAtLoad.get(r.package) ?? []), { file: r.file, code: r.code, reason: r.reason }]);
+  for (const r of loaded.refusals) if (r.atLoad) refusedAtLoad.set(rowKey(r.revision, r.dir), [...(refusedAtLoad.get(rowKey(r.revision, r.dir)) ?? []), { file: r.file, code: r.code, reason: r.reason }]);
 
   // ---- compositions and their uses ----
   const compositions: CompositionRow[] = [];
@@ -426,7 +428,7 @@ export function deriveInventory(input: InventoryInput): Inventory {
     const who = p.name || p.dir;
     // another revision of the name is the one loaded: this install is a version, not a refusal (even when the cockpit refused it as package.unusable)
     const other = unused.has(`${p.name}\0${p.revision}`);
-    const loadRefused = other ? [] : refusedAtLoad.get(who) ?? [];
+    const loadRefused = other ? [] : refusedAtLoad.get(rowKey(p.revision, p.dir)) ?? [];
     const refused = other ? [] : [...p.refused, ...loadRefused];
     const state: PackageState = other ? "installed, not loaded" : refused.length ? "refused" : !p.allowed ? "not admitted" : "admitted";
     const shown = state === "admitted";
