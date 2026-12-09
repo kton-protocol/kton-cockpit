@@ -63,7 +63,10 @@ type RunEvent struct {
 	Ray    *jobs.Ray       `json:"ray,omitempty"`
 	Origin json.RawMessage `json:"origin,omitempty"`
 	State  string          `json:"state"`
-	Error  string          `json:"error,omitempty"`
+	// Start and End are the journal's: when the run was queued and, once it ended, when it ended.
+	Start string `json:"start"`
+	End   string `json:"end,omitempty"`
+	Error string `json:"error,omitempty"`
 }
 
 // runEvents sends what changed in the jobs journal since the last look. The first look takes the
@@ -94,7 +97,7 @@ func runEvents(dir string) func(emit func(string, any)) {
 			if first || was == r.State {
 				continue
 			}
-			ev := RunEvent{ID: r.ID, Kind: r.Kind, Ray: r.Ray, Origin: r.Origin, State: r.State, Error: r.Error}
+			ev := RunEvent{ID: r.ID, Kind: r.Kind, Ray: r.Ray, Origin: r.Origin, State: r.State, Start: r.Start, End: r.End, Error: r.Error}
 			if !seen {
 				emit(EventRunStarted, ev)
 			}

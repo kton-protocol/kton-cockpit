@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Added
+
+- **`runs` in `version --json` features; run events carry `start` and `end`** (ui-shell's job monitor):
+  a frontend checks the feature before it relies on serve's `workflow/run`, `run/list` and `run/status`, and
+  `events/runStarted`, `runState` and `runFinished` carry the journal's `start` and, once ended, `end`, so a
+  list built from the events needs no `run/status` per run (SPEC §12.5).
+
 ## v0.5.29 — 2026-12-09
 
 The records push, in a released cockpit (ADR-029 and ADR-030, accepted by MH 09.12.): a git-range input binds a

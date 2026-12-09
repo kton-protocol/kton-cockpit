@@ -33,10 +33,19 @@ func TestEvents_ARunQueuedRightAfterTheStartIsStartedAndFinished(t *testing.T) {
 	}
 	var mu sync.Mutex
 	var got []string
+	var startedEv, finishedEv RunEvent
 	wctx, cancel := context.WithTimeout(ctx, 600*time.Millisecond)
 	defer cancel()
-	_ = c.Watch(wctx, start, 100*time.Millisecond, func(method string, _ any) {
+	_ = c.Watch(wctx, start, 100*time.Millisecond, func(method string, ev any) {
 		mu.Lock()
+		if e, ok := ev.(RunEvent); ok && e.ID == id {
+			switch method {
+			case EventRunStarted:
+				startedEv = e
+			case EventRunFinished:
+				finishedEv = e
+			}
+		}
 		got = append(got, method)
 		mu.Unlock()
 	})
@@ -49,5 +58,17 @@ func TestEvents_ARunQueuedRightAfterTheStartIsStartedAndFinished(t *testing.T) {
 	}
 	if !started || !finished {
 		t.Fatalf("want runStarted then runFinished for a run queued after the start, got %v", got)
+	}
+	// The events carry the journal's start and end, so a list needs no run/status per run (ui-shell's
+	// job monitor).
+	st, err := RunStatus(ctx, c, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if startedEv.Start == "" || startedEv.Start != st.Start || finishedEv.Start != st.Start {
+		t.Errorf("runStarted/runFinished start %q/%q, want the journal's %q", startedEv.Start, finishedEv.Start, st.Start)
+	}
+	if finishedEv.End == "" || finishedEv.End != st.End {
+		t.Errorf("runFinished end %q, want the journal's %q", finishedEv.End, st.End)
 	}
 }
