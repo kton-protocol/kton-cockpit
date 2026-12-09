@@ -677,14 +677,7 @@ const layout = async (timeout = PT(30000)) => {
   }
 };
 // open the layout from its review entry; a click the tree lost under a re-render is tried once more before the long wait
-let layoutForced = false;
 const openLayout = async () => {
-  // FORCE_NO_LAYOUT=1 (debugging, to see one failure not cascade): the first open closes the editors and does not click, so C2.1's wait is what fails
-  if (process.env.FORCE_NO_LAYOUT === "1" && !layoutForced) {
-    layoutForced = true;
-    await closeEditors();
-    return layout(5000);
-  }
   await openReview(P1_TITLE, "Review · Test layout", "kton-web-test");
   try {
     return await frameWithSel(LAYOUT_SEL, 15000);
