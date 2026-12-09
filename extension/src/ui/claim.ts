@@ -5,6 +5,7 @@ import type { Row } from "./queries.js";
 import { HASH_STYLE, esc, pageShell, shortenHashes } from "./pages.js";
 import { ageText } from "./waiting.js";
 import { SIGNED_TEXT } from "./signed.js";
+import { placeChecks, withChecks, type ChecksState } from "./claim-checks.js";
 
 const NS = "PREFIX nk: <https://kton.dev/v/>\nPREFIX dct: <http://purl.org/dc/terms/>\nPREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>\n";
 
@@ -143,6 +144,8 @@ export interface ClaimView {
   readonly signed?: readonly SignedRow[];
   /** package views for the subject: label and package, in this order (a click opens by index) */
   readonly slots?: ReadonlyArray<{ readonly label: string; readonly description?: string }>;
+  /** the package checks that apply to the claim and what came of each (absent or empty: no section) */
+  readonly checks?: ChecksState;
 }
 
 // predicates of the claim itself (not its fields)
@@ -233,31 +236,36 @@ export function claimPage(v: ClaimView, nonce: string): string {
   const about = aboutAll && !fileHexes.has(hexOfId(aboutAll.o) ?? "") ? aboutAll : undefined;
   const refs = REF_FIELDS.flatMap(([n, label]) => byLocal(n).map((f) => ({ label, f, hex: hexOfId(f.o) }))).filter((r): r is { label: string; f: FieldRow; hex: string } => r.hex !== undefined && !fileHexes.has(r.hex));
   const answeredBy = v.related.filter((r) => local(r.p) === "answers" && !(closer && local(closer.pred ?? "") === "withdraws" && r.x === closer.x));
-  const refsHtml = [
-    ...refs.map((r) => referenceLine(r.label, r.hex, r.f.ref === true, r.f.rt)),
-    ...answeredBy.map((r) => referenceLine("Answered by", hexOfId(r.x) ?? "", true, claimTitle(r.title, r.pred, r.from))),
-  ].join("");
   const shownNames = new Set(["title", bodyName ?? "", "about", ...REF_FIELDS.map(([n]) => n)]);
   const others = v.fields.filter((f) => !INFRA.has(local(f.p)) && !shownNames.has(local(f.p)));
-  const otherHtml = others.map((f) => `<div class="ln"><span class="k">${esc(inWords(f.p))}</span><span class="v">${local(f.p) === "outcome" ? outcomeHtml(f.o) : shortenHashes(f.o)}</span></div>`).join("");
+  // the fields with a line of their own: a package check's problem about one goes under it
+  const lined = new Set<string>([...refs.map((r) => local(r.f.p)), ...others.map((f) => local(f.p)), ...(about ? ["about"] : [])]);
+  const checks = placeChecks(v.checks, lined);
+  const refsHtml = [
+    ...refs.map((r) => withChecks(referenceLine(r.label, r.hex, r.f.ref === true, r.f.rt), local(r.f.p), checks.byField)),
+    ...answeredBy.map((r) => referenceLine("Answered by", hexOfId(r.x) ?? "", true, claimTitle(r.title, r.pred, r.from))),
+  ].join("");
+  const otherHtml = others.map((f) => withChecks(`<div class="ln"><span class="k">${esc(inWords(f.p))}</span><span class="v">${local(f.p) === "outcome" ? outcomeHtml(f.o) : shortenHashes(f.o)}</span></div>`, local(f.p), checks.byField)).join("");
   const all = v.fields.map((f) => `<tr><td><code>${esc(f.p)}</code></td><td>${shortenHashes(f.o)}</td></tr>`).join("");
   const slots = (v.slots ?? []).map((s, i) => `<div><button data-slot="${i}" data-testid="package-view">${esc(s.label)}</button>${s.description ? ` <span class="muted">${esc(s.description)}</span>` : ""}</div>`).join("");
   const page = `<h1 data-testid="claim-title">${esc(title)}</h1>
 <div class="muted" data-testid="claim-meta">${meta}</div>
 ${closedLine}
+${checks.answer}
 ${body}
-${about ? aboutLine(about.o, about) : ""}
+${about ? withChecks(aboutLine(about.o, about), "about", checks.byField) : ""}
 ${signedSection(v.signed)}
 ${refsHtml ? `<h2>References</h2>${refsHtml}` : ""}
+${checks.section}
 ${otherHtml ? `<div class="fields" data-testid="other-fields">${otherHtml}</div>` : ""}
 <details data-testid="all-fields"><summary>All fields</summary><table>${all}</table></details>
 ${slots ? `<h2>Package views</h2>${slots}` : ""}
 <p><button data-copy="${esc(`sha256:${hex}`)}" data-testid="copy-id">Copy id</button> <span class="muted mono">sha256:${esc(hex)}</span></p>`;
-  const script = `const vscode=acquireVsCodeApi();${COPY}document.addEventListener('click',(e)=>{const t=e.target&&e.target.closest;if(!t)return;const o=e.target.closest('[data-open]');if(o){e.preventDefault();vscode.postMessage({kind:'open',id:o.dataset.open});return;}const g=e.target.closest('[data-signed]');if(g){e.preventDefault();vscode.postMessage({kind:'signed',index:Number(g.dataset.signed),width:document.documentElement.clientWidth});return;}const c=e.target.closest('[data-compare]');if(c){e.preventDefault();vscode.postMessage({kind:'compare',index:Number(c.dataset.compare),width:document.documentElement.clientWidth});return;}const s=e.target.closest('[data-slot]');if(s)vscode.postMessage({kind:'slot',index:Number(s.dataset.slot)});});`;
+  const script = `const vscode=acquireVsCodeApi();${COPY}document.addEventListener('click',(e)=>{const t=e.target&&e.target.closest;if(!t)return;const o=e.target.closest('[data-open]');if(o){e.preventDefault();vscode.postMessage({kind:'open',id:o.dataset.open});return;}const g=e.target.closest('[data-signed]');if(g){e.preventDefault();vscode.postMessage({kind:'signed',index:Number(g.dataset.signed),width:document.documentElement.clientWidth});return;}const c=e.target.closest('[data-compare]');if(c){e.preventDefault();vscode.postMessage({kind:'compare',index:Number(c.dataset.compare),width:document.documentElement.clientWidth});return;}const s=e.target.closest('[data-slot]');const cf=e.target.closest('[data-check-first]');if(cf){e.preventDefault();const p=document.querySelector('[data-testid=check-problem]');if(p)p.scrollIntoView({block:'center'});return;}if(e.target.closest('[data-check-again]')){vscode.postMessage({kind:'check-again'});return;}if(s)vscode.postMessage({kind:'slot',index:Number(s.dataset.slot)});});`;
   return shell(`Claim ${short8(hex)}`, page, nonce, script);
 }
 
 const COPY = "document.addEventListener('click',(e)=>{const h=e.target&&e.target.closest&&e.target.closest('[data-copy]');if(h&&navigator.clipboard)navigator.clipboard.writeText(h.dataset.copy);});document.addEventListener('keydown',(e)=>{const h=e.target&&e.target.closest&&e.target.closest('[data-copy]');if(h&&e.key==='Enter'&&navigator.clipboard)navigator.clipboard.writeText(h.dataset.copy);});";
 // the hash chips' own rules, the screen-reader-only .hide among them, as every page with chips carries them
-const CLAIM_STYLE = HASH_STYLE + " .mono{font-family:var(--vscode-editor-font-family);font-size:12px} .ln{display:grid;grid-template-columns:minmax(7em,max-content) minmax(0,1fr);gap:0 12px;margin:2px 0} .ln .k{color:var(--wb-muted)} .ref{margin:2px 0} a{color:var(--vscode-textLink-foreground)} .warn{color:var(--vscode-editorWarning-foreground,#bf8803)} details{margin:12px 0;min-width:0} details table{table-layout:fixed;width:100%} details td{overflow-wrap:anywhere;word-break:break-all} details td:first-child{width:38%} details code{overflow-wrap:anywhere;word-break:break-all} .meta,.ref{overflow-wrap:anywhere}";
+const CLAIM_STYLE = HASH_STYLE + " .mono{font-family:var(--vscode-editor-font-family);font-size:12px} .ln{display:grid;grid-template-columns:minmax(7em,max-content) minmax(0,1fr);gap:0 12px;margin:2px 0} .ln .k{color:var(--wb-muted)} .ref{margin:2px 0} a{color:var(--vscode-textLink-foreground)} .warn{color:var(--vscode-editorWarning-foreground,#bf8803)} details{margin:12px 0;min-width:0} details table{table-layout:fixed;width:100%} details td{overflow-wrap:anywhere;word-break:break-all} details td:first-child{width:38%} details code{overflow-wrap:anywhere;word-break:break-all} .meta,.ref{overflow-wrap:anywhere} .chk{color:var(--vscode-editorWarning-foreground,#bf8803);margin:2px 0 2px 1.2em;overflow-wrap:anywhere} .chk-field{border-left:3px solid var(--vscode-editorWarning-foreground,#bf8803);padding-left:8px;margin:4px 0} .chk-entry{margin:4px 0} section.checks{margin:8px 0} button.ghost{background:none;color:var(--vscode-textLink-foreground);border:1px solid var(--vscode-panel-border)} .chk code{font-family:var(--vscode-editor-font-family)}";
 const shell = (title: string, body: string, nonce: string, script: string): string => pageShell(title, body, nonce, script, CLAIM_STYLE);
