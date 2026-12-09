@@ -687,7 +687,10 @@ export class Workbench {
         msg,
       );
       // One notification per distinct error, not one per poll.
-      if (msg !== this.lastError) this.host.error(`The workbench cannot read the cockpit: ${msg}`);
+      const fresh = msg !== this.lastError;
+      if (fresh) this.host.error(`The workbench cannot read the cockpit: ${msg}`);
+      // the output channel says whether the person was told (a toast that was not seen is then no mystery)
+      this.host.log(`poll failed: ${msg} (${fresh ? "error shown" : "same error, not shown again"})`);
       this.lastError = msg;
       this.render();
       return;
