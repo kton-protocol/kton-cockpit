@@ -107,3 +107,32 @@ func (d *Daemon) appliedSoFar(ctx context.Context, reg, token string) (int, erro
 	}
 	return n, nil
 }
+
+// unwritten narrows a read's entries to what the registry does not list yet: a record's own quads where fresh has
+// its graph, its attribution to a key where freshAttest has that graph. An entry left with neither is dropped. listed
+// are the record graphs the registry lists already (read, not fresh), taken before the read numbers anything.
+func unwritten(all []applyEntry, fresh, freshAttest map[string]bool) (entries []applyEntry, listed map[string]bool) {
+	listed = map[string]bool{}
+	entries = make([]applyEntry, 0, len(all))
+	for _, e := range all {
+		if e.own && !fresh[e.p.graph] {
+			listed[e.p.graph] = true
+			e.own = false
+		}
+		var attr map[string][]byte
+		for kid, a := range e.p.attr {
+			if freshAttest[e.p.attributionGraph(kid)] {
+				if attr == nil {
+					attr = map[string][]byte{}
+				}
+				attr[kid] = a
+			}
+		}
+		if !e.own && len(attr) == 0 {
+			continue
+		}
+		e.p.attr = attr
+		entries = append(entries, e)
+	}
+	return entries, listed
+}
