@@ -103,28 +103,55 @@ func List(repoRoot string) ([]Installed, error) {
 	return out, nil
 }
 
-// Find returns the installed package with this name; with several revisions installed, the one
-// whose directory sorts last.
+// Find returns the installed package with this name. With several installed, it is the one Usable
+// picks for a package id: the installation whose revision chain contains every other's revision, so
+// workflow run and result read the revision say and named queries use, whatever the directories are
+// called. Several whose chains do not meet (two revisions neither of which follows the other, or two
+// packages that share the name) are refused, as Usable refuses them.
 func Find(repoRoot, name string) (*Installed, error) {
 	all, err := List(repoRoot)
 	if err != nil {
 		return nil, err
 	}
-	var hit *Installed
+	var hits []Installed
 	var names []string
 	for i := range all {
 		names = append(names, all[i].Package.Name)
 		if all[i].Package.Name == name {
-			hit = &all[i]
+			hits = append(hits, all[i])
 		}
 	}
-	if hit == nil {
+	if len(hits) == 0 {
 		if len(names) == 0 {
 			return nil, fmt.Errorf("nothing is installed here (%s/ is empty)", Dir)
 		}
 		return nil, fmt.Errorf("no installed package %q; installed: %s", name, strings.Join(names, ", "))
 	}
-	return hit, nil
+	best, ok := follows(hits)
+	if !ok {
+		var dirs []string
+		for _, in := range hits {
+			dirs = append(dirs, in.Dir)
+		}
+		return nil, fmt.Errorf("%q is installed more than once, as revisions neither of which follows the other (%s)", name, strings.Join(dirs, ", "))
+	}
+	return &best, nil
+}
+
+// follows is the installation whose revision chain contains every other's revision; false when two of
+// them do not meet (kton-review V3 on #162). Usable and Find decide by it, so they pick the same one.
+func follows(ins []Installed) (Installed, bool) {
+	best := ins[0]
+	for _, in := range ins[1:] {
+		switch {
+		case contains(in, best.Revision.ID):
+			best = in
+		case contains(best, in.Revision.ID):
+		default:
+			return Installed{}, false
+		}
+	}
+	return best, true
 }
 
 // Source says where a template or query came from.
@@ -240,17 +267,8 @@ func Usable(repoRoot string, allowed []string) (usable []Installed, refused []Re
 	}
 	var latest []Installed
 	for _, ins := range byID {
-		best, ambiguous := ins[0], false
-		for _, in := range ins[1:] {
-			switch {
-			case contains(in, best.Revision.ID):
-				best = in
-			case contains(best, in.Revision.ID):
-			default:
-				ambiguous = true
-			}
-		}
-		if ambiguous {
+		best, ok := follows(ins)
+		if !ok {
 			for _, in := range ins {
 				refused = append(refused, Refused{Source: source(in), Reason: "installed more than once, as revisions neither of which follows the other"})
 			}

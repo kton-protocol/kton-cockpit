@@ -436,7 +436,12 @@ is not admitted takes nothing away from the others.
 
 A frontend may use exactly the packages the vocabulary uses: admitted, the latest installed revision
 of each package, one package per name, passing its check. An admitted package that is not one of them
-is listed with `refused` `package.unusable` and why. A package whose member names a path that leaves
+is listed with `refused` `package.unusable` and why. Each package in `ui list --json` carries `usable`, true
+exactly for those, and `seal`, the id of its sealed revision's seal claim: with two revisions of one
+package installed, only the installation whose revision chain contains the other's is usable, and two whose
+chains do not meet are both unusable, so a frontend loads one installation per package, the one `say` and
+named queries use. `workflow run` and a workflow's result MUST pick a package by the same rule, not by
+which directory sorts last, and refuse a name whose installations' chains do not meet. A package whose member names a path that leaves
 its folder (a `..` segment, an absolute or drive path, a backslash) fails its check, whatever signed it,
 and install refuses it.
 
@@ -490,7 +495,7 @@ the frontend alone reads, and never comes from a package or from the cockpit.
 > `TestUICat_AReferenceNamingTwoPackagesIsRefused`, `TestUICat_SeveralMembersInOneCall`,
 > `TestUIList_MembersOnlyForUsablePackages`, `TestUIList_APackageWithAClimbingMemberNameIsRefused`,
 > `TestForeignControl_TheOwnerMustBeInstalledAsPinned`, `TestForeignControl_ARefusedOwnerRefusesItsViewsToo`,
-> `TestInstall_RefusesAPackageWhoseRequiresAreNotMet`.
+> `TestInstall_RefusesAPackageWhoseRequiresAreNotMet`, `TestPackages_OneUsableInstallPerPackage`.
 
 ### 6.1 Which kernel
 

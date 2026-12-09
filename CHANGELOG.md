@@ -33,6 +33,13 @@
 
 ### Fixed
 
+- **One installation per package, everywhere** (ui-shell c46078cb, D8; SPEC §6): with two revisions of one package
+  installed, both looked allowed and the shell loaded both. `ui list --json` now gives each package `usable` (the
+  installation `packages.Usable` picks for its id, the one `say` and named queries use) and `seal` (its sealed
+  revision's seal claim id). `packages.Find`, which `workflow run` and a workflow's result use, picks by the same
+  rule (the installation whose revision chain contains the other's) instead of the directory that sorts last, and
+  refuses a name whose installations' chains do not meet.
+
 - **A ray extracted from host records runs again on the host** (SPEC §9.7, SPEC §10.5): with `execution.entrypoint`
   configured, extraction put the record's `host:<name>` as the package's first command line, where it ran as a
   command (`host:<name>: not found`). A `host:` envRef names where a command ran, not an image (ADR-028), so such a
