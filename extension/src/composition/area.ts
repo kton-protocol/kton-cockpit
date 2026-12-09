@@ -933,7 +933,14 @@ export class PackagesArea {
     // the output channel says when an open starts and how it ended, so a panel that never shows can be told from one that waits on the ask gate
     // (the plan asks named queries through it) or was refused (FLAKE-531): "planning" without a "shown" or a refusal is an open still waiting
     this.ui.log(`open ${key}: planning`);
-    const shown = await this.openSlotPlanned(key, s);
+    let shown: CompositionHost | LeafHost | undefined;
+    try {
+      shown = await this.openSlotPlanned(key, s);
+    } catch (err) {
+      // a throw inside the open ends it too: without this line "planning" alone would read as an open still waiting
+      this.ui.log(`open ${key}: failed: ${(err as Error)?.message ?? String(err)}`);
+      throw err;
+    }
     if (shown) this.ui.log(`open ${key}: shown`);
     return shown;
   }

@@ -69,3 +69,13 @@ test("open log: an open that waits on the ask gate says planning and nothing els
   await pending;
   assert.ok(w.logs.includes(`open ${key}: shown`) || w.logs.some((l) => l.startsWith(`open ${key}: refused`)), "it ended one way or the other");
 });
+
+test("open log: an open that throws says planning, then failed with the message, rethrows, and says nothing else", async () => {
+  const w = world(good());
+  await w.area.refresh();
+  const key = `hostile-good/${w.area.loaded?.entries[0]?.file}`;
+  // a subject that throws when the entry reads it: the throw happens inside the open, past the refusals
+  const subject = { iri: SUBJECT.iri, id: SUBJECT.id, claim: SUBJECT.claim, get kind(): string { throw new Error("the subject could not be read"); } };
+  await assert.rejects(() => w.area.openSlot(key, subject as never), /the subject could not be read/);
+  assert.deepEqual(w.logs.filter((l) => l.startsWith("open ")), [`open ${key}: planning`, `open ${key}: failed: the subject could not be read`]);
+});
