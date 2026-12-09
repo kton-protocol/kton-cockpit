@@ -297,3 +297,13 @@ test("recent commits: a real git refusal for ownership (git's own test switch ma
     else process.env["GIT_TEST_ASSUME_DIFFERENT_OWNER"] = before;
   }
 });
+
+test("commit fields: decides.ref and closes.ref are commit fields beside reviews.ref and opens.ref, with the generic title (coordination 09.12.)", async () => {
+  const { isCommitField, commitPickTitle } = await import("../src/ui/commits.js");
+  for (const t of ["reviews", "opens", "decides", "closes"]) assert.equal(isCommitField(t, "ref"), true, t);
+  assert.equal(isCommitField("decides", "answers") || isCommitField("closes", "outcome") || isCommitField("posts", "ref"), false);
+  assert.equal(commitPickTitle("reviews", "ref"), "Commit to review");
+  assert.equal(commitPickTitle("opens", "ref"), "Commit to open");
+  assert.equal(commitPickTitle("decides", "ref"), "Pick a commit for ref");
+  assert.equal(commitPickTitle("closes", "ref"), "Pick a commit for ref");
+});

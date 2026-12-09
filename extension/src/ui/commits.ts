@@ -17,10 +17,13 @@ export const commitRef = (repo: string, sha: string): string => `${repo}@${sha}`
 export const COMMIT_FIELDS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
   reviews: { ref: "Commit to review" },
   opens: { ref: "Commit to open" },
+  // coordination (09.12.): decides.ref and closes.ref take the same <repo>@<40 hex> form; no title of their own yet, so the pick says "Pick a commit for ref"
+  decides: { ref: "" },
+  closes: { ref: "" },
 };
 export const isCommitField = (template: string, field: string): boolean => COMMIT_FIELDS[template]?.[field] !== undefined;
 /** The pick's title from the field's label, else "Pick a commit for <field>". */
-export const commitPickTitle = (template: string | undefined, field: string): string => (template && COMMIT_FIELDS[template]?.[field]) || `Pick a commit for ${field}`;
+export const commitPickTitle = (template: string | undefined, field: string): string => (template && COMMIT_FIELDS[template]?.[field]) || `Pick a commit for ${field}`; // an empty title: the generic one
 
 export interface CommitDecl {
   readonly field: string;

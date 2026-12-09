@@ -3889,3 +3889,26 @@ test("commit pick: |free offers Pick a file… (the workspace file pick fills th
   assert.deepEqual(h.refPicks[0]?.items.slice(-2).map((i) => i.label), ["Pick a file…", "Type something else…"]);
   assert.match(h.dialogs.at(-1)?.detail ?? "", /Commit referenced:\n {2}docs\/spec\.md · file/);
 });
+
+test("references: threads@7's ?template is the kind of a claim in 'Claims here' when it is there; empty or missing (threads@6), the predicate's last segment as before", async () => {
+  const { h, wb } = await setup();
+  const area = wb.packages as unknown as { hasQuery: (p: string, n: string) => boolean; askQuery: (p: string, n: string, terms: Record<string, unknown>, s: number) => Promise<Array<Record<string, string>>> };
+  area.hasQuery = (p, n) => p === "threads" && n === "thread";
+  area.askQuery = async () => [
+    { c: `https://kton.dev/o/${"1".repeat(64)}`, kind: "https://example.org/v/opens", template: "opens", title: "Root", when: "2026-12-09T08:00:00Z", replaces: "" },
+    { c: `https://kton.dev/o/${"2".repeat(64)}`, kind: "https://example.org/v/decides", template: "spec-decision", title: "Decided", when: "2026-12-09T09:00:00Z", replaces: "" },
+    { c: `https://kton.dev/o/${"3".repeat(64)}`, kind: "https://example.org/v/posts", template: "", title: "Unknown to the index", when: "2026-12-09T10:00:00Z", replaces: "" },
+    { c: `https://kton.dev/o/${"4".repeat(64)}`, kind: "", template: "", title: "No kind at all", when: "2026-12-09T11:00:00Z", replaces: "" },
+    { c: `https://kton.dev/o/${"5".repeat(64)}`, kind: "https://example.org/v/closes", title: "From threads@6", when: "2026-12-09T12:00:00Z", replaces: "" },
+  ];
+  await wb.composeCommand("requests");
+  h.refChoice = "1".repeat(64);
+  composeMsg(h)({ kind: "insert", field: "text", about: sha("7"), from: 0, to: 0, text: "" });
+  await later();
+  const kinds = new Map(h.refPicks.at(-1)?.items.filter((i) => i.kind === "item").map((i) => [i.label, String(i.description).split(" · ")[0]]));
+  assert.equal(kinds.get("Decided"), "spec-decision", "the template, not the predicate's last segment (decides)");
+  assert.equal(kinds.get("Root"), "opens");
+  assert.equal(kinds.get("Unknown to the index"), "posts", "template empty: the guess from the predicate, as today");
+  assert.equal(kinds.get("No kind at all"), "claim", "nothing at all: claim");
+  assert.equal(kinds.get("From threads@6"), "closes", "no template column (threads@6): as today");
+});
