@@ -475,7 +475,7 @@ export async function recentCommits(mirrors: string, repo: string, branch: strin
 
 /** One commit of a mirror by its full id, read-only; undefined when the mirror or the commit is not here. */
 export async function commitFact(mirrors: string, repo: string, sha: string, aliases: Readonly<Record<string, string>> = {}): Promise<CommitFact | undefined> {
-  if (!/^[0-9a-f]{40}$/.test(sha)) return undefined;
+  if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(sha)) return undefined;
   const git = await mirrorRepo(mirrors, repo, aliases);
   const out = git ? await git(["log", "-1", "--no-color", FORMAT, `${sha}^{commit}`, "--"]) : undefined;
   const line = out?.split("\n").find(Boolean);

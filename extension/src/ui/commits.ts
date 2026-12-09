@@ -2,8 +2,10 @@
 // groups and items of the quick pick, the field's label, and the check. Git and the window's rows come in as values.
 import { ageWords, escapeIcons, type RefPickItem } from "./refs.js";
 
-/** THE one place that says what a commit reference looks like: a repository name, "@", the full 40-hex id. Change it here. */
-export const COMMIT_REF = /^([A-Za-z0-9][A-Za-z0-9._-]*)@([0-9a-f]{40})$/;
+/** THE one place that says what a commit reference looks like: a repository name, "@", the full id (40 or 64 hex). Change it here. */
+export const COMMIT_REF = /^([A-Za-z0-9][A-Za-z0-9._-]*)@([0-9a-f]{40}(?:[0-9a-f]{24})?)$/;
+/** A full commit id: 40 hex (SHA-1 repositories) or 64 (SHA-256 ones). */
+export const isFullSha = (v: string): boolean => /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(v);
 /** The repository name and full id of `<repo>@<40 hex>`, or undefined. */
 export const parseCommitRef = (v: string): { repo: string; sha: string } | undefined => {
   const m = COMMIT_REF.exec(v.trim());
@@ -89,6 +91,8 @@ const GROUPS: ReadonlyArray<readonly [Exclude<CommitCand["group"], "recent">, st
 ];
 export const FREE_TEXT_ITEM = "Type something else…";
 export const FREE_HEX = "free:";
+export const FILE_ITEM = "Pick a file…";
+export const FILE_HEX = "file:";
 export const noMirrorNote = (repo: string): string => `${repo}: not on this host, so its recent commits aren't listed`;
 
 /**
@@ -116,7 +120,7 @@ export function commitPickItems(cands: readonly CommitCand[], now: number, o: { 
   const recentRepos = [...new Set(cands.filter((c) => c.group === "recent").map((c) => c.repo))];
   for (const r of recentRepos) add(cands.filter((c) => c.group === "recent" && c.repo === r), `Recent in ${r}`, true);
   for (const r of o.noMirror ?? []) out.push({ kind: "separator", label: noMirrorNote(r) });
-  if (o.free) out.push({ kind: "item", label: FREE_TEXT_ITEM, hex: FREE_HEX });
+  if (o.free) out.push({ kind: "item", label: FILE_ITEM, hex: FILE_HEX }, { kind: "item", label: FREE_TEXT_ITEM, hex: FREE_HEX });
   const one = rowOnes.length === 1 ? commitRef((rowOnes[0] as CommitCand).repo, (rowOnes[0] as CommitCand).sha) : undefined;
   return { items: out, ...(one ? { preselect: one } : {}) };
 }
@@ -126,7 +130,7 @@ export const commitLabel = (c: { repo: string; sha: string; subject?: string }):
 
 /** One line of "Commit referenced". */
 export interface CommitLine {
-  readonly state: "known" | "unreadable" | "short" | "other";
+  readonly state: "known" | "unreadable" | "short" | "file";
   readonly chip: string;
   readonly subject?: string;
   readonly detail?: string;
@@ -138,7 +142,7 @@ export type CommitFacts = { readonly subject: string; readonly author: string; r
  * The check of a commit field, said like the reference check and never blocking. A value that is no `<repo>@<hex>` at all (a file path, a
  * word) says nothing: `free` fields allow it. A `<repo>@` with a short hex says it is too short; a full one is read through `facts`.
  */
-export async function checkCommitRef(value: string, facts: (repo: string, sha: string) => Promise<CommitFacts>): Promise<CommitLine | undefined> {
+export async function checkCommitRef(value: string, facts: (repo: string, sha: string) => Promise<CommitFacts>, fileExists?: (path: string) => Promise<boolean>): Promise<CommitLine | undefined> {
   const v = value.trim();
   if (!v) return undefined;
   const full = parseCommitRef(v);
@@ -147,17 +151,20 @@ export async function checkCommitRef(value: string, facts: (repo: string, sha: s
     const chip = `${full.repo}@${full.sha.slice(0, 7)}`;
     return f ? { state: "known", chip, subject: f.subject, detail: `${full.repo}${f.author ? ` · ${f.author}` : ""}${f.date ? ` · ${f.date.slice(0, 10)}` : ""}` } : { state: "unreadable", chip };
   }
-  const short = /^([A-Za-z0-9][A-Za-z0-9._-]*)@([0-9a-f]{4,39})$/.exec(v);
+  const short = /^([A-Za-z0-9][A-Za-z0-9._-]*)@([0-9a-f]{4,63})$/.exec(v);
   if (short) return { state: "short", chip: `${short[1]}@${short[2]}` };
+  // a plain repo-relative path that exists in the workspace: said as a file (muted); anything else says nothing
+  if (fileExists && v.length < 500 && !v.startsWith("/") && !/(^|\/)\.\.(\/|$)/.test(v) && !/[\\:\n]/.test(v) && (await fileExists(v))) return { state: "file", chip: v };
   return undefined;
 }
 export const commitLineText = (l: CommitLine): string =>
-  l.state === "known" ? `[${l.chip}] ${l.subject ?? ""}${l.detail ? ` · ${l.detail}` : ""}` : l.state === "unreadable" ? `${l.chip} can't be read on this host` : `${l.chip} · too short: a commit is 40 hex`;
+  l.state === "known" ? `[${l.chip}] ${l.subject ?? ""}${l.detail ? ` · ${l.detail}` : ""}` : l.state === "unreadable" ? `${l.chip} can't be read on this host` : l.state === "file" ? `${l.chip} · file` : `${l.chip} · too short: a commit is the full id`;
 
 const esc = (s: string): string => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 export function commitLineHtml(l: CommitLine): string {
   if (l.state === "known") return `<div class="ref-line" data-ref="commit"><span class="chip">[${esc(l.chip)}]</span> <span>${esc(l.subject ?? "")}</span>${l.detail ? ` <span class="muted">· ${esc(l.detail)}</span>` : ""}</div>`;
   if (l.state === "unreadable") return `<div class="ref-line warn" data-ref="unreadable"><span class="chip">[${esc(l.chip)}]</span> can't be read on this host</div>`;
+  if (l.state === "file") return `<div class="ref-line muted" data-ref="file">${esc(l.chip)} · file</div>`;
   return `<div class="ref-line muted" data-ref="short">${esc(l.chip)} · too short: a commit is 40 hex</div>`;
 }
 /** What the sign dialog shows: nothing without a line. */
@@ -167,7 +174,7 @@ export const commitSectionHtml = (l: CommitLine | undefined): string => (l ? `<s
 export function openedCommits(opened: readonly string[]): Array<{ repo: string; sha: string }> {
   const out: Array<{ repo: string; sha: string }> = [];
   for (const r of opened) {
-    const m = /^kton-src:\/([A-Za-z0-9][A-Za-z0-9._-]*)\/[^?]*\?([0-9a-f]{40})(?:[#&]|$)/.exec(r);
+    const m = /^kton-src:\/([A-Za-z0-9][A-Za-z0-9._-]*)\/[^?]*\?([0-9a-f]{40}(?:[0-9a-f]{24})?)(?:[#&]|$)/.exec(r);
     if (m && !out.some((x) => x.repo === m[1] && x.sha === m[2])) out.push({ repo: m[1] as string, sha: m[2] as string });
   }
   return out;

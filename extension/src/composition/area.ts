@@ -610,7 +610,7 @@ export class PackagesArea {
   private queryOwners = new Map<string, Set<string>>();
 
   /** The built-in host source "reviewsWaiting" (host.json): the commits not on origin/<branch> without a review, over the mapped repositories. */
-  private async reviewsWaiting(spec: ReviewsWaitingSpec, ref: SourceRef): Promise<SourceAnswer> {
+  private async reviewsWaiting(spec: ReviewsWaitingSpec, ref: SourceRef, quiet = false): Promise<SourceAnswer> {
     const rs = this.path.reviewedState;
     if (!rs) return { ok: false, why: "the commits cannot be checked: no sources on this host" };
     const r = await reviewsWaitingRows(spec, {
@@ -628,8 +628,9 @@ export class PackagesArea {
     });
     // a repository that cannot be read is a workbench problem too, until it reads again
     const down = r.rows.filter((x) => x.status === "unavailable");
-    for (const x of down) this.problems?.report({ key: `repo:${x.where}`, kind: "source", where: x.where as string, message: `Repository ${x.where} can't be read: ${x.reason}`, lines: [`Repository ${x.where} can't be read: ${x.reason}`] });
-    this.problems?.sync("repo:", new Set(down.map((x) => `repo:${x.where}`)));
+    // a pick (quiet) only reads: the window's problems are the views' own, kept by their reads, never synced to one entry's set
+    if (!quiet) for (const x of down) this.problems?.report({ key: `repo:${x.where}`, kind: "source", where: x.where as string, message: `Repository ${x.where} can't be read: ${x.reason}`, lines: [`Repository ${x.where} can't be read: ${x.reason}`] });
+    if (!quiet) this.problems?.sync("repo:", new Set(down.map((x) => `repo:${x.where}`)));
     const columns = ref.columns?.length ? [...ref.columns] : [...REVIEWS_WAITING_COLUMNS];
     return { ok: true, format: "rows", columns, rows: r.rows.map((row) => Object.fromEntries(columns.map((c) => [c, (row as Record<string, string>)[c] ?? ""]))) };
   }
@@ -647,7 +648,7 @@ export class PackagesArea {
       const mine = repo ? { ...spec, repos: spec.repos.filter((r) => r.repo === repo) } : spec;
       if (!mine.repos.length) continue;
       const slash = key.indexOf("/");
-      const ans = await this.reviewsWaiting(mine, { package: key.slice(0, slash), id: key.slice(slash + 1) } as SourceRef);
+      const ans = await this.reviewsWaiting(mine, { package: key.slice(0, slash), id: key.slice(slash + 1) } as SourceRef, true);
       if (!ans.ok || ans.format !== "rows") continue;
       for (const r of ans.rows) if (r["commit"] && r["status"] !== "unavailable") out.push({ repo: r["repo"] ?? "", commit: r["commit"] ?? "", title: r["title"] ?? "", author: r["author"] ?? "", since: r["since"] ?? "", review: r["review"] ?? "" });
     }

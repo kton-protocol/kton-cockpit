@@ -3,10 +3,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { checkCommitRef, commitLabel, commitLineHtml, commitLineText, commitPickItems, commitPickTitle, commitSectionHtml, COMMIT_REF, FREE_HEX, FREE_TEXT_ITEM, isCommitField, openedCommits, parseCommitRef, parsePickCommit, type CommitCand } from "../src/ui/commits.js";
+import { Problems } from "../src/problems.js";
+import { PackagesArea, type ActPath, type CompositionUi } from "../src/composition/area.js";
+import { loadBuiltin } from "../src/packages/vendored.js";
+import type { Transport } from "../src/transport/port.js";
+import { FILE_HEX, FILE_ITEM, checkCommitRef, commitLabel, commitLineHtml, commitLineText, commitPickItems, commitPickTitle, commitSectionHtml, COMMIT_REF, FREE_HEX, FREE_TEXT_ITEM, isCommitField, openedCommits, parseCommitRef, parsePickCommit, type CommitCand } from "../src/ui/commits.js";
 import { commitFact, recentCommits } from "../src/ui/sources.js";
 
 const H = (c: string) => c.repeat(40);
@@ -54,7 +58,7 @@ test("pick items: two commits on the row preselect nothing; a repo with no mirro
   assert.equal(two.preselect, undefined);
   assert.deepEqual(two.items.map((i) => i.label), ["On this row", "one", "two"], "row order is the declared order");
   const o = commitPickItems([C("waiting", "app", "a", "w", "2026-12-03T10:00:00Z")], NOW, { noMirror: ["gone"], free: true });
-  assert.deepEqual(o.items.slice(-2).map((i) => [i.kind, i.label]), [["separator", "gone: not on this host, so its recent commits aren't listed"], ["item", FREE_TEXT_ITEM]]);
+  assert.deepEqual(o.items.slice(-3).map((i) => [i.kind, i.label]), [["separator", "gone: not on this host, so its recent commits aren't listed"], ["item", FILE_ITEM], ["item", FREE_TEXT_ITEM]]);
   assert.equal(o.items.at(-1)?.hex, FREE_HEX);
   assert.equal(o.items.some((i) => /^Recent/.test(i.label)), false);
 });
@@ -131,9 +135,9 @@ test("recent commits: the newest of a mirror, an alias finds the folder, a branc
   assert.ok("why" in (await recentCommits(dir, "app-mirror", "../x", 5)));
 });
 
-test("recent commits: a missing mirror, an empty folder and a folder inside another repository are 'no mirror', never an error and never the parent's history", async () => {
+test("recent commits: a missing mirror, an empty folder and a folder with no git are 'no mirror', never an error and never the parent's history", async () => {
   const { dir } = mirrorsWith();
-  for (const [repo, al] of [["missing", {}], ["empty-mirror", {}], ["nested", { nested: "app-mirror/nested" }]] as const) {
+  for (const [repo, al] of [["missing", {}], ["empty-mirror", {}]] as const) {
     const r = await recentCommits(dir, repo, undefined, 5, al);
     assert.ok("why" in r, repo);
     assert.match((r as { why: string }).why, /has no mirror here/, repo);
@@ -155,4 +159,62 @@ test("the rows viewer declares pickCommit as a set of literals (the planner test
   const { readFileSync } = await import("node:fs");
   const spec = JSON.parse(readFileSync(join(process.cwd(), "media", "workbench", "viewers", "rows", "viewer.json"), "utf8")) as { accepts: Record<string, unknown> };
   assert.deepEqual(spec.accepts["pickCommit"], { set: "literal" });
+});
+
+test("recent commits: with the mirrors folder itself inside a repository, a plain folder in it is 'no mirror', not that repository's history (kton-review on #539)", async () => {
+  const { dir } = mirrorsWith();
+  const r = await recentCommits(join(dir, "app-mirror"), "nested", undefined, 5);
+  assert.ok("why" in r, "a plain folder inside a repository is no mirror");
+  assert.equal(await commitFact(join(dir, "app-mirror"), "nested", execFileSync("git", ["-C", join(dir, "app-mirror"), "rev-parse", "HEAD"], { encoding: "utf8" }).trim()), undefined);
+});
+
+test("recent commits: a branch that reads as an option is refused and runs nothing (kton-review on #539)", async () => {
+  const { dir } = mirrorsWith();
+  const out = join(dir, "written-by-git.txt");
+  const r = await recentCommits(dir, "app-mirror", `--output=${out}`, 5);
+  assert.ok("why" in r && /not plain/.test(r.why));
+  assert.equal(existsSync(out), false, "git wrote no file");
+});
+
+test("SHA-256 repositories: a commit is 40 or 64 hex, one rule; 41 to 63 hex is neither", async () => {
+  const h64 = "a".repeat(64);
+  assert.deepEqual(parseCommitRef(`app@${h64}`), { repo: "app", sha: h64 });
+  for (const n of [39, 41, 50, 63, 65]) assert.equal(parseCommitRef(`app@${"a".repeat(n)}`), undefined, String(n));
+  assert.equal((await checkCommitRef(`app@${h64}`, async () => ({ subject: "s", author: "", date: "" })))?.state, "known");
+  assert.equal((await checkCommitRef(`app@${"a".repeat(50)}`, async () => undefined))?.state, "short");
+  assert.deepEqual(openedCommits([`kton-src:/app/x.ts?${h64}`]), [{ repo: "app", sha: h64 }]);
+  const { dir } = mirrorsWith();
+  assert.equal(await commitFact(dir, "app-mirror", h64), undefined, "a 64-hex id is asked for, and this SHA-1 mirror does not have it");
+});
+
+test("pick a file: |free has Pick a file… before Type something else…; a path that exists is a muted '<path> · file', anything else says nothing", async () => {
+  const { items } = commitPickItems([C("waiting", "app", "a", "w", "2026-12-03T10:00:00Z")], NOW, { free: true });
+  assert.deepEqual(items.slice(-2).map((i) => [i.label, i.hex]), [[FILE_ITEM, FILE_HEX], [FREE_TEXT_ITEM, FREE_HEX]]);
+  assert.equal(FILE_ITEM, "Pick a file…");
+  const exists = async (p: string) => p === "docs/spec a.md";
+  const line = await checkCommitRef("docs/spec a.md", async () => undefined, exists);
+  assert.deepEqual(line, { state: "file", chip: "docs/spec a.md" });
+  assert.equal(commitLineText(line!), "docs/spec a.md · file");
+  assert.match(commitLineHtml(line!), /class="ref-line muted" data-ref="file">docs\/spec a\.md · file</);
+  assert.equal(await checkCommitRef("docs/missing.md", async () => undefined, exists), undefined, "a path that does not exist");
+  assert.equal(await checkCommitRef("free words", async () => undefined, exists), undefined, "other text");
+  for (const v of ["/etc/passwd", "../x", "a/../b", "C:\\x"]) assert.equal(await checkCommitRef(v, async () => undefined, async () => true), undefined, v);
+  assert.equal(await checkCommitRef("docs/spec a.md", async () => undefined), undefined, "a host with no file check says nothing");
+});
+
+test("reviews waiting read for a pick leaves the window's problems alone; two host.json entries both answer (kton-review on #539)", async () => {
+  const t = { ask: async () => ({ ok: true, value: { results: { head: { vars: [], }, results: { bindings: [] } } } }) } as unknown as Transport;
+  const ui = { showComposition: () => ({ post: () => undefined, urls: new Map() }), showLeaf: () => ({ post: () => undefined }), closePanel: () => undefined, openPanels: () => [] } as unknown as CompositionUi;
+  const spec = (repo: string) => ({ reviews: "p/reviews", repos: [{ lane: "", repo, head: "main" }] });
+  const path = {
+    act: async () => "signed", open: async () => "opened", identityName: () => "qa",
+    host: { config: () => ({ actions: new Map(), sources: new Map(), reviewsWaiting: new Map([["p/one", spec("down")], ["p/two", spec("up")]]) }), exec: async () => ({}), terminal: () => "opened", onChange: () => undefined },
+    reviewedState: async (repo: string) => (repo === "down" ? { why: "no mirror" } : { commits: [{ sha: "c".repeat(40), subject: "up one", author: "dev", date: "2026-12-01T00:00:00Z" }], missing: [] }),
+  } as unknown as ActPath;
+  const area = new PackagesArea(t, ui, path, new Map(), loadBuiltin(join(process.cwd(), "media", "workbench")));
+  area.problems = new Problems();
+  area.problems.report({ key: "repo:kept", kind: "source", where: "kept", message: "Repository kept can't be read: x", lines: ["x"] });
+  const rows = await area.waitingCommits();
+  assert.deepEqual(rows.map((r) => `${r.repo}@${r.commit.slice(0, 3)} ${r.title}`), ["up@ccc up one"], "the unreadable repository adds no row; the other entry answers");
+  assert.deepEqual(area.problems.visible().map((p) => p.key), ["repo:kept"], "no problem added, none dropped");
 });

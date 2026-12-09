@@ -24,7 +24,7 @@ import type { Subject } from "../composition/slots.js";
 import type { Control, MirrorPackage, ViewerTree } from "../packages/model.js";
 import type { TreeNode, UiHost } from "./host.js";
 import type { Queries, Row } from "./queries.js";
-import { commitSectionHtml, isCommitField, checkCommitRef, commitLabel, commitPickItems, commitPickTitle, FREE_HEX, openedCommits, parseCommitRef, type CommitCand, type CommitFacts } from "./commits.js";
+import { FILE_HEX, isFullSha, commitSectionHtml, isCommitField, checkCommitRef, commitLabel, commitPickItems, commitPickTitle, FREE_HEX, openedCommits, parseCommitRef, type CommitCand, type CommitFacts } from "./commits.js";
 import { OpenedRefs, insertionOf, isProseField, isRefField, refLinesHtml, refPickItems, resolveFieldRefs, resolveRefs, type Known, type RefCandidate } from "./refs.js";
 import { idOf, kindOf, rowsOf } from "./queries.js";
 import { ageText, isNoted, isThisWindow, namedForMe, notedOf, oldestFirst, waitingAnswers } from "./waiting.js";
@@ -1584,7 +1584,7 @@ export class Workbench {
       // a commit field (picked, or the template's own): what the window can read of it, said under "Commit referenced" (never blocking)
       try {
         const k = Object.keys(shownPlan.fields).find((f) => shownPlan.picked?.commitFields?.includes(f) || isCommitField(shownPlan.template, f));
-        const line = k !== undefined ? await checkCommitRef(shownPlan.fields[k] ?? "", (r, s) => this.commitFactOf(r, s)) : undefined;
+        const line = k !== undefined ? await checkCommitRef(shownPlan.fields[k] ?? "", (r, s) => this.commitFactOf(r, s), (f) => this.fileExistsIn(f)) : undefined;
         if (line) shownPlan = { ...shownPlan, commit: line };
       } catch (e) {
         this.host.log(`commit: not checked (${describe(e)})`);
@@ -1728,6 +1728,14 @@ export class Workbench {
     return this.signThroughDialog({ kind: "sign", about, fields: fieldsToSign, ...(into?.scope ? { scope: into.scope } : {}), ...(opened ? { opened } : {}), ...(checks ? { checks } : {}), ...(pickedEv.refs.length || Object.keys(pickedEv.labels).length ? { picked: { labels: pickedEv.labels, refs: pickedEv.refs, notes: pickedEv.notes, ...(pickedEv.commitFields.length ? { commitFields: pickedEv.commitFields } : {}) } } : {}) }, control, title, expect, into?.signed);
   }
 
+  private async fileExistsIn(path: string): Promise<boolean> {
+    try {
+      return (await this.host.fileExists?.(path)) === true;
+    } catch {
+      return false;
+    }
+  }
+
   /** One commit's facts as the check and the label say them (read-only git over the mirrors); undefined: this host cannot read it. */
   private async commitFactOf(repo: string, sha: string): Promise<CommitFacts> {
     return this.host.commitFact ? ((await this.host.commitFact(repo, sha)) ?? undefined) : undefined;
@@ -1753,6 +1761,11 @@ export class Workbench {
     for (;;) {
       const hex = await this.host.pickReference(commitPickTitle(template, p.field), "Type a subject, author or hex", items, preselect);
       if (!hex) return undefined;
+      if (hex === FILE_HEX) {
+        const path = await this.host.pickFile?.();
+        if (path === undefined) continue;
+        return { value: path, label: path };
+      }
       if (hex === FREE_HEX) {
         const typed = await this.host.input(`${p.field}: the commit, a file path or other text`);
         if (typed === undefined) continue;
@@ -1772,13 +1785,13 @@ export class Workbench {
   private async commitCandidates(row: { repo?: string; commit?: string }, o: { waiting?: () => Promise<ReadonlyArray<{ repo: string; commit: string; title: string; author: string; since: string; review: string }>>; repos: ReadonlyArray<{ repo: string; head: string }>; opened: readonly string[]; recent: boolean }): Promise<{ cands: CommitCand[]; noMirror: string[] }> {
     const cands: CommitCand[] = [];
     const noMirror: string[] = [];
-    if (row.repo && row.commit && /^[0-9a-f]{40}$/.test(row.commit)) {
+    if (row.repo && row.commit && isFullSha(row.commit)) {
       const f = await this.commitFactOf(row.repo, row.commit);
       cands.push({ group: "row", repo: row.repo, sha: row.commit, subject: f?.subject ?? "", author: f?.author ?? "", date: f?.date ?? "" });
     }
     if (o.waiting) {
       try {
-        for (const w of await o.waiting()) if (/^[0-9a-f]{40}$/.test(w.commit)) cands.push({ group: "waiting", repo: w.repo, sha: w.commit, subject: w.title, author: w.author, date: w.since, review: w.review ? (/^reviewed/.test(w.review) ? "reviewed" : "not reviewed") : "not reviewed" });
+        for (const w of await o.waiting()) if (isFullSha(w.commit)) cands.push({ group: "waiting", repo: w.repo, sha: w.commit, subject: w.title, author: w.author, date: w.since, review: w.review ? (/^reviewed/.test(w.review) ? "reviewed" : "not reviewed") : "not reviewed" });
       } catch (e) {
         this.host.log(`commit pick: the waiting commits could not be read (${describe(e)})`);
       }
@@ -2324,7 +2337,7 @@ export class Workbench {
     // a commit field (reviews.ref, opens.ref): Pick… fills <repo>@<40 hex>, and the live check says what the window can read of what is there
     if ((m.kind === "pick" || m.kind === "refs") && isCommitField(tpl.name, field)) {
       if (m.kind === "refs") {
-        const line = await checkCommitRef(typeof m.text === "string" ? m.text : "", (r, s) => this.commitFactOf(r, s));
+        const line = await checkCommitRef(typeof m.text === "string" ? m.text : "", (r, s) => this.commitFactOf(r, s), (f) => this.fileExistsIn(f));
         this.host.postToPanel?.(key, { type: "refs", field, html: commitSectionHtml(line) });
         return;
       }
