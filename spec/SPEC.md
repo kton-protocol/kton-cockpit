@@ -2287,13 +2287,21 @@ through the Go API:
 - `cockpit.FetchVerified(hash, locators)` gives the bytes of the first locator whose bytes hash to the record;
   a locator that fails or yields other bytes is passed over, and when none is left it MUST refuse with
   `fetch.unverified`. `run new --from` fetches each input with it.
+- A record no key of the trust tiers verified is read by `Foton` (its `signerKeyId` empty, `signers` the
+  keyids its signatures declare, `source` the federation source it came from), but `FetchFoton` MUST refuse it
+  before anything is fetched or written, with `trust.untrusted`, naming who signed it, the source, and the
+  command that trusts it (`cockpit trust add <tier> <source>`): nothing is trusted silently (MH 09.12.).
 - `Cockpit.FetchFoton` fetches a foton's files (optionally only some roles or record paths) with it and writes
   each at its record path, in the checkout (under a repo-relative base) or under a directory. It MUST be all
   or nothing: a file no locator yields (`fetch.unverified`, naming the file), a target publish never touches
   or one reached through a symbolic link (`path.denied`), and a different file already at a target
   (`fetch.exists`) refuse the call before anything is written. A different existing file MUST NOT be
   replaced unless the caller names its path in `Replace`; a file that already holds the recorded bytes is left
-  as it is. Files are written beside their targets and renamed into place only when all are written. It
+  as it is. A record's paths are whatever its signer wrote, so a path that leaves the directory, one inside
+`.git/` or `.kton/` (anything publish never touches), and one under a symbolic link MUST be refused, as MUST a
+target that is not a regular file. Each file is fetched, checked and written to a temporary file beside its
+target one at a time, so one file's bytes are held at once; all are renamed into place only when every file
+is checked, and a refusal removes the temporary files, leaving every target as it was. It
   persists nothing: that is the caller's (`Persist`, §12.1). There is no content store of published outputs
   to try besides the locators: publish keeps none, so an output's bytes are its commit-pinned locators.
 
@@ -2304,6 +2312,9 @@ and MCP (PRINCIPLES.md, principle 3: Go first, and no logic only in a transport)
 > **Checked by:** `TestFoton_FilesRolesLocatorsCommandAndCorpus`,
 > `TestFetchFoton_IntoADirAndAtItsPathsTheBytesAreTheRecords`, `TestFetchFoton_ADifferentFileIsReplacedOnlyWhenNamed`,
 > `TestFetchFoton_RolesAndPathsChooseTheFiles`, `TestFetchFoton_WrongBytesFallToTheNextLocatorAndNoneLeftWritesNothing`,
+> `TestFetchFoton_ARecordPathThatLeavesTheDirIsRefused`, `TestFetchFoton_GitAndKtonPathsAreRefusedInTheCheckout`,
+> `TestFetchFoton_NothingIsWrittenThroughALinkedFolder`, `TestFetchFoton_ADirectoryWhereAFileGoesIsRefused`,
+> `TestFetchFoton_AnUntrustedRecordIsRefusedWithWhoSignedItAndTheTrustCommand`,
 > `TestFetch_GitAtThePinnedCommitAndOnlyTheRecordedBytes`, `TestRunNewFrom_ARecordsInputsAreFetchedAndChecked`.
 
 `cockpit show` MUST mark everything it serves, the data and the viewer's files, for revalidation

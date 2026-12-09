@@ -24,6 +24,7 @@ import (
 	"kton.dev/plankton/core"
 
 	"github.com/kton-protocol/kton-cockpit/cockpit/backend"
+	"github.com/kton-protocol/kton-cockpit/cockpit/source"
 	"github.com/kton-protocol/kton-cockpit/internal/binaries"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
 	"github.com/kton-protocol/kton-cockpit/internal/verify"
@@ -44,6 +45,12 @@ type Foton struct {
 	EnvRef      string `json:"envRef,omitempty"`
 	// SignerKeyID is the key of this repository's trust tiers that verified the record, "" when none did.
 	SignerKeyID string `json:"signerKeyId,omitempty"`
+	// Signers are the keyids the record's signatures declare, verified or not: who says they signed it.
+	Signers []string `json:"signers,omitempty"`
+	// Source is, for a record no key of the trust tiers verified, the federation source it was read
+	// from ("" when it is in this repository's own registry or no source holds it alone). It is looked
+	// for only then, so the refusal can name what to trust.
+	Source string `json:"source,omitempty"`
 	// Files are the inputs, then the outputs, in the record's order.
 	Files []FotonFile `json:"files"`
 	// Corpus is what the publish named as its basis (PublishRequest.Corpus), read from the manifest the
@@ -110,6 +117,19 @@ func fotonFiles(ctx context.Context, cfg *config.Config, r binaries.Reader, id s
 	}
 	add(RoleIn, rec.Inputs)
 	add(RoleOut, rec.Outputs)
+	if raw, eerr := r.EnvelopeFor(ctx, id); eerr == nil {
+		var env core.Envelope
+		if json.Unmarshal(raw, &env) == nil {
+			for _, sig := range env.Signatures {
+				if !slices.Contains(f.Signers, sig.KeyID) {
+					f.Signers = append(f.Signers, sig.KeyID)
+				}
+			}
+		}
+	}
+	if f.SignerKeyID == "" {
+		f.Source = sourceOf(ctx, cfg, id)
+	}
 	for _, file := range f.Files {
 		if file.Role == RoleIn && corpusManifest.MatchString(file.Path) {
 			f.CorpusFile = file.Path
@@ -118,6 +138,39 @@ func fotonFiles(ctx context.Context, cfg *config.Config, r binaries.Reader, id s
 		}
 	}
 	return f, nil
+}
+
+// sourceOf is the configured federation source that holds a record the own registry does not, "" when
+// none does by itself. Each source is read on its own beside the own registry, as the union reads it.
+func sourceOf(ctx context.Context, cfg *config.Config, id string) string {
+	alone := *cfg
+	alone.Raw.Federation.Sources = nil
+	if _, err := binaries.New(&alone).Foton(ctx, id); err == nil {
+		return ""
+	}
+	for _, src := range cfg.Raw.Federation.Sources {
+		alone.Raw.Federation.Sources = []source.Spec{src}
+		if _, err := binaries.New(&alone).Foton(ctx, id); err == nil {
+			return src.Name
+		}
+	}
+	return ""
+}
+
+// untrusted is the refusal for a record no key of the trust tiers verified: it says who signed it,
+// where it came from, and the command that takes that peer's keys in. Nothing is trusted silently.
+func untrusted(f *Foton) error {
+	who := "no signature"
+	if len(f.Signers) > 0 {
+		who = "keyid " + strings.Join(f.Signers, ", keyid ")
+	}
+	from, peer := "", "<peer checkout|git URL|source name>"
+	if f.Source != "" {
+		from, peer = ", read from federation source "+f.Source, f.Source
+	}
+	return Refuse("trust.untrusted", "SPEC §12.3",
+		"%s is signed by no key in this repository's trust tiers (signed by %s%s) — take the peer's keys in first: cockpit trust add <tier> %s",
+		f.ID, who, from, peer)
 }
 
 // readCorpus reads a corpus manifest: from the checkout when a file there has its bytes, else by its
@@ -231,12 +284,17 @@ type FetchFotonResult struct {
 // and writes them at their record paths, in the checkout or under a directory (SPEC §12.3). It does not
 // persist anything: making what it wrote durable is the caller's (Persist).
 //
-// It is all or nothing. Every refusal — a file no locator yields with the recorded bytes
-// (fetch.unverified), a different file at a target the caller did not name in Replace (fetch.exists), a
-// target publish never touches or one reached through a link (path.denied) — comes before the first byte
-// is written, so a refused call writes nothing. Each file is written to a temporary file beside its
-// target first, and all are renamed into place only when all are written; an I/O failure before the
-// renames removes them again.
+// A record no key of the trust tiers verified is refused first (trust.untrusted), naming who signed it,
+// the federation source it came from and the trust command: nothing is trusted silently.
+//
+// It is all or nothing. The refusals that need no bytes — a different file at a target the caller did
+// not name in Replace (fetch.exists), a target publish never touches or one reached through a link
+// (path.denied) — come before anything is fetched. Then each file is fetched, checked and written to a
+// temporary file beside its target, one at a time, so at most one file's bytes are in memory (a
+// backend's Fetcher gives back a whole file; a plain http locator is read up to 1 GiB). A file no
+// locator yields with the recorded bytes (fetch.unverified) removes every temporary file again. Only
+// when every file is checked and written are they renamed into place, so a refused call leaves every
+// target as it was.
 //
 // The locators are the record's own and those the trust tiers signed: commit-pinned for a git backend.
 // There is no content store of published outputs to try beyond them: publish keeps none (.kton/blobs
@@ -250,6 +308,15 @@ func (c *Cockpit) FetchFoton(ctx context.Context, req FetchFotonRequest) (*Fetch
 	if err != nil {
 		return nil, err
 	}
+	if f.SignerKeyID == "" {
+		return nil, untrusted(f)
+	}
+	return fetchFoton(ctx, cfg, f, req)
+}
+
+// fetchFoton is FetchFoton for a foton already read. The kernel refuses to sign or store a record
+// whose path leaves its directory (kton §6.1); the check here does not rest on that.
+func fetchFoton(ctx context.Context, cfg *config.Config, f *Foton, req FetchFotonRequest) (*FetchFotonResult, error) {
 	files, err := selectFiles(f, req.Roles, req.Paths)
 	if err != nil {
 		return nil, err
@@ -284,7 +351,6 @@ func (c *Cockpit) FetchFoton(ctx context.Context, req FetchFotonRequest) (*Fetch
 		abs   string
 		to    string
 		state string // written | replaced | unchanged
-		bytes []byte
 		from  string
 		tmp   string
 	}
@@ -337,24 +403,11 @@ func (c *Cockpit) FetchFoton(ctx context.Context, req FetchFotonRequest) (*Fetch
 		plans = append(plans, p)
 	}
 
-	// Every file's bytes, checked, before anything is written.
-	for _, p := range plans {
-		if p.state == "unchanged" {
-			continue
-		}
-		b, from, err := FetchVerified(ctx, p.file.Hash, p.file.Locators)
-		if err != nil {
-			var r *Refusal
-			if errors.As(err, &r) {
-				return nil, Refuse(r.Code, r.Clause, "%s (%s): %s", p.file.Path, p.file.Role, r.Reason)
-			}
-			return nil, err
-		}
-		p.bytes, p.from = b, from
-	}
-
-	// Written beside each target, then renamed into place: a failure before the renames leaves nothing.
-	var made []string // directories this call created, deepest last
+	// One file at a time: fetched, checked, written to a temporary file beside its target and let go,
+	// so at most one file's bytes are held. Nothing is renamed into place until every file is checked
+	// and written; a refusal or failure on the way removes the temporary files and the directories this
+	// call made, so a target is never touched.
+	var made []string // directories this call created, outermost first
 	undo := func() {
 		for _, p := range plans {
 			if p.tmp != "" {
@@ -369,10 +422,20 @@ func (c *Cockpit) FetchFoton(ctx context.Context, req FetchFotonRequest) (*Fetch
 		if p.state == "unchanged" {
 			continue
 		}
+		b, from, err := FetchVerified(ctx, p.file.Hash, p.file.Locators)
+		if err != nil {
+			undo()
+			var r *Refusal
+			if errors.As(err, &r) {
+				return nil, Refuse(r.Code, r.Clause, "%s (%s): %s", p.file.Path, p.file.Role, r.Reason)
+			}
+			return nil, err
+		}
+		p.from = from
 		dirs, err := mkdirs(filepath.Dir(p.abs))
 		made = append(made, dirs...)
 		if err == nil {
-			p.tmp, err = writeTemp(filepath.Dir(p.abs), p.bytes)
+			p.tmp, err = writeTemp(filepath.Dir(p.abs), b)
 		}
 		if err != nil {
 			undo()

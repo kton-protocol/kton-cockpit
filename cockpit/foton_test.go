@@ -2,6 +2,7 @@ package cockpit
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -14,6 +15,7 @@ import (
 
 	"kton.dev/plankton/core"
 
+	"github.com/kton-protocol/kton-cockpit/cockpit/source"
 	"github.com/kton-protocol/kton-cockpit/cockpit/testrepo"
 	"github.com/kton-protocol/kton-cockpit/internal/binaries"
 )
@@ -323,5 +325,185 @@ func TestStatus_PerPathAndRefusedWithoutAnInspector(t *testing.T) {
 	l.Use(t)
 	if _, err := New(Start{}).Status(ctx, []string{".kton/cockpit.config.json"}); refusalCode(err) != "status.unsupported" {
 		t.Errorf("local mode: want status.unsupported, got %v", err)
+	}
+}
+
+// signedWith signs a record straight through the kernel (binaries.Author, not publish, so no path is
+// checked on the way in) whose single input has path p, with a locator that serves its bytes. A
+// record's paths are whatever its signer wrote; federated records included.
+func signedWith(t *testing.T, r *testrepo.Repo, p string) string {
+	t.Helper()
+	body := "payload of " + p + "\n"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte(body)) }))
+	t.Cleanup(srv.Close)
+	stage := filepath.Join(t.TempDir(), "a", "b")
+	if err := os.MkdirAll(filepath.Dir(filepath.Join(stage, filepath.FromSlash(p))), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(stage, filepath.FromSlash(p)), []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg := r.Config(t)
+	a, err := binaries.New(cfg).Author(context.Background(), binaries.AuthorInput{Dir: stage, Inputs: []string{p},
+		Cmd: "make " + p, SignKey: cfg.PlanktonKey, Located: []string{p + "=" + srv.URL + "/x"}})
+	if err != nil {
+		t.Fatalf("signing a record with path %s: %v", p, err)
+	}
+	return a.ID
+}
+
+// listed lists what is under dir, so a test can say nothing was written there.
+func listed(t *testing.T, dir string) []string {
+	t.Helper()
+	var out []string
+	filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
+		if err == nil && p != dir {
+			rel, _ := filepath.Rel(dir, p)
+			out = append(out, filepath.ToSlash(rel))
+		}
+		return nil
+	})
+	return out
+}
+
+// A record path that leaves the directory it is written under is refused, and nothing is written,
+// neither under the directory nor beside it. The kernel refuses to sign such a path (kton §6.1), so the
+// record is built by hand: the guard does not rest on the kernel's.
+func TestFetchFoton_ARecordPathThatLeavesTheDirIsRefused(t *testing.T) {
+	r := testrepo.New(t)
+	r.Use(t)
+	body := "outside\n"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte(body)) }))
+	defer srv.Close()
+	f := &Foton{ID: "sha256:" + strings.Repeat("c", 64), Files: []FotonFile{{Path: "../x", Role: RoleIn,
+		Hash: core.HashBytes([]byte(body)), Locators: []string{srv.URL + "/x"}}}}
+	outer := t.TempDir()
+	dir := filepath.Join(outer, "in")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_, err := fetchFoton(context.Background(), r.Config(t), f, FetchFotonRequest{ID: f.ID, Dir: dir})
+	if refusalCode(err) != "path.denied" {
+		t.Fatalf("want path.denied, got %v", err)
+	}
+	if got := listed(t, outer); !slices.Equal(got, []string{"in"}) {
+		t.Errorf("a refused fetch wrote %v", got)
+	}
+}
+
+// In the checkout, a record path inside .git/ or .kton/ (what publish never touches) is refused, and
+// nothing is written there.
+func TestFetchFoton_GitAndKtonPathsAreRefusedInTheCheckout(t *testing.T) {
+	r := testrepo.New(t)
+	r.Use(t)
+	for _, p := range []string{".git/hooks/post-checkout", ".kton/keys/self/stranger.pub"} {
+		id := signedWith(t, r, p)
+		_, err := New(Start{}).FetchFoton(context.Background(), FetchFotonRequest{ID: id})
+		if refusalCode(err) != "path.denied" {
+			t.Errorf("%s: want path.denied, got %v", p, err)
+		}
+		if _, serr := os.Lstat(filepath.Join(r.Root, filepath.FromSlash(p))); !errors.Is(serr, os.ErrNotExist) {
+			t.Errorf("%s was written: %v", p, serr)
+		}
+	}
+	if left, _ := filepath.Glob(filepath.Join(r.Root, ".git", "hooks", ".kton-fetch-*")); len(left) > 0 {
+		t.Errorf("temporary files in .git/hooks: %v", left)
+	}
+}
+
+// A symbolic link on the way to a target is never written through: the fetch is refused and the
+// folder it points at stays empty.
+func TestFetchFoton_NothingIsWrittenThroughALinkedFolder(t *testing.T) {
+	_, c, pub := publishForFetch(t)
+	dir, elsewhere := t.TempDir(), t.TempDir()
+	if err := os.Symlink(elsewhere, filepath.Join(dir, "data")); err != nil {
+		t.Fatal(err)
+	}
+	_, err := c.FetchFoton(context.Background(), FetchFotonRequest{ID: pub.FotonID, Dir: dir})
+	if refusalCode(err) != "path.denied" || !strings.Contains(err.Error(), "symbolic link") {
+		t.Fatalf("want path.denied for the link, got %v", err)
+	}
+	if got := listed(t, elsewhere); len(got) != 0 {
+		t.Errorf("written through the link: %v", got)
+	}
+	if got := listed(t, dir); !slices.Equal(got, []string{"data"}) {
+		t.Errorf("a refused fetch wrote %v", got)
+	}
+}
+
+// A directory where a file goes is not a file to replace: the fetch is refused and nothing is written.
+func TestFetchFoton_ADirectoryWhereAFileGoesIsRefused(t *testing.T) {
+	_, c, pub := publishForFetch(t)
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "data", "out.csv"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_, err := c.FetchFoton(context.Background(), FetchFotonRequest{ID: pub.FotonID, Dir: dir, Replace: []string{"data/out.csv"}})
+	if refusalCode(err) != "fetch.exists" || !strings.Contains(err.Error(), "not a file") {
+		t.Fatalf("want fetch.exists for the directory, got %v", err)
+	}
+	if got := listed(t, dir); !slices.Equal(got, []string{"data", "data/out.csv"}) {
+		t.Errorf("a refused fetch wrote %v", got)
+	}
+}
+
+// A record signed by a key no tier holds is refused before anything is written, naming who signed it,
+// the federation source it came from and the command that trusts that source (MH 09.12.); after
+// `trust add` of that source the same fetch writes. Nothing is trusted silently.
+func TestFetchFoton_AnUntrustedRecordIsRefusedWithWhoSignedItAndTheTrustCommand(t *testing.T) {
+	theirs := testrepo.New(t)
+	theirs.Write(t, "data/in.csv", fetchIn)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte(fetchIn)) }))
+	defer srv.Close()
+	tc := theirs.Config(t)
+	a, err := binaries.New(tc).Author(context.Background(), binaries.AuthorInput{Inputs: []string{"data/in.csv"},
+		Cmd: "theirs", SignKey: tc.PlanktonKey, Located: []string{"data/in.csv=" + srv.URL + "/in"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	theirKey, err := binaries.New(tc).KeyID(context.Background(), filepath.Join(tc.RepoRoot, ".kton", "keys", "self", testrepo.SessionID+".pub"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ours := testrepo.New(t)
+	raw := testrepo.DefaultConfig()
+	var spec source.Spec
+	b, _ := json.Marshal(map[string]string{"name": "theirs", "kind": "dir", "path": tc.RepoRoot})
+	if err := json.Unmarshal(b, &spec); err != nil {
+		t.Fatal(err)
+	}
+	raw.Federation.Sources = []source.Spec{spec}
+	ours.WriteConfig(t, raw)
+	ours.Use(t)
+	c := New(Start{})
+	ctx := context.Background()
+
+	f, err := c.Foton(ctx, a.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f.SignerKeyID != "" || f.Source != "theirs" || !slices.Equal(f.Signers, []string{theirKey}) {
+		t.Errorf("an untrusted record's detail: signer %q source %q signers %v", f.SignerKeyID, f.Source, f.Signers)
+	}
+	dir := t.TempDir()
+	_, err = c.FetchFoton(ctx, FetchFotonRequest{ID: a.ID, Dir: dir})
+	if refusalCode(err) != "trust.untrusted" || !strings.Contains(err.Error(), theirKey) ||
+		!strings.Contains(err.Error(), "cockpit trust add <tier> theirs") {
+		t.Fatalf("want trust.untrusted naming %s and the trust command, got %v", theirKey, err)
+	}
+	if got := listed(t, dir); len(got) != 0 {
+		t.Errorf("a refused fetch wrote %v", got)
+	}
+
+	if _, err := c.TrustAdd(ctx, TrustAddRequest{Tier: "peer", Source: "theirs", Yes: true}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := c.FetchFoton(ctx, FetchFotonRequest{ID: a.ID, Dir: dir})
+	if err != nil {
+		t.Fatalf("after trust add: %v", err)
+	}
+	if len(got.Files) != 1 || readFile(t, filepath.Join(dir, "data", "in.csv")) != fetchIn {
+		t.Errorf("after trust add: %+v", got.Files)
 	}
 }
