@@ -176,6 +176,26 @@ func TestPackages_AnUnusedInstallNamesTheOtherInstall(t *testing.T) {
 	install(branch)
 	revise(branchB, "v2b")
 	install(branchB)
+	// (c) three latest installs, two of which follow an earlier revision (kton-review's nit on #516):
+	// tri v1 -> v2 -> v3a, v2 -> v3b and v1 -> v2c.
+	tri := filepath.Join(t.TempDir(), "tri")
+	buildPkg(t, tri, "tri", "v1", key, map[string]string{"approves": tmpl("approves", "https://example.org/tri")})
+	triC := filepath.Join(t.TempDir(), "tri-c")
+	if err := os.CopyFS(triC, os.DirFS(tri)); err != nil {
+		t.Fatal(err)
+	}
+	revise(tri, "v2")
+	install(tri)
+	triB := filepath.Join(t.TempDir(), "tri-b")
+	if err := os.CopyFS(triB, os.DirFS(tri)); err != nil {
+		t.Fatal(err)
+	}
+	revise(tri, "v3a")
+	install(tri)
+	revise(triB, "v3b")
+	install(triB)
+	revise(triC, "v2c")
+	install(triC)
 	// (d) two packages named other, by two keys.
 	_, keyA, _ := ed25519.GenerateKey(rand.Reader)
 	_, keyB, _ := ed25519.GenerateKey(rand.Reader)
@@ -211,6 +231,9 @@ func TestPackages_AnUnusedInstallNamesTheOtherInstall(t *testing.T) {
 		{pk + "branch@v1", "later revisions are installed at " + pk + "branch@v2b and " + pk + "branch@v3a, neither of which follows the other"},
 		{pk + "branch@v2b", "installed more than once, at " + pk + "branch@v2b and " + pk + "branch@v3a, as revisions neither of which follows the other"},
 		{pk + "branch@v3a", "installed more than once, at " + pk + "branch@v2b and " + pk + "branch@v3a, as revisions neither of which follows the other"},
+		{pk + "tri@v2", "later revisions are installed at " + pk + "tri@v3a and " + pk + "tri@v3b; the latest installs, at " + pk + "tri@v2c, " + pk + "tri@v3a and " + pk + "tri@v3b" + ", are revisions none of which follows another"},
+		{pk + "tri@v1", "later revisions are installed at " + pk + "tri@v2c, " + pk + "tri@v3a and " + pk + "tri@v3b" + ", none of which follows another"},
+		{pk + "tri@v3a", "installed more than once, at " + pk + "tri@v2c, " + pk + "tri@v3a and " + pk + "tri@v3b" + ", as revisions none of which follows another"},
 		{pk + "other@v1", "another package named other is installed at " + pk + "other@v2: a name must say which package it is"},
 		{pk + "other@v2", "another package named other is installed at " + pk + "other@v1: a name must say which package it is"},
 	} {

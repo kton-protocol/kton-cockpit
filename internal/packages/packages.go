@@ -279,9 +279,9 @@ func Usable(repoRoot string, allowed []string) (usable []Installed, refused []Re
 					tops = append(tops, in)
 				}
 			}
-			at := strings.Join(otherDirs(tops, ""), " and ")
+			at, apart := joinDirs(otherDirs(tops, "")), noneFollows(len(tops))
 			for _, in := range ins {
-				why := fmt.Sprintf("installed more than once, at %s, as revisions neither of which follows the other", at)
+				why := fmt.Sprintf("installed more than once, at %s, as revisions %s", at, apart)
 				if !slices.ContainsFunc(tops, func(o Installed) bool { return o.Dir == in.Dir }) {
 					// Later are only the latest installs whose chain holds this revision; one that forks
 					// before it is not (kton-review F1 on #516).
@@ -291,9 +291,13 @@ func Usable(repoRoot string, allowed []string) (usable []Installed, refused []Re
 							later = append(later, o)
 						}
 					}
-					why = fmt.Sprintf("later revisions are installed at %s, neither of which follows the other", at)
+					why = fmt.Sprintf("later revisions are installed at %s, %s", at, apart)
 					if len(later) < len(tops) {
-						why = fmt.Sprintf("a later revision is installed at %s; the latest installs, at %s, are revisions neither of which follows the other", strings.Join(otherDirs(later, ""), " and "), at)
+						what := "a later revision is"
+						if len(later) > 1 {
+							what = "later revisions are"
+						}
+						why = fmt.Sprintf("%s installed at %s; the latest installs, at %s, are revisions %s", what, joinDirs(otherDirs(later, "")), at, apart)
 					}
 				}
 				refused = append(refused, Refused{Source: source(in), Reason: why})
@@ -409,6 +413,22 @@ type Refused struct {
 }
 
 // otherDirs are the directories of ins other than dir, sorted; every one of them for dir "".
+// joinDirs lists dirs as "A and B" or "A, B and C".
+func joinDirs(dirs []string) string {
+	if len(dirs) < 3 {
+		return strings.Join(dirs, " and ")
+	}
+	return strings.Join(dirs[:len(dirs)-1], ", ") + " and " + dirs[len(dirs)-1]
+}
+
+// noneFollows says that n installs do not follow one another: two as neither, more as none.
+func noneFollows(n int) string {
+	if n > 2 {
+		return "none of which follows another"
+	}
+	return "neither of which follows the other"
+}
+
 func otherDirs(ins []Installed, dir string) []string {
 	var dirs []string
 	for _, in := range ins {

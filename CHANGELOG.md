@@ -40,6 +40,8 @@
   for two revisions of one package neither of which follows the other, and "another package named X is installed
   at <dir>" for a package sharing its name. `doctor` (and `--json`) gives the same reason from `packages.Usable`,
   now also for an earlier revision or a copy (`the allowed package X at <dir> is not used: …`). Codes are unchanged.
+  Three or more revisions that don't meet are listed as "A, B and C", "none of which follows another", and two
+  of them following an earlier revision are "later revisions" (kton-review's nit on #516).
 
 ### Fixed
 
