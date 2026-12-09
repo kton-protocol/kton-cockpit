@@ -24,6 +24,7 @@ import type { Subject } from "../composition/slots.js";
 import type { Control, MirrorPackage, ViewerTree } from "../packages/model.js";
 import type { TreeNode, UiHost } from "./host.js";
 import type { Queries, Row } from "./queries.js";
+import { formatJobsTree, jobsTree } from "../jobs/tree.js";
 import { FILE_HEX, isFullSha, commitSectionHtml, isCommitField, checkCommitRef, commitLabel, commitPickItems, commitPickTitle, FREE_HEX, openedCommits, parseCommitRef, type CommitCand, type CommitFacts } from "./commits.js";
 import { OpenedRefs, insertionOf, isProseField, isRefField, refLinesHtml, refPickItems, resolveFieldRefs, resolveRefs, type Known, type RefCandidate } from "./refs.js";
 import { idOf, kindOf, rowsOf } from "./queries.js";
@@ -169,6 +170,7 @@ export const CMD = {
   showProblems: "ktonWorkbench.showProblems",
   openRecorder: "ktonWorkbench.openRecorder",
   ask: "ktonWorkbench.ask",
+  printJobsTree: "ktonWorkbench.printJobsTree",
   say: "ktonWorkbench.say",
   compose: "ktonWorkbench.compose",
   openSlot: SLOT_CMD,
@@ -2159,6 +2161,27 @@ export class Workbench {
   }
 
   /** Command palette: kton: ask. */
+  /**
+   * "kton workbench: print jobs tree": the tree below a root path (the job monitor's tree builder, JOB-MONITOR-PLAN.md) in the output channel, for
+   * checking by hand. No jobs yet: only the nodes and the acts each can start.
+   */
+  async printJobsTree(root?: string, depth = 2): Promise<void> {
+    const loaded = this.packages.loaded;
+    if (!loaded || !Object.keys(loaded.packages).length) {
+      this.host.info("No package is loaded: no jobs tree.");
+      return;
+    }
+    const given = root ?? (await this.host.input("Root of the jobs tree: <package>[/<composition>[/<part>…]]", Object.keys(loaded.packages).sort()[0] ?? ""));
+    if (!given?.trim()) return;
+    const tree = jobsTree(loaded, given.trim(), depth);
+    if ("why" in tree) {
+      this.host.error(`No jobs tree: ${tree.why}.`);
+      return;
+    }
+    this.host.log(`jobs tree of ${given.trim()} (depth ${depth}):\n${formatJobsTree(tree)}`);
+    this.host.openLog?.();
+  }
+
   async askCommand(): Promise<void> {
     const name = await this.host.pick("Ask which question?", [...this.queries.keys()]);
     if (!name) return;
