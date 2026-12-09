@@ -1,6 +1,7 @@
 // Several filters (ANDed, per-column defaults), the answer line's counts that follow the filters, and tileFilter: tiles that are one column's filter.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -130,4 +131,13 @@ test("tiles: a label is escaped, and a muted row is not counted on its tile (kto
   const b = await mounted({ tileFilter: ["column=decision", "label=decisionLabel"], muted: "note" }, rows);
   assert.ok(b.el.innerHTML.includes("&lt;b&gt;Open&lt;/b&gt;") && !b.el.innerHTML.includes("<b>Open</b>"), "the label is escaped");
   assert.equal(b.tiles()[0]?.n, "1", "the muted row is not counted");
+});
+test("tile css: tier 2 is one line (15 px, 600, about 36 px high), three to a row and six in a band from 800 px of the tiles' own block; tier 1 keeps the large number", () => {
+  const css = readFileSync(join(process.cwd(), "media", "workbench", "design", "workbench.css"), "utf8");
+  assert.match(css, /\.wb-tiles \{[^}]*container: tiles \/ inline-size/, "the tiles' own block is the container, not the window");
+  assert.match(css, /\.wb-tiles \.tiles-small \{[^}]*grid-template-columns: repeat\(3, minmax\(0, 1fr\)\)/);
+  assert.match(css, /@container tiles \(min-width: 800px\) \{ \.wb-tiles \.tiles-small \{ grid-template-columns: repeat\(6, minmax\(0, 1fr\)\)/);
+  assert.match(css, /\.wb-tiles \.tile\.small \{[^}]*flex-direction: row;[^}]*min-height: 36px/);
+  assert.match(css, /\.wb-tiles \.tile\.small \.tn \{ font-size: 15px; font-weight: 600; \}/);
+  assert.match(css, /\.wb-tiles \.tile\.big \.tn \{ font-size: 22px; font-weight: 600; \}/);
 });
