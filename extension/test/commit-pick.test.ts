@@ -275,7 +275,7 @@ test("SHA-256: the changes answers of full ids (40 or 64 hex) are kept across re
   }
 });
 
-test("a mirror git refuses as owned by another user is named in the note; every other no-mirror case keeps its words (ui-dryrun)", async () => {
+test("a mirror git refuses as owned by another user is named in the note; every other no-mirror case keeps its words", async () => {
   assert.equal(whyGitRefused("fatal: detected dubious ownership in repository at '/m/app'\nTo add an exception for this directory, call:\n\n\tgit config --global --add safe.directory /m/app"), "ownership");
   assert.equal(whyGitRefused("fatal: not a git repository (or any of the parent directories): .git"), undefined);
   assert.equal(noMirrorNote("app", "ownership"), "app: git refuses this repository: owned by another user (safe.directory)");
