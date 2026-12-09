@@ -382,3 +382,25 @@ test("late notice: a batch stopped part way says how far, with plurals right wit
   const none = stopped(0, 3);
   assert.deepEqual([none.info, none.warn, none.refresh], ["The earlier batch was refused: claim 3 refused", undefined, false]);
 });
+
+test("stdio: a batch that timed out and is then answered -32800 with what it stored is told as 'stopped after 2 of 3' (warning, refresh); a plain -32800 stays silent", async () => {
+  const batch = (text: string) => [1, 2, 3].map(() => ({ template: "note", subject: `sha256:${"a".repeat(64)}`, fields: { text }, as: "qa-decider" }));
+  const run = async (text: string) => {
+    const { t } = transport(250, { FAKE_SERVE_METHODS: "say,say/batch" });
+    const late: Array<Parameters<typeof lateNotice>[0]> = [];
+    t.onLateAnswer = (a) => late.push(a);
+    try {
+      await assert.rejects(t.sayBatch(batch(text)), (e: Error) => e instanceof TransportTimeout);
+      await new Promise((r) => setTimeout(r, 700));
+      return late;
+    } finally {
+      t.dispose();
+    }
+  };
+  const kept = await run("late-cancelled");
+  assert.equal(kept.length, 1);
+  const n = lateNotice(kept[0] as Parameters<typeof lateNotice>[0]);
+  assert.equal(n.info, "The earlier batch stopped after 2 of 3 claims: cancelled after claim 2 was stored. Stored: 11111111, 22222222");
+  assert.deepEqual([n.warn, n.refresh], [true, true]);
+  assert.deepEqual(await run("late-cancelled-plain"), [], "a cancel without stored claims is the cancel this client asked for");
+});

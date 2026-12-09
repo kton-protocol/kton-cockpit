@@ -437,11 +437,14 @@ export class StdioConnection {
       const p = this.pending.get(msg.id);
       if (!p) {
         // W1: the answer to a request this client failed without its own answer came after all: report it (a say
-        // may have been signed); a -32800 is the cancel this client asked for. Any other unknown id is not ours.
+        // may have been signed); a -32800 is the cancel this client asked for (told only when it carries what was stored). Any other unknown id is not ours.
         const f = this.failed.get(msg.id);
         if (f) {
           this.failed.delete(msg.id);
-          if (msg.error?.code !== -32800) this.onLate?.({ method: f.method, id: msg.id, failed: f.why, ...(f.size !== undefined ? { size: f.size } : {}), ...(msg.error ? { error: msg.error } : { result: msg.result }) });
+          // a -32800 is the cancel this client asked for, and silent; but one that kept the refusal's data names what was stored
+          // before the cancel (kton-cockpit #506): that is told like any late answer
+          const kept = (msg.error?.data as { stored?: unknown } | undefined)?.stored;
+          if (msg.error?.code !== -32800 || (Array.isArray(kept) && kept.length > 0)) this.onLate?.({ method: f.method, id: msg.id, failed: f.why, ...(f.size !== undefined ? { size: f.size } : {}), ...(msg.error ? { error: msg.error } : { result: msg.result }) });
         }
         continue;
       }

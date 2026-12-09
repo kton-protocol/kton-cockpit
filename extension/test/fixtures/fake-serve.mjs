@@ -147,6 +147,9 @@ function handle(m) {
     case "say/batch":
       // a batch that answers after the client's timeout: "late" signed, "late-refused" refused after storing two claims
       if (params.claims.some((c) => c.fields?.text === "late")) return after(600, () => send({ id, result: { claims: params.claims.map((_, i) => ({ claimId: `sha256:${String(i + 1).repeat(64)}`, confirmation: "late batch" })) } }));
+      // a cancelled batch answers -32800: with the refusal's data (stored two claims), or plain
+      if (params.claims.some((c) => c.fields?.text === "late-cancelled")) return after(600, () => send({ id, error: { code: -32800, message: "cancelled", data: { code: "store.refused", clause: "SPEC §8.9", reason: "cancelled after claim 2 was stored", stored: [`sha256:${"1".repeat(64)}`, `sha256:${"2".repeat(64)}`] } } }));
+      if (params.claims.some((c) => c.fields?.text === "late-cancelled-plain")) return after(600, () => send({ id, error: { code: -32800, message: "cancelled" } }));
       if (params.claims.some((c) => c.fields?.text === "late-refused")) return after(600, () => send({ id, error: { code: -32001, message: "store", data: { code: "store.refused", clause: "SPEC §8.9", reason: "the substrate refused claim 3", stored: [`sha256:${"1".repeat(64)}`, `sha256:${"2".repeat(64)}`] } } }));
       if (params.claims.some((c) => c.fields?.text === "refuse")) return refuse(id, "argument", `claim ${1 + params.claims.findIndex((c) => c.fields?.text === "refuse")}: refused`);
       return send({ id, result: { claims: params.claims.map((_, i) => ({ claimId: `sha256:${String(i + 1).repeat(64)}`, confirmation: "one batch" })) } });
