@@ -1,18 +1,18 @@
 # Recorder check-out: acceptance results
 
-Made by `acceptance/recorder-checkout/run.sh` (git backend) from `083ce94f`.
+Made by `acceptance/recorder-checkout/run.sh` (git backend) from `b9c6d7f7`.
 A case fails at the first Then that does not hold; **owner** says who builds what it needs:
 recorder = the recorder module (cockpit-runtime), with the core API it needs from kton-cockpit in brackets:
 K1a fetch and verify a foton's files, K1b an exported foton detail, K2a the working-tree status per path,
-K3b based-on as part of the foton or as a claim (undecided), K4 other branches' nekton (#549);
+K3 based-on signed into the new foton's corpus (decided 09.12.), K4 other branches' nekton (#549);
 core = cockpit today; shim = the recorder's shim. The improve variants need an improve server (README.md).
 
 | case | backend | result | first Then that failed | owner |
 |---|---|---|---|---|
 | T1 | git | FAIL | the recorder module is there: cockpit recorder answers | recorder |
 | T2 | git | SKIP | improve only (trees per output folder); git has no trees |  |
-| T3 | git | FAIL | EDA v2 is recorded as based on EDA v1 (in the foton or a claim) | recorder (core K3b) |
-| T4 | git | FAIL | run2 is recorded as based on run1 (from '; based_on: run1') | recorder (core K3b) |
+| T3 | git | FAIL | EDA v2 is signed as based on EDA v1 (in its corpus) | recorder (K3: corpus) |
+| T4 | git | FAIL | run2 is signed as based on run1 (from '; based_on: run1') | recorder (K3: corpus) |
 | T5 | git | FAIL | checkout run2 imports it: exit 0 | recorder (core K1a, K1b) |
 | T6 | git | FAIL | checkout --inputs-only: exit 0 | recorder (core K1a, K1b) |
 | T7 | git | FAIL | checkout with no choice exits non-zero | recorder (core K2a) |

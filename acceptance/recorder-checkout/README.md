@@ -18,9 +18,9 @@ fails at the first Then that does not hold; `results/RESULTS.md` lists it with i
 
 - **recorder**: the recorder module (cockpit-runtime): its verbs, the git import (K1), the clash list (K2)
   and based-on (K3). In brackets, the core API it needs from kton-cockpit: K1a fetch a foton's files and
-  verify their hashes, K1b an exported foton detail, K2a the working-tree status per path, K3b based-on as
-  part of the foton or as a claim (undecided; the cases accept either), K4 reading other branches' nekton
-  (kton-cockpit #549);
+  verify their hashes, K1b an exported foton detail, K2a the working-tree status per path, K3 based-on
+  signed into the new foton's corpus, like `; based_on:` (decided 09.12.; the "imported foton" claim is a
+  template of the recorder's own vocabulary), K4 reading other branches' nekton (kton-cockpit #549);
 - **core**: cockpit as it is; **shim**: the recorder's shim (the failed-open hint, T16).
 
 These are acceptance cases: they fail until what they name is built. A refusal counts only from a cockpit

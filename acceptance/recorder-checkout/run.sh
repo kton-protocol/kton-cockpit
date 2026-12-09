@@ -71,21 +71,16 @@ unchanged() { [ "$(cd "$1" && git status --porcelain | grep -v '^?? .kton/local'
 same() { cmp -s "$1" "$2" || { echo "$1 differs from $2"; return 1; }; }
 absent() { [ ! -e "$1" ] || { echo "$1 exists"; return 1; }; }
 present() { [ -e "$1" ] || { echo "$1 missing"; return 1; }; }
-# based_on <dir> <new foton> <earlier foton>: a record in dir's .kton (the foton itself, or a claim in nekton)
-# names both: based-on as part of the foton or as a claim (undecided, kton-cockpit K3b)
+# based_on <dir> <new foton> <earlier foton>: the new foton names the earlier one as its based-on, signed into its
+# corpus like '; based_on:' (K3b, decided by ui-design 09.12.), not as a separate claim
 based_on() {
   python3 -I - "$1" "$2" "$3" <<'PY'
 import os, sys
 root, new, old = sys.argv[1], sys.argv[2].split(":")[-1], sys.argv[3].split(":")[-1]
 own = os.path.join(root, ".kton", "plankton", "objects", "sha256", new + ".json")
 if os.path.exists(own) and old in open(own, errors="replace").read():
-    sys.exit(0)  # signed into the foton
-for d, _, fs in os.walk(os.path.join(root, ".kton", "nekton")):
-    for f in fs:
-        for line in open(os.path.join(d, f), errors="replace"):
-            if new in line and old in line:
-                sys.exit(0)  # one claim names both
-print("no record names", new[:12], "with", old[:12]); sys.exit(1)
+    sys.exit(0)
+print("foton", new[:12], "does not name", old[:12]); sys.exit(1)
 PY
 }
 
@@ -185,7 +180,7 @@ if wanted T3; then begin T3 "a new version, based on the earlier foton"
   EDA2=$(pub "$A" "sh R/03_eda.R" --in data/raw/pk_analysis.csv --in R/03_eda.R --out figures/eda/ids.txt \
     --out figures/eda/cmax.txt --out figures/eda/n.txt --out data/derived/pk_obs.csv)
   then_ core "EDA v2 is a new foton" test -n "$EDA2" -a "$EDA2" != "$EDA1"
-  then_ "recorder (core K3b)" "EDA v2 is recorded as based on EDA v1 (in the foton or a claim)" based_on "$A" "$EDA2" "$EDA1"
+  then_ "recorder (K3: corpus)" "EDA v2 is signed as based on EDA v1 (in its corpus)" based_on "$A" "$EDA2" "$EDA1"
   then_ recorder "story of R/03_eda.R --json says based on EDA v1" sh -c "cd '$A' && $R story R/03_eda.R --json > '$WORK/s.json' && grep -q '$EDA1' '$WORK/s.json'"
   # back to v1 for the later cases (run2 used v1); EDA2 stays published
   ( cd "$A" && git checkout -q HEAD~2 -- R/03_eda.R 2>/dev/null; sh R/03_eda.R; git commit -qam "eda back to v1" ) >/dev/null 2>&1
@@ -194,7 +189,7 @@ fi
 
 if wanted T4; then begin T4 "NONMEM: run2 derived from run1"
   then_ core "run1 and run2 are fotons" test -n "$RUN1" -a -n "$RUN2"
-  then_ "recorder (core K3b)" "run2 is recorded as based on run1 (from '; based_on: run1')" based_on "$A" "$RUN2" "$RUN1"
+  then_ "recorder (K3: corpus)" "run2 is signed as based on run1 (from '; based_on: run1')" based_on "$A" "$RUN2" "$RUN1"
   then_ recorder "story of models/run2.lst --json names run1 as based-on" sh -c "cd '$A' && $R story models/run2.lst --json > '$WORK/s.json' && grep -q '$RUN1' '$WORK/s.json'"
   then_ recorder "run1 has no based-on (a root)" sh -c "cd '$A' && $R story models/run1.lst --json > '$WORK/s1.json' && python3 -I -c \"import json; j=json.load(open('$WORK/s1.json')); s=json.dumps(j); import sys; sys.exit(0 if 'basedOn' in s and '$RUN1' in s else 1)\""
   end_
@@ -220,7 +215,7 @@ if wanted T6; then begin T6 "check out inputs only: the next run is a child"
   person user-b
   ( cd "$B/models" && nmfe75 run2.mod run2.lst ) >/dev/null 2>&1
   CHILD=$(pub "$B" "nmfe75 models/run2.mod models/run2.lst" --in models/run2.mod --in data/derived/pk_obs.csv --out models/run2.lst --out models/run2.ext 2>/dev/null)
-  then_ "recorder (core K3b)" "the new run is based on run2's foton" based_on "$B" "$CHILD" "$RUN2"
+  then_ "recorder (K3: corpus)" "the new run is based on run2's foton" based_on "$B" "$CHILD" "$RUN2"
   end_
 fi
 
@@ -254,7 +249,7 @@ if wanted T9; then begin T9 "derived across folders"
   printf '; based_on: run2\n$PROBLEM run3\n$DATA ../../../data/derived/pk_obs.csv\n' > "$B/models/iiv/run3/run3.mod"
   RUN3=$(pub "$B" "nmfe75 models/iiv/run3/run3.mod models/iiv/run3/run3.lst" --in models/iiv/run3/run3.mod --in data/derived/pk_obs.csv --out models/iiv/run3/run3.lst --out models/iiv/run3/run3.ext 2>/dev/null)
   then_ core "run3 is a foton" test -n "$RUN3"
-  then_ "recorder (core K3b)" "run3 is based on run2's foton (user-a's)" based_on "$B" "$RUN3" "$RUN2"
+  then_ "recorder (K3: corpus)" "run3 is based on run2's foton (user-a's)" based_on "$B" "$RUN3" "$RUN2"
   end_
 fi
 
@@ -264,7 +259,7 @@ if wanted T10; then begin T10 "in-place edit of a checked-out model"
   person user-b
   ( cd "$B/models" && echo '$OMEGA 0.1' >> run2.mod ) 2>/dev/null
   V2=$(pub "$B" "nmfe75 models/run2.mod models/run2.lst" --in models/run2.mod --in data/derived/pk_obs.csv --out models/run2.lst --out models/run2.ext 2>/dev/null)
-  then_ "recorder (core K3b)" "the rerun is based on run2's imported foton (a new version of run2)" based_on "$B" "$V2" "$RUN2"
+  then_ "recorder (K3: corpus)" "the rerun is based on run2's imported foton (a new version of run2)" based_on "$B" "$V2" "$RUN2"
   then_ recorder "checkout --list moves models/run2.lst to the new version" sh -c "cd '$B' && $R checkout --list --json | grep -q '$V2'"
   end_
 fi
@@ -356,7 +351,7 @@ fi
   echo "A case fails at the first Then that does not hold; **owner** says who builds what it needs:"
   echo "recorder = the recorder module (cockpit-runtime), with the core API it needs from kton-cockpit in brackets:"
   echo "K1a fetch and verify a foton's files, K1b an exported foton detail, K2a the working-tree status per path,"
-  echo "K3b based-on as part of the foton or as a claim (undecided), K4 other branches' nekton (#549);"
+  echo "K3 based-on signed into the new foton's corpus (decided 09.12.), K4 other branches' nekton (#549);"
   echo "core = cockpit today; shim = the recorder's shim. The improve variants need an improve server (README.md)."
   echo
   echo "| case | backend | result | first Then that failed | owner |"
