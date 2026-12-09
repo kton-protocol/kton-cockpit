@@ -364,12 +364,17 @@ export function withoutActs(state: unknown): Record<string, unknown> {
  */
 export class Acts {
   private readonly entries = new Map<string, Record<string, unknown>>();
+  /** the act each use started last: only its outcome is held (an older act of the use that ends after it is over) */
+  private readonly newest = new Map<unknown, string>();
   record(id: string, entry: Record<string, unknown>): void {
+    const n = this.newest.get(entry["use"]);
+    if (n !== undefined && n !== id) return; // a newer act of this use has started since: this outcome is not held over it
     this.entries.set(id, entry);
   }
-  /** A use's next act starts: what its last act ended with is over (never another use's). */
-  clearUse(use: string | undefined): void {
-    for (const [id, e] of this.entries) if (e["use"] === use) this.entries.delete(id);
+  /** A use's next act `id` starts: what its earlier acts ended with is over (never another use's), and only this act's outcome is held from now. */
+  clearUse(use: string | undefined, id?: string): void {
+    if (id !== undefined) this.newest.set(use, id);
+    for (const [k, e] of this.entries) if (e["use"] === use) this.entries.delete(k);
   }
   forSet(): Record<string, unknown> {
     return Object.fromEntries(this.entries);
@@ -1122,8 +1127,8 @@ export class CompositionHost {
   private async intentInner(i: Intent): Promise<void> {
     const held = i.kind === "sign" || i.kind === "record" || i.kind === "run" || i.kind === "host";
     const loadsAtStart = this.loads;
-    // this use's next act starts: its last outcome is over (a newer act's running or done state is never overridden by an old one)
-    if (held) this.acts.clearUse(i.from);
+    // this use's next act starts: its last outcome is over, and an older act of the use that ends after this one is not held over it
+    if (held) this.acts.clearUse(i.from, i.id);
     const refuse = (why: string) => {
       this.ui.log(`composition: ${i.kind} refused: ${why}`);
       this.ui.post({ type: "kton:refused", what: i.id, why });

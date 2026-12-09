@@ -3536,3 +3536,20 @@ test("a failed poll logs whether its error was shown: the first time shown, the 
   ]);
   assert.equal(h.errors.filter((e) => /The workbench cannot read the cockpit/.test(e)).length, 2, "the toasts follow the log");
 });
+
+test("held acts: two acts of one use overlap (a second dialog from the reloaded frame): the older one ending last is not held over the newer", async () => {
+  const { h, wb } = await setup({}, withTestPackage());
+  const c = await openTestShell(h, wb);
+  const actsOf = () => (c.posted.filter((m) => (m as { type: string }).type === "kton:set").at(-1) as { state: { acts: Record<string, { status: string; result?: { message?: string } }> } }).state.acts;
+  const releases: Array<(v: boolean) => void> = [];
+  h.signDialog = (id: string, title: string, detail: string) => { h.dialogs.push({ id, title, detail }); return new Promise<boolean>((r) => releases.push(r)); };
+  const sign = (id: string) => c.onMessage({ type: "kton:intent", intent: { id, kind: "sign", from: "acts#probe", about: sha("1"), control: { package: "kton-web-test", name: "test-decision" } } });
+  sign("s#old"); await new Promise((r) => setImmediate(r));
+  sign("s#new"); await new Promise((r) => setImmediate(r));
+  assert.equal(releases.length, 2, "two dialogs are open");
+  releases[1]?.(true); for (let n = 0; n < 8; n++) await new Promise((r) => setImmediate(r));
+  releases[0]?.(false); for (let n = 0; n < 8; n++) await new Promise((r) => setImmediate(r));
+  c.onMessage({ type: "kton:ready" });
+  assert.deepEqual(Object.keys(actsOf()), ["s#new"], "only the newest act's outcome is held");
+  assert.match(actsOf()["s#new"]?.result?.message ?? "", /^Signed: /, "the view never says 'Not signed' for a claim that was signed");
+});
