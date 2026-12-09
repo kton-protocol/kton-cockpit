@@ -191,3 +191,21 @@ test("format: one line per node with its kind, acts, hidden count, cycle mark an
   assert.ok(lines.some((l) => /p2 \[requires\]/.test(l)));
   assert.equal(formatJobsTree(tree("p1", 4)).includes("(already above)"), true);
 });
+
+test("place: several runs of one request (a retry) are one job with the newest run's state, the earlier runs kept as its history (kton-review on #561)", () => {
+  const at = (rs: RunRow[]) => placeRuns(T, rs, [req("sha256:q1")]).byNode.get("p1/c1/a") ?? [];
+  // their input: a failed run and a running one of the same claim
+  const jobs = at([reqRun("r1", "failed", "sha256:q1", { start: "2026-12-09T10:00:00Z" }), reqRun("r2", "running", "sha256:q1", { start: "2026-12-09T10:05:00Z" })]);
+  assert.deepEqual(jobs.map((j) => [j.id, j.state, j.run?.id]), [["sha256:q1", "running", "r2"]]);
+  assert.deepEqual(jobs[0]?.history?.map((r) => r.id), ["r1"]);
+  assert.equal(badgeOf(T, placeRuns(T, [reqRun("r1", "failed", "sha256:q1", { start: "2026-12-09T10:00:00Z" }), reqRun("r2", "running", "sha256:q1", { start: "2026-12-09T10:05:00Z" })], [req("sha256:q1")]).byNode)?.state, "running", "the retry runs: no failed badge");
+  // the other way round: the newest failed
+  assert.equal(at([reqRun("r1", "running", "sha256:q1", { start: "2026-12-09T10:00:00Z" }), reqRun("r2", "failed", "sha256:q1", { start: "2026-12-09T10:05:00Z" })])[0]?.state, "failed");
+  // with equal start times the list order decides (run/list is newest first)
+  const noStart = at([reqRun("r2", "running", "sha256:q1"), reqRun("r1", "failed", "sha256:q1"), reqRun("r0", "succeeded", "sha256:q1")]);
+  assert.deepEqual([noStart[0]?.run?.id, noStart[0]?.history?.map((r) => r.id)], ["r2", ["r1", "r0"]]);
+  assert.equal(at([reqRun("r1", "failed", "sha256:q1")]).length, 1);
+  assert.equal(at([reqRun("r1", "failed", "sha256:q1")])[0]?.history, undefined, "one run: no history");
+  // a run in a state this shell does not know is not a retry
+  assert.deepEqual(at([reqRun("r1", "running", "sha256:q1"), reqRun("r9", "weird", "sha256:q1")]).map((j) => j.run?.id), ["r1"]);
+});

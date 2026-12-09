@@ -218,6 +218,8 @@ export interface Job {
   readonly act?: string;
   readonly run?: RunRow;
   readonly request?: RequestRow;
+  /** the earlier runs of the same request (a retry), newest first: the job takes the newest run's state; the detail shows the rest later */
+  readonly history?: readonly RunRow[];
   /** the reason, when one is known (a cancelled run's error, "declined") */
   readonly why?: string;
   /** the time the job is aged from (the run's start, the request's time) */
@@ -285,6 +287,17 @@ export function placeRuns(tree: JobNode, runs: readonly RunRow[], requests: read
   const add = (j: Job): void => void byNode.set(j.node, [...(byNode.get(j.node) ?? []), j]);
   const byClaim = new Map(requests.map((r) => [r.claim, r]));
   const joined = new Set<string>();
+  // one job per request claim: several runs of it (a retry) are one job that takes the newest run's state (by start, else list order: run/list is
+  // newest first), the others kept as its history
+  const ofClaim = new Map<string, RunRow[]>();
+  for (const run of runs) {
+    const o = parseOrigin(run.origin);
+    const claim = o && str(o["kind"]) === "request" ? str(o["claim"]) : undefined;
+    if (claim && byClaim.has(claim) && RUN_STATE[run.state]) ofClaim.set(claim, [...(ofClaim.get(claim) ?? []), run]);
+  }
+  const newestFirst = (rs: readonly RunRow[]): RunRow[] =>
+    rs.map((r, i) => ({ r, i })).sort((a, b) => (Date.parse(b.r.start ?? "") || 0) - (Date.parse(a.r.start ?? "") || 0) || a.i - b.i).map((x) => x.r);
+  const latest = new Map([...ofClaim].map(([c, rs]) => [c, newestFirst(rs)]));
   for (const run of runs) {
     const o = parseOrigin(run.origin);
     const kind = str(o?.["kind"]);
@@ -303,7 +316,8 @@ export function placeRuns(tree: JobNode, runs: readonly RunRow[], requests: read
     const req = claim ? byClaim.get(claim) : undefined;
     if (req) {
       joined.add(req.claim);
-      add(requestJob(req, node, act, run));
+      const mine = latest.get(req.claim) ?? [run];
+      if (mine[0] === run) add(requestJob(req, node, act, run, mine.slice(1)));
     } else {
       const why = state === "cancelled" || state === "failed" ? run.error : undefined;
       add({ id: run.id, kind: "ray", state, node, ...(act ? { act } : {}), run, ...(why ? { why } : {}), ...(run.start ? { at: run.start } : {}) });
@@ -320,8 +334,8 @@ export function placeRuns(tree: JobNode, runs: readonly RunRow[], requests: read
   return { byNode, elsewhere, outside };
 }
 
-function requestJob(req: RequestRow, node: string, act: string | undefined, run: RunRow | undefined): Job {
-  const base = { id: req.claim, kind: "request" as const, node, ...(act ? { act } : {}), request: req, ...(run ? { run } : {}), ...(req.at ? { at: req.at } : {}) };
+function requestJob(req: RequestRow, node: string, act: string | undefined, run: RunRow | undefined, history: readonly RunRow[] = []): Job {
+  const base = { id: req.claim, kind: "request" as const, node, ...(act ? { act } : {}), request: req, ...(run ? { run } : {}), ...(history.length ? { history } : {}), ...(req.at ? { at: req.at } : {}) };
   if (run && !TERMINAL.has(run.state) && RUN_STATE[run.state]) return { ...base, state: RUN_STATE[run.state] as JobState };
   if (run?.state === "failed") return { ...base, state: "failed", ...(run.error ? { why: run.error } : {}) };
   if (req.answered) return { ...base, state: "done" };
@@ -368,7 +382,7 @@ export interface StateWords {
   /** the whole line: "$(check) done", "$(circle-slash) cancelled: window closed", "$(question) waiting for answer · 2 d" */
   readonly text: string;
 }
-/** A job's state as ui-design worded it: the mark and the word, the reason of a cancelled or failed one when known, the age of a waiting one. */
+/** A job's state as ui-design worded it: the mark and the word, the reason of a cancelled one when known (a failed one's reason is the detail's), the age of a waiting one. */
 export function stateWord(job: Pick<Job, "state" | "why" | "at">, now: number): StateWords {
   const icon = STATE_ICON[job.state];
   const word = STATE_WORD[job.state];
