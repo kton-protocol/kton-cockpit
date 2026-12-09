@@ -572,8 +572,10 @@ export class PackagesArea {
    */
   async runCheck(hex: string, e: SlotEntry, subject: Subject): Promise<CheckState> {
     try {
-      // CLAIM is the literal sha256:<hex>, as every subject.claim (ktonpkg's claim-check doc shows the node form for queries)
-      const terms = Object.fromEntries(Object.entries(this.closedSet(e, subject)).map(([k, v]) => [k, { type: "literal" as const, value: v }]));
+      // CLAIM is the claim's IRI https://kton.dev/o/<hex>, a node (ktonpkg's ClaimCheckShape doc); it differs from a composition's subject.claim, the
+      // literal sha256:<hex>. A literal cannot be a subject, so a check reading the claim's triples would find none.
+      const terms = Object.fromEntries(Object.keys(e.inputs ?? {}).map((k) => [k, { type: "iri" as const, value: `https://kton.dev/o/${hex}` }]));
+      this.closedSet(e, subject); // an input the window cannot bind is refused here, as for any entry
       const answer = await this.named(e.package, e.query as string, terms, undefined, undefined, undefined, false, CHECK_TIMEOUT_S);
       const { rows, total } = normalizeCheckRows(artifactRows(answer), hex);
       const state: CheckState = { status: "ok", rows, total };

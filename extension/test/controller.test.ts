@@ -3325,7 +3325,7 @@ async function claimWithCheck(answers: Array<Record<string, string>>) {
 const settle = () => new Promise((r) => setTimeout(r, 10));
 const lastClaim = (h: { panels: Array<{ key: string; html: string; onMessage?: (m: unknown) => void }> }) => h.panels.filter((p) => p.key === `claim:${HEX("a")}`).at(-1);
 
-test("claim checks: the page is shown at once with 'checking…'; the answer redraws it under the field; the ask binds CLAIM as the literal sha256:<hex>, 20 s", async () => {
+test("claim checks: the page is shown at once with 'checking…'; the answer redraws it under the field; the ask binds CLAIM as the claim's IRI, 20 s", async () => {
   const { h, wb, t } = await claimWithCheck([{ problem: "wrong-template", label: "Wrong kind", detail: "needs a run", field: "unit", claim: iri("a") }, { problem: "other", claim: iri("b") }]);
   const gate = new Promise<void>((r) => setTimeout(r, 0));
   assert.match(await wb.openById("aaaaaaaa"), /^Opened the claim/);
@@ -3336,7 +3336,7 @@ test("claim checks: the page is shown at once with 'checking…'; the answer red
   assert.match(html, /data-field="unit"[\s\S]*⚠ Wrong kind: needs a run/);
   assert.doesNotMatch(html, /check-running/);
   const ask = t.asked.find((a) => a.name === "check-things");
-  assert.deepEqual([ask?.bindTerms, ask?.timeoutSeconds], [{ CLAIM: { type: "literal", value: `sha256:${HEX("a")}` } }, 20]);
+  assert.deepEqual([ask?.bindTerms, ask?.timeoutSeconds], [{ CLAIM: { type: "iri", value: `https://kton.dev/o/${HEX("a")}` } }, 20]);
   assert.equal(h.reveals.at(-1), false, "the redraw does not take focus");
 });
 
