@@ -192,6 +192,11 @@ trade an independent second source for the configuration agreeing with itself, b
 
 Neither is complete, and a cockpit MUST NOT present either as if it were.
 
+The action `push.commit` (§12.7, ADR-029) pushes only after binding, as every call does, so the guard covers it:
+the remote and every push URL are the configured ones, and the branch is `repo.branch` or the one checked out.
+What it does not catch: a remote branch rewritten by hand after the push (the action reads the remote's head
+before it pushes, not after), and a machine's `url.insteadOf` that sends the named remote elsewhere, as above.
+
 Neither mode makes the host executor (§10.5) a sandbox: its copy keeps the trust base out of reach through
 the repository, and a command it runs can still read whatever the user can, the original checkout by its
 absolute path included. What a reader has is the record naming where it ran and who signed it. Local mode is the stricter
@@ -2215,6 +2220,15 @@ a caller MUST NOT sign it again.
 > `TestSay_ALockedRepositoryLeavesTheClaimPendingNotRefused`,
 > `TestRay_ABusyCommitLeavesNoFolderAndTheSameExtractWorksAgain`.
 
+`persist.share: false` is commit without push ([ADR-029](../docs/decisions/adr-029-push-exactly-a-commit.md)):
+every write commits on the checkout's own branch, nothing pushes, and locators are built against the commit,
+resolving once it is pushed (`cockpit sync` takes in without sharing). The one way such a checkout shares is
+the rule action `push.commit` (§12.7), which pushes exactly the commit a trusted claim names and nothing
+committed after it; it MUST NOT commit, sync or merge.
+
+> **Checked by:** `TestPublish_WithPushOffItCommitsLocallyAndSaysSo`, `TestCommitAndPush_NeverPushesWhenNotSharing`,
+> `TestListen_APushRulePushesExactlyTheNamedCommit`.
+
 `cockpit sync` takes in what others shared and then shares what is durable here only. It MUST NOT
 rewrite a local revision — records already signed pin it in their locators — and where both sides
 changed the same file it MUST refuse and leave the repository as it was.
@@ -3017,6 +3031,41 @@ templates, fields, workflows and holes, and no consumer's vocabulary.
   the rule, the claim, the action, the state (`succeeded`, `queued` or `failed`) and, when the action names
   one, what the call joined. An action MUST NOT say or publish (a contract for the module: the port offers
   neither), and SHOULD answer quickly, queuing what takes time, since calls run one at a time in the pass.
+
+- *(ADR-029, proposed)* The module `push` (`cockpit/pushmod`, linked by `cockpit/defaults`, never imported by the
+  core) brings one action, `push.commit`, and no template, word or command; a rule naming it counts only when
+  `claims.allowedModules` names `push`, as for any action. Its value is `<since>..<C>`: a rule gives it as
+  `range:<field holding since>..<field holding C>` (above), and an action rule receives the joined value as it
+  is, a claim lacking either field skipped. It calls the Go function `(*Cockpit).PushCommit(ctx,
+  since, C)`, which MUST bind as every call does (§5) and hand the push to the backend's optional port
+  `backend.CommitPusher`. It MUST refuse, in this order: `push.unsupported` when the backend has no
+  `CommitPusher` (`local`, improve); `push.value` when the value is not `<since>..<C>` with both full commit
+  hashes of one length (40 or 64 hex; a ref or a short hash is refused); `push.commit` when either is not a commit of this
+  checkout; `push.range` when `since` is not an ancestor of C or C is not on the branch (an ancestor of its
+  head); `push.moved` when the remote branch's head is not `since`; `push.rejected` when the remote refuses for
+  its own reasons. The git backend pushes to the bound `origin`'s branch (`repo.branch`, or the one checked out)
+  with `git push --force-with-lease=refs/heads/<branch>:<since> origin <C>:refs/heads/<branch>`, after reading
+  the remote's head: the lease MUST make the head check and the update one step on the remote, so a head someone
+  pushed meanwhile is never overwritten and nothing after C is sent; a GitHub host's token is sent under the same
+  rule as for a write's push (ADR-027). With several push URLs the head is read at each, and the push MUST go
+  only when every one is at `since` (one that is not is `push.moved`, and none is written); a remote counts as
+  already at C only when every URL is. The lease, though, is per URL: a URL that moves between the read and the
+  push refuses its own update while the others may already be at C, and the action answers `push.moved` with
+  those left at C. A remote branch already at C MUST NOT be refused: the action answers
+  `done` and pushes nothing. The action signs and says nothing; its call ends with the listener's `listen-ran`
+  (`succeeded` means the remote branch ended at C, pushed by this call or not), and its `Detail` carries
+  `pushed`, `remote`, `branch`, `since` and `commit`, a refusal its code and reason, in the pass's line and the
+  jobs journal. `push.moved` is final for that claim, as any failed call: a consumer makes a new claim. Checked
+  by `TestPushCommit_PushesExactlyTheNamedCommit`, `TestPushCommit_TakesOnlyFullHashes`,
+  `TestPushCommit_ALocalRepositoryCannotPush`, `TestPushCommit_BindsFirst`,
+  `TestPushCommit_PushesExactlyTheCommitFromSince`, `TestPushCommit_ARemoteThatMovedIsRefused`,
+  `TestPushCommit_TheLeaseStopsAPushOntoAHeadPushedMeanwhile`,
+  `TestPushCommit_ARangeThatIsNotAFastForwardOnTheBranchIsRefused`,
+  `TestPushCommit_ARemoteAtSinceIsNotReplacedByACommitThatLacksIt`, `TestPushCommit_AnUnknownCommitIsRefused`,
+  `TestPushCommit_ARemoteAlreadyAtTheCommitPushesNothing`, `TestPushCommit_OnePushURLThatMovedRefusesThePush`,
+  `TestPush_TheValueIsSinceDotDotCommit`,
+  `TestListen_APushRulePushesExactlyTheNamedCommit`, `TestListen_ARefusedPushEndsFailed`,
+  `TestListen_APushRuleNeedsTheModuleAllowed`, `TestListen_AClaimWithoutARangesFieldIsSkipped`.
 
 - *(ADR-026 amendment A2, accepted by MH 03.12.)* An installed workflow MAY declare a result: the member
   `content/listen-result.json` of its package, a JSON object `{"template": T, "output": F}` with no other field,

@@ -131,6 +131,44 @@ type CheckoutReader interface {
 	Checkout(ctx context.Context, r Repo) (Checkout, error)
 }
 
+// CommitPusher pushes exactly one named commit to the shared place (ADR-029): the commit and its ancestors after
+// since, and nothing after it, onto the bound remote's branch, only while that branch stands at since.
+// A backend without one (local, improve) has no such notion, and the caller refuses push.unsupported.
+type CommitPusher interface {
+	// PushCommit checks that since and commit are full commit hashes and commits here, that since is an ancestor of commit and
+	// commit is on the branch, and that the remote branch's head is since, then moves the remote branch from
+	// since to commit as one step (git: a push with a lease on since). A remote branch already at commit is
+	// no refusal: nothing is pushed and Pushed is false. A check that fails is a *PushRefusal.
+	PushCommit(ctx context.Context, r Repo, since, commit string) (CommitPush, error)
+}
+
+// CommitPush is what PushCommit did: whether it pushed, and to which remote and branch.
+type CommitPush struct {
+	Pushed bool
+	// Remote is the shared place as the configuration writes it (else as the repository writes it).
+	Remote string
+	Branch string
+	Since  string
+	Commit string
+}
+
+// The codes of a PushRefusal: the caller answers them as push.<code> (ADR-029 item 4).
+const (
+	PushValue      = "value"    // since or commit is not a full commit hash: a ref or a short hash names something that moves
+	PushNotACommit = "commit"   // since or commit is not a commit of this checkout
+	PushRange      = "range"    // since is not an ancestor of commit, or commit is not on the branch
+	PushMoved      = "moved"    // the remote branch's head is not since
+	PushRejected   = "rejected" // the remote refused for its own reasons
+)
+
+// PushRefusal is a CommitPusher declining a push, with one of the codes above and why.
+type PushRefusal struct {
+	Code   string
+	Reason string
+}
+
+func (e *PushRefusal) Error() string { return e.Reason }
+
 // State is what a path is to the store.
 type State int
 

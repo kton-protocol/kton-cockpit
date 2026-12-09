@@ -99,6 +99,12 @@ func (Host) Persist(ctx context.Context, r backend.Repo, paths []string, message
 		SessionID: r.SessionID, GitHubToken: pushesToGitHub(ctx, r.Dir)}, paths, message)
 }
 
+// PushesWithToken is the same rule for a push of one commit (ADR-029): the token goes along only when every
+// URL the push goes to is on github.com.
+func (Host) PushesWithToken(ctx context.Context, r backend.Repo) bool {
+	return pushesToGitHub(ctx, r.Dir)
+}
+
 func pushesToGitHub(ctx context.Context, root string) bool {
 	urls, err := gitrepo.PushURLs(ctx, root)
 	if err != nil || len(urls) == 0 {
