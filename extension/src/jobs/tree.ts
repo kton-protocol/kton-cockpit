@@ -16,7 +16,7 @@ export interface JobAct {
   readonly ray?: string;
   readonly control?: { readonly package: string; readonly name: string };
   readonly template?: string;
-  /** the template that answers the request's template */
+  /** the template that answers the request's template, in any loaded package; absent when none is installed (the act then counts by its `origin` field) */
   readonly answers?: string;
 }
 export type NodeKind = "package" | "composition" | "part" | "reached" | "requires";
@@ -57,7 +57,12 @@ function compRef(ref: unknown, from: string): { package: string; composition: st
   return c && p ? { package: p, composition: c } : undefined;
 }
 
-/** The template another template answers: the name of the template whose `answers` is `template`, in any loaded package. */
+/** A template's declaration: the control's own package first, then any loaded package that has one of that name. */
+function templateDecl(loaded: LoadedForJobs, pkg: string, name: string): Obj | undefined {
+  return loaded.packages[pkg]?.templates[name]?.decl ?? Object.values(loaded.packages).find((p) => p.templates[name])?.templates[name]?.decl;
+}
+
+/** The template another template answers: the name of the template whose `answers` is `template`, in ANY loaded package (an answer may live in another package than its request). */
 function answerOf(loaded: LoadedForJobs, template: string): string | undefined {
   for (const p of Object.values(loaded.packages)) for (const [name, t] of Object.entries(p.templates)) if (t.decl["answers"] === template) return name;
   return undefined;
@@ -83,7 +88,10 @@ function actsOf(loaded: LoadedForJobs, pkg: string, uses: readonly unknown[], re
         if (control.package !== pkg) reached.add(control.package);
         const template = str(obj(loaded.packages[control.package]?.controls[control.name]?.decl)?.["template"]);
         const answers = template ? answerOf(loaded, template) : undefined;
-        if (template && answers) out.push({ kind: "request", label: str(act["label"]) ?? control.name, act: control.name, control, template, answers });
+        // a request act: its template is answered by a template of ANY loaded package; or, when none is, it declares the optional `origin` field (a template
+        // made to carry where it was asked from is a request even before its answer template is installed: its job is placed by its own origin)
+        const carriesOrigin = template ? obj(obj(templateDecl(loaded, control.package, template))?.["fields"])?.["origin"] !== undefined : false;
+        if (template && (answers || carriesOrigin)) out.push({ kind: "request", label: str(act["label"]) ?? control.name, act: control.name, control, template, ...(answers ? { answers } : {}) });
       }
     }
   }
@@ -395,7 +403,7 @@ export function stateWord(job: Pick<Job, "state" | "why" | "at">, now: number): 
 export function formatJobsTree(tree: JobNode, placed?: Placed): string {
   const lines: string[] = [];
   const walk = (n: JobNode, depth: number): void => {
-    const acts = n.acts.map((a) => (a.kind === "run" ? `run ${a.ray}` : `request ${a.label} (${a.template} -> ${a.answers})`));
+    const acts = n.acts.map((a) => (a.kind === "run" ? `run ${a.ray}` : `request ${a.label} (${a.answers ? `${a.template} -> ${a.answers}` : `${a.template}, no answer template`})`));
     const badge = placed ? badgeOf(n, placed.byNode) : undefined;
     lines.push(`${"  ".repeat(depth)}${n.name} [${n.kind}]${n.cycle ? " (already above)" : ""}${n.hidden ? ` (+${n.hidden} below)` : ""}${badge ? ` ${badge.mark} ${badge.count}` : ""}${acts.length ? ` · ${acts.join("; ")}` : ""}`);
     n.children.forEach((c) => walk(c, depth + 1));

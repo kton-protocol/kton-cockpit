@@ -209,3 +209,18 @@ test("place: several runs of one request (a retry) are one job with the newest r
   // a run in a state this shell does not know is not a retry
   assert.deepEqual(at([reqRun("r1", "running", "sha256:q1"), reqRun("r9", "weird", "sha256:q1")]).map((j) => j.run?.id), ["r1"]);
 });
+
+test("request acts: an answer template of ANOTHER package answers a request template (p1's ask-two, p2's ask-two-result); with no answer template anywhere the act counts only when it declares the optional origin field", () => {
+  const z = find(tree("p1/c3", 3), "p1/c3/z") as JobNode;
+  assert.deepEqual(z.acts.map((a) => [a.label, a.kind, a.template, a.answers]), [
+    ["Ask two", "request", "ask-two", "ask-two-result"],
+    ["With origin", "request", "orig-ask", undefined],
+  ], "the bare template (no answer anywhere, no origin field) is no request");
+  const text = formatJobsTree(tree("p1/c3", 3));
+  assert.match(text, /request Ask two \(ask-two -> ask-two-result\); request With origin \(orig-ask, no answer template\)/);
+  // the answer template is found whichever package holds it: take it away and the request is no request any more
+  const without = jobsFixture();
+  delete (without.packages["p2"] as { templates: Record<string, unknown> }).templates["ask-two-result"];
+  const t2 = jobsTree(without, "p1/c3", 3) as JobNode;
+  assert.deepEqual((find(t2, "p1/c3/z") as JobNode).acts.map((a) => a.label), ["With origin"]);
+});
