@@ -2282,7 +2282,9 @@ export class Workbench {
               const id = hexOfId(r["c"]);
               if (!id || replaced.has(id)) return undefined; // a claim another listed claim replaces is left out
               const text = (r["text"] ?? "").replace(/\s+/g, " ").trim();
-              const kind = kindOf(r["kind"] ?? "") || "claim";
+              // threads@7 answers ?template (nk:template: posts, reviews, …) as its last column, empty when the index does not know it: the kind is that
+              // when it is there; else the guess from the predicate, as before (threads@6 has no such column)
+              const kind = (r["template"] ?? "").trim() || kindOf(r["kind"] ?? "") || "claim";
               return { hex: id, title: r["title"] || (text.length > 60 ? `${text.slice(0, 59)}…` : text) || kind, kind, ...(r["when"] ? { at: r["when"] } : {}), group: "claims" };
             })
             .filter((x): x is RefCandidate => x !== undefined);
