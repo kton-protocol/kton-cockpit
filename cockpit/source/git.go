@@ -117,11 +117,26 @@ var gitRun = func(ctx context.Context, args ...string) (string, error) {
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-			return string(out), fmt.Errorf("git %s: timed out", args[0])
+			return string(out), fmt.Errorf("git %s: timed out", gitVerb(args))
 		}
-		return string(out), fmt.Errorf("git %s: %s", args[0], strings.TrimSpace(string(out)))
+		return string(out), fmt.Errorf("git %s: %s", gitVerb(args), strings.TrimSpace(string(out)))
 	}
 	return strings.TrimSpace(string(out)), nil
+}
+
+// gitVerb is the git command args run, past the options before it ("fetch" of --git-dir <dir> fetch …), so an
+// error names what failed.
+func gitVerb(args []string) string {
+	for i := 0; i < len(args); i++ {
+		switch a := args[i]; {
+		case a == "--git-dir" || a == "-C" || a == "-c":
+			i++
+		case strings.HasPrefix(a, "-"):
+		default:
+			return a
+		}
+	}
+	return args[0]
 }
 
 // bare makes, once, the bare repository of remote, and fetches it when this round has not and

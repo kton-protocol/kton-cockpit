@@ -55,6 +55,9 @@ import (
 //	material, anchor, union   attaching evidence, anchoring or publishing the union failed
 //	kernel, store, io         a kernel call, the backend's commit/push, or the file system failed
 //
+// Not a refusal, but a code of the same kind: source.unreadable names a federation source an answer read
+// past because it could not be read (AskResult.UnreadSources, SPEC §9.8).
+//
 // Stored, Waiting, Hanging and Refused are set only by a refusal that came AFTER a claim was stored
 // (SPEC §6): a refusal with none of them set means nothing was stored, and a caller may say again.
 // With one set, the claim is in this repository's registry, and saying it again would make a

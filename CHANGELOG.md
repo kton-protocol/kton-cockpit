@@ -130,6 +130,20 @@ recorder check-out (#551) and workbench changes. Reviewed by kton-review.
   Without `--as` nothing changes. `say`/`say --batch` find an installation's scope by the seed of the key
   the claim is signed with, else the checkout's own (kton-review F1 on #528).
 
+### Changed
+
+- **`ask` answers past a federation source it cannot read, and names it** (ui-design, 09.12., MH's visibility
+  rule; SPEC §9.8): a source whose branch is not on the remote, that holds no registry, whose remote does not
+  answer or whose fetch fails no longer fails the whole ask. The answer is the own registry's and the readable
+  sources', and names each unread source once in `unreadSources: [{name, code: "source.unreadable", reason}]`
+  (absent when every source was read), and on stderr as `source <name> can't be read: <why>`, in the shell and
+  the JSON form alike. The own registry is never gone past; a source that was read and holds a record the union
+  does not take still fails the read; `sparql`, `feed`, `show` and `federation add` still fail on an unreadable
+  source. Go: `binaries.ReadPast`, `cockpit.UnreadLine`. A git source's error names the git command that failed
+  (`git fetch: …`, was `git --git-dir: …`).
+  **Migration:** an `ask` that exited 2 (`kernel`) because one source could not be read now exits 0 with
+  `unreadSources` set; a script that relied on the failure checks `unreadSources` instead.
+
 ### Fixed
 
 - **`cockpit say` with no arguments (the overview of the templates) reads the union once**, not once per field of

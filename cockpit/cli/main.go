@@ -972,7 +972,16 @@ func runVerb(ctx context.Context, verb string, args []string) error {
 	case "say":
 		return callVerb(ctx, raw, field, c.Say)
 	case "ask":
-		return callVerb(ctx, raw, field, c.Ask)
+		return callVerb(ctx, raw, field, func(ctx context.Context, in cockpit.AskRequest) (*cockpit.AskResult, error) {
+			out, err := c.Ask(ctx, in)
+			if err == nil {
+				// The JSON names them in unreadSources; a person running the script reads stderr.
+				for _, s := range out.UnreadSources {
+					fmt.Fprintln(os.Stderr, graphicOnly(cockpit.UnreadLine(s)))
+				}
+			}
+			return out, err
+		})
 	}
 	return fmt.Errorf("no verb %q", verb)
 }
