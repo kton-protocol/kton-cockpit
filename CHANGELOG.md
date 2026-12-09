@@ -72,7 +72,8 @@
   `unreadSources` (the same field and shape as every `ask`), with one `source <name> can't be read: <why>` line
   on stderr. Over the union and through the index (`index.kind: oxigraph`) alike the source is left out, never
   answered from the index's last read of it: the index answers from the view of the registries read now (as when
-  a source leaves the configuration), and its loaded files leave the answer with it. Once it can be read again it
+  a source leaves the configuration), and its loaded files leave the answer with it, in a query narrowed to them
+  (`--graph`) without the index too, though its tree still lists them. Once it can be read again it
   is back in the answer, unnamed. A package's query tool (`mcp --vocabulary`) answers the query's answer with
   `unreadSources` beside it. A query run (`--reproducible`) still fails, as it is recorded; so does `feed`. The
   own registry is never gone past, and a source read and holding what the union does not take still fails.

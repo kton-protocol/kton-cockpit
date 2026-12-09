@@ -1814,7 +1814,8 @@ reaches no record outside that dataset, so it is under the same ceiling as every
   > `TestSparql_ServeAndMCPNameASourceThatCannotBeRead`, `TestSparql_AQueryToolNamesASourceThatCannotBeRead`,
   > `TestSparql_AQueryRunOverASourceThatCannotBeReadStillFails`,
   > `TestSparql_ASourceReadAndWrongAndTheOwnRegistryStillFail`,
-  > `TestLoad_ASourceGoneIsLeftOutOfTheIndexsAnswerAndNamedUntilItIsBack` (`-tags docker`).
+  > `TestLoad_ASourceGoneIsLeftOutOfTheIndexsAnswerAndNamedUntilItIsBack`,
+  > `TestSparql_ANarrowedQueryLeavesAnUnreadSourcesLoadsOut` (both `-tags docker`).
 
 A query MAY be a **query run** (`reproducible`, `--reproducible`; ADR-020). It MUST be evaluated over the
 dataset built fresh in a container of its own (`query.image`), never the index, and MUST be refused
