@@ -3043,7 +3043,11 @@ templates, fields, workflows and holes, and no consumer's vocabulary.
   with `git push --force-with-lease=refs/heads/<branch>:<since> origin <C>:refs/heads/<branch>`, after reading
   the remote's head: the lease MUST make the head check and the update one step on the remote, so a head someone
   pushed meanwhile is never overwritten and nothing after C is sent; a GitHub host's token is sent under the same
-  rule as for a write's push (ADR-027). A remote branch already at C MUST NOT be refused: the action answers
+  rule as for a write's push (ADR-027). With several push URLs the head is read at each, and the push MUST go
+  only when every one is at `since` (one that is not is `push.moved`, and none is written); a remote counts as
+  already at C only when every URL is. The lease, though, is per URL: a URL that moves between the read and the
+  push refuses its own update while the others may already be at C, and the action answers `push.moved` with
+  those left at C. A remote branch already at C MUST NOT be refused: the action answers
   `done` and pushes nothing. The action signs and says nothing; its call ends with the listener's `listen-ran`
   (`succeeded` means the remote branch ended at C, pushed by this call or not), and its `Detail` carries
   `pushed`, `remote`, `branch`, `since` and `commit`, a refusal its code and reason, in the pass's line and the
@@ -3054,7 +3058,8 @@ templates, fields, workflows and holes, and no consumer's vocabulary.
   `TestPushCommit_TheLeaseStopsAPushOntoAHeadPushedMeanwhile`,
   `TestPushCommit_ARangeThatIsNotAFastForwardOnTheBranchIsRefused`,
   `TestPushCommit_ARemoteAtSinceIsNotReplacedByACommitThatLacksIt`, `TestPushCommit_AnUnknownCommitIsRefused`,
-  `TestPushCommit_ARemoteAlreadyAtTheCommitPushesNothing`, `TestPush_TheValueIsSinceDotDotCommit`,
+  `TestPushCommit_ARemoteAlreadyAtTheCommitPushesNothing`, `TestPushCommit_OnePushURLThatMovedRefusesThePush`,
+  `TestPush_TheValueIsSinceDotDotCommit`,
   `TestListen_APushRulePushesExactlyTheNamedCommit`, `TestListen_ARefusedPushEndsFailed`,
   `TestListen_APushRuleNeedsTheModuleAllowed`, `TestListen_AClaimWithoutARangesFieldIsSkipped`.
 

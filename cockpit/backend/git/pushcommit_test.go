@@ -167,3 +167,31 @@ func TestPushCommit_ARemoteAlreadyAtTheCommitPushesNothing(t *testing.T) {
 		t.Errorf("the remote's main is %s", got)
 	}
 }
+
+// With two push URLs, the push goes only when the branch is at since at every one: one that moved is
+// push.moved, and neither is written (ADR-029 item 4; kton-review on #532).
+func TestPushCommit_OnePushURLThatMovedRefusesThePush(t *testing.T) {
+	c := newCheckout(t, plainPath)
+	since := remoteMain(t, c)
+	second := filepath.Join(t.TempDir(), "second.git")
+	run(t, "", "clone", "--quiet", "--bare", c.Bare, second)
+	other := filepath.Join(t.TempDir(), "other")
+	run(t, "", "clone", "--quiet", second, other)
+	commitFile(t, other, "theirs")
+	run(t, other, "push", "--quiet", "origin", "HEAD:main")
+	moved := run(t, "", "--git-dir", second, "rev-parse", "main")
+	run(t, c.Dir, "remote", "set-url", "--add", "--push", "origin", c.Bare)
+	run(t, c.Dir, "remote", "set-url", "--add", "--push", "origin", second)
+	commit := commitFile(t, c.Dir, "c")
+	r := repo(t, c.Dir, map[string]string{"remote": c.Bare})
+	_, err := git.Backend{}.PushCommit(context.Background(), r, since, commit)
+	if code := pushRefusal(t, err); code != backend.PushMoved {
+		t.Fatalf("want push.moved, got %s: %v", code, err)
+	}
+	if got := remoteMain(t, c); got != since {
+		t.Errorf("the first URL's main moved to %s", got)
+	}
+	if got := run(t, "", "--git-dir", second, "rev-parse", "main"); got != moved {
+		t.Errorf("the second URL's main is %s, want %s", got, moved)
+	}
+}
