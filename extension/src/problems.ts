@@ -2,7 +2,7 @@
 // toast a failure, and clear(key) when the condition ends. A repeat of the same key updates one entry (count, last time); a hidden problem
 // stays hidden until its message changes and is not counted. The status item and the list read visible().
 
-export type ProblemKind = "tree" | "package" | "view" | "sessions";
+export type ProblemKind = "tree" | "package" | "view" | "sessions" | "index" | "templates" | "binary";
 
 export interface ProblemReport {
   /** identifies the condition: a repeat of a key updates one entry */
@@ -14,7 +14,15 @@ export interface ProblemReport {
   readonly message: string;
   /** the log lines of this failure (what "Copy details" gives) */
   readonly lines?: readonly string[];
+  /**
+   * A failure that heals by itself (an ask that timed out while the index was down): not shown until it repeats (a second report).
+   * A non-healing one (the default) is shown at once.
+   */
+  readonly healing?: boolean;
 }
+
+/** A healing problem shows after this many reports. */
+export const HEAL_READS = 2;
 
 export interface Problem extends ProblemReport {
   readonly lines: readonly string[];
@@ -75,9 +83,14 @@ export class Problems {
     return this.hiddenAs.get(p.key) === p.message;
   }
 
-  /** Problems a person sees: not hidden, newest (last seen) first. */
+  /** A healing problem that has not repeated yet is not shown. */
+  private shown(p: Problem): boolean {
+    return !p.healing || p.count >= HEAL_READS;
+  }
+
+  /** Problems a person sees: not hidden, not a healing one that has not repeated, newest (last seen) first. */
   visible(): Problem[] {
-    return [...this.all.values()].filter((p) => !this.isHidden(p)).sort((a, b) => b.lastAt - a.lastAt || a.key.localeCompare(b.key));
+    return [...this.all.values()].filter((p) => !this.isHidden(p) && this.shown(p)).sort((a, b) => b.lastAt - a.lastAt || a.key.localeCompare(b.key));
   }
   get size(): number {
     return this.visible().length;
@@ -113,4 +126,9 @@ export function problemDetails(p: Problem): string {
     `count: ${p.count}`,
     ...(p.lines.length ? ["log:", ...p.lines.map((l) => `  ${l}`)] : []),
   ].join("\n");
+}
+
+/** The visible problems as the support file carries them: how many, and each one's kind, where and message. */
+export function problemsForSupport(visible: readonly Problem[]): { count: number; items: Array<{ kind: string; where: string; message: string }> } {
+  return { count: visible.length, items: visible.map((p) => ({ kind: p.kind, where: p.where, message: p.message })) };
 }

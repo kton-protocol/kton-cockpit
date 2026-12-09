@@ -2,7 +2,7 @@
 // src/ui/controller.ts and tested without VS Code. Ids live under `ktonWorkbench.` so the recorder
 // extension (its own `kton.` commands and `kton` view container) can run beside it.
 
-import { SupportWriter } from "./support/view-now.js";
+import { SupportWriter, withProblems } from "./support/view-now.js";
 import { GUARD_MODES, type GuardMode } from "./composition/area.js";
 import { AskGate, gated, gatedBackground } from "./transport/gate.js";
 import { CachedRead, readStartupKey, settleDoctor } from "./startup-cache.js";
@@ -309,8 +309,15 @@ class VsHost implements UiHost {
     this.supportBuild.set(key, build);
     if (!this.supportActive || this.supportActive === key) {
       this.supportActive = key;
-      this.supportWriter.changed(build);
+      this.supportWriter.changed(() => withProblems(build(), this.problemsNow));
     }
+  }
+  /** the window's visible problems: they go into the support file with whatever view is in front */
+  private problemsNow: { count: number; items: Array<{ kind: string; where: string; message: string }> } = { count: 0, items: [] };
+  setProblems(v: { count: number; items: Array<{ kind: string; where: string; message: string }> }): void {
+    this.problemsNow = { count: v.count, items: [...v.items] };
+    const b = this.supportBuild.get(this.supportActive);
+    this.supportWriter.changed(() => withProblems(b?.(), this.problemsNow));
   }
   constructor(private readonly ctx: vscode.ExtensionContext) {
     const order: StatusId[] = ["surface", "identity", "mode", "decisions", "poll", "index", "slots", "transport", "warning", "problems"];
@@ -391,7 +398,7 @@ class VsHost implements UiHost {
         if (!e.webviewPanel.active) return;
         this.supportActive = key;
         const b = this.supportBuild.get(key);
-        if (b) this.supportWriter.changed(b);
+        if (b) this.supportWriter.changed(() => withProblems(b(), this.problemsNow));
       });
       panel.webview.onDidReceiveMessage((m: unknown) => this.handlers.get(key)?.(m));
     }
