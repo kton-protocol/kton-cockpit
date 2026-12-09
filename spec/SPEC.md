@@ -733,6 +733,40 @@ answer names each step's recorded conditions (`conditions`).
 
 > **Checked by:** `TestWorkflowRun_AStepRecordsItsDeclaredConditions`, `TestStepConditions_TheKernelsOrderAsACopy`.
 
+A folder hole MAY be bound to a git range, `range:<since>..<C>` ([ADR-030](../docs/decisions/adr-030-a-git-range-input.md)),
+through `workflow run --bind`, the Go bindings and a workflow tool over MCP alike: `workflowmod` reads the form,
+not a transport. Bound to a file slot or a parameter, the form MUST be refused (`workflow.range`), so `range:`
+never reaches a step as a path or a string. Before anything is staged or journaled, the run MUST refuse with
+`workflow.range` a side that is not a full commit hash (40 or 64 hex digits; a ref or a short hash names
+something that moves), a side that is not a commit of this checkout, a `since` that is not an ancestor of C, a
+`since` equal to C, and a repository whose backend has no `backend.RangeWriter` (`local`, improve).
+
+The backend writes the range into the run's own folder, `<run>/.range/<hole>/`, and the hole is bound to that
+folder as to any other (staged file by file, as above). The folder is a shallow bare repository of regular
+files, no directory empty: one pack and its index holding every commit, tree and blob of `since..C` and each
+boundary commit (`git rev-list --boundary C ^since`: `since`, and any parent outside the range of a commit in
+it) with its full tree, root tree included; `shallow` naming the boundary commits; `refs/heads/range` at C;
+`refs/range/since`; one `refs/range/boundary/<hash>` per boundary commit; `HEAD` pointing at `refs/heads/range`;
+and `config` with `bare = true`. Its bytes MUST follow from the range alone: pack version 2 without deltas,
+objects in hash order, each object zlib-wrapped in stored blocks only, an index version 2 (with the
+large-offset table past 2 GiB), the pack named by its checksum, and refs, `shallow`, `HEAD` and `config` as
+fixed text, boundary commits in hash order. The git backend writes the pack and its index itself, reading
+objects with `rev-list` and `cat-file --batch`, never with `git pack-objects`. The boundary commits are in the
+folder only so a diff has a base: the range is `git log range --not --glob='refs/range/boundary/*'`, and a
+step MUST exclude every boundary commit, not only `since` (`since..range` also lists the fork point of a
+branch merged after `since`). `git diff since range` is the change the range made.
+
+Known limit: objects are stored uncompressed, so the folder is about the size of the range's objects plus one
+full tree per boundary commit.
+
+> **Checked by:** `TestWorkflowRun_ARangeBindsAFolderHoleAndTheStepReadsIt`,
+> `TestWorkflowRun_ARangeIsRefusedBeforeAnythingIsStaged`, `TestMCP_ADeclaredToolTakesARangeForAFolderOnly`,
+> `TestRangeBindings_RebindTheFolderHoleToTheRunsRangeFolder`,
+> `TestRangeBindings_RefusedWithoutAWriterAndOutsideAFolderHole`, `TestBinding_TakesTwoFullHashesOnly`,
+> `TestWriteRange_TheSlotIsTheRangeAndGitReadsIt`, `TestWriteRange_TheBytesFollowFromTheRange`,
+> `TestWriteRange_RefusesWhatIsNotARangeOfThisCheckout`,
+> `TestPackIndex_AnOffsetPast2GiBIsInTheLargeOffsetTable`.
+
 ### 7.6 Publishing a ray *(optional)*
 
 `publish` with `kind: "ray"` writes a potential extracted from executions that already ran as a
@@ -1970,6 +2004,11 @@ Known limit: on a case-insensitive file system a write to another case of a hidd
 > `TestRun_AFailedRunCopiesNothingBack`, `TestRun_ALinkIntoAHiddenPathSeesTheEmptiedPath`,
 > `TestRun_LinksComeBackAsLinksAndNothingIsWrittenThroughOne`.
 
+A folder bound to a git range (§7.5) is declared inputs like any other folder: its files are in `Step.Paths`
+and the host executor copies them like any input; no executor reads `.git`, and `Step.Hide` is unchanged.
+
+> **Checked by:** `TestWorkflowRun_ARangeBindsAFolderHoleAndTheStepReadsIt`.
+
 It cannot keep a command off the network, mount a file read-only or run in an image, so a step with the
 network off, a read-only mount or an image MUST be refused before anything runs; a repository that runs on
 the host sets `execution.network: true`, and publish reports `networkAllowed`. A host is not something the
@@ -2866,7 +2905,7 @@ templates, fields, workflows and holes, and no consumer's vocabulary.
 - The module MUST bring no template of its own. A rule is a claim of the template named `listen-rule` that
   this repository's templates offer, which an installed package brings (`claims.allowedPackages`), under the
   predicate that package gives it; it MUST declare `on`, `workflow`, `hole` and `value` (`id` | `about` |
-  `claim` | `field:NAME`), and MAY declare `on-field` (NAME=VALUE), `on-signer`, `state` and `replaces`. Where no such
+  `claim` | `field:NAME` | `range:FROM..TO`), and MAY declare `on-field` (NAME=VALUE), `on-signer`, `state` and `replaces`. Where no such
   template is offered, or it lacks one of those fields, there MUST be no rules, and `listen rules`, the Go
   function `Rules` and every pass MUST say why (`note`) rather than refuse. Where rules count but no template
   `listen-ran` is offered, a pass MUST refuse with `listen.template` before anything runs. (kton-cockpit ships
@@ -2905,6 +2944,15 @@ templates, fields, workflows and holes, and no consumer's vocabulary.
   a parameter, a folder or no hole at all, MUST be listed by `listen rules` with why; a workflow not installed
   fails its run as for any rule. Checked by `TestListen_AClaimValueStagesTheStoredEnvelope`,
   `TestListen_AClaimValueNeedsAFileHole`.
+- With `value` `range:FROM..TO` ([ADR-029](../docs/decisions/adr-029-push-exactly-a-commit.md) item 3) the value
+  is the matched claim's fields FROM and TO as signed, joined as `<FROM's value>..<TO's value>`; a claim lacking
+  either MUST run nothing and be reported skipped, as for `field:NAME`. The form parses at the first `..`: FROM
+  and TO MUST be non-empty field names without `..`, and a rule whose value does not parse so (`range:..x`,
+  `range:a..`, `range:a..b..c`) MUST NOT count. A rule that runs a workflow MUST bind its hole to
+  `range:<FROM's value>..<TO's value>` (§7.5, [ADR-030](../docs/decisions/adr-030-a-git-range-input.md) item 6),
+  and MUST count only when that hole of the installed workflow is a folder slot; otherwise `listen rules` MUST
+  list it with why, as for `value: claim`. Checked by `TestListen_ARangeValueBindsAFolderHole`,
+  `TestFields_ParsesAtTheFirstSeparator`.
 - Each rule MUST run at most once per claim: the run's journal line carries the origin `{kind: listen, rule,
   claim}`, and a run of that origin already in the jobs journal MUST be skipped; of two listeners that queued
   it, only the oldest run (by the time of its first line, then its id) MUST go on. A failed run MUST end failed

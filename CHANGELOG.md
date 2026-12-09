@@ -4,6 +4,18 @@
 
 ### Added
 
+- **A git-range input (ADR-030):** a folder hole bound to `range:<since>..<C>` (full commit hashes; `workflow run
+  --bind`, Go bindings, MCP alike) is given the commits `since..C` of this checkout as a shallow bare repository
+  of plain files in `<run>/.range/<hole>/`, staged as declared inputs and recorded by hash. The git backend writes
+  it through the new optional port `backend.RangeWriter`: a deterministic pack (no deltas, stored blocks, hash
+  order) and index, the boundary commits with their full trees, `shallow`, `refs/heads/range`,
+  `refs/range/since`, `refs/range/boundary/<hash>`, `HEAD` and `config`, so one range gives the same input hashes
+  on every machine and git. A step takes the range as `git log range --not --glob='refs/range/boundary/*'`. A
+  range on a file hole or a parameter, a short hash or ref, a commit not in the checkout, a `since` that is not
+  an ancestor, an empty range, or a backend without the port (`local`) is refused `workflow.range` before
+  anything is staged. A listen rule's `value` may be `range:FROM..TO` (ADR-029 item 3), two fields of the claim;
+  on a workflow rule it binds a folder hole to that range (SPEC §7.5, SPEC §10.5, SPEC §12.7).
+
 - **`ui list --json` gives each package its `sealedAt`** beside `seal`: the seal claim's `when` as signed
   (RFC 3339, ktonpkg v0.11.3 `ClaimInfo.When`), for display. Ordering stays the chain's; nothing is ordered by
   it. SPEC §6; `TestUIList_SealedAtIsTheSealClaimsWhen`.

@@ -28,6 +28,7 @@ import (
 	"github.com/kton-protocol/kton-cockpit/cockpit/workflowmod"
 	"github.com/kton-protocol/kton-cockpit/internal/binaries"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
+	"github.com/kton-protocol/kton-cockpit/internal/gitrange"
 	"github.com/kton-protocol/kton-cockpit/internal/jobs"
 	"github.com/kton-protocol/kton-cockpit/internal/verify"
 )
@@ -217,12 +218,15 @@ func readRules(ctx context.Context, c *cockpit.Cockpit, cfg *config.Config, scop
 		case r.On == RanTemplate || (w.ranPred != "" && (r.On == w.ranPred || w.resolve(r.On) == w.ranPred)):
 			rd.why = "on names the listener's own " + RanTemplate + ", which never runs anything"
 		case !knownValue(r.Value):
-			rd.why = fmt.Sprintf("value %q is none of id, about, claim, field:NAME", r.Value)
+			rd.why = fmt.Sprintf("value %q is none of id, about, claim, field:NAME, range:FROM..TO", r.Value)
 		case r.OnField != "" && !strings.Contains(r.OnField, "="):
 			rd.why = fmt.Sprintf("on-field %q is not NAME=VALUE", r.OnField)
 		}
 		if rd.why == "" && r.Value == "claim" {
 			rd.why = claimHoleProblem(cfg, *r)
+		}
+		if _, _, isRange := gitrange.Fields(r.Value); rd.why == "" && isRange && r.Workflow != "" {
+			rd.why = rangeHoleProblem(cfg, *r)
 		}
 		if rd.why == "" && r.Action != "" {
 			rd.why = actionProblem(cfg, w, r.Action)
@@ -310,7 +314,29 @@ func sameTemplate(w words, on, tmpl string) bool {
 }
 
 func knownValue(v string) bool {
+	if _, _, ok := gitrange.Fields(v); ok {
+		return true
+	}
 	return v == "id" || v == "about" || v == "claim" || (strings.HasPrefix(v, "field:") && len(v) > len("field:"))
+}
+
+// rangeHoleProblem says why a workflow rule with value range:FROM..TO cannot bind its hole to the range, or
+// "": a range is a folder of files, so only a folder hole takes it (ADR-030 item 6). A workflow not installed
+// here is no problem of the rule's, as for value claim.
+func rangeHoleProblem(cfg *config.Config, r Rule) string {
+	h, err := workflowmod.HoleOf(cfg, r.Workflow, r.Hole)
+	var ref *cockpit.Refusal
+	switch {
+	case errors.As(err, &ref) && ref.Code == "workflow.unknown":
+		return ""
+	case err != nil:
+		return "value range: " + err.Error()
+	case h.Slot == "":
+		return fmt.Sprintf("value range binds a folder, and the hole %s of %s is a parameter", r.Hole, r.Workflow)
+	case !ktonpkg.IsDirSlot(h.Slot):
+		return fmt.Sprintf("value range binds a folder, and the hole %s of %s is a file", r.Hole, r.Workflow)
+	}
+	return ""
 }
 
 // claimHoleProblem says why a rule with value claim cannot stage the claim as its hole's file, or "": the
@@ -638,6 +664,12 @@ func valueOf(v string, s said, runDir string) (string, bool) {
 			return "", false
 		}
 		return s.about[0], true
+	case strings.HasPrefix(v, gitrange.Prefix):
+		// range:FROM..TO: the two fields as signed, joined (ADR-029 item 3); a claim lacking either has no value.
+		from, to, _ := gitrange.Fields(v)
+		a, okA := fieldString(s.fields, from)
+		b, okB := fieldString(s.fields, to)
+		return gitrange.Join(a, b), okA && okB
 	default:
 		return fieldString(s.fields, strings.TrimPrefix(v, "field:"))
 	}
@@ -673,6 +705,14 @@ func (l *Listener) fire(ctx context.Context, cfg *config.Config, w words, r Rule
 	beforeQueue(o)
 	if r.Action != "" {
 		return l.call(ctx, cfg, r, s, value, o)
+	}
+	// value range:FROM..TO binds the hole to the range those fields name, which the run writes as a folder
+	// (ADR-030 item 6); a rule whose hole is no folder does not run.
+	if _, _, isRange := gitrange.Fields(r.Value); isRange {
+		if why := rangeHoleProblem(cfg, r); why != "" {
+			return nil, why, false
+		}
+		value = gitrange.Prefix + value
 	}
 	req := workflowmod.WorkflowRunRequest{Name: r.Workflow, Bindings: map[string]string{r.Hole: value},
 		Dir: runDir(cfg, r, s), Origin: o}
