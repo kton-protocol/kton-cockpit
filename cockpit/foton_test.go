@@ -66,7 +66,7 @@ func refusalCode(err error) string {
 	return ""
 }
 
-func readFile(t *testing.T, p string) string {
+func fileText(t *testing.T, p string) string {
 	t.Helper()
 	b, err := os.ReadFile(p)
 	if err != nil {
@@ -125,7 +125,7 @@ func TestFetchFoton_IntoADirAndAtItsPathsTheBytesAreTheRecords(t *testing.T) {
 		t.Fatalf("files: %+v", got.Files)
 	}
 	for p, want := range map[string]string{"data/in.csv": fetchIn, "data/analyse.py": fetchCode, "data/out.csv": fetchOut} {
-		if readFile(t, filepath.Join(dir, p)) != want {
+		if fileText(t, filepath.Join(dir, p)) != want {
 			t.Errorf("%s under dir is not the record's bytes", p)
 		}
 	}
@@ -144,7 +144,7 @@ func TestFetchFoton_IntoADirAndAtItsPathsTheBytesAreTheRecords(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if readFile(t, filepath.Join(r.Root, "data/in.csv")) != fetchIn || readFile(t, filepath.Join(r.Root, "data/out.csv")) != fetchOut {
+	if fileText(t, filepath.Join(r.Root, "data/in.csv")) != fetchIn || fileText(t, filepath.Join(r.Root, "data/out.csv")) != fetchOut {
 		t.Error("at its paths: not the record's bytes")
 	}
 	for _, f := range got.Files {
@@ -174,7 +174,7 @@ func TestFetchFoton_ADifferentFileIsReplacedOnlyWhenNamed(t *testing.T) {
 	if refusalCode(err) != "fetch.exists" || !strings.Contains(err.Error(), "data/out.csv") {
 		t.Fatalf("want fetch.exists naming data/out.csv, got %v", err)
 	}
-	if readFile(t, filepath.Join(r.Root, "data/out.csv")) != "mine\n" {
+	if fileText(t, filepath.Join(r.Root, "data/out.csv")) != "mine\n" {
 		t.Error("the different file was replaced unasked")
 	}
 	if _, serr := os.Stat(filepath.Join(r.Root, "data/in.csv")); serr == nil {
@@ -184,7 +184,7 @@ func TestFetchFoton_ADifferentFileIsReplacedOnlyWhenNamed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if readFile(t, filepath.Join(r.Root, "data/out.csv")) != fetchOut || readFile(t, filepath.Join(r.Root, "data/in.csv")) != fetchIn {
+	if fileText(t, filepath.Join(r.Root, "data/out.csv")) != fetchOut || fileText(t, filepath.Join(r.Root, "data/in.csv")) != fetchIn {
 		t.Error("named in replace, the record's bytes are not there")
 	}
 	for _, f := range got.Files {
@@ -276,7 +276,7 @@ func TestFetchFoton_WrongBytesFallToTheNextLocatorAndNoneLeftWritesNothing(t *te
 	if err != nil {
 		t.Fatal(err)
 	}
-	if readFile(t, filepath.Join(dir, "data/out.csv")) != fetchOut {
+	if fileText(t, filepath.Join(dir, "data/out.csv")) != fetchOut {
 		t.Error("the bytes of the wrong locator were taken")
 	}
 	for _, f := range got.Files {
@@ -503,7 +503,7 @@ func TestFetchFoton_AnUntrustedRecordIsRefusedWithWhoSignedItAndTheTrustCommand(
 	if err != nil {
 		t.Fatalf("after trust add: %v", err)
 	}
-	if len(got.Files) != 1 || readFile(t, filepath.Join(dir, "data", "in.csv")) != fetchIn {
+	if len(got.Files) != 1 || fileText(t, filepath.Join(dir, "data", "in.csv")) != fetchIn {
 		t.Errorf("after trust add: %+v", got.Files)
 	}
 }
