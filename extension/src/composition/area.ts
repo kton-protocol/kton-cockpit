@@ -8,7 +8,8 @@ import type { TreeNode } from "../ui/host.js";
 import { sparqlResultsOf } from "../ui/queries.js";
 import { supportView } from "../support/view-now.js";
 import { treeDeclOf, type PlacedTree, type Row, type TreeAct, type TreeRows, type TreeSource } from "../side-bar.js";
-import type { Watch } from "../host-sources.js";
+import type { SourceAnswer, SourceRef, Watch } from "../host-sources.js";
+import { REVIEWS_WAITING_COLUMNS, reviewsWaitingRows, type ReviewsWaitingSpec } from "../reviews-waiting.js";
 import { termsOf } from "./host.js";
 import type { Problems } from "../problems.js";
 import { CompositionHost, LeafHost, type AskEach, type Backend, type BatchItem, type BatchOutcome, type CheckAgainst, type Plan, type Signed } from "./host.js";
@@ -231,6 +232,7 @@ export class PackagesArea {
     private readonly builtin?: MirrorPackage,
   ) {
     path.host?.onChange(() => void this.hostConfigChanged());
+    path.host?.sources?.setReviewsWaiting((spec, ref) => this.reviewsWaiting(spec, ref));
     this.incoming = new Incoming(t, Date.now, (l) => ui.log(l));
   }
 
@@ -590,6 +592,27 @@ export class PackagesArea {
   private queryNames = new Set<string>();
   /** the packages that bring each query name (from `ask --json`'s package field or a qualified name) */
   private queryOwners = new Map<string, Set<string>>();
+
+  /** The built-in host source "reviewsWaiting" (host.json): the commits not on origin/<branch> without a review, over the mapped repositories. */
+  private async reviewsWaiting(spec: ReviewsWaitingSpec, ref: SourceRef): Promise<SourceAnswer> {
+    const rs = this.path.reviewedState;
+    if (!rs) return { ok: false, why: "the commits cannot be checked: no sources on this host" };
+    const r = await reviewsWaitingRows(spec, {
+      reviews: async (q) => {
+        const slash = q.indexOf("/");
+        const [pkg, name] = slash < 0 ? [ref.package, q] : [q.slice(0, slash), q.slice(slash + 1)];
+        try {
+          const a = (await this.named(pkg, name, {})) as { results?: { bindings?: Array<Record<string, { value?: string }>> } };
+          return { rows: a.results?.bindings ?? [] };
+        } catch (e) {
+          return { why: (e as Error).message };
+        }
+      },
+      reviewedState: rs,
+    });
+    const columns = ref.columns?.length ? [...ref.columns] : [...REVIEWS_WAITING_COLUMNS];
+    return { ok: true, format: "rows", columns, rows: r.rows.map((row) => Object.fromEntries(columns.map((c) => [c, (row as Record<string, string>)[c] ?? ""]))) };
+  }
 
   /** A package's named query: by <package>/<name> when the cockpit offers it so (two packages bring the name). */
   private async named(pkg: string, name: string, terms: Readonly<Record<string, BoundTerm>>, supersede?: string, onWarnings?: (warnings: readonly string[]) => void, narrow?: NarrowAsk, background = false, timeoutS = ASK_TIMEOUT_S): Promise<unknown> {

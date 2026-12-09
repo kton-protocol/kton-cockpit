@@ -6,6 +6,7 @@
 // with its holes filled, the display quoting, the `when` filter, and a runner for a plain action. The VS Code
 // parts (a file watcher, a terminal) are src/host-actions-vscode.ts and stay thin.
 import { execFileGrouped } from "./proc.js";
+import { parseReviewsWaiting, type ReviewsWaitingSpec } from "./reviews-waiting.js";
 import { realpathSync, accessSync, constants } from "node:fs";
 import { basename, delimiter, join } from "node:path";
 
@@ -43,6 +44,8 @@ export interface HostConfig {
   readonly actions: ReadonlyMap<string, HostAction>;
   /** "<package>/<id>" → the line a host source reads (absent: none mapped) */
   readonly sources?: ReadonlyMap<string, HostAction>;
+  /** "<package>/<id>" → a built-in source over several repositories, not a command line (reviews-waiting.ts) */
+  readonly reviewsWaiting?: ReadonlyMap<string, import("./reviews-waiting.js").ReviewsWaitingSpec>;
 }
 export const NO_HOST_CONFIG: HostConfig = { actions: new Map(), sources: new Map() };
 
@@ -86,7 +89,17 @@ export function parseHostConfig(text: string | undefined): { config: HostConfig;
     }
     if (bad.length) logs.push(`${bad.map((b) => JSON.stringify(b)).join(", ")} not mapped (argv must be a non-empty list of strings): left out`);
   }
-  return { config: { actions: out.actions, sources: out.sources }, ...(logs.length ? { log: `host actions: ${HOST_CONFIG_PATH}: ${logs.join("; ")}` } : {}) };
+  // built-in sources (no command line): the commits waiting for a review over several repositories
+  const rw = new Map<string, ReviewsWaitingSpec>();
+  const rwGroup = top["reviewsWaiting"] ?? {};
+  if (typeof rwGroup !== "object" || rwGroup === null || Array.isArray(rwGroup)) logs.push("reviewsWaiting must be an object: left out");
+  else
+    for (const [key, v] of Object.entries(rwGroup)) {
+      const m = parseReviewsWaiting(v);
+      if (typeof m === "string") logs.push(`reviewsWaiting ${JSON.stringify(key)}: ${m}: left out`);
+      else rw.set(key, m);
+    }
+  return { config: { actions: out.actions, sources: out.sources, ...(rw.size ? { reviewsWaiting: rw } : {}) }, ...(logs.length ? { log: `host actions: ${HOST_CONFIG_PATH}: ${logs.join("; ")}` } : {}) };
 }
 
 // ---- filling and showing a command

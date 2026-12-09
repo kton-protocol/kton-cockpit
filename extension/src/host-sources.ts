@@ -110,6 +110,8 @@ export interface HostSourcesDeps {
   capture(cmd: HostCommand, timeoutMs: number): Promise<CaptureResult>;
   clock?: Clock;
   log?(line: string): void;
+  /** the built-in source over several repositories (host.json "reviewsWaiting"): set by the area that has the queries and the sources */
+  reviewsWaiting?(spec: import("./reviews-waiting.js").ReviewsWaitingSpec, ref: SourceRef): Promise<SourceAnswer>;
 }
 
 /**
@@ -133,14 +135,25 @@ export class HostSources {
 
   /** Is the source mapped in the window's config. */
   mapped(ref: Pick<SourceRef, "package" | "id">): boolean {
-    return this.deps.config().sources?.has(keyOf(ref)) === true;
+    const c = this.deps.config();
+    return c.sources?.has(keyOf(ref)) === true || c.reviewsWaiting?.has(keyOf(ref)) === true;
+  }
+
+  /** The area that can read the reviews and the repositories says how a "reviewsWaiting" source is read. */
+  setReviewsWaiting(fn: NonNullable<HostSourcesDeps["reviewsWaiting"]>): void {
+    this.deps.reviewsWaiting = fn;
   }
 
   private async exec(e: Entry): Promise<SourceAnswer> {
     const ref = e.ref;
     const mapped = this.deps.config().sources?.get(keyOf(ref));
+    const builtin = this.deps.config().reviewsWaiting?.get(keyOf(ref));
     let a: SourceAnswer;
-    if (!mapped) a = { ok: false, why: `not mapped in ${HOST_CONFIG_PATH}`, unmapped: true };
+    if (!mapped && builtin) {
+      a = this.deps.reviewsWaiting
+        ? await this.deps.reviewsWaiting(builtin, ref).catch((err: unknown): SourceAnswer => ({ ok: false, why: err instanceof Error ? err.message : String(err) }))
+        : { ok: false, why: "this host cannot read repositories" };
+    } else if (!mapped) a = { ok: false, why: `not mapped in ${HOST_CONFIG_PATH}`, unmapped: true };
     else {
       // a source line has no holes: it runs as mapped
       const cmd: HostCommand = { argv: mapped.argv, env: mapped.env, ...(mapped.cwd !== undefined ? { cwd: mapped.cwd } : {}) };
