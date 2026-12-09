@@ -260,6 +260,10 @@ export class Workbench {
         return this.openTarget(target);
       },
       identityName: () => this.identity.hintName,
+      identityNames: () => {
+        const k = this.identity;
+        return [k.hintName, `${k.hintName}-claims`, k.person.keyName, `${k.person.keyName}-claims`, k.person.keyId].filter((n) => n !== "" && n !== "-claims");
+      },
       identityLine: async () => (hasKey(this.identity.person) && hasKey(this.identity.agent) ? (await this.identityShown()).text : undefined),
       ...(this.host.hostActions ? { host: this.host.hostActions } : {}),
     }, cfg.vendoredViewers, cfg.builtinPackage);
