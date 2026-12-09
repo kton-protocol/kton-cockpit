@@ -1,7 +1,7 @@
 {
   "repo": "https://github.com/gitmick/kton-web",
   "branch": "main",
-  "commit": "f71db94fe283c5dcd147358d89c4f2f4aa4f3854",
+  "commit": "05519b9eb084b061c406c4569401336042581755",
   "license": "Apache-2.0 (LICENSE)",
   "wasm": {
     "recipe": "wasm/fetch-kernel.sh && GOFLAGS=-buildvcs=false wasm/build.sh full",
@@ -12,7 +12,7 @@
     "LICENSE": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
     "core/host.js": "548f565c36dd9b1e09eda65cf78624aafbe0d21360df1ba3d2f4f945c2b7f5c4",
     "core/origins.js": "f0623300344f66eb99a66a9eecd3cdac4d8d2f2d6c62308530e73e5e683aa830",
-    "core/compose.js": "eff867ea61ce591c02f94b84281c31e0d922567caeff69afee6cbd53919fa977",
+    "core/compose.js": "7d4ec611865e08dfbb68ad2ee77fe371c4580b1a491a5d3e8befae29bcbd87fa",
     "core/compose-kit.js": "0e0f7fddf5add725f7ff12bbca5609e906048db645242e8fe55352492cf12611",
     "core/compose.css": "b682a5513c4fb7ef3662d285f36f513d4949ad2ebaf32566d5f797e8f9d9f97d",
     "core/mermaid-client.js": "9e3a170be02ae0af2c4ab8d9000873b1f32950381aba7777b29798114d7ab7a9",

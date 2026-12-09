@@ -75,3 +75,38 @@ test("compose.js: two uses on one query with the same params ask the host once e
   assert.equal(shown.get("records/q"), "answer for records/q");
   assert.equal(shown.get("approvals/q"), "answer for approvals/q");
 });
+
+test("compose.js (kton-web 05519b9): an act's tip from the plan is its button's title, as plain text; none, an empty one or a non-string leaves the button without a title", async () => {
+  const { render } = (await import(pathToFileURL(join(process.cwd(), "media", "kton-web", "core", "compose.js")).href)) as {
+    render: (root: unknown, plan: unknown, host: unknown, state: unknown, onState: unknown, mods: unknown) => unknown;
+  };
+  const acts = [
+    { intent: "run", label: "Render", ray: "render", fields: {}, tip: "Stops if this window closes.\nCLI: cockpit workflow run render" },
+    { intent: "run", label: "Plain", ray: "plain", fields: {} },
+    { intent: "run", label: "Empty", ray: "e", fields: {}, tip: "" },
+    { intent: "run", label: "Number", ray: "n", fields: {}, tip: 5 },
+    { intent: "run", label: "Markup", ray: "m", fields: {}, tip: "<b>x</b> & y" },
+  ];
+  const use = { key: "s/a", id: "a", section: "s", block: "asks", viewer: "asks", module: "viewers/asks/asks.js", requires: [], optional: [], ask: "k", params: {}, options: {}, acts, emits: {} };
+  const plan = {
+    compositions: [{ key: "", package: "p", name: "c", kind: "view", parent: null }],
+    sections: [{ key: "s", id: "s", pid: "s", heading: "s", level: 1, rules: [], uses: ["s/a"], composition: "", parent: undefined, unnamed: false }],
+    uses: [use], subject: { identifier: "s" }, root: { package: "p", composition: "c" }, vars: {},
+  };
+  const root = new El();
+  render(root, plan, { provides: [], request: async () => ({}), intent: async () => ({}) }, {}, () => {}, { "viewers/asks/asks.js": { mount() {} } });
+  for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r));
+  const buttons: El[] = [];
+  const walk = (e: El) => {
+    if (e.attrs["data-intent"] === "run" && e.textContent) buttons.push(e);
+    e.children.forEach(walk);
+  };
+  walk(root);
+  assert.deepEqual(buttons.map((b) => [b.textContent, b.attrs["title"]]), [
+    ["Render", "Stops if this window closes.\nCLI: cockpit workflow run render"],
+    ["Plain", undefined],
+    ["Empty", undefined],
+    ["Number", undefined],
+    ["Markup", "<b>x</b> & y"],
+  ]);
+});
