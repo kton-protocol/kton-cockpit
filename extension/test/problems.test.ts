@@ -527,3 +527,20 @@ test("reviews waiting: a repository that cannot be read is a workbench problem '
   await area.reviewsWaiting(spec, ref);
   assert.equal(w.problems.size, 0, "it reads again: the problem is gone");
 });
+
+test("filters: a \"column=$me\" entry resolves $me like filterDefault does; entries with other defaults do not", async () => {
+  const w = world(() => []);
+  (w.area as unknown as { path: { identityNames?: () => string[] } }).path.identityNames = () => ["river", "river-claims"];
+  const plan = { root: { package: "p", composition: "c" }, subject: { iri: "x" }, uses: [{ key: "a", options: { filters: ["owner=$me", "decision=open"] } }, { key: "b", options: { filters: ["owner=stone"] } }] };
+  const out = (await (w.area as unknown as { withReviewState(p: unknown): Promise<{ uses: Array<{ options?: Record<string, unknown> }> }> }).withReviewState(plan)).uses;
+  assert.deepEqual(out[0]?.options?.["filterMe"], ["river", "river-claims"]);
+  assert.equal(out[1]?.options?.["filterMe"], undefined);
+});
+
+test("filters: \"column = $me\" with spaces resolves $me too, as the block parses it (kton-review on #534)", async () => {
+  const w = world(() => []);
+  (w.area as unknown as { path: { identityNames?: () => string[] } }).path.identityNames = () => ["river"];
+  const plan = { root: { package: "p", composition: "c" }, subject: { iri: "x" }, uses: [{ key: "a", options: { filters: ["owner = $me"] } }] };
+  const out = (await (w.area as unknown as { withReviewState(p: unknown): Promise<{ uses: Array<{ options?: Record<string, unknown> }> }> }).withReviewState(plan)).uses;
+  assert.deepEqual(out[0]?.options?.["filterMe"], ["river"]);
+});

@@ -234,6 +234,17 @@ html { scroll-padding-top: calc(var(--wb-top-h, 0px) + 8px); }
 .wb-design section.kton-part[data-level="1"]:first-of-type { border-top: 0; margin-top: 0; }
 /* a muted row (the muted option): the whole row in the muted colour; its line-2 note leads */
 tr.row-muted > td, tr.row-muted > td a { color: var(--wb-muted); }
+/* tileFilter: a count per value that is the column's filter; tier-1 values full size, the others small in one band (three per row at 352 px) */
+.wb-tiles { margin: 6px 0 10px; display: grid; gap: 8px; }
+.wb-tiles .tiles-big, .wb-tiles .tiles-small { display: flex; flex-wrap: wrap; gap: 8px; }
+.wb-tiles .tile { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; text-align: left; padding: 8px 12px; border: 1px solid var(--wb-hairline); background: transparent; color: var(--wb-fg); border-radius: 6px; cursor: pointer; min-width: 0; }
+.wb-tiles .tile.big { flex: 1 1 120px; }
+.wb-tiles .tile.big .tn { font-size: 22px; font-weight: 600; }
+.wb-tiles .tile.small { flex: 1 1 calc(33.3% - 8px); padding: 4px 8px; }
+.wb-tiles .tile.small .tn { font-size: 14px; font-weight: 600; }
+.wb-tiles .tile .tl { font-size: 12px; color: var(--wb-muted); overflow-wrap: anywhere; }
+.wb-tiles .tile.zero .tn { color: var(--wb-muted); font-weight: 400; }
+.wb-tiles .tile[aria-pressed="true"] { border-color: var(--wb-link); box-shadow: inset 0 0 0 1px var(--wb-link); }
 .answer-line { margin: 2px 0 8px; color: var(--wb-muted); }
 .wb-design section.kton-part[data-level="1"].wb-group { padding: 0; }
 /* the part that holds the view's head is the top of the page: no rule and no band above the eyebrow */

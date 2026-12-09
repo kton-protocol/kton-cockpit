@@ -43,8 +43,12 @@
 //   muted     a column: a row with a value there is drawn muted, not counted (as notCounted) and sorted last in its group; the value is the
 //             first item of its line 2 (e.g. "replaced by 1a2b3c4d", "classification pending"). It has no details chevron when its details are empty
 //   answerLine a line under the title, the answer first: "{n} commits waiting · oldest {oldest}": {n} the rows counted (not notCounted,
-//             not muted) the filter keeps, not only the chunk drawn; {oldest} the age of the oldest of them in the first `age` column, formatted as
-//             age is ("6 d", "-" when none). With server paging (pageSize) it counts the one page the query answered
+//             not muted) the filters keep, not only the chunk drawn; {oldest} the age of the oldest of them in the first `age` column ("6 d", "-" when
+//             none). With server paging (pageSize) it counts the one page the query answered.
+//             More counts over the same rows: {n:column=value} (rows whose column is that value), {n:column} (rows with a value in it),
+//             {distinct:column} (how many different values); numbers have thousands separators.
+//             "{n:needsWork} need work ({n:decision=open} open) · {n} elements · {distinct:spec} specs". A count ends in |singular|plural to read
+//             with its word: "{n|commit|commits} waiting" is "1 commit waiting" or "3 commits waiting" ({n:column=value|one|many} and {distinct:column|one|many} too)
 //   <column>Muted  a column answered beside another: a value there draws that column's cell muted (e.g. "not reviewed"), no column of its own
 //   narrowValues a list of columns ("age", "review"), or ["yes"] for every one: below 560 px those of them that moved to line 2 show their value only
 //             ("6 d · not reviewed"), no label. Only for columns whose values say what they are; a bare number or a code keeps its label
@@ -62,6 +66,13 @@
 //   groupNotes a column whose " | "-separated items repeat across a group's rows (e.g. the lane harness changes of a run): listed
 //             once under the group's header; each row shows a small marker with the count and the items in its tooltip
 //   filterBy  a column whose values are a choice above the table (filterAll: the label of "every row", default "All")
+//   filters   several filters, each a select over one column, ANDed: a list of "column" or "column=default" (the default as for filterDefault:
+//             "$me" or a literal), e.g. ["owner=$me", "decision=open"]. filterBy/filterDefault stay for one filter
+//   tileFilter a count per value of one column as tiles that are that column's filter: a list of "key=value": column=<column>,
+//             label=<a column holding each value's words>, tier1=<v1,v2> (full-size tiles; the rest are small, in one band), order=<v1,v2,...>
+//             (else count descending). A tile counts the rows as filtered by the OTHER filters; a click sets the column's filter to that value
+//             (aria-pressed), a second click goes back to All; a value with no rows stays, muted, with 0. Example:
+//             "tileFilter": ["column=decision", "label=decisionLabel", "tier1=open,code-differs", "order=open,code-differs,agreed"]
 //   filterDefault the choice the table opens on: "$me" (the value that is this window's person, which the host resolves: first the setting
 //             kton.identity.personName (the short name packages write in owner fields), then the identity's name, its signer label,
 //             the person key's names and id) or a literal value. When no row has it the table shows all, and says
@@ -348,14 +359,14 @@ export function mount(el, ctx) {
     const parts = [element ? MARK_LINE.element(element) : "", files.length ? MARK_LINE.file(files.length, files.some((m) => /\bgone\b/.test(m))) : ""].filter(Boolean);
     return `<p class="wb-mark" data-mark-count>${parts.join(" \u00b7 ")}</p>`;
   };
-  // answerLine: the answer first, under the title: "{n} commits waiting · oldest {oldest}" over the rows counted (not notCounted, not muted)
+  // answerLine: the answer first, under the title, over the rows counted (not notCounted, not muted) after every filter
   const answerLine = (rs) => {
     if (typeof o.answerLine !== "string" || !o.answerLine) return "";
     const counted = rs.filter((r) => !(o.muted && value(r[o.muted])) && !(o.notCounted && value(r[o.notCounted])));
     const ageCol = Array.isArray(o.age) ? o.age[0] : o.age;
     const times = ageCol ? counted.map((r) => Date.parse(value(r[ageCol]))).filter(Number.isFinite) : [];
     const oldest = times.length ? ageOf(new Date(Math.min(...times)).toISOString(), Date.now()) || "-" : "-";
-    return `<p class="answer-line" data-answer-line>${esc(o.answerLine.replace(/\{n\}/g, String(counted.length)).replace(/\{oldest\}/g, oldest))}</p>`;
+    return `<p class="answer-line" data-answer-line>${esc(answerText(o.answerLine, counted, oldest, value))}</p>`;
   };
   const caption = () => (o.caption ? `<p class="kton-muted" data-area-caption>${esc(o.caption)}</p>` : "");
   // one line per rule this query checks: passed, findings (n), or not run (why)
@@ -379,32 +390,48 @@ export function mount(el, ctx) {
   let shownN = chunkN;
   let lastDraw = null;
   const measure = () => (el.clientWidth > 0 ? el.clientWidth < NARROW_PX : narrow);
-  // filterBy: a column whose values are a choice above the table ("All <filterAll>" shows every row); the choice is this block's own
-  // filterVal: undefined until the reader picks (then "" is All); until then filterDefault decides, tried again at every draw
-  let filterVal;
-  let filterNote = "";
+  // filters: one select per column, ANDed. A column's choice is undefined until the reader picks (then "" is All); until then its default
+  // decides, tried again at every draw. The tile column (tileFilter) is a filter too: its tiles and its select are one state.
+  const tile = tileSpecOf(o.tileFilter);
+  const filterSpecs = [];
+  if (Array.isArray(o.filters)) {
+    for (const e of o.filters) {
+      const t = String(e);
+      const i = t.indexOf("=");
+      filterSpecs.push({ col: (i < 0 ? t : t.slice(0, i)).trim(), def: i < 0 ? "" : t.slice(i + 1).trim() });
+    }
+  } else if (o.filterBy) filterSpecs.push({ col: o.filterBy, def: o.filterDefault ?? "" });
+  if (tile && !filterSpecs.some((f) => f.col === tile.column)) filterSpecs.push({ col: tile.column, def: "" });
+  const legacyFilter = !Array.isArray(o.filters) && !tile && filterSpecs.length === 1;
+  const filterVals = {};
   const draw = (vars, rows) => {
     lastDraw = [vars, rows];
     answered = vars;
     narrow = measure();
     let filterHtml = "";
-    if (o.filterBy && vars.includes(o.filterBy)) {
-      const values = [...new Set(rows.map((r) => value(r[o.filterBy])).filter(Boolean))].sort();
-      filterNote = "";
-      if (filterVal === undefined && o.filterDefault) {
-        const me = o.filterDefault === "$me";
-        const wanted = (me ? (Array.isArray(o.filterMe) ? o.filterMe : []) : [String(o.filterDefault)]).map(normName);
+    const all = rows;
+    const chosenOf = {};
+    const active = filterSpecs.filter((f) => f.col && vars.includes(f.col));
+    for (const f of active) {
+      const values = [...new Set(all.map((r) => value(r[f.col])).filter(Boolean))].sort();
+      let note = "";
+      if (filterVals[f.col] === undefined && f.def) {
+        const me = f.def === "$me";
+        const wanted = (me ? (Array.isArray(o.filterMe) ? o.filterMe : []) : [String(f.def)]).map(normName);
         const hit = values.find((v) => wanted.includes(normName(v)));
-        if (hit !== undefined) filterVal = hit;
-        else filterNote = `No rows for ${me ? (o.filterMe?.[0] ?? "this window") : o.filterDefault}, so showing all`;
+        if (hit !== undefined) filterVals[f.col] = hit;
+        else note = `No rows for ${me ? (o.filterMe?.[0] ?? "this window") : f.def}, so showing all`;
       }
-      const chosen = filterVal !== undefined && values.includes(filterVal) ? filterVal : "";
-      if (filterVal && !values.includes(filterVal)) filterVal = ""; // a value that is gone: All
-      if (values.length > 1) filterHtml = `<label class="kton-muted">${esc(String(o.filterBy).charAt(0).toUpperCase() + String(o.filterBy).slice(1))} <select data-filter-by><option value=""${chosen ? "" : " selected"}>${esc(o.filterAll || "All")}</option>${values.map((v) => `<option${v === chosen ? " selected" : ""}>${esc(v)}</option>`).join("")}</select></label>`;
-      if (filterNote) filterHtml += `<span class="kton-muted" data-filter-note>${esc(filterNote)}</span>`;
-      if (chosen) rows = rows.filter((r) => value(r[o.filterBy]) === chosen);
+      const chosen = filterVals[f.col] !== undefined && values.includes(filterVals[f.col]) ? filterVals[f.col] : "";
+      if (filterVals[f.col] && !values.includes(filterVals[f.col])) filterVals[f.col] = ""; // a value that is gone: All
+      chosenOf[f.col] = chosen;
+      if (values.length > 1) filterHtml += `<label class="kton-muted">${esc(String(f.col).charAt(0).toUpperCase() + String(f.col).slice(1))} <select data-filter-by${legacyFilter ? "" : ` data-filter-col="${esc(f.col)}"`}><option value=""${chosen ? "" : " selected"}>${esc(o.filterAll || "All")}</option>${values.map((v) => `<option${v === chosen ? " selected" : ""}>${esc(v)}</option>`).join("")}</select></label>`;
+      if (note) filterHtml += `<span class="kton-muted" data-filter-note>${esc(note)}</span>`;
     }
-    // the answer line counts every row the filter keeps, not only the chunk drawn below (kton-review F1 on #530)
+    // the tiles count the rows as the OTHER filters leave them, so a tile never shrinks because of its own choice
+    const tilesHtml = tile && vars.includes(tile.column) ? tilesFor(tile, all.filter((r) => active.every((f) => f.col === tile.column || !chosenOf[f.col] || value(r[f.col]) === chosenOf[f.col])), all, chosenOf[tile.column] ?? "", value, esc, o) : "";
+    rows = all.filter((r) => active.every((f) => !chosenOf[f.col] || value(r[f.col]) === chosenOf[f.col]));
+    // the answer line counts every row the filters keep, not only the chunk drawn below (kton-review F1 on #530)
     const answer = answerLine(rows);
     const stampMode = o.stamp === "section" || o.stamp === "hide" ? o.stamp : "column";
     const cols = (o.columns && o.columns.length ? o.columns : vars.filter((c) => !(c.endsWith("Label") && vars.includes(c.slice(0, -5))))).filter((c) => vars.includes(c)).filter((c) => !(stampMode !== "column" && c === "stamp") && c !== o.group);
@@ -443,7 +470,7 @@ export function mount(el, ctx) {
     const page = paging
       ? `<div class="kton-pager" data-pager data-page="${back.length + 1}"><span class="kton-muted">Page ${back.length + 1} · rows ${back.length * pageSize + (rows.length ? 1 : 0)}–${back.length * pageSize + rows.length}</span>${back.length ? ` <button type="button" class="small" data-page-prev>Previous</button>` : ""}${pageSize && rows.length >= pageSize ? ` <button type="button" class="small" data-page-next>Next</button>` : ""}</div>`
       : "";
-    el.innerHTML = `${o.title ? `<h3 data-block-title>${esc(o.title)}</h3>` : ""}${answer}${reviewedNote()}${caption()}${filterHtml ? `<div class="kton-refine" data-filter>${filterHtml}</div>` : ""}${markLine(rows)}${ruleStates(rows)}${choices ? `<div class="kton-refine" data-refines>${choices}</div>` : ""}${body}${page}${actButtons()}`;
+    el.innerHTML = `${o.title ? `<h3 data-block-title>${esc(o.title)}</h3>` : ""}${answer}${reviewedNote()}${caption()}${filterHtml ? `<div class="kton-refine" data-filter>${filterHtml}</div>` : ""}${tilesHtml}${markLine(rows)}${ruleStates(rows)}${choices ? `<div class="kton-refine" data-refines>${choices}</div>` : ""}${body}${page}${actButtons()}`;
     for (const mb of el.querySelectorAll(".mb[data-lo]")) for (const k of ["lo", "hi", "pt", "t"]) mb.style.setProperty(`--${k}`, mb.dataset[k]);
     for (const b of el.querySelectorAll("button[data-art]")) {
       b.addEventListener("click", (ev) => {
@@ -500,11 +527,31 @@ export function mount(el, ctx) {
     }
     fitColumns(el);
     for (const th of el.querySelectorAll("th.acts-h:not([data-actw='0'])")) th.style.setProperty("width", `${actsWidth(Number(th.dataset.actw), Number(th.dataset.actmin), el.clientWidth)}px`);
-    el.querySelector("select[data-filter-by]")?.addEventListener("change", (ev) => {
-      filterVal = ev.target.value;
+    const refilter = () => {
       shownN = chunkN;
       draw(lastDraw[0], lastDraw[1]);
-    });
+    };
+    if (legacyFilter) {
+      el.querySelector("select[data-filter-by]")?.addEventListener("change", (ev) => {
+        filterVals[filterSpecs[0].col] = ev.target.value;
+        refilter();
+      });
+    } else {
+      for (const sel of el.querySelectorAll("select[data-filter-col]")) {
+        sel.addEventListener("change", (ev) => {
+          filterVals[sel.dataset.filterCol] = ev.target.value;
+          refilter();
+        });
+      }
+    }
+    // a tile is its column's filter: pressed = chosen, a second click goes back to All
+    for (const b of el.querySelectorAll("button[data-tile]")) {
+      b.addEventListener("click", () => {
+        const v = b.dataset.tile;
+        filterVals[tile.column] = filterVals[tile.column] === v ? "" : v;
+        refilter();
+      });
+    }
     wireActs();
     wireRowActs(rows);
     for (const m of el.querySelectorAll("[data-mark-open]")) {
@@ -890,6 +937,65 @@ export function openOutcome(res) {
   if (!res?.refused && (text === "" || /^(Opened|Shown)\b/.test(text))) return { line: "", full: "" };
   const clause = text.replace(/^not opened:\s*/i, "").split(/[:;]\s|\s\(|\.\s/)[0]?.trim() || text;
   return { line: `Refused: ${clause.length > 60 ? `${clause.slice(0, 59)}…` : clause}`, full: text };
+}
+/** The tileFilter option's "key=value" list: column, label, tier1, order (lists are comma-separated); undefined without a column. */
+export function tileSpecOf(list) {
+  if (!Array.isArray(list)) return undefined;
+  const kv = {};
+  for (const e of list) {
+    const t = String(e);
+    const i = t.indexOf("=");
+    if (i > 0) kv[t.slice(0, i).trim()] = t.slice(i + 1).trim();
+  }
+  if (!kv.column) return undefined;
+  const csv = (x) => (x ? x.split(",").map((v) => v.trim()).filter(Boolean) : []);
+  return { column: kv.column, label: kv.label ?? "", tier1: csv(kv.tier1), order: csv(kv.order) };
+}
+/**
+ * answerLine: {n}, {n:column=value}, {n:column}, {distinct:column}, {oldest}; numbers with thousands separators. A count token may end in
+ * |singular|plural: it then reads the number and the word that fits it, "1 commit" or "3 commits": {n|commit|commits},
+ * {n:decision=open|case|cases}, {distinct:spec|spec|specs}.
+ */
+export function answerText(template, counted, oldest, value) {
+  const num = (n) => Number(n).toLocaleString("en");
+  return template
+    .replace(/\{(n|distinct)(?::([^}|=]+)(?:=([^}|]*))?)?(?:\|([^}|]*)\|([^}|]*))?\}/g, (_m, kind, col, val, one, many) => {
+      const c = col?.trim();
+      const n =
+        kind === "distinct" ? new Set(counted.map((r) => value(r[c])).filter(Boolean)).size
+        : c === undefined ? counted.length
+        : val !== undefined ? counted.filter((r) => value(r[c]) === val.trim()).length
+        : counted.filter((r) => value(r[c]) !== "").length;
+      return one === undefined ? num(n) : `${num(n)} ${n === 1 ? one : many}`;
+    })
+    .replace(/\{oldest\}/g, oldest);
+}
+/**
+ * The tiles of tileFilter: a count per value of the column over `base` (the rows the other filters leave), the label column's words, the order
+ * (order first, then count descending), tier1 values full size and the rest small in one band; the chosen value pressed; a value with no row in
+ * `base` stays with a muted 0.
+ */
+export function tilesFor(t, base, all, chosen, value, esc, o = {}) {
+  const counted = (r) => !(o.muted && value(r[o.muted])) && !(o.notCounted && value(r[o.notCounted]));
+  const counts = new Map();
+  const words = new Map();
+  for (const r of all) {
+    const v = value(r[t.column]);
+    if (!v) continue;
+    if (!counts.has(v)) counts.set(v, 0);
+    if (!words.has(v)) words.set(v, (t.label && value(r[t.label])) || v);
+  }
+  for (const r of base) {
+    const v = value(r[t.column]);
+    if (v && counted(r)) counts.set(v, (counts.get(v) ?? 0) + 1);
+  }
+  const rank = (v) => (t.order.includes(v) ? t.order.indexOf(v) : t.order.length);
+  const values = [...counts.keys()].sort((a, b) => rank(a) - rank(b) || counts.get(b) - counts.get(a) || a.localeCompare(b));
+  const one = (v, size) => `<button type="button" class="tile ${size}${counts.get(v) ? "" : " zero"}" data-tile="${esc(v)}" aria-pressed="${v === chosen ? "true" : "false"}"><span class="tn">${Number(counts.get(v)).toLocaleString("en")}</span><span class="tl">${esc(words.get(v))}</span></button>`;
+  const big = values.filter((v) => t.tier1.includes(v));
+  const small = values.filter((v) => !t.tier1.includes(v));
+  if (!values.length) return "";
+  return `<div class="wb-tiles" data-tiles>${big.length ? `<div class="tiles-big">${big.map((v) => one(v, "big")).join("")}</div>` : ""}${small.length ? `<div class="tiles-small">${small.map((v) => one(v, "small")).join("")}</div>` : ""}</div>`;
 }
 /** A line-2 item or a column of this many characters or fewer keeps its width; only longer ones shrink and ellipsize. */
 export const SHORT_CHARS = 16;

@@ -23,6 +23,12 @@
   "filterBy": "literal",
   "filterAll": "literal",
   "filterDefault": "literal",
+  "filters": {
+   "set": "literal"
+  },
+  "tileFilter": {
+   "set": "literal"
+  },
   "narrowKeep": {
    "set": "literal"
   },
