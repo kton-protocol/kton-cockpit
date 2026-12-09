@@ -21,7 +21,7 @@ fails at the first Then that does not hold; `results/RESULTS.md` lists it with i
   verify their hashes, K1b an exported foton detail, K2a the working-tree status per path, K3 based-on
   signed into the new foton's corpus, like `; based_on:` (decided 09.12.; the "imported foton" claim is a
   template of the recorder's own vocabulary), K4 reading other branches' nekton (kton-cockpit #549);
-- **core**: cockpit as it is; **shim**: the recorder's shim (the failed-open hint, T16).
+- **core**: cockpit as it is; **shim**: the recorder's shim (`recorder/shim/ktontrace.c`, built with gcc; T16 checks its `openfail` record).
 
 These are acceptance cases: they fail until what they name is built. A refusal counts only from a cockpit
 that has the recorder module. T2 and T11 are improve-only; their improve cases are in kton-cockpit-improve
