@@ -85,7 +85,12 @@ export class RunMonitor {
   status(): StatusLine | undefined {
     const n = this.running();
     if (n > 0) {
-      return { text: `$(sync~spin) ${n} ${n === 1 ? "job" : "jobs"} running`, tooltip: "Runs started from the workbench that are queued or running. Click to see the jobs tree in the output channel. A run started over serve stops if this window closes." };
+      // the count says how many run here (this window started them) and how many in another window (same journal, another window's act)
+      const here = [...this.runs.values()].filter((r) => isShellRun(r) && ACTIVE.has(r.state) && this.mine.has(r.id)).length;
+      const other = n - here;
+      const jobs = (k: number) => `${k} ${k === 1 ? "job" : "jobs"}`;
+      const split = here > 0 && other > 0 ? `${jobs(n)} running: ${here} here, ${other} in another window` : here > 0 ? `${jobs(here)} running here` : `${jobs(other)} running in another window`;
+      return { text: `$(sync~spin) ${n} ${n === 1 ? "job" : "jobs"} running`, tooltip: `${split}\nRuns started from the workbench that are queued or running. Click to see the jobs tree in the output channel. A run started over serve stops if this window closes.` };
     }
     const f = this.failedUnseen();
     if (f > 0) {

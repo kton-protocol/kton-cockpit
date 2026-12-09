@@ -328,7 +328,7 @@ export function mount(el, ctx) {
   const actButtons = () =>
     acts.length && !perRow
       ? `<div class="kton-act" data-area-acts>${acts
-          .map((a, i) => `<button type="button" class="${actClasses(acts)[i]}" data-act="${i}" data-testid="act-${esc(a.control?.name ?? a.intent)}"${blockedFor(a) ? ` disabled data-blocked data-tip="${esc(blockedFor(a))}"` : ""}>${esc(a.label ?? a.intent)}</button>`)
+          .map((a, i) => `<button type="button" class="${actClasses(acts)[i]}" data-act="${i}" data-testid="act-${esc(a.control?.name ?? a.intent)}"${blockedFor(a) ? ` disabled data-blocked data-tip="${esc(blockedFor(a))}"` : typeof a.tip === "string" && a.tip ? ` data-tip="${esc(a.tip)}"` : ""}>${esc(a.label ?? a.intent)}</button>`)
           .join("")}<span class="kton-muted" data-act-out></span></div>`
       : "";
   const wireActs = () => {

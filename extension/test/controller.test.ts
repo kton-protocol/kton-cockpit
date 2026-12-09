@@ -4095,3 +4095,14 @@ test("jobs: events back after a gap: the list is read once, since the cockpit's 
   await wb.refresh();
   assert.equal(calls.list, after, "and only once: events carry it on");
 });
+
+test("jobs: the status item's tooltip splits the running count into here and in another window", async () => {
+  const { t } = runsTransport({ available: true });
+  const { h, wb, ev } = await withEvents(true, t as never);
+  await startRun(wb);
+  ev.run({ phase: "started", id: "other-window", kind: "workflow", state: "running", origin: { ...ACT_ORIGIN, identity: "qa-decider", act: "other" } });
+  assert.equal(h.status.get("jobs"), "$(sync~spin) 2 jobs running");
+  assert.match(h.statusTip.get("jobs") ?? "", /^2 jobs running: 1 here, 1 in another window\n/);
+  ev.run({ phase: "finished", id: "run-20261209T100000Z-abcdef0123456789", kind: "workflow", state: "succeeded" });
+  assert.match(h.statusTip.get("jobs") ?? "", /^1 job running in another window\n/);
+});

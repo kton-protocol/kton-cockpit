@@ -269,7 +269,9 @@ export function render(root, basePlan, host, initialState = {}, onState = () => 
     mountBody(rec);
     for (const act of u.acts ?? []) {
       const bar = el("div", { class: "kton-act" });
-      const b = el("button", { type: "button", "data-intent": act.intent }, act.label);
+      // a host may add a tip per act to the plan it sends (what the act does, what stops it): the button's
+      // tooltip, as plain text (an attribute, never markup); anything but a non-empty string is ignored
+      const b = el("button", { type: "button", "data-intent": act.intent, ...(typeof act.tip === "string" && act.tip ? { title: act.tip } : {}) }, act.label);
       const note = el("span", { class: "kton-act-note", role: "status" });
       // a host-held outcome (the frame may have reloaded meanwhile): shown, never written to the state
       const held = Object.values(acts).filter((a) => a.use === u.key && a.intent === act.intent).pop();

@@ -508,6 +508,8 @@ export interface Transport {
   workflowRun(req: WorkflowRunRequest): Promise<Outcome<Readonly<Record<string, unknown>>>>;
   /** Whether this cockpit reports runs (the feature word `runs` of `version --json` / initialize): without it the shell calls none of the run methods. */
   runsAvailable?(): Promise<boolean>;
+  /** Whether a run act starts in the background over serve (and so stops when the window's connection ends): the run goes over serve only for a cockpit that reports `runs` on the stdio connection; the command line waits for it. */
+  runsInBackground?(): Promise<boolean>;
   /** `run/list {origin?, limit?}` (CLI: `workflow runs`): newest first; RUNS_UNAVAILABLE, nothing sent, without the feature. */
   runList?(req?: { readonly origin?: Readonly<Record<string, unknown>>; readonly limit?: number }): Promise<Outcome<RunRecord[]>>;
   /** `run/status {id}` (CLI: `workflow status`); RUNS_UNAVAILABLE without the feature. */
