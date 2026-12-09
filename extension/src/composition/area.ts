@@ -275,9 +275,15 @@ export class PackagesArea {
         for (const v of this.loaded.versions) {
           const key = `package:${v.name}#versions`;
           const h8 = (r: string) => r.replace(/^sha256:/, "").slice(0, 8);
-          const message = `Package ${v.name}: using ${h8(v.used)}, not ${v.others.map(h8).join(", ")} (${v.others.length + 1} versions allowed; keep one in the allow list)`;
+          // the allow list holds the package id once for every revision, and there is no remove verb: keeping one version means deleting
+          // the other installs' directories and committing that (shown relative to the repository)
+          const rel = (d: string) => d.replace(/^.*?(\.kton\/packages\/)/, "$1");
+          const dirs = (v.dirs ?? []).map(rel);
+          const shown = dirs.length > 3 ? `${dirs.slice(0, 3).join(", ")}, …` : dirs.join(", ");
+          const hint = dirs.length > 0 ? `; remove the older installs: ${shown} (delete each directory and commit)` : "";
+          const message = `Package ${v.name}: using ${h8(v.used)}, not ${v.others.map(h8).join(", ")} (${v.others.length + 1} versions installed${hint})`;
           refused.add(key);
-          this.problems?.report({ key, kind: "package", where: v.name, message, lines: [message] });
+          this.problems?.report({ key, kind: "package", where: v.name, message, lines: [message, ...(dirs.length > 0 ? ["remove the older installs (delete each directory and commit):", ...dirs.map((d) => `  ${d}`)] : [])] });
         }
         this.problems?.endPass("package:");
         // a package that loads now (or is gone) is no problem any more
