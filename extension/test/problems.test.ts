@@ -471,3 +471,16 @@ test("inventory: a refusal raised while loading a row shows on that row only, on
   assert.match(byRev(js.pkg.revision)?.refused[0]?.reason ?? "", /viewers\/table\/index\.js/);
   assert.deepEqual([byRev(good.pkg.revision)?.state, byRev(good.pkg.revision)?.refused.length], ["installed, not loaded", 0], "the other row of the name is not marked by it");
 });
+
+test("inventory: a refusal raised while loading a row is not borrowed by a listing-refused row of the same name", async () => {
+  const { loadPackages } = await import("../src/packages/model.js");
+  const { deriveInventory } = await import("../src/arch/inventory.js");
+  const one = slotted("1");
+  const js = slotted("2", (p, b) => (p === "viewers/table/index.js" ? Buffer.from("export function mount(el) { el.textContent = 'tampered'; }") : b));
+  const bad = { ...one.pkg, package: `sha256:${"b".repeat(64)}`, dir: ".kton/packages/other", refused: [{ file: "", code: "package.seal", reason: "seal broken" }] };
+  const listing = { packages: [bad, js.pkg] } as UiListing;
+  const loaded = await loadPackages(listing, reader(one, js));
+  assert.equal(loaded.refusals.filter((r) => r.atLoad).length, 1, "the loaded row fails at load");
+  const inv = deriveInventory({ listing, loaded, templates: [], queries: [] });
+  assert.deepEqual(inv.packages.map((p) => [p.state, p.refused.map((r) => r.code)]), [["refused", ["package.seal"]], ["refused", [loaded.refusals.find((r) => r.atLoad)?.code]]], "each row its own refusals, once");
+});

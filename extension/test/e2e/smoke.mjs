@@ -191,7 +191,8 @@ async function diagnostics(name) {
     for (const f of existsSync(d) ? readdirSync(d, { withFileTypes: true }) : []) f.isDirectory() ? walk(`${d}/${f.name}`) : /kton cockpit workbench\.log$/.test(f.name) && files.push(`${d}/${f.name}`);
   };
   walk(`${WORK}/cs/data/logs`);
-  const output = files.map((f) => readFileSync(f, "utf8")).join("\n").split("\n").slice(-400).join("\n");
+  // oldest first, so the last lines are the newest window's (a name order puts window10 before window2)
+  const output = files.sort((a, b) => statSync(a).mtimeMs - statSync(b).mtimeMs).map((f) => readFileSync(f, "utf8")).join("\n").split("\n").slice(-400).join("\n");
   writeFileSync(`${OUT}/${name}.json`, JSON.stringify({ notifications, output }, null, 2));
   current?.checks.push({ ok: true, message: `diagnostics written: ${name}.json (${notifications.length} notifications, ${output.split("\n").length} output lines)` });
 }
