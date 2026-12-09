@@ -495,6 +495,8 @@ func WorkflowRun(ctx context.Context, c *cockpit.Cockpit, in WorkflowRunRequest)
 			out.Bindings[r.hole] = in.Bindings[r.hole] // the range as given; the step's record names its files
 		}
 	}
+	// A range's folder is the run's own, used only while it runs: gone however the run ends (ADR-030).
+	defer removeRanges(cfg, ranges)
 	// From here the run runs: it is in the jobs journal, and its end is recorded however it ends.
 	out.RunID = in.RunID
 	if out.RunID == "" {
@@ -529,9 +531,13 @@ func WorkflowRun(ctx context.Context, c *cockpit.Cockpit, in WorkflowRunRequest)
 			}
 		}
 		// The step's own conditions (a VM it ran on, a session): literal in the package, recorded on
-		// every run of it, so the record says it was conditional (kton SPEC §6.2).
+		// every run of it, so the record says it was conditional (kton SPEC §6.2). The files a range
+		// staged are recorded by hash and not committed, and leave the work tree after the step: their
+		// bytes follow from the range (ADR-030).
+		regen, slots := rangeStaged(ranges, st.Stage)
 		pub, err := c.Publish(ctx, cockpit.PublishRequest{Cmd: st.Cmd, Inputs: st.Inputs, Outputs: st.Outputs,
-			Conditions: StepConditions(b.Ray.Step(st.ID))})
+			Conditions: StepConditions(b.Ray.Step(st.ID)), Regenerable: regen})
+		removeSlots(cfg, slots)
 		if err != nil {
 			return nil, fmt.Errorf("step %s: %w", st.ID, err)
 		}

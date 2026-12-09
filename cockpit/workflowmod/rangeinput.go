@@ -6,7 +6,9 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
+	"strings"
 
 	"github.com/gitmick/ktonpkg"
 
@@ -94,4 +96,37 @@ func writeRanges(ctx context.Context, cfg *config.Config, ranges []rangeInput) (
 		}
 	}
 	return nil
+}
+
+// rangeStaged are the staged files that came from a range, and the slot folders they were staged into.
+func rangeStaged(ranges []rangeInput, stage []ktonpkg.Stage) (files, slots []string) {
+	for _, sg := range stage {
+		for _, r := range ranges {
+			rel, ok := strings.CutPrefix(sg.From, r.dir+"/")
+			if !ok {
+				continue
+			}
+			files = append(files, sg.To)
+			if slot := strings.TrimSuffix(sg.To, "/"+rel); !slices.Contains(slots, slot) {
+				slots = append(slots, slot)
+			}
+		}
+	}
+	return files, slots
+}
+
+// removeSlots removes the slot folders a range was staged into, once the step is published.
+func removeSlots(cfg *config.Config, slots []string) {
+	for _, s := range slots {
+		_ = os.RemoveAll(filepath.Join(cfg.RepoRoot, filepath.FromSlash(s)))
+	}
+}
+
+// removeRanges removes the folders the ranges were written into, and .range when nothing else is in it.
+func removeRanges(cfg *config.Config, ranges []rangeInput) {
+	for _, r := range ranges {
+		dir := filepath.Join(cfg.RepoRoot, filepath.FromSlash(r.dir))
+		_ = os.RemoveAll(dir)
+		_ = os.Remove(filepath.Dir(dir)) // only when empty
+	}
 }

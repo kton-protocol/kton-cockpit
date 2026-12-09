@@ -42,3 +42,9 @@ func (r *Repo) MakeRangeHistory(t *testing.T) RangeHistory {
 	slices.Sort(h.Range)
 	return h
 }
+
+// Git runs git in the working repository and returns its output, trimmed.
+func (r *Repo) Git(t *testing.T, args ...string) string {
+	t.Helper()
+	return git(t, r.Root, args...)
+}

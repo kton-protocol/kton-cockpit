@@ -141,4 +141,10 @@ func TestListen_ARangeValueBindsAFolderHole(t *testing.T) {
 			t.Errorf("the step's record names no %s of the range: %v", p, named)
 		}
 	}
+	if tracked := f.r.Git(t, "ls-files", "--", dir); strings.Contains(tracked, "/check/commits/") {
+		t.Errorf("the range's files were committed:\n%s", tracked)
+	}
+	if st := f.r.Git(t, "status", "--porcelain", "--untracked-files=all", "--", dir); st != "" {
+		t.Errorf("the run's folder is not clean:\n%s", st)
+	}
 }

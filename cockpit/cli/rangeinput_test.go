@@ -18,6 +18,8 @@ import (
 	pregistry "kton.dev/plankton/registry"
 
 	"github.com/kton-protocol/kton-cockpit/cockpit"
+	"github.com/kton-protocol/kton-cockpit/cockpit/backend"
+	gitbackend "github.com/kton-protocol/kton-cockpit/cockpit/backend/git"
 	"github.com/kton-protocol/kton-cockpit/cockpit/testrepo"
 	"github.com/kton-protocol/kton-cockpit/cockpit/workflowmod"
 )
@@ -118,27 +120,46 @@ func TestWorkflowRun_ARangeBindsAFolderHoleAndTheStepReadsIt(t *testing.T) {
 	for _, in := range f.Inputs {
 		inputs[in.Path] = in.Hash
 	}
+	// The record names every file of the slot by the hash the range's writer gives it: written again from
+	// the range alone, the files are the ones the step was given (ADR-030 item 8).
 	slot := path.Join("work", "r1", "read", "range")
+	again := filepath.Join(t.TempDir(), "range")
+	if err := (gitbackend.Backend{}).WriteRange(context.Background(), backend.Repo{Dir: r.Root}, h.Since, h.Commit, again); err != nil {
+		t.Fatal(err)
+	}
 	var files int
-	err = filepath.WalkDir(filepath.Join(r.Root, filepath.FromSlash(slot)), func(p string, d os.DirEntry, err error) error {
+	err = filepath.WalkDir(again, func(p string, d os.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
 			return err
 		}
-		rel, _ := filepath.Rel(r.Root, p)
+		rel, _ := filepath.Rel(again, p)
 		b, _ := os.ReadFile(p)
 		files++
-		if inputs[filepath.ToSlash(rel)] != core.HashBytes(b) {
-			t.Errorf("the record does not name %s by its hash", rel)
+		if got := inputs[path.Join(slot, filepath.ToSlash(rel))]; got != core.HashBytes(b) {
+			t.Errorf("the record names %s as %q, the writer gives %s", rel, got, core.HashBytes(b))
 		}
 		return nil
 	})
 	if err != nil || files < 8 {
-		t.Fatalf("the slot: %d files, %v", files, err)
+		t.Fatalf("the range written again: %d files, %v", files, err)
 	}
-	for _, p := range []string{"shallow", "HEAD", "config", "refs/heads/range", "refs/range/since", "refs/range/boundary/" + h.Since, "refs/range/boundary/" + h.Base} {
-		if _, ok := inputs[path.Join(slot, p)]; !ok {
-			t.Errorf("the record names no input %s", p)
+	var named int
+	for p := range inputs {
+		if strings.HasPrefix(p, slot+"/") {
+			named++
 		}
+	}
+	if named != files {
+		t.Errorf("the record names %d files of the slot, the range has %d", named, files)
+	}
+
+	// Recorded, not committed, and gone from the work tree: nothing of the range enters history, and the run's
+	// folder is clean (ADR-030 item 8).
+	if tracked := r.Git(t, "ls-files", "--", "work/r1"); strings.Contains(tracked, "/range/") || strings.Contains(tracked, ".range") {
+		t.Errorf("the range's files were committed:\n%s", tracked)
+	}
+	if st := r.Git(t, "status", "--porcelain", "--untracked-files=all", "--", "work/r1"); st != "" {
+		t.Errorf("the run's folder is not clean:\n%s", st)
 	}
 }
 

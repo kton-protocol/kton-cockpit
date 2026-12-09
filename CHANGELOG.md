@@ -6,7 +6,8 @@
 
 - **A git-range input (ADR-030):** a folder hole bound to `range:<since>..<C>` (full commit hashes; `workflow run
   --bind`, Go bindings, MCP alike) is given the commits `since..C` of this checkout as a shallow bare repository
-  of plain files in `<run>/.range/<hole>/`, staged as declared inputs and recorded by hash. The git backend writes
+  of plain files in `<run>/.range/<hole>/`, staged as declared inputs and recorded by hash, never committed (its
+  bytes follow from the range; `PublishRequest.Regenerable`, Go only) and removed from the work tree after the run. The git backend writes
   it through the new optional port `backend.RangeWriter`: a deterministic pack (no deltas, stored blocks, hash
   order) and index, the boundary commits with their full trees, `shallow`, `refs/heads/range`,
   `refs/range/since`, `refs/range/boundary/<hash>`, `HEAD` and `config`, so one range gives the same input hashes

@@ -756,10 +756,18 @@ folder only so a diff has a base: the range is `git log range --not --glob='refs
 step MUST exclude every boundary commit, not only `since` (`since..range` also lists the fork point of a
 branch merged after `since`). `git diff since range` is the change the range made.
 
-Known limit: objects are stored uncompressed, so the folder is about the size of the range's objects plus one
-full tree per boundary commit.
+The folder's files MUST be recorded by hash and MUST NOT be committed or located: their bytes follow from the
+range, which the record names, so anyone holding the repository writes them again byte for byte with the same
+`RangeWriter` on the same range, and committing them would add nothing a reproduction needs. The core takes
+such files as `PublishRequest.Regenerable` (Go only; each must be one of the inputs, else `argument`). The run
+MUST remove a step's staged range files once the step is published, and `<run>/.range/<hole>/` when the run
+ends, however it ends, so nothing of a range stays in the work tree or enters history.
+
+Known limit: objects are stored uncompressed, so while a step runs the folder takes about the size of the
+range's objects plus one full tree per boundary commit on disk, twice (written, then staged).
 
 > **Checked by:** `TestWorkflowRun_ARangeBindsAFolderHoleAndTheStepReadsIt`,
+> `TestPublish_ARegenerableInputIsRecordedNotCommitted`,
 > `TestWorkflowRun_ARangeIsRefusedBeforeAnythingIsStaged`, `TestMCP_ADeclaredToolTakesARangeForAFolderOnly`,
 > `TestRangeBindings_RebindTheFolderHoleToTheRunsRangeFolder`,
 > `TestRangeBindings_RefusedWithoutAWriterAndOutsideAFolderHole`, `TestBinding_TakesTwoFullHashesOnly`,
@@ -2006,6 +2014,7 @@ Known limit: on a case-insensitive file system a write to another case of a hidd
 
 A folder bound to a git range (§7.5) is declared inputs like any other folder: its files are in `Step.Paths`
 and the host executor copies them like any input; no executor reads `.git`, and `Step.Hide` is unchanged.
+They are recorded by hash and not committed (§7.5), which changes nothing for an executor.
 
 > **Checked by:** `TestWorkflowRun_ARangeBindsAFolderHoleAndTheStepReadsIt`.
 
