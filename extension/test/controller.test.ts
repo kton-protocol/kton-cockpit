@@ -882,17 +882,69 @@ test("S4.4 / S4.6: an intent cannot change the kind, and say is no act; neither 
   assert.equal(h.dialogs.length, 0);
 });
 
-test("held acts: an outcome is replayed in the next set after a reload, and dropped once the frame reported its state", async () => {
+test("held acts: an outcome is replayed in every set after a reload, also after the frame reported its state, until the use's next act or the panel's close", async () => {
   const { h, wb } = await setup({}, withTestPackage());
   const c = await openTestShell(h, wb);
+  const actsOf = () => (c.posted.filter((m) => (m as { type: string }).type === "kton:set").at(-1) as { state: { acts: Record<string, { status: string; use: string }> } }).state.acts;
   await intent(c, { id: "r#x.1", kind: "record", from: "acts#probe", about: sha("1"), control: { package: "kton-web-test", name: "test-record" } });
   c.onMessage({ type: "kton:ready" }); // the webview was discarded and came back
-  const set = c.posted.at(-1) as { state: { acts: Record<string, { status: string }> } };
-  assert.equal(set.state.acts["r#x.1"]?.status, "done");
+  assert.equal(actsOf()["r#x.1"]?.status, "done");
+  // two sets in a row, the first frame's state between them (a second set comes from an index move just after a reload): the note is in both
+  c.onMessage({ type: "kton:state", state: { parts: {} } });
+  c.onMessage({ type: "kton:ready" });
+  assert.equal(actsOf()["r#x.1"]?.status, "done", "the second set still carries it");
+  // a set after the frame reported its state: still there (a frame's own acts are never taken)
   c.onMessage({ type: "kton:state", state: { parts: {}, acts: { forged: {} } } });
   c.onMessage({ type: "kton:ready" });
-  const again = c.posted.at(-1) as { state: Record<string, unknown> & { acts: Record<string, unknown> } };
-  assert.deepEqual(again.state.acts, {}, "dropped after delivery; a frame's own acts are never taken");
+  assert.deepEqual(Object.keys(actsOf()), ["r#x.1"], "held after the state; the forged one is never taken");
+  // the use's next act starts: the old outcome is over, a newer act's state is never overridden by it; its own outcome replaces it
+  let release: (v: boolean) => void = () => undefined;
+  h.signDialog = (id: string, title: string, detail: string) => {
+    h.dialogs.push({ id, title, detail });
+    return new Promise<boolean>((r) => (release = r));
+  };
+  c.onMessage({ type: "kton:intent", intent: { id: "s#x.2", kind: "sign", from: "acts#probe", about: sha("1"), control: { package: "kton-web-test", name: "test-decision" } } });
+  await new Promise((r) => setImmediate(r));
+  c.onMessage({ type: "kton:ready" });
+  assert.deepEqual(actsOf(), {}, "the next act is running: the old outcome is not replayed over it");
+  release(true);
+  for (let n = 0; n < 8; n++) await new Promise((r) => setImmediate(r));
+  assert.deepEqual(Object.keys(actsOf()), ["s#x.2"], "its own outcome replaced the old one");
+});
+
+test("held acts: one use's next act leaves another use's outcome alone", async () => {
+  const { Acts } = await import("../src/composition/host.js");
+  const a = new Acts();
+  a.record("1", { use: "one#a", status: "done" });
+  a.record("2", { use: "two#b", status: "done" });
+  a.clearUse("one#a");
+  assert.deepEqual(Object.keys(a.forSet()), ["2"]);
+  assert.deepEqual(Object.keys(a.forSet()), ["2"], "forSet drops nothing");
+});
+
+test("held acts: closing the panel drops them: the reopened panel's first set carries none", async () => {
+  const t = withTestPackage();
+  const { h, wb } = await setup({}, t);
+  const c = await openTestShell(h, wb);
+  await intent(c, { id: "r#x.1", kind: "record", from: "acts#probe", about: sha("1"), control: { package: "kton-web-test", name: "test-record" } });
+  const fixtures = t.fixtures;
+  t.fixtures = [];
+  await wb.refresh(); // the package is no longer admitted: the panel closes
+  assert.equal(h.closed.length, 1);
+  t.fixtures = fixtures;
+  await wb.refresh();
+  const again = await openTestShell(h, wb);
+  assert.deepEqual((again.posted.find((m) => (m as { type: string }).type === "kton:set") as { state: { acts: object } }).state.acts, {});
+});
+
+test("held acts: a set that carries held outcomes is logged once with their number; a set without any is not", async () => {
+  const { h, wb } = await setup({}, withTestPackage());
+  const c = await openTestShell(h, wb);
+  const sets = () => h.logs.filter((l) => l.startsWith("set sent: "));
+  assert.deepEqual(sets(), []);
+  await intent(c, { id: "r#x.1", kind: "record", from: "acts#probe", about: sha("1"), control: { package: "kton-web-test", name: "test-record" } });
+  c.onMessage({ type: "kton:ready" });
+  assert.deepEqual(sets(), ["set sent: kton-web-test/test-shell (1 held act outcome)"]);
 });
 
 test("S5.4: a package that is no longer admitted closes its open panel at the next poll", async () => {
@@ -3483,4 +3535,21 @@ test("a failed poll logs whether its error was shown: the first time shown, the 
     "poll failed: the answer is not JSON (error shown)",
   ]);
   assert.equal(h.errors.filter((e) => /The workbench cannot read the cockpit/.test(e)).length, 2, "the toasts follow the log");
+});
+
+test("held acts: two acts of one use overlap (a second dialog from the reloaded frame): the older one ending last is not held over the newer", async () => {
+  const { h, wb } = await setup({}, withTestPackage());
+  const c = await openTestShell(h, wb);
+  const actsOf = () => (c.posted.filter((m) => (m as { type: string }).type === "kton:set").at(-1) as { state: { acts: Record<string, { status: string; result?: { message?: string } }> } }).state.acts;
+  const releases: Array<(v: boolean) => void> = [];
+  h.signDialog = (id: string, title: string, detail: string) => { h.dialogs.push({ id, title, detail }); return new Promise<boolean>((r) => releases.push(r)); };
+  const sign = (id: string) => c.onMessage({ type: "kton:intent", intent: { id, kind: "sign", from: "acts#probe", about: sha("1"), control: { package: "kton-web-test", name: "test-decision" } } });
+  sign("s#old"); await new Promise((r) => setImmediate(r));
+  sign("s#new"); await new Promise((r) => setImmediate(r));
+  assert.equal(releases.length, 2, "two dialogs are open");
+  releases[1]?.(true); for (let n = 0; n < 8; n++) await new Promise((r) => setImmediate(r));
+  releases[0]?.(false); for (let n = 0; n < 8; n++) await new Promise((r) => setImmediate(r));
+  c.onMessage({ type: "kton:ready" });
+  assert.deepEqual(Object.keys(actsOf()), ["s#new"], "only the newest act's outcome is held");
+  assert.match(actsOf()["s#new"]?.result?.message ?? "", /^Signed: /, "the view never says 'Not signed' for a claim that was signed");
 });

@@ -356,20 +356,28 @@ export function withoutActs(state: unknown): Record<string, unknown> {
   return rest;
 }
 
-/** Host-held act outcomes: in a set only, dropped on the first kton:state after the set that carried them (H16). */
+/**
+ * Host-held act outcomes: what an act of a use ended with, kept for the frame (it may have been reloaded while the dialog took its
+ * column) and replayed in EVERY set until that use's next act starts or the panel closes. The frame only shows them, never writes
+ * them to its state, so a replay is idempotent. (They were dropped on the first state after a set; a second set, which an index move
+ * sends within the first render, then drew the view without the note.)
+ */
 export class Acts {
   private readonly entries = new Map<string, Record<string, unknown>>();
-  private delivered = new Set<string>();
+  /** the act each use started last: only its outcome is held (an older act of the use that ends after it is over) */
+  private readonly newest = new Map<unknown, string>();
   record(id: string, entry: Record<string, unknown>): void {
+    const n = this.newest.get(entry["use"]);
+    if (n !== undefined && n !== id) return; // a newer act of this use has started since: this outcome is not held over it
     this.entries.set(id, entry);
   }
-  forSet(): Record<string, unknown> {
-    this.delivered = new Set(this.entries.keys());
-    return Object.fromEntries(this.entries);
+  /** A use's next act `id` starts: what its earlier acts ended with is over (never another use's), and only this act's outcome is held from now. */
+  clearUse(use: string | undefined, id?: string): void {
+    if (id !== undefined) this.newest.set(use, id);
+    for (const [k, e] of this.entries) if (e["use"] === use) this.entries.delete(k);
   }
-  received(): void {
-    for (const id of this.delivered) this.entries.delete(id);
-    this.delivered = new Set();
+  forSet(): Record<string, unknown> {
+    return Object.fromEntries(this.entries);
   }
   get size(): number {
     return this.entries.size;
@@ -571,7 +579,6 @@ export class CompositionHost {
   readonly acts = new Acts();
   /** every message this host received, by type (tests, and the e2e's "the host sees no sibling messages") */
   readonly seen: Array<{ type: string; cap?: string; kind?: string; use?: string }> = [];
-  private setPending = false;
   /** how many times the frame said ready: an act that ends after a reload must reach the new frame (H8) */
   private loads = 0;
   /**
@@ -639,8 +646,6 @@ export class CompositionHost {
         this.state = withoutActs(m["state"]);
         this.ui.keep?.(this.state);
         this.ui.changed?.();
-        if (this.setPending) this.acts.received();
-        this.setPending = false;
         // a var change that guards a use (or frees it) changes which acts the frame may offer: a new set
         if (this.loads > 0 && JSON.stringify([...this.guarded()]) !== this.sentGuard) this.sendSet();
         return;
@@ -793,7 +798,9 @@ export class CompositionHost {
   }
 
   private sendSet(): void {
-    this.setPending = true;
+    const held = this.acts.size;
+    // held outcomes ride every set until the use's next act: say when a set carries some (sets without any are not logged)
+    if (held > 0) this.ui.log(`set sent: ${this.plan.root.package}/${this.plan.root.composition} (${held} held act outcome${held === 1 ? "" : "s"})`);
     // the state is host-held as the frame reported it: vars and layout ({tab, ratio}), never acts (H8: held apart);
     // the last signature of this view rides along, so a frame reloaded after the dialog still confirms it
     this.ui.post({ type: "kton:set", state: { ...this.state, acts: this.acts.forSet() }, plan: this.framePlan(), host: { name: "vscode", provides: VSCODE_PROVIDES, narrow: NARROW_PX }, ...(this.lastSigned ? { signed: this.lastSigned } : {}), ...(this.signedActs.length ? { signedActs: this.signedActs } : {}), ...(this.warning ? { warning: this.warning } : {}), ...(this.reads.length ? { reads: this.reads } : {}) });
@@ -1120,6 +1127,8 @@ export class CompositionHost {
   private async intentInner(i: Intent): Promise<void> {
     const held = i.kind === "sign" || i.kind === "record" || i.kind === "run" || i.kind === "host";
     const loadsAtStart = this.loads;
+    // this use's next act starts: its last outcome is over, and an older act of the use that ends after this one is not held over it
+    if (held) this.acts.clearUse(i.from, i.id);
     const refuse = (why: string) => {
       this.ui.log(`composition: ${i.kind} refused: ${why}`);
       this.ui.post({ type: "kton:refused", what: i.id, why });
