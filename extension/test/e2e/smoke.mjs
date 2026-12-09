@@ -2387,7 +2387,7 @@ if (seed.w?.proposal && selected("W")) {
     await closeEditors();
   });
 
-  await step("W", 19, "references (D25): Insert reference… sits under the prose field; the pick lists what the window opened under its group; the full id and a space land at the cursor; the live check names the known id and flags an unknown one", async () => {
+  await step("W", 19, "references (D25): Insert reference… sits under the prose field; the pick lists the claims the window shows under their group; the full id and a space land at the cursor; the live check names the known id and flags an unknown one", async () => {
     await closeEditors();
     await runCommand("kton workbench: compose");
     await pickQuick("requests");
@@ -2401,8 +2401,11 @@ if (seed.w?.proposal && selected("W")) {
     check((await f.locator('[data-testid="insert-title"]').count()) === 0 && (await f.locator('[data-testid="insert-about"]').count()) === 0, "no button under the title or the about field");
     await text.fill("see: ");
     await btn.click();
-    // the pick: its title and placeholder, the group's separator, the opened item (label, 'kind · age', 'sha256 <8 hex>')
-    await page.locator(".quick-input-list").getByText("Opened in this view", { exact: true }).first().waitFor({ timeout: 30000 });
+    // the pick: its title and placeholder, the group's separator, an item (label, 'kind · age', 'sha256 <8 hex>')
+    // the pick has the group of the claims the window shows; "Opened in this view" is there only when this window instance opened evidence
+    // (an artifact opened before the window was rebuilt is not known to the new one), so it is noted, never required
+    await page.locator(".quick-input-list").getByText("Claims here", { exact: true }).first().waitFor({ timeout: 30000 });
+    current.checks.push({ ok: true, message: `${(await page.locator(".quick-input-list").getByText("Opened in this view", { exact: true }).count()) > 0 ? "the pick has" : "the pick has no"} an 'Opened in this view' group (evidence opened in this window instance)` });
     check((await page.locator(".quick-input-titlebar").getByText("Insert a reference").count()) >= 1, "the pick is titled 'Insert a reference'");
     check((await page.locator(".quick-input-box input").first().getAttribute("placeholder")) === "Type a title or hex", "its placeholder reads 'Type a title or hex'");
     const item = page.locator(".quick-input-list .monaco-list-row", { hasText: "sha256 " }).first();
