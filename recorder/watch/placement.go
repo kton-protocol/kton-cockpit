@@ -103,11 +103,80 @@ type Placer struct {
 	Budget time.Duration // the most a story's placements may take
 
 	mu      sync.Mutex
-	seals   map[string]*seal           // scope id → seal
-	missed  map[string]time.Time       // scope id → when it was not found
-	placed  map[string]placedAt        // repo \x00 sha256 → placement
-	chains  map[string][]Level         // scope id → its whole, trusted chain
-	records map[string]map[string]bool // record id → the input hashes it names (records never change)
+	seals   map[string]*seal               // scope id → seal
+	missed  map[string]time.Time           // scope id → when it was not found
+	placed  map[string]placedAt            // repo \x00 sha256 → placement
+	chains  map[string][]Level             // scope id → its whole, trusted chain
+	records map[string]map[string]bool     // record id → the input hashes it names (records never change)
+	unread  map[string]map[string]unreadAt // repo → federation source → when an answer last could not read it
+}
+
+// UnreadSource is a federation source an answer went past because it could not be read (cockpit ask's
+// unreadSources, since kton-cockpit #554): the answer is partial without it.
+type UnreadSource struct {
+	Name   string `json:"name"`
+	Code   string `json:"code,omitempty"`
+	Reason string `json:"reason,omitempty"`
+}
+
+type unreadAt struct {
+	s  UnreadSource
+	at time.Time
+}
+
+// ask is pl.Ask, noting the federation sources the answer could not read, so whatever is built from it
+// can say it is partial (unreadSince).
+func (pl *Placer) ask(ctx context.Context, repo string, q map[string]string) ([]byte, error) {
+	b, err := pl.Ask(ctx, repo, q)
+	var a struct {
+		UnreadSources []UnreadSource `json:"unreadSources"`
+	}
+	if len(b) > 0 && json.Unmarshal(b, &a) == nil && len(a.UnreadSources) > 0 {
+		now := pl.Now()
+		pl.mu.Lock()
+		if pl.unread == nil {
+			pl.unread = map[string]map[string]unreadAt{}
+		}
+		if pl.unread[repo] == nil {
+			pl.unread[repo] = map[string]unreadAt{}
+		}
+		for _, u := range a.UnreadSources {
+			pl.unread[repo][u.Name] = unreadAt{u, now}
+		}
+		pl.mu.Unlock()
+	}
+	return b, err
+}
+
+// unreadSince is every source an answer for repo could not read at or after t, by name.
+func (pl *Placer) unreadSince(repo string, t time.Time) []UnreadSource {
+	if pl == nil {
+		return nil
+	}
+	pl.mu.Lock()
+	defer pl.mu.Unlock()
+	var out []UnreadSource
+	for _, u := range pl.unread[repo] {
+		if !u.at.Before(t) {
+			out = append(out, u.s)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out
+}
+
+// UnreadSince is unreadSince for callers outside the package (the MCP story).
+func (pl *Placer) UnreadSince(repo string, t time.Time) []UnreadSource {
+	return pl.unreadSince(repo, t)
+}
+
+// NotReadGap is the story's gap line for a source an answer could not read.
+func NotReadGap(u UnreadSource) string {
+	g := "not read: federation source " + u.Name
+	if u.Reason != "" {
+		g += " (" + u.Reason + ")"
+	}
+	return g + "; what it holds is missing from this answer"
 }
 
 type placedAt struct {
@@ -117,7 +186,7 @@ type placedAt struct {
 
 func NewPlacer(ask Asker) *Placer {
 	return &Placer{Ask: ask, Now: time.Now, Keep: time.Minute, Budget: 10 * time.Second,
-		seals: map[string]*seal{}, missed: map[string]time.Time{}, placed: map[string]placedAt{}, chains: map[string][]Level{}, records: map[string]map[string]bool{}}
+		seals: map[string]*seal{}, missed: map[string]time.Time{}, placed: map[string]placedAt{}, chains: map[string][]Level{}, records: map[string]map[string]bool{}, unread: map[string]map[string]unreadAt{}}
 }
 
 // dirSources are the repository itself and the federation sources of kind dir, in config order.
@@ -158,8 +227,9 @@ func (pl *Placer) sealOf(ctx context.Context, srcs [][2]string, scope string) *s
 	if missed && pl.Now().Sub(at) < pl.Keep {
 		return nil
 	}
+	start := pl.Now()
 	for _, src := range srcs {
-		b, err := pl.Ask(ctx, src[1], map[string]string{"query": "scope", "ref": scope})
+		b, err := pl.ask(ctx, src[1], map[string]string{"query": "scope", "ref": scope})
 		if err != nil {
 			continue
 		}
@@ -172,11 +242,16 @@ func (pl *Placer) sealOf(ctx context.Context, srcs [][2]string, scope string) *s
 	if ctx.Err() != nil {
 		return nil // out of time: not a finding about the seed
 	}
+	// A seed not found while a source went unread is not a finding: it may be in that source.
+	partial := false
+	for _, src := range srcs {
+		partial = partial || len(pl.unreadSince(src[1], start)) > 0
+	}
 	pl.mu.Lock()
 	if s != nil {
 		pl.seals[scope] = s
 		delete(pl.missed, scope)
-	} else {
+	} else if !partial {
 		pl.missed[scope] = pl.Now()
 	}
 	pl.mu.Unlock()
@@ -193,8 +268,11 @@ func (pl *Placer) Place(ctx context.Context, repo, path, sum string) Placement {
 		c.p.Path = path
 		return c.p
 	}
+	start := pl.Now()
 	p := pl.place(ctx, repo, path, sum)
-	if ctx.Err() == nil { // an answer cut short is not kept
+	// an answer cut short is not kept, nor one built past a source it could not read: the next story asks
+	// again and says so (kton-review on #565)
+	if ctx.Err() == nil && len(pl.unreadSince(repo, start)) == 0 {
 		pl.mu.Lock()
 		pl.placed[key] = placedAt{p, pl.Now()}
 		pl.mu.Unlock()
@@ -208,7 +286,7 @@ func (pl *Placer) place(ctx context.Context, repo, path, sum string) Placement {
 		p.Note = "not a cockpit repository"
 		return p
 	}
-	b, err := pl.Ask(ctx, repo, map[string]string{"query": "producer", "ref": "sha256:" + sum})
+	b, err := pl.ask(ctx, repo, map[string]string{"query": "producer", "ref": "sha256:" + sum})
 	if err != nil {
 		p.Note = "the cockpit did not answer"
 		if ctx.Err() != nil {
@@ -234,7 +312,7 @@ func (pl *Placer) place(ctx context.Context, repo, path, sum string) Placement {
 		return p
 	}
 	p.Placed = true
-	b, err = pl.Ask(ctx, repo, map[string]string{"query": "about", "ref": p.Foton})
+	b, err = pl.ask(ctx, repo, map[string]string{"query": "about", "ref": p.Foton})
 	var about struct {
 		Included []string
 		Records  []struct{ ID, Tier string }
@@ -307,15 +385,17 @@ func (pl *Placer) chainOf(ctx context.Context, repo, scope string) (levels []Lev
 	if refused && pl.Now().Sub(when) < pl.Keep {
 		return nil, "", false
 	}
+	start := pl.Now()
 	notFederated := func() ([]Level, string, bool) {
-		if ctx.Err() == nil {
+		// not kept when cut short, or when a source went unread: the seed may be there
+		if ctx.Err() == nil && len(pl.unreadSince(repo, start)) == 0 {
 			pl.mu.Lock()
 			pl.missed["chain:"+scope] = pl.Now()
 			pl.mu.Unlock()
 		}
 		return nil, "", false
 	}
-	b, err := pl.Ask(ctx, repo, map[string]string{"query": "scope", "ref": scope})
+	b, err := pl.ask(ctx, repo, map[string]string{"query": "scope", "ref": scope})
 	if err != nil {
 		return notFederated()
 	}
