@@ -192,6 +192,10 @@ class FakeHost implements UiHost {
   refChoice: string | undefined;
   refActive: Array<string | undefined> = [];
   async pickReference(title: string, placeholder: string, items: readonly import("../src/ui/refs.js").RefPickItem[], active?: string): Promise<string | undefined> { this.refPicks.push({ title, placeholder, items }); this.refActive.push(active); return this.refChoice; }
+  pickedFile: string | undefined;
+  files = new Set<string>();
+  async pickFile() { return this.pickedFile; }
+  async fileExists(p: string) { return this.files.has(p); }
   commitFacts = new Map<string, { sha: string; subject: string; author: string; date: string }>();
   recents = new Map<string, Array<{ sha: string; subject: string; author: string; date: string }>>();
   async commitFact(repo: string, sha: string) { return this.commitFacts.get(`${repo}@${sha}`); }
@@ -3871,4 +3875,16 @@ test("commit pick: Compose Pick on reviews.ref fills the value with its name fir
   assert.ok(lines.some((l) => /Commit referenced<\/h2>.*recent one/.test(l)), "a readable commit: its subject");
   assert.ok(lines.some((l) => /can't be read on this host/.test(l)), "one this host cannot read: the warning");
   assert.ok(lines.some((l) => l === ""), "other text: no line");
+});
+
+test("commit pick: |free offers Pick a file… (the workspace file pick fills the repo-relative path) and the dialog says '<path> · file' for a path that exists", async () => {
+  const { t, h, wb } = await cpSetup();
+  h.refChoice = "file:";
+  h.pickedFile = "docs/spec.md";
+  h.files.add("docs/spec.md");
+  assert.equal(await wb.signAct(CP_CONTROL, sha("1"), {}, "Review", undefined, { picks: [cpPick({ free: true })] }), "signed");
+  assert.equal(t.says.at(-1)?.fields?.["ref"], "docs/spec.md");
+  assert.equal(h.inputAsked, 0);
+  assert.deepEqual(h.refPicks[0]?.items.slice(-2).map((i) => i.label), ["Pick a file…", "Type something else…"]);
+  assert.match(h.dialogs.at(-1)?.detail ?? "", /Commit referenced:\n {2}docs\/spec\.md · file/);
 });

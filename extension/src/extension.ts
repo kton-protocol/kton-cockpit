@@ -598,6 +598,27 @@ class VsHost implements UiHost {
   postToPanel(key: string, msg: unknown): void {
     void this.panels.get(key)?.webview.postMessage(msg);
   }
+  async pickFile(): Promise<string | undefined> {
+    const folder = vscode.workspace.workspaceFolders?.[0];
+    const got = await vscode.window.showOpenDialog({ canSelectMany: false, canSelectFolders: false, ...(folder ? { defaultUri: folder.uri } : {}), openLabel: "Pick file" });
+    const uri = got?.[0];
+    if (!uri) return undefined;
+    const inside = vscode.workspace.getWorkspaceFolder(uri);
+    if (!inside) {
+      void vscode.window.showErrorMessage("That file is outside the workspace; pick one inside it.");
+      return undefined;
+    }
+    return vscode.workspace.asRelativePath(uri, false);
+  }
+  async fileExists(path: string): Promise<boolean> {
+    const folder = vscode.workspace.workspaceFolders?.[0];
+    if (!folder) return false;
+    try {
+      return ((await vscode.workspace.fs.stat(vscode.Uri.joinPath(folder.uri, path))).type & vscode.FileType.File) !== 0;
+    } catch {
+      return false;
+    }
+  }
   recentCommits(repo: string, branch: string | undefined, n: number) {
     return recentCommits(sourcesDir(), repo, branch, n, sourceAliases());
   }
