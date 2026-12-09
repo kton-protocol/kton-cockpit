@@ -30,6 +30,9 @@ type InstallRequest struct {
 	// Allow also admits the package in this repository's configuration (claims.allowedPackages), so
 	// its templates and queries are in use. The operator's decision, made explicitly.
 	Allow bool `json:"allow,omitempty" jsonschema:"also add the package to claims.allowedPackages, so its templates and queries are used"`
+	// As names the key of identity.keyring that signs what the install signs (its scope's seed and the
+	// installed claim), as say --as takes it (SPEC §8.7); empty for the checkout's own key.
+	As string `json:"as,omitempty" jsonschema:"optional: sign the scope seed and the installed claim as this key of identity.keyring (<name>-claims.key), as say --as takes it"`
 	// Via is the module installing the package (ADR-015 section 1). A package whose profile a linked
 	// module claims is that module's to install: plain install refuses it and names the command.
 	Via string `json:"-"`
@@ -71,9 +74,14 @@ func Install(ctx context.Context, c *cockpit.Cockpit, in InstallRequest) (*Insta
 	if err != nil {
 		return nil, err
 	}
-	// The key that signs the installed claim is opened before anything is written: a locked one (no
-	// passphrase, or a wrong one) refuses the install with the repository as it was (ADR-021 section 4).
-	if err := cockpit.UnlockKeys(binaries.New(cfg), cfg.NektonKey); err != nil {
+	// The key that signs the scope's seed and the installed claim is named (--as, checked as say --as checks
+	// it) and opened before anything is written: an unknown or untrusted name, or a locked key (no
+	// passphrase, or a wrong one), refuses the install with the repository as it was (ADR-021 section 4).
+	signKey, err := cockpit.KeyAs(cfg, in.As)
+	if err != nil {
+		return nil, err
+	}
+	if err := cockpit.UnlockKeys(binaries.New(cfg), signKey); err != nil {
 		return nil, err
 	}
 	// An install writes the package folder, the configuration, the package's records, its scope's seed
@@ -166,7 +174,7 @@ func Install(ctx context.Context, c *cockpit.Cockpit, in InstallRequest) (*Insta
 		return nil, cockpit.Refuse("io", "", "%v", err)
 	}
 	r := binaries.New(cfg)
-	if err := cockpit.UnlockKeys(r, cfg.NektonKey); err != nil {
+	if err := cockpit.UnlockKeys(r, signKey); err != nil {
 		return nil, err
 	}
 	if _, err := kept.Install(rev.Label, cfg.PlanktonDir, cfg.NektonDir); err != nil {
@@ -177,12 +185,12 @@ func Install(ctx context.Context, c *cockpit.Cockpit, in InstallRequest) (*Insta
 	ctx = cockpit.AfterStored(ctx)
 
 	scopeName := p.Name + "@" + rev.Label
-	scopeID, err := r.OwnScope(ctx, scopeName, cfg.NektonKey)
+	scopeID, err := r.OwnScope(ctx, scopeName, signKey)
 	if err != nil {
 		return nil, cockpit.Refuse("scope.ambiguous", "", "%v", err)
 	}
 	if scopeID == "" {
-		if scopeID, err = r.SeedScope(ctx, scopeName, cfg.NektonKey, ""); err != nil {
+		if scopeID, err = r.SeedScope(ctx, scopeName, signKey, ""); err != nil {
 			return nil, cockpit.Refuse("kernel", "", "opening the scope %s: %v", scopeName, err)
 		}
 	}
@@ -199,7 +207,7 @@ func Install(ctx context.Context, c *cockpit.Cockpit, in InstallRequest) (*Insta
 	if recorded != "" {
 		out.ClaimID = recorded // installed before and said so; saying it again would only repeat it
 	} else if cockpit.AllowsTemplate(cfg, installedTemplate) {
-		said, err := cockpit.SayIn(ctx, cfg, r, out.Revision, installedTemplate, map[string]string{
+		said, err := cockpit.SayIn(ctx, cfg, r, signKey, out.Revision, installedTemplate, map[string]string{
 			"package": out.Package, "seal": out.Seal, "head": out.Head, "ray": rayOrPackage(out),
 			"name": out.Name, "label": out.Label,
 		}, scopeName)

@@ -257,7 +257,9 @@ func (c *Cockpit) Say(ctx context.Context, in SayRequest) (*SayResult, error) {
 	}
 	defer releaseClaims()
 	tr.Mark("the claims lock")
-	chain, head, viaKernel, cerr := resolveChain(ctx, r, cfg, in.Scope)
+	// An installation's scope is found by the seed of the key this claim is signed with (install --as
+	// seeds it with that key).
+	chain, head, viaKernel, cerr := resolveChainOf(ctx, r, cfg, in.Scope, signKey)
 	if viaKernel {
 		tr.Mark("the scope's head (kernel, scope files)")
 	} else {
@@ -557,14 +559,19 @@ func determineReproductionLevel(ctx context.Context, cfg *config.Config, r *bina
 }
 
 // SayIn writes a claim from an allowed template into a scope of this repository, through the same path
-// say takes for its chain. The caller holds the claims lock (binaries.Runner.LockClaims).
-func SayIn(ctx context.Context, cfg *config.Config, r *binaries.Runner, subject, template string,
+// say takes for its chain, signed with signKey (KeyAs; empty for the checkout's nekton_key). A scope
+// this repository opened for an installation is the one signKey seeded. The caller holds the claims
+// lock (binaries.Runner.LockClaims).
+func SayIn(ctx context.Context, cfg *config.Config, r *binaries.Runner, signKey, subject, template string,
 	fields map[string]string, scopeName string) (string, error) {
-	chain, _, _, cerr := resolveChain(ctx, r, cfg, scopeName)
+	if signKey == "" {
+		signKey = cfg.NektonKey
+	}
+	chain, _, _, cerr := resolveChainOf(ctx, r, cfg, scopeName, signKey)
 	if cerr != "" {
 		return "", Refuse("scope.unknown", "", "%s", cerr)
 	}
-	id, err := r.Annotate(ctx, subject, template, fields, cfg.NektonKey, chain)
+	id, err := r.Annotate(ctx, subject, template, fields, signKey, chain)
 	if err != nil {
 		return "", Refuse("kernel", "", "nekton annotate failed: %v", err)
 	}
@@ -590,17 +597,34 @@ func SayIn(ctx context.Context, cfg *config.Config, r *binaries.Runner, subject,
 //
 // Where completeness IS judged is the read path: `cockpit_ask` with query "scope".
 func resolveChain(ctx context.Context, r *binaries.Runner, cfg *config.Config, name string) (*binaries.Chain, *binaries.ScopeHead, bool, string) {
+	return resolveChainOf(ctx, r, cfg, name, cfg.NektonKey)
+}
+
+// resolveChainOf is resolveChain with the key whose seed names an installation's scope first, the
+// checkout's own key after it.
+func resolveChainOf(ctx context.Context, r *binaries.Runner, cfg *config.Config, name, ownKey string) (*binaries.Chain, *binaries.ScopeHead, bool, string) {
 	if name == "" {
 		return nil, nil, false, ""
 	}
 	scope, configured, ok := cfg.ScopeID(name)
 	if !ok {
 		// A scope this repository opened for an installation (`cockpit install`) is named by its
-		// seed and needs no configuration entry: install is the operator's act that opened it.
-		if own, err := r.OwnScope(ctx, name, cfg.NektonKey); err != nil {
-			return nil, nil, false, err.Error()
-		} else if own != "" {
-			scope, ok = own, true
+		// seed and needs no configuration entry: install is the operator's act that opened it. It is
+		// found by the seed of the key the claim is signed with (install --as seeds it with that key),
+		// else by the checkout's own seed, as before --as.
+		keys := []string{ownKey}
+		if ownKey != cfg.NektonKey {
+			keys = append(keys, cfg.NektonKey)
+		}
+		for _, k := range keys {
+			own, err := r.OwnScope(ctx, name, k)
+			if err != nil {
+				return nil, nil, false, err.Error()
+			}
+			if own != "" {
+				scope, ok = own, true
+				break
+			}
 		}
 	}
 	if !ok {
