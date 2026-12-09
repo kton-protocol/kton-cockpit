@@ -58,16 +58,38 @@ func isPartialID(v string) bool {
 	return !ok
 }
 
+// isBareHex says v is hex digits and nothing else.
+func isBareHex(v string) bool {
+	return v != "" && strings.Trim(strings.ToLower(v), "0123456789abcdef") == ""
+}
+
+// isRefValue says v may be the value of a ref field (SPEC §8): a record or claim named by its whole id
+// (sha256: and 64 hex digits), or something named by IRI as a subject may be. A bare hex string, a short
+// id or any other text is not: the kernel would sign it as a literal that links to nothing (coordination
+// 20cdcf99, v0.5.28 dry run).
+func isRefValue(v string) bool {
+	if strings.HasPrefix(strings.ToLower(v), "sha256:") {
+		_, ok := core.NormalizeContentHash(v)
+		return ok
+	}
+	return IsIRI(v)
+}
+
 // fullIDHint names the one record or claim a short id is the start of, so the refusal says which id to
 // paste; "" when none or more than one is. A short id is never signed in its place: a prefix that is
 // unique today need not be tomorrow. Only this repository's own registry is searched, as it is on disk
 // (no source is fetched to word a refusal), and only what a trusted key signed is offered (kton-review
 // N1/N2 on #230).
 func fullIDHint(ctx context.Context, cfg *config.Config, v string) string {
-	if !isPartialID(v) {
+	prefix := strings.ToLower(strings.TrimRight(strings.TrimSpace(v), ".…"))
+	switch {
+	case isPartialID(v):
+	case isBareHex(prefix):
+		// A ref given as bare hex digits is the start of an id without its sha256: (coordination 20cdcf99).
+		prefix = "sha256:" + prefix
+	default:
 		return ""
 	}
-	prefix := strings.ToLower(strings.TrimRight(strings.TrimSpace(v), ".…"))
 	hexPart := strings.TrimPrefix(prefix, "sha256:")
 	if len(hexPart) < 6 || strings.Trim(hexPart, "0123456789abcdef") != "" {
 		return ""
