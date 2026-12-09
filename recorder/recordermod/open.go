@@ -19,7 +19,7 @@ func recorded(ctx context.Context, c *cockpit.Cockpit, path, id string) (cockpit
 }
 
 func recordedIn(ctx context.Context, c *cockpit.Cockpit, path, id string) (cockpit.FotonFile, []byte, *cockpit.Foton, error) {
-	f, err := c.Foton(ctx, id)
+	f, err := fotonOf(ctx, c, id)
 	if err != nil {
 		return cockpit.FotonFile{}, nil, nil, err
 	}

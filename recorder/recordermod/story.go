@@ -76,7 +76,7 @@ func cmdStory(ctx context.Context, args []string) error {
 			return
 		}
 		seen[id] = true
-		f, err := c.Foton(ctx, id)
+		f, err := fotonOf(ctx, c, id)
 		if err != nil {
 			return
 		}
