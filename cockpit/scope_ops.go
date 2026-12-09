@@ -125,6 +125,8 @@ func (c *Cockpit) ScopeSeed(ctx context.Context, req ScopeSeedRequest) (*ScopeSe
 	if err != nil {
 		return nil, err
 	}
+	// The seed is in the store: it is committed whatever the caller cancels (SPEC §6).
+	ctx = AfterStored(ctx)
 	res := &ScopeSeedResult{
 		Name: name, ID: id, Parent: parentID,
 		ConfigLine: fmt.Sprintf("\"claims\": { \"scopes\": { %q: %q } }", name, id),
@@ -229,6 +231,8 @@ func (c *Cockpit) ScopeSeal(ctx context.Context, req ScopeSealRequest) (*ScopeSe
 	if err != nil {
 		return nil, err
 	}
+	// The seal is in the store: it is committed whatever the caller cancels (SPEC §6).
+	ctx = AfterStored(ctx)
 	releaseClaims()
 	res.Head, res.ChainLength, res.ClaimID = childHead.Heads[0], childHead.ChainLength, claimID
 	if _, err := PersistStrict(ctx, cfg, []string{config.Rel("nekton")}, "scope: seal "+name); err != nil {

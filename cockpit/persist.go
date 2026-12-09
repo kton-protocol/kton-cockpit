@@ -14,12 +14,14 @@ import (
 	"github.com/kton-protocol/kton-cockpit/internal/recordhook"
 )
 
-// afterStored is the context a write runs under once its record or claims are stored: the caller's
+// AfterStored is the context a write runs under once its record or claims are stored: the caller's
 // values without its cancel or deadline. What is stored is then committed, never left uncommitted
 // because the caller gave up, and git is never killed mid-commit, which would leave .git/index.lock
 // behind for every later write (SPEC §6). The steps that go to the network bound themselves instead:
 // the hooks by hookWait (runHooks), git push by gitops' pushWait. Every other step is local.
-func afterStored(ctx context.Context) context.Context { return context.WithoutCancel(ctx) }
+// Every write that stores and then persists takes it, a module's too (a ray's claim, an install, a
+// query run), so it is exported.
+func AfterStored(ctx context.Context) context.Context { return context.WithoutCancel(ctx) }
 
 // hookWait bounds the record hooks (evidence, the anchor) of one record after it is stored. The anchor's
 // Rekor round trip is bounded by the kernel per request (30 s, kton's sigstore client); this bounds what
