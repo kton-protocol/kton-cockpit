@@ -140,7 +140,11 @@ recorder check-out (#551) and workbench changes. Reviewed by kton-review.
   the JSON form alike. The own registry is never gone past; a source that was read and holds a record the union
   does not take still fails the read; `sparql`, `feed`, `show` and `federation add` still fail on an unreadable
   source. Go: `binaries.ReadPast`, `cockpit.UnreadLine`. A git source's error names the git command that failed
-  (`git fetch: …`, was `git --git-dir: …`).
+  (`git fetch: …`, was `git --git-dir: …`). What reads through `ask` keeps the list: `workflow propose` and
+  `run list` print the same lines on stderr; the listener refuses a pass whose rules were read past a source
+  (`source.unreadable`, SPEC §12.7), so it runs nothing and moves no cursor until the rules are read whole;
+  `say`'s "used so far" hint is left out rather than given from part of the sources. The MCP tool's
+  description names `unreadSources`.
   **Migration:** an `ask` that exited 2 (`kernel`) because one source could not be read now exits 0 with
   `unreadSources` set; a script that relied on the failure checks `unreadSources` instead.
 

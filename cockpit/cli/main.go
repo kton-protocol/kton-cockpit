@@ -328,7 +328,9 @@ func mcpServer(ctx context.Context, o mcpOptions) (*mcp.Server, error) {
 			"each with its signer, and the cursor to ask from next. " +
 			"query kept (ref: a claim id or a unique start of it) returns the files the claim is about as its say " +
 			"recorded them (record local, shared or none), each with current (same, changed, gone), here (the signed " +
-			"bytes are in this checkout's stores) and signed (the claim carries the hash).",
+			"bytes are in this checkout's stores) and signed (the claim carries the hash). " +
+			"Every answer but sparql and feed names in unreadSources each federation source it could not read, with " +
+			"why: what such a source holds is not in the answer.",
 	}, mcpsurface.Handler(c.Ask))
 
 	// A verb added after the first three (ADR-009) is on the surface only where the configuration turns
