@@ -571,6 +571,8 @@ async function openReview(title, label, pkg) {
 }
 const P1_TITLE = "Which build goes to qualification?";
 const shell = () => frameWithSel('[data-composition="kton-web-test/test-shell"]');
+/** Wait until the probe output `k` shows `text`; the shell frame is looked up again at every read (the page is drawn again when a held act outcome is sent, and a locator on the old frame never resolves). */
+const probeShows = (k, text, timeout = PT(15000)) => until(`probe ${k} shows ${text}`, async () => (await probeOut(k)).toLowerCase().includes(text), timeout);
 const probeOut = async (k) => (await (await shell()).locator(`[data-use="acts#probe"] [data-probe-out="${k}"]`).textContent()) ?? "";
 
 await step("S5", 1, "a package's review-view entry is offered on a proposal and opens its composition from the checked package", async () => {
@@ -620,7 +622,7 @@ await step("S4", 3, "a record act is written with the agent key, with no dialog"
 await step("S4", 4, "an intent that names a decision control under record is refused: the intent cannot change the kind", async () => {
   const before = (await templateClaims("test-note", P.P1)).length;
   await (await shell()).locator('[data-use="acts#probe"] button[data-probe-do="kind"]').click();
-  await (await shell()).locator('[data-use="acts#probe"] [data-probe-out="kind"]', { hasText: "refused" }).waitFor({ timeout: PT(15000) });
+  await probeShows("kind", "refused");
   check(/cannot change the kind/.test(await probeOut("kind")), "refused with the reason", "…cannot change the kind", await probeOut("kind"));
   check((await templateClaims("test-note", P.P1)).length === before, "nothing was signed", before, (await templateClaims("test-note", P.P1)).length);
 });
@@ -628,10 +630,10 @@ await step("S4", 4, "an intent that names a decision control under record is ref
 await step("S4", 6, "say is no act of the shell; a capability the viewer does not declare is refused in the frame", async () => {
   const f = await shell();
   await f.locator('[data-use="acts#probe"] button[data-probe-do="say"]').click();
-  await f.locator('[data-use="acts#probe"] [data-probe-out="say"]', { hasText: "refused" }).waitFor({ timeout: PT(15000) });
+  await probeShows("say", "refused");
   check(/say is not an act this shell performs/.test(await probeOut("say")), "say refused by the host", "say is not an act…", await probeOut("say"));
   await f.locator('[data-use="acts#probe"] button[data-probe-do="cap"]').click();
-  await f.locator('[data-use="acts#probe"] [data-probe-out="cap"]', { hasText: "refused" }).waitFor({ timeout: PT(15000) });
+  await probeShows("cap", "refused");
   check(/does not declare sign@1/.test(await probeOut("cap")), "sign@1 refused before it left the frame", "…does not declare sign@1", await probeOut("cap"));
   await shot("s4-refused-intents");
 });
@@ -2503,7 +2505,7 @@ if (seed.w?.proposal && selected("W")) {
   await step("W", 21, "claim checks (the claim-check slot): a claim whose ref names another template's claim shows the package's problem under its ref line, marked, with the answer line; a clean claim says 'checked, no problems'; a check that cannot run says so and is no problem", async () => {
     if (!W.chkBad) return void console.log("skipped W.21: the claim-check slot needs ktonpkg v0.11.3 in the scope CLI (KTONPKG_HOST_REF) and in the cockpit; the package checks was not installed");
     // the page is drawn again when a check answers (a new webview frame), so a frame is looked up again at every read, never kept
-    const claimFrame = () => frameWithSel('[data-testid="claim-title"]', 5000);
+    const claimFrame = () => frameWithSel('[data-testid="claim-title"]', PT(30000));
     const openClaimPage = async (id) => {
       await closeEditors();
       await runCommand("kton workbench: open by id");
