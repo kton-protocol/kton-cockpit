@@ -9,7 +9,7 @@ import type { QueryInfo, TemplateInfo } from "../transport/port.js";
 /** the manifest allows at most this many levels of nested parts */
 export const MAX_DEPTH = 8;
 
-export type PackageState = "admitted" | "not admitted" | "refused";
+export type PackageState = "admitted" | "installed, not used" | "not admitted" | "refused";
 
 export interface Ref {
   readonly package: string;
@@ -417,11 +417,13 @@ export function deriveInventory(input: InventoryInput): Inventory {
   const uses = new Map<string, Set<string>>();
   const usedBy = new Map<string, Set<string>>();
   const link = (m: Map<string, Set<string>>, a: string, b: string): void => void m.set(a, new Set([...(m.get(a) ?? []), b]));
+  // another allowed version of the name is the one in use: this row is installed, not used (its content is not the loaded package's)
+  const unused = new Set((loaded.versions ?? []).flatMap((v) => v.others));
   const packages: PackageRow[] = listing.packages.map((p: UiPackage) => {
     const who = p.name || p.dir;
     const loadRefused = refusedAtLoad.get(who) ?? [];
     const refused = [...p.refused, ...loadRefused];
-    const state: PackageState = refused.length ? "refused" : p.allowed ? "admitted" : "not admitted";
+    const state: PackageState = refused.length ? "refused" : !p.allowed ? "not admitted" : unused.has(p.revision) ? "installed, not used" : "admitted";
     const shown = state === "admitted";
     const mine = shown ? loaded.packages[p.name] : undefined;
     if (shown) {

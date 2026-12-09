@@ -148,7 +148,7 @@ test("arch: head: eyebrow with the registry and the cockpit, the time read, the 
 });
 
 test("arch: empty states say what will appear; a world with nothing installed still plans", async () => {
-  const o: ArchOptions = { ...opts({ total: ok(0), scopes: ok([]), config: ok({ path: "/r/.kton/cockpit.config.json", sessionId: "s", config: {} }), federation: ok([]), templates: ok([]) }), loaded: { packages: {}, entries: [], controls: new Map(), refusals: [], notAdmitted: [], byHash: new Map() }, listing: { packages: [] }, templates: [], queries: [] };
+  const o: ArchOptions = { ...opts({ total: ok(0), scopes: ok([]), config: ok({ path: "/r/.kton/cockpit.config.json", sessionId: "s", config: {} }), federation: ok([]), templates: ok([]) }), loaded: { packages: {}, entries: [], controls: new Map(), refusals: [], notAdmitted: [], versions: [], byHash: new Map() }, listing: { packages: [] }, templates: [], queries: [] };
   const b = archComposition(o);
   const d = b.decl as unknown as Decl;
   const text = (id: string) => (d.parts[1]?.parts?.flatMap((t) => t.blocks).find((x) => x["id"] === id) as { options: { emptyText: string } }).options.emptyText;

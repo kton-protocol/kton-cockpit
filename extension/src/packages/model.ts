@@ -82,6 +82,8 @@ export interface Loaded {
   readonly entries: readonly SlotEntry[];
   readonly controls: ReadonlyMap<string, Control>;
   readonly refusals: readonly PackageRefusal[];
+  /** names with more than one allowed version: the revision loaded and the revisions left unused (a problem, and "installed, not used" in the architecture view) */
+  readonly versions: ReadonlyArray<{ readonly name: string; readonly used: string; readonly others: readonly string[] }>;
   /** installed, not admitted (claims.allowedPackages): shown, never loaded */
   readonly notAdmitted: readonly string[];
   /** the content hash of each member a package's content role holds, for content@1 */
@@ -372,6 +374,14 @@ async function loadOne(p: UiPackage, read: ReadBlob, vendored: ReadonlyMap<strin
   return { pkg, controls };
 }
 
+/**
+ * Which of several allowed versions of one package name is the one in use: the one the cockpit marks `current`, else the last listed
+ * (what `packages[name]` kept before). The one place to change when `ui list` says it.
+ */
+export function pickVersion(versions: readonly UiPackage[]): UiPackage {
+  return versions.find((v) => v.current === true) ?? (versions[versions.length - 1] as UiPackage);
+}
+
 /** Load every admitted package of a listing. Never throws for a package: its refusal is listed instead. */
 export async function loadPackages(listing: UiListing, read: ReadBlob, vendored: ReadonlyMap<string, ViewerTree> = new Map(), blobs: Blobs = {}): Promise<Loaded> {
   const packages: Record<string, MirrorPackage> = {};
@@ -379,6 +389,16 @@ export async function loadPackages(listing: UiListing, read: ReadBlob, vendored:
   const controls = new Map<string, Control>();
   const refusals: PackageRefusal[] = [];
   const notAdmitted: string[] = [];
+  const versions: Array<{ name: string; used: string; others: string[] }> = [];
+  // one version per name: the others are not loaded (no packages, entries or controls of theirs)
+  const allowedOf = new Map<string, UiPackage[]>();
+  for (const p of listing.packages) if (!p.refused.length && p.allowed) allowedOf.set(p.name || p.dir, [...(allowedOf.get(p.name || p.dir) ?? []), p]);
+  const used = new Set<UiPackage>();
+  for (const [name, vs] of allowedOf) {
+    const one = pickVersion(vs);
+    used.add(one);
+    if (vs.length > 1) versions.push({ name, used: one.revision, others: vs.filter((v) => v !== one).map((v) => v.revision) });
+  }
   const byHash = new Map<string, Map<string, PackageFile>>();
   for (const p of listing.packages) {
     const who = p.name || p.dir;
@@ -390,6 +410,7 @@ export async function loadPackages(listing: UiListing, read: ReadBlob, vendored:
       notAdmitted.push(who);
       continue;
     }
+    if (!used.has(p)) continue;
     try {
       const own = new Map<string, { pkg: string; hash: string; type: string }>();
       const { pkg, controls: cs } = await loadOne(p, read, vendored, own, blobs);
@@ -407,7 +428,7 @@ export async function loadPackages(listing: UiListing, read: ReadBlob, vendored:
     }
   }
   entries.sort((a, b) => (a.order ?? 0) - (b.order ?? 0) || a.package.localeCompare(b.package) || a.file.localeCompare(b.file));
-  return { packages, entries, controls, refusals, notAdmitted, byHash };
+  return { packages, entries, controls, refusals, notAdmitted, versions, byHash };
 }
 
 /** Another package's sealed revision an act's control is in (ktonpkg v0.9.13 `from`: {package, at, head}). */

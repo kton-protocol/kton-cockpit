@@ -46,6 +46,7 @@ export function fixture() {
     controls: new Map([["alpha/approve", control("alpha", "approve", "note")]]),
     refusals: [],
     notAdmitted: ["gamma"],
+    versions: [],
     byHash: new Map(),
   };
   const listing: UiListing = {
