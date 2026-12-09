@@ -76,6 +76,11 @@ export interface SlotEntry extends UiEntry {
 export interface PackageRefusal extends Refusal {
   /** the package's name, or its dir when it has none */
   readonly package: string;
+  /** the listing row it belongs to (its revision and dir), so one row's refusal is never another row's of the same name */
+  readonly revision?: string;
+  readonly dir?: string;
+  /** raised while loading that row (not copied from the listing's own `refused`) */
+  readonly atLoad?: true;
 }
 export interface Loaded {
   readonly packages: Readonly<Record<string, MirrorPackage>>;
@@ -422,7 +427,7 @@ export async function loadPackages(listing: UiListing, read: ReadBlob, vendored:
     const who = p.name || p.dir;
     if (folded.has(p)) continue; // a version of a name that loads, not a refusal
     if (p.refused.length) {
-      for (const r of p.refused) refusals.push({ ...r, package: who });
+      for (const r of p.refused) refusals.push({ ...r, package: who, revision: p.revision, dir: p.dir });
       continue;
     }
     if (!p.allowed) {
@@ -443,7 +448,7 @@ export async function loadPackages(listing: UiListing, read: ReadBlob, vendored:
       for (const e of p.ui) entries.push({ ...e, package: p.name, revision: p.revision });
     } catch (e) {
       if (!(e instanceof Refuse)) throw e;
-      refusals.push({ package: who, file: e.file, code: e.code, reason: e.message });
+      refusals.push({ package: who, revision: p.revision, dir: p.dir, atLoad: true, file: e.file, code: e.code, reason: e.message });
     }
   }
   entries.sort((a, b) => (a.order ?? 0) - (b.order ?? 0) || a.package.localeCompare(b.package) || a.file.localeCompare(b.file));

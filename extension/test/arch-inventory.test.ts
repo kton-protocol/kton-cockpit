@@ -91,7 +91,7 @@ test("inventory: not admitted and refused packages are rows with their state and
 
 test("inventory: a package refused at load shows its load reasons and stays out of the counts", () => {
   const f = fixture();
-  const loaded: Loaded = { ...f.loaded, packages: { alpha: f.loaded.packages["alpha"] as MirrorPackage }, refusals: [{ package: "beta", file: "ui/blocks/card.json", code: "viewer.pin", reason: "pin does not match" }] };
+  const loaded: Loaded = { ...f.loaded, packages: { alpha: f.loaded.packages["alpha"] as MirrorPackage }, refusals: [{ package: "beta", revision: f.listing.packages.find((p) => p.name === "beta")?.revision ?? "", dir: f.listing.packages.find((p) => p.name === "beta")?.dir ?? "", atLoad: true, file: "ui/blocks/card.json", code: "viewer.pin", reason: "pin does not match" }] };
   const inv = deriveInventory({ ...f, loaded });
   const beta = inv.packages.find((p) => p.name === "beta");
   assert.equal(beta?.state, "refused");

@@ -438,3 +438,36 @@ test("unusable: another package of the same name (another package id), refused a
   await w.area.refresh();
   assert.deepEqual(w.problems.visible().map((p) => p.message), [`Package hostile-good not loaded: ${FORK[0]?.reason}`]);
 });
+
+// ---- the architecture view's refusals belong to their own listing row
+
+test("inventory: two rows of one name, one refused by the listing: only that row is refused, listing its refusals once; the loaded one stays admitted", async () => {
+  const { loadPackages } = await import("../src/packages/model.js");
+  const { deriveInventory } = await import("../src/arch/inventory.js");
+  const one = slotted("1"), two = slotted("2");
+  const refusals = [{ file: "ui/a.json", code: "ui.shape", reason: "not a ui entry" }, { file: "", code: "package.seal", reason: "seal broken" }];
+  const bad = { ...one.pkg, package: `sha256:${"b".repeat(64)}`, dir: ".kton/packages/other", refused: refusals };
+  const listing = { packages: [bad, two.pkg] } as UiListing;
+  const loaded = await loadPackages(listing, reader(one, two));
+  const inv = deriveInventory({ listing, loaded, templates: [], queries: [] });
+  const [rb, rg] = inv.packages;
+  assert.deepEqual([rb?.state, rg?.state], ["refused", "admitted"]);
+  assert.deepEqual(rb?.refused.map((r) => r.code), ["ui.shape", "package.seal"], "each refusal once, not twice");
+  assert.deepEqual(rg?.refused, [], "the loaded row has none of the other row's");
+});
+
+test("inventory: a refusal raised while loading a row shows on that row only, once", async () => {
+  const { loadPackages } = await import("../src/packages/model.js");
+  const { deriveInventory } = await import("../src/arch/inventory.js");
+  const good = slotted("1");
+  const js = slotted("2", (p, b) => (p === "viewers/table/index.js" ? Buffer.from("export function mount(el) { el.textContent = 'tampered'; }") : b));
+  const listing = { packages: [good.pkg, js.pkg] } as UiListing; // the last listed (the tampered one) is the one loaded
+  const loaded = await loadPackages(listing, reader(good, js));
+  assert.equal(loaded.refusals.filter((r) => r.atLoad).length, 1);
+  const inv = deriveInventory({ listing, loaded, templates: [], queries: [] });
+  const byRev = (r: string) => inv.packages.find((p) => p.revision === r);
+  assert.equal(byRev(js.pkg.revision)?.state, "refused");
+  assert.equal(byRev(js.pkg.revision)?.refused.length, 1, "the load-time refusal, once");
+  assert.match(byRev(js.pkg.revision)?.refused[0]?.reason ?? "", /viewers\/table\/index\.js/);
+  assert.deepEqual([byRev(good.pkg.revision)?.state, byRev(good.pkg.revision)?.refused.length], ["installed, not loaded", 0], "the other row of the name is not marked by it");
+});
