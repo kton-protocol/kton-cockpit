@@ -242,6 +242,11 @@ func TestHookConflictAndUnknown(t *testing.T) {
 	if !strings.Contains(out, "WARNING") {
 		t.Fatalf("no warning: %q", out)
 	}
+	// both processes named, this one first (S8 D28)
+	me, other := fmt.Sprintf("This one (you): pid %d", os.Getpid()), fmt.Sprintf("The other: pid %d", os.Getppid())
+	if i, j := strings.Index(out, me), strings.Index(out, other); i < 0 || j < i {
+		t.Fatalf("warning does not name this process before the other: %q", out)
+	}
 	if m := h.marker("a"); m.PID != os.Getppid() {
 		t.Fatalf("marker changed: %+v", m)
 	}
@@ -883,5 +888,30 @@ func TestServeMethods(t *testing.T) {
 	}
 	if _, err := call("session/wakes", &WakesRequest{Wake: "nosuch"}); err == nil || !strings.Contains(err.Error(), "session.wake-unknown") {
 		t.Fatalf("an unknown wake id must be session.wake-unknown, got %v", err)
+	}
+}
+
+// What was kept for a stopped session reaches it as it starts, before any prompt (S8 D24).
+func TestStartTellsWhatWasKept(t *testing.T) {
+	h := host(t, fake{})
+	if err := h.Adopt("a", t.TempDir(), ""); err != nil {
+		t.Fatal(err)
+	}
+	h.keep("a", "look at thread 6cdb793c", whyRule) // kept while it was stopped
+	h.Config.Sessions["a"].ID = "s-start"
+	h.Start("a", false)
+	pane, pid, up := h.pane("a")
+	if !up {
+		t.Fatal("not running")
+	}
+	out := hook(t, h, pid, pane, "SessionStart")
+	if !strings.Contains(out, "look at thread 6cdb793c") || !strings.Contains(out, `"hookEventName":"SessionStart"`) {
+		t.Fatalf("start did not tell the kept wake: %q", out)
+	}
+	if p := h.pending("a"); len(p) != 0 {
+		t.Fatalf("still kept after start: %+v", p)
+	}
+	if out := hook(t, h, pid, pane, "UserPromptSubmit"); strings.Contains(out, "6cdb793c") {
+		t.Fatalf("told twice: %q", out)
 	}
 }
