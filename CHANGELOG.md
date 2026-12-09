@@ -4,6 +4,10 @@
 
 ### Added
 
+- **`ui list --json` gives each package its `sealedAt`** beside `seal`: the seal claim's `when` as signed
+  (RFC 3339, ktonpkg v0.11.3 `ClaimInfo.When`), for display. Ordering stays the chain's; nothing is ordered by
+  it. SPEC §6; `TestUIList_SealedAtIsTheSealClaimsWhen`.
+
 - **A workflow step records its declared conditions** (qualification 6ed2e7b5, SPEC §7.5): a package step's
   literal conditions (ktonpkg `Step.Conditions`, e.g. `{kind: host, ref: <the VM>}`, `{kind: session, ref:
   qt-e2e-1}`) are written as that step's `protocol.conditions` on every run, `workflow run` and a listener's run
