@@ -8,6 +8,8 @@ export interface LateNotice {
   readonly log: string;
   /** the notice for the person, when there is something to tell */
   readonly info?: string;
+  /** the notice is a warning: the batch stopped part way, so some claims exist and some do not */
+  readonly warn?: boolean;
   /** claims were written: read the registry again */
   readonly refresh: boolean;
 }
@@ -33,10 +35,12 @@ export function lateNotice(a: LateAnswer): LateNotice {
       const data = (a.error.data ?? {}) as { reason?: unknown; stored?: unknown };
       const reason = typeof data.reason === "string" && data.reason ? data.reason : a.error.message ?? "refused";
       const stored = Array.isArray(data.stored) ? data.stored.filter((x): x is string => typeof x === "string") : [];
-      const head = stored.length
-        ? `The earlier batch was refused after storing ${stored.length} claim${stored.length === 1 ? "" : "s"} (${stored.slice(0, 5).map(short).join(", ")}${stored.length > 5 ? ", …" : ""})`
-        : "The earlier batch was refused";
-      return { log: `say/batch answered after all (it had failed: ${a.failed}): refused: ${reason}`, info: `${head}: ${reason}`, refresh: stored.length > 0 };
+      const log = `say/batch answered after all (it had failed: ${a.failed}): refused: ${reason}${stored.length ? `; stored ${stored.join(" ")}` : ""}`;
+      // nothing stored: nothing changed, so it is told as info; stored part way: some claims exist, so it is a warning that says the split
+      if (!stored.length) return { log, info: `The earlier batch was refused: ${reason}`, refresh: false };
+      const of = a.size !== undefined ? ` of ${a.size}` : "";
+      const list = `${stored.slice(0, 5).map(short).join(", ")}${stored.length > 5 ? ", …" : ""}`;
+      return { log, info: `The earlier batch stopped after ${stored.length}${of} claim${stored.length === 1 && !of ? "" : "s"}: ${reason}. Stored: ${list}`, warn: true, refresh: true };
     }
   }
   return generic;

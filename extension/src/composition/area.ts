@@ -273,7 +273,7 @@ export class PackagesArea {
         for (const v of this.loaded.versions) {
           const key = `package:${v.name}#versions`;
           const h8 = (r: string) => r.replace(/^sha256:/, "").slice(0, 8);
-          const message = `Package ${v.name} has ${v.others.length + 1} versions allowed: using ${h8(v.used)}, not ${v.others.map(h8).join(", ")}`;
+          const message = `Package ${v.name}: using ${h8(v.used)}, not ${v.others.map(h8).join(", ")} (${v.others.length + 1} versions allowed; keep one in the allow list)`;
           refused.add(key);
           this.problems?.report({ key, kind: "package", where: v.name, message, lines: [message] });
         }

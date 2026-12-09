@@ -667,7 +667,10 @@ async function build(host: VsHost): Promise<void> {
     stdio.onLateAnswer = (a) => {
       const n = lateNotice(a);
       host.log(n.log);
-      if (n.info) host.info(n.info);
+      if (n.info) {
+        if (n.warn) void vscode.window.showWarningMessage(n.info);
+        else host.info(n.info);
+      }
       if (n.refresh) void wb?.refreshNow();
     };
   }

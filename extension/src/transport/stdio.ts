@@ -62,6 +62,8 @@ import {
 
 interface Pending {
   method: string;
+  /** how many claims a say/batch carried, so a late answer can say how far it got */
+  size?: number;
   resolve: (v: unknown) => void;
   reject: (e: Error) => void;
   timer: NodeJS.Timeout;
@@ -73,6 +75,8 @@ export interface LateAnswer {
   readonly id: number;
   /** Why the client had failed it. */
   readonly failed: string;
+  /** a say/batch's number of claims */
+  readonly size?: number;
   readonly result?: unknown;
   readonly error?: { readonly code?: number; readonly message?: string; readonly data?: unknown };
 }
@@ -103,7 +107,7 @@ export class StdioConnection {
   private nextId = 1;
   private readonly pending = new Map<number, Pending>();
   /** Requests failed without their own answer: id -> method and why (W1). */
-  private readonly failed = new Map<number, { method: string; why: string }>();
+  private readonly failed = new Map<number, { method: string; why: string; size?: number }>();
   private ready: Promise<void> | undefined;
   private closing = false;
   private stderr = "";
@@ -291,10 +295,12 @@ export class StdioConnection {
     const id = this.nextId++;
     this.calls.push(method);
     const timeoutMs = this.opts.timeoutMs ?? 120_000;
+    const claims = (params as { claims?: unknown } | undefined)?.claims;
+    const size = method === "say/batch" && Array.isArray(claims) ? claims.length : undefined;
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pending.delete(id);
-        this.remember(id, method, "timed out");
+        this.remember(id, method, "timed out", size);
         // settles once: the guard below and the write's callback both end up here
         let settled = false;
         const timedOut = (closed?: string) => {
@@ -321,7 +327,7 @@ export class StdioConnection {
         }
         timedOut();
       }, timeoutMs);
-      this.pending.set(id, { method, resolve, reject, timer });
+      this.pending.set(id, { method, resolve, reject, timer, ...(size !== undefined ? { size } : {}) });
       try {
         this.write({ jsonrpc: "2.0", id, method, ...(params !== undefined ? { params } : {}) }, child);
       } catch (e) {
@@ -337,8 +343,8 @@ export class StdioConnection {
     child.stdin.write(Buffer.concat([Buffer.from(`Content-Length: ${body.length}\r\n\r\n`, "ascii"), body]), done);
   }
 
-  private remember(id: number, method: string, why: string): void {
-    this.failed.set(id, { method, why });
+  private remember(id: number, method: string, why: string, size?: number): void {
+    this.failed.set(id, { method, why, ...(size !== undefined ? { size } : {}) });
     if (this.failed.size > REMEMBER) this.failed.delete(this.failed.keys().next().value as number);
   }
 
@@ -347,7 +353,7 @@ export class StdioConnection {
     for (const [id, p] of this.pending) {
       clearTimeout(p.timer);
       this.pending.delete(id);
-      this.remember(id, p.method, why);
+      this.remember(id, p.method, why, p.size);
       p.reject(new TransportError(`${p.method}: ${why}`, null, this.stderr));
     }
   }
@@ -435,7 +441,7 @@ export class StdioConnection {
         const f = this.failed.get(msg.id);
         if (f) {
           this.failed.delete(msg.id);
-          if (msg.error?.code !== -32800) this.onLate?.({ method: f.method, id: msg.id, failed: f.why, ...(msg.error ? { error: msg.error } : { result: msg.result }) });
+          if (msg.error?.code !== -32800) this.onLate?.({ method: f.method, id: msg.id, failed: f.why, ...(f.size !== undefined ? { size: f.size } : {}), ...(msg.error ? { error: msg.error } : { result: msg.result }) });
         }
         continue;
       }

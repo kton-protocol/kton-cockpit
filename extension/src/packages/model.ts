@@ -82,7 +82,7 @@ export interface Loaded {
   readonly entries: readonly SlotEntry[];
   readonly controls: ReadonlyMap<string, Control>;
   readonly refusals: readonly PackageRefusal[];
-  /** names with more than one allowed version: the revision loaded and the revisions left unused (a problem, and "installed, not used" in the architecture view) */
+  /** names with more than one allowed version: the revision loaded and the revisions left unused (a problem, and "installed, not loaded" in the architecture view) */
   readonly versions: ReadonlyArray<{ readonly name: string; readonly used: string; readonly others: readonly string[] }>;
   /** installed, not admitted (claims.allowedPackages): shown, never loaded */
   readonly notAdmitted: readonly string[];
@@ -375,11 +375,11 @@ async function loadOne(p: UiPackage, read: ReadBlob, vendored: ReadonlyMap<strin
 }
 
 /**
- * Which of several allowed versions of one package name is the one in use: the one the cockpit marks `current`, else the last listed
+ * Which of several allowed versions of one package name is the one in use: the one the cockpit marks `usable` (ui list, kton-cockpit: packages.Usable's rule), else the last listed
  * (what `packages[name]` kept before). The one place to change when `ui list` says it.
  */
 export function pickVersion(versions: readonly UiPackage[]): UiPackage {
-  return versions.find((v) => v.current === true) ?? (versions[versions.length - 1] as UiPackage);
+  return versions.find((v) => v.usable === true) ?? (versions[versions.length - 1] as UiPackage);
 }
 
 /** Load every admitted package of a listing. Never throws for a package: its refusal is listed instead. */
@@ -397,7 +397,9 @@ export async function loadPackages(listing: UiListing, read: ReadBlob, vendored:
   for (const [name, vs] of allowedOf) {
     const one = pickVersion(vs);
     used.add(one);
-    if (vs.length > 1) versions.push({ name, used: one.revision, others: vs.filter((v) => v !== one).map((v) => v.revision) });
+    // versions are revisions: one revision installed in two places is one version, no problem (kton-review F1 on #504)
+    const others = [...new Set(vs.map((v) => v.revision).filter((r) => r !== one.revision))];
+    if (others.length > 0) versions.push({ name, used: one.revision, others });
   }
   const byHash = new Map<string, Map<string, PackageFile>>();
   for (const p of listing.packages) {
