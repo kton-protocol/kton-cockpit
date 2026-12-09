@@ -301,9 +301,9 @@ export function archComposition(o: ArchOptions): ArchBuilt {
     rows: inv.queries.map((q) => ({ query: q.name, package: q.package ?? "", params: q.parameters.join(", "), usedBy: String(q.usedBy.length), uses: q.usedBy.map(site).join("\n"), target: `${ARCH_TARGET}query/${q.package ?? ""}/${q.name}` })),
   };
   tables.installed = {
-    vars: ["package", "version", "registry", "state", "contents", "installed", "id", "members", "capabilities", "refused", "uses", "usedBy", "source", "requires", "target"],
+    vars: ["package", "version", "sealed", "registry", "state", "contents", "installed", "id", "members", "capabilities", "refused", "uses", "usedBy", "source", "requires", "target"],
     rows: inv.packages.map((p) => ({
-      package: p.name, version: p.version, registry: registryOf(r, p.name, p.state === "admitted"), state: p.state === "refused" ? `refused ${p.refused.length}` : p.state === "installed, not loaded" && p.loadedRevision ? `installed, not loaded: ${short(p.loadedRevision)} is used` : p.state,
+      package: p.name, version: p.version, sealed: p.sealed ?? "", registry: registryOf(r, p.name, p.state === "admitted"), state: p.state === "refused" ? `refused ${p.refused.length}` : p.state === "installed, not loaded" && p.loadedRevision ? `installed, not loaded: ${short(p.loadedRevision)} is used` : p.state,
       contents: p.counts ? `${plural(p.counts.compositions, "composition")} · ${plural(p.counts.blocks, "block")} · ${plural(p.counts.templates, "template")} · ${plural(p.counts.queries, "query", "queries")}` : "",
       installed: p.dir, id: p.id ? short(p.id) : "", members: p.members ? Object.entries(p.members).map(([k, n]) => `${k} ${n}`).join(", ") : "", capabilities: p.capabilities.join(", "),
       refused: p.refused.map((x) => `${x.file || "package"}: ${x.code}: ${x.reason}`).join("\n"), uses: p.uses.join(", "), usedBy: p.usedBy.join(", "),
@@ -350,7 +350,7 @@ export function archComposition(o: ArchOptions): ArchBuilt {
     blocksOf("queries", "queries", { title: "Queries", cols: ["query", "package", "usedBy"], labels: ["usedBy|used by"], line2: ["params|Params"], details: ["uses|Used by"], numeric: ["usedBy"], openAct: "target", emptyText: "The cockpit lists no package query here." }),
   ]);
   const packagesPart = part("installed", `Packages · ${tables.installed.rows.length}`, [
-    blocksOf("installed", "installed", { title: "Packages", cols: ["package", "version", "state"], line2: ["registry|In", "contents|Contents"], details: ["installed|Installed at", "id|Package id", "members|Members", "capabilities|Capabilities its blocks need", "refused|Refused", "uses|Uses", "usedBy|Used by", "source|Source", "requires|Declared requires"], openAct: "target", emptyText: "No package is installed here. Packages appear after `cockpit install`." }),
+    blocksOf("installed", "installed", { title: "Packages", cols: ["package", "version", "state"], line2: ["sealed|Sealed", "registry|In", "contents|Contents"], details: ["installed|Installed at", "id|Package id", "members|Members", "capabilities|Capabilities its blocks need", "refused|Refused", "uses|Uses", "usedBy|Used by", "source|Source", "requires|Declared requires"], openAct: "target", emptyText: "No package is installed here. Packages appear after `cockpit install`." }),
     ...[packageGraph(inv)].flatMap((d) => (d ? ((diagrams["package-graph"] = d), [diagramBlock("package-graph", d, "Packages and the references between them: solid = declared requires, dashed = a composition names another package")]) : [])),
   ]);
   const dataBlocks: unknown[] = [];

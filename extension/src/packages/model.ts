@@ -8,7 +8,7 @@
 // declares (emits, accepts), with equal types. A viewer fetched from kton-web (at = a 40-hex commit) must be
 // one this shell vendors at that tree; anything else is refused with the reason.
 import { createHash } from "node:crypto";
-import type { Member, Refusal, UiEntry, UiListing, UiPackage, UiReference, UiRequire, UiSource } from "./listing.js";
+import { sealedDate, type Member, type Refusal, type UiEntry, type UiListing, type UiPackage, type UiReference, type UiRequire, type UiSource } from "./listing.js";
 
 export interface ViewerTree {
   /** viewer.json */
@@ -88,7 +88,7 @@ export interface Loaded {
   readonly controls: ReadonlyMap<string, Control>;
   readonly refusals: readonly PackageRefusal[];
   /** names with more than one allowed version: the revision loaded and the revisions left unused (a problem, and "installed, not loaded" in the architecture view) */
-  readonly versions: ReadonlyArray<{ readonly name: string; readonly used: string; readonly others: readonly string[]; /** the install dirs of the revisions not loaded, as the listing gives them */ readonly dirs?: readonly string[] }>;
+  readonly versions: ReadonlyArray<{ readonly name: string; readonly used: string; readonly others: readonly string[]; /** the install dirs of the revisions not loaded, as the listing gives them */ readonly dirs?: readonly string[]; /** revision -> the day it was sealed (display only), for the revisions whose listing row had one */ readonly sealed?: Readonly<Record<string, string>> }>;
   /** installed, not admitted (claims.allowedPackages): shown, never loaded */
   readonly notAdmitted: readonly string[];
   /** the content hash of each member a package's content role holds, for content@1 */
@@ -394,7 +394,7 @@ export async function loadPackages(listing: UiListing, read: ReadBlob, vendored:
   const controls = new Map<string, Control>();
   const refusals: PackageRefusal[] = [];
   const notAdmitted: string[] = [];
-  const versions: Array<{ name: string; used: string; others: string[]; dirs: string[] }> = [];
+  const versions: Array<{ name: string; used: string; others: string[]; dirs: string[]; sealed?: Record<string, string> }> = [];
   // one version per name: the others are not loaded (no packages, entries or controls of theirs)
   const nameOf = (p: UiPackage): string => p.name || p.dir;
   // an install the cockpit says is not the one in use: refused ONLY as package.unusable (the allow list holds the package id, the same for every
@@ -422,7 +422,10 @@ export async function loadPackages(listing: UiListing, read: ReadBlob, vendored:
     const others = [...new Set([...vs, ...mine].map((v) => v.revision).filter((r) => r !== one.revision))];
     // where the other revisions are installed: what a person deletes to keep one (a listing row of the used revision elsewhere is no older install)
     const dirs = [...new Set([...vs, ...mine].filter((v) => v.revision !== one.revision && v.dir).map((v) => v.dir))];
-    if (others.length > 0) versions.push({ name, used: one.revision, others, dirs });
+    // the day each revision was sealed, for display beside it; nothing above picked by it
+    const sealed: Record<string, string> = {};
+    for (const v of [one, ...vs, ...mine]) if (v.sealedAt && sealedDate(v.sealedAt) && !(v.revision in sealed)) sealed[v.revision] = sealedDate(v.sealedAt);
+    if (others.length > 0) versions.push({ name, used: one.revision, others, dirs, ...(Object.keys(sealed).length ? { sealed } : {}) });
   }
   const byHash = new Map<string, Map<string, PackageFile>>();
   for (const p of listing.packages) {

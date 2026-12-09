@@ -81,6 +81,10 @@ export interface UiReference {
   readonly at?: string;
   readonly head?: string;
 }
+const SEALED_AT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/;
+/** The date a revision was sealed, as a short date (the day as signed, no time zone conversion: "2026-12-03"); "" when the listing gave none. */
+export const sealedDate = (at: string | undefined): string => (at && SEALED_AT.test(at) ? at.slice(0, 10) : "");
+
 export interface UiPackage {
   readonly name: string;
   readonly package: string;
@@ -90,6 +94,11 @@ export interface UiPackage {
   readonly allowed: boolean;
   /** the cockpit's mark for the install of a name that is used (kton-cockpit: packages.Usable, coming to ui list): see `pickVersion` */
   readonly usable?: boolean;
+  /**
+   * When the seal claim of this revision was signed (RFC 3339, as signed: kton-cockpit #543, beside `seal`). Display only: the chain orders
+   * revisions, never this date, so nothing here picks, sorts or compares by it. Absent: an older cockpit, or a seal that carries none.
+   */
+  readonly sealedAt?: string;
   readonly ui: readonly UiEntry[];
   readonly blocks: readonly Readonly<Record<string, unknown>>[];
   readonly compositions: readonly Readonly<Record<string, unknown>>[];
@@ -226,6 +235,7 @@ export function assertUiListing(v: unknown): UiListing {
       dir: str(p, "dir", what) ?? "",
       allowed: typeof p["allowed"] === "boolean" ? p["allowed"] : bad(`${what}.allowed must be a boolean`),
       ...(typeof p["usable"] === "boolean" ? { usable: p["usable"] } : {}),
+      ...(typeof p["sealedAt"] === "string" && SEALED_AT.test(p["sealedAt"]) && Number.isFinite(Date.parse(p["sealedAt"])) ? { sealedAt: p["sealedAt"] } : {}),
       ui,
       blocks: list(p["blocks"], `${what}.blocks`).map((b, j) => obj(b, `${what}.blocks[${j}]`)),
       compositions: list(p["compositions"], `${what}.compositions`).map((c, j) => obj(c, `${what}.compositions[${j}]`)),

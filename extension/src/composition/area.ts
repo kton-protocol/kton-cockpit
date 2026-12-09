@@ -289,7 +289,9 @@ export class PackagesArea {
           const dirs = (v.dirs ?? []).map(rel);
           const shown = dirs.length > 3 ? `${dirs.slice(0, 3).join(", ")}, …` : dirs.join(", ");
           const hint = dirs.length > 0 ? `; remove the older installs: ${shown} (delete each directory and commit)` : "";
-          const message = `Package ${v.name}: using ${h8(v.used)}, not ${v.others.map(h8).join(", ")} (${v.others.length + 1} versions installed${hint})`;
+          // each revision with the day it was sealed when the listing gave one (display only: the one in use is the cockpit's choice, never the newer date)
+          const seal = (r: string) => (v.sealed?.[r] ? ` (sealed ${v.sealed[r]})` : "");
+          const message = `Package ${v.name}: using ${h8(v.used)}${seal(v.used)}, not ${v.others.map((r) => `${h8(r)}${seal(r)}`).join(", ")} (${v.others.length + 1} versions installed${hint})`;
           refused.add(key);
           this.problems?.report({ key, kind: "package", where: v.name, message, lines: [message, ...(dirs.length > 0 ? ["remove the older installs (delete each directory and commit):", ...dirs.map((d) => `  ${d}`)] : [])] });
         }
