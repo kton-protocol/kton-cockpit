@@ -25,7 +25,7 @@ func (pl *Placer) RecordInputs(ctx context.Context, repo, id string) (map[string
 	if ok {
 		return in, nil
 	}
-	b, err := pl.Ask(ctx, repo, map[string]string{"query": "record", "ref": id})
+	b, err := pl.ask(ctx, repo, map[string]string{"query": "record", "ref": id})
 	if err != nil {
 		return nil, err
 	}
@@ -66,7 +66,7 @@ func (pl *Placer) StepsInKton(ctx context.Context, st *Story) map[string]string 
 			wg.Add(1)
 			go func(h string) {
 				defer wg.Done()
-				b, err := pl.Ask(ctx, st.Repo, map[string]string{"query": "producer", "ref": "sha256:" + h})
+				b, err := pl.ask(ctx, st.Repo, map[string]string{"query": "producer", "ref": "sha256:" + h})
 				var a struct{ Included []string }
 				if err == nil {
 					json.Unmarshal(b, &a)

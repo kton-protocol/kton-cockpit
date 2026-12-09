@@ -60,6 +60,9 @@ type Story struct {
 	Reproductions []Reproduction `json:"reproductions,omitempty"`
 	// Where its sources reside: the scope chain of the repository that published their bytes
 	Context []Placement `json:"context,omitempty"`
+	// NotRead are the federation sources the answers this story was built from could not read: placement,
+	// publication and lineage may be partial without them. Each is also a line in Gaps.
+	NotRead []UnreadSource `json:"notRead,omitempty"`
 
 	sources []*Input // the recipe's sources, for placing them
 }
@@ -91,11 +94,19 @@ func (sv *Service) Story(project, path, sum string) *Story {
 	if st == nil {
 		return nil
 	}
+	var asked time.Time
+	if sv.Placer != nil {
+		asked = sv.Placer.Now()
+	}
 	sv.Placer.placeSources(st, project, st.sourcesOrNil()) // asks the cockpit: not under the lock
 	if st != nil && sv.Placer != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), sv.Placer.Budget)
 		sv.Placer.addPublished(ctx, st)
 		cancel()
+		st.NotRead = sv.Placer.unreadSince(st.Repo, asked)
+		for _, u := range st.NotRead {
+			st.Gaps = append(st.Gaps, NotReadGap(u))
+		}
 	}
 	return st
 }

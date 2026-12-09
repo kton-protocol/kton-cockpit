@@ -254,6 +254,8 @@ type StoryOut struct {
 	Gaps    []string          `json:"gaps,omitempty"`
 	Steps   []StoryStep       `json:"steps"`
 	Context []watch.Placement `json:"context,omitempty"`
+	// NotRead are the federation sources an answer behind this story could not read: it may be partial.
+	NotRead []watch.UnreadSource `json:"notRead,omitempty"`
 }
 
 func (t *tools) story(ctx context.Context, in StoryIn) (*StoryOut, error) {
@@ -273,8 +275,16 @@ func (t *tools) story(ctx context.Context, in StoryIn) (*StoryOut, error) {
 	if st == nil {
 		return nil, fmt.Errorf("no recorded step wrote %s with sha256 %s", rel(project, abs), short(sum))
 	}
+	asked := time.Now()
 	states := t.sv.Placer.StepsInKton(ctx, st)
-	out := &StoryOut{File: rel(project, abs), SHA256: sum, Project: project, Repo: st.Repo, Verdict: st.Verdict.Kind, Gaps: st.Gaps, Context: st.Context}
+	out := &StoryOut{File: rel(project, abs), SHA256: sum, Project: project, Repo: st.Repo, Verdict: st.Verdict.Kind, Gaps: st.Gaps, Context: st.Context, NotRead: st.NotRead}
+	// StepsInKton asked after the story was built: a source it could not read is news here too.
+	for _, u := range t.sv.Placer.UnreadSince(st.Repo, asked) {
+		if !hasSource(out.NotRead, u.Name) {
+			out.NotRead = append(out.NotRead, u)
+			out.Gaps = append(out.Gaps, watch.NotReadGap(u))
+		}
+	}
 	for _, s := range st.Steps {
 		key := s.Session + "/" + s.Task // a change by hand: hand/<file>@<sha256 prefix>, as the story tab keys it
 		out.Steps = append(out.Steps, StoryStep{Key: key, When: stamp(s.When), Where: s.Where, Sentence: s.Sentence,
@@ -769,4 +779,13 @@ func short(h string) string {
 		return h[:12]
 	}
 	return h
+}
+
+func hasSource(us []watch.UnreadSource, name string) bool {
+	for _, u := range us {
+		if u.Name == name {
+			return true
+		}
+	}
+	return false
 }

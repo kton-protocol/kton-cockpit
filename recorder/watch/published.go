@@ -64,7 +64,7 @@ func (pl *Placer) addPublished(ctx context.Context, st *Story) {
 		if ctx.Err() != nil {
 			break
 		}
-		b, err := pl.Ask(ctx, st.Repo, map[string]string{"query": "lineage", "ref": "sha256:" + h})
+		b, err := pl.ask(ctx, st.Repo, map[string]string{"query": "lineage", "ref": "sha256:" + h})
 		if err != nil {
 			continue
 		}
@@ -87,7 +87,7 @@ func (pl *Placer) addPublished(ctx context.Context, st *Story) {
 		if ctx.Err() != nil {
 			break
 		}
-		b, err := pl.Ask(ctx, st.Repo, map[string]string{"query": "record", "ref": id})
+		b, err := pl.ask(ctx, st.Repo, map[string]string{"query": "record", "ref": id})
 		if err != nil {
 			continue
 		}
