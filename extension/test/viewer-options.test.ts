@@ -38,7 +38,7 @@ test("planner: a rows use carrying approvalLines plans (the view opens), the she
   assert.equal(await planWith("rows", { pickArtifact: ["evidence|runs.pkg/artifacts-of-run|run=run", "record:proof|runs.pkg/artifacts-of-test|test=test|many"] }), undefined, "pickArtifact plans as a list of declarations");
   assert.match((await planWith("rows", { notAnOption: "x" })) ?? "", /declares no option notAnOption/, "the planner does refuse an undeclared option: this test would fail on a missing declaration");
   // every option the shell reads from a rows use (annotate.ts, area.ts, qm-area.ts) and every layout option the shell writes
-  for (const name of ["approvalLines", "requireReviewed", "changesBetween", "changesReviews", "cite", "citeColumns", "citeStructured", "differs", "differsLead", "narrowKeep", "chunk", "openAct", "openLabel", "cols", "line2", "columns", "match", "emptyText", "caption", "ruleState", "keys", "rules", "labels", "title"]) {
+  for (const name of ["subject", "approvalLines", "requireReviewed", "changesBetween", "changesReviews", "cite", "citeColumns", "citeStructured", "differs", "differsLead", "narrowKeep", "chunk", "openAct", "openLabel", "cols", "line2", "columns", "match", "emptyText", "caption", "ruleState", "keys", "rules", "labels", "title"]) {
     const spec = (JSON.parse(readFileSync(join(media, "viewers", "rows", "viewer.json"), "utf8")) as { accepts: Record<string, unknown> }).accepts[name];
     assert.ok(spec !== undefined, `rows declares ${name}`);
     assert.equal(await planWith("rows", { [name]: valueFor(spec) }), undefined, `a rows use with ${name} plans`);

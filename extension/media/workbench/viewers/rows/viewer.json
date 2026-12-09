@@ -48,6 +48,7 @@
   "page": "literal",
   "pageSize": "literal",
   "target": "literal",
+  "subject": "literal",
   "choices": {
    "set": "literal"
   },
