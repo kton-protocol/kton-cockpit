@@ -29,7 +29,7 @@ page.on("request", (r) => {
 });
 // The surfaces the flows open (their shots): nothing on them scrolls sideways, at the full width and at 400 px
 // (DESIGN principle 8). SHOTS_DIR=<dir> (run.sh mounts it): a PNG of each of them at both widths, named after the shot.
-const SURFACES = new Set(["s5-review-view", "c2-grid", "c2-tabs", "c2-split", "s5-graph-leaf", "s3-decision", "s6-areas", "s6-record", "s6-history", "s6-findings", "s6-record-bound", "s6-approvals", "s6-area-two", "s6-governing-draft", "w-first-screen", "w-view", "w-evidence", "w-evidence-runs", "w-units-rerun", "w-decides", "w-decides-dialog", "x-history", "a-compositions", "a-templates", "a-installed", "a-data", "a-scope-claims"]);
+const SURFACES = new Set(["s5-review-view", "c2-grid", "c2-tabs", "c2-split", "s5-graph-leaf", "s3-decision", "s6-areas", "s6-record", "s6-history", "s6-findings", "s6-record-bound", "s6-approvals", "s6-area-two", "s6-governing-draft", "w-first-screen", "w-view", "w-evidence", "w-evidence-runs", "w-units-rerun", "w-decides", "w-decides-dialog", "w-compose-refs", "x-history", "a-compositions", "a-templates", "a-installed", "a-data", "a-scope-claims"]);
 // Gaps that are not the shell's: each names what may be wide and why. The run prints them as GAP lines.
 const KNOWN_GAPS = {
 };
@@ -290,6 +290,20 @@ async function inputQuick(value) {
   await box.fill(value);
   await page.keyboard.press("Enter");
   await page.waitForTimeout(300);
+}
+/**
+ * Wait from the test's side until `probe` is true (never page.waitForFunction: the webviews' strict CSP allows no string evaluation, and a plain
+ * page needs none). A probe that throws (a refused evaluate, a detached frame) counts as "not yet", and its last error goes into the timeout.
+ * One helper for every step.
+ */
+async function until(what, probe, timeout = 30000) {
+  const end = Date.now() + timeout;
+  let last = "";
+  for (;;) {
+    if (await probe().catch((e) => ((last = String((e && e.message) || e).split("\n")[0]), false))) return;
+    if (Date.now() > end) throw new Error(`timed out waiting for ${what}${last ? `; last error: ${last}` : ""}`);
+    await page.waitForTimeout(100);
+  }
 }
 async function clearToasts() {
   await page.keyboard.press("Escape");
@@ -1105,16 +1119,6 @@ await step("S1", 8, "the identity verb, for real: with verbs.identity on, the st
 });
 
 await step("S7", 1, "cockpit missing: one clear error with the setting to check; the views say no data", async () => {
-  // Test-side polling, never the page's own: waitForFunction would not run under the webview's strict CSP, and this is a plain page too.
-  const until = async (what, probe, timeout) => {
-    const end = Date.now() + timeout;
-    let last = "";
-    for (;;) {
-      if (await probe().catch((e) => ((last = String((e && e.message) || e).split("\n")[0]), false))) return;
-      if (Date.now() > end) throw new Error(`timed out waiting for ${what}${last ? `; last error: ${last}` : ""}`);
-      await page.waitForTimeout(100);
-    }
-  };
   let toastSeen = false;
   try {
     setWorkspace({ "kton.cockpit.path": "/nonexistent/cockpit" });
@@ -2116,17 +2120,7 @@ if (seed.w?.proposal && selected("W")) {
     check((await f.locator('[data-testid="trace-call"]').count()) === 3 && (await f.locator('[data-testid="trace-error"]').count()) === 1, "three calls, one with its error line");
     const img = f.locator('[data-testid="trace-frame-img"]');
     const loaded = () => img.evaluate((e) => !e.hidden && e.complete && e.naturalWidth > 0 && e.src.startsWith("data:image/jpeg;base64,"));
-    // the trace webview's CSP allows no string evaluation, which frame.waitForFunction polls with: wait from this side
-    const until = async (what, probe, timeout = 20000) => {
-      const end = Date.now() + timeout;
-      let last = "";
-      for (;;) {
-        // a probe that throws (a refused evaluate, a detached frame) counts as "not yet", and the last error goes into the timeout
-        if (await probe().catch((e) => ((last = String((e && e.message) || e).split("\n")[0]), false))) return;
-        if (Date.now() > end) throw new Error(`timed out waiting for ${what}${last ? `; last error: ${last}` : ""}`);
-        await page.waitForTimeout(100);
-      }
-    };
+    // (until, the shared test-side wait: the trace webview's CSP allows no string evaluation, which frame.waitForFunction polls with)
     const captionOf = async () => ((await f.locator('[data-testid="trace-caption"]').textContent()) ?? "").trim();
     const decoded = async () => (await img.isVisible()) && (await img.evaluate((e) => e.complete && e.naturalWidth > 0));
     await until("the frame image to decode", decoded, 30000);
@@ -2330,15 +2324,6 @@ if (seed.w?.proposal && selected("W")) {
   });
 
   await step("W", 18, "evidence picked from the run's artifacts, never typed (pickArtifact): a quick pick of the run's artifacts fills a string field and a ref field; a removed trace is refused; the dialog names the artifact and says picked, not opened; the signed claim carries exactly the artifact's sha256 and its claim id", async () => {
-    const until = async (what, probe, timeout = 30000) => {
-      const end = Date.now() + timeout;
-      let last = "";
-      for (;;) {
-        if (await probe().catch((e) => ((last = String((e && e.message) || e).split("\n")[0]), false))) return;
-        if (Date.now() > end) throw new Error(`timed out waiting for ${what}${last ? `; last error: ${last}` : ""}`);
-        await page.waitForTimeout(100);
-      }
-    };
     const normal = (h) => String(h).replace(/^https:\/\/kton\.dev\/o\//, "sha256:");
     const art = await sparql(`SELECT ?c ?h WHERE { ?c nk:predicate <${WN}artifact> ; lab:name "traces/trace.zip" ; lab:sha256 ?h } LIMIT 1`, "repo-w");
     const traceClaim = String(art[0]?.c ?? "").split("/").pop() ?? "";
@@ -2384,6 +2369,52 @@ if (seed.w?.proposal && selected("W")) {
     check(rows.length === 1, "one proof claim was signed", 1, rows.length);
     check(normal(rows[0]?.shot ?? "") === traceSha, "its string field is exactly the artifact's sha256", traceSha, rows[0]?.shot);
     check(normal(rows[0]?.ev ?? "") === `sha256:${traceClaim}`, "its ref field is the artifact claim's id", `sha256:${traceClaim}`, rows[0]?.ev);
+    await closeEditors();
+  });
+
+  await step("W", 19, "references (D25): Insert reference… sits under the prose field; the pick lists the claims the window shows under their group; the full id and a space land at the cursor; the live check names the known id and flags an unknown one", async () => {
+    await closeEditors();
+    await runCommand("kton workbench: compose");
+    await pickQuick("requests");
+    const f = await frameWith("Compose requests");
+    const text = f.locator('[data-testid="field-text"]');
+    const btn = f.locator('[data-testid="insert-text"]');
+    await btn.waitFor({ timeout: 30000 });
+    const tb = await text.boundingBox();
+    const bb = await btn.boundingBox();
+    check(!!tb && !!bb && bb.y >= tb.y + tb.height - 1 && bb.y - (tb.y + tb.height) < 80, "the button sits under the text field", "below the field", `${bb?.y} vs ${tb ? tb.y + tb.height : "?"}`);
+    check((await f.locator('[data-testid="insert-title"]').count()) === 0 && (await f.locator('[data-testid="insert-about"]').count()) === 0, "no button under the title or the about field");
+    await text.fill("see: ");
+    await btn.click();
+    // the pick: its title and placeholder, the group's separator, an item (label, 'kind · age', 'sha256 <8 hex>')
+    // the pick has the group of the claims the window shows; "Opened in this view" is there only when this window instance opened evidence
+    // (an artifact opened before the window was rebuilt is not known to the new one), so it is noted, never required
+    await page.locator(".quick-input-list").getByText("Claims here", { exact: true }).first().waitFor({ timeout: 30000 });
+    current.checks.push({ ok: true, message: `${(await page.locator(".quick-input-list").getByText("Opened in this view", { exact: true }).count()) > 0 ? "the pick has" : "the pick has no"} an 'Opened in this view' group (evidence opened in this window instance)` });
+    check((await page.locator(".quick-input-titlebar").getByText("Insert a reference").count()) >= 1, "the pick is titled 'Insert a reference'");
+    check((await page.locator(".quick-input-box input").first().getAttribute("placeholder")) === "Type a title or hex", "its placeholder reads 'Type a title or hex'");
+    const item = page.locator(".quick-input-list .monaco-list-row", { hasText: "sha256 " }).first();
+    const itemText = ((await item.innerText()) ?? "").replace(/\s+/g, " ");
+    const short8 = /sha256 ([0-9a-f]{8})/.exec(itemText)?.[1] ?? "";
+    check(short8 !== "", "the item names its hash as 'sha256 <8 hex>'", "sha256 xxxxxxxx", itemText);
+    await item.click();
+    let value = "";
+    await until("the full id and a space are in the field at the cursor", async () => {
+      value = await text.inputValue();
+      return /^see: sha256:[0-9a-f]{64} $/.test(value);
+    }, 20000);
+    check(value.startsWith(`see: sha256:${short8}`), "the id is the picked item's, in full", `see: sha256:${short8}…`, value);
+    // typed after it: an id the window does not know; the live check settles within a few seconds
+    await text.press("End");
+    await text.pressSequentially("e".repeat(64));
+    const refs = f.locator('[data-refs-for="text"]');
+    await until("the live check shows the known and the unknown id", async () => (await refs.locator('[data-ref="known"]').count()) === 1 && (await refs.locator('[data-ref="unknown"]').count()) === 1, 15000);
+    const known = ((await refs.locator('[data-ref="known"]').innerText()) ?? "").replace(/\s+/g, " ");
+    check(known.startsWith(`[${short8}] `) && known.length > short8.length + 4, "the known id: its chip and its title", `[${short8}] <title>`, known);
+    const unknown = ((await refs.locator('[data-ref="unknown"]').innerText()) ?? "").replace(/\s+/g, " ");
+    check(unknown === "[eeeeeeee] not a claim or artifact this window knows", "the unknown id is said so", "[eeeeeeee] not a claim or artifact this window knows", unknown);
+    check(/\bwarn\b/.test((await refs.locator('[data-ref="unknown"]').getAttribute("class")) ?? ""), "in the warning style");
+    await shot("w-compose-refs", { sel: '[data-refs-for="text"]' });
     await closeEditors();
   });
 

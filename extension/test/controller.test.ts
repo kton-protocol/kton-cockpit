@@ -186,6 +186,11 @@ class FakeHost implements UiHost {
   inputAsked = 0;
   problemLists: Array<import("../src/ui/host.js").ProblemsList> = [];
   showProblems(v: import("../src/ui/host.js").ProblemsList): void { this.problemLists.push(v); }
+  panelPosts: Array<{ key: string; msg: Record<string, unknown> }> = [];
+  postToPanel(key: string, msg: unknown): void { this.panelPosts.push({ key, msg: msg as Record<string, unknown> }); }
+  refPicks: Array<{ title: string; placeholder: string; items: readonly import("../src/ui/refs.js").RefPickItem[] }> = [];
+  refChoice: string | undefined;
+  async pickReference(title: string, placeholder: string, items: readonly import("../src/ui/refs.js").RefPickItem[]): Promise<string | undefined> { this.refPicks.push({ title, placeholder, items }); return this.refChoice; }
   copied: string[] = [];
   async copyText(t: string): Promise<void> { this.copied.push(t); }
   supportProblems: Array<{ count: number; items: Array<{ kind: string; where: string; message: string }> }> = [];
@@ -3563,4 +3568,183 @@ test("the names \"$me\" stands for: the person's short name (kton.identity.perso
   assert.notEqual(names(plain.wb)[0], "river");
   assert.equal(names(plain.wb)[0], identity.hintName || names(plain.wb)[0], "unset: the identity's name first, as before");
   assert.ok(!names(plain.wb).includes(""), "no blank name");
+});
+
+// ---- D25: references in prose
+
+const later = () => new Promise((r) => setTimeout(r, 15));
+const composeMsg = (h: FakeHost) => h.panels.filter((p) => p.key === "compose:requests").at(-1)?.onMessage as (m: unknown) => void;
+
+test("references: Insert reference… on a prose field asks for the pick (title, placeholder, groups), and the full id plus a space goes back at the cursor; other fields have none", async () => {
+  const { h, wb } = await setup();
+  await wb.composeCommand("requests");
+  h.refChoice = hexOfProposal();
+  composeMsg(h)({ kind: "insert", field: "text", about: sha("5"), from: 3, to: 5, text: "abcdefg" });
+  await later();
+  const pick = h.refPicks.at(-1);
+  assert.deepEqual([pick?.title, pick?.placeholder], ["Insert a reference", "Type a title or hex"]);
+  assert.deepEqual(pick?.items.filter((i) => i.kind === "separator").map((i) => i.label), ["Claims here"], "only the groups that have something");
+  const item = pick?.items.find((i) => i.label === "Which build?");
+  assert.match(item?.description ?? "", /^proposal/);
+  assert.match(item?.detail ?? "", /^sha256 [0-9a-f]{8}$/);
+  const post = h.panelPosts.at(-1);
+  assert.deepEqual([post?.key, post?.msg["type"], post?.msg["insert"], post?.msg["from"], post?.msg["to"]], ["compose:requests", "insert", `sha256:${hexOfProposal()} `, 3, 5]);
+  const before = h.refPicks.length;
+  composeMsg(h)({ kind: "insert", field: "title", from: 0, to: 0, text: "" });
+  composeMsg(h)({ kind: "insert", field: "about", from: 0, to: 0, text: "" });
+  await later();
+  assert.equal(h.refPicks.length, before, "title and about are no prose");
+  h.refChoice = undefined;
+  const posts = h.panelPosts.length;
+  composeMsg(h)({ kind: "insert", field: "text", from: 0, to: 0, text: "" });
+  await later();
+  assert.equal(h.panelPosts.length, posts, "a closed pick inserts nothing");
+});
+
+const hexOfProposal = () => P1.replace(/^https:\/\/kton\.dev\/o\//, "").replace(/^sha256:/, "");
+
+test("references: the live check resolves a known, an unknown and a short id against the window, with no ask", async () => {
+  const { t, h, wb } = await setup();
+  await wb.composeCommand("requests");
+  const asked = t.asked.length;
+  composeMsg(h)({ kind: "refs", field: "text", about: sha("5"), text: `see ${hexOfProposal()} and ${"e".repeat(64)} and abc1234` });
+  await later();
+  const post = h.panelPosts.at(-1);
+  assert.equal(post?.msg["type"], "refs");
+  const html = String(post?.msg["html"]);
+  assert.match(html, /data-ref="known"[^>]*>.*Which build\?/);
+  assert.match(html, /data-ref="unknown"/);
+  assert.match(html, /abc1234 · too short to be an id/);
+  assert.equal(t.asked.length, asked, "nothing was asked while typing");
+});
+
+test("references: the sign dialog lists the ids of the prose fields under the text; no ids, no section; it never blocks", async () => {
+  const { t, h, wb } = await setup();
+  const tpl = TEMPLATES.find((x) => x.name === "requests") as TemplateInfo;
+  h.confirmAnswer = true;
+  const values = { about: sha("5"), area: "qa", title: `a ${"f".repeat(64)} in a title`, text: `cites ${hexOfProposal()} and ${"e".repeat(64)}` };
+  assert.equal(await wb.onCompose(tpl, { kind: "compose", values }), "signed");
+  const d = h.dialogs.at(-1)?.detail ?? "";
+  assert.match(d, /References in this text:\n {2}\[[0-9a-f]{8}\] Which build\? · proposal\n {2}\[eeeeeeee\] not a claim or artifact this window knows\nSigns with:/);
+  assert.equal((d.match(/\[ffffffff\]/g) ?? []).length, 0, "the title is no prose field");
+  assert.equal(t.says.length, 1, "signed all the same");
+  assert.deepEqual(t.says[0]?.fields, { area: "qa", title: values.title, text: values.text }, "the text is signed as written");
+  assert.equal(await wb.onCompose(tpl, { kind: "compose", values: { ...values, text: "no ids here" } }), "signed");
+  assert.doesNotMatch(h.dialogs.at(-1)?.detail ?? "", /References in this text/);
+});
+
+test("references: 'Claims here' is the threads package's thread query when it is admitted (THREAD bound as an IRI, replaced claims left out); else the claims the window shows, also when the query fails", async () => {
+  const { h, wb } = await setup();
+  const area = wb.packages as unknown as { hasQuery: (p: string, n: string) => boolean; askQuery: (p: string, n: string, terms: Record<string, unknown>, s: number) => Promise<Array<Record<string, string>>> };
+  const calls: Array<{ pkg: string; name: string; terms: Record<string, unknown> }> = [];
+  area.hasQuery = (p, n) => p === "threads" && n === "thread";
+  area.askQuery = async (pkg, name, terms) => {
+    calls.push({ pkg, name, terms });
+    return [
+      { c: `https://kton.dev/o/${"1".repeat(64)}`, kind: "https://example.org/v/opens", title: "Thread root", when: "2026-12-09T08:00:00Z", replaces: "" },
+      { c: `https://kton.dev/o/${"2".repeat(64)}`, kind: "https://example.org/v/posts", title: "", text: "first draft", when: "2026-12-09T09:00:00Z", replaces: "" },
+      { c: `https://kton.dev/o/${"3".repeat(64)}`, kind: "https://example.org/v/posts", title: "", text: "second draft", when: "2026-12-09T10:00:00Z", replaces: `https://kton.dev/o/${"2".repeat(64)}` },
+    ];
+  };
+  await wb.composeCommand("requests");
+  h.refChoice = "3".repeat(64);
+  composeMsg(h)({ kind: "insert", field: "text", about: sha("7"), from: 0, to: 0, text: "" });
+  await later();
+  assert.deepEqual(calls[0]?.terms, { THREAD: { type: "iri", value: `https://kton.dev/o/${"7".repeat(64)}` } });
+  const labels = h.refPicks.at(-1)?.items.filter((i) => i.kind === "item").map((i) => i.label);
+  assert.deepEqual(labels, ["second draft", "Thread root"], "newest first; the replaced draft is left out; no title: the text");
+  assert.equal(h.refPicks.at(-1)?.items.find((i) => i.label === "Thread root")?.description?.startsWith("opens"), true, "the predicate's last segment is the kind for now");
+  // the live check afterwards uses what was kept: no second ask
+  composeMsg(h)({ kind: "refs", field: "text", about: sha("7"), text: "3".repeat(64) });
+  await later();
+  assert.equal(calls.length, 1);
+  assert.match(String(h.panelPosts.at(-1)?.msg["html"]), /second draft/);
+  // the query fails: the claims the window shows, and a log line
+  const w2 = await setup();
+  const a2 = w2.wb.packages as unknown as typeof area;
+  a2.hasQuery = () => true;
+  a2.askQuery = async () => { throw new Error("the cockpit refused thread"); };
+  await w2.wb.composeCommand("requests");
+  w2.h.refChoice = undefined;
+  (w2.h.panels.filter((p) => p.key === "compose:requests").at(-1)?.onMessage as (m: unknown) => void)({ kind: "insert", field: "text", about: sha("7"), from: 0, to: 0, text: "" });
+  await later();
+  assert.ok(w2.h.refPicks.at(-1)?.items.some((i) => i.label === "Which build?"), "the window's own claims");
+  assert.ok(w2.h.logs.some((l) => /references: the thread query could not be read/.test(l)));
+  // no threads package: no ask at all
+  const w3 = await setup();
+  let asked = 0;
+  (w3.wb.packages as unknown as typeof area).askQuery = async () => { asked++; return []; };
+  await w3.wb.composeCommand("requests");
+  (w3.h.panels.filter((p) => p.key === "compose:requests").at(-1)?.onMessage as (m: unknown) => void)({ kind: "insert", field: "text", about: sha("7"), from: 0, to: 0, text: "" });
+  await later();
+  assert.equal(asked, 0);
+});
+
+test("references: an opened run artifact is known to the window: 'Opened in this view' in the pick and a known id in the check", async () => {
+  const { h, wb } = await setup();
+  (h as unknown as Record<string, unknown>)["openArtifact"] = async () => "Opened run-1/trace.zip (hash checked)";
+  const open = (wb.packages as unknown as { path: { open: (t: Record<string, unknown>, cb: (r: string) => void) => Promise<string> } }).path.open;
+  await open({ artifact: { run: "run-1", name: "shots/trace.zip", sha256: `sha256:${"b".repeat(64)}` } }, () => undefined);
+  await wb.composeCommand("requests");
+  h.refChoice = "b".repeat(64);
+  composeMsg(h)({ kind: "insert", field: "text", from: 0, to: 0, text: "" });
+  await later();
+  const items = h.refPicks.at(-1)?.items ?? [];
+  assert.equal(items[0]?.label, "Opened in this view");
+  assert.deepEqual([items[1]?.label, items[1]?.description?.startsWith("trace · run run-1")], ["trace.zip", true]);
+  composeMsg(h)({ kind: "refs", field: "text", text: `sha256:${"b".repeat(64)}` });
+  await later();
+  assert.match(String(h.panelPosts.at(-1)?.msg["html"]), /trace\.zip<\/span> <span class="muted">· trace · run run-1/);
+});
+
+// ---- D25: the pick for ref fields
+
+const POSTS: TemplateInfo = { name: "posts", fields: { text: { type: "string", required: true }, cites: { type: "ref" } } };
+const postsMsg = (h: FakeHost) => h.panels.filter((p) => p.key === "compose:posts").at(-1)?.onMessage as (m: unknown) => void;
+
+test("references: a ref field gets Pick… (not about, not a prose field); the pick is titled for the field, fills the full id replacing the value, and names the item before the field", async () => {
+  const t = new FakeTransport();
+  t.templateList = [...TEMPLATES, POSTS];
+  const { h, wb } = await setup({}, t);
+  await wb.composeCommand("posts");
+  const html = h.panels.filter((p) => p.key === "compose:posts").at(-1)?.html ?? "";
+  assert.deepEqual([...html.matchAll(/data-pick="([^"]+)"/g)].map((m) => m[1]), ["cites"], "only the ref field");
+  assert.match(html, /data-picked-for="cites"/);
+  assert.doesNotMatch(html, /data-pick="about"|data-pick="text"/);
+  h.refChoice = hexOfProposal();
+  postsMsg(h)({ kind: "pick", field: "cites", about: sha("5") });
+  await later();
+  const pick = h.refPicks.at(-1);
+  assert.deepEqual([pick?.title, pick?.placeholder], ["Pick the claim or file for cites", "Type a title or hex"]);
+  assert.ok(pick?.items.some((i) => i.label === "Which build?"), "the same items as Insert reference…");
+  const fill = h.panelPosts.at(-1);
+  assert.deepEqual([fill?.key, fill?.msg["type"], fill?.msg["field"], fill?.msg["value"], fill?.msg["label"]], ["compose:posts", "fill", "cites", `sha256:${hexOfProposal()}`, "Which build?"]);
+  // about and prose fields have no Pick…: a message for them is ignored (no pick, no fill)
+  const picks = h.refPicks.length;
+  const posts = h.panelPosts.length;
+  postsMsg(h)({ kind: "pick", field: "about" });
+  postsMsg(h)({ kind: "pick", field: "text" });
+  await later();
+  assert.deepEqual([h.refPicks.length, h.panelPosts.length], [picks, posts]);
+  h.refChoice = undefined;
+  postsMsg(h)({ kind: "pick", field: "cites", about: sha("5") });
+  await later();
+  assert.equal(h.panelPosts.length, posts, "a closed pick fills nothing");
+});
+
+test("references: the check covers a ref field: one line under it, known or unknown, typed or picked", async () => {
+  const t = new FakeTransport();
+  t.templateList = [...TEMPLATES, POSTS];
+  const { h, wb } = await setup({}, t);
+  await wb.composeCommand("posts");
+  postsMsg(h)({ kind: "refs", field: "cites", text: `sha256:${hexOfProposal()}` });
+  await later();
+  assert.match(String(h.panelPosts.at(-1)?.msg["html"]), /data-ref="known"[^>]*>.*Which build\?/);
+  postsMsg(h)({ kind: "refs", field: "cites", text: "e".repeat(64) });
+  await later();
+  assert.match(String(h.panelPosts.at(-1)?.msg["html"]), /data-ref="unknown"/);
+  const n = h.panelPosts.length;
+  postsMsg(h)({ kind: "refs", field: "about", text: "e".repeat(64) });
+  await later();
+  assert.equal(h.panelPosts.length, n, "about is not checked here");
 });
