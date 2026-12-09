@@ -45,7 +45,8 @@
 //   answerLine a line under the title, the answer first: "{n} commits waiting · oldest {oldest}": {n} the rows counted (not notCounted,
 //             not muted), {oldest} the age of the oldest of them in the first `age` column, formatted as age is ("6 d", "-" when none)
 //   <column>Muted  a column answered beside another: a value there draws that column's cell muted (e.g. "not reviewed"), no column of its own
-//   narrowValues "yes": below 560 px the columns that moved to line 2 show their values only ("6 d · not reviewed"), no label
+//   narrowValues a list of columns ("age", "review"), or ["yes"] for every one: below 560 px those of them that moved to line 2 show their value only
+//             ("6 d · not reviewed"), no label. Only for columns whose values say what they are; a bare number or a code keeps its label
 //   groupCount "hide": the group header names no count of rows ("May be for you", not counted); groupSum stays
 //   range     "rate,low,high,n": the rate cell is the value with a mini range bar on the scale "lo,hi,target" (scale),
 //             the low column shows "low–high", n right-aligned; measurable a column: a row whose value is not "true"
@@ -1070,7 +1071,8 @@ function table(rows, cols, { o, esc, value, shortly, click, perRow, rowButtons, 
         const plain = String(inner).replace(/<[^>]*>/g, "").replace(/&(amp|lt|gt|quot|#39);/g, (_m, e) => ({ amp: "&", lt: "<", gt: ">", quot: '"', "#39": "'" })[e]); // the text, not its escaped form
         const short = isShort(`${d.label ?? label(d.col)} ${plain}`) && !ell.has(d.col);
         // narrowValues: a column that moved up from line 1 shows its value only
-        const lead = d.moved && o.narrowValues === "yes" ? "" : `<span class="l2l">${esc(d.label ?? label(d.col))}</span> `;
+        const nv = [].concat(o.narrowValues ?? []);
+        const lead = d.moved && (nv.includes("yes") || nv.includes(d.col)) ? "" : `<span class="l2l">${esc(d.label ?? label(d.col))}</span> `;
         return `<span class="l2i${short ? " l2-short" : ""}" data-col="${esc(d.col)}"${ell.has(d.col) ? " data-ell" : ""}>${lead}${inner}</span>`;
       })
       .join("");

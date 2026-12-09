@@ -76,6 +76,11 @@ test("narrowValues: below 560 px the columns that moved to line 2 show their val
   assert.doesNotMatch(on, /class="l2l">Age/);
   const off = await draw(base, data, 400);
   assert.match(off, /<span class="l2l">Age<\/span>/, "unchanged by default");
+  // the list form: only the named columns drop their label; a bare number keeps it
+  const some = await draw({ ...base, narrowValues: ["c"] }, data, 400);
+  assert.match(some, /<span class="l2l">Age<\/span>/, "b is not named: its label stays");
+  assert.doesNotMatch(some, /class="l2l">Review/, "c is named: value only");
+  assert.match(await draw({ ...base, narrowValues: ["yes"] }, data, 400), /data-col="b"><span>6 d<\/span>/, "[\"yes\"] is every moved column");
   const wide = await draw({ ...base, narrowValues: "yes", line2: ["d|Dee"] }, data, 900);
   assert.match(wide, /<span class="l2l">Dee<\/span>/, "an item that is line 2 at every width keeps its label");
 });
