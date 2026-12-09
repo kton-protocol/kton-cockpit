@@ -16,9 +16,11 @@ by kton-review. Step conditions (#499) follow in v0.5.29.
 
 - **Nothing to do for a configuration without `"executor": "host"`:** the host executor is off until a
   configuration names it, with `network: true` and `options.name`.
-- **Two installations of one package whose revision chains do not meet are refused by `workflow run` and a
-  workflow's result too** (`packages.Find`), as `say` and named queries already refused them; before, the directory
-  that sorted last was taken. Remove the one not wanted: delete its directory under `.kton/packages` and commit.
+- **`workflow run` and a workflow's result now pick an installation the way `say` and named queries do**
+  (`packages.Find`): with two revisions of one package installed, the later one (whose revision chain contains the
+  other's), where v0.5.27 took the directory that sorted last (`qm@v2` over `qm@v10`); two installations whose
+  chains do not meet, or two packages sharing a name, are refused. Remove the one not wanted: delete its directory
+  under `.kton/packages` and commit.
 - **`package.unusable` reasons changed wording** (codes unchanged); a frontend that matched the old "not usable" text
   should match the code. `doctor` now also reports an older revision or a copy beside the one in use, as a
   non-blocking step.
