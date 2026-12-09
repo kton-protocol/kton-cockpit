@@ -34,6 +34,7 @@ import type {
   Refusal,
   SayRequest,
   SayResult,
+  SayBatchOptions,
   SayBatchResult,
   TemplateInfo,
   Transport,
@@ -191,7 +192,7 @@ export class CliTransport implements Transport {
    * ({claims: [...], pending?}); a refusal (exit 2, the same JSON shape as any) names the claim and nothing is written.
    * Every claim passes the local checks of a say first. An answer that cannot be read is an unknown outcome: it throws.
    */
-  async sayBatch(reqs: readonly SayRequest[]): Promise<Outcome<SayBatchResult>> {
+  async sayBatch(reqs: readonly SayRequest[], opts?: SayBatchOptions): Promise<Outcome<SayBatchResult>> {
     if (reqs.length === 0) return bad("a batch needs at least one claim");
     for (const [i, r] of reqs.entries()) {
       const why = checkSay(r);
@@ -199,11 +200,28 @@ export class CliTransport implements Transport {
     }
     // a cockpit older than v0.5.10 would read '--batch' as a template: nothing is sent, the caller says one by one
     if (!(await this.batchSupported())) return { ok: false, refusal: { code: BATCH_UNSUPPORTED, reason: "this cockpit has no say --batch (before v0.5.10): the claims are said one by one" } };
-    return this.stamped(await this.sayBatchSent(reqs));
+    // --unless-said only where the cockpit has it (v0.5.26): an older one reads the flag as a usage error, an unknown outcome
+    const unless = opts?.unlessSaid === true && (await this.unlessSaidSupported());
+    return this.stamped(await this.sayBatchSent(reqs, unless));
   }
 
-  private async sayBatchSent(reqs: readonly SayRequest[]): Promise<Outcome<SayBatchResult>> {
-    const r = await this.run(["say", "--batch", "-"], false, reqs.map(sayJson).join("\n") + "\n");
+  /** Whether this cockpit has `say --unless-said` (v0.5.26): asked once, from `version --json`; a build without a release number is not assumed to have it. */
+  private unlessSaidKnown?: Promise<boolean>;
+  private unlessSaidSupported(): Promise<boolean> {
+    this.unlessSaidKnown ??= this.readVersion().then(
+      (v) => {
+        const r = cockpitRelease(v.facts);
+        if (!r) return false;
+        const [a, b, c] = r;
+        return a > 0 || b > 5 || (b === 5 && c >= 26);
+      },
+      () => false,
+    );
+    return this.unlessSaidKnown;
+  }
+
+  private async sayBatchSent(reqs: readonly SayRequest[], unlessSaid = false): Promise<Outcome<SayBatchResult>> {
+    const r = await this.run(["say", "--batch", "-", ...(unlessSaid ? ["--unless-said"] : [])], false, reqs.map(sayJson).join("\n") + "\n");
     if (r.code === 2) return { ok: false, refusal: parseRefusal(r) };
     if (r.code !== 0) throw new TransportError(firstLine(r.stderr) || `say --batch: exit ${String(r.code)}`, r.code, r.stderr);
     let parsed: unknown;
@@ -212,7 +230,7 @@ export class CliTransport implements Transport {
     } catch {
       throw new TransportError("say --batch: the answer is not JSON", r.code, r.stderr);
     }
-    return { ok: true, value: assertSayBatchResult(parsed, reqs.length) };
+    return { ok: true, value: { ...assertSayBatchResult(parsed, reqs.length), ...(unlessSaid ? { unlessSaid: true as const } : {}) } };
   }
 
   ask(req: AskRequest): Promise<Outcome<AskResult>> {

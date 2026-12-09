@@ -434,3 +434,17 @@ test("stdio: say/batch sends unlessSaid only when asked; a cockpit that refuses 
     b.t.dispose();
   }
 });
+
+test("stdio: an unrelated invalid-params refusal of a batch is thrown, not resent, and does not mark the connection as lacking unlessSaid", async () => {
+  const reqs = [1, 2].map(() => ({ template: "note", subject: `sha256:${"a".repeat(64)}`, fields: { text: "x" }, as: "qa-decider" }));
+  const { t, sent } = transport(5000, { FAKE_SERVE_METHODS: "say,say/batch", FAKE_SERVE_BAD_PARAMS: "1" });
+  try {
+    await assert.rejects(t.sayBatch(reqs, { unlessSaid: true }), (e: Error) => /cannot unmarshal/.test(e.message));
+    await assert.rejects(t.sayBatch(reqs, { unlessSaid: true }), (e: Error) => /cannot unmarshal/.test(e.message));
+    const p = sent().filter((m) => m.method === "say/batch").map((m) => m.params);
+    assert.equal(p.length, 2, "each call sent once, never resent without the field");
+    assert.ok(p.every((x) => x?.["unlessSaid"] === true), "and the second still asks: the connection was not marked");
+  } finally {
+    t.dispose();
+  }
+});

@@ -145,6 +145,8 @@ function handle(m) {
       if (params.fields?.text === "late") return after(400, () => send({ id, result: { claimId: `sha256:${"d".repeat(64)}`, confirmation: "signed late" } }));
       return send({ id, result: { claimId: `sha256:${"c".repeat(64)}`, confirmation: `signed as ${params.as ?? as}` } });
     case "say/batch":
+      // FAKE_SERVE_BAD_PARAMS: an invalid-params refusal that has nothing to do with unlessSaid
+      if (process.env.FAKE_SERVE_BAD_PARAMS) return send({ id, error: { code: -32602, message: "json: cannot unmarshal number into Go struct field SayBatchRequest.claims of type string" } });
       // FAKE_SERVE_NO_UNLESS_SAID: a cockpit before unlessSaid: its strict decoding refuses the field as invalid params (nothing runs)
       if (params.unlessSaid !== undefined && process.env.FAKE_SERVE_NO_UNLESS_SAID) return send({ id, error: { code: -32602, message: 'json: unknown field "unlessSaid"' } });
       // unlessSaid on a cockpit that has it: every claim a repeat, none signed again
