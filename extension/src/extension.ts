@@ -19,6 +19,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { inside, writeTree } from "./packages/store.js";
 import { applyLanguage, showOptions, signedUri } from "./ui/signed.js";
+import { existsInAnyFolder } from "./ui/commits.js";
 import { approvalStaleness, changesBetween, commitFact, recentCommits, headCommit, textAtCommit, readAtCommit, reviewedState, sourceUri, SRC_SCHEME, targetOf, type SourceTarget } from "./ui/sources.js";
 import { ART_SCHEME, artifactOf, artifactUri, readArtifact, showAs, THUMB_MAX_BYTES, type ArtifactTarget } from "./ui/artifacts.js";
 
@@ -611,13 +612,15 @@ class VsHost implements UiHost {
     return vscode.workspace.asRelativePath(uri, false);
   }
   async fileExists(path: string): Promise<boolean> {
-    const folder = vscode.workspace.workspaceFolders?.[0];
-    if (!folder) return false;
-    try {
-      return ((await vscode.workspace.fs.stat(vscode.Uri.joinPath(folder.uri, path))).type & vscode.FileType.File) !== 0;
-    } catch {
-      return false;
-    }
+    // the pick gives the path relative to the folder that holds the file: any workspace folder may be that one
+    const folders = vscode.workspace.workspaceFolders ?? [];
+    return existsInAnyFolder(folders.map((f) => f.uri.toString()), path, async (folder, rel) => {
+      try {
+        return ((await vscode.workspace.fs.stat(vscode.Uri.joinPath(vscode.Uri.parse(folder), rel))).type & vscode.FileType.File) !== 0;
+      } catch {
+        return false;
+      }
+    });
   }
   recentCommits(repo: string, branch: string | undefined, n: number) {
     return recentCommits(sourcesDir(), repo, branch, n, sourceAliases());

@@ -165,10 +165,19 @@ export function commitLineHtml(l: CommitLine): string {
   if (l.state === "known") return `<div class="ref-line" data-ref="commit"><span class="chip">[${esc(l.chip)}]</span> <span>${esc(l.subject ?? "")}</span>${l.detail ? ` <span class="muted">· ${esc(l.detail)}</span>` : ""}</div>`;
   if (l.state === "unreadable") return `<div class="ref-line warn" data-ref="unreadable"><span class="chip">[${esc(l.chip)}]</span> can't be read on this host</div>`;
   if (l.state === "file") return `<div class="ref-line muted" data-ref="file">${esc(l.chip)} · file</div>`;
-  return `<div class="ref-line muted" data-ref="short">${esc(l.chip)} · too short: a commit is 40 hex</div>`;
+  return `<div class="ref-line muted" data-ref="short">${esc(l.chip)} · too short: a commit is the full id</div>`;
 }
 /** What the sign dialog shows: nothing without a line. */
 export const commitSectionHtml = (l: CommitLine | undefined): string => (l ? `<section class="blk" data-testid="commit-referenced"><h2>Commit referenced</h2>${commitLineHtml(l)}</section>` : "");
+
+/**
+ * Whether a repo-relative path is a file of the workspace: in ANY of its folders (the file pick returns the path relative to the folder that
+ * holds the file, whichever root that is, so the check cannot look in the first folder only).
+ */
+export async function existsInAnyFolder(folders: readonly string[], path: string, isFile: (folder: string, path: string) => Promise<boolean>): Promise<boolean> {
+  for (const f of folders) if (await isFile(f, path)) return true;
+  return false;
+}
 
 /** The commits a view session opened (the panel's looked-at list: `kton-src:/<repo>/<path>?<40 hex>`), as repo and full id, newest last. */
 export function openedCommits(opened: readonly string[]): Array<{ repo: string; sha: string }> {
