@@ -28,7 +28,7 @@ import (
 // WriteRange writes since..commit as a shallow bare repository whose bytes follow from the range alone
 // (ADR-030 item 4): git reads the objects (rev-list, cat-file --batch), and the pack and its index are
 // written here, pack version 2 without deltas, objects in hash order, each object zlib-wrapped in stored
-// blocks only, an index version 2, and refs, shallow, HEAD and config as fixed text.
+// blocks only, an index version 2, and packed-refs, refs/heads/range, shallow, HEAD and config as fixed text.
 func (Backend) WriteRange(ctx context.Context, r backend.Repo, since, commit, dir string) error {
 	objs, boundary, format, err := rangeObjects(ctx, r.Dir, since, commit)
 	if err != nil {
@@ -215,10 +215,7 @@ func writeRange(ctx context.Context, repo string, objs, boundary []string, forma
 		filepath.Join(dir, "HEAD"):                   []byte("ref: refs/heads/range\n"),
 		filepath.Join(dir, "config"):                 []byte(rangeConfig(format)),
 		filepath.Join(dir, "refs", "heads", "range"): []byte(commit + "\n"),
-		filepath.Join(dir, "refs", "range", "since"): []byte(since + "\n"),
-	}
-	for _, b := range boundary {
-		files[filepath.Join(dir, "refs", "range", "boundary", b)] = []byte(b + "\n")
+		filepath.Join(dir, "packed-refs"):            []byte(packedRefs(since, boundary)),
 	}
 	for p, b := range files {
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
@@ -229,6 +226,21 @@ func writeRange(ctx context.Context, repo string, objs, boundary []string, forma
 		}
 	}
 	return nil
+}
+
+// packedRefs is refs/range/since and one refs/range/boundary/<hash> per boundary commit in one packed-refs
+// file, sorted by name as git writes it: so every range has the same paths (HEAD, config, shallow,
+// packed-refs, refs/heads/range, the pack and its index), and a range written where another was replaces it
+// file for file instead of leaving the other's boundary refs behind.
+func packedRefs(since string, boundary []string) string {
+	refs := []string{since + " refs/range/since"}
+	for _, b := range boundary {
+		refs = append(refs, b+" refs/range/boundary/"+b)
+	}
+	slices.SortFunc(refs, func(a, b string) int {
+		return strings.Compare(a[strings.IndexByte(a, ' '):], b[strings.IndexByte(b, ' '):])
+	})
+	return "# pack-refs with: peeled fully-peeled sorted \n" + strings.Join(refs, "\n") + "\n"
 }
 
 // rangeConfig is the slot's config: a bare repository, in the checkout's object format.

@@ -134,6 +134,20 @@ func TestWriteRange_TheSlotIsTheRangeAndGitReadsIt(t *testing.T) {
 			if got := hgit(t, h.Dir, gd, "rev-parse", "HEAD", "refs/range/since"); got != h.Four+"\n"+h.Three {
 				t.Errorf("HEAD and since: %q", got)
 			}
+			if got, want := hgit(t, h.Dir, gd, "diff", "refs/range/since", "range"), hgit(t, h.Dir, "diff", h.Three, h.Four); got != want {
+				t.Errorf("diff refs/range/since range: want the checkout's diff")
+			}
+			// Every range has the same paths but the pack's name: a range written where another was replaces it.
+			var paths []string
+			for p := range slotFiles(t, slot) {
+				if !strings.HasPrefix(p, "objects/pack/pack-") {
+					paths = append(paths, p)
+				}
+			}
+			slices.Sort(paths)
+			if want := []string{"HEAD", "config", "packed-refs", "refs/heads/range", "shallow"}; !slices.Equal(paths, want) {
+				t.Errorf("the slot's paths: want %v, got %v", want, paths)
+			}
 			// Every part is a regular file and no directory is empty, so it survives staging file by file.
 			filepath.WalkDir(slot, func(p string, d fs.DirEntry, err error) error {
 				if err != nil {

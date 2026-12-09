@@ -745,12 +745,14 @@ The backend writes the range into the run's own folder, `<run>/.range/<hole>/`, 
 folder as to any other (staged file by file, as above). The folder is a shallow bare repository of regular
 files, no directory empty: one pack and its index holding every commit, tree and blob of `since..C` and each
 boundary commit (`git rev-list --boundary C ^since`: `since`, and any parent outside the range of a commit in
-it) with its full tree, root tree included; `shallow` naming the boundary commits; `refs/heads/range` at C;
-`refs/range/since`; one `refs/range/boundary/<hash>` per boundary commit; `HEAD` pointing at `refs/heads/range`;
-and `config` with `bare = true`. Its bytes MUST follow from the range alone: pack version 2 without deltas,
+it) with its full tree, root tree included; `shallow` naming the boundary commits; `refs/heads/range` at C,
+loose; one `packed-refs` holding `refs/range/since` and one `refs/range/boundary/<hash>` per boundary commit,
+sorted by name under git's header `# pack-refs with: peeled fully-peeled sorted `; `HEAD` pointing at
+`refs/heads/range`; and `config` with `bare = true`. Every range MUST have the same paths (those five, and the
+pack and its index under `objects/`), so a range written where another was replaces it path for path. Its bytes MUST follow from the range alone: pack version 2 without deltas,
 objects in hash order, each object zlib-wrapped in stored blocks only, an index version 2 (with the
-large-offset table past 2 GiB), the pack named by its checksum, and refs, `shallow`, `HEAD` and `config` as
-fixed text, boundary commits in hash order. The git backend writes the pack and its index itself, reading
+large-offset table past 2 GiB), the pack named by its checksum, and `packed-refs`, `refs/heads/range`, `shallow`, `HEAD` and
+`config` as fixed text, boundary commits in hash order. The git backend writes the pack and its index itself, reading
 objects with `rev-list` and `cat-file --batch`, never with `git pack-objects`. The boundary commits are in the
 folder only so a diff has a base: the range is `git log range --not --glob='refs/range/boundary/*'`, and a
 step MUST exclude every boundary commit, not only `since` (`since..range` also lists the fork point of a
@@ -758,9 +760,9 @@ branch merged after `since`). `git diff since range` is the change the range mad
 
 Every file of the folder MUST be recorded by hash. The pack and its index (the files under `objects/`) MUST
 NOT be committed or located: their bytes follow from the range, so anyone holding the repository writes them
-again byte for byte with the same `RangeWriter` on the same range. The folder's `refs`, `shallow`, `HEAD` and
-`config` MUST be committed like any input: they name the range (`since`, C and every boundary commit) a
-reader writes the pack again from. The core takes such files as `PublishRequest.Regenerable` (Go only; each
+again byte for byte with the same `RangeWriter` on the same range. The folder's `packed-refs`, `refs/heads/range`,
+`shallow`, `HEAD` and `config` MUST be committed like any input: they name the range (`since`, C and every
+boundary commit) a reader writes the pack again from, and a later range run in the same folder replaces them. The core takes such files as `PublishRequest.Regenerable` (Go only; each
 must be one of the inputs, else `argument`). The run MUST remove a step's staged `objects/` once the step is
 published, and `<run>/.range/<hole>/` when the run ends, however it ends, so no uncommitted file of a range
 stays in the work tree.
@@ -769,6 +771,7 @@ Known limit: objects are stored uncompressed, so while a step runs the folder ta
 range's objects plus one full tree per boundary commit on disk, twice (written, then staged).
 
 > **Checked by:** `TestWorkflowRun_ARangeBindsAFolderHoleAndTheStepReadsIt`,
+> `TestWorkflowRun_ASecondRangeInTheSameFolderReplacesTheFirst`,
 > `TestPublish_ARegenerableInputIsRecordedNotCommitted`,
 > `TestWorkflowRun_ARangeIsRefusedBeforeAnythingIsStaged`, `TestMCP_ADeclaredToolTakesARangeForAFolderOnly`,
 > `TestRangeBindings_RebindTheFolderHoleToTheRunsRangeFolder`,

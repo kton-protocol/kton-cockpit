@@ -45,9 +45,14 @@ run (qualification 82e2ce18: a checkout of 4.9 GB copied per step).
    (`git rev-list --boundary C ^since`: `since`, and any parent outside the range of a commit inside it, such as
    the fork point of a branch merged after `since`) with its full tree, its root tree included (`git ls-tree -r
    -t` lists only the entries below the root, so the root tree is added by itself). The directory holds one pack
-   and its index, a `shallow` file naming the boundary commits, `refs/heads/range` at C, `refs/range/since` at
-   `since`, one `refs/range/boundary/<hash>` per boundary commit, `HEAD` pointing at `refs/heads/range`, and a
-   `config` with `bare = true`. Every part is a regular file and no directory is empty, so staging it file by
+   and its index, a `shallow` file naming the boundary commits, `refs/heads/range` at C (a loose ref), one
+   `packed-refs` file holding `refs/range/since` at `since` and one `refs/range/boundary/<hash>` per boundary
+   commit (sorted by name, under git's header `# pack-refs with: peeled fully-peeled sorted `), `HEAD` pointing at
+   `refs/heads/range`, and a `config` with `bare = true`. *(Amended on kton-review F3 of #531: the since and
+   boundary refs were loose files, one per boundary commit, so a second range written where another was left the
+   first's boundary refs committed.)* So every range has the same paths (`HEAD`, `config`, `shallow`,
+   `packed-refs`, `refs/heads/range`, and the pack and its index under `objects/`), and a range written where
+   another was replaces it path for path. Every part is a regular file and no directory is empty, so staging it file by
    file (SPEC §7.5) keeps it a repository that git reads with nothing else (`fsck`, `log`, `diff`, `cat-file`).
 
    The boundary commits are in the slot, with their trees, so that a diff has a base; they are not part of the
@@ -68,12 +73,12 @@ run (qualification 82e2ce18: a checkout of 4.9 GB copied per step).
    `git pack-objects` and without a new dependency: pack version 2, no deltas, objects in hash order, each object
    zlib-wrapped in stored blocks only (no compression, written by hand rather than through `compress/zlib`, so
    the bytes are fixed by the format, not by a library's encoder), and an index version 2 that follows from the
-   pack; refs, `shallow`, `HEAD` and `config` are fixed text, boundary commits in hash order. The pack's name is
+   pack; `packed-refs`, `refs/heads/range`, `shallow`, `HEAD` and `config` are fixed text, boundary commits in hash order. The pack's name is
    its checksum, so it too follows from the range. Tried on git 2.43 with the history above and with a 400 KB
    file (several stored blocks) and an empty one: written twice, byte for byte the same; `fsck --full`,
    `verify-pack`, `log`, `diff` and `cat-file` read it. The cost: objects are stored uncompressed, so the slot is
    about the size of the range's objects and the boundary trees as files, on disk while the step runs; only the slot's
-   refs, `shallow`, `HEAD` and `config` enter history (item 7). An index past 2 GiB of pack needs the
+   `packed-refs`, `refs/heads/range`, `shallow`, `HEAD` and `config` enter history (item 7). An index past 2 GiB of pack needs the
    index's large-offset table, written the same way. The object format is the checkout's (SHA-1; a SHA-256
    checkout gives the same layout with 32-byte names). The folder's files are the step's inputs under the slot,
    so its record names each by hash, and a step on a range is reproducible by another producer with another git.
@@ -92,9 +97,11 @@ run (qualification 82e2ce18: a checkout of 4.9 GB copied per step).
    (the files under `objects/`) are not committed and get no locator: their bytes are a function of the range
    (item 4), so anyone holding the repository writes them again, byte for byte, with the same `RangeWriter` on
    the same range; committing them would add nothing a reproduction needs and would put an uncompressed snapshot
-   (the boundary commits' full trees) into history on every run. The slot's `refs`, `shallow`, `HEAD` and
-   `config` are committed (a few hundred bytes): they name the range (`since`, C and every boundary commit), so
-   the record says which range a reader writes the pack again from. The core takes the pack's files as a
+   (the boundary commits' full trees) into history on every run. The slot's `packed-refs`,
+   `refs/heads/range`, `shallow`, `HEAD` and `config` are committed (a few hundred bytes): they name the range
+   (`since`, C and every boundary commit), so the record says which range a reader writes the pack again from.
+   They are the same five paths for every range (item 2), so a run in a folder an earlier range run used (a
+   listen rule reuses its folder) replaces them and the committed slot names only the latest range. The core takes the pack's files as a
    Go-only publish field, `PublishRequest.Regenerable`: inputs recorded by hash and left out of the commit and
    the locators. `workflow run` passes them there, removes the slot's `objects/` once the step is published, and
    removes `<run>/.range/<hole>/` when the run ends, succeeded or not, so no uncommitted file of the range stays
@@ -108,7 +115,8 @@ run (qualification 82e2ce18: a checkout of 4.9 GB copied per step).
 - A step looks at exactly the commits a claim or an operator names, on the host or in a container, without the
   checkout's git, and its record names what it looked at.
 - The cost is the range's objects plus one tree per boundary commit, uncompressed, on disk while the step runs;
-  only the slot's refs, `shallow`, `HEAD` and `config` (a few hundred bytes) enter history (item 7).
+  only the slot's `packed-refs`, `refs/heads/range`, `shallow`, `HEAD` and `config` (a few hundred bytes) enter
+  history (item 7).
 - A step on a range is reproducible across machines and git versions: the same range gives the same input hashes.
 - The core gains a binding form and one optional backend interface; `local` and improve refuse the form until they
   implement it.

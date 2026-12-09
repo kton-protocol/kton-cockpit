@@ -136,12 +136,12 @@ func TestListen_ARangeValueBindsAFolderHole(t *testing.T) {
 	for _, in := range ft.Inputs {
 		named[in.Path] = true
 	}
-	for _, p := range []string{"shallow", "HEAD", "refs/heads/range", "refs/range/boundary/" + h.Base} {
+	for _, p := range []string{"shallow", "HEAD", "refs/heads/range", "packed-refs"} {
 		if !named[path.Join(dir, "check", "commits", p)] {
 			t.Errorf("the step's record names no %s of the range: %v", p, named)
 		}
 	}
-	if tracked := f.r.Git(t, "ls-files", "--", dir); strings.Contains(tracked, "/check/commits/objects/") || !strings.Contains(tracked, "/check/commits/refs/range/since") {
+	if tracked := f.r.Git(t, "ls-files", "--", dir); strings.Contains(tracked, "/check/commits/objects/") || !strings.Contains(tracked, "/check/commits/packed-refs") {
 		t.Errorf("want the range's refs committed and not its pack:\n%s", tracked)
 	}
 	if st := f.r.Git(t, "status", "--porcelain", "--untracked-files=all", "--", dir); st != "" {

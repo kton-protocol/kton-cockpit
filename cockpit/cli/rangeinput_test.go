@@ -140,7 +140,7 @@ func TestWorkflowRun_ARangeBindsAFolderHoleAndTheStepReadsIt(t *testing.T) {
 		}
 		return nil
 	})
-	if err != nil || files < 8 {
+	if err != nil || files != 7 { // the pack, its index, HEAD, config, packed-refs, refs/heads/range, shallow
 		t.Fatalf("the range written again: %d files, %v", files, err)
 	}
 	var named int
@@ -159,13 +159,13 @@ func TestWorkflowRun_ARangeBindsAFolderHoleAndTheStepReadsIt(t *testing.T) {
 	if strings.Contains(tracked, "/objects/") || strings.Contains(tracked, ".range") {
 		t.Errorf("the range's pack was committed:\n%s", tracked)
 	}
-	for _, want := range []string{"range/refs/range/since", "range/refs/heads/range", "range/shallow"} {
+	for _, want := range []string{"range/packed-refs", "range/refs/heads/range", "range/shallow"} {
 		if !strings.Contains(tracked, want) {
 			t.Errorf("%s is not committed: the record would not name the range:\n%s", want, tracked)
 		}
 	}
-	if got := strings.TrimSpace(r.Git(t, "show", "HEAD:work/r1/read/range/refs/range/since")); got != h.Since {
-		t.Errorf("the committed since names %q, want %s", got, h.Since)
+	if got := r.Git(t, "show", "HEAD:work/r1/read/range/packed-refs"); !strings.Contains(got+"\n", h.Since+" refs/range/since\n") {
+		t.Errorf("the committed packed-refs does not name since %s:\n%s", h.Since, got)
 	}
 	if st := r.Git(t, "status", "--porcelain", "--untracked-files=all", "--", "work/r1"); st != "" {
 		t.Errorf("the run's folder is not clean:\n%s", st)
@@ -224,5 +224,48 @@ func TestMCP_ADeclaredToolTakesARangeForAFolderOnly(t *testing.T) {
 	b, _ := json.Marshal(out)
 	if !strings.Contains(string(b), rangeOf(h)) {
 		t.Errorf("want the run to name the range it was given: %s", b)
+	}
+}
+
+// Listen rules reuse a run's folder: a second range run there replaces the first's slot path for path, so the
+// committed slot names only the latest range and the work tree stays clean (kton-review F3 on #531).
+func TestWorkflowRun_ASecondRangeInTheSameFolderReplacesTheFirst(t *testing.T) {
+	r, h := rangedRepo(t)
+	second := "range:" + h.Base + ".." + h.Since
+	for _, b := range []string{rangeOf(h), second} {
+		if out, code := r.Cockpit(t, "workflow", "run", "ranged", "--bind", "range="+b, "--bind", "label=x", "--dir", "work/r1", "--json"); code != 0 {
+			t.Fatalf("%s: exit %d:\n%s", b, code, out)
+		}
+	}
+	slot := "work/r1/read/range"
+	var tracked []string
+	for _, p := range strings.Fields(r.Git(t, "ls-files", "--", slot)) {
+		tracked = append(tracked, strings.TrimPrefix(p, slot+"/"))
+	}
+	if want := []string{"HEAD", "config", "packed-refs", "refs/heads/range", "shallow"}; !slices.Equal(tracked, want) {
+		t.Errorf("tracked slot paths: want %v, got %v", want, tracked)
+	}
+	if st := r.Git(t, "status", "--porcelain", "--untracked-files=all", "--", "work/r1"); st != "" {
+		t.Errorf("the run's folder is not clean:\n%s", st)
+	}
+	packed := r.Git(t, "show", "HEAD:"+slot+"/packed-refs")
+	// base..since: since's ancestry is a line, so its one boundary commit is base.
+	if want := "# pack-refs with: peeled fully-peeled sorted \n" + h.Base + " refs/range/boundary/" + h.Base + "\n" + h.Base + " refs/range/since"; packed != strings.TrimSpace(want) {
+		t.Errorf("the committed packed-refs names more than the second range:\n%s", packed)
+	}
+	if got := strings.TrimSpace(r.Git(t, "show", "HEAD:"+slot+"/refs/heads/range")); got != h.Since {
+		t.Errorf("refs/heads/range is %q, want the second range's end %s", got, h.Since)
+	}
+	log, err := os.ReadFile(filepath.Join(r.Root, "work", "r1", "read", "log.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	two := r.Git(t, "rev-parse", h.Since+"^")
+	got := strings.Fields(string(log))
+	slices.Sort(got)
+	want := []string{two, h.Since}
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		t.Errorf("the second step's log: want %v, got %v", want, got)
 	}
 }
