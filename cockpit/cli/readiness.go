@@ -142,6 +142,11 @@ func readiness(ctx context.Context, cfg *config.Config) []nextStep {
 	// of the vocabulary works, so these are said, not blocking.
 	if voc, err := packages.Allowed(cfg.RepoRoot, cfg.Raw.Claims.AllowedPackages, cfg.Raw.Claims.AllowedModules); err == nil {
 		for _, r := range voc.Refused {
+			if r.Superseded {
+				// Another install of the package is used; this one is not (the reason ui list gives).
+				steps = append(steps, nextStep{false, fmt.Sprintf("the allowed package %s at %s is not used: %s", orDefault(r.Name, r.Package), r.Dir, r.Reason)})
+				continue
+			}
 			steps = append(steps, nextStep{false, fmt.Sprintf("the allowed package %s contributes nothing: %s", orDefault(r.Name, r.Package), r.Reason)})
 		}
 		for _, c := range voc.Clashes {

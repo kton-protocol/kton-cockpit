@@ -58,6 +58,10 @@ func (Provider) Templates(_ context.Context, sel vocab.Selection) (vocab.Provide
 		})
 	}
 	for _, r := range voc.Refused {
+		if r.Superseded {
+			out.Notes = append(out.Notes, "the package "+r.Name+" at "+r.Dir+" is not used: "+r.Reason)
+			continue
+		}
 		out.Notes = append(out.Notes, "the package "+r.Name+" contributes nothing: "+r.Reason)
 	}
 	out.Notes = append(out.Notes, voc.Clashes...)

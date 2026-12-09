@@ -135,7 +135,7 @@ func TestVocabulary_QualifiedNamesCannotBeSpoofed(t *testing.T) {
 			t.Errorf("say %s with two packages named qm: want refused", tm)
 		}
 	}
-	if out, _ := r.Cockpit(t, "doctor"); !strings.Contains(out, "two admitted packages are named qm") {
+	if out, _ := r.Cockpit(t, "doctor"); !strings.Contains(out, "another package named qm is installed at") {
 		t.Errorf("doctor does not name the two qm packages:\n%s", out)
 	}
 

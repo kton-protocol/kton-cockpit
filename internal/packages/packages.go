@@ -265,14 +265,39 @@ func Usable(repoRoot string, allowed []string) (usable []Installed, refused []Re
 	for _, in := range admitted {
 		byID[in.Package.ID] = append(byID[in.Package.ID], in)
 	}
+	// The reason for an install left unused names the other install (kton-review on #505): ui list and
+	// doctor both read it from here.
 	var latest []Installed
 	for _, ins := range byID {
 		best, ok := follows(ins)
 		if !ok {
+			// The latest installs, which no other's chain contains, are the ones that do not meet; an
+			// earlier revision beside them says so.
+			var tops []Installed
 			for _, in := range ins {
-				refused = append(refused, Refused{Source: source(in), Reason: "installed more than once, as revisions neither of which follows the other"})
+				if !slices.ContainsFunc(ins, func(o Installed) bool { return o.Revision.ID != in.Revision.ID && contains(o, in.Revision.ID) }) {
+					tops = append(tops, in)
+				}
+			}
+			at := strings.Join(otherDirs(tops, ""), " and ")
+			for _, in := range ins {
+				why := fmt.Sprintf("installed more than once, at %s, as revisions neither of which follows the other", at)
+				if !slices.ContainsFunc(tops, func(o Installed) bool { return o.Dir == in.Dir }) {
+					why = fmt.Sprintf("later revisions are installed at %s, neither of which follows the other", at)
+				}
+				refused = append(refused, Refused{Source: source(in), Reason: why})
 			}
 			continue
+		}
+		for _, in := range ins {
+			if in.Dir == best.Dir {
+				continue
+			}
+			why := "a later revision is installed at " + best.Dir
+			if in.Revision.ID == best.Revision.ID {
+				why = "the same revision is installed at " + best.Dir
+			}
+			refused = append(refused, Refused{Source: source(in), Reason: why, Superseded: true})
 		}
 		latest = append(latest, best)
 	}
@@ -285,13 +310,8 @@ func Usable(repoRoot string, allowed []string) (usable []Installed, refused []Re
 			usable = append(usable, ins[0])
 			continue
 		}
-		var dirs []string
 		for _, in := range ins {
-			dirs = append(dirs, in.Dir)
-		}
-		sort.Strings(dirs)
-		for _, in := range ins {
-			refused = append(refused, Refused{Source: source(in), Reason: fmt.Sprintf("two admitted packages are named %s (%s): a name must say which package it is", name, strings.Join(dirs, ", "))})
+			refused = append(refused, Refused{Source: source(in), Reason: fmt.Sprintf("another package named %s is installed at %s: a name must say which package it is", name, strings.Join(otherDirs(ins, in.Dir), " and "))})
 		}
 	}
 	sort.Slice(usable, func(i, j int) bool { return usable[i].Dir < usable[j].Dir })
@@ -369,10 +389,24 @@ func declaredNameProblem(ts map[string][]byte) string {
 	return ""
 }
 
-// Refused is an admitted package that contributes nothing, and why.
+// Refused is an admitted package that contributes nothing, and why. Superseded is an install left
+// unused because another install of the same package (the same or a later revision) is used.
 type Refused struct {
 	Source
-	Reason string
+	Reason     string
+	Superseded bool
+}
+
+// otherDirs are the directories of ins other than dir, sorted; every one of them for dir "".
+func otherDirs(ins []Installed, dir string) []string {
+	var dirs []string
+	for _, in := range ins {
+		if in.Dir != dir {
+			dirs = append(dirs, in.Dir)
+		}
+	}
+	sort.Strings(dirs)
+	return dirs
 }
 
 // Allowed reads the templates and queries of the installed packages named in allowed. A package
