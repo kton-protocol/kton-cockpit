@@ -16,6 +16,16 @@
   answer through the opens a say makes anyway; only an id they do not hold is looked up in the federation sources,
   once per say or batch, beside the commit and push (SPEC §8).
 
+- **Another writer's head is named** (userinterface 28f844fe, dry run 2 S8 D30): when `say`, `say --batch` or the MCP
+  tool chains a claim onto a scope head (not the seed) whose record does not verify under the key signing now, the
+  answer's `chain` carries `headSigner` (the keyid the head's record names; set whenever the record was found) and a
+  one-line `warning` that names it and points to a child scope per writer, and the command line prints it on stderr,
+  once per scope in a batch. A claim held waiting for that head (`waitingOn`) says the predecessor is the other
+  writer's. Nothing is refused and there is no switch: the claim is signed and stored as before. The head's record
+  comes with the head, from the kernel: `registry.ScopeHeads(...).Records`, or the union's lookup when the head is
+  read from the union (`binaries.ScopeHead.Records`). `docs/scopes.md` shows the pattern: `scope seed <name>
+  --parent <scope> [--as <key>]` per writer, `say --scope <name>`, read together by `nk:parent` (SPEC §8.5).
+
 ### Changed
 
 - **`ask` answers past a federation source it cannot read, and names it** (ui-design, 09.12., MH's visibility
@@ -50,6 +60,9 @@
   its all-or-nothing write is unchanged.
   **Migration:** a `Foton` or `FetchFoton` that failed with `source <name>: there is no registry at …` (or a
   git source's fetch error) now answers; a caller that wants the whole union checks `UnreadSources`.
+
+- kton is pinned at **v0.5.6** (`kton.dev/kton`, `kton.dev/nekton`, `kton.dev/plankton`): its `registry.ScopeHead`
+  carries each head's record, which the warning above reads.
 
 ### Fixed
 

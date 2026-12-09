@@ -198,6 +198,7 @@ func shellSay(ctx context.Context, args []string) error {
 		warnRepeated(out.Repeated, out.Skipped)
 		for i, c := range out.Claims {
 			warnLines(fmt.Sprintf("claim %d: ", i+1), c.Warnings)
+			warnOtherWriter(c.Chain)
 		}
 		return printJSON(out)
 	}
@@ -315,6 +316,7 @@ func shellSay(ctx context.Context, args []string) error {
 		warnRepeated(1, skipped)
 	}
 	warnLines("", out.Warnings)
+	warnOtherWriter(out.Chain)
 	if asJSON {
 		return printJSON(out)
 	}
@@ -349,6 +351,14 @@ func warnRepeated(repeated, skipped int) {
 func warnLines(prefix string, lines []string) {
 	for _, l := range lines {
 		fmt.Fprintln(os.Stderr, "warning: "+prefix+graphicOnly(l))
+	}
+}
+
+// warnOtherWriter prints on stderr the line the answer carries when a claim chained onto a head another key
+// signed (SPEC §8.5): one line per scope, as the core sets it. The claim is signed and stored either way.
+func warnOtherWriter(ch *cockpit.ChainPosition) {
+	if ch != nil && ch.Warning != "" {
+		fmt.Fprintln(os.Stderr, graphicLines(ch.Warning))
 	}
 }
 

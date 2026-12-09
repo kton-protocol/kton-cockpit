@@ -1587,6 +1587,10 @@ type ScopeHead struct {
 	// MIDDLE claim leaves its successors unreachable, so the reported tip is PROVISIONAL rather
 	// than final — the real head may be behind a claim this store has not seen.
 	Unresolved int `json:"unresolved"`
+	// Records are the signed envelopes of the heads this read found, by claim id: who signed the claim
+	// a say chains onto is in them (SPEC §8.5, another writer's head). A head whose record was not found
+	// is absent. Not on the wire: a reader of the head asks who signed it of the record.
+	Records map[string]core.Envelope `json:"-"`
 }
 
 // Head reads the current tip of a scope's chain.
@@ -1610,9 +1614,16 @@ func (r *Runner) Head(ctx context.Context, scopeID string) (*ScopeHead, error) {
 	if len(heads) == 0 {
 		return nil, fmt.Errorf("the registry reported scope %s with no head at all; refusing to guess one", scopeID)
 	}
+	// The union is open already: each head's record is a lookup in it, no further read.
+	recs := map[string]core.Envelope{}
+	for _, h := range heads {
+		if rec, ok := reg.Claim(h); ok {
+			recs[h] = rec.Envelope
+		}
+	}
 	return &ScopeHead{
 		Scope: scopeID, Heads: heads, ChainLength: chainLen,
-		Branched: len(heads) > 1, Unresolved: reg.Unresolved(scopeID),
+		Branched: len(heads) > 1, Unresolved: reg.Unresolved(scopeID), Records: recs,
 	}, nil
 }
 
@@ -1646,7 +1657,52 @@ func (r *Runner) KernelHead(ctx context.Context, scopeID string) (head *ScopeHea
 	return &ScopeHead{
 		Scope: scopeID, Heads: h.Heads, ChainLength: h.ChainLen,
 		Branched: len(h.Heads) > 1, Unresolved: h.Unresolved,
+		Records: headRecords(scopeID, h.Heads, dirs),
 	}, true
+}
+
+// headRecords finds the signed records of a scope's heads in the scope's one file of each store, the
+// files registry.ScopeHeads has just read: the kernel answers the heads by id and keeps their records to
+// itself (nekton v0.5.5), so who signed a head is read here, from the lines that carry a head's id and
+// nothing else, and only once per say or batch per scope. A line counts only when its envelope derives
+// the id it is filed under (claim.ParseEnvelopeID), so a planted line cannot name another signer. A
+// head not found is left out: the answer then names no signer, and nothing is decided on it.
+//
+// The kernel answering the heads with their records would make this read go (a request to kton).
+func headRecords(scopeID string, heads, dirs []string) map[string]core.Envelope {
+	out := map[string]core.Envelope{}
+	norm, ok := core.NormalizeContentHash(scopeID)
+	hexID := strings.TrimPrefix(norm, "sha256:")
+	if !ok || hexID == "" || strings.ContainsAny(hexID, `/\.`) {
+		return out
+	}
+	for _, d := range dirs {
+		b, err := os.ReadFile(filepath.Join(d, "objects", "scope", hexID+".nekton.jsonl"))
+		if err != nil {
+			continue
+		}
+		for _, line := range strings.Split(string(b), "\n") {
+			for _, h := range heads {
+				if _, done := out[h]; done || !strings.Contains(line, h) {
+					continue
+				}
+				var rec struct {
+					ClaimID  string        `json:"claimId"`
+					Envelope core.Envelope `json:"envelope"`
+				}
+				if json.Unmarshal([]byte(line), &rec) != nil || rec.ClaimID != h {
+					continue
+				}
+				if _, _, id, perr := nclaim.ParseEnvelopeID(rec.Envelope); perr == nil && id == h {
+					out[h] = rec.Envelope
+				}
+			}
+		}
+		if len(out) == len(heads) {
+			break
+		}
+	}
+	return out
 }
 
 // ScopeChain returns every claim this registry holds that names scopeID, in the order the registry
