@@ -1,0 +1,1 @@
+{"slot": "claim-check", "label": "References", "when": {"kind": "claim", "type": "https://example.org/checks/thing"}, "query": "check-things", "inputs": {"CLAIM": "subject.claim"}}

@@ -52,9 +52,19 @@ NBS_BUILT=
 if [ -x "$E2E/bin/scope-host" ]; then
   if "$E2E/bin/scope-host" verticle "$WPK/qa.nbs" qa.nbs 1 --src /e2e/packages/views/qa.nbs --key "$WK/qa.nbs.key" >/dev/null 2>"$E2E/qa-nbs-build.log"; then NBS_BUILT=1; else echo "qa.nbs not built (this scope CLI does not know scopes.narrow or tree.bySurface): $(head -c 160 "$E2E/qa-nbs-build.log")"; fi
 fi
+# checks: the claim-check slot (ktonpkg v0.11.3). An older scope CLI refuses the slot at build time and an older cockpit at install: either way
+# the package is left out and flow W's step 21 says so.
+CHK_BUILT=
+if [ -x "$E2E/bin/scope-host" ]; then
+  if "$E2E/bin/scope-host" verticle "$WPK/checks" checks 1 --src /e2e/packages/views/checks --key "$WK/checks.key" >/dev/null 2>"$E2E/checks-build.log"; then CHK_BUILT=1; else echo "checks not built (this scope CLI does not know the claim-check slot): $(head -c 160 "$E2E/checks-build.log")"; fi
+fi
 rm -rf "$WK"
 cockpit install "$WPK/qa.decide" --allow --json >/dev/null
 if [ -n "$NBS_BUILT" ]; then cockpit install "$WPK/qa.nbs" --allow --json >/dev/null 2>"$E2E/qa-nbs-install.log" || echo "qa.nbs not installed (this cockpit does not know scopes.narrow or tree.bySurface): $(head -c 160 "$E2E/qa-nbs-install.log")"; fi
+CHK_INSTALLED=
+if [ -n "$CHK_BUILT" ]; then
+  if cockpit install "$WPK/checks" --allow --json >/dev/null 2>"$E2E/checks-install.log"; then CHK_INSTALLED=1; else echo "checks not installed (this cockpit does not know the claim-check slot): $(head -c 160 "$E2E/checks-install.log")"; fi
+fi
 # flow W step 10: host actions (a view of inline rows; the window's host.json that maps its acts is written by run.sh)
 [ ! -x "$E2E/bin/scope-host" ] || cockpit install "$WPK/qa.hostacts" --allow --json >/dev/null
 wscope() {
@@ -144,6 +154,14 @@ WFORGED=$(wsay requests "$WLANES" area=qa title="Urgent approval" text="[from qa
 RKID=$(kid "$HOME/.kton-keys/qa-relay-claims.pub"); MKID=$(kid "$HOME/.kton-keys/qa-mallory-claims.pub")
 mkdir -p .vscode
 printf '{"kton.inbox.relayKeys": ["%s"]}\n' "$RKID" > .vscode/settings.json
-W_JSON="{\"proposal\": \"$WPROP\", \"relayed\": \"$WRELAY\", \"forged\": \"$WFORGED\", \"relayKeyId\": \"$RKID\", \"malloryKeyId\": \"$MKID\", \"unitFailed\": \"$U1\", \"traceTest\": \"$TT1\", \"traceUnit8\": \"$TRUNIT8\", \"removedTest\": \"$TT2\", \"unitNoArtifact\": \"$U3\", \"mirrorCommit\": \"$MCOMMIT\", \"pngSha256\": \"$PNGSHA\", \"test1\": \"$T1\", \"original\": \"$ORIG\", \"copy\": \"$WCOPY\", \"pngHex\": \"$PNGHEX\", \"staleAt\": \"$OLDISO\"}"
+# flow W step 21: a thing whose ref is a thing (no problem), one whose ref is another template's claim (a problem on its ref), and an odd-thing whose check cannot run
+CHK_BASE=; CHK_GOOD=; CHK_BAD=; CHK_ODD=
+if [ -n "$CHK_INSTALLED" ]; then
+  CHK_BASE=$(wsay thing "$WLANES" other=base --as qa-requestor)
+  CHK_GOOD=$(wsay thing "$WLANES" ref="$CHK_BASE" other=fine --as qa-requestor)
+  CHK_BAD=$(wsay thing "$WLANES" ref="$WRELAY" other=stray --as qa-requestor)
+  CHK_ODD=$(wsay odd-thing "$WLANES" ref="$CHK_BASE" other=odd --as qa-requestor)
+fi
+W_JSON="{\"proposal\": \"$WPROP\", \"relayed\": \"$WRELAY\", \"forged\": \"$WFORGED\", \"relayKeyId\": \"$RKID\", \"malloryKeyId\": \"$MKID\", \"unitFailed\": \"$U1\", \"traceTest\": \"$TT1\", \"traceUnit8\": \"$TRUNIT8\", \"removedTest\": \"$TT2\", \"unitNoArtifact\": \"$U3\", \"mirrorCommit\": \"$MCOMMIT\", \"pngSha256\": \"$PNGSHA\", \"test1\": \"$T1\", \"original\": \"$ORIG\", \"copy\": \"$WCOPY\", \"pngHex\": \"$PNGHEX\", \"staleAt\": \"$OLDISO\", \"chkGood\": \"$CHK_GOOD\", \"chkBad\": \"$CHK_BAD\", \"chkOdd\": \"$CHK_ODD\"}"
 # warm the view once (the window's first asks then answer from it)
 cockpit ask sparql --name figures --results-json --timeout 120 >/dev/null 2>&1 || true

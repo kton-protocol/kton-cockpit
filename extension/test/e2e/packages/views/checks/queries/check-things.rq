@@ -1,0 +1,13 @@
+# A synthetic claim check: a `thing` whose `ref` points at a claim that is not a `thing` has a problem on that field.
+PREFIX nk:  <https://kton.dev/v/>
+PREFIX lab: <https://kton.dev/v/lab/>
+PREFIX ck:  <https://example.org/checks/>
+SELECT ?problem ?detail ?field ?value WHERE {
+  $CLAIM lab:ref ?target .
+  ?target nk:predicate ?p .
+  FILTER(?p != ck:thing)
+  BIND("wrong-template" AS ?problem)
+  BIND("ref" AS ?field)
+  BIND(STR(?target) AS ?value)
+  BIND("the reference is not a thing" AS ?detail)
+}

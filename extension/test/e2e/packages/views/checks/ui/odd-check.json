@@ -1,0 +1,1 @@
+{"slot": "claim-check", "label": "Odd check", "when": {"kind": "claim", "type": "https://example.org/checks/oddThing"}, "query": "check-broken", "inputs": {"CLAIM": "subject.claim"}}

@@ -2452,6 +2452,42 @@ if (seed.w?.proposal && selected("W")) {
     await closeEditors();
   });
 
+  await step("W", 21, "claim checks (the claim-check slot): a claim whose ref names another template's claim shows the package's problem under its ref line, marked, with the answer line; a clean claim says 'checked, no problems'; a check that cannot run says so and is no problem", async () => {
+    if (!W.chkBad) return void console.log("skipped W.21: the claim-check slot needs ktonpkg v0.11.3 in the scope CLI (KTONPKG_HOST_REF) and in the cockpit; the package checks was not installed");
+    // the page is drawn again when a check answers (a new webview frame), so a frame is looked up again at every read, never kept
+    const claimFrame = () => frameWithSel('[data-testid="claim-title"]', 5000);
+    const openClaimPage = async (id) => {
+      await closeEditors();
+      await runCommand("kton workbench: open by id");
+      await inputQuick(String(id).replace(/^sha256:/, "").slice(0, 12));
+      await claimFrame();
+    };
+    const count = async (sel) => ((await (await claimFrame())?.locator(sel).count()) ?? 0);
+    const text = async (sel) => (((await (await claimFrame())?.locator(sel).first().innerText()) ?? "").replace(/\s+/g, " ").trim());
+    // a claim with a problem: the line under its ref, the field marked, the answer line under the title; the check runs after the page is shown
+    await openClaimPage(W.chkBad);
+    await until("the check's problem shows under the ref line", async () => (await count('[data-testid="check-field"][data-field="ref"] [data-testid="check-problem"]')) === 1, 60000);
+    const problem = await text('[data-testid="check-problem"]');
+    check(/^⚠ wrong-template: the reference is not a thing/.test(problem), "the problem line carries the package's code and detail", "⚠ wrong-template: the reference is not a thing …", problem);
+    const block = await text('[data-testid="check-field"][data-field="ref"]');
+    check(/^Ref\b/.test(block) && block.includes("⚠ wrong-template"), "the field's own line ('Ref …') leads the marked block, with the problem under it", "Ref … ⚠ wrong-template …", block);
+    check((await text('[data-testid="check-answer"]')) === "1 problem found by References", "the answer line names the count and the check", "1 problem found by References");
+    await shot("w-claim-check-problem");
+    // a clean claim: one muted line, no problem styling
+    await openClaimPage(W.chkGood);
+    await until("the clean check says so", async () => (await count('[data-testid="check-clean"]')) === 1, 60000);
+    check((await text('[data-testid="check-clean"]')) === "References: checked, no problems", "a clean claim: 'References: checked, no problems'");
+    check((await count('[data-testid="check-problem"]')) === 0 && (await count('[data-testid="check-answer"]')) === 0, "no problem line, no answer line");
+    // a check that cannot run: said so, muted, never a problem with the claim
+    await openClaimPage(W.chkOdd);
+    await until("the check that cannot run says so", async () => (await count('[data-testid="check-not-run"]')) === 1, 60000);
+    const notRun = await text('[data-testid="check-not-run"]');
+    check(/^Odd check: check not run: \S/.test(notRun), "'<label>: check not run: <why>'", "Odd check: check not run: …", notRun);
+    check((await count('[data-testid="check-problem"]')) === 0 && (await count('[data-testid="check-field"]')) === 0, "a check that could not run is no problem with the claim");
+    await shot("w-claim-check-not-run");
+    await closeEditors();
+  });
+
   await step("X", 1, "status bar: a status-item answers a line per target; a target whose check is older than its limit says 'status check stopped', never down", async () => {
     const bar = status().locator(".statusbar-item", { hasText: "target-a" }).first();
     await bar.waitFor({ timeout: 90000 });
