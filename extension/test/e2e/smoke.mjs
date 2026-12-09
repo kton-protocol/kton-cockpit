@@ -291,6 +291,20 @@ async function inputQuick(value) {
   await page.keyboard.press("Enter");
   await page.waitForTimeout(300);
 }
+/**
+ * Wait from the test's side until `probe` is true (never page.waitForFunction: the webviews' strict CSP allows no string evaluation, and a plain
+ * page needs none). A probe that throws (a refused evaluate, a detached frame) counts as "not yet", and its last error goes into the timeout.
+ * One helper for every step.
+ */
+async function until(what, probe, timeout = 30000) {
+  const end = Date.now() + timeout;
+  let last = "";
+  for (;;) {
+    if (await probe().catch((e) => ((last = String((e && e.message) || e).split("\n")[0]), false))) return;
+    if (Date.now() > end) throw new Error(`timed out waiting for ${what}${last ? `; last error: ${last}` : ""}`);
+    await page.waitForTimeout(100);
+  }
+}
 async function clearToasts() {
   await page.keyboard.press("Escape");
   for (const b of await page.locator(".notification-toast .codicon-notifications-clear, .notification-toast [aria-label^='Clear Notification']").all()) await b.click().catch(() => {});
@@ -1105,16 +1119,6 @@ await step("S1", 8, "the identity verb, for real: with verbs.identity on, the st
 });
 
 await step("S7", 1, "cockpit missing: one clear error with the setting to check; the views say no data", async () => {
-  // Test-side polling, never the page's own: waitForFunction would not run under the webview's strict CSP, and this is a plain page too.
-  const until = async (what, probe, timeout) => {
-    const end = Date.now() + timeout;
-    let last = "";
-    for (;;) {
-      if (await probe().catch((e) => ((last = String((e && e.message) || e).split("\n")[0]), false))) return;
-      if (Date.now() > end) throw new Error(`timed out waiting for ${what}${last ? `; last error: ${last}` : ""}`);
-      await page.waitForTimeout(100);
-    }
-  };
   let toastSeen = false;
   try {
     setWorkspace({ "kton.cockpit.path": "/nonexistent/cockpit" });
@@ -2116,17 +2120,7 @@ if (seed.w?.proposal && selected("W")) {
     check((await f.locator('[data-testid="trace-call"]').count()) === 3 && (await f.locator('[data-testid="trace-error"]').count()) === 1, "three calls, one with its error line");
     const img = f.locator('[data-testid="trace-frame-img"]');
     const loaded = () => img.evaluate((e) => !e.hidden && e.complete && e.naturalWidth > 0 && e.src.startsWith("data:image/jpeg;base64,"));
-    // the trace webview's CSP allows no string evaluation, which frame.waitForFunction polls with: wait from this side
-    const until = async (what, probe, timeout = 20000) => {
-      const end = Date.now() + timeout;
-      let last = "";
-      for (;;) {
-        // a probe that throws (a refused evaluate, a detached frame) counts as "not yet", and the last error goes into the timeout
-        if (await probe().catch((e) => ((last = String((e && e.message) || e).split("\n")[0]), false))) return;
-        if (Date.now() > end) throw new Error(`timed out waiting for ${what}${last ? `; last error: ${last}` : ""}`);
-        await page.waitForTimeout(100);
-      }
-    };
+    // (until, the shared test-side wait: the trace webview's CSP allows no string evaluation, which frame.waitForFunction polls with)
     const captionOf = async () => ((await f.locator('[data-testid="trace-caption"]').textContent()) ?? "").trim();
     const decoded = async () => (await img.isVisible()) && (await img.evaluate((e) => e.complete && e.naturalWidth > 0));
     await until("the frame image to decode", decoded, 30000);
@@ -2330,15 +2324,6 @@ if (seed.w?.proposal && selected("W")) {
   });
 
   await step("W", 18, "evidence picked from the run's artifacts, never typed (pickArtifact): a quick pick of the run's artifacts fills a string field and a ref field; a removed trace is refused; the dialog names the artifact and says picked, not opened; the signed claim carries exactly the artifact's sha256 and its claim id", async () => {
-    const until = async (what, probe, timeout = 30000) => {
-      const end = Date.now() + timeout;
-      let last = "";
-      for (;;) {
-        if (await probe().catch((e) => ((last = String((e && e.message) || e).split("\n")[0]), false))) return;
-        if (Date.now() > end) throw new Error(`timed out waiting for ${what}${last ? `; last error: ${last}` : ""}`);
-        await page.waitForTimeout(100);
-      }
-    };
     const normal = (h) => String(h).replace(/^https:\/\/kton\.dev\/o\//, "sha256:");
     const art = await sparql(`SELECT ?c ?h WHERE { ?c nk:predicate <${WN}artifact> ; lab:name "traces/trace.zip" ; lab:sha256 ?h } LIMIT 1`, "repo-w");
     const traceClaim = String(art[0]?.c ?? "").split("/").pop() ?? "";
