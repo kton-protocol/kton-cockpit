@@ -25,18 +25,28 @@ import (
 	"github.com/kton-protocol/kton-cockpit/cockpit"
 	"github.com/kton-protocol/kton-cockpit/internal/binaries"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
+	"github.com/kton-protocol/kton-cockpit/internal/trace"
 )
 
 func sayOverview(ctx context.Context, cfg *config.Config) {
+	// COCKPIT_TRACE: where the overview spends its time (templates, the one read of the union).
+	tr := trace.New("say overview", nil)
+	defer tr.End()
+	ctx = trace.With(ctx, tr)
 	fmt.Println("cockpit say <template> <run|file|sha256:id> [field=value]... [--scope NAME [--expect-head ID]] [--expect-template HASH] [--expect-revision ID] [--expect-predicate IRI] [--as NAME] [--unless-said] [--json]")
 	fmt.Println()
 	ts := readTemplates(cfg)
+	collisions := binaries.New(cfg).TemplateCollisions()
+	tr.Mark("templates")
+	// The values every field has had, for every template at once: one read of the union, not one per field.
+	used := usedValuesOf(ctx, ts)
+	tr.Mark("used values (one read)")
 	if len(ts) == 0 {
 		fmt.Println("  no templates allowed here (claims.allowedTemplates with files in the template directory, or claims.allowedPackages)")
 	}
 	// A name two allowed packages bring is not offered, and the overview says so instead of leaving it
 	// out without a word.
-	for _, c := range binaries.New(cfg).TemplateCollisions() {
+	for _, c := range collisions {
 		fmt.Printf("  not offered: %s\n", graphicOnly(c.Reason))
 	}
 	for _, t := range ts {
@@ -61,14 +71,15 @@ func sayOverview(ctx context.Context, cfg *config.Config) {
 				vals = " one of " + graphicList(f.Values, "|")
 			}
 			fmt.Printf("                 %s=<%s>%s%s\n", graphicOnly(name), graphicOnly(f.Type), vals, req)
-			if used := usedValues(ctx, cfg, t.Name, name); len(used) > 0 {
-				fmt.Printf("                   used so far: %s\n", graphicList(used, " · "))
+			if vals := used[t.Predicate][name]; t.Predicate != t.Name && len(vals) > 0 {
+				fmt.Printf("                   used so far: %s\n", graphicList(vals, " · "))
 			}
 		}
 	}
 	for _, line := range refusedTemplateLines(cfg) {
 		fmt.Printf("  ! %s\n", line)
 	}
+	tr.Mark("render")
 	fmt.Println()
 	fmt.Println("a run folder stands for the record its run made; a file for its bytes.")
 }
@@ -419,22 +430,30 @@ func usedValues(ctx context.Context, cfg *config.Config, template, field string)
 	if pred == template {
 		return nil
 	}
-	ans, err := cockpit.New(cockpit.Start{}).Ask(ctx, cockpit.AskRequest{Query: "by", Axis: "predicate", Ref: pred})
+	vals, err := cockpit.New(cockpit.Start{}).FieldValues(ctx, []string{pred})
 	if err != nil {
 		return nil
 	}
-	seen := map[string]bool{}
-	var out []string
-	for _, c := range ans.Claims {
-		if m, ok := c.Object.(map[string]any); ok {
-			if v, ok := m[field].(string); ok && v != "" && !seen[v] {
-				seen[v] = true
-				out = append(out, v)
-			}
+	return vals[pred][field]
+}
+
+// usedValuesOf is usedValues for every field of every template, read once (cockpit.FieldValues): by
+// predicate, then field. A template whose predicate is its own name has none, as in usedValues.
+func usedValuesOf(ctx context.Context, ts []templateInfo) map[string]map[string][]string {
+	var preds []string
+	for _, t := range ts {
+		if t.Predicate != t.Name && t.Name != "reproduces" && len(t.Fields) > 0 {
+			preds = append(preds, t.Predicate)
 		}
 	}
-	sort.Strings(out)
-	return out
+	if len(preds) == 0 {
+		return nil
+	}
+	vals, err := cockpit.New(cockpit.Start{}).FieldValues(ctx, preds)
+	if err != nil {
+		return nil
+	}
+	return vals
 }
 
 // readBatch reads `say --batch`'s input: one say request as JSON per line (blank lines skipped), from

@@ -167,6 +167,7 @@ var Fresh Opener = OpenerFunc(OpenUnion)
 // source that holds one the union does not take is named, not skipped — a partial union must not pass
 // for a whole one. Trust does not widen: the configured tiers stay the ceiling for every answer.
 func OpenUnion(ctx context.Context, cfg *config.Config) (*Union, error) {
+	UnionOpens.Add(1)
 	if len(cfg.Raw.Federation.Sources) == 0 {
 		preg, err := pregistry.Open(cfg.PlanktonDir)
 		if err != nil {
