@@ -15,9 +15,27 @@ const Prefix = "range:"
 // Sep joins the two sides.
 const Sep = ".."
 
+// Remote and Head are the two names of the checkout form (ADR-030, amended on qualification f4adf43f): the
+// checkout branch's remote-tracking head as last fetched, and the checkout's HEAD. They are not fields: a name
+// starting with "@" is never a field name of a range.
+const (
+	Remote = "@remote"
+	Head   = "@head"
+)
+
+// Checkout is the one checkout form, `range:@remote..@head`: since is the remote-tracking head of the
+// checkout's branch as last fetched, C the checkout's HEAD, both resolved to full hashes by the backend when
+// the form is read (a listen rule's match, a run's start), then bound as `range:<since>..<C>`.
+const Checkout = Prefix + Remote + Sep + Head
+
+// IsCheckout says whether value is the checkout form `range:@remote..@head`, exactly.
+func IsCheckout(value string) bool { return value == Checkout }
+
 // Fields reads a listen rule's value `range:FROM..TO`: it parses at the first "..", and FROM and TO must be
 // non-empty field names that contain no "..". ok is false for any other value, `range:..x`, `range:a..` and
-// `range:a..b..c` among them.
+// `range:a..b..c` among them. A name starting with "@" is no field: the one value with such names is the
+// checkout form (Checkout), for which ok is true with from Remote and to Head; any other (`range:@remote..x`,
+// `range:a..@head`, `range:@x..@head`) is not ok.
 func Fields(value string) (from, to string, ok bool) {
 	rest, isRange := strings.CutPrefix(value, Prefix)
 	if !isRange {
@@ -25,6 +43,9 @@ func Fields(value string) (from, to string, ok bool) {
 	}
 	from, to, found := strings.Cut(rest, Sep)
 	if !found || from == "" || to == "" || strings.Contains(to, Sep) {
+		return "", "", false
+	}
+	if (strings.HasPrefix(from, "@") || strings.HasPrefix(to, "@")) && !IsCheckout(value) {
 		return "", "", false
 	}
 	return from, to, true

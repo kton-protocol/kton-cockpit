@@ -110,6 +110,33 @@ run (qualification 82e2ce18: a checkout of 4.9 GB copied per step).
 8. **General.** Any step of any workflow can take a range: a scan, a changelog, a build of what changed, a review.
    The cockpit says nothing about what the step does with it.
 
+9. **The checkout form `range:@remote..@head`.** *(Amended 2026-12-09 on qualification f4adf43f; status
+   unchanged.)* A claim that starts a run (a test result) need not carry `since` or C, so the range can also be
+   named by the checkout: `since` is the head of the checkout branch's remote-tracking ref as last fetched
+   (`refs/remotes/origin/<branch>`, the branch `repo.branch` or the one checked out, ADR-027), C the checkout's
+   `HEAD`. These two names and only these, exactly `range:@remote..@head`: no other ref and no mix with a field
+   (`range:@remote..x` is no range value), so nothing else moves under a run. The form is resolved to two full
+   hashes when it is read, then bound exactly as `range:<since>..<C>`, so item 3's checks apply and the run
+   records them by hash (`refs/range/since`, `refs/heads/range`) as for any range:
+   - **As a listen rule's value**, for a workflow rule (a folder hole) and an action rule (`push.commit`, which
+     receives `<since>..<C>`), resolved when the rule matches a claim, once per rule and claim. This is where the
+     matching time is.
+   - **As a binding** (`workflow run --bind NAME=range:@remote..@head`, Go bindings, MCP), resolved at the run's
+     start, since `workflowmod` reads the form. It is not a value of `push.commit` itself: an action runs only
+     from a rule, and the rule resolves it.
+   Resolution goes through a new optional backend port, `backend.CheckoutRanger` (ADR-011 section 2a), which the git
+   backend implements by reading the two refs here. It is refused `workflow.range`, a rule's call or run then
+   ending failed with the reason: a backend without the port (`local`, improve); no branch checked out and none
+   configured; no remote-tracking ref (never fetched, or the remote has no such branch), naming the ref;
+   `since` equal to C (nothing committed since the last push: item 3's empty range, for `push.commit` too).
+   **Nothing is fetched**: a fetch would move `since` while the rule resolves it, and the range would no longer
+   start where this checkout last knew the remote to be. The tracking ref moves only when the checkout takes in
+   (`cockpit sync`) or pushes (a push, `push.commit` included, updates it), so a range starts at the last
+   exchange. A remote that moved since is not followed: `push.commit` finds it and refuses `push.moved` (its lease
+   is at `since`). For `push.commit`, C is whatever `HEAD` is when the rule matches, not a commit anything looked
+   at; a rule that pushes only what was looked at names the claim's fields (`range:FROM..TO`), as the result of a
+   run on `range:@remote..@head` can carry them.
+
 ## Consequences
 
 - A step looks at exactly the commits a claim or an operator names, on the host or in a container, without the
@@ -133,6 +160,7 @@ run (qualification 82e2ce18: a checkout of 4.9 GB copied per step).
   the folder holds byte for byte, and that a step excludes every boundary commit.
 - SPEC §10.5: a line that the range's files are declared inputs like any other (no executor change).
 - SPEC §12.7: the value form `range:FROM..TO` for a workflow rule, which needs a folder hole (with ADR-029's change).
+- SPEC §7.5 and SPEC §12.7 (item 9): the checkout form `range:@remote..@head`, its resolution and refusals.
 
 ## Alternatives
 

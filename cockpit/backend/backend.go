@@ -216,6 +216,26 @@ type RangeRefused struct{ Reason string }
 
 func (e *RangeRefused) Error() string { return e.Reason }
 
+// CheckoutRanger resolves the checkout form range:@remote..@head (ADR-030, amended on qualification
+// f4adf43f): since is the head of the checkout branch's remote-tracking ref as last fetched, C the checkout's
+// HEAD, both as full hashes. It reads only what is here and fetches nothing, so since is what this checkout
+// last knew of the remote, and nothing moves it while a rule or a run resolves it. A backend without one
+// (local, improve) has no remote-tracking head, and the caller refuses workflow.range.
+type CheckoutRanger interface {
+	// CheckoutRange answers the two ends, or a *RangeRefused naming what is missing: no branch checked out
+	// (and none configured), or no remote-tracking ref of the branch (never fetched, no such branch on the
+	// remote). It checks nothing else: whether the two make a range is WriteRange's and PushCommit's to say.
+	CheckoutRange(ctx context.Context, r Repo) (CheckoutRange, error)
+}
+
+// CheckoutRange is what CheckoutRanger resolved.
+type CheckoutRange struct {
+	// Tracking is the remote-tracking ref since was read from (git: refs/remotes/origin/<branch>).
+	Tracking string
+	// Since and Commit are full commit hashes, lower case.
+	Since, Commit string
+}
+
 // Proposal is the repo block a backend would bind a folder with, for `cockpit init`.
 type Proposal struct {
 	// Root is where the configuration goes: the repository's root, as Binder.Root names it.

@@ -20,7 +20,7 @@ func init() {
 	module.Register(module.Module{
 		Name: Name,
 		Actions: map[string]module.RuleAction{"commit": {
-			Usage: "value <since>..<commit>, both full commit hashes (a rule's value range:FROM..TO): push exactly that commit to the bound remote's branch, only while it is at since",
+			Usage: "value <since>..<commit>, both full commit hashes (a rule's value range:FROM..TO, or range:@remote..@head resolved when the rule matches): push exactly that commit to the bound remote's branch, only while it is at since",
 			Run:   pushCommit,
 		}},
 	})
