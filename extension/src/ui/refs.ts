@@ -7,6 +7,9 @@ const esc = (s: string): string => s.replace(/&/g, "&amp;").replace(/</g, "&lt;"
 export const PROSE_FIELDS: ReadonlySet<string> = new Set("text note why".split(" "));
 export const isProseField = (name: string, f: { type?: string; values?: readonly string[] } | undefined): boolean => PROSE_FIELDS.has(name) && !f?.values && (f?.type === undefined || f.type === "string");
 
+/** A ref field of a template (not `about`, which every claim has): it holds one full id, picked or typed. */
+export const isRefField = (name: string, f: { type?: string } | undefined): boolean => name !== "about" && f?.type === "ref";
+
 /** One id found in a text: `hex` is lowercase; `short` when it is a run of 7 to 63 hex characters that looks like an attempt at an id. */
 export interface FoundRef {
   readonly hex: string;
@@ -104,7 +107,7 @@ export function refsSectionHtml(lines: readonly RefLine[] | undefined): string {
 }
 
 /** The CSS for the lines (the page's own style block carries it). */
-export const REFS_STYLE = ".ref-line{margin:2px 0;font-size:12px}.ref-line .chip{font-family:var(--vscode-editor-font-family);border-bottom:1px dotted var(--wb-muted)}.ref-line.warn{color:var(--vscode-editorWarning-foreground,#bf8803)}";
+export const REFS_STYLE = ".ref-line{margin:2px 0;font-size:12px}.ref-line .chip{font-family:var(--vscode-editor-font-family);border-bottom:1px dotted var(--wb-muted)}.ref-pick{display:flex;gap:6px;align-items:center}.ref-pick input{flex:1;min-width:0}.evlabel{font-weight:600;margin-right:6px}.ref-line.warn{color:var(--vscode-editorWarning-foreground,#bf8803)}";
 
 /** A candidate of the Insert pick. */
 export interface RefCandidate {

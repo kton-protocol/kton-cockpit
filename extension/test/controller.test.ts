@@ -3696,3 +3696,55 @@ test("references: an opened run artifact is known to the window: 'Opened in this
   await later();
   assert.match(String(h.panelPosts.at(-1)?.msg["html"]), /trace\.zip<\/span> <span class="muted">· trace · run run-1/);
 });
+
+// ---- D25: the pick for ref fields
+
+const POSTS: TemplateInfo = { name: "posts", fields: { text: { type: "string", required: true }, cites: { type: "ref" } } };
+const postsMsg = (h: FakeHost) => h.panels.filter((p) => p.key === "compose:posts").at(-1)?.onMessage as (m: unknown) => void;
+
+test("references: a ref field gets Pick… (not about, not a prose field); the pick is titled for the field, fills the full id replacing the value, and names the item before the field", async () => {
+  const t = new FakeTransport();
+  t.templateList = [...TEMPLATES, POSTS];
+  const { h, wb } = await setup({}, t);
+  await wb.composeCommand("posts");
+  const html = h.panels.filter((p) => p.key === "compose:posts").at(-1)?.html ?? "";
+  assert.deepEqual([...html.matchAll(/data-pick="([^"]+)"/g)].map((m) => m[1]), ["cites"], "only the ref field");
+  assert.match(html, /data-picked-for="cites"/);
+  assert.doesNotMatch(html, /data-pick="about"|data-pick="text"/);
+  h.refChoice = hexOfProposal();
+  postsMsg(h)({ kind: "pick", field: "cites", about: sha("5") });
+  await later();
+  const pick = h.refPicks.at(-1);
+  assert.deepEqual([pick?.title, pick?.placeholder], ["Pick the claim or file for cites", "Type a title or hex"]);
+  assert.ok(pick?.items.some((i) => i.label === "Which build?"), "the same items as Insert reference…");
+  const fill = h.panelPosts.at(-1);
+  assert.deepEqual([fill?.key, fill?.msg["type"], fill?.msg["field"], fill?.msg["value"], fill?.msg["label"]], ["compose:posts", "fill", "cites", `sha256:${hexOfProposal()}`, "Which build?"]);
+  // about and prose fields have no Pick…: a message for them is ignored (no pick, no fill)
+  const picks = h.refPicks.length;
+  const posts = h.panelPosts.length;
+  postsMsg(h)({ kind: "pick", field: "about" });
+  postsMsg(h)({ kind: "pick", field: "text" });
+  await later();
+  assert.deepEqual([h.refPicks.length, h.panelPosts.length], [picks, posts]);
+  h.refChoice = undefined;
+  postsMsg(h)({ kind: "pick", field: "cites", about: sha("5") });
+  await later();
+  assert.equal(h.panelPosts.length, posts, "a closed pick fills nothing");
+});
+
+test("references: the check covers a ref field: one line under it, known or unknown, typed or picked", async () => {
+  const t = new FakeTransport();
+  t.templateList = [...TEMPLATES, POSTS];
+  const { h, wb } = await setup({}, t);
+  await wb.composeCommand("posts");
+  postsMsg(h)({ kind: "refs", field: "cites", text: `sha256:${hexOfProposal()}` });
+  await later();
+  assert.match(String(h.panelPosts.at(-1)?.msg["html"]), /data-ref="known"[^>]*>.*Which build\?/);
+  postsMsg(h)({ kind: "refs", field: "cites", text: "e".repeat(64) });
+  await later();
+  assert.match(String(h.panelPosts.at(-1)?.msg["html"]), /data-ref="unknown"/);
+  const n = h.panelPosts.length;
+  postsMsg(h)({ kind: "refs", field: "about", text: "e".repeat(64) });
+  await later();
+  assert.equal(h.panelPosts.length, n, "about is not checked here");
+});

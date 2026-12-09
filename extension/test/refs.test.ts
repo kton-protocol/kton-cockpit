@@ -85,3 +85,15 @@ test("the sign dialog: 'References in this text' under the text, one line per id
   assert.doesNotMatch(signDialogBody(PLAN, SIGNER, "t"), /data-testid="references"/);
   assert.equal(withRefs.digest, PLAN.digest);
 });
+
+test("compose page: a ref field has Pick… beside it, its picked name before it, and a check area; the name shows when the page is drawn with one; about and prose fields have no Pick…", () => {
+  const tpl = { name: "posts", fields: { text: { type: "string" as const, required: true }, cites: { type: "ref" as const } } };
+  const html = composePage(tpl, "N", { values: { cites: `sha256:${H("a")}` }, picked: { cites: "Release notes" } });
+  assert.deepEqual([...html.matchAll(/data-pick="([^"]+)"/g)].map((m) => m[1]), ["cites"]);
+  assert.match(html, /<span class="evlabel" data-picked-for="cites" data-testid="picked-cites">Release notes<\/span><input type="text" data-field="cites" data-reffield/, "the name first, then the field");
+  assert.match(html, /data-testid="pick-cites">Pick…<\/button>/);
+  assert.match(html, /data-refs-for="cites"/);
+  assert.match(html, /m\.type==='fill'/, "the page fills the field from the host's answer");
+  assert.doesNotMatch(html, /data-pick="about"|data-refs-for="about"/);
+  assert.doesNotMatch(html.replace(/<style[\s\S]*?<\/style>|<script[\s\S]*?<\/script>/g, ""), / style=/);
+});

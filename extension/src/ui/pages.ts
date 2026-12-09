@@ -5,7 +5,7 @@
 
 import type { Row } from "./queries.js";
 import { idOf, kindOf } from "./queries.js";
-import { isProseField, refLineText, refLinesHtml, refsSectionHtml, REFS_STYLE, type RefLine } from "./refs.js";
+import { isProseField, isRefField, refLineText, refLinesHtml, refsSectionHtml, REFS_STYLE, type RefLine } from "./refs.js";
 import type { SignPlan } from "../sign.js";
 import type { ShownSigner } from "../identity.js";
 import type { TemplateInfo } from "../transport/port.js";
@@ -192,6 +192,8 @@ export interface ComposeView {
   readonly cannotSign?: string;
   /** the references already found in each prose field's text (a re-drawn page shows them at once) */
   readonly refs?: Readonly<Record<string, readonly RefLine[]>>;
+  /** the name of the item picked into a ref field, shown before it (the sign dialog's picked label) */
+  readonly picked?: Readonly<Record<string, string>>;
 }
 
 /** Compose a claim with a listed template: its fields from the cockpit's listing, plus what it is about. */
@@ -201,12 +203,15 @@ export function composePage(tpl: TemplateInfo, nonce: string, view: ComposeView)
     const f = k === "about" ? { type: "ref", required: true } : tpl.fields[k];
     const miss = view.missing?.includes(k);
     return `<label class="field"><span>${esc(k)}${f?.required ? " (required)" : ""}${f?.values ? ` — one of ${esc(f.values.join(" | "))}` : ""}${miss ? ' <b class="error" data-testid="missing-' + esc(k) + '">is required</b>' : ""}</span>
-<input type="text" data-field="${esc(k)}"${prose(k) ? " data-prose" : ""} data-testid="field-${esc(k)}" value="${esc(view.values[k] ?? "")}"></label>${prose(k) ? `
+${isRef(k) ? `<span class="ref-pick"><span class="evlabel" data-picked-for="${esc(k)}" data-testid="picked-${esc(k)}">${esc(view.picked?.[k] ?? "")}</span>` : ""}<input type="text" data-field="${esc(k)}"${prose(k) ? " data-prose" : ""}${isRef(k) ? " data-reffield" : ""} data-testid="field-${esc(k)}" value="${esc(view.values[k] ?? "")}">${isRef(k) ? `<button type="button" class="ghost small" data-pick="${esc(k)}" data-testid="pick-${esc(k)}">Pick…</button></span>` : ""}</label>${isRef(k) ? `
+<div class="refs" data-refs-for="${esc(k)}" data-testid="refs-${esc(k)}" aria-live="polite">${refLinesHtml(view.refs?.[k] ?? [])}</div>` : ""}${prose(k) ? `
 <div class="ref-tools"><button type="button" class="ghost small" data-insert="${esc(k)}" data-testid="insert-${esc(k)}">Insert reference…</button></div>
 <div class="refs" data-refs-for="${esc(k)}" data-testid="refs-${esc(k)}" aria-live="polite">${refLinesHtml(view.refs?.[k] ?? [])}</div>` : ""}`;
   };
   // prose: a string field named text, note or why (the rule of refs.ts): it gets the button and the live check
   const prose = (k: string) => k !== "about" && isProseField(k, tpl.fields[k]);
+  // a ref field (not about): one full id, picked with "Pick…" (the same pick as Insert reference…, replacing the value) or typed; the check runs on it too
+  const isRef = (k: string) => isRefField(k, tpl.fields[k]);
   const body = `<h1>Compose ${esc(tpl.name)}</h1>
 <div class="muted">The fields come from the cockpit's template listing. "about" is the sha256 id of what the claim is about.</div>
 ${names.map(field).join("")}
@@ -217,9 +222,11 @@ ${view.cannotSign ? `<div class="error" data-testid="cannot-sign">${esc(view.can
   // host for the pick and puts its answer at the cursor
   const script = `const vscode=acquireVsCodeApi();document.getElementById('send').addEventListener('click',()=>{const v={};for(const i of document.querySelectorAll('input[data-field]'))v[i.dataset.field]=i.value;vscode.postMessage({kind:'compose',values:v});});
 const fld=(k)=>document.querySelector('input[data-field="'+k+'"]');const timers={};
-for(const i of document.querySelectorAll('input[data-prose]'))i.addEventListener('input',()=>{const k=i.dataset.field;clearTimeout(timers[k]);timers[k]=setTimeout(()=>vscode.postMessage({kind:'refs',field:k,text:i.value,about:(fld('about')||{}).value}),600);});
+for(const i of document.querySelectorAll('input[data-prose],input[data-reffield]'))i.addEventListener('input',()=>{const k=i.dataset.field;clearTimeout(timers[k]);timers[k]=setTimeout(()=>vscode.postMessage({kind:'refs',field:k,text:i.value,about:(fld('about')||{}).value}),600);});
+for(const i of document.querySelectorAll('input[data-reffield]'))i.addEventListener('input',()=>{const l=document.querySelector('[data-picked-for="'+i.dataset.field+'"]');if(l&&!i.dataset.filling)l.textContent='';});
+for(const b of document.querySelectorAll('button[data-pick]'))b.addEventListener('click',()=>vscode.postMessage({kind:'pick',field:b.dataset.pick,about:(fld('about')||{}).value}));
 for(const b of document.querySelectorAll('button[data-insert]'))b.addEventListener('click',()=>{const i=fld(b.dataset.insert);vscode.postMessage({kind:'insert',field:b.dataset.insert,from:i.selectionStart,to:i.selectionEnd,text:i.value,about:(fld('about')||{}).value});});
-window.addEventListener('message',(e)=>{const m=e.data;if(!m)return;if(m.type==='refs'){const d=document.querySelector('[data-refs-for="'+m.field+'"]');if(d)d.innerHTML=m.html;}if(m.type==='insert'){const i=fld(m.field);if(!i)return;i.focus();i.setRangeText(m.insert,Math.min(m.from,i.value.length),Math.min(m.to,i.value.length),'end');i.dispatchEvent(new Event('input'));}});`;
+window.addEventListener('message',(e)=>{const m=e.data;if(!m)return;if(m.type==='refs'){const d=document.querySelector('[data-refs-for="'+m.field+'"]');if(d)d.innerHTML=m.html;}if(m.type==='fill'){const i=fld(m.field);if(!i)return;i.dataset.filling='1';i.value=m.value;i.dispatchEvent(new Event('input'));delete i.dataset.filling;const l=document.querySelector('[data-picked-for="'+m.field+'"]');if(l)l.textContent=m.label;i.focus();}if(m.type==='insert'){const i=fld(m.field);if(!i)return;i.focus();i.setRangeText(m.insert,Math.min(m.from,i.value.length),Math.min(m.to,i.value.length),'end');i.dispatchEvent(new Event('input'));}});`;
   return page(`Compose ${tpl.name}`, body, nonce, script, REFS_STYLE);
 }
 

@@ -24,7 +24,7 @@ import type { Subject } from "../composition/slots.js";
 import type { Control, MirrorPackage, ViewerTree } from "../packages/model.js";
 import type { TreeNode, UiHost } from "./host.js";
 import type { Queries, Row } from "./queries.js";
-import { insertionOf, isProseField, refLinesHtml, refPickItems, resolveFieldRefs, resolveRefs, type Known, type RefCandidate } from "./refs.js";
+import { insertionOf, isProseField, isRefField, refLinesHtml, refPickItems, resolveFieldRefs, resolveRefs, type Known, type RefCandidate } from "./refs.js";
 import { idOf, kindOf, rowsOf } from "./queries.js";
 import { ageText, isNoted, isThisWindow, namedForMe, notedOf, oldestFirst, waitingAnswers } from "./waiting.js";
 import { observed, TransportWatch } from "../transport-watch.js";
@@ -2207,6 +2207,26 @@ export class Workbench {
     const m = (raw ?? {}) as { kind?: unknown; field?: unknown; text?: unknown; about?: unknown; from?: unknown; to?: unknown };
     const key = `compose:${tpl.name}`;
     const field = typeof m.field === "string" ? m.field : "";
+    // Pick… on a ref field: the same pick as Insert reference…, titled for the field; the chosen id replaces the value, its name is shown before the field
+    if (m.kind === "pick" && isRefField(field, tpl.fields[field])) {
+      if (!this.host.pickReference) return;
+      const about = typeof m.about === "string" && SHA.test(m.about.trim()) ? m.about.trim() : undefined;
+      const cands = await this.refCandidates(about, true);
+      const items = refPickItems(cands, Date.now());
+      if (!items.length) {
+        this.host.info("Nothing to pick: no opened evidence or claims here yet.");
+        return;
+      }
+      const hex = await this.host.pickReference(`Pick the claim or file for ${field}`, "Type a title or hex", items);
+      if (!hex) return;
+      this.host.postToPanel?.(key, { type: "fill", field, value: `sha256:${hex}`, label: cands.find((c) => c.hex === hex)?.title ?? "" });
+      return;
+    }
+    if (m.kind === "refs" && isRefField(field, tpl.fields[field])) {
+      const known = await this.knownRefs(typeof m.about === "string" && SHA.test(m.about.trim()) ? m.about.trim() : undefined, false);
+      this.host.postToPanel?.(key, { type: "refs", field, html: refLinesHtml(resolveRefs(typeof m.text === "string" ? m.text : "", known)) });
+      return;
+    }
     if ((m.kind === "refs" || m.kind === "insert") && isProseField(field, tpl.fields[field])) {
       const about = typeof m.about === "string" && SHA.test(m.about.trim()) ? m.about.trim() : undefined;
       if (m.kind === "refs") {
