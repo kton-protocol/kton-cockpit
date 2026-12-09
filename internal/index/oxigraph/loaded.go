@@ -8,12 +8,14 @@ import (
 	"net/http"
 	"net/url"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/kton-protocol/kton-cockpit/cockpit/source"
+	"github.com/kton-protocol/kton-cockpit/internal/binaries"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
 )
 
@@ -229,12 +231,19 @@ func (d *Daemon) LoadedIn(ctx context.Context, c Catalogue) ([]LoadedGraph, erro
 	return out, nil
 }
 
+// readCatalogues are cfg's catalogues but those of a source the read under ctx went past (binaries.ReadPast):
+// what an unread source holds is left out of the answer, the graphs its load list brought too, as its records
+// are (SPEC §9.8).
+func readCatalogues(ctx context.Context, cfg *config.Config) []Catalogue {
+	return slices.DeleteFunc(Catalogues(cfg), func(c Catalogue) bool { return c.Source != "" && binaries.Unread(ctx, c.Source) })
+}
+
 // LoadedGraphs is the graph names a query of the repository sees as its named graphs: those of all its
-// catalogues (Catalogues), each once.
+// catalogues (Catalogues) but an unread source's, each once.
 func (d *Daemon) LoadedGraphs(ctx context.Context, cfg *config.Config) ([]string, error) {
 	seen := map[string]bool{}
 	out := []string{}
-	for _, c := range Catalogues(cfg) {
+	for _, c := range readCatalogues(ctx, cfg) {
 		l, err := d.LoadedIn(ctx, c)
 		if err != nil {
 			return nil, err

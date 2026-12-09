@@ -162,6 +162,10 @@ func ReadPast(ctx context.Context) (context.Context, func() []UnreadSource) {
 	}
 }
 
+// Unread says whether the read under ctx went past the source name (ReadPast): what that source holds is in
+// no part of the answer, the graphs its load list brought included.
+func Unread(ctx context.Context, name string) bool { return unreadOf(ctx).has(name) }
+
 // LockSources holds the sources' cache for a writer until the returned function is called: a fetch, or a
 // pull, which resets a clone and rewrites its store files. A union read holds it shared (readSources) while
 // the kernels open the clones in place, so a read never sees a store half rewritten.
