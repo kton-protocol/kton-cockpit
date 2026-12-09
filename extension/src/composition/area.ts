@@ -1031,7 +1031,7 @@ export class PackagesArea {
     // a rows filterDefault "$me" is resolved here, never in the frame: the host says who this window is (filterMe)
     const named = plan.uses.map((u0) => {
       const o0 = (u0 as { options?: Record<string, unknown> }).options;
-      const wantsMe = o0?.["filterDefault"] === "$me" || (Array.isArray(o0?.["filters"]) && (o0?.["filters"] as unknown[]).some((f) => /=\$me\s*$/.test(String(f))));
+      const wantsMe = o0?.["filterDefault"] === "$me" || (Array.isArray(o0?.["filters"]) && (o0?.["filters"] as unknown[]).some((f) => /=\s*\$me\s*$/.test(String(f))));
       return wantsMe ? ({ ...u0, options: { ...o0, filterMe: this.meNames() } } as typeof u0) : u0;
     });
     const uses = await Promise.all(named.map(async (u) => {

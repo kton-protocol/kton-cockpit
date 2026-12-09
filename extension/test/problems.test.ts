@@ -536,3 +536,11 @@ test("filters: a \"column=$me\" entry resolves $me like filterDefault does; entr
   assert.deepEqual(out[0]?.options?.["filterMe"], ["river", "river-claims"]);
   assert.equal(out[1]?.options?.["filterMe"], undefined);
 });
+
+test("filters: \"column = $me\" with spaces resolves $me too, as the block parses it (kton-review on #534)", async () => {
+  const w = world(() => []);
+  (w.area as unknown as { path: { identityNames?: () => string[] } }).path.identityNames = () => ["river"];
+  const plan = { root: { package: "p", composition: "c" }, subject: { iri: "x" }, uses: [{ key: "a", options: { filters: ["owner = $me"] } }] };
+  const out = (await (w.area as unknown as { withReviewState(p: unknown): Promise<{ uses: Array<{ options?: Record<string, unknown> }> }> }).withReviewState(plan)).uses;
+  assert.deepEqual(out[0]?.options?.["filterMe"], ["river"]);
+});

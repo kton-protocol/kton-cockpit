@@ -121,3 +121,13 @@ test("answerText: a count ending in |singular|plural reads with the word that fi
   assert.equal(answerText("{n|element|elements}", many, "-", value), "1,272 elements", "thousands separators still apply");
   assert.equal(answerText("{n} commits", one, "-", value), "1 commits", "without the words nothing changes (the view's wording)");
 });
+
+test("tiles: a label is escaped, and a muted row is not counted on its tile (kton-review on #534)", async () => {
+  const rows: R[] = [
+    { title: "x1", decision: "open", decisionLabel: "<b>Open</b>", note: "" },
+    { title: "x2", decision: "open", decisionLabel: "<b>Open</b>", note: "replaced by 1a2b3c4d" },
+  ];
+  const b = await mounted({ tileFilter: ["column=decision", "label=decisionLabel"], muted: "note" }, rows);
+  assert.ok(b.el.innerHTML.includes("&lt;b&gt;Open&lt;/b&gt;") && !b.el.innerHTML.includes("<b>Open</b>"), "the label is escaped");
+  assert.equal(b.tiles()[0]?.n, "1", "the muted row is not counted");
+});
