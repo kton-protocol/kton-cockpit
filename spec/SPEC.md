@@ -342,6 +342,15 @@ JSON escaping the characters itself (kton-review round 11, G2).
 > `TestTerminal_ClaimStringFieldsAreEscapedInSayAndAskText`, `TestTerminal_DoctorEscapesNamesFromTheRepository`,
 > `TestFormatInstall_EscapesTextFromThePackage`.
 
+An id that text a command prints for a person names — a claim, a record, the hash of a file, a seal or a
+scope, in `ask`, `say`, `publish`, `run`, `workflow`, `install` and `listen` — MUST be printed whole,
+`sha256:` and every hex digit, never cut short (`sha256:1a2b…`): a person copies what is printed into the
+next command, and a short id invites completing it by hand, which signs a ref to nothing as readily as to the
+claim meant (§8; userinterface's dry run on v0.5.27). Two hashes stay short because nobody types them back: a git
+commit, and a file that a numbered candidate of `workflow propose` stands for (chosen by its number).
+
+> **Checked by:** `TestShellAsk_AboutPrintsEveryIDWhole`.
+
 A cockpit MAY offer those three verbs over more than one transport — this one offers them as
 subcommands, over MCP, and over the frontend protocol (§12.5). Where it does, every transport MUST reach the same implementation: a guard
 belongs to the configuration, never to the way a call arrived, and a verb that is stricter over one
@@ -886,6 +895,25 @@ repository: it signs nothing.
 
 > **Checked by:** `TestSay_ASubjectThatIsAFileIsItsBytes`, `TestHash_RefusesALinkOutAndAnythingButARegularFile`,
 > `TestSay_AShortIDIsRefusedNamingTheWholeOne`, `TestSay_ARefFieldTakesAWholeIDOrAnIRI`.
+
+**A ref to nothing is said, and named.** When a `ref` field's value is a whole id (`sha256:` and 64 hex
+digits) that nothing the say can see holds, the claim MUST be signed and stored as asked, and the answer
+MUST carry one line per such field in `warnings` — `field <name>: <id> names no claim, record or file in this
+repository's registries or its federation sources; the claim is signed as given — …` — which the command line
+prints on stderr (`warning: `, and in a batch `warning: claim <n>: `), in every form of say: `say`, `say
+--batch` (each claim its own lines, once per field), `serve` and MCP (the answer as it is). No setting turns
+it off and nothing is refused: which ids a claim may name is not the cockpit's to decide. An IRI is not
+looked up. The id is held when a registry holds it as a claim (resolved, or waiting for its predecessor), as
+something a claim is about, as a record, or as the hash of a file a record names as an input or an output,
+or when the content store (`.kton/blobs`, `.kton/local/blobs`) keeps its bytes. Trust plays no part: an
+untrusted claim still exists. The own registries are asked first, through the opens the say makes anyway;
+only an id they do not hold is looked up in the federation sources, read once for the say or the batch
+(claim registries as the kernel's union, plankton registries as held for the process), beside the commit
+and push; a source that cannot be read is named in the line. The derived index (§12.4) is not asked: it is
+a cache and may not hold what was signed a moment ago.
+
+> **Checked by:** `TestSay_ARefToNothingIsSaidAndNamed`, `TestShellSay_ARefToNothingIsOneLineOnStderr`,
+> `TestServeAndMCP_ARefToNothingIsInTheAnswer`.
 
 A say SHOULD keep the bytes of the files it signs about (its subject when that resolved from a file, and
 its `file` fields), so the signed version opens after the working copy changed: a file git tracks in the

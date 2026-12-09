@@ -174,7 +174,7 @@ func workflowExtract(ctx context.Context, c *cockpit.Cockpit, args []string) err
 	fmt.Printf("  holes       %s\n", termsafe.GraphicList(out.Holes, ", "))
 	fmt.Printf("  parameters  %s\n", termsafe.GraphicList(out.Params, ", "))
 	fmt.Printf("  reference   %d run(s) of %s packed with it\n", len(out.References), termsafe.Graphic(ch.Reference))
-	fmt.Printf("  sealed      %s\n", termsafe.Graphic(cliargs.Short(out.Seal)))
+	fmt.Printf("  sealed      %s\n", termsafe.Graphic(cliargs.ID(out.Seal)))
 	return nil
 }
 
@@ -200,7 +200,7 @@ func workflowList(ctx context.Context, c *cockpit.Cockpit, args []string) error 
 	}
 	fmt.Println()
 	for _, w := range out.Workflows {
-		fmt.Printf("  %-16s revision %-4s ray %s  sealed %s\n", termsafe.Graphic(w["name"]), termsafe.Graphic(w["label"]), termsafe.Graphic(cliargs.Short(w["ray"])), termsafe.Graphic(cliargs.Short(w["seal"])))
+		fmt.Printf("  %-16s revision %-4s ray %s  sealed %s\n", termsafe.Graphic(w["name"]), termsafe.Graphic(w["label"]), termsafe.Graphic(cliargs.ID(w["ray"])), termsafe.Graphic(cliargs.ID(w["seal"])))
 	}
 	return nil
 }
@@ -218,7 +218,7 @@ func workflowShow(ctx context.Context, c *cockpit.Cockpit, args []string) error 
 		return cliargs.EmitJSON(out)
 	}
 	fmt.Printf("%s, revision %s  (%s)\n", termsafe.Graphic(out.Name), termsafe.Graphic(out.Label), termsafe.Graphic(out.Dir))
-	fmt.Printf("  ray     %s\n  sealed  %s\n\n", termsafe.Graphic(out.Ray), termsafe.Graphic(cliargs.Short(out.Seal)))
+	fmt.Printf("  ray     %s\n  sealed  %s\n\n", termsafe.Graphic(out.Ray), termsafe.Graphic(cliargs.ID(out.Seal)))
 	fmt.Println("steps")
 	for i, s := range out.Steps {
 		fmt.Printf("  %d. %-16s %s\n", i+1, termsafe.Graphic(s.ID), termsafe.Graphic(s.Command))
@@ -287,7 +287,7 @@ func workflowRun(ctx context.Context, c *cockpit.Cockpit, args []string) error {
 			"  is the same work the same record — and your run signs the reference instead of standing beside it\n", termsafe.Graphic(out.Dir))
 	}
 	for _, s := range out.Steps {
-		line := fmt.Sprintf("  %-16s foton %s", termsafe.Graphic(s.ID), termsafe.Graphic(cliargs.Short(s.FotonID)))
+		line := fmt.Sprintf("  %-16s foton %s", termsafe.Graphic(s.ID), termsafe.Graphic(cliargs.ID(s.FotonID)))
 		if req.Check {
 			switch {
 			case s.Level != "" && s.SameRecord:
@@ -317,7 +317,7 @@ func workflowTrace(ctx context.Context, c *cockpit.Cockpit, args []string) error
 	}
 	fmt.Printf("%s comes from %d step(s), each verified against this repo's trust tiers:\n", termsafe.Graphic(out.Ref), len(out.Steps))
 	for i, s := range out.Steps {
-		fmt.Printf("\n  %d. %-16s %s   (foton %s, signed by %s)\n", i+1, termsafe.Graphic(s.Step), termsafe.Graphic(s.Cmd), termsafe.Graphic(cliargs.Short(s.FotonID)), termsafe.GraphicList(s.Tiers, " + "))
+		fmt.Printf("\n  %d. %-16s %s   (foton %s, signed by %s)\n", i+1, termsafe.Graphic(s.Step), termsafe.Graphic(s.Cmd), termsafe.Graphic(cliargs.ID(s.FotonID)), termsafe.GraphicList(s.Tiers, " + "))
 		fmt.Printf("     in:  %s\n", termsafe.GraphicList(s.Inputs, ", "))
 		fmt.Printf("     out: %s\n", termsafe.GraphicList(s.Outputs, ", "))
 		if s.Reference != "" {

@@ -754,7 +754,7 @@ func recordLines(rec *binaries.FotonDetail, signer string) string {
 	switch {
 	case len(rec.RanIn) > 0: // carried (ADR-010): each producer says where it ran, the class is covered
 		for _, ri := range rec.RanIn {
-			fmt.Fprintf(&b, "  ran in   %s  (said by key:%s; class %s)\n", ri.EnvRef, ri.Signer, short(rec.Environment))
+			fmt.Fprintf(&b, "  ran in   %s  (said by key:%s; class %s)\n", ri.EnvRef, ri.Signer, rec.Environment)
 		}
 	case rec.EnvRef != "":
 		fmt.Fprintf(&b, "  ran in   %s\n", rec.EnvRef)
@@ -765,19 +765,12 @@ func recordLines(rec *binaries.FotonDetail, signer string) string {
 	}
 	fmt.Fprintf(&b, "  signed   %s\n", who)
 	for _, f := range rec.Inputs {
-		fmt.Fprintf(&b, "  in       %-52s %s\n", f.Path, short(f.Hash))
+		fmt.Fprintf(&b, "  in       %-52s %s\n", f.Path, f.Hash)
 	}
 	for _, f := range rec.Outputs {
-		fmt.Fprintf(&b, "  out      %-52s %s\n", f.Path, short(f.Hash))
+		fmt.Fprintf(&b, "  out      %-52s %s\n", f.Path, f.Hash)
 	}
 	return b.String()
-}
-
-func short(h string) string {
-	if len(h) > 23 {
-		return h[:23] + "\u2026"
-	}
-	return h
 }
 
 // wantsContentHash says whether this query's ref names BYTES.

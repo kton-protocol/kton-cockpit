@@ -8,6 +8,13 @@
   a frontend checks the feature before it relies on serve's `workflow/run`, `run/list` and `run/status`, and
   `events/runStarted`, `runState` and `runFinished` carry the journal's `start` and, once ended, `end`, so a
   list built from the events needs no `run/status` per run (SPEC §12.5).
+- **A ref to nothing is said, and named** (userinterface's dry run on v0.5.27): a `ref` field whose whole
+  `sha256:` id names no claim, record or file that this repository's registries, its content store or its
+  federation sources hold is signed as asked, and the answer carries one line per such field in `warnings`, which
+  the command line prints on stderr (`warning: …`; in a batch `warning: claim N: …`, once per field per claim);
+  `serve` and MCP carry the answer as it is. Nothing is refused and no setting turns it off. The own registries
+  answer through the opens a say makes anyway; only an id they do not hold is looked up in the federation sources,
+  once per say or batch, beside the commit and push (SPEC §8).
 
 ### Changed
 
@@ -27,6 +34,11 @@
   in a refusal. The MCP tool's description names `unreadSources`.
   **Migration:** an `ask` that exited 2 (`kernel`) because one source could not be read now exits 0 with
   `unreadSources` set; a script that relied on the failure checks `unreadSources` instead.
+- **Text output prints ids whole**: `ask` (about, by, record, producer, uses, lineage, reproductions), `say`,
+  `publish`, `run new --from`, `run`, `run list`, `workflow` (list, show, extract, run, trace), `install` and
+  `listen rules` print a claim, record, file hash, seal or scope id as `sha256:` and every hex digit instead of a
+  short form ending in `…` a person completed by hand (SPEC §6). The `run list` table's record column is 71
+  characters wide. A git commit and a `workflow propose` candidate's file stay short; `--json` is unchanged.
 
 ## v0.5.29 — 2026-12-09
 

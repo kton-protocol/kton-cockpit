@@ -102,6 +102,11 @@ type SayResult struct {
 	// force, and ClaimID is it. Nothing was signed or written.
 	RepeatOf string `json:"repeatOf,omitempty"`
 	Skipped  bool   `json:"skipped,omitempty"`
+	// Warnings are lines a person should read and that decided nothing: one per ref field whose whole
+	// sha256 id names no claim, record or file that this repository's registries, its content store or its
+	// federation sources hold (SPEC §8). The claim is signed and stored as asked; the command line prints
+	// each line on stderr.
+	Warnings []string `json:"warnings,omitempty"`
 }
 
 // ChainPosition is where a claim landed in its scope, and what the substrate saw when it did.
@@ -249,6 +254,8 @@ func (c *Cockpit) Say(ctx context.Context, in SayRequest) (*SayResult, error) {
 		return nil, prepErr
 	}
 	in, sets, signKey, resolvedFrom := p.in, p.sets, p.signKey, p.resolvedFrom
+	// The ref fields as given, before replace: previous fills its own (which is a claim the registry holds).
+	refs := refsOf(r, in.Template, sets)
 	reproducedVia, reproducedViaFrom := p.via, p.viaFrom
 	r.ExpectTemplate, r.ExpectRevision, r.ExpectPredicate = p.expect.Template, p.expect.Revision, p.expect.Predicate
 
@@ -395,6 +402,12 @@ func (c *Cockpit) Say(ctx context.Context, in SayRequest) (*SayResult, error) {
 	own, _ := r.OwnClaims()
 	kept, keptShared := keepSigned(ctx, cfg, keepPaths, keepWant, signedHashes(own, claimID))
 	tr.Mark("keep the files (opens the own registry)")
+	// The refs are looked up in the own registries now, through the same open; an id they do not hold is
+	// looked up in the federation sources beside the commit and push below (SPEC §8).
+	refsFound := lookUpRefs(ctx, cfg, r, refs)
+	if len(refs) > 0 {
+		tr.Mark("the refs (own registries)")
+	}
 	// A store or record directory that is there is committed whether or not this say wrote to it: an earlier
 	// say whose commit met git's lock left its bytes or record uncommitted, and the next say carries them, as it
 	// carries that say's claim (kton-review F1 on #442).
@@ -426,6 +439,10 @@ func (c *Cockpit) Say(ctx context.Context, in SayRequest) (*SayResult, error) {
 	if err != nil {
 		return nil, err
 	}
+	if refsFound.sources != nil {
+		refsFound.wait()
+		tr.Mark("the refs (sources, beside the push)")
+	}
 
 	level := sets["level"]
 	out := SayResult{
@@ -438,6 +455,7 @@ func (c *Cockpit) Say(ctx context.Context, in SayRequest) (*SayResult, error) {
 		Pending:      pending,
 		Replaces:     replacedPrev,
 		Kept:         kept,
+		Warnings:     refsFound.warnings(refs),
 	}
 	out.Via, out.ViaFrom = reproducedVia, reproducedViaFrom
 	if anchored.RekorUUID != "" {

@@ -19,6 +19,7 @@ import (
 
 	"github.com/kton-protocol/kton-cockpit/cockpit"
 	"github.com/kton-protocol/kton-cockpit/internal/binaries"
+	"github.com/kton-protocol/kton-cockpit/internal/cliargs"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
 	"github.com/kton-protocol/kton-cockpit/internal/repofile"
 	"kton.dev/plankton/core"
@@ -55,7 +56,7 @@ func resolveRef(ctx context.Context, cfg *config.Config, ref string) (string, st
 		if err != nil {
 			return "", "", err
 		}
-		return id, fmt.Sprintf("%s/%s → its record %s", runsRel(cfg), rel, short16(id)), nil
+		return id, fmt.Sprintf("%s/%s → its record %s", runsRel(cfg), rel, cliargs.ID(id)), nil
 	}
 	// The one resolver say, ask and this use: a link out of the repository, a FIFO or a device is
 	// refused, never read (kton-review S1/S2 on #148).
@@ -63,7 +64,7 @@ func resolveRef(ctx context.Context, cfg *config.Config, ref string) (string, st
 	if err != nil {
 		return "", "", err
 	}
-	return h, fmt.Sprintf("%s → its bytes %s", ref, short16(h)), nil
+	return h, fmt.Sprintf("%s → its bytes %s", ref, cliargs.ID(h)), nil
 }
 
 // runFoton is the record a run folder's `cockpit run` made: a verified producer of what is in its

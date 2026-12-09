@@ -52,7 +52,19 @@ func EmitJSON(v any) error {
 	return enc.Encode(v)
 }
 
+// Short is the first 12 hex digits of a hash, for what a person reads and never types back: a git commit, a
+// file a numbered candidate stands for. An id a person may reuse is printed whole (ID).
 func Short(id string) string {
 	id = strings.TrimPrefix(id, "sha256:")
 	return id[:min(12, len(id))]
+}
+
+// ID is an id as text output prints it: whole, sha256: and every hex digit, so it is copied rather than
+// completed by hand (a completed short id signs as readily as a real one; userinterface's dry run on v0.5.27).
+// Bare 64 hex digits get their sha256:; anything else is printed as it is.
+func ID(id string) string {
+	if len(id) == 64 && strings.Trim(strings.ToLower(id), "0123456789abcdef") == "" {
+		return "sha256:" + id
+	}
+	return id
 }

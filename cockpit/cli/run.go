@@ -301,7 +301,7 @@ func runExecute(ctx context.Context, slug string, conditions []core.Condition) e
 	fmt.Printf("ran in  %s\n", graphicOnly(out.ExecutedIn))
 	fmt.Printf("outputs %d\n", len(out.OutputHashes))
 	for _, p := range slices.Sorted(maps.Keys(out.OutputHashes)) {
-		fmt.Printf("  %-52s %s\n", graphicOnly(p), out.OutputHashes[p][:23]+"…")
+		fmt.Printf("  %-52s %s\n", graphicOnly(p), graphicOnly(out.OutputHashes[p]))
 	}
 	if len(out.UndeclaredChanges) > 0 {
 		fmt.Printf("\nthe run also changed %d file(s) outside %s/out — not recorded as outputs:\n",

@@ -24,6 +24,7 @@ import (
 
 	"github.com/kton-protocol/kton-cockpit/cockpit"
 	"github.com/kton-protocol/kton-cockpit/internal/binaries"
+	"github.com/kton-protocol/kton-cockpit/internal/cliargs"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
 	"github.com/kton-protocol/kton-cockpit/internal/trace"
 )
@@ -195,6 +196,9 @@ func shellSay(ctx context.Context, args []string) error {
 			return err
 		}
 		warnRepeated(out.Repeated, out.Skipped)
+		for i, c := range out.Claims {
+			warnLines(fmt.Sprintf("claim %d: ", i+1), c.Warnings)
+		}
 		return printJSON(out)
 	}
 	in := cockpit.SayRequest{Template: args[0], Fields: map[string]string{}}
@@ -310,6 +314,7 @@ func shellSay(ctx context.Context, args []string) error {
 		}
 		warnRepeated(1, skipped)
 	}
+	warnLines("", out.Warnings)
 	if asJSON {
 		return printJSON(out)
 	}
@@ -336,6 +341,14 @@ func warnRepeated(repeated, skipped int) {
 		fmt.Fprintf(os.Stderr, "repeated: %d claim(s) this key said before and has not replaced were not said again (--unless-said)\n", repeated)
 	default:
 		fmt.Fprintf(os.Stderr, "repeated: %d claim(s) this key said before and has not replaced; %d not said again (--unless-said)\n", repeated, skipped)
+	}
+}
+
+// warnLines prints the warnings an answer carries on stderr, one line each (SPEC §8): the claim is signed and
+// stored either way.
+func warnLines(prefix string, lines []string) {
+	for _, l := range lines {
+		fmt.Fprintln(os.Stderr, "warning: "+prefix+graphicOnly(l))
 	}
 }
 
@@ -403,12 +416,12 @@ func reproducesFromRun(ctx context.Context, cfg *config.Config, ref string, in *
 		for _, m := range my.Outputs {
 			if o.Hash == m.Hash {
 				in.Subject, in.SubjectOutputHash, in.ReproducedOutput, in.ReproducedFotonID = theirs, o.Hash, m.Path, mine
-				fmt.Printf("(%s reproduces %s: %s has the bytes of its %s)\n", graphicOnly(rel), graphicOnly(short16(theirs)), graphicOnly(m.Path), graphicOnly(o.Path))
+				fmt.Printf("(%s reproduces %s: %s has the bytes of its %s)\n", graphicOnly(rel), graphicOnly(cliargs.ID(theirs)), graphicOnly(m.Path), graphicOnly(o.Path))
 				return nil
 			}
 		}
 	}
-	return fmt.Errorf("%s did not produce the bytes %s records — nothing to claim", rel, short16(theirs))
+	return fmt.Errorf("%s did not produce the bytes %s records — nothing to claim", rel, cliargs.ID(theirs))
 }
 
 func orDefault(s, d string) string {

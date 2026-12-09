@@ -100,7 +100,7 @@ func runRules(ctx context.Context, args []string) error {
 		fmt.Println(ruleLine(r))
 	}
 	for _, i := range out.Ignored {
-		fmt.Printf("  not followed: %s  %s\n", cliargs.Short(i.ID), termsafe.Graphic(i.Why))
+		fmt.Printf("  not followed: %s  %s\n", cliargs.ID(i.ID), termsafe.Graphic(i.Why))
 	}
 	return nil
 }
@@ -110,7 +110,7 @@ func runRules(ctx context.Context, args []string) error {
 func ruleLine(r Rule) string {
 	g := termsafe.Graphic
 	var b strings.Builder
-	fmt.Fprintf(&b, "  %s  on %s", cliargs.Short(r.ID), g(r.On))
+	fmt.Fprintf(&b, "  %s  on %s", g(cliargs.ID(r.ID)), g(r.On))
 	if r.OnField != "" {
 		fmt.Fprintf(&b, " where %s", g(r.OnField))
 	}
