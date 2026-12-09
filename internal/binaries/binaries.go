@@ -90,6 +90,10 @@ var TemplateResolutions atomic.Int64
 // OwnClaimOpens counts the opens of the own claim registry OwnClaims made, for the same tests.
 var OwnClaimOpens atomic.Int64
 
+// UnionOpens counts the unions OpenUnion opened — every read of the own registries and every federation
+// source — so a test can hold a caller to one read per call.
+var UnionOpens atomic.Int64
+
 // resolvedVocab is one resolution of templatesFull.
 type resolvedVocab struct {
 	set     ntemplate.Set

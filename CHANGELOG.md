@@ -51,6 +51,15 @@
 
 ### Fixed
 
+- **`cockpit say` with no arguments (the overview of the templates) reads the union once**, not once per field of
+  every template: each field's "used so far" values were a full ask `by` predicate that loaded the configuration
+  and read every federation source again (76 s on ai1 with six git sources and ~11,000 claims; cockpit-runtime).
+  The values come from the new Go API `Cockpit.FieldValues` (per predicate, per field, over one opened union),
+  which say's refusal naming the steps used so far takes as well. The output is unchanged. `COCKPIT_TRACE` now
+  splits the overview into `templates`, `open (configuration)`, one line per predicate, `used values (one read)`
+  and `render`. On a synthetic repository (2,000 claims in three `dir` sources, 10 templates × 4 fields) the
+  overview went from 6.8 s and 41 reads of the union to 0.59 s and one.
+
 - `say` refuses a `ref` field whose value is not a whole id (`sha256:` and 64 hex digits) or an IRI, in every
   form of say: `cites=4d9d5aad` was signed as a literal the index then answered with, while `cites=sha256:1234`
   was refused. Bare hex is answered like a short id, naming the whole id when one begins so (SPEC §8;
