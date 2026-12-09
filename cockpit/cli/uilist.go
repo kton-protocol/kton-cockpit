@@ -33,9 +33,12 @@ type UIPackage struct {
 	// Usable is whether this is the installation say, named queries and ui cat use for its package
 	// (packages.Usable): admitted, the latest of its id's installed revisions, one per name, passing
 	// its check. With two revisions of one package installed, only the later is usable, so a frontend
-	// loads one install per package. Seal is the sealed revision's seal claim id.
-	Usable bool   `json:"usable"`
-	Seal   string `json:"seal,omitempty"`
+	// loads one install per package. Seal is the sealed revision's seal claim id, SealedAt that
+	// claim's when as signed (RFC 3339, ktonpkg ClaimInfo.When): for display only, what its signer
+	// says; the chain, not this time, orders revisions.
+	Usable   bool   `json:"usable"`
+	Seal     string `json:"seal,omitempty"`
+	SealedAt string `json:"sealedAt,omitempty"`
 	// UI, Blocks and Compositions are what the package declares, as ktonpkg reads them: each entry
 	// is ktonpkg's own object plus its file name (file for ui/, name for blocks and compositions).
 	// An empty list when it declares none; null when the package is not admitted, fails its check
@@ -138,7 +141,7 @@ func uiListing(cfg *config.Config) (UIListing, error) {
 		p.Name, p.Package, p.Profile = e.Package.Name, e.Package.ID, e.Profile
 		p.Revision, p.Label = e.Revision.ID, e.Revision.Label
 		p.Allowed = admitted[e.Package.ID]
-		p.Usable, p.Seal = isUsable[e.Dir], e.Seal.ID
+		p.Usable, p.Seal, p.SealedAt = isUsable[e.Dir], e.Seal.ID, e.Seal.When
 		if p.Allowed {
 			p.Collisions = collisions[e.Package.ID]
 		}

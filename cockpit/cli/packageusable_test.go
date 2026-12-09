@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gitmick/ktonpkg/scope"
 
@@ -270,4 +271,103 @@ func TestPackages_AnUnusedInstallNamesTheOtherInstall(t *testing.T) {
 	if p := by[pk+"qm@v2"]; !p.Usable {
 		t.Errorf("qm@v2, the later revision, is not usable: %+v", p)
 	}
+}
+
+// ui list --json gives each install sealedAt beside seal: its seal claim's when as signed (RFC 3339),
+// read fresh from the package's store, for display only. Both revisions of one package carry their own,
+// the earlier unusable install too. A chain cache entry written before ktonpkg's ClaimInfo carried When
+// (cache version 2, no when) is not taken as is: sealedAt is the same with it in the cache.
+func TestUIList_SealedAtIsTheSealClaimsWhen(t *testing.T) {
+	cache := t.TempDir()
+	t.Setenv("KTONPKG_CHAIN_CACHE", cache)
+	r := testrepo.New(t)
+	r.Use(t)
+	before := time.Now().Add(-time.Second)
+	_, key, _ := ed25519.GenerateKey(rand.Reader)
+	dir := filepath.Join(t.TempDir(), "qm")
+	buildPkg(t, dir, "qm", "v1", key, map[string]string{"approves": tmpl("approves", "https://example.org/approves")})
+	p, err := scope.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rev, err := p.WithSigner(key, scope.Options{}).NewRevision("v2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := rev.SetProfile(scope.ProfileTemplates); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rev.AddTemplate("approves", []byte(tmpl("approves", "https://example.org/approves-v2"))); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rev.Seal(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := workflowmod.Install(context.Background(), cockpit.New(cockpit.Start{}), workflowmod.InstallRequest{Path: dir, Allow: true}); err != nil {
+		t.Fatalf("install qm@v2: %v", err)
+	}
+	after := time.Now().Add(time.Second)
+
+	// The seal claims as ktonpkg reads them with no cache at all.
+	t.Setenv("KTONPKG_CHAIN_CACHE", "off")
+	want := map[string]scope.ClaimInfo{}
+	entries, err := packages.ListEach(r.Root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		want[e.Dir] = e.Seal
+	}
+	t.Setenv("KTONPKG_CHAIN_CACHE", cache)
+	dirs := []string{".kton/packages/qm@v1", ".kton/packages/qm@v2"}
+
+	check := func(what string) {
+		t.Helper()
+		stdout, stderr, code := r.CockpitSplit(t, "ui", "list", "--json")
+		var l UIListing
+		if code != 0 || json.Unmarshal([]byte(stdout), &l) != nil {
+			t.Fatalf("ui list --json (exit %d):\n%s\n%s", code, stdout, stderr)
+		}
+		by := map[string]UIPackage{}
+		for _, p := range l.Packages {
+			by[p.Dir] = p
+		}
+		for _, d := range dirs {
+			got, seal := by[d], want[d]
+			at, err := time.Parse(time.RFC3339, got.SealedAt)
+			if err != nil || got.SealedAt != seal.When || got.Seal != seal.ID || at.Before(before) || at.After(after) {
+				t.Errorf("%s: %s: want sealedAt %q (the seal claim %s's when, between %s and %s), got %q seal %s (%v)",
+					what, d, seal.When, seal.ID, before.Format(time.RFC3339), after.Format(time.RFC3339), got.SealedAt, got.Seal, err)
+			}
+		}
+	}
+	check("fresh")
+
+	// Turn every cache entry into one written before When: version 2, no when.
+	files, _ := filepath.Glob(filepath.Join(cache, "*.json"))
+	if len(files) == 0 {
+		t.Fatal("ui list left no chain cache entry")
+	}
+	for _, f := range files {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var c map[string]any
+		if err := json.Unmarshal(b, &c); err != nil {
+			t.Fatal(err)
+		}
+		c["Version"] = 2
+		claims, _ := c["Claims"].([]any)
+		for _, ci := range claims {
+			delete(ci.(map[string]any), "When")
+		}
+		if b, err = json.Marshal(c); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(f, b, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check("with older cache entries")
 }

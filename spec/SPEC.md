@@ -456,7 +456,9 @@ other in its reason: an identical copy names the directory holding the same revi
 revision the directory of the later one, two revisions of one package whose chains do not meet both
 directories (an earlier revision beside them names as later only those whose chain holds it), and a package sharing its name with another the other's directory. `doctor` gives the same
 reason, taken from the same place. Each package in `ui list --json` carries `usable`, true
-exactly for those, and `seal`, the id of its sealed revision's seal claim: with two revisions of one
+exactly for those, `seal`, the id of its sealed revision's seal claim, and `sealedAt`, that claim's
+`when` as signed (RFC 3339; ktonpkg `ClaimInfo.When`), for display only: it is what the signer says, and
+nothing is ordered by it. With two revisions of one
 package installed, only the installation whose revision chain contains the other's is usable, and two whose
 chains do not meet are both unusable, so a frontend loads one installation per package, the one `say` and
 named queries use. `workflow run` and a workflow's result MUST pick a package by the same rule, not by
@@ -515,7 +517,7 @@ the frontend alone reads, and never comes from a package or from the cockpit.
 > `TestUIList_MembersOnlyForUsablePackages`, `TestUIList_APackageWithAClimbingMemberNameIsRefused`,
 > `TestForeignControl_TheOwnerMustBeInstalledAsPinned`, `TestForeignControl_ARefusedOwnerRefusesItsViewsToo`,
 > `TestInstall_RefusesAPackageWhoseRequiresAreNotMet`, `TestPackages_OneUsableInstallPerPackage`,
-> `TestPackages_AnUnusedInstallNamesTheOtherInstall`.
+> `TestPackages_AnUnusedInstallNamesTheOtherInstall`, `TestUIList_SealedAtIsTheSealClaimsWhen`.
 
 ### 6.1 Which kernel
 
