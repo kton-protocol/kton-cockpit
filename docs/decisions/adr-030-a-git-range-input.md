@@ -72,8 +72,8 @@ run (qualification 82e2ce18: a checkout of 4.9 GB copied per step).
    its checksum, so it too follows from the range. Tried on git 2.43 with the history above and with a 400 KB
    file (several stored blocks) and an empty one: written twice, byte for byte the same; `fsck --full`,
    `verify-pack`, `log`, `diff` and `cat-file` read it. The cost: objects are stored uncompressed, so the slot is
-   about the size of the range's objects and the boundary trees as files, on disk while the step runs and never in
-   history (item 7). An index past 2 GiB of pack needs the
+   about the size of the range's objects and the boundary trees as files, on disk while the step runs; only the slot's
+   refs, `shallow`, `HEAD` and `config` enter history (item 7). An index past 2 GiB of pack needs the
    index's large-offset table, written the same way. The object format is the checkout's (SHA-1; a SHA-256
    checkout gives the same layout with 32-byte names). The folder's files are the step's inputs under the slot,
    so its record names each by hash, and a step on a range is reproducible by another producer with another git.
@@ -87,16 +87,18 @@ run (qualification 82e2ce18: a checkout of 4.9 GB copied per step).
    rule's hole to `range:<FROM's value>..<TO's value>`; the rule counts only when that hole of the installed
    workflow is a folder slot (`HoleOf`), otherwise `listen rules` lists it with why, as for `value: claim`.
 
-7. **Recorded, not committed.** *(Amended 2026-12-09 on kton-review F1/N1 of #531; status unchanged.)* The
-   slot's files are the step's inputs and its record names each by hash, but they are not committed and get no
-   locator: their bytes are a function of the range (item 4), and the record names the range (the refs inside
-   the slot name `since`, C and every boundary commit), so anyone holding the repository writes them again,
-   byte for byte, with the same `RangeWriter` on the same range; committing them would add nothing a
-   reproduction needs and would put an uncompressed snapshot (the boundary commits' full trees) into history on
-   every run. The core takes this as a Go-only publish field, `PublishRequest.Regenerable`: inputs recorded by
-   hash and left out of the commit and the locators. `workflow run` passes the files a range staged there,
-   removes the slot's staged files once the step is published, and removes `<run>/.range/<hole>/` when the run
-   ends, succeeded or not, so nothing of the range stays in the work tree.
+7. **The pack is recorded, not committed.** *(Amended 2026-12-09 on kton-review F1/N1/F2 of #531; status
+   unchanged.)* The slot's files are the step's inputs and its record names each by hash. The pack and its index
+   (the files under `objects/`) are not committed and get no locator: their bytes are a function of the range
+   (item 4), so anyone holding the repository writes them again, byte for byte, with the same `RangeWriter` on
+   the same range; committing them would add nothing a reproduction needs and would put an uncompressed snapshot
+   (the boundary commits' full trees) into history on every run. The slot's `refs`, `shallow`, `HEAD` and
+   `config` are committed (a few hundred bytes): they name the range (`since`, C and every boundary commit), so
+   the record says which range a reader writes the pack again from. The core takes the pack's files as a
+   Go-only publish field, `PublishRequest.Regenerable`: inputs recorded by hash and left out of the commit and
+   the locators. `workflow run` passes them there, removes the slot's `objects/` once the step is published, and
+   removes `<run>/.range/<hole>/` when the run ends, succeeded or not, so no uncommitted file of the range stays
+   in the work tree.
 
 8. **General.** Any step of any workflow can take a range: a scan, a changelog, a build of what changed, a review.
    The cockpit says nothing about what the step does with it.
@@ -106,7 +108,7 @@ run (qualification 82e2ce18: a checkout of 4.9 GB copied per step).
 - A step looks at exactly the commits a claim or an operator names, on the host or in a container, without the
   checkout's git, and its record names what it looked at.
 - The cost is the range's objects plus one tree per boundary commit, uncompressed, on disk while the step runs;
-  nothing of the slot enters the repository's history (item 7).
+  only the slot's refs, `shallow`, `HEAD` and `config` (a few hundred bytes) enter history (item 7).
 - A step on a range is reproducible across machines and git versions: the same range gives the same input hashes.
 - The core gains a binding form and one optional backend interface; `local` and improve refuse the form until they
   implement it.

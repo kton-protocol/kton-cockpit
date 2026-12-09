@@ -98,24 +98,28 @@ func writeRanges(ctx context.Context, cfg *config.Config, ranges []rangeInput) (
 	return nil
 }
 
-// rangeStaged are the staged files that came from a range, and the slot folders they were staged into.
+// rangeStaged are the staged pack files that came from a range, and the objects folders of the slots they
+// were staged into.
 func rangeStaged(ranges []rangeInput, stage []ktonpkg.Stage) (files, slots []string) {
 	for _, sg := range stage {
 		for _, r := range ranges {
 			rel, ok := strings.CutPrefix(sg.From, r.dir+"/")
-			if !ok {
+			// Only the pack and its index are regenerable; the refs, shallow, HEAD and config stay committed,
+			// so the record names the range (since, C and every boundary commit) and a reader can write the
+			// pack again.
+			if !ok || !strings.HasPrefix(rel, "objects/") {
 				continue
 			}
 			files = append(files, sg.To)
-			if slot := strings.TrimSuffix(sg.To, "/"+rel); !slices.Contains(slots, slot) {
-				slots = append(slots, slot)
+			if objects := strings.TrimSuffix(sg.To, "/"+rel) + "/objects"; !slices.Contains(slots, objects) {
+				slots = append(slots, objects)
 			}
 		}
 	}
 	return files, slots
 }
 
-// removeSlots removes the slot folders a range was staged into, once the step is published.
+// removeSlots removes the objects folders of the slots a range was staged into, once the step is published.
 func removeSlots(cfg *config.Config, slots []string) {
 	for _, s := range slots {
 		_ = os.RemoveAll(filepath.Join(cfg.RepoRoot, filepath.FromSlash(s)))

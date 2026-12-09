@@ -153,10 +153,19 @@ func TestWorkflowRun_ARangeBindsAFolderHoleAndTheStepReadsIt(t *testing.T) {
 		t.Errorf("the record names %d files of the slot, the range has %d", named, files)
 	}
 
-	// Recorded, not committed, and gone from the work tree: nothing of the range enters history, and the run's
-	// folder is clean (ADR-030 item 8).
-	if tracked := r.Git(t, "ls-files", "--", "work/r1"); strings.Contains(tracked, "/range/") || strings.Contains(tracked, ".range") {
-		t.Errorf("the range's files were committed:\n%s", tracked)
+	// The pack and its index are recorded, not committed, and gone from the work tree; the refs, shallow, HEAD and
+	// config are committed, so the record names the range a reader writes the pack again from (kton-review on #531).
+	tracked := r.Git(t, "ls-files", "--", "work/r1")
+	if strings.Contains(tracked, "/objects/") || strings.Contains(tracked, ".range") {
+		t.Errorf("the range's pack was committed:\n%s", tracked)
+	}
+	for _, want := range []string{"range/refs/range/since", "range/refs/heads/range", "range/shallow"} {
+		if !strings.Contains(tracked, want) {
+			t.Errorf("%s is not committed: the record would not name the range:\n%s", want, tracked)
+		}
+	}
+	if got := strings.TrimSpace(r.Git(t, "show", "HEAD:work/r1/read/range/refs/range/since")); got != h.Since {
+		t.Errorf("the committed since names %q, want %s", got, h.Since)
 	}
 	if st := r.Git(t, "status", "--porcelain", "--untracked-files=all", "--", "work/r1"); st != "" {
 		t.Errorf("the run's folder is not clean:\n%s", st)
