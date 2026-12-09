@@ -1656,7 +1656,9 @@ and serve's `federation/list` carry it per source as `pull` (absent when none is
   and is fetched once per answer. A refusal of an `ask` that went past a source names it in its reason too.
   What reads through `ask` and shows or acts on the answer MUST NOT drop the list: `workflow propose` and
   `run list` print the same lines on stderr, the listener refuses a pass whose rules were read past a source
-  (§12.7), and a hint (`say`'s "used so far") read past one is not given.
+  (§12.7), and `say`'s overview offers the values used so far of the sources it read (the Go function
+  `FieldValues` reads past as `ask` does and returns the unread sources) and prints the same lines, as its
+  steps hint in a refusal does.
   The own registry is never gone past: one that cannot be opened fails the read. A source that was read and
   holds a record the union does not take still fails it (the item above), and a source the configuration cannot
   load is refused at load. `sparql`, `feed`, the served and published union (§12.2) and `federation add`
@@ -1665,7 +1667,8 @@ and serve's `federation/list` carry it per source as `pull` (absent when none is
   > **Checked by:** `TestFederation_ASourceThatCannotBeReadIsNamedAndTheRestAnswers`,
   > `TestFederation_NoSourceReadableAnswersFromTheOwnAndNamesEach`,
   > `TestFederation_AnOwnRegistryThatCannotBeReadStillFails`, `TestInputs_ReadPastNamesASourceOnceAndFetchesItOnce`,
-  > `TestWorkflowPropose_TheTextFormNamesASourceItCouldNotRead`, `TestListen_RulesReadPastASourceRefuseThePass`.
+  > `TestWorkflowPropose_TheTextFormNamesASourceItCouldNotRead`, `TestListen_RulesReadPastASourceRefuseThePass`,
+  > `TestSayOverview_ReadsPastASourceItCannotReadAndSaysIt`.
 
 - A source MAY yield more than one registry — a place holding several participants side by side
   (a site and the packages installed in it, each with its own records). Each is read as it is; none

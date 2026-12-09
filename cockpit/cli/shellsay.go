@@ -39,7 +39,11 @@ func sayOverview(ctx context.Context, cfg *config.Config) {
 	collisions := binaries.New(cfg).TemplateCollisions()
 	tr.Mark("templates")
 	// The values every field has had, for every template at once: one read of the union, not one per field.
-	used := usedValuesOf(ctx, ts)
+	used, unread := usedValuesOf(ctx, ts)
+	// The values offered are those of the sources read; each one not read is said, as ask says it (SPEC §9.8).
+	for _, u := range unread {
+		fmt.Fprintln(os.Stderr, graphicOnly(cockpit.UnreadLine(u)))
+	}
 	tr.Mark("used values (one read)")
 	if len(ts) == 0 {
 		fmt.Println("  no templates allowed here (claims.allowedTemplates with files in the template directory, or claims.allowedPackages)")
@@ -279,8 +283,13 @@ func shellSay(ctx context.Context, args []string) error {
 		if err := checkFields(cfg, in.Template, in.Fields); err != nil {
 			// Nothing was signed: the cockpit declines the claim as it stands, which is a refusal.
 			reason := err.Error()
-			if used := usedValues(ctx, cfg, in.Template, "step"); len(used) > 0 && in.Fields["step"] == "" {
-				reason += "\n  steps used here so far: " + graphicList(used, " · ")
+			if used, unread := usedValues(ctx, cfg, in.Template, "step"); in.Fields["step"] == "" && len(used)+len(unread) > 0 {
+				if len(used) > 0 {
+					reason += "\n  steps used here so far: " + graphicList(used, " · ")
+				}
+				for _, u := range unread { // their steps are not among them (SPEC §9.8)
+					reason += "\n  " + cockpit.UnreadLine(u)
+				}
 			}
 			return &cockpit.Refusal{Code: "argument", Clause: "SPEC §8.1", Reason: reason}
 		}
@@ -424,22 +433,23 @@ func fillFromIdentity(cfg *config.Config, template, as string, fields map[string
 }
 
 // usedValues are the values a template's field has had in verified claims here — the step names
-// already in use, so the next claim can say the same step the same way.
-func usedValues(ctx context.Context, cfg *config.Config, template, field string) []string {
+// already in use, so the next claim can say the same step the same way — with the federation sources the
+// read went past (SPEC §9.8), whose values are not among them.
+func usedValues(ctx context.Context, cfg *config.Config, template, field string) ([]string, []binaries.UnreadSource) {
 	pred := predicateOf(cfg, template)
 	if pred == template {
-		return nil
+		return nil, nil
 	}
-	vals, err := cockpit.New(cockpit.Start{}).FieldValues(ctx, []string{pred})
+	vals, unread, err := cockpit.New(cockpit.Start{}).FieldValues(ctx, []string{pred})
 	if err != nil {
-		return nil
+		return nil, nil
 	}
-	return vals[pred][field]
+	return vals[pred][field], unread
 }
 
 // usedValuesOf is usedValues for every field of every template, read once (cockpit.FieldValues): by
 // predicate, then field. A template whose predicate is its own name has none, as in usedValues.
-func usedValuesOf(ctx context.Context, ts []templateInfo) map[string]map[string][]string {
+func usedValuesOf(ctx context.Context, ts []templateInfo) (map[string]map[string][]string, []binaries.UnreadSource) {
 	var preds []string
 	for _, t := range ts {
 		if t.Predicate != t.Name && t.Name != "reproduces" && len(t.Fields) > 0 {
@@ -447,13 +457,13 @@ func usedValuesOf(ctx context.Context, ts []templateInfo) map[string]map[string]
 		}
 	}
 	if len(preds) == 0 {
-		return nil
+		return nil, nil
 	}
-	vals, err := cockpit.New(cockpit.Start{}).FieldValues(ctx, preds)
+	vals, unread, err := cockpit.New(cockpit.Start{}).FieldValues(ctx, preds)
 	if err != nil {
-		return nil
+		return nil, nil
 	}
-	return vals
+	return vals, unread
 }
 
 // readBatch reads `say --batch`'s input: one say request as JSON per line (blank lines skipped), from

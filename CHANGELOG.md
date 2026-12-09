@@ -143,8 +143,9 @@ recorder check-out (#551) and workbench changes. Reviewed by kton-review.
   (`git fetch: …`, was `git --git-dir: …`). What reads through `ask` keeps the list: `workflow propose` and
   `run list` print the same lines on stderr; the listener refuses a pass whose rules were read past a source
   (`source.unreadable`, SPEC §12.7), so it runs nothing and moves no cursor until the rules are read whole;
-  `say`'s "used so far" hint is left out rather than given from part of the sources. The MCP tool's
-  description names `unreadSources`.
+  `say`'s overview offers the values used so far of the sources it read and prints the same lines (Go:
+  `Cockpit.FieldValues` reads past and returns the unread sources as a second value), as does its steps hint
+  in a refusal. The MCP tool's description names `unreadSources`.
   **Migration:** an `ask` that exited 2 (`kernel`) because one source could not be read now exits 0 with
   `unreadSources` set; a script that relied on the failure checks `unreadSources` instead.
 
