@@ -148,12 +148,12 @@ test("place: a request with no run is placed by its own origin: waiting, answere
   assert.equal(p.byNode.size, 1);
 });
 
-test("badge: the strongest state at the node and below (failed > waiting for answer > running > queued > done), with its count; nothing without jobs; cancelled only alone", () => {
+test("badge: the strongest state at the node and below (failed > waiting for answer > running > queued > cancelled > done), with its count; nothing without jobs", () => {
   const job = (id: string, state: Job["state"], node: string): Job => ({ id, kind: "ray", state, node });
   const by = (js: Job[]) => new Map([...js.reduce((m, j) => m.set(j.node, [...(m.get(j.node) ?? []), j]), new Map<string, Job[]>())]);
   const a = find(T, "p1/c1/a") as JobNode;
   assert.equal(badgeOf(a, new Map()), undefined);
-  const order: Array<Job["state"]> = ["failed", "waiting", "running", "queued", "done", "cancelled"];
+  const order: Array<Job["state"]> = ["failed", "waiting", "running", "queued", "cancelled", "done"];
   for (let i = 0; i < order.length; i++) {
     // every weaker state below as well: the strongest wins
     const js = order.slice(i).map((s, k) => job(`j${k}`, s, k % 2 ? "p1/c1/a/a1" : "p1/c1/a"));
@@ -161,7 +161,7 @@ test("badge: the strongest state at the node and below (failed > waiting for ans
   }
   const two = badgeOf(a, by([job("1", "running", "p1/c1/a"), job("2", "running", "p1/c1/a/a1"), job("3", "done", "p1/c1/a")]));
   assert.deepEqual(two, { state: "running", count: 2, mark: "$(sync~spin)" });
-  assert.equal(badgeOf(a, by([job("1", "cancelled", "p1/c1/a"), job("2", "done", "p1/c1/a")]))?.state, "done");
+  assert.equal(badgeOf(a, by([job("1", "cancelled", "p1/c1/a"), job("2", "done", "p1/c1/a")]))?.state, "cancelled", "a cancelled job outranks done (ui-design 09.12.)");
   assert.equal(badgeOf(find(T, "p1/c1/c") as JobNode, by([job("1", "failed", "p1/c1/a")])), undefined, "jobs elsewhere do not count");
   assert.equal(badgeOf(T, by([job("1", "failed", "p1/c1/a/a1")]))?.mark, "$(error)", "a node counts what is below it");
 });
@@ -190,4 +190,37 @@ test("format: one line per node with its kind, acts, hidden count, cycle mark an
   assert.ok(lines.some((l) => /^ {4}c \[part\] \(\+1 below\)/.test(l)), "depth 2: the nested composition of c is left out");
   assert.ok(lines.some((l) => /p2 \[requires\]/.test(l)));
   assert.equal(formatJobsTree(tree("p1", 4)).includes("(already above)"), true);
+});
+
+test("place: several runs of one request (a retry) are one job with the newest run's state, the earlier runs kept as its history (kton-review on #561)", () => {
+  const at = (rs: RunRow[]) => placeRuns(T, rs, [req("sha256:q1")]).byNode.get("p1/c1/a") ?? [];
+  // their input: a failed run and a running one of the same claim
+  const jobs = at([reqRun("r1", "failed", "sha256:q1", { start: "2026-12-09T10:00:00Z" }), reqRun("r2", "running", "sha256:q1", { start: "2026-12-09T10:05:00Z" })]);
+  assert.deepEqual(jobs.map((j) => [j.id, j.state, j.run?.id]), [["sha256:q1", "running", "r2"]]);
+  assert.deepEqual(jobs[0]?.history?.map((r) => r.id), ["r1"]);
+  assert.equal(badgeOf(T, placeRuns(T, [reqRun("r1", "failed", "sha256:q1", { start: "2026-12-09T10:00:00Z" }), reqRun("r2", "running", "sha256:q1", { start: "2026-12-09T10:05:00Z" })], [req("sha256:q1")]).byNode)?.state, "running", "the retry runs: no failed badge");
+  // the other way round: the newest failed
+  assert.equal(at([reqRun("r1", "running", "sha256:q1", { start: "2026-12-09T10:00:00Z" }), reqRun("r2", "failed", "sha256:q1", { start: "2026-12-09T10:05:00Z" })])[0]?.state, "failed");
+  // with equal start times the list order decides (run/list is newest first)
+  const noStart = at([reqRun("r2", "running", "sha256:q1"), reqRun("r1", "failed", "sha256:q1"), reqRun("r0", "succeeded", "sha256:q1")]);
+  assert.deepEqual([noStart[0]?.run?.id, noStart[0]?.history?.map((r) => r.id)], ["r2", ["r1", "r0"]]);
+  assert.equal(at([reqRun("r1", "failed", "sha256:q1")]).length, 1);
+  assert.equal(at([reqRun("r1", "failed", "sha256:q1")])[0]?.history, undefined, "one run: no history");
+  // a run in a state this shell does not know is not a retry
+  assert.deepEqual(at([reqRun("r1", "running", "sha256:q1"), reqRun("r9", "weird", "sha256:q1")]).map((j) => j.run?.id), ["r1"]);
+});
+
+test("request acts: an answer template of ANOTHER package answers a request template (p1's ask-two, p2's ask-two-result); with no answer template anywhere the act counts only when it declares the optional origin field", () => {
+  const z = find(tree("p1/c3", 3), "p1/c3/z") as JobNode;
+  assert.deepEqual(z.acts.map((a) => [a.label, a.kind, a.template, a.answers]), [
+    ["Ask two", "request", "ask-two", "ask-two-result"],
+    ["With origin", "request", "orig-ask", undefined],
+  ], "the bare template (no answer anywhere, no origin field) is no request");
+  const text = formatJobsTree(tree("p1/c3", 3));
+  assert.match(text, /request Ask two \(ask-two -> ask-two-result\); request With origin \(orig-ask, no answer template\)/);
+  // the answer template is found whichever package holds it: take it away and the request is no request any more
+  const without = jobsFixture();
+  delete (without.packages["p2"] as { templates: Record<string, unknown> }).templates["ask-two-result"];
+  const t2 = jobsTree(without, "p1/c3", 3) as JobNode;
+  assert.deepEqual((find(t2, "p1/c3/z") as JobNode).acts.map((a) => a.label), ["With origin"]);
 });

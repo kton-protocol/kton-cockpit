@@ -4,8 +4,8 @@ import type { MirrorPackage } from "../packages/model.js";
 import { ageWords } from "../ui/refs.js";
 
 export type JobState = "failed" | "waiting" | "running" | "queued" | "done" | "cancelled";
-/** The strongest first (ui-design's order); cancelled is the weakest, so it only shows when nothing else is below. */
-export const STATE_ORDER: readonly JobState[] = ["failed", "waiting", "running", "queued", "done", "cancelled"];
+/** The strongest first (ui-design's order, 09.12.): failed > waiting for answer > running > queued > cancelled > done. */
+export const STATE_ORDER: readonly JobState[] = ["failed", "waiting", "running", "queued", "cancelled", "done"];
 
 /** An act a node can start: a ray run, or a request (a sign/record act whose template another template `answers:`). */
 export interface JobAct {
@@ -16,7 +16,7 @@ export interface JobAct {
   readonly ray?: string;
   readonly control?: { readonly package: string; readonly name: string };
   readonly template?: string;
-  /** the template that answers the request's template */
+  /** the template that answers the request's template, in any loaded package; absent when none is installed (the act then counts by its `origin` field) */
   readonly answers?: string;
 }
 export type NodeKind = "package" | "composition" | "part" | "reached" | "requires";
@@ -57,7 +57,12 @@ function compRef(ref: unknown, from: string): { package: string; composition: st
   return c && p ? { package: p, composition: c } : undefined;
 }
 
-/** The template another template answers: the name of the template whose `answers` is `template`, in any loaded package. */
+/** A template's declaration: the control's own package first, then any loaded package that has one of that name. */
+function templateDecl(loaded: LoadedForJobs, pkg: string, name: string): Obj | undefined {
+  return loaded.packages[pkg]?.templates[name]?.decl ?? Object.values(loaded.packages).find((p) => p.templates[name])?.templates[name]?.decl;
+}
+
+/** The template another template answers: the name of the template whose `answers` is `template`, in ANY loaded package (an answer may live in another package than its request). */
 function answerOf(loaded: LoadedForJobs, template: string): string | undefined {
   for (const p of Object.values(loaded.packages)) for (const [name, t] of Object.entries(p.templates)) if (t.decl["answers"] === template) return name;
   return undefined;
@@ -83,7 +88,10 @@ function actsOf(loaded: LoadedForJobs, pkg: string, uses: readonly unknown[], re
         if (control.package !== pkg) reached.add(control.package);
         const template = str(obj(loaded.packages[control.package]?.controls[control.name]?.decl)?.["template"]);
         const answers = template ? answerOf(loaded, template) : undefined;
-        if (template && answers) out.push({ kind: "request", label: str(act["label"]) ?? control.name, act: control.name, control, template, answers });
+        // a request act: its template is answered by a template of ANY loaded package; or, when none is, it declares the optional `origin` field (a template
+        // made to carry where it was asked from is a request even before its answer template is installed: its job is placed by its own origin)
+        const carriesOrigin = template ? obj(obj(templateDecl(loaded, control.package, template))?.["fields"])?.["origin"] !== undefined : false;
+        if (template && (answers || carriesOrigin)) out.push({ kind: "request", label: str(act["label"]) ?? control.name, act: control.name, control, template, ...(answers ? { answers } : {}) });
       }
     }
   }
@@ -218,6 +226,8 @@ export interface Job {
   readonly act?: string;
   readonly run?: RunRow;
   readonly request?: RequestRow;
+  /** the earlier runs of the same request (a retry), newest first: the job takes the newest run's state; the detail shows the rest later */
+  readonly history?: readonly RunRow[];
   /** the reason, when one is known (a cancelled run's error, "declined") */
   readonly why?: string;
   /** the time the job is aged from (the run's start, the request's time) */
@@ -285,6 +295,17 @@ export function placeRuns(tree: JobNode, runs: readonly RunRow[], requests: read
   const add = (j: Job): void => void byNode.set(j.node, [...(byNode.get(j.node) ?? []), j]);
   const byClaim = new Map(requests.map((r) => [r.claim, r]));
   const joined = new Set<string>();
+  // one job per request claim: several runs of it (a retry) are one job that takes the newest run's state (by start, else list order: run/list is
+  // newest first), the others kept as its history
+  const ofClaim = new Map<string, RunRow[]>();
+  for (const run of runs) {
+    const o = parseOrigin(run.origin);
+    const claim = o && str(o["kind"]) === "request" ? str(o["claim"]) : undefined;
+    if (claim && byClaim.has(claim) && RUN_STATE[run.state]) ofClaim.set(claim, [...(ofClaim.get(claim) ?? []), run]);
+  }
+  const newestFirst = (rs: readonly RunRow[]): RunRow[] =>
+    rs.map((r, i) => ({ r, i })).sort((a, b) => (Date.parse(b.r.start ?? "") || 0) - (Date.parse(a.r.start ?? "") || 0) || a.i - b.i).map((x) => x.r);
+  const latest = new Map([...ofClaim].map(([c, rs]) => [c, newestFirst(rs)]));
   for (const run of runs) {
     const o = parseOrigin(run.origin);
     const kind = str(o?.["kind"]);
@@ -303,7 +324,8 @@ export function placeRuns(tree: JobNode, runs: readonly RunRow[], requests: read
     const req = claim ? byClaim.get(claim) : undefined;
     if (req) {
       joined.add(req.claim);
-      add(requestJob(req, node, act, run));
+      const mine = latest.get(req.claim) ?? [run];
+      if (mine[0] === run) add(requestJob(req, node, act, run, mine.slice(1)));
     } else {
       const why = state === "cancelled" || state === "failed" ? run.error : undefined;
       add({ id: run.id, kind: "ray", state, node, ...(act ? { act } : {}), run, ...(why ? { why } : {}), ...(run.start ? { at: run.start } : {}) });
@@ -320,8 +342,8 @@ export function placeRuns(tree: JobNode, runs: readonly RunRow[], requests: read
   return { byNode, elsewhere, outside };
 }
 
-function requestJob(req: RequestRow, node: string, act: string | undefined, run: RunRow | undefined): Job {
-  const base = { id: req.claim, kind: "request" as const, node, ...(act ? { act } : {}), request: req, ...(run ? { run } : {}), ...(req.at ? { at: req.at } : {}) };
+function requestJob(req: RequestRow, node: string, act: string | undefined, run: RunRow | undefined, history: readonly RunRow[] = []): Job {
+  const base = { id: req.claim, kind: "request" as const, node, ...(act ? { act } : {}), request: req, ...(run ? { run } : {}), ...(history.length ? { history } : {}), ...(req.at ? { at: req.at } : {}) };
   if (run && !TERMINAL.has(run.state) && RUN_STATE[run.state]) return { ...base, state: RUN_STATE[run.state] as JobState };
   if (run?.state === "failed") return { ...base, state: "failed", ...(run.error ? { why: run.error } : {}) };
   if (req.answered) return { ...base, state: "done" };
@@ -350,7 +372,7 @@ export interface Badge {
   readonly mark: string;
 }
 
-/** The strongest state among the jobs at this node and below (failed > waiting for answer > running > queued > done), its mark and count; nothing for a node with no jobs. */
+/** The strongest state among the jobs at this node and below (failed > waiting for answer > running > queued > cancelled > done), its mark and count; nothing for a node with no jobs. */
 export function badgeOf(node: JobNode, byNode: ReadonlyMap<string, readonly Job[]>): Badge | undefined {
   const counts = new Map<JobState, number>();
   const walk = (n: JobNode): void => {
@@ -368,7 +390,7 @@ export interface StateWords {
   /** the whole line: "$(check) done", "$(circle-slash) cancelled: window closed", "$(question) waiting for answer · 2 d" */
   readonly text: string;
 }
-/** A job's state as ui-design worded it: the mark and the word, the reason of a cancelled or failed one when known, the age of a waiting one. */
+/** A job's state as ui-design worded it: the mark and the word, the reason of a cancelled one when known (a failed one's reason is the detail's), the age of a waiting one. */
 export function stateWord(job: Pick<Job, "state" | "why" | "at">, now: number): StateWords {
   const icon = STATE_ICON[job.state];
   const word = STATE_WORD[job.state];
@@ -381,7 +403,7 @@ export function stateWord(job: Pick<Job, "state" | "why" | "at">, now: number): 
 export function formatJobsTree(tree: JobNode, placed?: Placed): string {
   const lines: string[] = [];
   const walk = (n: JobNode, depth: number): void => {
-    const acts = n.acts.map((a) => (a.kind === "run" ? `run ${a.ray}` : `request ${a.label} (${a.template} -> ${a.answers})`));
+    const acts = n.acts.map((a) => (a.kind === "run" ? `run ${a.ray}` : `request ${a.label} (${a.answers ? `${a.template} -> ${a.answers}` : `${a.template}, no answer template`})`));
     const badge = placed ? badgeOf(n, placed.byNode) : undefined;
     lines.push(`${"  ".repeat(depth)}${n.name} [${n.kind}]${n.cycle ? " (already above)" : ""}${n.hidden ? ` (+${n.hidden} below)` : ""}${badge ? ` ${badge.mark} ${badge.count}` : ""}${acts.length ? ` · ${acts.join("; ")}` : ""}`);
     n.children.forEach((c) => walk(c, depth + 1));

@@ -24,7 +24,8 @@ import type { Subject } from "../composition/slots.js";
 import type { Control, MirrorPackage, ViewerTree } from "../packages/model.js";
 import type { TreeNode, UiHost } from "./host.js";
 import type { Queries, Row } from "./queries.js";
-import { formatJobsTree, jobsTree } from "../jobs/tree.js";
+import { RunMonitor } from "../jobs/monitor.js";
+import { formatJobsTree, jobsTree, placeRuns, stateWord, type RunRow } from "../jobs/tree.js";
 import { FILE_HEX, isFullSha, commitSectionHtml, isCommitField, checkCommitRef, commitLabel, commitPickItems, commitPickTitle, FREE_HEX, openedCommits, parseCommitRef, type CommitCand, type CommitFacts } from "./commits.js";
 import { OpenedRefs, insertionOf, isProseField, isRefField, refLinesHtml, refPickItems, resolveFieldRefs, resolveRefs, type Known, type RefCandidate } from "./refs.js";
 import { idOf, kindOf, rowsOf } from "./queries.js";
@@ -171,6 +172,7 @@ export const CMD = {
   openRecorder: "ktonWorkbench.openRecorder",
   ask: "ktonWorkbench.ask",
   printJobsTree: "ktonWorkbench.printJobsTree",
+  showJobs: "ktonWorkbench.showJobs",
   say: "ktonWorkbench.say",
   compose: "ktonWorkbench.compose",
   openSlot: SLOT_CMD,
@@ -230,6 +232,10 @@ export class Workbench {
       actBatch: (c, items, title, expect, into) => this.signBatchAct(c, items, title, expect, into),
       person: () => ({ keyId: this.identity.person.keyId, personTiers: this.cfg.personTiers }),
       askWarnings: (w: readonly string[]) => this.noteWarnings(w),
+      runStarted: (id, origin, ray) => {
+        this.runs.started(id, origin, ray);
+        this.showJobsStatus();
+      },
       ...(this.host.reviewedState ? { reviewedState: (repo: string, head: string, reviewOf: (sha: string) => string | undefined, base?: string) => (this.host.reviewedState as NonNullable<UiHost["reviewedState"]>)(repo, head, reviewOf, base) } : {}),
       ...(this.host.changesBetween ? { changes: (repo: string, from: string, to: string, path: string) => (this.host.changesBetween as NonNullable<UiHost["changesBetween"]>)(repo, from, to, path) } : {}),
       ...(this.host.sourceHead ? { sourceHead: (repo: string) => (this.host.sourceHead as NonNullable<UiHost["sourceHead"]>)(repo) } : {}),
@@ -314,6 +320,47 @@ export class Workbench {
     if (beforeScope !== JSON.stringify([this.surfaces, [...this.held]])) this.sideBar?.rescope();
   }
 
+  /** the runs this window knows: the ones it started, the journal's rows (run/list) and the run events; the status item shows them */
+  private readonly runs = new RunMonitor();
+  /** whether this cockpit reports runs (the feature `runs`), asked once */
+  private runsAvailable: Promise<boolean> | undefined;
+  /** the journal was read once: after that the events carry the changes while the connection delivers them, else the poll reads it again */
+  private runsSeeded = false;
+
+  private showJobsStatus(): void {
+    const s = this.runs.status();
+    this.host.setStatus("jobs", s?.text ?? "", s?.tooltip, CMD.showJobs);
+  }
+
+  /**
+   * The journal's runs (run/list), read only when the cockpit lists the feature `runs`: once at the start, then on the poll tick while the events are not
+   * delivering them (the command line, a serve without events, a connection that ended). No run call is made to a cockpit without the feature.
+   */
+  private async refreshRuns(): Promise<void> {
+    if (this.stopped) return;
+    const t = this.t;
+    if (!t.runsAvailable || !t.runList) return;
+    this.runsAvailable ??= t.runsAvailable().catch(() => false);
+    if (!(await this.runsAvailable)) return;
+    if (this.runsSeeded && this.live && this.runEvents && !this.runsStale) return;
+    try {
+      const r = await t.runList({ limit: 100 });
+      if (!r.ok) return;
+      this.runs.seed(r.value);
+      this.runsSeeded = true;
+      this.runsStale = false;
+      this.showJobsStatus();
+    } catch (e) {
+      this.host.log(`runs: the run list could not be read (${describe(e)})`);
+    }
+  }
+  /** run events have arrived on this connection (so the poll need not read the list again) */
+  private runEvents = false;
+  /** events came back after a gap: serve's first look sends nothing for what changed in it, so the list is read once (kton-review on #568) */
+  private runsStale = false;
+  /** events were live on this window before */
+  private wasLive = false;
+
   /** the side-bar trees of placed compositions (src/side-bar.ts), when the host has the slot views */
   private readonly sideBar: SideBar | undefined;
   treeVisible(slot: number, v: boolean): void {
@@ -340,6 +387,7 @@ export class Workbench {
     else this.host.setStatus("mode", "", "");
     await this.readSurfaces();
     this.scheduler.add("inbox", this.cfg.pollSeconds * 1000, () => this.refresh());
+    void this.refreshRuns();
     if (this.cfg.events) void this.listen(this.cfg.events);
   }
 
@@ -369,7 +417,7 @@ export class Workbench {
    */
   private async listen(src: EventsSource): Promise<void> {
     try {
-      await src.events({ moved: (ev) => this.moved(ev), pulled: () => { void this.packages.incoming.refresh(); this.transportDue = true; }, pullFailed: (ev) => this.transport.pullFailed(ev), state: (live) => this.setLive(live) });
+      await src.events({ run: (ev) => { this.runEvents = true; this.runs.apply(ev); this.showJobsStatus(); }, moved: (ev) => this.moved(ev), pulled: () => { void this.packages.incoming.refresh(); this.transportDue = true; }, pullFailed: (ev) => this.transport.pullFailed(ev), state: (live) => this.setLive(live) });
     } catch {
       // the connection did not start: the poll goes on, and the window's own requests report why
     }
@@ -378,6 +426,9 @@ export class Workbench {
   private setLive(live: boolean): void {
     if (this.stopped || this.live === live) return;
     this.live = live;
+    // back after a gap: what changed in it comes in no event (serve's first look takes the journal as it is)
+    if (live && this.wasLive) this.runsStale = true;
+    if (live) this.wasLive = true;
     if (this.goodAt !== undefined || this.lastError !== undefined) this.render();
   }
 
@@ -642,6 +693,7 @@ export class Workbench {
    * Without events every read runs on every tick.
    */
   async refresh(): Promise<void> {
+    void this.refreshRuns();
     // no events on the command line: the poll tick reads the feed for what came from the federation sources
     if (!this.live) void this.packages.incoming.refresh();
     if (this.transportDue || (!this.live && Date.now() - this.transportAt > 120_000)) void this.refreshTransport();
@@ -1680,6 +1732,12 @@ export class Workbench {
     const tpl = templateFor(control, this.templates);
     const opened = tpl?.fields["lookedAt"] && into?.opened?.length ? into.opened : undefined;
     const proposed = { ...(into?.proposed ?? {}) };
+    // a template with an optional string field `origin` (a request's: rerun-requested v9) says where the act is, as the job monitor's origin JSON; a
+    // value the frame or the act already gave is left alone, and a template without the field gets nothing
+    const originField = tpl?.fields["origin"];
+    if (into?.origin && originField && (originField.type === undefined || originField.type === "string") && !originField.values && fields["origin"] === undefined && proposed["origin"] === undefined) {
+      fields = { ...fields, origin: JSON.stringify(into.origin) };
+    }
     if (opened) proposed["lookedAt"] = [...new Set([...(proposed["lookedAt"] ?? "").split(/\s+/).filter(Boolean), ...opened])].join(" ");
     // a record is signed with the agent key and no dialog: nobody would see a value taken from a proposal, so a record
     // takes none (its open fields are asked as if nothing was proposed)
@@ -2178,8 +2236,31 @@ export class Workbench {
       this.host.error(`No jobs tree: ${tree.why}.`);
       return;
     }
-    this.host.log(`jobs tree of ${given.trim()} (depth ${depth}):\n${formatJobsTree(tree)}`);
+    // the runs this window knows, placed in the tree by their origin keys
+    const placed = placeRuns(tree, this.runs.rows() as RunRow[]);
+    const now = Date.now();
+    const jobs = [...placed.byNode.values()].flat().sort((a, b) => (Date.parse(b.at ?? "") || 0) - (Date.parse(a.at ?? "") || 0));
+    const lines = jobs.map((j) => `  ${stateWord(j, now).text} · ${j.node}${j.act ? ` · ${j.act}` : ""}${j.run ? ` · run ${j.run.id.slice(-8)}` : ""}`);
+    const rest = placed.elsewhere.length ? `\n${placed.elsewhere.length} run${placed.elsewhere.length === 1 ? "" : "s"} started elsewhere (cli, schedule, other)` : "";
+    this.host.log(`jobs tree of ${given.trim()} (depth ${depth}):\n${formatJobsTree(tree, placed)}${lines.length ? `\njobs:\n${lines.join("\n")}` : ""}${rest}`);
     this.host.openLog?.();
+  }
+
+  /**
+   * The jobs status item's click (and "kton workbench: show jobs"): what the window knows of runs, as the jobs tree in the output channel, from the package
+   * and composition of the newest run this shell started (else the first package). The failures the item announced are seen then.
+   */
+  async showJobs(): Promise<void> {
+    this.runs.opened();
+    this.showJobsStatus();
+    const loaded = this.packages.loaded;
+    const newest = this.runs.rows().map((r) => (typeof r.origin === "object" && r.origin !== null ? (r.origin as Record<string, unknown>) : undefined)).find((o) => o && o["kind"] === "act" && typeof o["package"] === "string" && typeof o["composition"] === "string");
+    const root = newest && loaded?.packages[newest["package"] as string]?.compositions[newest["composition"] as string] ? `${newest["package"] as string}/${newest["composition"] as string}` : Object.keys(loaded?.packages ?? {}).sort()[0];
+    if (!root) {
+      this.host.info("No package is loaded: no jobs tree.");
+      return;
+    }
+    await this.printJobsTree(root);
   }
 
   async askCommand(): Promise<void> {

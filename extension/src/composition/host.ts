@@ -81,7 +81,7 @@ export interface Backend {
    * sign@1 / record@1 through the shell's one sign path (C1.4): the dialog for a decision, none for a record. `signed`
    * is called with the claim id and the fields as signed (what the person may have edited), once it is signed.
    */
-  act(control: Control, about: string, fields: Readonly<Record<string, string>>, title: string, proposed?: Readonly<Record<string, string>>, signed?: (s: Signed) => void, asks?: readonly AskEach[], check?: CheckAgainst, review?: import("../ui/annotate.js").RequireReviewed & { readonly package: string }, defaults?: Readonly<Record<string, string>>, picks?: readonly (ResolvedPick | ResolvedCommitPick)[]): Promise<"signed" | "cancelled" | "failed">;
+  act(control: Control, about: string, fields: Readonly<Record<string, string>>, title: string, proposed?: Readonly<Record<string, string>>, signed?: (s: Signed) => void, asks?: readonly AskEach[], check?: CheckAgainst, review?: import("../ui/annotate.js").RequireReviewed & { readonly package: string }, defaults?: Readonly<Record<string, string>>, picks?: readonly (ResolvedPick | ResolvedCommitPick)[], where?: ActWhere): Promise<"signed" | "cancelled" | "failed">;
   /**
    * sign@1 for several rows of one decision control behind ONE dialog (batch signing): the person sees all of them and
    * consents once. Each item is checked exactly as a single act is; if any fails, none is signed. `signedEach` is called
@@ -89,7 +89,8 @@ export interface Backend {
    */
   actBatch?(control: Control, items: readonly BatchItem[], title: string, signedEach?: (index: number, s: Signed) => void): Promise<BatchOutcome>;
   /** run@1: a ray (workflow run) with its holes. */
-  run(ray: string, holes: Readonly<Record<string, string>>): Promise<string>;
+  /** `where`: the package, composition and part the act is in and its name (the ray, or the control): the origin the window sends with the run */
+  run(ray: string, holes: Readonly<Record<string, string>>, where?: ActWhere): Promise<string>;
   /** host@1: the window's own config and what runs a mapped line (absent: no host actions on this host) */
   host?: HostBackend;
   /**
@@ -285,6 +286,13 @@ export function nudgeFor(options: Readonly<Record<string, unknown>> | undefined,
  * of each test, and the condition that excludes one).
  */
 /** A `pickArtifact` declaration with the values its row gives: the run (and the row's own test) the pick reads. */
+/** Where an act is, for the job monitor's origin: the composition's package and name, the part path of its use, and the act's own name. */
+export interface ActWhere {
+  readonly package: string;
+  readonly composition: string;
+  readonly part: string;
+  readonly act: string;
+}
 export type ResolvedPick = PickDecl & { readonly run?: string; readonly test?: string };
 /** A `pickCommit` declaration with the repository and commit its row names (the values of the declared columns). */
 export type ResolvedCommitPick = { readonly kind: "commit"; readonly field: string; readonly repo?: string; readonly commit?: string; readonly recent: boolean; readonly free: boolean };
@@ -773,6 +781,12 @@ export class CompositionHost {
    * one at once, marked refreshing (not "after your signature"), and the fresh one follows (never a blank view). A view
    * that was never drawn (no frame yet) has nothing to refresh.
    */
+  /** Where an act of a use is, for the job monitor's origin: this composition's package and name, the part path of the use, the act's name. */
+  private whereOf(i: Intent, act: string): ActWhere {
+    const u = this.plan.uses.find((x) => x.key === i.from) as { section?: string } | undefined;
+    return { package: this.plan.root.package, composition: this.plan.root.composition, part: u?.section ?? "", act };
+  }
+
   externalChange(): boolean {
     if (this.loads === 0) return false;
     this.epoch += 1;
@@ -1147,7 +1161,7 @@ export class CompositionHost {
       let result: Record<string, unknown>;
       if (i.kind === "open") result = { message: await this.backend.open(i) };
       else if (i.kind === "host") result = await this.hostIntent(i, checked.act);
-      else if (i.kind === "run") result = { message: await this.backend.run(checked.act.ray as string, checked.act.fields) };
+      else if (i.kind === "run") result = { message: await this.backend.run(checked.act.ray as string, checked.act.fields, this.whereOf(i, checked.act.ray as string)) };
       else if (Array.isArray(i["targets"])) result = await this.batchIntent(i, checked);
       else {
         const c = checked.control as Control;
@@ -1179,7 +1193,7 @@ export class CompositionHost {
         if (pc.errors.length) return refuse(pc.errors[0] as string);
         const commitPicks: ResolvedCommitPick[] = pc.decls.map((d) => ({ kind: "commit", field: d.field, recent: d.recent, free: d.free, ...(d.repo && rowFor(d.repo) ? { repo: rowFor(d.repo) as string } : {}), ...(d.commit && rowFor(d.commit) ? { commit: rowFor(d.commit) as string } : {}) }));
         const picks: Array<ResolvedPick | ResolvedCommitPick> = [...commitPicks, ...pa.decls.map((d) => ({ ...d, ...(rowFor(d.column) !== undefined ? { run: rowFor(d.column) as string } : {}), ...(rowFor("test") !== undefined ? { test: rowFor("test") as string } : {}) }))];
-        const r = await this.backend.act(c, this.aboutOf(i, checked.act), actFields, `${checked.act.label}: ${this.plan.root.package}/${this.plan.root.composition}`, proposed, (s) => (made = s), asks.length ? asks : undefined, check, review, Object.keys(defaults).length ? defaults : undefined, picks.length ? picks : undefined);
+        const r = await this.backend.act(c, this.aboutOf(i, checked.act), actFields, `${checked.act.label}: ${this.plan.root.package}/${this.plan.root.composition}`, proposed, (s) => (made = s), asks.length ? asks : undefined, check, review, Object.keys(defaults).length ? defaults : undefined, picks.length ? picks : undefined, this.whereOf(i, c.name));
         if (r === "failed") return refuse(c.kind === "decision" ? "not signed (see the sign dialog)" : "not recorded");
         const keyLine = c.kind === "decision" ? "Signed with the person key (test-only)." : "Recorded with the agent key.";
         if (r === "signed") {

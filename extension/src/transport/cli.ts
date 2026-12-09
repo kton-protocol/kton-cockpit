@@ -40,7 +40,8 @@ import type {
   Transport,
   WorkflowRunRequest,
 } from "./port.js";
-import { cockpitHasUnlessSaid, BATCH_UNSUPPORTED, IDENTITY_UNAVAILABLE, SESSION_TREE_UNAVAILABLE, OperatorConfirmation, type IdentityResult, cockpitFeatures, cockpitRelease, cockpitReportsStored, refusalOf, TransportError, TransportNotSent, TransportTimeout } from "./port.js";
+import { cockpitHasRuns, RUNS_UNAVAILABLE, cockpitHasUnlessSaid, BATCH_UNSUPPORTED, IDENTITY_UNAVAILABLE, SESSION_TREE_UNAVAILABLE, OperatorConfirmation, type IdentityResult, cockpitFeatures, cockpitRelease, cockpitReportsStored, refusalOf, TransportError, TransportNotSent, TransportTimeout } from "./port.js";
+import { parseRunRecord, type RunRecord } from "../events.js";
 import { assertIdentityResult, assertSayBatchResult, assertSayResult, assertAskResult, assertPublishResult, assertDoctorReport, assertObject } from "./schema.js";
 
 export interface CliTransportOptions {
@@ -270,10 +271,12 @@ export class CliTransport implements Transport {
     return this.outcome(["publish", JSON.stringify(dropUndefined(req))], assertPublishResult);
   }
 
-  workflowRun(req: WorkflowRunRequest): Promise<Outcome<Readonly<Record<string, unknown>>>> {
+  async workflowRun(req: WorkflowRunRequest): Promise<Outcome<Readonly<Record<string, unknown>>>> {
     if (!NAME.test(req.workflow)) return bad(`workflow ${JSON.stringify(req.workflow)} is not a name`);
     const args = ["workflow", "run", req.workflow];
     if (req.check) args.push("--check");
+    // the origin goes to a cockpit that reports runs: an older one would refuse the flag
+    if (req.origin && (await this.runsAvailable())) args.push("--origin", JSON.stringify(req.origin));
     for (const [k, v] of Object.entries(req.bind)) {
       if (!/^[A-Za-z_][A-Za-z0-9_-]*$/.test(k)) {
         return Promise.resolve({ ok: false, refusal: { code: "argument", reason: `hole name ${JSON.stringify(k)} is not a name` } });
@@ -282,6 +285,30 @@ export class CliTransport implements Transport {
     }
     args.push("--json");
     return this.outcome(args, (v) => assertObject(v, "workflow run"));
+  }
+
+  /** Whether `version --json` lists the feature `runs`; a version that cannot be read is "no". */
+  async runsAvailable(): Promise<boolean> {
+    try {
+      return cockpitHasRuns((await this.readVersion()).facts);
+    } catch {
+      return false;
+    }
+  }
+
+  async runList(req: { readonly origin?: Readonly<Record<string, unknown>>; readonly limit?: number } = {}): Promise<Outcome<RunRecord[]>> {
+    if (!(await this.runsAvailable())) return RUNS_REFUSED;
+    const args = ["workflow", "runs"];
+    if (req.origin) args.push("--origin", JSON.stringify(req.origin));
+    if (req.limit !== undefined) args.push("--limit", String(Math.max(1, Math.trunc(req.limit))));
+    args.push("--json");
+    return this.outcome(args, parseRunList);
+  }
+
+  async runStatus(id: string): Promise<Outcome<RunRecord>> {
+    if (!(await this.runsAvailable())) return RUNS_REFUSED;
+    if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(id)) return bad(`${JSON.stringify(id)} is not a run id`);
+    return this.outcome(["workflow", "status", id, "--json"], parseRunOne);
   }
 
   install(req: InstallRequest, confirmation: OperatorConfirmation | undefined): Promise<Outcome<Readonly<Record<string, unknown>>>> {
@@ -515,6 +542,19 @@ export function bad(reason: string): Promise<{ ok: false; refusal: Refusal }> {
 /** One say request as the cockpit's JSON form (`say '{...}'`, and one line of `say --batch`). */
 export function sayJson(req: SayRequest): string {
   return JSON.stringify({ template: req.template, subject: req.subject, fields: req.fields ?? {}, ...(req.as !== undefined ? { as: req.as } : {}), ...(req.scope !== undefined ? { scope: req.scope } : {}), ...(req.expectHead !== undefined ? { expectHead: req.expectHead } : {}), ...(req.expectTemplate ? { expectTemplate: req.expectTemplate } : {}), ...(req.expectRevision ? { expectRevision: req.expectRevision } : {}), ...(req.expectPredicate ? { expectPredicate: req.expectPredicate } : {}) });
+}
+
+const RUNS_REFUSED = { ok: false as const, refusal: { code: RUNS_UNAVAILABLE, reason: "this cockpit does not report runs" } };
+/** `{runs: [...]}` as `run/list` and `workflow runs --json` answer it: rows that name no id or state are left out. */
+export function parseRunList(v: unknown): RunRecord[] {
+  const rows = (v as { runs?: unknown } | null)?.runs;
+  if (!Array.isArray(rows)) throw new Error("the answer has no runs list");
+  return rows.map(parseRunRecord).filter((r): r is RunRecord => r !== undefined);
+}
+export function parseRunOne(v: unknown): RunRecord {
+  const r = parseRunRecord(v);
+  if (!r) throw new Error("the answer is no run");
+  return r;
 }
 
 /** Whether the cockpit lists the identity verb among its features (cockpit #410): a cockpit without a feature list has none. */

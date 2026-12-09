@@ -325,7 +325,7 @@ class VsHost implements UiHost {
     this.supportWriter.changed(() => withProblems(b?.(), this.problemsNow));
   }
   constructor(private readonly ctx: vscode.ExtensionContext) {
-    const order: StatusId[] = ["surface", "identity", "mode", "decisions", "poll", "index", "slots", "transport", "warning", "problems"];
+    const order: StatusId[] = ["surface", "identity", "mode", "decisions", "poll", "jobs", "index", "slots", "transport", "warning", "problems"];
     order.forEach((id, i) => {
       const s = vscode.window.createStatusBarItem(`ktonWorkbench.${id}`, vscode.StatusBarAlignment.Left, 100 - i);
       s.name = `kton workbench ${id}`;

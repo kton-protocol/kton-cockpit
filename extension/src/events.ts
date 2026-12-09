@@ -327,3 +327,53 @@ export function parseSourcePullFailed(params: unknown): SourcePullFailed | undef
   if (typeof o["source"] !== "string" || o["source"] === "") return undefined;
   return { source: o["source"], error: typeof o["error"] === "string" ? o["error"] : "", at: typeof o["at"] === "string" ? o["at"] : "" };
 }
+
+/** A run of the checkout's jobs journal as `run/list` and `run/status` answer it (SPEC §12.5); only what the shell reads is typed. */
+export interface RunRecord {
+  readonly id: string;
+  readonly kind: string;
+  readonly state: string;
+  readonly origin?: unknown;
+  readonly start?: string;
+  readonly end?: string;
+  readonly error?: string;
+  readonly steps?: readonly string[];
+  readonly result?: unknown;
+  readonly ray?: { readonly package: string; readonly revision?: string };
+}
+/** `events/runStarted|runState|runFinished`: a run of the journal started, changed state or ended (whoever runs it). `start` and `end` come with them (kton-cockpit #562). */
+export interface RunEvent extends RunRecord {
+  readonly phase: "started" | "state" | "finished";
+}
+
+const str = (v: unknown): string | undefined => (typeof v === "string" && v !== "" ? v : undefined);
+
+/** A run as the cockpit's JSON says it, or undefined when it names no id or state (such a row is ignored). */
+export function parseRunRecord(v: unknown): RunRecord | undefined {
+  if (typeof v !== "object" || v === null || Array.isArray(v)) return undefined;
+  const o = v as Record<string, unknown>;
+  const id = str(o["id"]);
+  const state = str(o["state"]);
+  if (!id || !state) return undefined;
+  const ray = typeof o["ray"] === "object" && o["ray"] !== null ? (o["ray"] as Record<string, unknown>) : undefined;
+  return {
+    id,
+    kind: str(o["kind"]) ?? "workflow",
+    state,
+    ...(o["origin"] !== undefined && o["origin"] !== null ? { origin: o["origin"] } : {}),
+    ...(str(o["start"]) ? { start: o["start"] as string } : {}),
+    ...(str(o["end"]) ? { end: o["end"] as string } : {}),
+    ...(str(o["error"]) ? { error: o["error"] as string } : {}),
+    ...(Array.isArray(o["steps"]) ? { steps: o["steps"].filter((x): x is string => typeof x === "string") } : {}),
+    ...(o["result"] !== undefined && o["result"] !== null ? { result: o["result"] } : {}),
+    ...(ray && str(ray["package"]) ? { ray: { package: ray["package"] as string, ...(str(ray["revision"]) ? { revision: ray["revision"] as string } : {}) } } : {}),
+  };
+}
+
+const RUN_PHASE: Readonly<Record<string, RunEvent["phase"]>> = { "events/runStarted": "started", "events/runState": "state", "events/runFinished": "finished" };
+/** A run notification's params as an event; undefined for another method or params that name no run. */
+export function parseRunEvent(method: string, params: unknown): RunEvent | undefined {
+  const phase = RUN_PHASE[method];
+  const r = phase ? parseRunRecord(params) : undefined;
+  return phase && r ? { ...r, phase } : undefined;
+}

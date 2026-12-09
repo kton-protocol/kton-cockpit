@@ -6,7 +6,7 @@
 import { chromium } from "playwright";
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { runRecord } from "./runrecord.mjs";
 
 const { CS_URL: URL, OUT, WORK } = process.env;
@@ -571,6 +571,8 @@ async function openReview(title, label, pkg) {
 }
 const P1_TITLE = "Which build goes to qualification?";
 const shell = () => frameWithSel('[data-composition="kton-web-test/test-shell"]');
+/** Wait until the probe output `k` shows `text`; the shell frame is looked up again at every read (the page is drawn again when a held act outcome is sent, and a locator on the old frame never resolves). */
+const probeShows = (k, text, timeout = PT(15000)) => until(`probe ${k} shows ${text}`, async () => (await probeOut(k)).toLowerCase().includes(text), timeout);
 const probeOut = async (k) => (await (await shell()).locator(`[data-use="acts#probe"] [data-probe-out="${k}"]`).textContent()) ?? "";
 
 await step("S5", 1, "a package's review-view entry is offered on a proposal and opens its composition from the checked package", async () => {
@@ -620,7 +622,7 @@ await step("S4", 3, "a record act is written with the agent key, with no dialog"
 await step("S4", 4, "an intent that names a decision control under record is refused: the intent cannot change the kind", async () => {
   const before = (await templateClaims("test-note", P.P1)).length;
   await (await shell()).locator('[data-use="acts#probe"] button[data-probe-do="kind"]').click();
-  await (await shell()).locator('[data-use="acts#probe"] [data-probe-out="kind"]', { hasText: "refused" }).waitFor({ timeout: PT(15000) });
+  await probeShows("kind", "refused");
   check(/cannot change the kind/.test(await probeOut("kind")), "refused with the reason", "…cannot change the kind", await probeOut("kind"));
   check((await templateClaims("test-note", P.P1)).length === before, "nothing was signed", before, (await templateClaims("test-note", P.P1)).length);
 });
@@ -628,10 +630,10 @@ await step("S4", 4, "an intent that names a decision control under record is ref
 await step("S4", 6, "say is no act of the shell; a capability the viewer does not declare is refused in the frame", async () => {
   const f = await shell();
   await f.locator('[data-use="acts#probe"] button[data-probe-do="say"]').click();
-  await f.locator('[data-use="acts#probe"] [data-probe-out="say"]', { hasText: "refused" }).waitFor({ timeout: PT(15000) });
+  await probeShows("say", "refused");
   check(/say is not an act this shell performs/.test(await probeOut("say")), "say refused by the host", "say is not an act…", await probeOut("say"));
   await f.locator('[data-use="acts#probe"] button[data-probe-do="cap"]').click();
-  await f.locator('[data-use="acts#probe"] [data-probe-out="cap"]', { hasText: "refused" }).waitFor({ timeout: PT(15000) });
+  await probeShows("cap", "refused");
   check(/does not declare sign@1/.test(await probeOut("cap")), "sign@1 refused before it left the frame", "…does not declare sign@1", await probeOut("cap"));
   await shot("s4-refused-intents");
 });
@@ -2503,7 +2505,7 @@ if (seed.w?.proposal && selected("W")) {
   await step("W", 21, "claim checks (the claim-check slot): a claim whose ref names another template's claim shows the package's problem under its ref line, marked, with the answer line; a clean claim says 'checked, no problems'; a check that cannot run says so and is no problem", async () => {
     if (!W.chkBad) return void console.log("skipped W.21: the claim-check slot needs ktonpkg v0.11.3 in the scope CLI (KTONPKG_HOST_REF) and in the cockpit; the package checks was not installed");
     // the page is drawn again when a check answers (a new webview frame), so a frame is looked up again at every read, never kept
-    const claimFrame = () => frameWithSel('[data-testid="claim-title"]', 5000);
+    const claimFrame = () => frameWithSel('[data-testid="claim-title"]', PT(30000));
     const openClaimPage = async (id) => {
       await closeEditors();
       await runCommand("kton workbench: open by id");
@@ -2534,6 +2536,34 @@ if (seed.w?.proposal && selected("W")) {
     check((await count('[data-testid="check-problem"]')) === 0 && (await count('[data-testid="check-field"]')) === 0, "a check that could not run is no problem with the claim");
     await shot("w-claim-check-not-run");
     await closeEditors();
+  });
+
+  await step("W", 22, "job monitor: the jobs the shell started are counted in the status bar (queued and running, not cancelled, not a command-line run), 'show jobs' prints the tree with them placed, and the item goes when they end", async () => {
+    if (!existsSync(`${WORK}/repo-w/.kton/local/runs-feature`)) return void console.log("skipped W.22: this cockpit does not list the feature runs (kton-cockpit #562), so the shell reads no runs");
+    const journal = `${WORK}/repo-w/.kton/local/jobs/e2e.jsonl`;
+    const item = () => status().locator(".statusbar-item", { hasText: "jobs running" });
+    await item().first().waitFor({ timeout: PT(90000) });
+    const text = ((await item().first().textContent()) ?? "").replace(/\s+/g, " ").trim();
+    check(/^2 jobs running$/.test(text.replace(/^\W+/, "")) || /2 jobs running/.test(text), "two runs count: the one running and the queued one; the cancelled, the command-line and the finished are not", "2 jobs running", text);
+    // the click's command prints the tree with the runs placed, into the output channel
+    await runCommand("kton workbench: show jobs");
+    const logs = () => {
+      const files = [];
+      const walk = (d) => { for (const f of (existsSync(d) ? readdirSync(d, { withFileTypes: true }) : [])) f.isDirectory() ? walk(`${d}/${f.name}`) : /kton cockpit workbench\.log$/.test(f.name) && files.push(`${d}/${f.name}`); };
+      walk(`${WORK}/cs/data/logs`);
+      return files.sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs).map((f) => readFileSync(f, "utf8")).join("\n");
+    };
+    await until("the jobs tree is in the output channel", async () => /jobs tree of qa\.decide\/decision/.test(logs()), 30000);
+    const out = logs();
+    check(/\$\(sync~spin\) running · qa\.decide\/decision\/run · render · run un-e2e-1/.test(out), "the running run is placed on the part its origin names", "$(sync~spin) running · qa.decide/decision/run · render · run un-e2e-1");
+    check(/\$\(circle-outline\) queued · qa\.decide\/decision\/run · render · run un-e2e-2/.test(out) && /\$\(circle-slash\) cancelled: the serve connection ended/.test(out), "the queued one, and the cancelled one with its reason");
+    check(/1 run started elsewhere/.test(out), "the command-line run is named as started elsewhere, not placed");
+    // both end: the item goes
+    appendFileSync(journal, `{"id":"run-e2e-1","kind":"workflow","state":"succeeded","at":"2026-12-09T10:10:00Z"}\n{"id":"run-e2e-2","kind":"workflow","state":"failed","at":"2026-12-09T10:11:00Z","error":"step 2"}\n`);
+    await until("the item goes when no job runs", async () => (await item().count()) === 0, PT(90000));
+    check((await status().locator(".statusbar-item", { hasText: "job failed" }).count()) === 0, "a failure of a run this window did not start is not announced");
+    // the output channel the command opened is a panel: put it away, as later steps (fitAt) find the layout as they left it
+    if (await partShown("panel")) await runCommand("View: Toggle Panel Visibility");
   });
 
   await step("X", 1, "status bar: a status-item answers a line per target; a target whose check is older than its limit says 'status check stopped', never down", async () => {

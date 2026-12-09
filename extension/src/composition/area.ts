@@ -8,13 +8,14 @@ import type { TreeNode } from "../ui/host.js";
 import { sparqlResultsOf } from "../ui/queries.js";
 import { supportView } from "../support/view-now.js";
 import { treeDeclOf, type PlacedTree, type Row, type TreeAct, type TreeRows, type TreeSource } from "../side-bar.js";
+import { actOrigin } from "../jobs/monitor.js";
 import type { SourceAnswer, SourceRef, Watch } from "../host-sources.js";
 import { REVIEWS_WAITING_COLUMNS, reviewsWaitingRows, type ReviewsWaitingSpec } from "../reviews-waiting.js";
 import { termsOf } from "./host.js";
 import type { Problems } from "../problems.js";
-import { CompositionHost, LeafHost, type AskEach, type Backend, type BatchItem, type BatchOutcome, type CheckAgainst, type Plan, type Signed } from "./host.js";
+import { CompositionHost, LeafHost, type ActWhere, type AskEach, type Backend, type BatchItem, type BatchOutcome, type CheckAgainst, type Plan, type Signed } from "./host.js";
 export type { BatchItem, BatchOutcome } from "./host.js";
-import type { BoundTerm } from "../transport/port.js";
+import { runStartedOf, type BoundTerm } from "../transport/port.js";
 import { CHECK_FRESH_MS, CHECK_TIMEOUT_S, checkEntriesFor, normalizeCheckRows, type CheckState } from "../ui/claim-checks.js";
 import { applies, isView, oneNumber, partition, planComposition, planEntry, statusLine, type Subject } from "./slots.js";
 import { approvalCounts, areaComposition, BUILTIN, recordComposition, recordTerms, signerKeyId, withBuiltin } from "./qm-area.js";
@@ -80,6 +81,8 @@ export interface ActPath {
   /** open@1; `opened` is called with a reference to the evidence when it was shown (a source, a run artifact) */
   open(target: Readonly<Record<string, unknown>>, opened?: (ref: string) => void): Promise<string>;
   identityName(): string;
+  /** A run this window started in the background (serve): its id, the origin sent and the ray, for the status item. */
+  runStarted?(id: string, origin: Record<string, unknown> | undefined, ray: string): void;
   /** Every name this window answers to, the first shown (the identity, its signer label, the person key's names and id); absent: the identity and its label. */
   identityNames?(): string[];
   /** Every ask's warnings (cockpit #405), empty when it carried none: the window's status line follows the latest ask. */
@@ -128,6 +131,8 @@ export interface ActInto {
   readonly reviewed?: readonly string[];
   /** evidence picked from a run's artifacts, never typed (a use's option pickArtifact): the shell asks, before the dialog */
   readonly picks?: readonly import("../ui/evidence.js").ActPick[];
+  /** where the act is (the job monitor's origin, with the window's identity): a template that has an optional `origin` field gets it as JSON */
+  readonly origin?: Readonly<Record<string, unknown>>;
   /** what the values are checked against before the dialog (a use's option checkAgainst), with its query's rows */
   readonly check?: CheckAgainst & { readonly rows: () => Promise<Array<Record<string, string>>> };
 }
@@ -446,7 +451,7 @@ export class PackagesArea {
    * loaded now (or is closing), so an old revision's control never signs. While the act runs the panel is busy.
    */
   private actFor(key: string, label: string, mine: () => OpenPanel | undefined, scope?: string): Backend["act"] {
-    return async (c, about, fields, title, proposed, signed, asks, check, review, defaults, picks) => {
+    return async (c, about, fields, title, proposed, signed, asks, check, review, defaults, picks, where) => {
       const h = mine();
       const why = this.refusedAct(key, h, c);
       if (why) {
@@ -466,7 +471,7 @@ export class PackagesArea {
       }
       p.busy++;
       try {
-        const r = await this.path.act(c, about, fields, title, { package: c.package, revision: p.revisions.get(c.package) as string }, { ...(scope ? { scope } : {}), ...(proposed && Object.keys(proposed).length ? { proposed } : {}), ...(p.opened.length ? { opened: [...p.opened] } : {}), ...(signed ? { signed } : {}), ...(asks?.length ? { asks } : {}), ...(defaults ? { defaults } : {}), ...(picks?.length ? { picks: picks.map((d) => "kind" in d ? this.commitPickOf(d) : ({ field: d.field, many: d.many, ...(d.run !== undefined ? { run: d.run } : {}), ...(d.test !== undefined ? { test: d.test } : {}), rows: async () => artifactRows(await this.named(d.package, d.query, { [d.param]: { type: "literal", value: d.run ?? "" } })) })) } : {}), ...(reviewed ? { reviewed } : {}), ...(check ? { check: { ...check, rows: async () => {
+        const r = await this.path.act(c, about, fields, title, { package: c.package, revision: p.revisions.get(c.package) as string }, { ...(scope ? { scope } : {}), ...(proposed && Object.keys(proposed).length ? { proposed } : {}), ...(p.opened.length ? { opened: [...p.opened] } : {}), ...(signed ? { signed } : {}), ...(asks?.length ? { asks } : {}), ...(defaults ? { defaults } : {}), ...(where ? ((o) => (o ? { origin: o } : {}))(actOrigin({ ...where, identity: this.path.identityName() })) : {}), ...(picks?.length ? { picks: picks.map((d) => "kind" in d ? this.commitPickOf(d) : ({ field: d.field, many: d.many, ...(d.run !== undefined ? { run: d.run } : {}), ...(d.test !== undefined ? { test: d.test } : {}), rows: async () => artifactRows(await this.named(d.package, d.query, { [d.param]: { type: "literal", value: d.run ?? "" } })) })) } : {}), ...(reviewed ? { reviewed } : {}), ...(check ? { check: { ...check, rows: async () => {
           const a = (await this.named(check.package, check.query, {})) as { results?: { bindings?: Array<Record<string, { value?: string }>> } };
           return (a.results?.bindings ?? []).map((b) => Object.fromEntries(Object.entries(b).map(([k, v]) => [k, v.value ?? ""])));
         } } } : {}) });
@@ -671,6 +676,21 @@ export class PackagesArea {
       rows: async () => [],
       commit: { ...(d.repo ? { repo: d.repo } : {}), ...(d.commit ? { commit: d.commit } : {}), recent: d.recent, free: d.free, waiting: () => this.waitingCommits(d.repo), repos: () => this.commitRepos().filter((r) => !d.repo || r.repo === d.repo) },
     };
+  }
+
+  /**
+   * A run act: the ray starts with the origin of the act (the job monitor's `{kind:"act", package, composition, part, act, identity}`). Over serve
+   * the answer is the run's id at once and the run goes on in the background, for as long as this window lasts; on the command line it is the
+   * finished run. The id is kept (path.runStarted) for the status item.
+   */
+  private async startRun(ray: string, holes: Readonly<Record<string, string>>, where?: ActWhere): Promise<string> {
+    const origin = where ? actOrigin({ ...where, identity: this.path.identityName() }) : undefined;
+    const out = await this.t.workflowRun({ workflow: ray, bind: holes, ...(origin ? { origin } : {}) });
+    if (!out.ok) throw new Error(`the cockpit refused ${ray}: ${out.refusal.reason}`);
+    // the command line answers when the run ended; serve answers the id alone, with the run still going (runStartedOf reads the answer)
+    const { runId, background } = runStartedOf(out);
+    if (runId && background) this.path.runStarted?.(runId, origin, ray);
+    return runId && background ? `started ${ray} · run ${runId.slice(-8)} · it stops if this window closes` : `ran ${ray}`;
   }
 
   /** Whether an admitted package brings the named query (D25: the threads package's `thread`). */
@@ -1246,11 +1266,7 @@ export class PackagesArea {
             },
           }
         : {}),
-      run: async (ray, holes) => {
-        const out = await this.t.workflowRun({ workflow: ray, bind: holes });
-        if (!out.ok) throw new Error(`the cockpit refused ${ray}: ${out.refusal.reason}`);
-        return `ran ${ray}`;
-      },
+      run: (ray, holes, where) => this.startRun(ray, holes, where),
     };
     // blocks that draw their own act buttons (viewer.json rendersActs): their acts go to the frame as blockActs only
     const drawsActs = new Set(plan0.uses.filter((u) => viewers.get((u as { module?: string }).module ?? "")?.decl["rendersActs"] === true).map((u) => u.key));
@@ -1572,11 +1588,7 @@ export class PackagesArea {
       act: this.actFor(key, label, mine),
       actBatch: this.batchFor(key, label, mine),
       ...(this.path.host ? { host: this.path.host } : {}),
-      run: async (ray, holes) => {
-        const out = await this.t.workflowRun({ workflow: ray, bind: holes });
-        if (!out.ok) throw new Error(`the cockpit refused ${ray}: ${out.refusal.reason}`);
-        return `ran ${ray}`;
-      },
+      run: (ray, holes, where) => this.startRun(ray, holes, where),
       graph: async () => {
         const out = await this.t.graph();
         if (!out.ok) throw new Error(`the cockpit refused show: ${out.refusal.reason}`);

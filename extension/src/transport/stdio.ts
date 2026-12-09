@@ -30,11 +30,11 @@
 //   request starts one again, with events again, and tells them (state true).
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { GROUPS, killGroup } from "../proc.js";
-import { CliTransport, bad, catRefusal, checkCatMany, decodeMembers, checkAsk, checkSay, checkShow, parseQueries, parseTemplates, type CliTransportOptions } from "./cli.js";
+import { CliTransport, bad, parseRunList, parseRunOne, catRefusal, checkCatMany, decodeMembers, checkAsk, checkSay, checkShow, parseQueries, parseTemplates, type CliTransportOptions } from "./cli.js";
 import { assertUiListing, type UiListing } from "../packages/listing.js";
 import { parseConfigShown, parseFederation, parseSessionTree, parseWakes, parseIndexRegistries, parseIndexStatus, parseTiers, type ConfigShown, type IndexRegistries, type IndexStatus, type SessionTree, type SourceStatus, type Tier, type WakeState } from "./setup.js";
-import { assertIdentityResult, assertSayBatchResult, assertAskResult, assertDoctorReport, assertPublishResult, assertSayResult } from "./schema.js";
-import { parseIndexMoved, parseSourcePullFailed, parseSourcePulled } from "../events.js";
+import { assertObject, assertIdentityResult, assertSayBatchResult, assertAskResult, assertDoctorReport, assertPublishResult, assertSayResult } from "./schema.js";
+import { parseIndexMoved, parseRunEvent, parseSourcePullFailed, parseSourcePulled, type RunRecord } from "../events.js";
 import {
   TransportError,
   TransportNotSent,
@@ -53,6 +53,8 @@ import {
   type SayResult,
   type SayBatchOptions,
   type SayBatchResult,
+  type WorkflowRunRequest,
+  RUNS_UNAVAILABLE,
   BATCH_UNSUPPORTED,
   IDENTITY_UNAVAILABLE,
   SESSION_TREE_UNAVAILABLE,
@@ -440,6 +442,10 @@ export class StdioConnection {
           const ev = parseSourcePullFailed(msg.params);
           if (ev) for (const l of [...this.listeners]) l.pullFailed?.(ev);
         }
+        if (msg.id === undefined && typeof msg.method === "string" && msg.method.startsWith("events/run")) {
+          const ev = parseRunEvent(msg.method, msg.params);
+          if (ev) for (const l of [...this.listeners]) l.run?.(ev);
+        }
         if (msg.id === undefined && msg.method === "events/sourcePulled") {
           const ev = parseSourcePulled(msg.params);
           if (ev) for (const l of [...this.listeners]) l.pulled?.(ev);
@@ -562,6 +568,33 @@ export class StdioTransport extends CliTransport implements EventsSource {
   }
   /** this cockpit refused say/batch's unlessSaid as an unknown field: not sent again */
   private unlessSaidRefused = false;
+
+  /** The feature word `runs` in initialize's cockpit.features (kton-cockpit #562): a list without it, or none, means no run method is called. */
+  override async runsAvailable(): Promise<boolean> {
+    return ((await this.connection().features())?.includes("runs") ?? false) && (await this.connection().serves("workflow/run"));
+  }
+
+  /**
+   * serve's `workflow/run`: answers `{runId}` at once and the run goes on in the background for as long as this connection lasts (SPEC §12.5). A
+   * cockpit that does not report runs (or a connection that does not list the method) starts the ray on the command line, as before.
+   */
+  override async workflowRun(req: WorkflowRunRequest): Promise<Outcome<Readonly<Record<string, unknown>>>> {
+    if (!(await this.runsAvailable())) return super.workflowRun(req);
+    if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(req.workflow)) return bad(`workflow ${JSON.stringify(req.workflow)} is not a name`);
+    for (const k of Object.keys(req.bind)) if (!/^[A-Za-z_][A-Za-z0-9_-]*$/.test(k)) return { ok: false, refusal: { code: "argument", reason: `hole name ${JSON.stringify(k)} is not a name` } };
+    const params = { name: req.workflow, ...(Object.keys(req.bind).length ? { bindings: req.bind } : {}), ...(req.check ? { check: true } : {}), ...(req.origin ? { origin: req.origin } : {}) };
+    return this.outcomeOf("workflow/run", params, (v) => assertObject(v, "workflow/run"));
+  }
+
+  override async runList(req: { readonly origin?: Readonly<Record<string, unknown>>; readonly limit?: number } = {}): Promise<Outcome<RunRecord[]>> {
+    if (!(await this.runsAvailable())) return { ok: false, refusal: { code: RUNS_UNAVAILABLE, reason: "this cockpit does not report runs" } };
+    return this.outcomeOf("run/list", { ...(req.origin ? { origin: req.origin } : {}), ...(req.limit !== undefined ? { limit: Math.max(1, Math.trunc(req.limit)) } : {}) }, parseRunList);
+  }
+
+  override async runStatus(id: string): Promise<Outcome<RunRecord>> {
+    if (!(await this.runsAvailable())) return { ok: false, refusal: { code: RUNS_UNAVAILABLE, reason: "this cockpit does not report runs" } };
+    return this.outcomeOf("run/status", { id }, parseRunOne);
+  }
 
   override publish(req: PublishRequest): Promise<Outcome<PublishResult>> {
     return this.outcomeOf("publish", req, assertPublishResult);
