@@ -28,6 +28,11 @@
 
 ### Changed
 
+- **A `ref` field takes a CURIE or term the alias file resolves** (kton #354, kton v0.5.6): `say`, `say --batch`,
+  `serve` and MCP no longer refuse `cites=ex:thing` when `.kton/aliases.json` declares `ex`; the kernel's template
+  set resolves it (`Set.Resolve`) and signs the full IRI it resolves to (`Set.Spec`), the cockpit resolves nothing
+  itself. A CURIE whose prefix the alias file does not declare is still refused (`argument`), and the reason names
+  the prefix and `.kton/aliases.json`; bare hex and short ids are refused as before (SPEC §8).
 - **`ask` answers past a federation source it cannot read, and names it** (ui-design, 09.12., MH's visibility
   rule; SPEC §9.8): a source whose branch is not on the remote, that holds no registry, whose remote does not
   answer or whose fetch fails no longer fails the whole ask. The answer is the own registry's and the readable

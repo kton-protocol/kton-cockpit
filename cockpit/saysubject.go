@@ -75,6 +75,17 @@ func isRefValue(v string) bool {
 	return IsIRI(v)
 }
 
+// undeclaredPrefix words why a ref value written as a CURIE names nothing: the alias file declares no such
+// prefix, or the set's Resolve would have turned it into an IRI. It only words the refusal; whether a value
+// resolves is the kernel set's to say. "" for a value with no prefix.
+func undeclaredPrefix(v string) string {
+	pfx, _, ok := strings.Cut(v, ":")
+	if !ok || pfx == "" || strings.ContainsAny(pfx, " /") {
+		return ""
+	}
+	return fmt.Sprintf(": prefix %q is not declared in its \"prefixes\"", pfx)
+}
+
 // fullIDHint names the one record or claim a short id is the start of, so the refusal says which id to
 // paste; "" when none or more than one is. A short id is never signed in its place: a prefix that is
 // unique today need not be tomorrow. Only this repository's own registry is searched, as it is on disk

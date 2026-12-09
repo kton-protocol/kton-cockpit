@@ -882,10 +882,14 @@ field of any type, in every form of say; in a batch, nothing of the batch is wri
 the line. A short id MUST NOT be signed in place of the whole one; the refusal SHOULD name the one record
 or claim the short id is the start of, when there is exactly one.
 
-A value of a `ref` field MUST be a whole record or claim id (`sha256:` and 64 hex digits) or an IRI as a
-subject may be one; anything else — bare hex digits, a short id, any other text — MUST be refused in every
-form of say, never signed as a literal that names nothing. A refused bare hex value SHOULD be answered as
-a short id is, with the whole id when exactly one begins so.
+A value of a `ref` field MUST be a whole record or claim id (`sha256:` and 64 hex digits), an IRI as a
+subject may be one, or a CURIE or term the repository's alias file (`.kton/aliases.json`) resolves, which is
+signed as the full IRI it resolves to: the kernel's template set resolves it (`Resolve`) and signs the IRI
+(`Spec`, kton v0.5.6), the cockpit resolves nothing itself. Anything else — bare hex digits, a short id, a
+CURIE whose prefix the alias file does not declare, any other text — MUST be refused in every form of say,
+never signed as a literal that names nothing; a refused CURIE's reason SHOULD name its prefix and the alias
+file. A refused bare hex value SHOULD be answered as a short id is, with the whole id when exactly one
+begins so.
 
 A file is named by where it resolves: a symbolic link in the repository to a file outside it MUST be
 refused, since the claim is shared and a small file's hash can be guessed back. Only a regular file
@@ -894,7 +898,8 @@ waits on a read that does not end. `ask` reads a file the same way, but may read
 repository: it signs nothing.
 
 > **Checked by:** `TestSay_ASubjectThatIsAFileIsItsBytes`, `TestHash_RefusesALinkOutAndAnythingButARegularFile`,
-> `TestSay_AShortIDIsRefusedNamingTheWholeOne`, `TestSay_ARefFieldTakesAWholeIDOrAnIRI`.
+> `TestSay_AShortIDIsRefusedNamingTheWholeOne`, `TestSay_ARefFieldTakesAWholeIDOrAnIRI`,
+> `TestSay_ARefFieldTakesACURIETheAliasFileResolves`, `TestSayForms_ARefFieldTakesACURIETheAliasFileResolves`.
 
 **A ref to nothing is said, and named.** When a `ref` field's value is a whole id (`sha256:` and 64 hex
 digits) that nothing the say can see holds, the claim MUST be signed and stored as asked, and the answer
