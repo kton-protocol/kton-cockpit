@@ -9,6 +9,14 @@
   was refused. Bare hex is answered like a short id, naming the whole id when one begins so (SPEC §8;
   kton-coordination 20cdcf99, v0.5.28 dry run).
 
+- **The kernel stores' lock and temporary files are never committed** (`internal/gitops`): a write that adds a
+  registry directory while another process's store holds `.objects.lock` (or writes a `.tmp-…` file) staged it, then
+  either committed a lock file into the shared history or, when the file was gone and another process had already
+  committed this write's claim, named only it in `git commit` and failed with nothing to commit — a `say` that had
+  stored its claim reported a failed commit (seen in CI on `TestScope_ConcurrentSayProcessesWithTheirOwnTempDirChainOneAfterAnother`).
+  Such files are now taken out of what a write commits, so that write takes the "nothing staged" path and pushes if
+  ahead. A path the caller names itself is kept. `.kton/.gitignore` from `init` lists them as well.
+
 ## v0.5.28 — 2026-12-09
 
 A host executor (ADR-028, #493, #496, #501): `"executor": "host"` runs a workflow's steps on the machine, off until

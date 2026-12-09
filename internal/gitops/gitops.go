@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -131,8 +132,15 @@ func commitAndPush(ctx context.Context, cfg Git, paths []string, message string)
 	}
 
 	// Only this write's paths count, here and in the commit below: a commit without a pathspec takes
-	// whatever else is staged, such as a failed write's leftovers (kton-review S1 on #163).
-	if _, err := run(ctx, cfg.Root, "git", append([]string{"diff", "--cached", "--quiet", "--no-renames", "--"}, paths...)...); err == nil {
+	// whatever else is staged, such as a failed write's leftovers (kton-review S1 on #163). The commit
+	// names exactly the files staged under these paths: a path that matched nothing (an empty registry)
+	// would make git refuse the whole pathspec. --no-renames lists a staged rename as its deletion and
+	// its addition, so both are committed (kton-review T1).
+	files, err := stagedFiles(ctx, cfg.Root, paths)
+	if err != nil {
+		return "", err
+	}
+	if len(files) == 0 {
 		// A repository that does not share never pushes, here or below: a stranded commit is
 		// exactly what persist.share false asks for.
 		if !cfg.Push {
@@ -171,14 +179,6 @@ func commitAndPush(ctx context.Context, cfg Git, paths []string, message string)
 	// doesn't, e.g. a fresh agent sandbox), and -c sidesteps a real failure mode seen in
 	// practice where writing to .git/config directly hit "Device or resource busy" inside that
 	// sandbox. Derived from the session identity already in config — not a new config field.
-	// The commit names exactly the files staged under this write's paths: a path that matched
-	// nothing (an empty registry) would make git refuse the whole pathspec. --no-renames lists a
-	// staged rename as its deletion and its addition, so both are committed (kton-review T1).
-	staged, err := run(ctx, cfg.Root, "git", append([]string{"diff", "--cached", "--name-only", "--no-renames", "-z", "--"}, paths...)...)
-	if err != nil {
-		return "", err
-	}
-	files := strings.FieldsFunc(staged, func(r rune) bool { return r == 0 })
 	commitArgs := append(append(commitIdentityArgs(cfg), "commit", "-m", message, "--"), files...)
 	if _, err := runWaiting(ctx, cfg.Root, commitArgs...); err != nil {
 		// A failed commit leaves nothing of this write staged, so no later write commits it.
@@ -192,6 +192,50 @@ func commitAndPush(ctx context.Context, cfg Git, paths []string, message string)
 		}
 	}
 	return CurrentSHA(ctx, cfg)
+}
+
+// stagedFiles lists the files staged under paths, less the kernel stores' own lock and temporary
+// files, which it takes out of the index again. A store creates and removes those (.objects.lock,
+// .tmp-…) while another writer adds the registry directory, so git add can stage one that is gone a
+// moment later. Committed, it would be a lock file in the shared history; named in a commit after it
+// vanished, it fails the commit with nothing to commit — what a say met when another process had
+// already committed its claim and a lock file was all that was left staged under its paths.
+// A path the caller named itself is never taken out: only what git add found in a directory is.
+//
+// git runs with literal pathspecs (see literalPathspecs), so they are not excluded with pathspec
+// magic in git add; they are dropped from what it staged, under the same lock.
+func stagedFiles(ctx context.Context, root string, paths []string) ([]string, error) {
+	staged, err := run(ctx, root, "git", append([]string{"diff", "--cached", "--name-only", "--no-renames", "-z", "--"}, paths...)...)
+	if err != nil {
+		return nil, err
+	}
+	named := map[string]bool{}
+	for _, p := range paths {
+		named[filepath.ToSlash(filepath.Clean(p))] = true
+	}
+	var files, transient []string
+	for _, f := range strings.FieldsFunc(staged, func(r rune) bool { return r == 0 }) {
+		if kernelTransient(f) && !named[f] {
+			transient = append(transient, f)
+			continue
+		}
+		files = append(files, f)
+	}
+	if len(transient) > 0 {
+		if _, err := runWaiting(ctx, root, append([]string{"reset", "-q", "--"}, transient...)...); err != nil {
+			return nil, err
+		}
+	}
+	return files, nil
+}
+
+// kernelTransient reports a file the plankton and nekton stores keep only while they write: their
+// lock files (.objects.lock, .material.lock, .peers.lock, .seq.lock, .obj-<key>.lock), the temporary
+// files of an atomic write (.tmp-<name>-<random>) and the numbering's (.seq.tmp).
+func kernelTransient(file string) bool {
+	b := path.Base(file)
+	return strings.HasPrefix(b, ".") && (strings.HasSuffix(b, ".lock") || strings.HasSuffix(b, ".tmp")) ||
+		strings.HasPrefix(b, ".tmp-")
 }
 
 // PushFailed says that everything local succeeded and only the push did not.
