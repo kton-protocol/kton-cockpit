@@ -136,12 +136,12 @@ test("tiles: a label is escaped, and a muted row is not counted on its tile (kto
 
 test("select words: the tileFilter column's select says what its tiles say, with the tiles' counts; the raw value is the option's value; it starts on All", async () => {
   const t = await mounted({ filters: ["owner"], tileFilter: ["column=decision", "label=decisionLabel"] }, DATA);
-  assert.deepEqual(t.options("decision"), [{ value: "", text: "All" }, { value: "agreed", text: "Agreed (1)" }, { value: "differs", text: "Code differs (3)" }, { value: "open", text: "Open (7)" }]);
+  assert.deepEqual(t.options("decision"), [{ value: "", text: "All" }, { value: "open", text: "Open (7)" }, { value: "differs", text: "Code differs (3)" }, { value: "agreed", text: "Agreed (1)" }]);
   assert.equal(t.selected("decision"), "All");
   assert.deepEqual(t.tiles().map((x) => `${x.label} ${x.n}`).sort(), ["Agreed 1", "Code differs 3", "Open 7"], "the same numbers as the tiles");
   // the counts are of the rows the OTHER filters leave, as the tiles' are
   t.pick("owner", "river");
-  assert.deepEqual(t.options("decision").map((x) => x.text), ["All", "Agreed (0)", "Code differs (3)", "Open (5)"]);
+  assert.deepEqual(t.options("decision").map((x) => x.text), ["All", "Open (5)", "Code differs (3)", "Agreed (0)"]);
   assert.deepEqual(t.tiles().map((x) => `${x.label} ${x.n}`).sort(), ["Agreed 0", "Code differs 3", "Open 5"]);
   t.pick("decision", "differs");
   assert.equal(t.selected("decision"), "differs", "the choice is the raw value");
@@ -175,4 +175,32 @@ test("tile css: tier 2 is one line (15 px, 600, about 36 px high), three to a ro
   assert.match(css, /\.wb-tiles \.tile\.small \.tn \{ font-size: 15px; font-weight: 600; \}/);
   assert.match(css, /\.wb-tiles \.tile\.big \.tn \{ font-size: 22px; font-weight: 600; \}/);
   assert.match(css, /\.wb-mono \{ overflow-wrap: anywhere/);
+});
+
+test("filters: the select's words come from the label column, escaped; the option's value stays the raw value (kton-review on #537)", async () => {
+  const rows: R[] = [
+    { title: "x1", decision: "open", decisionLabel: "<b>Open</b>", note: "" },
+    { title: "x2", decision: "agreed", decisionLabel: "Agreed & done", note: "" },
+  ];
+  const b = await mounted({ tileFilter: ["column=decision", "label=decisionLabel"] }, rows);
+  const select = /<select data-filter-by data-filter-col="decision">[\s\S]*?<\/select>/.exec(b.el.innerHTML)?.[0] ?? "";
+  assert.match(select, /<option value="open">&lt;b&gt;Open&lt;\/b&gt; \(1\)<\/option>/, "the label escaped, with the tile's count");
+  assert.match(select, /<option value="agreed">Agreed &amp; done \(1\)<\/option>/);
+  assert.ok(!select.includes("<b>"), "no markup from the data");
+});
+
+test("select order: the tileFilter column's options come in the tiles' order (order=, then count, then words), the other filters stay alphabetical", async () => {
+  const rows: R[] = [
+    ...Array.from({ length: 2 }, (_, i) => ({ title: `a${i}`, owner: "stone", decision: "agreed", decisionLabel: "Agreed" })),
+    ...Array.from({ length: 5 }, (_, i) => ({ title: `o${i}`, owner: "river", decision: "open", decisionLabel: "Open" })),
+    ...Array.from({ length: 3 }, (_, i) => ({ title: `d${i}`, owner: "alder", decision: "differs", decisionLabel: "Differs" })),
+    { title: "z", owner: "river", decision: "zeta", decisionLabel: "Zeta" },
+    { title: "y", owner: "river", decision: "beta", decisionLabel: "Beta" },
+  ];
+  const ordered = await mounted({ filters: ["owner"], tileFilter: ["column=decision", "label=decisionLabel", "order=differs,agreed"] }, rows);
+  assert.deepEqual(ordered.options("decision").map((x) => x.value), ["", "differs", "agreed", "open", "beta", "zeta"], "order= first, then the larger count, then the words");
+  assert.deepEqual(ordered.tiles().map((x) => x.value), ["differs", "agreed", "open", "beta", "zeta"], "the same as the tiles");
+  assert.deepEqual(ordered.options("owner").map((x) => x.value), ["", "alder", "river", "stone"], "another filter: alphabetical, as it was");
+  const byCount = await mounted({ tileFilter: ["column=decision", "label=decisionLabel"] }, rows);
+  assert.deepEqual(byCount.options("decision").map((x) => x.value), ["", "open", "differs", "agreed", "beta", "zeta"], "no order=: by count");
 });

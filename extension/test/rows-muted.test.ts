@@ -98,3 +98,19 @@ test("answerLine counts every row the filter keeps, not only the chunk drawn (kt
   assert.equal(rowsOf(html).length, 5, "five drawn");
   assert.equal((html.match(/data-answer-line>([^<]*)</) ?? [])[1], "11 commits waiting · oldest 11 d", "eleven counted (the muted one is not), the oldest of them 11 d");
 });
+
+test("narrowValues: below 560 px a column that is line 2 at every width drops its label too; at 900 px it keeps it", async () => {
+  const data: R[] = [{ a: "one", b: "18 d", d: "x-118", e: "static" }];
+  const base = { columns: ["a", "b"], labels: ["b|Age", "d|Spec", "e|Evidence"], line2: ["b|Age", "d|Spec", "e|Evidence"], narrowValues: ["yes"] };
+  const narrowHtml = await draw(base, data, 400);
+  const items = [...narrowHtml.matchAll(/<span class="l2i[^"]*" data-col="([a-z])"[^>]*>(.*?)<\/span>(?=<span class="l2i|<\/div>|<\/td>)/g)].map((m) => `${m[1]}:${String(m[2]).replace(/<[^>]*>/g, "")}`);
+  assert.doesNotMatch(narrowHtml, /class="l2l"/, "no label at all below 560 px");
+  assert.deepEqual(items, ["b:18 d", "d:x-118", "e:static"]);
+  const listed = await draw({ ...base, narrowValues: ["d"] }, data, 400);
+  assert.doesNotMatch(listed, /class="l2l">Spec/);
+  assert.match(listed, /class="l2l">Evidence/, "a column that is not named keeps its label");
+  const wide = await draw(base, data, 900);
+  assert.match(wide, /<span class="l2l">Spec<\/span>/, "wide: the label stays");
+  const off = await draw({ ...base, narrowValues: undefined }, data, 400);
+  assert.match(off, /<span class="l2l">Spec<\/span>/, "without the option: unchanged");
+});
