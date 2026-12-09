@@ -1,0 +1,7 @@
+# A check whose query cannot run (an unknown function): the page says "check not run" and never a problem.
+PREFIX lab: <https://kton.dev/v/lab/>
+SELECT ?problem WHERE {
+  $CLAIM lab:ref ?t .
+  BIND(<https://example.org/checks/no-such-function>(?t) AS ?problem)
+  FILTER(?problem = "x" && $CLAIM IN (<https://example.org/checks/missing>
+}

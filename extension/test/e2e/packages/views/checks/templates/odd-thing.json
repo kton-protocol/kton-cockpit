@@ -1,0 +1,1 @@
+{"name": "odd-thing", "target": "either", "predicate": "https://example.org/checks/oddThing", "fields": {"ref": {"type": "ref"}, "other": {"type": "string"}}}

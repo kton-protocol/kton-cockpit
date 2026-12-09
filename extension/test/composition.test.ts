@@ -351,3 +351,10 @@ test("fails closed: a query use without ask (an older mirror) that names waiting
   assert.match(JSON.stringify(posted.at(-1)), /waits for pick/);
   assert.equal(calls.length, 0);
 });
+
+test("partition: a claim-check entry is neither rendered as a view nor listed as 'not rendered': it belongs to the Claim page", () => {
+  const e = (slot: string): SlotEntry => ({ file: `ui/${slot}.json`, slot, label: slot, package: "p", revision: "r" });
+  const { rendered, listed } = partition([e("claim-check"), e("review-view"), e("sidebar-ad")]);
+  assert.deepEqual(rendered.map((x) => x.slot), ["review-view"]);
+  assert.deepEqual(listed.map((x) => x.slot), ["sidebar-ad"], "an unknown slot is still listed");
+});
