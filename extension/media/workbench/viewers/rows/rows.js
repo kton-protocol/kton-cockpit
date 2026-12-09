@@ -47,7 +47,8 @@
 //             none). With server paging (pageSize) it counts the one page the query answered.
 //             More counts over the same rows: {n:column=value} (rows whose column is that value), {n:column} (rows with a value in it),
 //             {distinct:column} (how many different values); numbers have thousands separators.
-//             "{n:needsWork} need work ({n:decision=open} open) · {n} elements · {distinct:spec} specs"
+//             "{n:needsWork} need work ({n:decision=open} open) · {n} elements · {distinct:spec} specs". A count ends in |singular|plural to read
+//             with its word: "{n|commit|commits} waiting" is "1 commit waiting" or "3 commits waiting" ({n:column=value|one|many} and {distinct:column|one|many} too)
 //   <column>Muted  a column answered beside another: a value there draws that column's cell muted (e.g. "not reviewed"), no column of its own
 //   narrowValues a list of columns ("age", "review"), or ["yes"] for every one: below 560 px those of them that moved to line 2 show their value only
 //             ("6 d · not reviewed"), no label. Only for columns whose values say what they are; a bare number or a code keeps its label
@@ -950,14 +951,23 @@ export function tileSpecOf(list) {
   const csv = (x) => (x ? x.split(",").map((v) => v.trim()).filter(Boolean) : []);
   return { column: kv.column, label: kv.label ?? "", tier1: csv(kv.tier1), order: csv(kv.order) };
 }
-/** answerLine: {n}, {n:column=value}, {n:column}, {distinct:column}, {oldest}; numbers with thousands separators. */
+/**
+ * answerLine: {n}, {n:column=value}, {n:column}, {distinct:column}, {oldest}; numbers with thousands separators. A count token may end in
+ * |singular|plural: it then reads the number and the word that fits it, "1 commit" or "3 commits": {n|commit|commits},
+ * {n:decision=open|case|cases}, {distinct:spec|spec|specs}.
+ */
 export function answerText(template, counted, oldest, value) {
   const num = (n) => Number(n).toLocaleString("en");
   return template
-    .replace(/\{n:([^}=]+)=([^}]*)\}/g, (_m, c, v) => num(counted.filter((r) => value(r[c.trim()]) === v.trim()).length))
-    .replace(/\{n:([^}=]+)\}/g, (_m, c) => num(counted.filter((r) => value(r[c.trim()]) !== "").length))
-    .replace(/\{distinct:([^}]+)\}/g, (_m, c) => num(new Set(counted.map((r) => value(r[c.trim()])).filter(Boolean)).size))
-    .replace(/\{n\}/g, num(counted.length))
+    .replace(/\{(n|distinct)(?::([^}|=]+)(?:=([^}|]*))?)?(?:\|([^}|]*)\|([^}|]*))?\}/g, (_m, kind, col, val, one, many) => {
+      const c = col?.trim();
+      const n =
+        kind === "distinct" ? new Set(counted.map((r) => value(r[c])).filter(Boolean)).size
+        : c === undefined ? counted.length
+        : val !== undefined ? counted.filter((r) => value(r[c]) === val.trim()).length
+        : counted.filter((r) => value(r[c]) !== "").length;
+      return one === undefined ? num(n) : `${num(n)} ${n === 1 ? one : many}`;
+    })
     .replace(/\{oldest\}/g, oldest);
 }
 /**

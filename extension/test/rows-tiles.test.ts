@@ -106,3 +106,18 @@ test("tileSpecOf and answerText: the option syntax", async () => {
   const rows = [{ a: { value: "x" } }, { a: { value: "y" } }, { a: { value: "" } }];
   assert.equal(answerText("{n} {n:a} {n:a=x} {distinct:a} {oldest}", rows, "3 d", value), "3 2 1 2 3 d");
 });
+
+test("answerText: a count ending in |singular|plural reads with the word that fits it, for {n}, {n:column=value}, {n:column} and {distinct:column}", async () => {
+  const { answerText } = await media("viewers/rows/rows.js");
+  const value = (v: { value?: string } | undefined) => v?.value ?? "";
+  const row = (d: string, w: string, s: string) => ({ d: { value: d }, w: { value: w }, s: { value: s } });
+  const one = [row("open", "yes", "a")];
+  const three = [row("open", "yes", "a"), row("open", "", "b"), row("done", "yes", "b")];
+  const t = "{n|commit|commits} · {n:d=open|case|cases} · {n:w|item|items} · {distinct:s|spec|specs} · {n} {oldest}";
+  assert.equal(answerText(t, one, "6 d", value), "1 commit · 1 case · 1 item · 1 spec · 1 6 d");
+  assert.equal(answerText(t, three, "6 d", value), "3 commits · 2 cases · 2 items · 2 specs · 3 6 d");
+  assert.equal(answerText(t, [], "-", value), "0 commits · 0 cases · 0 items · 0 specs · 0 -", "zero takes the plural");
+  const many = Array.from({ length: 1272 }, () => row("open", "yes", "a"));
+  assert.equal(answerText("{n|element|elements}", many, "-", value), "1,272 elements", "thousands separators still apply");
+  assert.equal(answerText("{n} commits", one, "-", value), "1 commits", "without the words nothing changes (the view's wording)");
+});
