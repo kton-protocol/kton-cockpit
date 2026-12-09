@@ -266,6 +266,9 @@ func (c *Cockpit) Say(ctx context.Context, in SayRequest) (*SayResult, error) {
 	if cerr != "" {
 		return nil, Refuse("scope.unknown", "", "%s", cerr)
 	}
+	// A head that moved refuses the claim, but with unlessSaid only once it is known to be no repeat: a
+	// retried say that carries the expectHead of its first try is answered as the repeat (SPEC §8.10).
+	var moved error
 	if in.ExpectHead != "" {
 		want, ok := core.NormalizeContentHash(in.ExpectHead)
 		switch {
@@ -274,10 +277,14 @@ func (c *Cockpit) Say(ctx context.Context, in SayRequest) (*SayResult, error) {
 		case !ok:
 			return nil, Refuse("argument", "SPEC §8.5", "expectHead is a claim id (sha256:<hex>), not %q", in.ExpectHead)
 		case !slices.Contains(head.Heads, want):
-			return nil, Refuse("scope.moved", "SPEC §8.5", "the head of scope %s is no longer %s but %s: read what was written since, then say again",
+			moved = Refuse("scope.moved", "SPEC §8.5", "the head of scope %s is no longer %s but %s: read what was written since, then say again",
 				in.Scope, want, strings.Join(head.Heads, ", "))
+			if !in.UnlessSaid {
+				return nil, moved
+			}
+		default:
+			chain.Prev = want
 		}
-		chain.Prev = want
 	}
 
 	// replace: previous fills replaces with this signer's own previous claim (ADR-013 A1/A5, M2),
@@ -323,6 +330,9 @@ func (c *Cockpit) Say(ctx context.Context, in SayRequest) (*SayResult, error) {
 				Subject: in.Subject, ResolvedFrom: resolvedFrom}, nil
 		}
 	}
+	if moved != nil {
+		return nil, moved
+	}
 	env, claimID, err := u.Sign()
 	if err == nil {
 		_, err = r.AddClaims([]core.Envelope{env})
@@ -333,13 +343,15 @@ func (c *Cockpit) Say(ctx context.Context, in SayRequest) (*SayResult, error) {
 		return nil, annotateRefusal(err)
 	}
 	stored := []string{claimID} // from here on a refusal says the claim is stored
+	// The rest runs to its end whatever the caller cancels: a stored claim is committed (SPEC §6).
+	ctx = afterStored(ctx)
 
 	// A claim carries the same configured evidence a foton does. A cockpit whose certificate rode
 	// only on its fotons would say who produced a result and leave who VOUCHED for it unattributed —
 	// and a claim is exactly the record where that question is being asked.
 	// The anchor, when the repository anchors, follows it. Both are hooks the material and anchor modules
 	// register (hooks.go).
-	anchored, err := recordhook.Run(ctx, cfg, r, claimID, recordhook.Claim)
+	anchored, err := runHooks(ctx, cfg, r, claimID, recordhook.Claim)
 	if err != nil {
 		f := recordhook.FailureOf("hook", err)
 		return nil, refuseStored(stored, nil, f.Code, f.Clause, "%v", err)

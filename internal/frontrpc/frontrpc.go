@@ -188,10 +188,6 @@ func (s *Server) request(ctx context.Context, m message) {
 			s.reply(m.ID, result, nil)
 			return
 		}
-		if rctx.Err() != nil {
-			s.reply(m.ID, nil, &Error{Code: CodeRequestCancelled, Message: "cancelled: " + err.Error()})
-			return
-		}
 		var e *Error
 		switch {
 		case errors.As(err, &e):
@@ -199,6 +195,12 @@ func (s *Server) request(ctx context.Context, m message) {
 			e = s.MapError(err)
 		default:
 			e = &Error{Code: CodeInternalError, Message: err.Error()}
+		}
+		// A cancelled request is answered RequestCancelled, with the data its error maps to: a refusal
+		// after something was written says what (its stored claims), and a client reads that, not the
+		// message (SPEC §12.5).
+		if rctx.Err() != nil {
+			e = &Error{Code: CodeRequestCancelled, Message: "cancelled: " + e.Message, Data: e.Data}
 		}
 		s.reply(m.ID, nil, e)
 	}

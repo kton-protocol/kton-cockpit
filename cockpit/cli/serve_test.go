@@ -573,3 +573,49 @@ func TestServe_EveryCoreMethodIsReserved(t *testing.T) {
 		}
 	}
 }
+
+// A request cancelled while its handler refuses after storing is answered -32800 with the refusal as its
+// data, stored ids and all: a client reads data.stored, not the message (SPEC §12.5).
+func TestServe_ACancelledRequestKeepsTheRefusalsStoredFields(t *testing.T) {
+	r := testrepo.New(t)
+	r.Use(t)
+	c := startServe(t)
+	c.ok("initialize", map[string]any{"root": r.Root})
+	raw := testrepo.DefaultConfig()
+	raw.Anchor = config.Anchor{Enabled: true}
+	r.WriteConfig(t, raw)
+	started, release := make(chan struct{}), make(chan struct{})
+	t.Cleanup(anchor.Use(func(context.Context, *config.Config, core.Envelope, []byte) (*sigstore.Entry, error) {
+		close(started)
+		<-release
+		return nil, io.ErrUnexpectedEOF
+	}))
+	b, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 900, "method": "say", "params": map[string]any{
+		"template": "working-on", "subject": "urn:example:x", "fields": map[string]string{"step": "a", "by-session": "s"}}})
+	if err := frontrpc.WriteMessage(c.w, b); err != nil {
+		t.Fatal(err)
+	}
+	<-started // the claim is stored; the anchor holds the say
+	b, _ = json.Marshal(map[string]any{"jsonrpc": "2.0", "method": "$/cancelRequest", "params": map[string]any{"id": 900}})
+	if err := frontrpc.WriteMessage(c.w, b); err != nil {
+		t.Fatal(err)
+	}
+	// The reader takes messages in order: once a later request is answered, the cancel was handled.
+	if rep := c.call("no/such/method", nil); rep.Error == nil || rep.Error.Code != frontrpc.CodeMethodNotFound {
+		t.Fatalf("the probe after the cancel: %+v", rep)
+	}
+	close(release)
+	body, _ := c.readOne()
+	var rep serveReply
+	if err := json.Unmarshal(body, &rep); err != nil || string(rep.ID) != "900" || rep.Error == nil {
+		t.Fatalf("want the say's error answer, got %s", body)
+	}
+	var d struct {
+		Code   string   `json:"code"`
+		Stored []string `json:"stored"`
+	}
+	_ = json.Unmarshal(rep.Error.Data, &d)
+	if rep.Error.Code != frontrpc.CodeRequestCancelled || d.Code != "anchor" || len(d.Stored) != 1 || !strings.HasPrefix(d.Stored[0], "sha256:") {
+		t.Errorf("want -32800 with the anchor refusal and its stored claim as data, got %d %s %s", rep.Error.Code, rep.Error.Message, rep.Error.Data)
+	}
+}
