@@ -116,6 +116,8 @@ export class StdioConnection {
   readonly calls: string[] = [];
   /** The methods `initialize` answered that the cockpit serves (its `methods`); empty when it names none. */
   private served: readonly string[] = [];
+  /** initialize's `cockpit.features` (kton-cockpit #510), when it sends a list: a list is the whole answer, none means the cockpit does not say */
+  private featureList: readonly string[] | undefined;
 
   /** Who hears the change events, and whether this connection's cockpit delivers them now. */
   private readonly listeners = new Set<EventsListener>();
@@ -165,6 +167,12 @@ export class StdioConnection {
   async serves(method: string): Promise<boolean> {
     await this.start();
     return this.served.includes(method);
+  }
+
+  /** The cockpit's feature list from initialize (starts the connection if needed); undefined when it sent none. */
+  async features(): Promise<readonly string[] | undefined> {
+    await this.start();
+    return this.featureList;
   }
 
   /** A request: its result, a Refused, a TransportTimeout (after cancelling it), a TransportNotSent or a TransportError. */
@@ -266,6 +274,9 @@ export class StdioConnection {
         (init) => {
           const m = (init as { methods?: unknown } | null | undefined)?.methods;
           this.served = Array.isArray(m) ? m.filter((x): x is string => typeof x === "string") : [];
+          // serve's initialize result carries the build under `cockpit` (ServeInitResult): its features are cockpit.features
+          const fl = (init as { cockpit?: { features?: unknown } } | null | undefined)?.cockpit?.features;
+          this.featureList = Array.isArray(fl) ? fl.filter((x): x is string => typeof x === "string") : undefined;
           // asked for and accepted: the events come (an answer that says `events: false` says it does not)
           this.tell("events" in asked && (init as { events?: unknown } | null | undefined)?.events !== false);
           resolve();
@@ -529,7 +540,10 @@ export class StdioTransport extends CliTransport implements EventsSource {
     if (!(await this.connection().serves("say/batch"))) return unsupported;
     const send = async (unlessSaid: boolean) => this.stamped(await this.outcomeOf("say/batch", { claims: reqs, ...(unlessSaid ? { unlessSaid: true } : {}) }, (v) => assertSayBatchResult(v, reqs.length)));
     try {
-      if (opts?.unlessSaid === true && !this.unlessSaidRefused) {
+      // the feature word decides when the cockpit lists features; with no list the first try is the probe (a strict cockpit refuses the field)
+      const listed = await this.connection().features();
+      if (opts?.unlessSaid === true && listed && !listed.includes("say.unless-said")) return await send(false);
+      if (opts?.unlessSaid === true && (listed?.includes("say.unless-said") ? true : !this.unlessSaidRefused)) {
         try {
           const r = await send(true);
           return r.ok ? { ok: true, value: { ...r.value, unlessSaid: true } } : r;

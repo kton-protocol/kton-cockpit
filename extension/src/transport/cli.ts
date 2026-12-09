@@ -40,7 +40,7 @@ import type {
   Transport,
   WorkflowRunRequest,
 } from "./port.js";
-import { BATCH_UNSUPPORTED, IDENTITY_UNAVAILABLE, SESSION_TREE_UNAVAILABLE, OperatorConfirmation, type IdentityResult, cockpitFeatures, cockpitRelease, cockpitReportsStored, refusalOf, TransportError, TransportNotSent, TransportTimeout } from "./port.js";
+import { cockpitHasUnlessSaid, BATCH_UNSUPPORTED, IDENTITY_UNAVAILABLE, SESSION_TREE_UNAVAILABLE, OperatorConfirmation, type IdentityResult, cockpitFeatures, cockpitRelease, cockpitReportsStored, refusalOf, TransportError, TransportNotSent, TransportTimeout } from "./port.js";
 import { assertIdentityResult, assertSayBatchResult, assertSayResult, assertAskResult, assertPublishResult, assertDoctorReport, assertObject } from "./schema.js";
 
 export interface CliTransportOptions {
@@ -205,16 +205,11 @@ export class CliTransport implements Transport {
     return this.stamped(await this.sayBatchSent(reqs, unless));
   }
 
-  /** Whether this cockpit has `say --unless-said` (v0.5.26): asked once, from `version --json`; a build without a release number is not assumed to have it. */
+  /** Whether this cockpit has `say --unless-said`: asked once, from `version --json` (its feature word, else the release v0.5.26). */
   private unlessSaidKnown?: Promise<boolean>;
   private unlessSaidSupported(): Promise<boolean> {
     this.unlessSaidKnown ??= this.readVersion().then(
-      (v) => {
-        const r = cockpitRelease(v.facts);
-        if (!r) return false;
-        const [a, b, c] = r;
-        return a > 0 || b > 5 || (b === 5 && c >= 26);
-      },
+      (v) => cockpitHasUnlessSaid(v.facts),
       () => false,
     );
     return this.unlessSaidKnown;

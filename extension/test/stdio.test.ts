@@ -448,3 +448,32 @@ test("stdio: an unrelated invalid-params refusal of a batch is thrown, not resen
     t.dispose();
   }
 });
+
+test("stdio: initialize's feature list decides unlessSaid: with the word it is sent at once (no probe); a list without it is never sent; no list keeps the probe", async () => {
+  const reqs = [1, 2].map(() => ({ template: "note", subject: `sha256:${"a".repeat(64)}`, fields: { text: "x" }, as: "qa-decider" }));
+  const batches = (sent: () => Array<{ method: string; params?: Record<string, unknown> }>) => sent().filter((m) => m.method === "say/batch").map((m) => m.params);
+  const withWord = transport(5000, { FAKE_SERVE_METHODS: "say,say/batch", FAKE_SERVE_FEATURES: "say.batch,say.unless-said" });
+  try {
+    const r = await withWord.t.sayBatch(reqs, { unlessSaid: true });
+    assert.ok(r.ok && r.value.unlessSaid === true);
+    assert.deepEqual(batches(withWord.sent).map((p) => p?.["unlessSaid"]), [true], "one send, with the field");
+  } finally {
+    withWord.t.dispose();
+  }
+  const without = transport(5000, { FAKE_SERVE_METHODS: "say,say/batch", FAKE_SERVE_FEATURES: "say.batch,say.stored-fields" });
+  try {
+    const r = await without.t.sayBatch(reqs, { unlessSaid: true });
+    assert.ok(r.ok && r.value.unlessSaid === undefined);
+    assert.deepEqual(batches(without.sent).map((p) => "unlessSaid" in (p ?? {})), [false], "a list without the word: never sent, though this fake would take it");
+  } finally {
+    without.t.dispose();
+  }
+  const noList = transport(5000, { FAKE_SERVE_METHODS: "say,say/batch", FAKE_SERVE_NO_UNLESS_SAID: "1" });
+  try {
+    const r = await noList.t.sayBatch(reqs, { unlessSaid: true });
+    assert.ok(r.ok && r.value.unlessSaid === undefined);
+    assert.deepEqual(batches(noList.sent).map((p) => "unlessSaid" in (p ?? {})), [true, false], "no list: the probe, as before");
+  } finally {
+    noList.t.dispose();
+  }
+});

@@ -93,6 +93,19 @@ export function cockpitReportsStored(text: string): boolean {
   return a > 0 || b > 5 || (b === 5 && c >= 16);
 }
 
+/**
+ * Whether this cockpit has `say --unless-said` / say/batch's unlessSaid (SPEC §8.10): its feature word `say.unless-said` first (a list
+ * without it means no, whatever the release); with no list, v0.5.26 and later. A build from main with no list is not assumed to have it.
+ */
+export function cockpitHasUnlessSaid(text: string): boolean {
+  const f = cockpitFeatures(text);
+  if (f) return f.includes("say.unless-said");
+  const r = cockpitRelease(text);
+  if (!r) return false;
+  const [a, b, c] = r;
+  return a > 0 || b > 5 || (b === 5 && c >= 26);
+}
+
 /** An answer is either a value or a refusal. A crash (exit 1, unparseable output) is thrown instead. */
 export type Outcome<T> =
   | { readonly ok: true; readonly value: T }
