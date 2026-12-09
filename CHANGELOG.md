@@ -2,6 +2,50 @@
 
 ## Unreleased
 
+## v0.5.28 — 2026-12-09
+
+A host executor (ADR-028, #493, #496, #501): `"executor": "host"` runs a workflow's steps on the machine, off until
+configured, so persona test requests run from a listen rule on the released cockpit; a listen rule's `value` may
+be `claim` (#494). A write that stored its records now finishes its commit whatever the caller cancels (#506, #509),
+one installation per package is used everywhere and `ui list` says which (#505), an unused installation says which
+other is in the way (#516, #521, #523), and `version --json` lists `say.unless-said` (#510, #511). ktonpkg v0.11.2
+(#489), the session build's read-only session list (#492) and workgroup@4 (#488), and workbench changes. Reviewed
+by kton-review. Step conditions (#499) follow in v0.5.29.
+
+### Migrating from v0.5.27
+
+- **Nothing to do for a configuration without `"executor": "host"`:** the host executor is off until a
+  configuration names it, with `network: true` and `options.name`.
+- **Two installations of one package whose revision chains do not meet are refused by `workflow run` and a
+  workflow's result too** (`packages.Find`), as `say` and named queries already refused them; before, the directory
+  that sorted last was taken. Remove the one not wanted: delete its directory under `.kton/packages` and commit.
+- **`package.unusable` reasons changed wording** (codes unchanged); a frontend that matched the old "not usable" text
+  should match the code. `doctor` now also reports an older revision or a copy beside the one in use, as a
+  non-blocking step.
+- **A request cancelled over `serve` after it stored claims** is answered `-32800` with the refusal as `data`
+  (`stored`, `waiting`); a client that read only the message keeps working.
+- **Session windows may install workgroup@4** (`recorder/workgroup/package/workgroup@4`): it needs ktonpkg v0.11.2,
+  which this release links; v0.5.27 and older stay on workgroup@3.
+
+### Session build (recorder/)
+
+- **A read-only window lists the sessions without a tmux socket** (#492, cockpit-runtime).
+- **workgroup@4** (#488, cockpit-runtime): the Sessions surface groups by the session tree (`tree.bySurface`).
+
+### Workbench (extension/)
+
+- Problems in the window: a status item and a list for what failed without showing it, then the index, the
+  templates, the binary and the support file (#497, #500).
+- One version per package name is loaded; the versions problem names the older installs to remove (#504, #514,
+  #522).
+- A batch signing answered after its timeout is told; the same batch signed again skips claims already signed
+  (`unlessSaid`, read from the feature word first) (#504, #508, #512).
+- A package's check on a claim, shown on its Claim page (#503); a host source of the commits waiting for review
+  (#507); assertion marks on the trace (#490, #491); follow an element in the trace tab (#487).
+- Rows: `age`, `pickArtifact`, `subject`, rows fit measured as drawn, artifact rows stay two lines; the
+  architecture view's refusals belong to their own row; an act's outcome stays until the next act (#495, #498,
+  #502, #513, #515, #517, #520); e2e fixes (#518, #519).
+
 ### Added
 
 - **`version --json` lists the feature `say.unless-said`** (ui-shell dc65e361): a frontend that retries a batch with
