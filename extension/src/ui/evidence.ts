@@ -118,6 +118,12 @@ export function runLabel(run: string): string {
  * sha256 are left out; the row's own test first, then by name; "(none)" first for an optional field; removed traces last, under a
  * "Removed" separator; at most `cap` artifacts, with the number said in the placeholder.
  */
+/**
+ * Text from other people's claims and artifact names in a quick pick's label, description or detail: VS Code renders `$(icon)` in them, so each
+ * `$(` is escaped with a backslash (`\$(`), the form its own `escapeIcons` writes. The pick shows the text as it was written.
+ */
+export const escapeIcons = (t: string): string => t.replace(/\$\(/g, "\\$(");
+
 export function pickItems(rows: readonly Row[], o: { field: string; run: string; many: boolean; optional: boolean; test?: string; cap?: number }): EvidencePick {
   const cap = o.cap ?? PICK_CAP;
   const usable = rows.filter((r) => r["status"] !== "replaced" && (r["name"] ?? "") !== "" && HASH.test(r["sha256"] ?? ""));
@@ -131,8 +137,8 @@ export function pickItems(rows: readonly Row[], o: { field: string; run: string;
     return {
       kind: "item",
       // the 8 hex in the label: two artifacts of one name (a retry) differ visibly
-      label: `${r["name"]} · ${(r["sha256"] as string).slice(7, 15)}`,
-      description: removed ? REMOVED_NOTE : [r["kind"], r["test"], size].filter((x) => x !== undefined && x !== "").join(" · "),
+      label: escapeIcons(`${r["name"]} · ${(r["sha256"] as string).slice(7, 15)}`),
+      description: removed ? REMOVED_NOTE : escapeIcons([r["kind"], r["test"], size].filter((x) => x !== undefined && x !== "").join(" · ")),
       value: r["sha256"] as string,
       name: r["name"] as string,
       ...(removed ? { removed: true } : {}),

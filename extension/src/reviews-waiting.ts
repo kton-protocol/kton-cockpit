@@ -10,7 +10,7 @@ import { UPSTREAM } from "./ui/sources.js";
 import { reviewedSha } from "./ui/annotate.js";
 import { reviewOfCommit } from "./push.js";
 
-export const REVIEWS_WAITING_COLUMNS = ["lane", "repo", "branch", "commit", "title", "author", "since", "review", "reviewed", "status", "reason", "reviewMuted"] as const;
+export const REVIEWS_WAITING_COLUMNS = ["lane", "repo", "branch", "commit", "title", "author", "since", "review", "reviewed", "status", "reason", "reviewMuted", "where"] as const;
 
 export interface ReviewsWaitingSpec {
   /** "<package>/<query>" (or just "<query>" in the source's own package) */
@@ -55,7 +55,8 @@ export function whyInWords(why: string): string {
   return why;
 }
 // a repository that cannot be read: line 1 names it, `status` marks the row (a view keeps it out of the counts: muted), `reason` says why in words
-const unavailable = (lane: string, repo: string, branch: string, why: string): Row => ({ lane, repo, branch, commit: "", title: `${repo} · can't be read`, author: "", since: "", review: "", reviewed: "no", status: "unavailable", reason: whyInWords(why), reviewMuted: "" });
+// repo and branch stay empty (line 1 names the repository, `where` keeps its name for the workbench problem), so its details are empty and it has no chevron
+const unavailable = (lane: string, repo: string, _branch: string, why: string): Row => ({ lane, repo: "", branch: "", where: repo, commit: "", title: `${repo} · can't be read`, author: "", since: "", review: "", reviewed: "no", status: "unavailable", reason: whyInWords(why), reviewMuted: "" });
 
 /**
  * The rows: one per commit waiting for a review (not on origin/<head>, no review claim naming its full id), oldest first by commit time;
@@ -75,7 +76,7 @@ export async function reviewsWaitingRows(spec: ReviewsWaitingSpec, deps: Reviews
     for (const c of st.commits) {
       const rv = reviewOfCommit(c.sha, got.rows);
       if (rv && !spec.all) continue;
-      list.push({ lane: r.lane, repo: r.repo, branch: r.head, commit: c.sha, title: c.subject, author: c.author, since: c.date, review: rv ? `reviewed by ${rv.reviewer}${rv.reviewId ? ` · ${rv.reviewId}` : ""}` : "not reviewed", reviewed: rv ? "yes" : "no", status: "", reason: "", reviewMuted: rv ? "" : "yes" });
+      list.push({ lane: r.lane, repo: r.repo, branch: r.head, commit: c.sha, title: c.subject, author: c.author, since: c.date, review: rv ? `reviewed by ${rv.reviewer}${rv.reviewId ? ` · ${rv.reviewId}` : ""}` : "not reviewed", reviewed: rv ? "yes" : "no", status: "", reason: "", reviewMuted: rv ? "" : "yes", where: "" });
     }
   }
   list.sort((a, b) => Date.parse(a.since) - Date.parse(b.since) || a.repo.localeCompare(b.repo) || a.commit.localeCompare(b.commit));

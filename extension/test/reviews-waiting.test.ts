@@ -66,7 +66,7 @@ test("rows: the commits waiting (merge side commits included), oldest first; a r
   assert.deepEqual(rows.map((r) => r.since), [...rows.map((r) => r.since)].sort(), "oldest first");
   assert.ok(rows.every((r) => /^\d{4}-\d\d-\d\dT/.test(r.since)), "ISO time");
   const side = byCommit(w.s1);
-  assert.deepEqual({ ...side }, { lane: "alpha", repo: "app", branch: "main", commit: w.s1, title: "side one", author: "Dev One", since: side?.since, review: "not reviewed", reviewed: "no", status: "", reason: "", reviewMuted: "yes" });
+  assert.deepEqual({ ...side }, { lane: "alpha", repo: "app", branch: "main", commit: w.s1, title: "side one", author: "Dev One", since: side?.since, review: "not reviewed", reviewed: "no", status: "", reason: "", reviewMuted: "yes", where: "" });
   assert.deepEqual(Object.keys(side ?? {}), [...REVIEWS_WAITING_COLUMNS]);
   assert.equal(byCommit(w.t1)?.lane, "beta");
 });
@@ -86,6 +86,7 @@ test("rows: a repository the window cannot read is one row (status unavailable, 
   assert.deepEqual([rows[0]?.lane, rows[0]?.commit, rows[0]?.title, rows[0]?.since, rows[0]?.status], ["omega", "", "missing · can't be read", "", "unavailable"], "line 1 names the repo; status marks the row");
   assert.match(rows[0]?.reason ?? "", /\S/, "line 2 says why in words");
   assert.equal(rows[0]?.review, "");
+  assert.deepEqual([rows[0]?.repo, rows[0]?.branch, rows[0]?.where], ["", "", "missing"], "repo and branch stay empty (so the details have no chevron); where keeps the name for the problem");
   assert.equal(rows[1]?.commit, w.t1);
   const down = (await reviewsWaitingRows(spec([{ lane: "alpha", repo: "tools", head: "main" }, { lane: "beta", repo: "app", head: "main" }]), w.deps({ why: "the cockpit refused qa/reviews" }))).rows;
   assert.deepEqual(down.map((r) => [r.lane, r.reason]), [["alpha", "the reviews cannot be read: the cockpit refused qa/reviews"], ["beta", "the reviews cannot be read: the cockpit refused qa/reviews"]]);
