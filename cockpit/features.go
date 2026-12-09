@@ -17,9 +17,13 @@ const (
 	// and per claim; a repeat of a statement this key already said is not signed and is answered as a
 	// repeat, also when its expectHead is stale (SPEC §8.10).
 	FeatureSayUnlessSaid = "say.unless-said"
+	// FeatureRuns: serve's workflow/run answering its runId at once, run/list and run/status, and the run
+	// events runStarted, runState and runFinished, which carry the run's start and, once ended, its end
+	// (SPEC §12.5).
+	FeatureRuns = "runs"
 )
 
 // Features lists this cockpit's features, in a fixed order.
 func Features() []string {
-	return []string{FeatureSayBatch, FeatureSayStoredFields, FeatureIdentity, FeatureSayUnlessSaid}
+	return []string{FeatureSayBatch, FeatureSayStoredFields, FeatureIdentity, FeatureSayUnlessSaid, FeatureRuns}
 }
