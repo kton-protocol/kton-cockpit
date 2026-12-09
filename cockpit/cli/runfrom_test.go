@@ -159,3 +159,38 @@ func TestRunNewFrom_ReadsPastASourceItCannotReadAndSaysIt(t *testing.T) {
 		t.Errorf("the input in the run folder: %q %v", b, err)
 	}
 }
+
+// run list asks about each run's record and what it reproduces; past a federation source it can't read it
+// still lists the runs and says that source once on stderr, in the text and the JSON form (SPEC §9.8; kton-review
+// on #554: the lines had no test).
+func TestRunList_ReadsPastASourceItCannotReadAndSaysItOnce(t *testing.T) {
+	r := testrepo.New(t)
+	r.Use(t)
+	r.Write(t, "data/in.csv", "id,value\n1,42\n")
+	r.Write(t, "data/out.csv", "id,result\n1,84\n")
+	pub, err := cockpit.New(cockpit.Start{}).Publish(context.Background(), cockpit.PublishRequest{
+		Inputs: []string{"data/in.csv"}, Outputs: []string{"data/out.csv"}, Cmd: "double data/in.csv > data/out.csv"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	t.Setenv("GIT_CONFIG_COUNT", "1")
+	t.Setenv("GIT_CONFIG_KEY_0", "url."+r.Origin+".insteadOf")
+	t.Setenv("GIT_CONFIG_VALUE_0", "https://github.com/"+testrepo.Owner+"/"+testrepo.Name+".git")
+	if out, code := r.Cockpit(t, "run", "new", "copy", "--from", pub.FotonID); code != 0 {
+		t.Fatalf("run new --from: %d\n%s", code, out)
+	}
+	addSources(t, r, map[string]string{"name": "gone", "kind": "dir", "path": filepath.Join(t.TempDir(), "not-there")})
+	for _, form := range [][]string{{"run", "list"}, {"run", "list", "--json"}} {
+		out, errOut, code := r.CockpitSplit(t, form...)
+		if code != 0 {
+			t.Fatalf("%v exited %d with a source gone:\n%s%s", form, code, out, errOut)
+		}
+		if !strings.Contains(out, "copy") {
+			t.Errorf("%v does not list the run:\n%s", form, out)
+		}
+		if n := strings.Count(errOut, "source gone can't be read: "); n != 1 {
+			t.Errorf("%v says the unread source %d times on stderr, want once:\n%s", form, n, errOut)
+		}
+	}
+}
