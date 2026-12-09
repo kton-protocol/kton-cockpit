@@ -534,7 +534,11 @@ export function mount(el, ctx) {
     },
   );
   load();
-  const ro = typeof globalThis.ResizeObserver === "function" ? new globalThis.ResizeObserver(() => lastDraw && measure() !== narrow && draw(lastDraw[0], lastDraw[1])) : null;
+  const ro = typeof globalThis.ResizeObserver === "function" ? new globalThis.ResizeObserver(() => {
+    if (!lastDraw) return;
+    if (measure() !== narrow) draw(lastDraw[0], lastDraw[1]);
+    else fitColumns(el); // the same layout at a new width: the fixed column widths are fitted to it again (never sideways scrolling)
+  }) : null;
   if (ro) ro.observe(el);
   return { set() {}, destroy() { ro?.disconnect(); } };
 }

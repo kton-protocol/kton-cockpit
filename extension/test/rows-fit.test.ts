@@ -304,3 +304,29 @@ test("rows fit: a pane too narrow for the short columns' widths plus a minimum f
   const edge = await run(352);
   assert.equal(edge["age"], "6ch", "352 px still fits (88+16 + 48+16 + a free column of 128): the 352 px case keeps the benefit");
 });
+
+test("rows fit: a resize that keeps the same layout fits the fixed widths again: dragged narrow they go, dragged wide they come back", async () => {
+  const m = await media("viewers/rows/rows.js");
+  const set: Record<string, string | null> = {};
+  const th = (name: string, text: string) => ({ textContent: text, dataset: {}, classList: { contains: () => false }, style: { setProperty: (_: string, v: string) => (set[name] = v), removeProperty: () => (set[name] = null) } });
+  const cell = (text: string) => ({ textContent: text, querySelectorAll: () => [] });
+  const ths = [th("commit", "Commit"), th("age", "Age"), th("review", "Review"), th("title", "Title")];
+  const trs = [{ children: [cell("0123abcd"), cell("6 d"), cell("someone · 1a2b3c4d"), cell("a long commit title that takes what is left of the row")] }];
+  const el: Any = { innerHTML: "", clientWidth: 500, querySelectorAll: (q: string) => (q === "thead th" ? ths : q === "tr[data-row]" ? trs : []), querySelector: () => null };
+  let cb: () => void = () => undefined;
+  const was = (globalThis as Any).ResizeObserver;
+  (globalThis as Any).ResizeObserver = class { constructor(f: () => void) { cb = f; } observe() {} disconnect() {} };
+  try {
+    m.mount(el, { use: { options: { columns: ["claim"] }, acts: [] }, kit: { esc }, request: async () => ({ head: { vars: ["claim"] }, results: { bindings: [{ claim: { value: "x" } }] } }), intent: async () => ({}), setState: () => undefined });
+    await new Promise((r) => setTimeout(r, 10));
+    assert.deepEqual([set["commit"], set["age"]], ["11ch", "6ch"], "500 px: fitted");
+    el.clientWidth = 180;
+    cb();
+    assert.deepEqual([set["commit"], set["age"]], [null, null], "dragged to 180 px without crossing the narrow rule: the widths are dropped");
+    el.clientWidth = 500;
+    cb();
+    assert.deepEqual([set["commit"], set["age"]], ["11ch", "6ch"], "and back");
+  } finally {
+    (globalThis as Any).ResizeObserver = was;
+  }
+});
