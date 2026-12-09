@@ -17,7 +17,28 @@ type entry struct {
 	Hash    string `json:"hash"`    // the bytes the foton records, and so the bytes written
 	When    string `json:"when"`    // RFC 3339, UTC
 	Tree    string `json:"tree"`    // improve: the output folder's tree; git: empty
-	Call    string `json:"call"`    // the foton the check-out was asked for (the call that brought the file)
+	Call    string `json:"call"`    // the foton the latest check-out that brought the file was asked for
+	// Calls are every check-out (by the foton it was asked for) that brought this version of the file and
+	// rests on it: putting one back keeps the file while another remains (kton-review F2 on #564).
+	Calls []string `json:"calls,omitempty"`
+}
+
+// calls is every check-out the entry rests on: Calls, and Call for a line written before Calls.
+func (e entry) calls() []string {
+	out := append([]string{}, e.Calls...)
+	if e.Call != "" && !contains(out, e.Call) {
+		out = append(out, e.Call)
+	}
+	return out
+}
+
+func contains(xs []string, x string) bool {
+	for _, y := range xs {
+		if y == x {
+			return true
+		}
+	}
+	return false
 }
 
 func manifestPath(root string) string {
@@ -49,10 +70,20 @@ func readManifest(root string) ([]entry, error) {
 	return out, s.Err()
 }
 
-// writeManifest replaces the manifest with these entries, one per path, sorted by path, atomically.
+// writeManifest replaces the manifest with these entries, one per path, sorted by path, atomically. A later
+// entry for a path replaces an earlier one; when both are the same version, the check-outs resting on it are
+// joined.
 func writeManifest(root string, es []entry) error {
 	byPath := map[string]entry{}
 	for _, e := range es {
+		e.Calls = e.calls()
+		if old, ok := byPath[e.Path]; ok && old.Version == e.Version {
+			for _, c := range old.Calls {
+				if !contains(e.Calls, c) {
+					e.Calls = append(e.Calls, c)
+				}
+			}
+		}
 		byPath[e.Path] = e
 	}
 	paths := make([]string, 0, len(byPath))

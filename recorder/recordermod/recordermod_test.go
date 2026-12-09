@@ -26,6 +26,8 @@ func TestManifestKeepsOneLinePerPathSorted(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	es[1].Calls = []string{"sha256:aa"}
+	newer.Calls = []string{"sha256:cc"}
 	want := []entry{es[1], newer}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("manifest:\n got %+v\nwant %+v", got, want)

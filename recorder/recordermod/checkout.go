@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -253,11 +254,57 @@ func checkout(ctx context.Context, c *cockpit.Cockpit, id string, o *opts) error
 		}
 		return fmt.Errorf("%s", strings.TrimRight(b.String(), "\n"))
 	}
-	// Fetch per foton: its files the plan keeps, replacing the taken clashes. FetchFoton refuses an
-	// untrusted signer before it fetches anything (trust.untrusted, with the trust command).
+	// What needs no bytes is refused first, for every step, so a refusal comes before anything is written
+	// (kton-review F1 on #564): a step signed by no key trusted here, and a file that must be fetched but
+	// has no locator. FetchFoton itself refuses an untrusted signer with the trust command; asking it per
+	// step before writing gives that refusal first.
+	for _, fid := range p.order {
+		if keep[fid] {
+			continue
+		}
+		f := p.fotons[fid]
+		if f.SignerKeyID == "" {
+			_, err := c.FetchFoton(ctx, cockpit.FetchFotonRequest{ID: fid, Paths: []string{"\x00none"}})
+			if err == nil {
+				err = fmt.Errorf("recorder checkout: %s (%s) is signed by no key trusted here; nothing was written", short(fid), f.Cmd)
+			}
+			return err
+		}
+		for path, pl := range p.files {
+			if pl.group.ID != fid || len(pl.file.Locators) > 0 {
+				continue
+			}
+			if h, err := fileHash(filepath.Join(root, path)); err == nil && sameHash(h, pl.file.Hash) {
+				continue // here already with the recorded bytes: nothing to fetch
+			}
+			return fmt.Errorf("recorder checkout: %s of %s (%s) has no place it can be fetched from (no locator), and is not here; nothing was written",
+				path, short(fid), f.Cmd)
+		}
+	}
+	// Fetch per foton: its files the plan keeps, replacing the taken clashes. A step that fails after an
+	// earlier one wrote its files undoes this call: what it wrote is removed, what it replaced comes back
+	// from the last commit (a taken file was durable, so the commit holds it).
 	when := time.Now().UTC().Format(time.RFC3339)
-	var written []string
+	var written, replaced []string
 	var manifest []entry
+	undo := func(cause error) error {
+		for _, w := range written {
+			if !contains(replaced, w) {
+				os.Remove(filepath.Join(root, w))
+			}
+		}
+		if len(replaced) > 0 {
+			args := append([]string{"-C", root, "checkout", "HEAD", "--"}, replaced...)
+			if out, err := exec.CommandContext(ctx, "git", args...).CombinedOutput(); err != nil {
+				return fmt.Errorf("%w\nrecorder checkout: undoing it, these replaced files could not be restored from the last commit (git: %s): %s",
+					cause, strings.TrimSpace(string(out)), strings.Join(replaced, ", "))
+			}
+		}
+		if len(written) > 0 {
+			return fmt.Errorf("%w\nrecorder checkout: undone, the files this call had written are gone again: %s", cause, strings.Join(written, ", "))
+		}
+		return cause
+	}
 	for _, fid := range p.order {
 		f := p.fotons[fid]
 		if keep[fid] {
@@ -278,13 +325,16 @@ func checkout(ctx context.Context, c *cockpit.Cockpit, id string, o *opts) error
 		}
 		res, err := c.FetchFoton(ctx, cockpit.FetchFotonRequest{ID: fid, Paths: paths, Replace: replace})
 		if err != nil {
-			return err
+			return undo(err)
 		}
 		for _, w := range res.Files {
 			if w.Action != "unchanged" {
 				written = append(written, w.To)
 			}
-			manifest = append(manifest, entry{Path: w.Path, Step: f.Cmd, Version: fid, Hash: w.Hash, When: when, Call: p.root.ID})
+			if w.Action == "replaced" {
+				replaced = append(replaced, w.To)
+			}
+			manifest = append(manifest, entry{Path: w.Path, Step: f.Cmd, Version: fid, Hash: w.Hash, When: when, Call: p.root.ID, Calls: []string{p.root.ID}})
 			fmt.Printf("%-9s %s  (%s)\n", w.Action, w.Path, short(fid))
 		}
 	}
@@ -293,7 +343,7 @@ func checkout(ctx context.Context, c *cockpit.Cockpit, id string, o *opts) error
 		return err
 	}
 	if err := writeManifest(root, append(old, manifest...)); err != nil {
-		return err
+		return undo(err)
 	}
 	if len(written) == 0 {
 		fmt.Printf("checked out %s: every file was already here\n", p.root.ID)
@@ -370,13 +420,29 @@ func remove(ctx context.Context, c *cockpit.Cockpit, ids []string) error {
 	for _, id := range ids {
 		gone[id] = true
 	}
+	// A file goes when its step is named, or when every check-out that brought it is named; a file
+	// another remaining check-out rests on stays, without the named ones among its calls.
 	var drop, stay []entry
 	versions := map[string]bool{} // every step the manifest knows: their reads are not news
 	for _, e := range es {
 		versions[e.Version] = true
-		if gone[e.Version] || gone[e.Call] {
+		var left []string
+		for _, c := range e.calls() {
+			if !gone[c] {
+				left = append(left, c)
+			}
+		}
+		switch {
+		case gone[e.Version] || len(left) == 0:
 			drop = append(drop, e)
-		} else {
+		default:
+			if len(left) < len(e.calls()) {
+				fmt.Printf("kept      %s  (%s): still rests on %s\n", e.Path, short(e.Version), strings.Join(shorts(left), ", "))
+			}
+			e.Calls = left
+			if !contains(left, e.Call) {
+				e.Call = left[len(left)-1]
+			}
 			stay = append(stay, e)
 		}
 	}
@@ -429,10 +495,49 @@ func remove(ctx context.Context, c *cockpit.Cockpit, ids []string) error {
 	if err != nil {
 		return err
 	}
+	// Only what git tracks can be committed as removed: a file the check-out never committed (or that was
+	// already gone from the index) just goes.
+	removed = tracked(ctx, root, removed)
+	if len(removed) == 0 {
+		fmt.Printf("put back %s: nothing to commit\n", strings.Join(ids, ", "))
+		return nil
+	}
 	rev, err := cockpit.Persist(ctx, cfg, removed, "checkout --remove: put back foton "+strings.Join(ids, ", "))
 	if err != nil {
 		return fmt.Errorf("recorder checkout --remove: the files are removed but not committed: %w", err)
 	}
 	fmt.Printf("put back %s: %d file(s), commit %s\n", strings.Join(ids, ", "), len(removed), short(rev.ID))
 	return nil
+}
+
+func shorts(ids []string) []string {
+	out := make([]string, len(ids))
+	for i, id := range ids {
+		out[i] = short(id)
+	}
+	return out
+}
+
+// tracked keeps the paths git's index holds.
+func tracked(ctx context.Context, root string, paths []string) []string {
+	if len(paths) == 0 {
+		return nil
+	}
+	out, err := exec.CommandContext(ctx, "git", append([]string{"-C", root, "ls-files", "-z", "--"}, paths...)...).Output()
+	if err != nil {
+		return paths // let the commit say what is wrong
+	}
+	in := map[string]bool{}
+	for _, p := range strings.Split(string(out), "\x00") {
+		if p != "" {
+			in[p] = true
+		}
+	}
+	var keep []string
+	for _, p := range paths {
+		if in[filepath.ToSlash(p)] {
+			keep = append(keep, p)
+		}
+	}
+	return keep
 }
