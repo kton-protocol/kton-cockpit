@@ -13,7 +13,10 @@ BACKEND=improve acceptance/recorder-checkout/run.sh   # improve backend: needs I
 
 It builds the session build, makes a synthetic world below `.work/` (a bare origin, user-a and user-b each
 on their own branch, small sh scripts standing in for R, a fake `nmfe75`, five rows of made-up data), lets
-user-a publish QC, EDA, run1 and run2 with plain `cockpit publish`, and then plays each scenario. A case
+user-a publish QC, EDA, run1, run2 and EDA v2 with plain `cockpit publish`, and then plays each scenario.
+Each user-b checkout reads user-a's branch through a federation source of kind git naming it, and trusts
+user-a's keys once (`cockpit trust add user-a <checkout>`), as a person does for each team member; T19 leaves
+that trust out, so the check-out must stop. A case
 fails at the first Then that does not hold; `results/RESULTS.md` lists it with its **owner**:
 
 - **recorder**: the recorder module (cockpit-runtime): its verbs, the git import (K1), the clash list (K2)

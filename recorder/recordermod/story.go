@@ -1,0 +1,189 @@
+package recordermod
+
+import (
+	"context"
+	"fmt"
+	"path/filepath"
+	"strings"
+
+	"github.com/kton-protocol/kton-cockpit/cockpit"
+)
+
+// story says where a file came from: the steps that made it or read it as it is now, each with what it
+// is based on (its corpus), its description and rationale (claims about it), and per input the version
+// that step used and the version here.
+type story struct {
+	Path  string      `json:"path"`
+	Hash  string      `json:"hash"`
+	Steps []storyStep `json:"steps"`
+}
+
+type storyStep struct {
+	ID          string       `json:"id"`
+	Role        string       `json:"role"` // made (the file is its output) or read (its input)
+	Cmd         string       `json:"cmd,omitempty"`
+	Signer      string       `json:"signer,omitempty"`
+	BasedOn     []string     `json:"basedOn"`
+	Description []string     `json:"description"`
+	Rationale   []string     `json:"rationale"`
+	Inputs      []storyInput `json:"inputs"`
+}
+
+type storyInput struct {
+	Path string `json:"path"`
+	Hash string `json:"hash"`
+	Used string `json:"used,omitempty"` // the step that produced the version this step read
+	// HereHash and Here are the file at that path in this checkout now, and the step that produced it.
+	HereHash string `json:"hereHash,omitempty"`
+	Here     string `json:"here,omitempty"`
+}
+
+func cmdStory(ctx context.Context, args []string) error {
+	o, pos, err := parse("story", args)
+	if err != nil {
+		return err
+	}
+	if len(pos) != 1 {
+		return usage("story")
+	}
+	c, err := open(ctx)
+	if err != nil {
+		return err
+	}
+	defer c.Close()
+	root, err := repoRoot(ctx, c)
+	if err != nil {
+		return err
+	}
+	abs, err := filepath.Abs(pos[0])
+	if err != nil {
+		return err
+	}
+	rel, err := filepath.Rel(root, abs)
+	if err != nil || strings.HasPrefix(rel, "..") {
+		return fmt.Errorf("recorder story: %s is not in this checkout", pos[0])
+	}
+	h, err := fileHash(abs)
+	if err != nil {
+		return fmt.Errorf("recorder story: %w", err)
+	}
+	s := story{Path: filepath.ToSlash(rel), Hash: h, Steps: []storyStep{}}
+	seen := map[string]bool{}
+	add := func(id, role string) {
+		if seen[id] {
+			return
+		}
+		seen[id] = true
+		f, err := c.Foton(ctx, id)
+		if err != nil {
+			return
+		}
+		s.Steps = append(s.Steps, step(ctx, c, root, f, role))
+	}
+	for _, id := range producers(ctx, c, h) {
+		add(id, "made")
+	}
+	for _, id := range users(ctx, c, h, false) {
+		add(id, "read")
+	}
+	if o.json {
+		return printJSON(s)
+	}
+	if len(s.Steps) == 0 {
+		fmt.Printf("%s: no published step made or read it as it is now\n", s.Path)
+		return nil
+	}
+	fmt.Printf("%s  %s\n", s.Path, short(s.Hash))
+	for _, st := range s.Steps {
+		fmt.Printf("  %s %s  %s\n", st.Role, short(st.ID), st.Cmd)
+		for _, b := range st.BasedOn {
+			fmt.Printf("      based on   %s\n", short(b))
+		}
+		for _, d := range st.Description {
+			fmt.Printf("      describes  %s\n", d)
+		}
+		for _, r := range st.Rationale {
+			fmt.Printf("      rationale  %s\n", r)
+		}
+		for _, in := range st.Inputs {
+			line := fmt.Sprintf("      in %s", in.Path)
+			if in.Used != "" {
+				line += "  used " + short(in.Used)
+			}
+			switch {
+			case in.HereHash == "":
+				line += "  (not here)"
+			case sameHash(in.HereHash, in.Hash):
+				line += "  (same here)"
+			case in.Here != "":
+				line += "  here " + short(in.Here)
+			default:
+				line += "  (differs here, unpublished)"
+			}
+			fmt.Println(line)
+		}
+	}
+	return nil
+}
+
+func step(ctx context.Context, c *cockpit.Cockpit, root string, f *cockpit.Foton, role string) storyStep {
+	st := storyStep{ID: f.ID, Role: role, Cmd: f.Cmd, Signer: f.SignerKeyID, BasedOn: append([]string{}, f.Corpus...),
+		Description: []string{}, Rationale: []string{}, Inputs: []storyInput{}}
+	if res, err := c.Ask(ctx, cockpit.AskRequest{Query: "about", Ref: f.ID}); err == nil && res != nil {
+		for _, cl := range res.Claims {
+			v := value(cl.Object)
+			switch name := last(cl.Predicate + " " + cl.PredicateType); {
+			case v == "":
+			case strings.Contains(name, "describes"):
+				st.Description = append(st.Description, v)
+			case strings.Contains(name, "rationale"):
+				st.Rationale = append(st.Rationale, v)
+			}
+		}
+	}
+	for _, in := range f.Files {
+		if in.Role != cockpit.RoleIn || strings.HasPrefix(in.Path, ".kton/") || isCorpus(f, in.Path) {
+			continue
+		}
+		si := storyInput{Path: in.Path, Hash: in.Hash}
+		if ps := producers(ctx, c, in.Hash); len(ps) > 0 {
+			si.Used = ps[0]
+		}
+		if h, err := fileHash(filepath.Join(root, in.Path)); err == nil {
+			si.HereHash = h
+			if !sameHash(h, in.Hash) {
+				if ps := producers(ctx, c, h); len(ps) > 0 {
+					si.Here = ps[0]
+				}
+			} else {
+				si.Here = si.Used
+			}
+		}
+		st.Inputs = append(st.Inputs, si)
+	}
+	return st
+}
+
+func isCorpus(f *cockpit.Foton, path string) bool {
+	return f.CorpusFile != "" && (path == f.CorpusFile || strings.HasSuffix(f.CorpusFile, "/"+path) || strings.HasSuffix(path, "/"+f.CorpusFile))
+}
+
+func last(s string) string {
+	s = strings.ToLower(s)
+	return s
+}
+
+// value is a claim object's text: a string, or the value field of an object.
+func value(o any) string {
+	switch v := o.(type) {
+	case string:
+		return v
+	case map[string]any:
+		for _, k := range []string{"value", "@value", "text"} {
+			if s, ok := v[k].(string); ok {
+				return s
+			}
+		}
+	}
+	return ""
+}

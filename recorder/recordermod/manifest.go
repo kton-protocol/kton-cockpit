@@ -1,0 +1,122 @@
+package recordermod
+
+import (
+	"bufio"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"sort"
+)
+
+// entry is one line of the check-out manifest, .kton/local/checkouts.json: one file this checkout took
+// from a published step. The manifest is this checkout's own and never shared (.kton/local/).
+type entry struct {
+	Path    string `json:"path"`    // repo-relative
+	Step    string `json:"step"`    // the step's command, as its foton records it
+	Version string `json:"version"` // the foton the file came from
+	Hash    string `json:"hash"`    // the bytes the foton records, and so the bytes written
+	When    string `json:"when"`    // RFC 3339, UTC
+	Tree    string `json:"tree"`    // improve: the output folder's tree; git: empty
+	Call    string `json:"call"`    // the foton the latest check-out that brought the file was asked for
+	// Calls are every check-out (by the foton it was asked for) that brought this version of the file and
+	// rests on it: putting one back keeps the file while another remains (kton-review F2 on #564).
+	Calls []string `json:"calls,omitempty"`
+}
+
+// calls is every check-out the entry rests on: Calls, and Call for a line written before Calls.
+func (e entry) calls() []string {
+	out := append([]string{}, e.Calls...)
+	if e.Call != "" && !contains(out, e.Call) {
+		out = append(out, e.Call)
+	}
+	return out
+}
+
+func contains(xs []string, x string) bool {
+	for _, y := range xs {
+		if y == x {
+			return true
+		}
+	}
+	return false
+}
+
+func manifestPath(root string) string {
+	return filepath.Join(root, ".kton", "local", "checkouts.json")
+}
+
+func readManifest(root string) ([]entry, error) {
+	f, err := os.Open(manifestPath(root))
+	if os.IsNotExist(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	var out []entry
+	s := bufio.NewScanner(f)
+	s.Buffer(make([]byte, 1<<20), 1<<20)
+	for s.Scan() {
+		if len(s.Bytes()) == 0 {
+			continue
+		}
+		var e entry
+		if err := json.Unmarshal(s.Bytes(), &e); err != nil {
+			return nil, err
+		}
+		out = append(out, e)
+	}
+	return out, s.Err()
+}
+
+// writeManifest replaces the manifest with these entries, one per path, sorted by path, atomically. A later
+// entry for a path replaces an earlier one; when both are the same version, the check-outs resting on it are
+// joined.
+func writeManifest(root string, es []entry) error {
+	byPath := map[string]entry{}
+	for _, e := range es {
+		e.Calls = e.calls()
+		if old, ok := byPath[e.Path]; ok && old.Version == e.Version {
+			for _, c := range old.Calls {
+				if !contains(e.Calls, c) {
+					e.Calls = append(e.Calls, c)
+				}
+			}
+		}
+		byPath[e.Path] = e
+	}
+	paths := make([]string, 0, len(byPath))
+	for p := range byPath {
+		paths = append(paths, p)
+	}
+	sort.Strings(paths)
+	dir := filepath.Dir(manifestPath(root))
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(dir, ".checkouts.*")
+	if err != nil {
+		return err
+	}
+	w := bufio.NewWriter(tmp)
+	for _, p := range paths {
+		b, _ := json.Marshal(byPath[p])
+		w.Write(append(b, '\n'))
+	}
+	if err := w.Flush(); err != nil {
+		tmp.Close()
+		os.Remove(tmp.Name())
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		os.Remove(tmp.Name())
+		return err
+	}
+	os.Chmod(tmp.Name(), 0o644)
+	if err := os.Rename(tmp.Name(), manifestPath(root)); err != nil {
+		os.Remove(tmp.Name())
+		return err
+	}
+	return nil
+}

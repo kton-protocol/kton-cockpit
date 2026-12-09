@@ -1,0 +1,68 @@
+package recordermod
+
+import (
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+)
+
+func TestManifestKeepsOneLinePerPathSorted(t *testing.T) {
+	root := t.TempDir()
+	es := []entry{
+		{Path: "models/run2.lst", Step: "nmfe75 models/run2.mod models/run2.lst", Version: "sha256:aa", Hash: "sha256:01", When: "2026-12-09T00:00:00Z", Call: "sha256:aa"},
+		{Path: "data/derived/pk_obs.csv", Step: "sh R/03_eda.R", Version: "sha256:bb", Hash: "sha256:02", When: "2026-12-09T00:00:00Z", Call: "sha256:aa"},
+	}
+	if err := writeManifest(root, es); err != nil {
+		t.Fatal(err)
+	}
+	// A later check-out of the same path replaces its line.
+	newer := entry{Path: "models/run2.lst", Step: "nmfe75 models/run2.mod models/run2.lst", Version: "sha256:cc", Hash: "sha256:03", When: "2026-12-10T00:00:00Z", Call: "sha256:cc"}
+	if err := writeManifest(root, append(es, newer)); err != nil {
+		t.Fatal(err)
+	}
+	got, err := readManifest(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	es[1].Calls = []string{"sha256:aa"}
+	newer.Calls = []string{"sha256:cc"}
+	want := []entry{es[1], newer}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("manifest:\n got %+v\nwant %+v", got, want)
+	}
+	raw, _ := os.ReadFile(manifestPath(root))
+	for _, k := range []string{`"path"`, `"step"`, `"version"`, `"hash"`, `"when"`, `"tree"`, `"call"`} {
+		if !strings.Contains(string(raw), k) {
+			t.Errorf("a manifest line lacks %s:\n%s", k, raw)
+		}
+	}
+	if left, _ := filepath.Glob(filepath.Join(root, ".kton", "local", ".checkouts.*")); len(left) > 0 {
+		t.Errorf("temporary files left: %v", left)
+	}
+}
+
+func TestNoManifestIsAnEmptyList(t *testing.T) {
+	got, err := readManifest(t.TempDir())
+	if err != nil || len(got) != 0 {
+		t.Fatalf("got %v, %v", got, err)
+	}
+}
+
+func TestFlagsStandAnywhere(t *testing.T) {
+	o, pos, err := parse("checkout", []string{"--keep", "R/03_eda.R", "sha256:aa", "--take", "x", "--keep", "y", "--inputs-only"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(pos, []string{"sha256:aa"}) || !reflect.DeepEqual(o.keep, []string{"R/03_eda.R", "y"}) ||
+		!reflect.DeepEqual(o.take, []string{"x"}) || !o.inputsOnly {
+		t.Fatalf("parsed %+v %v", o, pos)
+	}
+}
+
+func TestSameHashIgnoresThePrefix(t *testing.T) {
+	if !sameHash("sha256:ab", "ab") || sameHash("sha256:ab", "sha256:ac") {
+		t.Fatal("sameHash")
+	}
+}

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Recorder check-out, command line first: the scenarios T1-T18 (ui-design, 09.12.) as acceptance cases.
-# Every act is a `cockpit` verb; the recorder's verbs are `cockpit recorder <command>` (a module, ADR-011 §5).
+# Every act is a `cockpit` verb; the recorder's verbs are `cockpit recorder <command>` (a module, ADR-011, section 5).
 # These are acceptance cases: most fail until the module and the backends have what they name. Each case
 # prints PASS, FAIL (with the first Then that did not hold, and who builds it), or SKIP (with why).
 #
@@ -166,19 +166,29 @@ NM
   echo "world: QC $QC EDA1 $EDA1 RUN1 $RUN1 RUN2 $RUN2 EDA2 $EDA2"
   [ -n "$QC" ] && [ -n "$EDA1" ] && [ -n "$RUN1" ] && [ -n "$RUN2" ] && [ -n "$EDA2" ]
 }
-fresh_b() { # a fresh checkout of user-b
+fresh_b() { # fresh_b [untrusted]: a fresh checkout of user-b, reading user-a's branch (a git source naming it, K4)
   B="$WORK/b-$CASE"; rm -rf "$B"; clone_for user-b "$B"
+  python3 -I - "$B/.kton/cockpit.config.json" "$ORIGIN" <<'PY'
+import json, sys
+p, origin = sys.argv[1], sys.argv[2]
+j = json.load(open(p))
+j.setdefault("federation", {})["sources"] = [{"name": "user-a", "remote": origin, "branch": "user-a"}]
+open(p, "w").write(json.dumps(j, indent=2) + "\n")
+PY
+  # user-b trusts user-a's keys, once, as a person does for each team member (MH 09.12.); T19 does not
+  if [ "${1:-}" != untrusted ]; then ( cd "$B" && "$COCKPIT" trust add user-a "$A" --yes >/dev/null 2>&1 ); fi
+  ( cd "$B" && git add .kton/cockpit.config.json && { [ ! -d .kton/keys/user-a ] || git add .kton/keys/user-a; } && git commit -qm "read user-a's branch${1:+ (not trusted)}" && git push -q ) >/dev/null 2>&1
 }
 
 if [ "$BACKEND" = improve ]; then
   if [ -z "${IMPROVE_URL:-}" ] || ! command -v imp >/dev/null; then
-    for t in T1 T2 T3 T4 T5 T6 T7 T8 T9 T10 T11 T12 T13 T14 T15 T16 T17 T18; do
+    for t in T1 T2 T3 T4 T5 T6 T7 T8 T9 T10 T11 T12 T13 T14 T15 T16 T17 T18 T19; do
       wanted $t && skip $t "no improve server: set IMPROVE_URL and put imp on the PATH (README.md)"
     done
     BACKEND_READY=""
   else
     echo "improve backend: the fixture comes from kton-cockpit-improve (C1-C6); not wired yet" >&2
-    for t in T1 T2 T3 T4 T5 T6 T7 T8 T9 T10 T11 T12 T13 T14 T15 T16 T17 T18; do
+    for t in T1 T2 T3 T4 T5 T6 T7 T8 T9 T10 T11 T12 T13 T14 T15 T16 T17 T18 T19; do
       wanted $t && skip $t "improve fixture not wired yet (kton-cockpit-improve)"
     done
     BACKEND_READY=""
@@ -223,7 +233,7 @@ if wanted T5; then begin T5 "check out run2 with its outputs"
   then_ "recorder (core K1a, K1b)" "run2's inputs and outputs are at their paths, same bytes as user-a's" sh -c "cmp '$AT2/models/run2.mod' '$B/models/run2.mod' && cmp '$AT2/models/run2.lst' '$B/models/run2.lst' && cmp '$AT2/data/derived/pk_obs.csv' '$B/data/derived/pk_obs.csv'"
   then_ "recorder (core K1a, K1b)" "the steps run2 rests on came too: EDA's outputs" sh -c "cmp '$AT2/figures/eda/ids.txt' '$B/figures/eda/ids.txt'"
   then_ "recorder (core K1a, K1b)" "one import commit on user-b's branch naming run2's foton" sh -c "cd '$B' && git log -1 --format=%B | grep -q '$RUN2' && git log -1 --format=%B | grep -qi import"
-  then_ "recorder (core K1a, K1b)" "the claims stay in user-a's subscope: the import commit touches no nekton file of user-a's branch" sh -c "cd '$B' && git fetch -q origin && a=\$(git ls-tree -r --name-only origin/user-a -- .kton/nekton | sort) && c=\$(git show --name-only --format= HEAD -- .kton/nekton | sort) && test -z \"\$(comm -12 <(echo \"\$a\") <(echo \"\$c\") | grep .)\""
+  then_ "recorder (core K1a, K1b)" "the claims stay in user-a's subscope: the import commit touches no nekton file of user-a's branch" bash -c "cd '$B' && git fetch -q origin && a=\$(git ls-tree -r --name-only origin/user-a -- .kton/nekton | sort) && c=\$(git show --name-only --format= HEAD -- .kton/nekton | sort) && test -z \"\$(comm -12 <(echo \"\$a\") <(echo \"\$c\") | grep .)\""
   then_ recorder "the manifest .kton/local/checkouts.json has a line per file: path, step, version, hash, when, tree, call" sh -c "python3 -I -c \"import json,sys; L=[json.loads(x) for x in open('$B/.kton/local/checkouts.json') if x.strip()]; sys.exit(0 if L and all(all(k in l for k in ('path','step','version','hash','when','tree','call')) for l in L) and any(l['path']=='models/run2.lst' for l in L) else 1)\""
   then_ recorder "checkout --list --json names each file's step and version" sh -c "cd '$B' && $R checkout --list --json > '$WORK/l.json' && python3 -I -c \"import json,sys; j=json.load(open('$WORK/l.json')); s=json.dumps(j); sys.exit(0 if 'models/run2.lst' in s and '$RUN2' in s and '$EDA1' in s else 1)\""
   end_
@@ -336,7 +346,7 @@ if wanted T15; then begin T15 "put back QC and EDA"
   RUN3=$(pub "$B" "nmfe75 models/iiv/run3/run3.mod models/iiv/run3/run3.lst" --in models/iiv/run3/run3.mod --in data/derived/pk_obs.csv --out models/iiv/run3/run3.lst 2>/dev/null)
   then_ core "run3 is a foton" test -n "$RUN3"
   then_ recorder "checkout --remove <QC> --remove <EDA>: exit 0" runs "$B" $R checkout --remove "$QC" --remove "$EDA1"
-  then_ recorder "the warning names only the known read: pk_obs.csv read by run3" sh -c "grep -q 'pk_obs.csv' '$WORK/out' && grep -q 'run3' '$WORK/out' && ! grep -q 'qc.csv' '$WORK/out'"
+  then_ recorder "the warning names only the known read: pk_obs.csv read by run3" sh -c "grep -i warning '$WORK/out' > '$WORK/warn'; grep -q 'pk_obs.csv' '$WORK/warn' && grep -q 'run3' '$WORK/warn' && ! grep -q 'qc.csv' '$WORK/warn'"
   then_ recorder "QC's and EDA's files are gone" sh -c "test ! -e '$B/figures/qc/qc.csv' -a ! -e '$B/figures/eda/ids.txt' -a ! -e '$B/data/derived/pk_obs.csv'"
   then_ "recorder (core K1a, K1b)" "one removing commit naming the check-outs" sh -c "cd '$B' && git log -1 --format=%B | grep -q '$EDA1' && git show --stat HEAD | grep -q 'figures/eda/ids.txt'"
   then_ recorder "run3's own files stay" present "$B/models/iiv/run3/run3.lst"
@@ -369,7 +379,15 @@ fi
 if wanted T18; then begin T18 "story across branches"
   fresh_b
   then_ "recorder (core K1a, K1b)" "checkout run2" runs "$B" $R checkout "$RUN2"
-  then_ "recorder (K4: #549)" "user-b's story of run2 shows its steps from user-a's branch" sh -c "cd '$B' && $R story models/run2.lst --json > '$WORK/s.json' && grep -q '$RUN1' '$WORK/s.json'"
+  then_ "recorder (K3: corpus)" "user-b's story of run2 shows its steps from user-a's branch (run1, through run2's based-on)" sh -c "cd '$B' && $R story models/run2.lst --json > '$WORK/s.json' && grep -q '$RUN1' '$WORK/s.json'"
+  end_
+fi
+
+if wanted T19; then begin T19 "a step signed by a key not trusted here"
+  fresh_b untrusted
+  then_ recorder "checkout run2 stops: exit non-zero" refuses "$B" $R checkout "$RUN2"
+  then_ "recorder (core K1a)" "it says who signed it and shows the trust command" sh -c "grep -q 'cockpit trust add' '$WORK/out' && grep -qi 'sign' '$WORK/out'"
+  then_ "recorder (core K1a)" "nothing was written" unchanged "$B"
   end_
 fi
 }
