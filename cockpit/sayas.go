@@ -46,6 +46,20 @@ func keyAs(cfg *config.Config, name string) (string, string) {
 	return key, ""
 }
 
+// KeyAs is the claims key a request that names who it acts as signs with: the checkout's nekton_key
+// when name is empty, else that key of identity.keyring under the rules of say --as (SPEC §8.7) — the
+// same checks and the same refusal (identity.as). Naming a key never unlocks it.
+func KeyAs(cfg *config.Config, name string) (string, error) {
+	if name == "" {
+		return cfg.NektonKey, nil
+	}
+	key, why := keyAs(cfg, name)
+	if why != "" {
+		return "", Refuse("identity.as", "SPEC §8.7", "%s", why)
+	}
+	return key, nil
+}
+
 // UnlockIdentity opens the key a long-running signer will sign as, before any work it would record: a
 // refusal (identity.as) when this checkout cannot sign as name, identity.locked when the key is encrypted
 // and this process takes no passphrase for it (ADR-021 section 4: keys are opened before a step runs). A listener

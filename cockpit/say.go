@@ -557,14 +557,19 @@ func determineReproductionLevel(ctx context.Context, cfg *config.Config, r *bina
 }
 
 // SayIn writes a claim from an allowed template into a scope of this repository, through the same path
-// say takes for its chain. The caller holds the claims lock (binaries.Runner.LockClaims).
-func SayIn(ctx context.Context, cfg *config.Config, r *binaries.Runner, subject, template string,
+// say takes for its chain, signed with signKey (KeyAs; empty for the checkout's nekton_key). A scope
+// this repository opened for an installation is the one signKey seeded. The caller holds the claims
+// lock (binaries.Runner.LockClaims).
+func SayIn(ctx context.Context, cfg *config.Config, r *binaries.Runner, signKey, subject, template string,
 	fields map[string]string, scopeName string) (string, error) {
-	chain, _, _, cerr := resolveChain(ctx, r, cfg, scopeName)
+	if signKey == "" {
+		signKey = cfg.NektonKey
+	}
+	chain, _, _, cerr := resolveChainOf(ctx, r, cfg, scopeName, signKey)
 	if cerr != "" {
 		return "", Refuse("scope.unknown", "", "%s", cerr)
 	}
-	id, err := r.Annotate(ctx, subject, template, fields, cfg.NektonKey, chain)
+	id, err := r.Annotate(ctx, subject, template, fields, signKey, chain)
 	if err != nil {
 		return "", Refuse("kernel", "", "nekton annotate failed: %v", err)
 	}
@@ -590,6 +595,11 @@ func SayIn(ctx context.Context, cfg *config.Config, r *binaries.Runner, subject,
 //
 // Where completeness IS judged is the read path: `cockpit_ask` with query "scope".
 func resolveChain(ctx context.Context, r *binaries.Runner, cfg *config.Config, name string) (*binaries.Chain, *binaries.ScopeHead, bool, string) {
+	return resolveChainOf(ctx, r, cfg, name, cfg.NektonKey)
+}
+
+// resolveChainOf is resolveChain with the key whose seed names an installation's scope.
+func resolveChainOf(ctx context.Context, r *binaries.Runner, cfg *config.Config, name, ownKey string) (*binaries.Chain, *binaries.ScopeHead, bool, string) {
 	if name == "" {
 		return nil, nil, false, ""
 	}
@@ -597,7 +607,7 @@ func resolveChain(ctx context.Context, r *binaries.Runner, cfg *config.Config, n
 	if !ok {
 		// A scope this repository opened for an installation (`cockpit install`) is named by its
 		// seed and needs no configuration entry: install is the operator's act that opened it.
-		if own, err := r.OwnScope(ctx, name, cfg.NektonKey); err != nil {
+		if own, err := r.OwnScope(ctx, name, ownKey); err != nil {
 			return nil, nil, false, err.Error()
 		} else if own != "" {
 			scope, ok = own, true

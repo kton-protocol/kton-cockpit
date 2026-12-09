@@ -1133,11 +1133,17 @@ refuse the request when:
 Everything else about the call is unchanged, the guard of §5 included. Anchoring (§11.3) does not
 support `as` yet and is refused with it.
 
+`cockpit install <dir> --as <name>` (Go: `InstallRequest.As`) signs everything the install signs — the
+seed of the scope it opens and its `installed` claim — with that key, under these rules and with the same
+refusal (`identity.as`), made before the package is copied or anything is written. Without `as` the
+checkout's `nekton_key` signs them, as before.
+
 When a template declares a `by-session` field and the request leaves it out, say MUST fill it with
 the identity it signs as: the `session_id` of the identity, or the name given as `as`. A value the
 request gives is kept. This holds for every form of say: the shell, the JSON argument and the MCP tool.
 
-> **Checked by:** `TestSay_AsAnotherIdentitySignsWithThatKey`, `TestSay_FillsBySessionFromTheIdentityItSignsAs`.
+> **Checked by:** `TestSay_AsAnotherIdentitySignsWithThatKey`, `TestSay_FillsBySessionFromTheIdentityItSignsAs`,
+> `TestInstall_AsSignsTheSeedAndTheClaimWithTheNamedKey`.
 
 ### 8.8 Where a record lives in improve
 
