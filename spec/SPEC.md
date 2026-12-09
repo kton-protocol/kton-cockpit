@@ -392,12 +392,13 @@ argument, stdout MUST be one JSON document whatever happens:
   does not have (it reports `(devel)`); a feature, once listed, stays listed while its behaviour holds;
   a feature's word is tied to its behaviour, so each is held by the tests of that behaviour, not only by the list:
   `say.batch` by the batch tests of §8.9, `say.stored-fields` by the stored-field tests of §6 (kton-review on #287),
-  `say.unless-said` by the repeat tests of §8.10.
+  `identity` by the identity tests of §12.8, `say.unless-said` by the repeat tests of §8.10.
   > **Checked by:** `TestVersion_TheJSONListsTheFeatures`; `say.batch`: `TestSayBatch_ManyClaimsInOneWriteChainInOrder`,
   > `TestSayBatch_OneBadClaimRefusesTheBatchAndWritesNothing`, `TestServe_SayBatchAnswersInOrderAndRefusesWithStoredFields`;
   > `say.stored-fields`: `TestSay_AnAnchorFailureAfterStoringNamesTheStoredClaim`,
   > `TestSayBatch_AnAnchorFailureAfterStoringListsAllStoredClaims`, `TestSayBatch_AStoreRefusalNamesTheClaimsLeftHanging`,
-  > `TestSayBatch_ARefusalBeforeStoringCarriesNoStoredField`; `say.unless-said`: `TestSay_UnlessSaidSkipsARepeatAndWritesNothing`,
+  > `TestSayBatch_ARefusalBeforeStoringCarriesNoStoredField`; `identity`: `TestIdentity_IsOffUntilConfiguredAndVerifiesTheCheckoutsOwn`,
+  > `TestIdentity_TheCommandLineServeAndMCPAnswerAlike`; `say.unless-said`: `TestSay_UnlessSaidSkipsARepeatAndWritesNothing`,
   > `TestSayBatch_RepeatsInAMixedBatch`, `TestSayBatch_ARetryWithAStaleExpectHeadIsAnsweredAsRepeats`.
 - a refusal MUST be `{code, clause, reason}` on stdout with exit 2, and any other error the same
   object with code `error` and exit 1; the reason is on stderr as well; `binding.branch-mismatch` adds
