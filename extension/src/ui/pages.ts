@@ -5,6 +5,7 @@
 
 import type { Row } from "./queries.js";
 import { idOf, kindOf } from "./queries.js";
+import { isProseField, refLineText, refLinesHtml, refsSectionHtml, REFS_STYLE, type RefLine } from "./refs.js";
 import type { SignPlan } from "../sign.js";
 import type { ShownSigner } from "../identity.js";
 import type { TemplateInfo } from "../transport/port.js";
@@ -189,6 +190,8 @@ export interface ComposeView {
   readonly error?: string;
   readonly missing?: readonly string[];
   readonly cannotSign?: string;
+  /** the references already found in each prose field's text (a re-drawn page shows them at once) */
+  readonly refs?: Readonly<Record<string, readonly RefLine[]>>;
 }
 
 /** Compose a claim with a listed template: its fields from the cockpit's listing, plus what it is about. */
@@ -198,16 +201,26 @@ export function composePage(tpl: TemplateInfo, nonce: string, view: ComposeView)
     const f = k === "about" ? { type: "ref", required: true } : tpl.fields[k];
     const miss = view.missing?.includes(k);
     return `<label class="field"><span>${esc(k)}${f?.required ? " (required)" : ""}${f?.values ? ` — one of ${esc(f.values.join(" | "))}` : ""}${miss ? ' <b class="error" data-testid="missing-' + esc(k) + '">is required</b>' : ""}</span>
-<input type="text" data-field="${esc(k)}" data-testid="field-${esc(k)}" value="${esc(view.values[k] ?? "")}"></label>`;
+<input type="text" data-field="${esc(k)}"${prose(k) ? " data-prose" : ""} data-testid="field-${esc(k)}" value="${esc(view.values[k] ?? "")}"></label>${prose(k) ? `
+<div class="ref-tools"><button type="button" class="ghost small" data-insert="${esc(k)}" data-testid="insert-${esc(k)}">Insert reference…</button></div>
+<div class="refs" data-refs-for="${esc(k)}" data-testid="refs-${esc(k)}" aria-live="polite">${refLinesHtml(view.refs?.[k] ?? [])}</div>` : ""}`;
   };
+  // prose: a string field named text, note or why (the rule of refs.ts): it gets the button and the live check
+  const prose = (k: string) => k !== "about" && isProseField(k, tpl.fields[k]);
   const body = `<h1>Compose ${esc(tpl.name)}</h1>
 <div class="muted">The fields come from the cockpit's template listing. "about" is the sha256 id of what the claim is about.</div>
 ${names.map(field).join("")}
 ${view.error ? `<div class="error" data-testid="compose-error">${esc(view.error)}</div>` : ""}
 <div class="actions"><button id="send" data-testid="compose-send"${view.cannotSign ? " disabled" : ""}>Send…</button></div>
 ${view.cannotSign ? `<div class="error" data-testid="cannot-sign">${esc(view.cannotSign)}</div>` : '<div class="muted">Send opens the sign dialog; cancelling it keeps this draft.</div>'}`;
-  const script = `const vscode=acquireVsCodeApi();document.getElementById('send').addEventListener('click',()=>{const v={};for(const i of document.querySelectorAll('input[data-field]'))v[i.dataset.field]=i.value;vscode.postMessage({kind:'compose',values:v});});`;
-  return page(`Compose ${tpl.name}`, body, nonce, script);
+  // the live check: after 600 ms without typing the host resolves the ids in the field and answers with the lines; Insert reference… asks the
+  // host for the pick and puts its answer at the cursor
+  const script = `const vscode=acquireVsCodeApi();document.getElementById('send').addEventListener('click',()=>{const v={};for(const i of document.querySelectorAll('input[data-field]'))v[i.dataset.field]=i.value;vscode.postMessage({kind:'compose',values:v});});
+const fld=(k)=>document.querySelector('input[data-field="'+k+'"]');const timers={};
+for(const i of document.querySelectorAll('input[data-prose]'))i.addEventListener('input',()=>{const k=i.dataset.field;clearTimeout(timers[k]);timers[k]=setTimeout(()=>vscode.postMessage({kind:'refs',field:k,text:i.value,about:(fld('about')||{}).value}),600);});
+for(const b of document.querySelectorAll('button[data-insert]'))b.addEventListener('click',()=>{const i=fld(b.dataset.insert);vscode.postMessage({kind:'insert',field:b.dataset.insert,from:i.selectionStart,to:i.selectionEnd,text:i.value,about:(fld('about')||{}).value});});
+window.addEventListener('message',(e)=>{const m=e.data;if(!m)return;if(m.type==='refs'){const d=document.querySelector('[data-refs-for="'+m.field+'"]');if(d)d.innerHTML=m.html;}if(m.type==='insert'){const i=fld(m.field);if(!i)return;i.focus();i.setRangeText(m.insert,Math.min(m.from,i.value.length),Math.min(m.to,i.value.length),'end');i.dispatchEvent(new Event('input'));}});`;
+  return page(`Compose ${tpl.name}`, body, nonce, script, REFS_STYLE);
 }
 
 export function resultsPage(title: string, rows: readonly Row[], nonce: string): string {
@@ -280,6 +293,7 @@ export function signDialogDetail(p: SignPlan, signer: ShownSigner): string {
     ...(p.checks ? [`Checked against ${p.checks.query}: ${p.checks.differs.length ? `${p.checks.differs.length} difference(s)\n${p.checks.differs.map((d) => `  ${d}`).join("\n")}` : "no difference"}`, ...(p.checks.values.length ? [`  ${p.checks.query}: ${p.checks.values.join(" · ")}`] : [])] : []),
     ...(p.opened?.length ? [`Evidence you opened in this view (${p.opened.length}):\n${p.opened.map((r) => `  ${r}${(p.fields["lookedAt"] ?? "").split(/\s+/).includes(r) ? "  (in lookedAt)" : "  (not in lookedAt: you took it out)"}`).join("\n")}`] : []),
     ...(p.picked?.refs.length ? [`Evidence you picked, not opened (${p.picked.refs.length}):\n${p.picked.refs.map((r) => `  ${r}`).join("\n")}${p.picked.notes.length ? `\n${p.picked.notes.map((n) => `  ${n}`).join("\n")}` : ""}`] : []),
+    ...(p.references?.length ? [`References in this text:\n${p.references.map((l) => `  ${refLineText(l)}`).join("\n")}`] : []),
     `Signs with: ${p.keyRole} key "${p.as}" · ${who}`,
     "",
     p.rules,
@@ -403,7 +417,7 @@ ${conditionsBlock(p.fields["conditions"])}</section>
 <section class="blk"><h2>About</h2>${ln("About", about ? `<span class="hide">${esc(p.subject)} </span><span class="chip" title="${esc(p.subject)}" tabindex="0">claim <span class="mono">${esc((about[1] ?? "").slice(0, 12))}</span></span>` : `<span class="mono">${esc(p.subject)}</span>`)}</section>
 ${p.checks ? `<section class="blk" data-checks="${p.checks.differs.length}" data-testid="sign-checks"><h2>Checked against ${esc(p.checks.query)}</h2>${p.checks.differs.length ? `<div class="callout warn" role="status"><b>${p.checks.differs.length} difference${p.checks.differs.length === 1 ? "" : "s"} from the signed claims.</b> You can still sign; the differences are recorded with it.</div><ul class="diffs">${p.checks.differs.map((d) => `<li data-difference>${esc(d)}</li>`).join("")}</ul>` : '<div class="muted" data-no-difference>No difference from the signed claims.</div>'}${p.checks.values.length ? `<div class="muted" data-check-values>${esc(p.checks.values.join(" · "))}</div>` : ""}</section>` : ""}
 <section class="blk"><h2>Fields</h2>${fields || '<div class="muted">(none)</div>'}</section>
-${opened}${pickedBlock}
+${opened}${pickedBlock}${refsSectionHtml(p.references)}
 <section class="blk"><h2>Signs as</h2>${ln("Signs with", `<b>${esc(p.as)}</b> <span class="muted">${esc(p.keyRole)} key "${esc(p.as)}"</span> <span class="hide">· ${esc(who)}</span><span class="pill ${signer.verified ? "ok" : "warn"}">${signer.verified ? esc(who) : "unverified"}</span>`, " data-signer")}${signer.verified ? "" : `<div class="muted">${esc(signer.why)}</div>`}</section>
 <section class="blk"><h2>Record</h2>
 ${ln("Template", `${esc(p.template)} <span class="muted">(control ${esc(p.control.package)}/${esc(p.control.name)})</span>`)}
