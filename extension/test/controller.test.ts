@@ -3408,3 +3408,12 @@ test("claim checks: an older run that answers late (after Check again) is droppe
   assert.match(lastClaim(h)?.html ?? "", /⚠ L1/, "the late timeout did not overwrite the answer");
   assert.doesNotMatch(lastClaim(h)?.html ?? "", /check-not-run/);
 });
+
+test("claim checks: only CLAIM is the claim's IRI; any other input is bound as for every entry (ME = the identity name, a literal)", async () => {
+  const { wb, t, area } = await claimWithCheck([]);
+  (area.loaded as { entries: unknown[] }).entries = [{ ...CHECK_ENTRY, inputs: { CLAIM: "subject.claim", ME: "identity.name" } }];
+  await wb.openById("aaaaaaaa"); await settle();
+  const terms = t.asked.find((a) => a.name === "check-things")?.bindTerms as Record<string, { type: string; value: string }> | undefined;
+  assert.deepEqual(terms?.["CLAIM"], { type: "iri", value: `https://kton.dev/o/${HEX("a")}` });
+  assert.deepEqual(terms?.["ME"], { type: "literal", value: (wb.packages as unknown as { path: { identityName(): string } }).path.identityName() });
+});
