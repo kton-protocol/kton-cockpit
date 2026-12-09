@@ -74,3 +74,10 @@ test("filterDefault \"$me\" with the person's short name first: it matches a pla
   const miss = await mounted({ filterDefault: "$me", filterMe: ["river", "river-win", "river-win-claims"] }, ["stone", "reed"]);
   assert.match(miss.el.innerHTML, /No rows for river, so showing all/, "the note names the short name, not the longest");
 });
+
+test("filterDefault \"$me\": a padded personName setting (\" river \") is trimmed once, so the first name and the note read river", async () => {
+  const { personNameOf } = await import("../src/identity.js");
+  assert.deepEqual([personNameOf(" river "), personNameOf("river"), personNameOf(""), personNameOf(undefined), personNameOf(7)], ["river", "river", "", "", ""]);
+  const t = await mounted({ filterDefault: "$me", filterMe: [personNameOf(" river "), "river-claims"] }, ["stone", "reed"]);
+  assert.match(t.el.innerHTML, /data-filter-note>No rows for river, so showing all</, "no padding in the note");
+});

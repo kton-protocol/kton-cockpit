@@ -75,7 +75,7 @@ import type { LeafViewer, LoadedViewer, MirrorPackage, ViewerTree } from "./pack
 import { CliTransport } from "./transport/cli.js";
 import { idlePolicy } from "./poll.js";
 import { StdioTransport } from "./transport/stdio.js";
-import { claimKeyId, readIdentityHint, type WindowIdentity } from "./identity.js";
+import { claimKeyId, readIdentityHint, type WindowIdentity, personNameOf } from "./identity.js";
 import type { DoctorReport, TemplateInfo } from "./transport/port.js";
 import { loadQueries } from "./ui/queries.js";
 import { TreeSurfaces } from "./ui/surfaces.js";
@@ -719,7 +719,7 @@ async function build(host: VsHost): Promise<void> {
   wb = new Workbench(transport, host, queries, identity, {
     ...DEFAULT_CONFIG,
     personTiers: cfg.get<string[]>("identity.personTiers") ?? [],
-    personName: (cfg.get<string>("identity.personName") ?? "").trim(),
+    personName: personNameOf(cfg.get<string>("identity.personName")),
     sideBarHide: (cfg.get<string[]>("sideBar.hide") ?? []).filter((x) => typeof x === "string"),
     inboxAreas: (cfg.get<string[]>("inbox.areas") ?? []).filter((x) => typeof x === "string" && x !== ""),
     relayKeys: (cfg.get<string[]>("inbox.relayKeys") ?? []).filter((x) => typeof x === "string" && /^[0-9a-f]{16}$/.test(x)),
