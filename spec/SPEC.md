@@ -2497,6 +2497,21 @@ resumed after any step holds, once done, what one uninterrupted read writes.
 > **Checked by:** `TestOxigraph_AReadStoppedAfterAStepResumesThere`, `TestOxigraph_AStepIsBoundedByBytesToo`,
 > `TestOxigraph_ADaemonKilledInAReadIsStartedAgainAndTheReadResumes` (`-tags docker`).
 
+A read writes only what the registry does not list yet: a record's quads, its holds and its chain links where the
+registry does not list the record's graph, its attribution to a key where it does not list that attribution graph
+(a graph a read that died listed counts as not listed, above). A record's quads and its attribution to a key are
+functions of the record and the key, and a graph a registry lists stays in the store while it lists it, so what
+it lists is there already. A read from 0 is what every pull of a federation source through git gets (git brings
+objects, never their numbering, so the source's position moves with its numbering unchanged); it used to write
+the whole registry again, ~22 KB of write-ahead log per claim the source held, a quarter of a gigabyte per pull
+of a source of 11,000 claims (cockpit-runtime, ai1 v0.5.28: the log refilled to 0.5 GB within minutes of a few
+posts and pulls, and every query after waited for the flush). It still reads the whole registry, and still
+removes what the registry no longer lists; what its kernel says of the claims (resolved, waiting) is written
+where it changed. The store and the view a refresh leaves answer as a full build of the same registries in an
+empty store.
+
+> **Checked by:** `TestOxigraph_AnIncrementalRefreshAnswersAsAFullRebuild` (`-tags docker`).
+
 Bounding each transaction does not bound the daemon: its memory grows with the log written since it started (a
 512m daemon held 0.97 GB, part of it swapped, after 0.78 GB of log written in loads of 4 MB). And a view was
 put in place by one update that copied every record into the view's records graph and every scope graph into

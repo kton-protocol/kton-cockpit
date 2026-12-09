@@ -692,3 +692,10 @@ func StepFlushes() int64 { return stepFlushes.Load() }
 func (d *Daemon) SweepStaging(ctx context.Context, slot string) error {
 	return d.sweepStaging(ctx, slot)
 }
+
+// SetApplyWritten calls f with how many records each registry read writes; it returns the undo.
+func SetApplyWritten(f func(reg string, records int)) func() {
+	was := applyWritten
+	applyWritten = f
+	return func() { applyWritten = was }
+}

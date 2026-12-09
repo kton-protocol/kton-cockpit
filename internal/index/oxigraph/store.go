@@ -657,18 +657,21 @@ func (d *Daemon) apply(ctx context.Context, layer, dir string, trusted []ed25519
 	// What this registry brings for the first time is numbered, in the order it is read, from its own
 	// counter: the delta of a view is what arrived past the number the view was built at (ADR-022 D1.1).
 	var newHeld, newAttests []string
-	entries := make([]applyEntry, 0, len(ps)+len(byKey))
+	read := make([]applyEntry, 0, len(ps)+len(byKey))
 	for _, p := range ps {
-		entries = append(entries, applyEntry{p: p, own: true})
+		read = append(read, applyEntry{p: p, own: true})
 		newHeld = append(newHeld, p.graph)
+		heldNow[p.graph] = true
 		for _, kid := range slices.Sorted(maps.Keys(p.attr)) {
 			newAttests = append(newAttests, p.attributionGraph(kid))
+			attestsNow[p.attributionGraph(kid)] = true
 		}
 	}
 	for _, p := range byKey {
-		entries = append(entries, applyEntry{p: p})
+		read = append(read, applyEntry{p: p})
 		for _, kid := range slices.Sorted(maps.Keys(p.attr)) {
 			newAttests = append(newAttests, p.attributionGraph(kid))
+			attestsNow[p.attributionGraph(kid)] = true
 		}
 	}
 	if since > 0 && len(added) > 0 {
@@ -684,6 +687,22 @@ func (d *Daemon) apply(ctx context.Context, layer, dir string, trusted []ed25519
 	freshAttest, err := d.unseen(ctx, reg, "attests", newAttests, s.arrivals)
 	if err != nil {
 		return false, false, err
+	}
+	// Only what the registry does not list yet is written (unwritten). A graph it lists is in the store already, with
+	// exactly these quads: a record's own quads and its attribution to a key are functions of the record's id and the
+	// key (records are content-addressed and stored once), and a graph a registry lists is never dropped while it
+	// lists it (evict.go). So a read from 0, the one a federation source pulled through git always gets (git brings
+	// objects, never their numbering), writes what the pull brought, not the whole registry again; the whole
+	// registry is still read, and what it no longer holds still goes (forgetDeparted).
+	entries, listed := unwritten(read, fresh, freshAttest)
+	if applyWritten != nil {
+		n := 0
+		for _, e := range entries {
+			if e.own {
+				n++
+			}
+		}
+		applyWritten(reg, n)
 	}
 	// The registry's attestation digests per scope and key (ADR-025 D2.1), before arrive takes the fresh graphs
 	// out of freshAttest: a full read writes every row again, a read from the cursor adds what it brought first.
@@ -727,7 +746,6 @@ func (d *Daemon) apply(ctx context.Context, layer, dir string, trusted []ed25519
 			recs.Write(p.own)
 			m("<"+reg+">", "holds", "<"+p.graph+">")
 			m("<"+p.graph+">", "layer", nqLit(p.layer))
-			heldNow[p.graph] = true
 			arrive(p.graph, fresh)
 		}
 		for _, kid := range slices.Sorted(maps.Keys(p.attr)) {
@@ -740,7 +758,6 @@ func (d *Daemon) apply(ctx context.Context, layer, dir string, trusted []ed25519
 			m("<"+reg+">", "attests", "<"+g+">")
 			m("<"+g+">", "of", "<"+p.graph+">")
 			m("<"+g+">", "keyid", nqLit(kid))
-			attestsNow[g] = true
 			arrive(g, freshAttest)
 		}
 	}
@@ -795,7 +812,9 @@ func (d *Daemon) apply(ctx context.Context, layer, dir string, trusted []ed25519
 	if from == len(entries) && applyHook != nil { // nothing left to write: the point between holds and quads all the same
 		applyHook(reg)
 	}
-	if links := linkNQuads(chain); links != "" {
+	// A claim's chain links are a function of the claim, written once with it: those of a claim the registry lists
+	// already are in the store.
+	if links := linkNQuads(slices.DeleteFunc(slices.Clone(chain), func(c chainRecord) bool { return listed[nanopub.RecordBase("sha256:"+c.hex)] })); links != "" {
 		if err := d.load(ctx, "application/n-quads", links); err != nil {
 			return false, false, fmt.Errorf("recording the chain links: %w", err)
 		}
@@ -836,7 +855,12 @@ func (d *Daemon) apply(ctx context.Context, layer, dir string, trusted []ed25519
 	var kernel strings.Builder
 	kernel.WriteString(attDel)
 	if since == 0 {
-		fmt.Fprintf(&kernel, "DELETE WHERE { GRAPH <%s> { <%s> <%sresolves> ?c } } ;\nDELETE WHERE { GRAPH <%s> { <%s> <%sdefers> ?c } } ;\n", indexGraph, reg, kNS, indexGraph, reg, kNS)
+		// A full read says it for every claim: what it said before and says no more goes, what it says that was not
+		// written yet is added, and the rest stays as it is (most of it, a read from 0 being what every git pull of a
+		// source gets).
+		if said, err = d.saidAnew(ctx, reg, said, &kernel); err != nil {
+			return false, false, err
+		}
 	}
 	said.write(&kernel, reg, since == 0, epoch)
 	if settled.Len() > 0 {
@@ -885,6 +909,9 @@ var statNotes atomic.Int64
 // applyMarkHook runs in apply just before the update that writes what the kernel said and the position, for a
 // test.
 var applyMarkHook func(reg string)
+
+// applyWritten is told, for a test, how many records a read of reg writes (those the registry does not list yet).
+var applyWritten func(reg string, records int)
 
 // applyHook runs in apply between what a registry holds and the quads of it being written, for a test.
 var applyHook func(reg string)

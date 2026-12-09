@@ -327,3 +327,41 @@ func (ci *chainInfo) quads() []Quad {
 
 // The view's chain graph is no longer what a say reads its head from: the kernel's scope files are
 // (security round 11, A1/A2), because this graph lives in a daemon any local user can write to.
+
+// saidAnew is what a full read of reg has to write of what its kernel said: what the index holds already is left
+// out, and what it holds and the kernel no longer says is deleted, into u. A full read used to delete both lists and
+// write them again whole, every claim of the registry twice, on every read from 0.
+func (d *Daemon) saidAnew(ctx context.Context, reg string, said kernelSaid, u *strings.Builder) (kernelSaid, error) {
+	rows, err := d.selectCSV(ctx, url.Values{"query": {fmt.Sprintf(
+		`SELECT ?p ?c WHERE { GRAPH <%s> { <%s> ?p ?c FILTER(?p IN (<%sresolves>, <%sdefers>)) } }`, indexGraph, reg, kNS, kNS)}})
+	if err != nil {
+		return kernelSaid{}, err
+	}
+	have := map[string]bool{}
+	for _, r := range rows {
+		have[r["p"]+" "+strings.TrimPrefix(r["c"], oNS)] = true
+	}
+	var out kernelSaid
+	keep := func(p string, hs []string) []string {
+		var add []string
+		for _, h := range hs {
+			if have[kNS+p+" "+h] {
+				delete(have, kNS+p+" "+h)
+			} else {
+				add = append(add, h)
+			}
+		}
+		return add
+	}
+	out.resolves = keep("resolves", said.resolves)
+	out.defers = keep("defers", said.defers)
+	if len(have) > 0 {
+		fmt.Fprintf(u, "DELETE DATA { GRAPH <%s> {\n", indexGraph)
+		for _, k := range slices.Sorted(maps.Keys(have)) {
+			p, h, _ := strings.Cut(k, " ")
+			fmt.Fprintf(u, "<%s> <%s> <%s%s> .\n", reg, p, oNS, h)
+		}
+		u.WriteString("} } ;\n")
+	}
+	return out, nil
+}
