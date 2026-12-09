@@ -342,12 +342,13 @@ export class Workbench {
     if (!t.runsAvailable || !t.runList) return;
     this.runsAvailable ??= t.runsAvailable().catch(() => false);
     if (!(await this.runsAvailable)) return;
-    if (this.runsSeeded && this.live && this.runEvents) return;
+    if (this.runsSeeded && this.live && this.runEvents && !this.runsStale) return;
     try {
       const r = await t.runList({ limit: 100 });
       if (!r.ok) return;
       this.runs.seed(r.value);
       this.runsSeeded = true;
+      this.runsStale = false;
       this.showJobsStatus();
     } catch (e) {
       this.host.log(`runs: the run list could not be read (${describe(e)})`);
@@ -355,6 +356,10 @@ export class Workbench {
   }
   /** run events have arrived on this connection (so the poll need not read the list again) */
   private runEvents = false;
+  /** events came back after a gap: serve's first look sends nothing for what changed in it, so the list is read once (kton-review on #568) */
+  private runsStale = false;
+  /** events were live on this window before */
+  private wasLive = false;
 
   /** the side-bar trees of placed compositions (src/side-bar.ts), when the host has the slot views */
   private readonly sideBar: SideBar | undefined;
@@ -421,6 +426,9 @@ export class Workbench {
   private setLive(live: boolean): void {
     if (this.stopped || this.live === live) return;
     this.live = live;
+    // back after a gap: what changed in it comes in no event (serve's first look takes the journal as it is)
+    if (live && this.wasLive) this.runsStale = true;
+    if (live) this.wasLive = true;
     if (this.goodAt !== undefined || this.lastError !== undefined) this.render();
   }
 

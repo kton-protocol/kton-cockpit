@@ -4075,3 +4075,23 @@ test("jobs: a template with an optional string field origin gets the act's origi
   await wb.signAct(ctl("ask-thing"), sha("1"), { text: "go" }, "Ask");
   assert.equal(t.says.at(-1)?.fields?.["origin"], undefined, "no origin known: nothing");
 });
+
+test("jobs: events back after a gap: the list is read once, since the cockpit's first look sends nothing for what changed in the gap (kton-review on #568)", async () => {
+  const rows: unknown[] = [];
+  const { t, calls } = runsTransport({ available: true, rows });
+  const { h, wb, ev } = await withEvents(true, t as never);
+  ev.live(true);
+  ev.run({ phase: "started", id: "r9", kind: "workflow", state: "running", origin: ACT_ORIGIN });
+  assert.equal(h.status.get("jobs"), "$(sync~spin) 1 job running");
+  // the connection ends and comes back before a tick; r9 ended in the gap, and serve's first look sends nothing for it
+  ev.live(false);
+  rows.push(RUN_ROW("r9", "succeeded", { end: "2026-12-09T10:05:00Z" }));
+  ev.live(true);
+  const before = calls.list;
+  await wb.refresh();
+  assert.ok(calls.list > before, "events came back: the run list is read once");
+  assert.ok(!h.status.get("jobs"), `r9 ended in the gap, the item still says: ${h.status.get("jobs")}`);
+  const after = calls.list;
+  await wb.refresh();
+  assert.equal(calls.list, after, "and only once: events carry it on");
+});
