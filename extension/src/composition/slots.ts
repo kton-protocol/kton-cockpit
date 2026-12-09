@@ -42,6 +42,8 @@ export function partition(entries: readonly SlotEntry[]): { rendered: SlotEntry[
   const rendered: SlotEntry[] = [];
   const listed: Array<SlotEntry & { why: string }> = [];
   for (const e of entries) {
+    // a claim-check is no view and no button: it belongs to the Claim page (claim-checks.ts), so it is neither rendered here nor "listed, not rendered"
+    if (e.slot === "claim-check") continue;
     if ((RENDERED as readonly string[]).includes(e.slot)) rendered.push(e);
     else listed.push({ ...e, why: (SLOTS as readonly string[]).includes(e.slot) ? `slot ${e.slot} is not shown by this shell yet` : `unknown slot ${e.slot}: delivered, not rendered` });
   }
