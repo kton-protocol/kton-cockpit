@@ -45,6 +45,8 @@ import (
 //	identity.locked           the signing key is encrypted and no passphrase was given, or it was wrong (ADR-021)
 //	claim.not-registered      a signed claim is not in this repository's registry when queried back
 //	claim.unconfirmed         the registry holds the claim, but the federation could not confirm it (SPEC §8.5)
+//	push.unsupported, push.value, push.commit, push.range, push.moved, push.rejected
+//	                          PushCommit (the action push.commit) declined to push one commit (SPEC §12.7, ADR-029)
 //	material, anchor, union   attaching evidence, anchoring or publishing the union failed
 //	kernel, store, io         a kernel call, the backend's commit/push, or the file system failed
 //

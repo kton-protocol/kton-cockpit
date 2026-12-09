@@ -3,6 +3,8 @@ package cli
 import (
 	"context"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 
 	"github.com/kton-protocol/kton-cockpit/cockpit"
@@ -50,7 +52,16 @@ func moduleHelp(m module.Module) string {
 	for _, c := range m.Commands {
 		fmt.Fprintf(&b, "  cockpit %s %-10s %s\n", m.Name, c.Name, c.Usage)
 	}
+	// A module's actions run only from a listen rule (ADR-026 A1), never from here: they are named so the
+	// operator knows what a rule may name.
+	for _, name := range actionNames(m) {
+		fmt.Fprintf(&b, "  rule action %s.%s   %s\n", m.Name, name, m.Actions[name].Usage)
+	}
 	return b.String()
+}
+
+func actionNames(m module.Module) []string {
+	return slices.Sorted(maps.Keys(m.Actions))
 }
 
 // moduleUsage is the usage's lines for the linked modules, one per module.
@@ -60,6 +71,11 @@ func moduleUsage() string {
 		names := make([]string, 0, len(m.Commands))
 		for _, c := range m.Commands {
 			names = append(names, c.Name)
+		}
+		if len(names) == 0 { // a module with only rule actions (push)
+			for _, a := range actionNames(m) {
+				names = append(names, "rule action "+m.Name+"."+a)
+			}
 		}
 		fmt.Fprintf(&b, "  cockpit %-8s %s — module (cockpit %s help)\n", m.Name, strings.Join(names, " / "), m.Name)
 	}

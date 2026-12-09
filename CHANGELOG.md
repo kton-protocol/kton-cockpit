@@ -18,6 +18,15 @@
   an ancestor, an empty range, or a backend without the port (`local`) is refused `workflow.range` before
   anything is staged. A listen rule's `value` may be `range:FROM..TO` (ADR-029 item 3), two fields of the claim;
   on a workflow rule it binds a folder hole to that range (SPEC §7.5, SPEC §10.5, SPEC §12.7).
+- **Push exactly a commit** (ADR-029, proposed): the module `push` (`cockpit/pushmod`, linked by `cockpit/defaults`,
+  off until `claims.allowedModules` names `push`) brings the rule action `push.commit`, which pushes exactly the
+  commit a trusted claim names to the bound remote's branch, only while that branch stands at the claim's `since`
+  (`git push --force-with-lease`), and nothing committed after it. For a checkout with `persist.share: false`
+  (commit without push) it is the one way to share. It refuses `push.unsupported`, `push.value` (not two full
+  commit hashes), `push.commit`, `push.range` (not a fast-forward, or not on the branch), `push.moved` and
+  `push.rejected`; a remote already at the commit is `done` without a push. Go: `(*Cockpit).PushCommit` and the
+  optional backend port `backend.CommitPusher`, which the git backend implements. A rule gives it the claim's two
+  fields with the value form `range:FROM..TO` (SPEC §12.1, SPEC §12.7, SPEC §5.4).
 
 - **`ui list --json` gives each package its `sealedAt`** beside `seal`: the seal claim's `when` as signed
   (RFC 3339, ktonpkg v0.11.3 `ClaimInfo.When`), for display. Ordering stays the chain's; nothing is ordered by

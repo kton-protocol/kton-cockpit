@@ -315,6 +315,13 @@ func push(ctx context.Context, cfg Git) error {
 	// answers. The commit before it is local and not bounded here.
 	ctx, cancel := context.WithTimeout(ctx, pushWait)
 	defer cancel()
+	_, err := remoteGit(ctx, cfg, "push", "origin", "HEAD")
+	return err
+}
+
+// remoteGit runs a git command that talks to the remote, with the GitHub token's auth header when cfg
+// asks for it and a token is set (see push), and scrubs the token from any error.
+func remoteGit(ctx context.Context, cfg Git, args ...string) (string, error) {
 	token := ""
 	if cfg.GitHubToken {
 		token = os.Getenv("GITHUB_TOKEN")
@@ -323,16 +330,69 @@ func push(ctx context.Context, cfg Git) error {
 		}
 	}
 	if token == "" {
-		_, err := run(ctx, cfg.Root, "git", "push", "origin", "HEAD")
-		return err
+		return run(ctx, cfg.Root, "git", args...)
 	}
 	header := "AUTHORIZATION: basic " + base64.StdEncoding.EncodeToString([]byte("x-access-token:"+token))
-	args := []string{"-c", "http.extraheader=" + header, "push", "origin", "HEAD"}
 	// Both the raw token and the constructed header are passed to runRedacted: the header (which
 	// actually appears in argv) is the real leak vector since it's base64, not the raw token
 	// substring — see runRedacted's doc comment. The raw token is included too as defense in
 	// depth in case it ever surfaces some other way.
-	_, err := runRedacted(ctx, cfg.Root, "git", args, token, header)
+	return runRedacted(ctx, cfg.Root, "git", append([]string{"-c", "http.extraheader=" + header}, args...), token, header)
+}
+
+// RemoteBranchHeads reads the branch's head at every URL a push to origin goes to (ADR-029): one entry per
+// URL, "" where the branch does not exist. It reads, it writes nothing; it is bounded as a push is.
+func RemoteBranchHeads(ctx context.Context, cfg Git, branch string) ([]string, error) {
+	ctx, cancel := context.WithTimeout(ctx, pushWait)
+	defer cancel()
+	urls, err := run(ctx, cfg.Root, "git", "remote", "get-url", "--push", "--all", "origin")
+	if err != nil {
+		return nil, err
+	}
+	var heads []string
+	for _, u := range strings.Split(strings.TrimSpace(urls), "\n") {
+		out, err := remoteGit(ctx, cfg, "ls-remote", "--", u, "refs/heads/"+branch)
+		if err != nil {
+			return nil, err
+		}
+		head := ""
+		for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
+			if sha, ref, ok := strings.Cut(line, "\t"); ok && ref == "refs/heads/"+branch {
+				head = sha
+			}
+		}
+		heads = append(heads, head)
+	}
+	return heads, nil
+}
+
+// ErrLeaseStale is a push of PushCommit that the lease stopped: the remote branch was not at since.
+var ErrLeaseStale = errors.New("the remote branch is no longer at the commit the push was leased on")
+
+// beforeLeasedPush runs between a caller's read of the remote and PushCommit's push; a test moves the remote
+// there, to show that the lease, not only the read, stops a push onto a head someone else pushed.
+var beforeLeasedPush = func() {}
+
+// SetBeforeLeasedPushForTest sets what runs right before PushCommit's push and returns what puts it back.
+func SetBeforeLeasedPushForTest(f func()) func() {
+	was := beforeLeasedPush
+	beforeLeasedPush = f
+	return func() { beforeLeasedPush = was }
+}
+
+// PushCommit pushes exactly commit to origin's branch, leased on since (ADR-029): git moves the remote branch
+// only while it is at since, so a head someone else pushed meanwhile is never overwritten. A push the lease
+// stops is ErrLeaseStale; any other refusal of the remote is the error git gave. The caller has checked that
+// the push is a fast-forward (since is an ancestor of commit).
+func PushCommit(ctx context.Context, cfg Git, branch, since, commit string) error {
+	ctx, cancel := context.WithTimeout(ctx, pushWait)
+	defer cancel()
+	beforeLeasedPush()
+	ref := "refs/heads/" + branch
+	out, err := remoteGit(ctx, cfg, "push", "--porcelain", "--force-with-lease="+ref+":"+since, "origin", commit+":"+ref)
+	if err != nil && strings.Contains(out, "stale info") {
+		return fmt.Errorf("%w: %s", ErrLeaseStale, strings.TrimSpace(out))
+	}
 	return err
 }
 
