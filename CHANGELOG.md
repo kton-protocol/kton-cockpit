@@ -2,12 +2,29 @@
 
 ## Unreleased
 
+### Added
+
+- **`cockpit install <dir> --as <key>`** (userinterface 55b05ebe, dry run 2 D7; SPEC §8.7): the seed of the
+  scope install opens and its `installed` claim are signed by that keyring key, resolved and checked as
+  `say --as` does it (`identity.as` for an unknown or untrusted name, refused before anything is copied or
+  written). Go: `InstallRequest.As` (JSON `as`), `cockpit.KeyAs`; `cockpit.SayIn` takes the key it signs with.
+  Without `--as` nothing changes. `say`/`say --batch` find an installation's scope by the seed of the key
+  the claim is signed with, else the checkout's own (kton-review F1 on #528).
+
 ### Fixed
 
 - `say` refuses a `ref` field whose value is not a whole id (`sha256:` and 64 hex digits) or an IRI, in every
   form of say: `cites=4d9d5aad` was signed as a literal the index then answered with, while `cites=sha256:1234`
   was refused. Bare hex is answered like a short id, naming the whole id when one begins so (SPEC §8;
   kton-coordination 20cdcf99, v0.5.28 dry run).
+
+- **The kernel stores' lock and temporary files are never committed** (`internal/gitops`): a write that adds a
+  registry directory while another process's store holds `.objects.lock` (or writes a `.tmp-…` file) staged it, then
+  either committed a lock file into the shared history or, when the file was gone and another process had already
+  committed this write's claim, named only it in `git commit` and failed with nothing to commit — a `say` that had
+  stored its claim reported a failed commit (seen in CI on `TestScope_ConcurrentSayProcessesWithTheirOwnTempDirChainOneAfterAnother`).
+  Such files are now taken out of what a write commits, so that write takes the "nothing staged" path and pushes if
+  ahead. A path the caller names itself is kept. `.kton/.gitignore` from `init` lists them as well.
 
 ## v0.5.28 — 2026-12-09
 
@@ -56,13 +73,6 @@ by kton-review. Step conditions (#499) follow in v0.5.29.
   #502, #513, #515, #517, #520); e2e fixes (#518, #519).
 
 ### Added
-
-- **`cockpit install <dir> --as <key>`** (userinterface 55b05ebe, dry run 2 D7; SPEC §8.7): the seed of the
-  scope install opens and its `installed` claim are signed by that keyring key, resolved and checked as
-  `say --as` does it (`identity.as` for an unknown or untrusted name, refused before anything is copied or
-  written). Go: `InstallRequest.As` (JSON `as`), `cockpit.KeyAs`; `cockpit.SayIn` takes the key it signs with.
-  Without `--as` nothing changes. `say`/`say --batch` find an installation's scope by the seed of the key
-  the claim is signed with, else the checkout's own (kton-review F1 on #528).
 
 - **`version --json` lists the feature `say.unless-said`** (ui-shell dc65e361): a frontend that retries a batch with
   `unlessSaid` can check for it instead of probing for the -32602 an older serve answers to the unknown field.

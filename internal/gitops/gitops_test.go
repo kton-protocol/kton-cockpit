@@ -545,3 +545,117 @@ exit 0
 		t.Fatalf("a push without GitHubToken sent the token header: %s", logged)
 	}
 }
+
+// The kernel stores' lock and temporary files are never committed. A write whose claim another
+// process already committed finds only a store's .objects.lock (or .tmp-…) under its registry
+// directory: it commits nothing and does not fail, where it used to name the lock file in a commit
+// that failed with nothing to commit once the file was gone (CI on #535). A write with real changes
+// commits them without the lock file. A file of such a name the caller names itself is committed.
+func TestCommitAndPush_NeverCommitsTheKernelsLockAndTemporaryFiles(t *testing.T) {
+	dir := t.TempDir()
+	git := func(args ...string) string {
+		t.Helper()
+		c := exec.Command("git", args...)
+		c.Dir = dir
+		out, err := c.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	write := func(rel, body string) {
+		t.Helper()
+		p := filepath.Join(dir, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	git("init", "--quiet")
+	write("reg/scope/claim.jsonl", "claim\n")
+	git("add", "--", "reg")
+	git("-c", "user.name=t", "-c", "user.email=t@x", "commit", "--quiet", "-m", "the claim, committed by another process")
+	cfg := Git{Root: dir, Commit: true, Push: false, SessionID: "session-1"}
+	transient := []string{"reg/.objects.lock", "reg/.material.lock", "reg/.obj-sha256_ab.lock", "reg/.seq.tmp", "reg/scope/.tmp-claim.jsonl-123"}
+
+	head := git("rev-parse", "HEAD")
+	// A store's lock file is there when git add reads the directory and gone when git commit runs:
+	// nothing to commit, and no failure. A git in front of the real one removes it before a commit.
+	real, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	binDir := t.TempDir()
+	lock := filepath.Join(dir, "reg", ".objects.lock")
+	script := "#!/bin/sh\nfor a in \"$@\"; do [ \"$a\" = commit ] && rm -f '" + lock + "'; done\nexec '" + real + "' \"$@\"\n"
+	if err := os.WriteFile(filepath.Join(binDir, "git"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	path := os.Getenv("PATH")
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+path)
+	write("reg/.objects.lock", "")
+	if _, err := CommitAndPush(context.Background(), cfg, []string{"reg"}, "nothing of mine"); err != nil {
+		t.Fatalf("a lock file that vanished before the commit failed the write: %v", err)
+	}
+	if got := git("rev-parse", "HEAD"); got != head {
+		t.Errorf("a commit was made: %s", git("show", "--name-status", "--format=", "HEAD"))
+	}
+	os.Setenv("PATH", path)
+
+	// Only the store's files are new under the directory: nothing is committed and nothing fails.
+	for _, f := range transient {
+		write(f, "")
+	}
+	if _, err := CommitAndPush(context.Background(), cfg, []string{"reg"}, "nothing of mine"); err != nil {
+		t.Fatalf("a write with only the kernel's own files under its path failed: %v", err)
+	}
+	if got := git("rev-parse", "HEAD"); got != head {
+		t.Errorf("a commit was made: %s", git("show", "--name-status", "--format=", "HEAD"))
+	}
+	if staged := git("diff", "--cached", "--name-only"); staged != "" {
+		t.Errorf("left staged:\n%s", staged)
+	}
+
+	// Real changes beside them: the commit holds the changes and none of the store's files.
+	write("reg/scope/claim.jsonl", "claim\nanother\n")
+	write("reg/scope/new.jsonl", "new\n")
+	if _, err := CommitAndPush(context.Background(), cfg, []string{"reg"}, "mine"); err != nil {
+		t.Fatal(err)
+	}
+	if got := git("show", "--name-only", "--format=", "HEAD"); got != "reg/scope/claim.jsonl\nreg/scope/new.jsonl" {
+		t.Errorf("want the two changed files committed and nothing else, got:\n%s", got)
+	}
+	if tracked := git("ls-files", "--", "reg"); strings.Contains(tracked, "lock") || strings.Contains(tracked, "tmp") {
+		t.Errorf("a kernel file is tracked:\n%s", tracked)
+	}
+
+	// Named by the caller, a file of such a name is the caller's own and is committed.
+	write("app/.cache.lock", "mine")
+	if _, err := CommitAndPush(context.Background(), cfg, []string{"app/.cache.lock"}, "named"); err != nil {
+		t.Fatal(err)
+	}
+	if got := git("show", "--name-only", "--format=", "HEAD"); got != "app/.cache.lock" {
+		t.Errorf("want the named file committed, got:\n%s", got)
+	}
+}
+
+func TestKernelTransient(t *testing.T) {
+	for f, want := range map[string]bool{
+		".kton/nekton/.objects.lock":               true,
+		".kton/plankton/.peers.lock":               true,
+		".kton/plankton/.obj-sha256_ab.lock":       true,
+		".kton/nekton/.seq.tmp":                    true,
+		".kton/nekton/objects/x/.tmp-a.jsonl-1234": true,
+		".kton/nekton/.seq":                        false,
+		".kton/nekton/objects/x/a.nekton.jsonl":    false,
+		"renv.lock":                                false,
+		"data/out.tmp":                             false,
+		".kton/plankton/objects/sha256/abc.json":   false,
+	} {
+		if got := kernelTransient(f); got != want {
+			t.Errorf("kernelTransient(%q) = %v, want %v", f, got, want)
+		}
+	}
+}
