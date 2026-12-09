@@ -153,6 +153,10 @@ NM
     --out figures/eda/cmax.txt --out figures/eda/n.txt --out data/derived/pk_obs.csv) || return 1
   RUN1=$(pub "$A" "nmfe75 models/run1.mod models/run1.lst" --in models/run1.mod --in data/derived/pk_obs.csv --out models/run1.lst --out models/run1.ext) || return 1
   RUN2=$(pub "$A" "nmfe75 models/run2.mod models/run2.lst" --in models/run2.mod --in data/derived/pk_obs.csv --out models/run2.lst --out models/run2.ext) || return 1
+  # run2's files as run2 used and wrote them, before EDA v2 changes the dataset (T5 compares with these)
+  AT2="$WORK/at-run2"
+  ( cd "$A" && for f in models/run2.mod models/run2.lst data/derived/pk_obs.csv figures/eda/ids.txt; do
+      mkdir -p "$AT2/$(dirname "$f")" && cp "$f" "$AT2/$f"; done ) || return 1
   # T3's When, done here so that every case meets the same world: user-a changes 03_eda.R and publishes EDA v2
   # v2 changes the script and its dataset (late samples only), so v1's and v2's outputs differ
   ( cd "$A" && sed -i 's/sort -u/sort -un/; s/\$2>0/\$2>1/' R/03_eda.R ) || return 1
@@ -183,7 +187,7 @@ else
   world || { echo "the fixture could not be built" >&2; exit 2; }
   BACKEND_READY=1
 fi
-A="$WORK/a"
+A="$WORK/a"; AT2="$WORK/at-run2"
 R="$COCKPIT recorder"
 
 # ---------------------------------------------------------------- the scenarios (git)
@@ -216,8 +220,8 @@ fi
 if wanted T5; then begin T5 "check out run2 with its outputs"
   fresh_b
   then_ "recorder (core K1a, K1b)" "checkout run2 imports it: exit 0" runs "$B" $R checkout "$RUN2"
-  then_ "recorder (core K1a, K1b)" "run2's inputs and outputs are at their paths, same bytes as user-a's" sh -c "cmp '$A/models/run2.mod' '$B/models/run2.mod' && cmp '$A/models/run2.lst' '$B/models/run2.lst' && cmp '$A/data/derived/pk_obs.csv' '$B/data/derived/pk_obs.csv'"
-  then_ "recorder (core K1a, K1b)" "the steps run2 rests on came too: EDA's outputs" sh -c "cmp '$A/figures/eda/ids.txt' '$B/figures/eda/ids.txt'"
+  then_ "recorder (core K1a, K1b)" "run2's inputs and outputs are at their paths, same bytes as user-a's" sh -c "cmp '$AT2/models/run2.mod' '$B/models/run2.mod' && cmp '$AT2/models/run2.lst' '$B/models/run2.lst' && cmp '$AT2/data/derived/pk_obs.csv' '$B/data/derived/pk_obs.csv'"
+  then_ "recorder (core K1a, K1b)" "the steps run2 rests on came too: EDA's outputs" sh -c "cmp '$AT2/figures/eda/ids.txt' '$B/figures/eda/ids.txt'"
   then_ "recorder (core K1a, K1b)" "one import commit on user-b's branch naming run2's foton" sh -c "cd '$B' && git log -1 --format=%B | grep -q '$RUN2' && git log -1 --format=%B | grep -qi import"
   then_ "recorder (core K1a, K1b)" "the claims stay in user-a's subscope: the import commit touches no nekton file of user-a's branch" sh -c "cd '$B' && git fetch -q origin && a=\$(git ls-tree -r --name-only origin/user-a -- .kton/nekton | sort) && c=\$(git show --name-only --format= HEAD -- .kton/nekton | sort) && test -z \"\$(comm -12 <(echo \"\$a\") <(echo \"\$c\") | grep .)\""
   then_ recorder "the manifest .kton/local/checkouts.json has a line per file: path, step, version, hash, when, tree, call" sh -c "python3 -I -c \"import json,sys; L=[json.loads(x) for x in open('$B/.kton/local/checkouts.json') if x.strip()]; sys.exit(0 if L and all(all(k in l for k in ('path','step','version','hash','when','tree','call')) for l in L) and any(l['path']=='models/run2.lst' for l in L) else 1)\""
