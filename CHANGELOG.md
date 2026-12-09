@@ -27,6 +27,17 @@
   `push.rejected`; a remote already at the commit is `done` without a push. Go: `(*Cockpit).PushCommit` and the
   optional backend port `backend.CommitPusher`, which the git backend implements. A rule gives it the claim's two
   fields with the value form `range:FROM..TO` (SPEC §12.1, SPEC §12.7, SPEC §5.4).
+- **Go APIs for a record's files and the store's state of a path** (cockpit-runtime, for the recorder's
+  check-out, MH 09.12.; SPEC §12.1, SPEC §12.3). `Cockpit.Foton(id)` is one foton with every file's path, role
+  (`in`/`out`), hash and locators, its command, and the corpus the publish named (`PublishRequest.Corpus`).
+  `Cockpit.FetchFoton` fetches its files (all, some roles, some paths) by their locators, checks each against
+  the record, and writes them at their paths in the checkout or under a directory, all or nothing: refusals
+  `fetch.unverified`, `fetch.exists` (a different file there that `Replace` does not name), `path.denied`. It
+  commits nothing. `cockpit.FetchVerified` is the fetch-and-check loop `run new --from` used, moved into the
+  core; `run new --from` uses it unchanged. `Cockpit.Status(paths)` / `cockpit.StatusOf` say per path
+  `untracked`, `durable` or `changed` through the backend's Inspector, refused with `status.unsupported` where
+  there is none (local); `doctor` uses it. Codes `foton.unknown`, `fetch.unverified`, `fetch.exists`,
+  `status.unsupported`.
 
 - **`ui list --json` gives each package its `sealedAt`** beside `seal`: the seal claim's `when` as signed
   (RFC 3339, ktonpkg v0.11.3 `ClaimInfo.When`), for display. Ordering stays the chain's; nothing is ordered by
