@@ -507,3 +507,93 @@ func TestFetchFoton_AnUntrustedRecordIsRefusedWithWhoSignedItAndTheTrustCommand(
 		t.Errorf("after trust add: %+v", got.Files)
 	}
 }
+
+// A checkout whose own registries are absent (git keeps no empty folder, so a clone that never stored a
+// record has no .kton/plankton or .kton/nekton) reads a record from a federation source it has not
+// trusted: Foton and the refused FetchFoton leave the working tree as it was. A read creates no store
+// (MH 09.12., Q7: an untrusted check-out writes nothing).
+func TestFetchFoton_ARefusedReadLeavesACheckoutWithoutRegistriesAsItWas(t *testing.T) {
+	theirs := testrepo.New(t)
+	theirs.Write(t, "data/in.csv", fetchIn)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte(fetchIn)) }))
+	defer srv.Close()
+	tc := theirs.Config(t)
+	a, err := binaries.New(tc).Author(context.Background(), binaries.AuthorInput{Inputs: []string{"data/in.csv"},
+		Cmd: "theirs", SignKey: tc.PlanktonKey, Located: []string{"data/in.csv=" + srv.URL + "/in"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ours := testrepo.New(t)
+	raw := testrepo.DefaultConfig()
+	var spec source.Spec
+	b, _ := json.Marshal(map[string]string{"name": "theirs", "kind": "dir", "path": tc.RepoRoot})
+	if err := json.Unmarshal(b, &spec); err != nil {
+		t.Fatal(err)
+	}
+	raw.Federation.Sources = []source.Spec{spec}
+	ours.WriteConfig(t, raw)
+	for _, d := range []string{"plankton", "nekton"} {
+		if err := os.RemoveAll(filepath.Join(ours.Root, ".kton", d)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ours.Use(t)
+	c := New(Start{})
+	ctx := context.Background()
+
+	before := listed(t, ours.Root)
+	f, err := c.Foton(ctx, a.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f.SignerKeyID != "" || f.Source != "theirs" {
+		t.Errorf("an untrusted record's detail: signer %q source %q", f.SignerKeyID, f.Source)
+	}
+	if _, err := c.FetchFoton(ctx, FetchFotonRequest{ID: a.ID}); refusalCode(err) != "trust.untrusted" {
+		t.Fatalf("want trust.untrusted, got %v", err)
+	}
+	if added := addedUnder(t, ours.Root, before); len(added) != 0 {
+		t.Errorf("a refused read changed the checkout: added %v", added)
+	}
+}
+
+// addedUnder is what is under dir now that before did not list.
+func addedUnder(t *testing.T, dir string, before []string) []string {
+	t.Helper()
+	var added []string
+	for _, p := range listed(t, dir) {
+		if !slices.Contains(before, p) {
+			added = append(added, p)
+		}
+	}
+	return added
+}
+
+// Without federation sources the reads go to the own registries alone; one that is not there (here the
+// nekton registry of a checkout that published but never said anything) is read as empty and not made:
+// Foton (its locators included), ask and status leave the checkout as it was.
+func TestReads_AnAbsentOwnRegistryIsNotCreated(t *testing.T) {
+	r, c, pub := publishForFetch(t)
+	if err := os.RemoveAll(filepath.Join(r.Root, ".kton", "nekton")); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	before := listed(t, r.Root)
+	f, err := c.Foton(ctx, pub.FotonID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f.SignerKeyID == "" || len(f.Files) != 4 || len(f.Corpus) != 1 {
+		t.Errorf("the foton read without a nekton registry: %+v", f)
+	}
+	if _, err := c.Ask(ctx, AskRequest{Query: "record", Ref: pub.FotonID}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Status(ctx, []string{"data/out.csv"}); err != nil {
+		t.Fatal(err)
+	}
+	if added := addedUnder(t, r.Root, before); len(added) != 0 {
+		t.Errorf("a read made %v", added)
+	}
+}
