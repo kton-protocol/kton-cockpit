@@ -490,7 +490,8 @@ tr.det > td { background: var(--wb-surface); }
 tr.det[hidden] { display: none; }
 dl.det-dl { grid-template-columns: max-content minmax(0, 1fr) max-content minmax(0, 1fr); margin: 2px 0; }
 /* details stay label | value at every width, as at 1600 (a pair per line when narrow) */
-.tbl-wrap.narrow dl.det-dl { grid-template-columns: max-content minmax(0, 1fr); gap: 2px 10px; }
+.tbl-wrap.narrow dl.det-dl { grid-template-columns: fit-content(40%) minmax(0, 1fr); gap: 2px 10px; }
+.tbl-wrap.narrow dl.det-dl dt { overflow-wrap: anywhere; }
 tr.det .actions { margin-top: 6px; }
 .hash { font-family: var(--wb-mono); cursor: copy; border-bottom: 1px dotted var(--wb-muted); }
 .note-marker { margin-left: 6px; cursor: help; }

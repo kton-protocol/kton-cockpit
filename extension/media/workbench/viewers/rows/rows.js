@@ -43,7 +43,8 @@
 //   muted     a column: a row with a value there is drawn muted, not counted (as notCounted) and sorted last in its group; the value is the
 //             first item of its line 2 (e.g. "replaced by 1a2b3c4d", "classification pending"). It has no details chevron when its details are empty
 //   answerLine a line under the title, the answer first: "{n} commits waiting · oldest {oldest}": {n} the rows counted (not notCounted,
-//             not muted), {oldest} the age of the oldest of them in the first `age` column, formatted as age is ("6 d", "-" when none)
+//             not muted) the filter keeps, not only the chunk drawn; {oldest} the age of the oldest of them in the first `age` column, formatted as
+//             age is ("6 d", "-" when none). With server paging (pageSize) it counts the one page the query answered
 //   <column>Muted  a column answered beside another: a value there draws that column's cell muted (e.g. "not reviewed"), no column of its own
 //   narrowValues a list of columns ("age", "review"), or ["yes"] for every one: below 560 px those of them that moved to line 2 show their value only
 //             ("6 d · not reviewed"), no label. Only for columns whose values say what they are; a bare number or a code keeps its label
@@ -403,6 +404,8 @@ export function mount(el, ctx) {
       if (filterNote) filterHtml += `<span class="kton-muted" data-filter-note>${esc(filterNote)}</span>`;
       if (chosen) rows = rows.filter((r) => value(r[o.filterBy]) === chosen);
     }
+    // the answer line counts every row the filter keeps, not only the chunk drawn below (kton-review F1 on #530)
+    const answer = answerLine(rows);
     const stampMode = o.stamp === "section" || o.stamp === "hide" ? o.stamp : "column";
     const cols = (o.columns && o.columns.length ? o.columns : vars.filter((c) => !(c.endsWith("Label") && vars.includes(c.slice(0, -5))))).filter((c) => vars.includes(c)).filter((c) => !(stampMode !== "column" && c === "stamp") && c !== o.group);
     let body;
@@ -440,7 +443,7 @@ export function mount(el, ctx) {
     const page = paging
       ? `<div class="kton-pager" data-pager data-page="${back.length + 1}"><span class="kton-muted">Page ${back.length + 1} · rows ${back.length * pageSize + (rows.length ? 1 : 0)}–${back.length * pageSize + rows.length}</span>${back.length ? ` <button type="button" class="small" data-page-prev>Previous</button>` : ""}${pageSize && rows.length >= pageSize ? ` <button type="button" class="small" data-page-next>Next</button>` : ""}</div>`
       : "";
-    el.innerHTML = `${o.title ? `<h3 data-block-title>${esc(o.title)}</h3>` : ""}${answerLine(rows)}${reviewedNote()}${caption()}${filterHtml ? `<div class="kton-refine" data-filter>${filterHtml}</div>` : ""}${markLine(rows)}${ruleStates(rows)}${choices ? `<div class="kton-refine" data-refines>${choices}</div>` : ""}${body}${page}${actButtons()}`;
+    el.innerHTML = `${o.title ? `<h3 data-block-title>${esc(o.title)}</h3>` : ""}${answer}${reviewedNote()}${caption()}${filterHtml ? `<div class="kton-refine" data-filter>${filterHtml}</div>` : ""}${markLine(rows)}${ruleStates(rows)}${choices ? `<div class="kton-refine" data-refines>${choices}</div>` : ""}${body}${page}${actButtons()}`;
     for (const mb of el.querySelectorAll(".mb[data-lo]")) for (const k of ["lo", "hi", "pt", "t"]) mb.style.setProperty(`--${k}`, mb.dataset[k]);
     for (const b of el.querySelectorAll("button[data-art]")) {
       b.addEventListener("click", (ev) => {

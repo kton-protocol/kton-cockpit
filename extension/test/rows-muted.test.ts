@@ -87,7 +87,14 @@ test("narrowValues: below 560 px the columns that moved to line 2 show their val
 
 test("css: no rule over the first part's title; details are label | value at 352 px; a muted row is muted", () => {
   assert.match(CSS, /section\.kton-part\[data-level="1"\]:first-of-type \{ border-top: 0; margin-top: 0; \}/);
-  assert.match(CSS, /\.tbl-wrap\.narrow dl\.det-dl \{ grid-template-columns: max-content minmax\(0, 1fr\); gap: 2px 10px; \}/);
+  assert.match(CSS, /\.tbl-wrap\.narrow dl\.det-dl \{ grid-template-columns: fit-content\(40%\) minmax\(0, 1fr\); gap: 2px 10px; \}/);
   assert.ok(!/@container view \(max-width: 360px\) \{\s+dl\.kv[^\n]*dl\.det-dl/.test(CSS), "the narrow container rule no longer stacks the details");
   assert.match(CSS, /tr\.row-muted > td/);
+});
+
+test("answerLine counts every row the filter keeps, not only the chunk drawn (kton-review F1 on #530)", async () => {
+  const many: R[] = Array.from({ length: 12 }, (_, i) => ({ title: `t${i}`, since: iso(i + 1), note: i === 11 ? "replaced by 1a2b3c4d" : "" }));
+  const html = await draw({ columns: ["title", "since"], chunk: 5, muted: "note", answerLine: "{n} commits waiting · oldest {oldest}", age: ["since"] }, many);
+  assert.equal(rowsOf(html).length, 5, "five drawn");
+  assert.equal((html.match(/data-answer-line>([^<]*)</) ?? [])[1], "11 commits waiting · oldest 11 d", "eleven counted (the muted one is not), the oldest of them 11 d");
 });

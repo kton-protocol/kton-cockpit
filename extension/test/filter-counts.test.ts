@@ -152,7 +152,7 @@ test("filter: follow-ups: the pager position stays on one line, key and value st
   const css = readFileSync(join(process.cwd(), "media", "workbench", "design", "workbench.css"), "utf8");
   assert.match(css, /\.pager \.pos \{[^}]*white-space: nowrap/);
   assert.match(css, /@container view \(max-width: 559px\) \{\s+dl\.kv, dl\.kton-card:not\(\.kton-tiles\) \{ grid-template-columns: minmax\(0, 1fr\)/);
-  assert.match(css, /\.tbl-wrap\.narrow dl\.det-dl \{ grid-template-columns: max-content minmax\(0, 1fr\)/);
+  assert.match(css, /\.tbl-wrap\.narrow dl\.det-dl \{ grid-template-columns: fit-content\(40%\) minmax\(0, 1fr\)/);
   const m = await media("viewers/mermaid/mermaid.js");
   const el: Any = { innerHTML: "", dataset: {}, classList: { add() {}, remove() {} } };
   m.mount(el, { use: { options: { source: "graph TD; a-->b" } }, kit: { esc, mermaid: () => new Promise(() => {}) } });
