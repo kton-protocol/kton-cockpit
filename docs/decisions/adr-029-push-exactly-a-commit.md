@@ -40,7 +40,9 @@ rule takes from the claim (`module.ActionInput`).
 
 3. **C and `since` come from the claim, by fields the rule names.** The listener gains one value form,
    `range:FROM..TO`: the triggering claim's fields FROM and TO, as signed, joined as `<FROM's value>..<TO's
-   value>`; a claim lacking either is skipped as for `field:NAME`. A rule for this action names `action:
+   value>`; a claim lacking either is skipped as for `field:NAME`. The form parses at the first `..`: FROM and TO
+   MUST be non-empty field names that contain no `..`; a rule whose value does not parse so (`range:..x`,
+   `range:a..`, `range:a..b..c`) does not count, and `listen rules` lists it with why. A rule for this action names `action:
    push.commit` and `value: range:<field holding since>..<field holding C>`. The field names are the rule's, so
    the cockpit learns no vocabulary; the value is read from the claim the listener matched by its id, verified
    as every match is. The same form binds a workflow's hole in ADR-030.
@@ -67,7 +69,11 @@ rule takes from the claim (`module.ActionInput`).
    fast-forward. Exactly C and its ancestors after `since` are sent; nothing after C is.
 
 5. **What is recorded.** The listener's `listen-ran` about the triggering claim (rule, claim, action, state
-   `succeeded` or `failed`), as for every action; an action says and publishes nothing (SPEC §12.7, A1). The
+   `succeeded` or `failed`), as for every action; an action says and publishes nothing (SPEC §12.7, A1).
+   `succeeded` records that the rule's action ran for that claim and ended with the remote branch at C (the C of
+   the triggering claim, which the `listen-ran` names through the claim), not that this call pushed: a push and
+   "the remote already was at C, nothing pushed" both end `succeeded`. Whether this call pushed is in `Detail`
+   (`pushed`), not in a signed field; no `error` field is added to `listen-ran`. The
    action's `Detail` (`remote`, `branch`, `since`, `commit`, and `pushed: false` when the remote already was at C)
    and a refusal's code and reason go to the pass's line and the jobs journal. The push itself is visible on the
    remote; the records inside the commits were signed when written. No record is added that a plain reader would
@@ -76,6 +82,13 @@ rule takes from the claim (`module.ActionInput`).
 6. **Nothing else changes.** `persist.share: true` repositories push as before. The action does not commit,
    does not sync, does not merge: when the remote moved, the repository syncs (`cockpit sync`), the consumer's
    rule sees a new range, and a new claim names it.
+
+   `push.moved` is final for that claim: an action runs once per rule and claim and is not retried (SPEC §12.7).
+   So when two claims name ranges in a chain (`a..b`, then `b..c`) and the listener handles the later one first
+   (out of feed order, from two sources, or because `a..b` arrived late), `b..c` is refused `push.moved` (the
+   remote is at `a`), `a..b` is then pushed, and `c` stays unpushed until a new claim names `b..c` (or a range
+   ending at a later commit). The cockpit does not reorder or retry; a consumer that may produce such claims out of
+   order makes a new claim after a `failed` `listen-ran`.
 
 ## Consequences
 
