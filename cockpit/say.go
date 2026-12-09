@@ -166,10 +166,13 @@ func prepareSay(ctx context.Context, cfg *config.Config, r *binaries.Runner, in 
 	// string field would otherwise sign the short form as text, a decision about nothing ask can find
 	// (userinterface, dry run 1 finding 6b3b60e3). And a ref field takes a whole id or an IRI and nothing
 	// else: bare hex was signed as a literal, so the index answered with text instead of the claim it was
-	// meant to name (coordination 20cdcf99). The field types are read from the set say signs with; a set
-	// that cannot be read is refused where the claim is built.
+	// meant to name (coordination 20cdcf99). A CURIE or term the alias file resolves is the kernel's to
+	// resolve: the set's Resolve says it does, and Spec signs the IRI it resolves to (kton #354, v0.5.6).
+	// The field types are read from the set say signs with; a set that cannot be read is refused where the
+	// claim is built.
 	var refs map[string]bool
-	if set, err := r.Templates(); err == nil {
+	set, serr := r.Templates()
+	if serr == nil {
 		if t, ok := set.Get(in.Template); ok {
 			refs = map[string]bool{}
 			for name, f := range t.Fields {
@@ -183,8 +186,8 @@ func prepareSay(ctx context.Context, cfg *config.Config, r *binaries.Runner, in 
 		if isPartialID(v) {
 			return nil, Refuse("argument", "SPEC §8", "field %s = %q is not a whole id (sha256: and 64 hex digits)%s", k, v, fullIDHint(ctx, cfg, v))
 		}
-		if refs[k] && v != "" && !isRefValue(v) {
-			return nil, Refuse("argument", "SPEC §8", "field %s = %q is a ref: it takes a whole id (sha256: and 64 hex digits) or an IRI%s", k, v, fullIDHint(ctx, cfg, v))
+		if refs[k] && v != "" && !isRefValue(v) && set.Resolve(v) == v {
+			return nil, Refuse("argument", "SPEC §8", "field %s = %q is a ref: it takes a whole id (sha256: and 64 hex digits), an IRI, or a CURIE or term the alias file (.kton/aliases.json) resolves%s%s", k, v, undeclaredPrefix(v), fullIDHint(ctx, cfg, v))
 		}
 	}
 	in.Subject = subject

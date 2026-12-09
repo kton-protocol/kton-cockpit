@@ -87,3 +87,75 @@ func TestSay_ARefFieldTakesAWholeIDOrAnIRI(t *testing.T) {
 		t.Errorf("a batch of a whole id and an IRI: %v", err)
 	}
 }
+
+// A ref field also takes a CURIE or a term the repository's alias file resolves, and signs what the kernel
+// signs for it: the full IRI (kton #354, kton v0.5.6). A prefix the alias file does not declare is refused
+// naming the prefix and the file, in a single say and in a batch, and nothing of the batch is written.
+func TestSay_ARefFieldTakesACURIETheAliasFileResolves(t *testing.T) {
+	r := testrepo.New(t)
+	r.Write(t, ".kton/templates/cites.json", `{"name": "cites", "target": "either",
+  "predicate": "https://example.org/cites", "fields": {"cites": {"type": "ref", "required": true}}}`)
+	r.Write(t, ".kton/aliases.json", `{"prefixes": {"ex": "https://example.org/thing/"}, "terms": {"baseline": "https://example.org/thing/baseline"}}`)
+	raw := testrepo.DefaultConfig()
+	raw.Claims.AllowedTemplates = append(raw.Claims.AllowedTemplates, "cites")
+	r.WriteConfig(t, raw)
+	r.Use(t)
+	ctx := context.Background()
+	c := New(Start{})
+	subj := "sha256:" + strings.Repeat("b", 64)
+	line := func(cites string) SayRequest {
+		return SayRequest{Subject: subj, Template: "cites", Fields: map[string]string{"cites": cites}}
+	}
+	signed := func() map[string]any {
+		t.Helper()
+		a, err := c.Ask(ctx, AskRequest{Query: "about", Ref: subj})
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := map[string]any{}
+		for _, cl := range a.Claims {
+			if o, ok := cl.Object.(map[string]any); ok {
+				out[cl.ID] = o["cites"]
+			}
+		}
+		return out
+	}
+	for v, want := range map[string]string{
+		"ex:paper-1": "https://example.org/thing/paper-1",
+		"baseline":   "https://example.org/thing/baseline",
+	} {
+		res, err := c.Say(ctx, line(v))
+		if err != nil {
+			t.Errorf("%s, which the alias file resolves: %v", v, err)
+			continue
+		}
+		if got := signed()[res.ClaimID]; got != want {
+			t.Errorf("%s is signed as %v, want the IRI it resolves to, %s", v, got, want)
+		}
+	}
+	if _, err := c.SayBatch(ctx, SayBatchRequest{Claims: []SayRequest{line(subj), line("ex:paper-2")}}); err != nil {
+		t.Errorf("a batch of a whole id and a CURIE: %v", err)
+	}
+
+	before := len(signed())
+	refused := func(what string, err error) {
+		t.Helper()
+		var ref *Refusal
+		if !errors.As(err, &ref) || ref.Code != "argument" {
+			t.Fatalf("%s: want an argument refusal, got %v", what, err)
+		}
+		if !strings.Contains(ref.Reason, `prefix "nope"`) || !strings.Contains(ref.Reason, ".kton/aliases.json") {
+			t.Errorf("%s: the refusal names the prefix and where aliases are declared: %s", what, ref.Reason)
+		}
+	}
+	_, err := c.Say(ctx, line("nope:thing"))
+	refused("an undeclared prefix", err)
+	_, err = c.SayBatch(ctx, SayBatchRequest{Claims: []SayRequest{line("ex:paper-3"), line("nope:thing")}})
+	refused("a batch with an undeclared prefix", err)
+	if err != nil && !strings.Contains(err.Error(), "claim 2") {
+		t.Errorf("a batch's refusal names the line: %v", err)
+	}
+	if n := len(signed()); n != before {
+		t.Errorf("nothing refused is written, nor the rest of its batch: %d claims, %d before", n, before)
+	}
+}
