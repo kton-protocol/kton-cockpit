@@ -729,6 +729,7 @@ export class PackagesArea {
   /** A view that cannot be shown: said as it always was (a toast), and kept as a problem until it opens. */
   private refuseView(panel: string, where: string, label: string, why: string): void {
     this.ui.error(`${label} cannot be shown: ${why}`);
+    this.ui.log(`open ${panel.startsWith(PANEL) ? panel.slice(PANEL.length) : panel}: refused: ${why}`);
     // a view of an entry is kept under the entry (a read of the packages drops it when the entry is gone); any other panel under itself
     const rest = panel.startsWith(PANEL) ? panel.slice(PANEL.length) : "";
     const ofEntry = !!rest && !!this.loaded?.entries.some((e) => entryKey(e) === rest.replace(/#record$/, ""));
@@ -927,15 +928,26 @@ export class PackagesArea {
 
   /** Open an entry for a subject in its panel (a second open with a new subject updates it, C1.5). */
   async openSlot(key: string, s: Subject): Promise<CompositionHost | LeafHost | undefined> {
+    // the output channel says when an open starts and how it ended, so a panel that never shows can be told from one that waits on the ask gate
+    // (the plan asks named queries through it) or was refused (FLAKE-531): "planning" without a "shown" or a refusal is an open still waiting
+    this.ui.log(`open ${key}: planning`);
+    const shown = await this.openSlotPlanned(key, s);
+    if (shown) this.ui.log(`open ${key}: shown`);
+    return shown;
+  }
+
+  private async openSlotPlanned(key: string, s: Subject): Promise<CompositionHost | LeafHost | undefined> {
     const e = this.loaded?.entries.find((x) => entryKey(x) === key);
     if (!e || !this.loaded) {
       this.ui.error(`No admitted package declares ${key}.`);
+      this.ui.log(`open ${key}: refused: no admitted package declares it`);
       return undefined;
     }
     // an area (activity + area) opens on its records scope, from the QM areas node: a `when` it declares must say
     // scope; one without a `when` (ktonpkg does not ask for it on an activity) applies to its scope subject
     if (!(e.area && e.when === undefined && s.kind === "scope") && !applies(e, s)) {
       this.ui.error(`${e.label} does not accept this subject (${s.kind}${s.type ? ` ${s.type}` : ""}).`);
+      this.ui.log(`open ${key}: refused: it does not accept this subject (${s.kind})`);
       return undefined;
     }
     const loaded = this.loaded;
