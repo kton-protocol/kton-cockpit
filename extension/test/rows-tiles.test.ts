@@ -154,6 +154,18 @@ test("select words: another filter column with a <column>Label shows the label w
   assert.deepEqual(plain.options("owner").map((x) => x.text), ["All", "river", "stone"], "no label column: the raw words");
 });
 
+test("mono: the listed columns draw in the mono font in the cells and in the details, wrapping anywhere; the others do not", async () => {
+  const rows = [{ title: "t1", path: "a/very/long/path/with/no/spaces.md", owner: "river", more: "x/y" }];
+  const t = await mounted({ columns: ["title", "path", "owner", "more"], cols: ["title", "path"], details: ["owner", "more"], mono: ["path", "more"] }, rows);
+  const html = t.el.innerHTML as string;
+  assert.match(html, /<td data-col="path"[^>]*><span class="mono wb-mono" data-mono><span[^>]*>a\/very/);
+  assert.match(html, /data-detail="more"><span class="mono wb-mono" data-mono>/, "in the details too");
+  assert.doesNotMatch(html, /data-col="title"[^>]*><span class="mono/);
+  assert.doesNotMatch(html, /data-detail="owner"><span class="mono/);
+  const plain = await mounted({ columns: ["title", "path"] }, rows);
+  assert.doesNotMatch(plain.el.innerHTML as string, /data-mono/);
+});
+
 test("tile css: tier 2 is one line (15 px, 600, about 36 px high), three to a row and six in a band from 800 px of the tiles' own block; tier 1 keeps the large number", () => {
   const css = readFileSync(join(process.cwd(), "media", "workbench", "design", "workbench.css"), "utf8");
   assert.match(css, /\.wb-tiles \{[^}]*container: tiles \/ inline-size/, "the tiles' own block is the container, not the window");
@@ -162,4 +174,5 @@ test("tile css: tier 2 is one line (15 px, 600, about 36 px high), three to a ro
   assert.match(css, /\.wb-tiles \.tile\.small \{[^}]*flex-direction: row;[^}]*min-height: 36px/);
   assert.match(css, /\.wb-tiles \.tile\.small \.tn \{ font-size: 15px; font-weight: 600; \}/);
   assert.match(css, /\.wb-tiles \.tile\.big \.tn \{ font-size: 22px; font-weight: 600; \}/);
+  assert.match(css, /\.wb-mono \{ overflow-wrap: anywhere/);
 });

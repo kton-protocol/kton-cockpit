@@ -576,6 +576,8 @@ dl.kton-card.kton-tiles > div { min-width: min(88px, 100%); }
   .wb-design .kton-layout-columns:not(.kton-narrow) > .kton-cell + .kton-cell { padding-left: 0; margin-left: 0; border-left: 0; }
 }
 /* evidence: the "for" line holds an unbreakable id: it wraps anywhere, never wider than the block */
+/* mono columns of a rows block: the value may break anywhere */
+.wb-mono { overflow-wrap: anywhere; white-space: normal; min-width: 0; }
 [data-evidence-for], [data-evidence-for] .mono { overflow-wrap: anywhere; min-width: 0; max-width: 100%; }
 /* filter: a one-choice segmented control that sets a variable; the row of it wraps */
 .kton-filter { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; }
