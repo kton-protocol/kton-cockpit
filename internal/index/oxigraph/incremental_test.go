@@ -5,6 +5,7 @@ package oxigraph_test
 import (
 	"context"
 	"crypto/ed25519"
+	"encoding/base64"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,7 +17,48 @@ import (
 	"github.com/kton-protocol/kton-cockpit/cockpit/testrepo"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
 	"github.com/kton-protocol/kton-cockpit/internal/index/oxigraph"
+
+	"kton.dev/nekton/registry"
+	"kton.dev/plankton/core"
+	pkeys "kton.dev/plankton/keys"
 )
+
+// cosign adds keyFile's signature to the first claim of the registry at dir that keyFile has not signed.
+func cosign(t *testing.T, dir, keyFile string) {
+	t.Helper()
+	priv, err := pkeys.Load(keyFile, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pub := priv.Public().(ed25519.PublicKey)
+	reg, err := registry.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, rec := range reg.Records(0) {
+		env := rec.Envelope
+		if ok, _ := env.Verify(pub); ok {
+			continue
+		}
+		payload, err := env.PayloadBytes()
+		if err != nil {
+			t.Fatal(err)
+		}
+		env.Signatures = append(env.Signatures[:len(env.Signatures):len(env.Signatures)], struct {
+			KeyID string `json:"keyid"`
+			Sig   string `json:"sig"`
+		}{core.KeyIDHex(pub), base64.StdEncoding.EncodeToString(ed25519.Sign(priv, core.PAE(env.PayloadType, payload)))})
+		id, isNew, err := reg.Add(env)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if isNew || id != rec.ClaimID {
+			t.Fatalf("the co-signature made a new record %s (new %v), want %s", id, isNew, rec.ClaimID)
+		}
+		return
+	}
+	t.Fatal("no claim to co-sign")
+}
 
 // What a refresh writes is what it brought (cockpit-runtime, ai1 v0.5.28: the log refilled to 0.5 GB within
 // minutes of a few posts and pulls). A federation source read through git has no numbering (.seq is never
@@ -104,6 +146,15 @@ func TestOxigraph_AnIncrementalRefreshAnswersAsAFullRebuild(t *testing.T) {
 	c.pull(t)
 	b.pull(t)
 	step("both pulled")
+
+	// A record the source lists already gets a co-signature by another trusted key: its attribution to that key is new
+	// (kton-review on #560), while the record itself is listed and not written again.
+	cosign(t, filepath.Join(b.r.Root, config.Dir, "nekton"), b.r.Key(testrepo.SessionID))
+	b.pull(t)
+	step("a listed record co-signed by another trusted key")
+	if n := written[bNek]; n != 0 {
+		t.Errorf("a co-signature wrote %d records, want 0 (the record is listed)", n)
+	}
 
 	// A source going back (a reset of its checkout) loses records: they go, from the store and the view.
 	if err := os.RemoveAll(c.read); err != nil {
