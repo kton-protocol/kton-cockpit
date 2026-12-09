@@ -1,6 +1,7 @@
 package workflowmod
 
 import (
+	"context"
 	"strings"
 	"testing"
 
@@ -24,7 +25,7 @@ func TestRangeBindings_RebindTheFolderHoleToTheRunsRangeFolder(t *testing.T) {
 	cfg := &config.Config{Backend: git.Backend{}}
 	r := "range:" + strings.Repeat("a", 40) + ".." + strings.Repeat("b", 40)
 	b := ktonpkg.Bindings{"commits": r, "file": "data/f.txt"}
-	got, err := rangeBindings(cfg, rangeBundle(), "work/x", b)
+	got, err := rangeBindings(context.Background(), cfg, rangeBundle(), "work/x", b)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -45,8 +46,13 @@ func TestRangeBindings_RefusedWithoutAWriterAndOutsideAFolderHole(t *testing.T) 
 		"file":      {&config.Config{Backend: git.Backend{}}, ktonpkg.Bindings{"file": r}},
 		"parameter": {&config.Config{Backend: git.Backend{}}, ktonpkg.Bindings{"label": r}},
 		"short":     {&config.Config{Backend: git.Backend{}}, ktonpkg.Bindings{"commits": "range:abc..def"}},
+		// range:@remote..@head: a backend without a remote-tracking head (local, improve) refuses it, and a file
+		// hole or a parameter refuses it before anything is resolved (ADR-030, amended on qualification f4adf43f).
+		"local checkout": {&config.Config{Backend: local.Backend{}, Raw: config.Raw{Repo: config.RepoRef{Mode: config.ModeLocal}}}, ktonpkg.Bindings{"commits": "range:@remote..@head"}},
+		"file checkout":  {&config.Config{Backend: git.Backend{}}, ktonpkg.Bindings{"file": "range:@remote..@head"}},
+		"other @ name":   {&config.Config{Backend: git.Backend{}}, ktonpkg.Bindings{"commits": "range:@origin..@head"}},
 	} {
-		_, err := rangeBindings(c.cfg, rangeBundle(), "work/x", c.b)
+		_, err := rangeBindings(context.Background(), c.cfg, rangeBundle(), "work/x", c.b)
 		if err == nil || refusalOf(t, err).Code != "workflow.range" {
 			t.Errorf("%s: want workflow.range, got %v", name, err)
 		}

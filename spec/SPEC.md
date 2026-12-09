@@ -775,6 +775,22 @@ stays in the work tree.
 Known limit: objects are stored uncompressed, so while a step runs the folder takes about the size of the
 range's objects plus one full tree per boundary commit on disk, twice (written, then staged).
 
+A folder hole MAY also be bound to the checkout form `range:@remote..@head` ([ADR-030](../docs/decisions/adr-030-a-git-range-input.md)
+item 9, amended on qualification f4adf43f): `since` is the head of the checkout branch's remote-tracking ref as last
+fetched (`refs/remotes/origin/<branch>`, the branch `repo.branch` or the one checked out), C the checkout's `HEAD`.
+These two names are the only ones: any other `@` name, or one mixed with a field, MUST NOT be read as a range.
+`workflowmod` MUST resolve the form at the run's start (a listen rule resolves it when it matches, §12.7) to two
+full hashes through the backend's optional port `backend.CheckoutRanger`, and MUST then bind exactly
+`range:<since>..<C>`, checked and recorded as above; the run's answer names the resolved range. The resolution
+MUST NOT fetch or ask the remote (a fetch would move `since` while it is resolved), and MUST be refused
+`workflow.range`, naming what is missing, when the backend has no `CheckoutRanger` (`local`, improve), when no
+branch is checked out or configured, when there is no remote-tracking ref (never fetched, or no such branch on
+the remote), and when `since` equals C (nothing committed since the last push: the empty range).
+
+> **Checked by:** `TestWorkflowRun_TheCheckoutRangeIsTheCommitsSinceTheLastFetch`,
+> `TestCheckoutRange_IsTheTrackingHeadAsFetchedAndHEAD`, `TestCheckoutRange_RefusedWithoutATrackingRefOrABranch`,
+> `TestFields_TheCheckoutFormIsTheOnlyAtName`, `TestRangeBindings_RefusedWithoutAWriterAndOutsideAFolderHole`.
+
 > **Checked by:** `TestWorkflowRun_ARangeBindsAFolderHoleAndTheStepReadsIt`,
 > `TestWorkflowRun_ASecondRangeInTheSameFolderReplacesTheFirst`,
 > `TestPublish_ARegenerableInputIsRecordedNotCommitted`,
@@ -2937,7 +2953,7 @@ templates, fields, workflows and holes, and no consumer's vocabulary.
 - The module MUST bring no template of its own. A rule is a claim of the template named `listen-rule` that
   this repository's templates offer, which an installed package brings (`claims.allowedPackages`), under the
   predicate that package gives it; it MUST declare `on`, `workflow`, `hole` and `value` (`id` | `about` |
-  `claim` | `field:NAME` | `range:FROM..TO`), and MAY declare `on-field` (NAME=VALUE), `on-signer`, `state` and `replaces`. Where no such
+  `claim` | `field:NAME` | `range:FROM..TO` | `range:@remote..@head`), and MAY declare `on-field` (NAME=VALUE), `on-signer`, `state` and `replaces`. Where no such
   template is offered, or it lacks one of those fields, there MUST be no rules, and `listen rules`, the Go
   function `Rules` and every pass MUST say why (`note`) rather than refuse. Where rules count but no template
   `listen-ran` is offered, a pass MUST refuse with `listen.template` before anything runs. (kton-cockpit ships
@@ -2985,6 +3001,16 @@ templates, fields, workflows and holes, and no consumer's vocabulary.
   and MUST count only when that hole of the installed workflow is a folder slot; otherwise `listen rules` MUST
   list it with why, as for `value: claim`. Checked by `TestListen_ARangeValueBindsAFolderHole`,
   `TestFields_ParsesAtTheFirstSeparator`.
+- With `value` `range:@remote..@head` ([ADR-030](../docs/decisions/adr-030-a-git-range-input.md) item 9, amended
+  on qualification f4adf43f) the value names no field: it MUST be resolved when the rule matches a claim, once per
+  rule and claim, to `<since>..<C>`, `since` the checkout branch's remote-tracking head as last fetched and C the
+  checkout's `HEAD`, both full hashes, nothing fetched (§7.5). A workflow rule MUST bind its folder hole to
+  `range:<since>..<C>` (counting as for `range:FROM..TO`); an action rule (`push.commit`) MUST receive
+  `<since>..<C>`. A form that does not resolve (§7.5: no `CheckoutRanger`, no branch, no remote-tracking ref, an
+  empty range) MUST end the run or the call failed with the reason, before anything is staged or pushed. A value
+  with any other `@` name (`range:@origin..@head`, `range:@remote..x`) MUST NOT count. Checked by
+  `TestListen_ACheckoutRangeBindsTheCommitsSinceTheLastPush`, `TestListen_ACheckoutRangePushesHEADFromTheTrackingHead`,
+  `TestListen_ACheckoutRangePushOnAMovedRemoteIsRefused`, `TestListen_ACheckoutRangeThatDoesNotResolveEndsFailed`.
 - Each rule MUST run at most once per claim: the run's journal line carries the origin `{kind: listen, rule,
   claim}`, and a run of that origin already in the jobs journal MUST be skipped; of two listeners that queued
   it, only the oldest run (by the time of its first line, then its id) MUST go on. A failed run MUST end failed

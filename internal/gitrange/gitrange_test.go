@@ -43,3 +43,18 @@ func TestBinding_TakesTwoFullHashesOnly(t *testing.T) {
 		}
 	}
 }
+
+// The checkout form range:@remote..@head is the one value with "@" names; any other value naming one is no
+// range value, so a field never shadows the form and the form never takes another name (ADR-030, amended on
+// qualification f4adf43f).
+func TestFields_TheCheckoutFormIsTheOnlyAtName(t *testing.T) {
+	if from, to, ok := Fields(Checkout); !ok || from != Remote || to != Head || !IsCheckout("range:@remote..@head") {
+		t.Errorf("the checkout form: %q %q %v", from, to, ok)
+	}
+	for _, v := range []string{"range:@remote..commit", "range:since..@head", "range:@head..@remote", "range:@remote..@HEAD",
+		"range:@origin..@head", "range:@remote..@head..x"} {
+		if _, _, ok := Fields(v); ok || IsCheckout(v) {
+			t.Errorf("%s: want not a range value", v)
+		}
+	}
+}

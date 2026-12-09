@@ -23,23 +23,57 @@ import (
 // (<run>/.range/<hole>/); the hole is then bound to that folder as to any other, so its files reach the step
 // as declared inputs (Step.Paths) and its record names each by hash.
 
-// rangeInput is one hole bound to a range.
+// rangeInput is one hole bound to a range: given is the binding as the run answers it, range:<since>..<C> as
+// given, or as resolved from range:@remote..@head.
 type rangeInput struct {
-	hole, since, commit, dir string // dir is repo-relative
+	hole, since, commit, dir, given string // dir is repo-relative
 }
 
 // RangeDir is the folder a range bound to hole is written into, repo-relative: in the run's folder, beside its
 // steps' folders.
 func RangeDir(run, hole string) string { return path.Join(run, ".range", hole) }
 
+// ResolveRange resolves the checkout form range:@remote..@head (ADR-030, amended on qualification f4adf43f):
+// since is the head of the checkout branch's remote-tracking ref as last fetched, C the checkout's HEAD, both
+// full hashes, read through the backend's CheckoutRanger and nothing fetched. It refuses workflow.range when the
+// backend has none (local, improve), when the backend cannot resolve the form (no branch, no remote-tracking
+// ref), and when since equals C: nothing was committed since the last push, and the range would hold no commit
+// (ADR-030 item 3), for a run and a push.commit alike. Everything else ADR-030 item 3 and ADR-029 item 4 check
+// of the two ends, the range's writer and the push check as for any range.
+func ResolveRange(ctx context.Context, cfg *config.Config) (since, commit string, err error) {
+	cr, ok := cfg.Backend.(backend.CheckoutRanger)
+	if !ok {
+		return "", "", cockpit.Refuse("workflow.range", "SPEC §7.5", "repo.mode %q has no remote-tracking head, so %s names no range here",
+			cfg.Raw.Repo.ModeOrDefault(), gitrange.Checkout)
+	}
+	res, err := cr.CheckoutRange(ctx, cfg.Repo)
+	var rr *backend.RangeRefused
+	switch {
+	case errors.As(err, &rr):
+		return "", "", cockpit.Refuse("workflow.range", "SPEC §7.5", "%s", rr.Reason)
+	case err != nil:
+		return "", "", cockpit.Refuse("io", "", "%s: %v", gitrange.Checkout, err)
+	case res.Since == res.Commit:
+		return "", "", cockpit.Refuse("workflow.range", "SPEC §7.5", "%s is empty: HEAD is %s, where %s stands, so nothing was committed since the last push and the range holds no commit",
+			gitrange.Checkout, res.Commit, res.Tracking)
+	}
+	return res.Since, res.Commit, nil
+}
+
 // rangeBindings finds the range bindings and checks what needs no git: each binds a folder hole, both sides
-// are full hashes, and the backend writes ranges. It rebinds each such hole to its folder in bindings.
-func rangeBindings(cfg *config.Config, b *ktonpkg.Bundle, work string, bindings ktonpkg.Bindings) ([]rangeInput, error) {
+// are full hashes, and the backend writes ranges. The checkout form range:@remote..@head is resolved here, at
+// the run's start, once for every hole it binds. It rebinds each such hole to its folder in bindings.
+func rangeBindings(ctx context.Context, cfg *config.Config, b *ktonpkg.Bundle, work string, bindings ktonpkg.Bindings) ([]rangeInput, error) {
 	var out []rangeInput
+	var resolved string
 	for name, v := range bindings {
+		checkout := gitrange.IsCheckout(v)
 		since, commit, isRange, err := gitrange.Binding(v)
 		if !isRange {
 			continue
+		}
+		if checkout {
+			err = nil // resolved below, once the hole is known to take it
 		}
 		h := b.Ray.Hole(name)
 		switch {
@@ -52,7 +86,18 @@ func rangeBindings(cfg *config.Config, b *ktonpkg.Bundle, work string, bindings 
 		case err != nil:
 			return nil, cockpit.Refuse("workflow.range", "SPEC §7.5", "the hole %s: %v", name, err)
 		}
-		out = append(out, rangeInput{hole: name, since: since, commit: commit, dir: RangeDir(work, name)})
+		if checkout {
+			if resolved == "" {
+				s, c, err := ResolveRange(ctx, cfg)
+				if err != nil {
+					return nil, err
+				}
+				resolved = gitrange.Prefix + gitrange.Join(s, c)
+			}
+			v = resolved
+			since, commit, _, _ = gitrange.Binding(v)
+		}
+		out = append(out, rangeInput{hole: name, since: since, commit: commit, dir: RangeDir(work, name), given: v})
 	}
 	if len(out) == 0 {
 		return nil, nil

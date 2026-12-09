@@ -218,7 +218,7 @@ func readRules(ctx context.Context, c *cockpit.Cockpit, cfg *config.Config, scop
 		case r.On == RanTemplate || (w.ranPred != "" && (r.On == w.ranPred || w.resolve(r.On) == w.ranPred)):
 			rd.why = "on names the listener's own " + RanTemplate + ", which never runs anything"
 		case !knownValue(r.Value):
-			rd.why = fmt.Sprintf("value %q is none of id, about, claim, field:NAME, range:FROM..TO", r.Value)
+			rd.why = fmt.Sprintf("value %q is none of id, about, claim, field:NAME, range:FROM..TO, range:@remote..@head", r.Value)
 		case r.OnField != "" && !strings.Contains(r.OnField, "="):
 			rd.why = fmt.Sprintf("on-field %q is not NAME=VALUE", r.OnField)
 		}
@@ -318,6 +318,16 @@ func knownValue(v string) bool {
 		return true
 	}
 	return v == "id" || v == "about" || v == "claim" || (strings.HasPrefix(v, "field:") && len(v) > len("field:"))
+}
+
+// resolveCheckout is the value range:@remote..@head as the checkout stands now: <since>..<C>, both full hashes
+// (workflowmod.ResolveRange), or the refusal that ends the call or the run failed.
+func resolveCheckout(ctx context.Context, cfg *config.Config) (string, error) {
+	since, commit, err := workflowmod.ResolveRange(ctx, cfg)
+	if err != nil {
+		return gitrange.Join(gitrange.Remote, gitrange.Head), err
+	}
+	return gitrange.Join(since, commit), nil
 }
 
 // rangeHoleProblem says why a workflow rule with value range:FROM..TO cannot bind its hole to the range, or
@@ -664,6 +674,9 @@ func valueOf(v string, s said, runDir string) (string, bool) {
 			return "", false
 		}
 		return s.about[0], true
+	case gitrange.IsCheckout(v):
+		// range:@remote..@head names no field: fire resolves it from the checkout when the rule matches.
+		return gitrange.Join(gitrange.Remote, gitrange.Head), true
 	case strings.HasPrefix(v, gitrange.Prefix):
 		// range:FROM..TO: the two fields as signed, joined (ADR-029 item 3); a claim lacking either has no value.
 		from, to, _ := gitrange.Fields(v)
@@ -704,13 +717,24 @@ func (l *Listener) fire(ctx context.Context, cfg *config.Config, w words, r Rule
 	}
 	beforeQueue(o)
 	if r.Action != "" {
-		return l.call(ctx, cfg, r, s, value, o)
+		// value range:@remote..@head: the two ends as they are now, when the rule matches, as full hashes.
+		var refused error
+		if gitrange.IsCheckout(r.Value) {
+			value, refused = resolveCheckout(ctx, cfg)
+		}
+		return l.call(ctx, cfg, r, s, value, o, refused)
 	}
 	// value range:FROM..TO binds the hole to the range those fields name, which the run writes as a folder
-	// (ADR-030 item 6); a rule whose hole is no folder does not run.
+	// (ADR-030 item 6); a rule whose hole is no folder does not run. range:@remote..@head binds it to the range
+	// the checkout's two ends name now, when the rule matches, as full hashes; one that does not resolve ends
+	// the run failed, saying why, before anything is staged.
+	var refused error
 	if _, _, isRange := gitrange.Fields(r.Value); isRange {
 		if why := rangeHoleProblem(cfg, r); why != "" {
 			return nil, why, false
+		}
+		if gitrange.IsCheckout(r.Value) {
+			value, refused = resolveCheckout(ctx, cfg)
 		}
 		value = gitrange.Prefix + value
 	}
@@ -742,7 +766,11 @@ func (l *Listener) fire(ctx context.Context, cfg *config.Config, w words, r Rule
 	}
 	req.RunID = id
 	ran = &Ran{Rule: r.ID, Claim: s.id, Workflow: r.Workflow, Hole: r.Hole, Value: value, RunID: id, Dir: req.Dir, State: "succeeded"}
-	res, err := runWorkflow(ctx, l.c, req)
+	var res *workflowmod.WorkflowRunResult
+	err = refused
+	if err == nil {
+		res, err = runWorkflow(ctx, l.c, req)
+	}
 	if err != nil {
 		ran.State, ran.Error = "failed", err.Error()
 		state := jobs.Failed
@@ -819,7 +847,7 @@ func (l *Listener) sayResult(ctx context.Context, cfg *config.Config, workflow, 
 
 // call runs a rule's action for a claim (ADR-026 A1.3): one journal line of kind action with the rule's
 // origin, the action's answer, and one listen-ran about the claim.
-func (l *Listener) call(ctx context.Context, cfg *config.Config, r Rule, s said, value string, o json.RawMessage) (*Ran, string, bool) {
+func (l *Listener) call(ctx context.Context, cfg *config.Config, r Rule, s said, value string, o json.RawMessage, refused error) (*Ran, string, bool) {
 	journal := jobs.Dir(cfg.LocalDir)
 	id := jobs.NewID()
 	if err := jobs.Append(journal, workflowmod.JobsWriter, jobs.Line{ID: id, Kind: jobs.KindAction, Origin: o, State: jobs.Running}); err != nil {
@@ -832,10 +860,12 @@ func (l *Listener) call(ctx context.Context, cfg *config.Config, r Rule, s said,
 	ran := &Ran{Rule: r.ID, Claim: s.id, Action: r.Action, Hole: r.Hole, Value: value, RunID: id, State: "succeeded"}
 	act, _, ok := module.LookupAction(r.Action)
 	var res module.ActionResult
-	var err error
-	if !ok {
+	err := refused // a value that did not resolve (range:@remote..@head): the call ends failed, saying why
+	switch {
+	case err != nil:
+	case !ok:
 		err = fmt.Errorf("no linked module brings the action %q", r.Action)
-	} else {
+	default:
 		res, err = act.Run(ctx, l.c.Dir(), module.ActionInput{Rule: r.ID, Claim: s.id, Hole: r.Hole, Value: value})
 	}
 	end := jobs.Line{ID: id, Kind: jobs.KindAction, State: jobs.Succeeded}

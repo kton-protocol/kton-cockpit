@@ -458,8 +458,9 @@ func WorkflowRun(ctx context.Context, c *cockpit.Cockpit, in WorkflowRunRequest)
 			}
 		}
 	}
-	// A folder hole bound to range:<since>..<C> is bound to the folder its range is written into (ADR-030).
-	ranges, err := rangeBindings(cfg, b, work, bindings)
+	// A folder hole bound to range:<since>..<C> (or range:@remote..@head, resolved here) is bound to the folder its
+	// range is written into (ADR-030).
+	ranges, err := rangeBindings(ctx, cfg, b, work, bindings)
 	if err != nil {
 		return nil, err
 	}
@@ -485,14 +486,14 @@ func WorkflowRun(ctx context.Context, c *cockpit.Cockpit, in WorkflowRunRequest)
 				"set execution.image to that image to run it", st.ID, st.Image, cfg.Raw.Execution.Image)
 		}
 	}
-	// The ranges last, since only they ask git: refused here, nothing is staged and nothing journaled.
+	// The ranges last, since writing them asks git most: refused here, nothing is staged and nothing journaled.
 	if err := writeRanges(ctx, cfg, ranges); err != nil {
 		return nil, err
 	}
 	if len(ranges) > 0 {
 		out.Bindings = maps.Clone(plan.Bindings)
 		for _, r := range ranges {
-			out.Bindings[r.hole] = in.Bindings[r.hole] // the range as given; the step's record names its files
+			out.Bindings[r.hole] = r.given // the range as given (range:@remote..@head as resolved); the step's record names its files
 		}
 	}
 	// A range's folder is the run's own, used only while it runs: gone however the run ends (ADR-030).

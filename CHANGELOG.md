@@ -4,6 +4,14 @@
 
 ### Added
 
+- **The checkout range `range:@remote..@head`** (ADR-030 item 9, amended on qualification f4adf43f): a listen
+  rule's value, or a folder hole's binding (`workflow run --bind`, Go, MCP), names the commits since the last
+  push: `since` is the checkout branch's remote-tracking head as last fetched (`refs/remotes/origin/<branch>`), C
+  its `HEAD`. A rule resolves it when it matches (a workflow rule binds `range:<since>..<C>`, a `push.commit`
+  rule receives `<since>..<C>`), a run at its start; both full hashes, then ADR-030's checks. Nothing is
+  fetched. Refused `workflow.range` (a rule's run or call ends failed): a backend without the new optional port
+  `backend.CheckoutRanger` (`local`), no branch, no remote-tracking ref, or nothing since the last push. Go:
+  `workflowmod.ResolveRange`, `gitrange.Checkout` (SPEC §7.5, SPEC §12.7).
 - **A git-range input (ADR-030):** a folder hole bound to `range:<since>..<C>` (full commit hashes; `workflow run
   --bind`, Go bindings, MCP alike) is given the commits `since..C` of this checkout as a shallow bare repository
   of plain files in `<run>/.range/<hole>/`, staged as declared inputs and recorded by hash. Its pack and index are

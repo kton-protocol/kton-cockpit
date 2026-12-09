@@ -269,3 +269,33 @@ func TestWorkflowRun_ASecondRangeInTheSameFolderReplacesTheFirst(t *testing.T) {
 		t.Errorf("the second step's log: want %v, got %v", want, got)
 	}
 }
+
+// `workflow run --bind NAME=range:@remote..@head` resolves the form at the run's start: the step is given
+// exactly the commits between the branch's remote-tracking head as last fetched and HEAD, and the run's answer
+// names the range by full hashes (ADR-030, amended on qualification f4adf43f, SPEC §7.5).
+func TestWorkflowRun_TheCheckoutRangeIsTheCommitsSinceTheLastFetch(t *testing.T) {
+	r, _ := rangedRepo(t)
+	since, head := r.Git(t, "rev-parse", "refs/remotes/origin/main"), r.HeadSHA(t)
+	want := strings.Fields(r.Git(t, "rev-list", head, "^"+since))
+	slices.Sort(want)
+	out, code := r.Cockpit(t, "workflow", "run", "ranged", "--bind", "range=range:@remote..@head", "--bind", "label=x", "--dir", "work/r1", "--json")
+	if code != 0 {
+		t.Fatalf("exit %d:\n%s", code, out)
+	}
+	var res workflowmod.WorkflowRunResult
+	if err := json.Unmarshal([]byte(out), &res); err != nil || len(res.Steps) != 1 {
+		t.Fatalf("%v:\n%s", err, out)
+	}
+	if res.Bindings["range"] != "range:"+since+".."+head {
+		t.Errorf("the run's bindings name %q, want range:%s..%s", res.Bindings["range"], since, head)
+	}
+	log, err := os.ReadFile(filepath.Join(r.Root, "work", "r1", "read", "log.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := strings.Fields(string(log))
+	slices.Sort(got)
+	if len(want) < 2 || !slices.Equal(got, want) {
+		t.Errorf("the step's log: want exactly %s..%s %v, got %v", since, head, want, got)
+	}
+}
