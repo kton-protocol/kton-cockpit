@@ -242,3 +242,18 @@ test("support file: problems: {count, items} with each problem's kind, where and
   await new Promise((r) => setTimeout(r, 10));
   assert.match(written[0] ?? "", /"problems": \{\n\s+"count": 1,\n\s+"items": \[\n\s+\{\n\s+"kind": "tree",\n\s+"where": "pkg\/comp",\n\s+"message": "A message"/);
 });
+
+test("model: reports of one key within a read pass count once; two passes count twice; outside a pass each report counts", () => {
+  const p = new Problems();
+  p.beginPass();
+  for (let i = 0; i < 3; i++) p.report(R("pkg", "refused"), 1000 + i);
+  p.endPass();
+  assert.equal(p.visible()[0]?.count, 1, "one read, three reports");
+  p.beginPass();
+  for (let i = 0; i < 3; i++) p.report(R("pkg", "refused"), 2000 + i);
+  p.endPass();
+  assert.equal(p.visible()[0]?.count, 2, "two reads");
+  p.report(R("pkg", "refused"), 3000);
+  assert.equal(p.visible()[0]?.count, 3, "a report outside a pass counts");
+  assert.equal(p.visible()[0]?.firstAt, 1000);
+});

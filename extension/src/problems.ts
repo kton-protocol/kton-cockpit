@@ -27,6 +27,8 @@ export const HEAL_READS = 2;
 export interface Problem extends ProblemReport {
   readonly lines: readonly string[];
   readonly firstAt: number;
+  /** the read pass that last reported it (undefined outside a pass) */
+  readonly pass?: number;
   readonly lastAt: number;
   readonly count: number;
 }
@@ -48,10 +50,21 @@ export class Problems {
     for (const fn of this.listeners) fn();
   }
 
+  private epoch = 0;
+  private inPass: number | undefined;
+  /** A read pass starts (the packages read, a poll's check): reports of one key within it count once. `endPass` closes it. */
+  beginPass(): void {
+    this.inPass = ++this.epoch;
+  }
+  endPass(): void {
+    this.inPass = undefined;
+  }
+
   report(r: ProblemReport, now: number = Date.now()): void {
     const was = this.all.get(r.key);
     const lines = r.lines ?? [];
-    const next: Problem = { ...r, lines, firstAt: was?.firstAt ?? now, lastAt: now, count: (was?.count ?? 0) + 1 };
+    const again = was !== undefined && this.inPass !== undefined && was.pass === this.inPass;
+    const next: Problem = { ...r, lines, firstAt: was?.firstAt ?? now, lastAt: now, count: (was?.count ?? 0) + (again ? 0 : 1), ...(this.inPass !== undefined ? { pass: this.inPass } : {}) };
     this.all.set(r.key, next);
     if (this.all.size > PROBLEMS_CAP) {
       const oldest = [...this.all.values()].sort((a, b) => a.lastAt - b.lastAt)[0];

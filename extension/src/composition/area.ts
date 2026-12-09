@@ -261,12 +261,14 @@ export class PackagesArea {
           if (owner) this.queryOwners.set(base, new Set([...(this.queryOwners.get(base) ?? []), owner]));
         }
         const refused = new Set<string>();
+        this.problems?.beginPass(); // one package read: a package it refuses several times counts once
         for (const r of this.loaded.refusals) {
           const line = `package ${r.package} refused: ${r.file ? `${r.file}: ` : ""}${r.reason} (${r.code})`;
           this.ui.log(line);
           refused.add(`package:${r.package}`);
           this.problems?.report({ key: `package:${r.package}`, kind: "package", where: r.package, message: `Package ${r.package} not loaded: ${r.file ? `${r.file}: ` : ""}${r.reason}`, lines: [line] });
         }
+        this.problems?.endPass();
         // a package that loads now (or is gone) is no problem any more
         this.problems?.sync("package:", refused);
         // a view whose entry (or package) is gone loses its problem too
@@ -1440,6 +1442,7 @@ export class PackagesArea {
     const out: PlacedTree[] = [];
     // the trees that fail in this pass: any other tree's problem is over (placed now, or no longer there to place)
     const failed = new Set<string>();
+    this.problems?.beginPass();
     for (const pkg of Object.values(loaded.packages)) {
       for (const [name, c] of Object.entries(pkg.compositions)) {
         const o = c.decl["options"] as { place?: unknown; tree?: unknown } | undefined;
@@ -1472,6 +1475,7 @@ export class PackagesArea {
         }
       }
     }
+    this.problems?.endPass();
     this.problems?.sync("tree:", failed);
     return out;
   }

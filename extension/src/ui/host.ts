@@ -92,6 +92,11 @@ export interface UiHost {
   setProblems?(v: { readonly count: number; readonly items: ReadonlyArray<{ readonly kind: string; readonly where: string; readonly message: string }> }): void;
   /** Text on the clipboard. */
   copyText?(text: string): Promise<void>;
+  /**
+   * What came of a copy: shown as "Details copied" only when the write succeeded; else "Could not copy: <reason>" with Open the log and
+   * Show details (the text in a read-only tab). Absent on a host without it (the controller says it with info/error).
+   */
+  copyResult?(r: { readonly ok: true } | { readonly ok: false; readonly reason: string }, text: string): void;
   /** The output channel, shown. */
   openLog?(): void;
   /**

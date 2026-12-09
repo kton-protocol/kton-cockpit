@@ -556,6 +556,15 @@ class VsHost implements UiHost {
   async copyText(text: string): Promise<void> {
     await vscode.env.clipboard.writeText(text);
   }
+  copyResult(r: { readonly ok: true } | { readonly ok: false; readonly reason: string }, text: string): void {
+    // code-server may resolve a refused write silently, so even a success offers the text
+    const show = async () => void (await this.openText("Details", text, "plaintext"));
+    if (r.ok) {
+      void vscode.window.showInformationMessage("Details copied", "Show details").then((a) => (a === "Show details" ? show() : undefined));
+      return;
+    }
+    void vscode.window.showErrorMessage(`Could not copy: ${r.reason}`, "Open the log", "Show details").then((a) => (a === "Open the log" ? this.openLog() : a === "Show details" ? show() : undefined));
+  }
   openLog(): void {
     this.out.show(true);
   }
