@@ -50,7 +50,7 @@
 //             "{n:needsWork} need work ({n:decision=open} open) · {n} elements · {distinct:spec} specs". A count ends in |singular|plural to read
 //             with its word: "{n|commit|commits} waiting" is "1 commit waiting" or "3 commits waiting" ({n:column=value|one|many} and {distinct:column|one|many} too)
 //   <column>Muted  a column answered beside another: a value there draws that column's cell muted (e.g. "not reviewed"), no column of its own
-//   narrowValues a list of columns ("age", "review"), or ["yes"] for every one: below 560 px those of them that moved to line 2 show their value only
+//   narrowValues a list of columns ("age", "review"), or ["yes"] for every one: below 560 px those of them on line 2 (moved there, or line 2 at every width) show their value only
 //             ("6 d · not reviewed"), no label. Only for columns whose values say what they are; a bare number or a code keeps its label
 //   groupCount "hide": the group header names no count of rows ("May be for you", not counted); groupSum stays
 //   range     "rate,low,high,n": the rate cell is the value with a mini range bar on the scale "lo,hi,target" (scale),
@@ -442,7 +442,10 @@ export function mount(el, ctx) {
       const words = (v) => (labelCol ? value((all.find((r) => value(r[f.col]) === v) ?? {})[labelCol]) : "") || v;
       const countOf = (v) => tileBase.filter((r) => value(r[f.col]) === v && !(o.muted && value(r[o.muted])) && !(o.notCounted && value(r[o.notCounted]))).length;
       const text = (v) => (isTile ? `${words(v)} (${cutOf(countOf(v))})` : words(v));
-      if (values.length > 1) filterHtml += `<label class="kton-muted">${esc(String(f.col).charAt(0).toUpperCase() + String(f.col).slice(1))} <select data-filter-by${legacyFilter ? "" : ` data-filter-col="${esc(f.col)}"`}><option value=""${chosen ? "" : " selected"}>${esc(o.filterAll || "All")}</option>${values.map((v) => `<option value="${esc(v)}"${v === chosen ? " selected" : ""}>${esc(text(v))}</option>`).join("")}</select></label>`;
+      // the tile column's options come in the tiles' order (the tileFilter order, then the count, then the words); the others stay as they were
+      const rank = (v) => (tile.order.includes(v) ? tile.order.indexOf(v) : tile.order.length);
+      const listed = isTile ? [...values].sort((a, b) => rank(a) - rank(b) || countOf(b) - countOf(a) || a.localeCompare(b)) : values;
+      if (values.length > 1) filterHtml += `<label class="kton-muted">${esc(String(f.col).charAt(0).toUpperCase() + String(f.col).slice(1))} <select data-filter-by${legacyFilter ? "" : ` data-filter-col="${esc(f.col)}"`}><option value=""${chosen ? "" : " selected"}>${esc(o.filterAll || "All")}</option>${listed.map((v) => `<option value="${esc(v)}"${v === chosen ? " selected" : ""}>${esc(text(v))}</option>`).join("")}</select></label>`;
       if (note) filterHtml += `<span class="kton-muted" data-filter-note>${esc(note)}</span>`;
     }
     // the tiles count the rows as the OTHER filters leave them, so a tile never shrinks because of its own choice
@@ -1203,9 +1206,9 @@ function table(rows, cols, { o, esc, value, shortly, click, perRow, rowButtons, 
         // a short item ("Age 6 d") keeps its width; only a long one shrinks and ellipsizes (S3)
         const plain = String(inner).replace(/<[^>]*>/g, "").replace(/&(amp|lt|gt|quot|#39);/g, (_m, e) => ({ amp: "&", lt: "<", gt: ">", quot: '"', "#39": "'" })[e]); // the text, not its escaped form
         const short = isShort(`${d.label ?? label(d.col)} ${plain}`) && !ell.has(d.col);
-        // narrowValues: a column that moved up from line 1 shows its value only
+        // narrowValues: below 560 px a column of line 2 (one that moved up from line 1, or one that is line 2 at every width) shows its value only
         const nv = [].concat(o.narrowValues ?? []);
-        const lead = d.moved && (nv.includes("yes") || nv.includes(d.col)) ? "" : `<span class="l2l">${esc(d.label ?? label(d.col))}</span> `;
+        const lead = (d.moved || narrow) && (nv.includes("yes") || nv.includes(d.col)) ? "" : `<span class="l2l">${esc(d.label ?? label(d.col))}</span> `;
         return `<span class="l2i${short ? " l2-short" : ""}" data-col="${esc(d.col)}"${ell.has(d.col) ? " data-ell" : ""}>${lead}${inner}</span>`;
       })
       .join("");
