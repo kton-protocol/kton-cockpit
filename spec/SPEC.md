@@ -1174,9 +1174,8 @@ later ones chain onto the batch's own. `headSigner` is set whenever that record 
 key included. The claim is signed and stored as any other, and no setting turns the line off: who writes
 into a scope is not the cockpit's to police (the seed fixes membership, and §9.6 reports the writers); the
 line is there so a person sees two writers in one chain before it holds claims or forks. The record comes
-with the head and costs no union read: the union's own lookup when the head was read from the union, and
-otherwise the lines that carry the head's id in the scope's one file of each registry, the files
-`registry.ScopeHeads` has just read.
+with the head and costs no further read: `registry.ScopeHeads` answers each head with its record (kton
+v0.5.6), and the union, when the head is read from it, holds it already.
 
 **A child scope per writer** is the pattern. `cockpit scope seed <name> --parent <scope> [--as <key>]`
 opens one per writer under the shared scope, in the writer's own checkout, and `say --scope <name> [--as
