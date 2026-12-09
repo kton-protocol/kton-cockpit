@@ -145,6 +145,10 @@ function handle(m) {
       if (params.fields?.text === "late") return after(400, () => send({ id, result: { claimId: `sha256:${"d".repeat(64)}`, confirmation: "signed late" } }));
       return send({ id, result: { claimId: `sha256:${"c".repeat(64)}`, confirmation: `signed as ${params.as ?? as}` } });
     case "say/batch":
+      // FAKE_SERVE_NO_UNLESS_SAID: a cockpit before unlessSaid: its strict decoding refuses the field as invalid params (nothing runs)
+      if (params.unlessSaid !== undefined && process.env.FAKE_SERVE_NO_UNLESS_SAID) return send({ id, error: { code: -32602, message: 'json: unknown field "unlessSaid"' } });
+      // unlessSaid on a cockpit that has it: every claim a repeat, none signed again
+      if (params.unlessSaid === true) return send({ id, result: { claims: params.claims.map((_, i) => ({ claimId: `sha256:${String(i + 1).repeat(64)}`, confirmation: "not said again", skipped: true, repeatOf: `sha256:${String(i + 1).repeat(64)}` })), repeated: params.claims.length, skipped: params.claims.length } });
       // a batch that answers after the client's timeout: "late" signed, "late-refused" refused after storing two claims
       if (params.claims.some((c) => c.fields?.text === "late")) return after(600, () => send({ id, result: { claims: params.claims.map((_, i) => ({ claimId: `sha256:${String(i + 1).repeat(64)}`, confirmation: "late batch" })) } }));
       // a cancelled batch answers -32800: with the refusal's data (stored two claims), or plain

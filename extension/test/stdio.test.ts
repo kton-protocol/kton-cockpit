@@ -404,3 +404,33 @@ test("stdio: a batch that timed out and is then answered -32800 with what it sto
   assert.deepEqual([n.warn, n.refresh], [true, true]);
   assert.deepEqual(await run("late-cancelled-plain"), [], "a cancel without stored claims is the cancel this client asked for");
 });
+
+test("stdio: say/batch sends unlessSaid only when asked; a cockpit that refuses the field gets the batch without it, once learned never again; the answer says whether repeats were skipped", async () => {
+  const reqs = [1, 2].map(() => ({ template: "note", subject: `sha256:${"a".repeat(64)}`, fields: { text: "x" }, as: "qa-decider" }));
+  const batches = (sent: () => Array<{ method: string; params?: Record<string, unknown> }>) => sent().filter((m) => m.method === "say/batch").map((m) => m.params);
+  // a cockpit that has it
+  const a = transport(5000, { FAKE_SERVE_METHODS: "say,say/batch" });
+  try {
+    const plain = await a.t.sayBatch(reqs);
+    assert.ok(plain.ok && plain.value.unlessSaid === undefined);
+    const again = await a.t.sayBatch(reqs, { unlessSaid: true });
+    assert.ok(again.ok);
+    if (again.ok) assert.deepEqual([again.value.unlessSaid, again.value.skipped, again.value.claims.every((c) => c.skipped === true)], [true, 2, true]);
+    const p = batches(a.sent);
+    assert.equal("unlessSaid" in (p[0] ?? {}), false, "not sent unless asked");
+    assert.equal(p[1]?.["unlessSaid"], true);
+  } finally {
+    a.t.dispose();
+  }
+  // a cockpit before unlessSaid: refused as an unknown field before anything ran; the batch goes without it
+  const b = transport(5000, { FAKE_SERVE_METHODS: "say,say/batch", FAKE_SERVE_NO_UNLESS_SAID: "1" });
+  try {
+    const first = await b.t.sayBatch(reqs, { unlessSaid: true });
+    assert.ok(first.ok && first.value.unlessSaid === undefined && first.value.claims.length === 2, "signed as before, not refused");
+    await b.t.sayBatch(reqs, { unlessSaid: true });
+    const p = batches(b.sent);
+    assert.deepEqual(p.map((x) => "unlessSaid" in (x ?? {})), [true, false, false], "tried once with the field, then never again on this connection");
+  } finally {
+    b.t.dispose();
+  }
+});

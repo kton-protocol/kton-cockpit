@@ -1397,6 +1397,8 @@ export class Workbench {
     if (this.host.openSigned) this.host.log(await this.host.openSigned({ title: SIGNED_TEXT.tab(name, day, h8), name, hex: x.row.hex, bytes: f.bytes, beside }));
   }
 
+  /** digests of batches whose outcome was unknown (a timeout): the same statements signed again ask the cockpit to skip repeats */
+  private readonly unknownBatches = new Set<string>();
   /** the opening of a claim page whose checks may answer, by panel key: an older opening or a closed panel drops its answers */
   private readonly claimChecks = new Map<string, object>();
   /** The read-only Claim page of a claim this window reads: its fields, what it refers to and what answers it. */
@@ -1826,12 +1828,15 @@ export class Workbench {
     const consent = DialogConsent.fromBatchDialog(b.value);
     const attempts = this.cfg.lockRetry.attempts;
     let r;
+    // the same statements again after an unknown outcome: claims this key already said are not signed again (SPEC §8.10)
+    const again = this.unknownBatches.has(b.value.digest);
     try {
       r = await signBatch(this.t, b.value, consent, { attempts, delayMs: this.cfg.lockRetry.delayMs, onRetry: (i, a, why) => {
         this.host.setStatus("poll", `registry locked: retrying say ${i + 1} of ${plans.length} (${a}/${attempts - 1})`, why);
         this.host.log(`registry busy, nothing signed, retry ${a} (claim ${i + 1}): ${why}`);
-      } });
+      } }, again ? { unlessSaid: true } : undefined);
     } catch (e) {
+      this.unknownBatches.add(b.value.digest);
       const text = `Unknown whether signed: ${describe(e)}. Check the registry before signing again.`;
       this.host.signOutcome(dialogId, false, text);
       this.host.error(text);
@@ -1843,6 +1848,9 @@ export class Workbench {
       this.host.error(text);
       return { result: "failed", signed: [], why: text };
     }
+    // an unknown outcome is remembered by the batch's digest: signing the same statements again asks the cockpit to skip what it already signed
+    if (r.value.stopped?.unknown) this.unknownBatches.add(b.value.digest);
+    else this.unknownBatches.delete(b.value.digest);
     signed = r.value.signed.map((s) => ({ index: s.index, id: s.id, fields: plans[s.index]?.fields ?? {} }));
     for (const s of signed) into?.signedEach?.(s.index, { id: s.id, fields: s.fields });
     const ids = signed.map((s) => s.id.slice(0, 15)).join(", ");
@@ -1861,7 +1869,9 @@ export class Workbench {
     } else {
       const pending = r.value.signed.filter((s) => s.pending).length;
       const waiting = r.value.signed.filter((s) => s.waiting).length;
-      const text = `Signed ${signed.length} claims${pending ? `, ${pending} not yet committed (the next write commits them)` : ""}${waiting ? `, ${waiting} waiting for what they chain onto` : ""}: ${ids}${r.value.afterStore ? `; stored although the cockpit then refused (${r.value.afterStore.code}: ${r.value.afterStore.reason}), do not say them again` : ""}`;
+      const skipped = r.value.signed.filter((s) => s.skipped).length;
+      const repeats = !again ? "" : r.value.skipRepeats === false ? "; this cockpit cannot skip claims it already signed: check the registry for duplicates" : skipped ? `; ${skipped} of them ${skipped === 1 ? "was" : "were"} already signed and ${skipped === 1 ? "was" : "were"} not signed again` : "";
+      const text = `Signed ${signed.length} claims${repeats}${pending ? `, ${pending} not yet committed (the next write commits them)` : ""}${waiting ? `, ${waiting} waiting for what they chain onto` : ""}: ${ids}${r.value.afterStore ? `; stored although the cockpit then refused (${r.value.afterStore.code}: ${r.value.afterStore.reason}), do not say them again` : ""}`;
       this.host.signOutcome(dialogId, true, text);
       this.host.info(text);
       outcome = { result: "signed", signed };

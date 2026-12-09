@@ -243,7 +243,9 @@ export async function sign(t: Transport, p: SignPlan, consent: DialogConsent | u
 /** What a batch signed, and where it stopped (if it did). */
 export interface BatchResult {
   /** the claims signed, in order (index: the plan's place in the batch, 0-based) */
-  readonly signed: ReadonlyArray<{ readonly index: number; readonly id: string; readonly pending?: { readonly code: string; readonly reason: string }; /** stored, waiting for what it chains onto */ readonly waiting?: true; /** stored, chained onto a claim the store refused */ readonly hanging?: true }>;
+  /** with unlessSaid asked for: whether the cockpit took it (false: it signs repeats, as before) */
+  readonly skipRepeats?: boolean;
+  readonly signed: ReadonlyArray<{ readonly index: number; readonly id: string; /** a repeat of a claim already said: not signed again, `id` is the claim in force */ readonly skipped?: true; readonly pending?: { readonly code: string; readonly reason: string }; /** stored, waiting for what it chains onto */ readonly waiting?: true; /** stored, chained onto a claim the store refused */ readonly hanging?: true }>;
   /** every claim signed was stored although the cockpit then refused (anchor, union, commit, confirm ...): signed, never said again */
   readonly afterStore?: { readonly code: string; readonly reason: string };
   /** the first plan that was not signed, and why; the plans after it were not tried */
@@ -311,7 +313,7 @@ export interface StoredSay {
   readonly waiting: boolean;
 }
 
-export async function signBatch(t: Transport, b: BatchPlan, consent: DialogConsent | undefined, retry?: BatchRetry): Promise<Outcome<BatchResult>> {
+export async function signBatch(t: Transport, b: BatchPlan, consent: DialogConsent | undefined, retry?: BatchRetry, opts?: { readonly unlessSaid?: boolean }): Promise<Outcome<BatchResult>> {
   if (b.plans.some((p) => p.keyRole === "person" || p.needsDialog)) {
     if (!(consent instanceof DialogConsent)) return refuse("dialog.required", "decisions are signed through the sign dialog, never in one click");
     if (consent.digest !== b.digest) return refuse("dialog.mismatch", "the dialog showed something else than what would be signed");
@@ -329,7 +331,7 @@ export async function signBatch(t: Transport, b: BatchPlan, consent: DialogConse
     for (let attempt = 1; ; attempt++) {
       let out: Awaited<ReturnType<NonNullable<Transport["sayBatch"]>>>;
       try {
-        out = await t.sayBatch(reqs);
+        out = await t.sayBatch(reqs, opts?.unlessSaid ? { unlessSaid: true } : undefined);
       } catch (e) {
         const notSent = e instanceof TransportNotSent;
         return { ok: true, value: { signed: [], stopped: { index: 0, code: notSent ? "not-sent" : "unknown", reason: e instanceof Error ? e.message : String(e), unknown: !notSent, whole: true } } };
@@ -337,7 +339,7 @@ export async function signBatch(t: Transport, b: BatchPlan, consent: DialogConse
       if (out.ok) {
         const claims = out.value.claims;
         if (claims.length !== b.plans.length) return { ok: true, value: { signed: [], stopped: { index: 0, code: "unknown", reason: `the cockpit answered ${claims.length} claims for ${b.plans.length}`, unknown: true, whole: true } } };
-        return { ok: true, value: { signed: claims.map((c, index) => { const pending = c.pending ?? out.value.pending; return { index, id: c.claimId, ...(pending ? { pending } : {}) }; }) } };
+        return { ok: true, value: { signed: claims.map((c, index) => { const pending = c.pending ?? out.value.pending; return { index, id: c.claimId, ...(pending ? { pending } : {}), ...(c.skipped ? { skipped: true as const } : {}) }; }), ...(opts?.unlessSaid ? { skipRepeats: out.value.unlessSaid === true } : {}) } };
       }
       if (out.refusal.code === BATCH_UNSUPPORTED) break; // nothing was sent: one by one, as before
       const st = storeState(out.refusal);

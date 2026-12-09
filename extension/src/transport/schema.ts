@@ -36,13 +36,14 @@ export function assertSayBatchResult(v: unknown, n: number): SayBatchResult {
   const claims = o["claims"];
   if (!Array.isArray(claims) || claims.length !== n) throw new TransportError(`say batch: ${n} claims were asked, the answer holds ${Array.isArray(claims) ? claims.length : "none"}`, 0, "");
   const out = claims.map(assertSayResult);
+  const skipped = typeof o["skipped"] === "number" ? { skipped: o["skipped"] } : {};
   if (o["pending"] !== undefined) {
     const pnd = obj(o["pending"], "say batch pending");
     str(pnd, "code", "say batch pending");
     str(pnd, "reason", "say batch pending", true);
-    return { claims: out, pending: o["pending"] as { code: string; reason: string } };
+    return { claims: out, ...skipped, pending: o["pending"] as { code: string; reason: string } };
   }
-  return { claims: out };
+  return { claims: out, ...skipped };
 }
 
 export function assertAskResult(v: unknown): AskResult {

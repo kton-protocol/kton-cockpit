@@ -3417,3 +3417,42 @@ test("claim checks: only CLAIM is the claim's IRI; any other input is bound as f
   assert.deepEqual(terms?.["CLAIM"], { type: "iri", value: `https://kton.dev/o/${HEX("a")}` });
   assert.deepEqual(terms?.["ME"], { type: "literal", value: (wb.packages as unknown as { path: { identityName(): string } }).path.identityName() });
 });
+
+test("batch retry: the same statements signed again after an unknown outcome ask the cockpit to skip repeats; the first try and another batch do not; the text says how many were already signed", async () => {
+  const t = new FakeTransport();
+  t.templateList = [...TEMPLATES, RANK_TPL];
+  const seen: Array<{ unlessSaid?: boolean } | undefined> = [];
+  let mode: "timeout" | "repeats" | "plain" | "oldcockpit" = "timeout";
+  (t as unknown as { sayBatch: Transport["sayBatch"] }).sayBatch = async (reqs, opts) => {
+    seen.push(opts);
+    if (mode === "timeout") throw new TransportTimeout("say/batch timed out after 20 s", "");
+    const skipped = mode === "repeats";
+    return { ok: true, value: { claims: reqs.map((_, i) => ({ claimId: sha(String(i + 1)), confirmation: "x", ...(skipped && i < 2 ? { skipped: true } : {}) })), ...(opts?.unlessSaid && mode !== "oldcockpit" ? { unlessSaid: true as const } : {}) } };
+  };
+  const { h, wb } = await setup({}, t);
+  h.confirmAnswer = true;
+  const items = [rankItem(1, "a"), rankItem(2, "b"), rankItem(3, "c")];
+  const first = await wb.signBatchAct(rankControl, items, "Rank 3");
+  assert.equal(first.result, "failed");
+  assert.match(h.errors.at(-1) ?? "", /^Unknown whether signed: the 3 claims were said in one write/);
+  mode = "repeats";
+  const retry = await wb.signBatchAct(rankControl, items, "Rank 3");
+  assert.equal(retry.result, "signed");
+  assert.deepEqual(seen, [undefined, { unlessSaid: true }], "the first try asks for nothing; the retry of the same statements asks to skip repeats");
+  assert.match(h.outcomes.at(-1)?.text ?? "", /^Signed 3 claims; 2 of them were already signed and were not signed again/);
+  mode = "plain";
+  await wb.signBatchAct(rankControl, items, "Rank 3");
+  assert.equal(seen.at(-1), undefined, "the unknown outcome was settled: a later batch is an ordinary one");
+  // another batch after an unknown one is no retry
+  mode = "timeout";
+  await wb.signBatchAct(rankControl, [rankItem(1, "a"), rankItem(2, "b")], "Rank 2");
+  mode = "plain";
+  await wb.signBatchAct(rankControl, items, "Rank 3");
+  assert.equal(seen.at(-1), undefined, "other statements: not asked to skip");
+  // a cockpit that did not take the field: said so
+  mode = "timeout";
+  await wb.signBatchAct(rankControl, items, "Rank 3");
+  mode = "oldcockpit";
+  await wb.signBatchAct(rankControl, items, "Rank 3");
+  assert.match(h.outcomes.at(-1)?.text ?? "", /this cockpit cannot skip claims it already signed: check the registry for duplicates/);
+});
