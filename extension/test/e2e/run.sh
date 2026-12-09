@@ -144,6 +144,9 @@ cat > "$WORK/repo-w/.kton/local/host.json" <<'HOSTJSON'
     "qa.hostacts/status": { "argv": ["/bin/echo", "status line one"] },
     "qa.hostacts/broken": { "argv": ["/bin/false"] },
     "qa.nbs/sessions": { "argv": ["/bin/cat", ".kton/local/surface-sessions.json"] }
+  },
+  "reviewsWaiting": {
+    "qa.hostacts/commits": { "reviews": "qa.decide/no-such-query", "repos": [ { "lane": "", "repo": "app", "head": "main" } ] }
   }
 }
 HOSTJSON
