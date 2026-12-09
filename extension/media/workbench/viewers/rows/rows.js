@@ -40,6 +40,14 @@
 //             not shown; groupLabels "value|Label"; groupSum a column summed in the header ("4 areas · 84 unsettled")
 //   notCounted a column: a row with a value in it is not counted in its group's header (it is still drawn): a row that says why
 //             a source could not be read is no item of the group
+//   muted     a column: a row with a value there is drawn muted, not counted (as notCounted) and sorted last in its group; the value is the
+//             first item of its line 2 (e.g. "replaced by 1a2b3c4d", "classification pending"). It has no details chevron when its details are empty
+//   answerLine a line under the title, the answer first: "{n} commits waiting · oldest {oldest}": {n} the rows counted (not notCounted,
+//             not muted) the filter keeps, not only the chunk drawn; {oldest} the age of the oldest of them in the first `age` column, formatted as
+//             age is ("6 d", "-" when none). With server paging (pageSize) it counts the one page the query answered
+//   <column>Muted  a column answered beside another: a value there draws that column's cell muted (e.g. "not reviewed"), no column of its own
+//   narrowValues a list of columns ("age", "review"), or ["yes"] for every one: below 560 px those of them that moved to line 2 show their value only
+//             ("6 d · not reviewed"), no label. Only for columns whose values say what they are; a bare number or a code keeps its label
 //   groupCount "hide": the group header names no count of rows ("May be for you", not counted); groupSum stays
 //   range     "rate,low,high,n": the rate cell is the value with a mini range bar on the scale "lo,hi,target" (scale),
 //             the low column shows "low–high", n right-aligned; measurable a column: a row whose value is not "true"
@@ -54,8 +62,9 @@
 //   groupNotes a column whose " | "-separated items repeat across a group's rows (e.g. the lane harness changes of a run): listed
 //             once under the group's header; each row shows a small marker with the count and the items in its tooltip
 //   filterBy  a column whose values are a choice above the table (filterAll: the label of "every row", default "All")
-//   filterDefault the choice the table opens on: "$me" (the value that is this window's person: the identity's name, its signer label,
-//             the person key's names and id, which the host resolves) or a literal value. When no row has it the table shows all, and says
+//   filterDefault the choice the table opens on: "$me" (the value that is this window's person, which the host resolves: first the setting
+//             kton.identity.personName (the short name packages write in owner fields), then the identity's name, its signer label,
+//             the person key's names and id) or a literal value. When no row has it the table shows all, and says
 //             "No rows for <it>, so showing all" (muted, next to the filter, gone once the reader picks); the reader can still pick All or another value. Example: "filterBy": "owner", "filterDefault": "$me"
 //   <column>Warn  a line after the column's value in the warning colour (<column>WarnTip: its tooltip), e.g. a federation source whose last pull failed
 //   narrowKeep the columns that stay on line 1 below 560 px (default: the first 2); the other line 1 columns move to line 2
@@ -339,6 +348,15 @@ export function mount(el, ctx) {
     const parts = [element ? MARK_LINE.element(element) : "", files.length ? MARK_LINE.file(files.length, files.some((m) => /\bgone\b/.test(m))) : ""].filter(Boolean);
     return `<p class="wb-mark" data-mark-count>${parts.join(" \u00b7 ")}</p>`;
   };
+  // answerLine: the answer first, under the title: "{n} commits waiting · oldest {oldest}" over the rows counted (not notCounted, not muted)
+  const answerLine = (rs) => {
+    if (typeof o.answerLine !== "string" || !o.answerLine) return "";
+    const counted = rs.filter((r) => !(o.muted && value(r[o.muted])) && !(o.notCounted && value(r[o.notCounted])));
+    const ageCol = Array.isArray(o.age) ? o.age[0] : o.age;
+    const times = ageCol ? counted.map((r) => Date.parse(value(r[ageCol]))).filter(Number.isFinite) : [];
+    const oldest = times.length ? ageOf(new Date(Math.min(...times)).toISOString(), Date.now()) || "-" : "-";
+    return `<p class="answer-line" data-answer-line>${esc(o.answerLine.replace(/\{n\}/g, String(counted.length)).replace(/\{oldest\}/g, oldest))}</p>`;
+  };
   const caption = () => (o.caption ? `<p class="kton-muted" data-area-caption>${esc(o.caption)}</p>` : "");
   // one line per rule this query checks: passed, findings (n), or not run (why)
   const ruleStates = (rows, why) =>
@@ -386,6 +404,8 @@ export function mount(el, ctx) {
       if (filterNote) filterHtml += `<span class="kton-muted" data-filter-note>${esc(filterNote)}</span>`;
       if (chosen) rows = rows.filter((r) => value(r[o.filterBy]) === chosen);
     }
+    // the answer line counts every row the filter keeps, not only the chunk drawn below (kton-review F1 on #530)
+    const answer = answerLine(rows);
     const stampMode = o.stamp === "section" || o.stamp === "hide" ? o.stamp : "column";
     const cols = (o.columns && o.columns.length ? o.columns : vars.filter((c) => !(c.endsWith("Label") && vars.includes(c.slice(0, -5))))).filter((c) => vars.includes(c)).filter((c) => !(stampMode !== "column" && c === "stamp") && c !== o.group);
     let body;
@@ -423,7 +443,7 @@ export function mount(el, ctx) {
     const page = paging
       ? `<div class="kton-pager" data-pager data-page="${back.length + 1}"><span class="kton-muted">Page ${back.length + 1} · rows ${back.length * pageSize + (rows.length ? 1 : 0)}–${back.length * pageSize + rows.length}</span>${back.length ? ` <button type="button" class="small" data-page-prev>Previous</button>` : ""}${pageSize && rows.length >= pageSize ? ` <button type="button" class="small" data-page-next>Next</button>` : ""}</div>`
       : "";
-    el.innerHTML = `${o.title ? `<h3 data-block-title>${esc(o.title)}</h3>` : ""}${reviewedNote()}${caption()}${filterHtml ? `<div class="kton-refine" data-filter>${filterHtml}</div>` : ""}${markLine(rows)}${ruleStates(rows)}${choices ? `<div class="kton-refine" data-refines>${choices}</div>` : ""}${body}${page}${actButtons()}`;
+    el.innerHTML = `${o.title ? `<h3 data-block-title>${esc(o.title)}</h3>` : ""}${answer}${reviewedNote()}${caption()}${filterHtml ? `<div class="kton-refine" data-filter>${filterHtml}</div>` : ""}${markLine(rows)}${ruleStates(rows)}${choices ? `<div class="kton-refine" data-refines>${choices}</div>` : ""}${body}${page}${actButtons()}`;
     for (const mb of el.querySelectorAll(".mb[data-lo]")) for (const k of ["lo", "hi", "pt", "t"]) mb.style.setProperty(`--${k}`, mb.dataset[k]);
     for (const b of el.querySelectorAll("button[data-art]")) {
       b.addEventListener("click", (ev) => {
@@ -809,10 +829,10 @@ export function tiers(shown, o = {}, narrow = false, known = () => true) {
   // narrowKeep: the columns that stay on line 1 when the block is narrow (in their order), the other line 1 columns go to the front of line 2
   const keep = Array.isArray(o.narrowKeep) && o.narrowKeep.length ? o.narrowKeep.filter((c) => line1.includes(c)) : null;
   if (narrow && keep && keep.length) {
-    line2 = [...line1.filter((c) => !keep.includes(c)).map((col) => ({ col })), ...line2];
+    line2 = [...line1.filter((c) => !keep.includes(c)).map((col) => ({ col, moved: true })), ...line2];
     line1 = line1.filter((c) => keep.includes(c));
   } else if (narrow && line1.length > 2) {
-    line2 = [...line1.slice(2).map((col) => ({ col })), ...line2];
+    line2 = [...line1.slice(2).map((col) => ({ col, moved: true })), ...line2];
     line1 = line1.slice(0, 2);
   }
   return { line1, line2, details };
@@ -970,6 +990,11 @@ function table(rows, cols, { o, esc, value, shortly, click, perRow, rowButtons, 
   const numeric = new Set(cols.filter((c) => isNumeric(c, rows, o.numeric ?? [])));
   const ages = new Set(o.age ?? []);
   const now = Date.now();
+  // muted rows (a value in the `muted` column) are drawn muted, not counted and last in their group; notCounted rows are only not counted
+  const isMuted = (r) => !!(o.muted && value(r[o.muted]));
+  const isUncounted = (r) => isMuted(r) || !!(o.notCounted && value(r[o.notCounted]));
+  const lastMuted = (rs) => (o.muted ? [...rs.filter((r) => !isMuted(r)), ...rs.filter(isMuted)] : rs);
+  if (!o.group) rows = lastMuted(rows);
   if (rg) for (const c of [rg.rate, rg.low, rg.n]) numeric.add(c);
   const section = o.stamp === "section" || o.stamp === "hide";
   const label = (c) => labels.get(c) ?? c;
@@ -1028,7 +1053,9 @@ function table(rows, cols, { o, esc, value, shortly, click, perRow, rowButtons, 
     // <column>Warn: a line the shell adds after the value in the warning colour (a failed pull: the words carry it); <column>WarnTip is its tooltip
     const wn = value(r[`${c}Warn`]);
     const warn = wn ? ` <span class="wb-mark" data-warn${value(r[`${c}WarnTip`]) ? ` data-tip="${esc(value(r[`${c}WarnTip`]))}"` : ""}>\u00b7 ${esc(wn)}</span>` : "";
-    const text = hex ? `<span class="hash" tabindex="0" role="button" title="${esc(full)}" data-copy="${esc(full)}">${esc(shortHex(full))}</span>` : `<span${tip}>${esc(shown)}</span>`;
+    const text0 = hex ? `<span class="hash" tabindex="0" role="button" title="${esc(full)}" data-copy="${esc(full)}">${esc(shortHex(full))}</span>` : `<span${tip}>${esc(shown)}</span>`;
+    // <column>Muted: a value there draws this cell muted (a state that is not a warning: "not reviewed")
+    const text = value(r[`${c}Muted`]) ? `<span class="kton-muted" data-muted>${text0}</span>` : text0;
     return { attrs: `${num ? ' class="r" data-number' : ""}${o.group ? " data-ind" : ""}`, inner: `${text}${mark}${warn}${marker}${lead}` };
   };
   const anyDetail = (r) => T.details.some((d) => value(r[d.col])) || (o.actsIn === "details" && perRow && !!value(r[o.target]));
@@ -1046,7 +1073,10 @@ function table(rows, cols, { o, esc, value, shortly, click, perRow, rowButtons, 
         // a short item ("Age 6 d") keeps its width; only a long one shrinks and ellipsizes (S3)
         const plain = String(inner).replace(/<[^>]*>/g, "").replace(/&(amp|lt|gt|quot|#39);/g, (_m, e) => ({ amp: "&", lt: "<", gt: ">", quot: '"', "#39": "'" })[e]); // the text, not its escaped form
         const short = isShort(`${d.label ?? label(d.col)} ${plain}`) && !ell.has(d.col);
-        return `<span class="l2i${short ? " l2-short" : ""}" data-col="${esc(d.col)}"${ell.has(d.col) ? " data-ell" : ""}><span class="l2l">${esc(d.label ?? label(d.col))}</span> ${inner}</span>`;
+        // narrowValues: a column that moved up from line 1 shows its value only
+        const nv = [].concat(o.narrowValues ?? []);
+        const lead = d.moved && (nv.includes("yes") || nv.includes(d.col)) ? "" : `<span class="l2l">${esc(d.label ?? label(d.col))}</span> `;
+        return `<span class="l2i${short ? " l2-short" : ""}" data-col="${esc(d.col)}"${ell.has(d.col) ? " data-ell" : ""}>${lead}${inner}</span>`;
       })
       .join("");
   const inlineActs = perRow && o.actsIn !== "details";
@@ -1071,7 +1101,9 @@ function table(rows, cols, { o, esc, value, shortly, click, perRow, rowButtons, 
   };
   const tr = (r) => {
     const n = i++;
-    const l2own = line2Of(r);
+    // a muted row: its value is the first item of line 2
+    const note = isMuted(r) ? `<span class="l2i l2-note" data-muted-note>${esc(value(r[o.muted]))}</span>` : "";
+    const l2own = note + line2Of(r);
     const hl = hostLine(r);
     // a marker (an approval whose file or lines changed since) that the cell has no room for starts line 2 instead, still in the warning
     // colour, with the same words and tooltip: a container query on the block shows one place or the other, so a row never gets a third line
@@ -1094,9 +1126,9 @@ function table(rows, cols, { o, esc, value, shortly, click, perRow, rowButtons, 
       acts = `<td data-acts class="acts"${l2 ? ' rowspan="2"' : ""}><div class="acts-stack">${b}</div></td>`;
     }
     const target = click && value(r[click]) ? value(r[click]) : "";
-    const rowCls = [l2 ? "has2" : "", target ? "kton-clickable" : ""].filter(Boolean).join(" ");
+    const rowCls = [l2 ? "has2" : "", target ? "kton-clickable" : "", isMuted(r) ? "row-muted" : ""].filter(Boolean).join(" ");
     const main = `<tr data-row="${n}"${rowCls ? ` class="${rowCls}"` : ""}${target ? ` tabindex="0" data-target="${esc(target)}"` : ""}>${actsFirst ? acts : ""}${cells.join("")}${actsFirst ? "" : acts}</tr>`;
-    return `${main}${l2 ? `<tr class="l2${l2own || hl ? "" : " l2-mark-only"}${target ? " kton-clickable" : ""}" data-l2="${n}"${l2own || markL2 ? "" : " hidden data-host-l2"}${target ? ` data-target="${esc(target)}"` : ""}><td colspan="${line1.length}"><div class="l2g" title="${esc(plainText(l2.replace(/<span class="wb-mark wb-mark-inline"[\s\S]*?<\/span>/g, "")))}">${l2}</div></td></tr>` : ""}${det ? detailRow(r, n, width) : ""}`;
+    return `${main}${l2 ? `<tr class="l2${l2own || hl ? "" : " l2-mark-only"}${isMuted(r) ? " row-muted" : ""}${target ? " kton-clickable" : ""}" data-l2="${n}"${l2own || markL2 ? "" : " hidden data-host-l2"}${target ? ` data-target="${esc(target)}"` : ""}><td colspan="${line1.length}"><div class="l2g" title="${esc(plainText(l2.replace(/<span class="wb-mark wb-mark-inline"[\s\S]*?<\/span>/g, "")))}">${l2}</div></td></tr>` : ""}${det ? detailRow(r, n, width) : ""}`;
   };
   tableSeq++;
   let tbody;
@@ -1106,11 +1138,12 @@ function table(rows, cols, { o, esc, value, shortly, click, perRow, rowButtons, 
     const sumName = o.groupSum ? label(o.groupSum).toLowerCase() : "";
     const ordered = rows.slice();
     const groups = groupRows(ordered, o.group, o.groupSum);
+    for (const g of groups) g.rows = lastMuted(g.rows);
     rows = groups.flatMap((g) => g.rows); // the row index follows the drawn order
     tbody = groups
       .map((g) => {
         const name = glabels.get(g.group) ?? (/^[a-z][a-z -]*$/.test(g.group) ? g.group.charAt(0).toUpperCase() + g.group.slice(1) : g.group || "—");
-        const counted = o.notCounted ? g.rows.filter((x) => !value(x[o.notCounted])).length : g.rows.length;
+        const counted = g.rows.filter((x) => !isUncounted(x)).length;
         const count = o.groupCount === "hide" || (counted === 0 && g.rows.length > 0) ? "" : `${counted} ${unit}${counted === 1 ? "" : "s"}`;
         const sum = o.groupSum ? `${g.sum.toLocaleString("en")} ${sumName}` : "";
         const meta = [count, sum].filter(Boolean).join(" · ");

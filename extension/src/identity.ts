@@ -288,3 +288,8 @@ export async function claimKeyId(hint: IdentityHint | undefined, keyName: string
   }
   return { ok: true, keyId: id, checkedByDoctor: false };
 }
+
+/** The person's short name from the setting kton.identity.personName: trimmed (a padded value is the same name), "" when it is none. */
+export function personNameOf(v: unknown): string {
+  return typeof v === "string" ? v.trim() : "";
+}

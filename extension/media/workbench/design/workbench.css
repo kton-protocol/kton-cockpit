@@ -230,6 +230,11 @@ html { scroll-padding-top: calc(var(--wb-top-h, 0px) + 8px); }
    (a clicked section landed a bar height too low, so the nav marked the section before it) */
 .wb-design section.kton-part { margin: 0; min-width: 0; }
 .wb-design section.kton-part[data-level="1"] { padding: 22px 0 6px; border-top: 1px solid var(--wb-hairline); margin-top: 18px; }
+/* the first part has nothing above it to separate from: no rule over the title */
+.wb-design section.kton-part[data-level="1"]:first-of-type { border-top: 0; margin-top: 0; }
+/* a muted row (the muted option): the whole row in the muted colour; its line-2 note leads */
+tr.row-muted > td, tr.row-muted > td a { color: var(--wb-muted); }
+.answer-line { margin: 2px 0 8px; color: var(--wb-muted); }
 .wb-design section.kton-part[data-level="1"].wb-group { padding: 0; }
 /* the part that holds the view's head is the top of the page: no rule and no band above the eyebrow */
 .wb-design section.kton-part[data-level="1"]:has(.wb-head) { border-top: 0; margin-top: 0; padding-top: 0; }
@@ -484,8 +489,9 @@ span.disc.ph { display: inline-block; width: 14px; }
 tr.det > td { background: var(--wb-surface); }
 tr.det[hidden] { display: none; }
 dl.det-dl { grid-template-columns: max-content minmax(0, 1fr) max-content minmax(0, 1fr); margin: 2px 0; }
-.tbl-wrap.narrow dl.det-dl { grid-template-columns: minmax(0, 1fr); gap: 0; }
-.tbl-wrap.narrow dl.det-dl dd { margin: 0 0 4px; }
+/* details stay label | value at every width, as at 1600 (a pair per line when narrow) */
+.tbl-wrap.narrow dl.det-dl { grid-template-columns: fit-content(40%) minmax(0, 1fr); gap: 2px 10px; }
+.tbl-wrap.narrow dl.det-dl dt { overflow-wrap: anywhere; }
 tr.det .actions { margin-top: 6px; }
 .hash { font-family: var(--wb-mono); cursor: copy; border-bottom: 1px dotted var(--wb-muted); }
 .note-marker { margin-left: 6px; cursor: help; }
@@ -546,7 +552,7 @@ body > .wb-warning { position: sticky; top: 0; z-index: 30; }
 .kton-tablist [role="tab"] { white-space: normal; text-align: left; }
 dl.kton-card.kton-tiles > div { min-width: min(88px, 100%); }
 @container view (max-width: 360px) {
-  dl.kv, dl.kton-card, .kton-card-fields, dl.det-dl, .tbl-wrap.narrow dl.det-dl { grid-template-columns: minmax(0, 1fr); }
+  dl.kv, dl.kton-card, .kton-card-fields { grid-template-columns: minmax(0, 1fr); }
   dl.kton-card.kton-tiles { gap: 6px 12px; }
   dl.kton-card.kton-tiles > div { flex: 1 1 100%; display: flex; justify-content: space-between; align-items: baseline; min-width: 0; }
   table.kton-table td, table.kton-table th, table.kton-table td[data-col]:first-child { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
@@ -564,7 +570,6 @@ dl.kton-card.kton-tiles > div { min-width: min(88px, 100%); }
 @container view (max-width: 559px) {
   dl.kv, dl.kton-card:not(.kton-tiles) { grid-template-columns: minmax(0, 1fr); gap: 0; }
   dl.kv dd, dl.kton-card:not(.kton-tiles) dd { margin: 0 0 4px; }
-  dl.det-dl { grid-template-columns: minmax(0, 1fr); }
 }
 
 /* the push block (viewers/push): header answer first, the act and why it is off above the list; two lines per commit */

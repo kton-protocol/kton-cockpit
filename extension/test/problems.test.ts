@@ -512,3 +512,18 @@ test("filterDefault \"$me\": the host resolves it to this window's names (filter
   assert.equal(out[1]?.options?.["filterMe"], undefined);
   assert.equal(out[2]?.options, undefined);
 });
+
+test("reviews waiting: a repository that cannot be read is a workbench problem 'Repository <repo> can't be read: <why>' (kind source), cleared when it reads again", async () => {
+  const w = world(() => []);
+  let appReads = false;
+  const area = w.area as unknown as { path: { reviewedState?: (repo: string) => Promise<unknown> }; reviewsWaiting(spec: unknown, ref: unknown): Promise<{ ok: boolean; rows?: Array<Record<string, string>> }> };
+  area.path.reviewedState = async (repo: string) => (repo === "app-x" && !appReads ? { why: "main is no branch of app-x" } : { commits: [], missing: [] });
+  const spec = { reviews: "qa/reviews", repos: [{ lane: "a", repo: "app-x", head: "main" }, { lane: "b", repo: "tools", head: "main" }] };
+  const ref = { package: "qa", id: "waiting", format: "rows" as const };
+  const first = await area.reviewsWaiting(spec, ref);
+  assert.equal(first.rows?.[0]?.["status"], "unavailable");
+  assert.deepEqual(w.problems.visible().map((p) => [p.kind, p.where, p.message]), [["source", "app-x", "Repository app-x can't be read: no branch main in app-x"]]);
+  appReads = true;
+  await area.reviewsWaiting(spec, ref);
+  assert.equal(w.problems.size, 0, "it reads again: the problem is gone");
+});

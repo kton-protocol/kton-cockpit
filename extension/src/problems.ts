@@ -2,7 +2,7 @@
 // toast a failure, and clear(key) when the condition ends. A repeat of the same key updates one entry (count, last time); a hidden problem
 // stays hidden until its message changes and is not counted. The status item and the list read visible().
 
-export type ProblemKind = "tree" | "package" | "view" | "sessions" | "index" | "templates" | "binary";
+export type ProblemKind = "tree" | "package" | "view" | "sessions" | "index" | "templates" | "binary" | "source";
 
 export interface ProblemReport {
   /** identifies the condition: a repeat of a key updates one entry */
