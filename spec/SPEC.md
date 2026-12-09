@@ -1723,7 +1723,8 @@ and serve's `federation/list` carry it per source as `pull` (absent when none is
   > `TestFederation_AnOwnRegistryThatCannotBeReadStillFails`, `TestInputs_ReadPastNamesASourceOnceAndFetchesItOnce`,
   > `TestWorkflowPropose_TheTextFormNamesASourceItCouldNotRead`, `TestListen_RulesReadPastASourceRefuseThePass`,
   > `TestSayOverview_ReadsPastASourceItCannotReadAndSaysIt`, `TestFoton_ReadsPastASourceItCannotReadAndNamesIt`,
-  > `TestRunNewFrom_ReadsPastASourceItCannotReadAndSaysIt`, `TestSparql_ASourceThatCannotBeReadIsNamedAndTheRestAnswers`.
+  > `TestRunNewFrom_ReadsPastASourceItCannotReadAndSaysIt`, `TestSparql_ASourceThatCannotBeReadIsNamedAndTheRestAnswers`,
+  > `TestRunList_ReadsPastASourceItCannotReadAndSaysItOnce`.
 
 - A source MAY yield more than one registry — a place holding several participants side by side
   (a site and the packages installed in it, each with its own records). Each is read as it is; none
