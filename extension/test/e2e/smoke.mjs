@@ -2418,6 +2418,40 @@ if (seed.w?.proposal && selected("W")) {
     await closeEditors();
   });
 
+  await step("W", 20, "commit pick (D25 Q2): on Compose reviews, Pick… on the ref field lists Recent in app (the mirror's commits), fills <repo>@<40 hex> with its name first, and the live check reads the commit, flags one this host cannot read and says nothing of a file path", async () => {
+    if (!existsSync(`${WORK}/bin/scope-host`)) return void console.log("skipped W.20: the commit pick reads the repositories host.json maps (KTONPKG_HOST_REF is not set)");
+    await closeEditors();
+    await runCommand("kton workbench: compose");
+    await pickQuick("reviews");
+    const f = await frameWith("Compose reviews");
+    const field = f.locator('[data-testid="field-ref"]');
+    await f.locator('button[data-pick="ref"]').click();
+    await page.locator(".quick-input-titlebar").getByText("Commit to review").first().waitFor({ timeout: 30000 });
+    check((await page.locator(".quick-input-box input").first().getAttribute("placeholder")) === "Type a subject, author or hex", "the pick's placeholder reads 'Type a subject, author or hex'");
+    await until("the Recent group of the mirror", async () => (await page.locator(".quick-input-list").getByText("Recent in app", { exact: true }).count()) > 0, 30000);
+    const item = page.locator(".quick-input-list .monaco-list-row", { hasText: "later" }).first();
+    const itemText = ((await item.innerText()) ?? "").replace(/\s+/g, " ");
+    check(/app@[0-9a-f]{7}/.test(itemText), "the item names its commit as '<repo>@<7 hex>'", "app@xxxxxxx", itemText);
+    await item.click();
+    let value = "";
+    await until("the field holds <repo>@<40 hex>", async () => {
+      value = await field.inputValue();
+      return /^app@[0-9a-f]{40}$/.test(value);
+    }, 20000);
+    const label = ((await f.locator('[data-picked-for="ref"]').textContent()) ?? "").trim();
+    check(/^later · app@[0-9a-f]{7}$/.test(label) && label.endsWith(value.slice(4, 11)), "the field's label names the commit first: 'later · app@<7 hex>'", "later · app@xxxxxxx", label);
+    const refs = f.locator('[data-refs-for="ref"]');
+    await until("the live check reads the commit", async () => (await refs.locator('[data-ref="commit"]').count()) === 1, 20000);
+    check(((await refs.innerText()) ?? "").includes("Commit referenced") && ((await refs.locator('[data-ref="commit"]').innerText()) ?? "").includes("later"), "'Commit referenced' names the commit's subject");
+    await field.fill(`app@${"e".repeat(40)}`);
+    await until("a commit this host cannot read is flagged", async () => (await refs.locator('[data-ref="unreadable"]').count()) === 1, 20000);
+    check(((await refs.locator('[data-ref="unreadable"]').innerText()) ?? "").replace(/\s+/g, " ").trim() === "[app@eeeeeee] can't be read on this host", "the warning line reads '[app@eeeeeee] can't be read on this host'");
+    await field.fill("docs/spec a.md");
+    await until("a file path gets no line", async () => ((await refs.innerText()) ?? "").trim() === "", 20000);
+    await shot("w-commit-pick", { sel: '[data-refs-for="ref"]' });
+    await closeEditors();
+  });
+
   await step("X", 1, "status bar: a status-item answers a line per target; a target whose check is older than its limit says 'status check stopped', never down", async () => {
     const bar = status().locator(".statusbar-item", { hasText: "target-a" }).first();
     await bar.waitFor({ timeout: 90000 });

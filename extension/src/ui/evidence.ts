@@ -75,6 +75,15 @@ export interface ActPick {
   readonly run?: string;
   readonly test?: string;
   readonly rows: () => Promise<Row[]>;
+  /** pickCommit: a commit field (D25 Q2): what the act's row names, the commits waiting for review, and the declaration's flags */
+  readonly commit?: {
+    readonly repo?: string;
+    readonly commit?: string;
+    readonly recent: boolean;
+    readonly free: boolean;
+    readonly waiting: () => Promise<ReadonlyArray<{ repo: string; commit: string; title: string; author: string; since: string; review: string }>>;
+    readonly repos: () => ReadonlyArray<{ repo: string; head: string }>;
+  };
 }
 
 /** A claim id of any form a query answers (`https://kton.dev/o/<hex>`, `sha256:<hex>`, the hex) as `sha256:<hex>`; undefined when it is none. */

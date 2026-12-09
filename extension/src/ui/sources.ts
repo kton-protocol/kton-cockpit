@@ -434,3 +434,50 @@ export async function textAtCommit(mirrors: string, repo: string, commit: string
   const r = await readAtCommit(mirrors, t, aliases);
   return "bytes" in r ? r.bytes.toString("utf8") : undefined;
 }
+
+/** One commit as the pick and the check show it. */
+export interface CommitFact {
+  readonly sha: string;
+  readonly subject: string;
+  readonly author: string;
+  readonly date: string;
+}
+const noMirror = (repo: string): { why: string } => ({ why: `source not available on this host: ${repo} has no mirror here` });
+
+/**
+ * The mirror folder of `repo` when it is a git repository of its own: a folder with no git inside (even one inside another repository)
+ * is "no mirror", never an error and never the parent's history.
+ */
+async function mirrorRepo(mirrors: string, repo: string, aliases: Readonly<Record<string, string>>): Promise<((args: string[]) => Promise<string | undefined>) | undefined> {
+  if (!mirrors || !NAME.test(repo)) return undefined;
+  const dir = mirrorDir(mirrors, repo, aliases);
+  const git = (args: string[]) => new Promise<string | undefined>((res) => execFile("git", ["-C", dir, ...args], { encoding: "utf8", maxBuffer: 16 * 1024 * 1024, shell: false, windowsHide: true }, (err, o) => res(err ? undefined : String(o))));
+  const bare = (await git(["rev-parse", "--is-bare-repository"]))?.trim();
+  if (bare === "true") return git;
+  if (bare === "false" && (await git(["rev-parse", "--show-prefix"]))?.trim() === "") return git;
+  return undefined;
+}
+const FORMAT = "--format=%H%x1f%s%x1f%an%x1f%aI";
+const factOf = (l: string): CommitFact => {
+  const [sha = "", subject = "", author = "", date = ""] = l.split("\x1f");
+  return { sha, subject, author, date };
+};
+
+/** The newest `n` commits of a branch (every branch when none is named) of a mirror, read-only; or why the mirror is not here. */
+export async function recentCommits(mirrors: string, repo: string, branch: string | undefined, n: number, aliases: Readonly<Record<string, string>> = {}): Promise<{ commits: CommitFact[] } | { why: string }> {
+  const git = await mirrorRepo(mirrors, repo, aliases);
+  if (!git) return noMirror(repo);
+  if (branch !== undefined && (!/^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(branch) || branch.includes(".."))) return { why: "the branch is not plain" };
+  const out = await git(["log", "--no-color", `--max-count=${Math.max(1, Math.min(200, Math.trunc(n)))}`, FORMAT, branch ?? "--all", "--"]);
+  if (out === undefined) return branch !== undefined ? { why: `${branch} is no branch of ${repo}` } : noMirror(repo);
+  return { commits: out.split("\n").filter(Boolean).map(factOf) };
+}
+
+/** One commit of a mirror by its full id, read-only; undefined when the mirror or the commit is not here. */
+export async function commitFact(mirrors: string, repo: string, sha: string, aliases: Readonly<Record<string, string>> = {}): Promise<CommitFact | undefined> {
+  if (!/^[0-9a-f]{40}$/.test(sha)) return undefined;
+  const git = await mirrorRepo(mirrors, repo, aliases);
+  const out = git ? await git(["log", "-1", "--no-color", FORMAT, `${sha}^{commit}`, "--"]) : undefined;
+  const line = out?.split("\n").find(Boolean);
+  return line ? factOf(line) : undefined;
+}

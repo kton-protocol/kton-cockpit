@@ -17,6 +17,7 @@ import { bindVars, typedTerm, varValuesOf } from "../../media/kton-web/core/kton
 import type { Control, Loaded } from "../packages/model.js";
 import type { BoundTerm } from "../transport/port.js";
 import { parsePickArtifact, type PickDecl } from "../ui/evidence.js";
+import { parsePickCommit } from "../ui/commits.js";
 import { requireReviewedOf } from "../ui/annotate.js";
 import { HOST_CAPABILITY, performHostAct, type HostActDecl, type HostBackend } from "../host-actions.js";
 import { frameAnswer, type SourceRef } from "../host-sources.js";
@@ -80,7 +81,7 @@ export interface Backend {
    * sign@1 / record@1 through the shell's one sign path (C1.4): the dialog for a decision, none for a record. `signed`
    * is called with the claim id and the fields as signed (what the person may have edited), once it is signed.
    */
-  act(control: Control, about: string, fields: Readonly<Record<string, string>>, title: string, proposed?: Readonly<Record<string, string>>, signed?: (s: Signed) => void, asks?: readonly AskEach[], check?: CheckAgainst, review?: import("../ui/annotate.js").RequireReviewed & { readonly package: string }, defaults?: Readonly<Record<string, string>>, picks?: readonly ResolvedPick[]): Promise<"signed" | "cancelled" | "failed">;
+  act(control: Control, about: string, fields: Readonly<Record<string, string>>, title: string, proposed?: Readonly<Record<string, string>>, signed?: (s: Signed) => void, asks?: readonly AskEach[], check?: CheckAgainst, review?: import("../ui/annotate.js").RequireReviewed & { readonly package: string }, defaults?: Readonly<Record<string, string>>, picks?: readonly (ResolvedPick | ResolvedCommitPick)[]): Promise<"signed" | "cancelled" | "failed">;
   /**
    * sign@1 for several rows of one decision control behind ONE dialog (batch signing): the person sees all of them and
    * consents once. Each item is checked exactly as a single act is; if any fails, none is signed. `signedEach` is called
@@ -285,6 +286,8 @@ export function nudgeFor(options: Readonly<Record<string, unknown>> | undefined,
  */
 /** A `pickArtifact` declaration with the values its row gives: the run (and the row's own test) the pick reads. */
 export type ResolvedPick = PickDecl & { readonly run?: string; readonly test?: string };
+/** A `pickCommit` declaration with the repository and commit its row names (the values of the declared columns). */
+export type ResolvedCommitPick = { readonly kind: "commit"; readonly field: string; readonly repo?: string; readonly commit?: string; readonly recent: boolean; readonly free: boolean };
 
 export interface AskEach {
   readonly field: string;
@@ -1061,7 +1064,7 @@ export class CompositionHost {
     if (new Set(targets).size !== targets.length) throw new Refused("a batch names a row twice");
     if (!this.backend.actBatch) throw new Refused("this host does not sign several claims at once");
     const useOf = this.plan.uses.find((x) => x.key === i.from) as { options?: Record<string, unknown>; query?: { package?: string } } | undefined;
-    if (askEachOf(useOf?.options, c.name).length || parsePickArtifact(useOf?.options?.["pickArtifact"], c.name).decls.length || checkAgainstOf(useOf?.options, c.name, useOf?.query?.package ?? this.plan.root.package) || requireReviewedOf(useOf?.options)) {
+    if (askEachOf(useOf?.options, c.name).length || parsePickArtifact(useOf?.options?.["pickArtifact"], c.name).decls.length || parsePickCommit(useOf?.options?.["pickCommit"], c.name).decls.length || checkAgainstOf(useOf?.options, c.name, useOf?.query?.package ?? this.plan.root.package) || requireReviewedOf(useOf?.options)) {
       throw new Refused(`${i.from}: its ${c.name} act asks per key, picks evidence, checks its values or requires reviewed commits: those are steps of a single claim, so it has no batch`);
     }
     const declared = declaredChoices(useOf as PlanUse | undefined, checked.act);
@@ -1172,7 +1175,10 @@ export class CompositionHost {
         const review = rr ? { ...rr, package: useOf?.query?.package ?? this.plan.root.package } : undefined;
         // pickArtifact: the run a declared field is picked from is a column of the act's row (an empty value: no run)
         const rowFor = (col: string) => servedFor?.map((x) => x[col]).find((v) => v !== undefined && v !== "");
-        const picks: ResolvedPick[] = pa.decls.map((d) => ({ ...d, ...(rowFor(d.column) !== undefined ? { run: rowFor(d.column) as string } : {}), ...(rowFor("test") !== undefined ? { test: rowFor("test") as string } : {}) }));
+        const pc = parsePickCommit(useOf?.options?.["pickCommit"], c.name);
+        if (pc.errors.length) return refuse(pc.errors[0] as string);
+        const commitPicks: ResolvedCommitPick[] = pc.decls.map((d) => ({ kind: "commit", field: d.field, recent: d.recent, free: d.free, ...(d.repo && rowFor(d.repo) ? { repo: rowFor(d.repo) as string } : {}), ...(d.commit && rowFor(d.commit) ? { commit: rowFor(d.commit) as string } : {}) }));
+        const picks: Array<ResolvedPick | ResolvedCommitPick> = [...commitPicks, ...pa.decls.map((d) => ({ ...d, ...(rowFor(d.column) !== undefined ? { run: rowFor(d.column) as string } : {}), ...(rowFor("test") !== undefined ? { test: rowFor("test") as string } : {}) }))];
         const r = await this.backend.act(c, this.aboutOf(i, checked.act), actFields, `${checked.act.label}: ${this.plan.root.package}/${this.plan.root.composition}`, proposed, (s) => (made = s), asks.length ? asks : undefined, check, review, Object.keys(defaults).length ? defaults : undefined, picks.length ? picks : undefined);
         if (r === "failed") return refuse(c.kind === "decision" ? "not signed (see the sign dialog)" : "not recorded");
         const keyLine = c.kind === "decision" ? "Signed with the person key (test-only)." : "Recorded with the agent key.";

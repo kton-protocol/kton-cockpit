@@ -47,7 +47,9 @@ export interface SignPlan {
   /** the evidence the view session opened (offered for lookedAt): listed in the dialog before signing */
   readonly opened?: readonly string[];
   /** evidence picked from a run's artifacts (B12): per field a label (name · kind · run), the references joined to lookedAt, and notes. Shown in the dialog only: not signed, not in the digest. */
-  readonly picked?: { readonly labels: Readonly<Record<string, string>>; readonly refs: readonly string[]; readonly notes: readonly string[] };
+  readonly picked?: { readonly labels: Readonly<Record<string, string>>; readonly refs: readonly string[]; readonly notes: readonly string[]; /** the fields picked as a commit (pickCommit): checked under "Commit referenced" */ readonly commitFields?: readonly string[] };
+  /** the commit a commit field holds and what the window can say of it (D25 Q2): shown in the dialog, never signed, not in the digest, never blocking */
+  readonly commit?: import("./ui/commits.js").CommitLine;
   /** the ids found in the prose fields and what the window knows of each (D25): shown in the dialog under the text, never signed, not in the digest, never blocking */
   readonly references?: readonly import("./ui/refs.js").RefLine[];
   /** what the values were checked against before the dialog (option checkAgainst): shown in the dialog, digested */

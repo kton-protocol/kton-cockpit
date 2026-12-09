@@ -24,6 +24,7 @@ import type { Subject } from "../composition/slots.js";
 import type { Control, MirrorPackage, ViewerTree } from "../packages/model.js";
 import type { TreeNode, UiHost } from "./host.js";
 import type { Queries, Row } from "./queries.js";
+import { commitSectionHtml, isCommitField, checkCommitRef, commitLabel, commitPickItems, commitPickTitle, FREE_HEX, openedCommits, parseCommitRef, type CommitCand, type CommitFacts } from "./commits.js";
 import { OpenedRefs, insertionOf, isProseField, isRefField, refLinesHtml, refPickItems, resolveFieldRefs, resolveRefs, type Known, type RefCandidate } from "./refs.js";
 import { idOf, kindOf, rowsOf } from "./queries.js";
 import { ageText, isNoted, isThisWindow, namedForMe, notedOf, oldestFirst, waitingAnswers } from "./waiting.js";
@@ -1580,6 +1581,14 @@ export class Workbench {
       } catch (e) {
         this.host.log(`references: not checked (${describe(e)})`);
       }
+      // a commit field (picked, or the template's own): what the window can read of it, said under "Commit referenced" (never blocking)
+      try {
+        const k = Object.keys(shownPlan.fields).find((f) => shownPlan.picked?.commitFields?.includes(f) || isCommitField(shownPlan.template, f));
+        const line = k !== undefined ? await checkCommitRef(shownPlan.fields[k] ?? "", (r, s) => this.commitFactOf(r, s)) : undefined;
+        if (line) shownPlan = { ...shownPlan, commit: line };
+      } catch (e) {
+        this.host.log(`commit: not checked (${describe(e)})`);
+      }
       const yes = await this.host.signDialog(dialogId, title, signDialogDetail(shownPlan, who), `${this.identity.hintName} (${this.identity.person.keyName})`, { plan: shownPlan, signer: who });
       if (!yes) {
         this.host.log(`not signed: the dialog was closed (${p.value.template} about ${p.value.subject})`);
@@ -1677,7 +1686,7 @@ export class Workbench {
     const keys = new Set((into?.asks ?? []).map((a) => a.key));
     const recordProposed = Object.fromEntries(Object.entries(proposed).filter(([k]) => keys.has(k)));
     // evidence picked from the run's artifacts (pickArtifact): before anything is asked, and a declared field is never an input box
-    const pickedEv = await this.pickEvidence(control, tpl, into?.picks);
+    const pickedEv = await this.pickEvidence(control, tpl, into?.picks, into?.opened);
     if (!pickedEv) return "cancelled";
     if (pickedEv.refs.length && tpl?.fields["lookedAt"]) proposed["lookedAt"] = [...new Set([...(proposed["lookedAt"] ?? "").split(/\s+/).filter(Boolean), ...pickedEv.refs])].join(" ");
     // a declared field is only ever what was picked: neither the frame's value nor a proposal (an input box's default) nor a per-key ask reaches it
@@ -1716,7 +1725,77 @@ export class Workbench {
         }
       }
     }
-    return this.signThroughDialog({ kind: "sign", about, fields: fieldsToSign, ...(into?.scope ? { scope: into.scope } : {}), ...(opened ? { opened } : {}), ...(checks ? { checks } : {}), ...(pickedEv.refs.length || Object.keys(pickedEv.labels).length ? { picked: { labels: pickedEv.labels, refs: pickedEv.refs, notes: pickedEv.notes } } : {}) }, control, title, expect, into?.signed);
+    return this.signThroughDialog({ kind: "sign", about, fields: fieldsToSign, ...(into?.scope ? { scope: into.scope } : {}), ...(opened ? { opened } : {}), ...(checks ? { checks } : {}), ...(pickedEv.refs.length || Object.keys(pickedEv.labels).length ? { picked: { labels: pickedEv.labels, refs: pickedEv.refs, notes: pickedEv.notes, ...(pickedEv.commitFields.length ? { commitFields: pickedEv.commitFields } : {}) } } : {}) }, control, title, expect, into?.signed);
+  }
+
+  /** One commit's facts as the check and the label say them (read-only git over the mirrors); undefined: this host cannot read it. */
+  private async commitFactOf(repo: string, sha: string): Promise<CommitFacts> {
+    return this.host.commitFact ? ((await this.host.commitFact(repo, sha)) ?? undefined) : undefined;
+  }
+
+  /**
+   * pickCommit (D25 Q2): a commit field is picked, never typed: "On this row", "Waiting for review", "Opened in this view" and, when the
+   * declaration says `|recent` (always in Compose), "Recent in <repo>". `|free` ends with "Type something else…". A single commit on
+   * the row is preselected. value undefined with a result: the pick was left empty (no change); undefined: cancelled.
+   */
+  private async pickCommitField(template: string | undefined, p: ActPick, opened: readonly string[]): Promise<{ value?: string; label: string } | undefined> {
+    const spec = p.commit as NonNullable<ActPick["commit"]>;
+    if (!this.host.pickReference) {
+      this.host.error("This window cannot pick a commit; nothing was filled.");
+      return undefined;
+    }
+    const cands = await this.commitCandidates({ ...(spec.repo ? { repo: spec.repo } : {}), ...(spec.commit ? { commit: spec.commit } : {}) }, { waiting: spec.waiting, repos: spec.repos(), opened, recent: spec.recent });
+    const { items, preselect } = commitPickItems(cands.cands, Date.now(), { noMirror: cands.noMirror, free: spec.free });
+    if (!items.some((i) => i.kind === "item")) {
+      this.host.info(spec.free ? "No commits to pick here." : "No commits to pick here: nothing is waiting, opened or on the row.");
+      return undefined;
+    }
+    for (;;) {
+      const hex = await this.host.pickReference(commitPickTitle(template, p.field), "Type a subject, author or hex", items, preselect);
+      if (!hex) return undefined;
+      if (hex === FREE_HEX) {
+        const typed = await this.host.input(`${p.field}: the commit, a file path or other text`);
+        if (typed === undefined) continue;
+        const v = typed.trim();
+        const ref = parseCommitRef(v);
+        const fact = ref ? await this.commitFactOf(ref.repo, ref.sha) : undefined;
+        return { value: v, label: ref ? commitLabel({ ...ref, ...(fact ? { subject: fact.subject } : {}) }) : v };
+      }
+      const ref = parseCommitRef(hex);
+      if (!ref) continue;
+      const c = cands.cands.find((x) => x.repo === ref.repo && x.sha === ref.sha);
+      return { value: hex, label: commitLabel({ ...ref, ...(c?.subject ? { subject: c.subject } : {}) }) };
+    }
+  }
+
+  /** The candidates of a commit pick: the row's commit, the waiting ones, the opened ones and, when asked, the recent ones of each repository. */
+  private async commitCandidates(row: { repo?: string; commit?: string }, o: { waiting?: () => Promise<ReadonlyArray<{ repo: string; commit: string; title: string; author: string; since: string; review: string }>>; repos: ReadonlyArray<{ repo: string; head: string }>; opened: readonly string[]; recent: boolean }): Promise<{ cands: CommitCand[]; noMirror: string[] }> {
+    const cands: CommitCand[] = [];
+    const noMirror: string[] = [];
+    if (row.repo && row.commit && /^[0-9a-f]{40}$/.test(row.commit)) {
+      const f = await this.commitFactOf(row.repo, row.commit);
+      cands.push({ group: "row", repo: row.repo, sha: row.commit, subject: f?.subject ?? "", author: f?.author ?? "", date: f?.date ?? "" });
+    }
+    if (o.waiting) {
+      try {
+        for (const w of await o.waiting()) if (/^[0-9a-f]{40}$/.test(w.commit)) cands.push({ group: "waiting", repo: w.repo, sha: w.commit, subject: w.title, author: w.author, date: w.since, review: w.review ? (/^reviewed/.test(w.review) ? "reviewed" : "not reviewed") : "not reviewed" });
+      } catch (e) {
+        this.host.log(`commit pick: the waiting commits could not be read (${describe(e)})`);
+      }
+    }
+    for (const x of o.opened.length ? openedCommits(o.opened) : []) {
+      if (row.repo && x.repo !== row.repo) continue;
+      const f = await this.commitFactOf(x.repo, x.sha);
+      cands.push({ group: "opened", repo: x.repo, sha: x.sha, subject: f?.subject ?? "", author: f?.author ?? "", date: f?.date ?? "" });
+    }
+    if (o.recent && this.host.recentCommits) {
+      for (const r of [...new Map(o.repos.map((x) => [x.repo, x])).values()]) {
+        const got = await this.host.recentCommits(r.repo, undefined, 30);
+        if ("why" in got) noMirror.push(r.repo);
+        else for (const c of got.commits) cands.push({ group: "recent", repo: r.repo, sha: c.sha, subject: c.subject, author: c.author, date: c.date });
+      }
+    }
+    return { cands, noMirror };
   }
 
   /**
@@ -1725,12 +1804,29 @@ export class Workbench {
    * bytes are checked against its claim when this window has the artifacts folder; a mismatch fills nothing and stops the act.
    * Undefined: cancelled or refused (the reason was shown).
    */
-  private async pickEvidence(control: ControlInfo, tpl: TemplateInfo | undefined, picks: readonly ActPick[] | undefined): Promise<{ fields: Record<string, string>; labels: Record<string, string>; refs: string[]; notes: string[] } | undefined> {
-    const out = { fields: {} as Record<string, string>, labels: {} as Record<string, string>, refs: [] as string[], notes: [] as string[] };
+  private async pickEvidence(control: ControlInfo, tpl: TemplateInfo | undefined, picks: readonly ActPick[] | undefined, opened?: readonly string[]): Promise<{ fields: Record<string, string>; labels: Record<string, string>; refs: string[]; notes: string[]; commitFields: string[] } | undefined> {
+    const out = { fields: {} as Record<string, string>, labels: {} as Record<string, string>, refs: [] as string[], notes: [] as string[], commitFields: [] as string[] };
     for (const p of picks ?? []) {
       const f = tpl?.fields[p.field];
       if (!f) {
         this.host.log(`pickArtifact: ${control.name} has no field ${p.field}: ignored`);
+        continue;
+      }
+      if (p.commit) {
+        if (f.type !== "string") {
+          this.host.error(`Picking a commit fills a string field; ${p.field} is ${f.type}.`);
+          return undefined;
+        }
+        const got = await this.pickCommitField(control.template, p, opened ?? []);
+        if (!got) return undefined;
+        if (got.value !== undefined) {
+          out.fields[p.field] = got.value;
+          out.labels[p.field] = got.label;
+          out.commitFields.push(p.field);
+        } else if (f.required) {
+          this.host.error(`${p.field} is required and was not picked; nothing was filled.`);
+          return undefined;
+        }
         continue;
       }
       if (f.type === "file") {
@@ -2223,6 +2319,18 @@ export class Workbench {
       const hex = await this.host.pickReference(`Pick the claim or file for ${field}`, "Type a title or hex", items);
       if (!hex) return;
       this.host.postToPanel?.(key, { type: "fill", field, value: `sha256:${hex}`, label: cands.find((c) => c.hex === hex)?.title ?? "" });
+      return;
+    }
+    // a commit field (reviews.ref, opens.ref): Pick… fills <repo>@<40 hex>, and the live check says what the window can read of what is there
+    if ((m.kind === "pick" || m.kind === "refs") && isCommitField(tpl.name, field)) {
+      if (m.kind === "refs") {
+        const line = await checkCommitRef(typeof m.text === "string" ? m.text : "", (r, s) => this.commitFactOf(r, s));
+        this.host.postToPanel?.(key, { type: "refs", field, html: commitSectionHtml(line) });
+        return;
+      }
+      const pick: ActPick = { field, many: false, rows: async () => [], commit: { recent: true, free: false, waiting: () => this.packages.waitingCommits(), repos: () => this.packages.commitRepos() } };
+      const got = await this.pickCommitField(tpl.name, pick, []);
+      if (got?.value !== undefined) this.host.postToPanel?.(key, { type: "fill", field, value: got.value, label: got.label });
       return;
     }
     if (m.kind === "refs" && isRefField(field, tpl.fields[field])) {

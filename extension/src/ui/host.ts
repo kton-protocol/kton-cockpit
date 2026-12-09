@@ -48,7 +48,11 @@ export interface UiHost {
   /** A message to the page of an open panel (the compose page's live check and insertion); absent: the page works without them. */
   postToPanel?(key: string, msg: unknown): void;
   /** The Insert reference pick (D25): items with separators; the chosen item's full id, or undefined. */
-  pickReference?(title: string, placeholder: string, items: readonly import("./refs.js").RefPickItem[]): Promise<string | undefined>;
+  pickReference?(title: string, placeholder: string, items: readonly import("./refs.js").RefPickItem[], active?: string): Promise<string | undefined>;
+  /** The newest commits of a mirror (read-only git over kton.sources.dir); a folder with no git is "no mirror" (why), never an error. */
+  recentCommits?(repo: string, branch: string | undefined, n: number): Promise<{ commits: import("./sources.js").CommitFact[] } | { why: string }>;
+  /** One commit of a mirror by its full id, or undefined when this host does not have it. */
+  commitFact?(repo: string, sha: string): Promise<import("./sources.js").CommitFact | undefined>;
   /** The keys of the panels shown with showPanel that are still open. */
   openPanels(): string[];
   /** Open a file as it was at a commit, read-only (kton-src), at its line; says what was opened or why not. */

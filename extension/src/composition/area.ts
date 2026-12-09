@@ -458,7 +458,7 @@ export class PackagesArea {
       }
       p.busy++;
       try {
-        const r = await this.path.act(c, about, fields, title, { package: c.package, revision: p.revisions.get(c.package) as string }, { ...(scope ? { scope } : {}), ...(proposed && Object.keys(proposed).length ? { proposed } : {}), ...(p.opened.length ? { opened: [...p.opened] } : {}), ...(signed ? { signed } : {}), ...(asks?.length ? { asks } : {}), ...(defaults ? { defaults } : {}), ...(picks?.length ? { picks: picks.map((d) => ({ field: d.field, many: d.many, ...(d.run !== undefined ? { run: d.run } : {}), ...(d.test !== undefined ? { test: d.test } : {}), rows: async () => artifactRows(await this.named(d.package, d.query, { [d.param]: { type: "literal", value: d.run ?? "" } })) })) } : {}), ...(reviewed ? { reviewed } : {}), ...(check ? { check: { ...check, rows: async () => {
+        const r = await this.path.act(c, about, fields, title, { package: c.package, revision: p.revisions.get(c.package) as string }, { ...(scope ? { scope } : {}), ...(proposed && Object.keys(proposed).length ? { proposed } : {}), ...(p.opened.length ? { opened: [...p.opened] } : {}), ...(signed ? { signed } : {}), ...(asks?.length ? { asks } : {}), ...(defaults ? { defaults } : {}), ...(picks?.length ? { picks: picks.map((d) => "kind" in d ? this.commitPickOf(d) : ({ field: d.field, many: d.many, ...(d.run !== undefined ? { run: d.run } : {}), ...(d.test !== undefined ? { test: d.test } : {}), rows: async () => artifactRows(await this.named(d.package, d.query, { [d.param]: { type: "literal", value: d.run ?? "" } })) })) } : {}), ...(reviewed ? { reviewed } : {}), ...(check ? { check: { ...check, rows: async () => {
           const a = (await this.named(check.package, check.query, {})) as { results?: { bindings?: Array<Record<string, { value?: string }>> } };
           return (a.results?.bindings ?? []).map((b) => Object.fromEntries(Object.entries(b).map(([k, v]) => [k, v.value ?? ""])));
         } } } : {}) });
@@ -632,6 +632,36 @@ export class PackagesArea {
     this.problems?.sync("repo:", new Set(down.map((x) => `repo:${x.where}`)));
     const columns = ref.columns?.length ? [...ref.columns] : [...REVIEWS_WAITING_COLUMNS];
     return { ok: true, format: "rows", columns, rows: r.rows.map((row) => Object.fromEntries(columns.map((c) => [c, (row as Record<string, string>)[c] ?? ""]))) };
+  }
+
+  /** The repositories the window's host.json maps for reviews waiting (lane, mirror name, branch), the places a commit is picked from. */
+  commitRepos(): ReadonlyArray<{ repo: string; head: string }> {
+    const specs = this.path.host?.config().reviewsWaiting;
+    return specs ? [...specs.values()].flatMap((sp) => sp.repos.map((r) => ({ repo: r.repo, head: r.head }))) : [];
+  }
+
+  /** The commits waiting for a review over the mapped repositories (the rows of the reviewsWaiting source), of one repository when given. */
+  async waitingCommits(repo?: string): Promise<Array<{ repo: string; commit: string; title: string; author: string; since: string; review: string }>> {
+    const out: Array<{ repo: string; commit: string; title: string; author: string; since: string; review: string }> = [];
+    for (const [key, spec] of this.path.host?.config().reviewsWaiting ?? []) {
+      const mine = repo ? { ...spec, repos: spec.repos.filter((r) => r.repo === repo) } : spec;
+      if (!mine.repos.length) continue;
+      const slash = key.indexOf("/");
+      const ans = await this.reviewsWaiting(mine, { package: key.slice(0, slash), id: key.slice(slash + 1) } as SourceRef);
+      if (!ans.ok || ans.format !== "rows") continue;
+      for (const r of ans.rows) if (r["commit"] && r["status"] !== "unavailable") out.push({ repo: r["repo"] ?? "", commit: r["commit"] ?? "", title: r["title"] ?? "", author: r["author"] ?? "", since: r["since"] ?? "", review: r["review"] ?? "" });
+    }
+    return out;
+  }
+
+  /** A `pickCommit` declaration as the act's pick: the row's commit, the waiting ones, and the repositories for Recent. */
+  commitPickOf(d: import("./host.js").ResolvedCommitPick): import("../ui/evidence.js").ActPick {
+    return {
+      field: d.field,
+      many: false,
+      rows: async () => [],
+      commit: { ...(d.repo ? { repo: d.repo } : {}), ...(d.commit ? { commit: d.commit } : {}), recent: d.recent, free: d.free, waiting: () => this.waitingCommits(d.repo), repos: () => this.commitRepos().filter((r) => !d.repo || r.repo === d.repo) },
+    };
   }
 
   /** Whether an admitted package brings the named query (D25: the threads package's `thread`). */

@@ -1,0 +1,15 @@
+{
+  "name": "reviews",
+  "target": "either",
+  "predicate": "https://example.org/workbench-e2e/reviews",
+  "fields": {
+    "ref": {
+      "type": "string",
+      "required": true
+    },
+    "text": {
+      "type": "string",
+      "required": false
+    }
+  }
+}
