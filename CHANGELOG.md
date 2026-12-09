@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Fixed
+
+- `say` refuses a `ref` field whose value is not a whole id (`sha256:` and 64 hex digits) or an IRI, in every
+  form of say: `cites=4d9d5aad` was signed as a literal the index then answered with, while `cites=sha256:1234`
+  was refused. Bare hex is answered like a short id, naming the whole id when one begins so (SPEC §8;
+  kton-coordination 20cdcf99, v0.5.28 dry run).
+
 ## v0.5.28 — 2026-12-09
 
 A host executor (ADR-028, #493, #496, #501): `"executor": "host"` runs a workflow's steps on the machine, off until
