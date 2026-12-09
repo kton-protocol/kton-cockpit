@@ -388,15 +388,17 @@ argument, stdout MUST be one JSON document whatever happens:
 - the listings (`say --json`, `ask --json`), `version`, `trust list`, `federation list`, `config`,
   `index status`, `sync` and `run list` MUST have a `--json` form;
 - `version --json` MUST list `features`, stable words for what this cockpit can do (`say.batch`,
-  `say.stored-fields`), so a frontend checks a feature rather than a release number, which a build from main
+  `say.stored-fields`, `identity`, `say.unless-said`), so a frontend checks a feature rather than a release number, which a build from main
   does not have (it reports `(devel)`); a feature, once listed, stays listed while its behaviour holds;
   a feature's word is tied to its behaviour, so each is held by the tests of that behaviour, not only by the list:
-  `say.batch` by the batch tests of §8.9, `say.stored-fields` by the stored-field tests of §6 (kton-review on #287).
+  `say.batch` by the batch tests of §8.9, `say.stored-fields` by the stored-field tests of §6 (kton-review on #287),
+  `say.unless-said` by the repeat tests of §8.10.
   > **Checked by:** `TestVersion_TheJSONListsTheFeatures`; `say.batch`: `TestSayBatch_ManyClaimsInOneWriteChainInOrder`,
   > `TestSayBatch_OneBadClaimRefusesTheBatchAndWritesNothing`, `TestServe_SayBatchAnswersInOrderAndRefusesWithStoredFields`;
   > `say.stored-fields`: `TestSay_AnAnchorFailureAfterStoringNamesTheStoredClaim`,
   > `TestSayBatch_AnAnchorFailureAfterStoringListsAllStoredClaims`, `TestSayBatch_AStoreRefusalNamesTheClaimsLeftHanging`,
-  > `TestSayBatch_ARefusalBeforeStoringCarriesNoStoredField`.
+  > `TestSayBatch_ARefusalBeforeStoringCarriesNoStoredField`; `say.unless-said`: `TestSay_UnlessSaidSkipsARepeatAndWritesNothing`,
+  > `TestSayBatch_RepeatsInAMixedBatch`, `TestSayBatch_ARetryWithAStaleExpectHeadIsAnsweredAsRepeats`.
 - a refusal MUST be `{code, clause, reason}` on stdout with exit 2, and any other error the same
   object with code `error` and exit 1; the reason is on stderr as well; `binding.branch-mismatch` adds
   `branch: {written, checkout}` (§5.2), from a verb and from a command that loads the configuration itself;

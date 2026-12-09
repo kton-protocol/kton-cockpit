@@ -4,6 +4,9 @@
 
 ### Added
 
+- **`version --json` lists the feature `say.unless-said`** (ui-shell dc65e361): a frontend that retries a batch with
+  `unlessSaid` can check for it instead of probing for the -32602 an older serve answers to the unknown field.
+
 - **A listen rule's `value` may be `claim`** (qualification 3cc3752d, SPEC §12.7): the hole is bound to a file in
   the run's folder holding the matched claim's signed envelope as the kernel records it, a federated source's
   too (the store line's bytes when nekton wrote it as one line; a claim co-signed on separate lines gives the

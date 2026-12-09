@@ -13,9 +13,13 @@ const (
 	// FeatureIdentity: the identity verb, `cockpit identity`, cockpit_identity and serve's identity
 	// (SPEC §12.8); it answers where the configuration turns it on (verbs.identity).
 	FeatureIdentity = "identity"
+	// FeatureSayUnlessSaid: say --unless-said, SayRequest.UnlessSaid and say/batch's unlessSaid, batch-wide
+	// and per claim; a repeat of a statement this key already said is not signed and is answered as a
+	// repeat, also when its expectHead is stale (SPEC §8.10).
+	FeatureSayUnlessSaid = "say.unless-said"
 )
 
 // Features lists this cockpit's features, in a fixed order.
 func Features() []string {
-	return []string{FeatureSayBatch, FeatureSayStoredFields, FeatureIdentity}
+	return []string{FeatureSayBatch, FeatureSayStoredFields, FeatureIdentity, FeatureSayUnlessSaid}
 }
