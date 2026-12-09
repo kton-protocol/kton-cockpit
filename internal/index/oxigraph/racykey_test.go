@@ -130,3 +130,59 @@ func TestOxigraph_AWriteInTheTickOfARacyStatIsStillRead(t *testing.T) {
 		t.Error("a write the Stat did not show: the view built before it was taken as current")
 	}
 }
+
+// settled reads every Stat as it is, never Racy: a Stat read once the write before it is out of its tick.
+func settled(dir string) (binaries.Stat, error) {
+	s, err := binaries.ReadStat(dir)
+	s.Racy = false
+	return s, err
+}
+
+// The re-key's second guard on its own: the registries' counters against the view's mark. A view is built under a
+// Racy Stat; then another reader, a checkout that has this repository as a federation source (a view of its own
+// over the same store), reads a new record of the registry into the store, which moves the registry's counter and
+// stores its settled Stat. The next query finds every registry current by its Stat, so its own apply brings
+// nothing, and only the counter past the mark says the view lacks the record: it is patched, not taken under the
+// settled key. (A second key set from the same checkout would not do: its view, noted current for the root,
+// supersedes and drops the first, and the query builds instead.)
+func TestOxigraph_ARecordAnotherReaderBroughtIsNotLostToARekey(t *testing.T) {
+	ctx := context.Background()
+	t.Setenv("COCKPIT_INDEX_DIR", t.TempDir())
+	r := testrepo.New(t)
+	cfg := indexed(t, r)
+	d, err := oxigraph.Ensure(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { oxigraph.Stop(context.Background(), cfg) })
+	const attributed = `SELECT ?a WHERE { ?a <http://www.w3.org/ns/prov#wasAttributedTo> ?k }`
+
+	f1 := author(t, r, cfg, "one")
+	var f racyThenFrozen
+	undo := oxigraph.SetReadStat(f.racy)
+	if a := query(t, d, cfg, attributed); !holds(a, "a", f1) {
+		t.Fatalf("first query: want f1: %+v", a)
+	}
+	undo()
+
+	f2 := author(t, r, cfg, "two")
+	undo = oxigraph.SetReadStat(settled)
+	defer undo()
+	// The other reader: another checkout that has this repository as a federation source and trusts its signer.
+	// Its view is its own (another root, other keys), so this repository's view is neither patched nor dropped by it.
+	o := testrepo.New(t)
+	oc := indexed(t, o)
+	oc.Raw.Federation.Sources = append(oc.Raw.Federation.Sources, dirSource(t, "racy", r.Root))
+	if a, err := oxigraph.Query(ctx, d, oc, append(keys(t, oc), keys(t, cfg)...), attributed); err != nil || !holds(a, "a", f2) {
+		t.Fatalf("the other reader: want f2: %+v %v", a, err)
+	}
+
+	k0 := oxigraph.Rekeys()
+	a := query(t, d, cfg, attributed)
+	if !holds(a, "a", f2) || !holds(a, "a", f1) {
+		t.Fatalf("a record another reader brought: want f1 and f2: %+v", a)
+	}
+	if oxigraph.Rekeys() != k0 {
+		t.Error("a record another reader brought: the view built before it was taken as current")
+	}
+}
