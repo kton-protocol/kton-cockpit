@@ -840,10 +840,31 @@ export class CompositionHost {
     return out;
   }
   /** The plan as the frame gets it: a guarded use without its acts (it offers none) and its options say why. */
+  /** a run act starts over serve (in the background, ending with the window's connection): its tooltip says so */
+  private backgroundRuns = false;
+  setBackgroundRuns(v: boolean): void {
+    if (this.backgroundRuns === v) return;
+    this.backgroundRuns = v;
+    if (this.loads > 0) this.sendSet();
+  }
+
+  /** A run act's tooltip: that it stops with the window (only for a run over serve), then the command line it stands for, last. */
+  private runTip(a: PlanAct): string {
+    const q = (s: string) => (/^[A-Za-z0-9_./:@%+=,-]+$/.test(s) ? s : `'${s.replace(/'/g, "'\\''")}'`);
+    const binds = Object.entries(a.fields ?? {}).map(([k, v]) => ` --bind ${q(`${k}=${v}`)}`).join("");
+    return `${this.backgroundRuns ? "Stops if this window closes.\n" : ""}CLI: cockpit workflow run ${q(String(a.ray ?? ""))}${binds}`;
+  }
+
+  private withRunTips(plan: Plan): Plan {
+    const tip = (acts: readonly PlanAct[] | undefined) => acts?.map((a) => (a.intent === "run" && a.ray ? { ...a, tip: this.runTip(a) } : a));
+    if (!plan.uses.some((u) => (u.acts ?? []).some((a) => a.intent === "run"))) return plan;
+    return { ...plan, uses: plan.uses.map((u) => (u.acts?.some((a) => a.intent === "run") ? ({ ...u, acts: tip(u.acts) } as PlanUse) : u)) } as Plan;
+  }
+
   framePlan(): Plan {
     const g = this.guarded();
     this.sentGuard = JSON.stringify([...g]);
-    const plan = this.withOverrides(this.hostPlan());
+    const plan = this.withRunTips(this.withOverrides(this.hostPlan()));
     if (!g.size && !this.rendersActs.size) return plan;
     return {
       ...plan,

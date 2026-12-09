@@ -87,3 +87,34 @@ test("rows: newest first by start; an event keeps the origin the start had; seed
   m.seed([row("other", "running")]);
   assert.equal(m.rows().length, 3);
 });
+
+test("status tooltip: the count is split into here (runs this window started) and in another window; one side alone says only that side; the failed count stays this window's", () => {
+  const first = (m: RunMonitor) => m.status()?.tooltip.split("\n")[0];
+  const m = new RunMonitor();
+  m.started("h1", ACT, "render");
+  m.apply(ev("started", "o1", "running"));
+  assert.equal(first(m), "2 jobs running: 1 here, 1 in another window");
+  m.apply(ev("started", "o2", "running"));
+  assert.equal(first(m), "3 jobs running: 1 here, 2 in another window");
+  m.apply(ev("finished", "o1", "succeeded"));
+  m.apply(ev("finished", "o2", "succeeded"));
+  assert.equal(first(m), "1 job running here");
+  m.started("h2", ACT, "render");
+  assert.equal(first(m), "2 jobs running here");
+  m.apply(ev("finished", "h1", "succeeded"));
+  m.apply(ev("finished", "h2", "succeeded"));
+  m.apply(ev("started", "o3", "running"));
+  assert.equal(first(m), "1 job running in another window");
+  m.apply(ev("started", "o4", "queued"));
+  assert.equal(first(m), "2 jobs running in another window");
+  assert.match(m.status()?.tooltip ?? "", /Click to see the jobs tree in the output channel/);
+  assert.equal(m.status()?.text, "$(sync~spin) 2 jobs running", "the item's own text is the total, as before");
+  // failures: this window's only, as before
+  const f = new RunMonitor();
+  f.started("mine", ACT, "render");
+  f.apply(ev("finished", "mine", "failed", { error: "boom" }));
+  f.apply(ev("started", "theirs", "running"));
+  f.apply(ev("finished", "theirs", "failed"));
+  assert.equal(f.status()?.text, "$(error) 1 job failed");
+  assert.doesNotMatch(f.status()?.tooltip ?? "", /here|another window/);
+});

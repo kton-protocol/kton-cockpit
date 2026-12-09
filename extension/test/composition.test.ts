@@ -380,3 +380,22 @@ test("a run act and a sign act go to the backend with where they are: the compos
   assert.deepEqual(signed?.where, { package: plan.root.package, composition: plan.root.composition, part: section, act: "approve" });
   void calls;
 });
+
+test("a run act's tooltip: the command line last; over serve 'Stops if this window closes.' above it; sent with the plan, and again when the transport says its runs go over serve", async () => {
+  const l = await goodPackage();
+  const plan = await planEntry(l.entries[0] as SlotEntry, SUBJECT, l, "qa-decider", async () => ({ results: { bindings: [] } }));
+  const use = plan.uses[0] as Plan["uses"][number];
+  (use as unknown as { acts?: unknown[] }).acts = [...(use.acts ?? []), { intent: "run", label: "Render", ray: "render", fields: { source: "a b" } }, { intent: "run", label: "Plain", ray: "plain", fields: {} }];
+  const { backend } = backendLog();
+  const posted: Array<{ type?: string; plan?: { uses: Array<{ acts?: Array<{ intent: string; ray?: string; tip?: string }> }> } }> = [];
+  const h = new CompositionHost(plan, l, backend, { post: (m) => posted.push(m as never), log: () => undefined });
+  const tips = () => posted.filter((m) => m.type === "kton:set").at(-1)?.plan?.uses[0]?.acts?.filter((a) => a.intent === "run").map((a) => a.tip);
+  await h.onMessage({ type: "kton:ready" });
+  assert.deepEqual(tips(), ["CLI: cockpit workflow run render --bind 'source=a b'", "CLI: cockpit workflow run plain"], "on the command line: the line only");
+  h.setBackgroundRuns(true);
+  assert.deepEqual(tips(), ["Stops if this window closes.\nCLI: cockpit workflow run render --bind 'source=a b'", "Stops if this window closes.\nCLI: cockpit workflow run plain"], "a new set carries the sentence above the line");
+  const sets = posted.filter((m) => m.type === "kton:set").length;
+  h.setBackgroundRuns(true);
+  assert.equal(posted.filter((m) => m.type === "kton:set").length, sets, "no change: no new set");
+  assert.ok(!(plan.uses[0] as unknown as { acts?: Array<{ tip?: string }> }).acts?.some((a) => a.tip), "the plan itself is not changed");
+});

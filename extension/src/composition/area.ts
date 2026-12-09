@@ -1292,6 +1292,8 @@ export class PackagesArea {
     const acting = plan.uses.flatMap((u) => (u.acts ?? []).map((a) => a.control?.package)).filter((x): x is string => !!x);
     me = { host, package: pkg, revisions: this.revisionsOf(loaded, [pkg, ...acting, ...(opts.revisions ?? [])]), busy: 0, opened: [], ...(opts.annotate || plan0.uses.some((u) => approvalLinesOf((u as { options?: Record<string, unknown> }).options)) ? { approvals: true } : {}), reads: narrowed ? { ...readsOfPlan(plan0, packages, opts.scopes ?? [], !!opts.annotate), narrowed } : readsOfPlan(plan0, packages, opts.scopes ?? [], !!opts.annotate) };
     if (narrow?.length) host.setReads(narrow);
+    // a run act over serve stops with the window: its tooltip says so (known once the transport has said whether runs go over serve)
+    if (this.t.runsInBackground) void this.t.runsInBackground().then((v) => host?.setBackgroundRuns(v), () => undefined);
     for (const p of pushUses) {
       const m = lastPush.get(p.key);
       if (m) host.servePushRow(p.key, { repo: m.repo, branch: m.branch, target: m.target, ...(m.headSha ? { sha: m.headSha } : {}) });

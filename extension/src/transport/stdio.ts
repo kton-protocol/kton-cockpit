@@ -570,6 +570,11 @@ export class StdioTransport extends CliTransport implements EventsSource {
   private unlessSaidRefused = false;
 
   /** The feature word `runs` in initialize's cockpit.features (kton-cockpit #562): a list without it, or none, means no run method is called. */
+  /** workflow/run over this connection: the run lasts as long as the window's connection (SPEC §12.5). */
+  async runsInBackground(): Promise<boolean> {
+    return this.runsAvailable();
+  }
+
   override async runsAvailable(): Promise<boolean> {
     return ((await this.connection().features())?.includes("runs") ?? false) && (await this.connection().serves("workflow/run"));
   }

@@ -138,3 +138,17 @@ test("run events and rows: params that name no run are ignored; a run without a 
   assert.deepEqual(parseRunEvent("events/runFinished", { id: "r", state: "succeeded" }), { id: "r", kind: "workflow", state: "succeeded", phase: "finished" });
   assert.equal(parseRunRecord([]), undefined);
 });
+
+test("serve: runs go in the background only with the feature word and the method; the command line never says so", async () => {
+  const yes = serve({ FAKE_SERVE_FEATURES: "runs", FAKE_SERVE_METHODS: RUN_METHODS });
+  const no = serve({ FAKE_SERVE_FEATURES: "say.batch", FAKE_SERVE_METHODS: RUN_METHODS });
+  try {
+    assert.equal(await yes.t.runsInBackground(), true);
+    assert.equal(await no.t.runsInBackground(), false);
+  } finally {
+    yes.t.dispose();
+    no.t.dispose();
+  }
+  const cli = fakeCockpit([versionWith(["runs"])]);
+  assert.equal((cli.transport as unknown as { runsInBackground?: unknown }).runsInBackground, undefined, "the command line waits for the run: no such answer");
+});
