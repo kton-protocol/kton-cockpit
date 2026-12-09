@@ -88,7 +88,7 @@ export interface Loaded {
   readonly controls: ReadonlyMap<string, Control>;
   readonly refusals: readonly PackageRefusal[];
   /** names with more than one allowed version: the revision loaded and the revisions left unused (a problem, and "installed, not loaded" in the architecture view) */
-  readonly versions: ReadonlyArray<{ readonly name: string; readonly used: string; readonly others: readonly string[] }>;
+  readonly versions: ReadonlyArray<{ readonly name: string; readonly used: string; readonly others: readonly string[]; /** the install dirs of the revisions not loaded, as the listing gives them */ readonly dirs?: readonly string[] }>;
   /** installed, not admitted (claims.allowedPackages): shown, never loaded */
   readonly notAdmitted: readonly string[];
   /** the content hash of each member a package's content role holds, for content@1 */
@@ -394,7 +394,7 @@ export async function loadPackages(listing: UiListing, read: ReadBlob, vendored:
   const controls = new Map<string, Control>();
   const refusals: PackageRefusal[] = [];
   const notAdmitted: string[] = [];
-  const versions: Array<{ name: string; used: string; others: string[] }> = [];
+  const versions: Array<{ name: string; used: string; others: string[]; dirs: string[] }> = [];
   // one version per name: the others are not loaded (no packages, entries or controls of theirs)
   const nameOf = (p: UiPackage): string => p.name || p.dir;
   // an install the cockpit says is not the one in use: refused ONLY as package.unusable (the allow list holds the package id, the same for every
@@ -420,7 +420,9 @@ export async function loadPackages(listing: UiListing, read: ReadBlob, vendored:
     for (const u of mine) folded.add(u);
     // versions are revisions: one revision installed in two places is one version, no problem (kton-review F1 on #504)
     const others = [...new Set([...vs, ...mine].map((v) => v.revision).filter((r) => r !== one.revision))];
-    if (others.length > 0) versions.push({ name, used: one.revision, others });
+    // where the other revisions are installed: what a person deletes to keep one (a listing row of the used revision elsewhere is no older install)
+    const dirs = [...new Set([...vs, ...mine].filter((v) => v.revision !== one.revision && v.dir).map((v) => v.dir))];
+    if (others.length > 0) versions.push({ name, used: one.revision, others, dirs });
   }
   const byHash = new Map<string, Map<string, PackageFile>>();
   for (const p of listing.packages) {

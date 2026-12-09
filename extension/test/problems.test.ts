@@ -303,7 +303,7 @@ test("versions: two allowed versions of one name load ONE: its slot entries, pac
   assert.equal(both.entries.length, alone.entries.length, "the same entries as the kept version alone");
   assert.ok(both.entries.every((e) => e.revision === two.pkg.revision), "all from the kept (last listed) version");
   assert.deepEqual([...both.controls.keys()], [...alone.controls.keys()]);
-  assert.deepEqual(both.versions, [{ name: "hostile-good", used: two.pkg.revision, others: [one.pkg.revision] }]);
+  assert.deepEqual(both.versions, [{ name: "hostile-good", used: two.pkg.revision, others: [one.pkg.revision], dirs: [".kton/packages/hostile-good@1"] }]);
   assert.deepEqual(alone.versions, []);
   // a version the cockpit marks current is the one kept, wherever it is listed
   const marked = await loadPackages({ packages: [{ ...one.pkg, usable: true }, two.pkg] } as UiListing, reader(one, two));
@@ -319,7 +319,7 @@ test("versions: two allowed versions of one name load ONE: its slot entries, pac
   const p = w.problems.visible().find((x) => x.key === "package:hostile-good#versions");
   assert.equal(p?.kind, "package");
   const h8 = (r: string) => r.replace(/^sha256:/, "").slice(0, 8);
-  assert.equal(p?.message, `Package hostile-good: using ${h8(two.pkg.revision)}, not ${h8(one.pkg.revision)} (2 versions allowed; keep one in the allow list)`);
+  assert.equal(p?.message, `Package hostile-good: using ${h8(two.pkg.revision)}, not ${h8(one.pkg.revision)} (2 versions installed; remove the older installs: .kton/packages/hostile-good@1 (delete each directory and commit))`);
   assert.equal(w.problems.size, 1);
   current = [two];
   await w.area.refresh();
@@ -380,7 +380,7 @@ test("unusable: an older install refused only as package.unusable beside a loade
   const listing = { packages: [older.pkg, two.pkg] } as UiListing;
   const loaded = await loadPackages(listing, reader(one, two));
   assert.deepEqual(loaded.refusals, [], "no refusal");
-  assert.deepEqual(loaded.versions, [{ name: "hostile-good", used: two.pkg.revision, others: [one.pkg.revision] }]);
+  assert.deepEqual(loaded.versions, [{ name: "hostile-good", used: two.pkg.revision, others: [one.pkg.revision], dirs: [".kton/packages/hostile-good@1"] }]);
   assert.ok(loaded.entries.every((e) => e.revision === two.pkg.revision));
   const inv = deriveInventory({ listing, loaded, templates: [], queries: [] });
   assert.deepEqual(inv.packages.map((p) => [p.state, p.refused.length]), [["installed, not loaded", 0], ["admitted", 0]]);
@@ -388,7 +388,7 @@ test("unusable: an older install refused only as package.unusable beside a loade
   await w.area.refresh();
   assert.deepEqual(w.problems.visible().map((p) => p.key), ["package:hostile-good#versions"], "the versions problem only: no 'not loaded' beside it");
   const h8 = (r: string) => r.replace(/^sha256:/, "").slice(0, 8);
-  assert.equal(w.problems.visible()[0]?.message, `Package hostile-good: using ${h8(two.pkg.revision)}, not ${h8(one.pkg.revision)} (2 versions allowed; keep one in the allow list)`);
+  assert.equal(w.problems.visible()[0]?.message, `Package hostile-good: using ${h8(two.pkg.revision)}, not ${h8(one.pkg.revision)} (2 versions installed; remove the older installs: .kton/packages/hostile-good@1 (delete each directory and commit))`);
 });
 
 test("unusable: the same refusal with no version that loads stays a real refusal problem", async () => {
@@ -413,7 +413,7 @@ test("unusable: usable: false without a refusal is not the one in use while anot
   const one = slotted("1"), two = slotted("2");
   const listing = { packages: [two.pkg, { ...one.pkg, usable: false }] } as UiListing;
   const l = await loadPackages(listing, reader(one, two));
-  assert.deepEqual(l.versions, [{ name: "hostile-good", used: two.pkg.revision, others: [one.pkg.revision] }], "the last listed is not taken when it says usable: false");
+  assert.deepEqual(l.versions, [{ name: "hostile-good", used: two.pkg.revision, others: [one.pkg.revision], dirs: [".kton/packages/hostile-good@1"] }], "the last listed is not taken when it says usable: false");
   assert.ok(l.entries.every((e) => e.revision === two.pkg.revision));
   assert.deepEqual(l.refusals, []);
   // only unusable rows: one is loaded anyway (never none)
@@ -483,4 +483,22 @@ test("inventory: a refusal raised while loading a row is not borrowed by a listi
   assert.equal(loaded.refusals.filter((r) => r.atLoad).length, 1, "the loaded row fails at load");
   const inv = deriveInventory({ listing, loaded, templates: [], queries: [] });
   assert.deepEqual(inv.packages.map((p) => [p.state, p.refused.map((r) => r.code)]), [["refused", ["package.seal"]], ["refused", [loaded.refusals.find((r) => r.atLoad)?.code]]], "each row its own refusals, once");
+});
+
+test("versions: the hint names up to 3 install dirs then '…', relative to the repository; Copy details lists every one in full; another package of the name gets no hint", async () => {
+  const fx = ["1", "2", "3", "4", "5"].map((l) => slotted(l));
+  const absolute = fx.map((f, i) => (i === 0 ? { ...f, pkg: { ...f.pkg, dir: "/srv/repo/.kton/packages/hostile-good@1" } } : f)); // an absolute dir is shown from .kton/
+  const w = world(() => absolute);
+  await w.area.refresh();
+  const p = w.problems.visible().find((x) => x.key === "package:hostile-good#versions");
+  const h8 = (r: string) => r.replace(/^sha256:/, "").slice(0, 8);
+  assert.equal(p?.message, `Package hostile-good: using ${h8(fx[4]?.pkg.revision as string)}, not ${fx.slice(0, 4).map((f) => h8(f.pkg.revision)).join(", ")} (5 versions installed; remove the older installs: .kton/packages/hostile-good@1, .kton/packages/hostile-good@2, .kton/packages/hostile-good@3, … (delete each directory and commit))`);
+  const { problemDetails } = await import("../src/problems.js");
+  const details = problemDetails(p as NonNullable<typeof p>);
+  for (const l of ["1", "2", "3", "4"]) assert.ok(details.includes(`  .kton/packages/hostile-good@${l}\n`) || details.endsWith(`  .kton/packages/hostile-good@${l}`), `the details list @${l}`);
+  // another package of the same name (another id) is a refusal, not a version: no hint
+  const other = { ...fx[0], pkg: { ...fx[0]?.pkg, package: `sha256:${"b".repeat(64)}`, refused: [{ file: "", code: "package.unusable", reason: "installed more than once, as revisions neither of which follows the other" }] } } as typeof fx[number];
+  const w2 = world(() => [other, fx[4] as typeof fx[number]]);
+  await w2.area.refresh();
+  assert.deepEqual(w2.problems.visible().map((x) => x.key), ["package:hostile-good"], "a refusal only, with no versions problem or hint");
 });
