@@ -34,6 +34,13 @@
   `area.scopes.narrow`), the opt-in to the narrowed ask, and a sidebar tree's `bySurface`, the column the window's
   surface switch lists rows by. Both are left out when a package does not say them.
 
+- **An admitted install left unused says which other install is in the way** (kton-review on #505, ui-shell #514;
+  SPEC §6): `ui list`'s `package.unusable` reason, instead of "not usable", is "the same revision is installed at
+  <dir>" for an identical copy, "a later revision is installed at <dir>" for an earlier revision, both directories
+  for two revisions of one package neither of which follows the other, and "another package named X is installed
+  at <dir>" for a package sharing its name. `doctor` (and `--json`) gives the same reason from `packages.Usable`,
+  now also for an earlier revision or a copy (`the allowed package X at <dir> is not used: …`). Codes are unchanged.
+
 ### Fixed
 
 - **A cancel no longer leaves a stored scope seed, seal, ray claim, installation or query run uncommitted** (SPEC §6):

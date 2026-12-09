@@ -451,7 +451,11 @@ is not admitted takes nothing away from the others.
 
 A frontend may use exactly the packages the vocabulary uses: admitted, the latest installed revision
 of each package, one package per name, passing its check. An admitted package that is not one of them
-is listed with `refused` `package.unusable` and why. Each package in `ui list --json` carries `usable`, true
+is listed with `refused` `package.unusable` and why. An install left unused beside another MUST name the
+other in its reason: an identical copy names the directory holding the same revision in use, an earlier
+revision the directory of the later one, two revisions of one package whose chains do not meet both
+directories (an earlier revision beside them names as later only those whose chain holds it), and a package sharing its name with another the other's directory. `doctor` gives the same
+reason, taken from the same place. Each package in `ui list --json` carries `usable`, true
 exactly for those, and `seal`, the id of its sealed revision's seal claim: with two revisions of one
 package installed, only the installation whose revision chain contains the other's is usable, and two whose
 chains do not meet are both unusable, so a frontend loads one installation per package, the one `say` and
@@ -510,7 +514,8 @@ the frontend alone reads, and never comes from a package or from the cockpit.
 > `TestUICat_AReferenceNamingTwoPackagesIsRefused`, `TestUICat_SeveralMembersInOneCall`,
 > `TestUIList_MembersOnlyForUsablePackages`, `TestUIList_APackageWithAClimbingMemberNameIsRefused`,
 > `TestForeignControl_TheOwnerMustBeInstalledAsPinned`, `TestForeignControl_ARefusedOwnerRefusesItsViewsToo`,
-> `TestInstall_RefusesAPackageWhoseRequiresAreNotMet`, `TestPackages_OneUsableInstallPerPackage`.
+> `TestInstall_RefusesAPackageWhoseRequiresAreNotMet`, `TestPackages_OneUsableInstallPerPackage`,
+> `TestPackages_AnUnusedInstallNamesTheOtherInstall`.
 
 ### 6.1 Which kernel
 
