@@ -863,6 +863,9 @@ export function fitWidths(naturals) {
   const longest = naturals.reduce((best, n, i) => (n !== null && (best < 0 || n > naturals[best]) ? i : best), -1);
   return naturals.map((n, i) => (n === null ? null : n <= SHORT_CHARS && (anyLong || i !== longest) ? n + 3 : null));
 }
+const FIT_CH_PX = 8;
+const FIT_CELL_PAD = 16;
+const FIT_FREE_MIN_PX = 128;
 const textLen = (c) => {
   if (!c) return 0;
   // the screen-reader copy of a hash chip is not drawn: it is no part of the width
@@ -876,10 +879,17 @@ function fitColumns(el) {
   if (!ths.length) return;
   const trs = [...(el.querySelectorAll("tr[data-row]") ?? [])];
   const naturals = ths.map((th, i) => (th.classList?.contains("acts-h") || th.dataset?.actw !== undefined ? null : Math.max(textLen(th), ...trs.map((tr) => textLen(tr.children?.[i])))));
-  fitWidths(naturals).forEach((w, i) => {
+  const widths = fitWidths(naturals);
+  // never sideways scrolling: the fixed widths (a ch is about 8 px, a cell's padding 16) and the acts column, plus a minimum for the free
+  // column, must fit the container; when they do not (a narrow pane), no width is set and the columns share the table as they did before
+  const cw = Number(el.clientWidth) || 0;
+  const acts = ths.reduce((n, th) => n + (th.dataset?.actw !== undefined ? Number(th.dataset.actw) || 0 : 0), 0);
+  const fixed = widths.reduce((n, w) => n + (w === null ? 0 : w * FIT_CH_PX + FIT_CELL_PAD), 0);
+  const fits = cw === 0 || fixed + acts + FIT_FREE_MIN_PX <= cw;
+  widths.forEach((w, i) => {
     const th = ths[i];
     if (!th || naturals[i] === null) return;
-    if (w === null) th.style.removeProperty("width");
+    if (w === null || !fits) th.style.removeProperty("width");
     else th.style.setProperty("width", `${w}ch`);
   });
 }

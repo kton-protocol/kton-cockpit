@@ -283,3 +283,24 @@ test("rows fit: a line-2 item is short by its text, not its escaped form: 'a & b
   await new Promise((r) => setTimeout(r, 10));
   assert.match(el.innerHTML, /<span class="l2i l2-short" data-col="b">/);
 });
+
+test("rows fit: a pane too narrow for the short columns' widths plus a minimum for the free one gets no fixed widths (no sideways scroll); a wide one gets them", async () => {
+  const m = await media("viewers/rows/rows.js");
+  const run = async (width: number) => {
+    const set: Record<string, string | null> = {};
+    const th = (name: string, text: string) => ({ textContent: text, dataset: {}, classList: { contains: () => false }, style: { setProperty: (_: string, v: string) => (set[name] = v), removeProperty: () => (set[name] = null) } });
+    const cell = (text: string) => ({ textContent: text, querySelectorAll: () => [] });
+    const ths = [th("commit", "Commit"), th("age", "Age"), th("review", "Review"), th("title", "Title")];
+    const trs = [{ children: [cell("0123abcd"), cell("6 d"), cell("someone · 1a2b3c4d"), cell("a long commit title that takes what is left of the row")] }];
+    const el: Any = { innerHTML: "", clientWidth: width, querySelectorAll: (q: string) => (q === "thead th" ? ths : q === "tr[data-row]" ? trs : []), querySelector: () => null };
+    m.mount(el, { use: { options: { columns: ["claim"] }, acts: [] }, kit: { esc }, request: async () => ({ head: { vars: ["claim"] }, results: { bindings: [{ claim: { value: "x" } }] } }), intent: async () => ({}), setState: () => undefined });
+    await new Promise((r) => setTimeout(r, 10));
+    return set;
+  };
+  const wide = await run(900);
+  assert.deepEqual([wide["commit"], wide["age"]], ["11ch", "6ch"], "room: the short columns take their content");
+  const narrow = await run(180);
+  assert.deepEqual([narrow["commit"], narrow["age"], narrow["review"], narrow["title"]], [null, null, null, null], "180 px: nothing fixed, the columns share the table as before");
+  const edge = await run(352);
+  assert.equal(edge["age"], "6ch", "352 px still fits (88+16 + 48+16 + a free column of 128): the 352 px case keeps the benefit");
+});
