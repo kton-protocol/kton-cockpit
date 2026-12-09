@@ -261,14 +261,14 @@ export class PackagesArea {
           if (owner) this.queryOwners.set(base, new Set([...(this.queryOwners.get(base) ?? []), owner]));
         }
         const refused = new Set<string>();
-        this.problems?.beginPass(); // one package read: a package it refuses several times counts once
+        this.problems?.beginPass("package:"); // one package read: a package it refuses several times counts once
         for (const r of this.loaded.refusals) {
           const line = `package ${r.package} refused: ${r.file ? `${r.file}: ` : ""}${r.reason} (${r.code})`;
           this.ui.log(line);
           refused.add(`package:${r.package}`);
           this.problems?.report({ key: `package:${r.package}`, kind: "package", where: r.package, message: `Package ${r.package} not loaded: ${r.file ? `${r.file}: ` : ""}${r.reason}`, lines: [line] });
         }
-        this.problems?.endPass();
+        this.problems?.endPass("package:");
         // a package that loads now (or is gone) is no problem any more
         this.problems?.sync("package:", refused);
         // a view whose entry (or package) is gone loses its problem too
@@ -1442,40 +1442,43 @@ export class PackagesArea {
     const out: PlacedTree[] = [];
     // the trees that fail in this pass: any other tree's problem is over (placed now, or no longer there to place)
     const failed = new Set<string>();
-    this.problems?.beginPass();
-    for (const pkg of Object.values(loaded.packages)) {
-      for (const [name, c] of Object.entries(pkg.compositions)) {
-        const o = c.decl["options"] as { place?: unknown; tree?: unknown } | undefined;
-        if (o?.place !== "sidebar") continue;
-        const id = `${pkg.name}/${name}`;
-        const subject: Subject = { kind: "scope", iri: `https://kton.dev/scope/${encodeURIComponent(id)}`, id };
-        try {
-          const plan = await planComposition({ package: pkg.name, composition: name }, packages, subject, {}, this.path.identityName(), (p, n, b) => this.named(p, n, b));
-          // the planner placed it: whatever it said before is over (a tree whose source this window does not map is no problem)
-          this.problems?.clear(`tree:${id}`);
-          const tree = treeDeclOf((plan.root as { options?: { tree?: unknown } }).options?.tree ?? o.tree);
-          const use = plan.uses.find((u) => u.host !== undefined || u.query !== undefined);
-          if (!tree || !use) throw new Error("the plan carries no tree or no sourced use");
-          // a source the window's host.json does not map is not offered: no slot, no view, no failure row (a missing file maps nothing)
-          if (use.host && !this.path.host?.sources?.mapped(use.host)) continue;
-          const acts = (use.acts ?? []).filter((a) => a.intent === "host").map((a) => a as unknown as TreeAct);
-          // a composition has no title of its own (ktonpkg decodes strictly): the view entry that names it says one, else its first part's heading
-          const entry = loaded.entries.find((e) => e.package === pkg.name && e.composition === name);
-          const heading = (c.decl["parts"] as Array<{ heading?: unknown }> | undefined)?.[0]?.heading;
-          const title = entry?.label ? entry.label : typeof heading === "string" && heading ? heading : name;
-          out.push({ key: id, package: pkg.name, composition: name, title, tree, ...(use.host ? { source: use.host } : { query: true }), acts, ...(use.query ? { reads: readsOfPlan(plan, packages, [], false), queryUse: use } : {}) } as PlacedTree);
-        } catch (e) {
-          failed.add(`tree:${id}`);
-          const line = `side bar: ${id} is not shown: ${(e as Error).message}`;
-          this.ui.log(line);
-          const entry = loaded.entries.find((x) => x.package === pkg.name && x.composition === name);
-          const heading = (c.decl["parts"] as Array<{ heading?: unknown }> | undefined)?.[0]?.heading;
-          const title = entry?.label ? entry.label : typeof heading === "string" && heading ? heading : name;
-          this.problems?.report({ key: `tree:${id}`, kind: "tree", where: id, message: `Side-bar tree "${title}" not shown: ${(e as Error).message}`, lines: [line] });
+    this.problems?.beginPass("tree:");
+    try {
+      for (const pkg of Object.values(loaded.packages)) {
+        for (const [name, c] of Object.entries(pkg.compositions)) {
+          const o = c.decl["options"] as { place?: unknown; tree?: unknown } | undefined;
+          if (o?.place !== "sidebar") continue;
+          const id = `${pkg.name}/${name}`;
+          const subject: Subject = { kind: "scope", iri: `https://kton.dev/scope/${encodeURIComponent(id)}`, id };
+          try {
+            const plan = await planComposition({ package: pkg.name, composition: name }, packages, subject, {}, this.path.identityName(), (p, n, b) => this.named(p, n, b));
+            // the planner placed it: whatever it said before is over (a tree whose source this window does not map is no problem)
+            this.problems?.clear(`tree:${id}`);
+            const tree = treeDeclOf((plan.root as { options?: { tree?: unknown } }).options?.tree ?? o.tree);
+            const use = plan.uses.find((u) => u.host !== undefined || u.query !== undefined);
+            if (!tree || !use) throw new Error("the plan carries no tree or no sourced use");
+            // a source the window's host.json does not map is not offered: no slot, no view, no failure row (a missing file maps nothing)
+            if (use.host && !this.path.host?.sources?.mapped(use.host)) continue;
+            const acts = (use.acts ?? []).filter((a) => a.intent === "host").map((a) => a as unknown as TreeAct);
+            // a composition has no title of its own (ktonpkg decodes strictly): the view entry that names it says one, else its first part's heading
+            const entry = loaded.entries.find((e) => e.package === pkg.name && e.composition === name);
+            const heading = (c.decl["parts"] as Array<{ heading?: unknown }> | undefined)?.[0]?.heading;
+            const title = entry?.label ? entry.label : typeof heading === "string" && heading ? heading : name;
+            out.push({ key: id, package: pkg.name, composition: name, title, tree, ...(use.host ? { source: use.host } : { query: true }), acts, ...(use.query ? { reads: readsOfPlan(plan, packages, [], false), queryUse: use } : {}) } as PlacedTree);
+          } catch (e) {
+            failed.add(`tree:${id}`);
+            const line = `side bar: ${id} is not shown: ${(e as Error).message}`;
+            this.ui.log(line);
+            const entry = loaded.entries.find((x) => x.package === pkg.name && x.composition === name);
+            const heading = (c.decl["parts"] as Array<{ heading?: unknown }> | undefined)?.[0]?.heading;
+            const title = entry?.label ? entry.label : typeof heading === "string" && heading ? heading : name;
+            this.problems?.report({ key: `tree:${id}`, kind: "tree", where: id, message: `Side-bar tree "${title}" not shown: ${(e as Error).message}`, lines: [line] });
+          }
         }
       }
+    } finally {
+      this.problems?.endPass("tree:");
     }
-    this.problems?.endPass();
     this.problems?.sync("tree:", failed);
     return out;
   }

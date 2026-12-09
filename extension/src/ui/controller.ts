@@ -884,11 +884,11 @@ export class Workbench {
    * It runs on the start's background read only (polls keep the list), so a package admitted after the start is checked when the window is rebuilt.
    */
   private checkTemplates(): void {
-    this.problems.beginPass();
+    this.problems.beginPass("templates:");
     try {
       this.checkTemplatesPass();
     } finally {
-      this.problems.endPass();
+      this.problems.endPass("templates:");
     }
   }
   private checkTemplatesPass(): void {

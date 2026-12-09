@@ -51,20 +51,21 @@ export class Problems {
   }
 
   private epoch = 0;
-  private inPass: number | undefined;
-  /** A read pass starts (the packages read, a poll's check): reports of one key within it count once. `endPass` closes it. */
-  beginPass(): void {
-    this.inPass = ++this.epoch;
+  private readonly passes = new Map<string, number>();
+  /** A read pass over the keys that start with `prefix` begins (a package read): reports of one key within it count once. Other keys count each report. */
+  beginPass(prefix: string): void {
+    this.passes.set(prefix, ++this.epoch);
   }
-  endPass(): void {
-    this.inPass = undefined;
+  endPass(prefix: string): void {
+    this.passes.delete(prefix);
   }
 
   report(r: ProblemReport, now: number = Date.now()): void {
     const was = this.all.get(r.key);
     const lines = r.lines ?? [];
-    const again = was !== undefined && this.inPass !== undefined && was.pass === this.inPass;
-    const next: Problem = { ...r, lines, firstAt: was?.firstAt ?? now, lastAt: now, count: (was?.count ?? 0) + (again ? 0 : 1), ...(this.inPass !== undefined ? { pass: this.inPass } : {}) };
+    const inPass = [...this.passes].find(([prefix]) => r.key.startsWith(prefix))?.[1];
+    const again = was !== undefined && inPass !== undefined && was.pass === inPass;
+    const next: Problem = { ...r, lines, firstAt: was?.firstAt ?? now, lastAt: now, count: (was?.count ?? 0) + (again ? 0 : 1), ...(inPass !== undefined ? { pass: inPass } : {}) };
     this.all.set(r.key, next);
     if (this.all.size > PROBLEMS_CAP) {
       const oldest = [...this.all.values()].sort((a, b) => a.lastAt - b.lastAt)[0];
