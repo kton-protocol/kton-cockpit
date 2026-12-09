@@ -1,7 +1,7 @@
 // Evidence on demand: open a file exactly as it was at a given commit, read-only, from the local
 // git mirrors (kton.sources.dir), never from a checkout or worktree: `git show <commit>:<path>`, and the bytes must
 // hash to the sha256 the data names. Shown through a read-only content provider (scheme kton-src). Nothing writable.
-import { execFile } from "node:child_process";
+import { execFile as nodeExecFile, type ExecFileException } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFile, stat } from "node:fs/promises";
 import { isAbsolute, join, resolve } from "node:path";
@@ -21,6 +21,17 @@ export interface SourceTarget {
   readonly sha256?: string;
   readonly diff?: true;
 }
+
+/**
+ * Every git this file runs goes through `execFile` below, which adds LC_ALL=C: git translates its messages ("detected dubious ownership" is
+ * German on a German host), and the reasons read from them (whyGitRefused) match git's English words only.
+ */
+export const gitEnv = (): NodeJS.ProcessEnv => ({ ...process.env, LC_ALL: "C" });
+function execFile(file: "git", args: string[], opts: { encoding: "buffer" | "utf8"; maxBuffer?: number; shell: false; windowsHide: true }, cb: (err: ExecFileException | null, stdout: string | Buffer, stderr: string | Buffer) => void): void {
+  nodeExecFile(file, args, { ...opts, env: gitEnv() } as never, cb as never);
+}
+/** The same call, for the test that a git child sees the env. */
+export const execGit = execFile;
 
 const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const COMMIT = /^[0-9a-f]{7,64}$/;
