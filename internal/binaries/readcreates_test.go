@@ -14,13 +14,31 @@ import (
 // that never stored a record has none) as empty, and do not make it: the kernels' Open would, writing
 // its objects/.format. Only a write creates the store.
 func TestReads_AnOwnRegistryNotThereIsEmptyAndNotMade(t *testing.T) {
+	t.Run("no folder", func(t *testing.T) { readsMakeNoStore(t, false) })
+	// A folder without objects/ (a stray file in it, a copy made without git) is no store either, and a
+	// read does not make it one (kton-review F1 on #563).
+	t.Run("a folder without objects", func(t *testing.T) { readsMakeNoStore(t, true) })
+}
+
+func readsMakeNoStore(t *testing.T, folder bool) {
 	r := testrepo.New(t)
 	cfg := r.Config(t)
-	for _, d := range []string{cfg.PlanktonDir, cfg.NektonDir} {
-		if err := os.RemoveAll(d); err != nil {
-			t.Fatal(err)
+	reset := func() {
+		for _, d := range []string{cfg.PlanktonDir, cfg.NektonDir} {
+			if err := os.RemoveAll(d); err != nil {
+				t.Fatal(err)
+			}
+			if folder {
+				if err := os.MkdirAll(d, 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(d, "stray"), []byte("x"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
 		}
 	}
+	reset()
 	ctx := context.Background()
 	id := "sha256:00"
 	reads := map[string]func() error{
@@ -59,11 +77,15 @@ func TestReads_AnOwnRegistryNotThereIsEmptyAndNotMade(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 		}
 		for _, d := range []string{cfg.PlanktonDir, cfg.NektonDir} {
-			if _, err := os.Stat(d); !os.IsNotExist(err) {
-				rel, _ := filepath.Rel(cfg.RepoRoot, d)
+			made := d
+			if folder {
+				made = filepath.Join(d, "objects")
+			}
+			if _, err := os.Stat(made); !os.IsNotExist(err) {
+				rel, _ := filepath.Rel(cfg.RepoRoot, made)
 				t.Errorf("%s made %s", name, rel)
-				os.RemoveAll(d)
 			}
 		}
+		reset()
 	}
 }

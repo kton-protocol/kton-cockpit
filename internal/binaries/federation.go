@@ -246,7 +246,7 @@ var Fresh Opener = OpenerFunc(OpenUnion)
 func OpenUnion(ctx context.Context, cfg *config.Config) (*Union, error) {
 	UnionOpens.Add(1)
 	if len(cfg.Raw.Federation.Sources) == 0 {
-		if !Exists(cfg.PlanktonDir) || !Exists(cfg.NektonDir) {
+		if !HasStore(cfg.PlanktonDir) || !HasStore(cfg.NektonDir) {
 			// A read creates no store: the kernels' Open makes a missing registry (and writes its
 			// objects/.format), so an own registry that is not there yet (a clone that never stored a
 			// record: git keeps no empty folder) is read as the sources are, absent as empty.
@@ -417,6 +417,11 @@ func (r *Runner) wrote() { r.held, r.ownP, r.ownN, r.ownClaims, r.writeReg = nil
 // there, so a read would write into a federation source and a mistyped path would become an empty
 // registry. A source is read with the kernel's read-only open (OpenUnion), which numbers in memory only
 // and never creates anything. (kton-review W1 on PR #10.)
+
+// HasStore says a registry folder holds a store (its objects/). A read checks this, not the folder: a
+// folder without objects/ (a stray file in it, a copy made without git) would still be made a store by
+// the kernels' Open (kton-review F1 on #563).
+func HasStore(dir string) bool { return Exists(filepath.Join(dir, "objects")) }
 
 // OpenPlanktonSource opens a plankton registry read-only. A directory that is not there is
 // os.ErrNotExist: an empty layer, not one to create.
