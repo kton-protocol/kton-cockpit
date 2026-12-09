@@ -2,6 +2,58 @@
 
 ## Unreleased
 
+## v0.5.29 — 2026-12-09
+
+The records push, in a released cockpit (ADR-029 and ADR-030, accepted by MH 09.12.): a git-range input binds a
+folder hole to the commits `since..C` of the checkout (#531), the module `push` brings the rule action
+`push.commit`, which pushes exactly a commit while the remote branch stands where the claim says (#532), and a
+listen rule's value `range:@remote..@head` names the commits since the last fetch of the checkout's branch
+(#557); with `persist.share: false` a checkout commits without pushing. A workflow step records its declared
+conditions (#499, ktonpkg v0.11.3). Core Go APIs for the recorder's check-out: a record's files and corpus
+(`Foton`), fetching them verified and all or nothing (`FetchFoton`, refusing a record no trusted key signed), and
+per-path status (#553). `install --as` signs an installation with a keyring key (#528, SPEC §8.7 #544), `ui list`
+gives each package its `sealedAt` (#543), and a plain `say` reads the federated registries once instead of once
+per template field (#556). Fixed: a `ref` field takes only a whole id or an IRI (#535), and the kernel stores'
+lock and temporary files are never committed (#538). Tests: another user's branch read through a federation
+source (#549), a serve listing no longer reads the machine's index (#550). Session build, acceptance cases for the
+recorder check-out (#551) and workbench changes. Reviewed by kton-review.
+
+### Migrating from v0.5.28
+
+- **A `ref` field refuses bare hex and git commit ids** (#535): `say`, `say --batch` and the MCP tool refuse a
+  `ref` field whose value is not a whole id (`sha256:` and 64 hex digits) or an IRI, before signing; bare hex is
+  answered like a short id, naming the whole id when one begins so. A caller that passed a short id or a git
+  commit id in a `ref` field passes the whole `sha256:` id, or an IRI for a commit.
+- **Package authors adding step conditions** (#499): conditions are part of what a record covers, so a reference
+  registered from a run before the step declared them reads "not the same record" under `workflow run --check`
+  until it is recorded again.
+- **Nothing to do for the records push:** the module `push` is off until `claims.allowedModules` names `push`,
+  and `persist.share` defaults to sharing as before. A template field whose name starts with `@` can no longer be
+  read through a `range:` value (#557).
+- **`.kton/.gitignore` in an existing checkout** (#538): `init` writes it only where it is missing, so an existing
+  checkout keeps its own; adding `.*.lock`, `.*.tmp` and `.tmp-*` is optional, since a write no longer commits
+  those files either way.
+- **ktonpkg v0.11.3** is linked (Step.conditions, the claim-check slot, ClaimInfo.When).
+
+### Session build (recorder/)
+
+- **The open-twice warning says which process is you; kept wakes arrive at any SessionStart** (#526, #529,
+  cockpit-runtime).
+- **Acceptance cases for the recorder check-out, T1–T18, command line first** (#551, cockpit-runtime).
+
+### Workbench (extension/)
+
+- References are picked, never typed: insert a reference by picking it, every id in a post is checked (Compose
+  and the sign dialog), and `reviews.ref`/`opens.ref`/`decides.ref`/`closes.ref` take a commit pick with a
+  check; full commit ids of 40 or 64 hex everywhere (#533, #539, #540, #542, #548).
+- Rows: filters on several columns with answer-line counts that follow them and tiles that are the filter; a
+  filter can start on the person's own value (`$me`); muted rows and cells, `narrowValues`, the tile column's
+  select in tile order (#525, #530, #534, #541).
+- Block queries are no longer cut at 1,000 rows without a word (#537); opened references survive a rebuild
+  (#536); a multi-root file check and git's ownership refusal named (#542); git over the mirrors runs with
+  `LC_ALL=C` (#546); a package version's seal date where the version is named (#547); claim checks end to end
+  (#545) and an e2e flake fixed (#555).
+
 ### Added
 
 - **The checkout range `range:@remote..@head`** (ADR-030 item 9, amended on qualification f4adf43f): a listen
@@ -26,7 +78,7 @@
   an ancestor, an empty range, or a backend without the port (`local`) is refused `workflow.range` before
   anything is staged. A listen rule's `value` may be `range:FROM..TO` (ADR-029 item 3), two fields of the claim;
   on a workflow rule it binds a folder hole to that range (SPEC §7.5, SPEC §10.5, SPEC §12.7).
-- **Push exactly a commit** (ADR-029, proposed): the module `push` (`cockpit/pushmod`, linked by `cockpit/defaults`,
+- **Push exactly a commit** (ADR-029): the module `push` (`cockpit/pushmod`, linked by `cockpit/defaults`,
   off until `claims.allowedModules` names `push`) brings the rule action `push.commit`, which pushes exactly the
   commit a trusted claim names to the bound remote's branch, only while that branch stands at the claim's `since`
   (`git push --force-with-lease`), and nothing committed after it. For a checkout with `persist.share: false`
