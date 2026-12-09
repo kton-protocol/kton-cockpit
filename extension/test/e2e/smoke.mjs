@@ -669,9 +669,9 @@ await step("C1", 3, "a diagram in the composition: drawn in the sandboxed Mermai
 // ---- layout (ktonpkg v0.9.5, VERTICLE-HOSTS §17): kton-web-test's test-layout, opened from its review-view entry
 const LAYOUT_SEL = '[data-composition="kton-web-test/test-layout"]';
 // the wait follows the runner like the other waits (PT), and a miss says what the window was waiting on: the ask gate's "kton: n waiting" (FLAKE-531)
-const layout = async () => {
+const layout = async (timeout = PT(30000)) => {
   try {
-    return await frameWithSel(LAYOUT_SEL, PT(30000));
+    return await frameWithSel(LAYOUT_SEL, timeout);
   } catch (e) {
     throw new Error(`${e.message} (status bar: ${(await statusBarItems()).filter((t) => /kton|waiting|index/i.test(t)).join(" | ") || "nothing of kton"})`);
   }
@@ -679,10 +679,11 @@ const layout = async () => {
 // open the layout from its review entry; a click the tree lost under a re-render is tried once more before the long wait
 let layoutForced = false;
 const openLayout = async () => {
-  // FORCE_NO_LAYOUT=1 (debugging, to see one failure not cascade): the first open does not click, so C2.1's wait is what fails
+  // FORCE_NO_LAYOUT=1 (debugging, to see one failure not cascade): the first open closes the editors and does not click, so C2.1's wait is what fails
   if (process.env.FORCE_NO_LAYOUT === "1" && !layoutForced) {
     layoutForced = true;
-    return layout();
+    await closeEditors();
+    return layout(5000);
   }
   await openReview(P1_TITLE, "Review · Test layout", "kton-web-test");
   try {
