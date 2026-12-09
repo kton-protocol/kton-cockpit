@@ -24,6 +24,7 @@ import type { Subject } from "../composition/slots.js";
 import type { Control, MirrorPackage, ViewerTree } from "../packages/model.js";
 import type { TreeNode, UiHost } from "./host.js";
 import type { Queries, Row } from "./queries.js";
+import { insertionOf, isProseField, refLinesHtml, refPickItems, resolveFieldRefs, resolveRefs, type Known, type RefCandidate } from "./refs.js";
 import { idOf, kindOf, rowsOf } from "./queries.js";
 import { ageText, isNoted, isThisWindow, namedForMe, notedOf, oldestFirst, waitingAnswers } from "./waiting.js";
 import { observed, TransportWatch } from "../transport-watch.js";
@@ -252,8 +253,10 @@ export class Workbench {
             return "run artifacts not available on this host";
           }
           const r = await this.host.openArtifact(t);
-          if (r.startsWith("Opened ") || r.startsWith("Shown ")) opened?.(artifactRef(t));
-          else this.host.error(r);
+          if (r.startsWith("Opened ") || r.startsWith("Shown ")) {
+            opened?.(artifactRef(t));
+            this.noteOpened(t);
+          } else this.host.error(r);
           return r;
         }
         // the architecture view's rows: a declaration of an admitted package, read-only
@@ -1421,6 +1424,8 @@ export class Workbench {
   async openClaim(meta: Row): Promise<string> {
     const hex = hexOfId(meta["c"]);
     if (!hex) return "cancelled";
+    // what the window knows of this claim from now on: the Insert pick and the reference check resolve it
+    this.seenClaims.set(hex, { hex, title: claimTitle(meta["title"], meta["tpl"] ?? meta["pred"], meta["from"]), kind: kindOf(meta["tpl"] ?? meta["pred"] ?? "claim"), ...(meta["when"] ? { at: meta["when"] } : {}), group: "claims" });
     const iri = iriOfHex(hex);
     const bindTerms = { C: { type: "iri" as const, value: iri } };
     const read = async <R>(sparql: string, map: (r: Row) => R): Promise<R[]> => {
@@ -1562,7 +1567,17 @@ export class Workbench {
     if (viaDialog) {
       const who = await this.signer(p.value.keyRole);
       dialogId = randomUUID();
-      const yes = await this.host.signDialog(dialogId, title, signDialogDetail(p.value, who), `${this.identity.hintName} (${this.identity.person.keyName})`, { plan: p.value, signer: who });
+      // the ids in the prose fields and what the window knows of each: shown under the text, never signed, never blocking. One lookup at most
+      // (the threads query, kept for a minute); the check itself resolves against what the window has read
+      const tplFields = this.templates.find((t) => t.name === p.value.template);
+      let shownPlan = p.value;
+      try {
+        const refs = resolveFieldRefs(p.value.fields, tplFields, await this.knownRefs(intent.about, true));
+        if (refs.length) shownPlan = { ...p.value, references: refs };
+      } catch (e) {
+        this.host.log(`references: not checked (${describe(e)})`);
+      }
+      const yes = await this.host.signDialog(dialogId, title, signDialogDetail(shownPlan, who), `${this.identity.hintName} (${this.identity.person.keyName})`, { plan: shownPlan, signer: who });
       if (!yes) {
         this.host.log(`not signed: the dialog was closed (${p.value.template} about ${p.value.subject})`);
         this.host.info("Not signed.");
@@ -2117,13 +2132,109 @@ export class Workbench {
     this.showCompose(tpl, {});
   }
 
+  // ---- references in prose (D25) ----
+
+  /** the evidence this window opened (run artifacts), newest last: "Opened in this view" in the Insert pick, and known to the check */
+  private readonly windowOpened = new Map<string, RefCandidate>();
+  /** claims whose page this window opened */
+  private readonly seenClaims = new Map<string, RefCandidate>();
+  /** more sources of candidates, by group (a thread query, a run's artifacts): see registerRefSource */
+  private readonly refSources: Array<{ group: RefCandidate["group"]; items: (ctx: { about?: string; ask: boolean }) => Promise<readonly RefCandidate[]> | readonly RefCandidate[] }> = [];
+  /** a thread's claims as the threads package's query answered, kept for a short time (the live check never asks) */
+  private readonly threadRefs = new Map<string, { at: number; items: readonly RefCandidate[] }>();
+
+  /** Plug in a source of candidates for the Insert pick and the check (D25): `ask` says whether it may ask the cockpit (not while typing). */
+  registerRefSource(s: { group: RefCandidate["group"]; items: (ctx: { about?: string; ask: boolean }) => Promise<readonly RefCandidate[]> | readonly RefCandidate[] }): void {
+    this.refSources.push(s);
+  }
+
+  private noteOpened(t: import("./artifacts.js").ArtifactTarget): void {
+    const hex = t.sha256.replace(/^sha256:/, "");
+    const name = t.name.split("/").pop() ?? t.name;
+    const kind = /trace.*\.zip$/i.test(name) ? "trace" : /\.(png|jpe?g|gif|webp)$/i.test(name) ? "screenshot" : "file";
+    this.windowOpened.set(hex, { hex, title: name, kind: `${kind} · run ${t.run.slice(0, 8)}`, at: new Date().toISOString(), group: "opened" });
+  }
+
+  /** "Claims here": the claims of the thread the text is about when the threads package's `thread` query is admitted, else the claims this window shows. */
+  private async claimsHere(about: string | undefined, ask: boolean): Promise<RefCandidate[]> {
+    const hex = about && SHA.test(about) ? about.replace(/^sha256:/, "") : undefined;
+    if (hex && this.packages.hasQuery("threads", "thread")) {
+      const kept = this.threadRefs.get(hex);
+      if (kept && Date.now() - kept.at < 60_000) return [...kept.items];
+      if (ask) {
+        try {
+          const rows = await this.packages.askQuery("threads", "thread", { THREAD: { type: "iri", value: iriOfHex(hex) } }, 20);
+          const replaced = new Set(rows.flatMap((r) => (r["replaces"] ?? "").split(/[\s,]+/)).map((x) => hexOfId(x)).filter(Boolean));
+          const items = rows
+            .map((r): RefCandidate | undefined => {
+              const id = hexOfId(r["c"]);
+              if (!id || replaced.has(id)) return undefined; // a claim another listed claim replaces is left out
+              const text = (r["text"] ?? "").replace(/\s+/g, " ").trim();
+              const kind = kindOf(r["kind"] ?? "") || "claim";
+              return { hex: id, title: r["title"] || (text.length > 60 ? `${text.slice(0, 59)}…` : text) || kind, kind, ...(r["when"] ? { at: r["when"] } : {}), group: "claims" };
+            })
+            .filter((x): x is RefCandidate => x !== undefined);
+          this.threadRefs.set(hex, { at: Date.now(), items });
+          if (items.length) return items;
+        } catch (e) {
+          this.host.log(`references: the thread query could not be read (${describe(e)}); the claims this window shows are used`);
+        }
+      }
+    }
+    const feed = [...this.proposals, ...this.messages].flatMap((r): RefCandidate[] => {
+      const id = hexOfId(r["msg"]);
+      return id ? [{ hex: id, title: r["title"] || r["text"]?.slice(0, 60) || "claim", kind: kindOf(r["kind"] ?? "") || (r["options"] !== undefined ? "proposal" : "message"), ...(r["when"] ? { at: r["when"] } : {}), group: "claims" as const }] : [];
+    });
+    return [...feed, ...this.seenClaims.values()];
+  }
+
+  /** Every candidate the window knows for a text about `about`, by group. */
+  private async refCandidates(about: string | undefined, ask: boolean): Promise<RefCandidate[]> {
+    const out: RefCandidate[] = [...this.windowOpened.values(), ...(await this.claimsHere(about, ask))];
+    for (const src of this.refSources) out.push(...(await src.items({ ...(about ? { about } : {}), ask })));
+    return out;
+  }
+
+  /** What the window knows, for the check: id -> title and kind. No ask unless `ask` (the dialog's one lookup). */
+  private async knownRefs(about: string | undefined, ask: boolean): Promise<Known> {
+    const known = new Map<string, { title: string; kind: string; at?: string }>();
+    for (const c of await this.refCandidates(about, ask)) if (!known.has(c.hex)) known.set(c.hex, { title: c.title, kind: c.kind, ...(c.at ? { at: c.at } : {}) });
+    return known;
+  }
+
+  /** The compose page's own messages: the live check of a prose field, and Insert reference…; anything else is the form's Send. */
+  private async onComposeMessage(tpl: TemplateInfo, raw: unknown): Promise<void> {
+    const m = (raw ?? {}) as { kind?: unknown; field?: unknown; text?: unknown; about?: unknown; from?: unknown; to?: unknown };
+    const key = `compose:${tpl.name}`;
+    const field = typeof m.field === "string" ? m.field : "";
+    if ((m.kind === "refs" || m.kind === "insert") && isProseField(field, tpl.fields[field])) {
+      const about = typeof m.about === "string" && SHA.test(m.about.trim()) ? m.about.trim() : undefined;
+      if (m.kind === "refs") {
+        const known = await this.knownRefs(about, false);
+        this.host.postToPanel?.(key, { type: "refs", field, html: refLinesHtml(resolveRefs(typeof m.text === "string" ? m.text : "", known)) });
+        return;
+      }
+      if (!this.host.pickReference) return;
+      const items = refPickItems(await this.refCandidates(about, true), Date.now());
+      if (!items.length) {
+        this.host.info("Nothing to insert: no opened evidence or claims here yet.");
+        return;
+      }
+      const hex = await this.host.pickReference("Insert a reference", "Type a title or hex", items);
+      if (!hex) return;
+      this.host.postToPanel?.(key, { type: "insert", field, insert: insertionOf(hex), from: Number(m.from) || 0, to: Number(m.to) || 0 });
+      return;
+    }
+    await this.onCompose(tpl, raw);
+  }
+
   private showCompose(tpl: TemplateInfo, view: { error?: string; missing?: string[] }): void {
     const cannot = this.cannotSign("decision");
     this.host.showPanel(
       `compose:${tpl.name}`,
       `Compose ${tpl.name}`,
       composePage(tpl, nonce(), { values: this.drafts.get(tpl.name) ?? {}, ...view, ...(cannot ? { cannotSign: cannot } : {}) }),
-      (m) => void this.onCompose(tpl, m),
+      (m) => void this.onComposeMessage(tpl, m),
       !this.quiet,
     );
   }

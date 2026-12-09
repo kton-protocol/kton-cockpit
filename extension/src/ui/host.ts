@@ -45,6 +45,10 @@ export interface UiHost {
    */
   /** reveal false: render in place without moving the focus to it. */
   showPanel(key: string, title: string, html: string, onMessage?: (msg: unknown) => void, reveal?: boolean): void;
+  /** A message to the page of an open panel (the compose page's live check and insertion); absent: the page works without them. */
+  postToPanel?(key: string, msg: unknown): void;
+  /** The Insert reference pick (D25): items with separators; the chosen item's full id, or undefined. */
+  pickReference?(title: string, placeholder: string, items: readonly import("./refs.js").RefPickItem[]): Promise<string | undefined>;
   /** The keys of the panels shown with showPanel that are still open. */
   openPanels(): string[];
   /** Open a file as it was at a commit, read-only (kton-src), at its line; says what was opened or why not. */

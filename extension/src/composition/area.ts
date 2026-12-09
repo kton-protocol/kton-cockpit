@@ -630,6 +630,17 @@ export class PackagesArea {
     return { ok: true, format: "rows", columns, rows: r.rows.map((row) => Object.fromEntries(columns.map((c) => [c, (row as Record<string, string>)[c] ?? ""]))) };
   }
 
+  /** Whether an admitted package brings the named query (D25: the threads package's `thread`). */
+  hasQuery(pkg: string, name: string): boolean {
+    return this.loaded?.packages[pkg]?.queries[name] !== undefined;
+  }
+
+  /** One named query of an admitted package, its rows as plain column -> value maps (a bound term: an IRI or a literal); throws with the reason. */
+  async askQuery(pkg: string, name: string, terms: Readonly<Record<string, BoundTerm>>, timeoutS: number): Promise<Array<Record<string, string>>> {
+    const a = await this.named(pkg, name, terms, undefined, undefined, undefined, false, timeoutS);
+    return artifactRows(a);
+  }
+
   /** A package's named query: by <package>/<name> when the cockpit offers it so (two packages bring the name). */
   private async named(pkg: string, name: string, terms: Readonly<Record<string, BoundTerm>>, supersede?: string, onWarnings?: (warnings: readonly string[]) => void, narrow?: NarrowAsk, background = false, timeoutS = ASK_TIMEOUT_S): Promise<unknown> {
     // the architecture view's own tables (built-in queries of the workbench's package): built from what the cockpit

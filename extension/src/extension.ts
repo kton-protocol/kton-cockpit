@@ -2,6 +2,7 @@
 // src/ui/controller.ts and tested without VS Code. Ids live under `ktonWorkbench.` so the recorder
 // extension (its own `kton.` commands and `kton` view container) can run beside it.
 
+import type { RefPickItem } from "./ui/refs.js";
 import { lateNotice } from "./transport/late.js";
 import { SupportWriter, withProblems } from "./support/view-now.js";
 import { GUARD_MODES, type GuardMode } from "./composition/area.js";
@@ -588,6 +589,30 @@ class VsHost implements UiHost {
         qp.dispose();
       };
       qp.onDidAccept(() => end(qp.selectedItems.map((x) => x.item).filter((x): x is EvidenceItem => !!x)));
+      qp.onDidHide(() => end(undefined));
+      qp.show();
+    });
+  }
+  postToPanel(key: string, msg: unknown): void {
+    void this.panels.get(key)?.webview.postMessage(msg);
+  }
+  pickReference(title: string, placeholder: string, items: readonly RefPickItem[]): Promise<string | undefined> {
+    return new Promise((resolve) => {
+      type Q = vscode.QuickPickItem & { hex?: string };
+      const qp = vscode.window.createQuickPick<Q>();
+      qp.title = title;
+      qp.placeholder = placeholder;
+      qp.matchOnDescription = true;
+      qp.matchOnDetail = true;
+      qp.items = items.map((it): Q => (it.kind === "separator" ? { label: it.label, kind: vscode.QuickPickItemKind.Separator } : { label: it.label, ...(it.description ? { description: it.description } : {}), ...(it.detail ? { detail: it.detail } : {}), ...(it.hex ? { hex: it.hex } : {}) }));
+      let done = false;
+      const end = (v: string | undefined) => {
+        if (done) return;
+        done = true;
+        resolve(v);
+        qp.dispose();
+      };
+      qp.onDidAccept(() => end(qp.selectedItems[0]?.hex));
       qp.onDidHide(() => end(undefined));
       qp.show();
     });
