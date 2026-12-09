@@ -29,7 +29,7 @@ cat > "$WORK/bin/nmfe75" <<'SH'
 #!/bin/sh
 mod=$1; lst=$2; dir=$(dirname "$mod"); base=$(basename "$mod" .mod)
 data=$(sed -n 's/^\$DATA[[:space:]]*\([^[:space:]]*\).*/\1/p' "$mod")
-[ -f "$dir/$data" ] || [ -f "$data" ] || { echo "nmfe75: cannot open $data" >&2; exit 1; }
+cat "$dir/$data" >/dev/null 2>&1 || cat "$data" >/dev/null 2>&1 || { echo "nmfe75: cannot open $data" >&2; exit 1; }
 rows=$(cat "$dir/$data" 2>/dev/null || cat "$data" | wc -l)
 { echo "model $base"; echo "data $data"; cksum < "$mod"; } > "$lst"
 printf 'ITERATION OBJ\n0 %s\n' "$(cksum < "$mod" | cut -c1-5)" > "$dir/$base.ext"
@@ -82,7 +82,9 @@ def walk(x):
     elif isinstance(x, list):
         for v in x: walk(v)
 walk(j)
-bad = [f for f in found if "sha256:" in f and own not in f]
+import re
+ownhex = own.split(":")[-1]
+bad = [f for f in found if any(h != ownhex for h in re.findall(r"[0-9a-f]{64}", f))]
 sys.exit(0 if found and not bad else 1)' "$1" "$2"; }
 same() { cmp -s "$1" "$2" || { echo "$1 differs from $2"; return 1; }; }
 absent() { [ ! -e "$1" ] || { echo "$1 exists"; return 1; }; }
@@ -152,7 +154,8 @@ NM
   RUN1=$(pub "$A" "nmfe75 models/run1.mod models/run1.lst" --in models/run1.mod --in data/derived/pk_obs.csv --out models/run1.lst --out models/run1.ext) || return 1
   RUN2=$(pub "$A" "nmfe75 models/run2.mod models/run2.lst" --in models/run2.mod --in data/derived/pk_obs.csv --out models/run2.lst --out models/run2.ext) || return 1
   # T3's When, done here so that every case meets the same world: user-a changes 03_eda.R and publishes EDA v2
-  ( cd "$A" && sed -i 's/sort -u/sort -un/' R/03_eda.R ) || return 1
+  # v2 changes the script and its dataset (late samples only), so v1's and v2's outputs differ
+  ( cd "$A" && sed -i 's/sort -u/sort -un/; s/\$2>0/\$2>1/' R/03_eda.R ) || return 1
   EDA2=$(pub "$A" "sh R/03_eda.R" --in data/raw/pk_analysis.csv --in R/03_eda.R --out figures/eda/ids.txt \
     --out figures/eda/cmax.txt --out figures/eda/n.txt --out data/derived/pk_obs.csv) || return 1
   ( cd "$A" && git push -q origin user-a ) >/dev/null 2>&1
@@ -341,7 +344,7 @@ if wanted T16; then begin T16 "restore what a run read"
   then_ "recorder (core K1a, K1b)" "checkout run2, then put back EDA" sh -c "cd '$B' && $R checkout '$RUN2' >/dev/null && $R checkout --remove '$EDA1' >/dev/null"
   person user-b
   then_ shim "the shim is built (gcc)" test -n "$SHIM"
-  then_ shim "the rerun fails, and the shim records the failed open of the missing dataset (openfail)" sh -c "cd '$B' && ! KTON_TRACE_LOG='$WORK/trace.tsv' KTON_TRACE_HASH='$B' LD_PRELOAD='$SHIM' nmfe75 models/run2.mod models/run2.lst 2>/dev/null && grep -P '^openfail\t.*pk_obs\.csv' '$WORK/trace.tsv'"
+  then_ shim "the rerun fails, and the shim records the failed open of the missing dataset (openfail)" sh -c "cd '$B' && ! KTON_TRACE_LOG='$WORK/trace.tsv' KTON_TRACE_HASH='$B' LD_PRELOAD='$SHIM' nmfe75 models/run2.mod models/run2.lst 2>/dev/null && grep -P '^[^\t]*\t[^\t]*\t[^\t]*\topenfail\t[^\t]*\t[^\t]*pk_obs\.csv' '$WORK/trace.tsv'"
   then_ recorder "restore run2 --json lists what run2 read, before writing" sh -c "cd '$B' && $R restore '$RUN2' --json > '$WORK/r.json'"
   then_ recorder "it offers the dataset with its producing step (EDA v1)" json "$WORK/r.json" "'data/derived/pk_obs.csv' in json.dumps(j) and '$EDA1' in json.dumps(j)"
   then_ recorder "it skips what run2 did not read (QC)" json "$WORK/r.json" "'figures/qc' not in json.dumps(j)"
