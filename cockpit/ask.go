@@ -239,15 +239,21 @@ func (c *Cockpit) Ask(ctx context.Context, in AskRequest) (*AskResult, error) {
 		if out != nil {
 			out.UnreadSources = u
 		}
-		// A refusal over a partial union says which part it did not read.
-		var r *Refusal
-		if errors.As(err, &r) {
-			for _, s := range u {
-				r.Reason += "\n" + UnreadLine(s)
-			}
-		}
+		err = refusedPast(err, u)
 	}
 	return out, err
+}
+
+// refusedPast is a refusal over a partial union saying which part it did not read: one UnreadLine per
+// source, appended to its reason. Any other error, and nil, is given back as it is.
+func refusedPast(err error, unread []binaries.UnreadSource) error {
+	var r *Refusal
+	if errors.As(err, &r) {
+		for _, s := range unread {
+			r.Reason += "\n" + UnreadLine(s)
+		}
+	}
+	return err
 }
 
 // UnreadLine is how a source an answer could not read is said to a person, one line each.

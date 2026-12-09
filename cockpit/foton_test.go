@@ -597,3 +597,79 @@ func TestReads_AnAbsentOwnRegistryIsNotCreated(t *testing.T) {
 		t.Errorf("a read made %v", added)
 	}
 }
+
+// addGoneSource gives r a federation source of kind dir, named gone, whose path does not exist: every read
+// of the union goes past it (SPEC §9.8).
+func addGoneSource(t *testing.T, r *testrepo.Repo) {
+	t.Helper()
+	raw := r.Config(t).Raw
+	b, _ := json.Marshal(map[string]string{"name": "gone", "kind": "dir", "path": filepath.Join(t.TempDir(), "not-there")})
+	var spec source.Spec
+	if err := json.Unmarshal(b, &spec); err != nil {
+		t.Fatal(err)
+	}
+	raw.Federation.Sources = append(raw.Federation.Sources, spec)
+	r.WriteConfig(t, raw)
+}
+
+// A federation source that cannot be read does not stop a foton of the own registry: Foton answers it and
+// names the source in unreadSources, as ask does, and FetchFoton writes its files and names the source too
+// (SPEC §12.3, SPEC §9.8).
+func TestFoton_ReadsPastASourceItCannotReadAndNamesIt(t *testing.T) {
+	r, c, pub := publishForFetch(t)
+	addGoneSource(t, r)
+	ctx := context.Background()
+	f, err := c.Foton(ctx, pub.FotonID)
+	if err != nil {
+		t.Fatalf("an own foton with a source gone: %v", err)
+	}
+	if f.ID != pub.FotonID || f.SignerKeyID == "" || len(f.Files) != 4 || len(f.Corpus) != 1 {
+		t.Errorf("the foton read past the source: %+v", f)
+	}
+	if len(f.UnreadSources) != 1 || f.UnreadSources[0].Name != "gone" || f.UnreadSources[0].Code != binaries.SourceUnreadable || f.UnreadSources[0].Reason == "" {
+		t.Errorf("unreadSources: %+v, want the source gone", f.UnreadSources)
+	}
+	if b, _ := json.Marshal(f); !strings.Contains(string(b), `"unreadSources":[{"name":"gone","code":"source.unreadable","reason":`) {
+		t.Errorf("not in the JSON as ask's unreadSources: %s", b)
+	}
+
+	if err := os.Remove(filepath.Join(r.Root, "data/out.csv")); err != nil {
+		t.Fatal(err)
+	}
+	got, err := c.FetchFoton(ctx, FetchFotonRequest{ID: pub.FotonID})
+	if err != nil {
+		t.Fatalf("fetching an own foton with a source gone: %v", err)
+	}
+	if fileText(t, filepath.Join(r.Root, "data/out.csv")) != fetchOut || len(got.Files) != 4 {
+		t.Errorf("the files fetched past the source: %+v", got.Files)
+	}
+	if len(got.UnreadSources) != 1 || got.UnreadSources[0].Name != "gone" {
+		t.Errorf("FetchFoton's unreadSources: %+v, want the source gone", got.UnreadSources)
+	}
+}
+
+// A foton found in none of what could be read, with a source unread, is foton.unknown, and the refusal names
+// the unread source (the foton may be in it): "not there" is told apart from "maybe there". Every other
+// refusal of FetchFoton keeps its code.
+func TestFoton_NotFoundPastAnUnreadSourceNamesIt(t *testing.T) {
+	r, c, pub := publishForFetch(t)
+	ctx := context.Background()
+	unknown := "sha256:" + strings.Repeat("0", 64)
+	_, err := c.Foton(ctx, unknown)
+	if refusalCode(err) != "foton.unknown" || strings.Contains(err.Error(), "can't be read") {
+		t.Fatalf("with every source read: %v", err)
+	}
+	addGoneSource(t, r)
+	_, err = c.Foton(ctx, unknown)
+	if refusalCode(err) != "foton.unknown" || !strings.Contains(err.Error(), "\nsource gone can't be read: ") {
+		t.Errorf("Foton, with a source unread: %v", err)
+	}
+	_, err = c.FetchFoton(ctx, FetchFotonRequest{ID: unknown, Dir: t.TempDir()})
+	if refusalCode(err) != "foton.unknown" || !strings.Contains(err.Error(), "\nsource gone can't be read: ") {
+		t.Errorf("FetchFoton, with a source unread: %v", err)
+	}
+	r.Write(t, "data/out.csv", "other\n")
+	if _, err := c.FetchFoton(ctx, FetchFotonRequest{ID: pub.FotonID}); refusalCode(err) != "fetch.exists" {
+		t.Errorf("a different file with a source unread: %v, want fetch.exists", err)
+	}
+}

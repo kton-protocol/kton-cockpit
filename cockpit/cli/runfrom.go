@@ -35,7 +35,13 @@ func runNewFromFoton(ctx context.Context, slug, id string) error {
 		return err
 	}
 	r := binaries.New(cfg)
+	// As ask, the record is read past a federation source that cannot be read, and each such source is
+	// said on stderr (SPEC §9.8): a record not found may be in one.
+	ctx, unread := binaries.ReadPast(ctx)
 	rec, err := r.FotonByID(ctx, id)
+	for _, u := range unread() {
+		fmt.Fprintln(os.Stderr, graphicOnly(cockpit.UnreadLine(u)))
+	}
 	if err != nil {
 		return fmt.Errorf("%v — a peer's records are read through federation.sources", err)
 	}

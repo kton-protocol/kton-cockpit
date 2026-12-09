@@ -130,3 +130,32 @@ func TestRunNewFrom_ARecordsInputsAreFetchedAndChecked(t *testing.T) {
 		t.Errorf("RUN.md: %q %v", b, err)
 	}
 }
+
+// `run new --from` reads the record past a federation source that cannot be read, as ask does, and says
+// that source on stderr once (SPEC §9.8, SPEC §12.3).
+func TestRunNewFrom_ReadsPastASourceItCannotReadAndSaysIt(t *testing.T) {
+	r := testrepo.New(t)
+	r.Use(t)
+	r.Write(t, "data/in.csv", "id,value\n1,42\n")
+	r.Write(t, "data/out.csv", "id,result\n1,84\n")
+	pub, err := cockpit.New(cockpit.Start{}).Publish(context.Background(), cockpit.PublishRequest{
+		Inputs: []string{"data/in.csv"}, Outputs: []string{"data/out.csv"}, Cmd: "double data/in.csv > data/out.csv"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	addSources(t, r, map[string]string{"name": "gone", "kind": "dir", "path": filepath.Join(t.TempDir(), "not-there")})
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	t.Setenv("GIT_CONFIG_COUNT", "1")
+	t.Setenv("GIT_CONFIG_KEY_0", "url."+r.Origin+".insteadOf")
+	t.Setenv("GIT_CONFIG_VALUE_0", "https://github.com/"+testrepo.Owner+"/"+testrepo.Name+".git")
+	out, errOut, code := r.CockpitSplit(t, "run", "new", "copy", "--from", pub.FotonID)
+	if code != 0 {
+		t.Fatalf("run new --from exited %d with a source gone:\n%s%s", code, out, errOut)
+	}
+	if n := strings.Count(errOut, "source gone can't be read: "); n != 1 {
+		t.Errorf("the unread source is said %d times on stderr, want once:\n%s", n, errOut)
+	}
+	if b, err := os.ReadFile(filepath.Join(r.Root, "work", "copy", "inputs", "data", "in.csv")); err != nil || string(b) != "id,value\n1,42\n" {
+		t.Errorf("the input in the run folder: %q %v", b, err)
+	}
+}
