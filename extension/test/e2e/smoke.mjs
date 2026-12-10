@@ -2856,7 +2856,7 @@ if (seed.w?.proposal && selected("W")) {
       check(order[0] < order[1] && order[1] < order[2], "the lanes are oldest first (x: 6 d, y: 1 d) and the lane that cannot be read is last", "x, y, z", order);
       // the lane nodes start folded: no commit row is drawn until a lane is expanded; expanded, a commit row says its age (D26) after its title
       check(!texts.some((x) => /^a commit in lane-/.test(x)), "the lane nodes start folded: no commit row yet", "no commit rows", texts.filter((x) => /commit/.test(x)));
-      await row("lane-x").click();
+      await page.locator(".monaco-list-row").filter({ hasText: /^\s*lane-x\s*2 waiting/ }).first().click();
       await until("lane-x's commits are drawn", async () => (await rowCount("a commit in lane-app")) >= 2, PT(30000));
       const commits = (await page.locator(".monaco-list-row", { hasText: "a commit in lane-app" }).allTextContents()).map((x) => x.replace(/\s+/g, " ").trim());
       check(commits.some((x) => /^a commit in lane-app\s*6 d/.test(x)) && commits.some((x) => /^a commit in lane-app\s*2 d/.test(x)), "a commit row says its age after its title: '6 d', '2 d'", "a commit in lane-app 6 d · …, 2 d · …", commits);
