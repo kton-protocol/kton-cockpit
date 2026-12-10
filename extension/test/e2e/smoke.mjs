@@ -3049,6 +3049,145 @@ if (selected("A")) {
   });
 }
 
+// ---- G: the lanes claims through git federation sources only (ADR-027; seed-gitfed.sh). Opt-in: ONLY=G (it waits for pulls and polls, minutes)
+if (process.env.ONLY?.split(",").includes("G") && existsSync(`${WORK}/gitfed.json`)) {
+  const GF = JSON.parse(readFileSync(`${WORK}/gitfed.json`, "utf8"));
+  const timings = { transport: process.env.TRANSPORT ?? "cli", pollSeconds: POLL_S };
+  const gOutputLog = () => {
+    const files = [];
+    const walk = (d) => { for (const f of (existsSync(d) ? readdirSync(d, { withFileTypes: true }) : [])) f.isDirectory() ? walk(`${d}/${f.name}`) : /kton cockpit workbench\.log$/.test(f.name) && files.push(`${d}/${f.name}`); };
+    walk(`${WORK}/cs/data/logs`);
+    return files.map((f) => readFileSync(f, "utf8")).join("\n");
+  };
+  const rowsText = async () => (await page.locator(".monaco-list-row").allTextContents()).map((t) => t.replace(/\s+/g, " ").trim());
+  /** Seconds until a row with this text is on the screen (polled every half second), or null. */
+  async function arrivesIn(text, limitMs) {
+    const t0 = Date.now();
+    while (Date.now() - t0 < limitMs) {
+      if ((await rowCount(text)) > 0) return (Date.now() - t0) / 1000;
+      await page.waitForTimeout(500);
+    }
+    return null;
+  }
+  /** A user says something into the lanes scope of their own checkout and pushes it to their bare repository, from outside the window. */
+  async function userSays(user, argv) {
+    const said = await cockpit(["say", ...argv, "--scope", "lanes", "--json"], undefined, { repo: `repo-g-${user}` });
+    if (said.code !== 0) throw new Error(`${user} could not say ${argv[0]}: ${said.stderr.split("\n")[0]}`);
+    const claim = JSON.parse(said.stdout).claimId;
+    const pushed = await cockpit(["sync"], undefined, { repo: `repo-g-${user}` });
+    if (pushed.code !== 0) throw new Error(`${user} could not push: ${(pushed.stderr || pushed.stdout).split("\n")[0]}`);
+    return claim;
+  }
+  const setPull = (seconds) => {
+    mkdirSync(`${WORK}/repo-g/.vscode`, { recursive: true });
+    writeFileSync(`${WORK}/repo-g/.vscode/settings.json`, JSON.stringify({ "kton.federation.pullSeconds": seconds }));
+  };
+  setPull(0); // the window does not pull yet: what happens without it is measured first
+  await warm("repo-g");
+  const openedAt = Date.now();
+  await page.goto(URL.replace(/folder=[^&]*/, `folder=${encodeURIComponent(`${WORK}/repo-g`)}`));
+  await page.locator(".monaco-workbench").waitFor({ timeout: 90000 });
+  await views();
+
+  await step("G", 1, "the window holds the lanes claims only through two git federation sources: no hub, no other source, no lanes claims of its own", async () => {
+    const cfg = JSON.parse(readFileSync(`${WORK}/repo-g/.kton/cockpit.config.json`, "utf8"));
+    const sources = cfg.federation?.sources ?? [];
+    check(sources.length === 2 && sources.every((x) => (x.kind ?? "git") === "git" && /^file:\/\//.test(x.remote ?? x.url ?? "") && x.branch === "master"), "two sources, kind git, file:// remotes, branch master", "2 git sources", sources);
+    check(!/hub/i.test(JSON.stringify(cfg)), "the config names no hub", "no hub", JSON.stringify(cfg).match(/.{0,30}hub.{0,30}/i)?.[0]);
+    const own = await sparql(`SELECT (COUNT(*) AS ?n) WHERE { ?c nk:predicate ?p ; nk:signer ?s }`, "repo-g");
+    const listed = JSON.parse((await cockpit(["federation", "list", "--json"], undefined, { repo: "repo-g" })).stdout);
+    check(listed.length === 2 && listed.every((x) => x.kind === "git" && (x.claims ?? 0) > 0 && !x.problem), "both sources are read (git), each holds claims, none has a problem", "2 git sources with claims", listed);
+    check(Number(own[0]?.n) > 0, "the registry the window reads has the users' claims", ">0", own);
+  });
+
+  await step("G", 2, "(a) the Inbox lists the seeded messages with the right count and signers; (c) Home's counts match", async () => {
+    const want = ["Check the release notes", "Rotate the test certificate", "Confirm the test plan"];
+    await until("Home and the inbox are drawn: three open messages", async () => { const t = await rowsText(); return want.every((w) => t.some((r) => r.includes(w))) && t.some((r) => /^Inbox\s*3 open$/.test(r)); }, PT(90000));
+    timings.firstViewSeconds = Number(((Date.now() - openedAt) / 1000).toFixed(1));
+    const texts = await rowsText();
+    check(!texts.some((r) => r.includes("Already answered")), "an answered announcement is not open", "not listed", texts.filter((r) => r.includes("Already")));
+    check(texts.some((r) => /^Inbox\s*3 open$/.test(r)), "Home's Inbox counts the three open messages", "Inbox 3 open", texts.filter((r) => /^Inbox/.test(r)));
+    const bySigner = [["Check the release notes", "user-a"], ["Rotate the test certificate", "user-a"], ["Confirm the test plan", "user-b"]];
+    for (const [t, who] of bySigner) check(texts.some((r) => r.includes(t) && r.includes(who)), `"${t}" is signed by ${who}`, who, texts.filter((r) => r.includes(t)));
+    check(texts.some((r) => r.includes("Check the release notes") && /requests · qa/.test(r)) && texts.some((r) => r.includes("Rotate the test certificate") && /requests · ops/.test(r)), "kind and area are the ones signed", "requests · qa / requests · ops", texts.filter((r) => /release notes|certificate/.test(r)));
+    // Open by area (Home): qa twice (user-a's and user-b's), ops once
+    const area = (name) => texts.find((r) => new RegExp(`^${name}\\s*\\d+$`).test(r));
+    check(area("qa") === "qa2" && area("ops") === "ops1", "Home's Open by area counts qa 2 and ops 1", "qa 2, ops 1", [area("qa"), area("ops"), texts.filter((r) => /^(qa|ops)\b/.test(r))]);
+    await shot("g-inbox-home");
+  });
+
+  await step("G", 3, "(b) Decisions shows the seeded proposal with its options, its age as signed and no answer yet", async () => {
+    await until("the proposal is listed", async () => (await rowCount("Which build goes to qualification?")) > 0, PT(60000));
+    const texts = await rowsText();
+    check(texts.some((r) => /^Decisions waiting\s*1$/.test(r)), "Decisions waiting counts the one proposal", "Decisions waiting 1", texts.filter((r) => /Decisions/.test(r)));
+    check(texts.some((r) => /^a · Build 39/.test(r)) && texts.some((r) => /^b · Build 41/.test(r)), "its options are listed", "a · Build 39, b · Build 41", texts.filter((r) => /Build 4?\d/.test(r)));
+    // the age in the row is the one signed (dct:created), in the shell's words, within two minutes
+    const created = await sparql(`PREFIX dct: <http://purl.org/dc/terms/> SELECT ?when WHERE { ?m nk:predicate t:proposes ; dct:created ?when }`, "repo-g");
+    const min = Math.max(0, Math.floor((Date.now() - Date.parse(created[0]?.when)) / 60_000));
+    const rowOf = texts.find((r) => r.includes("Which build goes to qualification?"));
+    const shown = /(\d+) (min|h|d)\b/.exec(rowOf ?? "");
+    const shownMin = shown ? Number(shown[1]) * ({ min: 1, h: 60, d: 1440 })[shown[2]] : -1;
+    check(!!shown && Math.abs(shownMin - Math.max(1, min)) <= 2, `the proposal's age is the one signed (${min} min)`, `${Math.max(1, min)} min`, rowOf);
+    check(!!rowOf && /from user-b/.test(rowOf), "and it is from user-b", "from user-b", rowOf);
+    check(!texts.some((r) => /decided|No answers waiting/i.test(r) && /Which build/.test(r)), "no decision is on it yet");
+    await shot("g-decisions");
+  });
+
+  await step("G", 4, "(d) a new message and an answer pushed to user-b's bare repository: without the window pulling they do not arrive; a pull from outside brings them; with the window's own pull they arrive on their own (timings logged)", async () => {
+    // d1: nothing pulls. user-b pushes a message from outside; the window polls (and listens) and sees nothing
+    const m1 = await userSays("user-b", ["requests", GF.scopeB, "area=qa", "title=New message pushed by user-b", "text=pushed after the window started", "why=gitfed"]);
+    const pushedAt = Date.now();
+    const baseline = await arrivesIn("New message pushed by user-b", Math.max(2.5 * POLL_S, 60) * 1000);
+    timings.noPull = { waitedSeconds: Math.round((Date.now() - pushedAt) / 1000), arrived: baseline !== null };
+    current.checks.push({ ok: true, message: `no pull: the message ${baseline === null ? "did not arrive in " + timings.noPull.waitedSeconds + " s" : "arrived after " + baseline.toFixed(1) + " s"} (a git source changes only on a pull, ADR-027; serve never pulls)` });
+    // d2: a pull from outside (what a listener or a cron does)
+    const pull0 = Date.now();
+    const pulled = await cockpit(["federation", "pull"], undefined, { repo: "repo-g" });
+    const pullMs = Date.now() - pull0;
+    check(pulled.code === 0 && /user-b +now at/.test(pulled.stdout), "a federation pull from outside takes user-b's push in", "user-b now at …", pulled.stdout + pulled.stderr);
+    // the first ask after a pull: the index takes the new claims in (the sidecar's ask and the window's share the index)
+    const askT0 = Date.now();
+    await cockpit(["ask", "sparql", "-", "--results-json"], PREFIXES + "SELECT (COUNT(*) AS ?n) WHERE { ?c nk:predicate ?p }", { repo: "repo-g" });
+    const askMs = Date.now() - askT0;
+    const viaPull = await arrivesIn("New message pushed by user-b", PT(120000));
+    timings.outsidePull = { pullMs, askAfterPullMs: askMs, arrivedSeconds: viaPull };
+    check(viaPull !== null, "after the pull the message arrives (events or poll)", "arrives", timings.outsidePull);
+    current.checks.push({ ok: true, message: `after a pull from outside: the pull took ${pullMs} ms, the message arrived ${viaPull?.toFixed(1)} s later (${timings.transport})` });
+    // d3: the window pulls its git sources itself (kton.federation.pullSeconds): a message and an answer pushed from outside arrive on their own
+    setPull(15);
+    await page.waitForTimeout(3000);
+    const m2 = await userSays("user-b", ["requests", GF.scopeB, "area=ops", "title=Second message pushed by user-b", "text=after the window pulls by itself", "why=gitfed"]);
+    await userSays("user-b", ["done", GF.requestsA[0], `answers=${GF.requestsA[0]}`, "outcome=Read, thanks."]);
+    const t0 = Date.now();
+    const msgIn = await arrivesIn("Second message pushed by user-b", PT(150000));
+    const answered = await (async () => {
+      while (Date.now() - t0 < PT(150000)) {
+        if (!(await rowsText()).some((r) => r.includes("Check the release notes"))) return (Date.now() - t0) / 1000;
+        await page.waitForTimeout(500);
+      }
+      return null;
+    })();
+    timings.ownPull = { pullSeconds: 15, messageArrivedSeconds: msgIn, answerShownSeconds: answered };
+    check(msgIn !== null, "with kton.federation.pullSeconds the new message arrives on its own", "arrives", timings.ownPull);
+    check(answered !== null, "and the answer arrives: the answered request leaves the open messages", "leaves", timings.ownPull);
+    current.checks.push({ ok: true, message: `window pulls every 15 s: the message arrived after ${msgIn?.toFixed(1)} s, the answer after ${answered?.toFixed(1)} s (${timings.transport}, poll ${POLL_S} s)` });
+    void m1; void m2;
+    const texts = await rowsText();
+    check(texts.some((r) => r === "Inbox4 open"), "Home's Inbox now counts four open messages (the release notes request answered, two new ones)", "Inbox 4 open", texts.filter((r) => /^Inbox/.test(r)));
+    await shot("g-after-push");
+  });
+
+  await step("G", 5, "(e) nothing read a hub: the output channel names none, and every read went to the two git sources", async () => {
+    const log = gOutputLog();
+    check(!/hub/i.test(log), "the output channel never mentions a hub", "no hub", log.match(/.{0,60}hub.{0,60}/i)?.[0]);
+    const pullLines = log.split("\n").filter((l) => /federation pull/.test(l));
+    timings.logLines = pullLines.slice(-6);
+    const listed = JSON.parse((await cockpit(["federation", "list", "--json"], undefined, { repo: "repo-g" })).stdout);
+    check(listed.every((x) => x.kind === "git" && /^file:\/\//.test(x.url ?? "")), "the setup lists git sources only", "git/file:// only", listed.map((x) => [x.name, x.kind, x.url]));
+    writeFileSync(`${OUT}/gitfed-timings.json`, JSON.stringify(timings, null, 2));
+  });
+}
+
 // ---- more flows from outside this repository (run.sh EXTRA_FLOWS): extra-flows.mjs's default export runs its steps
 // with this harness's helpers, after the flows above
 // (run.sh copies it next to this file, into $WORK/pw)

@@ -511,6 +511,11 @@ export interface Transport {
   /** Whether a run act starts in the background over serve (and so stops when the window's connection ends): the run goes over serve only for a cockpit that reports `runs` on the stdio connection; the command line waits for it. */
   runsInBackground?(): Promise<boolean>;
   /** `run/list {origin?, limit?}` (CLI: `workflow runs`): newest first; RUNS_UNAVAILABLE, nothing sent, without the feature. */
+  /**
+   * `cockpit federation pull`: every federation source is fetched again (a git source's copy changes only on a pull, ADR-027; serve itself
+   * never pulls). `changed` names the sources that moved ("now at …"), `lines` is what the command printed. Optional: a transport may have none.
+   */
+  federationPull?(): Promise<Outcome<{ readonly changed: readonly string[]; readonly lines: readonly string[] }>>;
   runList?(req?: { readonly origin?: Readonly<Record<string, unknown>>; readonly limit?: number }): Promise<Outcome<RunRecord[]>>;
   /** `run/status {id}` (CLI: `workflow status`); RUNS_UNAVAILABLE without the feature. */
   runStatus?(id: string): Promise<Outcome<RunRecord>>;

@@ -74,6 +74,8 @@ export interface WorkbenchConfig {
   /** what the person opened, kept by the extension across rebuilds (see OpenedRefs); absent: this instance keeps its own */
   readonly openedRefs?: OpenedRefs;
   readonly pollSeconds: number;
+  /** how often the window pulls its git federation sources (a git source's copy changes only on a pull, ADR-027; serve never pulls); 0: never */
+  readonly federationPullSeconds?: number;
   /**
    * Where the cockpit's change events come from (the stdio transport, SPEC §12.5), when the window asks for them. With
    * them the index-driven reads wait for an event; the timed tick keeps the rest (see Workbench.refresh). Without them,
@@ -391,6 +393,9 @@ export class Workbench {
     else this.host.setStatus("mode", "", "");
     await this.readSurfaces();
     this.scheduler.add("inbox", this.cfg.pollSeconds * 1000, () => this.refresh());
+    // the window's own pull of its git federation sources (it does nothing without one): its own job, so a new push arrives within the interval, not the poll's
+    const pullEvery = this.cfg.federationPullSeconds ?? 60;
+    if (pullEvery >= 1) this.scheduler.add("federation-pull", pullEvery * 1000, () => this.pullSources());
     void this.refreshRuns();
     if (this.cfg.events) void this.listen(this.cfg.events);
   }
@@ -601,9 +606,50 @@ export class Workbench {
     }
     try {
       const f = await this.t.federationList();
-      if (f.ok) this.transport.setSources(f.value);
+      if (f.ok) {
+        this.transport.setSources(f.value);
+        this.gitSources = f.value.some((s) => s.kind === "git");
+        // a window that starts on git sources reads what they hold now, not after the first interval
+        if (this.gitSources && !this.startPulled && (this.cfg.federationPullSeconds ?? 60) > 0) {
+          this.startPulled = true;
+          void this.pullSources();
+        }
+      }
     } catch {
       // the listing could not be read: the item keeps what it knew
+    }
+  }
+
+  /** whether the federation listing has a git source: only then does the window pull */
+  private gitSources = false;
+  private startPulled = false;
+  private pulling = false;
+
+  /**
+   * A git federation source changes only when someone pulls it (ADR-027; `serve` never does), so a window that reads lanes claims through git sources
+   * pulls them itself: once when the setup listing first shows a git source (the window starts on what the remotes hold now), then on its own
+   * scheduler job every `federationPullSeconds` (60 by default; 0 is never), never two at once and, like every poll, not while the window is idle.
+   * When a source moved the inbox is read again at once (a serve connection's change events follow the pull too).
+   */
+  private async pullSources(): Promise<void> {
+    const t = this.t;
+    if (!this.gitSources || this.pulling || !t.federationPull) return;
+    this.pulling = true;
+    const started = Date.now();
+    try {
+      const r = await t.federationPull();
+      if (!r.ok) {
+        this.host.log(`federation pull: ${r.refusal.reason}`);
+        return;
+      }
+      if (r.value.changed.length) {
+        this.host.log(`federation pull: ${r.value.changed.join(", ")} moved (${Date.now() - started} ms); reading the inbox again`);
+        void this.scheduler.runNow("inbox");
+      }
+    } catch (e) {
+      this.host.log(`federation pull failed: ${describe(e)}`);
+    } finally {
+      this.pulling = false;
     }
   }
 

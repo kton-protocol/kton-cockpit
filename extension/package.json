@@ -249,6 +249,12 @@
           "minimum": 1,
           "description": "How often the inbox is polled (by code, never by a language model)."
         },
+        "kton.federation.pullSeconds": {
+          "type": "number",
+          "default": 60,
+          "minimum": 0,
+          "description": "How often the window pulls its git federation sources (`cockpit federation pull`; a git source's copy changes only on a pull, and the cockpit's serve never pulls). 0: never. Only when the setup lists a git source."
+        },
         "kton.poll.events": {
           "type": "boolean",
           "default": true,

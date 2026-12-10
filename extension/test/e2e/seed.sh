@@ -155,6 +155,9 @@ sayq deviation-note "$D2" qa.deviations $AG '{"text":"Waiting for the cleaning s
 # W: the workbench's own views over invented data (seed-workbench.sh): a decision view with figures, an estimate,
 # rows, cards, evidence, requests and a foreign control, guard rules, and relayed inbox messages, in repo-w
 . /e2e/seed-workbench.sh
+# G: the lanes claims through git federation sources only (ADR-027; seed-gitfed.sh): its own subshell, so a cockpit without them leaves flow G out and nothing else
+( . /e2e/seed-gitfed.sh ) || { echo "gitfed not seeded (flow G is skipped)" >&2; rm -f "$E2E/gitfed.json"; }
+cd "$E2E/repo"
 cd "$E2E/repo"
 
 # More flows from outside this repository (run.sh EXTRA_FLOWS): their seed runs here, in this shell (it may use say,
