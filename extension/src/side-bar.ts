@@ -16,7 +16,7 @@ import { realClock, type Clock, type SourceRef, type Watch } from "./host-source
 import type { IndexMoved, Learned, ReadSet } from "./events.js";
 import { reads } from "./events.js";
 import { HOLD_MEANING, holdText, type SessionHold } from "./ui/surfaces.js";
-import { isWaiting } from "./reviews-waiting.js";
+import { isCounted, type CountOptions } from "./rows-count.js";
 import { ageWords } from "./ui/refs.js";
 
 export const SLOT_COUNT = 6;
@@ -61,6 +61,8 @@ export interface PlacedTree {
   /** the host source the rows come from, or the query (the rows' use) */
   readonly source?: SourceRef;
   readonly query?: boolean;
+  /** the counting options of the rows block the tree is built from (`muted`, `notCounted`): what `tree.count` counts is what that block would count */
+  readonly countRows?: CountOptions;
   /** the host acts of the use, in the plan's order */
   readonly acts: readonly TreeAct[];
   /** the graphs the rows read (a query tree): none known means everything */
@@ -186,9 +188,15 @@ export interface SurfaceScope {
   readonly isMe?: (by: string) => boolean;
 }
 
+/**
+ * The rows a reviews-waiting tree counts: the ones the rows block of the same use counts for its answer line (not muted, not notCounted, whatever the package maps: src/rows-count.ts),
+ * except the row of a repository that cannot be read: that one is told apart by its `status` (it is the warning on its lane, never a commit and never a number).
+ */
+export const isWaitingRow = (row: Row, o: CountOptions): boolean => (row["status"] ?? "") !== "unavailable" && isCounted(row, o);
+
 /** What a lane node says (reviews-waiting trees): the commits waiting and the oldest one's age; "can't be read" with a warning icon when a repository of the lane cannot be. */
-function laneNode(rows: readonly Row[], now: number): Pick<TreeNode, "description" | "tooltip" | "icon"> {
-  const waiting = rows.filter(isWaiting);
+function laneNode(rows: readonly Row[], now: number, o: CountOptions): Pick<TreeNode, "description" | "tooltip" | "icon"> {
+  const waiting = rows.filter((r) => isWaitingRow(r, o));
   const down = rows.filter((r) => (r["status"] ?? "") === "unavailable");
   const times = waiting.map((r) => Date.parse(r["since"] ?? "")).filter(Number.isFinite);
   const oldest = times.length ? ageWords(new Date(Math.min(...times)).toISOString(), now) : "";
@@ -199,8 +207,8 @@ function laneNode(rows: readonly Row[], now: number): Pick<TreeNode, "descriptio
 }
 
 /** The commits waiting in all, in how many lanes, and the repositories that cannot be read. */
-function waitingSummary(rows: readonly Row[]): { waiting: number; lanes: number; unreadable: number } {
-  const w = rows.filter(isWaiting);
+function waitingSummary(rows: readonly Row[], o: CountOptions): { waiting: number; lanes: number; unreadable: number } {
+  const w = rows.filter((r) => isWaitingRow(r, o));
   return { waiting: w.length, lanes: new Set(w.map((r) => r["lane"] ?? "")).size, unreadable: rows.filter((r) => (r["status"] ?? "") === "unavailable").length };
 }
 
@@ -268,13 +276,13 @@ export function buildTree(slot: number, p: PlacedTree, read: TreeRows, ctx: { me
     for (const r of rows) groups.set(r[col] ?? "", [...(groups.get(r[col] ?? "") ?? []), r]);
     nodes = [...groups].map(([v, rs]) => {
       const group = { id: `slot${slot}:parent:${v}`, label: v === "" ? "(none)" : v, children: rs.map(leaf) };
-      return p.tree.count === "waiting" ? { ...group, ...laneNode(rs, ctx.now?.() ?? Date.now()) } : { ...group, description: String(rs.length) };
+      return p.tree.count === "waiting" ? { ...group, ...laneNode(rs, ctx.now?.() ?? Date.now(), p.countRows ?? {}) } : { ...group, description: String(rs.length) };
     });
     // a lane that can be read comes before the lanes that cannot (their order is the source's otherwise)
     if (p.tree.count === "waiting") nodes = [...nodes.filter((n) => n.icon === undefined), ...nodes.filter((n) => n.icon !== undefined)];
   } else nodes = rows.map(leaf);
   if (p.tree.count === "waiting") {
-    const w = waitingSummary(rows);
+    const w = waitingSummary(rows, p.countRows ?? {});
     return { nodes, rows: rowsById, ...(w.waiting ? { description: `${w.waiting} waiting`, badge: { value: w.waiting, tooltip: `${w.waiting} ${w.waiting === 1 ? "commit" : "commits"} waiting for review in ${w.lanes} ${w.lanes === 1 ? "lane" : "lanes"}${w.unreadable ? ` · ${w.unreadable} ${w.unreadable === 1 ? "repository" : "repositories"} can't be read` : ""}` } } : {}) };
   }
   const badge = badgeOf(p.tree, rows, ctx.me);

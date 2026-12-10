@@ -83,8 +83,3 @@ export async function reviewsWaitingRows(spec: ReviewsWaitingSpec, deps: Reviews
   return { rows: [...down, ...list] };
 }
 
-/**
- * Whether a row of this source counts as a commit waiting for a review: not the unreadable-repository row (`status`) and not a reviewed commit (`reviewed: "yes"`,
- * which only `all: true` lists). The same rows a view's answer line `{n}` counts when it mutes the reviewed ones and leaves the unreadable one uncounted.
- */
-export const isWaiting = (row: Readonly<Record<string, string>>): boolean => (row["status"] ?? "") === "" && (row["reviewed"] ?? "") !== "yes";
