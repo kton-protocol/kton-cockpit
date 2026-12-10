@@ -2583,8 +2583,10 @@ if (seed.w?.proposal && selected("W")) {
     const click = (sel, nth = 0) => read((f) => f.locator(sel).nth(nth).click());
     const topOf = (sel) => read(async (f) => (await f.locator(sel).first().boundingBox())?.y ?? -1);
     await until("the jobs block is shown", async () => (await count('[data-testid="jobs-node"]')) > 0, PT(60000));
-    const headerWant = requests ? "1 waiting for answer · 1 running · 1 queued" : "1 running · 1 queued";
-    check((await textOf('[data-testid="jobs-header"]')) === headerWant, `the answer line says what needs a look: ${headerWant}`, headerWant, await textOf('[data-testid="jobs-header"]'));
+    // with requests: the seeded one nobody answered, and the Request rerun W.8 asked (its origin names the units part): at least one waiting for answer
+    const headerText = await textOf('[data-testid="jobs-header"]');
+    const waitingN = Number(/^(\d+) waiting for answer · 1 running · 1 queued$/.exec(headerText)?.[1] ?? 0);
+    check(requests ? waitingN >= 1 : headerText === "1 running · 1 queued", "the answer line says what needs a look: [N waiting for answer · ]1 running · 1 queued", requests ? "N >= 1 waiting for answer · 1 running · 1 queued" : "1 running · 1 queued", headerText);
     // the node that holds the jobs has the badge of its strongest state (running) with its mark and word; the others show nothing
     const nodes = () => read((f) => f.locator('[data-testid="jobs-node"]').evaluateAll((els) => els.map((e) => ({ id: e.getAttribute("data-node"), badge: e.querySelector('[data-testid="jobs-badge"]')?.getAttribute("data-state") ?? "", text: (e.textContent || "").replace(/\s+/g, " ").trim(), mark: !!e.querySelector("svg.jobs-mark") }))));
     const all = await nodes();
@@ -2687,10 +2689,13 @@ if (seed.w?.proposal && selected("W")) {
     const withActs = (await nodes()).find((n) => /^units\b/.test(n.text));
     check(!!withActs, "the e2e package has a node that offers an act (units)", "a node named units", (await nodes()).map((n) => n.text));
     await click(`[data-testid="jobs-node"][data-node="${withActs.id}"]`);
+    // the Request rerun W.8 asked is a job of this node: with the requests switched off the node has none, and its act shows
+    await read((f) => f.locator('input[data-kind="request"]').uncheck());
     await until("the empty state with the node's act that needs values", async () => (await count('[data-testid="jobs-none"]')) === 1 && (await count('[data-testid="jobs-needs"]')) >= 1, PT(30000));
     check((await count('[data-testid="jobs-act"]')) === 0, "an act that needs values gets no button", 0, await count('[data-testid="jobs-act"]'));
     check(/^Request rerun needs values: start it where the act is shown$/.test(await textOf('[data-testid="jobs-needs"]')), "a muted line under the empty line says it needs values", "Request rerun needs values: start it where the act is shown", await textOf('[data-testid="jobs-needs"]'));
     await snapWide("1600-empty-acts");
+    await read((f) => f.locator('input[data-kind="request"]').check());
     // the detail beside the list at 1600, then the runs end: the block and the item follow
     await click(`[data-testid="jobs-node"][data-node="${leaf.id}"]`);
     await until("the list of the node", async () => (await count('[data-testid="jobs-row"]')) === 4, PT(30000));
