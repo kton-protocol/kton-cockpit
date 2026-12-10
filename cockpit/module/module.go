@@ -138,7 +138,7 @@ var Reserved = []string{
 // them, or serve would let it replace the core's (cli's TestServe_EveryCoreMethodIsReserved keeps the list whole).
 var ReservedMethods = []string{
 	"initialize", "shutdown", "exit", "publish", "say", "say/batch", "ask", "say/templates", "ask/questions",
-	"ui/list", "ui/cat", "show/snapshot", "federation/list", "trust/list", "config/get", "doctor", "version", "identity",
+	"ui/list", "ui/cat", "show/snapshot", "federation/list", "federation/pull", "trust/list", "config/get", "doctor", "version", "identity",
 }
 
 var (

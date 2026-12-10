@@ -21,7 +21,7 @@ func TestVersion_TheJSONListsTheFeatures(t *testing.T) {
 	if err := json.Unmarshal(b, &v); err != nil {
 		t.Fatal(err)
 	}
-	for _, f := range []string{cockpit.FeatureSayBatch, cockpit.FeatureSayStoredFields, cockpit.FeatureIdentity, cockpit.FeatureSayUnlessSaid, cockpit.FeatureRuns} {
+	for _, f := range []string{cockpit.FeatureSayBatch, cockpit.FeatureSayStoredFields, cockpit.FeatureIdentity, cockpit.FeatureSayUnlessSaid, cockpit.FeatureRuns, cockpit.FeatureFederationPull} {
 		if !slices.Contains(v.Features, f) {
 			t.Errorf("version --json features %v lack %s", v.Features, f)
 		}

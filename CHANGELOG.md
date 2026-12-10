@@ -4,6 +4,15 @@
 
 ### Added
 
+- **serve pulls the federation sources: `federation/pull` and `pullMs`; `federation pull --json`** (ui-shell: a
+  window that reads claims only through git sources was blind to every push): serve's `federation/pull`
+  (`{source?}`) and `federation pull --json` answer, through the one Go function `PullFederation`, one entry per source,
+  `{source, kind, from?, to?, moved, error?}`, a failed source with a refusal `source.pull-failed` (exit 1 on the
+  command line, as for the text, which is unchanged), nothing to pull `source.none`. `initialize`'s `events` takes
+  `pullMs`: the connection pulls its sources itself, at once and then every `pullMs` (off by default, at least 10000),
+  under the lock `federation pull` takes, recorded as `serve`'s. `events/sourcePulled` now carries `from` and `to`,
+  where the recorded pulls moved the source, and the same failure of a source is sent as `events/sourcePullFailed`
+  once, not once per attempt. `version --json` lists the feature `federation.pull` (SPEC §9.8, SPEC §12.5).
 - **`runs` in `version --json` features; run events carry `start` and `end`** (ui-shell's job monitor):
   a frontend checks the feature before it relies on serve's `workflow/run`, `run/list` and `run/status`, and
   `events/runStarted`, `runState` and `runFinished` carry the journal's `start` and, once ended, `end`, so a

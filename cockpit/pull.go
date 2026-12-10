@@ -1,8 +1,9 @@
 package cockpit
 
 // pull.go brings the federation sources whose kind keeps a local copy (git, ADR-027) up to date with where
-// they live: `cockpit federation pull`, the sources' half of `cockpit sync`, and a listener's own pull
-// (SPEC §12.7). A source read in place (dir) has nothing to pull and is skipped.
+// they live: `cockpit federation pull`, the sources' half of `cockpit sync`, a listener's own pull (SPEC §12.7),
+// and serve's federation/pull and pullMs (SPEC §12.5). A source read in place (dir) has nothing to pull and is
+// skipped.
 
 import (
 	"context"
@@ -45,6 +46,74 @@ func (c *Cockpit) PullSources(ctx context.Context, name string) ([]Synced, error
 
 // PullSources is Cockpit.PullSources over a configuration already loaded.
 func PullSources(ctx context.Context, cfg *config.Config, name string) ([]Synced, error) {
+	pulled, err := pullSources(ctx, cfg, name)
+	out := []Synced{}
+	var errs []error
+	for _, p := range pulled {
+		if p.Error != nil {
+			errs = append(errs, fmt.Errorf("source %s: %s", p.Source, p.Error.Reason))
+			continue
+		}
+		out = append(out, Synced{Name: p.Source, Was: p.From, Now: p.To})
+	}
+	if err != nil {
+		return out, err
+	}
+	if len(pulled) == 0 {
+		return nil, nil
+	}
+	return out, errors.Join(errs...)
+}
+
+// SourcePull is what pulling one federation source did: the source and its kind, the revision it was at and
+// is at now in its kind's own terms (a git source's commit), whether that moved, and, for a pull that failed,
+// why, as a refusal with code source.pull-failed. `federation pull --json` prints these, serve's
+// federation/pull answers them (SPEC §9.8).
+type SourcePull struct {
+	Source string   `json:"source"`
+	Kind   string   `json:"kind"`
+	From   string   `json:"from,omitempty"`
+	To     string   `json:"to,omitempty"`
+	Moved  bool     `json:"moved"`
+	Error  *Refusal `json:"error,omitempty"`
+}
+
+// Codes of PullFederation: a source whose pull failed, and nothing to pull.
+const (
+	CodeSourcePullFailed = "source.pull-failed"
+	CodeSourceNone       = "source.none"
+)
+
+// PullFederation pulls every configured source whose kind can be pulled, or only the one named when name is
+// not "", as PullSources does (the same lock, the same record of each attempt), and answers one SourcePull per
+// source it tried, in the configuration's order: a source that failed is in the answer with its error, and
+// does not keep the others from being pulled. With nothing to pull it refuses (source.none).
+func (c *Cockpit) PullFederation(ctx context.Context, name string) ([]SourcePull, error) {
+	cfg, err := c.Config(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return PullFederation(ctx, cfg, name)
+}
+
+// PullFederation is Cockpit.PullFederation over a configuration already loaded.
+func PullFederation(ctx context.Context, cfg *config.Config, name string) ([]SourcePull, error) {
+	pulled, err := pullSources(ctx, cfg, name)
+	if err != nil {
+		return pulled, err
+	}
+	if len(pulled) == 0 {
+		if name != "" {
+			return nil, Refuse(CodeSourceNone, "SPEC §9.8", "no source to pull named %s", name)
+		}
+		return nil, Refuse(CodeSourceNone, "SPEC §9.8", "no source to pull")
+	}
+	return pulled, nil
+}
+
+// pullSources is the one pull every caller goes through: nil when no configured source can be pulled, and
+// an error only for what keeps every source from being pulled (the lock, the cache).
+func pullSources(ctx context.Context, cfg *config.Config, name string) ([]SourcePull, error) {
 	type pull struct {
 		spec source.Spec
 		p    source.Puller
@@ -70,8 +139,7 @@ func PullSources(ctx context.Context, cfg *config.Config, name string) ([]Synced
 	defer unlock()
 	by := pulledBy(ctx)
 	ctx = binaries.SourceContext(ctx, cfg)
-	out := []Synced{}
-	var errs []error
+	out := []SourcePull{}
 	attempts := map[string]PullAttempt{}
 	defer func() { recordPulls(cfg, attempts) }() // still under the lock
 	for _, t := range todo {
@@ -83,14 +151,36 @@ func PullSources(ctx context.Context, cfg *config.Config, name string) ([]Synced
 		at := time.Now().UTC().Format(time.RFC3339Nano)
 		if err != nil {
 			attempts[t.spec.Name] = PullAttempt{At: at, Error: err.Error(), By: by}
-			errs = append(errs, fmt.Errorf("source %s: %v", t.spec.Name, err))
+			out = append(out, SourcePull{Source: t.spec.Name, Kind: t.spec.Kind,
+				Error: &Refusal{Code: CodeSourcePullFailed, Clause: "SPEC §9.8", Reason: err.Error()}})
 			continue
 		}
 		attempts[t.spec.Name] = PullAttempt{At: at, OK: true, Was: was, Now: now, By: by}
-		out = append(out, Synced{Name: t.spec.Name, Was: was, Now: now})
+		out = append(out, SourcePull{Source: t.spec.Name, Kind: t.spec.Kind, From: was, To: now, Moved: was != now})
 	}
-	return out, errors.Join(errs...)
+	return out, nil
 }
+
+// PullEvery pulls the sources that can be pulled at once and then every interval until ctx ends: serve's
+// pullMs (SPEC §12.5). Each attempt is recorded as any pull's is, by PulledByServe, so a connection's events
+// say what came (sourcePulled) and what failed (sourcePullFailed); git never prompts, and one pull is
+// bounded by PullTimeout. A pull that fails is tried again at the next interval.
+func (c *Cockpit) PullEvery(ctx context.Context, interval time.Duration) {
+	for {
+		pctx, cancel := context.WithTimeout(source.NonInteractive(PulledBy(ctx, PulledByServe)), PullTimeout)
+		_, _ = c.PullSources(pctx, "")
+		cancel()
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(interval):
+		}
+	}
+}
+
+// PullTimeout bounds one of PullEvery's pulls: a remote that stalls fails that pull rather than holding the
+// sources' lock, which every union read waits for.
+var PullTimeout = 20 * time.Second
 
 // PullAttempt is the last attempt to pull one source: when (RFC 3339, UTC), whether it succeeded or why
 // not, where the source was and is now, and who pulled (PulledBy). Cache metadata for a frontend showing
@@ -110,6 +200,7 @@ const (
 	PulledByPull   = "pull"   // cockpit federation pull
 	PulledBySync   = "sync"   // cockpit sync
 	PulledByListen = "listen" // a listener's own pull (SPEC §12.7)
+	PulledByServe  = "serve"  // serve's federation/pull and its pullMs (SPEC §12.5)
 )
 
 type pulledByKey struct{}

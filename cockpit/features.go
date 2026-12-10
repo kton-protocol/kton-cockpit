@@ -21,9 +21,13 @@ const (
 	// events runStarted, runState and runFinished, which carry the run's start and, once ended, its end
 	// (SPEC §12.5).
 	FeatureRuns = "runs"
+	// FeatureFederationPull: serve's federation/pull and initialize's events.pullMs, which pulls the federation
+	// sources in the background; `federation pull --json`; and events/sourcePulled carrying from and to
+	// (SPEC §9.8, SPEC §12.5).
+	FeatureFederationPull = "federation.pull"
 )
 
 // Features lists this cockpit's features, in a fixed order.
 func Features() []string {
-	return []string{FeatureSayBatch, FeatureSayStoredFields, FeatureIdentity, FeatureSayUnlessSaid, FeatureRuns}
+	return []string{FeatureSayBatch, FeatureSayStoredFields, FeatureIdentity, FeatureSayUnlessSaid, FeatureRuns, FeatureFederationPull}
 }

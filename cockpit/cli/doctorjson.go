@@ -26,6 +26,10 @@ import (
 // it leaves by its own exit code: 1 is "doctor could not run", 2 is the cockpit refusing.
 var errNotReady = errors.New("not ready")
 
+// errAnswered is a command having printed its whole answer, which names what failed (federation pull --json):
+// exit 1, with nothing more printed, so stdout stays one document.
+var errAnswered = errors.New("answered with a failure")
+
 const exitNotReady = 3
 
 const (
