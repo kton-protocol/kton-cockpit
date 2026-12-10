@@ -143,6 +143,8 @@ export interface PackageRow {
   readonly state: PackageState;
   /** "installed, not loaded": the revision of the name that is loaded instead */
   readonly loadedRevision?: string;
+  /** and the day that revision was sealed (display only), when the listing gave one */
+  readonly loadedSealed?: string;
   readonly refused: ReadonlyArray<{ readonly file: string; readonly code: string; readonly reason: string }>;
   /** admitted packages only */
   readonly counts?: { readonly compositions: number; readonly blocks: number; readonly templates: number; readonly queries: number };
@@ -426,6 +428,8 @@ export function deriveInventory(input: InventoryInput): Inventory {
   // another allowed version of the name is the one in use: this row is installed, not loaded (its content is not the loaded package's)
   const unused = new Set((loaded.versions ?? []).flatMap((v) => v.others.map((r) => `${v.name}\0${r}`)));
   const usedOf = new Map((loaded.versions ?? []).map((v) => [v.name, v.used]));
+  // the day the revision in use was sealed, as the versions record it (display only)
+  const usedSealed = new Map((loaded.versions ?? []).map((v) => [v.name, v.sealed?.[v.used] ?? ""]));
   const packages: PackageRow[] = listing.packages.map((p: UiPackage) => {
     const who = p.name || p.dir;
     // another revision of the name is the one loaded: this install is a version, not a refusal (even when the cockpit refused it as package.unusable)
@@ -462,6 +466,7 @@ export function deriveInventory(input: InventoryInput): Inventory {
       dir: p.dir,
       state,
       ...(state === "installed, not loaded" && usedOf.get(p.name) ? { loadedRevision: usedOf.get(p.name) as string } : {}),
+      ...(state === "installed, not loaded" && usedSealed.get(p.name) ? { loadedSealed: usedSealed.get(p.name) as string } : {}),
       refused,
       ...(mine ? { counts: { compositions: Object.keys(mine.compositions).length, blocks: Object.keys(mine.blocks).length, templates: Object.keys(mine.templates).length, queries: Object.keys(mine.queries).length }, members: roles } : {}),
       capabilities: shown ? [...(capabilities.get(p.name) ?? [])].sort() : [],

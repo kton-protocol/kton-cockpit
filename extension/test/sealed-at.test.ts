@@ -76,3 +76,36 @@ test("the architecture inventory's package rows carry the day (the installed tab
   const inv = deriveInventory({ listing, loaded, templates: [], queries: [] });
   assert.deepEqual(inv.packages.map((p) => [p.state, p.sealed]), [["installed, not loaded", "2026-12-01"], ["admitted", ""]]);
 });
+
+import { revealText } from "../src/arch/reveal.js";
+
+test("sealedAt in the package detail (the architecture view's reveal): the day as signed beside the revision; without it the summary is as before", async () => {
+  const one = good("1");
+  const loadedWith = async (sealedAt?: string) => {
+    const pkg = { ...one.pkg, ...(sealedAt ? { sealedAt } : {}) };
+    const listing = { packages: [pkg] } as UiListing;
+    return { listing, loaded: await loadPackages(listing, reader(one)) };
+  };
+  const dated = await loadedWith("2026-12-03T23:30:00+02:00");
+  const r = revealText({ kind: "package", package: "hostile-good" }, dated.loaded, dated.listing);
+  assert.ok(typeof r !== "string");
+  const summary = JSON.parse((r as { text: string }).text) as Record<string, unknown>;
+  assert.equal(summary["sealed"], "2026-12-03", "the day as signed, no zone conversion");
+  assert.deepEqual(Object.keys(summary).slice(0, 4), ["package", "id", "revision", "sealed"], "beside the revision");
+  const plain = await loadedWith();
+  const p = revealText({ kind: "package", package: "hostile-good" }, plain.loaded, plain.listing);
+  assert.equal("sealed" in JSON.parse((p as { text: string }).text), false, "no sealedAt: no field");
+});
+
+test("sealedAt on a package's Home row: its tooltip says the day the loaded revision was sealed; no tooltip and no change without it", async () => {
+  const one = good("1");
+  const dated = world(() => [{ ...one, pkg: { ...one.pkg, sealedAt: "2026-12-03T09:00:00Z" } }]);
+  await dated.area.refresh();
+  const node = (area: PackagesArea) => area.homeNodes().flatMap((n) => n.children ?? []).find((n) => n.id === "pkg:hostile-good");
+  assert.match(node(dated.area)?.tooltip ?? "", /^hostile-good 1: sealed 2026-12-03 \(revision [0-9a-f]{8}\)$/);
+  assert.equal(node(dated.area)?.description, "admitted", "the description is untouched");
+  const plain = world(() => [one]);
+  await plain.area.refresh();
+  assert.equal(node(plain.area)?.tooltip, undefined);
+  assert.equal(node(plain.area)?.description, "admitted");
+});

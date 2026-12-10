@@ -303,7 +303,7 @@ export function archComposition(o: ArchOptions): ArchBuilt {
   tables.installed = {
     vars: ["package", "version", "sealed", "registry", "state", "contents", "installed", "id", "members", "capabilities", "refused", "uses", "usedBy", "source", "requires", "target"],
     rows: inv.packages.map((p) => ({
-      package: p.name, version: p.version, sealed: p.sealed ?? "", registry: registryOf(r, p.name, p.state === "admitted"), state: p.state === "refused" ? `refused ${p.refused.length}` : p.state === "installed, not loaded" && p.loadedRevision ? `installed, not loaded: ${short(p.loadedRevision)} is used` : p.state,
+      package: p.name, version: p.version, sealed: p.sealed ?? "", registry: registryOf(r, p.name, p.state === "admitted"), state: p.state === "refused" ? `refused ${p.refused.length}` : p.state === "installed, not loaded" && p.loadedRevision ? `installed, not loaded: ${short(p.loadedRevision)}${p.loadedSealed ? ` (sealed ${p.loadedSealed})` : ""} is used` : p.state,
       contents: p.counts ? `${plural(p.counts.compositions, "composition")} · ${plural(p.counts.blocks, "block")} · ${plural(p.counts.templates, "template")} · ${plural(p.counts.queries, "query", "queries")}` : "",
       installed: p.dir, id: p.id ? short(p.id) : "", members: p.members ? Object.entries(p.members).map(([k, n]) => `${k} ${n}`).join(", ") : "", capabilities: p.capabilities.join(", "),
       refused: p.refused.map((x) => `${x.file || "package"}: ${x.code}: ${x.reason}`).join("\n"), uses: p.uses.join(", "), usedBy: p.usedBy.join(", "),

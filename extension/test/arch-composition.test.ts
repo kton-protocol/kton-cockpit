@@ -385,3 +385,17 @@ test("arch: a row of an installed version that is not the loaded one reads 'inst
   assert.equal(rows.find((r) => r["package"] === "alpha")?.["state"], "installed, not loaded: 99999999 is used");
   assert.equal(rows.find((r) => r["package"] === "beta")?.["state"], "admitted", "other packages are as before");
 });
+
+test("sealedAt: 'installed, not loaded: <8 hex> (sealed <day>) is used' names the day the used revision was sealed; without it the text is as before", () => {
+  const f = fixture();
+  const alpha = f.listing.packages.find((p) => p.name === "alpha");
+  assert.ok(alpha);
+  const used = `sha256:${"9".repeat(64)}`;
+  const state = (sealed?: Record<string, string>) => {
+    const o = { ...opts(), loaded: { ...f.loaded, versions: [{ name: "alpha", used, others: [alpha.revision], ...(sealed ? { sealed } : {}) }] } };
+    return archComposition(o).tables.installed.rows.find((r) => r["package"] === "alpha")?.["state"];
+  };
+  assert.equal(state({ [used]: "2026-12-03" }), "installed, not loaded: 99999999 (sealed 2026-12-03) is used");
+  assert.equal(state({ [alpha.revision]: "2026-12-01" }), "installed, not loaded: 99999999 is used", "the day of the row's own revision is not the used one's");
+  assert.equal(state(), "installed, not loaded: 99999999 is used", "no sealedAt: as today");
+});
