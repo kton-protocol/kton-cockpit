@@ -124,7 +124,7 @@ if [ -x "$E2E/bin/scope-host" ]; then
     for d in "$@"; do
       printf '%s\n' "$d days" > "$E2E/mirrors/$n/ahead-$d.txt"; git -C "$E2E/mirrors/$n" add -A
       t=$(node -e 'console.log(new Date(Date.now()-Number(process.argv[1])*86400000).toISOString())' "$d")
-      GIT_AUTHOR_DATE="$t" GIT_COMMITTER_DATE="$t" git -C "$E2E/mirrors/$n" commit -q -m "a commit $d days old in $n"
+      GIT_AUTHOR_DATE="$t" GIT_COMMITTER_DATE="$t" git -C "$E2E/mirrors/$n" commit -q -m "a commit in $n"
     done
   }
   ahead lane-app 6 2

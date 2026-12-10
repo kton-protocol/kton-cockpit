@@ -194,16 +194,23 @@ export interface SurfaceScope {
  */
 export const isWaitingRow = (row: Row, o: CountOptions): boolean => (row["status"] ?? "") !== "unavailable" && isCounted(row, o);
 
-/** What a lane node says (reviews-waiting trees): the commits waiting and the oldest one's age; "can't be read" with a warning icon when a repository of the lane cannot be. */
-function laneNode(rows: readonly Row[], now: number, o: CountOptions): Pick<TreeNode, "description" | "tooltip" | "icon"> {
+/**
+ * What a lane node says (reviews-waiting trees): the commits waiting as "2 waiting" (the oldest one's age is in its tooltip: "2 waiting · oldest 6 d"); "can't be read" with a
+ * warning icon when a repository of the lane cannot be (alone, or after the count). The node starts folded: the count is the answer, the commits come on expand.
+ * `oldest` is the time of the oldest counted commit (the order of the lanes), undefined when none waits.
+ */
+function laneNode(rows: readonly Row[], now: number, o: CountOptions): Pick<TreeNode, "description" | "tooltip" | "icon" | "collapsed"> & { readonly oldest?: number } {
   const waiting = rows.filter((r) => isWaitingRow(r, o));
   const down = rows.filter((r) => (r["status"] ?? "") === "unavailable");
   const times = waiting.map((r) => Date.parse(r["since"] ?? "")).filter(Number.isFinite);
-  const oldest = times.length ? ageWords(new Date(Math.min(...times)).toISOString(), now) : "";
-  const count = waiting.length ? `${waiting.length} waiting${oldest ? ` · oldest ${oldest}` : ""}` : "";
+  const oldestAt = times.length ? Math.min(...times) : undefined;
+  const age = oldestAt !== undefined ? ageWords(new Date(oldestAt).toISOString(), now) : "";
+  const count = waiting.length ? `${waiting.length} waiting` : "";
+  const tip = waiting.length ? `${count}${age ? ` · oldest ${age}` : ""}` : "";
   const reasons = down.map((r) => `${r["where"] || r["repo"] || "a repository"}: ${r["reason"] || "can't be read"}`);
-  if (down.length) return { description: [count, "can't be read"].filter(Boolean).join(" · "), tooltip: reasons.join("\n"), icon: "warning" };
-  return waiting.length ? { description: count } : { tooltip: "nothing waiting" };
+  const base = { collapsed: true, ...(oldestAt !== undefined ? { oldest: oldestAt } : {}) };
+  if (down.length) return { ...base, description: [count, "can't be read"].filter(Boolean).join(" · "), tooltip: [tip, ...reasons].filter(Boolean).join("\n"), icon: "warning" };
+  return waiting.length ? { ...base, description: count, tooltip: tip } : { ...base, tooltip: "nothing waiting" };
 }
 
 /** The commits waiting in all, in how many lanes, and the repositories that cannot be read. */
@@ -253,7 +260,9 @@ export function buildTree(slot: number, p: PlacedTree, read: TreeRows, ctx: { me
     // the state of an act that ended stays with the row (keyed by its id) whatever re-reads happen: even when the act is no
     // longer offered on the row's new state (Start on a row that is now running), its Done or Failed shows until it expires
     for (let i = 0; i < p.acts.length; i++) state ??= ctx.state?.(id, i);
-    const columns = joined(row, p.tree.description);
+    // a reviews-waiting tree: the commit's age (D26, from `since`) first in the description, after the title
+    const age = p.tree.count === "waiting" ? ageWords(row["since"], ctx.now?.() ?? Date.now()) : "";
+    const columns = [age, joined(row, p.tree.description)].filter(Boolean).join(" · ") || undefined;
     const description = state?.text ?? (hold ? [columns, holdText(hold, ctx.scope?.isMe)].filter(Boolean).join(" · ") : columns);
     return {
       id,
@@ -271,15 +280,22 @@ export function buildTree(slot: number, p: PlacedTree, read: TreeRows, ctx: { me
   const rows = sessions ? read.rows.filter((r) => sessions.has(r[p.tree.bySurface as string] ?? "")) : read.rows;
   let nodes: TreeNode[];
   const col = p.tree.parent;
+  const oldests = new Map<string, number | undefined>();
   if (col) {
     const groups = new Map<string, Row[]>();
     for (const r of rows) groups.set(r[col] ?? "", [...(groups.get(r[col] ?? "") ?? []), r]);
     nodes = [...groups].map(([v, rs]) => {
       const group = { id: `slot${slot}:parent:${v}`, label: v === "" ? "(none)" : v, children: rs.map(leaf) };
-      return p.tree.count === "waiting" ? { ...group, ...laneNode(rs, ctx.now?.() ?? Date.now(), p.countRows ?? {}) } : { ...group, description: String(rs.length) };
+      if (p.tree.count !== "waiting") return { ...group, description: String(rs.length) };
+      const { oldest, ...lane } = laneNode(rs, ctx.now?.() ?? Date.now(), p.countRows ?? {});
+      oldests.set(group.id, oldest);
+      return { ...group, ...lane };
     });
-    // a lane that can be read comes before the lanes that cannot (their order is the source's otherwise)
-    if (p.tree.count === "waiting") nodes = [...nodes.filter((n) => n.icon === undefined), ...nodes.filter((n) => n.icon !== undefined)];
+    // lanes with commits waiting first, the one with the oldest commit first; then the lanes with nothing waiting; the lanes that cannot be read last
+    if (p.tree.count === "waiting") {
+      const rank = (n: TreeNode): number => (n.icon !== undefined ? 2 : n.description === undefined ? 1 : 0);
+      nodes = [...nodes].sort((a, b) => rank(a) - rank(b) || (oldests.get(a.id) ?? 0) - (oldests.get(b.id) ?? 0) || 0);
+    }
   } else nodes = rows.map(leaf);
   if (p.tree.count === "waiting") {
     const w = waitingSummary(rows, p.countRows ?? {});
