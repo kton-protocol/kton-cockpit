@@ -2,6 +2,34 @@
 
 ## Unreleased
 
+## v0.5.30 — 2026-12-10
+
+The persona waits and git-only windows. A pull of a federation source no longer rewrites the whole source into the
+index (#560: about 245 MB of log per pull at 11,000 claims became about 181 KB), and a view built under a racy stat
+is taken again once it settles (#575, #578). `ask`, `ask sparql`, `Foton`/`FetchFoton`, `run new --from` and `run
+list` answer past a federation source they cannot read and name it in `unreadSources` (#554, #570, #571, #574); a
+read never creates the own registry (#563). `serve` pulls the federation sources itself: the method
+`federation/pull`, the option `pullMs` and `sourcePulled` with `from`/`to` (#590, #596), and `federation pull
+--json`. Every write commits the checkout's public keys, so a peer's `trust add` finds them after one write (#591).
+`say` names another writer's scope head (#558) and a `ref` to nothing it can see (#566), and a `ref` takes a CURIE
+the alias file resolves (#576); text output prints ids whole (#566). Run events carry `start`/`end` and the feature
+`runs` (#562); `workflow propose` names an input of ambiguous origin (#579); `scope seal` finds a child seeded here
+without a `claims.scopes` entry (#592). kton is pinned at v0.5.6, ktonpkg at v0.12.0. CI gives every full test run
+30 minutes. Workbench changes (job monitor, git federation sources). Reviewed by kton-review.
+
+### Migrating from v0.5.29
+
+- **An `ask` past an unreadable source exits 0** (#554, #571): an `ask` (and `ask sparql`) that exited 2 because one
+  federation source could not be read now answers from the rest, exits 0, and names the source in
+  `unreadSources` and once on stderr. A caller that relied on the failure reads `unreadSources`. A `sparql` query
+  run, `feed`, `show` and `federation add` still fail on an unreadable source.
+- **Text output prints ids whole** (#566): a script that parsed the short `…` form from `ask`, `say`, `publish`,
+  `run`, `workflow`, `install` or `listen rules` text reads the whole `sha256:` id (or uses `--json`, unchanged).
+- **`events/sourcePullFailed` is sent once per distinct failure** (#590), not once per attempt.
+- **A write now commits `.kton/keys/self/*.pub`** (#591): the first signed write after `keygen` takes the
+  checkout's public keys with it. A repository whose `.gitignore` ignores `*.pub` keeps them out and gets one
+  warning per write, never a failed write.
+
 ### Added
 
 - **serve pulls the federation sources: `federation/pull` and `pullMs`; `federation pull --json`** (ui-shell: a
