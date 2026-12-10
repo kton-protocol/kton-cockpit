@@ -6,6 +6,7 @@ package gitrepo
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -133,6 +134,34 @@ func TrackedUnder(ctx context.Context, root, dir string) ([]string, error) {
 		return nil, err
 	}
 	return strings.Split(out, "\n"), nil
+}
+
+// Ignored lists the paths among paths that the repository's ignore rules exclude and git does not track
+// (git check-ignore: a tracked path is never reported, ignore rules do not apply to it).
+func Ignored(ctx context.Context, root string, paths []string) ([]string, error) {
+	if len(paths) == 0 {
+		return nil, nil
+	}
+	cmd := exec.CommandContext(ctx, "git", "check-ignore", "-z", "--stdin")
+	cmd.Dir = root
+	cmd.Stdin = strings.NewReader(strings.Join(paths, "\x00") + "\x00")
+	// Without GIT_LITERAL_PATHSPECS, which check-ignore refuses: it takes paths, not pathspecs, read
+	// NUL-separated from stdin.
+	out, err := cmd.Output()
+	var ee *exec.ExitError
+	if errors.As(err, &ee) && ee.ExitCode() == 1 {
+		return nil, nil // none of them is ignored
+	}
+	if err != nil {
+		return nil, err
+	}
+	var ignored []string
+	for _, f := range strings.Split(string(out), "\x00") {
+		if f != "" {
+			ignored = append(ignored, f)
+		}
+	}
+	return ignored, nil
 }
 
 func output(ctx context.Context, dir string, args ...string) (string, error) {

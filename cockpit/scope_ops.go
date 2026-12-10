@@ -235,7 +235,11 @@ func (c *Cockpit) ScopeSeal(ctx context.Context, req ScopeSealRequest) (*ScopeSe
 	ctx = AfterStored(ctx)
 	releaseClaims()
 	res.Head, res.ChainLength, res.ClaimID = childHead.Heads[0], childHead.ChainLength, claimID
-	if _, err := PersistStrict(ctx, cfg, []string{config.Rel("nekton")}, "scope: seal "+name); err != nil {
+	_, persistWarning, err := persistStrictWarned(ctx, cfg, []string{config.Rel("nekton")}, "scope: seal "+name)
+	if persistWarning != "" {
+		res.Warnings = append(res.Warnings, persistWarning)
+	}
+	if err != nil {
 		return res, fmt.Errorf("the seal was recorded but committing it failed: %w", err)
 	}
 	return res, nil

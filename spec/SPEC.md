@@ -260,10 +260,15 @@ which the cockpit MUST NOT read or write.
   the working tree only. Every persist, through any backend, MUST take with the paths it was given the regular
   files named `*.pub` directly in `.kton/keys/self/`, and nothing else in that folder, so the write that carries
   the first signature by a key also shares the key a peer's `trust add` reads. A private key in the folder is
-  refused before anything is written (above).
+  refused before anything is written (above). A key the repository's owner keeps out (git: ignored by
+  `.gitignore` and not tracked) MUST NOT be taken, forced or not, and MUST NOT fail the write: the write goes
+  through and says once that the key was not committed and a peer's `trust add` will not find it until it is,
+  naming the file, in the answer's `warnings` where the verb has them (`say`, the first claim of a batch,
+  `scope seal`), else on stderr. A key git tracks already is taken as before.
 
 > **Checked by:** `TestLayout_TheReservedNamesCoverTheLayout`, `TestPersist_NeverTakesKtonLocal`,
 > `TestPersist_ASaySharesTheSelfPublicKeysAPeerTrusts`, `TestPersist_TakesOnlyTheSelfTiersPublicKeys`,
+> `TestPersist_AnIgnoredSelfPublicKeyIsLeftOutWithAWarning`,
 > `TestSync_RefusesWhileKtonLocalIsTracked`, `TestIdentity_AKeyInsideTheRepositoryIsRefused`,
 > `TestKeygen_RefusesAKeyFolderInsideTheRepository`,
 > `TestKeygen_RefusesARingInsideTheRepository`, `TestKeygen_RefusesToOverwriteAnExistingKey`,

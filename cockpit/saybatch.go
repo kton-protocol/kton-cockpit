@@ -346,7 +346,7 @@ func (c *Cockpit) SayBatch(ctx context.Context, in SayBatchRequest) (*SayBatchRe
 		}
 		registryPaths = append(registryPaths, written...)
 	}
-	_, perr := PersistStrict(ctx, cfg, registryPaths, fmt.Sprintf("claims: %d said in one batch", len(envs)))
+	_, persistWarning, perr := persistStrictWarned(ctx, cfg, registryPaths, fmt.Sprintf("claims: %d said in one batch", len(envs)))
 	pending, err := PendingIfBusy(perr, fmt.Sprintf("the %d claims", len(envs)))
 	if err != nil {
 		return nil, refuseStored(stored, nil, StoreCode(err), "", "git commit/push of the claim registry failed: %v", err)
@@ -421,6 +421,10 @@ func (c *Cockpit) SayBatch(ctx context.Context, in SayBatchRequest) (*SayBatchRe
 	refsFound.wait()
 	for i := range out.Claims {
 		out.Claims[i].Warnings = refsFound.warnings(refs[i])
+		if i == 0 && persistWarning != "" {
+			// One write, one warning: on the batch's first claim.
+			out.Claims[i].Warnings = append(out.Claims[i].Warnings, persistWarning)
+		}
 	}
 	return out, nil
 }

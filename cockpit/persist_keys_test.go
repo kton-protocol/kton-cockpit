@@ -96,3 +96,60 @@ func TestPersist_TakesOnlyTheSelfTiersPublicKeys(t *testing.T) {
 		}
 	}
 }
+
+// A repository whose own .gitignore ignores *.pub keeps the keys out: a write takes them neither as they
+// are nor forced, goes through, and says so once, naming the keys. Keys git tracks already are not ignored
+// (ignore rules do not apply to a tracked file), so they bring no warning.
+func TestPersist_AnIgnoredSelfPublicKeyIsLeftOutWithAWarning(t *testing.T) {
+	r := testrepo.New(t)
+	untrackSelfKeys(t, r)
+	r.Write(t, ".gitignore", "*.pub\n")
+	gitIn(t, r.Root, "add", ".gitignore")
+	gitIn(t, r.Root, "commit", "--quiet", "-m", "the owner ignores *.pub")
+	r.Use(t)
+	say := func(step string) *SayResult {
+		t.Helper()
+		res, err := New(Start{}).Say(context.Background(), SayRequest{Subject: "sha256:" + strings.Repeat("a", 64),
+			Template: "working-on", Fields: map[string]string{"step": step, "by-session": "user-a"}})
+		if err != nil {
+			t.Fatalf("a say in a repository that ignores *.pub: %v", err)
+		}
+		return res
+	}
+	res := say("one")
+	for _, f := range r.TrackedFiles(t) {
+		if strings.HasSuffix(f, ".pub") {
+			t.Errorf("%s was committed against the repository's .gitignore", f)
+		}
+	}
+	key := ".kton/keys/self/" + testrepo.SessionID + ".pub"
+	var named int
+	for _, w := range res.Warnings {
+		if strings.Contains(w, key) && strings.Contains(w, "trust add") {
+			named++
+		}
+	}
+	if named != 1 {
+		t.Errorf("want one warning naming %s and trust add, got %q", key, res.Warnings)
+	}
+
+	// Persist without a verb's warnings says it on stderr.
+	var buf strings.Builder
+	old := warnOut
+	warnOut = &buf
+	defer func() { warnOut = old }()
+	r.Write(t, "data/y.csv", "2\n")
+	if _, err := Persist(context.Background(), r.Config(t), []string{"data/y.csv"}, "a write"); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Count(buf.String(), "warning: ") != 1 || !strings.Contains(buf.String(), key) {
+		t.Errorf("want one warning on stderr naming %s, got %q", key, buf.String())
+	}
+
+	// Tracked keys are unaffected: once committed (by hand, against the ignore), no warning.
+	gitIn(t, r.Root, "add", "-f", ".kton/keys/self")
+	gitIn(t, r.Root, "commit", "--quiet", "-m", "keys committed by hand")
+	if w := say("two").Warnings; len(w) != 0 {
+		t.Errorf("tracked keys brought a warning: %q", w)
+	}
+}

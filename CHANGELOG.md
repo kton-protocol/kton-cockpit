@@ -132,7 +132,10 @@
   on a peer answered that the source publishes no `.kton/keys/self/`. Every persist (publish, say, a batch, a
   scope's seed or seal, a module's write) now takes tier self's public keys along with the paths it was given:
   the regular files named `*.pub` in `.kton/keys/self/`, nothing else in the folder. A private key there is
-  refused before anything is written, as before (SPEC §5.6).
+  refused before anything is written, as before. A key the repository's `.gitignore` ignores and git does not
+  track is neither taken nor forced, and the write does not fail: it goes through and warns once, naming the
+  file and that a peer's `trust add` will not find it until it is committed (in `warnings` for `say`, the
+  first claim of a batch and `scope seal`; on stderr for the other writes) (SPEC §5.6).
 
 - **A view built while a registry's stat read racy is taken again once the stat settles** (flake of
   `TestOxigraph_ARenamedKeyFileIsOneLabelUpdate`, about one run in twelve): a stat read within 50 ms of a file's

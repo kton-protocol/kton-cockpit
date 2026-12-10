@@ -97,6 +97,11 @@ func (b Backend) Sync(ctx context.Context, r backend.Repo) (backend.Revision, er
 	return head, nil
 }
 
+// Ignored is the paths .gitignore (or info/exclude, core.excludesFile) excludes and git does not track.
+func (Backend) Ignored(ctx context.Context, r backend.Repo, paths []string) ([]string, error) {
+	return gitrepo.Ignored(ctx, r.Dir, paths)
+}
+
 // Status is what git holds of the paths, compared with the working tree.
 func (Backend) Status(ctx context.Context, r backend.Repo, paths []string) (map[string]backend.State, error) {
 	tracked, changed, err := gitrepo.Tracked(ctx, r.Dir, paths)
