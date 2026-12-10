@@ -507,7 +507,7 @@ func TestUIList_NamesSourceRequiresAndReferences(t *testing.T) {
 }
 
 // ui list gives each usable package its host sources (ui/host/<id>.json) as ktonpkg reads them, each
-// {id, format, columns, read}, and passes a composition's options (place: sidebar, tree), its uses'
+// {id, format, columns, read}, and passes a composition's options (place: sidebar, tree, the tree's count), its uses'
 // source {host} and its host acts (id, kind, holes, confirm, when) through as ktonpkg reads them; the
 // cockpit adds no command and runs nothing for them (ui-shell's workbench MVP, ktonpkg host-workbench).
 // A package not admitted lists hostSources null, as its other declarations.
@@ -527,7 +527,7 @@ func TestUIList_PassesHostSourcesAndHostActsThrough(t *testing.T) {
 		"ui/host/status.json":   `{"format":"text"}`,
 		"ui/blocks/rows.json":   `{"viewer":"table","requires":["host@1"]}`,
 		"ui/compositions/sessions.json": `{"kind":"view",
-			"options":{"place":"sidebar","tree":{"key":"name","label":"name","description":["state","owner"],"tooltip":["owner"],"bySurface":"name",
+			"options":{"place":"sidebar","tree":{"key":"name","label":"name","description":["state","owner"],"tooltip":["owner"],"bySurface":"name","count":"waiting",
 			  "badge":{"count":"rows","where":{"column":"waitingFor","in":["$me"]}}}},
 			"parts":[{"id":"list","blocks":[{"id":"sessions","use":"rows","source":{"host":"sessions"},
 			  "acts":[{"intent":"host","id":"stop","label":"Stop","kind":"plain","confirm":true,"holes":{"name":"row.name","how":"now"},
@@ -611,7 +611,7 @@ func TestUIList_PassesHostSourcesAndHostActsThrough(t *testing.T) {
 		}
 		b, _ := json.Marshal(sessions)
 		for _, s := range []string{
-			`"options":{"place":"sidebar","tree":{"badge":{"count":"rows","where":{"column":"waitingFor","in":["$me"]}},"bySurface":"name","description":["state","owner"],"key":"name","label":"name","tooltip":["owner"]}}`,
+			`"options":{"place":"sidebar","tree":{"badge":{"count":"rows","where":{"column":"waitingFor","in":["$me"]}},"bySurface":"name","count":"waiting","description":["state","owner"],"key":"name","label":"name","tooltip":["owner"]}}`,
 			`"source":{"host":"sessions"}`,
 			`{"confirm":true,"holes":{"how":"now","name":"row.name"},"id":"stop","intent":"host","kind":"plain","label":"Stop","when":{"column":"state","in":["idle","busy"]}}`,
 		} {

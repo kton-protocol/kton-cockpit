@@ -103,6 +103,9 @@
   **Migration:** an `ask sparql` that exited 2 because one source could not be read now exits 0 with
   `unreadSources` set.
 
+- **ktonpkg is pinned ahead of v0.12.1** at ktonpkg PR #21 (`eb56a37`, root and `recorder/`): a composition's
+  `tree` may say what it `count`s (closed set: `waiting`), and `ui list` passes it through with the tree; a package
+  using it was refused by the strict decode before. Re-pinned to the tag once ktonpkg tags it (ui-shell).
 - **ktonpkg is pinned at v0.12.0** (was v0.11.3; root and `recorder/`). Besides `Proposal.Ambiguous` (above):
   `ktonpkg.Propose` draws no edge over empty bytes and does not pick between several producers of the same bytes
   (a ray whose runs were joined only by such bytes now splits or names the input as ambiguous); ktonpkg's package
