@@ -23,7 +23,7 @@ improve_ready() {
   command -v Rscript >/dev/null || { echo "no Rscript on the PATH"; return 1; }
 }
 
-IROOT="${IMPROVE_PARENT%/}/checkout-acceptance-$(date -u +%Y%m%dT%H%M%SZ)"
+IROOT="${IMPROVE_PARENT:-}"; IROOT="${IROOT%/}/checkout-acceptance-$(date -u +%Y%m%dT%H%M%SZ)"
 # as-user-a / as-user-b <cockpit-improve args...>: cockpit-improve as that person (their token file and key
 # folder); commands on the PATH, so the cases' sh -c lines can use them too
 for u in user-a user-b; do
