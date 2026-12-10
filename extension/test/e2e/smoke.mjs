@@ -2619,30 +2619,37 @@ if (seed.w?.proposal && selected("W")) {
       await until("the tree folds into the path line", async () => (await shown('[data-testid="jobs-path"]')) && !(await shown('[data-testid="jobs-tree"]')), PT(30000));
       const path = await textOf('[data-testid="jobs-path"]');
       check(/ › /.test(path) && /▾/.test(path), "the path line reads 'a › b › c ▾'", "… › … ▾", path);
-      const rows = await read((f) => f.locator('[data-testid="jobs-row"]').evaluateAll((els) => els.map((e) => ({ state: e.getAttribute("data-state"), text: (e.textContent || "").replace(/\s+/g, " ").trim(), mark: !!e.querySelector("svg.jobs-mark") }))));
-      check(rows.length === 4 && rows.every((r) => r.mark), "the list holds the four jobs the origin placed here (running, queued, cancelled, done), each with a mark", 4, rows);
-      check(rows.some((r) => r.state === "running" && /running/.test(r.text) && /by /.test(r.text)) && rows.some((r) => r.state === "queued") && rows.some((r) => r.state === "done" && /done/.test(r.text)) && rows.some((r) => /cancelled: the serve connection ended/.test(r.text)), "state words, who started it, and the cancelled one with its reason", "running, queued, done, cancelled: …", rows);
+      // the shots first: a failed check below must leave the picture
       await snap("352-list");
+      const rows = await read((f) => f.locator('[data-testid="jobs-row"]').evaluateAll((els) => els.map((e) => ({ id: e.getAttribute("data-job"), state: e.getAttribute("data-state"), word: (e.querySelector(".jobs-state")?.textContent || "").trim(), line2: (e.querySelector(".jobs-l2")?.textContent || "").replace(/\s+/g, " ").trim(), text: (e.textContent || "").replace(/\s+/g, " ").trim(), mark: !!e.querySelector("svg.jobs-mark") }))));
+      check(rows.length === 4 && rows.every((r) => r.mark), "the list holds the four jobs the origin placed here (running, queued, cancelled, done), each with a mark", 4, rows);
+      check(rows.some((r) => r.state === "running" && r.word === "running" && /^by /.test(r.line2)) && rows.some((r) => r.state === "queued" && r.word === "queued") && rows.some((r) => r.state === "done" && r.word === "done") && rows.some((r) => r.state === "cancelled" && r.word === "cancelled" && /the serve connection ended/.test(r.line2)), "line 1 says the state word only; line 2 says who and, for the cancelled one, its reason", "running, queued, done, cancelled on line 1; the reason on line 2", rows);
+      check(JSON.stringify(rows.map((r) => r.id)) === JSON.stringify(["run-e2e-5", "run-e2e-3", "run-e2e-2", "run-e2e-1"]), "newest first: the seeded runs started at 10:04, 10:02, 10:01 and 10:00, so e2e-5, e2e-3, e2e-2, e2e-1", "run-e2e-5, run-e2e-3, run-e2e-2, run-e2e-1", rows.map((r) => r.id));
       // a job's detail replaces the list, with < Back; the answer first
       await click('[data-testid="jobs-row"][data-state="running"]');
       await until("the detail replaces the list", async () => (await shown('[data-testid="jobs-detail"]')) && !(await shown('[data-testid="jobs-list"]')), PT(30000));
+      await snap("352-detail");
       check(/· running/.test(await textOf('[data-testid="jobs-answer"]')), "the detail leads with the answer: '<act> · running'", "… · running", await textOf('[data-testid="jobs-answer"]'));
       check(/un-e2e-1/.test(await textOf('[data-testid="jobs-run-id"]')) && /^CLI: cockpit run status run-e2e-1$/.test(await textOf('[data-testid="jobs-cli"]')), "the run id chip and the CLI footer", "un-e2e-1 · CLI: cockpit run status run-e2e-1");
       check((await count('[data-testid="jobs-open-result"]')) === 0, "no result yet: no Open result");
-      await snap("352-detail");
       await click('[data-testid="jobs-back"]');
       await until("back to the list", async () => (await shown('[data-testid="jobs-list"]')) && (await count('[data-testid="jobs-detail"]')) === 0, PT(30000));
       const r = await sideways();
       check(r.wide.length === 0, "the jobs block does not scroll sideways at 352 px", 0, r.wide);
     });
     // ---- wide (1600 px, the window's own size): tree left, list right, the filter inline
-    await until("the wide block shows the tree, the list and the inline filter", async () => (await shown('[data-testid="jobs-tree"]')) && (await shown('[data-testid="jobs-list"]')) && (await shown('[data-testid="jobs-filter"]')) && !(await shown('[data-testid="jobs-filter-btn"]')), PT(30000));
+    try {
+      await until("the wide block shows the tree, the list and the inline filter", async () => (await shown('[data-testid="jobs-tree"]')) && (await shown('[data-testid="jobs-list"]')) && (await shown('[data-testid="jobs-filter"]')) && !(await shown('[data-testid="jobs-filter-btn"]')), PT(30000));
+    } catch (e) {
+      await snap("1600-failed");
+      throw e;
+    }
+    await snap("1600-list");
     const [tx, lx] = await read(async (f) => [(await f.locator('[data-testid="jobs-tree"]').boundingBox())?.x ?? -1, (await f.locator('[data-testid="jobs-list"]').boundingBox())?.x ?? -1]);
     check(tx >= 0 && lx > tx, "wide: the tree is left of the list", "list right of tree", [tx, lx]);
     check(!(await shown('[data-testid="jobs-path"]')) && !(await shown('[data-testid="jobs-filter-btn"]')), "wide: no path line and no Filter button (the tree is the navigation, the filter is inline)");
     const fills = await read((f) => f.locator('[data-testid="jobs-node"]:not(.picked)').evaluateAll((els) => els.map((e) => getComputedStyle(e).backgroundColor)));
     check(fills.length > 0 && fills.every((c) => c === "rgba(0, 0, 0, 0)" || c === "transparent"), "wide: tree rows have no fill, only the picked one is marked", "transparent", fills);
-    await snap("1600-list");
     // the empty state: a node with no jobs says so, and offers the node's acts, the first primary
     const empty = (await nodes()).find((n) => !n.badge);
     await click(`[data-testid="jobs-node"][data-node="${empty.id}"]`);

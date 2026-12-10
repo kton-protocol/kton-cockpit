@@ -105,3 +105,9 @@ test("kinds filter the jobs; the root can be every package; a root that names no
   const dflt = jobsModel({ loaded: jobsFixture(), runs: [], options: {}, defaultRoot: "p1/c1", now: NOW, me: "qa", mine: () => true });
   assert.ok(dflt.ok && dflt.root === "p1/c1", "no root: the composition the block sits in");
 });
+
+test("order: newest start first; runs with the same start keep the order the list gave them (run/list is newest first)", () => {
+  const same = "2026-12-10T11:00:00Z";
+  const m = model([run("first", "running", { start: same }), run("second", "queued", { start: same }), run("older", "succeeded", { start: "2026-12-10T10:00:00Z" }), run("newest", "failed", { start: "2026-12-10T11:30:00Z", error: "x" })]);
+  assert.deepEqual(m.jobs.map((j) => j.id), ["newest", "first", "second", "older"]);
+});
