@@ -1494,9 +1494,13 @@ func (r *Runner) MaterialForFoton(ctx context.Context, fotonID string) ([]Stored
 	if len(r.cfg.Raw.Federation.Sources) == 0 {
 		return r.material(ctx, "plankton", fotonID)
 	}
+	ms, err := r.unionMaterial(ctx, fotonID)
+	if err != nil {
+		return nil, err
+	}
 	var out []StoredMaterial
 	seen := map[string]bool{}
-	for _, m := range r.unionMaterial(ctx, fotonID) {
+	for _, m := range ms {
 		if k := m.Scheme + "\x00" + m.Material; !seen[k] {
 			seen[k] = true
 			out = append(out, StoredMaterial{Subject: m.Subject, Scheme: m.Scheme, MediaType: m.MediaType, Material: m.Material})
@@ -1511,18 +1515,27 @@ func (r *Runner) MaterialForClaim(ctx context.Context, claimID string) ([]Stored
 
 // unionMaterial is the plankton material about id in every registry of the union: own and every
 // source. The union itself holds records only, so a source producer's statement is read where it is.
-func (r *Runner) unionMaterial(ctx context.Context, id string) []pregistry.VerificationMaterial {
+// A registry with no plankton store holds no material (the own one before its first publish); one that
+// is there and cannot be opened, or a union whose inputs cannot be read, is an error, never an empty
+// answer: an empty answer reads as "this record carries no locators". Under ReadPast, Inputs leaves an
+// unreadable source out and names it, so only what is left fails here.
+func (r *Runner) unionMaterial(ctx context.Context, id string) ([]pregistry.VerificationMaterial, error) {
 	inputs, err := Inputs(ctx, r.cfg)
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	var out []pregistry.VerificationMaterial
 	for _, in := range inputs {
-		if reg, err := heldPlanktonSource(in.PlanktonDir); err == nil {
-			out = append(out, reg.Material(id)...)
+		if !HasStore(in.PlanktonDir) {
+			continue
 		}
+		reg, err := heldPlanktonSource(in.PlanktonDir)
+		if err != nil {
+			return nil, fmt.Errorf("reading the material about %s in %s: %w", id, in.Name, err)
+		}
+		out = append(out, reg.Material(id)...)
 	}
-	return out
+	return out, nil
 }
 
 func (r *Runner) material(ctx context.Context, bin, id string) ([]StoredMaterial, error) {
@@ -1965,7 +1978,11 @@ func (r *Runner) FotonByID(ctx context.Context, id string) (*FotonDetail, error)
 		if keys, kerr := TrustKeys(r.cfg, ""); kerr == nil {
 			rec.SignerKeyID = core.VerifiedSignerKeyID(env, keys)
 			if rec.EnvRef == "" && rec.Environment != "" {
-				rec.RanIn = carriedEnv(env, r.unionMaterial(ctx, id), keys)
+				ms, merr := r.unionMaterial(ctx, id)
+				if merr != nil {
+					return nil, merr
+				}
+				rec.RanIn = carriedEnv(env, ms, keys)
 				// EnvRef stands next to SignerKeyID wherever it is shown, so it is that signer's own
 				// account or nothing: another producer's image is in RanIn, under its own signer.
 				for _, ri := range rec.RanIn {

@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Fixed
+
+- **A record's material is never answered as empty when the union can't be read** (listed in #570): a foton's
+  material across the union (`MaterialForFoton`: its locators for `Foton`, `ask` and `run new --from`, the
+  environment it ran in) returned nothing at all, the own registry's included, when the union's inputs could not
+  be read, and skipped a source whose registry could not be opened, so a record read as carrying no locators.
+  It is now an error naming the source, or, read past (`ReadPast`), the source is left out and named
+  (SPEC §9.8).
+
 ## v0.5.30 — 2026-12-10
 
 The persona waits and git-only windows. A pull of a federation source no longer rewrites the whole source into the

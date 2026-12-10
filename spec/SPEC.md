@@ -1764,7 +1764,10 @@ nothing to pull (no pullable source, or none of that name) is refused, `source.n
   The own registry is never gone past: one that cannot be opened fails the read. A source that was read and
   holds a record the union does not take still fails it (the item above), and a source the configuration cannot
   load is refused at load. A query run (`sparql` with `reproducible`, §9.9), `feed`, the served and published
-  union (§12.2) and `federation add` still fail on a source that cannot be read.
+  union (§12.2) and `federation add` still fail on a source that cannot be read. A record's material read across
+  the union (its locators, the environment it ran in) MUST NOT be answered as empty when the union cannot be
+  read or a registry that is there cannot be opened: that is an error, or, read past, the source is left out and
+  named; an empty answer would read as "this record carries no locators".
 
   > **Checked by:** `TestFederation_ASourceThatCannotBeReadIsNamedAndTheRestAnswers`,
   > `TestFederation_NoSourceReadableAnswersFromTheOwnAndNamesEach`,
@@ -1772,7 +1775,7 @@ nothing to pull (no pullable source, or none of that name) is refused, `source.n
   > `TestWorkflowPropose_TheTextFormNamesASourceItCouldNotRead`, `TestListen_RulesReadPastASourceRefuseThePass`,
   > `TestSayOverview_ReadsPastASourceItCannotReadAndSaysIt`, `TestFoton_ReadsPastASourceItCannotReadAndNamesIt`,
   > `TestRunNewFrom_ReadsPastASourceItCannotReadAndSaysIt`, `TestSparql_ASourceThatCannotBeReadIsNamedAndTheRestAnswers`,
-  > `TestRunList_ReadsPastASourceItCannotReadAndSaysItOnce`.
+  > `TestRunList_ReadsPastASourceItCannotReadAndSaysItOnce`, `TestMaterialForFoton_AnUnreadableUnionIsAnErrorNotNoMaterial`.
 
 - A source MAY yield more than one registry — a place holding several participants side by side
   (a site and the packages installed in it, each with its own records). Each is read as it is; none
