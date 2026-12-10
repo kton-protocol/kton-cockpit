@@ -226,6 +226,8 @@ export interface RequestRow {
   readonly origin?: unknown;
   readonly answered?: { readonly claim: string; readonly outcome?: string };
   readonly declined?: boolean;
+  /** the newest claim about this request that says it started (a claim of a template with a `started` field that answers nothing): it runs since `at` */
+  readonly started?: { readonly claim: string; readonly at?: string; readonly by?: string; readonly run?: string; /** the other started claims, older */ readonly earlier: number };
 }
 export interface Job {
   readonly id: string;
@@ -359,6 +361,8 @@ function requestJob(req: RequestRow, node: string, act: string | undefined, run:
   if (req.declined) return { ...base, state: "cancelled", why: "declined" };
   if (req.answered) return { ...base, state: "done" };
   if (run?.state === "cancelled") return { ...base, state: "cancelled", ...(run.error ? { why: run.error } : {}) };
+  // a claim about the request that says it started, and no answer yet: it runs, aged from `started`
+  if (req.started) return { ...base, state: "running", ...(req.started.at ? { at: req.started.at } : {}) };
   return { ...base, state: "waiting" };
 }
 

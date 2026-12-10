@@ -177,7 +177,9 @@ W_JSON="{\"proposal\": \"$WPROP\", \"relayed\": \"$WRELAY\", \"forged\": \"$WFOR
 if [ -n "$JOBS_REQ" ]; then
   JO_WAIT='{"kind":"act","package":"qa.decide","composition":"decision","part":"where","act":"ask","identity":"qa-decider"}'
   JO_DONE='{"kind":"act","package":"qa.decide","composition":"decision","part":"evidence","act":"ask","identity":"qa-decider"}'
-  wsay ask-thing "$WLANES" text="waiting request" origin="$JO_WAIT" --as qa-requestor >/dev/null
+  JQ_WAIT=$(wsay ask-thing "$WLANES" text="started request" origin="$JO_WAIT" --as qa-requestor)
+  # a claim about that request that says it started (the neutral rule: a template with a `started` field that answers nothing): it runs since then
+  wsay ask-started "$JQ_WAIT" started="$(date -u -d '-2 hours' +%Y-%m-%dT%H:%M:%SZ)" run=slug-one --as qa-requestor >/dev/null
   JQ_DONE=$(wsay ask-thing "$WLANES" text="answered request" origin="$JO_DONE" --as qa-requestor)
   # an answer that also cites another request (a ref field): the cited one is not answered by it and stays waiting (under `top`)
   JO_CITED='{"kind":"act","package":"qa.decide","composition":"decision","part":"top","act":"ask","identity":"qa-decider"}'
