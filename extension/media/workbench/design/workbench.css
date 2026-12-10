@@ -673,7 +673,8 @@ dl.kton-card.kton-tiles > div { min-width: min(88px, 100%); }
 .jobs-mark .fill { fill: currentColor; stroke: none; }
 .jobs-mark .cut { fill: none; stroke: var(--wb-bg); stroke-width: 1.4; }
 .jobs-mark-failed { color: var(--wb-error); }
-.jobs-mark-waiting { color: var(--wb-warn-fg); }
+/* waiting for answer is a normal state: the plain foreground. The warning colour is for the stale phrase and real warnings only (failed has its own error colour) */
+.jobs-mark-waiting { color: var(--wb-fg); }
 .jobs-mark-running { color: var(--wb-accent); animation: jobs-spin 1.2s linear infinite; }
 .jobs-mark-queued, .jobs-mark-cancelled { color: var(--wb-muted); }
 .jobs-mark-done { color: var(--wb-ok); }

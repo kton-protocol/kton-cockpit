@@ -257,7 +257,16 @@ test("stale: the row says 'running · no update for 2 d' with the second part in
   assert.match(detail, /data-testid="jobs-started"><button[^>]*data-claim="sha256:d{64}">Started dddddddd<\/button>/);
   const css = readFileSync(join(process.cwd(), "media", "workbench", "design", "workbench.css"), "utf8");
   assert.match(css, /\.jobs-stale \{ color: var\(--wb-warn-fg\); \}/);
+  assert.match(css, /\.jobs-mark-waiting \{ color: var\(--wb-fg\); \}/, "waiting is a normal state: the plain foreground");
   assert.ok(!/animation/.test(/\.jobs-mark-stale \{[^}]*\}/.exec(css)?.[0] ?? ""), "the clock is static");
   const viewerJson = readFileSync(join(process.cwd(), "media", "workbench", "viewers", "jobs", "viewer.json"), "utf8");
   assert.match(viewerJson, /"staleAfter": "literal"/);
+});
+
+test("J8: only the stale mark and phrase (and real warnings) take the warning colour; waiting does not, in any rule of the jobs block", async () => {
+  const css = readFileSync(join(process.cwd(), "media", "workbench", "design", "workbench.css"), "utf8");
+  const jobs = css.slice(css.indexOf("/* the jobs block"));
+  const warn = [...jobs.matchAll(/(\.[\w .-]+)\s*\{[^}]*var\(--wb-warn-fg\)[^}]*\}/g)].map((m) => (m[1] ?? "").trim());
+  assert.deepEqual(warn.sort(), [".jobs-mark-stale", ".jobs-stale"], "no other jobs rule is amber (and none for waiting)");
+  assert.ok(!/waiting[^{]*\{[^}]*warn/.test(jobs));
 });
