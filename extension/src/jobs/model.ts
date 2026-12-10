@@ -46,6 +46,8 @@ export interface ModelJob {
   readonly when: string;
   /** what the job acted on: the act's label, else its ray */
   readonly target: string;
+  /** the first line of the reason a failed or cancelled job gives */
+  readonly why?: string;
   /** "by cron", "by MH" */
   readonly by: string;
   /** the same person, started in another window */
@@ -183,6 +185,7 @@ function jobView(job: Job, node: JobNode | undefined, o: JobsInput): ModelJob {
     word: words.text.replace(/^\$\([^)]*\)\s*/, ""),
     ...(job.at ? { at: job.at } : {}),
     when: ageWords(job.at, o.now),
+    ...(why && (job.state === "cancelled" || job.state === "failed") ? { why } : {}),
     target,
     by: who ? `by ${who}` : "",
     other,

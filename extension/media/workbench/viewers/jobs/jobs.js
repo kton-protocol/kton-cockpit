@@ -61,8 +61,10 @@ export function html(m, st, options, esc) {
   const filter = `<div class="jobs-filter-wrap"><button type="button" class="ghost jobs-filter-btn" data-testid="jobs-filter-btn" aria-expanded="${st.filterOpen ? "true" : "false"}">Filter</button><div class="jobs-filter${st.filterOpen ? " open" : ""}" data-testid="jobs-filter">${kindBox}</div></div>`;
 
   const row = (j) => {
-    const by = j.by ? `${esc(j.by)}${j.other ? ' <span class="kton-muted">· other window</span>' : ""}` : "";
-    return `<li><button type="button" class="jobs-row${job && job.id === j.id ? " picked" : ""}" data-testid="jobs-row" data-job="${esc(j.id)}" data-state="${esc(j.state)}"><span class="jobs-l1">${mark(j.state)}<span class="jobs-state">${esc(j.word)}</span>${j.when ? `<span class="jobs-when">${esc(j.when)}</span>` : ""}${j.target ? `<span class="jobs-target">${esc(j.target)}</span>` : ""}</span>${by ? `<span class="jobs-l2 kton-muted">${by}</span>` : ""}</button></li>`;
+    // line 1 is state · when (right) · target; line 2 is who, then the reason of a cancelled or failed job (the whole text is the tooltip)
+    const by = [j.by ? `${esc(j.by)}${j.other ? ' <span class="kton-muted">· other window</span>' : ""}` : "", j.why ? `<span class="kton-muted">${esc(j.why)}</span>` : ""].filter(Boolean).join(" · ");
+    const tip = [j.word, j.when, j.target, j.by, j.why].filter(Boolean).join(" · ");
+    return `<li><button type="button" class="jobs-row${job && job.id === j.id ? " picked" : ""}" data-testid="jobs-row" data-job="${esc(j.id)}" data-state="${esc(j.state)}" title="${esc(tip)}"><span class="jobs-l1">${mark(j.state)}<span class="jobs-state">${esc(WORDS[j.state] ?? j.word)}</span>${j.when ? `<span class="jobs-when">${esc(j.when)}</span>` : ""}${j.target ? `<span class="jobs-target">${esc(j.target)}</span>` : ""}</span>${by ? `<span class="jobs-l2">${by}</span>` : ""}</button></li>`;
   };
   const acts = picked ? picked.acts : (m.nodes[0]?.acts ?? []);
   const empty = () =>

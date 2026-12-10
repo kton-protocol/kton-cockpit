@@ -2639,6 +2639,9 @@ if (seed.w?.proposal && selected("W")) {
     await until("the wide block shows the tree, the list and the inline filter", async () => (await shown('[data-testid="jobs-tree"]')) && (await shown('[data-testid="jobs-list"]')) && (await shown('[data-testid="jobs-filter"]')) && !(await shown('[data-testid="jobs-filter-btn"]')), PT(30000));
     const [tx, lx] = await read(async (f) => [(await f.locator('[data-testid="jobs-tree"]').boundingBox())?.x ?? -1, (await f.locator('[data-testid="jobs-list"]').boundingBox())?.x ?? -1]);
     check(tx >= 0 && lx > tx, "wide: the tree is left of the list", "list right of tree", [tx, lx]);
+    check(!(await shown('[data-testid="jobs-path"]')) && !(await shown('[data-testid="jobs-filter-btn"]')), "wide: no path line and no Filter button (the tree is the navigation, the filter is inline)");
+    const fills = await read((f) => f.locator('[data-testid="jobs-node"]:not(.picked)').evaluateAll((els) => els.map((e) => getComputedStyle(e).backgroundColor)));
+    check(fills.length > 0 && fills.every((c) => c === "rgba(0, 0, 0, 0)" || c === "transparent"), "wide: tree rows have no fill, only the picked one is marked", "transparent", fills);
     await snap("1600-list");
     // the empty state: a node with no jobs says so, and offers the node's acts, the first primary
     const empty = (await nodes()).find((n) => !n.badge);

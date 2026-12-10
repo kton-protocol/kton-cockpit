@@ -26,8 +26,8 @@ test("every state is a mark and a word, never colour alone", async () => {
   assert.ok(all.every((m: string) => /^<svg class="jobs-mark jobs-mark-\w+"/.test(m) && m.includes('aria-hidden="true"')), "an inline icon (the webview has no icon font), hidden from a reader because the word follows");
   const m = model([run("r1", "running"), run("r2", "failed", { error: "x" }), run("r3", "queued"), run("r4", "cancelled", { error: "window closed" }), run("r5", "succeeded")]);
   const out = v.html(m, st({ node: m.nodes.find((n) => n.name === "a")?.id }), {}, esc).html as string;
-  for (const [state, word] of [["running", "running"], ["failed", "failed"], ["queued", "queued"], ["cancelled", "cancelled: window closed"], ["done", "done"]]) {
-    assert.match(out, new RegExp(`data-state="${state}"><span class="jobs-l1"><svg class="jobs-mark jobs-mark-${state}"[^>]*>.*?</svg><span class="jobs-state">${word}</span>`), `${state}: the mark, then the word`);
+  for (const [state, word] of [["running", "running"], ["failed", "failed"], ["queued", "queued"], ["cancelled", "cancelled"], ["done", "done"]]) {
+    assert.match(out, new RegExp(`data-state="${state}"[^>]*><span class="jobs-l1"><svg class="jobs-mark jobs-mark-${state}"[^>]*>.*?</svg><span class="jobs-state">${word}</span>`), `${state}: the mark, then the word`);
   }
 });
 
@@ -60,10 +60,19 @@ test("the list row: line 1 is state, when and target; line 2 is who, with a mute
   const v = await viewer();
   const m = model([run("r1", "running")]);
   const mine = v.html(m, st(), {}, esc).html as string;
-  assert.match(mine, /<span class="jobs-l1">.*?<span class="jobs-state">running<\/span><span class="jobs-when">2 min<\/span><span class="jobs-target">Render<\/span><\/span><span class="jobs-l2 kton-muted">by qa<\/span>/s);
+  assert.match(mine, /<span class="jobs-l1">.*?<span class="jobs-state">running<\/span><span class="jobs-when">2 min<\/span><span class="jobs-target">Render<\/span><\/span><span class="jobs-l2">by qa<\/span>/s);
   assert.ok(!mine.includes("other window"));
   const other = jobsModel({ loaded: jobsFixture(), runs: [run("r1", "running")], options: { root: "p1/c1" }, defaultRoot: "p1/c1", now: NOW, me: "qa", mine: () => false }) as JobsModel;
   assert.match(v.html(other, st(), {}, esc).html as string, /by qa <span class="kton-muted">· other window<\/span>/);
+});
+
+test("a cancelled or failed job's reason is on line 2 (and in the tooltip), never in line 1", async () => {
+  const v = await viewer();
+  const m = model([run("r1", "cancelled", { error: "the serve connection ended" })]);
+  const out = v.html(m, st(), {}, esc).html as string;
+  assert.match(out, /<span class="jobs-state">cancelled<\/span>/, "line 1 says only the word");
+  assert.match(out, /<span class="jobs-l2">by qa <span class="kton-muted">· other window<\/span>|<span class="jobs-l2">by qa · <span class="kton-muted">the serve connection ended<\/span><\/span>/);
+  assert.match(out, /title="cancelled: the serve connection ended · 2 min · Render · by qa · the serve connection ended"/);
 });
 
 test("the list of a node holds its jobs and those below it; another node's are not in it", async () => {
