@@ -1,7 +1,7 @@
 {
   "repo": "https://github.com/gitmick/kton-web",
   "branch": "main",
-  "commit": "05519b9eb084b061c406c4569401336042581755",
+  "commit": "137dcb0a747635ec42f20c3574e528752bbc41c9",
   "license": "Apache-2.0 (LICENSE)",
   "wasm": {
     "recipe": "wasm/fetch-kernel.sh && GOFLAGS=-buildvcs=false wasm/build.sh full",
@@ -17,10 +17,10 @@
     "core/compose.css": "b682a5513c4fb7ef3662d285f36f513d4949ad2ebaf32566d5f797e8f9d9f97d",
     "core/mermaid-client.js": "9e3a170be02ae0af2c4ab8d9000873b1f32950381aba7777b29798114d7ab7a9",
     "core/leaf.js": "e7c468bec6274f1ee2b52e0efcdf6a34165c91bb88263f50b473bc89ff9bad8c",
-    "core/ktonpkg-mirror/plan.js": "104f850e3b212f408280ab8522ff3cc99165cb98b7a778de96b7b77ee675ddcd",
+    "core/ktonpkg-mirror/plan.js": "7a57a4e31b2ebd5e69e5a9c1ce4c8ef8ffa5186e20933a75d4dbefbb1a8919c1",
     "core/ktonpkg-mirror/sparql.js": "16d88eff8eb7ff42dff074ad37a38b2127c2a82235b9216b9ffbb7d6830b4f28",
     "core/ktonpkg-mirror/packages.js": "06c211e684e3e4fdc4dca78d13e08dd9086b3018ac4feebde7d69b76a27df368",
-    "core/ktonpkg-mirror/PIN.md": "1b02292a9f73586f2fff954190996522f91853dcb557bd5b260568a198d687a1",
+    "core/ktonpkg-mirror/PIN.md": "717fb39161cea479c55990543d8f124641def05dbabb877f9f7fdeae55c158db",
     "viewers/compose/frame.js": "ffe8844ecfb3fd6e476c5c6d2fbbc9a0b0041dbdcd3d525df25c298da583fca3",
     "viewers/compose/index.html": "6054675583253caaf52cb1b93788fd61c29e0f77a60ca7b566acb5141050a5a2",
     "mermaid/frame.html": "04833537dd872d404e81c6e8d8723d9fe2b796a57bf9dfbeffb6b31cf32c1375",

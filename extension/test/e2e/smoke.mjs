@@ -2819,6 +2819,12 @@ if (seed.w?.proposal && selected("W")) {
       return (await rowCount("lane-x")) > 0 && (await rowCount("lane-y")) > 0 && (await rowCount("lane-z")) > 0;
     }, PT(90000));
     if (refused) return void console.log(`skipped W.24: the shell's plan mirror (vendored kton-web ktonpkg-mirror) refuses tree.count: ${outputLog().match(/qa\.lanes\/lanes is not shown: [^\n]*/)?.[0]}`);
+    // the shots first (a failed check below must leave the picture): the side bar with the lane counts, narrow first (352 px), then 1600 x 900
+    if (process.env.SHOTS_DIR) {
+      for (const [tag, size] of [["352", { width: 352, height: 900 }], ["1600", { width: 1600, height: 900 }]]) {
+        await withViewport(size, async () => { await page.waitForTimeout(1000); await page.screenshot({ path: `${process.env.SHOTS_DIR}/w-lane-counts-${tag}.png` }); });
+      }
+    }
     const texts = (await page.locator(".monaco-list-row").allTextContents()).map((x) => x.replace(/\s+/g, " ").trim());
     const lane = (n) => texts.find((x) => new RegExp(`^${n}\\b`).test(x));
     check(/^lane-x\s*2 waiting · oldest 6 d$/.test(lane("lane-x") ?? ""), "lane-x: two commits waiting, the oldest 6 d old", "lane-x 2 waiting · oldest 6 d", lane("lane-x"));
