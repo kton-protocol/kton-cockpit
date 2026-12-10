@@ -703,7 +703,8 @@ func scopeNamed(ctx context.Context, r *binaries.Runner, cfg *config.Config, nam
 		// A scope seeded elsewhere (a federation source's) is named here first: a claim names its scope
 		// by name, never by id, so a typo cannot quietly write somewhere else.
 		return "", fmt.Sprintf("%s is a scope id, and a claim names its scope by name (SPEC §8.5). To write into it, "+
-			"give it a name in claims.scopes (`cockpit config claims.scopes '{\"<name>\": %q}'`; its seed may be held by a "+
+			"give it a name in claims.scopes (`cockpit config claims.scopes.<name> %s`, which keeps the scopes configured; "+
+			"its seed may be held by a "+
 			"federation source), or open a scope of your own under it: `cockpit scope seed <name> --parent %s`. "+
 			"Configured here: %s", name, name, name, listOrNone(configured))
 	}

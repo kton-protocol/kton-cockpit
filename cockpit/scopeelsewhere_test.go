@@ -51,7 +51,7 @@ func TestSay_AScopeIDSeededElsewhereIsRefusedNamingHowToNameIt(t *testing.T) {
 	if !ok || ref.Code != "scope.unknown" {
 		t.Fatalf("want scope.unknown, got %v", err)
 	}
-	for _, want := range []string{"is a scope id", "claims.scopes", "scope seed <name> --parent " + lanes} {
+	for _, want := range []string{"is a scope id", "cockpit config claims.scopes.<name> " + lanes, "scope seed <name> --parent " + lanes} {
 		if !strings.Contains(ref.Reason, want) {
 			t.Errorf("the refusal does not say %q: %s", want, ref.Reason)
 		}
