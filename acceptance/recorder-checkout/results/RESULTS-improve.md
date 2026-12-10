@@ -1,6 +1,6 @@
 # Recorder check-out: acceptance results
 
-Made by `acceptance/recorder-checkout/run.sh` (improve backend) from `b88268b3`.
+Made by `acceptance/recorder-checkout/run.sh` (improve backend) from `358d839f`.
 A case fails at the first Then that does not hold; **owner** says who builds what it needs:
 recorder = the recorder module (cockpit-runtime), with the core API it needs from kton-cockpit in brackets:
 K1a fetch and verify a foton's files, K1b an exported foton detail, K2a the working-tree status per path,
@@ -10,13 +10,13 @@ core = cockpit today; shim = the recorder's shim. The improve variants need an i
 | case | backend | result | first Then that failed | owner |
 |---|---|---|---|---|
 | T1 | improve | PASS |  |  |
-| T2 | improve | FAIL | QC and EDA went to different trees, named for their output folders | kton-cockpit-improve (C6, M3) |
+| T2 | improve | PASS |  |  |
 | T3 | improve | FAIL | story of R/03_eda.R --json says based on EDA v1 | recorder |
 | T4 | improve | FAIL | story of models/run2.lst --json names run1 as based-on | recorder |
 | T5 | improve | PASS |  |  |
-| T6 | improve | FAIL | the new run's step hangs under run2's | kton-cockpit-improve (C1) |
+| T6 | improve | PASS |  |  |
 | T7 | improve | FAIL | the story of run2 names EDA v1 (used) and EDA v2 (here) | recorder |
-| T8 | improve | FAIL | it says: publish first | recorder (kton-cockpit-improve: Status) |
+| T8 | improve | PASS |  |  |
 | T9 | improve | PASS |  |  |
 | T10 | improve | FAIL | checkout --list moves models/run2.lst to the new version | recorder |
 | T11 | improve | SKIP | the cockpit-improve nmfe75 shim runs NONMEM; not in this fixture yet (C3, C4) |  |

@@ -68,6 +68,27 @@ parent_is() {
   ( cd "$1" && ci "$2" tree ) >"$WORK/tree.out" 2>&1 || { cat "$WORK/tree.out"; return 1; }
   grep -q "^$3 *under $4 " "$WORK/tree.out" || { echo "$3 is not under $4:"; cat "$WORK/tree.out"; return 1; }
 }
+# descends <dir> <user> <step> <ancestor>: walking up the improve tree from step reaches ancestor. The cases share
+# one root, so a later case's step may hang under a version an earlier case added (improve's rule: the latest
+# version of what it derives from).
+descends() {
+  [ -n "$3" ] && [ -n "$4" ] || { echo "descends: a step is missing (the publish before failed)"; return 1; }
+  ( cd "$1" && ci "$2" tree ) >"$WORK/tree.out" 2>&1 || { cat "$WORK/tree.out"; return 1; }
+  python3 -I - "$WORK/tree.out" "$3" "$4" <<'PY' || { echo "$3 does not descend from $4:"; cat "$WORK/tree.out"; return 1; }
+import re, sys
+up = {}
+for line in open(sys.argv[1]):
+    m = re.match(r"^(ST-\d+)\s+under\s+(\S+)", line)
+    if m:
+        up[m.group(1)] = m.group(2)
+s, seen = up.get(sys.argv[2]), set()
+while s and s not in seen:
+    if s == sys.argv[3]:
+        sys.exit(0)
+    seen.add(s); s = up.get(s)
+sys.exit(1)
+PY
+}
 # snapshot <dir>: the hashes of every file outside .kton/, to see that nothing was written
 snapshot() { ( cd "$1" && find . -path ./.kton -prune -o -type f -print0 | sort -z | xargs -0 -r sha256sum ); }
 untouched() { [ "$(snapshot "$1")" = "$(cat "$WORK/snap")" ] || { echo "files changed:"; diff <(cat "$WORK/snap") <(snapshot "$1") | head; return 1; }; }
@@ -84,6 +105,10 @@ world_improve() { # the published pipeline of user-a, as improve steps: QC, EDA 
   ( t="$WORK/init-templates" && mkdir -p "$t" && cd "$t" && git init -q && "$COCKPIT" init >/dev/null 2>&1 \
     && cp .kton/templates/describes.json .kton/templates/rationale.json "$A/.kton/templates/" ) || { echo "templates: cockpit init failed" >&2; return 1; }
   ( cd "$A" && ci user-a reconfigure claims.allowedTemplates '["describes","rationale"]' ) >"$WORK/setup.out" 2>&1 || { cat "$WORK/setup.out" >&2; return 1; }
+  # trees per output folder (M3): user-a maps them once; user-b's folder learns them on rebuild
+  ( cd "$A" && ci user-a tree map figures/qc pk-qc && ci user-a tree map figures/eda pk-eda \
+      && ci user-a tree map data/derived pk-eda && ci user-a tree map models pk-models ) >"$WORK/setup.out" 2>&1 \
+    || { cat "$WORK/setup.out" >&2; return 1; }
   ( cd "$A" && mkdir -p data/raw R models && printf 'ID,TIME,DV\n1,0,0\n1,1,5\n1,2,3\n2,0,0\n2,1,7\n' > data/raw/pk_analysis.csv \
     && cat > R/02_qc.R <<'R' && cat > R/03_eda.R <<'R' && cat > models/run1.mod <<'NM' && cat > models/run2.mod <<'NM'
 d <- read.csv("data/raw/pk_analysis.csv")
@@ -167,14 +192,16 @@ if wanted T5; then begin T5 "check out run2 with its outputs"
   end_
 fi
 
-if wanted T6; then begin T6 "check out inputs only: the next run is a child"
+if wanted T6; then begin T6 "check out inputs only: a changed rerun is a child"
   fresh_bi
   then_ recorder "checkout --inputs-only: exit 0" runs "$B" $RI checkout "$RUN2" --inputs-only
   then_ recorder "the model and its data are here" sh -c "test -f '$B/models/run2.mod' -a -f '$B/data/derived/pk_obs.csv'"
   then_ recorder "run2's outputs are not here" absent "$B/models/run2.lst"
+  # a changed rerun (an unchanged one is the same foton, so the same step: a reproduction, not a child)
+  echo '$EST MAXEVAL=0' >> "$B/models/run2.mod"
   CHILD=$(ipub user-b "$B" "nmfe75 models/run2.mod models/run2.lst" models/run2.mod,data/derived/pk_obs.csv models/run2.lst,models/run2.ext 2>/dev/null)
   then_ core "the new run is a foton" test -n "$CHILD"
-  then_ "$IMP (C1)" "the new run's step hangs under run2's" parent_is "$B" user-b "$(step_of "$B" "$CHILD")" "$(step_of "$A" "$RUN2")"
+  then_ "$IMP (C1)" "the new run's step descends from run2's" descends "$B" user-b "$(step_of "$B" "$CHILD")" "$(step_of "$A" "$RUN2")"
   end_
 fi
 
@@ -206,7 +233,7 @@ if wanted T9; then begin T9 "derived across folders"
   printf '; based_on: run2\n$PROBLEM run3\n$DATA data/derived/pk_obs.csv\n' > "$B/models/iiv/run3/run3.mod"
   RUN3=$(ipub user-b "$B" "nmfe75 models/iiv/run3/run3.mod models/iiv/run3/run3.lst" models/iiv/run3/run3.mod,data/derived/pk_obs.csv models/iiv/run3/run3.lst,models/iiv/run3/run3.ext 2>/dev/null)
   then_ core "run3 is a foton" test -n "$RUN3"
-  then_ "$IMP (C1, M2)" "run3's step hangs under run2's (user-a's)" parent_is "$B" user-b "$(step_of "$B" "$RUN3")" "$(step_of "$A" "$RUN2")"
+  then_ "$IMP (C1, M2)" "run3's step descends from run2's (user-a's)" descends "$B" user-b "$(step_of "$B" "$RUN3")" "$(step_of "$A" "$RUN2")"
   end_
 fi
 
@@ -216,7 +243,7 @@ if wanted T10; then begin T10 "in-place edit of a checked-out model"
   ( cd "$B/models" && echo '$OMEGA 0.1' >> run2.mod ) 2>/dev/null
   V2=$(ipub user-b "$B" "nmfe75 models/run2.mod models/run2.lst" models/run2.mod,data/derived/pk_obs.csv models/run2.lst,models/run2.ext 2>/dev/null)
   then_ core "the rerun is a foton" test -n "$V2"
-  then_ "$IMP (C1)" "the rerun's step hangs under run2's (a new version of run2)" parent_is "$B" user-b "$(step_of "$B" "$V2")" "$(step_of "$A" "$RUN2")"
+  then_ "$IMP (C1)" "the rerun's step descends from run2's (a new version of run2)" descends "$B" user-b "$(step_of "$B" "$V2")" "$(step_of "$A" "$RUN2")"
   then_ recorder "checkout --list moves models/run2.lst to the new version" sh -c "cd '$B' && as-user-b recorder checkout --list --json | grep -q '$V2'"
   end_
 fi
