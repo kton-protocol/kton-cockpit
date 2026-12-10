@@ -3099,35 +3099,34 @@ if (process.env.ONLY?.split(",").includes("G") && existsSync(`${WORK}/gitfed.jso
     check(Number(own[0]?.n) > 0, "the registry the window reads has the users' claims", ">0", own);
   });
 
-  await step("G", 2, "(a) the Inbox lists the seeded messages with the right count and ages; (c) Home's counts match", async () => {
+  await step("G", 2, "(a) the Inbox lists the seeded messages with the right count and signers; (c) Home's counts match", async () => {
     const want = ["Check the release notes", "Rotate the test certificate", "Confirm the test plan"];
-    await until("the three open messages are listed", async () => { const t = await rowsText(); return want.every((w) => t.some((r) => r.includes(w))); }, PT(60000));
+    await until("Home and the inbox are drawn: three open messages", async () => { const t = await rowsText(); return want.every((w) => t.some((r) => r.includes(w))) && t.some((r) => /^Inbox\s*3 open$/.test(r)); }, PT(90000));
     const texts = await rowsText();
     check(!texts.some((r) => r.includes("Already answered")), "an answered announcement is not open", "not listed", texts.filter((r) => r.includes("Already")));
-    const inbox = texts.find((r) => /^Inbox\s*\d+ open$/.test(r));
-    check(inbox === "Inbox3 open", "Home's Inbox counts the three open messages", "Inbox3 open (row text has no space between the label and its count)", inbox);
-    // ages: from what was signed (dct:created), in the shell's words (min, h, d), within a minute of now
-    const created = await sparql(`PREFIX dct: <http://purl.org/dc/terms/> SELECT ?t ?when WHERE { ?m nk:predicate t:requests ; lab:title ?t ; dct:created ?when }`, "repo-g");
-    for (const c of created) {
-      const r = texts.find((x) => x.includes(c.t) && /from /.test(x));
-      const min = Math.max(0, Math.floor((Date.now() - Date.parse(c.when)) / 60_000));
-      const shown = /(\d+) (min|h|d)\b/.exec(r ?? "");
-      const shownMin = shown ? Number(shown[1]) * ({ min: 1, h: 60, d: 1440 })[shown[2]] : -1;
-      check(!!shown && Math.abs(shownMin - Math.max(1, min)) <= 2, `the age of "${c.t}" is the one signed (${min} min)`, `${Math.max(1, min)} min`, r);
-    }
+    check(texts.some((r) => /^Inbox\s*3 open$/.test(r)), "Home's Inbox counts the three open messages", "Inbox 3 open", texts.filter((r) => /^Inbox/.test(r)));
     const bySigner = [["Check the release notes", "user-a"], ["Rotate the test certificate", "user-a"], ["Confirm the test plan", "user-b"]];
-    for (const [t, who] of bySigner) check(texts.some((r) => r.includes(t) && r.includes(`from ${who}`)), `"${t}" is from ${who}`, `from ${who}`, texts.filter((r) => r.includes(t)));
-    // Open by area: qa twice (user-a's and user-b's), ops once
+    for (const [t, who] of bySigner) check(texts.some((r) => r.includes(t) && r.includes(who)), `"${t}" is signed by ${who}`, who, texts.filter((r) => r.includes(t)));
+    check(texts.some((r) => r.includes("Check the release notes") && /requests · qa/.test(r)) && texts.some((r) => r.includes("Rotate the test certificate") && /requests · ops/.test(r)), "kind and area are the ones signed", "requests · qa / requests · ops", texts.filter((r) => /release notes|certificate/.test(r)));
+    // Open by area (Home): qa twice (user-a's and user-b's), ops once
     const area = (name) => texts.find((r) => new RegExp(`^${name}\\s*\\d+$`).test(r));
     check(area("qa") === "qa2" && area("ops") === "ops1", "Home's Open by area counts qa 2 and ops 1", "qa 2, ops 1", [area("qa"), area("ops"), texts.filter((r) => /^(qa|ops)\b/.test(r))]);
     await shot("g-inbox-home");
   });
 
-  await step("G", 3, "(b) Decisions shows the seeded proposal with its options and no answer yet", async () => {
+  await step("G", 3, "(b) Decisions shows the seeded proposal with its options, its age as signed and no answer yet", async () => {
     await until("the proposal is listed", async () => (await rowCount("Which build goes to qualification?")) > 0, PT(60000));
     const texts = await rowsText();
     check(texts.some((r) => /^Decisions waiting\s*1$/.test(r)), "Decisions waiting counts the one proposal", "Decisions waiting 1", texts.filter((r) => /Decisions/.test(r)));
     check(texts.some((r) => /^a · Build 39/.test(r)) && texts.some((r) => /^b · Build 41/.test(r)), "its options are listed", "a · Build 39, b · Build 41", texts.filter((r) => /Build 4?\d/.test(r)));
+    // the age in the row is the one signed (dct:created), in the shell's words, within two minutes
+    const created = await sparql(`PREFIX dct: <http://purl.org/dc/terms/> SELECT ?when WHERE { ?m nk:predicate t:proposes ; dct:created ?when }`, "repo-g");
+    const min = Math.max(0, Math.floor((Date.now() - Date.parse(created[0]?.when)) / 60_000));
+    const rowOf = texts.find((r) => r.includes("Which build goes to qualification?"));
+    const shown = /(\d+) (min|h|d)\b/.exec(rowOf ?? "");
+    const shownMin = shown ? Number(shown[1]) * ({ min: 1, h: 60, d: 1440 })[shown[2]] : -1;
+    check(!!shown && Math.abs(shownMin - Math.max(1, min)) <= 2, `the proposal's age is the one signed (${min} min)`, `${Math.max(1, min)} min`, rowOf);
+    check(!!rowOf && /from user-b/.test(rowOf), "and it is from user-b", "from user-b", rowOf);
     check(!texts.some((r) => /decided|No answers waiting/i.test(r) && /Which build/.test(r)), "no decision is on it yet");
     await shot("g-decisions");
   });

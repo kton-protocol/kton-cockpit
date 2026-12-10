@@ -4128,38 +4128,46 @@ function pulling(kinds: string[], pull: () => Promise<unknown>) {
   return { t, calls };
 }
 
-test("federation pull: a window with a git source pulls at its start and then every federationPullSeconds, never two at once; a moved source reads the inbox again", async () => {
+test("federation pull: a window with a git source pulls at its start and then on its own scheduler job, never two at once; a moved source reads the inbox again", async () => {
   const { t, calls } = pulling(["git"], async () => ({ ok: true, value: { changed: ["user-a"], lines: ["user-a  now at abc (was def)"] } }));
-  const { h, wb } = await setup({ federationPullSeconds: 3600 }, t);
+  const { h, wb } = await setup({ federationPullSeconds: 60 }, t);
   await idle();
   assert.equal(calls.length, 1, "pulled at the start, once the setup listing showed a git source");
   assert.ok(h.logs.some((l) => /federation pull: user-a moved \(\d+ ms\); reading the inbox again/.test(l)), h.logs.join("\n"));
   await wb.refresh();
   await idle();
-  assert.equal(calls.length, 1, "the next tick is inside the interval: no pull");
-  const quick = pulling(["git"], async () => ({ ok: true, value: { changed: [], lines: ["user-a  up to date"] } }));
-  const w2 = await setup({ federationPullSeconds: 0.001 }, quick.t);
+  assert.equal(calls.length, 1, "a poll tick does not pull: the pull is its own job");
+  const sched = (wb as unknown as { scheduler: { runNow(name: string): Promise<void> } }).scheduler;
+  await sched.runNow("federation-pull");
+  assert.equal(calls.length, 2, "the job pulls again at its interval");
+  const quiet = pulling(["git"], async () => ({ ok: true, value: { changed: [], lines: ["user-a  up to date"] } }));
+  const w2 = await setup({ federationPullSeconds: 60 }, quiet.t);
   await idle();
-  await w2.wb.refresh();
-  await idle();
-  assert.ok(quick.calls.length >= 2, "an interval that has passed pulls again");
   assert.ok(!w2.h.logs.some((l) => /moved/.test(l)), "nothing moved: no word, no extra read");
+  // never two at once
+  let release: () => void = () => undefined;
+  const slow = pulling(["git"], () => new Promise((r) => { release = () => r({ ok: true, value: { changed: [], lines: [] } }); }));
+  const w3 = await setup({ federationPullSeconds: 60 }, slow.t);
+  await idle();
+  await (w3.wb as unknown as { scheduler: { runNow(name: string): Promise<void> } }).scheduler.runNow("federation-pull");
+  assert.equal(slow.calls.length, 1, "a pull that is still running is not started again");
+  release();
 });
 
-test("federation pull: never with the setting at 0, never without a git source, a failed pull is logged and the next tick tries again", async () => {
+test("federation pull: never with the setting at 0, never without a git source, a failed pull is logged", async () => {
   const off = pulling(["git"], async () => ({ ok: true, value: { changed: [], lines: [] } }));
   await setup({ federationPullSeconds: 0 }, off.t);
   await idle();
   assert.equal(off.calls.length, 0, "0 is never");
   const dir = pulling(["dir"], async () => ({ ok: true, value: { changed: [], lines: [] } }));
-  await setup({ federationPullSeconds: 60 }, dir.t);
+  const wd = await setup({ federationPullSeconds: 60 }, dir.t);
   await idle();
+  await (wd.wb as unknown as { scheduler: { runNow(name: string): Promise<void> } }).scheduler.runNow("federation-pull");
   assert.equal(dir.calls.length, 0, "a dir source is read in place: nothing to pull");
   const bad = pulling(["git"], async () => ({ ok: false, refusal: { code: "federation.pull", reason: "user-a: could not read the remote" } }));
-  const w = await setup({ federationPullSeconds: 0.001 }, bad.t);
+  const w = await setup({ federationPullSeconds: 60 }, bad.t);
   await idle();
-  await w.wb.refresh();
-  await idle();
+  await (w.wb as unknown as { scheduler: { runNow(name: string): Promise<void> } }).scheduler.runNow("federation-pull");
   assert.ok(w.h.logs.some((l) => /federation pull: user-a: could not read the remote/.test(l)));
-  assert.ok(bad.calls.length >= 2, "tried again");
+  assert.equal(bad.calls.length, 2, "tried again at the next job run");
 });

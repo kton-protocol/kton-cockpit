@@ -393,6 +393,9 @@ export class Workbench {
     else this.host.setStatus("mode", "", "");
     await this.readSurfaces();
     this.scheduler.add("inbox", this.cfg.pollSeconds * 1000, () => this.refresh());
+    // the window's own pull of its git federation sources (it does nothing without one): its own job, so a new push arrives within the interval, not the poll's
+    const pullEvery = this.cfg.federationPullSeconds ?? 60;
+    if (pullEvery >= 1) this.scheduler.add("federation-pull", pullEvery * 1000, () => this.pullSources());
     void this.refreshRuns();
     if (this.cfg.events) void this.listen(this.cfg.events);
   }
@@ -607,7 +610,10 @@ export class Workbench {
         this.transport.setSources(f.value);
         this.gitSources = f.value.some((s) => s.kind === "git");
         // a window that starts on git sources reads what they hold now, not after the first interval
-        this.pullSourcesIfDue();
+        if (this.gitSources && !this.startPulled && (this.cfg.federationPullSeconds ?? 60) > 0) {
+          this.startPulled = true;
+          void this.pullSources();
+        }
       }
     } catch {
       // the listing could not be read: the item keeps what it knew
@@ -616,37 +622,35 @@ export class Workbench {
 
   /** whether the federation listing has a git source: only then does the window pull */
   private gitSources = false;
-  private pulledAt = 0;
+  private startPulled = false;
   private pulling = false;
 
   /**
    * A git federation source changes only when someone pulls it (ADR-027; `serve` never does), so a window that reads lanes claims through git sources
-   * pulls them itself: every `federationPullSeconds` (60 by default; 0 is never), in the background of the poll, never two at once. When a source moved,
-   * the inbox is read again at once (the change events of a serve connection follow the pull, and the poll without events reads everything anyway).
+   * pulls them itself: once when the setup listing first shows a git source (the window starts on what the remotes hold now), then on its own
+   * scheduler job every `federationPullSeconds` (60 by default; 0 is never), never two at once and, like every poll, not while the window is idle.
+   * When a source moved the inbox is read again at once (a serve connection's change events follow the pull too).
    */
-  private pullSourcesIfDue(): void {
-    const every = (this.cfg.federationPullSeconds ?? 60) * 1000;
+  private async pullSources(): Promise<void> {
     const t = this.t;
-    if (every <= 0 || !this.gitSources || this.pulling || !t.federationPull || Date.now() - this.pulledAt < every) return;
+    if (!this.gitSources || this.pulling || !t.federationPull) return;
     this.pulling = true;
     const started = Date.now();
-    void t
-      .federationPull()
-      .then((r) => {
-        if (!r.ok) {
-          this.host.log(`federation pull: ${r.refusal.reason}`);
-          return;
-        }
-        if (r.value.changed.length) {
-          this.host.log(`federation pull: ${r.value.changed.join(", ")} moved (${Date.now() - started} ms); reading the inbox again`);
-          void this.scheduler.runNow("inbox");
-        }
-      })
-      .catch((e) => this.host.log(`federation pull failed: ${describe(e)}`))
-      .finally(() => {
-        this.pulledAt = Date.now();
-        this.pulling = false;
-      });
+    try {
+      const r = await t.federationPull();
+      if (!r.ok) {
+        this.host.log(`federation pull: ${r.refusal.reason}`);
+        return;
+      }
+      if (r.value.changed.length) {
+        this.host.log(`federation pull: ${r.value.changed.join(", ")} moved (${Date.now() - started} ms); reading the inbox again`);
+        void this.scheduler.runNow("inbox");
+      }
+    } catch (e) {
+      this.host.log(`federation pull failed: ${describe(e)}`);
+    } finally {
+      this.pulling = false;
+    }
   }
 
   /** The user's Refresh: the poll job now, through the scheduler, so it never runs beside a poll. */
@@ -739,7 +743,6 @@ export class Workbench {
    * Without events every read runs on every tick.
    */
   async refresh(): Promise<void> {
-    this.pullSourcesIfDue();
     void this.refreshRuns();
     // an open jobs block reads its request claims if they are due (at most one ask pair a tick, none while no block is open)
     void this.packages.refreshJobs();
