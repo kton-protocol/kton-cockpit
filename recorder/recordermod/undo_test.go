@@ -40,7 +40,7 @@ func TestAFailedCheckOutPutsBackTheFileItReplaced(t *testing.T) {
 	// Here, data/out.csv is the person's own, published (committed) version.
 	r.Write(t, "data/out.csv", "mine\n")
 	r.Git(t, "add", "--", "data/out.csv")
-	r.Git(t, "commit", "-q", "-m", "my out.csv", "--", "data/out.csv")
+	r.Git(t, "-c", "user.name=user-a", "-c", "user.email=user-a@example.invalid", "commit", "-q", "-m", "my out.csv", "--", "data/out.csv")
 	c, err := cockpit.Open(ctx, cockpit.Start{Dir: r.Root})
 	if err != nil {
 		t.Fatal(err)
