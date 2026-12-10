@@ -6,30 +6,45 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 )
 
 // entry is one line of the check-out manifest, .kton/local/checkouts.json: one file this checkout took
 // from a published step. The manifest is this checkout's own and never shared (.kton/local/).
 type entry struct {
 	Path    string `json:"path"`    // repo-relative
-	Step    string `json:"step"`    // the step's command, as its foton records it
-	Version string `json:"version"` // the foton the file came from
+	Step    string `json:"step"`    // the step the file came from: the backend's (an improve step), in git the foton
+	Version string `json:"version"` // the foton (the record) the file came from
 	Hash    string `json:"hash"`    // the bytes the foton records, and so the bytes written
 	When    string `json:"when"`    // RFC 3339, UTC
-	Tree    string `json:"tree"`    // improve: the output folder's tree; git: empty
-	Call    string `json:"call"`    // the foton the latest check-out that brought the file was asked for
-	// Calls are every check-out (by the foton it was asked for) that brought this version of the file and
+	Tree    string `json:"tree"`    // improve: the step's tree; git: empty
+	Call    string `json:"call"`    // the command the step ran, as its foton records it
+	// By are every check-out (by the foton it was asked for) that brought this version of the file and
 	// rests on it: putting one back keeps the file while another remains (kton-review F2 on #564).
+	By []string `json:"by,omitempty"`
+	// Calls is where lines written before 10.12. kept By, with Call naming the latest check-out; read only.
 	Calls []string `json:"calls,omitempty"`
 }
 
-// calls is every check-out the entry rests on: Calls, and Call for a line written before Calls.
-func (e entry) calls() []string {
-	out := append([]string{}, e.Calls...)
-	if e.Call != "" && !contains(out, e.Call) {
-		out = append(out, e.Call)
+// upgrade turns a line written before 10.12. into today's: then step held the command, call the latest
+// check-out and calls every check-out the file rests on.
+func (e entry) upgrade() entry {
+	if !strings.HasPrefix(e.Call, "sha256:") && len(e.Calls) == 0 {
+		return e
 	}
-	return out
+	by := append([]string{}, e.Calls...)
+	if strings.HasPrefix(e.Call, "sha256:") && !contains(by, e.Call) {
+		by = append(by, e.Call)
+	}
+	for _, c := range e.By {
+		if !contains(by, c) {
+			by = append(by, c)
+		}
+	}
+	e.By, e.Calls = by, nil
+	e.Call = e.Step
+	e.Step = e.Version
+	return e
 }
 
 func contains(xs []string, x string) bool {
@@ -65,7 +80,7 @@ func readManifest(root string) ([]entry, error) {
 		if err := json.Unmarshal(s.Bytes(), &e); err != nil {
 			return nil, err
 		}
-		out = append(out, e)
+		out = append(out, e.upgrade())
 	}
 	return out, s.Err()
 }
@@ -76,11 +91,11 @@ func readManifest(root string) ([]entry, error) {
 func writeManifest(root string, es []entry) error {
 	byPath := map[string]entry{}
 	for _, e := range es {
-		e.Calls = e.calls()
+		e = e.upgrade()
 		if old, ok := byPath[e.Path]; ok && old.Version == e.Version {
-			for _, c := range old.Calls {
-				if !contains(e.Calls, c) {
-					e.Calls = append(e.Calls, c)
+			for _, c := range old.By {
+				if !contains(e.By, c) {
+					e.By = append(e.By, c)
 				}
 			}
 		}
