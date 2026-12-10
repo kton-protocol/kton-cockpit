@@ -2669,6 +2669,9 @@ if (seed.w?.proposal && selected("W")) {
       const waitingRow = await read((f) => f.locator('[data-testid="jobs-row"]').first().evaluate((e) => ({ word: e.querySelector(".jobs-state")?.textContent?.trim() ?? "", when: e.querySelector(".jobs-when")?.textContent?.trim() ?? "", line2: e.querySelector(".jobs-l2")?.textContent?.trim() ?? "" })));
       check(waitingRow.word === "waiting for answer" && /^\d+ (min|h|d)$|^now$/.test(waitingRow.when) && /^by qa-decider/.test(waitingRow.line2), "a request with no answer: 'waiting for answer', its age on the right, who asked on line 2", "waiting for answer · <age> · by qa-decider", waitingRow);
       await snapWide("1600-waiting");
+      // an answer that cites another request in a ref field does not answer it: the cited one (under top) stays waiting for answer
+      const top = (await nodes()).find((n) => /^top(?![a-z])/.test(n.text));
+      check(!!top && top.badge === "waiting", "a request an answer only cites is not answered by it: it still waits", "top: waiting for answer", top);
       await click(`[data-testid="jobs-node"][data-node="${evidence.id}"]`);
       await until("the answered request is listed", async () => (await count('[data-testid="jobs-row"][data-state="done"]')) === 1, PT(60000));
       await click('[data-testid="jobs-row"][data-state="done"]');

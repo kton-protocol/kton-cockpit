@@ -1,1 +1,1 @@
-{"name": "ask-thing-result", "target": "either", "predicate": "https://example.org/jobs-fixture/askThingResult", "answers": "ask-thing", "fields": {"outcome": {"type": "string"}}}
+{"name": "ask-thing-result", "target": "either", "predicate": "https://example.org/jobs-fixture/askThingResult", "answers": "ask-thing", "fields": {"outcome": {"type": "string"}, "cites": {"type": "ref"}}}

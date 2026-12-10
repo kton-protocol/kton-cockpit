@@ -43,11 +43,15 @@ export const requestsQuery = (preds: readonly string[]): string => `${NS}SELECT 
   OPTIONAL { ?c ?op ?origin . FILTER(STRENDS(STR(?op), "/origin")) }
 } LIMIT 1000`;
 
-/** The answer claims: each with the claim it points at (any field whose object is a claim: `about`, a reference) and its outcome field. */
-export const answersQuery = (preds: readonly string[]): string => `${NS}SELECT ?a ?when ?r ?out WHERE {
+/** The links that say which claim an answer answers: `nk:about` (its subject) and a field called `answers`. Any other claim it points at (a cited request, what it replaces, evidence) says nothing about what it answers. */
+const ANSWERS_LINK = 'FILTER(?ap = nk:about || STRENDS(STR(?ap), "/answers"))';
+const isAnswersLink = (ap: string): boolean => ap === "https://kton.dev/v/about" || ap.endsWith("/answers");
+
+/** The answer claims: each with the claim it answers (the link `?ap`: `about` or an `answers` field) and its outcome field. */
+export const answersQuery = (preds: readonly string[]): string => `${NS}SELECT ?a ?when ?r ?ap ?out WHERE {
   VALUES ?pred { ${values(preds)} }
   ?a a nk:Claim ; nk:predicate ?pred .
-  ?a ?ap ?r . FILTER(STRSTARTS(STR(?r), "https://kton.dev/o/"))
+  ?a ?ap ?r . ${ANSWERS_LINK} FILTER(STRSTARTS(STR(?r), "https://kton.dev/o/"))
   OPTIONAL { ?a dct:created ?when }
   OPTIONAL { ?a ?op ?out . FILTER(STRENDS(STR(?op), "/outcome")) }
 } LIMIT 1000`;
@@ -77,7 +81,8 @@ export function joinRequests(requestRows: readonly Binding[], answerRows: readon
   for (const a of answerRows) {
     const request = idOf(a["r"] ?? "");
     const claim = idOf(a["a"] ?? "");
-    if (!request || !claim || !byId.has(request)) continue;
+    // only the link that says what is answered counts (the query selects only those; a row without its link, or with another, is not an answer to this request)
+    if (!request || !claim || !byId.has(request) || !isAnswersLink(a["ap"] ?? "")) continue;
     const at = time(a["when"]);
     const was = newest.get(request);
     if (was && was.at >= at) continue;

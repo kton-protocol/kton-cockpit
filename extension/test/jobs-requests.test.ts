@@ -10,6 +10,7 @@ const NOW = Date.parse("2026-12-10T12:00:00Z");
 const hex = (c: string) => c.repeat(64);
 const iri = (c: string) => `https://kton.dev/o/${hex(c)}`;
 const id = (c: string) => `sha256:${hex(c)}`;
+const ABOUT = "https://kton.dev/v/about";
 const ORIGIN = JSON.stringify({ kind: "act", package: "p1", composition: "c1", part: "a", act: "ask-control", identity: "qa" });
 
 /** The fixture with the vocabulary a request needs: predicates on the request and answer templates. */
@@ -44,7 +45,7 @@ test("the queries: VALUES of the predicates, the claims the window can read, no 
 test("the join: a request with no answer is open; the newest answer that points at it answers it; declined when its outcome says so; a duplicate row (a second scope) is one request", () => {
   const rows = joinRequests(
     [{ c: iri("1"), when: "2026-12-08T10:00:00Z", origin: ORIGIN }, { c: iri("1"), when: "2026-12-08T10:00:00Z", origin: ORIGIN }, { c: iri("2"), when: "2026-12-09T10:00:00Z" }, { c: iri("3"), when: "2026-12-09T11:00:00Z" }],
-    [{ a: iri("a"), r: iri("2"), when: "2026-12-09T12:00:00Z", out: "done" }, { a: iri("b"), r: iri("3"), when: "2026-12-09T12:00:00Z", out: "Declined: not now" }, { a: iri("c"), r: iri("3"), when: "2026-12-09T11:30:00Z", out: "done" }],
+    [{ a: iri("a"), ap: ABOUT, r: iri("2"), when: "2026-12-09T12:00:00Z", out: "done" }, { a: iri("b"), ap: ABOUT, r: iri("3"), when: "2026-12-09T12:00:00Z", out: "Declined: not now" }, { a: iri("c"), ap: ABOUT, r: iri("3"), when: "2026-12-09T11:30:00Z", out: "done" }],
   );
   assert.equal(rows.length, 3);
   const by = (c: string) => rows.find((r) => r.claim === id(c));
@@ -56,7 +57,7 @@ test("the join: a request with no answer is open; the newest answer that points 
 });
 
 test("the visibility rule: an answer that points at a request the window cannot read is dropped, never shown or counted; junk rows are ignored", () => {
-  const rows = joinRequests([{ c: iri("1") }, { c: "not a claim" }, { c: "https://kton.dev/o/abc" }], [{ a: iri("a"), r: iri("9"), out: "done" }, { a: "x", r: iri("1") }, { a: iri("b"), r: "x" }]);
+  const rows = joinRequests([{ c: iri("1") }, { c: "not a claim" }, { c: "https://kton.dev/o/abc" }], [{ a: iri("a"), ap: ABOUT, r: iri("9"), out: "done" }, { a: "x", r: iri("1") }, { a: iri("b"), ap: ABOUT, r: "x" }]);
   assert.deepEqual(rows.map((r) => r.claim), [id("1")]);
   assert.equal(rows[0]?.answered, undefined, "an answer to a claim nobody here can read says nothing about the one that is readable");
 });
@@ -76,11 +77,11 @@ test("states: waiting for answer with its age (no answer, no run); done once ans
   assert.equal(waiting.jobs[0]?.kind, "request");
   assert.deepEqual(waiting.nodes.find((n) => n.name === "a")?.badge, { state: "waiting", word: "waiting for answer", count: 1 });
   assert.equal(waiting.header, "1 waiting for answer");
-  const done = model(joinRequests([{ c: iri("1"), when: "2026-12-08T12:00:00Z", origin: ORIGIN }], [{ a: iri("a"), r: iri("1"), out: "done" }]));
+  const done = model(joinRequests([{ c: iri("1"), when: "2026-12-08T12:00:00Z", origin: ORIGIN }], [{ a: iri("a"), ap: ABOUT, r: iri("1"), out: "done" }]));
   assert.equal(done.jobs[0]?.state, "done");
   assert.equal(done.jobs[0]?.answered, id("a"));
   assert.equal(done.jobs[0]?.request, id("1"));
-  const declined = model(joinRequests([{ c: iri("1"), when: "2026-12-08T12:00:00Z", origin: ORIGIN }], [{ a: iri("a"), r: iri("1"), out: "declined" }]));
+  const declined = model(joinRequests([{ c: iri("1"), when: "2026-12-08T12:00:00Z", origin: ORIGIN }], [{ a: iri("a"), ap: ABOUT, r: iri("1"), out: "declined" }]));
   assert.equal(declined.jobs[0]?.state, "cancelled");
   assert.equal(declined.jobs[0]?.word, "declined");
   for (const junk of ["not json", "[1,2]", '"x"', "null", JSON.stringify({ kind: "act", package: "nope" }), ""]) {
@@ -97,4 +98,29 @@ test("a run whose origin names the request (kind request, claim) is the request'
   assert.equal(running.jobs[0]?.state, "running");
   assert.equal(running.jobs[0]?.runId, "run-1");
   assert.equal(running.jobs[0]?.request, id("1"));
+});
+
+const o = (h: string) => `https://kton.dev/o/${h.repeat(64)}`;
+
+test("an answer is joined only to the request it answers, not to one it cites (kton-review F1)", () => {
+  const reqs = [{ c: o("1"), when: "2026-12-10T10:00:00Z" }, { c: o("2"), when: "2026-12-10T10:01:00Z" }];
+  // the rows the old query returned: the answer's link was not selected, so a cited request looked answered
+  const old = joinRequests(reqs, [{ a: o("a"), when: "2026-12-10T10:05:00Z", r: o("2"), out: "ok" }, { a: o("a"), when: "2026-12-10T10:05:00Z", r: o("1"), out: "ok" }]);
+  assert.equal(old.find((r) => r.claim === id("1"))?.answered, undefined, "rows with no answering link answer nothing");
+  // with the link selected: about and an answers field answer; any other field (cites, replaces, evidence) does not
+  const rows = joinRequests(reqs, [
+    { a: o("a"), when: "2026-12-10T10:05:00Z", r: o("2"), ap: "https://kton.dev/v/about", out: "ok" },
+    { a: o("a"), when: "2026-12-10T10:05:00Z", r: o("1"), ap: "https://kton.dev/v/lab/cites", out: "ok" },
+    { a: o("b"), when: "2026-12-10T10:06:00Z", r: o("1"), ap: "https://kton.dev/v/replaces", out: "ok" },
+  ]);
+  assert.equal(rows.find((r) => r.claim === id("1"))?.answered, undefined, "R1 is only cited");
+  assert.equal(rows.find((r) => r.claim === id("2"))?.answered?.claim, id("a"));
+  const viaField = joinRequests(reqs, [{ a: o("c"), r: o("1"), ap: "https://kton.dev/v/lab/answers" }]);
+  assert.equal(viaField.find((r) => r.claim === id("1"))?.answered?.claim, id("c"), "a field called answers is the link too");
+});
+
+test("the answers query selects the link and restricts it to about and answers (pinned)", () => {
+  const q = answersQuery(["https://example.org/v/askThingResult"]);
+  assert.match(q, /SELECT \?a \?when \?r \?ap \?out/);
+  assert.match(q, /FILTER\(\?ap = nk:about \|\| STRENDS\(STR\(\?ap\), "\/answers"\)\)/);
 });

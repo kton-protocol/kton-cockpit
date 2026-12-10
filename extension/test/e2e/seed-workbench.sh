@@ -179,7 +179,10 @@ if [ -n "$JOBS_REQ" ]; then
   JO_DONE='{"kind":"act","package":"qa.decide","composition":"decision","part":"evidence","act":"ask","identity":"qa-decider"}'
   wsay ask-thing "$WLANES" text="waiting request" origin="$JO_WAIT" --as qa-requestor >/dev/null
   JQ_DONE=$(wsay ask-thing "$WLANES" text="answered request" origin="$JO_DONE" --as qa-requestor)
-  wsay ask-thing-result "$JQ_DONE" outcome=done --as qa-requestor >/dev/null
+  # an answer that also cites another request (a ref field): the cited one is not answered by it and stays waiting (under `top`)
+  JO_CITED='{"kind":"act","package":"qa.decide","composition":"decision","part":"top","act":"ask","identity":"qa-decider"}'
+  JQ_CITED=$(wsay ask-thing "$WLANES" text="cited request" origin="$JO_CITED" --as qa-requestor)
+  wsay ask-thing-result "$JQ_DONE" outcome=done cites="$JQ_CITED" --as qa-requestor >/dev/null
   : > "$W/.kton/local/requests-fixture"
 fi
 # warm the view once (the window's first asks then answer from it)
