@@ -399,7 +399,7 @@ test("the jobs view opens as one panel with the jobs block planned form B; its m
   assert.equal(model.jobs.length, 0);
   // the runs change: every open jobs block is sent its model again
   runs = [{ id: "run-1", state: "running", origin: { kind: "act", package: "hostile-good", composition: "nope", act: "r", identity: "qa-decider" }, start: new Date().toISOString() }];
-  area.refreshJobs();
+  await area.refreshJobs();
   const again = (host as unknown as { overrides: Map<string, Record<string, unknown>> }).overrides.get(use?.key ?? "")?.["jobs"] as { ok: boolean; elsewhere: number; jobs: unknown[] };
   assert.equal(again.ok, true);
   assert.equal(again.jobs.length, 1, "the run the window now knows is placed under its package");
@@ -430,4 +430,48 @@ test("a node's act from the jobs block's empty state: a hole-free ray starts wit
   assert.match(request, /needs values: start it where the act is shown/);
   assert.equal(started.length, 1, "a request is never started from here");
   assert.equal(await area.jobsAct({ root: "p1/c1" }, "p1/c1", "p1/c1/a", 99), "this node offers no such act");
+});
+
+test("the request claims are read through the cockpit only while a jobs block is open: two asks (requests, answers) when due, none otherwise, again after a claim moved; a refused read keeps the last", async () => {
+  const { loadBuiltin } = await import("../src/packages/vendored.js");
+  const { jobsFixture } = await import("./jobs-fixture.js");
+  const c = cockpit(good("1"));
+  const asked: string[] = [];
+  let refuse = false;
+  const hex = (x: string) => x.repeat(64);
+  const t = {
+    ...c.t,
+    ask: async (req: { sparql?: string }) => {
+      asked.push(req.sparql?.includes("?a a nk:Claim") ? "answers" : "requests");
+      if (refuse) return { ok: false as const, refusal: { code: "kernel", reason: "the index is busy" } };
+      const rows = req.sparql?.includes("?a a nk:Claim") ? [] : [{ c: { value: `https://kton.dev/o/${hex("1")}` }, when: { value: "2026-12-09T10:00:00Z" }, origin: { value: JSON.stringify({ kind: "act", package: "p1", composition: "c1", part: "a", act: "x", identity: "qa" }) } }];
+      return { ok: true as const, value: { query: "sparql", ref: "", raw: "", results: { head: { vars: [] }, results: { bindings: rows } } } };
+    },
+  } as unknown as Transport;
+  const w = windowUi();
+  const logs: string[] = [];
+  const ui: CompositionUi = { ...w.ui, log: (l) => void logs.push(l) };
+  const area = new PackagesArea(t, ui, actPath().path, new Map(), loadBuiltin(join(process.cwd(), "media", "workbench"))) as unknown as { loaded: unknown; jobRequests: Array<{ claim: string }>; requestsStale: boolean; refreshJobs(): Promise<void>; openJobs(root: string): Promise<unknown>; claimsChanged(): number };
+  const f = jobsFixture().packages as unknown as Record<string, { templates: Record<string, { decl: Record<string, unknown> }> }>;
+  f["p1"]!.templates["ask-thing"] = { decl: { predicate: "https://example.org/v/askThing" } };
+  f["p1"]!.templates["ask-thing-result"] = { decl: { predicate: "https://example.org/v/askThingResult", answers: "ask-thing" } };
+  area.loaded = { packages: f, entries: [], controls: new Map(), refusals: [], versions: [], notAdmitted: [], byHash: new Map() };
+  await area.refreshJobs();
+  assert.deepEqual(asked, [], "no jobs block is open: nothing is asked");
+  const host = await area.openJobs("*");
+  assert.ok(host instanceof CompositionHost, w.log.errors.join("; "));
+  assert.deepEqual(asked.sort(), ["answers", "requests"], "opening the block reads the two");
+  assert.equal(area.jobRequests.length, 1);
+  asked.length = 0;
+  await area.refreshJobs();
+  assert.deepEqual(asked, [], "a read that is not due is not asked again");
+  area.claimsChanged();
+  await area.refreshJobs();
+  assert.deepEqual(asked.sort(), ["answers", "requests"], "a claim moved: read again, once");
+  asked.length = 0;
+  refuse = true;
+  area.requestsStale = true;
+  await area.refreshJobs();
+  assert.equal(area.jobRequests.length, 1, "a refused read keeps the last");
+  assert.ok(logs.some((l) => /the request claims could not be read \(the index is busy\)/.test(l)));
 });

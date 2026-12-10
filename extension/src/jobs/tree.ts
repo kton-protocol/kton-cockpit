@@ -355,8 +355,9 @@ function requestJob(req: RequestRow, node: string, act: string | undefined, run:
   const base = { id: req.claim, kind: "request" as const, node, ...(act ? { act } : {}), request: req, ...(run ? { run } : {}), ...(history.length ? { history } : {}), ...(req.at ? { at: req.at } : {}) };
   if (run && !TERMINAL.has(run.state) && RUN_STATE[run.state]) return { ...base, state: RUN_STATE[run.state] as JobState };
   if (run?.state === "failed") return { ...base, state: "failed", ...(run.error ? { why: run.error } : {}) };
-  if (req.answered) return { ...base, state: "done" };
+  // a declined request is answered too (the answer says declined): declined first
   if (req.declined) return { ...base, state: "cancelled", why: "declined" };
+  if (req.answered) return { ...base, state: "done" };
   if (run?.state === "cancelled") return { ...base, state: "cancelled", ...(run.error ? { why: run.error } : {}) };
   return { ...base, state: "waiting" };
 }

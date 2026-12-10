@@ -192,7 +192,7 @@ function jobView(job: Job, node: JobNode | undefined, o: JobsInput): ModelJob {
     node: job.node,
     kind: job.kind,
     state: job.state,
-    word: words.text.replace(/^\$\([^)]*\)\s*/, ""),
+    word: job.why === "declined" && job.kind === "request" ? "declined" : words.text.replace(/^\$\([^)]*\)\s*/, ""),
     ...(job.at ? { at: job.at } : {}),
     when: ageWords(job.at, o.now),
     ...(why && (job.state === "cancelled" || job.state === "failed") ? { why, ...(whyRaw !== why ? { whyRaw } : {}) } : {}),

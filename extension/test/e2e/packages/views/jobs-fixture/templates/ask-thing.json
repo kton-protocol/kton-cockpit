@@ -1,0 +1,1 @@
+{"name": "ask-thing", "target": "either", "predicate": "https://example.org/jobs-fixture/askThing", "fields": {"text": {"type": "string"}, "origin": {"type": "string"}}}
