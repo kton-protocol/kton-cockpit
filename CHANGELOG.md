@@ -112,6 +112,11 @@
 
 ### Fixed
 
+- **`events/sourcePulled` keeps `from` and `to` when a later pull replaced the one that moved the source**: only each
+  source's last pull attempt is recorded, so with `pullMs` (or any other puller) pulling more often than the events
+  look, a pull that moved the source could be replaced by one that found nothing new, and the source's next
+  `sourcePulled` then came without `from` and `to`. The events now take an attempt that starts elsewhere than where
+  the last one they looked at left the source as a move from there (SPEC §12.5).
 - **`scope seal` finds a child this checkout seeded, as `say` does** (ui-shell, a window fed only by git
   sources): `scope seed lanes-b --parent <id>` tells the operator to run `scope seal lanes-b`, and `say --scope
   lanes-b` writes into it without a `claims.scopes` entry, but the seal refused `scope.unknown` until the name

@@ -64,10 +64,12 @@ jobs:
       # property this repository states in AGENTS.md, and a suite that quietly degrades to skips is
       # precisely how it previously spent months reporting success while exercising none of the
       # handlers. It used to be asserted by running the whole suite a second time.
+      #
+      # -timeout 30m: ./cockpit/cli alone takes nine to ten minutes on a runner, past go test's default 10m.
       - name: go test, and no skips in it
         working-directory: cockpit
         run: |
-          if ! go test -count=1 -v ./... > /tmp/test.log 2>&1; then
+          if ! go test -count=1 -timeout 30m -v ./... > /tmp/test.log 2>&1; then
             # A failing test's own lines come before its --- FAIL, between it and its === RUN.
             awk '/^=== RUN/{buf=""} {buf=buf $0 "\n"} /^ *--- FAIL/{printf "%s", buf; buf=""} /^(FAIL|panic:)/{print}' /tmp/test.log | head -300
             tail -30 /tmp/test.log; exit 1
@@ -98,7 +100,7 @@ jobs:
       - name: recorder, go test, and no skips in it
         working-directory: cockpit/recorder
         run: |
-          if ! go test -count=1 -v ./... > /tmp/recorder-test.log 2>&1; then
+          if ! go test -count=1 -timeout 30m -v ./... > /tmp/recorder-test.log 2>&1; then
             awk '/^=== RUN/{buf=""} {buf=buf $0 "\n"} /^ *--- FAIL/{printf "%s", buf; buf=""} /^(FAIL|panic:)/{print}' /tmp/recorder-test.log | head -300
             tail -30 /tmp/recorder-test.log; exit 1
           fi
@@ -160,7 +162,7 @@ jobs:
       # is a failure and not a skip, because you asked.
       - name: go test -tags docker
         working-directory: cockpit
-        run: go test -tags docker ./...
+        run: go test -tags docker -timeout 30m ./...
 
   cli:
     name: the command line, end to end
@@ -368,4 +370,4 @@ jobs:
 
       - name: go test against main
         working-directory: cockpit
-        run: go test ./...
+        run: go test -timeout 30m ./...

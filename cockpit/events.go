@@ -258,6 +258,10 @@ type watcher struct {
 	failed map[string]string
 	// moved is where the pulls looked at since a source's last sourcePulled moved it.
 	moved map[string]sourceMove
+	// where is the revision the last successful attempt looked at left each source at. Only a source's last
+	// attempt is recorded, so pulls between two looks are seen as the last of them: one that moved the source,
+	// followed by one that found nothing new, shows as the later attempt starting where the earlier left off.
+	where map[string]string
 }
 
 type sourceMove struct{ from, to string }
@@ -284,6 +288,14 @@ func (w *watcher) pullsFailed() {
 	if w.moved == nil {
 		w.moved = map[string]sourceMove{}
 	}
+	if w.where == nil {
+		w.where = map[string]string{}
+		for name, a := range w.pulls {
+			if a.OK {
+				w.where[name] = a.Now
+			}
+		}
+	}
 	for _, s := range w.cfg.Raw.Federation.Sources {
 		a, ok := now[s.Name]
 		if !ok || a == w.pulls[s.Name] {
@@ -292,10 +304,15 @@ func (w *watcher) pullsFailed() {
 		w.pulls[s.Name] = a
 		if a.OK {
 			delete(w.failed, s.Name)
-			if a.Was != a.Now {
+			from := a.Was
+			if p, known := w.where[s.Name]; known && p != a.Was {
+				from = p // pulls not looked at, replaced by this one, moved it from p to a.Was
+			}
+			w.where[s.Name] = a.Now
+			if from != a.Now {
 				m, seen := w.moved[s.Name]
 				if !seen {
-					m.from = a.Was
+					m.from = from
 				}
 				m.to = a.Now
 				w.moved[s.Name] = m
