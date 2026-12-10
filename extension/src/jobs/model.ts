@@ -23,7 +23,7 @@ export interface ModelNode {
   readonly id: string;
   readonly name: string;
   readonly depth: number;
-  /** the names from the root to here: the path line at a narrow width ("triage › decision › spot") */
+  /** the names from the root to here: the path line at a narrow width ("a › b › c") */
   readonly path: readonly string[];
   readonly parent?: string;
   /** a badge only for a node with jobs at or below it: the strongest state, its word and how many jobs are in it */
@@ -48,7 +48,7 @@ export interface ModelJob {
   readonly target: string;
   /** the first line of the reason a failed or cancelled job gives */
   readonly why?: string;
-  /** "by cron", "by MH" */
+  /** "by cron", "by <person>" */
   readonly by: string;
   /** the same person, started in another window */
   readonly other: boolean;
