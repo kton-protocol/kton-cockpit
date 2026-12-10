@@ -62,6 +62,11 @@ export class RunMonitor {
     for (const r of rows) this.put(r);
   }
 
+  /** Whether this window started the run. */
+  isMine(id: string): boolean {
+    return this.mine.has(id);
+  }
+
   /** The jobs were opened (the output channel with the tree): a failure seen there is no longer news. */
   opened(): void {
     this.unseen.clear();
