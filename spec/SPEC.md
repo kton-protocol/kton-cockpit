@@ -1775,7 +1775,8 @@ nothing to pull (no pullable source, or none of that name) is refused, `source.n
   > `TestWorkflowPropose_TheTextFormNamesASourceItCouldNotRead`, `TestListen_RulesReadPastASourceRefuseThePass`,
   > `TestSayOverview_ReadsPastASourceItCannotReadAndSaysIt`, `TestFoton_ReadsPastASourceItCannotReadAndNamesIt`,
   > `TestRunNewFrom_ReadsPastASourceItCannotReadAndSaysIt`, `TestSparql_ASourceThatCannotBeReadIsNamedAndTheRestAnswers`,
-  > `TestRunList_ReadsPastASourceItCannotReadAndSaysItOnce`, `TestMaterialForFoton_AnUnreadableUnionIsAnErrorNotNoMaterial`.
+  > `TestRunList_ReadsPastASourceItCannotReadAndSaysItOnce`, `TestMaterialForFoton_AnUnreadableUnionIsAnErrorNotNoMaterial`,
+  > `TestMaterialForFoton_ARegistryThereThatCannotBeOpenedIsAnError`.
 
 - A source MAY yield more than one registry — a place holding several participants side by side
   (a site and the packages installed in it, each with its own records). Each is read as it is; none

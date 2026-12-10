@@ -3,6 +3,7 @@ package binaries_test
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -48,5 +49,42 @@ func TestMaterialForFoton_AnUnreadableUnionIsAnErrorNotNoMaterial(t *testing.T) 
 	}
 	if u := unread(); len(u) != 1 || u[0].Name != "gone" {
 		t.Errorf("unread: %+v, want the source gone", u)
+	}
+}
+
+// A source whose registry is there but cannot be opened fails the material read, naming the source, as an
+// unreadable union does: skipping it would answer that registry's locators as none (kton-review on #602).
+// Mutation check: skipping a registry that fails to open answers no material, no error.
+func TestMaterialForFoton_ARegistryThereThatCannotBeOpenedIsAnError(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Fatal("this test needs a user that file modes apply to")
+	}
+	theirs := testrepo.New(t)
+	theirs.Write(t, "data/in.csv", "x\n1\n")
+	theirs.Write(t, "data/out.csv", "x\n2\n")
+	tc := theirs.Config(t)
+	a, err := binaries.New(tc).Author(context.Background(), binaries.AuthorInput{Inputs: []string{"data/in.csv"},
+		Outputs: []string{"data/out.csv"}, Cmd: "double data/in.csv > data/out.csv", SignKey: tc.PlanktonKey})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ours := testrepo.New(t)
+	withDirSource(t, ours, "theirs", tc.RepoRoot)
+	oc := ours.Config(t)
+	if _, err := binaries.New(oc).MaterialForFoton(context.Background(), a.ID); err != nil {
+		t.Fatalf("with the source readable: %v", err)
+	}
+
+	objects := filepath.Join(tc.PlanktonDir, "objects")
+	if err := os.Chmod(objects, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(objects, 0o755) })
+	m, err := binaries.New(oc).MaterialForFoton(context.Background(), a.ID)
+	if err == nil {
+		t.Fatalf("a source registry that cannot be opened answered material %v and no error", m)
+	}
+	if !strings.Contains(err.Error(), "theirs") {
+		t.Errorf("the error does not name the source: %v", err)
 	}
 }
