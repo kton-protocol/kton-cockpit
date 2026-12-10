@@ -256,8 +256,14 @@ which the cockpit MUST NOT read or write.
   principle 3). Tier `self` is refused for both add and remove (`trust.self`), removing a tier that is not
   configured is `trust.unknown`, a tier name the configuration would refuse is `trust.name` before any key is written; `TrustAdd` without `Yes` writes nothing.
 - **Publish never writes `.kton/`**, and a container run sees it masked (§10.2).
+- **The public keys go with the first signed write.** `keygen` and `init` write tier self's public keys into
+  the working tree only. Every persist, through any backend, MUST take with the paths it was given the regular
+  files named `*.pub` directly in `.kton/keys/self/`, and nothing else in that folder, so the write that carries
+  the first signature by a key also shares the key a peer's `trust add` reads. A private key in the folder is
+  refused before anything is written (above).
 
 > **Checked by:** `TestLayout_TheReservedNamesCoverTheLayout`, `TestPersist_NeverTakesKtonLocal`,
+> `TestPersist_ASaySharesTheSelfPublicKeysAPeerTrusts`, `TestPersist_TakesOnlyTheSelfTiersPublicKeys`,
 > `TestSync_RefusesWhileKtonLocalIsTracked`, `TestIdentity_AKeyInsideTheRepositoryIsRefused`,
 > `TestKeygen_RefusesAKeyFolderInsideTheRepository`,
 > `TestKeygen_RefusesARingInsideTheRepository`, `TestKeygen_RefusesToOverwriteAnExistingKey`,

@@ -3,8 +3,10 @@ package cockpit
 import (
 	"context"
 	"fmt"
+	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -42,13 +44,44 @@ func runHooks(ctx context.Context, cfg *config.Config, r *binaries.Runner, id st
 // Nothing under .kton/local/ is ever persisted, by any backend: it is this checkout's own (identity,
 // tool-shim streams that may hold licensed outputs, the jobs journal), and the refusal does not rest
 // on .gitignore (ADR-016, kton-review L1). Nor is .kton/ as a whole, which would include it.
+//
+// The public keys of tier self (.kton/keys/self/*.pub) go with every write: they are what a peer
+// verifies this checkout's signatures with, and `trust add` on the peer reads them from there. keygen
+// and init only write them into the working tree; the first write that carries a signature by them
+// makes them durable with it (SPEC §5.6). Only regular files named *.pub are taken, never anything else
+// in the folder; private keys live in the key folder outside the repository (ADR-016), and a
+// configuration whose tier folder holds one, by extension or as this checkout's own key, does not load.
 func Persist(ctx context.Context, cfg *config.Config, paths []string, message string) (backend.Revision, error) {
 	for _, p := range paths {
 		if err := shareable(p); err != nil {
 			return backend.Revision{}, err
 		}
 	}
+	if len(paths) > 0 {
+		paths = append(slices.Clone(paths), selfPublicKeys(cfg)...)
+	}
 	return cfg.Backend.Persist(ctx, cfg.Repo, paths, message)
+}
+
+// selfPublicKeys are the repo-relative paths of tier self's public keys: the regular files named *.pub
+// directly in .kton/keys/self/. A symlink, a folder, or a file of any other name is not one.
+func selfPublicKeys(cfg *config.Config) []string {
+	if cfg.RepoRoot == "" || cfg.KeysDir == "" {
+		return nil
+	}
+	var out []string
+	for _, p := range cfg.TierKeys("self") {
+		fi, err := os.Lstat(p)
+		if err != nil || !fi.Mode().IsRegular() {
+			continue
+		}
+		rel, err := filepath.Rel(cfg.RepoRoot, p)
+		if err != nil || strings.HasPrefix(rel, "..") {
+			continue
+		}
+		out = append(out, filepath.ToSlash(rel))
+	}
+	return out
 }
 
 // shareable refuses a repo-relative path that is, or contains, .kton/local/.
