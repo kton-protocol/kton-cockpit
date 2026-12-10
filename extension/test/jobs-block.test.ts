@@ -71,8 +71,8 @@ test("a cancelled or failed job's reason is on line 2 (and in the tooltip), neve
   const m = model([run("r1", "cancelled", { error: "the serve connection ended" })]);
   const out = v.html(m, st(), {}, esc).html as string;
   assert.match(out, /<span class="jobs-state">cancelled<\/span>/, "line 1 says only the word");
-  assert.match(out, /<span class="jobs-l2">by qa <span class="kton-muted">· other window<\/span>|<span class="jobs-l2">by qa · <span class="kton-muted">the serve connection ended<\/span><\/span>/);
-  assert.match(out, /title="cancelled: the serve connection ended · 2 min · Render · by qa · the serve connection ended"/);
+  assert.match(out, /<span class="jobs-l2">by qa · <span class="kton-muted">the window closed<\/span><\/span>/);
+  assert.match(out, /title="cancelled: the window closed · 2 min · Render · by qa · the serve connection ended"/);
 });
 
 test("the list of a node holds its jobs and those below it; another node's are not in it", async () => {
@@ -102,8 +102,8 @@ test("empty: 'No jobs from here yet.' and the node's acts as buttons, the first 
   const node = m.nodes.find((n) => n.acts.length >= 2);
   const out = v.html(m, st({ node: node?.id }), {}, esc).html as string;
   assert.match(out, /<p class="jobs-none-text">No jobs from here yet\.<\/p>/);
-  assert.match(out, /<button type="button" class="btn primary" data-testid="jobs-act" data-act="0">/);
-  assert.match(out, /<button type="button" class="btn secondary" data-testid="jobs-act" data-act="1">/);
+  assert.match(out, /<button type="button" class="btn primary" data-testid="jobs-act" data-act="0"[^>]*>/);
+  assert.match(out, /<button type="button" class="btn secondary" data-testid="jobs-act" data-act="1"[^>]*>/);
   assert.ok(!/jobs-badge/.test(out) && !/\b0 (running|failed)/.test(out), "nothing for a node without jobs, no zero counts");
   assert.match(v.html(m, st({ node: node?.id }), { emptyText: "Nothing runs here." }, esc).html, /Nothing runs here\./);
 });
@@ -158,4 +158,70 @@ test("mount: a model that is not ok says why; the viewer reads only options.jobs
   assert.ok(!/\sstyle=/.test(el.innerHTML), "no inline style");
   const source = readFileSync(join(process.cwd(), "media", "workbench", "viewers", "jobs", "jobs.js"), "utf8");
   assert.ok(!/\.style\.|style=|eval\(|new Function/.test(source), "the viewer sets no style and runs no string");
+});
+
+test("J1: a tree row never shows a bare '+n'; the hidden places are in its tooltip, in words; a badge agrees with the list of its node", async () => {
+  const v = await viewer();
+  const m = model([run("r1", "failed", { error: "x" }), run("r2", "running")], { root: "p1/c1", depth: "1" });
+  assert.ok(m.nodes.some((n) => n.hidden), "the depth left places out");
+  const out = v.html(m, st(), {}, esc).html as string;
+  assert.ok(!/jobs-more/.test(out) && !/>\+\d+</.test(out), "no bare +n in the tree");
+  assert.match(out, /title="\d+ more places? below, not drawn at this depth"/);
+  for (const n of m.nodes.filter((x) => x.badge)) {
+    const list = v.html(m, st({ node: n.id }), {}, esc).html as string;
+    const rowsOfState = (list.match(new RegExp(`data-testid="jobs-row"[^>]*data-state="${n.badge?.state}"`, "g")) ?? []).length;
+    assert.equal(rowsOfState, n.badge?.count, `${n.name}: the badge's count is the jobs of that state its list shows`);
+  }
+});
+
+test("J2: a run cancelled because the serve connection ended says 'the window closed'; the cockpit's own words are the tooltip", async () => {
+  const v = await viewer();
+  const m = model([run("r1", "cancelled", { error: "the serve connection ended" })]);
+  assert.equal(m.jobs[0]?.why, "the window closed");
+  assert.equal(m.jobs[0]?.whyRaw, "the serve connection ended");
+  assert.equal(m.jobs[0]?.answer, "Render · cancelled: the window closed");
+  const out = v.html(m, st(), {}, esc).html as string;
+  assert.match(out, /<span class="kton-muted">the window closed<\/span>/);
+  assert.match(out, /title="[^"]*the serve connection ended"/);
+  const other = model([run("r2", "failed", { error: "boom" })]);
+  assert.equal(other.jobs[0]?.why, "boom");
+  assert.equal(other.jobs[0]?.whyRaw, undefined, "a reason that needs no words is not repeated");
+});
+
+test("J3: runs of another origin are named 'not started from a view (command line, schedule)'", async () => {
+  const v = await viewer();
+  const m = jobsModel({ loaded: jobsFixture(), runs: [{ id: "c1", state: "running", origin: { kind: "cli" } } as RunRow], options: { root: "p1/c1" }, defaultRoot: "p1/c1", now: NOW, me: "qa", mine: () => true }) as JobsModel;
+  assert.match(v.html(m, st(), {}, esc).html as string, /data-testid="jobs-elsewhere">1 not started from a view \(command line, schedule\)<\/p>/);
+});
+
+test("J4: the empty state shows the line alone when the node offers no acts, and the acts as buttons (first primary) when it does; an act that needs values is disabled and says so", async () => {
+  const v = await viewer();
+  const m = model([]);
+  const none = m.nodes.find((n) => n.acts.length === 0);
+  const some = m.nodes.find((n) => n.acts.some((a) => !a.needs));
+  assert.ok(none && some, "the fixture has both kinds of node");
+  const bare = v.html(m, st({ node: none?.id }), {}, esc).html as string;
+  assert.match(bare, /No jobs from here yet\./);
+  assert.ok(!bare.includes("jobs-acts") && !bare.includes('data-testid="jobs-act"'), "no acts: the line alone");
+  const withActs = v.html(m, st({ node: some?.id }), {}, esc).html as string;
+  assert.match(withActs, /class="btn primary" data-testid="jobs-act" data-act="0"[^>]*>/);
+  const needing = m.nodes.find((n) => n.acts.some((a) => a.needs));
+  assert.ok(needing, "a node with an act that needs values");
+  const idx = needing?.acts.findIndex((a) => a.needs) ?? 0;
+  assert.match(v.html(m, st({ node: needing?.id }), {}, esc).html as string, new RegExp(`data-act="${idx}" disabled title="[^"]*needs values: start it where the act is shown"`));
+});
+
+test("J5: the run id chip shows a generated id by its last 8 hex and any other id whole, never cut at the left; its box cuts at the end", async () => {
+  const v = await viewer();
+  assert.equal(v.chipOf("run-20261210T115800Z-1a2b3c4d5e6f7a8b"), "5e6f7a8b");
+  assert.equal(v.chipOf("run-e2e-1"), "run-e2e-1");
+  const css = readFileSync(join(process.cwd(), "media", "workbench", "design", "workbench.css"), "utf8");
+  assert.match(css, /\.jobs-chip \{[^}]*max-width: 100%;[^}]*overflow: hidden;[^}]*text-overflow: ellipsis/);
+});
+
+test("mark: the class comes from the fixed table; a state it does not know is drawn as queued, never written raw", async () => {
+  const v = await viewer();
+  const bad = v.mark('x" onload="alert(1)');
+  assert.ok(!bad.includes("onload") && bad.includes("jobs-mark-queued"));
+  assert.ok(v.mark("running").includes("jobs-mark-running"));
 });

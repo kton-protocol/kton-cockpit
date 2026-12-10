@@ -19,7 +19,15 @@ const WORDS = { running: "running", queued: "queued", done: "done", failed: "fai
 
 /** The codicon's shape as an inline SVG (the webview carries no icon font): the mark of a state. */
 export function mark(state) {
-  return `<svg class="jobs-mark jobs-mark-${state}" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" focusable="false">${MARKS[state] ?? MARKS.queued}</svg>`;
+  // the class comes from the fixed table: a state this table does not know is drawn as queued, never written raw into the markup
+  const s = Object.prototype.hasOwnProperty.call(MARKS, state) ? state : "queued";
+  return `<svg class="jobs-mark jobs-mark-${s}" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" focusable="false">${MARKS[s]}</svg>`;
+}
+
+/** A generated run id (run-<time>-<hex>) shows its last 8 hex; any other id shows whole (the chip cuts at the end, never at the left). */
+export function chipOf(id) {
+  const m = /^run-\d{8}T\d{6}Z-([0-9a-f]{8,})$/.exec(String(id));
+  return m ? m[1].slice(-8) : String(id);
 }
 
 const hexOf = (id) => /^(?:sha256:|https:\/\/kton\.dev\/o\/)([0-9a-f]{64})$/.exec(String(id ?? ""))?.[1] ?? "";
@@ -49,7 +57,7 @@ export function html(m, st, options, esc) {
   const tree = m.nodes
     .map(
       (n) =>
-        `<li role="treeitem" aria-level="${n.depth + 1}"><button type="button" class="jobs-node${picked && picked.id === n.id ? " picked" : ""}" data-testid="jobs-node" data-node="${esc(n.id)}" data-depth="${Math.min(n.depth, 8)}" aria-current="${picked && picked.id === n.id ? "true" : "false"}"><span class="jobs-name">${esc(n.name)}</span>${n.hidden ? `<span class="jobs-more kton-muted">+${esc(n.hidden)}</span>` : ""}${badge(n)}</button></li>`,
+        `<li role="treeitem" aria-level="${n.depth + 1}"><button type="button" class="jobs-node${picked && picked.id === n.id ? " picked" : ""}" data-testid="jobs-node" data-node="${esc(n.id)}"${n.hidden ? ` title="${esc(`${n.hidden} more ${n.hidden === 1 ? "place" : "places"} below, not drawn at this depth`)}"` : ""} data-depth="${Math.min(n.depth, 8)}" aria-current="${picked && picked.id === n.id ? "true" : "false"}"><span class="jobs-name">${esc(n.name)}</span>${badge(n)}</button></li>`,
     )
     .join("");
   const pathLine = picked
@@ -63,19 +71,19 @@ export function html(m, st, options, esc) {
   const row = (j) => {
     // line 1 is state · when (right) · target; line 2 is who, then the reason of a cancelled or failed job (the whole text is the tooltip)
     const by = [j.by ? `${esc(j.by)}${j.other ? ' <span class="kton-muted">· other window</span>' : ""}` : "", j.why ? `<span class="kton-muted">${esc(j.why)}</span>` : ""].filter(Boolean).join(" · ");
-    const tip = [j.word, j.when, j.target, j.by, j.why].filter(Boolean).join(" · ");
+    const tip = [j.word, j.when, j.target, j.by, j.whyRaw ?? j.why].filter(Boolean).join(" · ");
     return `<li><button type="button" class="jobs-row${job && job.id === j.id ? " picked" : ""}" data-testid="jobs-row" data-job="${esc(j.id)}" data-state="${esc(j.state)}" title="${esc(tip)}"><span class="jobs-l1">${mark(j.state)}<span class="jobs-state">${esc(WORDS[j.state] ?? j.word)}</span>${j.when ? `<span class="jobs-when">${esc(j.when)}</span>` : ""}${j.target ? `<span class="jobs-target">${esc(j.target)}</span>` : ""}</span>${by ? `<span class="jobs-l2">${by}</span>` : ""}</button></li>`;
   };
   const acts = picked ? picked.acts : (m.nodes[0]?.acts ?? []);
   const empty = () =>
-    `<div class="jobs-none" data-testid="jobs-none"><p class="jobs-none-text">${esc(options?.emptyText || "No jobs from here yet.")}</p>${acts.length ? `<div class="jobs-acts">${acts.map((a, i) => `<button type="button" class="btn ${i === 0 ? "primary" : "secondary"}" data-testid="jobs-act" data-act="${i}">${esc(a.label)}</button>`).join("")}</div>` : ""}<p class="jobs-act-out kton-muted" data-testid="jobs-act-out" aria-live="polite"></p></div>`;
+    `<div class="jobs-none" data-testid="jobs-none"><p class="jobs-none-text">${esc(options?.emptyText || "No jobs from here yet.")}</p>${acts.length ? `<div class="jobs-acts">${acts.map((a, i) => `<button type="button" class="btn ${i === 0 ? "primary" : "secondary"}" data-testid="jobs-act" data-act="${i}"${a.needs ? ` disabled title="${esc(`${a.label} needs values: start it where the act is shown`)}"` : ""}>${esc(a.label)}</button>`).join("")}</div>` : ""}<p class="jobs-act-out kton-muted" data-testid="jobs-act-out" aria-live="polite"></p></div>`;
   const list = rows.length ? `<ol class="jobs-rows">${rows.map(row).join("")}</ol>` : empty();
 
   const claimLink = (id, label) => (id ? `<button type="button" class="ghost jobs-claim" data-testid="jobs-claim" data-claim="${esc(id)}">${esc(label)} ${esc(short(id))}</button>` : "");
   const detail = job
     ? `<section class="jobs-detail" data-testid="jobs-detail" data-state="${esc(job.state)}"><button type="button" class="ghost jobs-back" data-testid="jobs-back">&lt; Back</button>` +
       `<p class="jobs-answer" data-testid="jobs-answer">${mark(job.state)} ${esc(job.answer)}</p>` +
-      `<p class="jobs-meta kton-muted">${job.runId ? `<code class="jobs-chip" data-testid="jobs-run-id" title="${esc(job.runId)}">${esc(job.runId.slice(-8))}</code> ` : ""}${job.start ? `started ${esc(clock(job.start))}${job.when ? ` (${esc(job.when)} ago)` : ""}` : job.when ? `${esc(job.when)} ago` : ""}${job.by ? ` ${esc(job.by)}` : ""}${job.other ? " · other window" : ""}${job.act ? ` · act ${esc(job.act)}` : ""}${job.history ? ` · ${esc(job.history)} earlier run${job.history === 1 ? "" : "s"}` : ""}</p>` +
+      `<p class="jobs-meta kton-muted">${job.runId ? `<code class="jobs-chip" data-testid="jobs-run-id" title="${esc(job.runId)}">${esc(chipOf(job.runId))}</code> ` : ""}${job.start ? `started ${esc(clock(job.start))}${job.when ? ` (${esc(job.when)} ago)` : ""}` : job.when ? `${esc(job.when)} ago` : ""}${job.by ? ` ${esc(job.by)}` : ""}${job.other ? " · other window" : ""}${job.act ? ` · act ${esc(job.act)}` : ""}${job.history ? ` · ${esc(job.history)} earlier run${job.history === 1 ? "" : "s"}` : ""}</p>` +
       (job.request || job.answered ? `<p class="jobs-links" data-testid="jobs-links">${claimLink(job.request, "Request")}${job.request && job.answered ? " → " : ""}${claimLink(job.answered, "Answer")}</p>` : "") +
       (job.result ? `<p><button type="button" class="btn primary" data-testid="jobs-open-result" data-claim="${esc(job.result)}">Open result</button></p>` : "") +
       (job.cli ? `<p class="jobs-cli kton-muted" data-testid="jobs-cli">CLI: ${esc(job.cli)}</p>` : "") +
@@ -84,7 +92,7 @@ export function html(m, st, options, esc) {
 
   const out =
     `<section class="jobs" data-jobs data-testid="jobs-block"${picked ? " data-picked" : ""}${st.unfolded ? " data-unfolded" : ""}${job ? " data-detail" : ""}>` +
-    `<header class="jobs-head"><h3 class="jobs-title" data-block-title>${esc(options?.title || `Jobs · ${m.title}`)}</h3><p class="jobs-header" data-testid="jobs-header">${esc(m.header)}</p>${m.elsewhere ? `<p class="jobs-else kton-muted" data-testid="jobs-elsewhere">${esc(m.elsewhere)} started elsewhere (cli, schedule, other)</p>` : ""}</header>` +
+    `<header class="jobs-head"><h3 class="jobs-title" data-block-title>${esc(options?.title || `Jobs · ${m.title}`)}</h3><p class="jobs-header" data-testid="jobs-header">${esc(m.header)}</p>${m.elsewhere ? `<p class="jobs-else kton-muted" data-testid="jobs-elsewhere">${esc(m.elsewhere)} not started from a view (command line, schedule)</p>` : ""}</header>` +
     filter +
     pathLine +
     `<nav class="jobs-tree" data-testid="jobs-tree" aria-label="Where jobs start"><ul role="tree">${tree}</ul></nav>` +

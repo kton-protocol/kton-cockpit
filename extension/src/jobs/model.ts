@@ -18,6 +18,8 @@ export interface JobsOptions {
 export interface ModelAct {
   readonly label: string;
   readonly kind: "run" | "request";
+  /** it needs values the place of the act supplies: the empty state shows it disabled, with that said */
+  readonly needs: boolean;
 }
 export interface ModelNode {
   readonly id: string;
@@ -46,8 +48,10 @@ export interface ModelJob {
   readonly when: string;
   /** what the job acted on: the act's label, else its ray */
   readonly target: string;
-  /** the first line of the reason a failed or cancelled job gives */
+  /** the first line of the reason a failed or cancelled job gives, in the person's words ("the window closed") */
   readonly why?: string;
+  /** the reason as the cockpit gave it (the tooltip), when the words changed it */
+  readonly whyRaw?: string;
   /** "by cron", "by <person>" */
   readonly by: string;
   /** the same person, started in another window */
@@ -142,6 +146,11 @@ function stepWords(run: RunRow | undefined): string {
   return total ? `step ${n} of ${total}` : `step ${n}`;
 }
 
+/** A reason in the person's words: the serve connection is the window, so a run cancelled because it ended says the window closed. The raw reason stays in the tooltip. */
+export function reasonWords(raw: string): string {
+  return /serve connection (ended|closed)/i.test(raw) ? "the window closed" : raw;
+}
+
 function firstLine(s: string | undefined): string {
   return (s ?? "").split("\n")[0]?.trim() ?? "";
 }
@@ -153,9 +162,10 @@ function jobView(job: Job, node: JobNode | undefined, o: JobsInput): ModelJob {
   const kindOfOrigin = strOf(origin?.["kind"]);
   const who = kindOfOrigin === "schedule" ? "cron" : strOf(origin?.["identity"]) ?? "";
   const other = !!who && who === o.me && !!job.run && !o.mine(job.run.id);
-  const words = stateWord(job, o.now);
   const step = stepWords(job.run);
-  const why = firstLine(job.why ?? job.run?.error);
+  const whyRaw = firstLine(job.why ?? job.run?.error);
+  const why = reasonWords(whyRaw);
+  const words = stateWord({ ...job, ...(why ? { why } : {}) }, o.now);
   let answer: string;
   switch (job.state) {
     case "failed":
@@ -185,7 +195,7 @@ function jobView(job: Job, node: JobNode | undefined, o: JobsInput): ModelJob {
     word: words.text.replace(/^\$\([^)]*\)\s*/, ""),
     ...(job.at ? { at: job.at } : {}),
     when: ageWords(job.at, o.now),
-    ...(why && (job.state === "cancelled" || job.state === "failed") ? { why } : {}),
+    ...(why && (job.state === "cancelled" || job.state === "failed") ? { why, ...(whyRaw !== why ? { whyRaw } : {}) } : {}),
     target,
     by: who ? `by ${who}` : "",
     other,
@@ -241,7 +251,7 @@ export function jobsModel(o: JobsInput): JobsModel | JobsModelFailed {
       ...(parent ? { parent } : {}),
       ...(b ? { badge: { state: b.state, word: WORD[b.state], count: b.count } } : {}),
       jobs: (placed.byNode.get(n.id) ?? []).length,
-      acts: n.acts.map((a) => ({ label: a.label, kind: a.kind })),
+      acts: n.acts.map((a) => ({ label: a.label, kind: a.kind, needs: a.needs === true })),
       ...(n.hidden ? { hidden: n.hidden } : {}),
     });
     for (const c of n.children) walk(c, depthAt + 1, [...path, n.name], n.id);

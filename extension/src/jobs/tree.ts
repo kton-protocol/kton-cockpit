@@ -11,6 +11,8 @@ export const STATE_ORDER: readonly JobState[] = ["failed", "waiting", "running",
 export interface JobAct {
   readonly kind: "run" | "request";
   readonly label: string;
+  /** the act needs values that its place supplies (a ray with holes or fields; every request, whose fields are asked): it cannot start from here with none */
+  readonly needs?: boolean;
   /** the origin's `act` key: the ray's name, or the control's */
   readonly act: string;
   readonly ray?: string;
@@ -78,7 +80,8 @@ function actsOf(loaded: LoadedForJobs, pkg: string, uses: readonly unknown[], re
       const intent = str(act["intent"]);
       if (intent === "run" && str(act["ray"])) {
         const ray = act["ray"] as string;
-        out.push({ kind: "run", label: str(act["label"]) ?? ray, act: ray, ray });
+        const needs = Object.keys(obj(act["holes"]) ?? {}).length > 0 || Object.keys(obj(act["fields"]) ?? {}).length > 0;
+        out.push({ kind: "run", label: str(act["label"]) ?? ray, act: ray, ray, ...(needs ? { needs } : {}) });
       } else if (intent === "sign" || intent === "record") {
         const c = act["control"];
         const co = obj(c);
@@ -91,7 +94,7 @@ function actsOf(loaded: LoadedForJobs, pkg: string, uses: readonly unknown[], re
         // a request act: its template is answered by a template of ANY loaded package; or, when none is, it declares the optional `origin` field (a template
         // made to carry where it was asked from is a request even before its answer template is installed: its job is placed by its own origin)
         const carriesOrigin = template ? obj(obj(templateDecl(loaded, control.package, template))?.["fields"])?.["origin"] !== undefined : false;
-        if (template && (answers || carriesOrigin)) out.push({ kind: "request", label: str(act["label"]) ?? control.name, act: control.name, control, template, ...(answers ? { answers } : {}) });
+        if (template && (answers || carriesOrigin)) out.push({ kind: "request", label: str(act["label"]) ?? control.name, needs: true, act: control.name, control, template, ...(answers ? { answers } : {}) });
       }
     }
   }

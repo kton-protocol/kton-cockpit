@@ -111,3 +111,10 @@ test("order: newest start first; runs with the same start keep the order the lis
   const m = model([run("first", "running", { start: same }), run("second", "queued", { start: same }), run("older", "succeeded", { start: "2026-12-10T10:00:00Z" }), run("newest", "failed", { start: "2026-12-10T11:30:00Z", error: "x" })]);
   assert.deepEqual(m.jobs.map((j) => j.id), ["newest", "first", "second", "older"]);
 });
+
+test("acts: a ray with holes or fields, and every request, needs values; a ray with neither does not", () => {
+  const m = model([]);
+  const acts = m.nodes.flatMap((n) => n.acts);
+  assert.ok(acts.some((a) => a.kind === "run" && !a.needs), "a hole-free ray");
+  assert.ok(acts.filter((a) => a.kind === "request").every((a) => a.needs), "requests ask their fields");
+});

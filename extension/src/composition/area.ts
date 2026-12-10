@@ -830,6 +830,7 @@ export class PackagesArea {
     const node = find(tree);
     const act = node?.acts[index];
     if (!node || !act) return "this node offers no such act";
+    if (act.needs) return `${act.label} needs values: start it where the act is shown`;
     if (act.kind === "run" && act.ray) return this.startRun(act.ray, {}, { package: node.keys.package, composition: node.keys.composition ?? "", part: node.keys.part ?? "", act: act.act });
     return `${act.label}: say it from ${node.name}, where its fields are asked`;
   }

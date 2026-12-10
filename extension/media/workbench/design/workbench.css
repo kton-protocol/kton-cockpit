@@ -687,7 +687,7 @@ dl.kton-card.kton-tiles > div { min-width: min(88px, 100%); }
 .jobs-back { justify-self: start; }
 .jobs-answer { margin: 0; font-weight: 600; display: flex; align-items: center; gap: 6px; overflow-wrap: anywhere; }
 .jobs-meta, .jobs-links, .jobs-cli { margin: 0; overflow-wrap: anywhere; }
-.jobs-chip { font-family: var(--wb-mono); background: var(--wb-badge-bg); color: var(--wb-badge-fg); border-radius: 2px; padding: 0 4px; }
+.jobs-chip { display: inline-block; vertical-align: bottom; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--wb-mono); background: var(--wb-badge-bg); color: var(--wb-badge-fg); border-radius: 2px; padding: 0 4px; }
 .jobs-cli { font-family: var(--wb-mono); font-size: 12px; }
 .jobs-claim { font-family: var(--wb-mono); }
 @container view (min-width: 720px) {
