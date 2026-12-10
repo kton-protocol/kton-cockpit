@@ -28,7 +28,7 @@ import { Incoming } from "../incoming.js";
 import { withThumbs } from "../ui/artifacts.js";
 import { approvalLinesOf, type ApprovalLines } from "../ui/annotate.js";
 import { artifactsOf, changesOptions, citeOptions, differsOptions, requireReviewedOf, reviewedLines, reviewedSha, withChanges, withCitations, withDiffers, type RequireReviewed } from "../ui/annotate.js";
-import type { AreaDecl, UiListing } from "../packages/listing.js";
+import { dayLocal, sealedDate, type AreaDecl, type UiListing } from "../packages/listing.js";
 import { archComposition, scopeComposition, withArch, withScope } from "../arch/composition.js";
 import { SCOPE_CLAIMS, SCOPE_FIELDS, claimIri, scopeClaims, scopeHex, sealOf } from "../arch/claims.js";
 import { readArch } from "../arch/load.js";
@@ -303,7 +303,7 @@ export class PackagesArea {
           const shown = dirs.length > 3 ? `${dirs.slice(0, 3).join(", ")}, …` : dirs.join(", ");
           const hint = dirs.length > 0 ? `; remove the older installs: ${shown} (delete each directory and commit)` : "";
           // each revision with the day it was sealed when the listing gave one (display only: the one in use is the cockpit's choice, never the newer date)
-          const seal = (r: string) => (v.sealed?.[r] ? ` (sealed ${v.sealed[r]})` : "");
+          const seal = (r: string) => (dayLocal(v.sealed?.[r]) ? ` (sealed ${dayLocal(v.sealed?.[r])})` : "");
           const message = `Package ${v.name}: using ${h8(v.used)}${seal(v.used)}, not ${v.others.map((r) => `${h8(r)}${seal(r)}`).join(", ")} (${v.others.length + 1} versions installed${hint})`;
           refused.add(key);
           this.problems?.report({ key, kind: "package", where: v.name, message, lines: [message, ...(dirs.length > 0 ? ["remove the older installs (delete each directory and commit):", ...dirs.map((d) => `  ${d}`)] : [])] });
@@ -1025,6 +1025,13 @@ export class PackagesArea {
     return host ? `Opened the claims of ${label}` : `not opened: the claims of ${label} cannot be shown`;
   }
 
+  /** The tooltip of a package's Home row: the day its loaded revision was sealed (display only; nothing orders by it). None without sealedAt in the listing. */
+  private sealedTooltip(pkg: MirrorPackage): { tooltip?: string } {
+    const row = this.listing?.packages.find((p) => p.name === pkg.name && p.revision === pkg.revision);
+    const day = sealedDate(row?.sealedAt);
+    return day ? { tooltip: `${pkg.name} ${row?.label ?? ""}: sealed ${dayLocal(day)} (revision ${pkg.revision.replace(/^sha256:/, "").slice(0, 8)})`.replace("  ", " ") } : {};
+  }
+
   /** Home: the packages, what they declare, what was refused and why, and the tiles. */
   homeNodes(): TreeNode[] {
     if (this.error) return [{ id: "pkgs", label: "Packages", description: "cannot be read", tooltip: this.error, children: [{ id: "pkgs:error", label: this.error }] }];
@@ -1035,7 +1042,7 @@ export class PackagesArea {
     const findings = all.filter((e) => e.slot === "finding-source");
     const listed = all.filter((e) => e.slot !== "finding-source");
     const children: TreeNode[] = [
-      ...Object.keys(l.packages).sort().map((name) => ({ id: `pkg:${name}`, label: name, description: "admitted", children: rendered.filter((e) => e.package === name).map((e) => ({ id: `slot:${entryKey(e)}`, label: e.label, description: e.slot, ...(e.slot === "review-view" ? { tooltip: "A review view opens for a waiting proposal: click to open it for one", command: { id: ENTRY_CMD, args: [entryKey(e)] } } : {}) })) })),
+      ...Object.keys(l.packages).sort().map((name) => ({ id: `pkg:${name}`, label: name, description: "admitted", ...this.sealedTooltip(l.packages[name] as MirrorPackage), children: rendered.filter((e) => e.package === name).map((e) => ({ id: `slot:${entryKey(e)}`, label: e.label, description: e.slot, ...(e.slot === "review-view" ? { tooltip: "A review view opens for a waiting proposal: click to open it for one", command: { id: ENTRY_CMD, args: [entryKey(e)] } } : {}) })) })),
       ...l.refusals.map((r, i) => ({ id: `ref:${i}:${r.package}`, label: r.package, description: `refused: ${r.code}`, tooltip: r.reason, children: [{ id: `ref:${i}:why`, label: r.reason, description: r.file }] })),
       // one row per name: several installed versions of a package that is not admitted share its name, and a tree id
       // may be registered only once (a second `na:<name>` is refused by VS Code with an error on every load)

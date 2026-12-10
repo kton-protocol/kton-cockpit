@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { loadPackages, pickVersion } from "../src/packages/model.js";
-import { assertUiListing, sealedDate, type UiListing } from "../src/packages/listing.js";
+import { assertUiListing, dayLocal, sealedDate, type UiListing } from "../src/packages/listing.js";
 import { deriveInventory } from "../src/arch/inventory.js";
 import { PackagesArea, type ActPath, type CompositionUi } from "../src/composition/area.js";
 import { Problems } from "../src/problems.js";
@@ -24,6 +24,10 @@ test("sealedAt: read as RFC 3339, the day as signed; a value that is no time is 
   assert.equal(at(), undefined);
   assert.equal(sealedDate(undefined), "");
   assert.equal(sealedDate("garbage"), "");
+  // in prose the day is written local first, from the digits as signed (never a Date: no zone conversion); a raw value keeps the ISO form
+  assert.equal(dayLocal(sealedDate("2026-12-03T23:30:00+02:00")), "03.12.2026");
+  assert.equal(dayLocal("2026-01-09"), "09.01.2026");
+  for (const bad of ["", undefined, "garbage", "2026-1-9", "03.12.2026"]) assert.equal(dayLocal(bad), "", String(bad));
 });
 
 test("sealedAt: the versions of a name carry the day of each revision; without it the versions read exactly as before", async () => {
@@ -59,14 +63,14 @@ test("D8: the versions problem names each revision with the day it was sealed; w
   const dated = world(() => [{ ...one, pkg: { ...one.pkg, sealedAt: "2026-12-01T09:00:00Z" } }, { ...two, pkg: { ...two.pkg, sealedAt: "2026-12-03T09:00:00Z" } }]);
   await dated.area.refresh();
   const msg = dated.problems.visible().find((p) => p.key === "package:hostile-good#versions")?.message ?? "";
-  assert.match(msg, new RegExp(`^Package hostile-good: using ${h8(two.pkg.revision)} \\(sealed 2026-12-03\\), not ${h8(one.pkg.revision)} \\(sealed 2026-12-01\\) \\(2 versions installed`));
+  assert.match(msg, new RegExp(`^Package hostile-good: using ${h8(two.pkg.revision)} \\(sealed 03.12.2026\\), not ${h8(one.pkg.revision)} \\(sealed 01.12.2026\\) \\(2 versions installed`));
   const plain = world(() => [one, two]);
   await plain.area.refresh();
   assert.match(plain.problems.visible().find((p) => p.key === "package:hostile-good#versions")?.message ?? "", new RegExp(`^Package hostile-good: using ${h8(two.pkg.revision)}, not ${h8(one.pkg.revision)} \\(2 versions`));
   // only one of them dated: only that one says it
   const half = world(() => [one, { ...two, pkg: { ...two.pkg, sealedAt: "2026-12-03T09:00:00Z" } }]);
   await half.area.refresh();
-  assert.match(half.problems.visible().find((p) => p.key === "package:hostile-good#versions")?.message ?? "", new RegExp(`using ${h8(two.pkg.revision)} \\(sealed 2026-12-03\\), not ${h8(one.pkg.revision)} \\(2 versions`));
+  assert.match(half.problems.visible().find((p) => p.key === "package:hostile-good#versions")?.message ?? "", new RegExp(`using ${h8(two.pkg.revision)} \\(sealed 03.12.2026\\), not ${h8(one.pkg.revision)} \\(2 versions`));
 });
 
 test("the architecture inventory's package rows carry the day (the installed table shows it in line 2, where an empty value is not drawn)", async () => {
@@ -75,4 +79,37 @@ test("the architecture inventory's package rows carry the day (the installed tab
   const loaded = await loadPackages(listing, reader(one, two));
   const inv = deriveInventory({ listing, loaded, templates: [], queries: [] });
   assert.deepEqual(inv.packages.map((p) => [p.state, p.sealed]), [["installed, not loaded", "2026-12-01"], ["admitted", ""]]);
+});
+
+import { revealText } from "../src/arch/reveal.js";
+
+test("sealedAt in the package detail (the architecture view's reveal): the day as signed beside the revision; without it the summary is as before", async () => {
+  const one = good("1");
+  const loadedWith = async (sealedAt?: string) => {
+    const pkg = { ...one.pkg, ...(sealedAt ? { sealedAt } : {}) };
+    const listing = { packages: [pkg] } as UiListing;
+    return { listing, loaded: await loadPackages(listing, reader(one)) };
+  };
+  const dated = await loadedWith("2026-12-03T23:30:00+02:00");
+  const r = revealText({ kind: "package", package: "hostile-good" }, dated.loaded, dated.listing);
+  assert.ok(typeof r !== "string");
+  const summary = JSON.parse((r as { text: string }).text) as Record<string, unknown>;
+  assert.equal(summary["sealed"], "2026-12-03", "the day as signed, no zone conversion");
+  assert.deepEqual(Object.keys(summary).slice(0, 4), ["package", "id", "revision", "sealed"], "beside the revision");
+  const plain = await loadedWith();
+  const p = revealText({ kind: "package", package: "hostile-good" }, plain.loaded, plain.listing);
+  assert.equal("sealed" in JSON.parse((p as { text: string }).text), false, "no sealedAt: no field");
+});
+
+test("sealedAt on a package's Home row: its tooltip says the day the loaded revision was sealed; no tooltip and no change without it", async () => {
+  const one = good("1");
+  const dated = world(() => [{ ...one, pkg: { ...one.pkg, sealedAt: "2026-12-03T09:00:00Z" } }]);
+  await dated.area.refresh();
+  const node = (area: PackagesArea) => area.homeNodes().flatMap((n) => n.children ?? []).find((n) => n.id === "pkg:hostile-good");
+  assert.match(node(dated.area)?.tooltip ?? "", /^hostile-good 1: sealed 03.12.2026 \(revision [0-9a-f]{8}\)$/);
+  assert.equal(node(dated.area)?.description, "admitted", "the description is untouched");
+  const plain = world(() => [one]);
+  await plain.area.refresh();
+  assert.equal(node(plain.area)?.tooltip, undefined);
+  assert.equal(node(plain.area)?.description, "admitted");
 });

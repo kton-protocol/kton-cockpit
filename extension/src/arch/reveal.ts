@@ -7,7 +7,7 @@
 // A target arrives as the row's `arch:<kind>/<package>/<name>` (the rows block opens a column's value as `uri`), or as
 // the object a block passes: {package, composition|block|template|query}, {package}, {scope}.
 import type { Loaded } from "../packages/model.js";
-import type { UiListing } from "../packages/listing.js";
+import { sealedDate, type UiListing } from "../packages/listing.js";
 
 export const KINDS = ["package", "composition", "block", "template", "query", "scope", "claim", "claimpage"] as const;
 export type ArchKind = (typeof KINDS)[number];
@@ -75,6 +75,8 @@ export function revealText(t: ArchTarget, loaded: Loaded, listing: UiListing | u
       package: pkg.name,
       id: pkg.id,
       revision: pkg.revision,
+      // the day the revision was sealed, as signed (display only); absent when the listing gave none
+      ...(sealedDate(row?.sealedAt) ? { sealed: sealedDate(row?.sealedAt) } : {}),
       label: row?.label ?? "",
       source: row?.source ?? null,
       requires: row?.requires ?? null,

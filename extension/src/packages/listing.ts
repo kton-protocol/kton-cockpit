@@ -85,6 +85,15 @@ const SEALED_AT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:
 /** The date a revision was sealed, as a short date (the day as signed, no time zone conversion: "2026-12-03"); "" when the listing gave none. */
 export const sealedDate = (at: string | undefined): string => (at && SEALED_AT.test(at) ? at.slice(0, 10) : "");
 
+/**
+ * The day of `sealedDate` as the workbench writes a day in prose, local form first: "2026-12-03" -> "03.12.2026". The digits are the ones signed (the day as signed, no zone
+ * conversion, no Date); anything that is not an ISO day is "". Raw values (a JSON summary) keep the ISO form.
+ */
+export const dayLocal = (isoDay: string | undefined): string => {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(isoDay ?? "");
+  return m ? `${m[3]}.${m[2]}.${m[1]}` : "";
+};
+
 export interface UiPackage {
   readonly name: string;
   readonly package: string;
