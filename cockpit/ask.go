@@ -225,12 +225,13 @@ type AskResult struct {
 // Ask answers a query, with the warnings of OwnKeyWarnings on every answer it gives. A federation source
 // that cannot be read is gone past and named in UnreadSources (SPEC §9.8); the own registry is never gone
 // past. sparql goes past it too, over the union and over the index alike: what the source holds is left out
-// of the answer, not answered from an earlier read (SPEC §9.9). Two still fail on it: a query run
-// (reproducible), whose record is kept, and feed.
+// of the answer, not answered from an earlier read (SPEC §9.9). feed goes past it too and keeps its place in
+// the cursor, so its records come once it can be read again (SPEC §9.10). A query run (reproducible), whose
+// record is kept, still fails on it.
 func (c *Cockpit) Ask(ctx context.Context, in AskRequest) (*AskResult, error) {
 	var cfg *config.Config
 	unread := func() []binaries.UnreadSource { return nil }
-	if in.Query != "feed" && !(in.Query == "sparql" && in.Reproducible) {
+	if !(in.Query == "sparql" && in.Reproducible) {
 		ctx, unread = binaries.ReadPast(ctx)
 	}
 	out, err := c.ask(ctx, in, &cfg)

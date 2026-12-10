@@ -1748,22 +1748,23 @@ nothing to pull (no pullable source, or none of that name) is refused, `source.n
   one whose registry reports skipped or refused records, or one whose store has a line that does not parse
   (kton v0.4.2 `Unreadable`), MUST be named in the failure; a partial union MUST NOT pass for a whole one.
 - A read MUST NOT fail because one source cannot be read: its branch is not on the remote, it holds no
-  registry there, its remote does not answer or a fetch fails. `ask` (every query but `feed` and a query run,
-  §9.9) MUST answer from the own registry and the sources it can read, and MUST name each source it did not read,
-  once, with its reason, so a partial answer is never taken for a whole one: in the answer as
-  `unreadSources: [{name, code: "source.unreadable", reason}]` (absent when every source was read; the Go
-  function `binaries.ReadPast` collects them), and on the command line as one line per source on stderr,
+  registry there, its remote does not answer or a fetch fails. `ask` (every query but a query run, §9.9;
+  `feed` keeps the source's place in its cursor, §9.10) MUST answer from the own registry and the sources it can
+  read, and MUST name each source it did not read, once, with its reason, so a partial answer is never taken for
+  a whole one: in the answer as `unreadSources: [{name, code: "source.unreadable", reason}]` (absent when every
+  source was read; the Go function `binaries.ReadPast` collects them), and on the command line as one line per source on stderr,
   `source <name> can't be read: <why>`, beside an exit code of 0. Such a source is named, never read as empty,
   and is fetched once per answer. A refusal of an `ask` that went past a source names it in its reason too.
   What reads through `ask` and shows or acts on the answer MUST NOT drop the list: `workflow propose` and
   `run list` print the same lines on stderr, the listener refuses a pass whose rules were read past a source
   (§12.7), and `say`'s overview offers the values used so far of the sources it read (the Go function
   `FieldValues` reads past as `ask` does and returns the unread sources) and prints the same lines, as its
-  steps hint in a refusal does. `Cockpit.Foton`, `Cockpit.FetchFoton` and `run new --from` read a record past
-  such a source in the same way (§12.3).
+  steps hint in a refusal does; a listener's pass carries them (`unreadSources`) and `listen run` prints the same
+  lines, and serve's events say each as an `events/sourcePullFailed` (§12.5). `Cockpit.Foton`,
+  `Cockpit.FetchFoton` and `run new --from` read a record past such a source in the same way (§12.3).
   The own registry is never gone past: one that cannot be opened fails the read. A source that was read and
   holds a record the union does not take still fails it (the item above), and a source the configuration cannot
-  load is refused at load. A query run (`sparql` with `reproducible`, §9.9), `feed`, the served and published
+  load is refused at load. A query run (`sparql` with `reproducible`, §9.9), the served and published
   union (§12.2) and `federation add` still fail on a source that cannot be read. A record's material read across
   the union (its locators, the environment it ran in) MUST NOT be answered as empty when the union cannot be
   read or a registry that is there cannot be opened: that is an error, or, read past, the source is left out and
@@ -1776,7 +1777,10 @@ nothing to pull (no pullable source, or none of that name) is refused, `source.n
   > `TestSayOverview_ReadsPastASourceItCannotReadAndSaysIt`, `TestFoton_ReadsPastASourceItCannotReadAndNamesIt`,
   > `TestRunNewFrom_ReadsPastASourceItCannotReadAndSaysIt`, `TestSparql_ASourceThatCannotBeReadIsNamedAndTheRestAnswers`,
   > `TestRunList_ReadsPastASourceItCannotReadAndSaysItOnce`, `TestMaterialForFoton_AnUnreadableUnionIsAnErrorNotNoMaterial`,
-  > `TestMaterialForFoton_ARegistryThereThatCannotBeOpenedIsAnError`.
+  > `TestMaterialForFoton_ARegistryThereThatCannotBeOpenedIsAnError`,
+  > `TestFeed_ReadsPastASourceItCannotReadAndSaysIt`, `TestFeed_ReadsPastASourceItCannotReadAndKeepsItsPlace`,
+  > `TestEvents_FlowPastASourceTheFeedCannotRead`, `TestServe_EventsFlowPastASourceTheFeedCannotRead`,
+  > `TestListen_AFeedReadPastASourceIsSaidAndItsClaimsComeLater`.
 
 - A source MAY yield more than one registry — a place holding several participants side by side
   (a site and the packages installed in it, each with its own records). Each is read as it is; none
@@ -1972,8 +1976,14 @@ without reading the registry's files.
   registry unknown to a cursor held nothing then, and is not named. A cursor of `""` names none.
 - `ref`, `sparql` and `filter` MUST be refused beside it, and so MUST a cursor this cockpit did not
   hand out.
+- A federation source that cannot be read MUST be gone past and named as by every `ask` (`unreadSources`, §9.8),
+  and its registries MUST keep their place in the cursor the answer hands out, as they stood in the cursor asked
+  from: once it can be read again, its records after that place come, none skipped and none twice. A source that
+  could not be read when the cursor was first handed out has no place in it, and is read from its start then,
+  as a source that joined.
 
-> **Checked by:** `TestFeed_TheRecordsAfterACursorWithTheirSigner`, `TestFeed_RefusesWhatItDoesNotTake`,
+> **Checked by:** `TestFeed_ReadsPastASourceItCannotReadAndKeepsItsPlace`, `TestFeed_ReadsPastASourceItCannotReadAndSaysIt`,
+> `TestFeed_TheRecordsAfterACursorWithTheirSigner`, `TestFeed_RefusesWhatItDoesNotTake`,
 > `TestSignersOf_EveryTrustedKeyThatVerifiesARecord`, `TestFeed_ARenumberedRegistryIsNamedReread`,
 > `TestFeed_ASourceThatJoinedIsNamedReread`, `TestFeed_PagesGiveEveryRecordOnceAcrossScopes`.
 
@@ -3036,7 +3046,11 @@ notifications (no id), of what changed in the registries this repository reads, 
   the connection starts (`StartEvents`), and only each source's last attempt is kept, so a connection resuming with
   `since` is not sent the failures recorded while it was away, only those after it resumed; a display reads them from
   `federation/list`'s `pull` (`TestEvents_AFailedPullIsSentOnce`, `TestEvents_TheStartFixesWhichFailedPullsAreNew`,
-  `TestServe_AFailedPullIsAnEventAndTheListingCarriesThePull`, `TestServe_PullMsReportsAFailingSourceOnce`);
+  `TestServe_AFailedPullIsAnEventAndTheListingCarriesThePull`, `TestServe_PullMsReportsAFailingSourceOnce`). The
+  events read the feed past a source that cannot be read (§9.10), so they keep flowing, and say such a source
+  with the same event, `error` the reason `unreadSources` gives: once, again only for another reason or after
+  it was read in between; `initialize` is not refused for it (`TestEvents_FlowPastASourceTheFeedCannotRead`,
+  `TestServe_EventsFlowPastASourceTheFeedCannotRead`);
 - `events/indexMoved {slot, key?, graphs?, removed?, all?, scopes}`: after any of these, once a query sees
   what they named (the index is brought up to date first), the view `slot` and the scopes whose claims
   changed (`{seed, label, graph?}`; in an event without `graphs`, an empty list means everything; in one

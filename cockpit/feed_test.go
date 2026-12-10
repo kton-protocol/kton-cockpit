@@ -9,6 +9,8 @@ import (
 	"testing"
 
 	"github.com/kton-protocol/kton-cockpit/cockpit/source"
+	"github.com/kton-protocol/kton-cockpit/cockpit/testrepo"
+	"github.com/kton-protocol/kton-cockpit/internal/binaries"
 )
 
 func feedAsk(t *testing.T, in AskRequest) *FeedPage {
@@ -158,5 +160,123 @@ func TestFeed_ASourceThatJoinedIsNamedReread(t *testing.T) {
 	}
 	if again := feedAsk(t, AskRequest{Cursor: p.Cursor}); len(again.Reread) != 0 {
 		t.Errorf("read to its end: not named again: %+v", again.Reread)
+	}
+}
+
+// feedPast is ask feed's answer whole: the page and the sources it could not read.
+func feedPast(t *testing.T, cursor string) (*FeedPage, []binaries.UnreadSource) {
+	t.Helper()
+	res, out, err := Ask(context.Background(), nil, AskRequest{Query: "feed", Cursor: cursor})
+	if err != nil || res.IsError {
+		t.Fatalf("ask feed: %v %s", err, errText(res))
+	}
+	return out.Feed, out.UnreadSources
+}
+
+// feedSourceTheirs makes theirs a dir source of ours, named theirs, whose keys ours trusts as peer; ours is used.
+func feedSourceTheirs(t *testing.T, ours, theirs *testrepo.Repo) {
+	t.Helper()
+	ours.Use(t)
+	raw := ours.Config(t).Raw
+	b, _ := json.Marshal(map[string]string{"name": "theirs", "kind": "dir", "path": theirs.Root})
+	var spec source.Spec
+	noErr(t, json.Unmarshal(b, &spec))
+	raw.Federation.Sources = []source.Spec{spec}
+	ours.WriteConfig(t, raw)
+	_, err := New(Start{}).TrustAdd(context.Background(), TrustAddRequest{Tier: "peer", Source: "theirs", Yes: true})
+	noErr(t, err)
+}
+
+// A federation source that cannot be read is gone past by the feed as by every ask (SPEC §9.8): the own
+// registry's new records come, the source is named in unreadSources, and its place in the cursor is kept, so
+// once it can be read again its records after that place come exactly once: none skipped, none again.
+func TestFeed_ReadsPastASourceItCannotReadAndKeepsItsPlace(t *testing.T) {
+	theirs := describesRepo(t)
+	f1 := publishOne(t, theirs).FotonID
+	c1 := sayValue(t, f1, "describes", "theirs, before")
+	ours := describesRepo(t)
+	o1 := sayValue(t, f1, "describes", "ours, before")
+	feedSourceTheirs(t, ours, theirs)
+
+	start, unread := feedPast(t, "")
+	if ids := feedIDs(start); ids[f1] == "" || ids[c1] == "" || ids[o1] == "" || len(unread) != 0 {
+		t.Fatalf("from the start, every source readable: want theirs and ours, nothing unread: %+v %+v", start, unread)
+	}
+
+	theirs.Use(t)
+	c2 := sayValue(t, f1, "describes", "theirs, while away")
+	ours.Use(t)
+	o2 := sayValue(t, f1, "describes", "ours, while theirs is away")
+	away := theirs.Root + ".away"
+	noErr(t, os.Rename(theirs.Root, away))
+
+	past, unread := feedPast(t, start.Cursor)
+	if ids := feedIDs(past); len(ids) != 1 || ids[o2] != "claim" {
+		t.Fatalf("theirs cannot be read: want ours' new claim alone: %+v", past)
+	}
+	if len(unread) != 1 || unread[0].Name != "theirs" || unread[0].Code != binaries.SourceUnreadable || unread[0].Reason == "" {
+		t.Fatalf("want theirs named unread with why: %+v", unread)
+	}
+	again, unread := feedPast(t, past.Cursor)
+	if len(again.Records) != 0 || len(unread) != 1 {
+		t.Fatalf("nothing moved, theirs still away: want no record and theirs named: %+v %+v", again, unread)
+	}
+
+	noErr(t, os.Rename(away, theirs.Root))
+	back, unread := feedPast(t, again.Cursor)
+	if ids := feedIDs(back); len(ids) != 1 || ids[c2] != "claim" || len(back.Reread) != 0 || len(unread) != 0 {
+		t.Fatalf("theirs back: want its claim from while it was away, once, nothing reread or unread: %+v %+v", back, unread)
+	}
+	if after, _ := feedPast(t, back.Cursor); len(after.Records) != 0 {
+		t.Fatalf("after theirs came back: nothing again: %+v", after)
+	}
+}
+
+// The events read the feed past a source that cannot be read: the own registry's records are still said, the
+// source is said once as a sourcePullFailed with why, and, once it can be read again, its records come as one
+// sourcePulled and it may be said again when it next fails (SPEC §12.5).
+func TestEvents_FlowPastASourceTheFeedCannotRead(t *testing.T) {
+	theirs := describesRepo(t)
+	f1 := publishOne(t, theirs).FotonID
+	ours := describesRepo(t)
+	feedSourceTheirs(t, ours, theirs)
+	away := theirs.Root + ".away"
+	noErr(t, os.Rename(theirs.Root, away))
+
+	ctx := context.Background()
+	start, err := New(Start{}).StartEvents(ctx, "")
+	if err != nil {
+		t.Fatalf("a start with a source that cannot be read: %v", err)
+	}
+	var got []string
+	var failed []SourcePullFailedEvent
+	var pulled []SourcePulledEvent
+	w := &watcher{cfg: ours.Config(t), cursor: start.Cursor, labels: map[string]string{},
+		emit: func(m string, p any) {
+			got = append(got, m)
+			switch ev := p.(type) {
+			case SourcePullFailedEvent:
+				failed = append(failed, ev)
+			case SourcePulledEvent:
+				pulled = append(pulled, ev)
+			}
+		},
+		update: func(context.Context) (string, ViewState, error) { return "slot", nil, nil }}
+	sayValue(t, f1, "describes", "ours")
+	noErr(t, w.tick(ctx))
+	noErr(t, w.tick(ctx))
+	if !slices.Contains(got, EventSaid) || len(failed) != 1 || failed[0].Source != "theirs" || failed[0].Error == "" || failed[0].At == "" {
+		t.Fatalf("want ours' claim said and theirs said unread once: %v %+v", got, failed)
+	}
+
+	noErr(t, os.Rename(away, theirs.Root))
+	noErr(t, w.tick(ctx))
+	if len(pulled) != 1 || pulled[0].Source != "theirs" || pulled[0].NewIDs != 1 || len(failed) != 1 {
+		t.Fatalf("theirs back: want one sourcePulled with its foton, no new failure: %+v %+v", pulled, failed)
+	}
+	noErr(t, os.Rename(theirs.Root, away))
+	noErr(t, w.tick(ctx))
+	if len(failed) != 2 {
+		t.Fatalf("theirs away again after it was read: want it said again: %+v", failed)
 	}
 }
