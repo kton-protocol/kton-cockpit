@@ -522,10 +522,12 @@ columns?, read?}]`): an empty list when it declares none. A composition's `optio
 use's `source` (`{host}`) and a host act (`intent: host`, `id`, `kind`, `holes`, `confirm`, `when`) are
 listed in `compositions` as ktonpkg reads them, unchanged. The cockpit interprets none of them and runs
 nothing for them: what a host source or a host act runs is mapped in the window's own configuration, which
-the frontend alone reads, and never comes from a package or from the cockpit.
+the frontend alone reads, and never comes from a package or from the cockpit. A `ui` entry's `scopes`
+(`{records, reads, narrow?}`, ktonpkg `AreaScopes`) is listed as ktonpkg reads it, the narrowed ask's opt-in
+`narrow` included.
 
 > **Checked by:** `TestUIList_ListsInstalledPackagesWithWhatFailsTheirCheck`, `TestUIList_NamesSourceRequiresAndReferences`,
-> `TestUIList_PassesHostSourcesAndHostActsThrough`,
+> `TestUIList_PassesHostSourcesAndHostActsThrough`, `TestUIList_PassesAnEntrysNarrowedScopesThrough`,
 > `TestUIList_ListsAVerticlesUIBlocksAndCompositions`, `TestAllowed_ABrokenUnadmittedPackageTakesNothingAway`,
 > `TestUICat_ServesAMembersBytesAndNothingElse`, `TestUICat_OnlyUsablePackagesAndByNameDirOrID`,
 > `TestUICat_AReferenceNamingTwoPackagesIsRefused`, `TestUICat_SeveralMembersInOneCall`,
@@ -1654,10 +1656,17 @@ class's normaliser, and the reproduction level must not change silently); a repo
   numbered candidate list), and extract MUST be given it with numbered picks: without it the picks are refused
   (`proposal.unpinned`), against another proposal (another cut, records that moved) too (`proposal.changed`), so a
   number never binds another candidate.
+- An input whose bytes came out of more than one execution, none of them in the input's own run, has no origin
+  the proposal can pick (ktonpkg v0.12.0, `Proposal.Ambiguous`): ktonpkg leaves it without an edge and extract
+  refuses while it stands. The proposal MUST carry it as `ambiguous: [{step, run, execution, slot, hash,
+  producers}]` (absent when there is none), and `workflow propose`'s text form MUST print one line per such
+  input naming the input, its run and execution, and the executions it could have come from, so a proposal
+  that is not unique is not read as one. `cut` of the executions it did not come from leaves it one origin.
 
 > **Checked by:** `TestRay_TheProposalOffersWhatTheRunsShowAndDecidesNothing`,
 > `TestRay_TheAdapterTranslatesOnlyTheNamedEntrypoint`, `TestCutLineage_LeavesOutTheCutProducerAndWhatOnlyItLeadsTo`,
-> `TestAsk_CutBesideAnotherQueryIsRefused`, `TestPicks_NeedTheFingerprintOfTheProposalTheyWereReadFrom`.
+> `TestAsk_CutBesideAnotherQueryIsRefused`, `TestPicks_NeedTheFingerprintOfTheProposalTheyWereReadFrom`,
+> `TestWorkflowPropose_ShowsAnInputOfAmbiguousOrigin`, `TestWorkflowPropose_AnUnambiguousProposalSaysNoAmbiguity`.
 
 ### 9.8 Federated sources *(optional)*
 

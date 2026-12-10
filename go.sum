@@ -1,5 +1,5 @@
-github.com/gitmick/ktonpkg v0.11.3 h1:gOYlS0bP1PTI0ouWPrQrJ3R8fYrPux4Paulu8oJzw9o=
-github.com/gitmick/ktonpkg v0.11.3/go.mod h1:pLO/px45CppPL1dDG/uJGVirYlqbQU7ndPOAx53cZ5I=
+github.com/gitmick/ktonpkg v0.12.0 h1:t0VcKp/E/mCVpeNYzNBJFuV7Prbeh6mFKuWqzRAxTTI=
+github.com/gitmick/ktonpkg v0.12.0/go.mod h1:pLO/px45CppPL1dDG/uJGVirYlqbQU7ndPOAx53cZ5I=
 github.com/golang-jwt/jwt/v5 v5.3.1 h1:kYf81DTWFe7t+1VvL7eS+jKFVWaUnK9cB1qbwn63YCY=
 github.com/golang-jwt/jwt/v5 v5.3.1/go.mod h1:fxCRLWMO43lRc8nhHWY6LGqRcf+1gQWArsqaEUEa5bE=
 github.com/google/go-cmp v0.7.0 h1:wk8382ETsv4JYUZwIsn6YpYiWiBsYLSJiTsyBybVuN8=
