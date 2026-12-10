@@ -395,7 +395,11 @@ test("sealedAt: 'installed, not loaded: <8 hex> (sealed <day>) is used' names th
     const o = { ...opts(), loaded: { ...f.loaded, versions: [{ name: "alpha", used, others: [alpha.revision], ...(sealed ? { sealed } : {}) }] } };
     return archComposition(o).tables.installed.rows.find((r) => r["package"] === "alpha")?.["state"];
   };
-  assert.equal(state({ [used]: "2026-12-03" }), "installed, not loaded: 99999999 (sealed 2026-12-03) is used");
+  assert.equal(state({ [used]: "2026-12-03" }), "installed, not loaded: 99999999 (sealed 03.12.2026) is used");
   assert.equal(state({ [alpha.revision]: "2026-12-01" }), "installed, not loaded: 99999999 is used", "the day of the row's own revision is not the used one's");
   assert.equal(state(), "installed, not loaded: 99999999 is used", "no sealedAt: as today");
+  // the Sealed item of the packages table (line 2) is the same local day; none without sealedAt
+  const rows = (sealedAt?: string) => archComposition({ ...opts(), listing: { ...f.listing, packages: f.listing.packages.map((p) => (p.name === "alpha" && sealedAt ? { ...p, sealedAt } : p)) } }).tables.installed.rows.find((r) => r["package"] === "alpha")?.["sealed"];
+  assert.equal(rows("2026-12-03T23:30:00+02:00"), "03.12.2026");
+  assert.equal(rows(), "");
 });

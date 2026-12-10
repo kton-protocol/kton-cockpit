@@ -27,7 +27,7 @@ import { Incoming } from "../incoming.js";
 import { withThumbs } from "../ui/artifacts.js";
 import { approvalLinesOf, type ApprovalLines } from "../ui/annotate.js";
 import { artifactsOf, changesOptions, citeOptions, differsOptions, requireReviewedOf, reviewedLines, reviewedSha, withChanges, withCitations, withDiffers, type RequireReviewed } from "../ui/annotate.js";
-import { sealedDate, type AreaDecl, type UiListing } from "../packages/listing.js";
+import { dayLocal, sealedDate, type AreaDecl, type UiListing } from "../packages/listing.js";
 import { archComposition, scopeComposition, withArch, withScope } from "../arch/composition.js";
 import { SCOPE_CLAIMS, SCOPE_FIELDS, claimIri, scopeClaims, scopeHex, sealOf } from "../arch/claims.js";
 import { readArch } from "../arch/load.js";
@@ -302,7 +302,7 @@ export class PackagesArea {
           const shown = dirs.length > 3 ? `${dirs.slice(0, 3).join(", ")}, …` : dirs.join(", ");
           const hint = dirs.length > 0 ? `; remove the older installs: ${shown} (delete each directory and commit)` : "";
           // each revision with the day it was sealed when the listing gave one (display only: the one in use is the cockpit's choice, never the newer date)
-          const seal = (r: string) => (v.sealed?.[r] ? ` (sealed ${v.sealed[r]})` : "");
+          const seal = (r: string) => (dayLocal(v.sealed?.[r]) ? ` (sealed ${dayLocal(v.sealed?.[r])})` : "");
           const message = `Package ${v.name}: using ${h8(v.used)}${seal(v.used)}, not ${v.others.map((r) => `${h8(r)}${seal(r)}`).join(", ")} (${v.others.length + 1} versions installed${hint})`;
           refused.add(key);
           this.problems?.report({ key, kind: "package", where: v.name, message, lines: [message, ...(dirs.length > 0 ? ["remove the older installs (delete each directory and commit):", ...dirs.map((d) => `  ${d}`)] : [])] });
@@ -1028,7 +1028,7 @@ export class PackagesArea {
   private sealedTooltip(pkg: MirrorPackage): { tooltip?: string } {
     const row = this.listing?.packages.find((p) => p.name === pkg.name && p.revision === pkg.revision);
     const day = sealedDate(row?.sealedAt);
-    return day ? { tooltip: `${pkg.name} ${row?.label ?? ""}: sealed ${day} (revision ${pkg.revision.replace(/^sha256:/, "").slice(0, 8)})`.replace("  ", " ") } : {};
+    return day ? { tooltip: `${pkg.name} ${row?.label ?? ""}: sealed ${dayLocal(day)} (revision ${pkg.revision.replace(/^sha256:/, "").slice(0, 8)})`.replace("  ", " ") } : {};
   }
 
   /** Home: the packages, what they declare, what was refused and why, and the tiles. */
