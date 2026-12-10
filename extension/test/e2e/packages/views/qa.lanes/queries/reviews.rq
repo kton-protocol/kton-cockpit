@@ -1,0 +1,2 @@
+# The reviews of the commits (approvedCommit, by, review): none in this fixture, so every commit ahead of its upstream is waiting.
+SELECT ?approvedCommit ?by ?review WHERE { ?review a <https://example.org/lanes-fixture/none> }

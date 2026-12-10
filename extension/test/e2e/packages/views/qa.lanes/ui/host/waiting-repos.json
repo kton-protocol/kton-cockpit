@@ -1,0 +1,1 @@
+{"format": "rows", "columns": ["lane", "repo", "branch", "commit", "title", "author", "since", "review", "reviewed", "status", "reason", "reviewMuted", "where"], "read": ["open", "focus", "afterAct", "refresh"]}

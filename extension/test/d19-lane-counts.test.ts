@@ -145,3 +145,28 @@ test("an unreadable repository that a package leaves counted is still never a co
   assert.equal(b.nodes.find((n) => n.label === "lane-y")?.description, "can't be read");
   assert.equal(b.nodes.find((n) => n.label === "lane-y")?.icon, "warning");
 });
+
+// ---- the plan mirror (vendored kton-web ktonpkg-mirror, 137dcb0) admits the option: a closed set [waiting], refuses any other value, passes it on
+import { BUILTIN, loadBuiltin } from "../src/packages/vendored.js";
+import { planComposition, type Subject } from "../src/composition/slots.js";
+import type { MirrorPackage } from "../src/packages/model.js";
+
+async function planWith(count: unknown): Promise<{ tree?: Record<string, unknown>; error?: string }> {
+  const decl = { composition: "c1", kind: "view", subject: { kind: "scope" }, params: [], options: { place: "sidebar", tree: { label: "title", parent: "lane", ...(count !== undefined ? { count } : {}) } }, parts: [{ id: "p", heading: "Lanes", blocks: [{ id: "t", use: { package: BUILTIN, block: "rows" }, query: "q", empty: "show", options: { columns: ["title"] } }] }] };
+  const p1: MirrorPackage = { name: "p1", id: "p1", revision: "1", blocks: {}, compositions: { c1: { decl, hash: "h", text: JSON.stringify(decl) } }, queries: { q: { path: "queries/q.rq", hash: "h", text: "SELECT * WHERE {}" } }, content: {}, controls: {}, templates: {}, viewers: {}, leaves: {} } as never;
+  const subject: Subject = { kind: "scope", iri: "urn:kton:x", id: "x" };
+  try {
+    const plan = await planComposition({ package: "p1", composition: "c1" }, { [BUILTIN]: loadBuiltin(join(process.cwd(), "media", "workbench")), p1 } as never, subject, {}, "qa", async () => ({}));
+    return { tree: (plan.root as { options?: { tree?: Record<string, unknown> } }).options?.tree as Record<string, unknown> };
+  } catch (e) {
+    return { error: (e as Error).message };
+  }
+}
+
+test("the plan mirror: tree.count is the closed set [waiting]: it is passed on, an empty one is dropped, any other value is refused", async () => {
+  assert.equal((await planWith("waiting")).tree?.["count"], "waiting", JSON.stringify(await planWith("waiting")));
+  assert.equal("count" in ((await planWith("")).tree ?? {}), false);
+  assert.equal("count" in ((await planWith(undefined)).tree ?? {}), false);
+  assert.match((await planWith("all")).error ?? "", /tree count "all" is not one of waiting/);
+  assert.match((await planWith({ word: "waiting" })).error ?? "", /not one of waiting/);
+});
