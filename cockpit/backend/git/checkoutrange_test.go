@@ -64,3 +64,32 @@ func TestCheckoutRange_RefusedWithoutATrackingRefOrABranch(t *testing.T) {
 		t.Fatalf("want a detached HEAD refused, got %v", err)
 	}
 }
+
+// repo.branch names the branch whose tracking head is since, over the one checked out (ADR-027 item 2): a
+// checkout on main configured for persona/a starts its range at origin's persona/a as last fetched, and a
+// detached HEAD is no refusal then. Mutation check: taking the checked-out branch first gives origin/main.
+func TestCheckoutRange_RepoBranchNamesTheTrackingRefOverTheCheckedOutOne(t *testing.T) {
+	c := newCheckout(t, plainPath)
+	run(t, c.Dir, "push", "--quiet", "origin", "HEAD:refs/heads/persona/a")
+	commitFile(t, c.Dir, "x")
+	run(t, c.Dir, "push", "--quiet", "origin", "HEAD:refs/heads/persona/a")
+	run(t, c.Dir, "fetch", "--quiet", "origin")
+	branchHead := run(t, c.Dir, "rev-parse", "refs/remotes/origin/persona/a")
+	if branchHead == remoteMain(t, c) {
+		t.Fatal("setup: persona/a and main must differ")
+	}
+	head := commitFile(t, c.Dir, "y")
+	r := repo(t, c.Dir, map[string]string{"remote": c.Bare, "branch": "persona/a"})
+
+	res, err := git.Backend{}.CheckoutRange(context.Background(), r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Tracking != "refs/remotes/origin/persona/a" || res.Since != branchHead || res.Commit != head {
+		t.Fatalf("want %s..%s from refs/remotes/origin/persona/a, got %+v", branchHead, head, res)
+	}
+	run(t, c.Dir, "checkout", "--quiet", "--detach")
+	if res, err = (git.Backend{}).CheckoutRange(context.Background(), r); err != nil || res.Since != branchHead {
+		t.Errorf("detached HEAD with repo.branch: want since %s, got %+v %v", branchHead, res, err)
+	}
+}
