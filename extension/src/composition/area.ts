@@ -7,6 +7,7 @@ import { BlobCache, loadPackages } from "../packages/model.js";
 import type { TreeNode } from "../ui/host.js";
 import { sparqlResultsOf } from "../ui/queries.js";
 import { supportView } from "../support/view-now.js";
+import { countOptionsOf } from "../rows-count.js";
 import { treeDeclOf, type PlacedTree, type Row, type TreeAct, type TreeRows, type TreeSource } from "../side-bar.js";
 import { actOrigin } from "../jobs/monitor.js";
 import type { SourceAnswer, SourceRef, Watch } from "../host-sources.js";
@@ -1800,7 +1801,7 @@ export class PackagesArea {
             const entry = loaded.entries.find((e) => e.package === pkg.name && e.composition === name);
             const heading = (c.decl["parts"] as Array<{ heading?: unknown }> | undefined)?.[0]?.heading;
             const title = entry?.label ? entry.label : typeof heading === "string" && heading ? heading : name;
-            out.push({ key: id, package: pkg.name, composition: name, title, tree, ...(use.host ? { source: use.host } : { query: true }), acts, ...(use.query ? { reads: readsOfPlan(plan, packages, [], false), queryUse: use } : {}) } as PlacedTree);
+            out.push({ key: id, package: pkg.name, composition: name, title, tree, ...(use.host ? { source: use.host } : { query: true }), acts, countRows: countOptionsOf((use as { options?: unknown }).options), ...(use.query ? { reads: readsOfPlan(plan, packages, [], false), queryUse: use } : {}) } as PlacedTree);
           } catch (e) {
             failed.add(`tree:${id}`);
             const line = `side bar: ${id} is not shown: ${(e as Error).message}`;

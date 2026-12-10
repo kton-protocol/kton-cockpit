@@ -82,3 +82,4 @@ export async function reviewsWaitingRows(spec: ReviewsWaitingSpec, deps: Reviews
   list.sort((a, b) => Date.parse(a.since) - Date.parse(b.since) || a.repo.localeCompare(b.repo) || a.commit.localeCompare(b.commit));
   return { rows: [...down, ...list] };
 }
+

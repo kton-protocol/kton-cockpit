@@ -1,0 +1,147 @@
+// D19 (a): a per-lane count on the reviews-waiting side-bar entry (tree option count: "waiting"): the lane nodes say "2 waiting · oldest 6 d", the view says the total, the
+// badge counts the commits waiting only; the rows counted are the ones the view's own answer line counts. See D19A-PLAN.md.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { buildTree, treeDeclOf, type PlacedTree } from "../src/side-bar.js";
+import { whyInWords } from "../src/reviews-waiting.js";
+import { countOptionsOf, isCounted, type CountOptions } from "../src/rows-count.js";
+
+const NOW = Date.parse("2026-12-10T12:00:00Z");
+const ago = (days: number) => new Date(NOW - days * 86_400_000).toISOString();
+type R = Record<string, string>;
+const row = (lane: string, since: string, o: R = {}): R => ({ lane, repo: `${lane}-app`, branch: "main", commit: `${lane}${since}`, title: `a commit of ${lane}`, author: "u", since, review: "not reviewed", reviewed: "no", status: "", reason: "", reviewMuted: "yes", where: "", ...o });
+const reviewed = (lane: string, since: string) => row(lane, since, { review: "reviewed by r", reviewed: "yes", reviewMuted: "" });
+const down = (lane: string, repo: string, why: string) => ({ lane, repo: "", branch: "", where: repo, commit: "", title: `${repo} · can't be read`, author: "", since: "", review: "", reviewed: "no", status: "unavailable", reason: whyInWords(why), reviewMuted: "" });
+const tree = (o: Record<string, unknown> = {}) => treeDeclOf({ label: "title", description: ["author"], parent: "lane", count: "waiting", ...o }) as NonNullable<ReturnType<typeof treeDeclOf>>;
+// the rows block of the view maps what it counts: d19.waiting mutes the unreadable row only (`muted: "reason"`); the tree counts with the same options
+const VIEW: CountOptions = { muted: "reason" };
+const placed = (t = tree(), countRows: CountOptions = VIEW): PlacedTree => ({ key: "p/waiting", package: "p", composition: "waiting", title: "Waiting for review", tree: t, source: { package: "p", id: "waiting", format: "rows", columns: [] }, acts: [], countRows });
+const build = (rows: R[], t = tree(), countRows: CountOptions = VIEW) => buildTree(0, placed(t, countRows), { ok: true, rows }, { me: "me", now: () => NOW });
+
+test("the option is a literal: count: \"waiting\" is read, anything else is not", () => {
+  assert.equal(treeDeclOf({ label: "t", count: "waiting" })?.count, "waiting");
+  assert.equal(treeDeclOf({ label: "t", count: "all" })?.count, undefined);
+  assert.equal(treeDeclOf({ label: "t", count: { word: "waiting" } })?.count, undefined, "an object is no form of it");
+  assert.equal(treeDeclOf({ label: "t" })?.count, undefined);
+});
+
+test("a lane node says '2 waiting · oldest 6 d'; the view says the total; the badge and its tooltip count the commits waiting in how many lanes", () => {
+  const b = build([row("lane-x", ago(6)), row("lane-x", ago(2)), row("lane-y", ago(1))]);
+  assert.deepEqual(b.nodes.map((n) => [n.label, n.description]), [["lane-x", "2 waiting · oldest 6 d"], ["lane-y", "1 waiting · oldest 1 d"]]);
+  assert.equal(b.description, "3 waiting");
+  assert.deepEqual(b.badge, { value: 3, tooltip: "3 commits waiting for review in 2 lanes" });
+  const one = build([row("lane-x", ago(0.01))]);
+  assert.equal(one.description, "1 waiting");
+  assert.deepEqual(one.badge, { value: 1, tooltip: "1 commit waiting for review in 1 lane" });
+});
+
+test("nothing waiting: no view description, no badge, no '0' on a lane node, 'nothing waiting' on hover", () => {
+  const b = build([{ ...reviewed("lane-x", ago(3)), done: "reviewed" }], tree(), { muted: "done" });
+  assert.equal(b.description, undefined);
+  assert.equal(b.badge, undefined);
+  assert.equal(b.nodes[0]?.description, undefined, "no number at 0");
+  assert.equal(b.nodes[0]?.tooltip, "nothing waiting");
+  assert.equal(build([]).badge, undefined);
+});
+
+test("an unreadable repository: the lane says \"can't be read\" with the warning icon and the reason in its tooltip, never a number, last among the lanes; the badge tooltip adds it, nothing is counted for it", () => {
+  const b = build([down("lane-a", "app-a", "main is no branch of app-a"), row("lane-b", ago(3)), down("lane-c", "app-c", "app-c has no remote origin"), row("lane-d", ago(1))]);
+  assert.deepEqual(b.nodes.map((n) => n.label), ["lane-b", "lane-d", "lane-a", "lane-c"], "the readable lanes first, the others last, each group in the source's order");
+  const a = b.nodes.find((n) => n.label === "lane-a");
+  assert.equal(a?.description, "can't be read");
+  assert.equal(a?.icon, "warning");
+  assert.equal(a?.tooltip, "app-a: no branch main in app-a");
+  assert.equal(b.nodes.find((n) => n.label === "lane-b")?.icon, undefined);
+  assert.equal(b.description, "2 waiting", "the unreadable ones add nothing");
+  assert.deepEqual(b.badge, { value: 2, tooltip: "2 commits waiting for review in 2 lanes · 2 repositories can't be read" });
+  const one = build([down("lane-a", "app-a", "x"), row("lane-b", ago(1))]);
+  assert.match(one.badge?.tooltip ?? "", / · 1 repository can't be read$/);
+  // only unreadable rows: no total, no badge, but the lane says so
+  const none = build([down("lane-a", "app-a", "x")]);
+  assert.equal(none.badge, undefined);
+  assert.equal(none.description, undefined);
+  assert.equal(none.nodes[0]?.description, "can't be read");
+});
+
+test("a lane with a commit waiting and a repository that cannot be read says both (the number is still only the commits)", () => {
+  const b = build([row("lane-x", ago(4)), down("lane-x", "other", "x")]);
+  assert.equal(b.nodes[0]?.description, "1 waiting · oldest 4 d · can't be read");
+  assert.equal(b.nodes[0]?.icon, "warning");
+  assert.equal(b.badge?.value, 1);
+});
+
+test("with all: true the reviewed commits are counted unless the view's own options mute them: the tree follows the rows block, whatever the package maps", () => {
+  const rows = [row("lane-x", ago(5)), reviewed("lane-x", ago(9)), reviewed("lane-y", ago(2))];
+  // d19.waiting: muted "reason", no notCounted, reviewed rows not muted: the answer line counts the reviewed rows shown, so the tree does
+  const asView = build(rows);
+  assert.equal(asView.badge?.value, 3);
+  assert.equal(asView.nodes.find((n) => n.label === "lane-x")?.description, "2 waiting · oldest 9 d");
+  assert.equal(asView.description, "3 waiting");
+  // a package that mutes the reviewed ones (a column `done`) or leaves them out of the count (notCounted): the tree counts one
+  const withDone = rows.map((r) => ({ ...r, done: r["reviewed"] === "yes" ? "reviewed" : "" }));
+  for (const opts of [{ muted: "done" }, { notCounted: "done" }]) {
+    const b = build(withDone, tree(), opts);
+    assert.equal(b.badge?.value, 1, JSON.stringify(opts));
+    assert.equal(b.nodes.find((n) => n.label === "lane-x")?.description, "1 waiting · oldest 5 d", "oldest is the oldest counted row");
+    assert.equal(b.nodes.find((n) => n.label === "lane-y")?.description, undefined);
+  }
+});
+
+test("a tree without the option is unchanged: the child count is the lane's description and the badge is the declared one", () => {
+  const plain = buildTree(0, placed(treeDeclOf({ label: "title", parent: "lane", badge: { count: "rows" } }) as never), { ok: true, rows: [row("lane-x", ago(1)), down("lane-x", "app", "x")] }, { me: "me", now: () => NOW });
+  assert.equal(plain.nodes[0]?.description, "2");
+  assert.equal(plain.description, undefined);
+  assert.equal(plain.badge?.value, 2);
+});
+
+// ---- the rows counted are the view's: the answer line "{n} commits waiting" of the rows block of the same use, with the same `muted` / `notCounted` options
+const media = (p: string): Promise<{ mount: (el: unknown, ctx: unknown) => void }> => import(pathToFileURL(join(process.cwd(), "media", "workbench", p)).href) as never;
+const esc = (s: string) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c] as string);
+const COLS = ["lane", "title", "since", "status", "reason", "reviewed", "done", "flag"];
+async function answerLineN(rows: R[], opts: CountOptions): Promise<number> {
+  const m = await media("viewers/rows/rows.js");
+  const bindings = rows.map((r) => Object.fromEntries(COLS.map((c) => [c, { value: r[c] ?? "" }])));
+  const el = { innerHTML: "", clientWidth: 0, querySelectorAll: () => [], querySelector: () => null };
+  m.mount(el, { use: { options: { columns: ["title"], answerLine: "{n} commits waiting", ...opts }, acts: [] }, kit: { esc }, request: async () => ({ head: { vars: COLS }, results: { bindings } }), intent: async () => ({}), setState: () => undefined });
+  await new Promise((r) => setTimeout(r, 15));
+  const n = /data-answer-line>(\d+) commits? waiting/.exec(el.innerHTML)?.[1];
+  return n === undefined ? 0 : Number(n);
+}
+const withCols = (r: R): R => ({ ...r, done: r["reviewed"] === "yes" ? "reviewed" : "", flag: r["lane"] === "lane-z" ? "late" : "" });
+
+test("the number the tree counts equals the view's answer line {n} over the same rows, for every mapping of muted / notCounted (the unreadable row muted by its reason, as d19.waiting maps it)", async () => {
+  const sets: R[][] = [
+    [row("lane-x", ago(6)), row("lane-x", ago(2)), row("lane-y", ago(1))],
+    [row("lane-x", ago(6)), reviewed("lane-x", ago(9)), down("lane-y", "app", "x"), row("lane-z", ago(1)), reviewed("lane-z", ago(2))],
+    [reviewed("lane-x", ago(3)), reviewed("lane-y", ago(1))],
+    [down("lane-a", "app", "x")],
+    [],
+  ].map((rs) => rs.map(withCols));
+  const mappings: CountOptions[] = [{ muted: "reason" }, { muted: "reason", notCounted: "done" }, { muted: "done", notCounted: "reason" }, { muted: "flag", notCounted: "reason" }, { notCounted: "flag", muted: "reason" }, { muted: "reason", notCounted: "nothing-there" }];
+  for (const opts of mappings) {
+    for (const rows of sets) {
+      const viewN = await answerLineN(rows, opts);
+      assert.equal(build(rows, tree(), opts).badge?.value ?? 0, viewN, `${JSON.stringify(opts)} over ${JSON.stringify(rows.map((r) => [r["lane"], r["reviewed"], r["status"], r["flag"]]))}`);
+      assert.equal(rows.filter((r) => r["status"] !== "unavailable" && isCounted(r, opts)).length, viewN);
+    }
+  }
+});
+
+test("the shared rule: a value in muted or in notCounted keeps a row out of the count; options that are not column names are ignored", () => {
+  assert.equal(isCounted({ a: "x" }, {}), true);
+  assert.equal(isCounted({ a: "x" }, { muted: "a" }), false);
+  assert.equal(isCounted({ a: "" }, { muted: "a" }), true);
+  assert.equal(isCounted({ a: "x", b: "" }, { muted: "b", notCounted: "a" }), false);
+  assert.deepEqual(countOptionsOf({ muted: "reason", notCounted: 3, answerLine: "x" }), { muted: "reason" });
+  assert.deepEqual(countOptionsOf({ muted: { column: "x" } }), {});
+  assert.deepEqual(countOptionsOf(undefined), {});
+});
+
+test("an unreadable repository that a package leaves counted is still never a commit in the tree: it is the warning on its lane (told apart by its status)", () => {
+  const b = build([row("lane-x", ago(1)), down("lane-y", "app", "x")], tree(), {});
+  assert.equal(b.badge?.value, 1);
+  assert.equal(b.nodes.find((n) => n.label === "lane-y")?.description, "can't be read");
+  assert.equal(b.nodes.find((n) => n.label === "lane-y")?.icon, "warning");
+});

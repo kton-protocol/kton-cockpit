@@ -16,6 +16,8 @@ import { realClock, type Clock, type SourceRef, type Watch } from "./host-source
 import type { IndexMoved, Learned, ReadSet } from "./events.js";
 import { reads } from "./events.js";
 import { HOLD_MEANING, holdText, type SessionHold } from "./ui/surfaces.js";
+import { isCounted, type CountOptions } from "./rows-count.js";
+import { ageWords } from "./ui/refs.js";
 
 export const SLOT_COUNT = 6;
 /** Done and Failed stay in a node's description this long. */
@@ -38,6 +40,12 @@ export interface TreeDecl {
    * surface's sessions (all of them under "all"), and a session held by a take says so in its description. Read only.
    */
   readonly bySurface?: string;
+  /**
+   * `"waiting"`: the tree is a reviews-waiting source's (src/reviews-waiting.ts): its lane nodes say "2 waiting · oldest 6 d" (nothing waiting: no number, "nothing waiting" on
+   * hover; a repository that cannot be read: "can't be read" with a warning icon, last among the lanes), the view says the total, and the badge counts the commits waiting only.
+   * A literal, so a package's plan carries it as any literal option.
+   */
+  readonly count?: "waiting";
   readonly badge?: { readonly count: "rows"; readonly where?: { readonly column: string; readonly in: readonly string[] } };
 }
 export type Row = Readonly<Record<string, string>>;
@@ -53,6 +61,8 @@ export interface PlacedTree {
   /** the host source the rows come from, or the query (the rows' use) */
   readonly source?: SourceRef;
   readonly query?: boolean;
+  /** the counting options of the rows block the tree is built from (`muted`, `notCounted`): what `tree.count` counts is what that block would count */
+  readonly countRows?: CountOptions;
   /** the host acts of the use, in the plan's order */
   readonly acts: readonly TreeAct[];
   /** the graphs the rows read (a query tree): none known means everything */
@@ -81,6 +91,7 @@ export function treeDeclOf(o: unknown): TreeDecl | undefined {
     ...(strs(t["tooltip"]) ? { tooltip: strs(t["tooltip"]) as string[] } : {}),
     ...(typeof t["parent"] === "string" && t["parent"] ? { parent: t["parent"] } : {}),
     ...(typeof t["key"] === "string" && t["key"] ? { key: t["key"] } : {}),
+    ...(t["count"] === "waiting" ? { count: "waiting" as const } : {}),
     ...(typeof t["bySurface"] === "string" && t["bySurface"] ? { bySurface: t["bySurface"] } : {}),
     ...(t["badge"] && typeof t["badge"] === "object"
       ? { badge: { count: "rows" as const, ...(typeof where?.column === "string" && inList ? { where: { column: where.column, in: inList } } : {}) } }
@@ -155,6 +166,8 @@ export function accessibilityLabel(label: string, description: string | undefine
   return `${label}${description ? `, ${description}` : ""}${offered.length ? `; actions: ${offered.map((o) => o.act.label).join(", ")}` : ""}`;
 }
 export interface Built {
+  /** the view's description beside its title (a reviews-waiting tree: "3 waiting"; none at 0) */
+  readonly description?: string;
   readonly nodes: TreeNode[];
   /** node id → its row (the rows' nodes only) */
   readonly rows: ReadonlyMap<string, Row>;
@@ -175,6 +188,30 @@ export interface SurfaceScope {
   readonly isMe?: (by: string) => boolean;
 }
 
+/**
+ * The rows a reviews-waiting tree counts: the ones the rows block of the same use counts for its answer line (not muted, not notCounted, whatever the package maps: src/rows-count.ts),
+ * except the row of a repository that cannot be read: that one is told apart by its `status` (it is the warning on its lane, never a commit and never a number).
+ */
+export const isWaitingRow = (row: Row, o: CountOptions): boolean => (row["status"] ?? "") !== "unavailable" && isCounted(row, o);
+
+/** What a lane node says (reviews-waiting trees): the commits waiting and the oldest one's age; "can't be read" with a warning icon when a repository of the lane cannot be. */
+function laneNode(rows: readonly Row[], now: number, o: CountOptions): Pick<TreeNode, "description" | "tooltip" | "icon"> {
+  const waiting = rows.filter((r) => isWaitingRow(r, o));
+  const down = rows.filter((r) => (r["status"] ?? "") === "unavailable");
+  const times = waiting.map((r) => Date.parse(r["since"] ?? "")).filter(Number.isFinite);
+  const oldest = times.length ? ageWords(new Date(Math.min(...times)).toISOString(), now) : "";
+  const count = waiting.length ? `${waiting.length} waiting${oldest ? ` · oldest ${oldest}` : ""}` : "";
+  const reasons = down.map((r) => `${r["where"] || r["repo"] || "a repository"}: ${r["reason"] || "can't be read"}`);
+  if (down.length) return { description: [count, "can't be read"].filter(Boolean).join(" · "), tooltip: reasons.join("\n"), icon: "warning" };
+  return waiting.length ? { description: count } : { tooltip: "nothing waiting" };
+}
+
+/** The commits waiting in all, in how many lanes, and the repositories that cannot be read. */
+function waitingSummary(rows: readonly Row[], o: CountOptions): { waiting: number; lanes: number; unreadable: number } {
+  const w = rows.filter((r) => isWaitingRow(r, o));
+  return { waiting: w.length, lanes: new Set(w.map((r) => r["lane"] ?? "")).size, unreadable: rows.filter((r) => (r["status"] ?? "") === "unavailable").length };
+}
+
 /** The badge: the rows counted (all, or those whose column has one of the values; `$me` is this window's identity). */
 export function badgeOf(decl: TreeDecl, rows: readonly Row[], me: string): { value: number; tooltip: string } | undefined {
   const b = decl.badge;
@@ -190,7 +227,7 @@ export function badgeOf(decl: TreeDecl, rows: readonly Row[], me: string): { val
  * The tree for a slot. Labels, descriptions and tooltips come from the named columns; a row with at least one offered act
  * (mapped, and its `when` holds) has the contextValue `acts`, which the one `Actions…` button is shown for. A failed read is ONE row naming the tree and the reason, never counted.
  */
-export function buildTree(slot: number, p: PlacedTree, read: TreeRows, ctx: { me: string; host?: HostBackend; state?: (nodeId: string, act: number) => NodeState | undefined; scope?: SurfaceScope }): Built {
+export function buildTree(slot: number, p: PlacedTree, read: TreeRows, ctx: { me: string; host?: HostBackend; state?: (nodeId: string, act: number) => NodeState | undefined; scope?: SurfaceScope; now?(): number }): Built {
   if (!read.ok) {
     return { nodes: [{ id: `slot${slot}:failed`, label: `${p.title} could not be read: ${read.why}`, tooltip: read.why }], rows: new Map() };
   }
@@ -237,8 +274,17 @@ export function buildTree(slot: number, p: PlacedTree, read: TreeRows, ctx: { me
   if (col) {
     const groups = new Map<string, Row[]>();
     for (const r of rows) groups.set(r[col] ?? "", [...(groups.get(r[col] ?? "") ?? []), r]);
-    nodes = [...groups].map(([v, rs]) => ({ id: `slot${slot}:parent:${v}`, label: v === "" ? "(none)" : v, description: String(rs.length), children: rs.map(leaf) }));
+    nodes = [...groups].map(([v, rs]) => {
+      const group = { id: `slot${slot}:parent:${v}`, label: v === "" ? "(none)" : v, children: rs.map(leaf) };
+      return p.tree.count === "waiting" ? { ...group, ...laneNode(rs, ctx.now?.() ?? Date.now(), p.countRows ?? {}) } : { ...group, description: String(rs.length) };
+    });
+    // a lane that can be read comes before the lanes that cannot (their order is the source's otherwise)
+    if (p.tree.count === "waiting") nodes = [...nodes.filter((n) => n.icon === undefined), ...nodes.filter((n) => n.icon !== undefined)];
   } else nodes = rows.map(leaf);
+  if (p.tree.count === "waiting") {
+    const w = waitingSummary(rows, p.countRows ?? {});
+    return { nodes, rows: rowsById, ...(w.waiting ? { description: `${w.waiting} waiting`, badge: { value: w.waiting, tooltip: `${w.waiting} ${w.waiting === 1 ? "commit" : "commits"} waiting for review in ${w.lanes} ${w.lanes === 1 ? "lane" : "lanes"}${w.unreadable ? ` · ${w.unreadable} ${w.unreadable === 1 ? "repository" : "repositories"} can't be read` : ""}` } } : {}) };
+  }
   const badge = badgeOf(p.tree, rows, ctx.me);
   return { nodes, rows: rowsById, ...(badge ? { badge } : {}) };
 }
@@ -247,6 +293,7 @@ export function buildTree(slot: number, p: PlacedTree, read: TreeRows, ctx: { me
 
 export interface SlotView {
   readonly title: string;
+  readonly description?: string;
   readonly nodes: readonly TreeNode[];
   readonly badge?: { readonly value: number; readonly tooltip: string };
 }
@@ -424,14 +471,14 @@ export class SideBar {
     const out = this.slots.map((s, i): SlotView | undefined => {
       if (!s) return undefined;
       const read: TreeRows = s.read ?? { ok: true, rows: [] };
-      s.built = buildTree(i, s.placed, read, { me, ...(this.d.surface ? { scope: this.d.surface() } : {}), ...(this.d.host ? { host: this.d.host } : {}), state: this.stateOf(i) });
+      s.built = buildTree(i, s.placed, read, { me, ...(this.d.now ? { now: this.d.now } : {}), ...(this.d.surface ? { scope: this.d.surface() } : {}), ...(this.d.host ? { host: this.d.host } : {}), state: this.stateOf(i) });
       // one log line per change of the badge, which the e2e reads (VS Code shows a view's badge on its container's icon, not in the DOM per view)
       const shown = s.built.badge ? String(s.built.badge.value) : "none";
       if (s.badgeLogged !== shown) {
         s.badgeLogged = shown;
         this.d.log(`side bar: ${s.placed.title}: badge ${shown}`);
       }
-      return { title: s.placed.title, nodes: s.built.nodes, ...(s.built.badge ? { badge: s.built.badge } : {}) };
+      return { title: s.placed.title, ...(s.built.description ? { description: s.built.description } : {}), nodes: s.built.nodes, ...(s.built.badge ? { badge: s.built.badge } : {}) };
     });
     this.d.port.show(out);
   }

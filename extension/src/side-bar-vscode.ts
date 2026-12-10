@@ -29,6 +29,8 @@ class SlotTree implements vscode.TreeDataProvider<TreeNode> {
     if (n.description !== undefined) it.description = n.description;
     if (n.tooltip !== undefined) it.tooltip = n.tooltip;
     if (n.contextValue !== undefined) it.contextValue = n.contextValue;
+    if (n.icon === "warning") it.iconPath = new vscode.ThemeIcon("warning", new vscode.ThemeColor("list.warningForeground"));
+    else if (n.icon) it.iconPath = new vscode.ThemeIcon(n.icon);
     if (n.accessibilityLabel !== undefined) it.accessibilityInformation = { label: n.accessibilityLabel };
     return it;
   }
@@ -70,6 +72,7 @@ export class VsSideBar implements SideBarPort {
       }
       this.trees[i]?.set(s?.nodes ?? []);
       if (s) view.title = s.title;
+      view.description = s?.description ?? "";
       // no badge when the count is 0
       view.badge = s?.badge ? { value: s.badge.value, tooltip: s.badge.tooltip } : undefined;
     });
