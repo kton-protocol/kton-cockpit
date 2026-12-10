@@ -5,7 +5,7 @@ package cli
 //
 //	cockpit federation add <name> <git-URL|checkout> [--path DIR]
 //	cockpit federation list
-//	cockpit federation pull [name]
+//	cockpit federation pull [name] [--json]
 //	cockpit federation remove <name>
 //
 // A source adds records, never signers: what it holds counts only where a key in this repository's
@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/kton-protocol/kton-cockpit/cockpit"
@@ -27,7 +28,7 @@ import (
 	"kton.dev/plankton/core"
 )
 
-const federationUsage = "usage: cockpit federation add <name> <git-remote|checkout> [--branch B] [--path DIR] | list | pull [name] | remove <name>"
+const federationUsage = "usage: cockpit federation add <name> <git-remote|checkout> [--branch B] [--path DIR] | list | pull [name] [--json] | remove <name>"
 
 func runFederation(ctx context.Context, args []string) error {
 	if len(args) == 0 || (len(args) == 1 && args[0] == "--json") {
@@ -160,12 +161,31 @@ func federationList(ctx context.Context, asJSON bool) error {
 }
 
 func federationPull(ctx context.Context, args []string) error {
+	asJSON := hasFlag(args, "--json")
+	args = slices.DeleteFunc(slices.Clone(args), func(a string) bool { return a == "--json" })
 	if len(args) > 1 {
 		return fmt.Errorf(federationUsage)
 	}
 	name := ""
 	if len(args) == 1 {
 		name = args[0]
+	}
+	if asJSON {
+		// One document whatever each source did: a source that failed is in it with its error, and the exit
+		// code is 1 as for the text.
+		pulled, err := cockpit.New(cockpit.Start{}).PullFederation(cockpit.PulledBy(ctx, cockpit.PulledByPull), name)
+		if err != nil {
+			return err
+		}
+		if err := printJSON(pulled); err != nil {
+			return err
+		}
+		for _, p := range pulled {
+			if p.Error != nil {
+				return errAnswered
+			}
+		}
+		return nil
 	}
 	pulled, err := cockpit.New(cockpit.Start{}).PullSources(cockpit.PulledBy(ctx, cockpit.PulledByPull), name)
 	for _, s := range pulled {

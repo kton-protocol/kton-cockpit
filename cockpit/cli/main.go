@@ -111,6 +111,9 @@ func Main() {
 		// Doctor ran and said what is missing; the exit code says it to a script.
 		os.Exit(exitNotReady)
 	}
+	if errors.Is(err, errAnswered) {
+		os.Exit(1) // the answer printed says what failed
+	}
 	if err != nil {
 		exitIfRefused(err)
 		// Configuration errors carry the prefix themselves, for the MCP surface; once is enough.

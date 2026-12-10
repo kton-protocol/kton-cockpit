@@ -16,6 +16,7 @@ import (
 
 	"github.com/kton-protocol/kton-cockpit/cockpit"
 	"github.com/kton-protocol/kton-cockpit/cockpit/module"
+	"github.com/kton-protocol/kton-cockpit/cockpit/source"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
 	"github.com/kton-protocol/kton-cockpit/internal/frontrpc"
 	"github.com/kton-protocol/kton-cockpit/internal/keyload"
@@ -48,15 +49,17 @@ type ServeInit struct {
 	// RequestTimeoutMs ends any request still running after that many milliseconds (0: none). A
 	// client cancels one request with $/cancelRequest.
 	RequestTimeoutMs int `json:"requestTimeoutMs,omitempty"`
-	// Events asks for the events of the repository (SPEC §12.5): true, or {since, intervalMs}. since is
-	// a cursor an earlier connection's events carried, so nothing in between is lost.
+	// Events asks for the events of the repository (SPEC §12.5): true, or {since, intervalMs, pullMs}. since
+	// is a cursor an earlier connection's events carried, so nothing in between is lost.
 	Events *ServeEvents `json:"events,omitempty"`
 }
 
-// ServeEvents is initialize's events: where to start and how often to look.
+// ServeEvents is initialize's events: where to start, how often to look, and how often to pull the
+// federation sources (pullMs; 0, the default, pulls nothing).
 type ServeEvents struct {
 	Since      string `json:"since,omitempty"`
 	IntervalMs int    `json:"intervalMs,omitempty"`
+	PullMs     int    `json:"pullMs,omitempty"`
 	off        bool
 }
 
@@ -72,6 +75,7 @@ func (e *ServeEvents) UnmarshalJSON(b []byte) error {
 	type plain struct {
 		Since      string `json:"since,omitempty"`
 		IntervalMs int    `json:"intervalMs,omitempty"`
+		PullMs     int    `json:"pullMs,omitempty"`
 	}
 	var p plain
 	dec := json.NewDecoder(bytes.NewReader(b))
@@ -79,7 +83,7 @@ func (e *ServeEvents) UnmarshalJSON(b []byte) error {
 	if err := dec.Decode(&p); err != nil {
 		return fmt.Errorf("events: %w", err)
 	}
-	e.Since, e.IntervalMs = p.Since, p.IntervalMs
+	e.Since, e.IntervalMs, e.PullMs = p.Since, p.IntervalMs, p.PullMs
 	return nil
 }
 
@@ -92,6 +96,18 @@ func (e *ServeEvents) interval() time.Duration {
 	return time.Duration(max(ms, 500)) * time.Millisecond
 }
 
+// minPullMs is the least pullMs: a window does not have the sources' remotes fetched more often than that.
+var minPullMs = 10000
+
+// pullEvery is how often a connection pulls its federation sources: never (0) unless pullMs asks, and then
+// never more often than minPullMs.
+func (e *ServeEvents) pullEvery() time.Duration {
+	if e.PullMs <= 0 {
+		return 0
+	}
+	return time.Duration(max(e.PullMs, minPullMs)) * time.Millisecond
+}
+
 // ServeInitResult is initialize's answer.
 type ServeInitResult struct {
 	Protocol int    `json:"protocol"`
@@ -101,6 +117,11 @@ type ServeInitResult struct {
 	RepoRoot string   `json:"repoRoot"`
 	As       string   `json:"as,omitempty"`
 	Methods  []string `json:"methods"`
+}
+
+// FederationPullParams is federation/pull's params: one source by name, or every one ("").
+type FederationPullParams struct {
+	Source string `json:"source,omitempty"`
 }
 
 // UICatParams is ui/cat's params: a package by name, dir or id, and the members' hashes.
@@ -291,6 +312,14 @@ func serveMethods(sess *serveSession) map[string]frontrpc.Handler {
 			go func() {
 				_ = c(root).Watch(sess.ctx, start, ev.interval(), sess.notify)
 			}()
+			if every := ev.pullEvery(); every > 0 {
+				// Waited for at the connection's end, like a module's work (sess.Go, whose lock initialize holds).
+				sess.work.Add(1)
+				go func() {
+					defer sess.work.Done()
+					c(root).PullEvery(sess.ctx, every)
+				}()
+			}
 		}
 		names := slices.Sorted(maps.Keys(m))
 		return ServeInitResult{Protocol: ServeProtocol, Cockpit: versionInfo(), Root: root, RepoRoot: cfg.RepoRoot, As: in.As, Methods: names}, nil
@@ -348,6 +377,11 @@ func serveMethods(sess *serveSession) map[string]frontrpc.Handler {
 	// The repository's setup, for a frontend that draws it (architecture view G3).
 	m["federation/list"] = method(sess, func(ctx context.Context, _ *ServeInit, cfg *config.Config, _ none) ([]SourceStatus, error) {
 		return federationListing(ctx, cfg), nil
+	})
+	// federation/pull: what `federation pull --json` prints, by the same function (SPEC §9.8). serve has no
+	// terminal, so git never prompts.
+	m["federation/pull"] = method(sess, func(ctx context.Context, _ *ServeInit, cfg *config.Config, in FederationPullParams) ([]cockpit.SourcePull, error) {
+		return cockpit.PullFederation(source.NonInteractive(cockpit.PulledBy(ctx, cockpit.PulledByServe)), cfg, in.Source)
 	})
 	m["trust/list"] = method(sess, func(_ context.Context, _ *ServeInit, cfg *config.Config, _ none) ([]Tier, error) {
 		return cockpit.TrustTiersOf(cfg), nil

@@ -399,14 +399,15 @@ A backend with nothing checked out (local mode) gives `mode` alone; what could n
 
 A program that drives the binary reads stdout. Under `--json`, and for a verb called with its JSON
 argument, stdout MUST be one JSON document whatever happens:
-- the listings (`say --json`, `ask --json`), `version`, `trust list`, `federation list`, `config`,
+- the listings (`say --json`, `ask --json`), `version`, `trust list`, `federation list`, `federation pull`, `config`,
   `index status`, `sync` and `run list` MUST have a `--json` form;
 - `version --json` MUST list `features`, stable words for what this cockpit can do (`say.batch`,
-  `say.stored-fields`, `identity`, `say.unless-said`, `runs`), so a frontend checks a feature rather than a release number, which a build from main
+  `say.stored-fields`, `identity`, `say.unless-said`, `runs`, `federation.pull`), so a frontend checks a feature rather than a release number, which a build from main
   does not have (it reports `(devel)`); a feature, once listed, stays listed while its behaviour holds;
   a feature's word is tied to its behaviour, so each is held by the tests of that behaviour, not only by the list:
   `say.batch` by the batch tests of §8.9, `say.stored-fields` by the stored-field tests of §6 (kton-review on #287),
-  `identity` by the identity tests of §12.8, `say.unless-said` by the repeat tests of §8.10, `runs` by the run tests of §12.5.
+  `identity` by the identity tests of §12.8, `say.unless-said` by the repeat tests of §8.10, `runs` by the run tests of §12.5,
+  `federation.pull` by the pull tests of §9.8 and §12.5.
   > **Checked by:** `TestVersion_TheJSONListsTheFeatures`; `say.batch`: `TestSayBatch_ManyClaimsInOneWriteChainInOrder`,
   > `TestSayBatch_OneBadClaimRefusesTheBatchAndWritesNothing`, `TestServe_SayBatchAnswersInOrderAndRefusesWithStoredFields`;
   > `say.stored-fields`: `TestSay_AnAnchorFailureAfterStoringNamesTheStoredClaim`,
@@ -414,7 +415,8 @@ argument, stdout MUST be one JSON document whatever happens:
   > `TestSayBatch_ARefusalBeforeStoringCarriesNoStoredField`; `identity`: `TestIdentity_IsOffUntilConfiguredAndVerifiesTheCheckoutsOwn`,
   > `TestIdentity_TheCommandLineServeAndMCPAnswerAlike`; `say.unless-said`: `TestSay_UnlessSaidSkipsARepeatAndWritesNothing`,
   > `TestSayBatch_RepeatsInAMixedBatch`, `TestSayBatch_ARetryWithAStaleExpectHeadIsAnsweredAsRepeats`;
-  > `runs`: `TestEvents_ARunQueuedRightAfterTheStartIsStartedAndFinished`.
+  > `runs`: `TestEvents_ARunQueuedRightAfterTheStartIsStartedAndFinished`; `federation.pull`:
+  > `TestServe_FederationPullBringsAPushedClaimAndItsEvent`, `TestServe_PullMsPullsWithoutARequestAndSaysEachChangeOnce`.
 - a refusal MUST be `{code, clause, reason}` on stdout with exit 2, and any other error the same
   object with code `error` and exit 1; the reason is on stderr as well; `binding.branch-mismatch` adds
   `branch: {written, checkout}` (§5.2), from a verb and from a command that loads the configuration itself;
@@ -1683,7 +1685,7 @@ the remote's default branch). Sources on branches of one remote MUST share one b
 source cache and one fetch per read or pull; each is read in place from a detached worktree at its
 branch, so a reader federates others' branches directly (ADR-027). A branch the remote lacks MUST be
 refused, not read as empty. A git source's copy MUST change only on a pull: `federation pull`, `sync`, or a
-listener's own pull (§12.7), all through the Go function `PullSources`, which pulls every source whose kind
+listener's own pull (§12.7), or serve's `federation/pull` and `pullMs` (§12.5), all through the Go function `PullSources`, which pulls every source whose kind
 can be pulled (a `dir` source has nothing to pull) and MUST NOT let one that fails keep the others from being
 pulled; it names every one that failed.
 
@@ -1693,7 +1695,7 @@ pulled; it names every one that failed.
 
 `PullSources` records each source's last attempt, `{at, ok, error?, was?, now?, by}`: when (RFC 3339, UTC),
 whether it succeeded or why not, where the source was and is now, and who pulled (`pull`, `sync`, `listen`,
-named by the caller with `PulledBy`). The record MUST be kept in the source cache beside the clones
+`serve`, named by the caller with `PulledBy`). The record MUST be kept in the source cache beside the clones
 (`pulls.json`), outside the repository, written whole and renamed into place under the lock the pull holds; a
 source no longer configured leaves it at the next pull; it is
 cache metadata for a display, so losing it loses nothing else, and nothing decides on it. `federation list --json`
@@ -1703,6 +1705,16 @@ and serve's `federation/list` carry it per source as `pull` (absent when none is
 > **Checked by:** `TestPullSources_RecordsTheLastAttemptOutsideTheRepo`,
 > `TestServe_AFailedPullIsAnEventAndTheListingCarriesThePull`, `TestFederationPull_PrintsWhatPullSourcesDid`,
 > `TestListen_AFailedPullIsReportedAndThePassRuns`.
+
+`federation pull --json` and serve's `federation/pull` (`{source?}`, §12.5) MUST answer through the Go function
+`PullFederation`, which pulls as `PullSources` does (the same lock, the same record) and answers one entry per source
+it tried, in the configuration's order: `{source, kind, from?, to?, moved, error?}`, where `from` and `to` are the
+revision before and after in the kind's own terms (a git source's commit; no `from` for a first clone) and `error`
+is a refusal `{code: "source.pull-failed", clause, reason}` for a source whose pull failed. On the command line the
+answer is one JSON document and the exit code is 1 when a source failed, as for the text, which stays as it was;
+nothing to pull (no pullable source, or none of that name) is refused, `source.none`.
+
+> **Checked by:** `TestFederationPull_TheJSONFormNamesEachSource`, `TestServe_FederationPullBringsAPushedClaimAndItsEvent`.
 
 - `ask`, the served and published union (§12.2) and search MUST read the union of the own registry
   and every source, joined by record id: the kernels' union (`OpenUnion`), read in place. Writes MUST go
@@ -2969,6 +2981,10 @@ The methods reach the same implementation as the command line:
 - `ui/cat` (`{package, hashes}`) answers what `ui cat … --json` prints, with the bytes base64;
 - `show/snapshot` answers what `show --json` prints;
 - `identity` (`{as?}`) answers what `identity --json` prints (§12.8), an empty `as` being the connection's.
+- `federation/pull` (`{source?}`) pulls one federation source, or every one that can be pulled, and answers what
+  `federation pull --json` prints, by the same Go function (`PullFederation`, §9.8): one entry per source, a failed
+  one with its error; the pull takes the same lock as the command line's and is recorded as `serve`'s; git never
+  prompts over serve.
 
 A `say` that names an identity other than the connection's MUST be refused (`identity.as`).
 
@@ -2976,19 +2992,23 @@ A frontend MUST NOT forward a request that comes from content it hosts (a packag
 to anything but the verbs it mediates for that content: never to `doctor`, `show`, `ui/*`, or the setup
 listings (`federation/list`, `trust/list`, `config/get`, `index/*`).
 
-A connection MAY ask for events: `initialize` with `events: true` or `{since, intervalMs}`. They are
+A connection MAY ask for events: `initialize` with `events: true` or `{since, intervalMs, pullMs}`. They are
 notifications (no id), of what changed in the registries this repository reads, whoever changed them:
 - `events/published {ids, cursor, truncated?}`: steps new in the repository's own registry;
 - `events/said {ids, claims, cursor, truncated?}`: claims new in it, each entry `{id, scope: {seed, label},
   template, predicate, about, signers}`;
-- `events/sourcePulled {source, newIds, head?, cursor}`: a federation source holds records it did not hold;
+- `events/sourcePulled {source, newIds, head?, from?, to?, cursor}`: a federation source holds records it did not
+  hold, `newIds` of them; `from` and `to` say where the pulls recorded since the source's last `sourcePulled` moved it
+  (whoever pulled; `to` absent when no recorded pull moved it, `from` also for a first clone). Sent once per change: a
+  pull that brings nothing a key of the trust tiers signed sends nothing;
 - `events/sourcePullFailed {source, error, at}`: a pull of a federation source failed, whoever pulled it
-  (`federation pull`, `sync`, a listener; serve itself does not pull): read from the pulls `PullSources` records
-  (§9.8), each failed attempt recorded after the connection started sent once; which attempts are new is fixed when
+  (`federation pull`, `sync`, a listener, serve): read from the pulls `PullSources` records
+  (§9.8), each failed attempt recorded after the connection started sent once, and the same failure of a source again
+  (the same error, with no successful pull of it in between) not again; which attempts are new is fixed when
   the connection starts (`StartEvents`), and only each source's last attempt is kept, so a connection resuming with
   `since` is not sent the failures recorded while it was away, only those after it resumed; a display reads them from
   `federation/list`'s `pull` (`TestEvents_AFailedPullIsSentOnce`, `TestEvents_TheStartFixesWhichFailedPullsAreNew`,
-  `TestServe_AFailedPullIsAnEventAndTheListingCarriesThePull`);
+  `TestServe_AFailedPullIsAnEventAndTheListingCarriesThePull`, `TestServe_PullMsReportsAFailingSourceOnce`);
 - `events/indexMoved {slot, key?, graphs?, removed?, all?, scopes}`: after any of these, once a query sees
   what they named (the index is brought up to date first), the view `slot` and the scopes whose claims
   changed (`{seed, label, graph?}`; in an event without `graphs`, an empty list means everything; in one
@@ -3023,6 +3043,15 @@ frontend that restarts `serve` loses nothing; without `since` it starts at the p
 index could not be brought up to date) is sent at the next tick that can, whatever that tick brings. Only records a
 key of the trust tiers signed are named, and nothing withheld is counted. Events look every `intervalMs`
 (2000 by default, at least 500).
+
+`pullMs` makes the connection pull its federation sources itself, in the background, at once and then every
+`pullMs` while the connection lasts, through `PullSources` (§9.8) under the same lock as `federation pull`, recorded as
+`serve`'s, with git never prompting and each pull bounded (20 s); it is off unless asked (0 or absent), and a
+`pullMs` under 10000 is raised to 10000. What a pull brought reaches the connection as `events/sourcePulled`, and a
+failed pull as `events/sourcePullFailed`, by the rules above; a connection without `pullMs` pulls nothing, so a push to
+a source's remote is not read until something pulls it (`TestServe_PullMsPullsWithoutARequestAndSaysEachChangeOnce`,
+`TestServe_PullMsIsOffByDefault`, `TestServe_PullMsReportsAFailingSourceOnce`,
+`TestServe_FederationPullBringsAPushedClaimAndItsEvent`).
 
 Requests run concurrently. Every request the connection accepted MUST be answered: `shutdown` takes no
 new request (one sent after it is error `-32600`) and answers once every request accepted before it is

@@ -27,7 +27,7 @@ const (
 	EventSaid         = "events/said"
 	EventSourcePulled = "events/sourcePulled"
 	// EventSourcePullFailed says a pull of a federation source failed (whoever pulled: federation pull,
-	// sync, a listener), read from the pulls PullSources records.
+	// sync, a listener, serve), read from the pulls PullSources records.
 	EventSourcePullFailed = "events/sourcePullFailed"
 	EventIndexMoved       = "events/indexMoved"
 )
@@ -71,7 +71,11 @@ type SourcePulledEvent struct {
 	Source string `json:"source"`
 	NewIDs int    `json:"newIds"`
 	// Head is the source's revision where its kind has one (a git source's commit).
-	Head   string `json:"head,omitempty"`
+	Head string `json:"head,omitempty"`
+	// From and To are where the pulls recorded since the source's last sourcePulled moved it, whoever pulled
+	// (PullAttempt's was and now); To is absent when no recorded pull moved it, From also for a first clone.
+	From   string `json:"from,omitempty"`
+	To     string `json:"to,omitempty"`
 	Cursor string `json:"cursor"`
 }
 
@@ -249,7 +253,14 @@ type watcher struct {
 	polls []func(emit func(string, any))
 	// pulls are the pull attempts already looked at: a failed one not among them is a sourcePullFailed.
 	pulls map[string]PullAttempt
+	// failed is the error last sent as a source's sourcePullFailed, until the source pulls again: the same
+	// failure again (serve's pullMs retrying a remote that is gone) is not sent again.
+	failed map[string]string
+	// moved is where the pulls looked at since a source's last sourcePulled moved it.
+	moved map[string]sourceMove
 }
+
+type sourceMove struct{ from, to string }
 
 func (w *watcher) poll() {
 	for _, p := range w.polls {
@@ -258,13 +269,20 @@ func (w *watcher) poll() {
 	w.pullsFailed()
 }
 
-// pullsFailed sends a sourcePullFailed for each failed pull attempt recorded since the last look, in the
-// configuration's order. A pull is not serve's: whoever pulled (federation pull, sync, a listener) records
-// the attempt, and this is where a failure becomes observable to a connection.
+// pullsFailed looks at the pull attempts recorded since the last look, in the configuration's order: a failed
+// one is a sourcePullFailed, unless it is the failure already sent for that source; one that moved the source is
+// kept for the source's next sourcePulled. A pull is not the watcher's: whoever pulled (federation pull, sync, a
+// listener, serve) records the attempt, and this is where it becomes observable to a connection.
 func (w *watcher) pullsFailed() {
 	now := LastPulls(w.cfg)
 	if w.pulls == nil {
 		w.pulls = map[string]PullAttempt{}
+	}
+	if w.failed == nil {
+		w.failed = map[string]string{}
+	}
+	if w.moved == nil {
+		w.moved = map[string]sourceMove{}
 	}
 	for _, s := range w.cfg.Raw.Federation.Sources {
 		a, ok := now[s.Name]
@@ -272,9 +290,23 @@ func (w *watcher) pullsFailed() {
 			continue
 		}
 		w.pulls[s.Name] = a
-		if !a.OK {
-			w.emit(EventSourcePullFailed, SourcePullFailedEvent{Source: s.Name, Error: a.Error, At: a.At})
+		if a.OK {
+			delete(w.failed, s.Name)
+			if a.Was != a.Now {
+				m, seen := w.moved[s.Name]
+				if !seen {
+					m.from = a.Was
+				}
+				m.to = a.Now
+				w.moved[s.Name] = m
+			}
+			continue
 		}
+		if f, sent := w.failed[s.Name]; sent && f == a.Error {
+			continue
+		}
+		w.failed[s.Name] = a.Error
+		w.emit(EventSourcePullFailed, SourcePullFailedEvent{Source: s.Name, Error: a.Error, At: a.At})
 	}
 }
 
@@ -361,8 +393,15 @@ func (w *watcher) tick(ctx context.Context) error {
 		said.Cursor, said.Truncated = page.Cursor, page.More
 		w.emit(EventSaid, said)
 	}
+	if len(order) > 0 {
+		// A pull recorded after this tick's first look moved what the page read: its attempt is written under
+		// the lock the page's read waited for, so it is there now.
+		w.pullsFailed()
+	}
 	for _, name := range order {
-		w.emit(EventSourcePulled, SourcePulledEvent{Source: name, NewIDs: sources[name], Head: w.head(name), Cursor: page.Cursor})
+		m := w.moved[name]
+		delete(w.moved, name)
+		w.emit(EventSourcePulled, SourcePulledEvent{Source: name, NewIDs: sources[name], Head: w.head(name), From: m.from, To: m.to, Cursor: page.Cursor})
 	}
 	w.cursor = page.Cursor
 	w.owed = true
