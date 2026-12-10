@@ -789,7 +789,7 @@ range's objects plus one full tree per boundary commit on disk, twice (written, 
 
 A folder hole MAY also be bound to the checkout form `range:@remote..@head` ([ADR-030](../docs/decisions/adr-030-a-git-range-input.md)
 item 9, amended on qualification f4adf43f): `since` is the head of the checkout branch's remote-tracking ref as last
-fetched (`refs/remotes/origin/<branch>`, the branch `repo.branch` or the one checked out), C the checkout's `HEAD`.
+fetched (`refs/remotes/origin/<branch>`, the branch `repo.branch` names, else the one checked out), C the checkout's `HEAD`.
 These two names are the only ones: any other `@` name, or one mixed with a field, MUST NOT be read as a range.
 `workflowmod` MUST resolve the form at the run's start (a listen rule resolves it when it matches, §12.7) to two
 full hashes through the backend's optional port `backend.CheckoutRanger`, and MUST then bind exactly
@@ -801,6 +801,7 @@ the remote), and when `since` equals C (nothing committed since the last push: t
 
 > **Checked by:** `TestWorkflowRun_TheCheckoutRangeIsTheCommitsSinceTheLastFetch`,
 > `TestCheckoutRange_IsTheTrackingHeadAsFetchedAndHEAD`, `TestCheckoutRange_RefusedWithoutATrackingRefOrABranch`,
+> `TestCheckoutRange_RepoBranchNamesTheTrackingRefOverTheCheckedOutOne`,
 > `TestFields_TheCheckoutFormIsTheOnlyAtName`, `TestRangeBindings_RefusedWithoutAWriterAndOutsideAFolderHole`.
 
 > **Checked by:** `TestWorkflowRun_ARangeBindsAFolderHoleAndTheStepReadsIt`,
