@@ -114,6 +114,17 @@ func workflowPropose(ctx context.Context, c *cockpit.Cockpit, args []string) err
 			fmt.Printf("  %s\n", termsafe.Graphic(x))
 		}
 	}
+	// An ambiguous input (ktonpkg Proposal.Ambiguous): its bytes came out of more than one execution and none
+	// lies in its own run, so ktonpkg picks no origin. The proposal is not unique there; one line per input
+	// names it and its candidates.
+	if len(p.Ambiguous) > 0 {
+		fmt.Printf("\nambiguous inputs — the same bytes came out of several executions, none in the input's run, so the\n" +
+			"  proposal picks no origin and is not unique (extract will refuse; --cut the executions it did not come from)\n")
+		for _, x := range p.Ambiguous {
+			fmt.Printf("  %s in %s (execution %s): came out of %s\n", termsafe.Graphic(x.Step+"/"+x.Slot),
+				termsafe.Graphic(x.Run), termsafe.Graphic(x.Execution), termsafe.GraphicList(x.Producers, ", "))
+		}
+	}
 	return nil
 }
 

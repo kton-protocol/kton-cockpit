@@ -26,6 +26,14 @@
   read from the union (`binaries.ScopeHead.Records`). `docs/scopes.md` shows the pattern: `scope seed <name>
   --parent <scope> [--as <key>]` per writer, `say --scope <name>`, read together by `nk:parent` (SPEC §8.5).
 
+- **`workflow propose` names an input of ambiguous origin** (ktonpkg v0.12.0, `Proposal.Ambiguous`): an input
+  whose bytes came out of more than one execution, none in the input's own run, gets no origin; ktonpkg no longer
+  takes the smallest id, and extract refuses while it stands. `--json` (and `ask` with `query: "ray"`) carries it in
+  the proposal as `ambiguous: [{step, run, execution, slot, hash, producers}]`, absent when there is none; the
+  text form prints one line per such input under `ambiguous inputs`, naming the input, its run and execution and
+  the executions it could have come from, so a proposal that is not unique is not read as one; `--cut` of the
+  executions it did not come from leaves it one origin. The ray summary counts them (SPEC §9.7).
+
 ### Changed
 
 - **A `ref` field takes a CURIE or term the alias file resolves** (kton #354, kton v0.5.6): `say`, `say --batch`,
@@ -85,6 +93,13 @@
   Go: `binaries.Unread`.
   **Migration:** an `ask sparql` that exited 2 because one source could not be read now exits 0 with
   `unreadSources` set.
+
+- **ktonpkg is pinned at v0.12.0** (was v0.11.3; root and `recorder/`). Besides `Proposal.Ambiguous` (above):
+  `ktonpkg.Propose` draws no edge over empty bytes and does not pick between several producers of the same bytes
+  (a ray whose runs were joined only by such bytes now splits or names the input as ambiguous); ktonpkg's package
+  naming rule (`<publisher>/<tool>`, versions as revision labels) lets `requires` and foreign controls name such
+  packages and makes `scope tool` refuse a new tool package outside it; a package's revisions are listed in version
+  order (r10 after r2), which changes no cockpit output.
 
 ### Fixed
 

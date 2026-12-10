@@ -187,8 +187,8 @@ func (pkgs) Ray(ctx context.Context, cfg *config.Config, r binaries.Reader, in c
 	}
 	out := &cockpit.AskResult{Query: in.Query, Ref: strings.Join(refs, ", "), FilterApplied: filter.Describe(),
 		Included: ids, Proposal: p, ProposalFingerprint: proposalFingerprint(p), Endpoints: endpoints,
-		Raw: fmt.Sprintf("%d run(s), %d step(s), %d file candidate(s), %d parameter candidate(s), %d conflict(s); proposal %s",
-			len(p.Runs), len(p.Steps), len(p.Files), len(p.Params), len(p.Conflicts), proposalFingerprint(p))}
+		Raw: fmt.Sprintf("%d run(s), %d step(s), %d file candidate(s), %d parameter candidate(s), %d conflict(s), %d ambiguous input(s); proposal %s",
+			len(p.Runs), len(p.Steps), len(p.Files), len(p.Params), len(p.Conflicts), len(p.Ambiguous), proposalFingerprint(p))}
 	if len(execs) > 0 {
 		out.Executions = execs
 	}
