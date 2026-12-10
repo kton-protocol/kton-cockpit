@@ -177,7 +177,7 @@ func users(ctx context.Context, c *cockpit.Cockpit, hash string, ownOnly bool) [
 }
 
 func makePlan(ctx context.Context, c *cockpit.Cockpit, id string, inputsOnly bool) (*plan, error) {
-	root, err := fotonOf(ctx, c, id)
+	root, err := resolveFoton(ctx, c, id)
 	if err != nil {
 		return nil, err
 	}
@@ -415,7 +415,8 @@ func checkout(ctx context.Context, c *cockpit.Cockpit, id string, o *opts) error
 			if w.Action == "replaced" {
 				replaced = append(replaced, w.To)
 			}
-			manifest = append(manifest, entry{Path: w.Path, Step: f.Cmd, Version: fid, Hash: w.Hash, When: when, Call: p.root.ID, Calls: []string{p.root.ID}})
+			step, tree := stepOf(ctx, root, fid)
+			manifest = append(manifest, entry{Path: w.Path, Step: step, Version: fid, Hash: w.Hash, When: when, Tree: tree, Call: f.Cmd, By: []string{p.root.ID}})
 			fmt.Printf("%-9s %s  (%s)\n", w.Action, w.Path, short(fid))
 		}
 	}
@@ -483,7 +484,7 @@ func list(ctx context.Context, c *cockpit.Cockpit, asJSON bool) error {
 		return nil
 	}
 	for _, l := range out {
-		fmt.Printf("%-8s %s  %s  (%s)\n", l.Here, l.Path, short(l.Version), l.Step)
+		fmt.Printf("%-8s %s  %s  (%s)\n", l.Here, l.Path, short(l.Version), l.Call)
 	}
 	return nil
 }
@@ -500,6 +501,7 @@ func remove(ctx context.Context, c *cockpit.Cockpit, ids []string) error {
 	gone := map[string]bool{}
 	for _, id := range ids {
 		gone[id] = true
+		gone[resolveID(ctx, c, id)] = true // the publisher's foton names the record it is here as
 	}
 	// A file goes when its step is named, or when every check-out that brought it is named; a file
 	// another remaining check-out rests on stays, without the named ones among its calls.
@@ -508,7 +510,7 @@ func remove(ctx context.Context, c *cockpit.Cockpit, ids []string) error {
 	for _, e := range es {
 		versions[e.Version] = true
 		var left []string
-		for _, c := range e.calls() {
+		for _, c := range e.By {
 			if !gone[c] {
 				left = append(left, c)
 			}
@@ -517,13 +519,10 @@ func remove(ctx context.Context, c *cockpit.Cockpit, ids []string) error {
 		case gone[e.Version] || len(left) == 0:
 			drop = append(drop, e)
 		default:
-			if len(left) < len(e.calls()) {
+			if len(left) < len(e.By) {
 				fmt.Printf("kept      %s  (%s): still rests on %s\n", e.Path, short(e.Version), strings.Join(shorts(left), ", "))
 			}
-			e.Calls = left
-			if !contains(left, e.Call) {
-				e.Call = left[len(left)-1]
-			}
+			e.By = left
 			stay = append(stay, e)
 		}
 	}
