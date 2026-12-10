@@ -190,6 +190,12 @@ type Inspector interface {
 	Status(ctx context.Context, r Repo, paths []string) (map[string]State, error)
 }
 
+// Ignorer reports which of the given paths the repository's owner keeps out of it (git: ignored and not
+// tracked). A path it names is one Persist would refuse or, forced, take against that choice.
+type Ignorer interface {
+	Ignored(ctx context.Context, r Repo, paths []string) ([]string, error)
+}
+
 // Fetcher gives back the bytes behind a locator another backend's Locate made: the reverse of
 // Locate, chosen by the locator itself, so it needs no configured repository. The caller checks the
 // bytes against the recorded hash; a Fetcher only fetches.

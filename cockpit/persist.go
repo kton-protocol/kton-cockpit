@@ -3,8 +3,11 @@ package cockpit
 import (
 	"context"
 	"fmt"
+	"io"
+	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -42,13 +45,80 @@ func runHooks(ctx context.Context, cfg *config.Config, r *binaries.Runner, id st
 // Nothing under .kton/local/ is ever persisted, by any backend: it is this checkout's own (identity,
 // tool-shim streams that may hold licensed outputs, the jobs journal), and the refusal does not rest
 // on .gitignore (ADR-016, kton-review L1). Nor is .kton/ as a whole, which would include it.
+//
+// The public keys of tier self (.kton/keys/self/*.pub) go with every write: they are what a peer
+// verifies this checkout's signatures with, and `trust add` on the peer reads them from there. keygen
+// and init only write them into the working tree; the first write that carries a signature by them
+// makes them durable with it (SPEC §5.6). Only regular files named *.pub are taken, never anything else
+// in the folder; private keys live in the key folder outside the repository (ADR-016), and a
+// configuration whose tier folder holds one, by extension or as this checkout's own key, does not load.
+// A public key the repository's owner keeps out of it (git: ignored and not tracked) is neither taken nor
+// forced: the write goes through, and one warning per write names the keys left out. Persist prints that
+// warning on stderr; the verbs that answer with warnings (say, a batch, a seal) carry it there instead.
 func Persist(ctx context.Context, cfg *config.Config, paths []string, message string) (backend.Revision, error) {
+	rev, warning, err := persistWarned(ctx, cfg, paths, message)
+	warnOnStderr(warning)
+	return rev, err
+}
+
+// warnOut is where Persist and PersistStrict print a write's warning; a variable so a test can read it.
+var warnOut io.Writer = os.Stderr
+
+func warnOnStderr(warning string) {
+	if warning != "" {
+		fmt.Fprintln(warnOut, "warning: "+warning)
+	}
+}
+
+// persistWarned is Persist that returns the write's warning instead of printing it: "" when every self
+// public key went with the write.
+func persistWarned(ctx context.Context, cfg *config.Config, paths []string, message string) (backend.Revision, string, error) {
 	for _, p := range paths {
 		if err := shareable(p); err != nil {
-			return backend.Revision{}, err
+			return backend.Revision{}, "", err
 		}
 	}
-	return cfg.Backend.Persist(ctx, cfg.Repo, paths, message)
+	var warning string
+	if len(paths) > 0 {
+		keys := selfPublicKeys(cfg)
+		if ig, ok := cfg.Backend.(backend.Ignorer); ok && len(keys) > 0 && cfg.Repo.Commit {
+			// Never a reason for the write to fail: a key that cannot be judged is left out of it.
+			switch ignored, err := ig.Ignored(ctx, cfg.Repo, keys); {
+			case err != nil:
+				warning = fmt.Sprintf("%s not committed: whether this repository ignores it could not be read (%v); "+
+					"a peer's `trust add` does not find this checkout's key there until it is committed", strings.Join(keys, ", "), err)
+				keys = nil
+			case len(ignored) > 0:
+				keys = slices.DeleteFunc(keys, func(k string) bool { return slices.Contains(ignored, k) })
+				warning = fmt.Sprintf("%s not committed: this repository ignores it (.gitignore), so a peer's `trust add` "+
+					"does not find this checkout's key there until it is committed", strings.Join(ignored, ", "))
+			}
+		}
+		paths = append(slices.Clone(paths), keys...)
+	}
+	rev, err := cfg.Backend.Persist(ctx, cfg.Repo, paths, message)
+	return rev, warning, err
+}
+
+// selfPublicKeys are the repo-relative paths of tier self's public keys: the regular files named *.pub
+// directly in .kton/keys/self/. A symlink, a folder, or a file of any other name is not one.
+func selfPublicKeys(cfg *config.Config) []string {
+	if cfg.RepoRoot == "" || cfg.KeysDir == "" {
+		return nil
+	}
+	var out []string
+	for _, p := range cfg.TierKeys("self") {
+		fi, err := os.Lstat(p)
+		if err != nil || !fi.Mode().IsRegular() {
+			continue
+		}
+		rel, err := filepath.Rel(cfg.RepoRoot, p)
+		if err != nil || strings.HasPrefix(rel, "..") {
+			continue
+		}
+		out = append(out, filepath.ToSlash(rel))
+	}
+	return out
 }
 
 // shareable refuses a repo-relative path that is, or contains, .kton/local/.
@@ -82,13 +152,20 @@ func locators(cfg *config.Config, rev backend.Revision, paths []string) []string
 // a claim or a scope that did not reach the shared place is reported, as it was before backends.
 // Only publish carries on, because it has a record and possibly a container run to keep.
 func PersistStrict(ctx context.Context, cfg *config.Config, paths []string, message string) (backend.Revision, error) {
-	rev, err := Persist(ctx, cfg, paths, message)
+	rev, warning, err := persistStrictWarned(ctx, cfg, paths, message)
+	warnOnStderr(warning)
+	return rev, err
+}
+
+// persistStrictWarned is PersistStrict that returns the write's warning instead of printing it.
+func persistStrictWarned(ctx context.Context, cfg *config.Config, paths []string, message string) (backend.Revision, string, error) {
+	rev, warning, err := persistWarned(ctx, cfg, paths, message)
 	if err == nil && rev.Rejected {
 		short := rev.ID
 		if len(short) > 8 {
 			short = short[:8]
 		}
-		return rev, fmt.Errorf("committed as %s, but the push was rejected: %s", short, rev.Reason)
+		return rev, warning, fmt.Errorf("committed as %s, but the push was rejected: %s", short, rev.Reason)
 	}
-	return rev, err
+	return rev, warning, err
 }
