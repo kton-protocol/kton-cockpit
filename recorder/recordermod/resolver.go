@@ -95,3 +95,32 @@ func stepOf(ctx context.Context, root, version string) (step, tree string) {
 	}
 	return version, ""
 }
+
+// StepWords are what a backend keeps on its step for the story: the person's description and rationale,
+// what the step is based on (the parent step's record here if known, else the publisher's foton), and the
+// foton the step was published as (the publisher's id, when this record was rebuilt under another).
+type StepWords struct {
+	Description string
+	Rationale   string
+	BasedOn     string
+	Published   string
+}
+
+// StoryReader is optional on a Resolver: a backend that keeps a step's words on the step itself (improve)
+// reads them for the story of a record. The recorder asks it by type assertion; git needs none.
+type StoryReader interface {
+	Story(ctx context.Context, repoRoot, id string) (StepWords, error)
+}
+
+// stepWords asks the registered Resolver for a record's words, when it can read them.
+func stepWords(ctx context.Context, root, id string) (StepWords, bool) {
+	sr, ok := currentResolver().(StoryReader)
+	if !ok {
+		return StepWords{}, false
+	}
+	w, err := sr.Story(ctx, root, id)
+	if err != nil {
+		return StepWords{}, false
+	}
+	return w, true
+}

@@ -21,10 +21,13 @@ type story struct {
 }
 
 type storyStep struct {
-	ID          string       `json:"id"`
-	Role        string       `json:"role"` // made (the file is its output) or read (its input)
-	Cmd         string       `json:"cmd,omitempty"`
-	Signer      string       `json:"signer,omitempty"`
+	ID     string `json:"id"`
+	Role   string `json:"role"` // made (the file is its output) or read (its input)
+	Cmd    string `json:"cmd,omitempty"`
+	Signer string `json:"signer,omitempty"`
+	// Published is the foton this step was published as, when the record here was rebuilt under another id
+	// (the improve steps store): the publisher's id, as others name it.
+	Published   string       `json:"published,omitempty"`
 	BasedOn     []string     `json:"basedOn"`
 	Description []string     `json:"description"`
 	Rationale   []string     `json:"rationale"`
@@ -102,6 +105,9 @@ func cmdStory(ctx context.Context, args []string) error {
 	fmt.Printf("%s  %s\n", s.Path, short(s.Hash))
 	for _, st := range s.Steps {
 		fmt.Printf("  %s %s  %s\n", st.Role, short(st.ID), st.Cmd)
+		if st.Published != "" {
+			fmt.Printf("      published as %s\n", short(st.Published))
+		}
 		for _, b := range st.BasedOn {
 			fmt.Printf("      based on   %s\n", short(b))
 		}
@@ -147,6 +153,23 @@ func step(ctx context.Context, c *cockpit.Cockpit, root string, f *cockpit.Foton
 			case strings.Contains(name, "rationale"):
 				st.Rationale = append(st.Rationale, v)
 			}
+		}
+	}
+	// A backend that keeps the words on its step (improve) is read when there are no claims here.
+	if w, ok := stepWords(ctx, root, f.ID); ok {
+		if len(st.Description) == 0 && len(st.Rationale) == 0 {
+			if w.Description != "" {
+				st.Description = append(st.Description, w.Description)
+			}
+			if w.Rationale != "" {
+				st.Rationale = append(st.Rationale, w.Rationale)
+			}
+		}
+		if w.BasedOn != "" && !contains(st.BasedOn, w.BasedOn) {
+			st.BasedOn = append(st.BasedOn, w.BasedOn)
+		}
+		if w.Published != "" && w.Published != f.ID {
+			st.Published = w.Published
 		}
 	}
 	for _, in := range f.Files {
