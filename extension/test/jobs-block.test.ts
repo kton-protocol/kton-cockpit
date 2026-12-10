@@ -243,3 +243,21 @@ test("the detail of a request that runs by a started claim: started when and by 
   assert.match(out, /run <code class="jobs-chip" data-testid="jobs-slug">slug-1<\/code>/);
   assert.match(out, /Render · running · since 2 h/);
 });
+
+test("stale: the row says 'running · no update for 2 d' with the second part in the warning class and a static clock, never the spinner; the detail repeats it with the started claim as a Claim-page link", async () => {
+  const v = await viewer();
+  const m = model([run("r1", "running")]);
+  const job = { ...m.jobs[0], kind: "request" as const, stale: { for: "2 d" }, startedClaim: `sha256:${"d".repeat(64)}`, answer: "Render · running · no update for 2 d" };
+  const withStale = { ...m, jobs: [job] };
+  const list = v.html(withStale, st(), {}, esc).html as string;
+  assert.match(list, /<svg class="jobs-mark jobs-mark-stale"[^>]*>.*?<\/svg><span class="jobs-state">running · <span class="jobs-stale" data-testid="jobs-stale">no update for 2 d<\/span><\/span>/s);
+  assert.ok(!/jobs-mark-running/.test(list.replace(/<nav[\s\S]*<\/nav>/, "")), "the row has no spinner");
+  const detail = v.html(withStale, st({ job: job.id }), {}, esc).html as string;
+  assert.match(detail, /jobs-mark-stale[^>]*>.*?<\/svg> Render · running · no update for 2 d/s);
+  assert.match(detail, /data-testid="jobs-started"><button[^>]*data-claim="sha256:d{64}">Started dddddddd<\/button>/);
+  const css = readFileSync(join(process.cwd(), "media", "workbench", "design", "workbench.css"), "utf8");
+  assert.match(css, /\.jobs-stale \{ color: var\(--wb-warn-fg\); \}/);
+  assert.ok(!/animation/.test(/\.jobs-mark-stale \{[^}]*\}/.exec(css)?.[0] ?? ""), "the clock is static");
+  const viewerJson = readFileSync(join(process.cwd(), "media", "workbench", "viewers", "jobs", "viewer.json"), "utf8");
+  assert.match(viewerJson, /"staleAfter": "literal"/);
+});

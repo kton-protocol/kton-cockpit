@@ -677,6 +677,8 @@ dl.kton-card.kton-tiles > div { min-width: min(88px, 100%); }
 .jobs-mark-running { color: var(--wb-accent); animation: jobs-spin 1.2s linear infinite; }
 .jobs-mark-queued, .jobs-mark-cancelled { color: var(--wb-muted); }
 .jobs-mark-done { color: var(--wb-ok); }
+.jobs-mark-stale { color: var(--wb-warn-fg); }
+.jobs-stale { color: var(--wb-warn-fg); }
 @keyframes jobs-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .jobs-mark-running { animation: none; } }
 .jobs-none { display: grid; gap: 6px; }

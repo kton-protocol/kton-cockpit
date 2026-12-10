@@ -13,6 +13,8 @@ const MARKS = {
   done: '<path class="stroke" d="M3.5 8.6l3 3 6-7"/>',
   failed: '<circle class="fill" cx="8" cy="8" r="6"/><path class="cut" d="M5.6 5.6l4.8 4.8m0-4.8l-4.8 4.8"/>',
   cancelled: '<circle class="stroke" cx="8" cy="8" r="5.5"/><path class="stroke" d="M4.2 11.8l7.6-7.6"/>',
+  // a watch (a static clock): a running request that has had no update past its limit; not a failure, not a spinner
+  stale: '<circle class="stroke" cx="8" cy="8" r="5.5"/><path class="stroke" d="M8 4.8V8l2.2 1.6"/>',
   waiting: '<circle class="stroke" cx="8" cy="8" r="5.5"/><path class="stroke" d="M6.3 6.4a1.8 1.8 0 1 1 3.1 1.2c-.7.6-1.4.9-1.4 1.9"/><circle class="fill" cx="8" cy="11.5" r=".8"/>',
 };
 const WORDS = { running: "running", queued: "queued", done: "done", failed: "failed", cancelled: "cancelled", waiting: "waiting for answer" };
@@ -72,7 +74,7 @@ export function html(m, st, options, esc) {
     // line 1 is state · when (right) · target; line 2 is who, then the reason of a cancelled or failed job (the whole text is the tooltip)
     const by = [j.by ? `${esc(j.by)}${j.other ? ' <span class="kton-muted">· other window</span>' : ""}` : "", j.why ? `<span class="kton-muted">${esc(j.why)}</span>` : ""].filter(Boolean).join(" · ");
     const tip = [j.word, j.when, j.target, j.by, j.whyRaw ?? j.why].filter(Boolean).join(" · ");
-    return `<li><button type="button" class="jobs-row${job && job.id === j.id ? " picked" : ""}" data-testid="jobs-row" data-job="${esc(j.id)}" data-state="${esc(j.state)}" title="${esc(tip)}"><span class="jobs-l1">${mark(j.state)}<span class="jobs-state">${esc(j.kind === "request" && j.why === "declined" ? "declined" : (WORDS[j.state] ?? j.word))}</span>${j.when ? `<span class="jobs-when">${esc(j.when)}</span>` : ""}${j.target ? `<span class="jobs-target">${esc(j.target)}</span>` : ""}</span>${by ? `<span class="jobs-l2">${by}</span>` : ""}</button></li>`;
+    return `<li><button type="button" class="jobs-row${job && job.id === j.id ? " picked" : ""}" data-testid="jobs-row" data-job="${esc(j.id)}" data-state="${esc(j.state)}" title="${esc(tip)}"><span class="jobs-l1">${mark(j.stale ? "stale" : j.state)}<span class="jobs-state">${esc(j.kind === "request" && j.why === "declined" ? "declined" : (WORDS[j.state] ?? j.word))}${j.stale ? ` · <span class="jobs-stale" data-testid="jobs-stale">no update for ${esc(j.stale.for)}</span>` : ""}</span>${j.when ? `<span class="jobs-when">${esc(j.when)}</span>` : ""}${j.target ? `<span class="jobs-target">${esc(j.target)}</span>` : ""}</span>${by ? `<span class="jobs-l2">${by}</span>` : ""}</button></li>`;
   };
   const acts = picked ? picked.acts : (m.nodes[0]?.acts ?? []);
   // only the acts this node can start get a button (the first primary); an act that needs values is a muted line under the empty line, never a button
@@ -91,7 +93,8 @@ export function html(m, st, options, esc) {
   const claimLink = (id, label) => (id ? `<button type="button" class="ghost jobs-claim" data-testid="jobs-claim" data-claim="${esc(id)}">${esc(label)} ${esc(short(id))}</button>` : "");
   const detail = job
     ? `<section class="jobs-detail" data-testid="jobs-detail" data-state="${esc(job.state)}"><button type="button" class="ghost jobs-back" data-testid="jobs-back">&lt; Back</button>` +
-      `<p class="jobs-answer" data-testid="jobs-answer">${mark(job.state)} ${esc(job.answer)}</p>` +
+      `<p class="jobs-answer" data-testid="jobs-answer">${mark(job.stale ? "stale" : job.state)} ${esc(job.answer)}</p>` +
+      (job.startedClaim ? `<p class="jobs-links" data-testid="jobs-started">${claimLink(job.startedClaim, "Started")}</p>` : "") +
       `<p class="jobs-meta kton-muted">${job.runId ? `<code class="jobs-chip" data-testid="jobs-run-id" title="${esc(job.runId)}">${esc(chipOf(job.runId))}</code> ` : ""}${job.start ? `started ${esc(clock(job.start))}${job.when ? ` (${esc(job.when)} ago)` : ""}` : job.when ? `${esc(job.when)} ago` : ""}${job.startedBy ? ` by ${esc(job.startedBy)}` : job.by ? ` ${esc(job.by)}` : ""}${job.slug ? ` · run <code class="jobs-chip" data-testid="jobs-slug">${esc(job.slug)}</code>` : ""}${job.other ? " · other window" : ""}${job.act ? ` · act ${esc(job.act)}` : ""}${job.history ? ` · ${esc(job.history)} earlier run${job.history === 1 ? "" : "s"}` : ""}</p>` +
       (job.request || job.answered ? `<p class="jobs-links" data-testid="jobs-links">${claimLink(job.request, "Request")}${job.request && job.answered ? " → " : ""}${claimLink(job.answered, "Answer")}</p>` : "") +
       (job.result ? `<p><button type="button" class="btn primary" data-testid="jobs-open-result" data-claim="${esc(job.result)}">Open result</button></p>` : "") +

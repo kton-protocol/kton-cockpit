@@ -31,8 +31,10 @@ export function requestPredicates(packages: Readonly<Record<string, MirrorPackag
     const pred = str(t.decl["predicate"]);
     if (!pred || !IRI.test(pred)) continue;
     if (str(t.decl["answers"])) answers.add(pred);
-    else if (obj(t.decl["fields"])?.["started"] !== undefined) started.add(pred);
-    if (answered.has(t.name) || obj(t.decl["fields"])?.["origin"] !== undefined) requests.add(pred);
+    // a request template (answered by another, or with the field origin) is never a started claim, whatever fields it has: a request about another request must not mark it running
+    const isRequest = answered.has(t.name) || obj(t.decl["fields"])?.["origin"] !== undefined;
+    if (!str(t.decl["answers"]) && !isRequest && obj(t.decl["fields"])?.["started"] !== undefined) started.add(pred);
+    if (isRequest) requests.add(pred);
   }
   return { requests: [...requests].sort(), answers: [...answers].sort(), started: [...started].sort() };
 }

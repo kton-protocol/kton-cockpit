@@ -2585,8 +2585,8 @@ if (seed.w?.proposal && selected("W")) {
     await until("the jobs block is shown", async () => (await count('[data-testid="jobs-node"]')) > 0, PT(60000));
     // with requests: the seeded one nobody answered, and the Request rerun W.8 asked (its origin names the units part): at least one waiting for answer
     const headerText = await textOf('[data-testid="jobs-header"]');
-    const waitingN = Number(/^(\d+) waiting for answer · 2 running · 1 queued$/.exec(headerText)?.[1] ?? 0);
-    check(requests ? waitingN >= 1 : headerText === "1 running · 1 queued", "the answer line says what needs a look: [N waiting for answer · ]running · 1 queued (the started request runs too)", requests ? "N >= 1 waiting for answer · 2 running · 1 queued" : "1 running · 1 queued", headerText);
+    const waitingN = Number(/^(\d+) waiting for answer · 3 running · 1 queued$/.exec(headerText)?.[1] ?? 0);
+    check(requests ? waitingN >= 1 : headerText === "1 running · 1 queued", "the answer line says what needs a look: [N waiting for answer · ]running · 1 queued (the started requests run too, one of them stale)", requests ? "N >= 1 waiting for answer · 3 running · 1 queued" : "1 running · 1 queued", headerText);
     // the node that holds the jobs has the badge of its strongest state (running) with its mark and word; the others show nothing
     const nodes = () => read((f) => f.locator('[data-testid="jobs-node"]').evaluateAll((els) => els.map((e) => ({ id: e.getAttribute("data-node"), badge: e.querySelector('[data-testid="jobs-badge"]')?.getAttribute("data-state") ?? "", text: (e.textContent || "").replace(/\s+/g, " ").trim(), mark: !!e.querySelector("svg.jobs-mark") }))));
     const all = await nodes();
@@ -2677,6 +2677,17 @@ if (seed.w?.proposal && selected("W")) {
       const waitingRow = await read((f) => f.locator('[data-testid="jobs-row"]').first().evaluate((e) => ({ word: e.querySelector(".jobs-state")?.textContent?.trim() ?? "", when: e.querySelector(".jobs-when")?.textContent?.trim() ?? "", line2: e.querySelector(".jobs-l2")?.textContent?.trim() ?? "" })));
       check(waitingRow.word === "waiting for answer" && /^\d+ (min|h|d)$|^now$/.test(waitingRow.when) && /^by qa-decider/.test(waitingRow.line2), "a request with no answer: 'waiting for answer', its age on the right, who asked on line 2", "waiting for answer · <age> · by qa-decider", waitingRow);
       await snapWide("1600-waiting");
+      // a started request with no update past the limit (24 h by default): "running · no update for 2 d", a static clock, the badge still running
+      const capture = (await nodes()).find((n) => /^capture(?![a-z])/.test(n.text));
+      check(!!capture && capture.badge === "running", "a stale request's node keeps the running badge", "capture: running", capture);
+      await click(`[data-testid="jobs-node"][data-node="${capture.id}"]`);
+      await until("the stale request is listed", async () => (await count('[data-testid="jobs-row"][data-state="running"]')) === 1, PT(60000));
+      const staleRow = await read((f) => f.locator('[data-testid="jobs-row"]').first().evaluate((e) => ({ stale: e.querySelector('[data-testid="jobs-stale"]')?.textContent?.trim() ?? "", mark: e.querySelector("svg.jobs-mark")?.getAttribute("class") ?? "", word: e.querySelector(".jobs-state")?.textContent?.replace(/\s+/g, " ").trim() ?? "" })));
+      check(staleRow.stale === "no update for 2 d" && /jobs-mark-stale/.test(staleRow.mark) && /^running · no update for 2 d$/.test(staleRow.word), "the row reads 'running · no update for 2 d', with a static clock, not the spinner", "running · no update for 2 d; jobs-mark-stale", staleRow);
+      await snapWide("1600-stale");
+      await click('[data-testid="jobs-row"][data-state="running"]');
+      await until("the detail of the stale request", async () => (await count('[data-testid="jobs-detail"]')) === 1, PT(30000));
+      check(/· running · no update for 2 d$/.test(await textOf('[data-testid="jobs-answer"]')) && /^Started [0-9a-f]{8}$/.test(await textOf('[data-testid="jobs-started"]')), "the detail repeats it, with the started claim as a Claim-page link", "… · running · no update for 2 d; Started xxxxxxxx", [await textOf('[data-testid="jobs-answer"]'), await textOf('[data-testid="jobs-started"]')]);
       await click(`[data-testid="jobs-node"][data-node="${evidence.id}"]`);
       await until("the answered request is listed", async () => (await count('[data-testid="jobs-row"][data-state="done"]')) === 1, PT(60000));
       await click('[data-testid="jobs-row"][data-state="done"]');

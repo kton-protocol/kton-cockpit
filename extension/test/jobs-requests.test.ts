@@ -179,3 +179,48 @@ test("states: started and no answer is running since the started time (state wor
   assert.equal(declined.jobs[0]?.state, "cancelled");
   assert.equal(model(joinRequests(reqs, [])).jobs[0]?.state, "waiting", "no started claim: waiting for answer as before");
 });
+
+test("a request template that also declares started is no started template (a request about another request must not mark it running)", () => {
+  const f = packages();
+  const p1 = f["p1"] as unknown as { templates: Record<string, { decl: Record<string, unknown> }> };
+  p1.templates["ask-thing"] = { decl: { predicate: "https://example.org/v/askThing", fields: { text: { type: "string" }, started: { type: "string" } } } };
+  p1.templates["orig-ask"] = { decl: { predicate: "https://example.org/v/origAsk", fields: { origin: { type: "string" }, started: { type: "string" } } } };
+  p1.templates["ask-started"] = { decl: { predicate: STARTED, fields: { started: { type: "string" } } } };
+  const p = requestPredicates(f);
+  assert.deepEqual(p.started, [STARTED], "ask-thing (answered by another) and orig-ask (origin) are requests, not started claims");
+  assert.ok(p.requests.includes("https://example.org/v/askThing") && p.requests.includes("https://example.org/v/origAsk"));
+});
+
+import { DEFAULT_STALE_MS, parseStaleAfter } from "../src/jobs/model.js";
+
+test("staleAfter: '90m', '12h', '3d' parse; anything else is ignored and the default (24 h) stands", () => {
+  assert.equal(parseStaleAfter("90m"), 90 * 60_000);
+  assert.equal(parseStaleAfter("12h"), 12 * 3600_000);
+  assert.equal(parseStaleAfter(" 3D "), 3 * 86_400_000);
+  for (const bad of ["", "3", "d", "0d", "-1d", "1.5d", "3 days", "3w", "9999d", "1e3d", undefined, null, 3, {}, ["3d"]]) assert.equal(parseStaleAfter(bad), undefined, `${JSON.stringify(bad)} is ignored`);
+  assert.equal(DEFAULT_STALE_MS, 24 * 3600_000);
+});
+
+const startedRow = (startedAt: string) => joinRequests([{ c: iri("1"), when: "2026-12-01T12:00:00Z", origin: ORIGIN }], [], [{ s: iri("a"), r: iri("1"), started: startedAt, by: "qa-runner" }]);
+const modelWith = (requests: ReturnType<typeof joinRequests>, options: Record<string, unknown>): JobsModel => {
+  const m = jobsModel({ loaded: { packages: packages() } as never, runs: [], requests, options: { root: "p1/c1", ...options }, defaultRoot: "p1/c1", now: NOW, me: "qa", mine: () => true });
+  assert.ok(m.ok);
+  return m as JobsModel;
+};
+
+test("stale: running with no update past the limit says 'no update for <age>' (24 h by default, the block's staleAfter otherwise), the badge stays running, a started claim within the limit is not stale", () => {
+  const fresh = modelWith(startedRow("2026-12-10T10:00:00Z"), {}).jobs[0];
+  assert.equal(fresh?.stale, undefined, "2 h old: within 24 h");
+  const old = modelWith(startedRow("2026-12-08T12:00:00Z"), {});
+  assert.deepEqual(old.jobs[0]?.stale, { for: "2 d" });
+  assert.equal(old.jobs[0]?.state, "running");
+  assert.equal(old.jobs[0]?.answer.endsWith("· running · no update for 2 d"), true);
+  assert.equal(old.jobs[0]?.startedClaim, id("a"));
+  assert.deepEqual(old.nodes.find((n) => n.name === "a")?.badge, { state: "running", word: "running", count: 1 }, "the badge stays running");
+  assert.equal(modelWith(startedRow("2026-12-08T12:00:00Z"), { staleAfter: "3d" }).jobs[0]?.stale, undefined, "within the block's own limit");
+  assert.deepEqual(modelWith(startedRow("2026-12-10T08:00:00Z"), { staleAfter: "3h" }).jobs[0]?.stale, { for: "4 h" });
+  assert.deepEqual(modelWith(startedRow("2026-12-08T12:00:00Z"), { staleAfter: "garbage" }).jobs[0]?.stale, { for: "2 d" }, "a bad value is ignored: the default");
+  // an answered request is no longer running: nothing is stale
+  const answered = joinRequests([{ c: iri("1"), origin: ORIGIN }], [{ a: iri("b"), ap: ABOUT, r: iri("1"), out: "done" }], [{ s: iri("a"), r: iri("1"), started: "2026-12-01T00:00:00Z" }]);
+  assert.equal(modelWith(answered, {}).jobs[0]?.stale, undefined);
+});
