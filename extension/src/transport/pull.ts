@@ -43,3 +43,34 @@ export function parsePull(stdout: string, stderr: string): PullResult {
   }
   return { changed, ok, failed, lines };
 }
+
+/**
+ * `federation pull --json` (kton-cockpit #590): one JSON array, one entry per source tried, `{source, kind, from?, to?, moved, error?}` with `error` a refusal
+ * `{code: "source.pull-failed", clause, reason}`. Undefined when the text is no such array (a refusal, or an older cockpit's text).
+ */
+export function parsePullJson(stdout: string): PullResult | undefined {
+  let v: unknown;
+  try {
+    v = JSON.parse(stdout);
+  } catch {
+    return undefined;
+  }
+  if (!Array.isArray(v)) return undefined;
+  const ok: string[] = [];
+  const changed: string[] = [];
+  const failed: Array<{ source: string; reason: string }> = [];
+  for (const e of v) {
+    const o = e && typeof e === "object" ? (e as Record<string, unknown>) : undefined;
+    const source = typeof o?.["source"] === "string" ? (o["source"] as string) : "";
+    if (!o || !source) continue;
+    const err = o["error"] && typeof o["error"] === "object" ? (o["error"] as Record<string, unknown>) : undefined;
+    if (err) {
+      const reason = typeof err["reason"] === "string" && err["reason"] ? (err["reason"] as string) : typeof err["clause"] === "string" ? (err["clause"] as string) : "the pull failed";
+      failed.push({ source, reason });
+      continue;
+    }
+    ok.push(source);
+    if (o["moved"] === true) changed.push(source);
+  }
+  return { changed, ok, failed, lines: [] };
+}

@@ -395,8 +395,11 @@ export class Workbench {
     await this.readSurfaces();
     this.scheduler.add("inbox", this.cfg.pollSeconds * 1000, () => this.refresh());
     // the window's own pull of its git federation sources (it does nothing without one): its own job, so a new push arrives within the interval, not the poll's
-    const pullEvery = this.cfg.federationPullSeconds ?? 60;
-    if (pullEvery >= 1) this.scheduler.add("federation-pull", pullEvery * 1000, () => this.pullSources());
+    // the window's own pull job: not on a connection whose serve pulls (initialize's events.pullMs, kton-cockpit #590: a window does not pull twice, two windows do not double the pulls)
+    void this.detectServedPull().then(() => {
+      const pullEvery = this.cfg.federationPullSeconds ?? 60;
+      if (!this.servePulls && !this.stopped && pullEvery >= 1) this.scheduler.add("federation-pull", pullEvery * 1000, () => this.pullSources());
+    });
     void this.refreshRuns();
     if (this.cfg.events) void this.listen(this.cfg.events);
   }
@@ -427,7 +430,20 @@ export class Workbench {
    */
   private async listen(src: EventsSource): Promise<void> {
     try {
-      await src.events({ run: (ev) => { this.runEvents = true; this.runs.apply(ev); this.showJobsStatus(); }, moved: (ev) => this.moved(ev), pulled: () => { void this.packages.incoming.refresh(); this.transportDue = true; }, pullFailed: (ev) => this.transport.pullFailed(ev), state: (live) => this.setLive(live) });
+      await src.events({ run: (ev) => { this.runEvents = true; this.runs.apply(ev); this.showJobsStatus(); }, moved: (ev) => this.moved(ev), pulled: (ev) => {
+          void this.packages.incoming.refresh();
+          this.transportDue = true;
+          // serve pulled: the inbox is read again for what came, and the source is good (a failure of it is over)
+          if (this.servePulls) {
+            this.pullGood(ev.source);
+            this.host.log(`federation pull: ${ev.source} moved (serve); reading the inbox again`);
+            void this.scheduler.runNow("inbox");
+          }
+        },
+        pullFailed: (ev) => {
+          this.transport.pullFailed(ev);
+          if (this.servePulls) this.servedFailed(ev);
+        }, state: (live) => this.setLive(live) });
     } catch {
       // the connection did not start: the poll goes on, and the window's own requests report why
     }
@@ -619,11 +635,13 @@ export class Workbench {
             this.problems.clear(`pull:${n}`);
           }
         }
-        // a window that starts on git sources reads what they hold now, not after the first interval
+        // a window that starts on git sources reads what they hold now, not after the first interval (serve does that itself when it pulls)
         if (this.gitSources && !this.startPulled && (this.cfg.federationPullSeconds ?? 60) > 0) {
           this.startPulled = true;
-          void this.pullSources();
+          void this.detectServedPull().then(() => this.pullSources());
         }
+        // a failure serve reported: the source is good again when the listing's last pull of it was
+        for (const n of [...this.serveFailing.keys()]) if (f.value.find((x) => x.name === n)?.pull?.ok) this.pullGood(n);
       }
     } catch {
       // the listing could not be read: the item keeps what it knew
@@ -654,7 +672,7 @@ export class Workbench {
    */
   private async pullSources(): Promise<void> {
     const t = this.t;
-    if (!this.gitSources || this.pulling || !t.federationPull) return;
+    if (this.servePulls || !this.gitSources || this.pulling || !t.federationPull) return;
     const now = this.pullClock();
     const base = (this.cfg.federationPullSeconds ?? 60) * 1000;
     const due = this.gitNames.filter((n) => (this.pullState.get(n)?.nextAt ?? 0) <= now);
@@ -694,7 +712,59 @@ export class Workbench {
     }
   }
 
+  /** whether serve pulls the federation sources for this connection (asked once): then the window runs no pull of its own and reads the events */
+  private servePulls = false;
+  private servedDetected: Promise<void> | undefined;
+  private detectServedPull(): Promise<void> {
+    this.servedDetected ??= (async () => {
+      try {
+        this.servePulls = (await this.t.federationServed?.()) === true;
+      } catch {
+        this.servePulls = false;
+      }
+    })();
+    return this.servedDetected;
+  }
+  /** per source serve reported failing (sourcePullFailed, once per distinct failure): since when, why, and whether its problem is set */
+  private readonly serveFailing = new Map<string, { since: number; reason: string; reported: boolean }>();
+
+  /**
+   * A source serve could not pull. Serve retries every pullMs and says each distinct failure once, so "the second failure in a row" cannot be counted from the events:
+   * the problem is set when the source is still failing one pullMs after the first report (the next attempt failed too, or failed the same way), and it goes when
+   * the listing says the last pull was good or a sourcePulled comes. The reason goes to the output channel once per change; never a toast. Serve does not back off.
+   */
+  private servedFailed(ev: { source: string; error: string }): void {
+    const was = this.serveFailing.get(ev.source);
+    if (!was) this.serveFailing.set(ev.source, { since: this.pullClock(), reason: ev.error, reported: false });
+    else if (was.reason !== ev.error) this.serveFailing.set(ev.source, { ...was, reason: ev.error });
+    if (this.pullLogged.get(ev.source) !== ev.error) {
+      this.pullLogged.set(ev.source, ev.error);
+      this.host.log(`federation pull: ${ev.source} can't be pulled: ${ev.error}`);
+    }
+    const now = this.serveFailing.get(ev.source);
+    if (now?.reported) this.reportPullProblem(ev.source, ev.error);
+  }
+
+  /** A poll tick while a failure is open: the problem when it has lasted a pull interval, and the listing read again to see whether it is over. */
+  private checkServedFailures(): void {
+    if (!this.serveFailing.size) return;
+    const every = Math.max(10_000, (this.cfg.federationPullSeconds ?? 60) * 1000);
+    const now = this.pullClock();
+    for (const [name, f] of this.serveFailing) {
+      if (!f.reported && now - f.since >= every) {
+        f.reported = true;
+        this.reportPullProblem(name, f.reason);
+      }
+    }
+    void this.refreshTransport();
+  }
+
+  private reportPullProblem(name: string, reason: string): void {
+    this.problems.report({ key: `pull:${name}`, kind: "source", where: name, message: `${name} can't be pulled: ${firstClause(reason)}`, lines: [`${name} can't be pulled: ${reason}`] });
+  }
+
   private pullGood(name: string): void {
+    this.serveFailing.delete(name);
     this.pullState.delete(name);
     this.pullLogged.delete(name);
     this.problems.clear(`pull:${name}`);
@@ -708,8 +778,7 @@ export class Workbench {
       this.host.log(`federation pull: ${name} can't be pulled: ${reason}`);
     }
     if (fails >= 2) {
-      const message = `${name} can't be pulled: ${firstClause(reason)}`;
-      this.problems.report({ key: `pull:${name}`, kind: "source", where: name, message, lines: [`${name} can't be pulled: ${reason}`] });
+      this.reportPullProblem(name, reason);
     }
   }
 
@@ -803,6 +872,7 @@ export class Workbench {
    * Without events every read runs on every tick.
    */
   async refresh(): Promise<void> {
+    this.checkServedFailures();
     void this.refreshRuns();
     // an open jobs block reads its request claims if they are due (at most one ask pair a tick, none while no block is open)
     void this.packages.refreshJobs();

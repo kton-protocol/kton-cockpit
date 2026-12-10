@@ -66,3 +66,51 @@ test("the command line transport: one source failed (exit 1) and the others move
   assert.ok(!n.ok);
   assert.equal(!n.ok && n.refusal.reason, "cockpit: no source to pull");
 });
+
+import { parsePullJson } from "../src/transport/pull.js";
+
+test("parsePullJson: one entry per source; moved ones, failed ones with their reason (reason, else clause); anything that is no array is undefined", () => {
+  const r = parsePullJson(JSON.stringify([
+    { source: "user-a", kind: "git", from: "abc", to: "def", moved: true },
+    { source: "user-b", kind: "git", moved: false },
+    { source: "user-c", kind: "git", moved: false, error: { code: "source.pull-failed", clause: "SPEC §9.8", reason: "git fetch: fatal: nope\nsecond line" } },
+    { source: "user-d", kind: "git", moved: false, error: { code: "source.pull-failed", clause: "git fetch" } },
+    { kind: "git" },
+    "junk",
+  ]));
+  assert.deepEqual(r?.ok, ["user-a", "user-b"]);
+  assert.deepEqual(r?.changed, ["user-a"]);
+  assert.deepEqual(r?.failed, [{ source: "user-c", reason: "git fetch: fatal: nope\nsecond line" }, { source: "user-d", reason: "git fetch" }]);
+  assert.equal(parsePullJson('{"code":"source.none","reason":"nothing to pull"}'), undefined);
+  assert.equal(parsePullJson("user-a  up to date"), undefined);
+  assert.equal(parsePullJson(""), undefined);
+});
+
+function cockpitWithFeatures(features: string[], pullOut: string, code = 0): { t: CliTransport; argv: () => string[] } {
+  const dir = mkdtempSync(join(tmpdir(), "pullj-"));
+  const bin = join(dir, "cockpit");
+  writeFileSync(`${dir}/pull.out`, pullOut);
+  writeFileSync(bin, `#!/bin/sh\necho "$@" >> "$0.argv"\nif [ "$1" = version ]; then echo '${JSON.stringify({ cockpit: "v0.x", features })}'; exit 0; fi\ncat ${dir}/pull.out\nexit ${code}\n`);
+  chmodSync(bin, 0o755);
+  return { t: new CliTransport({ executable: bin, cwd: dir }), argv: () => readFileSync(`${bin}.argv`, "utf8").trim().split("\n") };
+}
+
+test("the command line transport with the feature federation.pull asks for --json and reads the list; a failed source is a result (exit 1); without the feature it is the text as before", async () => {
+  const list = JSON.stringify([{ source: "user-a", kind: "git", moved: true, to: "abc" }, { source: "user-b", kind: "git", moved: false, error: { code: "source.pull-failed", clause: "x", reason: "unreachable" } }]);
+  const withFeature = cockpitWithFeatures(["runs", "federation.pull"], list, 1);
+  const r = await withFeature.t.federationPull("user-b");
+  assert.ok(r.ok);
+  assert.deepEqual(r.ok && r.value.changed, ["user-a"]);
+  assert.deepEqual(r.ok && r.value.failed, [{ source: "user-b", reason: "unreachable" }]);
+  assert.ok(withFeature.argv().includes("federation pull user-b --json"), withFeature.argv().join(" | "));
+  const without = cockpitWithFeatures(["runs"], "user-a       now at abc (was def)\n", 0);
+  const o = await without.t.federationPull();
+  assert.ok(o.ok);
+  assert.deepEqual(o.ok && o.value.changed, ["user-a"]);
+  assert.ok(without.argv().includes("federation pull"), "the text form: no --json");
+  assert.ok(!without.argv().some((l) => l.includes("--json") && l.includes("pull")));
+  // nothing to pull is a refusal in JSON too (not an array)
+  const none = cockpitWithFeatures(["federation.pull"], '{"code":"source.none","reason":"no source to pull"}', 1);
+  const n = await none.t.federationPull();
+  assert.ok(!n.ok);
+});

@@ -73,6 +73,11 @@ function handle(m) {
       initialized = false;
       return send({ id, error: { code: -32602, message: "initialize: unknown field events" } });
     }
+    // an older cockpit decodes events strictly: {pullMs} is a field it does not know (FAKE_SERVE_NO_PULLMS)
+    if (params.events && typeof params.events === "object" && "pullMs" in params.events && process.env.FAKE_SERVE_NO_PULLMS) {
+      initialized = false;
+      return send({ id, error: { code: -32602, message: "initialize: unknown field pullMs" } });
+    }
     send({ id, result: { repoRoot: params.root, ...(process.env.FAKE_SERVE_METHODS ? { methods: process.env.FAKE_SERVE_METHODS.split(",") } : {}), ...(process.env.FAKE_SERVE_FEATURES !== undefined ? { cockpit: { features: process.env.FAKE_SERVE_FEATURES.split(",").filter(Boolean) } } : {}) } });
     if (params.events !== undefined && process.env.FAKE_SERVE_EVENTS) {
       JSON.parse(process.env.FAKE_SERVE_EVENTS).forEach((p, i) => setTimeout(() => send({ method: p.run ? `events/run${p.run[0].toUpperCase()}${p.run.slice(1)}` : p.pullFailed ? "events/sourcePullFailed" : p.pulled ? "events/sourcePulled" : p.said ? "events/said" : "events/indexMoved", params: p }), 30 * (i + 1)));

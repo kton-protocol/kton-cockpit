@@ -176,3 +176,50 @@ test("events: events/sourcePullFailed reaches the listener's pullFailed with the
     t.dispose();
   }
 });
+
+test("pullMs: asked inside events (at least 10 s) and serve pulling is known only from a cockpit that lists federation.pull; a cockpit that refuses the field is asked again with the events alone", async () => {
+  const a = transport({ FAKE_SERVE_FEATURES: "runs,federation.pull" }, { pullMs: 3000 });
+  try {
+    await a.t.events(listener().l);
+    assert.deepEqual(a.inits()[0]?.params?.["events"], { pullMs: 10_000 }, "never under 10 s");
+    assert.equal(await a.t.federationServed(), true);
+  } finally {
+    a.t.dispose();
+  }
+  const b = transport({ FAKE_SERVE_FEATURES: "runs,federation.pull" }, { intervalMs: 2000, pullMs: 60_000 });
+  try {
+    await b.t.events(listener().l);
+    assert.deepEqual(b.inits()[0]?.params?.["events"], { intervalMs: 2000, pullMs: 60_000 });
+  } finally {
+    b.t.dispose();
+  }
+  // asked for but the cockpit lists no federation.pull: serve does not pull for us
+  const c = transport({ FAKE_SERVE_FEATURES: "runs" }, { pullMs: 60_000 });
+  try {
+    await c.t.events(listener().l);
+    assert.equal(await c.t.federationServed(), false);
+  } finally {
+    c.t.dispose();
+  }
+  // an older cockpit refuses pullMs: initialize is asked again with events: true, the events work, serve does not pull
+  const d = transport({ FAKE_SERVE_NO_PULLMS: "1" }, { pullMs: 60_000 });
+  try {
+    assert.equal(await d.t.events(listener().l), true);
+    const i = d.inits();
+    assert.equal(i.length, 2);
+    assert.deepEqual(i[0]?.params?.["events"], { pullMs: 60_000 });
+    assert.equal(i[1]?.params?.["events"], true);
+    assert.equal(await d.t.federationServed(), false);
+  } finally {
+    d.t.dispose();
+  }
+  // events without pullMs (the setting at 0): nothing about pulls is asked
+  const e = transport({ FAKE_SERVE_FEATURES: "federation.pull" }, true);
+  try {
+    await e.t.events(listener().l);
+    assert.equal(e.inits()[0]?.params?.["events"], true);
+    assert.equal(await e.t.federationServed(), false);
+  } finally {
+    e.t.dispose();
+  }
+});

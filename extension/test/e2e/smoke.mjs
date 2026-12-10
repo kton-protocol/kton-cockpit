@@ -3182,6 +3182,11 @@ if (process.env.ONLY?.split(",").includes("G") && existsSync(`${WORK}/gitfed.jso
     check(!/hub/i.test(log), "the output channel never mentions a hub", "no hub", log.match(/.{0,60}hub.{0,60}/i)?.[0]);
     const pullLines = log.split("\n").filter((l) => /federation pull/.test(l));
     timings.logLines = pullLines.slice(-6);
+    // who pulled: with the feature federation.pull on stdio, serve (initialize's pullMs): the window ran no pull of its own; otherwise the window's own pull ("moved (<n> ms)")
+    const features = JSON.parse((await cockpit(["version", "--json"])).stdout).features ?? [];
+    const served = timings.transport === "stdio" && features.includes("federation.pull");
+    timings.pulledBy = served ? "serve (pullMs)" : "the window (federation pull)";
+    check(served ? /moved \(serve\)/.test(log) && !/moved \(\d+ ms\)/.test(log) : /moved \(\d+ ms\)/.test(log) && !/moved \(serve\)/.test(log), served ? "serve pulled and the window ran no federation pull" : "the window pulled itself (this transport or cockpit has no serve pull)", served ? "moved (serve) only" : "moved (N ms) only", pullLines.slice(-6));
     const listed = JSON.parse((await cockpit(["federation", "list", "--json"], undefined, { repo: "repo-g" })).stdout);
     check(listed.every((x) => x.kind === "git" && /^file:\/\//.test(x.url ?? "")), "the setup lists git sources only", "git/file:// only", listed.map((x) => [x.name, x.kind, x.url]));
     writeFileSync(`${OUT}/gitfed-timings.json`, JSON.stringify(timings, null, 2));
