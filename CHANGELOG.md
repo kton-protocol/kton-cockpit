@@ -14,8 +14,10 @@ read never creates the own registry (#563). `serve` pulls the federation sources
 `say` names another writer's scope head (#558) and a `ref` to nothing it can see (#566), and a `ref` takes a CURIE
 the alias file resolves (#576); text output prints ids whole (#566). Run events carry `start`/`end` and the feature
 `runs` (#562); `workflow propose` names an input of ambiguous origin (#579); `scope seal` finds a child seeded here
-without a `claims.scopes` entry (#592). kton is pinned at v0.5.6, ktonpkg at v0.12.0. CI gives every full test run
-30 minutes. Workbench changes (job monitor, git federation sources). Reviewed by kton-review.
+without a `claims.scopes` entry (#592). kton is pinned at v0.5.6, ktonpkg at v0.12.0. A test pins that
+`repo.branch` names the checkout range's tracking ref (#589); CI gives every full test run 30 minutes. The session
+build gains the recorder check-out module, and the workbench a job monitor and git federation sources in the window
+(below). Reviewed by kton-review.
 
 ### Migrating from v0.5.29
 
@@ -29,6 +31,29 @@ without a `claims.scopes` entry (#592). kton is pinned at v0.5.6, ktonpkg at v0.
 - **A write now commits `.kton/keys/self/*.pub`** (#591): the first signed write after `keygen` takes the
   checkout's public keys with it. A repository whose `.gitignore` ignores `*.pub` keeps them out and gets one
   warning per write, never a failed write.
+
+### Session build (recorder/)
+
+- **The recorder check-out module** (#564, cockpit-runtime): `cockpit recorder story`, `checkout`, `open` and
+  `compare` over the core's `Foton`, `FetchFoton` and `Status`.
+- **The check-out verbs read past an unreadable federation source and say so** (#565, #567, #572): a story, and
+  every answer built from `Foton`/`FetchFoton`, names the sources it could not read (`unreadSources`).
+- **Acceptance results for the recorder check-out on main** (#597).
+
+### Workbench (extension/)
+
+- A job monitor: the jobs tree and run placement with a print command, runs carrying their origin behind the
+  `runs` feature, a jobs-running status item, the jobs block (tree with state badges, list, detail, empty
+  state), request jobs read as claims from a started claim until their answer, a stale running request said, no
+  button for an act that needs values, run acts saying they stop with the window (#561, #568, #573, #580, #581,
+  #582, #583, #584, #585).
+- Git federation sources in the window: the window pulls them (e2e flow G: lanes claims only through git
+  sources), a source that can't be pulled is one quiet problem with backoff, and with `federation.pull` serve
+  pulls them and the CLI reads `federation pull --json` (#586, #593, #595).
+- A block names the federation sources it couldn't read (`unreadSources`), cleared only by a federated answer
+  (#569, #577); the reviews-waiting view counts commits waiting per lane (#587); a package version's seal day in
+  the row tooltip, the package detail and the installed-not-loaded state (#588); kton-web re-pinned (#573); e2e
+  flakes W.9, W.13 and S7.1 fixed (#577).
 
 ### Added
 
