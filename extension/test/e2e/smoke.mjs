@@ -2661,8 +2661,8 @@ if (seed.w?.proposal && selected("W")) {
     check(fills.length > 0 && fills.every((c) => c === "rgba(0, 0, 0, 0)" || c === "transparent"), "wide: tree rows have no fill, only the picked one is marked", "transparent", fills);
     if (requests) {
       // a request nobody answered: "waiting for answer" with its age, the badge of its node, and the node above it shows the strongest state below (waiting outranks running)
-      const where = (await nodes()).find((n) => /^where\b/.test(n.text));
-      const evidence = (await nodes()).find((n) => /^evidence\b/.test(n.text));
+      const where = (await nodes()).find((n) => /^where(?![a-z])/.test(n.text));
+      const evidence = (await nodes()).find((n) => /^evidence(?![a-z])/.test(n.text));
       check(!!where && where.badge === "waiting" && /waiting for answer/.test(where.text) && !!evidence && evidence.badge === "done", "the nodes the requests name carry their badges: waiting for answer, done", "where: waiting, evidence: done", [where, evidence]);
       await click(`[data-testid="jobs-node"][data-node="${where.id}"]`);
       await until("the waiting request is listed", async () => (await count('[data-testid="jobs-row"][data-state="waiting"]')) === 1, PT(60000));
@@ -2686,7 +2686,7 @@ if (seed.w?.proposal && selected("W")) {
     await snapWide("1600-empty");
     // a node that offers acts: `units` has the Request rerun act (qa.owner's rerun-requested declares the optional field `origin`, so it is a request); a request asks its
     // fields, so it has no button, only a muted line
-    const withActs = (await nodes()).find((n) => /^units\b/.test(n.text));
+    const withActs = (await nodes()).find((n) => /^units(?![a-z])/.test(n.text));
     check(!!withActs, "the e2e package has a node that offers an act (units)", "a node named units", (await nodes()).map((n) => n.text));
     await click(`[data-testid="jobs-node"][data-node="${withActs.id}"]`);
     // the Request rerun W.8 asked is a job of this node: with the requests switched off the node has none, and its act shows
