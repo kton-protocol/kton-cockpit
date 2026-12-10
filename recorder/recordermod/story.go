@@ -18,6 +18,10 @@ type story struct {
 	Steps []storyStep `json:"steps"`
 	// NotRead are the federation sources the answers behind this story could not read: it may be partial.
 	NotRead []unreadSource `json:"notRead"`
+	// PublishedAs names, for every record of this story that was rebuilt here under its own id (the improve
+	// steps store), the foton it was published as: the id its publisher and everyone else use. From the
+	// backend's step, not signed here.
+	PublishedAs map[string]string `json:"publishedAs,omitempty"`
 }
 
 type storyStep struct {
@@ -97,6 +101,7 @@ func cmdStory(ctx context.Context, args []string) error {
 		add(id, "read")
 	}
 	s.NotRead = notRead()
+	s.PublishedAs = publishedAs(ctx, root, s.Steps)
 	if o.json {
 		return printJSON(s)
 	}
@@ -108,6 +113,12 @@ func cmdStory(ctx context.Context, args []string) error {
 		return nil
 	}
 	fmt.Printf("%s  %s\n", s.Path, short(s.Hash))
+	name := func(id string) string { // a record's short id, and the foton it was published as
+		if p, ok := s.PublishedAs[id]; ok {
+			return short(id) + " (published as " + short(p) + ")"
+		}
+		return short(id)
+	}
 	for _, st := range s.Steps {
 		fmt.Printf("  %s %s  %s\n", st.Role, short(st.ID), st.Cmd)
 		from := ""
@@ -118,10 +129,10 @@ func cmdStory(ctx context.Context, args []string) error {
 			fmt.Printf("      published as %s  (from the step)\n", short(st.Published))
 		}
 		for _, b := range st.BasedOn {
-			fmt.Printf("      based on   %s\n", short(b))
+			fmt.Printf("      based on   %s\n", name(b))
 		}
 		if st.StepBasedOn != "" {
-			fmt.Printf("      based on   %s  (from the step)\n", short(st.StepBasedOn))
+			fmt.Printf("      based on   %s  (from the step)\n", name(st.StepBasedOn))
 		}
 		for _, d := range st.Description {
 			fmt.Printf("      describes  %s%s\n", d, from)
@@ -132,7 +143,7 @@ func cmdStory(ctx context.Context, args []string) error {
 		for _, in := range st.Inputs {
 			line := fmt.Sprintf("      in %s", in.Path)
 			if in.Used != "" {
-				line += "  used " + short(in.Used)
+				line += "  used " + name(in.Used)
 			}
 			switch {
 			case in.HereHash == "":
@@ -140,7 +151,7 @@ func cmdStory(ctx context.Context, args []string) error {
 			case sameHash(in.HereHash, in.Hash):
 				line += "  (same here)"
 			case in.Here != "":
-				line += "  here " + short(in.Here)
+				line += "  here " + name(in.Here)
 			default:
 				line += "  (differs here, unpublished)"
 			}
@@ -230,4 +241,37 @@ func value(o any) string {
 		}
 	}
 	return ""
+}
+
+// publishedAs asks the backend, for every record a story names, which foton it was published as, when that
+// differs from the record (a record rebuilt here under its own id); git has none.
+func publishedAs(ctx context.Context, root string, steps []storyStep) map[string]string {
+	if _, ok := currentResolver().(StoryReader); !ok {
+		return nil
+	}
+	ids := map[string]bool{}
+	for _, st := range steps {
+		ids[st.ID] = true
+		ids[st.StepBasedOn] = true
+		for _, b := range st.BasedOn {
+			ids[b] = true
+		}
+		for _, in := range st.Inputs {
+			ids[in.Used] = true
+			ids[in.Here] = true
+		}
+	}
+	out := map[string]string{}
+	for id := range ids {
+		if id == "" {
+			continue
+		}
+		if w, ok := stepWords(ctx, root, id); ok && w.Published != "" && w.Published != id {
+			out[id] = w.Published
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
 }
