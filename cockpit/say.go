@@ -654,38 +654,15 @@ func resolveChainOf(ctx context.Context, r *binaries.Runner, cfg *config.Config,
 	if name == "" {
 		return nil, nil, false, ""
 	}
-	scope, configured, ok := cfg.ScopeID(name)
-	if !ok {
-		// A scope this repository opened for an installation (`cockpit install`) is named by its
-		// seed and needs no configuration entry: install is the operator's act that opened it. It is
-		// found by the seed of the key the claim is signed with (install --as seeds it with that key),
-		// else by the checkout's own seed, as before --as.
-		keys := []string{ownKey}
-		if ownKey != cfg.NektonKey {
-			keys = append(keys, cfg.NektonKey)
-		}
-		for _, k := range keys {
-			own, err := r.OwnScope(ctx, name, k)
-			if err != nil {
-				return nil, nil, false, err.Error()
-			}
-			if own != "" {
-				scope, ok = own, true
-				break
-			}
-		}
+	// An installation's scope is found by the seed of the key the claim is signed with (install --as
+	// seeds it with that key), else by the checkout's own seed, as before --as.
+	keys := []string{ownKey}
+	if ownKey != cfg.NektonKey {
+		keys = append(keys, cfg.NektonKey)
 	}
-	if !ok {
-		if len(configured) == 0 {
-			return nil, nil, false, fmt.Sprintf(
-				"this repo configures no claim scopes, so %q cannot be one of them. A scope is opened by an "+
-					"operator (`nekton seed <name> --sign <key> --add --print-id`) and listed in claims.scopes; "+
-					"a claim written without a scope stands on its own.", name)
-		}
-		// Named rather than matched as empty, for the reason SPEC §9.2 refuses an unknown filter value: a
-		// typo that quietly wrote somewhere else, or nowhere, reads like a decision.
-		return nil, nil, false, fmt.Sprintf("no claim scope named %q in this repo's config; it has: %s",
-			name, strings.Join(configured, ", "))
+	scope, why := scopeNamed(ctx, r, cfg, name, keys...)
+	if why != "" {
+		return nil, nil, false, why
 	}
 	head, viaKernel, err := scopeHead(ctx, r, scope)
 	if err != nil {
@@ -701,6 +678,52 @@ func resolveChainOf(ctx context.Context, r *binaries.Runner, cfg *config.Config,
 	heads := append([]string(nil), head.Heads...)
 	sort.Strings(heads)
 	return &binaries.Chain{Scope: scope, Prev: heads[0]}, head, viaKernel, ""
+}
+
+// scopeNamed is the scope a claim, a seal or a seed's parent names: a name in claims.scopes, else a scope
+// this repository seeded under that name with one of keys, first key first. A scope opened by the operator
+// (`scope seed`, `install`) needs no configuration entry; any other name is refused, listing the configured
+// ones (SPEC §8.5). A scope id is not a name: the refusal says how to name one, whichever registry holds
+// its seed. why is empty when the scope was found.
+func scopeNamed(ctx context.Context, r *binaries.Runner, cfg *config.Config, name string, keys ...string) (id, why string) {
+	id, configured, ok := cfg.ScopeID(name)
+	if ok {
+		return id, ""
+	}
+	for _, k := range keys {
+		own, err := r.OwnScope(ctx, name, k)
+		if err != nil {
+			return "", err.Error()
+		}
+		if own != "" {
+			return own, ""
+		}
+	}
+	if _, isID := core.NormalizeContentHash(name); isID {
+		// A scope seeded elsewhere (a federation source's) is named here first: a claim names its scope
+		// by name, never by id, so a typo cannot quietly write somewhere else.
+		return "", fmt.Sprintf("%s is a scope id, and a claim names its scope by name (SPEC §8.5). To write into it, "+
+			"give it a name in claims.scopes (`cockpit config claims.scopes '{\"<name>\": %q}'`; its seed may be held by a "+
+			"federation source), or open a scope of your own under it: `cockpit scope seed <name> --parent %s`. "+
+			"Configured here: %s", name, name, name, listOrNone(configured))
+	}
+	if len(configured) == 0 {
+		return "", fmt.Sprintf(
+			"this repo configures no claim scopes, so %q cannot be one of them. A scope is opened by an "+
+				"operator (`nekton seed <name> --sign <key> --add --print-id`) and listed in claims.scopes; "+
+				"a claim written without a scope stands on its own.", name)
+	}
+	// Named rather than matched as empty, for the reason SPEC §9.2 refuses an unknown filter value: a
+	// typo that quietly wrote somewhere else, or nowhere, reads like a decision.
+	return "", fmt.Sprintf("no claim scope named %q in this repo's config; it has: %s",
+		name, strings.Join(configured, ", "))
+}
+
+func listOrNone(names []string) string {
+	if len(names) == 0 {
+		return "none"
+	}
+	return strings.Join(names, ", ")
 }
 
 // scopeHead reads the scope's head from the kernel: registry.ScopeHeads over the scope's file in the own

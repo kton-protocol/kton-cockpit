@@ -166,7 +166,7 @@ type ScopeSealResult struct {
 // matches what was recorded. Sealing twice is not a mistake, it is the ratchet — seal after the
 // rules are written, seal again after the work is done.
 //
-// Refusals: scope.unknown (not a configured name), scope.noparent (the seed names no parent),
+// Refusals: scope.unknown (neither a configured name nor one this checkout seeded), scope.noparent (the seed names no parent),
 // scope.parentmissing (the parent is not in this registry).
 func (c *Cockpit) ScopeSeal(ctx context.Context, req ScopeSealRequest) (*ScopeSealResult, error) {
 	cfg, err := config.Load(ctx, c.dir())
@@ -174,13 +174,13 @@ func (c *Cockpit) ScopeSeal(ctx context.Context, req ScopeSealRequest) (*ScopeSe
 		return nil, err
 	}
 	name := req.Name
-	child, configured, ok := cfg.ScopeID(name)
-	if !ok {
-		return nil, Refuse("scope.unknown", "SPEC §8.5", "no claim scope named %q in this repo's config; it has: %s",
-			name, strings.Join(configured, ", "))
-	}
-
 	r := binaries.New(cfg)
+	// A child this checkout seeded (`scope seed <name> --parent …`) is sealed by its name, as say writes into
+	// it, with or without a claims.scopes entry (SPEC §8.5).
+	child, why := scopeNamed(ctx, r, cfg, name, cfg.NektonKey)
+	if why != "" {
+		return nil, Refuse("scope.unknown", "SPEC §8.5", "%s", why)
+	}
 	if err := UnlockKeys(r, cfg.NektonKey); err != nil {
 		return nil, err
 	}

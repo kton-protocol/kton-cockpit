@@ -1187,13 +1187,23 @@ v0.5.6), and the union, when the head is read from it, holds it already.
 **A child scope per writer** is the pattern. `cockpit scope seed <name> --parent <scope> [--as <key>]`
 opens one per writer under the shared scope, in the writer's own checkout, and `say --scope <name> [--as
 <key>]` writes into it: a scope this repository seeded with the key a claim is signed with needs no
-`claims.scopes` entry. `cockpit scope seal <name>` records each child's head in the shared scope. Readers
-see the children together by their parent: `ask scope <name>` names it (`context`), and each child's claim
-graph carries `nk:parent` (docs/sparql.md, docs/scopes.md).
+`claims.scopes` entry. `cockpit scope seal <name>` records each child's head in the shared scope, and finds
+the child the same way: by `claims.scopes`, else by the seed this checkout's key made under that name.
+Readers see the children together by their parent: `ask scope <name>` names it (`context`), and each child's
+claim graph carries `nk:parent` (docs/sparql.md, docs/scopes.md).
+
+The shared scope may be seeded in another repository that this one reads as a federation source: a seed's
+id is its hash, so two seeds of one name in two registries are two scopes, and each writer's own child is
+how they meet. `--parent` takes that scope's id, and a seed, a claim or a seal that needs its head reads it
+from the union. A claim names its scope by name, never by id: a scope id given as the scope is refused
+(`scope.unknown`), and the refusal names both ways to write under it, a name for it in `claims.scopes` or a
+child of one's own under it (`scope seed <name> --parent <id>`).
 
 > **Checked by:** `TestSay_AHeadAnotherKeySignedIsNamedAndTheClaimStillStored`,
 > `TestSayBatch_AnotherWritersHeadIsNamedOncePerScope`, `TestSay_AHeldClaimSaysItWaitsOnTheOtherWritersHead`,
-> `TestShellSay_AnotherWritersHeadIsOneLineOnStderr`, `TestSay_AChildScopePerWriterNamesNoOtherWriter`.
+> `TestShellSay_AnotherWritersHeadIsOneLineOnStderr`, `TestSay_AChildScopePerWriterNamesNoOtherWriter`,
+> `TestSay_AScopeIDSeededElsewhereIsRefusedNamingHowToNameIt`,
+> `TestScope_AScopeSeededInASourceIsNamedOrHasAChildSealedByName`.
 
 **A caller MAY name the template it showed (`expectTemplate`, `expectRevision`).** `expectTemplate`
 is the `hash` `say --json` lists for the template: the sha256 of the template as `say` signs with it
