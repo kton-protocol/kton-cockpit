@@ -93,7 +93,7 @@ func TestScopeSeed_ParentIsAConfiguredNameOrAnId(t *testing.T) {
 }
 
 // Sealing is the ratchet: it can be repeated, it records the head in the parent, and a scope with no
-// parent or no configuration cannot be sealed.
+// parent, or a name this repository neither configures nor seeded, cannot be sealed.
 func TestScopeSeal_RatchetsAndRefusesWhereThereIsNoParent(t *testing.T) {
 	r := testrepo.New(t)
 	r.Use(t)
@@ -112,8 +112,9 @@ func TestScopeSeal_RatchetsAndRefusesWhereThereIsNoParent(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Not configured yet: scope.unknown, naming what is configured.
-	_, err = c.ScopeSeal(ctx, ScopeSealRequest{Name: "child"})
+	// A name neither configured nor seeded here: scope.unknown. The checkout's own child needs no
+	// configuration entry (TestScope_AScopeSeededInASourceIsNamedOrHasAChildSealedByName).
+	_, err = c.ScopeSeal(ctx, ScopeSealRequest{Name: "nosuch"})
 	wantScopeRefusal(t, err, "scope.unknown")
 
 	configureScopes(t, r, map[string]string{"parent": parent.ID, "child": child.ID, "orphan": orphan.ID})

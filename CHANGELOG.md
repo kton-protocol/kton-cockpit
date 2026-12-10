@@ -112,6 +112,15 @@
 
 ### Fixed
 
+- **`scope seal` finds a child this checkout seeded, as `say` does** (ui-shell, a window fed only by git
+  sources): `scope seed lanes-b --parent <id>` tells the operator to run `scope seal lanes-b`, and `say --scope
+  lanes-b` writes into it without a `claims.scopes` entry, but the seal refused `scope.unknown` until the name
+  was configured. It now finds the scope by `claims.scopes`, else by the seed the checkout's key made under that
+  name. A scope id given as `say`'s scope is still refused (`scope.unknown`: a claim names its scope by name),
+  and the refusal now says so and names both ways to write under a scope seeded elsewhere: a name for it in
+  `claims.scopes`, or `scope seed <name> --parent <id>`. Two seeds of one name are two scopes by design: the
+  id is the seed's hash (SPEC §8.5).
+
 - **A view built while a registry's stat read racy is taken again once the stat settles** (flake of
   `TestOxigraph_ARenamedKeyFileIsOneLabelUpdate`, about one run in twelve): a stat read within 50 ms of a file's
   ctime gives the view a key of its own, which no later query matches, so the next query patched a view nothing

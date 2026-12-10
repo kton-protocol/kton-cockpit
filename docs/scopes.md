@@ -36,6 +36,22 @@ named at birth or not at all. A scope a checkout seeded with the key a claim is 
 `cockpit scope seal review-mh` records the child's head in `review`, which makes a later rewind of the
 child detectable.
 
+## A shared scope seeded in another repository
+
+A scope's id is its seed's hash, so `scope seed lanes` in two registries opens two scopes, both called
+`lanes`. When the shared scope lives in a repository this one reads as a federation source, take its id
+from there and open the child under it; its head is read from the union:
+
+```sh
+cockpit scope seed lanes-b --parent sha256:<the id of user-a's lanes>
+cockpit say working-on results/fit.csv step=review --scope lanes-b
+cockpit scope seal lanes-b
+```
+
+`say --scope sha256:…` is refused: a claim names its scope by name. To write into the shared scope itself,
+give it a name here (`"claims": { "scopes": { "lanes": "sha256:…" } }`), and expect the line above about
+another writer's head.
+
 ## Reading the children together
 
 `cockpit ask scope review-mh` names its parent (`context`). Over the index, each child's claim graph
