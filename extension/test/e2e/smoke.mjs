@@ -3084,6 +3084,7 @@ if (process.env.ONLY?.split(",").includes("G") && existsSync(`${WORK}/gitfed.jso
   };
   setPull(0); // the window does not pull yet: what happens without it is measured first
   await warm("repo-g");
+  const openedAt = Date.now();
   await page.goto(URL.replace(/folder=[^&]*/, `folder=${encodeURIComponent(`${WORK}/repo-g`)}`));
   await page.locator(".monaco-workbench").waitFor({ timeout: 90000 });
   await views();
@@ -3102,6 +3103,7 @@ if (process.env.ONLY?.split(",").includes("G") && existsSync(`${WORK}/gitfed.jso
   await step("G", 2, "(a) the Inbox lists the seeded messages with the right count and signers; (c) Home's counts match", async () => {
     const want = ["Check the release notes", "Rotate the test certificate", "Confirm the test plan"];
     await until("Home and the inbox are drawn: three open messages", async () => { const t = await rowsText(); return want.every((w) => t.some((r) => r.includes(w))) && t.some((r) => /^Inbox\s*3 open$/.test(r)); }, PT(90000));
+    timings.firstViewSeconds = Number(((Date.now() - openedAt) / 1000).toFixed(1));
     const texts = await rowsText();
     check(!texts.some((r) => r.includes("Already answered")), "an answered announcement is not open", "not listed", texts.filter((r) => r.includes("Already")));
     check(texts.some((r) => /^Inbox\s*3 open$/.test(r)), "Home's Inbox counts the three open messages", "Inbox 3 open", texts.filter((r) => /^Inbox/.test(r)));
@@ -3143,8 +3145,12 @@ if (process.env.ONLY?.split(",").includes("G") && existsSync(`${WORK}/gitfed.jso
     const pulled = await cockpit(["federation", "pull"], undefined, { repo: "repo-g" });
     const pullMs = Date.now() - pull0;
     check(pulled.code === 0 && /user-b +now at/.test(pulled.stdout), "a federation pull from outside takes user-b's push in", "user-b now at …", pulled.stdout + pulled.stderr);
+    // the first ask after a pull: the index takes the new claims in (the sidecar's ask and the window's share the index)
+    const askT0 = Date.now();
+    await cockpit(["ask", "sparql", "-", "--results-json"], PREFIXES + "SELECT (COUNT(*) AS ?n) WHERE { ?c nk:predicate ?p }", { repo: "repo-g" });
+    const askMs = Date.now() - askT0;
     const viaPull = await arrivesIn("New message pushed by user-b", PT(120000));
-    timings.outsidePull = { pullMs, arrivedSeconds: viaPull };
+    timings.outsidePull = { pullMs, askAfterPullMs: askMs, arrivedSeconds: viaPull };
     check(viaPull !== null, "after the pull the message arrives (events or poll)", "arrives", timings.outsidePull);
     current.checks.push({ ok: true, message: `after a pull from outside: the pull took ${pullMs} ms, the message arrived ${viaPull?.toFixed(1)} s later (${timings.transport})` });
     // d3: the window pulls its git sources itself (kton.federation.pullSeconds): a message and an answer pushed from outside arrive on their own
