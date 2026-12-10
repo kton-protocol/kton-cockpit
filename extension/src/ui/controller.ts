@@ -74,6 +74,8 @@ export interface WorkbenchConfig {
   /** what the person opened, kept by the extension across rebuilds (see OpenedRefs); absent: this instance keeps its own */
   readonly openedRefs?: OpenedRefs;
   readonly pollSeconds: number;
+  /** how often the window pulls its git federation sources (a git source's copy changes only on a pull, ADR-027; serve never pulls); 0: never */
+  readonly federationPullSeconds?: number;
   /**
    * Where the cockpit's change events come from (the stdio transport, SPEC §12.5), when the window asks for them. With
    * them the index-driven reads wait for an event; the timed tick keeps the rest (see Workbench.refresh). Without them,
@@ -601,10 +603,50 @@ export class Workbench {
     }
     try {
       const f = await this.t.federationList();
-      if (f.ok) this.transport.setSources(f.value);
+      if (f.ok) {
+        this.transport.setSources(f.value);
+        this.gitSources = f.value.some((s) => s.kind === "git");
+        // a window that starts on git sources reads what they hold now, not after the first interval
+        this.pullSourcesIfDue();
+      }
     } catch {
       // the listing could not be read: the item keeps what it knew
     }
+  }
+
+  /** whether the federation listing has a git source: only then does the window pull */
+  private gitSources = false;
+  private pulledAt = 0;
+  private pulling = false;
+
+  /**
+   * A git federation source changes only when someone pulls it (ADR-027; `serve` never does), so a window that reads lanes claims through git sources
+   * pulls them itself: every `federationPullSeconds` (60 by default; 0 is never), in the background of the poll, never two at once. When a source moved,
+   * the inbox is read again at once (the change events of a serve connection follow the pull, and the poll without events reads everything anyway).
+   */
+  private pullSourcesIfDue(): void {
+    const every = (this.cfg.federationPullSeconds ?? 60) * 1000;
+    const t = this.t;
+    if (every <= 0 || !this.gitSources || this.pulling || !t.federationPull || Date.now() - this.pulledAt < every) return;
+    this.pulling = true;
+    const started = Date.now();
+    void t
+      .federationPull()
+      .then((r) => {
+        if (!r.ok) {
+          this.host.log(`federation pull: ${r.refusal.reason}`);
+          return;
+        }
+        if (r.value.changed.length) {
+          this.host.log(`federation pull: ${r.value.changed.join(", ")} moved (${Date.now() - started} ms); reading the inbox again`);
+          void this.scheduler.runNow("inbox");
+        }
+      })
+      .catch((e) => this.host.log(`federation pull failed: ${describe(e)}`))
+      .finally(() => {
+        this.pulledAt = Date.now();
+        this.pulling = false;
+      });
   }
 
   /** The user's Refresh: the poll job now, through the scheduler, so it never runs beside a poll. */
@@ -697,6 +739,7 @@ export class Workbench {
    * Without events every read runs on every tick.
    */
   async refresh(): Promise<void> {
+    this.pullSourcesIfDue();
     void this.refreshRuns();
     // an open jobs block reads its request claims if they are due (at most one ask pair a tick, none while no block is open)
     void this.packages.refreshJobs();

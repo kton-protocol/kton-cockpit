@@ -4115,3 +4115,51 @@ test("jobs: the status item's tooltip splits the running count into here and in 
   ev.run({ phase: "finished", id: "run-20261209T100000Z-abcdef0123456789", kind: "workflow", state: "succeeded" });
   assert.match(h.statusTip.get("jobs") ?? "", /^1 job running in another window\n/);
 });
+
+// ---- git federation sources are pulled by the window (ADR-027: a git source changes only on a pull, serve never pulls)
+const GIT_SOURCE = { name: "user-a", kind: "git", url: "file:///x/user-a.git", branch: "master", records: 0, claims: 3, verifiedRecords: 0, verifiedClaims: 3 };
+const idle = () => new Promise<void>((r) => setTimeout(r, 15));
+function pulling(kinds: string[], pull: () => Promise<unknown>) {
+  const t = new FakeTransport();
+  const o = t as unknown as Record<string, unknown>;
+  const calls: number[] = [];
+  o["federationList"] = async () => ({ ok: true, value: kinds.map((kind, i) => ({ ...GIT_SOURCE, name: `s${i}`, kind })) });
+  o["federationPull"] = async () => (calls.push(Date.now()), pull());
+  return { t, calls };
+}
+
+test("federation pull: a window with a git source pulls at its start and then every federationPullSeconds, never two at once; a moved source reads the inbox again", async () => {
+  const { t, calls } = pulling(["git"], async () => ({ ok: true, value: { changed: ["user-a"], lines: ["user-a  now at abc (was def)"] } }));
+  const { h, wb } = await setup({ federationPullSeconds: 3600 }, t);
+  await idle();
+  assert.equal(calls.length, 1, "pulled at the start, once the setup listing showed a git source");
+  assert.ok(h.logs.some((l) => /federation pull: user-a moved \(\d+ ms\); reading the inbox again/.test(l)), h.logs.join("\n"));
+  await wb.refresh();
+  await idle();
+  assert.equal(calls.length, 1, "the next tick is inside the interval: no pull");
+  const quick = pulling(["git"], async () => ({ ok: true, value: { changed: [], lines: ["user-a  up to date"] } }));
+  const w2 = await setup({ federationPullSeconds: 0.001 }, quick.t);
+  await idle();
+  await w2.wb.refresh();
+  await idle();
+  assert.ok(quick.calls.length >= 2, "an interval that has passed pulls again");
+  assert.ok(!w2.h.logs.some((l) => /moved/.test(l)), "nothing moved: no word, no extra read");
+});
+
+test("federation pull: never with the setting at 0, never without a git source, a failed pull is logged and the next tick tries again", async () => {
+  const off = pulling(["git"], async () => ({ ok: true, value: { changed: [], lines: [] } }));
+  await setup({ federationPullSeconds: 0 }, off.t);
+  await idle();
+  assert.equal(off.calls.length, 0, "0 is never");
+  const dir = pulling(["dir"], async () => ({ ok: true, value: { changed: [], lines: [] } }));
+  await setup({ federationPullSeconds: 60 }, dir.t);
+  await idle();
+  assert.equal(dir.calls.length, 0, "a dir source is read in place: nothing to pull");
+  const bad = pulling(["git"], async () => ({ ok: false, refusal: { code: "federation.pull", reason: "user-a: could not read the remote" } }));
+  const w = await setup({ federationPullSeconds: 0.001 }, bad.t);
+  await idle();
+  await w.wb.refresh();
+  await idle();
+  assert.ok(w.h.logs.some((l) => /federation pull: user-a: could not read the remote/.test(l)));
+  assert.ok(bad.calls.length >= 2, "tried again");
+});

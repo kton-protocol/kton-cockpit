@@ -381,6 +381,15 @@ export class CliTransport implements Transport {
   federationList(): Promise<Outcome<SourceStatus[]>> {
     return this.outcome(["federation", "list", "--json"], parseFederation);
   }
+  /** `federation pull`: the printed lines are `<name>  up to date` or `<name>  now at <sha> (was <sha>)`; a source that failed prints its reason and the command exits non-zero. */
+  async federationPull(): Promise<Outcome<{ changed: string[]; lines: string[] }>> {
+    const r = await this.run(["federation", "pull"]);
+    const lines = r.stdout.split("\n").map((l) => l.trimEnd()).filter(Boolean);
+    const changed = lines.filter((l) => / now at /.test(l)).map((l) => l.split(/\s+/)[0] as string);
+    if (r.code === 0) return { ok: true, value: { changed, lines } };
+    const reason = (r.stderr.trim() || lines.join("; ") || `exit ${r.code}`).split("\n")[0] as string;
+    return { ok: false, refusal: { code: "federation.pull", reason } };
+  }
   sessionWakes(): Promise<Outcome<WakeState[]>> {
     return this.outcome(["session", "wakes"], parseWakes);
   }
