@@ -258,7 +258,7 @@ which the cockpit MUST NOT read or write.
 - **Publish never writes `.kton/`**, and a container run sees it masked (§10.2).
 - **The public keys go with the first signed write.** `keygen` and `init` write tier self's public keys into
   the working tree only. Every persist, through any backend, MUST take with the paths it was given the regular
-  files named `*.pub` directly in `.kton/keys/self/`, and nothing else in that folder, so the write that carries
+  files named `*.pub` directly in `.kton/keys/self/`, and nothing else in that folder (not a symlink so named), so the write that carries
   the first signature by a key also shares the key a peer's `trust add` reads. A private key in the folder is
   refused before anything is written (above). A key the repository's owner keeps out (git: ignored by
   `.gitignore` and not tracked) MUST NOT be taken, forced or not, and MUST NOT fail the write: the write goes
@@ -268,7 +268,7 @@ which the cockpit MUST NOT read or write.
 
 > **Checked by:** `TestLayout_TheReservedNamesCoverTheLayout`, `TestPersist_NeverTakesKtonLocal`,
 > `TestPersist_ASaySharesTheSelfPublicKeysAPeerTrusts`, `TestPersist_TakesOnlyTheSelfTiersPublicKeys`,
-> `TestPersist_AnIgnoredSelfPublicKeyIsLeftOutWithAWarning`,
+> `TestPersist_AnIgnoredSelfPublicKeyIsLeftOutWithAWarning`, `TestPersist_ASymlinkedSelfPublicKeyIsNotTaken`,
 > `TestSync_RefusesWhileKtonLocalIsTracked`, `TestIdentity_AKeyInsideTheRepositoryIsRefused`,
 > `TestKeygen_RefusesAKeyFolderInsideTheRepository`,
 > `TestKeygen_RefusesARingInsideTheRepository`, `TestKeygen_RefusesToOverwriteAnExistingKey`,

@@ -153,3 +153,33 @@ func TestPersist_AnIgnoredSelfPublicKeyIsLeftOutWithAWarning(t *testing.T) {
 		t.Errorf("tracked keys brought a warning: %q", w)
 	}
 }
+
+// A symlink named *.pub in tier self is not taken by a write (selfPublicKeys reads it with Lstat, never
+// following it): git would store the link's target path, not a key, so a peer would find no key there.
+// Mutation check: Lstat → Stat takes the link.
+func TestPersist_ASymlinkedSelfPublicKeyIsNotTaken(t *testing.T) {
+	r := testrepo.New(t)
+	untrackSelfKeys(t, r)
+	pub, err := os.ReadFile(filepath.Join(r.Root, ".kton", "keys", "self", testrepo.SessionID+".pub"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(t.TempDir(), "elsewhere.pub")
+	if err := os.WriteFile(target, pub, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, filepath.Join(r.Root, ".kton", "keys", "self", "linked.pub")); err != nil {
+		t.Fatal(err)
+	}
+	r.Write(t, "data/x.csv", "1\n")
+	if _, err := Persist(context.Background(), r.Config(t), []string{"data/x.csv"}, "a write"); err != nil {
+		t.Fatal(err)
+	}
+	tracked := r.TrackedFiles(t)
+	if slices.Contains(tracked, ".kton/keys/self/linked.pub") {
+		t.Error("a symlink named .pub in tier self was committed")
+	}
+	if !slices.Contains(tracked, ".kton/keys/self/"+testrepo.SessionID+".pub") {
+		t.Errorf("the regular public key was not committed: %v", tracked)
+	}
+}
