@@ -25,13 +25,18 @@ type storyStep struct {
 	Role   string `json:"role"` // made (the file is its output) or read (its input)
 	Cmd    string `json:"cmd,omitempty"`
 	Signer string `json:"signer,omitempty"`
-	// Published is the foton this step was published as, when the record here was rebuilt under another id
-	// (the improve steps store): the publisher's id, as others name it.
-	Published   string       `json:"published,omitempty"`
+	// BasedOn is the record's signed corpus.
 	BasedOn     []string     `json:"basedOn"`
 	Description []string     `json:"description"`
 	Rationale   []string     `json:"rationale"`
 	Inputs      []storyInput `json:"inputs"`
+	// What the backend's step says (the improve steps store), not signed in the record: kept apart so a
+	// reader can tell it from the record (kton-review F1 on #605). StepBasedOn is the step's based-on;
+	// WordsFrom is "step" when Description and Rationale came from the step, not from claims here;
+	// Published is the foton the step was published as, when the record here was rebuilt under another id.
+	StepBasedOn string `json:"stepBasedOn,omitempty"`
+	WordsFrom   string `json:"wordsFrom,omitempty"`
+	Published   string `json:"published,omitempty"`
 }
 
 type storyInput struct {
@@ -105,17 +110,24 @@ func cmdStory(ctx context.Context, args []string) error {
 	fmt.Printf("%s  %s\n", s.Path, short(s.Hash))
 	for _, st := range s.Steps {
 		fmt.Printf("  %s %s  %s\n", st.Role, short(st.ID), st.Cmd)
+		from := ""
+		if st.WordsFrom != "" {
+			from = "  (from the " + st.WordsFrom + ")"
+		}
 		if st.Published != "" {
-			fmt.Printf("      published as %s\n", short(st.Published))
+			fmt.Printf("      published as %s  (from the step)\n", short(st.Published))
 		}
 		for _, b := range st.BasedOn {
 			fmt.Printf("      based on   %s\n", short(b))
 		}
+		if st.StepBasedOn != "" {
+			fmt.Printf("      based on   %s  (from the step)\n", short(st.StepBasedOn))
+		}
 		for _, d := range st.Description {
-			fmt.Printf("      describes  %s\n", d)
+			fmt.Printf("      describes  %s%s\n", d, from)
 		}
 		for _, r := range st.Rationale {
-			fmt.Printf("      rationale  %s\n", r)
+			fmt.Printf("      rationale  %s%s\n", r, from)
 		}
 		for _, in := range st.Inputs {
 			line := fmt.Sprintf("      in %s", in.Path)
@@ -157,16 +169,17 @@ func step(ctx context.Context, c *cockpit.Cockpit, root string, f *cockpit.Foton
 	}
 	// A backend that keeps the words on its step (improve) is read when there are no claims here.
 	if w, ok := stepWords(ctx, root, f.ID); ok {
-		if len(st.Description) == 0 && len(st.Rationale) == 0 {
+		if len(st.Description) == 0 && len(st.Rationale) == 0 && (w.Description != "" || w.Rationale != "") {
 			if w.Description != "" {
 				st.Description = append(st.Description, w.Description)
 			}
 			if w.Rationale != "" {
 				st.Rationale = append(st.Rationale, w.Rationale)
 			}
+			st.WordsFrom = "step"
 		}
 		if w.BasedOn != "" && !contains(st.BasedOn, w.BasedOn) {
-			st.BasedOn = append(st.BasedOn, w.BasedOn)
+			st.StepBasedOn = w.BasedOn
 		}
 		if w.Published != "" && w.Published != f.ID {
 			st.Published = w.Published

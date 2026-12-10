@@ -22,8 +22,8 @@ func (b wordsBackend) Story(_ context.Context, root, id string) (StepWords, erro
 	return StepWords{}, nil
 }
 
-// A record with no claims here gets its description, rationale and based-on from the backend's step, and
-// says which foton it was published as.
+// A record with no claims here gets its description and rationale from the backend's step, marked as the
+// step's, the step's based-on apart from the signed corpus, and which foton it was published as.
 func TestTheStoryReadsTheWordsTheBackendKeepsOnTheStep(t *testing.T) {
 	r := testrepo.New(t)
 	r.Use(t)
@@ -44,7 +44,7 @@ func TestTheStoryReadsTheWordsTheBackendKeepsOnTheStep(t *testing.T) {
 
 	SetResolver(fakeBackend{alias: publisher, local: local})
 	plain := step(ctx, c, r.Root, f, "made")
-	if len(plain.Description)+len(plain.Rationale)+len(plain.BasedOn) != 0 || plain.Published != "" {
+	if len(plain.Description)+len(plain.Rationale)+len(plain.BasedOn) != 0 || plain.Published != "" || plain.StepBasedOn != "" || plain.WordsFrom != "" {
 		t.Fatalf("a Resolver that reads no stories changed the story: %+v", plain)
 	}
 
@@ -54,7 +54,11 @@ func TestTheStoryReadsTheWordsTheBackendKeepsOnTheStep(t *testing.T) {
 	st := step(ctx, c, r.Root, f, "made")
 	if len(st.Description) != 1 || st.Description[0] != "run1 with IIV on V" ||
 		len(st.Rationale) != 1 || st.Rationale[0] != "IIV needed for V" ||
-		len(st.BasedOn) != 1 || st.BasedOn[0] != run1 || st.Published != publisher {
+		st.WordsFrom != "step" || st.StepBasedOn != run1 || st.Published != publisher {
 		t.Fatalf("story step %+v", st)
+	}
+	// What the step says stays apart from the record: the signed corpus is empty here.
+	if len(st.BasedOn) != 0 {
+		t.Fatalf("the step's based-on went into the signed basedOn: %+v", st)
 	}
 }
