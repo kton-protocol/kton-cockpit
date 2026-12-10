@@ -224,3 +224,14 @@ test("request acts: an answer template of ANOTHER package answers a request temp
   const t2 = jobsTree(without, "p1/c3", 3) as JobNode;
   assert.deepEqual((find(t2, "p1/c3/z") as JobNode).acts.map((a) => a.label), ["With origin"]);
 });
+
+test("a control declares its template as {say: {template}} (the Control format): its act is a request like one that declares {template}", async () => {
+  const { jobsFixture } = await import("./jobs-fixture.js");
+  const f = jobsFixture();
+  const p1 = f.packages["p1"] as unknown as { controls: Record<string, { decl: unknown }> };
+  p1.controls["ask-control"] = { decl: { kind: "record", say: { template: "ask-thing" } } };
+  const tree = jobsTree(f as never, "p1/c1/a", 1);
+  assert.ok(!("why" in tree));
+  const acts = ("why" in tree ? [] : tree.acts).filter((a) => a.kind === "request").map((a) => `${a.label}:${a.template}->${a.answers ?? ""}`);
+  assert.ok(acts.includes("Ask:ask-thing->ask-thing-result"), String(acts));
+});

@@ -89,7 +89,9 @@ function actsOf(loaded: LoadedForJobs, pkg: string, uses: readonly unknown[], re
         const control = typeof c === "string" ? { package: from ?? pkg, name: c } : co && str(co["package"]) && str(co["name"]) ? { package: co["package"] as string, name: co["name"] as string } : undefined;
         if (!control) continue;
         if (control.package !== pkg) reached.add(control.package);
-        const template = str(obj(loaded.packages[control.package]?.controls[control.name]?.decl)?.["template"]);
+        // a control declares its template as {say: {template}} (the Control format, model.ts); {template} alone is read too
+        const cdecl = obj(loaded.packages[control.package]?.controls[control.name]?.decl);
+        const template = str(obj(cdecl?.["say"])?.["template"]) ?? str(cdecl?.["template"]);
         const answers = template ? answerOf(loaded, template) : undefined;
         // a request act: its template is answered by a template of ANY loaded package; or, when none is, it declares the optional `origin` field (a template
         // made to carry where it was asked from is a request even before its answer template is installed: its job is placed by its own origin)
