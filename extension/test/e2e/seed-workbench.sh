@@ -64,6 +64,15 @@ JOBS_BUILT=
 if [ -x "$E2E/bin/scope-host" ]; then
   if "$E2E/bin/scope-host" verticle "$WPK/jobs-fixture" jobs-fixture 1 --src /e2e/packages/views/jobs-fixture --key "$WK/jobs-fixture.key" >/dev/null 2>"$E2E/jobs-fixture-build.log"; then JOBS_BUILT=1; else echo "jobs-fixture not built (this scope CLI does not know answers:): $(head -c 160 "$E2E/jobs-fixture-build.log")"; fi
 fi
+# qa.lanes: a side-bar tree with `count: "waiting"` (ktonpkg v0.12.1 and later). A scope CLI that refuses exactly that field leaves the package out and the step says why;
+# any other build error fails the seed.
+LANES_BUILT=
+LANES_WHY=
+if [ -x "$E2E/bin/scope-host" ]; then
+  if LB=$("$E2E/bin/scope-host" verticle "$WPK/qa.lanes" qa.lanes 1 --src /e2e/packages/views/qa.lanes --key "$WK/qa.lanes.key" 2>&1); then LANES_BUILT=1
+  elif printf '%s' "$LB" | grep -q 'unknown field "count"'; then LANES_WHY="the scope CLI refuses tree.count: $(printf '%s' "$LB" | head -c 200)"
+  else echo "qa.lanes did not build: $LB" >&2; exit 1; fi
+fi
 rm -rf "$WK"
 cockpit install "$WPK/qa.decide" --allow --json >/dev/null
 if [ -n "$NBS_BUILT" ]; then cockpit install "$WPK/qa.nbs" --allow --json >/dev/null 2>"$E2E/qa-nbs-install.log" || echo "qa.nbs not installed (this cockpit does not know scopes.narrow or tree.bySurface): $(head -c 160 "$E2E/qa-nbs-install.log")"; fi
@@ -71,6 +80,13 @@ JOBS_REQ=
 if [ -n "$JOBS_BUILT" ]; then
   if cockpit install "$WPK/jobs-fixture" --allow --json >/dev/null 2>"$E2E/jobs-fixture-install.log"; then JOBS_REQ=1; else echo "jobs-fixture not installed: $(head -c 160 "$E2E/jobs-fixture-install.log")"; fi
 fi
+# qa.lanes is admitted when it was built; a cockpit whose ktonpkg refuses exactly that field says so (the step skips), any other refusal fails the seed
+if [ -n "$LANES_BUILT" ]; then
+  if LI=$(cockpit install "$WPK/qa.lanes" --allow --json 2>&1); then : > "$W/.kton/local/lanes-fixture"
+  elif printf '%s' "$LI" | grep -q 'unknown field "count"'; then LANES_WHY="the cockpit refuses tree.count at install: $(printf '%s' "$LI" | head -c 200)"
+  else echo "qa.lanes did not install: $LI" >&2; exit 1; fi
+fi
+[ -z "$LANES_WHY" ] || printf '%s\n' "$LANES_WHY" > "$W/.kton/local/lanes-skip"
 CHK_INSTALLED=
 if [ -n "$CHK_BUILT" ]; then
   if cockpit install "$WPK/checks" --allow --json >/dev/null 2>"$E2E/checks-install.log"; then CHK_INSTALLED=1; else echo "checks not installed (this cockpit does not know the claim-check slot): $(head -c 160 "$E2E/checks-install.log")"; fi
@@ -93,6 +109,27 @@ printf 'class Main {\n  // the form\n  void save() {\n    draft();\n  }\n\n  voi
 git -C "$MIR" add -A; git -C "$MIR" commit -q -m "the stamped commit"
 MCOMMIT=$(git -C "$MIR" rev-parse HEAD)
 printf 'changed after the stamped commit\n' > "$MIR/src/Main.java"; git -C "$MIR" commit -q -am "later"
+# qa.lanes (flow W step 24): two mirrors that have an upstream (a bare repository they were cloned from) and commits ahead of it, as the push block and the
+# reviews-waiting source read them: lane-app 2 ahead (6 and 2 days old), lane-lib 1 ahead (1 day old); lane-gone is no mirror (its lane cannot be read)
+if [ -x "$E2E/bin/scope-host" ]; then
+  mkdir -p "$E2E/lane-upstreams"
+  ahead() { # ahead <name> <days old>...: a mirror of its own bare upstream with one commit per age ahead of origin/main
+    n="$1"; shift
+    git -c init.defaultBranch=main init -q --bare "$E2E/lane-upstreams/$n.git"
+    git clone -q "$E2E/lane-upstreams/$n.git" "$E2E/mirrors/$n" 2>/dev/null
+    git -C "$E2E/mirrors/$n" checkout -q -B main
+    git -C "$E2E/mirrors/$n" config user.email qa@example.org; git -C "$E2E/mirrors/$n" config user.name qa
+    printf 'base\n' > "$E2E/mirrors/$n/base.txt"; git -C "$E2E/mirrors/$n" add -A; git -C "$E2E/mirrors/$n" commit -q -m "base"
+    git -C "$E2E/mirrors/$n" push -q origin main
+    for d in "$@"; do
+      printf '%s\n' "$d days" > "$E2E/mirrors/$n/ahead-$d.txt"; git -C "$E2E/mirrors/$n" add -A
+      t=$(node -e 'console.log(new Date(Date.now()-Number(process.argv[1])*86400000).toISOString())' "$d")
+      GIT_AUTHOR_DATE="$t" GIT_COMMITTER_DATE="$t" git -C "$E2E/mirrors/$n" commit -q -m "a commit $d days old in $n"
+    done
+  }
+  ahead lane-app 6 2
+  ahead lane-lib 1
+fi
 mkdir -p "$E2E/artifacts/run-1/shots"
 node -e 'require("fs").writeFileSync(process.argv[1],Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAFklEQVR4nGP8z8DwnwEIGBkZGBgYAA8KAgH/1VqhAAAAAElFTkSuQmCC","base64"))' "$E2E/artifacts/run-1/shots/fail-1.png"
 h() { node -e 'console.log("sha256:"+require("crypto").createHash("sha256").update(require("fs").readFileSync(process.argv[1])).digest("hex"))' "$1"; }

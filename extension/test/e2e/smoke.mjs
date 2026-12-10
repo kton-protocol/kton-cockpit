@@ -2801,6 +2801,30 @@ if (seed.w?.proposal && selected("W")) {
     }
   });
 
+  await step("W", 24, "a side-bar tree sealed with count: \"waiting\" (ktonpkg v0.12.1): the view says the total waiting, each lane says '<n> waiting · oldest <age>', the lane that cannot be read is last with its warning, and the badge counts the commits waiting", async () => {
+    const skip = `${WORK}/repo-w/.kton/local/lanes-skip`;
+    if (existsSync(skip)) return void console.log(`skipped W.24: ${readFileSync(skip, "utf8").trim()}`);
+    if (!existsSync(`${WORK}/repo-w/.kton/local/lanes-fixture`)) return void console.log("skipped W.24: qa.lanes was not built (no scope CLI with host sources: KTONPKG_HOST_REF unset)");
+    const listed = JSON.parse((await cockpit(["ui", "list", "--json"], undefined, { repo: "repo-w" })).stdout).packages.find((p) => p.name === "qa.lanes");
+    check(!!listed?.allowed, "qa.lanes is sealed with tree.count and admitted", "allowed", listed);
+    await closeEditors();
+    await views();
+    // the tree is placed: its rows (the lane nodes) are in the side bar; the rows come from the mirrors with an upstream (lane-app 2 ahead, lane-lib 1 ahead; lane-gone is no mirror)
+    await until("the lane nodes are drawn", async () => (await rowCount("lane-x")) > 0 && (await rowCount("lane-y")) > 0 && (await rowCount("lane-z")) > 0, PT(90000));
+    const texts = (await page.locator(".monaco-list-row").allTextContents()).map((x) => x.replace(/\s+/g, " ").trim());
+    const lane = (n) => texts.find((x) => new RegExp(`^${n}\\b`).test(x));
+    check(/^lane-x\s*2 waiting · oldest 6 d$/.test(lane("lane-x") ?? ""), "lane-x: two commits waiting, the oldest 6 d old", "lane-x 2 waiting · oldest 6 d", lane("lane-x"));
+    check(/^lane-y\s*1 waiting · oldest 1 d$/.test(lane("lane-y") ?? ""), "lane-y: one commit waiting, 1 d old", "lane-y 1 waiting · oldest 1 d", lane("lane-y"));
+    check(/^lane-z\s*can't be read$/.test(lane("lane-z") ?? ""), "lane-z: a repository that cannot be read says so, never a number", "lane-z can't be read", lane("lane-z"));
+    const order = ["lane-x", "lane-y", "lane-z"].map((n) => texts.findIndex((x) => x.startsWith(n)));
+    check(order[0] < order[1] && order[1] < order[2], "the lane that cannot be read is last", "x, y, z", order);
+    // the view's description (beside its title) is the total; the badge is logged by the shell (VS Code shows it on the container's icon)
+    const header = ((await page.locator(".pane-header", { hasText: "Lanes waiting" }).first().textContent()) ?? "").replace(/\s+/g, " ");
+    check(/Lanes waiting\s*3 waiting/i.test(header), "the view's description is the total: 3 waiting", "Lanes waiting 3 waiting", header);
+    check((await badgeIs("Lanes waiting", 3, PT(30000))) === "3", "the badge counts the three commits waiting, not the unreadable lane", "3", treeBadge("Lanes waiting"));
+    await shot("w-lane-counts");
+  });
+
   await step("X", 1, "status bar: a status-item answers a line per target; a target whose check is older than its limit says 'status check stopped', never down", async () => {
     const bar = status().locator(".statusbar-item", { hasText: "target-a" }).first();
     await bar.waitFor({ timeout: 90000 });

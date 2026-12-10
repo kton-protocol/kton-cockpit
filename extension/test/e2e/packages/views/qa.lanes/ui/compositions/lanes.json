@@ -1,0 +1,11 @@
+{
+ "composition": "lanes",
+ "kind": "view",
+ "subject": {"kind": "scope"},
+ "options": {"place": "sidebar", "tree": {"label": "title", "key": "commit", "description": ["author"], "parent": "lane", "count": "waiting"}},
+ "parts": [
+  {"id": "t", "heading": "Lanes waiting", "blocks": [
+   {"id": "t", "use": {"package": "@workbench", "block": "rows"}, "source": {"host": "waiting-repos"}, "empty": "show", "options": {"columns": ["title"], "muted": "reason"}}
+  ]}
+ ]
+}

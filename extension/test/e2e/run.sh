@@ -146,7 +146,8 @@ cat > "$WORK/repo-w/.kton/local/host.json" <<'HOSTJSON'
     "qa.nbs/sessions": { "argv": ["/bin/cat", ".kton/local/surface-sessions.json"] }
   },
   "reviewsWaiting": {
-    "qa.hostacts/commits": { "reviews": "qa.decide/no-such-query", "repos": [ { "lane": "", "repo": "app", "head": "main" } ] }
+    "qa.hostacts/commits": { "reviews": "qa.decide/no-such-query", "repos": [ { "lane": "", "repo": "app", "head": "main" } ] },
+    "qa.lanes/waiting-repos": { "reviews": "qa.lanes/reviews", "repos": [ { "lane": "lane-x", "repo": "lane-app", "head": "main" }, { "lane": "lane-y", "repo": "lane-lib", "head": "main" }, { "lane": "lane-z", "repo": "lane-gone", "head": "main" } ] }
   }
 }
 HOSTJSON
