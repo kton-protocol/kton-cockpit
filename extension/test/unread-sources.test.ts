@@ -154,3 +154,22 @@ test("ask path: a source with another code, or none at all, is no problem", asyn
   assert.equal(r.unreadSources, undefined);
   assert.equal(problems.size, 0);
 });
+
+test("ask path: an answer that read no source (a narrowed ask, the union held from an earlier call) leaves the problem and its log line; a federated one clears it", async () => {
+  const { a, logs, problems } = area([
+    { unreadSources: [src("a")] },
+    { sparql: { graphs: ["g1"], claimGraphs: [{ graph: "g1" }] } },
+    { index: { kind: "oxigraph", kept: true } },
+    { index: { kind: "oxigraph", kept: false } },
+  ]);
+  await a.named("p", "q", {});
+  assert.equal(problems.size, 1);
+  const narrowed = await a.named("p", "q", {}, undefined, undefined, { graphs: ["g1"], isWide: () => false, onWide: () => undefined, onGraphs: () => undefined });
+  assert.equal(narrowed.unreadSources, undefined);
+  assert.equal(problems.size, 1, "a narrowed answer did not read the source: the problem stays");
+  await a.named("p", "q", {});
+  assert.equal(problems.size, 1, "the union held from an earlier call did not read it either");
+  await a.named("p", "q", {});
+  assert.equal(problems.size, 0, "a read of the sources now, without it: gone");
+  assert.equal(logs.filter((l) => l.startsWith("source ")).length, 1, "said once");
+});

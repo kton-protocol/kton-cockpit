@@ -625,7 +625,7 @@ export class PackagesArea {
    * The sources an answer could not read, as one workbench problem each (D15, kind source: "Source a couldn't be read: <reason>"), cleared when a read
    * succeeds without them (no toast); the full reason goes to the Output channel once.
    */
-  private syncUnread(list: readonly UnreadSource[]): void {
+  private syncUnread(list: readonly UnreadSource[], read: boolean): void {
     for (const u of list) {
       const message = `Source ${u.name} couldn't be read: ${u.reason || "no reason given"}`;
       this.problems?.report({ key: `unread:${u.name}`, kind: "source", where: u.name, message, lines: [message] });
@@ -634,8 +634,10 @@ export class PackagesArea {
         this.ui.log(`source ${u.name} can't be read: ${u.reason}`);
       }
     }
-    for (const name of [...this.unreadSaid.keys()]) if (!list.some((u) => u.name === name)) this.unreadSaid.delete(name);
-    this.problems?.sync("unread:", new Set(list.map((u) => `unread:${u.name}`)));
+    if (read) for (const name of [...this.unreadSaid.keys()]) if (!list.some((u) => u.name === name)) this.unreadSaid.delete(name);
+    // only an answer that read the federation's sources now can say a source is readable again: one that read none of them (a narrowed ask, the
+    // union held from an earlier call) leaves the problems as they were, and the sources named in it
+    if (read) this.problems?.sync("unread:", new Set(list.map((u) => `unread:${u.name}`)));
   }
 
   /** The names the cockpit offers its named queries under (`ask --json`): a clashing one as <package>/<name>. */
@@ -758,7 +760,7 @@ export class PackagesArea {
     const v = out.value as { truncated?: unknown; sparql?: { truncated?: unknown }; unreadSources?: unknown };
     // the sources the cockpit went past (`unreadSources`): the block says so on its rows, and the window once (D15) until a read has them all
     const unread = unreadOf(v.unreadSources);
-    this.syncUnread(unread);
+    this.syncUnread(unread, readsSources(out.value));
     const marked = unread.length ? { ...res, unreadSources: unread } : res;
     return v.truncated === true || v.sparql?.truncated === true ? { ...marked, truncated: true, limit: BLOCK_ROW_LIMIT } : marked;
   }
@@ -1823,6 +1825,16 @@ interface NarrowAsk {
 }
 
 /** Whether an answer says what it was narrowed to (`sparql.graphs`). */
+/**
+ * Whether an answer read the federation's sources for this call (kton-cockpit SPEC §9.8, §9.9): a sparql ask over the registries. A narrowed ask reads
+ * only the graphs it names (`sparql.graphs`), and `index.kept` says the union was the one held from an earlier call; neither one read the sources,
+ * so neither can say a source is readable again.
+ */
+export function readsSources(a: { readonly [k: string]: unknown }): boolean {
+  if (isNarrowed(a)) return false;
+  return (a["index"] as { kept?: unknown } | undefined)?.kept !== true;
+}
+
 function isNarrowed(a: { readonly [k: string]: unknown }): boolean {
   return Array.isArray((a["sparql"] as { graphs?: unknown } | undefined)?.graphs);
 }

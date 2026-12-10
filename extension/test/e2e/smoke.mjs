@@ -1180,13 +1180,18 @@ await step("S7", 1, "cockpit missing: one clear error with the setting to check;
     }, PT(45000));
     await until("Home says there is no data", async () => (await rowCount("No data: the cockpit cannot be read")) > 0, PT(15000));
     // the status item's tooltip carries the whole error: the cockpit that could not be run and the setting to check
-    await status().getByText(/polling: error · no data · cockpit/).first().hover();
+    // the hover is tried again: a tooltip left by an earlier step, or a status bar that moves while an item comes and goes, made one hover time out
+    // after 30 s on CI (kton-cockpit #575); the pointer leaves first, the item is looked up again, and a hover gets its own short limit
     let tip = "";
     await until("the status item's tooltip names the cockpit and the setting", async () => {
+      await page.mouse.move(700, 400);
+      await page.waitForTimeout(200);
+      await status().getByText(/polling: error · no data · cockpit/).first().hover({ timeout: 5000 });
+      await page.waitForTimeout(800);
       tip = (await page.locator(".monaco-hover").allInnerTexts()).join("\n").replace(/\u00a0/g, " ");
       if ((await toast(/cannot read the cockpit: cannot run \/nonexistent\/cockpit.*kton\.cockpit\.path/).count()) > 0) toastSeen = true;
       return /cannot run \/nonexistent\/cockpit/.test(tip) && /kton\.cockpit\.path/.test(tip);
-    }, PT(15000));
+    }, PT(30000));
     check(/cannot run \/nonexistent\/cockpit/.test(tip) && /kton\.cockpit\.path/.test(tip), "the error names the cockpit that could not be run and the setting to check");
     current.checks.push({ ok: true, message: toastSeen ? "the error toast named the setting" : "the error toast was not seen (the state shows the error)" });
     await shot("s7-missing");
@@ -1862,8 +1867,25 @@ if (seed.w?.proposal && selected("W")) {
       t = ((await f.locator('[data-use$="sign#summary"]').textContent()) ?? "").replace(/\s+/g, " ");
     }
     check(/1 spot checks judged/.test(t) && /1 captures requested/.test(t), "1 spot check, 1 capture requested", "1 spot checks judged · 1 captures requested", t.slice(0, 300));
-    await f.locator('[data-use$="sign#summary"] [data-testid="act-decides"]').click();
-    await inputQuick("b");
+    // the act opens a pick; a pick that is dismissed at once (the window lost the focus: the act says "the dialog was cancelled") leaves an input that can
+    // never be filled, which timed out on CI after 30 s (kton-cockpit #576): the act is clicked again, on the frame looked up again, up to three times
+    let picked = false;
+    for (let i = 0; i < 3 && !picked; i++) {
+      if (i) f = await backToView();
+      await f.locator('[data-use$="sign#summary"] [data-testid="act-decides"]').click();
+      const first = page.locator(".quick-input-box input").first();
+      try {
+        await first.waitFor({ timeout: PT(10000) });
+        await first.fill("b", { timeout: 8000 });
+        await page.keyboard.press("Enter");
+        await page.waitForTimeout(300);
+        picked = true;
+      } catch {
+        await page.keyboard.press("Escape");
+        await page.waitForTimeout(500);
+      }
+    }
+    check(picked, "the decision's option pick took the choice");
     const box = page.locator(".quick-input-box input").first();
     await box.waitFor({ timeout: 10000 });
     const proposed = await box.inputValue();
@@ -2066,6 +2088,8 @@ if (seed.w?.proposal && selected("W")) {
   await step("W", 13, "open by id: a claim that is no proposal or message opens as a Claim page (tab, title, signer line); an id no claim has is said so", async () => {
     // a decision the person signed in an earlier W step: a claim of the vocabulary, neither a proposal nor a message
     const rows = await sparql(`SELECT ?c ?by WHERE { ?c nk:predicate <${WN}decides> ; nk:about <${iriOf(W.proposal)}> ; nk:signer <${PERSON}> . <${PERSON}> rdfs:label ?by } LIMIT 1`, "repo-w");
+    // no cascade: when the step that signs the decision (W.9) did not, there is no claim of the vocabulary to open here, and that is said, not failed again
+    if (rows.length === 0) return void console.log("skipped W.13: no decision claim of the person in the registry (W.9 signed none, and says why)");
     check(rows.length === 1, "an earlier step said a claim to open", 1, rows.length);
     const id = rows[0].c.replace("https://kton.dev/o/", "");
     await closeEditors();
@@ -2564,6 +2588,66 @@ if (seed.w?.proposal && selected("W")) {
     check((await status().locator(".statusbar-item", { hasText: "job failed" }).count()) === 0, "a failure of a run this window did not start is not announced");
     // the output channel the command opened is a panel: put it away, as later steps (fitAt) find the layout as they left it
     if (await partShown("panel")) await runCommand("View: Toggle Panel Visibility");
+  });
+
+  await step("W", 23, "a federation source the window cannot read (kton-cockpit #571): a block whose query federates says so under its title and on its answer line, the window has the problem once, and when the source can be read again the line and the problem go", async () => {
+    // the federation entry is made here and taken out again at the end: a dir source whose folder holds no registry cannot be read, and one with an (empty) .kton/plankton can
+    const cf = `${WORK}/repo-w/.kton/cockpit.config.json`;
+    const original = readFileSync(cf, "utf8");
+    const annex = `${WORK}/annex-src`;
+    const setConfig = (text) => { writeFileSync(`${cf}.tmp`, text); renameSync(`${cf}.tmp`, cf); };
+    rmSync(annex, { recursive: true, force: true });
+    const cfg = JSON.parse(original);
+    cfg.federation = { ...(cfg.federation ?? {}), sources: [...(cfg.federation?.sources ?? []), { kind: "dir", name: "annex", path: annex }] };
+    setConfig(JSON.stringify(cfg, null, 2));
+    try {
+      // a cockpit that refuses on an unreadable source (before kton-cockpit #571) cannot show this: said so, and passed
+      const probe = await cockpit(["ask", "sparql", "-", "--json"], "SELECT * WHERE { ?s ?p ?o } LIMIT 1", { repo: "repo-w" });
+      const named = (() => { try { return (JSON.parse(probe.stdout).unreadSources ?? []).some((u) => u.name === "annex"); } catch { return false; } })();
+      if (probe.code !== 0 || !named) return void console.log(`skipped W.23: this cockpit does not answer past a federation source it cannot read (ask sparql: exit ${probe.code}, no unreadSources naming annex; kton-cockpit #571)`);
+      const TRACES = '[data-composition="qa.decide/traces"]';
+      const open = async () => {
+        await closeEditors();
+        await views();
+        await openReview(W_TITLE, "Run traces", "qa.decide");
+        // the view is there when its composition is drawn; its rows may be empty or not (a block whose query left a source out says so itself), so no row is waited for
+        await frameWithSel(TRACES, PT(60000));
+      };
+      // every read looks the frame up again: the page is drawn again when an answer arrives
+      const textOf = async (sel) => ((await (await frameWithSel(`${TRACES} ${sel}`, 5000)).locator(sel).first().textContent()) ?? "").replace(/\s+/g, " ").trim();
+      const count = async (sel) => (await Promise.all(page.frames().filter((f) => f !== page.mainFrame()).map((f) => f.locator(`${TRACES} ${sel}`).count().catch(() => 0)))).reduce((a, b) => a + b, 0);
+      const problemRows = async () => {
+        await runCommand("kton workbench: show problems");
+        await page.locator(".quick-input-title").filter({ hasText: "Workbench problems" }).first().waitFor({ timeout: PT(15000) });
+        const texts = (await page.locator(".quick-input-list .monaco-list-row").allTextContents()).map((t) => t.replace(/\s+/g, " ").trim());
+        await page.keyboard.press("Escape");
+        return texts.filter((t) => /Source annex couldn't be read/.test(t));
+      };
+      await open();
+      await until("the block says the source could not be read", async () => (await count("[data-unread-note]")) >= 1, PT(60000));
+      const note = await textOf("[data-unread-note]");
+      check(/^annex couldn't be read \(.+\): these rows may be incomplete$/.test(note), "the line under the title names the source, the reason's first clause and what it means", "annex couldn't be read (…): these rows may be incomplete", note);
+      // the answer line is drawn over rows: a view whose rows are empty has none, and says so here (the unit tests hold the suffix; the note above is the e2e's gate)
+      if ((await count("[data-answer-line]")) > 0) {
+        await until("the answer line says without annex", async () => /· without annex$/.test(await textOf("[data-answer-line]")), PT(30000));
+        check(/· without annex$/.test(await textOf("[data-answer-line]")), "the answer line carries '· without annex'");
+      } else current.checks.push({ ok: true, message: "the traces view drew no rows, so no answer line: the suffix is not checked here" });
+      await shot("w-unread-source");
+      let rows = [];
+      await until("the window's problem for the source", async () => ((rows = await problemRows()).length >= 1), PT(30000));
+      check(rows.length === 1, "the window has the problem once, however many blocks asked", 1, rows);
+      // the source can be read again: no line, no suffix, no problem (a later ask of the window answers without it)
+      mkdirSync(`${annex}/.kton/plankton`, { recursive: true });
+      await open();
+      await until("the line and the suffix are gone", async () => (await count("[data-unread-note]")) === 0 && (await count("[data-unread-of]")) === 0, PT(60000));
+      check((await count("[data-unread-note]")) === 0 && (await count("[data-unread-of]")) === 0, "no line under the title and no 'without' on the answer line");
+      await until("the problem is gone", async () => (rows = await problemRows()).length === 0, PT(60000));
+      check(rows.length === 0, "the problem went with the first answer that read the source", 0, rows);
+    } finally {
+      setConfig(original);
+      rmSync(annex, { recursive: true, force: true });
+      await closeEditors();
+    }
   });
 
   await step("X", 1, "status bar: a status-item answers a line per target; a target whose check is older than its limit says 'status check stopped', never down", async () => {
