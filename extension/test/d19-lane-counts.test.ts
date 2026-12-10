@@ -27,9 +27,11 @@ test("the option is a literal: count: \"waiting\" is read, anything else is not"
   assert.equal(treeDeclOf({ label: "t" })?.count, undefined);
 });
 
-test("a lane node says '2 waiting · oldest 6 d'; the view says the total; the badge and its tooltip count the commits waiting in how many lanes", () => {
+test("a lane node says '2 waiting' and starts folded, the oldest commit's age is in its tooltip; the view says the total; the badge and its tooltip count the commits waiting in how many lanes", () => {
   const b = build([row("lane-x", ago(6)), row("lane-x", ago(2)), row("lane-y", ago(1))]);
-  assert.deepEqual(b.nodes.map((n) => [n.label, n.description]), [["lane-x", "2 waiting · oldest 6 d"], ["lane-y", "1 waiting · oldest 1 d"]]);
+  assert.deepEqual(b.nodes.map((n) => [n.label, n.description]), [["lane-x", "2 waiting"], ["lane-y", "1 waiting"]]);
+  assert.deepEqual(b.nodes.map((n) => n.tooltip), ["2 waiting · oldest 6 d", "1 waiting · oldest 1 d"]);
+  assert.ok(b.nodes.every((n) => n.collapsed === true), "the count is the answer: the commits come on expand");
   assert.equal(b.description, "3 waiting");
   assert.deepEqual(b.badge, { value: 3, tooltip: "3 commits waiting for review in 2 lanes" });
   const one = build([row("lane-x", ago(0.01))]);
@@ -67,7 +69,8 @@ test("an unreadable repository: the lane says \"can't be read\" with the warning
 
 test("a lane with a commit waiting and a repository that cannot be read says both (the number is still only the commits)", () => {
   const b = build([row("lane-x", ago(4)), down("lane-x", "other", "x")]);
-  assert.equal(b.nodes[0]?.description, "1 waiting · oldest 4 d · can't be read");
+  assert.equal(b.nodes[0]?.description, "1 waiting · can't be read");
+  assert.equal(b.nodes[0]?.tooltip?.split("\n")[0], "1 waiting · oldest 4 d");
   assert.equal(b.nodes[0]?.icon, "warning");
   assert.equal(b.badge?.value, 1);
 });
@@ -77,14 +80,16 @@ test("with all: true the reviewed commits are counted unless the view's own opti
   // d19.waiting: muted "reason", no notCounted, reviewed rows not muted: the answer line counts the reviewed rows shown, so the tree does
   const asView = build(rows);
   assert.equal(asView.badge?.value, 3);
-  assert.equal(asView.nodes.find((n) => n.label === "lane-x")?.description, "2 waiting · oldest 9 d");
+  assert.equal(asView.nodes.find((n) => n.label === "lane-x")?.description, "2 waiting");
+  assert.equal(asView.nodes.find((n) => n.label === "lane-x")?.tooltip, "2 waiting · oldest 9 d");
   assert.equal(asView.description, "3 waiting");
   // a package that mutes the reviewed ones (a column `done`) or leaves them out of the count (notCounted): the tree counts one
   const withDone = rows.map((r) => ({ ...r, done: r["reviewed"] === "yes" ? "reviewed" : "" }));
   for (const opts of [{ muted: "done" }, { notCounted: "done" }]) {
     const b = build(withDone, tree(), opts);
     assert.equal(b.badge?.value, 1, JSON.stringify(opts));
-    assert.equal(b.nodes.find((n) => n.label === "lane-x")?.description, "1 waiting · oldest 5 d", "oldest is the oldest counted row");
+    assert.equal(b.nodes.find((n) => n.label === "lane-x")?.description, "1 waiting");
+    assert.equal(b.nodes.find((n) => n.label === "lane-x")?.tooltip, "1 waiting · oldest 5 d", "oldest is the oldest counted row");
     assert.equal(b.nodes.find((n) => n.label === "lane-y")?.description, undefined);
   }
 });
@@ -169,4 +174,18 @@ test("the plan mirror: tree.count is the closed set [waiting]: it is passed on, 
   assert.equal("count" in ((await planWith(undefined)).tree ?? {}), false);
   assert.match((await planWith("all")).error ?? "", /tree count "all" is not one of waiting/);
   assert.match((await planWith({ word: "waiting" })).error ?? "", /not one of waiting/);
+});
+
+test("L2: the lanes are ordered by their oldest counted commit, oldest first; a lane with nothing waiting after them; a lane that cannot be read last", () => {
+  const b = build([row("lane-new", ago(1)), down("lane-down", "app-d", "x"), row("lane-old", ago(9)), row("lane-mid", ago(4)), { ...reviewed("lane-none", ago(3)), done: "r" }], tree(), { muted: "done" });
+  assert.deepEqual(b.nodes.map((n) => n.label), ["lane-old", "lane-mid", "lane-new", "lane-none", "lane-down"]);
+});
+
+test("L3: a commit row says its age (D26) before its other columns: '6 d · u'; a tree without the option shows no age", () => {
+  const b = build([row("lane-x", ago(6)), row("lane-x", ago(0.0001))]);
+  const kids = b.nodes[0]?.children ?? [];
+  assert.deepEqual(kids.map((k) => k.description), ["6 d · u", "now · u"]);
+  const plain = buildTree(0, placed(treeDeclOf({ label: "title", parent: "lane", description: ["author"] }) as never), { ok: true, rows: [row("lane-x", ago(6))] }, { me: "me", now: () => NOW });
+  assert.equal(plain.nodes[0]?.children?.[0]?.description, "u");
+  assert.equal(plain.nodes[0]?.collapsed, undefined, "folded only with count");
 });

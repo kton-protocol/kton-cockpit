@@ -23,7 +23,7 @@ class SlotTree implements vscode.TreeDataProvider<TreeNode> {
     return [...(n ? (n.children ?? []) : this.nodes)];
   }
   getTreeItem(n: TreeNode): vscode.TreeItem {
-    const it = new vscode.TreeItem(n.label, n.children?.length ? vscode.TreeItemCollapsibleState.Expanded : vscode.TreeItemCollapsibleState.None);
+    const it = new vscode.TreeItem(n.label, n.children?.length ? (n.collapsed ? vscode.TreeItemCollapsibleState.Collapsed : vscode.TreeItemCollapsibleState.Expanded) : vscode.TreeItemCollapsibleState.None);
     // an id that holds across refreshes (the row's key, else its label): expansion and selection stay
     it.id = n.id;
     if (n.description !== undefined) it.description = n.description;

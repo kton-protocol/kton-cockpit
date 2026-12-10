@@ -2833,13 +2833,33 @@ if (seed.w?.proposal && selected("W")) {
           await withViewport(size, async () => { await page.waitForTimeout(1000); await page.screenshot({ path: `${process.env.SHOTS_DIR}/w-lane-counts-${tag}.png` }); });
         }
       }
+      // the other side-bar views folded, so the lane rows (and lane-z's warning) are on screen: one more shot at 1600 x 900, the views unfolded again after it
+      if (process.env.SHOTS_DIR) {
+        const headers = page.locator(".pane-header[aria-expanded='true']").filter({ hasNotText: "Lanes waiting" });
+        const folded = [];
+        for (let i = (await headers.count()) - 1; i >= 0; i--) {
+          const h = headers.nth(i);
+          const label = ((await h.textContent()) ?? "").trim();
+          await h.click().catch(() => {});
+          folded.push(label);
+        }
+        await withViewport({ width: 1600, height: 900 }, async () => { await page.waitForTimeout(1000); await page.screenshot({ path: `${process.env.SHOTS_DIR}/w-lane-counts-1600-folded.png` }); });
+        for (const label of folded.reverse()) await page.locator(".pane-header[aria-expanded='false']", { hasText: label }).first().click().catch(() => {});
+        await page.waitForTimeout(500);
+      }
       const texts = (await page.locator(".monaco-list-row").allTextContents()).map((x) => x.replace(/\s+/g, " ").trim());
       const lane = (n) => texts.find((x) => x.startsWith(n)); // the row text is the label and the description with no space between them
-      check(/^lane-x\s*2 waiting · oldest 6 d$/.test(lane("lane-x") ?? ""), "lane-x: two commits waiting, the oldest 6 d old", "lane-x 2 waiting · oldest 6 d", lane("lane-x"));
-      check(/^lane-y\s*1 waiting · oldest 1 d$/.test(lane("lane-y") ?? ""), "lane-y: one commit waiting, 1 d old", "lane-y 1 waiting · oldest 1 d", lane("lane-y"));
+      check(/^lane-x\s*2 waiting$/.test(lane("lane-x") ?? ""), "lane-x: two commits waiting (the oldest\u0027s age is in its tooltip)", "lane-x 2 waiting", lane("lane-x"));
+      check(/^lane-y\s*1 waiting$/.test(lane("lane-y") ?? ""), "lane-y: one commit waiting", "lane-y 1 waiting", lane("lane-y"));
       check(/^lane-z\s*can't be read$/.test(lane("lane-z") ?? ""), "lane-z: a repository that cannot be read says so, never a number", "lane-z can't be read", lane("lane-z"));
       const order = ["lane-x", "lane-y", "lane-z"].map((n) => texts.findIndex((x) => x.startsWith(n)));
-      check(order[0] < order[1] && order[1] < order[2], "the lane that cannot be read is last", "x, y, z", order);
+      check(order[0] < order[1] && order[1] < order[2], "the lanes are oldest first (x: 6 d, y: 1 d) and the lane that cannot be read is last", "x, y, z", order);
+      // the lane nodes start folded: no commit row is drawn until a lane is expanded; expanded, a commit row says its age (D26) after its title
+      check(!texts.some((x) => /^a commit in lane-/.test(x)), "the lane nodes start folded: no commit row yet", "no commit rows", texts.filter((x) => /commit/.test(x)));
+      await row("lane-x").click();
+      await until("lane-x's commits are drawn", async () => (await rowCount("a commit in lane-app")) >= 2, PT(30000));
+      const commits = (await page.locator(".monaco-list-row", { hasText: "a commit in lane-app" }).allTextContents()).map((x) => x.replace(/\s+/g, " ").trim());
+      check(commits.some((x) => /^a commit in lane-app\s*6 d/.test(x)) && commits.some((x) => /^a commit in lane-app\s*2 d/.test(x)), "a commit row says its age after its title: '6 d', '2 d'", "a commit in lane-app 6 d · …, 2 d · …", commits);
       // the view's description (beside its title) is the total; the badge is logged by the shell (VS Code shows it on the container's icon)
       const header = ((await page.locator(".pane-header", { hasText: "Lanes waiting" }).first().textContent()) ?? "").replace(/\s+/g, " ");
       check(/Lanes waiting\s*3 waiting/i.test(header), "the view's description is the total: 3 waiting", "Lanes waiting 3 waiting", header);
