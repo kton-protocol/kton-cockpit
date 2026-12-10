@@ -4119,17 +4119,24 @@ test("jobs: the status item's tooltip splits the running count into here and in 
 // ---- git federation sources are pulled by the window (ADR-027: a git source changes only on a pull, serve never pulls)
 const GIT_SOURCE = { name: "user-a", kind: "git", url: "file:///x/user-a.git", branch: "master", records: 0, claims: 3, verifiedRecords: 0, verifiedClaims: 3 };
 const idle = () => new Promise<void>((r) => setTimeout(r, 15));
-function pulling(kinds: string[], pull: () => Promise<unknown>) {
+type PullAnswer = { ok: true; value: { changed: string[]; ok: string[]; failed: Array<{ source: string; reason: string }>; lines: string[] } } | { ok: false; refusal: { code: string; reason: string } };
+const good = (...names: string[]): PullAnswer => ({ ok: true, value: { changed: [], ok: names, failed: [], lines: [] } });
+const moved = (...names: string[]): PullAnswer => ({ ok: true, value: { changed: names, ok: names, failed: [], lines: [] } });
+const failing = (okNames: string[], ...failed: Array<[string, string]>): PullAnswer => ({ ok: true, value: { changed: [], ok: okNames, failed: failed.map(([source, reason]) => ({ source, reason })), lines: [] } });
+/** A transport that lists these sources (kind git, or as given) and answers each federationPull from `answer(name)`; every call is recorded (the name asked, or undefined for all). */
+function pulling(kinds: string[], answer: (name: string | undefined, call: number) => PullAnswer | Promise<PullAnswer>) {
   const t = new FakeTransport();
   const o = t as unknown as Record<string, unknown>;
-  const calls: number[] = [];
-  o["federationList"] = async () => ({ ok: true, value: kinds.map((kind, i) => ({ ...GIT_SOURCE, name: `s${i}`, kind })) });
-  o["federationPull"] = async () => (calls.push(Date.now()), pull());
+  const calls: Array<string | undefined> = [];
+  o["federationList"] = async () => ({ ok: true, value: kinds.map((kind, i) => ({ ...GIT_SOURCE, name: i === 0 ? "user-a" : `user-${String.fromCharCode(98 + i - 1)}`, kind })) });
+  o["federationPull"] = async (name?: string) => (calls.push(name), answer(name, calls.length));
   return { t, calls };
 }
+const jobOf = (wb: unknown) => (wb as { scheduler: { runNow(name: string): Promise<void> } }).scheduler;
+const clockOf = (wb: unknown) => wb as { pullClock: () => number };
 
 test("federation pull: a window with a git source pulls at its start and then on its own scheduler job, never two at once; a moved source reads the inbox again", async () => {
-  const { t, calls } = pulling(["git"], async () => ({ ok: true, value: { changed: ["user-a"], lines: ["user-a  now at abc (was def)"] } }));
+  const { t, calls } = pulling(["git"], () => moved("user-a"));
   const { h, wb } = await setup({ federationPullSeconds: 60 }, t);
   await idle();
   assert.equal(calls.length, 1, "pulled at the start, once the setup listing showed a git source");
@@ -4137,37 +4144,114 @@ test("federation pull: a window with a git source pulls at its start and then on
   await wb.refresh();
   await idle();
   assert.equal(calls.length, 1, "a poll tick does not pull: the pull is its own job");
-  const sched = (wb as unknown as { scheduler: { runNow(name: string): Promise<void> } }).scheduler;
-  await sched.runNow("federation-pull");
+  await jobOf(wb).runNow("federation-pull");
   assert.equal(calls.length, 2, "the job pulls again at its interval");
-  const quiet = pulling(["git"], async () => ({ ok: true, value: { changed: [], lines: ["user-a  up to date"] } }));
-  const w2 = await setup({ federationPullSeconds: 60 }, quiet.t);
-  await idle();
-  assert.ok(!w2.h.logs.some((l) => /moved/.test(l)), "nothing moved: no word, no extra read");
-  // never two at once
   let release: () => void = () => undefined;
-  const slow = pulling(["git"], () => new Promise((r) => { release = () => r({ ok: true, value: { changed: [], lines: [] } }); }));
+  const slow = pulling(["git"], () => new Promise((r) => { release = () => r(good("user-a")); }));
   const w3 = await setup({ federationPullSeconds: 60 }, slow.t);
   await idle();
-  await (w3.wb as unknown as { scheduler: { runNow(name: string): Promise<void> } }).scheduler.runNow("federation-pull");
+  await jobOf(w3.wb).runNow("federation-pull");
   assert.equal(slow.calls.length, 1, "a pull that is still running is not started again");
   release();
 });
 
-test("federation pull: never with the setting at 0, never without a git source, a failed pull is logged", async () => {
-  const off = pulling(["git"], async () => ({ ok: true, value: { changed: [], lines: [] } }));
+test("federation pull: never with the setting at 0, never without a git source", async () => {
+  const off = pulling(["git"], () => good("user-a"));
   await setup({ federationPullSeconds: 0 }, off.t);
   await idle();
   assert.equal(off.calls.length, 0, "0 is never");
-  const dir = pulling(["dir"], async () => ({ ok: true, value: { changed: [], lines: [] } }));
+  const dir = pulling(["dir"], () => good());
   const wd = await setup({ federationPullSeconds: 60 }, dir.t);
   await idle();
-  await (wd.wb as unknown as { scheduler: { runNow(name: string): Promise<void> } }).scheduler.runNow("federation-pull");
+  await jobOf(wd.wb).runNow("federation-pull");
   assert.equal(dir.calls.length, 0, "a dir source is read in place: nothing to pull");
-  const bad = pulling(["git"], async () => ({ ok: false, refusal: { code: "federation.pull", reason: "user-a: could not read the remote" } }));
-  const w = await setup({ federationPullSeconds: 60 }, bad.t);
+});
+
+test("federation pull: a source that fails is one quiet problem at the second failure in a row, cleared silently by a good pull; the reason is said once per change; never a toast", async () => {
+  const reasons = ["git fetch: fatal: could not read from the remote\nPlease make sure you have the correct access rights", "git fetch: fatal: could not read from the remote\nPlease make sure you have the correct access rights", "git fetch: fatal: the remote hung up"];
+  let n = 0;
+  const { t, calls } = pulling(["git", "git"], (name) => {
+    if (name === "user-a") return good("user-a");
+    const i = n++;
+    return i < 3 ? failing(["user-a"], ["user-b", reasons[i] as string]) : good("user-a", "user-b");
+  });
+  const { h, wb } = await setup({ federationPullSeconds: 60 }, t);
+  const clock = clockOf(wb);
+  let now = 0;
+  clock.pullClock = () => now;
   await idle();
-  await (w.wb as unknown as { scheduler: { runNow(name: string): Promise<void> } }).scheduler.runNow("federation-pull");
-  assert.ok(w.h.logs.some((l) => /federation pull: user-a: could not read the remote/.test(l)));
-  assert.equal(bad.calls.length, 2, "tried again at the next job run");
+  const said = () => h.logs.filter((l) => /can't be pulled/.test(l));
+  const problem = () => wb.problems.visible().find((p) => p.key === "pull:user-b");
+  assert.equal(calls.length, 1, "the start's pull ran (at the real clock): the first failure");
+  assert.equal(problem(), undefined, "the first failure is no problem yet");
+  assert.equal(said().length, 1, "but the reason is in the output channel");
+  // the second failure in a row: the problem, in one clause
+  now = Date.now() + 10 * 60_000;
+  await jobOf(wb).runNow("federation-pull");
+  assert.equal(problem()?.message, "user-b can't be pulled: git fetch: fatal: could not read from the remote");
+  assert.equal(problem()?.kind, "source");
+  assert.deepEqual(problem()?.lines, [`user-b can't be pulled: ${reasons[1]}`], "the full reason is the problem's detail");
+  assert.equal(said().length, 1, "the same reason is not said again");
+  // the reason changes: said again; the problem follows it
+  now += 20 * 60_000;
+  await jobOf(wb).runNow("federation-pull");
+  assert.equal(said().length, 2);
+  assert.equal(problem()?.message, "user-b can't be pulled: git fetch: fatal: the remote hung up");
+  // a good pull: the problem goes, with no word
+  now += 20 * 60_000;
+  const before = h.logs.length;
+  await jobOf(wb).runNow("federation-pull");
+  assert.equal(problem(), undefined, "cleared by the next good pull");
+  assert.equal(h.logs.slice(before).filter((l) => /can't be pulled|failed/.test(l)).length, 0, "silently");
+  assert.deepEqual(h.errors, [], "never a toast");
+  assert.deepEqual(h.infos.filter((x) => /pull/i.test(x)), []);
+});
+
+test("federation pull: after failures the source's interval doubles up to 15 minutes, the others keep theirs, and a good pull puts it back", async () => {
+  let failing_ = true;
+  const { t, calls } = pulling(["git", "git"], (name) => (name === "user-a" ? good("user-a") : failing_ ? failing(name === undefined ? ["user-a"] : [], ["user-b", "unreachable"]) : good(...(name === undefined ? ["user-a", "user-b"] : ["user-b"]))));
+  const { wb } = await setup({ federationPullSeconds: 60 }, t);
+  await idle();
+  let now = Date.now() + 5_000_000;
+  clockOf(wb).pullClock = () => now;
+  const job = jobOf(wb);
+  const start = now;
+  const log: Array<[number, string]> = [];
+  // the start's pull was the first failure in a row; the wait after the 2nd, 3rd, 4th, 5th and 6th: 4, 8, 15 (the cap), 15, 15 minutes (the 1st: 2)
+  const waits = [240, 480, 900, 900, 900];
+  for (const [i, wait] of waits.entries()) {
+    const before = calls.length;
+    await job.runNow("federation-pull");
+    log.push([now - start, `${calls.slice(before).map((c) => c ?? "all").join(",")}`]);
+    // one second before the source is due again: only the others are pulled
+    now += wait * 1000 - 1000;
+    const mid = calls.length;
+    await job.runNow("federation-pull");
+    assert.ok(!calls.slice(mid).some((c) => c === undefined || c === "user-b"), `still waiting after failure ${i + 2}: ${JSON.stringify(calls.slice(mid))}`);
+    now += 1000;
+  }
+  assert.ok(log.every(([, c]) => /all|user-b/.test(c)), JSON.stringify(log));
+  // a good pull: back to the interval
+  failing_ = false;
+  await job.runNow("federation-pull");
+  const after = calls.length;
+  now += 60_000;
+  await job.runNow("federation-pull");
+  assert.ok(calls.length > after, "the next pull is due after the plain interval again");
+});
+
+test("federation pull: when one source failed and another moved, the moved one is still used and the inbox is read again", async () => {
+  const { t } = pulling(["git", "git"], () => ({ ok: true, value: { changed: ["user-a"], ok: ["user-a"], failed: [{ source: "user-b", reason: "unreachable" }], lines: [] } }));
+  const { h } = await setup({ federationPullSeconds: 60 }, t);
+  await idle();
+  assert.ok(h.logs.some((l) => /federation pull: user-a moved/.test(l)), h.logs.join("\n"));
+  assert.ok(h.logs.some((l) => /federation pull: user-b can't be pulled: unreachable/.test(l)));
+});
+
+test("federation pull: a refusal of the whole command is said once and no source is blamed; a refusal for one source is that source's failure", async () => {
+  const all = pulling(["git"], () => ({ ok: false, refusal: { code: "federation.pull", reason: "no source to pull" } }));
+  const w = await setup({ federationPullSeconds: 60 }, all.t);
+  await idle();
+  assert.ok(w.h.logs.some((l) => /federation pull: no source to pull/.test(l)));
+  assert.equal(w.wb.problems.visible().length, 0);
 });

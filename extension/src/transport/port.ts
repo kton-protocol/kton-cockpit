@@ -513,9 +513,10 @@ export interface Transport {
   /** `run/list {origin?, limit?}` (CLI: `workflow runs`): newest first; RUNS_UNAVAILABLE, nothing sent, without the feature. */
   /**
    * `cockpit federation pull`: every federation source is fetched again (a git source's copy changes only on a pull, ADR-027; serve itself
-   * never pulls). `changed` names the sources that moved ("now at …"), `lines` is what the command printed. Optional: a transport may have none.
+   * never pulls). `name` pulls that source only. The result names the sources that moved (`changed`), the ones pulled (`ok`) and the ones that failed with their reasons
+   * (`failed`: the command exits non-zero when one failed, but the others were pulled; a refusal is only a failure that names no source). `lines` is what it printed. Optional: a transport may have none.
    */
-  federationPull?(): Promise<Outcome<{ readonly changed: readonly string[]; readonly lines: readonly string[] }>>;
+  federationPull?(name?: string): Promise<Outcome<import("./pull.js").PullResult>>;
   runList?(req?: { readonly origin?: Readonly<Record<string, unknown>>; readonly limit?: number }): Promise<Outcome<RunRecord[]>>;
   /** `run/status {id}` (CLI: `workflow status`); RUNS_UNAVAILABLE without the feature. */
   runStatus?(id: string): Promise<Outcome<RunRecord>>;

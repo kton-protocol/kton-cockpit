@@ -27,6 +27,7 @@ import type { Queries, Row } from "./queries.js";
 import { RunMonitor } from "../jobs/monitor.js";
 import { formatJobsTree, jobsTree, placeRuns, stateWord, type RunRow } from "../jobs/tree.js";
 import { ALL_PACKAGES } from "../jobs/model.js";
+import { firstClause, type PullResult } from "../transport/pull.js";
 import { FILE_HEX, isFullSha, commitSectionHtml, isCommitField, checkCommitRef, commitLabel, commitPickItems, commitPickTitle, FREE_HEX, openedCommits, parseCommitRef, type CommitCand, type CommitFacts } from "./commits.js";
 import { OpenedRefs, insertionOf, isProseField, isRefField, refLinesHtml, refPickItems, resolveFieldRefs, resolveRefs, type Known, type RefCandidate } from "./refs.js";
 import { idOf, kindOf, rowsOf } from "./queries.js";
@@ -609,6 +610,15 @@ export class Workbench {
       if (f.ok) {
         this.transport.setSources(f.value);
         this.gitSources = f.value.some((s) => s.kind === "git");
+        this.gitNames = f.value.filter((s) => s.kind === "git").map((s) => s.name);
+        // a source that is gone from the setup has no failure any more
+        for (const n of [...this.pullState.keys()]) {
+          if (!this.gitNames.includes(n)) {
+            this.pullState.delete(n);
+            this.pullLogged.delete(n);
+            this.problems.clear(`pull:${n}`);
+          }
+        }
         // a window that starts on git sources reads what they hold now, not after the first interval
         if (this.gitSources && !this.startPulled && (this.cfg.federationPullSeconds ?? 60) > 0) {
           this.startPulled = true;
@@ -622,34 +632,84 @@ export class Workbench {
 
   /** whether the federation listing has a git source: only then does the window pull */
   private gitSources = false;
+  private gitNames: string[] = [];
   private startPulled = false;
   private pulling = false;
+  /** per source that failed its last pull: how many in a row, and when it may be pulled again (the interval doubles, to 15 minutes) */
+  private readonly pullState = new Map<string, { fails: number; nextAt: number }>();
+  /** the reason last said in the output channel per source: said again only when it changes */
+  private readonly pullLogged = new Map<string, string>();
+  /** the time the pull's backoff reads (a test sets it) */
+  pullClock: () => number = () => Date.now();
 
   /**
    * A git federation source changes only when someone pulls it (ADR-027; `serve` never does), so a window that reads lanes claims through git sources
    * pulls them itself: once when the setup listing first shows a git source (the window starts on what the remotes hold now), then on its own
    * scheduler job every `federationPullSeconds` (60 by default; 0 is never), never two at once and, like every poll, not while the window is idle.
-   * When a source moved the inbox is read again at once (a serve connection's change events follow the pull too).
+   * When a source moved the inbox is read again at once (a serve connection's change events follow the pull too), also when another source failed.
+   *
+   * A source that fails is pulled less often: the next pull waits twice the interval after one failure, four times after two, and so on up to 15 minutes; a good
+   * pull puts it back to the interval. The failure is one quiet D15 problem per source ("<source> can't be pulled: <first clause>"), set at the second failure in a row
+   * and cleared silently by the next good pull; the full reason goes to the output channel once per change of reason. Never a toast.
    */
   private async pullSources(): Promise<void> {
     const t = this.t;
     if (!this.gitSources || this.pulling || !t.federationPull) return;
+    const now = this.pullClock();
+    const base = (this.cfg.federationPullSeconds ?? 60) * 1000;
+    const due = this.gitNames.filter((n) => (this.pullState.get(n)?.nextAt ?? 0) <= now);
+    if (!due.length) return;
     this.pulling = true;
     const started = Date.now();
     try {
-      const r = await t.federationPull();
-      if (!r.ok) {
-        this.host.log(`federation pull: ${r.refusal.reason}`);
-        return;
+      const results: PullResult[] = [];
+      const call = async (name: string | undefined): Promise<void> => {
+        const r = await t.federationPull?.(name);
+        if (!r) return;
+        if (r.ok) {
+          results.push(r.value);
+        } else if (name) {
+          results.push({ changed: [], ok: [], failed: [{ source: name, reason: r.refusal.reason }], lines: [] });
+        } else {
+          this.host.log(`federation pull: ${r.refusal.reason}`);
+        }
+      };
+      // all sources due: one command; some in backoff: each due one by itself
+      if (due.length === this.gitNames.length) await call(undefined);
+      else for (const n of due) await call(n);
+      const moved: string[] = [];
+      for (const r of results) {
+        moved.push(...r.changed);
+        for (const n of r.ok) this.pullGood(n);
+        for (const f of r.failed) this.pullFailed(f.source, f.reason, base, now);
       }
-      if (r.value.changed.length) {
-        this.host.log(`federation pull: ${r.value.changed.join(", ")} moved (${Date.now() - started} ms); reading the inbox again`);
+      if (moved.length) {
+        this.host.log(`federation pull: ${moved.join(", ")} moved (${Date.now() - started} ms); reading the inbox again`);
         void this.scheduler.runNow("inbox");
       }
     } catch (e) {
       this.host.log(`federation pull failed: ${describe(e)}`);
     } finally {
       this.pulling = false;
+    }
+  }
+
+  private pullGood(name: string): void {
+    this.pullState.delete(name);
+    this.pullLogged.delete(name);
+    this.problems.clear(`pull:${name}`);
+  }
+
+  private pullFailed(name: string, reason: string, base: number, now: number): void {
+    const fails = (this.pullState.get(name)?.fails ?? 0) + 1;
+    this.pullState.set(name, { fails, nextAt: now + Math.min(15 * 60_000, base * 2 ** fails) });
+    if (this.pullLogged.get(name) !== reason) {
+      this.pullLogged.set(name, reason);
+      this.host.log(`federation pull: ${name} can't be pulled: ${reason}`);
+    }
+    if (fails >= 2) {
+      const message = `${name} can't be pulled: ${firstClause(reason)}`;
+      this.problems.report({ key: `pull:${name}`, kind: "source", where: name, message, lines: [`${name} can't be pulled: ${reason}`] });
     }
   }
 
