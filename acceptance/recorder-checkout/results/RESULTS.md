@@ -1,6 +1,6 @@
 # Recorder check-out: acceptance results
 
-Made by `acceptance/recorder-checkout/run.sh` (git backend) from `3ff95f03`.
+Made by `acceptance/recorder-checkout/run.sh` (git backend) from `32d23ab1`.
 A case fails at the first Then that does not hold; **owner** says who builds what it needs:
 recorder = the recorder module (cockpit-runtime), with the core API it needs from kton-cockpit in brackets:
 K1a fetch and verify a foton's files, K1b an exported foton detail, K2a the working-tree status per path,
@@ -27,4 +27,4 @@ core = cockpit today; shim = the recorder's shim. The improve variants need an i
 | T16 | git | FAIL | restore run2 --json lists what run2 read, before writing | recorder |
 | T17 | git | FAIL | they are in the branch's own nekton subscope, not unscoped | recorder |
 | T18 | git | FAIL | user-b's story of run2 shows its steps from user-a's branch (run1, through run2's based-on) | recorder (K3: corpus) |
-| T19 | git | FAIL | nothing was written | recorder (core K1a) |
+| T19 | git | PASS |  |  |
