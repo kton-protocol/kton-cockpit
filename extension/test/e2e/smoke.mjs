@@ -2663,13 +2663,16 @@ if (seed.w?.proposal && selected("W")) {
     const bareActs = await count('[data-testid="jobs-act"]');
     check(bareActs > 0 || (await count(".jobs-acts")) === 0, "a node that offers no acts shows the line alone");
     await snapWide("1600-empty");
-    // a node that offers acts but has no job of the kinds shown: the leaf with Runs switched off
-    await click(`[data-testid="jobs-node"][data-node="${leaf.id}"]`);
-    await read((f) => f.locator('input[data-kind="ray"]').uncheck());
-    await until("the leaf's empty state with its acts", async () => (await count('[data-testid="jobs-none"]')) === 1 && (await count('[data-testid="jobs-act"]')) >= 1, PT(30000));
+    // a node that offers acts: `units` has the Request rerun act (qa.owner's rerun-requested declares the optional field `origin`, so it is a request); a request asks its
+    // fields, so its button is disabled and says so
+    const withActs = (await nodes()).find((n) => /^units\b/.test(n.text));
+    check(!!withActs, "the e2e package has a node that offers an act (units)", "a node named units", (await nodes()).map((n) => n.text));
+    await click(`[data-testid="jobs-node"][data-node="${withActs.id}"]`);
+    await until("the empty state with the node's acts", async () => (await count('[data-testid="jobs-none"]')) === 1 && (await count('[data-testid="jobs-act"]')) >= 1, PT(30000));
     check((await read((f) => f.locator('[data-testid="jobs-act"]').first().getAttribute("class"))).includes("primary"), "the node's acts are buttons under the line, the first primary", "a primary first act");
+    const actTip = (await read((f) => f.locator('[data-testid="jobs-act"]').first().getAttribute("title"))) ?? "";
+    check((await read((f) => f.locator('[data-testid="jobs-act"]').first().isDisabled())) && /needs values/.test(actTip), "a request asks its fields: the button is disabled and says it needs values", "disabled, 'needs values'", actTip);
     await snapWide("1600-empty-acts");
-    await read((f) => f.locator('input[data-kind="ray"]').check());
     // the detail beside the list at 1600, then the runs end: the block and the item follow
     await click(`[data-testid="jobs-node"][data-node="${leaf.id}"]`);
     await until("the list of the node", async () => (await count('[data-testid="jobs-row"]')) === 4, PT(30000));

@@ -413,3 +413,21 @@ test("the jobs view says why it cannot open when this shell carries no workbench
   assert.equal(await area.openJobs("*"), undefined);
   assert.match(w.log.errors.join("\n"), /Jobs cannot be shown: this shell carries no workbench blocks\./);
 });
+
+test("a node's act from the jobs block's empty state: a hole-free ray starts with the node's origin; an act that needs values (a request, a ray with holes) is refused by the host, whatever the frame says", async () => {
+  const { jobsFixture } = await import("./jobs-fixture.js");
+  const c = cockpit(good("1"));
+  const started: Array<{ workflow: string; origin?: unknown }> = [];
+  const t = { ...c.t, workflowRun: async (req: { workflow: string; origin?: unknown }) => (started.push(req), { ok: true as const, value: { runId: "run-x", name: req.workflow } }) } as unknown as Transport;
+  const w = windowUi();
+  const area = new PackagesArea(t, w.ui, actPath().path) as unknown as { loaded: unknown; jobsAct: (o: object, root: string, node: string, i: number) => Promise<string> };
+  area.loaded = { ...jobsFixture(), entries: [], controls: new Map(), refusals: [], versions: [], notAdmitted: [], byHash: new Map() };
+  const free = await area.jobsAct({ root: "p1/c1" }, "p1/c1", "p1/c1/a", 0);
+  assert.match(free, /started render|ran render/);
+  assert.equal(started.length, 1);
+  assert.deepEqual((started[0]?.origin as { part?: string; act?: string }).part, "a");
+  const request = await area.jobsAct({ root: "p1/c3" }, "p1/c3", "p1/c3/z", 0);
+  assert.match(request, /needs values: start it where the act is shown/);
+  assert.equal(started.length, 1, "a request is never started from here");
+  assert.equal(await area.jobsAct({ root: "p1/c1" }, "p1/c1", "p1/c1/a", 99), "this node offers no such act");
+});
