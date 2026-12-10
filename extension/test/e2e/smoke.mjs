@@ -2853,6 +2853,9 @@ if (seed.w?.proposal && selected("W")) {
       check(/^lane-y\s*1 waiting$/.test(lane("lane-y") ?? ""), "lane-y: one commit waiting", "lane-y 1 waiting", lane("lane-y"));
       check(/^lane-z\s*can't be read$/.test(lane("lane-z") ?? ""), "lane-z: a repository that cannot be read says so, never a number", "lane-z can't be read", lane("lane-z"));
       const order = ["lane-x", "lane-y", "lane-z"].map((n) => texts.findIndex((x) => x.startsWith(n)));
+      // lane-z has nothing to show below it: no arrow (a leaf row carries no aria-expanded); lane-x, which has commits, does
+      const expandedOf = async (n) => page.locator(".monaco-list-row").filter({ hasText: new RegExp(`^\\s*${n}(?![a-z-])`) }).first().getAttribute("aria-expanded");
+      check((await expandedOf("lane-z")) === null && (await expandedOf("lane-x")) !== null, "lane-z, which has nothing to show, has no arrow; lane-x has one", "lane-z aria-expanded absent, lane-x present", [await expandedOf("lane-z"), await expandedOf("lane-x")]);
       check(order[0] < order[1] && order[1] < order[2], "the lanes are oldest first (x: 6 d, y: 1 d) and the lane that cannot be read is last", "x, y, z", order);
       // the lane nodes start folded: no commit row is drawn until a lane is expanded; expanded, a commit row says its age (D26) after its title
       check(!texts.some((x) => /^a commit in lane-/.test(x)), "the lane nodes start folded: no commit row yet", "no commit rows", texts.filter((x) => /commit/.test(x)));

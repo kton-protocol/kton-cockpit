@@ -189,3 +189,17 @@ test("L3: a commit row says its age (D26) before its other columns: '6 d · u'; 
   assert.equal(plain.nodes[0]?.children?.[0]?.description, "u");
   assert.equal(plain.nodes[0]?.collapsed, undefined, "folded only with count");
 });
+
+test("L4: a lane whose only rows are repositories that cannot be read is a leaf (no children, so no arrow); a lane with commits waiting and an unreadable repository keeps its children", () => {
+  const b = build([down("lane-a", "app-a", "x"), row("lane-b", ago(3)), down("lane-b", "app-b2", "y"), { ...reviewed("lane-c", ago(2)), done: "r" }], tree(), { muted: "done" });
+  const lane = (n: string) => b.nodes.find((x) => x.label === n);
+  assert.equal(lane("lane-a")?.children, undefined, "nothing to show below it: a leaf");
+  assert.equal(lane("lane-a")?.description, "can't be read");
+  assert.equal(lane("lane-a")?.icon, "warning");
+  assert.equal(lane("lane-a")?.tooltip, "app-a: x", "the reason is in its tooltip");
+  assert.equal(lane("lane-b")?.children?.length, 2, "the commit and the unreadable repository stay below a lane that also has commits waiting");
+  assert.equal(lane("lane-b")?.collapsed, true);
+  assert.equal(lane("lane-c")?.children?.length, 1, "a lane with only a muted (reviewed) commit still has its row");
+  // the unreadable row of a leaf lane is not a row of the tree: nothing can be asked of it
+  assert.ok(![...b.rows.values()].some((r) => r["lane"] === "lane-a"));
+});
