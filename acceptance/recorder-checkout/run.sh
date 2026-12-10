@@ -5,7 +5,7 @@
 # prints PASS, FAIL (with the first Then that did not hold, and who builds it), or SKIP (with why).
 #
 #   acceptance/recorder-checkout/run.sh [T5 T7 ...]       the git backend (default); no network
-#   BACKEND=improve acceptance/recorder-checkout/run.sh   needs an improve server, see README.md
+#   BACKEND=improve acceptance/recorder-checkout/run.sh   an improve server, from the environment (improve.sh, README.md)
 #
 # Needs go, git, python3, sh, awk. Writes only below .work/ here, and results/RESULTS.md.
 # Synthetic fixture: two people, user-a and user-b; small sh scripts stand in for R; a fake nmfe75.
@@ -181,23 +181,22 @@ PY
 }
 
 if [ "$BACKEND" = improve ]; then
-  if [ -z "${IMPROVE_URL:-}" ] || ! command -v imp >/dev/null; then
-    for t in T1 T2 T3 T4 T5 T6 T7 T8 T9 T10 T11 T12 T13 T14 T15 T16 T17 T18 T19; do
-      wanted $t && skip $t "no improve server: set IMPROVE_URL and put imp on the PATH (README.md)"
-    done
-    BACKEND_READY=""
+  RESULTS="$HERE/results/RESULTS-improve.md"
+  . "$HERE/improve.sh"
+  if why=$(improve_ready); then
+    world_improve || { echo "the improve fixture could not be built" >&2; exit 2; }
+    cases_improve
   else
-    echo "improve backend: the fixture comes from kton-cockpit-improve (C1-C6); not wired yet" >&2
     for t in T1 T2 T3 T4 T5 T6 T7 T8 T9 T10 T11 T12 T13 T14 T15 T16 T17 T18 T19; do
-      wanted $t && skip $t "improve fixture not wired yet (kton-cockpit-improve)"
+      wanted $t && skip $t "no improve server: $why (README.md)"
     done
-    BACKEND_READY=""
   fi
+  BACKEND_READY=""
 else
   world || { echo "the fixture could not be built" >&2; exit 2; }
   BACKEND_READY=1
 fi
-A="$WORK/a"; AT2="$WORK/at-run2"
+[ -n "$BACKEND_READY" ] && { A="$WORK/a"; AT2="$WORK/at-run2"; }
 R="$COCKPIT recorder"
 
 # ---------------------------------------------------------------- the scenarios (git)

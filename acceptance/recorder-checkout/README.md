@@ -8,7 +8,7 @@ session build (`recorder/cmd/cockpit`). VS Code only adds a view.
 ```
 acceptance/recorder-checkout/run.sh            # git backend, all cases; no network
 acceptance/recorder-checkout/run.sh T5 T7      # some cases
-BACKEND=improve acceptance/recorder-checkout/run.sh   # improve backend: needs IMPROVE_URL and imp
+BACKEND=improve acceptance/recorder-checkout/run.sh   # improve backend: the server from the environment (below)
 ```
 
 It builds the session build, makes a synthetic world below `.work/` (a bare origin, user-a and user-b each
@@ -27,8 +27,31 @@ fails at the first Then that does not hold; `results/RESULTS.md` lists it with i
 - **core**: cockpit as it is; **shim**: the recorder's shim (`recorder/shim/ktontrace.c`, built with gcc; T16 checks its `openfail` record).
 
 These are acceptance cases: they fail until what they name is built. A refusal counts only from a cockpit
-that has the recorder module. T2 and T11 are improve-only; their improve cases are in kton-cockpit-improve
-(`improve/checkout_test.go`). The improve variant here waits for an improve fixture from that lane.
+that has the recorder module.
+
+## The improve variant (`improve.sh`)
+
+The same scenarios over the improve steps store. user-a sets up a fresh root and publishes the pipeline with
+`cockpit-improve publish` (R scripts through `Rscript`, the fake `nmfe75`), so each step becomes an improve
+step; user-b sets up the same root per case, rebuilds records only (`cockpit-improve rebuild --no-files`) and
+checks out with `cockpit-improve recorder`, naming user-a's fotons (the improve backend's Resolver finds the
+records rebuilt from them). Where git checks commits and branches, improve checks the steps' parents in the
+tree (`cockpit-improve tree`) and the manifest's improve step and tree. T19 is git only (improve decides who
+reads a step); T11 needs the improve NONMEM shim. Results go to `results/RESULTS-improve.md`; **owner**
+`kton-cockpit-improve` is the improve backend, with its request (C1-C6, M1-M3) in brackets.
+
+Nothing about the server is in this repository; it comes from the environment:
+
+| variable | what |
+|---|---|
+| `IMPROVE_URL` | the repository API root |
+| `IMPROVE_PARENT` | an existing folder; each run creates a fresh root below it, which stays afterwards |
+| `IMPROVE_USER_A_TOKEN_FILE`, `IMPROVE_USER_B_TOKEN_FILE` | improve-login token files of two people; each refreshes itself, so one process at a time |
+| `IMPROVE_CLI` | the improve CLI (`imp.sh`) |
+| `IMPROVE_TOOLS` | `repo.improve.tools` as JSON, mapping `Rscript` and `nmfe75` to run-server tools |
+| `COCKPIT_IMPROVE` | a `cockpit-improve` binary that links the recorder module |
+
+Needs `Rscript` as well. Without these every case is a SKIP naming what is missing.
 
 ## The check-out manifest (`.kton/local/checkouts.json`)
 
