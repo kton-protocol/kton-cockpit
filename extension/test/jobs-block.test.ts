@@ -96,14 +96,18 @@ test("the kinds filter: a Filter button and a box per kind; a kind switched off 
   assert.match(off, /No jobs from here yet\./);
 });
 
-test("empty: 'No jobs from here yet.' and the node's acts as buttons, the first primary, the rest secondary; no counts", async () => {
+test("empty: 'No jobs from here yet.' and the acts this node can start as buttons, the first primary, the rest secondary; no counts", async () => {
   const v = await viewer();
   const m = model([]);
-  const node = m.nodes.find((n) => n.acts.length >= 2);
-  const out = v.html(m, st({ node: node?.id }), {}, esc).html as string;
+  const start = (acts: ReadonlyArray<{ needs: boolean }>) => acts.filter((a) => !a.needs).length;
+  const node = m.nodes.find((n) => start(n.acts) >= 1);
+  assert.ok(node, "a node with a hole-free act");
+  // a node with two startable acts, as a model the block is handed
+  const two = { ...m, nodes: m.nodes.map((n) => (n.id === node?.id ? { ...n, acts: [{ label: "One", kind: "run", needs: false }, { label: "Two", kind: "run", needs: false }] } : n)) };
+  const out = v.html(two, st({ node: node?.id }), {}, esc).html as string;
   assert.match(out, /<p class="jobs-none-text">No jobs from here yet\.<\/p>/);
-  assert.match(out, /<button type="button" class="btn primary" data-testid="jobs-act" data-act="0"[^>]*>/);
-  assert.match(out, /<button type="button" class="btn secondary" data-testid="jobs-act" data-act="1"[^>]*>/);
+  assert.match(out, /<button type="button" class="btn primary" data-testid="jobs-act" data-act="0">One<\/button>/);
+  assert.match(out, /<button type="button" class="btn secondary" data-testid="jobs-act" data-act="1">Two<\/button>/);
   assert.ok(!/jobs-badge/.test(out) && !/\b0 (running|failed)/.test(out), "nothing for a node without jobs, no zero counts");
   assert.match(v.html(m, st({ node: node?.id }), { emptyText: "Nothing runs here." }, esc).html, /Nothing runs here\./);
 });
@@ -194,21 +198,25 @@ test("J3: runs of another origin are named 'not started from a view (command lin
   assert.match(v.html(m, st(), {}, esc).html as string, /data-testid="jobs-elsewhere">1 not started from a view \(command line, schedule\)<\/p>/);
 });
 
-test("J4: the empty state shows the line alone when the node offers no acts, and the acts as buttons (first primary) when it does; an act that needs values is disabled and says so", async () => {
+test("J4/J7: the line alone when the node offers no acts; the acts it can start as buttons (first primary); an act that needs values is a muted line, never a button", async () => {
   const v = await viewer();
   const m = model([]);
   const none = m.nodes.find((n) => n.acts.length === 0);
-  const some = m.nodes.find((n) => n.acts.some((a) => !a.needs));
-  assert.ok(none && some, "the fixture has both kinds of node");
+  assert.ok(none, "the fixture has a node with no acts");
   const bare = v.html(m, st({ node: none?.id }), {}, esc).html as string;
   assert.match(bare, /No jobs from here yet\./);
-  assert.ok(!bare.includes("jobs-acts") && !bare.includes('data-testid="jobs-act"'), "no acts: the line alone");
-  const withActs = v.html(m, st({ node: some?.id }), {}, esc).html as string;
-  assert.match(withActs, /class="btn primary" data-testid="jobs-act" data-act="0"[^>]*>/);
-  const needing = m.nodes.find((n) => n.acts.some((a) => a.needs));
-  assert.ok(needing, "a node with an act that needs values");
-  const idx = needing?.acts.findIndex((a) => a.needs) ?? 0;
-  assert.match(v.html(m, st({ node: needing?.id }), {}, esc).html as string, new RegExp(`data-act="${idx}" disabled title="[^"]*needs values: start it where the act is shown"`));
+  assert.ok(!bare.includes("jobs-acts") && !bare.includes('data-testid="jobs-act"') && !bare.includes("jobs-needs"), "no acts: the line alone");
+  const m3 = model([], { root: "p1/c3" });
+  const needing = m3.nodes.find((n) => n.acts.length > 0 && n.acts.every((a) => a.needs));
+  assert.ok(needing, "a node whose acts all need values");
+  const lone = v.html(m3, st({ node: needing?.id }), {}, esc).html as string;
+  assert.ok(!lone.includes('data-testid="jobs-act"') && !lone.includes("<button type=\"button\" class=\"btn"), "an act that needs values gets no button");
+  assert.match(lone, /<p class="jobs-needs kton-muted" data-testid="jobs-needs">[^<]+ needs values: start it where the act is shown<\/p>/);
+  const mixed = { ...m3, nodes: m3.nodes.map((n) => (n.id === needing?.id ? { ...n, acts: [{ label: "Ask", kind: "request", needs: true }, { label: "Go", kind: "run", needs: false }] } : n)) };
+  const both = v.html(mixed, st({ node: needing?.id }), {}, esc).html as string;
+  assert.match(both, /Ask needs values: start it where the act is shown/);
+  assert.match(both, /class="btn primary" data-testid="jobs-act" data-act="1">Go<\/button>/, "the startable one is the primary, with its own index");
+  assert.ok(!/Ask<\/button>/.test(both), "the one that needs values has no button");
 });
 
 test("J5: the run id chip shows a generated id by its last 8 hex and any other id whole, never cut at the left; its box cuts at the end", async () => {

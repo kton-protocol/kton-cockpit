@@ -91,11 +91,15 @@ function actsOf(loaded: LoadedForJobs, pkg: string, uses: readonly unknown[], re
         if (control.package !== pkg) reached.add(control.package);
         // a control declares its template as {say: {template}} (the Control format, model.ts); {template} alone is read too
         const cdecl = obj(loaded.packages[control.package]?.controls[control.name]?.decl);
-        const template = str(obj(cdecl?.["say"])?.["template"]) ?? str(cdecl?.["template"]);
+        // the list form {say: {templates: [...]}} names several: the first listed template that another template answers (else the first that carries `origin`) is the act's
+        const say = obj(cdecl?.["say"]);
+        const listed = [str(say?.["template"]), ...arr(say?.["templates"]).map(str), str(cdecl?.["template"])].filter((x): x is string => !!x);
+        const carries = (tpl: string): boolean => obj(obj(templateDecl(loaded, control.package, tpl))?.["fields"])?.["origin"] !== undefined;
+        const template = listed.find((tpl) => answerOf(loaded, tpl)) ?? listed.find(carries);
         const answers = template ? answerOf(loaded, template) : undefined;
         // a request act: its template is answered by a template of ANY loaded package; or, when none is, it declares the optional `origin` field (a template
         // made to carry where it was asked from is a request even before its answer template is installed: its job is placed by its own origin)
-        const carriesOrigin = template ? obj(obj(templateDecl(loaded, control.package, template))?.["fields"])?.["origin"] !== undefined : false;
+        const carriesOrigin = template ? carries(template) : false;
         if (template && (answers || carriesOrigin)) out.push({ kind: "request", label: str(act["label"]) ?? control.name, needs: true, act: control.name, control, template, ...(answers ? { answers } : {}) });
       }
     }

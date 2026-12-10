@@ -2664,14 +2664,13 @@ if (seed.w?.proposal && selected("W")) {
     check(bareActs > 0 || (await count(".jobs-acts")) === 0, "a node that offers no acts shows the line alone");
     await snapWide("1600-empty");
     // a node that offers acts: `units` has the Request rerun act (qa.owner's rerun-requested declares the optional field `origin`, so it is a request); a request asks its
-    // fields, so its button is disabled and says so
+    // fields, so it has no button, only a muted line
     const withActs = (await nodes()).find((n) => /^units\b/.test(n.text));
     check(!!withActs, "the e2e package has a node that offers an act (units)", "a node named units", (await nodes()).map((n) => n.text));
     await click(`[data-testid="jobs-node"][data-node="${withActs.id}"]`);
-    await until("the empty state with the node's acts", async () => (await count('[data-testid="jobs-none"]')) === 1 && (await count('[data-testid="jobs-act"]')) >= 1, PT(30000));
-    check((await read((f) => f.locator('[data-testid="jobs-act"]').first().getAttribute("class"))).includes("primary"), "the node's acts are buttons under the line, the first primary", "a primary first act");
-    const actTip = (await read((f) => f.locator('[data-testid="jobs-act"]').first().getAttribute("title"))) ?? "";
-    check((await read((f) => f.locator('[data-testid="jobs-act"]').first().isDisabled())) && /needs values/.test(actTip), "a request asks its fields: the button is disabled and says it needs values", "disabled, 'needs values'", actTip);
+    await until("the empty state with the node's act that needs values", async () => (await count('[data-testid="jobs-none"]')) === 1 && (await count('[data-testid="jobs-needs"]')) >= 1, PT(30000));
+    check((await count('[data-testid="jobs-act"]')) === 0, "an act that needs values gets no button", 0, await count('[data-testid="jobs-act"]'));
+    check(/^Request rerun needs values: start it where the act is shown$/.test(await textOf('[data-testid="jobs-needs"]')), "a muted line under the empty line says it needs values", "Request rerun needs values: start it where the act is shown", await textOf('[data-testid="jobs-needs"]'));
     await snapWide("1600-empty-acts");
     // the detail beside the list at 1600, then the runs end: the block and the item follow
     await click(`[data-testid="jobs-node"][data-node="${leaf.id}"]`);
@@ -2729,7 +2728,7 @@ if (seed.w?.proposal && selected("W")) {
       if ((await count("[data-answer-line]")) > 0) {
         await until("the answer line says without annex", async () => /· without annex$/.test(await textOf("[data-answer-line]")), PT(30000));
         check(/· without annex$/.test(await textOf("[data-answer-line]")), "the answer line carries '· without annex'");
-      } else current.checks.push({ ok: true, message: "the traces view drew no rows, so no answer line: the suffix is not checked here" });
+      } else console.log("skipped W.23 (answer line): the traces view drew no rows, so there is no answer line and the 'without annex' suffix was not checked here (the unit tests hold it)");
       await shot("w-unread-source");
       let rows = [];
       await until("the window's problem for the source", async () => ((rows = await problemRows()).length >= 1), PT(30000));
