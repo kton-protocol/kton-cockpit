@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+### Changed
+
+- **`ask feed` and serve's events read past a federation source that cannot be read** (SPEC §9.8, SPEC §9.10, SPEC §12.5):
+  `ask feed` (CLI, `--json`, the JSON argument, MCP and Go `Ask`) failed, exit 2, when one source could not be read
+  (a `dir` source gone, a git source whose remote or branch is not there before its first clone). It now answers
+  the own registry's and the readable sources' records, exits 0, and names the source in `unreadSources` and once
+  on stderr (`source <name> can't be read: <why>`), as every `ask` since #554. The unread source keeps its place
+  in the cursor, so once it can be read again its records after that place come, none skipped and none twice.
+  serve's events read the feed the same way: before, `initialize` with `events` was refused when a source could not
+  be read, and a source that became unreadable during a connection stopped every event, the own registry's
+  `published` and `said` included, without a word. Now the events keep flowing, and each such source is one
+  `events/sourcePullFailed {source, error, at}` (`error` the reason `unreadSources` gives), sent again only for
+  another reason or after the source was read in between; when it can be read again, what it holds is a
+  `sourcePulled`. A listener's pass carries `unreadSources` and `listen run` prints the same lines; the source's
+  claims run in the pass that can read them. The session build's `/v1/watch`, which reads the feed through `Ask`,
+  no longer ends with an `error` event on such a source. A `sparql` query run, `show` and `federation add` still fail on an
+  unreadable source.
+  **Migration:** a feed caller that relied on the failure reads `unreadSources`; a window that treated
+  `sourcePullFailed` as a failed pull only reads it as "this source gives nothing now, and why".
+
 ### Fixed
 
 - **A record's material is never answered as empty when the union can't be read** (listed in #570): a foton's

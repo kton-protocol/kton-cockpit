@@ -25,7 +25,8 @@ import (
 //
 // The cursor is each registry's position in the kernel's feed (its numbering's epoch and the last
 // seq read). A registry whose numbering changed is read again from the start; one that did not move
-// is not opened.
+// is not opened. A federation source that cannot be read is gone past, as by every ask (SPEC §9.8): the
+// answer names it in unreadSources, and its position stays in the cursor as it was.
 
 // FeedPage is the answer to query "feed".
 type FeedPage struct {
@@ -108,6 +109,9 @@ func askFeed(ctx context.Context, cfg *config.Config, in AskRequest) (*AskResult
 	}
 	defer unlock()
 	page := &FeedPage{Records: []FeedRecord{}}
+	// Every registry keeps its place unless it is read below: one of a source the read went past (binaries.ReadPast,
+	// SPEC §9.8) is not among the inputs, so the next cursor holds it where it stood, and its records after that
+	// come once it can be read again, none skipped and none twice.
 	next := map[string]feedPos{}
 	for k, v := range cur {
 		next[k] = v

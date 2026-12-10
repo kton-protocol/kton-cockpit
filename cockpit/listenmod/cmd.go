@@ -59,7 +59,7 @@ func parseListenRun(args []string) (ListenRequest, error) {
 const listenRunUsage = "cockpit listen run [--since CURSOR] [--interval DURATION] [--pull-every DURATION|off] [--once] [--as NAME]"
 
 // pullLines are the lines listen run writes beside a pass's JSON (to stderr, so stdout stays one JSON line per
-// pass) when its pull moved a source or failed.
+// pass) when its pull moved a source or failed, and one for each source its feed could not read (SPEC §9.8).
 func pullLines(res *PassResult) []string {
 	var out []string
 	for _, s := range res.Pulled {
@@ -68,6 +68,9 @@ func pullLines(res *PassResult) []string {
 	}
 	if res.PullError != "" {
 		out = append(out, "listen: the pull failed, the pass read what was there: "+termsafe.Graphic(res.PullError))
+	}
+	for _, u := range res.UnreadSources {
+		out = append(out, termsafe.Graphic(cockpit.UnreadLine(u)))
 	}
 	return out
 }

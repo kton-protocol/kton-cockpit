@@ -445,6 +445,10 @@ type PassResult struct {
 	// what was there.
 	Pulled    []cockpit.Synced `json:"pulled,omitempty"`
 	PullError string           `json:"pullError,omitempty"`
+	// UnreadSources are the federation sources the pass's feed went past because they could not be read
+	// (SPEC §9.8): their claims are not in this pass, and the cursor keeps their place, so they come in the pass that
+	// can read them.
+	UnreadSources []binaries.UnreadSource `json:"unreadSources,omitempty"`
 }
 
 // Listener holds the rules between passes and where it started; the rules are read again in a pass that
@@ -544,6 +548,11 @@ func (l *Listener) scan(ctx context.Context, cfg *config.Config, w words, cursor
 		res, err := l.c.Ask(ctx, cockpit.AskRequest{Query: "feed", Cursor: cursor, Limit: feedLimit})
 		if err != nil {
 			return "", err
+		}
+		for _, u := range res.UnreadSources {
+			if !slices.ContainsFunc(out.UnreadSources, func(o binaries.UnreadSource) bool { return o.Name == u.Name }) {
+				out.UnreadSources = append(out.UnreadSources, u)
+			}
 		}
 		page := res.Feed
 		var claims []said

@@ -27,7 +27,8 @@ const (
 	EventSaid         = "events/said"
 	EventSourcePulled = "events/sourcePulled"
 	// EventSourcePullFailed says a pull of a federation source failed (whoever pulled: federation pull,
-	// sync, a listener, serve), read from the pulls PullSources records.
+	// sync, a listener, serve), read from the pulls PullSources records, or that the events' feed could not
+	// read the source (SPEC §9.8), its error the line that says why.
 	EventSourcePullFailed = "events/sourcePullFailed"
 	EventIndexMoved       = "events/indexMoved"
 )
@@ -118,6 +119,8 @@ func (c *Cockpit) EventsCursor(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	// The present of the sources that can be read: one that cannot (page reads past it) has no place in this
+	// cursor yet, so once it can be read it is read from its start, as a source that joined (SPEC §9.10).
 	w := &watcher{cfg: cfg}
 	for {
 		page, err := w.page(ctx)
@@ -256,6 +259,9 @@ type watcher struct {
 	// failed is the error last sent as a source's sourcePullFailed, until the source pulls again: the same
 	// failure again (serve's pullMs retrying a remote that is gone) is not sent again.
 	failed map[string]string
+	// unread is the reason last sent as a sourcePullFailed for a source the feed could not read, until it is
+	// read again (unreadable).
+	unread map[string]string
 	// moved is where the pulls looked at since a source's last sourcePulled moved it.
 	moved map[string]sourceMove
 	// where is the revision the last successful attempt looked at left each source at. Only a source's last
@@ -334,6 +340,7 @@ func (c *Cockpit) CheckEventsCursor(ctx context.Context, since string) error {
 	if err != nil {
 		return err
 	}
+	ctx, _ = binaries.ReadPast(ctx) // a source that cannot be read does not make a cursor wrong
 	_, err = askFeed(ctx, cfg, AskRequest{Query: "feed", Cursor: since, Limit: 1})
 	var ref *Refusal
 	if errors.As(err, &ref) && ref.Code == "argument" {
@@ -342,12 +349,45 @@ func (c *Cockpit) CheckEventsCursor(ctx context.Context, since string) error {
 	return err
 }
 
+// page reads the feed after the watcher's cursor, past a federation source that cannot be read (SPEC §9.8): the
+// rest of the union still comes, the source keeps its place in the cursor, and each such source is said once
+// (unreadable).
 func (w *watcher) page(ctx context.Context) (*FeedPage, error) {
+	ctx, unread := binaries.ReadPast(ctx)
 	res, err := askFeed(ctx, w.cfg, AskRequest{Query: "feed", Cursor: w.cursor})
 	if err != nil {
 		return nil, err
 	}
+	w.unreadable(unread())
 	return res.Feed, nil
+}
+
+// unreadable says each federation source the events' feed could not read as a sourcePullFailed, its error the
+// reason it could not be read (as the answer's unreadSources gives it): once, and again only for another reason, or once it was read in between. A
+// source that cannot be read gives the window nothing new until it can, and this is how the window learns why.
+// w.emit is nil for a watcher that only reads the cursor (EventsCursor).
+func (w *watcher) unreadable(unread []binaries.UnreadSource) {
+	if w.emit == nil {
+		return
+	}
+	if w.unread == nil {
+		w.unread = map[string]string{}
+	}
+	now := map[string]bool{}
+	for _, u := range unread {
+		now[u.Name] = true
+		if w.unread[u.Name] == u.Reason {
+			continue
+		}
+		w.unread[u.Name] = u.Reason
+		w.emit(EventSourcePullFailed, SourcePullFailedEvent{Source: u.Name, Error: u.Reason,
+			At: time.Now().UTC().Format(time.RFC3339)})
+	}
+	for name := range w.unread {
+		if !now[name] {
+			delete(w.unread, name)
+		}
+	}
 }
 
 func (w *watcher) tick(ctx context.Context) error {
