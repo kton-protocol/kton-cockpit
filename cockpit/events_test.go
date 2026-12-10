@@ -189,6 +189,35 @@ func TestEvents_AFailedPullIsSentOnce(t *testing.T) {
 	}
 }
 
+// Only a source's last pull attempt is recorded: a pull that moved the source, replaced by one that found
+// nothing new before the watcher looked, still gives the source's next sourcePulled its from and to (SPEC §12.5).
+func TestEvents_AMoveALaterPullReplacedIsStillSaid(t *testing.T) {
+	r, commit := pullFixture(t)
+	c := New(Start{Dir: r.Root})
+	ctx := PulledBy(context.Background(), PulledByServe)
+	_, _ = c.PullSources(ctx, "b")
+	cfg := r.Config(t)
+	w := &watcher{cfg: cfg, pulls: LastPulls(cfg), emit: func(string, any) {}}
+	w.poll()
+	from := LastPulls(cfg)["b"].Now
+	to := commit()
+	_, _ = c.PullSources(ctx, "b") // moves b; not looked at
+	_, _ = c.PullSources(ctx, "b") // nothing new: replaces the attempt that moved it
+	if last := LastPulls(cfg)["b"]; !last.OK || last.Was != to || last.Now != to {
+		t.Fatalf("want the last attempt to have found nothing new at %s: %+v", to, last)
+	}
+	w.poll()
+	if m := w.moved["b"]; m.from != from || m.to != to {
+		t.Fatalf("want b's move from %s to %s kept for its sourcePulled, got %+v", from, to, m)
+	}
+	delete(w.moved, "b") // as its sourcePulled does
+	_, _ = c.PullSources(ctx, "b")
+	w.poll()
+	if m, ok := w.moved["b"]; ok {
+		t.Fatalf("a pull that found nothing after the sourcePulled moved b: %+v", m)
+	}
+}
+
 // The pulls a connection starts from are fixed by StartEvents, not by Watch: a failure recorded before the
 // start is not sent, one recorded between the start and the watch is (kton-review N2 on #456). b is pulled
 // once, so it is readable at the start; then its remote goes away.

@@ -3009,8 +3009,11 @@ notifications (no id), of what changed in the registries this repository reads, 
   template, predicate, about, signers}`;
 - `events/sourcePulled {source, newIds, head?, from?, to?, cursor}`: a federation source holds records it did not
   hold, `newIds` of them; `from` and `to` say where the pulls recorded since the source's last `sourcePulled` moved it
-  (whoever pulled; `to` absent when no recorded pull moved it, `from` also for a first clone). Sent once per change: a
-  pull that brings nothing a key of the trust tiers signed sends nothing;
+  (whoever pulled; `to` absent when no recorded pull moved it, `from` also for a first clone). Only each source's last
+  attempt is kept, so pulls between two looks show as the last of them: one that moved the source and was replaced by
+  one that found nothing new still counts, from where the last attempt looked at left the source
+  (`TestEvents_AMoveALaterPullReplacedIsStillSaid`, `TestServe_PullMsPullsWithoutARequestAndSaysEachChangeOnce`). Sent
+  once per change: a pull that brings nothing a key of the trust tiers signed sends nothing;
 - `events/sourcePullFailed {source, error, at}`: a pull of a federation source failed, whoever pulled it
   (`federation pull`, `sync`, a listener, serve): read from the pulls `PullSources` records
   (§9.8), each failed attempt recorded after the connection started sent once, and the same failure of a source again
