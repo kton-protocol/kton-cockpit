@@ -36,7 +36,8 @@ import { UPSTREAM } from "../ui/sources.js";
 import { pushModel, type PushModel } from "../push.js";
 import { depthOf, jobsModel, rootedTree, type JobsOptions } from "../jobs/model.js";
 import { jobsComposition, withJobs } from "../jobs/composition.js";
-import type { JobNode, RunRow } from "../jobs/tree.js";
+import type { JobNode, RequestRow, RunRow } from "../jobs/tree.js";
+import { answersQuery, joinRequests, requestPredicates, requestsQuery } from "../jobs/requests.js";
 import { readSetOf, reads, type IndexMoved, type Learned, type NarrowedReads, type ReadSet } from "../events.js";
 import { revealText, type ArchTarget } from "../arch/reveal.js";
 
@@ -499,6 +500,8 @@ export class PackagesArea {
    * many panels were refreshed now.
    */
   claimsChanged(): number {
+    this.requestsStale = true;
+    void this.refreshJobs();
     let n = 0;
     for (const h of this.hosts.values()) {
       if (!(h.host instanceof CompositionHost)) continue;
@@ -521,6 +524,8 @@ export class PackagesArea {
   claimsMoved(ev: IndexMoved, learned: Learned): number {
     // reviews are claims: a push block reads git and its reviews again whenever the index moved
     void this.refreshPush();
+    this.requestsStale = true;
+    void this.refreshJobs();
     let n = 0;
     for (const h of this.hosts.values()) {
       if (!(h.host instanceof CompositionHost)) continue;
@@ -786,12 +791,61 @@ export class PackagesArea {
   /** The model of a jobs block: the tree below its root, the runs this window knows placed in it. */
   jobsModelFor(options: JobsOptions, defaultRoot: string): ReturnType<typeof jobsModel> {
     if (!this.loaded) return { ok: false, why: "the packages are not read yet" };
-    return jobsModel({ loaded: this.loaded, runs: this.jobsSource?.runs() ?? [], options, defaultRoot, now: Date.now(), me: this.path.identityName(), mine: (id) => this.jobsSource?.mine(id) ?? false });
+    return jobsModel({ loaded: this.loaded, runs: this.jobsSource?.runs() ?? [], requests: this.jobRequests, options, defaultRoot, now: Date.now(), me: this.path.identityName(), mine: (id) => this.jobsSource?.mine(id) ?? false });
   }
 
-  /** The runs changed (an event, a poll, a start): every open jobs block is sent its model again. */
-  refreshJobs(): void {
-    for (const h of this.hosts.values()) h.jobsRefresh?.();
+  /** The request jobs as last read (claims of the request templates and their answers), and when; read only while a jobs block is open. */
+  private jobRequests: readonly RequestRow[] = [];
+  private requestsAt = 0;
+  private requestsStale = true;
+  private requestsBusy: Promise<void> | undefined;
+  private requestsLogged = "";
+
+  /**
+   * Reads the request claims and their answers through the cockpit (two asks over the claims this window can read, nothing it cannot), at most one read at a
+   * time, and again only when a claim moved or the last read is older than 25 s: one ask pair per poll tick at most, never while no jobs block is open.
+   */
+  async readJobRequests(): Promise<void> {
+    if (!this.loaded) return;
+    if (this.requestsBusy) return this.requestsBusy;
+    if (!this.requestsStale && Date.now() - this.requestsAt < 25_000) return;
+    const preds = requestPredicates(this.loaded.packages);
+    this.requestsBusy = (async () => {
+      try {
+        if (!preds.requests.length) {
+          this.jobRequests = [];
+        } else {
+          const ask = async (name: string, sparql: string): Promise<Array<Record<string, string>>> => {
+            const out = await this.t.ask({ query: "sparql", sparql, format: "sparql-results+json", timeoutSeconds: 60 }, { supersede: `jobs:${name}`, background: true });
+            if (!out.ok) throw new Error(out.refusal.reason);
+            return artifactRows(sparqlResultsOf(out.value));
+          };
+          const [requests, answers] = await Promise.all([ask("requests", requestsQuery(preds.requests)), preds.answers.length ? ask("answers", answersQuery(preds.answers)) : Promise.resolve([])]);
+          this.jobRequests = joinRequests(requests, answers);
+        }
+        this.requestsStale = false;
+        this.requestsLogged = "";
+      } catch (e) {
+        // the last read stays; said once per reason
+        const why = (e as Error).message;
+        if (why !== this.requestsLogged) {
+          this.requestsLogged = why;
+          this.ui.log(`jobs: the request claims could not be read (${why}); the list shows what it had`);
+        }
+      } finally {
+        this.requestsAt = Date.now();
+        this.requestsBusy = undefined;
+      }
+    })();
+    return this.requestsBusy;
+  }
+
+  /** The runs or the claims changed (an event, a poll, a start): every open jobs block reads its requests if due and is sent its model again. */
+  async refreshJobs(): Promise<void> {
+    const open = [...this.hosts.values()].filter((h) => h.jobsRefresh);
+    if (!open.length) return;
+    await this.readJobRequests();
+    for (const h of open) h.jobsRefresh?.();
   }
 
   /** "kton workbench: show jobs" and the status item: the jobs view, rooted at `root` (a path, or `*` for every package). */
@@ -816,6 +870,8 @@ export class PackagesArea {
       this.refuseView(`${PANEL}jobs`, "jobs", label, (err as Error).message);
       return undefined;
     }
+    this.requestsStale = true;
+    await this.readJobRequests();
     plan = await this.withReviewState(plan);
     this.jobsSource?.opened();
     return this.showPlanned(`${PANEL}jobs`, label, BUILTIN, plan, loaded, packages, {});

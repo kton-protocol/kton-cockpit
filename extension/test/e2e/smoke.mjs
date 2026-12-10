@@ -2565,6 +2565,8 @@ if (seed.w?.proposal && selected("W")) {
   await step("W", 22, "job monitor: the jobs the shell started are counted in the status bar (queued and running, not cancelled, not a command-line run); 'show jobs' opens the jobs block (tree with badges, list, detail, filter, empty state) at 352 and 1600 px; the block and the item follow the runs when they end", async () => {
     if (!existsSync(`${WORK}/repo-w/.kton/local/runs-feature`)) return void console.log("skipped W.22: this cockpit does not list the feature runs (kton-cockpit #562), so the shell reads no runs");
     const journal = `${WORK}/repo-w/.kton/local/jobs/e2e.jsonl`;
+    // the request claims of the jobs-fixture package (a request nobody answered under `where`, an answered one under `evidence`): only with a scope CLI that knows answers:
+    const requests = existsSync(`${WORK}/repo-w/.kton/local/requests-fixture`);
     const item = () => status().locator(".statusbar-item", { hasText: "jobs running" });
     await item().first().waitFor({ timeout: PT(90000) });
     const text = ((await item().first().textContent()) ?? "").replace(/\s+/g, " ").trim();
@@ -2581,14 +2583,17 @@ if (seed.w?.proposal && selected("W")) {
     const click = (sel, nth = 0) => read((f) => f.locator(sel).nth(nth).click());
     const topOf = (sel) => read(async (f) => (await f.locator(sel).first().boundingBox())?.y ?? -1);
     await until("the jobs block is shown", async () => (await count('[data-testid="jobs-node"]')) > 0, PT(60000));
-    check(/^1 running · 1 queued$/.test(await textOf('[data-testid="jobs-header"]')), "the answer line says what needs a look: 1 running · 1 queued", "1 running · 1 queued", await textOf('[data-testid="jobs-header"]'));
+    // with requests: the seeded one nobody answered, and the Request rerun W.8 asked (its origin names the units part): at least one waiting for answer
+    const headerText = await textOf('[data-testid="jobs-header"]');
+    const waitingN = Number(/^(\d+) waiting for answer · 1 running · 1 queued$/.exec(headerText)?.[1] ?? 0);
+    check(requests ? waitingN >= 1 : headerText === "1 running · 1 queued", "the answer line says what needs a look: [N waiting for answer · ]1 running · 1 queued", requests ? "N >= 1 waiting for answer · 1 running · 1 queued" : "1 running · 1 queued", headerText);
     // the node that holds the jobs has the badge of its strongest state (running) with its mark and word; the others show nothing
     const nodes = () => read((f) => f.locator('[data-testid="jobs-node"]').evaluateAll((els) => els.map((e) => ({ id: e.getAttribute("data-node"), badge: e.querySelector('[data-testid="jobs-badge"]')?.getAttribute("data-state") ?? "", text: (e.textContent || "").replace(/\s+/g, " ").trim(), mark: !!e.querySelector("svg.jobs-mark") }))));
     const all = await nodes();
     const badged = all.filter((n) => n.badge);
-    check(badged.length >= 1 && badged.every((n) => n.badge === "running" && n.mark && /running/.test(n.text)), "a node with jobs shows the strongest state's mark, count and word (running)", "running badges with a mark", badged);
+    check(badged.some((n) => n.badge === "running") && badged.every((n) => n.mark && (n.badge === "running" || (requests && ["waiting", "done"].includes(n.badge)))), "a node with jobs shows the strongest state's mark, count and word", "running (and, with requests, waiting for answer or done) badges with a mark", badged);
     check(all.some((n) => !n.badge && !/running|queued|failed/.test(n.text)), "a node without jobs shows nothing", "a node with no badge", all);
-    const leaf = badged[badged.length - 1];
+    const leaf = badged.filter((n) => n.badge === "running").pop();
     // ---- narrow first (352 px, the sidebars away as fitAt does at 400): the list sits right under the answer line, above the tree
     const sizeAt = async (width, fn) =>
       withViewport({ width, height: 900 }, async () => {
@@ -2654,6 +2659,25 @@ if (seed.w?.proposal && selected("W")) {
     check(!(await shown('[data-testid="jobs-path"]')) && !(await shown('[data-testid="jobs-filter-btn"]')), "wide: no path line and no Filter button (the tree is the navigation, the filter is inline)");
     const fills = await read((f) => f.locator('[data-testid="jobs-node"]:not(.picked)').evaluateAll((els) => els.map((e) => getComputedStyle(e).backgroundColor)));
     check(fills.length > 0 && fills.every((c) => c === "rgba(0, 0, 0, 0)" || c === "transparent"), "wide: tree rows have no fill, only the picked one is marked", "transparent", fills);
+    if (requests) {
+      // a request nobody answered: "waiting for answer" with its age, the badge of its node, and the node above it shows the strongest state below (waiting outranks running)
+      const where = (await nodes()).find((n) => /^where(?![a-z])/.test(n.text));
+      const evidence = (await nodes()).find((n) => /^evidence(?![a-z])/.test(n.text));
+      check(!!where && where.badge === "waiting" && /waiting for answer/.test(where.text) && !!evidence && evidence.badge === "done", "the nodes the requests name carry their badges: waiting for answer, done", "where: waiting, evidence: done", [where, evidence]);
+      await click(`[data-testid="jobs-node"][data-node="${where.id}"]`);
+      await until("the waiting request is listed", async () => (await count('[data-testid="jobs-row"][data-state="waiting"]')) === 1, PT(60000));
+      const waitingRow = await read((f) => f.locator('[data-testid="jobs-row"]').first().evaluate((e) => ({ word: e.querySelector(".jobs-state")?.textContent?.trim() ?? "", when: e.querySelector(".jobs-when")?.textContent?.trim() ?? "", line2: e.querySelector(".jobs-l2")?.textContent?.trim() ?? "" })));
+      check(waitingRow.word === "waiting for answer" && /^\d+ (min|h|d)$|^now$/.test(waitingRow.when) && /^by qa-decider/.test(waitingRow.line2), "a request with no answer: 'waiting for answer', its age on the right, who asked on line 2", "waiting for answer · <age> · by qa-decider", waitingRow);
+      await snapWide("1600-waiting");
+      // an answer that cites another request in a ref field does not answer it: the cited one (under top) stays waiting for answer
+      const top = (await nodes()).find((n) => /^top(?![a-z])/.test(n.text));
+      check(!!top && top.badge === "waiting", "a request an answer only cites is not answered by it: it still waits", "top: waiting for answer", top);
+      await click(`[data-testid="jobs-node"][data-node="${evidence.id}"]`);
+      await until("the answered request is listed", async () => (await count('[data-testid="jobs-row"][data-state="done"]')) === 1, PT(60000));
+      await click('[data-testid="jobs-row"][data-state="done"]');
+      await until("the detail links the request and its answer", async () => (await count('[data-testid="jobs-claim"]')) === 2, PT(30000));
+      check(/Request [0-9a-f]{8}/.test(await textOf('[data-testid="jobs-links"]')) && /Answer [0-9a-f]{8}/.test(await textOf('[data-testid="jobs-links"]')), "request → answer as Claim-page links", "Request xxxxxxxx → Answer xxxxxxxx", await textOf('[data-testid="jobs-links"]'));
+    } else console.log("skipped W.22 (request jobs): the jobs-fixture package was not built (this scope CLI does not know answers:)");
     // the empty state: the line alone for a node that offers no acts, the acts as buttons (first primary) for one that does
     check(/^1 not started from a view \(command line, schedule\)$/.test(await textOf('[data-testid="jobs-elsewhere"]')), "the header names the run that was not started from a view", "1 not started from a view (command line, schedule)", await textOf('[data-testid="jobs-elsewhere"]'));
     const empty = (await nodes()).find((n) => !n.badge);
@@ -2665,13 +2689,16 @@ if (seed.w?.proposal && selected("W")) {
     await snapWide("1600-empty");
     // a node that offers acts: `units` has the Request rerun act (qa.owner's rerun-requested declares the optional field `origin`, so it is a request); a request asks its
     // fields, so it has no button, only a muted line
-    const withActs = (await nodes()).find((n) => /^units\b/.test(n.text));
+    const withActs = (await nodes()).find((n) => /^units(?![a-z])/.test(n.text));
     check(!!withActs, "the e2e package has a node that offers an act (units)", "a node named units", (await nodes()).map((n) => n.text));
     await click(`[data-testid="jobs-node"][data-node="${withActs.id}"]`);
+    // the Request rerun W.8 asked is a job of this node: with the requests switched off the node has none, and its act shows
+    await read((f) => f.locator('input[data-kind="request"]').uncheck());
     await until("the empty state with the node's act that needs values", async () => (await count('[data-testid="jobs-none"]')) === 1 && (await count('[data-testid="jobs-needs"]')) >= 1, PT(30000));
     check((await count('[data-testid="jobs-act"]')) === 0, "an act that needs values gets no button", 0, await count('[data-testid="jobs-act"]'));
     check(/^Request rerun needs values: start it where the act is shown$/.test(await textOf('[data-testid="jobs-needs"]')), "a muted line under the empty line says it needs values", "Request rerun needs values: start it where the act is shown", await textOf('[data-testid="jobs-needs"]'));
     await snapWide("1600-empty-acts");
+    await read((f) => f.locator('input[data-kind="request"]').check());
     // the detail beside the list at 1600, then the runs end: the block and the item follow
     await click(`[data-testid="jobs-node"][data-node="${leaf.id}"]`);
     await until("the list of the node", async () => (await count('[data-testid="jobs-row"]')) === 4, PT(30000));

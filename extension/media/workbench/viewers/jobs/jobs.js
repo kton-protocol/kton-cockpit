@@ -72,7 +72,7 @@ export function html(m, st, options, esc) {
     // line 1 is state · when (right) · target; line 2 is who, then the reason of a cancelled or failed job (the whole text is the tooltip)
     const by = [j.by ? `${esc(j.by)}${j.other ? ' <span class="kton-muted">· other window</span>' : ""}` : "", j.why ? `<span class="kton-muted">${esc(j.why)}</span>` : ""].filter(Boolean).join(" · ");
     const tip = [j.word, j.when, j.target, j.by, j.whyRaw ?? j.why].filter(Boolean).join(" · ");
-    return `<li><button type="button" class="jobs-row${job && job.id === j.id ? " picked" : ""}" data-testid="jobs-row" data-job="${esc(j.id)}" data-state="${esc(j.state)}" title="${esc(tip)}"><span class="jobs-l1">${mark(j.state)}<span class="jobs-state">${esc(WORDS[j.state] ?? j.word)}</span>${j.when ? `<span class="jobs-when">${esc(j.when)}</span>` : ""}${j.target ? `<span class="jobs-target">${esc(j.target)}</span>` : ""}</span>${by ? `<span class="jobs-l2">${by}</span>` : ""}</button></li>`;
+    return `<li><button type="button" class="jobs-row${job && job.id === j.id ? " picked" : ""}" data-testid="jobs-row" data-job="${esc(j.id)}" data-state="${esc(j.state)}" title="${esc(tip)}"><span class="jobs-l1">${mark(j.state)}<span class="jobs-state">${esc(j.kind === "request" && j.why === "declined" ? "declined" : (WORDS[j.state] ?? j.word))}</span>${j.when ? `<span class="jobs-when">${esc(j.when)}</span>` : ""}${j.target ? `<span class="jobs-target">${esc(j.target)}</span>` : ""}</span>${by ? `<span class="jobs-l2">${by}</span>` : ""}</button></li>`;
   };
   const acts = picked ? picked.acts : (m.nodes[0]?.acts ?? []);
   // only the acts this node can start get a button (the first primary); an act that needs values is a muted line under the empty line, never a button

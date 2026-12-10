@@ -58,9 +58,19 @@ CHK_BUILT=
 if [ -x "$E2E/bin/scope-host" ]; then
   if "$E2E/bin/scope-host" verticle "$WPK/checks" checks 1 --src /e2e/packages/views/checks --key "$WK/checks.key" >/dev/null 2>"$E2E/checks-build.log"; then CHK_BUILT=1; else echo "checks not built (this scope CLI does not know the claim-check slot): $(head -c 160 "$E2E/checks-build.log")"; fi
 fi
+# jobs-fixture: a request template (the optional field origin) and its answer template (answers:), for the job monitor's request jobs (flow W step 22). The
+# `answers:` key needs ktonpkg v0.9.14 or later: an older scope CLI leaves the package out and step 22 skips the request checks.
+JOBS_BUILT=
+if [ -x "$E2E/bin/scope-host" ]; then
+  if "$E2E/bin/scope-host" verticle "$WPK/jobs-fixture" jobs-fixture 1 --src /e2e/packages/views/jobs-fixture --key "$WK/jobs-fixture.key" >/dev/null 2>"$E2E/jobs-fixture-build.log"; then JOBS_BUILT=1; else echo "jobs-fixture not built (this scope CLI does not know answers:): $(head -c 160 "$E2E/jobs-fixture-build.log")"; fi
+fi
 rm -rf "$WK"
 cockpit install "$WPK/qa.decide" --allow --json >/dev/null
 if [ -n "$NBS_BUILT" ]; then cockpit install "$WPK/qa.nbs" --allow --json >/dev/null 2>"$E2E/qa-nbs-install.log" || echo "qa.nbs not installed (this cockpit does not know scopes.narrow or tree.bySurface): $(head -c 160 "$E2E/qa-nbs-install.log")"; fi
+JOBS_REQ=
+if [ -n "$JOBS_BUILT" ]; then
+  if cockpit install "$WPK/jobs-fixture" --allow --json >/dev/null 2>"$E2E/jobs-fixture-install.log"; then JOBS_REQ=1; else echo "jobs-fixture not installed: $(head -c 160 "$E2E/jobs-fixture-install.log")"; fi
+fi
 CHK_INSTALLED=
 if [ -n "$CHK_BUILT" ]; then
   if cockpit install "$WPK/checks" --allow --json >/dev/null 2>"$E2E/checks-install.log"; then CHK_INSTALLED=1; else echo "checks not installed (this cockpit does not know the claim-check slot): $(head -c 160 "$E2E/checks-install.log")"; fi
@@ -163,5 +173,17 @@ if [ -n "$CHK_INSTALLED" ]; then
   CHK_ODD=$(wsay odd-thing "$WLANES" ref="$CHK_BASE" other=odd --as qa-requestor)
 fi
 W_JSON="{\"proposal\": \"$WPROP\", \"relayed\": \"$WRELAY\", \"forged\": \"$WFORGED\", \"relayKeyId\": \"$RKID\", \"malloryKeyId\": \"$MKID\", \"unitFailed\": \"$U1\", \"traceTest\": \"$TT1\", \"traceUnit8\": \"$TRUNIT8\", \"removedTest\": \"$TT2\", \"unitNoArtifact\": \"$U3\", \"mirrorCommit\": \"$MCOMMIT\", \"pngSha256\": \"$PNGSHA\", \"test1\": \"$T1\", \"original\": \"$ORIG\", \"copy\": \"$WCOPY\", \"pngHex\": \"$PNGHEX\", \"staleAt\": \"$OLDISO\", \"chkGood\": \"$CHK_GOOD\", \"chkBad\": \"$CHK_BAD\", \"chkOdd\": \"$CHK_ODD\"}"
+# the job monitor's request jobs: one request nobody answered (under the part `where`), one answered (under `evidence`); each names its place in its origin field
+if [ -n "$JOBS_REQ" ]; then
+  JO_WAIT='{"kind":"act","package":"qa.decide","composition":"decision","part":"where","act":"ask","identity":"qa-decider"}'
+  JO_DONE='{"kind":"act","package":"qa.decide","composition":"decision","part":"evidence","act":"ask","identity":"qa-decider"}'
+  wsay ask-thing "$WLANES" text="waiting request" origin="$JO_WAIT" --as qa-requestor >/dev/null
+  JQ_DONE=$(wsay ask-thing "$WLANES" text="answered request" origin="$JO_DONE" --as qa-requestor)
+  # an answer that also cites another request (a ref field): the cited one is not answered by it and stays waiting (under `top`)
+  JO_CITED='{"kind":"act","package":"qa.decide","composition":"decision","part":"top","act":"ask","identity":"qa-decider"}'
+  JQ_CITED=$(wsay ask-thing "$WLANES" text="cited request" origin="$JO_CITED" --as qa-requestor)
+  wsay ask-thing-result "$JQ_DONE" outcome=done cites="$JQ_CITED" --as qa-requestor >/dev/null
+  : > "$W/.kton/local/requests-fixture"
+fi
 # warm the view once (the window's first asks then answer from it)
 cockpit ask sparql --name figures --results-json --timeout 120 >/dev/null 2>&1 || true

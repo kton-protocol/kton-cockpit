@@ -333,7 +333,7 @@ export class Workbench {
     const s = this.runs.status();
     this.host.setStatus("jobs", s?.text ?? "", s?.tooltip, CMD.showJobs);
     // an open jobs block is sent its model again: the runs it shows changed
-    this.packages.refreshJobs();
+    void this.packages.refreshJobs();
   }
 
   /**
@@ -698,6 +698,8 @@ export class Workbench {
    */
   async refresh(): Promise<void> {
     void this.refreshRuns();
+    // an open jobs block reads its request claims if they are due (at most one ask pair a tick, none while no block is open)
+    void this.packages.refreshJobs();
     // no events on the command line: the poll tick reads the feed for what came from the federation sources
     if (!this.live) void this.packages.incoming.refresh();
     if (this.transportDue || (!this.live && Date.now() - this.transportAt > 120_000)) void this.refreshTransport();
