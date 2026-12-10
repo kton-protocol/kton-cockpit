@@ -681,6 +681,7 @@ dl.kton-card.kton-tiles > div { min-width: min(88px, 100%); }
 @media (prefers-reduced-motion: reduce) { .jobs-mark-running { animation: none; } }
 .jobs-none { display: grid; gap: 6px; }
 .jobs-none-text { margin: 0; font-weight: 600; }
+.jobs-needs { margin: 0; overflow-wrap: anywhere; }
 .jobs-acts { display: flex; flex-wrap: wrap; gap: 4px; }
 .jobs-act-out { margin: 0; overflow-wrap: anywhere; }
 .jobs-detail { display: grid; gap: 6px; min-width: 0; border-top: 1px solid var(--wb-hairline); padding-top: 8px; }

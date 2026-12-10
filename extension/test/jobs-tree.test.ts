@@ -235,3 +235,19 @@ test("a control declares its template as {say: {template}} (the Control format):
   const acts = ("why" in tree ? [] : tree.acts).filter((a) => a.kind === "request").map((a) => `${a.label}:${a.template}->${a.answers ?? ""}`);
   assert.ok(acts.includes("Ask:ask-thing->ask-thing-result"), String(acts));
 });
+
+test("the list form {say: {templates: [...]}}: the first listed template that another template answers is the request act's", async () => {
+  const { jobsFixture } = await import("./jobs-fixture.js");
+  const f = jobsFixture();
+  const p1 = f.packages["p1"] as unknown as { controls: Record<string, { decl: unknown }> };
+  p1.controls["ask-control"] = { decl: { kind: "record", say: { templates: ["decides", "ask-thing"] } } };
+  const tree = jobsTree(f as never, "p1/c1/a", 1);
+  const acts = ("why" in tree ? [] : tree.acts).filter((a) => a.act === "ask-control");
+  assert.equal(acts.length, 1, "one act for the control");
+  assert.equal(acts[0]?.template, "ask-thing", "decides is answered by nothing: the listed template another answers");
+  assert.equal(acts[0]?.answers, "ask-thing-result");
+  // no listed template is answered or carries origin: no request act
+  p1.controls["ask-control"] = { decl: { kind: "record", say: { templates: ["decides", "ask-two-nothing"] } } };
+  const none = jobsTree(f as never, "p1/c1/a", 1);
+  assert.ok(!("why" in none) && !none.acts.some((a) => a.act === "ask-control"));
+});

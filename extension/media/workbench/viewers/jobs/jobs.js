@@ -75,8 +75,17 @@ export function html(m, st, options, esc) {
     return `<li><button type="button" class="jobs-row${job && job.id === j.id ? " picked" : ""}" data-testid="jobs-row" data-job="${esc(j.id)}" data-state="${esc(j.state)}" title="${esc(tip)}"><span class="jobs-l1">${mark(j.state)}<span class="jobs-state">${esc(WORDS[j.state] ?? j.word)}</span>${j.when ? `<span class="jobs-when">${esc(j.when)}</span>` : ""}${j.target ? `<span class="jobs-target">${esc(j.target)}</span>` : ""}</span>${by ? `<span class="jobs-l2">${by}</span>` : ""}</button></li>`;
   };
   const acts = picked ? picked.acts : (m.nodes[0]?.acts ?? []);
-  const empty = () =>
-    `<div class="jobs-none" data-testid="jobs-none"><p class="jobs-none-text">${esc(options?.emptyText || "No jobs from here yet.")}</p>${acts.length ? `<div class="jobs-acts">${acts.map((a, i) => `<button type="button" class="btn ${i === 0 ? "primary" : "secondary"}" data-testid="jobs-act" data-act="${i}"${a.needs ? ` disabled title="${esc(`${a.label} needs values: start it where the act is shown`)}"` : ""}>${esc(a.label)}</button>`).join("")}</div>` : ""}<p class="jobs-act-out kton-muted" data-testid="jobs-act-out" aria-live="polite"></p></div>`;
+  // only the acts this node can start get a button (the first primary); an act that needs values is a muted line under the empty line, never a button
+  const empty = () => {
+    const startable = acts.map((a, i) => ({ a, i })).filter((x) => !x.a.needs);
+    const needing = acts.filter((a) => a.needs);
+    return (
+      `<div class="jobs-none" data-testid="jobs-none"><p class="jobs-none-text">${esc(options?.emptyText || "No jobs from here yet.")}</p>` +
+      needing.map((a) => `<p class="jobs-needs kton-muted" data-testid="jobs-needs">${esc(a.label)} needs values: start it where the act is shown</p>`).join("") +
+      (startable.length ? `<div class="jobs-acts">${startable.map((x, k) => `<button type="button" class="btn ${k === 0 ? "primary" : "secondary"}" data-testid="jobs-act" data-act="${x.i}">${esc(x.a.label)}</button>`).join("")}</div>` : "") +
+      `<p class="jobs-act-out kton-muted" data-testid="jobs-act-out" aria-live="polite"></p></div>`
+    );
+  };
   const list = rows.length ? `<ol class="jobs-rows">${rows.map(row).join("")}</ol>` : empty();
 
   const claimLink = (id, label) => (id ? `<button type="button" class="ghost jobs-claim" data-testid="jobs-claim" data-claim="${esc(id)}">${esc(label)} ${esc(short(id))}</button>` : "");
