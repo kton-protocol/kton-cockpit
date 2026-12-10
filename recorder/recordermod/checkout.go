@@ -364,25 +364,49 @@ func checkout(ctx context.Context, c *cockpit.Cockpit, id string, o *opts) error
 	}
 	// Fetch per foton: its files the plan keeps, replacing the taken clashes. A step that fails after an
 	// earlier one wrote its files undoes this call: what it wrote is removed, what it replaced comes back
-	// from the last commit (a taken file was durable, so the commit holds it).
+	// from a copy kept aside before replacing it (any backend: improve has no git to restore from,
+	// kton-review on improve #3). The copies go when the call ends.
 	when := time.Now().UTC().Format(time.RFC3339)
 	var written, replaced []string
 	var manifest []entry
+	if err := os.MkdirAll(filepath.Join(root, ".kton", "local"), 0o755); err != nil {
+		return err
+	}
+	saved, err := os.MkdirTemp(filepath.Join(root, ".kton", "local"), "checkout-undo.")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(saved)
 	undo := func(cause error) error {
 		for _, w := range written {
 			if !contains(replaced, w) {
 				os.Remove(filepath.Join(root, w))
 			}
 		}
-		if len(replaced) > 0 {
-			args := append([]string{"-C", root, "checkout", "HEAD", "--"}, replaced...)
-			if out, err := exec.CommandContext(ctx, "git", args...).CombinedOutput(); err != nil {
-				return fmt.Errorf("%w\nrecorder checkout: undoing it, these replaced files could not be restored from the last commit (git: %s): %s",
-					cause, strings.TrimSpace(string(out)), strings.Join(replaced, ", "))
+		var lost []string
+		for _, w := range replaced {
+			if err := copyFile(filepath.Join(saved, w), filepath.Join(root, w)); err != nil {
+				lost = append(lost, w)
 			}
 		}
-		if len(written) > 0 {
-			return fmt.Errorf("%w\nrecorder checkout: undone, the files this call had written are gone again: %s", cause, strings.Join(written, ", "))
+		if len(lost) > 0 {
+			return fmt.Errorf("%w\nrecorder checkout: undoing it, these replaced files could not be put back: %s", cause, strings.Join(lost, ", "))
+		}
+		var gone []string
+		for _, w := range written {
+			if !contains(replaced, w) {
+				gone = append(gone, w)
+			}
+		}
+		var said []string
+		if len(gone) > 0 {
+			said = append(said, "the files this call had written are gone again: "+strings.Join(gone, ", "))
+		}
+		if len(replaced) > 0 {
+			said = append(said, "the files it had replaced are back as they were: "+strings.Join(replaced, ", "))
+		}
+		if len(said) > 0 {
+			return fmt.Errorf("%w\nrecorder checkout: undone; %s", cause, strings.Join(said, "; "))
 		}
 		return cause
 	}
@@ -403,6 +427,11 @@ func checkout(ctx context.Context, c *cockpit.Cockpit, id string, o *opts) error
 		sort.Strings(paths)
 		if take[fid] {
 			replace = clash[fid]
+		}
+		for _, rel := range replace {
+			if err := copyFile(filepath.Join(root, rel), filepath.Join(saved, rel)); err != nil {
+				return undo(fmt.Errorf("recorder checkout: keeping a copy of %s before replacing it: %w", rel, err))
+			}
 		}
 		res, err := fetch(ctx, c, cockpit.FetchFotonRequest{ID: fid, Paths: paths, Replace: replace})
 		if err != nil {
@@ -620,4 +649,29 @@ func tracked(ctx context.Context, root string, paths []string) []string {
 		}
 	}
 	return keep
+}
+
+// copyFile copies from to to with from's mode, making to's directory.
+func copyFile(from, to string) error {
+	in, err := os.Open(from)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	st, err := in.Stat()
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(to), 0o755); err != nil {
+		return err
+	}
+	out, err := os.OpenFile(to, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, st.Mode().Perm())
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(out, in); err != nil {
+		out.Close()
+		return err
+	}
+	return out.Close()
 }
