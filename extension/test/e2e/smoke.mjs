@@ -2672,6 +2672,17 @@ if (seed.w?.proposal && selected("W")) {
       await click('[data-testid="jobs-row"][data-state="running"]');
       await until("the detail of the started request", async () => (await count('[data-testid="jobs-detail"]')) === 1, PT(30000));
       check(/· running · since [12] h$/.test(await textOf('[data-testid="jobs-answer"]')) && /started \d\d:\d\d/.test(await textOf('.jobs-meta')) && /by /.test(await textOf('.jobs-meta')) && (await textOf('[data-testid="jobs-slug"]')) === "slug-one", "the detail: running since, started when and by whom, the run slug", "… · running · since 2 h; started hh:mm by <signer>; slug-one", [await textOf('[data-testid="jobs-answer"]'), await textOf(".jobs-meta")]);
+      // waiting is a normal state, not a warning: its badge mark is not in the warning colour (that stays for the stale phrase)
+      const marks = await read((f) => f.evaluate((id) => {
+        const probe = document.createElement("span");
+        probe.style.color = "var(--wb-warn-fg)";
+        document.body.append(probe);
+        const warn = getComputedStyle(probe).color;
+        probe.remove();
+        const mark = [...document.querySelectorAll('[data-testid="jobs-node"]')].find((e) => e.getAttribute("data-node") === id)?.querySelector('[data-testid="jobs-badge"] svg.jobs-mark');
+        return { warn, mark: mark ? getComputedStyle(mark).color : "" };
+      }, top.id));
+      check(!!marks.mark && marks.mark !== marks.warn, "the waiting badge's mark is not the warning colour", `not ${marks.warn}`, marks);
       await click(`[data-testid="jobs-node"][data-node="${top.id}"]`);
       await until("the waiting request is listed", async () => (await count('[data-testid="jobs-row"][data-state="waiting"]')) === 1, PT(60000));
       const waitingRow = await read((f) => f.locator('[data-testid="jobs-row"]').first().evaluate((e) => ({ word: e.querySelector(".jobs-state")?.textContent?.trim() ?? "", when: e.querySelector(".jobs-when")?.textContent?.trim() ?? "", line2: e.querySelector(".jobs-l2")?.textContent?.trim() ?? "" })));
