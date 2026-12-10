@@ -2834,7 +2834,7 @@ if (seed.w?.proposal && selected("W")) {
         }
       }
       const texts = (await page.locator(".monaco-list-row").allTextContents()).map((x) => x.replace(/\s+/g, " ").trim());
-      const lane = (n) => texts.find((x) => new RegExp(`^${n}\\b`).test(x));
+      const lane = (n) => texts.find((x) => new RegExp(`^${n}(?![a-z-])`).test(x)); // the row text is the label and the description with no space between them
       check(/^lane-x\s*2 waiting · oldest 6 d$/.test(lane("lane-x") ?? ""), "lane-x: two commits waiting, the oldest 6 d old", "lane-x 2 waiting · oldest 6 d", lane("lane-x"));
       check(/^lane-y\s*1 waiting · oldest 1 d$/.test(lane("lane-y") ?? ""), "lane-y: one commit waiting, 1 d old", "lane-y 1 waiting · oldest 1 d", lane("lane-y"));
       check(/^lane-z\s*can't be read$/.test(lane("lane-z") ?? ""), "lane-z: a repository that cannot be read says so, never a number", "lane-z can't be read", lane("lane-z"));
