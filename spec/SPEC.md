@@ -2714,8 +2714,9 @@ file's ctime is within 50 ms of it is read again once that has passed (a second 
 tick would leave it equal; one still that recent is neither trusted nor stored), and where the platform gives no ctime the stat is the full position. A view
 built while a stat read that recent is not kept under it; the next query takes that view as it stands, without a
 patch, only when every registry is current by its full position and none brought anything since the view was built,
-so a write in that tick is read then (`TestOxigraph_AViewBuiltUnderARacyStatIsKeptOnceTheStatSettles`,
-`TestOxigraph_AWriteInTheTickOfARacyStatIsStillRead`, `-tags docker`). A registry whose
+so a write in that tick is read then, and so is one another reader brought into the store meanwhile
+(`TestOxigraph_AViewBuiltUnderARacyStatIsKeptOnceTheStatSettles`,
+`TestOxigraph_AWriteInTheTickOfARacyStatIsStillRead`, `TestOxigraph_ARecordAnotherReaderBroughtIsNotLostToARekey`, `-tags docker`). A registry whose
 stat moved, or that has none stored, is read as above: its full position, `Held` through its kernel, and
 only that position is stored as the position (`TestStat_MovesWithEveryChangeToTheRecords`,
 `TestStat_ASameSizeSameTimeRewriteMovesIt`, `TestStat_ReadRightAfterAWriteIsRacy`). What the index holds of the registries is asked
