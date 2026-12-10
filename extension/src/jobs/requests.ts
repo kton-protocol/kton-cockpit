@@ -3,7 +3,7 @@
 import type { MirrorPackage } from "../packages/model.js";
 import type { RequestRow } from "./tree.js";
 
-const NS = "PREFIX nk: <https://kton.dev/v/>\nPREFIX dct: <http://purl.org/dc/terms/>\n";
+const NS = "PREFIX nk: <https://kton.dev/v/>\nPREFIX dct: <http://purl.org/dc/terms/>\nPREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>\n";
 const IRI = /^https?:\/\/[^\s<>"{}|\\^`]+$/;
 const CLAIM = /^https:\/\/kton\.dev\/o\/([0-9a-f]{64})$/;
 
@@ -16,6 +16,8 @@ export interface RequestPredicates {
   readonly requests: readonly string[];
   /** the predicates of the templates that answer another */
   readonly answers: readonly string[];
+  /** the predicates of the templates that declare a field `started` and answer nothing: a claim of one, about a request, says the request runs since `started` */
+  readonly started: readonly string[];
 }
 
 /** The predicates to read: from every loaded package's templates (`answers:` in any package, the optional string field `origin`). A predicate that is no IRI is left out. */
@@ -24,13 +26,15 @@ export function requestPredicates(packages: Readonly<Record<string, MirrorPackag
   const answered = new Set(all.map((t) => str(t.decl["answers"])).filter((x): x is string => !!x));
   const requests = new Set<string>();
   const answers = new Set<string>();
+  const started = new Set<string>();
   for (const t of all) {
     const pred = str(t.decl["predicate"]);
     if (!pred || !IRI.test(pred)) continue;
     if (str(t.decl["answers"])) answers.add(pred);
+    else if (obj(t.decl["fields"])?.["started"] !== undefined) started.add(pred);
     if (answered.has(t.name) || obj(t.decl["fields"])?.["origin"] !== undefined) requests.add(pred);
   }
-  return { requests: [...requests].sort(), answers: [...answers].sort() };
+  return { requests: [...requests].sort(), answers: [...answers].sort(), started: [...started].sort() };
 }
 
 const values = (preds: readonly string[]): string => preds.map((p) => `<${p}>`).join(" ");
@@ -56,6 +60,17 @@ export const answersQuery = (preds: readonly string[]): string => `${NS}SELECT ?
   OPTIONAL { ?a ?op ?out . FILTER(STRENDS(STR(?op), "/outcome")) }
 } LIMIT 1000`;
 
+/** The claims that say a request started: about a claim (`nk:about`), with a field `started`, its signer's label and an optional field `run`. */
+export const startedQuery = (preds: readonly string[]): string => `${NS}SELECT ?s ?when ?r ?started ?by ?run WHERE {
+  VALUES ?pred { ${values(preds)} }
+  ?s a nk:Claim ; nk:predicate ?pred ; nk:about ?r .
+  FILTER(STRSTARTS(STR(?r), "https://kton.dev/o/"))
+  ?s ?sp ?started . FILTER(STRENDS(STR(?sp), "/started"))
+  OPTIONAL { ?s dct:created ?when }
+  OPTIONAL { ?s nk:signer ?sg . OPTIONAL { ?sg rdfs:label ?by } }
+  OPTIONAL { ?s ?rp ?run . FILTER(STRENDS(STR(?rp), "/run")) }
+} LIMIT 1000`;
+
 export type Binding = Readonly<Record<string, string>>;
 
 const idOf = (iri: string): string | undefined => {
@@ -69,7 +84,7 @@ const time = (s: string | undefined): number => (s ? Date.parse(s) || 0 : 0);
  * declined when that answer's outcome says so. An answer that points at no request in the first answer is dropped: nothing the person cannot read is shown.
  * A request's `origin` is kept as the claim's field says it; the tree parses it and ignores what is no JSON object.
  */
-export function joinRequests(requestRows: readonly Binding[], answerRows: readonly Binding[]): RequestRow[] {
+export function joinRequests(requestRows: readonly Binding[], answerRows: readonly Binding[], startedRows: readonly Binding[] = []): RequestRow[] {
   const byId = new Map<string, { claim: string; at?: string; origin?: string }>();
   for (const r of requestRows) {
     const claim = idOf(r["c"] ?? "");
@@ -88,9 +103,22 @@ export function joinRequests(requestRows: readonly Binding[], answerRows: readon
     if (was && was.at >= at) continue;
     newest.set(request, { claim, ...(a["out"] ? { outcome: a["out"] } : {}), at });
   }
+  // the started claims about a request that is read here: the newest counts (by `started`, else when it was said), the others are earlier
+  const startedBy = new Map<string, Array<{ claim: string; at: number; started?: string; by?: string; run?: string }>>();
+  for (const x of startedRows) {
+    const request = idOf(x["r"] ?? "");
+    const claim = idOf(x["s"] ?? "");
+    if (!request || !claim || !byId.has(request)) continue;
+    const list = startedBy.get(request) ?? [];
+    if (list.some((y) => y.claim === claim)) continue;
+    list.push({ claim, at: time(x["started"]) || time(x["when"]), ...(x["started"] ? { started: x["started"] } : {}), ...(x["by"] ? { by: x["by"] } : {}), ...(x["run"] ? { run: x["run"] } : {}) });
+    startedBy.set(request, list);
+  }
   return [...byId.values()].map((r) => {
     const a = newest.get(r.claim);
+    const st = [...(startedBy.get(r.claim) ?? [])].sort((x, y) => y.at - x.at)[0];
+    const earlier = (startedBy.get(r.claim)?.length ?? 1) - 1;
     const declined = !!a?.outcome && /^declin/i.test(a.outcome.trim());
-    return { claim: r.claim, ...(r.at ? { at: r.at } : {}), ...(r.origin !== undefined ? { origin: r.origin } : {}), ...(a ? { answered: { claim: a.claim, ...(a.outcome ? { outcome: a.outcome } : {}) } } : {}), ...(declined ? { declined: true } : {}) };
+    return { claim: r.claim, ...(r.at ? { at: r.at } : {}), ...(r.origin !== undefined ? { origin: r.origin } : {}), ...(a ? { answered: { claim: a.claim, ...(a.outcome ? { outcome: a.outcome } : {}) } } : {}), ...(declined ? { declined: true } : {}), ...(st ? { started: { claim: st.claim, ...(st.started ? { at: st.started } : {}), ...(st.by ? { by: st.by } : {}), ...(st.run ? { run: st.run } : {}), earlier } } : {}) };
   });
 }

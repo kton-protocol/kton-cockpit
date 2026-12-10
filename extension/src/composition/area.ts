@@ -37,7 +37,7 @@ import { pushModel, type PushModel } from "../push.js";
 import { depthOf, jobsModel, rootedTree, type JobsOptions } from "../jobs/model.js";
 import { jobsComposition, withJobs } from "../jobs/composition.js";
 import type { JobNode, RequestRow, RunRow } from "../jobs/tree.js";
-import { answersQuery, joinRequests, requestPredicates, requestsQuery } from "../jobs/requests.js";
+import { answersQuery, joinRequests, requestPredicates, requestsQuery, startedQuery } from "../jobs/requests.js";
 import { readSetOf, reads, type IndexMoved, type Learned, type NarrowedReads, type ReadSet } from "../events.js";
 import { revealText, type ArchTarget } from "../arch/reveal.js";
 
@@ -820,8 +820,12 @@ export class PackagesArea {
             if (!out.ok) throw new Error(out.refusal.reason);
             return artifactRows(sparqlResultsOf(out.value));
           };
-          const [requests, answers] = await Promise.all([ask("requests", requestsQuery(preds.requests)), preds.answers.length ? ask("answers", answersQuery(preds.answers)) : Promise.resolve([])]);
-          this.jobRequests = joinRequests(requests, answers);
+          const [requests, answers, started] = await Promise.all([
+            ask("requests", requestsQuery(preds.requests)),
+            preds.answers.length ? ask("answers", answersQuery(preds.answers)) : Promise.resolve([]),
+            preds.started.length ? ask("started", startedQuery(preds.started)) : Promise.resolve([]),
+          ]);
+          this.jobRequests = joinRequests(requests, answers, started);
         }
         this.requestsStale = false;
         this.requestsLogged = "";

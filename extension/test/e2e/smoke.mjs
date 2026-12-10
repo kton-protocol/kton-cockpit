@@ -2585,15 +2585,15 @@ if (seed.w?.proposal && selected("W")) {
     await until("the jobs block is shown", async () => (await count('[data-testid="jobs-node"]')) > 0, PT(60000));
     // with requests: the seeded one nobody answered, and the Request rerun W.8 asked (its origin names the units part): at least one waiting for answer
     const headerText = await textOf('[data-testid="jobs-header"]');
-    const waitingN = Number(/^(\d+) waiting for answer · 1 running · 1 queued$/.exec(headerText)?.[1] ?? 0);
-    check(requests ? waitingN >= 1 : headerText === "1 running · 1 queued", "the answer line says what needs a look: [N waiting for answer · ]1 running · 1 queued", requests ? "N >= 1 waiting for answer · 1 running · 1 queued" : "1 running · 1 queued", headerText);
+    const waitingN = Number(/^(\d+) waiting for answer · 2 running · 1 queued$/.exec(headerText)?.[1] ?? 0);
+    check(requests ? waitingN >= 1 : headerText === "1 running · 1 queued", "the answer line says what needs a look: [N waiting for answer · ]running · 1 queued (the started request runs too)", requests ? "N >= 1 waiting for answer · 2 running · 1 queued" : "1 running · 1 queued", headerText);
     // the node that holds the jobs has the badge of its strongest state (running) with its mark and word; the others show nothing
     const nodes = () => read((f) => f.locator('[data-testid="jobs-node"]').evaluateAll((els) => els.map((e) => ({ id: e.getAttribute("data-node"), badge: e.querySelector('[data-testid="jobs-badge"]')?.getAttribute("data-state") ?? "", text: (e.textContent || "").replace(/\s+/g, " ").trim(), mark: !!e.querySelector("svg.jobs-mark") }))));
     const all = await nodes();
     const badged = all.filter((n) => n.badge);
     check(badged.some((n) => n.badge === "running") && badged.every((n) => n.mark && (n.badge === "running" || (requests && ["waiting", "done"].includes(n.badge)))), "a node with jobs shows the strongest state's mark, count and word", "running (and, with requests, waiting for answer or done) badges with a mark", badged);
     check(all.some((n) => !n.badge && !/running|queued|failed/.test(n.text)), "a node without jobs shows nothing", "a node with no badge", all);
-    const leaf = badged.filter((n) => n.badge === "running").pop();
+    const leaf = badged.find((n) => n.badge === "running" && /^run(?![a-z])/.test(n.text));
     // ---- narrow first (352 px, the sidebars away as fitAt does at 400): the list sits right under the answer line, above the tree
     const sizeAt = async (width, fn) =>
       withViewport({ width, height: 900 }, async () => {
@@ -2660,18 +2660,23 @@ if (seed.w?.proposal && selected("W")) {
     const fills = await read((f) => f.locator('[data-testid="jobs-node"]:not(.picked)').evaluateAll((els) => els.map((e) => getComputedStyle(e).backgroundColor)));
     check(fills.length > 0 && fills.every((c) => c === "rgba(0, 0, 0, 0)" || c === "transparent"), "wide: tree rows have no fill, only the picked one is marked", "transparent", fills);
     if (requests) {
-      // a request nobody answered: "waiting for answer" with its age, the badge of its node, and the node above it shows the strongest state below (waiting outranks running)
+      // a request with a claim that says it started and no answer: "running" since then; a request nobody answered (the cited one, under top): "waiting for answer"
       const where = (await nodes()).find((n) => /^where(?![a-z])/.test(n.text));
+      const top = (await nodes()).find((n) => /^top(?![a-z])/.test(n.text));
       const evidence = (await nodes()).find((n) => /^evidence(?![a-z])/.test(n.text));
-      check(!!where && where.badge === "waiting" && /waiting for answer/.test(where.text) && !!evidence && evidence.badge === "done", "the nodes the requests name carry their badges: waiting for answer, done", "where: waiting, evidence: done", [where, evidence]);
+      check(!!where && where.badge === "running" && !!top && top.badge === "waiting" && /waiting for answer/.test(top.text) && !!evidence && evidence.badge === "done", "the nodes the requests name carry their badges: running (started), waiting for answer, done", "where: running, top: waiting, evidence: done", [where, top, evidence]);
       await click(`[data-testid="jobs-node"][data-node="${where.id}"]`);
+      await until("the started request is listed as running", async () => (await count('[data-testid="jobs-row"][data-state="running"]')) === 1, PT(60000));
+      const runningRow = await read((f) => f.locator('[data-testid="jobs-row"]').first().evaluate((e) => ({ word: e.querySelector(".jobs-state")?.textContent?.trim() ?? "", when: e.querySelector(".jobs-when")?.textContent?.trim() ?? "" })));
+      check(runningRow.word === "running" && /^[12] h$/.test(runningRow.when), "a request with a started claim and no answer is running, aged from its started time", "running · 2 h", runningRow);
+      await click('[data-testid="jobs-row"][data-state="running"]');
+      await until("the detail of the started request", async () => (await count('[data-testid="jobs-detail"]')) === 1, PT(30000));
+      check(/· running · since [12] h$/.test(await textOf('[data-testid="jobs-answer"]')) && /started \d\d:\d\d/.test(await textOf('.jobs-meta')) && /by /.test(await textOf('.jobs-meta')) && (await textOf('[data-testid="jobs-slug"]')) === "slug-one", "the detail: running since, started when and by whom, the run slug", "… · running · since 2 h; started hh:mm by <signer>; slug-one", [await textOf('[data-testid="jobs-answer"]'), await textOf(".jobs-meta")]);
+      await click(`[data-testid="jobs-node"][data-node="${top.id}"]`);
       await until("the waiting request is listed", async () => (await count('[data-testid="jobs-row"][data-state="waiting"]')) === 1, PT(60000));
       const waitingRow = await read((f) => f.locator('[data-testid="jobs-row"]').first().evaluate((e) => ({ word: e.querySelector(".jobs-state")?.textContent?.trim() ?? "", when: e.querySelector(".jobs-when")?.textContent?.trim() ?? "", line2: e.querySelector(".jobs-l2")?.textContent?.trim() ?? "" })));
       check(waitingRow.word === "waiting for answer" && /^\d+ (min|h|d)$|^now$/.test(waitingRow.when) && /^by qa-decider/.test(waitingRow.line2), "a request with no answer: 'waiting for answer', its age on the right, who asked on line 2", "waiting for answer · <age> · by qa-decider", waitingRow);
       await snapWide("1600-waiting");
-      // an answer that cites another request in a ref field does not answer it: the cited one (under top) stays waiting for answer
-      const top = (await nodes()).find((n) => /^top(?![a-z])/.test(n.text));
-      check(!!top && top.badge === "waiting", "a request an answer only cites is not answered by it: it still waits", "top: waiting for answer", top);
       await click(`[data-testid="jobs-node"][data-node="${evidence.id}"]`);
       await until("the answered request is listed", async () => (await count('[data-testid="jobs-row"][data-state="done"]')) === 1, PT(60000));
       await click('[data-testid="jobs-row"][data-state="done"]');

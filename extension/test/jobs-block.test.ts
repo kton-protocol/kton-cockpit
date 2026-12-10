@@ -233,3 +233,13 @@ test("mark: the class comes from the fixed table; a state it does not know is dr
   assert.ok(!bad.includes("onload") && bad.includes("jobs-mark-queued"));
   assert.ok(v.mark("running").includes("jobs-mark-running"));
 });
+
+test("the detail of a request that runs by a started claim: started when and by whom, the run slug", async () => {
+  const v = await viewer();
+  const m = model([run("r1", "running")]);
+  const job = { ...m.jobs[0], kind: "request" as const, start: "2026-12-10T10:00:00Z", startedBy: "qa-runner", slug: "slug-1", answer: "Render · running · since 2 h" };
+  const out = v.html({ ...m, jobs: [job] }, st({ job: job.id }), {}, esc).html as string;
+  assert.match(out, /started \d\d:\d\d \(2 min ago\) by qa-runner/);
+  assert.match(out, /run <code class="jobs-chip" data-testid="jobs-slug">slug-1<\/code>/);
+  assert.match(out, /Render · running · since 2 h/);
+});

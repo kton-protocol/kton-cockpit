@@ -1,0 +1,1 @@
+{"name": "ask-started", "target": "either", "predicate": "https://example.org/jobs-fixture/askStarted", "fields": {"started": {"type": "string", "required": true}, "run": {"type": "string"}}}

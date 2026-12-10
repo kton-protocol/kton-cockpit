@@ -65,6 +65,10 @@ export interface ModelJob {
   /** the id of what the run produced, when it names a claim: the one thing "Open result" opens */
   readonly result?: string;
   readonly start?: string;
+  /** who said the request started (a request job that runs by a started claim) */
+  readonly startedBy?: string;
+  /** the run slug a started claim names (its field `run`) */
+  readonly slug?: string;
   readonly end?: string;
   /** earlier runs of the same request */
   readonly history: number;
@@ -171,9 +175,11 @@ function jobView(job: Job, node: JobNode | undefined, o: JobsInput): ModelJob {
     case "failed":
       answer = `${target || "Run"} · failed${step ? ` at ${step}` : ""}${why ? `: ${why}` : ""}`;
       break;
-    case "running":
-      answer = `${target || "Run"} · running${step ? ` · ${step}` : ""}`;
+    case "running": {
+      const since = job.kind === "request" && job.request?.started ? ageWords(job.request.started.at ?? job.at, o.now) : "";
+      answer = `${target || "Run"} · running${since ? ` · since ${since}` : step ? ` · ${step}` : ""}`;
       break;
+    }
     case "waiting":
       answer = `${target || "Request"} · waiting for answer${ageWords(job.at, o.now) ? ` · ${ageWords(job.at, o.now)}` : ""}`;
       break;
@@ -205,9 +211,11 @@ function jobView(job: Job, node: JobNode | undefined, o: JobsInput): ModelJob {
     ...(job.request ? { request: job.request.claim } : {}),
     ...(job.request?.answered ? { answered: job.request.answered.claim } : {}),
     ...(result ? { result } : {}),
-    ...(job.run?.start ? { start: job.run.start } : {}),
+    ...(job.run?.start ? { start: job.run.start } : job.state === "running" && job.request?.started?.at ? { start: job.request.started.at } : {}),
+    ...(job.state === "running" && job.request?.started?.by ? { startedBy: job.request.started.by } : {}),
+    ...(job.state === "running" && job.request?.started?.run ? { slug: job.request.started.run } : {}),
     ...(job.run?.end ? { end: job.run.end } : {}),
-    history: job.history?.length ?? 0,
+    history: (job.history?.length ?? 0) + (job.state === "running" ? job.request?.started?.earlier ?? 0 : 0),
     ...(job.run ? { cli: `cockpit run status ${job.run.id}` } : {}),
   };
 }

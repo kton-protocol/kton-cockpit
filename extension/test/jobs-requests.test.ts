@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { jobsFixture } from "./jobs-fixture.js";
-import { answersQuery, joinRequests, requestPredicates, requestsQuery } from "../src/jobs/requests.js";
+import { answersQuery, joinRequests, requestPredicates, requestsQuery, startedQuery } from "../src/jobs/requests.js";
 import { jobsModel, type JobsModel } from "../src/jobs/model.js";
 import type { MirrorPackage } from "../src/packages/model.js";
 
@@ -123,4 +123,59 @@ test("the answers query selects the link and restricts it to about and answers (
   const q = answersQuery(["https://example.org/v/askThingResult"]);
   assert.match(q, /SELECT \?a \?when \?r \?ap \?out/);
   assert.match(q, /FILTER\(\?ap = nk:about \|\| STRENDS\(STR\(\?ap\), "\/answers"\)\)/);
+});
+
+const STARTED = "https://example.org/v/askStarted";
+
+test("the rule: a template with a `started` field that answers nothing says a request started; an answer template with a started field does not, nor one without the field", () => {
+  const f = packages();
+  const p1 = f["p1"] as unknown as { templates: Record<string, { decl: Record<string, unknown> }> };
+  p1.templates["ask-started"] = { decl: { predicate: STARTED, fields: { started: { type: "string" }, run: { type: "string" } } } };
+  p1.templates["ask-thing-result"] = { decl: { predicate: "https://example.org/v/askThingResult", answers: "ask-thing", fields: { started: { type: "string" } } } };
+  p1.templates["plain-note"] = { decl: { predicate: "https://example.org/v/plainNote", fields: { text: { type: "string" } } } };
+  const p = requestPredicates(f);
+  assert.deepEqual(p.started, [STARTED], "only the one with started and no answers:");
+  assert.ok(p.answers.includes("https://example.org/v/askThingResult"), "the answer template stays an answer");
+  assert.ok(!p.started.includes("https://example.org/v/askThingResult") && !p.started.includes("https://example.org/v/plainNote"));
+});
+
+test("the started query: about a claim, a field started, the signer's label and an optional run", () => {
+  const q = startedQuery([STARTED]);
+  assert.match(q, /VALUES \?pred \{ <https:\/\/example\.org\/v\/askStarted> \}/);
+  assert.match(q, /nk:predicate \?pred ; nk:about \?r/);
+  assert.match(q, /STRENDS\(STR\(\?sp\), "\/started"\)/);
+  assert.match(q, /STRENDS\(STR\(\?rp\), "\/run"\)/);
+});
+
+test("the join of started claims: the newest by started counts, the others are earlier; a started claim about a non-request (or a claim nobody here reads) is ignored", () => {
+  const reqs = [{ c: iri("1"), when: "2026-12-08T12:00:00Z", origin: ORIGIN }];
+  const rows = joinRequests(reqs, [], [
+    { s: iri("a"), r: iri("1"), started: "2026-12-10T09:00:00Z", by: "qa-runner", run: "slug-1" },
+    { s: iri("b"), r: iri("1"), started: "2026-12-10T10:30:00Z", by: "qa-runner", run: "slug-2" },
+    { s: iri("c"), r: iri("9"), started: "2026-12-10T11:00:00Z" },
+    { s: iri("d"), r: "not a claim", started: "x" },
+  ]);
+  assert.deepEqual(rows[0]?.started, { claim: id("b"), at: "2026-12-10T10:30:00Z", by: "qa-runner", run: "slug-2", earlier: 1 });
+  assert.equal(rows.length, 1, "a started claim about a non-request makes no request");
+  assert.equal(joinRequests(reqs, [])[0]?.started, undefined);
+});
+
+test("states: started and no answer is running since the started time (state word running, the age from started); answered is done or declined as before; the detail has who, when and the slug", () => {
+  const reqs = [{ c: iri("1"), when: "2026-12-08T12:00:00Z", origin: ORIGIN }];
+  const started = [{ s: iri("a"), r: iri("1"), started: "2026-12-10T10:00:00Z", by: "qa-runner", run: "slug-1" }];
+  const running = model(joinRequests(reqs, [], started));
+  const j = running.jobs[0];
+  assert.equal(j?.state, "running");
+  assert.equal(j?.when, "2 h", "aged from started, not from the request");
+  assert.equal(j?.answer, "Render · running · since 2 h".replace("Render", j?.target ?? ""));
+  assert.equal(j?.start, "2026-12-10T10:00:00Z");
+  assert.equal(j?.startedBy, "qa-runner");
+  assert.equal(j?.slug, "slug-1");
+  assert.deepEqual(running.nodes.find((n) => n.name === "a")?.badge, { state: "running", word: "running", count: 1 });
+  const done = model(joinRequests(reqs, [{ a: iri("b"), ap: ABOUT, r: iri("1"), out: "done" }], started));
+  assert.equal(done.jobs[0]?.state, "done", "an answer ends it");
+  assert.equal(done.jobs[0]?.slug, undefined);
+  const declined = model(joinRequests(reqs, [{ a: iri("b"), ap: ABOUT, r: iri("1"), out: "declined" }], started));
+  assert.equal(declined.jobs[0]?.state, "cancelled");
+  assert.equal(model(joinRequests(reqs, [])).jobs[0]?.state, "waiting", "no started claim: waiting for answer as before");
 });
