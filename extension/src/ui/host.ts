@@ -15,6 +15,8 @@ export interface TreeNode {
   readonly collapsed?: boolean;
   /** VS Code's contextValue: which menu entries a node has (the side-bar trees list the acts allowed on a row) */
   readonly contextValue?: string;
+  /** a codicon the node shows (`warning` is drawn in the warning colour): a row or group that could not be read */
+  readonly icon?: string;
   /** what a screen reader says for the node (VS Code's accessibilityInformation.label) */
   readonly accessibilityLabel?: string;
 }
