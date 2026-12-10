@@ -18,6 +18,7 @@
 //   handler), 2 refusal, 3 doctor not ready. A refusal is {code, clause, reason} on stdout under
 //   `--json`; older builds wrote text on stderr. Both are read.
 
+import { parsePull, type PullResult } from "./pull.js";
 import { execFileGrouped } from "../proc.js";
 import { assertUiListing, type UiListing } from "../packages/listing.js";
 import { parseConfigShown, parseFederation, parseSessionTree, parseWakes, parseIndexRegistries, parseIndexStatus, parseTiers, type ConfigShown, type IndexRegistries, type IndexStatus, type SessionTree, type SourceStatus, type Tier, type WakeState } from "./setup.js";
@@ -381,13 +382,15 @@ export class CliTransport implements Transport {
   federationList(): Promise<Outcome<SourceStatus[]>> {
     return this.outcome(["federation", "list", "--json"], parseFederation);
   }
-  /** `federation pull`: the printed lines are `<name>  up to date` or `<name>  now at <sha> (was <sha>)`; a source that failed prints its reason and the command exits non-zero. */
-  async federationPull(): Promise<Outcome<{ changed: string[]; lines: string[] }>> {
-    const r = await this.run(["federation", "pull"]);
-    const lines = r.stdout.split("\n").map((l) => l.trimEnd()).filter(Boolean);
-    const changed = lines.filter((l) => / now at /.test(l)).map((l) => l.split(/\s+/)[0] as string);
-    if (r.code === 0) return { ok: true, value: { changed, lines } };
-    const reason = (r.stderr.trim() || lines.join("; ") || `exit ${r.code}`).split("\n")[0] as string;
+  /**
+   * `federation pull [name]` (see src/transport/pull.ts for what it prints). The exit code is non-zero when one source failed, though the others were pulled: the printed
+   * lines are the result, and a refusal only when no source is named in them (no source to pull, a config that cannot be read).
+   */
+  async federationPull(name?: string): Promise<Outcome<PullResult>> {
+    const r = await this.run(["federation", "pull", ...(name ? [name] : [])]);
+    const parsed = parsePull(r.stdout, r.stderr);
+    if (r.code === 0 || parsed.failed.length > 0) return { ok: true, value: parsed };
+    const reason = (r.stderr.trim() || parsed.lines.join("; ") || `exit ${r.code}`).split("\n")[0] as string;
     return { ok: false, refusal: { code: "federation.pull", reason } };
   }
   sessionWakes(): Promise<Outcome<WakeState[]>> {
