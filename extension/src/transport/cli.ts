@@ -18,7 +18,7 @@
 //   handler), 2 refusal, 3 doctor not ready. A refusal is {code, clause, reason} on stdout under
 //   `--json`; older builds wrote text on stderr. Both are read.
 
-import { parsePull, type PullResult } from "./pull.js";
+import { parsePull, parsePullJson, type PullResult } from "./pull.js";
 import { execFileGrouped } from "../proc.js";
 import { assertUiListing, type UiListing } from "../packages/listing.js";
 import { parseConfigShown, parseFederation, parseSessionTree, parseWakes, parseIndexRegistries, parseIndexStatus, parseTiers, type ConfigShown, type IndexRegistries, type IndexStatus, type SessionTree, type SourceStatus, type Tier, type WakeState } from "./setup.js";
@@ -41,7 +41,7 @@ import type {
   Transport,
   WorkflowRunRequest,
 } from "./port.js";
-import { cockpitHasRuns, RUNS_UNAVAILABLE, cockpitHasUnlessSaid, BATCH_UNSUPPORTED, IDENTITY_UNAVAILABLE, SESSION_TREE_UNAVAILABLE, OperatorConfirmation, type IdentityResult, cockpitFeatures, cockpitRelease, cockpitReportsStored, refusalOf, TransportError, TransportNotSent, TransportTimeout } from "./port.js";
+import { cockpitHasFederationPull, cockpitHasRuns, RUNS_UNAVAILABLE, cockpitHasUnlessSaid, BATCH_UNSUPPORTED, IDENTITY_UNAVAILABLE, SESSION_TREE_UNAVAILABLE, OperatorConfirmation, type IdentityResult, cockpitFeatures, cockpitRelease, cockpitReportsStored, refusalOf, TransportError, TransportNotSent, TransportTimeout } from "./port.js";
 import { parseRunRecord, type RunRecord } from "../events.js";
 import { assertIdentityResult, assertSayBatchResult, assertSayResult, assertAskResult, assertPublishResult, assertDoctorReport, assertObject } from "./schema.js";
 
@@ -387,11 +387,22 @@ export class CliTransport implements Transport {
    * lines are the result, and a refusal only when no source is named in them (no source to pull, a config that cannot be read).
    */
   async federationPull(name?: string): Promise<Outcome<PullResult>> {
-    const r = await this.run(["federation", "pull", ...(name ? [name] : [])]);
-    const parsed = parsePull(r.stdout, r.stderr);
+    // a cockpit with the feature federation.pull prints one JSON array (one entry per source, a failed one with its error); an older one prints text
+    const json = await this.federationPullJson();
+    const r = await this.run(["federation", "pull", ...(name ? [name] : []), ...(json ? ["--json"] : [])]);
+    const parsed = (json ? parsePullJson(r.stdout) : undefined) ?? parsePull(r.stdout, r.stderr);
     if (r.code === 0 || parsed.failed.length > 0) return { ok: true, value: parsed };
     const reason = (r.stderr.trim() || parsed.lines.join("; ") || `exit ${r.code}`).split("\n")[0] as string;
     return { ok: false, refusal: { code: "federation.pull", reason } };
+  }
+  private pullJsonKnown: Promise<boolean> | undefined;
+  /** Whether `version --json` lists the feature federation.pull (read once); a version that cannot be read is "no". */
+  protected federationPullJson(): Promise<boolean> {
+    this.pullJsonKnown ??= this.readVersion().then(
+      (v) => cockpitHasFederationPull(v.facts),
+      () => false,
+    );
+    return this.pullJsonKnown;
   }
   sessionWakes(): Promise<Outcome<WakeState[]>> {
     return this.outcome(["session", "wakes"], parseWakes);

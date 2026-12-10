@@ -714,7 +714,10 @@ async function build(host: VsHost): Promise<void> {
   // one ask queue per window: at most 2 reads of the cockpit at a time, a cold index awaited by one (transport/gate.ts)
   const gate = new AskGate();
   // change events (SPEC §12.5) on the frontend protocol only; kton.poll.events: false keeps the poll
-  const raw = cfg.get<string>("cockpit.transport") === "stdio" ? (stdio = new StdioTransport({ ...opts, events: cfg.get<boolean>("poll.events") ?? true })) : new CliTransport(opts);
+  const pollEvents = cfg.get<boolean>("poll.events") ?? true;
+  // serve pulls the federation sources itself when the cockpit can (federation.pull): the same interval setting, never under 10 s; 0 asks for none
+  const pullSeconds = Math.max(0, cfg.get<number>("federation.pullSeconds") ?? 60);
+  const raw = cfg.get<string>("cockpit.transport") === "stdio" ? (stdio = new StdioTransport({ ...opts, events: pollEvents ? (pullSeconds > 0 ? { pullMs: Math.max(10_000, pullSeconds * 1000) } : true) : false })) : new CliTransport(opts);
   const transport = gated(raw, gate);
   // the reads no view waits for (version, doctor, the template list) go in the gate's background lane
   const background = gatedBackground(raw, gate);

@@ -99,6 +99,11 @@ export function cockpitHasRuns(text: string): boolean {
   return cockpitFeatures(text)?.includes("runs") ?? false;
 }
 
+/** The feature word `federation.pull` (kton-cockpit #590): serve's `federation/pull` and initialize's `events.pullMs`, `federation pull --json`, and `sourcePulled` with from/to. */
+export function cockpitHasFederationPull(text: string): boolean {
+  return cockpitFeatures(text)?.includes("federation.pull") ?? false;
+}
+
 export function cockpitReportsStored(text: string): boolean {
   const f = cockpitFeatures(text);
   if (f) return f.includes("say.stored-fields");
@@ -516,6 +521,11 @@ export interface Transport {
    * never pulls). `name` pulls that source only. The result names the sources that moved (`changed`), the ones pulled (`ok`) and the ones that failed with their reasons
    * (`failed`: the command exits non-zero when one failed, but the others were pulled; a refusal is only a failure that names no source). `lines` is what it printed. Optional: a transport may have none.
    */
+  /**
+   * Whether the connection's cockpit pulls the federation sources itself (initialize was asked for `events.pullMs` and the cockpit lists `federation.pull`): then the window
+   * runs no pull of its own and learns of pulls from `sourcePulled` and `sourcePullFailed`. Undefined: a transport without a connection (the command line).
+   */
+  federationServed?(): Promise<boolean>;
   federationPull?(name?: string): Promise<Outcome<import("./pull.js").PullResult>>;
   runList?(req?: { readonly origin?: Readonly<Record<string, unknown>>; readonly limit?: number }): Promise<Outcome<RunRecord[]>>;
   /** `run/status {id}` (CLI: `workflow status`); RUNS_UNAVAILABLE without the feature. */

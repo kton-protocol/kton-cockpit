@@ -1881,6 +1881,8 @@ function fakeEvents(offer: boolean) {
     live: (v: boolean) => l?.state?.(v),
     moved: (ev: Partial<import("../src/events.js").IndexMoved>) => l?.moved({ slot: "s1", all: false, scopes: [], ...ev }),
     run: (ev: import("../src/events.js").RunEvent) => l?.run?.(ev),
+    pulled: (source: string, newIds = 1) => l?.pulled?.({ source, newIds }),
+    pullFailed: (source: string, error: string) => l?.pullFailed?.({ source, error, at: "2026-12-10T08:00:00Z" }),
     get listening() { return l !== undefined; },
   };
 }
@@ -4254,4 +4256,85 @@ test("federation pull: a refusal of the whole command is said once and no source
   await idle();
   assert.ok(w.h.logs.some((l) => /federation pull: no source to pull/.test(l)));
   assert.equal(w.wb.problems.visible().length, 0);
+});
+
+// ---- serve pulls (kton-cockpit #590: initialize's events.pullMs, the feature federation.pull): the window runs no pull of its own and follows the events
+function served(sources: Array<{ name: string; pull?: { at: string; ok: boolean; error?: string } }>) {
+  const t = new FakeTransport();
+  const o = t as unknown as Record<string, unknown>;
+  const calls: Array<string | undefined> = [];
+  const list = { current: sources };
+  o["federationServed"] = async () => true;
+  o["federationList"] = async () => ({ ok: true, value: list.current.map((s) => ({ ...GIT_SOURCE, ...s, kind: "git" })) });
+  o["federationPull"] = async (name?: string) => (calls.push(name), good("user-a"));
+  return { t, calls, list };
+}
+
+test("serve pulls: the window runs no pull of its own (not at the start, not on a tick), and a sourcePulled reads the inbox again and says so", async () => {
+  const { t, calls } = served([{ name: "user-a" }, { name: "user-b" }]);
+  const { h, wb, rc, ev } = await withEvents(true, t);
+  await idle();
+  await tick(rc);
+  assert.equal(calls.length, 0, "no federation pull from the window");
+  assert.ok(![...rc.timers.values()].some((x) => /federation-pull/.test(String((x as { name?: string }).name ?? ""))));
+  ev.pulled("user-a");
+  await idle();
+  assert.ok(h.logs.some((l) => /federation pull: user-a moved \(serve\); reading the inbox again/.test(l)), h.logs.join("\n"));
+  void wb;
+});
+
+test("serve pulls: a failure is one quiet problem once it has lasted a pull interval (serve retries and says a distinct failure once), the reason is said once per change, a sourcePulled or a good listing clears it; never a toast", async () => {
+  const s = served([{ name: "user-a" }, { name: "user-b" }]);
+  const { h, wb, rc, ev } = await withEvents(true, s.t);
+  let now = 1_000_000;
+  clockOf(wb).pullClock = () => now;
+  await idle();
+  const problem = () => wb.problems.visible().find((p) => p.key === "pull:user-b");
+  const said = () => h.logs.filter((l) => /can't be pulled/.test(l));
+  ev.pullFailed("user-b", "git fetch: fatal: nope\nsecond line");
+  assert.equal(problem(), undefined, "the first report is no problem yet");
+  assert.equal(said().length, 1);
+  s.list.current = [{ name: "user-a" }, { name: "user-b", pull: { at: "t", ok: false, error: "git fetch: fatal: nope" } }];
+  now += 30_000;
+  await tick(rc);
+  assert.equal(problem(), undefined, "a poll tick inside the interval");
+  ev.pullFailed("user-b", "git fetch: fatal: nope\nsecond line");
+  assert.equal(said().length, 1, "the same failure is said once");
+  now += 31_000;
+  await tick(rc);
+  assert.equal(problem()?.message, "user-b can't be pulled: git fetch: fatal: nope", "it has lasted the pull interval: one problem, in one clause");
+  assert.deepEqual(problem()?.lines, ["user-b can't be pulled: git fetch: fatal: nope\nsecond line"]);
+  ev.pullFailed("user-b", "git fetch: fatal: the remote hung up");
+  assert.equal(said().length, 2, "a changed reason is said again");
+  assert.equal(problem()?.message, "user-b can't be pulled: git fetch: fatal: the remote hung up", "and the problem follows it");
+  // the listing says the last pull was good: the problem goes, silently
+  s.list.current = [{ name: "user-a" }, { name: "user-b", pull: { at: "t2", ok: true } }];
+  now += 30_000;
+  const before = h.logs.length;
+  await tick(rc);
+  await idle();
+  assert.equal(problem(), undefined);
+  assert.equal(h.logs.slice(before).filter((l) => /can't be pulled/.test(l)).length, 0, "silently");
+  assert.deepEqual(h.errors, [], "never a toast");
+  // a second failure cleared by a sourcePulled
+  s.list.current = [{ name: "user-a" }, { name: "user-b", pull: { at: "t3", ok: false, error: "unreachable" } }];
+  ev.pullFailed("user-b", "unreachable");
+  now += 70_000;
+  await tick(rc);
+  assert.ok(problem());
+  ev.pulled("user-b");
+  assert.equal(problem(), undefined, "a sourcePulled is a good pull");
+});
+
+test("serve pulls: without it (no federation.pull, or pullSeconds 0) the window's own pull is as before", async () => {
+  const t = new FakeTransport();
+  const o = t as unknown as Record<string, unknown>;
+  const calls: Array<string | undefined> = [];
+  o["federationList"] = async () => ({ ok: true, value: [{ ...GIT_SOURCE, kind: "git" }] });
+  o["federationServed"] = async () => false;
+  o["federationPull"] = async (name?: string) => (calls.push(name), moved("user-a"));
+  const { h } = await setup({ federationPullSeconds: 60 }, t);
+  await idle();
+  assert.equal(calls.length, 1, "the window pulled at its start");
+  assert.ok(h.logs.some((l) => /federation pull: user-a moved \(\d+ ms\)/.test(l)));
 });

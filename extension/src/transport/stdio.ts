@@ -86,7 +86,7 @@ export interface LateAnswer {
 
 /** The options of the connection: the command line's, and whether to ask for events (true, or how often: >= 500 ms). */
 export interface StdioOptions extends CliTransportOptions {
-  readonly events?: boolean | { readonly intervalMs?: number };
+  readonly events?: boolean | { readonly intervalMs?: number; /** serve pulls the federation sources every this many ms (at least 10000; none: serve does not pull) */ readonly pullMs?: number };
 }
 
 /** A refusal the server answered (error -32001): the command line's JSON refusal. */
@@ -126,6 +126,10 @@ export class StdioConnection {
   private live = false;
   /** the cockpit refused initialize's events field: it has none, so no later initialize asks for them */
   private noEvents = false;
+  /** an older cockpit refused initialize with events.pullMs: it was asked again with the events alone */
+  private noPullMs = false;
+  /** initialize asked for pullMs, the answer was not a refusal and the cockpit lists federation.pull: serve pulls the federation sources for this connection */
+  private pullServedFlag = false;
 
   constructor(
     private readonly opts: StdioOptions,
@@ -159,16 +163,26 @@ export class StdioConnection {
   }
 
   /** initialize's events param: true, or the interval when one was asked for (never under 500 ms) */
-  private eventsParam(): { events: true | { intervalMs: number } } | Record<string, never> {
+  private eventsParam(): { events: true | { intervalMs?: number; pullMs?: number } } | Record<string, never> {
     const e = this.opts.events;
     if (!e || this.noEvents) return {};
-    return typeof e === "object" && typeof e.intervalMs === "number" ? { events: { intervalMs: Math.max(500, Math.round(e.intervalMs)) } } : { events: true };
+    if (typeof e !== "object") return { events: true };
+    // pullMs is asked for only from a cockpit that has not refused the field (an older one does: initialize is asked again without it)
+    const pullMs = !this.noPullMs && typeof e.pullMs === "number" && e.pullMs > 0 ? Math.max(10_000, Math.round(e.pullMs)) : undefined;
+    const intervalMs = typeof e.intervalMs === "number" ? Math.max(500, Math.round(e.intervalMs)) : undefined;
+    return intervalMs === undefined && pullMs === undefined ? { events: true } : { events: { ...(intervalMs !== undefined ? { intervalMs } : {}), ...(pullMs !== undefined ? { pullMs } : {}) } };
   }
 
   /** Whether this connection's cockpit serves the method (starts the connection if needed). */
   async serves(method: string): Promise<boolean> {
     await this.start();
     return this.served.includes(method);
+  }
+
+  /** Whether serve pulls the federation sources for this connection (see `pullServedFlag`); starts the connection if needed. */
+  async pullServed(): Promise<boolean> {
+    await this.start();
+    return this.pullServedFlag;
   }
 
   /** The cockpit's feature list from initialize (starts the connection if needed); undefined when it sent none. */
@@ -280,6 +294,8 @@ export class StdioConnection {
           const fl = (init as { cockpit?: { features?: unknown } } | null | undefined)?.cockpit?.features;
           this.featureList = Array.isArray(fl) ? fl.filter((x): x is string => typeof x === "string") : undefined;
           // asked for and accepted: the events come (an answer that says `events: false` says it does not)
+          const pullAsked = typeof (asked as { events?: unknown }).events === "object" && "pullMs" in ((asked as { events: object }).events ?? {});
+          this.pullServedFlag = pullAsked && (this.featureList?.includes("federation.pull") ?? false) && (init as { events?: unknown } | null | undefined)?.events !== false;
           this.tell("events" in asked && (init as { events?: unknown } | null | undefined)?.events !== false);
           resolve();
         },
@@ -287,7 +303,10 @@ export class StdioConnection {
           // an older cockpit has no events field: initialize is refused as params with a field it does not take (-32602);
           // the window asks again without it, and polls
           if ("events" in asked && e instanceof TransportError && e.exitCode === -32602) {
-            this.noEvents = true;
+            // an object with pullMs may be what it refuses: ask again with the events alone before giving the events up
+            const pullAsked = typeof asked.events === "object" && "pullMs" in asked.events;
+            if (pullAsked) this.noPullMs = true;
+            else this.noEvents = true;
             superseded = true;
             if (this.child === child) this.drop();
             this.ready = undefined;
@@ -644,6 +663,15 @@ export class StdioTransport extends CliTransport implements EventsSource {
     if (!(await this.connection().serves("identity"))) return { ok: false, refusal: { code: IDENTITY_UNAVAILABLE, reason: "this cockpit has no identity verb" } };
     if (req.as !== undefined && (req.as === "" || req.as.startsWith("-"))) return bad(`${JSON.stringify(req.as)} is not a key name`);
     return this.outcomeOf("identity", req.as ? { as: req.as } : {}, assertIdentityResult);
+  }
+
+  /** Serve pulls the federation sources itself on this connection (initialize's events.pullMs, kton-cockpit #590): the window runs no pull of its own. */
+  async federationServed(): Promise<boolean> {
+    try {
+      return await this.connection().pullServed();
+    } catch {
+      return false;
+    }
   }
 
   override federationList(): Promise<Outcome<SourceStatus[]>> {
