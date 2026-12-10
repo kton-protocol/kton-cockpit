@@ -3104,8 +3104,8 @@ if (process.env.ONLY?.split(",").includes("G") && existsSync(`${WORK}/gitfed.jso
     await until("the three open messages are listed", async () => { const t = await rowsText(); return want.every((w) => t.some((r) => r.includes(w))); }, PT(60000));
     const texts = await rowsText();
     check(!texts.some((r) => r.includes("Already answered")), "an answered announcement is not open", "not listed", texts.filter((r) => r.includes("Already")));
-    const inbox = texts.find((r) => /^Inbox \d+ open$/.test(r));
-    check(inbox === "Inbox 3 open", "Home's Inbox counts the three open messages", "Inbox 3 open", inbox);
+    const inbox = texts.find((r) => /^Inbox\s*\d+ open$/.test(r));
+    check(inbox === "Inbox3 open", "Home's Inbox counts the three open messages", "Inbox3 open (row text has no space between the label and its count)", inbox);
     // ages: from what was signed (dct:created), in the shell's words (min, h, d), within a minute of now
     const created = await sparql(`PREFIX dct: <http://purl.org/dc/terms/> SELECT ?t ?when WHERE { ?m nk:predicate t:requests ; lab:title ?t ; dct:created ?when }`, "repo-g");
     for (const c of created) {
@@ -3118,15 +3118,15 @@ if (process.env.ONLY?.split(",").includes("G") && existsSync(`${WORK}/gitfed.jso
     const bySigner = [["Check the release notes", "user-a"], ["Rotate the test certificate", "user-a"], ["Confirm the test plan", "user-b"]];
     for (const [t, who] of bySigner) check(texts.some((r) => r.includes(t) && r.includes(`from ${who}`)), `"${t}" is from ${who}`, `from ${who}`, texts.filter((r) => r.includes(t)));
     // Open by area: qa twice (user-a's and user-b's), ops once
-    const area = (name) => texts.find((r) => new RegExp(`^${name} \\d+$`).test(r));
-    check(area("qa") === "qa 2" && area("ops") === "ops 1", "Home's Open by area counts qa 2 and ops 1", "qa 2, ops 1", [area("qa"), area("ops"), texts.filter((r) => /^(qa|ops)\b/.test(r))]);
+    const area = (name) => texts.find((r) => new RegExp(`^${name}\\s*\\d+$`).test(r));
+    check(area("qa") === "qa2" && area("ops") === "ops1", "Home's Open by area counts qa 2 and ops 1", "qa 2, ops 1", [area("qa"), area("ops"), texts.filter((r) => /^(qa|ops)\b/.test(r))]);
     await shot("g-inbox-home");
   });
 
   await step("G", 3, "(b) Decisions shows the seeded proposal with its options and no answer yet", async () => {
     await until("the proposal is listed", async () => (await rowCount("Which build goes to qualification?")) > 0, PT(60000));
     const texts = await rowsText();
-    check(texts.some((r) => /^Decisions waiting 1$/.test(r)), "Decisions waiting counts the one proposal", "Decisions waiting 1", texts.filter((r) => /Decisions/.test(r)));
+    check(texts.some((r) => /^Decisions waiting\s*1$/.test(r)), "Decisions waiting counts the one proposal", "Decisions waiting 1", texts.filter((r) => /Decisions/.test(r)));
     check(texts.some((r) => /^a · Build 39/.test(r)) && texts.some((r) => /^b · Build 41/.test(r)), "its options are listed", "a · Build 39, b · Build 41", texts.filter((r) => /Build 4?\d/.test(r)));
     check(!texts.some((r) => /decided|No answers waiting/i.test(r) && /Which build/.test(r)), "no decision is on it yet");
     await shot("g-decisions");
@@ -3168,7 +3168,7 @@ if (process.env.ONLY?.split(",").includes("G") && existsSync(`${WORK}/gitfed.jso
     current.checks.push({ ok: true, message: `window pulls every 15 s: the message arrived after ${msgIn?.toFixed(1)} s, the answer after ${answered?.toFixed(1)} s (${timings.transport}, poll ${POLL_S} s)` });
     void m1; void m2;
     const texts = await rowsText();
-    check(texts.some((r) => /^Inbox \d+ open$/.test(r) && r === "Inbox 4 open"), "Home's Inbox now counts four open messages (the release notes request answered, two new ones)", "Inbox 4 open", texts.filter((r) => /^Inbox/.test(r)));
+    check(texts.some((r) => r === "Inbox4 open"), "Home's Inbox now counts four open messages (the release notes request answered, two new ones)", "Inbox 4 open", texts.filter((r) => /^Inbox/.test(r)));
     await shot("g-after-push");
   });
 
