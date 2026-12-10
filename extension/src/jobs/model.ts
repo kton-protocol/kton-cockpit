@@ -3,6 +3,18 @@
 import { ageWords } from "../ui/refs.js";
 import { badgeOf, jobsTree, placeRuns, stateWord, type Job, type JobAct, type JobNode, type JobState, type LoadedForJobs, type RequestRow, type RunRow } from "./tree.js";
 
+/** The default limit of a running request without an update. */
+export const DEFAULT_STALE_MS = 24 * 3600_000;
+
+/** "90m", "12h", "3d" as milliseconds; anything else (no unit, zero, negative, a fraction, over a year, a non-string) is undefined, so the default stands. */
+export function parseStaleAfter(v: unknown): number | undefined {
+  const m = typeof v === "string" ? /^\s*(\d{1,4})\s*([mhd])\s*$/i.exec(v) : null;
+  if (!m) return undefined;
+  const n = Number(m[1]);
+  const ms = n * ({ m: 60_000, h: 3600_000, d: 86_400_000 } as const)[(m[2] as string).toLowerCase() as "m" | "h" | "d"];
+  return n > 0 && ms <= 366 * 86_400_000 ? ms : undefined;
+}
+
 /** The root that means every admitted package. */
 export const ALL_PACKAGES = "*";
 
@@ -13,6 +25,8 @@ export interface JobsOptions {
   readonly depth?: string | number;
   /** which kinds of job are listed: `ray`, `request`; default both */
   readonly kinds?: readonly string[];
+  /** how long a request that runs by a started claim may go without an update before its row says so: "90m", "12h", "3d"; default 24 h; a bad value is ignored */
+  readonly staleAfter?: string;
 }
 
 export interface ModelAct {
@@ -65,6 +79,10 @@ export interface ModelJob {
   /** the id of what the run produced, when it names a claim: the one thing "Open result" opens */
   readonly result?: string;
   readonly start?: string;
+  /** a request that runs by a started claim and has had no update past the limit: for how long (the age of the newest started claim) */
+  readonly stale?: { readonly for: string };
+  /** the newest started claim (a Claim-page link in the detail) */
+  readonly startedClaim?: string;
   /** who said the request started (a request job that runs by a started claim) */
   readonly startedBy?: string;
   /** the run slug a started claim names (its field `run`) */
@@ -170,6 +188,10 @@ function jobView(job: Job, node: JobNode | undefined, o: JobsInput): ModelJob {
   const whyRaw = firstLine(job.why ?? job.run?.error);
   const why = reasonWords(whyRaw);
   const words = stateWord({ ...job, ...(why ? { why } : {}) }, o.now);
+  const started = job.state === "running" && job.kind === "request" ? job.request?.started : undefined;
+  const startedAt = started?.at ? Date.parse(started.at) : NaN;
+  const limit = parseStaleAfter(o.options.staleAfter) ?? DEFAULT_STALE_MS;
+  const staleFor = started && Number.isFinite(startedAt) && o.now - startedAt > limit ? ageWords(started.at, o.now) : "";
   let answer: string;
   switch (job.state) {
     case "failed":
@@ -177,7 +199,7 @@ function jobView(job: Job, node: JobNode | undefined, o: JobsInput): ModelJob {
       break;
     case "running": {
       const since = job.kind === "request" && job.request?.started ? ageWords(job.request.started.at ?? job.at, o.now) : "";
-      answer = `${target || "Run"} · running${since ? ` · since ${since}` : step ? ` · ${step}` : ""}`;
+      answer = `${target || "Run"} · running${staleFor ? ` · no update for ${staleFor}` : since ? ` · since ${since}` : step ? ` · ${step}` : ""}`;
       break;
     }
     case "waiting":
@@ -212,6 +234,8 @@ function jobView(job: Job, node: JobNode | undefined, o: JobsInput): ModelJob {
     ...(job.request?.answered ? { answered: job.request.answered.claim } : {}),
     ...(result ? { result } : {}),
     ...(job.run?.start ? { start: job.run.start } : job.state === "running" && job.request?.started?.at ? { start: job.request.started.at } : {}),
+    ...(staleFor ? { stale: { for: staleFor } } : {}),
+    ...(started ? { startedClaim: started.claim } : {}),
     ...(job.state === "running" && job.request?.started?.by ? { startedBy: job.request.started.by } : {}),
     ...(job.state === "running" && job.request?.started?.run ? { slug: job.request.started.run } : {}),
     ...(job.run?.end ? { end: job.run.end } : {}),

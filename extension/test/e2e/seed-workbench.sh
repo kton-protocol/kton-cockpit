@@ -180,6 +180,10 @@ if [ -n "$JOBS_REQ" ]; then
   JQ_WAIT=$(wsay ask-thing "$WLANES" text="started request" origin="$JO_WAIT" --as qa-requestor)
   # a claim about that request that says it started (the neutral rule: a template with a `started` field that answers nothing): it runs since then
   wsay ask-started "$JQ_WAIT" started="$(date -u -d '-2 hours' +%Y-%m-%dT%H:%M:%SZ)" run=slug-one --as qa-requestor >/dev/null
+  # a request that started two days ago and was never answered: past the default limit (24 h), its row says there was no update
+  JO_OLD='{"kind":"act","package":"qa.decide","composition":"decision","part":"capture","act":"ask","identity":"qa-decider"}'
+  JQ_OLD=$(wsay ask-thing "$WLANES" text="old started request" origin="$JO_OLD" --as qa-requestor)
+  wsay ask-started "$JQ_OLD" started="$(date -u -d '-2 days' +%Y-%m-%dT%H:%M:%SZ)" --as qa-requestor >/dev/null
   JQ_DONE=$(wsay ask-thing "$WLANES" text="answered request" origin="$JO_DONE" --as qa-requestor)
   # an answer that also cites another request (a ref field): the cited one is not answered by it and stays waiting (under `top`)
   JO_CITED='{"kind":"act","package":"qa.decide","composition":"decision","part":"top","act":"ask","identity":"qa-decider"}'

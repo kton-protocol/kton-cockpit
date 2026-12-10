@@ -11,6 +11,7 @@
   "kinds": {
    "set": "literal"
   },
+  "staleAfter": "literal",
   "title": "literal",
   "emptyText": "literal"
  },
