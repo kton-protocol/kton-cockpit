@@ -428,6 +428,17 @@ argument, stdout MUST be one JSON document whatever happens:
   > `TestSayBatch_RepeatsInAMixedBatch`, `TestSayBatch_ARetryWithAStaleExpectHeadIsAnsweredAsRepeats`;
   > `runs`: `TestEvents_ARunQueuedRightAfterTheStartIsStartedAndFinished`; `federation.pull`:
   > `TestServe_FederationPullBringsAPushedClaimAndItsEvent`, `TestServe_PullMsPullsWithoutARequestAndSaysEachChangeOnce`.
+- a linked module MAY add its own feature words (`module.Module`'s `Features`, e.g. `session.open`): `version --json`,
+  serve's `initialize` (`cockpit.features`) and serve's `version` MUST list the core's words first, in the order above,
+  then the modules' words, the modules ordered by name and each module's words in the order the module declares them.
+  A word MUST be lowercase and dotted: parts of `a-z`, `0-9` and `-`, each starting with a letter, joined by `.`.
+  Registering a module MUST be refused (a panic from `module.Register`, as for a name or profile taken twice) when one
+  of its words is not such a word, is declared twice, is the core's (`module.ReservedFeatures`, kept equal to
+  `cockpit.Features()`; the refusal names the word, the core and the module) or is declared by a module already
+  registered (the refusal names the word and both modules).
+  > **Checked by:** `TestVersion_TheJSONListsAModulesFeaturesAfterTheCores`, `TestServe_ListsAModulesFeaturesAfterTheCores`,
+  > `TestRegister_RefusesAFeatureWordTakenOrMalformed`, `TestFeatures_ModulesByNameWordsAsDeclared`,
+  > `TestFeatures_TheCoreWordsAreReserved`.
 - a refusal MUST be `{code, clause, reason}` on stdout with exit 2, and any other error the same
   object with code `error` and exit 1; the reason is on stderr as well; `binding.branch-mismatch` adds
   `branch: {written, checkout}` (§5.2), from a verb and from a command that loads the configuration itself;

@@ -1039,7 +1039,8 @@ type Build struct {
 	Module   string        `json:"module,omitempty"`
 	Go       string        `json:"go,omitempty"`
 	Kernels  []KernelBuild `json:"kernels"`
-	// Features are what this cockpit can do, as stable words (cockpit.Features): a frontend checks a
+	// Features are what this cockpit can do, as stable words: the core's (cockpit.Features), then the
+	// linked modules' (module.Features, by module name, each module's as declared). A frontend checks a
 	// feature, not the release number, which a build from main does not have.
 	Features []string `json:"features"`
 }
@@ -1052,7 +1053,7 @@ type KernelBuild struct {
 }
 
 func versionInfo() Build {
-	v := Build{Cockpit: Version, Kernels: []KernelBuild{}, Features: cockpit.Features()}
+	v := Build{Cockpit: Version, Kernels: []KernelBuild{}, Features: append(cockpit.Features(), module.Features()...)}
 	if info, ok := debug.ReadBuildInfo(); ok {
 		v.Revision = buildSetting(info, "vcs.revision")
 		v.Modified = v.Revision != "" && buildSetting(info, "vcs.modified") == "true"
