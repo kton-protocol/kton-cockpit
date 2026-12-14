@@ -19,6 +19,10 @@ type entry struct {
 	When    string `json:"when"`    // RFC 3339, UTC
 	Tree    string `json:"tree"`    // improve: the step's tree; git: empty
 	Call    string `json:"call"`    // the command the step ran, as its foton records it
+	// FeedAt is the newest record in this repository's feed when the check-out wrote the file ("start": the
+	// feed was empty): a step published here after it is newer than the check-out (K3, kton-review F1 #638).
+	// Empty in lines written before 14.12.
+	FeedAt string `json:"feedAt,omitempty"`
 	// By are every check-out (by the foton it was asked for) that brought this version of the file and
 	// rests on it: putting one back keeps the file while another remains (kton-review F2 on #564).
 	By []string `json:"by,omitempty"`

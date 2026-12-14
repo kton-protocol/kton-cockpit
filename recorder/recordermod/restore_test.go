@@ -105,6 +105,9 @@ func TestRestoreBringsBackWhatAStepRead(t *testing.T) {
 	if len(es) != 1 || es[0].Path != "data/derived/pk_obs.csv" || es[0].Version != eda || es[0].By[0] != run2 {
 		t.Errorf("manifest %+v, want pk_obs.csv from EDA, brought for run2", es)
 	}
+	if len(es) == 1 && !strings.HasPrefix(es[0].FeedAt, "sha256:") { // where the check-out stands in the feed (K3 rule 2)
+		t.Errorf("the manifest line records no feed position: %+v", es[0])
+	}
 	if !strings.Contains(out, "restored the inputs of") {
 		t.Errorf("restore says:\n%s", out)
 	}

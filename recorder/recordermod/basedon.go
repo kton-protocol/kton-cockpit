@@ -67,6 +67,9 @@ func basedOnFor(ctx context.Context, c *cockpit.Cockpit, root, cmd string, input
 	}
 	// 1. `; based_on:` in a control stream the step read
 	for _, in := range inputs {
+		if ext := path.Ext(in); ext != ".mod" && ext != ".ctl" {
+			continue // only a control stream says it; a listing echoes one and is not it (kton-review F3 #638)
+		}
 		for _, run := range basedOnNames(filepath.Join(root, in)) {
 			ids, how := versionsOfRun(ctx, c, root, man, path.Dir(filepath.ToSlash(in)), run)
 			switch len(ids) {
@@ -78,32 +81,27 @@ func basedOnFor(ctx context.Context, c *cockpit.Cockpit, root, cmd string, input
 			}
 		}
 	}
-	// 2. a rerun of the same call over the same outputs: the check-out's version it replaces, else the newest
-	// earlier step of the call
-	rerun := false
+	// 2. a rerun of the same call rests on the version it replaces: the newer of the check-out's (by its
+	// outputs, else by its inputs after --inputs-only) and the newest earlier step of the call published here
+	var checked *entry
 	for _, o := range outputs {
-		for i := len(man) - 1; i >= 0; i-- {
-			if e := man[i]; e.Path == o && e.Call == cmd {
-				add(e.Version, "rerun", "based on "+short(e.Version)+" (the checked-out version these outputs replace)")
-				rerun = true
-				break
-			}
+		if e := lastCheckedOut(man, o, cmd); e != nil {
+			checked = e
+			break
 		}
 	}
-	if !rerun { // inputs only were checked out (--inputs-only): a checked-out input of the same call is that step
-		for _, in := range inputs {
-			for i := len(man) - 1; i >= 0 && !rerun; i-- {
-				if e := man[i]; e.Path == in && e.Call == cmd {
-					add(e.Version, "rerun", "based on "+short(e.Version)+" (the checked-out step this reruns)")
-					rerun = true
-				}
-			}
+	for _, in := range inputs {
+		if checked != nil {
+			break
 		}
+		checked = lastCheckedOut(man, in, cmd)
 	}
-	if !rerun {
-		if id := earlierRun(ctx, c, root, cmd, outputs); id != "" {
-			add(id, "rerun", "based on "+short(id)+" (the version these outputs replace)")
-		}
+	local, after := earlierRun(ctx, c, root, cmd, outputs, checkedAt(checked))
+	switch {
+	case local != "" && (checked == nil || after):
+		add(local, "rerun", "based on "+short(local)+" (the version these outputs replace)")
+	case checked != nil:
+		add(checked.Version, "rerun", "based on "+short(checked.Version)+" (the checked-out version this reruns)")
 	}
 	return out, nil
 }
@@ -135,24 +133,29 @@ func basedOnNames(file string) []string {
 	return names
 }
 
-// versionsOfRun are the versions here of run, and how they were found: the check-out's, while run's results
-// are as it brought them; else the steps that made its .lst as it is (more than one: ambiguous). run is found
-// next to the control stream that names it (dir), else in the nearest folder above that has it (a model in
-// models/iiv/run3/ based on models/run2).
+// versionsOfRun are the versions here of run, and how they were found. run is looked for next to the control
+// stream that names it (dir) and in every folder above (a model in models/iiv/run3/ based on models/run2); a
+// run of that name at two levels is two candidates, and the recorder picks none (kton-review F2 #638).
 func versionsOfRun(ctx context.Context, c *cockpit.Cockpit, root string, man []entry, dir, run string) ([]string, string) {
-	lst, h := "", ""
+	var ids, hows []string
 	for d := dir; ; d = path.Dir(d) {
-		p := path.Clean(path.Join(d, run+".lst"))
-		if !strings.HasPrefix(p, "../") && p != ".." {
-			if got, err := fileHash(filepath.Join(root, filepath.FromSlash(p))); err == nil {
-				lst, h = p, got
-				break
+		lst := path.Clean(path.Join(d, run+".lst"))
+		if !strings.HasPrefix(lst, "../") && lst != ".." {
+			if h, err := fileHash(filepath.Join(root, filepath.FromSlash(lst))); err == nil {
+				got, how := versionsAt(ctx, c, man, lst, h)
+				ids, hows = append(ids, got...), append(hows, how)
 			}
 		}
 		if d == "." || d == "/" || d == "" {
-			return nil, ""
+			break
 		}
 	}
+	return ids, strings.Join(hows, "; ")
+}
+
+// versionsAt are the versions of the results lst with hash h: the check-out's while unchanged, else its
+// producers.
+func versionsAt(ctx context.Context, c *cockpit.Cockpit, man []entry, lst, h string) ([]string, string) {
 	for i := len(man) - 1; i >= 0; i-- {
 		if e := man[i]; e.Path == lst && sameHash(e.Hash, h) {
 			return []string{e.Version}, "as checked out"
@@ -161,8 +164,27 @@ func versionsOfRun(ctx context.Context, c *cockpit.Cockpit, root string, man []e
 	return producers(ctx, c, h), "the step that made " + lst + " as it is here"
 }
 
-// earlierRun is the newest trusted step of cmd that wrote one of outputs with other bytes than are here now.
-func earlierRun(ctx context.Context, c *cockpit.Cockpit, root, cmd string, outputs []string) string {
+// lastCheckedOut is the manifest's entry for path brought by a step of cmd, nil when none.
+func lastCheckedOut(man []entry, p, cmd string) *entry {
+	for i := len(man) - 1; i >= 0; i-- {
+		if man[i].Path == p && man[i].Call == cmd {
+			return &man[i]
+		}
+	}
+	return nil
+}
+
+// checkedAt is where a check-out stands in the feed: its FeedAt; "" for none or a line from before FeedAt.
+func checkedAt(e *entry) string {
+	if e == nil {
+		return ""
+	}
+	return e.FeedAt
+}
+
+// earlierRun is the newest trusted step of cmd that wrote one of outputs with other bytes than are here now,
+// and whether it came after the record feedAt in the feed ("start": after anything; "": not known, so not).
+func earlierRun(ctx context.Context, c *cockpit.Cockpit, root, cmd string, outputs []string, feedAt string) (string, bool) {
 	here := map[string]string{}
 	for _, o := range outputs {
 		if h, err := fileHash(filepath.Join(root, o)); err == nil {
@@ -171,6 +193,12 @@ func earlierRun(ctx context.Context, c *cockpit.Cockpit, root, cmd string, outpu
 	}
 	known := &fotonsHere{c: c, read: map[string]*cockpit.Foton{}}
 	ids := known.all(ctx)
+	at := -1 // the index of feedAt
+	for i, id := range ids {
+		if id == feedAt {
+			at = i
+		}
+	}
 	for i := len(ids) - 1; i >= 0; i-- { // the feed is in arrival order: newest last
 		f, err := known.foton(ctx, ids[i])
 		if err != nil || f.Cmd != cmd {
@@ -178,9 +206,9 @@ func earlierRun(ctx context.Context, c *cockpit.Cockpit, root, cmd string, outpu
 		}
 		for _, x := range f.Files {
 			if h, ok := here[x.Path]; ok && x.Role == cockpit.RoleOut && !sameHash(h, x.Hash) {
-				return f.ID
+				return f.ID, feedAt == "start" || (at >= 0 && i > at)
 			}
 		}
 	}
-	return ""
+	return "", false
 }
