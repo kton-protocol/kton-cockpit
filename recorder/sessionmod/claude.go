@@ -183,7 +183,7 @@ func (a ClaudeAdapter) KeepsTasks(screen string) bool {
 func HookSettings(command string) []byte {
 	h := []map[string]any{{"hooks": []map[string]any{{"type": "command", "command": command, "timeout": 30}}}}
 	b, _ := json.MarshalIndent(map[string]any{"hooks": map[string]any{
-		"SessionStart": h, "UserPromptSubmit": h, "Stop": h, "SessionEnd": h,
+		"SessionStart": h, "UserPromptSubmit": h, "Stop": h, "StopFailure": h, "SessionEnd": h,
 	}}, "", "  ")
 	return append(b, '\n')
 }

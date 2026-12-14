@@ -22,7 +22,7 @@ type HookEvent struct {
 //   - SessionStart, UserPromptSubmit: this process owns the session. A panel opening a session that runs in
 //     tmux ends the tmux side first; two live owners otherwise get a warning and nothing changes.
 //     UserPromptSubmit marks it busy and hands over the pending wakes as context of the turn that starts.
-//   - Stop: idle.
+//   - Stop, StopFailure (a turn that ended on an API error): idle.
 //   - SessionEnd: the marker goes; a panel that closed a session with a turn in it hands it to tmux.
 //
 // Whatever the hook prints goes back to the program (out). A session the instance doesn't know is left alone.
@@ -44,7 +44,7 @@ func (h *Host) Hook(ev HookEvent, out io.Writer) error {
 		m.Transcript = ev.Transcript // a marker from before this field learns it at the next hook
 	}
 	switch ev.Event {
-	case "Stop":
+	case "Stop", "StopFailure": // StopFailure ends a turn on an API error, in place of Stop (Claude Code hooks)
 		if mine {
 			adjust = turn(false)
 			m.Busy = false
