@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -407,7 +408,7 @@ func apply(ctx context.Context, c *cockpit.Cockpit, root string, p *plan, o *opt
 			}
 		}
 		if len(lost) > 0 {
-			return fmt.Errorf("%w\nrecorder "+verb+": undoing it, these replaced files could not be put back: %s", cause, strings.Join(lost, ", "))
+			return withUndo(cause, "recorder "+verb+": undoing it, these replaced files could not be put back: "+strings.Join(lost, ", "))
 		}
 		var gone []string
 		for _, w := range written {
@@ -423,7 +424,7 @@ func apply(ctx context.Context, c *cockpit.Cockpit, root string, p *plan, o *opt
 			said = append(said, "the files it had replaced are back as they were: "+strings.Join(replaced, ", "))
 		}
 		if len(said) > 0 {
-			return fmt.Errorf("%w\nrecorder "+verb+": undone; %s", cause, strings.Join(said, "; "))
+			return withUndo(cause, "recorder "+verb+": undone; "+strings.Join(said, "; "))
 		}
 		return cause
 	}
@@ -905,4 +906,17 @@ func copyFile(from, to string) error {
 		return err
 	}
 	return out.Close()
+}
+
+// withUndo adds what an undo did to the error that caused it. A refusal stays a refusal (its code, exit 2)
+// with the undo in its reason: the command line prints a refusal's reason only, so a wrapped one would
+// lose what was undone.
+func withUndo(cause error, said string) error {
+	var r *cockpit.Refusal
+	if errors.As(cause, &r) {
+		c := *r
+		c.Reason = r.Reason + "\n" + said
+		return &c
+	}
+	return fmt.Errorf("%w\n%s", cause, said)
 }
