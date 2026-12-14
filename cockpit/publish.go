@@ -644,6 +644,12 @@ func resolveEnvironment(cfg *config.Config, supplied string) (string, string) {
 func checkCorpusRefs(ctx context.Context, cfg *config.Config, corpus []string) error {
 	for i, v := range corpus {
 		if isRefValue(v) {
+			// The entry is recorded as given, so a whole id must already be in the form a reader follows:
+			// the kernel's normal form (lower-case sha256: and hex, nothing around it), never one it would
+			// fold into that form (kton-review F1 on #619).
+			if canon, ok := core.NormalizeContentHash(v); ok && canon != v {
+				return Refuse("argument", "SPEC §7.1", "corpus entry %d = %q is not written as a whole id is recorded: write %s", i+1, v, canon)
+			}
 			continue
 		}
 		return Refuse("argument", "SPEC §7.1", "corpus entry %d = %q is not a whole id (sha256: and 64 hex digits) or an IRI%s", i+1, v, fullIDHint(ctx, cfg, v))

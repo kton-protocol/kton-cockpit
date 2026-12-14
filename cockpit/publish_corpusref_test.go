@@ -59,6 +59,13 @@ func TestPublish_ACorpusEntryIsAWholeIDOrAnIRI(t *testing.T) {
 		_, err = publish(v)
 		refused(v, err, "corpus entry 1", "")
 	}
+	// A whole id the kernel would fold into its normal form is refused too, naming that form: the entry is
+	// recorded as given, and a reader follows the normal form (kton-review F1 on #619).
+	hexPart := strings.TrimPrefix(basis.FotonID, "sha256:")
+	for _, v := range []string{"SHA256:" + hexPart, "sha256:" + strings.ToUpper(hexPart), basis.FotonID + " "} {
+		_, err = publish(v)
+		refused(v, err, "corpus entry 1", basis.FotonID)
+	}
 	// Through the MCP handler the refusal is the same.
 	res, _, err := Publish(ctx, nil, PublishRequest{Inputs: []string{"data/out.csv"}, Outputs: []string{"data/derived.csv"},
 		Cmd: "derive from data/out.csv", Corpus: []string{""}})

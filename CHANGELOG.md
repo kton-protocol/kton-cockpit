@@ -30,7 +30,8 @@
   entry now takes a whole id (`sha256:` and 64 hex digits) or an IRI, as a ref field of `say` does; anything else
   is refused as `argument` (exit 2) before anything is written, naming the entry (`corpus entry N = "…"`), and a
   short id or bare hex that one record or claim of this repository's registry begins with is answered with that
-  whole id. A CURIE is not taken here (no kernel resolves the corpus manifest).
+  whole id. A CURIE is not taken here (no kernel resolves the corpus manifest), nor a whole id outside the
+  kernel's normal form (`SHA256:`, upper-case hex, a trailing space), which is answered with that form.
   **Migration:** a caller that passed a short id, bare hex, a CURIE, a path or free text as a corpus entry passes
   the whole id or an IRI instead; one that passed an empty entry leaves it out.
 

@@ -634,7 +634,9 @@ before anything is written, as `argument`, naming the entry: an empty one, bare 
 would be written into the corpus manifest as given and recorded as a basis that links to nothing. A short id, or
 bare hex, that one record or claim of this repository's registry begins with is answered with that whole id, as
 `say` answers it, and never completed in its place. Unlike a ref field of `say`, a CURIE is not taken: the corpus
-manifest is written as given, and no kernel resolves it through the alias file.
+manifest is written as given, and no kernel resolves it through the alias file. For the same reason a whole id
+MUST already be in the kernel's normal form (lower-case `sha256:` and hex, nothing around it): one the kernel
+would fold into that form (`SHA256:`, upper-case hex, a trailing space) is refused, naming the normal form.
 
 > **Checked by:** `TestPublish_ACorpusEntryIsAWholeIDOrAnIRI`, `TestShellPublish_RefusesACorpusEntryThatIsNoWholeID`.
 
