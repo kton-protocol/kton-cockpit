@@ -27,7 +27,8 @@ import (
 
 type planned struct {
 	file  cockpit.FotonFile
-	group *cockpit.Foton
+	group *cockpit.Foton // the foton the file is fetched from, and its clash group
+	from  *cockpit.Foton // the step that produced the file, when not its group (restore); nil: the group
 }
 
 type plan struct {
@@ -272,6 +273,13 @@ func checkout(ctx context.Context, c *cockpit.Cockpit, id string, o *opts) error
 	for _, u := range notRead() {
 		fmt.Printf("%s; a step it holds that this one rests on is not brought\n", notReadLine(u))
 	}
+	return apply(ctx, c, root, p, o, "checkout")
+}
+
+// apply writes a plan: the clashes decided per group (--take, --keep), nothing written while one is
+// undecided, the files fetched per foton and checked, the manifest, one commit. verb names the command in
+// what it says (checkout, restore).
+func apply(ctx context.Context, c *cockpit.Cockpit, root string, p *plan, o *opts, verb string) error {
 	// The clashes, per group.
 	clash := map[string][]string{} // group id -> clashing paths
 	for path, pl := range p.files {
@@ -294,7 +302,7 @@ func checkout(ctx context.Context, c *cockpit.Cockpit, id string, o *opts) error
 		k = filepath.ToSlash(filepath.Clean(k))
 		g := groupOf(k)
 		if g == "" {
-			return fmt.Errorf("recorder checkout: --keep %s: no step of this check-out has that file", k)
+			return fmt.Errorf("recorder "+verb+": --keep %s: no step of this check-out has that file", k)
 		}
 		keep[g] = true
 	}
@@ -302,10 +310,10 @@ func checkout(ctx context.Context, c *cockpit.Cockpit, id string, o *opts) error
 		t = filepath.ToSlash(filepath.Clean(t))
 		g := groupOf(t)
 		if g == "" {
-			return fmt.Errorf("recorder checkout: --take %s: no step of this check-out has that file", t)
+			return fmt.Errorf("recorder "+verb+": --take %s: no step of this check-out has that file", t)
 		}
 		if keep[g] {
-			return fmt.Errorf("recorder checkout: %s's step is both kept and taken", t)
+			return fmt.Errorf("recorder "+verb+": %s's step is both kept and taken", t)
 		}
 		take[g] = true
 	}
@@ -330,13 +338,13 @@ func checkout(ctx context.Context, c *cockpit.Cockpit, id string, o *opts) error
 	}
 	if len(unpublished) > 0 {
 		sort.Strings(unpublished)
-		return fmt.Errorf("recorder checkout: these files here have changes nobody has published, and --take would replace them; publish first (cockpit publish), then take:\n  %s",
+		return fmt.Errorf("recorder "+verb+": these files here have changes nobody has published, and --take would replace them; publish first (cockpit publish), then take:\n  %s",
 			strings.Join(unpublished, "\n  "))
 	}
 	if len(undecided) > 0 {
 		sort.Strings(undecided)
 		var b strings.Builder
-		fmt.Fprintf(&b, "recorder checkout: %d file(s) here differ from what the steps of %s recorded; nothing was written. Choose per step:\n", len(undecided), short(p.root.ID))
+		fmt.Fprintf(&b, "recorder "+verb+": %d file(s) here differ from what the steps of %s recorded; nothing was written. Choose per step:\n", len(undecided), short(p.root.ID))
 		for _, path := range undecided {
 			pl := p.files[path]
 			fmt.Fprintf(&b, "  %s  (step %s, %s)\n      --take %s   bring the step's version\n      --keep %s   keep this one\n",
@@ -356,7 +364,7 @@ func checkout(ctx context.Context, c *cockpit.Cockpit, id string, o *opts) error
 		if f.SignerKeyID == "" {
 			_, err := fetch(ctx, c, cockpit.FetchFotonRequest{ID: fid, Paths: []string{"\x00none"}})
 			if err == nil {
-				err = fmt.Errorf("recorder checkout: %s (%s) is signed by no key trusted here; nothing was written", short(fid), f.Cmd)
+				err = fmt.Errorf("recorder "+verb+": %s (%s) is signed by no key trusted here; nothing was written", short(fid), f.Cmd)
 			}
 			return err
 		}
@@ -367,7 +375,7 @@ func checkout(ctx context.Context, c *cockpit.Cockpit, id string, o *opts) error
 			if h, err := fileHash(filepath.Join(root, path)); err == nil && sameHash(h, pl.file.Hash) {
 				continue // here already with the recorded bytes: nothing to fetch
 			}
-			return fmt.Errorf("recorder checkout: %s of %s (%s) has no place it can be fetched from (no locator), and is not here; nothing was written",
+			return fmt.Errorf("recorder "+verb+": %s of %s (%s) has no place it can be fetched from (no locator), and is not here; nothing was written",
 				path, short(fid), f.Cmd)
 		}
 	}
@@ -399,7 +407,7 @@ func checkout(ctx context.Context, c *cockpit.Cockpit, id string, o *opts) error
 			}
 		}
 		if len(lost) > 0 {
-			return fmt.Errorf("%w\nrecorder checkout: undoing it, these replaced files could not be put back: %s", cause, strings.Join(lost, ", "))
+			return fmt.Errorf("%w\nrecorder "+verb+": undoing it, these replaced files could not be put back: %s", cause, strings.Join(lost, ", "))
 		}
 		var gone []string
 		for _, w := range written {
@@ -415,7 +423,7 @@ func checkout(ctx context.Context, c *cockpit.Cockpit, id string, o *opts) error
 			said = append(said, "the files it had replaced are back as they were: "+strings.Join(replaced, ", "))
 		}
 		if len(said) > 0 {
-			return fmt.Errorf("%w\nrecorder checkout: undone; %s", cause, strings.Join(said, "; "))
+			return fmt.Errorf("%w\nrecorder "+verb+": undone; %s", cause, strings.Join(said, "; "))
 		}
 		return cause
 	}
@@ -439,7 +447,7 @@ func checkout(ctx context.Context, c *cockpit.Cockpit, id string, o *opts) error
 		}
 		for _, rel := range replace {
 			if err := copyFile(filepath.Join(root, rel), filepath.Join(saved, rel)); err != nil {
-				return undo(fmt.Errorf("recorder checkout: keeping a copy of %s before replacing it: %w", rel, err))
+				return undo(fmt.Errorf("recorder "+verb+": keeping a copy of %s before replacing it: %w", rel, err))
 			}
 		}
 		res, err := fetch(ctx, c, cockpit.FetchFotonRequest{ID: fid, Paths: paths, Replace: replace})
@@ -453,8 +461,12 @@ func checkout(ctx context.Context, c *cockpit.Cockpit, id string, o *opts) error
 			if w.Action == "replaced" {
 				replaced = append(replaced, w.To)
 			}
-			step, tree := stepOf(ctx, root, fid)
-			manifest = append(manifest, entry{Path: w.Path, Step: step, Version: fid, Hash: w.Hash, When: when, Tree: tree, Call: f.Cmd, By: []string{p.root.ID}})
+			from := f // the step the file came from: its group, or the step that produced it (restore)
+			if pl := p.files[w.Path]; pl != nil && pl.from != nil {
+				from = pl.from
+			}
+			step, tree := stepOf(ctx, root, from.ID)
+			manifest = append(manifest, entry{Path: w.Path, Step: step, Version: from.ID, Hash: w.Hash, When: when, Tree: tree, Call: from.Cmd, By: []string{p.root.ID}})
 			fmt.Printf("%-9s %s  (%s)\n", w.Action, w.Path, short(fid))
 		}
 	}
@@ -465,8 +477,9 @@ func checkout(ctx context.Context, c *cockpit.Cockpit, id string, o *opts) error
 	if err := writeManifest(root, append(old, manifest...)); err != nil {
 		return undo(err)
 	}
+	done := map[string]string{"checkout": "checked out", "restore": "restored the inputs of"}[verb]
 	if len(written) == 0 {
-		fmt.Printf("checked out %s: every file was already here\n", p.root.ID)
+		fmt.Printf("%s %s: every file was already here\n", done, p.root.ID)
 		return nil
 	}
 	cfg, err := c.Config(ctx)
@@ -474,6 +487,9 @@ func checkout(ctx context.Context, c *cockpit.Cockpit, id string, o *opts) error
 		return err
 	}
 	msg := fmt.Sprintf("checkout: imported foton %s (%s)", p.root.ID, p.root.Cmd)
+	if verb == "restore" {
+		msg = fmt.Sprintf("restore: what foton %s (%s) read", p.root.ID, p.root.Cmd)
+	}
 	if len(p.order) > 1 {
 		msg += "\n\nwith the steps it rests on:"
 		for _, fid := range p.order[1:] {
@@ -482,9 +498,9 @@ func checkout(ctx context.Context, c *cockpit.Cockpit, id string, o *opts) error
 	}
 	rev, err := cockpit.Persist(ctx, cfg, written, msg)
 	if err != nil {
-		return fmt.Errorf("recorder checkout: the files are written but not committed: %w", err)
+		return fmt.Errorf("recorder "+verb+": the files are written but not committed: %w", err)
 	}
-	fmt.Printf("checked out %s: %d file(s), commit %s\n", p.root.ID, len(written), short(rev.ID))
+	fmt.Printf("%s %s: %d file(s), commit %s\n", done, p.root.ID, len(written), short(rev.ID))
 	return nil
 }
 

@@ -26,6 +26,7 @@ func commandList() []module.Command {
 		{Name: "help", Usage: ": these lines", Run: cmdHelp},
 		{Name: "story", Usage: "<file> [--json]: the steps that made or read this file, what each is based on, its description and rationale, and per input the version used and the version here", Run: cmdStory},
 		{Name: "checkout", Usage: "<foton> [--inputs-only] [--keep P]… [--take P]… | --list [--json] | --remove <foton>…: bring a step with the steps it rests on, list what came from where, or put steps back (one commit each)", Run: cmdCheckout},
+		{Name: "restore", Usage: "<foton|file> [--json] [--keep P]… [--take P]…: put back what a step read, each input missing or different here as the step read it (--json: what it would bring, writes nothing)", Run: cmdRestore},
 		{Name: "open", Usage: "<path>@<foton>: the file as that step recorded it, fetched and checked, read-only outside the checkout; prints its absolute path", Run: cmdOpen},
 		{Name: "doctor", Usage: "[--json]: how work can be recorded here, layer by layer (L1 process, L2 language hooks, L3 file analysis, L4 by hand); changes nothing", Run: cmdDoctor},
 		{Name: "compare", Usage: "<path> <foton> [--json]: the file here against the version that step recorded", Run: cmdCompare},
