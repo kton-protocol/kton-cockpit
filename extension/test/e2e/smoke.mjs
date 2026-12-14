@@ -3281,6 +3281,18 @@ if (selected("A")) {
     check(marks.length === 2 && marks.every((m) => /^2 writers use this name$/.test(m.replace(/^\s*/, ""))), "each says 2 writers use this name on its line 2, with no dot of its own", "twice", marks);
     // the shot at full width and at 400 px with the sidebars closed (fitAt), each checked for sideways scrolling
     await shot("a-branch-scopes", { sel: "table[data-area-table]", text: "branch e2e-feat" });
+    // at 400 px with the sidebar closed the mark is whole and the date is what gets cut (narrowLine2, ui-design #636 B2): measured, not only shot
+    await vsc("View: Close Primary Side Bar");
+    try {
+      await withViewport({ width: 400, height: 900 }, async () => {
+        await page.waitForTimeout(1200);
+        const g400 = await archFrame();
+        const marks400 = await g400.evaluate(() => [...document.querySelectorAll('span.l2i[data-col="shared"]')].map((e) => ({ w: e.clientWidth, s: e.scrollWidth, line: (e.parentElement?.outerHTML ?? "").slice(0, 900) })));
+        check(marks400.length === 2 && marks400.every((x) => x.s <= x.w + 1), "at 400 px the shared-name mark is whole on both rows (the date gives way)", "scrollWidth <= clientWidth", marks400);
+      });
+    } finally {
+      await vsc("View: Toggle Primary Side Bar Visibility");
+    }
     // Open on the branch row reads both seeds: both keys' claims in one list
     const idx = await row.getAttribute("data-row");
     await row.locator(`button[data-row-open="${idx}"]`).click();

@@ -1215,7 +1215,7 @@ function table(rows, cols, { o, esc, value, shortly, click, perRow, rowButtons, 
   const line2Of = (r) =>
     T.line2
       .filter((d) => value(r[d.col]))
-      .map((d) => {
+      .map((d, i, shownL2) => {
         const inner = part(r, d.col, false).inner;
         // a short item ("Age 6 d") keeps its width; only a long one shrinks and ellipsizes (S3)
         const plain = String(inner).replace(/<[^>]*>/g, "").replace(/&(amp|lt|gt|quot|#39);/g, (_m, e) => ({ amp: "&", lt: "<", gt: ">", quot: '"', "#39": "'" })[e]); // the text, not its escaped form
@@ -1223,7 +1223,9 @@ function table(rows, cols, { o, esc, value, shortly, click, perRow, rowButtons, 
         // narrowValues: below 560 px a column of line 2 (one that moved up from line 1, or one that is line 2 at every width) shows its value only
         const nv = [].concat(o.narrowValues ?? []);
         const lead = (d.moved || narrow) && (nv.includes("yes") || nv.includes(d.col)) ? "" : `<span class="l2l">${esc(d.label ?? label(d.col))}</span> `;
-        return `<span class="l2i${short ? " l2-short" : ""}" data-col="${esc(d.col)}"${ell.has(d.col) ? " data-ell" : ""}>${lead}${inner}</span>`;
+        // the item that gives way first in a line ordered by narrowLine2: named, never :last-child (the host's own items follow it)
+        const cut = cutLast && i === shownL2.length - 1 ? " l2-cut" : "";
+        return `<span class="l2i${short ? " l2-short" : ""}${cut}" data-col="${esc(d.col)}"${ell.has(d.col) ? " data-ell" : ""}>${lead}${inner}</span>`;
       })
       .join("");
   const inlineActs = perRow && o.actsIn !== "details";
