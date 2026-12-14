@@ -259,6 +259,20 @@ test("rows fit: a short line-2 item keeps its width (l2-short, flex none in the 
   assert.match(html, /<span class="l2i l2-short" data-col="b">/);
 });
 
+test("rows fit: narrowLine2 makes the last item of line 2 the one that is cut (l2-cut, named; data-cut-last on the line; the others do not shrink in the css (a share of a pixel ellipsizes), l2-cut does even when short); wide and without the option, as before", async () => {
+  const css = readFileSync(join(process.cwd(), "media", "workbench", "design", "workbench.css"), "utf8");
+  assert.match(css, /\.l2g\[data-cut-last\] > \.l2i \{ flex-shrink: 0; \}/);
+  assert.match(css, /\.l2g\[data-cut-last\] > \.l2i\.l2-cut \{ flex-shrink: 1; \}/);
+  // after the l2-short rule, which a short last item also has; never :last-child (the host's items may follow the row's own)
+  assert.ok(css.indexOf(".l2g[data-cut-last] > .l2i {") > css.indexOf(".l2g > .l2i.l2-short"), "after the l2-short rule");
+  assert.doesNotMatch(css, /data-cut-last\][^{]*:last-child/);
+  const narrow = await draw({ cols: ["a", "b", "c", "d"], line2: ["e"], narrowLine2: ["c", "e", "d"] }, 400);
+  assert.match(narrow, /<div class="l2g" data-cut-last title="[^"]*"><span class="l2i[^"]*" data-col="c">[\s\S]*data-col="e"[\s\S]*<span class="l2i[^"]* l2-cut" data-col="d">/, "ordered c, e, d; d is named as the one cut");
+  assert.equal((narrow.match(/l2-cut/g) ?? []).length, 2, "one per row (two rows)");
+  assert.doesNotMatch(await draw({ cols: ["a", "b", "c", "d"], line2: ["e"] }, 400), /data-cut-last|l2-cut/, "without the option: not marked");
+  assert.doesNotMatch(await draw({ cols: ["a", "b", "c", "d"], line2: ["e"], narrowLine2: ["c", "e", "d"] }, 800), /data-cut-last|l2-cut/, "wide: not marked");
+});
+
 test("rows: a row with a value in the notCounted column is drawn but not counted in its group's header; a group of only such rows names no count", async () => {
   const m = await media("viewers/rows/rows.js");
   const rowOf = (lane: string, title: string, status = "") => ({ lane: { value: lane }, title: { value: title }, status: { value: status } });

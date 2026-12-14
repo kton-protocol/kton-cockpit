@@ -2,6 +2,7 @@
 // The page shows what the window can read and nothing else: it has no acts and never counts or hints at what it cannot read.
 
 import type { Row } from "./queries.js";
+import { scopeLabelText } from "../arch/queries.js";
 import { HASH_STYLE, esc, pageShell, shortenHashes } from "./pages.js";
 import { ageText } from "./waiting.js";
 import { SIGNED_TEXT } from "./signed.js";
@@ -216,7 +217,8 @@ export function claimPage(v: ClaimView, nonce: string): string {
   const title = claimTitle(first("title"), m["tpl"] ?? m["pred"], signer);
   const when = m["when"];
   const age = ageText(when, v.now);
-  const scope = m["scopeLabel"] ?? (hexOfId(m["scope"]) ? short8(hexOfId(m["scope"]) as string) : m["scope"]);
+  // a branch's scope (ADR-031, branch/<b>) reads "branch <b>"
+  const scope = (m["scopeLabel"] !== undefined ? scopeLabelText(m["scopeLabel"]) : undefined) ?? (hexOfId(m["scope"]) ? short8(hexOfId(m["scope"]) as string) : m["scope"]);
   const meta = [
     esc(signer ?? "unknown signer"),
     ...(m["fromTier"] ? [esc(m["fromTier"])] : []),

@@ -2,7 +2,7 @@
 // Every part is read on its own; one that fails is a message for its own section, never a failure of the others
 // (spec §8). Nothing is cached here. Per spec §12.5 none of these answers is forwarded to hosted content: they feed
 // host-built text only.
-import { ARCH_QUERIES, ARCH_SUPERSEDE, claimTotal, predicateCounts, scopeCounts, scopeOwners, templateCounts, templateScopes, templateSigners, type ScopeCount, type TemplateScope, type TemplateSigner } from "./queries.js";
+import { ARCH_QUERIES, ARCH_SUPERSEDE, claimTotal, predicateCounts, scopeCounts, scopeNames, scopeOwners, templateCounts, templateScopes, templateSigners, type ScopeCount, type TemplateScope, type TemplateSigner } from "./queries.js";
 import type { Outcome, Transport } from "../transport/port.js";
 import type { ConfigShown, IndexRegistries, IndexStatus, SourceStatus } from "../transport/setup.js";
 
@@ -25,6 +25,8 @@ export interface ArchRead {
   readonly names: Readonly<Record<string, string>>;
   readonly total: Loadable<number>;
   readonly scopes: Loadable<ScopeCount[]>;
+  /** each seed's label as the cockpit read it (the claims dataset's claimGraphs of the same answer); empty when it sends none */
+  readonly scopeNames?: ReadonlyMap<string, string>;
   readonly templates: Loadable<Array<{ readonly template: string; readonly n: number }>>;
   readonly signers: Loadable<TemplateSigner[]>;
   readonly templateScopes: Loadable<TemplateScope[]>;
@@ -50,7 +52,7 @@ export async function readArch(t: Transport): Promise<ArchRead> {
       const out = await t.ask({ query: "sparql", sparql: ARCH_QUERIES[name] as string, format: "sparql-results+json", timeoutSeconds: 110 }, { supersede: ARCH_SUPERSEDE(name) });
       return out.ok ? { ok: true as const, value: read(out.value) } : out;
     });
-  const [config, registries, status, federation, version, graph, total, scopes, templates, signers, tscopes, owners, predicates] = await Promise.all([
+  const [config, registries, status, federation, version, graph, total, scopesRead, templates, signers, tscopes, owners, predicates] = await Promise.all([
     part(() => t.configGet()),
     part(() => t.indexRegistries()),
     part(() => t.indexStatus()),
@@ -58,13 +60,15 @@ export async function readArch(t: Transport): Promise<ArchRead> {
     t.version().then((v) => (v.ok ? v.value.text : ""), () => ""),
     part(() => t.graph()),
     ask("arch_claims", claimTotal),
-    ask("arch_scopes", scopeCounts),
+    ask("arch_scopes", (a) => ({ counts: scopeCounts(a), names: scopeNames(a) })),
     ask("arch_templates", templateCounts),
     ask("arch_template_signers", templateSigners),
     ask("arch_template_scopes", templateScopes),
     ask("arch_scope_owners", scopeOwners),
     ask("arch_predicates", predicateCounts),
   ]);
+  const scopes: Loadable<ScopeCount[]> = scopesRead.ok ? { ok: true, value: scopesRead.value.counts } : scopesRead;
+  const scopeNamesRead: ReadonlyMap<string, string> = scopesRead.ok ? scopesRead.value.names : new Map();
   let repo: import("../transport/port.js").RepoState | undefined;
   let refused: import("../transport/port.js").DoctorReport["refused"];
   const repoReadAt = Date.now();
@@ -77,5 +81,5 @@ export async function readArch(t: Transport): Promise<ArchRead> {
   }
   const names: Record<string, string> = {};
   if (graph.ok) for (const [k, v] of Object.entries(graph.value.names)) if (typeof v === "string") names[k] = v;
-  return { config, registries, status, federation, version, ...(repo ? { repo, repoReadAt } : {}), ...(refused ? { refused } : {}), names, total, scopes, templates, signers, templateScopes: tscopes, owners, predicates };
+  return { config, registries, status, federation, version, ...(repo ? { repo, repoReadAt } : {}), ...(refused ? { refused } : {}), names, total, scopes, scopeNames: scopeNamesRead, templates, signers, templateScopes: tscopes, owners, predicates };
 }

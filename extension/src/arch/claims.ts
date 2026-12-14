@@ -154,8 +154,42 @@ export function scopeClaims(claims: AskResult, fields: AskResult | undefined, o:
       replacedBy: replacedBy.length === 1 ? (replacedBy[0] as string) : replacedBy.map(short).join(", "),
       fields: own.map(([k, v]) => `${k}: ${v}`).join("\n"),
       target: `arch:claim/${hex}`,
+      when: r["when"] ?? "",
     };
     return row;
   });
-  return { vars: ["date", "dateTip", "template", "signer", "signerTip", "about", "aboutTip", "claim", "replaces", "replacedBy", "fields", "target"], rows, json, capped };
+  return { vars: CLAIM_VARS, rows, json, capped };
+}
+const CLAIM_VARS = ["date", "dateTip", "template", "signer", "signerTip", "about", "aboutTip", "claim", "replaces", "replacedBy", "fields", "target", "when"] as const;
+
+/** A branch's claims (ADR-031: one seed per signing key): the seeds' tables as one, newest first, at most CLAIMS_READ rows. */
+export function mergeScopeClaims(parts: readonly ScopeClaims[]): ScopeClaims {
+  const all = parts.flatMap((p) => p.rows).sort((a, b) => (b["when"] ?? "").localeCompare(a["when"] ?? ""));
+  const json = new Map<string, string>();
+  for (const p of parts) for (const [k, v] of p.json) json.set(k, v);
+  return { vars: CLAIM_VARS, rows: all.slice(0, CLAIMS_READ), json, capped: all.length > CLAIMS_READ || parts.some((p) => p.capped) };
+}
+
+/**
+ * A branch's chain state from its seeds' verdicts: complete when every chain is; the gaps and claims add up; heads is the
+ * most any one chain has (a branch of two chains is not a fork; one chain with two heads is); the writers are listed once.
+ * undefined when no seed gave a verdict.
+ */
+export function mergeSeals(seals: ReadonlyArray<ScopeSeal | undefined>): ScopeSeal | undefined {
+  const have = seals.filter((x): x is ScopeSeal => x !== undefined);
+  if (have.length === 0) return undefined;
+  if (have.length === 1) return have[0];
+  const writers = new Map<string, { keyid: string; tier: string; claims: number }>();
+  for (const s of have) for (const w of s.writers) writers.set(w.keyid, { ...w, claims: (writers.get(w.keyid)?.claims ?? 0) + w.claims });
+  const uniq = (xs: readonly string[]): string => [...new Set(xs.filter(Boolean))].join("; ");
+  return {
+    complete: have.every((s) => s.complete),
+    heads: Math.max(...have.map((s) => s.heads)),
+    chainLength: have.reduce((a, s) => a + s.chainLength, 0),
+    gaps: have.reduce((a, s) => a + s.gaps, 0),
+    reason: uniq(have.map((s) => s.reason)),
+    limit: uniq(have.map((s) => s.limit)),
+    seedTier: uniq(have.map((s) => s.seedTier)),
+    writers: [...writers.values()],
+  };
 }

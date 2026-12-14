@@ -30,7 +30,7 @@ import { approvalLinesOf, type ApprovalLines } from "../ui/annotate.js";
 import { artifactsOf, changesOptions, citeOptions, differsOptions, requireReviewedOf, reviewedLines, reviewedSha, withChanges, withCitations, withDiffers, type RequireReviewed } from "../ui/annotate.js";
 import { dayLocal, sealedDate, type AreaDecl, type UiListing } from "../packages/listing.js";
 import { archComposition, scopeComposition, withArch, withScope } from "../arch/composition.js";
-import { SCOPE_CLAIMS, SCOPE_FIELDS, claimIri, scopeClaims, scopeHex, sealOf } from "../arch/claims.js";
+import { SCOPE_CLAIMS, SCOPE_FIELDS, claimIri, mergeScopeClaims, mergeSeals, scopeClaims, scopeHex, sealOf, type ScopeClaims } from "../arch/claims.js";
 import { readArch } from "../arch/load.js";
 import { warningLine, warningsOf } from "../warnings.js";
 import { UPSTREAM } from "../ui/sources.js";
@@ -934,6 +934,15 @@ export class PackagesArea {
     // the tables answer from here; a scope panel's own answer stays while the view is read again
     for (const [k, v] of Object.entries(built.answers)) this.synthetic.set(k, v);
     this.scopeLabels = new Map(built.tables.scopes.rows.filter((r) => r["seed"] && r["target"]).map((r) => [String(r["target"]).replace(/^arch:scope\//, ""), String(r["scope"])]));
+    // a branch's row (ADR-031) opens on all its seeds: by its label (the target), and by the text it shows ("branch <b>")
+    this.scopeGroups = new Map();
+    for (const r of built.tables.scopes.rows) {
+      const seeds = String(r["seeds"] ?? "").split(" ").filter(Boolean);
+      const key = String(r["target"] ?? "").replace(/^arch:scope\//, "");
+      if (seeds.length === 0 || key === "" || /^sha256:/.test(key)) continue;
+      this.scopeGroups.set(key, seeds);
+      this.scopeGroups.set(String(r["scope"]), seeds);
+    }
     this.archTemplates = built.tables.templates.rows.map((r) => String(r["template"]));
     this.archNames = built.names;
     const packages = withArch(loaded, this.builtin, built);
@@ -975,6 +984,8 @@ export class PackagesArea {
 
   /** the labels of the scopes the view listed (seed id -> name), the template names and key names it read: for the scope panel */
   private scopeLabels = new Map<string, string>();
+  /** a branch's label (and the text its row shows) -> its seeds: one per signing key (ADR-031) */
+  private scopeGroups = new Map<string, string[]>();
   private archTemplates: string[] = [];
   private archNames: Readonly<Record<string, string>> = {};
   /** the JSON of each claim a scope panel lists (by 64 hex): what an Open act shows */
@@ -985,11 +996,13 @@ export class PackagesArea {
    * The scope is a label the view listed or a 64-hex seed id; anything else is named, not guessed.
    */
   async openScope(input: string): Promise<string> {
-    const hex = scopeHex(input, this.scopeLabels);
+    const group = this.scopeGroups.get(input);
+    const one = group ? undefined : scopeHex(input, this.scopeLabels);
+    const hexes = group ? group.map((id) => id.replace(/^sha256:/, "")) : one ? [one] : [];
+    const hex = hexes[0];
     if (!hex) return `not opened: ${input === "" ? "(no scope)" : input} is not a scope this window can resolve`;
     if (!this.builtin || !this.loaded) return "not opened: the packages are not read yet";
-    const label = this.scopeLabels.get(`sha256:${hex}`) ?? hex.slice(0, 8);
-    const bind = { SCOPE: { type: "iri" as const, value: claimIri(hex) } };
+    const label = group ? (this.scopeLabels.get(input) ?? input) : (this.scopeLabels.get(`sha256:${hex}`) ?? hex.slice(0, 8));
     const part = async <T>(read: () => Promise<{ ok: true; value: T } | { ok: false; refusal: { reason: string } }>): Promise<{ ok: true; value: T } | { ok: false; message: string }> => {
       try {
         const out = await read();
@@ -998,18 +1011,27 @@ export class PackagesArea {
         return { ok: false, message: (e as Error).message };
       }
     };
-    const ask = (name: string, sparql: string) => this.t.ask({ query: "sparql", sparql, bindTerms: bind, format: "sparql-results+json", timeoutSeconds: 110 }, { supersede: `arch:${name}:${hex.slice(0, 8)}` });
-    const [claims, fields, seal] = await Promise.all([
-      part(() => ask("scope-claims", SCOPE_CLAIMS)),
-      part(() => ask("scope-fields", SCOPE_FIELDS)),
-      part(() => this.t.ask({ query: "scope", ref: `sha256:${hex}`, format: "sparql-results+json", timeoutSeconds: 110 }, { supersede: `arch:scope-seal:${hex.slice(0, 8)}` })),
-    ]);
-    const table = claims.ok ? scopeClaims(claims.value, fields.ok ? fields.value : undefined, { names: this.archNames, templates: this.archTemplates, scope: `sha256:${hex}` }) : undefined;
+    // each seed is read on its own (its claims, their fields, its chain's seal verdict); a branch's seeds are then one table
+    const readSeed = async (h: string) => {
+      const bind = { SCOPE: { type: "iri" as const, value: claimIri(h) } };
+      const ask = (name: string, sparql: string) => this.t.ask({ query: "sparql", sparql, bindTerms: bind, format: "sparql-results+json", timeoutSeconds: 110 }, { supersede: `arch:${name}:${h.slice(0, 8)}` });
+      const [claims, fields, seal] = await Promise.all([
+        part(() => ask("scope-claims", SCOPE_CLAIMS)),
+        part(() => ask("scope-fields", SCOPE_FIELDS)),
+        part(() => this.t.ask({ query: "scope", ref: `sha256:${h}`, format: "sparql-results+json", timeoutSeconds: 110 }, { supersede: `arch:scope-seal:${h.slice(0, 8)}` })),
+      ]);
+      const table = claims.ok ? scopeClaims(claims.value, fields.ok ? fields.value : undefined, { names: this.archNames, templates: this.archTemplates, scope: `sha256:${h}` }) : undefined;
+      return { table, claimsError: claims.ok ? "" : claims.message, seal: seal.ok ? { ok: true as const, value: sealOf(seal.value) } : seal };
+    };
+    const reads = await Promise.all(hexes.map(readSeed));
+    const failedRead = reads.find((x) => !x.table);
+    const sealFailed = reads.find((x) => !x.seal.ok)?.seal as { ok: false; message: string } | undefined;
+    const table = failedRead ? undefined : reads.length === 1 ? reads[0]?.table : mergeScopeClaims(reads.map((x) => x.table as ScopeClaims));
     const built = scopeComposition({
       label,
       hex,
-      claims: table ? { ok: true, value: table } : { ok: false, message: claims.ok ? "" : claims.message },
-      seal: seal.ok ? { ok: true, value: sealOf(seal.value) } : seal,
+      claims: table ? { ok: true, value: table } : { ok: false, message: failedRead?.claimsError ?? "" },
+      seal: sealFailed ?? { ok: true, value: mergeSeals(reads.map((x) => (x.seal.ok ? x.seal.value : undefined))) },
       names: this.archNames,
     });
     if (table) for (const [k, v] of table.json) this.claimJson.set(k, v);

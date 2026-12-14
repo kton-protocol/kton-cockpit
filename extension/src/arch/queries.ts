@@ -64,6 +64,35 @@ export interface ScopeCount {
   /** the newest dct:created, as the cockpit wrote it (text); absent when no claim carries one */
   readonly last?: string;
 }
+/**
+ * The scopes' names as the cockpit read them: each seed's label from the claims dataset's `sparql.claimGraphs`
+ * ({label, seed, …}), seed id (sha256:<hex>) -> label. A seed listed twice keeps its first label; a cockpit that sends no
+ * claimGraphs gives none (the view then names scopes from the configuration only).
+ */
+export function scopeNames(a: AskResult): Map<string, string> {
+  const out = new Map<string, string>();
+  const sp = (a as Record<string, unknown>)["sparql"] as { claimGraphs?: unknown } | undefined;
+  if (!sp || !Array.isArray(sp.claimGraphs)) return out;
+  for (const g of sp.claimGraphs as Array<Record<string, unknown>>) {
+    const seed = typeof g["seed"] === "string" ? idOf(g["seed"]) : "";
+    const label = typeof g["label"] === "string" ? g["label"] : "";
+    if (/^sha256:[0-9a-f]{64}$/.test(seed) && label !== "" && !out.has(seed)) out.set(seed, label);
+  }
+  return out;
+}
+
+/** ADR-031: a branch's scopes are labelled branch/<b>, one per signing key; the views show them as one "branch <b>". */
+export const BRANCH_PREFIX = "branch/";
+/** The branch a scope label names (branch/<b> -> <b>), else undefined. */
+export function branchOf(label: string | undefined): string | undefined {
+  return label !== undefined && label.startsWith(BRANCH_PREFIX) && label.length > BRANCH_PREFIX.length ? label.slice(BRANCH_PREFIX.length) : undefined;
+}
+/** How a scope label reads in a view: branch/<b> as "branch <b>", any other label as it is. */
+export const scopeLabelText = (label: string): string => {
+  const b = branchOf(label);
+  return b !== undefined ? `branch ${b}` : label;
+};
+
 /** Q1. A scope listed twice (two IRIs of one id) is added up. */
 export function scopeCounts(a: AskResult): ScopeCount[] {
   const by = new Map<string, { n: number; last?: string }>();

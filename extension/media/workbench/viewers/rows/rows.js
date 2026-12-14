@@ -79,6 +79,9 @@
 //             "No rows for <it>, so showing all" (muted, next to the filter, gone once the reader picks); the reader can still pick All or another value. Example: "filterBy": "owner", "filterDefault": "$me"
 //   <column>Warn  a line after the column's value in the warning colour (<column>WarnTip: its tooltip), e.g. a federation source whose last pull failed
 //   narrowKeep the columns that stay on line 1 below 560 px (default: the first 2); the other line 1 columns move to line 2
+//   narrowLine2 the order of line 2 below 560 px (moved columns and line2's own); columns it does not name follow, as they were.
+//             Example: "narrowLine2": ["claims", "shared", "last"] puts a mark before a date. The last item of such a line is the
+//             one that is cut: the items before it keep their width (they shrink only when they alone are wider than the line)
 //   cols      the columns on line 1 of a row (about 3 to 5); no tier option at all: the first 4 shown columns
 //   line2     "column|Label" (the label is optional): a muted second line under line 1, "label value · label value",
 //             wrapping; a row never has a third line
@@ -906,6 +909,12 @@ export function tiers(shown, o = {}, narrow = false, known = () => true) {
     line2 = [...line1.slice(2).map((col) => ({ col, moved: true })), ...line2];
     line1 = line1.slice(0, 2);
   }
+  // narrowLine2: the order of line 2 when narrow (the columns moved there and its own), the columns it does not name after them
+  // as they were; the part that matters can come before one that may be cut (a date last)
+  if (narrow && Array.isArray(o.narrowLine2) && o.narrowLine2.length) {
+    const at = (e) => { const i = o.narrowLine2.indexOf(e.col); return i < 0 ? o.narrowLine2.length : i; };
+    line2 = line2.map((e, i) => ({ e, i })).sort((a, b) => at(a.e) - at(b.e) || a.i - b.i).map((x) => x.e);
+  }
   return { line1, line2, details };
 }
 
@@ -1201,10 +1210,12 @@ function table(rows, cols, { o, esc, value, shortly, click, perRow, rowButtons, 
     const acts = o.actsIn === "details" && perRow ? `<div class="actions">${rowButtons(r, n)}</div>` : "";
     return `<tr class="det" id="det-${tableSeq}-${n}" data-det="${n}"${open.has(n) ? "" : " hidden"}><td colspan="${width}"><dl class="kv det-dl">${items.join("")}</dl>${acts}</td></tr>`;
   };
+  // narrowLine2 orders line 2 so that its last item is the one that may be cut: below 560 px the items before it keep their width
+  const cutLast = narrow && Array.isArray(o.narrowLine2) && o.narrowLine2.length > 0;
   const line2Of = (r) =>
     T.line2
       .filter((d) => value(r[d.col]))
-      .map((d) => {
+      .map((d, i, shownL2) => {
         const inner = part(r, d.col, false).inner;
         // a short item ("Age 6 d") keeps its width; only a long one shrinks and ellipsizes (S3)
         const plain = String(inner).replace(/<[^>]*>/g, "").replace(/&(amp|lt|gt|quot|#39);/g, (_m, e) => ({ amp: "&", lt: "<", gt: ">", quot: '"', "#39": "'" })[e]); // the text, not its escaped form
@@ -1212,7 +1223,9 @@ function table(rows, cols, { o, esc, value, shortly, click, perRow, rowButtons, 
         // narrowValues: below 560 px a column of line 2 (one that moved up from line 1, or one that is line 2 at every width) shows its value only
         const nv = [].concat(o.narrowValues ?? []);
         const lead = (d.moved || narrow) && (nv.includes("yes") || nv.includes(d.col)) ? "" : `<span class="l2l">${esc(d.label ?? label(d.col))}</span> `;
-        return `<span class="l2i${short ? " l2-short" : ""}" data-col="${esc(d.col)}"${ell.has(d.col) ? " data-ell" : ""}>${lead}${inner}</span>`;
+        // the item that gives way first in a line ordered by narrowLine2: named, never :last-child (the host's own items follow it)
+        const cut = cutLast && i === shownL2.length - 1 ? " l2-cut" : "";
+        return `<span class="l2i${short ? " l2-short" : ""}${cut}" data-col="${esc(d.col)}"${ell.has(d.col) ? " data-ell" : ""}>${lead}${inner}</span>`;
       })
       .join("");
   const inlineActs = perRow && o.actsIn !== "details";
@@ -1264,7 +1277,7 @@ function table(rows, cols, { o, esc, value, shortly, click, perRow, rowButtons, 
     const target = click && value(r[click]) ? value(r[click]) : "";
     const rowCls = [l2 ? "has2" : "", target ? "kton-clickable" : "", isMuted(r) ? "row-muted" : ""].filter(Boolean).join(" ");
     const main = `<tr data-row="${n}"${rowCls ? ` class="${rowCls}"` : ""}${target ? ` tabindex="0" data-target="${esc(target)}"` : ""}>${actsFirst ? acts : ""}${cells.join("")}${actsFirst ? "" : acts}</tr>`;
-    return `${main}${l2 ? `<tr class="l2${l2own || hl ? "" : " l2-mark-only"}${isMuted(r) ? " row-muted" : ""}${target ? " kton-clickable" : ""}" data-l2="${n}"${l2own || markL2 ? "" : " hidden data-host-l2"}${target ? ` data-target="${esc(target)}"` : ""}><td colspan="${line1.length}"><div class="l2g" title="${esc(plainText(l2.replace(/<span class="wb-mark wb-mark-inline"[\s\S]*?<\/span>/g, "")))}">${l2}</div></td></tr>` : ""}${det ? detailRow(r, n, width) : ""}`;
+    return `${main}${l2 ? `<tr class="l2${l2own || hl ? "" : " l2-mark-only"}${isMuted(r) ? " row-muted" : ""}${target ? " kton-clickable" : ""}" data-l2="${n}"${l2own || markL2 ? "" : " hidden data-host-l2"}${target ? ` data-target="${esc(target)}"` : ""}><td colspan="${line1.length}"><div class="l2g"${cutLast ? " data-cut-last" : ""} title="${esc(plainText(l2.replace(/<span class="wb-mark wb-mark-inline"[\s\S]*?<\/span>/g, "")))}">${l2}</div></td></tr>` : ""}${det ? detailRow(r, n, width) : ""}`;
   };
   tableSeq++;
   let tbody;

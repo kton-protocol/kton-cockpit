@@ -29,7 +29,7 @@ page.on("request", (r) => {
 });
 // The surfaces the flows open (their shots): nothing on them scrolls sideways, at the full width and at 400 px
 // (DESIGN principle 8). SHOTS_DIR=<dir> (run.sh mounts it): a PNG of each of them at both widths, named after the shot.
-const SURFACES = new Set(["s5-review-view", "c2-grid", "c2-tabs", "c2-split", "s5-graph-leaf", "s3-decision", "s6-areas", "s6-record", "s6-history", "s6-findings", "s6-record-bound", "s6-approvals", "s6-area-two", "s6-governing-draft", "w-first-screen", "w-view", "w-evidence", "w-evidence-runs", "w-units-rerun", "w-decides", "w-decides-dialog", "w-compose-refs", "x-history", "a-compositions", "a-templates", "a-installed", "a-data", "a-scope-claims"]);
+const SURFACES = new Set(["s5-review-view", "c2-grid", "c2-tabs", "c2-split", "s5-graph-leaf", "s3-decision", "s6-areas", "s6-record", "s6-history", "s6-findings", "s6-record-bound", "s6-approvals", "s6-area-two", "s6-governing-draft", "w-first-screen", "w-view", "w-evidence", "w-evidence-runs", "w-units-rerun", "w-decides", "w-decides-dialog", "w-compose-refs", "x-history", "a-compositions", "a-templates", "a-installed", "a-data", "a-scope-claims", "a-branch-scopes", "a-branch-claim-page"]);
 // Gaps that are not the shell's: each names what may be wide and why. The run prints them as GAP lines.
 const KNOWN_GAPS = {
 };
@@ -3232,6 +3232,98 @@ if (selected("A")) {
     check(mine.length === 7, "the seven questions are tools (ask_<query name>)", 7, { code: r.code, mine, stderr: r.stderr.slice(0, 300), stdout: r.stdout.slice(0, 300) });
     const call = replies.find((m) => m.id === 3)?.result;
     check(!!call && !call.isError, "one of them answers", "no error", JSON.stringify(call).slice(0, 200));
+  });
+
+  await step("A", 6, "ADR-031: the scopes of one branch (one per signing key, labelled branch/<b>) are one row 'branch <b>' naming its people, counted once and opened on both; another name two keys seeded stays two rows, each marked '· 2 writers use this name'; a branch claim's page reads 'scope branch <b>'", async () => {
+    // two keys of this registry's keyring each seed the branch's scope and a shared name, then sign one claim into their own branch scope
+    const seedAs = async (name, as) => {
+      const r = await cockpit(["scope", "seed", name, "--as", as], undefined, { repo: "repo" });
+      const m = /sha256:[0-9a-f]{64}/.exec(`${r.stdout}\n${r.stderr}`);
+      if (r.code !== 0 || !m) throw new Error(`scope seed ${name} --as ${as}: exit ${r.code}: ${(r.stderr || r.stdout).slice(0, 300)}`);
+      return m[0];
+    };
+    // a request (a message: it opens as the message page); `fields` other than a request's make a claim of another template
+    const sayIn = async (name, as, fields = ["requests", "https://example.org/workbench-e2e/a6-branch", "area=qa", `title=On the branch by ${as}`, "text=t", "why=e2e A.6"]) => {
+      const r = await cockpit(["say", ...fields, "--as", as, "--scope", name, "--json"], undefined, { repo: "repo" });
+      if (r.code !== 0) throw new Error(`say --as ${as} --scope ${name}: exit ${r.code}: ${(r.stderr || r.stdout).slice(0, 300)}`);
+      return JSON.parse(r.stdout.slice(r.stdout.indexOf("{"))).claimId;
+    };
+    const feat = [await seedAs("branch/e2e-feat", "qa-requestor"), await seedAs("branch/e2e-feat", "qa-decider-agent")];
+    check(feat[0] !== feat[1], "two keys seed two scopes of one branch (one per signing key)", "two seeds", feat);
+    await seedAs("e2e-shared", "qa-requestor");
+    await seedAs("e2e-shared", "qa-decider-agent");
+    // the first key's claim on the branch is no proposal or message, so open by id shows it as a Claim page with its scope line
+    const claim = await sayIn("branch/e2e-feat", "qa-requestor", ["responsible", "https://example.org/workbench-e2e/a6-branch", "lane=e2e-branch", "areas=e2e"]);
+    await sayIn("branch/e2e-feat", "qa-decider-agent");
+    // the Scopes table lists scopes that hold claims: each key signs one into its own seed of the shared name
+    await sayIn("e2e-shared", "qa-requestor");
+    await sayIn("e2e-shared", "qa-decider-agent");
+    await warm("repo");
+    await closeEditors();
+    await runCommand("kton workbench: open the architecture view");
+    const f = await archFrame();
+    const panel = await tab(f, "data");
+    const scopesTable = panel.locator("table[data-area-table]").first();
+    const rowsNamed = (re) => scopesTable.locator("tbody tr[data-row]").filter({ has: f.locator('td[data-col="scope"]', { hasText: re }) });
+    await until("the branch row", async () => (await rowsNamed(/^\s*branch e2e-feat\s*$/).count()) === 1, 120000);
+    check(true, "the branch is one row: branch e2e-feat");
+    check((await rowsNamed(/branch\/e2e-feat/).count()) === 0, "no row shows the raw label branch/e2e-feat");
+    const row = rowsNamed(/^\s*branch e2e-feat\s*$/).first();
+    const claims = ((await row.locator('td[data-col="claims"]').textContent()) ?? "").trim();
+    check(claims === "2", "its claims are both keys' claims", "2", claims);
+    const owner = ((await row.locator('td[data-col="owner"]').textContent()) ?? "").trim();
+    check(/^\S.* \+1$/.test(owner), "the owner names the branch's people (the first, +1), never one key alone", "<name> +1", owner);
+    const shared = rowsNamed(/^\s*e2e-shared/);
+    check((await shared.count()) === 2, "a name two keys seeded stays two rows", 2, await shared.count());
+    // the mark is the row's muted line 2: the tr under it (the rows block's second line), its span of the column "shared"
+    const marks = [];
+    for (let i = 0; i < (await shared.count()); i++) marks.push((((await shared.nth(i).locator("xpath=following-sibling::tr[1]").locator('span[data-col="shared"]').first().textContent({ timeout: 5000 }).catch(() => "")) ?? "").replace(/\s+/g, " ").trim()));
+    check(marks.length === 2 && marks.every((m) => /^2 writers use this name$/.test(m.replace(/^\s*/, ""))), "each says 2 writers use this name on its line 2, with no dot of its own", "twice", marks);
+    // the shot at full width and at 400 px with the sidebars closed (fitAt), each checked for sideways scrolling
+    await shot("a-branch-scopes", { sel: "table[data-area-table]", text: "branch e2e-feat" });
+    // at 400 px with the sidebar closed the mark is whole and the date is what gets cut (narrowLine2, ui-design #636 B2): measured, not only shot
+    await vsc("View: Close Primary Side Bar");
+    try {
+      await withViewport({ width: 400, height: 900 }, async () => {
+        const g400 = await archFrame();
+        // the block redraws narrow after the resize: line 2 then holds the claims column too; measured only then
+        await until("the narrow layout (claims on line 2)", async () => (await g400.locator('.l2g span.l2i[data-col="claims"]').count()) >= 2, 30000);
+        // fractional widths: the box against the width the mark needs (a copy at max-content); clientWidth/scrollWidth round, and a
+        // share of a pixel already ellipsizes it
+        const marks400 = await g400.evaluate(() =>
+          [...document.querySelectorAll('span.l2i[data-col="shared"]')].map((e) => {
+            const copy = e.cloneNode(true);
+            copy.style.cssText = "position:absolute;visibility:hidden;width:max-content;flex:none";
+            e.parentElement?.appendChild(copy);
+            const need = copy.getBoundingClientRect().width;
+            copy.remove();
+            return { w: e.getBoundingClientRect().width, s: need, line: (e.parentElement?.outerHTML ?? "").slice(0, 900) };
+          }),
+        );
+        console.log(`# A.6 at 400 px: ${JSON.stringify(marks400)}`);
+        await page.screenshot({ path: `${OUT}/a-branch-scopes-measured-400.png` });
+        check(marks400.length === 2 && marks400.every((x) => x.s <= x.w + 0.01), "at 400 px the shared-name mark is whole on both rows (the date gives way)", "scrollWidth <= clientWidth", marks400);
+      });
+    } finally {
+      await vsc("View: Toggle Primary Side Bar Visibility");
+    }
+    // Open on the branch row reads both seeds: both keys' claims in one list
+    const idx = await row.getAttribute("data-row");
+    await row.locator(`button[data-row-open="${idx}"]`).click();
+    const g = await scopeFrame();
+    const list = g.locator("table[data-area-table]").first();
+    await list.waitFor({ timeout: 120000 });
+    check(Number(await list.getAttribute("data-count")) === 2, "the branch opens on both seeds: 2 claims", 2, await list.getAttribute("data-count"));
+    await shot("a-branch-claims");
+    // a branch claim's page reads its scope as the branch
+    await closeEditors();
+    await runCommand("kton workbench: open by id");
+    await inputQuick(String(claim).replace(/^sha256:/, "").slice(0, 12));
+    const c = await frameWithSel('[data-testid="claim-meta"]', 60000);
+    const meta = ((await c.locator('[data-testid="claim-meta"]').textContent()) ?? "").replace(/\s+/g, " ");
+    check(/ · scope branch e2e-feat$/.test(meta.trim()), "the claim page says scope branch e2e-feat", "… · scope branch e2e-feat", meta);
+    await shot("a-branch-claim-page");
+    await closeEditors();
   });
 }
 
