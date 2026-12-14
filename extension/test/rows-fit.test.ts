@@ -259,6 +259,14 @@ test("rows fit: a short line-2 item keeps its width (l2-short, flex none in the 
   assert.match(html, /<span class="l2i l2-short" data-col="b">/);
 });
 
+test("rows fit: narrowLine2 makes the last item of line 2 the one that is cut (data-cut-last; the items before it hardly shrink in the css); wide and without the option, as before", async () => {
+  assert.match(readFileSync(join(process.cwd(), "media", "workbench", "design", "workbench.css"), "utf8"), /\.l2g\[data-cut-last\] > \.l2i:not\(:last-child\) \{ flex-shrink: 0\.001; \}/);
+  const narrow = await draw({ cols: ["a", "b", "c", "d"], line2: ["e"], narrowLine2: ["c", "e", "d"] }, 400);
+  assert.match(narrow, /<div class="l2g" data-cut-last title="[^"]*"><span class="l2i[^"]*" data-col="c">[\s\S]*data-col="e"[\s\S]*data-col="d"/, "ordered c, e, d and marked");
+  assert.doesNotMatch(await draw({ cols: ["a", "b", "c", "d"], line2: ["e"] }, 400), /data-cut-last/, "without the option: not marked");
+  assert.doesNotMatch(await draw({ cols: ["a", "b", "c", "d"], line2: ["e"], narrowLine2: ["c", "e", "d"] }, 800), /data-cut-last/, "wide: not marked");
+});
+
 test("rows: a row with a value in the notCounted column is drawn but not counted in its group's header; a group of only such rows names no count", async () => {
   const m = await media("viewers/rows/rows.js");
   const rowOf = (lane: string, title: string, status = "") => ({ lane: { value: lane }, title: { value: title }, status: { value: status } });
