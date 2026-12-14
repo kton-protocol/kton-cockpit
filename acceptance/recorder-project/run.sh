@@ -116,7 +116,7 @@ person user-a
 git init -q --bare -b main "$ORIGIN"
 M="$WORK/main"
 git clone -q "$ORIGIN" "$M" 2>/dev/null
-( cd "$M" && git commit -q --allow-empty -m init && git push -q origin main && "$COCKPIT" init >/dev/null 2>&1 \
+( cd "$M" && git commit -q --allow-empty -m init && git push -q origin main && "$COCKPIT" init >/dev/null 2>&1 && "$COCKPIT" recorder record on >/dev/null \
   && sh "$HERE/gen.sh" . "$SEED" && git add -A && git commit -q -m "the project (seed $SEED)" && git push -q origin main ) >/dev/null 2>&1 \
   || { echo "the project could not be set up" >&2; exit 2; }
 A="$WORK/a"; clone_for user-a "$A"

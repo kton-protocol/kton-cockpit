@@ -385,6 +385,10 @@ func apply(ctx context.Context, c *cockpit.Cockpit, root string, p *plan, o *opt
 	// from a copy kept aside before replacing it (any backend: improve has no git to restore from,
 	// kton-review on improve #3). The copies go when the call ends.
 	when := time.Now().UTC().Format(time.RFC3339)
+	feedAt := "start" // the newest record here now: what is published after it is newer than this check-out
+	if ids := (&fotonsHere{c: c, read: map[string]*cockpit.Foton{}}).all(ctx); len(ids) > 0 {
+		feedAt = ids[len(ids)-1]
+	}
 	var written, replaced []string
 	var manifest []entry
 	if err := os.MkdirAll(filepath.Join(root, ".kton", "local"), 0o755); err != nil {
@@ -467,7 +471,7 @@ func apply(ctx context.Context, c *cockpit.Cockpit, root string, p *plan, o *opt
 				from = pl.from
 			}
 			step, tree := stepOf(ctx, root, from.ID)
-			manifest = append(manifest, entry{Path: w.Path, Step: step, Version: from.ID, Hash: w.Hash, When: when, Tree: tree, Call: from.Cmd, By: []string{p.root.ID}})
+			manifest = append(manifest, entry{Path: w.Path, Step: step, Version: from.ID, Hash: w.Hash, When: when, Tree: tree, Call: from.Cmd, FeedAt: feedAt, By: []string{p.root.ID}})
 			fmt.Printf("%-9s %s  (%s)\n", w.Action, w.Path, short(fid))
 		}
 	}

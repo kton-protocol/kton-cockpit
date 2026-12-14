@@ -86,6 +86,9 @@ import re
 ownhex = own.split(":")[-1]
 bad = [f for f in found if any(h != ownhex for h in re.findall(r"[0-9a-f]{64}", f))]
 sys.exit(0 if found and not bad else 1)' "$1" "$2"; }
+# story_is_root <dir> <file> <foton>: the story of file names no based-on but the foton itself (root_story is a
+# function of this shell, so not inside sh -c)
+story_is_root() { ( cd "$1" && $R story "$2" --json > "$WORK/s1.json" ) && root_story "$WORK/s1.json" "$3"; }
 same() { cmp -s "$1" "$2" || { echo "$1 differs from $2"; return 1; }; }
 absent() { [ ! -e "$1" ] || { echo "$1 exists"; return 1; }; }
 present() { [ -e "$1" ] || { echo "$1 missing"; return 1; }; }
@@ -94,12 +97,25 @@ present() { [ -e "$1" ] || { echo "$1 missing"; return 1; }; }
 based_on() {
   [ -n "$2" ] && [ -n "$3" ] || { echo "based_on: a foton id is missing (the publish before failed)"; return 1; }
   python3 -I - "$1" "$2" "$3" <<'PY'
-import os, sys
+import base64, hashlib, json, os, re, sys
 root, new, old = sys.argv[1], sys.argv[2].split(":")[-1], sys.argv[3].split(":")[-1]
 own = os.path.join(root, ".kton", "plankton", "objects", "sha256", new + ".json")
-if os.path.exists(own) and old in open(own, errors="replace").read():
+text = open(own, errors="replace").read() if os.path.exists(own) else ""
+try:  # the signed statement is the envelope's payload, base64
+    text += base64.b64decode(json.loads(text)["envelope"]["payload"]).decode(errors="replace")
+except Exception:
+    pass
+if old in text:
     sys.exit(0)
-print("foton", new[:12], "does not name", old[:12]); sys.exit(1)
+# the corpus is signed as an input manifest (corpus/<signer>-<n>.json) with its hash: read it here, if its bytes
+# are the ones the record names
+for path in sorted(set(re.findall(r"corpus/[A-Za-z0-9._-]+\.json", text))):
+    f = os.path.join(root, path)
+    if os.path.exists(f):
+        b = open(f, "rb").read()
+        if hashlib.sha256(b).hexdigest() in text and old in b.decode(errors="replace"):
+            sys.exit(0)
+print("foton", new[:12], "does not name", old[:12], "(nor its corpus)"); sys.exit(1)
 PY
 }
 
@@ -137,7 +153,7 @@ world() { # the published pipeline of user-a: QC, EDA v1, run1, run2 (+ EDA v2 k
   git init -q --bare -b main "$ORIGIN"
   local m="$WORK/main"
   git clone -q "$ORIGIN" "$m" 2>/dev/null
-  ( cd "$m" && git commit -q --allow-empty -m init && git push -q origin main && "$COCKPIT" init >/dev/null 2>&1 \
+  ( cd "$m" && git commit -q --allow-empty -m init && git push -q origin main && "$COCKPIT" init >/dev/null 2>&1 && "$COCKPIT" recorder record on >/dev/null \
     && mkdir -p data/raw R models && printf 'ID,TIME,DV\n1,0,0\n1,1,5\n1,2,3\n2,0,0\n2,1,7\n' > data/raw/pk_analysis.csv \
     && cat > R/02_qc.R <<'SH' && cat > R/03_eda.R <<'SH' && cat > models/run1.mod <<'NM' && cat > models/run2.mod <<'NM' \
     && git add -A && git commit -q -m "the pipeline (delivered data, scripts, models)" && git push -q origin main ) >/dev/null 2>&1
@@ -232,7 +248,7 @@ if wanted T4; then begin T4 "NONMEM: run2 derived from run1"
   then_ core "run1 and run2 are fotons" test -n "$RUN1" -a -n "$RUN2"
   then_ "recorder (K3: corpus)" "run2 is signed as based on run1 (from '; based_on: run1')" based_on "$A" "$RUN2" "$RUN1"
   then_ recorder "story of models/run2.lst --json names run1 as based-on" sh -c "cd '$A' && $R story models/run2.lst --json > '$WORK/s.json' && grep -q '$RUN1' '$WORK/s.json'"
-  then_ recorder "run1 is a root: its story's basedOn names no other foton" sh -c "cd '$A' && $R story models/run1.lst --json > '$WORK/s1.json' && root_story '$WORK/s1.json' '$RUN1'"
+  then_ recorder "run1 is a root: its story's basedOn names no other foton" story_is_root "$A" models/run1.lst "$RUN1"
   end_
 fi
 
@@ -380,9 +396,10 @@ if wanted T17; then begin T17 "story fields"
   # Each branch has its own nekton subscope, branch/<branch>, taken from the checked-out branch each time; nobody
   # names a scope (ui-design 14.12., MH 09.12./11.12.). Until the core defaults to it, the claims name it here.
   person user-a
+  R2=${RUN2V2:-$RUN2} # the version of run2 in user-a's checkout now: T12, when it ran, published v2 there
   then_ core "user-a's branch scope is seeded (branch/user-a)" sh -c "cd '$A' && $COCKPIT scope seed branch/user-a >/dev/null"
-  then_ core "user-a says a description and a rationale of run2 in it" sh -c "cd '$A' && $COCKPIT say describes '$RUN2' value='run1 with IIV on V' --scope branch/user-a >/dev/null && $COCKPIT say rationale '$RUN2' value='IIV needed for V' --scope branch/user-a >/dev/null"
-  then_ core "both are claims committed on user-a's branch, naming run2" sh -c "cd '$A' && git log -2 --format=%s | grep -c 'on $RUN2' | grep -qx 2 && git log -2 --format=%s | grep -q describes && git log -2 --format=%s | grep -q rationale"
+  then_ core "user-a says a description and a rationale of run2 in it" sh -c "cd '$A' && $COCKPIT say describes '$R2' value='run1 with IIV on V' --scope branch/user-a >/dev/null && $COCKPIT say rationale '$R2' value='IIV needed for V' --scope branch/user-a >/dev/null"
+  then_ core "both are claims committed on user-a's branch, naming run2" sh -c "cd '$A' && git log -2 --format=%s | grep -c 'on $R2' | grep -qx 2 && git log -2 --format=%s | grep -q describes && git log -2 --format=%s | grep -q rationale"
   then_ recorder "they are in the branch's own nekton subscope, branch/user-a" in_branch_scope "$A" 2
   then_ "recorder (K3: corpus)" "story of models/run2.lst --json reads them back, with based-on" sh -c "cd '$A' && $R story models/run2.lst --json > '$WORK/s.json' && python3 -I -c \"import json,sys; s=json.dumps(json.load(open('$WORK/s.json'))); sys.exit(0 if all(k in s for k in ('run1 with IIV on V','IIV needed for V','basedOn','$RUN1')) else 1)\""
   then_ "core (kton-cockpit: say defaults to the branch scope)" "plain say, no --scope, lands in branch/user-a too" said_plain "$A" "$RUN1"
