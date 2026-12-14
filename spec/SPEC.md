@@ -1087,7 +1087,7 @@ repository (`argument`), a RUN.md that names no record (`reproduces.norecord`), 
 own run (`run.unrecorded`), and a run none of whose outputs has bytes the record names (`reproduces.nomatch`).
 It is Go and the command line only: `cockpit_say` takes the filled fields.
 
-> **Checked by:** `TestReproducesFromRun_FillsTheClaimSaySigns`, `TestReproducesFromRun_RefusesWhatItCannotClaim`,
+> **Checked by:** `TestReproducesFromRun_FillsTheClaimSaySigns`, `TestReproducesFromRun_RefusesWhatItCannotClaim`, `TestReproducesFromRun_AnotherFoldersRecordIsNotThisRun`, `TestReproducesFromRun_ARecordNotHereIsFotonUnknown`,
 > `TestShellSayReproduces_CallsTheGoAPI`.
 
 > **Checked by:** `TestSay_ReproducesRecordsL0ForIdenticalBytes`,

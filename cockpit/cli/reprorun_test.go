@@ -154,3 +154,34 @@ func TestShellSayReproduces_CallsTheGoAPI(t *testing.T) {
 		t.Errorf("say reproduces work/other exited %d, want 2 with the reason:\n%s%s", code, out, errOut)
 	}
 }
+
+// A run folder's own record is one whose command ran in that folder: another run folder's record of the
+// same bytes is not it, or the claim would name somebody else's run as this one (kton-review F1 on #635).
+func TestReproducesFromRun_AnotherFoldersRecordIsNotThisRun(t *testing.T) {
+	r, theirs := reproRunFixture(t)
+	ctx := context.Background()
+	for _, slug := range []string{"other", "copy"} {
+		if err := runNew(ctx, []string{slug, "--from", theirs.FotonID}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reproRunOnce(t, r, "other", "id,result\n1,84\n")
+	r.Write(t, "work/copy/out/out.csv", "id,result\n1,84\n") // the bytes, but no record of its own run
+	_, err := cockpit.New(cockpit.Start{}).ReproducesFromRun(ctx, "work/copy")
+	if refusalCode(err) != "run.unrecorded" {
+		t.Errorf("work/copy without its own record: %v, want run.unrecorded", err)
+	}
+}
+
+// A RUN.md naming a record this repository cannot read is foton.unknown: no claim and no crash
+// (kton-review F1 on #635).
+func TestReproducesFromRun_ARecordNotHereIsFotonUnknown(t *testing.T) {
+	r, _ := reproRunFixture(t)
+	r.Write(t, "work/ghost/RUN.md", "# ghost\n\nReproduces: sha256:"+strings.Repeat("ab", 32)+"\n")
+	r.Write(t, "work/ghost/inputs/data/in.csv", "id,value\n1,42\n")
+	reproRunOnce(t, r, "ghost", "id,result\n1,84\n")
+	_, err := cockpit.New(cockpit.Start{}).ReproducesFromRun(context.Background(), "work/ghost")
+	if refusalCode(err) != "foton.unknown" {
+		t.Errorf("a RUN.md naming a record not here: %v, want foton.unknown", err)
+	}
+}
