@@ -29,7 +29,7 @@ page.on("request", (r) => {
 });
 // The surfaces the flows open (their shots): nothing on them scrolls sideways, at the full width and at 400 px
 // (DESIGN principle 8). SHOTS_DIR=<dir> (run.sh mounts it): a PNG of each of them at both widths, named after the shot.
-const SURFACES = new Set(["s5-review-view", "c2-grid", "c2-tabs", "c2-split", "s5-graph-leaf", "s3-decision", "s6-areas", "s6-record", "s6-history", "s6-findings", "s6-record-bound", "s6-approvals", "s6-area-two", "s6-governing-draft", "w-first-screen", "w-view", "w-evidence", "w-evidence-runs", "w-units-rerun", "w-decides", "w-decides-dialog", "w-compose-refs", "x-history", "a-compositions", "a-templates", "a-installed", "a-data", "a-scope-claims"]);
+const SURFACES = new Set(["s5-review-view", "c2-grid", "c2-tabs", "c2-split", "s5-graph-leaf", "s3-decision", "s6-areas", "s6-record", "s6-history", "s6-findings", "s6-record-bound", "s6-approvals", "s6-area-two", "s6-governing-draft", "w-first-screen", "w-view", "w-evidence", "w-evidence-runs", "w-units-rerun", "w-decides", "w-decides-dialog", "w-compose-refs", "x-history", "a-compositions", "a-templates", "a-installed", "a-data", "a-scope-claims", "a-branch-scopes", "a-branch-claim-page"]);
 // Gaps that are not the shell's: each names what may be wide and why. The run prints them as GAP lines.
 const KNOWN_GAPS = {
 };
@@ -3279,12 +3279,8 @@ if (selected("A")) {
     const marks = [];
     for (let i = 0; i < (await shared.count()); i++) marks.push((((await shared.nth(i).locator("xpath=following-sibling::tr[1]").locator('span[data-col="shared"]').first().textContent({ timeout: 5000 }).catch(() => "")) ?? "").replace(/\s+/g, " ").trim()));
     check(marks.length === 2 && marks.every((m) => /2 writers use this name/.test(m)), "each says · 2 writers use this name, on its line 2", "twice", marks);
-    const focus = { sel: "table[data-area-table]", text: "branch e2e-feat" };
-    for (const width of [352, 1600]) await withViewport({ width, height: 900 }, async () => {
-      await page.waitForTimeout(800);
-      await scrollToInFrames(focus.sel, focus.text);
-      await shot(`a-branch-scopes-${width}`);
-    });
+    // the shot at full width and at 400 px with the sidebars closed (fitAt), each checked for sideways scrolling
+    await shot("a-branch-scopes", { sel: "table[data-area-table]", text: "branch e2e-feat" });
     // Open on the branch row reads both seeds: both keys' claims in one list
     const idx = await row.getAttribute("data-row");
     await row.locator(`button[data-row-open="${idx}"]`).click();
@@ -3300,10 +3296,7 @@ if (selected("A")) {
     const c = await frameWithSel('[data-testid="claim-meta"]', 60000);
     const meta = ((await c.locator('[data-testid="claim-meta"]').textContent()) ?? "").replace(/\s+/g, " ");
     check(/ · scope branch e2e-feat$/.test(meta.trim()), "the claim page says scope branch e2e-feat", "… · scope branch e2e-feat", meta);
-    for (const width of [352, 1600]) await withViewport({ width, height: 900 }, async () => {
-      await page.waitForTimeout(800);
-      await shot(`a-branch-claim-page-${width}`);
-    });
+    await shot("a-branch-claim-page");
     await closeEditors();
   });
 }
