@@ -60,9 +60,11 @@ def snapshot():
     h = hashlib.sha256()
     head = run("git", "rev-parse", "HEAD").stdout.strip()
     h.update(head.encode())
-    for d, dirs, files in sorted(os.walk(root)):
+    # os.walk itself, not sorted(os.walk(...)): sorted() reads the whole walk first, so pruning dirs would not hold
+    for d, dirs, files in os.walk(root):
         rel = os.path.relpath(d, root)
         dirs[:] = sorted(x for x in dirs if not (rel == "." and x == ".git") and os.path.join(rel, x) != os.path.join(".kton", "local"))
+        h.update(("dir " + rel + "\n").encode())  # a directory counts too: an empty one made or removed changes the tree
         for f in sorted(files):
             p = os.path.join(d, f)
             h.update(os.path.relpath(p, root).encode())
@@ -102,7 +104,8 @@ if listing is not None:
     say(not nottext and not extra, "I-5", "text and --json name the same files" + (": text lacks " + ", ".join(nottext) if nottext else "") + (": text has more: " + extra[0] if extra else ""))
     unread = [u["name"] for u in listing.get("notRead") or []]
     twice = sorted({u for u in unread if unread.count(u) > 1})
-    textcount = {u: text.count(u) for u in set(unread)}
+    # only the not-read lines count: a source's name also stands in the list as a publisher of a newer version
+    textcount = {u: sum(1 for l in text.splitlines() if l.startswith("not read: federation source " + u)) for u in set(unread)}
     bad = [u for u, n in textcount.items() if n != 1]
     say(not twice and not bad, "I-8", "a source not read is said once" + (": twice in --json " + ", ".join(twice) if twice else "") + (": text says it %s" % textcount if bad else ""))
 
