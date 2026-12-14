@@ -482,8 +482,9 @@ table.kton-table tr.has2:hover > td, table.kton-table tr.has2:hover + tr.l2 > td
 /* a short item ("Age 6 d") keeps its width: only a long one shrinks */
 .l2g > .l2i.l2-short { flex: 0 0 auto; }
 /* a line 2 ordered by narrowLine2: its last item of the row (l2-cut, named by rows.js: the host's own items may follow it) gives way
-   first, even when it is short (a date counts as short and would keep its width); the others hardly shrink */
-.l2g[data-cut-last] > .l2i { flex-shrink: 0.001; }
+   first, even when it is short (a date counts as short and would keep its width); the others do not shrink at all: a share of a
+   pixel already ellipsizes a whole word. A line too narrow for them is cut at its edge (overflow hidden) */
+.l2g[data-cut-last] > .l2i { flex-shrink: 0; }
 .l2g[data-cut-last] > .l2i.l2-cut { flex-shrink: 1; }
 .l2i + .l2i::before { content: "· "; }
 /* the separator belongs to the visible items: after the hidden marker copy (wide) the next item has none, after the shown one (narrow) it has */
