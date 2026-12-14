@@ -60,6 +60,10 @@ type PublishRequest struct {
 	// inputs are the touched nektons — never a silent re-attestation ("Lake bleibt Lake"). An entry is
 	// a whole id (sha256: and 64 hex digits) or an IRI; anything else is refused (SPEC §7.1).
 	Corpus []string `json:"corpus,omitempty" jsonschema:"nekton claim or plankton foton refs (whole ids: sha256: and 64 hex digits) or IRIs this reasoning drew on as its basis, if any"`
+	// NoModuleCorpus turns off what linked modules propose as the corpus when Corpus is empty (ADR-032,
+	// SPEC §7.1), so the record names exactly the corpus the caller stated: none. A given Corpus is signed
+	// as given whatever this says; the modules are not asked then either.
+	NoModuleCorpus bool `json:"noModuleCorpus,omitempty" jsonschema:"true: sign no corpus a module proposes; the record's corpus is exactly the corpus given (none when empty)"`
 	// EnvRef names the execution environment this work actually ran in — the container image, nix
 	// store path, or run-server id. It is per-call because it varies per call: a session can work
 	// across many containers, so no configured value could be right for all of them.
@@ -183,6 +187,10 @@ type PublishResult struct {
 	Pending *Pending `json:"pending,omitempty"`
 	// Base echoes the directory the paths above are relative to, when the call gave one.
 	Base string `json:"base,omitempty"`
+	// CorpusFrom are the corpus entries a module proposed and this record signed (ADR-032), in the order
+	// recorded: each with the module that proposed it, its rule and what it says. The record itself holds
+	// only the ids. Empty when the caller gave the corpus or turned the proposals off.
+	CorpusFrom []CorpusSource `json:"corpusFrom,omitempty"`
 }
 
 func (c *Cockpit) Publish(ctx context.Context, in PublishRequest) (*PublishResult, error) {
@@ -288,6 +296,18 @@ func (c *Cockpit) Publish(ctx context.Context, in PublishRequest) (*PublishResul
 	}
 	if len(denied) > 0 {
 		return nil, Refuse("path.denied", "SPEC §7.3", "publish refused %d path(s):\n%s", len(denied), strings.Join(denied, "\n"))
+	}
+
+	// What the modules propose as the corpus, when the caller named none (ADR-032): asked before anything
+	// runs or is written, so a refusal costs neither a run nor a commit. From here on it is the corpus.
+	var corpusFrom []CorpusSource
+	if len(in.Corpus) == 0 && !in.NoModuleCorpus {
+		if corpusFrom, err = moduleCorpus(ctx, cfg, in); err != nil {
+			return nil, err
+		}
+		for _, e := range corpusFrom {
+			in.Corpus = append(in.Corpus, e.ID)
+		}
 	}
 
 	// When this repo runs rather than records, the command executes BEFORE anything is committed:
@@ -540,6 +560,7 @@ func (c *Cockpit) Publish(ctx context.Context, in PublishRequest) (*PublishResul
 		UnionPublished: cfg.Raw.Union.Publish,
 		CoSigned:       authored.CoSigned,
 		Base:           base,
+		CorpusFrom:     corpusFrom,
 	}
 	out.UndeclaredChanges = undeclared
 	if anchored.RekorUUID != "" {
@@ -643,18 +664,25 @@ func resolveEnvironment(cfg *config.Config, supplied string) (string, string) {
 // kernel resolves it.
 func checkCorpusRefs(ctx context.Context, cfg *config.Config, corpus []string) error {
 	for i, v := range corpus {
-		if isRefValue(v) {
-			// The entry is recorded as given, so a whole id must already be in the form a reader follows:
-			// the kernel's normal form (lower-case sha256: and hex, nothing around it), never one it would
-			// fold into that form (kton-review F1 on #619).
-			if canon, ok := core.NormalizeContentHash(v); ok && canon != v {
-				return Refuse("argument", "SPEC §7.1", "corpus entry %d = %q is not written as a whole id is recorded: write %s", i+1, v, canon)
-			}
-			continue
+		if err := checkCorpusRef(ctx, cfg, fmt.Sprintf("corpus entry %d = %q", i+1, v), v); err != nil {
+			return err
 		}
-		return Refuse("argument", "SPEC §7.1", "corpus entry %d = %q is not a whole id (sha256: and 64 hex digits) or an IRI%s", i+1, v, fullIDHint(ctx, cfg, v))
 	}
 	return nil
+}
+
+// checkCorpusRef is checkCorpusRefs for one entry, named in a refusal as what says.
+func checkCorpusRef(ctx context.Context, cfg *config.Config, what, v string) error {
+	if isRefValue(v) {
+		// The entry is recorded as given, so a whole id must already be in the form a reader follows:
+		// the kernel's normal form (lower-case sha256: and hex, nothing around it), never one it would
+		// fold into that form (kton-review F1 on #619).
+		if canon, ok := core.NormalizeContentHash(v); ok && canon != v {
+			return Refuse("argument", "SPEC §7.1", "%s is not written as a whole id is recorded: write %s", what, canon)
+		}
+		return nil
+	}
+	return Refuse("argument", "SPEC §7.1", "%s is not a whole id (sha256: and 64 hex digits) or an IRI%s", what, fullIDHint(ctx, cfg, v))
 }
 
 // checkCorpusCorroboration requires every record the caller names as a basis to have been produced

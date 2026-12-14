@@ -30,6 +30,10 @@ func shellPublish(ctx context.Context, args []string) error {
 			asJSON = true
 			continue
 		}
+		if a == "--no-module-corpus" {
+			in.NoModuleCorpus = true
+			continue
+		}
 		if i+1 >= len(args) {
 			return fmt.Errorf("%s needs a value", a)
 		}
@@ -109,11 +113,14 @@ func shellPublish(ctx context.Context, args []string) error {
 	return nil
 }
 
-const publishUsage = `usage: cockpit publish [--base DIR] [--in FILE]... [--out FILE]... [--outputs-in DIR | --output-dir DIR] [--env-ref REF] [--environment SPECTRUM] [--declared hand|heuristic:NAME] [--condition KIND[=REF]]... [--json] -- COMMAND...
+const publishUsage = `usage: cockpit publish [--base DIR] [--in FILE]... [--out FILE]... [--outputs-in DIR | --output-dir DIR] [--env-ref REF] [--environment SPECTRUM] [--declared hand|heuristic:NAME] [--condition KIND[=REF]]... [--corpus REF]... [--no-module-corpus] [--json] -- COMMAND...
   with an image pinned the cockpit runs COMMAND; without, it records the command you ran
   --condition KIND[=REF]: the result depended on state the record cannot pin (e.g. host=vm-1); the foton is
     conditional (kton SPEC §6.2) and never counts as a reproduction; repeatable
-  --base DIR: the files and COMMAND are relative to DIR, and so is the record (same call elsewhere, same action key)`
+  --base DIR: the files and COMMAND are relative to DIR, and so is the record (same call elsewhere, same action key)
+  --corpus REF: a record or IRI the result stands on (a whole sha256: id or an IRI); repeatable. Without one, the
+    modules claims.allowedModules names may propose the corpus: each entry is printed before it is signed
+  --no-module-corpus: sign no corpus a module proposes, only the --corpus given (none without one)`
 
 // shellJoin puts a command back into one line, quoting what the shell would have split.
 func shellJoin(words []string) string {
