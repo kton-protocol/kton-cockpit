@@ -27,7 +27,7 @@ func commandList() []module.Command {
 		{Name: "story", Usage: "<file> [--json]: the steps that made or read this file, what each is based on, its description and rationale, and per input the version used and the version here", Run: cmdStory},
 		{Name: "checkout", Usage: "<foton> [--inputs-only] [--keep P]… [--take P]… | --list [--json] | --remove <foton>…: bring a step with the steps it rests on, list what came from where, or put steps back (one commit each)", Run: cmdCheckout},
 		{Name: "restore", Usage: "<foton|file> [--json] [--keep P]… [--take P]…: put back what a step read, each input missing or different here as the step read it (--json: what it would bring, writes nothing)", Run: cmdRestore},
-		{Name: "reproduce", Usage: "<foton> [--into DIR] [--json]: rerun the step and every step it rests on, bottom up, in a folder of its own (never here), and say per step same, differs, could-not-run (the tool) or skipped; signs nothing", Run: cmdReproduce},
+		{Name: "reproduce", Usage: "<foton> [--into DIR] [--sign] [--json]: rerun the step and every step it rests on, bottom up, in a folder of its own (never here), and say per step same, differs, could-not-run (the tool) or skipped; --sign reruns each same-bytes step as a run folder where cockpit run runs and signs a reproduces claim for what gives the same bytes there", Run: cmdReproduce},
 		{Name: "open", Usage: "<path>@<foton>: the file as that step recorded it, fetched and checked, read-only outside the checkout; prints its absolute path", Run: cmdOpen},
 		{Name: "record", Usage: "on [--json]: turn the recorder on in this project: admit it in claims.allowedModules, so publish signs what results are based on; says what it changed", Run: cmdRecord},
 		{Name: "doctor", Usage: "[--json]: how work can be recorded here, layer by layer (L1 process, L2 language hooks, L3 file analysis, L4 by hand); changes nothing", Run: cmdDoctor},
@@ -39,7 +39,7 @@ func init() {
 	commands = commandList()
 	module.Register(module.Module{
 		Name:     "recorder",
-		OneShot:  true, // every command ends; none signs anything
+		OneShot:  true, // every command ends; only reproduce --sign signs (a reproduces claim, through the core)
 		Commands: commands,
 		Corpus:   corpusHook, // what a publish is based on, in git (K3, ADR-032)
 	})
