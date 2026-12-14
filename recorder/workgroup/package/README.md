@@ -29,5 +29,5 @@ cockpit-runtime's PERSONA-WAKE-SETUP.md.
 ## Walkthrough
 
 `walkthrough.sh <cockpit with sessionmod> <threads@1> <listen@1> <work dir>`: one checkout, a rule for the session
-`christof`, a thread with two posts to `christof-claims` and one to someone else, one `listen run --once` → two
+`user-a`, a thread with two posts to `user-a-claims` and one to someone else, one `listen run --once` → two
 calls `queued`, joined into one look kept for the stopped session, each with its `listen-ran`.
