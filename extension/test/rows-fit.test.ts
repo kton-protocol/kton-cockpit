@@ -261,6 +261,10 @@ test("rows fit: a short line-2 item keeps its width (l2-short, flex none in the 
 
 test("rows fit: narrowLine2 makes the last item of line 2 the one that is cut (data-cut-last; the items before it hardly shrink in the css); wide and without the option, as before", async () => {
   assert.match(readFileSync(join(process.cwd(), "media", "workbench", "design", "workbench.css"), "utf8"), /\.l2g\[data-cut-last\] > \.l2i:not\(:last-child\) \{ flex-shrink: 0\.001; \}/);
+  const css = readFileSync(join(process.cwd(), "media", "workbench", "design", "workbench.css"), "utf8");
+  // the last item shrinks even when it is short: this rule comes after the l2-short one and is more specific
+  assert.match(css, /\.l2g\[data-cut-last\] > \.l2i:last-child \{ flex-shrink: 1; \}/);
+  assert.ok(css.indexOf(".l2g[data-cut-last] > .l2i:last-child") > css.indexOf(".l2g > .l2i.l2-short"), "after the l2-short rule");
   const narrow = await draw({ cols: ["a", "b", "c", "d"], line2: ["e"], narrowLine2: ["c", "e", "d"] }, 400);
   assert.match(narrow, /<div class="l2g" data-cut-last title="[^"]*"><span class="l2i[^"]*" data-col="c">[\s\S]*data-col="e"[\s\S]*data-col="d"/, "ordered c, e, d and marked");
   assert.doesNotMatch(await draw({ cols: ["a", "b", "c", "d"], line2: ["e"] }, 400), /data-cut-last/, "without the option: not marked");
