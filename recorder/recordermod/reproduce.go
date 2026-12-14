@@ -1,0 +1,285 @@
+package recordermod
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sort"
+	"strings"
+
+	"github.com/kton-protocol/kton-cockpit/cockpit"
+)
+
+// `cockpit recorder reproduce <foton> [--into DIR] [--json]` reruns a step and every step it rests on, bottom
+// up, in a folder of its own, never in the working folder (MH 14.12.): each step's delivered inputs are
+// fetched as it read them, the steps under it run first, and each step's outputs are compared with the bytes
+// it recorded. Per step: same, differs (which outputs), could-not-run (the tool, or why) or skipped (it rests
+// on a step that could not run). The answer line comes first. It signs nothing; --sign waits for the core's
+// reproduces claim over a rerun outside a run folder.
+
+type reproStep struct {
+	ID      string   `json:"id"`
+	Cmd     string   `json:"cmd"`
+	Result  string   `json:"result"` // same, differs, could-not-run, skipped
+	Differs []string `json:"differs,omitempty"`
+	Tool    string   `json:"tool,omitempty"` // could-not-run: the program not here
+	Reason  string   `json:"reason,omitempty"`
+	RestsOn []string `json:"restsOn"` // the steps of this run whose outputs it read
+}
+
+type reproAnswer struct {
+	Foton       string            `json:"foton"`
+	Into        string            `json:"into"`
+	Answer      string            `json:"answer"`
+	Steps       []reproStep       `json:"steps"`
+	PublishedAs map[string]string `json:"publishedAs,omitempty"`
+	NotRead     []unreadSource    `json:"notRead"`
+}
+
+func cmdReproduce(ctx context.Context, args []string) error {
+	resetUnread()
+	o, pos, err := parse("reproduce", args)
+	if err != nil {
+		return err
+	}
+	if len(pos) != 1 {
+		return usage("reproduce")
+	}
+	if o.sign {
+		return &cockpit.Refusal{Code: "recorder.reproduce.sign", Reason: "recorder reproduce --sign: a reproduces claim over a rerun outside a run folder needs the core (asked of kton-cockpit); nothing was run. Run it without --sign: it signs nothing."}
+	}
+	c, err := open(ctx)
+	if err != nil {
+		return err
+	}
+	defer c.Close()
+	root, err := repoRoot(ctx, c)
+	if err != nil {
+		return err
+	}
+	p, err := makePlan(ctx, c, pos[0], false)
+	if err != nil {
+		return err
+	}
+	into, err := reproFolder(root, o.into, p.root.ID)
+	if err != nil {
+		return err
+	}
+	if !o.json {
+		fmt.Printf("reproducing %s (%s) into %s\n", short(p.root.ID), p.root.Cmd, into)
+	}
+	ans := reproAnswer{Foton: p.root.ID, Into: into, Steps: reproduce(ctx, c, p, into)}
+	ans.Answer = reproLine(ans.Steps)
+	ids := map[string]bool{}
+	for _, s := range ans.Steps {
+		ids[s.ID] = true
+	}
+	ans.PublishedAs = publishedAsIDs(ctx, root, ids)
+	ans.NotRead = notRead()
+	if o.json {
+		return printJSON(ans)
+	}
+	fmt.Println(ans.Answer)
+	for _, s := range ans.Steps {
+		line := fmt.Sprintf("  %-13s %s  %s", s.Result, short(s.ID), s.Cmd)
+		switch {
+		case len(s.Differs) > 0:
+			line += "  · differs: " + strings.Join(s.Differs, ", ")
+		case s.Reason != "":
+			line += "  · " + s.Reason
+		}
+		fmt.Println(line)
+	}
+	for _, u := range ans.NotRead {
+		fmt.Printf("%s; a step this one rests on may be there\n", notReadLine(u))
+	}
+	return nil
+}
+
+// reproFolder is where the run goes: DIR (new or empty, outside the working folder), else a new folder.
+func reproFolder(root, dir, id string) (string, error) {
+	if dir == "" {
+		return os.MkdirTemp("", "kton-reproduce-"+strings.TrimPrefix(short(id), "sha256:")+"-")
+	}
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return "", err
+	}
+	if rel, err := filepath.Rel(root, abs); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "", fmt.Errorf("recorder reproduce: --into %s is inside the working folder; a reproduction never runs there", dir)
+	}
+	if es, err := os.ReadDir(abs); err == nil && len(es) > 0 {
+		return "", fmt.Errorf("recorder reproduce: --into %s is not empty", dir)
+	}
+	return abs, os.MkdirAll(abs, 0o755)
+}
+
+// reproduce runs the plan's steps bottom up in into.
+func reproduce(ctx context.Context, c *cockpit.Cockpit, p *plan, into string) []reproStep {
+	// the steps of the plan whose outputs each step read
+	madeBy := map[string]string{} // output hash -> step
+	for _, id := range p.order {
+		for _, f := range p.fotons[id].Files {
+			if f.Role == cockpit.RoleOut {
+				madeBy[strings.ToLower(f.Hash)] = id
+			}
+		}
+	}
+	deps := map[string][]string{}
+	for _, id := range p.order {
+		f := p.fotons[id]
+		seen := map[string]bool{}
+		for _, in := range f.Files {
+			if g, ok := madeBy[strings.ToLower(in.Hash)]; ok && in.Role == cockpit.RoleIn && g != id && !seen[g] {
+				seen[g] = true
+				deps[id] = append(deps[id], g)
+			}
+		}
+		sort.Strings(deps[id])
+	}
+	// bottom up: every step after the steps it rests on
+	var order []string
+	state := map[string]int{}
+	var visit func(id string)
+	visit = func(id string) {
+		if state[id] != 0 {
+			return
+		}
+		state[id] = 1
+		for _, d := range deps[id] {
+			visit(d)
+		}
+		state[id] = 2
+		order = append(order, id)
+	}
+	visit(p.root.ID)
+	result := map[string]string{}
+	var out []reproStep
+	for _, id := range order {
+		f := p.fotons[id]
+		s := reproStep{ID: id, Cmd: f.Cmd, RestsOn: append([]string{}, deps[id]...)}
+		s.Result, s.Differs, s.Tool, s.Reason = reproduceStep(ctx, c, f, deps[id], result, madeBy, into)
+		result[id] = s.Result
+		out = append(out, s)
+	}
+	return out
+}
+
+func reproduceStep(ctx context.Context, c *cockpit.Cockpit, f *cockpit.Foton, deps []string, result, madeBy map[string]string, into string) (res string, differs []string, tool, reason string) {
+	for _, d := range deps {
+		if r := result[d]; r == "could-not-run" || r == "skipped" {
+			return "skipped", nil, "", "rests on " + short(d) + ", which could not run"
+		}
+	}
+	// the inputs no step of this run made, as this step read them
+	var fetchPaths []string
+	for _, in := range f.Files {
+		if in.Role != cockpit.RoleIn || strings.HasPrefix(in.Path, ".kton/") || isCorpus(f, in.Path) {
+			continue
+		}
+		if g, made := madeBy[strings.ToLower(in.Hash)]; made && g != f.ID { // another step of this run makes it
+			continue
+		}
+		fetchPaths = append(fetchPaths, in.Path)
+	}
+	if len(fetchPaths) > 0 {
+		if _, err := fetch(ctx, c, cockpit.FetchFotonRequest{ID: f.ID, Paths: fetchPaths, Dir: into, Replace: fetchPaths}); err != nil {
+			return "could-not-run", nil, "", "its inputs could not be fetched: " + firstLine(err.Error())
+		}
+	}
+	fields := strings.Fields(f.Cmd)
+	if len(fields) == 0 {
+		return "could-not-run", nil, "", "it records no command"
+	}
+	prog := fields[0]
+	if strings.Contains(prog, "/") {
+		at := filepath.Join(into, prog)
+		if filepath.IsAbs(prog) {
+			at = prog
+		}
+		st, err := os.Stat(at)
+		if err != nil {
+			return "could-not-run", nil, prog, prog + " not here"
+		}
+		if !filepath.IsAbs(prog) && st.Mode()&0o111 == 0 {
+			os.Chmod(at, st.Mode()|0o755) // a fetched program keeps its bytes, not its mode
+		}
+	} else if _, err := exec.LookPath(prog); err != nil {
+		return "could-not-run", nil, prog, prog + " not here"
+	}
+	for _, x := range f.Files {
+		if x.Role == cockpit.RoleOut {
+			os.Remove(filepath.Join(into, x.Path)) // a reproduction writes them fresh
+			os.MkdirAll(filepath.Dir(filepath.Join(into, x.Path)), 0o755)
+		}
+	}
+	cmd := exec.CommandContext(ctx, "sh", "-c", f.Cmd)
+	cmd.Dir = into
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		why := err.Error()
+		if l := lastLine(stderr.String()); l != "" {
+			why += ": " + l
+		}
+		return "could-not-run", nil, "", "it failed: " + why
+	}
+	for _, x := range f.Files {
+		if x.Role != cockpit.RoleOut {
+			continue
+		}
+		h, err := fileHash(filepath.Join(into, x.Path))
+		if err != nil || !sameHash(h, x.Hash) {
+			differs = append(differs, x.Path)
+		}
+	}
+	if len(differs) > 0 {
+		sort.Strings(differs)
+		return "differs", differs, "", ""
+	}
+	return "same", nil, "", ""
+}
+
+// reproLine is the answer: "12 of 14 steps reproduced · 1 differs · 1 couldn't run (nmfe75 not here)".
+func reproLine(steps []reproStep) string {
+	n := map[string]int{}
+	var tools []string
+	for _, s := range steps {
+		n[s.Result]++
+		if s.Result == "could-not-run" {
+			w := s.Reason
+			if s.Tool != "" {
+				w = s.Tool + " not here"
+			}
+			if !contains(tools, w) {
+				tools = append(tools, w)
+			}
+		}
+	}
+	line := fmt.Sprintf("%d of %d steps reproduced", n["same"], len(steps))
+	if d := n["differs"]; d > 0 {
+		line += fmt.Sprintf(" · %d differ%s", d, map[bool]string{true: "s", false: ""}[d == 1])
+	}
+	if k := n["could-not-run"]; k > 0 {
+		line += fmt.Sprintf(" · %d couldn't run (%s)", k, strings.Join(tools, "; "))
+	}
+	if k := n["skipped"]; k > 0 {
+		line += fmt.Sprintf(" · %d skipped", k)
+	}
+	return line
+}
+
+func firstLine(s string) string {
+	if i := strings.IndexByte(s, '\n'); i >= 0 {
+		return s[:i]
+	}
+	return s
+}
+
+func lastLine(s string) string {
+	ls := strings.Split(strings.TrimSpace(s), "\n")
+	return strings.TrimSpace(ls[len(ls)-1])
+}
