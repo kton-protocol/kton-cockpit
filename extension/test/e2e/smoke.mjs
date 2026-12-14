@@ -2970,7 +2970,10 @@ if (seed.w?.proposal && selected("W")) {
       const winLog = () => {
         try { return execFileSync("sh", ["-c", `cat "${WORK}"/cs/data/logs/*/exthost*/output_logging_*/*kton*workbench.log 2>/dev/null`], { encoding: "utf8" }); } catch { return ""; }
       };
-      check(!/session core-1: hand back to tmux was refused/.test(winLog()), "the window does not log the handover as refused (it printed nothing: done)");
+      // a positive control first (kton-review #628): the log read is this window's, so the no-refusal check cannot pass on an empty read
+      const log = winLog();
+      check(/session open: offered/.test(log), "the window log was read: it says session open: offered");
+      check(!/session core-1: hand back to tmux was refused/.test(log), "the window does not log the handover as refused (it printed nothing: done)");
       await waitFor("the row without the held description", async () => (await rowCount("open in a tab here")) === 0, 30000);
       check(true, "the row no longer says open in a tab here");
     } finally {
