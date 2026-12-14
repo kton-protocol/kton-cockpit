@@ -367,11 +367,15 @@ if wanted T16; then begin T16 "restore what a run read"
 fi
 
 if wanted T17; then begin T17 "story fields"
+  # Each branch has its own nekton subscope, branch/<branch>, taken from the checked-out branch each time; nobody
+  # names a scope (ui-design 14.12., MH 09.12./11.12.). Until the core defaults to it, the claims name it here.
   person user-a
-  then_ core "user-a says a description and a rationale of run2" sh -c "cd '$A' && $COCKPIT say describes '$RUN2' value='run1 with IIV on V' >/dev/null && $COCKPIT say rationale '$RUN2' value='IIV needed for V' >/dev/null"
+  then_ core "user-a's branch scope is seeded (branch/user-a)" sh -c "cd '$A' && $COCKPIT scope seed branch/user-a >/dev/null"
+  then_ core "user-a says a description and a rationale of run2 in it" sh -c "cd '$A' && $COCKPIT say describes '$RUN2' value='run1 with IIV on V' --scope branch/user-a >/dev/null && $COCKPIT say rationale '$RUN2' value='IIV needed for V' --scope branch/user-a >/dev/null"
   then_ core "both are claims committed on user-a's branch, naming run2" sh -c "cd '$A' && git log -2 --format=%s | grep -c 'on $RUN2' | grep -qx 2 && git log -2 --format=%s | grep -q describes && git log -2 --format=%s | grep -q rationale"
   then_ recorder "they are in the branch's own nekton subscope, not unscoped" sh -c "cd '$A' && ! git show --name-only --format= HEAD~1 HEAD -- .kton/nekton | grep -q unscoped"
-  then_ recorder "story of models/run2.lst --json reads them back, with based-on" sh -c "cd '$A' && $R story models/run2.lst --json > '$WORK/s.json' && python3 -I -c \"import json,sys; s=json.dumps(json.load(open('$WORK/s.json'))); sys.exit(0 if all(k in s for k in ('run1 with IIV on V','IIV needed for V','basedOn','$RUN1')) else 1)\""
+  then_ "recorder (K3: corpus)" "story of models/run2.lst --json reads them back, with based-on" sh -c "cd '$A' && $R story models/run2.lst --json > '$WORK/s.json' && python3 -I -c \"import json,sys; s=json.dumps(json.load(open('$WORK/s.json'))); sys.exit(0 if all(k in s for k in ('run1 with IIV on V','IIV needed for V','basedOn','$RUN1')) else 1)\""
+  then_ "core (kton-cockpit: say defaults to the branch scope)" "plain say, no --scope, lands in branch/user-a too" sh -c "cd '$A' && $COCKPIT say describes '$RUN1' value='the base model' >/dev/null && ! git show --name-only --format= HEAD -- .kton/nekton | grep -q unscoped"
   end_
 fi
 
