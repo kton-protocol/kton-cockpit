@@ -9,7 +9,7 @@ const OPENED: SessionOpened = { dir: "/work/lane-a", id: "c0ffee", program: "age
 function fake(over: Partial<{ open: Outcome<SessionOpened>; release: Outcome<unknown> }> = {}) {
   const calls: string[] = [];
   const c: SessionTabCalls = {
-    sessionTake: async (node, as) => (calls.push(`take ${node} --as ${as}`), { ok: true, value: {} }),
+    sessionTake: async (node, as) => (calls.push(`take ${node} --as ${as}`), { ok: true, value: { take: "t1", node, by: as, since: "now" } }),
     sessionOpen: async (name) => (calls.push(`open ${name}`), over.open ?? { ok: true, value: OPENED }),
     sessionHandover: async (name, pid) => (calls.push(`handover ${name}${pid !== undefined ? ` --wait-pid ${pid}` : ""}`), { ok: true, value: {} }),
     sessionRelease: async (node) => (calls.push(`release ${node}`), over.release ?? { ok: true, value: [] }),
@@ -133,4 +133,20 @@ test("session open is found by the feature word, or by a line starting with open
   assert.equal(cockpitHasSessionOpen(JSON.stringify({ features: ["session.open"] })), true);
   assert.equal(sessionHelpHasOpen({ stdout: "commands:\n  list ...\n  open <name> [--home H]: ...\n", stderr: "" }), true);
   assert.equal(sessionHelpHasOpen({ stdout: "", stderr: "usage:\n  take <node>\n  release <node>\n" }), false);
+});
+
+// kton-review #611: a take the window did not make is not released by it
+test("another window holds the session in a tab: our refused open does not release its take", async () => {
+  const calls: string[] = [];
+  const c: SessionTabCalls = {
+    // the module answers the take that already covers the node, whoever made it (recorder/sessionmod/tree.go)
+    sessionTake: async (n, as) => (calls.push(`take ${n} ${as}`), { ok: true, value: { take: "t-other", node: n, by: "window-b", since: "earlier" } }),
+    sessionOpen: async (n) => (calls.push(`open ${n}`), { ok: false, refusal: { code: "session.held", reason: "open in a tab" } }),
+    sessionRelease: async (n) => (calls.push(`release ${n}`), { ok: true, value: { released: n, free: [n] } }),
+  };
+  const warns: string[] = [];
+  const h: TabHost = { openTab: () => { throw new Error("no tab expected"); }, warn: (t) => void warns.push(t), status: () => {}, log: () => {} };
+  await new OpenTabs(() => c, h, () => "window-a", () => {}).openTab("lane-x", "lane-x");
+  assert.deepEqual(calls.filter((x) => !x.startsWith("take")), [], `window-a opened or released window-b's session: ${calls.join(", ")}`);
+  assert.deepEqual(warns, ["Can't open lane-x now: it is held by window-b"]);
 });
