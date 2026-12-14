@@ -55,6 +55,11 @@ test("a branch's seeds are one row 'branch <b>': claims summed, the newest time,
   assert.equal(r["seed"], `${"b".repeat(8)}, ${"c".repeat(8)}`);
   assert.equal(r["target"], "arch:scope/branch/feat");
   assert.equal(r["shared"], "");
+  // the owner names the branch's people, sorted, never one key picked at random
+  const names = [r["keys"] ?? ""].join("").split(", ");
+  assert.equal(names.length, 2, r["keys"]);
+  assert.deepEqual([...names].sort((a, b) => a.localeCompare(b)), names, "the keys are listed sorted");
+  assert.equal(r["owner"], `${names[0]} +1`);
   assert.match(r["allTemplates"] ?? "", /×3/);
   assert.ok(!rows.some((x) => /^branch\//.test(x["scope"] ?? "")), "no row shows the raw branch/ label");
 });

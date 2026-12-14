@@ -3233,6 +3233,72 @@ if (selected("A")) {
     const call = replies.find((m) => m.id === 3)?.result;
     check(!!call && !call.isError, "one of them answers", "no error", JSON.stringify(call).slice(0, 200));
   });
+
+  await step("A", 6, "ADR-031: the scopes of one branch (one per signing key, labelled branch/<b>) are one row 'branch <b>' naming its people, counted once and opened on both; another name two keys seeded stays two rows, each marked '· 2 writers use this name'; a branch claim's page reads 'scope branch <b>'", async () => {
+    // two keys of this registry's keyring each seed the branch's scope and a shared name, then sign one claim into their own branch scope
+    const seedAs = async (name, as) => {
+      const r = await cockpit(["scope", "seed", name, "--as", as], undefined, { repo: "repo" });
+      const m = /sha256:[0-9a-f]{64}/.exec(`${r.stdout}\n${r.stderr}`);
+      if (r.code !== 0 || !m) throw new Error(`scope seed ${name} --as ${as}: exit ${r.code}: ${(r.stderr || r.stdout).slice(0, 300)}`);
+      return m[0];
+    };
+    const sayIn = async (name, as) => {
+      const r = await cockpit(["say", "requests", "https://example.org/workbench-e2e/a6-branch", "area=qa", `title=On the branch by ${as}`, "text=t", "why=e2e A.6", "--as", as, "--scope", name, "--json"], undefined, { repo: "repo" });
+      if (r.code !== 0) throw new Error(`say --as ${as} --scope ${name}: exit ${r.code}: ${(r.stderr || r.stdout).slice(0, 300)}`);
+      return JSON.parse(r.stdout.slice(r.stdout.indexOf("{"))).claimId;
+    };
+    const feat = [await seedAs("branch/e2e-feat", "qa-requestor"), await seedAs("branch/e2e-feat", "qa-decider-agent")];
+    check(feat[0] !== feat[1], "two keys seed two scopes of one branch (one per signing key)", "two seeds", feat);
+    await seedAs("e2e-shared", "qa-requestor");
+    await seedAs("e2e-shared", "qa-decider-agent");
+    const claim = await sayIn("branch/e2e-feat", "qa-requestor");
+    await sayIn("branch/e2e-feat", "qa-decider-agent");
+    await warm("repo");
+    await closeEditors();
+    await runCommand("kton workbench: open the architecture view");
+    const f = await archFrame();
+    const panel = await tab(f, "data");
+    const scopesTable = panel.locator("table[data-area-table]").first();
+    const rowsNamed = (re) => scopesTable.locator("tbody tr[data-row]").filter({ has: page.locator('td[data-col="scope"]', { hasText: re }) });
+    await waitFor("the branch row", async () => (await rowsNamed(/^\s*branch e2e-feat\s*$/).count()) === 1, 120000);
+    check(true, "the branch is one row: branch e2e-feat");
+    check((await rowsNamed(/branch\/e2e-feat/).count()) === 0, "no row shows the raw label branch/e2e-feat");
+    const row = rowsNamed(/^\s*branch e2e-feat\s*$/).first();
+    const claims = ((await row.locator('td[data-col="claims"]').textContent()) ?? "").trim();
+    check(claims === "2", "its claims are both keys' claims", "2", claims);
+    const owner = ((await row.locator('td[data-col="owner"]').textContent()) ?? "").trim();
+    check(/^\S.* \+1$/.test(owner), "the owner names the branch's people (the first, +1), never one key alone", "<name> +1", owner);
+    const shared = rowsNamed(/^\s*e2e-shared/);
+    check((await shared.count()) === 2, "a name two keys seeded stays two rows", 2, await shared.count());
+    const sharedText = (await shared.allTextContents()).join(" | ").replace(/\s+/g, " ");
+    check((sharedText.match(/· 2 writers use this name/g) ?? []).length === 2, "each says · 2 writers use this name", "twice", sharedText.slice(0, 300));
+    const focus = { sel: "table[data-area-table]", text: "branch e2e-feat" };
+    for (const width of [352, 1600]) await withViewport({ width, height: 900 }, async () => {
+      await page.waitForTimeout(800);
+      await scrollToInFrames(focus.sel, focus.text);
+      await shot(`a-branch-scopes-${width}`);
+    });
+    // Open on the branch row reads both seeds: both keys' claims in one list
+    const idx = await row.getAttribute("data-row");
+    await row.locator(`button[data-row-open="${idx}"]`).click();
+    const g = await scopeFrame();
+    const list = g.locator("table[data-area-table]").first();
+    await list.waitFor({ timeout: 120000 });
+    check(Number(await list.getAttribute("data-count")) === 2, "the branch opens on both seeds: 2 claims", 2, await list.getAttribute("data-count"));
+    await shot("a-branch-claims");
+    // a branch claim's page reads its scope as the branch
+    await closeEditors();
+    await runCommand("kton workbench: open by id");
+    await inputQuick(String(claim).replace(/^sha256:/, "").slice(0, 12));
+    const c = await frameWithSel('[data-testid="claim-meta"]', 60000);
+    const meta = ((await c.locator('[data-testid="claim-meta"]').textContent()) ?? "").replace(/\s+/g, " ");
+    check(/ · scope branch e2e-feat$/.test(meta.trim()), "the claim page says scope branch e2e-feat", "… · scope branch e2e-feat", meta);
+    for (const width of [352, 1600]) await withViewport({ width, height: 900 }, async () => {
+      await page.waitForTimeout(800);
+      await shot(`a-branch-claim-page-${width}`);
+    });
+    await closeEditors();
+  });
 }
 
 // ---- G: the lanes claims through git federation sources only (ADR-027; seed-gitfed.sh). Opt-in: ONLY=G (it waits for pulls and polls, minutes)

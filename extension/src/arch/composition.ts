@@ -196,14 +196,15 @@ function scopeRows(r: ArchRead, inv: Inventory): { table: ArchTableData; notInSc
       const byTpl = new Map<string, number>();
       for (const w of tscopes) if (seeds.includes(w.scope)) byTpl.set(w.template, (byTpl.get(w.template) ?? 0) + w.n);
       const here = [...byTpl].map(([template, k]) => ({ template, n: k })).sort((a, b) => b.n - a.n);
-      const keys = [...new Set(seeds.map((id) => owners?.get(id)).filter((x): x is string => !!x).map((k) => nameOf(r.names, k)))];
+      // the branch's people, sorted (never one key picked by the order the cockpit listed them): "a" or "a +1", all of them in the details
+      const keys = [...new Set(seeds.map((id) => owners?.get(id)).filter((x): x is string => !!x).map((k) => nameOf(r.names, k)))].sort((a, b) => a.localeCompare(b));
       const group = key.startsWith("label:");
       const writers = !group && label !== undefined ? (shared.get(label) ?? 0) : 0;
       return {
         n,
         row: {
           scope: label !== undefined ? scopeLabelText(label) : short(seeds[0] as string),
-          owner: keys.length <= 2 ? keys.join(", ") : `${keys.length} keys`,
+          owner: keys.length <= 1 ? (keys[0] ?? "") : `${keys[0] as string} +${keys.length - 1}`,
           claims: String(n),
           last: day(last),
           templates: here.slice(0, 3).map((w) => `${tplLabel(w.template)} ×${w.n}`).join(", "),
