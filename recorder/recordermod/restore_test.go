@@ -108,8 +108,8 @@ func TestRestoreBringsBackWhatAStepRead(t *testing.T) {
 	if !strings.Contains(out, "restored the inputs of") {
 		t.Errorf("restore says:\n%s", out)
 	}
-	if msg := r.Git(t, "log", "--all", "--format=%s"); !strings.Contains(msg, "restore: what foton "+run2) {
-		t.Errorf("restore's commit says %q; out:\n%s", msg, out)
+	if !strings.Contains(out, "restored the inputs of "+run2+": 1 file(s), commit ") {
+		t.Errorf("restore does not say its commit:\n%s", out)
 	}
 	if again := capture(t, func() error { return cmdRestore(ctx, []string{run2}) }); !strings.Contains(again, "here as it read it") {
 		t.Errorf("a second restore says:\n%s", again)
