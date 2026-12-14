@@ -108,3 +108,24 @@ func TestReview638AListingReadIsNotAControlStream(t *testing.T) {
 		t.Errorf("a step reading run2's listing: based on %v, want nothing (run1 is %s)", ids(got), short(run1))
 	}
 }
+
+// kton-review #638 re-check: a step of the call published just before the check-out (the newest record then,
+// its FeedAt) is not newer than the check-out: a rerun rests on the checked-out version.
+func TestReview638AStepRightBeforeTheCheckOutIsNotNewer(t *testing.T) {
+	r := testrepo.New(t)
+	r.Use(t)
+	cmd := "nmfe75 models/run2.mod models/run2.lst"
+	r.Write(t, "models/run2.mod", "$PROBLEM run2\n")
+	r.Write(t, "models/run2.lst", "mine\n")
+	author(t, r, []string{"models/run2.mod"}, []string{"models/run2.lst"}, cmd)
+	r.Write(t, "models/run2.lst", "v1\n")
+	imported := "sha256:" + repeat("2b", 32)
+	h, _ := fileHash(filepath.Join(r.Root, "models/run2.lst"))
+	if err := writeManifest(r.Root, []entry{{Path: "models/run2.lst", Step: imported, Version: imported, Hash: h, Call: cmd, FeedAt: newestHere(t, r)}}); err != nil {
+		t.Fatal(err)
+	}
+	r.Write(t, "models/run2.lst", "rerun\n")
+	if got := basedOnHere(t, r, cmd, []string{"models/run2.mod"}, []string{"models/run2.lst"}); len(got) != 1 || got[0].ID != imported {
+		t.Errorf("the rerun based on %v, want the checked-out %s, not the step at the check-out's feed position", ids(got), short(imported))
+	}
+}
