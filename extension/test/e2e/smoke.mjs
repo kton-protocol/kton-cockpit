@@ -2898,7 +2898,9 @@ if (seed.w?.proposal && selected("W")) {
     writeFileSync(on, "");
     writeFileSync(refuse, "");
     rmSync(slog, { force: true });
-    const logLines = () => (existsSync(slog) ? readFileSync(slog, "utf8").split("\n").filter(Boolean) : []);
+    // the calls that change something (session help is logged too: it shows the rebuilt window asked)
+    const logLines = () => (existsSync(slog) ? readFileSync(slog, "utf8").split("\n").filter((l) => l && l !== "session help") : []);
+    const askedHelp = () => existsSync(slog) && readFileSync(slog, "utf8").split("\n").includes("session help");
     // a changed kton.* setting rebuilds the window: its new transport asks session help again, now with open
     const wsFile = `${WORK}/repo-w/.vscode/settings.json`;
     const wsBefore = existsSync(wsFile) ? readFileSync(wsFile, "utf8") : undefined;
@@ -2906,9 +2908,12 @@ if (seed.w?.proposal && selected("W")) {
     const rowCount = (t) => page.locator(".monaco-list-row", { hasText: t }).count();
     const row = () => page.locator(".monaco-list-row", { hasText: "core-1" }).first();
     const pickOpen = async () => {
-      await row().hover();
+      // an inline action shows only while its row is hovered, and a re-read redraws the row: hover again until it shows
       const actions = row().locator('.actions .action-label[aria-label="Actions…"], .actions a[aria-label="Actions…"]').first();
-      await actions.waitFor({ timeout: 15000 });
+      await waitFor("the row's Actions… button", async () => {
+        await row().hover();
+        return actions.isVisible();
+      }, PT(60000));
       await actions.click();
       const item = page.locator(".quick-input-list .monaco-list-row", { hasText: "Open in a tab" }).first();
       await item.waitFor({ timeout: 10000 });
@@ -2924,13 +2929,15 @@ if (seed.w?.proposal && selected("W")) {
       const head = page.locator(".pane-header", { hasText: "Surface sessions" }).first();
       await head.waitFor({ timeout: 60000 });
       if ((await rowCount("core-1")) === 0) await head.click();
+      await waitFor("the rebuilt window to ask session help", async () => askedHelp(), PT(60000));
+      check(true, "the rebuilt window asked session help (where it finds open)");
       await waitFor("the session rows", async () => (await rowCount("core-1")) >= 1, 60000);
       // 1. refused: the module's no (exit 1, "cockpit: session.busy: …") in the refusal words, and the take is ended
       const offered = await pickOpen();
       check(/Open in a tab/.test(offered) && /CLI: cockpit session take core-1 --as /.test(offered), "Actions… offers 'Open in a tab' with its CLI line (take, then open)", "Open in a tab … CLI: cockpit session take core-1 --as …", offered);
       await toast(/Can't open core-1 now: it is working, try again when it's idle/).waitFor({ timeout: PT(30000) });
       check(true, "a refused open says why in the refusal words: Can't open core-1 now: it is working, try again when it's idle");
-      await waitFor("the take ended after the refusal", async () => logLines().some((l) => l === "session release core-1"), 15000);
+      await waitFor("the take ended after the refusal", async () => logLines().some((l) => l === "session release core-1"), PT(15000));
       const refused = logLines();
       check(/^session take core-1 --as \S+$/.test(refused[0] ?? "") && refused[1] === "session open core-1" && refused[2] === "session release core-1" && refused.length === 3, "the refused open took, asked to open, and released: nothing is left taken", ["session take core-1 --as <identity>", "session open core-1", "session release core-1"], refused);
       check((await page.locator(".tabs-container .tab", { hasText: "core-1" }).count()) === 0, "no tab was opened for the refused open");

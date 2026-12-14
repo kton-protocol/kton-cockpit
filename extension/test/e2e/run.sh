@@ -213,7 +213,7 @@ if [ "\$1" = ask ] && [ "\$MODE" = ask-garbage ]; then echo "this is not json"; 
 # (each logged to faults/session.log); with faults/session-open-refuse, open says no as the module does (exit 1, its error line).
 if [ "\$1" = session ] && [ -e "$WORK/faults/session-open" ]; then
   case "\${2:-}" in
-    help) echo "  cockpit session open       <name> [--home H]: hand its conversation to a window (JSON: dir, id, program, args)"; exit 0;;
+    help) printf '%s\\n' "\$*" >> "$WORK/faults/session.log"; echo "  cockpit session open       <name> [--home H]: hand its conversation to a window (JSON: dir, id, program, args)"; exit 0;;
     take|open|handover|release) printf '%s\\n' "\$*" >> "$WORK/faults/session.log";;
   esac
   case "\${2:-}" in
