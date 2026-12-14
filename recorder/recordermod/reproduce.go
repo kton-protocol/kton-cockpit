@@ -108,6 +108,9 @@ func reproFolder(root, dir, id string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if inside(root, abs) {
+		return "", fmt.Errorf("recorder reproduce: --into %s is inside the working folder; a reproduction never runs there", dir)
+	}
 	if rel, err := filepath.Rel(root, abs); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 		return "", fmt.Errorf("recorder reproduce: --into %s is inside the working folder; a reproduction never runs there", dir)
 	}
@@ -117,14 +120,40 @@ func reproFolder(root, dir, id string) (string, error) {
 	return abs, os.MkdirAll(abs, 0o755)
 }
 
+// inside says whether dir is in root once links are resolved (the nearest existing parent of dir, for a
+// folder not made yet): a link into the working folder is the working folder (kton-review note on #634).
+func inside(root, dir string) bool {
+	r, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		r = root
+	}
+	d, rest := dir, ""
+	for {
+		if real, err := filepath.EvalSymlinks(d); err == nil {
+			d = filepath.Join(real, rest)
+			break
+		}
+		parent := filepath.Dir(d)
+		if parent == d {
+			break
+		}
+		rest = filepath.Join(filepath.Base(d), rest)
+		d = parent
+	}
+	rel, err := filepath.Rel(r, d)
+	return err == nil && (rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))))
+}
+
 // reproduce runs the plan's steps bottom up in into.
 func reproduce(ctx context.Context, c *cockpit.Cockpit, p *plan, into string) []reproStep {
 	// the steps of the plan whose outputs each step read
-	madeBy := map[string]string{} // output hash -> step
+	// a step reads another's output where that one wrote it: path and bytes, not bytes alone (a delivered file
+	// can have the bytes of an output elsewhere, and is then still fetched where it is read; kton-review F1 #634)
+	madeBy := map[string]string{} // madeKey(path, hash) -> step
 	for _, id := range p.order {
 		for _, f := range p.fotons[id].Files {
 			if f.Role == cockpit.RoleOut {
-				madeBy[strings.ToLower(f.Hash)] = id
+				madeBy[madeKey(f.Path, f.Hash)] = id
 			}
 		}
 	}
@@ -133,7 +162,7 @@ func reproduce(ctx context.Context, c *cockpit.Cockpit, p *plan, into string) []
 		f := p.fotons[id]
 		seen := map[string]bool{}
 		for _, in := range f.Files {
-			if g, ok := madeBy[strings.ToLower(in.Hash)]; ok && in.Role == cockpit.RoleIn && g != id && !seen[g] {
+			if g, ok := madeBy[madeKey(in.Path, in.Hash)]; ok && in.Role == cockpit.RoleIn && g != id && !seen[g] {
 				seen[g] = true
 				deps[id] = append(deps[id], g)
 			}
@@ -180,7 +209,7 @@ func reproduceStep(ctx context.Context, c *cockpit.Cockpit, f *cockpit.Foton, de
 		if in.Role != cockpit.RoleIn || strings.HasPrefix(in.Path, ".kton/") || isCorpus(f, in.Path) {
 			continue
 		}
-		if g, made := madeBy[strings.ToLower(in.Hash)]; made && g != f.ID { // another step of this run makes it
+		if g, made := madeBy[madeKey(in.Path, in.Hash)]; made && g != f.ID { // another step of this run makes it here
 			continue
 		}
 		fetchPaths = append(fetchPaths, in.Path)
@@ -274,6 +303,9 @@ func reproLine(steps []reproStep) string {
 	}
 	return line
 }
+
+// madeKey is where a step's output is and what it holds: a step reads it there.
+func madeKey(path, hash string) string { return path + "\x00" + strings.ToLower(hash) }
 
 func firstLine(s string) string {
 	if i := strings.IndexByte(s, '\n'); i >= 0 {
