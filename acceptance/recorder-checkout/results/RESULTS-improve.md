@@ -1,6 +1,6 @@
 # Recorder check-out: acceptance results
 
-Made by `acceptance/recorder-checkout/run.sh` (improve backend) from `f0fa5ecf`.
+Made by `acceptance/recorder-checkout/run.sh` (improve backend) from `c6512d44` (the improve scripts as on `b9df08b0`; kton-cockpit-improve main `1b5fc3a`).
 A case fails at the first Then that does not hold; **owner** says who builds what it needs:
 recorder = the recorder module (cockpit-runtime), with the core API it needs from kton-cockpit in brackets:
 K1a fetch and verify a foton's files, K1b an exported foton detail, K2a the working-tree status per path,
@@ -18,13 +18,13 @@ core = cockpit today; shim = the recorder's shim. The improve variants need an i
 | T7 | improve | PASS |  |  |
 | T8 | improve | PASS |  |  |
 | T9 | improve | PASS |  |  |
-| T10 | improve | FAIL | checkout --list moves models/run2.lst to the new version | recorder |
+| T10 | improve | PASS |  |  |
 | T11 | improve | SKIP | the cockpit-improve nmfe75 shim runs NONMEM; not in this fixture yet (C3, C4) |  |
-| T12 | improve | FAIL | checkout --list says newer: run2 has a version after the one here | recorder |
+| T12 | improve | PASS |  |  |
 | T13 | improve | PASS |  |  |
 | T14 | improve | PASS |  |  |
 | T15 | improve | PASS |  |  |
-| T16 | improve | FAIL | restore run2 --json lists what run2 read, before writing | recorder |
+| T16 | improve | PASS |  |  |
 | T17 | improve | PASS |  |  |
 | T18 | improve | PASS |  |  |
 | T19 | improve | SKIP | improve: user-b's records are rebuilt and signed here; who may read user-a's steps is improve's permission |  |
