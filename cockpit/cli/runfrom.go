@@ -9,7 +9,6 @@ package cli
 // the bytes agree, prints the `say` that claims it. It does not say it: a claim is a verb.
 
 import (
-	"bufio"
 	"context"
 	"fmt"
 	"os"
@@ -27,7 +26,7 @@ import (
 	"github.com/kton-protocol/kton-cockpit/internal/verify"
 )
 
-const reproducesLine = "Reproduces: "
+const reproducesLine = cockpit.ReproducesLine
 
 func runNewFromFoton(ctx context.Context, slug, id string) error {
 	cfg, err := config.Load(ctx, ".")
@@ -205,20 +204,7 @@ func reproductionReport(ctx context.Context, cfg *config.Config, rel string, out
 		cliargs.ID(theirID), len(differ), len(rec.Outputs), graphicList(differ, ", "))
 }
 
-func reproducesOf(runMD string) string {
-	fh, err := os.Open(runMD)
-	if err != nil {
-		return ""
-	}
-	defer fh.Close()
-	sc := bufio.NewScanner(fh)
-	for sc.Scan() {
-		if v, ok := strings.CutPrefix(sc.Text(), reproducesLine); ok && strings.HasPrefix(v, "sha256:") {
-			return strings.TrimSpace(v)
-		}
-	}
-	return ""
-}
+func reproducesOf(runMD string) string { return cockpit.RunReproduces(runMD) }
 
 func orNone(s string) string {
 	if s == "" {

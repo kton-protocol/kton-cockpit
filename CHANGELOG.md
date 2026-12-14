@@ -22,6 +22,18 @@
   `cockpit.Features()` stays the core's fixed list; `module.Features()` returns the modules'. `module.Register`
   refuses (panics) a word that is not lowercase and dotted, is declared twice, is the core's
   (`module.ReservedFeatures`) or is another module's, naming the word and both claimants.
+- **`Cockpit.ReproducesFromRun(ctx, runDir)`** (SPEC §8.2): the reproduces claim of a run folder made with
+  `run new --from` is a Go function, so a module (a recorder's `reproduce --sign`) fills it as `say reproduces
+  <folder>` does. It returns `ReproducesFromRunResult{Say, Line}`: a `SayRequest` with `Subject`,
+  `SubjectOutputHash`, `ReproducedOutput` and `ReproducedFotonID` filled, and the line the command line prints;
+  it signs nothing. `runDir` is absolute or relative to the repository root. It refuses a record id or a folder
+  outside the repository (`argument`), a RUN.md naming no record (`reproduces.norecord`), a folder with no record
+  of its own run (`run.unrecorded`, also from the new `Cockpit.RunFoton`) and a run with no output whose bytes the
+  record names (`reproduces.nomatch`). `cockpit.RunReproduces` reads the record a RUN.md names
+  (`cockpit.ReproducesLine`). `say reproduces <folder>` calls it; its refusals now exit 2 (a refusal) where they
+  exited 1, with the same reasons, a folder now named relative to the repository root, and so does a run folder
+  without a record of its own run given to another `say` or to `ask`. Not on MCP:
+  `cockpit_say` takes the filled fields.
 
 ### Changed
 
