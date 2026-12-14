@@ -24,7 +24,6 @@ import (
 
 	"github.com/kton-protocol/kton-cockpit/cockpit"
 	"github.com/kton-protocol/kton-cockpit/internal/binaries"
-	"github.com/kton-protocol/kton-cockpit/internal/cliargs"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
 	"github.com/kton-protocol/kton-cockpit/internal/trace"
 )
@@ -262,7 +261,7 @@ func shellSay(ctx context.Context, args []string) error {
 	}
 
 	if in.Template == "reproduces" {
-		if err := reproducesFromRun(ctx, cfg, pos[0], &in); err != nil {
+		if err := reproducesFromRun(ctx, pos[0], &in); err != nil {
 			return err
 		}
 		in.Fields = nil
@@ -392,46 +391,21 @@ func checkFields(cfg *config.Config, template string, given map[string]string) e
 	return nil // not a template read here (e.g. from a package); the handler judges it
 }
 
-// reproducesFromRun fills a reproduces claim from a run folder made from somebody's record: their
-// record from RUN.md, this run's record, and an output whose bytes both name.
-func reproducesFromRun(ctx context.Context, cfg *config.Config, ref string, in *cockpit.SayRequest) error {
-	if strings.HasPrefix(ref, "sha256:") {
-		return fmt.Errorf("say reproduces takes the run folder that reproduced it (work/<slug>, made with run new --from %s);\n"+
-			"  for anything else use the JSON form: cockpit say --help", ref)
+// reproducesFromRun fills a reproduces claim from a run folder made from somebody's record
+// (cockpit.ReproducesFromRun) and says what it found. ref is relative to the working directory.
+func reproducesFromRun(ctx context.Context, ref string, in *cockpit.SayRequest) error {
+	dir := ref
+	if !strings.HasPrefix(ref, "sha256:") {
+		dir, _ = filepath.Abs(ref)
 	}
-	abs, _ := filepath.Abs(ref)
-	rel, err := filepath.Rel(cfg.RepoRoot, abs)
+	rep, err := cockpit.New(cockpit.Start{}).ReproducesFromRun(ctx, dir)
 	if err != nil {
 		return err
 	}
-	rel = filepath.ToSlash(rel)
-	theirs := reproducesOf(filepath.Join(abs, "RUN.md"))
-	if theirs == "" {
-		return fmt.Errorf("%s was not made from a record (its RUN.md names none) — make one with: cockpit run new <slug> --from sha256:<record>", ref)
-	}
-	mine, err := runFoton(ctx, cfg, rel)
-	if err != nil {
-		return err
-	}
-	r := binaries.New(cfg)
-	their, err := r.FotonByID(ctx, theirs)
-	if err != nil {
-		return err
-	}
-	my, err := r.FotonByID(ctx, mine)
-	if err != nil {
-		return err
-	}
-	for _, o := range their.Outputs {
-		for _, m := range my.Outputs {
-			if o.Hash == m.Hash {
-				in.Subject, in.SubjectOutputHash, in.ReproducedOutput, in.ReproducedFotonID = theirs, o.Hash, m.Path, mine
-				fmt.Printf("(%s reproduces %s: %s has the bytes of its %s)\n", graphicOnly(rel), graphicOnly(cliargs.ID(theirs)), graphicOnly(m.Path), graphicOnly(o.Path))
-				return nil
-			}
-		}
-	}
-	return fmt.Errorf("%s did not produce the bytes %s records — nothing to claim", rel, cliargs.ID(theirs))
+	in.Subject, in.SubjectOutputHash, in.ReproducedOutput, in.ReproducedFotonID =
+		rep.Say.Subject, rep.Say.SubjectOutputHash, rep.Say.ReproducedOutput, rep.Say.ReproducedFotonID
+	fmt.Println(graphicOnly(rep.Line))
+	return nil
 }
 
 func orDefault(s, d string) string {

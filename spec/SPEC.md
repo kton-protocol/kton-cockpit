@@ -1078,6 +1078,18 @@ normaliser was offered and where it came from.
 
 > **Checked by:** `TestSay_ReproducesThroughTheNormaliserOfTheRunsEnvironment`.
 
+A run folder made with `run new --from` is turned into the claim it can make by the Go function
+`Cockpit.ReproducesFromRun(ctx, runDir)`, which `say reproduces <folder>` calls and a module may call too: it
+MUST fill `Subject` (the record the folder's RUN.md names), `SubjectOutputHash`, `ReproducedOutput` and
+`ReproducedFotonID` (the folder's own run's record, `Cockpit.RunFoton`) from an output whose bytes both records
+name, sign nothing, and return the line a frontend prints. It MUST refuse a record id or a folder outside the
+repository (`argument`), a RUN.md that names no record (`reproduces.norecord`), a folder with no record of its
+own run (`run.unrecorded`), and a run none of whose outputs has bytes the record names (`reproduces.nomatch`).
+It is Go and the command line only: `cockpit_say` takes the filled fields.
+
+> **Checked by:** `TestReproducesFromRun_FillsTheClaimSaySigns`, `TestReproducesFromRun_RefusesWhatItCannotClaim`,
+> `TestShellSayReproduces_CallsTheGoAPI`.
+
 > **Checked by:** `TestSay_ReproducesRecordsL0ForIdenticalBytes`,
 > `TestSay_ReproducesRefusesWhenTheOutputsDoNotMatch`,
 > `TestSay_ReproducesRecordsL0ForIdenticalBytes`, `examples/04-claim-ceiling`.

@@ -18,7 +18,6 @@ import (
 	"strings"
 
 	"github.com/kton-protocol/kton-cockpit/cockpit"
-	"github.com/kton-protocol/kton-cockpit/internal/binaries"
 	"github.com/kton-protocol/kton-cockpit/internal/cliargs"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
 	"github.com/kton-protocol/kton-cockpit/internal/repofile"
@@ -67,25 +66,10 @@ func resolveRef(ctx context.Context, cfg *config.Config, ref string) (string, st
 	return h, fmt.Sprintf("%s → its bytes %s", ref, cliargs.ID(h)), nil
 }
 
-// runFoton is the record a run folder's `cockpit run` made: a verified producer of what is in its
-// out/ whose command ran in that folder.
+// runFoton is the record a run folder's `cockpit run` made (cockpit.RunFoton); rel is relative to the
+// repository root.
 func runFoton(ctx context.Context, cfg *config.Config, rel string) (string, error) {
-	outs, _ := filesUnderDir(cfg.RepoRoot, rel+"/out")
-	if len(outs) == 0 {
-		return "", fmt.Errorf("%s has not run yet (out/ is empty): cockpit run %s", rel, strings.TrimPrefix(rel, runsRel(cfg)+"/"))
-	}
-	ans, err := cockpit.New(cockpit.Start{}).Ask(ctx, cockpit.AskRequest{Query: "producer", Ref: outs[0]})
-	if err != nil {
-		return "", err
-	}
-	r := binaries.New(cfg)
-	for _, id := range ans.Included {
-		if rec, err := r.FotonByID(ctx, id); err == nil && strings.HasPrefix(rec.Cmd, "cd "+rel+" && ") {
-			return id, nil
-		}
-	}
-	return "", fmt.Errorf("%s has outputs but no record of its own run made them — run it: cockpit run %s",
-		rel, strings.TrimPrefix(rel, runsRel(cfg)+"/"))
+	return cockpit.New(cockpit.Start{}).RunFoton(ctx, rel)
 }
 
 // ownClaimsKeyID is the keyid this repository signs claims with: `me` in `ask by signer me`.
