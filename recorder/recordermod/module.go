@@ -40,6 +40,7 @@ func init() {
 		Name:     "recorder",
 		OneShot:  true, // every command ends; none signs anything
 		Commands: commands,
+		Corpus:   corpusHook, // what a publish is based on, in git (K3, ADR-032)
 	})
 }
 

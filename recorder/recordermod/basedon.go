@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/kton-protocol/kton-cockpit/cockpit"
+	"github.com/kton-protocol/kton-cockpit/cockpit/module"
 )
 
 // What a new step is based on, in git, where no backend keeps it (K3, decided 09.12.: signed into the new
@@ -22,6 +23,25 @@ import (
 //  2. A rerun of the same call that writes the same outputs rests on the version of those outputs it
 //     replaces: the one the check-out brought (a rerun of an imported run2), else the newest earlier step of
 //     that call that wrote them with other bytes than the rerun's (EDA v2 on EDA v1).
+
+// corpusHook answers the core's ask before a publish signs (ADR-032): the entries the rules find, or a
+// refusal naming the candidates when a rule finds two.
+func corpusHook(ctx context.Context, ask module.CorpusAsk) ([]module.CorpusEntry, error) {
+	c, err := cockpit.Open(ctx, cockpit.Start{Dir: ask.Root})
+	if err != nil {
+		return nil, err
+	}
+	defer c.Close()
+	bs, err := basedOnFor(ctx, c, ask.Root, ask.Cmd, ask.Inputs, ask.Outputs)
+	if err != nil {
+		return nil, err
+	}
+	var out []module.CorpusEntry
+	for _, b := range bs {
+		out = append(out, module.CorpusEntry{ID: b.ID, Rule: b.Rule, Says: b.Says})
+	}
+	return out, nil
+}
 
 // basedOn is one entry for the new foton's corpus: the rule that gave it and what publish says about it.
 type basedOn struct {
@@ -105,13 +125,23 @@ func basedOnNames(file string) []string {
 	return names
 }
 
-// versionsOfRun are the versions here of run (in dir), and how they were found: the check-out's, while run's
-// results are as it brought it; else the steps that made its .lst as it is (more than one: ambiguous).
+// versionsOfRun are the versions here of run, and how they were found: the check-out's, while run's results
+// are as it brought them; else the steps that made its .lst as it is (more than one: ambiguous). run is found
+// next to the control stream that names it (dir), else in the nearest folder above that has it (a model in
+// models/iiv/run3/ based on models/run2).
 func versionsOfRun(ctx context.Context, c *cockpit.Cockpit, root string, man []entry, dir, run string) ([]string, string) {
-	lst := path.Join(dir, run+".lst")
-	h, err := fileHash(filepath.Join(root, lst))
-	if err != nil {
-		return nil, ""
+	lst, h := "", ""
+	for d := dir; ; d = path.Dir(d) {
+		p := path.Clean(path.Join(d, run+".lst"))
+		if !strings.HasPrefix(p, "../") && p != ".." {
+			if got, err := fileHash(filepath.Join(root, filepath.FromSlash(p))); err == nil {
+				lst, h = p, got
+				break
+			}
+		}
+		if d == "." || d == "/" || d == "" {
+			return nil, ""
+		}
 	}
 	for i := len(man) - 1; i >= 0; i-- {
 		if e := man[i]; e.Path == lst && sameHash(e.Hash, h) {

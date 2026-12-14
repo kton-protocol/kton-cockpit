@@ -142,3 +142,17 @@ func TestTwoCandidatesForABasedOnRefuseNamingBoth(t *testing.T) {
 		t.Fatalf("two run1 versions: %v, want a refusal naming both", err)
 	}
 }
+
+// Rule 1 across folders: a model in models/iiv/run3/ based on run2 finds models/run2 (T9).
+func TestBasedOnLineFindsTheRunInAFolderAbove(t *testing.T) {
+	r := testrepo.New(t)
+	r.Use(t)
+	r.Write(t, "models/run2.mod", "$PROBLEM run2\n")
+	r.Write(t, "models/run2.lst", "run2\n")
+	run2 := author(t, r, []string{"models/run2.mod"}, []string{"models/run2.lst"}, "nmfe75 models/run2.mod models/run2.lst")
+	r.Write(t, "models/iiv/run3/run3.mod", "; based_on: run2\n$PROBLEM run3\n")
+	got := basedOnHere(t, r, "nmfe75 models/iiv/run3/run3.mod models/iiv/run3/run3.lst", []string{"models/iiv/run3/run3.mod"}, []string{"models/iiv/run3/run3.lst"})
+	if len(got) != 1 || got[0].ID != run2 {
+		t.Fatalf("run3 based on %+v, want run2 %s", got, short(run2))
+	}
+}
