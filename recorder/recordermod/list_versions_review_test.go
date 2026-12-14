@@ -123,9 +123,6 @@ func TestCheckoutListSaysASourceItCouldNotPull(t *testing.T) {
 	if len(got.NotRead) != 1 || got.NotRead[0].Name != "gone" {
 		t.Errorf("notRead = %+v, want the source gone", got.NotRead)
 	}
-	unread.Lock()
-	unread.by = nil // one process per command; the test reruns in this one
-	unread.Unlock()
 	text := capture(t, func() error { return cmdCheckout(ctx, []string{"--list"}) })
 	if strings.Count(text, "gone") != 1 || !strings.Contains(text, "a newer version may be there") {
 		t.Errorf("text does not say the source once:\n%s", text)

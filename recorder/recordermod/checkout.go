@@ -38,6 +38,7 @@ type plan struct {
 }
 
 func cmdCheckout(ctx context.Context, args []string) error {
+	resetUnread()
 	o, pos, err := parse("checkout", args)
 	if err != nil {
 		return err
@@ -78,6 +79,13 @@ type unreadSource struct {
 var unread struct {
 	sync.Mutex
 	by map[string]unreadSource
+}
+
+// resetUnread starts a command with no unread sources: one command is one process, but tests run many.
+func resetUnread() {
+	unread.Lock()
+	unread.by = nil
+	unread.Unlock()
 }
 
 func noteUnread(res *cockpit.AskResult) {
