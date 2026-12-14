@@ -18,6 +18,8 @@
 //     package's: only when the configuration names the module in claims.allowedModules.
 //   - Features, stable words for what the module can do (SPEC §6), which `version --json` and serve's
 //     version answers list after the core's, so a frontend can offer a module's command only where it is linked.
+//   - Corpus, a proposal of what a publish stands on, asked before the publish signs when the person named
+//     no corpus (SPEC §7.1, ADR-032); only where the configuration names the module in claims.allowedModules.
 //
 // This package imports nothing of the cockpit, so the core can consult it without a cycle.
 package module
@@ -78,6 +80,30 @@ type Module struct {
 	// --json` and serve's version answers list them after the core's, in the order declared here. A word
 	// the core lists (ReservedFeatures) or another module declares is refused at registration.
 	Features []string
+	// Corpus proposes the corpus of a publish (ADR-032, SPEC §7.1): what the result stands on, as the module
+	// knows it (the recorder: the record a file was based on). Publish asks it before it signs, and only when
+	// the caller named no corpus and did not turn the proposal off (PublishRequest.NoModuleCorpus), and only
+	// where claims.allowedModules names the module. The entries are checked as a hand-given corpus is, printed
+	// and answered with the module's name. An error stops the publish before anything is written: a
+	// *cockpit.Refusal with its code and reason, any other named after the module. nil: proposes nothing.
+	Corpus func(ctx context.Context, ask CorpusAsk) ([]CorpusEntry, error)
+}
+
+// CorpusAsk is what a module's Corpus is asked about: the publish as the caller gave it, its paths relative
+// to the repository's root (a base already applied), Cmd as given.
+type CorpusAsk struct {
+	Root    string   // the repository's root directory
+	Cmd     string   // the command the publish records
+	Inputs  []string // repo-relative input paths
+	Outputs []string // repo-relative output paths named by the caller (empty for outputDir, outputsIn)
+}
+
+// CorpusEntry is one entry a module proposes: the record it names (a whole id or an IRI, as a hand-given
+// entry), the module's rule that found it and what it says, one line, for the person who signs it.
+type CorpusEntry struct {
+	ID   string
+	Rule string
+	Says string
 }
 
 // RuleAction is a module's action (ADR-026 A1). Run gets the rule, the claim and the value the rule takes from it,

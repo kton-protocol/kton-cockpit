@@ -4,6 +4,17 @@
 
 ### Added
 
+- **A module may propose a publish's corpus** (SPEC §7.1, ADR-032): `module.Module` gains an optional
+  `Corpus func(ctx, module.CorpusAsk) ([]module.CorpusEntry, error)` (`CorpusAsk{Root, Cmd, Inputs, Outputs}`,
+  `CorpusEntry{ID, Rule, Says}`). A publish with no corpus asks the hooks of the linked modules
+  `claims.allowedModules` names, by name, before anything runs, is written or signed, and signs what they propose:
+  each entry checked as a `--corpus` one is, an id named twice once (the first wins), each printed on stderr as
+  `corpus: <says> · <short id> (<module>)` and answered as `corpusFrom` (`{id, module, rule, says}`, Go
+  `PublishResult.CorpusFrom`, `--json`, MCP); the record's corpus stays the list of ids. A given `--corpus` is
+  signed as given and no hook is asked; `--no-module-corpus` (Go, JSON and MCP `noModuleCorpus`) asks none, so
+  the corpus is exactly what was given. A hook's refusal stops the publish with its code and reason, another
+  error as `module.corpus` naming the module; nothing is written or committed. A ray asks no hook. `publish`'s
+  usage now names `--corpus` and `--no-module-corpus`.
 - **A module declares feature words** (SPEC §6): `module.Module` gains `Features []string`, stable words for what
   the module can do (e.g. `session.open`), so a frontend offers a module's command only where the module is linked.
   `version --json`, serve's `initialize` (`cockpit.features`) and serve's `version` list the core's words as before,

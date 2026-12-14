@@ -651,6 +651,23 @@ would fold into that form (`SHA256:`, upper-case hex, a trailing space) is refus
 
 > **Checked by:** `TestPublish_ACorpusEntryIsAWholeIDOrAnIRI`, `TestShellPublish_RefusesACorpusEntryThatIsNoWholeID`.
 
+A linked module MAY propose the corpus ([ADR-032](../docs/decisions/adr-032-a-module-may-propose-a-publishs-corpus.md)):
+where the caller gives none and does not turn the proposal off (`noModuleCorpus`, `--no-module-corpus`), the
+cockpit MUST ask the `Corpus` hook of every linked module that `claims.allowedModules` names, by module name,
+after the request is checked and before anything runs, is written or signed, and MUST NOT ask any where a corpus
+is given or the proposal is off: a given corpus is signed as given, and with the proposal off the corpus is exactly
+what was given. Each proposed entry is checked as a given one is (`argument`, naming the entry and the module); an
+id an earlier entry named is left out. The cockpit MUST print each entry on stderr before it signs, as
+`corpus: <says> · <short id> (<module>)`, and answer them as `corpusFrom` (`{id, module, rule, says}`); the record's
+corpus stays the list of ids. A hook's refusal stops the publish with its code and reason, any other error of a
+hook as `module.corpus` naming the module, and a rule or text of an entry that is not one line as `module.corpus`;
+in each case nothing is written or committed. A ray records no corpus, and no hook is asked for one; every other
+caller of publish (a workflow step, `run`, serve) follows the same rule.
+
+> **Checked by:** `TestPublish_AModuleProposesTheCorpusWhenNoneIsGiven`, `TestPublish_AGivenCorpusWinsOverTheModules`,
+> `TestPublish_NoModuleCorpusSignsNoCorpus`, `TestPublish_AModulesRefusalOrErrorStopsThePublish`,
+> `TestShellPublish_SignsAndPrintsWhatAModuleProposes`, `TestShellPublish_AModulesRefusalStopsIt`.
+
 A result that depended on state the record cannot pin (a host, a database, the network) says so with
 `conditions`, a list of `{kind, ref}` (`--condition KIND[=REF]`, repeatable, on `publish` and on both forms of
 `run`). The cockpit MUST write them as the foton's `protocol.conditions` exactly as `plankton author --statement
