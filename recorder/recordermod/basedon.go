@@ -90,6 +90,16 @@ func basedOnFor(ctx context.Context, c *cockpit.Cockpit, root, cmd string, input
 			}
 		}
 	}
+	if !rerun { // inputs only were checked out (--inputs-only): a checked-out input of the same call is that step
+		for _, in := range inputs {
+			for i := len(man) - 1; i >= 0 && !rerun; i-- {
+				if e := man[i]; e.Path == in && e.Call == cmd {
+					add(e.Version, "rerun", "based on "+short(e.Version)+" (the checked-out step this reruns)")
+					rerun = true
+				}
+			}
+		}
+	}
 	if !rerun {
 		if id := earlierRun(ctx, c, root, cmd, outputs); id != "" {
 			add(id, "rerun", "based on "+short(id)+" (the version these outputs replace)")

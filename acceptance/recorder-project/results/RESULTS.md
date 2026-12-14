@@ -1,13 +1,13 @@
 # Recorder whole-project results (2026-12-14, git, seed 1)
 
-From `acceptance/recorder-project/run.sh` on 1c4ee660. One row per project step: the first Then
+From `acceptance/recorder-project/run.sh` on 00aad894. One row per project step: the first Then
 that did not hold, who builds it, and the single-act case (acceptance/recorder-checkout) it maps to.
 
 | step | result | first Then that did not hold | owner | case |
 |---|---|---|---|---|
 | P1.1 | PASS |  |  | T1 |
 | P1.2 | PASS |  |  | T1 |
-| P1.3 | FAIL |   (basedOn names run1) | recorder (K3: corpus) | T4 |
+| P1.3 | PASS |  |  | T4 |
 | P1.4 | PASS |  |  | T4 |
 | P1.5 | PASS |  |  | T1 |
 | P1.6 | PASS |  |  | P5 |
@@ -25,4 +25,4 @@ that did not hold, who builds it, and the single-act case (acceptance/recorder-c
 | P6.4 | PASS |  |  | T8 |
 | P6.5 | PASS |  |  | T19 |
 
-18 pass, 1 fail, 0 skip
+19 pass, 0 fail, 0 skip

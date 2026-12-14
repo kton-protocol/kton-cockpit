@@ -156,3 +156,25 @@ func TestBasedOnLineFindsTheRunInAFolderAbove(t *testing.T) {
 		t.Fatalf("run3 based on %+v, want run2 %s", got, short(run2))
 	}
 }
+
+// Rule 2 after --inputs-only: no output came with the check-out, but its inputs did, recorded with the call;
+// the same call here reruns that step and rests on it, even with the same bytes (T6).
+func TestARerunAfterAnInputsOnlyCheckOutRestsOnTheCheckedOutStep(t *testing.T) {
+	r := testrepo.New(t)
+	r.Use(t)
+	cmd := "nmfe75 models/run2.mod models/run2.lst"
+	r.Write(t, "models/run2.mod", "$PROBLEM run2\n")
+	r.Write(t, "models/run2.lst", "ofv 2\n")
+	imported := "sha256:" + repeat("3c", 32)
+	h, _ := fileHash(filepath.Join(r.Root, "models/run2.mod"))
+	if err := writeManifest(r.Root, []entry{{Path: "models/run2.mod", Step: imported, Version: imported, Hash: h, Call: cmd}}); err != nil {
+		t.Fatal(err)
+	}
+	got := basedOnHere(t, r, cmd, []string{"models/run2.mod"}, []string{"models/run2.lst"})
+	if len(got) != 1 || got[0].ID != imported || got[0].Rule != "rerun" {
+		t.Fatalf("based on %+v, want the checked-out %s by rerun", got, short(imported))
+	}
+	if got := basedOnHere(t, r, "nmfe75 models/run2.mod models/other.lst", []string{"models/run2.mod"}, []string{"models/other.lst"}); len(got) != 0 {
+		t.Errorf("another call reading the same input: based on %+v, want nothing", got)
+	}
+}
