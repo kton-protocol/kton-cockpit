@@ -3242,8 +3242,9 @@ if (selected("A")) {
       if (r.code !== 0 || !m) throw new Error(`scope seed ${name} --as ${as}: exit ${r.code}: ${(r.stderr || r.stdout).slice(0, 300)}`);
       return m[0];
     };
-    const sayIn = async (name, as) => {
-      const r = await cockpit(["say", "requests", "https://example.org/workbench-e2e/a6-branch", "area=qa", `title=On the branch by ${as}`, "text=t", "why=e2e A.6", "--as", as, "--scope", name, "--json"], undefined, { repo: "repo" });
+    // a request (a message: it opens as the message page); `fields` other than a request's make a claim of another template
+    const sayIn = async (name, as, fields = ["requests", "https://example.org/workbench-e2e/a6-branch", "area=qa", `title=On the branch by ${as}`, "text=t", "why=e2e A.6"]) => {
+      const r = await cockpit(["say", ...fields, "--as", as, "--scope", name, "--json"], undefined, { repo: "repo" });
       if (r.code !== 0) throw new Error(`say --as ${as} --scope ${name}: exit ${r.code}: ${(r.stderr || r.stdout).slice(0, 300)}`);
       return JSON.parse(r.stdout.slice(r.stdout.indexOf("{"))).claimId;
     };
@@ -3251,7 +3252,8 @@ if (selected("A")) {
     check(feat[0] !== feat[1], "two keys seed two scopes of one branch (one per signing key)", "two seeds", feat);
     await seedAs("e2e-shared", "qa-requestor");
     await seedAs("e2e-shared", "qa-decider-agent");
-    const claim = await sayIn("branch/e2e-feat", "qa-requestor");
+    // the first key's claim on the branch is no proposal or message, so open by id shows it as a Claim page with its scope line
+    const claim = await sayIn("branch/e2e-feat", "qa-requestor", ["responsible", "https://example.org/workbench-e2e/a6-branch", "lane=e2e-branch", "areas=e2e"]);
     await sayIn("branch/e2e-feat", "qa-decider-agent");
     // the Scopes table lists scopes that hold claims: each key signs one into its own seed of the shared name
     await sayIn("e2e-shared", "qa-requestor");
