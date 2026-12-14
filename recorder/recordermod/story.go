@@ -161,6 +161,13 @@ func cmdStory(ctx context.Context, args []string) error {
 	return nil
 }
 
+// The predicates of cockpit init's describes and rationale templates: a claim is matched by them, not by the
+// template's name, which the predicate does not carry (kton-cockpit on 14.12.: no story showed a description).
+const (
+	describesIRI = "http://purl.org/dc/terms/description"
+	rationaleIRI = "https://w3id.org/ep-plan#hasRationale"
+)
+
 func step(ctx context.Context, c *cockpit.Cockpit, root string, f *cockpit.Foton, role string) storyStep {
 	st := storyStep{ID: f.ID, Role: role, Cmd: f.Cmd, Signer: f.SignerKeyID, BasedOn: append([]string{}, f.Corpus...),
 		Description: []string{}, Rationale: []string{}, Inputs: []storyInput{}}
@@ -171,9 +178,9 @@ func step(ctx context.Context, c *cockpit.Cockpit, root string, f *cockpit.Foton
 			v := value(cl.Object)
 			switch name := last(cl.Predicate + " " + cl.PredicateType); {
 			case v == "":
-			case strings.Contains(name, "describes"):
+			case cl.Predicate == describesIRI || strings.Contains(name, "describes"):
 				st.Description = append(st.Description, v)
-			case strings.Contains(name, "rationale"):
+			case cl.Predicate == rationaleIRI || strings.Contains(name, "rationale"):
 				st.Rationale = append(st.Rationale, v)
 			}
 		}
