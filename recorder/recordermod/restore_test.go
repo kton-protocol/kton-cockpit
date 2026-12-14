@@ -161,3 +161,17 @@ func TestRestoreRefusesADifferingInputUntilDecided(t *testing.T) {
 		t.Errorf("--take did not bring run2's version: %q", b)
 	}
 }
+
+// With records rebuilt from the publisher's (improve), restore --json names the publisher's ids of the step and
+// of the step each input came from (publishedAs), as the story does.
+func TestRestoreNamesThePublishersIDs(t *testing.T) {
+	r, eda, _, run2 := restoreRepo(t)
+	os.Remove(filepath.Join(r.Root, "data/derived/pk_obs.csv"))
+	edaPub, run2Pub := "sha256:"+strings.Repeat("e1", 32), "sha256:"+strings.Repeat("a2", 32)
+	SetResolver(storyBackend{published: map[string]string{eda: edaPub, run2: run2Pub}})
+	defer SetResolver(nil)
+	a := restoreJSON(t, run2)
+	if a.PublishedAs[eda] != edaPub || a.PublishedAs[run2] != run2Pub || len(a.PublishedAs) != 2 {
+		t.Fatalf("publishedAs = %v, want EDA as %s and run2 as %s", a.PublishedAs, short(edaPub), short(run2Pub))
+	}
+}

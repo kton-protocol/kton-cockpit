@@ -36,6 +36,9 @@ type restoreAnswer struct {
 	Bring   []restoreItem  `json:"bring"`
 	Same    []string       `json:"same"` // inputs here as the step read them
 	NotRead []unreadSource `json:"notRead"`
+	// PublishedAs maps the step and each from to the foton it was published as, when the records here were
+	// rebuilt from it (improve): the publisher's ids, by the backend's word.
+	PublishedAs map[string]string `json:"publishedAs,omitempty"`
 }
 
 func cmdRestore(ctx context.Context, args []string) error {
@@ -65,6 +68,11 @@ func cmdRestore(ctx context.Context, args []string) error {
 	if f != nil {
 		ans.Step, ans.Cmd = f.ID, f.Cmd
 		p = restorePlan(ctx, c, root, f, &ans)
+		ids := map[string]bool{f.ID: true}
+		for _, b := range ans.Bring {
+			ids[b.From] = true
+		}
+		ans.PublishedAs = publishedAsIDs(ctx, root, ids)
 	}
 	ans.NotRead = notRead()
 	if o.json {
