@@ -156,3 +156,40 @@ test("a claim's scope line reads 'branch <b>' for a branch scope", () => {
   const v: ClaimView = { id: `sha256:${"5".repeat(64)}`, meta, fields: [], related: [], now: new Date("2026-12-08T12:00:00Z").getTime() } as unknown as ClaimView;
   assert.match(claimPage(v, "n0nce"), / · scope branch feat</);
 });
+
+// kton-review PR 643: a tie in time is broken by name; a person with two keys counts once, by their newest seed.
+test("kton-review 643: ties by name, and a person with two keys is placed by their newest seed", () => {
+  const t = (h: string) => `2026-12-14T${h}:00:00Z`;
+  const tie = archComposition(
+    opts({
+      scopes: ok([{ scope: sc("b"), n: 1, last: t("09") }, { scope: sc("c"), n: 1, last: t("09") }]),
+      scopeNames: new Map([[sc("b"), "branch/tie"], [sc("c"), "branch/tie"]]),
+      owners: ok(new Map([[sc("b"), "3".repeat(16)], [sc("c"), "2".repeat(16)]])),
+      names: { ["2".repeat(16)]: "Ada", ["3".repeat(16)]: "Zoe" },
+    }),
+  ).tables.scopes.rows.find((x) => x["scope"] === "branch tie");
+  assert.equal(tie?.["owner"], "Ada, Zoe", "same time: by name");
+  // Ada signs with two keys: her old seed is listed first, her newest (10:00) is after Zoe's (09:00)
+  const two = archComposition(
+    opts({
+      scopes: ok([{ scope: sc("d"), n: 1, last: t("08") }, { scope: sc("c"), n: 1, last: t("09") }, { scope: sc("b"), n: 1, last: t("10") }]),
+      scopeNames: new Map([[sc("b"), "branch/two"], [sc("c"), "branch/two"], [sc("d"), "branch/two"]]),
+      owners: ok(new Map([[sc("d"), "4".repeat(16)], [sc("c"), "3".repeat(16)], [sc("b"), "2".repeat(16)]])),
+      names: { ["2".repeat(16)]: "Ada", ["4".repeat(16)]: "Ada", ["3".repeat(16)]: "Zoe" },
+    }),
+  ).tables.scopes.rows.find((x) => x["scope"] === "branch two");
+  assert.equal(two?.["owner"], "Ada, Zoe", "Ada once, by her newest seed");
+});
+
+// kton-review PR 643 note: times are compared as instants: 10:30+02:00 is 08:30Z, before Zoe's 09:00Z, though its text sorts after
+test("a branch's people are ordered by the instant of their last claim, whatever its zone offset", () => {
+  const r = archComposition(
+    opts({
+      scopes: ok([{ scope: sc("b"), n: 1, last: "2026-12-14T10:30:00+02:00" }, { scope: sc("c"), n: 1, last: "2026-12-14T09:00:00Z" }]),
+      scopeNames: new Map([[sc("b"), "branch/zone"], [sc("c"), "branch/zone"]]),
+      owners: ok(new Map([[sc("b"), "2".repeat(16)], [sc("c"), "3".repeat(16)]])),
+      names: { ["2".repeat(16)]: "Ada", ["3".repeat(16)]: "Zoe" },
+    }),
+  ).tables.scopes.rows.find((x) => x["scope"] === "branch zone");
+  assert.equal(r?.["owner"], "Zoe, Ada");
+});

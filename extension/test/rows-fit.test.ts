@@ -287,6 +287,8 @@ test("rows fit: narrowAlt 'column|alt' shows the alt column's value below 560 px
   assert.match(narrow, /Zoe \+1/, "narrow: the short form");
   assert.match(narrow, /data-tip="Zoe, Ada"/, "the tooltip lists all (ownerTip)");
   assert.match(await draw2(400, ""), /Zoe, Ada/, "narrow without a short value: the column's own");
+  // kton-review PR 643: wide, the cell shows the column's own value, never the short form (the tooltip carries all names either way)
+  assert.doesNotMatch(await draw2(800, "Zoe +1"), /Zoe \+1/, "wide: not the short form");
 });
 
 test("rows: a row with a value in the notCounted column is drawn but not counted in its group's header; a group of only such rows names no count", async () => {

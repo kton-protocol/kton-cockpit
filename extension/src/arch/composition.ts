@@ -198,15 +198,17 @@ function scopeRows(r: ArchRead, inv: Inventory): { table: ArchTableData; notInSc
       const here = [...byTpl].map(([template, k]) => ({ template, n: k })).sort((a, b) => b.n - a.n);
       // the branch's people, newest writer first (each by its seed's last claim, as the row's "last"; ties by name), never in the order the
       // cockpit listed them: up to three and "+n" from 560 px, "first +n" below (narrowAlt), all of them in the tooltip and the details
-      const newest = new Map<string, string>();
+      const newest = new Map<string, number>();
       for (const id of seeds) {
         const k = owners?.get(id);
         if (!k) continue;
         const name = nameOf(r.names, k);
-        const at = counts.get(id)?.last ?? "";
-        if (!newest.has(name) || at > (newest.get(name) as string)) newest.set(name, at);
+        // as an instant, not as text: a claim may carry its time with another zone offset (any RFC 3339); no time sorts last
+        const at = Date.parse(counts.get(id)?.last ?? "");
+        const t = Number.isNaN(at) ? -Infinity : at;
+        if (!newest.has(name) || t > (newest.get(name) as number)) newest.set(name, t);
       }
-      const keys = [...newest].sort((a, b) => (a[1] === b[1] ? a[0].localeCompare(b[0]) : a[1] < b[1] ? 1 : -1)).map(([name]) => name);
+      const keys = [...newest].sort((a, b) => (a[1] === b[1] ? a[0].localeCompare(b[0]) : b[1] - a[1])).map(([name]) => name);
       const group = key.startsWith("label:");
       const writers = !group && label !== undefined ? (shared.get(label) ?? 0) : 0;
       return {
