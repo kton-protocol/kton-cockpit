@@ -268,6 +268,15 @@ func publishedAs(ctx context.Context, root string, steps []storyStep) map[string
 			ids[in.Here] = true
 		}
 	}
+	return publishedAsIDs(ctx, root, ids)
+}
+
+// publishedAsIDs is the foton each of ids was published as, by the backend's word (StoryReader), for those
+// whose publisher's id differs from the one here; nil when none does or the backend has no word.
+func publishedAsIDs(ctx context.Context, root string, ids map[string]bool) map[string]string {
+	if _, ok := currentResolver().(StoryReader); !ok {
+		return nil
+	}
 	out := map[string]string{}
 	for id := range ids {
 		if id == "" {
