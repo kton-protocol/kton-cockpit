@@ -1,6 +1,6 @@
 # Recorder check-out: acceptance results
 
-Made by `acceptance/recorder-checkout/run.sh` (improve backend) from `c6512d44` (the improve scripts as on `b9df08b0`; kton-cockpit-improve main `1b5fc3a`).
+Made by `acceptance/recorder-checkout/run.sh` (improve backend) with the recorder of `c6512d44` linked into kton-cockpit-improve main `1b5fc3a`; the full run used the scripts of `b9df08b0` (`improve.sh` is unchanged since), and T17, the only case #624 touched (its git variant), was rerun with `c6512d44`'s scripts: PASS (the improve variant has its own T17 in `improve.sh`).
 A case fails at the first Then that does not hold; **owner** says who builds what it needs:
 recorder = the recorder module (cockpit-runtime), with the core API it needs from kton-cockpit in brackets:
 K1a fetch and verify a foton's files, K1b an exported foton detail, K2a the working-tree status per path,
