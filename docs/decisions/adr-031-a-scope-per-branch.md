@@ -45,9 +45,12 @@ is derived at run time, not stored.
    turns the rule on.
 
 2. **The branch's scope is `branch/<branch>`, seeded by the key that signs.** With the rule on, a claim that
-   names no scope is chained into the scope named `branch/<b>`, found by `scopeNamed` as any other name, in this
-   order: a `branch/<b>` entry in `claims.scopes`; the seed `branch/<b>` that the signing key made in this
-   registry; the one the checkout's `nekton_key` made (the `install --as` rule, SPEC §8.7). One writer per scope,
+   names no scope is chained into the scope named `branch/<b>`, found in this order: a `branch/<b>` entry in
+   `claims.scopes`; the seed `branch/<b>` that the signing key made in this registry. Unlike `scopeNamed` (the
+   `install --as` rule, SPEC §8.7) it does not fall back to the seed the checkout's `nekton_key` made: a keyring
+   key on a branch where only the checkout's key has a scope would chain onto another key's head and carry the
+   other-writer line, which per-key scopes exist to avoid (amended 14.12. on kton-review F1 of #625, keeping to
+   the accepted Q2: "no other-writer warning, no fork"). One writer per scope,
    as docs/scopes.md asks: two checkouts (or two keys that never shared a seed) on one branch each have their own
    `branch/<b>`, both labelled so (ADR-018 item 3: a label may name several graphs), and their files never
    collide under git, on the branch or when it is merged. A reader gets "the branch's claims" by the label. No
@@ -105,6 +108,10 @@ is derived at run time, not stored.
 - A backend without the port is refused with the same code and its own parenthesis: "Not on a branch (repo.mode
   "local" has no branches): name a scope with --scope <name>, or turn claims.defaultScope off." (checking out a
   branch is no way out there).
+- The branch's scope is looked up by `claims.scopes`, then the signing key's own seed, and never by the checkout
+  key's (item 2): every key that signs on a branch, the checkout's and each keyring key, writes its own
+  `branch/<b>`, so no claim of the default carries the other-writer line. An explicit `--scope` keeps
+  `scopeNamed`'s order, the checkout key's seed included.
 - `claims.defaultScope` takes `"branch"` or nothing; another value is refused when the configuration loads.
 - A merge of a branch into main conflicts in no claim file (checked by a test over the fixture's remote), but
   it conflicts in the store's numbering, `.kton/nekton/.seq`, whenever both sides wrote, with the rule or
@@ -168,8 +175,8 @@ ui-design reviewed the draft from the user side and answers the open questions b
 ## Open questions for MH
 
 Answered by MH's acceptance as drafted (14.12.), with ui-design's answers above: Q1 yes, and `cockpit init`
-writes the switch for a git repository (item 1); Q2 per signing key, in item 2's lookup order (a key with no
-seed of its own on the branch joins the checkout key's); Q3 the prefix is fixed; Q4 a reused name continues
+writes the switch for a git repository (item 1); Q2 per signing key (a key with no seed of its own on the
+branch opens its own, whatever other keys hold; item 2); Q3 the prefix is fixed; Q4 a reused name continues
 its old scope. The questions as they were put:
 
 1. **Opt-in switch (`claims.defaultScope: "branch"`) instead of a default change** — accepted as the way in?
