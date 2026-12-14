@@ -475,3 +475,45 @@ test("the request claims are read through the cockpit only while a jobs block is
   assert.equal(area.jobRequests.length, 1, "a refused read keeps the last");
   assert.ok(logs.some((l) => /the request claims could not be read \(the index is busy\)/.test(l)));
 });
+
+// kton-review PR 636: a branch's row (ADR-031) opens on all its seeds, by its label and by the text it shows; each seed is
+// asked on its own and both seeds' claims are in the one panel.
+test("kton-review 636: a branch row opens on all its seeds, by its label and by its text", async () => {
+  const { loadBuiltin } = await import("../src/packages/vendored.js");
+  const c = cockpit(good("1"));
+  const s1 = "1".repeat(64);
+  const s2 = "2".repeat(64);
+  const claimOf = (s: string) => (s === s1 ? "b" : "c").repeat(64);
+  const asks: Array<{ query: string; ref?: string }> = [];
+  const t = {
+    ...c.t,
+    list: async () => ({ ok: true as const, value: { templates: [], queries: [], workflows: [] } }),
+    ask: async (req: { query: string; sparql?: string; ref?: string; bindTerms?: { SCOPE?: { value: string } } }) => {
+      asks.push({ query: req.query, ...(req.ref ? { ref: req.ref } : {}) });
+      if (req.query === "scope") return { ok: true as const, value: { query: "scope", ref: "", raw: "", seal: { complete: true, heads: ["h"], chainLength: 1, writers: [] } } };
+      const bound = req.bindTerms?.SCOPE?.value.replace("https://kton.dev/o/", "");
+      if (bound && req.sparql?.includes("?p ?o")) return { ok: true as const, value: { query: "sparql", ref: "", raw: "", sparql: { rows: [] } } };
+      if (bound) return { ok: true as const, value: { query: "sparql", ref: "", raw: "", sparql: { rows: [{ c: `https://kton.dev/o/${claimOf(bound)}`, t: "https://example.org/t/note", when: bound === s1 ? "2026-11-20T09:05:00Z" : "2026-11-21T09:05:00Z", signers: "", about: "", replaces: "", replacedBy: "" }] } } };
+      return { ok: true as const, value: { query: "sparql", ref: "", raw: "", sparql: { rows: [{ scope: `https://kton.dev/o/${s1}`, n: "1" }, { scope: `https://kton.dev/o/${s2}`, n: "1" }], claimGraphs: [{ label: "branch/x", seed: `https://kton.dev/o/${s1}`, claims: 1 }, { label: "branch/x", seed: `https://kton.dev/o/${s2}`, claims: 1 }] } } };
+    },
+    configGet: async () => ({ ok: true as const, value: { path: "/r/.kton/cockpit.config.json", sessionId: "s", config: {} } }),
+    indexRegistries: async () => ({ ok: true as const, value: { kind: "oxigraph", answering: true, registries: [], roots: [] } }),
+    indexStatus: async () => ({ ok: true as const, value: { kind: "oxigraph", warnings: [], building: [] } }),
+    federationList: async () => ({ ok: true as const, value: [] }),
+    version: async () => ({ ok: true as const, value: { text: "cockpit 0.5.13" } }),
+    graph: async () => ({ ok: true as const, value: { records: [], keys: {}, names: {}, packages: {} } }),
+  } as unknown as Transport;
+  const shown: Array<{ key: string; label: string }> = [];
+  const texts: Array<{ title: string; text: string }> = [];
+  const w = windowUi();
+  const ui: CompositionUi = { ...w.ui, showComposition: (key, label, ...rest) => (shown.push({ key, label }), w.ui.showComposition(key, label, ...rest)), openText: async (title, text) => (texts.push({ title, text }), `Opened ${title}`) };
+  const area = new PackagesArea(t, ui, actPath().path, new Map(), loadBuiltin(join(process.cwd(), "media", "workbench")));
+  await area.openArchitecture();
+  for (const name of ["branch/x", "branch x"]) {
+    asks.length = 0;
+    assert.match(await area.revealArch({ kind: "scope", name }), /^Opened the claims of branch x/, name);
+    assert.deepEqual(asks.filter((a) => a.query === "scope").map((a) => a.ref).sort(), [`sha256:${s1}`, `sha256:${s2}`], `${name}: each seed's chain is asked`);
+    for (const s of [s1, s2]) assert.equal(await area.revealArch({ kind: "claim", name: claimOf(s) }), `Opened claim/${claimOf(s).slice(0, 8)}`, `${name}: the claim of seed ${s.slice(0, 1)} is in the panel`);
+  }
+  assert.ok(shown.some((s) => s.label === "Claims · branch x"), JSON.stringify(shown));
+});
