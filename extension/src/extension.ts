@@ -671,6 +671,24 @@ class VsHost implements UiHost {
   statusMessage(text: string): void {
     vscode.window.setStatusBarMessage(text, 8000);
   }
+  warning(text: string): void {
+    void vscode.window.showWarningMessage(text);
+  }
+  /** A session opened here: a terminal in the editor area running the module's command line in the session's folder. */
+  sessionTab(o: { title: string; tooltip: string; cwd: string; program: string; args: readonly string[] }): import("./sessions/open-tabs.js").OpenedTab {
+    // the program is a name resolved on the PATH of the user's login environment, as in the module's tmux (cockpit-runtime 11.12.):
+    // a login shell execs it, so the terminal's process is the program's own (for --wait-pid)
+    const shell = process.env["SHELL"] || "/bin/sh";
+    const term = vscode.window.createTerminal({ name: o.title, cwd: o.cwd, shellPath: shell, shellArgs: ["-lc", 'exec "$0" "$@"', o.program, ...o.args], location: vscode.TerminalLocation.Editor, iconPath: new vscode.ThemeIcon("comment-discussion"), isTransient: true });
+    term.show();
+    const closed: Array<() => void> = [];
+    const sub = vscode.window.onDidCloseTerminal((t) => {
+      if (t !== term) return;
+      sub.dispose();
+      for (const f of closed) f();
+    });
+    return { pid: Promise.resolve(term.processId), close: () => term.dispose(), onClosed: (f) => void closed.push(f) };
+  }
   log(line: string): void {
     this.out.appendLine(`${new Date().toISOString()} ${line}`);
   }

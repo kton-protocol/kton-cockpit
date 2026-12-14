@@ -10,6 +10,7 @@
 // (ktonWorkbench.tree1..6) in its one activity-bar container. A placed composition takes a free slot (the one it had,
 // else the first free) and the slot's view carries its title. A composition beyond the last slot logs one line and is
 // not shown.
+import { OPEN_HERE } from "./sessions/open-tabs.js";
 import type { TreeNode } from "./ui/host.js";
 import { programAsTyped, displayLine, holeValues, fillArgv, performHostAct, whenAllows, type HostActDecl, type HostBackend } from "./host-actions.js";
 import { realClock, type Clock, type SourceRef, type Watch } from "./host-sources.js";
@@ -234,7 +235,7 @@ export function badgeOf(decl: TreeDecl, rows: readonly Row[], me: string): { val
  * The tree for a slot. Labels, descriptions and tooltips come from the named columns; a row with at least one offered act
  * (mapped, and its `when` holds) has the contextValue `acts`, which the one `Actions…` button is shown for. A failed read is ONE row naming the tree and the reason, never counted.
  */
-export function buildTree(slot: number, p: PlacedTree, read: TreeRows, ctx: { me: string; host?: HostBackend; state?: (nodeId: string, act: number) => NodeState | undefined; scope?: SurfaceScope; now?(): number }): Built {
+export function buildTree(slot: number, p: PlacedTree, read: TreeRows, ctx: { me: string; host?: HostBackend; state?: (nodeId: string, act: number) => NodeState | undefined; scope?: SurfaceScope; now?(): number; tabs?: SessionTabs }): Built {
   if (!read.ok) {
     return { nodes: [{ id: `slot${slot}:failed`, label: `${p.title} could not be read: ${read.why}`, tooltip: read.why }], rows: new Map() };
   }
@@ -263,7 +264,11 @@ export function buildTree(slot: number, p: PlacedTree, read: TreeRows, ctx: { me
     // a reviews-waiting tree: the commit's age (D26, from `since`) first in the description, after the title
     const age = p.tree.count === "waiting" ? ageWords(row["since"], ctx.now?.() ?? Date.now()) : "";
     const columns = [age, joined(row, p.tree.description)].filter(Boolean).join(" · ") || undefined;
-    const description = state?.text ?? (hold ? [columns, holdText(hold, ctx.scope?.isMe)].filter(Boolean).join(" · ") : columns);
+    // a session open in a tab here says so in place of "taken by you" (ui-design 11.12.)
+    const session = p.tree.bySurface ? (row[p.tree.bySurface] ?? "") : "";
+    const tabHere = session !== "" && (ctx.tabs?.isOpen(session) ?? false);
+    const tabOffered = session !== "" && (ctx.tabs?.available() ?? false);
+    const description = state?.text ?? (tabHere ? [columns, OPEN_HERE].filter(Boolean).join(" · ") : hold ? [columns, holdText(hold, ctx.scope?.isMe)].filter(Boolean).join(" · ") : columns);
     return {
       id,
       label,
@@ -271,7 +276,7 @@ export function buildTree(slot: number, p: PlacedTree, read: TreeRows, ctx: { me
       // the tooltip keeps the columns; the acts and their command lines are in the pick
       tooltip: fields.join("\n"),
       // one inline `Actions…` on a row with at least one offered act
-      ...(offered.length ? { contextValue: "acts" } : {}),
+      ...(offered.length || tabOffered ? { contextValue: "acts" } : {}),
       accessibilityLabel: accessibilityLabel(label, description, offered),
     };
   };
@@ -331,6 +336,24 @@ export interface SideBarDeps {
   hidden?(): readonly string[];
   clock?: Clock;
   now?(): number;
+  /** a session opened in a tab (11.12.): offered on rows of a tree that names its session column (bySurface), when the cockpit can */
+  tabs?: SessionTabs;
+}
+
+/** What the side bar needs of the session tabs (src/sessions/open-tabs.ts). */
+export interface SessionTabs {
+  /** whether this cockpit can open a session in a tab (feature session-open) */
+  available(): boolean;
+  isOpen(session: string): boolean;
+  open(session: string, lane: string): Promise<void>;
+  sendBack(session: string): void;
+}
+
+/** The tab acts' pick items (ui-design 11.12.): what each does, and its command line. */
+export function tabPickItem(session: string, lane: string, open: boolean, who: string): PickItem {
+  return open
+    ? { label: "Hand back to tmux", description: "Closes the tab; the lane continues in tmux and wakes on new posts", detail: `CLI: cockpit session handover ${session}; cockpit session release ${session}` }
+    : { label: "Open in a tab", description: `Stops ${lane} in tmux and continues its conversation here`, detail: `CLI: cockpit session take ${session} --as ${who}; cockpit session open ${session}` };
 }
 
 interface Slot {
@@ -487,7 +510,7 @@ export class SideBar {
     const out = this.slots.map((s, i): SlotView | undefined => {
       if (!s) return undefined;
       const read: TreeRows = s.read ?? { ok: true, rows: [] };
-      s.built = buildTree(i, s.placed, read, { me, ...(this.d.now ? { now: this.d.now } : {}), ...(this.d.surface ? { scope: this.d.surface() } : {}), ...(this.d.host ? { host: this.d.host } : {}), state: this.stateOf(i) });
+      s.built = buildTree(i, s.placed, read, { me, ...(this.d.now ? { now: this.d.now } : {}), ...(this.d.surface ? { scope: this.d.surface() } : {}), ...(this.d.host ? { host: this.d.host } : {}), ...(this.d.tabs ? { tabs: this.d.tabs } : {}), state: this.stateOf(i) });
       // one log line per change of the badge, which the e2e reads (VS Code shows a view's badge on its container's icon, not in the DOM per view)
       const shown = s.built.badge ? String(s.built.badge.value) : "none";
       if (s.badgeLogged !== shown) {
@@ -515,10 +538,19 @@ export class SideBar {
     for (const [k, v] of [...s.states]) if (k.startsWith(`${nodeId}|`) && v.phase === "failed") (s.states.delete(k), (cleared = true));
     if (cleared) this.render();
     const offered = offeredActs(s.placed, row, this.d.host);
-    if (!offered.length) return;
     const rowLabel = row[s.placed.tree.label] ?? "";
+    const session = s.placed.tree.bySurface ? (row[s.placed.tree.bySurface] ?? "") : "";
+    const tabs = session !== "" && this.d.tabs?.available() ? this.d.tabs : undefined;
+    if (!offered.length && !tabs) return;
     const first = actionPick(rowLabel, offered);
-    const at = await this.d.port.pick(first.title, first.items);
+    const items = tabs ? [...first.items, tabPickItem(session, rowLabel, tabs.isOpen(session), this.d.identityName())] : first.items;
+    const at = await this.d.port.pick(first.title, items);
+    if (tabs && at === offered.length) {
+      if (tabs.isOpen(session)) tabs.sendBack(session);
+      else await tabs.open(session, rowLabel);
+      this.render();
+      return;
+    }
     const chosen = at === undefined ? undefined : offered[at];
     if (!chosen) return;
     if (chosen.act.confirm) {
