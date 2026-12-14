@@ -30,11 +30,12 @@ func init() {
 			{Name: "flush", Usage: "<name> [--after S] [--home H]: deliver the kept wakes as one, if it can take them now (a stopped one keeps them); --after waits S seconds first", Run: cmdFlush},
 			{Name: "stop", Usage: "<name> [--home H]: end it (a person's word only; never protected, busy, with typed input or background tasks)", Run: cmdStop},
 			{Name: "fresh", Usage: "<name> [text] [--home H]: start it over with a new conversation (the old id is kept)", Run: cmdFresh},
+			{Name: "open", Usage: "<name> [--home H]: hand its conversation to a window: end it in tmux at a clean point (never busy, with typed input, background tasks or a person attached) (JSON: dir, id, program, args)", Run: cmdOpen},
 			{Name: "handover", Usage: "<name> [--wait-pid P] [--home H]: continue it in tmux unless a live process holds it", Run: cmdHandover},
 			{Name: "wakes", Usage: "[<wake id>] [--home H]: the wakes with an id (a listen-ran's joined): which session, kept or delivered, when and how (JSON)", Run: cmdWakes},
 			{Name: "tree", Usage: "[--home H]: the control tree: groups and sessions, which take holds each, and the nodes or takes ignored (JSON)", Run: cmdTree},
 			{Name: "take", Usage: "<node> [--as WHO] [--home H]: hold a node and everything below it: rule wakes are kept for its sessions until release (JSON: the take)", Run: cmdTake},
-			{Name: "release", Usage: "<node> [--home H]: end the take of a node; the sessions free again get their kept wakes as one look (JSON: those sessions)", Run: cmdRelease},
+			{Name: "release", Usage: "<node> [--home H]: end the take of a node; the sessions free again get their kept wakes as one look (JSON: released, free: those sessions, kept: {session: wakes kept})", Run: cmdRelease},
 			{Name: "hook", Usage: "[--home H]: the program's hook (event JSON on stdin)", Run: cmdHook},
 		},
 		Methods: methods(),
@@ -285,6 +286,21 @@ func cmdFresh(_ context.Context, args []string) error {
 	return nil
 }
 
+func cmdOpen(_ context.Context, args []string) error {
+	h, _, pos, err := parse("open", args)
+	if err == nil {
+		err = need("open", pos, 1)
+	}
+	if err != nil {
+		return err
+	}
+	o, err := h.Open(pos[0])
+	if err != nil {
+		return err
+	}
+	return printJSON(o)
+}
+
 func cmdHandover(_ context.Context, args []string) error {
 	h, o, pos, err := parse("handover", args)
 	if err == nil {
@@ -417,14 +433,15 @@ func cmdRelease(_ context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	freed, err := h.ReleaseNode(pos[0])
+	freed, kept, err := h.Release(pos[0])
 	if freed == nil {
 		freed = []string{}
 	}
 	if err != nil && len(freed) == 0 {
 		return err
 	}
-	if perr := printJSON(map[string]any{"released": pos[0], "free": freed}); perr != nil {
+	// kept: per freed session, the wakes kept while it was held, delivered now as one look (absent: none)
+	if perr := printJSON(map[string]any{"released": pos[0], "free": freed, "kept": kept}); perr != nil {
 		return perr
 	}
 	return err

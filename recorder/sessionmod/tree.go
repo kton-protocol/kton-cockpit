@@ -379,6 +379,19 @@ func (h *Host) TakeNode(node, by string) (Take, []string, error) {
 // ReleaseNode ends the take of node and hands each session below that is free again its kept wakes (a flush in
 // the background: delivered when it runs and is idle, kept otherwise). It returns those sessions.
 func (h *Host) ReleaseNode(node string) ([]string, error) {
+	freed, _, err := h.Release(node)
+	return freed, err
+}
+
+// Release is ReleaseNode that also says how many wakes each freed session had kept when it was released (the
+// number its flush delivers as one look); a session with none is left out.
+func (h *Host) Release(node string) ([]string, map[string]int, error) {
+	kept := map[string]int{}
+	freed, err := h.release(node, kept)
+	return freed, kept, err
+}
+
+func (h *Host) release(node string, kept map[string]int) ([]string, error) {
 	b := h.build()
 	t, err := h.takes()
 	if err != nil {
@@ -422,7 +435,8 @@ func (h *Host) ReleaseNode(node string) ([]string, error) {
 			continue
 		}
 		freed = append(freed, s)
-		if len(h.pending(s)) > 0 {
+		if n := len(h.pending(s)); n > 0 {
+			kept[s] = n
 			if err := h.background("flush", s); err != nil {
 				return freed, fmt.Errorf("session.release: released, but no flush of %s could start: %w", s, err)
 			}

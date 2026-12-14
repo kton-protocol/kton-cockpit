@@ -183,9 +183,13 @@ func TestTakeHoldsBelowAndRelease(t *testing.T) {
 	if _, err := h.ReleaseNode("h"); err == nil || !strings.Contains(err.Error(), `held through take `+tg.ID) {
 		t.Fatalf("release of a node held through another: %v", err)
 	}
-	freed, err := h.ReleaseNode("g")
+	freed, kept, err := h.Release("g")
 	if err != nil || strings.Join(freed, " ") != "a b" {
 		t.Fatalf("release frees a and b: %v %v", freed, err)
+	}
+	// ui-shell's status line: how many wakes waited, per freed session (a kept none: absent)
+	if len(kept) != 1 || kept["b"] != 1 {
+		t.Fatalf("kept = %v, want b: 1", kept)
 	}
 	if len(spawned) != 1 || !strings.HasPrefix(strings.Join(spawned[0], " "), "session flush b --home ") {
 		t.Fatalf("only b has kept wakes: flushed in the background: %v", spawned)
