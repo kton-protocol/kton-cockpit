@@ -450,9 +450,22 @@ func runInit(ctx context.Context) error {
 		Reproduction: config.Reproduction{RequiredLevel: "L0"},
 	}
 
+	// A repository with branches writes a claim that names no scope into its branch's scope (ADR-031, ui-design
+	// Q1): the rule is written here, so a new git repository has it without anyone knowing the switch.
+	var branchNote string
+	if be, ok := backend.Lookup(repo.Mode); ok {
+		if _, ok := be.(backend.BranchNamer); ok {
+			raw.Claims.DefaultScope = config.DefaultScopeBranch
+			branchNote = "claims go to your branch's scope (claims.defaultScope \"branch\"; `cockpit config claims.defaultScope --unset` turns it off)"
+		}
+	}
+
 	notes, err := scaffold(root, &raw)
 	if err != nil {
 		return err
+	}
+	if branchNote != "" {
+		notes = append(notes, branchNote)
 	}
 	b, err := json.MarshalIndent(raw, "", "  ")
 	if err != nil {
@@ -975,7 +988,13 @@ func runVerb(ctx context.Context, verb string, args []string) error {
 	case "publish":
 		return callVerb(ctx, raw, field, c.Publish)
 	case "say":
-		return callVerb(ctx, raw, field, c.Say)
+		return callVerb(ctx, raw, field, func(ctx context.Context, in cockpit.SayRequest) (*cockpit.SayResult, error) {
+			out, err := c.Say(ctx, in)
+			if err == nil {
+				warnSeeded(*out) // the JSON says chain.seeded; a person running the script reads stderr
+			}
+			return out, err
+		})
 	case "ask":
 		return callVerb(ctx, raw, field, func(ctx context.Context, in cockpit.AskRequest) (*cockpit.AskResult, error) {
 			out, err := c.Ask(ctx, in)

@@ -84,6 +84,17 @@ func (c *Cockpit) SayBatch(ctx context.Context, in SayBatchRequest) (*SayBatchRe
 		}
 		preps[i] = p
 	}
+	// A claim that names no scope goes into its branch's scope when the rule is on (ADR-031): the branch is
+	// read once for the batch, and no branch refuses it before anything is signed.
+	var dflt DefaultScope
+	for _, p := range preps {
+		if p.in.Scope == "" {
+			if dflt, err = DefaultScopeOf(ctx, cfg); err != nil {
+				return nil, err
+			}
+			break
+		}
+	}
 	// Every key the batch signs with is opened before the lock and before any claim is signed: one
 	// passphrase question per key, and a wrong answer refuses the whole batch with nothing written.
 	var signKeys []string
@@ -113,14 +124,19 @@ func (c *Cockpit) SayBatch(ctx context.Context, in SayBatchRequest) (*SayBatchRe
 	}
 	defer release()
 
-	// Each scope's head is read once; within the batch a scope's next claim chains onto the one before.
+	// Each scope's head is read once; within the batch a scope's next claim chains onto the one before. A
+	// name is resolved once per signing key (an installation's scope, and a branch's, follow the key that
+	// signs), and claims of two names or keys that resolve to one scope chain in one line.
 	type scopeState struct {
 		chain  *binaries.Chain
 		head   *binaries.ScopeHead
 		said   bool // a claim of the batch went into it already
 		length int  // the chain's length with the batch's claims so far
+		seeded bool // the batch opened it (the default scope of its branch)
 	}
-	scopes := map[string]*scopeState{}
+	scopes := map[string]*scopeState{}         // by scope id
+	scopeIDs := map[[2]string]string{}         // (name, signing key) to scope id
+	scopeOfClaim := make([]string, len(preps)) // the scope id each claim joins, "" for none
 	// The newest claim of the batch per (template, subject, signer), for replace: previous.
 	ownInBatch := map[[3]string]string{}
 	var envs []core.Envelope
@@ -140,16 +156,44 @@ func (c *Cockpit) SayBatch(ctx context.Context, in SayBatchRequest) (*SayBatchRe
 		// whose claims carry the expectHead of the first try is answered as repeats, not scope.moved
 		// (SPEC §8.10). The repeat is found on the head the scope has; its statement key holds no prev.
 		var moved error
+		byDefault := p.in.Scope == "" && dflt.Name != ""
+		if byDefault {
+			p.in.Scope = dflt.Name
+		}
 		if p.in.Scope != "" {
-			st := scopes[p.in.Scope]
+			k := [2]string{p.in.Scope, p.signKey}
+			if byDefault {
+				k[0] = "\x00" + k[0] // the default's lookup, never a configured name's
+			}
+			id, seeded := scopeIDs[k], false
+			if id == "" {
+				var why string
+				if byDefault {
+					if id, seeded, err = findOrSeedScope(ctx, r, cfg, p.in.Scope, p.signKey); err != nil {
+						return nil, at(i, err)
+					}
+				} else {
+					keys := []string{p.signKey}
+					if p.signKey != cfg.NektonKey {
+						keys = append(keys, cfg.NektonKey)
+					}
+					if id, why = scopeNamed(ctx, r, cfg, p.in.Scope, keys...); why != "" {
+						return nil, at(i, Refuse("scope.unknown", "", "%s", why))
+					}
+				}
+				scopeIDs[k] = id
+			}
+			st := scopes[id]
 			if st == nil {
-				ch, head, _, cerr := resolveChainOf(ctx, r, cfg, p.in.Scope, p.signKey)
+				ch, head, _, cerr := chainOnto(ctx, r, id)
 				if cerr != "" {
 					return nil, at(i, Refuse("scope.unknown", "", "%s", cerr))
 				}
 				st = &scopeState{chain: ch, head: head, length: head.ChainLength}
-				scopes[p.in.Scope] = st
+				scopes[id] = st
 			}
+			st.seeded = st.seeded || seeded
+			scopeOfClaim[i] = id
 			if p.in.ExpectHead != "" {
 				want, ok := core.NormalizeContentHash(p.in.ExpectHead)
 				// The first claim of a scope in the batch names a head the scope has; each later one names the
@@ -228,9 +272,13 @@ func (c *Cockpit) SayBatch(ctx context.Context, in SayBatchRequest) (*SayBatchRe
 		signedAt = append(signedAt, i)
 		ownInBatch[key] = id
 		if chain != nil {
-			st := scopes[p.in.Scope]
+			st := scopes[scopeOfClaim[i]]
 			// Length is how many claims the scope held before this one, as say answers it.
 			out.Claims[i].Chain = &ChainPosition{Scope: chain.Scope, Prev: chain.Prev, Length: st.length}
+			if byDefault {
+				// The batch's first claim in a scope it opened says so, once.
+				out.Claims[i].Chain.Branch, out.Claims[i].Chain.Seeded = dflt.Branch, st.seeded && !st.said
+			}
 			if !st.said {
 				// Who signed the head the batch chains onto, once per scope: later claims of the scope chain
 				// onto the batch's own.
@@ -263,7 +311,7 @@ func (c *Cockpit) SayBatch(ctx context.Context, in SayBatchRequest) (*SayBatchRe
 	if errors.As(err, &refused) {
 		scopeOf := make([]string, len(signedAt))
 		for k, i := range signedAt {
-			scopeOf[k] = preps[i].in.Scope
+			scopeOf[k] = scopeOfClaim[i]
 		}
 		return nil, batchRefusal(refused, scopeOf, ids, signedAt)
 	} else if err != nil {

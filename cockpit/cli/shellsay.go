@@ -199,6 +199,7 @@ func shellSay(ctx context.Context, args []string) error {
 			warnLines(fmt.Sprintf("claim %d: ", i+1), c.Warnings)
 			warnOtherWriter(c.Chain)
 		}
+		warnSeeded(out.Claims...)
 		return printJSON(out)
 	}
 	in := cockpit.SayRequest{Template: args[0], Fields: map[string]string{}}
@@ -316,6 +317,7 @@ func shellSay(ctx context.Context, args []string) error {
 	}
 	warnLines("", out.Warnings)
 	warnOtherWriter(out.Chain)
+	warnSeeded(*out)
 	if asJSON {
 		return printJSON(out)
 	}
@@ -358,6 +360,18 @@ func warnLines(prefix string, lines []string) {
 func warnOtherWriter(ch *cockpit.ChainPosition) {
 	if ch != nil && ch.Warning != "" {
 		fmt.Fprintln(os.Stderr, graphicLines(ch.Warning))
+	}
+}
+
+// warnSeeded prints on stderr the one line that says a claim opened its branch's scope (ADR-031 item 3): once
+// per branch, however many claims or keys of a batch opened one.
+func warnSeeded(said ...cockpit.SayResult) {
+	seen := map[string]bool{}
+	for _, c := range said {
+		if ch := c.Chain; ch != nil && ch.Seeded && !seen[ch.Branch] {
+			seen[ch.Branch] = true
+			fmt.Fprintln(os.Stderr, graphicOnly(cockpit.SeededLine(ch.Branch)))
+		}
 	}
 }
 

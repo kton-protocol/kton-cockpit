@@ -342,3 +342,25 @@ func TestPropose_TheOriginAsGiven(t *testing.T) {
 		t.Fatalf("Propose = %s, %v; want remote %s", p.Block, ok, c.Bare)
 	}
 }
+
+// CurrentBranch is repo.branch when written, else the branch checked out, an unborn one included; a
+// detached HEAD is an error, and it is read on every call (ADR-031 item 4).
+func TestCurrentBranch_TheWrittenBranchElseTheCheckedOutOne(t *testing.T) {
+	ctx := context.Background()
+	c := newCheckout(t, plainPath)
+	var b backend.BranchNamer = git.Backend{}
+	if got, err := b.CurrentBranch(ctx, repo(t, c.Dir, map[string]string{"remote": c.Bare})); err != nil || got != "main" {
+		t.Errorf("checked out main: got %q %v", got, err)
+	}
+	if got, err := b.CurrentBranch(ctx, repo(t, c.Dir, map[string]string{"remote": c.Bare, "branch": "release"})); err != nil || got != "release" {
+		t.Errorf("repo.branch written: want it, got %q %v", got, err)
+	}
+	run(t, c.Dir, "checkout", "--quiet", "--orphan", "fresh")
+	if got, err := b.CurrentBranch(ctx, repo(t, c.Dir, map[string]string{"remote": c.Bare})); err != nil || got != "fresh" {
+		t.Errorf("an unborn branch counts: got %q %v", got, err)
+	}
+	run(t, c.Dir, "checkout", "--quiet", "--detach", "main")
+	if got, err := b.CurrentBranch(ctx, repo(t, c.Dir, map[string]string{"remote": c.Bare})); err == nil {
+		t.Errorf("a detached HEAD: want an error, got %q", got)
+	}
+}

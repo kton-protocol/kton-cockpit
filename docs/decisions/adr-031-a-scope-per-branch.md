@@ -3,7 +3,7 @@ title: "A scope per branch: claims that name no scope go into the current branch
 type: "decision"
 project: "kton-cockpit"
 date: 2026-12-14
-status: "proposed"
+status: "accepted"
 tags: [architecture, scopes, say, git, backend]
 ---
 
@@ -11,7 +11,8 @@ tags: [architecture, scopes, say, git, backend]
 
 ## Status
 
-Proposed 2026-12-14, for MH to accept. Asked by ui-design (14.12., for the recorder's git test T17, MH's model):
+Accepted 2026-12-14 (MH), as drafted, with ui-design's answers to the open questions (below); proposed
+2026-12-14. Asked by ui-design (14.12., for the recorder's git test T17, MH's model):
 "each branch has its own nekton subscope; users never name scopes. `cockpit say` (and every verb that writes
 claims) without `--scope` writes into the current branch's scope, resolved from the checked-out branch at run
 time … Not a committed config value … On main: main's own scope. Detached head or no branch: refuse and name
@@ -38,7 +39,10 @@ is derived at run time, not stored.
 1. **An opt-in rule, not a stored name.** `claims.defaultScope: "branch"` in `cockpit.config.json` turns it on;
    absent (the default) keeps today's behaviour, a claim that names no scope stands on its own. The value is a
    rule, not a scope name: it travels with a merge to main and means the same there (main's own scope). No
-   branch's name is ever written into the configuration.
+   branch's name is ever written into the configuration. `cockpit init` writes the rule for a repository
+   whose backend has branches (git), so a new git repository has it without anyone knowing the switch
+   (ui-design Q1, accepted with the ADR); a repository made before keeps its configuration until its operator
+   turns the rule on.
 
 2. **The branch's scope is `branch/<branch>`, seeded by the key that signs.** With the rule on, a claim that
    names no scope is chained into the scope named `branch/<b>`, found by `scopeNamed` as any other name, in this
@@ -87,6 +91,25 @@ is derived at run time, not stored.
    ask by predicate or subject see both. A repository that turns the rule on writes new claims into branch
    scopes from then on. Callers that relied on unscoped claims (a query for "no scope", a template whose
    `scopes` advice expects none) keep working while the rule is off; turning it on is the repository's choice.
+
+## Implementation (14.12.)
+
+- `cockpit.DefaultScopeOf(ctx, cfg)` reads the rule and the branch and signs nothing; it is what refuses
+  `scope.nobranch`, and `Say`, `SayBatch`, `SayIn` and the ray ask it before anything is signed (the ray before
+  its package is written). `(*Cockpit).DefaultScope(ctx, as)` is the same plus find-or-seed under the claims
+  lock, and it commits a seed it made (for the recorder, ahead of its first claim). `Say`, `SayBatch` and
+  `SayIn` find or seed inside their own write, so the seed is committed with the claim.
+- The answer's `chain` carries `branch` (the branch whose scope took the claim) and `seeded` (this write opened
+  it), both only when the default placed the claim. A batch says `seeded` on its first claim in a scope it
+  opened; the command line prints the line once per branch, however many keys of a batch opened one.
+- A backend without the port is refused with the same code and its own parenthesis: "Not on a branch (repo.mode
+  "local" has no branches): name a scope with --scope <name>, or turn claims.defaultScope off." (checking out a
+  branch is no way out there).
+- `claims.defaultScope` takes `"branch"` or nothing; another value is refused when the configuration loads.
+- A merge of a branch into main conflicts in no claim file (checked by a test over the fixture's remote), but
+  it conflicts in the store's numbering, `.kton/nekton/.seq`, whenever both sides wrote, with the rule or
+  without it. nekton calls `.seq` derived local state; the test takes main's side and the merged store then reads
+  both scopes and chains on. Whether `.seq` should be committed at all is a question for kton, not this ADR.
 
 ## Consequences
 
@@ -143,6 +166,11 @@ ui-design reviewed the draft from the user side and answers the open questions b
 - The wording of the seeding line and of `scope.nobranch` (items 3 and 4) is ui-design's.
 
 ## Open questions for MH
+
+Answered by MH's acceptance as drafted (14.12.), with ui-design's answers above: Q1 yes, and `cockpit init`
+writes the switch for a git repository (item 1); Q2 per signing key, in item 2's lookup order (a key with no
+seed of its own on the branch joins the checkout key's); Q3 the prefix is fixed; Q4 a reused name continues
+its old scope. The questions as they were put:
 
 1. **Opt-in switch (`claims.defaultScope: "branch"`) instead of a default change** — accepted as the way in?
    And should `cockpit init` write it for a new git repository?

@@ -1134,14 +1134,47 @@ name that is not among them, and MUST list the names that are — the same divis
 ceiling, and refused for the reason §9.2 refuses an unknown filter value: a typo that quietly wrote
 somewhere else, or nowhere, reads like a decision.
 
-A claim that names no scope stands on its own, and that stays the common case. One repository
+A claim that names no scope stands on its own, and that stays the common case unless the repository
+turns on the branch rule below. One repository
 usually runs several scopes: the notes about a result and the review of it are different
 conversations, and putting them in one chain would make "show me the review" a filtering problem
 instead of a lookup.
 
 A scope is one of kton's two deliberate closed worlds: its **seed fixes membership**, its **head
 seals order**. Seeding MUST NOT be a verb — it is an operator action, the same division as
-mirroring, and a scope exists before the session does.
+mirroring, and a scope exists before the session does. The one exception is a branch's scope, below: the
+operator's act is turning the rule on and creating the branch, and the seed fixes nothing beyond its name and
+signer, as `install`'s does.
+
+**A scope per branch, when configured** ([ADR-031](../docs/decisions/adr-031-a-scope-per-branch.md)). With
+`claims.defaultScope: "branch"`, a claim that names no scope MUST be chained into the scope named `branch/<b>`,
+`<b>` the branch the backend says is written on now (§12.1), read on every write and never cached. It is found
+as any scope is, in this order: a `branch/<b>` entry in `claims.scopes`; the seed `branch/<b>` the signing key
+made in this registry; the one the checkout's `nekton_key` made. When there is none, the write seeds it with
+the signing key, without a parent, chains the claim onto it, and commits seed and claim together; the answer's
+`chain` says `branch` and `seeded: true`, and the command line prints once on stderr
+`claims on branch <b> go to its own scope (started now)`. With no branch (a detached HEAD, a backend without
+branches, an empty answer) the claim MUST be refused as **`scope.nobranch`** before anything is signed —
+"Not on a branch (detached HEAD): name a scope with --scope <name>, or check out a branch." — and MUST NOT fall
+back to unscoped. An explicit scope always wins. Absent, the rule is off and a claim that names no scope stands
+on its own; another value is refused when the configuration loads. The rule is not a name: no branch's name is
+written into the configuration, so it means the same after a merge (on main, `branch/main`). Two keys that never
+shared a seed open two scopes of one name, so their files never collide under git. `cockpit init` writes the
+rule for a repository whose backend has branches. Claims already unscoped stay so. The Go API is
+`(*Cockpit).DefaultScope` (resolves and, when there is none, seeds and commits the scope ahead of a claim) and
+`cockpit.DefaultScopeOf` (the rule and the branch, signing nothing). `scope seed`, `scope seal` and `install`
+name the scope they write into and take no default.
+
+> **Checked by:** `TestDefaultScope_OffLeavesAClaimUnscoped`,
+> `TestDefaultScope_TheFirstSaySeedsTheBranchScopeAndTheNextChainsOntoIt`,
+> `TestDefaultScope_TwoKeysOnOneBranchOpenTwoScopesOfOneName`, `TestDefaultScope_AKeyringKeyJoinsTheCheckoutsBranchScope`,
+> `TestDefaultScope_AnExplicitScopeWins`, `TestDefaultScope_ADetachedHeadIsRefusedAndNothingIsWritten`,
+> `TestDefaultScope_ALocalRepositoryHasNoBranch`, `TestDefaultScope_AConfiguredEntryPinsTheBranchsScope`,
+> `TestDefaultScope_TheGoAPIOpensTheScopeAheadOfAClaim`, `TestDefaultScope_ScopeSeedAndSealTakeNoDefault`,
+> `TestDefaultScope_AnotherValueIsRefusedAtLoad`, `TestDefaultScope_MergingABranchIntoMainDoesNotConflict`,
+> `TestShellSay_TheFirstClaimOnABranchSaysItsScopeStartedOnce`, `TestShellSay_ABatchOfTwoKeysSaysTheStartOnce`,
+> `TestServeAndMCP_TakeTheBranchScope`, `TestInit_WritesTheBranchRuleForAGitRepository`,
+> `TestInstall_TakesNoBranchScope`, `TestRay_TheClaimTakesTheBranchScope`.
 
 `cockpit scope seed <name>` MUST refuse a name this repository opened already with its key
 (`scope.exists`), naming the scope that exists: a name that meant two scopes is one `say` and `install`
@@ -1362,7 +1395,9 @@ seed of the key the claim is signed with, else by the checkout's own, so a claim
 into the scope install `--as` opened. `install --as` after an install of the same
 `name@label` by another key opens a second scope of that name, seeded by its own key. A claim joins the scope
 of that name its signing key seeded, else the one the checkout's key seeded, so such a scope can hold claims
-of several signers.
+of several signers. A branch's default scope (§8.5) follows the signing key the same way: a key `--as` names
+seeds its own `branch/<b>` when neither it nor the checkout's key has one, and joins the checkout key's when
+only that one exists.
 
 When a template declares a `by-session` field and the request leaves it out, say MUST fill it with
 the identity it signs as: the `session_id` of the identity, or the name given as `as`. A value the
@@ -1412,6 +1447,10 @@ say many claims in one write. Each claim takes the request and the checks of one
 - **Each claim carries what one `say`'s claim carries:** the configured evidence (§11) and, where the
   repository anchors, its own anchor, reported per claim. No form of `say` is laxer than another (SPEC §6).
 - `reproduces` runs a reproduction per claim and MUST NOT be in a batch.
+- **A claim that names no scope takes the default (§8.5),** resolved once per batch and signing key: the branch
+  is read once, a missing branch refuses the whole batch with nothing written, and the batch's first claim in a
+  scope it opened says `seeded`. A scope name is resolved per signing key, so claims of two keys that resolve to
+  one scope chain in one line, and two that resolve to two scopes do not share a head.
 
 The store is append-only. A claim the substrate refuses while storing is named in the refusal, and the
 others are stored. A later claim of the same scope is stored but chains onto the refused claim, so it
@@ -1423,7 +1462,7 @@ refusal (the substrate's, evidence, anchor, union, commit, the read-back, `claim
 to the ids of all claims the registry holds, `waiting` to those held deferred where it read them, and, for
 the substrate's refusal, `hanging` (the later claims of a scope that chain onto a refused one) and `refused`
 (the refused positions). A `claim.not-registered` names the claims stored other than the unregistered one.
-A refusal before the store (a bad claim, `scope.unknown`, `scope.moved`, an unlocked key) carries none and
+A refusal before the store (a bad claim, `scope.unknown`, `scope.moved`, `scope.nobranch`, an unlocked key) carries none and
 writes nothing.
 
 > **Checked by:** `TestSay_ResolvesTheTemplatesAndOpensTheOwnRegistryOncePerCall`,
@@ -1434,7 +1473,8 @@ writes nothing.
 > `TestSayBatch_ManyClaimsInOneWriteChainInOrder`,
 > `TestSayBatch_OneBadClaimRefusesTheBatchAndWritesNothing`,
 > `TestSayBatch_ReplacePreviousAndExpectHeadWithinTheBatch`, `TestSayBatch_AnchorsEveryClaimWhereTheRepositoryAnchors`,
-> `TestSayBatch_AStoreRefusalNamesTheClaimsLeftHanging`, `TestShellSay_BatchFromAFile`.
+> `TestSayBatch_AStoreRefusalNamesTheClaimsLeftHanging`, `TestShellSay_BatchFromAFile`,
+> `TestDefaultScope_ABatchTakesTheDefault`, `TestShellSay_ABatchOfTwoKeysSaysTheStartOnce`.
 
 ### 8.10 Saying the same thing again
 
@@ -2474,6 +2514,14 @@ no registry, so a federation source that cannot be read (§9.8) does not touch i
 
 > **Checked by:** `TestStatus_PerPathAndRefusedWithoutAnInspector`.
 
+Which branch a repository writes on is the backend's to say, through the optional port `backend.BranchNamer`
+(`CurrentBranch`, ADR-031 item 4), asked on every write that takes the branch rule (§8.5) and never cached. The
+git backend MUST answer `repo.branch` when the configuration names it, else the branch checked out, an unborn
+one included, and MUST answer an error on a detached HEAD. `local` and improve have no branches and no such
+port; the rule there is refused as `scope.nobranch`.
+
+> **Checked by:** `TestCurrentBranch_TheWrittenBranchElseTheCheckedOutOne`, `TestDefaultScope_ALocalRepositoryHasNoBranch`.
+
 ### 12.2 Publishing the graph
 
 A repository MAY commit its aggregate for a viewer to read. The files MUST be regenerated and
@@ -3353,6 +3401,10 @@ templates, fields, workflows and holes, and no consumer's vocabulary.
   `TestListen_AsSignsTheListenersClaimsWithThatKey`, `TestListen_AsSignsAWorkflowsResult`,
   `TestListen_AsSignsAnActionsListenRan`, `TestListen_AsWithALockedKeyIsRefusedBeforeAnyRun`,
   `TestListenRun_TakesAs`.
+- The listener's own claims (`listen-ran`, a workflow's declared result) name no scope, so they MUST take the
+  default as any `say` does (§8.5, ADR-031): unscoped while `claims.defaultScope` is off, else the scope of the
+  branch written on, signed with the listener's key. On a detached checkout with the rule on they are refused
+  `scope.nobranch`, as a `say` is. Checked by `TestListen_TheListenersClaimsTakeTheBranchScope`.
 - A listener MUST pull the federation sources that can be pulled (git, §9.8) on its own: before its first pass,
   and then before a pass once `PullEvery` has gone by since its last pull (Go `ListenRequest.PullEvery`: `0` is
   the default, 30 s; a negative value never pulls; `listen run --pull-every DURATION|off`, which refuses `0`).

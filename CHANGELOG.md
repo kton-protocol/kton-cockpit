@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+### Added
+
+- **A scope per branch, opt-in** ([ADR-031](docs/decisions/adr-031-a-scope-per-branch.md), SPEC §8.5, SPEC §8.7,
+  SPEC §8.9, SPEC §12.1, SPEC §12.7): with `claims.defaultScope: "branch"` in `cockpit.config.json`, a claim that names no scope goes
+  into the scope `branch/<b>` of the branch written on (`repo.branch`, else the branch checked out), found as any
+  scope by name (a `branch/<b>` entry in `claims.scopes`, else the seed the signing key made, else the one the
+  checkout's key made) and seeded with the signing key on first use, seed and claim in one commit. The answer's
+  `chain` says `branch` and `seeded`; the command line prints once on stderr
+  `claims on branch <b> go to its own scope (started now)`. A detached HEAD, or a backend without branches
+  (`local`), is refused `scope.nobranch` before anything is signed; an explicit scope always wins. It applies
+  to `say`, `say --batch`, serve's `say` and `say/batch`, MCP `cockpit_say`, the listener's claims and a ray's
+  provenance claim; `scope seed`, `scope seal` and `install` take no default. Go: `(*Cockpit).DefaultScope`
+  (resolve, and seed ahead of a claim), `cockpit.DefaultScopeOf`, and the optional backend port
+  `backend.BranchNamer` (the git backend implements it). **Opt-in:** without the switch nothing changes, and
+  existing unscoped claims stay where they are; `cockpit init` writes the switch for a new git repository.
+
 ## v0.5.31 — 2026-12-14
 
 Modules and reading past. A module may propose a publish's corpus when none is given (ADR-032, proposed; #633),

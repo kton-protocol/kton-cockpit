@@ -131,6 +131,17 @@ type CheckoutReader interface {
 	Checkout(ctx context.Context, r Repo) (Checkout, error)
 }
 
+// BranchNamer says which branch a repository writes on now (ADR-031 item 4): the branch whose scope a claim
+// that names no scope goes into when claims.defaultScope is "branch". It is asked on every write and its answer
+// is never cached. A backend without one (local, improve) has no branches, and the caller refuses
+// scope.nobranch.
+type BranchNamer interface {
+	// CurrentBranch is the branch written on: git answers repo.branch when the configuration names it (Bind
+	// checked it is the one checked out), else the branch checked out, an unborn one included. No branch (a
+	// detached HEAD) is an error; an empty answer counts as none.
+	CurrentBranch(ctx context.Context, r Repo) (string, error)
+}
+
 // CommitPusher pushes exactly one named commit to the shared place (ADR-029): the commit and its ancestors after
 // since, and nothing after it, onto the bound remote's branch, only while that branch stands at since.
 // A backend without one (local, improve) has no such notion, and the caller refuses push.unsupported.

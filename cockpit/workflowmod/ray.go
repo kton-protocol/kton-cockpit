@@ -228,6 +228,11 @@ func (pkgs) PublishRay(ctx context.Context, cfg *config.Config, in cockpit.Publi
 		return nil, cockpit.Refuse("ray.exists", "SPEC §7.6", "%s already exists — an extracted package is written new, never over an old one", rp.Dir)
 	}
 
+	// The ray's claim names no scope, so it takes the default (ADR-031 item 6): no branch is refused here,
+	// before the package is written or anything is signed.
+	if _, err := cockpit.DefaultScopeOf(ctx, cfg); err != nil {
+		return nil, err
+	}
 	r := binaries.New(cfg)
 	if err := cockpit.UnlockKeys(r, cfg.NektonKey); err != nil {
 		return nil, err
@@ -275,12 +280,19 @@ func (pkgs) PublishRay(ctx context.Context, cfg *config.Config, in cockpit.Publi
 	}
 	shareRejected, sha := rev.Rejected, rev.ID
 
-	claimID, err := r.Annotate(ctx, rayID, rayTemplate, map[string]string{
+	// Through SayIn, under the claims lock: the claim goes where a claim that names no scope goes (unscoped,
+	// or its branch's scope, which SayIn finds or seeds and this commit carries).
+	unlockClaims, err := r.LockClaims()
+	if err != nil {
+		return nil, cockpit.Refuse("store", "", "the package is written but recording where it came from failed: %v", err)
+	}
+	claimID, err := cockpit.SayIn(ctx, cfg, r, cfg.NektonKey, rayID, rayTemplate, map[string]string{
 		"bundle":    bundleID,
 		"sources":   strings.Join(derived, " "),
 		"reference": choice.Reference,
 		"dir":       rp.Dir,
-	}, cfg.NektonKey, nil)
+	}, "")
+	unlockClaims()
 	if err != nil {
 		return nil, cockpit.Refuse("kernel", "", "the package is written but recording where it came from failed: %v", err)
 	}

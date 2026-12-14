@@ -161,6 +161,10 @@ type Verbs struct {
 	Identity bool `json:"identity,omitempty"`
 }
 
+// DefaultScopeBranch is claims.defaultScope's one value: a claim that names no scope goes into the scope
+// branch/<b> of the branch written on (ADR-031).
+const DefaultScopeBranch = "branch"
+
 type Claims struct {
 	AllowedTemplates []string `json:"allowedTemplates"`
 
@@ -177,6 +181,11 @@ type Claims struct {
 	// session does. Empty is the default, and a claim written without naming a scope stands on
 	// its own — which stays the common case.
 	Scopes map[string]string `json:"scopes,omitempty"`
+
+	// DefaultScope is where a claim that names no scope goes (ADR-031). "" (the default): it stands on its
+	// own, unscoped. "branch": into the scope branch/<b> of the branch written on now, as the backend names
+	// it, found or seeded on first use with the key that signs. A rule, never a scope's or a branch's name.
+	DefaultScope string `json:"defaultScope,omitempty"`
 
 	// AllowedPackages are the installed packages whose templates and queries this cockpit uses, by
 	// package id (the hash of the package's seed). The operator names packages, not every template:
@@ -936,6 +945,10 @@ func validate(raw *Raw) error {
 	}
 	if raw.Index.Kind == "oxigraph" && raw.Index.URL == "" && raw.Query.Image == "" {
 		return fmt.Errorf("index.kind \"oxigraph\" needs query.image (the Oxigraph image to start, pinned by digest) or index.url (one to connect to)")
+	}
+	if d := raw.Claims.DefaultScope; d != "" && d != DefaultScopeBranch {
+		return fmt.Errorf("claims.defaultScope is %q; the one rule there is is %q (a claim that names no scope goes into its branch's scope), "+
+			"and absent keeps such a claim unscoped", d, DefaultScopeBranch)
 	}
 	for name, id := range raw.Claims.Scopes {
 		if name == "" {
