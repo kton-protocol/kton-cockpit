@@ -3253,6 +3253,9 @@ if (selected("A")) {
     await seedAs("e2e-shared", "qa-decider-agent");
     const claim = await sayIn("branch/e2e-feat", "qa-requestor");
     await sayIn("branch/e2e-feat", "qa-decider-agent");
+    // the Scopes table lists scopes that hold claims: each key signs one into its own seed of the shared name
+    await sayIn("e2e-shared", "qa-requestor");
+    await sayIn("e2e-shared", "qa-decider-agent");
     await warm("repo");
     await closeEditors();
     await runCommand("kton workbench: open the architecture view");
