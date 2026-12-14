@@ -79,6 +79,8 @@
 //             "No rows for <it>, so showing all" (muted, next to the filter, gone once the reader picks); the reader can still pick All or another value. Example: "filterBy": "owner", "filterDefault": "$me"
 //   <column>Warn  a line after the column's value in the warning colour (<column>WarnTip: its tooltip), e.g. a federation source whose last pull failed
 //   narrowKeep the columns that stay on line 1 below 560 px (default: the first 2); the other line 1 columns move to line 2
+//   narrowLine2 the order of line 2 below 560 px (moved columns and line2's own); columns it does not name follow, as they were.
+//             Example: "narrowLine2": ["claims", "shared", "last"] puts a mark before a date, so the date is what gets cut
 //   cols      the columns on line 1 of a row (about 3 to 5); no tier option at all: the first 4 shown columns
 //   line2     "column|Label" (the label is optional): a muted second line under line 1, "label value · label value",
 //             wrapping; a row never has a third line
@@ -905,6 +907,12 @@ export function tiers(shown, o = {}, narrow = false, known = () => true) {
   } else if (narrow && line1.length > 2) {
     line2 = [...line1.slice(2).map((col) => ({ col, moved: true })), ...line2];
     line1 = line1.slice(0, 2);
+  }
+  // narrowLine2: the order of line 2 when narrow (the columns moved there and its own), the columns it does not name after them
+  // as they were; the part that matters can come before one that may be cut (a date last)
+  if (narrow && Array.isArray(o.narrowLine2) && o.narrowLine2.length) {
+    const at = (e) => { const i = o.narrowLine2.indexOf(e.col); return i < 0 ? o.narrowLine2.length : i; };
+    line2 = line2.map((e, i) => ({ e, i })).sort((a, b) => at(a.e) - at(b.e) || a.i - b.i).map((x) => x.e);
   }
   return { line1, line2, details };
 }

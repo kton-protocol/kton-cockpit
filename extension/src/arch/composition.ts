@@ -211,7 +211,7 @@ function scopeRows(r: ArchRead, inv: Inventory): { table: ArchTableData; notInSc
           seed: seeds.map(short).join(", "),
           allTemplates: here.map((w) => `${tplLabel(w.template)} ×${w.n}`).join(", "),
           keys: group ? keys.join(", ") : "",
-          shared: writers > 1 ? `· ${writers} writers use this name` : "",
+          shared: writers > 1 ? `${writers} writers use this name` : "",
           seeds: seeds.join(" "),
           chain: "",
           // a branch opens on all its seeds (by its label), any other row on its own seed
@@ -382,7 +382,7 @@ export function archComposition(o: ArchOptions): ArchBuilt {
   const cfgFail = failed("scopes-config", "The configured scopes", r.config);
   const scopeFail = failed("scopes-claims", "Claims per scope", r.scopes);
   for (const f of [cfgFail, scopeFail, failed("scopes-total", "The claim total", r.total), failed("scopes-owners", "Scope owners", r.owners)]) if (f) dataBlocks.push(f);
-  dataBlocks.push(blocksOf("scopes", "scopes", { title: "Scopes", cols: ["scope", "owner", "claims", "last"], line2: ["shared|"], details: ["allTemplates|Templates written here", "keys|Keys", "seed|Seed"], numeric: ["claims"], openAct: "target", emptyText: "The cockpit holds no scope here. Scopes declared in the configuration and scopes claims name appear here." }));
+  dataBlocks.push(blocksOf("scopes", "scopes", { title: "Scopes", cols: ["scope", "owner", "claims", "last"], line2: ["shared|"], narrowLine2: ["claims", "shared", "last"], details: ["allTemplates|Templates written here", "keys|Keys", "seed|Seed"], numeric: ["claims"], openAct: "target", emptyText: "The cockpit holds no scope here. Scopes declared in the configuration and scopes claims name appear here." }));
   const fedFail = failed("federations-read", "Federated sources", r.federation);
   if (fedFail) dataBlocks.push(fedFail);
   dataBlocks.push(blocksOf("federations", "federations", { title: "Federations", cols: ["source", "kind", "where", "readAt", "claims"], narrowKeep: ["source", "where", "readAt"], line2: [`problem|${FED_TEXT.problem}`], labels: [`where|${FED_TEXT.where}`, `readAt|${FED_TEXT.readAt}`], emptyText: "No federated sources in this registry. Read-only sources added with `cockpit federation add` appear here." }));

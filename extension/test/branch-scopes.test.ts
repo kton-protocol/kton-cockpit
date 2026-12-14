@@ -1,6 +1,6 @@
 // ADR-031 in the views (ui-design 14.12.): every scope labelled branch/<b> is one row "branch <b>" (one seed per signing key
 // is the design), counted once and opened on all its seeds; any other label several seeds share stays a row per seed,
-// marked "· n writers use this name"; a claim's scope line reads "branch <b>".
+// marked "n writers use this name" (muted line 2; the joiner sets the dots); a claim's scope line reads "branch <b>".
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { archComposition, type ArchOptions } from "../src/arch/composition.js";
@@ -64,10 +64,13 @@ test("a branch's seeds are one row 'branch <b>': claims summed, the newest time,
   assert.ok(!rows.some((x) => /^branch\//.test(x["scope"] ?? "")), "no row shows the raw branch/ label");
 });
 
-test("another label two seeds share stays two rows, each marked '· 2 writers use this name' and opened on its own seed", () => {
+test("another label two seeds share stays two rows, each marked '2 writers use this name' and opened on its own seed", () => {
   const rows = archComposition(opts(branchRead())).tables.scopes.rows.filter((r) => r["scope"] === "notes");
   assert.equal(rows.length, 2);
-  for (const r of rows) assert.equal(r["shared"], "· 2 writers use this name");
+  for (const r of rows) assert.equal(r["shared"], "2 writers use this name");
+  // narrow: the mark comes before the date on line 2, so the date is what gets cut (ui-design #636 B2)
+  const scopesBlock = JSON.stringify(archComposition(opts(branchRead())).decl);
+  assert.match(scopesBlock, /"narrowLine2":\["claims","shared","last"\]/);
   assert.deepEqual(rows.map((r) => r["target"]).sort(), [`arch:scope/${sc("d")}`, `arch:scope/${sc("f")}`]);
 });
 

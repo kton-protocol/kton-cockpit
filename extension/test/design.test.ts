@@ -409,6 +409,16 @@ test("design: narrowKeep keeps the named columns on line 1 below 560 px and move
   assert.deepEqual(m.tiers(cols, { cols }, true).line1, ["source", "kind"], "without narrowKeep: the first two, as before");
 });
 
+test("design: narrowLine2 orders line 2 below 560 px (moved columns and line2's own), the rest after as they were; wide is untouched", async () => {
+  const m = await media("viewers/rows/rows.js");
+  const cols = ["scope", "owner", "claims", "last"];
+  const o = { cols, line2: ["shared|"], narrowLine2: ["claims", "shared", "last"] };
+  assert.deepEqual(m.tiers(cols, o, true).line2.map((e: { col: string }) => e.col), ["claims", "shared", "last"], "the mark before the date, so the date is what gets cut");
+  assert.deepEqual(m.tiers(cols, { cols, line2: ["shared|"] }, true).line2.map((e: { col: string }) => e.col), ["claims", "last", "shared"], "without it: moved columns first, as before");
+  assert.deepEqual(m.tiers(cols, { ...o, narrowLine2: ["shared"] }, true).line2.map((e: { col: string }) => e.col), ["shared", "claims", "last"], "unnamed columns follow in their order");
+  assert.deepEqual(m.tiers(cols, o, false).line2.map((e: { col: string }) => e.col), ["shared"], "wide: line 2 is line2's own");
+});
+
 test("design: every notice (the head's own-remote line included) wraps anywhere and may shrink, so a long remote never scrolls the head sideways", async () => {
   const { readFileSync } = await import("node:fs");
   const css = readFileSync(join(process.cwd(), "media", "workbench", "design", "workbench.css"), "utf8");

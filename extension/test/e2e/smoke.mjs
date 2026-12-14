@@ -3278,7 +3278,7 @@ if (selected("A")) {
     // the mark is the row's muted line 2: the tr under it (the rows block's second line), its span of the column "shared"
     const marks = [];
     for (let i = 0; i < (await shared.count()); i++) marks.push((((await shared.nth(i).locator("xpath=following-sibling::tr[1]").locator('span[data-col="shared"]').first().textContent({ timeout: 5000 }).catch(() => "")) ?? "").replace(/\s+/g, " ").trim()));
-    check(marks.length === 2 && marks.every((m) => /2 writers use this name/.test(m)), "each says · 2 writers use this name, on its line 2", "twice", marks);
+    check(marks.length === 2 && marks.every((m) => /^2 writers use this name$/.test(m.replace(/^\s*/, ""))), "each says 2 writers use this name on its line 2, with no dot of its own", "twice", marks);
     // the shot at full width and at 400 px with the sidebars closed (fitAt), each checked for sideways scrolling
     await shot("a-branch-scopes", { sel: "table[data-area-table]", text: "branch e2e-feat" });
     // Open on the branch row reads both seeds: both keys' claims in one list
