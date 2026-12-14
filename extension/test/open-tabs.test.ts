@@ -210,3 +210,31 @@ test("the CLI transport finds session open in the real help and turns the module
   assert.deepEqual(warns, [refusedOpenText("lane-a", "session.busy", "lane-a is in a turn; left running")]);
   assert.match(warns[0] ?? "", /it is working/);
 });
+
+// kton-review #628: the module's `session handover` prints nothing on success; the transport takes that as done
+test("a handover that prints nothing is done, not 'the answer is not JSON'; its error line is still a refusal", async () => {
+  const { mkdtempSync, writeFileSync, chmodSync } = await import("node:fs");
+  const { join } = await import("node:path");
+  const { tmpdir } = await import("node:os");
+  const { CliTransport } = await import("../src/transport/cli.js");
+  const { probe } = await import("./helpers.js");
+  const dir = mkdtempSync(join(tmpdir(), "handover-"));
+  writeFileSync(join(dir, "help.txt"), probe("session-help-c96c0886.stdout"));
+  writeFileSync(join(dir, "version.json"), probe("version-json-c96c0886.stdout"));
+  const bin = join(dir, "cockpit");
+  writeFileSync(bin, [
+    "#!/bin/sh",
+    'd=$(dirname "$0")',
+    'case "$1 $2 $3" in',
+    '  "version --json "*) cat "$d/version.json" ;;',
+    '  "session help "*) cat "$d/help.txt" ;;',
+    '  "session handover lane-a") exit 0 ;;',
+    '  "session handover lane-b") echo "cockpit: session.held: lane-b is held by the editor (pid 7)" >&2; exit 1 ;;',
+    '  *) echo "cockpit: unknown $*" >&2; exit 1 ;;',
+    "esac",
+  ].join("\n") + "\n");
+  chmodSync(bin, 0o755);
+  const t = new CliTransport({ executable: bin, cwd: dir });
+  assert.deepEqual(await t.sessionHandover("lane-a", 42), { ok: true, value: {} });
+  assert.deepEqual(await t.sessionHandover("lane-b"), { ok: false, refusal: { code: "session.held", reason: "lane-b is held by the editor (pid 7)" } });
+});

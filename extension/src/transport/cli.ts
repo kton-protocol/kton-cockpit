@@ -149,12 +149,14 @@ export class CliTransport implements Transport {
   }
 
   /** Map one run to an Outcome: 0 → parsed value, 2 → refusal, anything else → TransportError. */
-  private async outcome<T>(args: readonly string[], check: (v: unknown) => T): Promise<Outcome<T>> {
+  private async outcome<T>(args: readonly string[], check: (v: unknown) => T, silent?: { readonly value: T }): Promise<Outcome<T>> {
     const r = await this.run(args);
     if (r.code === 2) return { ok: false, refusal: parseRefusal(r) };
     if (r.code !== 0) {
       throw new TransportError(firstLine(r.stderr) || `exit ${String(r.code)}`, r.code, r.stderr);
     }
+    // a command that answers nothing when it succeeds (session handover): done, not "the answer is not JSON"
+    if (silent && r.stdout.trim() === "") return { ok: true, value: silent.value };
     let parsed: unknown;
     try {
       parsed = JSON.parse(r.stdout);
@@ -414,10 +416,10 @@ export class CliTransport implements Transport {
     );
     return this.sessionOpenKnown;
   }
-  private async sessionCall<T>(args: readonly string[], check: (v: unknown) => T): Promise<Outcome<T>> {
+  private async sessionCall<T>(args: readonly string[], check: (v: unknown) => T, silent?: { readonly value: T }): Promise<Outcome<T>> {
     if (!(await this.sessionOpenAvailable())) return { ok: false, refusal: { code: SESSION_OPEN_UNAVAILABLE, reason: "this cockpit cannot open a session in a tab (no feature session-open)" } };
     try {
-      return await this.outcome(["session", ...args], check);
+      return await this.outcome(["session", ...args], check, silent);
     } catch (e) {
       // the module says no as an error (exit 1, "cockpit: session.busy: <reason>" on stderr), not as a refusal (exit 2)
       const r = e instanceof TransportError ? sessionRefusal(e.stderr) : undefined;
@@ -432,7 +434,8 @@ export class CliTransport implements Transport {
     return this.sessionCall(["open", name], parseSessionOpened);
   }
   sessionHandover(name: string, waitPid?: number): Promise<Outcome<unknown>> {
-    return this.sessionCall(["handover", name, ...(waitPid !== undefined ? ["--wait-pid", String(waitPid)] : [])], (v) => v);
+    // the module prints nothing when tmux took the session back (kton-review #628): that is done
+    return this.sessionCall(["handover", name, ...(waitPid !== undefined ? ["--wait-pid", String(waitPid)] : [])], (v) => v, { value: {} });
   }
   sessionRelease(node: string): Promise<Outcome<unknown>> {
     return this.sessionCall(["release", node], (v) => v);

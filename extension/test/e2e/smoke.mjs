@@ -2966,6 +2966,11 @@ if (seed.w?.proposal && selected("W")) {
       check(true, "the status bar says: core-1 handed back · 2 posts waited, it wakes once");
       const back = logLines().slice(2);
       check(/^session handover core-1 --wait-pid \d+$/.test(back[0] ?? "") && back[1] === "session release core-1" && back.length === 2, "closing the tab handed it back with the tab's process, then released the take", ["session handover core-1 --wait-pid <pid>", "session release core-1"], back);
+      // the module's handover prints nothing on success: the window must not call that a refusal
+      const winLog = () => {
+        try { return execFileSync("sh", ["-c", `cat "${WORK}"/cs/data/logs/*/exthost*/output_logging_*/*kton*workbench.log 2>/dev/null`], { encoding: "utf8" }); } catch { return ""; }
+      };
+      check(!/session core-1: hand back to tmux was refused/.test(winLog()), "the window does not log the handover as refused (it printed nothing: done)");
       await waitFor("the row without the held description", async () => (await rowCount("open in a tab here")) === 0, 30000);
       check(true, "the row no longer says open in a tab here");
     } finally {

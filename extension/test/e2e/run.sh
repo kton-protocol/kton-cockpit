@@ -209,7 +209,7 @@ fi
 if [ "\$1" = ask ]; then printf '%s\\n' "\$*" >> "$WORK/faults/asks.log"; fi
 if [ "\$1" = ask ] && [ "\$MODE" = ask-garbage ]; then echo "this is not json"; exit 0; fi
 # TEST ONLY: stand-ins for the session module's open (kton-cockpit #613), which the e2e's cockpit build does not have (flow W step 25):
-# while $WORK/faults/session-open exists, \`session help\` lists open, and take, open, handover and release answer in the module's shapes
+# while $WORK/faults/session-open exists, \`session help\` lists open, and take, open, handover and release answer in the module's shapes (handover prints nothing, as the module does)
 # (each logged to faults/session.log); with faults/session-open-refuse, open says no as the module does (exit 1, its error line).
 if [ "\$1" = session ] && [ -e "$WORK/faults/session-open" ]; then
   case "\${2:-}" in
@@ -220,7 +220,7 @@ if [ "\$1" = session ] && [ -e "$WORK/faults/session-open" ]; then
     take) printf '{"take":"t1","node":"%s","by":"%s","since":"now"}\\n' "\$3" "\$5"; exit 0;;
     open) if [ -e "$WORK/faults/session-open-refuse" ]; then echo "cockpit: session.busy: \$3 is in a turn; left running" >&2; exit 1; fi
       printf '{"dir":"%s","id":"c0ffee","program":"sh","args":["-c","echo session-tab-open; exec sleep 600"]}\\n' "$WORK/repo-w"; exit 0;;
-    handover) echo '{}'; exit 0;;
+    handover) exit 0;;
     release) printf '{"released":"%s","free":["%s"],"kept":{"%s":2}}\\n' "\$3" "\$3" "\$3"; exit 0;;
   esac
 fi
