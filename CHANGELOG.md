@@ -24,6 +24,16 @@
 
 ### Fixed
 
+- **`publish` refuses a corpus entry that is no whole id or IRI** (SPEC §7.1): `publish --corpus ""` (and Go
+  `PublishRequest.Corpus`, MCP `cockpit_publish`) was accepted and recorded `{"corpus":[""]}` as the result's
+  basis; bare hex, a short id or other text was recorded the same way, a basis that links to nothing. A corpus
+  entry now takes a whole id (`sha256:` and 64 hex digits) or an IRI, as a ref field of `say` does; anything else
+  is refused as `argument` (exit 2) before anything is written, naming the entry (`corpus entry N = "…"`), and a
+  short id or bare hex that one record or claim of this repository's registry begins with is answered with that
+  whole id. A CURIE is not taken here (no kernel resolves the corpus manifest).
+  **Migration:** a caller that passed a short id, bare hex, a CURIE, a path or free text as a corpus entry passes
+  the whole id or an IRI instead; one that passed an empty entry leaves it out.
+
 - **A record's material is never answered as empty when the union can't be read** (listed in #570): a foton's
   material across the union (`MaterialForFoton`: its locators for `Foton`, `ask` and `run new --from`, the
   environment it ran in) returned nothing at all, the own registry's included, when the union's inputs could not
