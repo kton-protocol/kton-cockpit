@@ -53,7 +53,8 @@ is derived at run time, not stored.
 
 3. **Seeded on first use, as part of the write.** When none is found, the write seeds `branch/<b>` with the
    signing key (no parent), then chains the claim onto it; seed and claim are committed together. The answer's
-   `chain` names the scope and says `seeded: true`, and the command line prints one line on stderr. This
+   `chain` names the scope and says `seeded: true`, and the command line prints one line on stderr, once: "claims on branch <b> go to its own scope (started
+   now)". This
    amends SPEC §8.5's "seeding is an operator action": the operator's act is turning the rule on (item 1) and
    creating the branch (a git act); the seed itself fixes nothing beyond its name and signer, as `install`'s
    does. A seed that cannot be committed leaves the scope opened, as `scope seed` does; the next write finds it.
@@ -62,8 +63,8 @@ is derived at run time, not stored.
    (`CurrentBranch(ctx, repo) (string, error)`), read on every write, never cached. The git backend answers the
    configured `repo.branch` (the checked-out branch must be it, ADR-027 item 2), else the branch checked out
    (an unborn branch counts). Detached HEAD, a backend without the port (`local`, improve) and an empty answer
-   are refused as **`scope.nobranch`**, before anything is signed: "claims.defaultScope is branch, but this
-   checkout is on no branch (detached HEAD); name a scope (`--scope <name>`) or check out a branch". The rule
+   are refused as **`scope.nobranch`**, before anything is signed: the answer first: "Not on a branch (detached
+   HEAD): name a scope with --scope <name>, or check out a branch." The rule
    never falls back to unscoped: a claim landing somewhere other than the user expects is what the rule exists
    to prevent. A CI job on a detached checkout names `--scope` or runs without the rule.
 
@@ -126,6 +127,20 @@ is derived at run time, not stored.
 
 - `ask scope` without a name reading the current branch's scopes (a later convenience).
 - A promote verb (MH 14.12.: merging is git's).
+
+## User-facing side (ui-design review, 14.12.)
+
+ui-design reviewed the draft from the user side and answers the open questions below as:
+
+- **Q1:** the opt-in is the way in, but a recorder user never has to know it: `cockpit init` writes
+  `claims.defaultScope: "branch"` for a git repository, and `cockpit recorder doctor` (cockpit-runtime's) reports
+  it ("claims go to your branch's scope: on/off", fix: the config line).
+- **Q2:** per signing key, provided every view and the recorder's story group scopes by the label `branch/<b>`
+  and show one "branch <b>", never a list of session scopes. The per-checkout option's warning between sessions of
+  one checkout would be noise nobody can act on.
+- **Q3:** the prefix stays fixed; views and tests rely on it.
+- **Q4:** a reused name continuing its old scope is acceptable; the story shows dates.
+- The wording of the seeding line and of `scope.nobranch` (items 3 and 4) is ui-design's.
 
 ## Open questions for MH
 
