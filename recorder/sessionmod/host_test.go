@@ -958,3 +958,24 @@ func TestOpenHandsTheConversationToAWindow(t *testing.T) {
 		t.Fatal("not back in tmux after handover")
 	}
 }
+
+// A turn that ends on an API error fires StopFailure, not Stop: the session is idle again and its kept wakes
+// go in (persona-christof, 14.12.: busy stayed set and the wakes waited).
+func TestATurnEndingOnAnAPIErrorFreesTheSession(t *testing.T) {
+	h := host(t, fake{})
+	pane, pid := started(t, h)
+	hook(t, h, pid, pane, "UserPromptSubmit")
+	if r, _ := h.Wake("a", "kept"); r != "queued: busy" {
+		t.Fatalf("wake while busy = %q", r)
+	}
+	hook(t, h, pid, pane, "StopFailure")
+	if st, _ := h.Who("a"); st.Busy {
+		t.Fatalf("busy after StopFailure: %+v", st)
+	}
+	if r, err := h.Flush("a"); r != "arrived" || err != nil {
+		t.Fatalf("flush after StopFailure = %q, %v", r, err)
+	}
+	if !strings.Contains(string(HookSettings("hook")), "StopFailure") {
+		t.Errorf("the hook settings do not ask for StopFailure")
+	}
+}
