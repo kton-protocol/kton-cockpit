@@ -285,7 +285,10 @@ export function buildTree(slot: number, p: PlacedTree, read: TreeRows, ctx: { me
     const groups = new Map<string, Row[]>();
     for (const r of rows) groups.set(r[col] ?? "", [...(groups.get(r[col] ?? "") ?? []), r]);
     nodes = [...groups].map(([v, rs]) => {
-      const group = { id: `slot${slot}:parent:${v}`, label: v === "" ? "(none)" : v, children: rs.map(leaf) };
+      // a lane of a counting tree whose only rows are repositories that cannot be read has nothing to show below it (its tooltip has the reasons): a leaf, no arrow;
+      // a lane with commits waiting (or reviewed ones) and an unreadable repository keeps its children
+      const bare = p.tree.count === "waiting" && rs.every((r) => (r["status"] ?? "") === "unavailable");
+      const group = { id: `slot${slot}:parent:${v}`, label: v === "" ? "(none)" : v, ...(bare ? {} : { children: rs.map(leaf) }) };
       if (p.tree.count !== "waiting") return { ...group, description: String(rs.length) };
       const { oldest, ...lane } = laneNode(rs, ctx.now?.() ?? Date.now(), p.countRows ?? {});
       oldests.set(group.id, oldest);
