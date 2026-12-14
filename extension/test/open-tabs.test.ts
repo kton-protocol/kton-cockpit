@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { OpenTabs, keptWakes, refusedOpenText, type OpenedTab, type SessionTabCalls, type TabHost } from "../src/sessions/open-tabs.js";
-import { parseSessionOpened, sessionHelpHasOpen } from "../src/transport/cli.js";
+import { parseSessionOpened, sessionHelpHasOpen, sessionRefusal } from "../src/transport/cli.js";
 import { SESSION_OPEN_UNAVAILABLE, cockpitHasSessionOpen, type Outcome, type SessionOpened } from "../src/transport/port.js";
 
 const OPENED: SessionOpened = { dir: "/work/lane-a", id: "c0ffee", program: "agent", args: ["--resume", "c0ffee"] };
@@ -133,6 +133,9 @@ test("session open is found by the feature word, or by a line starting with open
   assert.equal(cockpitHasSessionOpen(JSON.stringify({ features: ["session.open"] })), true);
   assert.equal(sessionHelpHasOpen({ stdout: "commands:\n  list ...\n  open <name> [--home H]: ...\n", stderr: "" }), true);
   assert.equal(sessionHelpHasOpen({ stdout: "", stderr: "usage:\n  take <node>\n  release <node>\n" }), false);
+  // the module's real help (kton-cockpit main c96c0886): each line names the full command
+  assert.equal(sessionHelpHasOpen({ stdout: "cockpit session — operator commands\n\n  cockpit session list       [--home H]: every session\n  cockpit session open       <name> [--home H]: hand its conversation to a window (JSON: dir, id, program, args)\n  cockpit session handover   <name> [--wait-pid P]\n", stderr: "" }), true);
+  assert.equal(sessionHelpHasOpen({ stdout: "  cockpit session list   [--home H]: every session, running or not\n  cockpit session handover <name>: continue it in tmux; the window may open it later\n", stderr: "" }), false);
 });
 
 // kton-review #611: a take the window did not make is not released by it
@@ -149,4 +152,61 @@ test("another window holds the session in a tab: our refused open does not relea
   await new OpenTabs(() => c, h, () => "window-a", () => {}).openTab("lane-x", "lane-x");
   assert.deepEqual(calls.filter((x) => !x.startsWith("take")), [], `window-a opened or released window-b's session: ${calls.join(", ")}`);
   assert.deepEqual(warns, ["Can't open lane-x now: it is held by window-b"]);
+});
+
+// the module says no as an error line (kton-cockpit main c96c0886: exit 1, "cockpit: session.busy: ..." on stderr)
+test("a session module error line is a refusal with its code; other errors are not", () => {
+  assert.deepEqual(sessionRefusal("cockpit: session.busy: lane-a is in a turn; left running\n"), { code: "session.busy", reason: "lane-a is in a turn; left running" });
+  assert.deepEqual(sessionRefusal("cockpit: session.node-unknown: \"x\" is not a node of the tree (session tree lists them)"), { code: "session.node-unknown", reason: "\"x\" is not a node of the tree (session tree lists them)" });
+  assert.equal(sessionRefusal("cockpit: open /x: permission denied"), undefined);
+  assert.equal(sessionRefusal(""), undefined);
+});
+
+test("a take that throws warns and opens nothing", async () => {
+  const calls: string[] = [];
+  const warns: string[] = [];
+  const c: SessionTabCalls = {
+    sessionTake: async () => { calls.push("take"); throw new Error("cockpit timed out"); },
+    sessionOpen: async (n) => (calls.push(`open ${n}`), { ok: true, value: { dir: "/d", id: "i", program: "p", args: [] } }),
+    sessionRelease: async (n) => (calls.push(`release ${n}`), { ok: true, value: {} }),
+  };
+  const h: TabHost = { openTab: () => { throw new Error("no tab expected"); }, warn: (t) => void warns.push(t), status: () => {}, log: () => {} };
+  await new OpenTabs(() => c, h, () => "window-a", () => {}).openTab("lane-x", "lane-x");
+  assert.deepEqual(calls, ["take"]);
+  assert.deepEqual(warns, ["Can't open lane-x now: cockpit timed out"]);
+});
+
+// against the module's real words (kton-cockpit main c96c0886): its help, its version, and a no as an error line
+test("the CLI transport finds session open in the real help and turns the module's error line into the refusal words", async () => {
+  const { mkdtempSync, writeFileSync, chmodSync } = await import("node:fs");
+  const { join } = await import("node:path");
+  const { tmpdir } = await import("node:os");
+  const { CliTransport } = await import("../src/transport/cli.js");
+  const { probe } = await import("./helpers.js");
+  const dir = mkdtempSync(join(tmpdir(), "sessopen-"));
+  writeFileSync(join(dir, "help.txt"), probe("session-help-c96c0886.stdout"));
+  writeFileSync(join(dir, "version.json"), probe("version-json-c96c0886.stdout"));
+  const bin = join(dir, "cockpit");
+  writeFileSync(bin, [
+    "#!/bin/sh",
+    'd=$(dirname "$0")',
+    'case "$1 $2" in',
+    '  "version --json") cat "$d/version.json" ;;',
+    '  "session help") cat "$d/help.txt" ;;',
+    '  "session take") printf \'{"take":"t1","node":"%s","by":"%s","since":"now"}\\n\' "$3" "$5" ;;',
+    '  "session open") echo "cockpit: session.busy: $3 is in a turn; left running" >&2; exit 1 ;;',
+    '  "session release") printf \'{"released":"%s","free":["%s"]}\\n\' "$3" "$3" ;;',
+    '  *) echo "cockpit: unknown $*" >&2; exit 1 ;;',
+    "esac",
+  ].join("\n") + "\n");
+  chmodSync(bin, 0o755);
+  const t = new CliTransport({ executable: bin, cwd: dir });
+  assert.equal(await t.sessionOpenAvailable(), true);
+  const opened = await t.sessionOpen("lane-a");
+  assert.deepEqual(opened, { ok: false, refusal: { code: "session.busy", reason: "lane-a is in a turn; left running" } });
+  const warns: string[] = [];
+  const h: TabHost = { openTab: () => { throw new Error("no tab expected"); }, warn: (x) => void warns.push(x), status: () => {}, log: () => {} };
+  await new OpenTabs(() => t, h, () => "window-a", () => {}).openTab("lane-a", "lane-a");
+  assert.deepEqual(warns, [refusedOpenText("lane-a", "session.busy", "lane-a is in a turn; left running")]);
+  assert.match(warns[0] ?? "", /it is working/);
 });

@@ -70,7 +70,7 @@ export class OpenTabs {
     if (this.open.has(session)) return;
     const c = this.calls();
     if (!c.sessionTake || !c.sessionOpen || !c.sessionRelease) return this.host.warn(`Can't open ${lane} in a tab: this cockpit has no session open`);
-    const taken = await c.sessionTake(session, this.identity());
+    const taken = await c.sessionTake(session, this.identity()).catch((e: unknown) => ({ ok: false as const, refusal: { code: "error", reason: e instanceof Error ? e.message : String(e) } }));
     if (!taken.ok) return this.host.warn(taken.refusal.code === SESSION_OPEN_UNAVAILABLE ? `Can't open ${lane} in a tab: this cockpit has no session open` : `Can't open ${lane} now: ${taken.refusal.reason}`);
     // the module answers the take that already covers the node, whoever made it: only a take of this window on this node is ours to end
     const t = taken.value as { node?: unknown; by?: unknown } | null;

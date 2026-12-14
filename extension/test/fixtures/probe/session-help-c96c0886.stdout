@@ -1,0 +1,19 @@
+cockpit session — operator commands of the session module (CLI only)
+
+  cockpit session list       [--home H]: every session, running or not, owner, busy, attached, pending (JSON)
+  cockpit session who        <name> [--home H]: one session's state (JSON)
+  cockpit session adopt      <name> <dir> [id] [--hooks] [--home H]: record a session (newest conversation of dir if no id), trust the folder; --hooks writes its hook settings
+  cockpit session start      <name> [--fresh] [--home H]: run it in its own tmux session, resuming its conversation
+  cockpit session attach     <name> [--print] [--home H]: show it in this terminal (--print: the command line, JSON)
+  cockpit session wake       <name> <text> [--home H]: type text if it is idle and nobody is attached, else keep it for its next turn
+  cockpit session flush      <name> [--after S] [--home H]: deliver the kept wakes as one, if it can take them now (a stopped one keeps them); --after waits S seconds first
+  cockpit session stop       <name> [--home H]: end it (a person's word only; never protected, busy, with typed input or background tasks)
+  cockpit session fresh      <name> [text] [--home H]: start it over with a new conversation (the old id is kept)
+  cockpit session open       <name> [--home H]: hand its conversation to a window: end it in tmux at a clean point (never busy, with typed input, background tasks or a person attached) (JSON: dir, id, program, args)
+  cockpit session handover   <name> [--wait-pid P] [--home H]: continue it in tmux unless a live process holds it
+  cockpit session wakes      [<wake id>] [--home H]: the wakes with an id (a listen-ran's joined): which session, kept or delivered, when and how (JSON)
+  cockpit session tree       [--home H]: the control tree: groups and sessions, which take holds each, and the nodes or takes ignored (JSON)
+  cockpit session take       <node> [--as WHO] [--home H]: hold a node and everything below it: rule wakes are kept for its sessions until release (JSON: the take)
+  cockpit session release    <node> [--home H]: end the take of a node; the sessions free again get their kept wakes as one look (JSON: released, free: those sessions, kept: {session: wakes kept})
+  cockpit session hook       [--home H]: the program's hook (event JSON on stdin)
+  rule action session.wake   hole <session> (fixed; the claim's value is not used): wake that session with config.json's look line (queued; one per session at a time; a stopped session keeps it for its next start)
