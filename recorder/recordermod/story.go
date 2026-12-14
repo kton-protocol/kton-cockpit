@@ -113,9 +113,9 @@ func cmdStory(ctx context.Context, args []string) error {
 		return nil
 	}
 	fmt.Printf("%s  %s\n", s.Path, short(s.Hash))
-	name := func(id string) string { // a record's short id, and the foton it was published as
+	name := func(id string) string { // a record's short id, and the foton it was published as (the step's word)
 		if p, ok := s.PublishedAs[id]; ok {
-			return short(id) + " (published as " + short(p) + ")"
+			return short(id) + " (published as " + short(p) + ", from the step)"
 		}
 		return short(id)
 	}

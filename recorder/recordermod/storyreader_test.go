@@ -2,6 +2,7 @@ package recordermod
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -97,5 +98,53 @@ func TestTheStoryNamesThePublishersIDOfEveryRecordItMentions(t *testing.T) {
 		if got[k] != v {
 			t.Fatalf("publishedAs = %v, want %v", got, want)
 		}
+	}
+}
+
+// storyBackend keeps the step's words on the local record and knows the foton every record was published as.
+type storyBackend struct {
+	fakeBackend
+	words     StepWords
+	published map[string]string
+}
+
+func (b storyBackend) Story(_ context.Context, root, id string) (StepWords, error) {
+	w := StepWords{Published: b.published[id]}
+	if id == b.local {
+		w = b.words
+	}
+	return w, nil
+}
+
+// recorder story, end to end with a backend that rebuilt the records here: --json carries publishedAs for
+// the step and its based-on, and the text marks the publisher's id as the step's word, not signed here.
+func TestTheStoryCommandShowsThePublishersIDsAsTheSteps(t *testing.T) {
+	r := testrepo.New(t)
+	r.Use(t)
+	t.Chdir(r.Root)
+	r.Write(t, "models/run2.lst", "run2\n")
+	ctx := context.Background()
+	local := author(t, r, nil, []string{"models/run2.lst"}, "nmfe75 models/run2.mod models/run2.lst")
+	publisher := "sha256:" + strings.Repeat("ab", 32)
+	run1 := "sha256:" + strings.Repeat("cd", 32)
+	run1Published := "sha256:" + strings.Repeat("ef", 32)
+	SetResolver(storyBackend{fakeBackend: fakeBackend{alias: publisher, local: local},
+		words:     StepWords{BasedOn: run1, Published: publisher},
+		published: map[string]string{run1: run1Published}})
+	defer SetResolver(nil)
+
+	var s story
+	out := capture(t, func() error { return cmdStory(ctx, []string{"--json", "models/run2.lst"}) })
+	if err := json.Unmarshal([]byte(out), &s); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	if s.PublishedAs[local] != publisher || s.PublishedAs[run1] != run1Published || len(s.PublishedAs) != 2 {
+		t.Fatalf("publishedAs = %v, want %s and %s", s.PublishedAs, short(publisher), short(run1Published))
+	}
+
+	text := capture(t, func() error { return cmdStory(ctx, []string{"models/run2.lst"}) })
+	want := "based on   " + short(run1) + " (published as " + short(run1Published) + ", from the step)  (from the step)"
+	if !strings.Contains(text, want) {
+		t.Fatalf("the text does not mark the publisher's id as the step's:\nwant %q in\n%s", want, text)
 	}
 }
