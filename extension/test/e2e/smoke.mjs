@@ -3273,8 +3273,10 @@ if (selected("A")) {
     check(/^\S.* \+1$/.test(owner), "the owner names the branch's people (the first, +1), never one key alone", "<name> +1", owner);
     const shared = rowsNamed(/^\s*e2e-shared/);
     check((await shared.count()) === 2, "a name two keys seeded stays two rows", 2, await shared.count());
-    const sharedText = (await shared.allTextContents()).join(" | ").replace(/\s+/g, " ");
-    check((sharedText.match(/· 2 writers use this name/g) ?? []).length === 2, "each says · 2 writers use this name", "twice", sharedText.slice(0, 300));
+    // the mark is the row's muted line 2: the tr under it (the rows block's second line), its span of the column "shared"
+    const marks = [];
+    for (let i = 0; i < (await shared.count()); i++) marks.push((((await shared.nth(i).locator("xpath=following-sibling::tr[1]").locator('span[data-col="shared"]').first().textContent({ timeout: 5000 }).catch(() => "")) ?? "").replace(/\s+/g, " ").trim()));
+    check(marks.length === 2 && marks.every((m) => /2 writers use this name/.test(m)), "each says · 2 writers use this name, on its line 2", "twice", marks);
     const focus = { sel: "table[data-area-table]", text: "branch e2e-feat" };
     for (const width of [352, 1600]) await withViewport({ width, height: 900 }, async () => {
       await page.waitForTimeout(800);
