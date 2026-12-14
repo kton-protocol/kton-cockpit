@@ -27,7 +27,9 @@ const (
 	FeatureFederationPull = "federation.pull"
 )
 
-// Features lists this cockpit's features, in a fixed order.
+// Features lists the core's features, in a fixed order. A linked module adds its own (module.Module's
+// Features), which version --json and serve list after these; module.ReservedFeatures holds the same words,
+// so no module can declare one of them.
 func Features() []string {
 	return []string{FeatureSayBatch, FeatureSayStoredFields, FeatureIdentity, FeatureSayUnlessSaid, FeatureRuns, FeatureFederationPull}
 }

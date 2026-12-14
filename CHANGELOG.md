@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Added
+
+- **A module declares feature words** (SPEC §6): `module.Module` gains `Features []string`, stable words for what
+  the module can do (e.g. `session.open`), so a frontend offers a module's command only where the module is linked.
+  `version --json`, serve's `initialize` (`cockpit.features`) and serve's `version` list the core's words as before,
+  then the linked modules' words: modules by name, each module's words in the order it declares them.
+  `cockpit.Features()` stays the core's fixed list; `module.Features()` returns the modules'. `module.Register`
+  refuses (panics) a word that is not lowercase and dotted, is declared twice, is the core's
+  (`module.ReservedFeatures`) or is another module's, naming the word and both claimants.
+
 ### Changed
 
 - **`ask feed` and serve's events read past a federation source that cannot be read** (SPEC §9.8, SPEC §9.10, SPEC §12.5):

@@ -16,6 +16,8 @@
 //   - Words, the templates and named queries it brings (templates/<name>.json, queries/<name>.rq),
 //     compiled into the binary and so the same in every repository. They are admitted like a
 //     package's: only when the configuration names the module in claims.allowedModules.
+//   - Features, stable words for what the module can do (SPEC §6), which `version --json` and serve's
+//     version answers list after the core's, so a frontend can offer a module's command only where it is linked.
 //
 // This package imports nothing of the cockpit, so the core can consult it without a cycle.
 package module
@@ -26,6 +28,7 @@ import (
 	"fmt"
 	"io/fs"
 	"path"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -70,6 +73,11 @@ type Module struct {
 	// Actions are what a listen-rule may run instead of a workflow (ADR-026 amendment A1), by name: a rule
 	// names one as <module>.<name>. They run only from a rule, never from the command line or MCP.
 	Actions map[string]RuleAction
+	// Features are stable words for what the module can do that a frontend may need to know before it relies
+	// on it, like the core's (cockpit.Features): lowercase dotted words, e.g. "session.open". `version
+	// --json` and serve's version answers list them after the core's, in the order declared here. A word
+	// the core lists (ReservedFeatures) or another module declares is refused at registration.
+	Features []string
 }
 
 // RuleAction is a module's action (ADR-026 A1). Run gets the rule, the claim and the value the rule takes from it,
@@ -141,6 +149,16 @@ var ReservedMethods = []string{
 	"ui/list", "ui/cat", "show/snapshot", "federation/list", "federation/pull", "trust/list", "config/get", "doctor", "version", "identity",
 }
 
+// ReservedFeatures are the core's feature words (cockpit.Features, which cockpit's
+// TestFeatures_TheCoreWordsAreReserved keeps equal to this list). A module cannot declare one of them.
+var ReservedFeatures = []string{"say.batch", "say.stored-fields", "identity", "say.unless-said", "runs", "federation.pull"}
+
+// featureWord is the shape of a feature word: lowercase parts of letters, digits and dashes, joined by dots.
+var featureWord = regexp.MustCompile(`^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)*$`)
+
+// ValidFeature reports whether w has the shape of a feature word.
+func ValidFeature(w string) bool { return featureWord.MatchString(w) }
+
 var (
 	mu      sync.RWMutex
 	modules = map[string]Module{}
@@ -148,7 +166,8 @@ var (
 
 // Register adds a module. It is called from init, so a mistake is a programming error and panics:
 // a name taken twice or reserved by the core, a command named twice or without Run, a profile claimed
-// by two modules, or Words that do not read.
+// by two modules, a feature word that is malformed, the core's or claimed by two modules, or Words that
+// do not read.
 func Register(m Module) {
 	if err := register(m); err != nil {
 		panic("cockpit module: " + err.Error())
@@ -198,9 +217,28 @@ func register(m Module) error {
 			}
 		}
 	}
+	declared := map[string]bool{}
+	for _, f := range m.Features {
+		if !ValidFeature(f) {
+			return fmt.Errorf("module %q: the feature %q is not a feature word (lowercase, dotted, e.g. session.open)", m.Name, f)
+		}
+		if slices.Contains(ReservedFeatures, f) {
+			return fmt.Errorf("the feature %s is claimed by both the core and %q", f, m.Name)
+		}
+		if declared[f] {
+			return fmt.Errorf("module %q: the feature %s is declared twice", m.Name, f)
+		}
+		declared[f] = true
+		for _, other := range modules {
+			if slices.Contains(other.Features, f) {
+				return fmt.Errorf("the feature %s is claimed by both %q and %q", f, other.Name, m.Name)
+			}
+		}
+	}
 	if _, _, err := words(m); err != nil {
 		return fmt.Errorf("module %q: %w", m.Name, err)
 	}
+	m.Features = slices.Clone(m.Features)
 	modules[m.Name] = m
 	return nil
 }
@@ -222,6 +260,16 @@ func All() []Module {
 		out = append(out, m)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out
+}
+
+// Features returns the feature words of the registered modules: the modules by name, as All lists them,
+// each module's words in the order it declared them. The core's words are not among them.
+func Features() []string {
+	out := []string{}
+	for _, m := range All() {
+		out = append(out, m.Features...)
+	}
 	return out
 }
 
