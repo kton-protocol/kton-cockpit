@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -17,8 +18,8 @@ import (
 // up, in a folder of its own, never in the working folder (MH 14.12.): each step's delivered inputs are
 // fetched as it read them, the steps under it run first, and each step's outputs are compared with the bytes
 // it recorded. Per step: same, differs (which outputs), could-not-run (the tool, or why) or skipped (it rests
-// on a step that could not run). The answer line comes first. It signs nothing; --sign waits for the core's
-// reproduces claim over a rerun outside a run folder.
+// on a step that could not run). The answer line comes first. It signs nothing; --sign reruns the steps that
+// gave the same bytes as run folders where `cockpit run` runs and signs what reproduces there (reprosign.go).
 
 type reproStep struct {
 	ID      string   `json:"id"`
@@ -28,6 +29,8 @@ type reproStep struct {
 	Tool    string   `json:"tool,omitempty"` // could-not-run: the program not here
 	Reason  string   `json:"reason,omitempty"`
 	RestsOn []string `json:"restsOn"` // the steps of this run whose outputs it read
+	// Sign is what --sign did with a step that gave the same bytes here; absent without --sign.
+	Sign *signOutcome `json:"sign,omitempty"`
 }
 
 type reproAnswer struct {
@@ -48,14 +51,22 @@ func cmdReproduce(ctx context.Context, args []string) error {
 	if len(pos) != 1 {
 		return usage("reproduce")
 	}
-	if o.sign {
-		return &cockpit.Refusal{Code: "recorder.reproduce.sign", Reason: "recorder reproduce --sign: a reproduces claim over a rerun outside a run folder needs the core (asked of kton-cockpit); nothing was run. Run it without --sign: it signs nothing."}
-	}
 	c, err := open(ctx)
 	if err != nil {
 		return err
 	}
 	defer c.Close()
+	where := ""
+	if o.sign {
+		on, w, err := executionOn(ctx, c)
+		if err != nil {
+			return err
+		}
+		if !on {
+			return &cockpit.Refusal{Code: "recorder.reproduce.sign", Reason: "recorder reproduce --sign: a signed rerun runs where cockpit run runs, and nothing is configured to run it; nothing was run. Pin one with: cockpit pin <image> (or run it without --sign: it signs nothing)."}
+		}
+		where = w
+	}
 	root, err := repoRoot(ctx, c)
 	if err != nil {
 		return err
@@ -72,6 +83,13 @@ func cmdReproduce(ctx context.Context, args []string) error {
 		fmt.Printf("reproducing %s (%s) into %s\n", short(p.root.ID), p.root.Cmd, into)
 	}
 	ans := reproAnswer{Foton: p.root.ID, Into: into, Steps: reproduce(ctx, c, p, into)}
+	if o.sign {
+		var progress io.Writer
+		if !o.json {
+			progress = os.Stderr // one line per step as it starts: --sign roughly doubles the time
+		}
+		signSteps(ctx, c, root, ans.Steps, where, progress)
+	}
 	ans.Answer = reproLine(ans.Steps)
 	ids := map[string]bool{}
 	for _, s := range ans.Steps {
@@ -90,6 +108,13 @@ func cmdReproduce(ctx context.Context, args []string) error {
 			line += "  · differs: " + strings.Join(s.Differs, ", ")
 		case s.Reason != "":
 			line += "  · " + s.Reason
+		}
+		switch {
+		case s.Sign == nil:
+		case s.Sign.Signed:
+			line += "  · signed: " + s.Sign.Line
+		default:
+			line += "  · not signed: " + s.Sign.Why
 		}
 		fmt.Println(line)
 	}
@@ -301,11 +326,37 @@ func reproLine(steps []reproStep) string {
 	if k := n["skipped"]; k > 0 {
 		line += fmt.Sprintf(" · %d skipped", k)
 	}
+	signed, tried, why := 0, 0, []string{}
+	for _, s := range steps {
+		if s.Sign == nil {
+			continue
+		}
+		tried++
+		if s.Sign.Signed {
+			signed++
+		} else if w := shortWhy(s.Sign.Why); !contains(why, w) {
+			why = append(why, w)
+		}
+	}
+	if tried > 0 {
+		line += fmt.Sprintf(" · %d signed", signed)
+		if signed < tried {
+			line += fmt.Sprintf(" (%d not: %s)", tried-signed, strings.Join(why, "; "))
+		}
+	}
 	return line
 }
 
 // madeKey is where a step's output is and what it holds: a step reads it there.
 func madeKey(path, hash string) string { return path + "\x00" + strings.ToLower(hash) }
+
+// shortWhy is a reason not signed, for the answer line: up to its first colon.
+func shortWhy(w string) string {
+	if i := strings.Index(w, ":"); i > 0 {
+		return w[:i]
+	}
+	return w
+}
 
 func firstLine(s string) string {
 	if i := strings.IndexByte(s, '\n'); i >= 0 {
