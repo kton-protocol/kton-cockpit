@@ -2898,10 +2898,11 @@ if (seed.w?.proposal && selected("W")) {
     writeFileSync(on, "");
     writeFileSync(refuse, "");
     rmSync(slog, { force: true });
-    // the calls that change something (session help is logged too: it shows the rebuilt window asked)
-    const logLines = () => (existsSync(slog) ? readFileSync(slog, "utf8").split("\n").filter((l) => l && l !== "session help") : []);
+    // the calls that change something (version and session help are logged too: they show what the rebuilt window asked)
+    const logLines = () => (existsSync(slog) ? readFileSync(slog, "utf8").split("\n").filter((l) => l && l !== "session help" && !l.startsWith("version")) : []);
     const askedHelp = () => existsSync(slog) && readFileSync(slog, "utf8").split("\n").includes("session help");
-    // a changed kton.* setting rebuilds the window: its new transport asks session help again, now with open
+    const askedVersion = () => existsSync(slog) && readFileSync(slog, "utf8").split("\n").some((l) => l.startsWith("version"));
+    // a changed kton.* setting rebuilds the window: its new transport reads the version again, now with the word session.open
     const wsFile = `${WORK}/repo-w/.vscode/settings.json`;
     const wsBefore = existsSync(wsFile) ? readFileSync(wsFile, "utf8") : undefined;
     mkdirSync(`${WORK}/repo-w/.vscode`, { recursive: true });
@@ -2916,7 +2917,7 @@ if (seed.w?.proposal && selected("W")) {
       }, PT(60000));
       await actions.click();
       const item = page.locator(".quick-input-list .monaco-list-row", { hasText: "Open in a tab" }).first();
-      await item.waitFor({ timeout: 10000 });
+      await item.waitFor({ timeout: PT(30000) });
       const text = ((await item.textContent()) ?? "").replace(/\s+/g, " ");
       await item.click();
       return text;
@@ -2929,11 +2930,13 @@ if (seed.w?.proposal && selected("W")) {
       const head = page.locator(".pane-header", { hasText: "Surface sessions" }).first();
       await head.waitFor({ timeout: 60000 });
       if ((await rowCount("core-1")) === 0) await head.click();
-      await waitFor("the rebuilt window to ask session help", async () => askedHelp(), PT(60000));
-      check(true, "the rebuilt window asked session help (where it finds open)");
+      await waitFor("the rebuilt window to read the version", async () => askedVersion(), PT(60000));
+      check(true, "the rebuilt window read the version (where it finds session.open)");
       await waitFor("the session rows", async () => (await rowCount("core-1")) >= 1, 60000);
       // 1. refused: the module's no (exit 1, "cockpit: session.busy: …") in the refusal words, and the take is ended
       const offered = await pickOpen();
+      // the feature word decides: a cockpit that lists session.open is never asked session help (the fallback for builds without the word)
+      check(!askedHelp(), "the window found session.open among the feature words and did not ask session help", "no session help", existsSync(slog) ? readFileSync(slog, "utf8").split("\n").filter(Boolean) : []);
       check(/Open in a tab/.test(offered) && /CLI: cockpit session take core-1 --as /.test(offered), "Actions… offers 'Open in a tab' with its CLI line (take, then open)", "Open in a tab … CLI: cockpit session take core-1 --as …", offered);
       await toast(/Can't open core-1 now: it is working, try again when it's idle/).waitFor({ timeout: PT(30000) });
       check(true, "a refused open says why in the refusal words: Can't open core-1 now: it is working, try again when it's idle");
@@ -3300,9 +3303,8 @@ if (selected("A")) {
             return { w: e.getBoundingClientRect().width, s: need, line: (e.parentElement?.outerHTML ?? "").slice(0, 900) };
           }),
         );
-        console.log(`# A.6 at 400 px: ${JSON.stringify(marks400)}`);
         await page.screenshot({ path: `${OUT}/a-branch-scopes-measured-400.png` });
-        check(marks400.length === 2 && marks400.every((x) => x.s <= x.w + 0.01), "at 400 px the shared-name mark is whole on both rows (the date gives way)", "scrollWidth <= clientWidth", marks400);
+        check(marks400.length === 2 && marks400.every((x) => x.s <= x.w + 0.01), "at 400 px the shared-name mark is whole on both rows (the date gives way)", "the box at least the width the mark needs (fractional)", marks400);
       });
     } finally {
       await vsc("View: Toggle Primary Side Bar Visibility");

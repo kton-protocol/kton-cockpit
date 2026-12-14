@@ -211,6 +211,42 @@ test("the CLI transport finds session open in the real help and turns the module
   assert.match(warns[0] ?? "", /it is working/);
 });
 
+// v0.5.31 (kton-cockpit #617): the session build lists session.open among its feature words, the release build has no session module.
+// The word decides; session help is only the fallback for a build without it, so a word-listing build is never asked help.
+test("v0.5.31: the session build's feature word offers session open without asking help; the release build offers none", async () => {
+  const { mkdtempSync, writeFileSync, chmodSync, readFileSync, existsSync } = await import("node:fs");
+  const { join } = await import("node:path");
+  const { tmpdir } = await import("node:os");
+  const { CliTransport } = await import("../src/transport/cli.js");
+  const { probe } = await import("./helpers.js");
+  const run = async (fixture: string) => {
+    const dir = mkdtempSync(join(tmpdir(), "sessword-"));
+    writeFileSync(join(dir, "version.json"), probe(fixture));
+    const bin = join(dir, "cockpit");
+    writeFileSync(bin, [
+      "#!/bin/sh",
+      'd=$(dirname "$0")',
+      'echo "$*" >> "$d/calls.log"',
+      'case "$1 $2" in',
+      '  "version --json") cat "$d/version.json" ;;',
+      // the release build: no session module, so the session verb prints its usage and fails
+      '  "session help") echo "cockpit: unknown command session" >&2; exit 2 ;;',
+      '  *) echo "cockpit: unknown $*" >&2; exit 1 ;;',
+      "esac",
+    ].join("\n") + "\n");
+    chmodSync(bin, 0o755);
+    const offered = await new CliTransport({ executable: bin, cwd: dir }).sessionOpenAvailable();
+    const calls = existsSync(join(dir, "calls.log")) ? readFileSync(join(dir, "calls.log"), "utf8").split("\n").filter(Boolean) : [];
+    return { offered, calls };
+  };
+  const session = await run("version-json-session-v0.5.31.stdout");
+  assert.equal(session.offered, true, "cockpit-session v0.5.31 lists session.open");
+  assert.deepEqual(session.calls, ["version --json"], "the word decides: session help is not asked");
+  const release = await run("version-json-v0.5.31.stdout");
+  assert.equal(release.offered, false, "the release build has no session module");
+  assert.deepEqual(release.calls, ["version --json", "session help"], "without the word, help is the fallback, and it has none");
+});
+
 // kton-review #628: the module's `session handover` prints nothing on success; the transport takes that as done
 test("a handover that prints nothing is done, not 'the answer is not JSON'; its error line is still a refusal", async () => {
   const { mkdtempSync, writeFileSync, chmodSync } = await import("node:fs");

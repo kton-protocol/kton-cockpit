@@ -3,6 +3,7 @@
 // there are no events and the poll tick asks the feed from the last cursor. "Seen" is this window's own time: the cockpit records no
 // arrival time (so the label says "seen"). Nothing is written anywhere; the log lives in memory for the window.
 
+import { unreadOf, type UnreadSource } from "./unread.js";
 import type { Transport } from "./transport/port.js";
 import { claimTitle } from "./ui/claim.js";
 import { rowsOf } from "./ui/queries.js";
@@ -78,6 +79,12 @@ export class Incoming {
     private readonly t: Transport,
     private readonly now: () => number = Date.now,
     private readonly log: (line: string) => void = () => undefined,
+    /**
+     * The sources a feed page went past (kton-cockpit #608: `ask feed` answers from the rest and names them in `unreadSources`), and whether
+     * the page read the sources now (a page from a kept index did not, so it cannot say one is readable again). The area says them as a
+     * query's are (D15): a problem per source, one log line, cleared by a read that has them all.
+     */
+    private readonly onUnread: (list: readonly UnreadSource[], read: boolean) => void = () => undefined,
   ) {}
 
   /** Read what arrived since the last read: one at a time (a call during a read asks once more after it). */
@@ -122,6 +129,8 @@ export class Incoming {
         if (baseline && cursor) this.cursor = cursor;
         return;
       }
+      const v = out.value as { unreadSources?: unknown; index?: { kept?: unknown } };
+      this.onUnread(unreadOf(v.unreadSources), v.index?.kept !== true);
       const page = out.value.feed;
       if (!page || typeof page.cursor !== "string") {
         if (baseline && cursor) this.cursor = cursor;

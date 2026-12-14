@@ -1,0 +1,27 @@
+{
+  "cockpit": "v0.5.31",
+  "revision": "09262c0cf0b46a681f93215c812391599370abcd",
+  "go": "go1.25.0",
+  "kernels": [
+    {
+      "path": "kton.dev/kton",
+      "version": "v0.5.6"
+    },
+    {
+      "path": "kton.dev/nekton",
+      "version": "v0.5.6"
+    },
+    {
+      "path": "kton.dev/plankton",
+      "version": "v0.5.6"
+    }
+  ],
+  "features": [
+    "say.batch",
+    "say.stored-fields",
+    "identity",
+    "say.unless-said",
+    "runs",
+    "federation.pull"
+  ]
+}

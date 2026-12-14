@@ -254,7 +254,8 @@ export class PackagesArea {
   ) {
     path.host?.onChange(() => void this.hostConfigChanged());
     path.host?.sources?.setReviewsWaiting((spec, ref) => this.reviewsWaiting(spec, ref));
-    this.incoming = new Incoming(t, Date.now, (l) => ui.log(l));
+    // the sources a feed page went past are said as a query's are (kton-cockpit #608)
+    this.incoming = new Incoming(t, Date.now, (l) => ui.log(l), (list, read) => this.syncUnread(list, read));
   }
 
   /**
