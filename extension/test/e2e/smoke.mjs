@@ -3259,7 +3259,7 @@ if (selected("A")) {
     const f = await archFrame();
     const panel = await tab(f, "data");
     const scopesTable = panel.locator("table[data-area-table]").first();
-    const rowsNamed = (re) => scopesTable.locator("tbody tr[data-row]").filter({ has: page.locator('td[data-col="scope"]', { hasText: re }) });
+    const rowsNamed = (re) => scopesTable.locator("tbody tr[data-row]").filter({ has: f.locator('td[data-col="scope"]', { hasText: re }) });
     await until("the branch row", async () => (await rowsNamed(/^\s*branch e2e-feat\s*$/).count()) === 1, 120000);
     check(true, "the branch is one row: branch e2e-feat");
     check((await rowsNamed(/branch\/e2e-feat/).count()) === 0, "no row shows the raw label branch/e2e-feat");
