@@ -57,8 +57,9 @@ type PublishRequest struct {
 	// Corpus lists nekton claim or plankton foton refs (sha256:...) that this result's own
 	// reasoning drew on as its basis. When set, the cockpit records a small corpus manifest file
 	// as an extra foton input, so the reasoning-as-basis is itself a registered foton whose
-	// inputs are the touched nektons — never a silent re-attestation ("Lake bleibt Lake").
-	Corpus []string `json:"corpus,omitempty" jsonschema:"nekton claim or plankton foton refs (sha256:...) this reasoning drew on as its basis, if any"`
+	// inputs are the touched nektons — never a silent re-attestation ("Lake bleibt Lake"). An entry is
+	// a whole id (sha256: and 64 hex digits) or an IRI; anything else is refused (SPEC §7.1).
+	Corpus []string `json:"corpus,omitempty" jsonschema:"nekton claim or plankton foton refs (whole ids: sha256: and 64 hex digits) or IRIs this reasoning drew on as its basis, if any"`
 	// EnvRef names the execution environment this work actually ran in — the container image, nix
 	// store path, or run-server id. It is per-call because it varies per call: a session can work
 	// across many containers, so no configured value could be right for all of them.
@@ -194,6 +195,9 @@ func (c *Cockpit) Publish(ctx context.Context, in PublishRequest) (*PublishResul
 	}
 	if err := recordhook.Preflight(cfg); err != nil {
 		return nil, ModuleAbsentRefusal(err)
+	}
+	if err := checkCorpusRefs(ctx, cfg, in.Corpus); err != nil {
+		return nil, err
 	}
 	switch in.Kind {
 	case "", "foton":
@@ -626,6 +630,31 @@ func resolveEnvironment(cfg *config.Config, supplied string) (string, string) {
 			"the class %s — the cockpit records what it ran under, and will not record something else", supplied, conf)
 	}
 	return supplied, ""
+}
+
+// checkCorpusRefs refuses a corpus entry that names nothing a reader could follow (SPEC §7.1): each is a
+// record, claim or file named by its whole id (sha256: and 64 hex digits) or something named by IRI, as
+// a ref field of say takes (SPEC §8). An empty entry, bare hex, a short id or other text would be written
+// into the corpus manifest as it is and recorded as the basis of the result: a basis that links to
+// nothing. A short id, or bare hex, that one record or claim of this repository's registry begins with
+// is answered with that whole id, as say answers it; it is never completed in its place. Unlike a ref
+// field of say, a CURIE is not taken: say hands its value to the kernel, which resolves it through the
+// alias file and signs the IRI, while the corpus manifest is written by the cockpit as given and no
+// kernel resolves it.
+func checkCorpusRefs(ctx context.Context, cfg *config.Config, corpus []string) error {
+	for i, v := range corpus {
+		if isRefValue(v) {
+			// The entry is recorded as given, so a whole id must already be in the form a reader follows:
+			// the kernel's normal form (lower-case sha256: and hex, nothing around it), never one it would
+			// fold into that form (kton-review F1 on #619).
+			if canon, ok := core.NormalizeContentHash(v); ok && canon != v {
+				return Refuse("argument", "SPEC §7.1", "corpus entry %d = %q is not written as a whole id is recorded: write %s", i+1, v, canon)
+			}
+			continue
+		}
+		return Refuse("argument", "SPEC §7.1", "corpus entry %d = %q is not a whole id (sha256: and 64 hex digits) or an IRI%s", i+1, v, fullIDHint(ctx, cfg, v))
+	}
+	return nil
 }
 
 // checkCorpusCorroboration requires every record the caller names as a basis to have been produced

@@ -639,6 +639,18 @@ says how many it left out (`excludedDeclared`).
 > `TestPublish_ADeclaredStepSaysSoInItsRecord`, `TestReproductions_ADeclaredStepIsNoReproduction`,
 > `TestContainer_ADeclaredStepIsNotRun`, `TestContainer_ADeclaredStepRecordsNoImageItDidNotRunIn` (`-tags docker`).
 
+A corpus entry names what the result stands on: a record, claim or file by its whole id (`sha256:` and 64 hex
+digits), or something named by IRI, as a ref field of `say` takes (§8). The cockpit MUST refuse any other entry
+before anything is written, as `argument`, naming the entry: an empty one, bare hex, a short id or other text
+would be written into the corpus manifest as given and recorded as a basis that links to nothing. A short id, or
+bare hex, that one record or claim of this repository's registry begins with is answered with that whole id, as
+`say` answers it, and never completed in its place. Unlike a ref field of `say`, a CURIE is not taken: the corpus
+manifest is written as given, and no kernel resolves it through the alias file. For the same reason a whole id
+MUST already be in the kernel's normal form (lower-case `sha256:` and hex, nothing around it): one the kernel
+would fold into that form (`SHA256:`, upper-case hex, a trailing space) is refused, naming the normal form.
+
+> **Checked by:** `TestPublish_ACorpusEntryIsAWholeIDOrAnIRI`, `TestShellPublish_RefusesACorpusEntryThatIsNoWholeID`.
+
 A result that depended on state the record cannot pin (a host, a database, the network) says so with
 `conditions`, a list of `{kind, ref}` (`--condition KIND[=REF]`, repeatable, on `publish` and on both forms of
 `run`). The cockpit MUST write them as the foton's `protocol.conditions` exactly as `plankton author --statement
