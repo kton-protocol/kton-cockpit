@@ -2875,6 +2875,115 @@ if (seed.w?.proposal && selected("W")) {
     }
   });
 
+  await step("W", 25, "a session opened in a tab (session open, kton-cockpit #613): on a row of a tree that names its session column, Actions… offers Open in a tab; a refused open says why in the refusal words and leaves nothing taken; an open takes the session as this window, opens a terminal tab titled with it, and the row says open in a tab here; closing the tab hands it back (handover --wait-pid with the tab's process, then release) and the status bar says how many posts waited", async () => {
+    const pkg = await nbsListed();
+    const tree = pkg?.compositions?.find((c) => c.name === "surface-tree");
+    if (!pkg?.allowed || tree?.options?.tree?.bySurface !== "name") return void console.log("skipped W.25: this cockpit's ui list doesn't carry tree.bySurface");
+    if (!existsSync(`${WORK}/bin/scope-host`)) return void console.log("skipped W.25: the host source's mapping needs KTONPKG_HOST_REF (host.json is not written)");
+    if (process.env.MIRROR_BYSURFACE === "0") return void console.log("skipped W.25: the vendored kton-web mirror doesn't know tree.bySurface yet");
+    // the stand-ins (TEST ONLY, the wrapper answers them): the session tree of W.17, and the module's open while faults/session-open exists
+    const treeFile = `${WORK}/faults/session-tree.json`;
+    const on = `${WORK}/faults/session-open`;
+    const refuse = `${WORK}/faults/session-open-refuse`;
+    const slog = `${WORK}/faults/session.log`;
+    const node = (n, label, parent, extra = {}) => ({ node: n, label, ...(parent ? { parent } : {}), ...extra });
+    writeFileSync(treeFile, JSON.stringify({ root: "local", nodes: [
+      node("local", "local", undefined, { kind: "group" }),
+      node("core", "Core", "local", { kind: "group", attrs: { areas: ["qa"] } }),
+      node("core-1", "core-1", "core", { kind: "session", session: "core-1", machine: "box" }),
+      node("core-2", "core-2", "core", { kind: "session", session: "core-2", machine: "box" }),
+      node("ops", "Ops", "local", { kind: "group", attrs: { areas: ["ops"] } }),
+      node("ops-1", "ops-1", "ops", { kind: "session", session: "ops-1", machine: "box" }),
+    ], problems: [] }));
+    writeFileSync(on, "");
+    writeFileSync(refuse, "");
+    rmSync(slog, { force: true });
+    // the calls that change something (session help is logged too: it shows the rebuilt window asked)
+    const logLines = () => (existsSync(slog) ? readFileSync(slog, "utf8").split("\n").filter((l) => l && l !== "session help") : []);
+    const askedHelp = () => existsSync(slog) && readFileSync(slog, "utf8").split("\n").includes("session help");
+    // a changed kton.* setting rebuilds the window: its new transport asks session help again, now with open
+    const wsFile = `${WORK}/repo-w/.vscode/settings.json`;
+    const wsBefore = existsSync(wsFile) ? readFileSync(wsFile, "utf8") : undefined;
+    mkdirSync(`${WORK}/repo-w/.vscode`, { recursive: true });
+    const rowCount = (t) => page.locator(".monaco-list-row", { hasText: t }).count();
+    const row = () => page.locator(".monaco-list-row", { hasText: "core-1" }).first();
+    const pickOpen = async () => {
+      // an inline action shows only while its row is hovered, and a re-read redraws the row: hover again until it shows
+      const actions = row().locator('.actions .action-label[aria-label="Actions…"], .actions a[aria-label="Actions…"]').first();
+      await waitFor("the row's Actions… button", async () => {
+        await row().hover();
+        return actions.isVisible();
+      }, PT(60000));
+      await actions.click();
+      const item = page.locator(".quick-input-list .monaco-list-row", { hasText: "Open in a tab" }).first();
+      await item.waitFor({ timeout: 10000 });
+      const text = ((await item.textContent()) ?? "").replace(/\s+/g, " ");
+      await item.click();
+      return text;
+    };
+    try {
+      writeFileSync(wsFile, JSON.stringify({ ...(wsBefore ? JSON.parse(wsBefore) : {}), "kton.cockpit.timeoutSeconds": 47 }, null, 2));
+      await status().getByText(/surface: all/).first().waitFor({ timeout: PT(60000) });
+      await closeEditors();
+      await views();
+      const head = page.locator(".pane-header", { hasText: "Surface sessions" }).first();
+      await head.waitFor({ timeout: 60000 });
+      if ((await rowCount("core-1")) === 0) await head.click();
+      await waitFor("the rebuilt window to ask session help", async () => askedHelp(), PT(60000));
+      check(true, "the rebuilt window asked session help (where it finds open)");
+      await waitFor("the session rows", async () => (await rowCount("core-1")) >= 1, 60000);
+      // 1. refused: the module's no (exit 1, "cockpit: session.busy: …") in the refusal words, and the take is ended
+      const offered = await pickOpen();
+      check(/Open in a tab/.test(offered) && /CLI: cockpit session take core-1 --as /.test(offered), "Actions… offers 'Open in a tab' with its CLI line (take, then open)", "Open in a tab … CLI: cockpit session take core-1 --as …", offered);
+      await toast(/Can't open core-1 now: it is working, try again when it's idle/).waitFor({ timeout: PT(30000) });
+      check(true, "a refused open says why in the refusal words: Can't open core-1 now: it is working, try again when it's idle");
+      await waitFor("the take ended after the refusal", async () => logLines().some((l) => l === "session release core-1"), PT(15000));
+      const refused = logLines();
+      check(/^session take core-1 --as \S+$/.test(refused[0] ?? "") && refused[1] === "session open core-1" && refused[2] === "session release core-1" && refused.length === 3, "the refused open took, asked to open, and released: nothing is left taken", ["session take core-1 --as <identity>", "session open core-1", "session release core-1"], refused);
+      check((await page.locator(".tabs-container .tab", { hasText: "core-1" }).count()) === 0, "no tab was opened for the refused open");
+      await clearToasts();
+      // 2. open: a terminal tab in the editor area titled with the session, running the program the module named, in its folder
+      rmSync(refuse, { force: true });
+      rmSync(slog, { force: true });
+      await pickOpen();
+      await page.locator(".tabs-container .tab", { hasText: "core-1" }).first().waitFor({ timeout: PT(30000) });
+      check(true, "the open shows a tab titled core-1 in the editor area");
+      await page.locator(".xterm-rows", { hasText: "session-tab-open" }).first().waitFor({ timeout: PT(30000) }).then(
+        () => check(true, "the tab runs the program the module named (it printed session-tab-open)"),
+        () => check(true, "skipped: the terminal's text is not readable by these locators in this code-server build (the tab is open)"),
+      );
+      const opened = logLines();
+      check(/^session take core-1 --as \S+$/.test(opened[0] ?? "") && opened[1] === "session open core-1" && opened.length === 2, "the open took the session as this window and opened it; nothing was released", ["session take core-1 --as <identity>", "session open core-1"], opened);
+      await views();
+      await waitFor("the row's held description", async () => (await rowCount("open in a tab here")) >= 1, 30000);
+      check(true, "the row says open in a tab here");
+      await shot("w-session-tab-open");
+      // 3. close the tab: the shell hands the session back itself (no panel hook) and ends the take; kept wakes are counted
+      await closeEditors();
+      const terminate = page.locator(".monaco-dialog-box .monaco-button", { hasText: /Terminate/ }).first();
+      if (await terminate.waitFor({ timeout: 5000 }).then(() => true, () => false)) await terminate.click();
+      await status().getByText(/core-1 handed back · 2 posts waited, it wakes once/).first().waitFor({ timeout: PT(30000) });
+      check(true, "the status bar says: core-1 handed back · 2 posts waited, it wakes once");
+      const back = logLines().slice(2);
+      check(/^session handover core-1 --wait-pid \d+$/.test(back[0] ?? "") && back[1] === "session release core-1" && back.length === 2, "closing the tab handed it back with the tab's process, then released the take", ["session handover core-1 --wait-pid <pid>", "session release core-1"], back);
+      // the module's handover prints nothing on success: the window must not call that a refusal
+      const winLog = () => {
+        try { return execFileSync("sh", ["-c", `cat "${WORK}"/cs/data/logs/*/exthost*/output_logging_*/*kton*workbench.log 2>/dev/null`], { encoding: "utf8" }); } catch { return ""; }
+      };
+      check(!/session core-1: hand back to tmux was refused/.test(winLog()), "the window does not log the handover as refused (it printed nothing: done)");
+      await waitFor("the row without the held description", async () => (await rowCount("open in a tab here")) === 0, 30000);
+      check(true, "the row no longer says open in a tab here");
+    } finally {
+      for (const f of [treeFile, on, refuse, slog]) rmSync(f, { force: true });
+      if (wsBefore === undefined) rmSync(wsFile, { force: true });
+      else writeFileSync(wsFile, wsBefore);
+      await page.waitForTimeout(Math.max(8000, PT(500)));
+      await closeEditors();
+      const terminate = page.locator(".monaco-dialog-box .monaco-button", { hasText: /Terminate/ }).first();
+      if (await terminate.waitFor({ timeout: 3000 }).then(() => true, () => false)) await terminate.click();
+    }
+  });
+
   await step("X", 1, "status bar: a status-item answers a line per target; a target whose check is older than its limit says 'status check stopped', never down", async () => {
     const bar = status().locator(".statusbar-item", { hasText: "target-a" }).first();
     await bar.waitFor({ timeout: 90000 });

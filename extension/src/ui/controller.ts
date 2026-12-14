@@ -304,6 +304,7 @@ export class Workbench {
       );
       void this.t.sessionOpenAvailable?.().then((ok) => {
         this.tabsAvailable = ok;
+        host.log(ok ? "session open: offered (Open in a tab on session rows)" : "session open: not offered by this cockpit");
         if (!ok) return;
         this.sideBar?.rescope();
         // the surfaces were read before the answer came: release what this identity left now

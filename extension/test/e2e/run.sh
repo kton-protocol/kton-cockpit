@@ -208,6 +208,22 @@ fi
 # every ask is logged (what the narrowed-view step reads: which scopes a view's ask was narrowed to, and how often it asked)
 if [ "\$1" = ask ]; then printf '%s\\n' "\$*" >> "$WORK/faults/asks.log"; fi
 if [ "\$1" = ask ] && [ "\$MODE" = ask-garbage ]; then echo "this is not json"; exit 0; fi
+# TEST ONLY: stand-ins for the session module's open (kton-cockpit #613), which the e2e's cockpit build does not have (flow W step 25):
+# while $WORK/faults/session-open exists, \`session help\` lists open, and take, open, handover and release answer in the module's shapes (handover prints nothing, as the module does)
+# (each logged to faults/session.log); with faults/session-open-refuse, open says no as the module does (exit 1, its error line).
+if [ "\$1" = session ] && [ -e "$WORK/faults/session-open" ]; then
+  case "\${2:-}" in
+    help) printf '%s\\n' "\$*" >> "$WORK/faults/session.log"; echo "  cockpit session open       <name> [--home H]: hand its conversation to a window (JSON: dir, id, program, args)"; exit 0;;
+    take|open|handover|release) printf '%s\\n' "\$*" >> "$WORK/faults/session.log";;
+  esac
+  case "\${2:-}" in
+    take) printf '{"take":"t1","node":"%s","by":"%s","since":"now"}\\n' "\$3" "\$5"; exit 0;;
+    open) if [ -e "$WORK/faults/session-open-refuse" ]; then echo "cockpit: session.busy: \$3 is in a turn; left running" >&2; exit 1; fi
+      printf '{"dir":"%s","id":"c0ffee","program":"sh","args":["-c","echo session-tab-open; exec sleep 600"]}\\n' "$WORK/repo-w"; exit 0;;
+    handover) exit 0;;
+    release) printf '{"released":"%s","free":["%s"],"kept":{"%s":2}}\\n' "\$3" "\$3" "\$3"; exit 0;;
+  esac
+fi
 # TEST ONLY: a stand-in for the session module's control tree, which the e2e's cockpit build does not have (its recorder build does):
 # while $WORK/faults/session-tree.json exists, \`session tree\` prints it, in the shape \`cockpit session tree\` prints (kton-cockpit #481).
 if [ "\$1" = session ] && [ "\${2:-}" = tree ] && [ -e "$WORK/faults/session-tree.json" ]; then cat "$WORK/faults/session-tree.json"; exit 0; fi
