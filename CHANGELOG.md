@@ -4,7 +4,7 @@
 
 ### Added
 
-- **A module may propose a publish's corpus** (SPEC §7.1, ADR-032, proposed): `module.Module` gains an optional
+- **A module may propose a publish's corpus** (SPEC §7.1, ADR-032): `module.Module` gains an optional
   `Corpus func(ctx, module.CorpusAsk) ([]module.CorpusEntry, error)` (`CorpusAsk{Root, Cmd, Inputs, Outputs}`,
   `CorpusEntry{ID, Rule, Says}`). A publish with no corpus asks the hooks of the linked modules
   `claims.allowedModules` names, by name, before anything runs, is written or signed, and signs what they propose:
