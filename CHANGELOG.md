@@ -2,6 +2,68 @@
 
 ## Unreleased
 
+## v0.5.31 — 2026-12-14
+
+Modules and reading past. A module may propose a publish's corpus when none is given (ADR-032, proposed; #633),
+a module declares feature words that `version --json` and serve list after the core's (#617), and the reproduces
+claim of a run folder is the Go function `Cockpit.ReproducesFromRun`, which `say reproduces <folder>` calls (#635).
+`publish`
+refuses a corpus entry that is no whole id or IRI (#619). `ask feed` and serve's events read past a federation
+source that cannot be read and name it in `unreadSources` (#608), and a record's material is never answered as
+empty when the union can't be read (#602). Tests pin that a symlink named `.pub` in tier self is not taken by a
+write (#600) and that a source registry that is there but cannot be opened fails the material read (#606). kton
+stays pinned at v0.5.6, ktonpkg at v0.12.0. The session build gains `cockpit recorder restore`, `reproduce` and
+`doctor` and the session module `session open`, and the workbench opens a session as a tab (below). Reviewed by
+kton-review.
+
+### Migrating from v0.5.30
+
+- **`ask feed` past an unreadable source exits 0** (#608): an `ask feed` (CLI, JSON, MCP, Go `Ask`) that exited 2
+  because one federation source could not be read now answers from the rest, exits 0, and names the source in
+  `unreadSources` and once on stderr. serve's events keep flowing and send one `events/sourcePullFailed` per such
+  source. A caller that relied on the failure reads `unreadSources`.
+- **A corpus entry is a whole id or an IRI** (#619): `publish --corpus` with a short id, bare hex, a CURIE, a path
+  or free text is refused as `argument` (exit 2), an empty entry too; pass the whole id or an IRI.
+- **A publish with no corpus asks the linked modules' corpus hooks** (#633): a module `claims.allowedModules` names
+  that declares `Corpus` may propose the corpus of a publish given none; `--no-module-corpus` (JSON and MCP
+  `noModuleCorpus`) keeps the corpus exactly what was given.
+
+- **`say reproduces <folder>` refuses with exit 2** (#635): its errors (no record named, the folder not run, no
+  matching output, a folder outside the repository) are refusals now and exit 2 where they exited 1, with the same
+  reasons; the folder is named relative to the repository root. So does a run folder with no record of its own run
+  given to another `say` or to `ask`.
+
+### Session build (recorder/)
+
+- **`cockpit recorder restore`** puts back what a step read (#623); `restore --json` names the publisher ids
+  (`publishedAs`, #626).
+- **`cockpit recorder reproduce <foton> [--into DIR] [--json]`** reruns a step and every step it rests on in a
+  folder of its own and compares the outputs by hash (#634).
+- **`cockpit recorder doctor`, step 1**: how work can be recorded here (place, install checks, readiness, presence,
+  count, writability; `--json`) (#614).
+- **The check-out with a backend**: a backend `Resolver` for the publisher id and the manifest's `step`/`call`/`tree`
+  (#599); undo puts replaced files back from a copy, not from git (#601); an undone check-out says so when the
+  cause was a refusal (#629); `checkout --list` says where a file is from now, and its newer and other versions
+  (#620).
+- **The story**: reads a step's words from the backend (`StoryReader`, #605), names the publisher id of every
+  record it mentions (#610), and shows signed descriptions and rationales, matched by the template predicate
+  (#615).
+- **The session module**: `session open` hands a conversation to a window and `session release` says the wakes
+  kept (#613); it declares the feature word `session.open` (#622).
+- **Acceptance**: recorder-checkout's improve variant and its cases (#604, #609), T17 claims in the branch scope
+  (#624), improve results 14.12. (#616, #627), git results 14.12. (#621, #632), and recorder-project's
+  whole-project tests P1, P2, P6 on git (#631).
+
+### Workbench (extension/)
+
+- A session opens as a tab: "Open in a tab" in a session row's Actions…, closing the tab or "Hand back to tmux"
+  gives it back (#611); detection against the session module's `session help` on main and its refusals shown in
+  words (#618); e2e W.25 for a session opened in a tab, refused, open and handed back (#628), with a positive
+  control for its window log check (#630).
+- Side-bar lane counts: lanes folded, oldest first, the age in the tooltip and on commit rows (#607); kton-web
+  re-pinned to 137dcb0 (tree.count), and e2e W.24 seals and checks the side-bar lane counts (#603).
+- Lane counts L4: a lane with only unreadable repositories is a leaf (#612).
+
 ### Added
 
 - **A module may propose a publish's corpus** (SPEC §7.1, ADR-032): `module.Module` gains an optional
