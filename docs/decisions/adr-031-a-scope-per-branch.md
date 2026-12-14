@@ -1,0 +1,140 @@
+---
+title: "A scope per branch: claims that name no scope go into the current branch's scope, when configured"
+type: "decision"
+project: "kton-cockpit"
+date: 2026-12-14
+status: "proposed"
+tags: [architecture, scopes, say, git, backend]
+---
+
+# ADR-031: A scope per branch
+
+## Status
+
+Proposed 2026-12-14, for MH to accept. Asked by ui-design (14.12., for the recorder's git test T17, MH's model):
+"each branch has its own nekton subscope; users never name scopes. `cockpit say` (and every verb that writes
+claims) without `--scope` writes into the current branch's scope, resolved from the checked-out branch at run
+time … Not a committed config value … On main: main's own scope. Detached head or no branch: refuse and name
+`--scope`. Explicit `--scope` always wins." Related: P4 analysis (14.12.) found that a branch merged into main
+conflicts under git when both appended lines to the same `*.nekton.jsonl` (the unscoped file, or one scope's);
+MH decided the same day that merging to main stays a git step (no promote verb).
+
+## Context
+
+A claim that names no scope is signed unscoped and stored in `objects/unscoped.nekton.jsonl` (ADR-018 item 1);
+a scoped claim goes to `objects/scope/<seed hex>.nekton.jsonl`. A scope's id is its seed's hash, and the seed
+carries `by` (the signer's keyid) and `when`, so two writers seeding the same name open two scopes. The cockpit
+already finds a scope by name without configuration: `scopeNamed` takes a name in `claims.scopes`, else the seed
+of that name this registry holds signed by the signing key, else by the checkout's key (`OwnScope`, the rule
+`install --as` uses, SPEC §8.7). One writer per scope is the documented pattern (docs/scopes.md); a second writer
+is warned about, not refused (SPEC §8.5). SPEC §8.5 also says seeding is an operator action, never a side effect
+of a session; `install` is the one place a scope is seeded on the way, by the operator's own command.
+
+So the model fits once three things are fixed: whose seed a branch's scope is, who seeds it, and that the name
+is derived at run time, not stored.
+
+## Decision
+
+1. **An opt-in rule, not a stored name.** `claims.defaultScope: "branch"` in `cockpit.config.json` turns it on;
+   absent (the default) keeps today's behaviour, a claim that names no scope stands on its own. The value is a
+   rule, not a scope name: it travels with a merge to main and means the same there (main's own scope). No
+   branch's name is ever written into the configuration.
+
+2. **The branch's scope is `branch/<branch>`, seeded by the key that signs.** With the rule on, a claim that
+   names no scope is chained into the scope named `branch/<b>`, found by `scopeNamed` as any other name, in this
+   order: a `branch/<b>` entry in `claims.scopes`; the seed `branch/<b>` that the signing key made in this
+   registry; the one the checkout's `nekton_key` made (the `install --as` rule, SPEC §8.7). One writer per scope,
+   as docs/scopes.md asks: two checkouts (or two keys that never shared a seed) on one branch each have their own
+   `branch/<b>`, both labelled so (ADR-018 item 3: a label may name several graphs), and their files never
+   collide under git, on the branch or when it is merged. A reader gets "the branch's claims" by the label. No
+   deterministic or shared seed is introduced: it would put several writers into one file, which conflicts under
+   git exactly as the unscoped file does, and a seed whose `by` is not its signer is kernel business
+   (PRINCIPLES.md 5).
+
+3. **Seeded on first use, as part of the write.** When none is found, the write seeds `branch/<b>` with the
+   signing key (no parent), then chains the claim onto it; seed and claim are committed together. The answer's
+   `chain` names the scope and says `seeded: true`, and the command line prints one line on stderr. This
+   amends SPEC §8.5's "seeding is an operator action": the operator's act is turning the rule on (item 1) and
+   creating the branch (a git act); the seed itself fixes nothing beyond its name and signer, as `install`'s
+   does. A seed that cannot be committed leaves the scope opened, as `scope seed` does; the next write finds it.
+
+4. **The current branch is the backend's to say.** A new optional backend port `backend.BranchNamer`
+   (`CurrentBranch(ctx, repo) (string, error)`), read on every write, never cached. The git backend answers the
+   configured `repo.branch` (the checked-out branch must be it, ADR-027 item 2), else the branch checked out
+   (an unborn branch counts). Detached HEAD, a backend without the port (`local`, improve) and an empty answer
+   are refused as **`scope.nobranch`**, before anything is signed: "claims.defaultScope is branch, but this
+   checkout is on no branch (detached HEAD); name a scope (`--scope <name>`) or check out a branch". The rule
+   never falls back to unscoped: a claim landing somewhere other than the user expects is what the rule exists
+   to prevent. A CI job on a detached checkout names `--scope` or runs without the rule.
+
+5. **Main is the same rule.** On main the scope is `branch/main`. A repository that wants main's scope to be a
+   configured one (P4's publish nekton, a CI key's scope) names `branch/main` in `claims.scopes`, which item 2
+   takes first. The same holds for any branch.
+
+6. **One rule in the core; every claim that names no scope takes it.** A Go function
+   `(*Cockpit).DefaultScope(ctx, as string) (DefaultScope, error)` resolves (and, when asked to, seeds) the scope
+   a claim without one goes to; `Say`, `SayBatch` and `SayIn` call it when the request's scope is empty. So these
+   take the default: `say`, `say --batch` (each line that names none; resolved once per batch and signing key),
+   `serve` and MCP `cockpit_say` (the same Go calls), the listener's `listen-ran` and action claims (they call
+   `Say`), and the ray's provenance claim (today `Annotate` with no chain; it moves onto `SayIn`). These do not:
+   `scope seed` (it names the scope it opens), `scope seal` (it writes into the named parent), `install` and
+   `install --as` (they open the installation's own scope), and any write with an explicit scope, which always
+   wins. The recorder (cockpit-runtime) writes through `Say` and gets the rule; to seed ahead of its first claim
+   it calls `DefaultScope` and keeps no rule of its own.
+
+7. **Nothing moves.** Existing unscoped claims stay where they are, in the unscoped graph (ADR-018); readers that
+   ask by predicate or subject see both. A repository that turns the rule on writes new claims into branch
+   scopes from then on. Callers that relied on unscoped claims (a query for "no scope", a template whose
+   `scopes` advice expects none) keep working while the rule is off; turning it on is the repository's choice.
+
+## Consequences
+
+- Merging a branch to main stays a git step without conflicts in claim files: each writer's branch scope is its
+  own file, new to main.
+- A branch has one scope per writer; the common single-writer branch has exactly one. A branch name used again
+  after merge and deletion finds its old scope (it is in the registry main carries) and continues its chain.
+- `expectHead` now applies to a claim without `--scope` when the rule is on: it is the branch scope's head.
+- No vocabulary and no security mechanism: `branch/` is a scope name, the rule applies the configuration.
+
+## SPEC sections to change
+
+- SPEC §8.5: `claims.defaultScope: "branch"`; the scope `branch/<b>`, its lookup order and first-use seeding as
+  the exception to "seeding is an operator action"; `scope.nobranch` in the refusal codes; the answer's
+  `chain.seeded`.
+- SPEC §8.7: a default branch scope follows the signing key, as an installation's scope does.
+- SPEC §8.9: a batch resolves the default once per signing key.
+- SPEC §12.1: the git backend's `CurrentBranch`; `local` and improve have none.
+- SPEC §12.7: the listener's claims take the default.
+- ADR-018 item 1: "say without a scope signs unscoped" holds only while the rule is off.
+
+## Alternatives
+
+- **A default change (no switch):** breaks every caller and example that relies on unscoped claims and refuses
+  in every detached CI checkout and every `local` repository. Opt-in first; the default can change later.
+- **A stored scope name per branch in the config:** travels with the merge into main (the request's reason).
+- **One shared seed per branch** (the first `branch/<b>` seed in the union, or a deterministic seed): several
+  writers in one file, so the git conflict comes back on `pull`; a deterministic seed needs a kernel change.
+- **A child of main's scope per branch (`--parent`):** the parent would be whatever the branch forked from,
+  which git does not record; a branch merged into another branch would carry the wrong parent.
+- **`merge=union` for `*.nekton.jsonl` in `.gitattributes`:** keeps every line of both sides, but a merged scope
+  file holds two chains in one file and the unscoped problem stays a property of git configuration. Possible as
+  a separate small step, not instead of this.
+- **Fall back to unscoped on a detached HEAD:** a claim the user expected in the branch scope lands nowhere they
+  look.
+
+## Out of scope
+
+- `ask scope` without a name reading the current branch's scopes (a later convenience).
+- A promote verb (MH 14.12.: merging is git's).
+
+## Open questions for MH
+
+1. **Opt-in switch (`claims.defaultScope: "branch"`) instead of a default change** — accepted as the way in?
+   And should `cockpit init` write it for a new git repository?
+2. **Per signing key or per checkout.** As proposed, each signing key seeds its own `branch/<b>` (no
+   other-writer warning, no fork). The recorder signs as session keys (ADR-019), so a branch gets one scope per
+   session. The alternative: the checkout's `nekton_key` seeds, every key of the checkout chains into it (one
+   scope per checkout and branch), and the other-writer warning then fires between sessions of one checkout.
+3. **The name prefix `branch/`** — fixed, or a pattern in the switch (`"branch/{branch}"`)?
+4. **A branch name reused after merge** continues the old scope (item 2). Acceptable, or should the seed carry
+   the commit the branch started from?
