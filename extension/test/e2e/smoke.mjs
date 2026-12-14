@@ -3285,9 +3285,11 @@ if (selected("A")) {
     await vsc("View: Close Primary Side Bar");
     try {
       await withViewport({ width: 400, height: 900 }, async () => {
-        await page.waitForTimeout(1200);
         const g400 = await archFrame();
+        // the block redraws narrow after the resize: line 2 then holds the claims column too; measured only then
+        await until("the narrow layout (claims on line 2)", async () => (await g400.locator('.l2g span.l2i[data-col="claims"]').count()) >= 2, 30000);
         const marks400 = await g400.evaluate(() => [...document.querySelectorAll('span.l2i[data-col="shared"]')].map((e) => ({ w: e.clientWidth, s: e.scrollWidth, line: (e.parentElement?.outerHTML ?? "").slice(0, 900) })));
+        console.log(`# A.6 at 400 px: ${JSON.stringify(marks400)}`);
         check(marks400.length === 2 && marks400.every((x) => x.s <= x.w + 1), "at 400 px the shared-name mark is whole on both rows (the date gives way)", "scrollWidth <= clientWidth", marks400);
       });
     } finally {
