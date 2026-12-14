@@ -18,8 +18,9 @@ import (
 // --home (default DefaultHome) and runs Claude Code's adapter.
 func init() {
 	module.Register(module.Module{
-		Name:    "session",
-		OneShot: true, // every command ends; none signs anything
+		Name:     "session",
+		OneShot:  true,                     // every command ends; none signs anything
+		Features: []string{"session.open"}, // session open answers the resuming command (ui-shell checks version --json)
 		Commands: []module.Command{
 			{Name: "list", Usage: "[--home H]: every session, running or not, owner, busy, attached, pending (JSON)", Run: cmdList},
 			{Name: "who", Usage: "<name> [--home H]: one session's state (JSON)", Run: cmdWho},
