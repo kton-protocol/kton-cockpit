@@ -150,6 +150,8 @@ export interface OneGraphInput {
   /** template name -> its observed scopes, with the claim count */
   readonly written: ReadonlyArray<{ readonly template: string; readonly scope: string; readonly n: number }>;
   readonly sources: readonly string[];
+  /** a scope node's text (a branch's group reads "branch <b>"); default the seed's 8 hex */
+  readonly scopeText?: (scope: string) => string;
 }
 /** One graph: packages, templates, scopes and federation sources; package -> template (declares), template -> scope (written, with the count). */
 export function oneGraph(i: OneGraphInput): Diagram | undefined {
@@ -165,7 +167,7 @@ export function oneGraph(i: OneGraphInput): Diagram | undefined {
     if (t.package && have.has(`p:${t.package}`)) edges.push({ from: `p:${t.package}`, to: `t:${t.name}` });
   }
   const scopes = new Set(i.written.map((w) => w.scope));
-  for (const s of scopes) add({ key: `s:${s}`, text: s.replace(/^sha256:/, "").slice(0, 8) });
+  for (const s of scopes) add({ key: `s:${s}`, text: i.scopeText ? i.scopeText(s) : s.replace(/^sha256:/, "").slice(0, 8) });
   for (const w of i.written) {
     const t = i.inventory.templates.find((x) => x.name === w.template);
     if (t) edges.push({ from: `t:${t.name}`, to: `s:${w.scope}`, text: String(w.n) });

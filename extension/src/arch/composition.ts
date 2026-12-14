@@ -14,7 +14,7 @@ import { dayLocal } from "../packages/listing.js";
 import type { Loaded, MirrorPackage } from "../packages/model.js";
 import type { Term } from "./../composition/host.js";
 import { deriveInventory, type Inventory, type PartNode, type TemplateRow, type UseSite } from "./inventory.js";
-import { isTemplate, topSigners } from "./queries.js";
+import { branchOf, isTemplate, scopeLabelText, topSigners } from "./queries.js";
 import type { ArchRead, Loadable } from "./load.js";
 import { kindOf } from "../ui/queries.js";
 import { oneGraph, packageGraph, wiringDiagram, type Diagram } from "./diagrams.js";
@@ -171,27 +171,50 @@ function scopeRows(r: ArchRead, inv: Inventory): { table: ArchTableData; notInSc
   const ids = [...new Set([...named.keys(), ...counts.keys()])];
   const owners = sec(r.owners);
   const tscopes = sec(r.templateScopes) ?? [];
-  const signers = sec(r.signers);
   const names = new Set(inv.templates.map((t) => t.name));
-  const rows = ids
-    .map((id) => {
-      const c = counts.get(id);
-      const here = tscopes.filter((w) => w.scope === id).sort((a, b) => b.n - a.n);
-      const label = (t: string): string => [...names].find((n) => isTemplate(t, n)) ?? t;
-      const owner = owners?.get(id);
+  const tplLabel = (t: string): string => [...names].find((n) => isTemplate(t, n)) ?? t;
+  // a scope's name: the configuration's, else the seed's own label as the cockpit read it (claimGraphs)
+  const labelOf = (id: string): string | undefined => named.get(id) ?? r.scopeNames?.get(id);
+  // ADR-031 (ui-design 14.12.): every scope labelled branch/<b> is one row "branch <b>" (one seed per signing key is the
+  // design); any other label several seeds share stays a row per seed, marked: two writers of one name (SPEC §8.5)
+  const groups = new Map<string, string[]>();
+  for (const id of ids) {
+    const label = labelOf(id);
+    const key = branchOf(label) !== undefined ? `label:${label}` : `seed:${id}`;
+    groups.set(key, [...(groups.get(key) ?? []), id]);
+  }
+  const shared = new Map<string, number>();
+  for (const id of ids) {
+    const label = labelOf(id);
+    if (label !== undefined && branchOf(label) === undefined) shared.set(label, (shared.get(label) ?? 0) + 1);
+  }
+  const rows = [...groups.entries()]
+    .map(([key, seeds]) => {
+      const label = labelOf(seeds[0] as string);
+      const n = seeds.reduce((a, id) => a + (counts.get(id)?.n ?? 0), 0);
+      const last = seeds.map((id) => counts.get(id)?.last).filter((x): x is string => !!x).sort().pop();
+      const byTpl = new Map<string, number>();
+      for (const w of tscopes) if (seeds.includes(w.scope)) byTpl.set(w.template, (byTpl.get(w.template) ?? 0) + w.n);
+      const here = [...byTpl].map(([template, k]) => ({ template, n: k })).sort((a, b) => b.n - a.n);
+      const keys = [...new Set(seeds.map((id) => owners?.get(id)).filter((x): x is string => !!x).map((k) => nameOf(r.names, k)))];
+      const group = key.startsWith("label:");
+      const writers = !group && label !== undefined ? (shared.get(label) ?? 0) : 0;
       return {
-        n: c?.n ?? 0,
+        n,
         row: {
-          scope: named.get(id) ?? short(id),
-          owner: owner ? nameOf(r.names, owner) : "",
-          claims: String(c?.n ?? 0),
-          last: day(c?.last),
-          templates: here.slice(0, 3).map((w) => `${label(w.template)} ×${w.n}`).join(", "),
-          seed: short(id),
-          allTemplates: here.map((w) => `${label(w.template)} ×${w.n}`).join(", "),
-          signers: signers ? "" : "",
+          scope: label !== undefined ? scopeLabelText(label) : short(seeds[0] as string),
+          owner: keys.length <= 2 ? keys.join(", ") : `${keys.length} keys`,
+          claims: String(n),
+          last: day(last),
+          templates: here.slice(0, 3).map((w) => `${tplLabel(w.template)} ×${w.n}`).join(", "),
+          seed: seeds.map(short).join(", "),
+          allTemplates: here.map((w) => `${tplLabel(w.template)} ×${w.n}`).join(", "),
+          keys: group ? keys.join(", ") : "",
+          shared: writers > 1 ? `· ${writers} writers use this name` : "",
+          seeds: seeds.join(" "),
           chain: "",
-          target: `${ARCH_TARGET}scope/${id}`,
+          // a branch opens on all its seeds (by its label), any other row on its own seed
+          target: group && label !== undefined ? `${ARCH_TARGET}scope/${label}` : `${ARCH_TARGET}scope/${seeds[0] as string}`,
         },
       };
     })
@@ -200,8 +223,8 @@ function scopeRows(r: ArchRead, inv: Inventory): { table: ArchTableData; notInSc
   const total = sec(r.total);
   const sum = [...counts.values()].reduce((a, s) => a + s.n, 0);
   const notInScope = total !== undefined && sec(r.scopes) !== undefined && total > sum ? total - sum : 0;
-  if (notInScope) rows.push({ scope: "not in a scope", owner: "", claims: String(notInScope), last: "-", templates: "", seed: "", allTemplates: "", signers: "", chain: "", target: "" });
-  return { table: { vars: ["scope", "owner", "claims", "last", "templates", "seed", "allTemplates", "chain", "target"], rows }, notInScope };
+  if (notInScope) rows.push({ scope: "not in a scope", owner: "", claims: String(notInScope), last: "-", templates: "", seed: "", allTemplates: "", keys: "", shared: "", seeds: "", chain: "", target: "" });
+  return { table: { vars: ["scope", "owner", "claims", "last", "templates", "seed", "allTemplates", "keys", "shared", "seeds", "chain", "target"], rows }, notInScope };
 }
 
 const rowsBlock = (id: string, table: ArchTable, options: Record<string, unknown>) => ({ id, use: { package: BUILTIN, block: "rows" }, query: { package: BUILTIN, query: archQuery(table) }, options, empty: "show" });
@@ -358,18 +381,30 @@ export function archComposition(o: ArchOptions): ArchBuilt {
   const cfgFail = failed("scopes-config", "The configured scopes", r.config);
   const scopeFail = failed("scopes-claims", "Claims per scope", r.scopes);
   for (const f of [cfgFail, scopeFail, failed("scopes-total", "The claim total", r.total), failed("scopes-owners", "Scope owners", r.owners)]) if (f) dataBlocks.push(f);
-  dataBlocks.push(blocksOf("scopes", "scopes", { title: "Scopes", cols: ["scope", "owner", "claims", "last"], details: ["allTemplates|Templates written here", "seed|Seed"], numeric: ["claims"], openAct: "target", emptyText: "The cockpit holds no scope here. Scopes declared in the configuration and scopes claims name appear here." }));
+  dataBlocks.push(blocksOf("scopes", "scopes", { title: "Scopes", cols: ["scope", "owner", "claims", "last"], line2: ["shared|"], details: ["allTemplates|Templates written here", "keys|Keys", "seed|Seed"], numeric: ["claims"], openAct: "target", emptyText: "The cockpit holds no scope here. Scopes declared in the configuration and scopes claims name appear here." }));
   const fedFail = failed("federations-read", "Federated sources", r.federation);
   if (fedFail) dataBlocks.push(fedFail);
   dataBlocks.push(blocksOf("federations", "federations", { title: "Federations", cols: ["source", "kind", "where", "readAt", "claims"], narrowKeep: ["source", "where", "readAt"], line2: [`problem|${FED_TEXT.problem}`], labels: [`where|${FED_TEXT.where}`, `readAt|${FED_TEXT.readAt}`], emptyText: "No federated sources in this registry. Read-only sources added with `cockpit federation add` appear here." }));
   const predFail = failed("derived-read", "Predicates present", r.predicates);
   if (predFail) dataBlocks.push(predFail);
   dataBlocks.push(blocksOf("derived", "derived", { title: "Derived graphs", cols: ["family", "predicate", "claims"], numeric: ["claims"], emptyText: "Build, test, spec and PR records appear here once the kton graph (O10) is in this registry." }));
-  const written = (sec(r.templateScopes) ?? []).flatMap((w) => {
+  // a branch's seeds are one scope node in the diagram, as they are one row (ADR-031)
+  const cfgScopes = (sec(r.config)?.config as { claims?: { scopes?: Record<string, string> } } | undefined)?.claims?.scopes ?? {};
+  const configName = (id: string): string | undefined => Object.entries(cfgScopes).find(([, v]) => typeof v === "string" && (v.startsWith("sha256:") ? v : `sha256:${v}`) === id)?.[0];
+  const nodeOf = (id: string): string => {
+    const label = configName(id) ?? r.scopeNames?.get(id);
+    return branchOf(label) !== undefined ? `label:${label as string}` : id;
+  };
+  const writtenBy = new Map<string, { template: string; scope: string; n: number }>();
+  for (const w of sec(r.templateScopes) ?? []) {
     const t = inv.templates.find((x) => isTemplate(w.template, x.name));
-    return t ? [{ template: t.name, scope: w.scope, n: w.n }] : [];
-  });
-  const one = oneGraph({ inventory: inv, written, sources: fed?.map((x) => x.name) ?? [] });
+    if (!t) continue;
+    const k = `${t.name}\u0000${nodeOf(w.scope)}`;
+    const e = writtenBy.get(k);
+    writtenBy.set(k, { template: t.name, scope: nodeOf(w.scope), n: (e?.n ?? 0) + w.n });
+  }
+  const written = [...writtenBy.values()];
+  const one = oneGraph({ inventory: inv, written, sources: fed?.map((x) => x.name) ?? [], scopeText: (s) => (s.startsWith("label:") ? scopeLabelText(s.slice(6)) : s.replace(/^sha256:/, "").slice(0, 8)) });
   if (one) {
     diagrams["one-graph"] = one;
     dataBlocks.push(diagramBlock("one-graph", one, "Packages, templates, scopes and sources: a package declares a template, a template is written into a scope (with the claim count)"));
