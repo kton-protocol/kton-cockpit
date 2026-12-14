@@ -1,6 +1,7 @@
 // The workbench controller (PR 1: Home, Inbox and thread, Decision, the sign dialog; C1).
 // It wires the core (transport, identity, sign, intents, poll) to a UiHost. No VS Code here.
 
+import { OpenTabs } from "../sessions/open-tabs.js";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import type { EventsSource, KeptAnswer, Outcome, TemplateInfo, Transport } from "../transport/port.js";
 import { warningLine, warningsOf } from "./../warnings.js";
@@ -218,6 +219,9 @@ export class Workbench {
 
   /** the cockpit's transport with its refusals watched (the branch-mismatch one goes to the status item) */
   private readonly t: Transport;
+  /** sessions opened in a tab here (src/sessions/open-tabs.ts) */
+  private tabs?: OpenTabs;
+  private tabsAvailable = false;
   constructor(
     t0: Transport,
     private readonly host: UiHost,
@@ -289,7 +293,26 @@ export class Workbench {
       identityLine: async () => (hasKey(this.identity.person) && hasKey(this.identity.agent) ? (await this.identityShown()).text : undefined),
       ...(this.host.hostActions ? { host: this.host.hostActions } : {}),
     }, cfg.vendoredViewers, cfg.builtinPackage);
-    if (host.sideBar) this.sideBar = new SideBar({ source: this.packages, port: host.sideBar, ...(host.hostActions ? { host: host.hostActions } : {}), identityName: () => this.identity.hintName, surface: () => this.surfaceScope(), log: (l) => host.log(l), hidden: () => this.cfg.sideBarHide ?? [] });
+    // a session opened in a tab (11.12.): only with a host that opens tabs and a cockpit that lists session-open
+    if (host.sessionTab && this.t.sessionOpen) {
+      const sessionTab = host.sessionTab.bind(host);
+      this.tabs = new OpenTabs(
+        () => this.t,
+        { openTab: (o) => sessionTab(o), warn: (x) => (host.warning ? host.warning(x) : host.error(x)), status: (x) => host.statusMessage?.(x), log: (l) => host.log(l) },
+        () => this.identity.hintName,
+        () => this.sideBar?.rescope(),
+      );
+      void this.t.sessionOpenAvailable?.().then((ok) => {
+        this.tabsAvailable = ok;
+        if (!ok) return;
+        this.sideBar?.rescope();
+        // the surfaces were read before the answer came: release what this identity left now
+        if (this.surfacesRead) void this.tabs?.releaseStale(this.held);
+      }, () => undefined);
+    }
+    const tabs = this.tabs;
+    const sessionTabs = tabs ? { available: () => this.tabsAvailable, isOpen: (s: string) => tabs.isOpen(s), open: (s: string, lane: string) => tabs.openTab(s, lane), sendBack: (s: string) => tabs.sendBack(s) } : undefined;
+    if (host.sideBar) this.sideBar = new SideBar({ source: this.packages, port: host.sideBar, ...(host.hostActions ? { host: host.hostActions } : {}), ...(sessionTabs ? { tabs: sessionTabs } : {}), identityName: () => this.identity.hintName, surface: () => this.surfaceScope(), log: (l) => host.log(l), hidden: () => this.cfg.sideBarHide ?? [] });
     // the window's host.json changed: a tree whose source became mapped appears, one whose source is unmapped goes
     if (host.sideBar) host.hostActions?.onChange(() => void this.sideBar?.sync());
     if (cfg.guardRules) this.packages.guardMode = cfg.guardRules;
@@ -315,6 +338,8 @@ export class Workbench {
     const beforeScope = JSON.stringify([this.surfaces, [...this.held]]);
     this.surfaces = found;
     this.held = this.cfg.surfaceSource?.held?.() ?? new Map();
+    // a window that closed with tabs open left its takes: the first read releases the ones held by this identity with no tab here
+    if (!this.surfacesRead && this.tabs && this.tabsAvailable) void this.tabs.releaseStale(this.held);
     // the first read picks the surface the setting names; a surface that is gone puts the views back on everything
     if (!this.surfacesRead && found.some((s) => s.name === this.cfg.initialSurface)) this.surface = this.cfg.initialSurface as string;
     const first = !this.surfacesRead;
@@ -405,6 +430,8 @@ export class Workbench {
   }
 
   stop(): void {
+    // a window closing hands every open tab back, silently (ui-design 11.12.)
+    this.tabs?.dispose();
     this.stopped = true;
     this.scheduler.stop();
   }

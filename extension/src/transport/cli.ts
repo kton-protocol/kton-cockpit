@@ -41,7 +41,7 @@ import type {
   Transport,
   WorkflowRunRequest,
 } from "./port.js";
-import { cockpitHasFederationPull, cockpitHasRuns, RUNS_UNAVAILABLE, cockpitHasUnlessSaid, BATCH_UNSUPPORTED, IDENTITY_UNAVAILABLE, SESSION_TREE_UNAVAILABLE, OperatorConfirmation, type IdentityResult, cockpitFeatures, cockpitRelease, cockpitReportsStored, refusalOf, TransportError, TransportNotSent, TransportTimeout } from "./port.js";
+import { cockpitHasFederationPull, cockpitHasSessionOpen, SESSION_OPEN_UNAVAILABLE, type SessionOpened, cockpitHasRuns, RUNS_UNAVAILABLE, cockpitHasUnlessSaid, BATCH_UNSUPPORTED, IDENTITY_UNAVAILABLE, SESSION_TREE_UNAVAILABLE, OperatorConfirmation, type IdentityResult, cockpitFeatures, cockpitRelease, cockpitReportsStored, refusalOf, TransportError, TransportNotSent, TransportTimeout } from "./port.js";
 import { parseRunRecord, type RunRecord } from "../events.js";
 import { assertIdentityResult, assertSayBatchResult, assertSayResult, assertAskResult, assertPublishResult, assertDoctorReport, assertObject } from "./schema.js";
 
@@ -404,6 +404,32 @@ export class CliTransport implements Transport {
     );
     return this.pullJsonKnown;
   }
+  private sessionOpenKnown: Promise<boolean> | undefined;
+  /** Whether this cockpit lists the feature word session-open (asked once). */
+  sessionOpenAvailable(): Promise<boolean> {
+    // a module cannot add a feature word yet (cockpit-runtime 11.12.): the word, else a line starting with "open" in `session help`
+    this.sessionOpenKnown ??= this.readVersion().then(
+      async (v) => cockpitHasSessionOpen(v.facts) || sessionHelpHasOpen((await this.run(["session", "help"]).catch(() => ({ stdout: "", stderr: "" }))) as { stdout: string; stderr: string }),
+      () => false,
+    );
+    return this.sessionOpenKnown;
+  }
+  private async sessionCall<T>(args: readonly string[], check: (v: unknown) => T): Promise<Outcome<T>> {
+    if (!(await this.sessionOpenAvailable())) return { ok: false, refusal: { code: SESSION_OPEN_UNAVAILABLE, reason: "this cockpit cannot open a session in a tab (no feature session-open)" } };
+    return this.outcome(["session", ...args], check);
+  }
+  sessionTake(node: string, as: string): Promise<Outcome<unknown>> {
+    return this.sessionCall(["take", node, "--as", as], (v) => v);
+  }
+  sessionOpen(name: string): Promise<Outcome<SessionOpened>> {
+    return this.sessionCall(["open", name], parseSessionOpened);
+  }
+  sessionHandover(name: string, waitPid?: number): Promise<Outcome<unknown>> {
+    return this.sessionCall(["handover", name, ...(waitPid !== undefined ? ["--wait-pid", String(waitPid)] : [])], (v) => v);
+  }
+  sessionRelease(node: string): Promise<Outcome<unknown>> {
+    return this.sessionCall(["release", node], (v) => v);
+  }
   sessionWakes(): Promise<Outcome<WakeState[]>> {
     return this.outcome(["session", "wakes"], parseWakes);
   }
@@ -688,4 +714,22 @@ export function decodeMembers(v: unknown, hashes: readonly string[]): Map<string
   }
   for (const h of hashes) if (!out.has(h)) throw new TransportError(`ui cat: the answer has no bytes for ${h}`, 0, "");
   return out;
+}
+
+/** `session open`'s answer: {dir, id, program, args}; anything else is a TransportError (never a tab started on a guess). */
+export function parseSessionOpened(v: unknown): SessionOpened {
+  const o = v as Record<string, unknown> | null;
+  const str = (k: string): string => {
+    const x = o?.[k];
+    if (typeof x !== "string" || x === "") throw new TransportError(`session open: ${k} is missing`, 0, "");
+    return x;
+  };
+  const args = o?.["args"];
+  if (!Array.isArray(args) || !args.every((a): a is string => typeof a === "string")) throw new TransportError("session open: args is not a list of strings", 0, "");
+  return { dir: str("dir"), id: str("id"), program: str("program"), args };
+}
+
+/** `cockpit session help` lists the command open (a line starting with "open", in its output or its usage on stderr). */
+export function sessionHelpHasOpen(r: { stdout: string; stderr: string }): boolean {
+  return /^\s*open\b/m.test(`${r.stdout}\n${r.stderr}`);
 }

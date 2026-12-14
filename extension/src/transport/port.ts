@@ -104,6 +104,23 @@ export function cockpitHasFederationPull(text: string): boolean {
   return cockpitFeatures(text)?.includes("federation.pull") ?? false;
 }
 
+/** The feature word `session-open` (cockpit-runtime): `session open <name>` hands a session's conversation from tmux to a window tab. */
+export function cockpitHasSessionOpen(text: string): boolean {
+  const f = cockpitFeatures(text);
+  return (f?.includes("session.open") || f?.includes("session-open")) ?? false;
+}
+
+/** The answer of `session open <name>`: the session's folder and conversation id, and the command line that resumes it (for a terminal tab). */
+export interface SessionOpened {
+  readonly dir: string;
+  readonly id: string;
+  readonly program: string;
+  readonly args: readonly string[];
+}
+
+/** The refusal code of the session-tab calls when this cockpit has no `session open` (the feature word session-open is not listed). */
+export const SESSION_OPEN_UNAVAILABLE = "session.open.unavailable";
+
 export function cockpitReportsStored(text: string): boolean {
   const f = cockpitFeatures(text);
   if (f) return f.includes("say.stored-fields");
@@ -557,6 +574,18 @@ export interface Transport {
    * (an unknown command or method) answers the refusal SESSION_TREE_UNAVAILABLE, and the window has no surfaces.
    */
   sessionTree?(): Promise<Outcome<SessionTree>>;
+  /**
+   * Optional, a lane opened in a tab (cockpit-runtime's session module, feature word session-open): `session take <node> --as <who>`
+   * holds it (rule wakes are kept), `session open <name>` ends its tmux process at a clean point and answers how to resume it,
+   * `session handover <name> --wait-pid <pid>` continues it in tmux once that process is gone, `session release <node>` ends the take.
+   * Without the feature each answers the refusal SESSION_OPEN_UNAVAILABLE and nothing is sent.
+   */
+  /** Whether this cockpit lists session-open (asked once); a cockpit without it: false. */
+  sessionOpenAvailable?(): Promise<boolean>;
+  sessionTake?(node: string, as: string): Promise<Outcome<unknown>>;
+  sessionOpen?(name: string): Promise<Outcome<SessionOpened>>;
+  sessionHandover?(name: string, waitPid?: number): Promise<Outcome<unknown>>;
+  sessionRelease?(node: string): Promise<Outcome<unknown>>;
   trustList(): Promise<Outcome<Tier[]>>;
   configGet(): Promise<Outcome<ConfigShown>>;
   indexStatus(): Promise<Outcome<IndexStatus>>;

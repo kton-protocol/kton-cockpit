@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { readFileSync } from "node:fs";
 import { programAsTyped } from "../src/host-actions.js";
-import { accessibilityLabel, actionPick, assignSlots, badgeOf, buildTree, confirmPick, offeredActs, SideBar, SLOT_COUNT, treeDeclOf, type PickItem, type PlacedTree, type SlotView, type TreeAct, type TreeRows } from "../src/side-bar.js";
+import { tabPickItem, accessibilityLabel, actionPick, assignSlots, badgeOf, buildTree, confirmPick, offeredActs, SideBar, SLOT_COUNT, treeDeclOf, type PickItem, type PlacedTree, type SlotView, type TreeAct, type TreeRows } from "../src/side-bar.js";
 import type { HostBackend, HostConfig, HostRunResult } from "../src/host-actions.js";
 import { HostSources, type Clock } from "../src/host-sources.js";
 
@@ -508,4 +508,30 @@ test("a hidden composition (kton.sideBar.hide) takes no slot and is never read; 
   sb.reread();
   await tick();
   assert.deepEqual(logs.filter((l) => /rows$/.test(l)), ["side bar: Q: 3 rows", "side bar: Q: 1 rows"], "once per change");
+});
+
+// a session opened in a tab (11.12., ui-design's words): the acts in the row's Actions… pick and the held state in its description
+const tabsOf = (open: string[] = [], available = true) => ({ available: () => available, isOpen: (s: string) => open.includes(s), open: async () => undefined, sendBack: () => undefined });
+
+test("session tabs: a tree naming its session column offers Actions… on every row when the cockpit can open a session", () => {
+  const p = placed({ tree: { label: "name", description: "state", bySurface: "name" } });
+  const b = buildTree(0, p, ok(ROWS), { me: "me", tabs: tabsOf() });
+  assert.deepEqual(b.nodes.map((n) => n.contextValue), ["acts", "acts", "acts"]);
+  const none = buildTree(0, p, ok(ROWS), { me: "me", tabs: tabsOf([], false) });
+  assert.deepEqual(none.nodes.map((n) => n.contextValue), [undefined, undefined, undefined], "a cockpit without session-open: nothing offered");
+  const noColumn = buildTree(0, placed(), ok(ROWS), { me: "me", tabs: tabsOf() });
+  assert.deepEqual(noColumn.nodes.map((n) => n.contextValue), [undefined, undefined, undefined], "a tree without a session column: nothing offered");
+});
+
+test("session tabs: a session open here says so in its description, in place of taken by you", () => {
+  const p = placed({ tree: { label: "name", description: "state", bySurface: "name" } });
+  const held = new Map([["a", { by: "me", state: "held" as const }], ["b", { by: "me", state: "held" as const }]]);
+  const b = buildTree(0, p, ok(ROWS), { me: "me", tabs: tabsOf(["a"]), scope: { sessions: undefined, held, isMe: (x) => x === "me" } });
+  assert.equal(b.nodes[0]?.description, "idle · open in a tab here");
+  assert.equal(b.nodes[1]?.description, "busy · taken by you");
+});
+
+test("session tabs: the pick items say what each does and its command line", () => {
+  assert.deepEqual(tabPickItem("s-a", "lane-a", false, "window-a"), { label: "Open in a tab", description: "Stops lane-a in tmux and continues its conversation here", detail: "CLI: cockpit session take s-a --as window-a; cockpit session open s-a" });
+  assert.equal(tabPickItem("s-a", "lane-a", true, "w").label, "Hand back to tmux");
 });

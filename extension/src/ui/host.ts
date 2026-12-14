@@ -138,6 +138,10 @@ export interface UiHost {
   progress?<T>(title: string, work: () => Promise<T>): Promise<T>;
   /** A short message in the status bar, gone after a few seconds; no toast. */
   statusMessage?(text: string): void;
+  /** A warning message (a refused act the person should read). */
+  warning?(text: string): void;
+  /** A tab in the editor area running a program in a folder (a session opened here, src/sessions/open-tabs.ts). */
+  sessionTab?(o: { title: string; tooltip: string; cwd: string; program: string; args: readonly string[] }): import("../sessions/open-tabs.js").OpenedTab;
   /** Run another extension's command if that extension is installed; false if it is not. */
   runExternal(extensionId: string, command: string): Promise<boolean>;
 }
