@@ -60,6 +60,7 @@ kton-review.
   gives it back (#611); detection against the session module's `session help` on main and its refusals shown in
   words (#618); e2e W.25 for a session opened in a tab, refused, open and handed back (#628), with a positive
   control for its window log check (#630).
+- Side-bar lane counts: lanes folded, oldest first, the age in the tooltip and on commit rows (#607); kton-web re-pinned to 137dcb0 (tree.count), and e2e W.24 seals and checks the side-bar lane counts (#603).
 - Lane counts L4: a lane with only unreadable repositories is a leaf (#612).
 
 ### Added
