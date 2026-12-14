@@ -131,6 +131,9 @@ func TestReproduceSaysDiffersCouldNotRunAndSkipped(t *testing.T) {
 	if len(lines) < 2 || !strings.HasPrefix(lines[0], "reproducing ") || lines[1] != a.Answer {
 		t.Errorf("text: the folder, then the answer line first:\n%s", text)
 	}
+	if strings.Contains(text, "could-not-run") || !strings.Contains(text, "  couldn't run ") {
+		t.Errorf("text: the rows say couldn't run in words, not the JSON code:\n%s", text)
+	}
 }
 
 // Never in the working folder; --sign refuses before anything runs.

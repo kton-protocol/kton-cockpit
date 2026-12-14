@@ -84,7 +84,7 @@ func cmdReproduce(ctx context.Context, args []string) error {
 	}
 	fmt.Println(ans.Answer)
 	for _, s := range ans.Steps {
-		line := fmt.Sprintf("  %-13s %s  %s", s.Result, short(s.ID), s.Cmd)
+		line := fmt.Sprintf("  %-12s %s  %s", resultWords[s.Result], short(s.ID), s.Cmd)
 		switch {
 		case len(s.Differs) > 0:
 			line += "  · differs: " + strings.Join(s.Differs, ", ")
@@ -242,6 +242,9 @@ func reproduceStep(ctx context.Context, c *cockpit.Cockpit, f *cockpit.Foton, de
 	}
 	return "same", nil, "", ""
 }
+
+// resultWords are the results in the text; --json keeps the codes (ui-design R1 on #634).
+var resultWords = map[string]string{"same": "same", "differs": "differs", "could-not-run": "couldn't run", "skipped": "skipped"}
 
 // reproLine is the answer: "12 of 14 steps reproduced · 1 differs · 1 couldn't run (nmfe75 not here)".
 func reproLine(steps []reproStep) string {
