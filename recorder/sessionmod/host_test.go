@@ -960,7 +960,7 @@ func TestOpenHandsTheConversationToAWindow(t *testing.T) {
 }
 
 // A turn that ends on an API error fires StopFailure, not Stop: the session is idle again and its kept wakes
-// go in (persona-christof, 14.12.: busy stayed set and the wakes waited).
+// go in (a dry-run session, 14.12.: busy stayed set and the wakes waited).
 func TestATurnEndingOnAnAPIErrorFreesTheSession(t *testing.T) {
 	h := host(t, fake{})
 	pane, pid := started(t, h)
