@@ -1,0 +1,176 @@
+package recordermod
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// fakeMachine is a doctorEnv over a temp folder: files[path] is what readFile gives, env the variables,
+// progs the programs on the path, and every path under the temp folder exists when it does on disk.
+func fakeMachine(t *testing.T, goos string, env map[string]string, files map[string]string, progs ...string) doctorEnv {
+	home := t.TempDir()
+	return doctorEnv{
+		goos: goos, goarch: "amd64", home: home, dir: home,
+		getenv: func(k string) string { return env[k] },
+		lookPath: func(p string) (string, error) {
+			for _, q := range progs {
+				if q == p {
+					return "/usr/bin/" + p, nil
+				}
+			}
+			return "", errors.New("not found")
+		},
+		readFile: func(p string) ([]byte, error) {
+			if v, ok := files[p]; ok {
+				return []byte(v), nil
+			}
+			return nil, os.ErrNotExist
+		},
+		exists: func(p string) bool {
+			if _, ok := files[p]; ok {
+				return true
+			}
+			_, err := os.Stat(p)
+			return err == nil
+		},
+		watchUp: func(string) bool { return false },
+	}
+}
+
+func check(t *testing.T, r doctorReport, area, item string) doctorCheck {
+	t.Helper()
+	for _, c := range r.Checks {
+		if c.Area == area && c.Item == item {
+			return c
+		}
+	}
+	t.Fatalf("no %s %s check in %+v", area, item, r.Checks)
+	return doctorCheck{}
+}
+
+func put(t *testing.T, path, s string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(s), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Linux under WSL with nothing installed, in a project with NONMEM, R and SAS scripts: L1 is missing with
+// the fix, NONMEM has an analyser (L3), R and SAS fall back, L4 works; the answer line says so.
+func TestDoctorOnANewMachineInAProject(t *testing.T) {
+	e := fakeMachine(t, "linux", nil, map[string]string{
+		"/etc/os-release":            "NAME=\"Ubuntu\"\nPRETTY_NAME=\"Ubuntu 24.04 LTS\"\n",
+		"/proc/sys/kernel/osrelease": "6.6.0-microsoft-standard-WSL2\n",
+	})
+	proj := filepath.Join(e.home, "proj")
+	for _, f := range []string{"models/run1.mod", "models/run2.mod", "R/eda.R", "sas/t.sas", ".git/x.R", ".kton/cockpit.config.json"} {
+		put(t, filepath.Join(proj, f), "content the doctor never reads\n")
+	}
+	e.dir = filepath.Join(proj, "models")
+	r := doctor(e)
+	if !r.Place.WSL || r.Place.System != "Ubuntu 24.04 LTS" || r.Place.Project != proj || r.Place.Container != "" {
+		t.Fatalf("place %+v", r.Place)
+	}
+	if c := check(t, r, "L1", "process recording"); c.Verdict != "missing" || !strings.Contains(c.Fix, "install.sh") {
+		t.Fatalf("L1 %+v", c)
+	}
+	if c := check(t, r, "install", "ktonwatch"); c.Verdict != "missing" {
+		t.Fatalf("ktonwatch %+v", c)
+	}
+	if r.Languages["NONMEM"] != 2 || r.Languages["R"] != 1 || r.Languages["SAS"] != 1 {
+		t.Fatalf("languages %v (.git is not counted)", r.Languages)
+	}
+	if c := check(t, r, "L3", "NONMEM"); c.Verdict != "works" {
+		t.Fatalf("L3 NONMEM %+v", c)
+	}
+	if c := check(t, r, "L3", "SAS"); c.Verdict != "falls back" {
+		t.Fatalf("L3 SAS %+v", c)
+	}
+	if c := check(t, r, "L4", "declare by hand"); c.Verdict != "works" {
+		t.Fatalf("L4 %+v", c)
+	}
+	for _, w := range []string{"Ubuntu 24.04 LTS (WSL)", "L3 for NONMEM", "L4 by hand for the rest"} {
+		if !strings.Contains(r.Answer, w) {
+			t.Fatalf("answer %q lacks %q", r.Answer, w)
+		}
+	}
+	// it wrote nothing in the project: only its temp file, removed again
+	left, _ := os.ReadDir(filepath.Join(proj, ".kton"))
+	if len(left) != 1 {
+		t.Fatalf(".kton holds %v after the doctor", left)
+	}
+}
+
+// An installed shim for this machine is ready; on a noexec mount it can't load, and the doctor says which.
+func TestDoctorShimReadyOrOnANoexecMount(t *testing.T) {
+	exe, err := os.Executable() // an ELF for this machine stands in for the shim
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(exe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := map[string]string{}
+	e := fakeMachine(t, "linux", nil, files, "ktonwatch", "cockpit")
+	e.goarch = runtimeArch()
+	put(t, filepath.Join(e.home, ".local", "lib", "kton", "libktontrace.so"), string(b))
+	r := doctor(e)
+	if c := check(t, r, "L1", "process recording"); c.Verdict != "ready" {
+		t.Fatalf("L1 %+v", c)
+	}
+	if c := check(t, r, "install", "ktonwatch"); c.Verdict != "falls back" || c.Fix != "ktonwatch serve" {
+		t.Fatalf("ktonwatch %+v", c)
+	}
+	if !strings.Contains(r.Answer, "L1 for every program") || !strings.Contains(r.Answer, "L4 needs a kton project") {
+		t.Fatalf("answer %q", r.Answer)
+	}
+	files["/proc/self/mountinfo"] = "22 1 0:21 / / rw,relatime - ext4 /dev/sda rw\n" +
+		"40 22 0:35 / " + e.home + " rw,nosuid,noexec - tmpfs tmpfs rw\n"
+	if c := check(t, doctor(e), "L1", "process recording"); c.Verdict != "no" || !strings.Contains(c.Reason, "noexec") {
+		t.Fatalf("L1 on noexec %+v", c)
+	}
+}
+
+// macOS: no L1, so the best is L2 where R or Python run.
+func TestDoctorOnMacOS(t *testing.T) {
+	r := doctor(fakeMachine(t, "darwin", nil, nil, "R"))
+	if c := check(t, r, "L1", "process recording"); c.Verdict != "no" {
+		t.Fatalf("L1 %+v", c)
+	}
+	if r.Place.System != "macOS" || !strings.Contains(r.Answer, "L2 for R (L1 no)") {
+		t.Fatalf("place %+v, answer %q", r.Place, r.Answer)
+	}
+}
+
+// A Posit Workbench session is told by its environment: the IDE and the launcher.
+func TestDoctorSeesAPositWorkbenchSession(t *testing.T) {
+	cases := []struct {
+		env           map[string]string
+		ide, launcher string
+	}{
+		{map[string]string{"RS_SERVER_URL": "https://wb.example.invalid/", "RSTUDIO": "1", "SLURM_JOB_ID": "7"}, "RStudio Pro", "slurm"},
+		{map[string]string{"POSIT_PRODUCT": "WORKBENCH", "POSITRON": "1", "KUBERNETES_SERVICE_HOST": "10.0.0.1"}, "Positron", "kubernetes"},
+		{map[string]string{"RSTUDIO_PROGRAM_MODE": "server", "TERM_PROGRAM": "vscode"}, "VS Code", "local"},
+	}
+	for _, c := range cases {
+		r := doctor(fakeMachine(t, "linux", c.env, nil))
+		if r.Place.Workbench != c.ide || r.Place.Launcher != c.launcher {
+			t.Fatalf("%v: place %+v", c.env, r.Place)
+		}
+		if !strings.Contains(r.Answer, "Posit Workbench ("+c.launcher+", "+c.ide+")") {
+			t.Fatalf("answer %q", r.Answer)
+		}
+	}
+	if r := doctor(fakeMachine(t, "linux", map[string]string{"RSTUDIO": "1"}, nil)); r.Place.Workbench != "" {
+		t.Fatalf("desktop RStudio taken for Workbench: %+v", r.Place)
+	}
+}
+
+func runtimeArch() string { return realDoctorEnv().goarch }

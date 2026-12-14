@@ -1,0 +1,423 @@
+package recordermod
+
+import (
+	"context"
+	"debug/elf"
+	"fmt"
+	"io/fs"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"sort"
+	"strings"
+	"time"
+)
+
+// `cockpit recorder doctor` tells a person how their work can be recorded where they are, layer by layer,
+// best first: L1 process recording (the shim), L2 language hooks (R, Python, Positron), L3 file analysis
+// (an analyser per language proposes steps), L4 declaring a step by hand. It changes nothing: it writes
+// only one temp file in .kton/local, removed again, and prints fixes as suggestions.
+//
+// Step 1 of the plan: the place, the recorder's install, L4, the L3 count, the answer line, the table and
+// --json. The L1/L2 probes, the Posit Workbench environment paths and the tool recipes come next.
+
+// doctorEnv is what the doctor reads of the machine; a test fakes it.
+type doctorEnv struct {
+	goos, goarch string
+	getenv       func(string) string
+	lookPath     func(string) (string, error)
+	readFile     func(string) ([]byte, error)
+	exists       func(string) bool
+	dir          string // where it was asked: the project folder is found upward from here
+	home         string
+	watchUp      func(url string) bool
+}
+
+func realDoctorEnv() doctorEnv {
+	wd, _ := os.Getwd()
+	home, _ := os.UserHomeDir()
+	return doctorEnv{
+		goos: runtime.GOOS, goarch: runtime.GOARCH, getenv: os.Getenv, lookPath: exec.LookPath,
+		readFile: os.ReadFile, dir: wd, home: home,
+		exists: func(p string) bool { _, err := os.Stat(p); return err == nil },
+		watchUp: func(url string) bool {
+			cl := http.Client{Timeout: time.Second}
+			r, err := cl.Get(strings.TrimSuffix(url, "/") + "/api/sessions")
+			if err != nil {
+				return false
+			}
+			r.Body.Close()
+			return r.StatusCode == http.StatusOK
+		},
+	}
+}
+
+// doctorPlace is where the doctor runs.
+type doctorPlace struct {
+	OS        string `json:"os"`                  // linux, darwin, windows
+	Arch      string `json:"arch"`                // amd64, arm64
+	System    string `json:"system,omitempty"`    // the distribution's name, macOS, Windows
+	Kernel    string `json:"kernel,omitempty"`    // Linux kernel release
+	WSL       bool   `json:"wsl,omitempty"`       // Linux under Windows (WSL)
+	Container string `json:"container,omitempty"` // docker, podman, kubernetes; empty when none is seen
+	Workbench string `json:"workbench,omitempty"` // a Posit Workbench session: its IDE as far as the environment says
+	Launcher  string `json:"launcher,omitempty"`  // kubernetes, slurm, local: where its session was started
+	Project   string `json:"project,omitempty"`   // the folder with .kton, found upward; empty outside a checkout
+}
+
+// doctorCheck is one row of the table: what was looked at, its verdict, why, and what to change.
+type doctorCheck struct {
+	Area    string `json:"area"`    // place, install, L1, L2, L3, L4
+	Item    string `json:"item"`    // what was looked at
+	Verdict string `json:"verdict"` // works, ready (in place, not probed yet), falls back, missing, no
+	Reason  string `json:"reason"`
+	Fix     string `json:"fix,omitempty"`
+}
+
+type doctorReport struct {
+	Answer string        `json:"answer"`
+	Place  doctorPlace   `json:"place"`
+	Checks []doctorCheck `json:"checks"`
+	// Languages counts the script files per language in the project (names only, never their content).
+	Languages map[string]int `json:"languages,omitempty"`
+}
+
+func cmdDoctor(_ context.Context, args []string) error {
+	o, pos, err := parse("doctor", args)
+	if err != nil {
+		return err
+	}
+	if len(pos) != 0 {
+		return usage("doctor")
+	}
+	r := doctor(realDoctorEnv())
+	if o.json {
+		return printJSON(r)
+	}
+	fmt.Println(r.Answer)
+	fmt.Println()
+	w := map[string]int{"area": 4, "item": 4, "verdict": 7}
+	for _, c := range r.Checks {
+		w["area"] = max(w["area"], len(c.Area))
+		w["item"] = max(w["item"], len(c.Item))
+		w["verdict"] = max(w["verdict"], len(c.Verdict))
+	}
+	for _, c := range r.Checks {
+		fmt.Printf("%-*s  %-*s  %-*s  %s\n", w["area"], c.Area, w["item"], c.Item, w["verdict"], c.Verdict, c.Reason)
+		if c.Fix != "" {
+			fmt.Printf("%-*s  %-*s  %-*s  fix: %s\n", w["area"], "", w["item"], "", w["verdict"], "", c.Fix)
+		}
+	}
+	return nil
+}
+
+func doctor(e doctorEnv) doctorReport {
+	r := doctorReport{Place: place(e)}
+	add := func(c doctorCheck) { r.Checks = append(r.Checks, c) }
+	p := r.Place
+
+	// the place
+	sys := p.System
+	if sys == "" {
+		sys = p.OS
+	}
+	if p.WSL {
+		sys += " under WSL"
+	}
+	add(doctorCheck{Area: "place", Item: "system", Verdict: "works", Reason: sys + ", " + p.Arch})
+	if p.Container != "" {
+		add(doctorCheck{Area: "place", Item: "container", Verdict: "works", Reason: "in a " + p.Container + " container: a mount with noexec or a seccomp profile can block the shim (probed in a later version)"})
+	}
+	if p.Workbench != "" {
+		add(doctorCheck{Area: "place", Item: "Posit Workbench", Verdict: "works", Reason: "a Workbench session (" + p.Workbench + ", launcher " + p.Launcher + "); how the environment reaches its sessions is checked in a later version"})
+	}
+
+	// the install, and L1 as far as the install says
+	prefix := e.getenv("KTON_PREFIX")
+	if prefix == "" {
+		prefix = filepath.Join(e.home, ".local")
+	}
+	shim := filepath.Join(prefix, "lib", "kton", "libktontrace.so")
+	l1 := doctorCheck{Area: "L1", Item: "process recording"}
+	switch {
+	case p.OS != "linux":
+		l1.Verdict, l1.Reason = "no", "the shim needs Linux (WSL and Linux containers count); here the best is L2"
+	case !e.exists(shim):
+		l1.Verdict, l1.Reason, l1.Fix = "missing", "no shim at "+shim, "run recorder/install.sh (or set KTON_PREFIX to where it installed)"
+	default:
+		if why := shimArch(shim, p.Arch); why != "" {
+			l1.Verdict, l1.Reason, l1.Fix = "no", why, "build it on this machine: recorder/install.sh"
+		} else if mnt := noexecMount(e, shim); mnt != "" {
+			l1.Verdict, l1.Reason, l1.Fix = "no", "the shim lies on "+mnt+", mounted noexec: it cannot be loaded", "install to a folder on another mount (KTON_PREFIX)"
+		} else {
+			l1.Verdict, l1.Reason = "ready", "the shim is installed for "+p.Arch+"; not probed yet (a later version runs a small program under it)"
+		}
+	}
+	watch := e.getenv("KTON_WATCH")
+	if watch == "" {
+		watch = "http://127.0.0.1:8378"
+	}
+	switch {
+	case e.watchUp(watch):
+		add(doctorCheck{Area: "install", Item: "ktonwatch", Verdict: "works", Reason: "answers at " + watch})
+	case inPath(e, "ktonwatch", prefix):
+		add(doctorCheck{Area: "install", Item: "ktonwatch", Verdict: "falls back", Reason: "installed but not running: recordings are kept and shown once it runs", Fix: "ktonwatch serve"})
+	default:
+		add(doctorCheck{Area: "install", Item: "ktonwatch", Verdict: "missing", Reason: "not installed", Fix: "run recorder/install.sh"})
+	}
+	if inPath(e, "cockpit", prefix) {
+		add(doctorCheck{Area: "install", Item: "cockpit", Verdict: "works", Reason: "on the path: publish and check-out have their verbs"})
+	} else {
+		add(doctorCheck{Area: "install", Item: "cockpit", Verdict: "missing", Reason: "not on the path", Fix: "add " + filepath.Join(prefix, "bin") + " to PATH"})
+	}
+
+	add(l1)
+
+	// L2: what is there to hook into; the probes come in a later version
+	for _, t := range []struct{ prog, what string }{{"R", "R (ktonrec)"}, {"python3", "Python (ktonrec.py)"}} {
+		if _, err := e.lookPath(t.prog); err == nil {
+			add(doctorCheck{Area: "L2", Item: t.what, Verdict: "ready", Reason: t.prog + " is on the path; not probed yet"})
+		} else {
+			add(doctorCheck{Area: "L2", Item: t.what, Verdict: "no", Reason: t.prog + " is not on the path"})
+		}
+	}
+
+	// L3: which languages the project has, and which have an analyser today
+	if p.Project != "" {
+		r.Languages = countLanguages(p.Project)
+		langs := make([]string, 0, len(r.Languages))
+		for l := range r.Languages {
+			langs = append(langs, l)
+		}
+		sort.Strings(langs)
+		for _, l := range langs {
+			c := doctorCheck{Area: "L3", Item: l, Reason: fmt.Sprintf("%d files", r.Languages[l])}
+			if analysers[l] {
+				c.Verdict, c.Reason = "works", c.Reason+"; an analyser proposes steps from them"
+			} else {
+				c.Verdict, c.Reason = "falls back", c.Reason+"; no analyser yet, so L4 (or L1/L2 while they run)"
+			}
+			add(c)
+		}
+	}
+
+	// L4: always, given a project to write to
+	if p.Project == "" {
+		add(doctorCheck{Area: "L4", Item: "declare by hand", Verdict: "no", Reason: "not in a kton project (no .kton above " + e.dir + ")", Fix: "cockpit init in the project folder"})
+	} else if err := writable(filepath.Join(p.Project, ".kton")); err != nil {
+		add(doctorCheck{Area: "L4", Item: "declare by hand", Verdict: "no", Reason: ".kton cannot be written: " + err.Error()})
+	} else {
+		add(doctorCheck{Area: "L4", Item: "declare by hand", Verdict: "works", Reason: "the project's .kton can be written"})
+	}
+
+	r.Answer = answer(r)
+	return r
+}
+
+// analysers are the languages L3 reads today; the others are planned.
+var analysers = map[string]bool{"NONMEM": true}
+
+var extLanguage = map[string]string{
+	".r": "R", ".rmd": "R", ".qmd": "Quarto", ".py": "Python", ".ipynb": "Python", ".mod": "NONMEM",
+	".ctl": "NONMEM", ".sas": "SAS", ".m": "MATLAB", ".do": "Stata", ".jl": "Julia", ".mlxtran": "Monolix",
+}
+
+// countLanguages counts script files by their name only, never reading them; it stops after 50,000 entries.
+func countLanguages(root string) map[string]int {
+	n := map[string]int{}
+	seen := 0
+	filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		if seen++; seen > 50000 {
+			return filepath.SkipAll
+		}
+		if d.IsDir() {
+			switch d.Name() {
+			case ".git", ".kton", "node_modules", "renv", ".venv", "__pycache__":
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if l := extLanguage[strings.ToLower(filepath.Ext(d.Name()))]; l != "" {
+			n[l]++
+		}
+		return nil
+	})
+	if len(n) == 0 {
+		return nil
+	}
+	return n
+}
+
+// answer is the one line first: the place, and the best layer for each kind of work.
+func answer(r doctorReport) string {
+	p := r.Place
+	where := p.System
+	if where == "" {
+		where = p.OS
+	}
+	if p.WSL {
+		where += " (WSL)"
+	}
+	if p.Container != "" {
+		where += ", " + p.Container + " container"
+	}
+	if p.Workbench != "" {
+		where += ", Posit Workbench (" + p.Launcher + ", " + p.Workbench + ")"
+	}
+	var l1, l4 string
+	var l2, l3 []string
+	for _, c := range r.Checks {
+		switch {
+		case c.Area == "L1":
+			l1 = c.Verdict
+		case c.Area == "L4":
+			l4 = c.Verdict
+		case c.Area == "L2" && c.Verdict == "ready":
+			l2 = append(l2, strings.Fields(c.Item)[0])
+		case c.Area == "L3" && c.Verdict == "works":
+			l3 = append(l3, c.Item)
+		}
+	}
+	var best []string
+	switch {
+	case l1 == "ready":
+		best = append(best, "L1 for every program started under it (installed, not probed yet)")
+	case len(l2) > 0:
+		best = append(best, "L2 for "+strings.Join(l2, " and ")+" (L1 "+l1+")")
+	}
+	if len(l3) > 0 {
+		best = append(best, "L3 for "+strings.Join(l3, ", "))
+	}
+	if l4 == "works" {
+		best = append(best, "L4 by hand for the rest")
+	} else {
+		best = append(best, "L4 needs a kton project")
+	}
+	return "This place: " + where + ". Best layer: " + strings.Join(best, "; ") + "."
+}
+
+func place(e doctorEnv) doctorPlace {
+	p := doctorPlace{OS: e.goos, Arch: e.goarch}
+	switch e.goos {
+	case "linux":
+		if b, err := e.readFile("/etc/os-release"); err == nil {
+			for _, l := range strings.Split(string(b), "\n") {
+				if v, ok := strings.CutPrefix(l, "PRETTY_NAME="); ok {
+					p.System = strings.Trim(v, `"`)
+				}
+			}
+		}
+		if b, err := e.readFile("/proc/sys/kernel/osrelease"); err == nil {
+			p.Kernel = strings.TrimSpace(string(b))
+			p.WSL = strings.Contains(strings.ToLower(p.Kernel), "microsoft")
+		}
+		switch {
+		case e.getenv("KUBERNETES_SERVICE_HOST") != "":
+			p.Container = "kubernetes"
+		case e.exists("/run/.containerenv"):
+			p.Container = "podman"
+		case e.exists("/.dockerenv"):
+			p.Container = "docker"
+		}
+	case "darwin":
+		p.System = "macOS"
+	case "windows":
+		p.System = "Windows"
+	}
+	// a Posit Workbench session says so in its environment; which IDE, as far as the environment tells
+	if e.getenv("RS_SERVER_URL") != "" || e.getenv("RSTUDIO_PROGRAM_MODE") == "server" || e.getenv("POSIT_PRODUCT") != "" {
+		switch {
+		case e.getenv("POSITRON") != "":
+			p.Workbench = "Positron"
+		case e.getenv("RSTUDIO") != "":
+			p.Workbench = "RStudio Pro"
+		case e.getenv("VSCODE_PID") != "" || e.getenv("TERM_PROGRAM") == "vscode":
+			p.Workbench = "VS Code"
+		case e.getenv("JPY_PARENT_PID") != "" || e.getenv("JUPYTERHUB_USER") != "":
+			p.Workbench = "Jupyter"
+		default:
+			p.Workbench = "IDE not told"
+		}
+		switch {
+		case e.getenv("SLURM_JOB_ID") != "":
+			p.Launcher = "slurm"
+		case e.getenv("KUBERNETES_SERVICE_HOST") != "":
+			p.Launcher = "kubernetes"
+		default:
+			p.Launcher = "local"
+		}
+	}
+	for d := e.dir; d != ""; {
+		if e.exists(filepath.Join(d, ".kton")) {
+			p.Project = d
+			break
+		}
+		up := filepath.Dir(d)
+		if up == d {
+			break
+		}
+		d = up
+	}
+	return p
+}
+
+// shimArch says why the shim can't load on this architecture, or "".
+func shimArch(path, arch string) string {
+	f, err := elf.Open(path)
+	if err != nil {
+		return "the shim is not a Linux library: " + err.Error()
+	}
+	defer f.Close()
+	want := map[string]elf.Machine{"amd64": elf.EM_X86_64, "arm64": elf.EM_AARCH64}[arch]
+	if want != 0 && f.Machine != want {
+		return fmt.Sprintf("the shim is built for %v, this machine is %s", f.Machine, arch)
+	}
+	return ""
+}
+
+// noexecMount is the mount point a file lies on when that mount is noexec, else "".
+func noexecMount(e doctorEnv, path string) string {
+	b, err := e.readFile("/proc/self/mountinfo")
+	if err != nil {
+		return ""
+	}
+	best, opts := "", ""
+	for _, l := range strings.Split(string(b), "\n") {
+		f := strings.Fields(l)
+		if len(f) < 6 {
+			continue
+		}
+		mp := f[4]
+		if (path == mp || strings.HasPrefix(path, strings.TrimSuffix(mp, "/")+"/")) && len(mp) > len(best) {
+			best, opts = mp, f[5]
+		}
+	}
+	for _, o := range strings.Split(opts, ",") {
+		if o == "noexec" {
+			return best
+		}
+	}
+	return ""
+}
+
+func inPath(e doctorEnv, prog, prefix string) bool {
+	if _, err := e.lookPath(prog); err == nil {
+		return true
+	}
+	return e.exists(filepath.Join(prefix, "bin", prog))
+}
+
+// writable writes and removes one temp file in dir; it creates nothing else.
+func writable(dir string) error {
+	f, err := os.CreateTemp(dir, "doctor-*")
+	if err != nil {
+		return err
+	}
+	f.Close()
+	return os.Remove(f.Name())
+}
