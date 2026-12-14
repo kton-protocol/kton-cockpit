@@ -486,8 +486,11 @@ type listed struct {
 	Here string `json:"here"` // same, changed or missing
 	// HereVersion is, when the file changed, the step that made the bytes here now (a rerun here, T10).
 	HereVersion string `json:"hereVersion,omitempty"`
-	// Newer are versions that rest on the one checked out: their based-on names it, or the backend says so.
+	// Newer are versions that rest on the one checked out: their signed based-on names it, or the backend says so.
 	Newer []string `json:"newer,omitempty"`
+	// NewerFromStep are those of Newer the backend names (improve's tree), not a signed based-on here: the
+	// step's word. One not readable here is taken to write every path the checked-out step writes.
+	NewerFromStep []string `json:"newerFromStep,omitempty"`
 	// OtherVersions are steps with the same command that wrote this path, not resting on the one here and
 	// not its own based-on: another version, its order unknown (git, until based-on is signed, K3).
 	OtherVersions []string `json:"otherVersions,omitempty"`
@@ -536,6 +539,9 @@ func list(ctx context.Context, c *cockpit.Cockpit, asJSON bool) error {
 		for _, id := range v.newer {
 			if id != l.HereVersion && !inManifest[id] && v.writes(id, e.Path) {
 				l.Newer = append(l.Newer, id)
+				if v.fromStep[id] {
+					l.NewerFromStep = append(l.NewerFromStep, id)
+				}
 			}
 		}
 		for _, id := range v.other {
@@ -569,6 +575,9 @@ func list(ctx context.Context, c *cockpit.Cockpit, asJSON bool) error {
 				if by := versions[l.Version].signer[id]; by != "" {
 					n += " (" + by + ")"
 				}
+				if versions[l.Version].fromStep[id] {
+					n += " (from the step)"
+				}
 				ns = append(ns, n)
 			}
 			line += " · newer: " + strings.Join(ns, ", ")
@@ -588,6 +597,7 @@ type versionsOf struct {
 	newer, other []string
 	outputs      map[string]map[string]bool // version -> output paths
 	signer       map[string]string          // version -> the key that signed it, when known
+	fromStep     map[string]bool            // the newer ones the backend named
 }
 
 func (v *versionsOf) writes(id, path string) bool { return v.outputs[id][path] }
@@ -615,7 +625,12 @@ func (k *fotonsHere) all(ctx context.Context) []string {
 	for i := 0; i < 1000; i++ { // pages; a registry of a million records stops here
 		res, err := k.c.Ask(ctx, cockpit.AskRequest{Query: "feed", Ref: cursor})
 		noteUnread(res)
-		if err != nil || res == nil || res.Feed == nil {
+		if err != nil {
+			// The versions found so far are listed; that the search stopped is said with the unread sources.
+			addUnread("the records here", "feed.unreadable", err.Error())
+			break
+		}
+		if res == nil || res.Feed == nil {
 			break
 		}
 		for _, r := range res.Feed.Records {
@@ -647,7 +662,7 @@ func (k *fotonsHere) foton(ctx context.Context, id string) (*cockpit.Foton, erro
 // and write one of its outputs. One that names it as its based-on is newer; the backend may say so too. One
 // that it names as its own based-on is older and left out.
 func findVersions(ctx context.Context, c *cockpit.Cockpit, known *fotonsHere, root, id string) *versionsOf {
-	v := &versionsOf{outputs: map[string]map[string]bool{}, signer: map[string]string{}}
+	v := &versionsOf{outputs: map[string]map[string]bool{}, signer: map[string]string{}, fromStep: map[string]bool{}}
 	f, err := known.foton(ctx, id)
 	if err != nil {
 		return v
@@ -666,6 +681,9 @@ func findVersions(ctx context.Context, c *cockpit.Cockpit, known *fotonsHere, ro
 	consider := func(cand string, newer bool) {
 		if seen[cand] || older[cand] {
 			return
+		}
+		if newer {
+			v.fromStep[cand] = true // only the backend calls consider with newer
 		}
 		g, err := known.foton(ctx, cand)
 		if err != nil {

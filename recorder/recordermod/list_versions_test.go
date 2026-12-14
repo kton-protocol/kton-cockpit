@@ -84,6 +84,9 @@ func TestCheckoutListShowsHereNewerAndOtherVersions(t *testing.T) {
 	if !slices.Contains(l.Newer, newer) || !slices.Contains(l.Newer, gone) || slices.Contains(l.Newer, other) {
 		t.Fatalf("newer %v, want %s (based on run2) and %s (the backend's)", l.Newer, short(newer), short(gone))
 	}
+	if !slices.Equal(l.NewerFromStep, []string{gone}) {
+		t.Errorf("newerFromStep %v, want only the backend's %s", l.NewerFromStep, short(gone))
+	}
 	if !slices.Equal(l.OtherVersions, []string{other}) {
 		t.Fatalf("other versions %v, want %s", l.OtherVersions, short(other))
 	}
@@ -91,7 +94,7 @@ func TestCheckoutListShowsHereNewerAndOtherVersions(t *testing.T) {
 	if strings.Contains(text, "other versions") {
 		t.Fatalf("other versions are counted only when none is newer:\n%s", text)
 	}
-	for _, w := range []string{"same     models/run2.lst  " + short(run2) + " · newer: ", short(newer) + " (", short(gone)} {
+	for _, w := range []string{"same     models/run2.lst  " + short(run2) + " · newer: ", short(newer) + " (", short(gone) + " (from the step)"} {
 		if !strings.Contains(text, w) {
 			t.Fatalf("text lacks %q:\n%s", w, text)
 		}
