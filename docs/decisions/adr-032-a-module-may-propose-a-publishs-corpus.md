@@ -11,7 +11,7 @@ tags: [architecture, modules, publish, corpus]
 
 ## Status
 
-Proposed 2026-12-14, for MH to accept. Asked by cockpit-runtime (K3), in a shape agreed with ui-design: the
+Accepted 2026-12-14 (MH). Asked by cockpit-runtime (K3), in a shape agreed with ui-design: the
 recorder knows which record a file was based on, and a plain `cockpit publish` of that file should name it as
 its basis without the person typing a `--corpus`.
 
@@ -48,7 +48,7 @@ the recorder's stories lose the based-on link.
    text that is not one line is refused as `module.corpus`. Then the entries are the corpus: the corroboration
    bar (SPEC §8.4) and the manifest apply to them as to any.
 7. **Printed, and answered with their source.** Before signing, publish prints each kept entry on stderr as
-   `corpus: <id> (<module>: <says>)` (`corpus: <id> (<module>)` without a text). The answer (Go
+   `corpus: <says> · <short id> (<module>)` (`corpus: <short id> (<module>)` without a text; the short id is `sha256:` and 8 hex digits, an IRI whole). The answer (Go
    `PublishResult.CorpusFrom`, `--json` and MCP `corpusFrom`) lists them as `{id, module, rule, says}`. The
    signed record's corpus stays the plain id list; who proposed an entry is not signed.
 8. **A module's error stops the publish, before anything is written.** A `*cockpit.Refusal` is passed through

@@ -130,7 +130,7 @@ func TestShellPublish_SignsAndPrintsWhatAModuleProposes(t *testing.T) {
 	if !slices.Equal(out.CorpusFrom, want) {
 		t.Errorf("corpusFrom %+v, want %+v", out.CorpusFrom, want)
 	}
-	for _, line := range []string{"corpus: " + basis + " (corpustest-a: data/in.csv was based on it)\n", "corpus: " + iri + " (corpustest-b: the paper)\n"} {
+	for _, line := range []string{"corpus: data/in.csv was based on it · " + basis[:15] + " (corpustest-a)\n", "corpus: the paper · " + iri + " (corpustest-b)\n"} {
 		if !strings.Contains(stderr, line) {
 			t.Errorf("stderr does not print %q:\n%s", line, stderr)
 		}
@@ -147,7 +147,7 @@ func TestShellPublish_SignsAndPrintsWhatAModuleProposes(t *testing.T) {
 
 	// The plain form prints them as well.
 	plan(proposals)
-	if _, stderr, code := publish("a\n3\n"); code != 0 || !strings.Contains(stderr, "corpus: "+iri+" (corpustest-b: the paper)") {
+	if _, stderr, code := publish("a\n3\n"); code != 0 || !strings.Contains(stderr, "corpus: the paper · "+iri+" (corpustest-b)") {
 		t.Errorf("plain publish: exit %d, stderr:\n%s", code, stderr)
 	}
 

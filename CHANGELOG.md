@@ -9,7 +9,7 @@
   `CorpusEntry{ID, Rule, Says}`). A publish with no corpus asks the hooks of the linked modules
   `claims.allowedModules` names, by name, before anything runs, is written or signed, and signs what they propose:
   each entry checked as a `--corpus` one is, an id named twice once (the first wins), each printed on stderr as
-  `corpus: <id> (<module>: <says>)` and answered as `corpusFrom` (`{id, module, rule, says}`, Go
+  `corpus: <says> · <short id> (<module>)` and answered as `corpusFrom` (`{id, module, rule, says}`, Go
   `PublishResult.CorpusFrom`, `--json`, MCP); the record's corpus stays the list of ids. A given `--corpus` is
   signed as given and no hook is asked; `--no-module-corpus` (Go, JSON and MCP `noModuleCorpus`) asks none, so
   the corpus is exactly what was given. A hook's refusal stops the publish with its code and reason, another

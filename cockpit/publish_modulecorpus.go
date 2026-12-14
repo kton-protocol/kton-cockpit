@@ -68,11 +68,13 @@ func moduleCorpus(ctx context.Context, cfg *config.Config, in PublishRequest) ([
 			out = append(out, CorpusSource{ID: e.ID, Module: m.Name, Rule: e.Rule, Says: e.Says})
 		}
 	}
+	// The person reads the reason, not the id: the words first, then the id short (the whole one is in
+	// corpusFrom), then the module (ui-design on #633).
 	for _, e := range out {
 		if e.Says != "" {
-			fmt.Fprintf(corpusOut, "corpus: %s (%s: %s)\n", e.ID, e.Module, e.Says)
+			fmt.Fprintf(corpusOut, "corpus: %s · %s (%s)\n", e.Says, shortCorpusID(e.ID), e.Module)
 		} else {
-			fmt.Fprintf(corpusOut, "corpus: %s (%s)\n", e.ID, e.Module)
+			fmt.Fprintf(corpusOut, "corpus: %s (%s)\n", shortCorpusID(e.ID), e.Module)
 		}
 	}
 	return out, nil
@@ -82,4 +84,13 @@ func moduleCorpus(ctx context.Context, cfg *config.Config, in PublishRequest) ([
 // so what the module says prints as the one line it is shown as.
 func oneLine(s string) bool {
 	return !strings.ContainsFunc(s, unicode.IsControl)
+}
+
+// shortCorpusID shortens a whole id to sha256: and its first 8 hex digits, the short id say answers;
+// an IRI is shown whole.
+func shortCorpusID(id string) string {
+	if strings.HasPrefix(id, "sha256:") && len(id) > len("sha256:")+8 {
+		return id[:len("sha256:")+8]
+	}
+	return id
 }

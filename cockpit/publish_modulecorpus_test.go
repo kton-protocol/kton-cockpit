@@ -160,8 +160,8 @@ func TestPublish_AModuleProposesTheCorpusWhenNoneIsGiven(t *testing.T) {
 	if got := recordedCorpus(t, out.FotonID); !slices.Equal(got, []string{basis.FotonID, iri1, iri2}) {
 		t.Errorf("the recorded corpus: %v", got)
 	}
-	wantPrinted := "corpus: " + basis.FotonID + " (corpushook-a: data/out.csv was based on it)\n" +
-		"corpus: " + iri1 + " (corpushook-a: the paper)\n" +
+	wantPrinted := "corpus: data/out.csv was based on it · " + basis.FotonID[:15] + " (corpushook-a)\n" +
+		"corpus: the paper · " + iri1 + " (corpushook-a)\n" +
 		"corpus: " + iri2 + " (corpushook-b)\n"
 	if printed.String() != wantPrinted {
 		t.Errorf("printed %q, want %q", printed.String(), wantPrinted)

@@ -658,7 +658,7 @@ after the request is checked and before anything runs, is written or signed, and
 is given or the proposal is off: a given corpus is signed as given, and with the proposal off the corpus is exactly
 what was given. Each proposed entry is checked as a given one is (`argument`, naming the entry and the module); an
 id an earlier entry named is left out. The cockpit MUST print each entry on stderr before it signs, as
-`corpus: <id> (<module>: <says>)`, and answer them as `corpusFrom` (`{id, module, rule, says}`); the record's
+`corpus: <says> · <short id> (<module>)`, and answer them as `corpusFrom` (`{id, module, rule, says}`); the record's
 corpus stays the list of ids. A hook's refusal stops the publish with its code and reason, any other error of a
 hook as `module.corpus` naming the module, and a rule or text of an entry that is not one line as `module.corpus`;
 in each case nothing is written or committed. A ray records no corpus, and no hook is asked for one; every other
