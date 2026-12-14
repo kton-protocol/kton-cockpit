@@ -18,12 +18,13 @@ import (
 // `cockpit recorder doctor` tells a person how their work can be recorded where they are, layer by layer,
 // best first: L1 process recording (the shim), L2 language hooks (R, Python, Positron), L3 file analysis
 // (an analyser per language proposes steps), L4 declaring a step by hand. It changes nothing: it writes
-// only one temp file in .kton/local, removed again, and prints fixes as suggestions.
+// only one temp file in .kton, removed again, and prints fixes as suggestions.
 //
 // Step 1 of the plan: the place, the recorder's install, L4, the L3 count, the answer line, the table and
 // --json. The L1/L2 probes, the Posit Workbench environment paths and the tool recipes come next.
 
-// doctorEnv is what the doctor reads of the machine; a test fakes it.
+// doctorEnv is what the doctor reads of the machine; a test fakes it. Its one network read is ktonwatch's
+// /api/sessions at $KTON_WATCH (default the loopback address), with a one-second timeout.
 type doctorEnv struct {
 	goos, goarch string
 	getenv       func(string) string
@@ -392,7 +393,7 @@ func noexecMount(e doctorEnv, path string) string {
 		if len(f) < 6 {
 			continue
 		}
-		mp := f[4]
+		mp := unescapeMount(f[4]) // mountinfo writes space, tab, newline and backslash as \040 \011 \012 \134
 		if (path == mp || strings.HasPrefix(path, strings.TrimSuffix(mp, "/")+"/")) && len(mp) > len(best) {
 			best, opts = mp, f[5]
 		}
@@ -403,6 +404,10 @@ func noexecMount(e doctorEnv, path string) string {
 		}
 	}
 	return ""
+}
+
+func unescapeMount(s string) string {
+	return strings.NewReplacer(`\040`, " ", `\011`, "\t", `\012`, "\n", `\134`, `\`).Replace(s)
 }
 
 func inPath(e doctorEnv, prog, prefix string) bool {

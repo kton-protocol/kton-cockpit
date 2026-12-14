@@ -174,3 +174,23 @@ func TestDoctorSeesAPositWorkbenchSession(t *testing.T) {
 }
 
 func runtimeArch() string { return realDoctorEnv().goarch }
+
+// kton-review on #614: mountinfo escapes a space in a mount point as \040; the longest match wins, an inner
+// mount without noexec included, and /home/user is not a prefix of /home/username.
+func TestDoctorNoexecMatchReadsEscapedMountPoints(t *testing.T) {
+	mi := "22 1 0:21 / / rw,relatime - ext4 /dev/sda rw\n" +
+		"40 22 0:35 / /mnt/my\\040tools rw,noexec - tmpfs tmpfs rw\n" +
+		"41 22 0:36 / /home/user rw,noexec - tmpfs tmpfs rw\n" +
+		"42 41 0:37 / /home/user/ok rw - tmpfs tmpfs rw\n"
+	e := doctorEnv{readFile: func(string) ([]byte, error) { return []byte(mi), nil }}
+	for _, c := range []struct{ path, want string }{
+		{"/mnt/my tools/bin/shim", "/mnt/my tools"},
+		{"/home/user/bin/shim", "/home/user"},
+		{"/home/user/ok/shim", ""},
+		{"/home/username/shim", ""},
+	} {
+		if got := noexecMount(e, c.path); got != c.want {
+			t.Errorf("noexecMount(%q) = %q, want %q", c.path, got, c.want)
+		}
+	}
+}
