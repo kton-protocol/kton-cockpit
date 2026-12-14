@@ -714,6 +714,12 @@ func (h *Host) Stop(name string) (string, error) {
 	if h.Config.protected(name) {
 		return "", fmt.Errorf("session.protected: %s is never stopped", name)
 	}
+	return h.end(name)
+}
+
+// end ends the session's program in tmux at a clean point: never a busy one, one with typed input or one
+// that keeps background tasks.
+func (h *Host) end(name string) (string, error) {
 	_, _, up := h.pane(name)
 	if !up {
 		return "not running", nil
@@ -741,6 +747,44 @@ func (h *Host) Stop(name string) (string, error) {
 		h.wait(0.5)
 	}
 	return "", fmt.Errorf("session.stop: %s did not end", name)
+}
+
+// Opening is what a window needs to continue a session's conversation itself: its folder, the program
+// session id, and the command line that resumes it (for a terminal tab).
+type Opening struct {
+	Dir     string   `json:"dir"`
+	ID      string   `json:"id"`
+	Program string   `json:"program"`
+	Args    []string `json:"args"`
+}
+
+// Open hands a session's conversation to a window (an editor tab): its tmux process ends at a clean point,
+// refused when a turn runs, input is typed, background tasks run, or a person has its terminal. A protected
+// session can be opened: its conversation goes on in the tab. Closing the tab hands it back (Handover).
+func (h *Host) Open(name string) (*Opening, error) {
+	defer h.refresh("", nil)
+	s, err := h.session(name)
+	if err != nil {
+		return nil, err
+	}
+	if s.ID == "" {
+		return nil, fmt.Errorf("session.noid: %s has no program session to open", name)
+	}
+	st, err := h.Who(name)
+	if err != nil {
+		return nil, err
+	}
+	if st.Owner == "panel" && st.Running {
+		return nil, fmt.Errorf("session.held: %s is open in an editor panel already (pid %d)", name, st.PID)
+	}
+	if st.Attached > 0 {
+		return nil, fmt.Errorf("session.attached: a person has %s's terminal; left running", name)
+	}
+	if _, err := h.end(name); err != nil {
+		return nil, err
+	}
+	argv := h.Adapter.Command(*s, true)
+	return &Opening{Dir: s.Dir, ID: s.ID, Program: argv[0], Args: argv[1:]}, nil
 }
 
 // Fresh starts a session over with a new program session; the old id is kept in Previous. text, if any,

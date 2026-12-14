@@ -915,3 +915,46 @@ func TestStartTellsWhatWasKept(t *testing.T) {
 		t.Fatalf("told twice: %q", out)
 	}
 }
+
+// MH 11.12. (Claude tab): open hands a session's conversation to a window at a clean point, with the
+// reason when it can't, and says how to resume it; a protected session can be opened (it goes on in the tab).
+func TestOpenHandsTheConversationToAWindow(t *testing.T) {
+	h := host(t, fake{})
+	pane, pid := started(t, h)
+	h.Config.Protected = []string{"a"}
+	hook(t, h, pid, pane, "UserPromptSubmit")
+	if _, err := h.Open("a"); err == nil || !strings.Contains(err.Error(), "session.busy") {
+		t.Fatalf("busy: %v", err)
+	}
+	hook(t, h, pid, pane, "Stop")
+	h.keys("a", "-l", "TYPED")
+	h.wait(0.5)
+	if _, err := h.Open("a"); err == nil || !strings.Contains(err.Error(), "session.input") {
+		t.Fatalf("typed input: %v", err)
+	}
+	h.keys("a", "Enter")
+	h.keys("a", "-l", "sent")
+	h.keys("a", "Enter")
+	h.wait(0.5)
+	o, err := h.Open("a")
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	s := h.Config.Sessions["a"]
+	if o.ID != s.ID || o.Dir != s.Dir || o.Program == "" {
+		t.Fatalf("opening %+v for %+v", o, s)
+	}
+	if want := h.Adapter.Command(*s, true); strings.Join(append([]string{o.Program}, o.Args...), " ") != strings.Join(want, " ") {
+		t.Fatalf("command %s %v, want %v", o.Program, o.Args, want)
+	}
+	if st, _ := h.Who("a"); st.Running {
+		t.Fatalf("still running in tmux after open: %+v", st)
+	}
+	// closing the tab hands it back: it runs in tmux again
+	if err := h.Handover("a", 0); err != nil {
+		t.Fatalf("handover: %v", err)
+	}
+	if _, _, up := h.pane("a"); !up {
+		t.Fatal("not back in tmux after handover")
+	}
+}
