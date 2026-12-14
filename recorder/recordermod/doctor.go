@@ -3,6 +3,7 @@ package recordermod
 import (
 	"context"
 	"debug/elf"
+	"encoding/json"
 	"fmt"
 	"io/fs"
 	"net/http"
@@ -10,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -211,6 +213,12 @@ func doctor(e doctorEnv) doctorReport {
 		add(doctorCheck{Area: "L4", Item: "declare by hand", Verdict: "no", Reason: ".kton cannot be written: " + err.Error()})
 	} else {
 		add(doctorCheck{Area: "L4", Item: "declare by hand", Verdict: "works", Reason: "the project's .kton can be written"})
+	}
+
+	// publish: the core asks the recorder what a result is based on only where the project admits it (K3,
+	// ADR-032; admitting a module is the operator's choice, SPEC)
+	if p.Project != "" {
+		add(basedOnCheck(e, p.Project))
 	}
 
 	r.Answer = answer(r)
@@ -425,4 +433,29 @@ func writable(dir string) error {
 	}
 	f.Close()
 	return os.Remove(f.Name())
+}
+
+// basedOnCheck says whether publish signs what a result is based on here: claims.allowedModules names recorder.
+func basedOnCheck(e doctorEnv, project string) doctorCheck {
+	c := doctorCheck{Area: "publish", Item: "publish signs what a result is based on"}
+	cfg := filepath.Join(project, ".kton", "cockpit.config.json")
+	b, err := e.readFile(cfg)
+	var raw struct {
+		Claims struct {
+			AllowedModules []string `json:"allowedModules"`
+		} `json:"claims"`
+	}
+	if err == nil {
+		err = json.Unmarshal(b, &raw)
+	}
+	switch {
+	case err != nil:
+		c.Verdict, c.Reason = "no", ".kton/cockpit.config.json cannot be read: "+err.Error()
+	case slices.Contains(raw.Claims.AllowedModules, "recorder"):
+		c.Verdict, c.Reason = "works", "the project admits the recorder (claims.allowedModules)"
+	default:
+		c.Verdict, c.Reason = "no", "the project does not admit the recorder, so publish signs no based-on it finds"
+		c.Fix = `cockpit recorder record on (or add "recorder" to claims.allowedModules in .kton/cockpit.config.json)`
+	}
+	return c
 }

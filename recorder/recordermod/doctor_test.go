@@ -194,3 +194,21 @@ func TestDoctorNoexecMatchReadsEscapedMountPoints(t *testing.T) {
 		}
 	}
 }
+
+// K3: the doctor says whether publish signs what a result is based on, from claims.allowedModules.
+func TestDoctorSaysWhetherPublishSignsTheBasedOn(t *testing.T) {
+	files := map[string]string{}
+	e := fakeMachine(t, "linux", nil, files)
+	proj := filepath.Join(e.home, "proj")
+	put(t, filepath.Join(proj, ".kton", "cockpit.config.json"), "{}\n")
+	e.dir = proj
+	cfg := filepath.Join(proj, ".kton", "cockpit.config.json")
+	files[cfg] = `{"claims": {"allowedTemplates": ["describes"]}}`
+	if c := check(t, doctor(e), "publish", "publish signs what a result is based on"); c.Verdict != "no" || !strings.Contains(c.Fix, "claims.allowedModules") {
+		t.Errorf("not admitted: %+v", c)
+	}
+	files[cfg] = `{"claims": {"allowedModules": ["push", "recorder"]}}`
+	if c := check(t, doctor(e), "publish", "publish signs what a result is based on"); c.Verdict != "works" || c.Fix != "" {
+		t.Errorf("admitted: %+v", c)
+	}
+}

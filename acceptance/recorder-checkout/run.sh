@@ -153,7 +153,7 @@ world() { # the published pipeline of user-a: QC, EDA v1, run1, run2 (+ EDA v2 k
   git init -q --bare -b main "$ORIGIN"
   local m="$WORK/main"
   git clone -q "$ORIGIN" "$m" 2>/dev/null
-  ( cd "$m" && git commit -q --allow-empty -m init && git push -q origin main && "$COCKPIT" init >/dev/null 2>&1 && python3 -I -c "import json,sys; p=sys.argv[1]; c=json.load(open(p)); c.setdefault('claims',{})['allowedModules']=sorted(set(c['claims'].get('allowedModules',[]))|{'recorder'}); json.dump(c,open(p,'w'),indent=2)" .kton/cockpit.config.json \
+  ( cd "$m" && git commit -q --allow-empty -m init && git push -q origin main && "$COCKPIT" init >/dev/null 2>&1 && "$COCKPIT" recorder record on >/dev/null \
     && mkdir -p data/raw R models && printf 'ID,TIME,DV\n1,0,0\n1,1,5\n1,2,3\n2,0,0\n2,1,7\n' > data/raw/pk_analysis.csv \
     && cat > R/02_qc.R <<'SH' && cat > R/03_eda.R <<'SH' && cat > models/run1.mod <<'NM' && cat > models/run2.mod <<'NM' \
     && git add -A && git commit -q -m "the pipeline (delivered data, scripts, models)" && git push -q origin main ) >/dev/null 2>&1

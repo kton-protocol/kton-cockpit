@@ -29,6 +29,7 @@ func commandList() []module.Command {
 		{Name: "restore", Usage: "<foton|file> [--json] [--keep P]… [--take P]…: put back what a step read, each input missing or different here as the step read it (--json: what it would bring, writes nothing)", Run: cmdRestore},
 		{Name: "reproduce", Usage: "<foton> [--into DIR] [--json]: rerun the step and every step it rests on, bottom up, in a folder of its own (never here), and say per step same, differs, could-not-run (the tool) or skipped; signs nothing", Run: cmdReproduce},
 		{Name: "open", Usage: "<path>@<foton>: the file as that step recorded it, fetched and checked, read-only outside the checkout; prints its absolute path", Run: cmdOpen},
+		{Name: "record", Usage: "on [--json]: turn the recorder on in this project: admit it in claims.allowedModules, so publish signs what results are based on; says what it changed", Run: cmdRecord},
 		{Name: "doctor", Usage: "[--json]: how work can be recorded here, layer by layer (L1 process, L2 language hooks, L3 file analysis, L4 by hand); changes nothing", Run: cmdDoctor},
 		{Name: "compare", Usage: "<path> <foton> [--json]: the file here against the version that step recorded", Run: cmdCompare},
 	}
