@@ -1,6 +1,6 @@
 # Recorder check-out: acceptance results
 
-Made by `acceptance/recorder-checkout/run.sh` (improve backend) from `358d839f`.
+Made by `acceptance/recorder-checkout/run.sh` (improve backend) from `f0fa5ecf`.
 A case fails at the first Then that does not hold; **owner** says who builds what it needs:
 recorder = the recorder module (cockpit-runtime), with the core API it needs from kton-cockpit in brackets:
 K1a fetch and verify a foton's files, K1b an exported foton detail, K2a the working-tree status per path,
@@ -11,11 +11,11 @@ core = cockpit today; shim = the recorder's shim. The improve variants need an i
 |---|---|---|---|---|
 | T1 | improve | PASS |  |  |
 | T2 | improve | PASS |  |  |
-| T3 | improve | FAIL | story of R/03_eda.R --json says based on EDA v1 | recorder |
-| T4 | improve | FAIL | story of models/run2.lst --json names run1 as based-on | recorder |
+| T3 | improve | PASS |  |  |
+| T4 | improve | PASS |  |  |
 | T5 | improve | PASS |  |  |
 | T6 | improve | PASS |  |  |
-| T7 | improve | FAIL | the story of run2 names EDA v1 (used) and EDA v2 (here) | recorder |
+| T7 | improve | PASS |  |  |
 | T8 | improve | PASS |  |  |
 | T9 | improve | PASS |  |  |
 | T10 | improve | FAIL | checkout --list moves models/run2.lst to the new version | recorder |
@@ -25,6 +25,6 @@ core = cockpit today; shim = the recorder's shim. The improve variants need an i
 | T14 | improve | PASS |  |  |
 | T15 | improve | PASS |  |  |
 | T16 | improve | FAIL | restore run2 --json lists what run2 read, before writing | recorder |
-| T17 | improve | FAIL | user-b's story of run2 reads them back from the improve step | kton-cockpit-improve (C5) |
-| T18 | improve | FAIL | user-b's story of run2 shows run1 (run2's based-on) | recorder (kton-cockpit-improve: based-on) |
+| T17 | improve | PASS |  |  |
+| T18 | improve | PASS |  |  |
 | T19 | improve | SKIP | improve: user-b's records are rebuilt and signed here; who may read user-a's steps is improve's permission |  |
