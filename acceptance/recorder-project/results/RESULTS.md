@@ -1,6 +1,6 @@
 # Recorder whole-project results (2026-12-14, git, seed 1)
 
-From `acceptance/recorder-project/run.sh` on 1b0bb330. One row per project step: the first Then
+From `acceptance/recorder-project/run.sh` on 1c4ee660. One row per project step: the first Then
 that did not hold, who builds it, and the single-act case (acceptance/recorder-checkout) it maps to.
 
 | step | result | first Then that did not hold | owner | case |
@@ -12,7 +12,7 @@ that did not hold, who builds it, and the single-act case (acceptance/recorder-c
 | P1.5 | PASS |  |  | T1 |
 | P1.6 | PASS |  |  | P5 |
 | P1.7 | PASS |  |  | T5 |
-| P1.8 | FAIL | cockpit recorder reproduce <report> --into DIR: every step same bytes | recorder (reproduce, not built yet) | reproduce (MH 14.12.) |
+| P1.8 | PASS |  |  | reproduce (MH 14.12.) |
 | P2.1 | PASS |  |  | T5 |
 | P2.2 | PASS |  |  | T18 |
 | P2.3 | PASS |  |  | T3 |
@@ -25,4 +25,4 @@ that did not hold, who builds it, and the single-act case (acceptance/recorder-c
 | P6.4 | PASS |  |  | T8 |
 | P6.5 | PASS |  |  | T19 |
 
-17 pass, 2 fail, 0 skip
+18 pass, 1 fail, 0 skip

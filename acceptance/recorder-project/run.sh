@@ -185,7 +185,7 @@ begin P1.7 "a fresh clone checks out the report: every step it rests on comes, s
   inv "$A2" --story report/report.html --produced $PRODUCED
 end_
 begin P1.8 "reproduce the report bottom-up from the fresh clone, same hashes" "reproduce (MH 14.12.)"
-  then_ "recorder (reproduce, not built yet)" "cockpit recorder reproduce <report> --into DIR: every step same bytes" sh -c "cd '$A2' && $R reproduce '$REP' --into '$WORK/repro' --json > '$WORK/r.json'"
+  then_ "recorder (reproduce)" "cockpit recorder reproduce <report> --into DIR: every step same bytes" sh -c "cd '$A2' && $R reproduce '$REP' --into '$WORK/repro' --json > '$WORK/r.json'"
   then_ recorder "  (every step: same bytes)" json "$WORK/r.json" "all(s.get('result')=='same' for s in j.get('steps',[])) and j.get('steps')"
 end_
 fi
