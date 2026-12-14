@@ -3290,6 +3290,14 @@ if (selected("A")) {
         await until("the narrow layout (claims on line 2)", async () => (await g400.locator('.l2g span.l2i[data-col="claims"]').count()) >= 2, 30000);
         const marks400 = await g400.evaluate(() => [...document.querySelectorAll('span.l2i[data-col="shared"]')].map((e) => ({ w: e.clientWidth, s: e.scrollWidth, line: (e.parentElement?.outerHTML ?? "").slice(0, 900) })));
         console.log(`# A.6 at 400 px: ${JSON.stringify(marks400)}`);
+        // every architecture frame the page holds, with its size and visibility: the one measured must be the one on screen
+        const frames400 = [];
+        for (const fr of page.frames()) {
+          const info = await fr.evaluate(() => (document.querySelector('[data-composition="@workbench/architecture"]') ? { iw: innerWidth, vis: document.visibilityState, focus: document.hasFocus(), marks: [...document.querySelectorAll('span.l2i[data-col="shared"]')].map((e) => `${e.clientWidth}/${e.scrollWidth}@${getComputedStyle(e).fontSize},shrink ${getComputedStyle(e).flexShrink}`), cutCss: [...document.styleSheets].some((ss) => { try { return [...ss.cssRules].some((r) => String(r.cssText).includes("l2-cut")); } catch { return false; } }) } : null)).catch(() => null);
+          if (info) frames400.push(info);
+        }
+        console.log(`# A.6 frames at 400 px: ${JSON.stringify(frames400)}`);
+        await page.screenshot({ path: `${OUT}/a-branch-scopes-measured-400.png` });
         check(marks400.length === 2 && marks400.every((x) => x.s <= x.w + 1), "at 400 px the shared-name mark is whole on both rows (the date gives way)", "scrollWidth <= clientWidth", marks400);
       });
     } finally {
