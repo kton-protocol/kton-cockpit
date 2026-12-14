@@ -2,6 +2,7 @@ package recordermod
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -124,6 +125,11 @@ func TestReview_AStepThatFailsWhenFetchedUndoesTheCall(t *testing.T) {
 		if _, serr := os.Stat(filepath.Join(r.Root, p)); serr == nil {
 			t.Errorf("a failed check-out left %s written", p)
 		}
+	}
+	// kton-review #629: the cause is a refusal; the command line prints its reason only, so the undo must be in it
+	var ref *cockpit.Refusal
+	if !errors.As(err, &ref) || !strings.Contains(ref.Reason, "undone; the files this call had written are gone again: data/out.csv") {
+		t.Errorf("the refusal's reason does not say what was undone: %#v", ref)
 	}
 }
 
