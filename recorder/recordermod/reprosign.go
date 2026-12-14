@@ -83,7 +83,7 @@ func signSteps(ctx context.Context, c *cockpit.Cockpit, root string, steps []rep
 		if err != nil {
 			var ref *cockpit.Refusal
 			if errors.As(err, &ref) && ref.Code == "reproduces.nomatch" {
-				s.Sign.Why = "differs in " + where + ": " + clean(ref.Reason)
+				s.Sign.Why = "differs in " + where + ": " + differingThere(ctx, c, s.ID, s.Sign.RunFolder, ref.Reason)
 			} else {
 				s.Sign.Why = "the core did not fill the claim: " + clean(firstLine(err.Error()))
 			}
@@ -99,6 +99,39 @@ func signSteps(ctx context.Context, c *cockpit.Cockpit, root string, steps []rep
 			s.Sign.Claim = said.ClaimID
 		}
 	}
+}
+
+// differingThere names the step's outputs whose bytes the run folder's own record does not have; the core's
+// reason when that cannot be read.
+func differingThere(ctx context.Context, c *cockpit.Cockpit, id, runFolder, reason string) string {
+	theirs, err := c.Foton(ctx, id)
+	if err != nil {
+		return clean(reason)
+	}
+	runID, err := c.RunFoton(ctx, runFolder)
+	if err != nil {
+		return clean(reason)
+	}
+	mine, err := c.Foton(ctx, runID)
+	if err != nil {
+		return clean(reason)
+	}
+	there := map[string]bool{}
+	for _, f := range mine.Files {
+		if f.Role == cockpit.RoleOut {
+			there[strings.ToLower(f.Hash)] = true
+		}
+	}
+	var differ []string
+	for _, f := range theirs.Files {
+		if f.Role == cockpit.RoleOut && !there[strings.ToLower(f.Hash)] {
+			differ = append(differ, clean(f.Path))
+		}
+	}
+	if len(differ) == 0 {
+		return clean(reason)
+	}
+	return strings.Join(differ, ", ")
 }
 
 // runSlug is a run folder name for a reproduction of id not yet taken in root.

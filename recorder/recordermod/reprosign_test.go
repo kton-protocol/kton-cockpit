@@ -63,13 +63,14 @@ func TestReproduceSignSignsWhatReproducesInARunFolder(t *testing.T) {
 	raw.Execution.Executor = "host"
 	raw.Execution.Options = json.RawMessage(`{"name":"test-host"}`)
 	raw.Execution.Network = true // the host executor cannot keep a command off the network
+	raw.Runs.Dir = "runs"        // where run folders go: the reruns follow it
 	r.WriteConfig(t, raw)
 	was := cockpitBinary
 	cockpitBinary = func() (string, error) { return bin, nil }
 	t.Cleanup(func() { cockpitBinary = was })
 	a := reproJSON(t, fit, "--sign")
 	for _, s := range a.Steps {
-		if s.Sign == nil || !s.Sign.Signed || s.Sign.Claim == "" || !strings.HasPrefix(s.Sign.RunFolder, "work/reproduce-") {
+		if s.Sign == nil || !s.Sign.Signed || s.Sign.Claim == "" || !strings.HasPrefix(s.Sign.RunFolder, "runs/reproduce-") {
 			t.Errorf("%s (%s): %+v, want signed with a claim, in a run folder", short(s.ID), s.Cmd, s.Sign)
 		}
 	}
@@ -116,7 +117,75 @@ func TestReproduceSignSaysWhenTheRunFolderDiffers(t *testing.T) {
 	if s.Result != "same" || s.Sign == nil || s.Sign.Signed || !strings.HasPrefix(s.Sign.Why, "differs in the host executor") {
 		t.Fatalf("the mark step: %s %+v, want same here and not signed: differs in the host executor", s.Result, s.Sign)
 	}
+	if s.Sign.Why != "differs in the host executor: out/mark.txt" {
+		t.Errorf("the reason names the output that differs there: %q", s.Sign.Why)
+	}
 	if !strings.Contains(a.Answer, "· 0 signed (1 not: differs in the host executor)") {
 		t.Errorf("answer %q", a.Answer)
+	}
+}
+
+// kton-review #641: a claim the core filled but say could not store is not signed, and says why.
+func TestReview641AClaimNotSaidIsNotSigned(t *testing.T) {
+	bin := theCockpit(t)
+	r, _, fit, _ := reproRepo(t)
+	raw := r.Config(t).Raw
+	raw.Execution.Executor = "host"
+	raw.Execution.Options = json.RawMessage(`{"name":"test-host"}`)
+	raw.Execution.Network = true
+	r.WriteConfig(t, raw)
+	// the run folder's publish commits; the claim's commit ("claim: …") is refused
+	hook := filepath.Join(r.Root, ".git", "hooks", "commit-msg")
+	if err := os.WriteFile(hook, []byte("#!/bin/sh\ncase \"$(head -n1 \"$1\")\" in claim:*) echo no claims >&2; exit 1;; esac\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	was := cockpitBinary
+	cockpitBinary = func() (string, error) { return bin, nil }
+	t.Cleanup(func() { cockpitBinary = was })
+	a := reproJSON(t, fit, "--sign")
+	for _, s := range a.Steps {
+		if s.Sign == nil || s.Sign.Signed || !strings.HasPrefix(s.Sign.Why, "the claim was not said") {
+			t.Errorf("%s (%s): %+v, want not signed: the claim was not said", short(s.ID), s.Cmd, s.Sign)
+		}
+	}
+}
+
+// kton-review #641: --sign tries only the steps that gave the same bytes here; a step that differs here is not
+// rerun as a run folder.
+func TestReview641AStepThatDiffersHereIsNotTried(t *testing.T) {
+	bin := theCockpit(t)
+	t.Setenv("KTON_REPRO_MARK", "then")
+	r, _, _, step := reproRepo(t)
+	raw := r.Config(t).Raw
+	raw.Execution.Executor = "host"
+	raw.Execution.Options = json.RawMessage(`{"name":"test-host"}`)
+	raw.Execution.Network = true
+	r.WriteConfig(t, raw)
+	r.Write(t, "R/mark.sh", "mkdir -p out && echo ${KTON_REPRO_MARK:-none} > out/mark.txt\n")
+	mark := step("sh R/mark.sh", []string{"R/mark.sh"}, []string{"out/mark.txt"})
+	t.Setenv("KTON_REPRO_MARK", "now")
+	was := cockpitBinary
+	cockpitBinary = func() (string, error) { return bin, nil }
+	t.Cleanup(func() { cockpitBinary = was })
+	a := reproJSON(t, mark, "--sign")
+	s := a.Steps[len(a.Steps)-1]
+	if s.Result != "differs" || s.Sign != nil {
+		t.Errorf("the mark step: %s %+v, want differs here and not tried", s.Result, s.Sign)
+	}
+}
+
+// A second reproduction of the same step takes the next run folder name; runs.dir names where they go.
+func TestRunSlugTakesTheNextFreeName(t *testing.T) {
+	root := t.TempDir()
+	id := "sha256:" + repeat("ab", 32)
+	first := runSlug(root, "runs/here", id)
+	if first != "reproduce-"+strings.TrimPrefix(short(id), "sha256:") {
+		t.Fatalf("first slug %q", first)
+	}
+	if err := os.MkdirAll(filepath.Join(root, "runs", "here", first), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if second := runSlug(root, "runs/here", id); second != first+"-2" {
+		t.Errorf("second slug %q, want %s-2", second, first)
 	}
 }
