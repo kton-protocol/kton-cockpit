@@ -196,15 +196,26 @@ function scopeRows(r: ArchRead, inv: Inventory): { table: ArchTableData; notInSc
       const byTpl = new Map<string, number>();
       for (const w of tscopes) if (seeds.includes(w.scope)) byTpl.set(w.template, (byTpl.get(w.template) ?? 0) + w.n);
       const here = [...byTpl].map(([template, k]) => ({ template, n: k })).sort((a, b) => b.n - a.n);
-      // the branch's people, sorted (never one key picked by the order the cockpit listed them): "a" or "a +1", all of them in the details
-      const keys = [...new Set(seeds.map((id) => owners?.get(id)).filter((x): x is string => !!x).map((k) => nameOf(r.names, k)))].sort((a, b) => a.localeCompare(b));
+      // the branch's people, newest writer first (each by its seed's last claim, as the row's "last"; ties by name), never in the order the
+      // cockpit listed them: up to three and "+n" from 560 px, "first +n" below (narrowAlt), all of them in the tooltip and the details
+      const newest = new Map<string, string>();
+      for (const id of seeds) {
+        const k = owners?.get(id);
+        if (!k) continue;
+        const name = nameOf(r.names, k);
+        const at = counts.get(id)?.last ?? "";
+        if (!newest.has(name) || at > (newest.get(name) as string)) newest.set(name, at);
+      }
+      const keys = [...newest].sort((a, b) => (a[1] === b[1] ? a[0].localeCompare(b[0]) : a[1] < b[1] ? 1 : -1)).map(([name]) => name);
       const group = key.startsWith("label:");
       const writers = !group && label !== undefined ? (shared.get(label) ?? 0) : 0;
       return {
         n,
         row: {
           scope: label !== undefined ? scopeLabelText(label) : short(seeds[0] as string),
-          owner: keys.length <= 1 ? (keys[0] ?? "") : `${keys[0] as string} +${keys.length - 1}`,
+          owner: keys.length <= 3 ? keys.join(", ") : `${keys.slice(0, 3).join(", ")} +${keys.length - 3}`,
+          ownerShort: keys.length <= 1 ? "" : `${keys[0] as string} +${keys.length - 1}`,
+          ownerTip: keys.length > 1 ? keys.join(", ") : "",
           claims: String(n),
           last: day(last),
           templates: here.slice(0, 3).map((w) => `${tplLabel(w.template)} ×${w.n}`).join(", "),
@@ -224,8 +235,8 @@ function scopeRows(r: ArchRead, inv: Inventory): { table: ArchTableData; notInSc
   const total = sec(r.total);
   const sum = [...counts.values()].reduce((a, s) => a + s.n, 0);
   const notInScope = total !== undefined && sec(r.scopes) !== undefined && total > sum ? total - sum : 0;
-  if (notInScope) rows.push({ scope: "not in a scope", owner: "", claims: String(notInScope), last: "-", templates: "", seed: "", allTemplates: "", keys: "", shared: "", seeds: "", chain: "", target: "" });
-  return { table: { vars: ["scope", "owner", "claims", "last", "templates", "seed", "allTemplates", "keys", "shared", "seeds", "chain", "target"], rows }, notInScope };
+  if (notInScope) rows.push({ scope: "not in a scope", owner: "", claims: String(notInScope), last: "-", templates: "", seed: "", allTemplates: "", keys: "", shared: "", seeds: "", ownerShort: "", ownerTip: "", chain: "", target: "" });
+  return { table: { vars: ["scope", "owner", "claims", "last", "templates", "seed", "allTemplates", "keys", "shared", "seeds", "ownerShort", "ownerTip", "chain", "target"], rows }, notInScope };
 }
 
 const rowsBlock = (id: string, table: ArchTable, options: Record<string, unknown>) => ({ id, use: { package: BUILTIN, block: "rows" }, query: { package: BUILTIN, query: archQuery(table) }, options, empty: "show" });
@@ -382,7 +393,7 @@ export function archComposition(o: ArchOptions): ArchBuilt {
   const cfgFail = failed("scopes-config", "The configured scopes", r.config);
   const scopeFail = failed("scopes-claims", "Claims per scope", r.scopes);
   for (const f of [cfgFail, scopeFail, failed("scopes-total", "The claim total", r.total), failed("scopes-owners", "Scope owners", r.owners)]) if (f) dataBlocks.push(f);
-  dataBlocks.push(blocksOf("scopes", "scopes", { title: "Scopes", cols: ["scope", "owner", "claims", "last"], line2: ["shared|"], narrowLine2: ["claims", "shared", "last"], details: ["allTemplates|Templates written here", "keys|Keys", "seed|Seed"], numeric: ["claims"], openAct: "target", emptyText: "The cockpit holds no scope here. Scopes declared in the configuration and scopes claims name appear here." }));
+  dataBlocks.push(blocksOf("scopes", "scopes", { title: "Scopes", cols: ["scope", "owner", "claims", "last"], line2: ["shared|"], narrowLine2: ["claims", "shared", "last"], narrowAlt: ["owner|ownerShort"], details: ["allTemplates|Templates written here", "keys|Keys", "seed|Seed"], numeric: ["claims"], openAct: "target", emptyText: "The cockpit holds no scope here. Scopes declared in the configuration and scopes claims name appear here." }));
   const fedFail = failed("federations-read", "Federated sources", r.federation);
   if (fedFail) dataBlocks.push(fedFail);
   dataBlocks.push(blocksOf("federations", "federations", { title: "Federations", cols: ["source", "kind", "where", "readAt", "claims"], narrowKeep: ["source", "where", "readAt"], line2: [`problem|${FED_TEXT.problem}`], labels: [`where|${FED_TEXT.where}`, `readAt|${FED_TEXT.readAt}`], emptyText: "No federated sources in this registry. Read-only sources added with `cockpit federation add` appear here." }));

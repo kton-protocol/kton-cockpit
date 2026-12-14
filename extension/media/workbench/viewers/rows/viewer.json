@@ -35,6 +35,9 @@
   "narrowLine2": {
    "set": "literal"
   },
+  "narrowAlt": {
+   "set": "literal"
+  },
   "approvalLines": "literal",
   "pick": "literal",
   "open": "literal",

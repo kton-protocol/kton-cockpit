@@ -79,6 +79,8 @@
 //             "No rows for <it>, so showing all" (muted, next to the filter, gone once the reader picks); the reader can still pick All or another value. Example: "filterBy": "owner", "filterDefault": "$me"
 //   <column>Warn  a line after the column's value in the warning colour (<column>WarnTip: its tooltip), e.g. a federation source whose last pull failed
 //   narrowKeep the columns that stay on line 1 below 560 px (default: the first 2); the other line 1 columns move to line 2
+//   narrowAlt "column|alt": below 560 px the cell of column shows the value of column alt when the row has one (e.g. "owner|ownerShort":
+//             all names from 560 px, "first +n" below; the full list goes in <column>Tip)
 //   narrowLine2 the order of line 2 below 560 px (moved columns and line2's own); columns it does not name follow, as they were.
 //             Example: "narrowLine2": ["claims", "shared", "last"] puts a mark before a date. The last item of such a line is the
 //             one that is cut: the items before it keep their width (they shrink only when they alone are wider than the line)
@@ -1162,6 +1164,10 @@ function table(rows, cols, { o, esc, value, shortly, click, perRow, rowButtons, 
     // mono: the column's values in the mono font, wrapping anywhere (a path or an id has no spaces to break at), in the cells and in the details
     return monoCols.has(c) && value(r[c]) ? { ...x, inner: `<span class="mono wb-mono" data-mono>${x.inner}</span>` } : x;
   };
+  const narrowAltOf = (c) => {
+    const e = [].concat(o.narrowAlt ?? []).map(String).find((x) => colName(x) === c);
+    return e ? (colLabel(e) ?? "") : "";
+  };
   const partRaw = (r, c, first) => {
     const lead = first ? stampSpan(r) : "";
     if (c === "stamp") return { attrs: "", inner: `<span class="kton-stamp" data-stamp="${esc(value(r[c]))}">${esc(value(r[c]))}</span>` };
@@ -1178,7 +1184,9 @@ function table(rows, cols, { o, esc, value, shortly, click, perRow, rowButtons, 
     if (o.changesBetween && c === "changes") return { attrs: ' class="ch-cell"', inner: `${changesCell(esc, value(r[c]))}${lead}` };
     if (o.evidence && c === o.evidence) return { attrs: ' class="ev-cell"', inner: `${evidenceCell(esc, value(r[c]), o.traceNote ? value(r[o.traceNote]) : "")}${lead}` };
     const num = numeric.has(c);
-    const full = value(r[c]);
+    // narrowAlt "column|alt": below 560 px the cell shows the alt column's value when the row has one (a list of names as "first +n")
+    const alt = narrow ? narrowAltOf(c) : "";
+    const full = alt && value(r[alt]) ? value(r[alt]) : value(r[c]);
     // age: the time as "3 h", the exact time in the tooltip; a value that is no past time stays as it is
     const age = ages.has(c) ? ageOf(full, now) : "";
     if (age) return { attrs: ' class="r wb-age" data-number data-age', inner: `<span data-tip="${esc(ageTitle(full))}">${esc(age)}</span>${lead}` };

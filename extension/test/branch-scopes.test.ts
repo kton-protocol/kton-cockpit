@@ -55,22 +55,44 @@ test("a branch's seeds are one row 'branch <b>': claims summed, the newest time,
   assert.equal(r["seed"], `${"b".repeat(8)}, ${"c".repeat(8)}`);
   assert.equal(r["target"], "arch:scope/branch/feat");
   assert.equal(r["shared"], "");
-  // the owner names the branch's people, sorted, never one key picked at random
-  const names = [r["keys"] ?? ""].join("").split(", ");
+  // the owner names the branch's people, newest writer first (c's claim at 09:00 before b's at 08:00), never one key picked at random
+  const names = (r["keys"] ?? "").split(", ");
   assert.equal(names.length, 2, r["keys"]);
-  assert.deepEqual([...names].sort((a, b) => a.localeCompare(b)), names, "the keys are listed sorted");
-  assert.equal(r["owner"], `${names[0]} +1`);
+  assert.equal(r["owner"], names.join(", "), "from 560 px: both names");
+  assert.equal(r["ownerShort"], `${names[0]} +1`, "below 560 px: the newest writer, +1");
+  assert.equal(r["ownerTip"], names.join(", "), "the tooltip lists all");
   assert.match(r["allTemplates"] ?? "", /×3/);
   assert.ok(!rows.some((x) => /^branch\//.test(x["scope"] ?? "")), "no row shows the raw branch/ label");
 });
 
-// kton-review #636: the owner is the first of the branch's people sorted, whatever order the cockpit listed the seeds' keys in
-test("a branch row's owner does not depend on the order the cockpit listed its keys", () => {
+// kton-review #636, ui-design B3: the owner lists the branch's people newest writer first (each by its seed's last claim, as the row's "last"),
+// whatever order the cockpit listed the seeds' keys in, and not by name
+test("a branch row's owner lists its people newest writer first, not in the cockpit's order nor by name", () => {
   const r0 = branchRead();
-  const owners = ok(new Map([[sc("a"), "1".repeat(16)], [sc("b"), "3".repeat(16)], [sc("c"), "2".repeat(16)], [sc("d"), "4".repeat(16)], [sc("f"), "5".repeat(16)]]));
+  // b (08:00) is Ada's seed, c (09:00) is Zoe's: newest first is Zoe, though the cockpit lists b first and Ada sorts first
+  const owners = ok(new Map([[sc("a"), "1".repeat(16)], [sc("b"), "2".repeat(16)], [sc("c"), "3".repeat(16)], [sc("d"), "4".repeat(16)], [sc("f"), "5".repeat(16)]]));
   const r = archComposition(opts({ ...r0, owners, names: { ["2".repeat(16)]: "Ada", ["3".repeat(16)]: "Zoe" } })).tables.scopes.rows.find((x) => x["scope"] === "branch feat");
-  assert.equal(r?.["owner"], "Ada +1", "Ada before Zoe, though the cockpit listed Zoe's seed first");
-  assert.equal(r?.["keys"], "Ada, Zoe");
+  assert.equal(r?.["owner"], "Zoe, Ada");
+  assert.equal(r?.["ownerShort"], "Zoe +1");
+  assert.equal(r?.["keys"], "Zoe, Ada");
+});
+
+test("a branch of more than three people shows three and '+n' from 560 px (the tooltip lists all); one person has no short form", () => {
+  const t = (h: string) => `2026-12-14T0${h}:00:00Z`;
+  const seeds = ["g", "h", "i", "j"];
+  const r = archComposition(
+    opts({
+      scopes: ok(seeds.map((c, i) => ({ scope: sc(c), n: 1, last: t(String(i + 1)) }))),
+      scopeNames: new Map([...seeds.map((c) => [sc(c), "branch/wide"] as [string, string]), [sc("k"), "branch/solo"]]),
+      owners: ok(new Map(seeds.map((c, i) => [sc(c), String(i + 6).repeat(16)] as [string, string]))),
+      names: Object.fromEntries(seeds.map((c, i) => [String(i + 6).repeat(16), `p${i + 1}`])),
+    }),
+  ).tables.scopes.rows.find((x) => x["scope"] === "branch wide");
+  assert.equal(r?.["owner"], "p4, p3, p2 +1", "newest first, three and +1");
+  assert.equal(r?.["ownerShort"], "p4 +3");
+  assert.equal(r?.["ownerTip"], "p4, p3, p2, p1");
+  const solo = archComposition(opts({ ...branchRead() })).tables.scopes.rows.find((x) => x["scope"] === "main");
+  assert.deepEqual([solo?.["ownerShort"], solo?.["ownerTip"]], ["", ""], "a single owner keeps its cell at every width");
 });
 
 test("another label two seeds share stays two rows, each marked '2 writers use this name' and opened on its own seed", () => {
@@ -80,6 +102,7 @@ test("another label two seeds share stays two rows, each marked '2 writers use t
   // narrow: the mark comes before the date on line 2, so the date is what gets cut (ui-design #636 B2)
   const scopesBlock = JSON.stringify(archComposition(opts(branchRead())).decl);
   assert.match(scopesBlock, /"narrowLine2":\["claims","shared","last"\]/);
+  assert.match(scopesBlock, /"narrowAlt":\["owner\|ownerShort"\]/);
   assert.deepEqual(rows.map((r) => r["target"]).sort(), [`arch:scope/${sc("d")}`, `arch:scope/${sc("f")}`]);
 });
 

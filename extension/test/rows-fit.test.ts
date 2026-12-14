@@ -273,6 +273,22 @@ test("rows fit: narrowLine2 makes the last item of line 2 the one that is cut (l
   assert.doesNotMatch(await draw({ cols: ["a", "b", "c", "d"], line2: ["e"], narrowLine2: ["c", "e", "d"] }, 800), /data-cut-last|l2-cut/, "wide: not marked");
 });
 
+test("rows fit: narrowAlt 'column|alt' shows the alt column's value below 560 px when the row has one; wide, or without a value, the column's own", async () => {
+  const m = await media("viewers/rows/rows.js");
+  const draw2 = async (width: number, short: string) => {
+    const el: Any = { innerHTML: "", clientWidth: width, querySelectorAll: () => [], querySelector: () => null };
+    const b = { a: { value: "row" }, owner: { value: "Zoe, Ada" }, ownerShort: { value: short }, ownerTip: { value: "Zoe, Ada" } };
+    m.mount(el, { use: { options: { cols: ["a", "owner"], narrowAlt: ["owner|ownerShort"] }, acts: [] }, kit: { esc }, request: async () => ({ head: { vars: Object.keys(b) }, results: { bindings: [b] } }), intent: async () => ({}), setState: () => {} });
+    await new Promise((r) => setTimeout(r, 10));
+    return ((el.innerHTML as string).match(/<td[^>]*data-col="owner"[^>]*>([\s\S]*?)<\/td>/) ?? [])[1] ?? "";
+  };
+  assert.match(await draw2(800, "Zoe +1"), /Zoe, Ada/, "wide: all names");
+  const narrow = await draw2(400, "Zoe +1");
+  assert.match(narrow, /Zoe \+1/, "narrow: the short form");
+  assert.match(narrow, /data-tip="Zoe, Ada"/, "the tooltip lists all (ownerTip)");
+  assert.match(await draw2(400, ""), /Zoe, Ada/, "narrow without a short value: the column's own");
+});
+
 test("rows: a row with a value in the notCounted column is drawn but not counted in its group's header; a group of only such rows names no count", async () => {
   const m = await media("viewers/rows/rows.js");
   const rowOf = (lane: string, title: string, status = "") => ({ lane: { value: lane }, title: { value: title }, status: { value: status } });

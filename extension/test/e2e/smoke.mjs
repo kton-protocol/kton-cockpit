@@ -3275,7 +3275,7 @@ if (selected("A")) {
     const claims = ((await row.locator('td[data-col="claims"]').textContent()) ?? "").trim();
     check(claims === "2", "its claims are both keys' claims", "2", claims);
     const owner = ((await row.locator('td[data-col="owner"]').textContent()) ?? "").trim();
-    check(/^\S.* \+1$/.test(owner), "the owner names the branch's people (the first, +1), never one key alone", "<name> +1", owner);
+    check(/^\S+, \S+$/.test(owner) && owner.includes("qa-requestor") && owner.includes("qa-decider-agent"), "from 560 px the owner names both of the branch's people (newest writer first)", "<name>, <name>", owner);
     const shared = rowsNamed(/^\s*e2e-shared/);
     check((await shared.count()) === 2, "a name two keys seeded stays two rows", 2, await shared.count());
     // the mark is the row's muted line 2: the tr under it (the rows block's second line), its span of the column "shared"
@@ -3304,6 +3304,13 @@ if (selected("A")) {
           }),
         );
         await page.screenshot({ path: `${OUT}/a-branch-scopes-measured-400.png` });
+        // below 560 px the branch's owner is the newest writer, +1 (narrowAlt), all names in the tooltip
+        const owner400 = await g400.evaluate(() => {
+          const row = [...document.querySelectorAll("tbody tr[data-row]")].find((tr) => /^\s*branch e2e-feat\s*$/.test(tr.querySelector('td[data-col="scope"]')?.textContent ?? ""));
+          const cell = row?.querySelector('td[data-col="owner"]');
+          return { text: (cell?.textContent ?? "").replace(/\s+/g, " ").trim(), tip: cell?.querySelector("[data-tip]")?.getAttribute("data-tip") ?? cell?.getAttribute("data-tip") ?? "" };
+        });
+        check(/^\S+ \+1$/.test(owner400.text) && owner400.text.startsWith(owner.split(", ")[0] ?? "-") && owner400.tip === owner, "at 400 px the branch's owner reads <newest writer> +1, with both names in the tooltip", `${owner.split(", ")[0]} +1 (tip ${owner})`, owner400);
         check(marks400.length === 2 && marks400.every((x) => x.s <= x.w + 0.01), "at 400 px the shared-name mark is whole on both rows (the date gives way)", "the box at least the width the mark needs (fractional)", marks400);
       });
     } finally {
