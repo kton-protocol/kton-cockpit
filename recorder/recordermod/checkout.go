@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -483,6 +484,13 @@ func checkout(ctx context.Context, c *cockpit.Cockpit, id string, o *opts) error
 type listed struct {
 	entry
 	Here string `json:"here"` // same, changed or missing
+	// HereVersion is, when the file changed, the step that made the bytes here now (a rerun here, T10).
+	HereVersion string `json:"hereVersion,omitempty"`
+	// Newer are versions that rest on the one checked out: their based-on names it, or the backend says so.
+	Newer []string `json:"newer,omitempty"`
+	// OtherVersions are steps with the same command that wrote this path, not resting on the one here and
+	// not its own based-on: another version, its order unknown (git, until based-on is signed, K3).
+	OtherVersions []string `json:"otherVersions,omitempty"`
 }
 
 func list(ctx context.Context, c *cockpit.Cockpit, asJSON bool) error {
@@ -494,6 +502,21 @@ func list(ctx context.Context, c *cockpit.Cockpit, asJSON bool) error {
 	if err != nil {
 		return err
 	}
+	// what others published since the last pull is only seen after one: pull the federation sources first
+	// (a source that can't be pulled is said once at the end, as a source not read)
+	if pulls, err := c.PullFederation(ctx, ""); err == nil {
+		for _, p := range pulls {
+			if p.Error != nil {
+				addUnread(p.Source, p.Error.Code, p.Error.Reason)
+			}
+		}
+	}
+	inManifest := map[string]bool{}
+	for _, e := range es {
+		inManifest[e.Version] = true
+	}
+	versions := map[string]*versionsOf{} // per checked-out step, asked once
+	known := &fotonsHere{c: c, read: map[string]*cockpit.Foton{}}
 	out := []listed{}
 	for _, e := range es {
 		l := listed{entry: e, Here: "missing"}
@@ -501,21 +524,187 @@ func list(ctx context.Context, c *cockpit.Cockpit, asJSON bool) error {
 			l.Here = "changed"
 			if sameHash(h, e.Hash) {
 				l.Here = "same"
+			} else if p := producers(ctx, c, h); len(p) > 0 {
+				l.HereVersion = p[len(p)-1]
+			}
+		}
+		v := versions[e.Version]
+		if v == nil {
+			v = findVersions(ctx, c, known, root, e.Version)
+			versions[e.Version] = v
+		}
+		for _, id := range v.newer {
+			if id != l.HereVersion && !inManifest[id] && v.writes(id, e.Path) {
+				l.Newer = append(l.Newer, id)
+			}
+		}
+		for _, id := range v.other {
+			if id != l.HereVersion && !inManifest[id] && v.writes(id, e.Path) {
+				l.OtherVersions = append(l.OtherVersions, id)
 			}
 		}
 		out = append(out, l)
 	}
+	unreadNow := notRead()
 	if asJSON {
-		return printJSON(map[string]any{"files": out})
+		return printJSON(map[string]any{"files": out, "notRead": unreadNow})
 	}
 	if len(out) == 0 {
 		fmt.Println("nothing here was checked out")
-		return nil
 	}
+	// one line per file, the answer first (ui-design's wording, the extension's later): newer versions with
+	// their publisher; other versions only counted, and only when none is newer
 	for _, l := range out {
-		fmt.Printf("%-8s %s  %s  (%s)\n", l.Here, l.Path, short(l.Version), l.Call)
+		line := fmt.Sprintf("%-8s %s  %s", l.Here, l.Path, short(l.Version))
+		if l.Step != "" && l.Step != l.Version { // improve's step (ST-n); in git the step is the version
+			line = fmt.Sprintf("%-8s %s  %s %s", l.Here, l.Path, l.Step, short(l.Version))
+		}
+		if l.HereVersion != "" {
+			line += " · here now from " + short(l.HereVersion)
+		}
+		if len(l.Newer) > 0 {
+			var ns []string
+			for _, id := range l.Newer {
+				n := short(id)
+				if by := versions[l.Version].signer[id]; by != "" {
+					n += " (" + by + ")"
+				}
+				ns = append(ns, n)
+			}
+			line += " · newer: " + strings.Join(ns, ", ")
+		} else if n := len(l.OtherVersions); n > 0 {
+			line += fmt.Sprintf(" · other versions: %d (order not known)", n)
+		}
+		fmt.Println(line)
+	}
+	for _, u := range unreadNow {
+		fmt.Printf("%s; a newer version may be there\n", notReadLine(u))
 	}
 	return nil
+}
+
+// versionsOf is what list knows of one checked-out step's other versions, and which paths each writes.
+type versionsOf struct {
+	newer, other []string
+	outputs      map[string]map[string]bool // version -> output paths
+	signer       map[string]string          // version -> the key that signed it, when known
+}
+
+func (v *versionsOf) writes(id, path string) bool { return v.outputs[id][path] }
+
+// VersionLister is a Resolver that knows which records are newer versions of a record (improve: a version of
+// its step in the tree). Newer answers their ids, the ones a person names (the publisher's), oldest first.
+type VersionLister interface {
+	Newer(ctx context.Context, repoRoot, id string) ([]string, error)
+}
+
+// fotonsHere is every foton the trust tiers verify (the feed, read once per list) and the fotons read so far.
+type fotonsHere struct {
+	c    *cockpit.Cockpit
+	ids  []string
+	done bool
+	read map[string]*cockpit.Foton
+}
+
+func (k *fotonsHere) all(ctx context.Context) []string {
+	if k.done {
+		return k.ids
+	}
+	k.done = true
+	cursor := ""
+	for i := 0; i < 1000; i++ { // pages; a registry of a million records stops here
+		res, err := k.c.Ask(ctx, cockpit.AskRequest{Query: "feed", Ref: cursor})
+		noteUnread(res)
+		if err != nil || res == nil || res.Feed == nil {
+			break
+		}
+		for _, r := range res.Feed.Records {
+			if r.Kind == "foton" {
+				k.ids = append(k.ids, r.ID)
+			}
+		}
+		if !res.Feed.More || res.Feed.Cursor == cursor {
+			break
+		}
+		cursor = res.Feed.Cursor
+	}
+	return k.ids
+}
+
+func (k *fotonsHere) foton(ctx context.Context, id string) (*cockpit.Foton, error) {
+	if f, ok := k.read[id]; ok {
+		if f == nil {
+			return nil, fmt.Errorf("foton %s not readable", short(id))
+		}
+		return f, nil
+	}
+	f, err := fotonOf(ctx, k.c, id)
+	k.read[id] = f
+	return f, err
+}
+
+// findVersions looks for the other versions of a step: the fotons here (the feed) that run the same command
+// and write one of its outputs. One that names it as its based-on is newer; the backend may say so too. One
+// that it names as its own based-on is older and left out.
+func findVersions(ctx context.Context, c *cockpit.Cockpit, known *fotonsHere, root, id string) *versionsOf {
+	v := &versionsOf{outputs: map[string]map[string]bool{}, signer: map[string]string{}}
+	f, err := known.foton(ctx, id)
+	if err != nil {
+		return v
+	}
+	mine := map[string]bool{}
+	for _, x := range f.Files {
+		if x.Role == cockpit.RoleOut {
+			mine[x.Path] = true
+		}
+	}
+	older := map[string]bool{id: true}
+	for _, b := range f.Corpus {
+		older[b] = true
+	}
+	seen := map[string]bool{}
+	consider := func(cand string, newer bool) {
+		if seen[cand] || older[cand] {
+			return
+		}
+		g, err := known.foton(ctx, cand)
+		if err != nil {
+			if newer { // the backend names a version not readable here (yet): it writes what this one writes
+				seen[cand] = true
+				v.outputs[cand] = mine
+				v.newer = append(v.newer, cand)
+			}
+			return
+		}
+		outs := map[string]bool{}
+		for _, x := range g.Files {
+			if x.Role == cockpit.RoleOut && mine[x.Path] {
+				outs[x.Path] = true
+			}
+		}
+		if len(outs) == 0 || (!newer && g.Cmd != f.Cmd) {
+			return
+		}
+		seen[cand] = true
+		v.outputs[cand] = outs
+		v.signer[cand] = g.SignerKeyID
+		if newer || slices.Contains(g.Corpus, id) {
+			v.newer = append(v.newer, cand)
+		} else {
+			v.other = append(v.other, cand)
+		}
+	}
+	if vl, ok := currentResolver().(VersionLister); ok {
+		if ids, err := vl.Newer(ctx, root, id); err == nil {
+			for i := len(ids) - 1; i >= 0; i-- { // the backend answers oldest first; the list says newest first
+				consider(resolveID(ctx, c, ids[i]), true)
+			}
+		}
+	}
+	for _, cand := range known.all(ctx) {
+		consider(cand, false)
+	}
+	return v
 }
 
 func remove(ctx context.Context, c *cockpit.Cockpit, ids []string) error {
