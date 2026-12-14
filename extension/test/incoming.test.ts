@@ -204,3 +204,41 @@ test("a read that fails in the baseline keeps its progress and stays baseline", 
   assert.deepEqual(asked, [undefined, "c1", "c2", "c2"], "the second read goes on from where the failed one got to, not from the beginning");
   assert.equal(inc.entries.length, 0, "and it is baseline: the claims of the rest of the old feed are not listed");
 });
+
+// kton-cockpit #608: an `ask feed` past an unreadable source exits 0 and names it in `unreadSources`; each page hands them on, with whether it read
+// the sources now (a page from a kept index did not), and only source.unreadable rows
+test("a feed page's unread sources are handed on (only source.unreadable), with whether the page read the sources now", async () => {
+  const answers = [
+    { feed: { records: [], cursor: "c0" }, unreadSources: [{ name: "peer", code: "source.unreadable", reason: "no such directory" }, { name: "x", code: "other" }] },
+    { feed: { records: [], cursor: "c1" }, index: { kept: true }, unreadSources: [{ name: "peer", code: "source.unreadable", reason: "no such directory" }] },
+    { feed: { records: [], cursor: "c2" } },
+  ];
+  let at = 0;
+  const t = { ask: async () => ({ ok: true as const, value: { query: "feed", ref: "", raw: "", ...answers[Math.min(at++, answers.length - 1)] } }) } as unknown as Transport;
+  const seen: Array<[string[], boolean]> = [];
+  const inc = new Incoming(t, Date.now, () => undefined, (list, read) => void seen.push([list.map((u) => `${u.name}: ${u.reason}`), read]));
+  await inc.refresh();
+  await inc.refresh();
+  await inc.refresh();
+  assert.deepEqual(seen, [[["peer: no such directory"], true], [["peer: no such directory"], false], [[], true]]);
+});
+
+// the area wires it: a feed page's unread source is a problem of the window (D15), cleared by a page that read every source
+test("in the area, a source the feed went past is a window problem, and a later full page clears it", async () => {
+  const { join } = await import("node:path");
+  const { PackagesArea } = await import("../src/composition/area.js");
+  const { Problems } = await import("../src/problems.js");
+  const { loadBuiltin } = await import("../src/packages/vendored.js");
+  const answers = [{ feed: { records: [], cursor: "c0" }, unreadSources: [{ name: "peer", code: "source.unreadable", reason: "no such directory" }] }, { feed: { records: [], cursor: "c1" } }];
+  let at = 0;
+  const t = { ask: async () => ({ ok: true as const, value: { query: "feed", ref: "", raw: "", ...answers[Math.min(at++, answers.length - 1)] } }) } as unknown as Transport;
+  const logs: string[] = [];
+  const ui = { log: (l: string) => void logs.push(l), showComposition: () => ({ post: () => undefined, urls: new Map() }), showLeaf: () => ({ post: () => undefined }), closePanel: () => undefined, openPanels: () => [] } as never;
+  const area = new PackagesArea(t, ui, { act: async () => "signed", open: async () => "opened", identityName: () => "qa" } as never, new Map(), loadBuiltin(join(process.cwd(), "media", "workbench")));
+  area.problems = new Problems();
+  await area.incoming.refresh();
+  assert.match(area.problems.visible().find((p) => p.key === "unread:peer")?.message ?? "", /Source peer couldn't be read: no such directory/);
+  assert.ok(logs.some((l) => /source peer can't be read: no such directory/.test(l)), "said once in the log");
+  await area.incoming.refresh();
+  assert.equal(area.problems.visible().find((p) => p.key === "unread:peer"), undefined, "a page that read every source clears it");
+});

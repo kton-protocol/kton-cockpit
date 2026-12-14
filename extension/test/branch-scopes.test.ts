@@ -64,6 +64,15 @@ test("a branch's seeds are one row 'branch <b>': claims summed, the newest time,
   assert.ok(!rows.some((x) => /^branch\//.test(x["scope"] ?? "")), "no row shows the raw branch/ label");
 });
 
+// kton-review #636: the owner is the first of the branch's people sorted, whatever order the cockpit listed the seeds' keys in
+test("a branch row's owner does not depend on the order the cockpit listed its keys", () => {
+  const r0 = branchRead();
+  const owners = ok(new Map([[sc("a"), "1".repeat(16)], [sc("b"), "3".repeat(16)], [sc("c"), "2".repeat(16)], [sc("d"), "4".repeat(16)], [sc("f"), "5".repeat(16)]]));
+  const r = archComposition(opts({ ...r0, owners, names: { ["2".repeat(16)]: "Ada", ["3".repeat(16)]: "Zoe" } })).tables.scopes.rows.find((x) => x["scope"] === "branch feat");
+  assert.equal(r?.["owner"], "Ada +1", "Ada before Zoe, though the cockpit listed Zoe's seed first");
+  assert.equal(r?.["keys"], "Ada, Zoe");
+});
+
 test("another label two seeds share stays two rows, each marked '2 writers use this name' and opened on its own seed", () => {
   const rows = archComposition(opts(branchRead())).tables.scopes.rows.filter((r) => r["scope"] === "notes");
   assert.equal(rows.length, 2);
