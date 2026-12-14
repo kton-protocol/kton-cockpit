@@ -45,7 +45,7 @@ func restoreRepo(t *testing.T) (r *testrepo.Repo, eda, qc, run2 string) {
 		r.Write(t, p, b)
 	}
 	r.Git(t, "add", "-A")
-	r.Git(t, "commit", "-q", "-m", "the project")
+	r.Git(t, "-c", "user.name=test", "-c", "user.email=test@example.invalid", "commit", "-q", "-m", "the project")
 	pub := func(cmd string, ins, outs []string) string {
 		t.Helper()
 		var located []string
@@ -136,7 +136,7 @@ func TestRestoreRefusesADifferingInputUntilDecided(t *testing.T) {
 	ctx := context.Background()
 	r.Write(t, "data/derived/pk_obs.csv", "id,dv\n1,6\n")
 	r.Git(t, "add", "data/derived/pk_obs.csv")
-	r.Git(t, "commit", "-q", "-m", "pk_obs changed")
+	r.Git(t, "-c", "user.name=test", "-c", "user.email=test@example.invalid", "commit", "-q", "-m", "pk_obs changed")
 	c, err := cockpit.Open(ctx, cockpit.Start{Dir: r.Root})
 	if err != nil {
 		t.Fatal(err)
