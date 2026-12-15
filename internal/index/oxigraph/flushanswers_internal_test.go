@@ -4,8 +4,8 @@ package oxigraph
 
 import (
 	"context"
-	"errors"
 	"fmt"
+	"net/http"
 	"net/url"
 	"os/exec"
 	"strings"
@@ -15,10 +15,10 @@ import (
 	"time"
 )
 
-// Large answers and writes in flight while a flush restarts the daemon (finding 27 of the lanes measurement: the
-// first asks of a join round failed with the daemon killed under them). Every query is answered: one whose rows
-// were cut off is sent again after the restart. A write either lands or fails as dropped, and only once the
-// restart is done; nothing else reaches the caller.
+// Large answers in flight while a flush is due (finding 27 of the lanes measurement: the first asks of a join round
+// failed with the daemon killed under them; cockpit-runtime, 15.12.: four asks each restarted under the others).
+// With the log above 1.5 times the threshold the flush waits for them: it restarts the daemon only after the last
+// of them ended, every answer is whole, and none is dropped or sent again.
 func TestOxigraph_LargeAnswersDuringAFlushAreAnswered(t *testing.T) {
 	t.Setenv(TestDaemonEnv, "1")
 	ctx := context.Background()
@@ -37,71 +37,61 @@ func TestOxigraph_LargeAnswersDuringAFlushAreAnswered(t *testing.T) {
 	if err := d.load(ctx, "application/n-quads", sb.String()); err != nil {
 		t.Fatal(err)
 	}
-	var stop atomic.Bool
+	if walSize(dir+"/store") == 0 {
+		t.Fatal("want a write-ahead log to flush")
+	}
 	var mu sync.Mutex
 	var failures []string
-	fail := func(s string) {
+	var lastEnd time.Time
+	var restartAt time.Time
+	defer func() { restartHook = nil }()
+	restartHook = func() { restartAt = time.Now() }
+	// When an answer is read, while its request is still in flight (rows are parsed after); not the restart's own.
+	defer func() { requestHook = nil }()
+	requestHook = func(req *http.Request, _ time.Time) {
 		mu.Lock()
 		defer mu.Unlock()
-		failures = append(failures, s)
+		if now := time.Now(); req.URL.Path == "/query" && req.Context().Value(underDaemonLock{}) == nil && now.After(lastEnd) {
+			lastEnd = now
+		}
 	}
-	var answered, dropped atomic.Int64
-	var dropTimes []time.Time
+	resentBefore := resent.Load()
+	var answered atomic.Int64
 	var wg sync.WaitGroup
-	for w := range 8 {
+	for range 6 {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			for i := 0; !stop.Load(); i++ {
-				if w%4 == 3 {
-					_, err := d.post(ctx, "/update", "", url.Values{"update": {fmt.Sprintf("INSERT DATA { GRAPH <urn:w%d> { <urn:a%d> <urn:b> <urn:c> } }", w, i)}})
-					switch {
-					case errors.Is(err, errDropped):
-						mu.Lock()
-						dropTimes = append(dropTimes, time.Now())
-						mu.Unlock()
-						dropped.Add(1)
-					case err != nil:
-						fail("write: " + err.Error())
-					}
-					continue
-				}
-				rows, err := d.selectCSV(ctx, url.Values{"query": {"SELECT ?s WHERE { GRAPH ?g { ?s <urn:p> ?o } }"}})
-				switch {
-				case err != nil:
-					fail("query: " + err.Error())
-				case len(rows) != quads:
-					fail(fmt.Sprintf("query: %d rows, want %d", len(rows), quads))
-				default:
-					answered.Add(1)
-				}
+			rows, err := d.selectCSV(ctx, url.Values{"query": {"SELECT ?s WHERE { GRAPH ?g { ?s <urn:p> ?o } }"}})
+			mu.Lock()
+			defer mu.Unlock()
+			switch {
+			case err != nil:
+				failures = append(failures, "query: "+err.Error())
+			case len(rows) != quads:
+				failures = append(failures, fmt.Sprintf("query: %d rows, want %d", len(rows), quads))
+			default:
+				answered.Add(1)
 			}
 		}()
 	}
-	time.Sleep(2 * time.Second)
+	time.Sleep(100 * time.Millisecond) // the queries are in flight
 	was := flushThreshold
-	flushThreshold = 0
+	flushThreshold = 0 // every log is above 1.5 times it
 	f := d.flushIfLarge(ctx, -1)
-	flushDone := time.Now()
 	flushThreshold = was
-	time.Sleep(2 * time.Second)
-	stop.Store(true)
 	wg.Wait()
 	if f == nil {
-		t.Fatal("want a flush")
+		t.Fatal("want a flush once the answers in flight ended")
 	}
-	for _, at := range dropTimes { // the lock goes a moment before flushIfLarge returns
-		if at.Before(flushDone.Add(-time.Second)) {
-			t.Errorf("a dropped write failed %s before the restart was done", flushDone.Sub(at))
-			break
-		}
+	if restartAt.Before(lastEnd) {
+		t.Errorf("the restart began %s before the last answer in flight ended", lastEnd.Sub(restartAt))
 	}
-	t.Logf("flush %.1fs; %d queries answered, %d writes dropped, %d requests sent again", f.Seconds, answered.Load(), dropped.Load(), resent.Load())
-	for i, s := range failures {
-		if i == 5 {
-			t.Errorf("... %d failures in all", len(failures))
-			break
-		}
+	if n := resent.Load() - resentBefore; n > 0 {
+		t.Errorf("%d requests were dropped by the restart and sent again", n)
+	}
+	t.Logf("flush %.1fs; %d queries answered", f.Seconds, answered.Load())
+	for _, s := range failures {
 		t.Error(s)
 	}
 }

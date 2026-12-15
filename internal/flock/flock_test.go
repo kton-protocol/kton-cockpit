@@ -119,3 +119,29 @@ func TestFlock_AWaiterOnAReplacedLockFileHoldsTheNewOne(t *testing.T) {
 		t.Fatal("a drop took the lock while the waiter holds it: the waiter holds the replaced file")
 	}
 }
+
+// TryShared takes a shared lock beside other shared holders, and does not wait while someone holds it exclusively.
+func TestFlock_TrySharedIsRefusedOnlyByAnExclusiveHolder(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "busy.lock")
+	a, err := flock.Shared(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, held, err := flock.TryShared(p)
+	if err != nil || held {
+		t.Fatalf("a second shared holder was refused: held %v, %v", held, err)
+	}
+	b()
+	a()
+	x, err := flock.Lock(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer x()
+	if u, held, err := flock.TryShared(p); err != nil || !held {
+		if u != nil {
+			u()
+		}
+		t.Fatalf("a shared lock was taken while held exclusively: held %v, %v", held, err)
+	}
+}
