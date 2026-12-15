@@ -73,6 +73,11 @@
 
 ### Fixed
 
+- **A query queued on the index daemon lock returns when its context ends** (SPEC §12.4; kton-review F1 on #681):
+  while one query waits for a busy daemon under the daemon lock (up to 3, or 15, minutes), another waited in the
+  lock until that wait was over, whatever its own timeout. The lock is now waited for only while the query's
+  context lasts. Tests now also pin that a query that gives up leaves the busy daemon alone, and that a daemon on a
+  new port is found there and not replaced.
 - **A busy index daemon is waited for, not replaced** (SPEC §12.4): a daemon that did not answer a query's 2 s ping
   was removed (`rm -f`) and started again, so one long query, or a log still being replayed, got the daemon replaced
   by the next ask, the new one replayed the unflushed write-ahead log, and asks hung or timed out (cockpit-runtime,
