@@ -74,4 +74,54 @@ function asResult(a, o) {
   };
 }
 
-module.exports = { features, has, recordOn, reproduce, asResult };
+// ------------------------------------------------------------------ publish lines, one commit per step
+// (MH 15.12.: a step's foton and every claim about it in one commit, the words in the message; kton-cockpit #671)
+const sq = (s) => "'" + String(s).replace(/'/g, "'\\''") + "'";
+const unsq = (s) => (/^'[\s\S]*'$/.test(s) ? s.slice(1, -1).replace(/'\\''/g, "'") : s);
+
+// groupLines reads the publish text the story editor writes (cockpit publish '<json>', then cockpit claim
+// <template> '<json>' about the foton that publish makes, cockpit say '<json>' about a foton already in kton,
+// cockpit model-claims, comments) into items: a publish with its claims, the says in a row as one batch, the
+// rest as they are. inPublish (the cockpit has publish.claims) puts a publish's claims into its request.
+function groupLines(text, inPublish) {
+  const out = [];
+  let cur = null;
+  for (const line of String(text).split('\n')) {
+    if (line.startsWith('cockpit publish ')) {
+      cur = { kind: 'publish', req: JSON.parse(unsq(line.slice('cockpit publish '.length))), claims: [] };
+      out.push(cur);
+    } else if (line.startsWith('cockpit claim ') && cur) {
+      const [, template, t] = line.match(/^cockpit claim (\S+) (.*)$/s);
+      const v = JSON.parse(unsq(t));
+      cur.claims.push({ template, fields: v && typeof v === 'object' ? v : { value: v } });
+    } else if (line.startsWith('cockpit say ')) {
+      const req = JSON.parse(unsq(line.slice('cockpit say '.length)));
+      const last = out[out.length - 1];
+      if (last && last.kind === 'says') last.reqs.push(req);
+      else out.push({ kind: 'says', reqs: [req] });
+      cur = null;
+    } else if (line === 'cockpit model-claims') out.push({ kind: 'model-claims' });
+    else if (line.trim()) out.push({ kind: 'comment', line });
+  }
+  if (inPublish) for (const x of out) if (x.kind === 'publish' && x.claims.length) { x.req.claims = x.claims; x.claims = []; }
+  return out;
+}
+
+// sayBatch is the shell that says a publish's claims about its foton (in KTON_OUT) as one batch: one commit.
+const sayBatchPy = "import json,sys; o=json.loads(sys.argv[1]); [print(json.dumps({'template':x['template'],'subject':o['fotonId'],'fields':x['fields']})) for x in json.loads(sys.argv[2])]";
+
+// commands turns the items into shell steps for cockpit c (a quoted path).
+function commands(items, c) {
+  const steps = [];
+  for (const x of items) {
+    if (x.kind === 'publish') {
+      steps.push({ kind: 'publish', cmd: `${c} publish ${sq(JSON.stringify(x.req))}` });
+      if (x.claims.length) steps.push({ kind: 'claim', cmd: `[ -n "$KTON_OUT" ] && python3 -c ${sq(sayBatchPy)} "$KTON_OUT" ${sq(JSON.stringify(x.claims))} | ${c} say --batch -` });
+    } else if (x.kind === 'says') steps.push({ kind: 'say', cmd: `printf '%s\\n' ${x.reqs.map((r) => sq(JSON.stringify(r))).join(' ')} | ${c} say --batch -` });
+    else if (x.kind === 'comment') steps.push({ kind: 'comment', cmd: x.line });
+    else steps.push({ kind: x.kind });
+  }
+  return steps;
+}
+
+module.exports = { features, has, recordOn, reproduce, asResult, groupLines, commands, sayBatchPy };
