@@ -17,6 +17,12 @@
   (resolve, and seed ahead of a claim), `cockpit.DefaultScopeOf`, and the optional backend port
   `backend.BranchNamer` (the git backend implements it). **Opt-in:** without the switch nothing changes, and
   existing unscoped claims stay where they are; `cockpit init` writes the switch for a new git repository.
+- **A claim's scope label beside its scope** (SPEC §9.6): every claim in an ask answer that names a scope
+  carries `scopeLabel`, the name its seed gives it (`branch/<b>`, a configured scope's name), in Go
+  (`ClaimAxis.ScopeLabel`), `--json`, MCP and serve, for federation sources' scopes too. The seed is read over
+  the union and verified as `ask scope` verifies it, once per scope per answer; a seed not held, not readable
+  or no tier's gives no label. Two keys' `branch/<b>` carry two ids and one label. An unscoped claim has no
+  `scopeLabel`; the text answer is unchanged. Go: `(*Cockpit).ScopeLabel(ctx, id)` answers one scope id's label.
 
 ## v0.5.31 — 2026-12-14
 

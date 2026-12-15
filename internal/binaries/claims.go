@@ -24,6 +24,11 @@ import (
 // itself, and it is never evidence of anything: trust is resolved separately by verifying the
 // signature against the pubkeys in the configured trust tiers (see the verify package). Prose
 // output marks this "(unverified)" for the same reason.
+//
+// ScopeLabel is the name Scope's seed gives it (branch/<b>, a configured scope's name), set by ask:
+// the seed read over the union and verified against the tiers, as the scope query reads it
+// (SPEC §9.6). It is not the scope's identity and not unique: two keys' branch/<b> share it. Empty
+// when the seed is not held, not readable or not trusted, and absent for an unscoped claim.
 type ClaimAxis struct {
 	ID              string   `json:"id"`
 	Subject         string   `json:"subject,omitempty"`
@@ -35,6 +40,7 @@ type ClaimAxis struct {
 	Why             string   `json:"why,omitempty"`
 	Context         string   `json:"context,omitempty"`
 	Scope           string   `json:"scope,omitempty"`
+	ScopeLabel      string   `json:"scopeLabel,omitempty"`
 	Prev            string   `json:"prev,omitempty"`
 	SignatureKeyIDs []string `json:"signatureKeyIds,omitempty"`
 	// Envelope is the signed claim, kept so a caller can verify who signed it: SignatureKeyIDs are

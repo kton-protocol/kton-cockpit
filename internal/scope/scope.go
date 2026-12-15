@@ -218,6 +218,27 @@ func Describe(ctx context.Context, cfg *config.Config, r binaries.Reader, scopeI
 	return v, verified, nil
 }
 
+// Label is the name a scope's seed gives it, under the rule Describe reports Name by: the seed read
+// over the union of sources and verified against this repository's tiers (SPEC §9.6). "" when no
+// source holds the seed, it does not read, or no tier holds its signer: what an unverified seed says
+// does not reach an answer. An error only when verifying fails, which stays loud (SPEC §9.1).
+func Label(ctx context.Context, cfg *config.Config, r binaries.Reader, scopeID string) (string, error) {
+	seed, err := r.Seed(ctx, scopeID)
+	if err != nil || seed.Name == "" {
+		return "", nil
+	}
+	dir, err := os.MkdirTemp("", "cockpit-scope-")
+	if err != nil {
+		return "", err
+	}
+	defer os.RemoveAll(dir)
+	tier, err := seedTierOf(ctx, cfg, r, dir, seed)
+	if err != nil || tier == verify.Untrusted {
+		return "", err
+	}
+	return seed.Name, nil
+}
+
 // seedTierOf verifies a seed through its envelope, as Describe verifies a claim: against this
 // repository's tiers, wherever the seed was read from.
 func seedTierOf(ctx context.Context, cfg *config.Config, r binaries.Reader, dir string, seed *binaries.ScopeSeed) (string, error) {

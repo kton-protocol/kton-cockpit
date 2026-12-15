@@ -13,6 +13,7 @@ import (
 	"github.com/kton-protocol/kton-cockpit/internal/config"
 	"github.com/kton-protocol/kton-cockpit/internal/recordhook"
 	"github.com/kton-protocol/kton-cockpit/internal/repofile"
+	"github.com/kton-protocol/kton-cockpit/internal/scope"
 	"github.com/kton-protocol/kton-cockpit/internal/trace"
 	"github.com/kton-protocol/kton-cockpit/internal/verify"
 )
@@ -335,9 +336,53 @@ func (c *Cockpit) ask(ctx context.Context, in AskRequest, loaded **config.Config
 	if err != nil {
 		return nil, err
 	}
+	if err := labelScopes(ctx, cfg, r, out.Claims); err != nil {
+		return nil, Refuse("kernel", "SPEC §9.6", "%v", err)
+	}
 	out.ResolvedFrom = resolvedFrom
 	out.Index = binaries.AnsweredBy(r)
 	return out, nil
+}
+
+// labelScopes sets each scoped claim's ScopeLabel, reading each scope's seed once per answer
+// (scope.Label: over the union, verified). A seed that is not held, not readable or not trusted
+// labels its claims with nothing; an unscoped claim gets no label.
+func labelScopes(ctx context.Context, cfg *config.Config, r binaries.Reader, claims []binaries.ClaimAxis) error {
+	labels := map[string]string{}
+	for i := range claims {
+		id := claims[i].Scope
+		if id == "" {
+			continue
+		}
+		label, ok := labels[id]
+		if !ok {
+			var err error
+			if label, err = scope.Label(ctx, cfg, r, id); err != nil {
+				return fmt.Errorf("reading the seed of scope %s failed: %w", id, err)
+			}
+			labels[id] = label
+		}
+		claims[i].ScopeLabel = label
+	}
+	return nil
+}
+
+// ScopeLabel is the name a scope's seed gives it, by its id, as ask labels a claim's scope: read
+// over the union of sources and verified against this repository's tiers. "" when the seed is not
+// held, not readable or not trusted (SPEC §9.6).
+func (c *Cockpit) ScopeLabel(ctx context.Context, id string) (string, error) {
+	cfg, err := config.Load(ctx, c.dir())
+	if err != nil {
+		return "", Refuse("binding", "SPEC §5", "%v", err)
+	}
+	if !cfg.Raw.Verbs.Ask {
+		return "", Refuse("verb.disabled", "SPEC §6", "ask is disabled by this repo's cockpit.config.json")
+	}
+	label, err := scope.Label(ctx, cfg, c.reader(cfg), id)
+	if err != nil {
+		return "", Refuse("kernel", "SPEC §9.6", "reading the seed of scope %s failed: %v", id, err)
+	}
+	return label, nil
 }
 
 func dispatchAsk(ctx context.Context, cfg *config.Config, r binaries.Reader, in AskRequest, filter *AskFilter) (*AskResult, error) {
