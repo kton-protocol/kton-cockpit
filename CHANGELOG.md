@@ -40,6 +40,15 @@
   `count`s (closed set: `waiting`), and `ui list` passes it through with the tree; a package using it was refused
   by the strict decode before (ui-shell).
 
+### Docs
+
+- **Cleanup of 15.12.:** ADR-007 and ADR-024 withdrawn (text kept); ADR-005 and ADR-032 accepted; ADR-016's
+  `.kton/local/` tree and machine cache list match what is written; the SPEC intro and the configuration
+  schema say no verb and no MCP tool writes the configuration, the operator commands do; SPEC §9.11 names
+  `nk:row`, the graph descriptions (`nk:ClaimGraph`, `nk:claims`, `nk:unscoped`, `nk:source`, `nk:LoadedGraph`,
+  `nk:loadedAt`, `nk:path`, `nk:loadedAs`) and which terms are the kernel's; SPEC §12.7's rule template needs
+  `on` and `value`, plus `workflow` and `hole` or `action`.
+
 ## v0.5.31 — 2026-12-14
 
 Modules and reading past. A module may propose a publish's corpus when none is given (ADR-032, proposed; #633),

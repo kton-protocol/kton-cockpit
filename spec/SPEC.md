@@ -30,8 +30,10 @@ author` records it and never runs it.
 
 **Checked versus configured.** The cockpit applies a configuration; it does not decide policy. Which
 keys are trusted, which claim shapes are permitted, whether commands are executed — all come from a
-file the cockpit never writes and no verb exposes. What the cockpit guarantees is that it applies
-that file on every call, and refuses when it cannot.
+file no verb and no MCP tool writes or exposes. Only the operator changes it: by hand, or with the
+operator commands at a desk (`init`, `keygen`, `trust add` and `trust remove`, `config`, `federation add`
+and `federation remove`, `pin`), none of which is reachable over MCP (§6). What the cockpit guarantees is
+that it applies that file on every call, and refuses when it cannot.
 
 ## 1 Scope
 
@@ -2113,26 +2115,54 @@ Its terms keep the `nk:` prefix (`https://kton.dev/v/`). Every node is a content
 `https://kton.dev/o/<hex>`: a foton, a file, a claim and a scope's seed alike, so the projection joins
 with every other store that names records by hash. Nanopub's Trusty URIs belong to the published form only.
 
-**View vocabulary 1** (cockpit v0.5.0, with kton v0.4.0). A claim is a node `a nk:Claim` with:
+**View vocabulary 1** (cockpit v0.5.0, with kton v0.4.0). Some of its terms are the kernel's: kton names
+them in its vocabulary package (`kton.dev/plankton/vocab`, kton's `spec/vocabulary.md` §2), they mean what
+the kernel says, and the view writes them as the kernel's projections do (a foton's terms, such as
+`nk:declared`, among them). The others are the cockpit's, defined here; the column "whose" says which.
 
-| term | value |
-|---|---|
-| `nk:about` | what the claim is about, one or more (kton #254); a claim is a subject like any other |
-| `nk:template` | the template's name |
-| `nk:predicate` | the claim's predicate IRI |
-| `nk:signer` | `https://kton.dev/agent/<keyid>`, a trusted key that verifies it; the agent has `rdfs:label` (its name) and `nk:tier` (the asker's tier for it), in the default graph (§12.4: the index keeps them in a label graph of the view, not in the projection) |
-| `dct:created` | the signed time, `xsd:dateTime` |
-| `nk:scope` | the scope's seed |
-| `nk:prev` | the claim before it in the scope's chain |
-| `nk:position` | its place in the chain; the seed is 0. Unscoped claims are in the root scope's chain (kton #213) in a store that keeps a root; the cockpit's stores keep none (§9.6) |
-| `nk:genesis` | `true` on a seed |
-| `nk:parent` | on a seed: the parent scope's seed (kton #241) |
-| `nk:replacedBy` | on a claim that a trusted claim names in its `replaces` field, when every signer of the replaced claim also signed the replacing one, with the same template and a shared `nk:about`: that claim (ADR-013 amendment, A5) |
-| `nk:replaces` | from a trusted claim to every claim its `replaces` field names, whoever signed either; a rule decides what a name by another signer means (ADR-013 amendment, A5) |
-| a field | under the term the template's aliases give it, else `lab:<field>` (`https://kton.dev/v/lab/`), typed by the field's type (`docs/sparql.md`); a nested object's fields, at any depth, go through the aliases the same way |
+A claim is a node `a nk:Claim` (the cockpit's) with:
+
+| term | whose | value |
+|---|---|---|
+| `nk:about` | cockpit | what the claim is about, one or more (kton #254); a claim is a subject like any other |
+| `nk:template` | cockpit | the template's name |
+| `nk:predicate` | cockpit | the claim's predicate IRI |
+| `nk:signer` | cockpit | `https://kton.dev/agent/<keyid>`, a trusted key that verifies it; the agent has `rdfs:label` (its name) and `nk:tier` (the cockpit's: the asker's tier for it), in the default graph (§12.4: the index keeps them in a label graph of the view, not in the projection) |
+| `dct:created` | Dublin Core | the signed time, `xsd:dateTime` |
+| `nk:scope` | kernel | the scope's seed |
+| `nk:prev` | kernel | the claim before it in the scope's chain |
+| `nk:position` | kernel | its place in the chain; the seed is 0. Unscoped claims are in the root scope's chain (kton #213) in a store that keeps a root; the cockpit's stores keep none (§9.6) |
+| `nk:genesis` | kernel | `true` on a seed |
+| `nk:parent` | kernel | on a seed: the parent scope's seed (kton #241) |
+| `nk:replacedBy` | cockpit | on a claim that a trusted claim names in its `replaces` field, when every signer of the replaced claim also signed the replacing one, with the same template and a shared `nk:about`: that claim (ADR-013 amendment, A5) |
+| `nk:replaces` | kernel | from a trusted claim to every claim its `replaces` field names, whoever signed either; a rule decides what a name by another signer means (ADR-013 amendment, A5) |
+| `nk:row` | cockpit | `true` on a claim of a template that says its claims are rows, not versions (`"claims": "rows"`, ADR-018 section 5), so a "latest per subject" query leaves it out; absent otherwise |
+| a field | the alias file's | under the term the template's aliases give it, else `lab:<field>` (`https://kton.dev/v/lab/`, the kernel's namespace for fields no alias resolves, no term of its own), typed by the field's type (`docs/sparql.md`); a nested object's fields, at any depth, go through the aliases the same way |
 
 No other state is inferred: nothing is "current", nothing is superseded unless a claim says so. An alias
-MUST NOT name a term of this table.
+MUST NOT name a term of this table, nor any other `nk:` term: a field aliased to one stays `lab:<field>`.
+
+The default graph also describes the named graphs a query reads (ADR-018 sections 3 and 4a, `docs/sparql.md`),
+in terms that are the cockpit's but for `nk:scope` and `nk:parent`:
+
+| term | on | value |
+|---|---|---|
+| `a nk:ClaimGraph` | a scope's claim graph | one scope's claims (the seed among them, not counted) |
+| `nk:scope`, `rdfs:label`, `nk:parent` | a claim graph | the scope's seed, its name, the parent scope's seed |
+| `nk:claims` | a claim graph | how many claims it holds besides the seed, `xsd:integer` |
+| `nk:unscoped` | a claim graph | `true` on the one graph of the claims that name no scope (it has no `nk:scope`) |
+| `nk:source` | a claim graph | each registry that holds the scope's seed: `own` for this repository's, else the federation source's name |
+| `a nk:LoadedGraph` | a loaded graph | a file `cockpit load` loaded (§12.6), named by the file's own IRI |
+| `nk:loadedAt` | a loaded graph | when it was loaded, `xsd:dateTime` |
+| `nk:path` | a loaded graph | each output path the records of the steps that produced the file give it; absent when none does |
+| `nk:loadedAs` | a loaded graph | the name the load gave it (`--label`); absent without one |
+
+`nk:from` and `nk:triples` are not view terms. What the index keeps of a load for itself (the path or hash
+it was loaded from, its media type, its triple count, when) is under `urn:kton:loaded#` in a catalogue graph
+no query's dataset holds.
+
+> **Checked by:** `TestClaimView_ARowTemplatesClaimsSayNkRow`, `TestScopeGraphs_EachScopesClaimsInAGraphOfItsOwn`,
+> `TestScopeGraphs_AGraphNamesItsSource`, `TestLoad_ALoadedGraphIsDescribedForAQuery` (`-tags docker`).
 
 A claim is a node only when its chain resolves in the registries the view reads: its seed and every
 predecessor held (ADR-022). A claim the kernel holds waiting for a seed or predecessor no registry of the
@@ -3355,10 +3385,12 @@ templates, fields, workflows and holes, and no consumer's vocabulary.
   MUST be refused when the configuration loads.
 - The module MUST bring no template of its own. A rule is a claim of the template named `listen-rule` that
   this repository's templates offer, which an installed package brings (`claims.allowedPackages`), under the
-  predicate that package gives it; it MUST declare `on`, `workflow`, `hole` and `value` (`id` | `about` |
-  `claim` | `field:NAME` | `range:FROM..TO` | `range:@remote..@head`), and MAY declare `on-field` (NAME=VALUE), `on-signer`, `state` and `replaces`. Where no such
-  template is offered, or it lacks one of those fields, there MUST be no rules, and `listen rules`, the Go
-  function `Rules` and every pass MUST say why (`note`) rather than refuse. Where rules count but no template
+  predicate that package gives it; it MUST declare `on` and `value` (`id` | `about` | `claim` | `field:NAME` |
+  `range:FROM..TO` | `range:@remote..@head`), and with them `workflow` and `hole`, or `action` (amendment A1
+  below), or all three; it MAY declare `on-field` (NAME=VALUE), `on-signer`, `state` and `replaces`. Where no
+  such template is offered, or it lacks `on` or `value`, or lacks `action` and one of `workflow` and `hole`, there
+  MUST be no rules, and `listen rules`, the Go function `Rules` and every pass MUST say why (`note`) rather than
+  refuse (checked by `TestListen_ARuleTemplateWithoutTheFieldsGivesNoRules`). Where rules count but no template
   `listen-ran` is offered, a pass MUST refuse with `listen.template` before anything runs. (kton-cockpit ships
   one such package, kton-neutral, as an example: listen@1 in `examples/13-listen`, predicates under
   `https://kton.dev/v/listen/`; it is not built in, and any package may bring the two templates instead.) A rule SHOULD be about the workflow it runs (a
