@@ -124,6 +124,12 @@
 
 ### Docs
 
+- **The security stance, stated plainly** (SPEC §13, SPEC §5.6, SPEC §8.6, SPEC §9.11, SPEC §10.4, SPEC §11.2, SPEC §11.3, `SECURITY.md`): no
+  tokens, guards or guarded modes; what a key signed is traceable, and who may call a local service or edit the
+  trust files is the operator's fence. SPEC §10.4 says who can call asif's dispatcher and what a caller can make
+  it do; SPEC §5.6 that anyone who can push can change the tiers; SPEC §8.6 that `when` is the signer's clock. `SECURITY.md`
+  names the tier folders as trusted, the private keys outside the repository, the kernels as linked libraries,
+  GitHub's private vulnerability reporting as the route, and that keys have no revocation or rotation.
 - **Cleanup of 15.12.:** ADR-007 and ADR-024 withdrawn (text kept); ADR-005 and ADR-032 accepted; ADR-016's
   `.kton/local/` tree and machine cache list match what is written; the SPEC intro and the configuration
   schema say no verb and no MCP tool writes the configuration, the operator commands do; SPEC §9.11 names
