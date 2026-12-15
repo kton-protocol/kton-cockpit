@@ -110,12 +110,12 @@ held to the same rules; MH's decision names no preset for them beyond `full` (op
 | `packages` | `cockpit/workflowmod` (registers `module.Module{Name: "packages"}`): workflows, rays, the jobs journal | module | installed workflows |
 | `tool`, `push` | `cockpit/tool`, `cockpit/pushmod` | module | tool packages; `claims.allowedModules` |
 | `build` | `cockpit/buildmod` (new, section 3) | module | nothing (it touches no repository) |
-| `asif` | `cockpit/toolshim` + the command `cockpit asif` (today `cockpit/cli/shimcmd.go`, `cockpit shim`; renamed by cleanup decision 10, `shim` an alias for one release) | module | `shims` (as today) |
+| `asif` | `cockpit/asif` + the command `cockpit asif` (today `cockpit/cli/asifcmd.go`; renamed from `toolshim`/`shim` by #667) | module | `shims` (as today) |
 | `ray` | backend-neutral rays (cleanup decision 9), ADR-036 (accepted 15.12.); needs `packages` and `vocab` | module | `ray` (ADR-036) |
 
-**The tool shim is a unit of its own, `asif`.** Today `cockpit/cli` imports `cockpit/toolshim` (`shimcmd.go`), which
+**The tool shim is a unit of its own, `asif`.** Today `cockpit/cli` imports `cockpit/asif` (`asifcmd.go`), which
 imports `cockpit/toolcall`, so every binary carries the shim dispatcher and the tool-call key and content store.
-When this ADR is built, `shimcmd.go` moves into the `asif` module and `cli` stops importing it. `cockpit/toolcall`
+When this ADR is built, `asifcmd.go` moves into the `asif` module and `cli` stops importing it. `cockpit/toolcall`
 registers nothing: it is a library the units that need it import (`asif`, `recorder`), so it is in a build exactly
 when one of them is. `asif` answers a tool call from a record of the same call or runs it in the tool's pinned
 image and records it (ADR-014); it is in the `recorder` and `full` presets, beside the recorder that records tool

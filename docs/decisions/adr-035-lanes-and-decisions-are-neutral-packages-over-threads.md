@@ -176,8 +176,8 @@ a threads `closes`. That keeps threads the one message model.
 
 **Controls.** decides and withdraws both answer a proposal, so "the control of kind `decision`" alone would be
 ambiguous. decisions@1 declares exactly one control of kind `decision`: `decide`, signing `decides`, the template
-with the `outcome` field. Withdrawing has a control kind of its own, `withdraw` (control `withdraw`, signing
-`withdraws`). A window finds the decide control by its kind and needs no template name.
+with the `outcome` field. Withdrawing is a control of kind `record` (control `withdraw`, signing `withdraws`): ktonpkg knows only the
+kinds `decision` and `record` (MH 15.12., kton-coordination 287aba49). A window finds the decide control by its kind and needs no template name.
 
 **Named queries.** These are the names the workbench asks today (`controller.ts:147`, column lists in
 `controller.ts:54-61`):
