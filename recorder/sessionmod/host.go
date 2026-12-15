@@ -5,10 +5,12 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -39,6 +41,10 @@ func Open(home string, a Adapter) (*Host, error) {
 	}
 	if c.Tmux == "" {
 		c.Tmux = "kton-session"
+	}
+	// claude runs with the home's env (run, Open), so it keeps its transcripts under that HOME: look there too
+	if ca, ok := a.(ClaudeAdapter); ok && ca.Home == "" && c.Env["HOME"] != "" {
+		a = ClaudeAdapter{Home: c.Env["HOME"]}
 	}
 	return &Host{Home: home, Adapter: a, Config: c}, nil
 }
@@ -505,7 +511,11 @@ func (h *Host) run(name string, s Session, resume bool) error {
 		return noStart(name)
 	}
 	h.tmux("kill-session", "-t", "="+name) // a dead pane left from before
-	args := append([]string{"new-session", "-d", "-s", name, "-x", "200", "-y", "50", "-c", s.Dir}, h.Adapter.Command(s, resume)...)
+	args := []string{"new-session", "-d", "-s", name, "-x", "200", "-y", "50", "-c", s.Dir}
+	for _, k := range slices.Sorted(maps.Keys(h.Config.Env)) {
+		args = append(args, "-e", k+"="+h.Config.Env[k])
+	}
+	args = append(args, h.Adapter.Command(s, resume)...)
 	if out, err := h.tmux(args...); err != nil {
 		return fmt.Errorf("session.tmux: %s", strings.TrimSpace(out))
 	}
@@ -780,6 +790,8 @@ type Opening struct {
 	ID      string   `json:"id"`
 	Program string   `json:"program"`
 	Args    []string `json:"args"`
+	// Env is what the window sets in the program's environment, over its own (the home's env).
+	Env map[string]string `json:"env,omitempty"`
 }
 
 // Open hands a session's conversation to a window (an editor tab): its tmux process ends at a clean point,
@@ -808,7 +820,7 @@ func (h *Host) Open(name string) (*Opening, error) {
 		return nil, err
 	}
 	argv := h.Adapter.Command(*s, true)
-	return &Opening{Dir: s.Dir, ID: s.ID, Program: argv[0], Args: argv[1:]}, nil
+	return &Opening{Dir: s.Dir, ID: s.ID, Program: argv[0], Args: argv[1:], Env: h.Config.Env}, nil
 }
 
 // Fresh starts a session over with a new program session; the old id is kept in Previous. text, if any,
