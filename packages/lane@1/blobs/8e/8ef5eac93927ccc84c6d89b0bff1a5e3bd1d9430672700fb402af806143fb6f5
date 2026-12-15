@@ -1,0 +1,23 @@
+PREFIX nk:   <https://kton.dev/v/>
+PREFIX ln:   <https://kton.dev/v/lane/>
+PREFIX lab:  <https://kton.dev/v/lab/>
+PREFIX dct:  <http://purl.org/dc/terms/>
+PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+# The current lane claim of one session ($SESSION) or one key ($KEY, 16 hex), plain --bind: what the session
+# module reads at every start and wake. $TIER (optional) narrows it to the signers of one tier. More than one
+# row is more than one current claim (two signers, or two lanes naming the session): the reader does not pick.
+SELECT ?lane ?session ?key ?branch ?rules ?areas ?state ?s ?by ?byTier ?when ?c ?note WHERE {
+  ?c nk:predicate ln:lane ; nk:about ?lane ; lab:session ?session ; lab:key ?key ; lab:branch ?branch ;
+     lab:areas ?areas ; nk:signer ?s ; dct:created ?when .
+  FILTER (BOUND(?SESSION) || BOUND(?KEY))
+  FILTER (!BOUND(?SESSION) || STR(?session) = ?SESSION)
+  FILTER (!BOUND(?KEY) || LCASE(STR(?key)) = LCASE(?KEY))
+  FILTER NOT EXISTS { ?c nk:replacedBy ?later }
+  OPTIONAL { ?s nk:tier ?byTier }
+  FILTER (!BOUND(?TIER) || ?byTier = ?TIER)
+  OPTIONAL { ?c lab:rules ?rules }
+  OPTIONAL { ?c lab:state ?st }
+  BIND (COALESCE(STR(?st), "open") AS ?state)
+  OPTIONAL { ?c lab:note ?note }
+  OPTIONAL { ?s rdfs:label ?by }
+} ORDER BY ?when ?c

@@ -1668,7 +1668,8 @@ the same batch. Another `why`, other evidence, another object or another scope i
 
 ### 8.11 Lanes and decisions *([ADR-035](../docs/decisions/adr-035-lanes-and-decisions-are-neutral-packages-over-threads.md))*
 
-kton-cockpit ships four neutral packages as files in `packages/`, as it ships listen@1 (§12.7), admitted with
+kton-cockpit ships four neutral packages as files in `packages/`, as it ships listen@1 (§12.7): the sources in
+`packages/<name>/` and the build sealed with the package key `f0e3240cff7089ab` in `packages/<name>@1/`, admitted with
 `claims.allowedPackages` (§8.1) and never built in: `threads@1` (the one message model: templates `opens`,
 `takes`, `hands`, `posts`, `waits`, `resumes`, `closes`, `reviews`; queries `messages`, `answers`, `threads`,
 `thread`, `addressed`), `decisions@1` (`proposes`, `decides`, `withdraws`, a
@@ -1679,7 +1680,8 @@ package's README is normative for its columns. The earlier threads package's `li
 not a thread) is in none of them and stays in that team's own package. No module names their predicates: the session module and the
 workbench ask their queries by name (§9.9).
 
-Each package MUST build with ktonpkg without a structural finding, install and sign with each of its templates,
+Each sealed build MUST be its sources byte for byte, sealed by that key, and MUST pass ktonpkg's check without a
+structural finding; each package MUST install and sign with each of its templates,
 and refuse a value outside a template's enum. Their predicates MUST be under `https://kton.dev/v/<package>/`, and
 no file of them MAY carry an IRI outside kton.dev and the standard vocabularies, a company's or a workgroup's
 namespace, or a person's name.
@@ -1698,7 +1700,7 @@ out a closed lane, and return a clash as two rows and a gap as none, resolving n
 lane's messages from its current, open lane claim alone: those on threads in its areas (whole names) and those
 whose `to` names its key, each until the lane's key says something later on that thread, never the lane's own.
 
-> **Checked by:** `TestNeutralPackages_InstallAndSignWithEveryTemplate`, `TestNeutralPackages_DecisionsHasOneDecisionControl`,
+> **Checked by:** `TestNeutralPackages_TheSealedBuildsAreTheSourcesSealedWithThePackageKey`, `TestNeutralPackages_InstallAndSignWithEveryTemplate`, `TestNeutralPackages_DecisionsHasOneDecisionControl`,
 > `TestNeutralPackages_CarryNoNonNeutralIRIAndNoPersonName`, `TestNeutralPackages_ThreadsMessagesAndAnswers`,
 > `TestNeutralPackages_DecisionsProposalsDecidesOpenDecided`, `TestNeutralPackages_LaneLanesLaneRoutes`,
 > `TestNeutralPackages_MemberMembersAndMember`, `TestNeutralPackages_DecisionsHonourTheDecider`,
