@@ -3388,18 +3388,21 @@ if (selected("A")) {
 
   await step("A", 7, "ADR-031 item 2: a second key of the window's person in one checkout signs without naming a scope and joins the checkout's branch scope; its answer carries the other-writer warning; the branch row and the claim page as they are today (shots)", async () => {
     // the window's person key and its agent key, each saying with no scope: claims.defaultScope is branch here, so both go to branch/<checked-out branch>
+    // the checkout key (no --as) first, so the branch scope is its; a keyring key that signs after it joins that scope (the cockpit looks up the
+    // signing key's own seed, then the checkout key's), never the other way round
     const sayNoScope = async (as) => {
-      const r = await cockpit(["say", "requests", "https://example.org/workbench-e2e/a7-joined", "area=qa", `title=Joined by ${as}`, "text=t", "why=e2e A.7", "--as", as, "--json"], undefined, { repo: "repo" });
+      const r = await cockpit(["say", "requests", "https://example.org/workbench-e2e/a7-joined", "area=qa", `title=Joined by ${as ?? "the checkout key"}`, "text=t", "why=e2e A.7", ...(as ? ["--as", as] : []), "--json"], undefined, { repo: "repo" });
       if (r.code !== 0) throw new Error(`say --as ${as}: exit ${r.code}: ${(r.stderr || r.stdout).slice(0, 300)}`);
       const j = JSON.parse(r.stdout.slice(r.stdout.indexOf("{")));
       return { id: String(j.claimId ?? ""), chain: j.chain ?? j.claims?.[0]?.chain ?? {}, stderr: r.stderr };
     };
-    const first = await sayNoScope("qa-decider-agent");
-    const second = await sayNoScope("qa-decider");
+    const first = await sayNoScope(undefined);
+    const second = await sayNoScope("qa-decider-agent");
     console.log(`A.7 chains: ${JSON.stringify({ first: first.chain, second: second.chain })}`);
     check(!!first.chain.scope && first.chain.scope === second.chain.scope, "both keys' claims went into one scope (the checkout's branch scope)", "one scope", [first.chain.scope, second.chain.scope]);
-    const warned = [first, second].filter((x) => /was signed by (keyid [0-9a-f]+|another key), not by the key signing now/.test(x.chain.warning ?? ""));
-    check(warned.length >= 1, "a key that chains onto the other key's head gets the other-writer warning in its answer", "scope …: its head … was signed by keyid …", [first.chain.warning, second.chain.warning]);
+    check(!first.chain.warning, "the checkout key's own claim carries no warning", "none", first.chain.warning);
+    const warned = [second].filter((x) => /was signed by (keyid [0-9a-f]+|another key), not by the key signing now/.test(x.chain.warning ?? ""));
+    check(warned.length === 1, "the agent key, chaining onto the checkout key's head, gets the other-writer warning in its answer", "scope …: its head … was signed by keyid …", second.chain.warning);
     await warm("repo");
     await closeEditors();
     await runCommand("kton workbench: open the architecture view");
