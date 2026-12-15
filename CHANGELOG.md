@@ -25,6 +25,25 @@
   or no tier's gives no label. Two keys' `branch/<b>` carry two ids and one label. An unscoped claim has no
   `scopeLabel`; the text answer is unchanged. Go: `(*Cockpit).ScopeLabel(ctx, id)` answers one scope id's label.
 
+### Changed
+
+- **asif** (MH 15.12., ADR-014, SPEC §10.4): the cockpit's tool shim is called asif. The dispatcher is
+  `cockpit asif serve`, the binary `cockpit-asif` (`cmd/cockpit-asif`; no release or install script built
+  `cmd/cockpit-shim`, so the directory moved with the name), the Go package `cockpit/asif` (was
+  `cockpit/toolshim`), its tests `TestAsif_*`. `cockpit shim` still runs the dispatcher for one release and says
+  on stderr that the word is now asif. The binary reads `KTON_ASIF` and `KTON_ASIF_COLLECTOR`; `KTON_SHIM`,
+  which is also the recorder tracer's library path, is no longer read, and the refusal names `KTON_ASIF`.
+  `KTON_SHIM_TOKEN` is gone: no dispatcher asks for a token (ktonwatch no longer mounts it; MH 02.12.). The
+  configuration block keeps its name `shims` and the refusal codes `shim.*`.
+- **`help` means help in every command** (MH 15.12., SPEC §6): `cockpit <command> help`, `cockpit <command>
+  <subcommand> help` and `cockpit help <command>` print the command's usage on stdout and exit 0, as `--help`
+  does, and run nothing. `cockpit show help`, `publish help` and `say help` failed before; `keygen help` made a
+  key named "help" and `init help` scaffolded the current directory. The verbs answer with their fields from
+  the request types their JSON form is parsed into, a module with the commands it registered, every other
+  command with its lines of the usage; the commands run from one table, which the usage lists whole.
+- **The `.kton/.gitignore` that `init` writes** names what `local/` holds now (`identity.json`, `kept/`,
+  `blobs/`, `loaded-marks.json`, `jobs/`), not "tool-shim streams", which nothing writes there.
+
 ### Removed
 
 - **The guard door** (ADR-019, amended 15.12. by MH): `module.Module.Guard` and `module.Decide`, with
@@ -36,6 +55,9 @@
 
 ### Fixed
 
+- **`reproduction.requiredLevel` is checked** (SPEC §8.2): a value other than `L0` or `L1` is refused when
+  the configuration is read. `say` restricts only on `L0`, so `l0` or `L2` let every level through unnoticed.
+  `cockpit config` showed an absent value as `L0`, though absent records both levels; it says so now.
 - **serve's events label a scope only from a verified seed** (SPEC §12.5): `events/said` (and `indexMoved`'s
   `scopes`) took a scope's `label` from its seed's name without verifying the seed against this repository's
   tiers, so an untrusted seed's name reached the events. The label now follows the rule of an answer's

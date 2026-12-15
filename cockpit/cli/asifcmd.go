@@ -9,16 +9,23 @@ import (
 	"strings"
 
 	"github.com/kton-protocol/kton-cockpit/cockpit"
-	"github.com/kton-protocol/kton-cockpit/cockpit/toolshim"
+	"github.com/kton-protocol/kton-cockpit/cockpit/asif"
 	"github.com/kton-protocol/kton-cockpit/internal/httpguard"
 	"github.com/kton-protocol/kton-cockpit/internal/keyload"
 )
 
-// runShim serves the dispatcher of the tool shims (ADR-014): `cockpit shim serve --socket PATH`
-// for a unix socket a container mounts, or `--listen ADDR` for TCP on this machine.
-func runShim(ctx context.Context, args []string) error {
+// asifUsage is `cockpit asif`'s line of the usage, and its help.
+const asifUsage = "  cockpit asif     serve --socket PATH | --listen 127.0.0.1:PORT — answer asif, the tool shim (ADR-014)\n"
+
+// shimDeprecated is what `cockpit shim` says on stderr: the word is asif since MH's cleanup of 15.12., and
+// shim stays an alias for one release.
+const shimDeprecated = "cockpit: 'shim' is now 'asif' (cockpit asif serve …); 'shim' goes in the next release\n"
+
+// runAsif serves the dispatcher of asif, the cockpit's tool shim (ADR-014): `cockpit asif serve --socket
+// PATH` for a unix socket a container mounts, or `--listen ADDR` for TCP on this machine.
+func runAsif(ctx context.Context, args []string) error {
 	keyload.SetServer()
-	const use = "usage: cockpit shim serve --socket PATH | --listen ADDR"
+	const use = "usage: cockpit asif serve --socket PATH | --listen ADDR"
 	if len(args) != 3 || args[0] != "serve" {
 		return fmt.Errorf(use)
 	}
@@ -47,12 +54,12 @@ func runShim(ctx context.Context, args []string) error {
 		return err
 	}
 	defer c.Close()
-	fmt.Fprintf(os.Stderr, "cockpit: tool shims answered at %s\n", ln.Addr())
-	h := toolshim.New(c).Handler()
+	fmt.Fprintf(os.Stderr, "cockpit: asif answered at %s\n", ln.Addr())
+	h := asif.New(c).Handler()
 	if args[1] == "--listen" {
 		// A browser on this machine reaches a TCP loopback port too: no rebinding Host, no other page's
 		// Origin (kton-review on #236). A unix socket no page reaches.
-		h = httpguard.LoopbackOnly("the tool shims' dispatcher", h)
+		h = httpguard.LoopbackOnly("asif's dispatcher", h)
 	}
 	return http.Serve(ln, h)
 }

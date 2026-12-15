@@ -43,7 +43,7 @@ func runHooks(ctx context.Context, cfg *config.Config, r *binaries.Runner, id st
 // know whether that is a commit and a push, a check-in, or nothing at all.
 //
 // Nothing under .kton/local/ is ever persisted, by any backend: it is this checkout's own (identity,
-// tool-shim streams that may hold licensed outputs, the jobs journal), and the refusal does not rest
+// kept/ and blobs/, which may hold licensed outputs, loaded-marks.json, the jobs journal), and the refusal does not rest
 // on .gitignore (ADR-016, kton-review L1). Nor is .kton/ as a whole, which would include it.
 //
 // The public keys of tier self (.kton/keys/self/*.pub) go with every write: they are what a peer

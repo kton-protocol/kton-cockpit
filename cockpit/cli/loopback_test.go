@@ -42,7 +42,7 @@ func get(t *testing.T, method, addr, path, host, origin string) int {
 	}
 }
 
-// cockpit show and cockpit shim serve on TCP answer their own clients and refuse a rebinding page's
+// cockpit show and cockpit asif serve on TCP answer their own clients and refuse a rebinding page's
 // Host and another origin's page (kton-review on #236).
 func TestLoopbackDoors_RefuseOtherPages(t *testing.T) {
 	r := testrepo.New(t)
@@ -53,7 +53,7 @@ func TestLoopbackDoors_RefuseOtherPages(t *testing.T) {
 		path   string
 	}{
 		{"show", func(a string) []string { return []string{"show", a} }, http.MethodGet, "/data/keys.json"},
-		{"shim serve", func(a string) []string { return []string{"shim", "serve", "--listen", a} }, http.MethodPost, "/"},
+		{"asif serve", func(a string) []string { return []string{"asif", "serve", "--listen", a} }, http.MethodPost, "/"},
 	} {
 		addr := freePort(t)
 		cmd := r.CockpitCommand(t, door.args(addr)...)
