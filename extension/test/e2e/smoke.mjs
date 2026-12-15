@@ -3012,11 +3012,14 @@ if (seed.w?.proposal && selected("W")) {
       await page.reload();
       await status().getByText(/surface: all/).first().waitFor({ timeout: PT(120000) });
       await waitFor("the hand back of what the reload left", async () => logLines().includes("session release core-1"), PT(60000));
-      // the closing window may hand it back itself (its tab closes) or leave that to the next start: either way the process is
-      // ended, the session is handed back once after that process, and the take is released (a second release is harmless)
+      // the closing window may hand it back itself (its tab closes) and the next start does it again while the take still shows
+      // held (this stand-in tree keeps showing it held, the module's would not): the session is handed back after the tab's process,
+      // the take is released, and nothing else is asked
       const left = logLines();
-      check(left.filter((l) => l === `session handover core-1 --wait-pid ${pid}`).length === 1 && left.includes("session release core-1") && left.every((l) => l === `session handover core-1 --wait-pid ${pid}` || l === "session release core-1"), "after the reload the session was handed back once after the tab's process, and the take released", [`session handover core-1 --wait-pid ${pid}`, "session release core-1"], left);
-      check(new RegExp(`session core-1: (the tab process ${pid} a reload left|the window closes: its tab process ${pid}) was ended`).test(winLog()), `the window log says the tab process ${pid} was ended (by the closing window or the next start)`);
+      const back = `session handover core-1 --wait-pid ${pid}`;
+      check(left.includes(back) && left.includes("session release core-1") && left.every((l) => l === back || l === "session release core-1"), "after the reload the session was handed back after the tab's process, and the take released", [back, "session release core-1"], left);
+      // the process does not outlive the reload: ended by the closing window or the next start, or gone with the reload (this code-server ends it)
+      check(new RegExp(`session core-1: (the tab process ${pid} a reload left was (ended|gone already)|the window closes: its tab process ${pid} was ended)`).test(winLog()), `the window log says the tab process ${pid} was ended or gone after the reload`);
       writeTree();
     } finally {
       writeFileSync(rowsFile, rowsBefore);

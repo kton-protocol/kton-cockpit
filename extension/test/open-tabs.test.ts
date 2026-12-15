@@ -350,13 +350,21 @@ test("on start, a process a reload left is ended (still its conversation), hande
   assert.ok(f.changes() > 0, "the rows are read again");
 });
 
-test("on start, a remembered pid that is gone or runs something else is not handed back after; the take is still released", async () => {
-  for (const ends of ["gone", "other"] as const) {
+test("on start, a take still held after a reload is handed back whatever became of the process: after it when it was gone, without waiting on a reused pid", async () => {
+  for (const [ends, call] of [["gone", "handover s-left --wait-pid 777"], ["other", "handover s-left"]] as const) {
     const f = fake({ records: { "s-left": { pid: 777, mark: "c0ffee" } }, ends: { 777: ends } });
     await f.ct.releaseStale(new Map([["s-left", { by: "window-a", state: "held" }]]));
-    assert.deepEqual(f.calls, ["release s-left"], ends);
+    assert.deepEqual(f.calls, [call, "release s-left"], ends);
     assert.deepEqual(f.records(), {}, ends);
   }
+});
+
+test("on start, a remembered process whose take is gone already (the closing window finished) is only ended: no hand back, no release", async () => {
+  const f = fake({ records: { "s-done": { pid: 779, mark: "c0ffee" } }, ends: { 779: "gone" } });
+  await f.ct.releaseStale(new Map());
+  assert.deepEqual(f.calls, []);
+  assert.deepEqual(f.records(), {});
+  assert.ok(f.logs.includes("session s-done: the tab process 779 a reload left was gone already"));
 });
 
 test("on start, a remembered process whose take is no longer this window's is ended but not handed back or released", async () => {

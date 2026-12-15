@@ -209,8 +209,10 @@ export class OpenTabs {
       if (this.open.has(session)) continue;
       const ended = this.host.endProcess?.(r.pid, r.mark) ?? "gone";
       this.host.log(`session ${session}: the tab process ${r.pid} a reload left ${ended === "ended" ? "was ended" : ended === "gone" ? "was gone already" : "now runs something else, left alone"}`);
+      // the take still held by this window: the closing window did not finish its hand back (a dying window may not even keep
+      // its record's removal), so it is done now; waiting on the pid only while it was that tab's (a reused pid is not waited on)
       const h = held.get(session);
-      if (ended === "ended" && h?.state === "held" && h.by === me) await this.handover(session, r.pid);
+      if (h?.state === "held" && h.by === me) await this.handover(session, ended === "other" ? undefined : r.pid);
       this.forget(session);
       moved = true;
     }
