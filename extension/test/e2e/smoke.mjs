@@ -3407,7 +3407,9 @@ if (selected("A")) {
     const warned = [second].filter((x) => /was signed by (keyid [0-9a-f]+|another key), not by the key signing now/.test(x.chain.warning ?? ""));
     check(warned.length === 1, "the agent key, chaining onto the checkout key's head, gets the other-writer warning in its answer", "scope …: its head … was signed by keyid …", second.chain.warning);
     // the shell's sign result reads chain.headSigner (unit-tested: this say goes through the command line, not the window)
-    check(/^[0-9a-f]{16}$/.test(second.chain.headSigner ?? "") && !first.chain.headSigner, "the joining answer names the head's signer (16 hex), the first none", "chain.headSigner", [first.chain.headSigner, second.chain.headSigner]);
+    // the first claim opened the branch scope (no head signer) or, when earlier flows already wrote there, chained onto the checkout key's own head:
+    // either way its head signer, if any, is the checkout key, the same key the joining claim chained after
+    check(/^[0-9a-f]{16}$/.test(second.chain.headSigner ?? "") && (!first.chain.headSigner || first.chain.headSigner === second.chain.headSigner), "the joining answer names the head's signer (16 hex): the checkout key's, the first claim's own", "chain.headSigner", [first.chain.headSigner, second.chain.headSigner]);
     await warm("repo");
     await closeEditors();
     await runCommand("kton workbench: open the architecture view");
