@@ -2,13 +2,21 @@ package recordermod
 
 import (
 	"context"
+	_ "embed"
 	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 )
+
+// basedOnTemplate is the template the story editor signs a new version's link with (MH 15.12.: record on adds
+// it and allows based-on; the recorder module owns it, cockpit init has no vocabulary of its own for it).
+//
+//go:embed templates/based-on.json
+var basedOnTemplate []byte
 
 // `cockpit recorder record on` is the operator's act that turns the recorder on in a project (MH 14.12.,
 // through ui-design): it admits the recorder in claims.allowedModules when missing, so publish signs what a
@@ -23,6 +31,9 @@ type recordOnAnswer struct {
 	Admitted bool   `json:"admitted"` // this call added the recorder
 	Already  bool   `json:"already"`  // it was admitted before
 	Config   string `json:"config"`
+	// Template is the based-on template's file when this call wrote it; BasedOn says this call allowed it.
+	Template string `json:"template,omitempty"`
+	BasedOn  bool   `json:"basedOn,omitempty"`
 	Says     string `json:"says"`
 }
 
@@ -44,22 +55,62 @@ func cmdRecord(ctx context.Context, args []string) error {
 		return err
 	}
 	a := recordOnAnswer{Config: ".kton/cockpit.config.json"}
-	mods := append([]string{}, cfg.Raw.Claims.AllowedModules...)
-	if slices.Contains(mods, "recorder") {
-		a.Already, a.Says = true, "recorder already admitted in .kton/cockpit.config.json, so publish signs what results are based on"
-	} else {
-		mods = append(mods, "recorder")
-		v, _ := json.Marshal(mods)
+	set := func(key string, v []string) error {
+		b, _ := json.Marshal(v)
 		self, err := cockpitBinary()
 		if err != nil {
 			return err
 		}
-		cmd := exec.CommandContext(ctx, self, "config", "claims.allowedModules", string(v))
+		cmd := exec.CommandContext(ctx, self, "config", key, string(b))
 		cmd.Dir = cfg.RepoRoot
 		if out, err := cmd.CombinedOutput(); err != nil {
 			return fmt.Errorf("recorder record on: the configuration was not changed: %s", strings.TrimSpace(string(out)))
 		}
-		a.Admitted, a.Says = true, "recorder admitted in .kton/cockpit.config.json, so publish signs what results are based on (commit it to keep it)"
+		return nil
+	}
+	mods := append([]string{}, cfg.Raw.Claims.AllowedModules...)
+	if slices.Contains(mods, "recorder") {
+		a.Already = true
+	} else {
+		if err := set("claims.allowedModules", append(mods, "recorder")); err != nil {
+			return err
+		}
+		a.Admitted = true
+	}
+	// the based-on template: written when missing (a project's own is kept), then allowed
+	rel := filepath.Join(".kton", "templates", "based-on.json")
+	tpl := filepath.Join(cfg.RepoRoot, rel)
+	if _, err := os.Stat(tpl); os.IsNotExist(err) {
+		if err := os.MkdirAll(filepath.Dir(tpl), 0o755); err != nil {
+			return err
+		}
+		tmp := tpl + ".new"
+		if err := os.WriteFile(tmp, basedOnTemplate, 0o644); err != nil {
+			return err
+		}
+		if err := os.Rename(tmp, tpl); err != nil {
+			return err
+		}
+		a.Template = filepath.ToSlash(rel)
+	}
+	tpls := append([]string{}, cfg.Raw.Claims.AllowedTemplates...)
+	if !slices.Contains(tpls, "based-on") {
+		if err := set("claims.allowedTemplates", append(tpls, "based-on")); err != nil {
+			return err
+		}
+		a.BasedOn = true
+	}
+	switch {
+	case a.Admitted:
+		a.Says = "recorder admitted in .kton/cockpit.config.json, so publish signs what results are based on"
+	default:
+		a.Says = "recorder already admitted in .kton/cockpit.config.json, so publish signs what results are based on"
+	}
+	if a.Template != "" || a.BasedOn {
+		a.Says += "; based-on added, so a new version is linked to the one before"
+	}
+	if a.Admitted || a.Template != "" || a.BasedOn {
+		a.Says += " (commit it to keep it)"
 	}
 	if o.json {
 		return printJSON(a)
