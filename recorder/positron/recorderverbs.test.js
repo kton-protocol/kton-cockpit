@@ -40,6 +40,18 @@ const old = fake('old', 'echo "flag provided but not defined: -json" >&2; exit 2
   assert.strictEqual(await v.has(withRecorder, 'recorder.reproduce'), true);
   assert.strictEqual(await v.has(stock, 'recorder.reproduce'), false, 'the stock cockpit: the old way');
   assert.strictEqual(await v.has(old, 'recorder.record'), false, 'an old cockpit: the old way');
+  // base on: the step that made a file, from the story; a clash comes back with its files to decide
+  const story = fake('story', `echo '{"steps":[{"id":"sha256:01","role":"read"},{"id":"sha256:02","role":"made","cmd":"Rscript R/eda.R"}]}'`);
+  assert.deepStrictEqual(await v.madeBy(story, dir, 'fig/a.png', process.env), { id: 'sha256:02', cmd: 'Rscript R/eda.R' });
+  assert.strictEqual(await v.madeBy(fake('nostory', `echo '{"steps":[]}'`), dir, 'x', process.env), null);
+  const clash = fake('clash', `case "$*" in *--take*) echo "based on sha256:02: 2 file(s), commit abc";; *) echo "recorder base-on: 1 file(s) here differ from what the steps of sha256:02 recorded; nothing was written. Choose per step:" >&2; echo "  R/eda.R  (step sha256:02, Rscript R/eda.R)" >&2; echo "      --take R/eda.R   bring the step's version" >&2; echo "      --keep R/eda.R   keep this one" >&2; exit 1;; esac`);
+  const c1 = await v.baseOn(clash, dir, 'sha256:02', { env: process.env });
+  assert.deepStrictEqual(c1.clashes, ['R/eda.R']);
+  assert.match(c1.error, /differ from what the steps/);
+  assert.deepStrictEqual(await v.baseOn(clash, dir, 'sha256:02', { env: process.env, take: c1.clashes }), { said: 'based on sha256:02: 2 file(s), commit abc' });
+  // a clash path with a space comes back whole (kton-review F2 on #694: R projects have such names)
+  const spaced = fake('spaced', `echo "recorder base-on: 1 file(s) here differ from what the steps of sha256:02 recorded; nothing was written. Choose per step:" >&2; echo "  data/my in.csv  (step sha256:02, Rscript R/eda.R)" >&2; echo "      --take data/my in.csv   bring the step's version" >&2; echo "      --keep data/my in.csv   keep this one" >&2; exit 1`);
+  assert.deepStrictEqual((await v.baseOn(spaced, dir, 'sha256:02', { env: process.env })).clashes, ['data/my in.csv']);
   // a refusal comes back as {error}, never a throw
   const refusing = fake('refusing', `echo '{"code":"recorder.reproduce.sign","reason":"nothing was run"}'; exit 2`);
   const a = await v.recordOn(refusing, dir, process.env);
