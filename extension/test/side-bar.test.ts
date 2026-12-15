@@ -518,7 +518,7 @@ test("session tabs: a tree naming its session column offers Actions… on every 
   const b = buildTree(0, p, ok(ROWS), { me: "me", tabs: tabsOf() });
   assert.deepEqual(b.nodes.map((n) => n.contextValue), ["acts", "acts", "acts"]);
   const none = buildTree(0, p, ok(ROWS), { me: "me", tabs: tabsOf([], false) });
-  assert.deepEqual(none.nodes.map((n) => n.contextValue), [undefined, undefined, undefined], "a cockpit without session-open: nothing offered");
+  assert.deepEqual(none.nodes.map((n) => n.contextValue), [undefined, undefined, undefined], "a cockpit without session.open: nothing offered");
   const noColumn = buildTree(0, placed(), ok(ROWS), { me: "me", tabs: tabsOf() });
   assert.deepEqual(noColumn.nodes.map((n) => n.contextValue), [undefined, undefined, undefined], "a tree without a session column: nothing offered");
 });

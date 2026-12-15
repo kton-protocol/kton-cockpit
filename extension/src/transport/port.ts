@@ -104,10 +104,10 @@ export function cockpitHasFederationPull(text: string): boolean {
   return cockpitFeatures(text)?.includes("federation.pull") ?? false;
 }
 
-/** The feature word `session-open` (cockpit-runtime): `session open <name>` hands a session's conversation from tmux to a window tab. */
+/** The feature word `session.open` (kton-cockpit #617): `session open <name>` hands a session's conversation from tmux to a window tab. */
 export function cockpitHasSessionOpen(text: string): boolean {
   const f = cockpitFeatures(text);
-  return (f?.includes("session.open") || f?.includes("session-open")) ?? false;
+  return f?.includes("session.open") ?? false;
 }
 
 /** The answer of `session open <name>`: the session's folder and conversation id, and the command line that resumes it (for a terminal tab). */
@@ -120,7 +120,7 @@ export interface SessionOpened {
   readonly env?: Readonly<Record<string, string>>;
 }
 
-/** The refusal code of the session-tab calls when this cockpit has no `session open` (the feature word session-open is not listed). */
+/** The refusal code of the session-tab calls when this cockpit has no `session open` (the feature word session.open is not listed). */
 export const SESSION_OPEN_UNAVAILABLE = "session.open.unavailable";
 
 export function cockpitReportsStored(text: string): boolean {
@@ -577,12 +577,12 @@ export interface Transport {
    */
   sessionTree?(): Promise<Outcome<SessionTree>>;
   /**
-   * Optional, a lane opened in a tab (cockpit-runtime's session module, feature word session-open): `session take <node> --as <who>`
+   * Optional, a lane opened in a tab (cockpit-runtime's session module, feature word session.open): `session take <node> --as <who>`
    * holds it (rule wakes are kept), `session open <name>` ends its tmux process at a clean point and answers how to resume it,
    * `session handover <name> --wait-pid <pid>` continues it in tmux once that process is gone, `session release <node>` ends the take.
    * Without the feature each answers the refusal SESSION_OPEN_UNAVAILABLE and nothing is sent.
    */
-  /** Whether this cockpit lists session-open (asked once); a cockpit without it: false. */
+  /** Whether this cockpit lists session.open (asked once); a cockpit without it: false. */
   sessionOpenAvailable?(): Promise<boolean>;
   sessionTake?(node: string, as: string): Promise<Outcome<unknown>>;
   sessionOpen?(name: string): Promise<Outcome<SessionOpened>>;
