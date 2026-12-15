@@ -50,4 +50,14 @@ func TestShellPublish_TakesClaimsWithSet(t *testing.T) {
 	if msg, want := r.Git(t, "log", "-1", "--format=%B"), "kton: checked the counts\n\nrationale of this step:\n  the audit asks"; msg != want {
 		t.Errorf("message:\n%s\nwant:\n%s", msg, want)
 	}
+
+	// --heading heads the step; every claim is then a block.
+	r.Write(t, "work/out.csv", "a\n3\n")
+	if out, code := r.Cockpit(t, "publish", "--in", "data/in.csv", "--out", "work/out.csv", "--heading", "count again",
+		"--claim", "describes", "--set", "value=counted twice", "--", "iq", "check"); code != 0 {
+		t.Fatalf("exit %d:\n%s", code, out)
+	}
+	if msg, want := r.Git(t, "log", "-1", "--format=%B"), "kton: count again\n\ndescribes of this step:\n  counted twice"; msg != want {
+		t.Errorf("message:\n%s\nwant:\n%s", msg, want)
+	}
 }

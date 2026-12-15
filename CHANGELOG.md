@@ -15,6 +15,9 @@
   Both commits of a step are headed by its words (MH 15.12.): `files: <words>` and `kton: <words>` (were
   `publish: <cmd>` and `foton: <cmd>`), the words being the first claim's first line (cut at 72 characters) and
   the other claims below as `<template> of this step:` blocks; without words, `files: <cmd>` / `kton: <cmd>`.
+  The caller may name the heading: `heading` (Go `PublishRequest.Heading`, MCP/serve/JSON `heading`, `publish --heading
+  TEXT`), its first line escaped and cut at 72 characters; every claim is then a block of the body. Feature word
+  `publish.heading`.
 
 - **A scope per branch, opt-in** ([ADR-031](docs/decisions/adr-031-a-scope-per-branch.md), SPEC §8.5, SPEC §8.7,
   SPEC §8.9, SPEC §12.1, SPEC §12.7): with `claims.defaultScope: "branch"` in `cockpit.config.json`, a claim that names no scope goes

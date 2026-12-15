@@ -132,40 +132,53 @@ func batchMessage(n int, said []saidText) string {
 const subjectRunes = 72
 
 // stepMessage is the message of both commits of a published step (MH 15.12., SPEC §7.4): prefix ("files" for its
-// files, "kton" for its record and the claims about it), then the step's words. The words are the publish's claims
-// in the order given, each with its text: the first one heads both commits (its first line, cut at 72 characters),
-// and every other one is a block of the body, "<template> of this step:" over its text, so a step published with a
-// description and then a rationale reads "files: <description>" with the rationale below. The cockpit names no
-// template (PRINCIPLES 4): which claim heads the step is the caller's order. A heading that was cut or a first text
-// of more than one line is in the body in full, before the blocks. A step without words is headed by its command.
-// Both commits get the same message.
-func stepMessage(prefix, cmd string, words []saidText) string {
-	var head *saidText
-	var rest []saidText
-	for i := range words {
-		switch {
-		case words[i].Text == "":
-		case head == nil:
-			head = &words[i]
-		default:
-			rest = append(rest, words[i])
+// files, "kton" for its record and the claims about it), then the step's words, the same message in both.
+//
+// The subject is the heading the caller gave (PublishRequest.Heading), else the first of the publish's claims with
+// text, else the command: its first line, escaped and cut at 72 characters. The cockpit names no template
+// (PRINCIPLES 4): which words head the step is the caller's to say, by the heading or by the claims' order.
+//
+// The body is the claims with text, each a block, "<template> of this step:" over its text, escaped and indented.
+// Without a heading the first claim heads the step and is not a block; its whole text is in the body, before the
+// blocks, when the subject was cut or it has more than one line.
+func stepMessage(prefix, heading, cmd string, words []saidText) string {
+	var said []saidText
+	for _, w := range words {
+		if w.Text != "" {
+			said = append(said, w)
 		}
 	}
-	if head == nil {
-		return prefix + ": " + termsafe.Graphic(cmd)
-	}
-	first, _, more := strings.Cut(head.Text, "\n")
-	subject := []rune(strings.TrimSpace(termsafe.Graphic(first)))
-	cut := len(subject) > subjectRunes
-	if cut {
-		subject = append([]rune(strings.TrimSpace(string(subject[:subjectRunes-1]))), '…')
-	}
 	var body []string
-	if cut || more {
-		body = append(body, textLines(head.Text))
+	headText := heading
+	if strings.TrimSpace(heading) == "" {
+		if len(said) == 0 {
+			return prefix + ": " + subjectLine(cmd)
+		}
+		headText, said = said[0].Text, said[1:]
+		first, _, more := strings.Cut(headText, "\n")
+		if cut := len([]rune(strings.TrimSpace(termsafe.Graphic(first)))) > subjectRunes; cut || more {
+			body = append(body, textLines(headText))
+		}
 	}
-	if b := blocks(rest, func(s saidText) string { return termsafe.Graphic(s.Template) + " of this step:" }); b != "" {
+	if b := blocks(said, func(s saidText) string { return termsafe.Graphic(s.Template) + " of this step:" }); b != "" {
 		body = append(body, b)
 	}
-	return withBody(prefix+": "+string(subject), strings.Join(body, "\n\n"))
+	return withBody(prefix+": "+subjectLine(headText), strings.Join(body, "\n\n"))
+}
+
+// subjectLine is text's first line that is not blank, escaped, trimmed and cut at subjectRunes characters ("…"
+// where cut).
+func subjectLine(text string) string {
+	var first string
+	for _, l := range strings.Split(text, "\n") {
+		if strings.TrimSpace(l) != "" {
+			first = l
+			break
+		}
+	}
+	line := []rune(strings.TrimSpace(termsafe.Graphic(first)))
+	if len(line) > subjectRunes {
+		line = append([]rune(strings.TrimSpace(string(line[:subjectRunes-1]))), '…')
+	}
+	return string(line)
 }

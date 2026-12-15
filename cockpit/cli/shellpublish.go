@@ -65,6 +65,8 @@ func shellPublish(ctx context.Context, args []string) error {
 			in.Conditions = append(in.Conditions, c)
 		case "--base":
 			in.Base = v
+		case "--heading":
+			in.Heading = v
 		case "--claim":
 			in.Claims = append(in.Claims, cockpit.PublishClaim{Template: v})
 		case "--set":
@@ -139,7 +141,7 @@ func shellPublish(ctx context.Context, args []string) error {
 	return nil
 }
 
-const publishUsage = `usage: cockpit publish [--base DIR] [--in FILE]... [--out FILE]... [--outputs-in DIR | --output-dir DIR] [--env-ref REF] [--environment SPECTRUM] [--declared hand|heuristic:NAME] [--condition KIND[=REF]]... [--corpus REF]... [--no-module-corpus] [--claim TEMPLATE [--set FIELD=VALUE]...]... [--json] -- COMMAND...
+const publishUsage = `usage: cockpit publish [--base DIR] [--in FILE]... [--out FILE]... [--outputs-in DIR | --output-dir DIR] [--env-ref REF] [--environment SPECTRUM] [--declared hand|heuristic:NAME] [--condition KIND[=REF]]... [--corpus REF]... [--no-module-corpus] [--claim TEMPLATE [--set FIELD=VALUE]...]... [--heading TEXT] [--json] -- COMMAND...
   with an image pinned the cockpit runs COMMAND; without, it records the command you ran
   --condition KIND[=REF]: the result depended on state the record cannot pin (e.g. host=vm-1); the foton is
     conditional (kton SPEC §6.2) and never counts as a reproduction; repeatable
@@ -148,7 +150,9 @@ const publishUsage = `usage: cockpit publish [--base DIR] [--in FILE]... [--out 
     modules claims.allowedModules names may propose the corpus: each entry is printed before it is signed
   --no-module-corpus: sign no corpus a module proposes, only the --corpus given (none without one)
   --claim TEMPLATE: a claim about the new record, its fields by the --set FIELD=VALUE after it; repeatable.
-    Checked before anything runs, signed after the record and committed with it, the text in the commit message`
+    Checked before anything runs, signed after the record and committed with it, the text in the commit message
+  --heading TEXT: the words both commits are headed with (files: TEXT, kton: TEXT); without it the first --claim's text,
+    else the command`
 
 // shellJoin puts a command back into one line, quoting what the shell would have split.
 func shellJoin(words []string) string {

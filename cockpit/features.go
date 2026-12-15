@@ -28,11 +28,14 @@ const (
 	// FeaturePublishClaims: PublishRequest.Claims, cockpit_publish's claims and publish --claim/--set: claims
 	// about the new foton signed after it and committed in its commit, their text in the message (SPEC §7.9).
 	FeaturePublishClaims = "publish.claims"
+	// FeaturePublishHeading: PublishRequest.Heading, cockpit_publish's heading and publish --heading: the words a
+	// step's two commits are headed with, every claim then a block of the body (SPEC §7.4).
+	FeaturePublishHeading = "publish.heading"
 )
 
 // Features lists the core's features, in a fixed order. A linked module adds its own (module.Module's
 // Features), which version --json and serve list after these; module.ReservedFeatures holds the same words,
 // so no module can declare one of them.
 func Features() []string {
-	return []string{FeatureSayBatch, FeatureSayStoredFields, FeatureIdentity, FeatureSayUnlessSaid, FeatureRuns, FeatureFederationPull, FeaturePublishClaims}
+	return []string{FeatureSayBatch, FeatureSayStoredFields, FeatureIdentity, FeatureSayUnlessSaid, FeatureRuns, FeatureFederationPull, FeaturePublishClaims, FeaturePublishHeading}
 }

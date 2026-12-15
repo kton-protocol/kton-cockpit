@@ -746,12 +746,21 @@ Both commits are headed by the step's words (MH 15.12., kton-coordination 191923
 escaped and indented as §12.1 requires. A heading that was cut, or a first text of more than one line, is in the
 body in full before the blocks. The cockpit names no template (§13): which claim heads the step is the caller's
 order, so a caller that wants the description as the heading and the rationale below sends `describes`, then
-`rationale` (the story editor does). A step without words (no claims, or none with text) is headed by its command:
-`files: <cmd>`, `kton: <cmd>`, the command escaped.
+`rationale`. A step without words (no claims, or none with text) is headed by its command: `files: <cmd>`,
+`kton: <cmd>`, its first line escaped and cut the same way.
+
+A caller MAY name the heading itself: `heading` (Go `PublishRequest.Heading`, MCP `cockpit_publish`'s `heading`,
+serve's `publish`, the JSON form, `publish --heading TEXT`). When it is given and not blank, its first line that is not
+blank, escaped and cut at 72 characters, heads both commits, and every claim with text is a block of the body, the
+first one included; nothing of the heading goes into the body. A step with only a rationale or a based-on is then
+headed by what the caller chose (the story editor: the description, else the command), not by that claim. A ray
+takes no heading (`argument`). `version --json` and serve's `initialize` list the feature `publish.heading`.
 
 > **Checked by:** `TestPublish_ReturnsTheActualFinalCommitSHA`, `examples/01-publish`,
 > `TestPublish_ClaimsAboutTheFotonGoInItsCommit`, `TestPublish_WithoutClaimsTheFotonCommitHasNoBody`,
-> `TestStepMessage_HeadsTheStepWithItsFirstWords`.
+> `TestStepMessage_HeadsTheStepWithItsFirstWords`, `TestStepMessage_AHeadingHeadsTheStepAndEveryClaimIsABlock`,
+> `TestPublish_AHeadingHeadsBothCommits`, `TestMCPWire_PublishTakesClaims`, `TestShellPublish_TakesClaimsWithSet`,
+> `TestVersionAndServe_ListThePublishWords`.
 
 If the repository does not persist (§12.1), there is no revision and the cockpit MUST return no
 locators. It MUST NOT pin them to the current head: a locator naming a revision that does not contain
@@ -959,7 +968,7 @@ authored. `version --json` lists the feature `publish.claims`.
   and nothing is run, written or committed. A ray takes no claims.
 - **They are signed once the foton is stored, as one batch** (§8.9: one store, chained in the order given within
   a scope, each with its evidence and anchor), and **committed in the foton's commit** (§7.4), which with the
-  files commit is headed by the claims' words (`kton: <words>`, `files: <words>`, §7.4). The answer gives them as `claims`, in the order
+  files commit is headed by the claims' words or the request's `heading` (`kton: <words>`, `files: <words>`, §7.4). The answer gives them as `claims`, in the order
   asked, each as `say` answers it.
 - With `unlessSaid` a claim this key already said about the foton is not signed (§8.10); about a new foton
   there is none, so only a foton that already was a record here (§7.7) or a retried publish can have one.
@@ -2573,7 +2582,7 @@ a caller MUST NOT sign it again.
 > `TestRay_ABusyCommitLeavesNoFolderAndTheSameExtractWorksAgain`.
 
 A commit's message says what it carries. The subject line names the write (`files: …` for a step's files,
-`kton: …` for its record, both headed by the step's words or its command (§7.4), `claim: <template> on <subject>` for a say, `claims: N said in one batch`
+`kton: …` for its record, both headed by the caller's heading, the step's words or its command (§7.4), `claim: <template> on <subject>` for a say, `claims: N said in one batch`
 for a batch, `claim: <template> on <ray>` for a ray's provenance claim) and MUST NOT change with what follows,
 so a reader of subject lines keeps working. A commit that carries claims MUST have the claims' text as its body
 after a blank line (MH 15.12.): a claim's text is the fields of its template of type `string` (or untyped), as

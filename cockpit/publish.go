@@ -102,6 +102,10 @@ type PublishRequest struct {
 	// checked before anything runs or is written, signed once the foton is, and committed in the foton's commit,
 	// their text in its message, so a step is two commits: its files, then its foton with its words.
 	Claims []PublishClaim `json:"claims,omitempty" jsonschema:"optional: claims about the foton this publish records, each {template, fields, scope?, as?, ...} as say takes them without a subject; signed after the foton and committed with it, their text in the commit message"`
+	// Heading is the words a step's two commits are headed with ("files: <heading>", "kton: <heading>"): its first
+	// line, escaped and cut at 72 characters (SPEC §7.4). Omitted, the first claim with text heads them, else the
+	// command. The cockpit names no template: a caller that wants the description there says so here.
+	Heading string `json:"heading,omitempty" jsonschema:"optional: the words the step's commits are headed with (files: <heading>, kton: <heading>), first line, cut at 72 characters; omitted, the first claim's text, else the command"`
 }
 
 // PublishClaim is one claim about the foton a publish records (SPEC §7.9): a say request whose subject is the
@@ -244,6 +248,9 @@ func (c *Cockpit) Publish(ctx context.Context, in PublishRequest) (*PublishResul
 	case "ray":
 		if len(in.Claims) > 0 {
 			return nil, Refuse("argument", "SPEC §7.9", "claims go with a foton; say them about the ray once it is published")
+		}
+		if in.Heading != "" {
+			return nil, Refuse("argument", "SPEC §7.4", "a heading heads a step's commits; a ray has none of its own")
 		}
 		if len(in.Conditions) > 0 {
 			return nil, Refuse("argument", "SPEC §7", "conditions mark a foton (kton SPEC §6.2), not a ray")
@@ -495,7 +502,7 @@ func (c *Cockpit) Publish(ctx context.Context, in PublishRequest) (*PublishResul
 	allPaths = slices.DeleteFunc(allPaths, func(p string) bool {
 		return slices.Contains(in.Regenerable, p) && !slices.Contains(in.Outputs, p)
 	})
-	rev, err := Persist(ctx, cfg, allPaths, stepMessage("files", in.Cmd, words))
+	rev, err := Persist(ctx, cfg, allPaths, stepMessage("files", in.Heading, in.Cmd, words))
 	if err != nil {
 		return nil, Refuse(StoreCode(err), "", "git commit of inputs+outputs failed: %v", err)
 	}
@@ -570,7 +577,7 @@ func (c *Cockpit) Publish(ctx context.Context, in PublishRequest) (*PublishResul
 		said, claimsErr = sayBatch(ctx, cfg, r, claims, claimsReady, false,
 			func(ctx context.Context, paths []string, _ []saidText) (*Pending, string, error) {
 				committed = true
-				rev, warning, perr := persistWarned(ctx, cfg, append([]string{config.Rel("plankton")}, paths...), stepMessage("kton", in.Cmd, words))
+				rev, warning, perr := persistWarned(ctx, cfg, append([]string{config.Rel("plankton")}, paths...), stepMessage("kton", in.Heading, in.Cmd, words))
 				finalRev = rev
 				var err error
 				pending, err = PendingIfBusy(perr, "the record "+fotonID+" and its claims")
@@ -609,7 +616,7 @@ func (c *Cockpit) Publish(ctx context.Context, in PublishRequest) (*PublishResul
 		// commit — unavoidable, since authoring happens between the two — but the bytes are identical
 		// in both, so they resolve either way.
 		var perr error
-		finalRev, perr = Persist(ctx, cfg, registryPaths, stepMessage("kton", in.Cmd, words))
+		finalRev, perr = Persist(ctx, cfg, registryPaths, stepMessage("kton", in.Heading, in.Cmd, words))
 		if pending, err = PendingIfBusy(perr, "the record "+fotonID); err != nil {
 			return nil, Refuse(StoreCode(err), "", "git commit/push of the registry failed: %v", err)
 		}

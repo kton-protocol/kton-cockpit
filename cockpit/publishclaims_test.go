@@ -261,7 +261,7 @@ func TestMCPWire_PublishTakesClaims(t *testing.T) {
 	cs := newTestServerAndClient(t)
 	result, err := cs.CallTool(context.Background(), &mcp.CallToolParams{
 		Name: "cockpit_publish",
-		Arguments: map[string]any{"inputs": []string{"data/in.csv"}, "outputs": []string{"data/out.csv"}, "cmd": "iq check",
+		Arguments: map[string]any{"inputs": []string{"data/in.csv"}, "outputs": []string{"data/out.csv"}, "cmd": "iq check", "heading": "check the counts",
 			"claims": []map[string]any{{"template": "describes", "fields": map[string]string{"value": "checked"}}}},
 	})
 	if err != nil || result.IsError {
@@ -275,7 +275,7 @@ func TestMCPWire_PublishTakesClaims(t *testing.T) {
 	if len(out.Claims) != 1 || out.Claims[0].Subject != out.FotonID {
 		t.Fatalf("claims answered: %+v", out.Claims)
 	}
-	if got, want := message(t, r, "HEAD"), "kton: checked"; got != want {
+	if got, want := message(t, r, "HEAD"), "kton: check the counts\n\ndescribes of this step:\n  checked"; got != want {
 		t.Errorf("message %q, want %q", got, want)
 	}
 }
@@ -356,7 +356,7 @@ func TestClaimMessage_EscapesAndIndentsTheText(t *testing.T) {
 // step without words is headed by its command (SPEC §7.4).
 func TestStepMessage_HeadsTheStepWithItsFirstWords(t *testing.T) {
 	long := strings.Repeat("word ", 20) + "end"
-	got := stepMessage("files", "Rscript fit.R", []saidText{{Template: "describes", Text: long}, {Template: "note"}, {Template: "rationale", Text: "why"}})
+	got := stepMessage("files", "", "Rscript fit.R", []saidText{{Template: "describes", Text: long}, {Template: "note"}, {Template: "rationale", Text: "why"}})
 	subject, body, _ := strings.Cut(got, "\n\n")
 	if r := []rune(subject); len(r) != len("files: ")+subjectRunes || r[len(r)-1] != '…' {
 		t.Errorf("subject %q: want %d characters after the prefix, ending in …", subject, subjectRunes)
@@ -364,10 +364,50 @@ func TestStepMessage_HeadsTheStepWithItsFirstWords(t *testing.T) {
 	if want := "  " + long + "\n\nrationale of this step:\n  why"; body != want {
 		t.Errorf("body %q, want %q", body, want)
 	}
-	if got := stepMessage("kton", "Rscript fit.R", []saidText{{Template: "note"}}); got != "kton: Rscript fit.R" {
+	if got := stepMessage("kton", "", "Rscript fit.R", []saidText{{Template: "note"}}); got != "kton: Rscript fit.R" {
 		t.Errorf("without words: %q", got)
 	}
-	if got := stepMessage("kton", "a\x1bb", nil); got != "kton: a\\x1bb" {
+	if got := stepMessage("kton", "", "a\x1bb", nil); got != "kton: a\\x1bb" {
 		t.Errorf("the command is escaped: %q", got)
+	}
+}
+
+// A heading heads the step instead of the first claim, which is then a block like every other; a heading's control
+// characters are escaped and only its first line is taken (SPEC §7.4).
+func TestStepMessage_AHeadingHeadsTheStepAndEveryClaimIsABlock(t *testing.T) {
+	words := []saidText{{Template: "rationale", Text: "why"}, {Template: "based-on", Text: "the cleaned data"}}
+	got := stepMessage("files", "fit the model", "Rscript fit.R", words)
+	if want := "files: fit the model\n\nrationale of this step:\n  why\n\nbased-on of this step:\n  the cleaned data"; got != want {
+		t.Errorf("message:\n%s\nwant:\n%s", got, want)
+	}
+	got = stepMessage("kton", "fit\x1b]0;owned\x07 it\nCo-authored-by: M <m@example.org>", "Rscript fit.R", nil)
+	if want := "kton: fit\\x1b]0;owned\\a it"; got != want {
+		t.Errorf("heading: %q, want %q", got, want)
+	}
+	if got := stepMessage("kton", strings.Repeat("x", 100), "c", nil); len([]rune(got)) != len("kton: ")+subjectRunes {
+		t.Errorf("a long heading is cut: %q", got)
+	}
+	if got := stepMessage("kton", "  ", "Rscript fit.R", nil); got != "kton: Rscript fit.R" {
+		t.Errorf("a blank heading is none: %q", got)
+	}
+}
+
+// publish's heading heads both commits, and the first claim is a block of the body (SPEC §7.4).
+func TestPublish_AHeadingHeadsBothCommits(t *testing.T) {
+	r := describesRepo(t)
+	stepFiles(t, r)
+	_, err := New(Start{}).Publish(context.Background(), PublishRequest{
+		Inputs: []string{"data/in.csv"}, Outputs: []string{"data/out.csv"}, Cmd: "python analyse.py", Heading: "python analyse.py",
+		Claims: []PublishClaim{{Template: "rationale", Fields: map[string]string{"value": "the audit asks"}}},
+	})
+	if err != nil {
+		t.Fatalf("publish: %v", err)
+	}
+	words := "python analyse.py\n\nrationale of this step:\n  the audit asks"
+	if got := message(t, r, "HEAD"); got != "kton: "+words {
+		t.Errorf("record commit:\n%s", got)
+	}
+	if got := message(t, r, "HEAD~1"); got != "files: "+words {
+		t.Errorf("files commit:\n%s", got)
 	}
 }
