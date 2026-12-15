@@ -27,6 +27,9 @@
 
 ### Changed
 
+- **kton v0.5.7** (plankton, nekton, kton; root and `recorder/`): `vocab.Reproduces`, `vocab.QualifiesAs` and
+  `vocab.ConventionTerms()` (the IRIs the cockpit wrote already), and kton SPEC §9's reproduction claim (subject,
+  reproducedBy, level, and at L1 normalizer). No validity, store-format or API change the cockpit meets.
 - **asif** (MH 15.12., ADR-014, SPEC §10.4): the cockpit's tool shim is called asif. The dispatcher is
   `cockpit asif serve`, the binary `cockpit-asif` (`cmd/cockpit-asif`; no release or install script built
   `cmd/cockpit-shim`, so the directory moved with the name), the Go package `cockpit/asif` (was
@@ -58,6 +61,18 @@
 - **`reproduction.requiredLevel` is checked** (SPEC §8.2): a value other than `L0` or `L1` is refused when
   the configuration is read. `say` restricts only on `L0`, so `l0` or `L2` let every level through unnoticed.
   `cockpit config` showed an absent value as `L0`, though absent records both levels; it says so now.
+- **An L1 reproduction names its normaliser** (kton SPEC §9, kton #362; SPEC §8.2, SPEC §9.3): kton's reader
+  rule rejects a `reproduces` claim without its level, or at L1 without the normaliser it was compared under,
+  and an L1 claim the cockpit signed named none. The `reproduces` template gains an optional `normalizer` ref
+  (the template cannot say "required at L1"; `cockpit init`, `uat/participant-skeleton`), and `say` writes the
+  via it compared through there at L1 — for `say reproduces <folder>`, `cockpit_say`, `ReproducesFromRun`, a
+  recorder's `reproduce --sign` and a workflow's reproductions alike, which all go through `Say`. At L1 with no
+  normaliser known, or with a repository's `reproduces` template from before the field, `say` refuses
+  `reproduces.nonormalizer` rather than sign a claim a reader rejects: add
+  `"normalizer": {"type": "ref", "required": false}` to `.kton/templates/reproduces.json`. L0 is unchanged.
+  `SayIn` refuses `reproduces` (`argument`). Reading warns, never refuses: an `about`/`by` answer keeps an
+  ill-formed reproduction, sets `illFormed` on its record, marks its line and names it in `warnings`.
+  `cockpit.ReproducesPredicate` is kton's `vocab.Reproduces`; the cockpit mints no IRI for it.
 - **serve's events label a scope only from a verified seed** (SPEC §12.5): `events/said` (and `indexMoved`'s
   `scopes`) took a scope's `label` from its seed's name without verifying the seed against this repository's
   tiers, so an untrusted seed's name reached the events. The label now follows the rule of an answer's

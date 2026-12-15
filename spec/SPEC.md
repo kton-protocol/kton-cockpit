@@ -1112,6 +1112,17 @@ normaliser was offered and where it came from.
 
 > **Checked by:** `TestSay_ReproducesThroughTheNormaliserOfTheRunsEnvironment`.
 
+A reproduction at L1 MUST carry the normaliser it was compared under (kton SPEC §9, kton #362): the claim's
+`normalizer` field is the normaliser potential's id the comparison was offered. A conforming reader rejects an
+L1 `reproduces` claim without it, so the cockpit MUST NOT sign one: when the reproduction reaches L1 and no
+normaliser is known, or the repository's `reproduces` template has no `normalizer` field (a template from
+before it), say refuses `reproduces.nonormalizer`. An L0 or L2 claim names no normaliser, even when one was
+offered. The template cannot say "required at L1", so `normalizer` is optional in it and the rule is say's.
+`SayIn` writes no `reproduces` claim (`argument`): its level and normaliser are what say measures.
+
+> **Checked by:** `TestSay_AnL1ReproductionCarriesItsNormalizer`,
+> `TestSay_ReproducesThroughTheNormaliserOfTheRunsEnvironment`, `TestSayIn_WritesNoReproducesClaim`.
+
 A run folder made with `run new --from` is turned into the claim it can make by the Go function
 `Cockpit.ReproducesFromRun(ctx, runDir)`, which `say reproduces <folder>` calls and a module may call too: it
 MUST fill `Subject` (the record the folder's RUN.md names), `SubjectOutputHash`, `ReproducedOutput` and
@@ -1754,6 +1765,14 @@ no number.
 
 > **Checked by:** `TestAsk_RefusesASelfDeclaredReproductionCount`,
 > `TestAsk_ReproductionsCountsTheVerifiedProducer`.
+
+A `reproduces` claim (`https://kton.dev/v/reproduces`) without its level, or at L1 without the normaliser it
+was compared under, is one a conforming reader rejects (kton SPEC §9). Reading warns and never refuses: an
+`about` or `by` answer MUST keep such a claim, set `illFormed` on its record to why, mark its line, and name
+it in a warning, so it is never taken as a well-formed reproduction in silence.
+
+> **Checked by:** `TestAsk_FlagsAnIllFormedReproduction`,
+> `TestSay_ReproducesThroughTheNormaliserOfTheRunsEnvironment`.
 
 ### 9.4 Reading structurally
 
