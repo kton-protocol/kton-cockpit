@@ -4,6 +4,13 @@
 
 ### Added
 
+- **ADR-038 (proposed): an asif is a ray; a folder fallback for tools without a collector**
+  ([ADR-038](docs/decisions/adr-038-an-asif-is-a-ray.md)). An asif tool may be defined by an installed ray that
+  `shims.<tool>.ray` names with its revision: the call is one step whose holes the collector fills, recorded as the
+  same `tool/<name>` foton as today; pre- and post-steps are further fotons of the same ray; a post-step's TTL
+  reaches the index only through `shims.<tool>.load` (`cockpit load`, needs the `index` unit). A third collector,
+  `folder`, stages the start folder file by file like a workflow folder slot, only when configured, at the cost of
+  coarser lineage and more misses. Nothing is built.
 - **ADR-037 (proposed): one neutral package for step words; ingest signed by a per-machine key** (SPEC §8.12). The
   sources of `packages/steps/` (not sealed until the ADR is accepted): `based-on`, `parent-step`, the marks
   `final-model`, `base-model`, `key-step`, `reference-model`, `full-model` (`replace: previous`, optional `value`,
