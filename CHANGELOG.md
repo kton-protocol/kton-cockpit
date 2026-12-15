@@ -233,6 +233,16 @@
   `nk:loadedAt`, `nk:path`, `nk:loadedAs`) and which terms are the kernel's; SPEC §12.7's rule template needs
   `on` and `value`, plus `workflow` and `hole` or `action`.
 
+## v0.5.36 — 2026-12-16
+
+v0.5.35 plus #713 only: the recorder's graph embeds (the editor extension and the watch UI) name the pmx sketch
+(`&sketch=pmx`), so the graph keeps its pmx view once the graph viewer serves sketches from files. kton stays
+pinned at v0.5.6, ktonpkg at v0.12.0. Reviewed by kton-review (#713).
+
+### Changed
+
+- The recorder's graph embeds add `&sketch=pmx` (#713).
+
 ## v0.5.35 — 2026-12-15
 
 v0.5.34 with the session module as main has it, for a window that must never start a session itself. Only
