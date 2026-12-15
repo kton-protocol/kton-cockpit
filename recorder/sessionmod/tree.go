@@ -45,14 +45,17 @@ type Tree struct {
 
 // TreeNode is one node of the tree: the root first, then parents before their children.
 type TreeNode struct {
-	Node    string         `json:"node"`
-	Label   string         `json:"label"`
-	Parent  string         `json:"parent,omitempty"`
-	Kind    string         `json:"kind"` // "group" or "session"
-	Session string         `json:"session,omitempty"`
-	Machine string         `json:"machine,omitempty"` // a session's machine
-	Attrs   map[string]any `json:"attrs,omitempty"`
-	Held    *Held          `json:"held,omitempty"`
+	Node    string `json:"node"`
+	Label   string `json:"label"`
+	Parent  string `json:"parent,omitempty"`
+	Kind    string `json:"kind"` // "group" or "session"
+	Session string `json:"session,omitempty"`
+	Machine string `json:"machine,omitempty"` // a session's machine
+	// Dir is a session's folder, as session open answers it: a window opens it at the click, before the take
+	// (a browser blocks a tab opened seconds after the click; ui-shell 15.12., MH's window).
+	Dir   string         `json:"dir,omitempty"`
+	Attrs map[string]any `json:"attrs,omitempty"`
+	Held  *Held          `json:"held,omitempty"`
 }
 
 // Held says which take holds a node: State "held" on the node taken, "below" on every node under it (Node then
@@ -308,6 +311,9 @@ func (h *Host) Tree() (Tree, error) {
 	out := Tree{Root: b.root, Nodes: []TreeNode{}, Problems: append(b.problems, probs...)}
 	for _, n := range b.order {
 		tn := *b.nodes[n]
+		if s := h.Config.Sessions[tn.Session]; tn.Kind == "session" && s != nil {
+			tn.Dir = s.Dir
+		}
 		if x, ok := b.cover(by, n); ok {
 			tn.Held = &Held{Take: x.ID, By: x.By, State: "held"}
 			if x.Node != n {
