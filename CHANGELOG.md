@@ -225,6 +225,17 @@
   `nk:loadedAt`, `nk:path`, `nk:loadedAs`) and which terms are the kernel's; SPEC §12.7's rule template needs
   `on` and `value`, plus `workflow` and `hole` or `action`.
 
+## v0.5.34 — 2026-12-15
+
+v0.5.33 plus #697 only, for a window that opens sessions from the session tree: a session's node in the tree
+carries its folder (`dir`), as `session open` answers it, so a window can open it at the click. The session module
+is in `recorder/sessionmod` in this line (on main it moved to `cockpit/sessionmod`). kton stays pinned at v0.5.6,
+ktonpkg at v0.12.0. Reviewed by kton-review (#697).
+
+### Added
+
+- The session tree's session nodes carry their folder, `dir` (#697).
+
 ## v0.5.33 — 2026-12-15
 
 Fixes on top of v0.5.32, nothing else of main: v0.5.32 kept a busy daemon, but an ask that built or patched a view
