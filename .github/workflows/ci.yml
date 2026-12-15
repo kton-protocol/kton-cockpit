@@ -299,7 +299,7 @@ jobs:
           case "$EVENT" in schedule|workflow_dispatch) echo "run=true" >> "$GITHUB_OUTPUT"; exit 0;; esac
           if [ -z "$BASE" ] || ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then echo "run=true" >> "$GITHUB_OUTPUT"; exit 0; fi
           # recorder/ is its own module and not in the cockpit binary this job builds (go list -deps
-          # ./cmd/cockpit names none of it), so a change only there cannot reach the window.
+          # ./internal/devbuild/cockpit names none of it), so a change only there cannot reach the window.
           if git diff --quiet "$BASE" HEAD -- '*.go' go.mod go.sum extension/ .github/workflows/ci.yml ':!recorder/'; then
             echo "no Go code outside recorder/, extension/ or this workflow changed since $BASE"; echo "run=false" >> "$GITHUB_OUTPUT"
           else

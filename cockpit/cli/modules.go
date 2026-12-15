@@ -14,6 +14,12 @@ import (
 // runModule runs `cockpit <module> <command> args…`: a module's operator command (ADR-015 section 1).
 // Operator commands are CLI only; nothing here is on MCP.
 func runModule(ctx context.Context, m module.Module, args []string) error {
+	if c, ok := m.Command(m.Name); ok && len(m.Commands) == 1 && (len(args) == 0 || args[0] != "help") {
+		// A module that is one command of its own name takes its arguments whole: `cockpit build --preset lanes`.
+		err := c.Run(ctx, args)
+		exitIfRefused(err)
+		return err
+	}
 	if len(args) == 0 || args[0] == "help" || args[0] == "--help" || args[0] == "-h" {
 		if len(args) == 0 { // a mistake: the help goes with the error, not to stdout, where a script reads the answer
 			return fmt.Errorf("usage: cockpit %s <command> …\n%s", m.Name, moduleHelp(m))
@@ -50,6 +56,10 @@ func moduleHelp(m module.Module) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "cockpit %s — operator commands of the %s module (CLI only)\n\n", m.Name, m.Name)
 	for _, c := range m.Commands {
+		if c.Name == m.Name && len(m.Commands) == 1 {
+			fmt.Fprintf(&b, "  cockpit %s %s\n", m.Name, c.Usage)
+			continue
+		}
 		fmt.Fprintf(&b, "  cockpit %s %-10s %s\n", m.Name, c.Name, c.Usage)
 	}
 	// A module's actions run only from a listen rule (ADR-026 A1), never from here: they are named so the
@@ -64,7 +74,9 @@ func actionNames(m module.Module) []string {
 	return slices.Sorted(maps.Keys(m.Actions))
 }
 
-// moduleUsage is the usage's lines for the linked modules, one per module.
+// moduleUsage is the usage's lines for the linked modules, one per module. cockpit/buildgen reads a build's
+// registered modules from these lines ("— module (cockpit <name> help)"), to check a binary holds what it was
+// built with.
 func moduleUsage() string {
 	var b strings.Builder
 	for _, m := range module.All() {
