@@ -39,6 +39,7 @@ import (
 //	reproduction.not-met      the reproduction precondition failed (SPEC §8.2)
 //	reproduces.norecord       a run folder's RUN.md names no record it reproduces (ReproducesFromRun, SPEC §8.2)
 //	reproduces.nomatch        no output of the run folder has bytes the record it reproduces names (ReproducesFromRun, SPEC §8.2)
+//	reproduces.nonormalizer   a reproduction reached L1 and no normaliser is known, or the reproduces template has no normalizer field (SPEC §8.2)
 //	run.unrecorded            a run folder has not run, or no record of its own run made its outputs (RunFoton)
 //	scope.unknown             the claim scope is not configured or not ingested
 //	filter.invalid            an ask filter names something that does not exist (SPEC §9.2)
@@ -81,6 +82,9 @@ type Refusal struct {
 	// Branch is set by binding.branch-mismatch: the branch the configuration names (written) and the
 	// one checked out (checkout, "" on a detached HEAD), for a frontend to show without reading Reason.
 	Branch *backend.BranchMismatch `json:"branch,omitempty"`
+	// Foton is set by a publish whose claims about its foton were refused after the foton was stored
+	// (SPEC §7.9): that foton is stored and committed (or pending); publish it again and it is the same record.
+	Foton string `json:"foton,omitempty"`
 }
 
 // refuseStored is refuse for a refusal after the claims were stored: it sets Stored and says them in
@@ -151,15 +155,17 @@ func LockedRefusal(err error) *Refusal {
 
 // ModuleAbsentRefusal is the module.absent refusal for an error that says the configuration admits packages
 // or modules while this binary links no module that brings their templates, nil for any other error. A
-// binary gets the packages module by importing cockpit/defaults (SPEC §8.1).
+// binary gets the packages module by importing cockpit/defaults (SPEC §8.1). A record hook's refusal before
+// anything is written is answered with its own code: module.absent, or records.unsupported (persist.records in a
+// backend without a second ref, SPEC §12.1).
 func ModuleAbsentRefusal(err error) *Refusal {
 	var a *binaries.ModuleAbsentError
 	if errors.As(err, &a) {
 		return &Refusal{Code: "module.absent", Clause: "SPEC §8.1", Reason: a.Error()}
 	}
 	var m *recordhook.Failure
-	if errors.As(err, &m) && m.Code == "module.absent" {
-		return &Refusal{Code: "module.absent", Clause: m.Clause, Reason: m.Error()}
+	if errors.As(err, &m) && (m.Code == "module.absent" || m.Code == "records.unsupported") {
+		return &Refusal{Code: m.Code, Clause: m.Clause, Reason: m.Error()}
 	}
 	return nil
 }

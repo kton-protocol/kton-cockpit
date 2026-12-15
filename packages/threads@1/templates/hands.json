@@ -1,0 +1,11 @@
+{
+  "name": "hands",
+  "target": "claim",
+  "predicate": "https://kton.dev/v/threads/hands",
+  "note": "Offers the thread on to the key labelled to, in the role as; open until that key takes it.",
+  "fields": {
+    "to": {"type": "string", "required": true},
+    "as": {"type": "string", "required": false},
+    "note": {"type": "string", "required": false}
+  }
+}

@@ -1,0 +1,20 @@
+PREFIX nk:   <https://kton.dev/v/>
+PREFIX ln:   <https://kton.dev/v/lane/>
+PREFIX lab:  <https://kton.dev/v/lab/>
+PREFIX dct:  <http://purl.org/dc/terms/>
+PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+# The open lanes an area ($AREA, plain --bind) routes to: those whose current claim lists it in areas as a whole
+# name. The list is split at commas and spaces around a name are trimmed, so review does not route to a lane with
+# review-ui. Two rows are a clash, no row is a gap; neither is resolved by order. $TIER (optional) narrows it to
+# the signers of one tier.
+SELECT ?lane ?session ?key ?branch ?areas ?s ?by ?byTier ?when ?c WHERE {
+  ?c nk:predicate ln:lane ; nk:about ?lane ; lab:session ?session ; lab:key ?key ; lab:branch ?branch ;
+     lab:areas ?areas ; nk:signer ?s ; dct:created ?when .
+  FILTER NOT EXISTS { ?c nk:replacedBy ?later }
+  FILTER NOT EXISTS { ?c lab:state ?st . FILTER (STR(?st) = "closed") }
+  FILTER (CONTAINS(CONCAT(",", REPLACE(REPLACE(STR(?areas), "^[ \t]+|[ \t]+$", ""), "[ \t]*,[ \t]*", ","), ","),
+                   CONCAT(",", REPLACE(STR(?AREA), "^[ \t]+|[ \t]+$", ""), ",")))
+  OPTIONAL { ?s nk:tier ?byTier }
+  FILTER (!BOUND(?TIER) || ?byTier = ?TIER)
+  OPTIONAL { ?s rdfs:label ?by }
+} ORDER BY STR(?lane) ?c

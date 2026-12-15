@@ -62,6 +62,10 @@ func signSteps(ctx context.Context, c *cockpit.Cockpit, root string, steps []rep
 			continue
 		}
 		s.Sign = &signOutcome{}
+		if len(s.Normalized) > 0 {
+			s.Sign.Why = "the same only after " + s.Normalizer + "; --sign signs steps that give the same bytes"
+			continue
+		}
 		if err != nil {
 			s.Sign.Why = "the cockpit binary is not found: " + err.Error()
 			continue

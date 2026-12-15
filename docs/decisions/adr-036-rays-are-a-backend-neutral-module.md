@@ -3,7 +3,7 @@ title: "Rays are a backend-neutral cockpit module: four ray words in the cockpit
 type: "decision"
 project: "kton-cockpit"
 date: 2026-12-15
-status: "proposed"
+status: "accepted"
 tags: [architecture, modules, rays, packages, improve, extraction]
 ---
 
@@ -11,7 +11,9 @@ tags: [architecture, modules, rays, packages, improve, extraction]
 
 ## Status
 
-Proposed 2026-12-15. Carries out MH's decision 9 of 15.12. (kton-coordination a39e7f76; options and reasons in
+Accepted by MH 2026-12-15 as written (kton-coordination be118019): module `ray`, `cockpit ray
+propose|extract|install|export`, the signing words under the `verbs` ceiling, presets `recorder` and `full`; the
+remaining open questions take the ADR's proposed answers. Proposed 2026-12-15. Carries out MH's decision 9 of 15.12. (kton-coordination a39e7f76; options and reasons in
 kton-coordination's `CLEANUP-2026-12-15.md`): *"Rays: a backend-neutral cockpit module (ray verbs in the cockpit,
 improve as one source)"*, chosen over "stay a library (bridge) for now" and "ray verbs in cockpit-improve now".
 This ADR does not reopen that choice; it says what the module is.
@@ -85,7 +87,7 @@ Each is a Go function first (PRINCIPLES.md 3); the CLI and MCP only parse, call 
 |---|---|---|---|---|---|
 | propose | `Propose(ctx, c, ProposeRequest{From, Ends, Cut}) (*Proposal, error)` | `cockpit ray propose <end>… [--from SOURCE] [--cut EXECUTION]… [--json]` | `ray_propose` | the source's `Resolve` (end points → record ids); then plankton: the records behind them by `lineage`'s path, verified against the trust tiers (own and federated), each execution read from its record by the module (section 3) | nothing |
 | extract | `Extract(ctx, c, ExtractRequest{From, Ends, Cut, Proposal, Choice, Picks, Label, To})` | `cockpit ray extract <end>… --name N --reference R --proposal FP [--hole N=K]… [--param N=K]… [--from SOURCE] [--cut …] [--to DIR] [--json]` | `ray_extract` | as propose, recomputed (never taken from the caller, SPEC §7.6); the bytes of fixed files through the source's `Fetch` | files: the package in the scope format at `packages/<name>/` (or `--to`); signed: its seal, and the `derived-from` claim from the ray to the reference run's executions (nekton), under a template `claims.allowedTemplates` admits; persisted by the repository's backend |
-| install | `Install(ctx, c, InstallRequest{Path, Allow, As, Into, DryRun})` | `cockpit ray install <package-dir> [--allow] [--as KEY] [--into TARGET] [--dry-run] [--json]` | `ray_install` | the package (scope format, seal verified) | files: `packages/<name>@<revision>/`; plankton and nekton: the package's records by union into the store of the branch written on, the scope seed and the `installed` claim (all through `packages`' `Install`, as today); then the target's `RayTarget.Install` (`--into`, default the repository). Whether that nekton travels on to `main` is MH's D3 and not settled here (open question 9) |
+| install | `Install(ctx, c, InstallRequest{Path, Allow, As, Into, DryRun})` | `cockpit ray install <package-dir> [--allow] [--as KEY] [--into TARGET] [--dry-run] [--json]` | `ray_install` | the package (scope format, seal verified) | files: `packages/<name>@<revision>/`; plankton and nekton: the package's records by union into the store of the branch written on, the scope seed and the `installed` claim (all through `packages`' `Install`, as today); then the target's `RayTarget.Install` (`--into`, default the repository). That nekton does not travel to `main`: MH dropped D3 (kton-coordination b7e45dc3), only the fotons go (ADR-034) |
 | export | `Export(ctx, c, ExportRequest{From, Ref, Name, Label, To})` | `cockpit ray export <ref> --name N [--from SOURCE] [--to DIR] [--json]` | `ray_export` | a potential the source holds (an improve template; an installed revision) | files: a package in the scope format at `--to` (must not exist); signed: its seal; no nekton claim in the repository, unless MH takes cockpit-improve-backend's proposal (section 8.2 point 4) of a `runs-on` claim signed through the core beside the package (open question 6) |
 
 Rules that hold for all four:
@@ -385,7 +387,7 @@ Nothing of improve's client enters the cockpit. The improve source signs nothing
 - **Sources as a new kind of federation source only:** would make install into an improve folder impossible,
   since federation sources are read-only; the repository's own backend must be a source too.
 
-## Open questions for MH
+## Open questions for MH (answered 15.12. by accepting as written, see Status)
 
 1. **Name and shape:** module `ray` with `cockpit ray propose|extract|install|export` (proposed), or keep the
    words under `cockpit workflow …`?
@@ -406,5 +408,5 @@ Nothing of improve's client enters the cockpit. The improve source signs nothing
 8. **Native improve work** (section 3; section 8.2 point 1): is it a ray source at all before the converted-run
    harvest (`cockpit-improve rebuild --runs`, name open) exists? Until then it is refused as `ray.unrecorded`.
 9. **D3:** `ray install` unions the package's nekton into the store of the branch it writes on, as `Install` does
-   today (fine under MODEL problem 7). Whether that nekton travels on to `main` is D3, yours; this ADR follows
-   whatever D3 decides and does not settle it.
+   today (fine under MODEL problem 7). Answered: MH dropped D3 (kton-coordination b7e45dc3);
+   that nekton stays on the branch and only the fotons go to `main` (ADR-034).

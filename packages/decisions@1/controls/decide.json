@@ -1,0 +1,8 @@
+{
+ "title": "Decide",
+ "kind": "decision",
+ "say": {
+  "template": "decides"
+ },
+ "about": "subject.claim"
+}
