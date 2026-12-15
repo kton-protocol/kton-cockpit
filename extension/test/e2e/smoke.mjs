@@ -3390,14 +3390,15 @@ if (selected("A")) {
     // the window's person key and its agent key, each saying with no scope: claims.defaultScope is branch here, so both go to branch/<checked-out branch>
     // the checkout key (no --as) first, so the branch scope is its; a keyring key that signs after it joins that scope (the cockpit looks up the
     // signing key's own seed, then the checkout key's), never the other way round
-    const sayNoScope = async (as) => {
-      const r = await cockpit(["say", "requests", "https://example.org/workbench-e2e/a7-joined", "area=qa", `title=Joined by ${as ?? "the checkout key"}`, "text=t", "why=e2e A.7", ...(as ? ["--as", as] : []), "--json"], undefined, { repo: "repo" });
+    // the joining claim is no request or proposal, so open by id shows it as a Claim page with its scope line (a request opens as the message page)
+    const sayNoScope = async (as, fields = ["requests", "https://example.org/workbench-e2e/a7-joined", "area=qa", "title=Joined by the checkout key", "text=t", "why=e2e A.7"]) => {
+      const r = await cockpit(["say", ...fields, ...(as ? ["--as", as] : []), "--json"], undefined, { repo: "repo" });
       if (r.code !== 0) throw new Error(`say --as ${as}: exit ${r.code}: ${(r.stderr || r.stdout).slice(0, 300)}`);
       const j = JSON.parse(r.stdout.slice(r.stdout.indexOf("{")));
       return { id: String(j.claimId ?? ""), chain: j.chain ?? j.claims?.[0]?.chain ?? {}, stderr: r.stderr };
     };
     const first = await sayNoScope(undefined);
-    const second = await sayNoScope("qa-decider-agent");
+    const second = await sayNoScope("qa-decider-agent", ["responsible", "https://example.org/workbench-e2e/a7-joined", "lane=e2e-joined", "areas=e2e"]);
     console.log(`A.7 chains: ${JSON.stringify({ first: first.chain, second: second.chain })}`);
     check(!!first.chain.scope && first.chain.scope === second.chain.scope, "both keys' claims went into one scope (the checkout's branch scope)", "one scope", [first.chain.scope, second.chain.scope]);
     check(!first.chain.warning, "the checkout key's own claim carries no warning", "none", first.chain.warning);
