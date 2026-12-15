@@ -8,6 +8,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PackagesArea, type ActPath, type CompositionUi } from "../src/composition/area.js";
 import type { Transport } from "../src/transport/port.js";
+import { Workbench, DEFAULT_CONFIG } from "../src/ui/controller.js";
+import { Scheduler, type Clock } from "../src/poll.js";
+import type { AskRequest, Outcome, QueryInfo, SayRequest, SayResult, TemplateInfo } from "../src/transport/port.js";
+import type { TreeNode, UiHost } from "../src/ui/host.js";
+import type { WindowIdentity } from "../src/identity.js";
 import type { UiListing } from "../src/packages/listing.js";
 import { listed, PKGS, reader, type Fixture } from "./pkg-helpers.js";
 
@@ -76,4 +81,122 @@ test("ADR-035: the providers of a query name are the admitted packages that brin
   assert.deepEqual(a.queryProviders("answers"), []);
   assert.equal(a.queryNameFor("threads", "messages"), "threads/messages");
   assert.equal(a.queryNameFor("decisions", "proposals"), "proposals");
+});
+
+// ---- the controller: the inbox's queries from whichever admitted packages bring them
+
+
+const HEX = (c: string) => c.repeat(64);
+const iri = (c: string) => `https://kton.dev/o/${HEX(c)}`;
+const PKID = "1111222233334444";
+const AKID = "aaaabbbbccccdddd";
+const identity: WindowIdentity = { hintName: "qa-decider", person: { role: "person", keyName: "qa-decider", keyId: PKID }, agent: { role: "agent", keyName: "qa-decider-agent", keyId: AKID } };
+const manualClock: Clock = { now: () => 0, setTimeout: () => 0, clearTimeout: () => undefined };
+const OPTIONS = JSON.stringify([{ id: "a", label: "Build 39", consequence: "tested" }, { id: "b", label: "Build 41", consequence: "untested" }]);
+const NEUTRAL: QueryInfo[] = [
+  { name: "proposals", parameters: [], package: "decisions" },
+  { name: "decides", parameters: [], package: "decisions" },
+  { name: "messages", parameters: [], package: "threads" },
+  { name: "answers", parameters: [], package: "threads" },
+];
+
+/** a cockpit that answers named queries from `rows` (by the name asked), lists `queries` and `templates`, and admits `packages` */
+function neutralCockpit(o: { queries?: QueryInfo[]; rows?: Record<string, Array<Record<string, string>>>; templates?: TemplateInfo[]; packages?: Fixture[] } = {}) {
+  const state = { asked: [] as string[], says: [] as SayRequest[], rows: o.rows ?? {}, queries: o.queries ?? NEUTRAL, templates: o.templates ?? [], packages: o.packages ?? [] };
+  const no = (): never => {
+    throw new Error("not used");
+  };
+  const t = {
+    ask: async (req: AskRequest) => {
+      if (req.name !== undefined) state.asked.push(req.name);
+      return { ok: true, value: { query: "sparql", ref: "", raw: "", sparql: { rows: (req.name !== undefined ? state.rows[req.name] : undefined) ?? [] } } };
+    },
+    say: async (req: SayRequest): Promise<Outcome<SayResult>> => {
+      state.says.push(req);
+      return { ok: true, value: { claimId: `sha256:${HEX("9")}`, confirmation: "registered" } };
+    },
+    templates: async () => ({ ok: true, value: state.templates.map((x) => ({ hash: `sha256:${HEX("e")}`, ...(x.package !== undefined ? { revision: `sha256:${HEX("f")}` } : {}), ...x })) }),
+    list: async () => ({ ok: true, value: { templates: state.templates, queries: state.queries, workflows: [] } }),
+    uiList: async () => ({ ok: true, value: { packages: state.packages.map((f) => f.pkg) } as UiListing }),
+    uiCat: (pkg: string, h: string) => reader(...state.packages)(pkg, h),
+    publish: no, workflowRun: no, install: no, doctor: no, version: no, federationList: no, trustList: no, configGet: no, indexStatus: no, indexRegistries: no, graph: no,
+  } as unknown as Transport;
+  return { t, state };
+}
+
+function neutralHost() {
+  const h = {
+    trees: {} as Record<string, readonly TreeNode[]>,
+    status: new Map<string, string>(),
+    tips: new Map<string, string | undefined>(),
+    panels: [] as Array<{ key: string; html: string; onMessage?: (m: unknown) => void }>,
+    dialogs: [] as Array<{ title: string; detail: string }>,
+    errors: [] as string[],
+    confirm: true,
+  };
+  const host: UiHost = {
+    showComposition: () => ({ post: () => undefined, urls: new Map() }),
+    showLeaf: () => ({ post: () => undefined }),
+    setStatus: (id, text, tip) => void (h.status.set(id, text), h.tips.set(id, tip)),
+    setTree: (view, nodes) => void (h.trees[view] = nodes),
+    showPanel: (key, _t, html, onMessage) => void h.panels.push(onMessage ? { key, html, onMessage } : { key, html }),
+    openPanels: () => [],
+    signDialog: async (_id, title, detail) => (h.dialogs.push({ title, detail }), h.confirm),
+    signOutcome: () => undefined,
+    closePanel: () => undefined,
+    pick: async () => undefined,
+    input: async () => undefined,
+    info: () => undefined,
+    error: (x) => void h.errors.push(x),
+    log: () => undefined,
+    runExternal: async () => false,
+  };
+  return { h, host };
+}
+
+async function neutralWindow(c: ReturnType<typeof neutralCockpit>, personTiers: string[] = []) {
+  const { h, host } = neutralHost();
+  const wb = new Workbench(c.t, host, new Map(), identity, { ...DEFAULT_CONFIG, personTiers, lockRetry: { attempts: 1, delayMs: 1 } }, new Scheduler(manualClock));
+  await wb.start();
+  await wb.refresh();
+  return { h, wb };
+}
+
+test("ADR-035: a window whose admitted packages bring none of the inbox's queries says so in one line, never an empty view", async () => {
+  const c = neutralCockpit({ queries: [] });
+  const { h } = await neutralWindow(c);
+  assert.deepEqual(c.state.asked, [], "nothing is asked of a package that is not there");
+  const inbox = h.trees["inbox"] ?? [];
+  assert.equal(inbox.length, 1);
+  assert.equal(inbox[0]?.label, "Can't read messages here: no admitted package brings the queries messages and answers");
+  const home = h.trees["home"] ?? [];
+  const decisions = home.find((n) => n.id === "decisions");
+  assert.equal(decisions?.description, "not read");
+  assert.deepEqual(decisions?.children?.map((n) => n.label), ["Can't read decisions here: no admitted package brings the queries proposals and decides"]);
+  assert.equal(home.find((n) => n.id === "answers")?.description, "not read");
+  assert.equal(home.find((n) => n.id === "inbox")?.description, "not read");
+  assert.equal(h.status.get("decisions"), "decisions not read", "no count that would read as nothing waiting");
+  assert.match(h.status.get("poll") ?? "", /messages not read/);
+});
+
+test("ADR-035: one query missing is named alone; the other view reads as before", async () => {
+  const c = neutralCockpit({
+    queries: NEUTRAL.filter((q) => q.name !== "answers"),
+    rows: { proposals: [{ msg: iri("1"), thread: iri("5"), area: "qa", title: "Which build?", text: "t", why: "w", options: OPTIONS, from: "qa-requestor-claims", fromTier: "self", when: "2026-12-15T10:00:00Z" }] },
+  });
+  const { h } = await neutralWindow(c);
+  assert.equal((h.trees["inbox"] ?? [])[0]?.label, "Can't read messages here: no admitted package brings the query answers");
+  assert.equal(h.status.get("decisions"), "1 decision waiting");
+  assert.deepEqual(c.state.asked.sort(), ["decides", "messages", "proposals"]);
+});
+
+test("ADR-035: a query two admitted packages bring is asked of each, qualified, and both answers are shown", async () => {
+  const msg = (c: string, title: string) => ({ msg: iri(c), kind: "https://kton.dev/v/threads/opens", thread: iri(c), area: "qa", title, text: "t", from: "qa-requestor-claims", fromTier: "self", when: "2026-12-15T09:00:00Z" });
+  const c = neutralCockpit({
+    queries: [...NEUTRAL, { name: "messages", parameters: [], package: "older-messages" }],
+    rows: { "threads/messages": [msg("2", "On a thread")], "older-messages/messages": [msg("3", "From the older package")] },
+  });
+  const { h } = await neutralWindow(c);
+  assert.deepEqual(c.state.asked.filter((n) => n.endsWith("messages")).sort(), ["older-messages/messages", "threads/messages"]);
+  assert.deepEqual((h.trees["inbox"] ?? []).map((n) => n.label).sort(), ["From the older package", "On a thread"]);
 });

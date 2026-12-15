@@ -45,19 +45,20 @@ import { SideBar } from "../side-bar.js";
 
 export interface WorkbenchConfig {
   /**
-   * Query names feeding the views. decides and answers decide what is a decision and what is closed
-   * (review check 7), so they are asked BY NAME from an admitted package (`ask {query: "sparql", name}`,
-   * claims.allowedPackages): a query file in the checkout is never used for them. The others only
-   * select what is shown and come from the query folder (kton.queries.dir) until `ui list` exists.
+   * The names of the queries feeding the inbox, Home and the decisions (ADR-035: decisions@1's proposals and decides,
+   * threads' messages and answers). Each is asked BY NAME from every admitted package that brings a query of that name
+   * (`ask {query: "sparql", name}`, claims.allowedPackages; `<package>/<name>` when several do, SPEC §8.1), never from a
+   * file in the checkout: decides and answers decide what is a decision and what is closed (review check 7). A window
+   * where no admitted package brings one says so in the view that needs it.
    */
   readonly queries: {
-    /** Folder. Proposals: msg, area, title, text, why, options, recommended, from, fromTier, s (signer IRI), when; optional: decider (a key id, signer IRI or key name: a proposal that names another decider is not listed). */
+    /** Proposals: msg, thread, area, title, text, why, options, recommended, from, fromTier, s (signer IRI), when; optional: decider (a key id, signer IRI or key name: a proposal that names another decider is not listed). */
     readonly proposals: string;
-    /** Package, by name. Claims of the decision template: d, answers, outcome, choice, s (signer IRI), by (label, display only), byTier, when. */
+    /** Decisions: d, answers, outcome, choice, s (signer IRI), by (label, display only), byTier, when. */
     readonly decides: string;
-    /** Folder. Messages: msg, kind, area, title, text, why, from, fromTier, s (signer IRI), when; optional: answers (what the message answers), about, closes, evidence (what it refers to): the Home list "Answers to your requests" needs answers, and ends an answer by a claim that refers to it; kinds ending in withdraws are read as withdrawals. */
+    /** Messages: msg, kind, thread, area, title, text, why, from, fromTier, s (signer IRI), when; optional: answers (what the message answers), about, closes, evidence (what it refers to): the Home list "Answers to your requests" needs answers, and ends an answer by a claim that refers to it. */
     readonly messages: string;
-    /** Package, by name. Closing claims: d, answers, outcome, text, s, by, byTier, when. */
+    /** Closing claims: d, answers (what they close), outcome, text, s, by, byTier, when. */
     readonly answers: string;
   };
   /** The control a decision is signed with (O1: kind decision → person key, dialog). */
@@ -166,6 +167,8 @@ const THREAD_ENTRY: UiEntry = { package: "workbench", name: "thread", slot: "thr
 /** one signature at a time: the second dialog is refused with this */
 /** A session handed back is read again this long after the first re-read: the module may still be starting it in tmux. */
 export const SESSIONS_AGAIN_MS = 3000;
+/** the tooltip of a view's line when the admitted packages bring none of the queries it needs (ADR-035) */
+export const NOT_READ_TOOLTIP = "The messages and decisions come from the queries of the packages this cockpit admits (claims.allowedPackages). Install and admit a package that brings them.";
 const ANOTHER_SIGNATURE = "another signature is in progress; sign this one again when it is done.";
 const AGAIN = ". Nothing was signed: open it again and sign again";
 
@@ -215,6 +218,10 @@ export class Workbench {
   private decides: Row[] = [];
   private messages: Row[] = [];
   private answers: Row[] = [];
+  /** the admitted package each inbox row came from (its query's provider): what a decision or an answer on it signs with */
+  private provider = new WeakMap<Row, string>();
+  /** the inbox's queries no admitted package brings (ADR-035): the views that need one say so instead of showing nothing */
+  private missing: { decisions: readonly string[]; messages: readonly string[] } = { decisions: [], messages: [] };
   private templates: TemplateInfo[] = [];
   private surface: string;
   private lastError: string | undefined;
@@ -654,6 +661,40 @@ export class Workbench {
   }
 
   /**
+   * The inbox's four queries, each from every admitted package that brings it (ADR-035), its rows in the order the
+   * packages are named; which package a row came from is kept (provider). A query no admitted package brings is named in
+   * `missing`, under the view that needs it: never an empty answer that would read as "nothing open".
+   */
+  private async readInbox(): Promise<{ proposals: Row[]; decides: Row[]; messages: Row[]; answers: Row[]; missing: { decisions: string[]; messages: string[] } }> {
+    const q = this.cfg.queries;
+    const read = async (name: string, missing: string[]): Promise<Row[]> => {
+      const pkgs = this.packages.queryProviders(name);
+      if (pkgs === undefined) throw new Error(`the admitted packages are not read yet, so ${name} has no package to ask`);
+      if (pkgs.length === 0) {
+        missing.push(name);
+        return [];
+      }
+      const all = await Promise.all(pkgs.map(async (pkg) => {
+        const rows = await this.named(this.packages.queryNameFor(pkg, name));
+        for (const r of rows) this.provider.set(r, pkg);
+        return rows;
+      }));
+      return all.flat();
+    };
+    const decisions: string[] = [];
+    const messages: string[] = [];
+    const [proposals, decides, msgs, answers] = await Promise.all([read(q.proposals, decisions), read(q.decides, decisions), read(q.messages, messages), read(q.answers, messages)]);
+    return { proposals, decides, messages: msgs, answers, missing: { decisions, messages } };
+  }
+
+  /** The line a view shows when the admitted packages bring none of the queries it needs (ADR-035), or undefined. */
+  private notReadLine(what: "decisions" | "messages"): string | undefined {
+    const names = this.missing[what];
+    if (!names.length) return undefined;
+    return `Can't read ${what} here: no admitted package brings the ${names.length === 1 ? "query" : "queries"} ${names.join(" and ")}`;
+  }
+
+  /**
    * The latest ask's warnings (cockpit #405: the checkout's own key is in no trust tier): one line in the status bar while
    * the latest ask carries one, gone when an ask comes back without it. No toast. Called for every ask the window makes.
    */
@@ -975,24 +1016,21 @@ export class Workbench {
       // one poll's cockpit calls run side by side: the listing, the queries and the packages (ui list, which never
       // throws: its errors are shown in the Packages node), so a poll takes as long as its slowest call
       const packages = this.packages.refresh();
-      const [tpl, index] = await Promise.all([
-        this.cfg.startup ? this.keptTemplates() : this.t.templates(),
-        indexRead
-          ? Promise.all([
-              this.rows(this.cfg.queries.proposals),
-              this.named(this.cfg.queries.decides),
-              this.rows(this.cfg.queries.messages),
-              this.named(this.cfg.queries.answers),
-            ])
-          : Promise.resolve(undefined),
-      ]);
+      // the inbox's queries come from the admitted packages: before the first package read there is nothing to ask them of
+      const inbox = () => (this.packages.loaded ? this.readInbox() : packages.then(() => this.readInbox()));
+      const [tpl, index] = await Promise.all([this.cfg.startup ? this.keptTemplates() : this.t.templates(), indexRead ? inbox() : Promise.resolve(undefined)]);
       if (!tpl.ok) throw new Error(`the cockpit refused its template listing: ${tpl.refusal.reason}`);
       // a copy re-signed by a configured relay names its sender in its text: shown as the sender; nobody else's text is
-      const relay = (r: Row) => relayed(r, this.cfg.relayKeys ?? []);
+      const relay = (r: Row) => {
+        const out = relayed(r, this.cfg.relayKeys ?? []);
+        const pkg = this.provider.get(r);
+        if (pkg !== undefined) this.provider.set(out, pkg);
+        return out;
+      };
       Object.assign(this, { templates: tpl.value });
       if (index) {
-        const [proposals, decides, messages, answers] = index;
-        Object.assign(this, { proposals: proposals.map(relay), decides, messages: messages.map(relay), answers });
+        const { proposals, decides, messages, answers, missing } = index;
+        Object.assign(this, { proposals: proposals.map(relay), decides, messages: messages.map(relay), answers, missing });
       }
       await packages;
       if (!this.cfg.startup) this.checkTemplates();
@@ -1161,20 +1199,22 @@ export class Workbench {
     const open = this.messages.filter((m) => !answered.has(m["msg"] ?? "") && inSurface(m["area"]) && kindOf(m["kind"] ?? "") !== "withdraws" && !isNoted(m));
     const decisions = this.openDecisions().filter((d) => inSurface(d["area"]));
     this.host.setTree("home", this.homeNodes(open, decisions));
-    // an empty Inbox says so: a blank pane cannot be told from a broken one
+    // an empty Inbox says so: a blank pane cannot be told from a broken one, nor from a window without the packages
     const inbox = this.inboxNodes(open);
-    this.host.setTree("inbox", inbox.length ? inbox : [{ id: "empty-inbox", label: this.identity.hintName ? `Nothing open for ${this.identity.hintName}` : "Nothing open", tooltip: "No open message in this window's areas." }]);
+    const noMessages = this.notReadLine("messages");
+    this.host.setTree("inbox", noMessages ? [{ id: "not-read-inbox", label: noMessages, tooltip: NOT_READ_TOOLTIP }] : inbox.length ? inbox : [{ id: "empty-inbox", label: this.identity.hintName ? `Nothing open for ${this.identity.hintName}` : "Nothing open", tooltip: "No open message in this window's areas." }]);
     const away = this.scheduler.pollState();
     if (away.state !== "active") this.showPollState(away);
     else if (!this.stale) {
       this.host.setStatus(
         "poll",
-        `${this.live ? "events" : `poll ${this.cfg.pollSeconds} s`} · ${open.length} open${this.cfg.cockpitLabel ? ` · ${this.cfg.cockpitLabel}` : ""}`,
+        `${this.live ? "events" : `poll ${this.cfg.pollSeconds} s`} · ${noMessages ? "messages not read" : `${open.length} open`}${this.cfg.cockpitLabel ? ` · ${this.cfg.cockpitLabel}` : ""}`,
         this.live ? "The cockpit tells the window when the index moved: a view asks again only when a graph it reads changed. Code, never an LLM." : "Polled by code, never by an LLM. One scheduler.",
       );
     }
     // proposals are not inbox messages: the decisions waiting have their own item, which shows them on Home
-    this.host.setStatus("decisions", decisionsText(decisions.length), "Proposals waiting for your decision: Home → Decisions waiting", CMD.focusHome);
+    const noDecisions = this.notReadLine("decisions");
+    this.host.setStatus("decisions", noDecisions ? "decisions not read" : decisionsText(decisions.length), noDecisions ?? "Proposals waiting for your decision: Home → Decisions waiting", CMD.focusHome);
   }
 
   private areaFilter(): (area: string | undefined) => boolean {
@@ -1325,12 +1365,14 @@ export class Workbench {
     const areas = new Map<string, number>();
     for (const m of open) areas.set(m["area"] ?? "?", (areas.get(m["area"] ?? "?") ?? 0) + 1);
     const cannot = this.cannotSign("decision");
+    const noDecisions = this.notReadLine("decisions");
+    const noMessages = this.notReadLine("messages");
     const nodes: TreeNode[] = [
       {
         id: "decisions",
         label: "Decisions waiting",
-        description: String(decisions.length),
-        children: decisions.map((d) => ({
+        description: noDecisions ? "not read" : String(decisions.length),
+        children: noDecisions ? [{ id: "decisions:not-read", label: noDecisions, tooltip: NOT_READ_TOOLTIP }] : decisions.map((d) => ({
           id: `d:${d["msg"]}`,
           label: d["title"] ?? "(no title)",
           description: [d["area"] ?? "", ageText(d["when"], Date.now()), `from ${signerLabel(d["from"], d["fromTier"])}`].filter(Boolean).join(" · "),
@@ -1346,7 +1388,7 @@ export class Workbench {
         })),
       },
       this.answersNode(),
-      { id: "inbox", label: "Inbox", description: `${open.length} open`, command: { id: CMD.focusInbox, args: [] } },
+      { id: "inbox", label: "Inbox", description: noMessages ? "not read" : `${open.length} open`, command: { id: CMD.focusInbox, args: [] } },
       {
         id: "areas",
         label: "Open by area",
@@ -1365,6 +1407,8 @@ export class Workbench {
 
   /** "Answers to your requests": the count only on the header; the status item stays decisions-only. */
   private answersNode(): TreeNode {
+    const noMessages = this.notReadLine("messages");
+    if (noMessages) return { id: "answers", label: "Answers to your requests", description: "not read", children: [{ id: "answers:not-read", label: noMessages, tooltip: NOT_READ_TOOLTIP }] };
     const both = hasKey(this.identity.person) && hasKey(this.identity.agent);
     const waiting = this.waitingAnswers();
     const now = Date.now();

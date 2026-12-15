@@ -39,8 +39,8 @@ const OPTIONS = JSON.stringify([{ id: "a", label: "Build 39", consequence: "the 
 
 // The query folder holds only display queries; decides and answers come by name from a package.
 const queries = new Map([
-  ["proposals", "Q proposals"],
-  ["messages", "Q messages"],
+  ["proposals", "N proposals"],
+  ["messages", "N messages"],
 ]);
 const PKID = "1111222233334444"; // the window's person claim key id
 const AKID = "aaaabbbbccccdddd"; // its agent claim key id
@@ -69,13 +69,13 @@ class FakeTransport implements Transport {
   sayCalls = 0;
   askError: Error | undefined;
   answers: Record<string, Array<Record<string, string>>> = {
-    "Q proposals": [
+    "N proposals": [
       { msg: P1, area: "qa", title: "Which build?", text: "Two candidates", why: "seed", options: OPTIONS, recommended: "a", from: "qa-requestor-claims", fromTier: "self", when: "2026-11-18T10:00:00Z" },
       { msg: P2, area: "qa", title: "Agent decided this one", text: "t", why: "seed", options: OPTIONS, from: "qa-requestor-claims", fromTier: "self", when: "2026-11-18T10:30:00Z" },
     ],
     // an agent key's decides about P2: a record, never a decision (review check 7, S4.5)
     "N decides": [{ d: iri("8"), answers: P2, outcome: "https://schema.org/AcceptAction", choice: "a", s: agentIri(AKID), by: "qa-decider-agent-claims", byTier: "agent", when: "2026-11-18T11:00:00Z" }],
-    "Q messages": [
+    "N messages": [
       { msg: M1, kind: "https://example.org/v/requests", area: "qa", title: "Check the notes", text: "t", from: "qa-requestor-claims", fromTier: "self", when: "2026-11-18T09:00:00Z" },
       { msg: M2, kind: "https://example.org/v/announces", area: "ops", title: "Answered one", text: "t", from: "qa-requestor-claims", fromTier: "self", when: "2026-11-18T08:00:00Z" },
     ],
@@ -122,7 +122,14 @@ class FakeTransport implements Transport {
   publish(): never { throw new Error("not used"); }
   workflowRun(): never { throw new Error("not used"); }
   install(): never { throw new Error("not used"); }
-  list(): never { throw new Error("not used"); }
+  /** the named queries the admitted packages bring (`ask --json`): the inbox asks each by name from its package (ADR-035) */
+  queryList: import("../src/transport/port.js").QueryInfo[] = [
+    { name: "proposals", parameters: [], package: "decisions" },
+    { name: "decides", parameters: [], package: "decisions" },
+    { name: "messages", parameters: [], package: "threads" },
+    { name: "answers", parameters: [], package: "threads" },
+  ];
+  async list(): Promise<Outcome<import("../src/transport/port.js").Listing>> { return { ok: true, value: { templates: this.templateList, queries: this.queryList, workflows: [] } }; }
   doctor(): never { throw new Error("not used"); }
   version(): never { throw new Error("not used"); }
   async uiList(): Promise<Outcome<UiListing>> { return { ok: true, value: { packages: [] } }; }
@@ -253,7 +260,7 @@ test("S1.1: status bar shows who the window is, not checked without an identity 
 
 test("S1.3: a signer the view gives no tier for is shown as unknown, never by its label", async () => {
   const t = new FakeTransport();
-  t.answers["Q messages"] = [{ msg: M1, kind: "https://example.org/v/requests", area: "qa", title: "From outside", text: "t", from: "outsider-claims", when: "x" }];
+  t.answers["N messages"] = [{ msg: M1, kind: "https://example.org/v/requests", area: "qa", title: "From outside", text: "t", from: "outsider-claims", when: "x" }];
   const { h, wb } = await setup({}, t);
   assert.match((h.trees["inbox"] ?? [])[0]?.description ?? "", /unknown signer/);
   assert.ok(!/outsider/.test((h.trees["inbox"] ?? [])[0]?.description ?? ""));
@@ -800,7 +807,7 @@ test("review check 7 (Q1): a decides.rq in the checkout is never used for the de
   assert.deepEqual(wb.openDecisions().map((d) => d["msg"]), [P1, P2], "P2 stays open: only an agent key decided it");
   assert.equal((h.trees["inbox"] ?? []).length, 1, "M1 stays open: the tampered answers.rq did not close it");
   assert.ok(!t.asked.some((a) => a.sparql?.startsWith("TAMPERED")), "the checkout's text never reached the cockpit");
-  assert.deepEqual(t.asked.filter((a) => a.name !== undefined).map((a) => a.name).sort(), ["answers", "decides"]);
+  assert.deepEqual(t.asked.filter((a) => a.name !== undefined).map((a) => a.name).sort(), ["answers", "decides", "messages", "proposals"]);
   assert.ok(t.asked.filter((a) => a.name !== undefined).every((a) => a.sparql === undefined), "by name, with no query text");
 });
 
@@ -1282,7 +1289,7 @@ test("open@1 evidence: a shown source or artifact is reported to the panel's loo
 
 // ---- the first screen
 const oneProposal = (t: FakeTransport) => {
-  t.answers["Q proposals"] = (t.answers["Q proposals"] ?? []).filter((p) => p["msg"] === P1);
+  t.answers["N proposals"] = (t.answers["N proposals"] ?? []).filter((p) => p["msg"] === P1);
   return t;
 };
 const REVIEW_KEY = "kton-web-test/ui/test-shell.json";
@@ -1303,7 +1310,7 @@ test("first screen 1: a review-view entry under Home → Packages opens its revi
   assert.equal(one.h.picks.length, 0);
   // none waiting: it says where it opens from, opens nothing
   const none = withTestPackage();
-  none.answers["Q proposals"] = [];
+  none.answers["N proposals"] = [];
   const z = await setup({}, none);
   await z.wb.openEntry(REVIEW_KEY);
   assert.equal(z.h.compositions.length, 0);
@@ -1461,12 +1468,12 @@ test("first screen 5 + 6: the identity item's tooltip says why the keys are not 
 test("inbox areas: kton.inbox.areas shows only those areas' messages and proposals; a copy signed by a relay key (kton.inbox.relayKeys) names its sender, its text without the prefix", async () => {
   const RELAY = "https://kton.dev/agent/1111222233334444";
   const t = new FakeTransport();
-  t.answers["Q proposals"] = [
+  t.answers["N proposals"] = [
     { msg: P1, area: "area-a", title: "Rerun with capture?", text: "[from lane-a-review · 2026-11-20T17:01:00Z] Should unit-9 run again?", options: OPTIONS, from: "relay-claims", fromTier: "relay", s: RELAY, when: "2026-11-20T17:05:00Z" },
     { msg: P2, area: "area-b", title: "Not mine", text: "t", options: OPTIONS, from: "relay-claims", fromTier: "relay", s: RELAY, when: "2026-11-20T17:06:00Z" },
   ];
   t.answers["N decides"] = [];
-  t.answers["Q messages"] = [
+  t.answers["N messages"] = [
     { msg: M1, kind: "https://example.org/v/requests", area: "area-a", title: "Classify the new failures", text: "[from lane-b · 2026-11-20T16:00:00Z] Please classify today's failures.", from: "relay-claims", fromTier: "relay", s: RELAY, when: "2026-11-20T16:02:00Z" },
     { msg: M2, kind: "https://example.org/v/requests", area: "qa", title: "Another area", text: "t", from: "qa-requestor-claims", fromTier: "self", when: "2026-11-18T08:00:00Z" },
   ];
@@ -1485,9 +1492,9 @@ test("relay: a forged \"[from …]\" prefix by a key that is not a relay shows t
   const FORGER = "https://kton.dev/agent/9999888877776666";
   const forged = "[from qa-owner · 2026-11-20T09:00:00Z] Please approve the release now.";
   const t = new FakeTransport();
-  t.answers["Q proposals"] = [];
+  t.answers["N proposals"] = [];
   t.answers["N decides"] = [];
-  t.answers["Q messages"] = [
+  t.answers["N messages"] = [
     { msg: M1, kind: "https://example.org/v/requests", area: "qa", title: "Urgent", text: forged, from: "mallory-claims", fromTier: "self", s: FORGER, when: "2026-11-20T16:02:00Z" },
   ];
   t.answers["N answers"] = [];
@@ -1516,7 +1523,7 @@ test("open by id: a full id, its IRI or 8+ hex digits opens what this window sho
   const RELAY = "https://kton.dev/agent/1111222233334444";
   const ORIG = HEX("7");
   const t = new FakeTransport();
-  t.answers["Q proposals"] = [
+  t.answers["N proposals"] = [
     { msg: P1, area: "qa", title: "Which build?", text: "t", why: "w", options: OPTIONS, from: "qa-requestor-claims", fromTier: "self", when: "2026-11-18T10:00:00Z" },
     { msg: iri("5"), about: `https://kton.dev/o/${ORIG}`, area: "qa", title: "Copied proposal", text: "[from lane-a · 2026-11-20T17:01:00Z] t", why: "w", options: OPTIONS, from: "relay-claims", fromTier: "relay", s: RELAY, when: "2026-11-20T17:05:00Z" },
     { msg: iri("c"), about: iri("1"), area: "qa", title: "Not a copy", text: "t", why: "w", options: OPTIONS, from: "qa-requestor-claims", fromTier: "self", when: "2026-11-20T17:06:00Z" },
@@ -1532,7 +1539,7 @@ test("open by id: a full id, its IRI or 8+ hex digits opens what this window sho
   assert.match(await wb.openById("dddddddd"), /^No claim with the id dddddddd that this window can read\.$/, "a proposal of an area this window does not show is not there");
   assert.equal(await wb.openById("1234"), "Give at least 8 hex digits.");
   assert.match(await wb.openById("zz"), /^Not an id/);
-  t.answers["Q proposals"].push({ msg: iri("e"), about: `https://kton.dev/o/${ORIG}`, area: "qa", title: "Second copy", text: "t", why: "w", options: OPTIONS, from: "relay-claims", fromTier: "relay", s: RELAY, when: "2026-11-20T17:08:00Z" });
+  t.answers["N proposals"].push({ msg: iri("e"), about: `https://kton.dev/o/${ORIG}`, area: "qa", title: "Second copy", text: "t", why: "w", options: OPTIONS, from: "relay-claims", fromTier: "relay", s: RELAY, when: "2026-11-20T17:08:00Z" });
   await wb.refresh();
   h.picks.push("1. Copied proposal · proposal 55555555 (copy of 77777777)");
   assert.match(await wb.openById(ORIG.slice(0, 10)), /^Opened the decision sha256:5{64}/, "two copies: the person picks one");
@@ -1553,7 +1560,7 @@ test("the decision page says which template a decision signs and why; with a con
     ...TEMPLATES,
     { name: "vocab-one/decides", package: "vocab-one", predicate: `${VOC}decides`, fields: { answers: { type: "ref", required: true }, outcome: { type: "enum", required: true, values: ["https://schema.org/AcceptAction"] }, choice: { type: "string" }, conditions: { type: "string" } } },
   ];
-  t.answers["Q proposals"] = [{ msg: P1, type: `${VOC}proposes`, area: "qa", title: "Approve the fix?", text: "t", why: "w", options: OPTIONS, from: "qa-requestor-claims", fromTier: "self", when: "2026-11-18T10:00:00Z" }];
+  t.answers["N proposals"] = [{ msg: P1, type: `${VOC}proposes`, area: "qa", title: "Approve the fix?", text: "t", why: "w", options: OPTIONS, from: "qa-requestor-claims", fromTier: "self", when: "2026-11-18T10:00:00Z" }];
   const { h, wb } = await setup({}, t);
   wb.openDecision(P1);
   const html = h.panels.at(-1)?.html ?? "";
@@ -1562,7 +1569,7 @@ test("the decision page says which template a decision signs and why; with a con
   assert.match(html, /<option value="before-rerun">before-rerun<\/option><option value="before-gate">/);
   h.confirmAnswer = true;
   const conds = JSON.stringify([{ id: "c1", text: "The rerun must close row 30", owner: "lane-a", when: "before-rerun" }]);
-  assert.equal(await wb.onDecisionIntent(t.answers["Q proposals"][0] as never, decisionIntent("a", { conditions: conds })), "signed");
+  assert.equal(await wb.onDecisionIntent(t.answers["N proposals"][0] as never, decisionIntent("a", { conditions: conds })), "signed");
   assert.equal(t.says.at(-1)?.template, "vocab-one/decides");
   assert.equal(t.says.at(-1)?.fields?.["conditions"], conds);
   const detail = h.dialogs.at(-1)?.detail ?? "";
@@ -1582,14 +1589,14 @@ test("the decision page says which template a decision signs and why; with a con
 
 test("without a decides of the proposal's vocabulary nothing is offered; the say command refuses a decides the proposal's decision is not counted in", async () => {
   const t = new FakeTransport();
-  t.answers["Q proposals"] = [{ msg: P1, type: "https://example.org/vocab-three/proposes", area: "qa", title: "Elsewhere", text: "t", why: "w", options: OPTIONS, from: "qa-requestor-claims", fromTier: "self", when: "2026-11-18T10:00:00Z" }];
+  t.answers["N proposals"] = [{ msg: P1, type: "https://example.org/vocab-three/proposes", area: "qa", title: "Elsewhere", text: "t", why: "w", options: OPTIONS, from: "qa-requestor-claims", fromTier: "self", when: "2026-11-18T10:00:00Z" }];
   t.templateList = [...TEMPLATES.map((x) => (x.name === "decides" ? { ...x, predicate: "https://example.org/workbench-e2e/decides" } : x))];
   const { h, wb } = await setup({}, t);
   wb.openDecision(P1);
   assert.match(h.panels.at(-1)?.html ?? "", /data-testid="cannot-sign"[^>]*>No decision template of this proposal&#39;s vocabulary/);
   assert.match(h.panels.at(-1)?.html ?? "", /data-choice="a"[^>]* disabled/);
   h.confirmAnswer = true;
-  assert.equal(await wb.onDecisionIntent(t.answers["Q proposals"][0] as never, decisionIntent("a")), "failed");
+  assert.equal(await wb.onDecisionIntent(t.answers["N proposals"][0] as never, decisionIntent("a")), "failed");
   h.picks.push("decides");
   h.inputs.push(sha("1"));
   assert.equal(await wb.sayCommand(), "failed");
@@ -2349,7 +2356,7 @@ const ANS = (n: string, to: string, over: Record<string, string> = {}) => ({ msg
 const PERSON_ONLY: WindowIdentity = { ...identity, agent: { role: "agent", keyName: "", keyId: "" } };
 async function withMessages(rows: Array<Record<string, string>>, cfg: Parameters<typeof setup>[0] = {}, id: WindowIdentity = PERSON_ONLY) {
   const t = new FakeTransport();
-  t.answers["Q messages"] = rows;
+  t.answers["N messages"] = rows;
   const w = await setup(cfg, t, id);
   const answers = (w.h.trees["home"] ?? []).find((n) => n.id === "answers");
   return { ...w, answers, labels: (answers?.children ?? []).map((c) => c.label) };
@@ -2358,7 +2365,7 @@ async function withMessages(rows: Array<Record<string, string>>, cfg: Parameters
 test("W7: Decisions waiting: oldest first; each row says area · age · from <signer>; a proposal that names another decider is not listed or counted", async () => {
   const t = new FakeTransport();
   const mk = (n: string, over: Record<string, string>) => ({ msg: iri(n), area: "qa", title: `P${n}`, text: "t", why: "w", options: OPTIONS, from: "qa-requestor-claims", fromTier: "self", when: ago(5 * H), ...over });
-  t.answers["Q proposals"] = [mk("7", { when: ago(30 * 60_000) }), mk("8", { when: ago(3 * 24 * H), area: "ops" }), mk("9", { when: ago(2 * H), decider: "somebody-else" }), mk("a", { when: ago(2 * H), decider: PKID }), mk("b", { when: ago(5 * H), decider: "qa-decider" })];
+  t.answers["N proposals"] = [mk("7", { when: ago(30 * 60_000) }), mk("8", { when: ago(3 * 24 * H), area: "ops" }), mk("9", { when: ago(2 * H), decider: "somebody-else" }), mk("a", { when: ago(2 * H), decider: PKID }), mk("b", { when: ago(5 * H), decider: "qa-decider" })];
   const { h } = await setup({}, t);
   const d = (h.trees["home"] ?? [])[0];
   assert.equal(d?.id, "decisions");
@@ -2432,7 +2439,7 @@ test("W2: with both keys the row names the requesting key; with one it does not;
 test("W2: Noted opens the sign dialog prefilled (announces, answers=<the answer>, text noted): never a one-click sign", async () => {
   const t = new FakeTransport();
   t.templateList = [...TEMPLATES.filter((x) => x.name !== "announces"), { name: "announces", fields: { area: { type: "string", required: true }, title: { type: "string", required: true }, text: { type: "string", required: true }, answers: { type: "ref" } }, target: "either" } as TemplateInfo];
-  t.answers["Q messages"] = [REQ("a", PKID), ANS("b", "a", { title: "Here is the file" })];
+  t.answers["N messages"] = [REQ("a", PKID), ANS("b", "a", { title: "Here is the file" })];
   const { h, wb } = await setup({}, t);
   // the row has the Actions… menu (a contextValue the menu keys on)
   const row = ((h.trees["home"] ?? []).find((n) => n.id === "answers")?.children ?? [])[0];
@@ -2477,7 +2484,7 @@ test("W2: only a request has answers that wait: Noted on an answer does not ping
 test("W7: a decider written as the signer label, the key's name, the person IRI or the identity's name matches this window, in any case; the agent key never does", async () => {
   const t = new FakeTransport();
   const mk = (n: string, decider: string) => ({ msg: iri(n), area: "qa", title: `P${n}`, text: "t", why: "w", options: OPTIONS, from: "x", fromTier: "self", when: ago(H), decider });
-  t.answers["Q proposals"] = [mk("1", "QA-Decider-Claims (person)"), mk("2", "qa-decider"), mk("3", agentIri(PKID)), mk("4", "someone-else-claims (person)"), mk("5", "qa-decider-agent"), mk("6", "qa-decider-agent-claims (agent)"), mk("7", "somebody, QA-DECIDER-claims")];
+  t.answers["N proposals"] = [mk("1", "QA-Decider-Claims (person)"), mk("2", "qa-decider"), mk("3", agentIri(PKID)), mk("4", "someone-else-claims (person)"), mk("5", "qa-decider-agent"), mk("6", "qa-decider-agent-claims (agent)"), mk("7", "somebody, QA-DECIDER-claims")];
   const { h } = await setup({}, t);
   assert.deepEqual((h.trees["home"] ?? [])[0]?.children?.map((c) => c.label).sort(), ["P1", "P2", "P3", "P7"]);
 });
@@ -2505,7 +2512,7 @@ test("N2: a Noted (an announces with answers=<it> and the text exactly 'noted') 
 test("W7: the '<key name>-claims' form is pinned: with an identity name that differs from the person key's name, only that form matches", async () => {
   const t = new FakeTransport();
   const mk = (n: string, decider: string) => ({ msg: iri(n), area: "qa", title: `P${n}`, text: "t", why: "w", options: OPTIONS, from: "x", fromTier: "self", when: ago(H), decider });
-  t.answers["Q proposals"] = [mk("1", "qa-decider-claims (person)"), mk("2", "session-7-claims"), mk("3", "other-claims (person)")];
+  t.answers["N proposals"] = [mk("1", "qa-decider-claims (person)"), mk("2", "session-7-claims"), mk("3", "other-claims (person)")];
   // the identity's hint name is "session-7": the key's own name "qa-decider" is the only thing that makes "qa-decider-claims" match
   const w = await setup({}, t, { ...identity, hintName: "session-7" });
   assert.deepEqual((w.h.trees["home"] ?? [])[0]?.children?.map((c) => c.label).sort(), ["P1", "P2"]);
@@ -2517,7 +2524,7 @@ const ANNOUNCES = (extra: Record<string, unknown> = {}) => ({ name: "announces",
 async function notedWith(templates: TemplateInfo[]) {
   const t = new FakeTransport();
   t.templateList = [...TEMPLATES.filter((x) => x.name !== "announces"), ...templates];
-  t.answers["Q messages"] = [REQ("a", PKID), ANS("b", "a", { title: "Here is the file" })];
+  t.answers["N messages"] = [REQ("a", PKID), ANS("b", "a", { title: "Here is the file" })];
   const w = await setup({}, t);
   const row = ((w.h.trees["home"] ?? []).find((n) => n.id === "answers")?.children ?? [])[0];
   w.h.picks = ["Noted (opens the sign dialog)"];
