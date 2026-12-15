@@ -243,8 +243,12 @@ export class OpenTabs {
   private async handover(session: string, pid: number | undefined): Promise<void> {
     const c = this.calls();
     if (!c.sessionHandover) return;
-    const h = await c.sessionHandover(session, pid).catch((e: unknown) => ({ ok: false as const, refusal: { code: "error", reason: e instanceof Error ? e.message : String(e) } }));
-    this.host.log(h.ok ? `session ${session}: handed back to tmux${pid !== undefined ? ` (after process ${pid})` : ""}` : `session ${session}: hand back to tmux was refused: ${h.refusal.reason}`);
+    const h = await c.sessionHandover(session, pid).catch((e: unknown) => ({ ok: false as const, failed: true, refusal: { code: "error", reason: e instanceof Error ? e.message : String(e) } }));
+    // the module refusing (a module that starts the session back in tmux itself refuses the hand back): the take is released as after
+    // a hand back, with no message; a transport failure (the cockpit not reached) is logged as before
+    if (h.ok) this.host.log(`session ${session}: handed back to tmux${pid !== undefined ? ` (after process ${pid})` : ""}`);
+    else if ("failed" in h) this.host.log(`session ${session}: hand back to tmux was refused: ${h.refusal.reason}`);
+    else this.host.log(`session ${session}: handover refused (${h.refusal.code}): the host starts it back itself`);
   }
 
   private remember(session: string, r: { pid: number; mark: string; start?: string }): void {

@@ -570,6 +570,29 @@ test("a window closing leaves a chat alone (it runs in its own window); a termin
   assert.equal(f.tabs[0]?.closed, false);
 });
 
+test("a refused hand back (a module that starts the session back in tmux itself) is no error: logged, the take released; a transport failure is logged as before", async () => {
+  for (const chat of [undefined, "window"] as const) {
+    const f = fake({ ...(chat ? { chat } : {}), handover: { ok: false, refusal: { code: "session.notheld", reason: "the host restarts it" } } });
+    await f.ct.openTab("s-a", "lane-a", "/work/lane-a");
+    await settle();
+    f.tabs[0]?.exit({ by: "process" });
+    await settle();
+    await settle();
+    assert.deepEqual(f.calls.slice(-2), [`handover s-a --wait-pid ${chat ? 5151 : 4242}`, "release s-a"], String(chat));
+    assert.ok(f.logs.includes("session s-a: handover refused (session.notheld): the host starts it back itself"), String(chat));
+    assert.deepEqual(f.warned, [], String(chat));
+    assert.ok(!f.ct.isOpen("s-a"));
+  }
+  const g = fake({ handover: "throws" });
+  await g.ct.openTab("s-a", "lane-a");
+  await settle();
+  g.tabs[0]?.exit({ by: "process" });
+  await settle();
+  await settle();
+  assert.ok(g.logs.includes("session s-a: hand back to tmux was refused: cockpit: not reached"));
+  assert.deepEqual(g.calls.slice(-1), ["release s-a"]);
+});
+
 test("the whole flow with the real chat window: take, hand-off file, folder opened, the chat's process appears, ends, hand back with its pid", async () => {
   const files = new Map<string, string>();
   const hf: HandoffFiles = { write: (n, t) => void files.set(n, t), read: (n) => files.get(n), remove: (n) => void files.delete(n) };
