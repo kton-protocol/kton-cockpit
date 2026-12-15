@@ -1094,7 +1094,7 @@ await step("S4", 5, "decides by agent keys do not count, nor does one by a key w
 await step("S1", 3, "a claim by a key outside the trust config is never shown by name", async () => {
   const kg = await cockpit(["keygen", "qa-outsider"]);
   check(kg.code === 0, "an outsider key was made", 0, kg.code);
-  const said = await cockpit(["say", "opens", seed.scope, "area=qa", "title=From an outsider", "text=t", "why=w", "--as", "qa-outsider", "--scope", "lanes", "--json"]);
+  const said = await cockpit(["say", "opens", seed.scope, "area=qa", "title=From an outsider", "text=t", "why=w", "--as", "qa-outsider", "--scope", "team", "--json"]);
   check(said.code === 0, "the outsider opened a thread", 0, said.code);
   mkdirSync(`${WORK}/outside`, { recursive: true });
   for (const f of readdirSync(`${WORK}/repo/.kton/keys/self`).filter((x) => x.startsWith("qa-outsider"))) renameSync(`${WORK}/repo/.kton/keys/self/${f}`, `${WORK}/outside/${f}`);
@@ -1115,7 +1115,7 @@ await step("S1", 4, "there is no way to switch identity inside the window", asyn
 
 await step("S1", 6, "a claim seeded meanwhile appears within 2 poll intervals", async () => {
   const viaEvents = /^events/.test((await status().getByText(/^(events|poll \d+ s) · /).first().textContent()) ?? "");
-  const said = await cockpit(["say", "opens", seed.scope, "area=qa", "title=Seeded during the run", "text=t", "why=w", "--as", "qa-requestor", "--scope", "lanes", "--json"]);
+  const said = await cockpit(["say", "opens", seed.scope, "area=qa", "title=Seeded during the run", "text=t", "why=w", "--as", "qa-requestor", "--scope", "team", "--json"]);
   check(said.code === 0, "seeded", 0, said.code);
   const t0 = Date.now();
   await row("Seeded during the run").waitFor({ timeout: PT(30000) });
@@ -1366,7 +1366,7 @@ await step("S7", 4, "the registry is locked: the retry is shown in the status ba
 await step("S7", 8, "say answers pending store.busy: shown as signed, not yet committed; never signed twice", async () => {
   // A proposal of its own, made now (the seeded ones are decided by this point).
   const opts = JSON.stringify([{ id: "a", label: "Yes" }, { id: "b", label: "No" }]);
-  const made = await cockpit(["say", "proposes", seed.thread, "title=Signed while the registry was busy", "text=t", "why=e2e S7.8", `options=${opts}`, "--as", "qa-requestor", "--scope", "lanes", "--json"]);
+  const made = await cockpit(["say", "proposes", seed.thread, "title=Signed while the registry was busy", "text=t", "why=e2e S7.8", `options=${opts}`, "--as", "qa-requestor", "--scope", "team", "--json"]);
   check(made.code === 0, "the proposal is made", 0, made.code);
   const P5 = JSON.parse(made.stdout).claimId;
   await row("Signed while the registry was busy").waitFor({ timeout: PT(30000) });
@@ -1385,7 +1385,7 @@ await step("S7", 8, "say answers pending store.busy: shown as signed, not yet co
 
 await step("S7", 9, "the cockpit process is gone during a say: unknown whether signed (check the registry); no claim; the next poll recovers", async () => {
   const opts = JSON.stringify([{ id: "a", label: "Yes" }, { id: "b", label: "No" }]);
-  const made = await cockpit(["say", "proposes", seed.thread, "title=Signed while the cockpit died", "text=t", "why=e2e S7.9", `options=${opts}`, "--as", "qa-requestor", "--scope", "lanes", "--json"]);
+  const made = await cockpit(["say", "proposes", seed.thread, "title=Signed while the cockpit died", "text=t", "why=e2e S7.9", `options=${opts}`, "--as", "qa-requestor", "--scope", "team", "--json"]);
   check(made.code === 0, "the proposal is made", 0, made.code);
   const P6 = JSON.parse(made.stdout).claimId;
   await row("Signed while the cockpit died").waitFor({ timeout: PT(30000) });
@@ -1407,7 +1407,7 @@ await step("S7", 10, "the cockpit closes its stdin during a say: unknown whether
   // kton-cockpit #196 S1: over stdio the window's next write is EPIPE, which fails the waiting say and drops the
   // process (before the fix: an uncaught exception in the extension host, the say waiting for its timeout)
   const opts = JSON.stringify([{ id: "a", label: "Yes" }, { id: "b", label: "No" }]);
-  const made = await cockpit(["say", "proposes", seed.thread, "title=Signed while the cockpit closed its input", "text=t", "why=e2e S7.10", `options=${opts}`, "--as", "qa-requestor", "--scope", "lanes", "--json"]);
+  const made = await cockpit(["say", "proposes", seed.thread, "title=Signed while the cockpit closed its input", "text=t", "why=e2e S7.10", `options=${opts}`, "--as", "qa-requestor", "--scope", "team", "--json"]);
   check(made.code === 0, "the proposal is made", 0, made.code);
   const P7 = JSON.parse(made.stdout).claimId;
   await row("Signed while the cockpit closed its input").waitFor({ timeout: PT(30000) });
@@ -2125,7 +2125,7 @@ if (seed.w?.proposal && selected("W")) {
       check(first !== undefined, "the shell logged the tree's badge once it was shown and read", "side bar: Tree waiting: badge N", String(first));
       const before = first === "none" || first === undefined ? 0 : Number(first);
       // about a subject of its own: a request about W.proposal would change what X.2 finds when it opens the proposal by id
-      const said = await cockpit(["say", "requests", "https://example.org/workbench-e2e/w12-outside", "area=qa", "title=Tree outside claim", "text=t", "why=e2e W.12", "--as", "qa-relay", "--scope", "lanes", "--json"], undefined, { repo: "repo-w" });
+      const said = await cockpit(["say", "requests", "https://example.org/workbench-e2e/w12-outside", "area=qa", "title=Tree outside claim", "text=t", "why=e2e W.12", "--as", "qa-relay", "--scope", "team", "--json"], undefined, { repo: "repo-w" });
       check(said.code === 0, "a request was said from outside the window", 0, said.code);
       // without a Refresh: within the event latency, or two poll intervals without events
       const viaEvents = /^events/.test((await status().getByText(/^(events|poll \d+ s) · /).first().textContent()) ?? "");
@@ -2184,7 +2184,7 @@ if (seed.w?.proposal && selected("W")) {
     try {
       execFileSync("git", ["-C", `${WORK}/repo-w`, "add", "e2e-kept.json"], { stdio: "ignore" });
     } catch {}
-    const say = (subject, extra = []) => cockpit(["say", "responsible", subject, "lane=e2e-kept", "areas=e2e-kept", ...extra, "--as", "qa-relay", "--scope", "lanes", "--json"], undefined, { repo: "repo-w" });
+    const say = (subject, extra = []) => cockpit(["say", "responsible", subject, "lane=e2e-kept", "areas=e2e-kept", ...extra, "--as", "qa-relay", "--scope", "team", "--json"], undefined, { repo: "repo-w" });
     const first = await say("e2e-kept.json");
     check(first.code === 0, "a claim about the file was said", 0, `${first.code} ${first.stderr.slice(0, 200)}`);
     const id1 = JSON.parse(first.stdout).claimId;
@@ -3445,7 +3445,7 @@ if (selected("A")) {
   });
 }
 
-// ---- G: the lanes claims through git federation sources only (ADR-027; seed-gitfed.sh). Opt-in: ONLY=G (it waits for pulls and polls, minutes)
+// ---- G: the team scope's claims through git federation sources only (ADR-027; seed-gitfed.sh). Opt-in: ONLY=G (it waits for pulls and polls, minutes)
 if (process.env.ONLY?.split(",").includes("G") && existsSync(`${WORK}/gitfed.json`)) {
   const GF = JSON.parse(readFileSync(`${WORK}/gitfed.json`, "utf8"));
   const timings = { transport: process.env.TRANSPORT ?? "cli", pollSeconds: POLL_S };
@@ -3465,9 +3465,9 @@ if (process.env.ONLY?.split(",").includes("G") && existsSync(`${WORK}/gitfed.jso
     }
     return null;
   }
-  /** A user says something into the lanes scope of their own checkout and pushes it to their bare repository, from outside the window. */
+  /** A user says something into the team scope of their own checkout and pushes it to their bare repository, from outside the window. */
   async function userSays(user, argv) {
-    const said = await cockpit(["say", ...argv, "--scope", "lanes", "--json"], undefined, { repo: `repo-g-${user}` });
+    const said = await cockpit(["say", ...argv, "--scope", "team", "--json"], undefined, { repo: `repo-g-${user}` });
     if (said.code !== 0) throw new Error(`${user} could not say ${argv[0]}: ${said.stderr.split("\n")[0]}`);
     const claim = JSON.parse(said.stdout).claimId;
     const pushed = await cockpit(["sync"], undefined, { repo: `repo-g-${user}` });
@@ -3485,7 +3485,7 @@ if (process.env.ONLY?.split(",").includes("G") && existsSync(`${WORK}/gitfed.jso
   await page.locator(".monaco-workbench").waitFor({ timeout: 90000 });
   await views();
 
-  await step("G", 1, "the window holds the lanes claims only through two git federation sources: no hub, no other source, no lanes claims of its own", async () => {
+  await step("G", 1, "the window holds the team scope's claims only through two git federation sources: no hub, no other source, no team claims of its own", async () => {
     const cfg = JSON.parse(readFileSync(`${WORK}/repo-g/.kton/cockpit.config.json`, "utf8"));
     const sources = cfg.federation?.sources ?? [];
     check(sources.length === 2 && sources.every((x) => (x.kind ?? "git") === "git" && /^file:\/\//.test(x.remote ?? x.url ?? "") && x.branch === "master"), "two sources, kind git, file:// remotes, branch master", "2 git sources", sources);

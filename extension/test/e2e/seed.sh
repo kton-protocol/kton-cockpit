@@ -51,14 +51,17 @@ for p in decisions threads; do [ -d "$E2E/neutral/$p@1" ] || cp -R "$NEUTRAL/$p@
 # install_neutral: install and admit both in the current checkout (the operator's decision, made explicitly)
 install_neutral() { for p in decisions threads; do cockpit install "$E2E/neutral/$p@1" --allow --json >/dev/null; done; }
 install_neutral
-SEED=$(cockpit scope seed lanes 2>&1 | sed -n 's/.*"lanes": "\(sha256:[0-9a-f]*\)".*/\1/p')
+# the seeded scope's name: say (below) signs into it; extra flows (run.sh EXTRA_FLOWS) read it here as SCOPE_NAME and in
+# seed.json as scopeName
+SCOPE_NAME=team
+SEED=$(cockpit scope seed team 2>&1 | sed -n 's/.*"team": "\(sha256:[0-9a-f]*\)".*/\1/p')
 [ -n "$SEED" ] || { echo "seed failed" >&2; exit 1; }
 node -e '
 const fs=require("fs");const p=".kton/cockpit.config.json";const c=JSON.parse(fs.readFileSync(p));
-c.claims.scopes={lanes:process.argv[1]};fs.writeFileSync(p,JSON.stringify(c,null,2));' "$SEED"
+c.claims.scopes={team:process.argv[1]};fs.writeFileSync(p,JSON.stringify(c,null,2));' "$SEED"
 
 # say … → the claim id
-say() { cockpit say "$@" --scope lanes --json | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>console.log(JSON.parse(s).claimId))'; }
+say() { cockpit say "$@" --scope team --json | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>console.log(JSON.parse(s).claimId))'; }
 OPTS='[{"id":"a","label":"Build 39","consequence":"the build the test system runs"},{"id":"b","label":"Build 41","consequence":"newer, not yet on a test system"}]'
 # messages are threads (threads@1 opens; an end is a closes about the thread's root); a proposal is asked on a thread
 # (decisions@1 proposes about the thread's root) and its decides answers the proposal, naming the thread
@@ -105,7 +108,7 @@ fs.writeFileSync(process.argv[2],JSON.stringify({member:"viewers/table/index.js"
 
 # PR 3 (S6): the QM areas live in a registry of their own, repo-s6, with the same keys. Their packages bring field
 # aliases (title, text, outcome → qa:…), and the view reads one alias file per registry (the repo root's; cockpit
-# ignores a package's): in the lanes registry they would rename the lanes vocabulary's fields.
+# ignores a package's): in the team registry they would rename the e2e vocabulary's fields.
 mkdir -p "$E2E/repo-s6"
 cd "$E2E/repo-s6"
 git init -q
@@ -163,18 +166,18 @@ sayq deviation-note "$D2" qa.deviations $AG '{"text":"Waiting for the cleaning s
 # W: the workbench's own views over invented data (seed-workbench.sh): a decision view with figures, an estimate,
 # rows, cards, evidence, requests and a foreign control, guard rules, and relayed inbox messages, in repo-w
 . /e2e/seed-workbench.sh
-# G: the lanes claims through git federation sources only (ADR-027; seed-gitfed.sh): its own subshell, so a cockpit without them leaves flow G out and nothing else
+# G: the team scope's claims through git federation sources only (ADR-027; seed-gitfed.sh): its own subshell, so a cockpit without them leaves flow G out and nothing else
 ( . /e2e/seed-gitfed.sh ) || { echo "gitfed not seeded (flow G is skipped)" >&2; rm -f "$E2E/gitfed.json"; }
 cd "$E2E/repo"
 cd "$E2E/repo"
 
 # More flows from outside this repository (run.sh EXTRA_FLOWS): their seed runs here, in this shell (it may use say,
-# sayq and the keys above) and sets EXTRA_SEED_JSON, which goes into seed.json as "extra"
+# sayq, SCOPE_NAME and the keys above) and sets EXTRA_SEED_JSON, which goes into seed.json as "extra"
 EXTRA_SEED_JSON=null
 if [ -f /extra/seed.sh ]; then . /extra/seed.sh; cd "$E2E/repo"; fi
 
 cat > "$E2E/seed.json" <<EOF
-{"scope": "$SEED", "requests": ["$R1", "$R2"], "announce": "$ANN", "thread": "$TH", "proposals": {"P1": "$P1", "P2": "$P2", "P3": "$P3", "P4": "$P4"},
+{"scope": "$SEED", "scopeName": "$SCOPE_NAME", "requests": ["$R1", "$R2"], "announce": "$ANN", "thread": "$TH", "proposals": {"P1": "$P1", "P2": "$P2", "P3": "$P3", "P4": "$P4"},
  "personKeyId": "$PKID", "agentKeyId": "$AKID", "lookalikeKeyId": "$LKID",
  "w": $W_JSON,
  "extra": $EXTRA_SEED_JSON,
