@@ -1707,6 +1707,7 @@ The Go API also answers a scope id's label alone, `(*Cockpit).ScopeLabel`, by th
 > **Checked by:** `TestScopeLabel_AClaimInItsBranchScopeIsLabelled`, `TestScopeLabel_TwoKeysBranchScopesShareTheLabel`,
 > `TestScopeLabel_AnUnscopedClaimHasNone`, `TestScopeLabel_AnUntrustedSeedLabelsNothing`,
 > `TestScopeLabel_EachSeedIsReadOncePerAnswer`, `TestScopeLabel_ASourcesScopeIsLabelled`,
+> `TestScopeLabel_AVerifyFailureIsLoudInAnAnswer`, `TestScopeLabel_RefusesAnUnreadableTrustKeyAndADisabledAsk`,
 > `TestShellAsk_JSONCarriesTheScopeLabel`.
 
 ### 9.3 Counting reproductions
