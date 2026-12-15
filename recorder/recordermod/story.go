@@ -44,6 +44,8 @@ type storyStep struct {
 	SaidBasedOn []string `json:"saidBasedOn,omitempty"`
 	WordsFrom   string   `json:"wordsFrom,omitempty"`
 	Published   string   `json:"published,omitempty"`
+	// Reproductions: the reruns of this step and what they gave (improve: the step's reproduce child steps).
+	Reproductions []Reproduction `json:"reproductions,omitempty"`
 	// Scopes are where the step's claims were said: a branch scope as "branch <b>", once however many keys
 	// wrote one (ADR-031: a branch/<b> scope per signing key, one label; ui-design Q2), else the scope's label.
 	Scopes []string `json:"scopes,omitempty"`
@@ -152,6 +154,9 @@ func cmdStory(ctx context.Context, args []string) error {
 		if len(st.Scopes) > 0 {
 			fmt.Printf("      said in    %s\n", strings.Join(st.Scopes, ", "))
 		}
+		for _, r := range st.Reproductions {
+			fmt.Printf("      %s\n", reproductionLine(r))
+		}
 		for _, in := range st.Inputs {
 			line := fmt.Sprintf("      in %s", in.Path)
 			if in.Used != "" {
@@ -226,6 +231,7 @@ func step(ctx context.Context, c *cockpit.Cockpit, root string, f *cockpit.Foton
 		if w.Published != "" && w.Published != f.ID {
 			st.Published = w.Published
 		}
+		st.Reproductions = append(st.Reproductions, w.Reproductions...)
 	}
 	for _, in := range f.Files {
 		if in.Role != cockpit.RoleIn || strings.HasPrefix(in.Path, ".kton/") || isCorpus(f, in.Path) {
@@ -328,4 +334,20 @@ func publishedAsIDs(ctx context.Context, root string, ids map[string]bool) map[s
 		return nil
 	}
 	return out
+}
+
+// reproductionLine is one rerun in the story: "reproduced 15.12. by user-a · differs (figures/t/stamp.txt)".
+func reproductionLine(r Reproduction) string {
+	line := "reproduced"
+	if !r.When.IsZero() {
+		line += " " + r.When.Local().Format("02.01.")
+	}
+	if r.By != "" {
+		line += " by " + r.By
+	}
+	line += " · " + r.Result
+	if len(r.Differs) > 0 {
+		line += " (" + strings.Join(r.Differs, ", ") + ")"
+	}
+	return line
 }
