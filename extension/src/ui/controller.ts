@@ -306,6 +306,7 @@ export class Workbench {
           status: (x) => host.statusMessage?.(x),
           log: (l) => host.log(l),
           ...(host.endTabProcess ? { endProcess: host.endTabProcess.bind(host) } : {}),
+          ...(host.tabProcessStart ? { startOf: host.tabProcessStart.bind(host) } : {}),
           ...(host.tabRecords ? { records: host.tabRecords } : {}),
         },
         () => this.identity.hintName,

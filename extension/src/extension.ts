@@ -3,7 +3,7 @@
 // extension (its own `kton.` commands and `kton` view container) can run beside it.
 
 import { OpenedRefs, type RefPickItem } from "./ui/refs.js";
-import { endIfMarked } from "./sessions/end-process.js";
+import { endIfMarked, startOf } from "./sessions/end-process.js";
 // what the person opened lives as long as the extension: a rebuild of the workbench (a settings change) gets it again; never written to disk
 const openedRefs = new OpenedRefs();
 import { lateNotice } from "./transport/late.js";
@@ -696,8 +696,12 @@ class VsHost implements UiHost {
     return { pid: Promise.resolve(term.processId), close: () => term.dispose(), onClosed: (f) => void closed.push(f) };
   }
   /** End a session tab's process a reload left running: only while its command line still names the conversation (a pid can be reused). */
-  endTabProcess(pid: number, mark: string): import("./sessions/open-tabs.js").Ended {
-    return endIfMarked(pid, mark);
+  endTabProcess(pid: number, mark: string, start?: string): import("./sessions/open-tabs.js").Ended {
+    return endIfMarked(pid, mark, undefined, start);
+  }
+  /** A session tab's process start time, recorded beside its pid. */
+  tabProcessStart(pid: number): string | undefined {
+    return startOf(pid);
   }
   /** The session tabs' processes, in this window's workspace state (never a registry). */
   readonly tabRecords = {
