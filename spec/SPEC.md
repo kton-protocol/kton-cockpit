@@ -2801,6 +2801,23 @@ left a log its own limit cannot replay, and every start after was killed the sam
 > **Checked by:** `TestOptimizeMemory_ALogTheDaemonCannotReplayGetsMore`,
 > `TestOxigraph_AStartFlushesALogLargerThanTheDaemonsMemory` (`-tags docker`).
 
+A daemon that does not answer a query's first ping (2 s) is not taken for dead while its container runs on the
+store: it is busy (one long query is enough) or still replaying its write-ahead log, and the query waits for it, up
+to the start's wait (3 minutes), with pings of up to 30 s, and then uses it. Past that wait it is waited for on
+while its container works (the engine's `stats` gives it more than 5 % CPU: a replay of a large log, or a heavy
+query), up to 15 minutes in all. Only a daemon whose container does not run is replaced at once; one that runs but
+has not answered within the start's wait and does not work, or has not answered by the 15 minutes, is stopped with
+the engine's `stop` and a grace of 10 s (the pinned image ignores SIGTERM, so the grace flushes nothing; the start after it flushes a
+large log, above) and then replaced. Replacing a busy daemon killed it unflushed, and the next one replayed the same
+log, which grew each round, while every ask timed out (cockpit-runtime, 15.12.: a 1.48 GB log, one extension host's
+four startup asks, asks hanging 135-147 s). The wait is made under the daemon lock, so every other query waits for it
+instead of deciding for itself, and queries that come at once start at most one daemon.
+
+> **Checked by:** `TestEnsure_ARunningButBusyDaemonIsWaitedForNotReplaced`,
+> `TestEnsure_ADaemonHeldByOneLongQueryIsNotReplacedByTheNextAsk`, `TestEnsure_AStoppedDaemonIsReplacedAtOnce`,
+> `TestEnsure_ARunningDaemonThatNeverAnswersIsStoppedGracefullyThenReplaced`,
+> `TestEnsure_ConcurrentCallersWaitTogetherAndStartAtMostOne`, `TestEnsure_ADaemonStillWorkingPastStartWaitIsWaitedForUpToTheCap`.
+
 The daemon runs with the engine's restart policy `no`: one that dies (killed for its memory, or by a reboot) stays
 down, and the next query that needs it starts it through the start above, which flushes a large log first. The
 engine MUST NOT start it again by itself: started by the engine, it replays its whole log inside the same limit
