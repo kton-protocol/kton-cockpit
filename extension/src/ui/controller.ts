@@ -896,8 +896,10 @@ export class Workbench {
 
   /** The background read of the template list; a signature waits for it (a plan is made against the cockpit's own list). */
   private tplPending: Promise<void> | undefined;
+  /** the start's template read is over (read or failed) */
+  private tplRead = false;
   private templatesReady(): Promise<void> | undefined {
-    if (this.cfg.startup && !this.tplPending) this.tplPending = this.refreshKeptTemplates(this.cfg.startup);
+    if (this.cfg.startup && !this.tplPending) this.tplPending = this.refreshKeptTemplates(this.cfg.startup).finally(() => void (this.tplRead = true));
     return this.tplPending;
   }
   /** Before a signature: the start's background reads (templates, doctor) are awaited. True when the window was built again meanwhile. */
@@ -1726,6 +1728,8 @@ export class Workbench {
   private signRefused(text: string): void {
     this.host.log(`sign refused: ${text}`);
     this.host.error(text);
+    // also in the status bar: a click whose dialog never opens is never silent, even with notifications hidden
+    this.host.statusMessage?.(text);
   }
 
   /** The read-only Claim page of a claim this window reads: its fields, what it refers to and what answers it. */
@@ -1836,6 +1840,14 @@ export class Workbench {
       return "failed";
     }
     if (intent.value.kind !== "sign") return "failed";
+    // the control and the fields it keeps are chosen against the list the plan is made against: the start's own read of
+    // the templates. The kept list (the last start's) may lack a package's decision template or list an older one, and its
+    // fields would drop the choice the plan then requires.
+    if (this.cfg.startup && !this.tplRead) this.host.statusMessage?.("Preparing the sign dialog: waiting for the cockpit's template list…");
+    if (await this.startupStale()) {
+      this.signRefused(`Not signed: ${Workbench.REBUILT}`);
+      return "failed";
+    }
     const choice = this.decideControlFor(row, intent.value.fields);
     if (choice.cannot !== undefined) {
       this.signRefused(`Not signed: ${choice.cannot}`);

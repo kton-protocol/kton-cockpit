@@ -218,6 +218,8 @@ class FakeHost implements UiHost {
   async verifyArtifact(t: { run: string; name: string; sha256: string }): Promise<"ok" | "no-folder" | { why: string }> { this.verified.push(t); return this.verifyAnswer; }
   info(t: string): void { this.infos.push(t); }
   error(t: string): void { this.errors.push(t); }
+  statusMessages: string[] = [];
+  statusMessage(t: string): void { this.statusMessages.push(t); }
   log(l: string): void { this.logs.push(l); }
 }
 
@@ -1866,6 +1868,42 @@ test("startup: a signature waits for the start's background doctor read; a windo
   assert.equal(o.result, "failed");
   assert.equal(says, 0, "nothing said by the superseded window");
   assert.match(h.errors.at(-1) ?? "", /^Not signed: the window read its keys again/);
+});
+
+test("an option click on a package's decision control whose template requires choice: the choice is decided against the start's template list, never the kept one (signed with choice)", async () => {
+  // the kept list is the last start's: the package's decision template was not installed then
+  const store = new Map<string, unknown>([["slot", { key: "k", value: TEMPLATES }]]);
+  const kept = { get: (k: string) => store.get(k), set: (k: string, v: unknown) => void store.set(k, v) };
+  const DEC: TemplateInfo = { name: "review-decides", package: "qa.review", fields: { choice: { type: "string", required: true }, lookedAt: { type: "string" } } };
+  const t = new FakeTransport();
+  t.templateList = [...TEMPLATES, DEC];
+  const bg = new FakeTransport();
+  bg.templateList = [...TEMPLATES, DEC];
+  let release!: () => void;
+  const listed = new Promise<void>((r) => (release = r));
+  const read = bg.templates.bind(bg);
+  bg.templates = async () => { await listed; return read(); };
+  const { h, wb } = await setup({ startup: { templates: new CachedRead<TemplateInfo[]>(kept, "slot"), background: bg, key: async () => "k" } }, t);
+  (wb.packages as unknown as { decisionControlFor: () => unknown }).decisionControlFor = () => ({ package: "qa.review", name: "decides", template: "review-decides", kind: "decision" });
+  h.confirmAnswer = true;
+  const statusBefore = h.statusMessages.length;
+  const out = wb.chooseOption(P1, "a");
+  for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r));
+  assert.match(h.statusMessages.slice(statusBefore).join("\n"), /waiting for the cockpit's template list/, "the click says at once what it waits for");
+  release();
+  assert.equal(await out, "signed", h.errors.at(-1));
+  assert.equal(t.says.at(-1)?.template, "review-decides");
+  assert.deepEqual(t.says.at(-1)?.fields, { choice: "a" });
+});
+
+test("an option click that cannot sign says why to the person (an error and the status bar), never nothing", async () => {
+  const { h, wb } = await setup();
+  // the package's control names a template the window does not have
+  (wb.packages as unknown as { decisionControlFor: () => unknown }).decisionControlFor = () => ({ package: "qa.review", name: "decides", template: "review-decides", kind: "decision" });
+  h.confirmAnswer = true;
+  assert.equal(await wb.chooseOption(P1, "a"), "failed");
+  assert.match(h.errors.at(-1) ?? "", /^Not signed: qa\.review\/decides signs review-decides, which is not installed here/);
+  assert.match(h.statusMessages.at(-1) ?? "", /^Not signed: qa\.review\/decides signs review-decides/);
 });
 
 // --- change events (SPEC §12.5): the window asks by what an event names; the poll is the fallback ---
