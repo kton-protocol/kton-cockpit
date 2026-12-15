@@ -80,11 +80,11 @@ Each module registers its own configuration section and schema fragment (section
 
 | module | what it is | folder (today → target) | configuration section (proposed) | SPEC |
 |---|---|---|---|---|
-| core | reading and writing plankton and nekton, the verbs, the git backend; proposed with it: the `local` backend and the `container` executor publish runs a command in (ADR-003) | `cockpit/`, `cockpit/backend/git`, `cockpit/backend/local`, `cockpit/executor/container` (unchanged) | the core's own: `repo`, `persist`, `claims`, `execution`, `verbs`, … | §5–§9, §12.1–§12.3, §12.5, §12.8 |
-| `recorder` | trace → observations → story feed, reproduce, ktonwatch folded in, the recorder's MCP tools; the kton-recorder extension belongs to it | `recorder/` (`recordermod`, `watch`, `ktonmcp`, `v1`, `shim`, `r`, `python`, `positron`), without `sessionmod` and `workgroup` | `recorder` (today: `recorder` in `claims.allowedModules`) | new §12.10 *The recorder (optional)* |
-| `session` | the session module, the `session.wake` action, the session serve methods; used by lanes and anyone running sessions | `recorder/sessionmod` → `cockpit/sessionmod` (it imports nothing of the recorder) | `session` (today: `session` in `claims.allowedModules`); a machine's sessions stay in the instance's own `config.json` | new §12.9 *Sessions (optional)*, written with cockpit-runtime after this ADR |
-| `listen` | the listener (ADR-026), as today | `cockpit/listenmod` | `listen` (as today) | §12.7 |
-| `index` | the derived index and SPARQL over it (ADR-012), as today | `cockpit/indexmod` | `index` (as today) | §12.4, §12.6 |
+| core | reading and writing plankton and nekton, the verbs, the git backend; proposed with it: the `local` backend and the `container` executor publish runs a command in (ADR-003) | `cockpit/`, `cockpit/backend/git`, `cockpit/backend/local`, `cockpit/executor/container` (unchanged) | the core's own: `repo`, `persist`, `claims`, `execution`, `verbs`, … | SPEC §5 to SPEC §9, SPEC §12.1 to SPEC §12.3, SPEC §12.5, SPEC §12.8 |
+| `recorder` | trace → observations → story feed, reproduce, ktonwatch folded in, the recorder's MCP tools; the kton-recorder extension belongs to it | `recorder/` (`recordermod`, `watch`, `ktonmcp`, `v1`, `shim`, `r`, `python`, `positron`), without `sessionmod` and `workgroup` | `recorder` (today: `recorder` in `claims.allowedModules`) | new SPEC §12.10 *The recorder (optional)* |
+| `session` | the session module, the `session.wake` action, the session serve methods; used by lanes and anyone running sessions | `recorder/sessionmod` → `cockpit/sessionmod` (it imports nothing of the recorder) | `session` (today: `session` in `claims.allowedModules`); a machine's sessions stay in the instance's own `config.json` | new SPEC §12.9 *Sessions (optional)*, written with cockpit-runtime after this ADR |
+| `listen` | the listener (ADR-026), as today | `cockpit/listenmod` | `listen` (as today) | SPEC §12.7 |
+| `index` | the derived index and SPARQL over it (ADR-012), as today | `cockpit/indexmod` | `index` (as today) | SPEC §12.4, SPEC §12.6 |
 
 The other units `cockpit/defaults` links today are modules in the same sense, each under its catalog name, and are
 held to the same rules; MH's decision names no preset for them beyond `full` (open question 2):
@@ -365,7 +365,7 @@ The moves are cockpit-runtime's to plan and make (none before this ADR is accept
   where on); `module.off`; `cockpit build` and its refusals (`build.unknown`, `build.nogo`, `build.check`).
 - SPEC §8.1: `module.absent`'s reason names the presets and `cockpit build --with`.
 - SPEC §12.5: module events on the hosting process; the module HTTP handlers' mount point.
-- SPEC §12.9 (new): the session module; §12.10 (new): the recorder module (with cockpit-runtime).
+- SPEC §12.9 (new): the session module; SPEC §12.10 (new): the recorder module (with cockpit-runtime).
 - SPEC §5 and `cockpit.config.schema.json`: the core's sections only; each module's fragment (section 1.2).
 - ADR-015 section 1, ADR-026 section 1: the gate they define is the rule of section 7.
 - ADR-005: a libcockpit (`-buildmode=c-shared`) or WASM build is a generated build with its own unit list and its
