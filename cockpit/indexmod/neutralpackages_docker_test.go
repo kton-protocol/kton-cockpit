@@ -302,6 +302,9 @@ func TestNeutralPackages_LaneNewFor(t *testing.T) {
 	subject := publishOne(t, n.r).FotonID
 	inArea := n.say(t, "lead", "opens", subject, map[string]string{"title": "in review", "area": "review"})
 	other := n.say(t, "lead", "opens", subject, map[string]string{"title": "in review-ui", "area": "review-ui"})
+	// an area name inside one of the lane's (doc in docs): a substring match would make it the lane's
+	inDoc := n.say(t, "lead", "opens", subject, map[string]string{"title": "in doc", "area": "doc"})
+	n.say(t, "", "posts", inDoc, map[string]string{"text": "about doc"})
 	toKey := n.say(t, "", "posts", other, map[string]string{"text": "for alpha by key id", "to": strings.ToUpper(n.peer)})
 	toLabel := n.say(t, "", "posts", other, map[string]string{"text": "for alpha by label", "to": "peer-claims"})
 	n.say(t, "", "posts", other, map[string]string{"text": "for someone else", "to": "lead-claims"})

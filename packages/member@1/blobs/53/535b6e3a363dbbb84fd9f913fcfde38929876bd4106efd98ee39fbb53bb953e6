@@ -1,0 +1,19 @@
+PREFIX nk:   <https://kton.dev/v/>
+PREFIX mb:   <https://kton.dev/v/member/>
+PREFIX lab:  <https://kton.dev/v/lab/>
+PREFIX dct:  <http://purl.org/dc/terms/>
+PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+# The current member claim one key signed: $KEY (plain --bind) is its key id, 16 hex. $TIER (optional) narrows
+# it to one tier. Columns as members.
+SELECT ?signer ?branch ?state ?tier ?by ?member ?note ?when ?c WHERE {
+  ?c nk:predicate mb:member ; nk:about ?member ; lab:branch ?branch ; nk:signer ?signer ; dct:created ?when .
+  FILTER (?member = ?signer)  # a member says its own branch: another key's word about it is not a membership
+  FILTER (BOUND(?KEY) && LCASE(STR(?signer)) = CONCAT("https://kton.dev/agent/", LCASE(?KEY)))
+  FILTER NOT EXISTS { ?c nk:replacedBy ?later }
+  OPTIONAL { ?signer nk:tier ?tier }
+  FILTER (!BOUND(?TIER) || ?tier = ?TIER)
+  OPTIONAL { ?c lab:state ?st }
+  BIND (COALESCE(STR(?st), "active") AS ?state)
+  OPTIONAL { ?c lab:note ?note }
+  OPTIONAL { ?signer rdfs:label ?by }
+} ORDER BY ?when ?c

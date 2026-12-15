@@ -1,0 +1,13 @@
+{
+  "name": "reviews",
+  "target": "claim",
+  "predicate": "https://kton.dev/v/threads/reviews",
+  "note": "A review on the thread of what ref names (<repo>@<40-hex>). replaces names a claim it supersedes; the superseded claim stays in the record.",
+  "fields": {
+    "verdict": {"type": "enum", "values": ["accept", "changes", "reject"], "required": true},
+    "ref": {"type": "string", "required": true},
+    "as": {"type": "string", "required": false},
+    "text": {"type": "string", "required": false},
+    "replaces": {"type": "ref", "required": false}
+  }
+}

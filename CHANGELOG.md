@@ -15,7 +15,8 @@
   `routes` (`AREA`, whole names: a clash is two rows, a gap none) and `new-for` (what is new for a lane, from its
   claim's areas and key); member@1 brings the member claim, the read list for recorder users, counted only about
   its own signer, and `members`, `member` (`KEY`). Each README lists the columns. They read
-  only their own predicates. Shipped as sources: the sealed builds wait for the kton-cockpit package key.
+  only their own predicates. Sources in `packages/<name>/`, the builds sealed with the kton-cockpit package key `f0e3240cff7089ab` beside them in
+  `packages/<name>@1/` (as listen's): threads `fe5e01c3…`, decisions `8c860c9a…`, lane `758de84f…`, member `435734c0…`.
 - **Plankton goes to main** ([ADR-034](docs/decisions/adr-034-plankton-goes-to-main.md), SPEC §5.4, SPEC §9.8,
   SPEC §12.1): with `persist.records` (`{"branch": "main"}`, default `main`) every record a branch checkout
   persists also goes to the plankton branch of the bound remote, with no merge: the module `mainline`

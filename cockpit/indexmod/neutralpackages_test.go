@@ -5,9 +5,11 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"sort"
 	"strings"
@@ -21,37 +23,26 @@ import (
 	"github.com/kton-protocol/kton-cockpit/cockpit/workflowmod"
 )
 
-// The conversation packages kton-cockpit ships in packages/ (ADR-035, SPEC §8.11): their sources, read from
-// the repository as they are committed.
+// The conversation packages kton-cockpit ships in packages/ (ADR-035, SPEC §8.11): their sources in
+// packages/<name>/, and beside them the sealed build packages/<name>@1/, read from the repository as committed.
 var neutralPackages = []string{"threads", "decisions", "lane", "member"}
+
+// packageKey is the key id of the kton-cockpit package key, which seals listen@1 and these packages.
+const packageKey = "f0e3240cff7089ab"
 
 func neutralSource(t *testing.T, name string) string {
 	t.Helper()
-	dir, err := filepath.Abs(filepath.Join("..", "..", "packages", name+"@1"))
+	dir, err := filepath.Abs(filepath.Join("..", "..", "packages", name))
 	if err != nil {
 		t.Fatal(err)
 	}
 	return dir
 }
 
-// buildNeutral builds a package's sources into a sealed package with a throwaway key: the shipped key is the
-// maintainers', and what is tested here is what the sources say, not who sealed them. A package with
-// controls is a verticle, the others carry templates and queries only.
-func buildNeutral(t *testing.T, name string) string {
+// sealedNeutral is the shipped, sealed build of a package.
+func sealedNeutral(t *testing.T, name string) string {
 	t.Helper()
-	src := neutralSource(t, name)
-	_, key, err := ed25519.GenerateKey(rand.Reader)
-	need(t, err)
-	out := filepath.Join(t.TempDir(), name)
-	if _, err := os.Stat(filepath.Join(src, "controls")); err == nil {
-		_, _, err = scope.BuildVerticle(out, name, "1", src, key, scope.Options{})
-	} else {
-		_, _, err = scope.BuildTemplates(out, name, "1", filepath.Join(src, "templates"), filepath.Join(src, "queries"), key, scope.Options{})
-	}
-	if err != nil {
-		t.Fatalf("building %s@1: %v", name, err)
-	}
-	return out
+	return neutralSource(t, name) + "@1"
 }
 
 // neutralRepo is a repository with the four packages installed and allowed, and two more keys in tiers of
@@ -90,7 +81,7 @@ func newNeutralRepo(t *testing.T, image string) *neutralRepo {
 	n := &neutralRepo{r: r, c: cockpit.New(cockpit.Start{}), own: core.KeyIDHex(pk), lead: ids["lead"], peer: ids["peer"]}
 	n.ownAgent, n.peerAg = "https://kton.dev/agent/"+n.own, "https://kton.dev/agent/"+n.peer
 	for _, name := range neutralPackages {
-		inst, err := workflowmod.Install(ctx, n.c, workflowmod.InstallRequest{Path: buildNeutral(t, name), Allow: true})
+		inst, err := workflowmod.Install(ctx, n.c, workflowmod.InstallRequest{Path: sealedNeutral(t, name), Allow: true})
 		if err != nil || !inst.Allowed {
 			t.Fatalf("install %s@1 --allow: %+v %v", name, inst, err)
 		}
@@ -111,13 +102,6 @@ func (n *neutralRepo) say(t *testing.T, who, template, subject string, fields ma
 // Each package builds, passes ktonpkg's structural check, installs and is allowed, and every template signs:
 // the packages are packages like any other (SPEC §8.11). Values outside an enum are refused.
 func TestNeutralPackages_InstallAndSignWithEveryTemplate(t *testing.T) {
-	for _, name := range neutralPackages {
-		p, err := scope.Open(buildNeutral(t, name))
-		need(t, err)
-		if probs := p.Verify(); len(probs) > 0 {
-			t.Fatalf("%s@1 fails ktonpkg's structural check: %v", name, probs)
-		}
-	}
 	n := newNeutralRepo(t, "")
 	subject := publishOne(t, n.r).FotonID
 	root := n.say(t, "lead", "opens", subject, map[string]string{"title": "a question", "area": "review", "window": "P1D"})
@@ -165,7 +149,7 @@ func TestNeutralPackages_InstallAndSignWithEveryTemplate(t *testing.T) {
 // decisions@1 declares exactly one control of kind decision, decide, which signs decides; withdraw signs
 // withdraws and is not a decision, so a window finds the decide control by its kind alone (ADR-035 section 3).
 func TestNeutralPackages_DecisionsHasOneDecisionControl(t *testing.T) {
-	p, err := scope.Open(buildNeutral(t, "decisions"))
+	p, err := scope.Open(sealedNeutral(t, "decisions"))
 	need(t, err)
 	rev, _, err := p.Sealed()
 	need(t, err)
@@ -185,7 +169,7 @@ func TestNeutralPackages_DecisionsHasOneDecisionControl(t *testing.T) {
 	}
 	for _, name := range []string{"threads", "lane", "member"} {
 		if _, err := os.Stat(filepath.Join(neutralSource(t, name), "controls")); err == nil {
-			t.Errorf("%s@1 brings controls: only decisions@1 does", name)
+			t.Errorf("%s brings controls: only decisions does", name)
 		}
 	}
 }
@@ -277,5 +261,80 @@ func need(t *testing.T, err error) {
 	t.Helper()
 	if err != nil {
 		t.Fatal(err)
+	}
+}
+
+// The shipped builds are the sources sealed with the kton-cockpit package key: each passes ktonpkg's check, has
+// one revision, 1, whose seal verifies under that key alone, and brings exactly the templates, queries and
+// controls its sources hold, byte for byte. Each installs as it is; admitting it stays the operator's
+// --allow, as for listen@1 (SPEC §8.1).
+func TestNeutralPackages_TheSealedBuildsAreTheSourcesSealedWithThePackageKey(t *testing.T) {
+	for _, name := range neutralPackages {
+		p, err := scope.Open(sealedNeutral(t, name))
+		need(t, err)
+		if probs := p.Verify(); len(probs) > 0 {
+			t.Fatalf("%s@1 fails ktonpkg's structural check: %v", name, probs)
+		}
+		if p.Name != name {
+			t.Errorf("%s@1 is the package %q", name, p.Name)
+		}
+		rev, seal, err := p.Sealed()
+		need(t, err)
+		if rev.Label != "1" || seal.Signer != packageKey {
+			t.Errorf("%s@1: revision %q sealed by %q, want revision 1 sealed by %s", name, rev.Label, seal.Signer, packageKey)
+		}
+		keys, err := os.ReadDir(filepath.Join(sealedNeutral(t, name), "keys"))
+		need(t, err)
+		if len(keys) != 1 || keys[0].Name() != packageKey+".pub" {
+			t.Errorf("%s@1 carries the keys %v, want only %s.pub", name, keys, packageKey)
+		}
+		src := neutralSource(t, name)
+		for _, part := range []struct {
+			dir, ext string
+			get      func() (map[string][]byte, error)
+		}{{"templates", ".json", rev.Templates}, {"queries", ".rq", rev.Queries}} {
+			got, err := part.get()
+			need(t, err)
+			files, _ := filepath.Glob(filepath.Join(src, part.dir, "*"+part.ext))
+			if len(got) != len(files) {
+				t.Errorf("%s@1 brings %d %s, its sources hold %d: rebuild it", name, len(got), part.dir, len(files))
+			}
+			for _, f := range files {
+				want, err := os.ReadFile(f)
+				need(t, err)
+				if b, ok := got[strings.TrimSuffix(filepath.Base(f), part.ext)]; !ok || string(b) != string(want) {
+					t.Errorf("%s@1 does not bring %s/%s as written: rebuild it", name, part.dir, filepath.Base(f))
+				}
+			}
+		}
+		cs, err := rev.Controls()
+		need(t, err)
+		files, _ := filepath.Glob(filepath.Join(src, "controls", "*.json"))
+		if len(cs) != len(files) {
+			t.Errorf("%s@1 brings %d controls, its sources hold %d: rebuild it", name, len(cs), len(files))
+		}
+		for _, f := range files {
+			b, err := os.ReadFile(f)
+			need(t, err)
+			var want scope.Control
+			need(t, json.Unmarshal(b, &want))
+			if got, ok := cs[strings.TrimSuffix(filepath.Base(f), ".json")]; !ok || !reflect.DeepEqual(got, want) {
+				t.Errorf("%s@1 does not bring controls/%s as written: rebuild it", name, filepath.Base(f))
+			}
+		}
+	}
+
+	r := testrepo.New(t)
+	r.Use(t)
+	c := cockpit.New(cockpit.Start{})
+	for _, name := range neutralPackages {
+		inst, err := workflowmod.Install(context.Background(), c, workflowmod.InstallRequest{Path: sealedNeutral(t, name)})
+		if err != nil || inst.Allowed {
+			t.Fatalf("install %s@1 without --allow: want it installed, not admitted: %+v %v", name, inst, err)
+		}
+	}
+	if _, err := c.Say(context.Background(), cockpit.SayRequest{Subject: "urn:kton:lane:a", Template: "lane",
+		Fields: map[string]string{"session": "a", "key": packageKey, "branch": "a", "areas": "a"}}); err == nil {
+		t.Error("say lane before lane@1 is admitted: want it refused")
 	}
 }
