@@ -232,6 +232,22 @@
   `nk:loadedAt`, `nk:path`, `nk:loadedAs`) and which terms are the kernel's; SPEC §12.7's rule template needs
   `on` and `value`, plus `workflow` and `hole` or `action`.
 
+## v0.5.35 — 2026-12-15
+
+v0.5.34 with the session module as main has it, for a window that must never start a session itself. Only
+`recorder/sessionmod` changes: it is main's `cockpit/sessionmod` at 1b98e584, file for file. kton stays pinned at
+v0.5.6, ktonpkg at v0.12.0. Each change was reviewed by kton-review in its PR.
+
+### Added
+
+- `KTON_SESSION_NO_START`: a cockpit in a window never starts a session; the handover refuses at once too (#654).
+- A session home's env, for tmux starts and for the window that opens a session; its `HOME` is where claude's
+  transcripts and trust are read (#655).
+
+### Fixed
+
+- A turn that ends on an API error (`StopFailure`) frees the session (#639).
+
 ## v0.5.34 — 2026-12-15
 
 v0.5.33 plus #697 only, for a window that opens sessions from the session tree: a session's node in the tree
