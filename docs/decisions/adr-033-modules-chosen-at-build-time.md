@@ -111,7 +111,7 @@ held to the same rules; MH's decision names no preset for them beyond `full` (op
 | `tool`, `push` | `cockpit/tool`, `cockpit/pushmod` | module | tool packages; `claims.allowedModules` |
 | `build` | `cockpit/buildmod` (new, section 3) | module | nothing (it touches no repository) |
 | `asif` | `cockpit/toolshim` + the command `cockpit asif` (today `cockpit/cli/shimcmd.go`, `cockpit shim`; renamed by cleanup decision 10, `shim` an alias for one release) | module | `shims` (as today) |
-| `rays` | backend-neutral rays (cleanup decision 9); ADR-036 brings it | module | as ADR-036 says |
+| `ray` | backend-neutral rays (cleanup decision 9), ADR-036 (accepted 15.12.); needs `packages` and `vocab` | module | `ray` (ADR-036) |
 
 **The tool shim is a unit of its own, `asif`.** Today `cockpit/cli` imports `cockpit/toolshim` (`shimcmd.go`), which
 imports `cockpit/toolcall`, so every binary carries the shim dispatcher and the tool-call key and content store.
@@ -123,9 +123,8 @@ calls through the same key and store. Sessions do not use it, so `lanes` does no
 calling environment runs under a tool's name (`cmd/cockpit-shim`, like the recorder's `kton-call`) goes with
 cockpit-runtime's point B (open question 3).
 
-**Rays** become a backend-neutral cockpit module (cleanup decision 9). ADR-036 (drafted in parallel, branch
-`cockpit/adr-rays`) defines it; this ADR only places it: catalog name `rays`, proposed preset `full`, and `lanes`
-or `recorder` only if ADR-036 says so.
+**Rays** become a backend-neutral cockpit module (cleanup decision 9). ADR-036 defines it; MH accepted it on
+15.12. with its presets (kton-coordination be118019): catalog name `ray`, in `recorder` and `full`.
 
 `listen` needs `vocab` (a rule's template comes from a package, ADR-026 section 2) and `packages` (a rule runs an
 installed workflow); the catalog says so in `needs`, so a build with `listen` gets both.
@@ -271,9 +270,9 @@ The released presets (MH, 15.12.):
 | preset | modules | released |
 |---|---|---|
 | `minimal` | core (`git`, `local`, `container`) | yes |
-| `recorder` | core + `recorder` + `asif` | yes |
+| `recorder` | core + `recorder` + `asif` + `ray` (+ `packages`, `vocab`, which `ray` needs; ADR-036) | yes |
 | `lanes` | core + `session` + `listen` + `index` (+ `vocab`, `packages`, which `listen` needs) | yes |
-| `full` | every unit in the catalog: the above + `asif`, `github`, `host`, `anchor`, `material`, `tool`, `push`, `build`, and `rays` once ADR-036 is accepted | yes |
+| `full` | every unit in the catalog: the above + `asif`, `github`, `host`, `anchor`, `material`, `tool`, `push`, `build` | yes |
 
 No preset carries both the recorder and the session module except `full`: a recorder user never gets lanes parts
 and a lane never carries the recorder. `standard`, `session` and `ktonwatch` are not presets: today's
