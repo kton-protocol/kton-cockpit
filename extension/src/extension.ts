@@ -3,6 +3,7 @@
 // extension (its own `kton.` commands and `kton` view container) can run beside it.
 
 import { OpenedRefs, type RefPickItem } from "./ui/refs.js";
+import { endIfMarked } from "./sessions/end-process.js";
 // what the person opened lives as long as the extension: a rebuild of the workbench (a settings change) gets it again; never written to disk
 const openedRefs = new OpenedRefs();
 import { lateNotice } from "./transport/late.js";
@@ -681,14 +682,24 @@ class VsHost implements UiHost {
     const shell = process.env["SHELL"] || "/bin/sh";
     const term = vscode.window.createTerminal({ name: o.title, cwd: o.cwd, shellPath: shell, shellArgs: ["-lc", 'exec "$0" "$@"', o.program, ...o.args], location: vscode.TerminalLocation.Editor, iconPath: new vscode.ThemeIcon("comment-discussion"), isTransient: true });
     term.show();
-    const closed: Array<() => void> = [];
+    const closed: Array<(exit: import("./sessions/open-tabs.js").TabExit) => void> = [];
     const sub = vscode.window.onDidCloseTerminal((t) => {
       if (t !== term) return;
       sub.dispose();
-      for (const f of closed) f();
+      const exit = { code: t.exitStatus?.code, by: t.exitStatus?.reason === vscode.TerminalExitReason.Process ? ("process" as const) : ("closed" as const) };
+      for (const f of closed) f(exit);
     });
     return { pid: Promise.resolve(term.processId), close: () => term.dispose(), onClosed: (f) => void closed.push(f) };
   }
+  /** End a session tab's process a reload left running: only while its command line still names the conversation (a pid can be reused). */
+  endTabProcess(pid: number, mark: string): import("./sessions/open-tabs.js").Ended {
+    return endIfMarked(pid, mark);
+  }
+  /** The session tabs' processes, in this window's workspace state (never a registry). */
+  readonly tabRecords = {
+    get: (): import("./sessions/open-tabs.js").TabRecords => (this.ctx.workspaceState.get("kton.sessionTabs") as import("./sessions/open-tabs.js").TabRecords | undefined) ?? {},
+    set: (v: import("./sessions/open-tabs.js").TabRecords): void => void this.ctx.workspaceState.update("kton.sessionTabs", v),
+  };
   log(line: string): void {
     this.out.appendLine(`${new Date().toISOString()} ${line}`);
   }

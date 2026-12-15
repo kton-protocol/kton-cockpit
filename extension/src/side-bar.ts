@@ -473,6 +473,11 @@ export class SideBar {
     );
   }
 
+  /** A session moved (a tab opened or closed, a take ended): the trees that show sessions are read again now. */
+  async refreshSessions(): Promise<void> {
+    await Promise.all(this.slots.map((s, n) => (s?.placed.tree.bySurface ? this.refresh(n) : undefined)));
+  }
+
   /** The surface or a hold changed: the trees are drawn again from the rows they have. */
   rescope(): void {
     if (this.slots.some((s) => s?.placed.tree.bySurface)) this.render();

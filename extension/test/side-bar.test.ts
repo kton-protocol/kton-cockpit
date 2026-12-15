@@ -162,7 +162,7 @@ class Clk implements Clock {
 }
 const tick = () => new Promise<void>((r) => setImmediate(r));
 
-function bar(opts: { rows?: () => unknown; acts?: TreeAct[]; mapped?: string[]; result?: () => Promise<HostRunResult>; picks?: Array<number | undefined>; onPick?: (n: number) => void | Promise<void> } = {}) {
+function bar(opts: { bySurface?: string; rows?: () => unknown; acts?: TreeAct[]; mapped?: string[]; result?: () => Promise<HostRunResult>; picks?: Array<number | undefined>; onPick?: (n: number) => void | Promise<void> } = {}) {
   const picked: Array<{ title: string; items: readonly PickItem[] }> = [];
   const clock = new Clk();
   const shown: Array<ReadonlyArray<SlotView | undefined>> = [];
@@ -170,7 +170,7 @@ function bar(opts: { rows?: () => unknown; acts?: TreeAct[]; mapped?: string[]; 
   const config: HostConfig = { ...cfgOf(...(opts.mapped ?? ["stop"])), sources: new Map([["p/sessions", { argv: ["cat"], env: {} }]]) };
   const sources = new HostSources({ config: () => config, capture: async () => ({ ok: true, stdout: JSON.stringify(opts.rows ? opts.rows() : ROWS) }), clock });
   const host: HostBackend = { ...hostOf(config), exec: async (c) => (runs.push([...c.argv]), opts.result ? opts.result() : { ok: true, line: "stopped a" }), sources };
-  const p = placed({ acts: opts.acts ?? [act({ id: "stop", label: "Stop", confirm: true })], tree: { label: "name", description: "state", badge: { count: "rows", where: { column: "owner", in: ["$me"] } } }, source: { package: "p", id: "sessions", format: "rows", columns: ["name", "state", "surface", "owner"] } });
+  const p = placed({ acts: opts.acts ?? [act({ id: "stop", label: "Stop", confirm: true })], tree: { label: "name", description: "state", badge: { count: "rows", where: { column: "owner", in: ["$me"] } }, ...(opts.bySurface ? { bySurface: opts.bySurface } : {}) }, source: { package: "p", id: "sessions", format: "rows", columns: ["name", "state", "surface", "owner"] } });
   const logs: string[] = [];
   const sb = new SideBar({
     source: { placedTrees: async () => [p], treeRows: async (x) => (x.source ? await sources.answer(x.source).then((a) => (a.ok && a.format === "rows" ? { ok: true as const, rows: a.rows } : { ok: false as const, why: "x" })) : { ok: false, why: "no" }) },
@@ -534,4 +534,23 @@ test("session tabs: a session open here says so in its description, in place of 
 test("session tabs: the pick items say what each does and its command line", () => {
   assert.deepEqual(tabPickItem("s-a", "lane-a", false, "window-a"), { label: "Open in a tab", description: "Stops lane-a in tmux and continues its conversation here", detail: "CLI: cockpit session take s-a --as window-a; cockpit session open s-a" });
   assert.equal(tabPickItem("s-a", "lane-a", true, "w").label, "Hand back to tmux");
+});
+
+test("a session moved (a tab closed, a take ended): a tree naming its session column reads its rows again; other trees do not", async () => {
+  let state = "stopped";
+  const rows = () => ROWS.map((r) => (r.name === "a" ? { ...r, state } : r));
+  const b = bar({ rows, bySurface: "name" });
+  await b.sb.sync();
+  await tick();
+  assert.equal(b.last()?.nodes[0]?.description, "stopped");
+  // the lane is back in tmux: the module says idle now
+  state = "idle";
+  await b.sb.refreshSessions();
+  assert.equal(b.last()?.nodes[0]?.description, "idle");
+  const other = bar({ rows });
+  await other.sb.sync();
+  await tick();
+  state = "busy";
+  await other.sb.refreshSessions();
+  assert.equal(other.last()?.nodes[0]?.description, "idle", "a tree without a session column is not read again");
 });

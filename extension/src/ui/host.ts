@@ -142,6 +142,10 @@ export interface UiHost {
   warning?(text: string): void;
   /** A tab in the editor area running a program in a folder (a session opened here, src/sessions/open-tabs.ts). */
   sessionTab?(o: { title: string; tooltip: string; cwd: string; program: string; args: readonly string[] }): import("../sessions/open-tabs.js").OpenedTab;
+  /** End a session tab's process a reload left, only while its command line names the conversation (src/sessions/end-process.ts). */
+  endTabProcess?(pid: number, mark: string): import("../sessions/open-tabs.js").Ended;
+  /** The session tabs' processes this window remembers (its own state). */
+  readonly tabRecords?: { get(): import("../sessions/open-tabs.js").TabRecords; set(v: import("../sessions/open-tabs.js").TabRecords): void };
   /** Run another extension's command if that extension is installed; false if it is not. */
   runExternal(extensionId: string, command: string): Promise<boolean>;
 }
