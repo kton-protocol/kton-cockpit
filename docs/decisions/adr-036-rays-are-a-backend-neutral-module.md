@@ -257,20 +257,17 @@ section 2). (Open question 4.)
 **8.1 What the improve source is.** Two registrations, both in cockpit-improve (package `improve`, beside the
 backend), for repo mode `improve` and federation kind `improve`:
 
-- `RaySource` (improve). ~~`Executions` maps end points to **records in the cockpit's union** and lets the module
-  read the execution from each record~~ **`Resolve` maps end points to record ids in the cockpit's union; the
-  module walks upstream by `lineage` and reads each execution from the verified record** *(changed by
-  kton-cockpit after kton-review F1, please confirm)*. It only maps; it computes no foton and no execution.
-  End points it accepts besides foton ids and files: `ST-<n>`, an entity id or a step resource id. These resolve
-  through the record rebuilt from that step or published as it (today's `improve.Resolver.Record`, the same
-  mapping the recorder's check-out uses). ~~It then walks upstream by `lineage`, not by improve's workflow
-  graph.~~ *(the walk is the module's, section 3; changed by kton-cockpit after kton-review F1, please confirm)*
-- `RecordForm` (improve) *(added by kton-cockpit after kton-review F1, please confirm)*: the pure reader of form
-  (b) (point 2), today's `ExecutionOfFoton`, registered with `raymod.RegisterForm` for as long as form (b) is
-  written.
-  `Fetch` gives bytes by hash from the improve file versions the records' locators name (kton-locator/v1
-  material, `improve+<API root>/<entityVersionId>`, as the backend's `Fetch` does today), then the step
-  inventories (today's `FetchFromSteps`).
+- `RaySource` (improve). `Resolve` maps end points to record ids in the cockpit's union; the module walks
+  upstream by `lineage` and reads each execution from the verified record. The source only maps; it computes no
+  foton and no execution. End points it accepts besides foton ids and files: `ST-<n>`, an entity id or a step
+  resource id. These resolve through the record rebuilt from that step or published as it (today's
+  `improve.Resolver.Record`, the same mapping the recorder's check-out uses). `Fetch` gives bytes by hash from
+  the improve file versions the records' locators name (kton-locator/v1 material, `improve+<API
+  root>/<entityVersionId>`, as the backend's `Fetch` does today), then the step inventories (today's
+  `FetchFromSteps`).
+- `RecordForm` (improve): the pure reader of form (b) (point 2), today's `ExecutionOfFoton`, registered with
+  `raymod.RegisterForm` for as long as form (b) is written. The module calls it on a verified record; it reads
+  nothing else.
 - `RayTarget` (improve). `Install` uploads the payload into an improve folder under the repository root and wires
   an improve template to it, holes open (today's `InstallPackage`, ported to `scope.Package`). `Export` reads an
   improve template back as a package (today's `ExportPackage`, ported).
@@ -299,14 +296,12 @@ backend), for repo mode `improve` and federation kind `improve`:
      R/eda.R"`), and what `rebuild` makes from a step (kind `improve/step`, descriptor `cmd` = the step's
      `kton.call`, plus `step`, `entity`, `foton`). This is the git form: the module's `executionOf` reads it, and
      the improve source uses that reader rather than a copy (PRINCIPLES.md 5). **Asked of kton-cockpit:** export
-     it from `raymod`, or have `Executions` return record ids instead of executions. **Answer (kton-cockpit,
-     after kton-review F1, please confirm):** record ids. The source's `Resolve` returns them and the module
-     reads form (a) itself (section 3).
+     it from `raymod`, or have the source return record ids instead of executions. **Answer:** record ids. The
+     source's `Resolve` returns them and the module reads form (a) itself (section 3).
    - **(b) The tool's form:** `command.file` plus `command.args` with `<command-file>` and slots without `./`.
      Only `FotonOfStep`/`FotonRecorder` write it (bridge-computed and `Realize` runs) and, once built, converted
-     native runs. Here `ExecutionOfFoton` stays the reader, in the improve source, ~~(inside `Executions`)~~ as a
-     pure `RecordForm` the module calls on the verified record *(changed by kton-cockpit after kton-review F1,
-     please confirm)*.
+     native runs. Here `ExecutionOfFoton` stays the reader, as the improve source's pure `RecordForm`, which the
+     module calls on the verified record.
    - **Proposal:** converted and `Realize` runs are written in form (a) once they sign through the core: the call
      with the command file's path, the image as `execution.entrypoint`. Then form (b) goes, and one reader is
      left.
