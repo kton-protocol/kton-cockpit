@@ -2543,7 +2543,7 @@ reads it again from the start.
 > `TestRegistryFiles_AnExistingRepositoryIsBroughtUpToDateWithItsNextWrite`,
 > `TestRegistryFiles_SyncBringsAnOlderRepositoryUpToDateFirst`, `TestKeepRegistryMergeable_CommitsTheChangeAlone`,
 > `TestRegistryFiles_TwoBranchesPublishesMergeCleanly`, `TestRegistryFiles_TheFeedReadsAStoreWithoutItsNumbering`,
-> `TestListen_PullsGitSourcesOnItsOwn`.
+> `TestListen_PullsGitSourcesOnItsOwn`, `TestGit_ASourceWithoutItsNumberingIsNumberedInTheCache`.
 
 What the store holds of a path is a Go API, `Cockpit.Status(paths)` (`cockpit.StatusOf` over a loaded
 configuration): per repo-relative path, in the order asked, `untracked`, `durable` or `changed`, as the backend's
