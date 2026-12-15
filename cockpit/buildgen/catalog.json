@@ -18,6 +18,7 @@
     "push":      {"path": "github.com/kton-protocol/kton-cockpit/cockpit/pushmod", "port": "module"},
     "listen":    {"path": "github.com/kton-protocol/kton-cockpit/cockpit/listenmod", "port": "module", "needs": ["vocab", "packages"]},
     "index":     {"path": "github.com/kton-protocol/kton-cockpit/cockpit/indexmod", "port": "module"},
+    "mainline":  {"path": "github.com/kton-protocol/kton-cockpit/cockpit/mainlinemod", "port": "module"},
     "build":     {"path": "github.com/kton-protocol/kton-cockpit/cockpit/buildmod", "port": "module"},
     "asif":      {"path": "github.com/kton-protocol/kton-cockpit/cockpit/asif", "port": "library",
                   "note": "cockpit/cli still imports it (cockpit/cli/asifcmd.go) until the command moves into the module (ADR-033 section 11), so every build carries it today"},
@@ -27,8 +28,8 @@
   },
   "presets": {
     "minimal":  ["git", "local", "container"],
-    "recorder": ["minimal", "recorder", "asif"],
-    "lanes":    ["minimal", "session", "listen", "index"],
+    "recorder": ["minimal", "recorder", "asif", "mainline"],
+    "lanes":    ["minimal", "session", "listen", "index", "mainline"],
     "full":     ["*"]
   },
   "platforms": ["linux/amd64", "linux/arm64", "darwin/amd64", "darwin/arm64", "windows/amd64"]

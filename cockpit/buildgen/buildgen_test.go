@@ -114,9 +114,8 @@ func TestCatalog_EveryUnitIsAPackageOfItsModuleAndItsNeedsClose(t *testing.T) {
 		if u.Port == PortModule && !strings.Contains(src.String(), "module.Register(") {
 			t.Errorf("unit %s: %s registers no module.Module", u.Name, u.Path)
 		}
-		if u.Port == PortModule && !strings.Contains(src.String(), `"`+u.Name+`"`) {
-			t.Errorf("unit %s: %s does not name itself %q", u.Name, u.Path, u.Name)
-		}
+		// That it registers under its name is checked on the built binaries (TestBuild_EveryPresetMainHoldsItsPreset):
+		// the name may come from a constant elsewhere (mainline's is recordhook.Mainline).
 		cmd := exec.Command("go", "list", "-deps", u.Path)
 		cmd.Dir, cmd.Env = modDir, append(os.Environ(), "GOWORK=off")
 		out, err := cmd.Output()
@@ -133,6 +132,21 @@ func TestCatalog_EveryUnitIsAPackageOfItsModuleAndItsNeedsClose(t *testing.T) {
 					t.Errorf("unit %s imports %s (%s), which its needs do not hold", u.Name, o.Name, dep)
 				}
 			}
+		}
+	}
+}
+
+// Every unit cockpit/defaults links is a unit of the catalog, so a module added there (as mainline was) cannot
+// be left out of every preset by being left out of the catalog.
+func TestCatalog_HoldsEveryUnitTheDefaultsLink(t *testing.T) {
+	c := catalog(t)
+	out, err := exec.Command("go", "list", "-f", `{{join .Imports "\n"}}`, Root+"/cockpit/defaults").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range strings.Fields(string(out)) {
+		if !slices.ContainsFunc(c.Units, func(u Unit) bool { return u.Path == p }) {
+			t.Errorf("cockpit/defaults links %s, which is no unit of the catalog", p)
 		}
 	}
 }
@@ -201,8 +215,15 @@ func TestResolve_APresetPlusChanges(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(r.Names(), []string{"asif", "container", "git", "local", "recorder"}) || slices.Contains(r.Names(), "session") {
+	if !slices.Equal(r.Names(), []string{"asif", "container", "git", "local", "mainline", "recorder"}) || slices.Contains(r.Names(), "session") {
 		t.Errorf("recorder: %v", r.Names())
+	}
+	r, err = c.Resolve(Spec{Preset: "lanes"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(r.Names(), []string{"container", "git", "index", "listen", "local", "mainline", "packages", "session", "vocab"}) {
+		t.Errorf("lanes: %v", r.Names())
 	}
 	r, err = c.Resolve(Spec{Preset: "full"})
 	if err != nil {
@@ -278,18 +299,18 @@ func TestCheck_RefusesABinaryThatDoesNotHoldWhatWasAsked(t *testing.T) {
 		}
 		return b.String()
 	}
-	good := `{"preset":"lanes","modules":["container","git","index","listen","local","packages","session","vocab"]}`
-	all := usage("index", "listen", "packages", "session")
+	good := `{"preset":"lanes","modules":["container","git","index","listen","local","mainline","packages","session","vocab"]}`
+	all := usage("index", "listen", "mainline", "packages", "session")
 	if err := Check(r, []byte(good), all); err != nil {
 		t.Fatalf("a binary that holds the build: %v", err)
 	}
 	for name, c := range map[string]struct{ v, usage, says string }{
 		"another preset":        {strings.Replace(good, `"lanes"`, `"custom"`, 1), all, `preset "custom"`},
-		"no preset":             {`{"modules":["container","git","index","listen","local","packages","session","vocab"]}`, all, `preset ""`},
+		"no preset":             {`{"modules":["container","git","index","listen","local","mainline","packages","session","vocab"]}`, all, `preset ""`},
 		"a module fewer":        {strings.Replace(good, `"index",`, ``, 1), all, "it lists modules"},
 		"unsorted":              {strings.Replace(good, `"container","git"`, `"git","container"`, 1), all, "it lists modules"},
-		"not registered":        {good, usage("listen", "packages", "session"), "no module registers as index"},
-		"registered, not asked": {good, usage("index", "listen", "packages", "session", "recorder"), "module recorder is registered but not in the build"},
+		"not registered":        {good, usage("listen", "mainline", "packages", "session"), "no module registers as index"},
+		"registered, not asked": {good, usage("index", "listen", "mainline", "packages", "session", "recorder"), "module recorder is registered but not in the build"},
 		"no JSON":               {`cockpit v1`, all, "no JSON"},
 	} {
 		r := wantRefusal(t, Check(r, []byte(c.v), c.usage), "build.check")

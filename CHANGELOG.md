@@ -33,8 +33,8 @@
   `Write`, `Unshared`), which the git backend implements.
 - **Modules chosen at build time: the catalog, presets, one generator** ([ADR-033](docs/decisions/adr-033-modules-chosen-at-build-time.md),
   phase 1; SPEC §6, SPEC §6.3). `cockpit/buildgen/catalog.json` lists every unit (name, import path, Go module,
-  needs) and the presets `minimal` (git, local, container), `recorder` (+ recorder, asif), `lanes` (+ session,
-  listen, index, and vocab and packages, which listen needs) and `full` (every unit; `ray` is named and not
+  needs) and the presets `minimal` (git, local, container), `recorder` (+ recorder, asif, mainline), `lanes`
+  (+ session, listen, index, mainline, and vocab and packages, which listen needs) and `full` (every unit; `ray` is named and not
   buildable until ADR-036's module is built). The presets' mains are generated from it and checked in: `cmd/cockpit`
   (minimal), `presets/lanes/cockpit` (in the root module, with `cockpit/sessionmod`) and
   `recorder/presets/{recorder,full}/cockpit` (in the recorder's Go module); `go generate ./cockpit/buildgen` writes them and a test fails when one differs.
