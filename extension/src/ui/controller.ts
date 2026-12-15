@@ -162,6 +162,8 @@ const THREAD_ENTRY: UiEntry = { package: "workbench", name: "thread", slot: "thr
 
 /** What a refusal before say asks of the person: nothing was signed, the changed thing must be seen again. */
 /** one signature at a time: the second dialog is refused with this */
+/** A session handed back is read again this long after the first re-read: the module may still be starting it in tmux. */
+export const SESSIONS_AGAIN_MS = 3000;
 const ANOTHER_SIGNATURE = "another signature is in progress; sign this one again when it is done.";
 const AGAIN = ". Nothing was signed: open it again and sign again";
 
@@ -298,9 +300,16 @@ export class Workbench {
       const sessionTab = host.sessionTab.bind(host);
       this.tabs = new OpenTabs(
         () => this.t,
-        { openTab: (o) => sessionTab(o), warn: (x) => (host.warning ? host.warning(x) : host.error(x)), status: (x) => host.statusMessage?.(x), log: (l) => host.log(l) },
+        {
+          openTab: (o) => sessionTab(o),
+          warn: (x) => (host.warning ? host.warning(x) : host.error(x)),
+          status: (x) => host.statusMessage?.(x),
+          log: (l) => host.log(l),
+          ...(host.endTabProcess ? { endProcess: host.endTabProcess.bind(host) } : {}),
+          ...(host.tabRecords ? { records: host.tabRecords } : {}),
+        },
         () => this.identity.hintName,
-        () => this.sideBar?.rescope(),
+        () => this.sessionsMoved(),
       );
       void this.t.sessionOpenAvailable?.().then((ok) => {
         this.tabsAvailable = ok;
@@ -322,6 +331,22 @@ export class Workbench {
     this.problems.onChange(() => this.showProblemsItem());
     this.packages.jobsSource = { runs: () => this.runs.rows() as RunRow[], mine: (id) => this.runs.isMine(id), opened: () => { this.runs.opened(); this.showJobsStatus(); } };
     this.packages.problems = this.problems;
+  }
+
+  /**
+   * A tab opened, closed or a take ended: the rows are drawn at once, then the session tree and the Sessions rows are read
+   * again (the module's state moved: a lane handed back runs in tmux again), and once more a little later, when tmux has started it.
+   */
+  private sessionsMoved(): void {
+    this.sideBar?.rescope();
+    const reread = async (): Promise<void> => {
+      if (this.stopped) return;
+      await this.readSurfaces();
+      await this.sideBar?.refreshSessions();
+    };
+    void reread();
+    const again = setTimeout(() => void reread(), SESSIONS_AGAIN_MS);
+    (again as { unref?: () => void }).unref?.();
   }
 
   /** The surfaces the source gives now; none (no source, undefined, an empty list or a failed read): no switch, every area shows. */

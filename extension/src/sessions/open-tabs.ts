@@ -2,7 +2,9 @@
 // to this window (`session open`: the tmux process ends at a clean point, or a refusal says why), and opens a tab that resumes it.
 // Closing the tab, or Hand back to tmux, hands it back: a terminal tab has no panel hook, so the shell calls `session handover
 // --wait-pid` itself, then `session release`; the kept wakes arrive as one look. A window that starts again releases the takes it
-// still holds (by its own identity) with no tab open, so nothing stays held.
+// still holds (by its own identity) with no tab open, so nothing stays held. A tab's process is remembered in the window (its
+// pid and conversation id): a reload does not restore a tab, so the next start ends the process it left (only when its command
+// line still names that conversation), hands the session back and releases the take. Every act and the tab's exit are logged.
 
 import type { Outcome, SessionOpened } from "../transport/port.js";
 import { SESSION_OPEN_UNAVAILABLE } from "../transport/port.js";
@@ -15,12 +17,24 @@ export interface SessionTabCalls {
   sessionRelease?(node: string): Promise<Outcome<unknown>>;
 }
 
-/** A tab the host opened: its process (for --wait-pid), a way to close it, and its closing. */
+/** A tab the host opened: its process (for --wait-pid), a way to close it, and its closing (with the process' exit code when known). */
 export interface OpenedTab {
   readonly pid: Promise<number | undefined>;
   close(): void;
-  onClosed(f: () => void): void;
+  onClosed(f: (exit: TabExit) => void): void;
 }
+
+/** How a tab ended: its process' exit code when known, and whether the process ended by itself or the tab was closed. */
+export interface TabExit {
+  readonly code?: number | undefined;
+  readonly by: "process" | "closed";
+}
+
+/** What ending a remembered process did: ended it, it was gone already, or the pid now runs something else (left alone). */
+export type Ended = "ended" | "gone" | "other";
+
+/** The tab processes this window remembers, by session: kept in the window's own state, never in a registry. */
+export type TabRecords = Record<string, { pid: number; mark: string }>;
 
 /** What the host does for a tab (VS Code: a terminal in the editor area running the program). */
 export interface TabHost {
@@ -28,7 +42,14 @@ export interface TabHost {
   warn(text: string): void;
   status(text: string): void;
   log(line: string): void;
+  /** End a process if its command line still contains `mark` (the conversation id); never another program on a reused pid. */
+  endProcess?(pid: number, mark: string): Ended;
+  /** The window's own record of its tab processes (VS Code: workspace state), so the next start finds what a reload left. */
+  records?: { get(): TabRecords; set(v: TabRecords): void };
 }
+
+/** A tab that ends this soon after it opened, with an error code, failed to start: the person is told (the terminal is gone). */
+export const QUICK_EXIT_S = 15;
 
 /** ui-design's words for a refused open (DESIGN §7b, 11.12.): what the module says, in the person's words. */
 export function refusedOpenText(lane: string, code: string, reason: string): string {
@@ -52,12 +73,16 @@ export const OPEN_HERE = "open in a tab here";
 export class OpenTabs {
   private readonly open = new Map<string, OpenedTab>();
   private readonly closing = new Set<string>();
+  /** the open tabs' processes once known, and when each tab opened */
+  private readonly procs = new Map<string, { pid: number; mark: string }>();
+  private readonly since = new Map<string, number>();
   constructor(
     private readonly calls: () => SessionTabCalls,
     private readonly host: TabHost,
     /** the identity the window takes a session as (shown to other windows as "taken by <who>") */
     private readonly identity: () => string,
     private readonly changed: () => void,
+    private readonly now: () => number = Date.now,
   ) {}
 
   /** Whether this window has the session open in a tab now. */
@@ -71,27 +96,44 @@ export class OpenTabs {
     const c = this.calls();
     if (!c.sessionTake || !c.sessionOpen || !c.sessionRelease) return this.host.warn(`Can't open ${lane} in a tab: this cockpit has no session open`);
     const taken = await c.sessionTake(session, this.identity()).catch((e: unknown) => ({ ok: false as const, refusal: { code: "error", reason: e instanceof Error ? e.message : String(e) } }));
-    if (!taken.ok) return this.host.warn(taken.refusal.code === SESSION_OPEN_UNAVAILABLE ? `Can't open ${lane} in a tab: this cockpit has no session open` : `Can't open ${lane} now: ${taken.refusal.reason}`);
+    if (!taken.ok) {
+      this.host.log(`session ${session}: take refused (${taken.refusal.code}): ${taken.refusal.reason}`);
+      return this.host.warn(taken.refusal.code === SESSION_OPEN_UNAVAILABLE ? `Can't open ${lane} in a tab: this cockpit has no session open` : `Can't open ${lane} now: ${taken.refusal.reason}`);
+    }
     // the module answers the take that already covers the node, whoever made it: only a take of this window on this node is ours to end
     const t = taken.value as { node?: unknown; by?: unknown } | null;
-    if (t?.node !== session || t?.by !== this.identity()) return this.host.warn(`Can't open ${lane} now: it is held by ${typeof t?.by === "string" ? t.by : "another take"}`);
+    if (t?.node !== session || t?.by !== this.identity()) {
+      this.host.log(`session ${session}: already held by ${typeof t?.by === "string" ? t.by : "another take"}${typeof t?.node === "string" && t.node !== session ? ` on ${t.node}` : ""}`);
+      return this.host.warn(`Can't open ${lane} now: it is held by ${typeof t?.by === "string" ? t.by : "another take"}`);
+    }
+    this.host.log(`session ${session}: taken as ${this.identity()}`);
     let opened: Outcome<SessionOpened>;
     try {
       opened = await c.sessionOpen(session);
     } catch (e) {
+      this.host.log(`session ${session}: open failed: ${e instanceof Error ? e.message : String(e)}`);
       await this.release(session);
       return this.host.warn(`Can't open ${lane} now: ${e instanceof Error ? e.message : String(e)}`);
     }
     if (!opened.ok) {
       // nothing is left taken when the module refused
+      this.host.log(`session ${session}: open refused (${opened.refusal.code}): ${opened.refusal.reason}`);
       await this.release(session);
+      this.changed();
       return this.host.warn(refusedOpenText(lane, opened.refusal.code, opened.refusal.reason));
     }
     const o = opened.value;
     const tab = this.host.openTab({ title: lane, tooltip: `${lane} · ${o.program} · ${o.dir}`, cwd: o.dir, program: o.program, args: o.args });
     this.open.set(session, tab);
+    this.since.set(session, this.now());
     this.host.log(`session ${session}: open in a tab here (${o.program} in ${o.dir})`);
-    tab.onClosed(() => void this.handBack(session, lane, tab));
+    void tab.pid.then((pid) => {
+      if (pid === undefined || this.open.get(session) !== tab) return;
+      this.procs.set(session, { pid, mark: o.id });
+      this.remember(session, { pid, mark: o.id });
+      this.host.log(`session ${session}: the tab runs as process ${pid}`);
+    }, () => undefined);
+    tab.onClosed((exit) => void this.handBack(session, lane, tab, exit));
     this.changed();
   }
 
@@ -101,24 +143,46 @@ export class OpenTabs {
   }
 
   /** The tab closed: hand the session back to tmux and end the take; the kept wakes arrive as one look. */
-  private async handBack(session: string, lane: string, tab: OpenedTab): Promise<void> {
+  private async handBack(session: string, lane: string, tab: OpenedTab, exit: TabExit = { by: "closed" }): Promise<void> {
     if (this.closing.has(session)) return;
     this.closing.add(session);
     try {
-      const c = this.calls();
+      const seconds = Math.round((this.now() - (this.since.get(session) ?? this.now())) / 1000);
+      const code = exit.code;
+      this.host.log(`session ${session}: the tab ${exit.by === "process" ? "ended by itself" : "was closed"} (exit ${code ?? "unknown"}, ${seconds} s open)`);
+      // the program ended with an error at once and took the terminal with it: say so, or a tab that never started looks like nothing happened
+      if (exit.by === "process" && code !== undefined && code !== 0 && seconds < QUICK_EXIT_S) this.host.warn(`${lane}'s tab ended right after it opened (exit ${code}): it is back in tmux. The kton log has the details.`);
       const pid = await tab.pid.catch(() => undefined);
-      // a terminal tab has no panel hook: the shell hands it over itself, once that process is gone
-      if (c.sessionHandover) {
-        const h = await c.sessionHandover(session, pid).catch((e: unknown) => ({ ok: false as const, refusal: { code: "error", reason: e instanceof Error ? e.message : String(e) } }));
-        if (!h.ok) this.host.log(`session ${session}: hand back to tmux was refused: ${h.refusal.reason}`);
-      }
+      await this.handover(session, pid);
       const kept = await this.release(session);
+      this.forget(session);
       this.host.status(kept > 0 ? `${lane} handed back · ${kept} ${kept === 1 ? "post" : "posts"} waited, it wakes once` : `${lane} handed back`);
     } finally {
       this.open.delete(session);
+      this.procs.delete(session);
+      this.since.delete(session);
       this.closing.delete(session);
       this.changed();
     }
+  }
+
+  /** Hand the session back to tmux once `pid` is gone: a terminal tab has no panel hook, so the shell does it itself. */
+  private async handover(session: string, pid: number | undefined): Promise<void> {
+    const c = this.calls();
+    if (!c.sessionHandover) return;
+    const h = await c.sessionHandover(session, pid).catch((e: unknown) => ({ ok: false as const, refusal: { code: "error", reason: e instanceof Error ? e.message : String(e) } }));
+    this.host.log(h.ok ? `session ${session}: handed back to tmux${pid !== undefined ? ` (after process ${pid})` : ""}` : `session ${session}: hand back to tmux was refused: ${h.refusal.reason}`);
+  }
+
+  private remember(session: string, r: { pid: number; mark: string }): void {
+    const all = this.host.records?.get() ?? {};
+    this.host.records?.set({ ...all, [session]: r });
+  }
+  private forget(session: string): void {
+    const all = this.host.records?.get();
+    if (!all || !(session in all)) return;
+    const { [session]: _gone, ...rest } = all;
+    this.host.records?.set(rest);
   }
 
   /** End a take; the number of wakes the module says it kept (0 when it does not say). */
@@ -130,22 +194,48 @@ export class OpenTabs {
       this.host.log(`session ${session}: release was refused: ${r.refusal.reason}`);
       return 0;
     }
-    return keptWakes(r.value);
+    const kept = keptWakes(r.value);
+    this.host.log(`session ${session}: released${kept > 0 ? ` (${kept} kept ${kept === 1 ? "wake" : "wakes"} follow)` : ""}`);
+    return kept;
   }
 
   /** On window start: release the takes this identity still holds with no tab here (a window that closed with tabs open). */
   async releaseStale(held: ReadonlyMap<string, { by?: string; state: string }>): Promise<void> {
     const me = this.identity();
+    const left = this.host.records?.get() ?? {};
+    let moved = false;
+    // the tab processes a reload left running (a tab is not restored): ended first, so the module's tmux is the only one on the conversation
+    for (const [session, r] of Object.entries(left)) {
+      if (this.open.has(session)) continue;
+      const ended = this.host.endProcess?.(r.pid, r.mark) ?? "gone";
+      this.host.log(`session ${session}: the tab process ${r.pid} a reload left ${ended === "ended" ? "was ended" : ended === "gone" ? "was gone already" : "now runs something else, left alone"}`);
+      // the take still held by this window: the closing window did not finish its hand back (a dying window may not even keep
+      // its record's removal), so it is done now; waiting on the pid only while it was that tab's (a reused pid is not waited on)
+      const h = held.get(session);
+      if (h?.state === "held" && h.by === me) await this.handover(session, ended === "other" ? undefined : r.pid);
+      this.forget(session);
+      moved = true;
+    }
     for (const [session, h] of held) {
       if (h.state !== "held" || h.by !== me || this.open.has(session)) continue;
       await this.release(session);
       this.host.log(`session ${session}: a take this window left was released`);
+      moved = true;
     }
+    if (moved) this.changed();
   }
 
-  /** A window closing hands every open tab back, silently. */
+  /**
+   * A window closing hands every open tab back, silently. A reload may not wait for the terminal to go: the tab's process is
+   * ended here too (only while it still runs that conversation); its record stays for the next start's hand back.
+   */
   dispose(): void {
-    for (const tab of this.open.values()) tab.close();
+    for (const [session, tab] of this.open) {
+      const p = this.procs.get(session);
+      const ended = p ? this.host.endProcess?.(p.pid, p.mark) : undefined;
+      if (p && ended) this.host.log(`session ${session}: the window closes: its tab process ${p.pid} ${ended === "ended" ? "was ended" : ended === "gone" ? "was gone already" : "now runs something else, left alone"}`);
+      tab.close();
+    }
   }
 }
 

@@ -218,6 +218,7 @@ fi
 # TEST ONLY: stand-ins for the session module's open (kton-cockpit #613), which the e2e's cockpit build does not have (flow W step 25):
 # while $WORK/faults/session-open exists, \`session help\` lists open, and take, open, handover and release answer in the module's shapes (handover prints nothing, as the module does)
 # (each logged to faults/session.log); with faults/session-open-refuse, open says no as the module does (exit 1, its error line).
+# The tab's program keeps the conversation id as a word of its command line (sh -c SCRIPT c0ffee stays the process), as the agent resumed with that id does.
 if [ "\$1" = session ] && [ -e "$WORK/faults/session-open" ]; then
   case "\${2:-}" in
     help) printf '%s\\n' "\$*" >> "$WORK/faults/session.log"; echo "  cockpit session open       <name> [--home H]: hand its conversation to a window (JSON: dir, id, program, args)"; exit 0;;
@@ -226,7 +227,7 @@ if [ "\$1" = session ] && [ -e "$WORK/faults/session-open" ]; then
   case "\${2:-}" in
     take) printf '{"take":"t1","node":"%s","by":"%s","since":"now"}\\n' "\$3" "\$5"; exit 0;;
     open) if [ -e "$WORK/faults/session-open-refuse" ]; then echo "cockpit: session.busy: \$3 is in a turn; left running" >&2; exit 1; fi
-      printf '{"dir":"%s","id":"c0ffee","program":"sh","args":["-c","echo session-tab-open; exec sleep 600"]}\\n' "$WORK/repo-w"; exit 0;;
+      printf '{"dir":"%s","id":"c0ffee","program":"sh","args":["-c","echo session-tab-open; sleep 600","c0ffee"]}\\n' "$WORK/repo-w"; exit 0;;
     handover) exit 0;;
     release) printf '{"released":"%s","free":["%s"],"kept":{"%s":2}}\\n' "\$3" "\$3" "\$3"; exit 0;;
   esac

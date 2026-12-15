@@ -2875,7 +2875,7 @@ if (seed.w?.proposal && selected("W")) {
     }
   });
 
-  await step("W", 25, "a session opened in a tab (session open, kton-cockpit #613): on a row of a tree that names its session column, Actions… offers Open in a tab; a refused open says why in the refusal words and leaves nothing taken; an open takes the session as this window, opens a terminal tab titled with it, and the row says open in a tab here; closing the tab hands it back (handover --wait-pid with the tab's process, then release) and the status bar says how many posts waited", async () => {
+  await step("W", 25, "a session opened in a tab (session open, kton-cockpit #613): on a row of a tree that names its session column, Actions… offers Open in a tab; a refused open says why in the refusal words and leaves nothing taken; an open takes the session as this window, opens a terminal tab titled with it, and the row says open in a tab here; closing the tab hands it back (handover --wait-pid with the tab's process, then release) and the status bar says how many posts waited; the rows are read again after the hand back, every act and the tab's end are logged, and a reload with a tab open ends the tab's process, hands it back and releases the take (four faults from a real window)", async () => {
     const pkg = await nbsListed();
     const tree = pkg?.compositions?.find((c) => c.name === "surface-tree");
     if (!pkg?.allowed || tree?.options?.tree?.bySurface !== "name") return void console.log("skipped W.25: this cockpit's ui list doesn't carry tree.bySurface");
@@ -2886,15 +2886,18 @@ if (seed.w?.proposal && selected("W")) {
     const on = `${WORK}/faults/session-open`;
     const refuse = `${WORK}/faults/session-open-refuse`;
     const slog = `${WORK}/faults/session.log`;
+    const rowsFile = `${WORK}/repo-w/.kton/local/surface-sessions.json`;
+    const rowsBefore = readFileSync(rowsFile, "utf8");
     const node = (n, label, parent, extra = {}) => ({ node: n, label, ...(parent ? { parent } : {}), ...extra });
-    writeFileSync(treeFile, JSON.stringify({ root: "local", nodes: [
+    const writeTree = (held) => writeFileSync(treeFile, JSON.stringify({ root: "local", nodes: [
       node("local", "local", undefined, { kind: "group" }),
       node("core", "Core", "local", { kind: "group", attrs: { areas: ["qa"] } }),
-      node("core-1", "core-1", "core", { kind: "session", session: "core-1", machine: "box" }),
+      node("core-1", "core-1", "core", { kind: "session", session: "core-1", machine: "box", ...(held ? { held } : {}) }),
       node("core-2", "core-2", "core", { kind: "session", session: "core-2", machine: "box" }),
       node("ops", "Ops", "local", { kind: "group", attrs: { areas: ["ops"] } }),
       node("ops-1", "ops-1", "ops", { kind: "session", session: "ops-1", machine: "box" }),
     ], problems: [] }));
+    writeTree();
     writeFileSync(on, "");
     writeFileSync(refuse, "");
     rmSync(slog, { force: true });
@@ -2961,6 +2964,13 @@ if (seed.w?.proposal && selected("W")) {
       await waitFor("the row's held description", async () => (await rowCount("open in a tab here")) >= 1, 30000);
       check(true, "the row says open in a tab here");
       await shot("w-session-tab-open");
+      // the module moves the lane while the tab is open (its tmux runs it again after the hand back): the host source's rows say so
+      // now, but the tree reads them only when something tells it to; a positive control that nothing reads them by itself meanwhile
+      // (the open itself reads the rows again now and once 3 s later: wait past that first)
+      await page.waitForTimeout(4000);
+      writeFileSync(rowsFile, rowsBefore.replace(/("name": "core-1", "state": )"idle"/, '$1"back-in-tmux"'));
+      await page.waitForTimeout(4000);
+      check((await rowCount("back-in-tmux")) === 0, "control: the Sessions rows are not read again by themselves while the tab is open");
       // 3. close the tab: the shell hands the session back itself (no panel hook) and ends the take; kept wakes are counted
       await closeEditors();
       const terminate = page.locator(".monaco-dialog-box .monaco-button", { hasText: /Terminate/ }).first();
@@ -2979,7 +2989,44 @@ if (seed.w?.proposal && selected("W")) {
       check(!/session core-1: hand back to tmux was refused/.test(log), "the window does not log the handover as refused (it printed nothing: done)");
       await waitFor("the row without the held description", async () => (await rowCount("open in a tab here")) === 0, 30000);
       check(true, "the row no longer says open in a tab here");
+      // fault 1: the hand back reads the rows again, with no refresh or reload
+      await waitFor("the row's state after the hand back", async () => (await rowCount("back-in-tmux")) >= 1, PT(20000));
+      check(true, "after the hand back the Sessions row shows the module's new state (back-in-tmux) without a refresh");
+      // fault 2: every act and the tab's end are in the window log
+      const acts = winLog();
+      for (const re of [/session core-1: taken as \S+/, /session core-1: the tab runs as process \d+/, /session core-1: the tab was closed \(exit [^,]+, \d+ s open\)/, /session core-1: handed back to tmux \(after process \d+\)/, /session core-1: released \(2 kept wakes follow\)/]) check(re.test(acts), `the window log has ${re.source.replace(/\\/g, "")}`);
+      // fault 3: a reload with the tab open (a tab is not restored; its program keeps running in the pty host): the next start ends
+      // the process it left (its command line still names the conversation), hands the session back after it and releases the take
+      writeFileSync(rowsFile, rowsBefore);
+      rmSync(slog, { force: true });
+      await pickOpen();
+      await page.locator(".tabs-container .tab", { hasText: "core-1" }).first().waitFor({ timeout: PT(30000) });
+      const as = /^session take core-1 --as (\S+)$/.exec(logLines()[0] ?? "")?.[1] ?? "";
+      // the second tab's process: the log's second "runs as process" line for core-1 (the first was the tab closed above)
+      const pids = () => [...winLog().matchAll(/session core-1: the tab runs as process (\d+)/g)].map((m) => m[1]);
+      await waitFor("the second tab's process in the window log", async () => pids().length >= 2, PT(30000));
+      const pid = pids()[pids().length - 1];
+      // the module's tree shows the take of this window, as it does while a tab holds it
+      writeTree({ take: "t1", by: as, state: "held" });
+      rmSync(slog, { force: true });
+      await page.reload();
+      await status().getByText(/surface: all/).first().waitFor({ timeout: PT(120000) });
+      await waitFor("the hand back of what the reload left", async () => logLines().includes("session release core-1"), PT(60000));
+      // the closing window may hand it back itself (its tab closes) and the next start does it again while the take still shows
+      // held (this stand-in tree keeps showing it held, the module's would not): the session is handed back after the tab's process,
+      // the take is released, and nothing else is asked
+      const left = logLines();
+      const handedBack = `session handover core-1 --wait-pid ${pid}`;
+      check(left.includes(handedBack) && left.includes("session release core-1") && left.every((l) => l === handedBack || l === "session release core-1"), "after the reload the session was handed back after the tab's process, and the take released", [handedBack, "session release core-1"], left);
+      // the process does not outlive the reload: the next start says it ended it or found it gone, or the closing window says it
+      // ended it; or the closing window handed back itself, which it does only once its terminal closed (a closing window's last
+      // log lines may be lost, its calls to the module are not)
+      const endedSaid = new RegExp(`session core-1: (the tab process ${pid} a reload left was (ended|gone already)|the window closes: its tab process ${pid} was ended)`).test(winLog());
+      const closedFirst = !new RegExp(`session core-1: the tab process ${pid} a reload left`).test(winLog()) && left.includes(handedBack);
+      check(endedSaid || closedFirst, `the tab process ${pid} did not outlive the reload (the window log says so, or the closing window handed back after its terminal closed)`, "ended, gone, or handed back by the closing window", { endedSaid, closedFirst });
+      writeTree();
     } finally {
+      writeFileSync(rowsFile, rowsBefore);
       for (const f of [treeFile, on, refuse, slog]) rmSync(f, { force: true });
       if (wsBefore === undefined) rmSync(wsFile, { force: true });
       else writeFileSync(wsFile, wsBefore);

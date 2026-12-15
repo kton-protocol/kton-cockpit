@@ -1,12 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { OpenTabs, keptWakes, refusedOpenText, type OpenedTab, type SessionTabCalls, type TabHost } from "../src/sessions/open-tabs.js";
+import { OpenTabs, QUICK_EXIT_S, keptWakes, refusedOpenText, type Ended, type OpenedTab, type SessionTabCalls, type TabExit, type TabHost, type TabRecords } from "../src/sessions/open-tabs.js";
+import { endIfMarked, type ProcAccess } from "../src/sessions/end-process.js";
 import { parseSessionOpened, sessionHelpHasOpen, sessionRefusal } from "../src/transport/cli.js";
 import { SESSION_OPEN_UNAVAILABLE, cockpitHasSessionOpen, type Outcome, type SessionOpened } from "../src/transport/port.js";
 
 const OPENED: SessionOpened = { dir: "/work/lane-a", id: "c0ffee", program: "agent", args: ["--resume", "c0ffee"] };
 
-function fake(over: Partial<{ open: Outcome<SessionOpened>; release: Outcome<unknown> }> = {}) {
+function fake(over: Partial<{ open: Outcome<SessionOpened>; release: Outcome<unknown>; records: TabRecords; ends: Record<number, Ended> }> = {}) {
   const calls: string[] = [];
   const c: SessionTabCalls = {
     sessionTake: async (node, as) => (calls.push(`take ${node} --as ${as}`), { ok: true, value: { take: "t1", node, by: as, since: "now" } }),
@@ -16,21 +17,27 @@ function fake(over: Partial<{ open: Outcome<SessionOpened>; release: Outcome<unk
   };
   const warned: string[] = [];
   const status: string[] = [];
-  const tabs: Array<{ o: Parameters<TabHost["openTab"]>[0]; close: () => void; closed: boolean }> = [];
+  const tabs: Array<{ o: Parameters<TabHost["openTab"]>[0]; close: () => void; exit: (e: TabExit) => void; closed: boolean }> = [];
+  const logs: string[] = [];
+  const ended: string[] = [];
+  let records: TabRecords = over.records ?? {};
+  let clock = 1_000_000;
   const host: TabHost = {
     openTab(o): OpenedTab {
-      let onClosed: (() => void) | undefined;
-      const t = { o, closed: false, close: () => (t.closed = true, onClosed?.()) };
+      let onClosed: ((e: TabExit) => void) | undefined;
+      const t = { o, closed: false, exit: (e: TabExit) => (t.closed = true, onClosed?.(e)), close: () => t.exit({ by: "closed" }) };
       tabs.push(t);
       return { pid: Promise.resolve(4242), close: () => t.close(), onClosed: (f) => (onClosed = f) };
     },
     warn: (s) => warned.push(s),
     status: (s) => status.push(s),
-    log: () => undefined,
+    log: (l) => logs.push(l),
+    endProcess: (pid, mark) => (ended.push(`${pid} ${mark}`), over.ends?.[pid] ?? "ended"),
+    records: { get: () => records, set: (v) => void (records = v) },
   };
   let changes = 0;
-  const ct = new OpenTabs(() => c, host, () => "window-a", () => changes++);
-  return { ct, calls, warned, status, tabs, changes: () => changes };
+  const ct = new OpenTabs(() => c, host, () => "window-a", () => changes++, () => clock);
+  return { ct, calls, warned, status, tabs, logs, ended, records: () => records, tick: (s: number) => void (clock += s * 1000), changes: () => changes };
 }
 const settle = () => new Promise((r) => setImmediate(r));
 
@@ -273,4 +280,120 @@ test("a handover that prints nothing is done, not 'the answer is not JSON'; its 
   const t = new CliTransport({ executable: bin, cwd: dir });
   assert.deepEqual(await t.sessionHandover("lane-a", 42), { ok: true, value: {} });
   assert.deepEqual(await t.sessionHandover("lane-b"), { ok: false, refusal: { code: "session.held", reason: "lane-b is held by the editor (pid 7)" } });
+});
+
+// four faults seen in a real window: logging, re-reading after a hand back, the processes a reload leaves, a tab that ends at once
+
+test("every act and the tab's end are logged: take, open, its process, closed (how, exit, seconds open), handed back, released", async () => {
+  const f = fake({ release: { ok: true, value: { released: "s-a", free: ["s-a"], kept: { "s-a": 2 } } } });
+  await f.ct.openTab("s-a", "lane-a");
+  await settle();
+  f.tick(42);
+  f.tabs[0]?.close();
+  await settle();
+  await settle();
+  assert.deepEqual(f.logs, [
+    "session s-a: taken as window-a",
+    "session s-a: open in a tab here (agent in /work/lane-a)",
+    "session s-a: the tab runs as process 4242",
+    "session s-a: the tab was closed (exit unknown, 42 s open)",
+    "session s-a: handed back to tmux (after process 4242)",
+    "session s-a: released (2 kept wakes follow)",
+  ]);
+});
+
+test("a refused take and a refused open are logged with their codes", async () => {
+  const f = fake({ open: { ok: false, refusal: { code: "session.input", reason: "unsent input" } } });
+  await f.ct.openTab("s-a", "lane-a");
+  assert.deepEqual(f.logs, ["session s-a: taken as window-a", "session s-a: open refused (session.input): unsent input", "session s-a: released"]);
+  assert.equal(f.changes(), 1, "the rows are read again after the refused open's release");
+});
+
+test("a tab whose program ends by itself at once with an error warns (the terminal is gone); a closed tab, exit 0 or a long run do not", async () => {
+  const quick = fake();
+  await quick.ct.openTab("s-a", "lane-a");
+  quick.tick(2);
+  quick.tabs[0]?.exit({ code: 127, by: "process" });
+  await settle();
+  await settle();
+  assert.deepEqual(quick.warned, ["lane-a's tab ended right after it opened (exit 127): it is back in tmux. The kton log has the details."]);
+  assert.ok(quick.logs.includes("session s-a: the tab ended by itself (exit 127, 2 s open)"));
+  for (const [e, secs] of [[{ code: 1, by: "closed" }, 2], [{ code: 0, by: "process" }, 2], [{ code: 1, by: "process" }, QUICK_EXIT_S + 1]] as const) {
+    const f = fake();
+    await f.ct.openTab("s-a", "lane-a");
+    f.tick(secs);
+    f.tabs[0]?.exit(e);
+    await settle();
+    await settle();
+    assert.deepEqual(f.warned, [], JSON.stringify(e));
+  }
+});
+
+test("the tab's process is remembered in the window while it is open, and forgotten when it is handed back", async () => {
+  const f = fake();
+  await f.ct.openTab("s-a", "lane-a");
+  await settle();
+  assert.deepEqual(f.records(), { "s-a": { pid: 4242, mark: "c0ffee" } });
+  f.tabs[0]?.close();
+  await settle();
+  await settle();
+  assert.deepEqual(f.records(), {});
+});
+
+test("on start, a process a reload left is ended (still its conversation), handed back after it, and its take released", async () => {
+  const f = fake({ records: { "s-left": { pid: 777, mark: "c0ffee" } } });
+  await f.ct.releaseStale(new Map([["s-left", { by: "window-a", state: "held" }]]));
+  assert.deepEqual(f.ended, ["777 c0ffee"]);
+  assert.deepEqual(f.calls, ["handover s-left --wait-pid 777", "release s-left"]);
+  assert.deepEqual(f.records(), {});
+  assert.ok(f.logs.includes("session s-left: the tab process 777 a reload left was ended"));
+  assert.ok(f.changes() > 0, "the rows are read again");
+});
+
+test("on start, a take still held after a reload is handed back whatever became of the process: after it when it was gone, without waiting on a reused pid", async () => {
+  for (const [ends, call] of [["gone", "handover s-left --wait-pid 777"], ["other", "handover s-left"]] as const) {
+    const f = fake({ records: { "s-left": { pid: 777, mark: "c0ffee" } }, ends: { 777: ends } });
+    await f.ct.releaseStale(new Map([["s-left", { by: "window-a", state: "held" }]]));
+    assert.deepEqual(f.calls, [call, "release s-left"], ends);
+    assert.deepEqual(f.records(), {}, ends);
+  }
+});
+
+test("on start, a remembered process whose take is gone already (the closing window finished) is only ended: no hand back, no release", async () => {
+  const f = fake({ records: { "s-done": { pid: 779, mark: "c0ffee" } }, ends: { 779: "gone" } });
+  await f.ct.releaseStale(new Map());
+  assert.deepEqual(f.calls, []);
+  assert.deepEqual(f.records(), {});
+  assert.ok(f.logs.includes("session s-done: the tab process 779 a reload left was gone already"));
+});
+
+test("on start, a remembered process whose take is no longer this window's is ended but not handed back or released", async () => {
+  const f = fake({ records: { "s-x": { pid: 778, mark: "c0ffee" } } });
+  await f.ct.releaseStale(new Map([["s-x", { by: "someone", state: "held" }]]));
+  assert.deepEqual(f.ended, ["778 c0ffee"]);
+  assert.deepEqual(f.calls, []);
+  assert.deepEqual(f.records(), {});
+});
+
+test("a window closing ends its open tabs' processes and closes the tabs", async () => {
+  const f = fake();
+  await f.ct.openTab("s-a", "lane-a");
+  await settle();
+  f.ct.dispose();
+  assert.deepEqual(f.ended, ["4242 c0ffee"]);
+  assert.equal(f.tabs[0]?.closed, true);
+  assert.ok(f.logs.includes("session s-a: the window closes: its tab process 4242 was ended"));
+});
+
+test("ending a remembered process: only while its command line names the conversation", () => {
+  const killed: number[] = [];
+  const proc = (lines: Record<number, string>, readable = true): ProcAccess => ({ cmdline: (pid) => lines[pid], readable: () => readable, kill: (pid) => void killed.push(pid) });
+  const p = proc({ 10: "node\0/usr/bin/agent\0--resume\0c0ffee\0", 11: "vim\0notes-c0ffee\0" });
+  assert.equal(endIfMarked(10, "c0ffee", p), "ended");
+  assert.equal(endIfMarked(11, "c0ffee", p), "other", "a word containing the id is not the id");
+  assert.equal(endIfMarked(12, "c0ffee", p), "gone");
+  assert.equal(endIfMarked(1, "c0ffee", p), "other");
+  assert.equal(endIfMarked(10, "", p), "other");
+  assert.equal(endIfMarked(10, "c0ffee", proc({ 10: "agent\0c0ffee\0" }, false)), "other", "no /proc: nothing is ended");
+  assert.deepEqual(killed, [10]);
 });
