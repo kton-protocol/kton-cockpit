@@ -77,4 +77,15 @@ const old = fake('old', 'echo "flag provided but not defined: -json" >&2; exit 2
   const says = execFileSync('/bin/bash', ['-c', after[4].cmd.replace(/\| "cockpit" say --batch -$/, '')]).toString().trim().split('\n').map((l) => JSON.parse(l));
   assert.deepStrictEqual(says.map((l) => l.template), ['describes', 'rationale']);
 }
+// a claim line after a say is not about the publish before it (kton-review #679 nit): it belongs to no publish
+{
+  const q = (s) => "'" + String(s).replace(/'/g, "'\\''") + "'";
+  const text = [
+    'cockpit publish ' + q(JSON.stringify({ outputs: ['out/a.txt'], cmd: 'x' })),
+    'cockpit say ' + q(JSON.stringify({ template: 'describes', subject: 'sha256:bb', fields: { value: 'b' } })),
+    'cockpit claim describes ' + q(JSON.stringify('after the say')),
+  ].join('\n');
+  const pub = v.groupLines(text, true).find((x) => x.kind === 'publish');
+  assert.strictEqual(pub.req.claims, undefined, 'a claim after a say went to the publish before it');
+}
 console.log('recorderverbs: one commit per step ok');
