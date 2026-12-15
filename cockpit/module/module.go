@@ -59,9 +59,6 @@ type Module struct {
 	// refused with identity.locked there.
 	OneShot bool
 	Words   fs.FS // templates/<name>.json and queries/<name>.rq; nil when it brings none
-	// Guard decides whether a request at the door may be answered (ADR-019 section 4); nil: the module
-	// guards nothing. Decide asks every module's guard.
-	Guard func(ctx context.Context, r Request) Decision
 	// Notes are lines `cockpit doctor` says about the module, for the repository at dir.
 	Notes func(ctx context.Context, dir string) []string
 	// Methods are the methods `cockpit serve` answers besides the core's ("run/list"), for the repository at dir.
@@ -177,7 +174,7 @@ var ReservedMethods = []string{
 
 // ReservedFeatures are the core's feature words (cockpit.Features, which cockpit's
 // TestFeatures_TheCoreWordsAreReserved keeps equal to this list). A module cannot declare one of them.
-var ReservedFeatures = []string{"say.batch", "say.stored-fields", "identity", "say.unless-said", "runs", "federation.pull"}
+var ReservedFeatures = []string{"say.batch", "say.stored-fields", "identity", "say.unless-said", "runs", "federation.pull", "publish.claims", "publish.heading"}
 
 // featureWord is the shape of a feature word: lowercase parts of letters, digits and dashes, joined by dots.
 var featureWord = regexp.MustCompile(`^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)*$`)

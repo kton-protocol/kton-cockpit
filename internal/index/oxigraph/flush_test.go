@@ -243,8 +243,9 @@ func TestOxigraph_ABuildAt4gDoesNotFlushWhatItsOwnAskLoadedBeforeIt(t *testing.T
 	}
 }
 
-// Queries in flight while a flush restarts the daemon, in this process and with no lock of their own, are not
-// lost: a request the daemon dropped waits for the restart and is sent again.
+// Queries in flight while a sweep flushes the daemon are all answered, and none is dropped: the flush restarts the
+// daemon only once no request is in flight, holding busy.lock so the next ones wait for it, or is put off
+// (cockpit-runtime, 15.12.: a restart under four asks cut their answers off and dropped their writes).
 func TestOxigraph_QueriesDuringAFlushAreAnswered(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
@@ -262,6 +263,7 @@ func TestOxigraph_QueriesDuringAFlushAreAnswered(t *testing.T) {
 	}
 	ks := keys(t, cfg)
 	defer oxigraph.SetFlushThreshold(1 << 10)()
+	defer oxigraph.SetFlushWait(2 * time.Second)()
 	resentBefore := oxigraph.Resent()
 	var stop atomic.Bool
 	var answered, failed atomic.Int64
@@ -291,14 +293,14 @@ func TestOxigraph_QueriesDuringAFlushAreAnswered(t *testing.T) {
 	time.Sleep(300 * time.Millisecond)
 	stop.Store(true)
 	wg.Wait()
-	if err != nil || rep.Flushed == nil {
-		t.Fatalf("want a flush: %+v, %v", rep, err)
+	if err != nil {
+		t.Fatal(err)
 	}
 	if n := failed.Load(); n > 0 {
-		t.Fatalf("%d queries failed across the flush (%d answered): %v", n, answered.Load(), firstErr.Load())
+		t.Fatalf("%d queries failed across the sweep (%d answered): %v", n, answered.Load(), firstErr.Load())
 	}
-	if oxigraph.Resent()-resentBefore == 0 {
-		t.Fatalf("want a query dropped by the restart and sent again (%d answered)", answered.Load())
+	if n := oxigraph.Resent() - resentBefore; n > 0 {
+		t.Fatalf("%d queries were dropped by a restart and sent again (%d answered, flushed %v)", n, answered.Load(), rep.Flushed != nil)
 	}
 }
 

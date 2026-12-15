@@ -3,7 +3,7 @@ title: "An API first, backends behind an interface, and improve as the third one
 type: "decision"
 project: "kton-cockpit"
 date: 2026-09-30
-status: "proposed"
+status: "accepted"
 tags: [architecture, api, backend, improve, guard, potentials, packages]
 ---
 
@@ -11,7 +11,7 @@ tags: [architecture, api, backend, improve, guard, potentials, packages]
 
 ## Status
 
-Proposed (2026-09-30), on `jam-beta`. Nothing here is implemented yet.
+Accepted by MH (2026-12-15). Proposed (2026-09-30), on `jam-beta`; when proposed, nothing here was implemented yet.
 
 ## Context
 

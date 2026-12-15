@@ -68,8 +68,8 @@ SELECT ?kind ?value ?why ?who ?when (STRAFTER(STR(?s), "/o/") AS ?subject) WHERE
 Tell the story of one review in the reviewers' and the analyst's own words (why): opened → comments → responses → approve or reject → closed, and of one that was rejected.
 
 Stop 5 — Independent checks. Who checked whose work:
-SELECT DISTINCT ?check ?value ?file ?by WHERE { VALUES (?pred ?check) { (nk:reproduces "reproduced") (pmx:qc-passed "qc passed") } ?c nk:predicate ?pred ; nk:about ?step ; nk:signer ?a . OPTIONAL { ?c lab:value ?value } OPTIONAL { ?a rdfs:label ?by } OPTIONAL { ?f prov:wasGeneratedBy ?step ; rdfs:label ?file } } ORDER BY ?check
-?by is the signer's name (qc-* keys check others' analyses). In the graph a QC pass is a ✓ on the step. For one reproduced file, kton_ask reproductions on its hash shows how many independent signers produced it.
+SELECT DISTINCT ?check ?value ?file ?by WHERE { VALUES (?pred ?check) { (nk:reproduces "reproduced") (pmx:qc-passed "qc passed") } ?c nk:predicate ?pred ; nk:about ?step ; nk:signer ?a . FILTER(?pred != nk:reproduces || (EXISTS { ?c lab:level ?lv } && (NOT EXISTS { ?c lab:level "L1" } || EXISTS { ?c lab:normalizer ?nz }))) OPTIONAL { ?c lab:value ?value } OPTIONAL { ?a rdfs:label ?by } OPTIONAL { ?f prov:wasGeneratedBy ?step ; rdfs:label ?file } } ORDER BY ?check
+?by is the signer's name (qc-* keys check others' analyses). A reproduction without a level, or at L1 without the normaliser it was compared under, is ill-formed and not counted (kton §9). In the graph a QC pass is a ✓ on the step. For one reproduced file, kton_ask reproductions on its hash shows how many independent signers produced it.
 
 Stop 6 — What rests on a model. Papers and reports and the runs they draw on:
 SELECT DISTINCT ?report ?restsOn WHERE { ?c nk:predicate pmx:rests-on ; nk:about ?step ; lab:rests-on ?t . ?rf prov:wasGeneratedBy ?step ; rdfs:label ?report OPTIONAL { ?mf prov:wasGeneratedBy ?t ; rdfs:label ?restsOn FILTER(STRENDS(?restsOn, ".fit") && !CONTAINS(?restsOn, "parent")) } } ORDER BY ?report LIMIT 40

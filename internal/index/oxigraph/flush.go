@@ -30,6 +30,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -74,7 +75,8 @@ var flushRuns, resent atomic.Int64
 // underDaemonLock marks the context of what runs while this process holds the daemon lock.
 type underDaemonLock struct{}
 
-// lockDaemon takes dir's daemon lock (waiting for it, or only trying when try is set) and marks ctx as under it.
+// lockDaemon takes dir's daemon lock (waiting for it while ctx lasts, or only trying when try is set) and marks ctx as
+// under it.
 func lockDaemon(ctx context.Context, dir string, try bool) (context.Context, func(), bool, error) {
 	path := filepath.Join(dir, "daemon.lock")
 	var unlock func()
@@ -84,8 +86,24 @@ func lockDaemon(ctx context.Context, dir string, try bool) (context.Context, fun
 		if unlock, held, err = flock.TryLock(path); err != nil || held {
 			return ctx, nil, false, err
 		}
-	} else if unlock, err = flock.Lock(path); err != nil {
-		return ctx, nil, false, err
+	} else {
+		// Waited for while ctx lasts: the holder may wait minutes for a busy daemon (awaitRunning: up to startWait,
+		// past it up to busyCap), and a caller whose context ends returns then, not when that wait is over
+		// (kton-review F1 on #681).
+		for {
+			var held bool
+			if unlock, held, err = flock.TryLock(path); err != nil {
+				return ctx, nil, false, err
+			}
+			if !held {
+				break
+			}
+			select {
+			case <-ctx.Done():
+				return ctx, nil, false, ctx.Err()
+			case <-time.After(100 * time.Millisecond):
+			}
+		}
 	}
 	return context.WithValue(ctx, underDaemonLock{}, true), unlock, true, nil
 }
@@ -149,6 +167,30 @@ func (d *Daemon) flushWhen(ctx context.Context, judged, floor int64, above func(
 	if !ok || l.Container == "" || judge <= limit || d.ping(ctx) != nil {
 		return nil
 	}
+	// Never under other queries: a restart cut their answers off and dropped their writes, whose builds were then
+	// done again from the start, writing the log again (cockpit-runtime, 15.12., ai1: four startup asks at once,
+	// each build restarting the daemon under the others, 7 minutes per ask). The idle flush, or a later build that
+	// finds the daemon unused, flushes it.
+	idle, ok := d.claimIdle(ctx)
+	if !ok && judge > limit/2*3 {
+		// Above half as much again as the threshold the log is not let grow further under steady queries (a window
+		// that polls, three extension hosts: the index may never be idle). The daemon's memory grows to about twice
+		// the log (finding 25 of the lanes measurement), so at 1.5 times the threshold it still stays under its
+		// limit (2g: 768 MiB of log, ~1.5 GB; 4g: 1.5 GiB, ~3 GB), where twice would reach it. The flush
+		// waits for the requests in flight to end, taking busy.lock so the next ones wait for the restart rather
+		// than be dropped, for up to flushWait.
+		idle, ok = d.awaitUnused(ctx, flushWait)
+	}
+	if !ok {
+		deferredOnce("cockpit: not flushing the index's write-ahead log now: other queries are using the daemon; it is flushed once the index is idle\n")
+		appendFlushLog(d.Dir, fmt.Sprintf("%s flush deferred (pid %d): %.2f GB of write-ahead log, the daemon is in use\n",
+			time.Now().UTC().Format(time.RFC3339), os.Getpid(), float64(wal)/(1<<30)))
+		return nil
+	}
+	defer idle()
+	if restartHook != nil {
+		restartHook()
+	}
 	u, err := url.Parse(l.URL)
 	if err != nil {
 		return nil
@@ -185,6 +227,75 @@ func (d *Daemon) flushWhen(ctx context.Context, judged, floor int64, above func(
 		return nil
 	}
 	return &Flushed{WAL: wal - walSize(store), Seconds: time.Since(began).Seconds()}
+}
+
+// restartHook, set by a test, runs when a flush has claimed the daemon and is about to restart it.
+var restartHook func()
+
+// underBusyLock marks the context of what runs while this process holds busy.lock exclusively (an idle flush).
+type underBusyLock struct{}
+
+// restartsDeferred counts the restarts of an answering daemon put off because it was in use, for a test.
+var restartsDeferred atomic.Int64
+
+// deferredSaid makes the line that says a restart was put off appear once per process.
+var deferredSaid sync.Once
+
+func deferredOnce(line string) {
+	restartsDeferred.Add(1)
+	deferredSaid.Do(func() { fmt.Fprint(os.Stderr, line) })
+}
+
+// claimIdle takes d.Dir's busy.lock exclusively when the daemon is not in use: no request to it in flight (every
+// request holds busy.lock shared while it is sent and read, idleflush.go) and no build of another process running
+// (one of this process's may: the caller's own, which has nothing in flight while it asks). Held through a restart,
+// it makes a request made meanwhile wait before it is sent rather than be dropped. ok is false when the daemon is in
+// use; a caller that already holds busy.lock (an idle flush) gets it at once.
+func (d *Daemon) claimIdle(ctx context.Context) (unlock func(), ok bool) {
+	if ctx.Value(underBusyLock{}) != nil {
+		return func() {}, true
+	}
+	mine := 0
+	for _, b := range BuildsRunning(d.Dir, "") {
+		if b.PID != os.Getpid() {
+			return nil, false
+		}
+		if mine++; mine > 1 {
+			return nil, false
+		}
+	}
+	unlock, held, err := flock.TryLock(busyLock(d.Dir))
+	if err != nil || held {
+		return nil, false
+	}
+	return unlock, true
+}
+
+// flushWait is how long a flush of a log above 1.5 times its threshold waits for the requests in flight to end. A
+// variable so a test can lower it.
+var flushWait = 2 * time.Minute
+
+// awaitUnused takes d.Dir's busy.lock exclusively once no request to the daemon is in flight, trying every 100 ms
+// for up to within or while ctx lasts. Builds of other processes are not waited for: between their requests they
+// have nothing in flight, and their next request waits for busy.lock.
+func (d *Daemon) awaitUnused(ctx context.Context, within time.Duration) (unlock func(), ok bool) {
+	for deadline := time.Now().Add(within); ; {
+		unlock, held, err := flock.TryLock(busyLock(d.Dir))
+		if err != nil {
+			return nil, false
+		}
+		if !held {
+			return unlock, true
+		}
+		if time.Now().After(deadline) {
+			return nil, false
+		}
+		select {
+		case <-ctx.Done():
+			return nil, false
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
 }
 
 // waitForRestart waits for the daemon lock, so for a restart in progress to be done, unless ctx runs under it

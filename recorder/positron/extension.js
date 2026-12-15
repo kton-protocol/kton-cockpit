@@ -353,6 +353,15 @@ async function publish(repo, text, onProgress = () => {}) {
     } else if (line.trim()) steps.push({ kind: 'comment', cmd: line });
   }
   if (repoMode(repo) === 'improve') return publishImprove(repo, steps, improveToken, onProgress);
+  // git: one commit per step for the foton and its claims (MH 15.12.): in the publish where the cockpit takes
+  // them (publish.claims, kton-cockpit #671), else as one say batch right after it; says about a foton already
+  // in kton in a row, as one batch too
+  const inPublish = await verbs.has(cockpit, 'publish.claims');
+  const modelClaims = steps.find((x) => x.kind === 'claim' && x.cmd.includes('model-claims'));
+  const withHeading = inPublish && (await verbs.has(cockpit, 'publish.heading'));
+  const gitSteps = verbs.commands(verbs.groupLines(text, inPublish, withHeading), c)
+    .map((x) => (x.kind === 'model-claims' ? modelClaims : x)).filter(Boolean);
+  steps.splice(0, steps.length, ...gitSteps);
   // a "kton cockpit" terminal an older version opened in another shell is not reused
   const term = vscode.window.terminals.find((t) => t.name === 'kton cockpit' && (t.creationOptions || {}).shellPath === '/bin/bash') ||
     vscode.window.createTerminal({ name: 'kton cockpit', cwd: repo, shellPath: '/bin/bash' });
@@ -469,6 +478,32 @@ async function reproduceInContainers(project, target, sum) {
     if (pick === 'Log') out.show();
   });
   return true;
+}
+
+// Base a new step on this file's step (MH 15.12.): like a child step in improve, what the step read comes here
+// and what it wrote does not; the person changes it and reruns, and the rerun is based on that step. Also for a
+// file a colleague's work brought (cockpit recorder story finds its published step).
+async function baseOnFile(uri) {
+  const file = uri && uri.fsPath ? uri.fsPath : (vscode.window.activeTextEditor && vscode.window.activeTextEditor.document.uri.fsPath);
+  const ws = file && vscode.workspace.getWorkspaceFolder(vscode.Uri.file(file));
+  if (!ws) { vscode.window.showWarningMessage('kton: base on works on a file in the open folder'); return; }
+  const cockpit = bin('cockpit'), repo = ws.uri.fsPath, rel = path.relative(repo, file);
+  if (!(await verbs.has(cockpit, 'recorder.baseon'))) { vscode.window.showWarningMessage('kton: this cockpit cannot base on a step yet (it has no recorder.baseon): update it'); return; }
+  const step = await verbs.madeBy(cockpit, repo, rel, process.env);
+  if (!step) { vscode.window.showWarningMessage(`kton: no published step made ${rel}`); return; }
+  const go = await vscode.window.showInformationMessage(`Base a new step on ${step.cmd || step.id.slice(0, 19)}? What it read comes here, what it wrote does not; change it and rerun.`, { modal: true }, 'Base on');
+  if (go !== 'Base on') return;
+  let r = await verbs.baseOn(cockpit, repo, step.id, { env: process.env });
+  if (r.error && r.clashes.length) {
+    const pick = await vscode.window.showQuickPick([
+      { label: 'Take theirs', description: 'the step\'s versions; checkout --remove gives yours back', take: true },
+      { label: 'Keep mine', description: 'leave these files, and their steps, as they are here', take: false }],
+    { title: `${r.clashes.length} file(s) here differ from what the step read: ${r.clashes.join(', ')}` });
+    if (!pick) return;
+    r = await verbs.baseOn(cockpit, repo, step.id, { env: process.env, [pick.take ? 'take' : 'keep']: r.clashes });
+  }
+  if (r.error) { vscode.window.showErrorMessage(`kton: ${r.error}`); return; }
+  vscode.window.showInformationMessage(`kton: ${r.said}`);
 }
 
 async function reproduce(project, target, sum) {
@@ -764,6 +799,9 @@ function noteLines(n) {
 function allowsTemplate(repo, name) {
   try { return (JSON.parse(fs.readFileSync(cfgFile(repo), 'utf8')).claims || {}).allowedTemplates.includes(name); } catch (e) { return false; }
 }
+// canLink: a based-on claim can be signed here: allowed and its template file there (as cockpit recorder
+// doctor checks; kton-review #668 N2)
+const canLink = (repo) => allowsTemplate(repo, 'based-on') && fs.existsSync(path.join(repo, '.kton', 'templates', 'based-on.json'));
 
 // ------------------------------------------------------------------ New run (MH 11.11.)
 // Copies a run folder that holds one recorded process's files to the next free number beside it,
@@ -967,8 +1005,21 @@ async function planFor(story) {
     } catch (e) { resolve({ error: 'no preview: ' + e.message }); }
   }));
   if (!git) return got;
-  if (!got.error) { backendPlans.add(got); return got; }
-  return gitPlan(story);
+  if (!got.error) { backendPlans.add(got); return unlinked(story.repo, got); }
+  return unlinked(story.repo, await gitPlan(story));
+}
+
+// unlinked (storytelling 15.12.): a new version is linked to its previous one by a based-on claim, which this
+// repository may not allow (cockpit init does not); then the plan says so instead of promising the link.
+function unlinked(repo, plan) {
+  if (!plan || plan.error || canLink(repo)) return plan;
+  for (const p of Object.values(plan)) {
+    if (p && p.action === 'version') {
+      p.unlinked = true;
+      p.warning = 'new version, but not linked to the previous one: this repository does not allow the based-on template (see cockpit recorder doctor)';
+    }
+  }
+  return plan;
 }
 
 // wordsForPublished: a step already in kton (the improve shim publishes each NONMEM run it ran)
@@ -998,7 +1049,7 @@ async function publishText(story, file, steps) {
   // a step's description and rationale become signed claims about its foton (templates
   // "describes" and "rationale", as cockpit init writes them) where the repository allows
   // them; elsewhere they stay comments
-  const allowed = { describes: allowsTemplate(story.repo, 'describes'), rationale: allowsTemplate(story.repo, 'rationale'), note: allowsTemplate(story.repo, 'note'), basedOn: allowsTemplate(story.repo, 'based-on') };
+  const allowed = { describes: allowsTemplate(story.repo, 'describes'), rationale: allowsTemplate(story.repo, 'rationale'), note: allowsTemplate(story.repo, 'note'), basedOn: canLink(story.repo) };
   for (const s of steps) {
     if (s.inKton) { // already in kton (a NONMEM run the improve shim published): only the words
       lines.push(...(await wordsForPublished(story.repo, s, allowed)));
@@ -1959,6 +2010,7 @@ function activate(context) {
     vscode.commands.registerCommand('kton.recordFolder', (uri) => readWatched().then(() => setFolder(uri && uri.fsPath ? uri.fsPath : currentFolder(), true))),
     vscode.commands.registerCommand('kton.stopRecordingFolder', (uri) => readWatched().then(() => setFolder(uri && uri.fsPath ? uri.fsPath : currentFolder(), false))),
     vscode.commands.registerCommand('kton.openObservations', openObservations),
+    vscode.commands.registerCommand('kton.baseOn', (x) => baseOnFile(x && x.file ? vscode.Uri.file(x.file.path) : x)),
     vscode.commands.registerCommand('kton.reproduceFile', async (uri) => {
       const r = await recordedFile(uri);
       if (r) reproduce(r.project, r.file.path, r.file.sha256);

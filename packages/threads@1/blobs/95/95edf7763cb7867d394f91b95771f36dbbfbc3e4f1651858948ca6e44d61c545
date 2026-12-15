@@ -1,0 +1,10 @@
+{
+  "name": "takes",
+  "target": "claim",
+  "predicate": "https://kton.dev/v/threads/takes",
+  "note": "The signer owns the thread (the subject, a thread root) in the role as, until the next takes.",
+  "fields": {
+    "as": {"type": "string", "required": true},
+    "note": {"type": "string", "required": false}
+  }
+}

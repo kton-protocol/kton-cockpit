@@ -42,8 +42,16 @@ checks it.
 
 ## Build
 
+What a binary holds is chosen at build time ([ADR-033](docs/decisions/adr-033-modules-chosen-at-build-time.md)):
+`cockpit/buildgen/catalog.json` lists the units and the presets, and each preset's main is generated from it and
+checked in (`go generate ./cockpit/buildgen` after changing the catalog; a test fails when a main differs).
+
 ```bash
-go build -o bin/cockpit ./cmd/cockpit
+go build -o bin/cockpit ./cmd/cockpit                                       # minimal: git, local, container
+go build -o bin/cockpit ./presets/lanes/cockpit                             # lanes
+(cd recorder && go build -o ../bin/cockpit ./presets/full/cockpit)          # full; also presets/recorder
+go run ./cmd/buildgen --from . --preset lanes --with push -o bin/cockpit    # any combination, checked
+go build -o bin/cockpit ./internal/devbuild/cockpit                         # what the tests, examples and uat build
 ```
 
 For a release build, stamp the version — a binary that cannot say which build it is cannot answer
@@ -56,6 +64,22 @@ A published GitHub release gets its binaries, the workbench VSIX and `SHA256SUMS
 go build -ldflags "-X github.com/kton-protocol/kton-cockpit/cockpit/cli.Version=v0.5.31" -o bin/cockpit ./cmd/cockpit
 cockpit version
 ```
+
+### Releasing
+
+A release is cut by hand (how and when is MH's): the tag `vX.Y.Z` on the merge commit, then `gh release create`
+with the CHANGELOG section as notes. Since ADR-033 a second tag goes on the same commit: **`recorder/vX.Y.Z`**, the
+version of the recorder's own Go module (`recorder/go.mod`), so `cockpit build --with recorder` (and any build of a
+unit in that module) works outside a checkout:
+
+```bash
+git tag vX.Y.Z <merge commit> && git tag recorder/vX.Y.Z <merge commit>
+git push origin vX.Y.Z recorder/vX.Y.Z
+```
+
+release.yml builds `cockpit-<preset>-<os>-<arch>` for every preset of the catalog, and, for this one release, the
+unqualified `cockpit-<os>-<arch>` as the same bytes as `full`; then it builds the recorder preset outside the checkout
+from the two tags and fails when `recorder/vX.Y.Z` is missing or on another commit (the assets are attached either way).
 
 Requires Go ≥ 1.25 (the module's `go.mod` pins this via the `github.com/modelcontextprotocol/go-sdk`
 dependency; `go build`/`go run` auto-fetch the matching toolchain if the ambient `go` is older).
@@ -287,7 +311,10 @@ cockpit/                the library: Publish / Say / Ask on a Cockpit value, ref
 │   ├── github/           the git backend's GitHub host: owner/name shorthand, raw permalinks, token push
 │   ├── local/            reference backend, mode "local": the declared path (ADR-004)
 │   └── backendtest/      the conformance suite every backend runs against itself
-cmd/cockpit/main.go     entry point: the three verbs at a command line, plus mcp / init / doctor
+cmd/cockpit/main.go     the minimal preset's main, generated from cockpit/buildgen/catalog.json (ADR-033)
+cmd/buildgen/           go run ./cmd/buildgen: build any combination of units; gen writes the presets' mains
+cockpit/buildgen/       the catalog, the generator and the build check; cockpit/buildmod is `cockpit build`
+internal/devbuild/      the hand-written main the tests, examples, uat and the e2e build (defaults + tool)
 internal/
 ├── mcpsurface/           the MCP transport: each tool is one cockpit method, adapted, nothing more
 ├── config/              cockpit.config.json schema, loader, and the anti-wrong-folder guard

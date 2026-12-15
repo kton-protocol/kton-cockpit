@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"kton.dev/plankton/core"
@@ -95,5 +96,33 @@ func TestGit_ASourceWithoutItsNumberingIsNumberedInTheCache(t *testing.T) {
 		if after.Seq[k] != pos {
 			t.Errorf("a position handed out moved: %s %d -> %d", k, pos, after.Seq[k])
 		}
+	}
+
+	// A read whose context ends while it looks at the clone (a listener's pass cut off by its deadline) fails,
+	// and leaves the clone and its numbering as they were: it used to take the failed look for a clone that is
+	// not this source and remove it, so the next read numbered the source under a new epoch and the listener
+	// skipped all of it as renumbered (TestListen_PullsGitSourcesOnItsOwn, flaky under load).
+	cut, cancel := context.WithCancel(ctx)
+	defer cancel()
+	was := gitRun
+	t.Cleanup(func() { gitRun = was })
+	gitRun = func(c context.Context, args ...string) (string, error) {
+		if slices.Contains(args, "--git-common-dir") {
+			cancel()
+		}
+		return was(c, args...)
+	}
+	if _, err := (gitKind{}).Fetch(cut, spec, "", cache); err == nil {
+		t.Fatal("want a read whose context ended to fail")
+	}
+	gitRun = was
+	if _, err := os.Stat(seq); err != nil {
+		t.Fatalf("a read whose context ended removed the clone: %v", err)
+	}
+	if _, err := (gitKind{}).Fetch(ctx, spec, "", cache); err != nil {
+		t.Fatal(err)
+	}
+	if again := core.ReadSeqMap(seq); again.Epoch != before.Epoch || len(again.Seq) != 2 {
+		t.Errorf("the read after one cut off renumbered the source: epoch %s, was %s; %+v", again.Epoch, before.Epoch, again)
 	}
 }

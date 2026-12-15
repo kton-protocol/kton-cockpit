@@ -229,6 +229,8 @@ export interface TreeNodeInfo {
   readonly kind: "group" | "session";
   readonly session?: string;
   readonly machine?: string;
+  /** a session node's folder, the one session open answers (absent from older session modules) */
+  readonly dir?: string;
   /** as written in the instance config.json tree.nodes[].attrs; the shell reads `areas` only */
   readonly attrs?: Readonly<Record<string, unknown>>;
   readonly held?: TreeHeld;
@@ -266,6 +268,7 @@ export function parseSessionTree(v: unknown): SessionTree {
       kind,
       ...opt(x, "session", n),
       ...opt(x, "machine", n),
+      ...opt(x, "dir", n),
       ...(attrs ? { attrs: attrs as Record<string, unknown> } : {}),
       ...(held ? { held } : {}),
     };

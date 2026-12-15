@@ -55,50 +55,12 @@ func Main() {
 	enterMode(os.Args[1])
 	jsonMode = wantsJSON(os.Args[1], os.Args[2:])
 	var err error
-	switch os.Args[1] {
-	case "mcp":
-		err = runMCP(ctx, os.Args[2:])
-	case "serve":
-		err = runServe(ctx, os.Args[2:])
-	case "init":
-		err = runInit(ctx)
-	case "show":
-		err = runShow(ctx, os.Args[2:])
-	case "doctor":
-		err = runDoctor(ctx, os.Args[2:])
-	case "scope":
-		err = runScope(ctx, os.Args[2:])
-	case "publish", "say", "ask":
-		err = runVerb(ctx, os.Args[1], os.Args[2:])
-	case "identity":
-		err = runIdentity(ctx, os.Args[2:])
-	case "version":
-		err = runVersion(os.Args[2:])
-	case "run":
-		err = runRun(ctx, os.Args[2:])
-	case "keygen":
-		err = runKeygen(ctx, os.Args[2:])
-	case "pin":
-		err = runPin(ctx, os.Args[2:])
-	case "trust":
-		err = runTrust(ctx, os.Args[2:])
-	case "federation":
-		err = runFederation(ctx, os.Args[2:])
-	case "sync":
-		err = runSync(ctx, os.Args[2:])
-	case "config":
-		err = runConfig(ctx, os.Args[2:])
-	case "install", "workflow":
-		err = runModuleWord(ctx, "packages", os.Args[1], os.Args[2:])
-	case "shim":
-		err = runShim(ctx, os.Args[2:])
-	case "ui":
-		err = runUI(ctx, os.Args[2:])
-	case "help", "-h", "--help":
+	switch run, ok := commands[os.Args[1]]; {
+	case os.Args[1] == "help" || os.Args[1] == "-h" || os.Args[1] == "--help":
 		usage()
 		return
-	case "index", "load", "reproduce":
-		err = runModuleWord(ctx, "index", os.Args[1], os.Args[2:])
+	case ok:
+		err = run(ctx, os.Args[2:])
 	default:
 		m, ok := module.Lookup(os.Args[1])
 		if !ok {
@@ -131,7 +93,7 @@ func enterMode(cmd string) {
 	// Fail closed (ADR-021 section 2.4): a process takes no signing-key passphrase unless it opts in,
 	// and only the commands known to run to completion and end do. They may ask the person on the
 	// terminal, keep a key they unlocked for the rest of the process, and read KTON_KEY_PASSPHRASE.
-	// mcp, serve, the shim, a module's command that does not declare module.OneShot, and any command
+	// mcp, serve, asif, a module's command that does not declare module.OneShot, and any command
 	// not listed stay server-like: an encrypted key there is identity.locked, not read from the environment.
 	ends := oneShotCommands[cmd]
 	if m, ok := module.Lookup(cmd); !ends && ok && m.OneShot {
@@ -172,25 +134,86 @@ func printFailure(r *cockpit.Refusal) {
 
 func usage() { fmt.Fprint(os.Stderr, usageText()) }
 
-// helpFor answers `cockpit <command> --help` with that command's lines of the usage, before the
-// command runs: `init --help` used to scaffold the current directory, `mcp --help` to start the
-// server. The verbs answer --help with their fields themselves (verbhelp.go). A --help or -h anywhere
-// after the command, up to a `--`, asks for it too: `scope seed --help` used to sign a genesis claim for a
-// scope named "--help" (userinterface da39fdd8). What follows `--` is a command's own argument
-// (`run ... -- tool --help`) and is left alone.
+// commands are the core's words, each with what runs it. A module's words are the module's (module.Lookup).
+// Every word here has its own lines in usageText, and `cockpit <word> help` prints them
+// (TestHelp_EveryCommandAnswersHelp).
+var commands = map[string]func(ctx context.Context, args []string) error{
+	"mcp":        runMCP,
+	"serve":      runServe,
+	"init":       func(ctx context.Context, _ []string) error { return runInit(ctx) },
+	"show":       runShow,
+	"doctor":     runDoctor,
+	"scope":      runScope,
+	"publish":    func(ctx context.Context, args []string) error { return runVerb(ctx, "publish", args) },
+	"say":        func(ctx context.Context, args []string) error { return runVerb(ctx, "say", args) },
+	"ask":        func(ctx context.Context, args []string) error { return runVerb(ctx, "ask", args) },
+	"identity":   runIdentity,
+	"version":    func(_ context.Context, args []string) error { return runVersion(args) },
+	"run":        runRun,
+	"keygen":     runKeygen,
+	"pin":        runPin,
+	"trust":      runTrust,
+	"federation": runFederation,
+	"sync":       runSync,
+	"config":     runConfig,
+	"install":    func(ctx context.Context, args []string) error { return runModuleWord(ctx, "packages", "install", args) },
+	"workflow": func(ctx context.Context, args []string) error {
+		return runModuleWord(ctx, "packages", "workflow", args)
+	},
+	"asif": runAsif,
+	"shim": func(ctx context.Context, args []string) error { // the old word, for one release (MH 15.12.)
+		fmt.Fprint(os.Stderr, shimDeprecated)
+		return runAsif(ctx, args)
+	},
+	"ui":        runUI,
+	"index":     func(ctx context.Context, args []string) error { return runModuleWord(ctx, "index", "index", args) },
+	"load":      func(ctx context.Context, args []string) error { return runModuleWord(ctx, "index", "load", args) },
+	"reproduce": func(ctx context.Context, args []string) error { return runModuleWord(ctx, "index", "reproduce", args) },
+}
+
+// helpFor answers help for a command before the command runs: `init --help` used to scaffold the current
+// directory, `mcp --help` to start the server, and `keygen help` made a key named "help". Help is asked by
+//   - --help or -h anywhere after the command, up to a `--` (`scope seed --help` used to sign a genesis claim
+//     for a scope named "--help", userinterface da39fdd8); what follows `--` is a command's own argument
+//     (`run ... -- tool --help`) and is left alone;
+//   - `help` as the command's first argument, or as the second after a subcommand (`scope seed help`);
+//     `help` means help in every verb (MH 15.12.), so a file or a name "help" is ./help there;
+//   - `cockpit help <command> …`.
+//
+// The answer comes from where the command's arguments are defined: the verbs' fields from the request types
+// the JSON form is parsed into (verbhelp.go), a module's commands from what it registered, every other
+// command's from its lines of the usage.
 func helpFor(args []string) (string, bool) {
-	if len(args) < 2 || !asksHelp(args[1:]) {
+	if len(args) >= 2 && args[0] == "help" {
+		args = append(slices.Clone(args[1:]), "help")
+	}
+	if len(args) < 2 || !(asksHelp(args[1:]) || args[1] == "help" ||
+		(len(args) >= 3 && !strings.HasPrefix(args[1], "-") && args[2] == "help")) {
 		return "", false
 	}
-	switch args[0] {
-	case "publish", "say", "ask":
-		return "", false
+	cmd := args[0]
+	if cmd == "shim" {
+		cmd = "asif"
 	}
 	var b strings.Builder
+	switch cmd {
+	case "publish":
+		verbHelp[cockpit.PublishRequest](&b, cmd)
+		return b.String(), true
+	case "say":
+		verbHelp[cockpit.SayRequest](&b, cmd)
+		return b.String(), true
+	case "ask":
+		verbHelp[cockpit.AskRequest](&b, cmd)
+		return b.String(), true
+	}
+	if m, ok := module.Lookup(cmd); ok {
+		return moduleHelp(m), true
+	}
 	in := false
 	for _, l := range strings.Split(usageText(), "\n") {
 		if f := strings.Fields(l); len(f) >= 2 && f[0] == "cockpit" && strings.HasPrefix(l, "  cockpit ") {
-			in = f[1] == args[0]
+			in = f[1] == cmd
 		} else if !strings.HasPrefix(l, "   ") {
 			in = false
 		}
@@ -242,8 +265,7 @@ usage:
   cockpit federation  add <name> <git-URL|checkout> / list / pull / remove — read other registries
   cockpit sync     take in what others shared, share what is here, then pull the federation sources
   cockpit config   show the configuration, or set one value (config persist.share off)
-  cockpit shim     serve --socket PATH | --listen 127.0.0.1:PORT — answer the tool shims (ADR-014)
-%s  cockpit keygen   make a signing identity (keys/<name>.key + .pub, and the claims pair); --encrypt protects the keys with a passphrase
+%s%s  cockpit keygen   make a signing identity (keys/<name>.key + .pub, and the claims pair); --encrypt protects the keys with a passphrase
   cockpit version  what this binary is, and which kernel is compiled into it
   cockpit mcp      start the MCP stdio server (cockpit_publish/cockpit_say/cockpit_ask, and
                    cockpit_identity when verbs.identity is on)
@@ -272,7 +294,7 @@ inspecting a participant repo. Only 'mcp' is registered as the tool surface (via
 it exposes the verbs — publish, say, ask, and identity where the configuration turns it on; the
 vocabulary tools are those verbs with arguments fixed, and --ui adds one read-only listing the
 operator chose to give.
-`, packageUsage, moduleUsage())
+`, packageUsage, asifUsage, moduleUsage())
 }
 
 func runMCP(ctx context.Context, args []string) error {
@@ -957,16 +979,6 @@ func verbArgs(verb string, args []string) (raw, field string, err error) {
 }
 
 func runVerb(ctx context.Context, verb string, args []string) error {
-	if len(args) == 1 && (args[0] == "--help" || args[0] == "-h") {
-		switch verb {
-		case "publish":
-			return verbHelp[cockpit.PublishRequest](os.Stdout, verb)
-		case "say":
-			return verbHelp[cockpit.SayRequest](os.Stdout, verb)
-		case "ask":
-			return verbHelp[cockpit.AskRequest](os.Stdout, verb)
-		}
-	}
 	// A JSON argument is the form scripts and the MCP surface share, unchanged. Anything else is
 	// the same verb typed at a shell (shellask.go, shellsay.go, shellpublish.go).
 	if len(args) == 0 || !strings.HasPrefix(strings.TrimSpace(args[0]), "{") {
@@ -1016,6 +1028,13 @@ func runVerb(ctx context.Context, verb string, args []string) error {
 // and an invented answer is worse than none.
 var Version = "(devel)"
 
+// BuildPreset and BuildModules are what a generated main holds (ADR-033): the preset's name ("custom" when a
+// build changed it) and its units' names, comma-separated and sorted. The generated main sets both before Main;
+// a hand-written main (an embedder) sets neither, and version says neither. BuildRevision is the checkout's
+// commit a build outside it was generated from (`cockpit build --from`, -ldflags), "+dirty" when modified,
+// where Go stamps no vcs revision.
+var BuildPreset, BuildModules, BuildRevision string
+
 // runVersion reports this binary and the kernel inside it.
 //
 // Both, always, and on one screen: the cockpit's own version says nothing about which kton wrote a
@@ -1046,6 +1065,9 @@ func runVersion(args []string) error {
 		}
 		fmt.Printf("  %-20s %s\n", k.Path, where)
 	}
+	if v.Preset != "" {
+		fmt.Printf("  preset %s: %s\n", v.Preset, strings.Join(v.Modules, " "))
+	}
 	fmt.Printf("  features: %s\n", strings.Join(v.Features, " "))
 	return nil
 }
@@ -1062,6 +1084,10 @@ type Build struct {
 	// linked modules' (module.Features, by module name, each module's as declared). A frontend checks a
 	// feature, not the release number, which a build from main does not have.
 	Features []string `json:"features"`
+	// Preset is the preset a generated main was built from, "custom" when the build changed it; Modules are the
+	// units it was generated from, sorted (ADR-033 section 6). Both are absent for a hand-written main.
+	Preset  string   `json:"preset,omitempty"`
+	Modules []string `json:"modules,omitempty"`
 }
 
 // KernelBuild is one linked kernel module: its version, or what replaced it.
@@ -1082,6 +1108,15 @@ func versionInfo() Build {
 			v.Module = m
 		}
 		v.Go = info.GoVersion
+	}
+	if v.Revision == "" && BuildRevision != "" { // generated outside the checkout: no vcs stamp of its own
+		v.Revision = strings.TrimSuffix(BuildRevision, "+dirty")
+		v.Modified = strings.HasSuffix(BuildRevision, "+dirty")
+	}
+	if BuildPreset != "" {
+		v.Preset = BuildPreset
+		v.Modules = strings.Split(BuildModules, ",")
+		slices.Sort(v.Modules)
 	}
 	for _, mod := range linkedKernels() {
 		k := KernelBuild{Path: mod.Path, Version: mod.Version}

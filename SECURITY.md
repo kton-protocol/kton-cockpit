@@ -2,9 +2,13 @@
 
 ## Reporting
 
-Email **michael.hackl@scinteco.com**. Please do not open a public issue first — this project is
-about whether a record can be trusted, and a report that describes how to forge one is more useful
-to an attacker than to anyone else until there is a fix.
+Please report suspected vulnerabilities **privately**, not as a public issue:
+
+- Use GitHub's private vulnerability reporting: **Security → Report a vulnerability** on the
+  `kton-protocol/kton-cockpit` repository.
+
+This project is about whether a record can be trusted, and a report that describes how to forge one
+is more useful to an attacker than to anyone else until there is a fix.
 
 A useful report says what you did, what the cockpit reported, and what it should have reported. If
 you have a record that demonstrates it, the foton or claim id is worth more than a description.
@@ -14,10 +18,25 @@ someone reads it, and an honest estimate rather than a promised window. If a rep
 a documented limit rather than a defect, you will be told which limit and where it is written down
 — several of the interesting cases below are exactly that.
 
+## The stance: traceability by keys, not access control
+
+The cockpit and kton have no tokens, guards or guarded modes. Nothing they serve asks a caller for a
+credential. What they give is that what a key signed is traceable to that key, and a reader checks it
+against the public keys the repository trusts (SPEC §9.1).
+
+Who may call a local service (asif's dispatcher, `cockpit show`, the index daemon) and who may edit the
+trust files (`.kton/keys/<tier>/` and `.kton/cockpit.config.json`) is the operator's fence: OS user
+separation, a container, the git host's branch protection and review. It is not the cockpit's (SPEC §13).
+A push uses the git host's own credentials; that is the host's access control, passed through.
+
+So "a local process could call the dispatcher" or "someone with push access changed a tier" is not a
+vulnerability in this project. A record reported as signed by a key that did not sign it is.
+
 ## What the cockpit is responsible for
 
 The cockpit runs no cryptography of its own. Signing, canonicalisation, identity and the registry
-are the kton kernel's; every mutation and query shells out to `plankton`/`nekton`. A flaw in
+are the kton kernel's; the cockpit links the kernels (`kton.dev/plankton`, `kton.dev/nekton`,
+`kton.dev/kton`) as Go libraries and calls them for every mutation and query. A flaw in
 signature verification, canonical form, or the record format is a **kton** issue — report those to
 that project.
 
@@ -56,15 +75,31 @@ design discussion, but it is not a vulnerability:
 - **Anchoring publishes the record, permanently.** The whole envelope goes to the log — the
   command, every path and hash, the repository name. That is disclosure by design, it is off by
   default, and it cannot be undone (SPEC §11.3).
-- **The configuration is the ceiling and is trusted.** Anyone who can write `cockpit.config.json`
-  can change which keys are trusted and which templates are allowed. Protecting that file is the
-  operator's job; the cockpit cannot and does not police it.
+- **The configuration and the tier folders are trusted.** The trusted keys of a tier are the `*.pub`
+  files in `.kton/keys/<tier>/`; `.kton/cockpit.config.json` names the tiers and the allowed templates.
+  Nothing signs either. Anyone who can push to the repository can add a key to a tier (a copied file
+  counts the same as `trust add`) or change the templates, and the change shows only in git history.
+  Protect both with the git host's branch protection and review; the cockpit cannot and does not police
+  them (SPEC §5.6).
+- **A claim's time is the signer's clock.** `when` is checked for its format only, git commit times are
+  not used, and a carried timestamp token is reported *carried*, not checked. Only an anchor gives a
+  time someone else vouches for (SPEC §8.6, SPEC §11.3).
+- **No key revocation or rotation.** There is no mechanism for either. Removing a key from a tier drops
+  trust in everything it ever signed, past records included. Signed key claims that could date or revoke
+  a key (ADR-013, section 5) are designed, not built.
+- **asif's dispatcher signs a run of a configured tool for any caller that reaches it.** Over a
+  loopback port any local user can call it, and a secret the tool mounts (a licence) is readable by code the caller's inputs carry
+  (SPEC §10.4).
 
 ## Keys
 
-`keys/*.key` is a private signing key and is gitignored in the participant skeleton. `publish`
-refuses any path matching `*.key` regardless of location, and `material.attach` refuses one too. If
-you find a route that commits one anyway, that is a report worth sending.
+Private signing keys are kept outside the repository (by default in
+`~/.kton-keys`, or `$KTON_KEYS`) and named by the checkout's own `.kton/local/identity.json`, which is never
+shared. The cockpit refuses an identity that names a key inside the repository, `keygen` refuses to write
+one there, a private key in a tier folder is refused, `publish` refuses any path matching `*.key`
+regardless of location, and `material.attach` refuses one too (SPEC §5.6, SPEC §7.3, SPEC §11.1). A key may be
+protected by a passphrase (SPEC §5.7). If you find a route that commits a private key anyway, that is a
+report worth sending.
 
 **A file mode is a request the platform may decline.** A key created with 0600 lands as 0777 on a
 Windows drive mounted into WSL, and on FAT/exFAT and some network mounts — so on those filesystems

@@ -1,0 +1,13 @@
+{
+  "name": "posts",
+  "target": "claim",
+  "predicate": "https://kton.dev/v/threads/posts",
+  "note": "A message on the thread. kind is question, answer or info; to is the label of the key it is for (normally the owner); cites is the one id the post cites, a claim id or a file's sha256, in full.",
+  "fields": {
+    "text": {"type": "string", "required": true},
+    "to": {"type": "string", "required": false},
+    "kind": {"type": "string", "required": false},
+    "title": {"type": "string", "required": false},
+    "cites": {"type": "ref", "required": false}
+  }
+}

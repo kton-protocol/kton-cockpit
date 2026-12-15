@@ -30,8 +30,10 @@ author` records it and never runs it.
 
 **Checked versus configured.** The cockpit applies a configuration; it does not decide policy. Which
 keys are trusted, which claim shapes are permitted, whether commands are executed — all come from a
-file the cockpit never writes and no verb exposes. What the cockpit guarantees is that it applies
-that file on every call, and refuses when it cannot.
+file no verb and no MCP tool writes or exposes. Only the operator changes it: by hand, or with the
+operator commands at a desk (`init`, `keygen`, `trust add` and `trust remove`, `config`, `federation add`
+and `federation remove`, `pin`), none of which is reachable over MCP (§6). What the cockpit guarantees is
+that it applies that file on every call, and refuses when it cannot.
 
 ## 1 Scope
 
@@ -197,6 +199,10 @@ the remote and every push URL are the configured ones, and the branch is `repo.b
 What it does not catch: a remote branch rewritten by hand after the push (the action reads the remote's head
 before it pushes, not after), and a machine's `url.insteadOf` that sends the named remote elsewhere, as above.
 
+The records push (§12.1, ADR-034) binds first too: it fetches from and pushes to the bound `origin` only, and the
+branch it writes is the one `persist.records` names. What it does not catch: that branch rewritten on the host
+(a force push, a squash) after the push, and a `url.insteadOf` as above.
+
 Neither mode makes the host executor (§10.5) a sandbox: its copy keeps the trust base out of reach through
 the repository, and a command it runs can still read whatever the user can, the original checkout by its
 absolute path included. What a reader has is the record naming where it ran and who signed it. Local mode is the stricter
@@ -255,6 +261,12 @@ which the cockpit MUST NOT read or write.
   `TrustRemove` on `*Cockpit` — with the command line on top: it parses, calls and prints (PRINCIPLES.md,
   principle 3). Tier `self` is refused for both add and remove (`trust.self`), removing a tier that is not
   configured is `trust.unknown`, a tier name the configuration would refuse is `trust.name` before any key is written; `TrustAdd` without `Yes` writes nothing.
+- **Anyone who can push can change the tiers.** A tier is a committed folder of public keys, and nothing
+  signs the configuration or the folders. `trust add` refuses tier `self`, but a `*.pub` file copied or
+  committed into any tier folder counts the same as one `trust add` wrote. The cockpit does not report a
+  change to the tiers: it shows in the repository's git history and nowhere else (in local mode, §5.3,
+  not even there). An operator SHOULD protect `.kton/keys/` and `.kton/cockpit.config.json` with the git
+  host's branch protection and review (§13).
 - **Publish never writes `.kton/`**, and a container run sees it masked (§10.2).
 - **The public keys go with the first signed write.** `keygen` and `init` write tier self's public keys into
   the working tree only. Every persist, through any backend, MUST take with the paths it was given the regular
@@ -381,6 +393,15 @@ MUST refuse it and name the module's command.
 > **Checked by:** `TestRegister_RefusesWhatWouldBeAmbiguous`, `TestModule_CommandsAreReachableAndListed`,
 > `TestInstall_HandsToolPackagesToTheModule`.
 
+`help` means help in every command (MH 15.12.). `cockpit <command> help`, `cockpit <command> <subcommand>
+help`, `cockpit help <command>` and `--help` or `-h` anywhere after a command, up to a `--`, MUST print that
+command's usage on stdout, exit 0 and run nothing; so no key, scope or tier can be named `help` there, and a file
+`help` is written `./help`. The usage comes from where the command's arguments are defined: a verb's from the request type its
+JSON form is parsed into, a module's from the commands it registered, every other command's from its lines
+of the binary's usage, which lists every command the binary runs.
+
+> **Checked by:** `TestHelp_EveryCommandAnswersHelp`, `TestCommandHelp_AnswersBeforeTheCommandRuns`.
+
 > **Checked by:** `TestAsk_UnknownQueryIsRejected`,
 > `TestSay_RefusesATemplateOutsideTheConfiguredCeiling`,
 > `TestVerbs_TheGuardsApplyAtTheCommandLineToo`.
@@ -439,6 +460,13 @@ argument, stdout MUST be one JSON document whatever happens:
   > **Checked by:** `TestVersion_TheJSONListsAModulesFeaturesAfterTheCores`, `TestServe_ListsAModulesFeaturesAfterTheCores`,
   > `TestRegister_RefusesAFeatureWordTakenOrMalformed`, `TestFeatures_ModulesByNameWordsAsDeclared`,
   > `TestFeatures_TheCoreWordsAreReserved`.
+- `version --json` of a cockpit built from a generated main (§6.3) MUST say its `preset` (the preset's name, `custom`
+  when the build changed it) and its `modules` (the units it was generated from, sorted by name); a hand-written main
+  (an embedder) sets neither and MUST NOT list either. `features` stays as above. The text form prints them on one
+  line, `preset <name>: <modules>`. A build generated outside a checkout has no vcs stamp of its own; it MUST say the
+  checkout's commit it was generated from as `revision`, and `modified` when the checkout was modified.
+  > **Checked by:** `TestVersion_AGeneratedMainSaysItsPresetAndModules`, `TestVersion_TheRevisionAGeneratedBuildWasMadeFrom`,
+  > `TestBuild_AGeneratedBuildSaysWhatItHolds`.
 - a refusal MUST be `{code, clause, reason}` on stdout with exit 2, and any other error the same
   object with code `error` and exit 1; the reason is on stderr as well; `binding.branch-mismatch` adds
   `branch: {written, checkout}` (§5.2), from a verb and from a command that loads the configuration itself;
@@ -616,6 +644,39 @@ served yet, and the server says so when it starts.
 
 > **Checked by:** `TestMCP_AVerticlesDeclaredToolsAreServed`, `TestMCP_ADeclaredRayToolRunsItsSteps`.
 
+### 6.3 Builds: which modules a binary holds
+
+Which modules a cockpit binary holds is decided when it is built (ADR-033). One checked-in catalog,
+`cockpit/buildgen/catalog.json`, lists every unit (its name, import path, Go module and the units it needs) and the
+presets (minimal, recorder, lanes, full). A unit's name is the word everything uses: `--with`, the catalog,
+`claims.allowedModules`, `version --json`'s `modules`; a unit that registers a `module.Module` MUST register it under
+that name. Every preset's main is generated from the catalog and checked in, at a path that ends in `cockpit`
+(`cmd/cockpit` is `minimal`), and MUST be what the generator writes. A unit another unit imports MUST be under that
+unit's `needs`, so a build that holds one holds both.
+
+`cockpit build [--preset P] [--with a,b] [--without c] [--file F] [-o FILE] [--version V] [--from DIR] [--goos/--goarch]`
+(the `build` module, in the `full` preset) and `go run ./cmd/buildgen …` (the same, from a checkout) build any
+combination: the preset (`minimal` when none) plus the units added and removed, and every unit a held unit needs,
+which it adds and says. It writes a main and a go.mod into a temporary directory (`--from` replaces the cockpit's
+modules with the checkout's folders), builds, and runs the binary. It MUST refuse
+- `build.unknown` for a name that is no unit or preset of the catalog, or a unit the catalog names but no build can
+  hold yet, before anything is written, naming the catalog's names;
+- `build.needs` for a unit left out (`--without`) that a held unit needs;
+- `build.nogo` when no Go toolchain is on `PATH`, naming the Go version needed and the released preset binaries;
+- `build.check` when the binary does not say exactly the preset and modules asked for, a unit that registers a
+  module is not registered under its name, or a module is registered that the build does not hold; the binary
+  never reaches the output path, and a file already there stays as it was. A build is put at the output path only
+  after its check passed, replacing what was there at once (a rename). A build from a checkout says the checkout's
+  commit, with `+dirty` when the checkout is modified.
+
+> **Checked by:** `TestCatalog_PresetMainsAreWhatTheGeneratorWrites`, `TestCatalog_EveryUnitIsAPackageOfItsModuleAndItsNeedsClose`,
+> `TestCatalog_RefusesANameTwiceAndWhatItDoesNotKnow`, `TestBuild_EveryPresetMainHoldsItsPreset`, `TestResolve_APresetPlusChanges`,
+> `TestResolve_RefusesAnUnknownNameAndAMissingNeed`, `TestParseArgs_AFileThenTheFlags`,
+> `TestCheck_RefusesABinaryThatDoesNotHoldWhatWasAsked`, `TestBuild_AGeneratedBuildSaysWhatItHolds`,
+> `TestBuild_RefusesABinaryThatDoesNotHoldWhatWasAskedAndKeepsWhatWasThere`, `TestBuild_RefusesWithoutAGoToolchain`,
+> `TestRevision_AModifiedCheckoutIsDirty`,
+> `TestModule_AOneCommandModuleTakesItsArgumentsWhole`.
+
 ## 7 publish
 
 Records a result as a signed foton, and commits, pushes and locates the bytes it describes.
@@ -734,7 +795,33 @@ that must exist before it is authored. Consequently (in git terms, two commits):
 - the foton's own embedded locators pin the **first**;
 - both resolve, since the bytes are identical in either.
 
-> **Checked by:** `TestPublish_ReturnsTheActualFinalCommitSHA`, `examples/01-publish`.
+One commit is not possible while a locator names the commit that holds the bytes: the foton's id covers its
+locators, so it depends on the first commit's id, and a commit cannot hold an object that names that commit.
+The second persist carries the foton, its evidence and anchor, the union, and the claims the publish was given
+about the foton (§7.9): a step is two commits, its files and then its foton with its words (MH 15.12.).
+
+Both commits are headed by the step's words (MH 15.12., kton-coordination 191923d0): the files commit's message is
+`files: <words>`, the record commit's `kton: <words>`, the same text in both. The words are the publish's claims
+(§7.9) in the order given, each with its text (§12.1): the first heads the step, its first line escaped and cut at
+72 characters (`…` where cut), and every other is a block of the body, `<template> of this step:` over its text,
+escaped and indented as §12.1 requires. A heading that was cut, or a first text of more than one line, is in the
+body in full before the blocks. The cockpit names no template (§13): which claim heads the step is the caller's
+order, so a caller that wants the description as the heading and the rationale below sends `describes`, then
+`rationale`. A step without words (no claims, or none with text) is headed by its command: `files: <cmd>`,
+`kton: <cmd>`, its first line escaped and cut the same way.
+
+A caller MAY name the heading itself: `heading` (Go `PublishRequest.Heading`, MCP `cockpit_publish`'s `heading`,
+serve's `publish`, the JSON form, `publish --heading TEXT`). When it is given and not blank, its first line that is not
+blank, escaped and cut at 72 characters, heads both commits, and every claim with text is a block of the body, the
+first one included; nothing of the heading goes into the body. A step with only a rationale or a based-on is then
+headed by what the caller chose (the story editor: the description, else the command), not by that claim. A ray
+takes no heading (`argument`). `version --json` and serve's `initialize` list the feature `publish.heading`.
+
+> **Checked by:** `TestPublish_ReturnsTheActualFinalCommitSHA`, `examples/01-publish`,
+> `TestPublish_ClaimsAboutTheFotonGoInItsCommit`, `TestPublish_WithoutClaimsTheFotonCommitHasNoBody`,
+> `TestStepMessage_HeadsTheStepWithItsFirstWords`, `TestStepMessage_AHeadingHeadsTheStepAndEveryClaimIsABlock`,
+> `TestPublish_AHeadingHeadsBothCommits`, `TestMCPWire_PublishTakesClaims`, `TestShellPublish_TakesClaimsWithSet`,
+> `TestVersionAndServe_ListThePublishWords`.
 
 If the repository does not persist (§12.1), there is no revision and the cockpit MUST return no
 locators. It MUST NOT pin them to the current head: a locator naming a revision that does not contain
@@ -924,6 +1011,37 @@ record; the locators still say where the bytes live in the repository.
 > **Checked by:** `TestPublish_TheSameCallUnderTwoBasesIsOneComputation`,
 > `TestPublish_ABaseAndItsPathsStayInsideTheRepository`, `TestPublish_ACommandTheCockpitRunsRunsInItsBase`.
 
+### 7.9 Claims about the published foton *(optional)*
+
+A publish MAY carry claims about the foton it records (`claims`: Go `PublishRequest.Claims`, MCP
+`cockpit_publish`'s `claims`, the frontend protocol's `publish`, `publish --claim TEMPLATE --set FIELD=VALUE`
+on the command line), such as the step's description and rationale (§8.6), so that a step and its words are
+one write. Each is what `say` takes without a subject (`template`, `fields`, `scope`, `as`, `expectTemplate`,
+`expectPredicate`, `expectRevision`, `unlessSaid`): its subject is the new foton, which has no id until it is
+authored. `version --json` lists the feature `publish.claims`.
+
+- **Every claim MUST be checked before anything runs, is written or committed**, as a batch's are (§8.9): say
+  MUST be on (`verb.disabled`), the template allowed, the fields whole ids where they look like ids, `as` a key
+  of the keyring, a named scope one this repository knows (`scope.unknown`), the default scope's branch readable
+  (`scope.nobranch`), every key open, and each claim built once, unsigned, about a stand-in for the foton, so a
+  required field left out or a template that is not the one expected (`template.changed`) refuses too.
+  `reproduces` MUST be refused (`argument`): it runs a reproduction. The refusal names the claim (`claim N: …`)
+  and nothing is run, written or committed. A ray takes no claims.
+- **They are signed once the foton is stored, as one batch** (§8.9: one store, chained in the order given within
+  a scope, each with its evidence and anchor), and **committed in the foton's commit** (§7.4), which with the
+  files commit is headed by the claims' words or the request's `heading` (`kton: <words>`, `files: <words>`, §7.4). The answer gives them as `claims`, in the order
+  asked, each as `say` answers it.
+- With `unlessSaid` a claim this key already said about the foton is not signed (§8.10); about a new foton
+  there is none, so only a foton that already was a record here (§7.7) or a retried publish can have one.
+- **A refusal once the foton is stored** (the store refusing a claim, a claim's evidence or anchor, the commit)
+  MUST NOT lose the foton: it is committed, with any claim the batch stored, in the foton's commit, and the
+  refusal names it as `foton` beside the batch's stored fields (§6) and says it is signed and stored, so a caller
+  says the rest of the claims and does not publish again.
+
+> **Checked by:** `TestPublish_ClaimsAboutTheFotonGoInItsCommit`, `TestPublish_ABadClaimRefusesBeforeAnythingIsWritten`,
+> `TestPublish_AFailedFotonCommitNamesTheFotonAndTheStoredClaims`, `TestMCPWire_PublishTakesClaims`,
+> `TestShellPublish_TakesClaimsWithSet`.
+
 ## 8 say
 
 Binds a claim to a record.
@@ -1086,6 +1204,12 @@ normalizer, which an L0 policy then rejects.
 
 If the outputs do not reproduce, **no claim is written at all.**
 
+`reproduction.requiredLevel` MUST be `L0` (a claim is written only for byte-identical outputs) or `L1`
+(normalised ones too); any other value MUST be refused when the configuration is read, naming the key.
+Absent, both levels are recorded.
+
+> **Checked by:** `TestConfig_RequiredLevelIsL0OrL1`.
+
 The normaliser comes with the environment (MH 11.11.). When the call names none, the cockpit MUST offer
 the one of the reproduced run's environment class: the subject foton's `descriptor.environment` (or the
 one class all producers of the subject's output agree on), found as a spectrum in an installed package's
@@ -1094,6 +1218,17 @@ itself. Only without such a spectrum does `reproduction.normalizer` apply. The a
 normaliser was offered and where it came from.
 
 > **Checked by:** `TestSay_ReproducesThroughTheNormaliserOfTheRunsEnvironment`.
+
+A reproduction at L1 MUST carry the normaliser it was compared under (kton SPEC §9, kton #362): the claim's
+`normalizer` field is the normaliser potential's id the comparison was offered. A conforming reader rejects an
+L1 `reproduces` claim without it, so the cockpit MUST NOT sign one: when the reproduction reaches L1 and no
+normaliser is known, or the repository's `reproduces` template has no `normalizer` field (a template from
+before it), say refuses `reproduces.nonormalizer`. An L0 or L2 claim names no normaliser, even when one was
+offered. The template cannot say "required at L1", so `normalizer` is optional in it and the rule is say's.
+`SayIn` writes no `reproduces` claim (`argument`): its level and normaliser are what say measures.
+
+> **Checked by:** `TestSay_AnL1ReproductionCarriesItsNormalizer`,
+> `TestSay_ReproducesThroughTheNormaliserOfTheRunsEnvironment`, `TestSayIn_WritesNoReproducesClaim`.
 
 A run folder made with `run new --from` is turned into the claim it can make by the Go function
 `Cockpit.ReproducesFromRun(ctx, runDir)`, which `say reproduces <folder>` calls and a module may call too: it
@@ -1277,13 +1412,17 @@ never take the same head.
 
 **Another writer's head is named, not refused.** When the claim a `say` chains onto (the scope's head, or
 the `expectHead` given) is a claim, not the seed, whose record does not verify under the key signing now,
-the answer's `chain` says so: `headSigner` is the keyid that record's signatures name, and `warning` is one
-line — `scope <name>: its head <id> was signed by keyid <x>, not by the key signing now; one writer per
-scope keeps its chain whole — a child scope per writer is the pattern` — which the command line prints on
-stderr. When the own registry holds the claim waiting for that head (`waitingOn`), the line adds that the
+the answer's `chain` says so: `headSigner` is the keyid of a key whose signature on that record verifies —
+the key signing now, else the first trusted key (`trust.tiers`) that verifies — and never the keyid the
+record declares, which no signature backs (a head another key signed may declare any keyid, the signing
+key's own included); when no trusted key verifies it, `headSigner` is empty. `warning` is one line —
+`scope <name>: its head <id> was signed by keyid <x>, not by the key signing now; one writer per scope
+keeps its chain whole — a child scope per writer is the pattern` — which the command line prints on
+stderr. With no verified signer it says `another key (declared keyid <x>, not verified)`, naming the keyids
+the record declares only as declared, or `another key` when it declares none. When the own registry holds the claim waiting for that head (`waitingOn`), the line adds that the
 predecessor it waits for is the other writer's. A batch sets it on the first claim of each scope only: the
-later ones chain onto the batch's own. `headSigner` is set whenever that record was found, the signer's own
-key included. The claim is signed and stored as any other, and no setting turns the line off: who writes
+later ones chain onto the batch's own. `headSigner` is set whenever that record was found and a key
+verifies it, the signer's own key included. The claim is signed and stored as any other, and no setting turns the line off: who writes
 into a scope is not the cockpit's to police (the seed fixes membership, and §9.6 reports the writers); the
 line is there so a person sees two writers in one chain before it holds claims or forks. The record comes
 with the head and costs no further read: `registry.ScopeHeads` answers each head with its record (kton
@@ -1306,6 +1445,7 @@ child of one's own under it (`scope seed <name> --parent <id>`).
 
 > **Checked by:** `TestSay_AHeadAnotherKeySignedIsNamedAndTheClaimStillStored`,
 > `TestSayBatch_AnotherWritersHeadIsNamedOncePerScope`, `TestSay_AHeldClaimSaysItWaitsOnTheOtherWritersHead`,
+> `TestReview696_HeadSignerIsNotTheDeclaredKeyID`, `TestSay_AHeadATrustedColleagueSignedNamesThatKey`,
 > `TestShellSay_AnotherWritersHeadIsOneLineOnStderr`, `TestSay_AChildScopePerWriterNamesNoOtherWriter`,
 > `TestSay_AScopeIDSeededElsewhereIsRefusedNamingHowToNameIt`,
 > `TestScope_AScopeSeededInASourceIsNamedOrHasAChildSealedByName`.
@@ -1371,6 +1511,12 @@ one with its signer and time; which to read as current is the reader's call. Tak
 explicit supersession in the substrate (nekton's append-only retraction), never an inference the
 cockpit draws from order. That would be chain logic §13 rules out, over records from signers it
 does not own.
+
+> **Not guaranteed: when it was said.** A claim's `when` is the signer's own clock: the cockpit writes the
+> signing machine's time in UTC (RFC 3339), and the kernel checks only that it is a well-formed RFC 3339
+> instant, so a backdated or future `when` signs and verifies. The cockpit does not use git commit times.
+> A time someone other than the signer vouches for comes only from an anchor (§11.3); a timestamp token a
+> record carries (`rfc3161`) is reported *carried*, not checked (§11.2).
 
 > **Checked by:** `TestSay_DescribesAndRationaleAreTwoClaimsAboutAFoton`,
 > `TestSay_DescribesRefusesAnEmptyClaim`, `TestTemplates_NamePredicatesByFullIRI`,
@@ -1520,16 +1666,46 @@ the same batch. Another `why`, other evidence, another object or another scope i
 > `TestSay_AClaimThatOnlyDeclaresTheKeyidIsNoRepeat`, `TestSayBatch_RepeatsInAMixedBatch`,
 > `TestSayBatch_ARevertWithinTheBatchIsSignedAnew`, `TestShellSay_UnlessSaidSkipsARepeatAndSaysSoInOneLine`.
 
-### 8.11 Lanes and decisions *(proposed, [ADR-035](../docs/decisions/adr-035-lanes-and-decisions-are-neutral-packages-over-threads.md))*
+### 8.11 Lanes and decisions *([ADR-035](../docs/decisions/adr-035-lanes-and-decisions-are-neutral-packages-over-threads.md))*
 
-Not normative yet: this note says where the clauses will stand once ADR-035 is accepted and its packages exist.
-kton-cockpit will ship two neutral packages, as it ships listen@1 (§12.7): `packages/lane@1` (template `lane`
-under `https://kton.dev/v/lane/`: a lane's session, key, branch, listen rules and areas; queries `lanes`, `lane`,
-`routes`) and `packages/decisions@1` (templates `proposes`, `decides` and `withdraws` under
-`https://kton.dev/v/decisions/`, a proposal being a message on a thread; queries `proposals`, `decides`, `open`,
-`decided`). Both are packages admitted with `claims.allowedPackages` (§8.1), not built in. No module names their
-predicates: the session module and the workbench ask their queries by name (§9.9). Threads is the one message
-model they build on. The clauses and their tests come with the packages.
+kton-cockpit ships four neutral packages as files in `packages/`, as it ships listen@1 (§12.7): the sources in
+`packages/<name>/` and the build sealed with the package key `f0e3240cff7089ab` in `packages/<name>@1/`, admitted with
+`claims.allowedPackages` (§8.1) and never built in: `threads@1` (the one message model: templates `opens`,
+`takes`, `hands`, `posts`, `waits`, `resumes`, `closes`, `reviews`; queries `messages`, `answers`, `threads`,
+`thread`, `addressed`), `decisions@1` (`proposes`, `decides`, `withdraws`, a
+proposal being a message on a thread; queries `proposals`, `decides`, `open`, `decided`), `lane@1` (template
+`lane`: a lane's session, key, branch, listen rules and areas; queries `lanes`, `lane`, `routes`, `new-for`) and `member@1`
+(template `member`: a member's branch, the read list for recorder users; queries `members`, `member`). Each
+package's README is normative for its columns. The earlier threads package's `lists` (one team's product lists,
+not a thread) is in none of them and stays in that team's own package. No module names their predicates: the session module and the
+workbench ask their queries by name (§9.9).
+
+Each sealed build MUST be its sources byte for byte, sealed by that key, and MUST pass ktonpkg's check without a
+structural finding; each package MUST install and sign with each of its templates,
+and refuse a value outside a template's enum. Their predicates MUST be under `https://kton.dev/v/<package>/`, and
+no file of them MAY carry an IRI outside kton.dev and the standard vocabularies, a company's or a workgroup's
+namespace, or a person's name.
+
+decisions@1 MUST declare exactly one control of kind `decision`, `decide`, which signs `decides`; `withdraw`
+signs `withdraws` and is of kind `record`. `proposals` MUST leave out a proposal its own signer withdrew and
+only that. A proposal that names a `decider` MUST stay in `open` until that key decides it, whatever other keys
+or tiers decide; one that names none, `open` MUST leave out once a signer of the bound `TIER` decided it (any
+signer, unbound). `decided` MUST say of each decision whether it is the named decider's (`byDecider`).
+
+A lane or member claim MUST replace its signer's previous claim about the same subject, and `lanes`, `lane`,
+`members` and `member` MUST return only the current ones, narrowed to the signers of `TIER` when it is bound;
+`members` and `member` MUST count a member claim only when its subject is its signer.
+`routes` MUST match an area as a whole name of the comma-separated `areas` (spaces around a name ignored), leave
+out a closed lane, and return a clash as two rows and a gap as none, resolving neither. `new-for` MUST find a
+lane's messages from its current, open lane claim alone: those on threads in its areas (whole names) and those
+whose `to` names its key, each until the lane's key says something later on that thread, never the lane's own.
+
+> **Checked by:** `TestNeutralPackages_TheSealedBuildsAreTheSourcesSealedWithThePackageKey`, `TestNeutralPackages_InstallAndSignWithEveryTemplate`, `TestNeutralPackages_DecisionsHasOneDecisionControl`,
+> `TestNeutralPackages_CarryNoNonNeutralIRIAndNoPersonName`, `TestNeutralPackages_ThreadsMessagesAndAnswers`,
+> `TestNeutralPackages_DecisionsProposalsDecidesOpenDecided`, `TestNeutralPackages_LaneLanesLaneRoutes`,
+> `TestNeutralPackages_MemberMembersAndMember`, `TestNeutralPackages_DecisionsHonourTheDecider`,
+> `TestNeutralPackages_MemberOnlyAboutItself`, `TestNeutralPackages_LaneNewFor`,
+> `TestReview677_AnotherKeyDoesNotRetireListsDecideForTheDeciderOrFileMembers`.
 
 ### 8.3 Registration
 
@@ -1738,6 +1914,14 @@ no number.
 > **Checked by:** `TestAsk_RefusesASelfDeclaredReproductionCount`,
 > `TestAsk_ReproductionsCountsTheVerifiedProducer`.
 
+A `reproduces` claim (`https://kton.dev/v/reproduces`) without its level, or at L1 without the normaliser it
+was compared under, is one a conforming reader rejects (kton SPEC §9). Reading warns and never refuses: an
+`about` or `by` answer MUST keep such a claim, set `illFormed` on its record to why, mark its line, and name
+it in a warning, so it is never taken as a well-formed reproduction in silence.
+
+> **Checked by:** `TestAsk_FlagsAnIllFormedReproduction`,
+> `TestSay_ReproducesThroughTheNormaliserOfTheRunsEnvironment`.
+
 ### 9.4 Reading structurally
 
 A cockpit MUST NOT parse a value out of text when the substrate offers it as a value. A record's id
@@ -1839,6 +2023,12 @@ pulled; it names every one that failed.
 > **Checked by:** `TestGit_TwoBranchesOfOneRemoteShareOneFetch`, `TestGit_ABranchTheRemoteLacksIsSaid`,
 > `TestGit_ValidateTheBranchShape`, `TestFederation_BranchesOfOneRemoteAreReadDirectly`,
 > `TestPullSources_PullsEveryPullableSourcePastAFailure`, `TestFederationPull_PrintsWhatPullSourcesDid`.
+
+Where branches send their records to a plankton branch (§12.1, ADR-034), a source naming that branch,
+`{"remote": …, "branch": "main"}`, is how a branch reads the others' records; the union reads a record present in
+both once. Locators keep naming the branch commit that holds the bytes.
+
+> **Checked by:** `TestMainline_ABranchReadsOthersRecordsThroughASourceNamingMain`.
 
 `PullSources` records each source's last attempt, `{at, ok, error?, was?, now?, by}`: when (RFC 3339, UTC),
 whether it succeeded or why not, where the source was and is now, and who pulled (`pull`, `sync`, `listen`,
@@ -2124,26 +2314,55 @@ Its terms keep the `nk:` prefix (`https://kton.dev/v/`). Every node is a content
 `https://kton.dev/o/<hex>`: a foton, a file, a claim and a scope's seed alike, so the projection joins
 with every other store that names records by hash. Nanopub's Trusty URIs belong to the published form only.
 
-**View vocabulary 1** (cockpit v0.5.0, with kton v0.4.0). A claim is a node `a nk:Claim` with:
+**View vocabulary 1** (cockpit v0.5.0, with kton v0.4.0). Some of its terms are the kernel's: kton names
+them in its vocabulary package (`kton.dev/plankton/vocab`, kton's `spec/vocabulary.md` §2), they mean what
+the kernel says, and the view writes them as the kernel's projections do (a foton's terms, such as
+`nk:declared`, among them). The others are the cockpit's, defined here; the column "whose" says which.
 
-| term | value |
-|---|---|
-| `nk:about` | what the claim is about, one or more (kton #254); a claim is a subject like any other |
-| `nk:template` | the template's name |
-| `nk:predicate` | the claim's predicate IRI |
-| `nk:signer` | `https://kton.dev/agent/<keyid>`, a trusted key that verifies it; the agent has `rdfs:label` (its name) and `nk:tier` (the asker's tier for it), in the default graph (§12.4: the index keeps them in a label graph of the view, not in the projection) |
-| `dct:created` | the signed time, `xsd:dateTime` |
-| `nk:scope` | the scope's seed |
-| `nk:prev` | the claim before it in the scope's chain |
-| `nk:position` | its place in the chain; the seed is 0. Unscoped claims are in the root scope's chain (kton #213) in a store that keeps a root; the cockpit's stores keep none (§9.6) |
-| `nk:genesis` | `true` on a seed |
-| `nk:parent` | on a seed: the parent scope's seed (kton #241) |
-| `nk:replacedBy` | on a claim that a trusted claim names in its `replaces` field, when every signer of the replaced claim also signed the replacing one, with the same template and a shared `nk:about`: that claim (ADR-013 amendment, A5) |
-| `nk:replaces` | from a trusted claim to every claim its `replaces` field names, whoever signed either; a rule decides what a name by another signer means (ADR-013 amendment, A5) |
-| a field | under the term the template's aliases give it, else `lab:<field>` (`https://kton.dev/v/lab/`), typed by the field's type (`docs/sparql.md`); a nested object's fields, at any depth, go through the aliases the same way |
+A claim is a node `a nk:Claim` (the cockpit's) with:
+
+| term | whose | value |
+|---|---|---|
+| `nk:about` | cockpit | what the claim is about, one or more (kton #254); a claim is a subject like any other |
+| `nk:template` | cockpit | the template's name |
+| `nk:predicate` | cockpit | the claim's predicate IRI |
+| `nk:signer` | cockpit | `https://kton.dev/agent/<keyid>`, a trusted key that verifies it; the agent has `rdfs:label` (its name) and `nk:tier` (the cockpit's: the asker's tier for it), in the default graph (§12.4: the index keeps them in a label graph of the view, not in the projection) |
+| `dct:created` | Dublin Core | the signed time, `xsd:dateTime`: the signer's own clock, checked for its format only (§8.6) |
+| `nk:scope` | kernel | the scope's seed |
+| `nk:prev` | kernel | the claim before it in the scope's chain |
+| `nk:position` | kernel | its place in the chain; the seed is 0. Unscoped claims are in the root scope's chain (kton #213) in a store that keeps a root; the cockpit's stores keep none (§9.6) |
+| `nk:genesis` | kernel | `true` on a seed |
+| `nk:parent` | kernel | on a seed: the parent scope's seed (kton #241) |
+| `nk:replacedBy` | cockpit | on a claim that a trusted claim names in its `replaces` field, when every signer of the replaced claim also signed the replacing one, with the same template and a shared `nk:about`: that claim (ADR-013 amendment, A5) |
+| `nk:replaces` | kernel | from a trusted claim to every claim its `replaces` field names, whoever signed either; a rule decides what a name by another signer means (ADR-013 amendment, A5) |
+| `nk:row` | cockpit | `true` on a claim of a template that says its claims are rows, not versions (`"claims": "rows"`, ADR-018 section 5), so a "latest per subject" query leaves it out; absent otherwise |
+| a field | the alias file's | under the term the template's aliases give it, else `lab:<field>` (`https://kton.dev/v/lab/`, the kernel's namespace for fields no alias resolves, no term of its own), typed by the field's type (`docs/sparql.md`); a nested object's fields, at any depth, go through the aliases the same way |
 
 No other state is inferred: nothing is "current", nothing is superseded unless a claim says so. An alias
-MUST NOT name a term of this table.
+MUST NOT name a term of this table, nor any other `nk:` term: a field aliased to one stays `lab:<field>`.
+
+The default graph also describes the named graphs a query reads (ADR-018 sections 3 and 4a, `docs/sparql.md`),
+in terms that are the cockpit's but for `nk:scope` and `nk:parent`:
+
+| term | on | value |
+|---|---|---|
+| `a nk:ClaimGraph` | a scope's claim graph | one scope's claims (the seed among them, not counted) |
+| `nk:scope`, `rdfs:label`, `nk:parent` | a claim graph | the scope's seed, its name, the parent scope's seed |
+| `nk:claims` | a claim graph | how many claims it holds besides the seed, `xsd:integer` |
+| `nk:unscoped` | a claim graph | `true` on the one graph of the claims that name no scope (it has no `nk:scope`) |
+| `nk:source` | a claim graph | each registry that holds the scope's seed: `own` for this repository's, else the federation source's name |
+| `a nk:LoadedGraph` | a loaded graph | a file `cockpit load` loaded (§12.6), named by the file's own IRI |
+| `nk:loadedAt` | a loaded graph | when it was loaded, `xsd:dateTime` |
+| `nk:path` | a loaded graph | each output path the records of the steps that produced the file give it; absent when none does |
+| `nk:loadedAs` | a loaded graph | the name the load gave it (`--label`); absent without one |
+
+`nk:from` and `nk:triples` are not view terms. What the index keeps of a load for itself (the path or hash
+it was loaded from, its media type, its triple count, when) is under `urn:kton:loaded#` in a catalogue graph
+no query's dataset holds.
+
+> **Checked by:** `TestClaimView_ARowTemplatesClaimsSayNkRow`, `TestClaimView_AnAliasCannotNameATermTheViewWrites`
+> (an alias to `nk:signer`, `nk:source` or any other `nk:` term stays `lab:<field>`), `TestScopeGraphs_EachScopesClaimsInAGraphOfItsOwn`,
+> `TestScopeGraphs_AGraphNamesItsSource`, `TestLoad_ALoadedGraphIsDescribedForAQuery` (`-tags docker`).
 
 A claim is a node only when its chain resolves in the registries the view reads: its seed and every
 predecessor held (ADR-022). A claim the kernel holds waiting for a seed or predecessor no registry of the
@@ -2252,14 +2471,16 @@ visible; it is the only point at which a declaration can be held against anythin
 > **Not guaranteed:** inputs. Which files a command *read* is not observable without tracing, so the
 > declaration in §7.2 is unimproved on that side — and it is the more consequential side.
 
-### 10.4 Tool shims *(optional, prototype)*
+### 10.4 asif, the tool shim *(optional, prototype)*
 
-A repository MAY configure `shims`: tools a shim in a calling environment hands its calls to
-(ADR-014). The dispatcher MUST treat everything the shim sends as untrusted. It MUST refuse a path
+A repository MAY configure `shims`: tools that asif, the cockpit's tool shim (`cockpit-asif`, installed
+under a tool's name in a calling environment), hands its calls to (ADR-014). The dispatcher is `cockpit
+asif serve`; `cockpit shim` MUST still run it for one release and MUST say on stderr that the word is now
+`asif`. asif finds the dispatcher in `KTON_ASIF` and only there. The dispatcher MUST treat everything asif sends as untrusted. It MUST refuse a path
 that is absolute or contains `..`, `.`, an empty segment or NUL, MUST hash the bytes it is sent
 itself, and MUST run the tool on exactly what it staged, in the configured digest-pinned image.
 
-A dispatcher served on a TCP port of the loopback (`shim serve --listen`) MUST refuse, before it reads a
+A dispatcher served on a TCP port of the loopback (`asif serve --listen`) MUST refuse, before it reads a
 call, a request whose Host is not the loopback (DNS rebinding) or whose `Origin` is another page's: every
 browser on the machine reaches the port, and a cross-site `text/plain` POST needs no preflight. So MUST
 `cockpit show` when it listens on the loopback (its default).
@@ -2273,20 +2494,33 @@ A call MUST be keyed, staged and recorded relative to its base: the deepest dire
 directory, all its inputs and whatever its arguments reach with a leading `../`. Its outputs MUST go back
 under that base. The same call made in another directory is the same call.
 
-A run that leaves more than the shim's `maxOutputBytes` (1 GiB when not set) MUST NOT be read or
+A run that leaves more than the tool's `maxOutputBytes` (1 GiB when not set) MUST NOT be read or
 recorded. Nothing a run leaves under `.kton/` besides its streams is an output, on a miss or a hit. A
 control stream that includes itself MUST be refused, and one included many times MUST be read once. A
 link a run leaves MUST NOT be followed when its outputs are read or written back, on every platform the
 cockpit builds for (on Windows, which has no `O_NOFOLLOW`, a link found before the open is refused).
 
-The dispatcher is an optional module, package `cockpit/toolshim`; the core package `cockpit` does not import it
+**Who can call it.** The dispatcher asks for no token, and asif sends none; `KTON_ASIF` is an address
+(`unix:/path` or `http://127.0.0.1:PORT`), not a secret. Over `--listen` it starts only on `127.0.0.1` or
+`localhost`, and then every local user and process that can open the port can call it: only a request whose
+Host is not the loopback, or whose `Origin` is another page's, is refused. Over `--socket PATH` the cockpit
+sets no mode on the socket, so who can connect follows the process's umask and the folder's permissions. A
+caller can make it do one thing: run a tool this repository's `shims` configure, in that tool's pinned image,
+on inputs the caller sends. A run it records is signed with the operator's key (the identity's fotons key); an
+answer from a record signs nothing, and the dispatcher signs nothing else. A secret the shim mounts (a
+licence) is readable by whatever the tool runs, including code the caller's inputs carry, and the outputs go
+back to the caller whether or not the run is recorded: the secret check above keeps a verbatim copy out of the
+record, not out of the caller's hands. Fencing the dispatcher is the operator's (§13).
+
+The dispatcher is an optional module, package `cockpit/asif`; the core package `cockpit` does not import it
 (PRINCIPLES.md, principle 1).
 
-> **Checked by:** `TestOpenFile_RefusesALinkAtTheName`, `TestShim_ACallThatCouldLeaveTheStagingDirectoryIsRefused`,
-> `TestShim_AMissRunsInTheToolsImageAndTheSameCallIsAHit`, `TestShim_ARunThatLeavesALinkIsNotReadOrRecorded`,
-> `TestShim_ASecretOrAFailureIsNotRecorded`, `TestShim_ACallIsKeyedRelativeToItsBase`,
-> `TestShim_AnOutputAboveTheCallsDirectoryIsWritten`, `TestShim_FilesUnderTheStreamsDirectoryNeverComeBack`,
-> `TestShim_ARunThatLeavesTooMuchIsNotRead`, `TestCollect_ARepeatedIncludeIsReadOnce`,
+> **Checked by:** `TestOpenFile_RefusesALinkAtTheName`, `TestAsif_ACallThatCouldLeaveTheStagingDirectoryIsRefused`,
+> `TestAsif_AMissRunsInTheToolsImageAndTheSameCallIsAHit`, `TestAsif_ARunThatLeavesALinkIsNotReadOrRecorded`,
+> `TestAsif_ASecretOrAFailureIsNotRecorded`, `TestAsif_ACallIsKeyedRelativeToItsBase`,
+> `TestAsif_AnOutputAboveTheCallsDirectoryIsWritten`, `TestAsif_FilesUnderTheStreamsDirectoryNeverComeBack`,
+> `TestAsif_ARunThatLeavesTooMuchIsNotRead`, `TestAsifCommand_ShimIsAnAliasThatSaysSo`,
+> `TestRun_TakesTheDispatcherFromKTON_ASIFOnly`, `TestSend_CarriesNoToken`, `TestCollect_ARepeatedIncludeIsReadOnce`,
 > `TestCollect_NonmemTakesTheControlStreamAndWhatItReads`.
 > `TestLoopbackOnly`, `TestLoopbackDoors_RefuseOtherPages`, `TestTheCoreGainsNoOptionalModule`.
 
@@ -2414,6 +2648,8 @@ having just forbidden the kernel from reporting any verdict of its own.
 Recognition MUST be by what the bytes are, not by what the scheme token claims. A certificate filed
 under a house-specific scheme is still a certificate and MUST still be checked. This is the same
 rule as §9.1 in a different place: what a record says about itself does not decide what it is.
+Certificates are the only evidence this cockpit evaluates: anything else it can read, a timestamp token
+(`rfc3161`) among it, is reported *carried*.
 
 A certificate MUST be reported as verified only when it belongs to the key that actually verified
 the record. A certificate for some other key may be impeccable and still says nothing here, and
@@ -2473,7 +2709,9 @@ evidence — the kind that answers *when* — and everything in §11.1 and §11.
 
 A signature says who signed. It does not say when, and it does not prevent a signer from later
 producing a different record and calling that one the original. An anchor adds an independent,
-append-only witness, stored beside the record as verification material (kton §8.1).
+append-only witness, stored beside the record as verification material (kton §8.1). It is the only
+source of a time for a record that someone other than the signer vouches for: a claim's own `when` is the
+signer's clock (§8.6). The log's signed timestamp is checked when the entry is attached, not on read (§14.1).
 
 The cockpit MUST verify inclusion and the log's signed timestamp, and MUST verify that the entry
 binds to this record — a hostile endpoint replaying a real but unrelated entry MUST be refused, not
@@ -2523,6 +2761,30 @@ a caller MUST NOT sign it again.
 > `TestCommitAndPush_TriesAgainWhenAFileVanishesUnderAdd`, `TestCommitAndPush_ALockHeldPastTheWaitIsBusy`,
 > `TestSay_ALockedRepositoryLeavesTheClaimPendingNotRefused`,
 > `TestRay_ABusyCommitLeavesNoFolderAndTheSameExtractWorksAgain`.
+
+A commit's message says what it carries. The subject line names the write (`files: …` for a step's files,
+`kton: …` for its record, both headed by the caller's heading, the step's words or its command (§7.4), `claim: <template> on <subject>` for a say, `claims: N said in one batch`
+for a batch, `claim: <template> on <ray>` for a ray's provenance claim) and MUST NOT change with what follows,
+so a reader of subject lines keeps working. A commit that carries claims MUST have the claims' text as its body
+after a blank line (MH 15.12.): a claim's text is the fields of its template of type `string` (or untyped), as
+the caller gave them, never a field the cockpit fills (the identity field) nor a ref, file, IRI, enum, date or
+number; one such field is its value, several are `<field>: <value>` lines in field-name order. A say's body is
+its claim's text; a batch's holds one block per claim with text, a blank line between them, headed
+`<template> on <subject>:`; a step's commits are §7.4's. A claim without
+text adds nothing, and a commit without any has no body. The cockpit names no template (§13): any template's
+string fields are its text.
+
+A claim's text is someone else's words, and a message is read by people (`git log` prints bodies raw) and by
+programs (`git interpret-trailers`, a host's co-author attribution, which read the last paragraph). So every line
+of a claim's text MUST go into the body with every control, format and bidi character written as an escape
+(`termsafe.Graphic`, as the command line prints data) and indented by two spaces, so that no line of it is a
+trailer: git reads an indented line only as the continuation of a trailer before it, and no line the cockpit
+writes before it reads as one (each block's head has a space before its colon). The parts of a subject line (a
+template name, a subject, a command) are escaped the same way.
+
+> **Checked by:** `TestSay_TheCommitBodyIsTheClaimsText`, `TestSayBatch_TheCommitBodyHasABlockPerClaim`,
+> `TestClaimText_IsTheStringFields`, `TestPublish_ClaimsAboutTheFotonGoInItsCommit`,
+> `TestCommitBody_AClaimsTextCarriesNoControlAndNoTrailer`, `TestClaimMessage_EscapesAndIndentsTheText`.
 
 `persist.share: false` is commit without push ([ADR-029](../docs/decisions/adr-029-push-exactly-a-commit.md)):
 every write commits on the checkout's own branch, nothing pushes, and locators are built against the commit,
@@ -2575,6 +2837,54 @@ one included, and MUST answer an error on a detached HEAD. `local` and improve h
 port; the rule there is refused as `scope.nobranch`.
 
 > **Checked by:** `TestCurrentBranch_TheWrittenBranchElseTheCheckedOutOne`, `TestDefaultScope_ALocalRepositoryHasNoBranch`.
+
+**The records push** ([ADR-034](../docs/decisions/adr-034-plankton-goes-to-main.md)). With `persist.records`
+(`{"branch": "main"}`, the branch default `main`), every record a branch checkout persists also goes to the
+plankton branch of the bound remote; nothing is merged. Absent, nothing goes anywhere else. It is the module
+`mainline` (`cockpit/mainlinemod`, linked by `cockpit/defaults`, never imported by the core), run after the
+branch's own persist of every write that holds a registry (publish, say, a batch, a seal, a module's write) and
+by `cockpit sync`. It MUST take the plankton branch's head and its `.kton/plankton` without checking that branch
+out, add this checkout's records the head lacks through the plankton kernel's union (`Registry.Add`,
+`CarryMaterial`), never by copying files; the union and the blob copy are the core's (`cockpit.CopyRecords`,
+`cockpit.CopyRecordBlobs`), and the module opens no kernel store itself; commit onto that head with only `.kton/plankton` and the blobs below
+changed, and push without force. A push refused because the branch moved MUST be redone on the new head, a
+bounded number of times. A record whose twin is on the plankton branch with another payload stays there as it
+is (the first there wins) and does not count as lacking; the same payload signed again reaches it with every
+signature. A store's numbering, `peers.json`, lock and temporary files MUST NOT be written into that branch.
+The blobs a record names whose bytes exist only as blobs (it carries no locator: an index query run, a
+reproduction), and the lists and view its `manifest.json` pins, go in the same commit under `.kton/blobs/`; no other
+hash inside a blob is followed (a result naming a work file's hash does not carry that file), and a blob whose bytes
+are not what its name says is never sent and is named; nekton, kept notes,
+`say`'s blobs and work files stay on the checkout's branch. An installed package's records go like any other;
+its folder and seal stay. On the plankton branch itself nothing more is pushed or reported: its own persist is its
+records push; with `persist.commit: false` nothing goes either. With `persist.share: false` only records whose locators' commits some branch of the remote already holds go
+(ADR-029's gate); the rest wait for `push.commit`.
+
+A write MUST NOT fail because of the records push: the record is signed, stored and committed on its branch.
+Where the plankton branch still lacks records afterwards (the remote cannot be reached, it refused the push, it
+kept moving, or records wait for their commits) the answer carries `pending` `{code: records.pending, reason}`
+with git's answer, as `store.busy` does; `persisted` and `shared` keep speaking of the branch. Nothing is kept
+about what was sent: what the plankton branch lacks is computed afresh each time, and the next write or `sync`
+sends it. `doctor` says how many records the plankton branch lacks and why. The git work is the optional port
+`backend.RefWriter` (`Base`, `Write`, `Unshared`); `local` and improve have none, and `persist.records` there
+MUST be refused `records.unsupported` before anything is written; in a binary without the module,
+`module.absent`. Readers are unchanged: a branch reads its own records from its own store and others' through a
+source naming the plankton branch (§9.8).
+
+> **Checked by:** `TestMainline_EveryRecordAWriteMakesGoesToTheMainBranch`, `TestMainline_OffUntilConfigured`,
+> `TestMainline_OnThePlanktonBranchItselfTheOwnPushIsTheRecordsPush`, `TestMainline_OnThePlanktonBranchWithShareOffNothingMoreIsSaid`,
+> `TestMainline_WithCommitsOffNothingGoes`, `TestMainline_TheConfiguredBranchIsThePlanktonBranch`,
+> `TestMainline_AMovedBranchIsWrittenAgainOnItsNewHead`, `TestMainline_ConcurrentWritersAllReachMain`,
+> `TestMainline_ADifferingTwinLeavesMainsRecordAndACoSignatureIsKept`,
+> `TestMainline_WithShareOffARecordWaitsForItsCommitsToBeShared`, `TestMainline_TheBlobsOfABlobOnlyRecordGoWithIt`,
+> `TestMainline_AResultNamingAWorkFilesHashDoesNotCarryItToMain`, `TestCopyRecordBlobs_ABlobWhoseBytesAreNotItsNameIsNotCopied`,
+> `TestMainline_ImportsNoKernelStorePackage`,
+> `TestMainline_AnInstalledPackagesFotonGoesItsNektonStays`, `TestMainline_OfflineLeavesRecordsPendingAndSyncSendsThem`,
+> `TestMainline_DoctorSaysWhatMainLacks`, `TestMainline_AStoresLocalFilesNeverTravel`,
+> `TestMainline_LocalModeRefusesRecordsUnsupported`, `TestMainline_TheBranchMustBeABranchName`,
+> `TestRecordHooks_WhereTheConfigurationAsksForAMissingModuleIsModuleAbsent`,
+> `TestRefWriter_WritesOntoAnotherBranchWithoutCheckingItOut`, `TestRefWriter_AMovedBranchIsRefusedMovedAndNeverForced`,
+> `TestRefWriter_UnsharedIsWhatNoBranchOfTheRemoteHolds`, `TestRefWriter_OnlyGitHasIt`.
 
 ### 12.2 Publishing the graph
 
@@ -2733,6 +3043,29 @@ left a log its own limit cannot replay, and every start after was killed the sam
 > **Checked by:** `TestOptimizeMemory_ALogTheDaemonCannotReplayGetsMore`,
 > `TestOxigraph_AStartFlushesALogLargerThanTheDaemonsMemory` (`-tags docker`).
 
+A daemon that does not answer a query's first ping (2 s) is not taken for dead while its container runs on the
+store: it is busy (one long query is enough) or still replaying its write-ahead log, and the query waits for it, up
+to the start's wait (3 minutes), with pings of up to 30 s, and then uses it. Past that wait it is waited for on
+while its container works (the engine's `stats` gives it more than 5 % CPU: a replay of a large log, or a heavy
+query), up to 15 minutes in all. Only a daemon whose container does not run is replaced at once; one that runs but
+has not answered within the start's wait and does not work, or has not answered by the 15 minutes, is stopped with
+the engine's `stop` and a grace of 10 s (the pinned image ignores SIGTERM, so the grace flushes nothing; the start after it flushes a
+large log, above) and then replaced. Replacing a busy daemon killed it unflushed, and the next one replayed the same
+log, which grew each round, while every ask timed out (cockpit-runtime, 15.12.: a 1.48 GB log, one extension host's
+four startup asks, asks hanging 135-147 s). The wait is made under the daemon lock, so every other query waits for it
+instead of deciding for itself, and queries that come at once start at most one daemon. A query waits for the
+daemon lock only while its own context lasts: one whose context ends while another holds the lock (waiting for a
+busy daemon, minutes perhaps) returns then. A query whose context ends while it waits for the daemon itself returns
+its error and leaves the daemon as it is: no stop, no removal, no start. A daemon the engine restarted on another
+port is found where the engine publishes it, used, and recorded there in `daemon.json`.
+
+> **Checked by:** `TestEnsure_ARunningButBusyDaemonIsWaitedForNotReplaced`,
+> `TestEnsure_ADaemonHeldByOneLongQueryIsNotReplacedByTheNextAsk`, `TestEnsure_AStoppedDaemonIsReplacedAtOnce`,
+> `TestEnsure_ARunningDaemonThatNeverAnswersIsStoppedGracefullyThenReplaced`,
+> `TestEnsure_ConcurrentCallersWaitTogetherAndStartAtMostOne`, `TestEnsure_ADaemonStillWorkingPastStartWaitIsWaitedForUpToTheCap`,
+> `TestReview681_AQueuedCallerReturnsWhenItsContextEnds`, `TestReview681_ACallerThatGivesUpLeavesTheBusyDaemonAlone`,
+> `TestReview681_ADaemonOnANewPortIsFoundNotReplaced`.
+
 The daemon runs with the engine's restart policy `no`: one that dies (killed for its memory, or by a reboot) stays
 down, and the next query that needs it starts it through the start above, which flushes a large log first. The
 engine MUST NOT start it again by itself: started by the engine, it replays its whole log inside the same limit
@@ -2863,6 +3196,29 @@ sent again either. A restart that fails leaves the daemon down, as a crash would
 (above); the next query starts it.
 `index sweep` prints the flush, and its report carries it (`flushed`: the log flushed, in bytes, and the seconds the
 daemon was away).
+
+No restart of a daemon that answers (a flush before a build, between a build's steps or by `index sweep`, and a
+raise of its memory) is made under a request in flight: every request to the daemon holds the index directory's
+`busy.lock` shared while it is sent and read, and a restart takes it exclusively and holds it until the daemon answers
+again, so a request made meanwhile waits rather than be dropped. While a request is in flight, or a build of another
+process runs, a flush is put off (the idle flush, or a later build, does it; `flush.log` says `flush deferred`) as long
+as the log is under 1.5 times its threshold: the daemon's memory grows to about twice the log, so it stays under the
+limit there (4g: 1.5 GiB of log). Above, it waits for the requests in flight to end, up to 2 minutes, and then
+flushes; one still in use then is put off. A configuration asking for more memory than the daemon runs with
+restarts it only while it is unused; in use, the daemon is kept and used, stderr says once that the raise waits
+(`cockpit index stop` makes it now). Asks for one view that come together build it once: a build takes the view's
+build lock (waited for while the ask's context lasts), and an ask that waited finds the view kept and builds
+nothing. A request waits for a restart that holds `busy.lock` only while its context lasts, and one the daemon
+dropped waits for the daemon lock (the restart) out of flight, without `busy.lock`, so a restart waiting for the
+requests in flight to end never waits for it. Restarting under the asks it served cut their answers off and dropped their writes, whose builds were done
+again, and four asks at once each built the same view (cockpit-runtime, 15.12., ai1: the log past 1 GB within
+minutes, a restart with a 1-2 minute `optimize` in each round, 7 minutes per ask).
+
+> **Checked by:** `TestEnsure_AMemoryRaiseNeverRestartsADaemonInUse`, `TestFlush_NeverRestartsUnderARequestInFlight`,
+> `TestLockViewBuild_OneBuildOfAViewAtATime`, `TestBusy_ARequestWaitsForARestartOnlyWhileItsContextLasts`,
+> `TestDo_ADroppedRequestWaitsForTheRestartOutOfFlight`, `TestFlock_TrySharedIsRefusedOnlyByAnExclusiveHolder`,
+> `TestOxigraph_ConcurrentAsksBuildAViewOnceAndAWarmAskWritesNothing`, `TestOxigraph_QueriesDuringAFlushAreAnswered`,
+> `TestOxigraph_LargeAnswersDuringAFlushAreAnswered` (`-tags docker`).
 
 An index that builds and then sits idle MUST NOT keep that log until its next build. A build that leaves the log above
 the threshold starts a waiter and is answered without waiting for it: the command line, for a command that ends after
@@ -3386,10 +3742,12 @@ templates, fields, workflows and holes, and no consumer's vocabulary.
   MUST be refused when the configuration loads.
 - The module MUST bring no template of its own. A rule is a claim of the template named `listen-rule` that
   this repository's templates offer, which an installed package brings (`claims.allowedPackages`), under the
-  predicate that package gives it; it MUST declare `on`, `workflow`, `hole` and `value` (`id` | `about` |
-  `claim` | `field:NAME` | `range:FROM..TO` | `range:@remote..@head`), and MAY declare `on-field` (NAME=VALUE), `on-signer`, `state` and `replaces`. Where no such
-  template is offered, or it lacks one of those fields, there MUST be no rules, and `listen rules`, the Go
-  function `Rules` and every pass MUST say why (`note`) rather than refuse. Where rules count but no template
+  predicate that package gives it; it MUST declare `on` and `value` (`id` | `about` | `claim` | `field:NAME` |
+  `range:FROM..TO` | `range:@remote..@head`), and with them `workflow` and `hole`, or `action` (amendment A1
+  below), or all three; it MAY declare `on-field` (NAME=VALUE), `on-signer`, `state` and `replaces`. Where no
+  such template is offered, or it lacks `on` or `value`, or lacks `action` and one of `workflow` and `hole`, there
+  MUST be no rules, and `listen rules`, the Go function `Rules` and every pass MUST say why (`note`) rather than
+  refuse (checked by `TestListen_ARuleTemplateWithoutTheFieldsGivesNoRules`). Where rules count but no template
   `listen-ran` is offered, a pass MUST refuse with `listen.template` before anything runs. (kton-cockpit ships
   one such package, kton-neutral, as an example: listen@1 in `examples/13-listen`, predicates under
   `https://kton.dev/v/listen/`; it is not built in, and any package may bring the two templates instead.) A rule SHOULD be about the workflow it runs (a
@@ -3628,6 +3986,13 @@ From the governing design, restated normatively:
   former "no fourth verb" is lifted by [ADR-009](../docs/decisions/adr-009-no-fixed-verb-count.md): a
   verb may be added; each one has a single implementation for every transport, sits under the
   configuration ceiling and is specified here.)
+- **No access control of its own: traceability by keys.** The cockpit and kton have no tokens, guards or
+  guarded modes; nothing either serves asks a caller for a credential. What they give is that what a key
+  signed is traceable to that key (§9.1). Who may call a local service (the dispatcher of §10.4, `show`,
+  the index daemon) or edit the trust files (`.kton/keys/`, `.kton/cockpit.config.json`, §5.6) is fenced by
+  the operator (OS user separation, a container, the git host's branch protection), not by the cockpit. A
+  push uses the git host's own credentials (git's, or `GITHUB_TOKEN`/`GH_TOKEN` for GitHub); that is the
+  host's access control, passed through.
 - **Deletable:** every operation MUST remain performable by hand with the substrate binaries. A
   cockpit that made something reachable only through itself would have become the thing it narrows.
 

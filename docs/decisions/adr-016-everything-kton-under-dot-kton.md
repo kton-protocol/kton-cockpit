@@ -42,14 +42,17 @@ Released with cockpit v0.5.0 on kton v0.4.0, together with the ADR-013 amendment
     nekton/                           objects/scope/<id>.nekton.jsonl (the root scope too, kton #213), .format
     keys/<tier>/<name>[-claims].pub   PUBLIC keys only, the trust tiers by folder
     blobs/<hh>/<hex>                  bytes by hash, the kernel's blobstore shape
+    kept/<hh>/<hex>.json              what each say kept of the files git tracks, per claim (SPEC §9.12)
     loaded.json                       the files `cockpit load` loaded (ADR-017 sections 6 and 9): shared, unsigned
     templates/*.json, aliases.json    the repository's own vocabulary (packages bring theirs)
     packages/<name>@<rev>/            installed packages, each in the package's own layout (section 3)
     local/                            NEVER shared (.kton/.gitignore lists it): this checkout's state
       identity.json                   which key this checkout signs with, and its keyring
-      calls/<id>/                     tool-shim streams (SPEC §10.4)
-      derivations.json                the recorder's
-      jobs/<name>.jsonl               the jobs runner's journal (ADR-017)
+      kept/<hh>/<hex>.json            what each say kept, every file it listed (SPEC §9.12)
+      blobs/<hh>/<hex>                the bytes of files git does not track, this checkout's only
+      loaded-marks.json               loaded files whose bytes no longer hash as loaded, by size and time (ADR-017)
+      derivations.json                the recorder's (written by its New run)
+      jobs/                           the jobs journal (ADR-017)
   work/                               runs, by default: `runs.dir` in the configuration (section 4)
   (the work itself, under its usual names)
 ```
@@ -83,7 +86,15 @@ Released with cockpit v0.5.0 on kton v0.4.0, together with the ADR-013 amendment
 - **Machine configuration and registrations** that must survive a cache wipe: `~/.config/kton-cockpit/`
   (for example the jobs runner's name, allow list and the repositories it serves, ADR-017). The cache
   below may be deleted at any time and holds nothing that cannot be rebuilt.
-- **Machine state:** `~/.cache/kton-cockpit/{index,cas,fetch,sources,watch,repro,bin}`, as today plus `bin`.
+- **Machine state:** the user cache folder's `kton-cockpit/` (`~/.cache/kton-cockpit/` on Linux): `index` (the
+  index daemon's store), `cas` (tool-call content by hash), `fetch` (mirrors of git and GitHub remotes), `bin`, one
+  folder per repository by a hash of its path (its federation sources' checkouts under `sources/<name>`), the
+  recorder's `recorder/open`, and ktonwatch's `trace`, `observations`, `watched`, `archive`, `repro` and
+  `ktonwatch.log`.
+  A tool-shim call's streams are no checkout state: they are `.kton/stdout`, `.kton/stderr` and `.kton/exit-code`
+  in the call's own staged base (SPEC §10.4), and what is kept of the call goes to `cas`. (Corrected 15.12.: the
+  tree above named `local/calls/<id>/` for the streams and left out what `local/` holds besides; the cache list
+  named a `watch` folder nothing writes and `sources` at the top, where it is per repository.)
 
 ### 3 Packages
 

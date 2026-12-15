@@ -1,0 +1,321 @@
+// A session's chat in a second window: the agent extension's chat finds a conversation only in a window whose first folder is
+// the conversation's folder, so Open (with a chat open command set) opens the lane's folder in a new window and leaves a
+// hand-off file in the extension's global storage (shared by every window of the user). A browser lets a page open a new tab
+// only right after the click, so the window opens first when the folder is known, and the hand-off follows once the session is
+// taken and opened (or says it was refused). The new window waits for it at its start, deletes it as it reads it, and opens
+// the chat on the conversation id; it never takes or hands back the session. The window that opened it owns the session: it
+// watches the chat's process and hands the session back to tmux when that process is gone.
+
+import { createHash } from "node:crypto";
+import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { linuxProcs, processOf, realTicks, resumes, watchChat, type ProcList, type Ticks } from "./chat-tab.js";
+import type { OpenedTab } from "./open-tabs.js";
+
+/** How long a hand-off file is good for, and how long a new window waits for one. */
+export const HANDOFF_FRESH_MS = 120_000;
+export const HANDOFF_POLL_MS = 1000;
+
+/** What the opening window leaves for the new one: the conversation to open, or why the session was not opened. */
+export type Handoff =
+  | { readonly v: 1; readonly session: string; readonly dir: string; readonly at: number; readonly id: string }
+  | { readonly v: 1; readonly session: string; readonly dir: string; readonly at: number; readonly refused: true; readonly why: string };
+
+/** The hand-off folder's files (injectable for tests). `write` is atomic. */
+export interface HandoffFiles {
+  write(name: string, text: string): void;
+  read(name: string): string | undefined;
+  remove(name: string): void;
+}
+
+/** The hand-off files in a folder on disk (the global storage's `chat-handoff`): written to a temporary file, then renamed. */
+export function handoffFiles(root: string): HandoffFiles {
+  return {
+    write: (name, text) => {
+      mkdirSync(root, { recursive: true });
+      const tmp = join(root, `.${name}.${process.pid}.tmp`);
+      writeFileSync(tmp, text);
+      renameSync(tmp, join(root, name));
+    },
+    read: (name) => {
+      try {
+        return readFileSync(join(root, name), "utf8");
+      } catch {
+        return undefined;
+      }
+    },
+    remove: (name) => rmSync(join(root, name), { force: true }),
+  };
+}
+
+/** A folder's hand-off file name: the first 16 hex of the sha256 of its path. */
+export function handoffName(dir: string): string {
+  return `${createHash("sha256").update(resolve(dir)).digest("hex").slice(0, 16)}.json`;
+}
+
+/** A folder's released marker: the session the opening window handed back (or released) and when; beside its hand-off. */
+export function releasedName(dir: string): string {
+  return handoffName(dir).replace(/\.json$/, ".released.json");
+}
+
+/** The opening window handed the session back: a chat window that has not opened the chat yet must not open it now. */
+export function writeReleased(files: HandoffFiles, h: { session: string; dir: string }, now: number): string {
+  const name = releasedName(h.dir);
+  files.write(name, JSON.stringify({ v: 1, session: h.session, dir: h.dir, at: now }));
+  return name;
+}
+
+/** Whether the session was handed back at or after `at` (the hand-off's time), by the folder's released marker. */
+export function releasedSince(files: HandoffFiles, dir: string, session: string, at: number): boolean {
+  const text = files.read(releasedName(dir));
+  if (text === undefined) return false;
+  try {
+    const m = JSON.parse(text) as Record<string, unknown>;
+    return m?.["v"] === 1 && m["session"] === session && typeof m["at"] === "number" && m["at"] >= at;
+  } catch {
+    return false;
+  }
+}
+
+/** Leave the hand-off for the window on `h.dir`; its file name. A released marker of an earlier hand-off is removed first. */
+export function writeHandoff(files: HandoffFiles, h: { session: string; dir: string } & ({ id: string } | { refused: string }), now: number): string {
+  files.remove(releasedName(h.dir));
+  const name = handoffName(h.dir);
+  const body: Handoff = "id" in h ? { v: 1, session: h.session, id: h.id, dir: h.dir, at: now } : { v: 1, session: h.session, dir: h.dir, at: now, refused: true, why: h.refused };
+  files.write(name, JSON.stringify(body));
+  return name;
+}
+
+/** The hand-off for a window's first folder, deleted as it is read (used once): none, stale (or unreadable), or fresh. */
+export type TakenHandoff = { kind: "none" } | { kind: "stale"; why: string } | { kind: "fresh"; h: Handoff };
+
+export function takeHandoff(files: HandoffFiles, folder: string, now: number): TakenHandoff {
+  const name = handoffName(folder);
+  const text = files.read(name);
+  if (text === undefined) return { kind: "none" };
+  files.remove(name);
+  let h: Record<string, unknown>;
+  try {
+    h = JSON.parse(text) as Record<string, unknown>;
+  } catch {
+    return { kind: "stale", why: "not readable" };
+  }
+  const opens = typeof h?.["id"] === "string" && h["id"] !== "";
+  const refused = h?.["refused"] === true && typeof h["why"] === "string";
+  if (h?.["v"] !== 1 || typeof h["session"] !== "string" || typeof h["dir"] !== "string" || typeof h["at"] !== "number" || (!opens && !refused)) return { kind: "stale", why: "not readable" };
+  if (resolve(h["dir"]) !== resolve(folder)) return { kind: "stale", why: `for another folder (${h["dir"]})` };
+  const age = now - h["at"];
+  if (age > HANDOFF_FRESH_MS || age < -HANDOFF_FRESH_MS) return { kind: "stale", why: `${Math.round(age / 1000)} s old` };
+  return { kind: "fresh", h: h as unknown as Handoff };
+}
+
+/** The opening window's part (src/sessions/open-tabs.ts): open the folder's window, leave the hand-off, watch the chat's process. */
+export interface ChatWindow {
+  /** Open `dir` in a new window (in a browser: a new tab). */
+  openWindow(dir: string): Promise<void>;
+  /** Watch for the chat's process on `id` (call before the hand-off: what resumes `id` now is never the chat's own). */
+  watch(id: string): OpenedTab;
+  /** Leave the hand-off: the conversation to open, or why the session was not opened. */
+  handOff(h: { session: string; dir: string } & ({ id: string } | { refused: string })): void;
+  /** The session was handed back or released: the second window must not open its chat any more. */
+  released(h: { session: string; dir: string }): void;
+}
+
+export function chatWindow(o: {
+  files: HandoffFiles;
+  openFolder: (dir: string) => PromiseLike<unknown>;
+  kill: (pid: number, id: string) => void;
+  log: (line: string) => void;
+  now: () => number;
+  procs?: ProcList;
+  ticks?: Ticks;
+}): ChatWindow {
+  const procs = o.procs ?? linuxProcs;
+  return {
+    openWindow: async (dir) => void (await o.openFolder(dir)),
+    watch: (id) => {
+      // the processes that resume this conversation already (none, after session open): never taken for the chat's own
+      const before = new Set(procs.pids().filter((p) => resumes(procs.argv(p) ?? [], id)));
+      return watchChat({ id, before, tabGone: () => false, closeTab: () => false, kill: (pid) => o.kill(pid, id), procs, ...(o.ticks ? { ticks: o.ticks } : {}) });
+    },
+    handOff: (h) => {
+      const name = writeHandoff(o.files, h, o.now());
+      o.log(`session ${h.session}: hand-off for the second window written (chat-handoff/${name}${"refused" in h ? `, refused: ${h.refused}` : ""})`);
+    },
+    released: (h) => {
+      const name = writeReleased(o.files, h, o.now());
+      o.log(`session ${h.session}: released marker for the second window written (chat-handoff/${name})`);
+    },
+  };
+}
+
+/**
+ * Any window, at its start: wait (every HANDOFF_POLL_MS, up to HANDOFF_FRESH_MS) for a hand-off for its first folder, and use
+ * it once: open the chat on the conversation (`open`: the configured command), or say why the session was not opened. A stale
+ * one is deleted and ignored. Without an open command it looks once only. Nothing else is done to the session: the window
+ * that opened this one owns it. `stop`: the window closes.
+ */
+export function awaitHandedChat(o: {
+  folder: string | undefined;
+  files: HandoffFiles;
+  open: ((id: string, session: string, at: number) => PromiseLike<unknown>) | undefined;
+  say: (text: string) => void;
+  log: (line: string) => void;
+  /** a fresh hand-off was found (opening or refused): this window was opened for a chat. Called before it is used. */
+  onHanded?: () => void;
+  ticks?: Ticks;
+}): { done: Promise<"none" | "opened" | "refused" | "failed">; stop(): void; waiting(): boolean } {
+  const ticks = o.ticks ?? realTicks;
+  const folder = o.folder;
+  if (!folder) return { done: Promise.resolve("none"), stop: () => undefined, waiting: () => false };
+  const started = ticks.now();
+  let finish: (r: "none" | "opened" | "refused" | "failed") => void = () => undefined;
+  const done = new Promise<"none" | "opened" | "refused" | "failed">((r) => (finish = r));
+  let timer: { stop(): void } | undefined;
+  let over = false;
+  const end = (r: "none" | "opened" | "refused" | "failed"): void => {
+    over = true;
+    timer?.stop();
+    finish(r);
+  };
+  const use = async (h: Handoff): Promise<void> => {
+    if ("refused" in h) {
+      o.log(`chat hand-off for session ${h.session}: not opened (${h.why})`);
+      o.say(`This session could not be opened here: ${h.why}.`);
+      return end("refused");
+    }
+    if (!o.open) {
+      o.log(`chat hand-off for session ${h.session}: no chat open command is set in this window; no chat opened`);
+      return end("failed");
+    }
+    o.log(`chat hand-off for session ${h.session}: opening its chat on ${h.id} here`);
+    try {
+      await o.open(h.id, h.session, h.at);
+      end("opened");
+    } catch (e) {
+      o.log(`chat hand-off for session ${h.session}: the chat did not open: ${e instanceof Error ? e.message : String(e)}`);
+      end("failed");
+    }
+  };
+  const look = (): void => {
+    if (over) return;
+    const t = takeHandoff(o.files, folder, ticks.now());
+    if (t.kind === "stale") o.log(`chat hand-off for ${folder}: ${t.why}, removed and ignored`);
+    if (t.kind === "fresh") {
+      timer?.stop();
+      over = true;
+      o.onHanded?.();
+      void use(t.h);
+      return;
+    }
+    if (!o.open || ticks.now() - started >= HANDOFF_FRESH_MS) end("none");
+  };
+  look();
+  if (!over) timer = ticks.every(HANDOFF_POLL_MS, look);
+  return { done, stop: () => (over ? undefined : end("none")), waiting: () => !over };
+}
+
+/** The waits of opening a handed chat (injectable for tests). */
+export interface ChatOpenTimings {
+  /** how often the open command is looked for, and for how long */
+  commandPollMs: number;
+  commandMaxMs: number;
+  /** after the command is there: a delay before it runs (the agent extension finishing its start); 0: none */
+  settleMs: number;
+  /** how often the chat's process is looked for after a run, and for how long */
+  resumePollMs: number;
+  resumeMaxMs: number;
+}
+export const CHAT_OPEN_TIMINGS: ChatOpenTimings = { commandPollMs: 500, commandMaxMs: 60_000, settleMs: 3000, resumePollMs: 1000, resumeMaxMs: 20_000 };
+
+/**
+ * Open a handed chat once the agent extension can take it: a command run while that extension is still starting opens
+ * an empty chat. Activate the extension (when one is set), wait for its open command to be registered, wait the settle
+ * delay, run the command, then check that a process resuming the conversation appears; when none does, run it once more.
+ * A chat that did not resume after that is said in one line in this window.
+ */
+export async function openChatWhenReady(o: {
+  id: string;
+  session: string;
+  /** the agent extension's id ("" when none is set) */
+  extension: string;
+  /** activate it: false when it is not installed */
+  activate: (extension: string) => PromiseLike<boolean>;
+  command: string;
+  /** the commands registered now */
+  commands: () => PromiseLike<readonly string[]>;
+  /** run the open command on the conversation */
+  run: () => PromiseLike<unknown>;
+  /** whether the opening window handed the session back since the hand-off (its released marker): then nothing opens */
+  handedBack?: () => boolean;
+  log: (line: string) => void;
+  say: (text: string) => void;
+  procs?: ProcList;
+  timings?: Partial<ChatOpenTimings>;
+  sleep?: (ms: number) => Promise<void>;
+  now?: () => number;
+}): Promise<"resumed" | "already open" | "handed back" | "not resumed" | "no extension" | "no command"> {
+  const tm = { ...CHAT_OPEN_TIMINGS, ...(o.timings ?? {}) };
+  const sleep = o.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  const now = o.now ?? (() => Date.now());
+  const procs = o.procs ?? linuxProcs;
+  const pre = `chat hand-off for session ${o.session}`;
+  const missed = (): void => o.say(`The chat did not resume ${o.id.slice(0, 8)}; open it from the chat's history.`);
+  if (o.extension) {
+    o.log(`${pre}: activating ${o.extension}`);
+    if (!(await o.activate(o.extension))) {
+      o.log(`${pre}: ${o.extension} is not installed in this window; no chat opened`);
+      missed();
+      return "no extension";
+    }
+    o.log(`${pre}: ${o.extension} is active`);
+  }
+  const since = now();
+  for (;;) {
+    if ((await o.commands()).includes(o.command)) break;
+    if (now() - since >= tm.commandMaxMs) {
+      o.log(`${pre}: the command ${o.command} was not registered within ${Math.round(tm.commandMaxMs / 1000)} s; no chat opened`);
+      missed();
+      return "no command";
+    }
+    await sleep(tm.commandPollMs);
+  }
+  o.log(`${pre}: the command ${o.command} is registered${now() > since ? ` (after ${now() - since} ms)` : ""}`);
+  if (tm.settleMs > 0) {
+    o.log(`${pre}: waiting ${tm.settleMs} ms for the agent extension to settle`);
+    await sleep(tm.settleMs);
+  }
+  const resumed = async (): Promise<number | undefined> => {
+    const from = now();
+    for (;;) {
+      const pid = processOf(o.id, procs);
+      if (pid !== undefined) return pid;
+      if (now() - from >= tm.resumeMaxMs) return undefined;
+      await sleep(tm.resumePollMs);
+    }
+  };
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    // right before each run: a session handed back meanwhile opens nowhere; a chat that already resumes the conversation here
+    // (a tab the window restored) is the chat, never a second one beside it
+    if (o.handedBack?.()) {
+      o.log(`${pre}: the session was handed back meanwhile; no chat opened`);
+      return "handed back";
+    }
+    const open = processOf(o.id, procs);
+    if (open !== undefined) {
+      o.log(`${pre}: the chat is already open here (process ${open}, a restored tab)`);
+      return "already open";
+    }
+    o.log(`${pre}: running ${o.command} on ${o.id}${attempt > 1 ? " (second try)" : ""}`);
+    await o.run();
+    const pid = await resumed();
+    if (pid !== undefined) {
+      o.log(`${pre}: the chat resumed ${o.id} (process ${pid})`);
+      return "resumed";
+    }
+    if (attempt === 1) o.log(`${pre}: the chat did not resume on the first try: asking again`);
+  }
+  o.log(`${pre}: the chat did not resume ${o.id} on the second try either (no process resumed it within ${Math.round(tm.resumeMaxMs / 1000)} s)`);
+  missed();
+  return "not resumed";
+}

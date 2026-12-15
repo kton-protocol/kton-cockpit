@@ -10,6 +10,7 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"os"
 	"slices"
 	"strings"
 
@@ -64,6 +65,23 @@ func shellPublish(ctx context.Context, args []string) error {
 			in.Conditions = append(in.Conditions, c)
 		case "--base":
 			in.Base = v
+		case "--heading":
+			in.Heading = v
+		case "--claim":
+			in.Claims = append(in.Claims, cockpit.PublishClaim{Template: v})
+		case "--set":
+			if len(in.Claims) == 0 {
+				return fmt.Errorf("--set %s: no --claim before it — --set FIELD=VALUE fills the --claim it follows\n%s", v, publishUsage)
+			}
+			name, value, ok := strings.Cut(v, "=")
+			if !ok || name == "" {
+				return fmt.Errorf("--set wants FIELD=VALUE, got %q", v)
+			}
+			last := &in.Claims[len(in.Claims)-1]
+			if last.Fields == nil {
+				last.Fields = map[string]string{}
+			}
+			last.Fields[name] = value
 		default:
 			return fmt.Errorf("unknown flag %s\n%s", a, publishUsage)
 		}
@@ -87,6 +105,16 @@ func shellPublish(ctx context.Context, args []string) error {
 		fmt.Println("stdout truncated at 64 KiB")
 	}
 	fmt.Printf("record   %s\n", graphicOnly(out.FotonID))
+	for _, c := range out.Claims {
+		what := "claim   "
+		if c.Skipped {
+			what = "said    "
+		}
+		fmt.Printf("%s %s\n", what, graphicOnly(c.ClaimID))
+		for _, w := range c.Warnings {
+			fmt.Fprintf(os.Stderr, "warning: %s\n", graphicLines(w))
+		}
+	}
 	if out.Pending != nil {
 		fmt.Printf("pending  %s: %s\n", graphicOnly(out.Pending.Code), graphicLines(out.Pending.Reason))
 	}
@@ -113,14 +141,18 @@ func shellPublish(ctx context.Context, args []string) error {
 	return nil
 }
 
-const publishUsage = `usage: cockpit publish [--base DIR] [--in FILE]... [--out FILE]... [--outputs-in DIR | --output-dir DIR] [--env-ref REF] [--environment SPECTRUM] [--declared hand|heuristic:NAME] [--condition KIND[=REF]]... [--corpus REF]... [--no-module-corpus] [--json] -- COMMAND...
+const publishUsage = `usage: cockpit publish [--base DIR] [--in FILE]... [--out FILE]... [--outputs-in DIR | --output-dir DIR] [--env-ref REF] [--environment SPECTRUM] [--declared hand|heuristic:NAME] [--condition KIND[=REF]]... [--corpus REF]... [--no-module-corpus] [--claim TEMPLATE [--set FIELD=VALUE]...]... [--heading TEXT] [--json] -- COMMAND...
   with an image pinned the cockpit runs COMMAND; without, it records the command you ran
   --condition KIND[=REF]: the result depended on state the record cannot pin (e.g. host=vm-1); the foton is
     conditional (kton SPEC §6.2) and never counts as a reproduction; repeatable
   --base DIR: the files and COMMAND are relative to DIR, and so is the record (same call elsewhere, same action key)
   --corpus REF: a record or IRI the result stands on (a whole sha256: id or an IRI); repeatable. Without one, the
     modules claims.allowedModules names may propose the corpus: each entry is printed before it is signed
-  --no-module-corpus: sign no corpus a module proposes, only the --corpus given (none without one)`
+  --no-module-corpus: sign no corpus a module proposes, only the --corpus given (none without one)
+  --claim TEMPLATE: a claim about the new record, its fields by the --set FIELD=VALUE after it; repeatable.
+    Checked before anything runs, signed after the record and committed with it, the text in the commit message
+  --heading TEXT: the words both commits are headed with (files: TEXT, kton: TEXT); without it the first --claim's text,
+    else the command`
 
 // shellJoin puts a command back into one line, quoting what the shell would have split.
 func shellJoin(words []string) string {

@@ -7,7 +7,8 @@ package cli
 //	cockpit sync
 //
 // The backend takes in what others shared and shares what is durable here only (persist.share);
-// then every federation source that can be pulled is.
+// with persist.records, the records the plankton branch lacks go there (ADR-034); then every federation source
+// that can be pulled is.
 
 import (
 	"context"
@@ -55,6 +56,23 @@ func runSync(ctx context.Context, args []string) error {
 		repo.Note = string(mode) + " mode keeps nothing shared — nothing to take in"
 	}
 	emit(repo)
+	// The records the plankton branch lacks go there (ADR-034): what a write left pending.
+	if cfg.Raw.Persist.Records != nil {
+		sent, err := cockpit.SendRecords(ctx, cfg)
+		if err != nil {
+			return err
+		}
+		s := Synced{Name: "records", Now: sent.Commit}
+		switch p := cockpit.RecordsPending(sent); {
+		case p != nil:
+			s.Note = p.Code + ": " + p.Reason
+		case sent.Sent > 0:
+			s.Note = fmt.Sprintf("%d record(s) sent to %s", sent.Sent, sent.Branch)
+		default:
+			s.Note = "the plankton branch " + sent.Branch + " has every record"
+		}
+		emit(s)
+	}
 	pulled, err := cockpit.PullSources(cockpit.PulledBy(ctx, cockpit.PulledBySync), cfg, "")
 	for _, s := range pulled {
 		emit(s)

@@ -138,7 +138,7 @@ export interface UiHost {
   compareSigned?(a: { readonly title: string; readonly name: string; readonly hex: string; readonly bytes: Buffer; readonly working: string; readonly beside: boolean }): Promise<string>;
   /** Run `work` while a visible, non-blocking "working" notice shows `title` (VS Code: a progress notification). */
   progress?<T>(title: string, work: () => Promise<T>): Promise<T>;
-  /** A short message in the status bar, gone after a few seconds; no toast. */
+  /** A short message in the status bar, gone after a few seconds; no toast. A new one replaces it; an empty text clears it. */
   statusMessage?(text: string): void;
   /** A warning message (a refused act the person should read). */
   warning?(text: string): void;
@@ -148,6 +148,12 @@ export interface UiHost {
   endTabProcess?(pid: number, mark: string, start?: string): import("../sessions/open-tabs.js").Ended;
   /** A session tab's process start time (recorded beside its pid). */
   tabProcessStart?(pid: number): string | undefined;
+  /** The agent extension's chat in a second window on a session's folder (undefined: no chat set here; the terminal tab is used). */
+  sessionChat?(): import("../sessions/chat-handoff.js").ChatWindow | undefined;
+  /** The folder each session opened in last (this window's own state). */
+  readonly sessionDirs?: { get(session: string): string | undefined; set(session: string, dir: string): void };
+  /** A chat that ran on over a reload, watched again while its process (same start time) still resumes the conversation. */
+  adoptChat?(id: string, pid: number, start?: string): import("../sessions/open-tabs.js").OpenedTab | undefined;
   /** The session tabs' processes this window remembers (its own state). */
   readonly tabRecords?: { get(): import("../sessions/open-tabs.js").TabRecords; set(v: import("../sessions/open-tabs.js").TabRecords): void };
   /** Run another extension's command if that extension is installed; false if it is not. */

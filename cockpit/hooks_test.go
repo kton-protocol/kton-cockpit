@@ -26,11 +26,13 @@ func TestRecordHooks_WithoutTheModulesSayWorksWhereNothingIsAsked(t *testing.T) 
 	}
 }
 
-// Where the configuration asks for anchoring or evidence and the module is not linked, say, say batch
-// and publish refuse with module.absent before anything is written, never skip it (SPEC §11).
+// Where the configuration asks for anchoring, evidence or the records push and the module is not linked, say, say
+// batch and publish refuse with module.absent before anything is written, never skip it (SPEC §11, SPEC §12.1).
 func TestRecordHooks_WhereTheConfigurationAsksForAMissingModuleIsModuleAbsent(t *testing.T) {
 	for name, set := range map[string]func(*config.Raw){
 		"anchor.enabled": func(c *config.Raw) { c.Anchor = config.Anchor{Enabled: true} },
+		// mainline (ADR-034): this test binary does not link cockpit/mainlinemod
+		"persist.records": func(c *config.Raw) { c.Persist.Records = &config.PersistRecords{} },
 		"material.attach": func(c *config.Raw) {
 			c.Material.Attach = []config.Attachment{{Scheme: "x509-cert", MediaType: "application/pkix-cert", File: "cert.der"}}
 		},
@@ -67,8 +69,12 @@ func TestRecordHooks_WhereTheConfigurationAsksForAMissingModuleIsModuleAbsent(t 
 
 // without unlinks the modules, as a binary that links none has them, and returns the function that links them again.
 func without() func() {
-	m, a := recordhook.Register(recordhook.Material, nil), recordhook.Register(recordhook.Anchor, nil)
-	return func() { recordhook.Register(recordhook.Material, m); recordhook.Register(recordhook.Anchor, a) }
+	m, a, p := recordhook.Register(recordhook.Material, nil), recordhook.Register(recordhook.Anchor, nil), recordhook.RegisterPersisted(nil)
+	return func() {
+		recordhook.Register(recordhook.Material, m)
+		recordhook.Register(recordhook.Anchor, a)
+		recordhook.RegisterPersisted(p)
+	}
 }
 
 // A hook that returns a plain error, not a recordhook.Failure, refuses after the claim is stored and

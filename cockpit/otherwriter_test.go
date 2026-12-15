@@ -127,8 +127,9 @@ func TestSayBatch_AnotherWritersHeadIsNamedOncePerScope(t *testing.T) {
 }
 
 // The case the dry run met: the head is another checkout's claim, held only by that checkout's registry (a
-// federation source here), so the claim is held waiting for it. The warning names the other writer's key and
-// says the predecessor it waits for is that writer's.
+// federation source here), so the claim is held waiting for it. The warning names the keyid the other writer's
+// record declares, as declared and not verified (no trusted key verifies it), and says the predecessor it
+// waits for is that writer's.
 func TestSay_AHeldClaimSaysItWaitsOnTheOtherWritersHead(t *testing.T) {
 	_, theirs, scope, head := sourceHeldScope(t)
 	theirPub, err := os.ReadFile(strings.TrimSuffix(theirs.Key(testrepo.SessionID+"-claims"), ".key") + ".pub")
@@ -145,9 +146,14 @@ func TestSay_AHeldClaimSaysItWaitsOnTheOtherWritersHead(t *testing.T) {
 	if res.WaitingOn != scope || res.Chain == nil || res.Chain.Prev != head {
 		t.Fatalf("want the claim held, chained onto the source's head: %+v", res)
 	}
-	if res.Chain.HeadSigner != theirID || !strings.Contains(res.Chain.Warning, "keyid "+theirID) ||
+	// Their key is in no trust tier here: no key verifies the head, so headSigner names none, and the warning
+	// names their keyid only as the record declares it, not verified (kton-review on #696).
+	if res.Chain.HeadSigner != "" {
+		t.Errorf("headSigner names only a verified key; an untrusted writer's declared keyid %s is none: got %q", theirID, res.Chain.HeadSigner)
+	}
+	if !strings.Contains(res.Chain.Warning, "another key (declared keyid "+theirID+", not verified)") ||
 		!strings.Contains(res.Chain.Warning, "waits for its predecessor "+head+", the other writer's") {
-		t.Errorf("want a warning naming the other writer and the predecessor it waits for: %+v", res.Chain)
+		t.Errorf("want a warning naming the other writer's declared keyid, not verified, and the predecessor it waits for: %+v", res.Chain)
 	}
 
 	b, err := New(Start{}).SayBatch(context.Background(), SayBatchRequest{Claims: []SayRequest{

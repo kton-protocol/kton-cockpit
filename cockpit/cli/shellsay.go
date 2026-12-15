@@ -57,7 +57,7 @@ func sayOverview(ctx context.Context, cfg *config.Config) {
 		fmt.Printf("  %-14s about %s\n", graphicOnly(t.Name), graphicOnly(targetWords[orDefault(t.Target, "foton")]))
 		if t.Name == "reproduces" {
 			fmt.Println("                 cockpit say reproduces work/<slug>   — a run made with run new --from sha256:…;")
-			fmt.Println("                 the cockpit compares the bytes and sets level and reproducedBy itself")
+			fmt.Println("                 the cockpit compares the bytes and sets level, reproducedBy and (at L1) normalizer itself")
 			continue
 		}
 		for _, name := range slices.Sorted(maps.Keys(t.Fields)) {

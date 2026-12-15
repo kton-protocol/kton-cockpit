@@ -62,35 +62,62 @@ func (c *Cockpit) SayBatch(ctx context.Context, in SayBatchRequest) (*SayBatchRe
 		return nil, Refuse("argument", "SPEC §8.9", "a batch holds at most %d claims, this one %d: split it", maxBatch, len(in.Claims))
 	}
 	r := binaries.New(cfg)
-	at := func(i int, err error) error {
-		var ref *Refusal
-		if errors.As(err, &ref) {
-			cp := *ref
-			cp.Reason = fmt.Sprintf("claim %d: %s", i+1, ref.Reason)
-			return &cp
-		}
-		return Refuse("kernel", "", "claim %d: %v", i+1, err)
+	preps, err := prepareBatch(ctx, cfg, r, in.Claims)
+	if err != nil {
+		return nil, err
 	}
+	rd, err := readyBatch(ctx, cfg, r, preps)
+	if err != nil {
+		return nil, err
+	}
+	return sayBatch(ctx, cfg, r, preps, rd, in.UnlessSaid, nil)
+}
 
-	// Every claim checked before anything is signed or read under the lock.
-	preps := make([]*preparedSay, len(in.Claims))
-	for i, one := range in.Claims {
+// atClaim names the claim (by its position, from 1) a refusal of a batch is about.
+func atClaim(i int, err error) error {
+	var ref *Refusal
+	if errors.As(err, &ref) {
+		cp := *ref
+		cp.Reason = fmt.Sprintf("claim %d: %s", i+1, ref.Reason)
+		return &cp
+	}
+	return Refuse("kernel", "", "claim %d: %v", i+1, err)
+}
+
+// prepareBatch checks every claim of a batch, before anything is signed or read under the lock.
+func prepareBatch(ctx context.Context, cfg *config.Config, r *binaries.Runner, claims []SayRequest) ([]*preparedSay, error) {
+	preps := make([]*preparedSay, len(claims))
+	for i, one := range claims {
 		if one.Template == "reproduces" {
-			return nil, at(i, Refuse("argument", "SPEC §8.9", "reproduces runs a reproduction per claim and is said one at a time"))
+			return nil, atClaim(i, Refuse("argument", "SPEC §8.9", "reproduces runs a reproduction per claim and is said one at a time"))
 		}
 		p, err := prepareSay(ctx, cfg, r, one)
 		if err != nil {
-			return nil, at(i, err)
+			return nil, atClaim(i, err)
 		}
 		preps[i] = p
 	}
+	return preps, nil
+}
+
+// batchReady is what a batch decides once its claims are checked and before it takes the lock: the default
+// scope, and the signer with every key it signs with open.
+type batchReady struct {
+	dflt   DefaultScope
+	signer *binaries.ClaimSigner
+}
+
+// readyBatch resolves the default scope, opens every key the batch signs with and builds the signer: each can
+// refuse, and none writes anything.
+func readyBatch(ctx context.Context, cfg *config.Config, r *binaries.Runner, preps []*preparedSay) (batchReady, error) {
+	var rd batchReady
+	var err error
 	// A claim that names no scope goes into its branch's scope when the rule is on (ADR-031): the branch is
 	// read once for the batch, and no branch refuses it before anything is signed.
-	var dflt DefaultScope
 	for _, p := range preps {
 		if p.in.Scope == "" {
-			if dflt, err = DefaultScopeOf(ctx, cfg); err != nil {
-				return nil, err
+			if rd.dflt, err = DefaultScopeOf(ctx, cfg); err != nil {
+				return rd, err
 			}
 			break
 		}
@@ -104,12 +131,27 @@ func (c *Cockpit) SayBatch(ctx context.Context, in SayBatchRequest) (*SayBatchRe
 		}
 	}
 	if err := UnlockKeys(r, signKeys...); err != nil {
-		return nil, err
+		return rd, err
 	}
-	signer, err := r.NewClaimSigner()
-	if err != nil {
-		return nil, Refuse("vocabulary", "SPEC §8.1", "%v", err)
+	if rd.signer, err = r.NewClaimSigner(); err != nil {
+		return rd, Refuse("vocabulary", "SPEC §8.1", "%v", err)
 	}
+	return rd, nil
+}
+
+// batchCommit makes a batch's paths durable, said being the claims signed in the order asked: a batch's own
+// commit (nil: "claims: N said in one batch"), or a publish's foton commit the claims join. It answers what
+// persistStrictWarned and PendingIfBusy answer.
+type batchCommit func(ctx context.Context, paths []string, said []saidText) (*Pending, string, error)
+
+// sayBatch signs, stores, keeps, commits and confirms checked claims (SayBatch after its checks). commit nil
+// commits them in a commit of their own.
+func sayBatch(ctx context.Context, cfg *config.Config, r *binaries.Runner, preps []*preparedSay, rd batchReady,
+	unlessSaid bool, commit batchCommit) (*SayBatchResult, error) {
+	var err error
+	in := SayBatchRequest{UnlessSaid: unlessSaid}
+	at := atClaim
+	dflt, signer := rd.dflt, rd.signer
 
 	unlock, err := r.LockClaims()
 	if err != nil {
@@ -149,6 +191,9 @@ func (c *Cockpit) SayBatch(ctx context.Context, in SayBatchRequest) (*SayBatchRe
 	for _, p := range preps {
 		anyUnless = anyUnless || p.in.UnlessSaid
 	}
+	// The keys a head's signer is named by (headSignerOf), read once for the batch. A tier that cannot be read
+	// verifies no signer: headSigner "".
+	trusted, _ := binaries.TrustKeys(cfg, "")
 	for i, p := range preps {
 		var chain *binaries.Chain
 		unless := p.in.UnlessSaid || in.UnlessSaid
@@ -283,9 +328,10 @@ func (c *Cockpit) SayBatch(ctx context.Context, in SayBatchRequest) (*SayBatchRe
 				// Who signed the head the batch chains onto, once per scope: later claims of the scope chain
 				// onto the batch's own.
 				var other bool
-				out.Claims[i].Chain.HeadSigner, other = headSignerOf(st.head, chain.Scope, chain.Prev, p.signKey)
+				out.Claims[i].Chain.HeadSigner, other = headSignerOf(st.head, chain.Scope, chain.Prev, p.signKey, trusted)
 				if other {
-					out.Claims[i].Chain.Warning = otherWriterWarning(p.in.Scope, chain.Prev, out.Claims[i].Chain.HeadSigner, "")
+					out.Claims[i].Chain.Warning = otherWriterWarning(p.in.Scope, chain.Prev, out.Claims[i].Chain.HeadSigner,
+						declaredSignerOf(st.head, chain.Prev), "")
 				}
 			}
 			st.chain.Prev, st.said = id, true
@@ -394,12 +440,26 @@ func (c *Cockpit) SayBatch(ctx context.Context, in SayBatchRequest) (*SayBatchRe
 		}
 		registryPaths = append(registryPaths, written...)
 	}
-	_, persistWarning, perr := persistStrictWarned(ctx, cfg, registryPaths, fmt.Sprintf("claims: %d said in one batch", len(envs)))
-	pending, err := PendingIfBusy(perr, fmt.Sprintf("the %d claims", len(envs)))
+	said := make([]saidText, 0, len(signedAt))
+	for _, i := range signedAt {
+		said = append(said, saidText{Template: preps[i].in.Template, Subject: preps[i].in.Subject,
+			Text: claimText(r, preps[i].in.Template, preps[i].in.Fields)})
+	}
+	if commit == nil {
+		commit = func(ctx context.Context, paths []string, said []saidText) (*Pending, string, error) {
+			_, warning, recordsPending, perr := persistStrictWarned(ctx, cfg, paths, batchMessage(len(said), said))
+			pending, err := PendingIfBusy(perr, fmt.Sprintf("the %d claims", len(said)))
+			if pending == nil && err == nil {
+				pending = recordsPending // what the plankton branch still lacks (ADR-034)
+			}
+			return pending, warning, err
+		}
+	}
+	pending, persistWarning, err := commit(ctx, registryPaths, said)
 	if err != nil {
 		return nil, refuseStored(stored, nil, StoreCode(err), "", "git commit/push of the claim registry failed: %v", err)
 	}
-	out.Pending = pending
+	out.Pending = pending // store.busy, else what the plankton branch still lacks (ADR-034): commit answers which
 
 	// Confirmed by querying them back, once per subject, as say does for one: in this repository's own
 	// registry, where they were written, opened once (T12).
@@ -461,7 +521,11 @@ func (c *Cockpit) SayBatch(ctx context.Context, in SayBatchRequest) (*SayBatchRe
 			}
 			out.Claims[i].WaitingOn = scope
 			if ch := out.Claims[i].Chain; ch != nil && ch.Warning != "" {
-				ch.Warning = otherWriterWarning(preps[i].in.Scope, ch.Prev, ch.HeadSigner, scope)
+				var declared string
+				if st := scopes[scopeOfClaim[i]]; st != nil {
+					declared = declaredSignerOf(st.head, ch.Prev)
+				}
+				ch.Warning = otherWriterWarning(preps[i].in.Scope, ch.Prev, ch.HeadSigner, declared, scope)
 			}
 			out.Claims[i].Confirmation = fmt.Sprintf("registered: %s is held in this repository's registry waiting for its predecessor in scope %s, which the federation holds, and the union of the registries resolves it", id, scope)
 		}

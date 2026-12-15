@@ -24,6 +24,10 @@ import { Scheduler, type Clock } from "../src/poll.js";
 import { workbenchCommands } from "../src/ui/commands.js";
 import { CMD } from "../src/ui/controller.js";
 
+/** the Inbox's open messages: an empty Inbox shows one "Nothing open" line, which is no message */
+const openIn = (nodes: readonly { readonly id: string }[] | undefined) => (nodes ?? []).filter((n) => n.id !== "empty-inbox");
+
+
 const HEX = (c: string) => c.repeat(64);
 const iri = (c: string) => `https://kton.dev/o/${HEX(c)}`;
 const sha = (c: string) => `sha256:${HEX(c)}`;
@@ -214,6 +218,8 @@ class FakeHost implements UiHost {
   async verifyArtifact(t: { run: string; name: string; sha256: string }): Promise<"ok" | "no-folder" | { why: string }> { this.verified.push(t); return this.verifyAnswer; }
   info(t: string): void { this.infos.push(t); }
   error(t: string): void { this.errors.push(t); }
+  statusMessages: string[] = [];
+  statusMessage(t: string): void { this.statusMessages.push(t); }
   log(l: string): void { this.logs.push(l); }
 }
 
@@ -480,7 +486,7 @@ test("S9: surface switch: same window, the views show only the surface's areas",
   assert.equal((h.trees["inbox"] ?? []).length, 1);
   await wb.switchSurface("ops");
   assert.equal(h.status.get("surface"), "surface: ops");
-  assert.equal((h.trees["inbox"] ?? []).length, 0, "the qa request is not on the ops surface");
+  assert.equal(openIn(h.trees["inbox"]).length, 0, "the qa request is not on the ops surface");
   await wb.switchSurface("core");
   assert.deepEqual((h.trees["inbox"] ?? []).map((n) => n.label), ["Check the notes"]);
 });
@@ -490,7 +496,7 @@ test("the workbench has no tree of its own for surfaces: none is registered or s
   await wb.switchSurface("ops");
   assert.deepEqual(Object.keys(h.trees).sort(), ["home", "inbox"], "only Home and Inbox are ever set");
   assert.equal(h.trees["lanes"], undefined);
-  assert.equal((h.trees["inbox"] ?? []).length, 0, "the surface filters by its areas");
+  assert.equal(openIn(h.trees["inbox"]).length, 0, "the surface filters by its areas");
   const pkg = JSON.parse(readFileSync(join(process.cwd(), "package.json"), "utf8")) as { contributes: { views: { ktonWorkbench: Array<{ id: string }> }; viewsWelcome?: Array<{ view: string }>; menus: { [k: string]: Array<{ when?: string }> } } };
   assert.ok(!pkg.contributes.views.ktonWorkbench.some((v) => /lanes/i.test(v.id)), "no view of the lanes is declared");
   assert.ok(!(pkg.contributes.viewsWelcome ?? []).some((w) => /lanes/i.test(w.view)));
@@ -530,7 +536,7 @@ test("surfaces: a source of surfaces: the switch shows, the filter works as befo
   assert.match(h.statusTip.get("surface") ?? "", /Sessions tree/);
   await wb.switchSurface("ops");
   assert.equal(h.status.get("surface"), "surface: ops");
-  assert.equal((h.trees["inbox"] ?? []).length, 0);
+  assert.equal(openIn(h.trees["inbox"]).length, 0);
   list = undefined; // the control tree is gone
   await wb.refresh();
   assert.equal(h.status.get("surface"), "", "hidden again");
@@ -1864,6 +1870,77 @@ test("startup: a signature waits for the start's background doctor read; a windo
   assert.match(h.errors.at(-1) ?? "", /^Not signed: the window read its keys again/);
 });
 
+test("an option click on a package's decision control whose template requires choice: the choice is decided against the start's template list, never the kept one (signed with choice)", async () => {
+  // the kept list is the last start's: the package's decision template was not installed then
+  const store = new Map<string, unknown>([["slot", { key: "k", value: TEMPLATES }]]);
+  const kept = { get: (k: string) => store.get(k), set: (k: string, v: unknown) => void store.set(k, v) };
+  const DEC: TemplateInfo = { name: "review-decides", package: "qa.review", fields: { choice: { type: "string", required: true }, lookedAt: { type: "string" } } };
+  const t = new FakeTransport();
+  t.templateList = [...TEMPLATES, DEC];
+  const bg = new FakeTransport();
+  bg.templateList = [...TEMPLATES, DEC];
+  let release!: () => void;
+  const listed = new Promise<void>((r) => (release = r));
+  const read = bg.templates.bind(bg);
+  bg.templates = async () => { await listed; return read(); };
+  const { h, wb } = await setup({ startup: { templates: new CachedRead<TemplateInfo[]>(kept, "slot"), background: bg, key: async () => "k" } }, t);
+  (wb.packages as unknown as { decisionControlFor: () => unknown }).decisionControlFor = () => ({ package: "qa.review", name: "decides", template: "review-decides", kind: "decision" });
+  h.confirmAnswer = true;
+  const statusBefore = h.statusMessages.length;
+  const out = wb.chooseOption(P1, "a");
+  for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r));
+  assert.deepEqual(h.statusMessages.slice(statusBefore), ["Preparing the sign dialog…"], "the click says at once that it prepares the dialog");
+  release();
+  assert.equal(await out, "signed", h.errors.at(-1));
+  assert.equal(t.says.at(-1)?.template, "review-decides");
+  assert.deepEqual(t.says.at(-1)?.fields, { choice: "a" });
+});
+
+test("an option click that cannot sign says why to the person (an error and the status bar), never nothing", async () => {
+  const { h, wb } = await setup();
+  // the package's control names a template the window does not have
+  (wb.packages as unknown as { decisionControlFor: () => unknown }).decisionControlFor = () => ({ package: "qa.review", name: "decides", template: "review-decides", kind: "decision" });
+  h.confirmAnswer = true;
+  assert.equal(await wb.chooseOption(P1, "a"), "failed");
+  assert.match(h.errors.at(-1) ?? "", /^Not signed: qa\.review\/decides signs review-decides, which is not installed here/);
+  assert.match(h.statusMessages.at(-1) ?? "", /^Not signed: qa\.review\/decides signs review-decides/);
+});
+
+test("a decision click on a slow cockpit: logged and 'Preparing the sign dialog…' at once, each wait over 2 s logged, a notice after 30 s (nothing cancelled), a second click on the option starts nothing", async () => {
+  const store = new Map<string, unknown>();
+  const kept = { get: (k: string) => store.get(k), set: (k: string, v: unknown) => void store.set(k, v) };
+  const t = new FakeTransport();
+  let release!: () => void;
+  const doctor = new Promise<void>((r) => (release = r));
+  const rc = recordingClock();
+  const { h, wb } = await setup({ clickClock: rc.clock, startup: { templates: new CachedRead<TemplateInfo[]>(kept, "slot"), background: t, key: async () => "k", doctorSettled: () => doctor } }, t);
+  h.confirmAnswer = true;
+  const logsBefore = h.logs.length;
+  const out = wb.chooseOption(P1, "a");
+  assert.match(h.logs[logsBefore] ?? "", /^decision click: .+, option a$/, "logged at once");
+  assert.deepEqual(h.statusMessages, ["Preparing the sign dialog…"], "in the status bar at once");
+  // a second click on the same option while the first waits: no second plan
+  assert.equal(await wb.chooseOption(P1, "a"), "failed");
+  assert.match(h.logs.at(-1) ?? "", /^decision click: .+, option a: this option is being prepared already; this click starts nothing$/);
+  assert.equal(h.statusMessages.length, 1);
+  const fire = (ms: number) => { for (const [k, x] of [...rc.timers]) if (x.ms === ms) { rc.timers.delete(k); x.fn(); } };
+  fire(2000);
+  assert.match(h.logs.at(-1) ?? "", /^decision click: .+, option a: waiting for the cockpit's template list and doctor report \(2 s\)$/);
+  assert.deepEqual(h.errors, []);
+  fire(30_000);
+  assert.deepEqual(h.errors, ["The cockpit has not answered for 30 s: the sign dialog is not open yet. It opens when the cockpit answers."]);
+  // the cockpit answers: the dialog opens (the status message is cleared) and it signs
+  release();
+  assert.equal(await out, "signed");
+  assert.equal(h.dialogs.length, 1, "one dialog for the two clicks");
+  assert.deepEqual(h.statusMessages, ["Preparing the sign dialog…", ""]);
+  assert.ok(h.logs.some((l) => /waiting for the cockpit's template list and doctor report \(\d+ s\), over$/.test(l)));
+  assert.equal(rc.timers.size, 0, "no timer left");
+  // the option is free again
+  h.confirmAnswer = false;
+  assert.equal(await wb.chooseOption(P1, "a"), "cancelled");
+});
+
 // --- change events (SPEC §12.5): the window asks by what an event names; the poll is the fallback ---
 
 /** A clock that records the timers the scheduler sets, so a test sees whether the poll's timer runs. */
@@ -2189,7 +2266,7 @@ test("surfaces: only the chosen surface disappears and another stays: the views 
   const { h, wb } = await setup({ surfaceSource: { surfaces: async () => list } });
   await wb.switchSurface("ops");
   assert.equal(h.status.get("surface"), "surface: ops");
-  assert.equal((h.trees["inbox"] ?? []).length, 0);
+  assert.equal(openIn(h.trees["inbox"]).length, 0);
   list = SURFACES.filter((s) => s.name === "core");
   await wb.refresh();
   assert.equal(h.status.get("surface"), "surface: all", "back on everything, the switch still shown");
@@ -2204,7 +2281,7 @@ test("surfaces: only the chosen surface disappears and another stays: the views 
 test("surfaces: kton.surfaces.current names a surface the source has: the views start on it; one it does not have: on all", async () => {
   const on = await setup({ initialSurface: "ops" });
   assert.equal(on.h.status.get("surface"), "surface: ops");
-  assert.equal((on.h.trees["inbox"] ?? []).length, 0, "the ops filter applies from the first read");
+  assert.equal(openIn(on.h.trees["inbox"]).length, 0, "the ops filter applies from the first read");
   const off = await setup({ initialSurface: "gone" });
   assert.equal(off.h.status.get("surface"), "surface: all");
   assert.equal((off.h.trees["inbox"] ?? []).length, 1);
@@ -3002,7 +3079,7 @@ test("surfaces from the tree: the switch lists the group nodes by label; a surfa
   await wb.switchSurface("Operations");
   assert.equal(h.status.get("surface"), "surface: Operations");
   assert.equal(wb.currentSurface, "ops");
-  assert.equal((h.trees["inbox"] ?? []).length, 0, "the qa request is not on the ops surface");
+  assert.equal(openIn(h.trees["inbox"]).length, 0, "the qa request is not on the ops surface");
   await wb.switchSurface("qa");
   assert.deepEqual((h.trees["inbox"] ?? []).map((n) => n.label), ["Check the notes"], "a node id names a surface too");
   await wb.switchSurface("Any");
@@ -3035,7 +3112,7 @@ test("surfaces from the tree: two surfaces with one label are told apart by thei
   const { h, wb } = await setup({ surfaceSource: new TreeSurfaces(() => ({ sessionTree: async () => ({ ok: true as const, value: dup }) }), () => undefined) });
   await wb.switchSurface("Team (b)");
   assert.equal(h.status.get("surface"), "surface: Team (b)");
-  assert.equal((h.trees["inbox"] ?? []).length, 0);
+  assert.equal(openIn(h.trees["inbox"]).length, 0);
 });
 
 test("surfaces from the tree: one failed read keeps the chosen surface; the next good read finds it still chosen", async () => {
@@ -4378,4 +4455,72 @@ test("a message that chained after another key's head: its page's meta line gain
   wb.openThread(M2);
   await new Promise((r) => setTimeout(r, 0));
   assert.doesNotMatch(h.panels.filter((p) => p.key === `thread:${M2}`).at(-1)?.html ?? "", /also-written/);
+});
+
+test("an empty Inbox says so: one line 'Nothing open for <name>', never a blank pane; a message brings the list back", async () => {
+  const { h, wb } = await setup();
+  await wb.switchSurface("ops");
+  const inbox = h.trees["inbox"] ?? [];
+  assert.equal(inbox.length, 1);
+  assert.equal(inbox[0]?.id, "empty-inbox");
+  assert.equal(inbox[0]?.label, "Nothing open for qa-decider");
+  await wb.switchSurface("all");
+  assert.ok((h.trees["inbox"] ?? []).length >= 1 && !(h.trees["inbox"] ?? []).some((n) => n.id === "empty-inbox"), "with an open message, no empty line");
+});
+
+test("before the first answer, Home and Inbox say 'Reading the cockpit…' (never blank); the first answer replaces it", async () => {
+  const h = new FakeHost();
+  const wb = new Workbench(new FakeTransport(), h, queries, identity, { ...DEFAULT_CONFIG, surfaceSource: { surfaces: async () => SURFACES }, lockRetry: { attempts: 3, delayMs: 1 } }, new Scheduler(manualClock));
+  await wb.start();
+  assert.equal(h.trees["home"]?.[0]?.label, "Reading the cockpit…");
+  assert.match(h.trees["home"]?.[0]?.description ?? "", /^since \S+/);
+  assert.equal(h.trees["inbox"]?.[0]?.label, "Reading the cockpit…");
+  await wb.refresh();
+  assert.ok(!(h.trees["home"] ?? []).some((n) => n.id === "reading") && !(h.trees["inbox"] ?? []).some((n) => n.id === "reading-inbox"), "the answer replaces the reading line");
+});
+
+// kton-review on #682 (6a5e65e2): the controller hands OpenTabs the session tree's folder first, then the remembered one.
+test("review682: Open in a tab opens the chat window on the session tree's folder at the click, before the remembered one", async () => {
+  const t = new FakeTransport() as unknown as Transport & Record<string, unknown>;
+  t.sessionOpenAvailable = async () => true;
+  t.sessionTake = async () => ({ ok: false, refusal: { code: "held", reason: "held for the test" } });
+  t.sessionOpen = async () => ({ ok: false, refusal: { code: "x", reason: "not reached" } });
+  t.sessionRelease = async () => ({ ok: true, value: null });
+  const h = new FakeHost() as unknown as UiHost & Record<string, unknown>;
+  const opened: string[] = [];
+  h.sessionTab = () => ({}) as never;
+  h.sessionChat = () => ({ openWindow: async (d: string) => { opened.push(d); }, watch: () => ({}) as never, handOff: () => undefined, released: () => undefined });
+  const remembered = new Map([["s-a", "/old/lane-a"], ["s-b", "/old/lane-b"]]);
+  (h as Record<string, unknown>)["sessionDirs"] = { get: (s: string) => remembered.get(s), set: (s: string, d: string) => void remembered.set(s, d) };
+  const src = { surfaces: async () => SURFACES, dirs: () => new Map([["s-a", "/work/lane-a"]]) };
+  const wb = new Workbench(t, h, queries, identity, { ...DEFAULT_CONFIG, surfaceSource: src }, new Scheduler(manualClock));
+  const tabs = (wb as unknown as { tabs: { openTab(s: string, lane: string): Promise<void> } }).tabs;
+  await tabs.openTab("s-a", "lane a");
+  await tabs.openTab("s-b", "lane b");
+  assert.deepEqual(opened, ["/work/lane-a", "/old/lane-b"], "the tree's folder first; the remembered one where the tree has none");
+  wb.stop();
+});
+
+// kton-review on #682 (639abc10): the 30 s notice is for a dialog that is not open yet; a dialog the person keeps open for longer never gets it.
+test("review682: a sign dialog open for more than 30 s gets no 'not answered' notice", async () => {
+  const rc = recordingClock();
+  const { h, wb } = await setup({ clickClock: rc.clock });
+  let close!: () => void;
+  h.signGate = new Promise<void>((r) => (close = r));
+  h.confirmAnswer = true;
+  const out = wb.chooseOption(P1, "a");
+  for (let i = 0; i < 50 && h.dialogs.length === 0; i++) await new Promise((r) => setImmediate(r));
+  assert.equal(h.dialogs.length, 1, "the dialog is open");
+  for (const [k, x] of [...rc.timers]) if (x.ms === 30_000) { rc.timers.delete(k); x.fn(); }
+  assert.deepEqual(h.errors, [], "no 'not answered' while the dialog is open");
+  close();
+  assert.equal(await out, "signed");
+});
+
+// kton-review on #682 (639abc10): an intent the check refuses is said, not only logged (signRefused).
+test("review682: a decision intent the check refuses is said to the person", async () => {
+  const { h, wb } = await setup({});
+  assert.equal(await wb.onDecisionIntent({ msg: P1, title: "t" }, { kind: "sign", fields: { choice: 7 } }), "failed");
+  assert.equal(h.dialogs.length, 0);
+  assert.ok(h.errors.some((e) => /^Not signed: the intent was refused: /.test(e)), `errors: ${JSON.stringify(h.errors)}`);
 });

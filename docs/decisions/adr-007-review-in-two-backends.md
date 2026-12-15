@@ -3,13 +3,15 @@ title: "Review: improve decides in improve, git decides in nekton"
 type: "decision"
 project: "kton-cockpit"
 date: 2026-09-30
-status: "proposed"
+status: "withdrawn"
 tags: [review, four-eyes, improve, nekton, federation, projection]
 ---
 
 # ADR-007: Review in two backends
 
 ## Status
+
+**Withdrawn (MH 15.12.).** A proposal since 30.09. that was never taken up; the text below is kept as it was.
 
 Proposed (2026-09-30), on `jam-beta`.
 

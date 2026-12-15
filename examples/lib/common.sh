@@ -75,7 +75,8 @@ build_binaries() {
   (cd "$REPO" && go build -o "$bin/plankton" kton.dev/plankton/cmd/plankton)
   (cd "$REPO" && go build -o "$bin/nekton"   kton.dev/nekton/cmd/nekton)
   (cd "$REPO" && go build -o "$bin/kton"     kton.dev/kton/cmd/kton)
-  (cd "$REPO" && go build -o "$bin/cockpit"  ./cmd/cockpit)
+  # The build the tests run: cockpit/defaults and cockpit/tool (cmd/cockpit is the minimal preset, ADR-033).
+  (cd "$REPO" && go build -o "$bin/cockpit"  ./internal/devbuild/cockpit)
 }
 
 # participant <dir> [config-json] [name] - a working participant repo, from nothing.

@@ -14,7 +14,8 @@ func BenchmarkBusy(b *testing.B) {
 	d := &Daemon{Dir: b.TempDir()}
 	ctx := context.Background()
 	for b.Loop() {
-		d.busy(ctx)()
+		done, _ := d.busy(ctx)
+		done()
 	}
 }
 

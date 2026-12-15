@@ -1,0 +1,12 @@
+{
+  "name": "member",
+  "target": "either",
+  "predicate": "https://kton.dev/v/member/member",
+  "replace": "previous",
+  "note": "A member of a workgroup says which branch they write on, so a reader knows to read it: the subject is the member's own person IRI, the signing key's agent IRI (https://kton.dev/agent/<keyid>). state left ends the membership, absent means active. A changed membership is a new claim that replaces the signer's previous one.",
+  "fields": {
+    "branch": {"type": "string", "required": true},
+    "state": {"type": "enum", "required": false, "values": ["active", "left"]},
+    "note": {"type": "string", "required": false}
+  }
+}

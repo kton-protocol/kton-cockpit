@@ -11,7 +11,7 @@ import (
 	"github.com/kton-protocol/kton-cockpit/cockpit/testrepo"
 )
 
-// withoutPackages builds the cockpit as cmd/cockpit is, but without the packages module (cockpit/workflowmod),
+// withoutPackages builds the cockpit as the tests' build is (internal/devbuild/cockpit), but without the packages module (cockpit/workflowmod),
 // into the repository's own bin, where the test helpers find the binary they run.
 func withoutPackages(t *testing.T, r *testrepo.Repo) {
 	t.Helper()
@@ -32,10 +32,10 @@ func withoutPackages(t *testing.T, r *testrepo.Repo) {
 	if err := os.WriteFile(main, []byte(src), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(overlay, []byte(`{"Replace":{`+`"`+filepath.ToSlash(filepath.Join(root, "cmd", "cockpit", "main.go"))+`":"`+filepath.ToSlash(main)+`"}}`), 0o644); err != nil {
+	if err := os.WriteFile(overlay, []byte(`{"Replace":{`+`"`+filepath.ToSlash(filepath.Join(root, "internal", "devbuild", "cockpit", "main.go"))+`":"`+filepath.ToSlash(main)+`"}}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	build := exec.Command("go", "build", "-overlay", overlay, "-o", filepath.Join(r.Bin, "cockpit"), "./cmd/cockpit")
+	build := exec.Command("go", "build", "-overlay", overlay, "-o", filepath.Join(r.Bin, "cockpit"), "./internal/devbuild/cockpit")
 	build.Dir = root
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("building the cockpit without the packages module: %v\n%s", err, out)
