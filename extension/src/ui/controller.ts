@@ -304,11 +304,13 @@ export class Workbench {
           openTab: (o) => sessionTab(o),
           warn: (x) => (host.warning ? host.warning(x) : host.error(x)),
           status: (x) => host.statusMessage?.(x),
+          info: (x) => host.info(x),
           log: (l) => host.log(l),
           ...(host.endTabProcess ? { endProcess: host.endTabProcess.bind(host) } : {}),
           ...(host.tabProcessStart ? { startOf: host.tabProcessStart.bind(host) } : {}),
           ...(host.tabRecords ? { records: host.tabRecords } : {}),
-          ...(host.sessionChat ? { openChat: host.sessionChat.bind(host) } : {}),
+          ...(host.sessionChat ? { chat: host.sessionChat.bind(host) } : {}),
+          ...(host.sessionDirs ? { dirs: host.sessionDirs } : {}),
           ...(host.adoptChat ? { adoptChat: host.adoptChat.bind(host) } : {}),
         },
         () => this.identity.hintName,
@@ -324,7 +326,7 @@ export class Workbench {
       }, () => undefined);
     }
     const tabs = this.tabs;
-    const sessionTabs = tabs ? { available: () => this.tabsAvailable, isOpen: (s: string) => tabs.isOpen(s), open: (s: string, lane: string) => tabs.openTab(s, lane), sendBack: (s: string) => tabs.sendBack(s) } : undefined;
+    const sessionTabs = tabs ? { available: () => this.tabsAvailable, isOpen: (s: string) => tabs.isOpen(s), open: (s: string, lane: string, dir?: string) => tabs.openTab(s, lane, dir), sendBack: (s: string) => tabs.sendBack(s) } : undefined;
     if (host.sideBar) this.sideBar = new SideBar({ source: this.packages, port: host.sideBar, ...(host.hostActions ? { host: host.hostActions } : {}), ...(sessionTabs ? { tabs: sessionTabs } : {}), identityName: () => this.identity.hintName, surface: () => this.surfaceScope(), log: (l) => host.log(l), hidden: () => this.cfg.sideBarHide ?? [] });
     // the window's host.json changed: a tree whose source became mapped appears, one whose source is unmapped goes
     if (host.sideBar) host.hostActions?.onChange(() => void this.sideBar?.sync());

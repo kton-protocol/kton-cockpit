@@ -1,5 +1,5 @@
-// A session opened in the chat view of an agent extension (an editor-area chat on a conversation id) in place of a terminal
-// tab. That extension starts its own process for the conversation (`--resume <id>`) and gives no process id and no close
+// A session opened in the chat of an agent extension (a chat on a conversation id, in a second window: src/sessions/chat-handoff.ts)
+// in place of a terminal tab. That extension starts its own process for the conversation (`--resume <id>`) and gives no process id and no close
 // event to others, so the shell finds the process by its command line and watches it: the chat is open while that process
 // runs; when it ends (the tab closed, the chat stopped) the session is handed back. A tab the shell saw open is also
 // watched, so closing it hands back even before the process is gone.
@@ -62,12 +62,12 @@ export const realTicks: Ticks = {
   now: () => Date.now(),
 };
 
-/** How long the chat may take to start its process before the open counts as failed. */
-export const CHAT_START_MS = 60_000;
+/** How long the chat may take to start its process (a whole window starts first) before the open counts as failed. */
+export const CHAT_START_MS = 120_000;
 export const CHAT_POLL_MS = 1000;
 
 /**
- * Watch a chat on conversation `id`: its pid once the process shows (within CHAT_START_MS), closed when that process is gone
+ * Watch a chat on conversation `id`: its pid once the process shows (within CHAT_START_MS, else it ends as `unstarted`), closed when that process is gone
  * or `tabGone()` says the tab the shell saw is closed. `close` closes the tab (or ends the process when there is no tab).
  * `adopt`: a process already running (a reloaded window that restored the chat).
  */
@@ -102,7 +102,7 @@ export function watchChat(o: {
     if (pid === undefined) {
       pid = processOf(o.id, procs, o.before);
       if (pid !== undefined) resolvePid(pid);
-      else if (ticks.now() - started > CHAT_START_MS) return finish({ by: "process" });
+      else if (ticks.now() - started > CHAT_START_MS) return finish({ by: "unstarted" });
       if (o.tabGone()) finish({ by: "closed" });
       return;
     }
@@ -113,7 +113,9 @@ export function watchChat(o: {
     pid: pidP,
     close: () => {
       if (o.closeTab()) return;
+      // no process yet: nothing to end, the chat counts as closed
       if (pid !== undefined) o.kill(pid);
+      else finish({ by: "closed" });
     },
     onClosed: (f) => void closed.push(f),
   };

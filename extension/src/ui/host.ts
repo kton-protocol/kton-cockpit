@@ -146,10 +146,12 @@ export interface UiHost {
   endTabProcess?(pid: number, mark: string, start?: string): import("../sessions/open-tabs.js").Ended;
   /** A session tab's process start time (recorded beside its pid). */
   tabProcessStart?(pid: number): string | undefined;
-  /** A session in an agent extension's editor-area chat (undefined: not available here; the terminal tab is used). */
-  sessionChat?(o: { id: string; title: string; dir: string }): Promise<import("../sessions/open-tabs.js").OpenedTab | undefined>;
-  /** A chat a reload kept, watched again while its process still resumes the conversation. */
-  adoptChat?(id: string, pid: number): import("../sessions/open-tabs.js").OpenedTab | undefined;
+  /** The agent extension's chat in a second window on a session's folder (undefined: no chat set here; the terminal tab is used). */
+  sessionChat?(): import("../sessions/chat-handoff.js").ChatWindow | undefined;
+  /** The folder each session opened in last (this window's own state). */
+  readonly sessionDirs?: { get(session: string): string | undefined; set(session: string, dir: string): void };
+  /** A chat that ran on over a reload, watched again while its process (same start time) still resumes the conversation. */
+  adoptChat?(id: string, pid: number, start?: string): import("../sessions/open-tabs.js").OpenedTab | undefined;
   /** The session tabs' processes this window remembers (its own state). */
   readonly tabRecords?: { get(): import("../sessions/open-tabs.js").TabRecords; set(v: import("../sessions/open-tabs.js").TabRecords): void };
   /** Run another extension's command if that extension is installed; false if it is not. */

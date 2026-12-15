@@ -348,11 +348,17 @@ export interface SessionTabs {
   /** whether this cockpit can open a session in a tab (feature session.open) */
   available(): boolean;
   isOpen(session: string): boolean;
-  open(session: string, lane: string): Promise<void>;
+  /** `dir`: the session's folder when the row has it (a second window opens on it at once) */
+  open(session: string, lane: string, dir?: string): Promise<void>;
   sendBack(session: string): void;
 }
 
 /** The tab acts' pick items (ui-design 11.12.): what each does, and its command line. */
+/** A session's folder on its row, when the tree's columns carry it (a `dir`, `cwd` or `folder` column with an absolute path). */
+export function sessionDir(row: Readonly<Record<string, string>>): string | undefined {
+  return ["dir", "cwd", "folder"].map((k) => row[k]).find((v): v is string => typeof v === "string" && v.startsWith("/"));
+}
+
 export function tabPickItem(session: string, lane: string, open: boolean, who: string): PickItem {
   return open
     ? { label: "Hand back to tmux", description: "Closes the tab; the lane continues in tmux and wakes on new posts", detail: `CLI: cockpit session handover ${session}; cockpit session release ${session}` }
@@ -555,7 +561,7 @@ export class SideBar {
     const at = await this.d.port.pick(first.title, items);
     if (tabs && at === offered.length) {
       if (tabs.isOpen(session)) tabs.sendBack(session);
-      else await tabs.open(session, rowLabel);
+      else await tabs.open(session, rowLabel, sessionDir(row));
       this.render();
       return;
     }

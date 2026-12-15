@@ -63,7 +63,7 @@ test("a chat whose tab the person closes is closed by the person, even while its
   assert.deepEqual(exits, [{ by: "closed" }]);
 });
 
-test("a chat whose process never starts counts as ended by itself after the start time; the pid stays unknown", async () => {
+test("a chat whose process never starts ends as unstarted after the start time (120 s); the pid stays unknown", async () => {
   const tk = ticks();
   const exits: TabExit[] = [];
   const tab = watchChat({ id: ID, tabGone: () => false, closeTab: () => false, kill: () => undefined, procs: procs().p, ticks: tk.t });
@@ -71,7 +71,7 @@ test("a chat whose process never starts counts as ended by itself after the star
   tk.step(CHAT_START_MS / CHAT_POLL_MS);
   assert.deepEqual(exits, []);
   tk.step(2);
-  assert.deepEqual(exits, [{ by: "process" }]);
+  assert.deepEqual(exits, [{ by: "unstarted" }]);
   assert.equal(await tab.pid, undefined);
 });
 

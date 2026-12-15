@@ -8,6 +8,7 @@
 
 import type { Outcome, SessionOpened } from "../transport/port.js";
 import { SESSION_OPEN_UNAVAILABLE } from "../transport/port.js";
+import type { ChatWindow } from "./chat-handoff.js";
 
 /** The session module calls this needs (a Transport's optional session-tab calls). */
 export interface SessionTabCalls {
@@ -24,10 +25,10 @@ export interface OpenedTab {
   onClosed(f: (exit: TabExit) => void): void;
 }
 
-/** How a tab ended: its process' exit code when known, and whether the process ended by itself or the tab was closed. */
+/** How a tab ended: its process' exit code when known, and whether the process ended by itself, the tab was closed, or (a chat) its process never started. */
 export interface TabExit {
   readonly code?: number | undefined;
-  readonly by: "process" | "closed";
+  readonly by: "process" | "closed" | "unstarted";
 }
 
 /** What ending a remembered process did: ended it, it was gone already, or the pid now runs something else (left alone). */
@@ -48,13 +49,14 @@ export interface TabHost {
   startOf?(pid: number): string | undefined;
   /** The window's own record of its tab processes (VS Code: workspace state), so the next start finds what a reload left. */
   records?: { get(): TabRecords; set(v: TabRecords): void };
-  /**
-   * Open the conversation in an agent extension's chat view (the editor-area chat, not a terminal); undefined when
-   * there is no such extension here or it did not open (the terminal tab is used then).
-   */
-  openChat?(o: { id: string; title: string; dir: string }): Promise<OpenedTab | undefined>;
-  /** A chat a reload kept open (the chat extension restores its tabs): watched again while its process `pid` still resumes `id`. */
-  adoptChat?(id: string, pid: number): OpenedTab | undefined;
+  /** The agent extension's chat in a second window on the lane's folder (src/sessions/chat-handoff.ts); undefined: none is set here (the terminal tab). */
+  chat?(): ChatWindow | undefined;
+  /** The folder each session opened in last (the window's own state): the second window opens on it before the take. */
+  dirs?: { get(session: string): string | undefined; set(session: string, dir: string): void };
+  /** A chat that runs on over a reload: watched again while its process `pid` (started at `start`) still resumes `id`. */
+  adoptChat?(id: string, pid: number, start?: string): OpenedTab | undefined;
+  /** An information message (a chat that did not start). */
+  info?(text: string): void;
 }
 
 /** A tab that ends this soon after it opened, with an error code, failed to start: the person is told (the terminal is gone). */
@@ -62,6 +64,10 @@ export const QUICK_EXIT_S = 15;
 
 /** ui-design's words for a refused open (DESIGN §7b, 11.12.): what the module says, in the person's words. */
 export function refusedOpenText(lane: string, code: string, reason: string): string {
+  return `Can't open ${lane} now: ${refusedWhy(code, reason)}`;
+}
+/** Why the module refused an open, in the person's words. */
+export function refusedWhy(code: string, reason: string): string {
   const why: Record<string, string> = {
     "session.busy": "it is working",
     "session.input": "it has unsent input",
@@ -71,9 +77,9 @@ export function refusedOpenText(lane: string, code: string, reason: string): str
     "session.noid": "it has no conversation yet",
   };
   const words = why[code];
-  if (!words) return `Can't open ${lane} now: ${reason}`;
+  if (!words) return reason;
   const retry = code === "session.busy" || code === "session.input" || code === "session.tasks" ? ", try again when it's idle" : "";
-  return `Can't open ${lane} now: ${words}${retry}`;
+  return `${words}${retry}`;
 }
 
 /** The held state on the row, in this window (ui-design): "<state> · open in a tab here". */
@@ -101,20 +107,42 @@ export class OpenTabs {
     return this.open.has(session);
   }
 
-  /** Open a session in a tab. Nothing is taken when anything before the tab fails. */
-  async openTab(session: string, lane: string): Promise<void> {
+  /**
+   * Open a session in a tab. Nothing is taken when anything before the tab fails. With a chat set (`host.chat`) the session opens
+   * in the agent extension's chat in a second window on its folder: a browser lets a page open a new tab only right after the
+   * click, so that window opens first when the folder is known (`dir`: the row's, else the one remembered from an earlier open),
+   * and the hand-off follows the take and open; a refusal is handed off too, so the new window stops waiting and says why.
+   */
+  async openTab(session: string, lane: string, dir?: string): Promise<void> {
     if (this.open.has(session)) return;
     const c = this.calls();
     if (!c.sessionTake || !c.sessionOpen || !c.sessionRelease) return this.host.warn(`Can't open ${lane} in a tab: this cockpit has no session open`);
+    let cw = this.host.chat?.();
+    let early = cw ? (dir ?? this.host.dirs?.get(session)) : undefined;
+    if (cw && early) {
+      try {
+        await cw.openWindow(early);
+        this.host.log(`session ${session}: ${early} opens in a second window, before the take`);
+      } catch (e) {
+        this.host.log(`session ${session}: the second window did not open, a terminal tab instead: ${e instanceof Error ? e.message : String(e)}`);
+        cw = undefined;
+        early = undefined;
+      }
+    } else if (cw) this.host.log(`session ${session}: its folder is not known before the take: the second window opens after it, and the browser may block it`);
+    const refused = (why: string): void => {
+      if (cw && early) cw.handOff({ session, dir: early, refused: why });
+    };
     const taken = await c.sessionTake(session, this.identity()).catch((e: unknown) => ({ ok: false as const, refusal: { code: "error", reason: e instanceof Error ? e.message : String(e) } }));
     if (!taken.ok) {
       this.host.log(`session ${session}: take refused (${taken.refusal.code}): ${taken.refusal.reason}`);
+      refused(taken.refusal.code === SESSION_OPEN_UNAVAILABLE ? "this cockpit has no session open" : taken.refusal.reason);
       return this.host.warn(taken.refusal.code === SESSION_OPEN_UNAVAILABLE ? `Can't open ${lane} in a tab: this cockpit has no session open` : `Can't open ${lane} now: ${taken.refusal.reason}`);
     }
     // the module answers the take that already covers the node, whoever made it: only a take of this window on this node is ours to end
     const t = taken.value as { node?: unknown; by?: unknown } | null;
     if (t?.node !== session || t?.by !== this.identity()) {
       this.host.log(`session ${session}: already held by ${typeof t?.by === "string" ? t.by : "another take"}${typeof t?.node === "string" && t.node !== session ? ` on ${t.node}` : ""}`);
+      refused(`it is held by ${typeof t?.by === "string" ? t.by : "another take"}`);
       return this.host.warn(`Can't open ${lane} now: it is held by ${typeof t?.by === "string" ? t.by : "another take"}`);
     }
     this.host.log(`session ${session}: taken as ${this.identity()}`);
@@ -123,21 +151,40 @@ export class OpenTabs {
       opened = await c.sessionOpen(session);
     } catch (e) {
       this.host.log(`session ${session}: open failed: ${e instanceof Error ? e.message : String(e)}`);
+      refused(e instanceof Error ? e.message : String(e));
       await this.release(session);
       return this.host.warn(`Can't open ${lane} now: ${e instanceof Error ? e.message : String(e)}`);
     }
     if (!opened.ok) {
       // nothing is left taken when the module refused
       this.host.log(`session ${session}: open refused (${opened.refusal.code}): ${opened.refusal.reason}`);
+      refused(refusedWhy(opened.refusal.code, opened.refusal.reason));
       await this.release(session);
       this.changed();
       return this.host.warn(refusedOpenText(lane, opened.refusal.code, opened.refusal.reason));
     }
     const o = opened.value;
-    const chat = this.host.openChat ? await this.host.openChat({ id: o.id, title: lane, dir: o.dir }).catch((e: unknown) => (this.host.log(`session ${session}: the chat view did not open: ${e instanceof Error ? e.message : String(e)}`), undefined)) : undefined;
-    const tab = chat ?? this.host.openTab({ title: lane, tooltip: `${lane} · ${o.program} · ${o.dir}`, cwd: o.dir, program: o.program, args: o.args, ...(o.env ? { env: o.env } : {}) });
-    this.host.log(`session ${session}: open in a tab here (${chat ? `chat view on ${o.id}` : `${o.program} in ${o.dir}`})`);
-    this.watch(session, lane, tab, o.id, chat !== undefined);
+    this.host.dirs?.set(session, o.dir);
+    if (cw) {
+      try {
+        if (early !== undefined && early !== o.dir) {
+          refused(`its folder is ${o.dir}`);
+          this.host.log(`session ${session}: its folder is ${o.dir}, not ${early}: that window opens now, and the browser may block it`);
+          early = undefined;
+        }
+        if (early === undefined) await cw.openWindow(o.dir);
+        const chat = cw.watch(o.id);
+        cw.handOff({ session, id: o.id, dir: o.dir });
+        this.host.log(`session ${session}: open in a second window (chat on ${o.id} in ${o.dir})`);
+        return this.watch(session, lane, chat, o.id, true);
+      } catch (e) {
+        this.host.log(`session ${session}: the chat did not open, a terminal tab instead: ${e instanceof Error ? e.message : String(e)}`);
+        if (early !== undefined) refused("it opened in a terminal tab in the first window");
+      }
+    }
+    const tab = this.host.openTab({ title: lane, tooltip: `${lane} · ${o.program} · ${o.dir}`, cwd: o.dir, program: o.program, args: o.args, ...(o.env ? { env: o.env } : {}) });
+    this.host.log(`session ${session}: open in a tab here (${o.program} in ${o.dir})`);
+    this.watch(session, lane, tab, o.id, false);
   }
 
   /** Keep a tab open here: its process remembered once known, its end handed back. */
@@ -169,7 +216,12 @@ export class OpenTabs {
     try {
       const seconds = Math.round((this.now() - (this.since.get(session) ?? this.now())) / 1000);
       const code = exit.code;
-      this.host.log(`session ${session}: the tab ${exit.by === "process" ? "ended by itself" : "was closed"} (exit ${code ?? "unknown"}, ${seconds} s open)`);
+      if (exit.by === "unstarted") {
+        this.host.log(`session ${session}: the chat did not start in the second window (no process resumed its conversation within ${seconds} s)`);
+        const say = `${lane}'s chat did not start in the second window: it is back in tmux. The kton log has the details.`;
+        if (this.host.info) this.host.info(say);
+        else this.host.warn(say);
+      } else this.host.log(`session ${session}: the ${this.chats.has(session) ? "chat" : "tab"} ${exit.by === "process" ? "ended by itself" : "was closed"} (exit ${code ?? "unknown"}, ${seconds} s open)`);
       // the program ended with an error at once and took the terminal with it: say so, or a tab that never started looks like nothing happened
       if (exit.by === "process" && code !== undefined && code !== 0 && seconds < QUICK_EXIT_S) this.host.warn(`${lane}'s tab ended right after it opened (exit ${code}): it is back in tmux. The kton log has the details.`);
       const pid = await tab.pid.catch(() => undefined);
@@ -229,8 +281,8 @@ export class OpenTabs {
     for (const [session, r] of Object.entries(left)) {
       if (this.open.has(session)) continue;
       const h0 = held.get(session);
-      // a chat the reload kept (the chat extension restores its tabs) is this window's again while its process runs: not ended
-      const kept = r.chat && h0?.state === "held" && h0.by === me ? this.host.adoptChat?.(r.mark, r.pid) : undefined;
+      // a chat that runs on over a reload (in its second window) is this window's again while its process runs: not ended
+      const kept = r.chat && h0?.state === "held" && h0.by === me ? this.host.adoptChat?.(r.mark, r.pid, r.start) : undefined;
       if (kept) {
         this.host.log(`session ${session}: the chat a reload kept (process ${r.pid}) is open here again`);
         this.watch(session, session, kept, r.mark, true);
@@ -261,7 +313,7 @@ export class OpenTabs {
    */
   dispose(): void {
     for (const [session, tab] of this.open) {
-      // a chat stays: the chat extension keeps it over a reload (the next start takes it up again) and ends its process itself on a close
+      // a chat stays: it runs in its own window (the next start takes it up again by its pid and start time)
       if (this.chats.has(session)) continue;
       const p = this.procs.get(session);
       const ended = p ? this.host.endProcess?.(p.pid, p.mark, p.start) : undefined;

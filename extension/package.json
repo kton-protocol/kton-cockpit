@@ -370,17 +370,17 @@
         "kton.sessions.chat.extension": {
           "type": "string",
           "default": "",
-          "description": "Open a session (Open in a tab) in this extension's editor-area chat instead of a terminal tab: its id. Empty, or not installed: the terminal tab."
+          "description": "The id of the agent extension whose chat opens a session (with the open command below). Set: the chat is used only while it is installed; empty: not checked."
         },
         "kton.sessions.chat.openCommand": {
           "type": "string",
           "default": "",
-          "description": "That extension's command that opens its chat on a conversation id (the id is its first argument)."
+          "description": "Open a session (Open in a tab) in an agent extension's chat instead of a terminal tab: that extension's command that opens its chat on a conversation id (the id is its first argument). The lane's folder opens in a second window, where the chat opens; the session goes back to tmux when the chat's process ends. Set it in the user settings, so the second window has it too. Empty: the terminal tab."
         },
         "kton.sessions.chat.viewType": {
           "type": "string",
           "default": "",
-          "description": "A text in the view type of that extension's chat tabs (how the window finds the tab it opened and sees it close)."
+          "description": "A text in the view type of that extension's chat tabs: the second window logs whether the chat tab opened. Empty: not checked."
         }
       }
     },

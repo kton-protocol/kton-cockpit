@@ -4,13 +4,21 @@
 
 import { OpenedRefs, type RefPickItem } from "./ui/refs.js";
 import { endIfMarked, startOf } from "./sessions/end-process.js";
-import { linuxProcs, processOf, resumes, watchChat } from "./sessions/chat-tab.js";
+import { linuxProcs, resumes, watchChat } from "./sessions/chat-tab.js";
+import { awaitHandedChat, chatWindow, handoffFiles } from "./sessions/chat-handoff.js";
 
-/** The agent extension whose editor-area chat opens a session, its command that opens a chat on a conversation id, and its chat tabs' view type (window settings). */
+/**
+ * The agent extension's chat (settings kton.sessions.chat.*): its command that opens a chat on a conversation id, the extension
+ * (when set, it must be installed) and a text in its chat tabs' view type. Undefined when no command is set: the terminal tab.
+ */
 function chatSettings(): { extension: string; open: string; viewType: string } | undefined {
   const c = vscode.workspace.getConfiguration("kton.sessions.chat");
   const s = { extension: c.get<string>("extension") ?? "", open: c.get<string>("openCommand") ?? "", viewType: c.get<string>("viewType") ?? "" };
-  return s.extension && s.open && s.viewType ? s : undefined;
+  return s.open && (!s.extension || vscode.extensions.getExtension(s.extension)) ? s : undefined;
+}
+/** The hand-off files for a second window, in the global storage every window of the user shares. */
+function chatHandoffs(ctx: vscode.ExtensionContext): import("./sessions/chat-handoff.js").HandoffFiles {
+  return handoffFiles(join(ctx.globalStorageUri.fsPath, "chat-handoff"));
 }
 /** A tab of that extension's chat (a webview tab whose view type has the setting's text). */
 function isChatTab(t: vscode.Tab, viewType: string): boolean {
@@ -708,35 +716,48 @@ class VsHost implements UiHost {
     return { pid: Promise.resolve(term.processId), close: () => term.dispose(), onClosed: (f) => void closed.push(f) };
   }
   /**
-   * The session in the editor-area chat of the agent extension the window's settings name (kton.sessions.chat.*): its command
-   * opens a chat on a conversation id. Undefined when none is set or installed, or no chat tab came (the terminal tab is used then).
+   * The agent extension's chat in a second window (a new browser tab) on the lane's folder: the hand-off file tells that window
+   * to open the chat; this one watches the chat's process and hands back when it is gone. Undefined when no chat is set (the
+   * terminal tab is used then).
    */
-  async sessionChat(o: { id: string; title: string; dir: string }): Promise<import("./sessions/open-tabs.js").OpenedTab | undefined> {
-    const cs = chatSettings();
-    if (!cs || !vscode.extensions.getExtension(cs.extension)) return undefined;
-    const isChat = (t: vscode.Tab): boolean => isChatTab(t, cs.viewType);
-    const chatTabs = (): vscode.Tab[] => vscode.window.tabGroups.all.flatMap((g) => g.tabs).filter(isChat);
-    const before = new Set(chatTabs());
-    // the processes that resume this conversation already (none, after session open): never taken for the chat's own
-    const earlier = new Set<number>();
-    const p0 = processOf(o.id);
-    if (p0 !== undefined) earlier.add(p0);
-    await vscode.commands.executeCommand(cs.open, o.id, undefined, undefined, undefined, undefined, { programmatic: "honor-preferred-location" });
-    // the chat's tab: the one that came with the command (a chat already open on it is revealed, not opened again)
-    let tab: vscode.Tab | undefined;
-    for (let i = 0; i < 50 && !tab; i++) {
-      tab = chatTabs().find((t) => !before.has(t)) ?? (vscode.window.tabGroups.activeTabGroup.activeTab && isChat(vscode.window.tabGroups.activeTabGroup.activeTab) ? vscode.window.tabGroups.activeTabGroup.activeTab : undefined);
-      if (!tab) await new Promise((r) => setTimeout(r, 100));
-    }
-    if (!tab) return undefined;
-    const mine = tab;
-    const gone = (): boolean => !vscode.window.tabGroups.all.some((g) => g.tabs.includes(mine));
-    return watchChat({ id: o.id, before: earlier, tabGone: gone, closeTab: () => (gone() ? false : (void vscode.window.tabGroups.close(mine), true)), kill: (pid) => void endIfMarked(pid, o.id) });
+  sessionChat(): import("./sessions/chat-handoff.js").ChatWindow | undefined {
+    if (!chatSettings()) return undefined;
+    return chatWindow({
+      files: chatHandoffs(this.ctx),
+      openFolder: (dir) => vscode.commands.executeCommand("vscode.openFolder", vscode.Uri.file(dir), { forceNewWindow: true }),
+      kill: (pid, id) => void endIfMarked(pid, id),
+      log: (l) => this.log(l),
+      now: () => Date.now(),
+    });
   }
-  /** A chat a reload kept: watched again while its process still resumes the conversation (no tab to close: Send back ends the process). */
-  adoptChat(id: string, pid: number): import("./sessions/open-tabs.js").OpenedTab | undefined {
+  /** The folder each session opened in last, in this window's workspace state. */
+  readonly sessionDirs = {
+    get: (session: string): string | undefined => (this.ctx.workspaceState.get("kton.sessionDirs") as Record<string, string> | undefined)?.[session],
+    set: (session: string, dir: string): void => void this.ctx.workspaceState.update("kton.sessionDirs", { ...((this.ctx.workspaceState.get("kton.sessionDirs") as Record<string, string> | undefined) ?? {}), [session]: dir }),
+  };
+  /** A chat that ran on over a reload: watched again while its process (same start time) still resumes the conversation. */
+  adoptChat(id: string, pid: number, start?: string): import("./sessions/open-tabs.js").OpenedTab | undefined {
+    if (start !== undefined && startOf(pid) !== start) return undefined;
     if (!resumes(linuxProcs.argv(pid) ?? [], id)) return undefined;
-    return watchChat({ id, adopt: pid, tabGone: () => false, closeTab: () => false, kill: (p) => void endIfMarked(p, id) });
+    return watchChat({ id, adopt: pid, tabGone: () => false, closeTab: () => false, kill: (p) => void endIfMarked(p, id, undefined, start) });
+  }
+  /** At the window's start: a hand-off for its first folder (waited for while a chat is set) opens the agent extension's chat on that conversation. */
+  openHandedChat(): { stop(): void } {
+    const cs = chatSettings();
+    const w = awaitHandedChat({
+      folder: vscode.workspace.workspaceFolders?.[0]?.uri.fsPath,
+      files: chatHandoffs(this.ctx),
+      open: cs
+        ? async (id) => {
+            // the call shape of the chat's open command: the conversation id, no prompt, the chat where it prefers to open
+            await vscode.commands.executeCommand(cs.open, id, undefined, undefined, undefined, undefined, { programmatic: "honor-preferred-location" });
+            if (cs.viewType) this.log(vscode.window.tabGroups.all.some((g) => g.tabs.some((t) => isChatTab(t, cs.viewType))) ? "chat hand-off: the chat tab is open" : "chat hand-off: no chat tab is open yet");
+          }
+        : undefined,
+      say: (text) => this.info(text),
+      log: (l) => this.log(l),
+    });
+    return w;
   }
   /** End a session tab's process a reload left running: only while its command line still names the conversation (a pid can be reused). */
   endTabProcess(pid: number, mark: string, start?: string): import("./sessions/open-tabs.js").Ended {
@@ -902,6 +923,9 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
   vendored = loadVendored(join(ctx.extensionUri.fsPath, "media", "kton-web"));
   builtin = loadBuiltin(join(ctx.extensionUri.fsPath, "media", "workbench"));
   const host = new VsHost(ctx);
+  // a window opened for a session's chat (a hand-off from the window that took the session): open that chat once
+  const handed = host.openHandedChat();
+  ctx.subscriptions.push({ dispose: () => handed.stop() });
   // H13: the sandboxed Mermaid frame from 127.0.0.1, reached through asExternalUri; without it diagrams say why
   try {
     const m = await startMermaidServer(join(ctx.extensionUri.fsPath, "media", "kton-web"));

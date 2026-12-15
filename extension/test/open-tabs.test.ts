@@ -1,18 +1,24 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { OpenTabs, QUICK_EXIT_S, keptWakes, refusedOpenText, type Ended, type OpenedTab, type SessionTabCalls, type TabExit, type TabHost, type TabRecords } from "../src/sessions/open-tabs.js";
+import { chatWindow, handoffName, takeHandoff, type ChatWindow, type HandoffFiles } from "../src/sessions/chat-handoff.js";
+import { CHAT_POLL_MS, CHAT_START_MS, type ProcList, type Ticks } from "../src/sessions/chat-tab.js";
 import { endIfMarked, startOf, startOfStat, type ProcAccess } from "../src/sessions/end-process.js";
 import { parseSessionOpened, sessionHelpHasOpen, sessionRefusal } from "../src/transport/cli.js";
 import { SESSION_OPEN_UNAVAILABLE, cockpitHasSessionOpen, type Outcome, type SessionOpened } from "../src/transport/port.js";
 
 const OPENED: SessionOpened = { dir: "/work/lane-a", id: "c0ffee", program: "agent", args: ["--resume", "c0ffee"] };
 
-function fake(over: Partial<{ open: Outcome<SessionOpened>; release: Outcome<unknown>; records: TabRecords; ends: Record<number, Ended>; chat: "opens" | "none" | "throws"; adopt: boolean }> = {}) {
+function fake(over: Partial<{ open: Outcome<SessionOpened>; release: Outcome<unknown>; records: TabRecords; ends: Record<number, Ended>; chat: "window" | "throws" | ChatWindow; chatPid: number | undefined; adopt: boolean; take: Outcome<unknown>; handover: Outcome<unknown> | "throws"; dirs: Record<string, string>; info: boolean }> = {}) {
   const calls: string[] = [];
   const c: SessionTabCalls = {
-    sessionTake: async (node, as) => (calls.push(`take ${node} --as ${as}`), { ok: true, value: { take: "t1", node, by: as, since: "now" } }),
+    sessionTake: async (node, as) => (calls.push(`take ${node} --as ${as}`), over.take ?? { ok: true, value: { take: "t1", node, by: as, since: "now" } }),
     sessionOpen: async (name) => (calls.push(`open ${name}`), over.open ?? { ok: true, value: OPENED }),
-    sessionHandover: async (name, pid) => (calls.push(`handover ${name}${pid !== undefined ? ` --wait-pid ${pid}` : ""}`), { ok: true, value: {} }),
+    sessionHandover: async (name, pid) => {
+      calls.push(`handover ${name}${pid !== undefined ? ` --wait-pid ${pid}` : ""}`);
+      if (over.handover === "throws") throw new Error("cockpit: not reached");
+      return over.handover ?? { ok: true, value: {} };
+    },
     sessionRelease: async (node) => (calls.push(`release ${node}`), over.release ?? { ok: true, value: [] }),
   };
   const warned: string[] = [];
@@ -20,7 +26,8 @@ function fake(over: Partial<{ open: Outcome<SessionOpened>; release: Outcome<unk
   const tabs: Array<{ o: Parameters<TabHost["openTab"]>[0]; close: () => void; exit: (e: TabExit) => void; closed: boolean }> = [];
   const logs: string[] = [];
   const ended: string[] = [];
-  const chats: Array<{ id: string; title: string; dir: string }> = [];
+  const infos: string[] = [];
+  const dirs: Record<string, string> = { ...(over.dirs ?? {}) };
   const adopted: string[] = [];
   let records: TabRecords = over.records ?? {};
   let clock = 1_000_000;
@@ -37,20 +44,28 @@ function fake(over: Partial<{ open: Outcome<SessionOpened>; release: Outcome<unk
     endProcess: (pid, mark, start) => (ended.push(`${pid} ${mark}${start !== undefined ? ` @${start}` : ""}`), over.ends?.[pid] ?? "ended"),
     startOf: (pid) => (pid === 4242 ? "9001" : undefined),
     records: { get: () => records, set: (v) => void (records = v) },
+    dirs: { get: (session) => dirs[session], set: (session, dir) => void (dirs[session] = dir) },
+    ...(over.info ? { info: (x: string) => void infos.push(x) } : {}),
     ...(over.chat ? {
-      openChat: async (o: { id: string; title: string; dir: string }) => {
-        chats.push(o);
-        if (over.chat === "throws") throw new Error("no such command");
-        if (over.chat === "none") return undefined;
-        let onClosed: ((e: TabExit) => void) | undefined;
-        const t = { o: { title: o.title, tooltip: "", cwd: o.dir, program: "(chat)", args: [] as string[] }, closed: false, exit: (e: TabExit) => (t.closed = true, onClosed?.(e)), close: () => t.exit({ by: "closed" }) };
-        tabs.push(t);
-        return { pid: Promise.resolve(5151), close: () => t.close(), onClosed: (f: (e: TabExit) => void) => (onClosed = f) };
+      chat: (): ChatWindow => typeof over.chat === "object" ? over.chat : {
+        openWindow: async (dir) => {
+          calls.push(`window ${dir}`);
+          if (over.chat === "throws") throw new Error("no window");
+        },
+        watch: (id) => {
+          calls.push(`watch ${id}`);
+          let onClosed: ((e: TabExit) => void) | undefined;
+          const t = { o: { title: id, tooltip: "", cwd: "", program: "(chat)", args: [] as string[] }, closed: false, exit: (e: TabExit) => (t.closed = true, onClosed?.(e)), close: () => t.exit({ by: "closed" }) };
+          tabs.push(t);
+          const pid = "chatPid" in over ? over.chatPid : 5151;
+          return { pid: Promise.resolve(pid), close: () => t.close(), onClosed: (f: (e: TabExit) => void) => (onClosed = f) };
+        },
+        handOff: (h) => void calls.push(`handoff ${h.dir} ${"id" in h ? h.id : `refused: ${h.refused}`}`),
       },
     } : {}),
     ...(over.adopt !== undefined ? {
-      adoptChat: (id: string, pid: number) => {
-        adopted.push(`${id} ${pid}`);
+      adoptChat: (id: string, pid: number, start?: string) => {
+        adopted.push(`${id} ${pid}${start !== undefined ? ` @${start}` : ""}`);
         if (!over.adopt) return undefined;
         let onClosed: ((e: TabExit) => void) | undefined;
         const t = { o: { title: id, tooltip: "", cwd: "", program: "(chat)", args: [] as string[] }, closed: false, exit: (e: TabExit) => (t.closed = true, onClosed?.(e)), close: () => t.exit({ by: "closed" }) };
@@ -61,7 +76,7 @@ function fake(over: Partial<{ open: Outcome<SessionOpened>; release: Outcome<unk
   };
   let changes = 0;
   const ct = new OpenTabs(() => c, host, () => "window-a", () => changes++, () => clock);
-  return { ct, calls, warned, status, tabs, logs, ended, chats, adopted, records: () => records, tick: (s: number) => void (clock += s * 1000), changes: () => changes };
+  return { ct, calls, warned, status, tabs, logs, ended, infos, dirs, adopted, records: () => records, tick: (s: number) => void (clock += s * 1000), changes: () => changes };
 }
 const settle = () => new Promise((r) => setImmediate(r));
 
@@ -472,49 +487,126 @@ test("the start time is field 22 of /proc/<pid>/stat, counted after the name's l
   assert.equal(startOfStat("123 (x) S 1"), undefined);
 });
 
-// the chat view (an agent extension's editor-area chat on the conversation id) in place of the terminal tab
+// the chat (an agent extension's chat on the conversation id) in a second window on the lane's folder, in place of the terminal tab
 
-test("open in the chat view when the window has one: the chat gets the conversation id; its process is remembered as a chat", async () => {
-  const f = fake({ chat: "opens" });
-  await f.ct.openTab("s-a", "lane-a");
+test("chat set, folder on the row: the second window opens first (at the click), then take, open, watch, hand-off; the folder is remembered", async () => {
+  const f = fake({ chat: "window" });
+  await f.ct.openTab("s-a", "lane-a", "/work/lane-a");
   await settle();
-  assert.deepEqual(f.chats, [{ id: "c0ffee", title: "lane-a", dir: "/work/lane-a" }]);
-  assert.equal(f.tabs.length, 1);
+  assert.deepEqual(f.calls, ["window /work/lane-a", "take s-a --as window-a", "open s-a", "watch c0ffee", "handoff /work/lane-a c0ffee"]);
   assert.equal(f.tabs[0]?.o.program, "(chat)");
   assert.deepEqual(f.records(), { "s-a": { pid: 5151, mark: "c0ffee", chat: true } });
-  assert.ok(f.logs.includes("session s-a: open in a tab here (chat view on c0ffee)"));
+  assert.deepEqual(f.dirs, { "s-a": "/work/lane-a" });
+  assert.ok(f.ct.isOpen("s-a"));
+  assert.ok(f.logs.includes("session s-a: /work/lane-a opens in a second window, before the take"));
+  assert.ok(f.logs.includes("session s-a: open in a second window (chat on c0ffee in /work/lane-a)"));
   assert.ok(f.logs.includes("session s-a: the chat runs as process 5151"));
-  // closing the chat hands it back after its process, as a terminal tab does
-  f.tabs[0]?.close();
+  // the chat's process gone: handed back after it, as a terminal tab
+  f.tabs[0]?.exit({ by: "process" });
   await settle();
   await settle();
-  assert.deepEqual(f.calls.slice(2), ["handover s-a --wait-pid 5151", "release s-a"]);
+  assert.deepEqual(f.calls.slice(5), ["handover s-a --wait-pid 5151", "release s-a"]);
+  assert.ok(f.logs.includes("session s-a: the chat ended by itself (exit unknown, 0 s open)"));
   assert.deepEqual(f.records(), {});
 });
 
-test("no chat view here (none set, not installed) or a chat that failed to open: the terminal tab, as before", async () => {
-  for (const chat of ["none", "throws"] as const) {
-    const f = fake({ chat });
-    await f.ct.openTab("s-a", "lane-a");
-    assert.equal(f.tabs.length, 1, chat);
-    assert.equal(f.tabs[0]?.o.program, "agent", chat);
-    assert.ok(f.logs.includes("session s-a: open in a tab here (agent in /work/lane-a)"), chat);
-  }
+test("chat set, no folder on the row: the one remembered from an earlier open; none known: take and open first, then the window (logged)", async () => {
+  const f = fake({ chat: "window", dirs: { "s-a": "/work/lane-a" } });
+  await f.ct.openTab("s-a", "lane-a");
+  assert.equal(f.calls[0], "window /work/lane-a");
+  const g = fake({ chat: "window" });
+  await g.ct.openTab("s-a", "lane-a");
+  assert.deepEqual(g.calls, ["take s-a --as window-a", "open s-a", "window /work/lane-a", "watch c0ffee", "handoff /work/lane-a c0ffee"]);
+  assert.ok(g.logs.includes("session s-a: its folder is not known before the take: the second window opens after it, and the browser may block it"));
 });
 
-test("a window closing leaves a chat alone (the chat extension keeps it over a reload); a terminal tab is still ended", async () => {
-  const f = fake({ chat: "opens" });
+test("chat set, the take or the open refused: the second window gets a refused hand-off (it stops waiting and says why); nothing stays taken", async () => {
+  const f = fake({ chat: "window", take: { ok: false, refusal: { code: "session.held", reason: "held by window-b" } } });
+  await f.ct.openTab("s-a", "lane-a", "/work/lane-a");
+  assert.deepEqual(f.calls, ["window /work/lane-a", "take s-a --as window-a", "handoff /work/lane-a refused: held by window-b"]);
+  const g = fake({ chat: "window", open: { ok: false, refusal: { code: "session.busy", reason: "working" } } });
+  await g.ct.openTab("s-a", "lane-a", "/work/lane-a");
+  assert.deepEqual(g.calls, ["window /work/lane-a", "take s-a --as window-a", "open s-a", "handoff /work/lane-a refused: it is working, try again when it's idle", "release s-a"]);
+  assert.ok(!g.ct.isOpen("s-a"));
+});
+
+test("chat set, the folder moved since: the early window is told why, the right folder opens after the open", async () => {
+  const f = fake({ chat: "window", dirs: { "s-a": "/old/lane-a" } });
   await f.ct.openTab("s-a", "lane-a");
+  assert.deepEqual(f.calls, ["window /old/lane-a", "take s-a --as window-a", "open s-a", "handoff /old/lane-a refused: its folder is /work/lane-a", "window /work/lane-a", "watch c0ffee", "handoff /work/lane-a c0ffee"]);
+});
+
+test("the chat never starts: handed back without a pid and one info line says so", async () => {
+  const f = fake({ chat: "window", chatPid: undefined, info: true });
+  await f.ct.openTab("s-a", "lane-a", "/work/lane-a");
+  f.tick(121);
+  f.tabs[0]?.exit({ by: "unstarted" });
+  await settle();
+  await settle();
+  assert.deepEqual(f.calls.slice(5), ["handover s-a", "release s-a"]);
+  assert.deepEqual(f.infos, ["lane-a's chat did not start in the second window: it is back in tmux. The kton log has the details."]);
+  assert.deepEqual(f.warned, []);
+  assert.ok(f.logs.includes("session s-a: the chat did not start in the second window (no process resumed its conversation within 121 s)"));
+});
+
+test("no chat set (or its window did not open): the terminal tab, as before", async () => {
+  const f = fake();
+  await f.ct.openTab("s-a", "lane-a", "/work/lane-a");
+  assert.deepEqual(f.calls, ["take s-a --as window-a", "open s-a"]);
+  assert.equal(f.tabs[0]?.o.program, "agent");
+  assert.ok(f.logs.includes("session s-a: open in a tab here (agent in /work/lane-a)"));
+  const g = fake({ chat: "throws" });
+  await g.ct.openTab("s-a", "lane-a", "/work/lane-a");
+  assert.deepEqual(g.calls, ["window /work/lane-a", "take s-a --as window-a", "open s-a"]);
+  assert.equal(g.tabs[0]?.o.program, "agent");
+});
+
+test("a window closing leaves a chat alone (it runs in its own window); a terminal tab is still ended", async () => {
+  const f = fake({ chat: "window" });
+  await f.ct.openTab("s-a", "lane-a", "/work/lane-a");
   await settle();
   f.ct.dispose();
   assert.deepEqual(f.ended, []);
   assert.equal(f.tabs[0]?.closed, false);
 });
 
+test("the whole flow with the real chat window: take, hand-off file, folder opened, the chat's process appears, ends, hand back with its pid", async () => {
+  const files = new Map<string, string>();
+  const hf: HandoffFiles = { write: (n, t) => void files.set(n, t), read: (n) => files.get(n), remove: (n) => void files.delete(n) };
+  const table = new Map<number, string[]>([[7, ["agent", "--resume", "c0ffee"]]]);
+  const procs: ProcList = { pids: () => [...table.keys()], argv: (p) => table.get(p) };
+  let now = 5_000_000;
+  let tick: (() => void) | undefined;
+  const ticks: Ticks = { every: (_ms, g) => ((tick = g), { stop: () => void (tick = undefined) }), now: () => now };
+  const step = (n = 1): void => { for (let i = 0; i < n; i++) { now += CHAT_POLL_MS; tick?.(); } };
+  const opened: string[] = [];
+  const logs: string[] = [];
+  const cw = chatWindow({ files: hf, openFolder: async (d) => void opened.push(d), kill: () => undefined, log: (l) => logs.push(l), now: () => now, procs, ticks });
+  const f = fake({ chat: cw });
+  await f.ct.openTab("s-a", "lane-a", "/work/lane-a");
+  assert.deepEqual(opened, ["/work/lane-a"]);
+  const taken = takeHandoff(hf, "/work/lane-a", now);
+  assert.equal(taken.kind, "fresh");
+  assert.deepEqual(taken.kind === "fresh" ? taken.h : undefined, { v: 1, session: "s-a", id: "c0ffee", dir: "/work/lane-a", at: 5_000_000 });
+  assert.ok(logs.includes(`session s-a: hand-off for the second window written (chat-handoff/${handoffName("/work/lane-a")})`));
+  step(3);
+  table.set(90, ["agent", "--resume", "c0ffee"]);
+  step();
+  await settle();
+  assert.ok(f.logs.includes("session s-a: the chat runs as process 7") === false, "a process that resumed the conversation before is never the chat's");
+  assert.ok(f.logs.includes("session s-a: the chat runs as process 90"));
+  table.delete(90);
+  step();
+  await settle();
+  await settle();
+  assert.deepEqual(f.calls, ["take s-a --as window-a", "open s-a", "handover s-a --wait-pid 90", "release s-a"]);
+  assert.ok(CHAT_START_MS >= 120_000);
+});
+
 test("on start, a chat a reload kept is this window's again while its process runs: not ended, not handed back, not released; its end hands back", async () => {
-  const f = fake({ records: { "s-c": { pid: 5151, mark: "c0ffee", chat: true } }, adopt: true });
+  const f = fake({ records: { "s-c": { pid: 5151, mark: "c0ffee", start: "4711", chat: true } }, adopt: true });
   await f.ct.releaseStale(new Map([["s-c", { by: "window-a", state: "held" }]]));
-  assert.deepEqual(f.adopted, ["c0ffee 5151"]);
+  assert.deepEqual(f.adopted, ["c0ffee 5151 @4711"]);
   assert.deepEqual(f.ended, []);
   assert.deepEqual(f.calls, []);
   assert.ok(f.ct.isOpen("s-c"));
