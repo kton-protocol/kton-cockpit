@@ -1,4 +1,4 @@
-# Recorder check-out: acceptance cases T1-T18, command line first
+# Recorder check-out: acceptance cases T1-T36, command line first
 
 The scenarios of the recorder's check-out (Check out, Switch version, Compare, Open read-only, Put back,
 Restore lineage, the story fields) as executable cases. Every act is a `cockpit` verb; the recorder's verbs
@@ -28,6 +28,13 @@ fails at the first Then that does not hold; `results/RESULTS.md` lists it with i
 
 These are acceptance cases: they fail until what they name is built. A refusal counts only from a cockpit
 that has the recorder module.
+
+T20-T36 are the cases for the later recorder proposals (check in a result, drafts from an assistant, select a
+version, inputs changed, several steps in one act, record as a version of mine, leaving kton, record this folder,
+notes, a story by content, the improve review hand-over, assistant steps, restore from a failure, base on, working
+sets, doctor), one per row of the design's coverage table. They use the same world; user-a's cases work in a fresh
+checkout of user-a's branch (`fresh_a`), and unpublished steps are recorded with the shim into the folder's trace
+log (`traced`). T26 is git only (leaving kton), T30 improve only (its review).
 
 ## The improve variant (`improve.sh`)
 
