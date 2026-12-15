@@ -237,3 +237,34 @@ func TestDoctorSaysWhetherClaimsGoToTheBranchScope(t *testing.T) {
 		}
 	}
 }
+
+// storytelling 15.12.: the doctor says whether a new version will be linked (the based-on template, which
+// cockpit init does not write); no row in improve.
+func TestDoctorSaysWhetherANewVersionIsLinked(t *testing.T) {
+	files := map[string]string{}
+	e := fakeMachine(t, "linux", nil, files)
+	proj := filepath.Join(e.home, "proj")
+	put(t, filepath.Join(proj, ".kton", "cockpit.config.json"), "{}\n")
+	e.dir = proj
+	cfg := filepath.Join(proj, ".kton", "cockpit.config.json")
+	tpl := filepath.Join(proj, ".kton", "templates", "based-on.json")
+	const item = "a new version is linked to the one before (based-on)"
+	files[cfg] = `{"claims": {"allowedTemplates": ["describes", "rationale"]}}`
+	if c := check(t, doctor(e), "publish", item); c.Verdict != "no" || !strings.Contains(c.Fix, "based-on.json") {
+		t.Errorf("not allowed: %+v", c)
+	}
+	files[cfg] = `{"claims": {"allowedTemplates": ["based-on"]}}`
+	if c := check(t, doctor(e), "publish", item); c.Verdict != "no" {
+		t.Errorf("allowed, no template file: %+v", c)
+	}
+	files[tpl] = `{"name": "based-on"}`
+	if c := check(t, doctor(e), "publish", item); c.Verdict != "works" || c.Fix != "" {
+		t.Errorf("allowed and there: %+v", c)
+	}
+	files[cfg] = `{"repo": {"mode": "improve"}, "claims": {}}`
+	for _, c := range doctor(e).Checks {
+		if c.Item == item {
+			t.Errorf("improve, no row: %+v", c)
+		}
+	}
+}
