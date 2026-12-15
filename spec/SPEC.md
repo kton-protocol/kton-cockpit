@@ -2811,12 +2811,18 @@ the engine's `stop` and a grace of 10 s (the pinned image ignores SIGTERM, so th
 large log, above) and then replaced. Replacing a busy daemon killed it unflushed, and the next one replayed the same
 log, which grew each round, while every ask timed out (cockpit-runtime, 15.12.: a 1.48 GB log, one extension host's
 four startup asks, asks hanging 135-147 s). The wait is made under the daemon lock, so every other query waits for it
-instead of deciding for itself, and queries that come at once start at most one daemon.
+instead of deciding for itself, and queries that come at once start at most one daemon. A query waits for the
+daemon lock only while its own context lasts: one whose context ends while another holds the lock (waiting for a
+busy daemon, minutes perhaps) returns then. A query whose context ends while it waits for the daemon itself returns
+its error and leaves the daemon as it is: no stop, no removal, no start. A daemon the engine restarted on another
+port is found where the engine publishes it, used, and recorded there in `daemon.json`.
 
 > **Checked by:** `TestEnsure_ARunningButBusyDaemonIsWaitedForNotReplaced`,
 > `TestEnsure_ADaemonHeldByOneLongQueryIsNotReplacedByTheNextAsk`, `TestEnsure_AStoppedDaemonIsReplacedAtOnce`,
 > `TestEnsure_ARunningDaemonThatNeverAnswersIsStoppedGracefullyThenReplaced`,
-> `TestEnsure_ConcurrentCallersWaitTogetherAndStartAtMostOne`, `TestEnsure_ADaemonStillWorkingPastStartWaitIsWaitedForUpToTheCap`.
+> `TestEnsure_ConcurrentCallersWaitTogetherAndStartAtMostOne`, `TestEnsure_ADaemonStillWorkingPastStartWaitIsWaitedForUpToTheCap`,
+> `TestReview681_AQueuedCallerReturnsWhenItsContextEnds`, `TestReview681_ACallerThatGivesUpLeavesTheBusyDaemonAlone`,
+> `TestReview681_ADaemonOnANewPortIsFoundNotReplaced`.
 
 The daemon runs with the engine's restart policy `no`: one that dies (killed for its memory, or by a reboot) stays
 down, and the next query that needs it starts it through the start above, which flushes a large log first. The
