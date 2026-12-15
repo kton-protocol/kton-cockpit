@@ -37,6 +37,10 @@ type Config struct {
 	Sessions map[string]*Session `json:"sessions"`
 	// Tree is the control tree's groups (tree.go); without it every session hangs under the root "local".
 	Tree *TreeConfig `json:"tree,omitempty"`
+	// Env is the environment every session of this home runs with, on top of the caller's: tmux starts it with
+	// these (new-session -e), and session open hands them to the window that opens it (a window has its own
+	// HOME and PATH; the session needs the home's, e.g. HOME and PATH for its keys and tools; ui-dryrun 15.12.).
+	Env map[string]string `json:"env,omitempty"`
 }
 
 // Session is one named session.
