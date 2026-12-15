@@ -34,13 +34,14 @@
 - **Modules chosen at build time: the catalog, presets, one generator** ([ADR-033](docs/decisions/adr-033-modules-chosen-at-build-time.md),
   phase 1; SPEC §6, SPEC §6.3). `cockpit/buildgen/catalog.json` lists every unit (name, import path, Go module,
   needs) and the presets `minimal` (git, local, container), `recorder` (+ recorder, asif), `lanes` (+ session,
-  listen, index, and vocab and packages, which listen needs) and `full` (every unit; `rays` is named and not
-  buildable until ADR-036). The presets' mains are generated from it and checked in: `cmd/cockpit` (minimal),
-  `recorder/presets/{recorder,lanes,full}/cockpit` (lanes moves to `presets/lanes/cockpit` once the session module
-  leaves the recorder's Go module); `go generate ./cockpit/buildgen` writes them and a test fails when one differs.
+  listen, index, and vocab and packages, which listen needs) and `full` (every unit; `ray` is named and not
+  buildable until ADR-036's module is built). The presets' mains are generated from it and checked in: `cmd/cockpit`
+  (minimal), `presets/lanes/cockpit` (in the root module, with `cockpit/sessionmod`) and
+  `recorder/presets/{recorder,full}/cockpit` (in the recorder's Go module); `go generate ./cockpit/buildgen` writes them and a test fails when one differs.
   `cockpit build [--preset P] [--with a,b] [--without c] [--file F] [-o FILE] [--version V] [--from DIR] [--goos/--goarch]`
   (the `build` module, in `full`) and `go run ./cmd/buildgen …` (the same from a checkout) build any combination
-  in a temporary directory and check what the binary says it holds; refusals `build.unknown`, `build.needs`,
+  in a temporary directory, check what the binary says it holds, and only then put it at `-o` (a rename, so a
+  failed build leaves the cockpit that was there); refusals `build.unknown`, `build.needs`,
   `build.nogo`, `build.check`. Go: `cockpit/buildgen` (`Load`, `Resolve`, `Build`, `Check`).
 - **`version --json` says the preset and the modules** (SPEC §6): `preset` (`custom` when a build changed it) and
   `modules` (sorted), absent for a hand-written main; the text form adds `preset <name>: <modules>`. A build

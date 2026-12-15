@@ -14,8 +14,8 @@ import (
 	_ "github.com/kton-protocol/kton-cockpit/cockpit/indexmod"
 	_ "github.com/kton-protocol/kton-cockpit/cockpit/listenmod"
 	_ "github.com/kton-protocol/kton-cockpit/cockpit/packagesmod"
+	_ "github.com/kton-protocol/kton-cockpit/cockpit/sessionmod"
 	_ "github.com/kton-protocol/kton-cockpit/cockpit/workflowmod"
-	_ "github.com/kton-protocol/kton-cockpit/recorder/sessionmod"
 )
 
 func main() {

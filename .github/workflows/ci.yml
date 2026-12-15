@@ -372,20 +372,25 @@ jobs:
           # kton main at a release tag: Go derives a pseudo-version from that tag for the same commit
           # and refuses it ("already canonical"); main is then the tag, so take the tag. Any other
           # error fails the step.
-          for m in kton.dev/plankton kton.dev/nekton kton.dev/kton; do
-            if ! out=$(go get "$m@main" 2>&1); then
-              if echo "$out" | grep -q "already canonical"; then
-                echo "$m: main is a release tag; taking @latest"
-                go get "$m@latest"
-              else
-                echo "$out" >&2
-                exit 1
+          # Every go.mod a preset main lives in moves: recorder/go.mod replaces the cockpit with ../, so it
+          # takes the root's newer kernel and Go wants it updated too (the buildgen tests build its mains,
+          # kton-review on #680).
+          for dir in . recorder; do
+            for m in kton.dev/plankton kton.dev/nekton kton.dev/kton; do
+              if ! out=$(cd "$dir" && go get "$m@main" 2>&1); then
+                if echo "$out" | grep -q "already canonical"; then
+                  echo "$dir $m: main is a release tag; taking @latest"
+                  (cd "$dir" && go get "$m@latest")
+                else
+                  echo "$out" >&2
+                  exit 1
+                fi
               fi
-            fi
+            done
+            # -e: at kton main an import may not resolve (a package moved, ktonpkg built on v0.3.0);
+            # tidy still writes what it can, and the test step below says what breaks.
+            (cd "$dir" && go mod tidy -e)
           done
-          # -e: at kton main an import may not resolve (a package moved, ktonpkg built on v0.3.0);
-          # tidy still writes what it can, and the test step below says what breaks.
-          go mod tidy -e
           echo "main HEAD: $(go list -m -f '{{.Version}}' kton.dev/plankton)"
 
       - name: go test against main

@@ -62,7 +62,7 @@ func TestCatalog_PresetMainsAreWhatTheGeneratorWrites(t *testing.T) {
 			t.Errorf("preset %s: %s/main.go is not what the catalog generates (go generate ./cockpit/buildgen):\n%s", m.Preset, m.Dir, m.Source)
 		}
 	}
-	for _, want := range map[string]string{"minimal": "cmd/cockpit", "recorder": "recorder/presets/recorder/cockpit", "full": "recorder/presets/full/cockpit"} {
+	for _, want := range map[string]string{"minimal": "cmd/cockpit", "lanes": "presets/lanes/cockpit", "recorder": "recorder/presets/recorder/cockpit", "full": "recorder/presets/full/cockpit"} {
 		if !dirs[want] {
 			t.Errorf("no preset main at %s", want)
 		}
@@ -223,7 +223,7 @@ func TestResolve_APresetPlusChanges(t *testing.T) {
 }
 
 // An unknown name is refused build.unknown before anything is written, naming what the catalog has; a unit no
-// build can hold yet (rays) is refused the same, saying why; leaving out a unit another needs is build.needs.
+// build can hold yet (ray) is refused the same, saying why; leaving out a unit another needs is build.needs.
 func TestResolve_RefusesAnUnknownNameAndAMissingNeed(t *testing.T) {
 	c := catalog(t)
 	r := wantRefusal(t, func() error { _, err := c.Resolve(Spec{With: []string{"nope"}}); return err }(), "build.unknown")
@@ -232,9 +232,9 @@ func TestResolve_RefusesAnUnknownNameAndAMissingNeed(t *testing.T) {
 	}
 	wantRefusal(t, func() error { _, err := c.Resolve(Spec{Preset: "standard"}); return err }(), "build.unknown")
 	wantRefusal(t, func() error { _, err := c.Resolve(Spec{Without: []string{"nope"}}); return err }(), "build.unknown")
-	r = wantRefusal(t, func() error { _, err := c.Resolve(Spec{With: []string{"rays"}}); return err }(), "build.unknown")
-	if !strings.Contains(r.Reason, "ADR-036") {
-		t.Errorf("rays: %s", r.Reason)
+	r = wantRefusal(t, func() error { _, err := c.Resolve(Spec{With: []string{"ray"}}); return err }(), "build.unknown")
+	if !strings.Contains(r.Reason, "ADR-036 accepted, module not built yet") {
+		t.Errorf("ray: %s", r.Reason)
 	}
 	r = wantRefusal(t, func() error { _, err := c.Resolve(Spec{Preset: "lanes", Without: []string{"vocab"}}); return err }(), "build.needs")
 	if !strings.Contains(r.Reason, "listen needs vocab") {
@@ -393,6 +393,9 @@ func TestBuild_AGeneratedBuildSaysWhatItHolds(t *testing.T) {
 	if exec.Command("git", "-C", root, "rev-parse", "HEAD").Run() == nil && v.Revision == "" {
 		t.Errorf("a build from a checkout says no revision")
 	}
+	if fi, err := os.Stat(res.Output); err != nil || fi.Mode().Perm()&0o100 == 0 {
+		t.Errorf("the binary at -o is not executable: %v", err)
+	}
 	if !strings.Contains(log.String(), "preset minimal: container git local") {
 		t.Errorf("the build did not say what it holds:\n%s", log.String())
 	}
@@ -411,9 +414,10 @@ func TestBuild_AGeneratedBuildSaysWhatItHolds(t *testing.T) {
 	}
 }
 
-// A binary that does not hold what was asked is deleted and refused build.check: here a catalog whose unit
-// "pushy" is the push module's package, which registers as push (ADR-033 section 3 step 5).
-func TestBuild_RefusesAndDeletesABinaryThatDoesNotHoldWhatWasAsked(t *testing.T) {
+// A binary that does not hold what was asked is refused build.check and never reaches -o: a cockpit already
+// there stays as it was (here a catalog whose unit "pushy" is the push module's package, which registers as push;
+// ADR-033 section 3 step 5).
+func TestBuild_RefusesABinaryThatDoesNotHoldWhatWasAskedAndKeepsWhatWasThere(t *testing.T) {
 	cat := `{"go":"` + catalog(t).Go + `","modules":{"github.com/kton-protocol/kton-cockpit":""},
 	  "units":{"git":{"path":"github.com/kton-protocol/kton-cockpit/cockpit/backend/git","port":"backend"},
 	           "pushy":{"path":"github.com/kton-protocol/kton-cockpit/cockpit/pushmod","port":"module"}},
@@ -423,14 +427,21 @@ func TestBuild_RefusesAndDeletesABinaryThatDoesNotHoldWhatWasAsked(t *testing.T)
 		t.Fatal(err)
 	}
 	out := filepath.Join(t.TempDir(), "cockpit")
+	old := []byte("#!/bin/sh\necho the cockpit that was here\n")
+	if err := os.WriteFile(out, old, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	var log bytes.Buffer
 	_, err = Build(context.Background(), Options{Spec: Spec{With: []string{"pushy"}}, Output: out, From: repoRoot(t), Log: &log, Catalog: c})
 	r := wantRefusal(t, err, "build.check")
 	if !strings.Contains(r.Reason, "no module registers as pushy") || !strings.Contains(r.Reason, "module push is registered but not in the build") {
 		t.Errorf("build.check: %s", r.Reason)
 	}
-	if _, err := os.Stat(out); !os.IsNotExist(err) {
-		t.Errorf("the binary was not deleted: %v", err)
+	if got, err := os.ReadFile(out); err != nil || !bytes.Equal(got, old) {
+		t.Errorf("the file at -o was not left as it was: %v %q", err, got)
+	}
+	if left, _ := filepath.Glob(filepath.Join(filepath.Dir(out), ".cockpit.new-*")); len(left) > 0 {
+		t.Errorf("left beside it: %v", left)
 	}
 }
 

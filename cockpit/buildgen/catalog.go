@@ -45,7 +45,7 @@ type Unit struct {
 	Module string   `json:"module,omitempty"` // the Go module that holds it; Root when empty
 	Needs  []string `json:"needs,omitempty"`  // the units it imports or needs, added to a build that holds it
 	Port   string   `json:"port,omitempty"`
-	// Absent says why a name is in the catalog but no build can hold it yet (rays until ADR-036 is built).
+	// Absent says why a name is in the catalog but no build can hold it yet (ray until ADR-036's module is built).
 	Absent string `json:"absent,omitempty"`
 	Note   string `json:"note,omitempty"`
 	// Extra marks a unit from elsewhere (`--with name=path@version`), at Version; its Go module is the

@@ -664,14 +664,17 @@ modules with the checkout's folders), builds, and runs the binary. It MUST refus
 - `build.needs` for a unit left out (`--without`) that a held unit needs;
 - `build.nogo` when no Go toolchain is on `PATH`, naming the Go version needed and the released preset binaries;
 - `build.check` when the binary does not say exactly the preset and modules asked for, a unit that registers a
-  module is not registered under its name, or a module is registered that the build does not hold; the binary is
-  deleted.
+  module is not registered under its name, or a module is registered that the build does not hold; the binary
+  never reaches the output path, and a file already there stays as it was. A build is put at the output path only
+  after its check passed, replacing what was there at once (a rename). A build from a checkout says the checkout's
+  commit, with `+dirty` when the checkout is modified.
 
 > **Checked by:** `TestCatalog_PresetMainsAreWhatTheGeneratorWrites`, `TestCatalog_EveryUnitIsAPackageOfItsModuleAndItsNeedsClose`,
 > `TestCatalog_RefusesANameTwiceAndWhatItDoesNotKnow`, `TestBuild_EveryPresetMainHoldsItsPreset`, `TestResolve_APresetPlusChanges`,
 > `TestResolve_RefusesAnUnknownNameAndAMissingNeed`, `TestParseArgs_AFileThenTheFlags`,
 > `TestCheck_RefusesABinaryThatDoesNotHoldWhatWasAsked`, `TestBuild_AGeneratedBuildSaysWhatItHolds`,
-> `TestBuild_RefusesAndDeletesABinaryThatDoesNotHoldWhatWasAsked`, `TestBuild_RefusesWithoutAGoToolchain`,
+> `TestBuild_RefusesABinaryThatDoesNotHoldWhatWasAskedAndKeepsWhatWasThere`, `TestBuild_RefusesWithoutAGoToolchain`,
+> `TestRevision_AModifiedCheckoutIsDirty`,
 > `TestModule_AOneCommandModuleTakesItsArgumentsWhole`.
 
 ## 7 publish

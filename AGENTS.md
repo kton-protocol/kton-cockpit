@@ -48,7 +48,8 @@ checked in (`go generate ./cockpit/buildgen` after changing the catalog; a test 
 
 ```bash
 go build -o bin/cockpit ./cmd/cockpit                                       # minimal: git, local, container
-(cd recorder && go build -o ../bin/cockpit ./presets/full/cockpit)          # full; also presets/recorder, presets/lanes
+go build -o bin/cockpit ./presets/lanes/cockpit                             # lanes
+(cd recorder && go build -o ../bin/cockpit ./presets/full/cockpit)          # full; also presets/recorder
 go run ./cmd/buildgen --from . --preset lanes --with push -o bin/cockpit    # any combination, checked
 go build -o bin/cockpit ./internal/devbuild/cockpit                         # what the tests, examples and uat build
 ```

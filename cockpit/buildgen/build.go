@@ -40,8 +40,8 @@ type Result struct {
 }
 
 // Build resolves the build, generates its main and go.mod in a temporary directory, builds it and checks that
-// the binary says it holds exactly what was asked (ADR-033 section 3). A binary that does not is deleted and
-// refused build.check.
+// the binary says it holds exactly what was asked (ADR-033 section 3). A binary that does not is refused
+// build.check and never reaches Output; what was there stays.
 func Build(ctx context.Context, o Options) (*Result, error) {
 	log := o.Log
 	if log == nil {
@@ -152,24 +152,56 @@ func Build(ctx context.Context, o Options) (*Result, error) {
 	build := func(goos, goarch, file string) error {
 		return run([]string{"GOOS=" + goos, "GOARCH=" + goarch}, "build", "-trimpath", "-ldflags", ldflags, "-o", file, ".")
 	}
-	if err := build(goos, goarch, out); err != nil {
+	// The binary is built in the temporary directory and put at out only once the check passed, so a failing
+	// build leaves whatever is at out (a working cockpit) as it was.
+	built := filepath.Join(dir, "built")
+	if err := build(goos, goarch, built); err != nil {
 		return nil, err
 	}
 	// The check runs the binary: one for another platform is checked through the same main built for this one.
-	probe := out
+	probe := built
 	if goos != runtime.GOOS || goarch != runtime.GOARCH {
 		probe = filepath.Join(dir, "probe")
 		if err := build(runtime.GOOS, runtime.GOARCH, probe); err != nil {
-			os.Remove(out)
 			return nil, err
 		}
 	}
 	if err := checkBinary(ctx, probe, r); err != nil {
-		os.Remove(out)
+		return nil, err
+	}
+	if err := place(built, out); err != nil {
 		return nil, err
 	}
 	fmt.Fprintf(log, "built %s (%s %s/%s)\n", out, version, goos, goarch)
 	return res, nil
+}
+
+// place puts the built binary at out: copied beside it, then renamed over it, so out is the old file or the new
+// one, never half of one (a rename within one folder replaces at once).
+func place(built, out string) error {
+	src, err := os.Open(built)
+	if err != nil {
+		return err
+	}
+	defer src.Close()
+	tmp, err := os.CreateTemp(filepath.Dir(out), "."+filepath.Base(out)+".new-")
+	if err != nil {
+		return err
+	}
+	_, err = io.Copy(tmp, src)
+	if cerr := tmp.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Chmod(tmp.Name(), 0o755)
+	}
+	if err == nil {
+		err = os.Rename(tmp.Name(), out)
+	}
+	if err != nil {
+		os.Remove(tmp.Name())
+	}
+	return err
 }
 
 // revision is the checkout's commit, with +dirty when it is modified: a build outside the checkout gets no vcs
@@ -240,7 +272,7 @@ func Check(r *Resolved, versionJSON []byte, usage string) error {
 		}
 	}
 	if len(diffs) > 0 {
-		return refuse("build.check", "the built binary does not hold what was asked, so it was deleted: %s", strings.Join(diffs, "; "))
+		return refuse("build.check", "the built binary does not hold what was asked, so it was not put at the output: %s", strings.Join(diffs, "; "))
 	}
 	return nil
 }

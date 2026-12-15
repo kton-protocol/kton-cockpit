@@ -21,10 +21,10 @@ import (
 	_ "github.com/kton-protocol/kton-cockpit/cockpit/materialmod"
 	_ "github.com/kton-protocol/kton-cockpit/cockpit/packagesmod"
 	_ "github.com/kton-protocol/kton-cockpit/cockpit/pushmod"
+	_ "github.com/kton-protocol/kton-cockpit/cockpit/sessionmod"
 	_ "github.com/kton-protocol/kton-cockpit/cockpit/tool"
 	_ "github.com/kton-protocol/kton-cockpit/cockpit/workflowmod"
 	_ "github.com/kton-protocol/kton-cockpit/recorder/recordermod"
-	_ "github.com/kton-protocol/kton-cockpit/recorder/sessionmod"
 )
 
 func main() {
