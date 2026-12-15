@@ -42,6 +42,8 @@ const queries = new Map([
   ["proposals", "N proposals"],
   ["messages", "N messages"],
 ]);
+/** decisions@1 as the cockpit admits it, its controls only (a copy of packages/decisions/controls in test/fixtures/neutral) */
+const DECISIONS = () => listed(join(process.cwd(), "test", "fixtures", "neutral", "decisions"), "decisions");
 const PKID = "1111222233334444"; // the window's person claim key id
 const AKID = "aaaabbbbccccdddd"; // its agent claim key id
 const agentIri = (kid: string) => `https://kton.dev/agent/${kid}`;
@@ -132,8 +134,10 @@ class FakeTransport implements Transport {
   async list(): Promise<Outcome<import("../src/transport/port.js").Listing>> { return { ok: true, value: { templates: this.templateList, queries: this.queryList, workflows: [] } }; }
   doctor(): never { throw new Error("not used"); }
   version(): never { throw new Error("not used"); }
-  async uiList(): Promise<Outcome<UiListing>> { return { ok: true, value: { packages: [] } }; }
-  uiCat(_pkg: string, _h: string): Promise<Uint8Array> { return Promise.reject(new Error("not used")); }
+  /** the admitted packages: decisions@1's controls (ADR-035: a decision signs with its package's control of kind decision) */
+  packageFixtures = [DECISIONS()];
+  async uiList(): Promise<Outcome<UiListing>> { return { ok: true, value: { packages: this.packageFixtures.map((f) => f.pkg) } }; }
+  uiCat(pkg: string, h: string): Promise<Uint8Array> { return reader(...this.packageFixtures)(pkg, h); }
   federationList(): never { throw new Error("not used"); }
   trustList(): never { throw new Error("not used"); }
   configGet(): never { throw new Error("not used"); }
@@ -1553,33 +1557,35 @@ test("open by id: a full id, its IRI or 8+ hex digits opens what this window sho
   assert.ok(workbenchCommands(() => wb).some(([id]) => id === CMD.openArchitecture), "the architecture view is a command");
 });
 
-test("the decision page says which template a decision signs and why; with a conditions field the person adds conditions, signed and shown in the dialog", async () => {
-  const VOC = "https://example.org/vocab-one/";
+test("the decision page says which template a decision signs and why (the proposal's package's decision control); with a conditions field the person adds conditions, signed and shown in the dialog", async () => {
+  const VOC = "https://kton.dev/v/decisions/";
   const t = new FakeTransport();
   t.templateList = [
-    ...TEMPLATES,
-    { name: "vocab-one/decides", package: "vocab-one", predicate: `${VOC}decides`, fields: { answers: { type: "ref", required: true }, outcome: { type: "enum", required: true, values: ["https://schema.org/AcceptAction"] }, choice: { type: "string" }, conditions: { type: "string" } } },
+    ...TEMPLATES.filter((x) => x.name !== "decides"),
+    { name: "decides", package: "decisions", predicate: `${VOC}decides`, fields: { outcome: { type: "enum", required: true, values: ["https://schema.org/AcceptAction"] }, choice: { type: "string" }, conditions: { type: "string" }, thread: { type: "ref" } } },
   ];
-  t.answers["N proposals"] = [{ msg: P1, type: `${VOC}proposes`, area: "qa", title: "Approve the fix?", text: "t", why: "w", options: OPTIONS, from: "qa-requestor-claims", fromTier: "self", when: "2026-11-18T10:00:00Z" }];
+  t.answers["N proposals"] = [{ msg: P1, thread: iri("5"), area: "qa", title: "Approve the fix?", text: "t", why: "w", options: OPTIONS, from: "qa-requestor-claims", fromTier: "self", when: "2026-11-18T10:00:00Z" }];
   const { h, wb } = await setup({}, t);
   wb.openDecision(P1);
   const html = h.panels.at(-1)?.html ?? "";
-  assert.match(html, /data-testid="decides-with">A decision here signs <b>vocab-one\/decides<\/b>: vocab-one decides, because this is a proposal in the vocabulary https:\/\/example\.org\/vocab-one\//);
+  assert.match(html, /data-testid="decides-with">A decision here signs <b>decides<\/b>: this proposal comes from decisions, and its decisions are counted in decides/);
   assert.match(html, /data-testid="conditions"/);
   assert.match(html, /<option value="before-rerun">before-rerun<\/option><option value="before-gate">/);
   h.confirmAnswer = true;
   const conds = JSON.stringify([{ id: "c1", text: "The rerun must close row 30", owner: "lane-a", when: "before-rerun" }]);
   assert.equal(await wb.onDecisionIntent(t.answers["N proposals"][0] as never, decisionIntent("a", { conditions: conds })), "signed");
-  assert.equal(t.says.at(-1)?.template, "vocab-one/decides");
+  assert.equal(t.says.at(-1)?.template, "decides");
   assert.equal(t.says.at(-1)?.fields?.["conditions"], conds);
+  assert.equal(t.says.at(-1)?.fields?.["thread"], sha("5"), "the decision joins the proposal's thread");
+  assert.equal(t.says.at(-1)?.fields?.["answers"], undefined, "no field the template does not have");
   const detail = h.dialogs.at(-1)?.detail ?? "";
-  assert.match(detail, /Signs in: vocab-one\/decides \(vocabulary https:\/\/example\.org\/vocab-one\/\)/);
-  assert.match(detail, /Why this template: vocab-one decides, because this is a proposal in the vocabulary/);
+  assert.match(detail, /Signs in: decides \(vocabulary https:\/\/kton\.dev\/v\/decisions\/\)/);
+  assert.match(detail, /Why this template: this proposal comes from decisions/);
   const { signDialogBody, parseConditions } = await import("../src/ui/pages.js");
   assert.deepEqual(parseConditions(conds), [{ id: "c1", text: "The rerun must close row 30", owner: "lane-a", when: "before-rerun" }]);
   assert.equal(parseConditions("free text"), undefined);
   const { plan } = await import("../src/sign.js");
-  const p = plan({ kind: "sign", about: sha("1"), fields: { answers: sha("1"), outcome: "https://schema.org/AcceptAction", choice: "a", conditions: conds } }, { package: "vocab-one", name: "decide", template: "decides", kind: "decision", why: "because" }, await t.templates().then((x) => (x.ok ? x.value : [])), identity);
+  const p = plan({ kind: "sign", about: sha("1"), fields: { outcome: "https://schema.org/AcceptAction", choice: "a", conditions: conds } }, { package: "decisions", name: "decide", template: "decides", kind: "decision", why: "because" }, await t.templates().then((x) => (x.ok ? x.value : [])), identity);
   assert.ok(p.ok);
   const body = signDialogBody(p.ok ? p.value : (undefined as never), { verified: false, hint: "qa-decider", why: "test keys" } as never, "t");
   assert.match(body, /data-testid="signs-in"/);
@@ -1587,20 +1593,21 @@ test("the decision page says which template a decision signs and why; with a con
   assert.match(body, /<b>The rerun must close row 30<\/b> <span class="muted">· owner lane-a<\/span> <span class="muted">· before-rerun<\/span>/);
 });
 
-test("without a decides of the proposal's vocabulary nothing is offered; the say command refuses a decides the proposal's decision is not counted in", async () => {
+test("ADR-035: a proposal from a package with no decision control offers none; the say command refuses a decides about it", async () => {
   const t = new FakeTransport();
-  t.answers["N proposals"] = [{ msg: P1, type: "https://example.org/vocab-three/proposes", area: "qa", title: "Elsewhere", text: "t", why: "w", options: OPTIONS, from: "qa-requestor-claims", fromTier: "self", when: "2026-11-18T10:00:00Z" }];
-  t.templateList = [...TEMPLATES.map((x) => (x.name === "decides" ? { ...x, predicate: "https://example.org/workbench-e2e/decides" } : x))];
+  // the proposals come from a package the window admits no control of
+  t.queryList = t.queryList.map((q) => (q.name === "proposals" ? { ...q, package: "older" } : q));
+  t.answers["N proposals"] = [{ msg: P1, area: "qa", title: "Elsewhere", text: "t", why: "w", options: OPTIONS, from: "qa-requestor-claims", fromTier: "self", when: "2026-11-18T10:00:00Z" }];
   const { h, wb } = await setup({}, t);
   wb.openDecision(P1);
-  assert.match(h.panels.at(-1)?.html ?? "", /data-testid="cannot-sign"[^>]*>No decision template of this proposal&#39;s vocabulary/);
+  assert.match(h.panels.at(-1)?.html ?? "", /data-testid="cannot-sign"[^>]*>older, which this proposal comes from, declares no control of kind decision/);
   assert.match(h.panels.at(-1)?.html ?? "", /data-choice="a"[^>]* disabled/);
   h.confirmAnswer = true;
   assert.equal(await wb.onDecisionIntent(t.answers["N proposals"][0] as never, decisionIntent("a")), "failed");
   h.picks.push("decides");
   h.inputs.push(sha("1"));
   assert.equal(await wb.sayCommand(), "failed");
-  assert.match(h.errors.at(-1) ?? "", /^Not signed: No decision template of this proposal's vocabulary/);
+  assert.match(h.errors.at(-1) ?? "", /^Not signed: older, which this proposal comes from, declares no control of kind decision/);
   assert.equal(t.says.length, 0, "nothing signed");
 });
 
@@ -4006,7 +4013,9 @@ test("print jobs tree: the tree below the root goes to the output channel and th
   const { jobsFixture } = await import("./jobs-fixture.js");
   const { workbenchCommands } = await import("../src/ui/commands.js");
   const { readFileSync } = await import("node:fs");
-  const { h, wb } = await setup();
+  const none = new FakeTransport();
+  none.packageFixtures = [];
+  const { h, wb } = await setup({}, none);
   await wb.printJobsTree("p1/c1");
   assert.ok(h.logs.every((l) => !l.startsWith("jobs tree")), "no packages loaded here: nothing printed");
   assert.match(h.infos.at(-1) ?? "", /No package is loaded/);

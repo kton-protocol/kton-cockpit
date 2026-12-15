@@ -61,14 +61,10 @@ export interface WorkbenchConfig {
     /** Closing claims: d, answers (what they close), outcome, text, s, by, byTier, when. */
     readonly answers: string;
   };
-  /** The control a decision is signed with (O1: kind decision → person key, dialog). */
-  readonly decideControl: ControlInfo;
   /** the timers of a decision click (its slow waits and the 30 s notice); absent: the real clock */
   readonly clickClock?: import("../poll.js").Clock;
   /** The control a message is answered with (S2: a person-key decision through the dialog). */
   readonly answerControl: ControlInfo;
-  /** Templates that are decisions when signed from the command palette; all others are records. */
-  readonly decisionTemplates: readonly string[];
   /**
    * Trust tiers whose signers are persons (review check 7): a decision counts only when it is signed by
    * this window's person key or by a signer of one of these tiers. Any other signer's claim is a record.
@@ -148,9 +144,7 @@ export interface WorkbenchConfig {
 
 export const DEFAULT_CONFIG: WorkbenchConfig = {
   queries: { proposals: "proposals", decides: "decides", messages: "messages", answers: "answers" },
-  decideControl: { package: "workbench", name: "decide", template: "decides", kind: "decision" },
   answerControl: { package: "workbench", name: "answer", template: "done", kind: "decision" },
-  decisionTemplates: ["decides"],
   personTiers: [],
   personName: "",
   pollSeconds: 30,
@@ -1540,15 +1534,17 @@ export class Workbench {
 
   /**
    * Which template a decision on this proposal signs, and why (a guard counts a decision only in the vocabulary it
-   * expects; the window says which one and never offers another):
-   *   - a proposal a package's review view applies to, when that package brings a decision control for a `…decides`
-   *     template: that control, with the fields its template has;
-   *   - a proposal of a vocabulary (its type `<ns>proposes`): that vocabulary's decides (`<ns>decides`) as a package lists it;
-   *     when none is installed, the decision cannot be signed here (another vocabulary's decides would not count);
-   *   - a proposal without a type: the window's own decides.
+   * expects; the window says which one and never offers another), ADR-035:
+   *   - a proposal a package's review view applies to: that package's one control of kind decision, with the fields its
+   *     template has;
+   *   - else the one control of kind decision of the admitted package the proposal came from (decisions@1's decide);
+   *     when that package declares none, or several, the decision cannot be signed here.
    */
   decideControlFor(row: Row, fields: Readonly<Record<string, string>>): DecideChoice {
-    return chooseDecideControl(row, fields, this.templates, this.packages.decisionControlFor(claimSubject(row["msg"] ?? "", row["type"])), this.cfg.decideControl);
+    // the row of a panel drawn before the last poll: the proposal as the feed has it now
+    const fed = this.proposals.find((p) => p["msg"] !== undefined && p["msg"] === row["msg"]);
+    const pkg = this.provider.get(row) ?? (fed ? this.provider.get(fed) : undefined);
+    return chooseDecideControl(row, fields, this.templates, this.packages.decisionControlFor(claimSubject(row["msg"] ?? "", row["type"])), { package: pkg, controls: pkg === undefined ? [] : this.packages.controlsOf(pkg, "decision") });
   }
 
   /**
@@ -2670,8 +2666,10 @@ export class Workbench {
     }
   }
 
+  /** A template is a decision when an admitted package's control of kind decision signs it (ADR-035); all others are records. */
   private kindOfTemplate(name: string): "decision" | "record" {
-    return this.cfg.decisionTemplates.includes(name) ? "decision" : "record";
+    const t = this.templates.find((x) => x.name === name);
+    return t && this.packages.decisionTemplates().some((d) => templateFor(d, [t]) === t) ? "decision" : "record";
   }
 
   /** Command palette: kton: say. Decision templates go through the dialog with the person key; others are records. */
@@ -2694,7 +2692,7 @@ export class Workbench {
     }
     // a decides about a proposal this window shows is counted only in the template the proposal's vocabulary (or its
     // package's review view) names: any other is refused here, before a field is asked, with the one that counts
-    const proposal = /decides$/.test(tpl.predicate ?? name) ? this.proposals.find((p) => idOf(p["msg"] ?? "") === about) : undefined;
+    const proposal = this.kindOfTemplate(name) === "decision" ? this.proposals.find((p) => idOf(p["msg"] ?? "") === about) : undefined;
     if (proposal) {
       const choice = this.decideControlFor(proposal, {});
       const counted = choice.control ? (templateFor(choice.control, templates)?.name ?? choice.control.template) : undefined;
@@ -2721,7 +2719,7 @@ export class Workbench {
   async composeCommand(name?: string): Promise<void> {
     const templates = await this.listedTemplates();
     if (!templates) return;
-    const choices = templates.filter((t) => !this.cfg.decisionTemplates.includes(t.name)).map((t) => t.name);
+    const choices = templates.filter((t) => this.kindOfTemplate(t.name) !== "decision").map((t) => t.name);
     const choice = name ?? (await this.host.pick("Compose which template?", choices));
     const tpl = templates.find((t) => t.name === choice);
     if (!tpl) return;
@@ -2979,46 +2977,41 @@ export function relayed(row: Row, relayKeys: readonly string[]): Row {
   return { ...row, text: (row["text"] ?? "").slice(m[0].length), from: (m[1] ?? "").trim(), fromTier: `via ${via}`, when: (m[2] ?? "").trim(), relayedWhen: row["when"] ?? "" };
 }
 
-/** The vocabulary of a predicate IRI: everything up to its last name (after the last "/" or "#"). */
-export function vocabularyOf(predicate: string | undefined): string | undefined {
-  if (!predicate) return undefined;
-  const i = Math.max(predicate.lastIndexOf("/"), predicate.lastIndexOf("#"));
-  return i > 0 && i < predicate.length - 1 ? predicate.slice(0, i + 1) : undefined;
-}
-
 /** What a decision signs with: the control and fields, why that template, or why nothing can be signed here. */
 export type DecideChoice =
   | { readonly control: ControlInfo; readonly fields: Readonly<Record<string, string>>; readonly why: string; readonly cannot?: undefined }
   | { readonly control?: undefined; readonly fields: Readonly<Record<string, string>>; readonly why?: undefined; readonly cannot: string };
 
-/** The control a decision on this proposal signs with (Workbench.decideControlFor), from what the window has installed. */
+/**
+ * The control a decision on this proposal signs with (Workbench.decideControlFor), from what the window has admitted
+ * (ADR-035): the decision control of a package whose review view applies to it, else the one control of kind `decision`
+ * of the package the proposal came from (decisions@1's `decide`). Never another package's: a decision in another
+ * vocabulary would not be counted. The fields kept are those the control's template has; a `thread` field the template
+ * has is the proposal's thread when the click gives none (decides joins the proposal's thread).
+ */
 export function chooseDecideControl(
   row: Readonly<Record<string, string | undefined>>,
   fields: Readonly<Record<string, string>>,
   templates: readonly TemplateInfo[],
-  pkg: ControlInfo | undefined,
-  fallback: ControlInfo,
+  review: ControlInfo | undefined,
+  source: { readonly package: string | undefined; readonly controls: readonly ControlInfo[] },
 ): DecideChoice {
-  if (pkg) {
-    const tpl = templateFor(pkg, templates);
-    const keep = Object.fromEntries(Object.entries(fields).filter(([k]) => tpl?.fields[k] !== undefined));
-    const why = `${pkg.package}'s review view applies to this proposal, and its decisions are counted in ${pkg.template}`;
-    return { control: { package: pkg.package, name: pkg.name, template: pkg.template, kind: pkg.kind, ...(pkg.meaning !== undefined ? { meaning: pkg.meaning } : {}), ...(pkg.title ? { title: pkg.title } : {}), why }, fields: keep, why };
+  const keep = (c: ControlInfo): Record<string, string> => {
+    const tpl = templateFor(c, templates);
+    const out = Object.fromEntries(Object.entries(fields).filter(([k]) => tpl?.fields[k] !== undefined));
+    if (tpl?.fields["thread"] !== undefined && out["thread"] === undefined && row["thread"]) out["thread"] = idOf(row["thread"]);
+    return out;
+  };
+  const control = (c: ControlInfo, why: string): ControlInfo => ({ package: c.package, name: c.name, template: c.template, kind: c.kind, ...(c.meaning !== undefined ? { meaning: c.meaning } : {}), ...(c.title ? { title: c.title } : {}), why });
+  if (review) {
+    const why = `${review.package}'s review view applies to this proposal, and its decisions are counted in ${review.template}`;
+    return { control: control(review, why), fields: keep(review), why };
   }
-  const type = row["type"];
-  const ns = vocabularyOf(type);
-  if (type && ns && /proposes$/.test(type)) {
-    const want = `${ns}decides`;
-    const t = templates.find((x) => x.predicate === want);
-    if (!t) return { fields, cannot: `No decision template of this proposal's vocabulary (${want}) is installed here: a decision in another vocabulary would not be counted, so none is offered.` };
-    const slash = t.name.indexOf("/");
-    const name = slash < 0 ? t.name : t.name.slice(slash + 1);
-    const pkgName = t.package ?? (slash < 0 ? fallback.package : t.name.slice(0, slash));
-    const keep = Object.fromEntries(Object.entries(fields).filter(([k]) => t.fields[k] !== undefined));
-    const why = `${pkgName === fallback.package ? "" : `${pkgName} `}${name}, because this is a proposal in the vocabulary ${ns} (its decisions are ${want})`;
-    if (name === fallback.template && t.package === undefined) return { control: { ...fallback, why }, fields: keep, why };
-    return { control: { package: pkgName, name: "decide", template: name, kind: "decision", title: `Decide (${pkgName} ${name})`, why }, fields: keep, why };
-  }
-  const why = "the window's own decision template (the proposal names no vocabulary)";
-  return { control: { ...fallback, why }, fields, why };
+  const pkg = source.package;
+  if (pkg === undefined) return { fields, cannot: "This proposal comes from no admitted package here, so no decision control is known for it." };
+  const [only, ...more] = source.controls;
+  if (!only) return { fields, cannot: `${pkg}, which this proposal comes from, declares no control of kind decision: a decision in another vocabulary would not be counted, so none is offered.` };
+  if (more.length) return { fields, cannot: `${pkg}, which this proposal comes from, declares several controls of kind decision (${source.controls.map((c) => c.name).join(", ")}): none of them is chosen by order.` };
+  const why = `this proposal comes from ${pkg}, and its decisions are counted in ${only.template}`;
+  return { control: control(only, why), fields: keep(only), why };
 }
