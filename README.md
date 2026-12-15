@@ -71,7 +71,7 @@ installation, workflows, ray extraction and the vocabulary queries.
 mkdir study && cd study
 git init -b main
 git remote add origin https://github.com/alice/study.git
-cockpit init                       # .kton/: configuration, claim templates, .gitignore
+cockpit init                       # .kton/: configuration, claim templates, .gitignore, .gitattributes
 cockpit keygen alice               # signing identity in ~/.kton-keys; binds itself to this checkout
 cockpit pin python:3.12-slim       # the image every run executes in, pinned by digest
 cockpit doctor                     # "ready: publish · say · ask" (or "not ready"), then what is left to do
@@ -83,7 +83,8 @@ What that creates. Everything kton is under `.kton/` (ADR-016, SPEC §5.6):
 | Path | What | In git |
 |---|---|---|
 | `.kton/cockpit.config.json` | binding to `alice/study` (must match `origin`), trust tier `self`, pinned image | yes |
-| `.kton/.gitignore` | keeps `.kton/local/` out | yes |
+| `.kton/.gitignore` | keeps `.kton/local/` and the stores' `.seq`, `peers.json` and locks out | yes |
+| `.kton/.gitattributes` | plankton's `material.jsonl` merges as a union | yes |
 | `.kton/templates/working-on.json`, `reproduces.json`, `describes.json`, `rationale.json`, … | the claims this repository allows | yes |
 | `.kton/keys/self/alice.pub`, `alice-claims.pub` | the public keys of tier self — a peer verifies with them | yes |
 | `.kton/local/identity.json` | which keys this checkout signs with | **never** (refused by the cockpit, not only ignored) |

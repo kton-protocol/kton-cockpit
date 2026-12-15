@@ -1,0 +1,3 @@
+# .kton/.gitattributes — how git merges the registries (kton 15.12.).
+# plankton's material file is append-only lines in no order: a merge keeps both sides' (merge=union).
+plankton/objects/material.jsonl merge=union

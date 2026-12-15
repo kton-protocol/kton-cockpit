@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/kton-protocol/kton-cockpit/internal/config"
+	"github.com/kton-protocol/kton-cockpit/internal/gitops"
 )
 
 // The templates init writes are the participant skeleton's, byte for byte. Two copies exist because
@@ -20,6 +22,10 @@ func TestInitTemplates_MatchTheSkeleton(t *testing.T) {
 	gi, _ := skeletonTemplates.ReadFile("skeleton/gitignore")
 	if want, _ := os.ReadFile(filepath.Join("..", "..", "uat", "participant-skeleton", "gitignore")); !bytes.Equal(gi, want) {
 		t.Errorf("gitignore differs from uat/participant-skeleton/gitignore")
+	}
+	ga, _ := skeletonTemplates.ReadFile("skeleton/gitattributes")
+	if want, _ := os.ReadFile(filepath.Join("..", "..", "uat", "participant-skeleton", "gitattributes")); len(ga) == 0 || !bytes.Equal(ga, want) {
+		t.Errorf("gitattributes differs from uat/participant-skeleton/gitattributes")
 	}
 	for _, e := range ents {
 		got, _ := skeletonTemplates.ReadFile("skeleton/templates/" + e.Name())
@@ -109,6 +115,57 @@ func TestInitScaffold_TwoIdentitiesChooseNone(t *testing.T) {
 	}
 	if m, _ := filepath.Glob(filepath.Join(root, ".kton", "keys", "self", "*.pub")); len(m) != 0 {
 		t.Errorf("keys were trusted without an identity: %v", m)
+	}
+}
+
+// init writes .kton/.gitignore and .kton/.gitattributes from the skeleton, which holds every line the
+// registry needs (gitops.RegistryIgnores, RegistryUnions); a .gitignore an earlier init wrote is kept and
+// gets the lines it lacks, and a .gitattributes of the operator's is kept with ours added.
+func TestInitScaffold_WritesTheRegistrysGitFiles(t *testing.T) {
+	t.Setenv("KTON_KEYS", t.TempDir())
+	root := t.TempDir()
+	raw := scaffoldRaw()
+	notes, err := scaffold(root, &raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gi, _ := skeletonTemplates.ReadFile("skeleton/gitignore")
+	ga, _ := skeletonTemplates.ReadFile("skeleton/gitattributes")
+	for f, want := range map[string][]byte{".gitignore": gi, ".gitattributes": ga} {
+		if got, err := os.ReadFile(filepath.Join(root, ".kton", f)); err != nil || !bytes.Equal(got, want) {
+			t.Errorf(".kton/%s is not the skeleton's: %v\n%s", f, err, got)
+		}
+	}
+	for _, n := range notes {
+		if strings.Contains(n, "added the registry's merge lines") {
+			t.Errorf("the skeleton lacks a line the registry needs: %s", n)
+		}
+	}
+	for _, l := range gitops.RegistryIgnores {
+		if !strings.Contains(string(gi), "\n"+l+"\n") {
+			t.Errorf("skeleton gitignore lacks %q", l)
+		}
+	}
+	for _, l := range gitops.RegistryUnions {
+		if !strings.Contains(string(ga), "\n"+l+"\n") {
+			t.Errorf("skeleton gitattributes lacks %q", l)
+		}
+	}
+
+	older := t.TempDir()
+	must(t, os.MkdirAll(filepath.Join(older, ".kton"), 0o755))
+	must(t, os.WriteFile(filepath.Join(older, ".kton", ".gitignore"), []byte("/local/\n"), 0o644))
+	must(t, os.WriteFile(filepath.Join(older, ".kton", ".gitattributes"), []byte("*.csv text\n"), 0o644))
+	if _, err := scaffold(older, &raw); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(filepath.Join(older, ".kton", ".gitignore"))
+	if !strings.HasPrefix(string(b), "/local/\n") || !strings.Contains(string(b), "\n/nekton/.seq\n") {
+		t.Errorf("an earlier .gitignore was not extended in place:\n%s", b)
+	}
+	b, _ = os.ReadFile(filepath.Join(older, ".kton", ".gitattributes"))
+	if !strings.HasPrefix(string(b), "*.csv text\n") || !strings.Contains(string(b), "\nplankton/objects/material.jsonl merge=union\n") {
+		t.Errorf("the operator's .gitattributes was not extended in place:\n%s", b)
 	}
 }
 

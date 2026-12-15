@@ -33,6 +33,19 @@
   `scopeLabel` (SPEC §9.6): empty when the seed is not held, not readable or no tier's; the seed is still named. A seed
   whose verification fails does not stop the events: its claim goes out without a label, the label is not kept,
   and the scope's next claim reads it again.
+- **The stores' local files are no longer committed; plankton merges into main** (P4 finding G1; kton 15.12.;
+  SPEC §12.1): the stores' numbering (`.kton/plankton/.seq`, `.kton/nekton/.seq`), `peers.json` and `*.lock` are
+  ignored (`.kton/.gitignore`), and plankton's `objects/material.jsonl` merges with git's `merge=union`
+  (`.kton/.gitattributes`, new; `cockpit init` writes it), so two branches' publishes merge into main without a
+  conflict. A git federation source's cached checkout gets its own numbering after every pull (the kernel's
+  writing open, `.seq` only), so `ask feed` and the listener follow it from a cursor as before; `ask feed` reads
+  any other store that has no `.seq` (a fresh clone) numbered in the order of its files. Go:
+  `backend.Revision.Notes`. **Migration:** none by hand. An existing repository is brought up to date by its next
+  write or `cockpit sync`: the missing lines are added to `.kton/.gitignore` and `.kton/.gitattributes`, a
+  committed `.seq`, `peers.json` or lock file leaves the index (the file stays in the checkout), both in that
+  commit, and one stderr line says so once. Until every checkout has written once with this version, a merge with
+  one that has not may still conflict in `.seq`: take it out with `git rm --cached .kton/plankton/.seq
+  .kton/nekton/.seq`.
 
 ### Changed
 

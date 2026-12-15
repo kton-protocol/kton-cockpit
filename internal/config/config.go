@@ -127,7 +127,7 @@ const (
 
 // Reserved are the names under .kton/ that are the cockpit's (ADR-016). Any other name there belongs
 // to another tool (.kton/<tool>/), which the cockpit neither reads nor writes.
-var Reserved = []string{ConfigFile, "plankton", "nekton", "keys", "blobs", "kept", "templates", "packages", "local", ".gitignore", "aliases.json"}
+var Reserved = []string{ConfigFile, "plankton", "nekton", "keys", "blobs", "kept", "templates", "packages", "local", ".gitignore", ".gitattributes", "aliases.json"}
 
 // Rel is a repository-relative path under .kton/, slash-separated, as persist and git take it.
 func Rel(name string) string { return Dir + "/" + name }

@@ -97,6 +97,9 @@ func persistWarned(ctx context.Context, cfg *config.Config, paths []string, mess
 		paths = append(slices.Clone(paths), keys...)
 	}
 	rev, err := cfg.Backend.Persist(ctx, cfg.Repo, paths, message)
+	for _, n := range rev.Notes {
+		fmt.Fprintln(warnOut, n)
+	}
 	return rev, warning, err
 }
 
