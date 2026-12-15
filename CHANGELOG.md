@@ -131,6 +131,20 @@
   `nk:loadedAt`, `nk:path`, `nk:loadedAs`) and which terms are the kernel's; SPEC §12.7's rule template needs
   `on` and `value`, plus `workflow` and `hole` or `action`.
 
+## v0.5.32 — 2026-12-15
+
+One fix on top of v0.5.31, nothing else: the index daemon is no longer replaced while it is busy (#681). A daemon
+that did not answer a 2 s ping was removed and started again, which replayed its whole write-ahead log; one long
+query was enough, and the replacement then hung every ask. Now a daemon whose container runs on the store is
+waited for under the daemon lock, up to 3 minutes, and past that while its container still works (CPU), up to 15
+minutes; only one that does not run is replaced at once, and one that never answers is stopped and then replaced.
+SPEC §12.4. kton stays pinned at v0.5.6, ktonpkg at v0.12.0. Reviewed by kton-review.
+
+### Fixed
+
+- The index daemon is waited for while it runs instead of being replaced when a ping times out; a caller that
+  gives up never stops it (SPEC §12.4, #681).
+
 ## v0.5.31 — 2026-12-14
 
 Modules and reading past. A module may propose a publish's corpus when none is given (ADR-032, proposed; #633),
