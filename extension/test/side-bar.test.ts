@@ -568,3 +568,19 @@ test("a tree whose question answers no rows says so: one line 'Nothing here for 
   await tick();
   assert.deepEqual(b.last()?.nodes.map((n) => [n.id, n.label]), [["slot0:empty", "Nothing here for me"]]);
 });
+
+test("a tree that asks a question says 'Reading…' until its first answer, never blank", async () => {
+  let release: (v: unknown) => void = () => undefined;
+  const gate = new Promise((r) => (release = r));
+  const b = bar({ rows: () => [] });
+  const orig = b.sources.answer.bind(b.sources);
+  b.sources.answer = (async (...a: Parameters<typeof orig>) => (await gate, orig(...a))) as typeof b.sources.answer;
+  const synced = b.sb.sync();
+  await tick();
+  assert.deepEqual(b.last()?.nodes.map((n) => n.label), ["Reading…"]);
+  release(undefined);
+  await synced;
+  await tick();
+  await tick();
+  assert.deepEqual(b.last()?.nodes.map((n) => n.label), ["Nothing here for me"]);
+});

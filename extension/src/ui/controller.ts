@@ -444,6 +444,10 @@ export class Workbench {
    */
   async start(openPanels: readonly string[] = []): Promise<void> {
     this.reopen = openPanels;
+    // until the first answer, Home and Inbox say they are reading: a blank pane cannot be told from a broken one (the first read can take long)
+    const reading: TreeNode = { id: "reading", label: "Reading the cockpit…", description: `since ${time(new Date())}`, tooltip: "The first answer has not come yet. The panes fill when it does; an error shows here instead." };
+    this.host.setTree("home", [reading]);
+    this.host.setTree("inbox", [{ ...reading, id: "reading-inbox" }]);
     this.showProblemsItem(); // the support file says "problems: 0" from the start
     await this.showIdentity();
     if (this.cfg.testKeys ?? true) this.host.setStatus("mode", "TEST MODE", FOOTER);
