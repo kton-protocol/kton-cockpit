@@ -64,11 +64,12 @@ const old = fake('old', 'echo "flag provided but not defined: -json" >&2; exit 2
     { template: 'based-on', fields: { 'based-on': 'sha256:aa', why: 'new version' } },
   ], 'claims in the publish request');
   assert.strictEqual(pub.req.cmd, "echo it's");
-  assert.strictEqual(pub.req.heading, "it's the first", 'the heading is the description');
+  assert.ok(!('heading' in pub.req), 'no heading unless the cockpit says publish.heading (it refuses unknown fields)');
+  assert.strictEqual(v.groupLines(text, true, true).find((x) => x.kind === 'publish').req.heading, "it's the first", 'the heading is the description');
   assert.ok(!('heading' in v.groupLines(text, false).find((x) => x.kind === 'publish').req), 'no heading for a cockpit without publish.claims');
   // no description: the command; a rationale or based-on never becomes the heading
   const noDesc = text.split('\n').filter((l) => !l.startsWith('cockpit claim describes')).join('\n');
-  assert.strictEqual(v.groupLines(noDesc, true).find((x) => x.kind === 'publish').req.heading, "echo it's");
+  assert.strictEqual(v.groupLines(noDesc, true, true).find((x) => x.kind === 'publish').req.heading, "echo it's");
   assert.deepStrictEqual(v.commands(inP, '"cockpit"').map((x) => x.kind), ['comment', 'publish', 'model-claims', 'say'], 'no separate claim step with publish.claims');
   const after = v.commands(v.groupLines(text, false), '"cockpit"');
   assert.deepStrictEqual(after.map((x) => x.kind), ['comment', 'publish', 'claim', 'model-claims', 'say'], 'one batch after the publish without it');

@@ -358,7 +358,8 @@ async function publish(repo, text, onProgress = () => {}) {
   // in kton in a row, as one batch too
   const inPublish = await verbs.has(cockpit, 'publish.claims');
   const modelClaims = steps.find((x) => x.kind === 'claim' && x.cmd.includes('model-claims'));
-  const gitSteps = verbs.commands(verbs.groupLines(text, inPublish), c)
+  const withHeading = inPublish && (await verbs.has(cockpit, 'publish.heading'));
+  const gitSteps = verbs.commands(verbs.groupLines(text, inPublish, withHeading), c)
     .map((x) => (x.kind === 'model-claims' ? modelClaims : x)).filter(Boolean);
   steps.splice(0, steps.length, ...gitSteps);
   // a "kton cockpit" terminal an older version opened in another shell is not reused

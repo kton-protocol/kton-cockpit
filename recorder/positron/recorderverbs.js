@@ -83,7 +83,7 @@ const unsq = (s) => (/^'[\s\S]*'$/.test(s) ? s.slice(1, -1).replace(/'\\''/g, "'
 // <template> '<json>' about the foton that publish makes, cockpit say '<json>' about a foton already in kton,
 // cockpit model-claims, comments) into items: a publish with its claims, the says in a row as one batch, the
 // rest as they are. inPublish (the cockpit has publish.claims) puts a publish's claims into its request.
-function groupLines(text, inPublish) {
+function groupLines(text, inPublish, withHeading) {
   const out = [];
   let cur = null;
   for (const line of String(text).split('\n')) {
@@ -103,12 +103,13 @@ function groupLines(text, inPublish) {
     } else if (line === 'cockpit model-claims') out.push({ kind: 'model-claims' });
     else if (line.trim()) out.push({ kind: 'comment', line });
   }
-  // the commit subject (MH 15.12.: files: / kton: and the step's description, else its command): the cockpit
-  // that takes claims also takes heading (kton-cockpit #671); an older one gets no field it does not know
+  // the commit subject (MH 15.12.: files: / kton: and the step's description, else its command): only a cockpit
+  // that says publish.heading gets the field (it refuses unknown fields); without it the cockpit heads the
+  // commits with the first claim, which is describes where there is one
   if (inPublish) for (const x of out) if (x.kind === 'publish') {
     const d = x.claims.find((c) => c.template === 'describes');
     const words = d && typeof d.fields.value === 'string' ? d.fields.value.trim() : '';
-    if (words || x.req.cmd) x.req.heading = words || x.req.cmd;
+    if (withHeading && (words || x.req.cmd)) x.req.heading = words || x.req.cmd;
     if (x.claims.length) { x.req.claims = x.claims; x.claims = []; }
   }
   return out;
