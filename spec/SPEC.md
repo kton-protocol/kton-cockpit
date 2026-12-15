@@ -257,6 +257,12 @@ which the cockpit MUST NOT read or write.
   `TrustRemove` on `*Cockpit` — with the command line on top: it parses, calls and prints (PRINCIPLES.md,
   principle 3). Tier `self` is refused for both add and remove (`trust.self`), removing a tier that is not
   configured is `trust.unknown`, a tier name the configuration would refuse is `trust.name` before any key is written; `TrustAdd` without `Yes` writes nothing.
+- **Anyone who can push can change the tiers.** A tier is a committed folder of public keys, and nothing
+  signs the configuration or the folders. `trust add` refuses tier `self`, but a `*.pub` file copied or
+  committed into any tier folder counts the same as one `trust add` wrote. The cockpit does not report a
+  change to the tiers: it shows in the repository's git history and nowhere else (in local mode, §5.3,
+  not even there). An operator SHOULD protect `.kton/keys/` and `.kton/cockpit.config.json` with the git
+  host's branch protection and review (§13).
 - **Publish never writes `.kton/`**, and a container run sees it masked (§10.2).
 - **The public keys go with the first signed write.** `keygen` and `init` write tier self's public keys into
   the working tree only. Every persist, through any backend, MUST take with the paths it was given the regular
@@ -1389,6 +1395,12 @@ explicit supersession in the substrate (nekton's append-only retraction), never 
 cockpit draws from order. That would be chain logic §13 rules out, over records from signers it
 does not own.
 
+> **Not guaranteed: when it was said.** A claim's `when` is the signer's own clock: the cockpit writes the
+> signing machine's time in UTC (RFC 3339), and the kernel checks only that it is a well-formed RFC 3339
+> instant, so a backdated or future `when` signs and verifies. The cockpit does not use git commit times.
+> A time someone other than the signer vouches for comes only from an anchor (§11.3); a timestamp token a
+> record carries (`rfc3161`) is reported *carried*, not checked (§11.2).
+
 > **Checked by:** `TestSay_DescribesAndRationaleAreTwoClaimsAboutAFoton`,
 > `TestSay_DescribesRefusesAnEmptyClaim`, `TestTemplates_NamePredicatesByFullIRI`,
 > `TestTemplates_KtonpkgReadsWhatDescribesAndRationaleWrite`.
@@ -2154,7 +2166,7 @@ A claim is a node `a nk:Claim` (the cockpit's) with:
 | `nk:template` | cockpit | the template's name |
 | `nk:predicate` | cockpit | the claim's predicate IRI |
 | `nk:signer` | cockpit | `https://kton.dev/agent/<keyid>`, a trusted key that verifies it; the agent has `rdfs:label` (its name) and `nk:tier` (the cockpit's: the asker's tier for it), in the default graph (§12.4: the index keeps them in a label graph of the view, not in the projection) |
-| `dct:created` | Dublin Core | the signed time, `xsd:dateTime` |
+| `dct:created` | Dublin Core | the signed time, `xsd:dateTime`: the signer's own clock, checked for its format only (§8.6) |
 | `nk:scope` | kernel | the scope's seed |
 | `nk:prev` | kernel | the claim before it in the scope's chain |
 | `nk:position` | kernel | its place in the chain; the seed is 0. Unscoped claims are in the root scope's chain (kton #213) in a store that keeps a root; the cockpit's stores keep none (§9.6) |
@@ -2327,6 +2339,18 @@ control stream that includes itself MUST be refused, and one included many times
 link a run leaves MUST NOT be followed when its outputs are read or written back, on every platform the
 cockpit builds for (on Windows, which has no `O_NOFOLLOW`, a link found before the open is refused).
 
+**Who can call it.** The dispatcher asks for no token, and asif sends none; `KTON_ASIF` is an address
+(`unix:/path` or `http://127.0.0.1:PORT`), not a secret. Over `--listen` it starts only on `127.0.0.1` or
+`localhost`, and then every local user and process that can open the port can call it: only a request whose
+Host is not the loopback, or whose `Origin` is another page's, is refused. Over `--socket PATH` the cockpit
+sets no mode on the socket, so who can connect follows the process's umask and the folder's permissions. A
+caller can make it do one thing: run a tool this repository's `shims` configure, in that tool's pinned image,
+on inputs the caller sends. A run it records is signed with the operator's key (the identity's fotons key); an
+answer from a record signs nothing, and the dispatcher signs nothing else. A secret the shim mounts (a
+licence) is readable by whatever the tool runs, including code the caller's inputs carry, and the outputs go
+back to the caller whether or not the run is recorded: the secret check above keeps a verbatim copy out of the
+record, not out of the caller's hands. Fencing the dispatcher is the operator's (§13).
+
 The dispatcher is an optional module, package `cockpit/asif`; the core package `cockpit` does not import it
 (PRINCIPLES.md, principle 1).
 
@@ -2463,6 +2487,8 @@ having just forbidden the kernel from reporting any verdict of its own.
 Recognition MUST be by what the bytes are, not by what the scheme token claims. A certificate filed
 under a house-specific scheme is still a certificate and MUST still be checked. This is the same
 rule as §9.1 in a different place: what a record says about itself does not decide what it is.
+Certificates are the only evidence this cockpit evaluates: anything else it can read, a timestamp token
+(`rfc3161`) among it, is reported *carried*.
 
 A certificate MUST be reported as verified only when it belongs to the key that actually verified
 the record. A certificate for some other key may be impeccable and still says nothing here, and
@@ -2522,7 +2548,9 @@ evidence — the kind that answers *when* — and everything in §11.1 and §11.
 
 A signature says who signed. It does not say when, and it does not prevent a signer from later
 producing a different record and calling that one the original. An anchor adds an independent,
-append-only witness, stored beside the record as verification material (kton §8.1).
+append-only witness, stored beside the record as verification material (kton §8.1). It is the only
+source of a time for a record that someone other than the signer vouches for: a claim's own `when` is the
+signer's clock (§8.6). The log's signed timestamp is checked when the entry is attached, not on read (§14.1).
 
 The cockpit MUST verify inclusion and the log's signed timestamp, and MUST verify that the entry
 binds to this record — a hostile endpoint replaying a real but unrelated entry MUST be refused, not
@@ -3679,6 +3707,13 @@ From the governing design, restated normatively:
   former "no fourth verb" is lifted by [ADR-009](../docs/decisions/adr-009-no-fixed-verb-count.md): a
   verb may be added; each one has a single implementation for every transport, sits under the
   configuration ceiling and is specified here.)
+- **No access control of its own: traceability by keys.** The cockpit and kton have no tokens, guards or
+  guarded modes; nothing either serves asks a caller for a credential. What they give is that what a key
+  signed is traceable to that key (§9.1). Who may call a local service (the dispatcher of §10.4, `show`,
+  the index daemon) or edit the trust files (`.kton/keys/`, `.kton/cockpit.config.json`, §5.6) is fenced by
+  the operator (OS user separation, a container, the git host's branch protection), not by the cockpit. A
+  push uses the git host's own credentials (git's, or `GITHUB_TOKEN`/`GH_TOKEN` for GitHub); that is the
+  host's access control, passed through.
 - **Deletable:** every operation MUST remain performable by hand with the substrate binaries. A
   cockpit that made something reachable only through itself would have become the thing it narrows.
 

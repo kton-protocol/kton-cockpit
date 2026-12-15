@@ -262,9 +262,9 @@ than a defect in it, and it has arrived four times as a symptom instead.
 
 ## Security
 
-Report anything that would let a record be trusted when it should not be to the address in
+Report anything that would let a record be trusted when it should not be through the private route in
 [`SECURITY.md`](SECURITY.md), not as a public issue. That file also lists the limits that are
-documented rather than defects — what a guard deliberately does not catch, what is attested rather
+documented rather than defects — what the binding deliberately does not catch, what is attested rather
 than proven, and why a verdict about carried evidence is a property of the reading rather than of
 the record.
 
