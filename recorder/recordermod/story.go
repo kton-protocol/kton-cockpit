@@ -259,24 +259,18 @@ func last(s string) string {
 	return s
 }
 
-// value is a claim object's text: a string, or the value field of an object.
-// ref is the foton a claim's object names: an id as a string, or the id in a map.
+// ref is the foton a based-on claim names: the template's ref field, {"based-on": "sha256:…"}, the one
+// shape the story editor and improve sign.
 func ref(o any) string {
-	switch v := o.(type) {
-	case string:
-		if strings.HasPrefix(v, "sha256:") {
-			return v
-		}
-	case map[string]any:
-		for _, k := range []string{"based-on", "@id", "id", "value"} {
-			if s, ok := v[k].(string); ok && strings.HasPrefix(s, "sha256:") {
-				return s
-			}
+	if m, ok := o.(map[string]any); ok {
+		if s, ok := m["based-on"].(string); ok && strings.HasPrefix(s, "sha256:") {
+			return s
 		}
 	}
 	return ""
 }
 
+// value is a claim object's text: a string, or the value field of an object.
 func value(o any) string {
 	switch v := o.(type) {
 	case string:
