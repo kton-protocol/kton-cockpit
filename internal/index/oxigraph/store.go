@@ -1227,9 +1227,11 @@ func (d *Daemon) do(req *http.Request) ([]byte, error) {
 		done()
 		done = func() {}
 		if again := d.afterRestart(req, err); again != nil {
-			if done, err = d.busy(again.Context()); err != nil {
-				return nil, err
+			againDone, berr := d.busy(again.Context())
+			if berr != nil {
+				return nil, berr // done is the no-op set above: the deferred call must not meet a nil func
 			}
+			done = againDone
 			body, status, err = send(again)
 		} else if req.URL.Path != "/query" && req.Context().Err() == nil {
 			d.waitForRestart(req.Context())
