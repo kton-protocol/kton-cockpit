@@ -148,6 +148,17 @@ writes records in a repository whose configuration has that module's section (pr
 
 Inside a section, its fragment's schema applies as the core's does today.
 
+#### 1.4 What a module may import (comms' lanes check, kton-coordination 605dd037)
+
+A module may import: the cockpit's Go API (`cockpit`, `cockpit/module`, `cockpit/backend`, `cockpit/source`); the
+units it names under `needs` in the catalog (listen imports `workflowmod`, so listen needs packages); stateless
+helpers under `internal/` that decide nothing about trust (argument parsing, terminal safety, config types); and the
+kernel libraries (`kton.dev/plankton`, `kton.dev/nekton`, `kton.dev/kton`, `ktonpkg`) for pure functions on
+values it already holds: decoding, hashing, the package format (listen calls `ktonpkg.IsDirSlot`, which is that).
+It does not use a kernel library to open a store, verify a record or decide trust on its own: reading records goes
+through the cockpit's Go API, which applies the configuration's trust tiers (PRINCIPLES 4-5). A test lists each
+module's imports against this rule when the catalog is built.
+
 #### 1.3 Packages are not modules
 
 kton packages (templates, queries, workflows; admitted by `claims.allowedPackages`) are not modules and are not

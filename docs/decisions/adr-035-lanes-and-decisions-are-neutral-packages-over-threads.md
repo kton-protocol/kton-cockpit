@@ -13,7 +13,10 @@ tags: [architecture, packages, lanes, decisions, threads, sessions, workbench]
 
 Accepted by MH 2026-12-15 (kton-coordination 58af3812): a neutral threads revision owned by kton-cockpit; lane
 claims are D5's read list for lanes; transitional revisions reading the old vocabularies are kton-coordination's
-own, until every lane has moved, so `packages/` stays neutral from its first revision. Further, MH 15.12.
+own, until every lane has moved, so `packages/` stays neutral from its first revision. D5 for recorder users (MH 15.12., kton-coordination
+b7e45dc3): the same pattern as lanes: each person has one signed member claim naming their branch, in a neutral
+`packages/member@1` beside lane@1 (template `member`; queries `members`, `member`); a reader reads every member claim
+it trusts through its tiers; no separate list signed in main. Further, MH 15.12.
 (kton-coordination 605dd037): the conversation layer is part of kton: threads, decisions, lane and workgroup are
 neutral packages under kton.dev names, as listen is; company-specific vocabulary stays out of them.
 Proposed 2026-12-15. Carries out three of MH's decisions of 15.12. (kton-coordination a39e7f76; findings and reasons
