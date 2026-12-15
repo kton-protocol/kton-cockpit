@@ -480,8 +480,8 @@ class VsHost implements UiHost {
       panel.webview.html = signDialogPage(title, detail, person, randomBytes(16).toString("base64url"), view);
     });
   }
-  signOutcome(dialogId: string, ok: boolean, text: string): void {
-    void this.signing.get(dialogId)?.webview.postMessage({ type: "outcome", ok, text });
+  signOutcome(dialogId: string, ok: boolean, text: string, note?: { readonly text: string; readonly tone: "muted" | "warning" }): void {
+    void this.signing.get(dialogId)?.webview.postMessage({ type: "outcome", ok, text, ...(note ? { note } : {}) });
   }
   closePanel(key: string): void {
     this.panels.get(key)?.dispose();
@@ -662,6 +662,9 @@ class VsHost implements UiHost {
   }
   info(text: string): void {
     void vscode.window.showInformationMessage(text);
+  }
+  warn(text: string): void {
+    void vscode.window.showWarningMessage(text);
   }
   error(text: string): void {
     void vscode.window.showErrorMessage(text);

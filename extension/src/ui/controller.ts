@@ -3,7 +3,7 @@
 
 import { OpenTabs } from "../sessions/open-tabs.js";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import type { EventsSource, KeptAnswer, Outcome, TemplateInfo, Transport } from "../transport/port.js";
+import type { EventsSource, KeptAnswer, Outcome, SayResult, TemplateInfo, Transport } from "../transport/port.js";
 import { warningLine, warningsOf } from "./../warnings.js";
 import { Dedupe, Learned, kindOf as eventKind, type IndexMoved } from "../events.js";
 import { TransportError, TransportNotSent } from "../transport/port.js";
@@ -36,6 +36,7 @@ import { ageText, isNoted, isThisWindow, namedForMe, notedOf, oldestFirst, waiti
 import { observed, TransportWatch } from "../transport-watch.js";
 import { SIGNED_TEXT, findSigned, isText, localPath, opensBeside, sizeText, workingState, type KeptNote } from "./signed.js";
 import type { CheckState } from "./claim-checks.js";
+import { WRITERS_QUERY, alsoWrittenHtml, chainedAfter, placeOf, signedIntoNote, type OwnKeys } from "./writers.js";
 import { FIELDS_QUERY, FIND_QUERY, RELATED_QUERY, claimPage, claimTitle, dayMonth, distinctClaims, fileCandidates, type SignedRow, hexOfId, pickDigits, iriOfHex, pickLabel, short8, tooShortId, type FieldRow, type RelatedRow } from "./claim.js";
 import { composePage, decisionPage, parseOptions, resultsPage, signBatchDetail, signDialogDetail, signerLabel, threadPage } from "./pages.js";
 import type { Surface, SurfaceSource } from "./surfaces.js";
@@ -293,6 +294,7 @@ export class Workbench {
         return [this.cfg.personName, k.hintName, `${k.hintName}-claims`, k.person.keyName, `${k.person.keyName}-claims`, k.person.keyId].filter((n) => n !== "" && n !== "-claims");
       },
       identityLine: async () => (hasKey(this.identity.person) && hasKey(this.identity.agent) ? (await this.identityShown()).text : undefined),
+      ownKeys: () => this.ownKeys(),
       ...(this.host.hostActions ? { host: this.host.hostActions } : {}),
     }, cfg.vendoredViewers, cfg.builtinPackage);
     // a session opened in a tab (11.12.): only with a host that opens tabs and a cockpit that lists session.open
@@ -1419,13 +1421,69 @@ export class Workbench {
     if (!row) return this.host.error("That message is no longer in the feed.");
     const ans = this.answers.filter((a) => a["answers"] === msg);
     const cannot = this.cannotSign(this.cfg.answerControl.kind);
-    this.host.showPanel(
-      `thread:${msg}`,
-      row["title"] ?? "Message",
-      threadPage(row, ans, nonce(), { answerable: ans.length === 0, ...(cannot ? { cannotSign: cannot } : {}), noted: notedOf(this.messages, msg).map((n) => `noted by ${signerLabel(n["from"], n["fromTier"])}${ageText(n["when"], Date.now()) ? ` · ${ageText(n["when"], Date.now())}` : ""}`), ...view }),
-      ans.length === 0 ? (m) => void this.onThreadIntent(row, m) : undefined,
-      !this.quiet,
-    );
+    const key = `thread:${msg}`;
+    const paint = (alsoWritten: string | undefined, reveal: boolean): void =>
+      this.host.showPanel(
+        key,
+        row["title"] ?? "Message",
+        threadPage(row, ans, nonce(), { answerable: ans.length === 0, ...(cannot ? { cannotSign: cannot } : {}), noted: notedOf(this.messages, msg).map((n) => `noted by ${signerLabel(n["from"], n["fromTier"])}${ageText(n["when"], Date.now()) ? ` · ${ageText(n["when"], Date.now())}` : ""}`), ...(alsoWritten ? { alsoWritten } : {}), ...view }),
+        ans.length === 0 ? (m) => void this.onThreadIntent(row, m) : undefined,
+        reveal,
+      );
+    const known = this.threadWriters.get(msg);
+    paint(known, !this.quiet);
+    if (known !== undefined) return;
+    // the page shows at once; the meta line gets " · in branch b, also written by …" when the message chained after another key's head
+    void this.alsoWrittenOf(msg).then((html) => {
+      this.threadWriters.set(msg, html);
+      if (html && this.host.openPanels().includes(key)) paint(html, false);
+    });
+  }
+
+  /** A message's chain note, read once per message (it never changes): the markup, or "" when there is none or it could not be read. */
+  private readonly threadWriters = new Map<string, string>();
+  private async alsoWrittenOf(msg: string): Promise<string> {
+    const hex = hexOfId(msg);
+    if (!hex) return "";
+    try {
+      const out = await this.t.ask({ query: "sparql", sparql: WRITERS_QUERY, bindTerms: { C: { type: "iri", value: iriOfHex(hex) } }, format: "sparql-results+json", timeoutSeconds: 90 });
+      const after = out.ok ? chainedAfter(rowsOf(out.value)) : undefined;
+      const place = after?.scopeLabel ?? after?.scope;
+      return after && place ? alsoWrittenHtml(after, this.ownKeys(), `in ${placeOf(place)}, `) : "";
+    } catch {
+      return "";
+    }
+  }
+
+  /**
+   * The note after a say whose claim chained onto another key's head (chain.headSigner). Another person's key is named from
+   * the trust ring (read only then); a ring that cannot be read leaves its short key id.
+   */
+  private async signedNote(chain: SayResult["chain"], signedWith: string): Promise<{ readonly text: string; readonly tone: "muted" | "warning" } | undefined> {
+    const note = signedIntoNote(chain, this.ownKeys(), {}, signedWith);
+    if (note?.tone !== "warning") return note;
+    try {
+      const g = await this.t.graph();
+      if (!g.ok) return note;
+      const names: Record<string, string> = {};
+      for (const [k, v] of Object.entries(g.value.names)) if (typeof v === "string") names[k] = v;
+      return signedIntoNote(chain, this.ownKeys(), names, signedWith) ?? note;
+    } catch {
+      return note;
+    }
+  }
+
+  /** The result toast: the window's own other key's note in the same words (information), another person's as a warning of its own. */
+  private showSigned(text: string, note: { readonly text: string; readonly tone: "muted" | "warning" } | undefined): void {
+    if (!note || note.tone === "muted") return this.host.info(note ? `${text}. ${note.text}.` : text);
+    this.host.info(text);
+    if (this.host.warn) this.host.warn(`${note.text}.`);
+    else this.host.info(`${note.text}.`);
+  }
+
+  /** The window's two keys by key id, for the notes that name "your person key" and "your agent key". */
+  private ownKeys(): OwnKeys {
+    return { person: this.identity.person.keyId, agent: this.identity.agent.keyId };
   }
 
   /** S2.3: the answer from the thread page, untrusted: checked, planned, shown in the dialog, then signed. */
@@ -1730,7 +1788,8 @@ export class Workbench {
     };
     try {
       const keptAsk = this.askKept(hex); // in parallel with the other asks; never rejects
-      const [fieldRows, relatedRows] = await this.working(`Reading claim ${short8(hex)}…`, () => Promise.all([read(FIELDS_QUERY, (r) => r), read(RELATED_QUERY, (r) => r)]));
+      // the writers read is a note only: one that fails leaves the page without it
+      const [fieldRows, relatedRows, writerRows] = await this.working(`Reading claim ${short8(hex)}…`, () => Promise.all([read(FIELDS_QUERY, (r) => r), read(RELATED_QUERY, (r) => r), read(WRITERS_QUERY, (r) => r).catch(() => [] as Row[])]));
       // one row per triple, and per related claim: a claim with two signers (or two titles) comes back once per binding.
       // The signers' labels are joined ("Requests by alice, bob"), the first title and template kept.
       const fieldAt = new Map<string, { row: Row; from: string[] }>();
@@ -1756,7 +1815,8 @@ export class Workbench {
       const withTitle: Row = { ...meta };
       const signed = await this.signedRowsOf(`sha256:${hex}`, meta["pred"], fields, await keptAsk);
       const key = `claim:${hex}`;
-      const base = { id: `sha256:${hex}`, meta: withTitle, fields, related, signed: signed.map((x) => x.row), slots: nodes.map((n) => ({ label: n.label, ...(n.description ? { description: n.description } : {}) })) };
+      const after = chainedAfter(writerRows);
+      const base = { id: `sha256:${hex}`, meta: withTitle, fields, related, ...(after ? { after, own: this.ownKeys() } : {}), signed: signed.map((x) => x.row), slots: nodes.map((n) => ({ label: n.label, ...(n.description ? { description: n.description } : {}) })) };
       // The package checks (claim-check entries) of this claim: the page is shown at once with "checking…" (or a fresh answer kept in memory);
       // each check then answers on its own and the page is drawn again. A check never blocks the page or an act.
       // (an e2e for this comes with a test package that declares a check, once the cockpit the harness pins knows the slot)
@@ -1927,17 +1987,20 @@ export class Workbench {
           break;
         }
         this.noteKept(out.value.id, out.value.kept);
+        // the claim chained onto another key's head: said with the result (the window's own other key muted, another person's as a warning)
+        const note = await this.signedNote(out.value.chain, p.value.keyRole === "person" ? this.identity.person.keyId : this.identity.agent.keyId);
+        if (note) this.host.log(`signed into a scope another key started: ${note.text}`);
         if (out.value.pending) {
           // Signed and stored, not yet committed: the next write commits it. Never sign it again.
           const text = `Signed ${out.value.id}, not yet committed (${out.value.pending.reason || out.value.pending.code}); the next write commits it`;
-          if (viaDialog) this.host.signOutcome(dialogId, true, text);
-          this.host.info(text);
+          if (viaDialog) this.host.signOutcome(dialogId, true, text, note);
+          this.showSigned(text, note);
           this.host.log(`signed, pending ${out.value.pending.code}: ${out.value.id}`);
           onSigned?.({ id: out.value.id, fields: p.value.fields });
           break;
         }
-        if (viaDialog) this.host.signOutcome(dialogId, true, `Signed ${out.value.id}`);
-        this.host.info(`Signed ${out.value.id}`);
+        if (viaDialog) this.host.signOutcome(dialogId, true, `Signed ${out.value.id}`, note);
+        this.showSigned(`Signed ${out.value.id}`, note);
         onSigned?.({ id: out.value.id, fields: p.value.fields });
         break;
       } catch (e) {

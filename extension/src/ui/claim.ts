@@ -7,6 +7,7 @@ import { HASH_STYLE, esc, pageShell, shortenHashes } from "./pages.js";
 import { ageText } from "./waiting.js";
 import { SIGNED_TEXT } from "./signed.js";
 import { placeChecks, withChecks, type ChecksState } from "./claim-checks.js";
+import { alsoWrittenHtml, type OwnKeys } from "./writers.js";
 
 const NS = "PREFIX nk: <https://kton.dev/v/>\nPREFIX dct: <http://purl.org/dc/terms/>\nPREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>\n";
 
@@ -147,6 +148,10 @@ export interface ClaimView {
   readonly slots?: ReadonlyArray<{ readonly label: string; readonly description?: string }>;
   /** the package checks that apply to the claim and what came of each (absent or empty: no section) */
   readonly checks?: ChecksState;
+  /** another key's head the claim chained after (src/ui/writers.ts chainedAfter): the scope line says who also wrote */
+  readonly after?: { readonly keyId: string; readonly name?: string };
+  /** the window's own keys: its other key is named as "your … key" */
+  readonly own?: OwnKeys;
 }
 
 // predicates of the claim itself (not its fields)
@@ -223,7 +228,8 @@ export function claimPage(v: ClaimView, nonce: string): string {
     esc(signer ?? "unknown signer"),
     ...(m["fromTier"] ? [esc(m["fromTier"])] : []),
     ...(age ? [`<span title="${esc(when ?? "")}">${esc(age)} ago</span>`] : []),
-    ...(scope ? [`scope ${esc(scope)}`] : []),
+    // the scope and the note are each one unit: a narrow page wraps before them, never inside
+    ...(scope ? [`<span class="nw">scope ${esc(scope)}</span>${v.after ? ` ${alsoWrittenHtml(v.after, v.own)}` : ""}`] : []),
   ].join(" · ");
   // closed or withdrawn, by what this window reads: a withdraws only from the claim's own signer (as the waiting list counts it), or a done that answers or closes it, by anyone
   const closer = v.related.find((r) => local(r.pred ?? "") === "withdraws" && r.s !== undefined && r.s === m["s"]) ?? v.related.find((r) => local(r.pred ?? "") === "done" && ["answers", "closes"].includes(local(r.p)));

@@ -90,7 +90,7 @@ export interface UiHost {
    * What became of the signature the sign dialog `dialogId` asked for, shown in that dialog only (S7.3: a timeout
    * shows as failed there, and the registry decides whether a claim exists).
    */
-  signOutcome(dialogId: string, ok: boolean, text: string): void;
+  signOutcome(dialogId: string, ok: boolean, text: string, note?: { readonly text: string; readonly tone: "muted" | "warning" }): void;
   /** Close a panel shown with showPanel (a sent compose form). */
   closePanel(key: string): void;
   /** `preselect`: the item the quick pick starts on (an item of `items`); Enter takes it */
@@ -121,6 +121,8 @@ export interface UiHost {
   /** Whether a run artifact's bytes hash to the sha256 its claim names: "ok", "no-folder" (no artifacts folder in this window), or why not. */
   verifyArtifact?(t: import("./artifacts.js").ArtifactTarget): Promise<"ok" | "no-folder" | { readonly why: string }>;
   info(text: string): void;
+  /** A warning toast (the warning colour's place); absent on a host without it: the controller says it with info. */
+  warn?(text: string): void;
   error(text: string): void;
   /** The local output channel (O7): ask calls and refused intents, never signed. */
   log(line: string): void;
