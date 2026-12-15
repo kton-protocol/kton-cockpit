@@ -20,6 +20,13 @@ time … Not a committed config value … On main: main's own scope. Detached he
 conflicts under git when both appended lines to the same `*.nekton.jsonl` (the unscoped file, or one scope's);
 MH decided the same day that merging to main stays a git step (no promote verb).
 
+Item 2 kept as drafted (MH 15.12.): a second signing key in one checkout joins the checkout key's branch scope;
+its claims carry the other-writer warning.
+
+Brought in line with MH's branch model (15.12., kton-coordination `MODEL-branches-scopes-main.md`): a branch's
+scope stays on its branch and is read from main through a source naming the branch; a branch's nekton never
+travels into main; main's own scopes are written on main. What keeps nekton out of a git merge is open (MH's D1).
+
 ## Context
 
 A claim that names no scope is signed unscoped and stored in `objects/unscoped.nekton.jsonl` (ADR-018 item 1);
@@ -45,15 +52,16 @@ is derived at run time, not stored.
    turns the rule on.
 
 2. **The branch's scope is `branch/<branch>`, seeded by the key that signs.** With the rule on, a claim that
-   names no scope is chained into the scope named `branch/<b>`, found in this order: a `branch/<b>` entry in
-   `claims.scopes`; the seed `branch/<b>` that the signing key made in this registry. Unlike `scopeNamed` (the
-   `install --as` rule, SPEC §8.7) it does not fall back to the seed the checkout's `nekton_key` made: a keyring
-   key on a branch where only the checkout's key has a scope would chain onto another key's head and carry the
-   other-writer line, which per-key scopes exist to avoid (amended 14.12. on kton-review F1 of #625, keeping to
-   the accepted Q2: "no other-writer warning, no fork"). One writer per scope,
+   names no scope is chained into the scope named `branch/<b>`, found by `scopeNamed` as any other name, in this
+   order: a `branch/<b>` entry in `claims.scopes`; the seed `branch/<b>` that the signing key made in this
+   registry; the one the checkout's `nekton_key` made (the `install --as` rule, SPEC §8.7). A second signing key in
+   one checkout (a keyring key, `--as`) with no seed of its own on the branch therefore joins the checkout key's
+   `branch/<b>`, and its claims carry the other-writer warning (SPEC §8.5) when they chain onto the other key's
+   head (MH 15.12.: kept as drafted). One writer per scope,
    as docs/scopes.md asks: two checkouts (or two keys that never shared a seed) on one branch each have their own
    `branch/<b>`, both labelled so (ADR-018 item 3: a label may name several graphs), and their files never
-   collide under git, on the branch or when it is merged. A reader gets "the branch's claims" by the label. No
+   collide under git on the branch. A reader gets "the branch's claims" by the label. A branch's scope stays on
+   its branch: main reads it through a `git` source naming the branch (ADR-027 item 9), never by merging it. No
    deterministic or shared seed is introduced: it would put several writers into one file, which conflicts under
    git exactly as the unscoped file does, and a seed whose `by` is not its signer is kernel business
    (PRINCIPLES.md 5).
@@ -108,22 +116,24 @@ is derived at run time, not stored.
 - A backend without the port is refused with the same code and its own parenthesis: "Not on a branch (repo.mode
   "local" has no branches): name a scope with --scope <name>, or turn claims.defaultScope off." (checking out a
   branch is no way out there).
-- The branch's scope is looked up by `claims.scopes`, then the signing key's own seed, and never by the checkout
-  key's (item 2): every key that signs on a branch, the checkout's and each keyring key, writes its own
-  `branch/<b>`, so no claim of the default carries the other-writer line. An explicit `--scope` keeps
-  `scopeNamed`'s order, the checkout key's seed included.
+- The branch's scope is looked up as `scopeNamed` looks up any name (item 2): `claims.scopes`, the signing key's
+  own seed, then the checkout key's. A keyring key that finds the checkout key's seed chains into it, and its
+  claim carries the other-writer line when the head is the other key's.
 - `claims.defaultScope` takes `"branch"` or nothing; another value is refused when the configuration loads.
-- A merge of a branch into main conflicts in no claim file (checked by a test over the fixture's remote), but
-  it conflicts in the store's numbering, `.kton/nekton/.seq`, whenever both sides wrote, with the rule or
-  without it. nekton calls `.seq` derived local state; the test takes main's side and the merged store then reads
-  both scopes and chains on. Whether `.seq` should be committed at all is a question for kton, not this ADR.
+- A branch's nekton does not travel into main (MH 15.12.). Nothing here keeps it out of a `git merge` today:
+  `say` commits `.kton/nekton/` on the branch, and a merge takes the whole tree. How it is kept out is MH's open
+  D1; this ADR neither makes such a merge safe nor tests one.
 
 ## Consequences
 
-- Merging a branch to main stays a git step without conflicts in claim files: each writer's branch scope is its
-  own file, new to main.
-- A branch has one scope per writer; the common single-writer branch has exactly one. A branch name used again
-  after merge and deletion finds its old scope (it is in the registry main carries) and continues its chain.
+- A branch's scope stays on its branch and is read, not merged: a reader on main sees it through a source naming
+  the branch, and main's own scopes are written on main. What keeps a branch's nekton out of a git merge into
+  main is open (D1); until it is decided, the claims of a branch reach main only by being read.
+- A branch has one scope per checkout (and per key that opened its own before the checkout's key had one); the
+  common single-writer branch has exactly one. A second signing key in one checkout joins the checkout key's
+  scope, and its claims carry the other-writer warning, which says so and refuses nothing.
+- Branches are not merged and deleted (MH 15.12.): a branch is a user's or lane's work and stays, and deleting
+  it deletes that work's nekton on purpose.
 - `expectHead` now applies to a claim without `--scope` when the rule is on: it is the branch scope's head.
 - No vocabulary and no security mechanism: `branch/` is a scope name, the rule applies the configuration.
 
@@ -167,24 +177,28 @@ ui-design reviewed the draft from the user side and answers the open questions b
   it ("claims go to your branch's scope: on/off", fix: the config line).
 - **Q2:** per signing key, provided every view and the recorder's story group scopes by the label `branch/<b>`
   and show one "branch <b>", never a list of session scopes. The per-checkout option's warning between sessions of
-  one checkout would be noise nobody can act on.
+  one checkout would be noise nobody can act on. MH decided 15.12. to keep item 2 as drafted: a second signing key
+  in one checkout joins the checkout key's branch scope, and its claims carry the other-writer warning.
 - **Q3:** the prefix stays fixed; views and tests rely on it.
-- **Q4:** a reused name continuing its old scope is acceptable; the story shows dates.
+- **Q4:** a reused name continuing its old scope is acceptable; the story shows dates. Overtaken by MH's branch
+  model (15.12.): branches are not merged and deleted, and a branch's scope never reaches main.
 - The wording of the seeding line and of `scope.nobranch` (items 3 and 4) is ui-design's.
 
 ## Open questions for MH
 
 Answered by MH's acceptance as drafted (14.12.), with ui-design's answers above: Q1 yes, and `cockpit init`
-writes the switch for a git repository (item 1); Q2 per signing key (a key with no seed of its own on the
-branch opens its own, whatever other keys hold; item 2); Q3 the prefix is fixed; Q4 a reused name continues
-its old scope. The questions as they were put:
+writes the switch for a git repository (item 1); Q2 per signing key, in item 2's lookup order (a key with no
+seed of its own on the branch joins the checkout key's, and its claims carry the other-writer warning; MH
+15.12.); Q3 the prefix is fixed; Q4 was answered "a reused name continues its old scope", overtaken 15.12.
+(branches are not merged and deleted; a branch's nekton never reaches main). The questions as they were put:
 
 1. **Opt-in switch (`claims.defaultScope: "branch"`) instead of a default change** — accepted as the way in?
    And should `cockpit init` write it for a new git repository?
-2. **Per signing key or per checkout.** As proposed, each signing key seeds its own `branch/<b>` (no
-   other-writer warning, no fork). The recorder signs as session keys (ADR-019), so a branch gets one scope per
+2. **Per signing key or per checkout.** As proposed, each signing key seeds its own `branch/<b>` (~~no
+   other-writer warning, no fork~~; struck by MH 15.12.: a second key in one checkout joins the checkout key's
+   scope and carries the warning). The recorder signs as session keys (ADR-019), so a branch gets one scope per
    session. The alternative: the checkout's `nekton_key` seeds, every key of the checkout chains into it (one
    scope per checkout and branch), and the other-writer warning then fires between sessions of one checkout.
 3. **The name prefix `branch/`** — fixed, or a pattern in the switch (`"branch/{branch}"`)?
-4. **A branch name reused after merge** continues the old scope (item 2). Acceptable, or should the seed carry
-   the commit the branch started from?
+4. ~~**A branch name reused after merge** continues the old scope (item 2). Acceptable, or should the seed carry
+   the commit the branch started from?~~ (overtaken by MH's branch model, 15.12.: no merge-and-delete).

@@ -192,7 +192,7 @@ func TestInstall_TakesNoBranchScope(t *testing.T) {
 	}
 }
 
-// A batch whose claims two keys sign opens two scopes of the branch, and the line is said once all the same.
+// A batch whose claims two keys sign, the keyring key first, opens two scopes of the branch, and the line is said once all the same.
 func TestShellSay_ABatchOfTwoKeysSaysTheStartOnce(t *testing.T) {
 	ring := t.TempDir()
 	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
@@ -208,7 +208,8 @@ func TestShellSay_ABatchOfTwoKeysSaysTheStartOnce(t *testing.T) {
 	r.Use(t)
 	subj := "sha256:" + strings.Repeat("d", 64)
 	file := filepath.Join(t.TempDir(), "claims.jsonl")
-	// Each key finds no seed of its own on main and opens one (ADR-031 item 2).
+	// user-b first: the checkout's key then finds no seed of its own and opens one (the other order joins the
+	// checkout's, SPEC §8.7).
 	os.WriteFile(file, []byte(`{"template": "working-on", "subject": "`+subj+`", "as": "user-b", "fields": {"step": "b"}}`+"\n"+
 		`{"template": "working-on", "subject": "`+subj+`", "fields": {"step": "a"}}`+"\n"), 0o644)
 	stdout, stderr, code := r.CockpitSplit(t, "say", "--batch", file)
