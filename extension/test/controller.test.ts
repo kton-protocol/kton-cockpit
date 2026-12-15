@@ -336,30 +336,64 @@ test("S2.1/S2.2: Home counts decisions and open messages; Inbox leaves out answe
   assert.match(h.panels.at(-1)?.html ?? "", /data-testid="claim-id">sha256:2{64}</);
 });
 
-test("S2.3/S2.6: answer with done through the dialog with the person key; Cancel keeps the text and signs nothing", async () => {
-  const { t, h, wb } = await setup();
+/** threads@1's posts and closes, as the cockpit lists them (ADR-035: an answer replies on the thread or ends it) */
+const THREAD_TEMPLATES: TemplateInfo[] = [
+  { name: "posts", fields: { text: { type: "string", required: true }, to: { type: "string" }, kind: { type: "string" }, title: { type: "string" }, cites: { type: "ref" } } },
+  { name: "closes", fields: { outcome: { type: "string", required: true }, text: { type: "string" }, ref: { type: "string" } } },
+];
+
+test("S2.3/S2.6 (ADR-035): an answer replies on the thread (a post of kind answer) or ends it (closes), through the dialog with the person key; Cancel keeps the text and the choice and signs nothing", async () => {
+  const t = new FakeTransport();
+  t.templateList = [...TEMPLATES, ...THREAD_TEMPLATES];
+  const { h, wb } = await setup({}, t);
   wb.openThread(M1);
   const page = h.panels.at(-1);
   assert.ok(page?.onMessage, "an open message can be answered");
   assert.match(page?.html ?? "", /data-testid="answer-form"/);
+  assert.match(page?.html ?? "", /value="reply" data-testid="answer-reply" checked/, "a reply is the default");
   const row = { msg: M1, title: "Check the notes" };
-  const answer = { kind: "sign", about: sha("2"), fields: { answers: sha("2"), outcome: "Checked; fine." } };
+  const reply = { kind: "sign", about: sha("2"), fields: { text: "Checked; fine.", end: "" } };
   h.confirmAnswer = false;
-  assert.equal(await wb.onThreadIntent(row, answer), "cancelled");
+  assert.equal(await wb.onThreadIntent(row, reply), "cancelled");
   assert.equal(t.says.length, 0);
   assert.match(h.panels.at(-1)?.html ?? "", /Checked; fine\./, "the draft is kept");
   h.confirmAnswer = true;
-  assert.equal(await wb.onThreadIntent(row, answer), "signed");
-  assert.deepEqual(t.says[0], { template: "done", subject: sha("2"), fields: { answers: sha("2"), outcome: "Checked; fine." }, as: "qa-decider" });
-  assert.match(h.dialogs.at(-1)?.detail ?? "", /Template: done/);
+  assert.equal(await wb.onThreadIntent(row, reply), "signed");
+  assert.deepEqual(t.says[0], { template: "posts", subject: sha("2"), fields: { kind: "answer", text: "Checked; fine." }, as: "qa-decider" });
+  assert.match(h.dialogs.at(-1)?.detail ?? "", /Template: posts/);
+  const end = { kind: "sign", about: sha("2"), fields: { text: "Done here.", end: "yes" } };
+  h.confirmAnswer = false;
+  assert.equal(await wb.onThreadIntent(row, end), "cancelled");
+  assert.match(h.panels.at(-1)?.html ?? "", /value="end" data-testid="answer-end" checked/, "the choice is kept with the draft");
+  h.confirmAnswer = true;
+  assert.equal(await wb.onThreadIntent(row, end), "signed");
+  assert.deepEqual(t.says[1], { template: "closes", subject: sha("2"), fields: { outcome: "Done here." }, as: "qa-decider" });
 });
 
-test("S2.3: an empty outcome is named on the page; no dialog", async () => {
+test("S2.3 (ADR-035): a post on a thread is answered about the thread's root; a thread closed ends every message on it", async () => {
+  const t = new FakeTransport();
+  t.templateList = [...TEMPLATES, ...THREAD_TEMPLATES];
+  const POST = iri("d");
+  t.answers["N messages"] = [...(t.answers["N messages"] ?? []), { msg: POST, kind: "https://kton.dev/v/threads/posts", thread: M1, area: "qa", title: "A question", text: "which notes?", from: "qa-requestor-claims", fromTier: "self", when: "2026-11-18T09:30:00Z" }];
+  const { h, wb } = await setup({}, t);
+  assert.deepEqual((h.trees["inbox"] ?? []).map((n) => n.label).sort(), ["A question", "Check the notes"]);
+  wb.openThread(POST);
+  assert.match(h.panels.at(-1)?.html ?? "", new RegExp(`about:"${sha("2")}"`), "the page answers about the thread's root");
+  h.confirmAnswer = true;
+  assert.equal(await wb.onThreadIntent({ msg: POST }, { kind: "sign", about: sha("d"), fields: { text: "x" } }), "failed", "about the post itself is refused: an answer is about the thread");
+  assert.equal(await wb.onThreadIntent({ msg: POST }, { kind: "sign", about: sha("2"), fields: { text: "notes 1.2" } }), "signed");
+  assert.equal(t.says.at(-1)?.subject, sha("2"));
+  t.answers["N answers"] = [...(t.answers["N answers"] ?? []), { d: iri("c"), answers: M1, outcome: "done", s: agentIri(PKID), by: "qa-decider-claims", byTier: "self" }];
+  await wb.refresh();
+  assert.deepEqual(openIn(h.trees["inbox"]).map((n) => n.id), [], "the thread's closes ends the root and the post on it");
+});
+
+test("S2.3: an empty answer text is named on the page; no dialog", async () => {
   const { t, h, wb } = await setup();
-  assert.equal(await wb.onThreadIntent({ msg: M1 }, { kind: "sign", about: sha("2"), fields: { answers: sha("2"), outcome: "  " } }), "failed");
+  assert.equal(await wb.onThreadIntent({ msg: M1 }, { kind: "sign", about: sha("2"), fields: { text: "  " } }), "failed");
   assert.equal(h.dialogs.length, 0);
   assert.equal(t.says.length, 0);
-  assert.match(h.panels.at(-1)?.html ?? "", /data-testid="answer-error">outcome is required/);
+  assert.match(h.panels.at(-1)?.html ?? "", /data-testid="answer-error">text is required/);
 });
 
 test("S2.5/S2.6: compose blocks Send while a required field is empty and names it; Cancel keeps the draft; Sign sends it", async () => {

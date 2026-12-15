@@ -152,10 +152,14 @@ ${cannot ? `<div class="error" data-testid="cannot-sign">${esc(cannot)}</div>` :
 
 export interface ThreadView {
   readonly cannotSign?: string;
-  /** The message is still open: it can be answered with the closing template (S2.3). */
+  /** The message is still open: it can be answered on its thread, by a reply or by ending the thread (S2.3, ADR-035). */
   readonly answerable?: boolean;
+  /** what an answer is about: the thread's root (absent: the message itself) */
+  readonly about?: string;
   /** An answer text kept after a cancelled dialog. */
   readonly draft?: string;
+  /** the kept answer ends the thread (else it replies) */
+  readonly end?: boolean;
   readonly error?: string;
   /** "noted by <signer label> · 2 h": who noted the message (muted, under its text) */
   readonly noted?: readonly string[];
@@ -164,14 +168,17 @@ export interface ThreadView {
 /** Screen 2: one message, what answered it, and (while open) the answer form. */
 export function threadPage(row: Row, answers: readonly Row[], nonce: string, view: ThreadView = {}): string {
   const id = idOf(row["msg"] ?? "");
+  const about = view.about ?? id;
   const ans = answers
-    .map((a) => `<div class="box" data-testid="answer"><b>${esc(kindOf(a["kind"] ?? "done"))}</b> · ${esc(signerLabel(a["by"], a["byTier"]))} · ${esc(a["when"] ?? "")}<div>${esc(a["outcome"] ?? a["text"] ?? "")}</div></div>`)
+    .map((a) => `<div class="box" data-testid="answer"><b>${esc(a["kind"] ? kindOf(a["kind"]) : "closed")}</b> · ${esc(signerLabel(a["by"], a["byTier"]))} · ${esc(a["when"] ?? "")}<div>${esc(a["outcome"] ?? a["text"] ?? "")}</div></div>`)
     .join("");
+  // ADR-035: a reply on the thread (the default) or the thread's end, the person's choice; the wording is ui-design's
   const form = view.answerable
     ? `<div class="box" data-testid="answer-form"><b>Answer</b>
-<label class="field"><span>Outcome (required)</span><textarea id="outcome" rows="3" data-testid="answer-outcome">${esc(view.draft ?? "")}</textarea></label>
+<div role="radiogroup"><label><input type="radio" name="answer-mode" value="reply" data-testid="answer-reply"${view.end ? "" : " checked"}> Reply</label> <label><input type="radio" name="answer-mode" value="end" data-testid="answer-end"${view.end ? " checked" : ""}> End the thread</label></div>
+<label class="field"><span>Text (required)</span><textarea id="outcome" rows="3" data-testid="answer-outcome">${esc(view.draft ?? "")}</textarea></label>
 ${view.error ? `<div class="error" data-testid="answer-error">${esc(view.error)}</div>` : ""}
-<button id="answer" data-testid="answer-send"${view.cannotSign ? " disabled" : ""}>Answer with done…</button>
+<button id="answer" data-testid="answer-send"${view.cannotSign ? " disabled" : ""}>Answer…</button>
 ${view.cannotSign ? `<div class="error" data-testid="cannot-sign">${esc(view.cannotSign)}</div>` : '<div class="muted">Answering opens the sign dialog.</div>'}</div>`
     : "";
   const body = `<h1>${esc(row["title"] ?? "Message")}</h1>
@@ -181,7 +188,7 @@ ${(view.noted ?? []).map((n) => `<div class="muted" data-testid="noted">${esc(n)
 ${row["why"] ? `<div class="muted">Why: ${esc(row["why"])}</div>` : ""}
 <h2>Answers</h2>${ans || '<div class="muted">No answer yet.</div>'}${form}`;
   const script = view.answerable
-    ? `const vscode=acquireVsCodeApi();document.getElementById('answer').addEventListener('click',()=>vscode.postMessage({kind:'sign',about:${JSON.stringify(id)},fields:{answers:${JSON.stringify(id)},outcome:document.getElementById('outcome').value}}));`
+    ? `const vscode=acquireVsCodeApi();document.getElementById('answer').addEventListener('click',()=>vscode.postMessage({kind:'sign',about:${JSON.stringify(about)},fields:{text:document.getElementById('outcome').value,end:document.querySelector('input[name=answer-mode]:checked')?.value==='end'?'yes':''}}));`
     : "";
   return page(row["title"] ?? "Message", body, nonce, script);
 }

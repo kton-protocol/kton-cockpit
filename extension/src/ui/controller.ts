@@ -63,8 +63,15 @@ export interface WorkbenchConfig {
   };
   /** the timers of a decision click (its slow waits and the 30 s notice); absent: the real clock */
   readonly clickClock?: import("../poll.js").Clock;
-  /** The control a message is answered with (S2: a person-key decision through the dialog). */
-  readonly answerControl: ControlInfo;
+  /**
+   * How a message is answered (S2: a person-key decision through the dialog), ADR-035: on its thread, with templates of
+   * the package the message came from: a reply (the default) or the thread's end. `text` names the template field the
+   * person's text goes into; `fields` are set as they are.
+   */
+  readonly answerTemplates: {
+    readonly reply: { readonly template: string; readonly text: string; readonly fields: Readonly<Record<string, string>> };
+    readonly end: { readonly template: string; readonly text: string; readonly fields: Readonly<Record<string, string>> };
+  };
   /**
    * Trust tiers whose signers are persons (review check 7): a decision counts only when it is signed by
    * this window's person key or by a signer of one of these tiers. Any other signer's claim is a record.
@@ -144,7 +151,8 @@ export interface WorkbenchConfig {
 
 export const DEFAULT_CONFIG: WorkbenchConfig = {
   queries: { proposals: "proposals", decides: "decides", messages: "messages", answers: "answers" },
-  answerControl: { package: "workbench", name: "answer", template: "done", kind: "decision" },
+  // threads@1 declares no controls: its templates, as ADR-035 section 5 names them (a reply is a post of kind answer)
+  answerTemplates: { reply: { template: "posts", text: "text", fields: { kind: "answer" } }, end: { template: "closes", text: "outcome", fields: {} } },
   personTiers: [],
   personName: "",
   pollSeconds: 30,
@@ -1187,10 +1195,11 @@ export class Workbench {
       this.host.setTree("inbox", [{ ...none, id: "nodata-inbox" }]);
       return;
     }
-    const answered = new Set(this.answers.map((a) => a["answers"]).filter((x): x is string => !!x));
+    // a closing claim ends the message it is about and, about a thread's root, every message on that thread
+    const answered = new Set(this.answers.map((a) => a["answers"]).filter((x): x is string => !!x).map(idOf));
     const inSurface = this.areaFilter();
     // a withdrawal is no open message: it ends a request and its answers, and says nothing to answer
-    const open = this.messages.filter((m) => !answered.has(m["msg"] ?? "") && inSurface(m["area"]) && kindOf(m["kind"] ?? "") !== "withdraws" && !isNoted(m));
+    const open = this.messages.filter((m) => !answered.has(idOf(m["msg"] ?? "")) && !answered.has(this.threadOf(m)) && inSurface(m["area"]) && kindOf(m["kind"] ?? "") !== "withdraws" && !isNoted(m));
     const decisions = this.openDecisions().filter((d) => inSurface(d["area"]));
     this.host.setTree("home", this.homeNodes(open, decisions));
     // an empty Inbox says so: a blank pane cannot be told from a broken one, nor from a window without the packages
@@ -1477,36 +1486,74 @@ export class Workbench {
       }));
   }
 
-  openThread(msg: string, view: { draft?: string; error?: string } = {}): void {
+  /** The thread a message is on (its root: the message itself when it opens one), as a claim id. */
+  private threadOf(row: Row): string {
+    const thread = row["thread"] || this.messages.find((m) => m["msg"] !== undefined && m["msg"] === row["msg"])?.["thread"];
+    return idOf(thread || row["msg"] || "");
+  }
+
+  /** The closing claims of a message: those about it or about its thread (ADR-035: a thread ends with its closes). */
+  private closersOf(row: Row): Row[] {
+    const msg = row["msg"] ?? "";
+    const thread = this.threadOf(row);
+    return this.answers.filter((a) => a["answers"] !== undefined && (a["answers"] === msg || idOf(a["answers"]) === thread));
+  }
+
+  /** The package a message came from (its query's provider), for a row of the feed or one drawn before the last poll. */
+  private messagePackage(row: Row): string | undefined {
+    const fed = this.messages.find((m) => m["msg"] !== undefined && m["msg"] === row["msg"]);
+    return this.provider.get(row) ?? (fed ? this.provider.get(fed) : undefined);
+  }
+
+  /** Why this window cannot answer a message, or undefined. */
+  private cannotAnswer(row: Row): string | undefined {
+    return this.cannotSign("decision") ?? (this.messagePackage(row) === undefined ? "This message comes from no admitted package here, so there is nothing to answer it with." : undefined);
+  }
+
+  openThread(msg: string, view: { draft?: string; error?: string; end?: boolean } = {}): void {
     const row = this.messages.find((m) => m["msg"] === msg);
     if (!row) return this.host.error("That message is no longer in the feed.");
-    const ans = this.answers.filter((a) => a["answers"] === msg);
-    const cannot = this.cannotSign(this.cfg.answerControl.kind);
+    const ans = this.closersOf(row);
+    const cannot = this.cannotAnswer(row);
     this.host.showPanel(
       `thread:${msg}`,
       row["title"] ?? "Message",
-      threadPage(row, ans, nonce(), { answerable: ans.length === 0, ...(cannot ? { cannotSign: cannot } : {}), noted: notedOf(this.messages, msg).map((n) => `noted by ${signerLabel(n["from"], n["fromTier"])}${ageText(n["when"], Date.now()) ? ` · ${ageText(n["when"], Date.now())}` : ""}`), ...view }),
+      threadPage(row, ans, nonce(), { answerable: ans.length === 0, about: this.threadOf(row), ...(cannot ? { cannotSign: cannot } : {}), noted: notedOf(this.messages, msg).map((n) => `noted by ${signerLabel(n["from"], n["fromTier"])}${ageText(n["when"], Date.now()) ? ` · ${ageText(n["when"], Date.now())}` : ""}`), ...view }),
       ans.length === 0 ? (m) => void this.onThreadIntent(row, m) : undefined,
       !this.quiet,
     );
   }
 
-  /** S2.3: the answer from the thread page, untrusted: checked, planned, shown in the dialog, then signed. */
+  /**
+   * S2.3: the answer from the thread page, untrusted: checked, planned, shown in the dialog, then signed. ADR-035: on the
+   * message's thread, with the templates of the package it came from: a reply (default), or the thread's end when the
+   * page says `end`.
+   */
   async onThreadIntent(row: Row, raw: unknown): Promise<SignResult> {
-    const id = idOf(row["msg"] ?? "");
-    const ctx: SlotContext = { subject: { id, kind: "claim" }, identityName: this.identity.hintName };
+    const thread = this.threadOf(row);
+    const ctx: SlotContext = { subject: { id: thread, kind: "claim" }, identityName: this.identity.hintName };
     const intent = checkIntent(raw, THREAD_ENTRY, ctx);
     if (!intent.ok || intent.value.kind !== "sign") {
       this.host.log(`refused intent: ${intent.ok ? "not a sign intent" : `${intent.refusal.reason}: ${intent.refusal.detail}`}`);
       return "failed";
     }
-    const outcome = intent.value.fields["outcome"] ?? "";
-    if (!outcome.trim()) {
-      this.openThread(row["msg"] ?? "", { error: "outcome is required" });
+    const end = intent.value.fields["end"] === "yes";
+    const text = intent.value.fields["text"] ?? "";
+    if (!text.trim()) {
+      this.openThread(row["msg"] ?? "", { error: "text is required", end });
       return "failed";
     }
-    const r = await this.signThroughDialog(intent.value, this.cfg.answerControl, `Answer: ${row["title"] ?? id}`);
-    if (r === "cancelled") this.openThread(row["msg"] ?? "", { draft: outcome });
+    const pkg = this.messagePackage(row);
+    if (pkg === undefined) {
+      this.signRefused("Not signed: this message comes from no admitted package here, so there is nothing to answer it with.");
+      return "failed";
+    }
+    const how = end ? this.cfg.answerTemplates.end : this.cfg.answerTemplates.reply;
+    const control: ControlInfo = { package: pkg, name: end ? "end" : "reply", template: how.template, kind: "decision" };
+    const tpl = templateFor(control, this.templates);
+    const fields = Object.fromEntries(Object.entries({ ...how.fields, [how.text]: text }).filter(([k]) => !tpl || tpl.fields[k] !== undefined));
+    const r = await this.signThroughDialog({ kind: "sign", about: thread, fields }, control, `${end ? "End the thread" : "Answer"}: ${row["title"] ?? thread}`);
+    if (r === "cancelled") this.openThread(row["msg"] ?? "", { draft: text, end });
     return r;
   }
 
