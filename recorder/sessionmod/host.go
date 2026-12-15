@@ -42,6 +42,10 @@ func Open(home string, a Adapter) (*Host, error) {
 	if c.Tmux == "" {
 		c.Tmux = "kton-session"
 	}
+	// claude runs with the home's env (run, Open), so it keeps its transcripts under that HOME: look there too
+	if ca, ok := a.(ClaudeAdapter); ok && ca.Home == "" && c.Env["HOME"] != "" {
+		a = ClaudeAdapter{Home: c.Env["HOME"]}
+	}
 	return &Host{Home: home, Adapter: a, Config: c}, nil
 }
 
