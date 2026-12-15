@@ -9,6 +9,7 @@
 #   IMPROVE_USER_B_TOKEN_FILE
 #   IMPROVE_CLI               the improve CLI (imp.sh)
 #   IMPROVE_TOOLS             repo.improve.tools as JSON: Rscript and nmfe75 mapped to run-server tools
+#                             (T11 runs real NONMEM on the nmfe75 tool: bind its dataset variable to $DATA if it has one)
 #   COCKPIT_IMPROVE           the cockpit-improve binary (with the recorder module linked)
 # The run's root stays in improve afterwards (deleting it is the server owner's).
 
@@ -248,7 +249,54 @@ if wanted T10; then begin T10 "in-place edit of a checked-out model"
   end_
 fi
 
-if wanted T11; then skip T11 "the cockpit-improve nmfe75 shim runs NONMEM; not in this fixture yet (C3, C4)"; fi
+# shim_run <user> <dir> <control stream>: NONMEM through the cockpit-improve nmfe75 shim (it runs on the run server's
+# nmfe75 tool and plays the outputs back here); prints "<foton> <step>" of the run, from the shim's executed.json
+shim_run() {
+  local u=$1 d=$2 ctl=$3
+  ( cd "$d" && ci "$u" nmfe75 "$ctl" "${ctl%.ctl}.lst" ) >"$WORK/shim.out" 2>&1 || { cat "$WORK/shim.out" >&2; return 1; }
+  python3 -I - "$d/.kton/local/improve/executed.json" "$ctl" <<'PY'
+import json, sys
+runs = [r for r in json.load(open(sys.argv[1])) if sys.argv[2] in r.get("command", "")]
+r = runs[-1] if runs else {}
+print(r.get("fotonId", ""), (r.get("entity") or r.get("step") or "").split(":")[-1])
+PY
+}
+
+if wanted T11; then begin T11 "the shim after a check-out"
+  # a real NONMEM run (the shim runs on the run server's nmfe75 tool): a small dataset published by a data step,
+  # then run1 through the shim by user-a
+  ( cd "$A" && mkdir -p R models/t11 && cat > R/t11_data.R <<'R' && cat > models/t11/run1.ctl <<'NM'
+dir.create("data/derived", recursive = TRUE, showWarnings = FALSE)
+d <- expand.grid(TIME = c(0.5, 1, 2, 4, 8), ID = 1:4)
+d$DV <- round(10 * exp(-(0.2 + 0.05 * d$ID) * d$TIME) * (1 + 0.03 * sin(7 * d$ID + d$TIME)), 4)
+write.csv(d[, c("ID", "TIME", "DV")], "data/derived/t11.csv", row.names = FALSE, quote = FALSE)
+R
+$PROBLEM t11 base
+$INPUT ID TIME DV
+$DATA data/derived/t11.csv IGNORE=@
+$PRED
+ CL = THETA(1) * EXP(ETA(1))
+ IPRED = 10 * EXP(-CL * TIME)
+ Y = IPRED + EPS(1)
+$THETA (0.01, 0.3, 5)
+$OMEGA 0.1
+$SIGMA 0.05
+$ESTIMATION METHOD=1 MAXEVAL=999 PRINT=0 NOABORT
+NM
+  )
+  T11DATA=$(ipub user-a "$A" "Rscript R/t11_data.R" R/t11_data.R data/derived/t11.csv)
+  read -r T11RUN1 T11STEP1 <<<"$(shim_run user-a "$A" models/t11/run1.ctl)"
+  then_ core "the data step and user-a's run1 (through the shim) are fotons" test -n "$T11DATA" -a -n "$T11RUN1" -a -n "$T11STEP1"
+  fresh_bi
+  then_ recorder "user-b checks out run1 with its dataset" runs "$B" $RI checkout "$T11RUN1"
+  sed -i 's/^\$THETA (0.01, 0.3, 5)/$THETA (0.01, 0.5, 5)/' "$B/models/t11/run1.ctl"
+  read -r T11V2 T11STEP2 <<<"$(shim_run user-b "$B" models/t11/run1.ctl)"
+  then_ "$IMP (C4)" "the shim runs the changed run1: the checked-out dataset is not refused" test -n "$T11V2" -a -n "$T11STEP2"
+  then_ recorder "the run's listing came back" test -s "$B/models/t11/run1.lst"
+  then_ "$IMP (C3)" "the new run's step is a version of user-a's run1 (not a root)" descends "$B" user-b "$T11STEP2" "$T11STEP1"
+  then_ "$IMP" "tree --check: every link and parent as recorded" sh -c "cd '$B' && as-user-b tree --check > '$WORK/check.out' 2>&1; grep -q ' 0 mismatch' '$WORK/check.out' || { cat '$WORK/check.out'; exit 1; }"
+  end_
+fi
 
 if wanted T12; then begin T12 "a newer version of what is checked out"
   fresh_bi

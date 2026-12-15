@@ -44,7 +44,8 @@ step; user-b sets up the same root per case, rebuilds records only (`cockpit-imp
 checks out with `cockpit-improve recorder`, naming user-a's fotons (the improve backend's Resolver finds the
 records rebuilt from them). Where git checks commits and branches, improve checks the steps' parents in the
 tree (`cockpit-improve tree`) and the manifest's improve step and tree. T19 is git only (improve decides who
-reads a step); T11 needs the improve NONMEM shim. Results go to `results/RESULTS-improve.md`; **owner**
+reads a step); T11 runs real NONMEM: user-a's run1 goes through `cockpit-improve nmfe75` (the run server's
+`nmfe75` tool), user-b checks it out and reruns it changed through the shim. Results go to `results/RESULTS-improve.md`; **owner**
 `kton-cockpit-improve` is the improve backend, with its request (C1-C6, M1-M3) in brackets.
 
 Nothing about the server is in this repository; it comes from the environment:
@@ -55,7 +56,7 @@ Nothing about the server is in this repository; it comes from the environment:
 | `IMPROVE_PARENT` | an existing folder; each run creates a fresh root below it, which stays afterwards |
 | `IMPROVE_USER_A_TOKEN_FILE`, `IMPROVE_USER_B_TOKEN_FILE` | improve-login token files of two people; each refreshes itself, so one process at a time |
 | `IMPROVE_CLI` | the improve CLI (`imp.sh`) |
-| `IMPROVE_TOOLS` | `repo.improve.tools` as JSON, mapping `Rscript` and `nmfe75` to run-server tools |
+| `IMPROVE_TOOLS` | `repo.improve.tools` as JSON, mapping `Rscript` and `nmfe75` to run-server tools; a NONMEM tool with a `dataset` variable needs `"variables": {"dataset": "$DATA"}` on `nmfe75` |
 | `COCKPIT_IMPROVE` | a `cockpit-improve` binary that links the recorder module |
 
 Needs `Rscript` as well. Without these every case is a SKIP naming what is missing.
