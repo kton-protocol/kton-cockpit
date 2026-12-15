@@ -3147,7 +3147,15 @@ A connection MAY ask for events: `initialize` with `events: true` or `{since, in
 notifications (no id), of what changed in the registries this repository reads, whoever changed them:
 - `events/published {ids, cursor, truncated?}`: steps new in the repository's own registry;
 - `events/said {ids, claims, cursor, truncated?}`: claims new in it, each entry `{id, scope: {seed, label},
-  template, predicate, about, signers}`;
+  template, predicate, about, signers}`. `label` is the scope's label by the rule an answer's `scopeLabel` follows
+  (§9.6: the seed read over the union and verified against this repository's tiers), empty when the seed is not
+  held, does not read or is no tier's, so what an unverified seed says reaches no event; `seed` is named either way.
+  A seed whose verification fails does not stop the events: its claim is sent with `seed` and an empty `label`, and
+  an ask in that scope says why (§9.6 refuses it). A label read is kept for the connection and named again by
+  `indexMoved`'s `scopes`, so a trust change while a connection lasts relabels nothing until the next connection; one
+  whose verification failed is not kept, and the scope's next claim reads it again
+  (`TestEvents_AnUntrustedSeedLabelsNoSaidClaim`, `TestEvents_ATrustedSeedLabelsASaidClaim`,
+  `TestEvents_AVerifyFailureLeavesTheLabelUnreadNotTheEvent`);
 - `events/sourcePulled {source, newIds, head?, from?, to?, cursor}`: a federation source holds records it did not
   hold, `newIds` of them; `from` and `to` say where the pulls recorded since the source's last `sourcePulled` moved it
   (whoever pulled; `to` absent when no recorded pull moved it, `from` also for a first clone). Only each source's last

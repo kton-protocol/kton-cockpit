@@ -24,6 +24,15 @@
   or no tier's gives no label. Two keys' `branch/<b>` carry two ids and one label. An unscoped claim has no
   `scopeLabel`; the text answer is unchanged. Go: `(*Cockpit).ScopeLabel(ctx, id)` answers one scope id's label.
 
+### Fixed
+
+- **serve's events label a scope only from a verified seed** (SPEC §12.5): `events/said` (and `indexMoved`'s
+  `scopes`) took a scope's `label` from its seed's name without verifying the seed against this repository's
+  tiers, so an untrusted seed's name reached the events. The label now follows the rule of an answer's
+  `scopeLabel` (SPEC §9.6): empty when the seed is not held, not readable or no tier's; the seed is still named. A seed
+  whose verification fails does not stop the events: its claim goes out without a label, the label is not kept,
+  and the scope's next claim reads it again.
+
 ## v0.5.31 — 2026-12-14
 
 Modules and reading past. A module may propose a publish's corpus when none is given (ADR-032, proposed; #633),
