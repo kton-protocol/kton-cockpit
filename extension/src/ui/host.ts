@@ -136,7 +136,7 @@ export interface UiHost {
   compareSigned?(a: { readonly title: string; readonly name: string; readonly hex: string; readonly bytes: Buffer; readonly working: string; readonly beside: boolean }): Promise<string>;
   /** Run `work` while a visible, non-blocking "working" notice shows `title` (VS Code: a progress notification). */
   progress?<T>(title: string, work: () => Promise<T>): Promise<T>;
-  /** A short message in the status bar, gone after a few seconds; no toast. */
+  /** A short message in the status bar, gone after a few seconds; no toast. A new one replaces it; an empty text clears it. */
   statusMessage?(text: string): void;
   /** A warning message (a refused act the person should read). */
   warning?(text: string): void;

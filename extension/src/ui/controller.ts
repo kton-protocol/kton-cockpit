@@ -62,6 +62,8 @@ export interface WorkbenchConfig {
   };
   /** The control a decision is signed with (O1: kind decision → person key, dialog). */
   readonly decideControl: ControlInfo;
+  /** the timers of a decision click (its slow waits and the 30 s notice); absent: the real clock */
+  readonly clickClock?: import("../poll.js").Clock;
   /** The control a message is answered with (S2: a person-key decision through the dialog). */
   readonly answerControl: ControlInfo;
   /** Templates that are decisions when signed from the command palette; all others are records. */
@@ -198,6 +200,15 @@ export const QUIET_TICKS = 4;
 /** When a decision's condition must hold, when its template does not list the values itself. */
 export const CONDITION_WHEN = ["before-rerun", "before-gate", "before-merge"] as const;
 type SignResult = "signed" | "cancelled" | "failed";
+/** A decision click's waits (Workbench.clickWaits); NO_WAITS: a signature that is not a click. */
+interface ClickWaits {
+  wait<T>(what: string, p: Promise<T>): Promise<T>;
+  shown(): void;
+  end(): void;
+}
+/** the real clock, its timers never keeping the process alive (a click's notice is no reason to stay) */
+const UNREF_CLOCK = { ...realClock, setTimeout: (fn: () => void, ms: number): unknown => { const t = setTimeout(fn, ms); (t as { unref?: () => void }).unref?.(); return t; } };
+const NO_WAITS: ClickWaits = { wait: (_what, p) => p, shown: () => undefined, end: () => undefined };
 
 export class Workbench {
   private proposals: Row[] = [];
@@ -896,10 +907,8 @@ export class Workbench {
 
   /** The background read of the template list; a signature waits for it (a plan is made against the cockpit's own list). */
   private tplPending: Promise<void> | undefined;
-  /** the start's template read is over (read or failed) */
-  private tplRead = false;
   private templatesReady(): Promise<void> | undefined {
-    if (this.cfg.startup && !this.tplPending) this.tplPending = this.refreshKeptTemplates(this.cfg.startup).finally(() => void (this.tplRead = true));
+    if (this.cfg.startup && !this.tplPending) this.tplPending = this.refreshKeptTemplates(this.cfg.startup);
     return this.tplPending;
   }
   /** Before a signature: the start's background reads (templates, doctor) are awaited. True when the window was built again meanwhile. */
@@ -1830,30 +1839,91 @@ export class Workbench {
     return this.onDecisionIntent(row, { kind: "sign", about: id, fields: { answers: id, outcome: "https://schema.org/AcceptAction", choice: option } });
   }
 
+  /** the decision clicks being prepared (proposal and option): a second click on one starts no second plan */
+  private readonly clicking = new Set<string>();
+
   /** An intent from the decision page or the Home card: untrusted. Checked, planned, shown in the dialog, then signed. */
   async onDecisionIntent(row: Row, raw: unknown): Promise<SignResult> {
     const id = idOf(row["msg"] ?? "");
-    const ctx: SlotContext = { subject: { id, kind: "claim" }, identityName: this.identity.hintName };
-    const intent = checkIntent(raw, DECISION_ENTRY, ctx);
-    if (!intent.ok) {
-      this.host.log(`refused intent: ${intent.refusal.reason}: ${intent.refusal.detail}`);
+    const r = raw as { fields?: Record<string, unknown> } | null;
+    const option = typeof r?.fields?.["choice"] === "string" ? r.fields["choice"] : typeof r?.fields?.["outcome"] === "string" ? r.fields["outcome"] : "?";
+    const label = `decision click: ${row["title"] || id.replace(/^sha256:/, "").slice(0, 8)}, option ${option}`;
+    // at once, whatever the click then waits for: a click is never silent
+    this.host.log(label);
+    const key = `${row["msg"] ?? ""}\n${option}`;
+    if (this.clicking.has(key)) {
+      this.host.log(`${label}: this option is being prepared already; this click starts nothing`);
       return "failed";
     }
-    if (intent.value.kind !== "sign") return "failed";
-    // the control and the fields it keeps are chosen against the list the plan is made against: the start's own read of
-    // the templates. The kept list (the last start's) may lack a package's decision template or list an older one, and its
-    // fields would drop the choice the plan then requires.
-    if (this.cfg.startup && !this.tplRead) this.host.statusMessage?.("Preparing the sign dialog: waiting for the cockpit's template list…");
-    if (await this.startupStale()) {
-      this.signRefused(`Not signed: ${Workbench.REBUILT}`);
-      return "failed";
+    this.clicking.add(key);
+    this.host.statusMessage?.("Preparing the sign dialog…");
+    const track = this.clickWaits(label);
+    try {
+      const ctx: SlotContext = { subject: { id, kind: "claim" }, identityName: this.identity.hintName };
+      const intent = checkIntent(raw, DECISION_ENTRY, ctx);
+      if (!intent.ok) {
+        this.signRefused(`Not signed: the intent was refused: ${intent.refusal.reason}: ${intent.refusal.detail}`);
+        return "failed";
+      }
+      if (intent.value.kind !== "sign") return "failed";
+      // the control and the fields it keeps are chosen against the list the plan is made against: the start's own read of
+      // the templates. The kept list (the last start's) may lack a package's decision template or list an older one, and its
+      // fields would drop the choice the plan then requires.
+      if (await track.wait("the cockpit's template list and doctor report", this.startupStale())) {
+        this.signRefused(`Not signed: ${Workbench.REBUILT}`);
+        return "failed";
+      }
+      const choice = this.decideControlFor(row, intent.value.fields);
+      if (choice.cannot !== undefined) {
+        this.signRefused(`Not signed: ${choice.cannot}`);
+        return "failed";
+      }
+      return await this.signThroughDialog({ ...intent.value, fields: choice.fields }, choice.control, `Sign decision: ${row["title"] ?? id}`, undefined, undefined, track);
+    } finally {
+      track.end();
+      this.clicking.delete(key);
     }
-    const choice = this.decideControlFor(row, intent.value.fields);
-    if (choice.cannot !== undefined) {
-      this.signRefused(`Not signed: ${choice.cannot}`);
-      return "failed";
-    }
-    return this.signThroughDialog({ ...intent.value, fields: choice.fields }, choice.control, `Sign decision: ${row["title"] ?? id}`);
+  }
+
+  static readonly NOT_ANSWERED = "The cockpit has not answered for 30 s: the sign dialog is not open yet. It opens when the cockpit answers.";
+  /**
+   * A decision click's waits: each one that takes more than 2 s is logged (at 2 s and when it is over); a dialog still not
+   * shown 30 s after the click says so once (nothing is cancelled).
+   */
+  private clickWaits(label: string): ClickWaits {
+    const clock = this.cfg.clickClock ?? UNREF_CLOCK;
+    let shown = false;
+    let over = false;
+    const late = clock.setTimeout(() => {
+      if (!shown && !over) this.host.error(Workbench.NOT_ANSWERED);
+    }, 30_000);
+    return {
+      wait: async <T>(what: string, p: Promise<T>): Promise<T> => {
+        const from = clock.now();
+        let slow = false;
+        const t = clock.setTimeout(() => {
+          slow = true;
+          this.host.log(`${label}: waiting for ${what} (2 s)`);
+        }, 2000);
+        try {
+          return await p;
+        } finally {
+          clock.clearTimeout(t);
+          const ms = clock.now() - from;
+          if (slow || ms > 2000) this.host.log(`${label}: waiting for ${what} (${Math.round(ms / 1000)} s), over`);
+        }
+      },
+      shown: () => {
+        shown = true;
+        clock.clearTimeout(late);
+        // the dialog replaces "Preparing the sign dialog…"
+        this.host.statusMessage?.("");
+      },
+      end: () => {
+        over = true;
+        clock.clearTimeout(late);
+      },
+    };
   }
 
   /**
@@ -1861,7 +1931,7 @@ export class Workbench {
    * status bar (S7.4); a timeout or any failure after the say was sent is "unknown whether signed", and the
    * registry decides whether a claim exists (S7.3); "Not signed" only when it never reached the cockpit.
    */
-  private async signThroughDialog(intent: { kind: "sign"; about: string; fields: Readonly<Record<string, string>>; scope?: string; opened?: readonly string[]; checks?: SignPlan["checks"]; picked?: SignPlan["picked"] }, control: ControlInfo, title: string, expect?: ExpectRevision, onSigned?: (s: { id: string; fields: Readonly<Record<string, string>> }) => void): Promise<SignResult> {
+  private async signThroughDialog(intent: { kind: "sign"; about: string; fields: Readonly<Record<string, string>>; scope?: string; opened?: readonly string[]; checks?: SignPlan["checks"]; picked?: SignPlan["picked"] }, control: ControlInfo, title: string, expect?: ExpectRevision, onSigned?: (s: { id: string; fields: Readonly<Record<string, string>> }) => void, track: ClickWaits = NO_WAITS): Promise<SignResult> {
     if (await this.startupStale()) {
       this.signRefused(`Not signed: ${Workbench.REBUILT}`);
       return "failed";
@@ -1885,14 +1955,14 @@ export class Workbench {
     let dialogId = "";
     const viaDialog = p.value.keyRole === "person" || p.value.needsDialog;
     if (viaDialog) {
-      const who = await this.signer(p.value.keyRole);
+      const who = await track.wait("the signer's key", this.signer(p.value.keyRole));
       dialogId = randomUUID();
       // the ids in the prose fields and what the window knows of each: shown under the text, never signed, never blocking. One lookup at most
       // (the threads query, kept for a minute); the check itself resolves against what the window has read
       const tplFields = this.templates.find((t) => t.name === p.value.template);
       let shownPlan = p.value;
       try {
-        const refs = resolveFieldRefs(p.value.fields, tplFields, await this.knownRefs(intent.about, true));
+        const refs = resolveFieldRefs(p.value.fields, tplFields, await track.wait("the references in the fields", this.knownRefs(intent.about, true)));
         if (refs.length) shownPlan = { ...p.value, references: refs };
       } catch (e) {
         this.host.log(`references: not checked (${describe(e)})`);
@@ -1900,11 +1970,12 @@ export class Workbench {
       // a commit field (picked, or the template's own): what the window can read of it, said under "Commit referenced" (never blocking)
       try {
         const k = Object.keys(shownPlan.fields).find((f) => shownPlan.picked?.commitFields?.includes(f) || isCommitField(shownPlan.template, f));
-        const line = k !== undefined ? await checkCommitRef(shownPlan.fields[k] ?? "", (r, s) => this.commitFactOf(r, s), (f) => this.fileExistsIn(f)) : undefined;
+        const line = k !== undefined ? await track.wait("the commit named in the fields", checkCommitRef(shownPlan.fields[k] ?? "", (r, s) => this.commitFactOf(r, s), (f) => this.fileExistsIn(f))) : undefined;
         if (line) shownPlan = { ...shownPlan, commit: line };
       } catch (e) {
         this.host.log(`commit: not checked (${describe(e)})`);
       }
+      track.shown();
       const yes = await this.host.signDialog(dialogId, title, signDialogDetail(shownPlan, who), `${this.identity.hintName} (${this.identity.person.keyName})`, { plan: shownPlan, signer: who });
       if (!yes) {
         this.host.log(`not signed: the dialog was closed (${p.value.template} about ${p.value.subject})`);

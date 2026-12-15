@@ -1889,7 +1889,7 @@ test("an option click on a package's decision control whose template requires ch
   const statusBefore = h.statusMessages.length;
   const out = wb.chooseOption(P1, "a");
   for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r));
-  assert.match(h.statusMessages.slice(statusBefore).join("\n"), /waiting for the cockpit's template list/, "the click says at once what it waits for");
+  assert.deepEqual(h.statusMessages.slice(statusBefore), ["Preparing the sign dialog…"], "the click says at once that it prepares the dialog");
   release();
   assert.equal(await out, "signed", h.errors.at(-1));
   assert.equal(t.says.at(-1)?.template, "review-decides");
@@ -1904,6 +1904,41 @@ test("an option click that cannot sign says why to the person (an error and the 
   assert.equal(await wb.chooseOption(P1, "a"), "failed");
   assert.match(h.errors.at(-1) ?? "", /^Not signed: qa\.review\/decides signs review-decides, which is not installed here/);
   assert.match(h.statusMessages.at(-1) ?? "", /^Not signed: qa\.review\/decides signs review-decides/);
+});
+
+test("a decision click on a slow cockpit: logged and 'Preparing the sign dialog…' at once, each wait over 2 s logged, a notice after 30 s (nothing cancelled), a second click on the option starts nothing", async () => {
+  const store = new Map<string, unknown>();
+  const kept = { get: (k: string) => store.get(k), set: (k: string, v: unknown) => void store.set(k, v) };
+  const t = new FakeTransport();
+  let release!: () => void;
+  const doctor = new Promise<void>((r) => (release = r));
+  const rc = recordingClock();
+  const { h, wb } = await setup({ clickClock: rc.clock, startup: { templates: new CachedRead<TemplateInfo[]>(kept, "slot"), background: t, key: async () => "k", doctorSettled: () => doctor } }, t);
+  h.confirmAnswer = true;
+  const logsBefore = h.logs.length;
+  const out = wb.chooseOption(P1, "a");
+  assert.match(h.logs[logsBefore] ?? "", /^decision click: .+, option a$/, "logged at once");
+  assert.deepEqual(h.statusMessages, ["Preparing the sign dialog…"], "in the status bar at once");
+  // a second click on the same option while the first waits: no second plan
+  assert.equal(await wb.chooseOption(P1, "a"), "failed");
+  assert.match(h.logs.at(-1) ?? "", /^decision click: .+, option a: this option is being prepared already; this click starts nothing$/);
+  assert.equal(h.statusMessages.length, 1);
+  const fire = (ms: number) => { for (const [k, x] of [...rc.timers]) if (x.ms === ms) { rc.timers.delete(k); x.fn(); } };
+  fire(2000);
+  assert.match(h.logs.at(-1) ?? "", /^decision click: .+, option a: waiting for the cockpit's template list and doctor report \(2 s\)$/);
+  assert.deepEqual(h.errors, []);
+  fire(30_000);
+  assert.deepEqual(h.errors, ["The cockpit has not answered for 30 s: the sign dialog is not open yet. It opens when the cockpit answers."]);
+  // the cockpit answers: the dialog opens (the status message is cleared) and it signs
+  release();
+  assert.equal(await out, "signed");
+  assert.equal(h.dialogs.length, 1, "one dialog for the two clicks");
+  assert.deepEqual(h.statusMessages, ["Preparing the sign dialog…", ""]);
+  assert.ok(h.logs.some((l) => /waiting for the cockpit's template list and doctor report \(\d+ s\), over$/.test(l)));
+  assert.equal(rc.timers.size, 0, "no timer left");
+  // the option is free again
+  h.confirmAnswer = false;
+  assert.equal(await wb.chooseOption(P1, "a"), "cancelled");
 });
 
 // --- change events (SPEC §12.5): the window asks by what an event names; the poll is the fallback ---
