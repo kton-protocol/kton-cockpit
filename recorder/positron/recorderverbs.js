@@ -103,7 +103,14 @@ function groupLines(text, inPublish) {
     } else if (line === 'cockpit model-claims') out.push({ kind: 'model-claims' });
     else if (line.trim()) out.push({ kind: 'comment', line });
   }
-  if (inPublish) for (const x of out) if (x.kind === 'publish' && x.claims.length) { x.req.claims = x.claims; x.claims = []; }
+  // the commit subject (MH 15.12.: files: / kton: and the step's description, else its command): the cockpit
+  // that takes claims also takes heading (kton-cockpit #671); an older one gets no field it does not know
+  if (inPublish) for (const x of out) if (x.kind === 'publish') {
+    const d = x.claims.find((c) => c.template === 'describes');
+    const words = d && typeof d.fields.value === 'string' ? d.fields.value.trim() : '';
+    if (words || x.req.cmd) x.req.heading = words || x.req.cmd;
+    if (x.claims.length) { x.req.claims = x.claims; x.claims = []; }
+  }
   return out;
 }
 
