@@ -7,7 +7,7 @@ import { SESSION_OPEN_UNAVAILABLE, cockpitHasSessionOpen, type Outcome, type Ses
 
 const OPENED: SessionOpened = { dir: "/work/lane-a", id: "c0ffee", program: "agent", args: ["--resume", "c0ffee"] };
 
-function fake(over: Partial<{ open: Outcome<SessionOpened>; release: Outcome<unknown>; records: TabRecords; ends: Record<number, Ended> }> = {}) {
+function fake(over: Partial<{ open: Outcome<SessionOpened>; release: Outcome<unknown>; records: TabRecords; ends: Record<number, Ended>; chat: "opens" | "none" | "throws"; adopt: boolean }> = {}) {
   const calls: string[] = [];
   const c: SessionTabCalls = {
     sessionTake: async (node, as) => (calls.push(`take ${node} --as ${as}`), { ok: true, value: { take: "t1", node, by: as, since: "now" } }),
@@ -20,6 +20,8 @@ function fake(over: Partial<{ open: Outcome<SessionOpened>; release: Outcome<unk
   const tabs: Array<{ o: Parameters<TabHost["openTab"]>[0]; close: () => void; exit: (e: TabExit) => void; closed: boolean }> = [];
   const logs: string[] = [];
   const ended: string[] = [];
+  const chats: Array<{ id: string; title: string; dir: string }> = [];
+  const adopted: string[] = [];
   let records: TabRecords = over.records ?? {};
   let clock = 1_000_000;
   const host: TabHost = {
@@ -35,10 +37,31 @@ function fake(over: Partial<{ open: Outcome<SessionOpened>; release: Outcome<unk
     endProcess: (pid, mark, start) => (ended.push(`${pid} ${mark}${start !== undefined ? ` @${start}` : ""}`), over.ends?.[pid] ?? "ended"),
     startOf: (pid) => (pid === 4242 ? "9001" : undefined),
     records: { get: () => records, set: (v) => void (records = v) },
+    ...(over.chat ? {
+      openChat: async (o: { id: string; title: string; dir: string }) => {
+        chats.push(o);
+        if (over.chat === "throws") throw new Error("no such command");
+        if (over.chat === "none") return undefined;
+        let onClosed: ((e: TabExit) => void) | undefined;
+        const t = { o: { title: o.title, tooltip: "", cwd: o.dir, program: "(chat)", args: [] as string[] }, closed: false, exit: (e: TabExit) => (t.closed = true, onClosed?.(e)), close: () => t.exit({ by: "closed" }) };
+        tabs.push(t);
+        return { pid: Promise.resolve(5151), close: () => t.close(), onClosed: (f: (e: TabExit) => void) => (onClosed = f) };
+      },
+    } : {}),
+    ...(over.adopt !== undefined ? {
+      adoptChat: (id: string, pid: number) => {
+        adopted.push(`${id} ${pid}`);
+        if (!over.adopt) return undefined;
+        let onClosed: ((e: TabExit) => void) | undefined;
+        const t = { o: { title: id, tooltip: "", cwd: "", program: "(chat)", args: [] as string[] }, closed: false, exit: (e: TabExit) => (t.closed = true, onClosed?.(e)), close: () => t.exit({ by: "closed" }) };
+        tabs.push(t);
+        return { pid: Promise.resolve(pid), close: () => t.close(), onClosed: (f: (e: TabExit) => void) => (onClosed = f) };
+      },
+    } : {}),
   };
   let changes = 0;
   const ct = new OpenTabs(() => c, host, () => "window-a", () => changes++, () => clock);
-  return { ct, calls, warned, status, tabs, logs, ended, records: () => records, tick: (s: number) => void (clock += s * 1000), changes: () => changes };
+  return { ct, calls, warned, status, tabs, logs, ended, chats, adopted, records: () => records, tick: (s: number) => void (clock += s * 1000), changes: () => changes };
 }
 const settle = () => new Promise((r) => setImmediate(r));
 
@@ -447,4 +470,67 @@ test("the start time is field 22 of /proc/<pid>/stat, counted after the name's l
   assert.equal(startOfStat(`123 (agent) ${rest}`), "22");
   assert.equal(startOfStat(`123 (a (b) c) ${rest}`), "22");
   assert.equal(startOfStat("123 (x) S 1"), undefined);
+});
+
+// the chat view (an agent extension's editor-area chat on the conversation id) in place of the terminal tab
+
+test("open in the chat view when the window has one: the chat gets the conversation id; its process is remembered as a chat", async () => {
+  const f = fake({ chat: "opens" });
+  await f.ct.openTab("s-a", "lane-a");
+  await settle();
+  assert.deepEqual(f.chats, [{ id: "c0ffee", title: "lane-a", dir: "/work/lane-a" }]);
+  assert.equal(f.tabs.length, 1);
+  assert.equal(f.tabs[0]?.o.program, "(chat)");
+  assert.deepEqual(f.records(), { "s-a": { pid: 5151, mark: "c0ffee", chat: true } });
+  assert.ok(f.logs.includes("session s-a: open in a tab here (chat view on c0ffee)"));
+  assert.ok(f.logs.includes("session s-a: the chat runs as process 5151"));
+  // closing the chat hands it back after its process, as a terminal tab does
+  f.tabs[0]?.close();
+  await settle();
+  await settle();
+  assert.deepEqual(f.calls.slice(2), ["handover s-a --wait-pid 5151", "release s-a"]);
+  assert.deepEqual(f.records(), {});
+});
+
+test("no chat view here (none set, not installed) or a chat that failed to open: the terminal tab, as before", async () => {
+  for (const chat of ["none", "throws"] as const) {
+    const f = fake({ chat });
+    await f.ct.openTab("s-a", "lane-a");
+    assert.equal(f.tabs.length, 1, chat);
+    assert.equal(f.tabs[0]?.o.program, "agent", chat);
+    assert.ok(f.logs.includes("session s-a: open in a tab here (agent in /work/lane-a)"), chat);
+  }
+});
+
+test("a window closing leaves a chat alone (the chat extension keeps it over a reload); a terminal tab is still ended", async () => {
+  const f = fake({ chat: "opens" });
+  await f.ct.openTab("s-a", "lane-a");
+  await settle();
+  f.ct.dispose();
+  assert.deepEqual(f.ended, []);
+  assert.equal(f.tabs[0]?.closed, false);
+});
+
+test("on start, a chat a reload kept is this window's again while its process runs: not ended, not handed back, not released; its end hands back", async () => {
+  const f = fake({ records: { "s-c": { pid: 5151, mark: "c0ffee", chat: true } }, adopt: true });
+  await f.ct.releaseStale(new Map([["s-c", { by: "window-a", state: "held" }]]));
+  assert.deepEqual(f.adopted, ["c0ffee 5151"]);
+  assert.deepEqual(f.ended, []);
+  assert.deepEqual(f.calls, []);
+  assert.ok(f.ct.isOpen("s-c"));
+  assert.ok(f.logs.includes("session s-c: the chat a reload kept (process 5151) is open here again"));
+  f.tabs[0]?.exit({ by: "process" });
+  await settle();
+  await settle();
+  assert.deepEqual(f.calls, ["handover s-c --wait-pid 5151", "release s-c"]);
+});
+
+test("on start, a chat whose process is gone (or another's take) is not adopted: handed back and released as any tab a reload left", async () => {
+  const f = fake({ records: { "s-c": { pid: 5151, mark: "c0ffee", chat: true } }, adopt: false, ends: { 5151: "gone" } });
+  await f.ct.releaseStale(new Map([["s-c", { by: "window-a", state: "held" }]]));
+  assert.deepEqual(f.calls, ["handover s-c --wait-pid 5151", "release s-c"]);
+  assert.ok(!f.ct.isOpen("s-c"));
+  const g = fake({ records: { "s-c": { pid: 5151, mark: "c0ffee", chat: true } }, adopt: true });
+  await g.ct.releaseStale(new Map([["s-c", { by: "someone", state: "held" }]]));
+  assert.deepEqual(g.adopted, [], "another's take is never adopted");
 });

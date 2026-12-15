@@ -308,6 +308,8 @@ export class Workbench {
           ...(host.endTabProcess ? { endProcess: host.endTabProcess.bind(host) } : {}),
           ...(host.tabProcessStart ? { startOf: host.tabProcessStart.bind(host) } : {}),
           ...(host.tabRecords ? { records: host.tabRecords } : {}),
+          ...(host.sessionChat ? { openChat: host.sessionChat.bind(host) } : {}),
+          ...(host.adoptChat ? { adoptChat: host.adoptChat.bind(host) } : {}),
         },
         () => this.identity.hintName,
         () => this.sessionsMoved(),

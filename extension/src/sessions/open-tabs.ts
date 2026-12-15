@@ -34,7 +34,7 @@ export interface TabExit {
 export type Ended = "ended" | "gone" | "other";
 
 /** The tab processes this window remembers, by session: kept in the window's own state, never in a registry. */
-export type TabRecords = Record<string, { pid: number; mark: string; start?: string }>;
+export type TabRecords = Record<string, { pid: number; mark: string; start?: string; chat?: boolean }>;
 
 /** What the host does for a tab (VS Code: a terminal in the editor area running the program). */
 export interface TabHost {
@@ -48,6 +48,13 @@ export interface TabHost {
   startOf?(pid: number): string | undefined;
   /** The window's own record of its tab processes (VS Code: workspace state), so the next start finds what a reload left. */
   records?: { get(): TabRecords; set(v: TabRecords): void };
+  /**
+   * Open the conversation in an agent extension's chat view (the editor-area chat, not a terminal); undefined when
+   * there is no such extension here or it did not open (the terminal tab is used then).
+   */
+  openChat?(o: { id: string; title: string; dir: string }): Promise<OpenedTab | undefined>;
+  /** A chat a reload kept open (the chat extension restores its tabs): watched again while its process `pid` still resumes `id`. */
+  adoptChat?(id: string, pid: number): OpenedTab | undefined;
 }
 
 /** A tab that ends this soon after it opened, with an error code, failed to start: the person is told (the terminal is gone). */
@@ -77,6 +84,8 @@ export class OpenTabs {
   private readonly closing = new Set<string>();
   /** the open tabs' processes once known, and when each tab opened */
   private readonly procs = new Map<string, { pid: number; mark: string; start?: string }>();
+  /** the sessions open here in a chat view (not a terminal tab) */
+  private readonly chats = new Set<string>();
   private readonly since = new Map<string, number>();
   constructor(
     private readonly calls: () => SessionTabCalls,
@@ -125,17 +134,24 @@ export class OpenTabs {
       return this.host.warn(refusedOpenText(lane, opened.refusal.code, opened.refusal.reason));
     }
     const o = opened.value;
-    const tab = this.host.openTab({ title: lane, tooltip: `${lane} · ${o.program} · ${o.dir}`, cwd: o.dir, program: o.program, args: o.args, ...(o.env ? { env: o.env } : {}) });
+    const chat = this.host.openChat ? await this.host.openChat({ id: o.id, title: lane, dir: o.dir }).catch((e: unknown) => (this.host.log(`session ${session}: the chat view did not open: ${e instanceof Error ? e.message : String(e)}`), undefined)) : undefined;
+    const tab = chat ?? this.host.openTab({ title: lane, tooltip: `${lane} · ${o.program} · ${o.dir}`, cwd: o.dir, program: o.program, args: o.args, ...(o.env ? { env: o.env } : {}) });
+    this.host.log(`session ${session}: open in a tab here (${chat ? `chat view on ${o.id}` : `${o.program} in ${o.dir}`})`);
+    this.watch(session, lane, tab, o.id, chat !== undefined);
+  }
+
+  /** Keep a tab open here: its process remembered once known, its end handed back. */
+  private watch(session: string, lane: string, tab: OpenedTab, mark: string, chat: boolean): void {
     this.open.set(session, tab);
+    if (chat) this.chats.add(session);
     this.since.set(session, this.now());
-    this.host.log(`session ${session}: open in a tab here (${o.program} in ${o.dir})`);
     void tab.pid.then((pid) => {
       if (pid === undefined || this.open.get(session) !== tab) return;
       const start = this.host.startOf?.(pid);
-      const r = { pid, mark: o.id, ...(start !== undefined ? { start } : {}) };
+      const r = { pid, mark, ...(start !== undefined ? { start } : {}) };
       this.procs.set(session, r);
-      this.remember(session, r);
-      this.host.log(`session ${session}: the tab runs as process ${pid}`);
+      this.remember(session, { ...r, ...(chat ? { chat: true } : {}) });
+      this.host.log(`session ${session}: the ${chat ? "chat" : "tab"} runs as process ${pid}`);
     }, () => undefined);
     tab.onClosed((exit) => void this.handBack(session, lane, tab, exit));
     this.changed();
@@ -163,6 +179,7 @@ export class OpenTabs {
       this.host.status(kept > 0 ? `${lane} handed back · ${kept} ${kept === 1 ? "post" : "posts"} waited, it wakes once` : `${lane} handed back`);
     } finally {
       this.open.delete(session);
+      this.chats.delete(session);
       this.procs.delete(session);
       this.since.delete(session);
       this.closing.delete(session);
@@ -211,6 +228,15 @@ export class OpenTabs {
     // the tab processes a reload left running (a tab is not restored): ended first, so the module's tmux is the only one on the conversation
     for (const [session, r] of Object.entries(left)) {
       if (this.open.has(session)) continue;
+      const h0 = held.get(session);
+      // a chat the reload kept (the chat extension restores its tabs) is this window's again while its process runs: not ended
+      const kept = r.chat && h0?.state === "held" && h0.by === me ? this.host.adoptChat?.(r.mark, r.pid) : undefined;
+      if (kept) {
+        this.host.log(`session ${session}: the chat a reload kept (process ${r.pid}) is open here again`);
+        this.watch(session, session, kept, r.mark, true);
+        moved = true;
+        continue;
+      }
       const ended = this.host.endProcess?.(r.pid, r.mark, r.start) ?? "gone";
       this.host.log(`session ${session}: the tab process ${r.pid} a reload left ${ended === "ended" ? "was ended" : ended === "gone" ? "was gone already" : "now runs something else, left alone"}`);
       // the take still held by this window: the closing window did not finish its hand back (a dying window may not even keep
@@ -235,6 +261,8 @@ export class OpenTabs {
    */
   dispose(): void {
     for (const [session, tab] of this.open) {
+      // a chat stays: the chat extension keeps it over a reload (the next start takes it up again) and ends its process itself on a close
+      if (this.chats.has(session)) continue;
       const p = this.procs.get(session);
       const ended = p ? this.host.endProcess?.(p.pid, p.mark, p.start) : undefined;
       if (p && ended) this.host.log(`session ${session}: the window closes: its tab process ${p.pid} ${ended === "ended" ? "was ended" : ended === "gone" ? "was gone already" : "now runs something else, left alone"}`);

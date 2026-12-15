@@ -146,6 +146,10 @@ export interface UiHost {
   endTabProcess?(pid: number, mark: string, start?: string): import("../sessions/open-tabs.js").Ended;
   /** A session tab's process start time (recorded beside its pid). */
   tabProcessStart?(pid: number): string | undefined;
+  /** A session in an agent extension's editor-area chat (undefined: not available here; the terminal tab is used). */
+  sessionChat?(o: { id: string; title: string; dir: string }): Promise<import("../sessions/open-tabs.js").OpenedTab | undefined>;
+  /** A chat a reload kept, watched again while its process still resumes the conversation. */
+  adoptChat?(id: string, pid: number): import("../sessions/open-tabs.js").OpenedTab | undefined;
   /** The session tabs' processes this window remembers (its own state). */
   readonly tabRecords?: { get(): import("../sessions/open-tabs.js").TabRecords; set(v: import("../sessions/open-tabs.js").TabRecords): void };
   /** Run another extension's command if that extension is installed; false if it is not. */

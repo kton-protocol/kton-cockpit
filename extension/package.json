@@ -366,6 +366,21 @@
           },
           "default": [],
           "description": "Placed compositions to leave out of the side bar, each as <package>/<composition>. A hidden tree takes no slot and is never read."
+        },
+        "kton.sessions.chat.extension": {
+          "type": "string",
+          "default": "",
+          "description": "Open a session (Open in a tab) in this extension's editor-area chat instead of a terminal tab: its id. Empty, or not installed: the terminal tab."
+        },
+        "kton.sessions.chat.openCommand": {
+          "type": "string",
+          "default": "",
+          "description": "That extension's command that opens its chat on a conversation id (the id is its first argument)."
+        },
+        "kton.sessions.chat.viewType": {
+          "type": "string",
+          "default": "",
+          "description": "A text in the view type of that extension's chat tabs (how the window finds the tab it opened and sees it close)."
         }
       }
     },
