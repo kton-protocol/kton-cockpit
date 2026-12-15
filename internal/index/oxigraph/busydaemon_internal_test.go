@@ -49,7 +49,7 @@ func busySetup(t *testing.T, state string, srv *httptest.Server) (dir, engine, f
 		t.Fatal(err)
 	}
 	for v, d := range map[*time.Duration]time.Duration{&pingTimeout: 100 * time.Millisecond, &busyPing: 300 * time.Millisecond,
-		&startWait: 3 * time.Second, &stopGrace: time.Second} {
+		&startWait: 3 * time.Second, &stopGrace: time.Second, &busyCap: 6 * time.Second} {
 		was := *v
 		*v = d
 		t.Cleanup(func() { *v = was })
@@ -276,5 +276,49 @@ func TestEnsure_ADaemonHeldByOneLongQueryIsNotReplacedByTheNextAsk(t *testing.T)
 	}
 	if got := fakeContainers(t, fake); !slices.Equal(got, []string{old}) {
 		t.Fatalf("containers %v, want the held daemon's alone", got)
+	}
+}
+
+// A daemon past startWait that still works (a replay of a large log, or a heavy query, longer than the wait) is not
+// stopped: the pinned image ignores SIGTERM, so stopping it only started the same replay again in the next one,
+// every startWait. It is waited for while its container uses CPU, up to busyCap. One that runs, does not answer
+// and does not work is stopped at startWait, and one that works but has not answered by busyCap is stopped then.
+func TestEnsure_ADaemonStillWorkingPastStartWaitIsWaitedForUpToTheCap(t *testing.T) {
+	for _, c := range []struct {
+		name         string
+		cpu          string
+		ready        time.Duration // after which the daemon answers
+		replaced     bool
+		atLeast, max float64 // how long Ensure took, in startWaits
+	}{
+		{"working, answers after startWait", "57.30%", 4500 * time.Millisecond, false, 1, 2.5},
+		{"idle, never answers", "0.10%", time.Hour, true, 1, 1.9},
+		{"working, never answers", "99.00%", time.Hour, true, 2, 3},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			busy := busyDaemon(t, time.Now().Add(c.ready), 0)
+			_, _, fake, old, cfg := busySetup(t, "running", busy)
+			if err := os.WriteFile(filepath.Join(fake, "cpu"), []byte(old+"\t"+c.cpu+"\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			fresh := busyDaemon(t, time.Now(), 0)
+			if err := os.WriteFile(filepath.Join(fake, "serve"), []byte(strings.TrimPrefix(fresh.URL, "http://")), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			began := time.Now()
+			d, err := Ensure(context.Background(), cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			took := time.Since(began)
+			log := engineLog(t, fake)
+			stopped := slices.Contains(log, "stop -t 1 "+old)
+			if stopped != c.replaced || (d.URL == busy.URL) == c.replaced {
+				t.Fatalf("stopped %v, Ensure returned %s (busy %s), want replaced %v:\n%s", stopped, d.URL, busy.URL, c.replaced, strings.Join(log, "\n"))
+			}
+			if lo, hi := time.Duration(c.atLeast*float64(startWait)), time.Duration(c.max*float64(startWait)); took < lo || took > hi {
+				t.Fatalf("took %s, want between %s and %s", took, lo, hi)
+			}
+		})
 	}
 }

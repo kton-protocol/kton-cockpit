@@ -19,7 +19,8 @@ import (
 
 // fakeEngine is a container engine that keeps its containers in a file, one per line (name, state, store label,
 // /data source, tab-separated), logs every command, and cannot remove the containers named in "stuck". It
-// answers ps, inspect, rm, update and stop (the container is then "exited"). With a file "serve" (an address) it
+// answers ps, inspect, rm, update, stats (the CPU share the file "cpu" gives a container: name and percent,
+// tab-separated; none, and stats fails) and stop (the container is then "exited"). With a file "serve" (an address) it
 // also answers run, creating a running container on the store it mounts, published at that address, and port, for a
 // container it created that way (or one the file "ports" names: name and address, tab-separated); without, run and
 // port are logged and fail.
@@ -52,6 +53,11 @@ rm)
     grep -v "^$n	" "$S/containers" > "$S/c.tmp"; mv "$S/c.tmp" "$S/containers"
   done ;;
 update) ;;
+stats)
+  for n in "$@"; do :; done
+  line=$(grep "^$n	" "$S/cpu" 2>/dev/null | tail -n 1)
+  [ -n "$line" ] || exit 1
+  echo "${line#*	}" ;;
 stop)
   [ "$1" = "-t" ] && shift 2
   for n in "$@"; do

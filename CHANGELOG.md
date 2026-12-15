@@ -59,9 +59,10 @@
   was removed (`rm -f`) and started again, so one long query, or a log still being replayed, got the daemon replaced
   by the next ask, the new one replayed the unflushed write-ahead log, and asks hung or timed out (cockpit-runtime,
   15.12.: 1.48 GB of log, asks of 135-147 s). Now a daemon whose container runs on the store is waited for, under
-  the daemon lock, up to the start's wait (3 minutes, pings of up to 30 s), and used once it answers; only one
-  that does not run is replaced at once, and one that never answers within the wait is stopped with a 10 s grace
-  (`stop`), then replaced.
+  the daemon lock, up to the start's wait (3 minutes, pings of up to 30 s), past it while its container uses CPU
+  (`stats`, a replay or a heavy query) up to 15 minutes, and used once it answers; only one that does not run is
+  replaced at once, and one that has not answered by then (at the 3 minutes when it does not work) is stopped with
+  a 10 s grace (`stop`), then replaced.
 - **`reproduction.requiredLevel` is checked** (SPEC §8.2): a value other than `L0` or `L1` is refused when
   the configuration is read. `say` restricts only on `L0`, so `l0` or `L2` let every level through unnoticed.
   `cockpit config` showed an absent value as `L0`, though absent records both levels; it says so now.

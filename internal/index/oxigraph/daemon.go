@@ -478,6 +478,25 @@ func Ensure(ctx context.Context, cfg *config.Config) (*Daemon, error) {
 // other callers' queries, so it gets longer than pingTimeout to say it is there. A variable so a test can lower it.
 var busyPing = 30 * time.Second
 
+// busyCap is how long a daemon whose container runs and works (working) is waited for in all, past startWait. A
+// variable so a test can lower it.
+var busyCap = 15 * time.Minute
+
+// busyCPU is the CPU share, in percent, above which a container that does not answer is taken to be at work.
+const busyCPU = 5.0
+
+// working says the container called name uses CPU now (the engine's `stats`): a daemon replaying its write-ahead
+// log or running a heavy query does; one that hangs does not. The write-ahead log's size is no signal: it does not
+// change while it is replayed, nor while a query reads. Anything the engine cannot say counts as not working.
+func working(ctx context.Context, engine, name string) bool {
+	out, err := exec.CommandContext(ctx, engine, "stats", "--no-stream", "--format", "{{.CPUPerc}}", name).Output()
+	if err != nil {
+		return false
+	}
+	p, err := strconv.ParseFloat(strings.TrimSuffix(strings.TrimSpace(string(out)), "%"), 64)
+	return err == nil && p > busyCPU
+}
+
 // stopGrace is how long a running daemon that never answered within startWait is given to stop before the engine
 // kills it. The pinned image's oxigraph, the container's first process, ignores SIGTERM (`docker stop -t 20` took
 // 20 s and ended in 137), so the grace flushes nothing today; the start after it flushes a large log
@@ -490,6 +509,8 @@ var stopGrace = 10 * time.Second
 // it on another port: one started before --restart no, or by hand; daemon.json then records the new address).
 // answered says it answered (l.URL is where); running says its container was running on the store when the wait
 // began and was still running when it ended. A container that does not run, or stops while waited for, is neither.
+// Past startWait it is waited for on while it works (working: it uses CPU), up to busyCap; one that runs but does
+// not work and does not answer is given up at startWait.
 // It runs under the daemon lock, so every other caller of Ensure waits for this wait instead of deciding for
 // itself. Only the container on this store: its name may be another store's container by now (cockpit-runtime
 // 5187594d).
@@ -516,6 +537,11 @@ func awaitRunning(ctx context.Context, engine, dir string, l *lock) (answered, r
 			break
 		}
 		left := time.Until(deadline)
+		if left <= 0 && time.Since(began) < busyCap && working(ctx, engine, l.Container) {
+			// Past startWait but still at work (a replay of a large log, one heavy query): stopping it now would only
+			// start the same replay again in the next one. Looked at again in a few seconds, up to busyCap.
+			deadline, left = time.Now().Add(5*time.Second), 5*time.Second
+		}
 		if left <= 0 {
 			return false, runs()
 		}
