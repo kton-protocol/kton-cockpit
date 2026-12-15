@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"go/parser"
+	"go/token"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -620,5 +622,77 @@ func TestMainline_ABranchReadsOthersRecordsThroughASourceNamingMain(t *testing.T
 	}
 	if _, ok := records(t, b.Root).Envelope(res.FotonID); ok {
 		t.Fatal("a's record was copied into b's own store")
+	}
+}
+
+// A query run whose result names a work file's hash does not carry that work file to main, even where say kept
+// its bytes in the shared blob store (cockpit/keep.go): only what the run's manifest.json pins is followed, and a
+// work file reaches main only when published (ADR-034 items 3 and 4; kton-review F1 on #672).
+func TestMainline_AResultNamingAWorkFilesHashDoesNotCarryItToMain(t *testing.T) {
+	w, a := newWorld(t, "user-a", nil)
+	res := publish(t, a, "y", "work")
+	cfg := a.Config(t)
+	store, err := blobstore.Open(cfg.BlobsDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	work, err := os.ReadFile(filepath.Join(a.Root, "data", "y.out"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	workHash, _ := store.Put(work) // as keep.go keeps a tracked file
+	result, _ := json.Marshal([]map[string]string{{"step": res.FotonID, "output": workHash}})
+	// The manifest names it too, as a loaded file the run read (loaded[].hash): a work file, not a pin.
+	manifest := []byte(`{"registries":[],"loaded":[{"hash":"` + workHash + `","mediaType":"text/plain"}]}`)
+	stage := t.TempDir()
+	for name, b := range map[string][]byte{"query.rq": []byte("SELECT ?step ?output {}"), "manifest.json": manifest, "result.json": result} {
+		if _, err := store.Put(b); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(stage, name), b, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := binaries.New(cfg).Author(context.Background(), binaries.AuthorInput{Dir: stage, Inputs: []string{"query.rq", "manifest.json"},
+		Outputs: []string{"result.json"}, SignKey: cfg.PlanktonKey, Kind: "query/sparql", Descriptor: map[string]any{"dataset": "claims"}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cockpit.Persist(context.Background(), cfg, []string{config.Rel("plankton"), config.Rel("blobs")}, "query run"); err != nil {
+		t.Fatal(err)
+	}
+	x := strings.TrimPrefix(workHash, "sha256:")
+	files := tree(t, w, "main")
+	if slices.Contains(files, ".kton/blobs/"+x[:2]+"/"+x) {
+		t.Fatal("the work file a result names reached main")
+	}
+	r := strings.TrimPrefix(core.HashBytes(result), "sha256:")
+	if !slices.Contains(files, ".kton/blobs/"+r[:2]+"/"+r) {
+		t.Fatal("the run's own result did not reach main")
+	}
+}
+
+// Only the core touches kernel stores (MH 15.12., ADR-033 section 1.4): the module imports no store package of
+// the kernels, and reaches the records through the cockpit's API (cockpit.CopyRecords).
+func TestMainline_ImportsNoKernelStorePackage(t *testing.T) {
+	forbidden := []string{"kton.dev/plankton/registry", "kton.dev/plankton/blobstore", "kton.dev/nekton/registry", "kton.dev/nekton/scope"}
+	files, err := filepath.Glob("*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fset := token.NewFileSet()
+	for _, f := range files {
+		if strings.HasSuffix(f, "_test.go") {
+			continue
+		}
+		af, err := parser.ParseFile(fset, f, nil, parser.ImportsOnly)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, imp := range af.Imports {
+			p := strings.Trim(imp.Path.Value, `"`)
+			if slices.Contains(forbidden, p) {
+				t.Errorf("%s imports %s: only the core opens a kernel store", f, p)
+			}
+		}
 	}
 }

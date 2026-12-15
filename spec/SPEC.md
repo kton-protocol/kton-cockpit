@@ -2593,13 +2593,16 @@ plankton branch of the bound remote; nothing is merged. Absent, nothing goes any
 branch's own persist of every write that holds a registry (publish, say, a batch, a seal, a module's write) and
 by `cockpit sync`. It MUST take the plankton branch's head and its `.kton/plankton` without checking that branch
 out, add this checkout's records the head lacks through the plankton kernel's union (`Registry.Add`,
-`CarryMaterial`), never by copying files, commit onto that head with only `.kton/plankton` and the blobs below
+`CarryMaterial`), never by copying files; the union and the blob copy are the core's (`cockpit.CopyRecords`,
+`cockpit.CopyRecordBlobs`), and the module opens no kernel store itself; commit onto that head with only `.kton/plankton` and the blobs below
 changed, and push without force. A push refused because the branch moved MUST be redone on the new head, a
 bounded number of times. A record whose twin is on the plankton branch with another payload stays there as it
 is (the first there wins) and does not count as lacking; the same payload signed again reaches it with every
 signature. A store's numbering, `peers.json`, lock and temporary files MUST NOT be written into that branch.
 The blobs a record names whose bytes exist only as blobs (it carries no locator: an index query run, a
-reproduction), and the blobs those name in turn, go in the same commit under `.kton/blobs/`; nekton, kept notes,
+reproduction), and the lists and view its `manifest.json` pins, go in the same commit under `.kton/blobs/`; no other
+hash inside a blob is followed (a result naming a work file's hash does not carry that file), and a blob whose bytes
+are not what its name says is never sent and is named; nekton, kept notes,
 `say`'s blobs and work files stay on the checkout's branch. An installed package's records go like any other;
 its folder and seal stay. On the plankton branch itself nothing more is pushed or reported: its own persist is its
 records push; with `persist.commit: false` nothing goes either. With `persist.share: false` only records whose locators' commits some branch of the remote already holds go
@@ -2622,6 +2625,8 @@ source naming the plankton branch (§9.8).
 > `TestMainline_AMovedBranchIsWrittenAgainOnItsNewHead`, `TestMainline_ConcurrentWritersAllReachMain`,
 > `TestMainline_ADifferingTwinLeavesMainsRecordAndACoSignatureIsKept`,
 > `TestMainline_WithShareOffARecordWaitsForItsCommitsToBeShared`, `TestMainline_TheBlobsOfABlobOnlyRecordGoWithIt`,
+> `TestMainline_AResultNamingAWorkFilesHashDoesNotCarryItToMain`, `TestCopyRecordBlobs_ABlobWhoseBytesAreNotItsNameIsNotCopied`,
+> `TestMainline_ImportsNoKernelStorePackage`,
 > `TestMainline_AnInstalledPackagesFotonGoesItsNektonStays`, `TestMainline_OfflineLeavesRecordsPendingAndSyncSendsThem`,
 > `TestMainline_DoctorSaysWhatMainLacks`, `TestMainline_AStoresLocalFilesNeverTravel`,
 > `TestMainline_LocalModeRefusesRecordsUnsupported`, `TestMainline_TheBranchMustBeABranchName`,

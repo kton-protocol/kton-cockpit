@@ -68,6 +68,8 @@ type Sent struct {
 	Pending int    `json:"pending"`
 	Held    int    `json:"held,omitempty"`
 	Reason  string `json:"reason,omitempty"`
+	// Skipped are blobs a record names that were not sent because their bytes are not what their name says.
+	Skipped []string `json:"skipped,omitempty"`
 }
 
 // Lacks says the plankton branch still lacks records of this checkout.
