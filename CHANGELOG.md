@@ -73,6 +73,12 @@
 
 ### Fixed
 
+- **A git source read cut off by its context keeps its clone** (SPEC §12.7): when a read's context ended while it
+  checked the source's clone (a listener's pass stopped at its deadline), the failed check was taken for a clone
+  that is not this source and the clone was removed with its numbering (`.seq`). The next read numbered the
+  source under a new epoch, so `ask feed` from a cursor read all of it again as renumbered and a listener started
+  at a cursor ran none of its claims (`TestListen_PullsGitSourcesOnItsOwn`, flaky under load). Such a read now
+  fails and leaves the clone alone.
 - **A query queued on the index daemon lock returns when its context ends** (SPEC §12.4; kton-review F1 on #681):
   while one query waits for a busy daemon under the daemon lock (up to 3, or 15, minutes), another waited in the
   lock until that wait was over, whatever its own timeout. The lock is now waited for only while the query's
