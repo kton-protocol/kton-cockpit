@@ -92,6 +92,8 @@ export class OpenTabs {
   private readonly procs = new Map<string, { pid: number; mark: string; start?: string }>();
   /** the sessions open here in a chat view (not a terminal tab) */
   private readonly chats = new Set<string>();
+  /** a chat's second window and folder: told when the session is released, so a chat not opened yet never opens */
+  private readonly chatWindows = new Map<string, { cw: ChatWindow; dir: string }>();
   private readonly since = new Map<string, number>();
   constructor(
     private readonly calls: () => SessionTabCalls,
@@ -175,6 +177,7 @@ export class OpenTabs {
         if (early === undefined) await cw.openWindow(o.dir);
         const chat = cw.watch(o.id);
         cw.handOff({ session, id: o.id, dir: o.dir });
+        this.chatWindows.set(session, { cw, dir: o.dir });
         this.host.log(`session ${session}: open in a second window (chat on ${o.id} in ${o.dir})`);
         return this.watch(session, lane, chat, o.id, true);
       } catch (e) {
@@ -232,6 +235,7 @@ export class OpenTabs {
     } finally {
       this.open.delete(session);
       this.chats.delete(session);
+      this.chatWindows.delete(session);
       this.procs.delete(session);
       this.since.delete(session);
       this.closing.delete(session);
@@ -267,6 +271,15 @@ export class OpenTabs {
     const c = this.calls();
     if (!c.sessionRelease) return 0;
     const r = await c.sessionRelease(session).catch((e: unknown) => ({ ok: false as const, refusal: { code: "error", reason: e instanceof Error ? e.message : String(e) } }));
+    // a chat's second window: whether or not the release went through, the session is no longer this chat's
+    const w = this.chatWindows.get(session);
+    if (w) {
+      try {
+        w.cw.released({ session, dir: w.dir });
+      } catch (e) {
+        this.host.log(`session ${session}: the released marker was not written: ${e instanceof Error ? e.message : String(e)}`);
+      }
+    }
     if (!r.ok) {
       this.host.log(`session ${session}: release was refused: ${r.refusal.reason}`);
       return 0;
@@ -299,6 +312,9 @@ export class OpenTabs {
       // its record's removal), so it is done now; waiting on the pid only while it was that tab's (a reused pid is not waited on)
       const h = held.get(session);
       if (h?.state === "held" && h.by === me) await this.handover(session, ended === "other" ? undefined : r.pid);
+      // a chat the reload did not keep: its second window must not open it any more
+      const dir = r.chat ? this.host.dirs?.get(session) : undefined;
+      if (dir !== undefined) this.host.chat?.()?.released({ session, dir });
       this.forget(session);
       moved = true;
     }

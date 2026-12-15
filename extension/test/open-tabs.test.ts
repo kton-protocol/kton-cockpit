@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { OpenTabs, QUICK_EXIT_S, keptWakes, refusedOpenText, type Ended, type OpenedTab, type SessionTabCalls, type TabExit, type TabHost, type TabRecords } from "../src/sessions/open-tabs.js";
-import { chatWindow, handoffName, takeHandoff, type ChatWindow, type HandoffFiles } from "../src/sessions/chat-handoff.js";
+import { chatWindow, handoffName, releasedSince, takeHandoff, type ChatWindow, type HandoffFiles } from "../src/sessions/chat-handoff.js";
 import { CHAT_POLL_MS, CHAT_START_MS, type ProcList, type Ticks } from "../src/sessions/chat-tab.js";
 import { endIfMarked, startOf, startOfStat, type ProcAccess } from "../src/sessions/end-process.js";
 import { parseSessionOpened, sessionHelpHasOpen, sessionRefusal } from "../src/transport/cli.js";
@@ -61,6 +61,7 @@ function fake(over: Partial<{ open: Outcome<SessionOpened>; release: Outcome<unk
           return { pid: Promise.resolve(pid), close: () => t.close(), onClosed: (f: (e: TabExit) => void) => (onClosed = f) };
         },
         handOff: (h) => void calls.push(`handoff ${h.dir} ${"id" in h ? h.id : `refused: ${h.refused}`}`),
+        released: (h) => void calls.push(`released ${h.session} ${h.dir}`),
       },
     } : {}),
     ...(over.adopt !== undefined ? {
@@ -505,7 +506,8 @@ test("chat set, folder on the row: the second window opens first (at the click),
   f.tabs[0]?.exit({ by: "process" });
   await settle();
   await settle();
-  assert.deepEqual(f.calls.slice(5), ["handover s-a --wait-pid 5151", "release s-a"]);
+  // and the second window is told: a chat it has not opened yet never opens
+  assert.deepEqual(f.calls.slice(5), ["handover s-a --wait-pid 5151", "release s-a", "released s-a /work/lane-a"]);
   assert.ok(f.logs.includes("session s-a: the chat ended by itself (exit unknown, 0 s open)"));
   assert.deepEqual(f.records(), {});
 });
@@ -543,7 +545,7 @@ test("the chat never starts: handed back without a pid and one info line says so
   f.tabs[0]?.exit({ by: "unstarted" });
   await settle();
   await settle();
-  assert.deepEqual(f.calls.slice(5), ["handover s-a", "release s-a"]);
+  assert.deepEqual(f.calls.slice(5), ["handover s-a", "release s-a", "released s-a /work/lane-a"]);
   assert.deepEqual(f.infos, ["lane-a's chat did not start in the second window: it is back in tmux. The kton log has the details."]);
   assert.deepEqual(f.warned, []);
   assert.ok(f.logs.includes("session s-a: the chat did not start in the second window (no process resumed its conversation within 121 s)"));
@@ -578,7 +580,7 @@ test("a refused hand back (a module that starts the session back in tmux itself)
     f.tabs[0]?.exit({ by: "process" });
     await settle();
     await settle();
-    assert.deepEqual(f.calls.slice(-2), [`handover s-a --wait-pid ${chat ? 5151 : 4242}`, "release s-a"], String(chat));
+    assert.deepEqual(f.calls.slice(chat ? -3 : -2), [`handover s-a --wait-pid ${chat ? 5151 : 4242}`, "release s-a", ...(chat ? ["released s-a /work/lane-a"] : [])], String(chat));
     assert.ok(f.logs.includes("session s-a: handover refused (session.notheld): the host starts it back itself"), String(chat));
     assert.deepEqual(f.warned, [], String(chat));
     assert.ok(!f.ct.isOpen("s-a"));
@@ -623,6 +625,8 @@ test("the whole flow with the real chat window: take, hand-off file, folder open
   await settle();
   await settle();
   assert.deepEqual(f.calls, ["take s-a --as window-a", "open s-a", "handover s-a --wait-pid 90", "release s-a"]);
+  // the second window, if it has not opened the chat yet, finds the session handed back
+  assert.equal(releasedSince(hf, "/work/lane-a", "s-a", 5_000_000), true);
   assert.ok(CHAT_START_MS >= 120_000);
 });
 

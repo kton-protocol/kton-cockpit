@@ -4413,7 +4413,7 @@ test("review682: Open in a tab opens the chat window on the session tree's folde
   const h = new FakeHost() as unknown as UiHost & Record<string, unknown>;
   const opened: string[] = [];
   h.sessionTab = () => ({}) as never;
-  h.sessionChat = () => ({ openWindow: async (d: string) => { opened.push(d); }, watch: () => ({}) as never, handOff: () => undefined });
+  h.sessionChat = () => ({ openWindow: async (d: string) => { opened.push(d); }, watch: () => ({}) as never, handOff: () => undefined, released: () => undefined });
   const remembered = new Map([["s-a", "/old/lane-a"], ["s-b", "/old/lane-b"]]);
   (h as Record<string, unknown>)["sessionDirs"] = { get: (s: string) => remembered.get(s), set: (s: string, d: string) => void remembered.set(s, d) };
   const src = { surfaces: async () => SURFACES, dirs: () => new Map([["s-a", "/work/lane-a"]]) };

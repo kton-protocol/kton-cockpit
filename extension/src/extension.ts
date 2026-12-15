@@ -5,7 +5,7 @@
 import { OpenedRefs, type RefPickItem } from "./ui/refs.js";
 import { endIfMarked, startOf } from "./sessions/end-process.js";
 import { linuxProcs, resumes, watchChat } from "./sessions/chat-tab.js";
-import { awaitHandedChat, chatWindow, handoffFiles, openChatWhenReady } from "./sessions/chat-handoff.js";
+import { awaitHandedChat, chatWindow, handoffFiles, openChatWhenReady, releasedSince } from "./sessions/chat-handoff.js";
 import { CHAT_WINDOW_LATE_LOG, CHAT_WINDOW_LOG, cockpitConfigFound, workbenchAtStart } from "./sessions/chat-window.js";
 
 /**
@@ -750,15 +750,18 @@ class VsHost implements UiHost {
     const c = vscode.workspace.getConfiguration("kton.sessions.chat");
     const cs = chatSettings() ?? (c.get<string>("openCommand") ? { extension: c.get<string>("extension") ?? "", open: c.get<string>("openCommand") ?? "", viewType: c.get<string>("viewType") ?? "", settleMs: 0 } : undefined);
     const settle = c.get<number | null>("settleMs");
+    const folder = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+    const files = chatHandoffs(this.ctx);
     const w = awaitHandedChat({
-      folder: vscode.workspace.workspaceFolders?.[0]?.uri.fsPath,
-      files: chatHandoffs(this.ctx),
+      folder,
+      files,
       onHanded,
       open: cs
-        ? async (id, session) => {
+        ? async (id, session, at) => {
             await openChatWhenReady({
               id,
               session,
+              handedBack: () => folder !== undefined && releasedSince(files, folder, session, at),
               extension: cs.extension,
               activate: async (x) => {
                 const ext = vscode.extensions.getExtension(x);

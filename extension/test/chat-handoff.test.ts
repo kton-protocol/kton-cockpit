@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { HANDOFF_FRESH_MS, HANDOFF_POLL_MS, awaitHandedChat, handoffFiles, handoffName, openChatWhenReady, takeHandoff, writeHandoff, type HandoffFiles } from "../src/sessions/chat-handoff.js";
+import { HANDOFF_FRESH_MS, HANDOFF_POLL_MS, awaitHandedChat, chatWindow, handoffFiles, handoffName, openChatWhenReady, releasedName, releasedSince, takeHandoff, writeHandoff, writeReleased, type HandoffFiles } from "../src/sessions/chat-handoff.js";
 import type { Ticks } from "../src/sessions/chat-tab.js";
 
 function mem() {
@@ -239,4 +239,79 @@ test("opening a handed chat: an agent extension not installed, or a command neve
   assert.equal(y.runs(), 0);
   assert.equal(y.steps.at(-1), "commands@60000");
   assert.deepEqual(y.said, ["The chat did not resume c0ffee-1; open it from the chat's history."]);
+});
+
+test("the released marker: written beside the hand-off, counts for the same session from the hand-off's time on; a new hand-off for the folder removes it", () => {
+  const { f, m } = mem();
+  assert.equal(releasedName("/work/lane-a"), handoffName("/work/lane-a").replace(/\.json$/, ".released.json"));
+  writeHandoff(f, { session: "s-a", id: "c0ffee", dir: "/work/lane-a" }, 1000);
+  assert.equal(releasedSince(f, "/work/lane-a", "s-a", 1000), false, "none written");
+  writeReleased(f, { session: "s-a", dir: "/work/lane-a" }, 1500);
+  assert.equal(releasedSince(f, "/work/lane-a", "s-a", 1000), true);
+  assert.equal(releasedSince(f, "/work/lane-a", "s-b", 1000), false, "another session");
+  assert.equal(releasedSince(f, "/work/lane-a", "s-a", 2000), false, "a release before this hand-off");
+  assert.equal(releasedSince(f, "/work/lane-b", "s-a", 1000), false, "another folder");
+  writeHandoff(f, { session: "s-a", id: "c0ffee", dir: "/work/lane-a" }, 3000);
+  assert.equal(m.has(releasedName("/work/lane-a")), false, "cleaned up by the next hand-off");
+  m.set(releasedName("/work/lane-a"), "{");
+  assert.equal(releasedSince(f, "/work/lane-a", "s-a", 0), false, "unreadable: not released");
+});
+
+test("the opening window's chat window writes the released marker (logged)", () => {
+  const { f } = mem();
+  const logs: string[] = [];
+  const cw = chatWindow({ files: f, openFolder: async () => undefined, kill: () => undefined, log: (l) => logs.push(l), now: () => 4000 });
+  cw.released({ session: "s-a", dir: "/work/lane-a" });
+  assert.equal(releasedSince(f, "/work/lane-a", "s-a", 4000), true);
+  assert.deepEqual(logs, [`session s-a: released marker for the second window written (chat-handoff/${releasedName("/work/lane-a")})`]);
+});
+
+test("opening a handed chat: a process that already resumes the conversation here (a restored tab) is the chat: the command does not run", async () => {
+  const logs: string[] = [];
+  let runs = 0;
+  const r = await openChatWhenReady({
+    id: "c0ffee", session: "s-a", extension: "", activate: async () => true, command: "agent.open", commands: async () => ["agent.open"],
+    run: async () => void runs++, log: (l) => logs.push(l), say: () => assert.fail(),
+    procs: { pids: () => [17075], argv: () => ["agent", "--resume", "c0ffee"] },
+    timings: { settleMs: 0 }, sleep: async () => undefined, now: () => 0,
+  });
+  assert.equal(r, "already open");
+  assert.equal(runs, 0);
+  assert.equal(logs.at(-1), "chat hand-off for session s-a: the chat is already open here (process 17075, a restored tab)");
+});
+
+test("the reopen race: the restored tab's process appears, ends, the opening window hands back and writes the marker; the delayed open is skipped, on the first try and on the retry", async () => {
+  for (const when of ["settle", "retry"] as const) {
+    const { f } = mem();
+    let now = 10_000;
+    const host = chatWindow({ files: f, openFolder: async () => undefined, kill: () => undefined, log: () => undefined, now: () => now });
+    host.handOff({ session: "s-a", id: "c0ffee", dir: "/work/lane-a" });
+    const t = takeHandoff(f, "/work/lane-a", now);
+    assert.ok(t.kind === "fresh" && "id" in t.h);
+    const at = t.kind === "fresh" ? t.h.at : 0;
+    let pids: number[] = [];
+    const logs: string[] = [];
+    const runs: number[] = [];
+    let slept = 0;
+    const r = await openChatWhenReady({
+      id: "c0ffee", session: "s-a", extension: "", activate: async () => true, command: "agent.open", commands: async () => ["agent.open"],
+      run: async () => void runs.push(now), log: (l) => logs.push(l), say: () => undefined,
+      handedBack: () => releasedSince(f, "/work/lane-a", "s-a", at),
+      procs: { pids: () => pids, argv: () => ["agent", "--resume", "c0ffee"] },
+      sleep: async (ms) => {
+        now += ms;
+        slept++;
+        // the settle delay (or, for "retry", the first resume wait): the restored tab's process runs, its tab is closed, the session handed back
+        if ((when === "settle" && slept === 1) || (when === "retry" && slept === 3)) {
+          pids = [17075];
+          pids = [];
+          host.released({ session: "s-a", dir: "/work/lane-a" });
+        }
+      },
+      now: () => now,
+    });
+    assert.equal(r, "handed back", when);
+    assert.equal(runs.length, when === "settle" ? 0 : 1, when);
+    assert.equal(logs.at(-1), "chat hand-off for session s-a: the session was handed back meanwhile; no chat opened");
+  }
 });

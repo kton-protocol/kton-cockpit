@@ -53,8 +53,33 @@ export function handoffName(dir: string): string {
   return `${createHash("sha256").update(resolve(dir)).digest("hex").slice(0, 16)}.json`;
 }
 
-/** Leave the hand-off for the window on `h.dir`; its file name. */
+/** A folder's released marker: the session the opening window handed back (or released) and when; beside its hand-off. */
+export function releasedName(dir: string): string {
+  return handoffName(dir).replace(/\.json$/, ".released.json");
+}
+
+/** The opening window handed the session back: a chat window that has not opened the chat yet must not open it now. */
+export function writeReleased(files: HandoffFiles, h: { session: string; dir: string }, now: number): string {
+  const name = releasedName(h.dir);
+  files.write(name, JSON.stringify({ v: 1, session: h.session, dir: h.dir, at: now }));
+  return name;
+}
+
+/** Whether the session was handed back at or after `at` (the hand-off's time), by the folder's released marker. */
+export function releasedSince(files: HandoffFiles, dir: string, session: string, at: number): boolean {
+  const text = files.read(releasedName(dir));
+  if (text === undefined) return false;
+  try {
+    const m = JSON.parse(text) as Record<string, unknown>;
+    return m?.["v"] === 1 && m["session"] === session && typeof m["at"] === "number" && m["at"] >= at;
+  } catch {
+    return false;
+  }
+}
+
+/** Leave the hand-off for the window on `h.dir`; its file name. A released marker of an earlier hand-off is removed first. */
 export function writeHandoff(files: HandoffFiles, h: { session: string; dir: string } & ({ id: string } | { refused: string }), now: number): string {
+  files.remove(releasedName(h.dir));
   const name = handoffName(h.dir);
   const body: Handoff = "id" in h ? { v: 1, session: h.session, id: h.id, dir: h.dir, at: now } : { v: 1, session: h.session, dir: h.dir, at: now, refused: true, why: h.refused };
   files.write(name, JSON.stringify(body));
@@ -92,6 +117,8 @@ export interface ChatWindow {
   watch(id: string): OpenedTab;
   /** Leave the hand-off: the conversation to open, or why the session was not opened. */
   handOff(h: { session: string; dir: string } & ({ id: string } | { refused: string })): void;
+  /** The session was handed back or released: the second window must not open its chat any more. */
+  released(h: { session: string; dir: string }): void;
 }
 
 export function chatWindow(o: {
@@ -115,6 +142,10 @@ export function chatWindow(o: {
       const name = writeHandoff(o.files, h, o.now());
       o.log(`session ${h.session}: hand-off for the second window written (chat-handoff/${name}${"refused" in h ? `, refused: ${h.refused}` : ""})`);
     },
+    released: (h) => {
+      const name = writeReleased(o.files, h, o.now());
+      o.log(`session ${h.session}: released marker for the second window written (chat-handoff/${name})`);
+    },
   };
 }
 
@@ -127,7 +158,7 @@ export function chatWindow(o: {
 export function awaitHandedChat(o: {
   folder: string | undefined;
   files: HandoffFiles;
-  open: ((id: string, session: string) => PromiseLike<unknown>) | undefined;
+  open: ((id: string, session: string, at: number) => PromiseLike<unknown>) | undefined;
   say: (text: string) => void;
   log: (line: string) => void;
   /** a fresh hand-off was found (opening or refused): this window was opened for a chat. Called before it is used. */
@@ -159,7 +190,7 @@ export function awaitHandedChat(o: {
     }
     o.log(`chat hand-off for session ${h.session}: opening its chat on ${h.id} here`);
     try {
-      await o.open(h.id, h.session);
+      await o.open(h.id, h.session, h.at);
       end("opened");
     } catch (e) {
       o.log(`chat hand-off for session ${h.session}: the chat did not open: ${e instanceof Error ? e.message : String(e)}`);
@@ -215,13 +246,15 @@ export async function openChatWhenReady(o: {
   commands: () => PromiseLike<readonly string[]>;
   /** run the open command on the conversation */
   run: () => PromiseLike<unknown>;
+  /** whether the opening window handed the session back since the hand-off (its released marker): then nothing opens */
+  handedBack?: () => boolean;
   log: (line: string) => void;
   say: (text: string) => void;
   procs?: ProcList;
   timings?: Partial<ChatOpenTimings>;
   sleep?: (ms: number) => Promise<void>;
   now?: () => number;
-}): Promise<"resumed" | "not resumed" | "no extension" | "no command"> {
+}): Promise<"resumed" | "already open" | "handed back" | "not resumed" | "no extension" | "no command"> {
   const tm = { ...CHAT_OPEN_TIMINGS, ...(o.timings ?? {}) };
   const sleep = o.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   const now = o.now ?? (() => Date.now());
@@ -262,6 +295,17 @@ export async function openChatWhenReady(o: {
     }
   };
   for (let attempt = 1; attempt <= 2; attempt++) {
+    // right before each run: a session handed back meanwhile opens nowhere; a chat that already resumes the conversation here
+    // (a tab the window restored) is the chat, never a second one beside it
+    if (o.handedBack?.()) {
+      o.log(`${pre}: the session was handed back meanwhile; no chat opened`);
+      return "handed back";
+    }
+    const open = processOf(o.id, procs);
+    if (open !== undefined) {
+      o.log(`${pre}: the chat is already open here (process ${open}, a restored tab)`);
+      return "already open";
+    }
     o.log(`${pre}: running ${o.command} on ${o.id}${attempt > 1 ? " (second try)" : ""}`);
     await o.run();
     const pid = await resumed();
