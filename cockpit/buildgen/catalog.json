@@ -28,7 +28,7 @@
   },
   "presets": {
     "minimal":  ["git", "local", "container"],
-    "recorder": ["minimal", "recorder", "asif", "mainline"],
+    "recorder": ["minimal", "github", "host", "vocab", "recorder", "asif", "mainline"],
     "lanes":    ["minimal", "session", "listen", "index", "mainline"],
     "full":     ["*"]
   },

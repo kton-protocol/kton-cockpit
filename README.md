@@ -62,7 +62,7 @@ A release has one binary per preset and platform, `cockpit-<preset>-<os>-<arch>`
 | preset | holds |
 |---|---|
 | `minimal` | reading and writing plankton and nekton: the verbs, the git and local backends, the container executor |
-| `recorder` | minimal + the recorder, asif and mainline (records to the plankton branch, off until configured) |
+| `recorder` | minimal + the recorder, asif, mainline, the GitHub host, the host executor (`reproduce --sign` runs there) and vocabularies (the templates a recorded repo says) (records to the plankton branch, off until configured) |
 | `lanes` | minimal + sessions, the listener, the index and mainline (and the packages they need) |
 | `full` | every module, `cockpit build` among them |
 
