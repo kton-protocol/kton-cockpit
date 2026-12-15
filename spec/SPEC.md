@@ -755,7 +755,33 @@ that must exist before it is authored. Consequently (in git terms, two commits):
 - the foton's own embedded locators pin the **first**;
 - both resolve, since the bytes are identical in either.
 
-> **Checked by:** `TestPublish_ReturnsTheActualFinalCommitSHA`, `examples/01-publish`.
+One commit is not possible while a locator names the commit that holds the bytes: the foton's id covers its
+locators, so it depends on the first commit's id, and a commit cannot hold an object that names that commit.
+The second persist carries the foton, its evidence and anchor, the union, and the claims the publish was given
+about the foton (§7.9): a step is two commits, its files and then its foton with its words (MH 15.12.).
+
+Both commits are headed by the step's words (MH 15.12., kton-coordination 191923d0): the files commit's message is
+`files: <words>`, the record commit's `kton: <words>`, the same text in both. The words are the publish's claims
+(§7.9) in the order given, each with its text (§12.1): the first heads the step, its first line escaped and cut at
+72 characters (`…` where cut), and every other is a block of the body, `<template> of this step:` over its text,
+escaped and indented as §12.1 requires. A heading that was cut, or a first text of more than one line, is in the
+body in full before the blocks. The cockpit names no template (§13): which claim heads the step is the caller's
+order, so a caller that wants the description as the heading and the rationale below sends `describes`, then
+`rationale`. A step without words (no claims, or none with text) is headed by its command: `files: <cmd>`,
+`kton: <cmd>`, its first line escaped and cut the same way.
+
+A caller MAY name the heading itself: `heading` (Go `PublishRequest.Heading`, MCP `cockpit_publish`'s `heading`,
+serve's `publish`, the JSON form, `publish --heading TEXT`). When it is given and not blank, its first line that is not
+blank, escaped and cut at 72 characters, heads both commits, and every claim with text is a block of the body, the
+first one included; nothing of the heading goes into the body. A step with only a rationale or a based-on is then
+headed by what the caller chose (the story editor: the description, else the command), not by that claim. A ray
+takes no heading (`argument`). `version --json` and serve's `initialize` list the feature `publish.heading`.
+
+> **Checked by:** `TestPublish_ReturnsTheActualFinalCommitSHA`, `examples/01-publish`,
+> `TestPublish_ClaimsAboutTheFotonGoInItsCommit`, `TestPublish_WithoutClaimsTheFotonCommitHasNoBody`,
+> `TestStepMessage_HeadsTheStepWithItsFirstWords`, `TestStepMessage_AHeadingHeadsTheStepAndEveryClaimIsABlock`,
+> `TestPublish_AHeadingHeadsBothCommits`, `TestMCPWire_PublishTakesClaims`, `TestShellPublish_TakesClaimsWithSet`,
+> `TestVersionAndServe_ListThePublishWords`.
 
 If the repository does not persist (§12.1), there is no revision and the cockpit MUST return no
 locators. It MUST NOT pin them to the current head: a locator naming a revision that does not contain
@@ -944,6 +970,37 @@ record; the locators still say where the bytes live in the repository.
 
 > **Checked by:** `TestPublish_TheSameCallUnderTwoBasesIsOneComputation`,
 > `TestPublish_ABaseAndItsPathsStayInsideTheRepository`, `TestPublish_ACommandTheCockpitRunsRunsInItsBase`.
+
+### 7.9 Claims about the published foton *(optional)*
+
+A publish MAY carry claims about the foton it records (`claims`: Go `PublishRequest.Claims`, MCP
+`cockpit_publish`'s `claims`, the frontend protocol's `publish`, `publish --claim TEMPLATE --set FIELD=VALUE`
+on the command line), such as the step's description and rationale (§8.6), so that a step and its words are
+one write. Each is what `say` takes without a subject (`template`, `fields`, `scope`, `as`, `expectTemplate`,
+`expectPredicate`, `expectRevision`, `unlessSaid`): its subject is the new foton, which has no id until it is
+authored. `version --json` lists the feature `publish.claims`.
+
+- **Every claim MUST be checked before anything runs, is written or committed**, as a batch's are (§8.9): say
+  MUST be on (`verb.disabled`), the template allowed, the fields whole ids where they look like ids, `as` a key
+  of the keyring, a named scope one this repository knows (`scope.unknown`), the default scope's branch readable
+  (`scope.nobranch`), every key open, and each claim built once, unsigned, about a stand-in for the foton, so a
+  required field left out or a template that is not the one expected (`template.changed`) refuses too.
+  `reproduces` MUST be refused (`argument`): it runs a reproduction. The refusal names the claim (`claim N: …`)
+  and nothing is run, written or committed. A ray takes no claims.
+- **They are signed once the foton is stored, as one batch** (§8.9: one store, chained in the order given within
+  a scope, each with its evidence and anchor), and **committed in the foton's commit** (§7.4), which with the
+  files commit is headed by the claims' words or the request's `heading` (`kton: <words>`, `files: <words>`, §7.4). The answer gives them as `claims`, in the order
+  asked, each as `say` answers it.
+- With `unlessSaid` a claim this key already said about the foton is not signed (§8.10); about a new foton
+  there is none, so only a foton that already was a record here (§7.7) or a retried publish can have one.
+- **A refusal once the foton is stored** (the store refusing a claim, a claim's evidence or anchor, the commit)
+  MUST NOT lose the foton: it is committed, with any claim the batch stored, in the foton's commit, and the
+  refusal names it as `foton` beside the batch's stored fields (§6) and says it is signed and stored, so a caller
+  says the rest of the claims and does not publish again.
+
+> **Checked by:** `TestPublish_ClaimsAboutTheFotonGoInItsCommit`, `TestPublish_ABadClaimRefusesBeforeAnythingIsWritten`,
+> `TestPublish_AFailedFotonCommitNamesTheFotonAndTheStoredClaims`, `TestMCPWire_PublishTakesClaims`,
+> `TestShellPublish_TakesClaimsWithSet`.
 
 ## 8 say
 
@@ -2657,6 +2714,30 @@ a caller MUST NOT sign it again.
 > `TestCommitAndPush_TriesAgainWhenAFileVanishesUnderAdd`, `TestCommitAndPush_ALockHeldPastTheWaitIsBusy`,
 > `TestSay_ALockedRepositoryLeavesTheClaimPendingNotRefused`,
 > `TestRay_ABusyCommitLeavesNoFolderAndTheSameExtractWorksAgain`.
+
+A commit's message says what it carries. The subject line names the write (`files: …` for a step's files,
+`kton: …` for its record, both headed by the caller's heading, the step's words or its command (§7.4), `claim: <template> on <subject>` for a say, `claims: N said in one batch`
+for a batch, `claim: <template> on <ray>` for a ray's provenance claim) and MUST NOT change with what follows,
+so a reader of subject lines keeps working. A commit that carries claims MUST have the claims' text as its body
+after a blank line (MH 15.12.): a claim's text is the fields of its template of type `string` (or untyped), as
+the caller gave them, never a field the cockpit fills (the identity field) nor a ref, file, IRI, enum, date or
+number; one such field is its value, several are `<field>: <value>` lines in field-name order. A say's body is
+its claim's text; a batch's holds one block per claim with text, a blank line between them, headed
+`<template> on <subject>:`; a step's commits are §7.4's. A claim without
+text adds nothing, and a commit without any has no body. The cockpit names no template (§13): any template's
+string fields are its text.
+
+A claim's text is someone else's words, and a message is read by people (`git log` prints bodies raw) and by
+programs (`git interpret-trailers`, a host's co-author attribution, which read the last paragraph). So every line
+of a claim's text MUST go into the body with every control, format and bidi character written as an escape
+(`termsafe.Graphic`, as the command line prints data) and indented by two spaces, so that no line of it is a
+trailer: git reads an indented line only as the continuation of a trailer before it, and no line the cockpit
+writes before it reads as one (each block's head has a space before its colon). The parts of a subject line (a
+template name, a subject, a command) are escaped the same way.
+
+> **Checked by:** `TestSay_TheCommitBodyIsTheClaimsText`, `TestSayBatch_TheCommitBodyHasABlockPerClaim`,
+> `TestClaimText_IsTheStringFields`, `TestPublish_ClaimsAboutTheFotonGoInItsCommit`,
+> `TestCommitBody_AClaimsTextCarriesNoControlAndNoTrailer`, `TestClaimMessage_EscapesAndIndentsTheText`.
 
 `persist.share: false` is commit without push ([ADR-029](../docs/decisions/adr-029-push-exactly-a-commit.md)):
 every write commits on the checkout's own branch, nothing pushes, and locators are built against the commit,

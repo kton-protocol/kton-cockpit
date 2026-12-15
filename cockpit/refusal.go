@@ -82,6 +82,9 @@ type Refusal struct {
 	// Branch is set by binding.branch-mismatch: the branch the configuration names (written) and the
 	// one checked out (checkout, "" on a detached HEAD), for a frontend to show without reading Reason.
 	Branch *backend.BranchMismatch `json:"branch,omitempty"`
+	// Foton is set by a publish whose claims about its foton were refused after the foton was stored
+	// (SPEC §7.9): that foton is stored and committed (or pending); publish it again and it is the same record.
+	Foton string `json:"foton,omitempty"`
 }
 
 // refuseStored is refuse for a refusal after the claims were stored: it sets Stored and says them in

@@ -4,6 +4,21 @@
 
 ### Added
 
+- **A step's words in its foton's commit** (SPEC §7.9, SPEC §7.4, MH 15.12.): `publish` takes `claims` about the
+  foton it records (Go `PublishRequest.Claims` of `PublishClaim{template, fields, scope, as, expectTemplate,
+  expectPredicate, expectRevision, unlessSaid}`, MCP `cockpit_publish`'s `claims`, serve's `publish`,
+  `publish --claim TEMPLATE --set FIELD=VALUE …`), checked before anything runs or is written, signed as one batch
+  once the foton is stored, and committed in the foton's commit: a step is two commits, its files and then its
+  foton with its description, rationale and any other claim about it (before: one more commit per say or batch).
+  One commit is not possible while locators name the files' commit. The answer's `claims` answer them in order; a
+  refusal once the foton is stored names it as the refusal's new field `foton`. Feature word `publish.claims`.
+  Both commits of a step are headed by its words (MH 15.12.): `files: <words>` and `kton: <words>` (were
+  `publish: <cmd>` and `foton: <cmd>`), the words being the first claim's first line (cut at 72 characters) and
+  the other claims below as `<template> of this step:` blocks; without words, `files: <cmd>` / `kton: <cmd>`.
+  The caller may name the heading: `heading` (Go `PublishRequest.Heading`, MCP/serve/JSON `heading`, `publish --heading
+  TEXT`), its first line escaped and cut at 72 characters; every claim is then a block of the body. Feature word
+  `publish.heading`.
+
 - **Neutral conversation packages: threads@1, decisions@1, lane@1, member@1**
   ([ADR-035](docs/decisions/adr-035-lanes-and-decisions-are-neutral-packages-over-threads.md), SPEC §8.11): sources in
   `packages/`, predicates under `https://kton.dev/v/<package>/`, no person, company or workgroup in them. threads@1 is
@@ -140,6 +155,14 @@
   .kton/nekton/.seq`.
 
 ### Changed
+
+- **Commit messages carry the claims' text** (SPEC §12.1, MH 15.12.): the subject lines are unchanged
+  (`claim: <template> on <subject>`, `claims: N said in one batch`); a commit that carries claims
+  has their text as its body: a claim's string fields as given (not the identity field), one block per claim in a
+  batch (`<template> on <subject>:`) and in a step's commits (`<template> of this step:`). Every line of the text is
+  escaped (`termsafe.Graphic`) and indented by two spaces, so it can neither drive a terminal reading `git log` nor
+  form a trailer (`Co-authored-by:`); the command in a step's subject line is escaped likewise. Applies to `say`, `say --batch`, serve's
+  `say` and `say/batch`, MCP `cockpit_say`, the listener's claims and a ray's provenance claim.
 
 - **ktonpkg is pinned at v0.12.1** (was v0.12.0; root and `recorder/`): a composition's `tree` may say what it
   `count`s (closed set: `waiting`), and `ui list` passes it through with the tree; a package using it was refused

@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/kton-protocol/kton-cockpit/cockpit/backend"
 	"github.com/kton-protocol/kton-cockpit/cockpit/show"
 	"github.com/kton-protocol/kton-cockpit/internal/binaries"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
@@ -96,6 +97,38 @@ type PublishRequest struct {
 	// such as the folder of a git range (ADR-030), so committing them would add nothing a reproduction
 	// needs. Go only: a caller that stages such files says so (workflowmod).
 	Regenerable []string `json:"-"`
+	// Claims are claims about the foton this publish records (SPEC §7.9): a description, a rationale, what the
+	// step is based on. Each is what say takes, without a subject: the subject is the new foton. They are
+	// checked before anything runs or is written, signed once the foton is, and committed in the foton's commit,
+	// their text in its message, so a step is two commits: its files, then its foton with its words.
+	Claims []PublishClaim `json:"claims,omitempty" jsonschema:"optional: claims about the foton this publish records, each {template, fields, scope?, as?, ...} as say takes them without a subject; signed after the foton and committed with it, their text in the commit message"`
+	// Heading is the words a step's two commits are headed with ("files: <heading>", "kton: <heading>"): its first
+	// line, escaped and cut at 72 characters (SPEC §7.4). Omitted, the first claim with text heads them, else the
+	// command. The cockpit names no template: a caller that wants the description there says so here.
+	Heading string `json:"heading,omitempty" jsonschema:"optional: the words the step's commits are headed with (files: <heading>, kton: <heading>), first line, cut at 72 characters; omitted, the first claim's text, else the command"`
+}
+
+// PublishClaim is one claim about the foton a publish records (SPEC §7.9): a say request whose subject is the
+// new foton. The fields mean what SayRequest's of the same name mean.
+type PublishClaim struct {
+	Template        string            `json:"template" jsonschema:"the claim template name (must be in this repo's allowed-templates config); not reproduces"`
+	Fields          map[string]string `json:"fields,omitempty" jsonschema:"template field values"`
+	Scope           string            `json:"scope,omitempty" jsonschema:"optional: the name of a configured claim scope to chain this claim into; omitted, as say: unscoped, or the branch's scope when claims.defaultScope is branch"`
+	As              string            `json:"as,omitempty" jsonschema:"optional: sign as this key of identity.keyring (<name>-claims.key), which must be in a trust tier"`
+	ExpectTemplate  string            `json:"expectTemplate,omitempty" jsonschema:"optional: the sha256 of the template's bytes you showed; refused (template.changed) if the template is another"`
+	ExpectPredicate string            `json:"expectPredicate,omitempty" jsonschema:"optional: the predicate (full IRI) say --json listed for the template; refused (template.changed) if it now resolves to another"`
+	ExpectRevision  string            `json:"expectRevision,omitempty" jsonschema:"optional: the package revision the template came from when you showed it; refused (template.changed) if it comes from another"`
+	UnlessSaid      bool              `json:"unlessSaid,omitempty" jsonschema:"optional: do not sign the claim when this key already said the same about the foton (a foton that already was a record here)"`
+}
+
+// newFoton stands for the foton a publish records while its claims are checked, before it exists.
+const newFoton = "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+
+// sayRequest is the claim as say takes it, about subject.
+func (pc PublishClaim) sayRequest(subject string) SayRequest {
+	return SayRequest{Subject: subject, Template: pc.Template, Fields: pc.Fields, Scope: pc.Scope, As: pc.As,
+		ExpectTemplate: pc.ExpectTemplate, ExpectPredicate: pc.ExpectPredicate, ExpectRevision: pc.ExpectRevision,
+		UnlessSaid: pc.UnlessSaid}
 }
 
 // ParseCondition reads one condition as `plankton author --condition` does: KIND or KIND=REF, split
@@ -191,6 +224,9 @@ type PublishResult struct {
 	// recorded: each with the module that proposed it, its rule and what it says. The record itself holds
 	// only the ids. Empty when the caller gave the corpus or turned the proposals off.
 	CorpusFrom []CorpusSource `json:"corpusFrom,omitempty"`
+	// Claims answer the request's claims about the foton, in the order asked, each as say answers it
+	// (SPEC §7.9). They are in the foton's commit (Revision).
+	Claims []SayResult `json:"claims,omitempty"`
 }
 
 func (c *Cockpit) Publish(ctx context.Context, in PublishRequest) (*PublishResult, error) {
@@ -210,6 +246,12 @@ func (c *Cockpit) Publish(ctx context.Context, in PublishRequest) (*PublishResul
 	switch in.Kind {
 	case "", "foton":
 	case "ray":
+		if len(in.Claims) > 0 {
+			return nil, Refuse("argument", "SPEC §7.9", "claims go with a foton; say them about the ray once it is published")
+		}
+		if in.Heading != "" {
+			return nil, Refuse("argument", "SPEC §7.4", "a heading heads a step's commits; a ray has none of its own")
+		}
 		if len(in.Conditions) > 0 {
 			return nil, Refuse("argument", "SPEC §7", "conditions mark a foton (kton SPEC §6.2), not a ray")
 		}
@@ -269,6 +311,17 @@ func (c *Cockpit) Publish(ctx context.Context, in PublishRequest) (*PublishResul
 	// after it, would cost the run (ADR-021 section 4).
 	if err := UnlockKeys(r, cfg.PlanktonKey); err != nil {
 		return nil, err
+	}
+	// The claims about the foton are checked as a batch's are, before anything runs or is written, and their
+	// keys opened: a claim that would be refused refuses the publish with nothing run, written or committed.
+	claims, claimsReady, err := preparePublishClaims(ctx, cfg, r, in.Claims)
+	if err != nil {
+		return nil, err
+	}
+	// The step's words, read from the request: both of its commits are headed by them (SPEC §7.4).
+	words := make([]saidText, len(claims))
+	for i, p := range claims {
+		words[i] = saidText{Template: p.in.Template, Text: claimText(r, p.in.Template, p.in.Fields)}
 	}
 	allPaths := append(append([]string{}, in.Inputs...), in.Outputs...)
 	if len(in.Regenerable) > 0 {
@@ -449,7 +502,7 @@ func (c *Cockpit) Publish(ctx context.Context, in PublishRequest) (*PublishResul
 	allPaths = slices.DeleteFunc(allPaths, func(p string) bool {
 		return slices.Contains(in.Regenerable, p) && !slices.Contains(in.Outputs, p)
 	})
-	rev, err := Persist(ctx, cfg, allPaths, "publish: "+in.Cmd)
+	rev, err := Persist(ctx, cfg, allPaths, stepMessage("files", in.Heading, in.Cmd, words))
 	if err != nil {
 		return nil, Refuse(StoreCode(err), "", "git commit of inputs+outputs failed: %v", err)
 	}
@@ -506,28 +559,74 @@ func (c *Cockpit) Publish(ctx context.Context, in PublishRequest) (*PublishResul
 		return nil, Refuse(f.Code, f.Clause, "%v", err)
 	}
 
-	// The union is regenerated AFTER the foton is in the registry and committed in the same commit
-	// as it, so a published aggregate is never one record behind the registry it summarises.
-	registryPaths := []string{config.Rel("plankton")}
-	if cfg.Raw.Union.Publish {
-		written, uerr := show.WriteUnion(ctx, cfg)
-		if uerr != nil {
-			return nil, Refuse("union", "", "the foton was registered but publishing the union failed: %v", uerr)
+	// The claims about the foton are signed now that it has an id, and committed with it: the step is two
+	// commits, its files and then its foton with its words, their text in the message (SPEC §7.9, SPEC §12.1).
+	// The batch writes the union and calls commit once its claims are stored; a batch refused before that,
+	// or whose every claim was a repeat, leaves the foton to the commit below.
+	var (
+		finalRev       backend.Revision
+		pending        *Pending // the commit met the repository's lock (store.busy)
+		recordsPending *Pending // what the plankton branch still lacks (ADR-034)
+		committed      bool
+		said           *SayBatchResult
+		claimsErr      error
+	)
+	if len(claims) > 0 {
+		for _, p := range claims {
+			p.in.Subject = fotonID
 		}
-		registryPaths = append(registryPaths, written...)
+		said, claimsErr = sayBatch(ctx, cfg, r, claims, claimsReady, false,
+			func(ctx context.Context, paths []string, _ []saidText) (*Pending, string, error) {
+				committed = true
+				rev, warning, records, perr := persistWarned(ctx, cfg, append([]string{config.Rel("plankton")}, paths...), stepMessage("kton", in.Heading, in.Cmd, words))
+				finalRev, recordsPending = rev, records
+				var err error
+				pending, err = PendingIfBusy(perr, "the record "+fotonID+" and its claims")
+				if pending == nil && err == nil {
+					return recordsPending, warning, nil // the batch answers it as a say does (ADR-034)
+				}
+				return pending, warning, err
+			})
+		if committed && claimsErr != nil {
+			return nil, withFoton(claimsErr, fotonID, finalRev.ID)
+		}
 	}
+	if !committed {
+		// The union is regenerated AFTER the foton is in the registry and committed in the same commit
+		// as it, so a published aggregate is never one record behind the registry it summarises.
+		registryPaths := []string{config.Rel("plankton")}
+		if claimsErr != nil {
+			// Claims the batch stored before it was refused go with the foton, as the next write would take them.
+			registryPaths = append(registryPaths, config.Rel("nekton"))
+			for _, dir := range []struct{ abs, rel string }{{cfg.BlobsDir, config.Rel("blobs")}, {cfg.KeptDir, config.Rel("kept")}} {
+				if dirExists(dir.abs) {
+					registryPaths = append(registryPaths, dir.rel)
+				}
+			}
+		}
+		if cfg.Raw.Union.Publish {
+			written, uerr := show.WriteUnion(ctx, cfg)
+			if uerr != nil {
+				return nil, Refuse("union", "", "the foton was registered but publishing the union failed: %v", uerr)
+			}
+			registryPaths = append(registryPaths, written...)
+		}
 
-	// Publish does two SEPARATE commits — inputs+outputs first, then the signed registry entry,
-	// since the foton can't be authored until its --located permalinks (anchored to the FIRST
-	// commit) already exist. This second commit's sha is what the call returns: the first was
-	// always one commit stale by the time Publish came back, and `git ls-remote origin HEAD`
-	// disagreed with it. The foton's OWN embedded --located permalinks stay anchored to the first
-	// commit — unavoidable, since authoring happens between the two — but the bytes are identical
-	// in both, so they resolve either way.
-	finalRev, recordsPending, perr := PersistRecords(ctx, cfg, registryPaths, "foton: "+in.Cmd)
-	pending, err := PendingIfBusy(perr, "the record "+fotonID)
-	if err != nil {
-		return nil, Refuse(StoreCode(err), "", "git commit/push of the registry failed: %v", err)
+		// Publish does two SEPARATE commits — inputs+outputs first, then the signed registry entry,
+		// since the foton can't be authored until its --located permalinks (anchored to the FIRST
+		// commit) already exist. This second commit's sha is what the call returns: the first was
+		// always one commit stale by the time Publish came back, and `git ls-remote origin HEAD`
+		// disagreed with it. The foton's OWN embedded --located permalinks stay anchored to the first
+		// commit — unavoidable, since authoring happens between the two — but the bytes are identical
+		// in both, so they resolve either way.
+		var perr error
+		finalRev, recordsPending, perr = PersistRecords(ctx, cfg, registryPaths, stepMessage("kton", in.Heading, in.Cmd, words))
+		if pending, err = PendingIfBusy(perr, "the record "+fotonID); err != nil {
+			return nil, Refuse(StoreCode(err), "", "git commit/push of the registry failed: %v", err)
+		}
+		if claimsErr != nil {
+			return nil, withFoton(claimsErr, fotonID, finalRev.ID)
+		}
 	}
 	if finalRev.Rejected {
 		shareRejected, shareReason = true, finalRev.Reason
@@ -561,6 +660,9 @@ func (c *Cockpit) Publish(ctx context.Context, in PublishRequest) (*PublishResul
 		CoSigned:       authored.CoSigned,
 		Base:           base,
 		CorpusFrom:     corpusFrom,
+	}
+	if said != nil {
+		out.Claims = said.Claims
 	}
 	if pending == nil {
 		// The record is on this branch; what the plankton branch still lacks (ADR-034) is pending there, and
