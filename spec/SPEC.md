@@ -383,6 +383,15 @@ MUST refuse it and name the module's command.
 > **Checked by:** `TestRegister_RefusesWhatWouldBeAmbiguous`, `TestModule_CommandsAreReachableAndListed`,
 > `TestInstall_HandsToolPackagesToTheModule`.
 
+`help` means help in every command (MH 15.12.). `cockpit <command> help`, `cockpit <command> <subcommand>
+help`, `cockpit help <command>` and `--help` or `-h` anywhere after a command, up to a `--`, MUST print that
+command's usage on stdout, exit 0 and run nothing; so no key, scope or tier can be named `help` there, and a file
+`help` is written `./help`. The usage comes from where the command's arguments are defined: a verb's from the request type its
+JSON form is parsed into, a module's from the commands it registered, every other command's from its lines
+of the binary's usage, which lists every command the binary runs.
+
+> **Checked by:** `TestHelp_EveryCommandAnswersHelp`, `TestCommandHelp_AnswersBeforeTheCommandRuns`.
+
 > **Checked by:** `TestAsk_UnknownQueryIsRejected`,
 > `TestSay_RefusesATemplateOutsideTheConfiguredCeiling`,
 > `TestVerbs_TheGuardsApplyAtTheCommandLineToo`.
@@ -1087,6 +1096,12 @@ consulting it (kton §9). Inferring otherwise mislabels a genuine L0 in any repo
 normalizer, which an L0 policy then rejects.
 
 If the outputs do not reproduce, **no claim is written at all.**
+
+`reproduction.requiredLevel` MUST be `L0` (a claim is written only for byte-identical outputs) or `L1`
+(normalised ones too); any other value MUST be refused when the configuration is read, naming the key.
+Absent, both levels are recorded.
+
+> **Checked by:** `TestConfig_RequiredLevelIsL0OrL1`.
 
 The normaliser comes with the environment (MH 11.11.). When the call names none, the cockpit MUST offer
 the one of the reproduced run's environment class: the subject foton's `descriptor.environment` (or the
@@ -2283,14 +2298,16 @@ visible; it is the only point at which a declaration can be held against anythin
 > **Not guaranteed:** inputs. Which files a command *read* is not observable without tracing, so the
 > declaration in §7.2 is unimproved on that side — and it is the more consequential side.
 
-### 10.4 Tool shims *(optional, prototype)*
+### 10.4 asif, the tool shim *(optional, prototype)*
 
-A repository MAY configure `shims`: tools a shim in a calling environment hands its calls to
-(ADR-014). The dispatcher MUST treat everything the shim sends as untrusted. It MUST refuse a path
+A repository MAY configure `shims`: tools that asif, the cockpit's tool shim (`cockpit-asif`, installed
+under a tool's name in a calling environment), hands its calls to (ADR-014). The dispatcher is `cockpit
+asif serve`; `cockpit shim` MUST still run it for one release and MUST say on stderr that the word is now
+`asif`. asif finds the dispatcher in `KTON_ASIF` and only there. The dispatcher MUST treat everything asif sends as untrusted. It MUST refuse a path
 that is absolute or contains `..`, `.`, an empty segment or NUL, MUST hash the bytes it is sent
 itself, and MUST run the tool on exactly what it staged, in the configured digest-pinned image.
 
-A dispatcher served on a TCP port of the loopback (`shim serve --listen`) MUST refuse, before it reads a
+A dispatcher served on a TCP port of the loopback (`asif serve --listen`) MUST refuse, before it reads a
 call, a request whose Host is not the loopback (DNS rebinding) or whose `Origin` is another page's: every
 browser on the machine reaches the port, and a cross-site `text/plain` POST needs no preflight. So MUST
 `cockpit show` when it listens on the loopback (its default).
@@ -2304,20 +2321,21 @@ A call MUST be keyed, staged and recorded relative to its base: the deepest dire
 directory, all its inputs and whatever its arguments reach with a leading `../`. Its outputs MUST go back
 under that base. The same call made in another directory is the same call.
 
-A run that leaves more than the shim's `maxOutputBytes` (1 GiB when not set) MUST NOT be read or
+A run that leaves more than the tool's `maxOutputBytes` (1 GiB when not set) MUST NOT be read or
 recorded. Nothing a run leaves under `.kton/` besides its streams is an output, on a miss or a hit. A
 control stream that includes itself MUST be refused, and one included many times MUST be read once. A
 link a run leaves MUST NOT be followed when its outputs are read or written back, on every platform the
 cockpit builds for (on Windows, which has no `O_NOFOLLOW`, a link found before the open is refused).
 
-The dispatcher is an optional module, package `cockpit/toolshim`; the core package `cockpit` does not import it
+The dispatcher is an optional module, package `cockpit/asif`; the core package `cockpit` does not import it
 (PRINCIPLES.md, principle 1).
 
-> **Checked by:** `TestOpenFile_RefusesALinkAtTheName`, `TestShim_ACallThatCouldLeaveTheStagingDirectoryIsRefused`,
-> `TestShim_AMissRunsInTheToolsImageAndTheSameCallIsAHit`, `TestShim_ARunThatLeavesALinkIsNotReadOrRecorded`,
-> `TestShim_ASecretOrAFailureIsNotRecorded`, `TestShim_ACallIsKeyedRelativeToItsBase`,
-> `TestShim_AnOutputAboveTheCallsDirectoryIsWritten`, `TestShim_FilesUnderTheStreamsDirectoryNeverComeBack`,
-> `TestShim_ARunThatLeavesTooMuchIsNotRead`, `TestCollect_ARepeatedIncludeIsReadOnce`,
+> **Checked by:** `TestOpenFile_RefusesALinkAtTheName`, `TestAsif_ACallThatCouldLeaveTheStagingDirectoryIsRefused`,
+> `TestAsif_AMissRunsInTheToolsImageAndTheSameCallIsAHit`, `TestAsif_ARunThatLeavesALinkIsNotReadOrRecorded`,
+> `TestAsif_ASecretOrAFailureIsNotRecorded`, `TestAsif_ACallIsKeyedRelativeToItsBase`,
+> `TestAsif_AnOutputAboveTheCallsDirectoryIsWritten`, `TestAsif_FilesUnderTheStreamsDirectoryNeverComeBack`,
+> `TestAsif_ARunThatLeavesTooMuchIsNotRead`, `TestAsifCommand_ShimIsAnAliasThatSaysSo`,
+> `TestRun_TakesTheDispatcherFromKTON_ASIFOnly`, `TestSend_CarriesNoToken`, `TestCollect_ARepeatedIncludeIsReadOnce`,
 > `TestCollect_NonmemTakesTheControlStreamAndWhatItReads`.
 > `TestLoopbackOnly`, `TestLoopbackDoors_RefuseOtherPages`, `TestTheCoreGainsNoOptionalModule`.
 

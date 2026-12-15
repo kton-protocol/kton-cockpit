@@ -921,6 +921,12 @@ func validate(raw *Raw) error {
 	if err := validateExecution(raw.Execution, raw.Environment); err != nil {
 		return err
 	}
+	// The policy a reproduces claim is held to (SPEC §8.2). Only "L0" restricts it; any other word would
+	// have let every level through without a word, "l0" as readily as "L1".
+	if l := raw.Reproduction.RequiredLevel; l != "" && l != "L0" && l != "L1" {
+		return fmt.Errorf("reproduction.requiredLevel is %q; it is \"L0\" (byte-identical reproductions only) or \"L1\" "+
+			"(normalised ones too)", l)
+	}
 	if k := raw.Claims.Keep; k != "" && k != "off" {
 		return fmt.Errorf("claims.keep is \"off\" or absent, not %q", k)
 	}
