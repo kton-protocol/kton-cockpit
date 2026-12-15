@@ -1,6 +1,6 @@
 # Recorder check-out: acceptance results
 
-Made by `acceptance/recorder-checkout/run.sh` (git backend) from `620675c0`.
+Made by `acceptance/recorder-checkout/run.sh` (git backend) from `8c0b258a`.
 A case fails at the first Then that does not hold; **owner** says who builds what it needs:
 recorder = the recorder module (cockpit-runtime), with the core API it needs from kton-cockpit in brackets:
 K1a fetch and verify a foton's files, K1b an exported foton detail, K2a the working-tree status per path,
@@ -25,6 +25,6 @@ core = cockpit today; shim = the recorder's shim. The improve variants need an i
 | T14 | git | PASS |  |  |
 | T15 | git | PASS |  |  |
 | T16 | git | PASS |  |  |
-| T17 | git | FAIL | plain say, no --scope, lands in branch/user-a too | core (kton-cockpit: say defaults to the branch scope) |
+| T17 | git | PASS |  |  |
 | T18 | git | PASS |  |  |
 | T19 | git | PASS |  |  |

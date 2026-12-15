@@ -219,6 +219,9 @@ func doctor(e doctorEnv) doctorReport {
 	// ADR-032; admitting a module is the operator's choice, SPEC)
 	if p.Project != "" {
 		add(basedOnCheck(e, p.Project))
+		if c, ok := branchScopeCheck(e, p.Project); ok {
+			add(c)
+		}
 	}
 
 	r.Answer = answer(r)
@@ -458,4 +461,34 @@ func basedOnCheck(e doctorEnv, project string) doctorCheck {
 		c.Fix = `cockpit recorder record on (or add "recorder" to claims.allowedModules in .kton/cockpit.config.json)`
 	}
 	return c
+}
+
+// branchScopeCheck: whether a claim said here goes to the branch's own scope (ADR-031: claims.defaultScope
+// "branch", which cockpit init writes for a git repository). Not a row where the backend has no branches.
+func branchScopeCheck(e doctorEnv, project string) (doctorCheck, bool) {
+	c := doctorCheck{Area: "publish", Item: "claims go to your branch's scope"}
+	b, err := e.readFile(filepath.Join(project, ".kton", "cockpit.config.json"))
+	var raw struct {
+		Repo struct {
+			Mode string `json:"mode"`
+		} `json:"repo"`
+		Claims struct {
+			DefaultScope string `json:"defaultScope"`
+		} `json:"claims"`
+	}
+	if err == nil {
+		err = json.Unmarshal(b, &raw)
+	}
+	switch {
+	case err != nil:
+		c.Verdict, c.Reason = "no", ".kton/cockpit.config.json cannot be read: "+err.Error()
+	case raw.Repo.Mode != "" && raw.Repo.Mode != "git":
+		return c, false
+	case raw.Claims.DefaultScope == "branch":
+		c.Verdict, c.Reason = "works", "claims.defaultScope is branch: a claim said here goes to branch/<branch>"
+	default:
+		c.Verdict, c.Reason = "no", "claims said here go to the repository's shared scope, not the branch's"
+		c.Fix = `add "claims": {"defaultScope": "branch"} to .kton/cockpit.config.json (cockpit init writes it for a new git repository)`
+	}
+	return c, true
 }

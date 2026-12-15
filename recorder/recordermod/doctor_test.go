@@ -212,3 +212,28 @@ func TestDoctorSaysWhetherPublishSignsTheBasedOn(t *testing.T) {
 		t.Errorf("admitted: %+v", c)
 	}
 }
+
+// ADR-031: the doctor says whether a claim said here goes to the branch's scope; no row without branches.
+func TestDoctorSaysWhetherClaimsGoToTheBranchScope(t *testing.T) {
+	files := map[string]string{}
+	e := fakeMachine(t, "linux", nil, files)
+	proj := filepath.Join(e.home, "proj")
+	put(t, filepath.Join(proj, ".kton", "cockpit.config.json"), "{}\n")
+	e.dir = proj
+	cfg := filepath.Join(proj, ".kton", "cockpit.config.json")
+	const item = "claims go to your branch's scope"
+	files[cfg] = `{"claims": {}}`
+	if c := check(t, doctor(e), "publish", item); c.Verdict != "no" || !strings.Contains(c.Fix, `"defaultScope": "branch"`) || !strings.Contains(c.Fix, "cockpit init") {
+		t.Errorf("off: %+v", c)
+	}
+	files[cfg] = `{"claims": {"defaultScope": "branch"}}`
+	if c := check(t, doctor(e), "publish", item); c.Verdict != "works" || c.Fix != "" {
+		t.Errorf("on: %+v", c)
+	}
+	files[cfg] = `{"repo": {"mode": "improve"}, "claims": {}}`
+	for _, c := range doctor(e).Checks {
+		if c.Item == item {
+			t.Errorf("improve has no branches, no row: %+v", c)
+		}
+	}
+}
