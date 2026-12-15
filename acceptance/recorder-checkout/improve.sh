@@ -292,9 +292,26 @@ NM
   sed -i 's/^\$THETA (0.01, 0.3, 5)/$THETA (0.01, 0.5, 5)/' "$B/models/t11/run1.ctl"
   read -r T11V2 T11STEP2 <<<"$(shim_run user-b "$B" models/t11/run1.ctl)"
   then_ "$IMP (C4)" "the shim runs the changed run1: the checked-out dataset is not refused" test -n "$T11V2" -a -n "$T11STEP2"
-  then_ recorder "the run's listing came back" test -s "$B/models/t11/run1.lst"
+  # the check-out brought user-a's listing: the changed run's own must replace it (kton-review #709 F1)
+  then_ recorder "the changed run's listing came back (not user-a's)" sh -c "test -s '$B/models/t11/run1.lst' && ! cmp -s '$A/models/t11/run1.lst' '$B/models/t11/run1.lst'"
   then_ "$IMP (C3)" "the new run's step is a version of user-a's run1 (not a root)" descends "$B" user-b "$T11STEP2" "$T11STEP1"
   then_ "$IMP" "tree --check: every link and parent as recorded" sh -c "cd '$B' && as-user-b tree --check > '$WORK/check.out' 2>&1; grep -q ' 0 mismatch' '$WORK/check.out' || { cat '$WORK/check.out'; exit 1; }"
+  end_
+fi
+
+if wanted T37; then begin T37 "a reproduction that differs (improve: the reproduce child step is the record)"
+  # MH 15.12.: a reproduction is kept whatever its result. On improve it is a child step of the step, run on the
+  # run server; the backend says no claim of its own about it (the child step is the record).
+  ( cd "$A" && mkdir -p R && cat > R/stamp.R <<'R'
+dir.create("figures/t", recursive = TRUE, showWarnings = FALSE)
+writeLines(format(Sys.time(), "%Y-%m-%d %H:%M:%OS6"), "figures/t/stamp.txt")
+R
+  )
+  ST=$(ipub user-a "$A" "Rscript R/stamp.R" R/stamp.R figures/t/stamp.txt)
+  then_ core "a step whose rerun gives other bytes is a foton" test -n "$ST"
+  then_ "$IMP" "reproduce --json runs it in a child step and says differs, naming the file" sh -c "cd '$A' && { as-user-a reproduce '$ST' --json > '$WORK/r37.json' || true; } && python3 -I -c \"import json,sys; s=[x for x in json.load(open('$WORK/r37.json'))['steps'] if x['foton']=='$ST']; sys.exit(0 if s and s[0]['state']=='differs' and s[0].get('reproduce') and any(o['path']=='figures/t/stamp.txt' and not o['same'] for o in s[0].get('outputs') or []) else 1)\" || cat '$WORK/r37.json'"
+  then_ "$IMP" "no reproduces claim about it was said here (the child step is the record)" sh -c "cd '$A' && ! grep -rls '$ST' .kton/nekton 2>/dev/null | xargs -r grep -l 'reproduces' | grep -q ."
+  then_ "recorder ($IMP: StoryReader, reproductions)" "the story of stamp.txt shows the reproduction and that it differs" sh -c "cd '$A' && as-user-a recorder story figures/t/stamp.txt > '$WORK/s37' && grep -qi 'reproduc' '$WORK/s37' && grep -qi 'differs' '$WORK/s37' || { cat '$WORK/s37'; exit 1; }"
   end_
 fi
 
