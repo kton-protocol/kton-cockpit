@@ -310,7 +310,11 @@ export class Workbench {
           ...(host.tabProcessStart ? { startOf: host.tabProcessStart.bind(host) } : {}),
           ...(host.tabRecords ? { records: host.tabRecords } : {}),
           ...(host.sessionChat ? { chat: host.sessionChat.bind(host) } : {}),
-          ...(host.sessionDirs ? { dirs: host.sessionDirs } : {}),
+          // a session's folder: the session tree's (it is there before any take), else the one its last session open answered
+          dirs: {
+            get: (s: string) => this.cfg.surfaceSource?.dirs?.().get(s) ?? host.sessionDirs?.get(s),
+            set: (s: string, d: string) => host.sessionDirs?.set(s, d),
+          },
           ...(host.adoptChat ? { adoptChat: host.adoptChat.bind(host) } : {}),
         },
         () => this.identity.hintName,
