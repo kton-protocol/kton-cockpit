@@ -38,12 +38,18 @@ export function placeOf(scope: string | undefined, branch?: string): string {
  * writer" (warning). None when the head is the signing key's own.
  */
 export function signedIntoNote(
-  chain: { readonly scope?: string; readonly headSigner?: string; readonly branch?: string } | undefined,
+  chain: { readonly scope?: string; readonly headSigner?: string; readonly warning?: string; readonly branch?: string } | undefined,
   own: OwnKeys | undefined,
   names: Readonly<Record<string, string>>,
   signedWith?: string,
 ): { readonly text: string; readonly tone: WriterTone } | undefined {
   const head = chain?.headSigner;
+  // a head whose signer the cockpit cannot verify (headSigner empty, the other-writer warning set): another key, never named by the
+  // keyid the record merely declares, in the warning tone
+  if (!head && chain?.warning) {
+    const place = placeOf(chain.scope, chain.branch);
+    return { text: `Signed into ${place}, which another key started: a ${place.startsWith("branch ") ? "branch" : "scope"} has one writer`, tone: "warning" };
+  }
   if (!head || (signedWith && head.toLowerCase() === signedWith.toLowerCase())) return undefined;
   const place = placeOf(chain.scope, chain.branch);
   const w = writerOf(head, own, names);

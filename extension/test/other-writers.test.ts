@@ -122,3 +122,15 @@ test("Q7 reads who signed into each scope with the last time, and is one of the 
   assert.deepEqual(scopeSigners(a), [{ scope: sc("b"), keyId: AGENT, last: "2026-12-14T09:00:00Z" }, { scope: sc("b"), keyId: PERSON }]);
   assert.ok("arch_scope_signers" in ARCH_QUERIES);
 });
+
+test("sign result: a head whose signer the cockpit cannot verify (headSigner empty, warning set) is 'another key', in the warning tone, never the declared keyid", () => {
+  const warning = "scope branch/master: its head sha256:… was signed by another key (declared keyid 0123456789abcdef, not verified), not by the key signing now";
+  const chain = { scope: "branch/master", prev: `sha256:${"7".repeat(64)}`, headSigner: "", warning, branch: "master" };
+  const note = signedIntoNote(chain, own, { "0123456789abcdef": "user-a" }, AGENT);
+  assert.deepEqual(note, { text: "Signed into branch master, which another key started: a branch has one writer", tone: "warning" });
+  assert.ok(!/0123|user-a/.test(note?.text ?? ""), "the declared keyid is no name");
+  const { headSigner: _h, ...noSigner } = chain;
+  assert.deepEqual(signedIntoNote(noSigner, own, {}, AGENT)?.tone, "warning", "an absent headSigner reads the same");
+  const { warning: _w, ...noWarning } = chain;
+  assert.equal(signedIntoNote(noWarning, own, {}, AGENT), undefined, "no warning, no signer: no note");
+});
