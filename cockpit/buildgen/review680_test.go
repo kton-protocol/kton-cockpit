@@ -30,7 +30,9 @@ func TestRevision_AModifiedCheckoutIsDirty(t *testing.T) {
 	if got := revision(context.Background(), dir); got != head {
 		t.Errorf("clean checkout: revision %q, want %q", got, head)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module y\n"), 0o644); err != nil {
+	// Another size as well as other bytes: a same-size rewrite within the index's own timestamp tick is git's
+	// racy case, which under load (go test -p 1 ./...) once read as clean here.
+	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module modified\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if got := revision(context.Background(), dir); got != head+"+dirty" {

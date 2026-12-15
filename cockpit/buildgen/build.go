@@ -212,7 +212,8 @@ func revision(ctx context.Context, dir string) string {
 		return ""
 	}
 	rev := strings.TrimSpace(string(head))
-	if st, err := exec.CommandContext(ctx, "git", "-C", dir, "status", "--porcelain").Output(); err == nil && len(bytes.TrimSpace(st)) > 0 {
+	// A checkout whose state git cannot say is not claimed clean.
+	if st, err := exec.CommandContext(ctx, "git", "-C", dir, "status", "--porcelain").Output(); err != nil || len(bytes.TrimSpace(st)) > 0 {
 		rev += "+dirty"
 	}
 	return rev
