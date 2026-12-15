@@ -41,6 +41,9 @@ type storyStep struct {
 	StepBasedOn string `json:"stepBasedOn,omitempty"`
 	WordsFrom   string `json:"wordsFrom,omitempty"`
 	Published   string `json:"published,omitempty"`
+	// Scopes are where the step's claims were said: a branch scope as "branch <b>", once however many keys
+	// wrote one (ADR-031: a branch/<b> scope per signing key, one label; ui-design Q2), else the scope's label.
+	Scopes []string `json:"scopes,omitempty"`
 }
 
 type storyInput struct {
@@ -140,6 +143,9 @@ func cmdStory(ctx context.Context, args []string) error {
 		for _, r := range st.Rationale {
 			fmt.Printf("      rationale  %s%s\n", r, from)
 		}
+		if len(st.Scopes) > 0 {
+			fmt.Printf("      said in    %s\n", strings.Join(st.Scopes, ", "))
+		}
 		for _, in := range st.Inputs {
 			line := fmt.Sprintf("      in %s", in.Path)
 			if in.Used != "" {
@@ -175,6 +181,11 @@ func step(ctx context.Context, c *cockpit.Cockpit, root string, f *cockpit.Foton
 	noteUnread(res)
 	if err == nil && res != nil {
 		for _, cl := range res.Claims {
+			if cl.Scope != "" {
+				if l := scopeShown(root, cl.Scope); !contains(st.Scopes, l) {
+					st.Scopes = append(st.Scopes, l)
+				}
+			}
 			v := value(cl.Object)
 			switch name := last(cl.Predicate + " " + cl.PredicateType); {
 			case v == "":

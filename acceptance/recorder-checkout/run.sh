@@ -124,13 +124,13 @@ ORIGIN="$WORK/origin.git"
 # in_branch_scope <repo> <n>: the claims of the last n commits are all in the scope branch/<checked-out branch>, the
 # file its seed made (a scope's file is named by its seed claim); not merely somewhere other than unscoped.
 in_branch_scope() {
-  ( cd "$1" && b=$(git branch --show-current) && seed=$(git log --format=%H --grep="^scope: seed branch/$b\$" -1) && [ -n "$seed" ] &&
-    f=$(git show --name-only --format= "$seed" -- .kton/nekton/objects/scope) && [ -n "$f" ] &&
-    got=$(for c in $(git log -"$2" --format=%H); do git show --name-only --format= "$c" -- .kton/nekton/objects; done | sort -u) &&
-    [ "$got" = "$f" ] )
+  # the last <n> commits wrote their claims into one scope file, and that scope's genesis names branch/<branch>
+  # (seeded by hand, or by the first claim with claims.defaultScope "branch": ADR-031, seed + claim in one commit)
+  ( cd "$1" && b=$(git branch --show-current) &&
+    got=$(for c in $(git log -"$2" --format=%H); do git show --name-only --format= "$c" -- .kton/nekton/objects/scope; done | sort -u) &&
+    [ -n "$got" ] && [ "$(printf '%s\n' "$got" | wc -l)" -eq 1 ] &&
+    head -1 "$got" | python3 -I -c 'import base64,json,sys; p=json.loads(base64.b64decode(json.loads(sys.stdin.readline())["envelope"]["payload"])); sys.exit(0 if p["predicate"].get("scope")==sys.argv[1] and p["predicate"].get("genesis") else 1)' "branch/$b" )
 }
-# said_plain <repo> <id>: a plain say, no --scope, and its claim in the branch scope
-said_plain() { ( cd "$1" && "$COCKPIT" say describes "$2" value='the base model' >/dev/null ) && in_branch_scope "$1" 1; }
 person() { # person <user> -> exports HOME and git identity for that user
   export HOME="$WORK/home-$1" GIT_AUTHOR_NAME=$1 GIT_AUTHOR_EMAIL=$1@example.invalid GIT_COMMITTER_NAME=$1 GIT_COMMITTER_EMAIL=$1@example.invalid
   mkdir -p "$HOME"
@@ -335,6 +335,9 @@ if wanted T12; then begin T12 "a newer version of what is checked out"
   person user-b
   then_ core "user-a's run2 v2 is a foton" test -n "$RUN2V2"
   then_ recorder "checkout --list says newer: run2 has a version after the one here" sh -c "cd '$B' && $R checkout --list --json | grep -q '$RUN2V2'"
+  then_ recorder "and that it came from branch user-a (another branch than user-b's)" sh -c "cd '$B' && $R checkout --list --json | python3 -I -c \"import json,sys; fs=json.load(sys.stdin)['files']; sys.exit(0 if any(f.get('newerBranch',{}).get('$RUN2V2')=='user-a' for f in fs) else 1)\" && $R checkout --list | grep -q 'from branch user-a'"
+  # kton-review #645: a newer version read from the branch I write on names no branch (here: a local branch user-a)
+  then_ recorder "and from my own branch it names none" sh -c "cd '$B' && git checkout -q -b user-a && $R checkout --list --json > '$WORK/l.json'; $R checkout --list > '$WORK/l.txt'; git checkout -q user-b && git branch -q -D user-a && grep -q '$RUN2V2' '$WORK/l.json' && ! grep -q newerBranch '$WORK/l.json' && ! grep -q 'from branch' '$WORK/l.txt'"
   then_ "recorder (core K2a)" "switching to it follows the clash rules (runs, or lists clashes and exits non-zero)" sh -c "cd '$B' && { $R checkout '$RUN2V2' > '$WORK/sw.out' 2>&1 || grep -q -- '--take' '$WORK/sw.out'; }"
   end_
 fi
@@ -393,16 +396,16 @@ if wanted T16; then begin T16 "restore what a run read"
 fi
 
 if wanted T17; then begin T17 "story fields"
-  # Each branch has its own nekton subscope, branch/<branch>, taken from the checked-out branch each time; nobody
-  # names a scope (ui-design 14.12., MH 09.12./11.12.). Until the core defaults to it, the claims name it here.
+  # Each branch has its own nekton subscope, branch/<branch>, of the branch written on; nobody names a scope
+  # (ui-design 14.12., MH 09.12./11.12.): claims.defaultScope "branch", which cockpit init writes (ADR-031, #625).
   person user-a
   R2=${RUN2V2:-$RUN2} # the version of run2 in user-a's checkout now: T12, when it ran, published v2 there
-  then_ core "user-a's branch scope is seeded (branch/user-a)" sh -c "cd '$A' && $COCKPIT scope seed branch/user-a >/dev/null"
-  then_ core "user-a says a description and a rationale of run2 in it" sh -c "cd '$A' && $COCKPIT say describes '$R2' value='run1 with IIV on V' --scope branch/user-a >/dev/null && $COCKPIT say rationale '$R2' value='IIV needed for V' --scope branch/user-a >/dev/null"
+  then_ core "cockpit init wrote claims.defaultScope branch" sh -c "cd '$A' && grep -q '\"defaultScope\": *\"branch\"' .kton/cockpit.config.json"
+  then_ core "user-a says a description and a rationale of run2, no --scope" sh -c "cd '$A' && $COCKPIT say describes '$R2' value='run1 with IIV on V' >/dev/null && $COCKPIT say rationale '$R2' value='IIV needed for V' >/dev/null"
   then_ core "both are claims committed on user-a's branch, naming run2" sh -c "cd '$A' && git log -2 --format=%s | grep -c 'on $R2' | grep -qx 2 && git log -2 --format=%s | grep -q describes && git log -2 --format=%s | grep -q rationale"
   then_ recorder "they are in the branch's own nekton subscope, branch/user-a" in_branch_scope "$A" 2
+  then_ recorder "the story says they were said in branch user-a (one branch, however many keys)" sh -c "cd '$A' && $R story models/run2.lst | grep -q 'said in    branch user-a'"
   then_ "recorder (K3: corpus)" "story of models/run2.lst --json reads them back, with based-on" sh -c "cd '$A' && $R story models/run2.lst --json > '$WORK/s.json' && python3 -I -c \"import json,sys; s=json.dumps(json.load(open('$WORK/s.json'))); sys.exit(0 if all(k in s for k in ('run1 with IIV on V','IIV needed for V','basedOn','$RUN1')) else 1)\""
-  then_ "core (kton-cockpit: say defaults to the branch scope)" "plain say, no --scope, lands in branch/user-a too" said_plain "$A" "$RUN1"
   end_
 fi
 
