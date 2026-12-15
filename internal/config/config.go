@@ -382,7 +382,28 @@ type Persist struct {
 	// because the revision they pin is real and stable; they simply do not resolve until someone
 	// shares it.
 	Share *bool `json:"share,omitempty"`
+	// Records turns on the module mainline (ADR-034): every record this checkout persists on its own branch
+	// also goes to the plankton branch, through the kernel's union. Absent: nothing goes anywhere else.
+	Records *PersistRecords `json:"records,omitempty"`
 }
+
+// PersistRecords is persist.records: which branch of the bound remote is the plankton branch.
+type PersistRecords struct {
+	// Branch is the plankton branch; empty means main. Another one serves a host where main takes pull
+	// requests only.
+	Branch string `json:"branch,omitempty"`
+}
+
+// BranchOrDefault is the plankton branch: main unless persist.records names another.
+func (p PersistRecords) BranchOrDefault() string {
+	if p.Branch == "" {
+		return "main"
+	}
+	return p.Branch
+}
+
+// recordsBranch is what persist.records.branch may be: a plain branch name, as repo.branch.
+var recordsBranch = regexp.MustCompile(`^[A-Za-z0-9._/-]+$`)
 
 // CommitEnabled and ShareEnabled default to true, so an absent block behaves as before. Turning
 // commits off turns sharing off with it — there would be nothing to share — so `commit: false`
@@ -989,6 +1010,11 @@ func validate(raw *Raw) error {
 	}
 	// Only the explicit contradiction is an error. Setting `commit: false` alone is fine and means
 	// no sharing either; writing `share: true` next to it states something that cannot happen.
+	if rec := raw.Persist.Records; rec != nil && rec.Branch != "" && (!recordsBranch.MatchString(rec.Branch) ||
+		strings.HasPrefix(rec.Branch, "-") || strings.Contains(rec.Branch, "..") || strings.HasSuffix(rec.Branch, "/") ||
+		strings.HasSuffix(rec.Branch, ".lock")) {
+		return fmt.Errorf("persist.records.branch %q is not a branch name", rec.Branch)
+	}
 	if raw.Persist.Share != nil && *raw.Persist.Share && !raw.Persist.CommitEnabled() {
 		return fmt.Errorf("persist.share is true but persist.commit is false — there would be nothing to share")
 	}

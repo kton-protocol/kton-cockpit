@@ -524,7 +524,7 @@ func (c *Cockpit) Publish(ctx context.Context, in PublishRequest) (*PublishResul
 	// disagreed with it. The foton's OWN embedded --located permalinks stay anchored to the first
 	// commit — unavoidable, since authoring happens between the two — but the bytes are identical
 	// in both, so they resolve either way.
-	finalRev, perr := Persist(ctx, cfg, registryPaths, "foton: "+in.Cmd)
+	finalRev, recordsPending, perr := PersistRecords(ctx, cfg, registryPaths, "foton: "+in.Cmd)
 	pending, err := PendingIfBusy(perr, "the record "+fotonID)
 	if err != nil {
 		return nil, Refuse(StoreCode(err), "", "git commit/push of the registry failed: %v", err)
@@ -561,6 +561,11 @@ func (c *Cockpit) Publish(ctx context.Context, in PublishRequest) (*PublishResul
 		CoSigned:       authored.CoSigned,
 		Base:           base,
 		CorpusFrom:     corpusFrom,
+	}
+	if pending == nil {
+		// The record is on this branch; what the plankton branch still lacks (ADR-034) is pending there, and
+		// changes neither persisted nor shared, which are about this branch.
+		out.Pending = recordsPending
 	}
 	out.UndeclaredChanges = undeclared
 	if anchored.RekorUUID != "" {

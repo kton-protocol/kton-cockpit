@@ -467,11 +467,14 @@ func (c *Cockpit) Say(ctx context.Context, in SayRequest) (*SayResult, error) {
 		}
 		registryPaths = append(registryPaths, written...)
 	}
-	_, persistWarning, perr := persistStrictWarned(ctx, cfg, registryPaths, "claim: "+in.Template+" on "+in.Subject)
+	_, persistWarning, recordsPending, perr := persistStrictWarned(ctx, cfg, registryPaths, "claim: "+in.Template+" on "+in.Subject)
 	tr.Mark("persist (commit, push)")
 	pending, err := PendingIfBusy(perr, "the claim "+claimID)
 	if err != nil {
 		return nil, refuseStored(stored, nil, StoreCode(err), "", "git commit/push of the claim registry failed: %v", err)
+	}
+	if pending == nil {
+		pending = recordsPending // what the plankton branch still lacks (ADR-034)
 	}
 
 	// The claim went into this repository's own registry, so that is where it is confirmed: reading the

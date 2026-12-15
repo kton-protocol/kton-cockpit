@@ -55,10 +55,24 @@ func runHooks(ctx context.Context, cfg *config.Config, r *binaries.Runner, id st
 // A public key the repository's owner keeps out of it (git: ignored and not tracked) is neither taken nor
 // forced: the write goes through, and one warning per write names the keys left out. Persist prints that
 // warning on stderr; the verbs that answer with warnings (say, a batch, a seal) carry it there instead.
+//
+// Where persist.records is configured, a write of records (paths under .kton/plankton or .kton/nekton) then
+// sends them to the plankton branch (ADR-034, the module mainline); what that branch still lacks Persist says on
+// stderr, and PersistRecords answers it.
 func Persist(ctx context.Context, cfg *config.Config, paths []string, message string) (backend.Revision, error) {
-	rev, warning, err := persistWarned(ctx, cfg, paths, message)
-	warnOnStderr(warning)
+	rev, pending, err := PersistRecords(ctx, cfg, paths, message)
+	if pending != nil {
+		warnOnStderr(pending.Code + ": " + pending.Reason)
+	}
 	return rev, err
+}
+
+// PersistRecords is Persist that answers, instead of printing, what the plankton branch still lacks after the
+// write (records.pending, ADR-034): nil when persist.records is not configured or the branch has everything.
+func PersistRecords(ctx context.Context, cfg *config.Config, paths []string, message string) (backend.Revision, *Pending, error) {
+	rev, warning, pending, err := persistWarned(ctx, cfg, paths, message)
+	warnOnStderr(warning)
+	return rev, pending, err
 }
 
 // warnOut is where Persist and PersistStrict print a write's warning; a variable so a test can read it.
@@ -71,8 +85,63 @@ func warnOnStderr(warning string) {
 }
 
 // persistWarned is Persist that returns the write's warning instead of printing it: "" when every self
-// public key went with the write.
-func persistWarned(ctx context.Context, cfg *config.Config, paths []string, message string) (backend.Revision, string, error) {
+// public key went with the write. It also answers what the plankton branch still lacks after a write of records
+// (afterPersist).
+func persistWarned(ctx context.Context, cfg *config.Config, paths []string, message string) (backend.Revision, string, *Pending, error) {
+	rev, warning, err := persistBranch(ctx, cfg, paths, message)
+	if err != nil {
+		return rev, warning, nil, err
+	}
+	return rev, warning, afterPersist(ctx, cfg, paths), nil
+}
+
+// writesRecords says whether a write's paths hold a registry: the records and claims mainline looks at.
+func writesRecords(paths []string) bool {
+	for _, p := range paths {
+		c := path.Clean(filepath.ToSlash(p))
+		for _, reg := range []string{config.Rel("plankton"), config.Rel("nekton")} {
+			if c == reg || strings.HasPrefix(c, reg+"/") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// afterPersist is the hook point after the branch's persist (ADR-034 item 8): where persist.records is configured
+// and the write holds a registry, the linked module sends what the plankton branch lacks. It never fails the
+// write, which is signed, stored and committed on its own branch: what the branch still lacks comes back as
+// pending records.pending, and a refusal of the hook (module.absent, records.unsupported) as pending with its code.
+func afterPersist(ctx context.Context, cfg *config.Config, paths []string) *Pending {
+	if cfg.Raw.Persist.Records == nil || !writesRecords(paths) {
+		return nil
+	}
+	sent, err := recordhook.AfterPersist(ctx, cfg)
+	if err != nil {
+		f := recordhook.FailureOf(recordhook.Mainline, err)
+		return &Pending{Code: f.Code, Reason: f.Error()}
+	}
+	return RecordsPending(sent)
+}
+
+// RecordsPending is the pending a records push answers when the plankton branch still lacks records (ADR-034
+// item 7), nil when it lacks none.
+func RecordsPending(s *recordhook.Sent) *Pending {
+	if !s.Lacks() {
+		return nil
+	}
+	reason := fmt.Sprintf("%d record(s) of this checkout are not on the plankton branch %s", s.Pending, s.Branch)
+	if s.Held > 0 {
+		reason += fmt.Sprintf(" (%d wait for their commits to be shared: persist.share is false)", s.Held)
+	}
+	if s.Reason != "" {
+		reason += ": " + s.Reason
+	}
+	return &Pending{Code: "records.pending", Reason: reason + ". They are signed, stored and committed on this branch; the next write or `cockpit sync` sends them."}
+}
+
+// persistBranch makes paths durable on the checkout's own branch, as the backend does it.
+func persistBranch(ctx context.Context, cfg *config.Config, paths []string, message string) (backend.Revision, string, error) {
 	for _, p := range paths {
 		if err := shareable(p); err != nil {
 			return backend.Revision{}, "", err
@@ -155,20 +224,35 @@ func locators(cfg *config.Config, rev backend.Revision, paths []string) []string
 // a claim or a scope that did not reach the shared place is reported, as it was before backends.
 // Only publish carries on, because it has a record and possibly a container run to keep.
 func PersistStrict(ctx context.Context, cfg *config.Config, paths []string, message string) (backend.Revision, error) {
-	rev, warning, err := persistStrictWarned(ctx, cfg, paths, message)
+	rev, warning, pending, err := persistStrictWarned(ctx, cfg, paths, message)
 	warnOnStderr(warning)
+	if pending != nil {
+		warnOnStderr(pending.Code + ": " + pending.Reason)
+	}
 	return rev, err
 }
 
-// persistStrictWarned is PersistStrict that returns the write's warning instead of printing it.
-func persistStrictWarned(ctx context.Context, cfg *config.Config, paths []string, message string) (backend.Revision, string, error) {
-	rev, warning, err := persistWarned(ctx, cfg, paths, message)
+// persistStrictWarned is PersistStrict that returns the write's warning and what the plankton branch still
+// lacks instead of printing them.
+func persistStrictWarned(ctx context.Context, cfg *config.Config, paths []string, message string) (backend.Revision, string, *Pending, error) {
+	rev, warning, pending, err := persistWarned(ctx, cfg, paths, message)
 	if err == nil && rev.Rejected {
 		short := rev.ID
 		if len(short) > 8 {
 			short = short[:8]
 		}
-		return rev, warning, fmt.Errorf("committed as %s, but the push was rejected: %s", short, rev.Reason)
+		return rev, warning, pending, fmt.Errorf("committed as %s, but the push was rejected: %s", short, rev.Reason)
 	}
-	return rev, warning, err
+	return rev, warning, pending, err
+}
+
+// RecordsSent is what a records push did (ADR-034): the plankton branch, the commit pushed there, how many
+// records went and how many the branch still lacks, and why.
+type RecordsSent = recordhook.Sent
+
+// SendRecords sends what the plankton branch lacks of this checkout's records, as the next write would (ADR-034
+// item 7): `cockpit sync`'s step. nil, nil where persist.records is not configured; module.absent or
+// records.unsupported as a *recordhook.Failure where it cannot run.
+func SendRecords(ctx context.Context, cfg *config.Config) (*RecordsSent, error) {
+	return recordhook.AfterPersist(ctx, cfg)
 }

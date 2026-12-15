@@ -4,6 +4,20 @@
 
 ### Added
 
+- **Plankton goes to main** ([ADR-034](docs/decisions/adr-034-plankton-goes-to-main.md), SPEC §5.4, SPEC §9.8,
+  SPEC §12.1): with `persist.records` (`{"branch": "main"}`, default `main`) every record a branch checkout
+  persists also goes to the plankton branch of the bound remote, with no merge: the module `mainline`
+  (`cockpit/mainlinemod`, in `cockpit/defaults`, off until configured) takes that branch's head and store without
+  checking it out, adds this checkout's records it lacks through the plankton kernel's union (a co-signature of
+  the same payload is kept; a twin with another payload leaves the branch's record as it is), commits and pushes
+  without force, and redoes on a moved branch. The blobs of a record that has only blobs (an index query run, a
+  reproduction) go with it; nekton, kept notes, say's blobs, work files, a store's `.seq`, `peers.json` and locks
+  stay on the branch. With `persist.share: false` a record goes once its commits are shared (ADR-029's gate). A
+  write never fails on it: what the plankton branch still lacks is answered `pending` `{code: records.pending}`,
+  recomputed each time, sent by the next write or `cockpit sync` (a `records` line), and named by `doctor`.
+  `local` and improve refuse `records.unsupported`; a binary without the module `module.absent`. Go:
+  `cockpit.PersistRecords`, `cockpit.SendRecords`, and the optional backend port `backend.RefWriter` (`Base`,
+  `Write`, `Unshared`), which the git backend implements.
 - **A scope per branch, opt-in** ([ADR-031](docs/decisions/adr-031-a-scope-per-branch.md), SPEC §8.5, SPEC §8.7,
   SPEC §8.9, SPEC §12.1, SPEC §12.7): with `claims.defaultScope: "branch"` in `cockpit.config.json`, a claim that names no scope goes
   into the scope `branch/<b>` of the branch written on (`repo.branch`, else the branch checked out), found as any
