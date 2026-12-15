@@ -3,7 +3,7 @@
 The scenarios of the recorder's check-out (Check out, Switch version, Compare, Open read-only, Put back,
 Restore lineage, the story fields) as executable cases. Every act is a `cockpit` verb; the recorder's verbs
 are `cockpit recorder <command>`, a module of their own (ADR-011, section 5, built like `recorder/sessionmod`) in the
-session build (`recorder/cmd/cockpit`). VS Code only adds a view.
+recorder preset build (`recorder/presets/recorder/cockpit`, ADR-033). VS Code only adds a view.
 
 ```
 acceptance/recorder-checkout/run.sh            # git backend, all cases; no network

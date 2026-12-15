@@ -28,11 +28,11 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
-// theCockpit is this module's cockpit binary, built once: --sign runs its own `cockpit run`.
+// theCockpit is the recorder preset's cockpit binary (ADR-033), built once: --sign runs its own `cockpit run`.
 func theCockpit(t *testing.T) string {
 	t.Helper()
 	builtOnce.Do(func() {
-		dir, err := filepath.Abs(filepath.Join("..", "cmd", "cockpit"))
+		dir, err := filepath.Abs(filepath.Join("..", "presets", "recorder", "cockpit"))
 		if err != nil {
 			buildErr = err
 			return

@@ -19,7 +19,7 @@ SEED="${SEED:-1}"
 ONLY=" $* "
 
 rm -rf "$WORK"; mkdir -p "$WORK/bin" "$HERE/results"
-( cd "$REPO/recorder" && go build -o "$WORK/bin/cockpit" ./cmd/cockpit ) || { echo "build failed" >&2; exit 2; }
+( cd "$REPO/recorder" && go build -o "$WORK/bin/cockpit" ./presets/recorder/cockpit ) || { echo "build failed" >&2; exit 2; }
 COCKPIT="$WORK/bin/cockpit"
 R="$COCKPIT recorder"
 export PATH="$WORK/bin:$PATH" GIT_CONFIG_NOSYSTEM=1
