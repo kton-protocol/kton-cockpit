@@ -133,10 +133,11 @@ test("the composition page: a host-owned CSP with no 'unsafe-inline' and connect
   assert.match(html, /<script type="module" nonce="N0nce" src="https:\/\/webview\.example\/frame\.js">/);
 });
 
-test("vendored kton-web: every file matches its pin (PIN.json, commit 137dcb0), the licences included", async () => {
-  const mod = (await import(pathToFileURL(join(process.cwd(), "scripts", "vendor-kton-web.mjs")).href)) as { check: () => string[]; COMMIT: string };
+test("vendored kton-web: every file matches its pin (PIN.json, tag v0.1.0 = 141f8d7), the licences included", async () => {
+  const mod = (await import(pathToFileURL(join(process.cwd(), "scripts", "vendor-kton-web.mjs")).href)) as { check: () => string[]; COMMIT: string; TAG: string };
   assert.deepEqual(mod.check(), []);
-  assert.equal(mod.COMMIT, "137dcb0");
+  assert.equal(mod.COMMIT, "141f8d7");
+  assert.equal(mod.TAG, "v0.1.0");
 });
 
 // ---- graph@1: the graph viewer as a leaf (its own frame) in a record-view slot
