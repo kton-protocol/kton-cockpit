@@ -129,6 +129,8 @@ function neutralHost() {
     trees: {} as Record<string, readonly TreeNode[]>,
     status: new Map<string, string>(),
     tips: new Map<string, string | undefined>(),
+    commands: new Map<string, string | undefined>(),
+    tones: new Map<string, string | undefined>(),
     panels: [] as Array<{ key: string; html: string; onMessage?: (m: unknown) => void }>,
     dialogs: [] as Array<{ title: string; detail: string }>,
     errors: [] as string[],
@@ -137,7 +139,7 @@ function neutralHost() {
   const host: UiHost = {
     showComposition: () => ({ post: () => undefined, urls: new Map() }),
     showLeaf: () => ({ post: () => undefined }),
-    setStatus: (id, text, tip) => void (h.status.set(id, text), h.tips.set(id, tip)),
+    setStatus: (id, text, tip, command, tone) => void (h.status.set(id, text), h.tips.set(id, tip), h.commands.set(id, command), h.tones.set(id, tone)),
     setTree: (view, nodes) => void (h.trees[view] = nodes),
     showPanel: (key, _t, html, onMessage) => void h.panels.push(onMessage ? { key, html, onMessage } : { key, html }),
     openPanels: () => [],
@@ -171,8 +173,10 @@ test("ADR-035: a window whose admitted packages bring none of the inbox's querie
   assert.equal(inbox[0]?.label, "Messages can't be shown in this window: no admitted package brings the messages and answers queries. Once one is admitted, your messages appear here.");
   const home = (h.trees["home"] ?? []).map((n) => n.id);
   for (const id of ["decisions", "answers", "inbox", "areas"]) assert.ok(!home.includes(id), `${id} is left out of Home, not counted or marked`);
-  assert.equal(h.status.get("decisions"), "decisions not read", "the decisions item is the one place that says why for decisions");
-  assert.match(h.tips.get("decisions") ?? "", /^Decisions can't be shown in this window: no admitted package brings the proposals and decides queries/);
+  assert.equal(h.status.get("decisions"), "Decisions: not available here", "the decisions item is the one place that says why for decisions: no count");
+  assert.equal(h.tips.get("decisions"), "Decisions can't be shown in this window: no admitted package brings the decisions queries. Once one is admitted, they appear in Home.");
+  assert.equal(h.commands.get("decisions"), undefined, "no link");
+  assert.equal(h.tones.get("decisions"), undefined, "muted: no warning colour");
   assert.doesNotMatch(h.status.get("poll") ?? "", /open|not read/, "the poll item counts no messages it cannot show");
 });
 
@@ -183,16 +187,18 @@ test("ADR-035: one query missing is named alone; the other view reads as before,
   });
   const { h } = await neutralWindow(c);
   assert.equal((h.trees["inbox"] ?? [])[0]?.label, "Messages can't be shown in this window: no admitted package brings the answers query. Once one is admitted, your messages appear here.");
-  assert.equal(h.status.get("decisions"), "1 decision waiting");
+  assert.equal(h.status.get("decisions"), "1 unread decision");
+  assert.equal(h.commands.get("decisions"), "ktonWorkbench.home.focus");
   assert.equal((h.trees["home"] ?? []).find((n) => n.id === "decisions")?.description, "1 unread decision");
   assert.deepEqual(c.state.asked.sort(), ["decides", "messages", "proposals"]);
 });
 
-test("ADR-035: with every query there and nothing in them, Home says no unread decisions and no unread messages", async () => {
+test("ADR-035: with every query there and nothing in them, Home says no unread decisions and no unread messages, and the decisions item goes away", async () => {
   const { h } = await neutralWindow(neutralCockpit());
   const home = h.trees["home"] ?? [];
   assert.equal(home.find((n) => n.id === "decisions")?.description, "No unread decisions");
   assert.equal(home.find((n) => n.id === "inbox")?.description, "No unread messages");
+  assert.equal(h.status.get("decisions"), "", "no decision waiting: the decisions item goes away");
 });
 
 test("ADR-035: a query two admitted packages bring is asked of each, qualified, and both answers are shown", async () => {

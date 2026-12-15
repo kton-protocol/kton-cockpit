@@ -1221,10 +1221,11 @@ export class Workbench {
         this.live ? "The cockpit tells the window when the index moved: a view asks again only when a graph it reads changed. Code, never an LLM." : "Polled by code, never by an LLM. One scheduler.",
       );
     }
-    // proposals are not inbox messages: the decisions waiting have their own item, which shows them on Home
-    // without the decisions queries Home leaves decisions out, so this item is the one place that says why
-    const noDecisions = this.notReadLine("decisions");
-    this.host.setStatus("decisions", noDecisions ? "decisions not read" : decisionsText(decisions.length), noDecisions ?? "Proposals waiting for your decision: Home → Decisions waiting", noDecisions ? undefined : CMD.focusHome);
+    // proposals are not inbox messages: the decisions waiting have their own item, which shows them on Home; none waiting:
+    // the item goes away. Without the decisions queries Home leaves decisions out, so this item is the one place that says
+    // why: muted, no count, no link.
+    if (this.notReadLine("decisions")) this.host.setStatus("decisions", DECISIONS_UNAVAILABLE, DECISIONS_UNAVAILABLE_TOOLTIP);
+    else this.host.setStatus("decisions", decisionsText(decisions.length), decisions.length ? "Proposals waiting for your decision: Home → Decisions waiting" : undefined, decisions.length ? CMD.focusHome : undefined);
   }
 
   private areaFilter(): (area: string | undefined) => boolean {
@@ -3014,10 +3015,13 @@ export function idPrefix(raw: string): string | undefined {
   return m ? m[1] : undefined;
 }
 
-/** The status bar's decisions item: "1 decision waiting", "2 decisions waiting". */
+/** The status bar's decisions item: "1 unread decision", "2 unread decisions"; none: "" (the item goes away). */
 export function decisionsText(n: number): string {
-  return `${n} decision${n === 1 ? "" : "s"} waiting`;
+  return n ? `${n} unread decision${n === 1 ? "" : "s"}` : "";
 }
+/** The decisions item in a window whose admitted packages bring no decisions queries (ADR-035): muted, no count, no link. */
+export const DECISIONS_UNAVAILABLE = "Decisions: not available here";
+export const DECISIONS_UNAVAILABLE_TOOLTIP = "Decisions can't be shown in this window: no admitted package brings the decisions queries. Once one is admitted, they appear in Home.";
 
 /**
  * A message relayed by a configured relay (relayKeys: key ids): its text starts with "[from <sender> · <original time>]".

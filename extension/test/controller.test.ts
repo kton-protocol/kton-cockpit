@@ -258,7 +258,7 @@ test("S1.1: status bar shows who the window is, not checked without an identity 
   assert.equal(h.status.get("mode"), "TEST MODE");
   assert.match(h.status.get("poll") ?? "", /^poll 30 s · 1 open$/);
   // proposals are not inbox messages: their own item, singular/plural, a click shows Home's Decisions waiting
-  assert.equal(h.status.get("decisions"), "2 decisions waiting");
+  assert.equal(h.status.get("decisions"), "2 unread decisions");
   assert.equal(h.statusCommand.get("decisions"), "ktonWorkbench.home.focus");
 });
 
@@ -1381,7 +1381,7 @@ test("first screen 2: on start, exactly one waiting decision with a review view 
 
 test("first screen 3: the decisions item says 1 decision waiting (singular) and is not part of the inbox count", async () => {
   const { h } = await setup({}, oneProposal(new FakeTransport()));
-  assert.equal(h.status.get("decisions"), "1 decision waiting");
+  assert.equal(h.status.get("decisions"), "1 unread decision");
   assert.match(h.status.get("poll") ?? "", /· 1 open$/);
 });
 
@@ -1532,7 +1532,7 @@ test("inbox areas: kton.inbox.areas shows only those areas' messages and proposa
   const inbox = h.trees["inbox"] ?? [];
   assert.deepEqual(inbox.map((n) => n.label), ["Classify the new failures"], "only the window's area");
   assert.equal(inbox[0]?.description, "requests · area-a · lane-b (via relay-claims (relay))", "the sender is shown; the relay that signed it stays named");
-  assert.equal(h.status.get("decisions"), "1 decision waiting", "a propose of the area is a decision waiting; another area's is not");
+  assert.equal(h.status.get("decisions"), "1 unread decision", "a propose of the area is a decision waiting; another area's is not");
   assert.deepEqual(wb.openDecisions().map((d) => [d["text"], d["from"], d["when"]]).filter(([, , w]) => w === "2026-11-20T17:01:00Z"), [["Should unit-9 run again?", "lane-a-review", "2026-11-20T17:01:00Z"]], "the prefix is not text; the original time is the time");
   const { relayed } = await import("../src/ui/controller.js");
   assert.deepEqual(relayed({ text: "no prefix", from: "a", fromTier: "self", s: RELAY }, ["1111222233334444"]), { text: "no prefix", from: "a", fromTier: "self", s: RELAY }, "anything else as it is");
@@ -2424,7 +2424,7 @@ test("W7: Decisions waiting: oldest first; each row says area · age · from <si
   assert.equal(d?.id, "decisions");
   assert.deepEqual(d?.children?.map((c) => c.label), ["P8", "Pb", "Pa", "P7"], "oldest first; P9 names someone else");
   assert.equal(d?.description, "4 unread decisions", "not counted either");
-  assert.equal(h.status.get("decisions"), "4 decisions waiting");
+  assert.equal(h.status.get("decisions"), "4 unread decisions");
   assert.deepEqual(d?.children?.map((c) => c.description), ["ops · 3 d · from qa-requestor-claims (self)", "qa · 5 h · from qa-requestor-claims (self)", "qa · 2 h · from qa-requestor-claims (self)", "qa · 30 min · from qa-requestor-claims (self)"]);
 });
 
@@ -2434,7 +2434,7 @@ test("W2: Answers to your requests: listed oldest first with area · age · from
   assert.equal(answers?.description, "2");
   assert.deepEqual(answers?.children?.map((c) => c.description), ["ops · 2 h · from helper (self)", "qa · 5 min · from helper (self)"]);
   assert.deepEqual(answers?.children?.[0]?.command, { id: "ktonWorkbench.openThread", args: [iri("b")] });
-  assert.equal(h.status.get("decisions"), "2 decisions waiting", "the status item stays decisions-only");
+  assert.equal(h.status.get("decisions"), "2 unread decisions", "the status item stays decisions-only");
   // order in Home: right after Decisions waiting
   assert.deepEqual((h.trees["home"] ?? []).slice(0, 2).map((n) => n.id), ["decisions", "answers"]);
 });
