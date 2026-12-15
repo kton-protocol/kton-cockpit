@@ -219,7 +219,20 @@ class FakeHost implements UiHost {
   info(t: string): void { this.infos.push(t); }
   error(t: string): void { this.errors.push(t); }
   statusMessages: string[] = [];
-  statusMessage(t: string): void { this.statusMessages.push(t); }
+  statusSticky: boolean[] = [];
+  statusNow = "";
+  statusMessage(t: string, o?: { readonly sticky?: boolean; readonly onlyIf?: string }): void {
+    if (o?.onlyIf !== undefined && this.statusNow !== o.onlyIf) return;
+    this.statusNow = t;
+    this.statusMessages.push(t);
+    this.statusSticky.push(!!o?.sticky);
+  }
+  notices: Array<{ text: string; closed: boolean }> = [];
+  waitNotice(text: string): { close(): void } {
+    const n = { text, closed: false };
+    this.notices.push(n);
+    return { close: () => void (n.closed = true) };
+  }
   log(l: string): void { this.logs.push(l); }
 }
 
@@ -1927,12 +1940,16 @@ test("a decision click on a slow cockpit: logged and 'Preparing the sign dialog�
   fire(2000);
   assert.match(h.logs.at(-1) ?? "", /^decision click: .+, option a: waiting for the cockpit's template list and doctor report \(2 s\)$/);
   assert.deepEqual(h.errors, []);
+  assert.deepEqual(h.statusSticky, [true], "Preparing… stays until the dialog or a refusal replaces it");
   fire(30_000);
-  assert.deepEqual(h.errors, ["The cockpit has not answered for 30 s: the sign dialog is not open yet. It opens when the cockpit answers."]);
-  // the cockpit answers: the dialog opens (the status message is cleared) and it signs
+  // a notice the window closes again (not an error toast that outlives the dialog)
+  assert.deepEqual(h.errors, []);
+  assert.deepEqual(h.notices, [{ text: "The cockpit has not answered for 30 s: the sign dialog is not open yet. It opens when the cockpit answers.", closed: false }]);
+  // the cockpit answers: the dialog opens (the status message and the notice are cleared) and it signs
   release();
   assert.equal(await out, "signed");
   assert.equal(h.dialogs.length, 1, "one dialog for the two clicks");
+  assert.equal(h.notices[0]?.closed, true, "the notice closed with the dialog");
   assert.deepEqual(h.statusMessages, ["Preparing the sign dialog…", ""]);
   assert.ok(h.logs.some((l) => /waiting for the cockpit's template list and doctor report \(\d+ s\), over$/.test(l)));
   assert.equal(rc.timers.size, 0, "no timer left");

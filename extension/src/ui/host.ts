@@ -137,7 +137,10 @@ export interface UiHost {
   /** Run `work` while a visible, non-blocking "working" notice shows `title` (VS Code: a progress notification). */
   progress?<T>(title: string, work: () => Promise<T>): Promise<T>;
   /** A short message in the status bar, gone after a few seconds; no toast. A new one replaces it; an empty text clears it. */
-  statusMessage?(text: string): void;
+  /** a status bar message; a new one replaces it, "" clears it. sticky: kept until replaced or cleared (else a few seconds). onlyIf: clears or replaces only while that text is shown */
+  statusMessage?(text: string, o?: { readonly sticky?: boolean; readonly onlyIf?: string }): void;
+  /** a notice the window can close again (a progress notification): for a wait that ends by itself */
+  waitNotice?(text: string): { close(): void };
   /** A warning message (a refused act the person should read). */
   warning?(text: string): void;
   /** A tab in the editor area running a program in a folder (a session opened here, src/sessions/open-tabs.ts). */
