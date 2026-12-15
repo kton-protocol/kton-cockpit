@@ -4,6 +4,18 @@
 
 import { OpenedRefs, type RefPickItem } from "./ui/refs.js";
 import { endIfMarked } from "./sessions/end-process.js";
+import { linuxProcs, processOf, resumes, watchChat } from "./sessions/chat-tab.js";
+
+/** The agent extension whose editor-area chat opens a session, its command that opens a chat on a conversation id, and its chat tabs' view type (window settings). */
+function chatSettings(): { extension: string; open: string; viewType: string } | undefined {
+  const c = vscode.workspace.getConfiguration("kton.sessions.chat");
+  const s = { extension: c.get<string>("extension") ?? "", open: c.get<string>("openCommand") ?? "", viewType: c.get<string>("viewType") ?? "" };
+  return s.extension && s.open && s.viewType ? s : undefined;
+}
+/** A tab of that extension's chat (a webview tab whose view type has the setting's text). */
+function isChatTab(t: vscode.Tab, viewType: string): boolean {
+  return t.input instanceof vscode.TabInputWebview && t.input.viewType.includes(viewType);
+}
 // what the person opened lives as long as the extension: a rebuild of the workbench (a settings change) gets it again; never written to disk
 const openedRefs = new OpenedRefs();
 import { lateNotice } from "./transport/late.js";
@@ -690,6 +702,37 @@ class VsHost implements UiHost {
       for (const f of closed) f(exit);
     });
     return { pid: Promise.resolve(term.processId), close: () => term.dispose(), onClosed: (f) => void closed.push(f) };
+  }
+  /**
+   * The session in the editor-area chat of the agent extension the window's settings name (kton.sessions.chat.*): its command
+   * opens a chat on a conversation id. Undefined when none is set or installed, or no chat tab came (the terminal tab is used then).
+   */
+  async sessionChat(o: { id: string; title: string; dir: string }): Promise<import("./sessions/open-tabs.js").OpenedTab | undefined> {
+    const cs = chatSettings();
+    if (!cs || !vscode.extensions.getExtension(cs.extension)) return undefined;
+    const isChat = (t: vscode.Tab): boolean => isChatTab(t, cs.viewType);
+    const chatTabs = (): vscode.Tab[] => vscode.window.tabGroups.all.flatMap((g) => g.tabs).filter(isChat);
+    const before = new Set(chatTabs());
+    // the processes that resume this conversation already (none, after session open): never taken for the chat's own
+    const earlier = new Set<number>();
+    const p0 = processOf(o.id);
+    if (p0 !== undefined) earlier.add(p0);
+    await vscode.commands.executeCommand(cs.open, o.id, undefined, undefined, undefined, undefined, { programmatic: "honor-preferred-location" });
+    // the chat's tab: the one that came with the command (a chat already open on it is revealed, not opened again)
+    let tab: vscode.Tab | undefined;
+    for (let i = 0; i < 50 && !tab; i++) {
+      tab = chatTabs().find((t) => !before.has(t)) ?? (vscode.window.tabGroups.activeTabGroup.activeTab && isChat(vscode.window.tabGroups.activeTabGroup.activeTab) ? vscode.window.tabGroups.activeTabGroup.activeTab : undefined);
+      if (!tab) await new Promise((r) => setTimeout(r, 100));
+    }
+    if (!tab) return undefined;
+    const mine = tab;
+    const gone = (): boolean => !vscode.window.tabGroups.all.some((g) => g.tabs.includes(mine));
+    return watchChat({ id: o.id, before: earlier, tabGone: gone, closeTab: () => (gone() ? false : (void vscode.window.tabGroups.close(mine), true)), kill: (pid) => void endIfMarked(pid, o.id) });
+  }
+  /** A chat a reload kept: watched again while its process still resumes the conversation (no tab to close: Send back ends the process). */
+  adoptChat(id: string, pid: number): import("./sessions/open-tabs.js").OpenedTab | undefined {
+    if (!resumes(linuxProcs.argv(pid) ?? [], id)) return undefined;
+    return watchChat({ id, adopt: pid, tabGone: () => false, closeTab: () => false, kill: (p) => void endIfMarked(p, id) });
   }
   /** End a session tab's process a reload left running: only while its command line still names the conversation (a pid can be reused). */
   endTabProcess(pid: number, mark: string): import("./sessions/open-tabs.js").Ended {
