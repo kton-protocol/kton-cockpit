@@ -689,11 +689,16 @@ export class Workbench {
     return { proposals, decides, messages: msgs, answers, missing: { decisions, messages } };
   }
 
-  /** The line a view shows when the admitted packages bring none of the queries it needs (ADR-035), or undefined. */
+  /**
+   * The line that says why a kind of item cannot be shown (ADR-035: no admitted package brings a query it needs), or
+   * undefined when it can. Said in one place only (the Inbox for messages, the decisions status item for decisions):
+   * elsewhere what is not visible is left out, never counted or marked.
+   */
   private notReadLine(what: "decisions" | "messages"): string | undefined {
     const names = this.missing[what];
     if (!names.length) return undefined;
-    return `Can't read ${what} here: no admitted package brings the ${names.length === 1 ? "query" : "queries"} ${names.join(" and ")}`;
+    const queries = `the ${names.join(" and ")} ${names.length === 1 ? "query" : "queries"}`;
+    return `${what === "messages" ? "Messages" : "Decisions"} can't be shown in this window: no admitted package brings ${queries}. Once one is admitted, your ${what} appear here.`;
   }
 
   /**
@@ -1212,13 +1217,14 @@ export class Workbench {
     else if (!this.stale) {
       this.host.setStatus(
         "poll",
-        `${this.live ? "events" : `poll ${this.cfg.pollSeconds} s`} · ${noMessages ? "messages not read" : `${open.length} open`}${this.cfg.cockpitLabel ? ` · ${this.cfg.cockpitLabel}` : ""}`,
+        `${this.live ? "events" : `poll ${this.cfg.pollSeconds} s`}${noMessages ? "" : ` · ${open.length} open`}${this.cfg.cockpitLabel ? ` · ${this.cfg.cockpitLabel}` : ""}`,
         this.live ? "The cockpit tells the window when the index moved: a view asks again only when a graph it reads changed. Code, never an LLM." : "Polled by code, never by an LLM. One scheduler.",
       );
     }
     // proposals are not inbox messages: the decisions waiting have their own item, which shows them on Home
+    // without the decisions queries Home leaves decisions out, so this item is the one place that says why
     const noDecisions = this.notReadLine("decisions");
-    this.host.setStatus("decisions", noDecisions ? "decisions not read" : decisionsText(decisions.length), noDecisions ?? "Proposals waiting for your decision: Home → Decisions waiting", CMD.focusHome);
+    this.host.setStatus("decisions", noDecisions ? "decisions not read" : decisionsText(decisions.length), noDecisions ?? "Proposals waiting for your decision: Home → Decisions waiting", noDecisions ? undefined : CMD.focusHome);
   }
 
   private areaFilter(): (area: string | undefined) => boolean {
@@ -1371,12 +1377,13 @@ export class Workbench {
     const cannot = this.cannotSign("decision");
     const noDecisions = this.notReadLine("decisions");
     const noMessages = this.notReadLine("messages");
+    // what the window cannot read is left out of Home: never counted or marked (the Inbox and the decisions status item say why)
     const nodes: TreeNode[] = [
-      {
+      ...(noDecisions ? [] : [{
         id: "decisions",
         label: "Decisions waiting",
-        description: noDecisions ? "not read" : String(decisions.length),
-        children: noDecisions ? [{ id: "decisions:not-read", label: noDecisions, tooltip: NOT_READ_TOOLTIP }] : decisions.map((d) => ({
+        description: decisions.length ? `${decisions.length} unread decision${decisions.length === 1 ? "" : "s"}` : "No unread decisions",
+        children: decisions.map((d): TreeNode => ({
           id: `d:${d["msg"]}`,
           label: d["title"] ?? "(no title)",
           description: [d["area"] ?? "", ageText(d["when"], Date.now()), `from ${signerLabel(d["from"], d["fromTier"])}`].filter(Boolean).join(" · "),
@@ -1390,15 +1397,17 @@ export class Workbench {
             ...(cannot ? { disabled: true, tooltip: cannot } : { tooltip: "Opens the sign dialog", command: { id: CMD.chooseOption, args: [d["msg"], o.id] } }),
           })), ...this.packages.slotNodes(claimSubject(d["msg"] ?? "", d["type"]))],
         })),
-      },
-      this.answersNode(),
-      { id: "inbox", label: "Inbox", description: noMessages ? "not read" : `${open.length} open`, command: { id: CMD.focusInbox, args: [] } },
-      {
-        id: "areas",
-        label: "Open by area",
-        description: String(areas.size),
-        children: [...areas.entries()].sort().map(([a, n]) => ({ id: `a:${a}`, label: a, description: String(n) })),
-      },
+      }]),
+      ...(noMessages ? [] : [
+        this.answersNode(),
+        { id: "inbox", label: "Inbox", description: open.length ? `${open.length} unread message${open.length === 1 ? "" : "s"}` : "No unread messages", command: { id: CMD.focusInbox, args: [] } },
+        {
+          id: "areas",
+          label: "Open by area",
+          description: String(areas.size),
+          children: [...areas.entries()].sort().map(([a, n]) => ({ id: `a:${a}`, label: a, description: String(n) })),
+        },
+      ]),
       { id: "recorder", label: "Recorder", tooltip: "Recorded runs: opens the kton recorder extension (it stays its own extension)", command: { id: CMD.openRecorder, args: [] } },
       ...(this.architectureShown() ? [{ id: "architecture", label: "Architecture", tooltip: "What this cockpit holds: compositions, templates, packages and data (read only)", command: { id: CMD.openArchitecture, args: [] } }] : []),
       ...this.packages.areaNodes(),
@@ -1411,8 +1420,6 @@ export class Workbench {
 
   /** "Answers to your requests": the count only on the header; the status item stays decisions-only. */
   private answersNode(): TreeNode {
-    const noMessages = this.notReadLine("messages");
-    if (noMessages) return { id: "answers", label: "Answers to your requests", description: "not read", children: [{ id: "answers:not-read", label: noMessages, tooltip: NOT_READ_TOOLTIP }] };
     const both = hasKey(this.identity.person) && hasKey(this.identity.agent);
     const waiting = this.waitingAnswers();
     const now = Date.now();
@@ -1541,7 +1548,7 @@ export class Workbench {
     const end = intent.value.fields["end"] === "yes";
     const text = intent.value.fields["text"] ?? "";
     if (!text.trim()) {
-      this.openThread(row["msg"] ?? "", { error: "text is required", end });
+      this.openThread(row["msg"] ?? "", { error: end ? "outcome is required" : "text is required", end });
       return "failed";
     }
     const pkg = this.messagePackage(row);

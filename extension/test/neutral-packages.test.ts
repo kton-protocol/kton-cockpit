@@ -162,32 +162,37 @@ async function neutralWindow(c: ReturnType<typeof neutralCockpit>, personTiers: 
   return { h, wb };
 }
 
-test("ADR-035: a window whose admitted packages bring none of the inbox's queries says so in one line, never an empty view", async () => {
+test("ADR-035: a window whose admitted packages bring none of the inbox's queries says why in the Inbox only; Home leaves out what it cannot show", async () => {
   const c = neutralCockpit({ queries: [] });
   const { h } = await neutralWindow(c);
   assert.deepEqual(c.state.asked, [], "nothing is asked of a package that is not there");
   const inbox = h.trees["inbox"] ?? [];
   assert.equal(inbox.length, 1);
-  assert.equal(inbox[0]?.label, "Can't read messages here: no admitted package brings the queries messages and answers");
-  const home = h.trees["home"] ?? [];
-  const decisions = home.find((n) => n.id === "decisions");
-  assert.equal(decisions?.description, "not read");
-  assert.deepEqual(decisions?.children?.map((n) => n.label), ["Can't read decisions here: no admitted package brings the queries proposals and decides"]);
-  assert.equal(home.find((n) => n.id === "answers")?.description, "not read");
-  assert.equal(home.find((n) => n.id === "inbox")?.description, "not read");
-  assert.equal(h.status.get("decisions"), "decisions not read", "no count that would read as nothing waiting");
-  assert.match(h.status.get("poll") ?? "", /messages not read/);
+  assert.equal(inbox[0]?.label, "Messages can't be shown in this window: no admitted package brings the messages and answers queries. Once one is admitted, your messages appear here.");
+  const home = (h.trees["home"] ?? []).map((n) => n.id);
+  for (const id of ["decisions", "answers", "inbox", "areas"]) assert.ok(!home.includes(id), `${id} is left out of Home, not counted or marked`);
+  assert.equal(h.status.get("decisions"), "decisions not read", "the decisions item is the one place that says why for decisions");
+  assert.match(h.tips.get("decisions") ?? "", /^Decisions can't be shown in this window: no admitted package brings the proposals and decides queries/);
+  assert.doesNotMatch(h.status.get("poll") ?? "", /open|not read/, "the poll item counts no messages it cannot show");
 });
 
-test("ADR-035: one query missing is named alone; the other view reads as before", async () => {
+test("ADR-035: one query missing is named alone; the other view reads as before, with Home's wording", async () => {
   const c = neutralCockpit({
     queries: NEUTRAL.filter((q) => q.name !== "answers"),
     rows: { proposals: [{ msg: iri("1"), thread: iri("5"), area: "qa", title: "Which build?", text: "t", why: "w", options: OPTIONS, from: "qa-requestor-claims", fromTier: "self", when: "2026-12-15T10:00:00Z" }] },
   });
   const { h } = await neutralWindow(c);
-  assert.equal((h.trees["inbox"] ?? [])[0]?.label, "Can't read messages here: no admitted package brings the query answers");
+  assert.equal((h.trees["inbox"] ?? [])[0]?.label, "Messages can't be shown in this window: no admitted package brings the answers query. Once one is admitted, your messages appear here.");
   assert.equal(h.status.get("decisions"), "1 decision waiting");
+  assert.equal((h.trees["home"] ?? []).find((n) => n.id === "decisions")?.description, "1 unread decision");
   assert.deepEqual(c.state.asked.sort(), ["decides", "messages", "proposals"]);
+});
+
+test("ADR-035: with every query there and nothing in them, Home says no unread decisions and no unread messages", async () => {
+  const { h } = await neutralWindow(neutralCockpit());
+  const home = h.trees["home"] ?? [];
+  assert.equal(home.find((n) => n.id === "decisions")?.description, "No unread decisions");
+  assert.equal(home.find((n) => n.id === "inbox")?.description, "No unread messages");
 });
 
 test("ADR-035: a query two admitted packages bring is asked of each, qualified, and both answers are shown", async () => {

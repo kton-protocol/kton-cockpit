@@ -166,31 +166,44 @@ export interface ThreadView {
 }
 
 /** Screen 2: one message, what answered it, and (while open) the answer form. */
+/** the answer form: its label visually hidden in Reply, the secondary action a text button */
+const THREAD_STYLE = " .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap} .answer-actions{display:flex;gap:8px;align-items:center;margin-top:6px} button.ghost{background:none;color:var(--vscode-textLink-foreground);border:none}";
+
 export function threadPage(row: Row, answers: readonly Row[], nonce: string, view: ThreadView = {}): string {
   const id = idOf(row["msg"] ?? "");
   const about = view.about ?? id;
   const ans = answers
     .map((a) => `<div class="box" data-testid="answer"><b>${esc(a["kind"] ? kindOf(a["kind"]) : "closed")}</b> · ${esc(signerLabel(a["by"], a["byTier"]))} · ${esc(a["when"] ?? "")}<div>${esc(a["outcome"] ?? a["text"] ?? "")}</div></div>`)
     .join("");
-  // ADR-035: a reply on the thread (the default) or the thread's end, the person's choice; the wording is ui-design's
+  // ADR-035 and the design guide: one form on the thread. Reply is the default; "End thread…" switches the same form in
+  // place to the outcome (that two-step is the confirm, no extra dialog); Cancel goes back to Reply with the text kept.
+  const end = view.end === true;
+  const disabled = view.cannotSign ? " disabled" : "";
   const form = view.answerable
-    ? `<div class="box" data-testid="answer-form"><b>Answer</b>
-<div role="radiogroup"><label><input type="radio" name="answer-mode" value="reply" data-testid="answer-reply"${view.end ? "" : " checked"}> Reply</label> <label><input type="radio" name="answer-mode" value="end" data-testid="answer-end"${view.end ? " checked" : ""}> End the thread</label></div>
-<label class="field"><span>Text (required)</span><textarea id="outcome" rows="3" data-testid="answer-outcome">${esc(view.draft ?? "")}</textarea></label>
+    ? `<div class="box" data-testid="answer-form" data-mode="${end ? "end" : "reply"}">
+<label class="field"><span id="answer-label" class="${end ? "" : "sr-only"}">${end ? "Outcome" : "Reply"}</span><textarea id="outcome" rows="3" aria-labelledby="answer-label" placeholder="${end ? "What was decided or done…" : "Write a reply…"}"${end ? " required" : ""} data-testid="answer-outcome">${esc(view.draft ?? "")}</textarea></label>
 ${view.error ? `<div class="error" data-testid="answer-error">${esc(view.error)}</div>` : ""}
-<button id="answer" data-testid="answer-send"${view.cannotSign ? " disabled" : ""}>Answer…</button>
-${view.cannotSign ? `<div class="error" data-testid="cannot-sign">${esc(view.cannotSign)}</div>` : '<div class="muted">Answering opens the sign dialog.</div>'}</div>`
+<div class="answer-actions"><button id="answer" data-testid="answer-send"${view.cannotSign || !(view.draft ?? "").trim() ? " disabled" : ""}>${end ? "End thread" : "Reply"}</button>
+<button id="answer-switch" type="button" class="ghost" data-testid="${end ? "answer-cancel" : "answer-end"}"${disabled}>${end ? "Cancel" : "End thread…"}</button></div>
+${view.cannotSign ? `<div class="error" data-testid="cannot-sign">${esc(view.cannotSign)}</div>` : ""}</div>`
     : "";
+  // the thread head: ended, with what its end said (the form is gone then)
+  const ended = answers.length ? `<div class="muted" data-testid="ended">Ended · ${esc(answers[0]?.["outcome"] ?? answers[0]?.["text"] ?? "")}</div>` : "";
   const body = `<h1>${esc(row["title"] ?? "Message")}</h1>
 <div class="muted">${esc(kindOf(row["kind"] ?? ""))} · ${esc(row["area"] ?? "")} · from ${esc(signerLabel(row["from"], row["fromTier"]))} · ${esc(row["when"] ?? "")} · <code data-testid="claim-id">${esc(id)}</code></div>
+${ended}
 <div class="box" data-testid="message-text">${esc(row["text"] ?? "")}</div>
 ${(view.noted ?? []).map((n) => `<div class="muted" data-testid="noted">${esc(n)}</div>`).join("")}
 ${row["why"] ? `<div class="muted">Why: ${esc(row["why"])}</div>` : ""}
 <h2>Answers</h2>${ans || '<div class="muted">No answer yet.</div>'}${form}`;
+  const can = view.cannotSign ? "false" : "true";
   const script = view.answerable
-    ? `const vscode=acquireVsCodeApi();document.getElementById('answer').addEventListener('click',()=>vscode.postMessage({kind:'sign',about:${JSON.stringify(about)},fields:{text:document.getElementById('outcome').value,end:document.querySelector('input[name=answer-mode]:checked')?.value==='end'?'yes':''}}));`
+    ? `const vscode=acquireVsCodeApi();const f=document.querySelector('[data-testid=answer-form]');const t=document.getElementById('outcome');const go=document.getElementById('answer');const sw=document.getElementById('answer-switch');const lb=document.getElementById('answer-label');
+const draw=()=>{const e=f.dataset.mode==='end';lb.textContent=e?'Outcome':'Reply';lb.className=e?'':'sr-only';t.placeholder=e?'What was decided or done…':'Write a reply…';t.required=e;go.textContent=e?'End thread':'Reply';sw.textContent=e?'Cancel':'End thread…';sw.dataset.testid=e?'answer-cancel':'answer-end';go.disabled=!${can}||!t.value.trim();};
+t.addEventListener('input',draw);sw.addEventListener('click',()=>{f.dataset.mode=f.dataset.mode==='end'?'reply':'end';draw();t.focus();});
+go.addEventListener('click',()=>{if(!t.value.trim())return;vscode.postMessage({kind:'sign',about:${JSON.stringify(about)},fields:{text:t.value,end:f.dataset.mode==='end'?'yes':''}});});`
     : "";
-  return page(row["title"] ?? "Message", body, nonce, script);
+  return page(row["title"] ?? "Message", body, nonce, script, THREAD_STYLE);
 }
 
 export interface ComposeView {

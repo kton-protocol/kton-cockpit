@@ -327,9 +327,9 @@ test("S1.7: a missing person or agent key is named, and neither key stands in fo
 test("S2.1/S2.2: Home counts decisions and open messages; Inbox leaves out answered ones; a thread shows its claim id", async () => {
   const { h, wb } = await setup();
   const home = h.trees["home"] ?? [];
-  assert.equal(home[0]?.description, "2");
+  assert.equal(home[0]?.description, "2 unread decisions");
   assert.equal(home[0]?.children?.[0]?.command?.id, "ktonWorkbench.openDecision");
-  assert.equal(home.find((n) => n.id === "inbox")?.description, "1 open");
+  assert.equal(home.find((n) => n.id === "inbox")?.description, "1 unread message");
   assert.equal(home.find((n) => n.id === "answers")?.description, "0", "no answers to wait for");
   assert.deepEqual((h.trees["inbox"] ?? []).map((n) => n.label), ["Check the notes"]);
   wb.openThread(M1);
@@ -350,7 +350,10 @@ test("S2.3/S2.6 (ADR-035): an answer replies on the thread (a post of kind answe
   const page = h.panels.at(-1);
   assert.ok(page?.onMessage, "an open message can be answered");
   assert.match(page?.html ?? "", /data-testid="answer-form"/);
-  assert.match(page?.html ?? "", /value="reply" data-testid="answer-reply" checked/, "a reply is the default");
+  assert.match(page?.html ?? "", /data-testid="answer-form" data-mode="reply"/, "a reply is the default");
+  assert.match(page?.html ?? "", /placeholder="Write a reply…"/);
+  assert.match(page?.html ?? "", /<button id="answer" data-testid="answer-send" disabled>Reply<\/button>/, "Reply is disabled until there is text");
+  assert.match(page?.html ?? "", /data-testid="answer-end">End thread…<\/button>/);
   const row = { msg: M1, title: "Check the notes" };
   const reply = { kind: "sign", about: sha("2"), fields: { text: "Checked; fine.", end: "" } };
   h.confirmAnswer = false;
@@ -364,7 +367,12 @@ test("S2.3/S2.6 (ADR-035): an answer replies on the thread (a post of kind answe
   const end = { kind: "sign", about: sha("2"), fields: { text: "Done here.", end: "yes" } };
   h.confirmAnswer = false;
   assert.equal(await wb.onThreadIntent(row, end), "cancelled");
-  assert.match(h.panels.at(-1)?.html ?? "", /value="end" data-testid="answer-end" checked/, "the choice is kept with the draft");
+  const kept = h.panels.at(-1)?.html ?? "";
+  assert.match(kept, /data-testid="answer-form" data-mode="end"/, "the choice is kept with the draft");
+  assert.match(kept, /<span id="answer-label" class="">Outcome<\/span>/);
+  assert.match(kept, /placeholder="What was decided or done…" required/);
+  assert.match(kept, /data-testid="answer-send">End thread<\/button>/);
+  assert.match(kept, /data-testid="answer-cancel">Cancel<\/button>/);
   h.confirmAnswer = true;
   assert.equal(await wb.onThreadIntent(row, end), "signed");
   assert.deepEqual(t.says[1], { template: "closes", subject: sha("2"), fields: { outcome: "Done here." }, as: "qa-decider" });
@@ -386,6 +394,10 @@ test("S2.3 (ADR-035): a post on a thread is answered about the thread's root; a 
   t.answers["N answers"] = [...(t.answers["N answers"] ?? []), { d: iri("c"), answers: M1, outcome: "done", s: agentIri(PKID), by: "qa-decider-claims", byTier: "self" }];
   await wb.refresh();
   assert.deepEqual(openIn(h.trees["inbox"]).map((n) => n.id), [], "the thread's closes ends the root and the post on it");
+  wb.openThread(M1);
+  const ended = h.panels.at(-1)?.html ?? "";
+  assert.match(ended, /data-testid="ended">Ended · done</, "the thread head says it ended, with its outcome");
+  assert.doesNotMatch(ended, /data-testid="answer-form"/, "and the form is gone");
 });
 
 test("S2.3: an empty answer text is named on the page; no dialog", async () => {
@@ -819,7 +831,7 @@ test("review check 7: a decides signed by an agent key is not shown as a decisio
   const { h, wb } = await setup({}, t);
   // P2 has only an agent key's decides: still open, and its agent claim shows as a record, not a decision
   assert.deepEqual(wb.openDecisions().map((d) => d["msg"]), [P1, P2]);
-  assert.equal((h.trees["home"] ?? [])[0]?.description, "2");
+  assert.equal((h.trees["home"] ?? [])[0]?.description, "2 unread decisions");
   wb.openDecision(P2);
   assert.match(h.panels.at(-1)?.html ?? "", /data-testid="agent-record">Recorded by qa-decider-agent-claims \(agent\): <b>a<\/b>\. <span class="muted">Not a decision/);
   // a decides by this window's person key closes it
@@ -2411,7 +2423,7 @@ test("W7: Decisions waiting: oldest first; each row says area · age · from <si
   const d = (h.trees["home"] ?? [])[0];
   assert.equal(d?.id, "decisions");
   assert.deepEqual(d?.children?.map((c) => c.label), ["P8", "Pb", "Pa", "P7"], "oldest first; P9 names someone else");
-  assert.equal(d?.description, "4", "not counted either");
+  assert.equal(d?.description, "4 unread decisions", "not counted either");
   assert.equal(h.status.get("decisions"), "4 decisions waiting");
   assert.deepEqual(d?.children?.map((c) => c.description), ["ops · 3 d · from qa-requestor-claims (self)", "qa · 5 h · from qa-requestor-claims (self)", "qa · 2 h · from qa-requestor-claims (self)", "qa · 30 min · from qa-requestor-claims (self)"]);
 });
@@ -2536,7 +2548,7 @@ test("N2: a Noted (an announces with answers=<it> and the text exactly 'noted') 
   // the exact text is no open row; a longer text and another case are normal messages
   assert.deepEqual(inbox.map((n) => n.label).sort(), ["Noted: k", "Thanks", "The file"]);
   const home = (w.h.trees["home"] ?? []).find((n) => n.id === "inbox");
-  assert.equal(home?.description, "3 open", "the Noted is not counted");
+  assert.equal(home?.description, "3 unread messages", "the Noted is not counted");
   // the noted message carries the muted note
   const row = inbox.find((n) => n.label === "The file");
   assert.match(row?.description ?? "", / · noted by qa-requestor-claims \(self\) · 2 h$/);
@@ -2602,7 +2614,7 @@ test("F1: a message with no area, title or text still has a row, and is counted"
   const w = await withMessages([REQ("a", PKID), ANS("b", "a"), { msg: iri("u"), kind: "https://example.org/v/announces", s: agentIri("7777777777777777"), from: "x", fromTier: "self", when: ago(2 * H) }]);
   const inbox = w.h.trees["inbox"] ?? [];
   assert.ok(inbox.some((n) => n.label === "(no title)"), "a message with no title keeps its row");
-  assert.equal((w.h.trees["home"] ?? []).find((n) => n.id === "inbox")?.description, `${inbox.length} open`);
+  assert.equal((w.h.trees["home"] ?? []).find((n) => n.id === "inbox")?.description, `${inbox.length} unread messages`);
 });
 test("D1: only a template that can say a Noted (answers and text) is used: one/announces lacks answers, two/announces has it: the dialog signs two/announces with answers set", async () => {
   const noAnswers = ANNOUNCES({ name: "one/announces", package: "one", fields: { area: { type: "string", required: true }, title: { type: "string", required: true }, text: { type: "string", required: true } } });
