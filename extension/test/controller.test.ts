@@ -4459,3 +4459,27 @@ test("review682: Open in a tab opens the chat window on the session tree's folde
   assert.deepEqual(opened, ["/work/lane-a", "/old/lane-b"], "the tree's folder first; the remembered one where the tree has none");
   wb.stop();
 });
+
+// kton-review on #682 (639abc10): the 30 s notice is for a dialog that is not open yet; a dialog the person keeps open for longer never gets it.
+test("review682: a sign dialog open for more than 30 s gets no 'not answered' notice", async () => {
+  const rc = recordingClock();
+  const { h, wb } = await setup({ clickClock: rc.clock });
+  let close!: () => void;
+  h.signGate = new Promise<void>((r) => (close = r));
+  h.confirmAnswer = true;
+  const out = wb.chooseOption(P1, "a");
+  for (let i = 0; i < 50 && h.dialogs.length === 0; i++) await new Promise((r) => setImmediate(r));
+  assert.equal(h.dialogs.length, 1, "the dialog is open");
+  for (const [k, x] of [...rc.timers]) if (x.ms === 30_000) { rc.timers.delete(k); x.fn(); }
+  assert.deepEqual(h.errors, [], "no 'not answered' while the dialog is open");
+  close();
+  assert.equal(await out, "signed");
+});
+
+// kton-review on #682 (639abc10): an intent the check refuses is said, not only logged (signRefused).
+test("review682: a decision intent the check refuses is said to the person", async () => {
+  const { h, wb } = await setup({});
+  assert.equal(await wb.onDecisionIntent({ msg: P1, title: "t" }, { kind: "sign", fields: { choice: 7 } }), "failed");
+  assert.equal(h.dialogs.length, 0);
+  assert.ok(h.errors.some((e) => /^Not signed: the intent was refused: /.test(e)), `errors: ${JSON.stringify(h.errors)}`);
+});

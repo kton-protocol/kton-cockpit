@@ -653,3 +653,10 @@ test("on start, a chat whose process is gone (or another's take) is not adopted:
   await g.ct.releaseStale(new Map([["s-c", { by: "someone", state: "held" }]]));
   assert.deepEqual(g.adopted, [], "another's take is never adopted");
 });
+
+// kton-review on #682 (639abc10): a chat a reload did not keep writes the released marker, so its second window never opens it.
+test("review682: on start, a chat the reload did not keep is marked released for its second window", async () => {
+  const f = fake({ chat: "window", adopt: false, dirs: { "s-c": "/w/lane-c" }, records: { "s-c": { pid: 7, mark: "conv-c", chat: true } } });
+  await f.ct.releaseStale(new Map([["s-c", { by: "window-a", state: "held" }]]));
+  assert.ok(f.calls.includes("released s-c /w/lane-c"), `calls: ${f.calls.join(", ")}`);
+});
