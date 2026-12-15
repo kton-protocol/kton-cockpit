@@ -4364,3 +4364,25 @@ test("before the first answer, Home and Inbox say 'Reading the cockpit…' (neve
   await wb.refresh();
   assert.ok(!(h.trees["home"] ?? []).some((n) => n.id === "reading") && !(h.trees["inbox"] ?? []).some((n) => n.id === "reading-inbox"), "the answer replaces the reading line");
 });
+
+// kton-review on #682 (6a5e65e2): the controller hands OpenTabs the session tree's folder first, then the remembered one.
+test("review682: Open in a tab opens the chat window on the session tree's folder at the click, before the remembered one", async () => {
+  const t = new FakeTransport() as unknown as Transport & Record<string, unknown>;
+  t.sessionOpenAvailable = async () => true;
+  t.sessionTake = async () => ({ ok: false, refusal: { code: "held", reason: "held for the test" } });
+  t.sessionOpen = async () => ({ ok: false, refusal: { code: "x", reason: "not reached" } });
+  t.sessionRelease = async () => ({ ok: true, value: null });
+  const h = new FakeHost() as unknown as UiHost & Record<string, unknown>;
+  const opened: string[] = [];
+  h.sessionTab = () => ({}) as never;
+  h.sessionChat = () => ({ openWindow: async (d: string) => { opened.push(d); }, watch: () => ({}) as never, handOff: () => undefined });
+  const remembered = new Map([["s-a", "/old/lane-a"], ["s-b", "/old/lane-b"]]);
+  (h as Record<string, unknown>)["sessionDirs"] = { get: (s: string) => remembered.get(s), set: (s: string, d: string) => void remembered.set(s, d) };
+  const src = { surfaces: async () => SURFACES, dirs: () => new Map([["s-a", "/work/lane-a"]]) };
+  const wb = new Workbench(t, h, queries, identity, { ...DEFAULT_CONFIG, surfaceSource: src }, new Scheduler(manualClock));
+  const tabs = (wb as unknown as { tabs: { openTab(s: string, lane: string): Promise<void> } }).tabs;
+  await tabs.openTab("s-a", "lane a");
+  await tabs.openTab("s-b", "lane b");
+  assert.deepEqual(opened, ["/work/lane-a", "/old/lane-b"], "the tree's folder first; the remembered one where the tree has none");
+  wb.stop();
+});
