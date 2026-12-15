@@ -2,7 +2,8 @@
 # Builds the recorder and installs it under $PREFIX (default ~/.local):
 #   $PREFIX/lib/kton/libktontrace.so   the shim (LD_PRELOAD)
 #   $PREFIX/bin/ktonwatch              the watcher (ktonwatch serve)
-#   $PREFIX/bin/cockpit                the cockpit (publish, say, ask, recorder …) the observations are documented with
+#   $PREFIX/bin/cockpit                the cockpit (publish, say, ask, recorder …) the observations are documented with:
+#                                      the recorder preset, or full over a fuller cockpit ($KTON_PRESET, below)
 #   $PREFIX/share/kton/r/              kton-trace.R, ktonrec/, Rprofile-kton.R
 #   $PREFIX/share/kton/python/         ktonrec.py: command boundaries for the Python console;
 #                                      ktonpharmpy.py: what a pharmpy session derived from what
@@ -17,6 +18,29 @@
 set -e
 ROOT=$(cd "$(dirname "$0")" && pwd)
 PREFIX=${PREFIX:-$HOME/.local}
+# what the cockpit at $1 is: none; its preset (recorder, full, lanes, minimal …) when it says one; recorder-build
+# for an earlier install.sh build (recorder verbs, no preset word); other for anything else (a release, a build
+# of its own): those are kept whole
+cockpit_was() {
+  [ -x "$1" ] || { echo none; return; }
+  "$1" version --json 2>/dev/null | python3 -I -c 'import json, sys
+try:
+    v = json.load(sys.stdin)
+except ValueError:
+    print("other"); sys.exit()
+p = v.get("preset") or ""
+print(p if p else "recorder-build" if "recorder.record" in (v.get("features") or []) else "other")' || echo other
+}
+# the preset is decided first, so a refusal installs nothing (see the cockpit below)
+was=$(cockpit_was "$PREFIX/bin/cockpit")
+case "${KTON_PRESET:-}" in
+  "") case "$was" in none|recorder) PRESET=recorder ;; *) PRESET=full ;; esac ;;
+  full) PRESET=full ;;
+  recorder) case "$was" in none|recorder|recorder-build) PRESET=recorder ;;
+    *) echo "install.sh: $PREFIX/bin/cockpit is a fuller cockpit than the recorder preset ($was); KTON_PRESET=recorder would remove its modules. Leave KTON_PRESET unset (installs full) or remove that cockpit first." >&2; exit 2 ;; esac ;;
+  *) echo "install.sh: KTON_PRESET is recorder or full, not $KTON_PRESET" >&2; exit 2 ;;
+esac
+echo "cockpit: the $PRESET preset (installed before: $was)"
 sh "$ROOT/build.sh"
 python3 -I "$ROOT/positron/pack.py" >/dev/null
 put() { mkdir -p "$(dirname "$2")"; cp "$1" "$2.new.$$" && mv -f "$2.new.$$" "$2"; }
@@ -28,10 +52,13 @@ put "$ROOT/.build/kton-call" "$PREFIX/bin/kton-call"; chmod +x "$PREFIX/bin/kton
 put "$ROOT/.build/kton-repro" "$PREFIX/bin/kton-repro"; chmod +x "$PREFIX/bin/kton-repro"
 mkdir -p "$PREFIX/share/kton/stubs"
 for t in nmfe74 nmfe75 nmfe76 execute vpc bootstrap scm sse bbi; do ln -sfn "$PREFIX/bin/kton-call" "$PREFIX/share/kton/stubs/$t"; done
-# the cockpit itself, so that "publish" from the observations has a verb to call: the stock cockpit with the
-# recorder preset (ADR-033, recorder/presets/recorder, generated from cockpit/buildgen/catalog.json), so the
-# extension finds the recorder verbs (cockpit recorder …)
-(cd "$ROOT" && go build -o "$ROOT/.build/cockpit" ./presets/recorder/cockpit)
+# the cockpit itself, so that "publish" from the observations has a verb to call, with the recorder verbs the
+# extension finds (cockpit recorder …). Which preset (ADR-033, recorder/presets/<P>, generated from
+# cockpit/buildgen/catalog.json): $KTON_PRESET (recorder or full), else the recorder preset on a machine with
+# no cockpit or with a recorder-preset one, and the full preset over any other cockpit: a machine that runs
+# sessions, the index, the listener or push keeps them (MH 15.12.: the recorder preset is for recorder-only
+# users; it never replaces a fuller cockpit). $PRESET is decided at the top.
+(cd "$ROOT" && go build -o "$ROOT/.build/cockpit" "./presets/$PRESET/cockpit")
 put "$ROOT/.build/cockpit" "$PREFIX/bin/cockpit"; chmod +x "$PREFIX/bin/cockpit"
 mkdir -p "$PREFIX/share/kton/r"
 rm -rf "$PREFIX/share/kton/r.new.$$" && cp -r "$ROOT/r" "$PREFIX/share/kton/r.new.$$"
