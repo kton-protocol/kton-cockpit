@@ -68,6 +68,7 @@ refuses() { # a refusal counts only from a cockpit that has the recorder module 
   local d=$1; shift
   "$COCKPIT" recorder help >/dev/null 2>&1 || { echo "no recorder module in this cockpit: cockpit recorder is unknown"; return 1; }
   if ( cd "$d" && "$@" ) >"$WORK/out" 2>&1; then echo "exit 0, expected a refusal"; cat "$WORK/out"; return 1; fi
+  if grep -q 'the recorder module has no command' "$WORK/out"; then echo "an unknown recorder command, not a refusal:"; head -2 "$WORK/out"; return 1; fi
 }
 says() { grep -q -- "$1" "$WORK/out" || { echo "output does not say: $1"; cat "$WORK/out"; return 1; }; }
 unchanged() { [ "$(cd "$1" && git status --porcelain | grep -v '^?? .kton/local' )" = "" ] || { (cd "$1" && git status --short); return 1; }; }
@@ -454,8 +455,9 @@ fi
 
 if wanted T21; then begin T21 "a draft from an assistant is not signed"
   fresh_a; report_from_run1 "$AA" >/dev/null 2>&1
+  ( cd "$AA" && git status --porcelain ) > "$WORK/st21"
   then_ recorder "the MCP draft (kton_note) for the gof step is stored, marked as drafted" sh -c "cd '$AA' && $R note R/04_gof.R --draft --description 'drafted: gof of run1' --json > '$WORK/d.json' && python3 -I -c \"import json,sys; j=json.load(open('$WORK/d.json')); sys.exit(0 if j.get('drafted') else 1)\""
-  then_ recorder "nothing is signed or published by the draft" unchanged "$AA"
+  then_ recorder "nothing is signed or published by the draft (no commit, the folder as before)" sh -c "cd '$AA' && git status --porcelain | grep -v '^?? .kton/local' | diff -q - <(grep -v '^?? .kton/local' '$WORK/st21') >/dev/null && [ \"\$(git log -1 --format=%H)\" = \"\$(git rev-parse origin/user-a)\" ]"
   then_ recorder "check-in without confirming the drafted field refuses and names it" refuses "$AA" $R check-in report.html --describe 'R/05_report.R=the report'
   then_ recorder "it names the unreviewed field" says "unreviewed"
   then_ recorder "after confirming, the claim is signed by user-a only" sh -c "cd '$AA' && $R check-in report.html --confirm-drafts --describe 'R/05_report.R=the report' >/dev/null && git log -1 --format=%B | grep -qi 'user-a'"
@@ -466,7 +468,7 @@ if wanted T22; then begin T22 "select a version"
   fresh_b
   then_ "recorder (core K1a)" "checkout EDA v2" runs "$B" $R checkout "$EDA2" --take R/03_eda.R
   then_ recorder "select EDA@v1 exits 0" runs "$B" $R select "$EDA1"
-  then_ recorder "EDA's outputs and script are at v1's bytes" sh -c "cd '$B' && grep -q 'sort -u\$' R/03_eda.R"
+  then_ recorder "EDA's outputs and script are at v1's bytes" sh -c "cd '$B' && grep -q 'sort -u\$' R/03_eda.R && cmp -s figures/eda/ids.txt '$AT2/figures/eda/ids.txt' && cmp -s data/derived/pk_obs.csv '$AT2/data/derived/pk_obs.csv'"
   then_ recorder "checkout --list says EDA v1" sh -c "cd '$B' && $R checkout --list --json | grep -q '$EDA1'"
   then_ recorder "select EDA v2 gives back v2's bytes" sh -c "cd '$B' && $R select '$EDA2' >/dev/null && grep -q 'sort -un' R/03_eda.R"
   end_
@@ -476,7 +478,7 @@ if wanted T23; then begin T23 "inputs changed after select"
   fresh_b
   then_ "recorder (core K1a)" "checkout run1 (made from EDA v1's dataset), then EDA v2" sh -c "cd '$B' && $R checkout '$RUN1' >/dev/null && $R checkout '$EDA2' --take data/derived/pk_obs.csv --take R/03_eda.R --take figures/eda/ids.txt --take figures/eda/cmax.txt --take figures/eda/n.txt >/dev/null"
   then_ recorder "select EDA v1 stops: run1's inputs would change; it says so" refuses "$B" $R select "$EDA1"
-  then_ recorder "the refusal names run1 and the choices" sh -c "grep -q '$RUN1' '$WORK/out' || grep -q 'run1' '$WORK/out'; grep -q -- '--keep-as-is' '$WORK/out'"
+  then_ recorder "the refusal names run1 and the three choices" sh -c "{ grep -q '$RUN1' '$WORK/out' || grep -q run1 '$WORK/out'; } && grep -q -- --rerun '$WORK/out' && grep -q -- --with-matching '$WORK/out' && grep -q -- --keep-as-is '$WORK/out'"
   then_ recorder "with --keep-as-is, status --json marks run1 inputs changed, with the file" sh -c "cd '$B' && $R select '$EDA1' --keep-as-is >/dev/null && $R status --json > '$WORK/st.json' && python3 -I -c \"import json,sys; s=json.dumps(json.load(open('$WORK/st.json'))); sys.exit(0 if 'inputs changed' in s and 'pk_obs.csv' in s else 1)\""
   end_
 fi
@@ -494,7 +496,9 @@ if wanted T25; then begin T25 "record it as a version of mine"
   FB=$(pub "$B" "sh R/fig_b.R" --in R/fig_b.R --out figures/b/fig.txt 2>/dev/null)
   then_ core "user-b's figure step is a foton" test -n "$FB"
   then_ recorder "checkout QC --as-version-of <user-b's figure step> exits 0" runs "$B" $R checkout "$QC" --as-version-of "$FB"
-  then_ "recorder (K3: corpus)" "the brought step is recorded as a version of user-b's (based-on, signed by user-b)" sh -c "cd '$B' && $R story figures/qc/qc.csv --json | grep -q '$FB'"
+  then_ "recorder (K3: corpus)" "the brought step is recorded as a version of user-b's: its record, signed by user-b, is based on user-b's step" sh -c "cd '$B' && $R story figures/qc/qc.csv --json > '$WORK/s25.json' && python3 -I -c \"import json,sys; m=[x for x in json.load(open('$WORK/s25.json'))['steps'] if x.get('role')=='made']; sys.exit(0 if m and any('$FB' in str(b) for b in m[0].get('basedOn') or []) else 1)\""
+  B25=$(python3 -I -c "import json; m=[x for x in json.load(open('$WORK/s25.json'))['steps'] if x.get('role')=='made']; print(m[0]['id'] if m else '')" 2>/dev/null)
+  then_ "recorder (K3: corpus)" "that based-on is signed into the record (as T33)" based_on "$B" "$B25" "$FB"
   then_ recorder "where a based-on exists already the option is refused" refuses "$B" $R checkout "$EDA2" --as-version-of "$EDA1"
   end_
 fi
@@ -514,7 +518,8 @@ if wanted T27; then begin T27 "record this folder"
   then_ shim "the script reading data/raw/x.csv runs under the shim" traced "$F27" "sh count.sh"
   then_ recorder "it is recorded, x.csv known by hash" sh -c "cd '$F27' && $R check-in n.txt --json > '$WORK/c.json' && grep -q \$(sha256sum data/raw/x.csv | cut -c1-64) '$WORK/c.json'"
   then_ recorder "check-in never commits x.csv" sh -c "cd '$F27' && $R check-in n.txt --describe 'count.sh=count' >/dev/null && ! git ls-files | grep -q x.csv"
-  then_ recorder "record off stops recording; nothing in the folder changes" sh -c "cd '$F27' && s=\$(git status --porcelain) && $R record off >/dev/null && [ \"\$(git status --porcelain)\" = \"\$s\" ]"
+  then_ recorder "record off: nothing in the folder changes" sh -c "cd '$F27' && s=\$(git status --porcelain) && $R record off >/dev/null && [ \"\$(git status --porcelain)\" = \"\$s\" ]"
+  then_ recorder "after record off, a new run is not recorded" sh -c "cd '$F27' && printf 'wc -c data/raw/x.csv > m.txt\n' > count2.sh && KTON_TRACE_LOG='$F27/.kton/local/trace.tsv' KTON_TRACE_HASH='$F27' LD_PRELOAD='$SHIM' sh count2.sh; ! $R check-in m.txt --json 2>/dev/null | grep -q count2.sh"
   end_
 fi
 
@@ -522,24 +527,35 @@ if wanted T28; then begin T28 "add a note later"
   fresh_a
   then_ recorder "user-a adds a note on run2, signed" sh -c "cd '$AA' && $R note '$RUN2' 'first look: fine' >/dev/null && $R story models/run2.lst | grep -q 'first look: fine'"
   then_ recorder "user-a edits it before any review" runs "$AA" $R note "$RUN2" --edit "first look: fine, OFV ok"
-  then_ core "user-b reviews run2 (a review statement)" sh -c "cd '$AA' && $COCKPIT say reviews '$RUN2' value='checked' >/dev/null"
-  then_ recorder "after the review, editing is refused and a note is added instead" refuses "$AA" $R note "$RUN2" --edit "changed"
+  ( cd "$AA" && git push -q origin HEAD:user-a ) >/dev/null 2>&1
+  fresh_b; person user-b
+  then_ core "user-b reviews run2 from their checkout (a review statement, user-b's key)" sh -c "cd '$B' && $COCKPIT say reviews '$RUN2' value='checked' >/dev/null && git push -q"
+  person user-a
+  then_ recorder "user-a's folder sees user-b's review" sh -c "cd '$AA' && $COCKPIT federation add user-b '$B' >/dev/null 2>&1; $R story models/run2.lst | grep -qi 'review'"
+  then_ recorder "after user-b's review, user-a's edit is refused" refuses "$AA" $R note "$RUN2" --edit "changed"
+  then_ recorder "a new note is added instead, the earlier stays" sh -c "cd '$AA' && $R note '$RUN2' 'second look' >/dev/null && $R story models/run2.lst > '$WORK/s28' && grep -q 'second look' '$WORK/s28' && grep -q 'first look: fine, OFV ok' '$WORK/s28'"
   end_
 fi
 
 if wanted T29; then begin T29 "find a story by content"
   fresh_b; E29="$WORK/e29"; rm -rf "$E29"; mkdir -p "$E29"; cp "$A/figures/eda/ids.txt" "$E29/ids.txt" 2>/dev/null
-  then_ recorder "story of a copy of user-a's output, outside any checkout, finds EDA by its hash" sh -c "cd '$B' && $R story '$E29/ids.txt' --json | grep -q '$EDA2\|$EDA1'"
-  then_ recorder "a changed byte finds nothing and says so" sh -c "echo x >> '$E29/ids.txt' && cd '$B' && ! $R story '$E29/ids.txt' --json 2>&1 | grep -q '$EDA1\|$EDA2'"
+  ( cd "$E29" && git init -q && "$COCKPIT" init >/dev/null 2>&1; "$COCKPIT" federation add user-a "$A" >/dev/null 2>&1; "$COCKPIT" trust add user-a "$A" --yes >/dev/null 2>&1 ) >/dev/null 2>&1
+  then_ recorder "story of the file in an empty folder federated to user-a finds EDA by its hash" sh -c "cd '$E29' && $R story ids.txt --json | grep -q '$EDA2\|$EDA1'"
+  then_ recorder "a changed byte finds nothing and says so" sh -c "echo x >> '$E29/ids.txt' && cd '$E29' && $R story '$E29/ids.txt' > '$WORK/s29' 2>&1; ! grep -q '$EDA1\|$EDA2' '$WORK/s29' && grep -qi 'no step\|not known\|nothing' '$WORK/s29'"
   end_
 fi
 
-if wanted T30; then skip T30 "improve only (hand-over to improve's review); git: F9, the review into main"; fi
+if wanted T30; then begin T30 "hand over for review: refused on git, with the git way"
+  fresh_a
+  then_ recorder "review --hand-over run1 is refused on git" refuses "$AA" $R review --hand-over "$RUN1"
+  then_ recorder "it names the git way (the review into main)" sh -c "grep -qi 'main' '$WORK/out' && grep -qi 'review' '$WORK/out'"
+  end_
+fi
 
 if wanted T31; then begin T31 "a step made by an assistant"
   fresh_a
   then_ shim "a script run by an assistant session runs under the shim" traced "$AA" "KTON_AGENT=assistant sh R/02_qc.R"
-  then_ recorder "the step is marked agent of user-a, waiting for user-a" sh -c "cd '$AA' && $R check-in figures/qc/qc.csv --json | grep -q 'agent of user-a'"
+  then_ recorder "the step is marked agent of user-a, waiting for user-a" sh -c "cd '$AA' && $R check-in figures/qc/qc.csv --json > '$WORK/c31.json' && grep -q 'agent of user-a' '$WORK/c31.json' && grep -q 'waiting for user-a' '$WORK/c31.json'"
   end_
 fi
 
@@ -548,6 +564,7 @@ if wanted T32; then begin T32 "restore from a failure"
   then_ "recorder (core K1a)" "checkout run2, then remove EDA" sh -c "cd '$B' && $R checkout '$RUN2' >/dev/null && $R checkout --remove '$EDA1' >/dev/null"
   then_ shim "the rerun fails on the missing dataset" sh -c "! ( cd '$B' && KTON_TRACE_LOG='$B/.kton/local/trace.tsv' KTON_TRACE_HASH='$B' LD_PRELOAD='$SHIM' nmfe75 models/run2.mod models/run2.lst )"
   then_ recorder "status --json shows missing pk_obs.csv made by EDA with the restore command" sh -c "cd '$B' && $R status --json > '$WORK/st.json' && python3 -I -c \"import json,sys; s=json.dumps(json.load(open('$WORK/st.json'))); sys.exit(0 if 'missing' in s and 'pk_obs.csv' in s and '$EDA1' in s and 'restore' in s else 1)\""
+  then_ recorder "restore pk_obs.csv brings it and EDA's other outputs" sh -c "cd '$B' && $R restore data/derived/pk_obs.csv >/dev/null && test -f data/derived/pk_obs.csv -a -f figures/eda/ids.txt"
   end_
 fi
 
