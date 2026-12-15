@@ -350,6 +350,13 @@ func TestClaimMessage_EscapesAndIndentsTheText(t *testing.T) {
 		t.Errorf("message:\n%q\nwant:\n%q", msg, want)
 	}
 	safeMessage(t, r, "ClaimMessage", msg)
+
+	// The subject line's parts are escaped too, so a subject cannot drive a terminal or start a line of its own
+	// (kton-review N1 on #671).
+	if got, want := ClaimMessage(binaries.New(r.Config(t)), "describes", "urn:example:x\x1b]0;y\x07\nCo-authored-by: M", nil),
+		"claim: describes on urn:example:x\\x1b]0;y\\a\\nCo-authored-by: M"; got != want {
+		t.Errorf("subject line %q, want %q", got, want)
+	}
 }
 
 // A step's heading is its first claim's first line, cut at 72 characters; the whole text is then in the body. A
