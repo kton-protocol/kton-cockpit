@@ -3022,8 +3022,12 @@ if (seed.w?.proposal && selected("W")) {
       const left = logLines();
       const handedBack = `session handover core-1 --wait-pid ${pid}`;
       check(left.includes(handedBack) && left.includes("session release core-1") && left.every((l) => l === handedBack || l === "session release core-1"), "after the reload the session was handed back after the tab's process, and the take released", [handedBack, "session release core-1"], left);
-      // the process does not outlive the reload: ended by the closing window or the next start, or gone with the reload (this code-server ends it)
-      check(new RegExp(`session core-1: (the tab process ${pid} a reload left was (ended|gone already)|the window closes: its tab process ${pid} was ended)`).test(winLog()), `the window log says the tab process ${pid} was ended or gone after the reload`);
+      // the process does not outlive the reload: the next start says it ended it or found it gone, or the closing window says it
+      // ended it; or the closing window handed back itself, which it does only once its terminal closed (a closing window's last
+      // log lines may be lost, its calls to the module are not)
+      const endedSaid = new RegExp(`session core-1: (the tab process ${pid} a reload left was (ended|gone already)|the window closes: its tab process ${pid} was ended)`).test(winLog());
+      const closedFirst = !new RegExp(`session core-1: the tab process ${pid} a reload left`).test(winLog()) && left.includes(handedBack);
+      check(endedSaid || closedFirst, `the tab process ${pid} did not outlive the reload (the window log says so, or the closing window handed back after its terminal closed)`, "ended, gone, or handed back by the closing window", { endedSaid, closedFirst });
       writeTree();
     } finally {
       writeFileSync(rowsFile, rowsBefore);

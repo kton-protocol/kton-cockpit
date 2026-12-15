@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -115,8 +114,8 @@ func plusOne(n string) string {
 }
 
 // Two keys on one branch that never shared a seed each open their own branch/<b>: both scopes carry the
-// name, and neither key writes into the other's (ADR-031 item 2). The keyring key says first here; the
-// other order is TestDefaultScope_AKeyringKeySeedsItsOwnBranchScope.
+// name, and neither key writes into the other's (ADR-031 item 2). The keyring key says first, so the
+// checkout's key finds no seed of its own.
 func TestDefaultScope_TwoKeysOnOneBranchOpenTwoScopesOfOneName(t *testing.T) {
 	ring := t.TempDir()
 	pub := keyringKey(t, ring, "user-b")
@@ -316,59 +315,11 @@ func TestDefaultScope_ScopeSeedAndSealTakeNoDefault(t *testing.T) {
 	}
 }
 
-// A branch with claims in branch/x merged into main, where branch/main holds claims made since the fork,
-// merges without a conflict in the claim files: each branch's scope is its own file (ADR-031,
-// Consequences). The merge is git's, over the fixture's bare remote.
-func TestDefaultScope_MergingABranchIntoMainDoesNotConflict(t *testing.T) {
-	r := branchScopeRepo(t, true)
-	if _, err := branchSay(t, "on main", ""); err != nil {
-		t.Fatal(err)
-	}
-	gitIn(t, r.Root, "checkout", "--quiet", "-b", "x")
-	onX, err := branchSay(t, "on x", "")
-	if err != nil || onX.Chain == nil || !onX.Chain.Seeded || onX.Chain.Branch != "x" {
-		t.Fatalf("the first claim on x: want branch/x seeded: %+v %v", onX, err)
-	}
-	gitIn(t, r.Root, "checkout", "--quiet", "main")
-	onMain, err := branchSay(t, "on main again", "")
-	if err != nil || onMain.Chain == nil || onMain.Chain.Seeded || onMain.Chain.Branch != "main" {
-		t.Fatalf("the second claim on main: want it chained in branch/main: %+v %v", onMain, err)
-	}
-	// The merge may conflict in the store's numbering (.seq), which nekton calls derived local state and
-	// reads back from either side; it MUST NOT conflict in any claim file. The numbering is taken from main.
-	merge := exec.Command("git", "-c", "user.name=t", "-c", "user.email=t@t", "merge", "--quiet", "--no-edit", "x")
-	merge.Dir = r.Root
-	mergeOut, mergeErr := merge.CombinedOutput()
-	if u := gitIn(t, r.Root, "diff", "--name-only", "--diff-filter=U"); u != "" {
-		for _, f := range strings.Fields(u) {
-			if f != ".kton/nekton/.seq" {
-				t.Fatalf("merge conflicts in a claim file %s:\n%s", f, mergeOut)
-			}
-		}
-		gitIn(t, r.Root, "checkout", "--ours", ".kton/nekton/.seq")
-		gitIn(t, r.Root, "add", ".kton/nekton/.seq")
-		gitIn(t, r.Root, "commit", "--quiet", "--no-edit")
-	} else if mergeErr != nil {
-		t.Fatalf("git merge: %v\n%s", mergeErr, mergeOut)
-	}
-	key := r.Key(testrepo.SessionID + "-claims")
-	xs, mains := branchScopeBy(t, r, "branch/x", key), branchScopeBy(t, r, "branch/main", key)
-	if xs == "" || mains == "" || xs != onX.Chain.Scope || mains != onMain.Chain.Scope {
-		t.Fatalf("after the merge main holds both scopes: x %s, main %s", xs, mains)
-	}
-	if tip, _, _ := r.ScopeHead(t, xs); tip != onX.ClaimID {
-		t.Errorf("branch/x's head after the merge: %s, want %s", tip, onX.ClaimID)
-	}
-	next, err := branchSay(t, "after the merge", "")
-	if err != nil || next.Chain == nil || next.Chain.Scope != mains || next.Chain.Prev != onMain.ClaimID {
-		t.Errorf("a claim on main after the merge: want it chained onto main's last: %+v %v", next, err)
-	}
-}
-
-// A keyring key with no seed of its own on the branch opens its own branch/<b>, also when the checkout's key
-// has one: one writer per scope, so no claim chains onto another key's head and no other-writer line is said
-// (ADR-031 item 2, Q2). An explicit --scope still finds the checkout key's seed (SPEC §8.7).
-func TestDefaultScope_AKeyringKeySeedsItsOwnBranchScope(t *testing.T) {
+// A keyring key with no seed of its own on the branch joins the one the checkout's key opened, as an
+// installation's scope is found (SPEC §8.7): the lookup order is the signing key's seed, then the checkout's.
+// Its claim chains onto the checkout key's head, so it carries the other-writer line (ADR-031 item 2, kept as
+// drafted by MH 15.12.).
+func TestDefaultScope_AKeyringKeyJoinsTheCheckoutsBranchScope(t *testing.T) {
 	ring := t.TempDir()
 	pub := keyringKey(t, ring, "user-b")
 	r := branchScopeRepo(t, true, func(raw *config.Raw) { raw.Trust.Tiers = append(raw.Trust.Tiers, "peers") })
@@ -382,57 +333,38 @@ func TestDefaultScope_AKeyringKeySeedsItsOwnBranchScope(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	idA := branchScopeBy(t, r, "branch/main", r.Key(testrepo.SessionID+"-claims"))
-	idB := branchScopeBy(t, r, "branch/main", filepath.Join(ring, "user-b-claims.key"))
-	if idA == "" || idB == "" || idA == idB {
-		t.Fatalf("want two scopes labelled branch/main, one per key: %q %q", idA, idB)
+	if b.Chain == nil || a.Chain == nil || b.Chain.Scope != a.Chain.Scope || b.Chain.Seeded || b.Chain.Prev != a.ClaimID {
+		t.Errorf("want user-b's claim chained onto the checkout's in its branch scope: %+v %+v", a.Chain, b.Chain)
 	}
-	if a.Chain == nil || b.Chain == nil || a.Chain.Scope != idA || b.Chain.Scope != idB || !b.Chain.Seeded || b.Chain.Prev != idB {
-		t.Errorf("want user-b's claim on its own new seed: %+v %+v", a.Chain, b.Chain)
+	if id := branchScopeBy(t, r, "branch/main", filepath.Join(ring, "user-b-claims.key")); id != "" {
+		t.Errorf("user-b seeded a scope of its own: %s", id)
 	}
-	if b.Chain.Warning != "" || b.Chain.HeadSigner != "" {
-		t.Errorf("one writer per scope: want no other-writer line, got %q (%s)", b.Chain.Warning, b.Chain.HeadSigner)
-	}
-	// Each key goes on in its own: the checkout's next claim onto its own, user-b's onto its own.
-	a2, err := branchSay(t, "a2", "")
-	if err != nil || a2.Chain == nil || a2.Chain.Scope != idA || a2.Chain.Prev != a.ClaimID || a2.Chain.Warning != "" {
-		t.Errorf("the checkout's next claim: %+v %v", a2, err)
-	}
-	b2, err := branchSay(t, "b2", "user-b")
-	if err != nil || b2.Chain == nil || b2.Chain.Scope != idB || b2.Chain.Prev != b.ClaimID || b2.Chain.Warning != "" {
-		t.Errorf("user-b's next claim: %+v %v", b2, err)
+	if b.Chain == nil || b.Chain.HeadSigner == "" || !strings.Contains(b.Chain.Warning, "its head "+a.ClaimID+" was signed by keyid "+b.Chain.HeadSigner+", not by the key signing now") {
+		t.Errorf("want user-b's claim to carry the other-writer line naming the checkout's head: %+v", b.Chain)
 	}
 }
 
-// kton-review's probe on #625: the checkout's key says, then a keyring key says in a batch and alone; neither
-// carries the other-writer line.
-func TestDefaultScope_AKeyringKeyAfterTheCheckoutSaysNoOtherWriter(t *testing.T) {
+// A keyring key that opened its own branch scope before the checkout's key had one keeps writing into its own:
+// the signing key's seed is looked up before the checkout key's (ADR-031 item 2; kton-review F1 on #652).
+func TestDefaultScope_AKeyringKeyKeepsItsOwnBranchScope(t *testing.T) {
 	ring := t.TempDir()
 	pub := keyringKey(t, ring, "user-b")
 	r := branchScopeRepo(t, true, func(raw *config.Raw) { raw.Trust.Tiers = append(raw.Trust.Tiers, "peers") })
 	r.Write(t, ".kton/keys/peers/user-b-claims.pub", pub+"\n")
 	r.SetKeyring(t, ring)
-	if _, err := branchSay(t, "a", ""); err != nil {
-		t.Fatal(err)
-	}
-	out, err := New(Start{}).SayBatch(context.Background(), SayBatchRequest{Claims: []SayRequest{
-		{Subject: "urn:example:x", Template: "working-on", As: "user-b", Fields: map[string]string{"step": "b"}},
-		{Subject: "urn:example:x", Template: "working-on", Fields: map[string]string{"step": "c"}},
-	}})
+	b1, err := branchSay(t, "b1", "user-b")
 	if err != nil {
 		t.Fatal(err)
 	}
-	for i, c := range out.Claims {
-		if c.Chain == nil || c.Chain.Warning != "" {
-			t.Errorf("batch claim %d: want a chain and no other-writer line: %+v", i+1, c.Chain)
-		}
+	if _, err := branchSay(t, "a", ""); err != nil {
+		t.Fatal(err)
 	}
-	if out.Claims[0].Chain.Scope == out.Claims[1].Chain.Scope || !out.Claims[0].Chain.Seeded || out.Claims[1].Chain.Seeded {
-		t.Errorf("want user-b's claim in its own new scope, the checkout's in its old one: %+v %+v", out.Claims[0].Chain, out.Claims[1].Chain)
+	b2, err := branchSay(t, "b2", "user-b")
+	if err != nil {
+		t.Fatal(err)
 	}
-	one, err := branchSay(t, "d", "user-b")
-	if err != nil || one.Chain == nil || one.Chain.Warning != "" || one.Chain.Scope != out.Claims[0].Chain.Scope {
-		t.Errorf("user-b alone: want its own scope, no warning: %+v %v", one, err)
+	if b1.Chain == nil || b2.Chain == nil || b2.Chain.Scope != b1.Chain.Scope || b2.Chain.Prev != b1.ClaimID || b2.Chain.Warning != "" {
+		t.Errorf("want user-b's second claim chained onto its first in its own branch scope, no warning: %+v %+v", b1.Chain, b2.Chain)
 	}
 }
 

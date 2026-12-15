@@ -979,3 +979,33 @@ func TestATurnEndingOnAnAPIErrorFreesTheSession(t *testing.T) {
 		t.Errorf("the hook settings do not ask for StopFailure")
 	}
 }
+
+// A cockpit in a window never starts a session (ui-dryrun 15.12.: a hand-back started storytelling's tmux in
+// the window's container): start refuses, and a wake through it is kept for the host's next start.
+func TestAWindowNeverStartsASession(t *testing.T) {
+	h := host(t, fake{})
+	if err := h.Adopt("a", t.TempDir(), "11111111-2222-3333-4444-555555555555"); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("KTON_SESSION_NO_START", "1")
+	if err := h.Start("a", false); err == nil || !strings.Contains(err.Error(), "session.nostart") {
+		t.Fatalf("start in a window: %v", err)
+	}
+	if r, err := h.Wake("a", "look"); err != nil || !strings.HasPrefix(r, "queued: could not start: session.nostart") {
+		t.Fatalf("wake in a window = %q, %v", r, err)
+	}
+	if st, _ := h.Who("a"); st.Running || st.Pending != 1 {
+		t.Fatalf("after the wake: %+v, want not running, 1 kept", st)
+	}
+	// the panel's hand-back (SessionEnd's handover) starts nothing in a window either (ui-dryrun 15.12., 13:03Z)
+	if err := h.Handover("a", 0); err == nil || !strings.Contains(err.Error(), "session.nostart") {
+		t.Fatalf("handover in a window: %v", err)
+	}
+	if _, _, up := h.pane("a"); up {
+		t.Fatal("handover in a window started the session")
+	}
+	t.Setenv("KTON_SESSION_NO_START", "0")
+	if err := h.Start("a", false); err != nil {
+		t.Fatalf("start on the host (0): %v", err)
+	}
+}

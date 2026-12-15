@@ -6,9 +6,10 @@
 
 - **A scope per branch, opt-in** ([ADR-031](docs/decisions/adr-031-a-scope-per-branch.md), SPEC §8.5, SPEC §8.7,
   SPEC §8.9, SPEC §12.1, SPEC §12.7): with `claims.defaultScope: "branch"` in `cockpit.config.json`, a claim that names no scope goes
-  into the scope `branch/<b>` of the branch written on (`repo.branch`, else the branch checked out), found by a
-  `branch/<b>` entry in `claims.scopes`, else the seed the signing key made (each signing key writes its own
-  branch scope, so no other-writer warning), and seeded with the signing key on first use, seed and claim in one commit. The answer's
+  into the scope `branch/<b>` of the branch written on (`repo.branch`, else the branch checked out), found as any
+  scope by name (a `branch/<b>` entry in `claims.scopes`, else the seed the signing key made, else the one the
+  checkout's key made, so a second key of one checkout joins the checkout key's scope and its claims carry the
+  other-writer warning) and seeded with the signing key on first use, seed and claim in one commit. The answer's
   `chain` says `branch` and `seeded`; the command line prints once on stderr
   `claims on branch <b> go to its own scope (started now)`. A detached HEAD, or a backend without branches
   (`local`), is refused `scope.nobranch` before anything is signed; an explicit scope always wins. It applies
@@ -23,6 +24,15 @@
   the union and verified as `ask scope` verifies it, once per scope per answer; a seed not held, not readable
   or no tier's gives no label. Two keys' `branch/<b>` carry two ids and one label. An unscoped claim has no
   `scopeLabel`; the text answer is unchanged. Go: `(*Cockpit).ScopeLabel(ctx, id)` answers one scope id's label.
+
+### Fixed
+
+- **serve's events label a scope only from a verified seed** (SPEC §12.5): `events/said` (and `indexMoved`'s
+  `scopes`) took a scope's `label` from its seed's name without verifying the seed against this repository's
+  tiers, so an untrusted seed's name reached the events. The label now follows the rule of an answer's
+  `scopeLabel` (SPEC §9.6): empty when the seed is not held, not readable or no tier's; the seed is still named. A seed
+  whose verification fails does not stop the events: its claim goes out without a label, the label is not kept,
+  and the scope's next claim reads it again.
 
 ## v0.5.31 — 2026-12-14
 

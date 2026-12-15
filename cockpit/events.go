@@ -16,6 +16,7 @@ import (
 	"github.com/kton-protocol/kton-cockpit/cockpit/module"
 	"github.com/kton-protocol/kton-cockpit/internal/binaries"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
+	"github.com/kton-protocol/kton-cockpit/internal/scope"
 )
 
 // Events a frontend gets over serve --stdio when it asks for them (SPEC §12.5): what changed in the
@@ -502,13 +503,13 @@ func (w *watcher) indexMoved(ctx context.Context, more bool) error {
 }
 
 // claim reads a new claim for its event entry.
-func (w *watcher) claim(ctx context.Context, run *binaries.Runner, r FeedRecord, byPred map[string]string) SaidClaim {
-	sc := SaidClaim{ID: r.ID, Signers: []string{}}
-	for _, s := range r.Signers {
+func (w *watcher) claim(ctx context.Context, r binaries.Reader, rec FeedRecord, byPred map[string]string) SaidClaim {
+	sc := SaidClaim{ID: rec.ID, Signers: []string{}}
+	for _, s := range rec.Signers {
 		sc.Signers = append(sc.Signers, s.KeyID)
 	}
 	var env core.Envelope
-	if json.Unmarshal(r.Envelope, &env) != nil {
+	if json.Unmarshal(rec.Envelope, &env) != nil {
 		return sc
 	}
 	st, _, err := nclaim.ParseEnvelope(env)
@@ -534,11 +535,13 @@ func (w *watcher) claim(ctx context.Context, run *binaries.Runner, r FeedRecord,
 	if p.Scope != "" {
 		seed := "https://kton.dev/o/" + strings.TrimPrefix(strings.ToLower(p.Scope), "sha256:")
 		if _, ok := w.labels[seed]; !ok {
-			name := ""
-			if s, err := run.Seed(ctx, p.Scope); err == nil {
-				name = s.Name
+			// Verified against this repository's tiers, as ask labels a scope (SPEC §9.6): "" when the seed is
+			// not held, not readable or no tier's. A failure to verify it is no reason to stop the events: the
+			// claim goes out without a label, and the label is not kept, so the scope's next claim reads it again
+			// (an ask in the scope says why, SPEC §12.5).
+			if name, err := scope.Label(ctx, w.cfg, r, p.Scope); err == nil {
+				w.labels[seed] = name
 			}
-			w.labels[seed] = name
 		}
 		sc.Scope = &EventScope{Seed: seed, Label: w.labels[seed]}
 	}
