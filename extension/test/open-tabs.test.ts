@@ -127,8 +127,9 @@ test("session open's answer is checked: missing fields are an error, never a tab
   assert.throws(() => parseSessionOpened({ dir: "", id: "x", program: "p", args: [] }));
 });
 
-test("the feature word session-open", () => {
-  assert.equal(cockpitHasSessionOpen(JSON.stringify({ features: ["runs", "session-open"] })), true);
+test("the feature word session.open; the old alias session-open no longer counts (cleanup 15.12.)", () => {
+  assert.equal(cockpitHasSessionOpen(JSON.stringify({ features: ["runs", "session.open"] })), true);
+  assert.equal(cockpitHasSessionOpen(JSON.stringify({ features: ["runs", "session-open"] })), false);
   assert.equal(cockpitHasSessionOpen(JSON.stringify({ features: ["runs", "federation.pull"] })), false);
 });
 
