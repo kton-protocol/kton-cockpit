@@ -9,7 +9,6 @@
 #   ~/.ipython/profile_default/startup/50-kton.py   loads it in IPython kernels that run under
 #                                      the shim; nothing else in the profile is touched
 #   $PREFIX/share/kton/kton-recorder-*.vsix   the Positron extension
-#   $PREFIX/share/kton/kton-workgroup-*.vsix  the workgroup view for VS Code (surfaces and their lanes in tmux)
 #   $PREFIX/bin/kton-repro             makes a recorded file again in containers and compares
 #   $PREFIX/bin/kton-call              the stand-in for a tool call (reuse by key, else the real tool)
 #   $PREFIX/share/kton/stubs/          nmfe75, execute, vpc … → kton-call; active only with
@@ -20,7 +19,6 @@ ROOT=$(cd "$(dirname "$0")" && pwd)
 PREFIX=${PREFIX:-$HOME/.local}
 sh "$ROOT/build.sh"
 python3 -I "$ROOT/positron/pack.py" >/dev/null
-python3 -I "$ROOT/workgroup/pack.py" >/dev/null
 put() { mkdir -p "$(dirname "$2")"; cp "$1" "$2.new.$$" && mv -f "$2.new.$$" "$2"; }
 put "$ROOT/.build/libktontrace.so" "$PREFIX/lib/kton/libktontrace.so"
 put "$ROOT/.build/ktonwatch" "$PREFIX/bin/ktonwatch"; chmod +x "$PREFIX/bin/ktonwatch"
@@ -47,7 +45,8 @@ mkdir -p "$STARTUP"
 # the path as a Python string literal, whatever characters $PREFIX has
 python3 -I -c 'import sys; src = open(sys.argv[1], encoding="utf-8").read(); sys.stdout.buffer.write(src.replace("\"@KTON_PY@\"", repr(sys.argv[2])).encode("utf-8", "surrogateescape"))' \
   "$ROOT/python/50-kton.py" "$PREFIX/share/kton/python" > "$STARTUP/50-kton.py.new.$$" && mv "$STARTUP/50-kton.py.new.$$" "$STARTUP/50-kton.py"
-for v in "$ROOT"/.build/*.vsix; do put "$v" "$PREFIX/share/kton/$(basename "$v")"; done
+# only the recorder's extension: the workgroup window is retired (MH 15.12.), not installed any more
+for v in "$ROOT"/.build/kton-recorder-*.vsix; do put "$v" "$PREFIX/share/kton/$(basename "$v")"; done
 # the flow is kton-web's graph viewer: remember its checkout ($KTON_WEB, or next to kton-cockpit)
 WEB=${KTON_WEB:-$(cd "$ROOT/../.." && pwd)/kton-web}
 if [ -f "$WEB/viewers/graph/app.js" ]; then echo "$WEB" > "$PREFIX/share/kton/web"
