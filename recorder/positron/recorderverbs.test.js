@@ -59,3 +59,57 @@ const old = fake('old', 'echo "flag provided but not defined: -json" >&2; exit 2
   fs.rmSync(dir, { recursive: true, force: true });
   console.log('recorderverbs: ok');
 })().catch((e) => { console.error(e); process.exit(1); });
+
+// one commit per step (MH 15.12.): a publish's claims go into its request with publish.claims, else into one
+// say batch after it; says in a row about a foton in kton are one batch; quoting survives (an apostrophe)
+{
+  const q = (s) => "'" + String(s).replace(/'/g, "'\\''") + "'";
+  const text = [
+    '# step one',
+    'cockpit publish ' + q(JSON.stringify({ outputs: ['out/a.txt'], cmd: "echo it's" })),
+    'cockpit claim describes ' + q(JSON.stringify("it's the first")),
+    'cockpit claim rationale ' + q(JSON.stringify('because')),
+    'cockpit claim based-on ' + q(JSON.stringify({ 'based-on': 'sha256:aa', why: 'new version' })),
+    'cockpit model-claims',
+    'cockpit say ' + q(JSON.stringify({ template: 'describes', subject: 'sha256:bb', fields: { value: 'b' } })),
+    'cockpit say ' + q(JSON.stringify({ template: 'rationale', subject: 'sha256:bb', fields: { value: 'r' } })),
+  ].join('\n');
+  const inP = v.groupLines(text, true);
+  const pub = inP.find((x) => x.kind === 'publish');
+  assert.deepStrictEqual(pub.req.claims, [
+    { template: 'describes', fields: { value: "it's the first" } },
+    { template: 'rationale', fields: { value: 'because' } },
+    { template: 'based-on', fields: { 'based-on': 'sha256:aa', why: 'new version' } },
+  ], 'claims in the publish request');
+  assert.strictEqual(pub.req.cmd, "echo it's");
+  assert.ok(!('heading' in pub.req), 'no heading unless the cockpit says publish.heading (it refuses unknown fields)');
+  assert.strictEqual(v.groupLines(text, true, true).find((x) => x.kind === 'publish').req.heading, "it's the first", 'the heading is the description');
+  assert.ok(!('heading' in v.groupLines(text, false).find((x) => x.kind === 'publish').req), 'no heading for a cockpit without publish.claims');
+  // no description: the command; a rationale or based-on never becomes the heading
+  const noDesc = text.split('\n').filter((l) => !l.startsWith('cockpit claim describes')).join('\n');
+  assert.strictEqual(v.groupLines(noDesc, true, true).find((x) => x.kind === 'publish').req.heading, "echo it's");
+  assert.deepStrictEqual(v.commands(inP, '"cockpit"').map((x) => x.kind), ['comment', 'publish', 'model-claims', 'say'], 'no separate claim step with publish.claims');
+  const after = v.commands(v.groupLines(text, false), '"cockpit"');
+  assert.deepStrictEqual(after.map((x) => x.kind), ['comment', 'publish', 'claim', 'model-claims', 'say'], 'one batch after the publish without it');
+  assert.ok(after[2].cmd.endsWith('| "cockpit" say --batch -') && after[4].cmd.endsWith('| "cockpit" say --batch -'));
+  assert.ok(!after[1].cmd.includes('claims'), 'the publish request has no claims without the feature');
+  // the batch shell gives one say request per claim about the foton in KTON_OUT
+  const { execFileSync } = require('child_process');
+  const lines = execFileSync('/bin/bash', ['-c', after[2].cmd.replace(/\| "cockpit" say --batch -$/, '')], { env: { ...process.env, KTON_OUT: JSON.stringify({ fotonId: 'sha256:ff' }) } }).toString().trim().split('\n').map((l) => JSON.parse(l));
+  assert.deepStrictEqual(lines.map((l) => [l.template, l.subject]), [['describes', 'sha256:ff'], ['rationale', 'sha256:ff'], ['based-on', 'sha256:ff']]);
+  assert.strictEqual(lines[0].fields.value, "it's the first");
+  const says = execFileSync('/bin/bash', ['-c', after[4].cmd.replace(/\| "cockpit" say --batch -$/, '')]).toString().trim().split('\n').map((l) => JSON.parse(l));
+  assert.deepStrictEqual(says.map((l) => l.template), ['describes', 'rationale']);
+}
+// a claim line after a say is not about the publish before it (kton-review #679 nit): it belongs to no publish
+{
+  const q = (s) => "'" + String(s).replace(/'/g, "'\\''") + "'";
+  const text = [
+    'cockpit publish ' + q(JSON.stringify({ outputs: ['out/a.txt'], cmd: 'x' })),
+    'cockpit say ' + q(JSON.stringify({ template: 'describes', subject: 'sha256:bb', fields: { value: 'b' } })),
+    'cockpit claim describes ' + q(JSON.stringify('after the say')),
+  ].join('\n');
+  const pub = v.groupLines(text, true).find((x) => x.kind === 'publish');
+  assert.strictEqual(pub.req.claims, undefined, 'a claim after a say went to the publish before it');
+}
+console.log('recorderverbs: one commit per step ok');

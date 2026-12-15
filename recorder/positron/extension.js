@@ -353,6 +353,15 @@ async function publish(repo, text, onProgress = () => {}) {
     } else if (line.trim()) steps.push({ kind: 'comment', cmd: line });
   }
   if (repoMode(repo) === 'improve') return publishImprove(repo, steps, improveToken, onProgress);
+  // git: one commit per step for the foton and its claims (MH 15.12.): in the publish where the cockpit takes
+  // them (publish.claims, kton-cockpit #671), else as one say batch right after it; says about a foton already
+  // in kton in a row, as one batch too
+  const inPublish = await verbs.has(cockpit, 'publish.claims');
+  const modelClaims = steps.find((x) => x.kind === 'claim' && x.cmd.includes('model-claims'));
+  const withHeading = inPublish && (await verbs.has(cockpit, 'publish.heading'));
+  const gitSteps = verbs.commands(verbs.groupLines(text, inPublish, withHeading), c)
+    .map((x) => (x.kind === 'model-claims' ? modelClaims : x)).filter(Boolean);
+  steps.splice(0, steps.length, ...gitSteps);
   // a "kton cockpit" terminal an older version opened in another shell is not reused
   const term = vscode.window.terminals.find((t) => t.name === 'kton cockpit' && (t.creationOptions || {}).shellPath === '/bin/bash') ||
     vscode.window.createTerminal({ name: 'kton cockpit', cwd: repo, shellPath: '/bin/bash' });
