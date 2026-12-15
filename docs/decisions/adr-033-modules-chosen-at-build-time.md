@@ -130,15 +130,21 @@ the same. The core's schema holds only the core's sections; `cockpit.config.sche
 plus the fragments of the modules in it (`cockpit config schema` prints it). `listen` and `index` move out of
 `internal/config` into their modules' fragments without a change to what a repository writes.
 
-Two refusals, both when the configuration loads (`config.Load`, after the JSON is read and before `validate`), so
-every command, serve and MCP refuse the same way before anything else runs:
+Loading the configuration refuses neither of the two cases below: a cockpit without a module still reads and
+writes records in a repository whose configuration has that module's section (principle 6; `minimal`'s purpose).
 
 - **A section of a module that is not in this build** (a section the catalog names for a unit the binary does not
-  link) is refused **`module.absent`**, reason "module X is not in this build", followed by the released presets
-  that hold X and `cockpit build --with X`. The binary knows the catalog's section names (the catalog is embedded,
+  link) is refused **at use, as today** (`cockpit/indexport.go` for the index, the record hooks for anchor and
+  material, `cockpit/refusal.go`): the module's own commands, serve methods, actions and hooks, and every core path
+  that needs the module, refuse **`module.absent`**, reason "module X is not in this build", followed by the released
+  presets that hold X and `cockpit build --with X`. The core's verbs that do not need X run. `doctor` lists the
+  section as absent with the same text. The binary knows the catalog's section names (the catalog is embedded,
   section 2), so it can tell such a section from a typo.
-- **An unknown section** (a top-level key that neither the core nor any unit of the catalog declares, a typo) is
-  refused **`config.unknown`**, naming the key and the nearest known section. Today such a key is ignored.
+- **An unknown key** (a top-level key that neither the core nor any unit of the catalog declares, a typo) is
+  refused by `doctor`, which names the key and the nearest known section (decision 6: typos are refused); the verbs
+  and every other command warn once on stderr with the same text and run. A warning, never a refusal there (MH
+  02.12.): an older cockpit would otherwise refuse a whole repository once its configuration gains a newer module's
+  section. Whether unknown keys should be refused at load too is open question 4. Today such a key is ignored.
 
 Inside a section, its fragment's schema applies as the core's does today.
 
@@ -407,7 +413,8 @@ The moves are cockpit-runtime's to plan and make (none before this ADR is accept
 - SPEC §12.5: module events on the hosting process; the module HTTP handlers' mount point.
 - SPEC §12.9 (new, after acceptance): the session module; SPEC §12.10 (new): the recorder module (with cockpit-runtime).
 - SPEC §5 and `cockpit.config.schema.json`: the core's sections only; each module's fragment; `module.absent`
-  ("module X is not in this build") and `config.unknown` at load (section 1.2).
+  ("module X is not in this build") at use; an unknown key refused by `doctor`, warned about by the other commands
+  (section 1.2).
 - ADR-012 section 2, "Observations": amended by this ADR (section 9.1).
 - ADR-015 section 1, ADR-026 section 1: the gate they define is the rule of section 7.
 - ADR-005: a libcockpit (`-buildmode=c-shared`) or WASM build is a generated build with its own unit list and its
@@ -445,3 +452,6 @@ The moves are cockpit-runtime's to plan and make (none before this ADR is accept
    (argv[0] dispatch for kton-call); if yes, a preset also lists its tool names, the release and `install.sh` make
    the links, and `version --json` lists them; C, whether a user's own configuration may turn on recording before a
    repository exists (section 7).
+4. **Unknown configuration keys at load.** Section 1.2 refuses a key no module of the catalog declares only in
+   `doctor` and warns in every other command, so an older cockpit keeps working in a repository whose configuration
+   names a newer module's section. Refuse such keys at load too (every command), at the cost of that case?
