@@ -34,6 +34,12 @@
   whose verification fails does not stop the events: its claim goes out without a label, the label is not kept,
   and the scope's next claim reads it again.
 
+### Changed
+
+- **ktonpkg is pinned at v0.12.1** (was v0.12.0; root and `recorder/`): a composition's `tree` may say what it
+  `count`s (closed set: `waiting`), and `ui list` passes it through with the tree; a package using it was refused
+  by the strict decode before (ui-shell).
+
 ## v0.5.31 — 2026-12-14
 
 Modules and reading past. A module may propose a publish's corpus when none is given (ADR-032, proposed; #633),
