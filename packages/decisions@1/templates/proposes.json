@@ -1,0 +1,15 @@
+{
+  "name": "proposes",
+  "target": "claim",
+  "predicate": "https://kton.dev/v/decisions/proposes",
+  "note": "A decision someone has to take, asked on a thread: the subject is the thread's root. options is a JSON array of {id, label, consequence}; recommended is one option's id; decider is the key id that may decide when it is not the reader's person tier.",
+  "fields": {
+    "title": {"type": "string", "required": true},
+    "text": {"type": "string", "required": true},
+    "why": {"type": "string", "required": true},
+    "options": {"type": "string", "required": true},
+    "recommended": {"type": "string", "required": false},
+    "decider": {"type": "string", "required": false},
+    "fullText": {"type": "string", "required": false}
+  }
+}

@@ -1,0 +1,9 @@
+{
+  "name": "resumes",
+  "target": "claim",
+  "predicate": "https://kton.dev/v/threads/resumes",
+  "note": "Ends the signer's own waits on the thread; note says why.",
+  "fields": {
+    "note": {"type": "string", "required": false}
+  }
+}

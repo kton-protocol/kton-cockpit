@@ -1,0 +1,19 @@
+PREFIX nk:   <https://kton.dev/v/>
+PREFIX dc:   <https://kton.dev/v/decisions/>
+PREFIX lab:  <https://kton.dev/v/lab/>
+PREFIX dct:  <http://purl.org/dc/terms/>
+PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+# The proposals still open, oldest first: not withdrawn by their signer, and decided by no signer of the tier
+# $TIER (plain --bind, optional: unbound, by no signer at all). Which tier's decision counts is the reader's call.
+SELECT ?msg ?thread ?area ?title ?text ?why ?options ?recommended ?decider ?from ?fromTier ?s ?when WHERE {
+  ?msg nk:predicate dc:proposes ; nk:about ?thread ; lab:title ?title ; lab:text ?text ; lab:why ?why ;
+       lab:options ?options ; nk:signer ?s ; dct:created ?when .
+  FILTER NOT EXISTS { ?w nk:predicate dc:withdraws ; nk:about ?msg ; nk:signer ?s }
+  FILTER NOT EXISTS { ?d nk:predicate dc:decides ; nk:about ?msg ; nk:signer ?ds .
+                      OPTIONAL { ?ds nk:tier ?dt } FILTER (!BOUND(?TIER) || ?dt = ?TIER) }
+  OPTIONAL { ?thread lab:area ?area }
+  OPTIONAL { ?msg lab:recommended ?recommended }
+  OPTIONAL { ?msg lab:decider ?decider }
+  OPTIONAL { ?s rdfs:label ?from }
+  OPTIONAL { ?s nk:tier ?fromTier }
+} ORDER BY ?when ?msg

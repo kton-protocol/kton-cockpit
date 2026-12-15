@@ -1,0 +1,247 @@
+//go:build docker
+
+package indexmod
+
+import (
+	"context"
+	"reflect"
+	"sort"
+	"strings"
+	"testing"
+
+	"github.com/kton-protocol/kton-cockpit/cockpit"
+)
+
+// ask runs one of the packages' named queries with plain bindings (and IRI bindings in iris).
+func (n *neutralRepo) ask(t *testing.T, name string, bind map[string]string, iris map[string]string) []map[string]string {
+	t.Helper()
+	req := cockpit.AskRequest{Query: "sparql", Name: name, Bind: bind}
+	if len(iris) > 0 {
+		req.BindTerms = map[string]cockpit.BoundTerm{}
+		for k, v := range iris {
+			req.BindTerms[k] = cockpit.BoundTerm{Type: "iri", Value: v}
+		}
+	}
+	out, err := n.c.Ask(context.Background(), req)
+	if err != nil {
+		t.Fatalf("ask sparql --name %s %v %v: %v", name, bind, iris, err)
+	}
+	return out.Sparql.Rows
+}
+
+func iriOf(id string) string { return "https://kton.dev/o/" + hexOf(id) }
+
+func want(t *testing.T, what string, got, exp []string) {
+	t.Helper()
+	if exp == nil {
+		exp = []string{}
+	}
+	if got == nil {
+		got = []string{}
+	}
+	if !reflect.DeepEqual(got, exp) {
+		t.Errorf("%s:\n got  %v\n want %v", what, got, exp)
+	}
+}
+
+func sortedOf(xs ...string) []string {
+	out := append([]string(nil), xs...)
+	sort.Strings(out)
+	return out
+}
+
+// threads@1: messages lists a thread's root, its posts and waits with the thread's area and the signer's tier;
+// answers lists the closing claims with what they close; threads and thread read the same thread.
+func TestNeutralPackages_ThreadsMessagesAndAnswers(t *testing.T) {
+	t.Setenv("COCKPIT_INDEX_DIR", t.TempDir())
+	n := newNeutralRepo(t, oxigraphImage)
+	subject := publishOne(t, n.r).FotonID
+	root := n.say(t, "lead", "opens", subject, map[string]string{"title": "a question", "area": "review", "text": "why is it so", "why": "it blocks"})
+	post := n.say(t, "", "posts", root, map[string]string{"text": "because", "kind": "answer", "to": "lead-claims", "cites": subject})
+	wait := n.say(t, "", "waits", root, map[string]string{"on": "lead"})
+	closed := n.say(t, "lead", "closes", root, map[string]string{"outcome": "done", "text": "thanks"})
+
+	msgs := n.ask(t, "messages", nil, nil)
+	want(t, "messages: the root, the post and the wait", colOf(msgs, "msg"), sortedOf(iriOf(root), iriOf(post), iriOf(wait)))
+	for _, m := range msgs {
+		if m["thread"] != iriOf(root) || m["area"] != "review" || m["closes"] != iriOf(closed) {
+			t.Errorf("every message on the thread, with its area and its closing claim: %v", m)
+		}
+		switch m["msg"] {
+		case iriOf(root):
+			if m["kind"] != "https://kton.dev/v/threads/opens" || m["fromTier"] != "leads" || m["title"] != "a question" || m["why"] != "it blocks" {
+				t.Errorf("the root: %v", m)
+			}
+		case iriOf(post):
+			if m["kind"] != "https://kton.dev/v/threads/posts" || m["fromTier"] != "self" || m["postKind"] != "answer" ||
+				m["answers"] != iriOf(root) || m["evidence"] != iriOf(subject) || m["to"] != "lead-claims" {
+				t.Errorf("the post of kind answer: %v", m)
+			}
+		case iriOf(wait):
+			if m["answers"] != "" {
+				t.Errorf("a wait answers nothing: %v", m)
+			}
+		}
+	}
+	ans := n.ask(t, "answers", nil, nil)
+	if len(ans) != 1 || ans[0]["d"] != iriOf(closed) || ans[0]["answers"] != iriOf(root) || ans[0]["outcome"] != "done" || ans[0]["byTier"] != "leads" {
+		t.Errorf("answers: want the one closes, answering the root: %v", ans)
+	}
+	ths := n.ask(t, "threads", nil, nil)
+	if len(ths) != 1 || ths[0]["thread"] != iriOf(root) || ths[0]["closed"] != "true" || ths[0]["window"] != "" {
+		t.Errorf("threads: want the one closed thread, opened without a window: %v", ths)
+	}
+	one := n.ask(t, "thread", nil, map[string]string{"THREAD": iriOf(root)})
+	want(t, "thread: the root and every claim about it", colOf(one, "c"), sortedOf(iriOf(root), iriOf(post), iriOf(wait), iriOf(closed)))
+	none := n.ask(t, "thread", nil, map[string]string{"THREAD": iriOf(post)})
+	if len(none) != 1 || none[0]["kind"] != "no-such-thread" {
+		t.Errorf("thread on a claim that opens no thread: want one no-such-thread row: %v", none)
+	}
+}
+
+// decisions@1: proposals leaves out a proposal its own signer withdrew, not one another key withdrew; decides
+// returns what each decision answers; open is decided by nobody, or by nobody of $TIER; decided pairs each
+// decision with its proposal.
+func TestNeutralPackages_DecisionsProposalsDecidesOpenDecided(t *testing.T) {
+	t.Setenv("COCKPIT_INDEX_DIR", t.TempDir())
+	n := newNeutralRepo(t, oxigraphImage)
+	root := n.say(t, "", "opens", publishOne(t, n.r).FotonID, map[string]string{"title": "which way", "area": "build"})
+	propose := func(title string) string {
+		return n.say(t, "", "proposes", root, map[string]string{"title": title, "text": "x", "why": "y",
+			"options": `[{"id":"a","label":"A","consequence":"c"},{"id":"b","label":"B","consequence":"d"}]`, "recommended": "a"})
+	}
+	p1, p2, p3, p4 := propose("one"), propose("two"), propose("three"), propose("four")
+	d1 := n.say(t, "lead", "decides", p1, map[string]string{"outcome": "https://schema.org/AcceptAction", "choice": "a", "thread": root, "via": "cli"})
+	n.say(t, "", "withdraws", p2, map[string]string{"text": "moot", "thread": root})
+	n.say(t, "lead", "withdraws", p3, map[string]string{"text": "not mine to withdraw"})
+	d3 := n.say(t, "peer", "decides", p3, map[string]string{"outcome": "https://kton.dev/v/decisions/Modified", "text": "with a change"})
+
+	props := n.ask(t, "proposals", nil, nil)
+	want(t, "proposals: all but the one its signer withdrew", colOf(props, "msg"), sortedOf(iriOf(p1), iriOf(p3), iriOf(p4)))
+	for _, p := range props {
+		if p["thread"] != iriOf(root) || p["area"] != "build" || p["fromTier"] != "self" || p["recommended"] != "a" || !strings.HasPrefix(p["options"], "[") {
+			t.Errorf("a proposal with its thread, the thread's area and its options: %v", p)
+		}
+	}
+	ds := n.ask(t, "decides", nil, nil)
+	want(t, "decides: what each decision answers", colOf(ds, "answers"), sortedOf(iriOf(p1), iriOf(p3)))
+	for _, d := range ds {
+		switch d["d"] {
+		case iriOf(d1):
+			if d["outcome"] != "https://schema.org/AcceptAction" || d["choice"] != "a" || d["byTier"] != "leads" || d["thread"] != iriOf(root) || d["via"] != "cli" {
+				t.Errorf("the lead's decision: %v", d)
+			}
+		case iriOf(d3):
+			if d["outcome"] != "https://kton.dev/v/decisions/Modified" || d["byTier"] != "peers" {
+				t.Errorf("the peer's decision: %v", d)
+			}
+		default:
+			t.Errorf("a decision nobody signed: %v", d)
+		}
+	}
+	want(t, "open: decided by nobody", colOf(n.ask(t, "open", nil, nil), "msg"), sortedOf(iriOf(p4)))
+	want(t, "open for the tier leads", colOf(n.ask(t, "open", map[string]string{"TIER": "leads"}, nil), "msg"), sortedOf(iriOf(p3), iriOf(p4)))
+	want(t, "open for the tier peers", colOf(n.ask(t, "open", map[string]string{"TIER": "peers"}, nil), "msg"), sortedOf(iriOf(p1), iriOf(p4)))
+	decided := n.ask(t, "decided", nil, nil)
+	want(t, "decided: each decision", colOf(decided, "d"), sortedOf(iriOf(d1), iriOf(d3)))
+	for _, d := range decided {
+		if (d["d"] == iriOf(d1) && (d["answers"] != iriOf(p1) || d["title"] != "one")) || (d["d"] == iriOf(d3) && (d["answers"] != iriOf(p3) || d["title"] != "three")) ||
+			d["thread"] != iriOf(root) || d["area"] != "build" {
+			t.Errorf("a decision with its proposal: %v", d)
+		}
+	}
+}
+
+// lane@1: lanes lists the current claims, a changed lane replacing its previous claim; lane finds one by
+// session or key; routes matches whole area names, shows a clash as two rows and a gap as none, and leaves a
+// closed lane out. $TIER narrows each to one tier's signers.
+func TestNeutralPackages_LaneLanesLaneRoutes(t *testing.T) {
+	t.Setenv("COCKPIT_INDEX_DIR", t.TempDir())
+	n := newNeutralRepo(t, oxigraphImage)
+	const alpha, beta, gamma, delta = "urn:kton:lane:alpha", "urn:kton:lane:beta", "urn:kton:lane:gamma", "urn:kton:lane:delta"
+	lane := func(who, subject, session, key, areas string, more ...string) string {
+		f := map[string]string{"session": session, "key": key, "branch": "lane/" + session, "areas": areas}
+		for i := 0; i+1 < len(more); i += 2 {
+			f[more[i]] = more[i+1]
+		}
+		return n.say(t, who, "lane", subject, f)
+	}
+	old := lane("lead", alpha, "alpha", n.own, "review-ui, docs")
+	lane("lead", beta, "beta", n.peer, " review ,ops")
+	lane("lead", gamma, "gamma", n.lead, "ops")
+	lane("", delta, "delta", n.own, "self-made")
+	now := lane("lead", alpha, "alpha", n.own, "review-ui,docs,build", "note", "takes builds too")
+
+	all := n.ask(t, "lanes", nil, nil)
+	want(t, "lanes: one current claim per lane", colOf(all, "lane"), sortedOf(alpha, beta, delta, gamma))
+	for _, l := range all {
+		if l["lane"] == alpha && (l["c"] != iriOf(now) || l["areas"] != "review-ui,docs,build" || l["state"] != "open" || l["byTier"] != "leads") {
+			t.Errorf("alpha: want the claim that replaced %s: %v", old, l)
+		}
+	}
+	want(t, "lanes the lead signed", colOf(n.ask(t, "lanes", map[string]string{"TIER": "leads"}, nil), "lane"), sortedOf(alpha, beta, gamma))
+	want(t, "lanes of the tier peers", colOf(n.ask(t, "lanes", map[string]string{"TIER": "peers"}, nil), "lane"), nil)
+
+	if got := n.ask(t, "lane", map[string]string{"SESSION": "alpha"}, nil); len(got) != 1 || got[0]["c"] != iriOf(now) || got[0]["branch"] != "lane/alpha" || got[0]["key"] != n.own {
+		t.Errorf("lane SESSION=alpha: want the current claim: %v", got)
+	}
+	want(t, "lane KEY of beta's key", colOf(n.ask(t, "lane", map[string]string{"KEY": strings.ToUpper(n.peer)}, nil), "lane"), sortedOf(beta))
+	want(t, "lane KEY of a key two lanes name", colOf(n.ask(t, "lane", map[string]string{"KEY": n.own}, nil), "lane"), sortedOf(alpha, delta))
+	want(t, "lane KEY narrowed to the lead's tier", colOf(n.ask(t, "lane", map[string]string{"KEY": n.own, "TIER": "leads"}, nil), "lane"), sortedOf(alpha))
+	want(t, "lane with nothing bound", colOf(n.ask(t, "lane", nil, nil), "lane"), nil)
+
+	routes := func(area string, more ...string) []string {
+		b := map[string]string{"AREA": area}
+		for i := 0; i+1 < len(more); i += 2 {
+			b[more[i]] = more[i+1]
+		}
+		return colOf(n.ask(t, "routes", b, nil), "lane")
+	}
+	want(t, "routes review: a whole name, not review-ui", routes("review"), sortedOf(beta))
+	want(t, "routes review-ui", routes("review-ui"), sortedOf(alpha))
+	want(t, "routes build: from the claim that replaced the first", routes("build"), sortedOf(alpha))
+	want(t, "routes ops: a clash is two rows", routes("ops"), sortedOf(beta, gamma))
+	want(t, "routes view: a gap is no row", routes("view"), nil)
+	want(t, "routes rev: no prefix match", routes("rev"), nil)
+	want(t, "routes self-made for the lead's tier", routes("self-made", "TIER", "leads"), nil)
+	want(t, "routes self-made", routes("self-made"), sortedOf(delta))
+
+	lane("lead", gamma, "gamma", n.lead, "ops", "state", "closed")
+	want(t, "routes ops once gamma is closed", routes("ops"), sortedOf(beta))
+	for _, l := range n.ask(t, "lanes", nil, nil) {
+		if l["lane"] == gamma && l["state"] != "closed" {
+			t.Errorf("lanes shows a closed lane as closed: %v", l)
+		}
+	}
+}
+
+// member@1: members lists each signer's current member claim, a later one replacing the earlier; member finds
+// one by key; $TIER narrows both.
+func TestNeutralPackages_MemberMembersAndMember(t *testing.T) {
+	t.Setenv("COCKPIT_INDEX_DIR", t.TempDir())
+	n := newNeutralRepo(t, oxigraphImage)
+	n.say(t, "", "member", n.ownAgent, map[string]string{"branch": "member/own"})
+	n.say(t, "peer", "member", n.peerAg, map[string]string{"branch": "member/peer"})
+	left := n.say(t, "peer", "member", n.peerAg, map[string]string{"branch": "member/peer", "state": "left", "note": "moved on"})
+
+	all := n.ask(t, "members", nil, nil)
+	want(t, "members: one current claim per signer", colOf(all, "signer"), sortedOf(n.ownAgent, n.peerAg))
+	for _, m := range all {
+		switch m["signer"] {
+		case n.ownAgent:
+			if m["branch"] != "member/own" || m["state"] != "active" || m["tier"] != "self" || m["member"] != n.ownAgent {
+				t.Errorf("own member claim: %v", m)
+			}
+		case n.peerAg:
+			if m["c"] != iriOf(left) || m["state"] != "left" || m["tier"] != "peers" {
+				t.Errorf("the peer's claim that replaced the earlier one: %v", m)
+			}
+		}
+	}
+	want(t, "members of the tier peers", colOf(n.ask(t, "members", map[string]string{"TIER": "peers"}, nil), "signer"), sortedOf(n.peerAg))
+	if got := n.ask(t, "member", map[string]string{"KEY": n.own}, nil); len(got) != 1 || got[0]["branch"] != "member/own" {
+		t.Errorf("member KEY=own: %v", got)
+	}
+	want(t, "member KEY=own in the tier peers", colOf(n.ask(t, "member", map[string]string{"KEY": n.own, "TIER": "peers"}, nil), "signer"), nil)
+	want(t, "member with no key", colOf(n.ask(t, "member", nil, nil), "signer"), nil)
+}

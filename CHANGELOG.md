@@ -4,6 +4,16 @@
 
 ### Added
 
+- **Neutral conversation packages: threads@1, decisions@1, lane@1, member@1**
+  ([ADR-035](docs/decisions/adr-035-lanes-and-decisions-are-neutral-packages-over-threads.md), SPEC §8.11): sources in
+  `packages/`, predicates under `https://kton.dev/v/<package>/`, no person, company or workgroup in them. threads@1 is
+  the neutral revision of the threads package (`opens` … `closes`, `reviews`, `lists`; queries `messages`, `answers`,
+  `threads`, `thread`, `addressed`, `new-for`, `lists`); decisions@1 brings `proposes`/`decides`/`withdraws`, one
+  control of kind decision (`decide`) and a `withdraw` control of kind record, and the queries `proposals`, `decides`,
+  `open` (`TIER`) and `decided`; lane@1 brings the lane claim (`replace: previous`) and `lanes`, `lane`
+  (`SESSION` or `KEY`) and `routes` (`AREA`, whole names: a clash is two rows, a gap none); member@1 brings the member
+  claim, the read list for recorder users, and `members`, `member` (`KEY`). Each README lists the columns. They read
+  only their own predicates. Shipped as sources: the sealed builds wait for the kton-cockpit package key.
 - **A scope per branch, opt-in** ([ADR-031](docs/decisions/adr-031-a-scope-per-branch.md), SPEC §8.5, SPEC §8.7,
   SPEC §8.9, SPEC §12.1, SPEC §12.7): with `claims.defaultScope: "branch"` in `cockpit.config.json`, a claim that names no scope goes
   into the scope `branch/<b>` of the branch written on (`repo.branch`, else the branch checked out), found as any

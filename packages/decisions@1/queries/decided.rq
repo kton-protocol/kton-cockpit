@@ -1,0 +1,17 @@
+PREFIX nk:   <https://kton.dev/v/>
+PREFIX dc:   <https://kton.dev/v/decisions/>
+PREFIX lab:  <https://kton.dev/v/lab/>
+PREFIX dct:  <http://purl.org/dc/terms/>
+PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+# The decisions taken, newest first, each with the proposal it answers (?answers) and that proposal's title,
+# thread, area and signer. Every decides is a row: which one counts is the reader's call (?byTier).
+SELECT ?d ?answers ?title ?outcome ?choice ?text ?by ?byTier ?s ?when ?thread ?area ?proposedBy ?proposed WHERE {
+  ?d nk:predicate dc:decides ; nk:about ?answers ; lab:outcome ?outcome ; nk:signer ?s ; dct:created ?when .
+  ?answers nk:predicate dc:proposes ; lab:title ?title ; nk:about ?thread ; nk:signer ?ps ; dct:created ?proposed .
+  OPTIONAL { ?thread lab:area ?area }
+  OPTIONAL { ?d lab:choice ?choice }
+  OPTIONAL { ?d lab:text ?text }
+  OPTIONAL { ?ps rdfs:label ?proposedBy }
+  OPTIONAL { ?s rdfs:label ?by }
+  OPTIONAL { ?s nk:tier ?byTier }
+} ORDER BY DESC(?when) ?d

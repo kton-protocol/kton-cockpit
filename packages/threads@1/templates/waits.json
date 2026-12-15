@@ -1,0 +1,10 @@
+{
+  "name": "waits",
+  "target": "claim",
+  "predicate": "https://kton.dev/v/threads/waits",
+  "note": "The thread waits on whom (one or several names, comma-separated). It holds whatever others post, and ends with a later takes or closes by anyone, or a later hands or resumes by the signer of the waits; a later waits replaces it. A waiting thread is not stale.",
+  "fields": {
+    "on": {"type": "string", "required": true},
+    "note": {"type": "string", "required": false}
+  }
+}

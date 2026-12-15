@@ -1,0 +1,15 @@
+PREFIX nk:   <https://kton.dev/v/>
+PREFIX th:   <https://kton.dev/v/threads/>
+PREFIX lab:  <https://kton.dev/v/lab/>
+PREFIX dct:  <http://purl.org/dc/terms/>
+PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+# The current signed lists, one row per list claim no later claim replaces, newest first. ?file = the list file
+# the claim is about (its sha256 as IRI); ?replaces = the version it replaced.
+SELECT ?c ?product ?kind ?title ?file ?from ?when ?replaces ?text WHERE {
+  ?c nk:predicate th:lists ; lab:product ?product ; lab:kind ?kind ; nk:about ?file ; nk:signer ?s ; dct:created ?when .
+  FILTER NOT EXISTS { ?n nk:replaces ?c }
+  OPTIONAL { ?s rdfs:label ?from }
+  OPTIONAL { ?c lab:title ?title }
+  OPTIONAL { ?c lab:text ?text }
+  OPTIONAL { ?c nk:replaces ?replaces }
+} ORDER BY DESC(?when)

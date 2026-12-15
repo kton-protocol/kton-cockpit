@@ -1,0 +1,24 @@
+PREFIX nk:   <https://kton.dev/v/>
+PREFIX th:   <https://kton.dev/v/threads/>
+PREFIX lab:  <https://kton.dev/v/lab/>
+PREFIX dct:  <http://purl.org/dc/terms/>
+PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+# What is new for one lane across all its key labels, unhandled only, newest first. Bind $LANE (plain --bind)
+# to the common start of the labels with its trailing dash (lane-a- matches lane-a-claims and lane-a-agent-claims,
+# and the dash keeps lane-a- from matching lane-ab-). Handled = the addressee (the label in ?to) said something on
+# the thread after the message; other labels of the same lane do not count. ?when is the signing time, not when
+# the row reached this checkout: every row listed is unhandled, however old it looks.
+SELECT ?c ?kind ?thread ?to ?from ?when ?closed ?text WHERE {
+  ?c lab:to ?to ; nk:predicate ?kind ; nk:signer ?s ; dct:created ?when .
+  FILTER (STRSTARTS(STR(?to), $LANE))
+  { ?c nk:about ?thread . ?thread nk:predicate th:opens } UNION { ?c lab:thread ?thread }
+  # grouped per thread and addressee first: a correlated FILTER NOT EXISTS here is slow on large stores
+  BIND (STR(?to) AS ?toS)
+  OPTIONAL { SELECT ?thread ?toS (MAX(?hw) AS ?lastByTo) WHERE {
+      { ?h nk:about ?thread } UNION { ?h lab:thread ?thread }
+      ?h nk:signer ?hs ; dct:created ?hw . ?hs rdfs:label ?hl FILTER (STRSTARTS(STR(?hl), $LANE)) BIND (STR(?hl) AS ?toS) } GROUP BY ?thread ?toS }
+  FILTER (!COALESCE(?lastByTo > ?when, false))
+  OPTIONAL { ?s rdfs:label ?from }
+  OPTIONAL { ?c lab:text ?text }
+  BIND (EXISTS { ?x nk:predicate th:closes ; nk:about ?thread } AS ?closed)
+} ORDER BY DESC(?when)
