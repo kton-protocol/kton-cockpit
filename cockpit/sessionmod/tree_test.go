@@ -235,3 +235,31 @@ func TestTakeOfAGoneNode(t *testing.T) {
 		t.Fatalf("nothing left to release: %v", err)
 	}
 }
+
+// A session's node carries its folder, the one session open answers, so a window can open it at the click
+// (ui-shell 15.12.); a group carries none.
+func TestTreeSessionNodesCarryTheirFolder(t *testing.T) {
+	h := treeHost(t)
+	tr, err := h.Tree()
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := nodes(tr)
+	for node, s := range map[string]string{"sa": "a", "sb": "b", "c": "c"} {
+		if got, want := m[node].Dir, h.Config.Sessions[s].Dir; got != want {
+			t.Errorf("node %s dir %q, want %q", node, got, want)
+		}
+		o, err := h.Open(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if o.Dir != m[node].Dir {
+			t.Errorf("node %s dir %q, session open answers %q", node, m[node].Dir, o.Dir)
+		}
+	}
+	for _, g := range []string{"mh", "g", "h"} {
+		if m[g].Dir != "" {
+			t.Errorf("group %s carries dir %q", g, m[g].Dir)
+		}
+	}
+}
