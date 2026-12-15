@@ -3016,8 +3016,8 @@ if (seed.w?.proposal && selected("W")) {
       // held (this stand-in tree keeps showing it held, the module's would not): the session is handed back after the tab's process,
       // the take is released, and nothing else is asked
       const left = logLines();
-      const back = `session handover core-1 --wait-pid ${pid}`;
-      check(left.includes(back) && left.includes("session release core-1") && left.every((l) => l === back || l === "session release core-1"), "after the reload the session was handed back after the tab's process, and the take released", [back, "session release core-1"], left);
+      const handedBack = `session handover core-1 --wait-pid ${pid}`;
+      check(left.includes(handedBack) && left.includes("session release core-1") && left.every((l) => l === handedBack || l === "session release core-1"), "after the reload the session was handed back after the tab's process, and the take released", [handedBack, "session release core-1"], left);
       // the process does not outlive the reload: ended by the closing window or the next start, or gone with the reload (this code-server ends it)
       check(new RegExp(`session core-1: (the tab process ${pid} a reload left was (ended|gone already)|the window closes: its tab process ${pid} was ended)`).test(winLog()), `the window log says the tab process ${pid} was ended or gone after the reload`);
       writeTree();
