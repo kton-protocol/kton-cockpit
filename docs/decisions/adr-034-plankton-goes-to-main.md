@@ -110,8 +110,8 @@ remote before the branch's files are shared; their locators name commits not yet
 - Main holds every branch's fotons without a merge; branches hold their nekton, kept notes and work files.
 - A second ref is written; the guard still binds first, the remote is the bound `origin` and the ref comes
   from the configuration.
-- ADR-031's merge consequences are moot. `TestDefaultScope_MergingABranchIntoMainDoesNotConflict` describes a
-  workflow the model no longer has; it stays as a guard for repositories that merge anyway.
+- ADR-031's merge consequences are gone (#652 rewrote ADR-031 to MH's model and removed its merge test);
+  #651 keeps plankton's `material.jsonl` union-mergeable for repositories that merge anyway.
 - A host whose main accepts pull requests only rejects every records push until `persist.records.branch` names
   another branch.
 - Size (from the experiment): the port about 250 lines, the module 300–400, about 600–900 with tests.
