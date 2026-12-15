@@ -125,7 +125,8 @@ show cockpit ask about work/check
 show cockpit ask reproductions work/check/out/means.csv
 show cockpit ask by signer me
 show cockpit run list
-require "his claims are his"                   bash -c 'cockpit ask by signer me | grep -c "self" | grep -qx 3'
+require "his claims are his"                   bash -c 'cockpit ask by signer me | grep -v "about urn:nekton:scope:" | grep -c "self" | grep -qx 3'
+require "they went to his branch's scope"     bash -c 'cockpit ask by signer me | grep -q "about urn:nekton:scope:branch/main"'
 refused "a claim missing a field"              cockpit say working-on work/check
 printf 'a,b\n1,2\n' > notes.csv
 show cockpit publish --in work/check/out/means.csv --out notes.csv -- cp work/check/out/means.csv notes.csv
