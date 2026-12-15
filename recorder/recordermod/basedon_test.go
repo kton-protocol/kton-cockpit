@@ -178,3 +178,18 @@ func TestARerunAfterAnInputsOnlyCheckOutRestsOnTheCheckedOutStep(t *testing.T) {
 		t.Errorf("another call reading the same input: based on %+v, want nothing", got)
 	}
 }
+
+// Rule 1 with a folder per run (New run, PsN; the THEO-101 demo, 15.12.): model/pk/run5/run5.ctl based on run3
+// finds model/pk/run3/run3.lst, the run's own folder beside its own.
+func TestBasedOnLineFindsTheRunInItsOwnFolderBeside(t *testing.T) {
+	r := testrepo.New(t)
+	r.Use(t)
+	r.Write(t, "model/pk/run3/run3.ctl", "$PROBLEM run3\n")
+	r.Write(t, "model/pk/run3/run3.lst", "run3\n")
+	run3 := author(t, r, []string{"model/pk/run3/run3.ctl"}, []string{"model/pk/run3/run3.lst"}, "nmfe75 model/pk/run3/run3.ctl model/pk/run3/run3.lst")
+	r.Write(t, "model/pk/run5/run5.ctl", "; model:       run5\n; based_on:    run3\n$PROBLEM run5\n")
+	got := basedOnHere(t, r, "nmfe75 model/pk/run5/run5.ctl model/pk/run5/run5.lst", []string{"model/pk/run5/run5.ctl"}, []string{"model/pk/run5/run5.lst"})
+	if len(got) != 1 || got[0].ID != run3 {
+		t.Fatalf("run5 based on %+v, want run3 %s", got, short(run3))
+	}
+}
