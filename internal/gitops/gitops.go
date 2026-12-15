@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -97,6 +98,9 @@ type Git struct {
 	// it, for a GitHub remote: any other remote authenticates with git's own setup, and a GitHub token
 	// is not sent to it (ADR-027).
 	GitHubToken bool
+	// Note, when set, is told the one line a write says when it brought the registry files up to date
+	// (registryfiles.go); the backend hands it on to whoever prints.
+	Note func(string)
 }
 
 // When this repo has turned commits off, it returns an empty sha and does nothing. That is not a
@@ -120,6 +124,13 @@ func CommitAndPush(ctx context.Context, cfg Git, paths []string, message string)
 }
 
 func commitAndPush(ctx context.Context, cfg Git, paths []string, message string) (sha string, err error) {
+	// An older repository is brought up to date with this write: the local-only files leave the index and
+	// the ignore and union lines go with the commit (registryfiles.go).
+	tidy, err := tidyRegistry(ctx, cfg.Root)
+	if err != nil {
+		return "", err
+	}
+	paths = append(slices.Clone(paths), tidy.commit...)
 	// The "--" separator is load-bearing, not cosmetic: without it, a path that happens to start
 	// with "-" (e.g. "-f") is parsed by git as a FLAG, not a literal path — "git add -f ." force-
 	// adds every gitignored file in the repo, keys included, without the string "keys/..." ever
@@ -140,7 +151,13 @@ func commitAndPush(ctx context.Context, cfg Git, paths []string, message string)
 	if err != nil {
 		return "", err
 	}
-	if len(files) == 0 {
+	// A file taken out of the index is committed as removed, never named to git commit, which would take
+	// it from the working tree again.
+	files = slices.DeleteFunc(files, func(f string) bool { return slices.Contains(tidy.untracked, f) })
+	if note := tidy.note(); note != "" && cfg.Note != nil {
+		cfg.Note(note)
+	}
+	if len(files) == 0 && len(tidy.untracked) == 0 {
 		// A repository that does not share never pushes, here or below: a stranded commit is
 		// exactly what persist.share false asks for.
 		if !cfg.Push {
@@ -179,8 +196,15 @@ func commitAndPush(ctx context.Context, cfg Git, paths []string, message string)
 	// doesn't, e.g. a fresh agent sandbox), and -c sidesteps a real failure mode seen in
 	// practice where writing to .git/config directly hit "Device or resource busy" inside that
 	// sandbox. Derived from the session identity already in config — not a new config field.
-	commitArgs := append(append(commitIdentityArgs(cfg), "commit", "-m", message, "--"), files...)
-	if _, err := runWaiting(ctx, cfg.Root, commitArgs...); err != nil {
+	commit := func() error {
+		if len(tidy.untracked) > 0 {
+			return commitIndexPaths(ctx, cfg, append(slices.Clone(files), tidy.untracked...), message)
+		}
+		commitArgs := append(append(commitIdentityArgs(cfg), "commit", "-m", message, "--"), files...)
+		_, err := runWaiting(ctx, cfg.Root, commitArgs...)
+		return err
+	}
+	if err := commit(); err != nil {
 		// A failed commit leaves nothing of this write staged, so no later write commits it.
 		_, _ = run(ctx, cfg.Root, "git", append([]string{"reset", "-q", "--"}, files...)...)
 		return "", err

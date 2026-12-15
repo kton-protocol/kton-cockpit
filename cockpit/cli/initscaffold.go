@@ -2,7 +2,7 @@ package cli
 
 // initscaffold.go is what `init` sets up beyond the configuration, so that the three verbs work in
 // the repository it was run in: the .kton/ tree (ADR-016), the claim templates the configuration
-// allows, .kton/.gitignore, and the signing identity when the machine's key folder holds exactly one.
+// allows, .kton/.gitignore and .kton/.gitattributes, and the signing identity when the machine's key folder holds exactly one.
 // It writes nothing that exists already.
 
 import (
@@ -14,12 +14,13 @@ import (
 
 	"github.com/kton-protocol/kton-cockpit/cockpit"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
+	"github.com/kton-protocol/kton-cockpit/internal/gitops"
 )
 
 // The same files as uat/participant-skeleton/templates; TestInitTemplates_MatchTheSkeleton keeps
 // them so.
 //
-//go:embed skeleton/templates/*.json skeleton/gitignore
+//go:embed skeleton/templates/*.json skeleton/gitignore skeleton/gitattributes
 var skeletonTemplates embed.FS
 
 // scaffold makes the .kton/ tree, writes the allowed templates that are missing and .kton/.gitignore,
@@ -55,7 +56,21 @@ func scaffold(root string, raw *config.Raw) ([]string, error) {
 		if err := os.WriteFile(ignore, b, 0o644); err != nil {
 			return nil, err
 		}
-		notes = append(notes, "wrote .kton/.gitignore (.kton/local/ is this checkout's own and never shared)")
+		notes = append(notes, "wrote .kton/.gitignore (.kton/local/, the stores' .seq, peers.json and locks are this checkout's own and never shared)")
+	}
+	attributes := filepath.Join(lay.KtonDir, ".gitattributes")
+	if _, err := os.Stat(attributes); os.IsNotExist(err) {
+		b, _ := skeletonTemplates.ReadFile("skeleton/gitattributes")
+		if err := os.WriteFile(attributes, b, 0o644); err != nil {
+			return nil, err
+		}
+		notes = append(notes, "wrote .kton/.gitattributes (plankton's material file merges as a union)")
+	}
+	// A .gitignore an earlier init wrote gets the lines it lacks.
+	if wrote, err := gitops.EnsureRegistryFiles(root); err != nil {
+		return nil, err
+	} else if len(wrote) > 0 {
+		notes = append(notes, "added the registry's merge lines to "+strings.Join(wrote, " and "))
 	}
 
 	if _, err := os.Stat(config.IdentityPath(root)); err == nil {

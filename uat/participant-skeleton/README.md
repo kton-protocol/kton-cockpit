@@ -19,6 +19,9 @@ files, so the claim templates and the key hygiene below have one definition, not
   (identity, shim streams). The cockpit refuses to persist `.kton/local/` with or without it
   (SPEC §5.6); private keys are never in the repository at all, and the `.pub` halves in `.kton/keys/<tier>/`
   are committed on purpose. A peer cannot verify your signatures without them.
+- `gitattributes` — copied in as `.kton/.gitattributes`: git's union merge for plankton's material file
+  (append-only lines in no order), so two branches' publishes merged into main keep both sides' lines. The
+  `gitignore` also keeps the stores' own `.seq`, `peers.json` and lock files out (kton, 15.12.).
 - `data/runs.csv` — the input the UAT's publish exercise cleans. Deliberately small, fixed, and
   carrying two all-missing rows, so "drop rows with any missing value" has something to do and two
   independent implementations can be compared byte for byte.

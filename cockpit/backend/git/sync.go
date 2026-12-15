@@ -100,10 +100,22 @@ func (b Backend) Sync(ctx context.Context, r backend.Repo) (backend.Revision, er
 	if err != nil {
 		return backend.Revision{}, fmt.Errorf("refusing to sync: %w", err)
 	}
+	// Before the merge, the registry files are brought up to date as a write would (gitops,
+	// registryfiles.go): the union lines are in place for the merge and no local-only file is tracked.
+	var notes []string
+	if note, err := gitops.KeepRegistryMergeable(ctx, gitops.Git{Root: r.Dir, Commit: r.Commit, SessionID: r.SessionID}); err != nil {
+		return backend.Revision{}, err
+	} else if note != "" {
+		notes = append(notes, note)
+	}
 	if err := gitrepo.FetchMerge(ctx, r.Dir, branch, gitops.IdentityArgs(r.SessionID)...); err != nil {
+		if len(notes) > 0 {
+			err = fmt.Errorf("%w\n(before the merge, this checkout committed: %s)", err, notes[0])
+		}
 		return backend.Revision{}, err
 	}
 	head, err := b.Head(ctx, r)
+	head.Notes = notes
 	if err != nil || !r.Share {
 		return head, err
 	}

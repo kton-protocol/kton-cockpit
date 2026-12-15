@@ -60,6 +60,9 @@ type Revision struct {
 	Reason string
 	// Per holds a revision per path, for backends that version each file on its own.
 	Per map[string]string
+	// Notes are lines a person should read once about what the backend did beside the write (git: the
+	// registry files brought up to date for merging). The command line prints them on stderr.
+	Notes []string
 }
 
 // Binder answers "is this the repository the configuration belongs to".

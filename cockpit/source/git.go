@@ -36,6 +36,8 @@ import (
 	"time"
 
 	"github.com/kton-protocol/kton-cockpit/internal/gitrepo"
+	nregistry "kton.dev/nekton/registry"
+	pregistry "kton.dev/plankton/registry"
 )
 
 type gitKind struct{}
@@ -234,8 +236,41 @@ func open(ctx context.Context, s Spec, base, cache string, move bool) (gitBlock,
 	if err != nil {
 		return b, err
 	}
-	_, err = tree(ctx, bareDir, b.Branch, filepath.Join(cache, "clone"), move)
-	return b, err
+	clone := filepath.Join(cache, "clone")
+	before, _ := Head(ctx, cache)
+	now, err := tree(ctx, bareDir, b.Branch, clone, move)
+	if err != nil {
+		return b, err
+	}
+	return b, number(filepath.Join(clone, filepath.FromSlash(b.Path)), before != now)
+}
+
+// number gives the checkout's stores their numbering (.seq) where the commit moved or a store has none: a
+// store's numbering is its writer's local state and is not committed (kton 15.12.), so a reader that follows
+// a source from a cursor (ask feed, the listener) needs one of its own that keeps every position it handed
+// out. The kernel's writing open numbers what a store holds and appends what is new. The checkout is this
+// cache's own, detached and never shared; .seq is all it writes there. A store not there is left alone.
+func number(root string, moved bool) error {
+	for _, l := range layouts {
+		for i, d := range []string{filepath.Join(root, l[0]), filepath.Join(root, l[1])} {
+			if _, err := os.Stat(filepath.Join(d, "objects")); err != nil {
+				continue
+			}
+			if _, err := os.Stat(filepath.Join(d, ".seq")); err == nil && !moved {
+				continue
+			}
+			var err error
+			if i == 0 {
+				_, err = pregistry.Open(d)
+			} else {
+				_, err = nregistry.Open(d)
+			}
+			if err != nil {
+				return fmt.Errorf("numbering %s: %w", d, err)
+			}
+		}
+	}
+	return nil
 }
 
 func (gitKind) Fetch(ctx context.Context, s Spec, base, cache string) ([]Registry, error) {

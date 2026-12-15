@@ -2525,6 +2525,26 @@ changed the same file it MUST refuse and leave the repository as it was.
 
 > **Checked by:** `TestSync_TakesInTheirsKeepsOursAndRefusesAConflict`.
 
+In git the stores' numbering (`.kton/plankton/.seq`, `.kton/nekton/.seq`), their `peers.json` and lock files
+are this checkout's own and MUST NOT be committed (P4 finding G1, kton 15.12.): `.kton/.gitignore` names them.
+plankton's material file (`plankton/objects/material.jsonl`) is append-only lines in no order and gets git's
+union merge in `.kton/.gitattributes`, so two branches' publishes merge into main. `init` writes both files.
+The git backend brings a repository made before up to date with its next commit (any write) and before `sync`
+merges: it adds the lines either file lacks and takes a committed local-only file out of the index, in that
+commit, keeping the file in the working tree, and says so once (`Revision.Notes`, on stderr). A git federation
+source's checkout is the cache's own: after every move of it, and wherever a store there has no `.seq`, the
+kernel's writing open numbers its stores, so a reader following it from a cursor (`ask feed`, the listener,
+§12.7) keeps every position handed out. A store without `.seq` elsewhere (the own registry of a fresh clone) is
+read numbered in the order of its files, with its files' stat as the numbering's epoch: a change to its files
+reads it again from the start.
+
+> **Checked by:** `TestRegistryFiles_TheGlobsMatchTheStoresFiles`, `TestInitScaffold_WritesTheRegistrysGitFiles`,
+> `TestRegistryFiles_AFreshRepositoryNeverCommitsTheLocalFiles`,
+> `TestRegistryFiles_AnExistingRepositoryIsBroughtUpToDateWithItsNextWrite`,
+> `TestRegistryFiles_SyncBringsAnOlderRepositoryUpToDateFirst`, `TestKeepRegistryMergeable_CommitsTheChangeAlone`,
+> `TestRegistryFiles_TwoBranchesPublishesMergeCleanly`, `TestRegistryFiles_TheFeedReadsAStoreWithoutItsNumbering`,
+> `TestListen_PullsGitSourcesOnItsOwn`.
+
 What the store holds of a path is a Go API, `Cockpit.Status(paths)` (`cockpit.StatusOf` over a loaded
 configuration): per repo-relative path, in the order asked, `untracked`, `durable` or `changed`, as the backend's
 Inspector says it (ADR-011 section 2a). It MUST go through the backend and never ask git itself; a backend

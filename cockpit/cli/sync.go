@@ -12,6 +12,7 @@ package cli
 import (
 	"context"
 	"fmt"
+	"os"
 
 	"github.com/kton-protocol/kton-cockpit/cockpit"
 	"github.com/kton-protocol/kton-cockpit/cockpit/backend"
@@ -38,7 +39,10 @@ func runSync(ctx context.Context, args []string) error {
 		was, _ := sy.Head(ctx, cfg.Repo)
 		now, err := sy.Sync(ctx, cfg.Repo)
 		if err != nil {
-			return fmt.Errorf("%s: %v\n(nothing was changed here)", mode, err)
+			return fmt.Errorf("%s: %v\n(nothing was taken in)", mode, err)
+		}
+		for _, n := range now.Notes {
+			fmt.Fprintln(os.Stderr, n)
 		}
 		repo.Was, repo.Now = was.ID, now.ID
 		switch {

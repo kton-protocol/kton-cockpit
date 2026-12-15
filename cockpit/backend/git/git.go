@@ -235,17 +235,19 @@ func (Backend) Persist(ctx context.Context, r backend.Repo, paths []string, mess
 
 // Persist commits and pushes with g: what the backend does, for a host to call with its own settings.
 func Persist(ctx context.Context, g gitops.Git, paths []string, message string) (backend.Revision, error) {
+	var notes []string
+	g.Note = func(s string) { notes = append(notes, s) }
 	sha, err := gitops.CommitAndPush(ctx, g, paths, message)
 	if err != nil {
 		// A rejected push is not a failed write: the commit is made, its sha is real, and the
 		// locators built from it resolve the moment somebody pushes.
 		var pf *gitops.PushFailed
 		if asPushFailed(err, &pf) {
-			return backend.Revision{ID: pf.SHA, Rejected: true, Reason: pf.Err.Error()}, nil
+			return backend.Revision{ID: pf.SHA, Rejected: true, Reason: pf.Err.Error(), Notes: notes}, nil
 		}
 		return backend.Revision{}, err
 	}
-	return backend.Revision{ID: sha}, nil
+	return backend.Revision{ID: sha, Notes: notes}, nil
 }
 
 // Locate pins the path to the commit: git+<remote URL>@<commit>#<path>. No commit, no locator: a

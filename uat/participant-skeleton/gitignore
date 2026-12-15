@@ -7,3 +7,9 @@
 .*.lock
 .*.tmp
 .tmp-*
+# The stores' numbering, federation bookkeeping and locks are this checkout's own (kton 15.12.).
+/plankton/.seq
+/nekton/.seq
+/plankton/peers.json
+/nekton/peers.json
+*.lock

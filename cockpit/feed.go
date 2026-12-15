@@ -124,8 +124,14 @@ func askFeed(ctx context.Context, cfg *config.Config, in AskRequest) (*AskResult
 		for _, layer := range []struct{ kind, dir string }{{"foton", input.PlanktonDir}, {"claim", input.NektonDir}} {
 			key := feedKey(layer.kind, layer.dir)
 			pos, err := binaries.ReadStat(layer.dir) // the numbering and a stat of the files: nothing parsed
-			if err != nil || pos.Epoch == "" {
-				continue // no registry, or nothing numbered yet
+			if err != nil || !binaries.HasStore(layer.dir) {
+				continue // no registry
+			}
+			if pos.Epoch == "" {
+				// A store without .seq (a clone: the numbering is never committed, kton 15.12.) is numbered by
+				// the read in the order of its files. Its epoch is then its files' stat: unchanged files give
+				// the same positions, and any change reads it again from the start.
+				pos.Epoch = "files:" + pos.Files
 			}
 			from := cur[key]
 			// A registry renumbered since the cursor, or a source the cursor does not know (one that joined

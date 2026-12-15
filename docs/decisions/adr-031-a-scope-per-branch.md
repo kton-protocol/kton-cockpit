@@ -123,6 +123,8 @@ is derived at run time, not stored.
 - A branch's nekton does not travel into main (MH 15.12.). Nothing here keeps it out of a `git merge` today:
   `say` commits `.kton/nekton/` on the branch, and a merge takes the whole tree. How it is kept out is MH's open
   D1; this ADR neither makes such a merge safe nor tests one.
+- The stores' numbering (`.seq`), `peers.json` and lock files are no longer committed (`.kton/.gitignore`,
+  SPEC §12.1; kton 15.12.).
 
 ## Consequences
 
