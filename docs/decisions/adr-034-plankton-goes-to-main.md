@@ -3,7 +3,7 @@ title: "Plankton goes to main; nekton and work files stay on the branch"
 type: "decision"
 project: "kton-cockpit"
 date: 2026-12-15
-status: "proposed"
+status: "accepted"
 tags: [architecture, backend, git, plankton, branches, modules]
 ---
 
@@ -11,10 +11,11 @@ tags: [architecture, backend, git, plankton, branches, modules]
 
 ## Status
 
-Proposed 2026-12-15. Carries out MH's answer to D1 (15.12., given to kton-cockpit in session and relayed to
-kton-coordination to record in MODEL section 4, where D1 is still listed open until then): "plankton goes to main,
-the files only when published. another branch can be specified as plankton branch if main is blocked." This ADR
-reads it as "every foton, always"; the other reading is an open question below. It answers the question ADR-031 left open
+Accepted by MH 2026-12-15 as written (kton-coordination 5fc19f81): every foton to main, blobs of blob-only fotons
+go with it, package fotons left out until D3, ADR-029's gate A. Proposed 2026-12-15. Carries out MH's D1 (15.12.,
+recorded in MODEL section 4, kton-coordination 12f710b4): "plankton goes to main, the files only when published.
+another branch can be specified as plankton branch if main is blocked", read as every foton goes to main (or the
+configured plankton branch) as it is created. It answers the question ADR-031 left open
 (what keeps a branch's nekton out of main): nothing is merged, so nothing has to be kept out. Rules:
 kton-coordination `MODEL-branches-scopes-main.md` (MODEL), sections 0–1 (branches are a user's work and stay; a
 branch is a scope; plankton reaches main, nekton never does) and D2 in section 4 (common scopes on main, the push
@@ -98,26 +99,26 @@ different payloads, not one co-signed foton.
 9. **The same port serves D2's common scopes on main**: Base takes main's scope file, the core signs on its head,
    Write pushes, a moved ref means signing again on the new head. A later ADR designs it.
 
-## Open question for MH: ADR-029's push gate
+## ADR-029's push gate (MH 15.12.: A)
 
 With `persist.share: false` the branch is pushed only by `push.commit`. Records pushed to main would reach the
 remote before the branch's files are shared; their locators name commits not yet on the remote.
 
-- **A. The gate applies to the records push too.** With `share: false` the writer sends only records whose
+- **A, decided. The gate applies to the records push too.** With `share: false` the writer sends only records whose
   locators' commits the remote branch already holds; `push.commit` succeeding is what releases them.
-- **B. The records push is exempt.** Records are content-addressed and carry their signatures; a record on main
+- B, not chosen. The records push is exempt. Records are content-addressed and carry their signatures; a record on main
   says what was signed, not that the bytes are public. Locators resolve once the branch is pushed.
 
-## Open questions for MH: what D1 covers
+## What D1 covers (MH 15.12.)
 
-- **Every foton, or only what is published.** This ADR reads "plankton goes to main" as every foton, always. The
+- **Every foton, decided.** This ADR reads "plankton goes to main" as every foton, always. The
   other reading is plankton reaching main only when someone publishes (the alternative "on demand" below). Same
   code; it decides whether `mainline` runs on every write or only on a publish step.
-- **Blobs before publish.** Item 3 puts a blob-only foton's bytes on main (an index query run's `result.json`,
+- **Blobs before publish: they go, decided.** Item 3 puts a blob-only foton's bytes on main (an index query run's `result.json`,
   `manifest.json`, the pinned lists) before any publish. That sits against "the files only when published". Either
   they go (main can check the record) or they stay on the branch until published (main holds the record, not its
   bytes).
-- **Package fotons.** Item 1 sends every foton, an installed package's included, while its seal (nekton) stays on the
+- **Package fotons wait for D3, decided.** Item 1 would send every foton, an installed package's included, while its seal (nekton) stays on the
   branch; main then holds a package's plankton it cannot verify as a package. Until D3 is decided the writer leaves
   package fotons out; if MH prefers, they go and D3 decides the rest.
 
@@ -128,7 +129,7 @@ remote before the branch's files are shared; their locators name commits not yet
 
 ## Consequences
 
-- Main holds every branch's fotons without a merge; branches hold their nekton, kept notes and work files.
+- Main holds every branch's fotons without a merge, except installed packages' (until D3) and, of twins, the first; branches hold their nekton, kept notes and work files.
 - A second ref is written; the guard still binds first, the remote is the bound `origin` and the ref comes
   from the configuration.
 - ADR-031's merge consequences are gone (#652 rewrote ADR-031 to MH's model and removed its merge test);

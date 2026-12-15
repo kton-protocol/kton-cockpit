@@ -3,7 +3,7 @@ title: "Lanes and decisions are neutral packages over threads"
 type: "decision"
 project: "kton-cockpit"
 date: 2026-12-15
-status: "proposed"
+status: "accepted"
 tags: [architecture, packages, lanes, decisions, threads, sessions, workbench]
 ---
 
@@ -11,6 +11,11 @@ tags: [architecture, packages, lanes, decisions, threads, sessions, workbench]
 
 ## Status
 
+Accepted by MH 2026-12-15 (kton-coordination 58af3812): a neutral threads revision owned by kton-cockpit; lane
+claims are D5's read list for lanes; transitional revisions reading the old vocabularies are kton-coordination's
+own, until every lane has moved, so `packages/` stays neutral from its first revision. Further, MH 15.12.
+(kton-coordination 605dd037): the conversation layer is part of kton: threads, decisions, lane and workgroup are
+neutral packages under kton.dev names, as listen is; company-specific vocabulary stays out of them.
 Proposed 2026-12-15. Carries out three of MH's decisions of 15.12. (kton-coordination a39e7f76; findings and reasons
 in kton-coordination's `CLEANUP-2026-12-15.md`, items 1–3), and does not reopen them:
 
@@ -229,13 +234,11 @@ needs no change to the package.
 ### 6. Moving over
 
 Lanes move one at a time. While some still write lanes-vocabulary messages and others write threads, a window
-admitting only the new packages would show half the inbox and half the decisions. The first revisions are
-therefore transitional: decisions@1's `proposals`, `decides`, `open` and `decided` read lanes-vocabulary's
-`proposes`/`decides`/`withdraws` as well as their own; the threads revision's `messages`/`answers` read
-`requests`/`announces`/`blocks`/`done`; and lane@1's `routes` and `lanes` read `isResponsibleFor`. A column
-`vocabulary` says which one a row came from. Once kton-coordination has moved every lane, the next revision of
-each package drops the old reading. Old claims are never rewritten. The old IRIs are in lanes-vocabulary's and
-threads@11's own namespaces, which are not neutral, so the transitional revisions are not neutral either, which is why this is open question 3.
+admitting only the new packages would show half the inbox and half the decisions. MH 15.12.: the reading of the old
+vocabularies lives in kton-coordination's own package revisions (lanes-vocabulary's `proposes`/`decides`/`withdraws`,
+`requests`/`announces`/`blocks`/`done`, `isResponsibleFor`), which a window admits beside the neutral ones until
+kton-coordination has moved every lane. lane@1, decisions@1 and the neutral threads revision read only their own
+terms, so `packages/` is neutral from its first revision. Old claims are never rewritten.
 
 ## Consequences
 
@@ -250,7 +253,7 @@ threads@11's own namespaces, which are not neutral, so the transitional revision
 - Existing decisions in lanes-vocabulary (its `decides`, in its own namespace) are not rewritten. They stay
   readable through lanes-vocabulary's own queries for as long as it is admitted.
 
-## Open questions for MH
+## Open questions for MH (answered 15.12., see Status)
 
 1. **Threads' namespace and owner.** threads@11 uses its own namespace, which is not neutral, and is
    kton-coordination's.
