@@ -225,6 +225,24 @@
   `nk:loadedAt`, `nk:path`, `nk:loadedAs`) and which terms are the kernel's; SPEC §12.7's rule template needs
   `on` and `value`, plus `workflow` and `hole` or `action`.
 
+## v0.5.33 — 2026-12-15
+
+Fixes on top of v0.5.32, nothing else of main: v0.5.32 kept a busy daemon, but an ask that built or patched a view
+still restarted the daemon to flush its log under the asks it served, so their answers were cut off and their
+builds redone (7 minutes per startup ask in one window). Now no restart of an answering daemon, for a flush or a
+memory raise, happens while a request is in flight or another build runs: below 1.5× the flush threshold the flush
+is put off, above it the flush waits for the requests in flight to end; a request that meets a restart waits for
+it, out of flight, while its context lasts. Concurrent asks for one view build it once (#689). A caller queued on
+the daemon lock returns when its context ends (#688). A git source read cut off by its context keeps its clone, so
+a listener no longer skips that source's claims as renumbered (#693). SPEC §12.4. kton stays pinned at v0.5.6,
+ktonpkg at v0.12.0. Reviewed by kton-review.
+
+### Fixed
+
+- The index daemon is never restarted under the requests it serves; one build per view (SPEC §12.4, #689).
+- A caller queued on the daemon lock returns when its context ends (SPEC §12.4, #688).
+- A git source read cut off by its context keeps its clone and numbering (#693).
+
 ## v0.5.32 — 2026-12-15
 
 One fix on top of v0.5.31, nothing else: the index daemon is no longer replaced while it is busy (#681). A daemon
