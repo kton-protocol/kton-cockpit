@@ -23,6 +23,12 @@ assert.match(r.steps[1].detail, /nmfe75 is not here/);
 assert.match(r.steps[3].detail, /^skipped: rests on/);
 assert.strictEqual(r.steps[0].original.foton, 'sha256:01');
 assert.strictEqual(r.folder, '/tmp/x');
+assert.strictEqual(r.steps[0].detail, 'the same bytes');
+// a NONMEM step the same only after the project's normaliser says so, not "the same bytes"
+const rn = v.asResult({ foton: 'sha256:aa', into: '/tmp/x', steps: [{ id: 'sha256:05', cmd: 'nmfe75 run5.ctl run5.lst', result: 'same',
+  normalized: ['model/run5.lst'], normalizer: 'tools/nonmem/normalize-nonmem.sh' }] }, { name: 'n', target: 't', startedAt: 's', finishedAt: 'f' });
+assert.strictEqual(rn.steps[0].state, 'reproduces');
+assert.strictEqual(rn.steps[0].detail, 'the same after tools/nonmem/normalize-nonmem.sh: model/run5.lst');
 
 // the feature check: a cockpit whose version --json lists the words has them; one that fails or lists none has not
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'recorderverbs-'));
