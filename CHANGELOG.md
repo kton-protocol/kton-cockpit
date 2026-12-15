@@ -6,9 +6,10 @@
 
 - **A scope per branch, opt-in** ([ADR-031](docs/decisions/adr-031-a-scope-per-branch.md), SPEC §8.5, SPEC §8.7,
   SPEC §8.9, SPEC §12.1, SPEC §12.7): with `claims.defaultScope: "branch"` in `cockpit.config.json`, a claim that names no scope goes
-  into the scope `branch/<b>` of the branch written on (`repo.branch`, else the branch checked out), found by a
-  `branch/<b>` entry in `claims.scopes`, else the seed the signing key made (each signing key writes its own
-  branch scope, so no other-writer warning), and seeded with the signing key on first use, seed and claim in one commit. The answer's
+  into the scope `branch/<b>` of the branch written on (`repo.branch`, else the branch checked out), found as any
+  scope by name (a `branch/<b>` entry in `claims.scopes`, else the seed the signing key made, else the one the
+  checkout's key made, so a second key of one checkout joins the checkout key's scope and its claims carry the
+  other-writer warning) and seeded with the signing key on first use, seed and claim in one commit. The answer's
   `chain` says `branch` and `seeded`; the command line prints once on stderr
   `claims on branch <b> go to its own scope (started now)`. A detached HEAD, or a backend without branches
   (`local`), is refused `scope.nobranch` before anything is signed; an explicit scope always wins. It applies

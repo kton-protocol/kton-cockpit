@@ -85,15 +85,16 @@ func TestScopeLabel_AClaimInItsBranchScopeIsLabelled(t *testing.T) {
 }
 
 // Two keys on one branch each have their own branch/main (ADR-031 item 2): their claims carry two scope ids
-// and one label, so a reader groups them by the label.
+// and one label, so a reader groups them by the label. The keyring key says first; the other order joins the
+// checkout key's scope (SPEC §8.5).
 func TestScopeLabel_TwoKeysBranchScopesShareTheLabel(t *testing.T) {
 	ring := t.TempDir()
 	pub := keyringKey(t, ring, "user-b")
 	r := branchScopeRepo(t, true, func(raw *config.Raw) { raw.Trust.Tiers = append(raw.Trust.Tiers, "peers") })
 	r.Write(t, ".kton/keys/peers/user-b-claims.pub", pub+"\n")
 	r.SetKeyring(t, ring)
-	labelSay(t, "a", "", "")
 	labelSay(t, "b", "user-b", "")
+	labelSay(t, "a", "", "")
 	idA := branchScopeBy(t, r, "branch/main", r.Key(testrepo.SessionID+"-claims"))
 	idB := branchScopeBy(t, r, "branch/main", filepath.Join(ring, "user-b-claims.key"))
 	out := askAboutX(t)

@@ -1149,10 +1149,10 @@ signer, as `install`'s does.
 **A scope per branch, when configured** ([ADR-031](../docs/decisions/adr-031-a-scope-per-branch.md)). With
 `claims.defaultScope: "branch"`, a claim that names no scope MUST be chained into the scope named `branch/<b>`,
 `<b>` the branch the backend says is written on now (§12.1), read on every write and never cached. It is found
-in this order: a `branch/<b>` entry in `claims.scopes`; the seed `branch/<b>` the signing key made in this
-registry. It MUST NOT fall back to the seed the checkout's `nekton_key` made, as an explicit name does (§8.7):
-every signing key writes its own branch scope, so no claim of the default chains onto another key's head or
-carries the other-writer line below. When there is none, the write seeds it with
+as any scope is, in this order: a `branch/<b>` entry in `claims.scopes`; the seed `branch/<b>` the signing key
+made in this registry; the one the checkout's `nekton_key` made. A second signing key in one checkout with no
+seed of its own on the branch so joins the checkout key's scope, and a claim of it that chains onto the other
+key's head carries the other-writer line below. When there is none, the write seeds it with
 the signing key, without a parent, chains the claim onto it, and commits seed and claim together; the answer's
 `chain` says `branch` and `seeded: true`, and the command line prints once on stderr
 `claims on branch <b> go to its own scope (started now)`. With no branch (a detached HEAD, a backend without
@@ -1160,8 +1160,11 @@ branches, an empty answer) the claim MUST be refused as **`scope.nobranch`** bef
 "Not on a branch (detached HEAD): name a scope with --scope <name>, or check out a branch." — and MUST NOT fall
 back to unscoped. An explicit scope always wins. Absent, the rule is off and a claim that names no scope stands
 on its own; another value is refused when the configuration loads. The rule is not a name: no branch's name is
-written into the configuration, so it means the same after a merge (on main, `branch/main`). Two keys that never
-shared a seed open two scopes of one name, so their files never collide under git. `cockpit init` writes the
+written into the configuration, so it means the same on every branch (on main, `branch/main`, main's own scope,
+written on main). Two keys that never shared a seed open two scopes of one name, so their files never collide
+under git. A branch's scope stays on its branch: a reader on main, or on another branch, reads it through a `git`
+source naming that branch (§9.8), and it is not merged into main. What keeps a branch's `.kton/nekton/` out of a
+`git merge` into main is not specified here (open). `cockpit init` writes the
 rule for a repository whose backend has branches. Claims already unscoped stay so. The Go API is
 `(*Cockpit).DefaultScope` (resolves and, when there is none, seeds and commits the scope ahead of a claim) and
 `cockpit.DefaultScopeOf` (the rule and the branch, signing nothing). `scope seed`, `scope seal` and `install`
@@ -1169,12 +1172,12 @@ name the scope they write into and take no default.
 
 > **Checked by:** `TestDefaultScope_OffLeavesAClaimUnscoped`,
 > `TestDefaultScope_TheFirstSaySeedsTheBranchScopeAndTheNextChainsOntoIt`,
-> `TestDefaultScope_TwoKeysOnOneBranchOpenTwoScopesOfOneName`, `TestDefaultScope_AKeyringKeySeedsItsOwnBranchScope`,
-> `TestDefaultScope_AKeyringKeyAfterTheCheckoutSaysNoOtherWriter`, `TestDefaultScope_ASeedThatCannotBeCommittedIsSaid`,
-> `TestDefaultScope_AnExplicitScopeWins`, `TestDefaultScope_ADetachedHeadIsRefusedAndNothingIsWritten`,
+> `TestDefaultScope_TwoKeysOnOneBranchOpenTwoScopesOfOneName`, `TestDefaultScope_AKeyringKeyJoinsTheCheckoutsBranchScope`,
+> `TestDefaultScope_ASeedThatCannotBeCommittedIsSaid`, `TestDefaultScope_AnExplicitScopeWins`,
+> `TestDefaultScope_ADetachedHeadIsRefusedAndNothingIsWritten`,
 > `TestDefaultScope_ALocalRepositoryHasNoBranch`, `TestDefaultScope_AConfiguredEntryPinsTheBranchsScope`,
 > `TestDefaultScope_TheGoAPIOpensTheScopeAheadOfAClaim`, `TestDefaultScope_ScopeSeedAndSealTakeNoDefault`,
-> `TestDefaultScope_AnotherValueIsRefusedAtLoad`, `TestDefaultScope_MergingABranchIntoMainDoesNotConflict`,
+> `TestDefaultScope_AnotherValueIsRefusedAtLoad`,
 > `TestShellSay_TheFirstClaimOnABranchSaysItsScopeStartedOnce`, `TestShellSay_ABatchOfTwoKeysSaysTheStartOnce`,
 > `TestServeAndMCP_TakeTheBranchScope`, `TestInit_WritesTheBranchRuleForAGitRepository`,
 > `TestInstall_TakesNoBranchScope`, `TestRay_TheClaimTakesTheBranchScope`.
@@ -1398,8 +1401,9 @@ seed of the key the claim is signed with, else by the checkout's own, so a claim
 into the scope install `--as` opened. `install --as` after an install of the same
 `name@label` by another key opens a second scope of that name, seeded by its own key. A claim joins the scope
 of that name its signing key seeded, else the one the checkout's key seeded, so such a scope can hold claims
-of several signers. A branch's default scope (§8.5) does not: it is the signing key's own, so a key `--as`
-names seeds its own `branch/<b>` even where the checkout's key has one.
+of several signers. A branch's default scope (§8.5) follows the signing key the same way: a key `--as` names
+seeds its own `branch/<b>` when neither it nor the checkout's key has one, and joins the checkout key's when
+only that one exists; its claims there carry §8.5's other-writer line.
 
 When a template declares a `by-session` field and the request leaves it out, say MUST fill it with
 the identity it signs as: the `session_id` of the identity, or the name given as `as`. A value the

@@ -99,21 +99,26 @@ func DefaultScopeOf(ctx context.Context, cfg *config.Config) (DefaultScope, erro
 	return DefaultScope{Rule: config.DefaultScopeBranch, Branch: b, Name: BranchScopePrefix + b}, nil
 }
 
-// findOrSeedScope is the branch's scope name for a claim signed with signKey: a claims.scopes entry, else the
-// seed of that name signKey made in this registry, else a new seed of it signed with signKey, with no parent
-// (ADR-031 items 2 and 3). Unlike scopeNamed it never falls back to the checkout key's seed: one writer per
-// scope, so a keyring key never chains onto another key's head and no other-writer line is said. The caller
-// holds the claims lock and commits the seed with what it writes next.
+// findOrSeedScope is the scope of name in scopeNamed's order (a claims.scopes entry, the seed of that name
+// signKey made in this registry, the one the checkout's nekton_key made) and, when there is none, a seed of it
+// signed with signKey, with no parent (ADR-031 items 2 and 3). The caller holds the claims lock and commits
+// the seed with what it writes next.
 func findOrSeedScope(ctx context.Context, r *binaries.Runner, cfg *config.Config, name, signKey string) (id string, seeded bool, err error) {
 	if id, _, ok := cfg.ScopeID(name); ok {
 		return id, false, nil
 	}
-	own, err := r.OwnScope(ctx, name, signKey)
-	if err != nil {
-		return "", false, Refuse("scope.unknown", "SPEC §8.5", "%v", err)
+	keys := []string{signKey}
+	if signKey != cfg.NektonKey {
+		keys = append(keys, cfg.NektonKey)
 	}
-	if own != "" {
-		return own, false, nil
+	for _, k := range keys {
+		own, err := r.OwnScope(ctx, name, k)
+		if err != nil {
+			return "", false, Refuse("scope.unknown", "SPEC §8.5", "%v", err)
+		}
+		if own != "" {
+			return own, false, nil
+		}
 	}
 	id, err = r.SeedScope(ctx, name, signKey, "")
 	if err != nil {

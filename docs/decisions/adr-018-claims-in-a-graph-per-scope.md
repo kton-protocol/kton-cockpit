@@ -53,7 +53,8 @@ Each view stores its claims twice, in one atomic build (the view is written in o
   A scope's graph does not include its subscopes' claims.
 - **one graph for the unscoped claims:** `urn:kton:view:<slot>:unscoped`. `say` without a scope signs a claim
   with no scope (nothing chains it under a root) while `claims.defaultScope` is off; with it on, such a claim
-  goes into its branch's scope ([ADR-031](adr-031-a-scope-per-branch.md)). The core's `located-at`, `describes`, `rationale` and
+  goes into its branch's scope ([ADR-031](adr-031-a-scope-per-branch.md)), which stays on its branch and is
+  read from main through a source naming the branch, not merged into main (MH 15.12.). The core's `located-at`, `describes`, `rationale` and
   `based-on` are such claims. Their graph is decided by the claim having no signed scope, never by the registry
   or store file holding it, and it is listed with the scope graphs every time: its own unit of visibility later.
 - **federated sources alike:** a federation source's scopes get graphs in the view that reads them, as the
