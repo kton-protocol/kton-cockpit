@@ -728,9 +728,39 @@ export class PackagesArea {
     return runId && background ? `started ${ray} · run ${runId.slice(-8)} · it stops if this window closes` : `ran ${ray}`;
   }
 
-  /** Whether an admitted package brings the named query (D25: the threads package's `thread`). */
+  /** Whether an admitted package brings the named query. */
   hasQuery(pkg: string, name: string): boolean {
     return this.loaded?.packages[pkg]?.queries[name] !== undefined;
+  }
+
+  /**
+   * The admitted packages that bring a query of this name (ADR-035: the inbox and the decisions read the packages' named
+   * queries, whichever packages those are), sorted; undefined while the packages are not read yet. From the cockpit's
+   * query listing (a package without ui entries is in it too) and the packages read through `ui list`.
+   */
+  queryProviders(name: string): string[] | undefined {
+    if (!this.loaded) return undefined;
+    const out = new Set(this.queryOwners.get(name) ?? []);
+    for (const [pkg, p] of Object.entries(this.loaded.packages)) if (p.queries[name] !== undefined) out.add(pkg);
+    if (out.size === 0 && this.queryNames.has(name)) out.add("");
+    return [...out].sort();
+  }
+
+  /** The name to ask a provider's query by: `<package>/<name>` when the cockpit offers it so (two packages bring the name), else the name. */
+  queryNameFor(pkg: string, name: string): string {
+    if (!pkg) return name;
+    const owners = this.queryOwners.get(name);
+    return this.queryNames.has(`${pkg}/${name}`) || (owners !== undefined && owners.size > 1) || (this.queryProviders(name)?.length ?? 0) > 1 ? `${pkg}/${name}` : name;
+  }
+
+  /** A package's controls of one kind, in name order (decisions@1 declares exactly one of kind decision: its decide control). */
+  controlsOf(pkg: string, kind: Control["kind"]): Control[] {
+    return [...(this.loaded?.controls.values() ?? [])].filter((c) => c.package === pkg && c.kind === kind).sort((a, b) => a.name.localeCompare(b.name));
+  }
+
+  /** The templates the admitted packages' controls of kind decision sign: the decisions, when signed from the command palette (ADR-035). */
+  decisionTemplates(): Array<{ readonly package: string; readonly template: string }> {
+    return [...(this.loaded?.controls.values() ?? [])].filter((c) => c.kind === "decision").map((c) => ({ package: c.package, template: c.template }));
   }
 
   /** One named query of an admitted package, its rows as plain column -> value maps (a bound term: an IRI or a literal); throws with the reason. */
@@ -1111,13 +1141,17 @@ export class PackagesArea {
   }
 
   /**
-   * The decision control of a package whose review view applies to this proposal, when that package brings one that
-   * signs a `…decides` template (e.g. a review package's decides → its own <name>-decides): a decision taken on such a proposal signs in
-   * that package's vocabulary, not in the window's generic one (a guard counts a decision only in the vocabulary it expects).
+   * The decision control of a package whose review view applies to this proposal: the one control of kind `decision` that
+   * package declares, whatever its template is called (ADR-035; a control of kind record, such as a withdrawal, is no
+   * decision). A decision taken on such a proposal signs in that package's vocabulary, not in another (a guard counts a
+   * decision only in the vocabulary it expects). A package with several controls of kind decision names none of them.
    */
   decisionControlFor(s: Subject): Control | undefined {
-    const pkgs = new Set((this.loaded?.entries ?? []).filter((e) => e.slot === "review-view" && applies(e, s)).map((e) => e.package));
-    for (const c of this.loaded?.controls.values() ?? []) if (pkgs.has(c.package) && c.kind === "decision" && /(^|-)decides$/.test(c.template)) return c;
+    const pkgs = [...new Set((this.loaded?.entries ?? []).filter((e) => e.slot === "review-view" && applies(e, s)).map((e) => e.package))];
+    for (const pkg of pkgs) {
+      const cs = this.controlsOf(pkg, "decision");
+      if (cs.length === 1) return cs[0];
+    }
     return undefined;
   }
 
