@@ -68,6 +68,10 @@
         "title": "kton: Reproduce this file"
       },
       {
+        "command": "kton.baseOn",
+        "title": "kton: Base a new step on this file"
+      },
+      {
         "command": "kton.newRun",
         "title": "kton: New run from this folder"
       },
@@ -179,6 +183,11 @@
           "group": "kton@2"
         },
         {
+          "command": "kton.baseOn",
+          "when": "view == kton.files && viewItem == produced",
+          "group": "kton@3"
+        },
+        {
           "command": "kton.openFile",
           "when": "view == kton.files && viewItem == produced",
           "group": "kton@3"
@@ -219,6 +228,11 @@
           "group": "kton@2"
         },
         {
+          "command": "kton.baseOn",
+          "when": "!explorerResourceIsFolder",
+          "group": "kton@2"
+        },
+        {
           "command": "kton.newRun",
           "when": "explorerResourceIsFolder",
           "group": "kton@3"
@@ -242,6 +256,10 @@
         {
           "command": "kton.reproduceFile",
           "group": "kton@2"
+        },
+        {
+          "command": "kton.baseOn",
+          "group": "kton@3"
         }
       ],
       "commandPalette": [
