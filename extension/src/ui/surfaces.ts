@@ -1,6 +1,6 @@
-// Surfaces: the switch changes which areas the views show, in the same window. Surfaces are read as claims, as group nodes of the
-// session module's control tree, through the cockpit (`session tree`, serve `session/tree`); never from a file of the workgroup
-// tool. A cockpit without the tree, or a tree of only the root, has no surfaces: the switch is hidden and the views show everything
+// Surfaces: the switch changes which areas the views show, in the same window. Surfaces are the group nodes of the session
+// module's control tree, read through the cockpit (`session tree`, serve `session/tree`): not claims, and never a file of the
+// workgroup tool. A cockpit without the tree, or a tree of only the root, has no surfaces: the switch is hidden and the views show everything
 // (what this window cannot see does not exist here). A surface's sessions are the session nodes below its group; the Sessions
 // tree shows those, and opens one through its own path.
 

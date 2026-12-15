@@ -443,8 +443,11 @@ func sayBatch(ctx context.Context, cfg *config.Config, r *binaries.Runner, preps
 	}
 	if commit == nil {
 		commit = func(ctx context.Context, paths []string, said []saidText) (*Pending, string, error) {
-			_, warning, perr := persistStrictWarned(ctx, cfg, paths, batchMessage(len(said), said))
+			_, warning, recordsPending, perr := persistStrictWarned(ctx, cfg, paths, batchMessage(len(said), said))
 			pending, err := PendingIfBusy(perr, fmt.Sprintf("the %d claims", len(said)))
+			if pending == nil && err == nil {
+				pending = recordsPending // what the plankton branch still lacks (ADR-034)
+			}
 			return pending, warning, err
 		}
 	}
@@ -452,7 +455,7 @@ func sayBatch(ctx context.Context, cfg *config.Config, r *binaries.Runner, preps
 	if err != nil {
 		return nil, refuseStored(stored, nil, StoreCode(err), "", "git commit/push of the claim registry failed: %v", err)
 	}
-	out.Pending = pending
+	out.Pending = pending // store.busy, else what the plankton branch still lacks (ADR-034): commit answers which
 
 	// Confirmed by querying them back, once per subject, as say does for one: in this repository's own
 	// registry, where they were written, opened once (T12).

@@ -1,13 +1,17 @@
-// cockpit-shim stands in for a tool (nmfe75, execute …) in a calling environment (ADR-014):
-// installed under the tool's name ahead of it on PATH, it is that tool. It holds no key and no
-// registry. It collects the call — its arguments as the key sees them, and the files it reads —
-// hands it to the cockpit's dispatcher outside this environment, and puts back what comes back:
-// the output files, stdout, stderr and the exit code. Whether the dispatcher answered from a record
-// or ran the tool in its own environment, it says on stderr.
+// cockpit-asif is asif, the cockpit's tool shim (ADR-014): it stands in for a tool (nmfe75, execute …) in
+// a calling environment. Installed under the tool's name ahead of it on PATH, it is that tool. It holds no
+// key and no registry. It collects the call (its arguments as the key sees them, and the files it reads),
+// hands it to the cockpit's dispatcher outside this environment (`cockpit asif serve`), and puts back what
+// comes back: the output files, stdout, stderr and the exit code. Whether the dispatcher answered from a
+// record or ran the tool in its own environment, it says on stderr.
 //
-//	KTON_SHIM        where the dispatcher answers: unix:/path/to.sock or http://127.0.0.1:PORT
-//	KTON_SHIM_TOKEN  a bearer token, when the listener asks for one (ktonwatch)
-//	KTON_SHIM_COLLECTOR  how inputs are found: files or nonmem (default: nonmem for nmfe*, else files)
+//	KTON_ASIF            where the dispatcher answers: unix:/path/to.sock or http://127.0.0.1:PORT
+//	KTON_ASIF_COLLECTOR  how inputs are found: files or nonmem (default: nonmem for nmfe*, else files)
+//
+// They were KTON_SHIM and KTON_SHIM_COLLECTOR before asif. The old names are not read: KTON_SHIM is also
+// the recorder's tracer library (recorder/r/kton-R), and a library path taken for a dispatcher would send
+// the call nowhere. The dispatcher asks for no token, and asif sends none (MH 02.12.: no security
+// infrastructure in kton; a fence around the socket is the one who mounts it).
 package main
 
 import (
@@ -54,8 +58,8 @@ func main() {
 	// First, before anything starts a child: no tool this starts inherits a key passphrase (ADR-021 section 2.3).
 	keys.TakeEnvPassphrase()
 	tool := filepath.Base(os.Args[0])
-	if tool == "cockpit-shim" {
-		fmt.Fprintln(os.Stderr, "cockpit-shim: install it under a tool's name (nmfe75, execute …) ahead of the tool on PATH; see ADR-014")
+	if tool == "cockpit-asif" || tool == "cockpit-shim" {
+		fmt.Fprintf(os.Stderr, "%s: install it under a tool's name (nmfe75, execute …) ahead of the tool on PATH; see ADR-014\n", tool)
 		os.Exit(2)
 	}
 	code, err := run(tool)
@@ -67,9 +71,9 @@ func main() {
 }
 
 func run(tool string) (int, error) {
-	endpoint := os.Getenv("KTON_SHIM")
+	endpoint := os.Getenv("KTON_ASIF")
 	if endpoint == "" {
-		return 0, fmt.Errorf("KTON_SHIM is not set: no dispatcher to hand the call to")
+		return 0, fmt.Errorf("KTON_ASIF is not set: no dispatcher to hand the call to (it was KTON_SHIM before asif)")
 	}
 	cwd, err := os.Getwd()
 	if err != nil {
@@ -84,7 +88,7 @@ func run(tool string) (int, error) {
 	if rel == "." {
 		rel = ""
 	}
-	collector := os.Getenv("KTON_SHIM_COLLECTOR")
+	collector := os.Getenv("KTON_ASIF_COLLECTOR")
 	if collector == "" {
 		collector = "files"
 		if strings.HasPrefix(tool, "nmfe") {
@@ -144,9 +148,6 @@ func send(endpoint string, call toolCall) (*toolResult, error) {
 		return nil, err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	if tok := os.Getenv("KTON_SHIM_TOKEN"); tok != "" {
-		req.Header.Set("Authorization", "Bearer "+tok)
-	}
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("the dispatcher at %s does not answer: %w", endpoint, err)

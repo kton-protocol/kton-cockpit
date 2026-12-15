@@ -132,7 +132,7 @@
   }
   function planSummary(todo) {
     if (plan === "pending") return `<span class="plan-sum"><span class="spin"></span> checking ${improve ? "improve" : "kton"} …</span>`;
-    if (!improve) { const v = todo.flatMap((c) => planOf(c)).filter((p) => p.action === "version").length; return v ? `<span class="plan-sum">In kton: ${v} new version${v > 1 ? "s" : ""}, based on the previous one</span>` : ""; }
+    if (!improve) { const v = todo.flatMap((c) => planOf(c)).filter((p) => p.action === "version" && !p.unlinked).length; return v ? `<span class="plan-sum">In kton: ${v} new version${v > 1 ? "s" : ""}, based on the previous one</span>` : ""; }
     if (!plan) return "";
     if (plan.error) return `<span class="muted plan-sum" title="${esc(plan.error)}">improve preview not available</span>`;
     const n = {};

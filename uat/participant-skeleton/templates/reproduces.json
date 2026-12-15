@@ -4,6 +4,7 @@
   "predicate": "https://kton.dev/v/reproduces",
   "fields": {
     "level":        {"type": "enum", "required": true, "values": ["L0", "L1", "L2"]},
-    "reproducedBy": {"type": "ref",  "required": true}
+    "reproducedBy": {"type": "ref",  "required": true},
+    "normalizer":   {"type": "ref",  "required": false}
   }
 }

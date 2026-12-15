@@ -222,6 +222,9 @@ func doctor(e doctorEnv) doctorReport {
 		if c, ok := branchScopeCheck(e, p.Project); ok {
 			add(c)
 		}
+		if c, ok := versionLinkCheck(e, p.Project); ok {
+			add(c)
+		}
 	}
 
 	r.Answer = answer(r)
@@ -489,6 +492,38 @@ func branchScopeCheck(e doctorEnv, project string) (doctorCheck, bool) {
 	default:
 		c.Verdict, c.Reason = "no", "claims said here go to the repository's shared scope, not the branch's"
 		c.Fix = `add "claims": {"defaultScope": "branch"} to .kton/cockpit.config.json (cockpit init writes it for a new git repository)`
+	}
+	return c, true
+}
+
+// versionLinkCheck (storytelling 15.12.): the story editor links a new version of a published step to the one
+// before by a based-on claim, which needs the based-on template here; cockpit init does not write it. Git
+// repositories only: improve keeps versions as child steps itself.
+func versionLinkCheck(e doctorEnv, project string) (doctorCheck, bool) {
+	c := doctorCheck{Area: "publish", Item: "a new version is linked to the one before (based-on)"}
+	b, err := e.readFile(filepath.Join(project, ".kton", "cockpit.config.json"))
+	var raw struct {
+		Repo struct {
+			Mode string `json:"mode"`
+		} `json:"repo"`
+		Claims struct {
+			AllowedTemplates []string `json:"allowedTemplates"`
+		} `json:"claims"`
+	}
+	if err == nil {
+		err = json.Unmarshal(b, &raw)
+	}
+	tpl := filepath.Join(project, ".kton", "templates", "based-on.json")
+	switch {
+	case err != nil:
+		c.Verdict, c.Reason = "no", ".kton/cockpit.config.json cannot be read: "+err.Error()
+	case raw.Repo.Mode != "" && raw.Repo.Mode != "git":
+		return c, false
+	case contains(raw.Claims.AllowedTemplates, "based-on") && e.exists(tpl):
+		c.Verdict, c.Reason = "works", "the based-on template is here and allowed: publishing a new version from the story editor links it"
+	default:
+		c.Verdict, c.Reason = "no", "a new version is published, but not linked to the one before: the based-on template is not here or not allowed"
+		c.Fix = `put the based-on template in .kton/templates/based-on.json (as recorder/demo/program/templates/based-on.json) and add "based-on" to claims.allowedTemplates`
 	}
 	return c, true
 }

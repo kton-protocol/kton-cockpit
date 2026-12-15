@@ -78,7 +78,7 @@ func (b mapBackend) Story(_ context.Context, root, id string) (StepWords, error)
 // to the foton it was published as, so a person reads the ids the publisher and others use (T7, T18).
 func TestTheStoryNamesThePublishersIDOfEveryRecordItMentions(t *testing.T) {
 	ctx := context.Background()
-	steps := []storyStep{{ID: "sha256:run2", StepBasedOn: "sha256:run1",
+	steps := []storyStep{{ID: "sha256:run2", StepBasedOn: "sha256:run1", SaidBasedOn: []string{"sha256:run0"},
 		Inputs: []storyInput{{Path: "data/derived/pk_obs.csv", Used: "sha256:eda1", Here: "sha256:eda2"}}}}
 	SetResolver(fakeBackend{})
 	if got := publishedAs(ctx, t.TempDir(), steps); got != nil {
@@ -86,11 +86,12 @@ func TestTheStoryNamesThePublishersIDOfEveryRecordItMentions(t *testing.T) {
 	}
 	SetResolver(mapBackend{published: map[string]string{
 		"sha256:run2": "sha256:pub-run2", "sha256:run1": "sha256:pub-run1", "sha256:eda1": "sha256:pub-eda1",
+		"sha256:run0": "sha256:pub-run0",
 		"sha256:eda2": "sha256:eda2", // published as itself: nothing to say
 	}})
 	defer SetResolver(nil)
 	got := publishedAs(ctx, t.TempDir(), steps)
-	want := map[string]string{"sha256:run2": "sha256:pub-run2", "sha256:run1": "sha256:pub-run1", "sha256:eda1": "sha256:pub-eda1"}
+	want := map[string]string{"sha256:run2": "sha256:pub-run2", "sha256:run1": "sha256:pub-run1", "sha256:eda1": "sha256:pub-eda1", "sha256:run0": "sha256:pub-run0"}
 	if len(got) != len(want) {
 		t.Fatalf("publishedAs = %v, want %v", got, want)
 	}

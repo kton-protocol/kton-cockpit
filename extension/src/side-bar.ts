@@ -345,7 +345,7 @@ export interface SideBarDeps {
 
 /** What the side bar needs of the session tabs (src/sessions/open-tabs.ts). */
 export interface SessionTabs {
-  /** whether this cockpit can open a session in a tab (feature session-open) */
+  /** whether this cockpit can open a session in a tab (feature session.open) */
   available(): boolean;
   isOpen(session: string): boolean;
   open(session: string, lane: string): Promise<void>;

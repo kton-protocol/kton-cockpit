@@ -1,5 +1,5 @@
 // Package recordermod is the recorder's check-out module: `cockpit recorder <command>` (ADR-011, section 5,
-// built like recorder/sessionmod). It brings another person's published step into this checkout, says
+// built like cockpit/sessionmod). It brings another person's published step into this checkout, says
 // where every file here came from, and puts a checked-out step back. It reaches the core only through its
 // Go API (Ask, Foton, FetchFoton, Status, Persist) and never signs anything: the commit a check-out makes
 // carries files, not claims.

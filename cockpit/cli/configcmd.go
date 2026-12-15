@@ -205,7 +205,7 @@ func configOverview(cfg *config.Config, cfgPath string) {
 	row("federation.sources", orDefault(strings.Join(srcs, ", "), "none"), "cockpit federation")
 	row("index.kind", r.Index.KindOrDefault(), "")
 	row("claims.allowedTemplates", strings.Join(r.Claims.AllowedTemplates, ", "), "")
-	row("reproduction.requiredLevel", orDefault(r.Reproduction.RequiredLevel, "L0"), "")
+	row("reproduction.requiredLevel", orDefault(r.Reproduction.RequiredLevel, "absent: L0 and L1 both recorded"), "")
 	row("union.publish", on(r.Union.Publish), "")
 	row("anchor.enabled", on(r.Anchor.Enabled), "")
 	fmt.Println("\nchange one:  cockpit config <key> <value>     e.g. cockpit config persist.share off")

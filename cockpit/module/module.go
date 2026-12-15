@@ -59,9 +59,6 @@ type Module struct {
 	// refused with identity.locked there.
 	OneShot bool
 	Words   fs.FS // templates/<name>.json and queries/<name>.rq; nil when it brings none
-	// Guard decides whether a request at the door may be answered (ADR-019 section 4); nil: the module
-	// guards nothing. Decide asks every module's guard.
-	Guard func(ctx context.Context, r Request) Decision
 	// Notes are lines `cockpit doctor` says about the module, for the repository at dir.
 	Notes func(ctx context.Context, dir string) []string
 	// Methods are the methods `cockpit serve` answers besides the core's ("run/list"), for the repository at dir.

@@ -564,9 +564,10 @@ func (c *Cockpit) Publish(ctx context.Context, in PublishRequest) (*PublishResul
 	// The batch writes the union and calls commit once its claims are stored; a batch refused before that,
 	// or whose every claim was a repeat, leaves the foton to the commit below.
 	var (
-		finalRev  backend.Revision
-		pending   *Pending
-		committed bool
+		finalRev       backend.Revision
+		pending        *Pending // the commit met the repository's lock (store.busy)
+		recordsPending *Pending // what the plankton branch still lacks (ADR-034)
+		committed      bool
 		said      *SayBatchResult
 		claimsErr error
 	)
@@ -577,10 +578,13 @@ func (c *Cockpit) Publish(ctx context.Context, in PublishRequest) (*PublishResul
 		said, claimsErr = sayBatch(ctx, cfg, r, claims, claimsReady, false,
 			func(ctx context.Context, paths []string, _ []saidText) (*Pending, string, error) {
 				committed = true
-				rev, warning, perr := persistWarned(ctx, cfg, append([]string{config.Rel("plankton")}, paths...), stepMessage("kton", in.Heading, in.Cmd, words))
-				finalRev = rev
+				rev, warning, records, perr := persistWarned(ctx, cfg, append([]string{config.Rel("plankton")}, paths...), stepMessage("kton", in.Heading, in.Cmd, words))
+				finalRev, recordsPending = rev, records
 				var err error
 				pending, err = PendingIfBusy(perr, "the record "+fotonID+" and its claims")
+				if pending == nil && err == nil {
+					return recordsPending, warning, nil // the batch answers it as a say does (ADR-034)
+				}
 				return pending, warning, err
 			})
 		if committed && claimsErr != nil {
@@ -616,7 +620,7 @@ func (c *Cockpit) Publish(ctx context.Context, in PublishRequest) (*PublishResul
 		// commit — unavoidable, since authoring happens between the two — but the bytes are identical
 		// in both, so they resolve either way.
 		var perr error
-		finalRev, perr = Persist(ctx, cfg, registryPaths, stepMessage("kton", in.Heading, in.Cmd, words))
+		finalRev, recordsPending, perr = PersistRecords(ctx, cfg, registryPaths, stepMessage("kton", in.Heading, in.Cmd, words))
 		if pending, err = PendingIfBusy(perr, "the record "+fotonID); err != nil {
 			return nil, Refuse(StoreCode(err), "", "git commit/push of the registry failed: %v", err)
 		}
@@ -659,6 +663,11 @@ func (c *Cockpit) Publish(ctx context.Context, in PublishRequest) (*PublishResul
 	}
 	if said != nil {
 		out.Claims = said.Claims
+	}
+	if pending == nil {
+		// The record is on this branch; what the plankton branch still lacks (ADR-034) is pending there, and
+		// changes neither persisted nor shared, which are about this branch.
+		out.Pending = recordsPending
 	}
 	out.UndeclaredChanges = undeclared
 	if anchored.RekorUUID != "" {

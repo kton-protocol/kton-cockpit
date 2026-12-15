@@ -295,7 +295,7 @@ export class Workbench {
       identityLine: async () => (hasKey(this.identity.person) && hasKey(this.identity.agent) ? (await this.identityShown()).text : undefined),
       ...(this.host.hostActions ? { host: this.host.hostActions } : {}),
     }, cfg.vendoredViewers, cfg.builtinPackage);
-    // a session opened in a tab (11.12.): only with a host that opens tabs and a cockpit that lists session-open
+    // a session opened in a tab (11.12.): only with a host that opens tabs and a cockpit that lists session.open
     if (host.sessionTab && this.t.sessionOpen) {
       const sessionTab = host.sessionTab.bind(host);
       this.tabs = new OpenTabs(

@@ -407,7 +407,7 @@ export class CliTransport implements Transport {
     return this.pullJsonKnown;
   }
   private sessionOpenKnown: Promise<boolean> | undefined;
-  /** Whether this cockpit lists the feature word session-open (asked once). */
+  /** Whether this cockpit lists the feature word session.open (asked once). */
   sessionOpenAvailable(): Promise<boolean> {
     // a module cannot add a feature word yet (cockpit-runtime 11.12.): the word, else the line "cockpit session open" in `session help`
     this.sessionOpenKnown ??= this.readVersion().then(
@@ -417,7 +417,7 @@ export class CliTransport implements Transport {
     return this.sessionOpenKnown;
   }
   private async sessionCall<T>(args: readonly string[], check: (v: unknown) => T, silent?: { readonly value: T }): Promise<Outcome<T>> {
-    if (!(await this.sessionOpenAvailable())) return { ok: false, refusal: { code: SESSION_OPEN_UNAVAILABLE, reason: "this cockpit cannot open a session in a tab (no feature session-open)" } };
+    if (!(await this.sessionOpenAvailable())) return { ok: false, refusal: { code: SESSION_OPEN_UNAVAILABLE, reason: "this cockpit cannot open a session in a tab (no feature session.open)" } };
     try {
       return await this.outcome(["session", ...args], check, silent);
     } catch (e) {
