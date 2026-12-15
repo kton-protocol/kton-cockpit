@@ -8,6 +8,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/kton-protocol/kton-cockpit/cockpit"
@@ -139,11 +140,20 @@ func basedOnNames(file string) []string {
 func versionsOfRun(ctx context.Context, c *cockpit.Cockpit, root string, man []entry, dir, run string) ([]string, string) {
 	var ids, hows []string
 	for d := dir; ; d = path.Dir(d) {
-		lst := path.Clean(path.Join(d, run+".lst"))
-		if !strings.HasPrefix(lst, "../") && lst != ".." {
+		// the run beside the model (models/run2.lst), or in a folder of its own beside it, the layout New run
+		// and PsN make (model/pk/run3/run3.lst for model/pk/run5/run5.ctl; the THEO-101 demo, 15.12.)
+		for _, lst := range []string{path.Clean(path.Join(d, run+".lst")), path.Clean(path.Join(d, run, run+".lst"))} {
+			if strings.HasPrefix(lst, "../") || lst == ".." {
+				continue
+			}
 			if h, err := fileHash(filepath.Join(root, filepath.FromSlash(lst))); err == nil {
 				got, how := versionsAt(ctx, c, man, lst, h)
-				ids, hows = append(ids, got...), append(hows, how)
+				for _, id := range got {
+					if !slices.Contains(ids, id) {
+						ids = append(ids, id)
+					}
+				}
+				hows = append(hows, how)
 			}
 		}
 		if d == "." || d == "/" || d == "" {
