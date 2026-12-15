@@ -404,3 +404,21 @@ func TestDefaultScope_AnotherValueIsRefusedAtLoad(t *testing.T) {
 		t.Errorf("want claims.defaultScope \"main\" refused, got %v", err)
 	}
 }
+
+// A scope the cockpit seeds keeps no store root above it: it writes through the kernel's Registry.Add, so
+// the store holds no objects/.root and the scope's context walk ends at its seed (SPEC §9.6; kton-review on
+// #657).
+func TestScope_ACockpitSeededScopeHasNoRootAbove(t *testing.T) {
+	r := branchScopeRepo(t, true)
+	out, err := branchSay(t, "a", "")
+	if err != nil || out.Chain == nil || !out.Chain.Seeded {
+		t.Fatalf("want the first say to seed the branch scope: %+v %v", out, err)
+	}
+	if _, err := os.Stat(filepath.Join(r.Root, ".kton", "nekton", "objects", ".root")); !os.IsNotExist(err) {
+		t.Errorf("the cockpit's store holds a root: %v", err)
+	}
+	v := askSeal(t, out.Chain.Scope)
+	if v.Parent != "" || len(v.Context) != 0 {
+		t.Errorf("want no parent and no context above a cockpit-seeded scope, got parent %q context %+v", v.Parent, v.Context)
+	}
+}

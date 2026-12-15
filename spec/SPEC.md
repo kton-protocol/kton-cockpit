@@ -1700,7 +1700,7 @@ package's.
 
 > **Checked by:** `TestScopeSeed_RefusesANameAnInstallScopeCouldHave`.
 
-> **Checked by:** `TestScope_ASeedFromASourceIsVerifiedAndCarriesItsContext`,
+> **Checked by:** `TestScope_ASeedFromASourceIsVerifiedAndCarriesItsContext`, `TestScope_ACockpitSeededScopeHasNoRootAbove`,
 > `TestScope_AnUntrustedSeedFromASourceSaysNothingItClaims`.
 
 Every claim an answer carries that names a scope MUST carry, beside `scope` (the seed's id), `scopeLabel`: the
