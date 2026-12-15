@@ -61,3 +61,23 @@ func TestShellPublish_TakesClaimsWithSet(t *testing.T) {
 		t.Errorf("message:\n%s\nwant:\n%s", msg, want)
 	}
 }
+
+// A ray takes no heading: publish's JSON form with kind ray and a heading is refused as an argument, exit 2,
+// and nothing is committed (SPEC §7.4; kton-review on #671).
+func TestShellPublish_ARayWithAHeadingIsRefused(t *testing.T) {
+	r := testrepo.New(t)
+	r.Write(t, "data/out.csv", "a\n2\n")
+	head := r.HeadSHA(t)
+	stdout, stderr, code := r.CockpitSplit(t, "publish",
+		`{"kind":"ray","heading":"fit the model","ray":{"refs":["data/out.csv"],"dir":"packages/x"}}`)
+	var ref struct {
+		Code   string `json:"code"`
+		Reason string `json:"reason"`
+	}
+	if code != 2 || json.Unmarshal([]byte(stdout), &ref) != nil || ref.Code != "argument" || !strings.Contains(ref.Reason, "heading") {
+		t.Errorf("a ray with a heading: want exit 2, refused (argument) naming the heading; exit %d:\n%s\n%s", code, stdout, stderr)
+	}
+	if got := r.HeadSHA(t); got != head {
+		t.Errorf("a refused ray publish committed: %s", got)
+	}
+}

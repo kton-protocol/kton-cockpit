@@ -102,7 +102,7 @@ func cmdStory(ctx context.Context, args []string) error {
 		}
 		s.Steps = append(s.Steps, step(ctx, c, root, f, role))
 	}
-	for _, id := range producers(ctx, c, h) {
+	for _, id := range checkedOutFirst(ctx, c, root, s.Path, h, producers(ctx, c, h)) {
 		add(id, "made")
 	}
 	for _, id := range users(ctx, c, h, false) {
@@ -155,7 +155,7 @@ func cmdStory(ctx context.Context, args []string) error {
 			fmt.Printf("      said in    %s\n", strings.Join(st.Scopes, ", "))
 		}
 		for _, r := range st.Reproductions {
-			fmt.Printf("      %s\n", reproductionLine(r))
+			fmt.Printf("      %s  (from the step)\n", reproductionLine(r)) // the backend's state, not a signed claim
 		}
 		for _, in := range st.Inputs {
 			line := fmt.Sprintf("      in %s", in.Path)
@@ -350,4 +350,26 @@ func reproductionLine(r Reproduction) string {
 		line += " (" + strings.Join(r.Differs, ", ") + ")"
 	}
 	return line
+}
+
+// checkedOutFirst puts first, of the steps that made these bytes, the one the check-out manifest says this file
+// came from (the record it is here as): several steps may have made the same bytes (a version and a rerun based
+// on it, in one shared improve root), and the story's first maker is the one this file was brought as.
+func checkedOutFirst(ctx context.Context, c *cockpit.Cockpit, root, rel, hash string, ids []string) []string {
+	es, err := readManifest(root)
+	if err != nil || len(ids) < 2 {
+		return ids
+	}
+	want := ""
+	for _, e := range es {
+		if e.Path == rel && e.Hash == hash {
+			want = resolveID(ctx, c, e.Version)
+		}
+	}
+	for i, id := range ids {
+		if id == want && i > 0 {
+			return append([]string{id}, append(append([]string{}, ids[:i]...), ids[i+1:]...)...)
+		}
+	}
+	return ids
 }

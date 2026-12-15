@@ -821,7 +821,8 @@ takes no heading (`argument`). `version --json` and serve's `initialize` list th
 > `TestPublish_ClaimsAboutTheFotonGoInItsCommit`, `TestPublish_WithoutClaimsTheFotonCommitHasNoBody`,
 > `TestStepMessage_HeadsTheStepWithItsFirstWords`, `TestStepMessage_AHeadingHeadsTheStepAndEveryClaimIsABlock`,
 > `TestPublish_AHeadingHeadsBothCommits`, `TestMCPWire_PublishTakesClaims`, `TestShellPublish_TakesClaimsWithSet`,
-> `TestVersionAndServe_ListThePublishWords`.
+> `TestVersionAndServe_ListThePublishWords`, `TestPublish_ARayWithAHeadingIsRefused`,
+> `TestShellPublish_ARayWithAHeadingIsRefused`.
 
 If the repository does not persist (§12.1), there is no revision and the cockpit MUST return no
 locators. It MUST NOT pin them to the current head: a locator naming a revision that does not contain
@@ -1446,6 +1447,7 @@ child of one's own under it (`scope seed <name> --parent <id>`).
 > **Checked by:** `TestSay_AHeadAnotherKeySignedIsNamedAndTheClaimStillStored`,
 > `TestSayBatch_AnotherWritersHeadIsNamedOncePerScope`, `TestSay_AHeldClaimSaysItWaitsOnTheOtherWritersHead`,
 > `TestReview696_HeadSignerIsNotTheDeclaredKeyID`, `TestSay_AHeadATrustedColleagueSignedNamesThatKey`,
+> `TestSayBatch_AnUntrustedWritersHeadIsNamedByItsDeclaredKeyID`, `TestSayBatch_AHeldClaimsWarningNamesTheDeclaredKeyID`,
 > `TestShellSay_AnotherWritersHeadIsOneLineOnStderr`, `TestSay_AChildScopePerWriterNamesNoOtherWriter`,
 > `TestSay_AScopeIDSeededElsewhereIsRefusedNamingHowToNameIt`,
 > `TestScope_AScopeSeededInASourceIsNamedOrHasAChildSealedByName`.

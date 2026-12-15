@@ -3,6 +3,7 @@ package cockpit
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -416,5 +417,22 @@ func TestPublish_AHeadingHeadsBothCommits(t *testing.T) {
 	}
 	if got := message(t, r, "HEAD~1"); got != "files: "+words {
 		t.Errorf("files commit:\n%s", got)
+	}
+}
+
+// A ray takes no heading: a heading heads a step's commits, and a ray has none of its own. A ray given one is
+// refused as an argument before anything is written (SPEC §7.4; kton-review on #671).
+func TestPublish_ARayWithAHeadingIsRefused(t *testing.T) {
+	r := describesRepo(t)
+	stepFiles(t, r)
+	head := r.HeadSHA(t)
+	_, err := New(Start{}).Publish(context.Background(), PublishRequest{Kind: "ray", Heading: "fit the model",
+		Ray: &RayPublish{Refs: []string{"data/out.csv"}, Dir: "packages/x"}})
+	var ref *Refusal
+	if !errors.As(err, &ref) || ref.Code != "argument" || !strings.Contains(ref.Reason, "heading") {
+		t.Fatalf("a ray with a heading: want refused (argument) naming the heading, got %v", err)
+	}
+	if got := r.HeadSHA(t); got != head {
+		t.Errorf("a refused ray publish committed: %s", got)
 	}
 }
