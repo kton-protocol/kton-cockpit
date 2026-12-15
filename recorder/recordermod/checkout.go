@@ -464,15 +464,26 @@ func apply(ctx context.Context, c *cockpit.Cockpit, root string, p *plan, o *opt
 			if w.Action != "unchanged" {
 				written = append(written, w.To)
 			}
+			was := map[string]string{"unchanged": "same"}[w.Action]
 			if w.Action == "replaced" {
 				replaced = append(replaced, w.To)
+				// what --take replaced is kept until this check-out is put back (checkout --remove)
+				if h, err := fileHash(filepath.Join(saved, w.To)); err == nil {
+					if err := os.MkdirAll(wasDir(root), 0o755); err != nil {
+						return undo(err)
+					}
+					if err := copyFile(filepath.Join(saved, w.To), wasCopy(root, h)); err != nil {
+						return undo(fmt.Errorf("recorder "+verb+": keeping what %s was: %w", w.To, err))
+					}
+					was = h
+				}
 			}
 			from := f // the step the file came from: its group, or the step that produced it (restore)
 			if pl := p.files[w.Path]; pl != nil && pl.from != nil {
 				from = pl.from
 			}
 			step, tree := stepOf(ctx, root, from.ID)
-			manifest = append(manifest, entry{Path: w.Path, Step: step, Version: from.ID, Hash: w.Hash, When: when, Tree: tree, Call: from.Cmd, FeedAt: feedAt, By: []string{p.root.ID}})
+			manifest = append(manifest, entry{Path: w.Path, Step: step, Version: from.ID, Hash: w.Hash, When: when, Tree: tree, Call: from.Cmd, FeedAt: feedAt, By: []string{p.root.ID}, Was: was})
 			fmt.Printf("%-9s %s  (%s)\n", w.Action, w.Path, short(fid))
 		}
 	}
@@ -865,6 +876,9 @@ func remove(ctx context.Context, c *cockpit.Cockpit, ids []string) error {
 	}
 	// What was run here on these bytes: those steps lose their input in this checkout.
 	for _, e := range drop {
+		if e.Was != "" { // it stays, or what was here comes back: nothing here loses its input
+			continue
+		}
 		for _, u := range users(ctx, c, e.Hash, true) {
 			if versions[u] || gone[u] {
 				continue
@@ -879,6 +893,19 @@ func remove(ctx context.Context, c *cockpit.Cockpit, ids []string) error {
 	var removed []string
 	for _, e := range drop {
 		full := filepath.Join(root, e.Path)
+		switch {
+		case e.Was == "same": // it was here before with these bytes: the check-out wrote nothing, nothing goes
+			fmt.Printf("left      %s  (%s): it was here before the check-out\n", e.Path, short(e.Version))
+			continue
+		case strings.HasPrefix(e.Was, "sha256:"): // --take replaced it: what was here comes back
+			if err := copyFile(wasCopy(root, e.Was), full); err != nil {
+				return fmt.Errorf("recorder checkout --remove: %s cannot be put back as it was (%s): %w; nothing more was changed", e.Path, short(e.Was), err)
+			}
+			os.Remove(wasCopy(root, e.Was))
+			removed = append(removed, e.Path)
+			fmt.Printf("restored  %s  (as it was before %s)\n", e.Path, short(e.Version))
+			continue
+		}
 		if err := os.Remove(full); err != nil && !os.IsNotExist(err) {
 			return err
 		}
