@@ -127,7 +127,8 @@ remote before the branch's files are shared; their locators name commits not yet
 ## Not decided here
 
 - D3 (package nekton): dropped by MH 15.12.; nothing travels with a package's fotons but the fotons.
-- D5 (the read list signed in main): open, MH's.
+- D5 (the read list): decided by MH 15.12. without a list signed in main: lane claims for lanes (ADR-035, 58af3812),
+  member claims for recorder users (b7e45dc3), each read through the reader's tiers. This ADR does not depend on it.
 
 ## Consequences
 
