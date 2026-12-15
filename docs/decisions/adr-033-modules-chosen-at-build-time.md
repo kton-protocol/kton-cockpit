@@ -180,6 +180,13 @@ verification; `indexmod` opens the blob store with `blobstore.Open` (queryrun.go
 become cockpit API calls (a blob store and a package-scope reader the core hands out). The test that lists each
 module's imports against this rule comes with that step and names these three as moving until they have moved.
 
+One module opens kernel stores by design: `mainline` (ADR-034) unions this checkout's records into the plankton
+branch's store in a temporary directory through the plankton kernel (`registry.Open`, `registry.OpenUnion`,
+`blobstore.Open`), as ADR-034 item 2 prescribes ("through the plankton kernel's union", PRINCIPLES 5). It opens
+stores it is writing, not stores it reads answers from, and decides no trust. The rule is therefore: a module
+never opens a store to read records or decide trust on its own; a writer that unions stores (mainline) does it
+through the kernel, and the import test names it as allowed.
+
 ### 2 The build configuration: a catalog in the repository, flags or a file per build
 
 **The catalog** is one checked-in file, `cockpit/buildgen/catalog.json`, embedded into the generator. It lists
