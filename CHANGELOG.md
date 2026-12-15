@@ -27,6 +27,9 @@
 
 ### Changed
 
+- **kton v0.5.7** (plankton, nekton, kton; root and `recorder/`): `vocab.Reproduces`, `vocab.QualifiesAs` and
+  `vocab.ConventionTerms()` (the IRIs the cockpit wrote already), and kton SPEC §9's reproduction claim (subject,
+  reproducedBy, level, and at L1 normalizer). No validity, store-format or API change the cockpit meets.
 - **asif** (MH 15.12., ADR-014, SPEC §10.4): the cockpit's tool shim is called asif. The dispatcher is
   `cockpit asif serve`, the binary `cockpit-asif` (`cmd/cockpit-asif`; no release or install script built
   `cmd/cockpit-shim`, so the directory moved with the name), the Go package `cockpit/asif` (was
@@ -69,7 +72,7 @@
   `"normalizer": {"type": "ref", "required": false}` to `.kton/templates/reproduces.json`. L0 is unchanged.
   `SayIn` refuses `reproduces` (`argument`). Reading warns, never refuses: an `about`/`by` answer keeps an
   ill-formed reproduction, sets `illFormed` on its record, marks its line and names it in `warnings`.
-  `cockpit.ReproducesPredicate` names the predicate until the pinned kton (v0.5.6) exports `vocab.Reproduces`.
+  `cockpit.ReproducesPredicate` is kton's `vocab.Reproduces`; the cockpit mints no IRI for it.
 - **serve's events label a scope only from a verified seed** (SPEC §12.5): `events/said` (and `indexMoved`'s
   `scopes`) took a scope's `label` from its seed's name without verifying the seed against this repository's
   tiers, so an untrusted seed's name reached the events. The label now follows the rule of an answer's

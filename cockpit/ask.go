@@ -16,6 +16,8 @@ import (
 	"github.com/kton-protocol/kton-cockpit/internal/scope"
 	"github.com/kton-protocol/kton-cockpit/internal/trace"
 	"github.com/kton-protocol/kton-cockpit/internal/verify"
+
+	"kton.dev/plankton/vocab"
 )
 
 // AskRequest is cockpit_ask's argument shape — the "fragen" verb: query the graph. Filter can only
@@ -497,9 +499,9 @@ func askClaims(ctx context.Context, cfg *config.Config, r binaries.Reader, in As
 	}, nil
 }
 
-// ReproducesPredicate is the predicate of a reproduction claim, nk:reproduces (kton SPEC §9). kton exports
-// it as vocab.Reproduces after v0.5.6, the version this module pins; until the pin moves it is named here.
-const ReproducesPredicate = "https://kton.dev/v/reproduces"
+// ReproducesPredicate is the predicate of a reproduction claim, nk:reproduces (kton SPEC §9): kton's own
+// vocab.Reproduces (kton v0.5.7), not an IRI the cockpit mints.
+const ReproducesPredicate = vocab.Reproduces
 
 // illFormedReproduction says why c, a reproduces claim, is one a conforming reader rejects (kton SPEC §9,
 // kton #362): it carries no level, or it is at L1 and names no normalizer it was compared under. "" for a
