@@ -41,12 +41,12 @@ const emptyWalk = (shape) =>
 /** One `where` clause against one node. */
 function keeps(G, n, clause) {
     if (clause.has) {
-        const { pred, value } = clause.has;
-        return claimsOf(G, n.id).some((c) => claimMatch(c, pred, value));
+        const { pred, value, fields } = clause.has;
+        return claimsOf(G, n.id).some((c) => claimMatch(c, pred, value, fields));
     }
     if (clause.lacks) {
-        const { pred, value } = clause.lacks;
-        return !claimsOf(G, n.id).some((c) => claimMatch(c, pred, value));
+        const { pred, value, fields } = clause.lacks;
+        return !claimsOf(G, n.id).some((c) => claimMatch(c, pred, value, fields));
     }
     if (clause.attr) {
         const { name, in: allowed } = clause.attr;
@@ -74,7 +74,7 @@ export function run(G, q, { node = null, depth = null, budget = 400 } = {}) {
         for (const t of q.tally || []) {
             const hits = cs.filter((c) => {
                 const vals = t.value == null ? [null] : [].concat(t.value);
-                return vals.some((v) => claimMatch(c, t.pred, v));
+                return vals.some((v) => claimMatch(c, t.pred, v, t.fields));
             });
             // `distinct` is not decoration: corroboration accrues as SIGNERS, never as producer
             // multiplicity - a foton is immutable, so an identical rerun dedups to one producer and

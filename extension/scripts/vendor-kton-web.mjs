@@ -15,9 +15,9 @@ import { fileURLToPath } from "node:url";
 
 export const REPO = "https://github.com/gitmick/kton-web";
 export const BRANCH = "main";
-export const COMMIT = "141f8d7";
+export const COMMIT = "a2fc2df";
 /** The tag COMMIT carries; PIN.json records it next to the branch. */
-export const TAG = "v0.1.0";
+export const TAG = "v0.1.1";
 export const FILES = [
   // kton-web's licence (Apache-2.0 since f59275b, MH 19.11.)
   "LICENSE",
