@@ -2958,6 +2958,10 @@ if (seed.w?.proposal && selected("W")) {
         () => check(true, "the tab runs the program the module named (it printed session-tab-open)"),
         () => check(true, "skipped: the terminal's text is not readable by these locators in this code-server build (the tab is open)"),
       );
+      // session open's env reaches the tab's process, over the login shell's profile (kton-cockpit #655)
+      const envFile = `${WORK}/faults/tab-env`;
+      await waitFor("the tab's program to write the env it got", async () => existsSync(envFile), PT(30000)).catch(() => undefined);
+      check(existsSync(envFile) && readFileSync(envFile, "utf8") === "from-session-open", "the tab's process got the env session open answered (KTON_TAB_PROBE=from-session-open)", "from-session-open", existsSync(envFile) ? readFileSync(envFile, "utf8") : "(no file)");
       const opened = logLines();
       check(/^session take core-1 --as \S+$/.test(opened[0] ?? "") && opened[1] === "session open core-1" && opened.length === 2, "the open took the session as this window and opened it; nothing was released", ["session take core-1 --as <identity>", "session open core-1"], opened);
       await views();
@@ -3027,7 +3031,7 @@ if (seed.w?.proposal && selected("W")) {
       writeTree();
     } finally {
       writeFileSync(rowsFile, rowsBefore);
-      for (const f of [treeFile, on, refuse, slog]) rmSync(f, { force: true });
+      for (const f of [treeFile, on, refuse, slog, `${WORK}/faults/tab-env`]) rmSync(f, { force: true });
       if (wsBefore === undefined) rmSync(wsFile, { force: true });
       else writeFileSync(wsFile, wsBefore);
       await page.waitForTimeout(Math.max(8000, PT(500)));

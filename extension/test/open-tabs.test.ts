@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { OpenTabs, QUICK_EXIT_S, keptWakes, refusedOpenText, type Ended, type OpenedTab, type SessionTabCalls, type TabExit, type TabHost, type TabRecords } from "../src/sessions/open-tabs.js";
-import { endIfMarked, type ProcAccess } from "../src/sessions/end-process.js";
+import { endIfMarked, startOf, startOfStat, type ProcAccess } from "../src/sessions/end-process.js";
 import { parseSessionOpened, sessionHelpHasOpen, sessionRefusal } from "../src/transport/cli.js";
 import { SESSION_OPEN_UNAVAILABLE, cockpitHasSessionOpen, type Outcome, type SessionOpened } from "../src/transport/port.js";
 
@@ -32,7 +32,8 @@ function fake(over: Partial<{ open: Outcome<SessionOpened>; release: Outcome<unk
     warn: (s) => warned.push(s),
     status: (s) => status.push(s),
     log: (l) => logs.push(l),
-    endProcess: (pid, mark) => (ended.push(`${pid} ${mark}`), over.ends?.[pid] ?? "ended"),
+    endProcess: (pid, mark, start) => (ended.push(`${pid} ${mark}${start !== undefined ? ` @${start}` : ""}`), over.ends?.[pid] ?? "ended"),
+    startOf: (pid) => (pid === 4242 ? "9001" : undefined),
     records: { get: () => records, set: (v) => void (records = v) },
   };
   let changes = 0;
@@ -333,7 +334,7 @@ test("the tab's process is remembered in the window while it is open, and forgot
   const f = fake();
   await f.ct.openTab("s-a", "lane-a");
   await settle();
-  assert.deepEqual(f.records(), { "s-a": { pid: 4242, mark: "c0ffee" } });
+  assert.deepEqual(f.records(), { "s-a": { pid: 4242, mark: "c0ffee", start: "9001" } });
   f.tabs[0]?.close();
   await settle();
   await settle();
@@ -380,14 +381,14 @@ test("a window closing ends its open tabs' processes and closes the tabs", async
   await f.ct.openTab("s-a", "lane-a");
   await settle();
   f.ct.dispose();
-  assert.deepEqual(f.ended, ["4242 c0ffee"]);
+  assert.deepEqual(f.ended, ["4242 c0ffee @9001"]);
   assert.equal(f.tabs[0]?.closed, true);
   assert.ok(f.logs.includes("session s-a: the window closes: its tab process 4242 was ended"));
 });
 
 test("ending a remembered process: only while its command line names the conversation", () => {
   const killed: number[] = [];
-  const proc = (lines: Record<number, string>, readable = true): ProcAccess => ({ cmdline: (pid) => lines[pid], readable: () => readable, kill: (pid) => void killed.push(pid) });
+  const proc = (lines: Record<number, string>, readable = true): ProcAccess => ({ cmdline: (pid) => lines[pid], readable: () => readable, kill: (pid) => void killed.push(pid), start: () => "100" });
   const p = proc({ 10: "node\0/usr/bin/agent\0--resume\0c0ffee\0", 11: "vim\0notes-c0ffee\0" });
   assert.equal(endIfMarked(10, "c0ffee", p), "ended");
   assert.equal(endIfMarked(11, "c0ffee", p), "other", "a word containing the id is not the id");
@@ -396,4 +397,53 @@ test("ending a remembered process: only while its command line names the convers
   assert.equal(endIfMarked(10, "", p), "other");
   assert.equal(endIfMarked(10, "c0ffee", proc({ 10: "agent\0c0ffee\0" }, false)), "other", "no /proc: nothing is ended");
   assert.deepEqual(killed, [10]);
+});
+
+test("session open's env (kton-cockpit #655): a map of names to strings goes to the tab; absent or empty: none; anything else is an error", async () => {
+  assert.deepEqual(parseSessionOpened({ ...OPENED, env: { HOME: "/home/x", PATH: "/home/x/bin:/usr/bin" } }), { ...OPENED, env: { HOME: "/home/x", PATH: "/home/x/bin:/usr/bin" } });
+  assert.deepEqual(parseSessionOpened({ ...OPENED, env: {} }), OPENED);
+  assert.deepEqual(parseSessionOpened({ ...OPENED, env: null }), OPENED);
+  assert.deepEqual(parseSessionOpened({ ...OPENED, env: { "BAD NAME": "x", "-x": "y", OK: "z" } }), { ...OPENED, env: { OK: "z" } }, "names that are not variable names are left out");
+  assert.throws(() => parseSessionOpened({ ...OPENED, env: { HOME: 3 } }), /env is not a map/);
+  assert.throws(() => parseSessionOpened({ ...OPENED, env: ["HOME=/x"] }), /env is not a map/);
+  const f = fake({ open: { ok: true, value: { ...OPENED, env: { HOME: "/home/x" } } } });
+  await f.ct.openTab("s-a", "lane-a");
+  assert.deepEqual(f.tabs[0]?.o.env, { HOME: "/home/x" });
+  const g = fake();
+  await g.ct.openTab("s-a", "lane-a");
+  assert.equal(g.tabs[0]?.o.env, undefined, "no env: nothing is set");
+});
+
+test("kton-review 649: on start, a remembered process under a take shown below is ended, not handed back or released", async () => {
+  const f = fake({ records: { "s-b": { pid: 780, mark: "c0ffee" } }, ends: { 780: "gone" } });
+  await f.ct.releaseStale(new Map([["s-b", { by: "window-a", state: "below" }]]));
+  assert.deepEqual(f.calls, []);
+  assert.deepEqual(f.records(), {});
+});
+
+test("a recorded start time goes with the pid to the next start's check", async () => {
+  const f = fake({ records: { "s-left": { pid: 777, mark: "c0ffee", start: "4711" } } });
+  await f.ct.releaseStale(new Map([["s-left", { by: "window-a", state: "held" }]]));
+  assert.deepEqual(f.ended, ["777 c0ffee @4711"]);
+});
+
+test("ending a remembered process: a pid on the same conversation that started at another time is another process, left alone", () => {
+  const killed: number[] = [];
+  let startNow = "4711";
+  const p: ProcAccess = { cmdline: () => "agent\0--resume\0c0ffee\0", readable: () => true, kill: (pid) => void killed.push(pid), start: () => startNow };
+  assert.equal(endIfMarked(10, "c0ffee", p, "1234"), "other");
+  assert.equal(killed.length, 0);
+  assert.equal(endIfMarked(10, "c0ffee", p, "4711"), "ended");
+  assert.equal(endIfMarked(11, "c0ffee", p), "ended", "no start recorded (an older record): the command line alone decides");
+  startNow = "x";
+  assert.deepEqual(killed, [10, 11]);
+  assert.equal(startOf(10, { ...p, readable: () => false }), undefined);
+  assert.equal(startOf(10, { ...p, start: () => "55" }), "55");
+});
+
+test("the start time is field 22 of /proc/<pid>/stat, counted after the name's last parenthesis (a name may hold spaces and parentheses)", () => {
+  const rest = Array.from({ length: 50 }, (_, i) => String(i + 3)).join(" ");
+  assert.equal(startOfStat(`123 (agent) ${rest}`), "22");
+  assert.equal(startOfStat(`123 (a (b) c) ${rest}`), "22");
+  assert.equal(startOfStat("123 (x) S 1"), undefined);
 });

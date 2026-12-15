@@ -34,16 +34,18 @@ export interface TabExit {
 export type Ended = "ended" | "gone" | "other";
 
 /** The tab processes this window remembers, by session: kept in the window's own state, never in a registry. */
-export type TabRecords = Record<string, { pid: number; mark: string }>;
+export type TabRecords = Record<string, { pid: number; mark: string; start?: string }>;
 
 /** What the host does for a tab (VS Code: a terminal in the editor area running the program). */
 export interface TabHost {
-  openTab(o: { title: string; tooltip: string; cwd: string; program: string; args: readonly string[] }): OpenedTab;
+  openTab(o: { title: string; tooltip: string; cwd: string; program: string; args: readonly string[]; env?: Readonly<Record<string, string>> }): OpenedTab;
   warn(text: string): void;
   status(text: string): void;
   log(line: string): void;
   /** End a process if its command line still contains `mark` (the conversation id); never another program on a reused pid. */
-  endProcess?(pid: number, mark: string): Ended;
+  endProcess?(pid: number, mark: string, start?: string): Ended;
+  /** A running process' start time, recorded beside its pid so a reused pid is never taken for it. */
+  startOf?(pid: number): string | undefined;
   /** The window's own record of its tab processes (VS Code: workspace state), so the next start finds what a reload left. */
   records?: { get(): TabRecords; set(v: TabRecords): void };
 }
@@ -74,7 +76,7 @@ export class OpenTabs {
   private readonly open = new Map<string, OpenedTab>();
   private readonly closing = new Set<string>();
   /** the open tabs' processes once known, and when each tab opened */
-  private readonly procs = new Map<string, { pid: number; mark: string }>();
+  private readonly procs = new Map<string, { pid: number; mark: string; start?: string }>();
   private readonly since = new Map<string, number>();
   constructor(
     private readonly calls: () => SessionTabCalls,
@@ -123,14 +125,16 @@ export class OpenTabs {
       return this.host.warn(refusedOpenText(lane, opened.refusal.code, opened.refusal.reason));
     }
     const o = opened.value;
-    const tab = this.host.openTab({ title: lane, tooltip: `${lane} · ${o.program} · ${o.dir}`, cwd: o.dir, program: o.program, args: o.args });
+    const tab = this.host.openTab({ title: lane, tooltip: `${lane} · ${o.program} · ${o.dir}`, cwd: o.dir, program: o.program, args: o.args, ...(o.env ? { env: o.env } : {}) });
     this.open.set(session, tab);
     this.since.set(session, this.now());
     this.host.log(`session ${session}: open in a tab here (${o.program} in ${o.dir})`);
     void tab.pid.then((pid) => {
       if (pid === undefined || this.open.get(session) !== tab) return;
-      this.procs.set(session, { pid, mark: o.id });
-      this.remember(session, { pid, mark: o.id });
+      const start = this.host.startOf?.(pid);
+      const r = { pid, mark: o.id, ...(start !== undefined ? { start } : {}) };
+      this.procs.set(session, r);
+      this.remember(session, r);
       this.host.log(`session ${session}: the tab runs as process ${pid}`);
     }, () => undefined);
     tab.onClosed((exit) => void this.handBack(session, lane, tab, exit));
@@ -174,7 +178,7 @@ export class OpenTabs {
     this.host.log(h.ok ? `session ${session}: handed back to tmux${pid !== undefined ? ` (after process ${pid})` : ""}` : `session ${session}: hand back to tmux was refused: ${h.refusal.reason}`);
   }
 
-  private remember(session: string, r: { pid: number; mark: string }): void {
+  private remember(session: string, r: { pid: number; mark: string; start?: string }): void {
     const all = this.host.records?.get() ?? {};
     this.host.records?.set({ ...all, [session]: r });
   }
@@ -207,7 +211,7 @@ export class OpenTabs {
     // the tab processes a reload left running (a tab is not restored): ended first, so the module's tmux is the only one on the conversation
     for (const [session, r] of Object.entries(left)) {
       if (this.open.has(session)) continue;
-      const ended = this.host.endProcess?.(r.pid, r.mark) ?? "gone";
+      const ended = this.host.endProcess?.(r.pid, r.mark, r.start) ?? "gone";
       this.host.log(`session ${session}: the tab process ${r.pid} a reload left ${ended === "ended" ? "was ended" : ended === "gone" ? "was gone already" : "now runs something else, left alone"}`);
       // the take still held by this window: the closing window did not finish its hand back (a dying window may not even keep
       // its record's removal), so it is done now; waiting on the pid only while it was that tab's (a reused pid is not waited on)
@@ -232,7 +236,7 @@ export class OpenTabs {
   dispose(): void {
     for (const [session, tab] of this.open) {
       const p = this.procs.get(session);
-      const ended = p ? this.host.endProcess?.(p.pid, p.mark) : undefined;
+      const ended = p ? this.host.endProcess?.(p.pid, p.mark, p.start) : undefined;
       if (p && ended) this.host.log(`session ${session}: the window closes: its tab process ${p.pid} ${ended === "ended" ? "was ended" : ended === "gone" ? "was gone already" : "now runs something else, left alone"}`);
       tab.close();
     }

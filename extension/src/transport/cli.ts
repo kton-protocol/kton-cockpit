@@ -736,7 +736,10 @@ export function parseSessionOpened(v: unknown): SessionOpened {
   };
   const args = o?.["args"];
   if (!Array.isArray(args) || !args.every((a): a is string => typeof a === "string")) throw new TransportError("session open: args is not a list of strings", 0, "");
-  return { dir: str("dir"), id: str("id"), program: str("program"), args };
+  const env = o?.["env"];
+  if (env !== undefined && env !== null && (typeof env !== "object" || Array.isArray(env) || !Object.values(env).every((x) => typeof x === "string"))) throw new TransportError("session open: env is not a map of names to strings", 0, "");
+  const vars = env && typeof env === "object" ? Object.fromEntries(Object.entries(env as Record<string, string>).filter(([k]) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(k))) : {};
+  return { dir: str("dir"), id: str("id"), program: str("program"), args, ...(Object.keys(vars).length ? { env: vars } : {}) };
 }
 
 /** The session module's no (an error line "cockpit: session.<code>: <reason>" on stderr) as a refusal; anything else is not one. */

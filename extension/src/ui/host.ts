@@ -141,9 +141,11 @@ export interface UiHost {
   /** A warning message (a refused act the person should read). */
   warning?(text: string): void;
   /** A tab in the editor area running a program in a folder (a session opened here, src/sessions/open-tabs.ts). */
-  sessionTab?(o: { title: string; tooltip: string; cwd: string; program: string; args: readonly string[] }): import("../sessions/open-tabs.js").OpenedTab;
+  sessionTab?(o: { title: string; tooltip: string; cwd: string; program: string; args: readonly string[]; env?: Readonly<Record<string, string>> }): import("../sessions/open-tabs.js").OpenedTab;
   /** End a session tab's process a reload left, only while its command line names the conversation (src/sessions/end-process.ts). */
-  endTabProcess?(pid: number, mark: string): import("../sessions/open-tabs.js").Ended;
+  endTabProcess?(pid: number, mark: string, start?: string): import("../sessions/open-tabs.js").Ended;
+  /** A session tab's process start time (recorded beside its pid). */
+  tabProcessStart?(pid: number): string | undefined;
   /** The session tabs' processes this window remembers (its own state). */
   readonly tabRecords?: { get(): import("../sessions/open-tabs.js").TabRecords; set(v: import("../sessions/open-tabs.js").TabRecords): void };
   /** Run another extension's command if that extension is installed; false if it is not. */

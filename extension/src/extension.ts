@@ -3,7 +3,7 @@
 // extension (its own `kton.` commands and `kton` view container) can run beside it.
 
 import { OpenedRefs, type RefPickItem } from "./ui/refs.js";
-import { endIfMarked } from "./sessions/end-process.js";
+import { endIfMarked, startOf } from "./sessions/end-process.js";
 // what the person opened lives as long as the extension: a rebuild of the workbench (a settings change) gets it again; never written to disk
 const openedRefs = new OpenedRefs();
 import { lateNotice } from "./transport/late.js";
@@ -676,11 +676,15 @@ class VsHost implements UiHost {
     void vscode.window.showWarningMessage(text);
   }
   /** A session opened here: a terminal in the editor area running the module's command line in the session's folder. */
-  sessionTab(o: { title: string; tooltip: string; cwd: string; program: string; args: readonly string[] }): import("./sessions/open-tabs.js").OpenedTab {
+  sessionTab(o: { title: string; tooltip: string; cwd: string; program: string; args: readonly string[]; env?: Readonly<Record<string, string>> }): import("./sessions/open-tabs.js").OpenedTab {
     // the program is a name resolved on the PATH of the user's login environment, as in the module's tmux (cockpit-runtime 11.12.):
     // a login shell execs it, so the terminal's process is the program's own (for --wait-pid)
     const shell = process.env["SHELL"] || "/bin/sh";
-    const term = vscode.window.createTerminal({ name: o.title, cwd: o.cwd, shellPath: shell, shellArgs: ["-lc", 'exec "$0" "$@"', o.program, ...o.args], location: vscode.TerminalLocation.Editor, iconPath: new vscode.ThemeIcon("comment-discussion"), isTransient: true });
+    // the module's env (the session home's HOME and PATH, kton-cockpit #655) is set after the login shell's profile, which may
+    // reset PATH: `env NAME=value… program args` execs the program with it, found on that PATH; the process is still the program's own
+    const vars = Object.entries(o.env ?? {}).map(([k, v]) => `${k}=${v}`);
+    const shellArgs = vars.length ? ["-lc", 'exec env "$@"', "sh", ...vars, o.program, ...o.args] : ["-lc", 'exec "$0" "$@"', o.program, ...o.args];
+    const term = vscode.window.createTerminal({ name: o.title, cwd: o.cwd, shellPath: shell, shellArgs, location: vscode.TerminalLocation.Editor, iconPath: new vscode.ThemeIcon("comment-discussion"), isTransient: true });
     term.show();
     const closed: Array<(exit: import("./sessions/open-tabs.js").TabExit) => void> = [];
     const sub = vscode.window.onDidCloseTerminal((t) => {
@@ -692,8 +696,12 @@ class VsHost implements UiHost {
     return { pid: Promise.resolve(term.processId), close: () => term.dispose(), onClosed: (f) => void closed.push(f) };
   }
   /** End a session tab's process a reload left running: only while its command line still names the conversation (a pid can be reused). */
-  endTabProcess(pid: number, mark: string): import("./sessions/open-tabs.js").Ended {
-    return endIfMarked(pid, mark);
+  endTabProcess(pid: number, mark: string, start?: string): import("./sessions/open-tabs.js").Ended {
+    return endIfMarked(pid, mark, undefined, start);
+  }
+  /** A session tab's process start time, recorded beside its pid. */
+  tabProcessStart(pid: number): string | undefined {
+    return startOf(pid);
   }
   /** The session tabs' processes, in this window's workspace state (never a registry). */
   readonly tabRecords = {
