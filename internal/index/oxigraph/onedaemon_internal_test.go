@@ -15,13 +15,14 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-
-	"github.com/kton-protocol/kton-cockpit/internal/config"
 )
 
 // fakeEngine is a container engine that keeps its containers in a file, one per line (name, state, store label,
 // /data source, tab-separated), logs every command, and cannot remove the containers named in "stuck". It
-// answers ps, inspect, rm, update and port; anything else (run) is logged and fails.
+// answers ps, inspect, rm, update and stop (the container is then "exited"). With a file "serve" (an address) it
+// also answers run, creating a running container on the store it mounts, published at that address, and port, for a
+// container it created that way (or one the file "ports" names: name and address, tab-separated); without, run and
+// port are logged and fail.
 func fakeEngine(t *testing.T, containers ...string) (engine, state string) {
 	t.Helper()
 	state = t.TempDir()
@@ -51,6 +52,29 @@ rm)
     grep -v "^$n	" "$S/containers" > "$S/c.tmp"; mv "$S/c.tmp" "$S/containers"
   done ;;
 update) ;;
+stop)
+  [ "$1" = "-t" ] && shift 2
+  for n in "$@"; do
+    awk -F'\t' -v OFS='\t' -v n="$n" '$1 == n { $2 = "exited" } { print }' "$S/containers" > "$S/c.tmp"; mv "$S/c.tmp" "$S/containers"
+  done ;;
+run)
+  [ -f "$S/serve" ] || exit 1
+  name=; label=; vol=
+  while [ $# -gt 0 ]; do
+    case "$1" in
+    --name) name=$2; shift ;;
+    --label) case "$2" in kton.index.store=*) label=${2#kton.index.store=} ;; esac; shift ;;
+    --volume) vol=${2%:/data}; shift ;;
+    esac
+    shift
+  done
+  printf '%s\trunning\t%s\t%s\n' "$name" "$label" "$vol" >> "$S/containers"
+  printf '%s\t%s\n' "$name" "$(cat "$S/serve")" >> "$S/ports" ;;
+port)
+  line=$(grep "^$1	" "$S/ports" 2>/dev/null | tail -n 1)
+  [ -n "$line" ] || exit 1
+  grep -q "^$1	running	" "$S/containers" || exit 1
+  echo "${line#*	}" ;;
 *) exit 1 ;;
 esac
 `
@@ -325,15 +349,15 @@ func TestClearStore_NeverTouchesAnotherStoresContainerOfTheSameName(t *testing.T
 		_, _ = run(context.Background(), engine, dir, "img", "1g", "", "", 1<<40)
 		l, _ := readLock(dir)
 		migrateRestart(context.Background(), engine, dir, &l)
-		cfg := &config.Config{}
-		cfg.Raw.Execution.Engine = engine
-		relocate(context.Background(), cfg, dir, &l)
+		awaitRunning(context.Background(), engine, dir, &l)
+		stopGracefully(engine, dir, l.Container)
 		if got := fakeContainers(t, state); len(got) != 1 {
 			t.Fatalf("another store's container was removed: %v", got)
 		}
 		log, _ := os.ReadFile(filepath.Join(state, "log"))
 		for _, cmd := range strings.Split(string(log), "\n") {
-			if strings.HasPrefix(cmd, "rm ") || strings.HasPrefix(cmd, "update ") || strings.HasPrefix(cmd, "port ") {
+			if strings.HasPrefix(cmd, "rm ") || strings.HasPrefix(cmd, "update ") || strings.HasPrefix(cmd, "port ") ||
+				strings.HasPrefix(cmd, "stop ") {
 				t.Fatalf("another store's container was acted on: %s", cmd)
 			}
 		}

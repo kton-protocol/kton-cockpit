@@ -436,10 +436,28 @@ func Ensure(ctx context.Context, cfg *config.Config) (*Daemon, error) {
 	image := strings.TrimPrefix(cfg.Raw.Query.Image, "oci://")
 	if l, ok := readLock(dir); ok {
 		d := &Daemon{URL: l.URL, Dir: dir, walBefore: walSize(filepath.Join(dir, "store"))}
-		if d.ping(ctx) != nil && relocate(ctx, cfg, dir, &l) {
-			d.URL = l.URL // the engine restarted it, perhaps on another port
+		up := d.ping(ctx) == nil
+		if !up {
+			// A daemon that runs but does not answer within a ping is busy (three extension hosts' queries) or
+			// still replaying its write-ahead log: it is waited for, not replaced. Replacing it killed it mid-replay,
+			// and the next one replayed the same log again, every couple of minutes, while every ask timed out
+			// (cockpit-runtime, 15.12., ai1: 1.4 GB of log). Only one that does not run, or that has not answered
+			// within startWait, is replaced; one that runs is stopped with a grace first.
+			engine := cfg.Raw.Execution.EngineOrDefault()
+			if l.Engine != "" {
+				engine = l.Engine
+			}
+			answered, running := awaitRunning(ctx, engine, dir, &l)
+			if err := ctx.Err(); err != nil {
+				return nil, err // a caller that gave up never stops the daemon it waited for
+			}
+			if answered {
+				d.URL, up = l.URL, true
+			} else if running {
+				stopGracefully(engine, dir, l.Container)
+			}
 		}
-		if d.ping(ctx) == nil {
+		if up {
 			if l.Image != image || l.Schema != Schema {
 				return nil, fmt.Errorf("%w (%s, schema %d; this configuration wants %s, schema %d): "+
 					"cockpit index stop, then the next query starts the right one", ErrMismatch, l.Image, l.Schema, image, Schema)
@@ -456,36 +474,80 @@ func Ensure(ctx context.Context, cfg *config.Config) (*Daemon, error) {
 	return start(ctx, cfg, dir, image)
 }
 
-// relocate finds a daemon the engine restarted (a container started before its restart policy was "no", or one
-// someone restarted by hand) at the port it has now, which the engine chose anew, and records it in the lock. It
-// reports whether the daemon answers there.
-func relocate(ctx context.Context, cfg *config.Config, dir string, l *lock) bool {
-	engine := cfg.Raw.Execution.EngineOrDefault()
-	// Only the container on this store: its name may be another store's container by now (cockpit-runtime
-	// 5187594d), whose daemon serves that store.
+// busyPing bounds each ping of a daemon whose container runs but did not answer the first one: it may be busy with
+// other callers' queries, so it gets longer than pingTimeout to say it is there. A variable so a test can lower it.
+var busyPing = 30 * time.Second
+
+// stopGrace is how long a running daemon that never answered within startWait is given to stop before the engine
+// kills it. The pinned image's oxigraph, the container's first process, ignores SIGTERM (`docker stop -t 20` took
+// 20 s and ended in 137), so the grace flushes nothing today; the start after it flushes a large log
+// (optimizeStore). It is kept short for that reason, and is there for an image that does stop on SIGTERM.
+var stopGrace = 10 * time.Second
+
+// awaitRunning waits for the daemon daemon.json names when its ping failed: when its container runs on dir's store
+// it is busy, or still replaying its write-ahead log, and is given until startWait to answer, polled with a growing
+// pause and pings of up to busyPing, at the address the engine publishes it at now (the engine may have restarted
+// it on another port: one started before --restart no, or by hand; daemon.json then records the new address).
+// answered says it answered (l.URL is where); running says its container was running on the store when the wait
+// began and was still running when it ended. A container that does not run, or stops while waited for, is neither.
+// It runs under the daemon lock, so every other caller of Ensure waits for this wait instead of deciding for
+// itself. Only the container on this store: its name may be another store's container by now (cockpit-runtime
+// 5187594d).
+func awaitRunning(ctx context.Context, engine, dir string, l *lock) (answered, running bool) {
+	runs := func() bool {
+		on, _ := containersOn(ctx, engine, dir)
+		return l.Container != "" && slices.Contains(on, onStore{Name: l.Container, State: "running"})
+	}
+	if !runs() {
+		return false, false
+	}
+	d := &Daemon{URL: l.URL, Dir: dir}
+	if out, err := exec.CommandContext(ctx, engine, "port", l.Container, "7878/tcp").Output(); err == nil {
+		if addr := strings.TrimSpace(strings.SplitN(string(out), "\n", 2)[0]); addr != "" {
+			d.URL = "http://" + addr
+		}
+	}
+	fmt.Fprintf(os.Stderr, "cockpit: the index daemon runs but does not answer yet (busy, or replaying its write-ahead log); waiting up to %s\n", startWait)
+	began := time.Now()
+	deadline := began.Add(startWait)
+	for pause := 200 * time.Millisecond; ; pause = min(2*pause, 5*time.Second) {
+		// The last ping, at the deadline, still gets pingTimeout.
+		if d.pingWithin(ctx, min(busyPing, max(time.Until(deadline), pingTimeout))) == nil {
+			break
+		}
+		left := time.Until(deadline)
+		if left <= 0 {
+			return false, runs()
+		}
+		select {
+		case <-ctx.Done():
+			return false, true
+		case <-time.After(min(pause, left)):
+		}
+		if !runs() {
+			return false, false
+		}
+	}
+	fmt.Fprintf(os.Stderr, "cockpit: the index daemon answered after %s\n", time.Since(began).Round(time.Second))
+	if d.URL != l.URL {
+		l.URL = d.URL
+		b, _ := json.MarshalIndent(l, "", "  ")
+		_ = os.WriteFile(filepath.Join(dir, "daemon.json"), b, 0o644)
+	}
+	return true, true
+}
+
+// stopGracefully stops the container called name, when it is on dir's store, with stopGrace before the engine
+// kills it, rather than removing it at once; the start that follows removes it (clearStore).
+func stopGracefully(engine, dir, name string) {
+	ctx, cancel := context.WithTimeout(context.Background(), stopGrace+time.Minute)
+	defer cancel()
 	on, _ := containersOn(ctx, engine, dir)
-	if !slices.ContainsFunc(on, func(c onStore) bool { return c.Name == l.Container }) {
-		return false
+	if !slices.ContainsFunc(on, func(c onStore) bool { return c.Name == name }) {
+		return
 	}
-	out, err := exec.CommandContext(ctx, engine, "port", l.Container, "7878/tcp").Output()
-	if err != nil {
-		return false
-	}
-	addr := strings.TrimSpace(strings.SplitN(string(out), "\n", 2)[0])
-	if addr == "" {
-		return false
-	}
-	// Just restarted, it may not answer yet: a few seconds, not start's 30.
-	d := &Daemon{URL: "http://" + addr, Dir: dir}
-	if !d.waitUp(ctx, 5*time.Second, 200*time.Millisecond) {
-		return false
-	}
-	if d.URL == l.URL {
-		return true
-	}
-	l.URL = d.URL
-	b, _ := json.MarshalIndent(l, "", "  ")
-	return os.WriteFile(filepath.Join(dir, "daemon.json"), b, 0o644) == nil
+	fmt.Fprintf(os.Stderr, "cockpit: the index daemon did not answer within %s; stopping it (%s grace) and starting it again\n", startWait, stopGrace)
+	_ = exec.CommandContext(ctx, engine, "stop", "-t", strconv.Itoa(int(stopGrace/time.Second)), name).Run()
 }
 
 // waitUp polls ping until it answers or within has passed.
@@ -855,12 +917,18 @@ func (d *Daemon) request(ctx context.Context, path, accept, field, value string)
 // client bounds every request: a query that runs away is cut off, never waited for.
 var client = &http.Client{Timeout: 2 * time.Minute}
 
-func (d *Daemon) ping(ctx context.Context) error {
+// pingTimeout bounds a ping: one that finds nothing fails fast. A daemon whose container runs gets busyPing
+// (awaitRunning). A variable so a test can lower it.
+var pingTimeout = 2 * time.Second
+
+func (d *Daemon) ping(ctx context.Context) error { return d.pingWithin(ctx, pingTimeout) }
+
+func (d *Daemon) pingWithin(ctx context.Context, timeout time.Duration) error {
 	req, err := d.newRequest(ctx, http.MethodGet, "/", "", nil)
 	if err != nil {
 		return err
 	}
-	c := &http.Client{Timeout: 2 * time.Second}
+	c := &http.Client{Timeout: timeout}
 	resp, err := c.Do(req)
 	if err != nil {
 		return err
