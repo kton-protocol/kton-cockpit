@@ -1687,9 +1687,12 @@ answer (§9.4), and its parent MUST NOT be followed.
 
 The answer MUST carry the scope's context: its parents, nearest first, each verified the same way.
 The walk ends at a seed with no parent, at one no source holds (reported as missing: the chain goes
-on, but not here), at one that does not verify, or at a seed already on the path. Since kton v0.4.0
-a scope seeded without a named parent is registered under its store's root scope (`root/<keyid>`),
-so the walk normally ends at that root.
+on, but not here), at one that does not verify, or at a seed already on the path. The cockpit writes
+through the kernel's `Registry.Add` and keeps no store root: a scope it seeds without a named parent
+is not registered under a root scope, so the walk ends at that seed; a branch's scope chain is its
+record of what it said. A store the kernel's own write path touched (`nekton seed --add`,
+`nekton root`) may hold a root (`root/<keyid>`) that knows only part of what the store holds; the
+cockpit's stores are not written that way.
 
 `@` in a scope name is reserved for the scopes `install` opens, `<package>@<label>`: `cockpit scope
 seed` MUST refuse a name containing it, so a records scope never shares a name with an installed
@@ -2121,7 +2124,7 @@ with every other store that names records by hash. Nanopub's Trusty URIs belong 
 | `dct:created` | the signed time, `xsd:dateTime` |
 | `nk:scope` | the scope's seed |
 | `nk:prev` | the claim before it in the scope's chain |
-| `nk:position` | its place in the chain; the seed is 0. Unscoped claims are in the root scope's chain (kton #213) |
+| `nk:position` | its place in the chain; the seed is 0. Unscoped claims are in the root scope's chain (kton #213) in a store that keeps a root; the cockpit's stores keep none (§9.6) |
 | `nk:genesis` | `true` on a seed |
 | `nk:parent` | on a seed: the parent scope's seed (kton #241) |
 | `nk:replacedBy` | on a claim that a trusted claim names in its `replaces` field, when every signer of the replaced claim also signed the replacing one, with the same template and a shared `nk:about`: that claim (ADR-013 amendment, A5) |
