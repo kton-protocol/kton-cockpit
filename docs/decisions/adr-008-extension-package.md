@@ -72,7 +72,7 @@ func Register(mode string, f Factory) // called from an extension's init()
   - **Locator**: `improve://<host>/<entityVersionId>`, content-hash checked on fetch.
   - **Executor**: `Realize` on the run server.
 - It also carries improve's review. `say reviewed` in improve mode opens the improve review instead
-  of writing a claim, and the claim appears only as the projection of a decided entry (ADR-007).
+  of writing a claim, and the claim appears only as the projection of a decided entry (ADR-007, withdrawn 15.12.).
 - **A binary per composition.** Go links statically, so an extension is a blank import in its own
   `main`: `cockpit-improve` is the core, the reference implementation and the improve extension,
   built together. The public `cockpit` stays free of improve.

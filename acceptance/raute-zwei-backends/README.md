@@ -32,7 +32,7 @@ Auf einer Seite extrahieren, auf der anderen laufen lassen. `pakete/raute-aus-gi
 `pakete/raute-aus-improve`. `kreuz.sh` lässt dieses Paket im git-Repo laufen und hält beide Pakete
 nebeneinander, bis zum Aktionsschlüssel. Das Ergebnis steht in `KREUZ.md`.
 
-## Review (ADR-007)
+## Review (ADR-007, withdrawn 15.12.)
 
 Dasselbe Paket, in beiden Backends geprüft. In improve entscheidet der improve-Review mit
 Vier-Augen-Prinzip und Audit-Trail, der nekton-Claim ist nur seine Projektion (improvego

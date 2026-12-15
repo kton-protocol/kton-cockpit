@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/kton-protocol/kton-cockpit/cockpit.config.schema.json",
   "title": "cockpit.config.json",
-  "description": "Static, per-repo configuration for the kton-cockpit, at .kton/cockpit.config.json (ADR-016). The layout under .kton/ is fixed and not configured here; this checkout's signing identity is in .kton/local/identity.json, never in this shared file. Never written by the cockpit itself; a session never sees or edits it through any MCP tool. See projectdocs/kton-cockpit/phases/design/cockpit-config-schema.md for the full design rationale.",
+  "description": "Static, per-repo configuration for the kton-cockpit, at .kton/cockpit.config.json (ADR-016). The layout under .kton/ is fixed and not configured here; this checkout's signing identity is in .kton/local/identity.json, never in this shared file. No verb and no MCP tool writes it, and a session never sees or edits it through any MCP tool; the operator changes it, by hand or with the operator commands (cockpit init, keygen, trust add|remove, config, federation add|remove, pin). See projectdocs/kton-cockpit/phases/design/cockpit-config-schema.md for the full design rationale.",
   "type": "object",
   "required": ["repo", "verbs", "claims", "trust", "reproduction"],
   "additionalProperties": false,
