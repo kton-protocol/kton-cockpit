@@ -203,7 +203,7 @@ func flushIfIdle(ctx context.Context, dir string, l lock) *Flushed {
 		return nil
 	}
 	d := &Daemon{URL: l.URL, Dir: dir}
-	return d.flushIfLarge(context.WithoutCancel(ctx), -1)
+	return d.flushIfLarge(context.WithValue(context.WithoutCancel(ctx), underBusyLock{}, true), -1)
 }
 
 // logFlush appends what a waiter did to the directory's flush.log.

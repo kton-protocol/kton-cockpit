@@ -78,6 +78,16 @@
   lock until that wait was over, whatever its own timeout. The lock is now waited for only while the query's
   context lasts. Tests now also pin that a query that gives up leaves the busy daemon alone, and that a daemon on a
   new port is found there and not replaced.
+- **No restart of the index daemon under the asks it serves; one build per view** (SPEC §12.4): a flush before a
+  build or between its steps restarted the daemon whenever its write-ahead log was over the threshold, under the
+  other asks' requests, cutting their answers off and dropping their writes, whose builds were then done again;
+  and asks that came together each built the same view (cockpit-runtime, 15.12., ai1: a window's four startup
+  asks, the log past 1 GB within minutes, an `optimize` of 1-2 minutes per round, 7 minutes per ask). Now a
+  restart takes `busy.lock` exclusively and is made only while no request is in flight and no other process
+  builds; otherwise a flush is put off below 1.5 times its threshold, and above it waits up to 2 minutes for the
+  requests in flight to end. A memory raise waits for an unused daemon (stderr says so once). A view's build takes
+  a per-view lock, and an ask that waited for it reads the view built. The "5998m" in `flush.log` is the one-off
+  `optimize`'s memory for a 2.8 GB log, not the daemon's.
 - **A busy index daemon is waited for, not replaced** (SPEC §12.4): a daemon that did not answer a query's 2 s ping
   was removed (`rm -f`) and started again, so one long query, or a log still being replayed, got the daemon replaced
   by the next ask, the new one replayed the unflushed write-ahead log, and asks hung or timed out (cockpit-runtime,

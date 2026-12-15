@@ -152,6 +152,23 @@ func (d *Daemon) prepareView(ctx context.Context, cfg *config.Config, keys []ed2
 		tr.Mark("labels, note the read (kept view)")
 		return ds, nil
 	}
+	// One build of a view at a time: asks that come together for the same view (a window's startup asks) build
+	// it once; the others wait for that build and find the view kept (cockpit-runtime, 15.12., ai1: four builds of
+	// one view wrote the store's log past 1 GB within minutes).
+	unlockView, err := d.lockViewBuild(ctx, slot)
+	if err != nil {
+		return nil, err
+	}
+	defer unlockView()
+	if ds, labels, ok := d.keptDataset(ctx, slot, key); ok {
+		if err := d.ensureLabels(ctx, slot, key, labels, vc); err != nil {
+			return nil, fmt.Errorf("writing the signers' names and tiers: %w", err)
+		}
+		_ = d.noteRead(ctx, slot, cfg.RepoRoot, inputs, readClock())
+		tr.Mark("built meanwhile by another ask (kept view)")
+		viewBuildsJoined.Add(1)
+		return ds, nil
+	}
 	if f := d.flushBeforeBuild(ctx); f != nil {
 		tr.Mark("flush the write-ahead log before a build")
 	}
@@ -321,6 +338,37 @@ func (d *Daemon) prepareView(ctx context.Context, cfg *config.Config, keys []ed2
 	d.startIdleFlush(cfg.RepoRoot)
 	tr.Mark("sweep after a build")
 	return ds, nil
+}
+
+// viewBuildsJoined counts the asks that found their view built by another while they waited for its build, for a
+// test.
+var viewBuildsJoined atomic.Int64
+
+// lockViewBuild takes the build lock of slot's view in d.Dir, waiting for it while ctx lasts; nothing for an index
+// without a directory.
+func (d *Daemon) lockViewBuild(ctx context.Context, slot string) (func(), error) {
+	if d.Dir == "" {
+		return func() {}, nil
+	}
+	dir := filepath.Join(d.Dir, "viewbuild")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return func() {}, nil // no lock to take: built as before
+	}
+	p := filepath.Join(dir, slot+".lock")
+	for {
+		unlock, held, err := flock.TryLock(p)
+		if err != nil {
+			return func() {}, nil
+		}
+		if !held {
+			return unlock, nil
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
 }
 
 // sourceName names a registry in a trace: its layer and the directory holding its .kton, and whether

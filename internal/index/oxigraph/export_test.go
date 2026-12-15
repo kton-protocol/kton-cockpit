@@ -710,3 +710,6 @@ func SetReadStat(f func(dir string) (binaries.Stat, error)) func() {
 
 // Rekeys is how many views a query took under a settled key without a build, for a test.
 func Rekeys() int64 { return rekeys.Load() }
+
+// ViewBuildsJoined counts the asks that found their view built by another while they waited for its build.
+func ViewBuildsJoined() int64 { return viewBuildsJoined.Load() }
