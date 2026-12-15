@@ -876,7 +876,7 @@ func remove(ctx context.Context, c *cockpit.Cockpit, ids []string) error {
 	}
 	// What was run here on these bytes: those steps lose their input in this checkout.
 	for _, e := range drop {
-		if e.Was != "" { // it stays, or what was here comes back: nothing here loses its input
+		if e.Was == "same" { // it stays: nothing here loses its input (a restored file does: kton-review N1 #691)
 			continue
 		}
 		for _, u := range users(ctx, c, e.Hash, true) {
@@ -891,6 +891,7 @@ func remove(ctx context.Context, c *cockpit.Cockpit, ids []string) error {
 		}
 	}
 	var removed []string
+	putBack := map[string]bool{}
 	for _, e := range drop {
 		full := filepath.Join(root, e.Path)
 		switch {
@@ -901,7 +902,7 @@ func remove(ctx context.Context, c *cockpit.Cockpit, ids []string) error {
 			if err := copyFile(wasCopy(root, e.Was), full); err != nil {
 				return fmt.Errorf("recorder checkout --remove: %s cannot be put back as it was (%s): %w; nothing more was changed", e.Path, short(e.Was), err)
 			}
-			os.Remove(wasCopy(root, e.Was))
+			putBack[e.Was] = true // its copy goes once every file is back and the manifest says so
 			removed = append(removed, e.Path)
 			fmt.Printf("restored  %s  (as it was before %s)\n", e.Path, short(e.Version))
 			continue
@@ -919,6 +920,14 @@ func remove(ctx context.Context, c *cockpit.Cockpit, ids []string) error {
 	}
 	if err := writeManifest(root, stay); err != nil {
 		return err
+	}
+	// A copy is shared by every replaced file that held its bytes: it goes when no entry left still needs it
+	// (kton-review F1 on #691).
+	for _, e := range stay {
+		delete(putBack, e.Was)
+	}
+	for h := range putBack {
+		os.Remove(wasCopy(root, h))
 	}
 	cfg, err := c.Config(ctx)
 	if err != nil {
