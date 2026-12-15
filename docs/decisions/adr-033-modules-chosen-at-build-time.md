@@ -28,6 +28,14 @@ does not reopen:
    the recorder's MCP tools register on the cockpit's one MCP door, the second token goes.
 6. Reproduce has one path, `cockpit recorder reproduce`.
 
+Amended the same day by MH (15.12., kton-coordination 000d887b; findings in kton-coordination's
+`CLEANUP-2026-12-15.md`): the lanes parts live inside the recorder today (the session module in
+`recorder/sessionmod`, the workgroup package in `recorder/workgroup`, the `session.wake` action registered only in
+the recorder build, `recorder/install.sh` installing the old workgroup VSIX), so whoever wants lanes gets the
+recorder and the other way round. MH's decision: the modules are core, recorder, session, listen and index; the
+released presets are minimal, recorder, lanes and full; packages are not modules and move into one folder of their
+own. A recorder user never gets lanes parts; a lane never carries the recorder. Sections 1, 2, 4, 5 and 11 carry it.
+
 The same PR corrects the enforcement line of PRINCIPLES.md that kton-coordination wrote on 01.12. ("not built
 into the default binary path"), on this decision of MH; MH's own wording there is unchanged.
 
@@ -66,19 +74,49 @@ that registers only on another port (a backend, an executor, a record hook, a vo
 from the catalog. Feature words stay as SPEC §6 and #617 define them; a new module's words start with its name
 (`recorder.story`, `session.open`); the words listed today are kept unchanged.
 
-The units today, by name:
+**The modules** (MH, 15.12.). For each: what it is, its folder, its configuration section and its SPEC section.
+Each module registers its own configuration section and schema fragment (section 1.2); the sections below are
+**proposed**, and MH decides them with the cleanup decisions (`CLEANUP-2026-12-15.md` decision 6).
 
-| name | package | registers on |
-|---|---|---|
-| `git`, `local` | `cockpit/backend/git`, `cockpit/backend/local` | backend |
-| `github` | `cockpit/backend/github` | the git backend's hosts |
-| `container`, `host` | `cockpit/executor/container`, `cockpit/executor/host` | executor |
-| `anchor`, `material` | `cockpit/anchormod`, `cockpit/materialmod` | record hooks |
-| `vocab` | `cockpit/packagesmod` (the installed packages' templates) | vocabulary provider |
-| `packages` | `cockpit/workflowmod` (registers `module.Module{Name: "packages"}`) | module |
-| `tool`, `index`, `listen`, `push` | `cockpit/tool`, `cockpit/indexmod`, `cockpit/listenmod`, `cockpit/pushmod` | module |
-| `build` | `cockpit/buildmod` (new, section 3) | module |
-| `recorder`, `session` | `recorder/recordermod`, `recorder/sessionmod` (Go module `…/kton-cockpit/recorder`) | module |
+| module | what it is | folder (today → target) | configuration section (proposed) | SPEC |
+|---|---|---|---|---|
+| core | reading and writing plankton and nekton, the verbs, the git backend; proposed with it: the `local` backend and the `container` executor publish runs a command in (ADR-003) | `cockpit/`, `cockpit/backend/git`, `cockpit/backend/local`, `cockpit/executor/container` (unchanged) | the core's own: `repo`, `persist`, `claims`, `execution`, `verbs`, … | §5–§9, §12.1–§12.3, §12.5, §12.8 |
+| `recorder` | trace → observations → story feed, reproduce, ktonwatch folded in, the recorder's MCP tools; the kton-recorder extension belongs to it | `recorder/` (`recordermod`, `watch`, `ktonmcp`, `v1`, `shim`, `r`, `python`, `positron`), without `sessionmod` and `workgroup` | `recorder` (today: `recorder` in `claims.allowedModules`) | new §12.10 *The recorder (optional)* |
+| `session` | the session module, the `session.wake` action, the session serve methods; used by lanes and anyone running sessions | `recorder/sessionmod` → `cockpit/sessionmod` (it imports nothing of the recorder) | `session` (today: `session` in `claims.allowedModules`); a machine's sessions stay in the instance's own `config.json` | new §12.9 *Sessions (optional)*, written with cockpit-runtime after this ADR |
+| `listen` | the listener (ADR-026), as today | `cockpit/listenmod` | `listen` (as today) | §12.7 |
+| `index` | the derived index and SPARQL over it (ADR-012), as today | `cockpit/indexmod` | `index` (as today) | §12.4, §12.6 |
+
+The other units `cockpit/defaults` links today are modules in the same sense, each under its catalog name, and are
+held to the same rules; MH's decision names no preset for them beyond `full` (open question 2):
+
+| name | package | registers on | turned on by (today) |
+|---|---|---|---|
+| `github` | `cockpit/backend/github` | the git backend's hosts | a GitHub remote |
+| `host` | `cockpit/executor/host` | executor | `execution.executor` |
+| `anchor`, `material` | `cockpit/anchormod`, `cockpit/materialmod` | record hooks | `anchor.enabled`, `material.attach` |
+| `vocab` | `cockpit/packagesmod` (the installed packages' templates) | vocabulary provider | `claims.allowedPackages` |
+| `packages` | `cockpit/workflowmod` (registers `module.Module{Name: "packages"}`): workflows, rays, the jobs journal | module | installed workflows |
+| `tool`, `push` | `cockpit/tool`, `cockpit/pushmod` | module | tool packages; `claims.allowedModules` |
+| `build` | `cockpit/buildmod` (new, section 3) | module | nothing (it touches no repository) |
+
+`listen` needs `vocab` (a rule's template comes from a package, ADR-026 section 2) and `packages` (a rule runs an
+installed workflow); the catalog says so in `needs`, so a build with `listen` gets both.
+
+#### 1.2 Each module brings its configuration section (proposed)
+
+`module.Module` gains `Config` (the section's name and its JSON schema fragment); the backend and executor ports take
+the same. The core's schema holds only the core's sections; `cockpit.config.schema.json` for a build is the core's
+plus the fragments of the modules in it (`cockpit config schema` prints it). A configuration with a section whose
+module the binary does not link is refused `module.absent`, as `claims.allowedModules` naming an absent module is
+today. `listen` and `index` move out of `internal/config` into their modules' fragments without a change to what a
+repository writes.
+
+#### 1.3 Packages are not modules
+
+kton packages (templates, queries, workflows; admitted by `claims.allowedPackages`) are not modules and are not
+chosen at build time. `threads`, `decisions`, `lane`, `workgroup` (today `recorder/workgroup/package/workgroup@2–4`)
+and `listen@1` (today `examples/13-listen/listen@1`) move into one folder of their own at the repository's root,
+`packages/<name>@<revision>/`; examples refer to them there. The move is cockpit-runtime's plan.
 
 ### 2 The build configuration: a catalog in the repository, flags or a file per build
 
@@ -90,11 +128,14 @@ every unit (name → import path, the Go module that holds it, the units it need
   "units": {
     "git":      {"path": "github.com/kton-protocol/kton-cockpit/cockpit/backend/git"},
     "recorder": {"path": "github.com/kton-protocol/kton-cockpit/recorder/recordermod",
-                 "module": "github.com/kton-protocol/kton-cockpit/recorder", "needs": ["session"]}
+                 "module": "github.com/kton-protocol/kton-cockpit/recorder"},
+    "listen":   {"path": "github.com/kton-protocol/kton-cockpit/cockpit/listenmod", "needs": ["vocab", "packages"]}
   },
   "presets": {
     "minimal":  ["git", "local", "container"],
-    "standard": ["minimal", "github", "host", "anchor", "material", "vocab", "packages", "tool", "index", "listen", "push", "build"]
+    "recorder": ["minimal", "recorder"],
+    "lanes":    ["minimal", "session", "listen", "index"],
+    "full":     ["*"]
   }
 }
 ```
@@ -107,10 +148,11 @@ package exists and registers under its name, `needs` close, and no unit is liste
 - flags: `cockpit build [--preset P] [--with a,b] [--without c] [-o FILE] [--version V] [--from DIR] [--goos/--goarch]`;
   `--with name=import/path@version` adds a unit that is not in the catalog (a module in another Go module);
 - a file, `cockpit build --file team.build.json`, for a combination a team checks in:
-  `{"preset": "standard", "with": ["recorder"], "without": ["push"], "extra": [{"name": "qm", "path": "example.org/qm/cockpitmod", "version": "v1.2.0"}]}`;
+  `{"preset": "lanes", "with": ["push"], "without": ["push"], "extra": [{"name": "qm", "path": "example.org/qm/cockpitmod", "version": "v1.2.0"}]}`;
   flags given with `--file` apply after it.
 
-The preset defaults to `standard`. A unit's `needs` are added and printed (`adding session: recorder needs it`).
+The preset defaults to `minimal`, so a build names what it adds, as a kernel config does. A unit's `needs` are
+added and printed (`adding vocab, packages: listen needs them`). `"*"` means every unit in the catalog.
 An unknown name is refused before anything is written (`build.unknown`, naming the catalog's names).
 
 ### 3 The generator, and what `cockpit build` does
@@ -118,7 +160,8 @@ An unknown name is refused before anything is written (`build.unknown`, naming t
 One Go package, `cockpit/buildgen` (Go first, PRINCIPLES.md 3), with two thin callers:
 
 - **`cockpit build …`**, the operator command of the module `build` (`cockpit/buildmod`; a capability beyond
-  reading and writing plankton and nekton, so a module itself, in the `standard` preset and above);
+  reading and writing plankton and nekton, so a module itself, in the `full` preset; from any other build, the
+  same is `go run ./cmd/buildgen`);
 - **`go run ./cmd/buildgen …`**, the same flags, for CI, release.yml and anyone with a checkout and no cockpit
   binary yet (bootstrap).
 
@@ -135,8 +178,8 @@ naming the Go version needed and the released preset binaries as the way without
    its directory in that checkout (the cockpit's root, `DIR/recorder`); then `go mod tidy`;
 4. runs `go build -trimpath -ldflags "-X …/cockpit/cli.Version=<V> -X …/cockpit/cli.BuildPreset=<P> -X
    …/cockpit/cli.BuildModules=<a,b,…> -X …/cockpit/cli.BuildRevision=<rev>" -o FILE` (`CGO_ENABLED=0`, `GOOS`/`GOARCH`
-   from the flags). `<V>` defaults to the running cockpit's own version, so `cockpit build --with recorder` builds
-   the same cockpit with one more module; `<rev>` is the checkout's commit with `--from` (a build outside the
+   from the flags). `<V>` defaults to the running cockpit's own version, so `cockpit build --preset lanes` builds
+   the same cockpit version with the lanes' modules; `<rev>` is the checkout's commit with `--from` (a build outside the
    checkout gets no vcs stamp of it otherwise), with `+dirty` when the checkout is modified;
 5. runs `FILE version --json` and checks that it lists exactly the units asked for and that every unit with a
    `module.Module` is registered; on a mismatch it deletes `FILE` and refuses `build.check`;
@@ -144,11 +187,13 @@ naming the Go version needed and the released preset binaries as the way without
 
 **The presets' mains are generated and checked in**, not built through a temporary directory: `go generate` (one
 `//go:generate go run ./cmd/buildgen gen` line) writes each preset's main in the Go module that can import all of
-its units: `cmd/cockpit/main.go` for `standard`, `presets/minimal/cockpit/main.go` in the root module,
-`recorder/presets/<preset>/cockpit/main.go` for `recorder` and `full`. The path ends in `cockpit`, so
-`go install …/presets/minimal/cockpit@vX` installs a program called `cockpit` (MH 1). A test fails when a checked-in
+its units: `cmd/cockpit/main.go` for `minimal` and `presets/lanes/cockpit/main.go` in the root module (the session
+module moves there, section 1), `recorder/presets/<preset>/cockpit/main.go` for `recorder` and `full`. The path ends in `cockpit`, so
+`go install …/presets/lanes/cockpit@vX` installs a program called `cockpit` (MH 1). A test fails when a checked-in
 main differs from what the catalog generates. Checked in, they build with vcs stamping, offline, and with plain
-`go build` in release.yml; `go install …/cmd/cockpit@vX` keeps installing the `standard` cockpit.
+`go build` in release.yml; `go install …/cmd/cockpit@vX` installs the `minimal` cockpit (today it installs what
+`cockpit/defaults` and `tool` hold; folding the recorder into the root Go module, open question 1, would let
+`cmd/cockpit` be `full` instead).
 
 **Another Go module.** The recorder lives in this repository as its own Go module (`recorder/go.mod`, which
 requires the cockpit at a placeholder version and replaces it with `../`). A dependency's `replace` does not apply
@@ -159,34 +204,41 @@ generator checks only that it registers under its name (step 5).
 
 ### 4 Presets, and which are released
 
-| preset | units | released |
-|---|---|---|
-| `minimal` | `git`, `local`, `container`: reading and writing plankton and nekton in a repository, publish running a command in its pinned container (ADR-003) | yes |
-| `standard` | `minimal` + `github`, `host`, `anchor`, `material`, `vocab`, `packages`, `tool`, `index`, `listen`, `push`, `build`: exactly today's `cmd/cockpit` plus `build` | yes |
-| `recorder` | `standard` + `recorder`, `session`: today's session build | yes |
-| `full` | every unit in the catalog | yes, while it differs from `recorder`; until then it is a name for the same list and not built twice |
+The released presets (MH, 15.12.):
 
-MH's examples also name `ktonwatch` and `session`. There is no `ktonwatch` preset: ktonwatch becomes part of the
-`recorder` module (MH 5). There is no separate `session` preset while the recorder extension relies on
-`session.open` and no other client uses the session module; ai1's `cockpit-session` is the `recorder` preset.
-A preset is added to the catalog, released or not, by a PR like any other.
+| preset | modules | released |
+|---|---|---|
+| `minimal` | core (`git`, `local`, `container`) | yes |
+| `recorder` | core + `recorder` | yes |
+| `lanes` | core + `session` + `listen` + `index` (+ `vocab`, `packages`, which `listen` needs) | yes |
+| `full` | every unit in the catalog: the above + `github`, `host`, `anchor`, `material`, `tool`, `push`, `build` | yes |
+
+No preset carries both the recorder and the session module except `full`: a recorder user never gets lanes parts
+and a lane never carries the recorder. `standard`, `session` and `ktonwatch` are not presets: today's
+`cmd/cockpit` combination has no released name of its own (it is `full` without `recorder`,
+`session` and `build`, one `cockpit build` away), the session module is the `lanes` preset's, and ktonwatch becomes part of the
+`recorder` module (MH 5). ai1's `cockpit-session` becomes the `lanes` preset. The recorder extension today checks
+`session.open`, which the `recorder` preset does not hold; cockpit-runtime's plan resolves that on the recorder
+side. A preset is added to the catalog, released or not, by a PR like any other.
 
 ### 5 The release
 
 release.yml builds each released preset for each platform from its checked-in main:
 
-- `cockpit-<os>-<arch>[.exe]`: the **standard** preset, under the name it has today, so every script, install
-  page and extension that downloads it keeps working;
-- `cockpit-<preset>-<os>-<arch>[.exe]` for every other released preset (`cockpit-minimal-linux-amd64`,
-  `cockpit-recorder-darwin-arm64`, …);
-- for every platform the preset builds on with `CGO_ENABLED=0`; a preset that does not build on a platform is
-  left out of that platform in the catalog, never silently;
+- `cockpit-<preset>-<os>-<arch>[.exe]` for `minimal`, `recorder`, `lanes` and `full` (`cockpit-minimal-linux-amd64`,
+  `cockpit-lanes-darwin-arm64`, …);
+- today's unqualified `cockpit-<os>-<arch>[.exe]`: proposed, for one release, the same bytes as `full` (a superset
+  of today's binary, so nobody who downloads it loses a command), listed in `SHA256SUMS` and the release notes as
+  going; dropped in the release after (open question 2);
+- for every platform the preset builds on with `CGO_ENABLED=0`; a preset that does not build on a platform is left
+  out of that platform in the catalog, never silently;
 - the existing checks per binary (no `vcs.modified`, no `+dirty`), plus: the linux-amd64 binary of each preset says
   the tag and its preset in `version --json`;
-- `SHA256SUMS` over all of them; the two VSIX unchanged.
+- `SHA256SUMS` over all of them; the workbench VSIX unchanged; the kton-recorder VSIX stays the recorder's. No
+  workgroup VSIX.
 
-That is 5 × 3 binaries (standard, minimal, recorder) while `full` equals `recorder`. Whatever is installed is
-renamed `cockpit`; the asset name is only the download's.
+That is 4 × 5 binaries (plus the 5 unqualified ones for one release). Whatever is installed is renamed `cockpit`;
+the asset name is only the download's.
 
 ### 6 What a build says: `version --json`
 
@@ -194,16 +246,15 @@ renamed `cockpit`; the asset name is only the download's.
 module's, modules by name):
 
 ```json
-{"cockpit": "v0.6.0", "preset": "recorder",
- "modules": ["anchor", "build", "container", "git", "github", "host", "index", "listen", "local", "material",
-             "packages", "push", "recorder", "session", "tool", "vocab"],
- "features": ["say.batch", "…", "recorder.story", "session.open"], "…": "…"}
+{"cockpit": "v0.6.0", "preset": "lanes",
+ "modules": ["container", "git", "index", "listen", "local", "packages", "session", "vocab"],
+ "features": ["say.batch", "…", "session.open"], "…": "…"}
 ```
 
 - `preset`: the preset's name; `custom` when `--with`, `--without` or `--file` changed it; absent for a `main`
   written by hand (an embedder), which sets nothing.
 - `modules`: the units the build was generated from, sorted by name; absent for a hand-written main.
-- The text form prints one more line, `preset recorder: anchor build container …`.
+- The text form prints one more line, `preset lanes: container git index …`.
 
 A client checks `features` for what it relies on, as today; `preset` and `modules` are for a person and for
 `doctor` (section 7).
@@ -275,26 +326,35 @@ unpublished recording has its inputs nowhere else. The plan, its steps and its t
 
 ### 11 What happens to today's pieces
 
-- **`cockpit/defaults`** stays, for embedders and for one release, as an import list equal to the `standard`
-  preset's units minus `tool` and `build`, generated from the catalog like the mains; its doc says the catalog is
-  the source. The core still never imports it.
-- **`cmd/cockpit`** stays, the generated `standard` main.
+The moves are cockpit-runtime's to plan and make (none before this ADR is accepted):
+
+- **`recorder/sessionmod`** moves out of the recorder to `cockpit/sessionmod`, with the `session.wake` action and
+  the session serve methods; it is the `lanes` preset's, no longer registered only in the recorder build.
+- **`recorder/workgroup`**: its package revisions move to `packages/` (section 1.3); the workgroup VSIX leaves
+  `recorder/install.sh`, and with the two extensions decided on 15.12. (workbench, kton-recorder) it is not shipped
+  again; what of its view lanes still need is planned into the workbench extension.
+- **`examples/13-listen/listen@1`** moves to `packages/listen@1` (section 1.3).
+- **`cockpit/defaults`** stays, for embedders and for one release, with its import list unchanged; its doc names
+  the catalog as the source; then it goes. The core still never imports it.
+- **`cmd/cockpit`** becomes the generated `minimal` main (section 3).
 - **`recorder/cmd/cockpit`** (the session build) goes in the PR that adds `recorder/presets/recorder/cockpit`; its
-  binary was already called `cockpit`, so a user's command does not change, only the path it is built from.
-  `recorder/install.sh` builds the `recorder` preset (`go run ./cmd/buildgen --preset recorder --from .`) or installs
-  the released `cockpit-recorder-<os>-<arch>`; CHANGELOG and docs say "the recorder preset" where they said "the
-  session build", and the CHANGELOG of that release names the move once.
+  binary was already called `cockpit`. `recorder/install.sh` installs the released `cockpit-recorder-<os>-<arch>` (or
+  builds the preset with `go run ./cmd/buildgen --preset recorder --from .`) and no longer installs anything of
+  lanes; CHANGELOG and docs say "the recorder preset" or "the lanes preset" where they said "the session build",
+  and the CHANGELOG of that release names the split once.
 - **`recorder/cmd/ktonwatch`** and **`recorder/cmd/kton-repro`** go as cockpit-runtime's plan moves their work into
   the recorder module (sections 9, 10).
-- **Compatibility:** a user of today's released `cockpit` has the `standard` preset, under the same asset name and
-  with the same modules; `version --json` gains `preset` and `modules` and loses nothing. A user of the session
-  build has the `recorder` preset.
+- **Compatibility:** a user of today's released `cockpit` gets `full` under the old asset name for one release
+  (section 5) and then picks a preset; `version --json` gains `preset` and `modules` and loses nothing. A user of
+  the session build picks `recorder` for recording or `lanes` for sessions, `full` for both.
 
 ## Consequences
 
 - One generator decides what any binary holds; a combination nobody released is one `cockpit build` away for
   anyone with Go, and every build says what it holds.
-- The release grows from 5 binaries to 15 (three presets × five platforms).
+- The release grows from 5 binaries to 20 (four presets × five platforms), plus the 5 unqualified ones for one
+  release.
+- The recorder and the lanes parts no longer come together: each preset carries one or the other, `full` both.
 - The recorder becomes a module of the one program; the second MCP server, its token and the second HTTP hub go.
 - A module with tools on MCP is new (operator commands stay CLI only); SPEC §6 says what a module tool may do.
 - The recorder Go module gets its own tag per release (or is folded into the root module, open question 1).
@@ -305,6 +365,8 @@ unpublished recording has its inputs nowhere else. The plan, its steps and its t
   where on); `module.off`; `cockpit build` and its refusals (`build.unknown`, `build.nogo`, `build.check`).
 - SPEC §8.1: `module.absent`'s reason names the presets and `cockpit build --with`.
 - SPEC §12.5: module events on the hosting process; the module HTTP handlers' mount point.
+- SPEC §12.9 (new): the session module; §12.10 (new): the recorder module (with cockpit-runtime).
+- SPEC §5 and `cockpit.config.schema.json`: the core's sections only; each module's fragment (section 1.2).
 - ADR-015 section 1, ADR-026 section 1: the gate they define is the rule of section 7.
 - ADR-005: a libcockpit (`-buildmode=c-shared`) or WASM build is a generated build with its own unit list and its
   own main template; its note that the cockpit as a whole does not fit WASM stands.
@@ -331,8 +393,11 @@ unpublished recording has its inputs nowhere else. The plan, its steps and its t
 1. **The recorder as its own Go module.** Tag `recorder/vX.Y.Z` with every release (as proposed), or fold
    `recorder/` into the root Go module (one module, one tag, no placeholder requirement; the root then carries the
    recorder's dependencies in its `go.mod`, not in any binary that does not import it)?
-2. **The released presets.** `minimal`, `standard`, `recorder` (and `full` once it differs) as proposed, with no
-   separate `session` or `ktonwatch` preset; and `standard` keeping the unqualified asset name?
+2. **The unqualified asset and the units MH's list does not name.** (a) Today's `cockpit-<os>-<arch>`: the same
+   bytes as `full` for one release, then dropped (as proposed), or mapped to `lanes`, or dropped at once?
+   (b) `github`, `host`, `anchor`, `material`, `tool`, `push` and `build`: only in `full` (as proposed), or some of
+   them in every preset (e.g. `build`, so any released cockpit can build another; `github`, which most remotes are)?
+   (c) The core with the `local` backend and the `container` executor (as proposed), or the git backend alone?
 3. **cockpit-runtime's points A–C bear on this design and are with you:** A, which cockpit process hosts a
    module's handlers, background work and HTTP MCP (section 9); B, whether the cockpit binary runs under tool names
    (argv[0] dispatch for kton-call); if yes, a preset also lists its tool names, the release and `install.sh` make
