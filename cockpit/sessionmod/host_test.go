@@ -85,8 +85,37 @@ func host(t *testing.T, f fake) *Host {
 		for _, n := range h.Config.names() {
 			h.tmux("kill-session", "-t", "="+n)
 		}
+		// the test's tmux server and its socket go too (kton-coordination 15.12.: thousands were left in
+		// /tmp/tmux-<uid> on a test machine)
+		h.tmux("kill-server")
+		os.Remove(testSocket(h.Config.Tmux))
 	})
 	return h
+}
+
+// testSocket is where tmux puts the socket of server -L name: $TMUX_TMPDIR (else /tmp)/tmux-<uid>/name.
+func testSocket(name string) string {
+	dir := os.Getenv("TMUX_TMPDIR")
+	if dir == "" {
+		dir = "/tmp"
+	}
+	return filepath.Join(dir, fmt.Sprintf("tmux-%d", os.Getuid()), name)
+}
+
+// The tests leave no tmux socket behind.
+func TestATestLeavesNoTmuxSocket(t *testing.T) {
+	var sock string
+	t.Run("a", func(t *testing.T) {
+		h := host(t, fake{})
+		started(t, h)
+		sock = testSocket(h.Config.Tmux)
+		if _, err := os.Stat(sock); err != nil {
+			t.Fatalf("no socket while it runs at %s: %v", sock, err)
+		}
+	})
+	if _, err := os.Stat(sock); !os.IsNotExist(err) {
+		t.Fatalf("socket left after the test: %s (%v)", sock, err)
+	}
 }
 
 // started adopts and starts session a, and plays its SessionStart hook from inside its pane.
