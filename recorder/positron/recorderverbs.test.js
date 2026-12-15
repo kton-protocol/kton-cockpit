@@ -43,6 +43,9 @@ const old = fake('old', 'echo "flag provided but not defined: -json" >&2; exit 2
   assert.deepStrictEqual(c1.clashes, ['R/eda.R']);
   assert.match(c1.error, /differ from what the steps/);
   assert.deepStrictEqual(await v.baseOn(clash, dir, 'sha256:02', { env: process.env, take: c1.clashes }), { said: 'based on sha256:02: 2 file(s), commit abc' });
+  // a clash path with a space comes back whole (kton-review F2 on #694: R projects have such names)
+  const spaced = fake('spaced', `echo "recorder base-on: 1 file(s) here differ from what the steps of sha256:02 recorded; nothing was written. Choose per step:" >&2; echo "  data/my in.csv  (step sha256:02, Rscript R/eda.R)" >&2; echo "      --take data/my in.csv   bring the step's version" >&2; echo "      --keep data/my in.csv   keep this one" >&2; exit 1`);
+  assert.deepStrictEqual((await v.baseOn(spaced, dir, 'sha256:02', { env: process.env })).clashes, ['data/my in.csv']);
   // a refusal comes back as {error}, never a throw
   const refusing = fake('refusing', `echo '{"code":"recorder.reproduce.sign","reason":"nothing was run"}'; exit 2`);
   const a = await v.recordOn(refusing, dir, process.env);

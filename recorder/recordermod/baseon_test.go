@@ -68,4 +68,3 @@ func TestBaseOnRefusesWhatIsNotOneStep(t *testing.T) {
 		}
 	}
 }
-

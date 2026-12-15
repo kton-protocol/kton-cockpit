@@ -91,7 +91,7 @@ function baseOn(cockpit, repo, foton, o) {
   return new Promise((resolve) => execFile(cockpit, args, { cwd: repo, env: o.env, timeout: 600000, maxBuffer: 16 << 20 }, (err, stdout, stderr) => {
     const said = (String(stdout) + String(stderr)).trim();
     if (!err) return resolve({ said: said.split('\n').pop() });
-    const clashes = [...said.matchAll(/^\s*--take (\S+)/gm)].map((m) => m[1]);
+    const clashes = [...said.matchAll(/^\s*--take (.+?)   bring the step's version$/gm)].map((m) => m[1]); // a path may hold spaces (kton-review F2 #694)
     resolve({ error: clashes.length ? said.split('\n')[0] : said.split('\n').pop() || err.message, clashes });
   }));
 }
