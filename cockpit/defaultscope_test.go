@@ -344,6 +344,30 @@ func TestDefaultScope_AKeyringKeyJoinsTheCheckoutsBranchScope(t *testing.T) {
 	}
 }
 
+// A keyring key that opened its own branch scope before the checkout's key had one keeps writing into its own:
+// the signing key's seed is looked up before the checkout key's (ADR-031 item 2; kton-review F1 on #652).
+func TestDefaultScope_AKeyringKeyKeepsItsOwnBranchScope(t *testing.T) {
+	ring := t.TempDir()
+	pub := keyringKey(t, ring, "user-b")
+	r := branchScopeRepo(t, true, func(raw *config.Raw) { raw.Trust.Tiers = append(raw.Trust.Tiers, "peers") })
+	r.Write(t, ".kton/keys/peers/user-b-claims.pub", pub+"\n")
+	r.SetKeyring(t, ring)
+	b1, err := branchSay(t, "b1", "user-b")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := branchSay(t, "a", ""); err != nil {
+		t.Fatal(err)
+	}
+	b2, err := branchSay(t, "b2", "user-b")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b1.Chain == nil || b2.Chain == nil || b2.Chain.Scope != b1.Chain.Scope || b2.Chain.Prev != b1.ClaimID || b2.Chain.Warning != "" {
+		t.Errorf("want user-b's second claim chained onto its first in its own branch scope, no warning: %+v %+v", b1.Chain, b2.Chain)
+	}
+}
+
 // A seed DefaultScope made and could not commit is answered with the scope AND an error that says so (the
 // scope is opened; the next write commits it).
 func TestDefaultScope_ASeedThatCannotBeCommittedIsSaid(t *testing.T) {

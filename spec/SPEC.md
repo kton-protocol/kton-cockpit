@@ -1172,7 +1172,7 @@ name the scope they write into and take no default.
 
 > **Checked by:** `TestDefaultScope_OffLeavesAClaimUnscoped`,
 > `TestDefaultScope_TheFirstSaySeedsTheBranchScopeAndTheNextChainsOntoIt`,
-> `TestDefaultScope_TwoKeysOnOneBranchOpenTwoScopesOfOneName`, `TestDefaultScope_AKeyringKeyJoinsTheCheckoutsBranchScope`,
+> `TestDefaultScope_TwoKeysOnOneBranchOpenTwoScopesOfOneName`, `TestDefaultScope_AKeyringKeyJoinsTheCheckoutsBranchScope`, `TestDefaultScope_AKeyringKeyKeepsItsOwnBranchScope`,
 > `TestDefaultScope_ASeedThatCannotBeCommittedIsSaid`, `TestDefaultScope_AnExplicitScopeWins`,
 > `TestDefaultScope_ADetachedHeadIsRefusedAndNothingIsWritten`,
 > `TestDefaultScope_ALocalRepositoryHasNoBranch`, `TestDefaultScope_AConfiguredEntryPinsTheBranchsScope`,
