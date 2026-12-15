@@ -155,6 +155,24 @@ chosen at build time. `threads`, `decisions`, `lane`, `workgroup` (today `record
 and `listen@1` (today `examples/13-listen/listen@1`) move into one folder of their own at the repository's root,
 `packages/<name>@<revision>/`; examples refer to them there. The move is cockpit-runtime's plan.
 
+#### 1.4 What a module may import (comms' lanes check, kton-coordination 605dd037)
+
+A module may import: the cockpit's Go API (`cockpit`, `cockpit/module`, `cockpit/backend`, `cockpit/source`); the
+units it names under `needs` in the catalog (listen imports `workflowmod`, so listen needs packages); stateless
+helpers under `internal/` that decide nothing about trust (argument parsing, terminal safety, config types); and the
+kernel libraries (`kton.dev/plankton`, `kton.dev/nekton`, `kton.dev/kton`, `ktonpkg`) for pure functions on
+values it already holds: decoding, hashing, the package format (listen calls `ktonpkg.IsDirSlot`, which is that).
+It does not use a kernel library to open a store, verify a record or decide trust on its own: reading records goes
+through the cockpit's Go API, which applies the configuration's trust tiers (PRINCIPLES 4-5).
+
+Three places break the rule today, and move behind the cockpit's Go API when this ADR is built (the step that
+adds the catalog): `indexmod`'s reproduce decides itself whether a record verifies before it signs a reproduction
+(`core.VerifiedSignerKeyID` with `binaries.TrustKeys`, reproduce.go:186) and becomes a call to the cockpit's
+verification; `indexmod` opens the blob store with `blobstore.Open` (queryrun.go:195, reproduce.go:206, :247) and
+`workflowmod`'s install opens package scopes with `ktonpkg/scope.Open` (install.go:107, :152, :173), both of which
+become cockpit API calls (a blob store and a package-scope reader the core hands out). The test that lists each
+module's imports against this rule comes with that step and names these three as moving until they have moved.
+
 ### 2 The build configuration: a catalog in the repository, flags or a file per build
 
 **The catalog** is one checked-in file, `cockpit/buildgen/catalog.json`, embedded into the generator. It lists

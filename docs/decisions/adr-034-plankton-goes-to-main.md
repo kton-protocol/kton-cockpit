@@ -12,7 +12,8 @@ tags: [architecture, backend, git, plankton, branches, modules]
 ## Status
 
 Accepted by MH 2026-12-15 as written (kton-coordination 5fc19f81): every foton to main, blobs of blob-only fotons
-go with it, package fotons left out until D3, ADR-029's gate A. Proposed 2026-12-15. Carries out MH's D1 (15.12.,
+go with it, ADR-029's gate A; package fotons were to wait for D3, which MH dropped the same day ("we just talk
+hashes and kton does not know about git", kton-coordination b7e45dc3): they go like every other foton. Proposed 2026-12-15. Carries out MH's D1 (15.12.,
 recorded in MODEL section 4, kton-coordination 12f710b4): "plankton goes to main, the files only when published.
 another branch can be specified as plankton branch if main is blocked", read as every foton goes to main (or the
 configured plankton branch) as it is created. It answers the question ADR-031 left open
@@ -44,7 +45,8 @@ different payloads, not one co-signed foton.
 1. **Every foton a branch checkout persists also goes to the plankton branch.** The plankton branch is `main`
    unless the configuration names another (`persist.records: {"branch": "records"}`, the same key `repo.branch` and
    a git source use; for a host where main takes pull requests only). The block absent: nothing changes (a
-   one-writer repository, MODEL section 0). An installed package's fotons are left out until D3 is decided (open questions). After a write is persisted on its own branch (so the records' locators name a
+   one-writer repository, MODEL section 0). An installed package's fotons go like any other; its seal (nekton) stays on its branch and a reader checks
+   it by hash from its read sources (MH 15.12., D3 dropped). After a write is persisted on its own branch (so the records' locators name a
    commit that exists), the writer:
    1. fetches the plankton branch and takes its base commit and its `.kton/plankton` into a temporary directory;
    2. adds every record of this checkout's store that the base lacks **through the plankton kernel's union**
@@ -118,18 +120,19 @@ remote before the branch's files are shared; their locators name commits not yet
   `manifest.json`, the pinned lists) before any publish. That sits against "the files only when published". Either
   they go (main can check the record) or they stay on the branch until published (main holds the record, not its
   bytes).
-- **Package fotons wait for D3, decided.** Item 1 would send every foton, an installed package's included, while its seal (nekton) stays on the
-  branch; main then holds a package's plankton it cannot verify as a package. Until D3 is decided the writer leaves
-  package fotons out; if MH prefers, they go and D3 decides the rest.
+- **Package fotons go too (MH 15.12., D3 dropped, kton-coordination b7e45dc3).** An installed package's fotons go to
+  the plankton branch like any other; its seal stays on its branch, and a reader checks it by hash wherever it reads
+  it from.
 
 ## Not decided here
 
-- D3 (package nekton: does an installed package's seal travel with its plankton?): open, MH's.
-- D5 (the read list signed in main): open, MH's.
+- D3 (package nekton): dropped by MH 15.12.; nothing travels with a package's fotons but the fotons.
+- D5 (the read list): decided by MH 15.12. without a list signed in main: lane claims for lanes (ADR-035, 58af3812),
+  member claims for recorder users (b7e45dc3), each read through the reader's tiers. This ADR does not depend on it.
 
 ## Consequences
 
-- Main holds every branch's fotons without a merge, except installed packages' (until D3) and, of twins, the first; branches hold their nekton, kept notes and work files.
+- Main holds every branch's fotons without a merge (of twins, the first); branches hold their nekton, kept notes and work files.
 - A second ref is written; the guard still binds first, the remote is the bound `origin` and the ref comes
   from the configuration.
 - ADR-031's merge consequences are gone (#652 rewrote ADR-031 to MH's model and removed its merge test);
