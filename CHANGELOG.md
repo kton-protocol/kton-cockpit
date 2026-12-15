@@ -131,6 +131,13 @@
 
 ### Fixed
 
+- **A head's signer is the key that verifies, not the keyid it declares** (SPEC §8.5): `say`'s `chain.headSigner`
+  was built from the keyids the head record's signatures declare, which no signature backs, so a head another key
+  signed that declared the signing key's own keyid was named as the own key's, and a declared colleague's keyid
+  as theirs. `headSigner` now names only a key whose signature verifies (the signing key's own, else a trusted
+  key from `trust.tiers`), and is empty when none does; the warning then says `another key (declared keyid <x>,
+  not verified)` (`TestReview696_HeadSignerIsNotTheDeclaredKeyID`,
+  `TestSay_AHeadATrustedColleagueSignedNamesThatKey`, kton-review on #696).
 - **A git source read cut off by its context keeps its clone** (SPEC §12.7): when a read's context ended while it
   checked the source's clone (a listener's pass stopped at its deadline), the failed check was taken for a clone
   that is not this source and the clone was removed with its numbering (`.seq`). The next read numbered the
