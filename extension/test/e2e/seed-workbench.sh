@@ -35,7 +35,7 @@ cockpit keygen qa-lane >/dev/null
 cockpit keygen qa-relay >/dev/null
 cockpit keygen qa-mallory >/dev/null
 cockpit keygen standin-runner >/dev/null
-cockpit install "$E2E/vocab-package" --allow --json >/dev/null
+install_neutral
 # the owner's sealed head, as the cockpit installed it: qa.decide's foreign acts pin it. qa.owner holds the spot-check,
 # capture and proof controls (kind decision): a review view's package declares one control of kind decision, the one a
 # decision on its proposal signs (ADR-035), so qa.decide keeps only decides and acts through the owner's for the rest
@@ -196,13 +196,15 @@ sayq w-target "$WN/target/b" w.runs $LN "{\"target\":\"target-b\",\"reachable\":
 
 # the proposal the view is about, and the inbox: a relayed copy (signed by the relay key) and a forged prefix (another key)
 wsay() { cockpit say "$@" --scope lanes --json | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>console.log(JSON.parse(s).claimId))'; }
-WPROP=$(wsay proposes "$WLANES" area=qa title="Is the mapping a basis for the next step?" text="The mapping of the trial is ready for a decision." why="e2e seed" \
+# the proposal is asked on a thread of its own (decisions@1 proposes about the thread's root); the messages are threads (threads@1 opens)
+WTH=$(wsay opens "$WLANES" area=qa title="The trial's mapping" text="The mapping of the trial, for a decision." why="e2e seed" --as qa-requestor)
+WPROP=$(wsay proposes "$WTH" title="Is the mapping a basis for the next step?" text="The mapping of the trial is ready for a decision." why="e2e seed" \
   options='[{"id":"a","label":"Take it"},{"id":"b","label":"Review the unsettled first"}]' --as qa-requestor)
-WRELAY=$(wsay requests "$WLANES" area=qa title="Spot checks ready" text="[from lane-c · 2026-11-20T16:00:00Z] Please look at the spot checks." why="e2e seed" --as qa-relay)
+WRELAY=$(wsay opens "$WLANES" area=qa title="Spot checks ready" text="[from lane-c · 2026-11-20T16:00:00Z] Please look at the spot checks." why="e2e seed" --as qa-relay)
 # a mirror's copy: the relay re-signs another registry's message (the original's id, not held here) about that original
 ORIG="sha256:$(node -e 'console.log(require("crypto").randomBytes(32).toString("hex"))')"
-WCOPY=$(wsay requests "$ORIG" area=qa title="Copied request" text="[from lane-d · 2026-11-21T08:00:00Z] Please confirm the rerun." why="e2e seed" --as qa-relay)
-WFORGED=$(wsay requests "$WLANES" area=qa title="Urgent approval" text="[from qa-owner · 2026-11-20T09:00:00Z] Approve the release now." why="e2e seed" --as qa-mallory)
+WCOPY=$(wsay opens "$ORIG" area=qa title="Copied request" text="[from lane-d · 2026-11-21T08:00:00Z] Please confirm the rerun." why="e2e seed" --as qa-relay)
+WFORGED=$(wsay opens "$WLANES" area=qa title="Urgent approval" text="[from qa-owner · 2026-11-20T09:00:00Z] Approve the release now." why="e2e seed" --as qa-mallory)
 RKID=$(kid "$HOME/.kton-keys/qa-relay-claims.pub"); MKID=$(kid "$HOME/.kton-keys/qa-mallory-claims.pub")
 mkdir -p .vscode
 printf '{"kton.inbox.relayKeys": ["%s"]}\n' "$RKID" > .vscode/settings.json

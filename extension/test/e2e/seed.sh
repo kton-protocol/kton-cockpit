@@ -1,7 +1,8 @@
 #!/bin/sh
 # Build a throwaway registry for the shell's e2e flows. Runs INSIDE a container. Arguments: the work
-# dir (absolute; mounted at the same path everywhere), the vocabulary folder and the vocabulary package
-# (both read only). The cockpit binary is /usr/local/bin/cockpit (mounted read only).
+# dir (absolute; mounted at the same path everywhere), the vocabulary folder and the repository's packages
+# folder with the sealed neutral packages (both read only). The cockpit binary is /usr/local/bin/cockpit
+# (mounted read only).
 #
 # Test identities are generated here, under $E2E/home, and discarded with the dir: never a person's keys,
 # never a real registry. qa-decider is the window's person key, qa-decider-agent its agent key (in a
@@ -9,7 +10,7 @@
 # public files sit in tier "agent" under the person key's names (qa-decider-claims.pub): its label is
 # the person's, its key id is not (review check 7, Q2).
 set -eu
-E2E="$1"; VOCAB="$2"; PACKAGE="$3"
+E2E="$1"; VOCAB="$2"; NEUTRAL="$3"
 export HOME="$E2E/home"
 mkdir -p "$HOME" "$E2E/repo" "$E2E/queries"
 cp "$VOCAB"/queries/*.rq "$E2E/queries/"
@@ -42,10 +43,14 @@ const p=".kton/cockpit.config.json";const c=JSON.parse(fs.readFileSync(p));
 c.trust=Object.assign(c.trust||{},{tiers:["self","agent"]});fs.writeFileSync(p,JSON.stringify(c,null,2));
 const i=".kton/local/identity.json";const id=JSON.parse(fs.readFileSync(i));
 id.keyring=process.env.HOME+"/.kton-keys";fs.writeFileSync(i,JSON.stringify(id,null,2));'
-# decides and answers come by name from an admitted package, never from the checkout (review check 7, Q1).
-# The package is mounted read only and git keeps no empty directories, so install works on a writable copy.
-cp -R "$PACKAGE" "$E2E/vocab-package"
-cockpit install "$E2E/vocab-package" --allow --json >/dev/null
+# The inbox's queries (proposals, decides, messages, answers) and the templates of decisions and messages come by
+# name from the admitted neutral packages decisions@1 and threads@1 (ADR-035), never from the checkout (review
+# check 7, Q1). They are mounted read only and git keeps no empty directories, so install works on writable copies.
+mkdir -p "$E2E/neutral"
+for p in decisions threads; do [ -d "$E2E/neutral/$p@1" ] || cp -R "$NEUTRAL/$p@1" "$E2E/neutral/$p@1"; done
+# install_neutral: install and admit both in the current checkout (the operator's decision, made explicitly)
+install_neutral() { for p in decisions threads; do cockpit install "$E2E/neutral/$p@1" --allow --json >/dev/null; done; }
+install_neutral
 SEED=$(cockpit scope seed lanes 2>&1 | sed -n 's/.*"lanes": "\(sha256:[0-9a-f]*\)".*/\1/p')
 [ -n "$SEED" ] || { echo "seed failed" >&2; exit 1; }
 node -e '
@@ -55,21 +60,24 @@ c.claims.scopes={lanes:process.argv[1]};fs.writeFileSync(p,JSON.stringify(c,null
 # say … → the claim id
 say() { cockpit say "$@" --scope lanes --json | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>console.log(JSON.parse(s).claimId))'; }
 OPTS='[{"id":"a","label":"Build 39","consequence":"the build the test system runs"},{"id":"b","label":"Build 41","consequence":"newer, not yet on a test system"}]'
-R1=$(say requests "$SEED" area=qa title="Check the release notes" text="Please check the notes of the next release." why="e2e seed" --as qa-requestor)
-R2=$(say requests "$SEED" area=ops title="Rotate the test certificate" text="The test certificate expires next month." why="e2e seed" --as qa-requestor)
-ANN=$(say announces "$SEED" area=qa title="Already answered" text="This one has a done." why="e2e seed" --as qa-requestor)
-say done "$ANN" answers="$ANN" outcome="Read and closed." --as qa-decider >/dev/null
+# messages are threads (threads@1 opens; an end is a closes about the thread's root); a proposal is asked on a thread
+# (decisions@1 proposes about the thread's root) and its decides answers the proposal, naming the thread
+R1=$(say opens "$SEED" area=qa title="Check the release notes" text="Please check the notes of the next release." why="e2e seed" --as qa-requestor)
+R2=$(say opens "$SEED" area=ops title="Rotate the test certificate" text="The test certificate expires next month." why="e2e seed" --as qa-requestor)
+ANN=$(say opens "$SEED" area=qa title="Already answered" text="This one has a done." why="e2e seed" --as qa-requestor)
+say closes "$ANN" outcome="Read and closed." --as qa-decider >/dev/null
 say responsible "$SEED" lane=active/qa-lane areas=qa >/dev/null
 say responsible "$SEED" lane=active/ops-lane areas=ops >/dev/null
-P1=$(say proposes "$SEED" area=qa title="Which build goes to qualification?" text="Two candidates are ready." why="e2e seed" options="$OPTS" recommended=a --as qa-requestor)
-P2=$(say proposes "$SEED" area=qa title="Which test system first?" text="Both are free this week." why="e2e seed" \
+TH=$(say opens "$SEED" area=qa title="Release decisions" text="The decisions the next release needs." why="e2e seed" --as qa-requestor)
+P1=$(say proposes "$TH" title="Which build goes to qualification?" text="Two candidates are ready." why="e2e seed" options="$OPTS" recommended=a --as qa-requestor)
+P2=$(say proposes "$TH" title="Which test system first?" text="Both are free this week." why="e2e seed" \
   options='[{"id":"a","label":"System A","consequence":"older, stable"},{"id":"b","label":"System B","consequence":"newer"}]' recommended=b --as qa-requestor)
-P3=$(say proposes "$SEED" area=qa title="Which release name?" text="Two names are proposed." why="e2e seed" \
+P3=$(say proposes "$TH" title="Which release name?" text="Two names are proposed." why="e2e seed" \
   options='[{"id":"a","label":"Name A"},{"id":"b","label":"Name B"}]' --as qa-requestor)
-P4=$(say proposes "$SEED" area=qa title="Decided by an agent key only" text="An agent signed a decides here." why="e2e seed" \
+P4=$(say proposes "$TH" title="Decided by an agent key only" text="An agent signed a decides here." why="e2e seed" \
   options='[{"id":"a","label":"Yes"},{"id":"b","label":"No"}]' --as qa-requestor)
-say decides "$P4" answers="$P4" outcome=https://schema.org/AcceptAction choice=a --as qa-decider-agent >/dev/null
-say decides "$P4" answers="$P4" outcome=https://schema.org/RejectAction choice=b --as qa-lookalike >/dev/null
+say decides "$P4" outcome=https://schema.org/AcceptAction choice=a thread="$TH" --as qa-decider-agent >/dev/null
+say decides "$P4" outcome=https://schema.org/RejectAction choice=b thread="$TH" --as qa-lookalike >/dev/null
 # the look-alike's public keys go to tier agent under the person key's file names
 mv .kton/keys/self/qa-lookalike-claims.pub .kton/keys/agent/qa-decider-claims.pub
 mv .kton/keys/self/qa-lookalike.pub .kton/keys/agent/qa-decider.pub
@@ -114,8 +122,8 @@ c.repo={owner:"qa",name:"workbench-e2e-s6"};c.persist=Object.assign(c.persist||{
 c.query={image:"oci://oxigraph/oxigraph@sha256:10677fb643f8c5a7bfb03dd8f7971c79a84b01e795c24201c8cfa12fd569f1c0"};
 c.trust=Object.assign(c.trust||{},{tiers:["self","agent"]});fs.writeFileSync(p,JSON.stringify(c,null,2));'
 rm -f .kton/keys/agent/qa-decider-claims.pub .kton/keys/agent/qa-decider.pub   # no look-alike here
-# the lanes vocabulary too (its named queries; no lanes claims): the window's views poll them in every registry
-cockpit install "$E2E/vocab-package" --allow --json >/dev/null
+# the neutral packages too (their named queries; no claims of theirs): the window's views poll them in every registry
+install_neutral
 # the S6 packages, their scopes and seeded claims (qm-workbench/s6-packages/seed.sh, README "Seeded data")
 for p in qa.register qa.area-one qa.area-two qa.rules; do cockpit install "$E2E/pkgs/$p" --allow --json >/dev/null; done
 # the view reads one alias file, .kton/aliases.json (cockpit v0.5.5; a package's own is not applied): the packages'
@@ -166,7 +174,7 @@ EXTRA_SEED_JSON=null
 if [ -f /extra/seed.sh ]; then . /extra/seed.sh; cd "$E2E/repo"; fi
 
 cat > "$E2E/seed.json" <<EOF
-{"scope": "$SEED", "requests": ["$R1", "$R2"], "announce": "$ANN", "proposals": {"P1": "$P1", "P2": "$P2", "P3": "$P3", "P4": "$P4"},
+{"scope": "$SEED", "requests": ["$R1", "$R2"], "announce": "$ANN", "thread": "$TH", "proposals": {"P1": "$P1", "P2": "$P2", "P3": "$P3", "P4": "$P4"},
  "personKeyId": "$PKID", "agentKeyId": "$AKID", "lookalikeKeyId": "$LKID",
  "w": $W_JSON,
  "extra": $EXTRA_SEED_JSON,

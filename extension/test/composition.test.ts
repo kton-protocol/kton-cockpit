@@ -159,8 +159,9 @@ test("a record-view entry on a kton-web leaf viewer resolves to the vendored tre
   assert.deepEqual(l.refusals, []);
   assert.equal(l.packages["workbench-graph"]?.leaves["graph"]?.viewer, "kton-web/graph");
   const e = l.entries[0] as SlotEntry;
+  // the entry names no type: decisions@1's proposals query gives a proposal no type to match (ADR-035), so it is offered on every claim
   assert.ok(applies(e, PROPOSAL));
-  assert.ok(!applies(e, SUBJECT), "a claim of another type is not offered the entry");
+  assert.ok(applies(e, SUBJECT));
   const bad = listed(join(PKGS, "workbench-graph"), "workbench-graph", "1", (p, b) => (p === "viewers/graph.json" ? Buffer.from(JSON.stringify({ ...JSON.parse(b.toString()), tree: `sha256:${"1".repeat(64)}` })) : b));
   const r = await loadPackages({ packages: [bad.pkg] }, reader(bad), vendored);
   assert.equal(r.refusals[0]?.code, "viewer-pin-mismatch");

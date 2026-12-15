@@ -2,8 +2,9 @@
 # git federation sources (ADR-027): two users, user-a and user-b, each with a checkout of their own (repo-g-user-a, repo-g-user-b: the sidecar reaches
 # every repo-* folder) that pushes to a bare repository (gitfed/user-a.git, gitfed/user-b.git); the window's registry, repo-g, has no lanes claims of its
 # own, two sources of kind git (file:// remotes, branch master) and the users' keys in tier agent. No hub, no mirror.
-#   user-a: two open requests (one qa, one ops), an announcement with its done
-#   user-b: one open request (qa), one proposal (qa) with two options
+#   user-a: two open threads (one qa, one ops), a thread with its end (closes)
+#   user-b: one open thread (qa), one proposal on that thread with two options
+# (threads@1 and decisions@1, installed and admitted in every checkout and in the window's registry)
 GF="$E2E/gitfed"
 G="$E2E/repo-g"
 mkdir -p "$GF"
@@ -30,7 +31,7 @@ const names=fs.readdirSync(process.env.VOCAB+"/templates").filter(f=>f.endsWith(
 c.claims.allowedTemplates=[...new Set([...(c.claims.allowedTemplates||[]),...names])];
 fs.writeFileSync(p,JSON.stringify(c,null,2));'
   cockpit keygen "$1" >/dev/null
-  cockpit install "$E2E/vocab-package" --allow --json >/dev/null
+  install_neutral
   id=$(cockpit scope seed lanes 2>&1 | sed -n 's/.*"lanes": "\(sha256:[0-9a-f]*\)".*/\1/p')
   [ -n "$id" ] || { echo "gitfed: the lanes scope of $1 was not seeded" >&2; exit 1; }
   node -e 'const fs=require("fs");const p=".kton/cockpit.config.json";const c=JSON.parse(fs.readFileSync(p));c.claims=c.claims||{};c.claims.scopes=Object.assign(c.claims.scopes||{},{lanes:process.argv[1]});fs.writeFileSync(p,JSON.stringify(c,null,2));' "$id"
@@ -46,15 +47,15 @@ publish() { # commit the registry (its keys and claims) and push it to the bare 
 }
 user user-a
 SA=$(cat "$GF/user-a.scope")
-GA1=$(say_as requests "$SA" area=qa title="Check the release notes" text="Please check the notes of the next release." why="gitfed seed")
-GA2=$(say_as requests "$SA" area=ops title="Rotate the test certificate" text="The test certificate expires next month." why="gitfed seed")
-GAN=$(say_as announces "$SA" area=qa title="Already answered" text="This one has a done." why="gitfed seed")
-say_as done "$GAN" answers="$GAN" outcome="Read and closed." >/dev/null
+GA1=$(say_as opens "$SA" area=qa title="Check the release notes" text="Please check the notes of the next release." why="gitfed seed")
+GA2=$(say_as opens "$SA" area=ops title="Rotate the test certificate" text="The test certificate expires next month." why="gitfed seed")
+GAN=$(say_as opens "$SA" area=qa title="Already answered" text="This one has a done." why="gitfed seed")
+say_as closes "$GAN" outcome="Read and closed." >/dev/null
 publish
 user user-b
 SB=$(cat "$GF/user-b.scope")
-GB1=$(say_as requests "$SB" area=qa title="Confirm the test plan" text="Please confirm the plan." why="gitfed seed")
-GP1=$(say_as proposes "$SB" area=qa title="Which build goes to qualification?" text="Two candidates are ready." why="gitfed seed" \
+GB1=$(say_as opens "$SB" area=qa title="Confirm the test plan" text="Please confirm the plan." why="gitfed seed")
+GP1=$(say_as proposes "$GB1" title="Which build goes to qualification?" text="Two candidates are ready." why="gitfed seed" \
   options='[{"id":"a","label":"Build 39","consequence":"the build the test system runs"},{"id":"b","label":"Build 41","consequence":"newer"}]' recommended=a)
 publish
 
@@ -81,7 +82,7 @@ c.claims.allowedTemplates=[...new Set([...(c.claims.allowedTemplates||[]),...nam
 c.claims.scopes={"lanes-a":process.env.SA,"lanes-b":process.env.SB};
 c.federation={sources:[{name:"user-a",remote:"file://"+process.env.GF+"/user-a.git",branch:"master"},{name:"user-b",remote:"file://"+process.env.GF+"/user-b.git",branch:"master"}]};
 fs.writeFileSync(p,JSON.stringify(c,null,2));'
-cockpit install "$E2E/vocab-package" --allow --json >/dev/null
+install_neutral
 cockpit federation pull >/dev/null
 cockpit trust add agent user-a --yes >/dev/null
 cockpit trust add agent user-b --yes >/dev/null
