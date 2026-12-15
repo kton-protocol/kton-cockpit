@@ -394,10 +394,13 @@ func (c *Cockpit) SayBatch(ctx context.Context, in SayBatchRequest) (*SayBatchRe
 		}
 		registryPaths = append(registryPaths, written...)
 	}
-	_, persistWarning, perr := persistStrictWarned(ctx, cfg, registryPaths, fmt.Sprintf("claims: %d said in one batch", len(envs)))
+	_, persistWarning, recordsPending, perr := persistStrictWarned(ctx, cfg, registryPaths, fmt.Sprintf("claims: %d said in one batch", len(envs)))
 	pending, err := PendingIfBusy(perr, fmt.Sprintf("the %d claims", len(envs)))
 	if err != nil {
 		return nil, refuseStored(stored, nil, StoreCode(err), "", "git commit/push of the claim registry failed: %v", err)
+	}
+	if pending == nil {
+		pending = recordsPending // what the plankton branch still lacks (ADR-034)
 	}
 	out.Pending = pending
 

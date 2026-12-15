@@ -199,6 +199,10 @@ the remote and every push URL are the configured ones, and the branch is `repo.b
 What it does not catch: a remote branch rewritten by hand after the push (the action reads the remote's head
 before it pushes, not after), and a machine's `url.insteadOf` that sends the named remote elsewhere, as above.
 
+The records push (§12.1, ADR-034) binds first too: it fetches from and pushes to the bound `origin` only, and the
+branch it writes is the one `persist.records` names. What it does not catch: that branch rewritten on the host
+(a force push, a squash) after the push, and a `url.insteadOf` as above.
+
 Neither mode makes the host executor (§10.5) a sandbox: its copy keeps the trust base out of reach through
 the repository, and a command it runs can still read whatever the user can, the original checkout by its
 absolute path included. What a reader has is the record naming where it ran and who signed it. Local mode is the stricter
@@ -1876,6 +1880,12 @@ pulled; it names every one that failed.
 > `TestGit_ValidateTheBranchShape`, `TestFederation_BranchesOfOneRemoteAreReadDirectly`,
 > `TestPullSources_PullsEveryPullableSourcePastAFailure`, `TestFederationPull_PrintsWhatPullSourcesDid`.
 
+Where branches send their records to a plankton branch (§12.1, ADR-034), a source naming that branch,
+`{"remote": …, "branch": "main"}`, is how a branch reads the others' records; the union reads a record present in
+both once. Locators keep naming the branch commit that holds the bytes.
+
+> **Checked by:** `TestMainline_ABranchReadsOthersRecordsThroughASourceNamingMain`.
+
 `PullSources` records each source's last attempt, `{at, ok, error?, was?, now?, by}`: when (RFC 3339, UTC),
 whether it succeeded or why not, where the source was and is now, and who pulled (`pull`, `sync`, `listen`,
 `serve`, named by the caller with `PulledBy`). The record MUST be kept in the source cache beside the clones
@@ -2643,6 +2653,54 @@ one included, and MUST answer an error on a detached HEAD. `local` and improve h
 port; the rule there is refused as `scope.nobranch`.
 
 > **Checked by:** `TestCurrentBranch_TheWrittenBranchElseTheCheckedOutOne`, `TestDefaultScope_ALocalRepositoryHasNoBranch`.
+
+**The records push** ([ADR-034](../docs/decisions/adr-034-plankton-goes-to-main.md)). With `persist.records`
+(`{"branch": "main"}`, the branch default `main`), every record a branch checkout persists also goes to the
+plankton branch of the bound remote; nothing is merged. Absent, nothing goes anywhere else. It is the module
+`mainline` (`cockpit/mainlinemod`, linked by `cockpit/defaults`, never imported by the core), run after the
+branch's own persist of every write that holds a registry (publish, say, a batch, a seal, a module's write) and
+by `cockpit sync`. It MUST take the plankton branch's head and its `.kton/plankton` without checking that branch
+out, add this checkout's records the head lacks through the plankton kernel's union (`Registry.Add`,
+`CarryMaterial`), never by copying files; the union and the blob copy are the core's (`cockpit.CopyRecords`,
+`cockpit.CopyRecordBlobs`), and the module opens no kernel store itself; commit onto that head with only `.kton/plankton` and the blobs below
+changed, and push without force. A push refused because the branch moved MUST be redone on the new head, a
+bounded number of times. A record whose twin is on the plankton branch with another payload stays there as it
+is (the first there wins) and does not count as lacking; the same payload signed again reaches it with every
+signature. A store's numbering, `peers.json`, lock and temporary files MUST NOT be written into that branch.
+The blobs a record names whose bytes exist only as blobs (it carries no locator: an index query run, a
+reproduction), and the lists and view its `manifest.json` pins, go in the same commit under `.kton/blobs/`; no other
+hash inside a blob is followed (a result naming a work file's hash does not carry that file), and a blob whose bytes
+are not what its name says is never sent and is named; nekton, kept notes,
+`say`'s blobs and work files stay on the checkout's branch. An installed package's records go like any other;
+its folder and seal stay. On the plankton branch itself nothing more is pushed or reported: its own persist is its
+records push; with `persist.commit: false` nothing goes either. With `persist.share: false` only records whose locators' commits some branch of the remote already holds go
+(ADR-029's gate); the rest wait for `push.commit`.
+
+A write MUST NOT fail because of the records push: the record is signed, stored and committed on its branch.
+Where the plankton branch still lacks records afterwards (the remote cannot be reached, it refused the push, it
+kept moving, or records wait for their commits) the answer carries `pending` `{code: records.pending, reason}`
+with git's answer, as `store.busy` does; `persisted` and `shared` keep speaking of the branch. Nothing is kept
+about what was sent: what the plankton branch lacks is computed afresh each time, and the next write or `sync`
+sends it. `doctor` says how many records the plankton branch lacks and why. The git work is the optional port
+`backend.RefWriter` (`Base`, `Write`, `Unshared`); `local` and improve have none, and `persist.records` there
+MUST be refused `records.unsupported` before anything is written; in a binary without the module,
+`module.absent`. Readers are unchanged: a branch reads its own records from its own store and others' through a
+source naming the plankton branch (§9.8).
+
+> **Checked by:** `TestMainline_EveryRecordAWriteMakesGoesToTheMainBranch`, `TestMainline_OffUntilConfigured`,
+> `TestMainline_OnThePlanktonBranchItselfTheOwnPushIsTheRecordsPush`, `TestMainline_OnThePlanktonBranchWithShareOffNothingMoreIsSaid`,
+> `TestMainline_WithCommitsOffNothingGoes`, `TestMainline_TheConfiguredBranchIsThePlanktonBranch`,
+> `TestMainline_AMovedBranchIsWrittenAgainOnItsNewHead`, `TestMainline_ConcurrentWritersAllReachMain`,
+> `TestMainline_ADifferingTwinLeavesMainsRecordAndACoSignatureIsKept`,
+> `TestMainline_WithShareOffARecordWaitsForItsCommitsToBeShared`, `TestMainline_TheBlobsOfABlobOnlyRecordGoWithIt`,
+> `TestMainline_AResultNamingAWorkFilesHashDoesNotCarryItToMain`, `TestCopyRecordBlobs_ABlobWhoseBytesAreNotItsNameIsNotCopied`,
+> `TestMainline_ImportsNoKernelStorePackage`,
+> `TestMainline_AnInstalledPackagesFotonGoesItsNektonStays`, `TestMainline_OfflineLeavesRecordsPendingAndSyncSendsThem`,
+> `TestMainline_DoctorSaysWhatMainLacks`, `TestMainline_AStoresLocalFilesNeverTravel`,
+> `TestMainline_LocalModeRefusesRecordsUnsupported`, `TestMainline_TheBranchMustBeABranchName`,
+> `TestRecordHooks_WhereTheConfigurationAsksForAMissingModuleIsModuleAbsent`,
+> `TestRefWriter_WritesOntoAnotherBranchWithoutCheckingItOut`, `TestRefWriter_AMovedBranchIsRefusedMovedAndNeverForced`,
+> `TestRefWriter_UnsharedIsWhatNoBranchOfTheRemoteHolds`, `TestRefWriter_OnlyGitHasIt`.
 
 ### 12.2 Publishing the graph
 

@@ -152,15 +152,17 @@ func LockedRefusal(err error) *Refusal {
 
 // ModuleAbsentRefusal is the module.absent refusal for an error that says the configuration admits packages
 // or modules while this binary links no module that brings their templates, nil for any other error. A
-// binary gets the packages module by importing cockpit/defaults (SPEC §8.1).
+// binary gets the packages module by importing cockpit/defaults (SPEC §8.1). A record hook's refusal before
+// anything is written is answered with its own code: module.absent, or records.unsupported (persist.records in a
+// backend without a second ref, SPEC §12.1).
 func ModuleAbsentRefusal(err error) *Refusal {
 	var a *binaries.ModuleAbsentError
 	if errors.As(err, &a) {
 		return &Refusal{Code: "module.absent", Clause: "SPEC §8.1", Reason: a.Error()}
 	}
 	var m *recordhook.Failure
-	if errors.As(err, &m) && m.Code == "module.absent" {
-		return &Refusal{Code: "module.absent", Clause: m.Clause, Reason: m.Error()}
+	if errors.As(err, &m) && (m.Code == "module.absent" || m.Code == "records.unsupported") {
+		return &Refusal{Code: m.Code, Clause: m.Clause, Reason: m.Error()}
 	}
 	return nil
 }

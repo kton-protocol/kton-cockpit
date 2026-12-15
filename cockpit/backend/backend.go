@@ -183,6 +183,36 @@ type PushRefusal struct {
 
 func (e *PushRefusal) Error() string { return e.Reason }
 
+// RefWriter writes onto another branch of the bound remote than the one checked out, without checking it out
+// (ADR-034): the plankton branch a branch checkout's records also go to. A backend without one (local, improve)
+// has no second ref, and the caller refuses records.unsupported.
+type RefWriter interface {
+	// Base fetches ref from the bound remote and extracts the named repository-relative paths of its head into
+	// dir, which must exist. It answers the head commit, or "" when the remote has no such branch (nothing is
+	// extracted then). A remote that cannot be reached is an error.
+	Base(ctx context.Context, r Repo, ref string, paths []string, dir string) (string, error)
+	// Write commits, onto base ("" for none), base's tree with every file under dir at the named paths added or
+	// replaced, never one removed, and never a store's local file (its numbering, peers.json, a lock or a
+	// temporary file); then it pushes that commit to ref on the bound remote without force. It answers the
+	// commit, or "" when the tree is base's own and nothing was pushed. A push refused because ref is no longer
+	// at base is a *RefRefusal with Moved set: the caller takes a new base and writes again. Any other refusal
+	// of the remote is a *RefRefusal without it.
+	Write(ctx context.Context, r Repo, ref, base, dir string, paths []string, message string) (string, error)
+	// Unshared lists the commits of the checkout's history that no branch of the remote holds, after fetching
+	// the checkout's own branch (ADR-029's gate, ADR-034): a record whose locators name one of them is not
+	// sent while the branch is not shared.
+	Unshared(ctx context.Context, r Repo) ([]string, error)
+}
+
+// RefRefusal is a RefWriter's push the remote refused: Moved when the ref moved from the base the commit was
+// written on, else the remote's own refusal (no rights, a protected branch), in Reason as git gave it.
+type RefRefusal struct {
+	Moved  bool
+	Reason string
+}
+
+func (e *RefRefusal) Error() string { return e.Reason }
+
 // State is what a path is to the store.
 type State int
 
