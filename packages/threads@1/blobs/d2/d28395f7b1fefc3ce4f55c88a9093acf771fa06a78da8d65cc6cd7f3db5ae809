@@ -1,0 +1,34 @@
+PREFIX nk:   <https://kton.dev/v/>
+PREFIX th:   <https://kton.dev/v/threads/>
+PREFIX lab:  <https://kton.dev/v/lab/>
+PREFIX dct:  <http://purl.org/dc/terms/>
+PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+# One thread's context, oldest first: the root and every claim about it or naming it in a field thread (any
+# package's template). Bind $THREAD as an IRI: --bind-iri THREAD=sha256:<64 hex> (a plain --bind is a string and
+# matches nothing). ?template is the template's name where the index knows it.
+# ?type is the row's claim's predicate (as ?kind), what a slot entry's when.type matches.
+SELECT ?c ?kind ?from ?when ?as ?to ?title ?text ?outcome ?on ?verdict ?ref ?replaces ?cites ?template ?type WHERE {
+  # every branch names $THREAD in a pattern, so a bound $THREAD restricts each
+  {
+  { $THREAD nk:predicate th:opens . BIND ($THREAD AS ?c) } UNION { ?c nk:about $THREAD } UNION { ?c lab:thread $THREAD }
+  ?c nk:predicate ?kind ; nk:signer ?s ; dct:created ?when .
+  BIND (?kind AS ?type)
+  OPTIONAL { ?s rdfs:label ?from }
+  OPTIONAL { ?c lab:as ?as }
+  OPTIONAL { ?c lab:to ?to }
+  OPTIONAL { ?c lab:title ?title }
+  OPTIONAL { ?c lab:text ?text }
+  OPTIONAL { ?c lab:outcome ?outcome }
+  OPTIONAL { ?c lab:on ?on }
+  OPTIONAL { ?c lab:verdict ?verdict }
+  OPTIONAL { ?c lab:ref ?ref }
+  OPTIONAL { ?c nk:replaces ?replaces }
+  OPTIONAL { ?c lab:cites ?cites }
+  OPTIONAL { ?c nk:template ?template }
+  } UNION {
+  # a root that opens no thread (a short id, a plain --bind, a typo) gives one row saying so, never no rows;
+  # the cockpit binds into every sub-select too, and this one yields exactly one row
+  { SELECT ?kind ?text WHERE { FILTER NOT EXISTS { $THREAD nk:predicate th:opens }
+      BIND ("no-such-thread" AS ?kind) BIND ("no thread opens with this root: bind the full id with --bind-iri THREAD=sha256:<64 hex>" AS ?text) } }
+  }
+} ORDER BY ?when ?c
