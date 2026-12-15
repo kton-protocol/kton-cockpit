@@ -141,7 +141,7 @@ export interface UiHost {
   /** A warning message (a refused act the person should read). */
   warning?(text: string): void;
   /** A tab in the editor area running a program in a folder (a session opened here, src/sessions/open-tabs.ts). */
-  sessionTab?(o: { title: string; tooltip: string; cwd: string; program: string; args: readonly string[] }): import("../sessions/open-tabs.js").OpenedTab;
+  sessionTab?(o: { title: string; tooltip: string; cwd: string; program: string; args: readonly string[]; env?: Readonly<Record<string, string>> }): import("../sessions/open-tabs.js").OpenedTab;
   /** End a session tab's process a reload left, only while its command line names the conversation (src/sessions/end-process.ts). */
   endTabProcess?(pid: number, mark: string): import("../sessions/open-tabs.js").Ended;
   /** The session tabs' processes this window remembers (its own state). */

@@ -397,3 +397,18 @@ test("ending a remembered process: only while its command line names the convers
   assert.equal(endIfMarked(10, "c0ffee", proc({ 10: "agent\0c0ffee\0" }, false)), "other", "no /proc: nothing is ended");
   assert.deepEqual(killed, [10]);
 });
+
+test("session open's env (kton-cockpit #655): a map of names to strings goes to the tab; absent or empty: none; anything else is an error", async () => {
+  assert.deepEqual(parseSessionOpened({ ...OPENED, env: { HOME: "/home/x", PATH: "/home/x/bin:/usr/bin" } }), { ...OPENED, env: { HOME: "/home/x", PATH: "/home/x/bin:/usr/bin" } });
+  assert.deepEqual(parseSessionOpened({ ...OPENED, env: {} }), OPENED);
+  assert.deepEqual(parseSessionOpened({ ...OPENED, env: null }), OPENED);
+  assert.deepEqual(parseSessionOpened({ ...OPENED, env: { "BAD NAME": "x", "-x": "y", OK: "z" } }), { ...OPENED, env: { OK: "z" } }, "names that are not variable names are left out");
+  assert.throws(() => parseSessionOpened({ ...OPENED, env: { HOME: 3 } }), /env is not a map/);
+  assert.throws(() => parseSessionOpened({ ...OPENED, env: ["HOME=/x"] }), /env is not a map/);
+  const f = fake({ open: { ok: true, value: { ...OPENED, env: { HOME: "/home/x" } } } });
+  await f.ct.openTab("s-a", "lane-a");
+  assert.deepEqual(f.tabs[0]?.o.env, { HOME: "/home/x" });
+  const g = fake();
+  await g.ct.openTab("s-a", "lane-a");
+  assert.equal(g.tabs[0]?.o.env, undefined, "no env: nothing is set");
+});

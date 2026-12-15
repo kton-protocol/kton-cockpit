@@ -116,6 +116,8 @@ export interface SessionOpened {
   readonly id: string;
   readonly program: string;
   readonly args: readonly string[];
+  /** set over the window's own environment for the tab's process (the session home's, e.g. HOME and PATH; kton-cockpit #655); absent: nothing */
+  readonly env?: Readonly<Record<string, string>>;
 }
 
 /** The refusal code of the session-tab calls when this cockpit has no `session open` (the feature word session-open is not listed). */

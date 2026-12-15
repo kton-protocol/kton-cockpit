@@ -38,7 +38,7 @@ export type TabRecords = Record<string, { pid: number; mark: string }>;
 
 /** What the host does for a tab (VS Code: a terminal in the editor area running the program). */
 export interface TabHost {
-  openTab(o: { title: string; tooltip: string; cwd: string; program: string; args: readonly string[] }): OpenedTab;
+  openTab(o: { title: string; tooltip: string; cwd: string; program: string; args: readonly string[]; env?: Readonly<Record<string, string>> }): OpenedTab;
   warn(text: string): void;
   status(text: string): void;
   log(line: string): void;
@@ -123,7 +123,7 @@ export class OpenTabs {
       return this.host.warn(refusedOpenText(lane, opened.refusal.code, opened.refusal.reason));
     }
     const o = opened.value;
-    const tab = this.host.openTab({ title: lane, tooltip: `${lane} · ${o.program} · ${o.dir}`, cwd: o.dir, program: o.program, args: o.args });
+    const tab = this.host.openTab({ title: lane, tooltip: `${lane} · ${o.program} · ${o.dir}`, cwd: o.dir, program: o.program, args: o.args, ...(o.env ? { env: o.env } : {}) });
     this.open.set(session, tab);
     this.since.set(session, this.now());
     this.host.log(`session ${session}: open in a tab here (${o.program} in ${o.dir})`);
