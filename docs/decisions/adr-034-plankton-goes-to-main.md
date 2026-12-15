@@ -95,7 +95,8 @@ bytes.
 
 8. **Module, core port.** The port is core backend API (as `CommitPusher`, ADR-029). The writer is a module,
    `mainline`, not imported by the core (PRINCIPLES.md 1): a plain reader and writer of plankton and nekton does
-   not need it. Under ADR-033 it is a unit in the `standard` preset, off until a repository configures it; its own
+   not need it. Under ADR-033 it is a unit in the `recorder`, `lanes` and `full` presets (MH 15.12., kton-coordination
+   4295b586: every record to main is for repositories with parallel writers), off until a repository configures it; its own
    section, `persist.records`, turns it on, and a configuration naming it in a binary without the unit is refused
    `module.absent`. It runs after the branch's persist (a new hook point: today's record hooks run before the
    commit). The union is the kernel's (principle 5).
