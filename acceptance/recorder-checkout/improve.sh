@@ -309,7 +309,7 @@ R
   )
   ST=$(ipub user-a "$A" "Rscript R/stamp.R" R/stamp.R figures/t/stamp.txt)
   then_ core "a step whose rerun gives other bytes is a foton" test -n "$ST"
-  then_ "$IMP" "reproduce --json runs it in a child step and says differs, naming the file" sh -c "cd '$A' && { as-user-a reproduce '$ST' --json > '$WORK/r37.json' || true; } && python3 -I -c \"import json,sys; s=[x for x in json.load(open('$WORK/r37.json'))['steps'] if x['foton']=='$ST']; sys.exit(0 if s and s[0]['state']=='differs' and s[0].get('reproduce') and any(o['path']=='figures/t/stamp.txt' and not o['same'] for o in s[0].get('outputs') or []) else 1)\" || cat '$WORK/r37.json'"
+  then_ "$IMP" "reproduce --json runs it in a child step and says differs, naming the file" sh -c "cd '$A' && { as-user-a reproduce '$ST' --json > '$WORK/r37.json' || true; } && python3 -I -c \"import json,sys; s=[x for x in json.load(open('$WORK/r37.json'))['steps'] if x['foton']=='$ST']; sys.exit(0 if s and s[0]['state']=='differs' and s[0].get('reproduce') and any(o['path']=='figures/t/stamp.txt' and not o['same'] for o in s[0].get('outputs') or []) else 1)\" || { cat '$WORK/r37.json'; exit 1; }"
   then_ "$IMP" "no reproduces claim about it was said here (the child step is the record)" sh -c "cd '$A' && ! grep -rls '$ST' .kton/nekton 2>/dev/null | xargs -r grep -l 'reproduces' | grep -q ."
   then_ "recorder ($IMP: StoryReader, reproductions)" "the story of stamp.txt shows the reproduction and that it differs" sh -c "cd '$A' && as-user-a recorder story figures/t/stamp.txt > '$WORK/s37' && grep -qi 'reproduc' '$WORK/s37' && grep -qi 'differs' '$WORK/s37' || { cat '$WORK/s37'; exit 1; }"
   end_
