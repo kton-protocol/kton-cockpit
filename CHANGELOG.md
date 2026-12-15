@@ -4,6 +4,18 @@
 
 ### Added
 
+- **Neutral conversation packages: threads@1, decisions@1, lane@1, member@1**
+  ([ADR-035](docs/decisions/adr-035-lanes-and-decisions-are-neutral-packages-over-threads.md), SPEC §8.11): sources in
+  `packages/`, predicates under `https://kton.dev/v/<package>/`, no person, company or workgroup in them. threads@1 is
+  the neutral revision of the threads package (`opens` … `closes`, `reviews`; queries `messages`, `answers`,
+  `threads`, `thread`, `addressed`; `lists` stays in its team's own package); decisions@1 brings
+  `proposes`/`decides`/`withdraws`, one control of kind decision (`decide`) and a `withdraw` control of kind record,
+  and the queries `proposals`, `decides`, `open` (`TIER`; a named `decider` alone decides) and `decided`
+  (`byDecider`); lane@1 brings the lane claim (`replace: previous`) and `lanes`, `lane` (`SESSION` or `KEY`),
+  `routes` (`AREA`, whole names: a clash is two rows, a gap none) and `new-for` (what is new for a lane, from its
+  claim's areas and key); member@1 brings the member claim, the read list for recorder users, counted only about
+  its own signer, and `members`, `member` (`KEY`). Each README lists the columns. They read
+  only their own predicates. Shipped as sources: the sealed builds wait for the kton-cockpit package key.
 - **Plankton goes to main** ([ADR-034](docs/decisions/adr-034-plankton-goes-to-main.md), SPEC §5.4, SPEC §9.8,
   SPEC §12.1): with `persist.records` (`{"branch": "main"}`, default `main`) every record a branch checkout
   persists also goes to the plankton branch of the bound remote, with no merge: the module `mainline`

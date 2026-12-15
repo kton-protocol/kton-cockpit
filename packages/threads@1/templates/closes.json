@@ -1,0 +1,11 @@
+{
+  "name": "closes",
+  "target": "claim",
+  "predicate": "https://kton.dev/v/threads/closes",
+  "note": "The thread is done. ref is the commit the signer saw when closing: <repo>@<40-hex>.",
+  "fields": {
+    "outcome": {"type": "string", "required": true},
+    "text": {"type": "string", "required": false},
+    "ref": {"type": "string", "required": false}
+  }
+}
