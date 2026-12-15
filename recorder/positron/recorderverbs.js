@@ -57,7 +57,8 @@ function asResult(a, o) {
     // recorded and reproducedPath: what the story's Compare opens side by side (as reprolocal.js gives them)
     const outputs = (s.differs || []).map((p) => ({ path: p, same: false, reproduced: true, recorded: (s.recorded || {})[p] || '',
       reproducedPath: a.into ? path.join(a.into, p) : undefined }));
-    const detail = state === 'reproduces' ? 'the same bytes'
+    const normalized = s.normalized || [];
+    const detail = state === 'reproduces' ? (normalized.length ? `the same after ${s.normalizer}: ${normalized.join(', ')}` : 'the same bytes')
       : state === 'differs' ? `differs: ${(s.differs || []).join(', ')}`
         : s.result === 'skipped' ? `skipped: ${s.reason || 'a step it rests on did not reproduce'}`
           : `the step did not run: ${s.tool ? s.tool + ' is not here' : s.reason || 'no reason given'}`;
