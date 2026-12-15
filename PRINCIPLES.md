@@ -23,7 +23,8 @@
 ## What follows from them (enforcement rules, added by kton-coordination on MH's delegation)
 
 - A capability that a plain reader and writer of plankton and nekton does not need is a module that can be left out (MH: "plain reader and writer of plankton"):
-  it is not imported by the core, not built into the default binary path, not loaded at start.
+  it is not imported by the core, it is chosen at build time (a build lists its modules, ADR-033), and it is active
+  only where a repository's configuration turns it on (MH 15.12., kton-coordination 37e76522).
 - Every capability is a Go API first. The command line and MCP only parse input, call that Go API and print
   the result; no logic lives only in the CLI or only in MCP.
 - The cockpit contains no domain vocabulary: no namespaces, predicates or terms of QM, triage, dry runs,
