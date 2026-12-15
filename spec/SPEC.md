@@ -1696,6 +1696,20 @@ package's.
 > **Checked by:** `TestScope_ASeedFromASourceIsVerifiedAndCarriesItsContext`,
 > `TestScope_AnUntrustedSeedFromASourceSaysNothingItClaims`.
 
+Every claim an answer carries that names a scope MUST carry, beside `scope` (the seed's id), `scopeLabel`: the
+name its seed gives it (`branch/<b>` for a branch's scope, §8.5), wherever ask is answered (Go, the command
+line's `--json`, MCP, `serve`), for the scopes of federation sources too. The seed is read and verified as
+above, once per scope per answer; a seed no source holds, one that does not read and one no tier holds give no
+label, and the claim is answered as before. A label is not an identity: two keys' `branch/<b>` scopes carry
+two ids and one label (ADR-018 item 3). An unscoped claim has no `scopeLabel`. The text answer names no scope.
+The Go API also answers a scope id's label alone, `(*Cockpit).ScopeLabel`, by the same rule.
+
+> **Checked by:** `TestScopeLabel_AClaimInItsBranchScopeIsLabelled`, `TestScopeLabel_TwoKeysBranchScopesShareTheLabel`,
+> `TestScopeLabel_AnUnscopedClaimHasNone`, `TestScopeLabel_AnUntrustedSeedLabelsNothing`,
+> `TestScopeLabel_EachSeedIsReadOncePerAnswer`, `TestScopeLabel_ASourcesScopeIsLabelled`,
+> `TestScopeLabel_AVerifyFailureIsLoudInAnAnswer`, `TestScopeLabel_RefusesAnUnreadableTrustKeyAndADisabledAsk`,
+> `TestShellAsk_JSONCarriesTheScopeLabel`.
+
 ### 9.3 Counting reproductions
 
 `reproductions` MUST be answered over the configured trust keys. If the substrate reports a
