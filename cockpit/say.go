@@ -23,13 +23,14 @@ import (
 // SayRequest is cockpit_say's argument shape — the "sagen" verb: bind a claim, from an allowed
 // template, to a foton or file. The caller names a template and supplies field values; for the
 // "reproduces" template specifically, the cockpit — not the caller — determines the resulting
-// level/reproducedBy fields by actually running the reproduction precondition.
+// level/reproducedBy fields by actually running the reproduction precondition, and at L1 the
+// normalizer it was compared under (SPEC §8.2).
 type SayRequest struct {
 	Subject  string            `json:"subject" jsonschema:"the sha256 foton id or hash the claim is about"`
 	Template string            `json:"template" jsonschema:"the claim template name (must be in this repo's allowed-templates config)"`
 	Fields   map[string]string `json:"fields,omitempty" jsonschema:"template field values, for templates other than reproduces"`
 
-	// reproduces-only fields: the cockpit computes level/reproducedBy itself from these.
+	// reproduces-only fields: the cockpit computes level/reproducedBy (and normalizer at L1) itself from these.
 	SubjectOutputHash string `json:"subjectOutputHash,omitempty" jsonschema:"output hash of the producer foton being reproduced (reproduces template only)"`
 	ReproducedOutput  string `json:"reproducedOutput,omitempty" jsonschema:"repo-relative path of the caller's own output file that reproduces the subject (reproduces template only)"`
 	ReproducedFotonID string `json:"reproducedFotonId,omitempty" jsonschema:"foton id of the caller's own producer foton for reproducedOutput (reproduces template only)"`
@@ -242,7 +243,16 @@ func prepareSay(ctx context.Context, cfg *config.Config, r *binaries.Runner, in 
 			return nil, Refuse("reproduction.not-met", "SPEC §8.2", "%s", err)
 		}
 		p.via, p.viaFrom = via, viaFrom
-		sets = map[string]string{"level": level, "reproducedBy": in.ReproducedFotonID}
+		var hasNormalizer bool
+		if serr == nil {
+			if t, ok := set.Get(in.Template); ok {
+				_, hasNormalizer = t.Fields["normalizer"]
+			}
+		}
+		var why string
+		if sets, why = reproductionFields(level, in.ReproducedFotonID, via, hasNormalizer); why != "" {
+			return nil, Refuse("reproduces.nonormalizer", "SPEC §8.2", "%s", why)
+		}
 	}
 	p.in.Via = in.Via
 	p.sets = sets
@@ -588,6 +598,31 @@ func reproductionVia(ctx context.Context, cfg *config.Config, r *binaries.Runner
 	return "", "", nil
 }
 
+// reproductionFields are the fields of a reproduces claim at level, reproduced by reproducedBy and compared
+// through via. An L1 claim carries the normaliser it was compared under (kton SPEC §9, kton #362): a
+// conforming reader rejects one that does not, so say refuses rather than sign it, when no normaliser is
+// known or when the repository's reproduces template has no normalizer field (hasNormalizer false). An L0
+// or L2 claim names none, even when one was offered: an L0 match never consulted it. The second value is
+// why it was refused, "" when it was not.
+func reproductionFields(level, reproducedBy, via string, hasNormalizer bool) (map[string]string, string) {
+	sets := map[string]string{"level": level, "reproducedBy": reproducedBy}
+	if level != "L1" {
+		return sets, ""
+	}
+	if via == "" {
+		return nil, "the reproduction reached L1, but no normaliser is known it was compared under, and an L1 " +
+			"reproduces claim must name its normalizer (kton SPEC §9) — name one (via), or set reproduction.normalizer"
+	}
+	if !hasNormalizer {
+		return nil, "the reproduction reached L1 through " + via + ", but this repository's reproduces template " +
+			"has no normalizer field, and an L1 reproduces claim must name it (kton SPEC §9) — add " +
+			"\"normalizer\": {\"type\": \"ref\", \"required\": false} to the fields of .kton/templates/reproduces.json " +
+			"(cockpit init writes it so)"
+	}
+	sets["normalizer"] = via
+	return sets, ""
+}
+
 // environmentNormalizer asks the packages module for the normaliser of an environment class. Without the
 // module, an installed package could carry it, so a repository that has installed any refuses
 // module.absent rather than silently change the reproduction level; one that has not falls back.
@@ -647,8 +682,13 @@ func determineReproductionLevel(ctx context.Context, cfg *config.Config, r *bina
 // this repository opened for an installation is the one signKey seeded. An empty scopeName takes the
 // default as say does (ADR-031): unscoped, or the branch's scope, seeded here on first use and committed
 // with what the caller commits next. The caller holds the claims lock (binaries.Runner.LockClaims).
+// It writes no reproduces claim: its level and normalizer are what Say measures, never what a caller
+// fills in (SPEC §8.2), so reproduces is refused as an argument.
 func SayIn(ctx context.Context, cfg *config.Config, r *binaries.Runner, signKey, subject, template string,
 	fields map[string]string, scopeName string) (string, error) {
+	if template == "reproduces" {
+		return "", Refuse("argument", "SPEC §8.2", "SayIn writes no reproduces claim: Say runs the reproduction and records its level and normalizer")
+	}
 	if signKey == "" {
 		signKey = cfg.NektonKey
 	}

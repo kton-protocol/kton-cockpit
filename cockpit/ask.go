@@ -139,6 +139,10 @@ type RecordVerification struct {
 	// It is a read per record, so it is gathered only where it can be reported. Empty means nothing
 	// is attached — which is the normal case and says nothing bad about the record.
 	Material []MaterialReport `json:"material,omitempty"`
+	// IllFormed says why an included reproduces claim is not a reproduction a conforming reader counts
+	// (kton SPEC §9): it carries no level, or is at L1 and names no normalizer. The claim stays in the
+	// answer, flagged, and a warning says so (SPEC §9.4); "" for every other record.
+	IllFormed string `json:"illFormed,omitempty"`
 	// Locators are where this record's files can be fetched, each signed by a producer this repo
 	// trusts (kton §6.6.1: a foton/v1 record carries none itself). Same redaction as Material.
 	Locators []verify.Locator `json:"locators,omitempty"`
@@ -450,6 +454,7 @@ func askClaims(ctx context.Context, cfg *config.Config, r binaries.Reader, in As
 	excluded := []string{}
 	includedClaims := []binaries.ClaimAxis{}
 	var lines []string
+	var warnings []string
 
 	for _, c := range claims {
 		tier, verifyingKey, verr := verify.ResolveTier(ctx, r, cfg, c.ID, verify.Claim)
@@ -470,7 +475,13 @@ func askClaims(ctx context.Context, cfg *config.Config, r binaries.Reader, in As
 		records[len(records)-1].Material = mats
 		included = append(included, c.ID)
 		includedClaims = append(includedClaims, c)
-		lines = append(lines, c.Line())
+		line := c.Line()
+		if why := illFormedReproduction(c); why != "" {
+			records[len(records)-1].IllFormed = why
+			warnings = append(warnings, fmt.Sprintf("%s is an ill-formed reproduction: %s — a conforming reader does not count it (kton SPEC §9)", c.ID, why))
+			line += "  [ill-formed reproduction: " + why + "]"
+		}
+		lines = append(lines, line)
 	}
 
 	return &AskResult{
@@ -482,7 +493,32 @@ func askClaims(ctx context.Context, cfg *config.Config, r binaries.Reader, in As
 		Excluded:      excluded,
 		Claims:        includedClaims,
 		FilterApplied: filter.Describe(),
+		Warnings:      warnings,
 	}, nil
+}
+
+// ReproducesPredicate is the predicate of a reproduction claim, nk:reproduces (kton SPEC §9). kton exports
+// it as vocab.Reproduces after v0.5.6, the version this module pins; until the pin moves it is named here.
+const ReproducesPredicate = "https://kton.dev/v/reproduces"
+
+// illFormedReproduction says why c, a reproduces claim, is one a conforming reader rejects (kton SPEC §9,
+// kton #362): it carries no level, or it is at L1 and names no normalizer it was compared under. "" for a
+// well-formed one and for any claim of another predicate. Reading warns and never refuses: the claim stays
+// in the answer, flagged.
+func illFormedReproduction(c binaries.ClaimAxis) string {
+	if c.Predicate != ReproducesPredicate {
+		return ""
+	}
+	obj, _ := c.Object.(map[string]any)
+	switch lvl, _ := obj["level"].(string); {
+	case lvl == "":
+		return "it carries no level"
+	case lvl == "L1":
+		if n, _ := obj["normalizer"].(string); strings.TrimSpace(n) == "" {
+			return "it is at L1 and names no normalizer it was compared under"
+		}
+	}
+	return ""
 }
 
 // AskLineage serves the plankton queries. Every foton the query names is verified by id, and only
