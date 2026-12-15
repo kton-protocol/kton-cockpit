@@ -1,6 +1,6 @@
 # Recorder check-out: acceptance results
 
-Made by `acceptance/recorder-checkout/run.sh` (git backend) from `21e49e4e`.
+Made by `acceptance/recorder-checkout/run.sh` (git backend) from `c681c953`.
 A case fails at the first Then that does not hold; **owner** says who builds what it needs:
 recorder = the recorder module (cockpit-runtime), with the core API it needs from kton-cockpit in brackets:
 K1a fetch and verify a foton's files, K1b an exported foton detail, K2a the working-tree status per path,
@@ -44,4 +44,5 @@ core = cockpit today; shim = the recorder's shim. The improve variants need an i
 | T33 | git | PASS |  |  |
 | T34 | git | FAIL | set add run2 and EDA v2 --with-story, then set checkout: a clash between them is said first | recorder |
 | T35 | git | FAIL | two sets; switching away and back keeps a run made on the first | recorder |
+| T37 | git | FAIL | a reproduces claim with result differs is committed, naming the step | recorder (core: the template's comparison) |
 | T36 | git | PASS |  |  |

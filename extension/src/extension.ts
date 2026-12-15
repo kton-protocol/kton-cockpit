@@ -697,9 +697,18 @@ class VsHost implements UiHost {
   }
   /** the status bar message shown now: a new one replaces it, an empty text clears it */
   private statusMsg: vscode.Disposable | undefined;
-  statusMessage(text: string): void {
+  private statusText = "";
+  statusMessage(text: string, o?: { readonly sticky?: boolean; readonly onlyIf?: string }): void {
+    if (o?.onlyIf !== undefined && this.statusText !== o.onlyIf) return;
     this.statusMsg?.dispose();
-    this.statusMsg = text ? vscode.window.setStatusBarMessage(text, 8000) : undefined;
+    this.statusText = text;
+    this.statusMsg = text ? (o?.sticky ? vscode.window.setStatusBarMessage(text) : vscode.window.setStatusBarMessage(text, 8000)) : undefined;
+  }
+  waitNotice(text: string): { close(): void } {
+    let close: () => void = () => undefined;
+    const done = new Promise<void>((r) => (close = r));
+    void vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: text }, () => done);
+    return { close };
   }
   warning(text: string): void {
     void vscode.window.showWarningMessage(text);

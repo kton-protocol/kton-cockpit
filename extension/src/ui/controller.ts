@@ -1916,7 +1916,7 @@ export class Workbench {
       return "failed";
     }
     this.clicking.add(key);
-    this.host.statusMessage?.("Preparing the sign dialog…");
+    this.host.statusMessage?.(Workbench.PREPARING, { sticky: true });
     const track = this.clickWaits(label);
     try {
       const ctx: SlotContext = { subject: { id, kind: "claim" }, identityName: this.identity.hintName };
@@ -1946,6 +1946,7 @@ export class Workbench {
   }
 
   static readonly NOT_ANSWERED = "The cockpit has not answered for 30 s: the sign dialog is not open yet. It opens when the cockpit answers.";
+  static readonly PREPARING = "Preparing the sign dialog…";
   /**
    * A decision click's waits: each one that takes more than 2 s is logged (at 2 s and when it is over); a dialog still not
    * shown 30 s after the click says so once (nothing is cancelled).
@@ -1954,8 +1955,12 @@ export class Workbench {
     const clock = this.cfg.clickClock ?? UNREF_CLOCK;
     let shown = false;
     let over = false;
+    // the notice closes when the dialog shows or the click ends; a host without closable notices says it as an error
+    let notice: { close(): void } | undefined;
     const late = clock.setTimeout(() => {
-      if (!shown && !over) this.host.error(Workbench.NOT_ANSWERED);
+      if (shown || over) return;
+      if (this.host.waitNotice) notice = this.host.waitNotice(Workbench.NOT_ANSWERED);
+      else this.host.error(Workbench.NOT_ANSWERED);
     }, 30_000);
     return {
       wait: async <T>(what: string, p: Promise<T>): Promise<T> => {
@@ -1976,12 +1981,16 @@ export class Workbench {
       shown: () => {
         shown = true;
         clock.clearTimeout(late);
+        notice?.close();
         // the dialog replaces "Preparing the sign dialog…"
-        this.host.statusMessage?.("");
+        this.host.statusMessage?.("", { onlyIf: Workbench.PREPARING });
       },
       end: () => {
         over = true;
         clock.clearTimeout(late);
+        notice?.close();
+        // a click that ends without a dialog leaves no "Preparing…" behind (a refusal shown in its place stays)
+        this.host.statusMessage?.("", { onlyIf: Workbench.PREPARING });
       },
     };
   }

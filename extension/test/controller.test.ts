@@ -219,7 +219,20 @@ class FakeHost implements UiHost {
   info(t: string): void { this.infos.push(t); }
   error(t: string): void { this.errors.push(t); }
   statusMessages: string[] = [];
-  statusMessage(t: string): void { this.statusMessages.push(t); }
+  statusSticky: boolean[] = [];
+  statusNow = "";
+  statusMessage(t: string, o?: { readonly sticky?: boolean; readonly onlyIf?: string }): void {
+    if (o?.onlyIf !== undefined && this.statusNow !== o.onlyIf) return;
+    this.statusNow = t;
+    this.statusMessages.push(t);
+    this.statusSticky.push(!!o?.sticky);
+  }
+  notices: Array<{ text: string; closed: boolean }> = [];
+  waitNotice(text: string): { close(): void } {
+    const n = { text, closed: false };
+    this.notices.push(n);
+    return { close: () => void (n.closed = true) };
+  }
   log(l: string): void { this.logs.push(l); }
 }
 
@@ -1927,12 +1940,16 @@ test("a decision click on a slow cockpit: logged and 'Preparing the sign dialog�
   fire(2000);
   assert.match(h.logs.at(-1) ?? "", /^decision click: .+, option a: waiting for the cockpit's template list and doctor report \(2 s\)$/);
   assert.deepEqual(h.errors, []);
+  assert.deepEqual(h.statusSticky, [true], "Preparing… stays until the dialog or a refusal replaces it");
   fire(30_000);
-  assert.deepEqual(h.errors, ["The cockpit has not answered for 30 s: the sign dialog is not open yet. It opens when the cockpit answers."]);
-  // the cockpit answers: the dialog opens (the status message is cleared) and it signs
+  // a notice the window closes again (not an error toast that outlives the dialog)
+  assert.deepEqual(h.errors, []);
+  assert.deepEqual(h.notices, [{ text: "The cockpit has not answered for 30 s: the sign dialog is not open yet. It opens when the cockpit answers.", closed: false }]);
+  // the cockpit answers: the dialog opens (the status message and the notice are cleared) and it signs
   release();
   assert.equal(await out, "signed");
   assert.equal(h.dialogs.length, 1, "one dialog for the two clicks");
+  assert.equal(h.notices[0]?.closed, true, "the notice closed with the dialog");
   assert.deepEqual(h.statusMessages, ["Preparing the sign dialog…", ""]);
   assert.ok(h.logs.some((l) => /waiting for the cockpit's template list and doctor report \(\d+ s\), over$/.test(l)));
   assert.equal(rc.timers.size, 0, "no timer left");
@@ -4523,4 +4540,54 @@ test("review682: a decision intent the check refuses is said to the person", asy
   assert.equal(await wb.onDecisionIntent({ msg: P1, title: "t" }, { kind: "sign", fields: { choice: 7 } }), "failed");
   assert.equal(h.dialogs.length, 0);
   assert.ok(h.errors.some((e) => /^Not signed: the intent was refused: /.test(e)), `errors: ${JSON.stringify(h.errors)}`);
+});
+
+// kton-review on #705: the notice closes when the dialog shows; a click that ends without a dialog closes it and leaves no "Preparing…"
+async function slowClick705() {
+  const store = new Map<string, unknown>();
+  const kept = { get: (k: string) => store.get(k), set: (k: string, v: unknown) => void store.set(k, v) };
+  const t = new FakeTransport();
+  let release!: () => void;
+  const doctor = new Promise<void>((r) => (release = r));
+  const rc = recordingClock();
+  const { h, wb } = await setup({ clickClock: rc.clock, startup: { templates: new CachedRead<TemplateInfo[]>(kept, "slot"), background: t, key: async () => "k", doctorSettled: () => doctor } }, t);
+  const fire = (ms: number) => { for (const [k, x] of [...rc.timers]) if (x.ms === ms) { rc.timers.delete(k); x.fn(); } };
+  return { h, wb, release, fire };
+}
+
+test("the 30 s notice closes when the dialog shows, while the dialog is still open (kton-review on #705)", async () => {
+  const { h, wb, release, fire } = await slowClick705();
+  let open!: () => void;
+  h.signGate = new Promise<void>((r) => (open = r));
+  h.confirmAnswer = true;
+  const out = wb.chooseOption(P1, "a");
+  fire(30_000);
+  assert.equal(h.notices.length, 1);
+  release();
+  while (h.dialogs.length === 0) await new Promise((r) => setImmediate(r));
+  assert.equal(h.notices[0]?.closed, true, "closed as the dialog opened, not when signing ended");
+  open();
+  assert.equal(await out, "signed");
+});
+
+test("a slow click that cannot sign: the notice closes, the refusal stays in the status bar (kton-review on #705)", async () => {
+  const { h, wb, release, fire } = await slowClick705();
+  (wb.packages as unknown as { decisionControlFor: () => unknown }).decisionControlFor = () => ({ package: "qa.review", name: "decides", template: "review-decides", kind: "decision" });
+  h.confirmAnswer = true;
+  const out = wb.chooseOption(P1, "a");
+  fire(30_000);
+  release();
+  assert.equal(await out, "failed");
+  assert.equal(h.notices[0]?.closed, true, "the notice closed when the click ended");
+  assert.match(h.statusNow, /^Not signed: /, "the refusal stays");
+});
+
+test("a click that ends without a dialog or a refusal leaves no sticky 'Preparing…' (kton-review on #705)", async () => {
+  const { h, wb, release } = await slowClick705();
+  (wb.packages as unknown as { decisionControlFor: () => unknown }).decisionControlFor = () => { throw new Error("broken package"); };
+  h.confirmAnswer = true;
+  const out = wb.chooseOption(P1, "a").catch(() => "threw");
+  release();
+  await out;
+  assert.notEqual(h.statusNow, "Preparing the sign dialog…");
 });
