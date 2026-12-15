@@ -4500,3 +4500,53 @@ test("review682: a decision intent the check refuses is said to the person", asy
   assert.equal(h.dialogs.length, 0);
   assert.ok(h.errors.some((e) => /^Not signed: the intent was refused: /.test(e)), `errors: ${JSON.stringify(h.errors)}`);
 });
+
+// kton-review on #705: the notice closes when the dialog shows; a click that ends without a dialog closes it and leaves no "Preparing…"
+async function slowClick705() {
+  const store = new Map<string, unknown>();
+  const kept = { get: (k: string) => store.get(k), set: (k: string, v: unknown) => void store.set(k, v) };
+  const t = new FakeTransport();
+  let release!: () => void;
+  const doctor = new Promise<void>((r) => (release = r));
+  const rc = recordingClock();
+  const { h, wb } = await setup({ clickClock: rc.clock, startup: { templates: new CachedRead<TemplateInfo[]>(kept, "slot"), background: t, key: async () => "k", doctorSettled: () => doctor } }, t);
+  const fire = (ms: number) => { for (const [k, x] of [...rc.timers]) if (x.ms === ms) { rc.timers.delete(k); x.fn(); } };
+  return { h, wb, release, fire };
+}
+
+test("the 30 s notice closes when the dialog shows, while the dialog is still open (kton-review on #705)", async () => {
+  const { h, wb, release, fire } = await slowClick705();
+  let open!: () => void;
+  h.signGate = new Promise<void>((r) => (open = r));
+  h.confirmAnswer = true;
+  const out = wb.chooseOption(P1, "a");
+  fire(30_000);
+  assert.equal(h.notices.length, 1);
+  release();
+  while (h.dialogs.length === 0) await new Promise((r) => setImmediate(r));
+  assert.equal(h.notices[0]?.closed, true, "closed as the dialog opened, not when signing ended");
+  open();
+  assert.equal(await out, "signed");
+});
+
+test("a slow click that cannot sign: the notice closes, the refusal stays in the status bar (kton-review on #705)", async () => {
+  const { h, wb, release, fire } = await slowClick705();
+  (wb.packages as unknown as { decisionControlFor: () => unknown }).decisionControlFor = () => ({ package: "qa.review", name: "decides", template: "review-decides", kind: "decision" });
+  h.confirmAnswer = true;
+  const out = wb.chooseOption(P1, "a");
+  fire(30_000);
+  release();
+  assert.equal(await out, "failed");
+  assert.equal(h.notices[0]?.closed, true, "the notice closed when the click ended");
+  assert.match(h.statusNow, /^Not signed: /, "the refusal stays");
+});
+
+test("a click that ends without a dialog or a refusal leaves no sticky 'Preparing…' (kton-review on #705)", async () => {
+  const { h, wb, release } = await slowClick705();
+  (wb.packages as unknown as { decisionControlFor: () => unknown }).decisionControlFor = () => { throw new Error("broken package"); };
+  h.confirmAnswer = true;
+  const out = wb.chooseOption(P1, "a").catch(() => "threw");
+  release();
+  await out;
+  assert.notEqual(h.statusNow, "Preparing the sign dialog…");
+});
