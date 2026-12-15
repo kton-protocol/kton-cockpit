@@ -413,3 +413,53 @@ func TestNeutralPackages_DecisionsWithdrawals(t *testing.T) {
 	}
 	want(t, "proposals: all but the one its signer withdrew", colOf(n.ask(t, "proposals", nil, nil), "msg"), sortedOf(iriOf(p2), iriOf(p3)))
 }
+
+// Every query of threads@1 and decisions@1 whose rows are claims returns ?type, the claim's predicate, which a
+// slot entry's when.type matches (a proposal row is of type decisions:proposes).
+func TestNeutralPackages_ClaimRowsSayTheirType(t *testing.T) {
+	t.Setenv("COCKPIT_INDEX_DIR", t.TempDir())
+	n := newNeutralRepo(t, oxigraphImage)
+	const th, dc = "https://kton.dev/v/threads/", "https://kton.dev/v/decisions/"
+	root := n.say(t, "lead", "opens", publishOne(t, n.r).FotonID, map[string]string{"title": "which way", "area": "build"})
+	post := n.say(t, "", "posts", root, map[string]string{"text": "see", "kind": "answer", "to": "lead-claims"})
+	prop := n.say(t, "", "proposes", root, map[string]string{"title": "t", "text": "x", "why": "y", "options": `[{"id":"a","label":"A","consequence":"c"}]`})
+	open := n.say(t, "", "proposes", root, map[string]string{"title": "u", "text": "x", "why": "y", "options": `[{"id":"a","label":"A","consequence":"c"}]`})
+	n.say(t, "", "proposes", root, map[string]string{"title": "still open", "text": "x", "why": "y", "options": `[{"id":"a","label":"A","consequence":"c"}]`})
+	n.say(t, "lead", "decides", prop, map[string]string{"outcome": "https://schema.org/AcceptAction", "thread": root})
+	n.say(t, "lead", "withdraws", open, map[string]string{"thread": root})
+	n.say(t, "lead", "closes", root, map[string]string{"outcome": "done"})
+
+	for _, c := range []struct {
+		query, col string
+		bind, iris map[string]string
+		types      map[string]string // the row's claim -> its type; "" for every row
+	}{
+		{"proposals", "msg", nil, nil, map[string]string{"": dc + "proposes"}},
+		{"open", "msg", nil, nil, map[string]string{"": dc + "proposes"}},
+		{"decides", "d", nil, nil, map[string]string{"": dc + "decides"}},
+		{"decided", "d", nil, nil, map[string]string{"": dc + "decides"}},
+		{"withdrawals", "d", nil, nil, map[string]string{"": dc + "withdraws"}},
+		{"answers", "d", nil, nil, map[string]string{"": th + "closes"}},
+		{"threads", "thread", nil, nil, map[string]string{"": th + "opens"}},
+		{"messages", "msg", nil, nil, map[string]string{iriOf(root): th + "opens", iriOf(post): th + "posts"}},
+		{"addressed", "c", map[string]string{"TO": "lead-claims"}, nil, map[string]string{"": th + "posts"}},
+		{"thread", "c", nil, map[string]string{"THREAD": iriOf(root)}, map[string]string{iriOf(root): th + "opens", iriOf(post): th + "posts", iriOf(prop): dc + "proposes"}},
+	} {
+		rows := n.ask(t, c.query, c.bind, c.iris)
+		if len(rows) == 0 {
+			t.Errorf("%s: no rows", c.query)
+		}
+		for _, r := range rows {
+			exp, ok := c.types[r[c.col]]
+			if !ok {
+				exp, ok = c.types[""]
+			}
+			if ok && r["type"] != exp {
+				t.Errorf("%s: row %s has the type %q, want %q", c.query, r[c.col], r["type"], exp)
+			}
+			if r["type"] == "" {
+				t.Errorf("%s: row %s has no type", c.query, r[c.col])
+			}
+		}
+	}
+}

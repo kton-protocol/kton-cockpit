@@ -1703,6 +1703,9 @@ A lane or member claim MUST replace its signer's previous claim about the same s
 threads@1 MUST declare no control of kind `decision`: `reply` signs `posts` with `kind` fixed to `answer` (its input
 a `const`) and `text` required, and `end` signs `closes` with `outcome` required, both of kind `record`, about the
 claim in view; a reply MUST be the one kind of message `messages` sets `answers` on, and an end a row of `answers`.
+From revision 2 every query of threads@1 and decisions@1 whose rows are claims MUST return `type`, the predicate IRI
+of the row's claim, and decisions@1's `decides` and `withdraws` MUST declare that they answer `proposes` (ktonpkg's
+template field `answers`).
 `routes` MUST match an area as a whole name of the comma-separated `areas` (spaces around a name ignored), leave
 out a closed lane, and return a clash as two rows and a gap as none, resolving neither. `new-for` MUST find a
 lane's messages from its current, open lane claim alone: those on threads in its areas (whole names) and those
@@ -1710,6 +1713,7 @@ whose `to` names its key, each until the lane's key says something later on that
 
 > **Checked by:** `TestNeutralPackages_TheSealedBuildsAreTheSourcesSealedWithThePackageKey`, `TestNeutralPackages_InstallAndSignWithEveryTemplate`, `TestNeutralPackages_DecisionsHasOneDecisionControl`,
 > `TestNeutralPackages_ThreadsReplyAndEndControls`, `TestNeutralPackages_ThreadsControlsReadBack`, `TestNeutralPackages_DecisionsWithdrawals`,
+> `TestNeutralPackages_ClaimRowsSayTheirType`,
 > `TestNeutralPackages_CarryNoNonNeutralIRIAndNoPersonName`, `TestNeutralPackages_ThreadsMessagesAndAnswers`,
 > `TestNeutralPackages_DecisionsProposalsDecidesOpenDecided`, `TestNeutralPackages_LaneLanesLaneRoutes`,
 > `TestNeutralPackages_MemberMembersAndMember`, `TestNeutralPackages_DecisionsHonourTheDecider`,

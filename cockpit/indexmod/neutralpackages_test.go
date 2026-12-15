@@ -169,6 +169,23 @@ func TestNeutralPackages_DecisionsHasOneDecisionControl(t *testing.T) {
 	if w, ok := cs["withdraw"]; !ok || w.Say.Template != "withdraws" || w.EffectiveKind() == scope.ControlDecision {
 		t.Fatalf("want a withdraw control signing withdraws, of a kind that is not decision: %+v", cs["withdraw"])
 	}
+	// The decision control for a claim is the one whose template answers that claim's template (ktonpkg's
+	// template field answers): decides and withdraws both answer proposes, so a window binds decide to a proposal by
+	// that declaration and its kind, never by a review view that happens to apply to every claim.
+	p, err := scope.Open(sealedNeutral(t, "decisions"))
+	need(t, err)
+	rev, _, err := p.Sealed()
+	need(t, err)
+	ts, err := rev.Templates()
+	need(t, err)
+	for _, c := range []string{"decide", "withdraw"} {
+		if a, err := scope.TemplateAnswers(ts[cs[c].Say.Template]); err != nil || a != "proposes" {
+			t.Errorf("control %s signs %s, which answers %q (%v): want proposes", c, cs[c].Say.Template, a, err)
+		}
+	}
+	if a, _ := scope.TemplateAnswers(ts["proposes"]); a != "" {
+		t.Errorf("proposes answers %q: a proposal answers nothing", a)
+	}
 	for name, c := range sealedControls(t, "threads") {
 		if c.EffectiveKind() != scope.ControlRecord {
 			t.Errorf("threads@1 control %s is of kind %s: only decisions brings a decision control", name, c.EffectiveKind())
@@ -369,6 +386,21 @@ func colOf(rows []map[string]string, col string) []string {
 	return out
 }
 
+// sameJSON says whether a and b encode to the same JSON value, whatever the spacing of their raw parts.
+func sameJSON(t *testing.T, a, b any) bool {
+	t.Helper()
+	var x, y any
+	for _, p := range []struct {
+		v   any
+		out *any
+	}{{a, &x}, {b, &y}} {
+		raw, err := json.Marshal(p.v)
+		need(t, err)
+		need(t, json.Unmarshal(raw, p.out))
+	}
+	return reflect.DeepEqual(x, y)
+}
+
 func need(t *testing.T, err error) {
 	t.Helper()
 	if err != nil {
@@ -453,10 +485,17 @@ func TestNeutralPackages_TheSealedBuildsAreTheSourcesSealedWithThePackageKey(t *
 		for _, f := range files {
 			b, err := os.ReadFile(f)
 			need(t, err)
+			// The reader hands a control back re-encoded (Revision.Controls), so its parts compare as JSON values;
+			// the bytes as written are the blob their hash names.
 			var want scope.Control
 			need(t, json.Unmarshal(b, &want))
-			if got, ok := cs[strings.TrimSuffix(filepath.Base(f), ".json")]; !ok || !reflect.DeepEqual(got, want) {
+			got, ok := cs[strings.TrimSuffix(filepath.Base(f), ".json")]
+			if !ok || !sameJSON(t, got, want) {
 				t.Errorf("%s@1 does not bring controls/%s as written: rebuild it", name, filepath.Base(f))
+			}
+			hex := strings.TrimPrefix(core.HashBytes(b), "sha256:")
+			if _, err := os.Stat(filepath.Join(sealedNeutral(t, name), "blobs", hex[:2], hex)); err != nil {
+				t.Errorf("%s@1 does not carry controls/%s byte for byte: rebuild it", name, filepath.Base(f))
 			}
 		}
 	}

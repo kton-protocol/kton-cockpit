@@ -7,8 +7,10 @@ PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
 # title. ?byProposer is true when the proposal's own signer withdrew it (only such a withdrawal counts: proposals
 # and open leave that proposal out), false when another key signed it, empty when the proposal is not in view.
 # ?s is the signer's IRI, ?by its label, ?byTier its tier.
-SELECT ?d ?answers ?title ?text ?s ?by ?byTier ?when ?thread ?byProposer WHERE {
+# ?type is the row's claim's predicate (dc:withdraws), what a slot entry's when.type matches.
+SELECT ?d ?answers ?title ?text ?s ?by ?byTier ?when ?thread ?byProposer ?type WHERE {
   ?d nk:predicate dc:withdraws ; nk:about ?answers ; nk:signer ?s ; dct:created ?when .
+  BIND (dc:withdraws AS ?type)
   OPTIONAL { ?d lab:text ?text }
   OPTIONAL { ?d lab:thread ?thread }
   OPTIONAL { ?answers nk:predicate dc:proposes ; nk:signer ?proposer . OPTIONAL { ?answers lab:title ?title } }

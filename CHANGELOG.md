@@ -24,7 +24,10 @@
   `posts`, `kind` fixed to `answer` as a `const` of its input, `text` required) and `end` (signs `closes`, `outcome`
   required), so a window needs no template or field name for Reply and End the thread. decisions@1 revision 2
   brings the query `withdrawals`: every `withdraws` with the proposal it answers, its title and `byProposer` (only
-  the proposer's own withdrawal counts). Both are built into their existing folders with the same package key, so
+  the proposer's own withdrawal counts), and declares that `decides` and `withdraws` answer `proposes` (ktonpkg's
+  template field `answers`), so a window can find a proposal's decision control from the package rather than from a
+  review view that applies to every claim (ui-shell F1). Every query of both packages whose rows are claims returns
+  `type`, the row's claim's predicate, which a slot entry's `when.type` matches (ui-shell F2). Both are built into their existing folders with the same package key, so
   the package ids stay and installing one installs revision 2. lane@1 and member@1 are unchanged.
 
 - **Neutral conversation packages: threads@1, decisions@1, lane@1, member@1**

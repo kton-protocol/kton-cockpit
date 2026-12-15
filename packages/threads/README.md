@@ -1,6 +1,7 @@
 # threads@1
 
-Revision 2 adds the controls `reply` and `end`; templates and queries are those of revision 1.
+Revision 2 adds the controls `reply` and `end`, and a column `type` to every query whose rows are claims (below);
+templates are those of revision 1.
 
 The one message model (ADR-035 section 1): a thread is opened in an area (`opens`), owned (`takes`, `hands`), talked on
 (`posts`), parked (`waits`, `resumes`) and ended (`closes`). Other packages' messages join a thread through a
@@ -48,6 +49,9 @@ section 5), reply the default. The input is JSON Schema (ktonpkg's verticle prof
 | `threads` | none | thread, title, area, window, ref, opener, opened, owner, ownerAs, taken, handedTo, handedAs, waitingOn, last, closed |
 | `thread` | `THREAD` as an IRI (`--bind-iri THREAD=sha256:<64 hex>`) | c, kind, from, when, as, to, title, text, outcome, on, verdict, ref, replaces, cites, template; one `no-such-thread` row when the root opens no thread |
 | `addressed` | `TO` (a key label) | c, kind, thread, from, when, handled, closed, text |
+
+Revision 2: `messages`, `answers`, `threads`, `thread` and `addressed` also return `type`, the predicate IRI of the
+row's claim (`thread`'s `no-such-thread` row has none), which a slot entry's `when.type` matches.
 
 `s` is the signer's IRI (`https://kton.dev/agent/<keyid>`), `from`/`by` its label and `fromTier`/`byTier` its trust
 tier, from the reader's `cockpit.config.json`. Claim times are whole seconds: two claims in one second have no order.
