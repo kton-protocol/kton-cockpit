@@ -335,6 +335,7 @@ if wanted T12; then begin T12 "a newer version of what is checked out"
   person user-b
   then_ core "user-a's run2 v2 is a foton" test -n "$RUN2V2"
   then_ recorder "checkout --list says newer: run2 has a version after the one here" sh -c "cd '$B' && $R checkout --list --json | grep -q '$RUN2V2'"
+  then_ recorder "and that it came from branch user-a (another branch than user-b's)" sh -c "cd '$B' && $R checkout --list --json | python3 -I -c \"import json,sys; fs=json.load(sys.stdin)['files']; sys.exit(0 if any(f.get('newerBranch',{}).get('$RUN2V2')=='user-a' for f in fs) else 1)\" && $R checkout --list | grep -q 'from branch user-a'"
   then_ "recorder (core K2a)" "switching to it follows the clash rules (runs, or lists clashes and exits non-zero)" sh -c "cd '$B' && { $R checkout '$RUN2V2' > '$WORK/sw.out' 2>&1 || grep -q -- '--take' '$WORK/sw.out'; }"
   end_
 fi

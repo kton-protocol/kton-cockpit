@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -523,6 +524,10 @@ type listed struct {
 	// OtherVersions are steps with the same command that wrote this path, not resting on the one here and
 	// not its own based-on: another version, its order unknown (git, until based-on is signed, K3).
 	OtherVersions []string `json:"otherVersions,omitempty"`
+	// NewerBranch is, for a newer version read from another branch's registry (a federation source with a
+	// branch), that branch: never yours, never a guess (ui-design on #645). Kept beside Newer, which stays a
+	// list of ids for the readers it has.
+	NewerBranch map[string]string `json:"newerBranch,omitempty"`
 }
 
 func list(ctx context.Context, c *cockpit.Cockpit, asJSON bool) error {
@@ -549,6 +554,8 @@ func list(ctx context.Context, c *cockpit.Cockpit, asJSON bool) error {
 	}
 	versions := map[string]*versionsOf{} // per checked-out step, asked once
 	known := &fotonsHere{c: c, read: map[string]*cockpit.Foton{}}
+	branchOf := sourceBranches(ctx, c) // federation source name -> its branch
+	mine := currentBranch(ctx, c, root)
 	out := []listed{}
 	for _, e := range es {
 		l := listed{entry: e, Here: "missing"}
@@ -568,6 +575,12 @@ func list(ctx context.Context, c *cockpit.Cockpit, asJSON bool) error {
 		for _, id := range v.newer {
 			if id != l.HereVersion && !inManifest[id] && v.writes(id, e.Path) {
 				l.Newer = append(l.Newer, id)
+				if b := branchOf[known.registry(ctx, id)]; b != "" && b != mine {
+					if l.NewerBranch == nil {
+						l.NewerBranch = map[string]string{}
+					}
+					l.NewerBranch[id] = b
+				}
 				if v.fromStep[id] {
 					l.NewerFromStep = append(l.NewerFromStep, id)
 				}
@@ -607,6 +620,9 @@ func list(ctx context.Context, c *cockpit.Cockpit, asJSON bool) error {
 				if versions[l.Version].fromStep[id] {
 					n += " (from the step)"
 				}
+				if b := l.NewerBranch[id]; b != "" {
+					n += " · from branch " + b
+				}
 				ns = append(ns, n)
 			}
 			line += " · newer: " + strings.Join(ns, ", ")
@@ -643,6 +659,43 @@ type fotonsHere struct {
 	ids  []string
 	done bool
 	read map[string]*cockpit.Foton
+	reg  map[string]string // id -> the registry the feed read it from (own, or a federation source's name)
+}
+
+// registry is the registry the feed read id from; "" when the feed did not list it.
+func (k *fotonsHere) registry(ctx context.Context, id string) string {
+	k.all(ctx)
+	return k.reg[id]
+}
+
+// sourceBranches maps each federation source that names a branch to that branch.
+func sourceBranches(ctx context.Context, c *cockpit.Cockpit) map[string]string {
+	out := map[string]string{}
+	cfg, err := c.Config(ctx)
+	if err != nil {
+		return out
+	}
+	for _, s := range cfg.Raw.Federation.Sources {
+		var b struct {
+			Branch string `json:"branch"`
+		}
+		if json.Unmarshal(s.Block, &b) == nil && b.Branch != "" {
+			out[s.Name] = b.Branch
+		}
+	}
+	return out
+}
+
+// currentBranch is the branch written on: repo.branch, else the one checked out; "" when neither is known.
+func currentBranch(ctx context.Context, c *cockpit.Cockpit, root string) string {
+	if cfg, err := c.Config(ctx); err == nil && cfg.Raw.Repo.Branch != "" {
+		return cfg.Raw.Repo.Branch
+	}
+	out, err := exec.CommandContext(ctx, "git", "-C", root, "branch", "--show-current").Output()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(out))
 }
 
 func (k *fotonsHere) all(ctx context.Context) []string {
@@ -665,6 +718,10 @@ func (k *fotonsHere) all(ctx context.Context) []string {
 		for _, r := range res.Feed.Records {
 			if r.Kind == "foton" {
 				k.ids = append(k.ids, r.ID)
+				if k.reg == nil {
+					k.reg = map[string]string{}
+				}
+				k.reg[r.ID] = r.Registry
 			}
 		}
 		if !res.Feed.More || res.Feed.Cursor == cursor {
