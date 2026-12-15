@@ -5,10 +5,12 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -39,6 +41,10 @@ func Open(home string, a Adapter) (*Host, error) {
 	}
 	if c.Tmux == "" {
 		c.Tmux = "kton-session"
+	}
+	// claude runs with the home's env (run, Open), so it keeps its transcripts under that HOME: look there too
+	if ca, ok := a.(ClaudeAdapter); ok && ca.Home == "" && c.Env["HOME"] != "" {
+		a = ClaudeAdapter{Home: c.Env["HOME"]}
 	}
 	return &Host{Home: home, Adapter: a, Config: c}, nil
 }
@@ -444,6 +450,19 @@ func newID() string {
 	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:])
 }
 
+// noStartEnv set (to anything but "" or "0") marks a cockpit that runs in a window (ui-dryrun 15.12.): it may
+// take, open and release a session, but never starts one, since a tmux server started there lives in the
+// window's container, with its HOME, and ends with it. The host starts the session on its next wake; a wake
+// that comes through the window is kept for it.
+const noStartEnv = "KTON_SESSION_NO_START"
+
+func noStart(name string) error {
+	return fmt.Errorf("session.nostart: %s is not started here: this cockpit runs in a window (%s), and only the host starts sessions; a wake there starts it", name, noStartEnv)
+}
+
+// NoStart says whether this cockpit must not start sessions (noStartEnv).
+func NoStart() bool { v := os.Getenv(noStartEnv); return v != "" && v != "0" }
+
 // Start runs the session in its own tmux session, resuming its program session. It refuses a folder that
 // already has conversations the session doesn't know (adopt one, or fresh=true), and a folder the program
 // would ask to trust.
@@ -452,6 +471,9 @@ func (h *Host) Start(name string, fresh bool) error {
 	s, err := h.session(name)
 	if err != nil {
 		return err
+	}
+	if NoStart() {
+		return noStart(name)
 	}
 	if st, _ := h.Who(name); st.Running {
 		return fmt.Errorf("session.running: %s runs already (%s, pid %d)", name, st.Owner, st.PID)
@@ -483,8 +505,17 @@ func (h *Host) Start(name string, fresh bool) error {
 }
 
 func (h *Host) run(name string, s Session, resume bool) error {
+	// every start goes through here (Start, Handover): a cockpit in a window starts nothing (ui-dryrun 15.12.:
+	// the guard in Start alone left the panel's handover starting tmux in the container)
+	if NoStart() {
+		return noStart(name)
+	}
 	h.tmux("kill-session", "-t", "="+name) // a dead pane left from before
-	args := append([]string{"new-session", "-d", "-s", name, "-x", "200", "-y", "50", "-c", s.Dir}, h.Adapter.Command(s, resume)...)
+	args := []string{"new-session", "-d", "-s", name, "-x", "200", "-y", "50", "-c", s.Dir}
+	for _, k := range slices.Sorted(maps.Keys(h.Config.Env)) {
+		args = append(args, "-e", k+"="+h.Config.Env[k])
+	}
+	args = append(args, h.Adapter.Command(s, resume)...)
 	if out, err := h.tmux(args...); err != nil {
 		return fmt.Errorf("session.tmux: %s", strings.TrimSpace(out))
 	}
@@ -511,6 +542,9 @@ func (h *Host) Handover(name string, waitPID int) error {
 	s, err := h.session(name)
 	if err != nil {
 		return err
+	}
+	if NoStart() { // refuse at once, not after waiting for the panel's process (kton-review #654)
+		return noStart(name)
 	}
 	for i := 0; i < 100 && alive(waitPID); i++ {
 		h.wait(0.3)
@@ -756,6 +790,8 @@ type Opening struct {
 	ID      string   `json:"id"`
 	Program string   `json:"program"`
 	Args    []string `json:"args"`
+	// Env is what the window sets in the program's environment, over its own (the home's env).
+	Env map[string]string `json:"env,omitempty"`
 }
 
 // Open hands a session's conversation to a window (an editor tab): its tmux process ends at a clean point,
@@ -784,7 +820,7 @@ func (h *Host) Open(name string) (*Opening, error) {
 		return nil, err
 	}
 	argv := h.Adapter.Command(*s, true)
-	return &Opening{Dir: s.Dir, ID: s.ID, Program: argv[0], Args: argv[1:]}, nil
+	return &Opening{Dir: s.Dir, ID: s.ID, Program: argv[0], Args: argv[1:], Env: h.Config.Env}, nil
 }
 
 // Fresh starts a session over with a new program session; the old id is kept in Previous. text, if any,

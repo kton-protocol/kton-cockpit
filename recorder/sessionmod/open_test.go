@@ -49,3 +49,19 @@ func TestOpenAnswersTheResumingCommand(t *testing.T) {
 		t.Fatalf("open = %+v, %v; want the command that resumes", o, err)
 	}
 }
+
+// The home's env goes to the session both ways (ui-dryrun 15.12.): tmux starts it with it, and open hands it
+// to the window, whose own HOME and PATH are not the home's.
+func TestTheHomesEnvGoesToTheSession(t *testing.T) {
+	h := host(t, fake{})
+	h.Config.Env = map[string]string{"KTON_SESSION_TEST_ENV": "the home's", "HOME": "/home/the-lane"}
+	started(t, h)
+	out, err := h.tmux("show-environment", "-t", "=a", "KTON_SESSION_TEST_ENV")
+	if err != nil || strings.TrimSpace(out) != "KTON_SESSION_TEST_ENV=the home's" {
+		t.Fatalf("tmux session env = %q, %v", out, err)
+	}
+	o, err := h.Open("a")
+	if err != nil || o.Env["HOME"] != "/home/the-lane" || o.Env["KTON_SESSION_TEST_ENV"] != "the home's" {
+		t.Fatalf("open = %+v, %v; want the home's env", o, err)
+	}
+}
