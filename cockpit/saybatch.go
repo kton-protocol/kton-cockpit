@@ -149,6 +149,9 @@ func (c *Cockpit) SayBatch(ctx context.Context, in SayBatchRequest) (*SayBatchRe
 	for _, p := range preps {
 		anyUnless = anyUnless || p.in.UnlessSaid
 	}
+	// The keys a head's signer is named by (headSignerOf), read once for the batch. A tier that cannot be read
+	// verifies no signer: headSigner "".
+	trusted, _ := binaries.TrustKeys(cfg, "")
 	for i, p := range preps {
 		var chain *binaries.Chain
 		unless := p.in.UnlessSaid || in.UnlessSaid
@@ -283,9 +286,10 @@ func (c *Cockpit) SayBatch(ctx context.Context, in SayBatchRequest) (*SayBatchRe
 				// Who signed the head the batch chains onto, once per scope: later claims of the scope chain
 				// onto the batch's own.
 				var other bool
-				out.Claims[i].Chain.HeadSigner, other = headSignerOf(st.head, chain.Scope, chain.Prev, p.signKey)
+				out.Claims[i].Chain.HeadSigner, other = headSignerOf(st.head, chain.Scope, chain.Prev, p.signKey, trusted)
 				if other {
-					out.Claims[i].Chain.Warning = otherWriterWarning(p.in.Scope, chain.Prev, out.Claims[i].Chain.HeadSigner, "")
+					out.Claims[i].Chain.Warning = otherWriterWarning(p.in.Scope, chain.Prev, out.Claims[i].Chain.HeadSigner,
+						declaredSignerOf(st.head, chain.Prev), "")
 				}
 			}
 			st.chain.Prev, st.said = id, true
@@ -464,7 +468,11 @@ func (c *Cockpit) SayBatch(ctx context.Context, in SayBatchRequest) (*SayBatchRe
 			}
 			out.Claims[i].WaitingOn = scope
 			if ch := out.Claims[i].Chain; ch != nil && ch.Warning != "" {
-				ch.Warning = otherWriterWarning(preps[i].in.Scope, ch.Prev, ch.HeadSigner, scope)
+				var declared string
+				if st := scopes[scopeOfClaim[i]]; st != nil {
+					declared = declaredSignerOf(st.head, ch.Prev)
+				}
+				ch.Warning = otherWriterWarning(preps[i].in.Scope, ch.Prev, ch.HeadSigner, declared, scope)
 			}
 			out.Claims[i].Confirmation = fmt.Sprintf("registered: %s is held in this repository's registry waiting for its predecessor in scope %s, which the federation holds, and the union of the registries resolves it", id, scope)
 		}

@@ -1,6 +1,7 @@
 package cockpit
 
 import (
+	"crypto/ed25519"
 	"fmt"
 	"os"
 	"strings"
@@ -17,12 +18,15 @@ import (
 // stored as before, and the answer says whose head it chained onto, so a person sees it and can open a
 // child scope per writer.
 
-// headSignerOf is the keyid the record of prev names as its signer, and whether that record verifies under
-// signKey's public half: other is true when it does not, so prev is another writer's. It reads the record
-// the head was answered with (ScopeHead.Records): no further read of a store. A prev that is the scope's
-// seed is no other writer's head (it opens the scope, every writer chains onto it first), and a prev whose
-// record was not found, or a key whose public half cannot be read, names nothing: keyid "" and other false.
-func headSignerOf(head *binaries.ScopeHead, scope, prev, signKey string) (keyid string, other bool) {
+// headSignerOf is the keyid of the key whose signature on the record of prev verifies, and whether that record
+// verifies under signKey's public half: other is true when it does not, so prev is another writer's. The
+// keyid named is the signing key's own when that key signed, else the first of trusted (binaries.TrustKeys)
+// whose signature verifies, else "": never the keyid the record declares, which no signature backs (a head
+// another key signed can declare any keyid, this window's own included; kton-review on #696). It reads the
+// record the head was answered with (ScopeHead.Records): no further read of a store. A prev that is the
+// scope's seed is no other writer's head (it opens the scope, every writer chains onto it first), and a prev
+// whose record was not found, or a key whose public half cannot be read, is no other writer's: other false.
+func headSignerOf(head *binaries.ScopeHead, scope, prev, signKey string, trusted []ed25519.PublicKey) (keyid string, other bool) {
 	if head == nil || prev == "" || prev == scope {
 		return "", false
 	}
@@ -30,13 +34,7 @@ func headSignerOf(head *binaries.ScopeHead, scope, prev, signKey string) (keyid 
 	if !ok || len(env.Signatures) == 0 {
 		return "", false
 	}
-	var ids []string
-	for _, s := range env.Signatures {
-		if s.KeyID != "" {
-			ids = append(ids, s.KeyID)
-		}
-	}
-	keyid = strings.Join(ids, ", ")
+	keyid = core.VerifiedSignerKeyID(env, trusted)
 	raw, err := os.ReadFile(strings.TrimSuffix(signKey, ".key") + ".pub")
 	if err != nil {
 		return keyid, false
@@ -45,16 +43,39 @@ func headSignerOf(head *binaries.ScopeHead, scope, prev, signKey string) (keyid 
 	if err != nil {
 		return keyid, false
 	}
-	same, _ := env.Verify(pub)
-	return keyid, !same
+	if same, _ := env.Verify(pub); same {
+		return core.KeyIDHex(pub), false
+	}
+	return keyid, true
+}
+
+// declaredSignerOf is the keyids the record of prev declares for its signatures, comma-separated. A keyid is a
+// hint no signature backs: it goes into the warning's text only, labelled as declared and not verified, and
+// never into headSigner.
+func declaredSignerOf(head *binaries.ScopeHead, prev string) string {
+	if head == nil {
+		return ""
+	}
+	var ids []string
+	for _, s := range head.Records[prev].Signatures {
+		if s.KeyID != "" {
+			ids = append(ids, s.KeyID)
+		}
+	}
+	return strings.Join(ids, ", ")
 }
 
 // otherWriterWarning is the line the answer carries, and the command line prints, when a claim chained onto
-// another writer's head. waitingOn is set when the own registry holds the claim waiting for that head.
-func otherWriterWarning(name, prev, headSigner, waitingOn string) string {
+// another writer's head. headSigner is the verified signer (headSignerOf); when none verifies, the keyid the
+// record declares is named as declared, not verified. waitingOn is set when the own registry holds the claim
+// waiting for that head.
+func otherWriterWarning(name, prev, headSigner, declared, waitingOn string) string {
 	who := "another key"
-	if headSigner != "" {
+	switch {
+	case headSigner != "":
 		who = "keyid " + headSigner
+	case declared != "":
+		who = "another key (declared keyid " + declared + ", not verified)"
 	}
 	w := fmt.Sprintf("scope %s: its head %s was signed by %s, not by the key signing now; one writer per scope keeps its chain whole — a child scope per writer is the pattern (SPEC §8.5)",
 		name, prev, who)

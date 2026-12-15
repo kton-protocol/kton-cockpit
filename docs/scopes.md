@@ -14,6 +14,10 @@ $ cockpit say working-on results/fit.csv step=review --scope review
 scope review: its head sha256:66c3… was signed by keyid 3f9a81e81eb73b3c, not by the key signing now; one writer per scope keeps its chain whole — a child scope per writer is the pattern (SPEC §8.5)
 ```
 
+`headSigner` and the keyid in the line name a key whose signature verifies: the trusted keys
+(`trust.tiers`) are tried. When none verifies, `headSigner` is empty and the line says `another key
+(declared keyid <x>, not verified)`: a record's declared keyid is a hint no signature backs.
+
 A batch prints it once per scope. Nothing refuses the claim, and nothing turns the line off.
 
 ## A child scope per writer

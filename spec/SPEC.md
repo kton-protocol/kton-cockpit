@@ -1315,13 +1315,17 @@ never take the same head.
 
 **Another writer's head is named, not refused.** When the claim a `say` chains onto (the scope's head, or
 the `expectHead` given) is a claim, not the seed, whose record does not verify under the key signing now,
-the answer's `chain` says so: `headSigner` is the keyid that record's signatures name, and `warning` is one
-line — `scope <name>: its head <id> was signed by keyid <x>, not by the key signing now; one writer per
-scope keeps its chain whole — a child scope per writer is the pattern` — which the command line prints on
-stderr. When the own registry holds the claim waiting for that head (`waitingOn`), the line adds that the
+the answer's `chain` says so: `headSigner` is the keyid of a key whose signature on that record verifies —
+the key signing now, else the first trusted key (`trust.tiers`) that verifies — and never the keyid the
+record declares, which no signature backs (a head another key signed may declare any keyid, the signing
+key's own included); when no trusted key verifies it, `headSigner` is empty. `warning` is one line —
+`scope <name>: its head <id> was signed by keyid <x>, not by the key signing now; one writer per scope
+keeps its chain whole — a child scope per writer is the pattern` — which the command line prints on
+stderr. With no verified signer it says `another key (declared keyid <x>, not verified)`, naming the keyids
+the record declares only as declared, or `another key` when it declares none. When the own registry holds the claim waiting for that head (`waitingOn`), the line adds that the
 predecessor it waits for is the other writer's. A batch sets it on the first claim of each scope only: the
-later ones chain onto the batch's own. `headSigner` is set whenever that record was found, the signer's own
-key included. The claim is signed and stored as any other, and no setting turns the line off: who writes
+later ones chain onto the batch's own. `headSigner` is set whenever that record was found and a key
+verifies it, the signer's own key included. The claim is signed and stored as any other, and no setting turns the line off: who writes
 into a scope is not the cockpit's to police (the seed fixes membership, and §9.6 reports the writers); the
 line is there so a person sees two writers in one chain before it holds claims or forks. The record comes
 with the head and costs no further read: `registry.ScopeHeads` answers each head with its record (kton
@@ -1344,6 +1348,7 @@ child of one's own under it (`scope seed <name> --parent <id>`).
 
 > **Checked by:** `TestSay_AHeadAnotherKeySignedIsNamedAndTheClaimStillStored`,
 > `TestSayBatch_AnotherWritersHeadIsNamedOncePerScope`, `TestSay_AHeldClaimSaysItWaitsOnTheOtherWritersHead`,
+> `TestReview696_HeadSignerIsNotTheDeclaredKeyID`, `TestSay_AHeadATrustedColleagueSignedNamesThatKey`,
 > `TestShellSay_AnotherWritersHeadIsOneLineOnStderr`, `TestSay_AChildScopePerWriterNamesNoOtherWriter`,
 > `TestSay_AScopeIDSeededElsewhereIsRefusedNamingHowToNameIt`,
 > `TestScope_AScopeSeededInASourceIsNamedOrHasAChildSealedByName`.
