@@ -58,8 +58,10 @@ The signed registries stay the only source of truth. The index:
 - **Scope of an answer:** by default, `ask` answers over exactly the union SPEC §9.8 defines for the calling
   repository (own + configured sources). A query across aggregations names its wider scope explicitly, and
   the answer lists the registries it covered.
-- **Observations:** unsigned ktonwatch observations live under `urn:kton:observed:`. `ask` never reads that
-  namespace. Viewers may, and they label it as unsigned.
+- **Observations:** ~~unsigned ktonwatch observations live under `urn:kton:observed:`. `ask` never reads that
+  namespace. Viewers may, and they label it as unsigned.~~ *Amended by ADR-033 (MH 15.12.):* the recorder's
+  observations stay recorder files; the index has no `urn:kton:observed:` graph, and ADR-011 P3's plan to write
+  them into the index is dropped.
 
 ### 3 The index follows the sync feed
 
