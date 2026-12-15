@@ -1,0 +1,223 @@
+---
+title: "Lanes and decisions are neutral packages over threads"
+type: "decision"
+project: "kton-cockpit"
+date: 2026-12-15
+status: "proposed"
+tags: [architecture, packages, lanes, decisions, threads, sessions, workbench]
+---
+
+# ADR-035: Lanes and decisions are neutral packages over threads
+
+## Status
+
+Proposed 2026-12-15. Carries out three of MH's decisions of 15.12. (kton-coordination a39e7f76; findings and reasons
+in kton-coordination's `CLEANUP-2026-12-15.md`, items 1–3), and does not reopen them:
+
+1. **What a lane is:** a signed lane claim (session, key, branch, listen rules, areas) in a lane package, read by
+   the session module, routing and the workbench's Sessions. `add-lane`, `areas` and `route.py` go.
+2. **Where decisions live:** a neutral `decisions` package of its own, owned by kton-cockpit, with a short ADR and
+   a SPEC note. `./decide` goes.
+3. **One message model:** threads only. `requests`/`announces`/`blocks`/`done` retire as lanes move;
+   lanes-vocabulary becomes the lane claim.
+
+kton-cockpit owns both packages. cockpit-runtime owns the session module's side: how the module reads the lane
+claim. ui-shell owns the workbench's side: dropping its hard-coded names. This ADR adds no package and no code.
+Each package lands in its own PR after this one is accepted.
+
+## Context
+
+Today the lane model is spread over three places that do not agree:
+
+- **lanes-vocabulary@10** (kton-coordination, predicates under `https://scinteco.com/ns/lanes/`) mixes three things:
+  routing (`responsible` = `isResponsibleFor`, `leads`), messages (`requests`, `announces`, `blocks`, `done`) and
+  decisions (`proposes`, `decides`, `withdraws`, queries `decisions-open`/`-closed`). Routing counts only when the
+  signer of the seed of a scope labelled `lanes` signed it. That trust root is tied to one workgroup.
+- **threads@11** (kton-coordination, `https://scinteco.com/ns/threads/`) is a second message model: `opens` (with
+  `area`), `takes`, `hands`, `posts`, `waits`, `resumes`, `reviews`, `closes`. Other packages' messages join a
+  thread through a ref field `thread`.
+- **The workbench** hard-codes the names of both. `extension/src/ui/controller.ts:147-150` (`DEFAULT_CONFIG`) names
+  the queries `proposals`, `decides`, `messages` and `answers`, a decide control `workbench/decide` → `decides`, an
+  answer control `workbench/answer` → `done`, and `decisionTemplates: ["decides"]`.
+  `extension/src/composition/area.ts:1120` (`decisionControlFor`) treats a package's control as a decision control
+  only when its template name matches `/(^|-)decides$/`.
+
+What a lane *is* lives nowhere as a statement: its session is in the session module's unsigned `config.json`
+(`recorder/sessionmod/config.go`: a name, a folder, a program session id), its key and branch are in the checkout,
+its listen rules are listen@1 claims about `urn:kton:session:<session>` (`recorder/workgroup/package/README.md`),
+and its areas are `isResponsibleFor` claims.
+
+PRINCIPLES.md 4: the cockpit loads no vocabulary that templates do not add. Lanes, decisions and threads are
+therefore packages, never module code. A module that needs to know about them (the session module) asks a named
+query of an admitted package.
+
+## Decision
+
+### 1. Threads is the one message model
+
+Every message is a threads claim: a thread is opened in an area (`opens`), owned (`takes`/`hands`), talked on
+(`posts`), parked (`waits`/`resumes`) and ended (`closes`). The other two packages add words *on* threads and do
+not bring a second message model:
+
+- a **proposal** is a message on a thread;
+- a **decision** and a **withdrawal** answer a proposal, and join its thread through the `thread` field;
+- **routing** is reading a thread's `area` against the lane claims' `areas`.
+
+How kton-coordination's send/inbox vocabulary maps (`kton-coordination/vocabulary/README.md`):
+
+| today (lanes-vocabulary) | becomes |
+|---|---|
+| `requests area=… title=… text=…` | threads `opens` (area, title, text) |
+| `announces` | threads `opens` + `closes`, or `posts` with `kind=info` on an existing thread |
+| `blocks` | threads `waits` (`on` = whom) |
+| `done answers=<msg> outcome=…` | threads `closes` (`outcome`) on the thread; `posts kind=answer` when it does not end it |
+| `done historical=<iri>` | stays history: transcribed markdown messages are not carried over |
+| `proposes` / `decides` / `withdraws` | `decisions@1` (section 3) |
+| `responsible` (`isResponsibleFor`), `leads` | the lane claim's `areas` (section 2) |
+| `--about sha256:<id>` | threads' `thread` field, or `cites` on a post |
+
+### 2. The lane package: `packages/lane@1`
+
+**One template, `lane`**, predicate `https://kton.dev/v/lane/lane`, `target: either`, `replace: previous`. The
+subject is the lane's IRI, chosen by whoever sets the lane up (for example `urn:kton:lane:<name>`). A changed lane
+is a new claim that replaces the previous one (ADR-013 A5). Fields:
+
+| field | type | required | what it says |
+|---|---|---|---|
+| `session` | string | yes | the session's name in the session module (the `hole` of its `session.wake` rules) |
+| `key` | string | yes | the key id the lane signs with (16 hex, as in `keys/<id>.pub`), not a label: a label is a reader's configuration |
+| `branch` | string | yes | the git branch the lane writes on. Its scope is that branch's scope (ADR-031 rule 1) |
+| `rules` | ref | no | the scope (seed id) that holds the lane's listen rules. The rules stay listen@1 `listen-rule` claims about the session (SPEC §12.7); the lane claim only says where they are |
+| `areas` | string | yes | comma-separated area names. A thread opened in one of them is the lane's |
+| `state` | enum `open`, `closed` | no | `closed` ends the lane (MODEL rule 6); absent means open |
+| `note` | string | no | free text |
+
+Machine-local details are not part of the claim and stay unsigned in the session module instance's `config.json`:
+the folder, the tmux server, the program's session ids and the environment. The lane claim says what other people
+need to know about a lane. The config says how one machine runs it.
+
+**Queries** (columns named here; the package's own README is normative once it exists):
+
+| query | binds | answers |
+|---|---|---|
+| `lanes` | `$TIER` (optional) | every current lane claim (not replaced): lane, session, key, branch, rules, areas, state, s, by, byTier, when |
+| `lane` | `$SESSION` or `$KEY` | the one current lane claim of a session or key (the session module's read) |
+| `routes` | `$AREA` | the open lanes whose `areas` contain it. Two lanes or none are answered as rows, so a gap or a clash is visible, never resolved by order |
+
+**Who signs.** The person who sets lanes up signs with a person key: the workgroup's lead. A lane does not declare
+itself, because routing is somebody else's statement about it (the reason lanes-vocabulary gave for
+`isResponsibleFor`, kept). The package hard-codes no signer and no scope label. A reader counts a lane claim when a
+key of its trust tiers signed it, which is the reader's `cockpit.config.json`, and the queries take `$TIER` to
+narrow that to the lead's tier. This replaces "the signer of the seed labelled `lanes`". Nothing is gated (MH
+02.12.): a session that signs off its lane's branch or key is not refused. The difference shows in the records.
+
+**Where it is written (MODEL `MODEL-branches-scopes-main.md`).** Two options:
+
+- **(a) main's root scope (recommended).** A reader has to find a lane before it knows the lane's branch. A claim
+  on that branch cannot tell anyone to read the branch. Main's root scope is where MODEL already puts what is
+  common and signed by the lead: read lists (rule 5, D5) and lane closings (rule 6). One writer (the lead) writes
+  rarely, so D2's common-scope push lock is not stressed. From a checkout of main this needs nothing new. From any
+  other checkout it needs D2's common-scope writer (not built yet).
+- **(b) the lane's own branch scope**, signed by the lane's key. This is self-declared, so it needs a read list to
+  be found at all, and it has the lane assign its own areas. Not recommended.
+
+**Who reads it:**
+
+- **The session module** (cockpit-runtime): asks `lane` by name for each session it runs. It learns the branch to
+  check out, the key the session signs as (`--as`, SPEC §6.2), the scope its listen rules stand in, and the areas
+  whose threads are the session's. It never names the lane predicate (PRINCIPLES.md 4). It asks the named query
+  through the cockpit's Go API, as any package query is asked. The session module's SPEC section
+  (SPEC §12.9, planned in ADR-033) says this, written with cockpit-runtime.
+- **Routing**: whoever wakes or lists for a lane asks `routes` with a thread's `area`. That can be a listen rule's
+  workflow, threads' `new-for`, or the workbench. `route.py` and the `isResponsibleFor` queries go.
+- **The workbench's Sessions** (ui-shell): shows each session's lane (branch, key, areas, open or closed) from
+  `lanes`, next to what the session module reports about the running process.
+
+### 3. The decisions package: `packages/decisions@1`
+
+A vocabulary over thread messages, predicates under `https://kton.dev/v/decisions/`. A decision is asked on a
+thread and answered on it. It is never a message of its own kind.
+
+| template | target, subject | fields | meaning |
+|---|---|---|---|
+| `proposes` | claim: the thread root (an `opens`) | `title`, `text`, `why`, `options` (JSON array of `{id, label, consequence}`) required; `recommended` (an option id), `decider` (a key id; whoever may decide when it is not the reader's person tier), `fullText` | a decision someone has to take, on this thread |
+| `decides` | claim: the proposal | `outcome` (enum `https://schema.org/AcceptAction`, `https://schema.org/RejectAction`, `https://kton.dev/v/decisions/Modified`) required; `choice` (option id), `text`, `via` (the surface that signed), `thread` (ref: the thread root) | the answer to the proposal |
+| `withdraws` | claim: the proposal | `text`, `thread` (ref) | the proposer takes the proposal back; it is no longer open |
+
+**`answers` is the relation, not a fourth template.** `decides` and `withdraws` answer the proposal that is their
+subject, and the queries return that subject in a column named `answers`, as lanes-vocabulary's
+`decides.answers` field did. A reply that is not a decision is a threads `posts`, and the end of the discussion is
+a threads `closes`. That keeps threads the one message model.
+
+**Named queries.** These are the names the workbench asks today (`controller.ts:147`, column lists in
+`controller.ts:54-61`):
+
+| query | owner | columns |
+|---|---|---|
+| `proposals` | decisions@1 | msg, thread, area (the thread's `area`, read as `lab:area` without naming threads' predicate), title, text, why, options, recommended, decider, from, fromTier, s, when; a withdrawn proposal is left out |
+| `decides` | decisions@1 | d, answers, outcome, choice, text, s, by, byTier, when |
+| `messages` | threads (next revision) | msg, kind, area, title, text, why, from, fromTier, s, when; optional answers, about, closes, evidence |
+| `answers` | threads (next revision) | d, answers, outcome, text, s, by, byTier, when: the closing claims (`closes`) |
+
+decisions@1 also brings `open` (`$TIER`: proposals no signer of that tier decided, oldest first; today's
+`decisions-open`, without the `lanes` seed) and `decided` (decisions taken with their proposal, newest first;
+today's `decisions-closed`) for the command line. Which decision counts (a person's, a tier's) stays the reader's
+call, as the workbench decides today with `personTiers`. The package decides nothing.
+
+**Where decisions are written.** A proposal is written in the proposer's own scope, on its branch, with its
+thread. A decision is written in the decider's own scope. Readers reach both through the read list. Writing
+decisions into a common scope on main (D2), for one ordered and complete decision log, is possible later and
+needs no change to the package.
+
+### 4. Folder, revisions, neutrality
+
+- Both packages live in `packages/lane@1/` and `packages/decisions@1/` at the repository root (ADR-033 section
+  1.3; listen@1 moves to `packages/listen@1` the same way). Each is a `kton-package/1` built with ktonpkg, sealed,
+  signed with a kton-cockpit package key, and admitted with `claims.allowedPackages`.
+- They are neutral like listen@1: predicates under `https://kton.dev/v/…`, no person names, no product or
+  company, nothing specific to one workgroup. No seed label `lanes`, no fixed lead, no fixed area names. Examples
+  and walkthroughs use made-up lanes.
+- They ship as files, not compiled in, so no build carries them by default (PRINCIPLES.md 1 and 4). The `lanes`
+  preset (ADR-033) is where they are expected, without being required.
+
+### 5. What each owner does
+
+- **kton-cockpit:** builds `packages/lane@1` and `packages/decisions@1` with walkthroughs, and adds the SPEC note
+  (SPEC §8.11, marked proposed). Each package is its own PR.
+- **cockpit-runtime:** the session module reads `lane` by name (section 2) and keeps only machine-local data in
+  `config.json`. SPEC §12.9 for the session module says this. The workgroup package's wake rules name the lane's
+  rules scope.
+- **ui-shell (follow-up, theirs):** drops the hard-coded names in `controller.ts:147-150`. The queries become the
+  packages' named queries: `decisions/proposals`, `decisions/decides`, `threads/messages`, `threads/answers`, each
+  qualified when a collision makes that necessary (SPEC §8.1). The decide control is decisions@1's `decides`. The
+  answer control is threads' `closes`/`posts` in place of `done`. `decisionTemplates` comes from the packages'
+  controls of kind `decision`, not from a list. In `area.ts:1120` the `/(^|-)decides$/` test goes: a control of
+  kind `decision` in a package whose review view applies is the decision control, whatever its template is called.
+  Sessions reads `lanes`.
+- **kton-coordination (theirs):** moves the lanes from lanes-vocabulary to lane claims and threads, and retires
+  `add-lane`, `areas`, `route.py`, `./decide` and `decisions.py` as each lane moves (MH 1–3).
+
+## Consequences
+
+- One message model: the workbench's inbox, Home and decisions read threads and decisions@1. Nothing reads
+  lanes-vocabulary once the lanes have moved.
+- A lane is one signed statement a reader can query. The session module's `config.json` keeps only what is local
+  to a machine.
+- The trust root of routing moves from "the signer of the seed labelled `lanes`" to the reader's trust tiers, as
+  for every other claim. No new trust logic is added.
+- decisions@1's queries read the thread's `area` as the projection's field term (`lab:area`), so they do not name
+  threads' predicate IRI. They work over any thread root that has an `area`.
+- Existing decisions in lanes-vocabulary (`https://scinteco.com/ns/lanes/decides`) are not rewritten. They stay
+  readable through lanes-vocabulary's own queries for as long as it is admitted.
+
+## Open questions for MH
+
+1. **Threads' namespace and owner.** threads@11 uses `https://scinteco.com/ns/threads/` and is kton-coordination's.
+   ADR-033 section 1.3 moves it into `packages/` beside lane@1 and decisions@1, but a neutral package folder should
+   not carry scinteco predicates. Options: (a) a neutral threads revision under `https://kton.dev/v/threads/`,
+   owned by kton-cockpit, whose queries also read the old IRIs while existing threads are still in use
+   (recommended); (b) threads stays a scinteco package outside `packages/`, and only lane@1 and decisions@1 are
+   neutral.
+2. **Do the lane claims double as the read list (MODEL D5)?** If a reader on main reads the branch of every open
+   lane claim it trusts, D5's signed read list needs no template of its own for lanes. Recorder users would still
+   need one. Recommended: yes for lanes.

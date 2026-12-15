@@ -1520,6 +1520,17 @@ the same batch. Another `why`, other evidence, another object or another scope i
 > `TestSay_AClaimThatOnlyDeclaresTheKeyidIsNoRepeat`, `TestSayBatch_RepeatsInAMixedBatch`,
 > `TestSayBatch_ARevertWithinTheBatchIsSignedAnew`, `TestShellSay_UnlessSaidSkipsARepeatAndSaysSoInOneLine`.
 
+### 8.11 Lanes and decisions *(proposed, [ADR-035](../docs/decisions/adr-035-lanes-and-decisions-are-neutral-packages-over-threads.md))*
+
+Not normative yet: this note says where the clauses will stand once ADR-035 is accepted and its packages exist.
+kton-cockpit will ship two neutral packages, as it ships listen@1 (§12.7): `packages/lane@1` (template `lane`
+under `https://kton.dev/v/lane/`: a lane's session, key, branch, listen rules and areas; queries `lanes`, `lane`,
+`routes`) and `packages/decisions@1` (templates `proposes`, `decides` and `withdraws` under
+`https://kton.dev/v/decisions/`, a proposal being a message on a thread; queries `proposals`, `decides`, `open`,
+`decided`). Both are packages admitted with `claims.allowedPackages` (§8.1), not built in. No module names their
+predicates: the session module and the workbench ask their queries by name (§9.9). Threads is the one message
+model they build on. The clauses and their tests come with the packages.
+
 ### 8.3 Registration
 
 A cockpit MUST confirm, by querying the record back, that the claim registered — and MUST NOT report
