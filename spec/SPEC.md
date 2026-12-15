@@ -2161,7 +2161,8 @@ in terms that are the cockpit's but for `nk:scope` and `nk:parent`:
 it was loaded from, its media type, its triple count, when) is under `urn:kton:loaded#` in a catalogue graph
 no query's dataset holds.
 
-> **Checked by:** `TestClaimView_ARowTemplatesClaimsSayNkRow`, `TestScopeGraphs_EachScopesClaimsInAGraphOfItsOwn`,
+> **Checked by:** `TestClaimView_ARowTemplatesClaimsSayNkRow`, `TestClaimView_AnAliasCannotNameATermTheViewWrites`
+> (an alias to `nk:signer`, `nk:source` or any other `nk:` term stays `lab:<field>`), `TestScopeGraphs_EachScopesClaimsInAGraphOfItsOwn`,
 > `TestScopeGraphs_AGraphNamesItsSource`, `TestLoad_ALoadedGraphIsDescribedForAQuery` (`-tags docker`).
 
 A claim is a node only when its chain resolves in the registries the view reads: its seed and every

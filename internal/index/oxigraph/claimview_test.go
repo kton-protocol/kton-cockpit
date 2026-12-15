@@ -287,21 +287,52 @@ func TestClaimView_EveryAboutAndASeedsParent(t *testing.T) {
 	}
 }
 
-// A field aliased to a term the view writes itself stays under its lab name: it cannot add a second
-// nk:signer beside the one verification gives (review A1).
+// A field of a known template aliased to any nk: term stays under its lab name: an alias cannot add a
+// second nk:signer beside the one verification gives (review A1), nor name a term of the graph
+// descriptions (nk:source) or one the view does not write yet (SPEC §9.11). The control: an alias to
+// an IRI outside nk: moves the field.
 func TestClaimView_AnAliasCannotNameATermTheViewWrites(t *testing.T) {
-	set, err := ntemplate.New(nil, []byte(`{"terms":{"reviewer":"https://kton.dev/v/signer"}}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	all, pub := claimQuads("ad", oNS+"f00d", "https://example.org/q/reviewed",
-		map[string]string{"reviewer": agentNS + "someone"}, "2026-03-04T10:00:00Z", "", "", "k1")
-	view := ClaimView(all, pub, ViewConfig{Templates: set})
-	if got := values(view, oNS+"ad", nkNS+"signer"); len(got) != 1 || got[0] != agentNS+"k1" {
-		t.Errorf("want only the verifying key as signer: %v", got)
-	}
-	if got := values(view, oNS+"ad", labNS+"reviewer"); len(got) != 1 {
-		t.Errorf("want the field under its lab name: %v", got)
+	const pred = "https://example.org/q/reviewed"
+	tmpl := map[string][]byte{"reviewed": []byte(`{"name":"reviewed","target":"either","predicate":"` + pred +
+		`","fields":{"origin":{"type":"string"}}}`)}
+	for _, tc := range []struct {
+		to    string
+		moves bool
+	}{
+		{nkNS + "signer", false},
+		{nkNS + "source", false},
+		{nkNS + "anything", false},
+		{"https://example.org/q/origin", true},
+	} {
+		t.Run(tc.to, func(t *testing.T) {
+			set, err := ntemplate.New(tmpl, []byte(`{"terms":{"origin":"`+tc.to+`"}}`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			all, pub := claimQuads("ad", oNS+"f00d", pred,
+				map[string]string{"origin": agentNS + "someone"}, "2026-03-04T10:00:00Z", "", "", "k1")
+			view := ClaimView(all, pub, ViewConfig{Templates: set})
+			if got := values(view, oNS+"ad", nkNS+"template"); len(got) != 1 || got[0] != "reviewed" {
+				t.Fatalf("the claim must be of the template reviewed, so its aliases apply: %v", got)
+			}
+			lab, moved := values(view, oNS+"ad", labNS+"origin"), values(view, oNS+"ad", tc.to)
+			if tc.moves {
+				if len(lab) != 0 || len(moved) != 1 {
+					t.Errorf("an alias outside nk: moves the field: lab %v, %s %v", lab, tc.to, moved)
+				}
+				return
+			}
+			if len(lab) != 1 {
+				t.Errorf("want the field under lab:origin: %v", lab)
+			}
+			if tc.to == nkNS+"signer" {
+				if len(moved) != 1 || moved[0] != agentNS+"k1" {
+					t.Errorf("want only the verifying key as signer: %v", moved)
+				}
+			} else if len(moved) != 0 {
+				t.Errorf("no field may be written under %s: %v", tc.to, moved)
+			}
+		})
 	}
 }
 
