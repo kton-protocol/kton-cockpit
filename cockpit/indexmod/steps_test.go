@@ -34,7 +34,7 @@ var stepsPredicates = map[string]string{
 	"describes":       "http://purl.org/dc/terms/description",
 	"rationale":       "https://w3id.org/ep-plan#hasRationale",
 	"reproduces":      "https://kton.dev/v/reproduces",
-	"differs":         "https://kton.dev/v/differs",
+	"differs":         "https://kton.dev/v/pmx/differs",
 }
 
 // buildSteps seals packages/steps/ into a new folder with a throwaway key and returns the folder.

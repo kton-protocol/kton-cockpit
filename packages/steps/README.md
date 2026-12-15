@@ -10,11 +10,13 @@ once ADR-037 is accepted, as the other neutral packages were (see [`../README.md
 
 ## The IRIs are kept, not renamed
 
-Unlike the other neutral packages, steps does not put its predicates under `https://kton.dev/v/steps/`. Claims
-under these words are already signed: the recorder's and the backend's under `https://kton.dev/v/pmx/`, the core
-skeleton's under `dct:description`, `ep-plan:hasRationale` and `https://kton.dev/v/reproduces`. Keeping each IRI
-exactly keeps old and new claims one set, so adopting the package is a change of where the template comes from,
-not a translation. The new words sit beside their siblings. An IRI is a name: `pmx/` claims no domain.
+steps does not put its predicates under `https://kton.dev/v/steps/`. Claims under these words are already
+signed: the recorder's and the backend's under `https://kton.dev/v/pmx/`, an existing package-style namespace, the
+core skeleton's under `dct:description`, `ep-plan:hasRationale` and kton's own `https://kton.dev/v/reproduces`.
+Keeping each IRI exactly keeps old and new claims one set, so adopting the package is a change of where the
+template comes from, not a translation. The new words (`reference-model`, `full-model`, `differs`) sit beside
+their siblings under `pmx/`: `https://kton.dev/v/` itself is kton's own namespace, which takes no application
+terms. An IRI is a name: `pmx/` claims no domain.
 
 `describes`, `rationale` and `reproduces` are byte for byte the core skeleton's (`cockpit init`,
 `cockpit/cli/skeleton/templates/`), and `based-on` is the recorder's (`recorder/recordermod/templates/`). In a
@@ -35,7 +37,7 @@ repository that holds the skeleton's own copy, the package's template with the s
 | `describes` | either | `http://purl.org/dc/terms/description` | `value` | what was done (SPEC §8.6) |
 | `rationale` | either | `https://w3id.org/ep-plan#hasRationale` | `value` | why this way (SPEC §8.6) |
 | `reproduces` | foton | `https://kton.dev/v/reproduces` | `level` (L0, L1, L2), `reproducedBy` (ref); `normalizer` (ref) | the subject's output reproduced (SPEC §8.2) |
-| `differs` | foton | `https://kton.dev/v/differs` | `reproducedBy` (ref), `differs` (a JSON array of the paths whose bytes differ); `firstDiffering` (ref: the first step of a chain whose outputs differ), `normalizer` (ref) | the subject did not reproduce in the run `reproducedBy`, compared under `normalizer` when one was offered (new) |
+| `differs` | foton | `https://kton.dev/v/pmx/differs` | `reproducedBy` (ref), `differs` (a JSON array of the paths whose bytes differ); `firstDiffering` (ref: the first step of a chain whose outputs differ), `normalizer` (ref) | the subject did not reproduce in the run `reproducedBy`, compared under `normalizer` when one was offered (new) |
 
 The marks are `replace: previous`: a newer mark by the same signer on the same step replaces the earlier one, and
 one with `cleared` `true` ends it. `not-followed` is in no package (ADR-037).

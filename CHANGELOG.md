@@ -9,7 +9,10 @@
   `final-model`, `base-model`, `key-step`, `reference-model`, `full-model` (`replace: previous`, optional `value`,
   `cleared`), `describes`, `rationale`, `reproduces` (byte for byte the core skeleton's) and `differs`; queries
   `marks` and `edges`. The IRIs already signed are kept (`https://kton.dev/v/pmx/…`, the core's), so adopting the
-  package is a change of source, not a translation. Nothing in the core changes yet.
+  package is a change of source, not a translation; the new words (`reference-model`, `full-model`, `differs`) go
+  under `pmx/` beside their siblings, none into kton's own namespace. The ADR's ingest signs with a per-machine key
+  in tier `ingest`, measures reproductions through say's comparison on fetched bytes, rebuilds its cache from
+  scratch and never lets ingested claims travel. Nothing in the core changes yet.
 - **A step's words in its foton's commit** (SPEC §7.9, SPEC §7.4, MH 15.12.): `publish` takes `claims` about the
   foton it records (Go `PublishRequest.Claims` of `PublishClaim{template, fields, scope, as, expectTemplate,
   expectPredicate, expectRevision, unlessSaid}`, MCP `cockpit_publish`'s `claims`, serve's `publish`,

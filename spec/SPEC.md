@@ -1714,10 +1714,11 @@ kton-cockpit proposes a fifth neutral package, `steps`, for the words a recorder
 steps: `based-on`, `parent-step`, the marks `final-model`, `base-model`, `key-step`, `reference-model`,
 `full-model`, and `describes`, `rationale`, `reproduces`, `differs`; queries `marks` and `edges`. Its sources are in
 `packages/steps/` and its README is normative for its fields and columns; it is not sealed and not shipped until
-ADR-037 is accepted, and until then nothing in this specification depends on it. Unlike §8.11's packages it keeps
-the predicates already signed (`https://kton.dev/v/pmx/` for `based-on`, `parent-step` and the marks; the core's
-for `describes`, `rationale`, `reproduces`) and names no IRI outside kton.dev, the standard vocabularies and the
-ep-plan term the skeleton signs. Its `describes`, `rationale` and `reproduces` MUST be the core skeleton's byte for
+ADR-037 is accepted, and until then nothing in this specification depends on it. It keeps the predicates
+already signed: `https://kton.dev/v/pmx/`, an existing package-style namespace, for `based-on`, `parent-step` and
+the marks, and the core's for `describes`, `rationale`, `reproduces`; its new words (`reference-model`,
+`full-model`, `differs`) sit beside their siblings under `pmx/`, none in kton's own `https://kton.dev/v/` (`nk:`).
+It names no IRI outside kton.dev, the standard vocabularies and the ep-plan term the skeleton signs. Its `describes`, `rationale` and `reproduces` MUST be the core skeleton's byte for
 byte, and its `based-on` the recorder's. The sources MUST build into a package that passes ktonpkg's check; each
 mark is `replace: previous` and ends with `cleared` `true`, which `marks` leaves out. `differs` is signed by no
 verb yet: §8.2 still writes no claim when the outputs do not reproduce (ADR-037 section 4, a follow-up).

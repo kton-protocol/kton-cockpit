@@ -54,7 +54,7 @@ ingest and, later, the improve backend's own nekton adopt it. Words:
 | `describes` | `http://purl.org/dc/terms/description` (kept) | `value` |
 | `rationale` | `https://w3id.org/ep-plan#hasRationale` (kept) | `value` |
 | `reproduces` | `https://kton.dev/v/reproduces` (kept, kton's own) | `level`, `reproducedBy`; `normalizer` |
-| `differs` | `https://kton.dev/v/differs` (new) | `reproducedBy` (ref), `differs` (the differing files); `firstDiffering` (ref), `normalizer` (ref) |
+| `differs` | `https://kton.dev/v/pmx/differs` (new) | `reproducedBy` (ref), `differs` (the differing files); `firstDiffering` (ref), `normalizer` (ref) |
 
 Queries: `marks` (every standing mark of a step, one row per claim) and `edges` (every standing `based-on` and
 `parent-step`). Columns in `packages/steps/README.md`. The list is proposed pending the backend lane's final list.
@@ -66,7 +66,14 @@ domain verdict.
 
 Every predicate already signed keeps its IRI exactly: `pmx/` for `based-on`, `parent-step`, `base-model`,
 `final-model`, `key-step`; the core's for `describes`, `rationale`, `reproduces`. The new words sit beside their
-siblings: `reference-model` and `full-model` under `pmx/`, `differs` beside `reproduces`.
+siblings under `pmx/`: `reference-model`, `full-model` and `differs`.
+
+`https://kton.dev/v/` itself is `nk:`, kton's own namespace (kton's vocabulary, `NS`): application terms stay out of
+it (kton's vocabulary rules, section 2; kton dropped `nk:confirmed` for that). `reproduces` is kton's own term and
+stays; `differs` is new and unsigned, so it goes under `pmx/`, not beside `reproduces` in `nk:`. `pmx/` is an
+existing package-style namespace, the one the recorder and the backend already sign under; it is kept because
+claims are signed under it, not as an exception to the neutral packages' rules. A kton-level "did not reproduce"
+term would be a change to kton's vocabulary and kton SPEC §9; it is not proposed here.
 
 Rejected: moving every word under `https://kton.dev/v/steps/`, as ADR-035's packages are under their own name.
 Claims signed under `pmx/` would then need either a translation (what MH wants to avoid) or a reader that reads
@@ -77,7 +84,7 @@ where the template comes from. An IRI is a name: `pmx/` claims no domain, and th
 
 ### 3 What changes against the backend lane's list
 
-- **A differing reproduction is its own template, `differs`, not `reproduces` with `result: differs`.** The
+- **A differing reproduction is its own template, `differs` (under `pmx/`), not `reproduces` with `result: differs`.** The
   predicate `reproduces` is kton's own (`vocab.Reproduces`, kton SPEC §9): a conforming reader, the cockpit's
   `ask` and the recorder's queries read a `reproduces` claim with a level as a reproduction. A reader that does
   not know a new `result` field would read a differing one as reproduced, and a `differs` claim cannot carry a
@@ -89,7 +96,7 @@ where the template comes from. An IRI is a name: `pmx/` claims no domain, and th
   control of kind record that signs its own template, which a mark does not need. Each mark template has
   `replace: previous`: a newer mark by the same signer on the same step replaces the earlier one, and one with
   `cleared: true` ends it. The kernel has no boolean, so `cleared` is an enum `true`/`false`. The ingest, a
-  cache, simply does not derive a cleared mark.
+  cache rebuilt from scratch, never writes `cleared` (section 7).
 - `value` of every mark is optional (improve's marks carry no name); `key-step` keeps `value` because claims
   carry it today.
 
@@ -122,13 +129,25 @@ words. They leave the core skeleton for the improve backend's own package, which
 
 ### 7 Ingest: derived from the backend, signed by a per-machine key in tier `ingest`
 
-The improve backend's ingest derives `located-at`, `based-on`, `parent-step`, the marks and `reproduces`/`differs`
-from the backend; publish, the shim and reproduce on that backend stop writing them, so the local kton there is a
-pure cache (the backend lane builds this).
+The improve backend's ingest derives `located-at`, `based-on`, `parent-step` and the marks from the backend;
+publish, the shim and reproduce on that backend stop writing them, so the local kton there is a pure cache (the
+backend lane builds this).
 
-- Until improve signs its own records, what a machine rebuilt from the backend is signed by that machine's own
-  **ingest key**, `.kton/keys/ingest/<host>`, trusted in a tier of its own named `ingest`: never the person's key,
-  so nothing reads as if the person signed it. `ask producer` then names the ingest key.
+- **Who signs.** Until improve signs its own records, what a machine rebuilt from the backend is signed by that
+  machine's own **ingest key**. Its private key lives in the machine's untracked local folder,
+  `.kton/local/ingest/<host>.key`; its `.pub` is listed in a trust tier of its own named `ingest`
+  (`.kton/keys/ingest/`, the committed public-key layout). An ingested claim's `by` is the ingest key's identity
+  (tier `ingest`, one per machine), never the person's: the person may appear only as a field the backend reports
+  (who set a mark, who ran a step), never as the signer. `ask producer` then names the ingest key.
+- **Reproductions are measured, not copied.** The ingest does not sign `reproduces` or `differs` from the
+  backend's own run result or the hashes it recorded: that would be a level the cockpit did not measure, which
+  say refuses (SPEC §8.2). The ingest gets the level, or the differing files, through say's own comparison on bytes
+  it fetched from the backend (the same rule say follows for anyone); where it cannot fetch them, it signs neither.
+- **Rebuilt, not edited.** The store is append-only, so the ingest does not end what improve removed by signing
+  more: each ingest rebuilds the cache from scratch, and a mark removed in improve disappears because the rebuilt
+  cache no longer has it. `cleared` is for git and for the backend's own nekton later, never written by the ingest.
+- **Ingested claims never travel.** Claims in tier `ingest` are this machine's cache: they are not pushed, not
+  published, and not unioned into a federation. Another machine rebuilds its own.
 - Later the backend's per-user keys replace the ingest tier: a change of source, not a migration.
 - The local store is a rebuildable cache. Claim ids change with the signer (nekton `claim.ClaimID` hashes the
   statement including `by`); foton ids do not (plankton `foton.FotonID`). At the switch the cache is dropped and

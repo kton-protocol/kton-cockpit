@@ -1,7 +1,7 @@
 {
   "name": "differs",
   "target": "foton",
-  "predicate": "https://kton.dev/v/differs",
+  "predicate": "https://kton.dev/v/pmx/differs",
   "fields": {
     "reproducedBy":   {"type": "ref",    "required": true},
     "differs":        {"type": "string", "required": true},
