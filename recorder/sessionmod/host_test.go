@@ -984,7 +984,7 @@ func TestATurnEndingOnAnAPIErrorFreesTheSession(t *testing.T) {
 // the window's container): start refuses, and a wake through it is kept for the host's next start.
 func TestAWindowNeverStartsASession(t *testing.T) {
 	h := host(t, fake{})
-	if err := h.Adopt("a", t.TempDir(), ""); err != nil {
+	if err := h.Adopt("a", t.TempDir(), "11111111-2222-3333-4444-555555555555"); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("KTON_SESSION_NO_START", "1")
@@ -996,6 +996,13 @@ func TestAWindowNeverStartsASession(t *testing.T) {
 	}
 	if st, _ := h.Who("a"); st.Running || st.Pending != 1 {
 		t.Fatalf("after the wake: %+v, want not running, 1 kept", st)
+	}
+	// the panel's hand-back (SessionEnd's handover) starts nothing in a window either (ui-dryrun 15.12., 13:03Z)
+	if err := h.Handover("a", 0); err == nil || !strings.Contains(err.Error(), "session.nostart") {
+		t.Fatalf("handover in a window: %v", err)
+	}
+	if _, _, up := h.pane("a"); up {
+		t.Fatal("handover in a window started the session")
 	}
 	t.Setenv("KTON_SESSION_NO_START", "0")
 	if err := h.Start("a", false); err != nil {

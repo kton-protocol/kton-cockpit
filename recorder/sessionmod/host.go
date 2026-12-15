@@ -450,6 +450,10 @@ func newID() string {
 // that comes through the window is kept for it.
 const noStartEnv = "KTON_SESSION_NO_START"
 
+func noStart(name string) error {
+	return fmt.Errorf("session.nostart: %s is not started here: this cockpit runs in a window (%s), and only the host starts sessions; a wake there starts it", name, noStartEnv)
+}
+
 // NoStart says whether this cockpit must not start sessions (noStartEnv).
 func NoStart() bool { v := os.Getenv(noStartEnv); return v != "" && v != "0" }
 
@@ -463,7 +467,7 @@ func (h *Host) Start(name string, fresh bool) error {
 		return err
 	}
 	if NoStart() {
-		return fmt.Errorf("session.nostart: %s is not started here: this cockpit runs in a window (%s), and only the host starts sessions; a wake there starts it", name, noStartEnv)
+		return noStart(name)
 	}
 	if st, _ := h.Who(name); st.Running {
 		return fmt.Errorf("session.running: %s runs already (%s, pid %d)", name, st.Owner, st.PID)
@@ -495,6 +499,11 @@ func (h *Host) Start(name string, fresh bool) error {
 }
 
 func (h *Host) run(name string, s Session, resume bool) error {
+	// every start goes through here (Start, Handover): a cockpit in a window starts nothing (ui-dryrun 15.12.:
+	// the guard in Start alone left the panel's handover starting tmux in the container)
+	if NoStart() {
+		return noStart(name)
+	}
 	h.tmux("kill-session", "-t", "="+name) // a dead pane left from before
 	args := append([]string{"new-session", "-d", "-s", name, "-x", "200", "-y", "50", "-c", s.Dir}, h.Adapter.Command(s, resume)...)
 	if out, err := h.tmux(args...); err != nil {
