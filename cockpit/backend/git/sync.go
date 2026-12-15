@@ -58,6 +58,22 @@ func (Backend) Checkout(ctx context.Context, r backend.Repo) (backend.Checkout, 
 	return out, nil
 }
 
+var _ backend.BranchNamer = Backend{}
+
+// CurrentBranch is the branch this checkout writes on (ADR-031 item 4): repo.branch when written (Bind
+// refuses any other checked out), else the branch HEAD names, an unborn one included. A detached HEAD is
+// an error. Read on every call.
+func (Backend) CurrentBranch(ctx context.Context, r backend.Repo) (string, error) {
+	c, err := decode(r)
+	if err != nil {
+		return "", err
+	}
+	if c.Branch != "" {
+		return c.Branch, nil
+	}
+	return gitrepo.CurrentBranch(ctx, r.Dir)
+}
+
 // Sync takes in origin's commits on the checked-out branch — a fast-forward, or a merge commit when
 // both sides moved, never a rebase: the local commits are pinned in the locators of records already
 // signed, and a rebase would leave those pointing at nothing. A conflict aborts the merge and

@@ -36,9 +36,11 @@ type SayRequest struct {
 	Via               string `json:"via,omitempty" jsonschema:"optional shared normalizer ref, for an L1 (not L0) reproduction; omitted, the normaliser of the reproduced run's environment class, then the repo's reproduction.normalizer"`
 
 	// Scope names one of the scopes this repo configures, chaining the claim into that
-	// conversation. Omitted, the claim stands on its own — which is the common case. The name must
-	// be one of claims.scopes: the operator fixes the set, exactly as with the template ceiling.
-	Scope string `json:"scope,omitempty" jsonschema:"optional: the name of a configured claim scope to chain this claim into"`
+	// conversation. Omitted, the claim stands on its own — which is the common case — unless
+	// claims.defaultScope is "branch": then it goes into the current branch's scope, branch/<b>
+	// (ADR-031). The name must be one of claims.scopes, or a scope this repository seeded under it:
+	// the operator fixes the set, exactly as with the template ceiling.
+	Scope string `json:"scope,omitempty" jsonschema:"optional: the name of a configured claim scope to chain this claim into; omitted, the claim stands on its own, or goes into the branch's scope when claims.defaultScope is branch"`
 	// ExpectHead is the head of Scope the caller last saw. When given, the claim is chained onto
 	// exactly that head, and refused if it is no longer one: another process or an agent wrote
 	// first, and appending anyway would fork the conversation without anyone deciding to.
@@ -129,6 +131,10 @@ type ChainPosition struct {
 	// the claim is signed and stored as any other. A batch sets it on the first claim of each scope only.
 	HeadSigner string `json:"headSigner,omitempty"`
 	Warning    string `json:"warning,omitempty"`
+	// Branch is set when the claim named no scope and claims.defaultScope put it into its branch's scope,
+	// branch/<Branch> (ADR-031); Seeded says this write opened that scope, its seed committed with the claim.
+	Branch string `json:"branch,omitempty"`
+	Seeded bool   `json:"seeded,omitempty"`
 }
 
 // preparedSay is a claim checked and ready to sign: everything say decides before it reads where the
@@ -267,6 +273,14 @@ func (c *Cockpit) Say(ctx context.Context, in SayRequest) (*SayResult, error) {
 	refs := refsOf(r, in.Template, sets)
 	reproducedVia, reproducedViaFrom := p.via, p.viaFrom
 	r.ExpectTemplate, r.ExpectRevision, r.ExpectPredicate = p.expect.Template, p.expect.Revision, p.expect.Predicate
+	// A claim that names no scope goes into its branch's scope when the rule is on (ADR-031); no branch is
+	// refused here, before any key is opened or anything is signed. An explicit scope always wins.
+	var dflt DefaultScope
+	if in.Scope == "" {
+		if dflt, err = DefaultScopeOf(ctx, cfg); err != nil {
+			return nil, err
+		}
+	}
 
 	// An encrypted key is opened here, before the claims lock: a person asked for a passphrase must not
 	// hold every other say of the repository, and a wrong one refuses before anything is read or written.
@@ -291,7 +305,25 @@ func (c *Cockpit) Say(ctx context.Context, in SayRequest) (*SayResult, error) {
 	tr.Mark("the claims lock")
 	// An installation's scope is found by the seed of the key this claim is signed with (install --as
 	// seeds it with that key).
-	chain, head, viaKernel, cerr := resolveChainOf(ctx, r, cfg, in.Scope, signKey)
+	var (
+		chain     *binaries.Chain
+		head      *binaries.ScopeHead
+		viaKernel bool
+		cerr      string
+	)
+	if dflt.Name != "" {
+		// Found or seeded with the signing key; the seed is committed with the claim.
+		id, seeded, serr := findOrSeedScope(ctx, r, cfg, dflt.Name, signKey)
+		if serr != nil {
+			return nil, serr
+		}
+		dflt.ID, dflt.Seeded = id, seeded
+		in.Scope = dflt.Name
+		chain, head, viaKernel, cerr = chainOnto(ctx, r, id)
+		tr.Mark("the branch's scope")
+	} else {
+		chain, head, viaKernel, cerr = resolveChainOf(ctx, r, cfg, in.Scope, signKey)
+	}
 	if viaKernel {
 		tr.Mark("the scope's head (kernel, scope files)")
 	} else {
@@ -483,6 +515,7 @@ func (c *Cockpit) Say(ctx context.Context, in SayRequest) (*SayResult, error) {
 		if other {
 			out.Chain.Warning = otherWriterWarning(in.Scope, chain.Prev, out.Chain.HeadSigner, waitingOn)
 		}
+		out.Chain.Branch, out.Chain.Seeded = dflt.Branch, dflt.Seeded
 	}
 	return &out, nil
 }
@@ -611,14 +644,33 @@ func determineReproductionLevel(ctx context.Context, cfg *config.Config, r *bina
 
 // SayIn writes a claim from an allowed template into a scope of this repository, through the same path
 // say takes for its chain, signed with signKey (KeyAs; empty for the checkout's nekton_key). A scope
-// this repository opened for an installation is the one signKey seeded. The caller holds the claims
-// lock (binaries.Runner.LockClaims).
+// this repository opened for an installation is the one signKey seeded. An empty scopeName takes the
+// default as say does (ADR-031): unscoped, or the branch's scope, seeded here on first use and committed
+// with what the caller commits next. The caller holds the claims lock (binaries.Runner.LockClaims).
 func SayIn(ctx context.Context, cfg *config.Config, r *binaries.Runner, signKey, subject, template string,
 	fields map[string]string, scopeName string) (string, error) {
 	if signKey == "" {
 		signKey = cfg.NektonKey
 	}
-	chain, _, _, cerr := resolveChainOf(ctx, r, cfg, scopeName, signKey)
+	var (
+		chain *binaries.Chain
+		cerr  string
+	)
+	if scopeName == "" {
+		dflt, err := DefaultScopeOf(ctx, cfg)
+		if err != nil {
+			return "", err
+		}
+		if dflt.Name != "" {
+			id, _, err := findOrSeedScope(ctx, r, cfg, dflt.Name, signKey)
+			if err != nil {
+				return "", err
+			}
+			chain, _, _, cerr = chainOnto(ctx, r, id)
+		}
+	} else {
+		chain, _, _, cerr = resolveChainOf(ctx, r, cfg, scopeName, signKey)
+	}
 	if cerr != "" {
 		return "", Refuse("scope.unknown", "", "%s", cerr)
 	}
@@ -667,6 +719,11 @@ func resolveChainOf(ctx context.Context, r *binaries.Runner, cfg *config.Config,
 	if why != "" {
 		return nil, nil, false, why
 	}
+	return chainOnto(ctx, r, scope)
+}
+
+// chainOnto places a claim after the head of the scope with id scope, as resolveChain describes.
+func chainOnto(ctx context.Context, r *binaries.Runner, scope string) (*binaries.Chain, *binaries.ScopeHead, bool, string) {
 	head, viaKernel, err := scopeHead(ctx, r, scope)
 	if err != nil {
 		return nil, nil, false, fmt.Sprintf(

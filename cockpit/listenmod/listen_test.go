@@ -21,6 +21,7 @@ import (
 	"github.com/kton-protocol/kton-cockpit/cockpit/source"
 	"github.com/kton-protocol/kton-cockpit/cockpit/testrepo"
 	"github.com/kton-protocol/kton-cockpit/cockpit/workflowmod"
+	"github.com/kton-protocol/kton-cockpit/internal/binaries"
 	"github.com/kton-protocol/kton-cockpit/internal/jobs"
 )
 
@@ -824,4 +825,31 @@ func TestListen_AClaimDuringACatchUpReachesTheOldRules(t *testing.T) {
 		}
 	}
 	t.Errorf("the claim said during the catch-up never reached the old rule: %+v then %+v", res.Ran, next.Ran)
+}
+
+// The listener's own claims name no scope, so they take the default (ADR-031 item 6): with the rule on, its
+// listen-ran goes into the branch's scope, after the claim it ran on, while the rules stay in theirs.
+func TestListen_TheListenersClaimsTakeTheBranchScope(t *testing.T) {
+	f := newFixture(t)
+	raw := f.r.Config(t).Raw
+	raw.Claims.DefaultScope = "branch"
+	f.r.WriteConfig(t, raw)
+	f.rule(t, map[string]string{"on": "describes", "workflow": "greet", "hole": "name", "value": "id"})
+	start := f.now(t)
+	claim := f.describe(t, "data/ada.txt")
+	res := f.pass(t, start)
+	if len(res.Ran) != 1 || res.Ran[0].Linked == "" {
+		t.Fatalf("want one run with its listen-ran: %+v", res)
+	}
+	cfg := f.r.Config(t)
+	id, err := binaries.New(cfg).OwnScope(context.Background(), "branch/main", cfg.NektonKey)
+	if err != nil || id == "" {
+		t.Fatalf("want branch/main opened: %q %v", id, err)
+	}
+	if tip, n, _ := f.r.ScopeHead(t, id); tip != res.Ran[0].Linked || n != 2 {
+		t.Errorf("want the describes claim %s and then the listen-ran %s in branch/main, got head %s of %d", claim, res.Ran[0].Linked, tip, n)
+	}
+	if tip, _, _ := f.r.ScopeHead(t, f.scope); tip == res.Ran[0].Linked {
+		t.Error("the listen-ran went into the rules' scope")
+	}
 }

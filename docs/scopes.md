@@ -36,6 +36,24 @@ named at birth or not at all. A scope a checkout seeded with the key a claim is 
 `cockpit scope seal review-mh` records the child's head in `review`, which makes a later rewind of the
 child detectable.
 
+## A scope per branch
+
+With `"claims": { "defaultScope": "branch" }` (which `cockpit init` writes for a git repository), a claim
+that names no scope goes into the scope `branch/<b>` of the branch written on, opened with the key that
+signs on its first claim ([ADR-031](decisions/adr-031-a-scope-per-branch.md), SPEC §8.5):
+
+```text
+$ git switch -c fit-review
+$ cockpit say working-on results/fit.csv step=review
+claims on branch fit-review go to its own scope (started now)
+```
+
+Every key that signs on the branch, the checkout's and each keyring key (`--as`), opens its own
+`branch/<b>`: no key chains onto another's head, so the line above about another writer's head is never said
+for a branch scope. Each writer's branch scope is its own file, so merging the branch into main adds that file and conflicts
+in no claim file. On a detached HEAD the claim is refused (`scope.nobranch`): name `--scope`, or check out
+a branch. A `branch/<b>` entry in `claims.scopes` pins a branch to a configured scope.
+
 ## A shared scope seeded in another repository
 
 A scope's id is its seed's hash, so `scope seed lanes` in two registries opens two scopes, both called

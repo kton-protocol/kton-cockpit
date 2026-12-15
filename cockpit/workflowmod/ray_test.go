@@ -2,6 +2,7 @@ package workflowmod
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"github.com/kton-protocol/kton-cockpit/internal/gitops"
 	"os"
@@ -292,5 +293,56 @@ func TestRay_AFailedCommitLeavesNothingForTheNextWriteToCommit(t *testing.T) {
 		if !strings.HasPrefix(f, ".kton/") {
 			t.Errorf("the claim's commit carries %s", f)
 		}
+	}
+}
+
+// The ray's provenance claim names no scope, so it takes the default (ADR-031 item 6): with the rule on it
+// goes into its branch's scope, opened with it; on a detached HEAD the publish is refused scope.nobranch
+// before the package is written.
+func TestRay_TheClaimTakesTheBranchScope(t *testing.T) {
+	r, c, ends := rayRepo(t)
+	raw := r.Config(t).Raw
+	raw.Claims.DefaultScope = "branch"
+	r.WriteConfig(t, raw)
+	ctx := context.Background()
+	prop, err := c.Ask(ctx, cockpit.AskRequest{Query: "ray", Refs: ends})
+	if err != nil {
+		t.Fatal(err)
+	}
+	choice := rayChoice(prop.Proposal.(*ktonpkg.Proposal), referenceRun(t, prop.Proposal.(*ktonpkg.Proposal), ends[0]))
+
+	head := r.HeadSHA(t)
+	git := exec.Command("git", "checkout", "--quiet", "--detach")
+	git.Dir = r.Root
+	if out, err := git.CombinedOutput(); err != nil {
+		t.Fatalf("git checkout --detach: %v\n%s", err, out)
+	}
+	_, err = c.Publish(ctx, cockpit.PublishRequest{Kind: "ray", Ray: &cockpit.RayPublish{Refs: ends, Dir: "packages/detached", Choice: choice}})
+	var ref *cockpit.Refusal
+	if !errors.As(err, &ref) || ref.Code != "scope.nobranch" {
+		t.Errorf("a ray on a detached HEAD: want scope.nobranch, got %v", err)
+	}
+	if _, serr := os.Stat(filepath.Join(r.Root, "packages", "detached")); serr == nil || r.HeadSHA(t) != head {
+		t.Error("a refused ray wrote its package")
+	}
+	git = exec.Command("git", "checkout", "--quiet", "main")
+	git.Dir = r.Root
+	if out, err := git.CombinedOutput(); err != nil {
+		t.Fatalf("git checkout main: %v\n%s", err, out)
+	}
+
+	out, err := c.Publish(ctx, cockpit.PublishRequest{Kind: "ray", Ray: &cockpit.RayPublish{Refs: ends, Dir: "packages/zaehlen", Choice: choice}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := binaries.New(r.Config(t)).OwnScope(ctx, "branch/main", r.Key(testrepo.SessionID+"-claims"))
+	if err != nil || id == "" {
+		t.Fatalf("want branch/main opened by the ray's claim: %q %v", id, err)
+	}
+	if tip, n, _ := r.ScopeHead(t, id); tip != out.Ray.ClaimID || n != 1 {
+		t.Errorf("want the ray's claim the one claim of branch/main, got %s (%d)", tip, n)
+	}
+	if !r.OriginContains(t, out.Revision) {
+		t.Error("the seed and the claim were not pushed")
 	}
 }

@@ -86,6 +86,11 @@
           "items": { "type": "string", "pattern": "^[a-z][a-z0-9-]*$" },
           "description": "Linked modules whose templates and SPARQL queries this cockpit uses, by module name (ADR-015 section 1), for example \"jobs\". A module's words are compiled into the binary and are the same in every repository; naming the module admits them, as naming a package in allowedPackages admits its own. A module named here that the binary does not link is an error."
         },
+        "defaultScope": {
+          "type": "string",
+          "enum": ["branch"],
+          "description": "Where a claim that names no scope goes (ADR-031). Absent (the default): it stands on its own, unscoped, as before. \"branch\": into the scope `branch/<b>` of the branch written on now (repo.branch, else the branch checked out), found by a `branch/<b>` entry in scopes, else the seed of that name the signing key made (each signing key writes its own branch scope) and seeded with the signing key on first use, in the same commit as the claim. A detached HEAD, or a backend without branches (local), is refused as scope.nobranch before anything is signed; an explicit scope always wins. A rule, not a name: it means the same after a merge. `cockpit init` writes it for a git repository."
+        },
         "scopes": {
           "type": "object",
           "additionalProperties": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
