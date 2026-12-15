@@ -1180,7 +1180,8 @@ export class Workbench {
   /** Answers to requests this window's keys signed that nothing has ended (src/ui/waiting.ts), in the surface. */
   waitingAnswers(): ReturnType<typeof waitingAnswers> {
     const inSurface = this.areaFilter();
-    return waitingAnswers(this.messages, this.keys()).filter((w) => inSurface(w.answer["area"]));
+    // an answer on a thread that was closed waits no more
+    return waitingAnswers(this.messages, this.keys()).filter((w) => inSurface(w.answer["area"]) && this.closersOf(w.answer).length === 0);
   }
 
   private records(msg: string): Row[] {
@@ -1198,8 +1199,8 @@ export class Workbench {
     // a closing claim ends the message it is about and, about a thread's root, every message on that thread
     const answered = new Set(this.answers.map((a) => a["answers"]).filter((x): x is string => !!x).map(idOf));
     const inSurface = this.areaFilter();
-    // a withdrawal is no open message: it ends a request and its answers, and says nothing to answer
-    const open = this.messages.filter((m) => !answered.has(idOf(m["msg"] ?? "")) && !answered.has(this.threadOf(m)) && inSurface(m["area"]) && kindOf(m["kind"] ?? "") !== "withdraws" && !isNoted(m));
+    // ADR-035: a withdrawal is no message (decisions@1's proposals leave a withdrawn proposal out), so none is left out here by its kind
+    const open = this.messages.filter((m) => !answered.has(idOf(m["msg"] ?? "")) && !answered.has(this.threadOf(m)) && inSurface(m["area"]) && !isNoted(m));
     const decisions = this.openDecisions().filter((d) => inSurface(d["area"]));
     this.host.setTree("home", this.homeNodes(open, decisions));
     // an empty Inbox says so: a blank pane cannot be told from a broken one, nor from a window without the packages
@@ -1870,7 +1871,9 @@ export class Workbench {
       const withTitle: Row = { ...meta };
       const signed = await this.signedRowsOf(`sha256:${hex}`, meta["pred"], fields, await keptAsk);
       const key = `claim:${hex}`;
-      const base = { id: `sha256:${hex}`, meta: withTitle, fields, related, signed: signed.map((x) => x.row), slots: nodes.map((n) => ({ label: n.label, ...(n.description ? { description: n.description } : {}) })) };
+      // what closes it: the admitted packages' answers query (ADR-035), not a template name
+      const closers: RelatedRow[] = this.answers.filter((a) => a["d"] && a["answers"] && hexOfId(a["answers"]) === hex).map((a) => ({ x: a["d"] ?? "", p: "answers", ...(a["s"] ? { s: a["s"] } : {}), ...(a["by"] ? { from: a["by"] } : {}), ...(a["when"] ? { when: a["when"] } : {}) }));
+      const base = { id: `sha256:${hex}`, meta: withTitle, fields, related, closers, signed: signed.map((x) => x.row), slots: nodes.map((n) => ({ label: n.label, ...(n.description ? { description: n.description } : {}) })) };
       // The package checks (claim-check entries) of this claim: the page is shown at once with "checking…" (or a fresh answer kept in memory);
       // each check then answers on its own and the page is drawn again. A check never blocks the page or an act.
       // (an e2e for this comes with a test package that declares a check, once the cockpit the harness pins knows the slot)
@@ -2796,15 +2799,16 @@ export class Workbench {
     this.windowOpened.add({ hex, title: name, kind: `${kind} · run ${t.run.slice(0, 8)}`, at: new Date().toISOString(), group: "opened" });
   }
 
-  /** "Claims here": the claims of the thread the text is about when the threads package's `thread` query is admitted, else the claims this window shows. */
+  /** "Claims here": the claims of the thread the text is about when an admitted package brings a `thread` query (threads@1), else the claims this window shows. */
   private async claimsHere(about: string | undefined, ask: boolean): Promise<RefCandidate[]> {
     const hex = about && SHA.test(about) ? about.replace(/^sha256:/, "") : undefined;
-    if (hex && this.packages.hasQuery("threads", "thread")) {
+    const pkgs = this.packages.queryProviders("thread") ?? [];
+    if (hex && pkgs.length) {
       const kept = this.threadRefs.get(hex);
       if (kept && Date.now() - kept.at < 60_000) return [...kept.items];
       if (ask) {
         try {
-          const rows = await this.packages.askQuery("threads", "thread", { THREAD: { type: "iri", value: iriOfHex(hex) } }, 20);
+          const rows = (await Promise.all(pkgs.map((pkg) => this.packages.askQuery(pkg, "thread", { THREAD: { type: "iri", value: iriOfHex(hex) } }, 20)))).flat();
           const replaced = new Set(rows.flatMap((r) => (r["replaces"] ?? "").split(/[\s,]+/)).map((x) => hexOfId(x)).filter(Boolean));
           const items = rows
             .map((r): RefCandidate | undefined => {

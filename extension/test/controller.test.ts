@@ -2457,17 +2457,27 @@ test("W2: the person key ends an answer to an agent request; an agent key does n
   assert.deepEqual(stranger.labels, ["Answer b"]);
 });
 
-test("W2: the requesting key withdrawing the request ends its answers; a newer request without a reference does not", async () => {
-  const withdrawn = await withMessages([REQ("a", PKID), ANS("b", "a"), { msg: iri("w"), kind: "https://example.org/v/withdraws", area: "qa", title: "Withdrawn", text: "t", answers: iri("a"), s: agentIri(PKID), when: ago(H) }]);
-  assert.equal(withdrawn.answers?.description, "0");
-  // somebody else's withdrawal does not
-  const other = await withMessages([REQ("a", PKID), ANS("b", "a"), { msg: iri("w"), kind: "https://example.org/v/withdraws", area: "qa", title: "Withdrawn", text: "t", answers: iri("a"), s: agentIri("7777777777777777"), when: ago(H) }]);
-  assert.deepEqual(other.labels, ["Answer b"]);
-  // a newer request with no reference to the answer
+test("W2: a newer request without a reference does not end an answer", async () => {
   const newer = await withMessages([REQ("a", PKID), ANS("b", "a"), REQ("n", PKID, { when: ago(60_000), title: "Newer request" })]);
   assert.deepEqual(newer.labels, ["Answer b"]);
 });
 
+test("W2 (ADR-035): on a thread, an answer waits until the requesting key says something later on that thread, or the thread is closed", async () => {
+  const ROOT = iri("a");
+  const root = { ...REQ("a", PKID), kind: "https://kton.dev/v/threads/opens", thread: ROOT };
+  const answer = { ...ANS("b", "a", { area: "qa" }), kind: "https://kton.dev/v/threads/posts", thread: ROOT, postKind: "answer" };
+  const waiting = await withMessages([root, answer]);
+  assert.deepEqual(waiting.labels, ["Answer b"], "the post of kind answer is the thread's answer, whatever its kind is called");
+  const later = { ...REQ("c", PKID, { when: ago(H), title: "Thanks" }), kind: "https://kton.dev/v/threads/posts", thread: ROOT };
+  assert.equal((await withMessages([root, answer, later])).answers?.description, "0", "the requester posted later on the thread");
+  const earlier = { ...later, when: ago(5 * H) };
+  assert.deepEqual((await withMessages([root, answer, earlier])).labels, ["Answer b"], "a post before the answer ends nothing");
+  const t = new FakeTransport();
+  t.answers["N messages"] = [root, answer];
+  t.answers["N answers"] = [{ d: iri("f"), answers: ROOT, outcome: "done", s: agentIri(PKID), by: "qa-decider-claims", byTier: "self" }];
+  const closed = await setup({}, t, PERSON_ONLY);
+  assert.equal((closed.h.trees["home"] ?? []).find((n) => n.id === "answers")?.description, "0", "the thread was closed");
+});
 test("W2: with both keys the row names the requesting key; with one it does not; an answer this window signed itself is not waiting", async () => {
   const both = await withMessages([REQ("a", PKID), ANS("b", "a"), REQ("c", AKID), ANS("d", "c", { when: ago(H) })], {}, identity);
   assert.deepEqual(both.labels, ["Answer b (qa-decider)", "Answer d (qa-decider-agent)"]);
@@ -2500,28 +2510,17 @@ test("W2: Noted opens the sign dialog prefilled (announces, answers=<the answer>
   assert.equal(t.says.length, 0);
 });
 
-test("a withdrawal is no open message: the Inbox and the count leave it out", async () => {
-  const w = await withMessages([REQ("a", PKID), { msg: iri("w"), kind: "https://example.org/v/withdraws", area: "qa", title: "Withdrawn", text: "t", answers: iri("a"), s: agentIri(PKID), when: ago(H) }]);
-  assert.deepEqual((w.h.trees["inbox"] ?? []).map((n) => n.label), ["Request a"]);
-  assert.equal((w.h.trees["home"] ?? []).find((n) => n.id === "inbox")?.description, "1 open");
-});
-
-test("W2: only a request has answers that wait: Noted on an answer does not ping-pong, and a reply to a plain announcement is not listed", async () => {
+test("W2: a Noted on an answer does not ping-pong: it ends the answer for the requester, and is no answer for the answer's signer", async () => {
   // A (person key) requests R; B answers it with X; A notes X with N (an announces answering X)
-  const N = { ...ANS("n", "x", { area: "qa", title: "Noted: done", when: ago(60_000) }), s: agentIri(PKID) };
+  const N = { ...ANS("n", "x", { area: "qa", title: "Noted: done", when: ago(60_000), text: "noted" }), s: agentIri(PKID) };
   const rows = [REQ("r", PKID), ANS("x", "r", { title: "done", s: agentIri("9999888877776666") }), N];
   const a = await withMessages(rows);
   assert.deepEqual(a.labels, ["No answers waiting. Answers to requests you signed show here."], "A's list: X is ended by the Noted, and nothing else waits");
-  // B's window: B signed X, so N (an answer to X) must not land in B's list
+  // B's window: B signed X, so N (a Noted of X) must not land in B's list
   const B = "9999888877776666";
   const b = await withMessages(rows, {}, { ...identity, person: { ...identity.person, keyId: B, keyName: "qa-helper" }, agent: { role: "agent", keyName: "", keyId: "" } });
   assert.deepEqual(b.labels, ["No answers waiting. Answers to requests you signed show here."], "B's list stays empty: no 'Noted: done'");
-  // a reply to A's plain announcement is not listed either
-  const announce = { ...REQ("p", PKID), kind: "https://example.org/v/announces", title: "FYI" };
-  const c = await withMessages([announce, ANS("q", "p", { title: "Thanks" })]);
-  assert.deepEqual(c.labels, ["No answers waiting. Answers to requests you signed show here."]);
 });
-
 test("W7: a decider written as the signer label, the key's name, the person IRI or the identity's name matches this window, in any case; the agent key never does", async () => {
   const t = new FakeTransport();
   const mk = (n: string, decider: string) => ({ msg: iri(n), area: "qa", title: `P${n}`, text: "t", why: "w", options: OPTIONS, from: "x", fromTier: "self", when: ago(H), decider });
@@ -2599,17 +2598,12 @@ test("D1: a window with no announces template says it is not installed, and sign
   assert.equal(w.t.says.length, 0);
 });
 
-test("F1: a withdrawal with no area, title or text (a real withdraws has answers, original and text) ends the request's answers; the Inbox count is unchanged; a message with no title or area still has a row", async () => {
-  const w = await withMessages([REQ("a", PKID), ANS("b", "a"), { msg: iri("w"), kind: "https://example.org/v/withdraws", answers: iri("a"), s: agentIri(PKID), when: ago(H) }, { msg: iri("u"), kind: "https://example.org/v/announces", s: agentIri("7777777777777777"), from: "x", fromTier: "self", when: ago(2 * H) }]);
-  assert.equal(w.answers?.description, "0", "the request is withdrawn: its answer is ended");
+test("F1: a message with no area, title or text still has a row, and is counted", async () => {
+  const w = await withMessages([REQ("a", PKID), ANS("b", "a"), { msg: iri("u"), kind: "https://example.org/v/announces", s: agentIri("7777777777777777"), from: "x", fromTier: "self", when: ago(2 * H) }]);
   const inbox = w.h.trees["inbox"] ?? [];
-  assert.ok(!inbox.some((n) => n.id === `m:${iri("w")}`), "the withdrawal is no row");
   assert.ok(inbox.some((n) => n.label === "(no title)"), "a message with no title keeps its row");
   assert.equal((w.h.trees["home"] ?? []).find((n) => n.id === "inbox")?.description, `${inbox.length} open`);
-  const without = await withMessages([REQ("a", PKID), ANS("b", "a"), { msg: iri("u"), kind: "https://example.org/v/announces", s: agentIri("7777777777777777"), from: "x", fromTier: "self", when: ago(2 * H) }]);
-  assert.equal((without.h.trees["inbox"] ?? []).length, inbox.length, "with or without the withdrawal the count is the same");
 });
-
 test("D1: only a template that can say a Noted (answers and text) is used: one/announces lacks answers, two/announces has it: the dialog signs two/announces with answers set", async () => {
   const noAnswers = ANNOUNCES({ name: "one/announces", package: "one", fields: { area: { type: "string", required: true }, title: { type: "string", required: true }, text: { type: "string", required: true } } });
   const w = await notedWith([noAnswers, ANNOUNCES({ name: "two/announces", package: "two" })]);
@@ -2696,6 +2690,16 @@ test("the Claim page says who withdrew a claim, only when the withdrawing claim'
   t.answers[RELATED_QUERY] = [w(agentIri("9999888877776666"))];
   await wb.openById("aaaaaaaa");
   assert.doesNotMatch(h.panels.at(-1)?.html ?? "", /Withdrawn by/, "another signer's withdraws is none");
+});
+
+test("ADR-035: the Claim page says who closed a claim as the admitted packages' answers query says, whatever the closing template is called", async () => {
+  const { FIND_QUERY } = await import("../src/ui/claim.js");
+  const t = new FakeTransport();
+  t.answers[FIND_QUERY] = [FIND_ROW("a")];
+  t.answers["N answers"] = [{ d: iri("c"), answers: iri("a"), outcome: "x", s: agentIri("9999888877776666"), by: "closer-claims", byTier: "self", when: "2026-12-09T09:00:00Z" }];
+  const { h, wb } = await setup({}, t);
+  await wb.openById("aaaaaaaa");
+  assert.match(h.panels.at(-1)?.html ?? "", /data-testid="closed">Closed by closer-claims · 09\.12\./);
 });
 
 // --- B11: the signed version of a file, from the Claim page ---
@@ -3770,11 +3774,11 @@ test("references: the sign dialog lists the ids of the prose fields under the te
   assert.doesNotMatch(h.dialogs.at(-1)?.detail ?? "", /References in this text/);
 });
 
-test("references: 'Claims here' is the threads package's thread query when it is admitted (THREAD bound as an IRI, replaced claims left out); else the claims the window shows, also when the query fails", async () => {
+test("references: 'Claims here' is the thread query of the admitted package that brings one (THREAD bound as an IRI, replaced claims left out); else the claims the window shows, also when the query fails", async () => {
   const { h, wb } = await setup();
-  const area = wb.packages as unknown as { hasQuery: (p: string, n: string) => boolean; askQuery: (p: string, n: string, terms: Record<string, unknown>, s: number) => Promise<Array<Record<string, string>>> };
+  const area = wb.packages as unknown as { queryProviders: (n: string) => string[] | undefined; askQuery: (p: string, n: string, terms: Record<string, unknown>, s: number) => Promise<Array<Record<string, string>>> };
   const calls: Array<{ pkg: string; name: string; terms: Record<string, unknown> }> = [];
-  area.hasQuery = (p, n) => p === "threads" && n === "thread";
+  area.queryProviders = (n) => (n === "thread" ? ["threads"] : []);
   area.askQuery = async (pkg, name, terms) => {
     calls.push({ pkg, name, terms });
     return [
@@ -3799,7 +3803,7 @@ test("references: 'Claims here' is the threads package's thread query when it is
   // the query fails: the claims the window shows, and a log line
   const w2 = await setup();
   const a2 = w2.wb.packages as unknown as typeof area;
-  a2.hasQuery = () => true;
+  a2.queryProviders = (n) => (n === "thread" ? ["threads"] : []);
   a2.askQuery = async () => { throw new Error("the cockpit refused thread"); };
   await w2.wb.composeCommand("requests");
   w2.h.refChoice = undefined;
@@ -4020,8 +4024,8 @@ test("commit pick: |free offers Pick a file… (the workspace file pick fills th
 
 test("references: threads@7's ?template is the kind of a claim in 'Claims here' when it is there; empty or missing (threads@6), the predicate's last segment as before", async () => {
   const { h, wb } = await setup();
-  const area = wb.packages as unknown as { hasQuery: (p: string, n: string) => boolean; askQuery: (p: string, n: string, terms: Record<string, unknown>, s: number) => Promise<Array<Record<string, string>>> };
-  area.hasQuery = (p, n) => p === "threads" && n === "thread";
+  const area = wb.packages as unknown as { queryProviders: (n: string) => string[] | undefined; askQuery: (p: string, n: string, terms: Record<string, unknown>, s: number) => Promise<Array<Record<string, string>>> };
+  area.queryProviders = (n) => (n === "thread" ? ["threads"] : []);
   area.askQuery = async () => [
     { c: `https://kton.dev/o/${"1".repeat(64)}`, kind: "https://example.org/v/opens", template: "opens", title: "Root", when: "2026-12-09T08:00:00Z", replaces: "" },
     { c: `https://kton.dev/o/${"2".repeat(64)}`, kind: "https://example.org/v/decides", template: "spec-decision", title: "Decided", when: "2026-12-09T09:00:00Z", replaces: "" },

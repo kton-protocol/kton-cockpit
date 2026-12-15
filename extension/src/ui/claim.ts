@@ -140,6 +140,8 @@ export interface ClaimView {
   readonly meta: Row;
   readonly fields: readonly FieldRow[];
   readonly related: readonly RelatedRow[];
+  /** the claims that close this one, as the admitted packages' `answers` query says (ADR-035: threads' closes) */
+  readonly closers?: readonly RelatedRow[];
   readonly now: number;
   /** the files the claim signed (its subject and file fields), as the controller found them */
   readonly signed?: readonly SignedRow[];
@@ -225,8 +227,8 @@ export function claimPage(v: ClaimView, nonce: string): string {
     ...(age ? [`<span title="${esc(when ?? "")}">${esc(age)} ago</span>`] : []),
     ...(scope ? [`scope ${esc(scope)}`] : []),
   ].join(" · ");
-  // closed or withdrawn, by what this window reads: a withdraws only from the claim's own signer (as the waiting list counts it), or a done that answers or closes it, by anyone
-  const closer = v.related.find((r) => local(r.pred ?? "") === "withdraws" && r.s !== undefined && r.s === m["s"]) ?? v.related.find((r) => local(r.pred ?? "") === "done" && ["answers", "closes"].includes(local(r.p)));
+  // closed or withdrawn, by what this window reads: a withdraws only from the claim's own signer, or a claim the packages' answers query says closes it, by anyone
+  const closer = v.related.find((r) => local(r.pred ?? "") === "withdraws" && r.s !== undefined && r.s === m["s"]) ?? v.closers?.[0];
   const closedLine = closer
     ? `<div class="muted" data-testid="closed">${local(closer.pred ?? "") === "withdraws" ? "Withdrawn" : "Closed"} by ${esc(closer.from ?? "an unknown signer")}${dayMonth(closer.when) ? ` · ${dayMonth(closer.when)}` : ""}</div>`
     : "";

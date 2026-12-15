@@ -33,7 +33,9 @@ test("withdrawn or closed line comes first, from what the window reads", () => {
   assert.ok(w.indexOf("data-testid=\"closed\"") < w.indexOf("data-testid=\"claim-body\"") || !w.includes("claim-body"));
   const other = page(view({ related: [{ x: I("6"), p: `${F}answers`, pred: "https://example.org/v/withdraws", s: "https://kton.dev/agent/bbbb", from: "bob", when: "2026-12-08T09:00:00Z" }] }));
   assert.doesNotMatch(other, /data-testid="closed"/, "a withdraws by another signer is no withdrawal");
-  assert.match(page(view({ related: [{ x: I("6"), p: `${F}answers`, pred: "https://example.org/v/done", from: "y", when: "2026-12-07T09:00:00Z" }] })), /Closed by y · 07\.12\./);
+  // ADR-035: closed is what the packages' answers query says closes it, whatever its template is called
+  assert.match(page(view({ closers: [{ x: I("6"), p: "answers", from: "y", when: "2026-12-07T09:00:00Z" }] })), /Closed by y · 07\.12\./);
+  assert.doesNotMatch(page(view({ related: [{ x: I("6"), p: `${F}answers`, pred: "https://example.org/v/done", from: "y", when: "2026-12-07T09:00:00Z" }] })), /data-testid="closed"/, "a template name closes nothing");
   assert.doesNotMatch(page(view()), /data-testid="closed"/);
   assert.equal(dayMonth(undefined), "");
 });
