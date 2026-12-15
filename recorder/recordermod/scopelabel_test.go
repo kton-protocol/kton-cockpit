@@ -2,11 +2,8 @@ package recordermod
 
 import (
 	"context"
-	"encoding/base64"
 	"encoding/json"
-	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -54,30 +51,16 @@ func TestTheStorySaysTheBranchTheClaimsWereSaidIn(t *testing.T) {
 	}
 }
 
-// Two keys' branch/<b> scopes are one branch; another label is shown as a scope; an unknown id by its short id.
+// Two keys' branch/<b> scopes are one branch; another label is shown as a scope; no label, by its short id.
 func TestScopeShownGroupsBranchScopes(t *testing.T) {
-	root := t.TempDir()
-	seed := func(hex, label string) string {
-		pl := base64.StdEncoding.EncodeToString([]byte(`{"predicate":{"genesis":true,"scope":"` + label + `"}}`))
-		id := "sha256:" + hex
-		p := filepath.Join(root, ".kton", "nekton", "objects", "scope", hex+".nekton.jsonl")
-		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(p, []byte(`{"claimId":"`+id+`","envelope":{"payload":"`+pl+`"}}`+"\n"), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		return id
+	a, b := "sha256:"+repeat("a", 64), "sha256:"+repeat("b", 64)
+	if scopeShown("branch/user-a", a) != "branch user-a" || scopeShown("branch/user-a", b) != scopeShown("branch/user-a", a) {
+		t.Errorf("two keys' scopes of one branch: %q, %q", scopeShown("branch/user-a", a), scopeShown("branch/user-a", b))
 	}
-	a, b := seed(repeat("a", 64), "branch/user-a"), seed(repeat("b", 64), "branch/user-a")
-	q := seed(repeat("c", 64), "qc")
-	if scopeShown(root, a) != "branch user-a" || scopeShown(root, b) != scopeShown(root, a) {
-		t.Errorf("two keys' scopes of one branch: %q, %q", scopeShown(root, a), scopeShown(root, b))
-	}
-	if got := scopeShown(root, q); got != "scope qc" {
+	if got := scopeShown("qc", a); got != "scope qc" {
 		t.Errorf("another label: %q", got)
 	}
-	if got := scopeShown(root, "sha256:"+repeat("d", 64)); got != "scope "+short("sha256:"+repeat("d", 64)) {
-		t.Errorf("not here: %q", got)
+	if got := scopeShown("", a); got != "scope "+short(a) {
+		t.Errorf("no label: %q", got)
 	}
 }

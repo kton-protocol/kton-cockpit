@@ -2,8 +2,6 @@ package recordermod
 
 import (
 	"context"
-	"encoding/base64"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -11,35 +9,6 @@ import (
 	"github.com/kton-protocol/kton-cockpit/cockpit"
 	"github.com/kton-protocol/kton-cockpit/cockpit/testrepo"
 )
-
-// kton-review #645: a seed file whose first record is not that scope's genesis gives no label (its short id).
-func TestReview645_ASeedFileIsReadOnlyForItsOwnGenesis(t *testing.T) {
-	root := t.TempDir()
-	write := func(hex, claimID string, genesis bool) string {
-		g := "false"
-		if genesis {
-			g = "true"
-		}
-		pl := base64.StdEncoding.EncodeToString([]byte(`{"predicate":{"genesis":` + g + `,"scope":"branch/x"}}`))
-		p := filepath.Join(root, ".kton", "nekton", "objects", "scope", hex+".nekton.jsonl")
-		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(p, []byte(`{"claimId":"`+claimID+`","envelope":{"payload":"`+pl+`"}}`+"\n"), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		return "sha256:" + hex
-	}
-	other := write(strings.Repeat("e", 64), "sha256:"+strings.Repeat("f", 64), true)
-	if got := scopeShown(root, other); got != "scope "+short(other) {
-		t.Errorf("a file whose record is another claim's: %q, want its short id", got)
-	}
-	notSeed := strings.Repeat("1", 64)
-	id := write(notSeed, "sha256:"+notSeed, false)
-	if got := scopeShown(root, id); got != "scope "+short(id) {
-		t.Errorf("a first record that is no genesis: %q, want its short id", got)
-	}
-}
 
 // kton-review #645: only defaultScope "branch" is the branch's scope; another value is "no".
 func TestReview645_DoctorOnlyBranchCounts(t *testing.T) {

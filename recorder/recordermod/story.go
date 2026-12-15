@@ -182,7 +182,7 @@ func step(ctx context.Context, c *cockpit.Cockpit, root string, f *cockpit.Foton
 	if err == nil && res != nil {
 		for _, cl := range res.Claims {
 			if cl.Scope != "" {
-				if l := scopeShown(root, cl.Scope); !contains(st.Scopes, l) {
+				if l := scopeShown(cl.ScopeLabel, cl.Scope); !contains(st.Scopes, l) {
 					st.Scopes = append(st.Scopes, l)
 				}
 			}
