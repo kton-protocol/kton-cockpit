@@ -15,7 +15,8 @@ recorder works exactly as before.
  Positron extension (origin)   ─┘   positron-exec.jsonl   :8378       you edit, then run it yourself
 ```
 
-Linux only. Designed from the spikes in the recorder plan (S1–S8): R readers incl. `fread`,
+Recording is Linux only (the shim is `LD_PRELOAD`); the Go packages and the cockpit verbs build and run on
+Windows and macOS too. Designed from the spikes in the recorder plan (S1–S8): R readers incl. `fread`,
 `vroom`, `arrow`, `haven`, `qs2`; `mclapply`, PSOCK, `future`, `callr`; `system()`/`processx`;
 NONMEM 7.5 via `nmfe75`, bbi, PsN and pharmpy; Positron's Ark kernel over WSL.
 
@@ -69,11 +70,12 @@ the file ktonwatch writes for the recorded folders. Choose them with the status 
 this folder / Stop recording), or the explorer's folder menu; a change counts from the next R session or
 terminal on, without a reload. A session that ran outside every recorded folder is not stored. Without
 a list, everything is recorded, as before. Under "Sessions" in each project, a session can be kept or
-deleted; ktonwatch prunes daily what is older than 14 days, except kept sessions, those with notes,
-and those published from (they are kept on publish).
+deleted. The Positron extension starts ktonwatch with `-prune-every 24h`, so it prunes daily what is older
+than 14 days, except kept sessions, those with notes, and those published from (they are kept on publish).
+`ktonwatch serve` started otherwise prunes only with `-prune-every`; `ktonwatch prune` runs it once.
 
-**A Claude Code session:** the project hooks in `.claude/` (see the workstream) point
-`LD_PRELOAD` at the same shim for the Bash tool only and write a `TASK` per command.
+**A Claude Code session:** no hook ships for it. Its Bash commands are recorded when Claude Code is
+started from a terminal that has the three variables above (the program itself is then traced too).
 
 ## The story editor
 
