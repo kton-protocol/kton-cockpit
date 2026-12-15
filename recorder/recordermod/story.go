@@ -39,8 +39,11 @@ type storyStep struct {
 	// WordsFrom is "step" when Description and Rationale came from the step, not from claims here;
 	// Published is the foton the step was published as, when the record here was rebuilt under another id.
 	StepBasedOn string `json:"stepBasedOn,omitempty"`
-	WordsFrom   string `json:"wordsFrom,omitempty"`
-	Published   string `json:"published,omitempty"`
+	// SaidBasedOn are the fotons a based-on claim about the step names (the story editor says one for a new
+	// version of a published step); signed, but not part of the record (storytelling 15.12.).
+	SaidBasedOn []string `json:"saidBasedOn,omitempty"`
+	WordsFrom   string   `json:"wordsFrom,omitempty"`
+	Published   string   `json:"published,omitempty"`
 	// Scopes are where the step's claims were said: a branch scope as "branch <b>", once however many keys
 	// wrote one (ADR-031: a branch/<b> scope per signing key, one label; ui-design Q2), else the scope's label.
 	Scopes []string `json:"scopes,omitempty"`
@@ -137,6 +140,9 @@ func cmdStory(ctx context.Context, args []string) error {
 		if st.StepBasedOn != "" {
 			fmt.Printf("      based on   %s  (from the step)\n", name(st.StepBasedOn))
 		}
+		for _, b := range st.SaidBasedOn {
+			fmt.Printf("      based on   %s  (said)\n", name(b))
+		}
 		for _, d := range st.Description {
 			fmt.Printf("      describes  %s%s\n", d, from)
 		}
@@ -172,6 +178,7 @@ func cmdStory(ctx context.Context, args []string) error {
 const (
 	describesIRI = "http://purl.org/dc/terms/description"
 	rationaleIRI = "https://w3id.org/ep-plan#hasRationale"
+	basedOnIRI   = "https://kton.dev/v/pmx/based-on" // the based-on template the story editor signs
 )
 
 func step(ctx context.Context, c *cockpit.Cockpit, root string, f *cockpit.Foton, role string) storyStep {
@@ -185,6 +192,12 @@ func step(ctx context.Context, c *cockpit.Cockpit, root string, f *cockpit.Foton
 				if l := scopeShown(cl.ScopeLabel, cl.Scope); !contains(st.Scopes, l) {
 					st.Scopes = append(st.Scopes, l)
 				}
+			}
+			if cl.Predicate == basedOnIRI {
+				if b := ref(cl.Object); b != "" && b != f.ID && !contains(st.BasedOn, b) && !contains(st.SaidBasedOn, b) {
+					st.SaidBasedOn = append(st.SaidBasedOn, b)
+				}
+				continue
 			}
 			v := value(cl.Object)
 			switch name := last(cl.Predicate + " " + cl.PredicateType); {
@@ -247,6 +260,23 @@ func last(s string) string {
 }
 
 // value is a claim object's text: a string, or the value field of an object.
+// ref is the foton a claim's object names: an id as a string, or the id in a map.
+func ref(o any) string {
+	switch v := o.(type) {
+	case string:
+		if strings.HasPrefix(v, "sha256:") {
+			return v
+		}
+	case map[string]any:
+		for _, k := range []string{"based-on", "@id", "id", "value"} {
+			if s, ok := v[k].(string); ok && strings.HasPrefix(s, "sha256:") {
+				return s
+			}
+		}
+	}
+	return ""
+}
+
 func value(o any) string {
 	switch v := o.(type) {
 	case string:
@@ -271,6 +301,9 @@ func publishedAs(ctx context.Context, root string, steps []storyStep) map[string
 	for _, st := range steps {
 		ids[st.ID] = true
 		ids[st.StepBasedOn] = true
+		for _, b := range st.SaidBasedOn {
+			ids[b] = true
+		}
 		for _, b := range st.BasedOn {
 			ids[b] = true
 		}

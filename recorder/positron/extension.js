@@ -967,8 +967,21 @@ async function planFor(story) {
     } catch (e) { resolve({ error: 'no preview: ' + e.message }); }
   }));
   if (!git) return got;
-  if (!got.error) { backendPlans.add(got); return got; }
-  return gitPlan(story);
+  if (!got.error) { backendPlans.add(got); return unlinked(story.repo, got); }
+  return unlinked(story.repo, await gitPlan(story));
+}
+
+// unlinked (storytelling 15.12.): a new version is linked to its previous one by a based-on claim, which this
+// repository may not allow (cockpit init does not); then the plan says so instead of promising the link.
+function unlinked(repo, plan) {
+  if (!plan || plan.error || allowsTemplate(repo, 'based-on')) return plan;
+  for (const p of Object.values(plan)) {
+    if (p && p.action === 'version') {
+      p.unlinked = true;
+      p.warning = 'new version, but not linked to the previous one: this repository does not allow the based-on template (see cockpit recorder doctor)';
+    }
+  }
+  return plan;
 }
 
 // wordsForPublished: a step already in kton (the improve shim publishes each NONMEM run it ran)
