@@ -50,20 +50,31 @@ const FlushLog = "flush.log"
 var inFlight func(path string)
 
 // busy marks a request to the daemon of d.Dir in flight until the returned func is called, which also records
-// its end. Nothing for an index without a directory, and nothing under the daemon lock.
-func (d *Daemon) busy(ctx context.Context) func() {
+// its end. Nothing for an index without a directory, and nothing under the daemon lock. A restart holds busy.lock
+// exclusively through its optimize (a minute or two): the request waits for it while ctx lasts, and fails with
+// ctx's error when it ends (kton-review N2 on #689).
+func (d *Daemon) busy(ctx context.Context) (func(), error) {
 	if d.Dir == "" || ctx.Value(underDaemonLock{}) != nil {
-		return func() {}
+		return func() {}, nil
 	}
 	p := busyLock(d.Dir)
-	unlock, err := flock.Shared(p)
-	if err != nil {
-		return func() {}
-	}
-	return func() {
-		now := time.Now()
-		_ = os.Chtimes(p, now, now)
-		unlock()
+	for {
+		unlock, held, err := flock.TryShared(p)
+		if err != nil {
+			return func() {}, nil
+		}
+		if !held {
+			return func() {
+				now := time.Now()
+				_ = os.Chtimes(p, now, now)
+				unlock()
+			}, nil
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(50 * time.Millisecond):
+		}
 	}
 }
 

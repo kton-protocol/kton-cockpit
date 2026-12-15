@@ -188,6 +188,9 @@ func (d *Daemon) flushWhen(ctx context.Context, judged, floor int64, above func(
 		return nil
 	}
 	defer idle()
+	if restartHook != nil {
+		restartHook()
+	}
 	u, err := url.Parse(l.URL)
 	if err != nil {
 		return nil
@@ -225,6 +228,9 @@ func (d *Daemon) flushWhen(ctx context.Context, judged, floor int64, above func(
 	}
 	return &Flushed{WAL: wal - walSize(store), Seconds: time.Since(began).Seconds()}
 }
+
+// restartHook, set by a test, runs when a flush has claimed the daemon and is about to restart it.
+var restartHook func()
 
 // underBusyLock marks the context of what runs while this process holds busy.lock exclusively (an idle flush).
 type underBusyLock struct{}

@@ -713,3 +713,11 @@ func Rekeys() int64 { return rekeys.Load() }
 
 // ViewBuildsJoined counts the asks that found their view built by another while they waited for its build.
 func ViewBuildsJoined() int64 { return viewBuildsJoined.Load() }
+
+// SetFlushWait sets how long a flush above 1.5 times its threshold waits for the requests in flight, and returns
+// what puts it back.
+func SetFlushWait(w time.Duration) func() {
+	was := flushWait
+	flushWait = w
+	return func() { flushWait = was }
+}

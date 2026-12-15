@@ -1206,8 +1206,11 @@ func (d *Daemon) load(ctx context.Context, mediaType, data string) error {
 func (d *Daemon) do(req *http.Request) ([]byte, error) {
 	// In flight until its answer is read: an idle flush waits for it, and it waits for an idle flush's restart
 	// (idleflush.go).
-	done := d.busy(req.Context())
-	defer done()
+	done, err := d.busy(req.Context())
+	if err != nil {
+		return nil, err
+	}
+	defer func() { done() }()
 	if inFlight != nil {
 		inFlight(req.URL.Path)
 	}
@@ -1219,7 +1222,14 @@ func (d *Daemon) do(req *http.Request) ([]byte, error) {
 	}
 	body, status, err := send(req)
 	if err != nil {
+		// Out of flight before waiting for a restart: the restart waits for busy.lock while it holds the daemon
+		// lock, and this would wait for the daemon lock while holding busy.lock (kton-review N1 on #689).
+		done()
+		done = func() {}
 		if again := d.afterRestart(req, err); again != nil {
+			if done, err = d.busy(again.Context()); err != nil {
+				return nil, err
+			}
 			body, status, err = send(again)
 		} else if req.URL.Path != "/query" && req.Context().Err() == nil {
 			d.waitForRestart(req.Context())

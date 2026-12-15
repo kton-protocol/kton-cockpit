@@ -150,3 +150,67 @@ func TestLockViewBuild_OneBuildOfAViewAtATime(t *testing.T) {
 		t.Fatal("the waiting build never got the lock")
 	}
 }
+
+// kton-review N2 on #689: a restart holds busy.lock exclusively through its optimize (a minute or two). A request
+// whose context ends meanwhile returns then, with its context's error, instead of waiting for the restart.
+func TestBusy_ARequestWaitsForARestartOnlyWhileItsContextLasts(t *testing.T) {
+	d := &Daemon{Dir: t.TempDir()}
+	restart, err := flock.Lock(busyLock(d.Dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	began := time.Now()
+	if _, err := d.busy(ctx); err == nil {
+		t.Fatal("a request went in flight while a restart held busy.lock")
+	}
+	if took := time.Since(began); took > time.Second {
+		t.Fatalf("its context ended at 200ms, it returned after %s", took)
+	}
+	restart()
+	done, err := d.busy(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	done()
+}
+
+// kton-review N1 on #689: a request the daemon dropped waits for the daemon lock (the restart) out of flight. A
+// restart holds the daemon lock and waits for busy.lock: were the request to hold busy.lock while it waited, each
+// would wait for the other up to flushWait. The request is sent again once the restart is done, where the daemon
+// answers now.
+func TestDo_ADroppedRequestWaitsForTheRestartOutOfFlight(t *testing.T) {
+	dir := t.TempDir()
+	srv := busyDaemon(t, time.Now(), 0)
+	writeLock(t, dir, lock{Container: containerPrefix + "x", URL: srv.URL, Image: "img", Schema: Schema})
+	restart, err := flock.Lock(filepath.Join(dir, "daemon.lock")) // a restart in progress
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := &Daemon{URL: "http://127.0.0.1:1", Dir: dir} // where it answered before the restart: refused
+	got := make(chan error, 1)
+	go func() {
+		_, err := d.request(context.Background(), "/query", "text/csv", "query", "SELECT * WHERE { ?s ?p ?o }")
+		got <- err
+	}()
+	time.Sleep(300 * time.Millisecond) // the request was refused and waits for the restart
+	unlock, held, err := flock.TryLock(busyLock(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if held {
+		restart()
+		t.Fatal("the dropped request holds busy.lock while it waits for the restart: the restart could never claim it")
+	}
+	unlock()
+	restart()
+	select {
+	case err := <-got:
+		if err != nil {
+			t.Fatalf("the request was not sent again after the restart: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the request never came back")
+	}
+}

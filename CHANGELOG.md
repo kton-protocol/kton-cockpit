@@ -86,7 +86,8 @@
   restart takes `busy.lock` exclusively and is made only while no request is in flight and no other process
   builds; otherwise a flush is put off below 1.5 times its threshold, and above it waits up to 2 minutes for the
   requests in flight to end. A memory raise waits for an unused daemon (stderr says so once). A view's build takes
-  a per-view lock, and an ask that waited for it reads the view built. The "5998m" in `flush.log` is the one-off
+  a per-view lock, and an ask that waited for it reads the view built. A request waits for a restart only while
+  its context lasts, and one the daemon dropped waits for the restart without holding `busy.lock`. The "5998m" in `flush.log` is the one-off
   `optimize`'s memory for a 2.8 GB log, not the daemon's.
 - **A busy index daemon is waited for, not replaced** (SPEC §12.4): a daemon that did not answer a query's 2 s ping
   was removed (`rm -f`) and started again, so one long query, or a log still being replayed, got the daemon replaced

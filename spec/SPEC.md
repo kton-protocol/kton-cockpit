@@ -3052,13 +3052,17 @@ flushes; one still in use then is put off. A configuration asking for more memor
 restarts it only while it is unused; in use, the daemon is kept and used, stderr says once that the raise waits
 (`cockpit index stop` makes it now). Asks for one view that come together build it once: a build takes the view's
 build lock (waited for while the ask's context lasts), and an ask that waited finds the view kept and builds
-nothing. Restarting under the asks it served cut their answers off and dropped their writes, whose builds were done
+nothing. A request waits for a restart that holds `busy.lock` only while its context lasts, and one the daemon
+dropped waits for the daemon lock (the restart) out of flight, without `busy.lock`, so a restart waiting for the
+requests in flight to end never waits for it. Restarting under the asks it served cut their answers off and dropped their writes, whose builds were done
 again, and four asks at once each built the same view (cockpit-runtime, 15.12., ai1: the log past 1 GB within
 minutes, a restart with a 1-2 minute `optimize` in each round, 7 minutes per ask).
 
 > **Checked by:** `TestEnsure_AMemoryRaiseNeverRestartsADaemonInUse`, `TestFlush_NeverRestartsUnderARequestInFlight`,
-> `TestLockViewBuild_OneBuildOfAViewAtATime`,
-> `TestOxigraph_ConcurrentAsksBuildAViewOnceAndAWarmAskWritesNothing` (`-tags docker`).
+> `TestLockViewBuild_OneBuildOfAViewAtATime`, `TestBusy_ARequestWaitsForARestartOnlyWhileItsContextLasts`,
+> `TestDo_ADroppedRequestWaitsForTheRestartOutOfFlight`, `TestFlock_TrySharedIsRefusedOnlyByAnExclusiveHolder`,
+> `TestOxigraph_ConcurrentAsksBuildAViewOnceAndAWarmAskWritesNothing`, `TestOxigraph_QueriesDuringAFlushAreAnswered`,
+> `TestOxigraph_LargeAnswersDuringAFlushAreAnswered` (`-tags docker`).
 
 An index that builds and then sits idle MUST NOT keep that log until its next build. A build that leaves the log above
 the threshold starts a waiter and is answered without waiting for it: the command line, for a command that ends after
