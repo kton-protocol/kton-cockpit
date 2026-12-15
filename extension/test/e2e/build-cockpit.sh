@@ -1,6 +1,7 @@
 #!/bin/sh
 # Build the cockpit of this checkout for the e2e (v0.5.3 and later link ktonpkg v0.9.5, which the test packages'
-# layouts need). The build runs on a copy of HEAD; nothing in the checkout changes.
+# layouts need). The build runs on a copy of HEAD; nothing in the checkout changes. It is the build the tests run,
+# internal/devbuild/cockpit (cmd/cockpit is the minimal preset since ADR-033); a commit before that has cmd/cockpit.
 #
 #   test/e2e/build-cockpit.sh <out file (absolute)>
 #   REF=<commit> test/e2e/build-cockpit.sh <out file>   another commit of this repository (an unmerged cockpit PR)
@@ -18,5 +19,5 @@ git -C "$ROOT" archive "${REF:-HEAD}" | tar -x -C "$SRC"
 mkdir -p "$(dirname "$OUT")"
 docker run --rm --network host -u "$(id -u):$(id -g)" -e HOME=/tmp -e GOPATH=/tmp/go -e CGO_ENABLED=0 -e GOTOOLCHAIN=local \
   -v "$SRC:/src" -v "$(dirname "$OUT"):/out" -w /src "$GO_IMAGE" \
-  sh -c "go build -o /out/$(basename "$OUT") ./cmd/cockpit"
+  sh -c "if [ -d internal/devbuild/cockpit ]; then pkg=./internal/devbuild/cockpit; else pkg=./cmd/cockpit; fi; go build -o /out/$(basename "$OUT") \$pkg"
 echo "built $OUT (cockpit at $(git -C "$ROOT" rev-parse --short "${REF:-HEAD}"))"

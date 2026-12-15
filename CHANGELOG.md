@@ -46,6 +46,23 @@
   `cockpit.PersistRecords`, `cockpit.SendRecords`, `cockpit.CopyRecords` and `cockpit.CopyRecordBlobs` (the union and the
   blob copy are the core's; the module opens no kernel store), and the optional backend port `backend.RefWriter` (`Base`,
   `Write`, `Unshared`), which the git backend implements.
+- **Modules chosen at build time: the catalog, presets, one generator** ([ADR-033](docs/decisions/adr-033-modules-chosen-at-build-time.md),
+  phase 1; SPEC §6, SPEC §6.3). `cockpit/buildgen/catalog.json` lists every unit (name, import path, Go module,
+  needs) and the presets `minimal` (git, local, container), `recorder` (+ recorder, asif, mainline), `lanes`
+  (+ session, listen, index, mainline, and vocab and packages, which listen needs) and `full` (every unit; `ray` is named and not
+  buildable until ADR-036's module is built). The presets' mains are generated from it and checked in: `cmd/cockpit`
+  (minimal), `presets/lanes/cockpit` (in the root module, with `cockpit/sessionmod`) and
+  `recorder/presets/{recorder,full}/cockpit` (in the recorder's Go module); `go generate ./cockpit/buildgen` writes them and a test fails when one differs.
+  `cockpit build [--preset P] [--with a,b] [--without c] [--file F] [-o FILE] [--version V] [--from DIR] [--goos/--goarch]`
+  (the `build` module, in `full`) and `go run ./cmd/buildgen …` (the same from a checkout) build any combination
+  in a temporary directory, check what the binary says it holds, and only then put it at `-o` (a rename, so a
+  failed build leaves the cockpit that was there); refusals `build.unknown`, `build.needs`,
+  `build.nogo`, `build.check`. Go: `cockpit/buildgen` (`Load`, `Resolve`, `Build`, `Check`).
+- **`version --json` says the preset and the modules** (SPEC §6): `preset` (`custom` when a build changed it) and
+  `modules` (sorted), absent for a hand-written main; the text form adds `preset <name>: <modules>`. A build
+  generated outside a checkout says the checkout's commit as `revision` (`modified` with `+dirty`). `features` is
+  unchanged.
+
 - **A scope per branch, opt-in** ([ADR-031](docs/decisions/adr-031-a-scope-per-branch.md), SPEC §8.5, SPEC §8.7,
   SPEC §8.9, SPEC §12.1, SPEC §12.7): with `claims.defaultScope: "branch"` in `cockpit.config.json`, a claim that names no scope goes
   into the scope `branch/<b>` of the branch written on (`repo.branch`, else the branch checked out), found as any
@@ -72,6 +89,20 @@
 - **kton v0.5.7** (plankton, nekton, kton; root and `recorder/`): `vocab.Reproduces`, `vocab.QualifiesAs` and
   `vocab.ConventionTerms()` (the IRIs the cockpit wrote already), and kton SPEC §9's reproduction claim (subject,
   reproducedBy, level, and at L1 normalizer). No validity, store-format or API change the cockpit meets.
+- **The release: one binary per preset** (ADR-033 section 5): `cockpit-<preset>-<os>-<arch>` for `minimal`,
+  `recorder`, `lanes` and `full` on the five platforms, built from the checked-in mains, each saying the tag and its
+  preset in `version --json`. The unqualified `cockpit-<os>-<arch>` is **going**: in this release it is the same
+  bytes as `full` (a superset of the binary it named before, so nobody loses a command), and the release after drops
+  it; pick a preset. The recorder's Go module is tagged `recorder/vX.Y.Z` on the same commit as each release
+  (AGENTS.md, Releasing), and release.yml checks it by building the recorder preset from the tags.
+- **`go install …/cmd/cockpit` installs the `minimal` preset** (ADR-033 section 3): git, local and container, no
+  github, index, listen, packages, tool, push, anchor or material. For what it installed before, install a preset
+  binary (`full` holds all of it) or `cockpit build --with …`. The repository's own tests, examples, `uat/cli.sh` and
+  the extension's e2e build `internal/devbuild/cockpit` (cockpit/defaults and cockpit/tool, the combination
+  `cmd/cockpit` was).
+- **`cockpit/defaults`** stays for one release with its import list unchanged, for embedders; the catalog is the
+  source of what a build holds. Then it goes.
+
 - **asif** (MH 15.12., ADR-014, SPEC §10.4): the cockpit's tool shim is called asif. The dispatcher is
   `cockpit asif serve`, the binary `cockpit-asif` (`cmd/cockpit-asif`; no release or install script built
   `cmd/cockpit-shim`, so the directory moved with the name), the Go package `cockpit/asif` (was

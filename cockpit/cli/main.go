@@ -1028,6 +1028,13 @@ func runVerb(ctx context.Context, verb string, args []string) error {
 // and an invented answer is worse than none.
 var Version = "(devel)"
 
+// BuildPreset and BuildModules are what a generated main holds (ADR-033): the preset's name ("custom" when a
+// build changed it) and its units' names, comma-separated and sorted. The generated main sets both before Main;
+// a hand-written main (an embedder) sets neither, and version says neither. BuildRevision is the checkout's
+// commit a build outside it was generated from (`cockpit build --from`, -ldflags), "+dirty" when modified,
+// where Go stamps no vcs revision.
+var BuildPreset, BuildModules, BuildRevision string
+
 // runVersion reports this binary and the kernel inside it.
 //
 // Both, always, and on one screen: the cockpit's own version says nothing about which kton wrote a
@@ -1058,6 +1065,9 @@ func runVersion(args []string) error {
 		}
 		fmt.Printf("  %-20s %s\n", k.Path, where)
 	}
+	if v.Preset != "" {
+		fmt.Printf("  preset %s: %s\n", v.Preset, strings.Join(v.Modules, " "))
+	}
 	fmt.Printf("  features: %s\n", strings.Join(v.Features, " "))
 	return nil
 }
@@ -1074,6 +1084,10 @@ type Build struct {
 	// linked modules' (module.Features, by module name, each module's as declared). A frontend checks a
 	// feature, not the release number, which a build from main does not have.
 	Features []string `json:"features"`
+	// Preset is the preset a generated main was built from, "custom" when the build changed it; Modules are the
+	// units it was generated from, sorted (ADR-033 section 6). Both are absent for a hand-written main.
+	Preset  string   `json:"preset,omitempty"`
+	Modules []string `json:"modules,omitempty"`
 }
 
 // KernelBuild is one linked kernel module: its version, or what replaced it.
@@ -1094,6 +1108,15 @@ func versionInfo() Build {
 			v.Module = m
 		}
 		v.Go = info.GoVersion
+	}
+	if v.Revision == "" && BuildRevision != "" { // generated outside the checkout: no vcs stamp of its own
+		v.Revision = strings.TrimSuffix(BuildRevision, "+dirty")
+		v.Modified = strings.HasSuffix(BuildRevision, "+dirty")
+	}
+	if BuildPreset != "" {
+		v.Preset = BuildPreset
+		v.Modules = strings.Split(BuildModules, ",")
+		slices.Sort(v.Modules)
 	}
 	for _, mod := range linkedKernels() {
 		k := KernelBuild{Path: mod.Path, Version: mod.Version}

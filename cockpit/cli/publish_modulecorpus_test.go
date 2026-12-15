@@ -17,7 +17,7 @@ import (
 	"github.com/kton-protocol/kton-cockpit/internal/corpustest"
 )
 
-// withCorpusModules builds the cockpit as cmd/cockpit is, with internal/corpustest's two modules linked,
+// withCorpusModules builds the cockpit as the tests' build is (internal/devbuild/cockpit), with internal/corpustest's two modules linked,
 // into the repository's own bin, names both in claims.allowedModules, and returns a function that sets
 // what their hooks answer and one that reads which hooks were asked.
 func withCorpusModules(t *testing.T, r *testrepo.Repo) (plan func(map[string]corpustest.Plan), asked func() []string) {
@@ -26,14 +26,14 @@ func withCorpusModules(t *testing.T, r *testrepo.Repo) (plan func(map[string]cor
 	if err != nil {
 		t.Fatal(err)
 	}
-	orig := filepath.Join(root, "cmd", "cockpit", "main.go")
+	orig := filepath.Join(root, "internal", "devbuild", "cockpit", "main.go")
 	b, err := os.ReadFile(orig)
 	if err != nil {
 		t.Fatal(err)
 	}
 	const anchor = "\t_ \"github.com/kton-protocol/kton-cockpit/cockpit/tool\"\n"
 	if !strings.Contains(string(b), anchor) {
-		t.Fatalf("cmd/cockpit/main.go no longer imports %s", strings.TrimSpace(anchor))
+		t.Fatalf("internal/devbuild/cockpit/main.go no longer imports %s", strings.TrimSpace(anchor))
 	}
 	src := strings.Replace(string(b), anchor, anchor+"\t_ \"github.com/kton-protocol/kton-cockpit/internal/corpustest\"\n", 1)
 	dir := t.TempDir()
@@ -45,7 +45,7 @@ func withCorpusModules(t *testing.T, r *testrepo.Repo) (plan func(map[string]cor
 	if err := os.WriteFile(overlay, []byte(`{"Replace":{"`+filepath.ToSlash(orig)+`":"`+filepath.ToSlash(main)+`"}}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	build := exec.Command("go", "build", "-overlay", overlay, "-o", filepath.Join(r.Bin, "cockpit"), "./cmd/cockpit")
+	build := exec.Command("go", "build", "-overlay", overlay, "-o", filepath.Join(r.Bin, "cockpit"), "./internal/devbuild/cockpit")
 	build.Dir = root
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("building the cockpit with the corpus test modules: %v\n%s", err, out)

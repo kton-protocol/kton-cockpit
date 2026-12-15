@@ -460,6 +460,13 @@ argument, stdout MUST be one JSON document whatever happens:
   > **Checked by:** `TestVersion_TheJSONListsAModulesFeaturesAfterTheCores`, `TestServe_ListsAModulesFeaturesAfterTheCores`,
   > `TestRegister_RefusesAFeatureWordTakenOrMalformed`, `TestFeatures_ModulesByNameWordsAsDeclared`,
   > `TestFeatures_TheCoreWordsAreReserved`.
+- `version --json` of a cockpit built from a generated main (§6.3) MUST say its `preset` (the preset's name, `custom`
+  when the build changed it) and its `modules` (the units it was generated from, sorted by name); a hand-written main
+  (an embedder) sets neither and MUST NOT list either. `features` stays as above. The text form prints them on one
+  line, `preset <name>: <modules>`. A build generated outside a checkout has no vcs stamp of its own; it MUST say the
+  checkout's commit it was generated from as `revision`, and `modified` when the checkout was modified.
+  > **Checked by:** `TestVersion_AGeneratedMainSaysItsPresetAndModules`, `TestVersion_TheRevisionAGeneratedBuildWasMadeFrom`,
+  > `TestBuild_AGeneratedBuildSaysWhatItHolds`.
 - a refusal MUST be `{code, clause, reason}` on stdout with exit 2, and any other error the same
   object with code `error` and exit 1; the reason is on stderr as well; `binding.branch-mismatch` adds
   `branch: {written, checkout}` (§5.2), from a verb and from a command that loads the configuration itself;
@@ -636,6 +643,39 @@ first required input, and an optional hole left out takes the package's default.
 served yet, and the server says so when it starts.
 
 > **Checked by:** `TestMCP_AVerticlesDeclaredToolsAreServed`, `TestMCP_ADeclaredRayToolRunsItsSteps`.
+
+### 6.3 Builds: which modules a binary holds
+
+Which modules a cockpit binary holds is decided when it is built (ADR-033). One checked-in catalog,
+`cockpit/buildgen/catalog.json`, lists every unit (its name, import path, Go module and the units it needs) and the
+presets (minimal, recorder, lanes, full). A unit's name is the word everything uses: `--with`, the catalog,
+`claims.allowedModules`, `version --json`'s `modules`; a unit that registers a `module.Module` MUST register it under
+that name. Every preset's main is generated from the catalog and checked in, at a path that ends in `cockpit`
+(`cmd/cockpit` is `minimal`), and MUST be what the generator writes. A unit another unit imports MUST be under that
+unit's `needs`, so a build that holds one holds both.
+
+`cockpit build [--preset P] [--with a,b] [--without c] [--file F] [-o FILE] [--version V] [--from DIR] [--goos/--goarch]`
+(the `build` module, in the `full` preset) and `go run ./cmd/buildgen …` (the same, from a checkout) build any
+combination: the preset (`minimal` when none) plus the units added and removed, and every unit a held unit needs,
+which it adds and says. It writes a main and a go.mod into a temporary directory (`--from` replaces the cockpit's
+modules with the checkout's folders), builds, and runs the binary. It MUST refuse
+- `build.unknown` for a name that is no unit or preset of the catalog, or a unit the catalog names but no build can
+  hold yet, before anything is written, naming the catalog's names;
+- `build.needs` for a unit left out (`--without`) that a held unit needs;
+- `build.nogo` when no Go toolchain is on `PATH`, naming the Go version needed and the released preset binaries;
+- `build.check` when the binary does not say exactly the preset and modules asked for, a unit that registers a
+  module is not registered under its name, or a module is registered that the build does not hold; the binary
+  never reaches the output path, and a file already there stays as it was. A build is put at the output path only
+  after its check passed, replacing what was there at once (a rename). A build from a checkout says the checkout's
+  commit, with `+dirty` when the checkout is modified.
+
+> **Checked by:** `TestCatalog_PresetMainsAreWhatTheGeneratorWrites`, `TestCatalog_EveryUnitIsAPackageOfItsModuleAndItsNeedsClose`,
+> `TestCatalog_RefusesANameTwiceAndWhatItDoesNotKnow`, `TestBuild_EveryPresetMainHoldsItsPreset`, `TestResolve_APresetPlusChanges`,
+> `TestResolve_RefusesAnUnknownNameAndAMissingNeed`, `TestParseArgs_AFileThenTheFlags`,
+> `TestCheck_RefusesABinaryThatDoesNotHoldWhatWasAsked`, `TestBuild_AGeneratedBuildSaysWhatItHolds`,
+> `TestBuild_RefusesABinaryThatDoesNotHoldWhatWasAskedAndKeepsWhatWasThere`, `TestBuild_RefusesWithoutAGoToolchain`,
+> `TestRevision_AModifiedCheckoutIsDirty`,
+> `TestModule_AOneCommandModuleTakesItsArgumentsWhole`.
 
 ## 7 publish
 

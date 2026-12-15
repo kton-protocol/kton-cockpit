@@ -56,10 +56,24 @@ does not build.
 
 ## Install
 
+A cockpit is built with the modules it needs ([ADR-033](docs/decisions/adr-033-modules-chosen-at-build-time.md)).
+A release has one binary per preset and platform, `cockpit-<preset>-<os>-<arch>` (install it as `cockpit`):
+
+| preset | holds |
+|---|---|
+| `minimal` | reading and writing plankton and nekton: the verbs, the git and local backends, the container executor |
+| `recorder` | minimal + the recorder, asif and mainline (records to the plankton branch, off until configured) |
+| `lanes` | minimal + sessions, the listener, the index and mainline (and the packages they need) |
+| `full` | every module, `cockpit build` among them |
+
 ```sh
-go install github.com/kton-protocol/kton-cockpit/cmd/cockpit@main
-cockpit version            # the binary, the commit it was built from, and the kton kernels in it
+go install github.com/kton-protocol/kton-cockpit/cmd/cockpit@main     # the minimal preset
+cockpit version            # the binary, the commit it was built from, its preset and modules, the kton kernels in it
 ```
+
+Any other combination is one build away, with Go: `cockpit build --with listen,push` (from the `full` preset), or from
+a checkout `go run ./cmd/buildgen --from . --preset lanes --with push -o cockpit`. The unqualified
+`cockpit-<os>-<arch>` of a release is `full` for one release more and then goes.
 
 Needs Go and git; Docker (or another engine, `execution.engine`) to run commands in a pinned image.
 The build uses only published modules: kton v0.3.0 and ktonpkg v0.2.0, which brings package
