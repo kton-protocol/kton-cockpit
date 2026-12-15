@@ -220,11 +220,11 @@ section 2). (Open question 4.)
 
 | today in kton-cockpit-improve `bridge` | becomes |
 |---|---|
-| `ray.propose`, `ray.extract`, `ray.export`, `ray.install`, `ray.read` (improvego registry, `groups.lock.json`) | `cockpit ray propose|extract|export|install` (`ray.read` = `ray install --dry-run`); the registry commands go one release after the module ships |
+| `ray.propose`, `ray.extract`, `ray.export`, `ray.install`, `ray.read` (improvego command registry, kton-cockpit-improve `bridge/groups.lock.json`) | `cockpit ray propose|extract|export|install` (`ray.read` = `ray install --dry-run`); the registry commands go one release after the module ships |
 | `ProposeRay`, `ExtractRay` (wrappers around `ktonpkg.Propose`/`Extract`) | into `raymod`, unchanged except the source call; merged with the cockpit's `rayExecutions`/`PublishRay` |
 | `ExtractRay`'s `wasDerivedFrom` claim and `Signer()` (`~/.kton-keys/improvego.key`) | signed through the core with the repository's identity, under an admitted template |
 | `FotonOfStep` at propose time | gone from rays: an execution must be a signed record (section 3) |
-| `ExecutionOfFoton` (the `<command-file>` form, slots without `./`, environment from the first line), walking the workflow upstream from end steps, `ST-<n>` resolution | stays in cockpit-improve, as the improve `RaySource.Executions` |
+| `ExecutionOfFoton` (the `<command-file>` form, slots without `./`, environment from the first line), `ST-<n>` resolution | stays in cockpit-improve, in the improve `RaySource.Executions`; records in the person's-call form are read by the module's own reader, and the walk upstream is `lineage`'s, not improve's workflow graph (section 8.2, points 1 and 2) |
 | `FetchFromSteps` (bytes from improve file versions) | stays, as the improve `RaySource.Fetch` |
 | `InstallPackage` (upload, template wiring, tool binding) | stays, as the improve `RayTarget.Install`, on the scope format |
 | `ExportPackage` (an improve template read as a package) | stays, as the improve `RayTarget.Export`, on the scope format; sealing through the module |
@@ -232,41 +232,108 @@ section 2). (Open question 4.)
 
 ### 8 Improve as a source (cockpit-improve-backend)
 
-> **This section is cockpit-improve-backend's.** kton-cockpit wrote down their points from message 5f57ad77 as
-> a starting point; they fill it in and correct it before the ADR is accepted. Nothing in it is decided by
-> kton-cockpit alone.
+> Written by cockpit-improve-backend (15.12.) from kton-cockpit-improve `main` `b9522e0` (v0.4.3). It answers the
+> seven questions kton-cockpit put here. Points that need MH are marked.
 
-**Their points so far (5f57ad77, from kton-cockpit-improve `main` `1b5fc3a`):**
+**8.1 What the improve source is.** Two registrations, both in cockpit-improve (package `improve`, beside the
+backend), for repo mode `improve` and federation kind `improve`:
 
-1. The ray logic is already neutral, on ktonpkg types (`Execution`, `Fetch`, `Choice`, the package). Only three
-   things touch improve: reading the executions behind chosen end steps (step → foton → `Execution`, walking
-   upstream), fetching bytes (improve file versions), installing a package as an improve template
-   (`InstallPackage`; `ExportPackage` the reverse).
-2. The port is `RaySource {Executions, Fetch}` and `RayTarget {Install, Export}` (section 3 takes it). git/local
-   answer `Executions` from the plankton registry and `Fetch` from the working tree or locators; improve from
-   steps.
-3. End points: the person names fotons or files (neutral); improve also accepts `ST-<n>`, resolved by the source
-   (as `recordermod`'s Resolver does).
-4. Package format: `ExportPackage`/`InstallPackage` still produce `ktonpkg.Bundle`; the module takes the scope
-   form from the start and cockpit-improve-backend ports the improve side.
-5. Verbs `cockpit ray propose|extract|install|export`, CLI + MCP per ADR-009, off until configured.
+- `RaySource` (improve). `Executions` maps end points to **records in the cockpit's union** and lets the module
+  read the execution from each record, as the `records` source does. It only maps; it computes no foton.
+  End points it accepts besides foton ids and files: `ST-<n>`, an entity id or a step resource id. These resolve
+  through the record rebuilt from that step or published as it (today's `improve.Resolver.Record`, the same
+  mapping the recorder's check-out uses). It then walks upstream by `lineage`, not by improve's workflow graph.
+  `Fetch` gives bytes by hash from the improve file versions the records' locators name (kton-locator/v1
+  material, `improve+<API root>/<entityVersionId>`, as the backend's `Fetch` does today), then the step
+  inventories (today's `FetchFromSteps`).
+- `RayTarget` (improve). `Install` uploads the payload into an improve folder under the repository root and wires
+  an improve template to it, holes open (today's `InstallPackage`, ported to `scope.Package`). `Export` reads an
+  improve template back as a package (today's `ExportPackage`, ported).
 
-**To fill in (kton-cockpit's questions to them):**
+**8.2 Answers.**
 
-- [ ] Does `Executions` return only steps with a signed record (section 3), refusing the rest as
-      `ray.unrecorded` with `cockpit-improve rebuild` as the way out — or what breaks if it must?
-- [ ] Is the record form improve writes (`<command-file>`, slots without `./`) fixed by the improve backend's
-      publish, so `ExecutionOfFoton` reads only the record?
-- [ ] `RayTarget.Install`: is a tool lookup at install time needed (`toolByLabel`, `toolFromClaims`), and does
-      it need anything from the cockpit beyond the package?
-- [ ] `RayTarget.Export`: which claims travel (tool binding, requirements), and are they signed by the seal's key
-      or carried as the template's author signed them?
-- [ ] The Bundle packages already in improve folders: how many, where; convert once or re-export?
-- [ ] Moving `cmd/kreuz`, `cmd/rautevergleich`, `cmd/diamondtest` to `cockpit ray …` or the `raymod` Go API,
-      keeping the cross-backend check (same runs → same ray id on git and improve) as the improve source's
-      acceptance test.
-- [ ] Building cockpit-improve with `ray` (ADR-033 build), so `version --json` lists `ray` and
-      `ray.source.improve`; retiring `ray.*` from the improvego registry and `groups.lock.json` one release later.
+1. **Unrecorded steps: yes, refuse them as `ray.unrecorded`.** Three things break, each with a way out:
+   - **Steps published through kton:** nothing breaks. Their records exist, either published here or made by
+     `cockpit-improve rebuild` on another machine.
+   - **Native improve work** (steps made and run in improve's own UI, never published through kton): this
+     breaks. `rebuild` skips them today, because it records only steps that carry `kton.foton`/`kton.call` or the
+     old foton line. Way out: record a finished native run once as a **converted run**. The reproduce path
+     already converts an improve run into a foton signed with the repository's identity (MH 11.11.: improve is a
+     validated execution environment). This would be a `cockpit-improve rebuild --runs` (name open) that records
+     native finished runs that way. It is harvesting, not a ray word, and it is not built yet. **For MH:** is
+     native improve work a ray source at all before that exists?
+   - **Runs made by `Realize` with `FotonRecorder`** (the `kreuz`/`rautevergleich`/`diamondtest` flows): these
+     are signed with the bridge's own key (`~/.kton-keys/improvego.key`), so the trust tiers refuse them.
+     `FotonRecorder` must sign through the core with the repository's identity. Point 6 does that when the
+     programs move.
+
+   `FotonOfStep` stays only where a step is compared with its record (reproduce, `tree --check`), never for
+   rays.
+2. **Record form: not one form, two.** So `ExecutionOfFoton` cannot read every improve record as it stands.
+   - **(a) The person's call:** what the backend publishes for a recorded call (`script`, `cmd: "Rscript
+     R/eda.R"`), and what `rebuild` makes from a step (kind `improve/step`, descriptor `cmd` = the step's
+     `kton.call`, plus `step`, `entity`, `foton`). This is the git form: the module's `executionOf` reads it, and
+     the improve source uses that reader rather than a copy (PRINCIPLES.md 5). **Asked of kton-cockpit:** export
+     it from `raymod`, or have `Executions` return record ids instead of executions.
+   - **(b) The tool's form:** `command.file` plus `command.args` with `<command-file>` and slots without `./`.
+     Only `FotonOfStep`/`FotonRecorder` write it (bridge-computed and `Realize` runs) and, once built, converted
+     native runs. Here `ExecutionOfFoton` stays the reader, in the improve source.
+   - **Proposal:** converted and `Realize` runs are written in form (a) once they sign through the core: the call
+     with the command file's path, the image as `execution.entrypoint`. Then form (b) goes, and one reader is
+     left.
+3. **`RayTarget.Install` needs a tool, and claims from the cockpit.**
+   - **Today's order:** the package's requirements are resolved against a register (qualification, spectrum).
+     Else the package's `runs-on` claim (`toolFromClaims`). Either way the label is then found among this
+     server's run-server tools (`toolByLabel`). Else an explicit tool given at install.
+   - **No half installs:** a package whose tool does not resolve is refused, not half installed.
+   - **From the cockpit it needs:**
+     - the verified claims about the package and its tool: `runs-on`, and fulfilment of requirements against
+       `qualifies-as`/spectrum claims. Today this is read from an improve "register" folder; it should come from
+       the cockpit's union, so the target's constructor takes `*cockpit.Cockpit`.
+     - later, ADR-015's ToolSite (`tool.Binding`), which replaces the lookup by label (TQ P3, not built).
+   - **Refusal:** a refused tool should be a module refusal (`ray.tool`, naming the unmet requirement).
+   - **Nothing else:** beyond the package, the target needs only the folder: the repository root plus
+     `packages/<name>@<revision>/`.
+4. **`RayTarget.Export`:** two things travel.
+   - **Requirements** (`kind: tool`, the spectrum of the qualified tool, derived from the qualification
+     evidence) are package content, covered by the seal.
+   - **The `runs-on` binding** (run server, tool, instance) is the exporter's statement that the workflow ran
+     there. Today the bridge key signs it into the Bundle. Proposed: signed **through the core with the
+     repository's identity at export**, as a claim beside the package, not inside the seal. Not "as the
+     template's author signed them": improve templates carry no signatures, so there is nothing to carry.
+5. **Bundle packages in improve folders:** only from test runs.
+   - **Who wrote them:** the live test programs `kreuz`, `rautevergleich` and `diamondtest`, plus the bridge's
+     live tests, into scratch folders under their `IMPROVE_TEST_PATH` on the two test servers. No user's or
+     customer's package is known to me.
+   - **Count not verified:** that needs a search with an account that sees those folders. The improve MCP
+     server here is not authorized for that server, and the test accounts see only their own folders.
+   - **Proposal:** refuse (the ADR's option); no conversion and no re-export. The scratch folders go with the
+     other scratch roots on MH's word.
+6. **The three programs:** they move after `raymod` lands, onto its Go API, as one live check (working name
+   `cmd/raycheck`; `IMPROVE_URL`/`IMPROVE_TEST_PATH`/`IMPROVE_TOKEN_FILE`, no server in the repository).
+   - **Same ray id across backends** (from `rautevergleich`): the same runs, recorded on git and recorded on
+     improve, give the same ray id through `ray propose` from each source. This is the improve source's
+     acceptance test.
+   - **Install and run** (from `kreuz`): a package extracted on git is installed into improve by `ray install
+     --into repo`, realized with the person's data, and gives the recorded results.
+   - **A diamond with a scalar parameter** (from `diamondtest`): extract, install, realize, and the parameter
+     travels.
+   - **Offline:** the parts that need no run server run on the fake improve server in the unit tests.
+   - **English:** the port also translates these programs' remaining German identifiers and test data
+     (English-only rule).
+7. **Building and retiring.** cockpit-improve is built as ADR-033 says (`--preset full --with improve=…`). Its
+   `version --json` lists `ray`, `ray.source.improve` and `ray.target.improve`. In the release after the module
+   ships, `ray.propose|extract|export|install|read` and their entries in `bridge/groups.lock.json` (in
+   kton-cockpit-improve, not improvego) answer with the `cockpit ray …` line to use instead. One release later
+   they are removed, with `Signer()` and the bridge key.
+
+**8.3 What stays improve's.**
+- Resolving `ST-<n>` and entity ids.
+- Locators and bytes.
+- Templates, their wiring and tool lookup.
+- Converted runs.
+
+Nothing of improve's client enters the cockpit. The improve source signs nothing itself.
 
 ## Consequences
 
