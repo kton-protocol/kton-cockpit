@@ -65,7 +65,7 @@ test("planner: a side-bar tree that names bySurface is placed (the vendored plan
 });
 
 test("planner: the Run traces rows use with its pickArtifact option and a sign act plans, and the plan carries the declarations", async () => {
-  const fix = listed(join(process.cwd(), "test", "e2e", "packages", "workbench", "qa.decide"), "qa.decide", "1", (path, b) => (path === "ui/compositions/decision.json" ? Buffer.from(b.toString().replace("@OWNER_HEAD@", `sha256:${"a".repeat(64)}`)) : b));
+  const fix = listed(join(process.cwd(), "test", "e2e", "packages", "workbench", "qa.decide"), "qa.decide", "1", (path, b) => (path === "ui/compositions/decision.json" || path === "ui/compositions/traces.json" ? Buffer.from(b.toString().replaceAll("@OWNER_HEAD@", `sha256:${"a".repeat(64)}`)) : b));
   const l = await loadPackages({ packages: [fix.pkg] }, reader(fix));
   const packages = { ...l.packages, [BUILTIN]: loadBuiltin(media) };
   const subject: Subject = { kind: "claim", iri: `https://kton.dev/o/${"1".repeat(64)}`, id: `sha256:${"1".repeat(64)}`, claim: `sha256:${"1".repeat(64)}` } as never;

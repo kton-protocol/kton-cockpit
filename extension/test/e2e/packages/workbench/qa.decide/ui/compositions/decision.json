@@ -166,6 +166,11 @@
          "intent": "sign",
          "label": "Sign verdict…",
          "control": "spotcheck",
+         "from": {
+          "package": "qa.owner",
+          "at": "1",
+          "head": "@OWNER_HEAD@"
+         },
          "fields": {
           "proposal": "subject.iri"
          }
@@ -385,6 +390,11 @@
        "intent": "sign",
        "label": "Capture now",
        "control": "capture",
+       "from": {
+        "package": "qa.owner",
+        "at": "1",
+        "head": "@OWNER_HEAD@"
+       },
        "fields": {
         "proposal": "subject.iri"
        }

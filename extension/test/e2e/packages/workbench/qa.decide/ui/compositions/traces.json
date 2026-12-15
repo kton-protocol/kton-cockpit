@@ -36,6 +36,11 @@
        "intent": "sign",
        "label": "Prove…",
        "control": "proof",
+       "from": {
+        "package": "qa.owner",
+        "at": "1",
+        "head": "@OWNER_HEAD@"
+       },
        "fields": {}
       }
      ]
