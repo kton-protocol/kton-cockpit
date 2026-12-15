@@ -67,12 +67,12 @@ func TestPublish_ClaimsAboutTheFotonGoInItsCommit(t *testing.T) {
 			t.Errorf("claim %s is about %s, want the new foton %s", c.ClaimID, c.Subject, out.FotonID)
 		}
 	}
-	want := "foton: " + cmd + "\n\ndescribes on the foton:\n  dropped rows without a visit date\n\nrationale on the foton:\n  the protocol counts visits,\n  not patients"
-	if got := message(t, r, "HEAD"); got != want {
-		t.Errorf("the foton commit's message:\n%s\nwant:\n%s", got, want)
+	words := "dropped rows without a visit date\n\nrationale of this step:\n  the protocol counts visits,\n  not patients"
+	if got, want := message(t, r, "HEAD"), "kton: "+words; got != want {
+		t.Errorf("the record commit's message:\n%s\nwant:\n%s", got, want)
 	}
-	if got := message(t, r, "HEAD~1"); got != "publish: "+cmd {
-		t.Errorf("the files commit's message: %q", got)
+	if got, want := message(t, r, "HEAD~1"), "files: "+words; got != want {
+		t.Errorf("the files commit's message:\n%s\nwant:\n%s", got, want)
 	}
 	if head := r.HeadSHA(t); out.Revision != head {
 		t.Errorf("revision %s, HEAD %s", out.Revision, head)
@@ -155,7 +155,10 @@ func TestPublish_WithoutClaimsTheFotonCommitHasNoBody(t *testing.T) {
 	if got := commitCount(t, r) - before; got != 2 {
 		t.Errorf("%d commits, want 2", got)
 	}
-	if got := message(t, r, "HEAD"); got != "foton: python data/analyse.py data/in.csv > data/out.csv" {
+	if got := message(t, r, "HEAD~1"); got != "files: python data/analyse.py data/in.csv > data/out.csv" {
+		t.Errorf("files message %q", got)
+	}
+	if got := message(t, r, "HEAD"); got != "kton: python data/analyse.py data/in.csv > data/out.csv" {
 		t.Errorf("message %q", got)
 	}
 	if len(out.Claims) != 0 {
@@ -169,7 +172,7 @@ func TestPublish_AFailedFotonCommitNamesTheFotonAndTheStoredClaims(t *testing.T)
 	r := describesRepo(t)
 	stepFiles(t, r)
 	hook := filepath.Join(r.Root, ".git", "hooks", "commit-msg")
-	if err := os.WriteFile(hook, []byte("#!/bin/sh\ncase \"$(head -n1 \"$1\")\" in foton:*) echo no fotons >&2; exit 1;; esac\n"), 0o755); err != nil {
+	if err := os.WriteFile(hook, []byte("#!/bin/sh\ncase \"$(head -n1 \"$1\")\" in kton:*) echo no records >&2; exit 1;; esac\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	_, err := New(Start{}).Publish(context.Background(), PublishRequest{
@@ -272,7 +275,7 @@ func TestMCPWire_PublishTakesClaims(t *testing.T) {
 	if len(out.Claims) != 1 || out.Claims[0].Subject != out.FotonID {
 		t.Fatalf("claims answered: %+v", out.Claims)
 	}
-	if got, want := message(t, r, "HEAD"), "foton: iq check\n\ndescribes on the foton:\n  checked"; got != want {
+	if got, want := message(t, r, "HEAD"), "kton: checked"; got != want {
 		t.Errorf("message %q, want %q", got, want)
 	}
 }
@@ -322,7 +325,8 @@ func TestCommitBody_AClaimsTextCarriesNoControlAndNoTrailer(t *testing.T) {
 	if err != nil {
 		t.Fatalf("publish: %v", err)
 	}
-	safeMessage(t, r, "publish", message(t, r, "HEAD"))
+	safeMessage(t, r, "publish (record)", message(t, r, "HEAD"))
+	safeMessage(t, r, "publish (files)", message(t, r, "HEAD~1"))
 
 	sayValue(t, out.FotonID, "rationale", hostile)
 	safeMessage(t, r, "say", message(t, r, "HEAD"))
@@ -346,4 +350,24 @@ func TestClaimMessage_EscapesAndIndentsTheText(t *testing.T) {
 		t.Errorf("message:\n%q\nwant:\n%q", msg, want)
 	}
 	safeMessage(t, r, "ClaimMessage", msg)
+}
+
+// A step's heading is its first claim's first line, cut at 72 characters; the whole text is then in the body. A
+// step without words is headed by its command (SPEC §7.4).
+func TestStepMessage_HeadsTheStepWithItsFirstWords(t *testing.T) {
+	long := strings.Repeat("word ", 20) + "end"
+	got := stepMessage("files", "Rscript fit.R", []saidText{{Template: "describes", Text: long}, {Template: "note"}, {Template: "rationale", Text: "why"}})
+	subject, body, _ := strings.Cut(got, "\n\n")
+	if r := []rune(subject); len(r) != len("files: ")+subjectRunes || r[len(r)-1] != '…' {
+		t.Errorf("subject %q: want %d characters after the prefix, ending in …", subject, subjectRunes)
+	}
+	if want := "  " + long + "\n\nrationale of this step:\n  why"; body != want {
+		t.Errorf("body %q, want %q", body, want)
+	}
+	if got := stepMessage("kton", "Rscript fit.R", []saidText{{Template: "note"}}); got != "kton: Rscript fit.R" {
+		t.Errorf("without words: %q", got)
+	}
+	if got := stepMessage("kton", "a\x1bb", nil); got != "kton: a\\x1bb" {
+		t.Errorf("the command is escaped: %q", got)
+	}
 }

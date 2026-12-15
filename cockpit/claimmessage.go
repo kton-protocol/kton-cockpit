@@ -11,7 +11,7 @@ import (
 )
 
 // The commit that carries a claim says what it says (MH 15.12.): its subject line stays the one it always was
-// ("claim: <template> on <subject>", "claims: N said in one batch", "foton: <cmd>"), and the body holds the
+// ("claim: <template> on <subject>", "claims: N said in one batch"; a step's are stepMessage's), and the body holds the
 // claims' text, one block per claim, so `git log` reads as the words a person wrote. The text is the claim's
 // fields of type string (or untyped) in its template, as the caller gave them: never a field the cockpit fills
 // (the identity field), never a ref, file, IRI, enum, date or number. The cockpit knows no template by name
@@ -128,9 +128,44 @@ func batchMessage(n int, said []saidText) string {
 		}))
 }
 
-// fotonMessage is the commit message of a step's foton and the claims about it: "foton: <cmd>", and one block
-// per claim with text, "<template> on the foton:" over the text.
-func fotonMessage(cmd string, said []saidText) string {
-	return withBody("foton: "+termsafe.Graphic(cmd),
-		blocks(said, func(s saidText) string { return termsafe.Graphic(s.Template) + " on the foton:" }))
+// subjectRunes bounds the words a step's commits are headed with: git's and the hosts' one-line views cut there.
+const subjectRunes = 72
+
+// stepMessage is the message of both commits of a published step (MH 15.12., SPEC §7.4): prefix ("files" for its
+// files, "kton" for its record and the claims about it), then the step's words. The words are the publish's claims
+// in the order given, each with its text: the first one heads both commits (its first line, cut at 72 characters),
+// and every other one is a block of the body, "<template> of this step:" over its text, so a step published with a
+// description and then a rationale reads "files: <description>" with the rationale below. The cockpit names no
+// template (PRINCIPLES 4): which claim heads the step is the caller's order. A heading that was cut or a first text
+// of more than one line is in the body in full, before the blocks. A step without words is headed by its command.
+// Both commits get the same message.
+func stepMessage(prefix, cmd string, words []saidText) string {
+	var head *saidText
+	var rest []saidText
+	for i := range words {
+		switch {
+		case words[i].Text == "":
+		case head == nil:
+			head = &words[i]
+		default:
+			rest = append(rest, words[i])
+		}
+	}
+	if head == nil {
+		return prefix + ": " + termsafe.Graphic(cmd)
+	}
+	first, _, more := strings.Cut(head.Text, "\n")
+	subject := []rune(strings.TrimSpace(termsafe.Graphic(first)))
+	cut := len(subject) > subjectRunes
+	if cut {
+		subject = append([]rune(strings.TrimSpace(string(subject[:subjectRunes-1]))), '…')
+	}
+	var body []string
+	if cut || more {
+		body = append(body, textLines(head.Text))
+	}
+	if b := blocks(rest, func(s saidText) string { return termsafe.Graphic(s.Template) + " of this step:" }); b != "" {
+		body = append(body, b)
+	}
+	return withBody(prefix+": "+string(subject), strings.Join(body, "\n\n"))
 }

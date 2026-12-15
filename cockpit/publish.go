@@ -18,7 +18,6 @@ import (
 	"github.com/kton-protocol/kton-cockpit/internal/config"
 	"github.com/kton-protocol/kton-cockpit/internal/container"
 	"github.com/kton-protocol/kton-cockpit/internal/recordhook"
-	"github.com/kton-protocol/kton-cockpit/internal/termsafe"
 
 	"kton.dev/plankton/core"
 )
@@ -312,6 +311,11 @@ func (c *Cockpit) Publish(ctx context.Context, in PublishRequest) (*PublishResul
 	if err != nil {
 		return nil, err
 	}
+	// The step's words, read from the request: both of its commits are headed by them (SPEC §7.4).
+	words := make([]saidText, len(claims))
+	for i, p := range claims {
+		words[i] = saidText{Template: p.in.Template, Text: claimText(r, p.in.Template, p.in.Fields)}
+	}
 	allPaths := append(append([]string{}, in.Inputs...), in.Outputs...)
 	if len(in.Regenerable) > 0 {
 		for _, p := range in.Regenerable {
@@ -491,7 +495,7 @@ func (c *Cockpit) Publish(ctx context.Context, in PublishRequest) (*PublishResul
 	allPaths = slices.DeleteFunc(allPaths, func(p string) bool {
 		return slices.Contains(in.Regenerable, p) && !slices.Contains(in.Outputs, p)
 	})
-	rev, err := Persist(ctx, cfg, allPaths, "publish: "+termsafe.Graphic(in.Cmd))
+	rev, err := Persist(ctx, cfg, allPaths, stepMessage("files", in.Cmd, words))
 	if err != nil {
 		return nil, Refuse(StoreCode(err), "", "git commit of inputs+outputs failed: %v", err)
 	}
@@ -564,9 +568,9 @@ func (c *Cockpit) Publish(ctx context.Context, in PublishRequest) (*PublishResul
 			p.in.Subject = fotonID
 		}
 		said, claimsErr = sayBatch(ctx, cfg, r, claims, claimsReady, false,
-			func(ctx context.Context, paths []string, words []saidText) (*Pending, string, error) {
+			func(ctx context.Context, paths []string, _ []saidText) (*Pending, string, error) {
 				committed = true
-				rev, warning, perr := persistWarned(ctx, cfg, append([]string{config.Rel("plankton")}, paths...), fotonMessage(in.Cmd, words))
+				rev, warning, perr := persistWarned(ctx, cfg, append([]string{config.Rel("plankton")}, paths...), stepMessage("kton", in.Cmd, words))
 				finalRev = rev
 				var err error
 				pending, err = PendingIfBusy(perr, "the record "+fotonID+" and its claims")
@@ -605,7 +609,7 @@ func (c *Cockpit) Publish(ctx context.Context, in PublishRequest) (*PublishResul
 		// commit — unavoidable, since authoring happens between the two — but the bytes are identical
 		// in both, so they resolve either way.
 		var perr error
-		finalRev, perr = Persist(ctx, cfg, registryPaths, fotonMessage(in.Cmd, nil))
+		finalRev, perr = Persist(ctx, cfg, registryPaths, stepMessage("kton", in.Cmd, words))
 		if pending, err = PendingIfBusy(perr, "the record "+fotonID); err != nil {
 			return nil, Refuse(StoreCode(err), "", "git commit/push of the registry failed: %v", err)
 		}

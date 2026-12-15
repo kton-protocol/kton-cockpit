@@ -12,6 +12,9 @@
   foton with its description, rationale and any other claim about it (before: one more commit per say or batch).
   One commit is not possible while locators name the files' commit. The answer's `claims` answer them in order; a
   refusal once the foton is stored names it as the refusal's new field `foton`. Feature word `publish.claims`.
+  Both commits of a step are headed by its words (MH 15.12.): `files: <words>` and `kton: <words>` (were
+  `publish: <cmd>` and `foton: <cmd>`), the words being the first claim's first line (cut at 72 characters) and
+  the other claims below as `<template> of this step:` blocks; without words, `files: <cmd>` / `kton: <cmd>`.
 
 - **A scope per branch, opt-in** ([ADR-031](docs/decisions/adr-031-a-scope-per-branch.md), SPEC §8.5, SPEC §8.7,
   SPEC §8.9, SPEC §12.1, SPEC §12.7): with `claims.defaultScope: "branch"` in `cockpit.config.json`, a claim that names no scope goes
@@ -59,11 +62,11 @@
 ### Changed
 
 - **Commit messages carry the claims' text** (SPEC §12.1, MH 15.12.): the subject lines are unchanged
-  (`claim: <template> on <subject>`, `claims: N said in one batch`, `foton: <cmd>`); a commit that carries claims
+  (`claim: <template> on <subject>`, `claims: N said in one batch`); a commit that carries claims
   has their text as its body: a claim's string fields as given (not the identity field), one block per claim in a
-  batch (`<template> on <subject>:`) and in a foton's commit (`<template> on the foton:`). Every line of the text is
+  batch (`<template> on <subject>:`) and in a step's commits (`<template> of this step:`). Every line of the text is
   escaped (`termsafe.Graphic`) and indented by two spaces, so it can neither drive a terminal reading `git log` nor
-  form a trailer (`Co-authored-by:`); the command in `publish:`/`foton:` subject lines is escaped likewise. Applies to `say`, `say --batch`, serve's
+  form a trailer (`Co-authored-by:`); the command in a step's subject line is escaped likewise. Applies to `say`, `say --batch`, serve's
   `say` and `say/batch`, MCP `cockpit_say`, the listener's claims and a ray's provenance claim.
 
 - **ktonpkg is pinned at v0.12.1** (was v0.12.0; root and `recorder/`): a composition's `tree` may say what it

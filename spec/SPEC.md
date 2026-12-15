@@ -739,8 +739,19 @@ locators, so it depends on the first commit's id, and a commit cannot hold an ob
 The second persist carries the foton, its evidence and anchor, the union, and the claims the publish was given
 about the foton (§7.9): a step is two commits, its files and then its foton with its words (MH 15.12.).
 
+Both commits are headed by the step's words (MH 15.12., kton-coordination 191923d0): the files commit's message is
+`files: <words>`, the record commit's `kton: <words>`, the same text in both. The words are the publish's claims
+(§7.9) in the order given, each with its text (§12.1): the first heads the step, its first line escaped and cut at
+72 characters (`…` where cut), and every other is a block of the body, `<template> of this step:` over its text,
+escaped and indented as §12.1 requires. A heading that was cut, or a first text of more than one line, is in the
+body in full before the blocks. The cockpit names no template (§13): which claim heads the step is the caller's
+order, so a caller that wants the description as the heading and the rationale below sends `describes`, then
+`rationale` (the story editor does). A step without words (no claims, or none with text) is headed by its command:
+`files: <cmd>`, `kton: <cmd>`, the command escaped.
+
 > **Checked by:** `TestPublish_ReturnsTheActualFinalCommitSHA`, `examples/01-publish`,
-> `TestPublish_ClaimsAboutTheFotonGoInItsCommit`, `TestPublish_WithoutClaimsTheFotonCommitHasNoBody`.
+> `TestPublish_ClaimsAboutTheFotonGoInItsCommit`, `TestPublish_WithoutClaimsTheFotonCommitHasNoBody`,
+> `TestStepMessage_HeadsTheStepWithItsFirstWords`.
 
 If the repository does not persist (§12.1), there is no revision and the cockpit MUST return no
 locators. It MUST NOT pin them to the current head: a locator naming a revision that does not contain
@@ -947,8 +958,8 @@ authored. `version --json` lists the feature `publish.claims`.
   `reproduces` MUST be refused (`argument`): it runs a reproduction. The refusal names the claim (`claim N: …`)
   and nothing is run, written or committed. A ray takes no claims.
 - **They are signed once the foton is stored, as one batch** (§8.9: one store, chained in the order given within
-  a scope, each with its evidence and anchor), and **committed in the foton's commit** (§7.4), whose message is
-  `foton: <cmd>` with the claims' text as its body (§12.1). The answer gives them as `claims`, in the order
+  a scope, each with its evidence and anchor), and **committed in the foton's commit** (§7.4), which with the
+  files commit is headed by the claims' words (`kton: <words>`, `files: <words>`, §7.4). The answer gives them as `claims`, in the order
   asked, each as `say` answers it.
 - With `unlessSaid` a claim this key already said about the foton is not signed (§8.10); about a new foton
   there is none, so only a foton that already was a record here (§7.7) or a retried publish can have one.
@@ -2561,15 +2572,15 @@ a caller MUST NOT sign it again.
 > `TestSay_ALockedRepositoryLeavesTheClaimPendingNotRefused`,
 > `TestRay_ABusyCommitLeavesNoFolderAndTheSameExtractWorksAgain`.
 
-A commit's message says what it carries. The subject line names the write (`publish: <cmd>` for a step's
-files, `foton: <cmd>` for its record, `claim: <template> on <subject>` for a say, `claims: N said in one batch`
+A commit's message says what it carries. The subject line names the write (`files: …` for a step's files,
+`kton: …` for its record, both headed by the step's words or its command (§7.4), `claim: <template> on <subject>` for a say, `claims: N said in one batch`
 for a batch, `claim: <template> on <ray>` for a ray's provenance claim) and MUST NOT change with what follows,
 so a reader of subject lines keeps working. A commit that carries claims MUST have the claims' text as its body
 after a blank line (MH 15.12.): a claim's text is the fields of its template of type `string` (or untyped), as
 the caller gave them, never a field the cockpit fills (the identity field) nor a ref, file, IRI, enum, date or
 number; one such field is its value, several are `<field>: <value>` lines in field-name order. A say's body is
-its claim's text; a batch's and a foton commit's hold one block per claim with text, a blank line between them,
-headed `<template> on <subject>:` (batch) or `<template> on the foton:` (the foton's claims). A claim without
+its claim's text; a batch's holds one block per claim with text, a blank line between them, headed
+`<template> on <subject>:`; a step's commits are §7.4's. A claim without
 text adds nothing, and a commit without any has no body. The cockpit names no template (§13): any template's
 string fields are its text.
 

@@ -47,7 +47,7 @@ func TestShellPublish_TakesClaimsWithSet(t *testing.T) {
 	if len(got.Claims) != 2 || got.Claims[0].Subject != got.FotonID || got.Claims[1].Subject != got.FotonID {
 		t.Errorf("claims %+v about %s", got.Claims, got.FotonID)
 	}
-	if msg, want := r.Git(t, "log", "-1", "--format=%B"), "foton: iq check\n\ndescribes on the foton:\n  checked the counts\n\nrationale on the foton:\n  the audit asks"; msg != want {
+	if msg, want := r.Git(t, "log", "-1", "--format=%B"), "kton: checked the counts\n\nrationale of this step:\n  the audit asks"; msg != want {
 		t.Errorf("message:\n%s\nwant:\n%s", msg, want)
 	}
 }
