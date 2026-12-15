@@ -533,6 +533,9 @@ func (h *Host) Handover(name string, waitPID int) error {
 	if err != nil {
 		return err
 	}
+	if NoStart() { // refuse at once, not after waiting for the panel's process (kton-review #654)
+		return noStart(name)
+	}
 	for i := 0; i < 100 && alive(waitPID); i++ {
 		h.wait(0.3)
 	}
