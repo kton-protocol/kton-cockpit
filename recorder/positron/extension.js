@@ -127,7 +127,7 @@ async function admitRecorder(folder) {
   if (!fs.existsSync(cfgFile(folder))) return;
   if (!(await verbs.has(bin('cockpit'), 'recorder.record'))) return;
   const a = await verbs.recordOn(bin('cockpit'), folder, process.env);
-  if (a.error) { out.appendLine(`kton: cockpit recorder record on in ${folder}: ${a.error}`); vscode.window.showWarningMessage(`kton: the recorder is not on for publishing in ${path.basename(folder)}: ${a.error}`); return; }
+  if (a.error) { out.appendLine(`kton: cockpit recorder record on in ${folder}: ${a.error}`); vscode.window.showWarningMessage(`kton: the recorder is not on for publishing in ${path.basename(folder)}: ${String(a.error).replace(/[.\s]+$/, '')}. Run cockpit recorder doctor there for the fix.`); return; }
   if (!a.already) vscode.window.showInformationMessage(`kton: ${a.says || 'recorder admitted'}`);
 }
 async function recordingMenu() {
