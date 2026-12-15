@@ -18,6 +18,7 @@ import (
 	"github.com/kton-protocol/kton-cockpit/internal/config"
 	"github.com/kton-protocol/kton-cockpit/internal/container"
 	"github.com/kton-protocol/kton-cockpit/internal/recordhook"
+	"github.com/kton-protocol/kton-cockpit/internal/termsafe"
 
 	"kton.dev/plankton/core"
 )
@@ -490,7 +491,7 @@ func (c *Cockpit) Publish(ctx context.Context, in PublishRequest) (*PublishResul
 	allPaths = slices.DeleteFunc(allPaths, func(p string) bool {
 		return slices.Contains(in.Regenerable, p) && !slices.Contains(in.Outputs, p)
 	})
-	rev, err := Persist(ctx, cfg, allPaths, "publish: "+in.Cmd)
+	rev, err := Persist(ctx, cfg, allPaths, "publish: "+termsafe.Graphic(in.Cmd))
 	if err != nil {
 		return nil, Refuse(StoreCode(err), "", "git commit of inputs+outputs failed: %v", err)
 	}

@@ -61,7 +61,9 @@
 - **Commit messages carry the claims' text** (SPEC §12.1, MH 15.12.): the subject lines are unchanged
   (`claim: <template> on <subject>`, `claims: N said in one batch`, `foton: <cmd>`); a commit that carries claims
   has their text as its body: a claim's string fields as given (not the identity field), one block per claim in a
-  batch (`<template> on <subject>:`) and in a foton's commit (`<template>:`). Applies to `say`, `say --batch`, serve's
+  batch (`<template> on <subject>:`) and in a foton's commit (`<template> on the foton:`). Every line of the text is
+  escaped (`termsafe.Graphic`) and indented by two spaces, so it can neither drive a terminal reading `git log` nor
+  form a trailer (`Co-authored-by:`); the command in `publish:`/`foton:` subject lines is escaped likewise. Applies to `say`, `say --batch`, serve's
   `say` and `say/batch`, MCP `cockpit_say`, the listener's claims and a ray's provenance claim.
 
 - **ktonpkg is pinned at v0.12.1** (was v0.12.0; root and `recorder/`): a composition's `tree` may say what it

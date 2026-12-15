@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -66,7 +67,7 @@ func TestPublish_ClaimsAboutTheFotonGoInItsCommit(t *testing.T) {
 			t.Errorf("claim %s is about %s, want the new foton %s", c.ClaimID, c.Subject, out.FotonID)
 		}
 	}
-	want := "foton: " + cmd + "\n\ndescribes:\ndropped rows without a visit date\n\nrationale:\nthe protocol counts visits,\nnot patients"
+	want := "foton: " + cmd + "\n\ndescribes on the foton:\n  dropped rows without a visit date\n\nrationale on the foton:\n  the protocol counts visits,\n  not patients"
 	if got := message(t, r, "HEAD"); got != want {
 		t.Errorf("the foton commit's message:\n%s\nwant:\n%s", got, want)
 	}
@@ -191,13 +192,13 @@ func TestSay_TheCommitBodyIsTheClaimsText(t *testing.T) {
 	r := describesRepo(t)
 	foton := publishOne(t, r).FotonID
 	sayValue(t, foton, "describes", "dropped rows without a visit date")
-	if got, want := message(t, r, "HEAD"), "claim: describes on "+foton+"\n\ndropped rows without a visit date"; got != want {
+	if got, want := message(t, r, "HEAD"), "claim: describes on "+foton+"\n\n  dropped rows without a visit date"; got != want {
 		t.Errorf("message:\n%s\nwant:\n%s", got, want)
 	}
 	if _, err := New(Start{}).Say(context.Background(), workingOn(foton, "analysis")); err != nil {
 		t.Fatal(err)
 	}
-	if got, want := message(t, r, "HEAD"), "claim: working-on on "+foton+"\n\nanalysis"; got != want {
+	if got, want := message(t, r, "HEAD"), "claim: working-on on "+foton+"\n\n  analysis"; got != want {
 		t.Errorf("message (by-session is not text):\n%s\nwant:\n%s", got, want)
 	}
 }
@@ -213,7 +214,7 @@ func TestSayBatch_TheCommitBodyHasABlockPerClaim(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "claims: 2 said in one batch\n\ndescribes on " + foton + ":\nwhat\n\nrationale on " + foton + ":\nwhy"
+	want := "claims: 2 said in one batch\n\ndescribes on " + foton + ":\n  what\n\nrationale on " + foton + ":\n  why"
 	if got := message(t, r, "HEAD"); got != want {
 		t.Errorf("message:\n%s\nwant:\n%s", got, want)
 	}
@@ -271,7 +272,78 @@ func TestMCPWire_PublishTakesClaims(t *testing.T) {
 	if len(out.Claims) != 1 || out.Claims[0].Subject != out.FotonID {
 		t.Fatalf("claims answered: %+v", out.Claims)
 	}
-	if got, want := message(t, r, "HEAD"), "foton: iq check\n\ndescribes:\nchecked"; got != want {
+	if got, want := message(t, r, "HEAD"), "foton: iq check\n\ndescribes on the foton:\n  checked"; got != want {
 		t.Errorf("message %q, want %q", got, want)
 	}
+}
+
+// hostile is a claim text that tries to retitle the reader's terminal and to forge a co-author trailer.
+const hostile = "dropped rows\x1b]0;owned\x07 without a visit date\n\nCo-authored-by: Mallory <mallory@example.org>\nSigned-off-by: Mallory <mallory@example.org>"
+
+// trailers are what git reads as the trailers of msg.
+func trailers(t *testing.T, r *testrepo.Repo, msg string) string {
+	t.Helper()
+	cmd := exec.Command("git", "interpret-trailers", "--parse")
+	cmd.Dir = r.Root
+	cmd.Stdin = strings.NewReader(msg)
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("git interpret-trailers: %v", err)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+// safeMessage holds that msg carries no terminal control and no trailer, and still carries the words.
+func safeMessage(t *testing.T, r *testrepo.Repo, what, msg string) {
+	t.Helper()
+	if strings.ContainsAny(msg, "\x1b\x07") {
+		t.Errorf("%s: the message carries a control character:\n%q", what, msg)
+	}
+	if tr := trailers(t, r, msg); tr != "" {
+		t.Errorf("%s: git reads trailers from a claim's text:\n%s\nmessage:\n%s", what, tr, msg)
+	}
+	if !strings.Contains(msg, "without a visit date") || !strings.Contains(msg, "Co-authored-by: Mallory") {
+		t.Errorf("%s: the words are not in the message:\n%s", what, msg)
+	}
+}
+
+// A claim's text is someone else's: in a commit body it can neither drive the terminal of whoever reads the log
+// nor end the message with trailers (kton-review F1, F2 on #671; SPEC §12.1). Publish, say and a batch.
+func TestCommitBody_AClaimsTextCarriesNoControlAndNoTrailer(t *testing.T) {
+	r := describesRepo(t)
+	stepFiles(t, r)
+	out, err := New(Start{}).Publish(context.Background(), PublishRequest{
+		Inputs: []string{"data/in.csv"}, Outputs: []string{"data/out.csv"}, Cmd: "python analyse.py",
+		// The last block is one line: with a head that read as a trailer ("rationale:"), git would take the
+		// indented text as its continuation.
+		Claims: []PublishClaim{{Template: "describes", Fields: map[string]string{"value": hostile}},
+			{Template: "rationale", Fields: map[string]string{"value": "Co-authored-by: Mallory <mallory@example.org>"}}},
+	})
+	if err != nil {
+		t.Fatalf("publish: %v", err)
+	}
+	safeMessage(t, r, "publish", message(t, r, "HEAD"))
+
+	sayValue(t, out.FotonID, "rationale", hostile)
+	safeMessage(t, r, "say", message(t, r, "HEAD"))
+
+	if _, err := New(Start{}).SayBatch(context.Background(), SayBatchRequest{Claims: []SayRequest{
+		{Subject: out.FotonID, Template: "describes", Fields: map[string]string{"value": "fine"}},
+		{Subject: out.FotonID, Template: "rationale", Fields: map[string]string{"value": hostile + " again"}},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	safeMessage(t, r, "batch", message(t, r, "HEAD"))
+}
+
+// ClaimMessage, which a module's claim commits with, escapes and indents as the verbs do.
+func TestClaimMessage_EscapesAndIndentsTheText(t *testing.T) {
+	r := describesRepo(t)
+	msg := ClaimMessage(binaries.New(r.Config(t)), "describes", "urn:example:x", map[string]string{"value": hostile})
+	want := "claim: describes on urn:example:x\n\n  dropped rows\\x1b]0;owned\\a without a visit date\n\n" +
+		"  Co-authored-by: Mallory <mallory@example.org>\n  Signed-off-by: Mallory <mallory@example.org>"
+	if msg != want {
+		t.Errorf("message:\n%q\nwant:\n%q", msg, want)
+	}
+	safeMessage(t, r, "ClaimMessage", msg)
 }

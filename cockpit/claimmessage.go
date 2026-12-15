@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/kton-protocol/kton-cockpit/internal/binaries"
+	"github.com/kton-protocol/kton-cockpit/internal/termsafe"
 )
 
 // The commit that carries a claim says what it says (MH 15.12.): its subject line stays the one it always was
@@ -60,6 +61,32 @@ type saidText struct {
 	Template, Subject, Text string
 }
 
+// A claim's text is someone else's words, and a commit message is read by people (git log prints the body
+// raw) and by programs (git interpret-trailers, a host's co-author attribution read the last paragraph). So
+// every line of it goes into the body escaped and indented (kton-review F1, F2 on #671):
+//
+//   - termsafe.Graphic writes every control, format and bidi character as an escape, so a value cannot
+//     recolour, retitle or rewrite the terminal of whoever reads the log;
+//   - two spaces before every line, so no line of a claim's text is a trailer ("Co-authored-by: …",
+//     "Signed-off-by: …"): git reads an indented line only as the continuation of a trailer before it, and
+//     every line before the text is the cockpit's own and none is a trailer (each block's head has a space
+//     before its colon).
+//
+// The subject line's parts (a template name, a subject, a command) are escaped too, so none starts a line.
+
+// textLines is text as body lines: each line escaped and indented, a blank line left blank.
+func textLines(text string) string {
+	lines := strings.Split(text, "\n")
+	for i, l := range lines {
+		if strings.TrimSpace(l) == "" {
+			lines[i] = ""
+			continue
+		}
+		lines[i] = "  " + termsafe.Graphic(l)
+	}
+	return strings.Join(lines, "\n")
+}
+
 // withBody is subject, then a blank line and body when there is one.
 func withBody(subject, body string) string {
 	if body == "" {
@@ -69,22 +96,26 @@ func withBody(subject, body string) string {
 }
 
 // blocks joins the claims' blocks, a blank line between them; a claim without text has none. head writes a
-// block's first line.
+// block's first line, which MUST NOT read as a trailer.
 func blocks(said []saidText, head func(saidText) string) string {
 	var out []string
 	for _, s := range said {
 		if s.Text != "" {
-			out = append(out, head(s)+"\n"+s.Text)
+			out = append(out, head(s)+"\n"+textLines(s.Text))
 		}
 	}
 	return strings.Join(out, "\n\n")
 }
 
 // ClaimMessage is the commit message of one claim: "claim: <template> on <subject>", and the claim's text as the
-// body (SPEC §12.1). fields are the fields as the caller gave them. A module that commits a claim of its own
-// (a ray's provenance claim) writes its message with it.
+// body, escaped and indented (SPEC §12.1). fields are the fields as the caller gave them. A module that commits a
+// claim of its own (a ray's provenance claim) writes its message with it.
 func ClaimMessage(r *binaries.Runner, template, subject string, fields map[string]string) string {
-	return withBody("claim: "+template+" on "+subject, claimText(r, template, fields))
+	body := ""
+	if text := claimText(r, template, fields); text != "" {
+		body = textLines(text)
+	}
+	return withBody("claim: "+termsafe.Graphic(template)+" on "+termsafe.Graphic(subject), body)
 }
 
 // batchMessage is the commit message of a batch: "claims: N said in one batch", and one block per claim with
@@ -92,11 +123,14 @@ func ClaimMessage(r *binaries.Runner, template, subject string, fields map[strin
 func batchMessage(n int, said []saidText) string {
 	return withBody(
 		fmt.Sprintf("claims: %d said in one batch", n),
-		blocks(said, func(s saidText) string { return s.Template + " on " + s.Subject + ":" }))
+		blocks(said, func(s saidText) string {
+			return termsafe.Graphic(s.Template) + " on " + termsafe.Graphic(s.Subject) + ":"
+		}))
 }
 
 // fotonMessage is the commit message of a step's foton and the claims about it: "foton: <cmd>", and one block
-// per claim with text, "<template>:" over the text (the subject is the foton).
+// per claim with text, "<template> on the foton:" over the text.
 func fotonMessage(cmd string, said []saidText) string {
-	return withBody("foton: "+cmd, blocks(said, func(s saidText) string { return s.Template + ":" }))
+	return withBody("foton: "+termsafe.Graphic(cmd),
+		blocks(said, func(s saidText) string { return termsafe.Graphic(s.Template) + " on the foton:" }))
 }

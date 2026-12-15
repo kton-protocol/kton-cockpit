@@ -2569,12 +2569,21 @@ after a blank line (MH 15.12.): a claim's text is the fields of its template of 
 the caller gave them, never a field the cockpit fills (the identity field) nor a ref, file, IRI, enum, date or
 number; one such field is its value, several are `<field>: <value>` lines in field-name order. A say's body is
 its claim's text; a batch's and a foton commit's hold one block per claim with text, a blank line between them,
-headed `<template> on <subject>:` (batch) or `<template>:` (the foton's claims, about the foton). A claim without
+headed `<template> on <subject>:` (batch) or `<template> on the foton:` (the foton's claims). A claim without
 text adds nothing, and a commit without any has no body. The cockpit names no template (§13): any template's
 string fields are its text.
 
+A claim's text is someone else's words, and a message is read by people (`git log` prints bodies raw) and by
+programs (`git interpret-trailers`, a host's co-author attribution, which read the last paragraph). So every line
+of a claim's text MUST go into the body with every control, format and bidi character written as an escape
+(`termsafe.Graphic`, as the command line prints data) and indented by two spaces, so that no line of it is a
+trailer: git reads an indented line only as the continuation of a trailer before it, and no line the cockpit
+writes before it reads as one (each block's head has a space before its colon). The parts of a subject line (a
+template name, a subject, a command) are escaped the same way.
+
 > **Checked by:** `TestSay_TheCommitBodyIsTheClaimsText`, `TestSayBatch_TheCommitBodyHasABlockPerClaim`,
-> `TestClaimText_IsTheStringFields`, `TestPublish_ClaimsAboutTheFotonGoInItsCommit`.
+> `TestClaimText_IsTheStringFields`, `TestPublish_ClaimsAboutTheFotonGoInItsCommit`,
+> `TestCommitBody_AClaimsTextCarriesNoControlAndNoTrailer`, `TestClaimMessage_EscapesAndIndentsTheText`.
 
 `persist.share: false` is commit without push ([ADR-029](../docs/decisions/adr-029-push-exactly-a-commit.md)):
 every write commits on the checkout's own branch, nothing pushes, and locators are built against the commit,
