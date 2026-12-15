@@ -19,6 +19,14 @@
   TEXT`), its first line escaped and cut at 72 characters; every claim is then a block of the body. Feature word
   `publish.heading`.
 
+- **Neutral packages, revision 2 of threads@1 and decisions@1** (ADR-035, SPEC §8.11; the workbench shell's gaps
+  G1 and G3): threads@1 revision 2 declares two controls of kind record about the thread in view, `reply` (signs
+  `posts`, `kind` fixed to `answer` as a `const` of its input, `text` required) and `end` (signs `closes`, `outcome`
+  required), so a window needs no template or field name for Reply and End the thread. decisions@1 revision 2
+  brings the query `withdrawals`: every `withdraws` with the proposal it answers, its title and `byProposer` (only
+  the proposer's own withdrawal counts). Both are built into their existing folders with the same package key, so
+  the package ids stay and installing one installs revision 2. lane@1 and member@1 are unchanged.
+
 - **Neutral conversation packages: threads@1, decisions@1, lane@1, member@1**
   ([ADR-035](docs/decisions/adr-035-lanes-and-decisions-are-neutral-packages-over-threads.md), SPEC §8.11): sources in
   `packages/`, predicates under `https://kton.dev/v/<package>/`, no person, company or workgroup in them. threads@1 is

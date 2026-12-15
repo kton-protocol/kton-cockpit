@@ -347,3 +347,69 @@ func TestNeutralPackages_LaneNewFor(t *testing.T) {
 }
 
 func waitASecond() { time.Sleep(1100 * time.Millisecond) }
+
+// threads@1's controls, signed as their input asks: a reply is a message that answers the thread (messages
+// sets answers on it, and on nothing else), and end is the closing claim answers lists.
+func TestNeutralPackages_ThreadsControlsReadBack(t *testing.T) {
+	t.Setenv("COCKPIT_INDEX_DIR", t.TempDir())
+	n := newNeutralRepo(t, oxigraphImage)
+	cs := sealedControls(t, "threads")
+	root := n.say(t, "lead", "opens", publishOne(t, n.r).FotonID, map[string]string{"title": "a question", "area": "review"})
+	info := n.say(t, "", "posts", root, map[string]string{"text": "for the record", "kind": "info"})
+	reply := n.say(t, "", cs["reply"].Say.Template, root, controlFields(t, cs["reply"], map[string]string{"text": "because"}))
+	end := n.say(t, "lead", cs["end"].Say.Template, root, controlFields(t, cs["end"], map[string]string{"outcome": "answered"}))
+
+	for _, m := range n.ask(t, "messages", nil, nil) {
+		exp := map[string]string{iriOf(reply): iriOf(root)}[m["msg"]]
+		if m["answers"] != exp || m["closes"] != iriOf(end) {
+			t.Errorf("messages: answers %q (want %q) and closes %q: %v", m["answers"], exp, m["closes"], m)
+		}
+		if m["msg"] == iriOf(reply) && (m["postKind"] != "answer" || m["text"] != "because") {
+			t.Errorf("the reply: %v", m)
+		}
+		if m["msg"] == iriOf(info) && m["postKind"] != "info" {
+			t.Errorf("the info post: %v", m)
+		}
+	}
+	ans := n.ask(t, "answers", nil, nil)
+	if len(ans) != 1 || ans[0]["d"] != iriOf(end) || ans[0]["answers"] != iriOf(root) || ans[0]["outcome"] != "answered" {
+		t.Errorf("answers: want the end, closing the root: %v", ans)
+	}
+}
+
+// decisions@1 withdrawals: every withdraws with the proposal it takes back and whether the proposal's own signer
+// signed it; proposals still leaves out only the one its signer withdrew.
+func TestNeutralPackages_DecisionsWithdrawals(t *testing.T) {
+	t.Setenv("COCKPIT_INDEX_DIR", t.TempDir())
+	n := newNeutralRepo(t, oxigraphImage)
+	root := n.say(t, "", "opens", publishOne(t, n.r).FotonID, map[string]string{"title": "which way", "area": "build"})
+	propose := func(title string) string {
+		return n.say(t, "", "proposes", root, map[string]string{"title": title, "text": "x", "why": "y",
+			"options": `[{"id":"a","label":"A","consequence":"c"}]`})
+	}
+	p1, p2, p3 := propose("one"), propose("two"), propose("three")
+	own := n.say(t, "", "withdraws", p1, map[string]string{"text": "moot", "thread": root})
+	other := n.say(t, "lead", "withdraws", p2, map[string]string{"text": "not mine to withdraw"})
+	n.say(t, "lead", "decides", p3, map[string]string{"outcome": "https://schema.org/AcceptAction"})
+	stray := n.say(t, "", "withdraws", root, map[string]string{"text": "not a proposal"})
+
+	ws := n.ask(t, "withdrawals", nil, nil)
+	want(t, "withdrawals: every withdraws", colOf(ws, "d"), sortedOf(iriOf(own), iriOf(other), iriOf(stray)))
+	for _, w := range ws {
+		switch w["d"] {
+		case iriOf(own):
+			if w["answers"] != iriOf(p1) || w["title"] != "one" || w["byProposer"] != "true" || w["thread"] != iriOf(root) || w["text"] != "moot" || w["byTier"] != "self" {
+				t.Errorf("the proposer's withdrawal: %v", w)
+			}
+		case iriOf(other):
+			if w["answers"] != iriOf(p2) || w["title"] != "two" || w["byProposer"] != "false" || w["byTier"] != "leads" {
+				t.Errorf("another key's withdrawal: %v", w)
+			}
+		case iriOf(stray):
+			if w["answers"] != iriOf(root) || w["byProposer"] != "" || w["title"] != "" {
+				t.Errorf("a withdraws about no proposal: %v", w)
+			}
+		}
+	}
+	want(t, "proposals: all but the one its signer withdrew", colOf(n.ask(t, "proposals", nil, nil), "msg"), sortedOf(iriOf(p2), iriOf(p3)))
+}

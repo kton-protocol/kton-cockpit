@@ -1,5 +1,7 @@
 # threads@1
 
+Revision 2 adds the controls `reply` and `end`; templates and queries are those of revision 1.
+
 The one message model (ADR-035 section 1): a thread is opened in an area (`opens`), owned (`takes`, `hands`), talked on
 (`posts`), parked (`waits`, `resumes`) and ended (`closes`). Other packages' messages join a thread through a
 `ref` field named `thread` (decisions@1 does). Predicates `https://kton.dev/v/threads/<template>`. This is the
@@ -24,6 +26,18 @@ convention.
 | `resumes` | claim: the thread root | `note` | ends the signer's own waiting |
 | `closes` | claim: the thread root | `outcome` required; `text`, `ref` | the thread is done |
 | `reviews` | claim: the thread root | `verdict` (accept, changes, reject), `ref` required; `as`, `text`, `replaces` (ref) | a review of what `ref` names |
+
+## Controls (revision 2)
+
+| control | kind | signs | input |
+|---|---|---|---|
+| `reply` | `record` | `posts` with `kind` fixed to `answer` | `text` required |
+| `end` | `record` | `closes` | `outcome` required; `text` |
+
+Both act on the claim in view (`about: subject.claim`), the thread root: the Answer dialog's two choices (ADR-035
+section 5), reply the default. The input is JSON Schema (ktonpkg's verticle profile); a field it fixes is a
+`const`, which the host fills and the person does not type. Neither is a decision: the one control of kind
+`decision` a window looks for is decisions@1's `decide`.
 
 ## Queries
 

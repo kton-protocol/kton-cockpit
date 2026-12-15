@@ -1,0 +1,18 @@
+PREFIX nk:   <https://kton.dev/v/>
+PREFIX dc:   <https://kton.dev/v/decisions/>
+PREFIX lab:  <https://kton.dev/v/lab/>
+PREFIX dct:  <http://purl.org/dc/terms/>
+PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+# Every withdraws claim, oldest first: ?answers is the proposal it takes back (its subject), ?title that proposal's
+# title. ?byProposer is true when the proposal's own signer withdrew it (only such a withdrawal counts: proposals
+# and open leave that proposal out), false when another key signed it, empty when the proposal is not in view.
+# ?s is the signer's IRI, ?by its label, ?byTier its tier.
+SELECT ?d ?answers ?title ?text ?s ?by ?byTier ?when ?thread ?byProposer WHERE {
+  ?d nk:predicate dc:withdraws ; nk:about ?answers ; nk:signer ?s ; dct:created ?when .
+  OPTIONAL { ?d lab:text ?text }
+  OPTIONAL { ?d lab:thread ?thread }
+  OPTIONAL { ?answers nk:predicate dc:proposes ; nk:signer ?proposer . OPTIONAL { ?answers lab:title ?title } }
+  BIND (IF(BOUND(?proposer), ?proposer = ?s, ?none) AS ?byProposer)
+  OPTIONAL { ?s rdfs:label ?by }
+  OPTIONAL { ?s nk:tier ?byTier }
+} ORDER BY ?when ?d
