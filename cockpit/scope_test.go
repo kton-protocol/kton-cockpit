@@ -448,8 +448,9 @@ func TestScope_ASealedScopeSaysWhatItCanBeCheckedAgainst(t *testing.T) {
 		t.Errorf("a scope with a parent should be told what to check against: %q", withParent.Limit)
 	}
 
-	// Since kton v0.4.0 there is no scope without a parent: one seeded without a named parent is
-	// registered under its store's root scope, and is checked against that like any other.
+	// The fixture seeds through the kernel's own write path (nekton seed --add), which keeps a root: a seed
+	// without a named parent is registered under that store's root scope and checked against it like any
+	// other. The cockpit's own seeds keep no root (SPEC §9.6).
 	without := askSeal(t, orphan)
 	if without.Parent == "" || len(without.Context) == 0 || without.Context[0].Scope != without.Parent ||
 		!strings.HasPrefix(without.Context[0].Name, "root/") {
