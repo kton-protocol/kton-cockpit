@@ -11,8 +11,10 @@ tags: [architecture, backend, git, plankton, branches, modules]
 
 ## Status
 
-Proposed 2026-12-15. Carries out MH's decision D1 (15.12.): "plankton goes to main, the files only when published.
-another branch can be specified as plankton branch if main is blocked." It answers the question ADR-031 left open
+Proposed 2026-12-15. Carries out MH's answer to D1 (15.12., given to kton-cockpit in session and relayed to
+kton-coordination to record in MODEL section 4, where D1 is still listed open until then): "plankton goes to main,
+the files only when published. another branch can be specified as plankton branch if main is blocked." This ADR
+reads it as "every foton, always"; the other reading is an open question below. It answers the question ADR-031 left open
 (what keeps a branch's nekton out of main): nothing is merged, so nothing has to be kept out. Rules:
 kton-coordination `MODEL-branches-scopes-main.md` (MODEL), sections 0–1 (branches are a user's work and stay; a
 branch is a scope; plankton reaches main, nekton never does) and D2 in section 4 (common scopes on main, the push
@@ -30,20 +32,26 @@ remote) wrote plankton onto main with git plumbing, never checking main out: fet
 `main:.kton/plankton`, union the branch's store into it through the kernel, build the tree in a temporary index,
 `commit-tree -p origin/main`, push without force, redo on a rejected push. Concurrent pushes for four rounds: each
 round one push was rejected and succeeded on the redo. A fresh clone of main read every record; `material.jsonl` had
-no duplicates. Two users publishing the same run gave one foton with **two** signatures on main, both verifying,
-because the redo went through the kernel's twin merge; a plain file copy would have dropped one.
+no duplicates. Two users publishing the same run from the same commit gave identical payloads, so one foton with
+**two** signatures on main, both verifying; a plain file copy would have dropped one. Only identical payloads
+co-sign: the kernel's union keeps the stored payload of a twin and drops an envelope whose payload differs, without
+an error (kton #361). Locators name the branch commit, so the same run recorded on two branches is two twins with
+different payloads, not one co-signed foton.
 
 ## Decision
 
 1. **Every foton a branch checkout persists also goes to the plankton branch.** The plankton branch is `main`
    unless the configuration names another (`persist.records: {"branch": "records"}`, the same key `repo.branch` and
    a git source use; for a host where main takes pull requests only). The block absent: nothing changes (a
-   one-writer repository, MODEL section 0). After a write is persisted on its own branch (so the records' locators name a
+   one-writer repository, MODEL section 0). An installed package's fotons are left out until D3 is decided (open questions). After a write is persisted on its own branch (so the records' locators name a
    commit that exists), the writer:
    1. fetches the plankton branch and takes its base commit and its `.kton/plankton` into a temporary directory;
    2. adds every record of this checkout's store that the base lacks **through the plankton kernel's union**
-      (`Registry.Add` with its twin merge, `CarryMaterial`), never by copying files, so signatures already on the
-      plankton branch survive;
+      (`Registry.Add`, `CarryMaterial`), never by copying files, so a co-signature of an identical payload is
+      kept. For a twin whose payload differs (the same run recorded on another branch, its locators naming that
+      branch's commit) the first on the plankton branch wins: its payload and signer stay, the later envelope does
+      not reach it. Each branch's own store keeps its own record, and readers reach it through a source naming that
+      branch;
    3. commits onto the base without checking it out, with only `.kton/plankton` paths (and item 3's blobs) changed;
    4. pushes `<commit>:refs/heads/<branch>` without force. A push refused because the branch moved is redone from
       step 1 on the new head: the push is the lock (D2). A crash leaves only an unreferenced commit.
@@ -100,6 +108,19 @@ remote before the branch's files are shared; their locators name commits not yet
 - **B. The records push is exempt.** Records are content-addressed and carry their signatures; a record on main
   says what was signed, not that the bytes are public. Locators resolve once the branch is pushed.
 
+## Open questions for MH: what D1 covers
+
+- **Every foton, or only what is published.** This ADR reads "plankton goes to main" as every foton, always. The
+  other reading is plankton reaching main only when someone publishes (the alternative "on demand" below). Same
+  code; it decides whether `mainline` runs on every write or only on a publish step.
+- **Blobs before publish.** Item 3 puts a blob-only foton's bytes on main (an index query run's `result.json`,
+  `manifest.json`, the pinned lists) before any publish. That sits against "the files only when published". Either
+  they go (main can check the record) or they stay on the branch until published (main holds the record, not its
+  bytes).
+- **Package fotons.** Item 1 sends every foton, an installed package's included, while its seal (nekton) stays on the
+  branch; main then holds a package's plankton it cannot verify as a package. Until D3 is decided the writer leaves
+  package fotons out; if MH prefers, they go and D3 decides the rest.
+
 ## Not decided here
 
 - D3 (package nekton: does an installed package's seal travel with its plankton?): open, MH's.
@@ -139,6 +160,6 @@ them (ADR-031 item 7). The first write after `persist.records` is set sends ever
 - **Writing records onto main by copying files:** drops a co-signature on main (the experiment's intermediate
   commit had one of two).
 - **Plankton to main only on demand** (`publish --to main`): smaller in practice, but leaves main without fotons
-  that branch claims name; D1 says plankton goes to main.
+  that branch claims name. It is the other reading of D1 (open question above), not rejected by MH.
 - **No store in the branch's tree** (the own store in a worktree of main): changes every writer and the store's
   location, and gives nothing extra.
