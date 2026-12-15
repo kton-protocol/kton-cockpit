@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Recorder check-out, command line first: the scenarios T1-T19 (ui-design, 09.12.) and T20-T36 (COVERAGE.md, 15.12.)
+# Recorder check-out, command line first: the scenarios T1-T19 (ui-design, 09.12.) and T20-T37 (COVERAGE.md, 15.12.)
 # as acceptance cases.
 # Every act is a `cockpit` verb; the recorder's verbs are `cockpit recorder <command>` (a module, ADR-011, section 5).
 # These are acceptance cases: most fail until the module and the backends have what they name. Each case
@@ -215,7 +215,7 @@ if [ "$BACKEND" = improve ]; then
     world_improve || { echo "the improve fixture could not be built" >&2; exit 2; }
     cases_improve
   else
-    for t in T1 T2 T3 T4 T5 T6 T7 T8 T9 T10 T11 T12 T13 T14 T15 T16 T17 T18 T19 T20 T21 T22 T23 T24 T25 T26 T27 T28 T29 T30 T31 T32 T33 T34 T35 T36; do
+    for t in T1 T2 T3 T4 T5 T6 T7 T8 T9 T10 T11 T12 T13 T14 T15 T16 T17 T18 T19 T20 T21 T22 T23 T24 T25 T26 T27 T28 T29 T30 T31 T32 T33 T34 T35 T36 T37; do
       wanted $t && skip $t "no improve server: $why (README.md)"
     done
   fi
@@ -429,7 +429,8 @@ fi
 # ---------------------------------------------------------------- T20-T36 (ui-design COVERAGE.md, 15.12.)
 # The cases for the proposals in VIEWS, FLOWS, CHECKOUT, WORKSETS and DIAGNOSTIC; they fail until built.
 # fresh_a: a fresh checkout of user-a's branch, as user-a (their key), for cases that change user-a's folder
-fresh_a() { AA="$WORK/a-$CASE"; rm -rf "$AA"; person user-a; git clone -q -b user-a "$ORIGIN" "$AA" 2>/dev/null; }
+fresh_a() { AA="$WORK/a-$CASE"; rm -rf "$AA"; person user-a; git clone -q -b user-a "$ORIGIN" "$AA" 2>/dev/null
+  [ -d "$A/.kton/local" ] && cp -r "$A/.kton/local" "$AA/.kton/"; } # user-a's local identity (which key signs), as on their machine
 # traced <dir> <command>: run a command in dir under the shim, into the folder's trace log (how the recorder sees
 # unpublished steps); without the shim the case cannot be set up
 traced() { [ -n "$SHIM" ] || { echo "no shim (gcc)"; return 1; }
@@ -588,6 +589,26 @@ fi
 if wanted T35; then begin T35 "switch working sets"
   fresh_b
   then_ recorder "two sets; switching away and back keeps a run made on the first" sh -c "cd '$B' && $R set add one '$RUN1' >/dev/null && $R set add two '$QC' >/dev/null && $R set checkout one >/dev/null && echo r > mine.txt && $R set checkout two >/dev/null && $R set checkout one >/dev/null && test -f mine.txt"
+  end_
+fi
+
+if wanted T37; then begin T37 "a reproduction that differs is signed too (MH 15.12.)"
+  fresh_a
+  # a signed rerun runs where cockpit run runs: the host executor here, as recordermod's reprosign test
+  python3 -I - "$AA/.kton/cockpit.config.json" <<'PY2'
+import json, sys
+p = sys.argv[1]; j = json.load(open(p))
+j.setdefault("execution", {}).update({"executor": "host", "options": {"name": "acceptance-host"}, "network": True})
+json.dump(j, open(p, "w"), indent=2)
+PY2
+  ( cd "$AA" && git commit -qam "run reproductions on the host" ) >/dev/null 2>&1
+  printf 'mkdir -p figures/t\ndate +%%s%%N > figures/t/stamp.txt\n' > "$AA/R/stamp.R"
+  ST=$(pub "$AA" "sh R/stamp.R" --in R/stamp.R --out figures/t/stamp.txt 2>/dev/null)
+  then_ core "a step whose rerun gives other bytes is a foton" test -n "$ST"
+  then_ recorder "reproduce --sign --json runs and says differs" sh -c "cd '$AA' && $R reproduce '$ST' --into '$WORK/r37' --sign --json > '$WORK/r37.json' && python3 -I -c \"import json,sys; j=json.load(open('$WORK/r37.json')); sys.exit(0 if any(s.get('result')=='differs' for s in j.get('steps',[])) else 1)\""
+  then_ "recorder (core: the template's comparison)" "a reproduces claim with result differs is committed, naming the step" sh -c "cd '$AA' && git log -3 --format=%s | grep -q 'reproduces' && git show --format= HEAD -- .kton/nekton | grep -q differs"
+  then_ "recorder (core: the template's comparison)" "the claim names the first differing step and its files" sh -c "cd '$AA' && git show --format= HEAD -- .kton/nekton | grep -q 'figures/t/stamp.txt'"
+  then_ recorder "the story of stamp.txt shows the reproduction, differs, by user-a" sh -c "cd '$AA' && $R story figures/t/stamp.txt > '$WORK/s37' && grep -qi 'reproduc' '$WORK/s37' && grep -qi 'differs' '$WORK/s37' && grep -q 'user-a' '$WORK/s37'"
   end_
 fi
 
