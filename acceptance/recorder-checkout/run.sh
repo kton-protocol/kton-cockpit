@@ -457,7 +457,7 @@ if wanted T21; then begin T21 "a draft from an assistant is not signed"
   fresh_a; report_from_run1 "$AA" >/dev/null 2>&1
   ( cd "$AA" && git status --porcelain ) > "$WORK/st21"
   then_ recorder "the MCP draft (kton_note) for the gof step is stored, marked as drafted" sh -c "cd '$AA' && $R note R/04_gof.R --draft --description 'drafted: gof of run1' --json > '$WORK/d.json' && python3 -I -c \"import json,sys; j=json.load(open('$WORK/d.json')); sys.exit(0 if j.get('drafted') else 1)\""
-  then_ recorder "nothing is signed or published by the draft (no commit, the folder as before)" sh -c "cd '$AA' && git status --porcelain | grep -v '^?? .kton/local' | diff -q - <(grep -v '^?? .kton/local' '$WORK/st21') >/dev/null && [ \"\$(git log -1 --format=%H)\" = \"\$(git rev-parse origin/user-a)\" ]"
+  then_ recorder "nothing is signed or published by the draft (no commit, the folder as before)" sh -c "cd '$AA' && [ \"\$(git status --porcelain | grep -v '^?? .kton/local')\" = \"\$(grep -v '^?? .kton/local' '$WORK/st21')\" ] && [ \"\$(git log -1 --format=%H)\" = \"\$(git rev-parse origin/user-a)\" ]"
   then_ recorder "check-in without confirming the drafted field refuses and names it" refuses "$AA" $R check-in report.html --describe 'R/05_report.R=the report'
   then_ recorder "it names the unreviewed field" says "unreviewed"
   then_ recorder "after confirming, the claim is signed by user-a only" sh -c "cd '$AA' && $R check-in report.html --confirm-drafts --describe 'R/05_report.R=the report' >/dev/null && git log -1 --format=%B | grep -qi 'user-a'"
