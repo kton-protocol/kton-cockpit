@@ -3,7 +3,7 @@ title: "Rays are a backend-neutral cockpit module: four ray words in the cockpit
 type: "decision"
 project: "kton-cockpit"
 date: 2026-12-15
-status: "proposed"
+status: "accepted"
 tags: [architecture, modules, rays, packages, improve, extraction]
 ---
 
@@ -11,7 +11,9 @@ tags: [architecture, modules, rays, packages, improve, extraction]
 
 ## Status
 
-Proposed 2026-12-15. Carries out MH's decision 9 of 15.12. (kton-coordination a39e7f76; options and reasons in
+Accepted by MH 2026-12-15 as written (kton-coordination be118019): module `ray`, `cockpit ray
+propose|extract|install|export`, the signing words under the `verbs` ceiling, presets `recorder` and `full`; the
+remaining open questions take the ADR's proposed answers. Proposed 2026-12-15. Carries out MH's decision 9 of 15.12. (kton-coordination a39e7f76; options and reasons in
 kton-coordination's `CLEANUP-2026-12-15.md`): *"Rays: a backend-neutral cockpit module (ray verbs in the cockpit,
 improve as one source)"*, chosen over "stay a library (bridge) for now" and "ray verbs in cockpit-improve now".
 This ADR does not reopen that choice; it says what the module is.
@@ -385,7 +387,7 @@ Nothing of improve's client enters the cockpit. The improve source signs nothing
 - **Sources as a new kind of federation source only:** would make install into an improve folder impossible,
   since federation sources are read-only; the repository's own backend must be a source too.
 
-## Open questions for MH
+## Open questions for MH (answered 15.12. by accepting as written, see Status)
 
 1. **Name and shape:** module `ray` with `cockpit ray propose|extract|install|export` (proposed), or keep the
    words under `cockpit workflow …`?
