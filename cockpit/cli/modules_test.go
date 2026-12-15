@@ -8,9 +8,15 @@ import (
 	"github.com/kton-protocol/kton-cockpit/cockpit/module"
 )
 
-var moduleRan []string
+var moduleRan, oneRan []string
 
 func init() {
+	module.Register(module.Module{Name: "clitestone", Commands: []module.Command{
+		{Name: "clitestone", Usage: "[--flag V]   the module is this one command", Run: func(_ context.Context, args []string) error {
+			oneRan = append(oneRan, strings.Join(args, " "))
+			return nil
+		}},
+	}})
 	module.Register(module.Module{Name: "clitest", Commands: []module.Command{
 		{Name: "hello", Usage: "<who>   greet", Run: func(_ context.Context, args []string) error {
 			moduleRan = append(moduleRan, strings.Join(args, " "))
@@ -37,5 +43,22 @@ func TestModule_CommandsAreReachableAndListed(t *testing.T) {
 	}
 	if h, ok := helpFor([]string{"clitest", "--help"}); !ok || !strings.Contains(h, "clitest") {
 		t.Errorf("clitest --help = %q", h)
+	}
+}
+
+// A module that is one command of its own name takes its arguments whole (`cockpit build --preset lanes`,
+// ADR-033 section 3), with no arguments too; help still answers help.
+func TestModule_AOneCommandModuleTakesItsArgumentsWhole(t *testing.T) {
+	m, _ := module.Lookup("clitestone")
+	for _, args := range [][]string{{"--flag", "v"}, nil} {
+		if err := runModule(context.Background(), m, args); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(oneRan) != 2 || oneRan[0] != "--flag v" || oneRan[1] != "" {
+		t.Errorf("the command got %q", oneRan)
+	}
+	if h, ok := helpFor([]string{"clitestone", "--help"}); !ok || !strings.Contains(h, "  cockpit clitestone [--flag V]") {
+		t.Errorf("clitestone --help = %q", h)
 	}
 }

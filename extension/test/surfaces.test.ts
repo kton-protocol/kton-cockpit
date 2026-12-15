@@ -252,3 +252,26 @@ test("source: a failed read keeps the last surfaces (and their holds); a refusal
   mode = "gone";
   assert.equal(await src.surfaces(), undefined);
 });
+
+test("a session node's dir (kton-cockpit #697) is kept: the surface source gives session → folder for absolute paths only, groups have none; a refused tree clears them", async () => {
+  const tree = parseSessionTree({
+    root: "local",
+    nodes: [
+      { node: "local", label: "local", kind: "group" },
+      { node: "g", label: "G", kind: "group", parent: "local" },
+      { node: "s-a", label: "a", kind: "session", parent: "g", session: "s-a", dir: "/work/lane-a" },
+      { node: "s-b", label: "b", kind: "session", parent: "g", session: "s-b", dir: "lane-b" },
+      { node: "s-c", label: "c", kind: "session", parent: "g", session: "s-c" },
+    ],
+    problems: [],
+  });
+  assert.equal(tree.nodes.find((n) => n.node === "s-a")?.dir, "/work/lane-a");
+  assert.deepEqual([...surfacesOfTree(tree).dirs], [["s-a", "/work/lane-a"]]);
+  let answer: Outcome<SessionTree> = { ok: true, value: tree };
+  const src = new TreeSurfaces(() => ({ sessionTree: async () => answer }), () => undefined);
+  await src.surfaces();
+  assert.equal(src.dirs().get("s-a"), "/work/lane-a");
+  answer = { ok: false, refusal: { code: "x", reason: "no", spec: "" } } as unknown as Outcome<SessionTree>;
+  await src.surfaces();
+  assert.equal(src.dirs().size, 0);
+});

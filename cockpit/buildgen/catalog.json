@@ -1,0 +1,36 @@
+{
+  "go": "1.25.0",
+  "modules": {
+    "github.com/kton-protocol/kton-cockpit": "",
+    "github.com/kton-protocol/kton-cockpit/recorder": "recorder"
+  },
+  "units": {
+    "git":       {"path": "github.com/kton-protocol/kton-cockpit/cockpit/backend/git", "port": "backend"},
+    "local":     {"path": "github.com/kton-protocol/kton-cockpit/cockpit/backend/local", "port": "backend"},
+    "container": {"path": "github.com/kton-protocol/kton-cockpit/cockpit/executor/container", "port": "executor"},
+    "github":    {"path": "github.com/kton-protocol/kton-cockpit/cockpit/backend/github", "port": "host", "needs": ["git"]},
+    "host":      {"path": "github.com/kton-protocol/kton-cockpit/cockpit/executor/host", "port": "executor"},
+    "anchor":    {"path": "github.com/kton-protocol/kton-cockpit/cockpit/anchormod", "port": "hook"},
+    "material":  {"path": "github.com/kton-protocol/kton-cockpit/cockpit/materialmod", "port": "hook"},
+    "vocab":     {"path": "github.com/kton-protocol/kton-cockpit/cockpit/packagesmod", "port": "vocab"},
+    "packages":  {"path": "github.com/kton-protocol/kton-cockpit/cockpit/workflowmod", "port": "module", "needs": ["vocab"]},
+    "tool":      {"path": "github.com/kton-protocol/kton-cockpit/cockpit/tool", "port": "module", "needs": ["packages"]},
+    "push":      {"path": "github.com/kton-protocol/kton-cockpit/cockpit/pushmod", "port": "module"},
+    "listen":    {"path": "github.com/kton-protocol/kton-cockpit/cockpit/listenmod", "port": "module", "needs": ["vocab", "packages"]},
+    "index":     {"path": "github.com/kton-protocol/kton-cockpit/cockpit/indexmod", "port": "module"},
+    "mainline":  {"path": "github.com/kton-protocol/kton-cockpit/cockpit/mainlinemod", "port": "module"},
+    "build":     {"path": "github.com/kton-protocol/kton-cockpit/cockpit/buildmod", "port": "module"},
+    "asif":      {"path": "github.com/kton-protocol/kton-cockpit/cockpit/asif", "port": "library",
+                  "note": "cockpit/cli still imports it (cockpit/cli/asifcmd.go) until the command moves into the module (ADR-033 section 11), so every build carries it today"},
+    "session":   {"path": "github.com/kton-protocol/kton-cockpit/cockpit/sessionmod", "port": "module"},
+    "recorder":  {"path": "github.com/kton-protocol/kton-cockpit/recorder/recordermod", "module": "github.com/kton-protocol/kton-cockpit/recorder", "port": "module"},
+    "ray":       {"absent": "ADR-036 accepted, module not built yet"}
+  },
+  "presets": {
+    "minimal":  ["git", "local", "container"],
+    "recorder": ["minimal", "github", "host", "vocab", "recorder", "asif", "mainline"],
+    "lanes":    ["minimal", "session", "listen", "index", "mainline"],
+    "full":     ["*"]
+  },
+  "platforms": ["linux/amd64", "linux/arm64", "darwin/amd64", "darwin/arm64", "windows/amd64"]
+}

@@ -4,10 +4,16 @@ name: release assets
 # section as notes. This workflow then builds what a release ships from that tag and attaches it, so
 # nobody installs a hand-built binary or VSIX (ui-shell 356d73aa):
 #
-#   cockpit-<os>-<arch>[.exe]  built with the release's version in `cockpit version` (no "(devel)")
+#   cockpit-<preset>-<os>-<arch>[.exe]  one per released preset (minimal, recorder, lanes, full; ADR-033) and
+#                              platform, from the preset's checked-in main (cockpit/buildgen/catalog.json), with the
+#                              release's version in `cockpit version` (no "(devel)") and its preset in version --json
+#   cockpit-<os>-<arch>[.exe]  the same bytes as full, for this one release only, then dropped (ADR-033 section 5)
 #   kton-workbench.vsix        extension/, after its unit tests, with the tag as its version
 #   kton-recorder-<v>.vsix     recorder/positron, the recorder's own extension, with its own version (MH 15.12.)
 #   SHA256SUMS                 for all of the above
+#
+# After the assets, the job checks the recorder module's tag, recorder/<tag> on the same commit (AGENTS.md,
+# "Releasing"), by building the recorder preset outside the checkout from the two tags, as `cockpit build` does.
 #
 # workflow_dispatch rebuilds the assets of a release that exists (`--clobber` replaces them).
 
@@ -46,22 +52,43 @@ jobs:
         with:
           go-version-file: go.mod
 
-      - name: cockpit binaries, with the release's version
+      - name: cockpit binaries, one per preset and platform, with the release's version
         run: |
           set -eu
           mkdir -p "$DIST"
-          for t in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64; do
+          # The presets and where their mains are, and the platforms, come from the catalog, not from here.
+          go run ./cmd/buildgen mains > "$RUNNER_TEMP/mains"
+          platforms=$(go run ./cmd/buildgen platforms)
+          tab=$(printf '\t')
+          while IFS="$tab" read -r preset dir; do
+            # A main in another Go module (recorder/presets/…) is built in that module.
+            case "$dir" in
+              */presets/*) mod=${dir%%/presets/*}; pkg=./presets/${dir#*/presets/} ;;
+              *) mod=.; pkg=./$dir ;;
+            esac
+            for t in $platforms; do
+              os=${t%/*}; arch=${t#*/}; ext=""; [ "$os" = windows ] && ext=.exe
+              (cd "$mod" && CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build -trimpath \
+                -ldflags "-X github.com/kton-protocol/kton-cockpit/cockpit/cli.Version=$TAG" \
+                -o "$DIST/cockpit-$preset-$os-$arch$ext" "$pkg")
+            done
+            # The binary for this runner must say the tag, not "(devel)", and its preset.
+            "$DIST/cockpit-$preset-linux-amd64" version --json | tee /dev/stderr | python3 -I -c '
+          import json, sys
+          v = json.load(sys.stdin)
+          if v.get("cockpit") != sys.argv[1] or v.get("preset") != sys.argv[2]:
+              sys.exit("cockpit-%s-linux-amd64 says %s %s" % (sys.argv[2], v.get("cockpit"), v.get("preset")))
+          ' "$TAG" "$preset"
+          done < "$RUNNER_TEMP/mains"
+          # Today's unqualified names: full's bytes, for this one release, then dropped (ADR-033 section 5).
+          for t in $platforms; do
             os=${t%/*}; arch=${t#*/}; ext=""; [ "$os" = windows ] && ext=.exe
-            CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build -trimpath \
-              -ldflags "-X github.com/kton-protocol/kton-cockpit/cockpit/cli.Version=$TAG" \
-              -o "$DIST/cockpit-$os-$arch$ext" ./cmd/cockpit
+            cp "$DIST/cockpit-full-$os-$arch$ext" "$DIST/cockpit-$os-$arch$ext"
           done
           # Every binary must come from the clean tag: built from a modified tree, go stamps it.
           for b in "$DIST"/cockpit-*; do
             if go version -m "$b" | grep -E 'vcs.modified=true|\+dirty'; then echo "$b: built from a modified tree"; exit 1; fi
           done
-          # The binary for this runner must say the tag, not "(devel)".
-          "$DIST"/cockpit-linux-amd64 version | tee /dev/stderr | grep -F "$TAG"
 
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
@@ -97,3 +124,20 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release upload "$TAG" "$DIST"/* --clobber
+
+      # `cockpit build --with recorder` (and any preset with a unit of the recorder's module) outside a checkout
+      # requires github.com/kton-protocol/kton-cockpit/recorder at the release's version: the tag recorder/<tag>
+      # on the same commit (ADR-033 section 3, AGENTS.md "Releasing"). The assets are attached either way; this
+      # step fails the run when that tag is missing or elsewhere, and proves it builds the way a user's does.
+      - name: the recorder module's tag, built from the tags as cockpit build does
+        env:
+          GOPRIVATE: github.com/kton-protocol/kton-cockpit # straight from the repository: a fresh tag is not in the proxy yet
+        run: |
+          set -eu
+          git fetch --quiet origin "refs/tags/recorder/$TAG:refs/tags/recorder/$TAG" || { echo "::error::no tag recorder/$TAG: tag it on $TAG's commit and push it (AGENTS.md, Releasing)"; exit 1; }
+          if [ "$(git rev-list -n1 "recorder/$TAG")" != "$(git rev-list -n1 "$TAG")" ]; then
+            echo "::error::recorder/$TAG is not on $TAG's commit"; exit 1
+          fi
+          out=$RUNNER_TEMP/cockpit-recorder-from-tags
+          go run ./cmd/buildgen --preset recorder --version "$TAG" -o "$out"
+          "$out" version --json | grep -F "\"$TAG\""

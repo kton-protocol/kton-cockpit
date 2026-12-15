@@ -7,7 +7,7 @@
 // transcript_path and reason, the reply hookSpecificOutput.additionalContext, a turn in the transcript as
 // "type":"user"), and the command line always uses ClaudeAdapter. Everything else a program needs (how it
 // starts and resumes, where its transcript is, how it ends, which process is a panel, trust) is the Adapter;
-// Claude Code's is in claude.go. The module is never in cockpit/defaults: a binary links it (recorder/cmd/cockpit).
+// Claude Code's is in claude.go. The module is never in cockpit/defaults: a preset links it (the lanes preset, presets/lanes/cockpit; ADR-033).
 //
 // State of one instance lives in its home folder:
 //

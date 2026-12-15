@@ -8,6 +8,10 @@
 //
 // An embedder does not have to: it registers the backends and executors it wants, or none. The core
 // never imports this package. See PRINCIPLES.md at the repository root, principle 1.
+//
+// What a released cockpit holds is no longer this list: it is the catalog, cockpit/buildgen/catalog.json, whose
+// presets' mains are generated (ADR-033). This package stays for one release with its import list unchanged,
+// for embedders and for the repository's own test build (internal/devbuild/cockpit), and then goes.
 package defaults
 
 import (

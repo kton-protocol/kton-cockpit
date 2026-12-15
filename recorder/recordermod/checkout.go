@@ -62,6 +62,37 @@ func cmdCheckout(ctx context.Context, args []string) error {
 	return checkout(ctx, c, pos[0], o)
 }
 
+// cmdBaseOn is `cockpit recorder base-on <foton>`: a check-out of the step's inputs only (MH 15.12., F4 of the
+// demo test): the person changes them and reruns the step, and the rerun is based on this step (basedon.go,
+// rule 2: the version the check-out brought). A clash with a file changed here is decided as in a check-out.
+func cmdBaseOn(ctx context.Context, args []string) error {
+	resetUnread()
+	o, pos, err := parse("base-on", args)
+	if err != nil {
+		return err
+	}
+	if len(pos) != 1 || o.list || len(o.remove) > 0 {
+		return usage("base-on")
+	}
+	c, err := open(ctx)
+	if err != nil {
+		return err
+	}
+	defer c.Close()
+	root, err := repoRoot(ctx, c)
+	if err != nil {
+		return err
+	}
+	p, err := makePlan(ctx, c, pos[0], true)
+	if err != nil {
+		return err
+	}
+	for _, u := range notRead() {
+		fmt.Printf("%s; a step it holds that this one rests on is not brought\n", notReadLine(u))
+	}
+	return apply(ctx, c, root, p, o, "base-on")
+}
+
 func repoRoot(ctx context.Context, c *cockpit.Cockpit) (string, error) {
 	cfg, err := c.Config(ctx)
 	if err != nil {
@@ -464,15 +495,26 @@ func apply(ctx context.Context, c *cockpit.Cockpit, root string, p *plan, o *opt
 			if w.Action != "unchanged" {
 				written = append(written, w.To)
 			}
+			was := map[string]string{"unchanged": "same"}[w.Action]
 			if w.Action == "replaced" {
 				replaced = append(replaced, w.To)
+				// what --take replaced is kept until this check-out is put back (checkout --remove)
+				if h, err := fileHash(filepath.Join(saved, w.To)); err == nil {
+					if err := os.MkdirAll(wasDir(root), 0o755); err != nil {
+						return undo(err)
+					}
+					if err := copyFile(filepath.Join(saved, w.To), wasCopy(root, h)); err != nil {
+						return undo(fmt.Errorf("recorder "+verb+": keeping what %s was: %w", w.To, err))
+					}
+					was = h
+				}
 			}
 			from := f // the step the file came from: its group, or the step that produced it (restore)
 			if pl := p.files[w.Path]; pl != nil && pl.from != nil {
 				from = pl.from
 			}
 			step, tree := stepOf(ctx, root, from.ID)
-			manifest = append(manifest, entry{Path: w.Path, Step: step, Version: from.ID, Hash: w.Hash, When: when, Tree: tree, Call: from.Cmd, FeedAt: feedAt, By: []string{p.root.ID}})
+			manifest = append(manifest, entry{Path: w.Path, Step: step, Version: from.ID, Hash: w.Hash, When: when, Tree: tree, Call: from.Cmd, FeedAt: feedAt, By: []string{p.root.ID}, Was: was})
 			fmt.Printf("%-9s %s  (%s)\n", w.Action, w.Path, short(fid))
 		}
 	}
@@ -483,7 +525,7 @@ func apply(ctx context.Context, c *cockpit.Cockpit, root string, p *plan, o *opt
 	if err := writeManifest(root, append(old, manifest...)); err != nil {
 		return undo(err)
 	}
-	done := map[string]string{"checkout": "checked out", "restore": "restored the inputs of"}[verb]
+	done := map[string]string{"checkout": "checked out", "restore": "restored the inputs of", "base-on": "based on"}[verb]
 	if len(written) == 0 {
 		fmt.Printf("%s %s: every file was already here\n", done, p.root.ID)
 		return nil
@@ -493,8 +535,11 @@ func apply(ctx context.Context, c *cockpit.Cockpit, root string, p *plan, o *opt
 		return err
 	}
 	msg := fmt.Sprintf("checkout: imported foton %s (%s)", p.root.ID, p.root.Cmd)
-	if verb == "restore" {
+	switch verb {
+	case "restore":
 		msg = fmt.Sprintf("restore: what foton %s (%s) read", p.root.ID, p.root.Cmd)
+	case "base-on":
+		msg = fmt.Sprintf("base-on: the inputs of foton %s (%s), to change and rerun", p.root.ID, p.root.Cmd)
 	}
 	if len(p.order) > 1 {
 		msg += "\n\nwith the steps it rests on:"
@@ -865,6 +910,9 @@ func remove(ctx context.Context, c *cockpit.Cockpit, ids []string) error {
 	}
 	// What was run here on these bytes: those steps lose their input in this checkout.
 	for _, e := range drop {
+		if e.Was == "same" { // it stays: nothing here loses its input (a restored file does: kton-review N1 #691)
+			continue
+		}
 		for _, u := range users(ctx, c, e.Hash, true) {
 			if versions[u] || gone[u] {
 				continue
@@ -877,8 +925,22 @@ func remove(ctx context.Context, c *cockpit.Cockpit, ids []string) error {
 		}
 	}
 	var removed []string
+	putBack := map[string]bool{}
 	for _, e := range drop {
 		full := filepath.Join(root, e.Path)
+		switch {
+		case e.Was == "same": // it was here before with these bytes: the check-out wrote nothing, nothing goes
+			fmt.Printf("left      %s  (%s): it was here before the check-out\n", e.Path, short(e.Version))
+			continue
+		case strings.HasPrefix(e.Was, "sha256:"): // --take replaced it: what was here comes back
+			if err := copyFile(wasCopy(root, e.Was), full); err != nil {
+				return fmt.Errorf("recorder checkout --remove: %s cannot be put back as it was (%s): %w; nothing more was changed", e.Path, short(e.Was), err)
+			}
+			putBack[e.Was] = true // its copy goes once every file is back and the manifest says so
+			removed = append(removed, e.Path)
+			fmt.Printf("restored  %s  (as it was before %s)\n", e.Path, short(e.Version))
+			continue
+		}
 		if err := os.Remove(full); err != nil && !os.IsNotExist(err) {
 			return err
 		}
@@ -892,6 +954,14 @@ func remove(ctx context.Context, c *cockpit.Cockpit, ids []string) error {
 	}
 	if err := writeManifest(root, stay); err != nil {
 		return err
+	}
+	// A copy is shared by every replaced file that held its bytes: it goes when no entry left still needs it
+	// (kton-review F1 on #691).
+	for _, e := range stay {
+		delete(putBack, e.Was)
+	}
+	for h := range putBack {
+		os.Remove(wasCopy(root, h))
 	}
 	cfg, err := c.Config(ctx)
 	if err != nil {

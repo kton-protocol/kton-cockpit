@@ -174,7 +174,7 @@ var ReservedMethods = []string{
 
 // ReservedFeatures are the core's feature words (cockpit.Features, which cockpit's
 // TestFeatures_TheCoreWordsAreReserved keeps equal to this list). A module cannot declare one of them.
-var ReservedFeatures = []string{"say.batch", "say.stored-fields", "identity", "say.unless-said", "runs", "federation.pull"}
+var ReservedFeatures = []string{"say.batch", "say.stored-fields", "identity", "say.unless-said", "runs", "federation.pull", "publish.claims", "publish.heading"}
 
 // featureWord is the shape of a feature word: lowercase parts of letters, digits and dashes, joined by dots.
 var featureWord = regexp.MustCompile(`^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)*$`)

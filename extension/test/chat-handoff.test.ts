@@ -1,0 +1,317 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { HANDOFF_FRESH_MS, HANDOFF_POLL_MS, awaitHandedChat, chatWindow, handoffFiles, handoffName, openChatWhenReady, releasedName, releasedSince, takeHandoff, writeHandoff, writeReleased, type HandoffFiles } from "../src/sessions/chat-handoff.js";
+import type { Ticks } from "../src/sessions/chat-tab.js";
+
+function mem() {
+  const m = new Map<string, string>();
+  const f: HandoffFiles = { write: (n, t) => void m.set(n, t), read: (n) => m.get(n), remove: (n) => void m.delete(n) };
+  return { f, m };
+}
+function ticks(start = 1_000_000) {
+  let now = start;
+  let g: (() => void) | undefined;
+  const t: Ticks = { every: (_ms, h) => ((g = h), { stop: () => void (g = undefined) }), now: () => now };
+  return { t, step: (n = 1) => { for (let i = 0; i < n; i++) { now += HANDOFF_POLL_MS; g?.(); } }, stopped: () => g === undefined, now: () => now };
+}
+const settle = () => new Promise((r) => setImmediate(r));
+
+test("a hand-off file is named by the first 16 hex of the sha256 of the folder; a trailing slash is the same folder", () => {
+  assert.match(handoffName("/work/lane-a"), /^[0-9a-f]{16}\.json$/);
+  assert.equal(handoffName("/work/lane-a/"), handoffName("/work/lane-a"));
+  assert.notEqual(handoffName("/work/lane-b"), handoffName("/work/lane-a"));
+});
+
+test("a hand-off: read fresh once (it is deleted as it is read); stale after 120 s; none for another folder", () => {
+  const { f, m } = mem();
+  writeHandoff(f, { session: "s-a", id: "c0ffee", dir: "/work/lane-a" }, 1000);
+  assert.equal(takeHandoff(f, "/work/lane-b", 1000).kind, "none", "another folder has none");
+  assert.deepEqual(takeHandoff(f, "/work/lane-a", 1000 + HANDOFF_FRESH_MS), { kind: "fresh", h: { v: 1, session: "s-a", id: "c0ffee", dir: "/work/lane-a", at: 1000 } });
+  assert.equal(m.size, 0);
+  assert.equal(takeHandoff(f, "/work/lane-a", 1000).kind, "none", "used once");
+  writeHandoff(f, { session: "s-a", id: "c0ffee", dir: "/work/lane-a" }, 1000);
+  assert.deepEqual(takeHandoff(f, "/work/lane-a", 1001 + HANDOFF_FRESH_MS), { kind: "stale", why: "120 s old" });
+  assert.equal(m.size, 0, "a stale one is deleted too");
+  m.set(handoffName("/work/lane-a"), "{");
+  assert.deepEqual(takeHandoff(f, "/work/lane-a", 1000), { kind: "stale", why: "not readable" });
+  m.set(handoffName("/work/lane-a"), JSON.stringify({ v: 1, session: "s-a", id: "c0ffee", dir: "/work/other", at: 1000 }));
+  assert.deepEqual(takeHandoff(f, "/work/lane-a", 1000), { kind: "stale", why: "for another folder (/work/other)" });
+  writeHandoff(f, { session: "s-a", dir: "/work/lane-a", refused: "it is working" }, 1000);
+  assert.deepEqual(takeHandoff(f, "/work/lane-a", 1000), { kind: "fresh", h: { v: 1, session: "s-a", dir: "/work/lane-a", at: 1000, refused: true, why: "it is working" } });
+});
+
+test("hand-off files on disk: written through a temporary file and renamed, read back, removed", () => {
+  const root = mkdtempSync(join(tmpdir(), "handoff-"));
+  try {
+    const f = handoffFiles(join(root, "chat-handoff"));
+    const name = writeHandoff(f, { session: "s-a", id: "c0ffee", dir: "/work/lane-a" }, 5);
+    assert.deepEqual(readdirSync(join(root, "chat-handoff")), [name]);
+    assert.equal(takeHandoff(f, "/work/lane-a", 5).kind, "fresh");
+    assert.deepEqual(readdirSync(join(root, "chat-handoff")), []);
+    assert.equal(f.read("missing.json"), undefined);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("the new window: a hand-off there at its start opens the chat on the conversation id, once", async () => {
+  const { f } = mem();
+  const tk = ticks();
+  writeHandoff(f, { session: "s-a", id: "c0ffee", dir: "/work/lane-a" }, tk.now());
+  const opened: string[] = [];
+  const logs: string[] = [];
+  const w = awaitHandedChat({ folder: "/work/lane-a", files: f, open: async (id) => void opened.push(id), say: () => assert.fail(), log: (l) => logs.push(l), ticks: tk.t });
+  assert.equal(await w.done, "opened");
+  assert.deepEqual(opened, ["c0ffee"]);
+  assert.ok(tk.stopped());
+  assert.deepEqual(logs, ["chat hand-off for session s-a: opening its chat on c0ffee here"]);
+});
+
+test("the new window waits for the hand-off (every second, up to 120 s): found after a delay, it is used; a stale one on the way is ignored", async () => {
+  const { f, m } = mem();
+  const tk = ticks();
+  const opened: string[] = [];
+  const logs: string[] = [];
+  const w = awaitHandedChat({ folder: "/work/lane-a", files: f, open: async (id) => void opened.push(id), say: () => assert.fail(), log: (l) => logs.push(l), ticks: tk.t });
+  tk.step(5);
+  writeHandoff(f, { session: "s-a", id: "old", dir: "/work/lane-a" }, tk.now() - HANDOFF_FRESH_MS - 1000);
+  tk.step();
+  assert.equal(m.size, 0);
+  assert.ok(logs.includes("chat hand-off for /work/lane-a: 122 s old, removed and ignored"));
+  tk.step(10);
+  writeHandoff(f, { session: "s-a", id: "c0ffee", dir: "/work/lane-a" }, tk.now());
+  tk.step();
+  assert.equal(await w.done, "opened");
+  assert.deepEqual(opened, ["c0ffee"]);
+  assert.ok(tk.stopped());
+});
+
+test("the new window: no hand-off within 120 s, it stops looking and does nothing; a closing window stops it at once", async () => {
+  const { f } = mem();
+  const tk = ticks();
+  const w = awaitHandedChat({ folder: "/work/lane-a", files: f, open: async () => assert.fail(), say: () => assert.fail(), log: () => assert.fail(), ticks: tk.t });
+  tk.step(HANDOFF_FRESH_MS / HANDOFF_POLL_MS - 1);
+  assert.ok(!tk.stopped());
+  tk.step();
+  assert.equal(await w.done, "none");
+  assert.ok(tk.stopped());
+  const tk2 = ticks();
+  const w2 = awaitHandedChat({ folder: "/work/lane-a", files: f, open: async () => assert.fail(), say: () => assert.fail(), log: () => undefined, ticks: tk2.t });
+  w2.stop();
+  assert.equal(await w2.done, "none");
+  assert.ok(tk2.stopped());
+});
+
+test("the new window: a refused hand-off stops the wait and says why in one line; no chat", async () => {
+  const { f } = mem();
+  const tk = ticks();
+  const said: string[] = [];
+  const w = awaitHandedChat({ folder: "/work/lane-a", files: f, open: async () => assert.fail(), say: (x) => void said.push(x), log: () => undefined, ticks: tk.t });
+  tk.step(3);
+  writeHandoff(f, { session: "s-a", dir: "/work/lane-a", refused: "it is working, try again when it's idle" }, tk.now());
+  tk.step();
+  assert.equal(await w.done, "refused");
+  assert.deepEqual(said, ["This session could not be opened here: it is working, try again when it's idle."]);
+  assert.ok(tk.stopped());
+});
+
+test("the new window: no open command set, it looks once only; a hand-off found is used up and logged, no chat; no folder: nothing", async () => {
+  const { f, m } = mem();
+  const tk = ticks();
+  const logs: string[] = [];
+  const w = awaitHandedChat({ folder: "/work/lane-a", files: f, open: undefined, say: () => assert.fail(), log: (l) => logs.push(l), ticks: tk.t });
+  assert.equal(await w.done, "none");
+  assert.ok(tk.stopped());
+  writeHandoff(f, { session: "s-a", id: "c0ffee", dir: "/work/lane-a" }, tk.now());
+  const w2 = awaitHandedChat({ folder: "/work/lane-a", files: f, open: undefined, say: () => assert.fail(), log: (l) => logs.push(l), ticks: tk.t });
+  assert.equal(await w2.done, "failed");
+  assert.equal(m.size, 0);
+  assert.deepEqual(logs, ["chat hand-off for session s-a: no chat open command is set in this window; no chat opened"]);
+  assert.equal(await awaitHandedChat({ folder: undefined, files: f, open: undefined, say: () => undefined, log: () => undefined, ticks: tk.t }).done, "none");
+});
+
+test("the new window: an open command that throws is logged, nothing else", async () => {
+  const { f } = mem();
+  const tk = ticks();
+  writeHandoff(f, { session: "s-a", id: "c0ffee", dir: "/work/lane-a" }, tk.now());
+  const logs: string[] = [];
+  const w = awaitHandedChat({ folder: "/work/lane-a", files: f, open: async () => { throw new Error("command not found"); }, say: () => assert.fail(), log: (l) => logs.push(l), ticks: tk.t });
+  assert.equal(await w.done, "failed");
+  await settle();
+  assert.deepEqual(logs, ["chat hand-off for session s-a: opening its chat on c0ffee here", "chat hand-off for session s-a: the chat did not open: command not found"]);
+});
+
+test("the new window: a fresh hand-off (opening or refused) tells the window it is a chat window, before it is used; none: it is still waiting", async () => {
+  const { f } = mem();
+  const tk = ticks();
+  const seen: string[] = [];
+  const w = awaitHandedChat({ folder: "/work/lane-a", files: f, open: async () => void seen.push("open"), say: () => undefined, log: () => undefined, onHanded: () => seen.push("handed"), ticks: tk.t });
+  assert.equal(w.waiting(), true);
+  tk.step(2);
+  assert.deepEqual(seen, []);
+  writeHandoff(f, { session: "s-a", id: "c0ffee", dir: "/work/lane-a" }, tk.now());
+  tk.step();
+  assert.equal(await w.done, "opened");
+  assert.deepEqual(seen, ["handed", "open"]);
+  assert.equal(w.waiting(), false);
+  writeHandoff(f, { session: "s-a", dir: "/work/lane-a", refused: "busy" }, tk.now());
+  let refused = 0;
+  const w2 = awaitHandedChat({ folder: "/work/lane-a", files: f, open: undefined, say: () => undefined, log: () => undefined, onHanded: () => refused++, ticks: tk.t });
+  assert.equal(await w2.done, "refused");
+  assert.equal(refused, 1);
+  assert.equal(awaitHandedChat({ folder: "/work/lane-b", files: f, open: undefined, say: () => undefined, log: () => undefined, onHanded: () => assert.fail(), ticks: tk.t }).waiting(), false, "no open command: it looked once and is not waiting");
+});
+
+/** A fake clock whose sleep moves it on, and a process list where the chat's process shows after `runsUntilResume` runs. */
+function opening(o: { extension?: string; installed?: boolean; commandAfter?: number; resumeOnRun?: number; settleMs?: number }) {
+  let now = 0;
+  const steps: string[] = [];
+  const logs: string[] = [];
+  const said: string[] = [];
+  let runs = 0;
+  let pids: number[] = [];
+  const procs = { pids: () => pids, argv: (p: number) => (p === 4242 ? ["agent", "--resume", "c0ffee-1234-5678"] : undefined) };
+  const r = openChatWhenReady({
+    id: "c0ffee-1234-5678",
+    session: "s-a",
+    extension: o.extension ?? "",
+    activate: async (x) => (steps.push(`activate ${x}`), o.installed ?? true),
+    command: "agent.open",
+    commands: async () => (steps.push(`commands@${now}`), now >= (o.commandAfter ?? 0) ? ["other", "agent.open"] : ["other"]),
+    run: async () => {
+      runs++;
+      steps.push(`run@${now}`);
+      if (runs === (o.resumeOnRun ?? 1)) pids = [4242];
+    },
+    log: (l) => logs.push(l),
+    say: (t) => said.push(t),
+    procs,
+    timings: { settleMs: o.settleMs ?? 3000 },
+    sleep: async (ms) => void (now += ms),
+    now: () => now,
+  });
+  return { r, steps, logs, said, runs: () => runs };
+}
+
+test("opening a handed chat: the agent extension is activated before anything, the open command is waited for, the settle delay passes, then it runs once and the chat resumes", async () => {
+  const x = opening({ extension: "agent.ext", commandAfter: 1500 });
+  assert.equal(await x.r, "resumed");
+  assert.deepEqual(x.steps, ["activate agent.ext", "commands@0", "commands@500", "commands@1000", "commands@1500", "run@4500"]);
+  assert.deepEqual(x.logs, [
+    "chat hand-off for session s-a: activating agent.ext",
+    "chat hand-off for session s-a: agent.ext is active",
+    "chat hand-off for session s-a: the command agent.open is registered (after 1500 ms)",
+    "chat hand-off for session s-a: waiting 3000 ms for the agent extension to settle",
+    "chat hand-off for session s-a: running agent.open on c0ffee-1234-5678",
+    "chat hand-off for session s-a: the chat resumed c0ffee-1234-5678 (process 4242)",
+  ]);
+  assert.deepEqual(x.said, []);
+  // no settle delay set, no extension set: run as soon as the command is there
+  const y = opening({ settleMs: 0 });
+  assert.equal(await y.r, "resumed");
+  assert.deepEqual(y.steps, ["commands@0", "run@0"]);
+});
+
+test("opening a handed chat: no process resumes it within 20 s, it asks once more; a second miss says so in one line", async () => {
+  const x = opening({ resumeOnRun: 2 });
+  assert.equal(await x.r, "resumed");
+  assert.equal(x.runs(), 2);
+  assert.ok(x.logs.includes("chat hand-off for session s-a: the chat did not resume on the first try: asking again"));
+  assert.deepEqual(x.steps.filter((s) => s.startsWith("run")), ["run@3000", "run@23000"]);
+  assert.deepEqual(x.said, []);
+  const y = opening({ resumeOnRun: 99 });
+  assert.equal(await y.r, "not resumed");
+  assert.equal(y.runs(), 2, "never a third time");
+  assert.deepEqual(y.said, ["The chat did not resume c0ffee-1; open it from the chat's history."]);
+});
+
+test("opening a handed chat: an agent extension not installed, or a command never registered within 60 s: nothing runs, one line says so", async () => {
+  const x = opening({ extension: "agent.ext", installed: false });
+  assert.equal(await x.r, "no extension");
+  assert.deepEqual(x.steps, ["activate agent.ext"]);
+  assert.ok(x.logs.includes("chat hand-off for session s-a: agent.ext is not installed in this window; no chat opened"));
+  assert.deepEqual(x.said, ["The chat did not resume c0ffee-1; open it from the chat's history."]);
+  const y = opening({ commandAfter: Infinity });
+  assert.equal(await y.r, "no command");
+  assert.equal(y.runs(), 0);
+  assert.equal(y.steps.at(-1), "commands@60000");
+  assert.deepEqual(y.said, ["The chat did not resume c0ffee-1; open it from the chat's history."]);
+});
+
+test("the released marker: written beside the hand-off, counts for the same session from the hand-off's time on; a new hand-off for the folder removes it", () => {
+  const { f, m } = mem();
+  assert.equal(releasedName("/work/lane-a"), handoffName("/work/lane-a").replace(/\.json$/, ".released.json"));
+  writeHandoff(f, { session: "s-a", id: "c0ffee", dir: "/work/lane-a" }, 1000);
+  assert.equal(releasedSince(f, "/work/lane-a", "s-a", 1000), false, "none written");
+  writeReleased(f, { session: "s-a", dir: "/work/lane-a" }, 1500);
+  assert.equal(releasedSince(f, "/work/lane-a", "s-a", 1000), true);
+  assert.equal(releasedSince(f, "/work/lane-a", "s-b", 1000), false, "another session");
+  assert.equal(releasedSince(f, "/work/lane-a", "s-a", 2000), false, "a release before this hand-off");
+  assert.equal(releasedSince(f, "/work/lane-b", "s-a", 1000), false, "another folder");
+  writeHandoff(f, { session: "s-a", id: "c0ffee", dir: "/work/lane-a" }, 3000);
+  assert.equal(m.has(releasedName("/work/lane-a")), false, "cleaned up by the next hand-off");
+  m.set(releasedName("/work/lane-a"), "{");
+  assert.equal(releasedSince(f, "/work/lane-a", "s-a", 0), false, "unreadable: not released");
+});
+
+test("the opening window's chat window writes the released marker (logged)", () => {
+  const { f } = mem();
+  const logs: string[] = [];
+  const cw = chatWindow({ files: f, openFolder: async () => undefined, kill: () => undefined, log: (l) => logs.push(l), now: () => 4000 });
+  cw.released({ session: "s-a", dir: "/work/lane-a" });
+  assert.equal(releasedSince(f, "/work/lane-a", "s-a", 4000), true);
+  assert.deepEqual(logs, [`session s-a: released marker for the second window written (chat-handoff/${releasedName("/work/lane-a")})`]);
+});
+
+test("opening a handed chat: a process that already resumes the conversation here (a restored tab) is the chat: the command does not run", async () => {
+  const logs: string[] = [];
+  let runs = 0;
+  const r = await openChatWhenReady({
+    id: "c0ffee", session: "s-a", extension: "", activate: async () => true, command: "agent.open", commands: async () => ["agent.open"],
+    run: async () => void runs++, log: (l) => logs.push(l), say: () => assert.fail(),
+    procs: { pids: () => [17075], argv: () => ["agent", "--resume", "c0ffee"] },
+    timings: { settleMs: 0 }, sleep: async () => undefined, now: () => 0,
+  });
+  assert.equal(r, "already open");
+  assert.equal(runs, 0);
+  assert.equal(logs.at(-1), "chat hand-off for session s-a: the chat is already open here (process 17075, a restored tab)");
+});
+
+test("the reopen race: the restored tab's process appears, ends, the opening window hands back and writes the marker; the delayed open is skipped, on the first try and on the retry", async () => {
+  for (const when of ["settle", "retry"] as const) {
+    const { f } = mem();
+    let now = 10_000;
+    const host = chatWindow({ files: f, openFolder: async () => undefined, kill: () => undefined, log: () => undefined, now: () => now });
+    host.handOff({ session: "s-a", id: "c0ffee", dir: "/work/lane-a" });
+    const t = takeHandoff(f, "/work/lane-a", now);
+    assert.ok(t.kind === "fresh" && "id" in t.h);
+    const at = t.kind === "fresh" ? t.h.at : 0;
+    let pids: number[] = [];
+    const logs: string[] = [];
+    const runs: number[] = [];
+    let slept = 0;
+    const r = await openChatWhenReady({
+      id: "c0ffee", session: "s-a", extension: "", activate: async () => true, command: "agent.open", commands: async () => ["agent.open"],
+      run: async () => void runs.push(now), log: (l) => logs.push(l), say: () => undefined,
+      handedBack: () => releasedSince(f, "/work/lane-a", "s-a", at),
+      procs: { pids: () => pids, argv: () => ["agent", "--resume", "c0ffee"] },
+      sleep: async (ms) => {
+        now += ms;
+        slept++;
+        // the settle delay (or, for "retry", the first resume wait): the restored tab's process runs, its tab is closed, the session handed back
+        if ((when === "settle" && slept === 1) || (when === "retry" && slept === 3)) {
+          pids = [17075];
+          pids = [];
+          host.released({ session: "s-a", dir: "/work/lane-a" });
+        }
+      },
+      now: () => now,
+    });
+    assert.equal(r, "handed back", when);
+    assert.equal(runs.length, when === "settle" ? 0 : 1, when);
+    assert.equal(logs.at(-1), "chat hand-off for session s-a: the session was handed back meanwhile; no chat opened");
+  }
+});

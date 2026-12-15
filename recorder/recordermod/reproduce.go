@@ -27,6 +27,11 @@ type reproStep struct {
 	Cmd     string   `json:"cmd"`
 	Result  string   `json:"result"` // same, differs, could-not-run, skipped
 	Differs []string `json:"differs,omitempty"`
+	// Normalized are the outputs that gave other bytes but the same once the project's own normaliser
+	// (Normalizer, tools/nonmem/normalize-nonmem.sh) took out what changes from run to run: NONMEM's dates,
+	// times and licence lines. The step is then same; --sign leaves it, it signs byte-identical steps only.
+	Normalized []string `json:"normalized,omitempty"`
+	Normalizer string   `json:"normalizer,omitempty"`
 	// Recorded is the recorded hash of each output that differs (path → sha256:…), so a frontend can compare
 	// the recorded bytes with the rerun's under the folder the answer names (kton-review #644).
 	Recorded map[string]string `json:"recorded,omitempty"`
@@ -83,6 +88,9 @@ func cmdReproduce(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	if err := bringEnvironment(root, into); err != nil {
+		return err
+	}
 	if !o.json {
 		fmt.Printf("reproducing %s (%s) into %s\n", short(p.root.ID), p.root.Cmd, into)
 	}
@@ -110,6 +118,8 @@ func cmdReproduce(ctx context.Context, args []string) error {
 		switch {
 		case len(s.Differs) > 0:
 			line += "  · differs: " + strings.Join(s.Differs, ", ")
+		case len(s.Normalized) > 0:
+			line += "  · the same after " + s.Normalizer + ": " + strings.Join(s.Normalized, ", ")
 		case s.Reason != "":
 			line += "  · " + s.Reason
 		}
@@ -220,6 +230,15 @@ func reproduce(ctx context.Context, c *cockpit.Cockpit, p *plan, into string) []
 		f := p.fotons[id]
 		s := reproStep{ID: id, Cmd: f.Cmd, RestsOn: append([]string{}, deps[id]...)}
 		s.Result, s.Differs, s.Tool, s.Reason = reproduceStep(ctx, c, f, deps[id], result, madeBy, into)
+		if s.Result == "differs" {
+			s.Differs, s.Normalized = normalizeOutputs(ctx, c, f, s.Differs, into)
+			if len(s.Normalized) > 0 {
+				s.Normalizer = normalizer
+			}
+			if len(s.Differs) == 0 {
+				s.Result = "same"
+			}
+		}
 		for _, fl := range f.Files {
 			if fl.Role == cockpit.RoleOut && slices.Contains(s.Differs, fl.Path) {
 				if s.Recorded == nil {

@@ -126,8 +126,9 @@ type ChainPosition struct {
 	// expects this: the missing statement may live in another source, and adding a source can only
 	// resolve more. It says the view was partial, not that anything is wrong.
 	Unresolved int `json:"unresolved,omitempty"`
-	// HeadSigner is the keyid the record of Prev names as its signer, when Prev is a claim (not the seed)
-	// whose record the head was read with. Warning is set when that record does not verify under the key
+	// HeadSigner is the keyid of a key whose signature on the record of Prev verifies (the signing key's own,
+	// else a trusted key), when Prev is a claim (not the seed) whose record the head was read with; never the
+	// keyid the record declares, which no signature backs, and "" when no trusted key verifies it. Warning is set when that record does not verify under the key
 	// that signed this claim: Prev is another writer's head (SPEC §8.5). It says so and decides nothing:
 	// the claim is signed and stored as any other. A batch sets it on the first claim of each scope only.
 	HeadSigner string `json:"headSigner,omitempty"`
@@ -477,7 +478,7 @@ func (c *Cockpit) Say(ctx context.Context, in SayRequest) (*SayResult, error) {
 		}
 		registryPaths = append(registryPaths, written...)
 	}
-	_, persistWarning, recordsPending, perr := persistStrictWarned(ctx, cfg, registryPaths, "claim: "+in.Template+" on "+in.Subject)
+	_, persistWarning, recordsPending, perr := persistStrictWarned(ctx, cfg, registryPaths, ClaimMessage(r, in.Template, in.Subject, in.Fields))
 	tr.Mark("persist (commit, push)")
 	pending, err := PendingIfBusy(perr, "the claim "+claimID)
 	if err != nil {
@@ -524,9 +525,10 @@ func (c *Cockpit) Say(ctx context.Context, in SayRequest) (*SayResult, error) {
 			Length: head.ChainLength, Heads: head.Heads, Unresolved: head.Unresolved,
 		}
 		var other bool
-		out.Chain.HeadSigner, other = headSignerOf(head, chain.Scope, chain.Prev, signKey)
+		trusted, _ := binaries.TrustKeys(cfg, "") // a tier that cannot be read verifies no signer: headSigner ""
+		out.Chain.HeadSigner, other = headSignerOf(head, chain.Scope, chain.Prev, signKey, trusted)
 		if other {
-			out.Chain.Warning = otherWriterWarning(in.Scope, chain.Prev, out.Chain.HeadSigner, waitingOn)
+			out.Chain.Warning = otherWriterWarning(in.Scope, chain.Prev, out.Chain.HeadSigner, declaredSignerOf(head, chain.Prev), waitingOn)
 		}
 		out.Chain.Branch, out.Chain.Seeded = dflt.Branch, dflt.Seeded
 	}

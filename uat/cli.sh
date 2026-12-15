@@ -20,7 +20,8 @@ refused() { local what="$1"; shift; if "$@" >/dev/null 2>&1; then echo "  FAIL: 
 step()    { printf '\n== %s ==\n' "$*"; }
 show()    { printf '$ %s\n' "$*"; "$@"; }
 
-go build -o "$WORK/bin/cockpit" ./cmd/cockpit
+# The build the tests run: cockpit/defaults and cockpit/tool (cmd/cockpit is the minimal preset, ADR-033).
+go build -o "$WORK/bin/cockpit" ./internal/devbuild/cockpit
 export PATH="$WORK/bin:$PATH"
 
 # participant <name> — a repo whose origin is github.com/kton-uat/<name>; its pushes go to a local

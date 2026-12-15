@@ -439,7 +439,7 @@ func (r *Repo) cockpitCmd(t *testing.T, args ...string) *exec.Cmd {
 	t.Helper()
 	bin := filepath.Join(r.Bin, "cockpit")
 	if _, err := os.Stat(bin); err != nil {
-		build := exec.Command("go", "build", "-o", bin, "./cmd/cockpit")
+		build := exec.Command("go", "build", "-o", bin, "./internal/devbuild/cockpit")
 		build.Dir = cockpitRoot(t)
 		if out, berr := build.CombinedOutput(); berr != nil {
 			t.Fatalf("building the cockpit: %v\n%s", berr, out)

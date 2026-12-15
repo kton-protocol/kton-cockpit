@@ -465,10 +465,22 @@ func Ensure(ctx context.Context, cfg *config.Config) (*Daemon, error) {
 			// A configuration that asks for more memory than the daemon was started with restarts
 			// it on the same store; one that asks for less leaves it, so two configurations never
 			// take turns restarting it.
-			if want, _, _ := Wanted(cfg, dir); !config.MemoryAbove(want, l.MemoryOrDefault()) {
+			// Only while nothing uses it (claimIdle, held through the restart): a daemon serving other queries is
+			// kept, and the raise waits for a start when it is unused (cockpit-runtime, 15.12.: no daemon that
+			// answers is replaced under the asks it serves).
+			want, from, _ := Wanted(cfg, dir)
+			if !config.MemoryAbove(want, l.MemoryOrDefault()) {
 				migrateRestart(ctx, cfg.Raw.Execution.EngineOrDefault(), dir, &l)
 				return d, d.schema(ctx, true)
 			}
+			idle, ok := d.claimIdle(ctx)
+			if !ok {
+				deferredOnce(fmt.Sprintf("cockpit: the index daemon runs with %s and %s asks for %s; other queries use it, so it is "+
+					"restarted with %s once it is unused (or `cockpit index stop` now)\n", l.MemoryOrDefault(), from, want, want))
+				migrateRestart(ctx, cfg.Raw.Execution.EngineOrDefault(), dir, &l)
+				return d, d.schema(ctx, true)
+			}
+			defer idle()
 		}
 	}
 	return start(ctx, cfg, dir, image)

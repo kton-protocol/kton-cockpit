@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/hex"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -127,8 +128,9 @@ func TestSayBatch_AnotherWritersHeadIsNamedOncePerScope(t *testing.T) {
 }
 
 // The case the dry run met: the head is another checkout's claim, held only by that checkout's registry (a
-// federation source here), so the claim is held waiting for it. The warning names the other writer's key and
-// says the predecessor it waits for is that writer's.
+// federation source here), so the claim is held waiting for it. The warning names the keyid the other writer's
+// record declares, as declared and not verified (no trusted key verifies it), and says the predecessor it
+// waits for is that writer's.
 func TestSay_AHeldClaimSaysItWaitsOnTheOtherWritersHead(t *testing.T) {
 	_, theirs, scope, head := sourceHeldScope(t)
 	theirPub, err := os.ReadFile(strings.TrimSuffix(theirs.Key(testrepo.SessionID+"-claims"), ".key") + ".pub")
@@ -145,9 +147,14 @@ func TestSay_AHeldClaimSaysItWaitsOnTheOtherWritersHead(t *testing.T) {
 	if res.WaitingOn != scope || res.Chain == nil || res.Chain.Prev != head {
 		t.Fatalf("want the claim held, chained onto the source's head: %+v", res)
 	}
-	if res.Chain.HeadSigner != theirID || !strings.Contains(res.Chain.Warning, "keyid "+theirID) ||
+	// Their key is in no trust tier here: no key verifies the head, so headSigner names none, and the warning
+	// names their keyid only as the record declares it, not verified (kton-review on #696).
+	if res.Chain.HeadSigner != "" {
+		t.Errorf("headSigner names only a verified key; an untrusted writer's declared keyid %s is none: got %q", theirID, res.Chain.HeadSigner)
+	}
+	if !strings.Contains(res.Chain.Warning, "another key (declared keyid "+theirID+", not verified)") ||
 		!strings.Contains(res.Chain.Warning, "waits for its predecessor "+head+", the other writer's") {
-		t.Errorf("want a warning naming the other writer and the predecessor it waits for: %+v", res.Chain)
+		t.Errorf("want a warning naming the other writer's declared keyid, not verified, and the predecessor it waits for: %+v", res.Chain)
 	}
 
 	b, err := New(Start{}).SayBatch(context.Background(), SayBatchRequest{Claims: []SayRequest{
@@ -194,5 +201,68 @@ func TestSay_AChildScopePerWriterNamesNoOtherWriter(t *testing.T) {
 		if c := say("review-lane-a", "lane-a"); c == nil || c.Scope != theirs.ID || c.Warning != "" {
 			t.Errorf("lane-a into its own child: %+v", c)
 		}
+	}
+}
+
+// A batch onto the head of another writer whose key is in no trust tier: no key verifies the head, so
+// headSigner names none, and the batch's one warning names the keyid the head declares, as declared and not
+// verified (kton-review on #701).
+func TestSayBatch_AnUntrustedWritersHeadIsNamedByItsDeclaredKeyID(t *testing.T) {
+	r, _, _, lane := twoWritersScope(t)
+	subject := "sha256:" + strings.Repeat("f", 64)
+	theirs := sayAsIn(t, subject, "lane-a")
+	// lane-a stays in the keyring but leaves the trust tiers: its claim is the head, and no trusted key signed it.
+	raw := r.Config(t).Raw
+	raw.Trust.Tiers = slices.DeleteFunc(raw.Trust.Tiers, func(tier string) bool { return tier == "lanes" })
+	r.WriteConfig(t, raw)
+
+	one := func(step string) SayRequest {
+		return SayRequest{Subject: subject, Template: "working-on", Scope: "review", Fields: map[string]string{"step": step}}
+	}
+	res, err := New(Start{}).SayBatch(context.Background(), SayBatchRequest{Claims: []SayRequest{one("a"), one("b")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c0 := res.Claims[0].Chain
+	if c0 == nil || c0.Prev != theirs.ClaimID || res.Claims[0].WaitingOn != "" {
+		t.Fatalf("the batch chains onto lane-a's head, which the own registry holds: %+v", res.Claims[0])
+	}
+	if c0.HeadSigner != "" {
+		t.Errorf("headSigner names only a verified key; the untrusted writer's declared keyid %s is none: got %q", lane, c0.HeadSigner)
+	}
+	if !strings.Contains(c0.Warning, "another key (declared keyid "+lane+", not verified)") {
+		t.Errorf("want the warning naming lane-a's declared keyid, not verified: %+v", c0)
+	}
+	if w := res.Claims[1].Chain.Warning; w != "" {
+		t.Errorf("the second claim chains onto the batch's own: want no warning, got %q", w)
+	}
+}
+
+// A batch held waiting for another writer's head, which only a federation source holds: the held claim's
+// warning, rewritten to say what it waits for, still names the keyid the head declares, as declared and not
+// verified (kton-review on #701).
+func TestSayBatch_AHeldClaimsWarningNamesTheDeclaredKeyID(t *testing.T) {
+	_, theirs, scope, head := sourceHeldScope(t)
+	theirPub, err := os.ReadFile(strings.TrimSuffix(theirs.Key(testrepo.SessionID+"-claims"), ".key") + ".pub")
+	if err != nil {
+		t.Fatal(err)
+	}
+	theirID := keyIDOfPub(t, string(theirPub))
+	subj := "sha256:" + strings.Repeat("c", 64)
+	b, err := New(Start{}).SayBatch(context.Background(), SayBatchRequest{Claims: []SayRequest{
+		{Subject: subj, Template: "working-on", Scope: "review", Fields: map[string]string{"step": "x", "by-session": "s"}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := b.Claims[0]
+	if c.WaitingOn != scope || c.Chain == nil || c.Chain.Prev != head {
+		t.Fatalf("want the claim held, chained onto the source's head: %+v", c)
+	}
+	if c.Chain.HeadSigner != "" {
+		t.Errorf("headSigner names only a verified key; an untrusted writer's declared keyid %s is none: got %q", theirID, c.Chain.HeadSigner)
+	}
+	if !strings.Contains(c.Chain.Warning, "another key (declared keyid "+theirID+", not verified)") ||
+		!strings.Contains(c.Chain.Warning, "waits for its predecessor "+head+", the other writer's") {
+		t.Errorf("want the held claim's warning naming the other writer's declared keyid, not verified, and the predecessor it waits for: %+v", c.Chain)
 	}
 }

@@ -26,6 +26,7 @@ func commandList() []module.Command {
 		{Name: "help", Usage: ": these lines", Run: cmdHelp},
 		{Name: "story", Usage: "<file> [--json]: the steps that made or read this file, what each is based on, its description and rationale, and per input the version used and the version here", Run: cmdStory},
 		{Name: "checkout", Usage: "<foton> [--inputs-only] [--keep P]… [--take P]… | --list [--json] | --remove <foton>…: bring a step with the steps it rests on, list what came from where, or put steps back (one commit each)", Run: cmdCheckout},
+		{Name: "base-on", Usage: "<foton> [--keep P]… [--take P]…: bring what a step read and the steps it rests on, not what it wrote, to change and rerun it; the rerun is based on it (like a child step in improve); checkout --remove puts it back", Run: cmdBaseOn},
 		{Name: "restore", Usage: "<foton|file> [--json] [--keep P]… [--take P]…: put back what a step read, each input missing or different here as the step read it (--json: what it would bring, writes nothing)", Run: cmdRestore},
 		{Name: "reproduce", Usage: "<foton> [--into DIR] [--sign] [--json]: rerun the step and every step it rests on, bottom up, in a folder of its own (never here), and say per step same, differs, could-not-run (the tool) or skipped; --sign reruns each same-bytes step as a run folder where cockpit run runs and signs a reproduces claim for what gives the same bytes there", Run: cmdReproduce},
 		{Name: "open", Usage: "<path>@<foton>: the file as that step recorded it, fetched and checked, read-only outside the checkout; prints its absolute path", Run: cmdOpen},
@@ -36,7 +37,7 @@ func commandList() []module.Command {
 }
 
 // Features are the recorder's feature words: story, reproduce (with --sign), record on.
-var Features = []string{"recorder.story", "recorder.reproduce", "recorder.reproduce.sign", "recorder.record"}
+var Features = []string{"recorder.story", "recorder.reproduce", "recorder.reproduce.sign", "recorder.record", "recorder.baseon"}
 
 func init() {
 	commands = commandList()

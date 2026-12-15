@@ -1,0 +1,20 @@
+PREFIX nk:   <https://kton.dev/v/>
+PREFIX th:   <https://kton.dev/v/threads/>
+PREFIX lab:  <https://kton.dev/v/lab/>
+PREFIX dct:  <http://purl.org/dc/terms/>
+PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+# Messages addressed to one key (to = $TO, the label of the key that signs; plain --bind), on open and closed
+# threads (?closed): unhandled first, then newest first. ?handled = the addressee has said something on that
+# thread after this message.
+SELECT ?c ?kind ?thread ?from ?when ?handled ?closed ?text WHERE {
+  ?c lab:to $TO ; nk:predicate ?kind ; nk:signer ?s ; dct:created ?when .
+  { ?c nk:about ?thread . ?thread nk:predicate th:opens } UNION { ?c lab:thread ?thread }
+  OPTIONAL { ?s rdfs:label ?from }
+  OPTIONAL { ?c lab:text ?text }
+  BIND (EXISTS { ?x nk:predicate th:closes ; nk:about ?thread } AS ?closed)
+  # handled: the addressee's latest claim on the thread is newer than this message; one grouped lookup per thread
+  OPTIONAL { SELECT ?thread (MAX(?hw) AS ?lastByTo) WHERE {
+      { ?h nk:about ?thread } UNION { ?h lab:thread ?thread }
+      ?h nk:signer ?hs ; dct:created ?hw . ?hs rdfs:label $TO } GROUP BY ?thread }
+  BIND (COALESCE(?lastByTo > ?when, false) AS ?handled)
+} ORDER BY ?handled DESC(?when)

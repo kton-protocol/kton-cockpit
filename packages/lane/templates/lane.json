@@ -1,0 +1,16 @@
+{
+  "name": "lane",
+  "target": "either",
+  "predicate": "https://kton.dev/v/lane/lane",
+  "replace": "previous",
+  "note": "A lane: the subject is the lane's IRI, chosen by whoever sets the lane up (for example urn:kton:lane:<name>). session is the session's name in the session module; key the key id the lane signs with (16 hex); branch the git branch it writes on; rules the scope (seed id) that holds its listen rules; areas comma-separated area names (a name holds no comma), a thread opened in one of them is the lane's; state closed ends the lane, absent means open. A changed lane is a new claim that replaces the previous one.",
+  "fields": {
+    "session": {"type": "string", "required": true},
+    "key": {"type": "string", "required": true},
+    "branch": {"type": "string", "required": true},
+    "rules": {"type": "ref", "required": false},
+    "areas": {"type": "string", "required": true},
+    "state": {"type": "enum", "required": false, "values": ["open", "closed"]},
+    "note": {"type": "string", "required": false}
+  }
+}

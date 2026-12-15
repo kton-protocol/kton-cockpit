@@ -60,8 +60,12 @@ func TestACheckOutByThePublishersIDUsesTheRecordItIsHereAs(t *testing.T) {
 	if err := remove(ctx, c, []string{publisher}); err != nil {
 		t.Fatalf("remove by the publisher's id: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(r.Root, "data/in.csv")); err == nil {
-		t.Error("data/in.csv is still here after --remove")
+	// data/in.csv was here with these bytes before the check-out, so it stays; the manifest forgets it
+	if es, _ := readManifest(r.Root); len(es) != 0 {
+		t.Errorf("the manifest still lists %+v after --remove", es)
+	}
+	if _, err := os.Stat(filepath.Join(r.Root, "data/in.csv")); err != nil {
+		t.Error("data/in.csv, here before the check-out, went with --remove")
 	}
 }
 

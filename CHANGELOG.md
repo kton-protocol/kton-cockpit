@@ -4,6 +4,34 @@
 
 ### Added
 
+- **A step's words in its foton's commit** (SPEC §7.9, SPEC §7.4, MH 15.12.): `publish` takes `claims` about the
+  foton it records (Go `PublishRequest.Claims` of `PublishClaim{template, fields, scope, as, expectTemplate,
+  expectPredicate, expectRevision, unlessSaid}`, MCP `cockpit_publish`'s `claims`, serve's `publish`,
+  `publish --claim TEMPLATE --set FIELD=VALUE …`), checked before anything runs or is written, signed as one batch
+  once the foton is stored, and committed in the foton's commit: a step is two commits, its files and then its
+  foton with its description, rationale and any other claim about it (before: one more commit per say or batch).
+  One commit is not possible while locators name the files' commit. The answer's `claims` answer them in order; a
+  refusal once the foton is stored names it as the refusal's new field `foton`. Feature word `publish.claims`.
+  Both commits of a step are headed by its words (MH 15.12.): `files: <words>` and `kton: <words>` (were
+  `publish: <cmd>` and `foton: <cmd>`), the words being the first claim's first line (cut at 72 characters) and
+  the other claims below as `<template> of this step:` blocks; without words, `files: <cmd>` / `kton: <cmd>`.
+  The caller may name the heading: `heading` (Go `PublishRequest.Heading`, MCP/serve/JSON `heading`, `publish --heading
+  TEXT`), its first line escaped and cut at 72 characters; every claim is then a block of the body. Feature word
+  `publish.heading`.
+
+- **Neutral conversation packages: threads@1, decisions@1, lane@1, member@1**
+  ([ADR-035](docs/decisions/adr-035-lanes-and-decisions-are-neutral-packages-over-threads.md), SPEC §8.11): sources in
+  `packages/`, predicates under `https://kton.dev/v/<package>/`, no person, company or workgroup in them. threads@1 is
+  the neutral revision of the threads package (`opens` … `closes`, `reviews`; queries `messages`, `answers`,
+  `threads`, `thread`, `addressed`; `lists` stays in its team's own package); decisions@1 brings
+  `proposes`/`decides`/`withdraws`, one control of kind decision (`decide`) and a `withdraw` control of kind record,
+  and the queries `proposals`, `decides`, `open` (`TIER`; a named `decider` alone decides) and `decided`
+  (`byDecider`); lane@1 brings the lane claim (`replace: previous`) and `lanes`, `lane` (`SESSION` or `KEY`),
+  `routes` (`AREA`, whole names: a clash is two rows, a gap none) and `new-for` (what is new for a lane, from its
+  claim's areas and key); member@1 brings the member claim, the read list for recorder users, counted only about
+  its own signer, and `members`, `member` (`KEY`). Each README lists the columns. They read
+  only their own predicates. Sources in `packages/<name>/`, the builds sealed with the kton-cockpit package key `f0e3240cff7089ab` beside them in
+  `packages/<name>@1/` (as listen's): threads `fe5e01c3…`, decisions `8c860c9a…`, lane `758de84f…`, member `435734c0…`.
 - **Plankton goes to main** ([ADR-034](docs/decisions/adr-034-plankton-goes-to-main.md), SPEC §5.4, SPEC §9.8,
   SPEC §12.1): with `persist.records` (`{"branch": "main"}`, default `main`) every record a branch checkout
   persists also goes to the plankton branch of the bound remote, with no merge: the module `mainline`
@@ -19,6 +47,23 @@
   `cockpit.PersistRecords`, `cockpit.SendRecords`, `cockpit.CopyRecords` and `cockpit.CopyRecordBlobs` (the union and the
   blob copy are the core's; the module opens no kernel store), and the optional backend port `backend.RefWriter` (`Base`,
   `Write`, `Unshared`), which the git backend implements.
+- **Modules chosen at build time: the catalog, presets, one generator** ([ADR-033](docs/decisions/adr-033-modules-chosen-at-build-time.md),
+  phase 1; SPEC §6, SPEC §6.3). `cockpit/buildgen/catalog.json` lists every unit (name, import path, Go module,
+  needs) and the presets `minimal` (git, local, container), `recorder` (+ recorder, asif, mainline), `lanes`
+  (+ session, listen, index, mainline, and vocab and packages, which listen needs) and `full` (every unit; `ray` is named and not
+  buildable until ADR-036's module is built). The presets' mains are generated from it and checked in: `cmd/cockpit`
+  (minimal), `presets/lanes/cockpit` (in the root module, with `cockpit/sessionmod`) and
+  `recorder/presets/{recorder,full}/cockpit` (in the recorder's Go module); `go generate ./cockpit/buildgen` writes them and a test fails when one differs.
+  `cockpit build [--preset P] [--with a,b] [--without c] [--file F] [-o FILE] [--version V] [--from DIR] [--goos/--goarch]`
+  (the `build` module, in `full`) and `go run ./cmd/buildgen …` (the same from a checkout) build any combination
+  in a temporary directory, check what the binary says it holds, and only then put it at `-o` (a rename, so a
+  failed build leaves the cockpit that was there); refusals `build.unknown`, `build.needs`,
+  `build.nogo`, `build.check`. Go: `cockpit/buildgen` (`Load`, `Resolve`, `Build`, `Check`).
+- **`version --json` says the preset and the modules** (SPEC §6): `preset` (`custom` when a build changed it) and
+  `modules` (sorted), absent for a hand-written main; the text form adds `preset <name>: <modules>`. A build
+  generated outside a checkout says the checkout's commit as `revision` (`modified` with `+dirty`). `features` is
+  unchanged.
+
 - **A scope per branch, opt-in** ([ADR-031](docs/decisions/adr-031-a-scope-per-branch.md), SPEC §8.5, SPEC §8.7,
   SPEC §8.9, SPEC §12.1, SPEC §12.7): with `claims.defaultScope: "branch"` in `cockpit.config.json`, a claim that names no scope goes
   into the scope `branch/<b>` of the branch written on (`repo.branch`, else the branch checked out), found as any
@@ -45,6 +90,20 @@
 - **kton v0.5.7** (plankton, nekton, kton; root and `recorder/`): `vocab.Reproduces`, `vocab.QualifiesAs` and
   `vocab.ConventionTerms()` (the IRIs the cockpit wrote already), and kton SPEC §9's reproduction claim (subject,
   reproducedBy, level, and at L1 normalizer). No validity, store-format or API change the cockpit meets.
+- **The release: one binary per preset** (ADR-033 section 5): `cockpit-<preset>-<os>-<arch>` for `minimal`,
+  `recorder`, `lanes` and `full` on the five platforms, built from the checked-in mains, each saying the tag and its
+  preset in `version --json`. The unqualified `cockpit-<os>-<arch>` is **going**: in this release it is the same
+  bytes as `full` (a superset of the binary it named before, so nobody loses a command), and the release after drops
+  it; pick a preset. The recorder's Go module is tagged `recorder/vX.Y.Z` on the same commit as each release
+  (AGENTS.md, Releasing), and release.yml checks it by building the recorder preset from the tags.
+- **`go install …/cmd/cockpit` installs the `minimal` preset** (ADR-033 section 3): git, local and container, no
+  github, index, listen, packages, tool, push, anchor or material. For what it installed before, install a preset
+  binary (`full` holds all of it) or `cockpit build --with …`. The repository's own tests, examples, `uat/cli.sh` and
+  the extension's e2e build `internal/devbuild/cockpit` (cockpit/defaults and cockpit/tool, the combination
+  `cmd/cockpit` was).
+- **`cockpit/defaults`** stays for one release with its import list unchanged, for embedders; the catalog is the
+  source of what a build holds. Then it goes.
+
 - **asif** (MH 15.12., ADR-014, SPEC §10.4): the cockpit's tool shim is called asif. The dispatcher is
   `cockpit asif serve`, the binary `cockpit-asif` (`cmd/cockpit-asif`; no release or install script built
   `cmd/cockpit-shim`, so the directory moved with the name), the Go package `cockpit/asif` (was
@@ -73,11 +132,35 @@
 
 ### Fixed
 
+- **A head's signer is the key that verifies, not the keyid it declares** (SPEC §8.5): `say`'s `chain.headSigner`
+  was built from the keyids the head record's signatures declare, which no signature backs, so a head another key
+  signed that declared the signing key's own keyid was named as the own key's, and a declared colleague's keyid
+  as theirs. `headSigner` now names only a key whose signature verifies (the signing key's own, else a trusted
+  key from `trust.tiers`), and is empty when none does; the warning then says `another key (declared keyid <x>,
+  not verified)` (`TestReview696_HeadSignerIsNotTheDeclaredKeyID`,
+  `TestSay_AHeadATrustedColleagueSignedNamesThatKey`, kton-review on #696).
+- **A git source read cut off by its context keeps its clone** (SPEC §12.7): when a read's context ended while it
+  checked the source's clone (a listener's pass stopped at its deadline), the failed check was taken for a clone
+  that is not this source and the clone was removed with its numbering (`.seq`). The next read numbered the
+  source under a new epoch, so `ask feed` from a cursor read all of it again as renumbered and a listener started
+  at a cursor ran none of its claims (`TestListen_PullsGitSourcesOnItsOwn`, flaky under load). Such a read now
+  fails and leaves the clone alone.
 - **A query queued on the index daemon lock returns when its context ends** (SPEC §12.4; kton-review F1 on #681):
   while one query waits for a busy daemon under the daemon lock (up to 3, or 15, minutes), another waited in the
   lock until that wait was over, whatever its own timeout. The lock is now waited for only while the query's
   context lasts. Tests now also pin that a query that gives up leaves the busy daemon alone, and that a daemon on a
   new port is found there and not replaced.
+- **No restart of the index daemon under the asks it serves; one build per view** (SPEC §12.4): a flush before a
+  build or between its steps restarted the daemon whenever its write-ahead log was over the threshold, under the
+  other asks' requests, cutting their answers off and dropping their writes, whose builds were then done again;
+  and asks that came together each built the same view (cockpit-runtime, 15.12., ai1: a window's four startup
+  asks, the log past 1 GB within minutes, an `optimize` of 1-2 minutes per round, 7 minutes per ask). Now a
+  restart takes `busy.lock` exclusively and is made only while no request is in flight and no other process
+  builds; otherwise a flush is put off below 1.5 times its threshold, and above it waits up to 2 minutes for the
+  requests in flight to end. A memory raise waits for an unused daemon (stderr says so once). A view's build takes
+  a per-view lock, and an ask that waited for it reads the view built. A request waits for a restart only while
+  its context lasts, and one the daemon dropped waits for the restart without holding `busy.lock`. The "5998m" in `flush.log` is the one-off
+  `optimize`'s memory for a 2.8 GB log, not the daemon's.
 - **A busy index daemon is waited for, not replaced** (SPEC §12.4): a daemon that did not answer a query's 2 s ping
   was removed (`rm -f`) and started again, so one long query, or a log still being replayed, got the daemon replaced
   by the next ask, the new one replayed the unflushed write-ahead log, and asks hung or timed out (cockpit-runtime,
@@ -123,6 +206,14 @@
 
 ### Changed
 
+- **Commit messages carry the claims' text** (SPEC §12.1, MH 15.12.): the subject lines are unchanged
+  (`claim: <template> on <subject>`, `claims: N said in one batch`); a commit that carries claims
+  has their text as its body: a claim's string fields as given (not the identity field), one block per claim in a
+  batch (`<template> on <subject>:`) and in a step's commits (`<template> of this step:`). Every line of the text is
+  escaped (`termsafe.Graphic`) and indented by two spaces, so it can neither drive a terminal reading `git log` nor
+  form a trailer (`Co-authored-by:`); the command in a step's subject line is escaped likewise. Applies to `say`, `say --batch`, serve's
+  `say` and `say/batch`, MCP `cockpit_say`, the listener's claims and a ray's provenance claim.
+
 - **ktonpkg is pinned at v0.12.1** (was v0.12.0; root and `recorder/`): a composition's `tree` may say what it
   `count`s (closed set: `waiting`), and `ui list` passes it through with the tree; a package using it was refused
   by the strict decode before (ui-shell).
@@ -141,6 +232,51 @@
   `nk:row`, the graph descriptions (`nk:ClaimGraph`, `nk:claims`, `nk:unscoped`, `nk:source`, `nk:LoadedGraph`,
   `nk:loadedAt`, `nk:path`, `nk:loadedAs`) and which terms are the kernel's; SPEC §12.7's rule template needs
   `on` and `value`, plus `workflow` and `hole` or `action`.
+
+## v0.5.35 — 2026-12-15
+
+v0.5.34 with the session module as main has it, for a window that must never start a session itself. Only
+`recorder/sessionmod` changes: it is main's `cockpit/sessionmod` at 1b98e584, file for file. kton stays pinned at
+v0.5.6, ktonpkg at v0.12.0. Each change was reviewed by kton-review in its PR.
+
+### Added
+
+- `KTON_SESSION_NO_START`: a cockpit in a window never starts a session; the handover refuses at once too (#654).
+- A session home's env, for tmux starts and for the window that opens a session; its `HOME` is where claude's
+  transcripts and trust are read (#655).
+
+### Fixed
+
+- A turn that ends on an API error (`StopFailure`) frees the session (#639).
+
+## v0.5.34 — 2026-12-15
+
+v0.5.33 plus #697 only, for a window that opens sessions from the session tree: a session's node in the tree
+carries its folder (`dir`), as `session open` answers it, so a window can open it at the click. The session module
+is in `recorder/sessionmod` in this line (on main it moved to `cockpit/sessionmod`). kton stays pinned at v0.5.6,
+ktonpkg at v0.12.0. Reviewed by kton-review (#697).
+
+### Added
+
+- The session tree's session nodes carry their folder, `dir` (#697).
+
+## v0.5.33 — 2026-12-15
+
+Fixes on top of v0.5.32, nothing else of main: v0.5.32 kept a busy daemon, but an ask that built or patched a view
+still restarted the daemon to flush its log under the asks it served, so their answers were cut off and their
+builds redone (7 minutes per startup ask in one window). Now no restart of an answering daemon, for a flush or a
+memory raise, happens while a request is in flight or another build runs: below 1.5× the flush threshold the flush
+is put off, above it the flush waits for the requests in flight to end; a request that meets a restart waits for
+it, out of flight, while its context lasts. Concurrent asks for one view build it once (#689). A caller queued on
+the daemon lock returns when its context ends (#688). A git source read cut off by its context keeps its clone, so
+a listener no longer skips that source's claims as renumbered (#693). SPEC §12.4. kton stays pinned at v0.5.6,
+ktonpkg at v0.12.0. Reviewed by kton-review.
+
+### Fixed
+
+- The index daemon is never restarted under the requests it serves; one build per view (SPEC §12.4, #689).
+- A caller queued on the daemon lock returns when its context ends (SPEC §12.4, #688).
+- A git source read cut off by its context keeps its clone and numbering (#693).
 
 ## v0.5.32 — 2026-12-15
 

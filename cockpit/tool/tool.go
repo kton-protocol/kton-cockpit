@@ -1,5 +1,5 @@
 // Package tool is the cockpit's first module (ADR-015): tool packages, one environment class per
-// program. Importing it links the module; the public binary does (cmd/cockpit), and a build without it
+// program. Importing it links the module; the full preset does (ADR-033), and a build without it
 // behaves as before, with plain `cockpit install` taking tool packages.
 //
 // This is the skeleton (ADR-015 step T1): the module registers, `cockpit install` hands it the

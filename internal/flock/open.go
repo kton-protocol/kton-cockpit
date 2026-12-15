@@ -34,6 +34,12 @@ func TryLock(path string) (unlock func(), held bool, err error) {
 	return take(path, true, false)
 }
 
+// TryShared takes a shared lock on path if no one holds it exclusively, without waiting: held is true when
+// someone does. A request to the index daemon uses it to wait for a restart only while its context lasts.
+func TryShared(path string) (unlock func(), held bool, err error) {
+	return take(path, false, false)
+}
+
 func take(path string, exclusive, wait bool) (func(), bool, error) {
 	for {
 		f, err := open(path)

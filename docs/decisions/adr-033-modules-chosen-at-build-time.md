@@ -110,6 +110,7 @@ held to the same rules; MH's decision names no preset for them beyond `full` (op
 | `packages` | `cockpit/workflowmod` (registers `module.Module{Name: "packages"}`): workflows, rays, the jobs journal | module | installed workflows |
 | `tool`, `push` | `cockpit/tool`, `cockpit/pushmod` | module | tool packages; `claims.allowedModules` |
 | `build` | `cockpit/buildmod` (new, section 3) | module | nothing (it touches no repository) |
+| `mainline` | `cockpit/mainlinemod` (ADR-034): every record to the plankton branch as it is created | module | `persist.records` (off until configured) |
 | `asif` | `cockpit/asif` + the command `cockpit asif` (today `cockpit/cli/asifcmd.go`; renamed from `toolshim`/`shim` by #667) | module | `shims` (as today) |
 | `ray` | backend-neutral rays (cleanup decision 9), ADR-036 (accepted 15.12.); needs `packages` and `vocab` | module | `ray` (ADR-036) |
 
@@ -270,9 +271,9 @@ The released presets (MH, 15.12.):
 | preset | modules | released |
 |---|---|---|
 | `minimal` | core (`git`, `local`, `container`) | yes |
-| `recorder` | core + `recorder` + `asif` + `ray` (+ `packages`, `vocab`, which `ray` needs; ADR-036) | yes |
-| `lanes` | core + `session` + `listen` + `index` (+ `vocab`, `packages`, which `listen` needs) | yes |
-| `full` | every unit in the catalog: the above + `asif`, `github`, `host`, `anchor`, `material`, `tool`, `push`, `build` | yes |
+| `recorder` | core + `recorder` + `asif` + `ray` + `mainline` (+ `packages`, `vocab`, which `ray` needs; ADR-036) | yes |
+| `lanes` | core + `session` + `listen` + `index` + `mainline` (+ `vocab`, `packages`, which `listen` needs) | yes |
+| `full` | every unit in the catalog: the above + `asif`, `github`, `host`, `anchor`, `material`, `tool`, `push`, `build`, `mainline` | yes |
 
 No preset carries both the recorder and the session module except `full`: a recorder user never gets lanes parts
 and a lane never carries the recorder. `standard`, `session` and `ktonwatch` are not presets: today's
@@ -405,7 +406,7 @@ The moves are cockpit-runtime's to plan and make (none before this ADR is accept
 - **`cockpit/defaults`** stays, for embedders and for one release, with its import list unchanged; its doc names
   the catalog as the source; then it goes. The core still never imports it.
 - **`cmd/cockpit`** becomes the generated `minimal` main (section 3).
-- **`cockpit/cli/shimcmd.go`** moves into the `asif` module; `cockpit/cli` no longer imports `cockpit/toolshim`, so
+- **`cockpit/cli/asifcmd.go`** moves into the `asif` module; `cockpit/cli` no longer imports `cockpit/asif`, so
   `minimal` and `lanes` carry neither it nor `cockpit/toolcall` (section 1).
 - **`recorder/cmd/cockpit`** (the session build) goes in the PR that adds `recorder/presets/recorder/cockpit`; its
   binary was already called `cockpit`. `recorder/install.sh` installs the released `cockpit-recorder-<os>-<arch>` (or

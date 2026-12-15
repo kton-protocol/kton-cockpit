@@ -1,0 +1,14 @@
+{
+  "name": "opens",
+  "target": "either",
+  "predicate": "https://kton.dev/v/threads/opens",
+  "note": "A new thread; its claim id is the thread. area names where it is routed (a reader matches it against the lanes' areas). window is an ISO 8601 duration after which an owner's silence makes the thread stale; the reader computes staleness. ref is an outside reference: <repo>@<40-hex commit>, never a branch name.",
+  "fields": {
+    "title": {"type": "string", "required": true},
+    "area": {"type": "string", "required": true},
+    "text": {"type": "string", "required": false},
+    "why": {"type": "string", "required": false},
+    "window": {"type": "string", "required": false},
+    "ref": {"type": "string", "required": false}
+  }
+}

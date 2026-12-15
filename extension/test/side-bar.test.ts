@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { readFileSync } from "node:fs";
 import { programAsTyped } from "../src/host-actions.js";
-import { tabPickItem, accessibilityLabel, actionPick, assignSlots, badgeOf, buildTree, confirmPick, offeredActs, SideBar, SLOT_COUNT, treeDeclOf, type PickItem, type PlacedTree, type SlotView, type TreeAct, type TreeRows } from "../src/side-bar.js";
+import { sessionDir, tabPickItem, accessibilityLabel, actionPick, assignSlots, badgeOf, buildTree, confirmPick, offeredActs, SideBar, SLOT_COUNT, treeDeclOf, type PickItem, type PlacedTree, type SlotView, type TreeAct, type TreeRows } from "../src/side-bar.js";
 import type { HostBackend, HostConfig, HostRunResult } from "../src/host-actions.js";
 import { HostSources, type Clock } from "../src/host-sources.js";
 
@@ -553,4 +553,34 @@ test("a session moved (a tab closed, a take ended): a tree naming its session co
   state = "busy";
   await other.sb.refreshSessions();
   assert.equal(other.last()?.nodes[0]?.description, "idle", "a tree without a session column is not read again");
+});
+
+test("a session's folder on its row: a dir, cwd or folder column with an absolute path; none otherwise", () => {
+  assert.equal(sessionDir({ session: "s-a", dir: "/work/lane-a" }), "/work/lane-a");
+  assert.equal(sessionDir({ session: "s-a", cwd: "/work/lane-b" }), "/work/lane-b");
+  assert.equal(sessionDir({ session: "s-a", dir: "lane-a", folder: "/work/lane-c" }), "/work/lane-c");
+  assert.equal(sessionDir({ session: "s-a", path: "/work/lane-a" }), undefined);
+});
+
+test("a tree whose question answers no rows says so: one line 'Nothing here for <name>', never a blank view (a tree with rows has no such line: the sync test)", async () => {
+  const b = bar({ rows: () => [] });
+  await b.sb.sync();
+  await tick();
+  assert.deepEqual(b.last()?.nodes.map((n) => [n.id, n.label]), [["slot0:empty", "Nothing here for me"]]);
+});
+
+test("a tree that asks a question says 'Reading…' until its first answer, never blank", async () => {
+  let release: (v: unknown) => void = () => undefined;
+  const gate = new Promise((r) => (release = r));
+  const b = bar({ rows: () => [] });
+  const orig = b.sources.answer.bind(b.sources);
+  b.sources.answer = (async (...a: Parameters<typeof orig>) => (await gate, orig(...a))) as typeof b.sources.answer;
+  const synced = b.sb.sync();
+  await tick();
+  assert.deepEqual(b.last()?.nodes.map((n) => n.label), ["Reading…"]);
+  release(undefined);
+  await synced;
+  await tick();
+  await tick();
+  assert.deepEqual(b.last()?.nodes.map((n) => n.label), ["Nothing here for me"]);
 });
