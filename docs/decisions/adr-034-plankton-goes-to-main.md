@@ -37,8 +37,10 @@ round one push was rejected and succeeded on the redo. A fresh clone of main rea
 no duplicates. Two users publishing the same run from the same commit gave identical payloads, so one foton with
 **two** signatures on main, both verifying; a plain file copy would have dropped one. Only identical payloads
 co-sign: the kernel's union keeps the stored payload of a twin and drops an envelope whose payload differs, without
-an error (kton #361). Locators name the branch commit, so the same run recorded on two branches is two twins with
-different payloads, not one co-signed foton.
+an error (kton #361). Today's publish keeps locators beside the signed payload, as `kton-locator/v1` material, so
+the same run published on two branches has one payload and co-signs on main, each branch's locators carried beside
+it (found while building, #672). Differing twins arise only from older records that carry locators in the signed
+bytes.
 
 ## Decision
 
@@ -51,8 +53,8 @@ different payloads, not one co-signed foton.
    1. fetches the plankton branch and takes its base commit and its `.kton/plankton` into a temporary directory;
    2. adds every record of this checkout's store that the base lacks **through the plankton kernel's union**
       (`Registry.Add`, `CarryMaterial`), never by copying files, so a co-signature of an identical payload is
-      kept. For a twin whose payload differs (the same run recorded on another branch, its locators naming that
-      branch's commit) the first on the plankton branch wins: its payload and signer stay, the later envelope does
+      kept, with each branch's locator material carried beside it. For a twin whose payload differs (an older record
+      carrying its locators in the signed bytes) the first on the plankton branch wins: its payload and signer stay, the later envelope does
       not reach it. Each branch's own store keeps its own record, and readers reach it through a source naming that
       branch;
    3. commits onto the base without checking it out, with only `.kton/plankton` paths (and item 3's blobs) changed;
@@ -132,7 +134,10 @@ remote before the branch's files are shared; their locators name commits not yet
 
 ## Consequences
 
-- Main holds every branch's fotons without a merge (of twins, the first); branches hold their nekton, kept notes and work files.
+- A checkout on the plankton branch itself receives other branches' records there, so it fetches and merges before
+  its own push, as any git checkout whose branch others write; a co-signed record file changed on both sides can
+  conflict there. The writer never pushes from the plankton branch (its own push is the records push).
+- Main holds every branch's fotons without a merge (of differing twins, the first); branches hold their nekton, kept notes and work files.
 - A second ref is written; the guard still binds first, the remote is the bound `origin` and the ref comes
   from the configuration.
 - ADR-031's merge consequences are gone (#652 rewrote ADR-031 to MH's model and removed its merge test);

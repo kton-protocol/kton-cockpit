@@ -3,7 +3,7 @@ title: "Modules chosen at build time: a catalog, presets, one generator, preset 
 type: "decision"
 project: "kton-cockpit"
 date: 2026-12-15
-status: "proposed"
+status: "accepted"
 tags: [architecture, modules, build, release, recorder]
 ---
 
@@ -11,7 +11,14 @@ tags: [architecture, modules, build, release, recorder]
 
 ## Status
 
-Proposed 2026-12-15. Ordered by MH (15.12., kton-coordination 37e76522), whose decision this ADR carries out and
+Accepted by MH 2026-12-15 with the recommended answers (kton-coordination c9bcdac2): the recorder Go module is
+tagged `recorder/vX.Y.Z` with each release; today's unqualified asset is `full` for one release, then dropped;
+`github`, `host`, `anchor`, `material`, `tool`, `push` and `build` are only in `full`; the core is git + local +
+container; an unknown configuration key is refused by `doctor` and warned about elsewhere, not refused at load.
+cockpit-runtime's points, decided by MH the same day: A, the recorder's long-running part runs in the one cockpit
+server (7843eaae, a); B, the cockpit runs under tool names for kton-call (72c72b96, a: a preset lists its tool
+names, the release and installs make the links, `version --json` lists them); C, recording only in repositories
+that configure it (d3844c08, b). Proposed 2026-12-15. Ordered by MH (15.12., kton-coordination 37e76522), whose decision this ADR carries out and
 does not reopen:
 
 1. One program, always called `cockpit`. Every capability beyond reading and writing plankton and nekton is a
@@ -455,7 +462,7 @@ The moves are cockpit-runtime's to plan and make (none before this ADR is accept
 - **A temporary main for the release builds too:** one path for everything, but a build outside the checkout loses
   vcs stamping and needs the network for every release; checked-in mains avoid both.
 
-## Open questions for MH
+## Open questions for MH (answered 15.12., see Status)
 
 1. **The recorder as its own Go module.** Tag `recorder/vX.Y.Z` with every release (as proposed), or fold
    `recorder/` into the root Go module (one module, one tag, no placeholder requirement; the root then carries the
