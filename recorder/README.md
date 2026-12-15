@@ -29,7 +29,7 @@ NONMEM 7.5 via `nmfe75`, bbi, PsN and pharmpy; Positron's Ark kernel over WSL.
 | `r/ktonrec/` | R package: writes `TASK` after each top-level command (status `err` when `geterrmessage()` changed — Ark reports `ok` even after errors), `SOURCE` for `source()`/`sys.source()`, `ENV` (R home, library paths, the working directory as the project), `VARS` (global variables a command created or changed: name, class, shape). |
 | `r/kton-trace.R`, `r/Rprofile-kton.R` | Load `ktonrec` without installing it; the profile is what Positron's `R_PROFILE_USER` points to. |
 | `r/kton-R` | Starts R or radian under the recorder. |
-| `positron/` | Positron extension: writes where each executed piece of code came from (`onDidExecuteCode`: file, lines; Quarto cells only name the file) into `positron-exec.jsonl`; command "kton: Open observations in a panel". `pack.py` builds the `.vsix`. |
+| `positron/` | Positron extension (kton-recorder), the recorder's UI: writes where each executed piece of code came from (`onDidExecuteCode`: file, lines; Quarto cells only name the file) into `positron-exec.jsonl`; recording on/off, the story editor, publish, reproduce; calls the recorder verbs when `version --json` lists them (`recorderverbs.js`). `pack.py` builds the `.vsix`; CI installs it in code-server 4.96.4; a release carries it. |
 | `shimtest/` | Tests of the shim (build with gcc, run scenarios, check the log). |
 | `demo/` | `run_demo.sh` (Python stand-in session), `run_r_demo.sh` (real R). |
 
@@ -54,8 +54,13 @@ settings (`~/.positron-server/data/Machine/settings.json`, the "Remote [WSL: …
 }
 ```
 
-and install the extension into the WSL server:
-`~/.positron-server/bin/<commit>/bin/positron-server --install-extension ~/.local/share/kton/kton-recorder-0.0.1.vsix`.
+and install the extension (the recorder's UI: recording on/off, the story editor, publish, reproduce) into the
+WSL server, either the one `install.sh` built or `kton-recorder-<v>.vsix` from a release:
+`~/.positron-server/bin/<commit>/bin/positron-server --install-extension ~/.local/share/kton/kton-recorder-<v>.vsix`.
+With a cockpit that has the recorder verbs (`install.sh` builds it; `cockpit version --json` lists
+`recorder.reproduce` and `recorder.record`), recording a folder also runs `cockpit recorder record on` there,
+and reproducing a published file runs `cockpit recorder reproduce`; with an older or the stock cockpit the
+extension keeps its own ways.
 A changed `kernel.env` applies after "Developer: Reload Window", not after a console restart.
 Put the same three variables into `terminal.integrated.env.linux` for terminals.
 

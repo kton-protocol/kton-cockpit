@@ -110,6 +110,26 @@ jobs:
           grep -E "^(ok|FAIL)" /tmp/recorder-test.log
           echo "no skips"
 
+      # The recorder's own extension (recorder/positron, kton-recorder) stays its UI (MH 15.12.): every script
+      # parses, its unit tests pass, it packs, and the VSIX installs in code-server 4.96.4 (Positron's base).
+      - name: recorder extension, checks, pack and install
+        working-directory: cockpit/recorder/positron
+        run: |
+          set -eu
+          for f in *.js media/*.js; do node --check "$f"; done
+          node newrun.test.js
+          node recorderverbs.test.js
+          vsix=$(python3 pack.py)
+          v=$(python3 -c 'import json; print(json.load(open("package.json"))["version"])')
+          unzip -p "$vsix" extension/package.json | grep -F "\"version\": \"$v\""
+          cd "$RUNNER_TEMP"
+          curl -fsSL -o cs.tgz https://github.com/coder/code-server/releases/download/v4.96.4/code-server-4.96.4-linux-amd64.tar.gz
+          echo "b3f9025d00f2cdf61caf83945ef7225d4a3eb576c4c007e45868f45713e39c8e  cs.tgz" | sha256sum -c -
+          tar xzf cs.tgz
+          cs=code-server-4.96.4-linux-amd64/bin/code-server
+          "$cs" --extensions-dir ext --user-data-dir data --install-extension "$vsix"
+          "$cs" --extensions-dir ext --user-data-dir data --list-extensions --show-versions | grep -Fx "kton.kton-recorder@$v"
+
   examples:
     name: the examples
     # Its own job, beside the suite rather than after it: the two share nothing, and the examples

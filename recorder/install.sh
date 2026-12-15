@@ -2,7 +2,7 @@
 # Builds the recorder and installs it under $PREFIX (default ~/.local):
 #   $PREFIX/lib/kton/libktontrace.so   the shim (LD_PRELOAD)
 #   $PREFIX/bin/ktonwatch              the watcher (ktonwatch serve)
-#   $PREFIX/bin/cockpit                the cockpit (publish, say, ask) the observations are documented with
+#   $PREFIX/bin/cockpit                the cockpit (publish, say, ask, recorder …) the observations are documented with
 #   $PREFIX/share/kton/r/              kton-trace.R, ktonrec/, Rprofile-kton.R
 #   $PREFIX/share/kton/python/         ktonrec.py: command boundaries for the Python console;
 #                                      ktonpharmpy.py: what a pharmpy session derived from what
@@ -30,8 +30,9 @@ put "$ROOT/.build/kton-call" "$PREFIX/bin/kton-call"; chmod +x "$PREFIX/bin/kton
 put "$ROOT/.build/kton-repro" "$PREFIX/bin/kton-repro"; chmod +x "$PREFIX/bin/kton-repro"
 mkdir -p "$PREFIX/share/kton/stubs"
 for t in nmfe74 nmfe75 nmfe76 execute vpc bootstrap scm sse bbi; do ln -sfn "$PREFIX/bin/kton-call" "$PREFIX/share/kton/stubs/$t"; done
-# the cockpit itself, so that "publish" from the observations has a verb to call
-(cd "$ROOT/.." && go build -o "$ROOT/.build/cockpit" ./cmd/cockpit)
+# the cockpit itself, so that "publish" from the observations has a verb to call: the stock cockpit with the
+# recorder's modules (recorder/cmd/cockpit), so the extension finds the recorder verbs (cockpit recorder …)
+(cd "$ROOT" && go build -o "$ROOT/.build/cockpit" ./cmd/cockpit)
 put "$ROOT/.build/cockpit" "$PREFIX/bin/cockpit"; chmod +x "$PREFIX/bin/cockpit"
 mkdir -p "$PREFIX/share/kton/r"
 rm -rf "$PREFIX/share/kton/r.new.$$" && cp -r "$ROOT/r" "$PREFIX/share/kton/r.new.$$"
