@@ -568,8 +568,8 @@ func (c *Cockpit) Publish(ctx context.Context, in PublishRequest) (*PublishResul
 		pending        *Pending // the commit met the repository's lock (store.busy)
 		recordsPending *Pending // what the plankton branch still lacks (ADR-034)
 		committed      bool
-		said      *SayBatchResult
-		claimsErr error
+		said           *SayBatchResult
+		claimsErr      error
 	)
 	if len(claims) > 0 {
 		for _, p := range claims {
