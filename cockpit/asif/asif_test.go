@@ -1,4 +1,4 @@
-package toolshim
+package asif
 
 import (
 	"context"
@@ -28,7 +28,7 @@ const shimImage = "oci://alpine@sha256:d9e853e87e55526f6b2917df91a2115c36dd7c696
 // Nothing the shim sends is trusted: a path that could leave the staging directory is refused
 // before anything is staged or run (ADR-014, section 8, D1). So is a tool no shim configures, and a call
 // collected by another collector than the configured one.
-func TestShim_ACallThatCouldLeaveTheStagingDirectoryIsRefused(t *testing.T) {
+func TestAsif_ACallThatCouldLeaveTheStagingDirectoryIsRefused(t *testing.T) {
 	c := shimRepo(t, map[string]config.Shim{"cp": {Collector: "files", Image: shimImage}})
 	file := func(p string) []CallFile { return []CallFile{{Path: p, Data: []byte("x")}} }
 	for name, call := range map[string]ToolCall{
@@ -64,7 +64,7 @@ func isRefusal(err error, code string) bool {
 	return errors.As(err, &ref) && ref.Code == code
 }
 
-func TestShim_CheckRelAcceptsOnlyCleanRelativePaths(t *testing.T) {
+func TestAsif_CheckRelAcceptsOnlyCleanRelativePaths(t *testing.T) {
 	for _, p := range []string{"a", "data/pk.csv", "models/run1/run1.mod", "a.b/c-d_e"} {
 		if err := toolcall.CheckRel(p); err != nil {
 			t.Errorf("%q: %v", p, err)
@@ -78,7 +78,7 @@ func TestShim_CheckRelAcceptsOnlyCleanRelativePaths(t *testing.T) {
 // A call is keyed relative to its base, the deepest directory holding its directory and its
 // inputs: the same call in another directory (pharmpy's NONMEM_run_<model>-<uuid>) is the same
 // call, and the outputs go back under the base it came from.
-func TestShim_ACallIsKeyedRelativeToItsBase(t *testing.T) {
+func TestAsif_ACallIsKeyedRelativeToItsBase(t *testing.T) {
 	file := func(p string) CallFile { return CallFile{Path: p} }
 	for _, tc := range []struct {
 		cwd   string

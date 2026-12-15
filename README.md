@@ -16,15 +16,15 @@ federation and leaving a record of it that somebody else can check.
 
 ```console
 $ cockpit run new means --in data/sensor.csv          # a run folder: inputs/, run.py, out/
-$ $EDITOR runs/means/run.py                           # the starter writes out/summary.txt; make it out/means.csv
+$ $EDITOR work/means/run.py                           # the starter writes out/summary.txt; make it out/means.csv
 $ cockpit run means                                   # runs in the pinned image, becomes a record
-$ cockpit say working-on runs/means step="checking outliers"
-$ cockpit ask producer runs/means/out/means.csv
-(runs/means/out/means.csv → its bytes sha256:499d4608bf571222…)
-sha256:1780e61af81aa9a9…  self     cd runs/means && python3 run.py
+$ cockpit say working-on work/means step="checking outliers"
+$ cockpit ask producer work/means/out/means.csv
+(work/means/out/means.csv → its bytes sha256:499d4608bf571222…)
+sha256:1780e61af81aa9a9…  self     cd work/means && python3 run.py
 ```
 
-A reference is whatever you have in hand: a **file** (its bytes), a **run folder** (`runs/<slug>`,
+A reference is whatever you have in hand: a **file** (its bytes), a **run folder** (`work/<slug>`,
 the record its run made) or a `sha256:…` id. Every verb also takes its full argument as one JSON
 object (`cockpit ask '{"query":"producer","ref":"…"}'`), which is what scripts and the MCP transport
 use; `--json` prints the full answer of the word form.
@@ -107,10 +107,10 @@ permalinks; [ADR-004](docs/decisions/adr-004-running-without-git.md)).
 **Run something.** A run folder holds its inputs, its script and its outputs:
 
 ```sh
-cockpit run new means --in data/sensor.csv     # runs/means/{inputs/, run.py, out/}; --script run.R|run.sh
-$EDITOR runs/means/run.py                      # reads inputs/, writes out/
+cockpit run new means --in data/sensor.csv     # work/means/{inputs/, run.py, out/}; --script run.R|run.sh
+$EDITOR work/means/run.py                      # reads inputs/, writes out/
 cockpit run means                              # runs in the pinned image → a record, committed and pushed
-cockpit run new means-a --from runs/means      # a variant: same inputs and script, out/ empty
+cockpit run new means-a --from work/means      # a variant: same inputs and script, out/ empty
 cockpit run list                               # runs, their record, the claims about them
 ```
 
@@ -126,7 +126,7 @@ With an image pinned the cockpit runs the command; without one it records the co
 
 ```sh
 cockpit say                                                  # templates, their fields, steps used so far
-cockpit say working-on runs/means step="checking outliers"
+cockpit say working-on work/means step="checking outliers"
 cockpit say working-on data/sensor.csv step="P4 has no value, ask the lab"
 ```
 
@@ -137,10 +137,10 @@ field is named before anything is signed.
 
 ```sh
 cockpit ask                                    # the questions there are
-cockpit ask producer runs/means/out/means.csv  # the runs that made these bytes
+cockpit ask producer work/means/out/means.csv  # the runs that made these bytes
 cockpit ask uses data/sensor.csv               # the runs that used them
-cockpit ask lineage runs/means-a/out/means.csv # the chain behind them
-cockpit ask record runs/means-a                # command, inputs, outputs, image, signer
+cockpit ask lineage work/means-a/out/means.csv # the chain behind them
+cockpit ask record sha256:1780e61a…            # a record by its id (run list shows each run's): command, inputs, outputs, image, signer
 cockpit ask about data/sensor.csv              # the claims about it
 cockpit ask by signer me                       # what I have claimed
 cockpit ask by predicate working-on            # every claim of one kind
@@ -181,8 +181,8 @@ cockpit federation pull                                           # read newer r
 
 cockpit run new check --from sha256:<bob's record>   # bob's inputs and script, every hash checked
 cockpit run check                                    # "same bytes as …"
-cockpit say reproduces runs/check                    # the cockpit measures the level
-cockpit ask reproductions runs/check/out/<file>      # ↻2: two keys, one result
+cockpit say reproduces work/check                    # the cockpit measures the level
+cockpit ask reproductions work/check/out/<file>      # ↻2: two keys, one result
 ```
 
 A source adds records, never signers. `trust add` takes only the peer's own keys (its tier `self`),
@@ -262,9 +262,9 @@ than a defect in it, and it has arrived four times as a symptom instead.
 
 ## Security
 
-Report anything that would let a record be trusted when it should not be to the address in
+Report anything that would let a record be trusted when it should not be through the private route in
 [`SECURITY.md`](SECURITY.md), not as a public issue. That file also lists the limits that are
-documented rather than defects — what a guard deliberately does not catch, what is attested rather
+documented rather than defects — what the binding deliberately does not catch, what is attested rather
 than proven, and why a verdict about carried evidence is a property of the reading rather than of
 the record.
 

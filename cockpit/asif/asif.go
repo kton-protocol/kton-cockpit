@@ -1,12 +1,12 @@
-// Package toolshim is the dispatcher of the tool shims (ADR-014), an optional module: the core
-// (package cockpit) does not import it, nor cockpit/toolcall. A binary links it for `cockpit shim`.
+// Package asif is the dispatcher of asif, the cockpit's tool shim (ADR-014), an optional module: the
+// core (package cockpit) does not import it, nor cockpit/toolcall. A binary links it for `cockpit asif`.
 // It uses the core only through its exported API.
-package toolshim
+package asif
 
-// shim.go is the dispatcher of a tool shim (ADR-014): a call from a calling environment that is
+// asif.go is the dispatcher of asif (ADR-014): a call from a calling environment that is
 // answered from a record of the same call, or run in the tool's own pinned image and recorded.
 //
-// Nothing the shim sends is trusted (ADR-014, section 8). The dispatcher takes the files' bytes,
+// Nothing asif sends is trusted (ADR-014, section 8). The dispatcher takes the files' bytes,
 // never their hashes, re-checks every path before it stages anything, runs the tool on exactly what
 // it staged, and records only what that run left as regular files. So the record describes the run
 // the dispatcher made, whatever the caller claimed.
@@ -162,7 +162,7 @@ func rebase(in ToolCall) (ToolCall, string) {
 
 func (d *Dispatcher) call(ctx context.Context, cfg *config.Config, sh config.Shim, in ToolCall) (*ToolResult, error) {
 
-	stage, err := os.MkdirTemp("", "cockpit-shim-")
+	stage, err := os.MkdirTemp("", "cockpit-asif-")
 	if err != nil {
 		return nil, err
 	}

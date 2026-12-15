@@ -1,6 +1,7 @@
 # .kton/.gitignore — what under .kton/ is never shared (ADR-016).
-# local/ is this checkout's own state: identity.json, tool-shim streams, the recorder's derivations,
-# the jobs journal. The cockpit also refuses to commit anything under it, with or without this file.
+# local/ is this checkout's own state: identity.json, kept/, blobs/, loaded-marks.json, the jobs
+# journal (jobs/), the recorder's derivations. The cockpit also refuses to commit anything under it,
+# with or without this file.
 /local/
 # The kernel stores' lock and temporary files exist only while a store writes. The cockpit never
 # commits them, with or without these lines.

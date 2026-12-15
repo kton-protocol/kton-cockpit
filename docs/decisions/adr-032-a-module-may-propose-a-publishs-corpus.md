@@ -3,7 +3,7 @@ title: "A module may propose a publish's corpus: asked before signing when the c
 type: "decision"
 project: "kton-cockpit"
 date: 2026-12-14
-status: "proposed"
+status: "accepted"
 tags: [architecture, modules, publish, corpus]
 ---
 

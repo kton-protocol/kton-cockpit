@@ -764,6 +764,9 @@ function noteLines(n) {
 function allowsTemplate(repo, name) {
   try { return (JSON.parse(fs.readFileSync(cfgFile(repo), 'utf8')).claims || {}).allowedTemplates.includes(name); } catch (e) { return false; }
 }
+// canLink: a based-on claim can be signed here: allowed and its template file there (as cockpit recorder
+// doctor checks; kton-review #668 N2)
+const canLink = (repo) => allowsTemplate(repo, 'based-on') && fs.existsSync(path.join(repo, '.kton', 'templates', 'based-on.json'));
 
 // ------------------------------------------------------------------ New run (MH 11.11.)
 // Copies a run folder that holds one recorded process's files to the next free number beside it,
@@ -967,8 +970,21 @@ async function planFor(story) {
     } catch (e) { resolve({ error: 'no preview: ' + e.message }); }
   }));
   if (!git) return got;
-  if (!got.error) { backendPlans.add(got); return got; }
-  return gitPlan(story);
+  if (!got.error) { backendPlans.add(got); return unlinked(story.repo, got); }
+  return unlinked(story.repo, await gitPlan(story));
+}
+
+// unlinked (storytelling 15.12.): a new version is linked to its previous one by a based-on claim, which this
+// repository may not allow (cockpit init does not); then the plan says so instead of promising the link.
+function unlinked(repo, plan) {
+  if (!plan || plan.error || canLink(repo)) return plan;
+  for (const p of Object.values(plan)) {
+    if (p && p.action === 'version') {
+      p.unlinked = true;
+      p.warning = 'new version, but not linked to the previous one: this repository does not allow the based-on template (see cockpit recorder doctor)';
+    }
+  }
+  return plan;
 }
 
 // wordsForPublished: a step already in kton (the improve shim publishes each NONMEM run it ran)
@@ -998,7 +1014,7 @@ async function publishText(story, file, steps) {
   // a step's description and rationale become signed claims about its foton (templates
   // "describes" and "rationale", as cockpit init writes them) where the repository allows
   // them; elsewhere they stay comments
-  const allowed = { describes: allowsTemplate(story.repo, 'describes'), rationale: allowsTemplate(story.repo, 'rationale'), note: allowsTemplate(story.repo, 'note'), basedOn: allowsTemplate(story.repo, 'based-on') };
+  const allowed = { describes: allowsTemplate(story.repo, 'describes'), rationale: allowsTemplate(story.repo, 'rationale'), note: allowsTemplate(story.repo, 'note'), basedOn: canLink(story.repo) };
   for (const s of steps) {
     if (s.inKton) { // already in kton (a NONMEM run the improve shim published): only the words
       lines.push(...(await wordsForPublished(story.repo, s, allowed)));

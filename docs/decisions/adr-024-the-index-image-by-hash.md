@@ -3,13 +3,15 @@ title: "The index image is a kton tool package built with Nix, and the cockpit p
 type: "decision"
 project: "kton-cockpit"
 date: 2026-12-02
-status: "accepted"
+status: "withdrawn"
 tags: [architecture, index, oxigraph, environment, nix]
 ---
 
 # ADR-024: The index image, by hash
 
 ## Status
+
+**Withdrawn (MH 15.12.).** Accepted on 02.12. but never built; the text below is kept as it was.
 
 Accepted by MH (02.12.: "yes"), proposed 2026-12-02. Asked by MH (02.12.): "use first kton package to build an
 image, ideally build it with nix and have a spectrum, therefore tests … as nix have a hash ident build we can use

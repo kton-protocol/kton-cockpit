@@ -1,6 +1,6 @@
 //go:build docker
 
-package toolshim
+package asif
 
 import (
 	"context"
@@ -16,7 +16,7 @@ import (
 // A call no record answers runs in the tool's image on exactly the staged inputs and is recorded;
 // the same call again is answered from that record without running, with the same outputs, streams
 // and exit code (ADR-014).
-func TestShim_AMissRunsInTheToolsImageAndTheSameCallIsAHit(t *testing.T) {
+func TestAsif_AMissRunsInTheToolsImageAndTheSameCallIsAHit(t *testing.T) {
 	t.Setenv("KTON_CAS", t.TempDir())
 	c := shimRepo(t, map[string]config.Shim{"cp": {Collector: "files", Image: shimImage, Expect: []string{"$2"}}})
 	call := ToolCall{Tool: "cp", Collector: "files", Cwd: "models", Args: []string{"../data/in.csv", "out.csv"},
@@ -54,7 +54,7 @@ func TestShim_AMissRunsInTheToolsImageAndTheSameCallIsAHit(t *testing.T) {
 
 // A run that leaves a link is not read or recorded: otherwise out -> a host file would be read,
 // signed and handed back (ADR-014, section 8, D2).
-func TestShim_ARunThatLeavesALinkIsNotReadOrRecorded(t *testing.T) {
+func TestAsif_ARunThatLeavesALinkIsNotReadOrRecorded(t *testing.T) {
 	t.Setenv("KTON_CAS", t.TempDir())
 	c := shimRepo(t, map[string]config.Shim{"ln": {Collector: "files", Image: shimImage}})
 	_, err := c.Call(context.Background(), ToolCall{Tool: "ln", Collector: "files", Args: []string{"-s", "/etc/hostname", "out"},
@@ -67,7 +67,7 @@ func TestShim_ARunThatLeavesALinkIsNotReadOrRecorded(t *testing.T) {
 // A secret is mounted read-only and never recorded: a run whose output contains it ran, and its
 // outputs come back, but nothing is signed (D3, a tripwire). A run whose exit code is no result, or
 // that did not write what a result always has, is not recorded either.
-func TestShim_ASecretOrAFailureIsNotRecorded(t *testing.T) {
+func TestAsif_ASecretOrAFailureIsNotRecorded(t *testing.T) {
 	t.Setenv("KTON_CAS", t.TempDir())
 	secret := filepath.Join(t.TempDir(), "nonmem.lic")
 	os.WriteFile(secret, []byte("LICENSED-TO-SOMEONE"), 0o600)
@@ -95,7 +95,7 @@ func TestShim_ASecretOrAFailureIsNotRecorded(t *testing.T) {
 
 // A call whose output lies above its directory still runs and is recorded: the base it is keyed
 // relative to holds whatever its arguments reach (review S1).
-func TestShim_AnOutputAboveTheCallsDirectoryIsWritten(t *testing.T) {
+func TestAsif_AnOutputAboveTheCallsDirectoryIsWritten(t *testing.T) {
 	t.Setenv("KTON_CAS", t.TempDir())
 	c := shimRepo(t, map[string]config.Shim{"cp": {Collector: "files", Image: shimImage, Expect: []string{"$2"}}})
 	call := ToolCall{Tool: "cp", Collector: "files", Cwd: "m/r1", Args: []string{"in.csv", "../out.csv"},
@@ -114,7 +114,7 @@ func TestShim_AnOutputAboveTheCallsDirectoryIsWritten(t *testing.T) {
 
 // What a run leaves under .kton/ besides its streams is its own: it comes back neither on a miss
 // nor on a hit (review S2).
-func TestShim_FilesUnderTheStreamsDirectoryNeverComeBack(t *testing.T) {
+func TestAsif_FilesUnderTheStreamsDirectoryNeverComeBack(t *testing.T) {
 	t.Setenv("KTON_CAS", t.TempDir())
 	c := shimRepo(t, map[string]config.Shim{"sh": {Collector: "files", Image: shimImage}})
 	call := ToolCall{Tool: "sh", Collector: "files", Args: []string{"-c", "echo x >.kton/extra; echo o >o"},
@@ -132,7 +132,7 @@ func TestShim_FilesUnderTheStreamsDirectoryNeverComeBack(t *testing.T) {
 
 // A run that leaves more than the shim's cap is not read or recorded, whatever it costs on disk: a
 // sparse file is checked by its size, before anything is read (review S3).
-func TestShim_ARunThatLeavesTooMuchIsNotRead(t *testing.T) {
+func TestAsif_ARunThatLeavesTooMuchIsNotRead(t *testing.T) {
 	t.Setenv("KTON_CAS", t.TempDir())
 	c := shimRepo(t, map[string]config.Shim{"truncate": {Collector: "files", Image: shimImage, MaxOutputBytes: 1 << 20}})
 	_, err := c.Call(context.Background(), ToolCall{Tool: "truncate", Collector: "files", Args: []string{"-s", "100G", "big"},

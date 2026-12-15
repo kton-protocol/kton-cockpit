@@ -1,5 +1,5 @@
 ---
-title: "A tool shim: reuse a trusted record of the call, or run it in the tool's own environment"
+title: "asif, a tool shim: reuse a trusted record of the call, or run it in the tool's own environment"
 type: "decision"
 project: "kton-cockpit"
 date: 2026-10-28
@@ -7,9 +7,20 @@ status: "accepted"
 tags: [architecture, execution, environment, reuse, qualification, pharmacometrics]
 ---
 
-# ADR-014: A tool shim reuses a trusted record of the call, or runs it in the tool's own environment
+# ADR-014: asif, a tool shim, reuses a trusted record of the call, or runs it in the tool's own environment
 
 ## Status
+
+**Renamed 15.12.2026 (MH, cleanup decision 10):** the cockpit's tool shim is **asif**. The binary is
+`cockpit-asif` (built from `cmd/cockpit-asif`), the dispatcher is `cockpit asif serve` and the Go package
+`cockpit/asif`; the environment variables are `KTON_ASIF` and `KTON_ASIF_COLLECTOR`. `cockpit shim` still
+works for one release and says on stderr that it is now asif. `KTON_SHIM` and `KTON_SHIM_COLLECTOR` are not
+read any more: `KTON_SHIM` is also the recorder tracer's library path, so asif's refusal names `KTON_ASIF`. The configuration block keeps its name `shims`, and the refusal codes keep
+`shim.*`, until the modules ADR gives each module its configuration section. Other shims keep their names:
+the recorder's tracer (the `LD_PRELOAD` shim) and cockpit-improve's `nmfe75` shim. ktonwatch no longer
+mounts the dispatcher (`/v1/call`, section 1): `cockpit asif serve` is the only mount, and it takes no
+token, so asif sends none (MH 02.12.: no security infrastructure in kton). The record below "As built"
+keeps the names it had then.
 
 Accepted (2026-10-28, merged as PR #63); kton-review: go for the design, with its points D1–D9 in section 8. On kton's request of the same day (`kton-cockpit/INBOX.md`, "tool shims"), from
 an idea of MH. It builds on ADR-010, whose context already describes the `nmfe` stub that looks a call
@@ -38,28 +49,28 @@ in the environment that was validated for it.
 
 ## Decision
 
-### 1 Two halves: a thin shim inside, a dispatcher outside
+### 1 Two halves: asif, a thin shim, inside; a dispatcher outside
 
-- **The shim** is installed under the tool's name (`nmfe75`, `execute`, `bbi` …) on the calling
+- **asif**, the shim, is installed under the tool's name (`nmfe75`, `execute`, `bbi` …) on the calling
   environment's `PATH`, as `kton-call` is. It knows no key and no registry. It collects the call (2),
   hands it to the dispatcher, and writes back what comes back: the output files, stdout, stderr and the
   exit code.
 - **The dispatcher** is a Go API on a held Cockpit (`cockpit.Open`, handoff 2.1): `Call(ctx, ToolCall)
   (ToolResult, error)`. It computes the action key, looks it up (3), runs a miss (4) and records it.
   It ships as an `http.Handler` on a held `*Cockpit`, as `mcpsurface.Handler` does, so the same code
-  is mounted by `cockpit shim serve` on the host and by ktonwatch's service as `/v1/call`
+  is mounted by `cockpit asif serve` on the host and by ktonwatch's service as `/v1/call`
   (cockpit-runtime, agreed 2026-10-28). The listener belongs to whoever mounts it: ktonwatch serves a
   unix socket for containers, with its bearer token.
 - **Why split it:** the calling environment is where untrusted code runs. ADR-003 keeps the keys, the
   registries and the substrate out of every container the cockpit runs a command in, and the same
-  holds here. The shim talks to the dispatcher over a socket mounted into the calling environment.
+  holds here. asif talks to the dispatcher over a socket mounted into the calling environment.
 - **The record is derived, never handed in.** On a miss the dispatcher runs the tool itself and records
   what that run wrote, so nothing inside the calling environment can get outputs of its choosing
   signed. On a hit it returns outputs a trusted key already signed for. A caller can only ask "run
   this tool on these inputs". That also means a caller can read everything the mapped environment
   can read, since a NONMEM control stream carries Fortran (section 8).
-- **Everything from the shim is untrusted.** The dispatcher takes bytes, never hashes, and hashes them
-  itself; it re-checks every path the shim sends (section 8). The collector's checks in the shim
+- **Everything from asif is untrusted.** The dispatcher takes bytes, never hashes, and hashes them
+  itself; it re-checks every path asif sends (section 8). The collector's checks in asif
   are a convenience for the caller, not a guarantee.
 - **The mounted socket offers `Call` and nothing else.** It is never the listener that serves
   `/v1/say` or `/v1/publish`, or code in the calling environment could have claims of its choosing
@@ -85,7 +96,7 @@ in the environment that was validated for it.
   then goes into the descriptor, so it is part of the key.
 - **Configuration the tool reads from its environment** (`psn.conf`, NONMEM's sizes, pharmpy's
   configuration) belongs to the mapped environment and its class, not to the call (ADR-010, open point
-  three, settled this way for the shim).
+  three, settled this way for asif).
 
 ### 3 The key, and what counts as a hit
 
@@ -94,14 +105,14 @@ in the environment that was validated for it.
   **class**. The concrete image is carried as `envRef` (ADR-010, `kton-env/v1`), never covered. A
   mapped environment without a class covers its digest, as ADR-010 rule 3 says, and then reuses only
   within that exact image.
-- **A hit** is a `ReuseHits(actionKey)` entry of the union that passes the shim's policy:
+- **A hit** is a `ReuseHits(actionKey)` entry of the union that passes asif's policy:
   - a key in a configured **executor tier** verifies it (`verify.SignersOf`, never the declared
     keyid): keys held by dispatchers or executors that ran the image themselves. `envRef` is carried,
     so a person's key could sign a laptop run that names a qualified image; a person tier never makes
     a hit;
   - its environment class is accepted: a `qualifies-as` claim for the hit's carried `envRef`, signed
     under a configured tier (ADR-010 rule 4), and fail closed without one;
-  - it is not conditional, unless the shim's policy allows that.
+  - it is not conditional, unless asif's policy allows that.
 - **Several hits:** one global order, as ADR-013 uses: the highest configured tier, then the earlier
   signed time as an instant, then the id. Two machines with differently assembled unions pick the
   same one. The choice and the others are reported (5).
@@ -127,12 +138,12 @@ in the environment that was validated for it.
   configuration lists as a result (NONMEM's failed estimation), **and** the outputs the tool always
   writes exist (`.lst` and `.ext` for NONMEM). A missing licence or input that shares a listed code
   is then not a result. An unrecorded run still returns its outputs and exit code to the caller.
-- **Outputs of shim runs stay local by default** (section 8): they are kept in the dispatcher's content
+- **Outputs of asif runs stay local by default** (section 8): they are kept in the dispatcher's content
   store and returned to the caller, and their records carry no locators.
 
 ### 5 What the caller sees
 
-- On a hit or a miss, the caller's working directory gets the output files, and the shim replays
+- On a hit or a miss, the caller's working directory gets the output files, and asif replays
   stdout and stderr and exits with the recorded code. To the calling program the tool ran.
 - One line on stderr says which: `kton: nmfe75 reused sha256:… (alice, tier qualified)` or
   `kton: nmfe75 ran in <class> and was recorded as sha256:…`, and the dispatcher logs the call. A
@@ -140,7 +151,7 @@ in the environment that was validated for it.
 
 ### 6 Nesting
 
-- The PsN environment has a `nmfe` shim of its own, pointing at the same dispatcher. A hit at the PsN
+- The PsN environment has an asif of its own (installed as `nmfe`), pointing at the same dispatcher. A hit at the PsN
   level (a whole bootstrap) skips every inner run. A miss runs PsN in its environment, and its NONMEM
   calls are again looked up one by one.
 - Each level is validated on its own: PsN against NONMEM's interface, NONMEM by its spectrum
@@ -148,8 +159,8 @@ in the environment that was validated for it.
 
 ### 7 Where it sits
 
-- It is not a verb (ADR-009). It is a mode of execution: the shim is a small binary, the dispatcher is
-  Go API, and recording goes through `publish`'s path, so a record from a shim is the same kind of
+- It is not a verb (ADR-009). It is a mode of execution: asif is a small binary, the dispatcher is
+  Go API, and recording goes through `publish`'s path, so a record from asif is the same kind of
   record as any other.
 - It is off until configured: a `shims` block in `cockpit.config.json` names each tool, its collector,
   its mapped environment and class, the exit codes that are results, and the reuse policy. The schema
@@ -168,7 +179,7 @@ the prototype.
   root, so a symlink left there earlier is not followed. Test: such paths sent straight to `Call`.
 - **Outputs (D2).** Only regular files count. A symlink, device or FIFO in the run directory fails the
   recording, and files are read with `O_NOFOLLOW` from inside the run directory, never through a host
-  path the run could redirect. Test: a run that leaves `out -> ~/.ssh/id_ed25519`. The shim, writing
+  path the run could redirect. Test: a run that leaves `out -> ~/.ssh/id_ed25519`. asif, writing
   outputs back, refuses absolute and `..` paths and does not write through a symlink in the caller's
   directory.
 - **Secrets in the environment (D3).** A caller can read what the mapped environment can read. A
@@ -182,7 +193,7 @@ the prototype.
 - **Who signs a hit (D4).** Only an executor tier (section 3).
 - **Optional inputs (D5).** The miss run is traced (the recorder's `LD_PRELOAD` shim), and the paths in
   the staging directory it looked for and did not find become negative conditions of the record. Until
-  that is built, a shim reuses only records this dispatcher made from the same collector.
+  that is built, asif reuses only records this dispatcher made from the same collector.
 - **The socket (D9).** `Call` only (section 1).
 
 ## What it needs from the kernel
@@ -199,10 +210,10 @@ building it is written into kton's inbox and becomes a public kton issue.
 - The calling environment no longer needs the tools it delegates: a pharmpy image carries pharmpy and
   shims, not NONMEM.
 - A call costs a round trip to the dispatcher and, on a miss, a container start. For NONMEM runs of
-  minutes to hours that is noise; for many tiny calls it is not, and the shim is the wrong tool there.
+  minutes to hours that is noise; for many tiny calls it is not, and asif is the wrong tool there.
 - Output that is not byte-identical (`run.lst` has timestamps) does not matter on a hit, since the
   recorded bytes come back. It matters when two producers' records of one call are compared, which is
-  the normaliser question (kton#226), not the shim's.
+  the normaliser question (kton#226), not asif's.
 
 ## Open, not decided here
 
@@ -245,5 +256,5 @@ building it is written into kton's inbox and becomes a public kton issue.
 ## Next
 
 A prototype for one NONMEM call end to end: the `nmfe` shim with the NONMEM collector (`$DATA`,
-`$INCLUDE`), `cockpit shim serve` with the container executor and a NONMEM image, a miss that records,
+`$INCLUDE`), `cockpit asif serve` with the container executor and a NONMEM image, a miss that records,
 and the same call again as a hit, both checked by a test.

@@ -120,6 +120,13 @@ func decode(r backend.Repo) (Config, error) {
 // option or as a revision expression.
 var branchName = regexp.MustCompile(`^[A-Za-z0-9._/-]+$`)
 
+// ValidBranch reports whether name is a plain branch name: nothing git would read as an option or as a revision
+// expression.
+func ValidBranch(name string) bool {
+	return name != "" && branchName.MatchString(name) && !strings.HasPrefix(name, "-") &&
+		!strings.Contains(name, "..") && !strings.HasSuffix(name, "/") && !strings.HasSuffix(name, ".lock")
+}
+
 func (Backend) Validate(r backend.Repo) error {
 	c, err := decode(r)
 	if err != nil {
@@ -134,8 +141,7 @@ func (Backend) Validate(r backend.Repo) error {
 	case strings.HasPrefix(c.Remote, "-"):
 		return fmt.Errorf("repo.remote %q starts with '-'", c.Remote)
 	}
-	if c.Branch != "" && (!branchName.MatchString(c.Branch) || strings.HasPrefix(c.Branch, "-") ||
-		strings.Contains(c.Branch, "..") || strings.HasSuffix(c.Branch, "/") || strings.HasSuffix(c.Branch, ".lock")) {
+	if c.Branch != "" && !ValidBranch(c.Branch) {
 		return fmt.Errorf("repo.branch %q is not a branch name", c.Branch)
 	}
 	h := hostFor(c)
