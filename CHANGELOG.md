@@ -25,6 +25,15 @@
   or no tier's gives no label. Two keys' `branch/<b>` carry two ids and one label. An unscoped claim has no
   `scopeLabel`; the text answer is unchanged. Go: `(*Cockpit).ScopeLabel(ctx, id)` answers one scope id's label.
 
+### Removed
+
+- **The guard door** (ADR-019, amended 15.12. by MH): `module.Module.Guard` and `module.Decide`, with
+  `module.Request`, `Decision`, `Resource`, `Session`, `Action`, `Guarded` and `GuardTimeout`, are gone. Nothing
+  called them. ADR-019 is withdrawn: kton makes who signed what traceable by keys; access control belongs to the
+  improve integration. Its unbuilt sections (the key at the door, the guard, `session check`, `session.required`,
+  `KTON_SESSION*`, the session templates) will not be built. A module that set `Guard` no longer compiles; none
+  in this repository did.
+
 ### Fixed
 
 - **serve's events label a scope only from a verified seed** (SPEC §12.5): `events/said` (and `indexMoved`'s

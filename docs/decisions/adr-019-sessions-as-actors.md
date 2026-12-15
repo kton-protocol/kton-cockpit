@@ -3,13 +3,51 @@ title: "Sessions as actors: a session's claims, its key at the MCP door, a guard
 type: "decision"
 project: "kton-cockpit"
 date: 2026-11-21
-status: "accepted"
+status: "amended (MH 15.12.2026): every section withdrawn; nothing of it was built; access control belongs to the improve integration, see the amendment"
 tags: [architecture, module, session, access, mcp, serve, qm]
 ---
 
 # ADR-019: Sessions as actors
 
 ## Status
+
+**Amended 15.12.2026 by MH: withdrawn.** The amendment below holds where this record disagrees with it.
+Everything after it is kept as the record of what was accepted on 23.11. and is no longer a decision.
+
+## Amendment (MH, 2026-12-15): withdrawn
+
+None of this decision was built beyond the guard door's first step (`module.Module.Guard` and
+`module.Decide`, which nothing called). MH withdrew it in the architecture cleanup of 15.12.
+(`kton-coordination/CLEANUP-2026-12-15.md`, decision 4):
+
+- **Why.** kton is transparency: it makes who signed what traceable by keys, and decides nothing about
+  who may read. Access control belongs to the improve integration, which has users, permissions and a
+  server that holds the data. MH, 02.12.: "it is better to have no security at all than to pretend to
+  have security. for secure multi user setups, use improve, or create the fences yourself."
+  A guard in the cockpit would pretend to be such a fence, and its own record already said that anyone
+  with file access reads the registries directly (section 4, G3).
+- **Withdrawn**, each never built: the session key and its two claims and their templates
+  (`session-environment`, `session-behalf`, `session-ended`, the `machines` tier; section 1); data classes
+  as `classifiedAs` claims (section 2), which only the guard would have read; the key at the MCP and serve
+  door (section 3); the guard and the `session` module as a guard (section 4); the access log and its daily
+  seal (section 5), which recorded the guard's decisions; `cockpit session check --lane` (section 6); the
+  shell's side (section 8): the environment signed through serve's `session/environment`, the CLI form
+  with `KTON_SESSION` and `KTON_SESSION_SIG`, `session.required`, `session/status` and `session/log`;
+  and the module build's conditions E1-E4 (section 9), including `session.unclassified` and
+  `load --class`. The SPEC §13 sentence on module state (section 5) was never written in.
+- **Removed from the code:** the guard door, the `Guard` field of `module.Module`, and `module.Decide`
+  with its types (`Request`, `Decision`, `Resource`, `Session`, `Action`), which had no caller.
+- **What stays true without this ADR:** a signature says which key signed; `say --as` names the key
+  (ADR-021, #196); which signers a reader trusts is the configuration's trust tiers. That is traceability
+  by keys, not access control.
+- **One word, one idea.** "Session" here meant an *actor*: a key acting for someone, with signed claims
+  about the model and machine behind it. The same word names the session module (`recorder/sessionmod`,
+  the feature `session.open`, the workbench's Sessions): a lane's working window that a host keeps and
+  wakes. The session module keeps the word; the withdrawn idea of this ADR is called an **actor**
+  wherever it comes up again. A proposal to bring it back goes to MH as an actor proposal for the improve
+  integration, not as a cockpit module.
+
+## Accepted record (23.11.2026, withdrawn above)
 
 Accepted by MH (2026-11-23), with section 8 answering userinterface's review. Proposed 2026-11-21. Requested by qm (`a80d6c84`) on MH's concept of 20./21.11.; MH answered the seven open
 questions on 21.11. (relayed by qm, `966fc6ad`), and those answers are the decisions below. The claim names
