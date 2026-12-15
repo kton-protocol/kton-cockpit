@@ -286,19 +286,20 @@ func (pkgs) PublishRay(ctx context.Context, cfg *config.Config, in cockpit.Publi
 	if err != nil {
 		return nil, cockpit.Refuse("store", "", "the package is written but recording where it came from failed: %v", err)
 	}
-	claimID, err := cockpit.SayIn(ctx, cfg, r, cfg.NektonKey, rayID, rayTemplate, map[string]string{
+	rayFields := map[string]string{
 		"bundle":    bundleID,
 		"sources":   strings.Join(derived, " "),
 		"reference": choice.Reference,
 		"dir":       rp.Dir,
-	}, "")
+	}
+	claimID, err := cockpit.SayIn(ctx, cfg, r, cfg.NektonKey, rayID, rayTemplate, rayFields, "")
 	unlockClaims()
 	if err != nil {
 		return nil, cockpit.Refuse("kernel", "", "the package is written but recording where it came from failed: %v", err)
 	}
 	// The claim is in the store: it is committed whatever the caller cancels (SPEC §6).
 	ctx = cockpit.AfterStored(ctx)
-	finalRev, perr := cockpit.Persist(ctx, cfg, []string{config.Rel("nekton")}, "claim: "+rayTemplate+" on "+rayID)
+	finalRev, perr := cockpit.Persist(ctx, cfg, []string{config.Rel("nekton")}, cockpit.ClaimMessage(r, rayTemplate, rayID, rayFields))
 	pending, err := cockpit.PendingIfBusy(perr, "the claim "+claimID)
 	if err != nil {
 		return nil, cockpit.Refuse(cockpit.StoreCode(err), "", "committing the claim failed: %v", err)

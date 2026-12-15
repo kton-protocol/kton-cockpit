@@ -467,7 +467,7 @@ func (c *Cockpit) Say(ctx context.Context, in SayRequest) (*SayResult, error) {
 		}
 		registryPaths = append(registryPaths, written...)
 	}
-	_, persistWarning, perr := persistStrictWarned(ctx, cfg, registryPaths, "claim: "+in.Template+" on "+in.Subject)
+	_, persistWarning, perr := persistStrictWarned(ctx, cfg, registryPaths, ClaimMessage(r, in.Template, in.Subject, in.Fields))
 	tr.Mark("persist (commit, push)")
 	pending, err := PendingIfBusy(perr, "the claim "+claimID)
 	if err != nil {

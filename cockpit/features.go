@@ -25,11 +25,14 @@ const (
 	// sources in the background; `federation pull --json`; and events/sourcePulled carrying from and to
 	// (SPEC §9.8, SPEC §12.5).
 	FeatureFederationPull = "federation.pull"
+	// FeaturePublishClaims: PublishRequest.Claims, cockpit_publish's claims and publish --claim/--set: claims
+	// about the new foton signed after it and committed in its commit, their text in the message (SPEC §7.9).
+	FeaturePublishClaims = "publish.claims"
 )
 
 // Features lists the core's features, in a fixed order. A linked module adds its own (module.Module's
 // Features), which version --json and serve list after these; module.ReservedFeatures holds the same words,
 // so no module can declare one of them.
 func Features() []string {
-	return []string{FeatureSayBatch, FeatureSayStoredFields, FeatureIdentity, FeatureSayUnlessSaid, FeatureRuns, FeatureFederationPull}
+	return []string{FeatureSayBatch, FeatureSayStoredFields, FeatureIdentity, FeatureSayUnlessSaid, FeatureRuns, FeatureFederationPull, FeaturePublishClaims}
 }

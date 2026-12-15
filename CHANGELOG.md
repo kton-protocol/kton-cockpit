@@ -4,6 +4,15 @@
 
 ### Added
 
+- **A step's words in its foton's commit** (SPEC §7.9, SPEC §7.4, MH 15.12.): `publish` takes `claims` about the
+  foton it records (Go `PublishRequest.Claims` of `PublishClaim{template, fields, scope, as, expectTemplate,
+  expectPredicate, expectRevision, unlessSaid}`, MCP `cockpit_publish`'s `claims`, serve's `publish`,
+  `publish --claim TEMPLATE --set FIELD=VALUE …`), checked before anything runs or is written, signed as one batch
+  once the foton is stored, and committed in the foton's commit: a step is two commits, its files and then its
+  foton with its description, rationale and any other claim about it (before: one more commit per say or batch).
+  One commit is not possible while locators name the files' commit. The answer's `claims` answer them in order; a
+  refusal once the foton is stored names it as the refusal's new field `foton`. Feature word `publish.claims`.
+
 - **A scope per branch, opt-in** ([ADR-031](docs/decisions/adr-031-a-scope-per-branch.md), SPEC §8.5, SPEC §8.7,
   SPEC §8.9, SPEC §12.1, SPEC §12.7): with `claims.defaultScope: "branch"` in `cockpit.config.json`, a claim that names no scope goes
   into the scope `branch/<b>` of the branch written on (`repo.branch`, else the branch checked out), found as any
@@ -48,6 +57,12 @@
   .kton/nekton/.seq`.
 
 ### Changed
+
+- **Commit messages carry the claims' text** (SPEC §12.1, MH 15.12.): the subject lines are unchanged
+  (`claim: <template> on <subject>`, `claims: N said in one batch`, `foton: <cmd>`); a commit that carries claims
+  has their text as its body: a claim's string fields as given (not the identity field), one block per claim in a
+  batch (`<template> on <subject>:`) and in a foton's commit (`<template>:`). Applies to `say`, `say --batch`, serve's
+  `say` and `say/batch`, MCP `cockpit_say`, the listener's claims and a ray's provenance claim.
 
 - **ktonpkg is pinned at v0.12.1** (was v0.12.0; root and `recorder/`): a composition's `tree` may say what it
   `count`s (closed set: `waiting`), and `ui list` passes it through with the tree; a package using it was refused
