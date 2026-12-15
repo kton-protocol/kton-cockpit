@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -26,9 +27,12 @@ type reproStep struct {
 	Cmd     string   `json:"cmd"`
 	Result  string   `json:"result"` // same, differs, could-not-run, skipped
 	Differs []string `json:"differs,omitempty"`
-	Tool    string   `json:"tool,omitempty"` // could-not-run: the program not here
-	Reason  string   `json:"reason,omitempty"`
-	RestsOn []string `json:"restsOn"` // the steps of this run whose outputs it read
+	// Recorded is the recorded hash of each output that differs (path → sha256:…), so a frontend can compare
+	// the recorded bytes with the rerun's under the folder the answer names (kton-review #644).
+	Recorded map[string]string `json:"recorded,omitempty"`
+	Tool     string            `json:"tool,omitempty"` // could-not-run: the program not here
+	Reason   string            `json:"reason,omitempty"`
+	RestsOn  []string          `json:"restsOn"` // the steps of this run whose outputs it read
 	// Sign is what --sign did with a step that gave the same bytes here; absent without --sign.
 	Sign *signOutcome `json:"sign,omitempty"`
 }
@@ -216,6 +220,14 @@ func reproduce(ctx context.Context, c *cockpit.Cockpit, p *plan, into string) []
 		f := p.fotons[id]
 		s := reproStep{ID: id, Cmd: f.Cmd, RestsOn: append([]string{}, deps[id]...)}
 		s.Result, s.Differs, s.Tool, s.Reason = reproduceStep(ctx, c, f, deps[id], result, madeBy, into)
+		for _, fl := range f.Files {
+			if fl.Role == cockpit.RoleOut && slices.Contains(s.Differs, fl.Path) {
+				if s.Recorded == nil {
+					s.Recorded = map[string]string{}
+				}
+				s.Recorded[fl.Path] = fl.Hash
+			}
+		}
 		result[id] = s.Result
 		out = append(out, s)
 	}

@@ -11,13 +11,14 @@ const r = v.asResult({
   steps: [
     { id: 'sha256:01', cmd: 'sh R/derive.sh', result: 'same' },
     { id: 'sha256:02', cmd: 'nmfe75 run1.mod run1.lst', result: 'could-not-run', tool: 'nmfe75' },
-    { id: 'sha256:03', cmd: 'sh R/fit.sh', result: 'differs', differs: ['out/fit.csv'] },
+    { id: 'sha256:03', cmd: 'sh R/fit.sh', result: 'differs', differs: ['out/fit.csv'], recorded: { 'out/fit.csv': 'sha256:ff' } },
     { id: 'sha256:04', cmd: 'sh R/plot.sh', result: 'skipped', reason: 'rests on a step that differs' },
   ],
 }, { name: 'reproduce-1', target: 'out/plot.png', startedAt: 's', finishedAt: 'f' });
 assert.deepStrictEqual(r.steps.map((s) => s.state), ['reproduces', 'failed', 'differs', 'failed']);
 assert.deepStrictEqual(r.summary, { n: 4, reproduces: 1, differs: 1, failed: 2 });
-assert.deepStrictEqual(r.steps[2].outputs, [{ path: 'out/fit.csv', same: false, reproduced: true }], 'the files that differ, as the story lists them');
+assert.deepStrictEqual(r.steps[2].outputs, [{ path: 'out/fit.csv', same: false, reproduced: true, recorded: 'sha256:ff', reproducedPath: path.join('/tmp/x', 'out/fit.csv') }],
+  'the files that differ, with what Compare opens: the recorded hash and the rerun file');
 assert.match(r.steps[1].detail, /nmfe75 is not here/);
 assert.match(r.steps[3].detail, /^skipped: rests on/);
 assert.strictEqual(r.steps[0].original.foton, 'sha256:01');

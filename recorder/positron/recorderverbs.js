@@ -6,6 +6,7 @@
 // the old setup still working).
 'use strict';
 const { execFile } = require('child_process');
+const path = require('path');
 
 const asked = new Map();
 
@@ -13,11 +14,11 @@ const asked = new Map();
 function features(cockpit) {
   if (!asked.has(cockpit)) {
     asked.set(cockpit, new Promise((resolve) => execFile(cockpit, ['version', '--json'], { timeout: 15000 }, (err, stdout) => {
-      if (err) return resolve([]);
+      if (err) { asked.delete(cockpit); return resolve([]); } // a failure (a cold start's timeout) is asked again next time
       try {
         const v = JSON.parse(String(stdout));
         resolve(Array.isArray(v.features) ? v.features.filter((f) => typeof f === 'string') : []);
-      } catch (e) { resolve([]); }
+      } catch (e) { asked.delete(cockpit); resolve([]); }
     })));
   }
   return asked.get(cockpit);
@@ -53,7 +54,9 @@ async function reproduce(cockpit, o) {
 function asResult(a, o) {
   const steps = (a.steps || []).map((s, k) => {
     const state = s.result === 'same' ? 'reproduces' : s.result === 'differs' ? 'differs' : 'failed';
-    const outputs = (s.differs || []).map((p) => ({ path: p, same: false, reproduced: true }));
+    // recorded and reproducedPath: what the story's Compare opens side by side (as reprolocal.js gives them)
+    const outputs = (s.differs || []).map((p) => ({ path: p, same: false, reproduced: true, recorded: (s.recorded || {})[p] || '',
+      reproducedPath: a.into ? path.join(a.into, p) : undefined }));
     const detail = state === 'reproduces' ? 'the same bytes'
       : state === 'differs' ? `differs: ${(s.differs || []).join(', ')}`
         : s.result === 'skipped' ? `skipped: ${s.reason || 'a step it rests on did not reproduce'}`

@@ -120,6 +120,13 @@ async function setFolder(folder, on) {
   vscode.window.setStatusBarMessage(`kton: ${on ? 'recording' : 'no longer recording'} ${path.basename(folder)} (from the next R session or terminal on)`, 5000);
   if (on) await admitRecorder(folder);
 }
+// freshInto: a new, empty folder for one `cockpit recorder reproduce` (it refuses a folder that is not empty;
+// a name repeats: per minute by default, and reprolocal.js keeps its folder under it) (kton-review #644)
+function freshInto(name) {
+  const root = path.join(home, '.cache', 'kton-cockpit', 'repro-local');
+  fs.mkdirSync(root, { recursive: true });
+  return fs.mkdtempSync(path.join(root, name + '-'));
+}
 // admitRecorder: a cockpit with the recorder's verbs is asked to turn the recorder on in the folder's cockpit
 // repository (`cockpit recorder record on`: publish then signs what a result is based on). A cockpit without
 // them, or a folder that is no cockpit repository, keeps recording as before: the folder list alone.
@@ -1152,7 +1159,7 @@ async function openStory(context, project, file) {
         if (ids.length) {
           w.postMessage({ type: 'busy', what: 'reproduce', text: `Reproducing what ${path.basename(file.path)} rests on (cockpit recorder reproduce) …` });
           r = await verbs.reproduce(bin('cockpit'), { repo: story.repo, foton: ids[ids.length - 1], name, target: path.relative(story.repo, file.path),
-            into: path.join(home, '.cache', 'kton-cockpit', 'repro-local', name), env: process.env });
+            into: freshInto(name), env: process.env });
           if (r.error) throw new Error(r.error);
         } else {
           r = await require('./reprolocal').reproduce({ viewer: viewerUrl(), project, target: file.path, sum: file.sha256, name,
