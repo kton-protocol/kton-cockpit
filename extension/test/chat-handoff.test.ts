@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { HANDOFF_FRESH_MS, HANDOFF_POLL_MS, awaitHandedChat, handoffFiles, handoffName, takeHandoff, writeHandoff, type HandoffFiles } from "../src/sessions/chat-handoff.js";
+import { HANDOFF_FRESH_MS, HANDOFF_POLL_MS, awaitHandedChat, handoffFiles, handoffName, openChatWhenReady, takeHandoff, writeHandoff, type HandoffFiles } from "../src/sessions/chat-handoff.js";
 import type { Ticks } from "../src/sessions/chat-tab.js";
 
 function mem() {
@@ -142,4 +142,101 @@ test("the new window: an open command that throws is logged, nothing else", asyn
   assert.equal(await w.done, "failed");
   await settle();
   assert.deepEqual(logs, ["chat hand-off for session s-a: opening its chat on c0ffee here", "chat hand-off for session s-a: the chat did not open: command not found"]);
+});
+
+test("the new window: a fresh hand-off (opening or refused) tells the window it is a chat window, before it is used; none: it is still waiting", async () => {
+  const { f } = mem();
+  const tk = ticks();
+  const seen: string[] = [];
+  const w = awaitHandedChat({ folder: "/work/lane-a", files: f, open: async () => void seen.push("open"), say: () => undefined, log: () => undefined, onHanded: () => seen.push("handed"), ticks: tk.t });
+  assert.equal(w.waiting(), true);
+  tk.step(2);
+  assert.deepEqual(seen, []);
+  writeHandoff(f, { session: "s-a", id: "c0ffee", dir: "/work/lane-a" }, tk.now());
+  tk.step();
+  assert.equal(await w.done, "opened");
+  assert.deepEqual(seen, ["handed", "open"]);
+  assert.equal(w.waiting(), false);
+  writeHandoff(f, { session: "s-a", dir: "/work/lane-a", refused: "busy" }, tk.now());
+  let refused = 0;
+  const w2 = awaitHandedChat({ folder: "/work/lane-a", files: f, open: undefined, say: () => undefined, log: () => undefined, onHanded: () => refused++, ticks: tk.t });
+  assert.equal(await w2.done, "refused");
+  assert.equal(refused, 1);
+  assert.equal(awaitHandedChat({ folder: "/work/lane-b", files: f, open: undefined, say: () => undefined, log: () => undefined, onHanded: () => assert.fail(), ticks: tk.t }).waiting(), false, "no open command: it looked once and is not waiting");
+});
+
+/** A fake clock whose sleep moves it on, and a process list where the chat's process shows after `runsUntilResume` runs. */
+function opening(o: { extension?: string; installed?: boolean; commandAfter?: number; resumeOnRun?: number; settleMs?: number }) {
+  let now = 0;
+  const steps: string[] = [];
+  const logs: string[] = [];
+  const said: string[] = [];
+  let runs = 0;
+  let pids: number[] = [];
+  const procs = { pids: () => pids, argv: (p: number) => (p === 4242 ? ["agent", "--resume", "c0ffee-1234-5678"] : undefined) };
+  const r = openChatWhenReady({
+    id: "c0ffee-1234-5678",
+    session: "s-a",
+    extension: o.extension ?? "",
+    activate: async (x) => (steps.push(`activate ${x}`), o.installed ?? true),
+    command: "agent.open",
+    commands: async () => (steps.push(`commands@${now}`), now >= (o.commandAfter ?? 0) ? ["other", "agent.open"] : ["other"]),
+    run: async () => {
+      runs++;
+      steps.push(`run@${now}`);
+      if (runs === (o.resumeOnRun ?? 1)) pids = [4242];
+    },
+    log: (l) => logs.push(l),
+    say: (t) => said.push(t),
+    procs,
+    timings: { settleMs: o.settleMs ?? 3000 },
+    sleep: async (ms) => void (now += ms),
+    now: () => now,
+  });
+  return { r, steps, logs, said, runs: () => runs };
+}
+
+test("opening a handed chat: the agent extension is activated before anything, the open command is waited for, the settle delay passes, then it runs once and the chat resumes", async () => {
+  const x = opening({ extension: "agent.ext", commandAfter: 1500 });
+  assert.equal(await x.r, "resumed");
+  assert.deepEqual(x.steps, ["activate agent.ext", "commands@0", "commands@500", "commands@1000", "commands@1500", "run@4500"]);
+  assert.deepEqual(x.logs, [
+    "chat hand-off for session s-a: activating agent.ext",
+    "chat hand-off for session s-a: agent.ext is active",
+    "chat hand-off for session s-a: the command agent.open is registered (after 1500 ms)",
+    "chat hand-off for session s-a: waiting 3000 ms for the agent extension to settle",
+    "chat hand-off for session s-a: running agent.open on c0ffee-1234-5678",
+    "chat hand-off for session s-a: the chat resumed c0ffee-1234-5678 (process 4242)",
+  ]);
+  assert.deepEqual(x.said, []);
+  // no settle delay set, no extension set: run as soon as the command is there
+  const y = opening({ settleMs: 0 });
+  assert.equal(await y.r, "resumed");
+  assert.deepEqual(y.steps, ["commands@0", "run@0"]);
+});
+
+test("opening a handed chat: no process resumes it within 20 s, it asks once more; a second miss says so in one line", async () => {
+  const x = opening({ resumeOnRun: 2 });
+  assert.equal(await x.r, "resumed");
+  assert.equal(x.runs(), 2);
+  assert.ok(x.logs.includes("chat hand-off for session s-a: the chat did not resume on the first try: asking again"));
+  assert.deepEqual(x.steps.filter((s) => s.startsWith("run")), ["run@3000", "run@23000"]);
+  assert.deepEqual(x.said, []);
+  const y = opening({ resumeOnRun: 99 });
+  assert.equal(await y.r, "not resumed");
+  assert.equal(y.runs(), 2, "never a third time");
+  assert.deepEqual(y.said, ["The chat did not resume c0ffee-1; open it from the chat's history."]);
+});
+
+test("opening a handed chat: an agent extension not installed, or a command never registered within 60 s: nothing runs, one line says so", async () => {
+  const x = opening({ extension: "agent.ext", installed: false });
+  assert.equal(await x.r, "no extension");
+  assert.deepEqual(x.steps, ["activate agent.ext"]);
+  assert.ok(x.logs.includes("chat hand-off for session s-a: agent.ext is not installed in this window; no chat opened"));
+  assert.deepEqual(x.said, ["The chat did not resume c0ffee-1; open it from the chat's history."]);
+  const y = opening({ commandAfter: Infinity });
+  assert.equal(await y.r, "no command");
+  assert.equal(y.runs(), 0);
+  assert.equal(y.steps.at(-1), "commands@60000");
+  assert.deepEqual(y.said, ["The chat did not resume c0ffee-1; open it from the chat's history."]);
 });

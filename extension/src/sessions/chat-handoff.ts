@@ -9,7 +9,7 @@
 import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { linuxProcs, realTicks, resumes, watchChat, type ProcList, type Ticks } from "./chat-tab.js";
+import { linuxProcs, processOf, realTicks, resumes, watchChat, type ProcList, type Ticks } from "./chat-tab.js";
 import type { OpenedTab } from "./open-tabs.js";
 
 /** How long a hand-off file is good for, and how long a new window waits for one. */
@@ -127,14 +127,16 @@ export function chatWindow(o: {
 export function awaitHandedChat(o: {
   folder: string | undefined;
   files: HandoffFiles;
-  open: ((id: string) => PromiseLike<unknown>) | undefined;
+  open: ((id: string, session: string) => PromiseLike<unknown>) | undefined;
   say: (text: string) => void;
   log: (line: string) => void;
+  /** a fresh hand-off was found (opening or refused): this window was opened for a chat. Called before it is used. */
+  onHanded?: () => void;
   ticks?: Ticks;
-}): { done: Promise<"none" | "opened" | "refused" | "failed">; stop(): void } {
+}): { done: Promise<"none" | "opened" | "refused" | "failed">; stop(): void; waiting(): boolean } {
   const ticks = o.ticks ?? realTicks;
   const folder = o.folder;
-  if (!folder) return { done: Promise.resolve("none"), stop: () => undefined };
+  if (!folder) return { done: Promise.resolve("none"), stop: () => undefined, waiting: () => false };
   const started = ticks.now();
   let finish: (r: "none" | "opened" | "refused" | "failed") => void = () => undefined;
   const done = new Promise<"none" | "opened" | "refused" | "failed">((r) => (finish = r));
@@ -157,7 +159,7 @@ export function awaitHandedChat(o: {
     }
     o.log(`chat hand-off for session ${h.session}: opening its chat on ${h.id} here`);
     try {
-      await o.open(h.id);
+      await o.open(h.id, h.session);
       end("opened");
     } catch (e) {
       o.log(`chat hand-off for session ${h.session}: the chat did not open: ${e instanceof Error ? e.message : String(e)}`);
@@ -171,6 +173,7 @@ export function awaitHandedChat(o: {
     if (t.kind === "fresh") {
       timer?.stop();
       over = true;
+      o.onHanded?.();
       void use(t.h);
       return;
     }
@@ -178,5 +181,97 @@ export function awaitHandedChat(o: {
   };
   look();
   if (!over) timer = ticks.every(HANDOFF_POLL_MS, look);
-  return { done, stop: () => (over ? undefined : end("none")) };
+  return { done, stop: () => (over ? undefined : end("none")), waiting: () => !over };
+}
+
+/** The waits of opening a handed chat (injectable for tests). */
+export interface ChatOpenTimings {
+  /** how often the open command is looked for, and for how long */
+  commandPollMs: number;
+  commandMaxMs: number;
+  /** after the command is there: a delay before it runs (the agent extension finishing its start); 0: none */
+  settleMs: number;
+  /** how often the chat's process is looked for after a run, and for how long */
+  resumePollMs: number;
+  resumeMaxMs: number;
+}
+export const CHAT_OPEN_TIMINGS: ChatOpenTimings = { commandPollMs: 500, commandMaxMs: 60_000, settleMs: 3000, resumePollMs: 1000, resumeMaxMs: 20_000 };
+
+/**
+ * Open a handed chat once the agent extension can take it: a command run while that extension is still starting opens
+ * an empty chat. Activate the extension (when one is set), wait for its open command to be registered, wait the settle
+ * delay, run the command, then check that a process resuming the conversation appears; when none does, run it once more.
+ * A chat that did not resume after that is said in one line in this window.
+ */
+export async function openChatWhenReady(o: {
+  id: string;
+  session: string;
+  /** the agent extension's id ("" when none is set) */
+  extension: string;
+  /** activate it: false when it is not installed */
+  activate: (extension: string) => PromiseLike<boolean>;
+  command: string;
+  /** the commands registered now */
+  commands: () => PromiseLike<readonly string[]>;
+  /** run the open command on the conversation */
+  run: () => PromiseLike<unknown>;
+  log: (line: string) => void;
+  say: (text: string) => void;
+  procs?: ProcList;
+  timings?: Partial<ChatOpenTimings>;
+  sleep?: (ms: number) => Promise<void>;
+  now?: () => number;
+}): Promise<"resumed" | "not resumed" | "no extension" | "no command"> {
+  const tm = { ...CHAT_OPEN_TIMINGS, ...(o.timings ?? {}) };
+  const sleep = o.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  const now = o.now ?? (() => Date.now());
+  const procs = o.procs ?? linuxProcs;
+  const pre = `chat hand-off for session ${o.session}`;
+  const missed = (): void => o.say(`The chat did not resume ${o.id.slice(0, 8)}; open it from the chat's history.`);
+  if (o.extension) {
+    o.log(`${pre}: activating ${o.extension}`);
+    if (!(await o.activate(o.extension))) {
+      o.log(`${pre}: ${o.extension} is not installed in this window; no chat opened`);
+      missed();
+      return "no extension";
+    }
+    o.log(`${pre}: ${o.extension} is active`);
+  }
+  const since = now();
+  for (;;) {
+    if ((await o.commands()).includes(o.command)) break;
+    if (now() - since >= tm.commandMaxMs) {
+      o.log(`${pre}: the command ${o.command} was not registered within ${Math.round(tm.commandMaxMs / 1000)} s; no chat opened`);
+      missed();
+      return "no command";
+    }
+    await sleep(tm.commandPollMs);
+  }
+  o.log(`${pre}: the command ${o.command} is registered${now() > since ? ` (after ${now() - since} ms)` : ""}`);
+  if (tm.settleMs > 0) {
+    o.log(`${pre}: waiting ${tm.settleMs} ms for the agent extension to settle`);
+    await sleep(tm.settleMs);
+  }
+  const resumed = async (): Promise<number | undefined> => {
+    const from = now();
+    for (;;) {
+      const pid = processOf(o.id, procs);
+      if (pid !== undefined) return pid;
+      if (now() - from >= tm.resumeMaxMs) return undefined;
+      await sleep(tm.resumePollMs);
+    }
+  };
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    o.log(`${pre}: running ${o.command} on ${o.id}${attempt > 1 ? " (second try)" : ""}`);
+    await o.run();
+    const pid = await resumed();
+    if (pid !== undefined) {
+      o.log(`${pre}: the chat resumed ${o.id} (process ${pid})`);
+      return "resumed";
+    }
+    if (attempt === 1) o.log(`${pre}: the chat did not resume on the first try: asking again`);
+  }
+  o.log(`${pre}: the chat did not resume ${o.id} on the second try either (no process resumed it within ${Math.round(tm.resumeMaxMs / 1000)} s)`);
+  missed();
+  return "not resumed";
 }

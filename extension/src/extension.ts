@@ -5,15 +5,17 @@
 import { OpenedRefs, type RefPickItem } from "./ui/refs.js";
 import { endIfMarked, startOf } from "./sessions/end-process.js";
 import { linuxProcs, resumes, watchChat } from "./sessions/chat-tab.js";
-import { awaitHandedChat, chatWindow, handoffFiles } from "./sessions/chat-handoff.js";
+import { awaitHandedChat, chatWindow, handoffFiles, openChatWhenReady } from "./sessions/chat-handoff.js";
+import { CHAT_WINDOW_LATE_LOG, CHAT_WINDOW_LOG, cockpitConfigFound, workbenchAtStart } from "./sessions/chat-window.js";
 
 /**
  * The agent extension's chat (settings kton.sessions.chat.*): its command that opens a chat on a conversation id, the extension
  * (when set, it must be installed) and a text in its chat tabs' view type. Undefined when no command is set: the terminal tab.
  */
-function chatSettings(): { extension: string; open: string; viewType: string } | undefined {
+function chatSettings(): { extension: string; open: string; viewType: string; settleMs: number } | undefined {
   const c = vscode.workspace.getConfiguration("kton.sessions.chat");
-  const s = { extension: c.get<string>("extension") ?? "", open: c.get<string>("openCommand") ?? "", viewType: c.get<string>("viewType") ?? "" };
+  const settle = c.get<number | null>("settleMs");
+  const s = { extension: c.get<string>("extension") ?? "", open: c.get<string>("openCommand") ?? "", viewType: c.get<string>("viewType") ?? "", settleMs: typeof settle === "number" && settle > 0 ? settle : 0 };
   return s.open && (!s.extension || vscode.extensions.getExtension(s.extension)) ? s : undefined;
 }
 /** The hand-off files for a second window, in the global storage every window of the user shares. */
@@ -36,7 +38,8 @@ import * as vscode from "vscode";
 import { VsHostActions } from "./host-actions-vscode.js";
 import { VsSideBar } from "./side-bar-vscode.js";
 import { randomBytes } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
+import { execFile } from "node:child_process";
 import { join } from "node:path";
 import { inside, writeTree } from "./packages/store.js";
 import { applyLanguage, showOptions, signedUri } from "./ui/signed.js";
@@ -742,15 +745,35 @@ class VsHost implements UiHost {
     return watchChat({ id, adopt: pid, tabGone: () => false, closeTab: () => false, kill: (p) => void endIfMarked(p, id, undefined, start) });
   }
   /** At the window's start: a hand-off for its first folder (waited for while a chat is set) opens the agent extension's chat on that conversation. */
-  openHandedChat(): { stop(): void } {
-    const cs = chatSettings();
+  openHandedChat(onHanded: () => void): ReturnType<typeof awaitHandedChat> {
+    // the extension named in the settings, whether installed or not (chatSettings() leaves out a chat whose extension is missing)
+    const c = vscode.workspace.getConfiguration("kton.sessions.chat");
+    const cs = chatSettings() ?? (c.get<string>("openCommand") ? { extension: c.get<string>("extension") ?? "", open: c.get<string>("openCommand") ?? "", viewType: c.get<string>("viewType") ?? "", settleMs: 0 } : undefined);
+    const settle = c.get<number | null>("settleMs");
     const w = awaitHandedChat({
       folder: vscode.workspace.workspaceFolders?.[0]?.uri.fsPath,
       files: chatHandoffs(this.ctx),
+      onHanded,
       open: cs
-        ? async (id) => {
-            // the call shape of the chat's open command: the conversation id, no prompt, the chat where it prefers to open
-            await vscode.commands.executeCommand(cs.open, id, undefined, undefined, undefined, undefined, { programmatic: "honor-preferred-location" });
+        ? async (id, session) => {
+            await openChatWhenReady({
+              id,
+              session,
+              extension: cs.extension,
+              activate: async (x) => {
+                const ext = vscode.extensions.getExtension(x);
+                if (!ext) return false;
+                await ext.activate();
+                return true;
+              },
+              command: cs.open,
+              commands: () => vscode.commands.getCommands(true),
+              // the call shape of the chat's open command: the conversation id, no prompt, the chat where it prefers to open
+              run: () => vscode.commands.executeCommand(cs.open, id, undefined, undefined, undefined, undefined, { programmatic: "honor-preferred-location" }),
+              log: (l) => this.log(l),
+              say: (text) => this.info(text),
+              timings: { settleMs: typeof settle === "number" && settle > 0 ? settle : 0 },
+            });
             if (cs.viewType) this.log(vscode.window.tabGroups.all.some((g) => g.tabs.some((t) => isChatTab(t, cs.viewType))) ? "chat hand-off: the chat tab is open" : "chat hand-off: no chat tab is open yet");
           }
         : undefined,
@@ -758,6 +781,11 @@ class VsHost implements UiHost {
       log: (l) => this.log(l),
     });
     return w;
+  }
+  /** A chat window: no workbench status items (the workbench does not run here). */
+  clearStatus(): void {
+    this.indexGate = undefined;
+    for (const s of this.status.values()) s.hide();
   }
   /** End a session tab's process a reload left running: only while its command line still names the conversation (a pid can be reused). */
   endTabProcess(pid: number, mark: string, start?: string): import("./sessions/open-tabs.js").Ended {
@@ -796,6 +824,8 @@ async function build(host: VsHost): Promise<void> {
   wb = undefined;
   stdio?.dispose();
   stdio = undefined;
+  // a chat window runs no workbench; one waiting for a hand-off starts it when the wait ends without one
+  if (chatOnly || awaitingHandoff) return;
   const folder = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
   const cfg = vscode.workspace.getConfiguration("kton");
   if (!folder) {
@@ -918,14 +948,53 @@ function guardRulesSetting(v: string | undefined): GuardMode {
 }
 /** the window's first workbench (kton.home.openOnStart applies to it only) */
 let firstBuild = true;
+/** this window was opened for a session's chat (a hand-off for its first folder): no workbench here */
+let chatOnly = false;
+/** no cockpit configuration here, and a chat hand-off may still come: the workbench waits for the end of that wait */
+let awaitingHandoff = false;
+/** the git working tree's top level containing a folder (the cockpit's git backend's root); undefined outside one */
+function gitRoot(dir: string): Promise<string | undefined> {
+  return new Promise((r) => execFile("git", ["rev-parse", "--show-toplevel"], { cwd: dir, timeout: 10_000 }, (e, out) => r(e ? undefined : String(out).trim() || undefined)));
+}
 
 export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
   vendored = loadVendored(join(ctx.extensionUri.fsPath, "media", "kton-web"));
   builtin = loadBuiltin(join(ctx.extensionUri.fsPath, "media", "workbench"));
   const host = new VsHost(ctx);
-  // a window opened for a session's chat (a hand-off from the window that took the session): open that chat once
-  const handed = host.openHandedChat();
+  // a window opened for a session's chat (a hand-off from the window that took the session): open that chat once. Such a
+  // window runs no workbench: found at the start, it never starts; found later (up to 120 s), the running one stops.
+  let activated = false;
+  const handed = host.openHandedChat(() => {
+    if (chatOnly) return;
+    chatOnly = true;
+    if (!activated) return;
+    generation++;
+    const had = wb !== undefined || stdio !== undefined || !awaitingHandoff;
+    awaitingHandoff = false;
+    wb?.stop();
+    wb = undefined;
+    stdio?.dispose();
+    stdio = undefined;
+    host.clearStatus();
+    host.log(had ? CHAT_WINDOW_LATE_LOG : CHAT_WINDOW_LOG);
+  });
   ctx.subscriptions.push({ dispose: () => handed.stop() });
+  const first = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+  const configured = chatOnly || !first || !handed.waiting() ? true : await cockpitConfigFound({ folder: first, env: process.env, exists: existsSync, gitRoot });
+  // read after the look for the configuration: a hand-off found meanwhile counts as found at the start
+  const at = workbenchAtStart({ handed: chatOnly, waiting: handed.waiting(), folder: first, cockpitConfig: configured });
+  activated = true;
+  if (at.start === "never") host.log(at.log);
+  if (at.start === "after the wait") {
+    awaitingHandoff = true;
+    host.log(at.log);
+    void handed.done.then(() => {
+      if (chatOnly || !awaitingHandoff) return;
+      awaitingHandoff = false;
+      host.log("no chat hand-off came: the workbench starts");
+      void build(host);
+    });
+  }
   // H13: the sandboxed Mermaid frame from 127.0.0.1, reached through asExternalUri; without it diagrams say why
   try {
     const m = await startMermaidServer(join(ctx.extensionUri.fsPath, "media", "kton-web"));

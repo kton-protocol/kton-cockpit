@@ -381,6 +381,14 @@
           "type": "string",
           "default": "",
           "description": "A text in the view type of that extension's chat tabs: the second window logs whether the chat tab opened. Empty: not checked."
+        },
+        "kton.sessions.chat.settleMs": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "default": 3000,
+          "description": "In the second window: how long to wait (ms) after the agent extension's open command is registered before the chat is opened on the conversation; a chat opened while that extension still starts comes up empty. Empty or 0: no wait."
         }
       }
     },
