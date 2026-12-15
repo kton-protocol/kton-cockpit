@@ -49,7 +49,7 @@ Today the lane model is spread over three places that do not agree:
   only when its template name matches `/(^|-)decides$/`.
 
 What a lane *is* lives nowhere as a statement: its session is in the session module's unsigned `config.json`
-(`recorder/sessionmod/config.go`: a name, a folder, a program session id), its key and branch are in the checkout,
+(`cockpit/sessionmod/config.go`: a name, a folder, a program session id), its key and branch are in the checkout,
 its listen rules are listen@1 claims about `urn:kton:session:<session>` (`recorder/workgroup/package/README.md`),
 and its areas are `isResponsibleFor` claims.
 
