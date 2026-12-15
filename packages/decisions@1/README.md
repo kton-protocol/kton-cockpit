@@ -9,7 +9,7 @@ end of the discussion is a threads `closes`.
 
 | template | target, subject | fields |
 |---|---|---|
-| `proposes` | claim: the thread root (an `opens`) | `title`, `text`, `why`, `options` (a JSON array of `{id, label, consequence}`) required; `recommended` (an option id), `decider` (a key id), `fullText` |
+| `proposes` | claim: the thread root (an `opens`) | `title`, `text`, `why`, `options` (a JSON array of `{id, label, consequence}`) required; `recommended` (an option id), `decider` (a key id: only that key's `decides` closes it in `open`), `fullText` |
 | `decides` | claim: the proposal | `outcome` required, one of `https://schema.org/AcceptAction`, `https://schema.org/RejectAction`, `https://kton.dev/v/decisions/Modified`; `choice` (an option id), `text`, `via` (the surface that signed), `thread` (ref: the thread root) |
 | `withdraws` | claim: the proposal | `text`, `thread` (ref). Counts only when the proposal's own signer signed it |
 
@@ -28,7 +28,7 @@ Both act on the claim in view (`about: subject.claim`), the proposal.
 |---|---|---|
 | `proposals` | none | msg, thread, area (the thread's `area`, read as the field term `lab:area`), title, text, why, options, recommended, decider, from, fromTier, s, when, fullText. A proposal its own signer withdrew is left out; a decided one stays |
 | `decides` | none | d, answers (the proposal), outcome (an IRI), choice, text, s, by, byTier, when, thread, via |
-| `open` | `TIER` (optional) | as `proposals` without fullText: proposals not withdrawn and decided by no signer of `TIER` (unbound: by nobody), oldest first |
-| `decided` | none | d, answers, title (the proposal's), outcome, choice, text, by, byTier, s, when, thread, area, proposedBy, proposed: every decision with its proposal, newest first |
+| `open` | `TIER` (optional) | as `proposals` without fullText: proposals not withdrawn and not decided, oldest first. A proposal naming a `decider` is decided only by that key's `decides`, whatever `TIER` says; one naming none, by any signer of `TIER` (unbound: of any tier) |
+| `decided` | none | d, answers, title (the proposal's), outcome, choice, text, by, byTier, byDecider, s, when, thread, area, proposedBy, proposed: every decision with its proposal, newest first. `byDecider` is true when the proposal names a decider and this is that key's decision, false when it names another key, empty when it names none |
 
 Which decision counts (a person's, a tier's) is the reader's call: the package decides nothing.

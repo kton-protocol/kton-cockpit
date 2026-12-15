@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/kton-protocol/kton-cockpit/cockpit"
 )
@@ -245,3 +246,101 @@ func TestNeutralPackages_MemberMembersAndMember(t *testing.T) {
 	want(t, "member KEY=own in the tier peers", colOf(n.ask(t, "member", map[string]string{"KEY": n.own, "TIER": "peers"}, nil), "signer"), nil)
 	want(t, "member with no key", colOf(n.ask(t, "member", nil, nil), "signer"), nil)
 }
+
+// decisions@1: a proposal that names its decider stays open until that key decides, whatever other keys and
+// tiers say; decided says of each decision whether it is the decider's.
+func TestNeutralPackages_DecisionsHonourTheDecider(t *testing.T) {
+	t.Setenv("COCKPIT_INDEX_DIR", t.TempDir())
+	n := newNeutralRepo(t, oxigraphImage)
+	root := n.say(t, "", "opens", publishOne(t, n.r).FotonID, map[string]string{"title": "which way", "area": "build"})
+	propose := func(title string, more ...string) string {
+		f := map[string]string{"title": title, "text": "x", "why": "y", "options": `[{"id":"a","label":"A","consequence":"c"}]`}
+		for i := 0; i+1 < len(more); i += 2 {
+			f[more[i]] = more[i+1]
+		}
+		return n.say(t, "", "proposes", root, f)
+	}
+	named := propose("named", "decider", strings.ToUpper(n.lead))
+	free := propose("free")
+	accept := map[string]string{"outcome": "https://schema.org/AcceptAction"}
+	byPeer := n.say(t, "peer", "decides", named, accept)
+	n.say(t, "peer", "decides", free, accept)
+	want(t, "open: the decider has not decided", colOf(n.ask(t, "open", nil, nil), "msg"), sortedOf(iriOf(named)))
+	want(t, "open for the tier peers: still the decider's", colOf(n.ask(t, "open", map[string]string{"TIER": "peers"}, nil), "msg"), sortedOf(iriOf(named)))
+	want(t, "open for the tier leads: the free one too", colOf(n.ask(t, "open", map[string]string{"TIER": "leads"}, nil), "msg"), sortedOf(iriOf(free), iriOf(named)))
+	byLead := n.say(t, "lead", "decides", named, accept)
+	want(t, "open once the decider decided", colOf(n.ask(t, "open", nil, nil), "msg"), nil)
+	for _, d := range n.ask(t, "decided", nil, nil) {
+		exp := map[string]string{iriOf(byPeer): "false", iriOf(byLead): "true"}[d["d"]]
+		if d["byDecider"] != exp {
+			t.Errorf("decided: byDecider of %s (answers %s) is %q, want %q", d["d"], d["answers"], d["byDecider"], exp)
+		}
+	}
+}
+
+// member@1: a member claim counts only about its own signer: another key cannot file someone's branch.
+func TestNeutralPackages_MemberOnlyAboutItself(t *testing.T) {
+	t.Setenv("COCKPIT_INDEX_DIR", t.TempDir())
+	n := newNeutralRepo(t, oxigraphImage)
+	n.say(t, "lead", "member", n.peerAg, map[string]string{"branch": "chosen/by-lead"})
+	n.say(t, "peer", "member", n.peerAg, map[string]string{"branch": "member/peer"})
+	all := n.ask(t, "members", nil, nil)
+	if len(all) != 1 || all[0]["signer"] != n.peerAg || all[0]["branch"] != "member/peer" {
+		t.Errorf("members: want only the peer's own claim: %v", all)
+	}
+	want(t, "member KEY=lead: lead said nothing about itself", colOf(n.ask(t, "member", map[string]string{"KEY": n.lead}, nil), "signer"), nil)
+}
+
+// lane@1 new-for: what is new for a lane, found from its lane claim: messages on threads in its areas (whole
+// names) and messages addressed to its key (by key id or by the key's label), until the lane's key says something
+// on the thread; the lane's own messages, other areas, and a closed lane give nothing.
+func TestNeutralPackages_LaneNewFor(t *testing.T) {
+	t.Setenv("COCKPIT_INDEX_DIR", t.TempDir())
+	n := newNeutralRepo(t, oxigraphImage)
+	// the lane alpha signs with the peer key; the lead sets it up.
+	n.say(t, "lead", "lane", "urn:kton:lane:alpha", map[string]string{"session": "alpha", "key": n.peer, "branch": "lane/alpha", "areas": "review, docs"})
+	subject := publishOne(t, n.r).FotonID
+	inArea := n.say(t, "lead", "opens", subject, map[string]string{"title": "in review", "area": "review"})
+	other := n.say(t, "lead", "opens", subject, map[string]string{"title": "in review-ui", "area": "review-ui"})
+	toKey := n.say(t, "", "posts", other, map[string]string{"text": "for alpha by key id", "to": strings.ToUpper(n.peer)})
+	toLabel := n.say(t, "", "posts", other, map[string]string{"text": "for alpha by label", "to": "peer-claims"})
+	n.say(t, "", "posts", other, map[string]string{"text": "for someone else", "to": "lead-claims"})
+	waitASecond() // claim times are whole seconds: what is handled is what the lane's key said later
+	n.say(t, "peer", "posts", inArea, map[string]string{"text": "alpha speaks"})
+
+	newFor := func(b map[string]string) []map[string]string { return n.ask(t, "new-for", b, nil) }
+	rows := newFor(map[string]string{"SESSION": "alpha"})
+	// alpha's own post is after the root, so the root is handled already; the two addressed posts are new.
+	want(t, "new-for alpha", colOf(rows, "c"), sortedOf(iriOf(toKey), iriOf(toLabel)))
+	for _, r := range rows {
+		if r["via"] != "to" || r["thread"] != iriOf(other) || r["key"] != n.peer {
+			t.Errorf("an addressed message on another area's thread: %v", r)
+		}
+	}
+	want(t, "new-for by the lane's key", colOf(newFor(map[string]string{"KEY": n.peer}), "c"), sortedOf(iriOf(toKey), iriOf(toLabel)))
+
+	waitASecond()
+	time1 := n.say(t, "", "posts", inArea, map[string]string{"text": "a reply alpha has not seen"})
+	rows = newFor(map[string]string{"SESSION": "alpha"})
+	want(t, "new-for alpha after a post on its area's thread", colOf(rows, "c"), sortedOf(iriOf(time1), iriOf(toKey), iriOf(toLabel)))
+	for _, r := range rows {
+		if r["c"] == iriOf(time1) && (r["via"] != "area" || r["area"] != "review" || r["closed"] != "false") {
+			t.Errorf("a message routed by area: %v", r)
+		}
+	}
+	waitASecond()
+	n.say(t, "peer", "posts", other, map[string]string{"text": "seen both"})
+	want(t, "new-for alpha once its key answered on the other thread", colOf(newFor(map[string]string{"SESSION": "alpha"}), "c"), sortedOf(iriOf(time1)))
+	n.say(t, "lead", "closes", inArea, map[string]string{"outcome": "done"})
+	for _, r := range newFor(map[string]string{"SESSION": "alpha"}) {
+		if r["closed"] != "true" {
+			t.Errorf("a message on a closed thread says so: %v", r)
+		}
+	}
+	want(t, "new-for with nothing bound", colOf(newFor(nil), "c"), nil)
+	want(t, "new-for of the lead's tier only", colOf(newFor(map[string]string{"SESSION": "alpha", "TIER": "peers"}), "c"), nil)
+	n.say(t, "lead", "lane", "urn:kton:lane:alpha", map[string]string{"session": "alpha", "key": n.peer, "branch": "lane/alpha", "areas": "review, docs", "state": "closed"})
+	want(t, "new-for a closed lane", colOf(newFor(map[string]string{"SESSION": "alpha"}), "c"), nil)
+}
+
+func waitASecond() { time.Sleep(1100 * time.Millisecond) }

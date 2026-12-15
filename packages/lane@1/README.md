@@ -29,3 +29,13 @@ tiers signed, and `TIER` narrows each query to one tier's signers.
 | `lanes` | `TIER` (optional) | lane, session, key, branch, rules, areas, state (`open` when absent), s, by, byTier, when, c (the claim), note: every current claim (none of its signer's later claims replaces it) |
 | `lane` | `SESSION` or `KEY` (case-insensitive), `TIER` (optional) | as `lanes`: the current claim of one session or key. More than one row is more than one current claim; nothing bound is no row |
 | `routes` | `AREA`, `TIER` (optional) | lane, session, key, branch, areas, s, by, byTier, when, c: the open lanes listing `AREA` as a whole name (`review` does not route to `review-ui`). Two rows are a clash, no row a gap |
+| `new-for` | `SESSION` or `KEY`, `TIER` (optional) | c, kind, thread, area, via, to, from, s, when, closed, text, lane, key: what is new for the lane, newest first (below) |
+
+`new-for` starts from the lane's current, open claim (narrowed to `TIER`'s signers when bound) and its `key`. A
+message is a thread's root (a claim with an `area`), a claim about the root, or a claim naming the root in a field
+`thread`; the query names no threads predicate. A message is the lane's when its thread's `area` is one of the
+lane's `areas` as a whole name (`via` = `area`), or when its `to` names the lane's key by key id or by the label the
+reader's trust configuration gives that key (`via` = `to`). It is new until the lane's key signs anything on that
+thread later (claim times are whole seconds), and the lane's own messages are never new. `closed` is true when a
+claim about the root carries an `outcome` (a threads `closes`). `when` is the signing time: every row is unhandled,
+however old it looks.

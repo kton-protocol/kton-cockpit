@@ -7,6 +7,7 @@ PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
 # it to one tier. Columns as members.
 SELECT ?signer ?branch ?state ?tier ?by ?member ?note ?when ?c WHERE {
   ?c nk:predicate mb:member ; nk:about ?member ; lab:branch ?branch ; nk:signer ?signer ; dct:created ?when .
+  FILTER (?member = ?signer)  # a member says its own branch: another key's word about it is not a membership
   FILTER (BOUND(?KEY) && LCASE(STR(?signer)) = CONCAT("https://kton.dev/agent/", LCASE(?KEY)))
   FILTER NOT EXISTS { ?c nk:replacedBy ?later }
   OPTIONAL { ?signer nk:tier ?tier }

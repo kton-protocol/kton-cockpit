@@ -6,9 +6,9 @@ other package with `cockpit install <dir> --allow` (`claims.allowedPackages`). P
 
 | folder | what it says | queries |
 |---|---|---|
-| [`threads@1`](threads@1/README.md) | the one message model: a thread opened in an area, owned, talked on, parked, ended | `messages`, `answers`, `threads`, `thread`, `addressed`, `new-for`, `lists` |
+| [`threads@1`](threads@1/README.md) | the one message model: a thread opened in an area, owned, talked on, parked, ended | `messages`, `answers`, `threads`, `thread`, `addressed` |
 | [`decisions@1`](decisions@1/README.md) | a proposal on a thread, its decision or withdrawal | `proposals`, `decides`, `open`, `decided` |
-| [`lane@1`](lane@1/README.md) | a lane: its session, key, branch, listen rules and areas | `lanes`, `lane`, `routes` |
+| [`lane@1`](lane@1/README.md) | a lane: its session, key, branch, listen rules and areas | `lanes`, `lane`, `routes`, `new-for` |
 | [`member@1`](member@1/README.md) | a member and the branch they write on: the read list for recorder users | `members`, `member` |
 
 Each folder holds the sources ktonpkg builds from: `templates/`, `queries/` and, for decisions@1,

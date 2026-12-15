@@ -1524,12 +1524,13 @@ the same batch. Another `why`, other evidence, another object or another scope i
 
 kton-cockpit ships four neutral packages as files in `packages/`, as it ships listen@1 (§12.7), admitted with
 `claims.allowedPackages` (§8.1) and never built in: `threads@1` (the one message model: templates `opens`,
-`takes`, `hands`, `posts`, `waits`, `resumes`, `closes`, `reviews`, `lists`; queries `messages`, `answers`,
-`threads`, `thread`, `addressed`, `new-for`, `lists`), `decisions@1` (`proposes`, `decides`, `withdraws`, a
+`takes`, `hands`, `posts`, `waits`, `resumes`, `closes`, `reviews`; queries `messages`, `answers`, `threads`,
+`thread`, `addressed`), `decisions@1` (`proposes`, `decides`, `withdraws`, a
 proposal being a message on a thread; queries `proposals`, `decides`, `open`, `decided`), `lane@1` (template
-`lane`: a lane's session, key, branch, listen rules and areas; queries `lanes`, `lane`, `routes`) and `member@1`
+`lane`: a lane's session, key, branch, listen rules and areas; queries `lanes`, `lane`, `routes`, `new-for`) and `member@1`
 (template `member`: a member's branch, the read list for recorder users; queries `members`, `member`). Each
-package's README is normative for its columns. No module names their predicates: the session module and the
+package's README is normative for its columns. The earlier threads package's `lists` (one team's product lists,
+not a thread) is in none of them and stays in that team's own package. No module names their predicates: the session module and the
 workbench ask their queries by name (§9.9).
 
 Each package MUST build with ktonpkg without a structural finding, install and sign with each of its templates,
@@ -1539,17 +1540,24 @@ namespace, or a person's name.
 
 decisions@1 MUST declare exactly one control of kind `decision`, `decide`, which signs `decides`; `withdraw`
 signs `withdraws` and is of kind `record`. `proposals` MUST leave out a proposal its own signer withdrew and
-only that; `open` MUST leave out a proposal a signer of the bound `TIER` decided (any signer, unbound).
+only that. A proposal that names a `decider` MUST stay in `open` until that key decides it, whatever other keys
+or tiers decide; one that names none, `open` MUST leave out once a signer of the bound `TIER` decided it (any
+signer, unbound). `decided` MUST say of each decision whether it is the named decider's (`byDecider`).
 
 A lane or member claim MUST replace its signer's previous claim about the same subject, and `lanes`, `lane`,
-`members` and `member` MUST return only the current ones, narrowed to the signers of `TIER` when it is bound.
+`members` and `member` MUST return only the current ones, narrowed to the signers of `TIER` when it is bound;
+`members` and `member` MUST count a member claim only when its subject is its signer.
 `routes` MUST match an area as a whole name of the comma-separated `areas` (spaces around a name ignored), leave
-out a closed lane, and return a clash as two rows and a gap as none, resolving neither.
+out a closed lane, and return a clash as two rows and a gap as none, resolving neither. `new-for` MUST find a
+lane's messages from its current, open lane claim alone: those on threads in its areas (whole names) and those
+whose `to` names its key, each until the lane's key says something later on that thread, never the lane's own.
 
 > **Checked by:** `TestNeutralPackages_InstallAndSignWithEveryTemplate`, `TestNeutralPackages_DecisionsHasOneDecisionControl`,
 > `TestNeutralPackages_CarryNoNonNeutralIRIAndNoPersonName`, `TestNeutralPackages_ThreadsMessagesAndAnswers`,
 > `TestNeutralPackages_DecisionsProposalsDecidesOpenDecided`, `TestNeutralPackages_LaneLanesLaneRoutes`,
-> `TestNeutralPackages_MemberMembersAndMember`.
+> `TestNeutralPackages_MemberMembersAndMember`, `TestNeutralPackages_DecisionsHonourTheDecider`,
+> `TestNeutralPackages_MemberOnlyAboutItself`, `TestNeutralPackages_LaneNewFor`,
+> `TestReview677_AnotherKeyDoesNotRetireListsDecideForTheDeciderOrFileMembers`.
 
 ### 8.3 Registration
 

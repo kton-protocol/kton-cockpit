@@ -7,7 +7,10 @@ neutral revision of the earlier threads package: the same templates and queries 
 under their own predicates. Claims signed under the earlier predicates are read by that package's own revisions.
 
 Changes against the earlier package: `opens.window` is optional and `opens` takes an optional `why`; the queries
-`messages` and `answers` are new; `threads` returns an empty `window` for a thread opened without one.
+`messages` and `answers` are new; `threads` returns an empty `window` for a thread opened without one. `lists`
+(the template and its query: one team's product lists, not a thread) is not in this package and stays in that
+team's own package. `new-for` moved to lane@1, where it is found from the lane claim instead of a key-label
+convention.
 
 ## Templates
 
@@ -21,7 +24,6 @@ Changes against the earlier package: `opens.window` is optional and `opens` take
 | `resumes` | claim: the thread root | `note` | ends the signer's own waiting |
 | `closes` | claim: the thread root | `outcome` required; `text`, `ref` | the thread is done |
 | `reviews` | claim: the thread root | `verdict` (accept, changes, reject), `ref` required; `as`, `text`, `replaces` (ref) | a review of what `ref` names |
-| `lists` | file: the list file | `product`, `kind` (bug, rfc, bug-rfc) required; `title`, `text`; `replace: previous` | signs a list file as a whole |
 
 ## Queries
 
@@ -32,8 +34,6 @@ Changes against the earlier package: `opens.window` is optional and `opens` take
 | `threads` | none | thread, title, area, window, ref, opener, opened, owner, ownerAs, taken, handedTo, handedAs, waitingOn, last, closed |
 | `thread` | `THREAD` as an IRI (`--bind-iri THREAD=sha256:<64 hex>`) | c, kind, from, when, as, to, title, text, outcome, on, verdict, ref, replaces, cites, template; one `no-such-thread` row when the root opens no thread |
 | `addressed` | `TO` (a key label) | c, kind, thread, from, when, handled, closed, text |
-| `new-for` | `LANE` (the common start of a lane's key labels, with its trailing dash) | c, kind, thread, to, from, when, closed, text |
-| `lists` | none | c, product, kind, title, file, from, when, replaces, text |
 
 `s` is the signer's IRI (`https://kton.dev/agent/<keyid>`), `from`/`by` its label and `fromTier`/`byTier` its trust
 tier, from the reader's `cockpit.config.json`. Claim times are whole seconds: two claims in one second have no order.

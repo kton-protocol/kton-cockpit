@@ -135,9 +135,10 @@ func TestNeutralPackages_InstallAndSignWithEveryTemplate(t *testing.T) {
 	} {
 		n.say(t, "", c.template, root, c.fields)
 	}
-	list := filepath.Join(n.r.Root, "LIST.md")
-	need(t, os.WriteFile(list, []byte("- one\n"), 0o644))
-	n.say(t, "", "lists", "LIST.md", map[string]string{"product": "p", "kind": "bug"})
+	// lists (one team's product lists) is not a thread: it stays in that team's own package.
+	if _, err := n.c.Say(context.Background(), cockpit.SayRequest{Subject: subject, Template: "lists", Fields: map[string]string{"product": "p", "kind": "bug"}}); err == nil {
+		t.Error("say lists: no neutral package brings it")
+	}
 
 	prop := n.say(t, "", "proposes", root, map[string]string{"title": "t", "text": "x", "why": "y",
 		"options": `[{"id":"a","label":"A","consequence":"c"}]`, "recommended": "a"})

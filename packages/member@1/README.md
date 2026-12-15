@@ -20,5 +20,5 @@ about the same subject, and it replaces the previous one.
 
 | query | binds | columns |
 |---|---|---|
-| `members` | `TIER` (optional) | signer (the signer's IRI), branch, state (`active` when absent), tier, by (the signer's label), member (the subject), note, when, c (the claim): every current claim |
+| `members` | `TIER` (optional) | signer (the signer's IRI), branch, state (`active` when absent), tier, by (the signer's label), member (the subject), note, when, c (the claim): every current claim a member signed about itself. A claim about another key's IRI is not a membership and is left out |
 | `member` | `KEY` (16 hex, case-insensitive), `TIER` (optional) | as `members`: the current claim that key signed |
