@@ -1142,7 +1142,9 @@ export class Workbench {
     const open = this.messages.filter((m) => !answered.has(m["msg"] ?? "") && inSurface(m["area"]) && kindOf(m["kind"] ?? "") !== "withdraws" && !isNoted(m));
     const decisions = this.openDecisions().filter((d) => inSurface(d["area"]));
     this.host.setTree("home", this.homeNodes(open, decisions));
-    this.host.setTree("inbox", this.inboxNodes(open));
+    // an empty Inbox says so: a blank pane cannot be told from a broken one
+    const inbox = this.inboxNodes(open);
+    this.host.setTree("inbox", inbox.length ? inbox : [{ id: "empty-inbox", label: this.identity.hintName ? `Nothing open for ${this.identity.hintName}` : "Nothing open", tooltip: "No open message in this window's areas." }]);
     const away = this.scheduler.pollState();
     if (away.state !== "active") this.showPollState(away);
     else if (!this.stale) {

@@ -531,7 +531,9 @@ export class SideBar {
         s.badgeLogged = shown;
         this.d.log(`side bar: ${s.placed.title}: badge ${shown}`);
       }
-      return { title: s.placed.title, ...(s.built.description ? { description: s.built.description } : {}), nodes: s.built.nodes, ...(s.built.badge ? { badge: s.built.badge } : {}) };
+      // a tree whose question answered no rows says so (a blank view cannot be told from a broken one); before the first answer it stays empty
+      const nodes = s.built.nodes.length || !s.read ? s.built.nodes : [{ id: `slot${i}:empty`, label: me ? `Nothing here for ${me}` : "Nothing here", tooltip: `${s.placed.title}: the question answered no rows.` }];
+      return { title: s.placed.title, ...(s.built.description ? { description: s.built.description } : {}), nodes, ...(s.built.badge ? { badge: s.built.badge } : {}) };
     });
     this.d.port.show(out);
   }

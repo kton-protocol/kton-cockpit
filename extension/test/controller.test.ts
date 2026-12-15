@@ -24,6 +24,10 @@ import { Scheduler, type Clock } from "../src/poll.js";
 import { workbenchCommands } from "../src/ui/commands.js";
 import { CMD } from "../src/ui/controller.js";
 
+/** the Inbox's open messages: an empty Inbox shows one "Nothing open" line, which is no message */
+const openIn = (nodes: readonly { readonly id: string }[] | undefined) => (nodes ?? []).filter((n) => n.id !== "empty-inbox");
+
+
 const HEX = (c: string) => c.repeat(64);
 const iri = (c: string) => `https://kton.dev/o/${HEX(c)}`;
 const sha = (c: string) => `sha256:${HEX(c)}`;
@@ -480,7 +484,7 @@ test("S9: surface switch: same window, the views show only the surface's areas",
   assert.equal((h.trees["inbox"] ?? []).length, 1);
   await wb.switchSurface("ops");
   assert.equal(h.status.get("surface"), "surface: ops");
-  assert.equal((h.trees["inbox"] ?? []).length, 0, "the qa request is not on the ops surface");
+  assert.equal(openIn(h.trees["inbox"]).length, 0, "the qa request is not on the ops surface");
   await wb.switchSurface("core");
   assert.deepEqual((h.trees["inbox"] ?? []).map((n) => n.label), ["Check the notes"]);
 });
@@ -490,7 +494,7 @@ test("the workbench has no tree of its own for surfaces: none is registered or s
   await wb.switchSurface("ops");
   assert.deepEqual(Object.keys(h.trees).sort(), ["home", "inbox"], "only Home and Inbox are ever set");
   assert.equal(h.trees["lanes"], undefined);
-  assert.equal((h.trees["inbox"] ?? []).length, 0, "the surface filters by its areas");
+  assert.equal(openIn(h.trees["inbox"]).length, 0, "the surface filters by its areas");
   const pkg = JSON.parse(readFileSync(join(process.cwd(), "package.json"), "utf8")) as { contributes: { views: { ktonWorkbench: Array<{ id: string }> }; viewsWelcome?: Array<{ view: string }>; menus: { [k: string]: Array<{ when?: string }> } } };
   assert.ok(!pkg.contributes.views.ktonWorkbench.some((v) => /lanes/i.test(v.id)), "no view of the lanes is declared");
   assert.ok(!(pkg.contributes.viewsWelcome ?? []).some((w) => /lanes/i.test(w.view)));
@@ -530,7 +534,7 @@ test("surfaces: a source of surfaces: the switch shows, the filter works as befo
   assert.match(h.statusTip.get("surface") ?? "", /Sessions tree/);
   await wb.switchSurface("ops");
   assert.equal(h.status.get("surface"), "surface: ops");
-  assert.equal((h.trees["inbox"] ?? []).length, 0);
+  assert.equal(openIn(h.trees["inbox"]).length, 0);
   list = undefined; // the control tree is gone
   await wb.refresh();
   assert.equal(h.status.get("surface"), "", "hidden again");
@@ -2189,7 +2193,7 @@ test("surfaces: only the chosen surface disappears and another stays: the views 
   const { h, wb } = await setup({ surfaceSource: { surfaces: async () => list } });
   await wb.switchSurface("ops");
   assert.equal(h.status.get("surface"), "surface: ops");
-  assert.equal((h.trees["inbox"] ?? []).length, 0);
+  assert.equal(openIn(h.trees["inbox"]).length, 0);
   list = SURFACES.filter((s) => s.name === "core");
   await wb.refresh();
   assert.equal(h.status.get("surface"), "surface: all", "back on everything, the switch still shown");
@@ -2204,7 +2208,7 @@ test("surfaces: only the chosen surface disappears and another stays: the views 
 test("surfaces: kton.surfaces.current names a surface the source has: the views start on it; one it does not have: on all", async () => {
   const on = await setup({ initialSurface: "ops" });
   assert.equal(on.h.status.get("surface"), "surface: ops");
-  assert.equal((on.h.trees["inbox"] ?? []).length, 0, "the ops filter applies from the first read");
+  assert.equal(openIn(on.h.trees["inbox"]).length, 0, "the ops filter applies from the first read");
   const off = await setup({ initialSurface: "gone" });
   assert.equal(off.h.status.get("surface"), "surface: all");
   assert.equal((off.h.trees["inbox"] ?? []).length, 1);
@@ -3002,7 +3006,7 @@ test("surfaces from the tree: the switch lists the group nodes by label; a surfa
   await wb.switchSurface("Operations");
   assert.equal(h.status.get("surface"), "surface: Operations");
   assert.equal(wb.currentSurface, "ops");
-  assert.equal((h.trees["inbox"] ?? []).length, 0, "the qa request is not on the ops surface");
+  assert.equal(openIn(h.trees["inbox"]).length, 0, "the qa request is not on the ops surface");
   await wb.switchSurface("qa");
   assert.deepEqual((h.trees["inbox"] ?? []).map((n) => n.label), ["Check the notes"], "a node id names a surface too");
   await wb.switchSurface("Any");
@@ -3035,7 +3039,7 @@ test("surfaces from the tree: two surfaces with one label are told apart by thei
   const { h, wb } = await setup({ surfaceSource: new TreeSurfaces(() => ({ sessionTree: async () => ({ ok: true as const, value: dup }) }), () => undefined) });
   await wb.switchSurface("Team (b)");
   assert.equal(h.status.get("surface"), "surface: Team (b)");
-  assert.equal((h.trees["inbox"] ?? []).length, 0);
+  assert.equal(openIn(h.trees["inbox"]).length, 0);
 });
 
 test("surfaces from the tree: one failed read keeps the chosen surface; the next good read finds it still chosen", async () => {
@@ -4337,4 +4341,15 @@ test("serve pulls: without it (no federation.pull, or pullSeconds 0) the window'
   await idle();
   assert.equal(calls.length, 1, "the window pulled at its start");
   assert.ok(h.logs.some((l) => /federation pull: user-a moved \(\d+ ms\)/.test(l)));
+});
+
+test("an empty Inbox says so: one line 'Nothing open for <name>', never a blank pane; a message brings the list back", async () => {
+  const { h, wb } = await setup();
+  await wb.switchSurface("ops");
+  const inbox = h.trees["inbox"] ?? [];
+  assert.equal(inbox.length, 1);
+  assert.equal(inbox[0]?.id, "empty-inbox");
+  assert.equal(inbox[0]?.label, "Nothing open for qa-decider");
+  await wb.switchSurface("all");
+  assert.ok((h.trees["inbox"] ?? []).length >= 1 && !(h.trees["inbox"] ?? []).some((n) => n.id === "empty-inbox"), "with an open message, no empty line");
 });

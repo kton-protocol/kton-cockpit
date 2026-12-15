@@ -560,4 +560,9 @@ test("a session's folder on its row: a dir, cwd or folder column with an absolut
   assert.equal(sessionDir({ session: "s-a", cwd: "/work/lane-b" }), "/work/lane-b");
   assert.equal(sessionDir({ session: "s-a", dir: "lane-a", folder: "/work/lane-c" }), "/work/lane-c");
   assert.equal(sessionDir({ session: "s-a", path: "/work/lane-a" }), undefined);
+test("a tree whose question answers no rows says so: one line 'Nothing here for <name>', never a blank view (a tree with rows has no such line: the sync test)", async () => {
+  const b = bar({ rows: () => [] });
+  await b.sb.sync();
+  await tick();
+  assert.deepEqual(b.last()?.nodes.map((n) => [n.id, n.label]), [["slot0:empty", "Nothing here for me"]]);
 });
