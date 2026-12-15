@@ -1621,16 +1621,44 @@ the same batch. Another `why`, other evidence, another object or another scope i
 > `TestSay_AClaimThatOnlyDeclaresTheKeyidIsNoRepeat`, `TestSayBatch_RepeatsInAMixedBatch`,
 > `TestSayBatch_ARevertWithinTheBatchIsSignedAnew`, `TestShellSay_UnlessSaidSkipsARepeatAndSaysSoInOneLine`.
 
-### 8.11 Lanes and decisions *(proposed, [ADR-035](../docs/decisions/adr-035-lanes-and-decisions-are-neutral-packages-over-threads.md))*
+### 8.11 Lanes and decisions *([ADR-035](../docs/decisions/adr-035-lanes-and-decisions-are-neutral-packages-over-threads.md))*
 
-Not normative yet: this note says where the clauses will stand once ADR-035 is accepted and its packages exist.
-kton-cockpit will ship two neutral packages, as it ships listen@1 (§12.7): `packages/lane@1` (template `lane`
-under `https://kton.dev/v/lane/`: a lane's session, key, branch, listen rules and areas; queries `lanes`, `lane`,
-`routes`) and `packages/decisions@1` (templates `proposes`, `decides` and `withdraws` under
-`https://kton.dev/v/decisions/`, a proposal being a message on a thread; queries `proposals`, `decides`, `open`,
-`decided`). Both are packages admitted with `claims.allowedPackages` (§8.1), not built in. No module names their
-predicates: the session module and the workbench ask their queries by name (§9.9). Threads is the one message
-model they build on. The clauses and their tests come with the packages.
+kton-cockpit ships four neutral packages as files in `packages/`, as it ships listen@1 (§12.7), admitted with
+`claims.allowedPackages` (§8.1) and never built in: `threads@1` (the one message model: templates `opens`,
+`takes`, `hands`, `posts`, `waits`, `resumes`, `closes`, `reviews`; queries `messages`, `answers`, `threads`,
+`thread`, `addressed`), `decisions@1` (`proposes`, `decides`, `withdraws`, a
+proposal being a message on a thread; queries `proposals`, `decides`, `open`, `decided`), `lane@1` (template
+`lane`: a lane's session, key, branch, listen rules and areas; queries `lanes`, `lane`, `routes`, `new-for`) and `member@1`
+(template `member`: a member's branch, the read list for recorder users; queries `members`, `member`). Each
+package's README is normative for its columns. The earlier threads package's `lists` (one team's product lists,
+not a thread) is in none of them and stays in that team's own package. No module names their predicates: the session module and the
+workbench ask their queries by name (§9.9).
+
+Each package MUST build with ktonpkg without a structural finding, install and sign with each of its templates,
+and refuse a value outside a template's enum. Their predicates MUST be under `https://kton.dev/v/<package>/`, and
+no file of them MAY carry an IRI outside kton.dev and the standard vocabularies, a company's or a workgroup's
+namespace, or a person's name.
+
+decisions@1 MUST declare exactly one control of kind `decision`, `decide`, which signs `decides`; `withdraw`
+signs `withdraws` and is of kind `record`. `proposals` MUST leave out a proposal its own signer withdrew and
+only that. A proposal that names a `decider` MUST stay in `open` until that key decides it, whatever other keys
+or tiers decide; one that names none, `open` MUST leave out once a signer of the bound `TIER` decided it (any
+signer, unbound). `decided` MUST say of each decision whether it is the named decider's (`byDecider`).
+
+A lane or member claim MUST replace its signer's previous claim about the same subject, and `lanes`, `lane`,
+`members` and `member` MUST return only the current ones, narrowed to the signers of `TIER` when it is bound;
+`members` and `member` MUST count a member claim only when its subject is its signer.
+`routes` MUST match an area as a whole name of the comma-separated `areas` (spaces around a name ignored), leave
+out a closed lane, and return a clash as two rows and a gap as none, resolving neither. `new-for` MUST find a
+lane's messages from its current, open lane claim alone: those on threads in its areas (whole names) and those
+whose `to` names its key, each until the lane's key says something later on that thread, never the lane's own.
+
+> **Checked by:** `TestNeutralPackages_InstallAndSignWithEveryTemplate`, `TestNeutralPackages_DecisionsHasOneDecisionControl`,
+> `TestNeutralPackages_CarryNoNonNeutralIRIAndNoPersonName`, `TestNeutralPackages_ThreadsMessagesAndAnswers`,
+> `TestNeutralPackages_DecisionsProposalsDecidesOpenDecided`, `TestNeutralPackages_LaneLanesLaneRoutes`,
+> `TestNeutralPackages_MemberMembersAndMember`, `TestNeutralPackages_DecisionsHonourTheDecider`,
+> `TestNeutralPackages_MemberOnlyAboutItself`, `TestNeutralPackages_LaneNewFor`,
+> `TestReview677_AnotherKeyDoesNotRetireListsDecideForTheDeciderOrFileMembers`.
 
 ### 8.3 Registration
 
@@ -2978,12 +3006,18 @@ the engine's `stop` and a grace of 10 s (the pinned image ignores SIGTERM, so th
 large log, above) and then replaced. Replacing a busy daemon killed it unflushed, and the next one replayed the same
 log, which grew each round, while every ask timed out (cockpit-runtime, 15.12.: a 1.48 GB log, one extension host's
 four startup asks, asks hanging 135-147 s). The wait is made under the daemon lock, so every other query waits for it
-instead of deciding for itself, and queries that come at once start at most one daemon.
+instead of deciding for itself, and queries that come at once start at most one daemon. A query waits for the
+daemon lock only while its own context lasts: one whose context ends while another holds the lock (waiting for a
+busy daemon, minutes perhaps) returns then. A query whose context ends while it waits for the daemon itself returns
+its error and leaves the daemon as it is: no stop, no removal, no start. A daemon the engine restarted on another
+port is found where the engine publishes it, used, and recorded there in `daemon.json`.
 
 > **Checked by:** `TestEnsure_ARunningButBusyDaemonIsWaitedForNotReplaced`,
 > `TestEnsure_ADaemonHeldByOneLongQueryIsNotReplacedByTheNextAsk`, `TestEnsure_AStoppedDaemonIsReplacedAtOnce`,
 > `TestEnsure_ARunningDaemonThatNeverAnswersIsStoppedGracefullyThenReplaced`,
-> `TestEnsure_ConcurrentCallersWaitTogetherAndStartAtMostOne`, `TestEnsure_ADaemonStillWorkingPastStartWaitIsWaitedForUpToTheCap`.
+> `TestEnsure_ConcurrentCallersWaitTogetherAndStartAtMostOne`, `TestEnsure_ADaemonStillWorkingPastStartWaitIsWaitedForUpToTheCap`,
+> `TestReview681_AQueuedCallerReturnsWhenItsContextEnds`, `TestReview681_ACallerThatGivesUpLeavesTheBusyDaemonAlone`,
+> `TestReview681_ADaemonOnANewPortIsFoundNotReplaced`.
 
 The daemon runs with the engine's restart policy `no`: one that dies (killed for its memory, or by a reboot) stays
 down, and the next query that needs it starts it through the start above, which flushes a large log first. The

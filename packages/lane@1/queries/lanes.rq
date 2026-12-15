@@ -1,0 +1,20 @@
+PREFIX nk:   <https://kton.dev/v/>
+PREFIX ln:   <https://kton.dev/v/lane/>
+PREFIX lab:  <https://kton.dev/v/lab/>
+PREFIX dct:  <http://purl.org/dc/terms/>
+PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+# Every current lane claim (one no later claim of its signer replaces), by lane: ?lane is the lane's IRI (the
+# subject), ?state open or closed (absent is open), ?s the signer's IRI, ?by its label, ?byTier its tier.
+# $TIER (plain --bind, optional) keeps only the claims a signer of that tier signed.
+SELECT ?lane ?session ?key ?branch ?rules ?areas ?state ?s ?by ?byTier ?when ?c ?note WHERE {
+  ?c nk:predicate ln:lane ; nk:about ?lane ; lab:session ?session ; lab:key ?key ; lab:branch ?branch ;
+     lab:areas ?areas ; nk:signer ?s ; dct:created ?when .
+  FILTER NOT EXISTS { ?c nk:replacedBy ?later }
+  OPTIONAL { ?s nk:tier ?byTier }
+  FILTER (!BOUND(?TIER) || ?byTier = ?TIER)
+  OPTIONAL { ?c lab:rules ?rules }
+  OPTIONAL { ?c lab:state ?st }
+  BIND (COALESCE(STR(?st), "open") AS ?state)
+  OPTIONAL { ?c lab:note ?note }
+  OPTIONAL { ?s rdfs:label ?by }
+} ORDER BY STR(?lane) ?when ?c

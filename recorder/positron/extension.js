@@ -471,6 +471,32 @@ async function reproduceInContainers(project, target, sum) {
   return true;
 }
 
+// Base a new step on this file's step (MH 15.12.): like a child step in improve, what the step read comes here
+// and what it wrote does not; the person changes it and reruns, and the rerun is based on that step. Also for a
+// file a colleague's work brought (cockpit recorder story finds its published step).
+async function baseOnFile(uri) {
+  const file = uri && uri.fsPath ? uri.fsPath : (vscode.window.activeTextEditor && vscode.window.activeTextEditor.document.uri.fsPath);
+  const ws = file && vscode.workspace.getWorkspaceFolder(vscode.Uri.file(file));
+  if (!ws) { vscode.window.showWarningMessage('kton: base on works on a file in the open folder'); return; }
+  const cockpit = bin('cockpit'), repo = ws.uri.fsPath, rel = path.relative(repo, file);
+  if (!(await verbs.has(cockpit, 'recorder.baseon'))) { vscode.window.showWarningMessage('kton: this cockpit cannot base on a step yet (it has no recorder.baseon): update it'); return; }
+  const step = await verbs.madeBy(cockpit, repo, rel, process.env);
+  if (!step) { vscode.window.showWarningMessage(`kton: no published step made ${rel}`); return; }
+  const go = await vscode.window.showInformationMessage(`Base a new step on ${step.cmd || step.id.slice(0, 19)}? What it read comes here, what it wrote does not; change it and rerun.`, { modal: true }, 'Base on');
+  if (go !== 'Base on') return;
+  let r = await verbs.baseOn(cockpit, repo, step.id, { env: process.env });
+  if (r.error && r.clashes.length) {
+    const pick = await vscode.window.showQuickPick([
+      { label: 'Take theirs', description: 'the step\'s versions; checkout --remove gives yours back', take: true },
+      { label: 'Keep mine', description: 'leave these files, and their steps, as they are here', take: false }],
+    { title: `${r.clashes.length} file(s) here differ from what the step read: ${r.clashes.join(', ')}` });
+    if (!pick) return;
+    r = await verbs.baseOn(cockpit, repo, step.id, { env: process.env, [pick.take ? 'take' : 'keep']: r.clashes });
+  }
+  if (r.error) { vscode.window.showErrorMessage(`kton: ${r.error}`); return; }
+  vscode.window.showInformationMessage(`kton: ${r.said}`);
+}
+
 async function reproduce(project, target, sum) {
   if (await reproduceInContainers(project, target, sum)) return;
   out.show(true);
@@ -1975,6 +2001,7 @@ function activate(context) {
     vscode.commands.registerCommand('kton.recordFolder', (uri) => readWatched().then(() => setFolder(uri && uri.fsPath ? uri.fsPath : currentFolder(), true))),
     vscode.commands.registerCommand('kton.stopRecordingFolder', (uri) => readWatched().then(() => setFolder(uri && uri.fsPath ? uri.fsPath : currentFolder(), false))),
     vscode.commands.registerCommand('kton.openObservations', openObservations),
+    vscode.commands.registerCommand('kton.baseOn', (x) => baseOnFile(x && x.file ? vscode.Uri.file(x.file.path) : x)),
     vscode.commands.registerCommand('kton.reproduceFile', async (uri) => {
       const r = await recordedFile(uri);
       if (r) reproduce(r.project, r.file.path, r.file.sha256);

@@ -1,0 +1,43 @@
+PREFIX nk:   <https://kton.dev/v/>
+PREFIX ln:   <https://kton.dev/v/lane/>
+PREFIX lab:  <https://kton.dev/v/lab/>
+PREFIX dct:  <http://purl.org/dc/terms/>
+PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+# What is new for one lane, newest first: bind $SESSION or $KEY (plain --bind) as for the query lane; $TIER
+# (optional) narrows the lane claims read to one tier's signers. The lane is its current, open claim; its key is
+# the claim's key. A message is a thread's root (a claim with an area), a claim about the root, or a claim naming
+# it in a field thread. It is the lane's when the thread's area is one of the lane's areas as a whole name
+# (?via "area"), or when its field to names the lane's key, by its key id or by the label the reader's trust
+# configuration gives that key (?via "to"). It is new while the lane's key has said nothing on the thread since
+# it was signed; the lane's own messages are never new. ?closed: a claim about the root carries an outcome.
+# ?when is the signing time: every row listed is unhandled, however old it looks.
+SELECT DISTINCT ?c ?kind ?thread ?area ?via ?to ?from ?s ?when ?closed ?text ?lane ?key WHERE {
+  ?l nk:predicate ln:lane ; nk:about ?lane ; lab:session ?session ; lab:key ?key ; lab:areas ?areas ; nk:signer ?ls .
+  FILTER (BOUND(?SESSION) || BOUND(?KEY))
+  FILTER (!BOUND(?SESSION) || STR(?session) = ?SESSION)
+  FILTER (!BOUND(?KEY) || LCASE(STR(?key)) = LCASE(?KEY))
+  FILTER NOT EXISTS { ?l nk:replacedBy ?later }
+  FILTER NOT EXISTS { ?l lab:state ?st . FILTER (STR(?st) = "closed") }
+  OPTIONAL { ?ls nk:tier ?lt }
+  FILTER (!BOUND(?TIER) || ?lt = ?TIER)
+  BIND (IRI(CONCAT("https://kton.dev/agent/", LCASE(STR(?key)))) AS ?agent)
+  OPTIONAL { ?agent rdfs:label ?agentLabel }
+  BIND (CONCAT(",", REPLACE(REPLACE(STR(?areas), "^[ \t]+|[ \t]+$", ""), "[ \t]*,[ \t]*", ","), ",") AS ?list)
+  { ?thread lab:area ?area . BIND (?thread AS ?c) }
+  UNION { ?c nk:about ?thread . ?thread lab:area ?area }
+  UNION { ?c lab:thread ?thread . ?thread lab:area ?area }
+  ?c nk:predicate ?kind ; nk:signer ?s ; dct:created ?when .
+  FILTER (?s != ?agent)
+  OPTIONAL { ?c lab:to ?to }
+  BIND (IF(CONTAINS(?list, CONCAT(",", STR(?area), ",")), "area",
+        IF(COALESCE(LCASE(STR(?to)) = LCASE(STR(?key)) || STR(?to) = COALESCE(STR(?agentLabel), ""), false), "to", "")) AS ?via)
+  FILTER (?via != "")
+  # handled: the lane key's latest claim on the thread, one grouped lookup per thread and signer
+  OPTIONAL { SELECT ?thread ?agent (MAX(?hw) AS ?lastByLane) WHERE {
+      { ?h nk:about ?thread } UNION { ?h lab:thread ?thread } UNION { ?thread lab:area ?a0 BIND (?thread AS ?h) }
+      ?h nk:signer ?agent ; dct:created ?hw } GROUP BY ?thread ?agent }
+  FILTER (!COALESCE(?lastByLane > ?when, false))
+  OPTIONAL { ?s rdfs:label ?from }
+  OPTIONAL { ?c lab:text ?text }
+  BIND (EXISTS { ?x nk:about ?thread ; lab:outcome ?o } AS ?closed)
+} ORDER BY DESC(?when) ?c

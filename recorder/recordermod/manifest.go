@@ -28,6 +28,17 @@ type entry struct {
 	By []string `json:"by,omitempty"`
 	// Calls is where lines written before 10.12. kept By, with Call naming the latest check-out; read only.
 	Calls []string `json:"calls,omitempty"`
+	// Was is what the path held before this check-out wrote it, so that putting it back restores it (MH's demo
+	// test, 15.12.): "" nothing (the check-out wrote it fresh), "same" these bytes already (it wrote nothing),
+	// or the hash of what --take replaced, a copy of it kept in .kton/local/was/ by that hash.
+	Was string `json:"was,omitempty"`
+}
+
+// wasDir is where the files a check-out replaced are kept, by hash, until it is put back.
+func wasDir(root string) string { return filepath.Join(root, ".kton", "local", "was") }
+
+func wasCopy(root, hash string) string {
+	return filepath.Join(wasDir(root), strings.TrimPrefix(hash, "sha256:"))
 }
 
 // upgrade turns a line written before 10.12. into today's: then step held the command, call the latest

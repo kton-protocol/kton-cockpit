@@ -74,7 +74,8 @@ var flushRuns, resent atomic.Int64
 // underDaemonLock marks the context of what runs while this process holds the daemon lock.
 type underDaemonLock struct{}
 
-// lockDaemon takes dir's daemon lock (waiting for it, or only trying when try is set) and marks ctx as under it.
+// lockDaemon takes dir's daemon lock (waiting for it while ctx lasts, or only trying when try is set) and marks ctx as
+// under it.
 func lockDaemon(ctx context.Context, dir string, try bool) (context.Context, func(), bool, error) {
 	path := filepath.Join(dir, "daemon.lock")
 	var unlock func()
@@ -84,8 +85,24 @@ func lockDaemon(ctx context.Context, dir string, try bool) (context.Context, fun
 		if unlock, held, err = flock.TryLock(path); err != nil || held {
 			return ctx, nil, false, err
 		}
-	} else if unlock, err = flock.Lock(path); err != nil {
-		return ctx, nil, false, err
+	} else {
+		// Waited for while ctx lasts: the holder may wait minutes for a busy daemon (awaitRunning: up to startWait,
+		// past it up to busyCap), and a caller whose context ends returns then, not when that wait is over
+		// (kton-review F1 on #681).
+		for {
+			var held bool
+			if unlock, held, err = flock.TryLock(path); err != nil {
+				return ctx, nil, false, err
+			}
+			if !held {
+				break
+			}
+			select {
+			case <-ctx.Done():
+				return ctx, nil, false, ctx.Err()
+			case <-time.After(100 * time.Millisecond):
+			}
+		}
 	}
 	return context.WithValue(ctx, underDaemonLock{}, true), unlock, true, nil
 }

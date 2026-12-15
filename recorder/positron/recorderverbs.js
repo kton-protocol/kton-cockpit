@@ -57,7 +57,8 @@ function asResult(a, o) {
     // recorded and reproducedPath: what the story's Compare opens side by side (as reprolocal.js gives them)
     const outputs = (s.differs || []).map((p) => ({ path: p, same: false, reproduced: true, recorded: (s.recorded || {})[p] || '',
       reproducedPath: a.into ? path.join(a.into, p) : undefined }));
-    const detail = state === 'reproduces' ? 'the same bytes'
+    const normalized = s.normalized || [];
+    const detail = state === 'reproduces' ? (normalized.length ? `the same after ${s.normalizer}: ${normalized.join(', ')}` : 'the same bytes')
       : state === 'differs' ? `differs: ${(s.differs || []).join(', ')}`
         : s.result === 'skipped' ? `skipped: ${s.reason || 'a step it rests on did not reproduce'}`
           : `the step did not run: ${s.tool ? s.tool + ' is not here' : s.reason || 'no reason given'}`;
@@ -74,4 +75,26 @@ function asResult(a, o) {
   };
 }
 
-module.exports = { features, has, recordOn, reproduce, asResult };
+// madeBy: the published step that made rel, as `cockpit recorder story <rel> --json` says ({id, cmd}), also for a
+// file a check-out brought (no recording of it here); null when none did.
+async function madeBy(cockpit, repo, rel, env) {
+  const a = await run(cockpit, ['recorder', 'story', rel, '--json'], { cwd: repo, env, timeout: 120000 });
+  const m = !a.error && (a.steps || []).find((s) => s.role === 'made');
+  return m ? { id: m.id, cmd: m.cmd || '' } : null;
+}
+
+// baseOn: `cockpit recorder base-on <foton> [--take P]… [--keep P]…` in repo (MH 15.12.): {said} when it is done,
+// or {error, clashes} when files here differ from what the step read (the paths, to decide per step).
+function baseOn(cockpit, repo, foton, o) {
+  const args = ['recorder', 'base-on', foton];
+  for (const p of o.take || []) args.push('--take', p);
+  for (const p of o.keep || []) args.push('--keep', p);
+  return new Promise((resolve) => execFile(cockpit, args, { cwd: repo, env: o.env, timeout: 600000, maxBuffer: 16 << 20 }, (err, stdout, stderr) => {
+    const said = (String(stdout) + String(stderr)).trim();
+    if (!err) return resolve({ said: said.split('\n').pop() });
+    const clashes = [...said.matchAll(/^\s*--take (.+?)   bring the step's version$/gm)].map((m) => m[1]); // a path may hold spaces (kton-review F2 #694)
+    resolve({ error: clashes.length ? said.split('\n')[0] : said.split('\n').pop() || err.message, clashes });
+  }));
+}
+
+module.exports = { features, has, recordOn, reproduce, asResult, madeBy, baseOn };

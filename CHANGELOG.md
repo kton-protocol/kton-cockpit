@@ -19,6 +19,18 @@
   TEXT`), its first line escaped and cut at 72 characters; every claim is then a block of the body. Feature word
   `publish.heading`.
 
+- **Neutral conversation packages: threads@1, decisions@1, lane@1, member@1**
+  ([ADR-035](docs/decisions/adr-035-lanes-and-decisions-are-neutral-packages-over-threads.md), SPEC §8.11): sources in
+  `packages/`, predicates under `https://kton.dev/v/<package>/`, no person, company or workgroup in them. threads@1 is
+  the neutral revision of the threads package (`opens` … `closes`, `reviews`; queries `messages`, `answers`,
+  `threads`, `thread`, `addressed`; `lists` stays in its team's own package); decisions@1 brings
+  `proposes`/`decides`/`withdraws`, one control of kind decision (`decide`) and a `withdraw` control of kind record,
+  and the queries `proposals`, `decides`, `open` (`TIER`; a named `decider` alone decides) and `decided`
+  (`byDecider`); lane@1 brings the lane claim (`replace: previous`) and `lanes`, `lane` (`SESSION` or `KEY`),
+  `routes` (`AREA`, whole names: a clash is two rows, a gap none) and `new-for` (what is new for a lane, from its
+  claim's areas and key); member@1 brings the member claim, the read list for recorder users, counted only about
+  its own signer, and `members`, `member` (`KEY`). Each README lists the columns. They read
+  only their own predicates. Shipped as sources: the sealed builds wait for the kton-cockpit package key.
 - **Plankton goes to main** ([ADR-034](docs/decisions/adr-034-plankton-goes-to-main.md), SPEC §5.4, SPEC §9.8,
   SPEC §12.1): with `persist.records` (`{"branch": "main"}`, default `main`) every record a branch checkout
   persists also goes to the plankton branch of the bound remote, with no merge: the module `mainline`
@@ -88,6 +100,11 @@
 
 ### Fixed
 
+- **A query queued on the index daemon lock returns when its context ends** (SPEC §12.4; kton-review F1 on #681):
+  while one query waits for a busy daemon under the daemon lock (up to 3, or 15, minutes), another waited in the
+  lock until that wait was over, whatever its own timeout. The lock is now waited for only while the query's
+  context lasts. Tests now also pin that a query that gives up leaves the busy daemon alone, and that a daemon on a
+  new port is found there and not replaced.
 - **A busy index daemon is waited for, not replaced** (SPEC §12.4): a daemon that did not answer a query's 2 s ping
   was removed (`rm -f`) and started again, so one long query, or a log still being replayed, got the daemon replaced
   by the next ask, the new one replayed the unflushed write-ahead log, and asks hung or timed out (cockpit-runtime,
