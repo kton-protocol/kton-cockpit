@@ -444,6 +444,15 @@ func newID() string {
 	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:])
 }
 
+// noStartEnv set (to anything but "" or "0") marks a cockpit that runs in a window (ui-dryrun 15.12.): it may
+// take, open and release a session, but never starts one, since a tmux server started there lives in the
+// window's container, with its HOME, and ends with it. The host starts the session on its next wake; a wake
+// that comes through the window is kept for it.
+const noStartEnv = "KTON_SESSION_NO_START"
+
+// NoStart says whether this cockpit must not start sessions (noStartEnv).
+func NoStart() bool { v := os.Getenv(noStartEnv); return v != "" && v != "0" }
+
 // Start runs the session in its own tmux session, resuming its program session. It refuses a folder that
 // already has conversations the session doesn't know (adopt one, or fresh=true), and a folder the program
 // would ask to trust.
@@ -452,6 +461,9 @@ func (h *Host) Start(name string, fresh bool) error {
 	s, err := h.session(name)
 	if err != nil {
 		return err
+	}
+	if NoStart() {
+		return fmt.Errorf("session.nostart: %s is not started here: this cockpit runs in a window (%s), and only the host starts sessions; a wake there starts it", name, noStartEnv)
 	}
 	if st, _ := h.Who(name); st.Running {
 		return fmt.Errorf("session.running: %s runs already (%s, pid %d)", name, st.Owner, st.PID)
