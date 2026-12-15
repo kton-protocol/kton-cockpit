@@ -22,6 +22,7 @@ const path = require('path');
 const http = require('http');
 const crypto = require('crypto');
 const { spawn, execFile } = require('child_process');
+const verbs = require('./recorderverbs');
 
 const cfg = () => vscode.workspace.getConfiguration('kton.recorder');
 const home = os.homedir();
@@ -117,6 +118,24 @@ async function setFolder(folder, on) {
   catch (e) { vscode.window.showErrorMessage(`kton: ${e.message}`); return; }
   showStatus();
   vscode.window.setStatusBarMessage(`kton: ${on ? 'recording' : 'no longer recording'} ${path.basename(folder)} (from the next R session or terminal on)`, 5000);
+  if (on) await admitRecorder(folder);
+}
+// freshInto: a new, empty folder for one `cockpit recorder reproduce` (it refuses a folder that is not empty;
+// a name repeats: per minute by default, and reprolocal.js keeps its folder under it) (kton-review #644)
+function freshInto(name) {
+  const root = path.join(home, '.cache', 'kton-cockpit', 'repro-local');
+  fs.mkdirSync(root, { recursive: true });
+  return fs.mkdtempSync(path.join(root, name + '-'));
+}
+// admitRecorder: a cockpit with the recorder's verbs is asked to turn the recorder on in the folder's cockpit
+// repository (`cockpit recorder record on`: publish then signs what a result is based on). A cockpit without
+// them, or a folder that is no cockpit repository, keeps recording as before: the folder list alone.
+async function admitRecorder(folder) {
+  if (!fs.existsSync(cfgFile(folder))) return;
+  if (!(await verbs.has(bin('cockpit'), 'recorder.record'))) return;
+  const a = await verbs.recordOn(bin('cockpit'), folder, process.env);
+  if (a.error) { out.appendLine(`kton: cockpit recorder record on in ${folder}: ${a.error}`); vscode.window.showWarningMessage(`kton: the recorder is not on for publishing in ${path.basename(folder)}: ${String(a.error).replace(/[.\s]+$/, '')}. Run cockpit recorder doctor there for the fix.`); return; }
+  if (!a.already) vscode.window.showInformationMessage(`kton: ${a.says || 'recorder admitted'}`);
 }
 async function recordingMenu() {
   await readWatched();
@@ -1134,8 +1153,18 @@ async function openStory(context, project, file) {
       w.postMessage({ type: 'busy', what: 'reproduce', text: 'Planning the reproduction …' });
       let r = null, err = '';
       try {
-        r = await require('./reprolocal').reproduce({ viewer: viewerUrl(), project, target: file.path, sum: file.sha256, name,
-          onProgress: (x) => { const c = String(x.call || ''); w.postMessage({ type: 'busy', what: 'reproduce', text: `Reproducing ${x.i} of ${x.n}: ${c.length > 70 ? c.slice(0, 67) + '…' : c} — ${x.state}` }); } });
+        // a published file, and a cockpit with the recorder's verbs: `cockpit recorder reproduce` reruns what
+        // was published; otherwise (recorded only, or an older cockpit) the lineage as recorded (reprolocal.js)
+        const ids = (await verbs.has(bin('cockpit'), 'recorder.reproduce')) ? await producersOf(story.repo, String(file.sha256).replace(/^sha256:/, '')) : [];
+        if (ids.length) {
+          w.postMessage({ type: 'busy', what: 'reproduce', text: `Reproducing what ${path.basename(file.path)} rests on (cockpit recorder reproduce) …` });
+          r = await verbs.reproduce(bin('cockpit'), { repo: story.repo, foton: ids[ids.length - 1], name, target: path.relative(story.repo, file.path),
+            into: freshInto(name), env: process.env });
+          if (r.error) throw new Error(r.error);
+        } else {
+          r = await require('./reprolocal').reproduce({ viewer: viewerUrl(), project, target: file.path, sum: file.sha256, name,
+            onProgress: (x) => { const c = String(x.call || ''); w.postMessage({ type: 'busy', what: 'reproduce', text: `Reproducing ${x.i} of ${x.n}: ${c.length > 70 ? c.slice(0, 67) + '…' : c} — ${x.state}` }); } });
+        }
         // each step's foton, so an accepted difference is said about it
         for (const st of r.steps) {
           const h = (st.outputs[0] || {}).recorded;

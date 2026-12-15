@@ -107,6 +107,9 @@ func TestReproduceSaysDiffersCouldNotRunAndSkipped(t *testing.T) {
 	if last := a.Steps[len(a.Steps)-1]; last.Result != "differs" || len(last.Differs) != 1 || last.Differs[0] != "out/stamp.txt" {
 		t.Fatalf("stamp: %+v, want differs in out/stamp.txt", last)
 	}
+	if h := a.Steps[len(a.Steps)-1].Recorded["out/stamp.txt"]; !strings.HasPrefix(h, "sha256:") {
+		t.Errorf("the recorded hash of the output that differs: %q (kton-review #644: Compare needs it)", h)
+	}
 	r.Write(t, "models/run1.mod", "$PROBLEM run1\n")
 	r.Write(t, "models/run1.lst", "ofv 1\n")
 	nm := step("nmfe99 models/run1.mod models/run1.lst", []string{"models/run1.mod", "data/derived/d.csv"}, []string{"models/run1.lst"})

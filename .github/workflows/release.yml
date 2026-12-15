@@ -6,6 +6,7 @@ name: release assets
 #
 #   cockpit-<os>-<arch>[.exe]  built with the release's version in `cockpit version` (no "(devel)")
 #   kton-workbench.vsix        extension/, after its unit tests, with the tag as its version
+#   kton-recorder-<v>.vsix     recorder/positron, the recorder's own extension, with its own version (MH 15.12.)
 #   SHA256SUMS                 for all of the above
 #
 # workflow_dispatch rebuilds the assets of a release that exists (`--clobber` replaces them).
@@ -79,6 +80,15 @@ jobs:
           npm run package
           unzip -p out/kton-workbench.vsix extension/package.json | grep -F "\"version\": \"${TAG#v}\""
           cp out/kton-workbench.vsix "$DIST"/kton-workbench.vsix
+
+      - name: the recorder VSIX, after its checks
+        working-directory: recorder/positron
+        run: |
+          set -eu
+          for f in *.js media/*.js; do node --check "$f"; done
+          node newrun.test.js
+          node recorderverbs.test.js
+          cp "$(python3 pack.py)" "$DIST"/
 
       - name: SHA256SUMS
         run: cd "$DIST" && sha256sum * | tee SHA256SUMS

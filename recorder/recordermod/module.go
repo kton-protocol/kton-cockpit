@@ -35,6 +35,9 @@ func commandList() []module.Command {
 	}
 }
 
+// Features are the recorder's feature words: story, reproduce (with --sign), record on.
+var Features = []string{"recorder.story", "recorder.reproduce", "recorder.reproduce.sign", "recorder.record"}
+
 func init() {
 	commands = commandList()
 	module.Register(module.Module{
@@ -42,6 +45,8 @@ func init() {
 		OneShot:  true, // every command ends; only reproduce --sign signs (a reproduces claim, through the core)
 		Commands: commands,
 		Corpus:   corpusHook, // what a publish is based on, in git (K3, ADR-032)
+		// what a frontend checks in version --json before it calls these verbs (the kton-recorder extension)
+		Features: Features,
 	})
 }
 
