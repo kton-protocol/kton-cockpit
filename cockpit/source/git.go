@@ -208,6 +208,13 @@ func tree(ctx context.Context, bareDir, branch, clone string, move bool) (string
 	}
 	common, cerr := gitRun(ctx, "-C", clone, "rev-parse", "--path-format=absolute", "--git-common-dir")
 	if cerr != nil || !gitrepo.SamePath(common, bareDir) {
+		if err := ctx.Err(); err != nil {
+			// A read whose context ended (a listener's pass cut off by its deadline) learnt nothing about the
+			// clone. Removing it would lose the cache's numbering (.seq): the next read numbers the source
+			// under a new epoch, and a follower from a cursor (ask feed, the listener) reads all of it again as
+			// renumbered, and the listener runs none of it.
+			return "", fmt.Errorf("git rev-parse: %w", err)
+		}
 		// No worktree here, or a clone of the older layout or of another remote: it is not this source.
 		os.RemoveAll(clone)
 		_, _ = gitRun(ctx, "--git-dir", bareDir, "worktree", "prune")

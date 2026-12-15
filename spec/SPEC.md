@@ -2641,12 +2641,18 @@ the engine's `stop` and a grace of 10 s (the pinned image ignores SIGTERM, so th
 large log, above) and then replaced. Replacing a busy daemon killed it unflushed, and the next one replayed the same
 log, which grew each round, while every ask timed out (cockpit-runtime, 15.12.: a 1.48 GB log, one extension host's
 four startup asks, asks hanging 135-147 s). The wait is made under the daemon lock, so every other query waits for it
-instead of deciding for itself, and queries that come at once start at most one daemon.
+instead of deciding for itself, and queries that come at once start at most one daemon. A query waits for the
+daemon lock only while its own context lasts: one whose context ends while another holds the lock (waiting for a
+busy daemon, minutes perhaps) returns then. A query whose context ends while it waits for the daemon itself returns
+its error and leaves the daemon as it is: no stop, no removal, no start. A daemon the engine restarted on another
+port is found where the engine publishes it, used, and recorded there in `daemon.json`.
 
 > **Checked by:** `TestEnsure_ARunningButBusyDaemonIsWaitedForNotReplaced`,
 > `TestEnsure_ADaemonHeldByOneLongQueryIsNotReplacedByTheNextAsk`, `TestEnsure_AStoppedDaemonIsReplacedAtOnce`,
 > `TestEnsure_ARunningDaemonThatNeverAnswersIsStoppedGracefullyThenReplaced`,
-> `TestEnsure_ConcurrentCallersWaitTogetherAndStartAtMostOne`, `TestEnsure_ADaemonStillWorkingPastStartWaitIsWaitedForUpToTheCap`.
+> `TestEnsure_ConcurrentCallersWaitTogetherAndStartAtMostOne`, `TestEnsure_ADaemonStillWorkingPastStartWaitIsWaitedForUpToTheCap`,
+> `TestReview681_AQueuedCallerReturnsWhenItsContextEnds`, `TestReview681_ACallerThatGivesUpLeavesTheBusyDaemonAlone`,
+> `TestReview681_ADaemonOnANewPortIsFoundNotReplaced`.
 
 The daemon runs with the engine's restart policy `no`: one that dies (killed for its memory, or by a reboot) stays
 down, and the next query that needs it starts it through the start above, which flushes a large log first. The
@@ -2778,6 +2784,29 @@ sent again either. A restart that fails leaves the daemon down, as a crash would
 (above); the next query starts it.
 `index sweep` prints the flush, and its report carries it (`flushed`: the log flushed, in bytes, and the seconds the
 daemon was away).
+
+No restart of a daemon that answers (a flush before a build, between a build's steps or by `index sweep`, and a
+raise of its memory) is made under a request in flight: every request to the daemon holds the index directory's
+`busy.lock` shared while it is sent and read, and a restart takes it exclusively and holds it until the daemon answers
+again, so a request made meanwhile waits rather than be dropped. While a request is in flight, or a build of another
+process runs, a flush is put off (the idle flush, or a later build, does it; `flush.log` says `flush deferred`) as long
+as the log is under 1.5 times its threshold: the daemon's memory grows to about twice the log, so it stays under the
+limit there (4g: 1.5 GiB of log). Above, it waits for the requests in flight to end, up to 2 minutes, and then
+flushes; one still in use then is put off. A configuration asking for more memory than the daemon runs with
+restarts it only while it is unused; in use, the daemon is kept and used, stderr says once that the raise waits
+(`cockpit index stop` makes it now). Asks for one view that come together build it once: a build takes the view's
+build lock (waited for while the ask's context lasts), and an ask that waited finds the view kept and builds
+nothing. A request waits for a restart that holds `busy.lock` only while its context lasts, and one the daemon
+dropped waits for the daemon lock (the restart) out of flight, without `busy.lock`, so a restart waiting for the
+requests in flight to end never waits for it. Restarting under the asks it served cut their answers off and dropped their writes, whose builds were done
+again, and four asks at once each built the same view (cockpit-runtime, 15.12., ai1: the log past 1 GB within
+minutes, a restart with a 1-2 minute `optimize` in each round, 7 minutes per ask).
+
+> **Checked by:** `TestEnsure_AMemoryRaiseNeverRestartsADaemonInUse`, `TestFlush_NeverRestartsUnderARequestInFlight`,
+> `TestLockViewBuild_OneBuildOfAViewAtATime`, `TestBusy_ARequestWaitsForARestartOnlyWhileItsContextLasts`,
+> `TestDo_ADroppedRequestWaitsForTheRestartOutOfFlight`, `TestFlock_TrySharedIsRefusedOnlyByAnExclusiveHolder`,
+> `TestOxigraph_ConcurrentAsksBuildAViewOnceAndAWarmAskWritesNothing`, `TestOxigraph_QueriesDuringAFlushAreAnswered`,
+> `TestOxigraph_LargeAnswersDuringAFlushAreAnswered` (`-tags docker`).
 
 An index that builds and then sits idle MUST NOT keep that log until its next build. A build that leaves the log above
 the threshold starts a waiter and is answered without waiting for it: the command line, for a command that ends after
