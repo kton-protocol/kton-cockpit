@@ -4280,10 +4280,17 @@ session's lane it reads from signed lane@1 claims, only where its configuration 
   below),
   and under `state/` the owner marker `<name>.json`, the kept wakes `<name>.pending` (one JSON line each), the
   lock `<name>.typing` a wake holds while it types, the deliveries `<name>.delivered`, the takes `takes.json`, the list a reader shows `list.json` and the sweep's log
-  `sweep.log`. These are machine-local and unsigned.
+  `sweep.log`. These are machine-local and unsigned. Its verbs and its hook MUST write nothing outside the home
+  but the program's own files (the trust flag adopt sets, the program's transcript) (checked by
+  `TestTheVerbsWriteNothingOutsideTheSessionHome`).
 - **Adopt and start.** `session adopt <name> <dir> [id]` MUST refuse a name that is not plain (letters, digits,
   `_`, `-`) with `session.name` (checked by `TestPlainNamesAndFlatWakes`); without an id it MUST take the folder's
-  newest conversation (checked by `TestStartRefusesUnknownConversationsAndUntrusted`). `session start` MUST refuse a
+  newest conversation (checked by `TestStartRefusesUnknownConversationsAndUntrusted`). It MUST make the folder
+  trusted in the program's own settings, keeping everything else there, and MUST refuse a folder that cannot be
+  trusted with `session.untrusted` and not adopt it (checked by `TestAdoptTrustsTheFolder`). `adopt --hooks` MUST
+  write the hook settings into the session's folder, and MUST refuse a `.claude/settings.local.json` that exists,
+  leaving it as it was and carrying the settings to add by hand (checked by
+  `TestAdoptHooksRefusesAnExistingSettingsFile`). `session start` MUST refuse a
   folder that has conversations the session does not know (`session.conversations`), a folder the program would ask
   to trust (`session.untrusted`) and a session that runs already (`session.running`) (checked by
   `TestStartRefusesUnknownConversationsAndUntrusted`, `TestStartWakeArrives`). `session attach` and `session who`
@@ -4293,9 +4300,11 @@ session's lane it reads from signed lane@1 claims, only where its configuration 
   adapter MUST look for the program's transcript under it (checked by `TestReview655_AHomesHOMEIsWhereTheAdapterLooks`).
   `session fresh` MUST start it over with a new program session id and keep the old one in `previous` (checked by
   `TestFreshKeepsOldID`).
-- **Wake.** When the session's program does not run, `session wake <name> <text>` starts it first; when that start
-  is refused, the wake MUST be kept and answered `queued: could not start: …` (checked by
-  `TestAWindowNeverStartsASession`). It MUST type the text, flattened to one line, only into a session that runs
+- **Wake.** When the session's program does not run, `session wake <name> <text>` MUST start it first, also a
+  session a person stopped, and type the wake once its `SessionStart` hook has written the marker (checked by
+  `TestAWakeStartsAStoppedSession`); when that start is refused, the wake MUST be kept and answered
+  `queued: could not start: …` (checked by `TestAWindowNeverStartsASession`). It MUST type the text, flattened to
+  one line, only into a session that runs
   idle in tmux with nobody attached, and answer `arrived` only when the text shows in the program's transcript (the
   path its hook reported); otherwise the wake MUST be kept for the session's next turn and the answer says why
   (`queued: …`) (checked by `TestStartWakeArrives`, `TestPlainNamesAndFlatWakes`, `TestWakeNotArrivedIsKept`,
@@ -4318,7 +4327,9 @@ session's lane it reads from signed lane@1 claims, only where its configuration 
 - **Stop.** `session stop` MUST refuse a protected session (`session.protected`, as `fresh` does), one in a turn
   (`session.busy`) and one with typed input (`session.input`), and MUST leave running a program that asks whether to
   stop background tasks (`session.tasks`) (checked by `TestStopRefusesAndStops`, `TestStopLeavesBackgroundTasks`).
-- **The hook.** `session hook` reads the program's hook event on stdin. For a
+- **The hook.** `session hook` reads the program's hook event on stdin. It MUST NOT fail the program's turn:
+  whatever goes wrong, it ends 0, says why on stderr and prints nothing on stdout (checked by
+  `TestTheHookNeverFailsTheTurn`). For a
   session the instance does not know it MUST do nothing. `SessionStart` and `UserPromptSubmit` MUST write the owner
   marker for this process; a second live owner MUST get a warning naming both processes, this one first, and the
   marker MUST stay, except that a panel opening a session that runs in the terminal ends the terminal side and owns
@@ -4328,7 +4339,10 @@ session's lane it reads from signed lane@1 claims, only where its configuration 
   marker names MUST mark the session idle and, when wakes that wait for a turn are kept, start a flush in the
   background; a wake typed that did not arrive MUST NOT be typed again from a `Stop`, and goes as context at the
   next prompt (checked by `TestStopHookFlushesKept`,
-  `TestATurnEndingOnAnAPIErrorFreesTheSession`, `TestNotArrivedIsNotRetypedEachTurn`). The hook settings `adopt
+  `TestATurnEndingOnAnAPIErrorFreesTheSession`, `TestNotArrivedIsNotRetypedEachTurn`). A panel's `SessionEnd` MUST
+  remove its marker and, for a session with a turn in it, run `session handover <name> --wait-pid <the panel's pid>`
+  in the background (checked by `TestAPanelsSessionEndHandsBackWithItsPid`). The hook
+  settings `adopt
   --hooks` writes MUST ask for `StopFailure` (checked by `TestATurnEndingOnAnAPIErrorFreesTheSession`). tmux's detach
   hook MUST pass paths with `$`, `"` and `` ` `` unchanged, and a path with a single quote gets no hook (checked by
   `TestDetachHookQuoting`).
@@ -4336,7 +4350,9 @@ session's lane it reads from signed lane@1 claims, only where its configuration 
   side at a clean point and answers the folder, the id and the command line that resumes the conversation, with the
   home's env; it MUST refuse a session in a turn or with typed input, one a person has in a terminal
   (`session.attached`), one a panel holds (`session.held`) and one with no program session id (`session.noid`); a
-  protected session can be opened. `session handover` MUST continue it in tmux (checked by
+  protected session can be opened. `session handover` MUST continue it in tmux, and with `--wait-pid P` only after the
+  process P has ended (checked
+  by `TestHandoverWaitsForThePanelsProcess`,
   `TestOpenHandsTheConversationToAWindow`, `TestOpenRefusesAttachedHeldAndNoID`, `TestOpenAnswersTheResumingCommand`).
 - **In a window.** With `KTON_SESSION_NO_START` set (not `0`), the cockpit runs in a window: `start`, `fresh` and
   `handover` MUST refuse with `session.nostart` unless the host's tmux server is up, and then MUST start the session
@@ -4478,6 +4494,9 @@ from a pane and writes to its settings.
 > `TestAfterPassSweepReportsATakeLeftHeld`, `TestAfterPassSweepNeverPanics`, `TestAfterPassSweepDoesNothingInAWindow`,
 > `TestSweepIsRegisteredWithItsResultEvery30s`, `TestAfterPassSweepReportsTheSweepsError`,
 > `TestHostSweepWithoutASessionHomeCreatesNothing`, `TestListen_AfterPassRunsAfterAPassAtMostOncePerEvery`,
+> `TestTheVerbsWriteNothingOutsideTheSessionHome`, `TestAdoptTrustsTheFolder`,
+> `TestAdoptHooksRefusesAnExistingSettingsFile`, `TestAWakeStartsAStoppedSession`, `TestTheHookNeverFailsTheTurn`,
+> `TestAPanelsSessionEndHandsBackWithItsPid`, `TestHandoverWaitsForThePanelsProcess`,
 > `TestClaudeAdapter`, `TestClaudeWorkingIdle`, `TestClaudeDialog`, `TestLane_NoPointerAsksNothing`,
 > `TestLane_NoClaimRunsFromConfig`, `TestLane_OnlyTheLeadTierCounts`, `TestLane_ClaimCounts`, `TestLane_SplitAreas`,
 > `TestLane_BranchDisagrees`, `TestLane_Closed`, `TestLane_UnreadableRefuses`, `TestLane_WithoutTheIndexModuleRefuses`,

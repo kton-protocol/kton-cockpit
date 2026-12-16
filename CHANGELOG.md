@@ -8,6 +8,13 @@
   in one names map at start and refuses a name of the core's (`cockpit_…`) or any name twice; before, only a
   package-declared tool was checked, and a module tool added last could replace a vocabulary tool of its name.
 
+### Docs
+
+- **SPEC §12.9 names what #818's tests check** (cockpit-runtime): the hook never fails the program's turn; the verbs
+  and the hook write nothing outside the home but the program's own files; adopt trusts the folder or refuses
+  `session.untrusted`; `adopt --hooks` refuses an existing settings file; `session wake` starts a stopped session;
+  a panel's `SessionEnd` hands back with its pid; `handover --wait-pid` waits for that process.
+
 ## v0.5.38 — 2026-12-16
 
 The first tag from `main` since v0.5.31 (MH 16.12.): v0.5.32 to v0.5.37 were cut from commits beside `main`, and
