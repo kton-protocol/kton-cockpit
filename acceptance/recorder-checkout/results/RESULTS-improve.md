@@ -1,6 +1,6 @@
 # Recorder check-out: acceptance results
 
-Made by `acceptance/recorder-checkout/run.sh` (improve backend) from `ea562227`.
+Made by `acceptance/recorder-checkout/run.sh` (improve backend) from `167c81e3`, with that recorder linked into kton-cockpit-improve main `6b030ed`, on an improve 4.4.6 server (16.12.; T11 runs real NONMEM through the nmfe75 tool). T20-T36 have no improve variants yet.
 A case fails at the first Then that does not hold; **owner** says who builds what it needs:
 recorder = the recorder module (cockpit-runtime), with the core API it needs from kton-cockpit in brackets:
 K1a fetch and verify a foton's files, K1b an exported foton detail, K2a the working-tree status per path,
@@ -9,20 +9,23 @@ core = cockpit today; shim = the recorder's shim. The improve variants need an i
 
 | case | backend | result | first Then that failed | owner |
 |---|---|---|---|---|
-| T20 | improve | FAIL | check-in report.html --json answers | recorder |
-| T21 | improve | FAIL | the MCP draft (kton_note) for the gof step is stored, marked as drafted | recorder |
-| T22 | improve | FAIL | select EDA@v1 exits 0 | recorder |
-| T23 | improve | FAIL | select EDA v1 stops: run1's inputs would change; it says so | recorder |
-| T24 | improve | FAIL | checkout EDA v2 and run2 in one act, --json lists whose each file becomes | recorder |
-| T25 | improve | FAIL | checkout QC --as-version-of <user-b's figure step> exits 0 | recorder |
-| T26 | improve | FAIL | improve itself (its REST API, no kton) still lists every step and file of the root | kton-cockpit-improve (V8) |
-| T27 | improve | FAIL | it is recorded, x.csv known by hash | recorder |
-| T28 | improve | FAIL | user-a adds a note on run2, signed | recorder |
-| T29 | improve | PASS |  |  |
-| T30 | improve | FAIL | review --hand-over run1 is accepted on improve | recorder (kton-cockpit-improve: F10 hand-over) |
-| T31 | improve | FAIL | the step is marked agent of user-a, waiting for user-a | recorder |
-| T32 | improve | FAIL | status --json shows missing pk_obs.csv made by EDA with the restore command | recorder |
-| T33 | improve | FAIL | its improve step hangs under run2's: the base mark makes the parent for any call | kton-cockpit-improve (C-base) |
-| T34 | improve | FAIL | set add run2 and EDA v2 --with-story, then set checkout: a clash between them is said first | recorder |
-| T35 | improve | FAIL | two sets; switching away and back keeps a run made on the first | recorder |
-| T36 | improve | FAIL | rows of area improve for server, sign-in, CLI and tools, each with verdict and reason | kton-cockpit-improve (D1) |
+| T1 | improve | PASS |  |  |
+| T2 | improve | PASS |  |  |
+| T3 | improve | PASS |  |  |
+| T4 | improve | PASS |  |  |
+| T5 | improve | PASS |  |  |
+| T6 | improve | PASS |  |  |
+| T7 | improve | PASS |  |  |
+| T8 | improve | PASS |  |  |
+| T9 | improve | PASS |  |  |
+| T10 | improve | PASS |  |  |
+| T11 | improve | PASS |  |  |
+| T37 | improve | PASS |  |  |
+| T12 | improve | PASS |  |  |
+| T13 | improve | PASS |  |  |
+| T14 | improve | PASS |  |  |
+| T15 | improve | PASS |  |  |
+| T16 | improve | PASS |  |  |
+| T17 | improve | PASS |  |  |
+| T18 | improve | PASS |  |  |
+| T19 | improve | SKIP | improve: user-b's records are rebuilt and signed here; who may read user-a's steps is improve's permission |  |
