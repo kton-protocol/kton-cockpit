@@ -2925,6 +2925,14 @@ if (seed.w?.proposal && selected("W")) {
       await item.click();
       return text;
     };
+    const winLog = () => {
+      try { return execFileSync("sh", ["-c", `cat "${WORK}"/cs/data/logs/*/exthost*/output_logging_*/*kton*workbench.log 2>/dev/null`], { encoding: "utf8" }); } catch { return ""; }
+    };
+    // the side bar's trees keep the old workbench's rows until the rebuilt one has read them: a click on a row's Actions… before
+    // that reaches the rebuilt workbench, which has no rows yet, and opens no pick. A cockpit that lists session.open from the start
+    // shows Actions… on those rows at once; the rebuilt side bar logs its first read of the rows, which is waited for
+    const rowsReads = () => (winLog().match(/side bar: Surface sessions: \d+ rows/g) ?? []).length;
+    const rowsReadBefore = rowsReads();
     try {
       writeFileSync(wsFile, JSON.stringify({ ...(wsBefore ? JSON.parse(wsBefore) : {}), "kton.cockpit.timeoutSeconds": 47 }, null, 2));
       await status().getByText(/surface: all/).first().waitFor({ timeout: PT(60000) });
@@ -2935,6 +2943,7 @@ if (seed.w?.proposal && selected("W")) {
       if ((await rowCount("core-1")) === 0) await head.click();
       await waitFor("the rebuilt window to read the version", async () => askedVersion(), PT(60000));
       check(true, "the rebuilt window read the version (where it finds session.open)");
+      await waitFor("the rebuilt window's side bar to read the session rows", async () => rowsReads() > rowsReadBefore, PT(60000));
       await waitFor("the session rows", async () => (await rowCount("core-1")) >= 1, 60000);
       // 1. refused: the module's no (exit 1, "cockpit: session.busy: …") in the refusal words, and the take is ended
       const offered = await pickOpen();
@@ -2984,9 +2993,6 @@ if (seed.w?.proposal && selected("W")) {
       const back = logLines().slice(2);
       check(/^session handover core-1 --wait-pid \d+$/.test(back[0] ?? "") && back[1] === "session release core-1" && back.length === 2, "closing the tab handed it back with the tab's process, then released the take", ["session handover core-1 --wait-pid <pid>", "session release core-1"], back);
       // the module's handover prints nothing on success: the window must not call that a refusal
-      const winLog = () => {
-        try { return execFileSync("sh", ["-c", `cat "${WORK}"/cs/data/logs/*/exthost*/output_logging_*/*kton*workbench.log 2>/dev/null`], { encoding: "utf8" }); } catch { return ""; }
-      };
       // a positive control first (kton-review #628): the log read is this window's, so the no-refusal check cannot pass on an empty read
       const log = winLog();
       check(/session open: offered/.test(log), "the window log was read: it says session open: offered");
