@@ -39,7 +39,7 @@ func IsInTree(uri string) bool {
 }
 
 // ResolveInTree is the file a relative locator names under root: its path percent-decoded and cleaned, which must
-// name a file inside root. An absolute locator, one with a query or a fragment (no file in a tree has one), one that
+// name a file inside root, by name (lexically: a symbolic link there is followed by whoever reads it). An absolute locator, one with a query or a fragment (no file in a tree has one), one that
 // leaves root, and an empty root resolve to nothing (ok false). The bytes there are the record's only if they hash
 // to it: the caller checks, as for every locator.
 func ResolveInTree(root, uri string) (string, bool) {

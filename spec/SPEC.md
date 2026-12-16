@@ -182,15 +182,16 @@ specifies no form for them, so the relative one needs nothing of it. The `./` ke
 from reading as a scheme and sorts the relative locator before every absolute one. A reader MUST accept both
 forms: an absolute locator is fetched as it is; a relative one is resolved against the root of the store its
 statement was read in (the directory that holds that store's `.kton/`: the own repository's root, a `dir`
-source's directory, a git source's clone), and against nothing else. It MUST NOT resolve to anything outside that
-root (`..`, an absolute path, a query or a fragment resolve to nothing), and the bytes there count only when they
-hash to the record, as for every locator. A record signed before this, with only its absolute locator, reads as
+source's directory, a git source's clone), and against nothing else. It is resolved by name under that root and
+MUST NOT name anything outside it (`..`, an absolute path, a query or a fragment resolve to nothing); a symbolic
+link there is followed, and only a regular file is read (never a FIFO or a device, which could block the read). The
+bytes count only when they hash to the record, as for every locator. A record signed before this, with only its absolute locator, reads as
 it did.
 
 > **Checked by:** `TestLocateInTree_RelativeToTheTreeOnceACommitHoldsIt`, `TestInTree_IsTheEscapedPathBelowTheRoot`,
 > `TestResolveInTree_OnlyInsideTheRoot`, `TestFileURL_ReadsBackAsThePath`,
 > `TestFederation_ARelativeLocatorResolvesUnderTheRootOfItsStore`,
-> `TestPublish_ACopiedStoreStillYieldsItsFilesByItsRelativeLocators`, `TestFetchVerified_RelativeAndFileLocators`.
+> `TestPublish_ACopiedStoreStillYieldsItsFilesByItsRelativeLocators`, `TestFetchVerified_RelativeAndFileLocators`, `TestFetchVerified_AFIFOUnderTheRootIsPassedOverAtOnce`.
 
 ### 5.3 local mode
 
@@ -3104,8 +3105,9 @@ through the Go API:
   source too and prints the same lines on stderr.
 - `cockpit.FetchVerified(hash, locators)` gives the bytes of the first locator whose bytes hash to the record;
   a locator that fails or yields other bytes is passed over, and when none is left it MUST refuse with
-  `fetch.unverified`. A `file:` locator is read from that regular file; a relative one no root resolved is passed
-  over, saying so. `run new --from` fetches each input with it.
+  `fetch.unverified`. A `file:` locator is read only when it names a regular file (checked before it is opened,
+  so a FIFO cannot block the fetch), a symbolic link followed; a relative one no root resolved is passed over,
+  saying so. `run new --from` fetches each input with it.
 - A record no key of the trust tiers verified is read by `Foton` (its `signerKeyId` empty, `signers` the
   keyids its signatures declare, `source` the federation source it came from), but `FetchFoton` MUST refuse it
   before anything is fetched or written, with `trust.untrusted`, naming who signed it, the source, and the

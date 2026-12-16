@@ -244,6 +244,12 @@ func FetchVerified(ctx context.Context, hash string, locators []string) ([]byte,
 // fetchFile reads a local file a file: locator names (a relative locator resolved under a store's root,
 // verify.Locator.Fetchable): a regular file, up to 1 GiB as an http locator is read.
 func fetchFile(p string) ([]byte, error) {
+	// Checked before opening: opening a FIFO blocks until something writes to it, and a fetch has no deadline.
+	if st, err := os.Stat(p); err != nil {
+		return nil, err
+	} else if !st.Mode().IsRegular() {
+		return nil, fmt.Errorf("not a regular file")
+	}
 	f, err := os.Open(p)
 	if err != nil {
 		return nil, err
@@ -251,7 +257,7 @@ func fetchFile(p string) ([]byte, error) {
 	defer f.Close()
 	if st, err := f.Stat(); err != nil {
 		return nil, err
-	} else if !st.Mode().IsRegular() {
+	} else if !st.Mode().IsRegular() { // swapped for something else between the two calls
 		return nil, fmt.Errorf("not a regular file")
 	}
 	return io.ReadAll(io.LimitReader(f, 1<<30))

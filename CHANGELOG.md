@@ -235,8 +235,9 @@
   published elsewhere (examples-done, built from `git archive` of stores under `/tmp/kton-examples`) therefore still
   names its files; the absolute `git+file:///tmp/…` locators it held so far named a folder that is gone. Readers
   take both: `Foton`, `FetchFoton(s)` and `run new --from` resolve a relative locator under the root of each store
-  its statement was read in (own repository, `dir` source, git source's clone), never outside it, and hand it on as
-  a `file:` URL, which `FetchVerified` reads; the bytes still count only when they hash to the record. Records
+  its statement was read in (own repository, `dir` source, git source's clone), by name and never above it (a
+  symbolic link there is followed), and hand it on as a `file:` URL, which `FetchVerified` reads only when it names a
+  regular file; the bytes still count only when they hash to the record. Records
   signed before keep only their absolute locators and read as they did. The kernel specifies no locator form and
   does not read locators, so it needs no change.
 - **A moved federation source projects only its new lines** (SPEC §12.4). A source read through git has no
