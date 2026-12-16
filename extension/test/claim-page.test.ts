@@ -27,13 +27,18 @@ test("meta line: signer, tier, age and scope, the full date in a tooltip; no sig
   assert.doesNotMatch(html, /not verified/i);
 });
 
-test("withdrawn or closed line comes first, from what the window reads", () => {
-  const w = page(view({ related: [{ x: I("6"), p: `${F}about`, pred: "https://example.org/v/withdraws", s: "https://kton.dev/agent/aaaa", from: "x-signer", when: "2026-12-08T09:00:00Z" }] }));
-  assert.match(w, /data-testid="closed">Withdrawn by x-signer · 08\.12\.</);
+test("withdrawn or closed line comes first, from what the packages' queries say", () => {
+  // ADR-035: withdrawn is the withdrawals query's row with byProposer true, whatever the withdrawing template is called
+  const w = page(view({ withdrawals: [{ x: I("6"), byProposer: true, from: "x-signer", when: "2026-12-08T09:00:00Z" }] }));
+  assert.match(w, /data-testid="closed">Withdrawn by its proposer, x-signer · 08\.12\.</);
   assert.ok(w.indexOf("data-testid=\"closed\"") < w.indexOf("data-testid=\"claim-body\"") || !w.includes("claim-body"));
-  const other = page(view({ related: [{ x: I("6"), p: `${F}answers`, pred: "https://example.org/v/withdraws", s: "https://kton.dev/agent/bbbb", from: "bob", when: "2026-12-08T09:00:00Z" }] }));
-  assert.doesNotMatch(other, /data-testid="closed"/, "a withdraws by another signer is no withdrawal");
-  // ADR-035: closed is what the packages' answers query says closes it, whatever its template is called
+  // by another key: no withdrawal, and the page says who signed it
+  const other = page(view({ withdrawals: [{ x: I("6"), byProposer: false, from: "bob", when: "2026-12-08T09:00:00Z" }] }));
+  assert.doesNotMatch(other, /data-testid="closed"/, "a withdraws by another key withdraws nothing");
+  assert.match(other, /data-testid="withdrawal-other">A withdrawal by bob, who is not its proposer · 08\.12\.: it stays as it was</);
+  // a predicate ending in withdraws is no withdrawal by itself
+  assert.doesNotMatch(page(view({ related: [{ x: I("6"), p: `${F}about`, pred: "https://example.org/v/withdraws", s: "https://kton.dev/agent/aaaa", from: "x-signer" }] })), /data-testid="closed"/);
+  // closed is what the packages' answers query says closes it, whatever its template is called
   assert.match(page(view({ closers: [{ x: I("6"), p: "answers", from: "y", when: "2026-12-07T09:00:00Z" }] })), /Closed by y · 07\.12\./);
   assert.doesNotMatch(page(view({ related: [{ x: I("6"), p: `${F}answers`, pred: "https://example.org/v/done", from: "y", when: "2026-12-07T09:00:00Z" }] })), /data-testid="closed"/, "a template name closes nothing");
   assert.doesNotMatch(page(view()), /data-testid="closed"/);
@@ -140,15 +145,17 @@ test("F2: a subject that is one of the signed files is not an unreadable claim: 
   assert.match(page(view({ fields: [{ p: "https://kton.dev/v/about", o: `sha256:${H("4")}` }] })), /About: .*no claim with this id that this window can read/);
 });
 
-test("F3: the withdrawal that the withdrawn line names is not repeated under Answered by", () => {
-  const w = { x: I("6"), p: `${F}answers`, pred: "https://example.org/v/withdraws", s: "https://kton.dev/agent/aaaa", from: "x", when: "2026-12-08T09:00:00Z" };
+test("F3: a withdrawal is not repeated under Answered by, whoever signed it; a claim whose template answers this one's is (G4)", () => {
+  const w = { x: I("6"), p: `${F}answers`, pred: "https://example.org/v/withdraws", s: "https://kton.dev/agent/aaaa", from: "x" };
   const ans = { x: I("7"), p: `${F}answers`, pred: "https://example.org/v/done", from: "y" };
-  const html = page(view({ related: [w, ans] }));
-  assert.match(html, /Withdrawn by x/);
+  const html = page(view({ related: [w, ans], withdrawals: [{ x: I("6"), byProposer: true, from: "x" }] }));
+  assert.match(html, /Withdrawn by its proposer, x/);
   assert.doesNotMatch(html, /Answered by: [^<]*<a[^>]*>Withdraws by/);
   assert.match(html, /Answered by: <a[^>]*>Done by y<\/a>/);
-  // another signer's withdraws is no withdrawal: it stays an answer
-  assert.match(page(view({ related: [{ ...w, s: "https://kton.dev/agent/bbbb" }] })), /Answered by: <a[^>]*>Withdraws by x<\/a>/);
+  assert.doesNotMatch(page(view({ related: [w], withdrawals: [{ x: I("6"), byProposer: false, from: "x" }] })), /Answered by/, "another key's withdrawal is said on its own line");
+  // a decides about the proposal (its template declares answers: proposes) is answered by, though it refers by about
+  const dec = { x: I("8"), p: "https://kton.dev/v/about", pred: "https://kton.dev/v/decisions/decides", from: "z" };
+  assert.match(page(view({ related: [dec], answeredBy: [dec] })), /Answered by: <a[^>]*>Decides by z<\/a>/);
 });
 
 test("F4: an outcome IRI is shown in words; any other IRI as its last segment with the IRI in a tooltip", () => {

@@ -754,6 +754,11 @@ export class PackagesArea {
   }
 
   /** A package's controls of one kind, in name order (decisions@1 declares exactly one of kind decision: its decide control). */
+  /** One admitted package's control by its name. */
+  control(pkg: string, name: string): Control | undefined {
+    return this.loaded?.controls.get(`${pkg}/${name}`);
+  }
+
   controlsOf(pkg: string, kind: Control["kind"]): Control[] {
     return [...(this.loaded?.controls.values() ?? [])].filter((c) => c.package === pkg && c.kind === kind).sort((a, b) => a.name.localeCompare(b.name));
   }
@@ -1141,18 +1146,42 @@ export class PackagesArea {
   }
 
   /**
-   * The decision control of a package whose review view applies to this proposal: the one control of kind `decision` that
-   * package declares, whatever its template is called (ADR-035; a control of kind record, such as a withdrawal, is no
-   * decision). A decision taken on such a proposal signs in that package's vocabulary, not in another (a guard counts a
-   * decision only in the vocabulary it expects). A package with several controls of kind decision names none of them.
+   * ADR-035 §5, step 1: a review view takes over a claim's decision only when its entry names its control and its
+   * `when.type` is the claim's type; that control, when it is of kind decision. A review view whose `when` names no type
+   * shows the claim and never takes over its decision.
    */
   decisionControlFor(s: Subject): Control | undefined {
-    const pkgs = [...new Set((this.loaded?.entries ?? []).filter((e) => e.slot === "review-view" && applies(e, s)).map((e) => e.package))];
-    for (const pkg of pkgs) {
-      const cs = this.controlsOf(pkg, "decision");
-      if (cs.length === 1) return cs[0];
+    if (!s.type) return undefined;
+    for (const e of this.loaded?.entries ?? []) {
+      if (e.slot !== "review-view" || !e.control || e.when?.type === undefined || !applies(e, s)) continue;
+      const c = this.loaded?.controls.get(`${e.package}/${e.control}`);
+      if (c?.kind === "decision") return c;
     }
     return undefined;
+  }
+
+  /** What a package's template declares it answers (ktonpkg's template field `answers`: the template name of the claims it answers). */
+  templateAnswers(pkg: string, template: string): string | undefined {
+    const a = this.loaded?.packages[pkg]?.templates[template]?.decl["answers"];
+    return typeof a === "string" && a !== "" ? a : undefined;
+  }
+
+  /**
+   * The template a claim of this type is a claim of (its predicate), as the admitted packages declare it: the one of
+   * `prefer` (the package the claim's row came from) first.
+   */
+  templateOfType(type: string | undefined, prefer?: string): { readonly package: string; readonly name: string } | undefined {
+    if (!type) return undefined;
+    const found: Array<{ package: string; name: string }> = [];
+    for (const [pkg, p] of Object.entries(this.loaded?.packages ?? {})) {
+      for (const [name, t] of Object.entries(p.templates ?? {})) if (t.decl["predicate"] === type) found.push({ package: pkg, name });
+    }
+    return found.find((f) => f.package === prefer) ?? found[0];
+  }
+
+  /** ADR-035 §5, step 2: the controls of kind decision whose template declares that it answers `template`, by package. */
+  answeringControls(template: string): Control[] {
+    return [...(this.loaded?.controls.values() ?? [])].filter((c) => c.kind === "decision" && this.templateAnswers(c.package, c.template) === template).sort((a, b) => a.package.localeCompare(b.package) || a.name.localeCompare(b.name));
   }
 
   /** The review-view / record-view entries for a subject: children of its node (a click opens the panel). */

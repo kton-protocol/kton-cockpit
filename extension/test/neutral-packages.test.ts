@@ -53,22 +53,37 @@ function area(fx: Fixture, queries: Array<{ name: string; package?: string }> = 
 const DECISION = (template: string) => ({ kind: "decision", about: "subject.claim", say: { template } });
 const RECORD = (template: string) => ({ kind: "record", about: "subject.claim", say: { template } });
 
-test("ADR-035: the decision control of a package whose review view applies is its one control of kind decision, whatever its template is called", async () => {
-  const a = area(goodWith({}));
-  await a.refresh();
-  const c = a.decisionControlFor(SUBJECT);
-  assert.deepEqual([c?.package, c?.name, c?.template], ["hostile-good", "approve", "approves"], "approves names no decides, and is still the decision control");
+const APPROVES = "https://kton.dev/v/approves";
+const REVIEW = (when: Record<string, string>, control?: string) => ({ slot: "review-view", label: "Review", when, viewer: "table", query: "items", ...(control ? { control } : {}) });
+
+test("ADR-035 §5 (1): a review view takes over a claim's decision only when it names its control and its when.type is the claim's type", async () => {
+  const typed = area(goodWith({ "ui/review.json": REVIEW({ kind: "claim", type: APPROVES }, "approve") }));
+  await typed.refresh();
+  assert.deepEqual([typed.decisionControlFor({ ...SUBJECT, type: APPROVES })?.package, typed.decisionControlFor({ ...SUBJECT, type: APPROVES })?.name], ["hostile-good", "approve"]);
+  assert.equal(typed.decisionControlFor({ ...SUBJECT, type: "https://kton.dev/v/decisions/proposes" }), undefined, "another type: the entry does not apply");
+  assert.equal(typed.decisionControlFor(SUBJECT), undefined, "a claim with no type is taken over by nobody");
+  const untyped = area(goodWith({}));
+  await untyped.refresh();
+  assert.equal(untyped.decisionControlFor({ ...SUBJECT, type: APPROVES }), undefined, "a when with no type shows the claim, never takes over its decision");
+  const unnamed = area(goodWith({ "ui/review.json": REVIEW({ kind: "claim", type: APPROVES }) }));
+  await unnamed.refresh();
+  assert.equal(unnamed.decisionControlFor({ ...SUBJECT, type: APPROVES }), undefined, "an entry that names no control takes over nothing");
 });
 
-test("ADR-035: a control of kind record (a withdrawal) is no decision control; two of kind decision name none", async () => {
-  const withdraw = area(goodWith({ "controls/withdraw.json": RECORD("approves") }));
-  await withdraw.refresh();
-  assert.equal(withdraw.decisionControlFor(SUBJECT)?.name, "approve", "the record control is left out");
-  const two = area(goodWith({ "controls/second.json": DECISION("approves") }));
-  await two.refresh();
-  assert.equal(two.decisionControlFor(SUBJECT), undefined, "two controls of kind decision: neither is chosen by order");
-  assert.deepEqual(two.controlsOf("hostile-good", "decision").map((c) => c.name), ["approve", "second"]);
-  assert.deepEqual(two.decisionTemplates(), [{ package: "hostile-good", template: "approves" }, { package: "hostile-good", template: "approves" }]);
+test("ADR-035 §5 (2): the controls of kind decision whose template declares answers; several in one package are no refusal", async () => {
+  const a = area(goodWith({
+    "templates/approves.json": { name: "approves", target: "claim", predicate: APPROVES, answers: "proposes", fields: {} },
+    "templates/notes.json": { name: "notes", target: "claim", predicate: "https://kton.dev/v/notes", fields: {} },
+    "controls/second.json": DECISION("notes"),
+    "controls/withdraw.json": RECORD("approves"),
+  }));
+  await a.refresh();
+  assert.equal(a.templateAnswers("hostile-good", "approves"), "proposes");
+  assert.equal(a.templateAnswers("hostile-good", "notes"), undefined);
+  assert.deepEqual(a.answeringControls("proposes").map((c) => c.name), ["approve"], "the record control and the decision control of another template are left out");
+  assert.deepEqual(a.controlsOf("hostile-good", "decision").map((c) => c.name), ["approve", "second"]);
+  assert.deepEqual(a.templateOfType(APPROVES), { package: "hostile-good", name: "approves" });
+  assert.equal(a.templateOfType(undefined), undefined);
 });
 
 test("ADR-035: the providers of a query name are the admitted packages that bring it; several are asked qualified, one plainly", async () => {

@@ -36,7 +36,7 @@ import { ageText, isNoted, isThisWindow, namedForMe, notedOf, oldestFirst, waiti
 import { observed, TransportWatch } from "../transport-watch.js";
 import { SIGNED_TEXT, findSigned, isText, localPath, opensBeside, sizeText, workingState, type KeptNote } from "./signed.js";
 import type { CheckState } from "./claim-checks.js";
-import { FIELDS_QUERY, FIND_QUERY, RELATED_QUERY, claimPage, claimTitle, dayMonth, distinctClaims, fileCandidates, type SignedRow, hexOfId, pickDigits, iriOfHex, pickLabel, short8, tooShortId, type FieldRow, type RelatedRow } from "./claim.js";
+import { FIELDS_QUERY, FIND_QUERY, RELATED_QUERY, claimPage, claimTitle, dayMonth, distinctClaims, fileCandidates, type SignedRow, hexOfId, pickDigits, iriOfHex, pickLabel, short8, tooShortId, type FieldRow, type RelatedRow, type WithdrawalRow } from "./claim.js";
 import { composePage, decisionPage, parseOptions, resultsPage, signBatchDetail, signDialogDetail, signerLabel, threadPage } from "./pages.js";
 import type { Surface, SurfaceSource } from "./surfaces.js";
 import { CachedRead, readStartupKey } from "../startup-cache.js";
@@ -63,15 +63,6 @@ export interface WorkbenchConfig {
   };
   /** the timers of a decision click (its slow waits and the 30 s notice); absent: the real clock */
   readonly clickClock?: import("../poll.js").Clock;
-  /**
-   * How a message is answered (S2: a person-key decision through the dialog), ADR-035: on its thread, with templates of
-   * the package the message came from: a reply (the default) or the thread's end. `text` names the template field the
-   * person's text goes into; `fields` are set as they are.
-   */
-  readonly answerTemplates: {
-    readonly reply: { readonly template: string; readonly text: string; readonly fields: Readonly<Record<string, string>> };
-    readonly end: { readonly template: string; readonly text: string; readonly fields: Readonly<Record<string, string>> };
-  };
   /**
    * Trust tiers whose signers are persons (review check 7): a decision counts only when it is signed by
    * this window's person key or by a signer of one of these tiers. Any other signer's claim is a record.
@@ -152,7 +143,6 @@ export interface WorkbenchConfig {
 export const DEFAULT_CONFIG: WorkbenchConfig = {
   queries: { proposals: "proposals", decides: "decides", messages: "messages", answers: "answers" },
   // threads@1 declares no controls: its templates, as ADR-035 section 5 names them (a reply is a post of kind answer)
-  answerTemplates: { reply: { template: "posts", text: "text", fields: { kind: "answer" } }, end: { template: "closes", text: "outcome", fields: {} } },
   personTiers: [],
   personName: "",
   pollSeconds: 30,
@@ -1424,6 +1414,7 @@ export class Workbench {
     const both = hasKey(this.identity.person) && hasKey(this.identity.agent);
     const waiting = this.waitingAnswers();
     const now = Date.now();
+    const noted = this.notedTemplates().length > 0;
     return {
       id: "answers",
       label: "Answers to your requests",
@@ -1434,19 +1425,28 @@ export class Workbench {
             // with both keys the row says whose request it answers
             label: `${w.answer["title"] ?? "(no title)"}${both ? ` (${w.by === "person" ? this.identity.person.keyName : this.identity.agent.keyName})` : ""}`,
             description: [w.answer["area"] ?? "", ageText(w.answer["when"], now), `from ${signerLabel(w.answer["from"], w.answer["fromTier"])}`].filter(Boolean).join(" · "),
-            tooltip: `An answer to your request "${w.request["title"] ?? ""}". Click opens the thread; Actions… has Noted.`,
+            tooltip: `An answer to your request "${w.request["title"] ?? ""}". Click opens the thread${noted ? "; Actions… has Noted" : ""}.`,
             command: { id: CMD.openThread, args: [w.answer["msg"]] },
-            contextValue: "answer",
+            // no template says a Noted here: the row has no Actions… (not shown is not there)
+            ...(noted ? { contextValue: "answer" } : {}),
           }))
         : [{ id: "answers:none", label: "No answers waiting. Answers to requests you signed show here." }],
     };
+  }
+
+  /**
+   * The templates a Noted can be signed with: an `announces` with `answers` and `text` (an older vocabulary's). ADR-035's
+   * packages bring none (a Noted may become a reader-side "seen"); when there is none the Noted act is not shown at all.
+   */
+  private notedTemplates(): TemplateInfo[] {
+    return this.templates.filter((t) => (t.name === "announces" || t.name.endsWith("/announces")) && t.fields["answers"] && t.fields["text"]);
   }
 
   /** `Actions…` on an answer row: a pick with Noted, which opens the sign dialog prefilled (never a one-click sign). */
   async answerActions(nodeId: string | undefined): Promise<SignResult | undefined> {
     const msg = nodeId?.startsWith("ans:") ? nodeId.slice(4) : undefined;
     const row = msg ? this.messages.find((m) => m["msg"] === msg) : undefined;
-    if (!row || !msg) return undefined;
+    if (!row || !msg || !this.notedTemplates().length) return undefined;
     const choice = await this.host.pick(`Actions: ${row["title"] ?? "answer"}`, ["Noted (opens the sign dialog)"]);
     return choice ? this.noted(msg) : undefined;
   }
@@ -1465,7 +1465,11 @@ export class Workbench {
     // package, as the cockpit lists it; several offers: the first, and the log says which
     // only one that can say what a Noted says (answers=<the answer>, text "noted"): one without `answers` would sign a Noted that
     // refers to nothing. The one in the answer's own vocabulary first (row kind <vocab>/requests or announces -> <vocab>/announces).
-    const offered = this.templates.filter((t) => (t.name === "announces" || t.name.endsWith("/announces")) && t.fields["answers"] && t.fields["text"]);
+    const offered = this.notedTemplates();
+    if (!offered.length) {
+      this.host.error("Noted is not available here: no template this window can sign says a Noted.");
+      return "failed";
+    }
     const own = (row["kind"] ?? "").replace(/[^/#]+$/, "") + "announces";
     const tpl = offered.find((t) => t.predicate === own) ?? offered[0];
     if (offered.length > 1) this.host.log(`noted: ${offered.length} templates offer announces (${offered.map((t) => t.name + (t.package ? ` from ${t.package}` : "")).join(", ")}); signing with ${tpl?.name}`);
@@ -1514,9 +1518,27 @@ export class Workbench {
     return this.provider.get(row) ?? (fed ? this.provider.get(fed) : undefined);
   }
 
+  /**
+   * The controls a message is answered with (ADR-035 §5): `reply` (the default) and `end` of the package the message came
+   * from (threads@1: record controls signing posts with kind answer, and closes). The field the person's text goes into is
+   * the control's first required input field it does not fix; the fields it fixes (`const`) are filled as they are.
+   */
+  private answerControl(row: Row, end: boolean): { control: Control; field: string } | { cannot: string } {
+    const pkg = this.messagePackage(row);
+    if (pkg === undefined) return { cannot: "This message comes from no admitted package here, so there is nothing to answer it with." };
+    const name = end ? "end" : "reply";
+    const c = this.packages.control(pkg, name);
+    if (!c) return { cannot: `${pkg}, which this message comes from, declares no ${name} control, so it cannot be ${end ? "ended" : "answered"} here.` };
+    const open = (f: string) => c.input?.consts[f] === undefined;
+    const field = (c.input?.required ?? []).find(open) ?? (c.input?.fields ?? []).find(open);
+    if (field === undefined) return { cannot: `${pkg}'s ${name} control declares no field for the text.` };
+    return { control: c, field };
+  }
+
   /** Why this window cannot answer a message, or undefined. */
   private cannotAnswer(row: Row): string | undefined {
-    return this.cannotSign("decision") ?? (this.messagePackage(row) === undefined ? "This message comes from no admitted package here, so there is nothing to answer it with." : undefined);
+    const a = this.answerControl(row, false);
+    return "cannot" in a ? a.cannot : this.cannotSign(a.control.kind);
   }
 
   openThread(msg: string, view: { draft?: string; error?: string; end?: boolean } = {}): void {
@@ -1534,9 +1556,9 @@ export class Workbench {
   }
 
   /**
-   * S2.3: the answer from the thread page, untrusted: checked, planned, shown in the dialog, then signed. ADR-035: on the
-   * message's thread, with the templates of the package it came from: a reply (default), or the thread's end when the
-   * page says `end`.
+   * S2.3: the answer from the thread page, untrusted: checked, planned, then signed about the message's thread root
+   * through the control of the package it came from (ADR-035 §5): `reply` (default) or `end` when the page says `end`.
+   * The control's kind decides the key, as for every act (threads@1's are records: the agent key, no dialog).
    */
   async onThreadIntent(row: Row, raw: unknown): Promise<SignResult> {
     const thread = this.threadOf(row);
@@ -1548,19 +1570,18 @@ export class Workbench {
     }
     const end = intent.value.fields["end"] === "yes";
     const text = intent.value.fields["text"] ?? "";
+    const how = this.answerControl(row, end);
+    if ("cannot" in how) {
+      this.signRefused(`Not signed: ${how.cannot}`);
+      return "failed";
+    }
     if (!text.trim()) {
-      this.openThread(row["msg"] ?? "", { error: end ? "outcome is required" : "text is required", end });
+      this.openThread(row["msg"] ?? "", { error: `${how.field} is required`, end });
       return "failed";
     }
-    const pkg = this.messagePackage(row);
-    if (pkg === undefined) {
-      this.signRefused("Not signed: this message comes from no admitted package here, so there is nothing to answer it with.");
-      return "failed";
-    }
-    const how = end ? this.cfg.answerTemplates.end : this.cfg.answerTemplates.reply;
-    const control: ControlInfo = { package: pkg, name: end ? "end" : "reply", template: how.template, kind: "decision" };
-    const tpl = templateFor(control, this.templates);
-    const fields = Object.fromEntries(Object.entries({ ...how.fields, [how.text]: text }).filter(([k]) => !tpl || tpl.fields[k] !== undefined));
+    const c = how.control;
+    const control: ControlInfo = { package: c.package, name: c.name, template: c.template, kind: c.kind, ...(c.meaning !== undefined ? { meaning: c.meaning } : {}), ...(c.title ? { title: c.title } : {}) };
+    const fields = { ...(c.input?.consts ?? {}), [how.field]: text };
     const r = await this.signThroughDialog({ kind: "sign", about: thread, fields }, control, `${end ? "End the thread" : "Answer"}: ${row["title"] ?? thread}`);
     if (r === "cancelled") this.openThread(row["msg"] ?? "", { draft: text, end });
     return r;
@@ -1590,17 +1611,16 @@ export class Workbench {
 
   /**
    * Which template a decision on this proposal signs, and why (a guard counts a decision only in the vocabulary it
-   * expects; the window says which one and never offers another), ADR-035:
-   *   - a proposal a package's review view applies to: that package's one control of kind decision, with the fields its
-   *     template has;
-   *   - else the one control of kind decision of the admitted package the proposal came from (decisions@1's decide);
-   *     when that package declares none, or several, the decision cannot be signed here.
+   * expects; the window says which one and never offers another): chooseDecideControl, over the proposal's type (its row's
+   * `type` column) and the admitted packages' review views, controls and templates (ADR-035 §5).
    */
   decideControlFor(row: Row, fields: Readonly<Record<string, string>>): DecideChoice {
     // the row of a panel drawn before the last poll: the proposal as the feed has it now
     const fed = this.proposals.find((p) => p["msg"] !== undefined && p["msg"] === row["msg"]);
     const pkg = this.provider.get(row) ?? (fed ? this.provider.get(fed) : undefined);
-    return chooseDecideControl(row, fields, this.templates, this.packages.decisionControlFor(claimSubject(row["msg"] ?? "", row["type"])), { package: pkg, controls: pkg === undefined ? [] : this.packages.controlsOf(pkg, "decision") });
+    const type = row["type"] ?? fed?.["type"];
+    const tpl = this.packages.templateOfType(type, pkg)?.name;
+    return chooseDecideControl(row, fields, this.templates, this.packages.decisionControlFor(claimSubject(row["msg"] ?? "", type)), { template: tpl, package: pkg, controls: tpl === undefined ? [] : this.packages.answeringControls(tpl) });
   }
 
   /**
@@ -1837,6 +1857,31 @@ export class Workbench {
     this.host.statusMessage?.(text);
   }
 
+  /** The withdrawals of a claim, from every admitted package that brings the withdrawals query (none: none are known). */
+  private async withdrawalsOf(hex: string): Promise<Row[]> {
+    const pkgs = this.packages.queryProviders("withdrawals") ?? [];
+    const all = await Promise.all(pkgs.map((pkg) => this.named(this.packages.queryNameFor(pkg, "withdrawals")).catch((e: unknown) => {
+      this.host.log(`withdrawals of ${pkg}: not read (${describe(e)})`);
+      return [] as Row[];
+    })));
+    return all.flat().filter((w) => hexOfId(w["answers"]) === hex);
+  }
+
+  /** The template a predicate is the claims of: the listing's, else an admitted package's. */
+  private templateNameOf(pred: string | undefined): string | undefined {
+    if (!pred) return undefined;
+    return this.templates.find((t) => t.predicate === pred)?.name.replace(/^.*\//, "") ?? this.packages.templateOfType(pred)?.name;
+  }
+
+  /** What the template of a predicate declares it answers (ktonpkg's template field `answers`): the listing's, else its package's. */
+  private answersOfPredicate(pred: string | undefined): string | undefined {
+    if (!pred) return undefined;
+    const listed = this.templates.find((t) => t.predicate === pred);
+    if (listed?.answers) return listed.answers;
+    const t = this.packages.templateOfType(pred, listed?.package);
+    return t ? this.packages.templateAnswers(t.package, t.name) : undefined;
+  }
+
   /** The read-only Claim page of a claim this window reads: its fields, what it refers to and what answers it. */
   async openClaim(meta: Row): Promise<string> {
     const hex = hexOfId(meta["c"]);
@@ -1881,7 +1926,13 @@ export class Workbench {
       const key = `claim:${hex}`;
       // what closes it: the admitted packages' answers query (ADR-035), not a template name
       const closers: RelatedRow[] = this.answers.filter((a) => a["d"] && a["answers"] && hexOfId(a["answers"]) === hex).map((a) => ({ x: a["d"] ?? "", p: "answers", ...(a["s"] ? { s: a["s"] } : {}), ...(a["by"] ? { from: a["by"] } : {}), ...(a["when"] ? { when: a["when"] } : {}) }));
-      const base = { id: `sha256:${hex}`, meta: withTitle, fields, related, closers, signed: signed.map((x) => x.row), slots: nodes.map((n) => ({ label: n.label, ...(n.description ? { description: n.description } : {}) })) };
+      // withdrawn: the admitted packages' withdrawals query (decisions@1), which says whether the proposer withdrew it
+      const withdrawals: WithdrawalRow[] = (await this.withdrawalsOf(hex)).map((w) => ({ x: w["d"] ?? "", byProposer: w["byProposer"] === "true", ...(w["by"] ? { from: w["by"] } : {}), ...(w["when"] ? { when: w["when"] } : {}) }));
+      // answered by, where the relation is a decision's: a claim about this one whose template declares it answers this one's (G4)
+      const ownTpl = this.templateNameOf(meta["pred"]);
+      const gone = new Set(withdrawals.map((w) => w.x));
+      const answeredBy = ownTpl === undefined ? [] : related.filter((r) => r.p.split(/[#/]/).pop() === "about" && !gone.has(r.x) && this.answersOfPredicate(r.pred) === ownTpl);
+      const base = { id: `sha256:${hex}`, meta: withTitle, fields, related, closers, withdrawals, answeredBy, signed: signed.map((x) => x.row), slots: nodes.map((n) => ({ label: n.label, ...(n.description ? { description: n.description } : {}) })) };
       // The package checks (claim-check entries) of this claim: the page is shown at once with "checking…" (or a fresh answer kept in memory);
       // each check then answers on its own and the page is drawn again. A check never blocks the page or an act.
       // (an e2e for this comes with a test package that declares a check, once the cockpit the harness pins knows the slot)
@@ -2845,9 +2896,11 @@ export class Workbench {
         }
       }
     }
+    // a row of the proposals query is a proposal; a message says its kind by its type (the predicate), else its kind column
+    const proposals = new Set(this.proposals);
     const feed = [...this.proposals, ...this.messages].flatMap((r): RefCandidate[] => {
       const id = hexOfId(r["msg"]);
-      return id ? [{ hex: id, title: r["title"] || r["text"]?.slice(0, 60) || "claim", kind: kindOf(r["kind"] ?? "") || (r["options"] !== undefined ? "proposal" : "message"), ...(r["when"] ? { at: r["when"] } : {}), group: "claims" as const }] : [];
+      return id ? [{ hex: id, title: r["title"] || r["text"]?.slice(0, 60) || "claim", kind: proposals.has(r) ? "proposal" : kindOf(r["type"] ?? r["kind"] ?? "") || "message", ...(r["when"] ? { at: r["when"] } : {}), group: "claims" as const }] : [];
     });
     return [...feed, ...this.seenClaims.values()];
   }
@@ -3055,17 +3108,20 @@ export type DecideChoice =
 
 /**
  * The control a decision on this proposal signs with (Workbench.decideControlFor), from what the window has admitted
- * (ADR-035): the decision control of a package whose review view applies to it, else the one control of kind `decision`
- * of the package the proposal came from (decisions@1's `decide`). Never another package's: a decision in another
- * vocabulary would not be counted. The fields kept are those the control's template has; a `thread` field the template
- * has is the proposal's thread when the click gives none (decides joins the proposal's thread).
+ * (ADR-035 §5), in this order:
+ *   1. a review view that names its control and whose `when.type` is the proposal's type takes the decision over (review);
+ *   2. else the control of kind `decision` whose template declares that it answers the proposal's template (decisions@1's
+ *      `decide`: decides answers proposes); one from the package the proposal came from first;
+ *   3. else none, and why.
+ * Never another vocabulary's: a decision there would not be counted. The fields kept are those the control's template
+ * has; a `thread` field the template has is the proposal's thread when the click gives none.
  */
 export function chooseDecideControl(
   row: Readonly<Record<string, string | undefined>>,
   fields: Readonly<Record<string, string>>,
   templates: readonly TemplateInfo[],
   review: ControlInfo | undefined,
-  source: { readonly package: string | undefined; readonly controls: readonly ControlInfo[] },
+  answering: { readonly template: string | undefined; readonly package: string | undefined; readonly controls: readonly ControlInfo[] },
 ): DecideChoice {
   const keep = (c: ControlInfo): Record<string, string> => {
     const tpl = templateFor(c, templates);
@@ -3078,11 +3134,13 @@ export function chooseDecideControl(
     const why = `${review.package}'s review view applies to this proposal, and its decisions are counted in ${review.template}`;
     return { control: control(review, why), fields: keep(review), why };
   }
-  const pkg = source.package;
-  if (pkg === undefined) return { fields, cannot: "This proposal comes from no admitted package here, so no decision control is known for it." };
-  const [only, ...more] = source.controls;
-  if (!only) return { fields, cannot: `${pkg}, which this proposal comes from, declares no control of kind decision: a decision in another vocabulary would not be counted, so none is offered.` };
-  if (more.length) return { fields, cannot: `${pkg}, which this proposal comes from, declares several controls of kind decision (${source.controls.map((c) => c.name).join(", ")}): none of them is chosen by order.` };
-  const why = `this proposal comes from ${pkg}, and its decisions are counted in ${only.template}`;
+  const tpl = answering.template;
+  if (tpl === undefined) return { fields, cannot: "No admitted package here declares the template this proposal is a claim of, so no decision control is known for it." };
+  const own = answering.controls.filter((c) => c.package === answering.package);
+  const pool = own.length ? own : answering.controls;
+  const [only, ...more] = pool;
+  if (!only) return { fields, cannot: `No admitted package declares a control of kind decision whose template answers ${tpl}: a decision in another vocabulary would not be counted, so none is offered.` };
+  if (more.length) return { fields, cannot: `Several controls of kind decision answer ${tpl} (${pool.map((c) => `${c.package}/${c.name}`).join(", ")}): none of them is chosen by order.` };
+  const why = `the ${only.name} control of ${only.package} signs ${only.template}, which answers ${tpl}, and its decisions are counted there`;
   return { control: control(only, why), fields: keep(only), why };
 }

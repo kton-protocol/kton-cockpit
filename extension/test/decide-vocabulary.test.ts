@@ -1,7 +1,7 @@
-// Which template a decision signs (a guard counts a decision only in the vocabulary it expects), ADR-035: a package's
-// decision control when its review view applies (only the fields that template has), else the one control of kind
-// decision of the package the proposal came from; never another package's, never one of several by order. The dialog
-// says which and why.
+// Which template a decision signs (a guard counts a decision only in the vocabulary it expects), ADR-035 §5: the control a
+// review view names when its when.type is the proposal's type (only the fields that template has), else the control of
+// kind decision whose template answers the proposal's template, the proposal's own package's first; never one of several
+// by order. The dialog says which and why.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { chooseDecideControl } from "../src/ui/controller.js";
@@ -17,34 +17,34 @@ const templates = [
 const DECIDE = { package: "decisions", name: "decide", template: "decides", kind: "decision" as const };
 const THREAD = `https://kton.dev/o/${"5".repeat(64)}`;
 
-test("ADR-035: a proposal is decided with the one decision control of the package it came from, with that template's fields and the proposal's thread", () => {
-  const r = chooseDecideControl({ thread: THREAD }, fields, templates, undefined, { package: "decisions", controls: [DECIDE] });
+test("ADR-035: a proposal is decided with the decision control whose template answers proposes, with that template's fields and the proposal's thread", () => {
+  const r = chooseDecideControl({ thread: THREAD }, fields, templates, undefined, { template: "proposes", package: "decisions", controls: [DECIDE] });
   assert.deepEqual([r.control?.package, r.control?.name, r.control?.template], ["decisions", "decide", "decides"]);
   assert.deepEqual(r.fields, { outcome: fields.outcome, choice: "b", thread: `sha256:${"5".repeat(64)}` }, "answers and conditions are no fields of decisions' decides; thread is the proposal's");
-  assert.match(r.why ?? "", /this proposal comes from decisions, and its decisions are counted in decides/);
+  assert.match(r.why ?? "", /the decide control of decisions signs decides, which answers proposes, and its decisions are counted there/);
   assert.equal(r.control?.why, r.why, "the why goes into the dialog with the control");
 });
 
-test("ADR-035: another package's control signs its own template with its own fields", () => {
-  const r = chooseDecideControl({}, fields, templates, undefined, { package: "older", controls: [{ package: "older", name: "decide", template: "decides", kind: "decision" }] });
+test("ADR-035: the proposal's own package's answering control comes first, and signs its own template with its own fields", () => {
+  const r = chooseDecideControl({}, fields, templates, undefined, { template: "proposes", package: "older", controls: [DECIDE, { package: "older", name: "decide", template: "decides", kind: "decision" }] });
   assert.deepEqual([r.control?.package, r.control?.template], ["older", "decides"]);
   assert.deepEqual(r.fields, { answers: fields.answers, outcome: fields.outcome, choice: "b" });
 });
 
 test("a proposal with a package review view is decided with that package's control, with the fields its template has", () => {
-  const r = chooseDecideControl({}, fields, templates, { package: "review.pkg", name: "decides", template: "review-decides", kind: "decision" }, { package: "decisions", controls: [DECIDE] });
+  const r = chooseDecideControl({}, fields, templates, { package: "review.pkg", name: "decides", template: "review-decides", kind: "decision" }, { template: "proposes", package: "decisions", controls: [DECIDE] });
   assert.deepEqual([r.control?.package, r.control?.name, r.control?.template], ["review.pkg", "decides", "review-decides"]);
   assert.deepEqual(r.fields, { choice: "b" });
   assert.match(r.why ?? "", /review\.pkg's review view applies to this proposal/);
 });
 
-test("ADR-035: a package with no decision control, or several, offers none; a proposal from no package neither", () => {
-  const none = chooseDecideControl({}, fields, templates, undefined, { package: "older", controls: [] });
-  assert.equal(none.control, undefined, "never another package's decides");
-  assert.match(none.cannot ?? "", /older, which this proposal comes from, declares no control of kind decision/);
-  const two = chooseDecideControl({}, fields, templates, undefined, { package: "decisions", controls: [DECIDE, { ...DECIDE, name: "approve" }] });
+test("ADR-035: no control answers the proposal's template, or several from other packages, or no template is known: none is offered, and why", () => {
+  const none = chooseDecideControl({}, fields, templates, undefined, { template: "proposes", package: "older", controls: [] });
+  assert.equal(none.control, undefined, "never another vocabulary's decides");
+  assert.match(none.cannot ?? "", /No admitted package declares a control of kind decision whose template answers proposes/);
+  const two = chooseDecideControl({}, fields, templates, undefined, { template: "proposes", package: "elsewhere", controls: [DECIDE, { ...DECIDE, package: "other", name: "approve" }] });
   assert.equal(two.control, undefined);
-  assert.match(two.cannot ?? "", /several controls of kind decision \(decide, approve\): none of them is chosen by order/);
-  const orphan = chooseDecideControl({}, fields, templates, undefined, { package: undefined, controls: [] });
-  assert.match(orphan.cannot ?? "", /comes from no admitted package/);
+  assert.match(two.cannot ?? "", /Several controls of kind decision answer proposes \(decisions\/decide, other\/approve\): none of them is chosen by order/);
+  const unknown = chooseDecideControl({}, fields, templates, undefined, { template: undefined, package: "decisions", controls: [] });
+  assert.match(unknown.cannot ?? "", /declares the template this proposal is a claim of/);
 });

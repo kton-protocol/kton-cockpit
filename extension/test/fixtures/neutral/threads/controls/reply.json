@@ -1,0 +1,16 @@
+{
+ "title": "Reply",
+ "kind": "record",
+ "say": {
+  "template": "posts"
+ },
+ "about": "subject.claim",
+ "input": {
+  "type": "object",
+  "required": ["text", "kind"],
+  "properties": {
+   "text": {"type": "string"},
+   "kind": {"type": "string", "const": "answer"}
+  }
+ }
+}
