@@ -407,3 +407,42 @@ test("an attach terminal adopted here stays in its live window's file (that file
   assert.deepEqual(ended, [], "this window's own terminal is not ended");
   assert.deepEqual(files["old"], {}, "its stale copy dropped once that window is gone");
 });
+
+test("attach: a terminal whose process exits at once with an error shows the error (an error message, the status bar and the log), whatever its exit code; a later end with code 0 is a detach", async () => {
+  const errors: string[] = [];
+  const statuses: string[] = [];
+  const logs: string[] = [];
+  let now = 1000;
+  const terms: Array<{ closed: number; end(e: AttachExit): void }> = [];
+  const t = new SessionTerminals(() => ({ sessionAttachAvailable: async () => true }), lineOf, {
+    openTerminal: () => {
+      const fs: Array<(e: AttachExit) => void> = [];
+      const rec = { closed: 0, end: (e: AttachExit) => fs.forEach((f) => f(e)) };
+      terms.push(rec);
+      return { show: () => undefined, close: () => void (rec.closed++, rec.end({ by: "closed" })), onClosed: (f) => void fs.push(f) };
+    },
+    status: (x) => void statuses.push(x),
+    error: (x) => void errors.push(x),
+    log: (l) => void logs.push(l),
+    now: () => now,
+  }, () => undefined, async () => undefined);
+  await t.init();
+  await t.attach("a", "a");
+  now += 300;
+  terms[0]?.end({ by: "process", code: 1, error: "no session a (stopped)" });
+  assert.deepEqual(errors, ["Can't attach a: no session a (stopped)"]);
+  assert.deepEqual(statuses, ["Can't attach a: no session a (stopped)"]);
+  assert.ok(logs.some((l) => l === "session a: attach failed: Can't attach a: no session a (stopped)"));
+  assert.equal(terms[0]?.closed, 1, "no dead terminal left");
+  assert.equal(t.isAttached("a"), false);
+  // exit code 0 but an error line at once: failed too
+  await t.attach("a", "a");
+  now += 200;
+  terms[1]?.end({ by: "process", code: 0, error: "can't find session: a" });
+  assert.equal(errors[1], "Can't attach a: can't find session: a");
+  // a terminal that ran a while and ends with 0 (a detach): nothing said
+  await t.attach("a", "a");
+  now += 60_000;
+  terms[2]?.end({ by: "process", code: 0, error: "[detached]" });
+  assert.equal(errors.length, 2);
+});

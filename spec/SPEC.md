@@ -2210,6 +2210,18 @@ reaches no record outside that dataset, so it is under the same ceiling as every
   MUST be refused `query.timeout`; one that waited for the index longer than its timeout before it could be
   sent MUST be refused `index.busy`, not `query.timeout`, and is not sent: a frontend can say the index is
   restarting rather than that the query ran too long. The caller's own context still ends either wait.
+  One index daemon MUST be sent at most 4 queries (`/query`) at once by every cockpit on the machine together: a
+  query holds one of 4 lock slots in the index directory (`query-slot-<i>`) while it is with the daemon, and one that
+  finds every slot held waits for one. That wait is a wait for the index too: not counted in the timeout, bounded
+  together with the wait for `busy.lock` by the timeout's length, and refused `index.busy` past it. Writes and the
+  requests a start or restart makes under the daemon lock take no slot. The number is the daemon's, not a
+  repository's (repositories sharing a daemon would disagree about it), so it is no configuration key. A slot
+  counts the engine's work, not the caller's wait: a query the cockpit gives up on (its timeout spent, or its
+  caller's context ended) is still evaluated by the engine until its answer or its own timeout (kton-review F1 on
+  #752: 100 % CPU 8 s after the client left). So its caller MUST be answered at once (`query.timeout`, or its
+  context's error), while the request goes on and its answer is read and dropped; its slot MUST be held until the
+  engine has answered, or for at most 120 s and a grace of 10 s. `busy.lock` is let go with the caller, so a flush
+  or restart does not wait for an abandoned query. The slots are file locks: a process that ends lets its own go.
   The index daemon MUST be started with the engine's own query timeout at the maximum (`serve --timeout-s 120`),
   so a query the cockpit cut off does not run on in the engine past it; a running daemon keeps the arguments it
   was started with, and its next start takes them.
@@ -2217,7 +2229,11 @@ reaches no record outside that dataset, so it is under the same ceiling as every
   > **Checked by:** `TestQuery_AWaitForAnothersFlushIsNotTheQuerysTimeout`,
   > `TestQuery_AnIndexBusyLongerThanTheTimeoutIsSaidSo`, `TestQuery_AQueryTheEngineTakesTooLongForIsATimeout`,
   > `TestQuery_TheCallersContextEndsTheWait`, `TestQuery_AWaitForARestartIsNotTheQuerysTimeout`,
-  > `TestSparql_AnIndexBusyIsNotAQueryTimeout`, `TestServe_TheDaemonCarriesTheQueryTimeout`.
+  > `TestSparql_AnIndexBusyIsNotAQueryTimeout`, `TestServe_TheDaemonCarriesTheQueryTimeout`,
+  > `TestQuerySlots_TheNPlusOnethWaitsUntilOneIsLetGo`, `TestQuerySlots_NeverMoreQueriesAtTheEngineThanSlots`,
+  > `TestQuery_AWaitForASlotIsNotTheQuerysTimeout`, `TestQuery_EverySlotHeldLongerThanTheTimeoutIsBusy`,
+  > `TestQuerySlots_AQueryGivenUpOnStillCountsAtTheEngine`, `TestQuerySlots_TheCallerIsAnsweredAtOnceAndTheSlotGoesWithTheEngine`,
+  > `TestQuerySlots_AnEngineThatNeverAnswersHoldsTheSlotOnlySoLong`.
 - It reads one of two datasets, both chosen for the trust tiers (ADR-013). `claims`, the default:
   the records, and every claim a trusted key signed as one node with its subject, fields, signers,
   scope, position in the scope's chain and whether it is current. `nanopub`: the records, and each
@@ -3203,6 +3219,36 @@ never touched.
 > `TestContainerArgs_EveryContainerRunsWithRestartNo`, `TestContainerName_IsOneStoresOwn`,
 > `TestStoreID_ACopyBesideItsOriginalGetsItsOwnAndAMovedOneKeepsIts`, `TestStoreID_ACopyOfADirectoryWhosePathHasASpaceGetsItsOwn`.
 
+Nothing stops a daemon nobody uses: a scratch index directory (`COCKPIT_INDEX_DIR`), a deleted home or a killed test
+keeps its container (16.12.: 26 containers on one host, at least three whose directories were gone). `cockpit index
+ls [--json]` lists every container of the cockpit's on the engine's host, by the whole name prefix
+`kton-cockpit-index-` (the engine's name filter matches anywhere in a name; a name that only contains the prefix is
+not listed): its name, state, when it was started, its store label, whether it is a test's (`kton.test`), its index
+directory (its `/data` mount's source less `/store`), whether that directory is there, whether its `store.id` names
+the label's store, whether its `daemon.json` names this container, its last use (the later of `busy.lock`'s time, which
+every request touches when it ends, and its start), whether the directory is this cockpit's own, and a verdict:
+`leftover: dir gone` (the directory is not there, or it mounts no store), `leftover: store.id differs`, `leftover:
+daemon.json names another` (or none, unless it is the container a start names for its store and was started within the
+start's wait: `starting`), `optimize` (a start's one-off flush of the stopped store, running), `stopped` (the
+container `daemon.json` names, not running), `idle <N>h` (running, unused for an hour or more) or `current`. A
+directory that cannot be read gives `unknown`, never a leftover. `ls` MUST only read: it asks the engine `ps` and
+`inspect` and nothing else, and writes nothing. `--json` gives the same as data. The containers are read from
+the engine `execution.engine` names (the default without a configuration), and the directories on this machine: an
+engine whose containers mount another machine's paths makes every directory look gone, and is not one to prune from.
+
+`cockpit index prune [--idle <duration>] [--dry-run]` MUST remove only the containers `ls` calls leftovers and, with
+`--idle`, the running daemons (`daemon.json` names them) unused for at least that long, and never an idle one whose
+index directory is this cockpit's own (a leftover there goes like any other). Each is printed before it is acted on.
+It removes them with the engine's `rm -f` by their full name, never with the engine's `prune`; it MUST NOT remove an
+index directory or anything in it, except the `daemon.json` of an idle daemon it removed, as `cockpit index stop`
+does. A container whose directory is there is removed only while that directory's daemon lock is free (no start or
+flush on it), after its verdict is read again under the lock, and an idle one only while no request to it is in
+flight (`busy.lock`); one left is said so with why. `--dry-run` MUST act on nothing: it lists what would go.
+
+> **Checked by:** `TestIndexLs_TheVerdictOfEachContainer`, `TestIndexPrune_RemovesOnlyTheLeftovers`,
+> `TestIndexPrune_IdleRemovesUnusedDaemonsButNeverTheOwn`, `TestIndexPrune_ADryRunActsOnNothing`,
+> `TestIndexPrune_LeavesAContainerWhoseDaemonLockIsHeld`, `TestIndexLs_TheTable`, `TestIndexPrune_RefusesWrongArguments`.
+
 A registry is written into the store in bounded steps: at most 2000 records (a record with its attribution, or the
 attribution a newly trusted key adds to a record held already) or 8 MiB of their quads per step, a record larger
 than that a step of its own. The store applies one load as one transaction it holds in memory until it commits; a
@@ -3856,7 +3902,8 @@ installed workflow when a trusted claim matches a rule, with one hole filled fro
 templates, fields, workflows and holes, and no consumer's vocabulary.
 
 - It MUST do nothing until `listen.rules` names at least one scope (a name in `claims.scopes` or a scope id):
-  `listen run`, `listen rules` and their Go functions MUST refuse with `listen.off`. An entry that is neither
+  `listen run`, `listen rules` and their Go functions MUST refuse with `listen.off`, except that `listen run` starts
+  when a module registered work after a pass (`AfterPass`, below). An entry that is neither
   MUST be refused when the configuration loads.
 - The module MUST bring no template of its own. A rule is a claim of the template named `listen-rule` that
   this repository's templates offer, which an installed package brings (`claims.allowedPackages`), under the
@@ -3957,6 +4004,26 @@ templates, fields, workflows and holes, and no consumer's vocabulary.
   `TestListen_PullsAtMostOncePerPullEvery`, `TestListen_AFailedPullIsReportedAndThePassRuns`,
   `TestListenRun_TakesPullEvery`, `TestListen_AStalledRemoteFailsThePullNotThePasses`,
   `TestNonInteractive_TurnsPromptsOff`.
+- A module MAY register work the host listener does after a pass, from its `init`, with the Go function
+  `listenmod.AfterPass(name, every, f func(ctx) error)`. `listen run` (Go `Listen`) MUST call each registered `f`
+  after a pass (also one that failed), at most once per `every` per name, the first time after its first pass, one
+  after the other in the order registered, and never two calls of one name at once (a call still running is not
+  called again, also by a second listener of the process). A call MUST run under the listener's context, bounded
+  by `min(every, AfterPassCap)` (20 s); a call that does not return within the bound and a short grace after it is
+  reported and left to end on its own, and the passes go on. An error or a panic of `f` MUST be reported in that
+  pass's line (`afterPass`: `{name, error}` for each call made; on stderr `listen: after the pass, NAME failed:
+  ERROR`; a failed pass's error names them) and MUST NOT stop the listener. Nothing is called once the listener's
+  context has ended. An empty or duplicate name, a non-positive `every`, no `f`, or a registration after a
+  listener started MUST panic (a programming error, as `module.Register`). No other listen command runs them, and
+  the core registers none. Without `listen.rules`, `listen run` MUST still start when at least one registration
+  exists (and refuse `listen.off` when none does), and then only drive that work: its passes MUST read no rule,
+  pull no source, run nothing and keep the cursor, and their line says `rules: 0` with a `note` saying why; the
+  configuration is not read again while it runs. Every pass line carries `rules`, the number of rules the pass
+  followed. Checked by `TestListen_AfterPassRunsAfterAPassAtMostOncePerEvery`,
+  `TestListen_WithoutRulesAfterPassWorkStillRuns`, `TestListen_OffUntilConfigured`,
+  `TestListen_AfterPassErrorsAndPanicsAreReportedAndTheListenerGoesOn`,
+  `TestListen_AfterPassIsBoundedAndNeverRunsTwiceAtOnce`, `TestListen_AfterPassStopsWithTheListenersContext`,
+  `TestAfterPass_RefusesWhatIsAProgrammingError`.
 - A listener that started at a cursor (`--since`) MUST NOT run a match from a registry the feed names
   `reread` (renumbered, or a source that joined after the cursor) in that pass; it MUST be reported skipped.
   A source's claims that arrive after it was read to its end run as any other. A listener that started at the

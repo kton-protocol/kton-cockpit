@@ -161,6 +161,7 @@ jobs:
           node newrun.test.js
           node recorderverbs.test.js
           node improvesignin.test.js
+          node externalurl.test.js
           cp "$(python3 pack.py)" "$DIST"/
 
       - name: the shims the shim job attached, into SHA256SUMS

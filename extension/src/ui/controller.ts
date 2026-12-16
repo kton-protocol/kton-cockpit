@@ -6,6 +6,7 @@ import { SessionTerminals } from "../sessions/attach.js";
 import { LaneNotices } from "../sessions/lane-notices.js";
 import { LaneRoutes, laneMessages } from "../sessions/lane-routes.js";
 import { LaneOfKey } from "../sessions/lane-of-key.js";
+import { PersonKeys } from "./person-keys.js";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import type { EventsSource, KeptAnswer, Outcome, SayResult, TemplateInfo, Transport } from "../transport/port.js";
 import { warningLine, warningsOf } from "./../warnings.js";
@@ -129,6 +130,13 @@ export interface WorkbenchConfig {
    * shown as it is, prefix included, under its real signer.
    */
   readonly relayKeys?: readonly string[];
+  /**
+   * kton.identity.alsoMine: further key ids (16 hex) of this window's person. A proposal whose decider names one waits for
+   * this window (Decisions view, Home, badge, status item), as one naming the window's person or agent key does. Never a
+   * signing key: decisions are signed with the window's person key; never used to count a decision as a person's. Joined
+   * with the keys member@1's keys query answers for the person; only needed until the member package offers keys.
+   */
+  readonly alsoMine?: readonly string[];
   /** kton.identity.testKeys: the window's keys are test keys (status "TEST MODE"; the keys are shown as "test"). */
   readonly testKeys?: boolean;
   /**
@@ -240,6 +248,10 @@ export class Workbench {
   private readonly laneNotices = new LaneNotices({
     toast: (text, button, run) => void this.host.toast?.(text, button).then((yes) => (yes ? run() : undefined), () => undefined),
     openLane: (lane) => void this.openLane(lane),
+    stateOfLane: (lane) => this.sideBar?.stateOfLane(lane),
+    canStart: (lane) => this.sideBar?.canStartLane(lane) ?? false,
+    startLane: (lane) => void Promise.resolve(this.sideBar?.startLane(lane)).then((ok) => (ok ? undefined : this.host.log(`lane ${lane}: no Sessions row names it here: not started`)), (e) => this.host.error(`Start ${lane} failed: ${e instanceof Error ? e.message : String(e)}`)),
+    info: (text) => this.host.info(text),
     openInbox: () => this.host.openInbox?.(),
     bringForward: () => this.cfg.bringForward ?? [],
     log: (l) => this.host.log(l),
@@ -248,6 +260,20 @@ export class Workbench {
   private readonly laneOfKey = new LaneOfKey({
     available: () => this.packages.hasQuery("lane", "lane"),
     lane: (key) => this.packages.askQuery("lane", "lane", { KEY: { type: "literal", value: key } }, 20),
+    changed: () => this.render(),
+    log: (l) => this.host.log(l),
+    now: () => Date.now(),
+  });
+  /**
+   * the keys of this window's person (member@1 revision 2's keys query, PERSON bound to the person key id): each counts as the
+   * person for what waits for this window, never to sign and never to count a decision as a person's
+   */
+  private readonly personKeys = new PersonKeys({
+    available: () => {
+      const p = this.packages.queryProviders("keys");
+      return p === undefined ? undefined : p.includes("member");
+    },
+    keys: (person) => this.packages.askQuery("member", "keys", { PERSON: { type: "literal", value: person } }, 20),
     changed: () => this.render(),
     log: (l) => this.host.log(l),
     now: () => Date.now(),
@@ -412,6 +438,7 @@ export class Workbench {
       this.terminals = new SessionTerminals(() => this.t, (name) => ({ argv: [cockpit.executable, "session", "attach", name], env: { ...(cockpit.env ?? {}) }, cwd: cockpit.cwd }), {
         openTerminal: (o) => open(o),
         status: (x) => host.statusMessage?.(x),
+        error: (x) => host.error(x),
         log: (l) => {
           host.trace?.(l);
           host.log(l);
@@ -1296,7 +1323,9 @@ export class Workbench {
   }
 
   private keys() {
-    return { person: this.identity.person, agent: this.identity.agent, hintName: this.identity.hintName };
+    // kton.identity.alsoMine and the keys member@1 answers for the person (both, while the member package may not offer keys)
+    const alsoMine = [...new Set([...(this.cfg.alsoMine ?? []), ...this.personKeys.ids(this.identity.person.keyId)])];
+    return { person: this.identity.person, agent: this.identity.agent, hintName: this.identity.hintName, alsoMine };
   }
 
   /** Answers to requests this window's keys signed that nothing has ended (src/ui/waiting.ts), in the surface. */
@@ -1320,6 +1349,8 @@ export class Workbench {
       this.host.setBadge?.("decisions", 0, "");
       return;
     }
+    // the keys of this window's person (member@1's keys query), read again after its TTL: drawn again when they change
+    this.personKeys.want(this.identity.person.keyId);
     // a closing claim ends the message it is about and, about a thread's root, every message on that thread
     const answered = new Set(this.answers.map((a) => a["answers"]).filter((x): x is string => !!x).map(idOf));
     const inSurface = this.areaFilter();
@@ -2328,7 +2359,8 @@ export class Workbench {
     const act = acts[labels.indexOf(chosen ?? "")];
     if (!act) return undefined;
     if (act.kind === "session") {
-      await this.openLane(act.lane);
+      // a lane that is not started is never attached: its message offers Start
+      this.laneNotices.open(act.lane);
       return "opened";
     }
     return this.answerDecision(msg, act.kind);

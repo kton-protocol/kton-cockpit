@@ -2554,6 +2554,23 @@ test("W7: Decisions waiting: oldest first; each row says area · age · from <si
   assert.deepEqual(d?.children?.map((c) => c.description), ["ops · 3 d · from qa-requestor-claims (self)", "qa · 5 h · from qa-requestor-claims (self)", "qa · 2 h · from qa-requestor-claims (self)", "qa · 30 min · from qa-requestor-claims (self)"]);
 });
 
+test("W7: Decisions waiting: a proposal whose decider is another key of this person (kton.identity.alsoMine) is listed and counted, in Home and in the status item; one for a key of someone else is not", async () => {
+  const lead = "eeee111122223333";
+  const t = new FakeTransport();
+  const mk = (n: string, over: Record<string, string>) => ({ msg: iri(n), area: "qa", title: `P${n}`, text: "t", why: "w", options: OPTIONS, from: "qa-requestor-claims", fromTier: "self", when: ago(5 * H), ...over });
+  t.answers["N proposals"] = [mk("7", { decider: lead, when: ago(3 * H) }), mk("8", { decider: "ffff444455556666", when: ago(2 * H) }), mk("9", { decider: AKID, when: ago(H) })];
+  const { h } = await setup({ alsoMine: [lead] }, t);
+  const d = (h.trees["home"] ?? [])[0];
+  assert.deepEqual(d?.children?.map((c) => c.label), ["P7", "P9"], "P8 names a key of someone else");
+  assert.equal(h.status.get("decisions"), "2 unread decisions");
+  // without the setting: only the window's own keys
+  const t2 = new FakeTransport();
+  t2.answers["N proposals"] = t.answers["N proposals"];
+  const before = await setup({}, t2);
+  assert.deepEqual((before.h.trees["home"] ?? [])[0]?.children?.map((c) => c.label), ["P9"]);
+  assert.equal(before.h.status.get("decisions"), "1 unread decision");
+});
+
 test("W2: Answers to your requests: listed oldest first with area · age · from <signer>; click opens the thread; the count is on the header only", async () => {
   const { h, answers, labels } = await withMessages([REQ("a", PKID), ANS("b", "a", { when: ago(2 * H) }), ANS("c", "a", { when: ago(5 * 60_000), title: "Newer answer", area: "qa" })]);
   assert.deepEqual(labels, ["Answer b", "Newer answer"], "oldest first; one key: no key in the label");
@@ -2659,12 +2676,12 @@ test("W2: a Noted on an answer does not ping-pong: it ends the answer for the re
   const b = await withMessages(rows, {}, { ...identity, person: { ...identity.person, keyId: B, keyName: "qa-helper" }, agent: { role: "agent", keyName: "", keyId: "" } });
   assert.deepEqual(b.labels, ["No answers waiting. Answers to requests you signed show here."], "B's list stays empty: no 'Noted: done'");
 });
-test("W7: a decider written as the signer label, the key's name, the person IRI or the identity's name matches this window, in any case; the agent key never does", async () => {
+test("W7: a decider written as the signer label, the key's name, the person IRI or the identity's name matches this window, in any case; so does the window's agent key (all of a person's keys are that person for what waits)", async () => {
   const t = new FakeTransport();
   const mk = (n: string, decider: string) => ({ msg: iri(n), area: "qa", title: `P${n}`, text: "t", why: "w", options: OPTIONS, from: "x", fromTier: "self", when: ago(H), decider });
   t.answers["N proposals"] = [mk("1", "QA-Decider-Claims (person)"), mk("2", "qa-decider"), mk("3", agentIri(PKID)), mk("4", "someone-else-claims (person)"), mk("5", "qa-decider-agent"), mk("6", "qa-decider-agent-claims (agent)"), mk("7", "somebody, QA-DECIDER-claims")];
   const { h } = await setup({}, t);
-  assert.deepEqual((h.trees["home"] ?? [])[0]?.children?.map((c) => c.label).sort(), ["P1", "P2", "P3", "P7"]);
+  assert.deepEqual((h.trees["home"] ?? [])[0]?.children?.map((c) => c.label).sort(), ["P1", "P2", "P3", "P5", "P6", "P7"]);
 });
 
 test("N2: a Noted (an announces with answers=<it> and the text exactly 'noted') is no open item: it is not in the Inbox or its count; the noted message says who noted it, in the Inbox and in the thread; 'noted, thanks' is a normal message", async () => {

@@ -21,7 +21,15 @@ var (
 )
 
 func TestMain(m *testing.M) {
+	// no test reads the shared trace folder of the machine it runs on (trace.go); one that wants it sets its own
+	cache, err := os.MkdirTemp("", "recordermod-cache-")
+	if err != nil {
+		panic(err)
+	}
+	traceCache = func() (string, error) { return cache, nil }
+	os.Unsetenv("KTON_TRACE_LOG")
 	code := m.Run()
+	os.RemoveAll(cache)
 	if builtDir != "" {
 		os.RemoveAll(builtDir)
 	}

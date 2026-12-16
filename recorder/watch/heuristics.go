@@ -34,6 +34,9 @@ type HeuristicProposal struct {
 	Outputs []string `json:"outputs"`
 	Cmd     string   `json:"cmd"`
 	Note    string   `json:"note,omitempty"`
+	// BasedOn: the runs the step's control stream names in `; based_on:` lines (the NONMEM analyser);
+	// publish turns them into corpus entries itself, this only shows them
+	BasedOn []string `json:"based_on,omitempty"`
 	// Refused: why the recorder does not offer it (a path that is not a file of the repository …)
 	Refused string `json:"refused,omitempty"`
 }
@@ -74,6 +77,9 @@ func (h *Heuristics) Register(name, path string) error {
 	if !heuristicName.MatchString(name) {
 		return fmt.Errorf("%q is not a name (letters, digits, . _ -)", name)
 	}
+	if path != "" && AnalyserNamed(name) != nil {
+		return fmt.Errorf("%q is the name of a built-in analyser", name)
+	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if path == "" {
@@ -112,9 +118,9 @@ func (h *Heuristics) Run(ctx context.Context, name, repo string) ([]HeuristicPro
 	script, ok := h.m[name]
 	h.mu.Unlock()
 	if !ok {
-		return nil, fmt.Errorf("no heuristic %q is registered", name)
+		return nil, errNoHeuristic(name)
 	}
-	files, err := repoFiles(repo)
+	files, err := repoFiles(repo, true)
 	if err != nil {
 		return nil, err
 	}
@@ -140,6 +146,13 @@ func (h *Heuristics) Run(ctx context.Context, name, repo string) ([]HeuristicPro
 	if err := json.Unmarshal(out.Bytes(), &props); err != nil {
 		return nil, fmt.Errorf("heuristic %s did not print a JSON array of proposals: %v", name, err)
 	}
+	checkProposals(props, files)
+	return props, nil
+}
+
+// checkProposals refuses, with the reason, each proposal that is not a step of the repository's files:
+// no output, no cmd, or a path that is not a plain relative path of a file in files.
+func checkProposals(props []HeuristicProposal, files []heuristicFile) {
 	have := map[string]bool{}
 	for _, f := range files {
 		have[f.Path] = true
@@ -159,6 +172,7 @@ func (h *Heuristics) Run(ctx context.Context, name, repo string) ([]HeuristicPro
 			return ""
 		}
 		switch {
+		case p.Refused != "":
 		case len(p.Outputs) == 0:
 			p.Refused = "names no output"
 		case p.Cmd == "":
@@ -171,8 +185,9 @@ func (h *Heuristics) Run(ctx context.Context, name, repo string) ([]HeuristicPro
 			}
 		}
 	}
-	return props, nil
 }
+
+func errNoHeuristic(name string) error { return fmt.Errorf("no heuristic %q is registered", name) }
 
 func withoutTrace(env []string) []string {
 	out := env[:0:0]
@@ -185,8 +200,9 @@ func withoutTrace(env []string) []string {
 	return out
 }
 
-// repoFiles: the repository's files, without .kton/, .git/ and other hidden folders.
-func repoFiles(repo string) ([]heuristicFile, error) {
+// repoFiles: the repository's files, without .kton/, .git/ and other hidden folders; with hash, each
+// up to 64 MB with its sha256.
+func repoFiles(repo string, hash bool) ([]heuristicFile, error) {
 	var out []heuristicFile
 	err := filepath.WalkDir(repo, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -207,7 +223,7 @@ func repoFiles(repo string) ([]heuristicFile, error) {
 		}
 		r, _ := filepath.Rel(repo, p)
 		f := heuristicFile{Path: filepath.ToSlash(r), Size: info.Size(), MTime: info.ModTime().UnixNano()}
-		if info.Size() <= 64<<20 {
+		if hash && info.Size() <= 64<<20 {
 			f.SHA256, _ = hashOf(p)
 		}
 		out = append(out, f)

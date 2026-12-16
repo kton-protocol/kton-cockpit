@@ -67,6 +67,19 @@ A window has a **person key** (setting `kton.identity.personKey`) and an **agent
     `cockpit doctor --json` answers for the same key, its `nektonKeyId` must agree.
   - **Labels**: a signer's label (a key file name, unique only within a tier) is shown, never
     compared.
+- **Waiting for you**: a proposal that names a `decider` waits in this window when the decider is
+  one of the person's keys: the person key, this window's agent key, a key the member package's
+  `keys` query answers for the person, or a key id listed in `kton.identity.alsoMine`. It shows
+  in the Decisions view, under Home's "Decisions waiting", in the badge and in the status item.
+  These extra keys never sign: the decision is signed with the person key through the sign
+  dialog, and a decision signed with one does not count as the person's.
+  - **Linked keys**: when the installed member package offers `keys` (member@1 revision 2), the
+    window reads `cockpit ask sparql --name keys --bind PERSON=<person key id>` on start and
+    again with its polls; every key in the answer (the person's own key and each key both sides
+    linked) counts. Without the query, or when the read fails, only the person key, the agent
+    key and the setting count; the window logs it once and shows no message.
+  - **`kton.identity.alsoMine`** (only until the member package offers keys): further key ids
+    (for example a lead key the person also holds), added to the keys the query answers.
 
 ### Identity is "unverified"
 

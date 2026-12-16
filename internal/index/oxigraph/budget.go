@@ -18,8 +18,8 @@ import (
 )
 
 // ErrBusy is a free query that was not sent: the index was restarting or flushing (another process's, or this
-// one's) for longer than the query's timeout.
-var ErrBusy = errors.New("the index was busy (a flush or a restart of its daemon) for longer than the query's timeout; the query was not run")
+// one's), or every query slot of its daemon was held (queryslots.go), for longer than the query's timeout.
+var ErrBusy = errors.New("the index was busy (a flush or a restart of its daemon, or as many queries as it is sent at once) for longer than the query's timeout; the query was not run")
 
 // errSpent is the cause a budget's context ends with when the query used its timeout up.
 var errSpent = errors.New("the query's timeout is spent")
@@ -84,25 +84,38 @@ func (b *budget) end() {
 	b.cancel(context.Canceled)
 }
 
-// waitBusy is d.busy for a request: under a budget, the wait for another's flush or restart is not counted, and is
-// bounded by the budget's length on its own (ErrBusy past it). It notes a wait on the trace (traceWait).
-func (d *Daemon) waitBusy(ctx context.Context) (func(), error) {
+// waitBusy is d.busy for a request to path, and for a /query request one of the daemon's query slots after it
+// (queryslots.go): under a budget, the wait for another's flush or restart and the wait for a slot are not counted,
+// and are bounded together by the budget's length on their own (ErrBusy past it). It notes each wait on the trace
+// (traceWait). done lets busy.lock go; slot is the query slot held, nil for none (sendHoldingSlot lets it go).
+func (d *Daemon) waitBusy(ctx context.Context, path string) (done, slot func(), err error) {
 	b := budgetOf(ctx)
-	if b == nil {
-		return d.busy(ctx)
+	wctx := ctx
+	if b != nil {
+		var cancel context.CancelFunc
+		wctx, cancel = context.WithTimeout(ctx, b.timeout)
+		defer cancel()
 	}
-	wctx, cancel := context.WithTimeout(ctx, b.timeout)
-	defer cancel()
 	began := time.Now()
-	done, err := d.busy(wctx)
-	traceWait(ctx, time.Since(began))
-	if err != nil {
-		if ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded) {
-			return nil, ErrBusy
-		}
-		return nil, err
+	done, err = d.busy(wctx)
+	if b != nil {
+		traceWait(ctx, time.Since(began))
 	}
-	return done, nil
+	if err == nil {
+		began = time.Now()
+		if slot, err = d.querySlot(wctx, path); err != nil {
+			done()
+		} else if b != nil && time.Since(began) >= 50*time.Millisecond {
+			trace.From(ctx).Mark("wait for a query slot (other queries on the index)")
+		}
+	}
+	if err != nil {
+		if b != nil && ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded) {
+			return nil, nil, ErrBusy
+		}
+		return nil, nil, err
+	}
+	return done, slot, nil
 }
 
 // traceWait marks a wait for busy.lock on the trace as its own phase, when there was one to speak of, so a slow

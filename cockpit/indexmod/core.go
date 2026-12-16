@@ -34,6 +34,8 @@ func init() {
 			{Name: "flush", Usage: "flush the write-ahead log once the index is idle (nothing asked for a minute, no build); a build starts it itself", Run: indexWord("flush")},
 			{Name: "start", Usage: "start it now rather than at the first query", Run: indexWord("start")},
 			{Name: "stop", Usage: "stop it; its store stays", Run: indexWord("stop")},
+			{Name: "ls", Usage: "[--json]   every index container on the engine's host: its directory, last use, and whether it is a leftover", Run: indexWord("ls")},
+			{Name: "prune", Usage: "[--idle <duration>] [--dry-run]   remove the leftover index containers (and, with --idle, daemons unused that long); never a directory", Run: indexWord("prune")},
 			{Name: "rebuild", Usage: "empty it; every registry is read again at the next query that reads it", Run: indexWord("rebuild")},
 			{Name: "load", Usage: "<file|sha256>... [--as TYPE] [--label NAME] [--json] | --list [--json] | --drop <sha256>   a file's RDF into the index as a graph named by its hash (ADR-017)", Run: runLoad},
 			{Name: "reproduce", Usage: "<query run id> [--timeout SECONDS] [--sign-anyway] [--json]   a query run evaluated again over its pinned dataset (ADR-020)", Run: runReproduce},

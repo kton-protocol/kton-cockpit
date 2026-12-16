@@ -2,6 +2,7 @@ package recordermod
 
 import (
 	"bufio"
+	"bytes"
 	"io"
 	"os"
 	"path/filepath"
@@ -13,8 +14,9 @@ import (
 	"github.com/kton-protocol/kton-cockpit/recorder/watch"
 )
 
-// The folder's own trace: what the shim logged while the person worked here (.kton/local/trace*.tsv, written
-// with KTON_TRACE_LOG pointing there). A step is one command the person started: a process the log knows no
+// The folder's trace: what the shim logged while the person worked here, in the folder's own .kton/local/trace*.tsv
+// (written with KTON_TRACE_LOG pointing there) and in the shared trace folder the recorder logs every recorded
+// folder to (~/.cache/kton-cockpit/trace), of which only the steps that touched this checkout's files count. A step is one command the person started: a process the log knows no
 // parent of, with every process under it. Nothing here is published; check-in decides which steps are.
 
 // traceDir is where the folder's trace logs, the PAUSED switch and the recorder's own local state live.
@@ -39,10 +41,14 @@ type traceStep struct {
 	rootPID, rootPPID int
 }
 
-// readTrace reads every trace log of the folder into steps, oldest first.
+// readTrace reads every trace log of the folder into steps, oldest first: the folder's own (.kton/local/trace*.tsv)
+// and the shared ones the recorder writes for every recorded folder (sharedTraceDirs), of which only the steps that
+// touched a file of this checkout count. A step started after the folder's PAUSED was written is left out of the
+// shared ones (the shim does not read a folder's PAUSED when it logs to the shared folder).
 func readTrace(root string) ([]*traceStep, error) {
 	logs, _ := filepath.Glob(filepath.Join(traceDir(root), "trace*.tsv"))
 	var all []*traceStep
+	seen := map[string]bool{}
 	for _, l := range logs {
 		f, err := os.Open(l)
 		if err != nil {
@@ -50,10 +56,136 @@ func readTrace(root string) ([]*traceStep, error) {
 		}
 		steps := parseTrace(f, root)
 		f.Close()
+		for _, s := range steps {
+			seen[s.ID] = true
+		}
 		all = append(all, steps...)
+	}
+	var pausedAt int64 = -1
+	if fi, err := os.Stat(filepath.Join(traceDir(root), "PAUSED")); err == nil {
+		pausedAt = fi.ModTime().UnixNano()
+	}
+	for _, s := range readSharedTrace(root) {
+		if seen[s.ID] || (pausedAt >= 0 && s.Start >= pausedAt) {
+			continue
+		}
+		seen[s.ID] = true
+		all = append(all, s)
 	}
 	sort.SliceStable(all, func(i, j int) bool { return all[i].Start < all[j].Start })
 	return all, nil
+}
+
+// The shared trace folder can hold many logs, most of them of other folders: at most maxSharedLogs of them are
+// read, the most recently written first, and only those that name this checkout at all are parsed.
+const maxSharedLogs = 2000
+
+// traceCache is the user's cache folder ($XDG_CACHE_HOME, else ~/.cache), as ktonwatch finds it; tests put
+// their own.
+var traceCache = os.UserCacheDir
+
+// sharedTraceDirs are where the shim logs for every recorded folder: the folder of $KTON_TRACE_LOG when it is
+// set, and kton-cockpit/trace in the user's cache, where the documented editor and terminal settings (README),
+// r/kton-R and the extension's traceDir point it and ktonwatch reads it. The folder's own .kton/local is none of them.
+func sharedTraceDirs(root string) []string {
+	var cands []string
+	if l := os.Getenv("KTON_TRACE_LOG"); l != "" && filepath.IsAbs(l) {
+		cands = append(cands, filepath.Dir(l))
+	}
+	if d, err := traceCache(); err == nil {
+		cands = append(cands, filepath.Join(d, "kton-cockpit", "trace"))
+	}
+	key := func(d string) string {
+		if r, err := filepath.EvalSymlinks(d); err == nil {
+			return r
+		}
+		return filepath.Clean(d)
+	}
+	done := map[string]bool{key(traceDir(root)): true}
+	var out []string
+	for _, d := range cands {
+		k := key(d)
+		if done[k] {
+			continue
+		}
+		done[k] = true
+		if fi, err := os.Stat(d); err == nil && fi.IsDir() {
+			out = append(out, d)
+		}
+	}
+	return out
+}
+
+// readSharedTrace reads the shared logs' steps that touched a file of this checkout.
+func readSharedTrace(root string) []*traceStep {
+	type log struct {
+		path string
+		mod  int64
+	}
+	var logs []log
+	for _, d := range sharedTraceDirs(root) {
+		es, err := os.ReadDir(d)
+		if err != nil {
+			continue
+		}
+		for _, e := range es {
+			if e.IsDir() || !strings.HasSuffix(e.Name(), ".tsv") {
+				continue
+			}
+			fi, err := e.Info()
+			if err != nil {
+				continue
+			}
+			logs = append(logs, log{filepath.Join(d, e.Name()), fi.ModTime().UnixNano()})
+		}
+	}
+	sort.Slice(logs, func(i, j int) bool { return logs[i].mod > logs[j].mod })
+	if len(logs) > maxSharedLogs {
+		logs = logs[:maxSharedLogs]
+	}
+	needles := [][]byte{[]byte(watch.Escape(root) + "/")}
+	if real, err := filepath.EvalSymlinks(root); err == nil && real != root {
+		needles = append(needles, []byte(watch.Escape(real)+"/"))
+	}
+	buf := make([]byte, 256*1024)
+	var out []*traceStep
+	for _, l := range logs {
+		f, err := os.Open(l.path)
+		if err != nil {
+			continue
+		}
+		if mentions(f, needles, buf) {
+			if _, err := f.Seek(0, io.SeekStart); err == nil {
+				out = append(out, parseTrace(f, root)...)
+			}
+		}
+		f.Close()
+	}
+	return out
+}
+
+// mentions says whether r holds one of needles, reading it in blocks of buf rather than lines.
+func mentions(r io.Reader, needles [][]byte, buf []byte) bool {
+	keep := 0
+	for _, n := range needles {
+		keep = max(keep, len(n)-1)
+	}
+	have := 0
+	for {
+		n, err := r.Read(buf[have:])
+		have += n
+		for _, nd := range needles {
+			if bytes.Contains(buf[:have], nd) {
+				return true
+			}
+		}
+		if err != nil {
+			return false
+		}
+		if have == len(buf) {
+			have = copy(buf, buf[have-keep:have])
+		}
+	}
 }
 
 // parseTrace cuts one log into steps. root is the checkout: files outside it, and its .git and .kton, are no

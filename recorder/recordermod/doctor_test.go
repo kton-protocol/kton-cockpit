@@ -37,24 +37,6 @@ func fakeMachine(t *testing.T, goos string, env map[string]string, files map[str
 			return err == nil
 		},
 		watchUp: func(string) bool { return false },
-		cache:   filepath.Join(home, ".cache"),
-	}
-}
-
-// registerNonmem registers the recorder's NONMEM heuristic in the fake machine's ktonwatch store, as
-// cockpit recorder install does.
-func registerNonmem(t *testing.T, e *doctorEnv) {
-	t.Helper()
-	script := filepath.Join(e.home, ".local", "share", "kton", "heuristics", "nonmem-runs")
-	put(t, script, "#!/bin/sh\n")
-	reg := heuristicsFile(e.cache)
-	put(t, reg, `{"nonmem-runs": "`+script+`"}`)
-	read := e.readFile
-	e.readFile = func(p string) ([]byte, error) {
-		if p == reg {
-			return os.ReadFile(p)
-		}
-		return read(p)
 	}
 }
 
@@ -80,8 +62,7 @@ func put(t *testing.T, path, s string) {
 }
 
 // Linux under WSL with nothing installed, in a project with NONMEM, R and SAS scripts: L1 is missing with
-// the fix, NONMEM falls back until its heuristic is registered and then works (L3), R and SAS fall back, L4
-// works; the answer line says so.
+// the fix, NONMEM and R have a built-in analyser (L3), SAS falls back, L4 works; the answer line says so.
 func TestDoctorOnANewMachineInAProject(t *testing.T) {
 	e := fakeMachine(t, "linux", nil, map[string]string{
 		"/etc/os-release":            "NAME=\"Ubuntu\"\nPRETTY_NAME=\"Ubuntu 24.04 LTS\"\n",
@@ -105,16 +86,11 @@ func TestDoctorOnANewMachineInAProject(t *testing.T) {
 	if r.Languages["NONMEM"] != 2 || r.Languages["R"] != 1 || r.Languages["SAS"] != 1 {
 		t.Fatalf("languages %v (.git is not counted)", r.Languages)
 	}
-	if c := check(t, r, "L3", "NONMEM"); c.Verdict != "falls back" || !strings.Contains(c.Fix, "nonmem-runs") || strings.Contains(r.Answer, "L3 for") {
-		t.Fatalf("L3 NONMEM, no heuristic registered %+v, answer %q", c, r.Answer)
-	}
-	if c := check(t, r, "L3", "R"); c.Reason != "1 file; no analyser yet, so L4 (or L1/L2 while they run)" {
-		t.Fatalf("L3 R, one file %+v", c)
-	}
-	registerNonmem(t, &e)
-	r = doctor(e)
-	if c := check(t, r, "L3", "NONMEM"); c.Verdict != "works" || !strings.Contains(c.Reason, "2 files; the story heuristic nonmem-runs") {
+	if c := check(t, r, "L3", "NONMEM"); c.Verdict != "works" || c.Fix != "" || !strings.Contains(c.Reason, "2 files; the built-in analyser nonmem proposes steps from them") {
 		t.Fatalf("L3 NONMEM %+v", c)
+	}
+	if c := check(t, r, "L3", "R"); c.Verdict != "works" || !strings.HasPrefix(c.Reason, "1 file; the built-in analyser r proposes steps from it") {
+		t.Fatalf("L3 R, one file %+v", c)
 	}
 	if c := check(t, r, "L3", "SAS"); c.Verdict != "falls back" {
 		t.Fatalf("L3 SAS %+v", c)

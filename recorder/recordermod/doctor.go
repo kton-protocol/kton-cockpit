@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/kton-protocol/kton-cockpit/cockpit/module"
+	"github.com/kton-protocol/kton-cockpit/recorder/watch"
 )
 
 // `cockpit recorder doctor` tells a person how their work can be recorded where they are, layer by layer,
@@ -30,8 +31,8 @@ import (
 // Rscript with the recorder's R profile, which sources the person's ~/.Rprofile (so their code runs, and a
 // heavy profile is slow), and python3 with the installed IPython startup file.
 //
-// Not yet: the Posit Workbench environment paths, the tool recipes, built-in analysers (L3 is what the
-// registered story heuristics cover).
+// Not yet: the Posit Workbench environment paths and the tool recipes. L3 is what the built-in analysers
+// (watch.Analysers) read.
 
 // doctorEnv is what the doctor reads of the machine; a test fakes it. Its one network read is ktonwatch's
 // /api/sessions at $KTON_WATCH (default the loopback address), with a one-second timeout.
@@ -48,7 +49,6 @@ type doctorEnv struct {
 	// (cockpit, cockpit-improve, cockpit-recorder-linux-amd64 as downloaded); "" when it cannot be told.
 	self     string
 	sameFile func(a, b string) bool
-	cache    string // the user's cache folder: ktonwatch's store, with the registered heuristics
 	// probe runs the L1 probe on a shim; nil: not probed (the row stays "ready").
 	probe func(shim string) probeResult
 	// probeR and probePython run the L2 probes (doctor --probe); nil: not probed.
@@ -61,10 +61,6 @@ type doctorEnv struct {
 func realDoctorEnv() doctorEnv {
 	wd, _ := os.Getwd()
 	home, _ := os.UserHomeDir()
-	cache, err := os.UserCacheDir()
-	if err != nil {
-		cache = filepath.Join(home, ".cache")
-	}
 	self, err := os.Executable()
 	if err == nil {
 		if r, err := filepath.EvalSymlinks(self); err == nil {
@@ -75,7 +71,7 @@ func realDoctorEnv() doctorEnv {
 	}
 	return doctorEnv{
 		goos: runtime.GOOS, goarch: runtime.GOARCH, getenv: os.Getenv, lookPath: exec.LookPath,
-		readFile: os.ReadFile, dir: wd, home: home, self: self, cache: cache,
+		readFile: os.ReadFile, dir: wd, home: home, self: self,
 		probe:     func(shim string) probeResult { return probeShim(context.Background(), shim) },
 		hasModule: func(name string) bool { _, ok := module.Lookup(name); return ok },
 		sameFile: func(a, b string) bool {
@@ -215,7 +211,7 @@ func doctor(e doctorEnv) doctorReport {
 	case p.OS != "linux":
 		l1.Verdict, l1.Reason = "no", "the shim needs Linux (WSL and Linux containers count); "+p.OS+" is not supported; L3 and L4 work here"
 	case !e.exists(shim):
-		l1.Verdict, l1.Reason, l1.Fix = "missing", "no shim at "+shim+": nothing is recorded without it (the R and Python hooks write into its log), so only L4, declaring a step by hand, works (and L3 where a story heuristic is registered)",
+		l1.Verdict, l1.Reason, l1.Fix = "missing", "no shim at "+shim+": nothing is recorded without it (the R and Python hooks write into its log), so only L4, declaring a step by hand, works (and L3, steps proposed from the files, where an analyser reads them)",
 			install+" (places the release asset libktontrace-linux-"+p.Arch+".so given with --shim or lying beside this program, else builds the shim with cc), or set KTON_PREFIX to where it is installed"
 	default:
 		if why := shimArch(shim, p.Arch); why != "" {
@@ -257,8 +253,7 @@ func doctor(e doctorEnv) doctorReport {
 	add(l2R(e, l1, shim, filepath.Join(share, "r")))
 	add(l2Python(e, l1, shim))
 
-	// L3: which languages the folder has (the project, or here before setup), and which a registered story
-	// heuristic reads
+	// L3: which languages the folder has (the project, or here before setup), and which an analyser reads
 	root := p.Project
 	if root == "" {
 		root = e.dir
@@ -270,7 +265,7 @@ func doctor(e doctorEnv) doctorReport {
 			langs = append(langs, l)
 		}
 		sort.Strings(langs)
-		have := analysers(e)
+		have := analysers()
 		for _, l := range langs {
 			c := doctorCheck{Area: "L3", Item: l, Reason: plural(r.Languages[l], "file")}
 			if h, ok := have[l]; ok {
@@ -278,9 +273,7 @@ func doctor(e doctorEnv) doctorReport {
 				if r.Languages[l] == 1 {
 					them = "it"
 				}
-				c.Verdict, c.Reason = "works", c.Reason+"; the story heuristic "+h+" proposes steps from "+them+" (in the story: Reconstruct with…)"
-			} else if l == "NONMEM" {
-				c.Verdict, c.Reason, c.Fix = "falls back", c.Reason+"; no NONMEM heuristic is registered, so L4 (or L1/L2 while they run)", install+" (registers the nonmem-runs heuristic)"
+				c.Verdict, c.Reason = "works", c.Reason+"; "+h+" proposes steps from "+them+" (in the story: Reconstruct with…)"
 			} else {
 				c.Verdict, c.Reason = "falls back", c.Reason+"; no analyser yet, so L4 (or L1/L2 while they run)"
 			}
@@ -331,28 +324,12 @@ func doctorWith(ctx context.Context, e doctorEnv) doctorReport {
 	return r
 }
 
-// heuristicLanguage are the languages of the story heuristics the recorder ships, by their registered name.
-var heuristicLanguage = map[string]string{"nonmem-runs": "NONMEM"}
-
-// analysers are the languages L3 reads here: a story heuristic the recorder knows, registered with ktonwatch
-// (its store, heuristics.json) and executable. Language → the heuristic's name.
-func analysers(e doctorEnv) map[string]string {
+// analysers are the languages L3 reads, language → what reads it: the recorder's built-in analysers
+// (watch.Analysers), whose proposals the story offers like a registered heuristic's.
+func analysers() map[string]string {
 	out := map[string]string{}
-	if e.cache == "" {
-		return out
-	}
-	b, err := e.readFile(heuristicsFile(e.cache))
-	if err != nil {
-		return out
-	}
-	var m map[string]string
-	if json.Unmarshal(b, &m) != nil {
-		return out
-	}
-	for name, script := range m {
-		if l, ok := heuristicLanguage[name]; ok && e.exists(script) {
-			out[l] = name
-		}
+	for _, a := range watch.Analysers() {
+		out[a.Language()] = "the built-in analyser " + a.Name()
 	}
 	return out
 }
@@ -462,7 +439,7 @@ func l2Python(e doctorEnv, l1 doctorCheck, shim string) doctorCheck {
 }
 
 var extLanguage = map[string]string{
-	".r": "R", ".rmd": "R", ".qmd": "Quarto", ".py": "Python", ".ipynb": "Python", ".mod": "NONMEM",
+	".r": "R", ".rmd": "Quarto", ".qmd": "Quarto", ".py": "Python", ".ipynb": "Python", ".mod": "NONMEM",
 	".ctl": "NONMEM", ".sas": "SAS", ".m": "MATLAB", ".do": "Stata", ".jl": "Julia", ".mlxtran": "Monolix",
 }
 
