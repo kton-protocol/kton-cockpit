@@ -1,0 +1,382 @@
+package sessionmod
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/kton-protocol/kton-cockpit/cockpit/module"
+)
+
+// fakeDocker stands for `docker exec <container> kill -<sig> <pid>` over containers and their processes; it never
+// runs docker.
+type fakeDocker struct {
+	procs    map[string]map[int]bool // container -> live pids; a container not here is gone
+	stubborn map[int]bool            // pids that ignore TERM
+	calls    []string
+}
+
+func (d *fakeDocker) run(_ context.Context, args ...string) (string, error) {
+	d.calls = append(d.calls, strings.Join(args, " "))
+	if len(args) != 5 || args[0] != "exec" || args[2] != "kill" {
+		return "unexpected docker call", fmt.Errorf("exit status 125")
+	}
+	c, sig := args[1], args[3]
+	pid, _ := strconv.Atoi(args[4])
+	procs, ok := d.procs[c]
+	if !ok {
+		return "Error response from daemon: No such container: " + c, fmt.Errorf("exit status 1")
+	}
+	if !procs[pid] {
+		return fmt.Sprintf("kill: can't kill pid %d: No such process", pid), fmt.Errorf("exit status 1")
+	}
+	switch sig {
+	case "-KILL":
+		delete(procs, pid)
+	case "-TERM":
+		if !d.stubborn[pid] {
+			delete(procs, pid)
+		}
+	}
+	return "", nil
+}
+
+// sweepHost is treeHost with a fake docker and no waiting.
+func sweepHost(t *testing.T) (*Host, *fakeDocker) {
+	t.Helper()
+	h := treeHost(t)
+	d := &fakeDocker{procs: map[string]map[int]bool{}, stubborn: map[int]bool{}}
+	h.docker = d.run
+	h.sleep = func(float64) {}
+	t.Setenv("USER", "win-user")
+	t.Setenv(noStartEnv, "")
+	return h, d
+}
+
+// expire sets the take of node as refreshed secs ago.
+func expire(t *testing.T, h *Host, node string, secs int) {
+	t.Helper()
+	tk, err := h.takes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range tk {
+		if tk[i].Node == node {
+			tk[i].RefreshedAt = time.Now().Add(-time.Duration(secs) * time.Second).Format(time.RFC3339)
+		}
+	}
+	if err := h.saveTakes(tk); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func takeOf(t *testing.T, h *Host, node string) (Take, bool) {
+	t.Helper()
+	tk, err := h.takes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, x := range tk {
+		if x.Node == node {
+			return x, true
+		}
+	}
+	return Take{}, false
+}
+
+func sweepLog(t *testing.T, h *Host) []Swept {
+	t.Helper()
+	f, err := os.Open(h.sweepLogPath())
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	var out []Swept
+	sc := bufio.NewScanner(f)
+	for sc.Scan() {
+		var s Swept
+		if err := json.Unmarshal(sc.Bytes(), &s); err != nil {
+			t.Fatalf("sweep.log line %q: %v", sc.Text(), err)
+		}
+		out = append(out, s)
+	}
+	return out
+}
+
+func TestRefreshSetsRefreshedAtAndTTL(t *testing.T) {
+	h, _ := sweepHost(t)
+	if _, _, err := h.TakeNode("h", ""); err != nil {
+		t.Fatal(err)
+	}
+	r, err := h.RefreshTake("h", "", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	at, err := time.Parse(time.RFC3339, r.RefreshedAt)
+	if err != nil || time.Since(at) > time.Minute || r.TTL != 90 || r.By != "win-user" {
+		t.Fatalf("first refresh: %+v (%v)", r, err)
+	}
+	if r, err = h.RefreshTake("h", "win-user", 30); err != nil || r.TTL != 30 {
+		t.Fatalf("refresh with a ttl: %+v %v", r, err)
+	}
+	if r, err = h.RefreshTake("h", "", 0); err != nil || r.TTL != 30 {
+		t.Fatalf("a refresh without a ttl keeps the take's: %+v %v", r, err)
+	}
+	if x, _ := takeOf(t, h, "h"); x.TTL != 30 || x.RefreshedAt == "" {
+		t.Fatalf("takes.json keeps it: %+v", x)
+	}
+	b, _ := json.Marshal(r)
+	if !strings.Contains(string(b), `"refreshedAt":`) || !strings.Contains(string(b), `"ttl":30`) {
+		t.Fatalf("JSON: %s", b)
+	}
+	if b, _ := json.Marshal(Take{ID: "x", Node: "n", Since: now()}); strings.Contains(string(b), "refreshedAt") || strings.Contains(string(b), "ttl") {
+		t.Fatalf("a take never refreshed has neither field: %s", b)
+	}
+}
+
+func TestRefreshRefusesNotHeldAndAnotherOwner(t *testing.T) {
+	h, _ := sweepHost(t)
+	if _, err := h.RefreshTake("h", "", 0); err == nil || !strings.HasPrefix(err.Error(), "session.not-held:") {
+		t.Fatalf("no take: %v", err)
+	}
+	if _, _, err := h.TakeNode("g", "other-user"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.RefreshTake("h", "other-user", 0); err == nil || !strings.HasPrefix(err.Error(), "session.not-held:") {
+		t.Fatalf("held only through the node above: %v", err)
+	}
+	if _, err := h.RefreshTake("g", "", 0); err == nil || !strings.HasPrefix(err.Error(), "session.take-other:") {
+		t.Fatalf("another owner's take: %v", err)
+	}
+	if x, _ := takeOf(t, h, "g"); x.RefreshedAt != "" {
+		t.Fatalf("a refused refresh changed the take: %+v", x)
+	}
+}
+
+func TestTakeRefreshIsAFeature(t *testing.T) {
+	for _, f := range module.Features() { // as init registered them
+		if f == "session.take-refresh" {
+			return
+		}
+	}
+	t.Fatal("session.take-refresh is not among the session module's features")
+}
+
+func TestSweepLeavesATakeNeverRefreshed(t *testing.T) {
+	h, d := sweepHost(t)
+	tk, _, err := h.TakeNode("h", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tk.Since = time.Now().Add(-time.Hour).Format("2006-01-02T15:04:05")
+	h.saveTakes([]Take{tk})
+	r, err := h.Sweep(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(r.Released) != 0 || len(r.Skipped) != 0 || len(d.calls) != 0 {
+		t.Fatalf("report %+v, docker %v", r, d.calls)
+	}
+	if _, ok := takeOf(t, h, "h"); !ok {
+		t.Fatal("a take never refreshed was released")
+	}
+}
+
+func TestSweepLeavesAFreshTake(t *testing.T) {
+	h, d := sweepHost(t)
+	h.TakeNode("h", "")
+	if _, err := h.RefreshTake("h", "", 90); err != nil {
+		t.Fatal(err)
+	}
+	expire(t, h, "h", 60)
+	r, err := h.Sweep(context.Background())
+	if err != nil || len(r.Released) != 0 || len(r.Skipped) != 0 || len(d.calls) != 0 {
+		t.Fatalf("report %+v %v, docker %v", r, err, d.calls)
+	}
+	if _, ok := takeOf(t, h, "h"); !ok {
+		t.Fatal("a fresh take was released")
+	}
+	if l := sweepLog(t, h); len(l) != 0 {
+		t.Fatalf("sweep.log: %+v", l)
+	}
+}
+
+// An expired take: the window's process ends (TERM), its marker goes, the take is released, the lane runs in host
+// tmux again, and sweep.log has the line.
+func TestSweepEndsReleasesAndHandsBack(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		stubborn bool
+		how      string
+	}{{"term", false, "term"}, {"kill", true, "kill"}} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, d := sweepHost(t)
+			d.procs["c0ffee"] = map[int]bool{4242: true}
+			d.stubborn[4242] = tc.stubborn
+			writeJSON(h.markerPath("b"), &Marker{Owner: "panel", PID: 4242, Since: now(), Container: "c0ffee"})
+			h.TakeNode("h", "")
+			h.RefreshTake("h", "", 30)
+			expire(t, h, "h", 31)
+			r, err := h.Sweep(context.Background())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(r.Released) != 1 || len(r.Skipped) != 0 {
+				t.Fatalf("report %+v", r)
+			}
+			s := r.Released[0]
+			want := []Ended{{Session: "b", Container: "c0ffee", PID: 4242, How: tc.how}}
+			if s.Node != "h" || s.By != "win-user" || s.TTL != 30 || !slices.Equal(s.Ended, want) ||
+				!slices.Equal(s.HandedBack, []string{"b"}) || len(s.Errors) != 0 {
+				t.Fatalf("released %+v", s)
+			}
+			if d.procs["c0ffee"][4242] {
+				t.Fatal("the window's process still runs")
+			}
+			if !slices.Contains(d.calls, "exec c0ffee kill -TERM 4242") || tc.stubborn != slices.Contains(d.calls, "exec c0ffee kill -KILL 4242") {
+				t.Fatalf("docker calls %v", d.calls)
+			}
+			if m := h.marker("b"); m != nil && m.Owner == "panel" {
+				t.Fatalf("the stale marker is left: %+v", m)
+			}
+			if _, ok := takeOf(t, h, "h"); ok {
+				t.Fatal("the take was not released")
+			}
+			if _, _, up := h.pane("b"); !up {
+				t.Fatal("the lane was not handed back to host tmux")
+			}
+			l := sweepLog(t, h)
+			if len(l) != 1 || l[0].Take != s.Take || l[0].Node != "h" || !slices.Equal(l[0].Ended, want) ||
+				!slices.Equal(l[0].HandedBack, []string{"b"}) || l[0].RefreshedAt == "" {
+				t.Fatalf("sweep.log %+v", l)
+			}
+		})
+	}
+}
+
+// A container that is gone took its process with it: nothing to end, the take is released all the same.
+func TestSweepContainerGoneIsGone(t *testing.T) {
+	h, d := sweepHost(t)
+	writeJSON(h.markerPath("b"), &Marker{Owner: "panel", PID: 4242, Since: now(), Container: "dead00"})
+	h.TakeNode("h", "")
+	h.RefreshTake("h", "", 30)
+	expire(t, h, "h", 300)
+	r, err := h.Sweep(context.Background())
+	if err != nil || len(r.Released) != 1 {
+		t.Fatalf("report %+v %v", r, err)
+	}
+	if e := r.Released[0].Ended; len(e) != 1 || e[0].How != "gone" {
+		t.Fatalf("ended %+v", e)
+	}
+	if slices.ContainsFunc(d.calls, func(c string) bool { return strings.Contains(c, "TERM") }) {
+		t.Fatalf("signalled a process in a container that is gone: %v", d.calls)
+	}
+	if h.marker("b") != nil && h.marker("b").Owner == "panel" {
+		t.Fatal("the stale marker is left")
+	}
+	if _, ok := takeOf(t, h, "h"); ok {
+		t.Fatal("the take was not released")
+	}
+}
+
+// A panel with no container is a window from before: nothing is ended, the take stays, and the report says why.
+func TestSweepSkipsAPanelWithoutContainer(t *testing.T) {
+	h, d := sweepHost(t)
+	writeJSON(h.markerPath("b"), &Marker{Owner: "panel", PID: 4242, Since: now()})
+	h.TakeNode("g", "")
+	h.RefreshTake("g", "", 30)
+	expire(t, h, "g", 300)
+	r, err := h.Sweep(context.Background())
+	if err != nil || len(r.Released) != 0 || len(r.Skipped) != 1 || !strings.Contains(r.Skipped[0].Reason, "no container") {
+		t.Fatalf("report %+v %v", r, err)
+	}
+	if len(d.calls) != 0 {
+		t.Fatalf("docker %v", d.calls)
+	}
+	if m := h.marker("b"); m == nil || m.Owner != "panel" {
+		t.Fatal("the marker of a window from before was removed")
+	}
+	if _, ok := takeOf(t, h, "g"); !ok {
+		t.Fatal("the take was released")
+	}
+	if _, _, up := h.pane("a"); up {
+		t.Fatal("a session below was handed back")
+	}
+	if l := sweepLog(t, h); len(l) != 0 {
+		t.Fatalf("sweep.log: %+v", l)
+	}
+}
+
+func TestSweepRefusedInAWindow(t *testing.T) {
+	h, _ := sweepHost(t)
+	h.TakeNode("h", "")
+	h.RefreshTake("h", "", 30)
+	expire(t, h, "h", 300)
+	t.Setenv(noStartEnv, "1")
+	if _, err := h.Sweep(context.Background()); err == nil || !strings.Contains(err.Error(), "the sweep is the host's") {
+		t.Fatalf("sweep in a window: %v", err)
+	}
+	if _, ok := takeOf(t, h, "h"); !ok {
+		t.Fatal("a window's sweep released the take")
+	}
+}
+
+// A marker written in a window container records the container (its host name).
+func TestMarkerRecordsTheWindowContainer(t *testing.T) {
+	h := host(t, fake{})
+	if err := h.Adopt("a", t.TempDir(), "11111111-2222-3333-4444-555555555555"); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(noStartEnv, "")
+	hook(t, h, 4242, "", "SessionStart")
+	if m := h.marker("a"); m == nil || m.Container != "" {
+		t.Fatalf("on the host: %+v", m)
+	}
+	os.Remove(h.markerPath("a"))
+	t.Setenv(noStartEnv, "1")
+	hook(t, h, 4243, "", "SessionStart")
+	want, _ := os.Hostname()
+	if m := h.marker("a"); m == nil || m.Container != want || want == "" {
+		t.Fatalf("in a window: %+v, want container %q", m, want)
+	}
+	hook(t, h, 4243, "", "Stop")
+	if m := h.marker("a"); m == nil || m.Container != want {
+		t.Fatalf("a later hook keeps it: %+v", m)
+	}
+}
+
+// A group take: only the session the window had open goes back to tmux; a stopped session below stays stopped.
+func TestSweepHandsBackOnlyTheWindowsSessions(t *testing.T) {
+	h, d := sweepHost(t)
+	d.procs["c0ffee"] = map[int]bool{4242: true}
+	writeJSON(h.markerPath("b"), &Marker{Owner: "panel", PID: 4242, Since: now(), Container: "c0ffee"})
+	h.TakeNode("g", "") // a (stopped, never opened) and b (open in the window) below
+	h.RefreshTake("g", "", 30)
+	expire(t, h, "g", 300)
+	r, err := h.Sweep(context.Background())
+	if err != nil || len(r.Released) != 1 {
+		t.Fatalf("report %+v %v", r, err)
+	}
+	if s := r.Released[0]; !slices.Equal(s.HandedBack, []string{"b"}) || len(s.Errors) != 0 {
+		t.Fatalf("released %+v", s)
+	}
+	if _, _, up := h.pane("b"); !up {
+		t.Fatal("the window's session was not handed back")
+	}
+	if _, _, up := h.pane("a"); up {
+		t.Fatal("a stopped session was started")
+	}
+	if _, ok := takeOf(t, h, "g"); ok {
+		t.Fatal("the take was not released")
+	}
+}

@@ -85,10 +85,26 @@ export function relationEdges(G, records) {
         const c = nodeFor(rec.claimId);
         if (!c || !c.verified) continue;
         const p = payloadOf(rec), pr = (p && p.predicate) || {}, kind = lastSeg(pr.predicate && pr.predicate.uri);
-        // a reproduction names its level as the object's key: {"L0": {"hash": <the run it reproduces>}}
-        const level = kind === "reproduces" && pr.object && ["L0", "L1", "L2"].find((l) => pr.object[l]);
-        if (!RELATION[kind] && !level) continue;
-        const o = pr.object && pr.object[level || kind], ref = typeof o === "string" ? o : o && o.hash;
+        // a reproduction (kton SPEC §9): subject the reproduced run, `reproducedBy` the run that reproduces
+        // it, `level`, and at L1 its `normalizer`. Without them it is ill-formed and draws no edge, as the
+        // trust card does not count it (core/questions.js WELL_FORMED_REPRODUCES).
+        if (kind === "reproduces") {
+            const o = pr.object || {}, val = (x) => (x && typeof x === "object" ? x.value || x.id || x.hash || "" : x || "");
+            const level = String(val(o.level));
+            if (!(level === "L0" || level === "L2" || (level === "L1" && val(o.normalizer)))) continue;
+            const by = o.reproducedBy, cand = nodeFor(typeof by === "string" ? by : by && (by.hash || by.id));
+            if (!cand || cand.type !== "foton") continue;
+            for (const s of p.subject || []) {
+                const to = nodeFor(s.digest && s.digest.sha256);
+                if (!to || to.type !== "foton" || to.id === cand.id) continue;
+                const k = cand.id + "\0" + to.id + "\0" + kind;
+                if (seen.has(k)) continue; seen.add(k);
+                out.push({ from: cand.id, to: to.id, kind, label: "reproduces · " + level, claim: c.id, by: String(pr.by || "").replace(/^CN=/, ""), why: String(pr.why || ""), step: true });
+            }
+            continue;
+        }
+        if (!RELATION[kind]) continue;
+        const o = pr.object && pr.object[kind], ref = typeof o === "string" ? o : o && o.hash;
         const to = ref && nodeFor(ref);
         if (!to || to.type !== "foton") continue;
         for (const s of p.subject || []) {
@@ -96,7 +112,7 @@ export function relationEdges(G, records) {
             if (!from || from.type !== "foton" || from.id === to.id) continue;
             const k = from.id + "\0" + to.id + "\0" + kind;
             if (seen.has(k)) continue; seen.add(k);
-            out.push({ from: from.id, to: to.id, kind, label: level ? "reproduces · " + level : RELATION[kind], claim: c.id, by: String(pr.by || "").replace(/^CN=/, ""), why: String(pr.why || ""), step: true });
+            out.push({ from: from.id, to: to.id, kind, label: RELATION[kind], claim: c.id, by: String(pr.by || "").replace(/^CN=/, ""), why: String(pr.why || ""), step: true });
         }
     }
     return out;

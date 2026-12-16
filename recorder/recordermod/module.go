@@ -32,6 +32,7 @@ func commandList() []module.Command {
 		{Name: "open", Usage: "<path>@<foton>: the file as that step recorded it, fetched and checked, read-only outside the checkout; prints its absolute path", Run: cmdOpen},
 		{Name: "record", Usage: "on [--json]: turn the recorder on in this project: admit it in claims.allowedModules, so publish signs what results are based on; says what it changed", Run: cmdRecord},
 		{Name: "doctor", Usage: "[--json]: how work can be recorded here, layer by layer (L1 process, L2 language hooks, L3 file analysis, L4 by hand); changes nothing", Run: cmdDoctor},
+		{Name: "review", Usage: "--hand-over <foton> [--to <user>]… [--comment T] | --approve <foton> [--comment T] | --refuse <foton> --comment T: the backend's own review of a step (improve); on git, refused with the git way (a review into main)", Run: cmdReview},
 		{Name: "compare", Usage: "<path> <foton> [--json]: the file here against the version that step recorded", Run: cmdCompare},
 	}
 }

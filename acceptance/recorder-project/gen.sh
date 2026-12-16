@@ -55,7 +55,7 @@ model() { # model <name> <based_on or -> <theta line>
   {
     [ "$2" = - ] || echo "; based_on: $2"
     echo "\$PROBLEM $1"
-    echo "\$DATA ../data/derived/pk.csv"
+    echo "\$DATA data/derived/pk.csv"
     echo "$3"
   } > "models/$1.mod"
 }
