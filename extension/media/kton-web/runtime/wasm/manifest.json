@@ -1,8 +1,8 @@
 {
   "full": {
     "file": "kton-full.wasm",
-    "bytes": 4110417,
-    "gzip": 1152155,
+    "bytes": 4109233,
+    "gzip": 1153516,
     "exports": [
       "plktBuildGraph",
       "plktSha256Init",
