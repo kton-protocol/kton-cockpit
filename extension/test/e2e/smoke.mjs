@@ -488,20 +488,19 @@ await step("S2", 2, "a thread opens with its text and claim id", async () => {
   await shot("s2-thread");
 });
 
-await step("S2", 3, "Reply signs a posts (kind answer) about the thread's root; End thread… then End thread signs a closes with the outcome; both through the sign dialog, by the person key", async () => {
+await step("S2", 3, "Reply signs threads@1's reply control (a posts, kind answer) about the thread's root; End thread… then End thread signs its end control (a closes with the outcome); both records: the agent key, no dialog", async () => {
   const R1 = seed.requests[0];
+  const noDialog = () => page.frames().filter((x) => x.url().includes("ktonWorkbench.sign")).length === 0;
   const f = await frameWith("Please check the notes of the next release.");
   // the form's default is a reply: the button reads Reply and is enabled once there is text
   check(((await f.locator('[data-testid="answer-send"]').textContent()) ?? "").trim() === "Reply", "the form's button reads Reply", "Reply", await f.locator('[data-testid="answer-send"]').textContent());
   await f.locator('[data-testid="answer-outcome"]').fill("I am on it.");
   await f.locator('[data-testid="answer-send"]').click();
-  const d = await dialog();
-  for (const t of ["Template: posts", `About: ${R1}`, "kind = answer", 'person key "qa-decider"']) await d.getByText(t, { exact: false }).first().waitFor();
-  await signInDialog(d);
-  await d.locator('[data-testid="sign-outcome"][data-state="signed"]').waitFor({ timeout: PT(30000) });
+  await toast(/^Signed sha256:/).waitFor({ timeout: PT(30000) });
+  check(noDialog(), "a record: no sign dialog opened");
   await shot("s2-replied");
   const posts = await sparql(`SELECT ?p ?s ?text ?kind WHERE { ?p nk:predicate th:posts ; nk:about <${iriOf(R1)}> ; lab:text ?text ; nk:signer ?s . OPTIONAL { ?p lab:kind ?kind } }`);
-  check(posts.length === 1 && posts[0].s === PERSON && posts[0].text === "I am on it." && posts[0].kind === "answer", "one posts about the thread's root, kind answer, by qa-decider's person key (by key id)", [{ s: PERSON, text: "I am on it.", kind: "answer" }], posts.map(({ s, text, kind }) => ({ s, text, kind })));
+  check(posts.length === 1 && posts[0].s === AGENT && posts[0].text === "I am on it." && posts[0].kind === "answer", "one posts about the thread's root, kind answer (the reply control fixes it), by the window's agent key (by key id)", [{ s: AGENT, text: "I am on it.", kind: "answer" }], posts.map(({ s, text, kind }) => ({ s, text, kind })));
   await clearToasts();
   // End thread…: the same form switches to the outcome; End thread signs the closes
   await closeEditors();
@@ -512,13 +511,11 @@ await step("S2", 3, "Reply signs a posts (kind answer) about the thread's root; 
   await g.locator('[data-testid="answer-outcome"]').fill("Checked, the notes are fine.");
   check(((await g.locator('[data-testid="answer-send"]').textContent()) ?? "").trim() === "End thread", "the button reads End thread", "End thread", await g.locator('[data-testid="answer-send"]').textContent());
   await g.locator('[data-testid="answer-send"]').click();
-  const e = await dialog();
-  for (const t of ["Template: closes", `About: ${R1}`, "outcome = Checked, the notes are fine.", 'person key "qa-decider"']) await e.getByText(t, { exact: false }).first().waitFor();
-  await signInDialog(e);
-  await e.locator('[data-testid="sign-outcome"][data-state="signed"]').waitFor({ timeout: PT(30000) });
+  await toast(/^Signed sha256:/).waitFor({ timeout: PT(30000) });
+  check(noDialog(), "a record: no sign dialog opened");
   await shot("s2-answered");
   const closes = await sparql(`SELECT ?d ?s ?outcome WHERE { ?d nk:predicate th:closes ; nk:about <${iriOf(R1)}> ; lab:outcome ?outcome ; nk:signer ?s }`);
-  check(closes.length === 1 && closes[0].s === PERSON && closes[0].outcome === "Checked, the notes are fine.", "one closes about the thread's root, signed by qa-decider's person key (by key id)", [{ s: PERSON, outcome: "Checked, the notes are fine." }], closes.map(({ s, outcome }) => ({ s, outcome })));
+  check(closes.length === 1 && closes[0].s === AGENT && closes[0].outcome === "Checked, the notes are fine.", "one closes about the thread's root, by the window's agent key (by key id)", [{ s: AGENT, outcome: "Checked, the notes are fine." }], closes.map(({ s, outcome }) => ({ s, outcome })));
   await clearToasts();
 });
 
@@ -929,24 +926,6 @@ await step("S5", 4, "a package that is no longer admitted: its open panel closes
 });
 
 await step("S3", 1, "Home lists the proposals with their options; the recommendation is marked", async () => {
-  // kton-web-test's review view applies to every claim and its package declares one control of kind decision: under
-  // ADR-035 that control is the one a decision on the proposal signs (test-note, which no decides query counts). The
-  // decision flows below sign decisions@1's decides, so the operator takes kton-web-test out first, as S5.4 did with
-  // hostile-good; nothing after this point opens its views.
-  const kwt = JSON.parse((await cockpit(["ui", "list", "--json"])).stdout).packages.find((p) => p.name === "kton-web-test")?.package;
-  if (kwt) {
-    const cf = `${WORK}/repo/.kton/cockpit.config.json`;
-    const cfg = JSON.parse(readFileSync(cf, "utf8"));
-    cfg.claims.allowedPackages = cfg.claims.allowedPackages.filter((x) => x !== kwt);
-    writeFileSync(`${cf}.tmp`, JSON.stringify(cfg, null, 2));
-    renameSync(`${cf}.tmp`, cf);
-  }
-  const gone = Date.now() + PT(30000);
-  while ((await page.locator(".monaco-list-row").allTextContents()).some((t) => t.includes("kton-web-test"))) {
-    if (Date.now() > gone) throw new Error("Home still offers kton-web-test's entries");
-    await page.waitForTimeout(300);
-  }
-  await clearToasts();
   await row("Which build goes to qualification?").waitFor({ timeout: PT(15000) });
   await row("a · Build 39").getByText("recommended").waitFor();
   await row("b · Build 41").waitFor();
