@@ -3,7 +3,8 @@
 // extension (its own `kton.` commands and `kton` view container) can run beside it.
 
 import { OpenedRefs, type RefPickItem } from "./ui/refs.js";
-import { attachRuns, endIfMarked, endOwnAttach, processState, startOf } from "./sessions/end-process.js";
+import { attachRuns, endIfMarked, endOwnAttach, parentOf, processState, startOf } from "./sessions/end-process.js";
+import { findReconnected } from "./sessions/reconnect.js";
 import { linuxProcs, resumes, watchChat } from "./sessions/chat-tab.js";
 import { awaitHandedChat, chatWindow, handoffFiles, openChatWhenReady, releasedSince } from "./sessions/chat-handoff.js";
 import { CHAT_WINDOW_LATE_LOG, CHAT_WINDOW_LOG, cockpitConfigFound, workbenchAtStart } from "./sessions/chat-window.js";
@@ -40,6 +41,7 @@ import { VsSideBar } from "./side-bar-vscode.js";
 import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
+import { fileRecords, recordPath } from "./sessions/record-file.js";
 import { runStatus, statusArgv, statusRun, statusText, type StatusCockpit } from "./sessions/status-command.js";
 const STATUS_SCHEME = "kton-status";
 import { execFile } from "node:child_process";
@@ -730,6 +732,7 @@ class VsHost implements UiHost {
     const shellArgs = vars.length ? ["-lc", 'exec env "$@"', "sh", ...vars, o.program, ...o.args] : ["-lc", 'exec "$0" "$@"', o.program, ...o.args];
     // not transient: a reload reconnects it, and the next activation adopts it (src/sessions/open-tabs.ts releaseStale)
     const term = vscode.window.createTerminal({ name: o.title, cwd: o.cwd, shellPath: shell, shellArgs, location: vscode.TerminalLocation.Editor, iconPath: new vscode.ThemeIcon("comment-discussion") });
+    this.ownTerminals.add(term);
     term.show();
     return this.tabOf(term);
   }
@@ -786,24 +789,38 @@ class VsHost implements UiHost {
    * A session shown in a terminal of this window (a click on its row): the module's attach line, its error output kept in a file so
    * the status bar can say why when it ends with an error (the terminal keeps the screen; only stderr goes to the file).
    */
-  /** This window's terminal whose process is `pid` (a reload reconnected it); undefined when there is none. */
-  private async terminalOf(pid: number): Promise<vscode.Terminal | undefined> {
-    for (const t of vscode.window.terminals) if ((await Promise.resolve(t.processId).catch(() => undefined)) === pid) return t;
-    return undefined;
+  /** the terminals this activation opened or adopted: a reconnected one is never matched against them */
+  private readonly ownTerminals = new WeakSet<vscode.Terminal>();
+  /** This window's terminal that is a recorded one (a reload reconnected it, maybe after the start): src/sessions/reconnect.ts. */
+  private terminalOf(pid: number, what: string, name: string | undefined, runsLine: (tpid: number) => boolean): Promise<vscode.Terminal | undefined> {
+    return findReconnected<vscode.Terminal>({ pid, name, what }, {
+      terminals: () => vscode.window.terminals,
+      pidOf: (t) => Promise.resolve(t.processId),
+      nameOf: (t) => t.name,
+      onOpen: (f) => vscode.window.onDidOpenTerminal(f),
+      parentOf: (x) => parentOf(x),
+      runsLine,
+      ours: (t) => this.ownTerminals.has(t),
+      setTimer: (f, ms) => {
+        const h = setTimeout(f, ms);
+        return { cancel: () => clearTimeout(h) };
+      },
+      log: (l) => this.log(l),
+    });
   }
-  async reconnectedTerminal(pid: number): Promise<import("./sessions/attach.js").AttachedTerminal | undefined> {
-    const t = await this.terminalOf(pid);
+  async reconnectedTerminal(pid: number, session: string, name?: string): Promise<import("./sessions/attach.js").AttachedTerminal | undefined> {
+    const t = await this.terminalOf(pid, `session ${session}: attach terminal`, name, (tpid) => attachRuns(tpid, session));
     if (!t) return undefined;
+    this.ownTerminals.add(t);
     const env = (t.creationOptions as vscode.TerminalOptions).env;
     const err = env?.["KTON_ATTACH_ERR"];
     return this.attachedOf(t, typeof err === "string" && err ? err : undefined);
   }
-  async reconnectedTab(pid: number): Promise<import("./sessions/open-tabs.js").OpenedTab | undefined> {
-    const t = await this.terminalOf(pid);
-    return t ? this.tabOf(t) : undefined;
-  }
-  endOwnAttach(pid: number, session: string, start?: string): import("./sessions/open-tabs.js").Ended {
-    return endOwnAttach(pid, session, undefined, start);
+  async reconnectedTab(pid: number, mark: string): Promise<import("./sessions/open-tabs.js").OpenedTab | undefined> {
+    const t = await this.terminalOf(pid, `conversation ${mark}`, undefined, (tpid) => processState(tpid, mark) === "runs");
+    if (!t) return undefined;
+    this.ownTerminals.add(t);
+    return this.tabOf(t);
   }
   attachTerminalRuns(pid: number, session: string, start?: string): boolean {
     return attachRuns(pid, session, undefined, start);
@@ -824,6 +841,7 @@ class VsHost implements UiHost {
       ...(o.cwd !== undefined ? { cwd: o.cwd } : {}),
       iconPath: new vscode.ThemeIcon("terminal"),
     });
+    this.ownTerminals.add(term);
     term.show();
     return this.attachedOf(term, errFile);
   }
@@ -941,16 +959,15 @@ class VsHost implements UiHost {
   }
   /** This activation: a terminal recorded by another one is an earlier window's (never ended here; adopted when a reload reconnected it). */
   readonly windowMark = randomBytes(6).toString("hex");
-  /** The attach terminals' processes, in this window's workspace state (never a registry). */
-  readonly attachRecords = {
-    get: (): import("./sessions/attach.js").AttachRecords => (this.ctx.workspaceState.get("kton.sessionTerminals") as import("./sessions/attach.js").AttachRecords | undefined) ?? {},
-    set: (v: import("./sessions/attach.js").AttachRecords): void => void this.ctx.workspaceState.update("kton.sessionTerminals", v),
-  };
-  /** The session tabs' processes, in this window's workspace state (never a registry). */
-  readonly tabRecords = {
-    get: (): import("./sessions/open-tabs.js").TabRecords => (this.ctx.workspaceState.get("kton.sessionTabs") as import("./sessions/open-tabs.js").TabRecords | undefined) ?? {},
-    set: (v: import("./sessions/open-tabs.js").TabRecords): void => void this.ctx.workspaceState.update("kton.sessionTabs", v),
-  };
+  /** A records file of this window's folder, under the extension's storage (written synchronously: an abrupt host exit keeps it). */
+  private recordFile(kind: string): string | undefined {
+    const folder = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+    return folder ? recordPath(join(this.ctx.globalStorageUri.fsPath, "session-records"), folder, kind) : undefined;
+  }
+  /** The attach terminals' processes (src/sessions/record-file.ts). */
+  readonly attachRecords = fileRecords<import("./sessions/attach.js").AttachRecords>(() => this.recordFile("attach"), (l) => this.log(l));
+  /** The session tabs' processes (src/sessions/record-file.ts). */
+  readonly tabRecords = fileRecords<import("./sessions/open-tabs.js").TabRecords>(() => this.recordFile("tabs"), (l) => this.log(l));
   log(line: string): void {
     this.out.appendLine(`${new Date().toISOString()} ${line}`);
   }

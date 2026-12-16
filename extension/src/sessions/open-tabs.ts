@@ -57,7 +57,7 @@ export interface TabHost {
   /** Whether a recorded process still runs its conversation (`mark` among its words; the start time, when recorded, the same): never ends it. */
   processState?(pid: number, mark: string, start?: string): "runs" | "gone" | "other";
   /** This window's terminal whose process is `pid` (one a reload reconnected), as a tab; undefined when there is none. */
-  reconnected?(pid: number): Promise<OpenedTab | undefined>;
+  reconnected?(pid: number, mark: string): Promise<OpenedTab | undefined>;
   /** The agent extension's chat in a second window on the lane's folder (src/sessions/chat-handoff.ts); undefined: none is set here (the terminal tab). */
   chat?(): ChatWindow | undefined;
   /** The folder each session opened in last (the window's own state): the second window opens on it before the take. */
@@ -126,6 +126,17 @@ export class OpenTabs {
     t.show();
     return true;
   }
+
+  /** A conversation process an earlier window recorded that still runs, not in this window: its pid (checked now; never ended). */
+  orphan(session: string): number | undefined {
+    const r = this.leftRunning.get(session);
+    if (!r) return undefined;
+    if ((this.host.processState?.(r.pid, r.mark, r.start) ?? "gone") === "runs") return r.pid;
+    this.leftRunning.delete(session);
+    this.host.log(`session ${session}: the conversation process ${r.pid} an earlier window left has ended`);
+    return undefined;
+  }
+  private readonly leftRunning = new Map<string, { pid: number; mark: string; start?: string }>();
 
   /** Whether this window has the session open in a tab now. */
   isOpen(session: string): boolean {
@@ -334,7 +345,7 @@ export class OpenTabs {
     // (a reload) is this window's again; one still running elsewhere is left (another window may hold it); one that is gone is
     // handed back and its take released (a dying window may not have finished its hand back)
     const earlier = Object.entries(left).filter(([session, r]) => !this.open.has(session) && !(r.window !== undefined && r.window === this.host.window));
-    this.host.log(`session tabs: ${earlier.length} recorded from earlier windows`);
+    this.host.log(`session tabs: ${earlier.length} recorded from earlier windows${earlier.length ? `: ${earlier.map(([s, r]) => `${s} (process ${r.pid})`).join(", ")}` : ""}`);
     const running = new Set<string>();
     for (const [session, r] of earlier) {
       const h0 = held.get(session);
@@ -348,13 +359,15 @@ export class OpenTabs {
       }
       const state = this.host.processState?.(r.pid, r.mark, r.start) ?? "gone";
       if (state === "runs") {
-        const here = r.chat ? undefined : await this.host.reconnected?.(r.pid);
+        this.host.log(`session ${session}: conversation, process ${r.pid}: alive; looking for it among this window's terminals`);
+        const here = r.chat ? undefined : await this.host.reconnected?.(r.pid, r.mark);
         if (here) {
           this.host.log(`session ${session}: conversation, process ${r.pid}: alive, reconnected in this window: adopted`);
           this.watch(session, session, here, r.mark, false);
         } else {
           this.host.log(`session ${session}: left running: conversation, process ${r.pid}, alive but not in this window (another window may hold it)`);
           running.add(session);
+          this.leftRunning.set(session, r);
         }
         moved = true;
         continue;

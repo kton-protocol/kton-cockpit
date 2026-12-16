@@ -410,7 +410,7 @@ test("on start, a conversation an earlier window left whose process is gone is h
   assert.deepEqual(f.checked, ["777 c0ffee"]);
   assert.deepEqual(f.calls, ["handover s-left --wait-pid 777", "release s-left"]);
   assert.deepEqual(f.records(), {});
-  assert.ok(f.logs.includes("session tabs: 1 recorded from earlier windows"));
+  assert.ok(f.logs.includes("session tabs: 1 recorded from earlier windows: s-left (process 777)"));
   assert.ok(f.logs.includes("session s-left: conversation, process 777: gone: handed back"));
   assert.ok(f.changes() > 0, "the rows are read again");
 });

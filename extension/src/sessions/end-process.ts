@@ -119,3 +119,18 @@ export function endOwnAttach(pid: number, session: string, p: ProcAccess = linux
     return "gone";
   }
 }
+
+/** Field 4 of a /proc/<pid>/stat line: the parent process. */
+export function parentOfStat(stat: string): number | undefined {
+  const v = stat.slice(stat.lastIndexOf(")") + 1).trim().split(/\s+/)[4 - 3];
+  return v && /^\d+$/.test(v) ? Number(v) : undefined;
+}
+
+/** A process' parent; undefined when it is gone or cannot be read. */
+export function parentOf(pid: number): number | undefined {
+  try {
+    return parentOfStat(readFileSync(`/proc/${pid}/stat`, "utf8"));
+  } catch {
+    return undefined;
+  }
+}

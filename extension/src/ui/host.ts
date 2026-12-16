@@ -174,11 +174,11 @@ export interface UiHost {
   /** Whether a recorded attach terminal's process still runs that session's attach line (never ends it). */
   attachTerminalRuns?(pid: number, session: string, start?: string): boolean;
   /** This window's terminal whose process is `pid` (a reload reconnected it), as an attach terminal; undefined when there is none. */
-  reconnectedTerminal?(pid: number): Promise<import("../sessions/attach.js").AttachedTerminal | undefined>;
+  reconnectedTerminal?(pid: number, session: string, name?: string): Promise<import("../sessions/attach.js").AttachedTerminal | undefined>;
   /** Whether a recorded conversation process still runs it (never ends it). */
   tabProcessState?(pid: number, mark: string, start?: string): "runs" | "gone" | "other";
   /** This window's terminal whose process is `pid` (a reload reconnected it), as a session tab; undefined when there is none. */
-  reconnectedTab?(pid: number): Promise<import("../sessions/open-tabs.js").OpenedTab | undefined>;
+  reconnectedTab?(pid: number, mark: string): Promise<import("../sessions/open-tabs.js").OpenedTab | undefined>;
   /** This activation of the window: a recorded terminal of another one is an earlier window's. */
   readonly windowMark?: string;
   /** Run another extension's command if that extension is installed; false if it is not. */

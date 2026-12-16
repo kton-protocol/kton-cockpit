@@ -124,9 +124,10 @@ test("recorded attach terminals at a start: never ended; one a reload reconnecte
     startOf: (pid) => (pid === 4321 ? "77" : undefined),
   }, () => void changed++, async () => undefined);
   await t.init();
+  await t.takenUp;
   assert.deepEqual(checked, ["900 back @5", "901 gone", "903 away"], "this window's own record is not an earlier window's");
   assert.deepEqual(ended, [], "nothing of an earlier window is ended");
-  assert.ok(logs.includes("session terminals: 3 recorded from earlier windows"));
+  assert.ok(logs.includes("session terminals: 3 recorded from earlier windows: back (process 900), gone (process 901), away (process 903)"));
   assert.ok(logs.includes("session back: attach terminal, process 900: alive, reconnected in this window: adopted"));
   assert.ok(logs.includes("session gone: attach terminal, process 901: gone (record dropped)"));
   assert.ok(logs.includes("session away: left running: attach terminal, process 903, alive but not in this window (another window may hold it)"));
@@ -162,9 +163,10 @@ test("the window closes: the attach terminals this activation started are closed
     startOf: (pid) => (pid === 4321 ? "77" : undefined),
   }, () => undefined, async () => undefined);
   await t.init();
+  await t.takenUp;
   await t.attach("a", "a");
   await new Promise((r) => setImmediate(r));
-  assert.deepEqual(records["a"], { pid: 4321, start: "77", window: "w-now" });
+  assert.deepEqual(records["a"], { pid: 4321, start: "77", window: "w-now", name: "a" });
   assert.ok(logs.includes("session a: its terminal runs as process 4321 (recorded)"));
   t.dispose();
   assert.deepEqual(ended, ["4321 a @77"], "only the terminal this activation started");
@@ -191,4 +193,25 @@ test("attach terminal processes: runs only while its command line is that sessio
   assert.equal(endOwnAttach(900, "core-1", proc("vim\0", 900)), "other");
   assert.equal(endOwnAttach(900, "core-1", proc(undefined, undefined)), "gone");
   assert.equal(groupOfStat("900 (sh) S 1 900 900 0"), 900);
+});
+
+test("the window closes: the processes are ended first, before the records file, the log and the close (the host may exit at once)", async () => {
+  const order: string[] = [];
+  let records: AttachRecords = {};
+  const t = new SessionTerminals(() => ({ sessionAttachAvailable: async () => true }), lineOf, {
+    openTerminal: (o) => ({ pid: Promise.resolve(o.name === "a" ? 4321 : 4322), show: () => undefined, close: () => void order.push(`close ${o.name}`), onClosed: () => undefined }),
+    status: () => undefined,
+    log: (l) => void (/window closes/.test(l) ? order.push("log") : undefined),
+    window: "w",
+    records: { get: () => records, set: (v) => void (order.push(`records ${Object.keys(v).join(",") || "none"}`), (records = v)) },
+    endOwn: (pid) => (order.push(`end ${pid}`), "ended"),
+  }, () => undefined, async () => undefined);
+  await t.init();
+  await t.attach("a", "a");
+  await t.attach("b", "b");
+  await new Promise((r) => setImmediate(r));
+  order.length = 0;
+  const r = t.dispose() as unknown;
+  assert.equal(r, undefined, "synchronous: nothing to await");
+  assert.deepEqual(order, ["end 4321", "end 4322", "records none", "log", "log", "close a", "close b"]);
 });
