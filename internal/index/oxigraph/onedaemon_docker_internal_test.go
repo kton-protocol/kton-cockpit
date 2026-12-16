@@ -191,6 +191,7 @@ func TestOxigraph_AFlushThatFailsLeavesNoContainer(t *testing.T) {
 	want := quads(t, d)
 	t.Cleanup(func() { _ = clearStore(context.Background(), "docker", dir) })
 
+	serving := serveCommand
 	defer func(was []string, wait time.Duration) { serveCommand, startWait = was, wait }(serveCommand, startWait)
 	serveCommand, startWait = []string{"--version"}, 5*time.Second // exits at once, never answers
 	if f := d.flushBetweenSteps(context.Background()); f != nil {
@@ -199,7 +200,7 @@ func TestOxigraph_AFlushThatFailsLeavesNoContainer(t *testing.T) {
 	if on, err := containersOn(context.Background(), "docker", dir); err != nil || len(on) != 0 {
 		t.Fatalf("containers left on the store after a failed flush: %+v %v", on, err)
 	}
-	serveCommand, startWait = []string{"serve", "--location", "/data", "--bind", "0.0.0.0:7878"}, time.Minute
+	serveCommand, startWait = serving, time.Minute
 
 	defer func(was []string) { optimizeCommand = was }(optimizeCommand)
 	optimizeCommand = []string{"no-such-command"}

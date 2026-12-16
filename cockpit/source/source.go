@@ -14,6 +14,7 @@ package source
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"path/filepath"
@@ -68,6 +69,18 @@ type Kind interface {
 	// a directory this source may keep a copy in between calls.
 	Fetch(ctx context.Context, s Spec, base, cache string) ([]Registry, error)
 }
+
+// A ReadFetcher is a kind that can tell a Fetch that only reads its cache from one that writes it. FetchRead is
+// Fetch when the cache already holds what Fetch would make (a clone, its branch, its numbering): it writes nothing
+// there, and returns ErrNeedsWrite where Fetch would write. Several readers can then fetch at once under the
+// sources' lock held shared, and only a first clone (or a branch not fetched yet) takes it exclusively. Optional:
+// a kind without it is always fetched under the exclusive lock.
+type ReadFetcher interface {
+	FetchRead(ctx context.Context, s Spec, base, cache string) ([]Registry, error)
+}
+
+// ErrNeedsWrite is FetchRead's answer where Fetch would write the cache: fetch again under the exclusive lock.
+var ErrNeedsWrite = errors.New("the source's cache needs a write")
 
 // Puller is a kind whose local copy can be refreshed from where the source lives. It is optional:
 // a kind read in place (dir) has nothing to refresh. was and now name the copy's revision before and
@@ -190,6 +203,11 @@ func (dir) Fetch(_ context.Context, s Spec, base, _ string) ([]Registry, error) 
 		p = filepath.Join(base, p)
 	}
 	return []Registry{{PlanktonDir: filepath.Join(p, ".kton", "plankton"), NektonDir: filepath.Join(p, ".kton", "nekton")}}, nil
+}
+
+// FetchRead is Fetch: a directory is read in place, and nothing is written for it.
+func (d dir) FetchRead(ctx context.Context, s Spec, base, cache string) ([]Registry, error) {
+	return d.Fetch(ctx, s, base, cache)
 }
 
 // Checkout is the directory itself; a plain directory has no revision.

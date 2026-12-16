@@ -312,7 +312,7 @@ test("the architecture view opens as one panel from what the cockpit lists; its 
   const host = await area.openArchitecture();
   assert.ok(host instanceof CompositionHost, w.log.errors.join("; "));
   assert.deepEqual(shown, [{ key: "composition:architecture", label: "Architecture" }]);
-  assert.equal(asked.length, 7, "the seven questions, and nothing for the tables");
+  assert.equal(asked.length, 8, "the eight questions, and nothing for the tables");
   assert.ok(asked.every((q) => q.startsWith("#")), "each is the text of a package query file");
   assert.deepEqual(c.state.asked, [], "no named query went to the cockpit");
   // a table is answered by the window

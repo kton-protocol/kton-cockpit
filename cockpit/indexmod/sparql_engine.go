@@ -86,14 +86,7 @@ func runSparql(ctx context.Context, cfg *config.Config, q, dataset string, graph
 			}
 			a, err := oxigraph.FreeIn(ctx, d, cfg, keys, q, dataset, timeout, narrow)
 			if err != nil {
-				code := "query.failed"
-				switch {
-				case errors.Is(err, oxigraph.ErrTimeout):
-					code = "query.timeout"
-				case errors.Is(err, oxigraph.ErrNotInView):
-					code = "argument"
-				}
-				return nil, refuse(code, "SPEC §9.9", "%v", err)
+				return nil, freeRefusal(err)
 			}
 			kept := "read into it for this query"
 			if a.Kept {
@@ -156,4 +149,20 @@ func runSparql(ctx context.Context, cfg *config.Config, q, dataset string, graph
 
 func answerOf(form string, r *oxigraph.Results, via string) *answer {
 	return &answer{SparqlAnswer: cockpit.SparqlAnswer{Form: form, Vars: r.Vars, Rows: r.Rows, Boolean: r.Boolean, Via: via}, terms: r.Terms}
+}
+
+// freeRefusal is the refusal of a free query the index did not answer: query.timeout when the engine took longer
+// than the timeout, index.busy when the index was restarting or flushing that long before the query could be sent
+// (SPEC §9.9), argument for a seed to narrow to that the view does not hold.
+func freeRefusal(err error) error {
+	code := "query.failed"
+	switch {
+	case errors.Is(err, oxigraph.ErrTimeout):
+		code = "query.timeout"
+	case errors.Is(err, oxigraph.ErrBusy):
+		code = "index.busy"
+	case errors.Is(err, oxigraph.ErrNotInView):
+		code = "argument"
+	}
+	return refuse(code, "SPEC §9.9", "%v", err)
 }

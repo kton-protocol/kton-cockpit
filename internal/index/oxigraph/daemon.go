@@ -92,9 +92,17 @@ var optimizeWait = 10 * time.Minute
 // outlives optimizeWait, to see the container removed after a timeout.
 var optimizeCommand = []string{"optimize", "--location", "/data"}
 
+// MaxQueryTimeout is the longest a free query may run (an ask's timeoutSeconds at most, SPEC §9.9). The daemon is
+// started with it as its own query timeout (--timeout-s, oxigraph 0.5.11): a query whose request the cockpit cut off
+// at its own timeout otherwise ran on to its end in the engine (measured: 92 % CPU for 170 s after the client was
+// gone, three of them 283 %), so a poller's dropped queries piled up there. A running daemon keeps the arguments it
+// was started with; the next start (a flush's restart, a stop and start) takes the flag.
+const MaxQueryTimeout = 120 * time.Second
+
 // serveCommand is what the daemon's container runs; a test swaps in one that never answers, to see the container
 // of a start that failed removed.
-var serveCommand = []string{"serve", "--location", "/data", "--bind", "0.0.0.0:7878"}
+var serveCommand = []string{"serve", "--location", "/data", "--bind", "0.0.0.0:7878",
+	"--timeout-s", strconv.Itoa(int(MaxQueryTimeout / time.Second))}
 
 // MemoryFile is the floor every start of the daemon in an index directory takes: one line, a limit in
 // the engine's notation (4g, 512m). A repository's index.memory above it still raises it.

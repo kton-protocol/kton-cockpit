@@ -213,7 +213,11 @@ export interface SayResult {
   readonly claimId: string;
   readonly level?: string;
   readonly confirmation: string;
-  readonly chain?: { readonly scope: string; readonly prev: string; readonly length?: number };
+  /**
+   * Where the claim chained. headSigner: the key id that signed the head it chained onto, when that is another key than the one
+   * signing now (the claim joined a scope another key started); warning: the cockpit's words for that; branch: the branch of a branch scope.
+   */
+  readonly chain?: { readonly scope: string; readonly prev: string; readonly length?: number; readonly headSigner?: string; readonly warning?: string; readonly branch?: string };
   /**
    * cockpit v0.5.2: the claim is signed and stored, but the registry was busy, so it is not committed yet; the next
    * write commits it. Never a reason to sign again.

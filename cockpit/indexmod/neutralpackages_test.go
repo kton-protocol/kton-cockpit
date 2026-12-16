@@ -11,7 +11,9 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -26,6 +28,15 @@ import (
 // The conversation packages kton-cockpit ships in packages/ (ADR-035, SPEC §8.11): their sources in
 // packages/<name>/, and beside them the sealed build packages/<name>@1/, read from the repository as committed.
 var neutralPackages = []string{"threads", "decisions", "lane", "member"}
+
+// sealedPackages are the neutral packages and steps@1 (ADR-037, SPEC §8.12): every sealed build kton-cockpit
+// ships in packages/. steps keeps predicates outside https://kton.dev/v/steps/ (the IRIs already signed), so it is
+// not one of neutralPackages, which every neutral repository installs.
+var sealedPackages = append(append([]string(nil), neutralPackages...), "steps")
+
+// neutralLatest is each package's latest sealed revision: a changed source is a new revision of the same package,
+// built into the same folder (as listen@1 gained its revision 2), so the package id an operator allowed stays.
+var neutralLatest = map[string]string{"threads": "3", "decisions": "2", "lane": "1", "member": "1", "steps": "1"}
 
 // packageKey is the key id of the kton-cockpit package key, which seals listen@1 and these packages.
 const packageKey = "f0e3240cff7089ab"
@@ -148,13 +159,11 @@ func TestNeutralPackages_InstallAndSignWithEveryTemplate(t *testing.T) {
 
 // decisions@1 declares exactly one control of kind decision, decide, which signs decides; withdraw signs
 // withdraws and is not a decision, so a window finds the decide control by its kind alone (ADR-035 section 3).
+// threads@1's reply and end are of kind decision from revision 3 (the person's own statement, signed with the
+// person key through the sign dialog), but their templates answer no template: they are the Answer dialog's two
+// choices, never a proposal's decision, which stays the control whose template answers proposes.
 func TestNeutralPackages_DecisionsHasOneDecisionControl(t *testing.T) {
-	p, err := scope.Open(sealedNeutral(t, "decisions"))
-	need(t, err)
-	rev, _, err := p.Sealed()
-	need(t, err)
-	cs, err := rev.Controls()
-	need(t, err)
+	cs := sealedControls(t, "decisions")
 	var decision []string
 	for name, c := range cs {
 		if c.EffectiveKind() == scope.ControlDecision {
@@ -167,11 +176,147 @@ func TestNeutralPackages_DecisionsHasOneDecisionControl(t *testing.T) {
 	if w, ok := cs["withdraw"]; !ok || w.Say.Template != "withdraws" || w.EffectiveKind() == scope.ControlDecision {
 		t.Fatalf("want a withdraw control signing withdraws, of a kind that is not decision: %+v", cs["withdraw"])
 	}
-	for _, name := range []string{"threads", "lane", "member"} {
-		if _, err := os.Stat(filepath.Join(neutralSource(t, name), "controls")); err == nil {
-			t.Errorf("%s brings controls: only decisions does", name)
+	// The decision control for a claim is the one whose template answers that claim's template (ktonpkg's
+	// template field answers): decides and withdraws both answer proposes, so a window binds decide to a proposal by
+	// that declaration and its kind, never by a review view that happens to apply to every claim.
+	p, err := scope.Open(sealedNeutral(t, "decisions"))
+	need(t, err)
+	rev, _, err := p.Sealed()
+	need(t, err)
+	ts, err := rev.Templates()
+	need(t, err)
+	for _, c := range []string{"decide", "withdraw"} {
+		if a, err := scope.TemplateAnswers(ts[cs[c].Say.Template]); err != nil || a != "proposes" {
+			t.Errorf("control %s signs %s, which answers %q (%v): want proposes", c, cs[c].Say.Template, a, err)
 		}
 	}
+	if a, _ := scope.TemplateAnswers(ts["proposes"]); a != "" {
+		t.Errorf("proposes answers %q: a proposal answers nothing", a)
+	}
+	tp, err := scope.Open(sealedNeutral(t, "threads"))
+	need(t, err)
+	trev, _, err := tp.Sealed()
+	need(t, err)
+	tts, err := trev.Templates()
+	need(t, err)
+	for name, c := range sealedControls(t, "threads") {
+		if c.EffectiveKind() != scope.ControlDecision {
+			t.Errorf("threads@1 control %s is of kind %s: want decision, the person's own statement", name, c.EffectiveKind())
+		}
+		if a, err := scope.TemplateAnswers(tts[c.Say.Template]); err != nil || a != "" {
+			t.Errorf("threads@1 control %s signs %s, which answers %q (%v): want it to answer nothing, so it never decides a proposal", name, c.Say.Template, a, err)
+		}
+	}
+	for _, name := range []string{"lane", "member"} {
+		if _, err := os.Stat(filepath.Join(neutralSource(t, name), "controls")); err == nil {
+			t.Errorf("%s brings controls: only decisions and threads do", name)
+		}
+	}
+}
+
+// sealedControls are the controls of a package's latest sealed revision.
+func sealedControls(t *testing.T, name string) map[string]scope.Control {
+	t.Helper()
+	p, err := scope.Open(sealedNeutral(t, name))
+	need(t, err)
+	rev, _, err := p.Sealed()
+	need(t, err)
+	cs, err := rev.Controls()
+	need(t, err)
+	return cs
+}
+
+// controlInput is what a control's input schema says (ktonpkg verticle profile: input is JSON Schema): the
+// fields a caller must give and the values it fixes (const).
+type controlInput struct {
+	Required   []string `json:"required"`
+	Properties map[string]struct {
+		Const *string `json:"const"`
+	} `json:"properties"`
+}
+
+// controlFields fills a control's input as a caller would: each fixed value as fixed, each other field it
+// requires with a sample value, plus more.
+func controlFields(t *testing.T, c scope.Control, more map[string]string) map[string]string {
+	t.Helper()
+	var in controlInput
+	need(t, json.Unmarshal(c.Input, &in))
+	f := map[string]string{}
+	for _, r := range in.Required {
+		f[r] = "sample " + r
+	}
+	for name, p := range in.Properties {
+		if p.Const != nil {
+			f[name] = *p.Const
+		}
+	}
+	for k, v := range more {
+		f[k] = v
+	}
+	return f
+}
+
+// threads@1 brings two controls, both of kind decision on the thread in view (ADR-035 section 5, the Answer dialog):
+// reply signs posts with kind answer fixed and text required; end signs closes with outcome required. Every field
+// a control's input names is a field of the template it says, and signing what the input asks for signs.
+func TestNeutralPackages_ThreadsReplyAndEndControls(t *testing.T) {
+	cs := sealedControls(t, "threads")
+	if len(cs) != 2 {
+		t.Fatalf("threads@1: want the controls reply and end: %v", cs)
+	}
+	for _, c := range []struct {
+		control, template string
+		required          []string
+		fixed             map[string]string
+	}{
+		{"reply", "posts", []string{"kind", "text"}, map[string]string{"kind": "answer"}},
+		{"end", "closes", []string{"outcome"}, map[string]string{}},
+	} {
+		got, ok := cs[c.control]
+		if !ok || got.Say.Template != c.template || len(got.Say.Templates) != 0 || got.EffectiveKind() != scope.ControlDecision || string(got.About) != `"subject.claim"` {
+			t.Errorf("control %s: want a decision saying %s about the claim in view: %+v", c.control, c.template, got)
+			continue
+		}
+		var in controlInput
+		need(t, json.Unmarshal(got.Input, &in))
+		req := append([]string(nil), in.Required...)
+		sort.Strings(req)
+		if !reflect.DeepEqual(req, c.required) {
+			t.Errorf("control %s requires %v, want %v", c.control, req, c.required)
+		}
+		fixed := map[string]string{}
+		for name, p := range in.Properties {
+			if p.Const != nil {
+				fixed[name] = *p.Const
+			}
+		}
+		if !reflect.DeepEqual(fixed, c.fixed) {
+			t.Errorf("control %s fixes %v, want %v", c.control, fixed, c.fixed)
+		}
+		var tpl struct {
+			Fields map[string]struct {
+				Required bool `json:"required"`
+			} `json:"fields"`
+		}
+		b, err := os.ReadFile(filepath.Join(neutralSource(t, "threads"), "templates", c.template+".json"))
+		need(t, err)
+		need(t, json.Unmarshal(b, &tpl))
+		for name := range in.Properties {
+			if _, ok := tpl.Fields[name]; !ok {
+				t.Errorf("control %s names the field %s, which %s does not have", c.control, name, c.template)
+			}
+		}
+		for name, f := range tpl.Fields {
+			if f.Required && !slices.Contains(in.Required, name) {
+				t.Errorf("control %s does not require %s, which %s requires", c.control, name, c.template)
+			}
+		}
+	}
+
+	n := newNeutralRepo(t, "")
+	root := n.say(t, "lead", "opens", publishOne(t, n.r).FotonID, map[string]string{"title": "a question", "area": "review"})
+	n.say(t, "", cs["reply"].Say.Template, root, controlFields(t, cs["reply"], nil))
+	n.say(t, "", cs["end"].Say.Template, root, controlFields(t, cs["end"], nil))
 }
 
 // The packages are neutral (ADR-035 section 4): every IRI in them is under kton.dev or a standard vocabulary, every
@@ -257,6 +402,21 @@ func colOf(rows []map[string]string, col string) []string {
 	return out
 }
 
+// sameJSON says whether a and b encode to the same JSON value, whatever the spacing of their raw parts.
+func sameJSON(t *testing.T, a, b any) bool {
+	t.Helper()
+	var x, y any
+	for _, p := range []struct {
+		v   any
+		out *any
+	}{{a, &x}, {b, &y}} {
+		raw, err := json.Marshal(p.v)
+		need(t, err)
+		need(t, json.Unmarshal(raw, p.out))
+	}
+	return reflect.DeepEqual(x, y)
+}
+
 func need(t *testing.T, err error) {
 	t.Helper()
 	if err != nil {
@@ -264,12 +424,12 @@ func need(t *testing.T, err error) {
 	}
 }
 
-// The shipped builds are the sources sealed with the kton-cockpit package key: each passes ktonpkg's check, has
-// one revision, 1, whose seal verifies under that key alone, and brings exactly the templates, queries and
-// controls its sources hold, byte for byte. Each installs as it is; admitting it stays the operator's
+// The shipped builds are the sources sealed with the kton-cockpit package key: each passes ktonpkg's check, its
+// revisions are 1 up to its latest (neutralLatest), each sealed by that key alone, and the latest brings exactly
+// the templates, queries and controls its sources hold, byte for byte. Each installs as it is; admitting it stays the operator's
 // --allow, as for listen@1 (SPEC §8.1).
 func TestNeutralPackages_TheSealedBuildsAreTheSourcesSealedWithThePackageKey(t *testing.T) {
-	for _, name := range neutralPackages {
+	for _, name := range sealedPackages {
 		p, err := scope.Open(sealedNeutral(t, name))
 		need(t, err)
 		if probs := p.Verify(); len(probs) > 0 {
@@ -280,8 +440,33 @@ func TestNeutralPackages_TheSealedBuildsAreTheSourcesSealedWithThePackageKey(t *
 		}
 		rev, seal, err := p.Sealed()
 		need(t, err)
-		if rev.Label != "1" || seal.Signer != packageKey {
-			t.Errorf("%s@1: revision %q sealed by %q, want revision 1 sealed by %s", name, rev.Label, seal.Signer, packageKey)
+		if rev.Label != neutralLatest[name] || seal.Signer != packageKey {
+			t.Errorf("%s@1: revision %q sealed by %q, want revision %s sealed by %s", name, rev.Label, seal.Signer, neutralLatest[name], packageKey)
+		}
+		revs, err := p.Revisions()
+		need(t, err)
+		var labels []string
+		for _, r := range revs {
+			labels = append(labels, r.Label)
+		}
+		latest, err := strconv.Atoi(neutralLatest[name])
+		need(t, err)
+		var wantLabels []string
+		for i := 1; i <= latest; i++ {
+			wantLabels = append(wantLabels, strconv.Itoa(i))
+		}
+		if !reflect.DeepEqual(labels, wantLabels) {
+			t.Errorf("%s@1 has the revisions %v, want %v", name, labels, wantLabels)
+		}
+		seals, err := p.Seals()
+		need(t, err)
+		for _, s := range seals {
+			if s.Signer != packageKey {
+				t.Errorf("%s@1: a seal by %s, want every seal by %s", name, s.Signer, packageKey)
+			}
+		}
+		if len(seals) != len(wantLabels) {
+			t.Errorf("%s@1: %d seals for %d revisions", name, len(seals), len(wantLabels))
 		}
 		keys, err := os.ReadDir(filepath.Join(sealedNeutral(t, name), "keys"))
 		need(t, err)
@@ -316,10 +501,17 @@ func TestNeutralPackages_TheSealedBuildsAreTheSourcesSealedWithThePackageKey(t *
 		for _, f := range files {
 			b, err := os.ReadFile(f)
 			need(t, err)
+			// The reader hands a control back re-encoded (Revision.Controls), so its parts compare as JSON values;
+			// the bytes as written are the blob their hash names.
 			var want scope.Control
 			need(t, json.Unmarshal(b, &want))
-			if got, ok := cs[strings.TrimSuffix(filepath.Base(f), ".json")]; !ok || !reflect.DeepEqual(got, want) {
+			got, ok := cs[strings.TrimSuffix(filepath.Base(f), ".json")]
+			if !ok || !sameJSON(t, got, want) {
 				t.Errorf("%s@1 does not bring controls/%s as written: rebuild it", name, filepath.Base(f))
+			}
+			hex := strings.TrimPrefix(core.HashBytes(b), "sha256:")
+			if _, err := os.Stat(filepath.Join(sealedNeutral(t, name), "blobs", hex[:2], hex)); err != nil {
+				t.Errorf("%s@1 does not carry controls/%s byte for byte: rebuild it", name, filepath.Base(f))
 			}
 		}
 	}
@@ -327,7 +519,7 @@ func TestNeutralPackages_TheSealedBuildsAreTheSourcesSealedWithThePackageKey(t *
 	r := testrepo.New(t)
 	r.Use(t)
 	c := cockpit.New(cockpit.Start{})
-	for _, name := range neutralPackages {
+	for _, name := range sealedPackages {
 		inst, err := workflowmod.Install(context.Background(), c, workflowmod.InstallRequest{Path: sealedNeutral(t, name)})
 		if err != nil || inst.Allowed {
 			t.Fatalf("install %s@1 without --allow: want it installed, not admitted: %+v %v", name, inst, err)

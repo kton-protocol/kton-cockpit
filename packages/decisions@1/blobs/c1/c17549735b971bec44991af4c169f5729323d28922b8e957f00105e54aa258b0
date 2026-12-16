@@ -1,0 +1,14 @@
+{
+  "name": "decides",
+  "target": "claim",
+  "answers": "proposes",
+  "predicate": "https://kton.dev/v/decisions/decides",
+  "note": "The answer to a proposal: the subject is the proposal, which the queries return as answers. choice is the option's id; via names the surface that signed; thread is the thread's root.",
+  "fields": {
+    "outcome": {"type": "enum", "required": true, "values": ["https://schema.org/AcceptAction", "https://schema.org/RejectAction", "https://kton.dev/v/decisions/Modified"]},
+    "choice": {"type": "string", "required": false},
+    "text": {"type": "string", "required": false},
+    "via": {"type": "string", "required": false},
+    "thread": {"type": "ref", "required": false}
+  }
+}

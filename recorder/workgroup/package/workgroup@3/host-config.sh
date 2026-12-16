@@ -12,7 +12,7 @@ import json, sys
 sh, cs = sys.argv[1:]
 env = {"KTON_SESSION_HOME": sh}
 def s(*a): return {"argv": [cs, "session", *a], "env": env}
-print(json.dumps({"sources": {"workgroup/sessions": s("list")},
+print(json.dumps({"sources": {"workgroup/sessions": s("list", "--json")},
                   "actions": {"workgroup/start": s("start", "${name}"), "workgroup/stop": s("stop", "${name}"),
                               "workgroup/attach": s("attach", "${name}")}}, indent=2))
 PY

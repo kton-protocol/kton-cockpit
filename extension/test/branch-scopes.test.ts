@@ -154,7 +154,7 @@ test("a branch's claims: the seeds' tables as one, newest first; its chain compl
 test("a claim's scope line reads 'branch <b>' for a branch scope", () => {
   const meta = { c: `https://kton.dev/o/${"5".repeat(64)}`, s: "https://kton.dev/agent/aaaa", pred: "https://example.org/v/done", from: "lab-signer", fromTier: "self", when: "2026-12-06T12:00:00Z", scopeLabel: "branch/feat" };
   const v: ClaimView = { id: `sha256:${"5".repeat(64)}`, meta, fields: [], related: [], now: new Date("2026-12-08T12:00:00Z").getTime() } as unknown as ClaimView;
-  assert.match(claimPage(v, "n0nce"), / · scope branch feat</);
+  assert.match(claimPage(v, "n0nce"), / · <span class="nw">scope branch feat<\/span></);
 });
 
 // kton-review PR 643: a tie in time is broken by name; a person with two keys counts once, by their newest seed.

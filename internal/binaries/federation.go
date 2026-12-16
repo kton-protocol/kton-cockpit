@@ -56,13 +56,21 @@ func Inputs(ctx context.Context, cfg *config.Config) ([]Input, error) {
 	if err != nil {
 		return nil, err
 	}
-	// Two cockpits reading one repository — an editor and a watcher, or fifteen asks at once — take
-	// turns fetching: a first fetch clones into the cache.
+	// Two cockpits reading one repository — an editor and a watcher, or fifteen asks at once — read the
+	// cache at once while it holds every source already: under the lock held shared, each source fetched only
+	// for reading (source.ReadFetcher). Only a first clone, a branch not fetched yet or a kind that cannot tell
+	// takes it exclusively, and they take turns there (a first fetch clones into the cache).
+	if in, ok, err := inputsShared(ctx, cfg, base, out); err != nil || ok {
+		return in, err
+	}
 	unlock, err := LockSources(cfg)
 	if err != nil {
 		return nil, err
 	}
 	defer unlock()
+	if InputsExclusive != nil {
+		InputsExclusive()
+	}
 	ctx = SourceContext(ctx, cfg)
 	past := unreadOf(ctx)
 	for _, s := range srcs {
@@ -102,6 +110,54 @@ func Inputs(ctx context.Context, cfg *config.Config) ([]Input, error) {
 		out = append(out, ins...)
 	}
 	return out, nil
+}
+
+// InputsShared and InputsExclusive, when a test sets them, are called while Inputs holds the sources' lock shared
+// (every source read without a write) or exclusively (to fetch).
+var InputsShared, InputsExclusive func()
+
+// inputsShared is Inputs under the sources' lock held shared, when every source can be read from the cache as it
+// is (ok). Not ok when one cannot (it needs a write, its kind cannot tell, or it fails): Inputs then fetches all of
+// them under the exclusive lock as before, so what goes past a source unread and why is decided there alone.
+func inputsShared(ctx context.Context, cfg *config.Config, base string, out []Input) ([]Input, bool, error) {
+	if ctx.Err() != nil {
+		return nil, false, nil
+	}
+	unlock, err := lockSources(cfg, flock.Shared)
+	if err != nil {
+		return nil, false, err
+	}
+	defer unlock()
+	if InputsShared != nil {
+		InputsShared()
+	}
+	ctx = SourceContext(ctx, cfg)
+	past := unreadOf(ctx)
+	for _, s := range cfg.Raw.Federation.Sources {
+		if past.has(s.Name) {
+			continue
+		}
+		k, _ := source.Lookup(s.Kind)
+		rf, can := k.(source.ReadFetcher)
+		if !can {
+			return nil, false, nil
+		}
+		cache := filepath.Join(base, "sources", s.Name)
+		if _, err := os.Stat(cache); err != nil {
+			return nil, false, nil
+		}
+		regs, err := rf.FetchRead(ctx, s, cfg.RepoRoot, cache)
+		if err != nil {
+			return nil, false, nil
+		}
+		for _, reg := range regs {
+			if !Exists(reg.PlanktonDir) && !Exists(reg.NektonDir) {
+				return nil, false, nil
+			}
+			out = append(out, Input{s.Name, reg})
+		}
+	}
+	return out, true, nil
 }
 
 // SourceUnreadable is the code an unread source is named with.
