@@ -1729,23 +1729,30 @@ whose `to` names its key, each until the lane's key says something later on that
 
 kton-cockpit ships a fifth neutral package, `steps@1`, for the words a recorder and a repository backend use for
 steps: `based-on`, `parent-step`, the marks `final-model`, `base-model`, `key-step`, `reference-model`,
-`full-model`, and `describes`, `rationale`, `reproduces`, `differs`; queries `marks` and `edges`. Its sources are in
+`full-model`, `describes`, `rationale`, `reproduces`, `differs` and, from revision 2, `reviews`; queries `marks` and
+`edges`. Its sources are in
 `packages/steps/` and its README is normative for its fields and columns; its build sealed with the package key
 `f0e3240cff7089ab` is in `packages/steps@1/` (package `sha256:3da81c9e1c682d64daf84f961cb8a4683586dd77fd8a2f93d29fc5151f4d681a`,
-revision 1 `sha256:d7bda718b9f1d76e6b9a026d6b1df82188175242eafb8c634fae092aa87b27c7`), admitted with
+revision 1 `sha256:d7bda718b9f1d76e6b9a026d6b1df82188175242eafb8c634fae092aa87b27c7`, revision 2
+`sha256:d5b86c66a443d54e081a10e52c4d488c640e276e15609141e71cdcfe5cbb294d`), admitted with
 `claims.allowedPackages` (§8.1) and never built in. Its sealed build MUST be its sources byte for byte, sealed by that
 key alone and carrying only its public key, as §8.11's are. It keeps the predicates
 already signed: `https://kton.dev/v/pmx/`, an existing package-style namespace, for `based-on`, `parent-step` and
 the marks, and the core's for `describes`, `rationale`, `reproduces`; its new words (`reference-model`,
-`full-model`, `differs`) sit beside their siblings under `pmx/`, none in kton's own `https://kton.dev/v/` (`nk:`).
+`full-model`, `differs`, `reviews`) sit beside their siblings under `pmx/`, none in kton's own `https://kton.dev/v/` (`nk:`).
 It names no IRI outside kton.dev, the standard vocabularies and the ep-plan term the skeleton signs. Its `describes`, `rationale` and `reproduces` MUST be the core skeleton's byte for
 byte, and its `based-on` the recorder's. The sealed build MUST pass ktonpkg's check; each
 mark is `replace: previous` and ends with `cleared` `true`, which `marks` leaves out. `differs` is signed by no
 verb yet: §8.2 still writes no claim when the outputs do not reproduce (ADR-037 section 4, a follow-up).
+`reviews` (a review of a step: `value` required, `why` optional; not a mark, so earlier reviews stand) shares its name
+with threads@1's `reviews` (a review on a thread, another predicate); where both packages are allowed, §9.11's rule
+holds: neither is offered as `reviews` (`say reviews` refuses `template.collision`, naming both) and each is offered
+as `steps/reviews` and `threads/reviews`.
 
 > **Checked by:** `TestNeutralPackages_TheSealedBuildsAreTheSourcesSealedWithThePackageKey`, `TestStepsPackage_TheSourcesBuildAndKeepTheIRIsAlreadySigned`,
 > `TestStepsPackage_SharedTemplatesAreTheCoresAndTheRecordersByteForByte`,
-> `TestStepsPackage_InstallsBesideTheSkeletonAndSignsEveryStepWord`, `TestStepsPackage_MarksAndLineage`.
+> `TestStepsPackage_InstallsBesideTheSkeletonAndSignsEveryStepWord`, `TestStepsPackage_AloneItsReviewsIsThePlainName`,
+> `TestStepsPackage_MarksAndLineage`.
 
 ### 8.3 Registration
 

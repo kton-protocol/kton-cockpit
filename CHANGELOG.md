@@ -118,6 +118,12 @@
 
 ### Changed
 
+- **steps@1 revision 2: reviews** (SPEC §8.12, ADR-037): the template `reviews` (target foton, predicate
+  `https://kton.dev/v/pmx/reviews`, fields `value` required and `why`), a review of a step, which stands beside the
+  earlier ones (not a mark). Revision `sha256:d5b86c66a443d54e081a10e52c4d488c640e276e15609141e71cdcfe5cbb294d` of the same package
+  (`sha256:3da81c9e…`), sealed with the package key `f0e3240cff7089ab`, built with `scope verticle` onto the existing
+  folder. threads@1 also has a `reviews` (another predicate): where both packages are allowed, `say reviews` refuses
+  `template.collision` naming both (SPEC §9.11), and each is said as `steps/reviews` or `threads/reviews`.
 - **`session list` prints a short table by default; `--json` is the listing as before, byte for byte** (session
   module). A first line `<local date time> · N sessions · K waiting for you`, then one line per session: its name
   (cut with `…` past 28 columns), `● running`, `● running · busy`, `● running · waiting for you` (state `prompt`),
