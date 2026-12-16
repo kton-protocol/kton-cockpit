@@ -2,8 +2,6 @@ package indexmod
 
 import (
 	"context"
-	"crypto/ed25519"
-	"crypto/rand"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -18,8 +16,8 @@ import (
 	"github.com/kton-protocol/kton-cockpit/internal/binaries"
 )
 
-// The step words (ADR-037, proposed): packages/steps/ holds the sources only. It is sealed once the ADR is
-// accepted, so these tests build it with a key of their own, as `scope templates` would.
+// The step words (ADR-037, accepted): packages/steps/ holds the sources, packages/steps@1/ the build sealed with the
+// package key, which these tests install as the neutral package tests install theirs.
 
 // stepsPredicates is every template of the package and the predicate it signs: the IRIs already signed are kept
 // exactly, so old and new claims are one set (ADR-037 section 2).
@@ -37,26 +35,25 @@ var stepsPredicates = map[string]string{
 	"differs":         "https://kton.dev/v/pmx/differs",
 }
 
-// buildSteps seals packages/steps/ into a new folder with a throwaway key and returns the folder.
-func buildSteps(t *testing.T) (string, *scope.Revision) {
+// sealedSteps is the shipped, sealed build packages/steps@1/ and its latest revision.
+func sealedSteps(t *testing.T) (string, *scope.Revision) {
 	t.Helper()
-	_, key, err := ed25519.GenerateKey(rand.Reader)
-	need(t, err)
-	src := neutralSource(t, "steps")
-	dir := filepath.Join(t.TempDir(), "steps@1")
-	p, rev, err := scope.BuildTemplates(dir, "steps", "1", filepath.Join(src, "templates"), filepath.Join(src, "queries"), key, scope.Options{})
+	dir := sealedNeutral(t, "steps")
+	p, err := scope.Open(dir)
 	need(t, err)
 	if probs := p.Verify(); len(probs) > 0 {
-		t.Fatalf("steps fails ktonpkg's structural check: %v", probs)
+		t.Fatalf("steps@1 fails ktonpkg's structural check: %v", probs)
 	}
+	rev, _, err := p.Sealed()
+	need(t, err)
 	return dir, rev
 }
 
-// The sources build into a package that passes ktonpkg's check and brings every template and query as written;
+// The sealed build is a package that passes ktonpkg's check and brings every template and query as written;
 // each template signs the predicate the list keeps, and the files name no IRI outside kton.dev and the
 // standard vocabularies the core skeleton already signs under.
 func TestStepsPackage_TheSourcesBuildAndKeepTheIRIsAlreadySigned(t *testing.T) {
-	_, rev := buildSteps(t)
+	_, rev := sealedSteps(t)
 	ts, err := rev.Templates()
 	need(t, err)
 	if len(ts) != len(stepsPredicates) {
@@ -126,7 +123,7 @@ func TestStepsPackage_SharedTemplatesAreTheCoresAndTheRecordersByteForByte(t *te
 // holds no own describes, the package's signs. Every step word signs, and a required field is required.
 func TestStepsPackage_InstallsBesideTheSkeletonAndSignsEveryStepWord(t *testing.T) {
 	ctx := context.Background()
-	dir, _ := buildSteps(t)
+	dir, _ := sealedSteps(t)
 	n := newNeutralRepo(t, "")
 	need(t, os.Remove(filepath.Join(n.r.Root, ".kton", "templates", "rationale.json")))
 	raw := n.r.Config(t).Raw

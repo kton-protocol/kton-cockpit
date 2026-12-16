@@ -29,9 +29,14 @@ import (
 // packages/<name>/, and beside them the sealed build packages/<name>@1/, read from the repository as committed.
 var neutralPackages = []string{"threads", "decisions", "lane", "member"}
 
+// sealedPackages are the neutral packages and steps@1 (ADR-037, SPEC §8.12): every sealed build kton-cockpit
+// ships in packages/. steps keeps predicates outside https://kton.dev/v/steps/ (the IRIs already signed), so it is
+// not one of neutralPackages, which every neutral repository installs.
+var sealedPackages = append(append([]string(nil), neutralPackages...), "steps")
+
 // neutralLatest is each package's latest sealed revision: a changed source is a new revision of the same package,
 // built into the same folder (as listen@1 gained its revision 2), so the package id an operator allowed stays.
-var neutralLatest = map[string]string{"threads": "3", "decisions": "2", "lane": "1", "member": "1"}
+var neutralLatest = map[string]string{"threads": "3", "decisions": "2", "lane": "1", "member": "1", "steps": "1"}
 
 // packageKey is the key id of the kton-cockpit package key, which seals listen@1 and these packages.
 const packageKey = "f0e3240cff7089ab"
@@ -424,7 +429,7 @@ func need(t *testing.T, err error) {
 // the templates, queries and controls its sources hold, byte for byte. Each installs as it is; admitting it stays the operator's
 // --allow, as for listen@1 (SPEC §8.1).
 func TestNeutralPackages_TheSealedBuildsAreTheSourcesSealedWithThePackageKey(t *testing.T) {
-	for _, name := range neutralPackages {
+	for _, name := range sealedPackages {
 		p, err := scope.Open(sealedNeutral(t, name))
 		need(t, err)
 		if probs := p.Verify(); len(probs) > 0 {
@@ -514,7 +519,7 @@ func TestNeutralPackages_TheSealedBuildsAreTheSourcesSealedWithThePackageKey(t *
 	r := testrepo.New(t)
 	r.Use(t)
 	c := cockpit.New(cockpit.Start{})
-	for _, name := range neutralPackages {
+	for _, name := range sealedPackages {
 		inst, err := workflowmod.Install(context.Background(), c, workflowmod.InstallRequest{Path: sealedNeutral(t, name)})
 		if err != nil || inst.Allowed {
 			t.Fatalf("install %s@1 without --allow: want it installed, not admitted: %+v %v", name, inst, err)
