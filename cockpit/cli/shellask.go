@@ -403,7 +403,7 @@ func printAnswer(ctx context.Context, cfg *config.Config, out *cockpit.AskResult
 			fmt.Printf("%s  %-8s %s\n", graphicOnly(cliargs.ID(f.ID)), graphicOnly(tier[f.ID]), graphicOnly(cmd))
 		}
 	case "reproductions":
-		fmt.Printf("↻%d — %d independent verified signer(s) produced these bytes\n", out.VerifiedSigners, out.VerifiedSigners)
+		fmt.Printf("↻%d — %d distinct verified signer(s) produced these bytes\n", out.VerifiedSigners, out.VerifiedSigners)
 		for _, f := range out.Fotons {
 			fmt.Printf("  %s  %s\n", graphicOnly(cliargs.ID(f.ID)), graphicOnly(tier[f.ID]))
 		}

@@ -259,7 +259,7 @@ func TestSparql_TheExamplesAnswerOverAFixture(t *testing.T) {
 				t.Errorf("want both descriptions from the nanopublication graphs: %+v", a)
 			}
 		}},
-		{"Files that two independent signers produced", nil, func(t *testing.T, a *cockpit.SparqlAnswer) {
+		{"Files that two distinct signers produced", nil, func(t *testing.T, a *cockpit.SparqlAnswer) {
 			if len(a.Rows) != 1 || a.Rows[0]["file"] != o(f.out) || a.Rows[0]["path"] != "data/out.csv" {
 				t.Errorf("want out.csv: %v", a.Rows)
 			}

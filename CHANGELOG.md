@@ -257,6 +257,9 @@
 - **`cockpit/defaults`** stays for one release with its import list unchanged, for embedders; the catalog is the
   source of what a build holds. Then it goes.
 
+- **`ask reproductions` says "distinct", as plankton does** (was "independent verified signer(s)"); the guide's
+  heading in `docs/sparql.md` and its example test say "two distinct signers". Wording only.
+
 - **asif** (MH 15.12., ADR-014, SPEC §10.4): the cockpit's tool shim is called asif. The dispatcher is
   `cockpit asif serve`, the binary `cockpit-asif` (`cmd/cockpit-asif`; no release or install script built
   `cmd/cockpit-shim`, so the directory moved with the name), the Go package `cockpit/asif` (was
