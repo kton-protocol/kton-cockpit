@@ -64,6 +64,8 @@ export interface AttachHost {
   };
   /** the time now (ms), for the closed windows' heartbeats */
   now?(): number;
+  /** the time between two looks at closed windows' terminals (kton.sessions.orphanLookSeconds); default SWEEP_MS */
+  lookMs?(): number;
   /** End this window's own attach terminal process (started in this activation) and its client, as the window closes. */
   endOwn?(pid: number, session: string, start?: string): "ended" | "gone" | "other";
   /** Whether a recorded attach terminal's process still runs that session's attach line (the start time, when recorded, the same). */
@@ -278,7 +280,7 @@ export class SessionTerminals {
     const rec = this.host.records;
     if (!rec?.earlier || !this.adoptionOver) return;
     const t = this.host.now?.() ?? Date.now();
-    if (!now && this.sweptAt !== undefined && t - this.sweptAt < SWEEP_MS) return;
+    if (!now && this.sweptAt !== undefined && t - this.sweptAt < (this.host.lookMs?.() ?? SWEEP_MS)) return;
     this.sweptAt = t;
     for (const e of rec.earlier()) {
       const { from, key: session, value: r } = e;

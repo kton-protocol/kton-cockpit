@@ -122,6 +122,8 @@ export interface WorkbenchConfig {
   readonly hostName?: string;
   /** kton.sessions.bringForward: the lane names whose terminal opens at once when they get a message (instead of a toast) */
   readonly bringForward?: readonly string[];
+  /** kton.sessions.orphanLookSeconds: how often what a closed window left is looked at again (default 60) */
+  readonly orphanLookSeconds?: number;
   /** the cockpit as the transport runs it (kton.cockpit.path, the window's folder): a session's terminal runs `<it> session attach <name>` */
   readonly cockpit?: { readonly executable: string; readonly cwd: string; readonly env?: Readonly<Record<string, string>> };
   /**
@@ -369,6 +371,7 @@ export class Workbench {
           folder: () => this.cfg.cockpit?.cwd,
           ...(host.sessionChatHere ? { chatHere: host.sessionChatHere.bind(host) } : {}),
           busy: (session: string) => this.sessionBusy(session),
+          lookMs: () => this.orphanLookMs(),
           ...(host.sampleActivity ? { sampleActivity: host.sampleActivity.bind(host) } : {}),
         },
         () => this.identity.hintName,
@@ -395,6 +398,7 @@ export class Workbench {
           host.log(l);
         },
         ...(host.windowMark !== undefined ? { window: host.windowMark } : {}),
+        lookMs: () => this.orphanLookMs(),
         ...(host.attachRecords ? { records: host.attachRecords } : {}),
         ...(host.attachTerminalRuns ? { terminalRuns: host.attachTerminalRuns.bind(host) } : {}),
         ...(host.endOwnAttach ? { endOwn: host.endOwnAttach.bind(host) } : {}),
@@ -1415,6 +1419,12 @@ export class Workbench {
   }
   private surfaceLabel(): string {
     return this.surfaceChoices().find((c) => c.surface.name === this.surface)?.shown ?? this.surface;
+  }
+
+  /** How often what a closed window left is looked at again (kton.sessions.orphanLookSeconds, at least 1 s; default 60 s). */
+  private orphanLookMs(): number {
+    const s = this.cfg.orphanLookSeconds;
+    return typeof s === "number" && Number.isFinite(s) && s >= 1 ? s * 1000 : 60_000;
   }
 
   /** Whether a session's row in a session tree says it is busy (the busy column, or the state busy): the first sign of a turn. */

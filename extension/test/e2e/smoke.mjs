@@ -2877,7 +2877,7 @@ if (seed.w?.proposal && selected("W")) {
     }
   });
 
-  await step("W", 25, "a session opened in a tab (session open, kton-cockpit #613): on a row of a tree that names its session column, the inline Open conversation opens it in a tab in this window (code-server: never a browser tab); a refused open says why in the refusal words and leaves nothing taken; an open takes the session as this window, opens a terminal tab titled with it, and the row says open in a tab here; closing the tab hands it back (handover --wait-pid with the tab's process, then release) and the status bar says how many posts waited; the rows are read again after the hand back, every act and the tab's end are logged, and a reload with a tab open ends the tab's process, hands it back and releases the take (four faults from a real window)", async () => {
+  await step("W", 25, "a session opened in a tab (session open, kton-cockpit #613): on a row of a tree that names its session column, the inline Open conversation opens it in a tab in this window (code-server: never a browser tab); a refused open says why in the refusal words and leaves nothing taken; an open takes the session as this window, opens a terminal tab titled with it, and the row says open in a tab here; closing the tab hands it back (handover --wait-pid with the tab's process, then release) and the status bar says how many posts waited; the rows are read again after the hand back, every act and the tab's end are logged, and after a reload with a tab open the tab is adopted when it reconnects, else ended as a closed window's after two idle looks and handed back (four faults from a real window)", async () => {
     const pkg = await nbsListed();
     const tree = pkg?.compositions?.find((c) => c.name === "surface-tree");
     if (!pkg?.allowed || tree?.options?.tree?.bySurface !== "name") return void console.log("skipped W.25: this cockpit's ui list doesn't carry tree.bySurface");
@@ -3007,8 +3007,11 @@ if (seed.w?.proposal && selected("W")) {
       // fault 2: every act and the tab's end are in the window log
       const acts = winLog();
       for (const re of [/session core-1: taken as \S+/, /session core-1: the tab runs as process \d+/, /session core-1: the tab was closed \(exit [^,]+, \d+ s open\)/, /session core-1: handed back to tmux \(after process \d+\)/, /session core-1: released \(2 kept wakes follow\)/]) check(re.test(acts), `the window log has ${re.source.replace(/\\/g, "")}`);
-      // fault 3: a reload with the tab open (a tab is not restored; its program keeps running in the pty host): the next start ends
-      // the process it left (its command line still names the conversation), hands the session back after it and releases the take
+      // fault 3: a reload with the tab open. The shell never ends a process of an earlier activation at once: a reload that reconnects
+      // the tab's terminal adopts it (the take kept, the row still open in a tab here; closing it then hands it back as usual); one
+      // that does not leaves a closed window's conversation, which the next start ends after the adoption window and two idle looks
+      // (kton.sessions.orphanLookSeconds is 1 here, so the looks come with the polls), then hands back and releases. A closing
+      // window that finished its own hand back (its tab closed before it went) is the third outcome.
       writeFileSync(rowsFile, rowsBefore);
       rmSync(slog, { force: true });
       await pickOpen();
@@ -3023,19 +3026,28 @@ if (seed.w?.proposal && selected("W")) {
       rmSync(slog, { force: true });
       await page.reload();
       await status().getByText(/surface: all/).first().waitFor({ timeout: PT(120000) });
-      await waitFor("the hand back of what the reload left", async () => logLines().includes("session release core-1"), PT(60000));
-      // the closing window may hand it back itself (its tab closes) and the next start does it again while the take still shows
-      // held (this stand-in tree keeps showing it held, the module's would not): the session is handed back after the tab's process,
-      // the take is released, and nothing else is asked
-      const left = logLines();
       const handedBack = `session handover core-1 --wait-pid ${pid}`;
-      check(left.includes(handedBack) && left.includes("session release core-1") && left.every((l) => l === handedBack || l === "session release core-1"), "after the reload the session was handed back after the tab's process, and the take released", [handedBack, "session release core-1"], left);
-      // the process does not outlive the reload: the next start says it ended it or found it gone, or the closing window says it
-      // ended it; or the closing window handed back itself, which it does only once its terminal closed (a closing window's last
-      // log lines may be lost, its calls to the module are not)
-      const endedSaid = new RegExp(`session core-1: (the tab process ${pid} a reload left was (ended|gone already)|the window closes: its tab process ${pid} was ended)`).test(winLog());
-      const closedFirst = !new RegExp(`session core-1: the tab process ${pid} a reload left`).test(winLog()) && left.includes(handedBack);
-      check(endedSaid || closedFirst, `the tab process ${pid} did not outlive the reload (the window log says so, or the closing window handed back after its terminal closed)`, "ended, gone, or handed back by the closing window", { endedSaid, closedFirst });
+      const adopted = `session core-1: conversation, process ${pid}: alive, reconnected in this window: adopted`;
+      const ending = `session core-1: idle 2 of 2: ending (process ${pid})`;
+      // the 30 s adoption window, two samples 5 s apart per look, and two looks a poll apart
+      await waitFor("the reload's outcome: adopted, ended as a closed window's, or handed back by the closing window", async () => winLog().includes(adopted) || (winLog().includes(ending) && logLines().includes("session release core-1")) || (logLines().includes(handedBack) && logLines().includes("session release core-1")), PT(180000));
+      const after = winLog();
+      if (after.includes(adopted)) {
+        check(!logLines().includes("session release core-1"), "adopted after the reload: the take is kept (nothing released)", "no release", logLines());
+        await waitFor("the row still open in a tab here", async () => (await rowCount("open in a tab here")) >= 1, PT(30000));
+        check(true, "the adopted tab's row says open in a tab here");
+        await closeEditors();
+        await waitFor("the hand back of the adopted tab", async () => logLines().includes("session release core-1"), PT(30000));
+        check(logLines().includes(handedBack), "closing the adopted tab hands it back after its process, then releases", [handedBack, "session release core-1"], logLines());
+      } else if (after.includes(ending)) {
+        check(after.includes(`session core-1: idle 1 of 2 (process ${pid}): looked at again later`), "a closed window's conversation: idle 1 of 2 first");
+        check(after.includes(`session core-1: ended a conversation left by a closed window (process ${pid}), handed back`), "then ended and handed back");
+        const left = logLines();
+        check(left.includes(handedBack) && left.includes("session release core-1"), "handed back after its process, and the take released", [handedBack, "session release core-1"], left);
+      } else {
+        const left = logLines();
+        check(left.includes(handedBack) && left.includes("session release core-1"), "the closing window handed it back itself (its tab closed before it went)", [handedBack, "session release core-1"], left);
+      }
       writeTree();
     } finally {
       writeFileSync(rowsFile, rowsBefore);

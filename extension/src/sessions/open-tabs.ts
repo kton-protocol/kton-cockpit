@@ -69,6 +69,8 @@ export interface TabHost {
   sampleActivity?(pid: number): ActivitySample | undefined;
   /** wait (ms); default a timer */
   wait?(ms: number): Promise<void>;
+  /** the time between two looks at a closed window's conversations (kton.sessions.orphanLookSeconds); default SWEEP_MS */
+  lookMs?(): number;
   /** this window's activation: a record of another one is an earlier window's */
   readonly window?: string;
   /** Whether a recorded process still runs its conversation (`mark` among its words; the start time, when recorded, the same): never ends it. */
@@ -446,7 +448,7 @@ export class OpenTabs {
     const rec = this.host.records;
     if (!rec?.earlier || !this.adoptionOver || this.sweeping) return;
     const t = this.now();
-    if (!now && this.sweptAt !== undefined && t - this.sweptAt < SWEEP_MS) return;
+    if (!now && this.sweptAt !== undefined && t - this.sweptAt < (this.host.lookMs?.() ?? SWEEP_MS)) return;
     this.sweptAt = t;
     this.sweeping = true;
     let moved = false;

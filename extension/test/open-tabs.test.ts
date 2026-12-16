@@ -10,7 +10,7 @@ import { SESSION_OPEN_UNAVAILABLE, cockpitHasSessionOpen, type Outcome, type Ses
 
 const OPENED: SessionOpened = { dir: "/work/lane-a", id: "c0ffee", program: "agent", args: ["--resume", "c0ffee"] };
 
-function fake(over: Partial<{ open: Outcome<SessionOpened>; release: Outcome<unknown>; records: TabRecords; ends: Record<number, Ended>; chat: "window" | "throws" | ChatWindow; chatPid: number | undefined; adopt: boolean; take: Outcome<unknown>; handover: Outcome<unknown> | "throws"; dirs: Record<string, string>; info: boolean; web: boolean; folder: string; chatHere: "ok" | "throws"; window: string; states: Record<number, "runs" | "gone" | "other">; reconnect: number[]; files: Record<string, TabRecords>; alive: Record<string, string>; closing: string[]; busy: string[]; samples: Array<ActivitySample | undefined> }> = {}) {
+function fake(over: Partial<{ open: Outcome<SessionOpened>; release: Outcome<unknown>; records: TabRecords; ends: Record<number, Ended>; chat: "window" | "throws" | ChatWindow; chatPid: number | undefined; adopt: boolean; take: Outcome<unknown>; handover: Outcome<unknown> | "throws"; dirs: Record<string, string>; info: boolean; web: boolean; folder: string; chatHere: "ok" | "throws"; window: string; states: Record<number, "runs" | "gone" | "other">; reconnect: number[]; files: Record<string, TabRecords>; alive: Record<string, string>; closing: string[]; busy: string[]; samples: Array<ActivitySample | undefined>; lookMs: number }> = {}) {
   const calls: string[] = [];
   const c: SessionTabCalls = {
     sessionTake: async (node, as) => (calls.push(`take ${node} --as ${as}`), over.take ?? { ok: true, value: { take: "t1", node, by: as, since: "now" } }),
@@ -66,6 +66,7 @@ function fake(over: Partial<{ open: Outcome<SessionOpened>; release: Outcome<unk
     },
     ...(over.busy ? { busy: (session: string) => (calls.push(`busy? ${session}`), (over.busy as string[]).includes(session)) } : {}),
     wait: async (ms: number) => void calls.push(`wait ${ms}`),
+    ...(over.lookMs !== undefined ? { lookMs: () => over.lookMs as number } : {}),
     ...(over.samples ? { sampleActivity: (pid: number) => (calls.push(`sample ${pid}`), (over.samples as Array<ActivitySample | undefined>).shift()) } : {}),
     ...(over.window !== undefined ? { window: over.window } : {}),
     processState: (pid, mark, start) => (checked.push(`${pid} ${mark}${start !== undefined ? ` @${start}` : ""}`), over.states?.[pid] ?? "gone"),
@@ -872,4 +873,16 @@ test("closed window's conversation: two samples 5 s apart decide each look; a ch
   assert.ok(f.logs.includes("session s-x: idle 2 of 2: ending (process 9640)"));
   assert.deepEqual(f.ended, ["9640 c0ffee"]);
   assert.ok(f.calls.includes("handover s-x --wait-pid 9640") && f.calls.includes("release s-x"));
+});
+
+test("closed window's conversation: the look interval follows the setting (kton.sessions.orphanLookSeconds)", async () => {
+  const files: Record<string, TabRecords> = { gone: { "s-y": { pid: 9640, mark: "c0ffee" } } };
+  const f = fake({ window: "now", files, states: { 9640: "runs" }, alive: { gone: OLD }, lookMs: 1000 });
+  const held = new Map([["s-y", { by: "window-a", state: "held" }]]);
+  await f.ct.releaseStale(held);
+  await f.ct.sweepClosed(held);
+  assert.deepEqual(f.ended, [], "within the interval: no second look");
+  f.tick(1);
+  await f.ct.sweepClosed(held);
+  assert.deepEqual(f.ended, ["9640 c0ffee"], "1 s later: the second idle look ends it");
 });
