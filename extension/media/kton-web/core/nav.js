@@ -105,10 +105,37 @@ export function claimsOf(G, id) {
     return out;
 }
 
-export function claimMatch(c, pred, value) {
+export function claimMatch(c, pred, value, fields) {
     const okP = !pred || (c.role || "").toLowerCase().includes(pred.toLowerCase());
     const okV = !value || (c.text || "").toLowerCase().includes(value.toLowerCase());
-    return okP && okV;
+    return okP && okV && fieldsMatch(c, fields);
+}
+
+/**
+ * A claim's object fields: the kernel graph keeps them as `fields`; a graph built elsewhere (a host's
+ * {graph}) may only have the text the kernel renders from them, "k: v, k: v", which is read back.
+ */
+export function claimFields(c) {
+    if (c.fields) return c.fields;
+    const f = {};
+    for (const part of (c.text || "").split(", ")) {
+        const m = /^([\w-]+): (.+)$/.exec(part);
+        if (!m) return {}; // a sentence, not rendered fields
+        f[m[1]] = m[2];
+    }
+    return f;
+}
+
+/**
+ * `fields` is a list of alternatives; a claim matches when one alternative holds: every key in it
+ * has one of the listed values, or, for "*", any value. No list matches every claim. This is how a
+ * question states a reader rule as data (kton SPEC §9: a reproduces claim counts only with a level,
+ * and at L1 only with a normalizer).
+ */
+export function fieldsMatch(c, fields) {
+    if (!fields || !fields.length) return true;
+    const f = claimFields(c);
+    return fields.some((alt) => Object.entries(alt).every(([k, v]) => (v === "*" ? !!f[k] : [].concat(v).includes(f[k]))));
 }
 
 /** Existence / absence over fotons - the coverage and worklist primitive. */
