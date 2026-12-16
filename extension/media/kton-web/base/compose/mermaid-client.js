@@ -1,12 +1,12 @@
 // The composition frame's side of the sandboxed Mermaid frame (VERTICLE-HOSTS §13, H12).
 // One hidden <iframe sandbox="allow-scripts"> (no allow-same-origin: an opaque origin) loads
-// ../mermaid/frame.html, the only frame with style-src 'unsafe-inline'. It gets a MessagePort once; all
+// mermaid/frame.html, the only frame with style-src 'unsafe-inline'. It gets a MessagePort once; all
 // requests and answers then go over that port, so no origin is trusted afterwards. The handoff itself has to
 // use targetOrigin "*": an opaque-origin frame cannot be named (C1.5 v3: the one "*" the contract allows; it
 // carries only the port, and the frame takes the first port and ignores every later window message).
 //   renderMermaid(source) → {svg, width, height, labels, foreignObjects}   (mermaid/frame.js)
 // A host names where its Mermaid frame lives with <meta name="kton-mermaid-frame" content="…"> (VS Code:
-// 127.0.0.1 via asExternalUri, H13); otherwise it is ../mermaid/frame.html beside core/.
+// 127.0.0.1 via asExternalUri, H13); otherwise it is mermaid/frame.html at the repository root.
 
 let port = null;
 let ready = null;
@@ -26,7 +26,7 @@ function start() {
     // A host may name where its Mermaid frame lives (the VS Code host must: a webview's resource URLs cannot
     // be iframe targets); otherwise it sits beside the composition files.
     const named = document.querySelector('meta[name="kton-mermaid-frame"]')?.getAttribute("content");
-    f.src = named || new URL("../mermaid/frame.html", import.meta.url).href;
+    f.src = named || new URL("../../mermaid/frame.html", import.meta.url).href;
     const timer = setTimeout(() => reject(new Error("the Mermaid frame did not load")), 30000);
     f.addEventListener("load", () => {
       const ch = new MessageChannel();

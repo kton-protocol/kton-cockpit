@@ -3,6 +3,9 @@
   "title": "Provenance graph",
   "about": "The verified graph of one or more registries: fotons, files and claims, who signed what, lineage in both directions, facets by participant and type.",
   "entry": "viewers/graph/index.html",
+  "config": {
+    "profiles": "{<name>: a profile patch over full} - the presets ?view=<name> and kton:set {view} may name, beside the built-in full and extension (base/graph/profile.js)"
+  },
   "frame": "leaf",
   "module": null,
   "requires": [
@@ -118,7 +121,7 @@
     }
   },
   "handover": {
-    "v3": "a frame with no data address: kton:ready, then kton:request {cap: 'graph@1'} after the first kton:set (core/leaf.js pattern; tests/shell/leaf.html plays the host)",
+    "v3": "a frame with no data address: kton:ready, then kton:request {cap: 'graph@1'} after the first kton:set (base/compose/leaf.js pattern; tests/shell/leaf.html plays the host)",
     "static": "?union=<url>[,<url>…] with sibling keys.json and names.json, ?packages=<url> (admitted packages' build keys; beside cockpit show's /data/union.json it is found by itself), ?graph=<url>, ?select=<endpoint>: the open-web pages"
   }
 }

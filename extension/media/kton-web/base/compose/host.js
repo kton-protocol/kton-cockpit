@@ -9,7 +9,7 @@
  *
  * Two rules keep this from becoming a mess.
  *
- * ONE STATE. The URL already carries focus, perspective, facets and source (core/viewstate.js).
+ * ONE STATE. The URL already carries focus, perspective, facets and source (base/graph/viewstate.js).
  * A message does not introduce a second model: it hands over the same state object, the viewer
  * applies it, and the URL follows. So a host-driven view can still be copied out of the address
  * bar and pasted into a ticket, and a reload lands where the host put it.

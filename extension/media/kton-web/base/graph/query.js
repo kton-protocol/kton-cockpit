@@ -14,7 +14,7 @@
  *   where   what to keep        [{has|lacks: {pred, value?}} | {attr: {name, in: [...]}}]
  *   as      what shape          'cone' | 'list' | 'count' | 'card'
  *
- * `walk` follows the same adjacency the compass and the graph walk (core/nav.js); `where` reads the
+ * `walk` follows the same adjacency the compass and the graph walk (base/graph/nav.js); `where` reads the
  * claim axis. Nothing here renders, and nothing here is special-cased by id.
  *
  * What it deliberately does NOT have: joins, arbitrary nesting, negation of a whole clause,

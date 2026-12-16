@@ -1,5 +1,5 @@
 // The VS Code host of a composition (C1.5 v3, VERTICLE-HOSTS §11–16). The webview runs kton-web's
-// renderer (core/compose.js, vendored) inside its composition frame; this side answers kton:request and
+// renderer (base/compose/compose.js, vendored) inside its composition frame; this side answers kton:request and
 // performs intents. No VS Code here, so it is unit-tested; src/composition/panel.ts puts it in a webview.
 //
 // A frame is untrusted. A request is answered only for a use of the plan this host made, with that use's
@@ -13,7 +13,7 @@
 // arrives as {intent: {id, kind, …}}; (c) a page viewer asks query@1 {input}: the host maps it to the installed
 // package's named query through the slot entry and binds it from the closed set; (d) product@1 {hash} is
 // answered like content@1; (e) graph@1 is {records, keys, names, attested?} (not provided yet: refused).
-import { bindVars, typedTerm, varValuesOf } from "../../media/kton-web/core/ktonpkg-mirror/plan.js";
+import { bindVars, typedTerm, varValuesOf } from "../../media/kton-web/base/plan/plan.js";
 import type { Control, Loaded } from "../packages/model.js";
 import type { BoundTerm } from "../transport/port.js";
 import { parsePickArtifact, type PickDecl } from "../ui/evidence.js";

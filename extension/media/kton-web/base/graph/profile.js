@@ -54,17 +54,10 @@ const EXTENSION = {
 };
 
 /**
- * A model development (pmx): what the Metworx demo worked out. Steps named by what the
- * modeler wrote, statements folded into their steps (marks as badges, rationale as notes), only the
- * files several steps share; the layout puts the parent-step tree inside the data flow.
+ * The mechanism's presets: everything on, and the editor's. A domain's own presets (pmx's, say) are
+ * its view configuration's, under viewers.graph.profiles, and are passed in (ADR-001 step 5).
  */
-const PMX = {
-    node:   { label: "description", tooltip: true },
-    graph:  { hide: ["claim", "source:code", "source:single-use"], layout: "auto", outputs: "auto", notes: "auto",
-              recorded: "hide", start: "lineage" },
-};
-
-export const PRESETS = { full: FULL, extension: EXTENSION, pmx: PMX };
+export const PRESETS = { full: FULL, extension: EXTENSION };
 
 const isObj = (x) => x && typeof x === "object" && !Array.isArray(x);
 
@@ -84,7 +77,7 @@ function merge(a, b) {
  * Unknown preset names and unparsable JSON fall back to full and say so in `.problems`, rather
  * than throw: a host with a typo still gets a working viewer, and is told.
  */
-export function resolveProfile(spec) {
+export function resolveProfile(spec, { profiles = {} } = {}) {
     const problems = [];
     let s = spec;
     if (typeof s === "string") {
@@ -94,12 +87,13 @@ export function resolveProfile(spec) {
     }
     if (!isObj(s)) s = {};
     const name = s.preset || "full";
-    let base = PRESETS[name];
-    if (!base) { problems.push(`no preset "${name}" (have: ${Object.keys(PRESETS).join(", ")})`); base = {}; }
+    const all = { ...PRESETS, ...(isObj(profiles) ? profiles : {}) };
+    let base = all[name];
+    if (!isObj(base)) { problems.push(`no preset "${name}" (have: ${Object.keys(all).join(", ")})`); base = {}; }
     const { preset, ...over } = s;
     // every preset is a patch over FULL, so a profile always has every key
     const p = merge(merge(FULL, base), over);
-    p.preset = PRESETS[name] ? name : "full";
+    p.preset = isObj(all[name]) ? name : "full";
     p.actions = (Array.isArray(p.actions) ? p.actions : []).filter((a) => a && a.id)
         .map((a) => ({ id: String(a.id), label: String(a.label || a.id), on: a.on || "both" }));
     p.problems = problems;
@@ -107,8 +101,8 @@ export function resolveProfile(spec) {
 }
 
 /** Apply a change on top of a resolved profile (a host or a guide adjusting one thing). */
-export function adjustProfile(current, change) {
-    if (typeof change === "string" || (isObj(change) && change.preset)) return resolveProfile(change);
+export function adjustProfile(current, change, opts = {}) {
+    if (typeof change === "string" || (isObj(change) && change.preset)) return resolveProfile(change, opts);
     const { preset, problems, ...cur } = current;
-    return resolveProfile({ ...merge(cur, change || {}), preset });
+    return resolveProfile({ ...merge(cur, change || {}), preset }, opts);
 }

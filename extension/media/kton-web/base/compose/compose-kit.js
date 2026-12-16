@@ -1,8 +1,8 @@
-// The kit a composition hands every viewer module as ctx.kit (core/compose.js), so a viewer module imports
+// The kit a composition hands every viewer module as ctx.kit (base/compose/compose.js), so a viewer module imports
 // nothing and its pinned tree (viewer.json + module) covers all of its code. Plain ES module.
 //   esc, markdown, termText, sha256Hex(ArrayBuffer), mermaid(source) → {svg, …} (sandboxed frame, mermaid.js)
 
-import { termText } from "./ktonpkg-mirror/sparql.js";
+import { termText } from "../plan/sparql.js";
 import { renderMermaid } from "./mermaid-client.js";
 
 export function esc(s) {

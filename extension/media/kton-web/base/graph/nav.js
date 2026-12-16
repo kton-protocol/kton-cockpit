@@ -105,10 +105,21 @@ export function claimsOf(G, id) {
     return out;
 }
 
+/**
+ * kton SPEC §9's reader rule: a reproduces claim is well-formed only with its level, and at L1 only
+ * with the normalizer it was compared under. Protocol, not vocabulary, so it is the base's and holds
+ * whatever a view configuration's questions say: an ill-formed reproduction matches nothing here (it
+ * is shown where claims are shown; it is never counted or taken as coverage).
+ */
+export const WELL_FORMED_REPRODUCES = [{ level: ["L0", "L2"] }, { level: "L1", normalizer: "*" }];
+const REPRODUCES = /(^|[/#-])reproduces$/i;
+
 export function claimMatch(c, pred, value, fields) {
+    if (c.verified === false) return false;   // a claim the kernel refused answers no question (kton-review on #33)
     const okP = !pred || (c.role || "").toLowerCase().includes(pred.toLowerCase());
     const okV = !value || (c.text || "").toLowerCase().includes(value.toLowerCase());
-    return okP && okV && fieldsMatch(c, fields);
+    if (!(okP && okV && fieldsMatch(c, fields))) return false;
+    return !REPRODUCES.test(c.role || "") || fieldsMatch(c, WELL_FORMED_REPRODUCES);
 }
 
 /**

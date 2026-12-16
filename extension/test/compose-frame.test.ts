@@ -1,4 +1,4 @@
-// The frame code itself (kton-web's core/compose.js, vendored), not just the host: ctx.request must send each
+// The frame code itself (kton-web's base/compose/compose.js, vendored), not just the host: ctx.request must send each
 // use's own key and must not hand one use another use's answer. The host keyed its answers per use from the
 // start; the frame's query@1 cache was keyed by the query alone, so a second use on the same query never
 // reached the host (the approvals part stayed plain). The stand-in DOM below is the little compose.js needs.
@@ -39,7 +39,7 @@ class El {
 type Req = { cap: string; args: { use: string; options?: unknown }; key: string };
 
 test("compose.js: two uses on one query with the same params ask the host once each, tagged with their own key, and get their own answer", async () => {
-  const { render } = (await import(pathToFileURL(join(process.cwd(), "media", "kton-web", "core", "compose.js")).href)) as {
+  const { render } = (await import(pathToFileURL(join(process.cwd(), "media", "kton-web", "base", "compose", "compose.js")).href)) as {
     render: (root: unknown, plan: unknown, host: unknown, state: unknown, onState: unknown, mods: unknown) => unknown;
   };
   const use = (id: string, options: Record<string, unknown>) => ({
@@ -77,7 +77,7 @@ test("compose.js: two uses on one query with the same params ask the host once e
 });
 
 test("compose.js (kton-web 05519b9): an act's tip from the plan is its button's title, as plain text; none, an empty one or a non-string leaves the button without a title", async () => {
-  const { render } = (await import(pathToFileURL(join(process.cwd(), "media", "kton-web", "core", "compose.js")).href)) as {
+  const { render } = (await import(pathToFileURL(join(process.cwd(), "media", "kton-web", "base", "compose", "compose.js")).href)) as {
     render: (root: unknown, plan: unknown, host: unknown, state: unknown, onState: unknown, mods: unknown) => unknown;
   };
   const acts = [

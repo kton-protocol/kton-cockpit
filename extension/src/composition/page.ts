@@ -14,7 +14,7 @@ export interface PageUris {
   readonly cspSource: string;
   /** the vendored viewers/compose/frame.js */
   readonly frame: string;
-  /** the vendored core/compose.css */
+  /** the vendored base/style/compose.css */
   readonly css: string;
   /** the workbench's look (media/workbench/design): its stylesheet, loaded after compose.css, and the frame decorator */
   readonly design?: { readonly css: string; readonly js?: string };
