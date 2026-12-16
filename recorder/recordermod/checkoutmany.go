@@ -13,7 +13,8 @@ import (
 // Several steps in one act (COVERAGE T24): `checkout <foton> <foton>…` brings them in the order given, one
 // commit each, as if one check-out followed the other; but every clash is decided before anything is written.
 // A clash is a file here that differs from what a step recorded, or a file an earlier step of this act brings
-// with other bytes (said as a clash with that step). --take P and --keep P decide per step as in one check-out,
+// with other bytes (said as a clash with that step). Every step's files are then fetched in one act
+// (Cockpit.FetchFotons): a refusal on the way writes nothing of any step. --take P and --keep P decide per step as in one check-out,
 // in every step of the act that has P. --dry-run says, for every file, whose it becomes, and writes nothing.
 //
 // --as-version-of <my foton> (T25) records the one brought step as a version of mine: after the check-out, the
@@ -131,7 +132,8 @@ func checkoutMany(ctx context.Context, c *cockpit.Cockpit, ids []string, o *opts
 	return nil
 }
 
-// bringMany writes what preflight said: refused while a clash is undecided, else each step's check-out in turn.
+// bringMany writes what preflight said: refused while a clash is undecided, else every step's files in one
+// fetch (bring: all or nothing), then each step's manifest entries and its own commit, in the order given.
 func bringMany(ctx context.Context, c *cockpit.Cockpit, root string, plans []*plan, o *opts, ans *manyAnswer) error {
 	for _, u := range ans.NotRead {
 		fmt.Printf("%s; a step it holds that these rest on is not brought\n", notReadLine(u))
@@ -139,19 +141,11 @@ func bringMany(ctx context.Context, c *cockpit.Cockpit, root string, plans []*pl
 	if ans.undecided != "" {
 		return fmt.Errorf("%s", ans.undecided)
 	}
+	each := make([]*opts, len(plans))
 	for i, p := range plans {
-		if err := apply(ctx, c, root, p, only(o, p), "checkout"); err != nil {
-			if i > 0 {
-				var done []string
-				for _, q := range plans[:i] {
-					done = append(done, short(q.root.ID))
-				}
-				return fmt.Errorf("%w\n(brought before it, each in its own commit: %s; checkout --remove puts one back)", err, strings.Join(done, ", "))
-			}
-			return err
-		}
+		each[i] = only(o, p)
 	}
-	return nil
+	return bring(ctx, c, root, plans, each, "checkout")
 }
 
 // only is o with the --take and --keep that name a file of p: what decides p's clashes.
