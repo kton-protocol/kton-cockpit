@@ -225,7 +225,8 @@ rather than depending on someone remembering; `TestKernel_TheBinariesAreTheKerne
 asserts it. That check exists because the alternative kept happening: a moving kernel, binaries
 left behind, and a symptom that looks like a missing subcommand rather than a stale build.
 
-`COCKPIT_TEST_PLANKTON`/`COCKPIT_TEST_NEKTON` override both and are never second-guessed. Nothing
+`COCKPIT_TEST_PLANKTON`/`COCKPIT_TEST_NEKTON` override both, and `COCKPIT_TEST_KTON` overrides `kton`; an
+override is never second-guessed, and nothing overridden is built. A test from another module sets all three. Nothing
 ever falls back to `$PATH` — see the warning under "The binaries that are still binaries" for why.
 
 One area is behind a build tag, and deliberately so:
