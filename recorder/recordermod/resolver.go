@@ -118,6 +118,10 @@ type Reproduction struct {
 	Result  string    `json:"result"`            // same | differs | could-not-run
 	Differs []string  `json:"differs,omitempty"` // the files whose bytes differ
 	Record  string    `json:"record,omitempty"`  // the rerun's record: the reproduce step, or its foton
+	// Claim is the reproduces or differs claim this is (git: signed about the step); empty for the backend's
+	// own word. Level is a reproduces claim's level.
+	Claim string `json:"claim,omitempty"`
+	Level string `json:"level,omitempty"`
 }
 
 // StoryReader is optional on a Resolver: a backend that keeps a step's words on the step itself (improve)
