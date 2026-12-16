@@ -38,7 +38,8 @@ button:disabled{opacity:.5;cursor:default}
 table{border-collapse:collapse;max-width:100%} td,th{border-bottom:1px solid var(--vscode-panel-border);padding:4px 8px;text-align:left;vertical-align:top} code{font-family:var(--vscode-editor-font-family)}
 label.field{display:block;margin:8px 0} label.field span{display:block} input[type=text],textarea{font:inherit;width:100%;max-width:640px;box-sizing:border-box}
 .error{color:var(--vscode-errorForeground)} .confirm{display:flex;gap:8px;align-items:center;margin:12px 0} .actions{display:flex;gap:8px}
-img.art-img{max-width:100%;border:1px solid var(--vscode-panel-border)} pre.box{white-space:pre-wrap;font-family:var(--vscode-editor-font-family)} .outcome{margin-top:10px;font-weight:600}`;
+img.art-img{max-width:100%;border:1px solid var(--vscode-panel-border)} pre.box{white-space:pre-wrap;font-family:var(--vscode-editor-font-family)} .outcome{margin-top:10px;font-weight:600}
+.warn{color:var(--vscode-editorWarning-foreground,#bf8803)} .nw{white-space:nowrap}`;
 
 
 /** A 64-hex hash is shown as 8 hex (mono, the full value in the tooltip and for a screen reader; a click or Enter copies it). */
@@ -163,6 +164,8 @@ export interface ThreadView {
   readonly error?: string;
   /** "noted by <signer label> · 2 h": who noted the message (muted, under its text) */
   readonly noted?: readonly string[];
+  /** the meta line's " · in branch b, also written by …" (markup from src/ui/writers.ts), only when another key's head came before */
+  readonly alsoWritten?: string;
 }
 
 /** Screen 2: one message, what answered it, and (while open) the answer form. */
@@ -190,7 +193,7 @@ ${view.cannotSign ? `<div class="error" data-testid="cannot-sign">${esc(view.can
   // the thread head: ended, with what its end said (the form is gone then)
   const ended = answers.length ? `<div class="muted" data-testid="ended">Ended · ${esc(answers[0]?.["outcome"] ?? answers[0]?.["text"] ?? "")}</div>` : "";
   const body = `<h1>${esc(row["title"] ?? "Message")}</h1>
-<div class="muted">${esc(kindOf(row["kind"] ?? ""))} · ${esc(row["area"] ?? "")} · from ${esc(signerLabel(row["from"], row["fromTier"]))} · ${esc(row["when"] ?? "")} · <code data-testid="claim-id">${esc(id)}</code></div>
+<div class="muted">${esc(kindOf(row["kind"] ?? ""))} · ${esc(row["area"] ?? "")} · from ${esc(signerLabel(row["from"], row["fromTier"]))} · ${esc(row["when"] ?? "")} · <code data-testid="claim-id">${esc(id)}</code>${view.alsoWritten ? ` ${view.alsoWritten}` : ""}</div>
 ${ended}
 <div class="box" data-testid="message-text">${esc(row["text"] ?? "")}</div>
 ${(view.noted ?? []).map((n) => `<div class="muted" data-testid="noted">${esc(n)}</div>`).join("")}
@@ -475,14 +478,14 @@ export function signDialogPage(title: string, detail: string, person: string, no
 <label class="confirm"><input type="checkbox" id="iknow" data-testid="sign-confirm"> I know I sign this now as ${esc(person)}</label>
 <div class="actions"><button id="sign" type="button" data-testid="sign-button" disabled>Sign</button><button id="cancel" type="button" data-testid="sign-cancel">Cancel</button></div>
 <div class="muted">Enter does not sign. Escape or Cancel closes without signing.</div>
-<div class="outcome" id="outcome" data-testid="sign-outcome" role="status"></div></div>`;
+<div class="outcome" id="outcome" data-testid="sign-outcome" role="status"></div><div id="outcome-note" data-testid="sign-note" hidden></div></div>`;
   const script = `const vscode=acquireVsCodeApi();${COPY_JS}const box=document.getElementById('iknow');const signBtn=document.getElementById('sign');const cancelBtn=document.getElementById('cancel');const out=document.getElementById('outcome');
 box.checked=false;signBtn.disabled=true;cancelBtn.focus();
 box.addEventListener('change',()=>{signBtn.disabled=!box.checked;});
 document.addEventListener('keydown',(e)=>{if(e.key==='Enter'){e.preventDefault();e.stopPropagation();}if(e.key==='Escape'){e.preventDefault();vscode.postMessage({type:'cancel'});}},true);
 signBtn.addEventListener('click',()=>{if(box.checked&&!signBtn.disabled){signBtn.disabled=true;box.disabled=true;cancelBtn.disabled=true;out.textContent='Signing…';out.dataset.state='signing';vscode.postMessage({type:'sign',confirmed:true});}});
 cancelBtn.addEventListener('click',()=>vscode.postMessage({type:'cancel'}));
-window.addEventListener('message',(e)=>{const m=e.data;if(m&&m.type==='outcome'){out.textContent='';String(m.text).split(/((?:https:\\/\\/kton\\.dev\\/o\\/|sha256:)[0-9a-f]{64})/).forEach((t,i)=>{if(i%2===0){out.append(t);return;}const h=document.createElement('span');h.className='hash';h.tabIndex=0;h.setAttribute('role','button');h.title=t;h.dataset.copy=t;h.append('sha256:'+t.slice(-64,-56)+'…');const f=document.createElement('span');f.className='hide';f.textContent=' '+t;h.append(f);out.append(h);});out.dataset.state=m.ok?'signed':'failed';}});`;
+window.addEventListener('message',(e)=>{const m=e.data;if(m&&m.type==='outcome'){out.textContent='';String(m.text).split(/((?:https:\\/\\/kton\\.dev\\/o\\/|sha256:)[0-9a-f]{64})/).forEach((t,i)=>{if(i%2===0){out.append(t);return;}const h=document.createElement('span');h.className='hash';h.tabIndex=0;h.setAttribute('role','button');h.title=t;h.dataset.copy=t;h.append('sha256:'+t.slice(-64,-56)+'…');const f=document.createElement('span');f.className='hide';f.textContent=' '+t;h.append(f);out.append(h);});out.dataset.state=m.ok?'signed':'failed';const n=document.getElementById('outcome-note');if(m.note&&m.note.text){n.textContent=m.note.text;n.className=m.note.tone==='warning'?'warn':'muted';n.hidden=false;}else{n.hidden=true;}}});`;
   return page(title, body, nonce, script, (view ? DIALOG_STYLE : "") + HASH_STYLE);
 }
 

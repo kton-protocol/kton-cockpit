@@ -1,0 +1,4 @@
+# Keys that signed into each scope, its seed included: the scope, the signer (s) and its newest creation time (last).
+PREFIX nk: <https://kton.dev/v/>
+PREFIX dct: <http://purl.org/dc/terms/>
+SELECT ?scope ?s (MAX(?t) AS ?last) WHERE { ?c a nk:Claim ; nk:scope ?scope ; nk:signer ?s . OPTIONAL { ?c dct:created ?t } } GROUP BY ?scope ?s

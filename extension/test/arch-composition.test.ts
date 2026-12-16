@@ -217,7 +217,7 @@ test("readArch: every part is read on its own: a failing query is its own messag
   assert.equal(r.total.ok ? r.total.value : -1, 3);
   assert.deepEqual(r.names, { aa: "Key A" });
   assert.equal(r.version, "cockpit 0.5.13");
-  assert.deepEqual(calls.sort(), ["arch:arch_claims", "arch:arch_predicates", "arch:arch_scope_owners", "arch:arch_scopes", "arch:arch_template_scopes", "arch:arch_template_signers", "arch:arch_templates"]);
+  assert.deepEqual(calls.sort(), ["arch:arch_claims", "arch:arch_predicates", "arch:arch_scope_owners", "arch:arch_scope_signers", "arch:arch_scopes", "arch:arch_template_scopes", "arch:arch_template_signers", "arch:arch_templates"]);
   void H;
 });
 

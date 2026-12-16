@@ -23,7 +23,7 @@ test("title: the title field, else the template in words by the signer; never th
 
 test("meta line: signer, tier, age and scope, the full date in a tooltip; no signature wording for a verified claim", () => {
   const html = page(view());
-  assert.match(html, /data-testid="claim-meta">lab-signer · self · <span title="2026-12-06T12:00:00Z">2 d ago<\/span> · scope demo</);
+  assert.match(html, /data-testid="claim-meta">lab-signer · self · <span title="2026-12-06T12:00:00Z">2 d ago<\/span> · <span class="nw">scope demo<\/span></);
   assert.doesNotMatch(html, /not verified/i);
 });
 

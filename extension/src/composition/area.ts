@@ -95,6 +95,8 @@ export interface ActPath {
   askWarnings?(warnings: readonly string[]): void;
   /** The identity line the cockpit's identity verb gives now (`as <name> · …`), undefined when the window has no two keys to ask about. */
   identityLine?(): Promise<string | undefined>;
+  /** The window's person key and agent key by key id ("" when not known): a branch row counts them as one person. */
+  ownKeys?(): { readonly person: string; readonly agent: string };
   /** The window's person key id and the person tiers: whether an approval counts is decided over them (S6.12). */
   person?(): { readonly keyId: string; readonly personTiers: readonly string[] };
   /** Whether an approval given on one commit still holds at another (read-only git over the mirrors). */
@@ -962,7 +964,7 @@ export class PackagesArea {
       const [l, read, incoming] = await Promise.all([this.t.list(), readArch(this.t), this.incoming.rows()]);
       // templates and queries as the cockpit lists them; a refused listing is an empty one, said in the head's notice
       const line = await this.path.identityLine?.().catch(() => undefined);
-      built = archComposition({ loaded, listing, templates: l.ok ? l.value.templates : [], queries: l.ok ? l.value.queries : [], read, incoming, ...(tab ? { activeTab: tab } : {}), identity: this.path.identityName(), ...(line ? { identityLine: line } : {}), at: new Date() });
+      built = archComposition({ loaded, listing, templates: l.ok ? l.value.templates : [], queries: l.ok ? l.value.queries : [], read, incoming, ...(tab ? { activeTab: tab } : {}), identity: this.path.identityName(), ...(line ? { identityLine: line } : {}), ...(this.path.ownKeys ? { own: this.path.ownKeys() } : {}), at: new Date() });
     } catch (err) {
       this.refuseView(`${PANEL}architecture`, "architecture", label, (err as Error).message);
       return undefined;
