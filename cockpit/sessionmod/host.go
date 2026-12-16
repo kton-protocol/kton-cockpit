@@ -451,17 +451,29 @@ func newID() string {
 }
 
 // noStartEnv set (to anything but "" or "0") marks a cockpit that runs in a window (ui-dryrun 15.12.): it may
-// take, open and release a session, but never starts one, since a tmux server started there lives in the
-// window's container, with its HOME, and ends with it. The host starts the session on its next wake; a wake
-// that comes through the window is kept for it.
+// take, open and release a session, but never starts a tmux server, since one started there lives in the
+// window's container, with its HOME, and ends with it. While the host's server runs (the window reaches it
+// through TMUX_TMPDIR), a start from the window is a new session in that server: it runs on the host, so
+// closing a chat tab hands the lane back to tmux (MH 16.12.: closing leaves the lane running). With no server
+// up, the host starts the session on its next wake; a wake that comes through the window is kept for it.
 const noStartEnv = "KTON_SESSION_NO_START"
 
 func noStart(name string) error {
-	return fmt.Errorf("session.nostart: %s is not started here: this cockpit runs in a window (%s), and only the host starts sessions; a wake there starts it", name, noStartEnv)
+	return fmt.Errorf("session.nostart: %s is not started here: this cockpit runs in a window (%s) and the host's tmux server is not up, so only the host starts it; a wake there starts it", name, noStartEnv)
 }
 
 // NoStart says whether this cockpit must not start sessions (noStartEnv).
 func NoStart() bool { v := os.Getenv(noStartEnv); return v != "" && v != "0" }
+
+// cannotStart says whether a start here is refused: in a window (NoStart) unless the host's tmux server is up,
+// so that the new session runs in it, on the host, and no server is ever started in the window's container.
+func (h *Host) cannotStart() bool {
+	if !NoStart() {
+		return false
+	}
+	_, err := h.tmux("list-sessions")
+	return err != nil
+}
 
 // Start runs the session in its own tmux session, resuming its program session. It refuses a folder that
 // already has conversations the session doesn't know (adopt one, or fresh=true), and a folder the program
@@ -472,7 +484,7 @@ func (h *Host) Start(name string, fresh bool) error {
 	if err != nil {
 		return err
 	}
-	if NoStart() {
+	if h.cannotStart() {
 		return noStart(name)
 	}
 	if st, _ := h.Who(name); st.Running {
@@ -507,8 +519,13 @@ func (h *Host) Start(name string, fresh bool) error {
 func (h *Host) run(name string, s Session, resume bool) error {
 	// every start goes through here (Start, Handover): a cockpit in a window starts nothing (ui-dryrun 15.12.:
 	// the guard in Start alone left the panel's handover starting tmux in the container)
-	if NoStart() {
+	if h.cannotStart() {
 		return noStart(name)
+	}
+	// a live pane of this name is never replaced: a window can't see the host's process ids, so its markers'
+	// pids say nothing there; only a dead pane left from before goes
+	if _, _, up := h.pane(name); up {
+		return fmt.Errorf("session.running: %s runs already in tmux", name)
 	}
 	h.tmux("kill-session", "-t", "="+name) // a dead pane left from before
 	args := []string{"new-session", "-d", "-s", name, "-x", "200", "-y", "50", "-c", s.Dir}
@@ -543,7 +560,7 @@ func (h *Host) Handover(name string, waitPID int) error {
 	if err != nil {
 		return err
 	}
-	if NoStart() { // refuse at once, not after waiting for the panel's process (kton-review #654)
+	if h.cannotStart() { // refuse at once, not after waiting for the panel's process (kton-review #654)
 		return noStart(name)
 	}
 	for i := 0; i < 100 && alive(waitPID); i++ {
