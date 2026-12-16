@@ -60,7 +60,7 @@ const PROPOSALS = [
 ];
 
 /** decisions@1 (its controls and templates) and a lane package that brings the routes and lane queries */
-function packages(lane = true, member = false): Fixture[] {
+function packages(lane = true, member = false, thread = false): Fixture[] {
   const dir = mkdtempSync(join(tmpdir(), "lane-"));
   mkdirSync(join(dir, "queries"));
   writeFileSync(join(dir, "queries", "routes.rq"), "SELECT ?lane ?session WHERE { }");
@@ -71,7 +71,17 @@ function packages(lane = true, member = false): Fixture[] {
   writeFileSync(join(mdir, "queries", "keys.rq"), "SELECT ?person ?key ?keyid ?via ?tier ?by ?note ?when ?link ?back WHERE { }");
   try {
     const decisions = listed(join(process.cwd(), "test", "fixtures", "neutral", "decisions"), "decisions");
-    return [decisions, ...(lane ? [listed(dir, "lane")] : []), ...(member ? [listed(mdir, "member")] : [])];
+    const out = lane ? [decisions, listed(dir, "lane")] : [decisions];
+    if (member) out.push(listed(mdir, "member"));
+    if (thread) {
+      // a threads package whose thread query the dialog's reference check asks
+      const td = mkdtempSync(join(tmpdir(), "thread-"));
+      mkdirSync(join(td, "queries"));
+      writeFileSync(join(td, "queries", "thread.rq"), "SELECT ?c WHERE { }");
+      out.push(listed(td, "threads"));
+      rmSync(td, { recursive: true, force: true });
+    }
+    return out;
   } finally {
     rmSync(dir, { recursive: true, force: true });
     rmSync(mdir, { recursive: true, force: true });
@@ -79,9 +89,9 @@ function packages(lane = true, member = false): Fixture[] {
 }
 
 /** a cockpit: named queries answer from `rows`; `routes` maps an area to sessions (AREA bound), `byKey` a key id to sessions (KEY bound) */
-function cockpit(o: { routes?: Record<string, string[]>; byKey?: Record<string, string[]>; closed?: string[]; proposals?: Array<Record<string, string>>; decides?: Array<Record<string, string>>; queries?: QueryInfo[]; noLane?: boolean; personKeys?: Record<string, Array<Record<string, string>>> | "fail" } = {}) {
+function cockpit(o: { routes?: Record<string, string[]>; byKey?: Record<string, string[]>; closed?: string[]; proposals?: Array<Record<string, string>>; decides?: Array<Record<string, string>>; queries?: QueryInfo[]; noLane?: boolean; personKeys?: Record<string, Array<Record<string, string>>> | "fail"; threadNeverAnswers?: boolean } = {}) {
   const state = { says: [] as SayRequest[], asked: [] as string[], keysBound: [] as string[] };
-  const fx = packages(!o.noLane, o.personKeys !== undefined);
+  const fx = packages(!o.noLane, o.personKeys !== undefined, o.threadNeverAnswers);
   const rows: Record<string, Array<Record<string, string>>> = { proposals: (o.proposals ?? PROPOSALS).map((r) => ({ type: PROPOSES, ...r })), decides: o.decides ?? [] };
   const no = (): never => {
     throw new Error("not used");
@@ -98,6 +108,8 @@ function cockpit(o: { routes?: Record<string, string[]>; byKey?: Record<string, 
         const bindings = (o.personKeys[v] ?? []).map((r) => Object.fromEntries(Object.entries(r).map(([k, x]) => [k, { type: k === "person" || k === "key" || k === "link" || k === "back" ? "uri" : "literal", value: x }])));
         return { ok: true, value: { query: "sparql", ref: "", raw: "", sparql: { results: { head: { vars }, results: { bindings } } } } };
       }
+      // the thread query of a cockpit that does not answer (the parity window waited 13 s for it)
+      if (req.name === "thread" && o.threadNeverAnswers) return new Promise(() => undefined);
       if (req.name === "routes" || req.name === "lane") {
         const by = req.name === "routes" ? "AREA" : "KEY";
         const v = String(req.bindTerms?.[by]?.value ?? req.bind?.[by] ?? "");
@@ -246,7 +258,9 @@ test("Decisions view: the dialog page has the note field in the same dialog: Sig
   const plan = { control: { package: "decisions", name: "decide", template: "decides", kind: "decision" }, template: "decides", subject: `sha256:${HEX("1")}`, fields: { outcome: ACCEPT, choice: "a" }, as: "qa-decider", keyRole: "person", needsDialog: true, footer: "f", rules: "r", expect: {}, digest: "d", shown: {} } as never;
   const signer = { verified: true, name: "qa-decider", tier: "self" } as never;
   const html = signDialogPage("Sign: Build 39 on Which build?", "", "qa-decider", "n", { plan, signer, note: { field: "text", label: "Note (optional)", required: false } });
-  assert.match(html, /<section class="blk dlg" data-testid="sign-note-field"><h2>Note<\/h2>/);
+  assert.match(html, /<div class="note-field" data-testid="sign-note-field"><label class="field"><span id="note-label">Note \(optional\)<\/span>/);
+  // in the sticky footer, above the confirmation: never covered by it
+  assert.ok(html.indexOf('class="foot dlg"') < html.indexOf("sign-note-field") && html.indexOf("sign-note-field") < html.indexOf('id="iknow"'), "the note is in the footer, before the confirmation");
   assert.match(html, /<input id="note-text" type="text" data-testid="sign-note-input" aria-labelledby="note-label">/);
   assert.match(html, /Signed as text with this decision; leave it empty for none\./);
   assert.match(html, /vscode\.postMessage\(\{type:'sign',confirmed:true,note:note\.value\}\)/);
@@ -255,7 +269,7 @@ test("Decisions view: the dialog page has the note field in the same dialog: Sig
   assert.match(html, /cancelBtn\.addEventListener\('click',\(\)=>vscode\.postMessage\(\{type:'cancel'\}\)\)/);
   assert.match(html, /const ready=\(\)=>box\.checked&&\(!false\|\|/, "an optional note does not hold Sign back");
   const answer = signDialogPage("Sign: Answer differently on Which build?", "", "qa-decider", "n", { plan, signer, note: { field: "text", label: "Your answer", required: true } });
-  assert.match(answer, /<h2>Your answer<\/h2>/);
+  assert.match(answer, /<span id="note-label">Your answer<\/span>/);
   assert.match(answer, /aria-labelledby="note-label" required>/);
   assert.match(answer, /const ready=\(\)=>box\.checked&&\(!true\|\|note\.value\.trim\(\)!==''\)/, "Sign stays off until the answer has text");
   const plain = signDialogPage("t", "", "p", "n", { plan, signer });
@@ -504,4 +518,13 @@ test("Keys of this person: a proposal for a linked key is signed with the window
   assert.equal(c.state.says[0]?.as, "qa-decider", "the person key, never the linked key");
   const byLinked = await window({ proposals: forKeys(), personKeys: keysAnswer(), decides: [{ d: iri("8"), answers: P1, outcome: ACCEPT, choice: "a", s: AGENT(LEAD), by: "qa-lead-claims", byTier: "self", when: "2026-12-15T12:00:00Z" }] });
   assert.ok(decisionsTree(byLinked.h).some((n) => n.label === "Which build?"), "still waiting: a linked key's decides is no person's decision");
+});
+
+test("Decisions view: an option's dialog does not wait for the reference check when nothing it signs is prose (a thread query that never answers held it)", async () => {
+  const { c, h, wb } = await window({ threadNeverAnswers: true, queries: [...QUERIES, { name: "thread", parameters: [], package: "threads" }] });
+  h.answer = false;
+  const out = await Promise.race([wb.decideOption(P1, "b"), new Promise((r) => setTimeout(() => r("no dialog after 2 s"), 2000))]);
+  assert.equal(out, "cancelled", "the dialog opened at once and was closed");
+  assert.equal(h.dialogs.length, 1);
+  assert.ok(!c.state.asked.includes("thread"), "outcome, choice and thread hold no prose: the thread query is not asked");
 });

@@ -617,7 +617,9 @@ export class Workbench {
       this.host.trace?.(`stop: the attach terminals' end threw: ${e instanceof Error ? e.message : String(e)}`);
     }
     try {
-      if (!closing) this.tabs?.dispose();
+      // the takes' refreshes stop either way: a window that goes leaves its takes to the host, whose sweep takes them back
+      if (closing) this.tabs?.stopRefreshing();
+      else this.tabs?.dispose();
     } catch (e) {
       this.host.trace?.(`stop: the tabs' hand back threw: ${e instanceof Error ? e.message : String(e)}`);
     }
@@ -2522,11 +2524,16 @@ export class Workbench {
       // (the threads query, kept for a minute); the check itself resolves against what the window has read
       const tplFields = this.templates.find((t) => t.name === p.value.template);
       let shownPlan = p.value;
-      try {
-        const refs = resolveFieldRefs(p.value.fields, tplFields, await track.wait("the references in the fields", this.knownRefs(intent.about, true)));
-        if (refs.length) shownPlan = { ...p.value, references: refs };
-      } catch (e) {
-        this.host.log(`references: not checked (${describe(e)})`);
+      // only when a field it signs is prose: a plan without one has nothing to check, and the lookup (the threads query) must not
+      // hold its dialog (a decision's outcome, choice and thread waited 13 s for it; a cockpit that never answered held it for good)
+      const prose = Object.keys(p.value.fields).some((k) => isProseField(k, tplFields?.fields[k] ?? { type: "string" }));
+      if (prose) {
+        try {
+          const refs = resolveFieldRefs(p.value.fields, tplFields, await track.wait("the references in the fields", this.knownRefs(intent.about, true)));
+          if (refs.length) shownPlan = { ...p.value, references: refs };
+        } catch (e) {
+          this.host.log(`references: not checked (${describe(e)})`);
+        }
       }
       // a commit field (picked, or the template's own): what the window can read of it, said under "Commit referenced" (never blocking)
       try {

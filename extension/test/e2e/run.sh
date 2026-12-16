@@ -208,18 +208,21 @@ fi
 # every ask is logged (what the narrowed-view step reads: which scopes a view's ask was narrowed to, and how often it asked)
 if [ "\$1" = ask ]; then printf '%s\\n' "\$*" >> "$WORK/faults/asks.log"; fi
 if [ "\$1" = ask ] && [ "\$MODE" = ask-garbage ]; then echo "this is not json"; exit 0; fi
-# TEST ONLY: while $WORK/faults/session-open exists, \`version --json\` lists session.open after the core's words, as a build with the
+# TEST ONLY: while $WORK/faults/session-open exists, \`version --json\` lists session.open and session.take-refresh after the core's words, as a build with the
 # session module does (kton-cockpit #617; cockpit-session v0.5.31; a build that lists it already is not changed); each such call is logged to faults/session.log
 if [ "\$1" = version ] && [ -e "$WORK/faults/session-open" ]; then
   printf '%s\\n' "\$*" >> "$WORK/faults/session.log"
-  # a build with the module lists the word itself: its answer is passed on as it is (the word once)
+  # a build with the module lists the word itself: its answer is passed on as it is (the word once). The stand-in below answers
+  # take --refresh, so a build that lists session.open but not session.take-refresh (the module before its take refresh) gets that word added after it
   V=\$(/usr/local/bin/cockpit "\$@"); RC=\$?
-  case "\$V" in *'"session.open"'*) printf '%s\\n' "\$V"; exit \$RC;; esac
-  printf '%s\\n' "\$V" | sed -e 's/"features": *\\[\\]/"features": ["session.open"]/' -e 't' -e 's/"features": *\\[/"features": ["session.open",/'
+  case "\$V" in *'"session.take-refresh"'*) printf '%s\\n' "\$V"; exit \$RC;; esac
+  case "\$V" in *'"session.open"'*) printf '%s\\n' "\$V" | sed -e 's/"session\\.open"/"session.open", "session.take-refresh"/'; exit \$RC;; esac
+  printf '%s\\n' "\$V" | sed -e 's/"features": *\\[\\]/"features": ["session.open","session.take-refresh"]/' -e 't' -e 's/"features": *\\[/"features": ["session.open","session.take-refresh",/'
   exit 0
 fi
 # TEST ONLY: stand-ins for the session module's open (kton-cockpit #613), which the e2e's cockpit build does not have (flow W step 25):
 # while $WORK/faults/session-open exists, \`session help\` lists open, and take, open, handover and release answer in the module's shapes (handover prints nothing, as the module does)
+# (take --refresh answers the take as a take does: the window sends --as before --refresh, so \$5 is the owner)
 # (each logged to faults/session.log); with faults/session-open-refuse, open says no as the module does (exit 1, its error line).
 # The tab's program keeps the conversation id as a word of its command line (sh -c SCRIPT c0ffee stays the process), as the agent resumed with that id does;
 # it then waits in the shell's own read (no child process), so a closed window's conversation it stands for looks idle (an idle agent has no child);
