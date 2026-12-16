@@ -4061,8 +4061,11 @@ templates, fields, workflows and holes, and no consumer's vocabulary.
   MUST be no rules, and `listen rules`, the Go function `Rules` and every pass MUST say why (`note`) rather than
   refuse (checked by `TestListen_ARuleTemplateWithoutTheFieldsGivesNoRules`). Where rules count but no template
   `listen-ran` is offered, a pass MUST refuse with `listen.template` before anything runs. (kton-cockpit ships
-  one such package, kton-neutral, as an example: listen@1 in `examples/13-listen`, predicates under
-  `https://kton.dev/v/listen/`; it is not built in, and any package may bring the two templates instead.) A rule SHOULD be about the workflow it runs (a
+  one such package, kton-neutral: listen@1, its sources in `packages/listen/` and its sealed build in
+  `packages/listen@1/` as for the packages of §8.11 (checked by
+  `TestNeutralPackages_TheSealedBuildsAreTheSourcesSealedWithThePackageKey`), predicates under
+  `https://kton.dev/v/listen/`, used by `examples/13-listen`; it is not built in, and any package may bring the two
+  templates instead.) A rule SHOULD be about the workflow it runs (a
   URI the operator chooses for it), since a replacement must share what it is about. A rule MUST count only
   when a key of the trust tiers verifies it and it stands in a scope `listen.rules` names; a rule no trusted
   key signed MUST NOT run anything. A rule MUST stop when replaced as §9.11 defines `nk:replacedBy` (every

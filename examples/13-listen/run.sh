@@ -4,8 +4,8 @@
 # The listener (module `listen`, ADR-026, SPEC 12.7) brings no words of its own. A rule is a claim of
 # the template `listen-rule`, and the link from a run back to its rule and claim is one of
 # `listen-ran`; both come from an installed, allowed package, under whatever predicates that package
-# gives them. kton-cockpit ships one such package beside this script: listen@1 (`listen@1/`, built
-# from `listen/templates/`), with predicates under https://kton.dev/v/listen/. Any package may bring
+# gives them. kton-cockpit ships one such package in packages/: listen@1 (`packages/listen@1/`, built
+# from `packages/listen/templates/`), with predicates under https://kton.dev/v/listen/. Any package may bring
 # its own instead; the listener reads the two templates by name.
 #
 # Here: install and allow listen@1 and a one-step workflow `greet`, say a rule "when something is
@@ -17,7 +17,7 @@ source ../lib/common.sh
 docker version >/dev/null 2>&1 || { echo "13 needs a running container engine — skipping is not an option here, so this is a failure" >&2; exit 1; }
 # The image the step runs in, by digest: the same one cockpit/listenmod's docker test runs greet in.
 IMAGE="alpine@sha256:d9e853e87e55526f6b2917df91a2115c36dd7c696a35be12163d44e6e2a4b6bc"
-HERE="$PWD"
+LISTEN="$REPO/packages/listen"   # listen@1's sources; its sealed build is "$LISTEN@1"
 WORK="$PWD/.work"; participant "$WORK/repo"; cd "$WORK/repo"
 # J <expr> - a field of the JSON on stdin (d); JL the same for the last line of JSON lines (a listen pass).
 J()  { python3 -c "import json,sys; d=json.load(sys.stdin); print($1)"; }
@@ -33,16 +33,16 @@ rm -rf "$WORK/pkg"; mkdir -p "$WORK/pkg"
 
 echo ""
 echo "== listen@1: the listener's two words, a package like any other =="
-INSPECT=$(bin/scope inspect "$HERE/listen@1")
+INSPECT=$(bin/scope inspect "$LISTEN@1")
 echo "$INSPECT"
 # Two revisions, each sealed: 1, and 2 (listen-ran's result and result-note, ADR-026 A2).
 require "the package listen, both revisions sealed, with no structural finding" \
   test "$(J 'd["name"] + " " + str(len(d["seals"])) + " " + str(d["problems"])' <<<"$INSPECT")" = "listen 2 None"
 # A template in a package is a blob named by its hash: the latest revision brings exactly the sources.
 LATEST=$(J '"\n".join(c for c in d["revisions"][-1]["claims"] if "role:template" in c)' <<<"$INSPECT")
-for t in "$HERE"/listen/templates/*.json; do
+for t in "$LISTEN"/templates/*.json; do
   h=$(sha256sum "$t" | cut -d" " -f1)
-  require "listen@1 brings $(basename "$t") as written in listen/templates/" test -f "$HERE/listen@1/blobs/${h:0:2}/$h"
+  require "listen@1 brings $(basename "$t") as written in packages/listen/templates/" test -f "$LISTEN@1/blobs/${h:0:2}/$h"
   require "in its latest revision" grep -q "isPartOf sha256:${h:0:12}" <<<"$LATEST"
 done
 require "and nothing else: two templates in it" test "$(wc -l <<<"$LATEST")" = "2"
@@ -73,7 +73,7 @@ bin/scope verticle "$WORK/pkg/greet" greet 1 --src "$WORK/greet-src" --key "$EXK
 
 echo ""
 echo "== install and allow both: the operator's decision, made explicitly =="
-cockpit install "$HERE/listen@1" --allow
+cockpit install "$LISTEN@1" --allow
 cockpit install "$WORK/pkg/greet" --allow
 
 echo ""

@@ -159,7 +159,7 @@ Inside a section, its fragment's schema applies as the core's does today.
 
 kton packages (templates, queries, workflows; admitted by `claims.allowedPackages`) are not modules and are not
 chosen at build time. `threads`, `decisions`, `lane`, `workgroup` (today `recorder/workgroup/package/workgroup@2–4`)
-and `listen@1` (today `examples/13-listen/listen@1`) move into one folder of their own at the repository's root,
+and `listen@1` (formerly `examples/13-listen/listen@1`, in `packages/listen@1` since 16.12.) move into one folder of their own at the repository's root,
 `packages/<name>@<revision>/`; examples refer to them there. The move is cockpit-runtime's plan.
 
 #### 1.4 What a module may import (comms' lanes check, kton-coordination 605dd037)

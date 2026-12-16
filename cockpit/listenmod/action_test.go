@@ -232,12 +232,12 @@ func TestListen_AWorkflowRuleNeedsAHole(t *testing.T) {
 	}
 }
 
-// kton-cockpit's own listen@1 (examples/13-listen) brings what the listener needs for both kinds of rule: a
+// kton-cockpit's own listen@1 (packages/listen@1) brings what the listener needs for both kinds of rule: a
 // workflow rule and an action rule count, are read under its predicates, and each match is linked by its
 // listen-ran (SPEC §12.7, ADR-026 A1), which can name a result (A2).
 func TestListen_TheShippedListenPackageServesBothKinds(t *testing.T) {
 	const pred = "https://kton.dev/v/listen/"
-	pkg, err := filepath.Abs(filepath.Join("..", "..", "examples", "13-listen", "listen@1"))
+	pkg, err := filepath.Abs(filepath.Join("..", "..", "packages", "listen@1"))
 	if err != nil {
 		t.Fatal(err)
 	}

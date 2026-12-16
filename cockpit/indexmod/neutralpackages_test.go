@@ -29,16 +29,17 @@ import (
 // packages/<name>/, and beside them the sealed build packages/<name>@1/, read from the repository as committed.
 var neutralPackages = []string{"threads", "decisions", "lane", "member"}
 
-// sealedPackages are the neutral packages and steps@1 (ADR-037, SPEC §8.12): every sealed build kton-cockpit
-// ships in packages/. steps keeps predicates outside https://kton.dev/v/steps/ (the IRIs already signed), so it is
-// not one of neutralPackages, which every neutral repository installs.
-var sealedPackages = append(append([]string(nil), neutralPackages...), "steps")
+// sealedPackages are the neutral packages, steps@1 (ADR-037, SPEC §8.12) and listen@1 (SPEC §12.7): every sealed
+// build kton-cockpit ships in packages/. steps keeps predicates outside https://kton.dev/v/steps/ (the IRIs already
+// signed), and listen@1 is installed only where a listener runs, so neither is one of neutralPackages, which every
+// neutral repository installs.
+var sealedPackages = append(append([]string(nil), neutralPackages...), "steps", "listen")
 
 // neutralLatest is each package's latest sealed revision: a changed source is a new revision of the same package,
 // built into the same folder (as listen@1 gained its revision 2), so the package id an operator allowed stays.
-var neutralLatest = map[string]string{"threads": "3", "decisions": "4", "lane": "1", "member": "2", "steps": "2"}
+var neutralLatest = map[string]string{"threads": "3", "decisions": "4", "lane": "1", "member": "2", "steps": "2", "listen": "2"}
 
-// packageKey is the key id of the kton-cockpit package key, which seals listen@1 and these packages.
+// packageKey is the key id of the kton-cockpit package key, which seals every package in packages/.
 const packageKey = "f0e3240cff7089ab"
 
 func neutralSource(t *testing.T, name string) string {
