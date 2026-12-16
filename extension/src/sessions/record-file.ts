@@ -38,6 +38,12 @@ export interface ActivationRecords<V> {
   dropEarlier(from: string, key: string): void;
 }
 
+/** A records map for the events log: each key with its pid. */
+function describe(v: object): string {
+  const e = Object.entries(v as Record<string, { pid?: unknown }>);
+  return e.length ? e.map(([k, r]) => `${k}=${String(r?.pid ?? "?")}`).join(", ") : "(none: file deleted)";
+}
+
 function readRecords<V>(p: string): Record<string, V> {
   try {
     const v = JSON.parse(readFileSync(p, "utf8")) as unknown;
@@ -66,7 +72,7 @@ function writeRecords(p: string, v: object, log?: (line: string) => void): void 
  * The records of `kind` for the window folder `folder()` (undefined: none) under `dir()`, for activation `activation`. Every
  * read goes to the files (another activation may have written them); every write is done when it returns.
  */
-export function activationRecords<V>(dir: () => string | undefined, folder: () => string | undefined, kind: string, activation: string, log?: (line: string) => void): ActivationRecords<V> {
+export function activationRecords<V>(dir: () => string | undefined, folder: () => string | undefined, kind: string, activation: string, log?: (line: string) => void, trace?: (line: string) => void): ActivationRecords<V> {
   const where = (): { d: string; f: string } | undefined => {
     const d = dir();
     const f = folder();
@@ -83,7 +89,9 @@ export function activationRecords<V>(dir: () => string | undefined, folder: () =
     },
     set: (v) => {
       const p = own();
-      if (p) writeRecords(p, v, log);
+      if (!p) return trace?.(`records ${kind}: not written (no window folder)`);
+      writeRecords(p, v, log);
+      trace?.(`records ${kind}: written ${p}: ${describe(v)}`);
     },
     earlier: () => {
       const w = where();
@@ -100,8 +108,11 @@ export function activationRecords<V>(dir: () => string | undefined, folder: () =
         if (!n.startsWith(prefix) || !n.endsWith(".json")) continue;
         const from = n.slice(prefix.length, -".json".length);
         if (from === activation || from === "" || from.includes(".")) continue;
-        for (const [key, value] of Object.entries(readRecords<V>(join(w.d, n)))) out.push({ from, key, value });
+        const rs = readRecords<V>(join(w.d, n));
+        trace?.(`records ${kind}: read ${n}: ${describe(rs)}`);
+        for (const [key, value] of Object.entries(rs)) out.push({ from, key, value });
       }
+      trace?.(`records ${kind}: ${out.length} from earlier activations in ${w.d}`);
       return out;
     },
     dropEarlier: (from, key) => {
@@ -112,6 +123,7 @@ export function activationRecords<V>(dir: () => string | undefined, folder: () =
       if (!(key in all)) return;
       delete all[key];
       writeRecords(p, all, log);
+      trace?.(`records ${kind}: dropped ${key} from ${p}: ${describe(all)}`);
     },
   };
 }

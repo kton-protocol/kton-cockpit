@@ -142,7 +142,7 @@ test("recorded attach terminals at a start: never ended; one a reload reconnecte
   assert.equal(records["back"], undefined);
 });
 
-test("the window closes: the attach terminals this activation started are closed and their processes ended (the pid is ours); an adopted one is only closed", async () => {
+test("the window closes: the attach terminals this activation started are closed and their processes ended (the pid is ours), each step said before and after; an adopted one is only closed; the records stay", async () => {
   let records: AttachRecords = { back: { pid: 900, window: "w-old" } };
   const logs: string[] = [];
   const ended: string[] = [];
@@ -171,9 +171,12 @@ test("the window closes: the attach terminals this activation started are closed
   t.dispose();
   assert.deepEqual(ended, ["4321 a @77"], "only the terminal this activation started");
   assert.equal(closed, 2);
-  assert.ok(logs.includes("session a: the window closes: its attach terminal (process 4321) was ended (the lane keeps running)"));
-  assert.ok(logs.includes("session back: the window closes: its attach terminal was closed"));
-  assert.deepEqual(records, {});
+  assert.ok(logs.includes("session a: the window closes: ending process 4321"), "said before");
+  assert.ok(logs.includes("session a: the window closes: process 4321: ended"), "and after");
+  assert.ok(logs.includes("session back: the window closes: its attach terminal (adopted) was closed"));
+  assert.ok(logs.includes("session terminals: the window closes: records written"));
+  assert.ok(logs.includes("session terminals: the window closes: done (a 4321 ended)"));
+  assert.deepEqual(Object.keys(records).sort(), ["a", "back"], "kept: the next start drops each one whose process is gone");
   assert.equal(t.isAttached("a"), false);
 });
 
@@ -199,7 +202,7 @@ test("attach terminal processes: the wrapper's exact argv is its session's attac
   assert.deepEqual(endOwnAttach(1946, proc(wrapper), "5"), { ended: "ended", signalled: ["group 1946"] });
   assert.deepEqual(endOwnAttach(1946, proc("anything\0at all\0"), "5").ended, "ended", "its own pid: the command line is not checked");
   killed.length = 0;
-  assert.deepEqual(endOwnAttach(1946, proc(wrapper, { group: false, children: [1948] })), { ended: "ended", signalled: ["1946", "1948"] }, "no group: the wrapper, then its child (the attach client)");
+  assert.deepEqual(endOwnAttach(1946, proc(wrapper, { group: false, children: [1948] })), { ended: "ended", signalled: ["1946", "1948"], error: "group 1946: ESRCH" }, "no group: the wrapper, then its child (the attach client); the group's error is kept for the log");
   assert.deepEqual(killed, ["pid 1946", "pid 1948"]);
   killed.length = 0;
   assert.deepEqual(endOwnAttach(1946, proc(wrapper, { start: "6" }), "5"), { ended: "other", signalled: [] }, "another start time: a reused pid, left alone");
@@ -227,7 +230,12 @@ test("the window closes: the processes are ended first, before the records file,
   order.length = 0;
   const r = t.dispose() as unknown;
   assert.equal(r, undefined, "synchronous: nothing to await");
-  assert.deepEqual(order, ["end 4321", "end 4322", "records none", "log", "log", "close a", "close b"]);
+  const at = (x: string) => order.indexOf(x);
+  assert.ok(at("end 4321") >= 0 && at("end 4322") >= 0);
+  assert.ok(at("records a,b") > at("end 4322"), `the records after every end: ${order.join(", ")}`);
+  assert.ok(at("close a") > at("records a,b") && at("close b") > at("close a"), "the terminals close last");
+  assert.equal(order[0], "log", "the step is said before it is done");
+  assert.equal(order.at(-1), "log", "and done is said at the end");
 });
 
 test("recorded attach terminals in other activations' files: a gone one is dropped from its file, an adopted one moves into this window's own, one left running stays where it is", async () => {
@@ -255,4 +263,30 @@ test("recorded attach terminals in other activations' files: a gone one is dropp
   assert.deepEqual(files, { tab1: { live: { pid: 6831, window: "tab1" } }, now: { back: { pid: 900, window: "now" } } }, "the other window's live record is left in its own file");
   assert.equal(t.isAttached("back"), true);
   assert.equal(t.isAttached("live"), false);
+});
+
+test("a terminal of this activation closed while its process may run on (a window that goes closes its terminals first): its process is ended and its record kept until a start sees it gone", async () => {
+  let records: AttachRecords = {};
+  const ended: string[] = [];
+  const fs: Array<(e: AttachExit) => void> = [];
+  const logs: string[] = [];
+  const t = new SessionTerminals(() => ({ sessionAttachAvailable: async () => true }), lineOf, {
+    openTerminal: () => ({ pid: Promise.resolve(1946), show: () => undefined, close: () => undefined, onClosed: (f) => void fs.push(f) }),
+    status: () => undefined,
+    log: (l) => void logs.push(l),
+    window: "w",
+    records: { get: () => records, set: (v) => void (records = v) },
+    endOwn: (pid, session) => (ended.push(`${pid} ${session}`), "ended"),
+    startOf: () => "5",
+  }, () => undefined, async () => undefined);
+  await t.init();
+  await t.attach("g6", "g6", "Core · g6");
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(records, { g6: { pid: 1946, start: "5", window: "w", name: "Core · g6" } }, "recorded once the process id is known");
+  fs.forEach((f) => f({ by: "closed" }));
+  assert.deepEqual(ended, ["1946 g6"]);
+  assert.ok(logs.includes("session g6: its terminal was closed: process 1946 signalled"));
+  assert.deepEqual(Object.keys(records), ["g6"], "kept: the next start drops it once the process is gone");
+  t.dispose();
+  assert.deepEqual(ended, ["1946 g6"], "nothing of its own is left to end");
 });

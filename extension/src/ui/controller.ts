@@ -346,7 +346,10 @@ export class Workbench {
           warn: (x) => (host.warning ? host.warning(x) : host.error(x)),
           status: (x) => host.statusMessage?.(x),
           info: (x) => host.info(x),
-          log: (l) => host.log(l),
+          log: (l) => {
+            host.trace?.(l);
+            host.log(l);
+          },
           ...(host.endTabProcess ? { endProcess: host.endTabProcess.bind(host) } : {}),
           ...(host.tabProcessStart ? { startOf: host.tabProcessStart.bind(host) } : {}),
           ...(host.tabRecords ? { records: host.tabRecords } : {}),
@@ -383,7 +386,10 @@ export class Workbench {
       this.terminals = new SessionTerminals(() => this.t, (name) => ({ argv: [cockpit.executable, "session", "attach", name], env: { ...(cockpit.env ?? {}) }, cwd: cockpit.cwd }), {
         openTerminal: (o) => open(o),
         status: (x) => host.statusMessage?.(x),
-        log: (l) => host.log(l),
+        log: (l) => {
+          host.trace?.(l);
+          host.log(l);
+        },
         ...(host.windowMark !== undefined ? { window: host.windowMark } : {}),
         ...(host.attachRecords ? { records: host.attachRecords } : {}),
         ...(host.attachTerminalRuns ? { terminalRuns: host.attachTerminalRuns.bind(host) } : {}),
@@ -548,8 +554,17 @@ export class Workbench {
    * Otherwise (a rebuild in the same window) every open tab is handed back, silently (ui-design 11.12.), and the terminals close.
    */
   stop(closing = false): void {
-    if (!closing) this.tabs?.dispose();
-    this.terminals?.dispose();
+    // the attach terminals first, synchronously: nothing before them may throw or wait (a host that goes exits within milliseconds)
+    try {
+      this.terminals?.dispose();
+    } catch (e) {
+      this.host.trace?.(`stop: the attach terminals' end threw: ${e instanceof Error ? e.message : String(e)}`);
+    }
+    try {
+      if (!closing) this.tabs?.dispose();
+    } catch (e) {
+      this.host.trace?.(`stop: the tabs' hand back threw: ${e instanceof Error ? e.message : String(e)}`);
+    }
     this.stopped = true;
     this.scheduler.stop();
   }

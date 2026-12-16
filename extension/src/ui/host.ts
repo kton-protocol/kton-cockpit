@@ -179,6 +179,8 @@ export interface UiHost {
   tabProcessState?(pid: number, mark: string, start?: string): "runs" | "gone" | "other";
   /** This window's terminal whose process is `pid` (a reload reconnected it), as a session tab; undefined when there is none. */
   reconnectedTab?(pid: number, mark: string): Promise<import("../sessions/open-tabs.js").OpenedTab | undefined>;
+  /** A diagnostic line appended at once to the session records' events log (src/sessions/events-log.ts). */
+  trace?(line: string): void;
   /** This activation of the window: a recorded terminal of another one is an earlier window's. */
   readonly windowMark?: string;
   /** Run another extension's command if that extension is installed; false if it is not. */

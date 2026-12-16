@@ -42,6 +42,7 @@ import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import { activationRecords } from "./sessions/record-file.js";
+import { eventsLog } from "./sessions/events-log.js";
 import { runStatus, statusArgv, statusRun, statusText, type StatusCockpit } from "./sessions/status-command.js";
 const STATUS_SCHEME = "kton-status";
 import { execFile } from "node:child_process";
@@ -822,8 +823,11 @@ class VsHost implements UiHost {
   }
   /** End this activation's own attach terminal as the window closes (synchronous; its command line is not checked: the pid is ours). */
   endOwnAttach(pid: number, session: string, start?: string): import("./sessions/open-tabs.js").Ended {
+    this.trace(`session ${session}: end own attach process ${pid} (start ${start ?? "unrecorded"}): signalling`);
     const r = endOwnAttach(pid, undefined, start);
-    this.log(`session ${session}: SIGTERM to ${r.signalled.length ? r.signalled.join(", ") : "nothing"} (${r.ended})`);
+    const line = `session ${session}: SIGTERM to ${r.signalled.length ? r.signalled.join(", ") : "nothing"} (${r.ended}${r.error ? `: ${r.error}` : ""})`;
+    this.trace(line);
+    this.log(line);
     return r.ended;
   }
   attachTerminalRuns(pid: number, session: string, start?: string): boolean {
@@ -967,9 +971,11 @@ class VsHost implements UiHost {
   private recordsDir = (): string => join(this.ctx.globalStorageUri.fsPath, "session-records");
   private recordsFolder = (): string | undefined => vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
   /** The attach terminals' processes: this activation's own file, the folder's other files read at a start (src/sessions/record-file.ts). */
-  readonly attachRecords = activationRecords<import("./sessions/attach.js").AttachRecords[string]>(this.recordsDir, this.recordsFolder, "attach", this.windowMark, (l) => this.log(l));
+  /** The session records' events log: appended at once, so the lines of a host that exits right after are kept. */
+  readonly trace = eventsLog(() => join(this.recordsDir(), "events.log"));
+  readonly attachRecords = activationRecords<import("./sessions/attach.js").AttachRecords[string]>(this.recordsDir, this.recordsFolder, "attach", this.windowMark, (l) => (this.trace(l), this.log(l)), (l) => this.trace(l));
   /** The session tabs' processes, as the attach terminals'. */
-  readonly tabRecords = activationRecords<import("./sessions/open-tabs.js").TabRecords[string]>(this.recordsDir, this.recordsFolder, "tabs", this.windowMark, (l) => this.log(l));
+  readonly tabRecords = activationRecords<import("./sessions/open-tabs.js").TabRecords[string]>(this.recordsDir, this.recordsFolder, "tabs", this.windowMark, (l) => (this.trace(l), this.log(l)), (l) => this.trace(l));
   log(line: string): void {
     this.out.appendLine(`${new Date().toISOString()} ${line}`);
   }
@@ -981,8 +987,10 @@ class VsHost implements UiHost {
 }
 
 /** The session-terminal members the controller binds only when present: a member lost here would switch its part off silently. */
-const SESSION_HOST_MEMBERS: ReadonlyArray<keyof VsHost> = ["sessionTerminal", "sessionTab", "endOwnAttach", "attachTerminalRuns", "reconnectedTerminal", "reconnectedTab", "tabProcessState", "attachRecords", "tabRecords", "windowMark", "tabProcessStart"];
+const SESSION_HOST_MEMBERS: ReadonlyArray<keyof VsHost> = ["sessionTerminal", "sessionTab", "endOwnAttach", "attachTerminalRuns", "reconnectedTerminal", "reconnectedTab", "tabProcessState", "attachRecords", "tabRecords", "windowMark", "tabProcessStart", "trace"];
 void SESSION_HOST_MEMBERS;
+/** The events log of the session records (set at activate): deactivate writes its steps to it. */
+let traceNow: ((line: string) => void) | undefined;
 let wb: Workbench | undefined;
 let stdio: StdioTransport | undefined;
 /** The viewers vendored from kton-web, read and tree-hashed once (src/packages/vendored.ts). */
@@ -1139,6 +1147,8 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
   vendored = loadVendored(join(ctx.extensionUri.fsPath, "media", "kton-web"));
   builtin = loadBuiltin(join(ctx.extensionUri.fsPath, "media", "workbench"));
   const host = new VsHost(ctx);
+  traceNow = (l) => host.trace(l);
+  host.trace(`activate (activation ${host.windowMark})`);
   // a window opened for a session's chat (a hand-off from the window that took the session): open that chat once. Such a
   // window runs no workbench: found at the start, it never starts; found later (up to 120 s), the running one stops.
   let activated = false;
@@ -1265,7 +1275,19 @@ function statusTab(log: (line: string) => void): vscode.Disposable[] {
 }
 
 export function deactivate(): void {
-  // the window goes (a reload or a closed browser tab): its attach terminals end, its conversation tabs are left for a reload
-  wb?.stop(true);
-  stdio?.dispose();
+  // the window goes (a reload or a closed browser tab): its attach terminals end, its conversation tabs are left for a reload.
+  // All synchronous (the host exits within milliseconds): no await, promise or timer before the end of the attach processes.
+  traceNow?.(`deactivate entered (workbench ${wb ? "set" : "not set"})`);
+  try {
+    wb?.stop(true);
+  } catch (e) {
+    traceNow?.(`deactivate: stop threw: ${e instanceof Error ? e.message : String(e)}`);
+  }
+  traceNow?.("deactivate: workbench stopped");
+  try {
+    stdio?.dispose();
+  } catch {
+    // a transport that is going away
+  }
+  traceNow?.("deactivate done");
 }

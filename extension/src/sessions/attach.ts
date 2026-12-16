@@ -135,8 +135,14 @@ export class SessionTerminals {
     t.onClosed((exit) => {
       if (this.open.get(session) !== t) return;
       this.open.delete(session);
+      // a terminal closed while its process may run on (a window that goes closes its terminals before deactivate, and its pty
+      // host keeps their processes): this activation's own process is ended now, as the window's close does; its record stays
+      // until the process is seen gone (a start drops it then)
+      const p = this.own.get(session);
       this.own.delete(session);
-      this.forget(session);
+      const how = p && exit.by === "closed" ? this.host.endOwn?.(p.pid, session, p.start) : undefined;
+      if (p && how !== undefined) this.host.log(`session ${session}: its terminal was closed: process ${p.pid} ${how === "ended" ? "signalled" : how === "gone" ? "gone already" : "runs something else now, left alone"}`);
+      if (how !== "ended") this.forget(session);
       const failed = exit.by === "process" && exit.code !== undefined && exit.code !== 0;
       this.host.log(`session ${session}: the terminal ${exit.by === "process" ? "ended" : "was closed"} (exit ${exit.code ?? "unknown"})${exit.error ? `: ${exit.error}` : ""}`);
       if (failed) {
@@ -168,24 +174,41 @@ export class SessionTerminals {
    * the lane's wakes). Only detaches: the lane keeps running. An adopted terminal (an earlier activation's) is closed, never ended.
    */
   dispose(): void {
-    // first, synchronously and before anything else: the processes (the host may exit a few milliseconds after deactivate starts)
-    const ended = [...this.own].map(([session, p]) => ({ session, pid: p.pid, how: this.host.endOwn?.(p.pid, session, p.start) }));
-    // then the records, synchronously (an ended terminal is no longer recorded)
-    const all = this.host.records?.get();
-    if (all && [...this.open.keys()].some((s) => s in all)) {
-      const rest: AttachRecords = { ...all };
-      for (const s of this.open.keys()) delete rest[s];
-      this.host.records?.set(rest);
+    // first, synchronously and before anything else: the processes (the host may exit a few milliseconds after deactivate starts);
+    // each step is said before and after it (the log is a file appended at once: src/sessions/events-log.ts)
+    this.host.log(`session terminals: the window closes: ${this.own.size} started here (${[...this.own].map(([s, p]) => `${s}=${p.pid}`).join(", ") || "none"}), ${this.open.size} open`);
+    const ended: Array<{ session: string; pid: number; how: string }> = [];
+    for (const [session, p] of [...this.own]) {
+      this.host.log(`session ${session}: the window closes: ending process ${p.pid}`);
+      let how: string;
+      try {
+        how = this.host.endOwn ? this.host.endOwn(p.pid, session, p.start) : "no end here";
+      } catch (e) {
+        how = `failed: ${e instanceof Error ? e.message : String(e)}`;
+      }
+      ended.push({ session, pid: p.pid, how });
+      this.host.log(`session ${session}: the window closes: process ${p.pid}: ${how}`);
     }
-    // only then what may not run any more: the log and the terminals' close
-    for (const e of ended) this.host.log(`session ${e.session}: the window closes: its attach terminal (process ${e.pid}) ${e.how === "ended" ? "was ended (the lane keeps running)" : e.how === "gone" ? "was gone already" : e.how === "other" ? "runs something else now, left alone" : "was closed"}`);
+    // the records stay as they are: a start drops each one whose process is gone (the evidence of an end that did not take)
+    try {
+      this.host.records?.set(this.host.records.get());
+      this.host.log(`session terminals: the window closes: records written`);
+    } catch (e) {
+      this.host.log(`session terminals: the window closes: records not written: ${e instanceof Error ? e.message : String(e)}`);
+    }
     for (const [session, t] of [...this.open]) {
-      if (!this.own.has(session)) this.host.log(`session ${session}: the window closes: its attach terminal was closed`);
+      if (!this.own.has(session)) this.host.log(`session ${session}: the window closes: its attach terminal (adopted) was closed`);
       this.open.delete(session);
       this.own.delete(session);
-      t.close();
+      try {
+        t.close();
+      } catch {
+        // a host that is going away
+      }
     }
+    this.host.log(`session terminals: the window closes: done (${ended.map((e) => `${e.session} ${e.pid} ${e.how}`).join(", ") || "nothing to end"})`);
   }
+
 
 
   /**

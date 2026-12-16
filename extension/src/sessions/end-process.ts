@@ -113,8 +113,10 @@ export function groupOfStat(stat: string): number | undefined {
  * terminal starts the wrapper as a session leader, so it leads its group: the client goes with it); when that fails, the wrapper
  * and each of its children. The list of what was signalled is returned for the log.
  */
-export function endOwnAttach(pid: number, p: ProcAccess = linux, start?: string): { ended: Ended; signalled: string[] } {
+export function endOwnAttach(pid: number, p: ProcAccess = linux, start?: string): { ended: Ended; signalled: string[]; error?: string } {
   const signalled: string[] = [];
+  const errors: string[] = [];
+  const why = (what: string, e: unknown): void => void errors.push(`${what}: ${e instanceof Error ? e.message : String(e)}`);
   if (!Number.isInteger(pid) || pid <= 1) return { ended: "other", signalled };
   if (start !== undefined && p.readable()) {
     const now = p.start(pid);
@@ -126,27 +128,28 @@ export function endOwnAttach(pid: number, p: ProcAccess = linux, start?: string)
     p.killGroup(pid);
     signalled.push(`group ${pid}`);
     return { ended: "ended", signalled };
-  } catch {
+  } catch (e) {
     // not a group leader (or no group kill here): the wrapper and its children one by one
+    why(`group ${pid}`, e);
   }
   let any = false;
   try {
     p.kill(pid);
     signalled.push(`${pid}`);
     any = true;
-  } catch {
-    // gone already, or not ours
+  } catch (e) {
+    why(`${pid}`, e);
   }
   for (const c of p.children?.(pid) ?? []) {
     try {
       p.kill(c);
       signalled.push(`${c}`);
       any = true;
-    } catch {
-      // gone in between
+    } catch (e) {
+      why(`${c}`, e);
     }
   }
-  return { ended: any ? "ended" : "gone", signalled };
+  return { ended: any ? "ended" : "gone", signalled, ...(errors.length ? { error: errors.join("; ") } : {}) };
 }
 
 /** The children of a process: every /proc/<n>/stat whose parent (field 4) is `pid`. */
