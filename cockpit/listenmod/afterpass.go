@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 )
@@ -15,11 +16,18 @@ var AfterPassCap = 20 * time.Second
 // afterPassClock is the time the after-pass schedule reads; a test gives it a clock that moves per pass.
 var afterPassClock = time.Now
 
-// AfterPassRun is one call of a function registered with AfterPass, as a pass's line reports it: its name, and
-// the error it returned or the panic it raised; no error is a call that succeeded.
+// AfterPassResultRunes bounds the result a call reports (AfterPassResult): a longer one is cut to this many
+// characters, the last of them "…", so a module cannot flood a pass's line (SPEC §12.7).
+const AfterPassResultRunes = 200
+
+// AfterPassRun is one call of a function registered with AfterPass or AfterPassResult, as a pass's line reports
+// it: its name, the error it returned or the panic it raised (no error is a call that succeeded), and the result
+// it returned, trimmed and cut at AfterPassResultRunes (empty is left out). A call that failed keeps the result
+// it returned along with its error; a panic or a call that did not return has none.
 type AfterPassRun struct {
-	Name  string `json:"name"`
-	Error string `json:"error,omitempty"`
+	Name   string `json:"name"`
+	Error  string `json:"error,omitempty"`
+	Result string `json:"result,omitempty"`
 }
 
 // afterPassEntry is one registration. mu makes it run one call at a time, also across two listeners of one
@@ -27,7 +35,7 @@ type AfterPassRun struct {
 type afterPassEntry struct {
 	name  string
 	every time.Duration
-	f     func(ctx context.Context) error
+	f     func(ctx context.Context) (string, error)
 	mu    sync.Mutex
 	last  time.Time
 }
@@ -49,12 +57,26 @@ var afterPasses = &afterPassRegistry{}
 // listen.rules: its passes then only do this work. It is called from a module's init: an empty or
 // duplicate name, a non-positive every, a nil f, or a registration after a listener started panics.
 func AfterPass(name string, every time.Duration, f func(ctx context.Context) error) {
-	if err := afterPasses.register(name, every, f); err != nil {
+	var g func(ctx context.Context) (string, error)
+	if f != nil {
+		g = func(ctx context.Context) (string, error) { return "", f(ctx) }
+	}
+	if err := afterPasses.register(name, every, g); err != nil {
 		panic("listenmod.AfterPass: " + err.Error())
 	}
 }
 
-func (r *afterPassRegistry) register(name string, every time.Duration, f func(ctx context.Context) error) error {
+// AfterPassResult is AfterPass for work that says what it did: f returns a short result ("released 2, left held
+// 1") the pass's line carries as afterPass's result, and listen run's stderr shows, so an operator sees the work
+// doing something. The result is trimmed and cut at AfterPassResultRunes; an empty one is left out. A result f
+// returns with an error is kept beside the error. Everything else is as AfterPass, which is this with no result.
+func AfterPassResult(name string, every time.Duration, f func(ctx context.Context) (string, error)) {
+	if err := afterPasses.register(name, every, f); err != nil {
+		panic("listenmod.AfterPassResult: " + err.Error())
+	}
+}
+
+func (r *afterPassRegistry) register(name string, every time.Duration, f func(ctx context.Context) (string, error)) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.started {
@@ -97,8 +119,9 @@ func runAfterPass(ctx context.Context, entries []*afterPassEntry) []AfterPassRun
 			continue
 		}
 		e.last = now
-		run := AfterPassRun{Name: e.name}
-		if err := e.call(ctx); err != nil {
+		result, err := e.call(ctx)
+		run := AfterPassRun{Name: e.name, Result: boundResult(result)}
+		if err != nil {
 			run.Error = err.Error()
 		}
 		out = append(out, run)
@@ -106,46 +129,61 @@ func runAfterPass(ctx context.Context, entries []*afterPassEntry) []AfterPassRun
 	return out
 }
 
+// boundResult is a call's result trimmed and cut at AfterPassResultRunes characters, the last of them "…".
+func boundResult(s string) string {
+	s = strings.TrimSpace(s)
+	if r := []rune(s); len(r) > AfterPassResultRunes {
+		s = strings.TrimSpace(string(r[:AfterPassResultRunes-1])) + "…"
+	}
+	return s
+}
+
+// afterPassAnswer is what a call of f handed back.
+type afterPassAnswer struct {
+	result string
+	err    error
+}
+
 // call runs f, which holds e.mu until it returns, under ctx bounded by min(every, AfterPassCap), turning a panic
-// into an error. A call that does not return within the bound (it ignores its context) is reported and left to
+// into an error (and no result). A call that does not return within the bound (it ignores its context) is reported and left to
 // end on its own: it keeps the entry locked, so it is not called again until it has returned, and the listener
 // goes on.
-func (e *afterPassEntry) call(ctx context.Context) error {
+func (e *afterPassEntry) call(ctx context.Context) (string, error) {
 	bound := min(e.every, AfterPassCap)
 	cctx, cancel := context.WithTimeout(ctx, bound)
-	done := make(chan error, 1)
+	done := make(chan afterPassAnswer, 1)
 	defer cancel()
 	go func() {
-		var err error
+		var a afterPassAnswer
 		func() {
 			defer func() {
 				if p := recover(); p != nil {
-					err = fmt.Errorf("panicked: %v", p)
+					a = afterPassAnswer{err: fmt.Errorf("panicked: %v", p)}
 				}
 			}()
-			err = e.f(cctx)
+			a.result, a.err = e.f(cctx)
 		}()
 		// Unlocked before the answer is handed over, so the entry is free again when the listener sees it.
 		e.mu.Unlock()
-		done <- err
+		done <- a
 	}()
-	returned := func(err error) error {
-		if err != nil && ctx.Err() == nil && errors.Is(cctx.Err(), context.DeadlineExceeded) {
-			return fmt.Errorf("timed out after %s: %w", bound, err)
+	returned := func(a afterPassAnswer) (string, error) {
+		if a.err != nil && ctx.Err() == nil && errors.Is(cctx.Err(), context.DeadlineExceeded) {
+			return a.result, fmt.Errorf("timed out after %s: %w", bound, a.err)
 		}
-		return err
+		return a.result, a.err
 	}
 	select {
-	case err := <-done:
-		return returned(err)
+	case a := <-done:
+		return returned(a)
 	case <-cctx.Done():
 	}
 	// The bound or the listener's context ended: a call that honours its context returns at once.
 	select {
-	case err := <-done:
-		return returned(err)
+	case a := <-done:
+		return returned(a)
 	case <-time.After(afterPassGrace):
-		return fmt.Errorf("did not return within %s; it is not called again until it has", bound)
+		return "", fmt.Errorf("did not return within %s; it is not called again until it has", bound)
 	}
 }
 

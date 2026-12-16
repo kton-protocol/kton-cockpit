@@ -345,6 +345,67 @@ jobs:
           path: cockpit/extension/test/e2e/out/
           if-no-files-found: ignore
 
+  recorded-flow:
+    name: the recorded flow, as a person gets it (git)
+    # acceptance/recorded-flow/run.sh on the git backend: the recorder installed as a person (variant A
+    # recorder/install.sh, variant B the beta cockpit + `cockpit recorder install`), a new login shell with only
+    # what install wrote, R and a stand-in NONMEM run as usual, then check-in, a colleague's check-out and
+    # reproduce. Nothing declared, no trace variables set by the test (README.md there).
+    # NOT BLOCKING YET (continue-on-error): it fails today at rows other lanes fix (results/RESULTS.md names
+    # them). It becomes a required check once its rows pass; then remove continue-on-error.
+    # Runs when the recorder, the extension, the build catalog, the presets or the gate itself changed.
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          path: cockpit
+          fetch-depth: 0
+
+      - name: did the recorder, extension/, buildgen, the presets or the gate change?
+        id: changed
+        working-directory: cockpit
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          case "$EVENT" in schedule|workflow_dispatch) echo "run=true" >> "$GITHUB_OUTPUT"; exit 0;; esac
+          if [ -z "$BASE" ] || ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then echo "run=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          if git diff --quiet "$BASE" HEAD -- recorder/ extension/ cockpit/buildgen/ presets/ acceptance/recorded-flow/ .github/workflows/ci.yml; then
+            echo "nothing the recorded flow depends on changed since $BASE"; echo "run=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        if: steps.changed.outputs.run == 'true'
+        with:
+          go-version-file: cockpit/go.mod
+
+      # R from Ubuntu's archive, not from nix: the shim is built with the runner's gcc against the system
+      # glibc and preloaded into Rscript, which a nix R (its own glibc) would not load. gcc and curl are on
+      # the runner image.
+      - name: R and a C compiler
+        if: steps.changed.outputs.run == 'true'
+        timeout-minutes: 15
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends r-base-core gcc libc6-dev
+          Rscript --version && gcc --version | head -1
+
+      - name: acceptance/recorded-flow/run.sh (git, variants A and B)
+        if: steps.changed.outputs.run == 'true'
+        working-directory: cockpit
+        run: acceptance/recorded-flow/run.sh
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always() && steps.changed.outputs.run == 'true'
+        with:
+          name: recorded-flow-results
+          path: cockpit/acceptance/recorded-flow/results/
+          if-no-files-found: ignore
+
   kernel-main:
     name: against kton main (advisory)
     runs-on: ubuntu-latest

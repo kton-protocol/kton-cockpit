@@ -325,7 +325,14 @@ func shellSay(ctx context.Context, args []string) error {
 	if out.Skipped {
 		fmt.Printf("not new  said before by this key and not replaced; nothing was signed\n")
 	}
-	fmt.Printf("says     %s about %s\n", graphicOnly(in.Template), graphicOnly(in.Subject))
+	said := in.Template
+	if len(out.Differs) > 0 {
+		said = cockpit.DiffersTemplate
+	}
+	fmt.Printf("says     %s about %s\n", graphicOnly(said), graphicOnly(in.Subject))
+	if len(out.Differs) > 0 {
+		fmt.Printf("differs  %s (measured here: the rerun gave other bytes)\n", graphicOnly(strings.Join(out.Differs, ", ")))
+	}
 	if out.Level != "" {
 		fmt.Printf("level    %s (measured here, not stated)\n", graphicOnly(out.Level))
 	}

@@ -32,14 +32,14 @@ func TestRecordOnAdmitsTheRecorderThroughCockpitConfig(t *testing.T) {
 	t.Cleanup(func() { cockpitBinary = was })
 	out := capture(t, func() error { return cmdRecord(context.Background(), []string{"on"}) })
 	got, _ := os.ReadFile(argsFile)
-	if string(got) != "config\nclaims.allowedModules\n[\"push\",\"recorder\"]\nconfig\nclaims.allowedTemplates\n"+allowedPlus(raw.Claims.AllowedTemplates, "based-on", "note", "reviews", "describes", "rationale")+"\n" {
+	if string(got) != "config\nclaims.allowedModules\n[\"push\",\"recorder\"]\nconfig\nclaims.allowedTemplates\n"+allowedPlus(raw.Claims.AllowedTemplates, "based-on", "note", "reviews", "describes", "rationale", "differs")+"\n" {
 		t.Errorf("cockpit called with %q", got)
 	}
 	if !strings.HasPrefix(out, "recorder admitted in .kton/cockpit.config.json, so publish signs what results are based on") {
 		t.Errorf("said %q", out)
 	}
 	raw.Claims.AllowedModules = []string{"push", "recorder"}
-	raw.Claims.AllowedTemplates = append(raw.Claims.AllowedTemplates, "based-on", "note", "reviews", "describes", "rationale")
+	raw.Claims.AllowedTemplates = append(raw.Claims.AllowedTemplates, "based-on", "note", "reviews", "describes", "rationale", "differs")
 	r.WriteConfig(t, raw)
 	os.Remove(argsFile)
 	out = capture(t, func() error { return cmdRecord(context.Background(), []string{"on"}) })
@@ -68,19 +68,22 @@ func TestRecordOnAddsTheBasedOnTemplate(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &a); err != nil {
 		t.Fatalf("%v: %s", err, out)
 	}
-	if a.Template != ".kton/templates/based-on.json" || !a.BasedOn || !strings.Contains(a.Says, "based-on, note, reviews, describes and rationale added") {
+	if a.Template != ".kton/templates/based-on.json" || !a.BasedOn || !strings.Contains(a.Says, "based-on, note, reviews, describes, rationale and differs added") {
 		t.Fatalf("answer %+v", a)
 	}
 	// in git it says which files to commit, and how (beta: "commit it" alone left testers guessing)
-	if !strings.Contains(a.Says, "git add .kton/cockpit.config.json .kton/templates/based-on.json .kton/templates/note.json .kton/templates/reviews.json && git commit") {
+	if !strings.Contains(a.Says, "git add .kton/cockpit.config.json .kton/templates/based-on.json .kton/templates/note.json .kton/templates/reviews.json .kton/templates/differs.json && git commit") {
 		t.Fatalf("the answer does not say what to commit: %q", a.Says)
 	}
 	tpl := filepath.Join(r.Root, ".kton", "templates", "based-on.json")
 	if b, _ := os.ReadFile(tpl); string(b) != string(basedOnTemplate) {
 		t.Fatalf("template file: %q", b)
 	}
-	if !slices.Contains(r.Config(t).Raw.Claims.AllowedTemplates, "based-on") {
-		t.Fatal("based-on not allowed")
+	if !slices.Contains(r.Config(t).Raw.Claims.AllowedTemplates, "based-on") || !slices.Contains(r.Config(t).Raw.Claims.AllowedTemplates, "differs") {
+		t.Fatal("based-on or differs not allowed")
+	}
+	if b, _ := os.ReadFile(filepath.Join(r.Root, ".kton", "templates", "differs.json")); string(b) != string(differsTemplate) {
+		t.Fatalf("differs template file: %q", b)
 	}
 	r.Write(t, "out/a.txt", "one\n")
 	old := author(t, r, nil, []string{"out/a.txt"}, "python a.py")
@@ -143,7 +146,7 @@ func TestRecordOnLetsCheckInSignDescriptions(t *testing.T) {
 		t.Fatalf("%v: %s", err, out)
 	}
 	if !slices.Contains(a.Allowed, "describes") || !slices.Contains(a.Allowed, "rationale") ||
-		!strings.Contains(a.Says, ".kton/templates/describes.json .kton/templates/rationale.json && git commit") {
+		!strings.Contains(a.Says, ".kton/templates/describes.json .kton/templates/rationale.json .kton/templates/differs.json && git commit") {
 		t.Fatalf("record on: %+v", a)
 	}
 	if b, _ := os.ReadFile(filepath.Join(r.Root, ".kton", "templates", "describes.json")); string(b) != string(describesTemplate) {
@@ -173,5 +176,54 @@ func TestTheRecordersTemplatesEqualTheCores(t *testing.T) {
 		if string(core) != string(mine) {
 			t.Errorf("templates/%s.json differs from cockpit/cli/skeleton/templates/%s.json; bring them in step", n, n)
 		}
+	}
+}
+
+// The recorder's differs template is steps@1's (packages/steps, ADR-037 section 4) byte for byte, so a project
+// that has it from record on signs the same claims as one with steps@1 installed.
+func TestTheRecordersDiffersIsTheStepsPackages(t *testing.T) {
+	pkg, err := os.ReadFile(filepath.Join("..", "..", "packages", "steps", "templates", "differs.json"))
+	if os.IsNotExist(err) {
+		t.Skip("packages/steps is gone: the recorder's differs stands alone")
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(pkg) != string(differsTemplate) {
+		t.Error("templates/differs.json differs from packages/steps/templates/differs.json; bring them in step")
+	}
+}
+
+// A project that allows differs already (steps@1 installed brings it) gets no second differs template from record
+// on; a second record on adds nothing and names nothing to commit.
+func TestRecordOnLeavesAnAllowedDiffersToItsPackage(t *testing.T) {
+	self := theCockpit(t)
+	r := testrepo.New(t)
+	r.Use(t)
+	t.Chdir(r.Root)
+	raw := r.Config(t).Raw
+	raw.Claims.AllowedTemplates = append(raw.Claims.AllowedTemplates, "differs")
+	r.WriteConfig(t, raw)
+	cockpitBinary = func() (string, error) { return self, nil }
+	t.Cleanup(func() { cockpitBinary = os.Executable })
+	ctx := context.Background()
+	var a recordOnAnswer
+	out := capture(t, func() error { return cmdRecord(ctx, []string{"on", "--json"}) })
+	if err := json.Unmarshal([]byte(out), &a); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	if slices.Contains(a.Allowed, "differs") || slices.Contains(a.Templates, ".kton/templates/differs.json") || strings.Contains(a.Says, "differs.json") {
+		t.Fatalf("record on with differs allowed: %+v", a)
+	}
+	if _, err := os.Stat(filepath.Join(r.Root, ".kton", "templates", "differs.json")); err == nil {
+		t.Fatal("record on wrote a differs template beside the allowed one")
+	}
+	a = recordOnAnswer{}
+	out = capture(t, func() error { return cmdRecord(ctx, []string{"on", "--json"}) })
+	if err := json.Unmarshal([]byte(out), &a); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	if a.Admitted || len(a.Templates) != 0 || len(a.Allowed) != 0 || strings.Contains(a.Says, "commit") {
+		t.Fatalf("second time: %+v", a)
 	}
 }

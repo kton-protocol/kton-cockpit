@@ -26,7 +26,7 @@ NONMEM 7.5 via `nmfe75`, bbi, PsN and pharmpy; Positron's Ark kernel over WSL.
 |---|---|
 | `shim/ktontrace.c` | The `LD_PRELOAD` shim. One log line per event: `open` (with `new`/`trunc`, SHA-256 of what was read), `closew` (SHA-256 after writing), `inherit` (a write fd a program got from its shell), `rename`, `unlink`, `openfail`, `connect` (loopback/unix/remote), `exec`, `spawn`. Hashes files under `$KTON_TRACE_HASH` in-process, with a per-process cache and `$KTON_TRACE_HASH_MAX`. `%p` in `$KTON_TRACE_LOG` gives one log per started session. |
 | `watch/` | Go package: turns a log into tasks (`Session`), attaches Positron origins (`AttachOrigins`, Quarto chunk by code), filters (`Filter`, noise rules from the spikes), lineage, drafts for `cockpit publish` (`MakeDraft`), the follow-a-directory service and its read-only HTTP API and viewer. |
-| `cmd/ktonwatch/` | `ktonwatch -log FILE` (one log, text report) and `ktonwatch serve` (all logs, viewer at `127.0.0.1:8378`). |
+| `ktonwatch/`, `cmd/ktonwatch/` | The watcher (package) and its program: `ktonwatch -log FILE` (one log, text report) and `ktonwatch serve` (all logs, viewer at `127.0.0.1:8378`); a released cockpit runs the same as `cockpit ktonwatch serve`. |
 | `r/ktonrec/` | R package: writes `TASK` after each top-level command (status `err` when `geterrmessage()` changed — Ark reports `ok` even after errors), `SOURCE` for `source()`/`sys.source()`, `ENV` (R home, library paths, the working directory as the project), `VARS` (global variables a command created or changed: name, class, shape). |
 | `r/kton-trace.R`, `r/Rprofile-kton.R` | Load `ktonrec` without installing it; the profile is what Positron's `R_PROFILE_USER` points to. |
 | `r/kton-R` | Starts R or radian under the recorder. |
@@ -40,6 +40,13 @@ NONMEM 7.5 via `nmfe75`, bbi, PsN and pharmpy; Positron's Ark kernel over WSL.
 sh recorder/install.sh        # builds; installs into ~/.local (lib/kton, bin/ktonwatch, share/kton)
 ktonwatch serve &             # follows ~/.cache/kton-cockpit/trace, viewer at http://127.0.0.1:8378/
 ```
+
+**Without a source checkout** (a released cockpit, Linux): `cockpit recorder install [--shim libktontrace-linux-<arch>.so]`
+places the shim (the release asset given or lying beside the binary, else built with `cc` from the C source the
+cockpit carries), the R and Python hooks, `share/kton/recorder.sh` and
+`share/kton/positron-settings.json` (the variables below, with this machine's paths), and `bin/ktonwatch` as two
+lines that run `cockpit ktonwatch` (the watcher is a module of the cockpit, package `ktonwatch/`). It then runs
+the doctor's L1 probe on the placed shim. `cockpit recorder doctor` proves L1 the same way on every run.
 
 **R in a terminal:** `~/.local/share/kton/r/kton-R` in the project directory.
 
@@ -67,7 +74,8 @@ Put the same three variables into `terminal.integrated.env.linux` for terminals.
 
 **What is recorded and kept** (0.4.26): `KTON_TRACE_HASH=@<file>` makes the shim read its folders from
 the file ktonwatch writes for the recorded folders. Choose them with the status bar item (kton → Record
-this folder / Stop recording), or the explorer's folder menu; a change counts from the next R session or
+this folder / Stop recording), the explorer's folder menu, or `cockpit recorder record on|off` in the project
+(the same list, written directly, so it works without ktonwatch; a running ktonwatch reads it again); a change counts from the next R session or
 terminal on, without a reload. A session that ran outside every recorded folder is not stored. Without
 a list, everything is recorded, as before. Under "Sessions" in each project, a session can be kept or
 deleted. The Positron extension starts ktonwatch with `-prune-every 24h`, so it prunes daily what is older
