@@ -331,16 +331,8 @@ func (ci *chainInfo) quads() []Quad {
 // saidAnew is what a full read of reg has to write of what its kernel said: what the index holds already is left
 // out, and what it holds and the kernel no longer says is deleted, into u. A full read used to delete both lists and
 // write them again whole, every claim of the registry twice, on every read from 0.
-func (d *Daemon) saidAnew(ctx context.Context, reg string, said kernelSaid, u *strings.Builder) (kernelSaid, error) {
-	rows, err := d.selectCSV(ctx, url.Values{"query": {fmt.Sprintf(
-		`SELECT ?p ?c WHERE { GRAPH <%s> { <%s> ?p ?c FILTER(?p IN (<%sresolves>, <%sdefers>)) } }`, indexGraph, reg, kNS, kNS)}})
-	if err != nil {
-		return kernelSaid{}, err
-	}
-	have := map[string]bool{}
-	for _, r := range rows {
-		have[r["p"]+" "+strings.TrimPrefix(r["c"], oNS)] = true
-	}
+// have is what said (kernelSaidBefore) of reg; saidAnew takes what it no longer says out of it.
+func (d *Daemon) saidAnew(reg string, said kernelSaid, have map[string]bool, u *strings.Builder) kernelSaid {
 	var out kernelSaid
 	keep := func(p string, hs []string) []string {
 		var add []string
@@ -363,5 +355,20 @@ func (d *Daemon) saidAnew(ctx context.Context, reg string, said kernelSaid, u *s
 		}
 		u.WriteString("} } ;\n")
 	}
-	return out, nil
+	return out
+}
+
+// kernelSaidBefore is what the index holds of what reg's kernel said, as "<predicate IRI> <claim hex>": the claims it
+// held resolved and those it held waiting at the last read.
+func (d *Daemon) kernelSaidBefore(ctx context.Context, reg string) (map[string]bool, error) {
+	rows, err := d.selectCSV(ctx, url.Values{"query": {fmt.Sprintf(
+		`SELECT ?p ?c WHERE { GRAPH <%s> { <%s> ?p ?c FILTER(?p IN (<%sresolves>, <%sdefers>)) } }`, indexGraph, reg, kNS, kNS)}})
+	if err != nil {
+		return nil, err
+	}
+	have := map[string]bool{}
+	for _, r := range rows {
+		have[r["p"]+" "+strings.TrimPrefix(r["c"], oNS)] = true
+	}
+	return have, nil
 }
