@@ -1,16 +1,20 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { OpenTabs, QUICK_EXIT_S, keptWakes, refusedOpenText, type Ended, type OpenedTab, type SessionTabCalls, type TabExit, type TabHost, type TabRecords } from "../src/sessions/open-tabs.js";
 import { chatWindow, handoffName, releasedSince, takeHandoff, type ChatWindow, type HandoffFiles } from "../src/sessions/chat-handoff.js";
 import { CHAT_POLL_MS, CHAT_START_MS, type ProcList, type Ticks } from "../src/sessions/chat-tab.js";
 import type { ActivitySample } from "../src/sessions/activity.js";
-import { endIfMarked, processState, startOf, startOfStat, type ProcAccess } from "../src/sessions/end-process.js";
+import { endIfMarked, ownTabRecordKept, processState, startOf, startOfStat, type ProcAccess, type ProcessState } from "../src/sessions/end-process.js";
+import { activationRecords } from "../src/sessions/record-file.js";
 import { parseSessionOpened, sessionHelpHasOpen, sessionRefusal } from "../src/transport/cli.js";
 import { SESSION_OPEN_UNAVAILABLE, cockpitHasSessionOpen, type Outcome, type SessionOpened } from "../src/transport/port.js";
 
 const OPENED: SessionOpened = { dir: "/work/lane-a", id: "c0ffee", program: "agent", args: ["--resume", "c0ffee"] };
 
-function fake(over: Partial<{ open: Outcome<SessionOpened>; release: Outcome<unknown>; records: TabRecords; ends: Record<number, Ended>; chat: "window" | "throws" | ChatWindow; chatPid: number | undefined; adopt: boolean; take: Outcome<unknown>; handover: Outcome<unknown> | "throws"; dirs: Record<string, string>; info: boolean; web: boolean; folder: string; chatHere: "ok" | "throws"; window: string; states: Record<number, "runs" | "gone" | "other">; reconnect: number[]; files: Record<string, TabRecords>; alive: Record<string, string>; closing: string[]; busy: string[]; samples: Array<ActivitySample | undefined>; lookMs: number }> = {}) {
+function fake(over: Partial<{ open: Outcome<SessionOpened>; release: Outcome<unknown>; records: TabRecords; ends: Record<number, Ended>; chat: "window" | "throws" | ChatWindow; chatPid: number | undefined; adopt: boolean; take: Outcome<unknown>; handover: Outcome<unknown> | "throws"; dirs: Record<string, string>; info: boolean; web: boolean; folder: string; chatHere: "ok" | "throws"; window: string; states: Record<number, ProcessState>; reconnect: number[]; files: Record<string, TabRecords>; alive: Record<string, string>; closing: string[]; busy: string[]; samples: Array<ActivitySample | undefined>; lookMs: number }> = {}) {
   const calls: string[] = [];
   const c: SessionTabCalls = {
     sessionTake: async (node, as) => (calls.push(`take ${node} --as ${as}`), over.take ?? { ok: true, value: { take: "t1", node, by: as, since: "now" } }),
@@ -888,4 +892,62 @@ test("closed window's conversation: the look interval follows the setting (kton.
   f.tick(1);
   await f.ct.sweepClosed(held);
   assert.deepEqual(f.ended, ["9640 c0ffee"], "1 s later: the second idle look ends it");
+});
+
+// A host without /proc (macOS): no process can be read, so a recorded process is "unknown": never gone and never idle.
+const NO_PROC: ProcAccess = { cmdline: () => undefined, readable: () => false, kill: () => assert.fail("nothing is ended here"), start: () => undefined };
+
+test("no /proc: a recorded process is unknown, not other or gone; nothing is ended and no start time is recorded", () => {
+  assert.equal(processState(4242, "c0ffee", NO_PROC), "unknown");
+  assert.equal(processState(4242, "c0ffee", NO_PROC, "9001"), "unknown");
+  assert.equal(processState(1, "c0ffee", NO_PROC), "other", "a record that cannot be a tab's stays other");
+  assert.equal(processState(4242, "", NO_PROC), "other");
+  assert.equal(endIfMarked(4242, "c0ffee", NO_PROC), "other");
+  assert.equal(startOf(4242, NO_PROC), undefined);
+});
+
+test("the heartbeat keeps this window's tab records while their process runs or cannot be read; a gone or reused pid drops them", () => {
+  assert.deepEqual((["runs", "unknown", "gone", "other"] as const).map(ownTabRecordKept), [true, true, false, false]);
+  const dir = join(mkdtempSync(join(tmpdir(), "kton-tabrec-")), "session-records");
+  const own = activationRecords<{ pid: number; mark: string; start?: string }>(() => dir, () => "/w/repo", "tabs", "act1");
+  own.set({ "s-a": { pid: 4242, mark: "c0ffee" }, "s-b": { pid: 4343, mark: "beef" } });
+  // the beat as the extension runs it, on a host without /proc
+  own.beat((_s, r) => ownTabRecordKept(processState(r.pid, r.mark, NO_PROC, r.start)));
+  assert.deepEqual(Object.keys(own.get()), ["s-a", "s-b"], "no /proc: every record stays");
+  // and with /proc, as before: only the one whose process runs stays
+  const linuxLike: ProcAccess = { cmdline: (pid) => (pid === 4242 ? "agent\0--resume\0c0ffee\0" : undefined), readable: () => true, kill: () => undefined, start: () => undefined };
+  own.beat((_s, r) => ownTabRecordKept(processState(r.pid, r.mark, linuxLike, r.start)));
+  assert.deepEqual(Object.keys(own.get()), ["s-a"]);
+});
+
+test("no /proc, at a start: an earlier window's record is looked for among this window's terminals and adopted; one not here is left as it is, never handed back or released", async () => {
+  const files: Record<string, TabRecords> = { prev: { "s-r": { pid: 779, mark: "c0ffee" } } };
+  const f = fake({ window: "now", files, states: { 779: "unknown" }, alive: { prev: NOW }, closing: ["prev"], reconnect: [779] });
+  await f.ct.releaseStale(new Map([["s-r", { by: "window-a", state: "held" }]]));
+  await settle();
+  assert.ok(f.ct.isOpen("s-r"), "a reload's reconnected terminal is this window's again");
+  assert.deepEqual(f.calls, []);
+  assert.deepEqual(files, {});
+  assert.ok(f.logs.includes("session s-r: conversation, process 779: its state cannot be read here, reconnected in this window: adopted"));
+  const gfiles: Record<string, TabRecords> = { other: { "s-x": { pid: 880, mark: "beef" } } };
+  const g = fake({ window: "now", files: gfiles, states: { 880: "unknown" }, alive: { other: NOW } });
+  await g.ct.releaseStale(new Map([["s-x", { by: "window-a", state: "held" }]]));
+  assert.deepEqual(g.calls, [], "no hand back and no release under a conversation that may still run");
+  assert.deepEqual(gfiles, { other: { "s-x": { pid: 880, mark: "beef" } } }, "its record stays");
+  assert.equal(g.ct.orphan("s-x"), undefined, "not said to run");
+  assert.ok(!g.logs.some((l) => /has ended/.test(l)), "and not said to have ended");
+  assert.ok(g.logs.includes("session s-x: left running: conversation, process 880, its state cannot be read here, not in this window: left as it is"));
+});
+
+test("no /proc: a closed window's conversation is never sampled, counted idle, ended, handed back or released; its record is dropped once the adoption window passed", async () => {
+  const files: Record<string, TabRecords> = { gone: { "s-o": { pid: 9640, mark: "c0ffee" } }, live: { "s-l": { pid: 6831, mark: "f00d" } } };
+  const f = fake({ window: "now", files, states: { 9640: "unknown", 6831: "unknown" }, alive: { gone: OLD, live: NOW }, samples: [], busy: [] });
+  // the start ends with a look at the closed windows (after the adoption window): there a running one would be sampled and counted
+  await f.ct.releaseStale(new Map([["s-o", { by: "window-a", state: "held" }]]));
+  assert.deepEqual(f.ended, []);
+  assert.deepEqual(f.calls.filter((c) => !c.startsWith("busy?")), [], "no sample, no hand back, no release");
+  assert.ok(!f.calls.some((c) => c.startsWith("busy?") && c.endsWith("s-o")), "not even asked whether busy");
+  assert.ok(!f.logs.some((l) => /idle|ending/.test(l)));
+  assert.deepEqual(files, { live: { "s-l": { pid: 6831, mark: "f00d" } } }, "a live window's record is left; the closed one's goes");
+  assert.ok(f.logs.includes("session s-o: left as it is: conversation, process 9640 (closed window gone): its state cannot be read here; its record is dropped"));
 });

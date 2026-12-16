@@ -79,7 +79,7 @@ export interface TabHost {
   /** this window's activation: a record of another one is an earlier window's */
   readonly window?: string;
   /** Whether a recorded process still runs its conversation (`mark` among its words; the start time, when recorded, the same): never ends it. */
-  processState?(pid: number, mark: string, start?: string): "runs" | "gone" | "other";
+  processState?(pid: number, mark: string, start?: string): import("./end-process.js").ProcessState;
   /** This window's terminal whose process is `pid` (one a reload reconnected), as a tab; undefined when there is none. */
   reconnected?(pid: number, mark: string): Promise<OpenedTab | undefined>;
   /** The agent extension's chat in a second window on the lane's folder (src/sessions/chat-handoff.ts); undefined: none is set here (the terminal tab). */
@@ -175,7 +175,10 @@ export class OpenTabs {
   orphan(session: string): number | undefined {
     const r = this.leftRunning.get(session);
     if (!r) return undefined;
-    if ((this.host.processState?.(r.pid, r.mark, r.start) ?? "gone") === "runs") return r.pid;
+    const state = this.host.processState?.(r.pid, r.mark, r.start) ?? "gone";
+    if (state === "runs") return r.pid;
+    // cannot be told here (no /proc): not said to run, and not said to have ended either
+    if (state === "unknown") return undefined;
     this.leftRunning.delete(session);
     this.host.log(`session ${session}: the conversation process ${r.pid} an earlier window left has ended`);
     return undefined;
@@ -413,17 +416,19 @@ export class OpenTabs {
         continue;
       }
       const state = this.host.processState?.(r.pid, r.mark, r.start) ?? "gone";
-      if (state === "runs") {
-        this.host.log(`session ${session}: conversation, process ${r.pid}: alive; looking for it among this window's terminals`);
+      // a process this host cannot read (no /proc) may still run: it is looked for like a live one, and never handed back
+      if (state === "runs" || state === "unknown") {
+        const how = state === "runs" ? "alive" : "its state cannot be read here";
+        this.host.log(`session ${session}: conversation, process ${r.pid}: ${how}; looking for it among this window's terminals`);
         const here = r.chat ? undefined : await this.host.reconnected?.(r.pid, r.mark);
         if (here) {
-          this.host.log(`session ${session}: conversation, process ${r.pid}: alive, reconnected in this window: adopted`);
+          this.host.log(`session ${session}: conversation, process ${r.pid}: ${how}, reconnected in this window: adopted`);
           if (rec?.dropEarlier) rec.dropEarlier(from, session);
           this.watch(session, session, here, r.mark, false);
           // the take this window held before the reload: refreshed again from here (another owner's is not refreshed)
           if (h0?.state === "held" && h0.by === me) this.startRefresh(session, me);
         } else {
-          this.host.log(`session ${session}: left running: conversation, process ${r.pid}, alive but not in this window (another window may hold it)`);
+          this.host.log(`session ${session}: left running: conversation, process ${r.pid}, ${state === "runs" ? "alive but not in this window (another window may hold it)" : "its state cannot be read here, not in this window: left as it is"}`);
           running.add(session);
           this.leftRunning.set(session, r);
         }
@@ -492,6 +497,15 @@ export class OpenTabs {
           continue;
         }
         const state = this.host.processState?.(r.pid, r.mark, r.start) ?? "gone";
+        // never gone and never idle: what this host cannot read (no /proc) is neither ended nor handed back nor released. Its record
+        // goes all the same: the adoption window has passed and nothing could be ended here, so keeping it would only pile up
+        if (state === "unknown") {
+          this.host.log(`session ${session}: left as it is: conversation, process ${r.pid} (closed window ${from}): its state cannot be read here; its record is dropped`);
+          this.leftRunning.delete(session);
+          rec.dropEarlier?.(from, session);
+          moved = true;
+          continue;
+        }
         if (state === "runs") {
           if (this.host.busy?.(session)) {
             this.idleLooks.delete(lk);

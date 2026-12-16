@@ -3,7 +3,7 @@
 // extension (its own `kton.` commands and `kton` view container) can run beside it.
 
 import { OpenedRefs, type RefPickItem } from "./ui/refs.js";
-import { attachRuns, endIfMarked, endOwnAttach, processState, startOf } from "./sessions/end-process.js";
+import { attachRuns, endIfMarked, endOwnAttach, ownTabRecordKept, processState, startOf, type ProcessState } from "./sessions/end-process.js";
 import { findReconnected } from "./sessions/reconnect.js";
 import { linuxProcs, resumes, watchChat } from "./sessions/chat-tab.js";
 import { awaitHandedChat, chatWindow, handoffFiles, openChatWhenReady, releasedSince } from "./sessions/chat-handoff.js";
@@ -846,7 +846,7 @@ class VsHost implements UiHost {
   attachTerminalRuns(pid: number, session: string, start?: string): boolean {
     return attachRuns(pid, session, undefined, start);
   }
-  tabProcessState(pid: number, mark: string, start?: string): "runs" | "gone" | "other" {
+  tabProcessState(pid: number, mark: string, start?: string): ProcessState {
     return processState(pid, mark, undefined, start);
   }
   sessionTerminal(o: { readonly name: string; readonly argv: readonly string[]; readonly env: Readonly<Record<string, string>>; readonly cwd?: string }): import("./sessions/attach.js").AttachedTerminal {
@@ -995,7 +995,8 @@ class VsHost implements UiHost {
       try {
         // this window's own records whose process is gone leave its file here (no other window rewrites a live window's file)
         this.attachRecords.beat((session, r) => this.attachTerminalRuns(r.pid, session, r.start));
-        this.tabRecords.beat((_session, r) => this.tabProcessState(r.pid, r.mark, r.start) === "runs");
+        // a tab's record stays while its process runs, or while this host cannot tell (no /proc): only a gone or reused pid drops it
+        this.tabRecords.beat((_session, r) => ownTabRecordKept(this.tabProcessState(r.pid, r.mark, r.start)));
       } catch (e) {
         this.trace(`heartbeat failed: ${e instanceof Error ? e.message : String(e)}`);
       }
