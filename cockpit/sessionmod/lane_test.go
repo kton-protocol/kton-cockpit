@@ -9,7 +9,8 @@ import (
 	"time"
 )
 
-// lanesFake answers lane@1's lane and lanes queries from rows, as the query would: lane filters by SESSION.
+// lanesFake answers lane@1's lane and lanes queries from rows, as the query would: lane filters by SESSION, and
+// both by TIER when it is bound.
 type lanesFake struct {
 	rows  []map[string]string
 	err   error
@@ -17,13 +18,16 @@ type lanesFake struct {
 }
 
 func (f *lanesFake) read(_ context.Context, dir, query string, bind map[string]string) ([]map[string]string, error) {
-	f.calls = append(f.calls, query+" "+bind["SESSION"]+" in "+dir)
+	f.calls = append(f.calls, query+" "+bind["SESSION"]+" tier="+bind["TIER"]+" in "+dir)
 	if f.err != nil {
 		return nil, f.err
 	}
 	var out []map[string]string
 	for _, r := range f.rows {
 		if query == "lane" && r["session"] != bind["SESSION"] {
+			continue
+		}
+		if t, ok := bind["TIER"]; ok && r["byTier"] != t {
 			continue
 		}
 		out = append(out, r)
@@ -59,6 +63,9 @@ func laneHost(t *testing.T, f *lanesFake, lanes string) *Host {
 		t.Fatal(err)
 	}
 	h.Config.Lanes = lanes
+	if lanes != "" {
+		h.Config.LanesTier = "leads" // laneRow's signer's tier
+	}
 	h.lanes = f.read
 	h.folderKey = func(string) (string, error) { return "0123456789ABCDEF", nil } // laneRow's key, as a folder may write it
 	return h
@@ -166,12 +173,12 @@ func TestLane_NoClaimRunsFromConfig(t *testing.T) {
 	if err := h.Start("a", false); err != nil {
 		t.Fatalf("start: %v", err)
 	}
-	if len(f.calls) != 1 || f.calls[0] != "lane a in "+h.Home+"/repo" {
+	if len(f.calls) != 1 || f.calls[0] != "lane a tier=leads in "+h.Home+"/repo" {
 		t.Fatalf("start asks lane by session in the home's repo: %v", f.calls)
 	}
 	r, err := h.Lanes()
 	if err != nil || r.Sessions[0].From != "config.json" || len(r.Problems) != 1 || r.Problems[0].Node != "a" ||
-		!strings.Contains(r.Problems[0].Reason, "no current lane claim a trusted key signed") {
+		!strings.Contains(r.Problems[0].Reason, "no current lane claim a key of the lead tier leads signed") {
 		t.Fatalf("lanes: %+v %v", r, err)
 	}
 }
@@ -321,5 +328,89 @@ func TestLane_ConfigDisagrees(t *testing.T) {
 func TestLane_SplitAreas(t *testing.T) {
 	if got := strings.Join(splitAreas(" review ,, review-ui ,"), "|"); got != "review|review-ui" {
 		t.Fatal(got)
+	}
+}
+
+// Only the lead tier counts (MH 16.12.): start and wake ask lane with $TIER bound to lanesTier, so a claim another
+// trusted tier signed neither makes two claims of one session nor gives a session a lane; session lanes asks for
+// every tier and reports each such claim as ignored.
+func TestLane_OnlyTheLeadTierCounts(t *testing.T) {
+	f := &lanesFake{rows: []map[string]string{
+		laneRow("a", "lane/a", "c1"),
+		laneRow("a", "lane/elsewhere", "c2", "byTier", "members", "by", "member"),
+		laneRow("b", "lane/b", "c3", "byTier", "members"),
+		laneRow("ghost", "lane/ghost", "c4", "byTier", ""),
+	}}
+	h := laneHost(t, f, "repo")
+	if err := h.Adopt("b", gitDir(t, "main"), ""); err != nil {
+		t.Fatal(err)
+	}
+	// a: c2 is no second claim, and its branch is not a's; b: c3's branch would refuse it, but it runs from config.json
+	for _, n := range []string{"a", "b"} {
+		if err := h.Start(n, false); err != nil {
+			t.Fatalf("start %s: %v", n, err)
+		}
+	}
+	if strings.Join(f.calls, "|") != "lane a tier=leads in "+h.Home+"/repo|lane b tier=leads in "+h.Home+"/repo" {
+		t.Fatalf("start asks lane with the lead tier bound: %v", f.calls)
+	}
+	if _, err := h.Wake("b", "look"); err != nil {
+		t.Fatalf("wake b: %v", err)
+	}
+	f.calls = nil
+	r, err := h.Lanes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(f.calls) != 1 || f.calls[0] != "lanes  tier= in "+h.Home+"/repo" {
+		t.Fatalf("session lanes asks lanes for every tier: %v", f.calls)
+	}
+	if r.Tier != "leads" || len(r.Sessions) != 2 {
+		t.Fatalf("report %+v", r)
+	}
+	a, b := r.Sessions[0], r.Sessions[1]
+	if a.From != "claim" || a.Lane == nil || a.Lane.Claim != "c1" || len(a.Ignored) != 1 || a.Ignored[0].Claim != "c2" || a.Ignored[0].Tier != "members" {
+		t.Fatalf("a %+v", a)
+	}
+	if b.From != "config.json" || b.Lane != nil || len(b.Ignored) != 1 || b.Ignored[0].Claim != "c3" {
+		t.Fatalf("b %+v", b)
+	}
+	want := []Problem{
+		{Claim: "c2", Node: "a", Reason: `the lane claim of urn:kton:lane:a (session "a") is signed by tier members, not the lead tier leads: ignored`},
+		{Claim: "c3", Node: "b", Reason: `the lane claim of urn:kton:lane:b (session "b") is signed by tier members, not the lead tier leads: ignored`},
+		{Claim: "", Node: "b", Reason: "no current lane claim a key of the lead tier leads signed names this session: it runs from config.json"},
+		{Claim: "c4", Node: "", Reason: `the lane claim of urn:kton:lane:ghost (session "ghost") is signed by tier (none), not the lead tier leads: ignored`},
+	}
+	if len(r.Problems) != len(want) {
+		t.Fatalf("problems %+v", r.Problems)
+	}
+	for i, w := range want {
+		if p := r.Problems[i]; p.Claim != w.Claim || p.Node != w.Node || !strings.HasPrefix(p.Reason, w.Reason) {
+			t.Errorf("problem %d: %+v, want %+v", i, p, w)
+		}
+	}
+}
+
+// "lanes" without "lanesTier": ADR-035 fixes no lead tier, so the module does not guess one. Nothing is asked,
+// start and wake refuse with session.lane naming the missing field, and session lanes says so.
+func TestLane_MissingTierRefuses(t *testing.T) {
+	f := &lanesFake{rows: []map[string]string{laneRow("a", "lane/a", "c1")}}
+	h := laneHost(t, f, "repo")
+	h.Config.LanesTier = ""
+	if err := h.Start("a", false); err == nil || !strings.HasPrefix(err.Error(), "session.lane:") || !strings.Contains(err.Error(), `no "lanesTier"`) {
+		t.Fatalf("start: %v", err)
+	}
+	if _, _, up := h.pane("a"); up {
+		t.Fatal("started without a lead tier")
+	}
+	if got, err := h.Wake("a", "look"); err == nil || got != "" || !strings.Contains(err.Error(), `no "lanesTier"`) {
+		t.Fatalf("wake: %q %v", got, err)
+	}
+	r, err := h.Lanes()
+	if err != nil || len(r.Problems) != 1 || !strings.Contains(r.Problems[0].Reason, `no "lanesTier"`) || r.Sessions[0].From != "refused" {
+		t.Fatalf("lanes: %+v %v", r, err)
+	}
+	if len(f.calls) != 0 {
+		t.Fatalf("asked %v without a lead tier", f.calls)
 	}
 }

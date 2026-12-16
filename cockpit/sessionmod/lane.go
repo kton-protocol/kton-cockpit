@@ -28,6 +28,11 @@ import (
 // refuses, never checks out, point 2). When the claims can't be read, start and wake refuse (point 5: no fallback
 // to config.json, so a lane never runs unsigned); two current claims for one session are not picked from (lane@1's
 // lane query: "the reader does not pick"), so start and wake refuse too.
+//
+// Only the lead tier counts (MH 16.12.): config.json's "lanesTier" names it, the module binds it as lane@1's
+// $TIER, and a claim another trusted tier signed is ignored (the session runs as if no claim named it) and
+// reported by session lanes. ADR-035 fixes no lead tier (section 4: no fixed lead), so "lanes" without
+// "lanesTier" is not guessed at: start and wake refuse with session.lane, naming the missing field.
 
 // LaneClaim is one current lane claim, as lane@1's lane and lanes queries answer it.
 type LaneClaim struct {
@@ -96,6 +101,9 @@ func (h *Host) lanesDir() string {
 }
 
 func (h *Host) readLanes(query string, bind map[string]string) ([]LaneClaim, error) {
+	if h.Config.LanesTier == "" {
+		return nil, fmt.Errorf(`session.lane: %s/config.json names "lanes" but no "lanesTier", the lead's tier whose lane claims alone count (MH 16.12.); ADR-035 fixes none, so no claim is read and nothing starts or wakes from config.json instead`, h.Home)
+	}
 	read := h.lanes
 	if read == nil {
 		read = askLanes
@@ -125,12 +133,13 @@ func splitAreas(s string) []string {
 }
 
 // laneOf is the current lane claim of a session, read now (never cached): nil when config.json names no lanes
-// repository or no claim a trusted key signed names the session.
+// repository or no claim a key of the lead tier signed names the session (lane@1's $TIER bound to lanesTier: a
+// claim another tier signed is not even answered).
 func (h *Host) laneOf(name string) (*LaneClaim, error) {
 	if h.Config.Lanes == "" {
 		return nil, nil
 	}
-	l, err := h.readLanes("lane", map[string]string{"SESSION": name})
+	l, err := h.readLanes("lane", map[string]string{"SESSION": name, "TIER": h.Config.LanesTier})
 	if err != nil {
 		return nil, err
 	}
@@ -194,9 +203,11 @@ func onBranch(b string) string {
 // is ignored, in the control tree's problem style (Claim names the claim, Node the session).
 type LaneReport struct {
 	// Repository is the repository asked, "" when config.json names none (every session then runs from it).
-	Repository string    `json:"repository"`
-	Sessions   []LaneRow `json:"sessions"`
-	Problems   []Problem `json:"problems"`
+	Repository string `json:"repository"`
+	// Tier is the lead's tier (config.json's lanesTier): only its claims count.
+	Tier     string    `json:"tier,omitempty"`
+	Sessions []LaneRow `json:"sessions"`
+	Problems []Problem `json:"problems"`
 }
 
 // LaneRow is one session of the instance. From is "claim" (its lane claim counts), "config.json" (no claim names
@@ -213,6 +224,9 @@ type LaneRow struct {
 	// never refused: MH 16.12.).
 	FolderKey   string `json:"folderKey,omitempty"`
 	KeyMismatch string `json:"keyMismatch,omitempty"`
+	// Ignored are the current claims naming the session that a key of another trusted tier signed: never read
+	// as its lane (MH 16.12.), each also a problem.
+	Ignored []LaneClaim `json:"ignored,omitempty"`
 }
 
 // keyCheck compares a lane claim's key with the key the session's folder signs as: "" when they are the same
@@ -263,7 +277,7 @@ func readFolderKey(dir string) (string, error) {
 // Lanes reports every session's lane: one ask of lane@1's lanes, so it lists the claims naming a session this
 // instance does not have too.
 func (h *Host) Lanes() (*LaneReport, error) {
-	r := &LaneReport{Repository: h.lanesDir(), Sessions: []LaneRow{}, Problems: []Problem{}}
+	r := &LaneReport{Repository: h.lanesDir(), Tier: h.Config.LanesTier, Sessions: []LaneRow{}, Problems: []Problem{}}
 	names := h.Config.names()
 	if h.Config.Lanes == "" {
 		for _, n := range names {
@@ -279,20 +293,36 @@ func (h *Host) Lanes() (*LaneReport, error) {
 		}
 		return r, nil
 	}
-	by := map[string][]LaneClaim{}
+	// lanes is asked for every trusted tier, so the claims of the others can be reported; only the lead tier's
+	// count, as the lane query start and wake ask has $TIER bound
+	by, other := map[string][]LaneClaim{}, map[string][]LaneClaim{}
 	for _, c := range all {
-		by[c.Session] = append(by[c.Session], c)
+		if c.Tier == r.Tier {
+			by[c.Session] = append(by[c.Session], c)
+		} else {
+			other[c.Session] = append(other[c.Session], c)
+		}
 	}
 	bad := func(claim, node, why string, a ...any) {
 		r.Problems = append(r.Problems, Problem{Claim: claim, Node: node, Reason: fmt.Sprintf(why, a...)})
 	}
+	ignored := func(node string, l []LaneClaim) {
+		for _, c := range l {
+			tier := c.Tier
+			if tier == "" {
+				tier = "(none)"
+			}
+			bad(c.Claim, node, "the lane claim of %s (session %q) is signed by tier %s, not the lead tier %s: ignored (config.json's lanesTier; MH 16.12.)", c.Lane, c.Session, tier, r.Tier)
+		}
+	}
 	for _, n := range names {
 		s := h.Config.Sessions[n]
-		row := LaneRow{Session: n, Dir: s.Dir}
+		row := LaneRow{Session: n, Dir: s.Dir, Ignored: other[n]}
+		ignored(n, other[n])
 		switch l := by[n]; len(l) {
 		case 0:
 			row.From = "config.json"
-			bad("", n, "no current lane claim a trusted key signed names this session: it runs from config.json as before (a claim no key of %s's trust tiers verifies is not read)", r.Repository)
+			bad("", n, "no current lane claim a key of the lead tier %s signed names this session: it runs from config.json as before (a claim no key of %s's trust tiers verifies is not read, one another tier signed is ignored)", r.Tier, r.Repository)
 		case 1:
 			c := l[0]
 			row.From, row.Lane, row.CheckedOut = "claim", &c, checkedOut(s.Dir)
@@ -314,14 +344,20 @@ func (h *Host) Lanes() (*LaneReport, error) {
 		}
 		r.Sessions = append(r.Sessions, row)
 	}
-	var other []string
+	var ghosts []string
 	for s := range by {
 		if h.Config.Sessions[s] == nil {
-			other = append(other, s)
+			ghosts = append(ghosts, s)
 		}
 	}
-	sort.Strings(other)
-	for _, s := range other {
+	for s := range other {
+		if h.Config.Sessions[s] == nil && by[s] == nil {
+			ghosts = append(ghosts, s)
+		}
+	}
+	sort.Strings(ghosts)
+	for _, s := range ghosts {
+		ignored("", other[s])
 		for _, c := range by[s] {
 			bad(c.Claim, "", "the lane claim of %s names session %q, which this instance's config.json does not have: its folder is machine-local (ADR-035 section 2), so nothing runs it here", c.Lane, s)
 		}
