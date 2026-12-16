@@ -407,12 +407,12 @@ func mcpServer(ctx context.Context, o mcpOptions) (*mcp.Server, error) {
 		}
 	}
 
+	var tools []vocabTool
 	if o.vocabulary || o.runs {
 		cfg, err := config.Load(ctx, ".")
 		if err != nil {
 			return nil, err
 		}
-		var tools []vocabTool
 		if o.vocabulary {
 			if tools, err = vocabularyTools(cfg, c, o); err != nil {
 				return nil, err
@@ -438,19 +438,13 @@ func mcpServer(ctx context.Context, o mcpOptions) (*mcp.Server, error) {
 		for _, n := range notes {
 			fmt.Fprintln(os.Stderr, "cockpit mcp:", n)
 		}
-		names := map[string]bool{}
-		for _, t := range append(slices.Clone(tools), modTools...) {
-			names[t.tool.Name] = true
-		}
-		for _, t := range declared {
-			if names[t.tool.Name] {
-				return nil, fmt.Errorf("mcp: a package declares the tool %s, which this server already has", t.tool.Name)
-			}
-			tools = append(tools, t)
-		}
-		addVocabulary(server, tools)
+		tools = append(tools, declared...)
 	}
-	addVocabulary(server, modTools)
+	tools = append(tools, modTools...)
+	if err := oneToolPerName(tools); err != nil {
+		return nil, err
+	}
+	addVocabulary(server, tools)
 	return server, nil
 }
 

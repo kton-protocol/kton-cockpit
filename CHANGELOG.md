@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Fixed
+
+- **No MCP tool replaces another** (SPEC §6.4): `cockpit mcp` checks the vocabulary, run, declared and module tools
+  in one names map at start and refuses a name of the core's (`cockpit_…`) or any name twice; before, only a
+  package-declared tool was checked, and a module tool added last could replace a vocabulary tool of its name.
+
 ## v0.5.38 — 2026-12-16
 
 The first tag from `main` since v0.5.31 (MH 16.12.): v0.5.32 to v0.5.37 were cut from commits beside `main`, and
