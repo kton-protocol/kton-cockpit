@@ -313,7 +313,7 @@ flow() {
   end_
 
   # 9 the check-in preview
-  local want_new="qc, run1, gof" ; [ "$BACKEND" = improve ] && want_new="qc and gof (run1 is published by cockpit improve nmfe75 already)"
+  local want_new="qc, run1, gof" ; [ "$BACKEND" = improve ] && want_new="only gof (cockpit improve nmfe75 checked in the qc step and its own run1 already)"
   begin "$V.9 preview" "T20, P5.0" "cockpit recorder check-in gof.png --json lists exactly $want_new as new steps, no NONMEM scratch files" "$V.7 work" "$V.2 shell"
   blocked || {
   then_ cockpit-runtime "the recording has gof.png's write with its hash (the folder is one the shim hashes after record on)" hashed_write "${PHOME[$A]}" "$PA" gof.png
@@ -322,8 +322,8 @@ flow() {
     then_ cockpit-runtime "exactly three new steps: Rscript qc.R, nmfe75 run1.mod, Rscript gof.R" json "$WORK/$V-ci.json" \
       "len(j.get('new',[]))==3 and sorted([('qc.R' in s['command'])*1+('run1.mod' in s['command'])*2+('gof.R' in s['command'])*4 for s in j['new']])==[1,2,4]"
   else
-    then_ "cockpit-runtime (#770: a run published elsewhere is no new step)" "exactly two new steps (qc.R, gof.R); run1 is listed as checked in, not new" json "$WORK/$V-ci.json" \
-      "len(j.get('new',[]))==2 and sorted([('qc.R' in s['command'])*1+('gof.R' in s['command'])*4 for s in j['new']])==[1,4] and 'run1' in json.dumps(j.get('checkedIn',[]))"
+    then_ "cockpit-runtime (#782: the shim's run is checked in)" "exactly one new step, Rscript gof.R; the qc.R step (nm_data.csv) and the nmfe75 run1 step (run1.lst) are listed as checked in" json "$WORK/$V-ci.json" \
+      "len(j.get('new',[]))==1 and 'gof.R' in j['new'][0]['command'] and any(c.get('path')=='nm_data.csv' and 'qc.R' in c.get('command','') for c in j.get('checkedIn',[])) and any(c.get('path')=='run1.lst' and 'nmfe75' in c.get('command','') for c in j.get('checkedIn',[]))"
   fi
   then_ cockpit-runtime "no NONMEM scratch file (INTER, *.LNK, PRSIZES.f90, FDATA, gfortran.txt, nmprd4p.mod) is an output or input of a step" python3 -I -c '
 import json, re, sys
@@ -338,6 +338,8 @@ import json, sys
 j = json.load(open(sys.argv[1])); ids = {}
 for s in j.get("new", []):
     for f in s.get("outputs", []): ids[f["path"]] = s["id"]
+for c in j.get("checkedIn", []):  # a step checked in already is named by its record
+    if c.get("path") and c.get("id"): ids.setdefault(c["path"], c["id"])
 gof = [s for s in j.get("new", []) if "gof.R" in s["command"]]
 if not gof: print("no gof step"); sys.exit(1)
 ins = {f["path"]: f.get("from", "") for f in gof[0].get("inputs", [])}
@@ -347,11 +349,12 @@ if bad: print("inputs of gof.R not from the step that wrote them:", bad, ins, id
   end_
 
   # 10 check-in with words
+  # on improve the qc step is checked in already (by cockpit improve nmfe75) without words: check-in gives them to it
   local words="--describe nm_data.csv=$(q "$D_QC") --rationale nm_data.csv=$(q "$R_QC") --describe gof.png=$(q "$D_GOF") --rationale gof.png=$(q "$R_GOF")"
   [ "$BACKEND" = git ] && words="$words --describe run1.lst=$(q "$D_RUN1") --rationale run1.lst=$(q "$R_RUN1")"
   begin "$V.10 check-in" "T20, T17" "check-in gof.png with --describe/--rationale; the story (CLI) shows the words" "$V.9 preview"
   blocked || {
-  then_ cockpit-runtime "check-in gof.png with the words of each new step" runs_as "$A" "$PA" "cockpit recorder check-in gof.png $words"
+  then_ "cockpit-runtime$( [ "$BACKEND" = improve ] && echo ' (runtime/checkin-words: words for a checked-in step)')" "check-in gof.png with the words of each step$( [ "$BACKEND" = improve ] && echo ', the checked-in qc step too')" runs_as "$A" "$PA" "cockpit recorder check-in gof.png $words"
   then_ cockpit-runtime "afterwards check-in gof.png --json answers" capture "$A" "$PA" "cockpit recorder check-in gof.png --json" "$WORK/$V-ci2.json"
   then_ cockpit-runtime "it has no new step and lists gof.png's step as checked in" json "$WORK/$V-ci2.json" "not j.get('new') and any(c.get('path')=='gof.png' for c in j.get('checkedIn',[]))"
   then_ cockpit-runtime "cockpit recorder story gof.png answers" capture "$A" "$PA" "cockpit recorder story gof.png" "$WORK/$V-story-a.txt"
@@ -383,6 +386,9 @@ if bad: print("inputs of gof.R not from the step that wrote them:", bad, ins, id
     # nm_data.csv can only come from the checkout, not from the clone (a git publish commits its outputs)
     then_ "kton-cockpit (core)" "user-b: clone, own branch at the commit before user-a's check-in, cockpit keygen user-b, push" runs_as "$B" "$WORK/$V" \
       "test -n '$BEFORE_CHECKIN' && git clone -q $(q "$ORIGIN") project-b && cd project-b && git checkout -q -b user-b '$BEFORE_CHECKIN' && cockpit keygen user-b && git add .kton && git commit -qm 'keys of user-b' && git push -q -u origin user-b"
+    # the person's verb for reading a colleague's work: a federation source naming user-a's branch (README.md)
+    then_ "kton-cockpit (core)" "user-b: cockpit federation add user-a <origin> --branch main, committed with the keys" runs_as "$B" "$PB" \
+      "cockpit federation add user-a $(q "$ORIGIN") --branch main && git add .kton && git commit -qm 'read user-a' && git push -q"
   else
     then_ "kton-cockpit-improve" "user-b: cockpit improve setup on the same root, rebuild --no-files" runs_as "$B" "$WORK/$V" \
       "cockpit improve setup --server $(q "$IMPROVE_URL") --root $(q "$IROOT") --dir $(q "$PB") --improve $(q "$(improve_settings)") && cd $(q "$PB") && cockpit improve rebuild --no-files"
