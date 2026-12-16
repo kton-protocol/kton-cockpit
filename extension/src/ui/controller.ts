@@ -240,7 +240,7 @@ export class Workbench {
   private readonly laneNotices = new LaneNotices({
     toast: (text, button, run) => void this.host.toast?.(text, button).then((yes) => (yes ? run() : undefined), () => undefined),
     openLane: (lane) => void this.openLane(lane),
-    laneState: (lane) => this.sideBar?.laneState(lane),
+    stateOfLane: (lane) => this.sideBar?.stateOfLane(lane),
     canStart: (lane) => this.sideBar?.canStartLane(lane) ?? false,
     startLane: (lane) => void Promise.resolve(this.sideBar?.startLane(lane)).then((ok) => (ok ? undefined : this.host.log(`lane ${lane}: no Sessions row names it here: not started`)), (e) => this.host.error(`Start ${lane} failed: ${e instanceof Error ? e.message : String(e)}`)),
     info: (text) => this.host.info(text),

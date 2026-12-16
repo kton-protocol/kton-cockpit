@@ -81,7 +81,7 @@ test("lane messages: every open message is seen, a lane's or not: one whose rout
   assert.equal(g.toasts.length, 0, "seen while it was no lane's: not told when its route comes");
 });
 
-/** a window whose Sessions rows say each lane's state; `startable`: the lanes whose row offers Start */
+/** a window whose Sessions rows say each lane's state; `startable`: each lane whose row offers Start */
 function stateHarness(states: Record<string, "running" | "not-started">, forward: string[] = [], startable: string[] = Object.keys(states)) {
   const toasts: Array<{ text: string; button: string; run: () => void }> = [];
   const opened: string[] = [];
@@ -91,7 +91,7 @@ function stateHarness(states: Record<string, "running" | "not-started">, forward
   const n = new LaneNotices({
     toast: (text, button, run) => void toasts.push({ text, button, run }),
     openLane: (l) => void opened.push(l),
-    laneState: (l) => states[l],
+    stateOfLane: (l) => states[l],
     canStart: (l) => startable.includes(l),
     startLane: (l) => void started.push(l),
     info: (t) => void infos.push(t),

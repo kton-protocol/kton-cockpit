@@ -865,7 +865,7 @@ export class SideBar {
   }
 
   /** A lane's state as its Sessions row says (the module's state column): undefined when no row names it or the row has no state. */
-  laneState(lane: string): "running" | "not-started" | undefined {
+  stateOfLane(lane: string): "running" | "not-started" | undefined {
     const at = this.laneRow(lane);
     const row = at ? this.slots[at.slot]?.built?.rows.get(at.id) : undefined;
     const st = row ? stateOf(row) : "";

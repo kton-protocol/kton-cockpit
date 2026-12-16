@@ -918,9 +918,9 @@ test("a lane's state by its name is its Sessions row's state column (stopped: no
   const b = bar({ rows: () => SESSION_ROWS, bySurface: "name", attach: at.a, acts: SESSION_ACTS, mapped: MAPPED, result: async () => ({ ok: true, line: "started d" }) });
   await b.sb.sync();
   await tick();
-  assert.equal(b.sb.laneState("a"), "running");
-  assert.equal(b.sb.laneState("d"), "not-started");
-  assert.equal(b.sb.laneState("nobody"), undefined);
+  assert.equal(b.sb.stateOfLane("a"), "running");
+  assert.equal(b.sb.stateOfLane("d"), "not-started");
+  assert.equal(b.sb.stateOfLane("nobody"), undefined);
   assert.equal(b.sb.canStartLane("d"), true);
   assert.equal(b.sb.canStartLane("a"), false, "a running lane offers no Start");
   assert.equal(await b.sb.startLane("d"), true);

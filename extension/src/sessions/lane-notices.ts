@@ -18,7 +18,7 @@ export interface LaneNoticeHost {
   /** open a lane's terminal (as a click on its row) */
   openLane(lane: string): void;
   /** the lane's state as its Sessions row says (the module's state column); undefined: no row, or no state */
-  laneState?(lane: string): "running" | "not-started" | undefined;
+  stateOfLane?(lane: string): "running" | "not-started" | undefined;
   /** whether the lane's Sessions row offers Start */
   canStart?(lane: string): boolean;
   /** the lane's Sessions row's Start (as its button) */
@@ -112,7 +112,7 @@ export class LaneNotices {
     this.host.startLane?.(lane);
   }
   private notStarted(lane: string): boolean {
-    return this.host.laneState?.(lane) === "not-started";
+    return this.host.stateOfLane?.(lane) === "not-started";
   }
   private startable(lane: string): boolean {
     return !!this.host.startLane && (this.host.canStart?.(lane) ?? false);
