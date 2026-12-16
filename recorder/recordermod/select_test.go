@@ -133,6 +133,10 @@ func TestSelectRefusesOverAnUnpublishedChange(t *testing.T) {
 // T23: run was made from v1's obs.csv and the folder has v2; selecting v1 changes run's input: refused, naming run
 // and the three choices; --rerun is not built; --keep-as-is writes and status marks run inputs changed.
 func TestSelectStopsWhenALaterStepReadWhatItChanges(t *testing.T) {
+	// who chose keep-as-is: the fixture's key has no name, so it is the git author; give the test its own, so
+	// it does not depend on the machine's git config (a CI runner has none)
+	t.Setenv("GIT_AUTHOR_NAME", "user-a")
+	t.Setenv("GIT_AUTHOR_EMAIL", "user-a@example.invalid")
 	r, eda1, eda2, run := selectRepo(t)
 	ctx := context.Background()
 	c := openHere(t, r)
