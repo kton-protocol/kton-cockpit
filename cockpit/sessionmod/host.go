@@ -33,6 +33,7 @@ type Host struct {
 	spawn    func(args ...string) error // runs this module's command line in the background
 	docker   dockerFunc                 // runs `docker <args>` (the sweep ends a window's process in its container)
 	mounts   string                     // the mount table a window marker reads its container id from ("" = /proc/self/mountinfo)
+	lanes    LaneReader                 // asks lane@1's queries (nil = the cockpit's ask, askLanes)
 }
 
 // Open reads the instance at home.
@@ -501,6 +502,9 @@ func (h *Host) Start(name string, fresh bool) error {
 	if h.cannotStart() {
 		return noStart(name)
 	}
+	if _, err := h.laneGate(name, true); err != nil {
+		return err
+	}
 	if st, _ := h.Who(name); st.Running {
 		return fmt.Errorf("session.running: %s runs already (%s, pid %d)", name, st.Owner, st.PID)
 	}
@@ -605,6 +609,11 @@ func (h *Host) wake(name, text string, joins []string) (string, error) {
 	}
 	s, err := h.session(name)
 	if err != nil {
+		return "", err
+	}
+	// its lane claim, read at every wake (ADR-035 section 2): a closed lane, unreadable or two claims refuse the
+	// wake, never kept for later; the branch is checked when the wake has to start it
+	if _, err := h.laneGate(name, false); err != nil {
 		return "", err
 	}
 	// a newline typed into the program would submit half the wake
@@ -860,6 +869,10 @@ func (h *Host) Fresh(name, text string) (string, error) {
 	defer h.refresh("", nil)
 	if h.Config.protected(name) {
 		return "", fmt.Errorf("session.protected: %s is never made fresh", name)
+	}
+	// refused before it stops: a lane that may not start again is left running
+	if _, err := h.laneGate(name, true); err != nil {
+		return "", err
 	}
 	if _, err := h.Stop(name); err != nil {
 		return "", err
