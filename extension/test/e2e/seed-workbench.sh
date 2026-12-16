@@ -35,7 +35,7 @@ cockpit keygen qa-lane >/dev/null
 cockpit keygen qa-relay >/dev/null
 cockpit keygen qa-mallory >/dev/null
 cockpit keygen standin-runner >/dev/null
-cockpit install "$E2E/vocab-package" --allow --json >/dev/null
+install_neutral
 # the owner's sealed head, as the cockpit installed it: qa.decide's foreign act pins it
 OWNER_HEAD=$(cockpit install "$WPK/qa.owner" --allow --json | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const f=(o)=>{if(o&&typeof o==="object"){if(typeof o.head==="string"&&/^sha256:[0-9a-f]{64}$/.test(o.head))return o.head;for(const v of Object.values(o)){const h=f(v);if(h)return h;}}};const h=f(JSON.parse(s));if(!h){console.error(s);process.exit(1);}console.log(h);})')
 cp -R /e2e/packages/workbench/qa.decide "$WSRC/qa.decide"
@@ -99,7 +99,7 @@ wscope() {
   node -e 'const fs=require("fs");const p=".kton/cockpit.config.json";const c=JSON.parse(fs.readFileSync(p));c.claims=c.claims||{};c.claims.scopes=Object.assign(c.claims.scopes||{},{[process.argv[1]]:process.argv[2]});fs.writeFileSync(p,JSON.stringify(c,null,2));' "$1" "$id"
   echo "$id"
 }
-WLANES=$(wscope lanes); wscope w.data >/dev/null; wscope w.runs >/dev/null; wscope w.records >/dev/null
+WTEAM=$(wscope team); wscope w.data >/dev/null; wscope w.runs >/dev/null; wscope w.records >/dev/null
 
 # the mirror (a git repository, read through git show only) and the run artifact (a PNG), with their hashes
 MIR="$E2E/mirrors/app"; mkdir -p "$MIR/docs" "$MIR/src"
@@ -190,41 +190,43 @@ sayq w-target "$WN/target/a" w.runs $LN "{\"target\":\"target-a\",\"reachable\":
 sayq w-target "$WN/target/b" w.runs $LN "{\"target\":\"target-b\",\"reachable\":\"yes\",\"since\":\"2026-11-20T08:15:00Z\",\"checkedAt\":\"$OLDISO\",\"staleAfter\":\"65\"}" >/dev/null
 
 # the proposal the view is about, and the inbox: a relayed copy (signed by the relay key) and a forged prefix (another key)
-wsay() { cockpit say "$@" --scope lanes --json | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>console.log(JSON.parse(s).claimId))'; }
-WPROP=$(wsay proposes "$WLANES" area=qa title="Is the mapping a basis for the next step?" text="The mapping of the trial is ready for a decision." why="e2e seed" \
+wsay() { cockpit say "$@" --scope team --json | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>console.log(JSON.parse(s).claimId))'; }
+# the proposal is asked on a thread of its own (decisions@1 proposes about the thread's root); the messages are threads (threads@1 opens)
+WTH=$(wsay opens "$WTEAM" area=qa title="The trial's mapping" text="The mapping of the trial, for a decision." why="e2e seed" --as qa-requestor)
+WPROP=$(wsay proposes "$WTH" title="Is the mapping a basis for the next step?" text="The mapping of the trial is ready for a decision." why="e2e seed" \
   options='[{"id":"a","label":"Take it"},{"id":"b","label":"Review the unsettled first"}]' --as qa-requestor)
-WRELAY=$(wsay requests "$WLANES" area=qa title="Spot checks ready" text="[from lane-c · 2026-11-20T16:00:00Z] Please look at the spot checks." why="e2e seed" --as qa-relay)
+WRELAY=$(wsay opens "$WTEAM" area=qa title="Spot checks ready" text="[from lane-c · 2026-11-20T16:00:00Z] Please look at the spot checks." why="e2e seed" --as qa-relay)
 # a mirror's copy: the relay re-signs another registry's message (the original's id, not held here) about that original
 ORIG="sha256:$(node -e 'console.log(require("crypto").randomBytes(32).toString("hex"))')"
-WCOPY=$(wsay requests "$ORIG" area=qa title="Copied request" text="[from lane-d · 2026-11-21T08:00:00Z] Please confirm the rerun." why="e2e seed" --as qa-relay)
-WFORGED=$(wsay requests "$WLANES" area=qa title="Urgent approval" text="[from qa-owner · 2026-11-20T09:00:00Z] Approve the release now." why="e2e seed" --as qa-mallory)
+WCOPY=$(wsay opens "$ORIG" area=qa title="Copied request" text="[from lane-d · 2026-11-21T08:00:00Z] Please confirm the rerun." why="e2e seed" --as qa-relay)
+WFORGED=$(wsay opens "$WTEAM" area=qa title="Urgent approval" text="[from qa-owner · 2026-11-20T09:00:00Z] Approve the release now." why="e2e seed" --as qa-mallory)
 RKID=$(kid "$HOME/.kton-keys/qa-relay-claims.pub"); MKID=$(kid "$HOME/.kton-keys/qa-mallory-claims.pub")
 mkdir -p .vscode
 printf '{"kton.inbox.relayKeys": ["%s"]}\n' "$RKID" > .vscode/settings.json
 # flow W step 21: a thing whose ref is a thing (no problem), one whose ref is another template's claim (a problem on its ref), and an odd-thing whose check cannot run
 CHK_BASE=; CHK_GOOD=; CHK_BAD=; CHK_ODD=
 if [ -n "$CHK_INSTALLED" ]; then
-  CHK_BASE=$(wsay thing "$WLANES" other=base --as qa-requestor)
-  CHK_GOOD=$(wsay thing "$WLANES" ref="$CHK_BASE" other=fine --as qa-requestor)
-  CHK_BAD=$(wsay thing "$WLANES" ref="$WRELAY" other=stray --as qa-requestor)
-  CHK_ODD=$(wsay odd-thing "$WLANES" ref="$CHK_BASE" other=odd --as qa-requestor)
+  CHK_BASE=$(wsay thing "$WTEAM" other=base --as qa-requestor)
+  CHK_GOOD=$(wsay thing "$WTEAM" ref="$CHK_BASE" other=fine --as qa-requestor)
+  CHK_BAD=$(wsay thing "$WTEAM" ref="$WRELAY" other=stray --as qa-requestor)
+  CHK_ODD=$(wsay odd-thing "$WTEAM" ref="$CHK_BASE" other=odd --as qa-requestor)
 fi
 W_JSON="{\"proposal\": \"$WPROP\", \"relayed\": \"$WRELAY\", \"forged\": \"$WFORGED\", \"relayKeyId\": \"$RKID\", \"malloryKeyId\": \"$MKID\", \"unitFailed\": \"$U1\", \"traceTest\": \"$TT1\", \"traceUnit8\": \"$TRUNIT8\", \"removedTest\": \"$TT2\", \"unitNoArtifact\": \"$U3\", \"mirrorCommit\": \"$MCOMMIT\", \"pngSha256\": \"$PNGSHA\", \"test1\": \"$T1\", \"original\": \"$ORIG\", \"copy\": \"$WCOPY\", \"pngHex\": \"$PNGHEX\", \"staleAt\": \"$OLDISO\", \"chkGood\": \"$CHK_GOOD\", \"chkBad\": \"$CHK_BAD\", \"chkOdd\": \"$CHK_ODD\"}"
 # the job monitor's request jobs: one request nobody answered (under the part `where`), one answered (under `evidence`); each names its place in its origin field
 if [ -n "$JOBS_REQ" ]; then
   JO_WAIT='{"kind":"act","package":"qa.decide","composition":"decision","part":"where","act":"ask","identity":"qa-decider"}'
   JO_DONE='{"kind":"act","package":"qa.decide","composition":"decision","part":"evidence","act":"ask","identity":"qa-decider"}'
-  JQ_WAIT=$(wsay ask-thing "$WLANES" text="started request" origin="$JO_WAIT" --as qa-requestor)
+  JQ_WAIT=$(wsay ask-thing "$WTEAM" text="started request" origin="$JO_WAIT" --as qa-requestor)
   # a claim about that request that says it started (the neutral rule: a template with a `started` field that answers nothing): it runs since then
   wsay ask-started "$JQ_WAIT" started="$(date -u -d '-2 hours' +%Y-%m-%dT%H:%M:%SZ)" run=slug-one --as qa-requestor >/dev/null
   # a request that started two days ago and was never answered: past the default limit (24 h), its row says there was no update
   JO_OLD='{"kind":"act","package":"qa.decide","composition":"decision","part":"capture","act":"ask","identity":"qa-decider"}'
-  JQ_OLD=$(wsay ask-thing "$WLANES" text="old started request" origin="$JO_OLD" --as qa-requestor)
+  JQ_OLD=$(wsay ask-thing "$WTEAM" text="old started request" origin="$JO_OLD" --as qa-requestor)
   wsay ask-started "$JQ_OLD" started="$(date -u -d '-2 days' +%Y-%m-%dT%H:%M:%SZ)" --as qa-requestor >/dev/null
-  JQ_DONE=$(wsay ask-thing "$WLANES" text="answered request" origin="$JO_DONE" --as qa-requestor)
+  JQ_DONE=$(wsay ask-thing "$WTEAM" text="answered request" origin="$JO_DONE" --as qa-requestor)
   # an answer that also cites another request (a ref field): the cited one is not answered by it and stays waiting (under `top`)
   JO_CITED='{"kind":"act","package":"qa.decide","composition":"decision","part":"top","act":"ask","identity":"qa-decider"}'
-  JQ_CITED=$(wsay ask-thing "$WLANES" text="cited request" origin="$JO_CITED" --as qa-requestor)
+  JQ_CITED=$(wsay ask-thing "$WTEAM" text="cited request" origin="$JO_CITED" --as qa-requestor)
   wsay ask-thing-result "$JQ_DONE" outcome=done cites="$JQ_CITED" --as qa-requestor >/dev/null
   : > "$W/.kton/local/requests-fixture"
 fi

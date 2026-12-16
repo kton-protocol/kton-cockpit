@@ -138,6 +138,27 @@
   the two controls stay the Answer dialog's choices and never decide a proposal (that is still decisions@1's
   `decide`, whose template answers `proposes`). Revision `sha256:2b38fec0cd93800a44795539d76b3095fe93768608271c2afc39d72adc52d180`
   of the same package (`sha256:fe5e01c3…`), sealed with the package key `f0e3240cff7089ab`.
+- **A growing shared scope is patched in place, not copied per claim** (SPEC §12.4, ADR-025 amended 16.12.). With
+  two views of the same keys (a workbench window asking every 30 s beside another), every new claim in a scope
+  copied the whole scope graph for the other view to adopt and emptied the old one: about twice the scope graph in
+  the store's write-ahead log per claim (~9 MB at 1,000 claims, 1.3–1.8 GB between flushes) and 0.5–1 s of "patch
+  the view". A reader that derives a scope another reader lists now copies it once into a graph of its own and
+  patches that in place from then on; the other reader patches the old one in place. What a build projects is still
+  shared; readers of equal inputs each hold their own copy of a scope once it grew. Views of different trusted keys
+  never list one graph. Measured with two readers of a 3,000-claim source in 3 scopes: 9.2 MB of log per claim
+  (5.8 MB copy + 3.4 MB adoption) → 0.11 MB once each scope's first claim gave the copy (the reader's read of the
+  source included).
+- **A moved federation source projects only its new lines** (SPEC §12.4). A source read through git has no
+  numbering, so every pull is a read from 0, which projected every record again (and checked every signature
+  under every trusted key) to write the few graphs the pull brought: about 80% of the 3.3 s a workbench window's
+  ask spent in "delta projection" against a source of 25,000 claims gaining one claim every 15–30 s. The index now
+  keeps per nekton registry the kernel's key of every line it took in (`urn:kton:lines:<id>`, `urn:kton:lined`) and
+  projects only the lines it lacks; a key trusted since is attributed over the lines taken in alone (as for a
+  numbered registry); a listed line gone (a reset checkout) projects every line and removes what left, as before.
+  The kernel still opens and admits every claim. The store and the view are what a full build writes. A registry
+  read before is read in full once, which writes its list. Measured on a 25,081-line source without `.seq`, one claim
+  pulled per ask (a loaded test machine, so read the ratio): 42 s → 4.5 s per ask, of which the kernel's open and
+  position are 2.6 s and the cockpit's own share of the read 0.2 s; the log per ask 250 KB → 63 KB.
 - **kton v0.5.7** (plankton, nekton, kton; root and `recorder/`): `vocab.Reproduces`, `vocab.QualifiesAs` and
   `vocab.ConventionTerms()` (the IRIs the cockpit wrote already), and kton SPEC §9's reproduction claim (subject,
   reproducedBy, level, and at L1 normalizer). No validity, store-format or API change the cockpit meets.

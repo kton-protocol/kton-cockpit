@@ -74,13 +74,16 @@ export interface WaitingAnswer {
 }
 
 /**
- * Answers (messages with `answers`) to requests signed by this window's person or agent key, that nothing ended:
+ * Answers (messages with `answers`) to messages signed by this window's person or agent key, that nothing ended. Which
+ * row is an answer is the messages query's to say (ADR-035: threads' `answers` is the thread's root, for a post of kind
+ * answer); the shell names no message kind.
  *  - a claim that references the answer (`answers` the answer, or it cited in `evidence`, `closes` or `about`) signed by the
  *    key that signed the request, or by the window's person key, ends it: an agent-key claim ends only answers to
  *    agent-key requests, never the person's;
- *  - the requesting key withdrawing the request (a `withdraws` message with `answers` the request) ends every answer to it;
+ *  - so does a later message on the answer's thread by one of those keys (threads: what a key says later on a thread
+ *    ends what waited for it there);
  *  - a newer request with no such reference ends nothing.
- * An answer the window's own keys signed is not waiting for it. Oldest first.
+ * An answer the window's own keys signed is not waiting for it, and a Noted is no answer. Oldest first.
  */
 export function waitingAnswers(messages: readonly Row[], k: WindowKeys): WaitingAnswer[] {
   const mineIds = new Map<string, "person" | "agent">();
@@ -88,25 +91,25 @@ export function waitingAnswers(messages: readonly Row[], k: WindowKeys): Waiting
   if (k.agent.keyId) mineIds.set(k.agent.keyId, "agent");
   if (mineIds.size === 0) return [];
   const byId = new Map(messages.filter((m) => m["msg"]).map((m) => [idOf(m["msg"] as string), m]));
+  const at = (r: Row) => (r["when"] ? Date.parse(r["when"]) : NaN);
   const out: WaitingAnswer[] = [];
   for (const a of messages) {
-    if (!a["answers"] || !a["msg"] || kindEnds(a["kind"]) === "withdraws") continue; // a withdrawal is no answer
+    // a Noted answers what it noted, but asks nothing back: never an answer that waits (it would ping-pong)
+    if (!a["answers"] || !a["msg"] || isNoted(a)) continue;
     const req = byId.get(idOf(a["answers"]));
     const reqKey = signerKeyId(req?.["s"]);
     const by = reqKey ? mineIds.get(reqKey) : undefined;
     if (!req || !by) continue;
-    // only a request has answers that wait for its signer: a reply to an announcement, or a Noted on an answer, is none
-    if (kindEnds(req["kind"]) !== "requests") continue;
     const answerKey = signerKeyId(a["s"]);
     if (answerKey && mineIds.has(answerKey)) continue; // this window signed it itself
     const aid = idOf(a["msg"]);
-    const rid = idOf(req["msg"] as string);
+    const thread = a["thread"] ? idOf(a["thread"]) : undefined;
     const ended = messages.some((c) => {
       if (c === a) return false;
       const ck = signerKeyId(c["s"]);
-      if (!ck) return false;
-      if (ck === reqKey && kindEnds(c["kind"]) === "withdraws" && refsOf(c).has(rid)) return true;
-      return (ck === reqKey || ck === k.person.keyId) && refsOf(c).has(aid);
+      if (!ck || (ck !== reqKey && ck !== k.person.keyId)) return false;
+      if (refsOf(c).has(aid)) return true;
+      return thread !== undefined && c["thread"] !== undefined && idOf(c["thread"]) === thread && at(c) > at(a);
     });
     if (!ended) out.push({ answer: a, request: req, by });
   }

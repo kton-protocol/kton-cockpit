@@ -628,6 +628,27 @@ mechanism. Where the build had to choose:
   again. The sweep removes the readers' locks of views without a mark that nobody holds. Where an open file cannot be removed
   (Windows), the removal fails and the file stays, as before.
 
+### Amended 2026-12-16: a growing scope is not copied per claim
+
+D2.3 step 3's derive on a copy, below M3's threshold, gave the copy the public identity for the other readers to
+adopt. Measured on the lanes (a workbench window asking every 30 s beside another view of the same keys, one claim
+every 15–30 s): every claim copied the scope graph (`ADD`), the other reader adopted the copy, and the old graph was
+emptied, about twice the scope graph in the write-ahead log per claim (5.8 MB + 3.4 MB for a scope of 1,000 claims;
+1.3–1.8 GB between flushes), and the window's patch took 0.5–1 s. "The first derives, the other 59 adopt" holds for
+one claim; for a scope that keeps growing it is one copy per claim.
+
+Now a reader that derives a scope whose graph another reader's mark lists derives on a copy of its own: the reader's
+slot is in the copy's identity, as above the threshold, and the reader patches it in place from then on. The other
+reader, left the only one to list the old graph, patches that in place. A growing scope costs one copy per reader,
+not one per claim (`TestShared_AGrowingSharedScopeIsNotCopiedPerClaim`: about 15x less log per claim at 120 claims,
+the gap growing with the scope). What a build projects is still shared (step 3's build and adopt); a copy made
+because a query in flight reads the graph (D2.5) keeps the public identity. The price: readers with equal inputs no
+longer share a scope graph once it grew while both listed it; each holds one, as above the threshold (the property
+test's twin check allows exactly that, and that neither lists the other's own). Option (a) of the measurement, editing a
+shared graph in place when every reader that lists it moves to the same identity, would keep one graph, but each other
+reader's union, reader graph and mark would have to move in the same update and no query of theirs could be reading
+it; not built. `TestShared_TwoReadersDeriveOnceAndAdopt` became `TestShared_TwoReadersAdoptWhatIsBuiltAndOwnWhatGrows`.
+
 ## 7 Questions for MH (decided 2026-12-02)
 
 - **Q1. Order.** (a) 5 → 4 → measure → 6. (b) 5 → 6 → 4. **Recommended: (a)**, for the reasons just above. **Decided: (a).**

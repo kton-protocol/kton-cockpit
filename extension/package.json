@@ -310,7 +310,7 @@
         "kton.queries.dir": {
           "type": "string",
           "default": "",
-          "description": "Folder with the SPARQL texts of the display-only views (proposals, messages .rq). decides and answers are asked by name from an admitted package, never from this folder; templates come from the cockpit's listing."
+          "description": "Folder with SPARQL texts the command palette's ask lists (display only). The inbox and the decisions ask their queries by name from the admitted packages, never from this folder; templates come from the cockpit's listing."
         },
         "kton.identity.personKey": {
           "type": "string",

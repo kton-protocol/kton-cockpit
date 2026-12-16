@@ -414,6 +414,8 @@ export interface TemplateInfo {
   readonly package?: string;
   /** What a claim from it says (`say --json`'s predicate): the dialog shows it, and say must still mean it. */
   readonly predicate?: string;
+  /** The template whose claims a claim from it answers (ktonpkg's template field `answers`, e.g. decides answers proposes), when the listing gives it. */
+  readonly answers?: string;
   /** `say --json`'s hash of the template as say signs with it, and a package template's sealed revision (v0.5.5) */
   readonly hash?: string;
   readonly revision?: string;

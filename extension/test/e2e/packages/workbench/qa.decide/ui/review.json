@@ -2,8 +2,10 @@
  "slot": "review-view",
  "label": "Decision view (trial)",
  "when": {
-  "kind": "claim"
+  "kind": "claim",
+  "type": "https://kton.dev/v/decisions/proposes"
  },
+ "control": "decides",
  "composition": "decision",
  "order": 5,
  "scopes": {

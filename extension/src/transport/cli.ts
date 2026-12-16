@@ -684,7 +684,7 @@ export function parseTemplates(v: unknown): TemplateInfo[] {
     for (const [k, f] of Object.entries(o.fields)) {
       if (typeof f !== "object" || f === null || typeof (f as { type?: unknown }).type !== "string") throw new TransportError(`template listing: ${o.name}.${k} has no type`, 0, "");
     }
-    return { name: o.name, fields: o.fields, ...(typeof o.about === "string" ? { target: o.about } : {}), ...(typeof o.package === "string" ? { package: o.package } : {}), ...(typeof o.predicate === "string" ? { predicate: o.predicate } : {}), ...(typeof (o as { hash?: unknown }).hash === "string" && SHA.test((o as { hash: string }).hash) ? { hash: (o as { hash: string }).hash } : {}), ...(typeof (o as { revision?: unknown }).revision === "string" && SHA.test((o as { revision: string }).revision) ? { revision: (o as { revision: string }).revision } : {}), ...strList(o, "signerRoles"), ...strList(o, "scopes") };
+    return { name: o.name, fields: o.fields, ...(typeof o.about === "string" ? { target: o.about } : {}), ...(typeof o.package === "string" ? { package: o.package } : {}), ...(typeof o.predicate === "string" ? { predicate: o.predicate } : {}), ...(typeof (o as { answers?: unknown }).answers === "string" && (o as { answers: string }).answers ? { answers: (o as { answers: string }).answers } : {}), ...(typeof (o as { hash?: unknown }).hash === "string" && SHA.test((o as { hash: string }).hash) ? { hash: (o as { hash: string }).hash } : {}), ...(typeof (o as { revision?: unknown }).revision === "string" && SHA.test((o as { revision: string }).revision) ? { revision: (o as { revision: string }).revision } : {}), ...strList(o, "signerRoles"), ...strList(o, "scopes") };
   });
 }
 

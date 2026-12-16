@@ -12,8 +12,8 @@ const RPC = join(WORK, "rpc");
 const env = { ...process.env, HOME: join(WORK, "home"), TMPDIR: join(WORK, "tmp") };
 let stop = false;
 
-// the registry to run in: the lanes one (repo), or another of this run's registries by its folder name (repo-s6: the
-// QM areas' packages bring field aliases that would rename the lanes vocabulary's fields, since the view reads one
+// the registry to run in: the team one (repo), or another of this run's registries by its folder name (repo-s6: the
+// QM areas' packages bring field aliases that would rename the e2e vocabulary's fields, since the view reads one
 // alias file per registry; repo-w: flow W's views; and any repo-* a seed of EXTRA_FLOWS made)
 function run({ argv, stdin, repo, until }) {
   const dir = typeof repo === "string" && /^repo-[a-z0-9-]+$/.test(repo) && existsSync(join(WORK, repo)) ? repo : "repo";

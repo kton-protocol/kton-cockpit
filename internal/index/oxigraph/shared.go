@@ -9,8 +9,9 @@ package oxigraph
 // A scope graph's identity (D2.1) is computed by the reader from the projection's fingerprint, the scope's seed,
 // its heads among the claims that resolve in the reader's registries, and the attestation digests of the scope's
 // claims by the reader's trusted keys (attest.go). Equal identities mean equal graphs (the soundness the property
-// test holds); a graph that receives a replacement from another scope (Q8), or whose scope outgrew the copy
-// threshold, gets the reader's slot in its identity, so no other reader ever matches it.
+// test holds); a graph that receives a replacement from another scope (Q8), whose scope outgrew the copy
+// threshold, or whose scope grew while another reader listed it (patch.go), gets the reader's slot in its identity,
+// so no other reader ever matches it.
 //
 //	urn:kton:shared:   <urn:kton:sg:n> urn:kton:identity "I" ; urn:kton:builtBy "<build>" ; urn:kton:scope <seed> .
 //	a reader's mark:   <urn:kton:sg:n> urn:kton:lists <seed> ; urn:kton:identity "I" ; urn:kton:public "P" [; urn:kton:private true] .
@@ -70,6 +71,15 @@ const UnscopedScope = unscopedScope
 // once into a graph of its own (its identity carries the reader's slot) and patches that in place from then on,
 // as every reader patched its own scope graph before D2. Below it, the copy is shared.
 var shareMaxClaims = 2000
+
+// keepSharingGrowth makes a scope that grows while another reader lists its graph derive on a public copy, for the
+// others to adopt, as before a growing shared scope became the reader's own (patch.go), for a test that measures
+// both.
+var keepSharingGrowth bool
+
+// grownPrivate counts the scopes a patch made the reader's own because they grew while another reader listed them,
+// for a test.
+var grownPrivate atomic.Int64
 
 // shareNothing makes every scope graph the reader's own, as above the threshold: a full build per reader, for the
 // reference a test holds an assembled view against, and for the scale measurement's baseline.
