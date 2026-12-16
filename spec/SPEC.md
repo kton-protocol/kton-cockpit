@@ -3215,6 +3215,24 @@ empty store.
 
 > **Checked by:** `TestOxigraph_AnIncrementalRefreshAnswersAsAFullRebuild` (`-tags docker`).
 
+Such a read projects only the lines the index has not taken in. The index keeps, per nekton registry, the kernel's
+key of every line its reads took in (`core.EnvelopeKey`, a hash of the whole envelope, its signatures included), as
+`<urn:kton:lines:<id>> urn:kton:line "<key>"` in `urn:kton:index`, and `<urn:kton:reg:<id>> urn:kton:lined "1"`
+while that list is every line the registry's last read took in; both are written with the read's mark and leave with
+the registry when it is evicted (below). A read from 0 of a lined registry whose list it still finds whole projects only the
+lines the list lacks (a new claim, or a co-signature, which is a line of its own), and, for a key trusted since,
+only that key's attribution of the lines taken in. The kernel still opens and admits every claim (its own
+verification), and is still asked what it says of each; what the cockpit no longer does is project every record
+again, check every signature under every trusted key and parse every envelope for its chain, to keep the few
+graphs it did not list (at 25,000 claims, a read of 42 s became one of 4.5 s on the same machine, nearly all of it
+the kernel's open). A line the list has and the registry no longer returns (a reset checkout, a rewritten
+file) makes the read project every line and remove what left, as before. A registry read before the list existed
+is read in full once, which writes it. Either way the store and the view answer as a full build of the same
+registries in an empty store.
+
+> **Checked by:** `TestOxigraph_AMovedSourceProjectsOnlyItsNewLines`, `TestEvict_ARegistrysLineListLeavesWithIt`
+> (`-tags docker`).
+
 Bounding each transaction does not bound the daemon: its memory grows with the log written since it started (a
 512m daemon held 0.97 GB, part of it swapped, after 0.78 GB of log written in loads of 4 MB). And a view was
 put in place by one update that copied every record into the view's records graph and every scope graph into
@@ -3479,7 +3497,7 @@ no repository read it within `evictAfter` (seven days; a read is the note above)
 note, one read before notes were kept, is first marked `urn:kton:unreadSince` and kept; it is evicted once
 that mark is older than `evictAfter` and no read note has appeared, so an absent note never means "evict
 now". Eviction removes the record graphs and attribution graphs no other registry holds, the registry's own
-triples in `urn:kton:index` and the chain links of claims no other registry holds, and takes the key mark
+triples in `urn:kton:index` (its line list included) and the chain links of claims no other registry holds, and takes the key mark
 off every view that listed it, so such a view is built whole (or seeded from its root's current view when
 that view never listed the registry, ADR-025 D3) and the registry read from 0 at its next query. It MUST NOT touch `urn:kton:observed:*`, loaded graphs (§12.6), the views, or a graph another
 registry still holds. A build sweeps after it finishes, at most once an hour per index directory and never
