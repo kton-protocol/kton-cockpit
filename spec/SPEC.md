@@ -688,8 +688,9 @@ A module MAY bring MCP tools (`module.Module`'s `Tools`, ADR-033 section 8). `co
 `<module>_<name>` only where the module is on, and MUST ask that again on every call, so a module turned off since
 the server started is refused `module.off`. A tool is the module's Go API with a schema: a call's arguments MUST be
 decoded strictly into the tool's input, and an argument it does not name, or any argument to a tool that takes
-none, MUST be refused. A module tool MUST NOT take a name of the core's tools (`cockpit_…`): the server refuses to
-start. Registering a module MUST be refused (a panic from `module.Register`) for a tool without a plain name
+none, MUST be refused. A module tool MUST NOT take a name of the core's tools (`cockpit_…`), and two tools the
+server serves (the core's, the vocabulary, run and declared tools of §6.2, the modules') MUST NOT share a name: the
+server refuses to start. Registering a module MUST be refused (a panic from `module.Register`) for a tool without a plain name
 (lowercase letters, digits, `_`) or a handler, a tool named twice, or an input that is not a struct.
 
 A module tool signs nothing, unless it declares that it signs (`Signs`). Such a tool is a verb in ADR-009's sense
@@ -704,7 +705,9 @@ the record's id, command, environment and files by path and hash, as the core re
 
 > **Checked by:** `TestModuleToolOff_OffUntilConfiguredAndASigningToolIsAVerb`,
 > `TestMCP_AModuleToolIsServedOnlyWhereTheModuleIsOn`, `TestMCP_AModuleToolThatSignsIsAVerbUnderTheCeiling`,
-> `TestMCP_AModuleToolCannotTakeACoreToolsName`, `TestRegister_ToolsAreNamedAndChecked`,
+> `TestMCP_AModuleToolCannotTakeACoreToolsName`, `TestMCP_NoTwoToolsOfOneNameAcrossVocabularyAndModules`,
+> `TestOneToolPerName_RefusesTheCoresNamesAndAnyNameTwice`,
+> `TestRegister_ToolsAreNamedAndChecked`,
 > `TestRecordOf_IsTheRecordAsRead`.
 
 ## 7 publish

@@ -89,3 +89,17 @@ func moduleToolCall(m module.Module, t module.Tool) func(ctx context.Context, ar
 		return t.Call(ctx, cfg.RepoRoot, in)
 	}
 }
+
+// oneToolPerName refuses, before the server starts, a vocabulary, run, declared or module tool that would take a
+// name of the core's tools (cockpit_…) or the name of another of them, so no tool silently replaces another
+// (SPEC §6.2, SPEC §6.4).
+func oneToolPerName(tools []vocabTool) error {
+	names := map[string]bool{}
+	for _, t := range tools {
+		if strings.HasPrefix(t.tool.Name, "cockpit_") || names[t.tool.Name] {
+			return fmt.Errorf("mcp: two tools would be named %s (the core's, a package's or a module's): the server does not start", t.tool.Name)
+		}
+		names[t.tool.Name] = true
+	}
+	return nil
+}

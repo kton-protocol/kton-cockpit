@@ -150,3 +150,32 @@ func TestMCP_AModuleToolCannotTakeACoreToolsName(t *testing.T) {
 		t.Errorf("a module tool named cockpit_publish: %v, want refused", err)
 	}
 }
+
+// One name, one tool, across every kind the server serves: a module tool that would take a vocabulary tool's
+// name (here a module called ask beside the package query ask_open, which the module door alone would not
+// refuse) stops the server at start rather than replacing the query's tool (SPEC §6.4).
+func TestMCP_NoTwoToolsOfOneNameAcrossVocabularyAndModules(t *testing.T) {
+	vocabRepo(t)
+	linkModules(t, nil, module.Module{Name: "ask", Tools: []module.Tool{{Name: "open",
+		Call: func(context.Context, string, any) (any, error) { return nil, nil }}}})
+	moduleToolOff = func(*config.Config, module.Module, module.Tool) error { return nil }
+	if _, err := mcpServer(context.Background(), mcpOptions{}); err != nil {
+		t.Fatalf("without --vocabulary there is no ask_open to clash with: %v", err)
+	}
+	if _, err := mcpServer(context.Background(), mcpOptions{vocabulary: true}); err == nil || !strings.Contains(err.Error(), "ask_open") {
+		t.Errorf("a module tool named like a vocabulary tool: %v, want the server refused naming ask_open", err)
+	}
+}
+
+// The check itself: a name of the core's or a name twice is refused, distinct names pass (SPEC §6.4).
+func TestOneToolPerName_RefusesTheCoresNamesAndAnyNameTwice(t *testing.T) {
+	tool := func(name string) vocabTool { return vocabTool{tool: &mcp.Tool{Name: name}} }
+	if err := oneToolPerName([]vocabTool{tool("ask_open"), tool("say_requests"), tool("probe_read")}); err != nil {
+		t.Errorf("distinct names: %v", err)
+	}
+	for _, tools := range [][]vocabTool{{tool("ask_open"), tool("ask_open")}, {tool("cockpit_publish")}} {
+		if err := oneToolPerName(tools); err == nil {
+			t.Errorf("%s: want refused", tools[len(tools)-1].tool.Name)
+		}
+	}
+}
