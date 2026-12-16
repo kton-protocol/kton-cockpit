@@ -18,6 +18,11 @@ installs its latest revision.
 | [`lane/`](lane/README.md) | `lane@1/` | package `sha256:758de84fb419bf1d5f2fcf3ed29df9d17cd60efa9a75646f4f83aabaf6971d59`, revision `sha256:5e145ca83013cfd1d0de64b3cb4bf680c1031477c60bd0dfdfaf8bd7cb3d8549` | a lane: its session, key, branch, listen rules and areas | `lanes`, `lane`, `routes`, `new-for` |
 | [`member/`](member/README.md) | `member@1/` | package `sha256:435734c0e5dffc187a9ba2e0f56c0d5a37cf75c2ddc4b42402ae86f6ee7a2b6a`, revision `sha256:f173ac02eaf8464932cfa2ef318558187d5805f1a2ec4817f0c5421961431461` | a member and the branch they write on: the read list for recorder users | `members`, `member` |
 
+[`steps/`](steps/README.md) holds the sources of a fifth package, proposed by ADR-037 and not sealed yet: the step
+words a recorder and a repository backend share (`based-on`, `parent-step`, the marks, `describes`, `rationale`,
+`reproduces`, `differs`; queries `marks`, `edges`). It is built and sealed as the others once the ADR is accepted;
+`cockpit/indexmod/steps*_test.go` build it with a throwaway key meanwhile.
+
 The tests in `cockpit/indexmod/neutralpackages*_test.go` check that each sealed build's latest revision is its
 sources, byte for byte, every revision sealed by `f0e3240cff7089ab`; install every sealed build; sign with each template; and ask each query.
 
