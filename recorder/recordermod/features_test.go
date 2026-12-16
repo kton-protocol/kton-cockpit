@@ -23,7 +23,7 @@ func TestVersionListsTheRecorderFeatures(t *testing.T) {
 	if err := json.Unmarshal(out, &v); err != nil {
 		t.Fatalf("%v: %s", err, out)
 	}
-	for _, w := range []string{"recorder.story", "recorder.reproduce", "recorder.reproduce.sign", "recorder.record", "recorder.baseon", "recorder.note"} {
+	for _, w := range []string{"recorder.story", "recorder.reproduce", "recorder.reproduce.sign", "recorder.record", "recorder.baseon", "recorder.note", "recorder.checkin"} {
 		if !slices.Contains(v.Features, w) {
 			t.Errorf("version --json features %v: no %s", v.Features, w)
 		}

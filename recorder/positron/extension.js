@@ -25,6 +25,7 @@ const { spawn, execFile } = require('child_process');
 const verbs = require('./recorderverbs');
 const si = require('./improvesignin');
 const words = require('./words');
+const storystate = require('./storystate');
 
 const cfg = () => vscode.workspace.getConfiguration('kton.recorder');
 const graphView = () => cfg().get('graphView') || 'pmx';
@@ -730,6 +731,35 @@ const recordInputs = async (repo, id) => {
 // result. Same output bytes from other inputs (a changed script whose change did not reach this
 // file) are told apart: "same" (the result is in kton, this run of it is not).
 async function publishedSteps(story, fresh) {
+  const ps = await publishedStepsOwn(story, fresh);
+  // what the CLI story and check-in say (the same published state as `cockpit recorder story` in the terminal)
+  const cli = await recorderState(story);
+  Object.assign(ps.done, cli.done);
+  for (const k of Object.keys(cli.done)) delete ps.same[k];
+  ps.plan = cli;
+  return ps;
+}
+
+// recorderState: per story step whether `cockpit recorder check-in <file> --json` counts it checked in, with the
+// words `cockpit recorder story` shows for it (storystate.js); nothing without a cockpit that has recorder.checkin.
+async function recorderState(story) {
+  const none = { done: {}, plan: {} };
+  const where = story && story._where;
+  const cockpit = bin('cockpit');
+  if (!where || !fs.existsSync(cfgFile(story.repo)) || !(await verbs.has(cockpit, 'recorder.checkin'))) return none;
+  const rel = path.relative(story.repo, where.file.path);
+  const ci = await verbs.checkIn(cockpit, story.repo, rel, process.env);
+  if (ci.error) { if (out) out.appendLine(`kton: cockpit recorder check-in ${rel} --json: ${ci.error}`); return none; }
+  const made = {};
+  await Promise.all((ci.checkedIn || []).map(async (c) => {
+    const st = await verbs.story(cockpit, story.repo, c.path, process.env);
+    const m = !st.error && (st.steps || []).find((x) => x.role === 'made' && x.id === c.id);
+    if (m) made[c.id] = m;
+  }));
+  return storystate.fromCheckIn(story.steps, where.project, story.repo, ci, made);
+}
+
+async function publishedStepsOwn(story, fresh) {
   const done = {}, same = {};
   if (!fs.existsSync(cfgFile(story.repo))) return { done, same };
   // improve: one preview for the whole story says which steps are in improve already, so in kton
@@ -1127,6 +1157,15 @@ async function storyPublish(story, file, steps, onProgress) {
   return publish(story.repo, plan.text, onProgress);
 }
 
+// cliStory: `cockpit recorder story <file> --json` in the file's cockpit repository, when it names a step; else null.
+async function cliStory(file) {
+  const repo = cockpitRepoOf(file);
+  const cockpit = bin('cockpit');
+  if (!repo || !(await verbs.has(cockpit, 'recorder.story'))) return null;
+  const s = await verbs.story(cockpit, repo, path.relative(repo, file), process.env);
+  return !s.error && (s.steps || []).length ? s : null;
+}
+
 async function openStory(context, project, file) {
   const id = file.path + '@' + file.sha256;
   if (stories.has(id)) { stories.get(id).reveal(); return; }
@@ -1150,14 +1189,20 @@ async function openStory(context, project, file) {
   const send = async () => {
     try {
       story = await getJSON(`${viewerUrl()}api/story?project=${encodeURIComponent(project)}&path=${encodeURIComponent(file.path)}&sha=${encodeURIComponent(file.sha256)}`, 20000);
+      Object.defineProperty(story, '_where', { value: { project, file }, enumerable: false });
     } catch (e) {
-      w.html = `<!doctype html><body style="font-family:sans-serif;padding:20px">No story for ${path.basename(file.path)}: ${String(e.message).replace(/</g, '&lt;')}</body>`;
+      // no recording of it here (a run a `cockpit improve` call published, a colleague's check-out): the story kton
+      // holds, as `cockpit recorder story` shows it in the terminal
+      const cli = await cliStory(file.path);
+      w.html = cli ? storystate.cliStoryHtml(cli, `ktonwatch has no recording of it (${e.message})`)
+        : `<!doctype html><body style="font-family:sans-serif;padding:20px">No story for ${path.basename(file.path)}: ${String(e.message).replace(/</g, '&lt;')}</body>`;
       return;
     }
     // notes are kept per line of the story: session/task, or hand/<file>@<hash>
     const mine = await notesFor(new Set(story.steps.map((s) => s.session)));
     const cockpitRepo = fs.existsSync(cfgFile(story.repo));
     const ps = await publishedSteps(story);
+    cliPlan = ps.plan;
     const improve = repoMode(story.repo) === 'improve';
     // the recorded steps the person corrected in the story editor (a mark on their line)
     const eds = await getJSON(`${viewerUrl()}api/edits?project=${encodeURIComponent(project)}`, 5000).catch(() => null);
@@ -1167,7 +1212,9 @@ async function openStory(context, project, file) {
     sendPlan();
   };
   // what Publish would do in improve, per step: once per opening, not per keystroke (about a second)
-  const sendPlan = async () => { if (story && fs.existsSync(cfgFile(story.repo))) { w.postMessage({ type: 'plan', plan: 'pending' }); const plan = await planOf(story); if (plan) w.postMessage({ type: 'plan', plan }); } };
+  // with what the CLI says is checked in (publishedSteps' plan): a step the preview does not know as published shows as in kton, with its words
+  let cliPlan = null;
+  const sendPlan = async () => { if (story && fs.existsSync(cfgFile(story.repo))) { w.postMessage({ type: 'plan', plan: 'pending' }); const plan = storystate.mergePlan(await planOf(story), cliPlan); if (plan) w.postMessage({ type: 'plan', plan }); } };
   // back in view: read again, so drafts Claude wrote meanwhile (kton_note) show
   p.onDidChangeViewState((e) => { if (e.webviewPanel.active) activeStory = id; if (e.webviewPanel.visible && story) send(); });
   storyInfo.set(id, { project, file, story: () => story, focus: null, refresh: () => (story ? send() : null) });
@@ -1359,7 +1406,7 @@ async function openStory(context, project, file) {
       } catch (e) { r = { ok: false, error: e.message }; }
       finally { busy = null; }
       w.postMessage({ type: 'done', what: 'publish', ...(r || { ok: true }) });
-      const look = async () => { if (stories.has(id)) { const ps = await publishedSteps(story, true); w.postMessage({ type: 'published', published: ps.done, sameResult: ps.same }); sendPlan(); } };
+      const look = async () => { if (stories.has(id)) { const ps = await publishedSteps(story, true); cliPlan = ps.plan; w.postMessage({ type: 'published', published: ps.done, sameResult: ps.same }); sendPlan(); } };
       // improve: the lines have run (all, or up to the one that stopped): the story shows what is in kton now
       if (r && !r.inTerminal && !r.nothing && !r.cancelled) await look();
       // git: the typed terminal does the work; look again a few times so the story catches up
@@ -2135,4 +2182,4 @@ function activate(context) {
 }
 
 function deactivate() {}
-module.exports = { activate, deactivate, _test: { planFor, improveSignIn, improveSignOut, refreshSignin, improveReady, listenUI, findBytes, copyIntoProject, ktonIntent, parseDoctor, parseDoctorJSON, cockpitRepoOf, reproduce, publishedSteps, publishText, publishPlan, storyPublish, publish, Tree, uiDo, storyInfo, setActiveStory: (id) => { activeStory = id; }, reproduceWorkflow, workflowReproductions, jsonLines, rerunStep, acceptFinding, findingFiles, readDecisions, setOut: (o) => { out = o; } } };
+module.exports = { activate, deactivate, _test: { planFor, improveSignIn, improveSignOut, refreshSignin, improveReady, listenUI, findBytes, copyIntoProject, ktonIntent, parseDoctor, parseDoctorJSON, cockpitRepoOf, reproduce, publishedSteps, recorderState, cliStory, openStory, publishText, publishPlan, storyPublish, publish, Tree, uiDo, storyInfo, setActiveStory: (id) => { activeStory = id; }, reproduceWorkflow, workflowReproductions, jsonLines, rerunStep, acceptFinding, findingFiles, readDecisions, setOut: (o) => { out = o; } } };

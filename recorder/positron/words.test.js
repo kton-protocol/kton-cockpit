@@ -9,7 +9,6 @@ const fs = require('fs');
 const http = require('http');
 const os = require('os');
 const path = require('path');
-const Module = require('module');
 const { execFileSync } = require('child_process');
 const words = require('./words');
 
@@ -31,29 +30,7 @@ const words = require('./words');
 }
 
 // ---- a stand-in vscode: what the extension shows, the terminals it opens, its settings
-const shown = { errors: [], warnings: [] };
-const config = {};
-const terminals = [];
-class EventEmitter { constructor() { this.l = []; this.event = (f) => { this.l.push(f); return { dispose() {} }; }; } fire(x) { this.l.forEach((f) => f(x)); } }
-const stub = {
-  workspace: { getConfiguration: () => ({ get: (k) => config[k] }), workspaceFolders: [], onDidChangeConfiguration: () => ({ dispose() {} }) },
-  window: {
-    showErrorMessage: async (m) => { shown.errors.push(m); },
-    showWarningMessage: async (m) => { shown.warnings.push(m); return 'Run'; },
-    showInformationMessage: async () => undefined,
-    terminals,
-    createTerminal: (o) => {
-      const t = { name: o.name, creationOptions: o, sent: [], written: '', show() {}, sendText(x) { this.sent.push(x); }, dispose() {} };
-      terminals.push(t);
-      if (o.pty) { o.pty.onDidWrite((d) => { t.written += d; }); o.pty.open(); }
-      return t;
-    },
-  },
-  EventEmitter,
-};
-const vscode = new Proxy(stub, { get: (o, k) => (k in o ? o[k] : function () {}) });
-const load = Module._load;
-Module._load = function (req, ...rest) { return req === 'vscode' ? vscode : load.call(this, req, ...rest); };
+const { shown, config, terminals } = require('./testvscode').install();
 const ext = require('./extension')._test;
 const said = [];
 ext.setOut({ appendLine: (l) => said.push(l), append: () => {}, show: () => {} });

@@ -1,0 +1,123 @@
+// node recorder/positron/storystate.test.js
+// The editor's story says what `cockpit recorder story` says in the terminal (beta run 16.12., run 4): a step
+// checked in with `cockpit recorder check-in` shows as in kton with its words, not as "1 new step" again, and the
+// story of a file ktonwatch has no recording of (a run `cockpit improve nmfe75` published) opens from kton.
+'use strict';
+const assert = require('assert');
+const fs = require('fs');
+const http = require('http');
+const os = require('os');
+const path = require('path');
+const ss = require('./storystate');
+
+const ID = 'sha256:b4ac0384ce391989e6e18798678d9cfef79ade4659aedc02864b98ddd03599ba';
+const RUN = 'sha256:76448b5becb3ff32d0aed49a6877cee2f1528dde92155df815612b4ad023b539';
+const DESC = 'Checks the delivery and builds the NONMEM dataset nm_data.csv';
+const WHY = "Pre-dose concentrations are kept and flagged, as the data order asks; it's <documented>";
+
+// ---- storystate.js on its own
+{
+  const steps = [{ session: 's1', task: 't1', writes: ['work/nm_data.csv'] }, { session: 's2', task: 't1', writes: ['work/other.csv'] }, { hand: true, writes: ['work/nm_data.csv'] }];
+  const ci = { checkedIn: [{ id: ID, command: 'Rscript qc.R', path: 'work/nm_data.csv' }], new: [] };
+  const made = { [ID]: { id: ID, cmd: 'Rscript qc.R', description: [DESC], rationale: [WHY] } };
+  // ktonwatch's paths are relative to its project; the CLI's to the repository: here the same folder
+  const r = ss.fromCheckIn(steps, '/p', '/p', ci, made);
+  assert.deepStrictEqual(r.done, { 's1/t1': true }, 'the checked-in step, not the other, not the hand line');
+  assert.strictEqual(r.plan['s1/t1'].action, 'exists');
+  assert.deepStrictEqual(r.plan['s1/t1'].description, { value: DESC });
+  assert.deepStrictEqual(r.plan['s1/t1'].rationale, { value: WHY });
+  // a project folder below the repository: work/ is part of the repository's path
+  const below = ss.fromCheckIn([{ session: 's1', task: 't1', writes: ['nm_data.csv'] }], '/p/work', '/p', ci, made);
+  assert.deepStrictEqual(below.done, { 's1/t1': true });
+  assert.deepStrictEqual(ss.fromCheckIn(steps, '/p', '/p', { checkedIn: [] }, {}), { done: {}, plan: {} });
+  // merged with improve's preview: a step improve's preview calls new is in kton when the CLI says it is checked in
+  const merged = ss.mergePlan({ 's1/t1': { action: 'root', text: 'new root step' }, 's2/t1': { action: 'child', text: 'x' } }, r);
+  assert.strictEqual(merged['s1/t1'].action, 'exists');
+  assert.strictEqual(merged['s2/t1'].action, 'child');
+  assert.deepStrictEqual(ss.mergePlan({ error: 'no preview' }, r), r.plan, 'no preview: the CLI alone');
+  const p = { a: { action: 'exists', text: 'improve ST-1' } };
+  assert.strictEqual(ss.mergePlan(p, { plan: { a: { action: 'exists', text: 'cli' } } }).a.text, 'improve ST-1', "improve's own entry stays");
+  assert.strictEqual(ss.mergePlan(null, { plan: {} }), null);
+  const html = ss.cliStoryHtml({ path: 'run1.lst', hash: RUN, steps: [{ id: RUN, role: 'made', cmd: 'nmfe75 run1.mod run1.lst', description: ['<b>run1</b>'], rationale: [WHY], inputs: [{ path: 'nm_data.csv', hash: 'h', hereHash: 'h', used: ID }] }] }, 'no recording');
+  assert.ok(html.includes('&lt;b&gt;run1&lt;/b&gt;') && !html.includes('<b>run1'), 'escaped');
+  assert.ok(html.includes('it&#39;s &lt;documented&gt;') && html.includes('nm_data.csv') && html.includes('(same here)'), html);
+}
+
+// ---- in the extension: the story view of a step checked in on the CLI, and of a file without a recording
+const { config, panels } = require('./testvscode').install();
+const ext = require('./extension')._test;
+ext.setOut({ appendLine: () => {}, append: () => {}, show: () => {} });
+
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kton-storystate-'));
+const repo = path.join(dir, 'pk-study');
+fs.mkdirSync(path.join(repo, '.kton'), { recursive: true });
+fs.writeFileSync(path.join(repo, '.kton', 'cockpit.config.json'), JSON.stringify({ repo: { mode: 'improve' }, claims: { allowedTemplates: ['describes', 'rationale'] } }));
+for (const f of ['nm_data.csv', 'run1.lst']) fs.writeFileSync(path.join(repo, f), f + '\n');
+
+// the cockpit the extension runs: improve's preview calls the data step a new root step (it does not know the
+// CLI's check-in); check-in and story say what kton holds
+const cockpit = path.join(dir, 'cockpit');
+const storyJSON = (file, id, cmd, d, r) => JSON.stringify({ path: file, hash: 'sha256:x', steps: [{ id, role: 'made', cmd, description: [d], rationale: r ? [r] : [], inputs: [] }] });
+fs.writeFileSync(cockpit, `#!/bin/sh
+case "$*" in
+  "version --json") echo '{"features":["improve.backend","improve.login","recorder.story","recorder.checkin"]}';;
+  "improve whoami --json") echo '{"signedIn":true}';;
+  "improve plan --json"*) echo '[{"action":"root","text":"new root step"}]';;
+  "recorder check-in nm_data.csv --json") echo '${JSON.stringify({ file: 'nm_data.csv', new: [], checkedIn: [{ id: ID, command: 'Rscript qc.R', path: 'nm_data.csv' }] })}';;
+  "recorder story nm_data.csv --json") echo '${storyJSON('nm_data.csv', ID, 'Rscript qc.R', DESC, WHY).replace(/'/g, "'\\''")}';;
+  "recorder story run1.lst --json") echo '${storyJSON('run1.lst', RUN, 'nmfe75 run1.mod run1.lst', 'run1 - base: 1-cmt oral')}';;
+  *) echo '{}';;
+esac
+`, { mode: 0o755 });
+config.cockpitPath = cockpit;
+
+// ktonwatch: it recorded `Rscript qc.R` (nm_data.csv), not the NONMEM run (run1.lst)
+const server = http.createServer((req, res) => {
+  const u = new URL(req.url, 'http://x');
+  const send = (o) => res.end(JSON.stringify(o));
+  if (u.pathname === '/api/config') return send({ web: '' });
+  if (u.pathname === '/api/story' && u.searchParams.get('path').endsWith('nm_data.csv')) {
+    return send({ repo, target: { path: path.join(repo, 'nm_data.csv') }, gaps: [], steps: [{ session: 's1', task: 't1', where: 'terminal', sentence: 'Rscript qc.R', writes: ['nm_data.csv'], hashes: ['abc'], in_hashes: [], on_path: true }] });
+  }
+  if (u.pathname === '/api/draft') return send({ cmd: 'Rscript qc.R', inputs: [], outputs: [{ path: 'nm_data.csv', use: true }] });
+  if (u.pathname === '/api/notes' || u.pathname === '/api/edits') return send({});
+  res.statusCode = 404; res.end('not found');
+});
+
+const until = async (f, what) => {
+  for (let i = 0; i < 200; i++) { const v = f(); if (v) return v; await new Promise((r) => setTimeout(r, 25)); }
+  throw new Error('timed out waiting for ' + what);
+};
+
+server.listen(0, '127.0.0.1', async () => {
+  config.viewerUrl = `http://127.0.0.1:${server.address().port}/`;
+  try {
+    // nm_data.csv, checked in on the CLI with its words: in kton (✓), its words shown, no "1 new step"
+    await ext.openStory({ extensionPath: dir }, repo, { path: path.join(repo, 'nm_data.csv'), sha256: 'abc' });
+    const p = panels[panels.length - 1];
+    p.handlers.forEach((h) => h({ type: 'ready' }));
+    const story = await until(() => p.messages.find((m) => m.type === 'story'), 'the story');
+    assert.deepStrictEqual(story.published, { 's1/t1': true }, 'the checked-in step is published, so Check in counts 0 new steps');
+    const plan = await until(() => p.messages.find((m) => m.type === 'plan' && m.plan !== 'pending'), 'the plan');
+    assert.strictEqual(plan.plan['s1/t1'].action, 'exists', JSON.stringify(plan.plan));
+    assert.deepStrictEqual(plan.plan['s1/t1'].description, { value: DESC }, 'the words kton holds, shown under the step');
+    assert.deepStrictEqual(plan.plan['s1/t1'].rationale, { value: WHY });
+
+    // run1.lst, published by the nmfe75 call, never recorded by ktonwatch: the story opens from kton
+    await ext.openStory({ extensionPath: dir }, repo, { path: path.join(repo, 'run1.lst'), sha256: 'def' });
+    const q = panels[panels.length - 1];
+    q.handlers.forEach((h) => h({ type: 'ready' }));
+    const html = await until(() => (q.webview.html.includes('nmfe75') ? q.webview.html : null), 'the story of run1.lst');
+    assert.ok(html.includes('run1 - base: 1-cmt oral') && html.includes(short(RUN)), html);
+    assert.ok(!html.includes('No story for'), 'it opens');
+    console.log('storystate: ok');
+  } catch (e) {
+    console.error(e);
+    process.exitCode = 1;
+  } finally {
+    server.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+function short(id) { return id.replace(/^sha256:/, '').slice(0, 12); }

@@ -158,4 +158,9 @@ function baseOn(cockpit, repo, foton, o) {
   }));
 }
 
-module.exports = { features, has, forget, recordOn, reproduce, asResult, groupLines, commands, sayBatchPy, madeBy, baseOn };
+// checkIn: `cockpit recorder check-in <rel> --json` in repo, writing nothing: {new, checkedIn, …} or {error}.
+const checkIn = (cockpit, repo, rel, env) => run(cockpit, ['recorder', 'check-in', rel, '--json'], { cwd: repo, env, timeout: 120000 });
+// story: `cockpit recorder story <rel> --json` in repo: {path, hash, steps} or {error}.
+const story = (cockpit, repo, rel, env) => run(cockpit, ['recorder', 'story', rel, '--json'], { cwd: repo, env, timeout: 120000 });
+
+module.exports = { features, has, forget, recordOn, reproduce, asResult, groupLines, commands, sayBatchPy, madeBy, baseOn, checkIn, story };

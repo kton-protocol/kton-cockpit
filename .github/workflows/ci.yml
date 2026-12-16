@@ -120,6 +120,7 @@ jobs:
           node newrun.test.js
           node recorderverbs.test.js
           node words.test.js
+          node storystate.test.js
           node improvesignin.test.js
           node externalurl.test.js
           vsix=$(python3 pack.py)
