@@ -2,7 +2,8 @@
 // sessions, each a program running in a folder in its own tmux session, with one owner at a time and a queue
 // of wakes kept pending while the session is busy, held or watched.
 //
-// The core knows nothing of lanes, orders or areas. It speaks Claude Code's hook protocol (hook.go: the
+// The core knows nothing of lanes, orders or areas: a session's lane it only reads through lane@1's named queries
+// (lane.go), never naming the package's terms. It speaks Claude Code's hook protocol (hook.go: the
 // events SessionStart, UserPromptSubmit, Stop and SessionEnd, the fields hook_event_name, session_id,
 // transcript_path and reason, the reply hookSpecificOutput.additionalContext, a turn in the transcript as
 // "type":"user"), and the command line always uses ClaudeAdapter. Everything else a program needs (how it
@@ -11,7 +12,8 @@
 //
 // State of one instance lives in its home folder:
 //
-//	config.json        the sessions (name → folder, program session id) and the protected ones
+//	config.json        the sessions (name → folder, program session id) and the protected ones; with "lanes",
+//	                   the repository whose signed lane claims say each session's lane (lane.go)
 //	state/<name>.json  the owner marker: which process runs the session, its tmux pane, busy or idle
 //	state/<name>.pending  wakes kept for the session's next turn, one JSON line each
 //
@@ -41,6 +43,9 @@ type Config struct {
 	// these (new-session -e), and session open hands them to the window that opens it (a window has its own
 	// HOME and PATH; the session needs the home's, e.g. HOME and PATH for its keys and tools; ui-dryrun 15.12.).
 	Env map[string]string `json:"env,omitempty"`
+	// Lanes is the repository (a folder; relative: the home's) whose lane@1 claims say what each session's lane
+	// is (lane.go, ADR-035 section 2). Empty: every session runs from this file alone, as before.
+	Lanes string `json:"lanes,omitempty"`
 }
 
 // Session is one named session.

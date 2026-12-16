@@ -30,6 +30,10 @@ func (h *Host) RuleWake(name string) (joined string, err error) {
 	if h.Config.Look == "" {
 		return "", fmt.Errorf("session.wake: %s/config.json has no look line", h.Home)
 	}
+	// a wake of a closed lane is refused, not kept (ADR-035 section 2, point 4): the listen-ran says why
+	if _, err := h.laneGate(name, false); err != nil {
+		return "", err
+	}
 	for _, p := range h.pending(name) {
 		if p.Why == whyRule && p.ID != "" {
 			return p.ID, nil

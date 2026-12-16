@@ -39,6 +39,7 @@ func init() {
 			{Name: "handover", Usage: "<name> [--wait-pid P] [--home H]: continue it in tmux unless a live process holds it", Run: cmdHandover},
 			{Name: "wakes", Usage: "[<wake id>] [--home H]: the wakes with an id (a listen-ran's joined): which session, kept or delivered, when and how (JSON)", Run: cmdWakes},
 			{Name: "tree", Usage: "[--home H]: the control tree: groups and sessions, which take holds each, and the nodes or takes ignored (JSON)", Run: cmdTree},
+			{Name: "lanes", Usage: "[--home H]: each session's lane: from its signed lane claim (config.json's \"lanes\" names the repository asked) or from config.json, and the problems: claims ignored, refused or disagreeing with the folder or config.json (JSON)", Run: cmdLanes},
 			{Name: "take", Usage: "<node> [--as WHO] [--refresh [--ttl S]] [--home H]: hold a node and everything below it: rule wakes are kept for its sessions until release (JSON: the take); --refresh: say the take of exactly this node, held by WHO, is still wanted (a window every 30 s); the sweep releases it once not refreshed for S seconds (default 90, or the TTL it has)", Run: cmdTake},
 			{Name: "release", Usage: "<node> [--home H]: end the take of a node; the sessions free again get their kept wakes as one look (JSON: released, free: those sessions, kept: {session: wakes kept})", Run: cmdRelease},
 			{Name: "sweep", Usage: "[--json] [--home H]: the host's pass over the refreshed takes: one not refreshed within its TTL is released, its window's processes ended in their containers and those sessions handed back to tmux (no other session is started); one line per take in state/sweep.log (--json: the report)", Run: cmdSweep},
@@ -120,6 +121,7 @@ func cmdList(_ context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	h.markKeys(l)
 	return writeList(os.Stdout, l, o.json, time.Now())
 }
 
@@ -204,6 +206,7 @@ func cmdStart(_ context.Context, args []string) error {
 	if err := h.Start(pos[0], o.fresh); err != nil {
 		return err
 	}
+	warn(h)
 	fmt.Printf("%s: started (tmux -L %s, session %s)\n", pos[0], h.Config.Tmux, pos[0])
 	return nil
 }
@@ -252,6 +255,7 @@ func cmdWake(_ context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	warn(h)
 	fmt.Printf("%s: %s\n", pos[0], r)
 	return nil
 }
@@ -305,6 +309,7 @@ func cmdFresh(_ context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	warn(h)
 	fmt.Printf("%s: %s\n", pos[0], r)
 	return nil
 }
@@ -430,6 +435,18 @@ func cmdTree(_ context.Context, args []string) error {
 	return printJSON(t)
 }
 
+func cmdLanes(_ context.Context, args []string) error {
+	h, _, _, err := parse("lanes", args)
+	if err != nil {
+		return err
+	}
+	r, err := h.Lanes()
+	if err != nil {
+		return err
+	}
+	return printJSON(r)
+}
+
 func cmdTake(_ context.Context, args []string) error {
 	h, o, pos, err := parse("take", args)
 	if err == nil {
@@ -500,4 +517,11 @@ func cmdSweep(ctx context.Context, args []string) error {
 		fmt.Printf("left held %s (take %s): %s\n", s.Node, s.Take, s.Reason)
 	}
 	return nil
+}
+
+// warn prints what a start went ahead despite (Host.Warnings) on stderr, one line each.
+func warn(h *Host) {
+	for _, w := range h.Warnings {
+		fmt.Fprintln(os.Stderr, w)
+	}
 }

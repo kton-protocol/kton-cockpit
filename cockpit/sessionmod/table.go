@@ -80,7 +80,16 @@ func WriteTable(w io.Writer, l []State, at time.Time) error {
 			open = fmt.Sprintf("%d open", st.Pending)
 		}
 		line := pad(cut(termsafe.Graphic(st.Name), tableName), width) + "  " + pad(state, tableState) + "  " + pad(att, tableAtt) + "  " + open
+		if st.KeyMismatch != "" {
+			line = pad(line, width+2+tableState+2+tableAtt+2+len("99 open")) + "  ⚠ key"
+		}
 		b.WriteString(strings.TrimRight(line, " ") + "\n")
+	}
+	// what a ⚠ key marks, one line per session below the table
+	for _, st := range rows {
+		if st.KeyMismatch != "" {
+			fmt.Fprintf(&b, "⚠ key %s: %s\n", termsafe.Graphic(st.Name), termsafe.Graphic(st.KeyMismatch))
+		}
 	}
 	_, err := io.WriteString(w, b.String())
 	return err
