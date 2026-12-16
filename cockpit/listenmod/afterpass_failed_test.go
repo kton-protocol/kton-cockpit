@@ -30,7 +30,7 @@ func TestListen_AfterPassRunsAfterAFailedPassToo(t *testing.T) {
 		t.Fatal(err)
 	}
 	calls := 0
-	AfterPass("sweep", time.Millisecond, func(context.Context) error { calls++; return errors.New("sweep broke") })
+	AfterPass("sweep", time.Second, func(context.Context) error { calls++; return errors.New("sweep broke") })
 	var got error
 	_ = Listen(context.Background(), c, ListenRequest{Once: true, PullEvery: -1}, func(_ *PassResult, err error) { got = err })
 	if got == nil || refusal(t, got) != "listen.template" {
