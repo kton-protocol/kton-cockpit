@@ -72,7 +72,8 @@ export interface WorkbenchConfig {
   readonly clickClock?: import("../poll.js").Clock;
   /**
    * Trust tiers whose signers are persons (review check 7): a decision counts only when it is signed by
-   * this window's person key or by a signer of one of these tiers. Any other signer's claim is a record.
+   * this window's person key or by a signer of one of these tiers, or (decisions@1's decided query, ?byDecider) by the
+   * decider the proposal names or a key linked to it. Any other signer's claim is a record.
    */
   readonly personTiers: readonly string[];
   /** The person's short name as packages write it in owner fields (kton.identity.personName): the first name "$me" stands for */
@@ -829,8 +830,39 @@ export class Workbench {
       this.host.log(`withdrawals: not read (${describe(e)}); no proposal is left out as withdrawn`);
       return [] as Row[];
     });
-    const [proposals, decides, msgs, answers, gone] = await Promise.all([read(q.proposals, decisions), read(q.decides, decisions), read(q.messages, messages), read(q.answers, messages), withdrawals]);
-    return { ...withdrawnLeftOut(proposals, msgs, gone), decides, answers, missing: { decisions, messages } };
+    // decided: optional (decisions@1 revision 3 brings it with ?byDecider); not offered or failing: no decides gets byDecider, as before
+    const decided = read("decided", []).catch((e: unknown) => {
+      this.host.log(`decided: not read (${describe(e)}); a decides counts only when a person signed it`);
+      return [] as Row[];
+    });
+    const [proposals, decides, msgs, answers, gone, byDecider] = await Promise.all([read(q.proposals, decisions), read(q.decides, decisions), read(q.messages, messages), read(q.answers, messages), withdrawals, decided]);
+    return { ...withdrawnLeftOut(proposals, msgs, gone), decides: this.withByDecider(decides, byDecider), answers, missing: { decisions, messages } };
+  }
+
+  /**
+   * The decides rows, each given the ?byDecider its decided row says (decisions@1 revision 3: true when the proposal
+   * names a decider and this decides is that key's or a key's linked to it), joined by ?d. The decides rows stay the
+   * source of every other column (?via, ?thread); a decides no decided row answers, or one whose package's decided has no
+   * ?byDecider, keeps none.
+   */
+  private withByDecider(decides: Row[], decided: Row[]): Row[] {
+    const by = new Map<string, string>();
+    for (const r of decided) {
+      const d = r["d"];
+      const v = r["byDecider"];
+      if (d === undefined || v === undefined) continue;
+      // a decides is the decider's when any row says so (a proposal read twice, from two packages)
+      if (by.get(d) !== "true") by.set(d, v);
+    }
+    if (by.size === 0) return decides;
+    return decides.map((r) => {
+      const v = r["d"] !== undefined ? by.get(r["d"]) : undefined;
+      if (v === undefined) return r;
+      const out: Row = { ...r, byDecider: v };
+      const pkg = this.provider.get(r);
+      if (pkg !== undefined) this.provider.set(out, pkg);
+      return out;
+    });
   }
 
   /**
@@ -1315,9 +1347,18 @@ export class Workbench {
     return !!r["byTier"] && this.cfg.personTiers.includes(r["byTier"]);
   }
 
-  /** Open decisions: proposals no person has decided. Claims of the decision template by others are records. */
+  /**
+   * Does this decides count as the decision (closes the proposal, is listed as decided by, is no record)? Signed by a
+   * person (byPerson), or by the decider the proposal names or a key linked to it: ?byDecider "true", which decisions@1
+   * revision 3's decided query gives (withByDecider). Without that query only byPerson counts.
+   */
+  private counts(d: Row): boolean {
+    return this.byPerson(d) || d["byDecider"] === "true";
+  }
+
+  /** Open decisions: proposals no person (nor their decider) has decided. Claims of the decision template by others are records. */
   openDecisions(): Row[] {
-    const decided = new Set(this.decides.filter((d) => this.byPerson(d)).map((d) => d["answers"]));
+    const decided = new Set(this.decides.filter((d) => this.counts(d)).map((d) => d["answers"]));
     // a proposal that names another decider is not for this window (not shown, not counted); oldest first
     return oldestFirst(this.proposals.filter((p) => !decided.has(p["msg"]) && namedForMe(p, this.keys())));
   }
@@ -1336,7 +1377,7 @@ export class Workbench {
   }
 
   private records(msg: string): Row[] {
-    return this.decides.filter((d) => d["answers"] === msg && !this.byPerson(d));
+    return this.decides.filter((d) => d["answers"] === msg && !this.counts(d));
   }
 
   private render(): void {
@@ -1949,7 +1990,7 @@ export class Workbench {
       this.openThread(msg);
       return `Opened the thread ${idOf(msg)}${copy}`;
     }
-    const by = this.decides.filter((d) => d["answers"] === msg && this.byPerson(d)).map((d) => `${signerLabel(d["by"], d["byTier"])}${d["when"] ? ` at ${d["when"]}` : ""}${d["choice"] ? ` (${d["choice"]})` : ""}`);
+    const by = this.decides.filter((d) => d["answers"] === msg && this.counts(d)).map((d) => `${signerLabel(d["by"], d["byTier"])}${d["when"] ? ` at ${d["when"]}` : ""}${d["choice"] ? ` (${d["choice"]})` : ""}`);
     const text = `${hit.row["title"] ?? idOf(msg)}${copy}: already decided by ${by.join(", ") || "a person"}.`;
     this.host.info(text);
     return text;
